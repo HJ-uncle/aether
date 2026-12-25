@@ -1,7 +1,7 @@
 {
   "name": "aether",
   "productName": "Aether",
-  "version": "1.2.7",
+  "version": "1.2.8",
   "description": "AI 原生桌面工作台：以会话为中心，集成多 Agent 协作、工作区与文件交付、浏览器、终端、Git、插件及自动化",
   "main": "./out/main/index.js",
   "license": "MIT",
