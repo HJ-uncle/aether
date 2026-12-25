@@ -294,7 +294,7 @@
     "frontend/src/renderer/src/features/browser/browser-store.ts": "3512355cedfcc904de7222a024c1a23f47e63ed5d2f10835d05a06cdebdf88c3",
     "frontend/src/renderer/src/features/browser/BrowserView.tsx": "982811bd6311a5ef62f3edfdb2a1889242517196ca5d643453b576083652d290",
     "frontend/src/renderer/src/features/browser/PluginBrowserSurface.tsx": "4d433e5b759f51545420c692ea00d454f88daf3e08e45f453b298ab186df4b2c",
-    "frontend/src/renderer/src/features/composer/Composer.tsx": "e7cc07023110cac4dec4c8916fe949cdab2e1c429e23559ccb86f02c9d15981a",
+    "frontend/src/renderer/src/features/composer/Composer.tsx": "ec4fd4fa02646f72f6486b0b57b6bbb1a85ba1ba094e385f08b2581495149c1d",
     "frontend/src/renderer/src/features/conversation/ConversationView.tsx": "8aab9262c8ef0ed67acdc28fb23bd1c804dd7dd130e9027b7b46907ececc1ae1",
     "frontend/src/renderer/src/features/conversation/extension-message-events.ts": "a754a84edc34589d35f9e2ca2b276d2c0ea135c4af98a6d1ae62d2f91a219306",
     "frontend/src/renderer/src/features/conversation/MessageContent.tsx": "03e95f8ed4f4579823a19ff85617c62a8bb374f6d9260e97331a40aaa3fc8922",
@@ -526,8 +526,8 @@
     "content/config-env-cli.html": "e8d670c32e5efa59c49f04b88cfd2e41562972580e27d48b77e9328edc1cf059",
     "content/config-hierarchy.html": "4ab130c6e9091ee2db3c70b6bf2d9449aaab3ce4cf40569086f90f9ec206a252",
     "content/config-security.html": "3253f8c9a21011fc99b3e83722c8faf35caa8e88ddbc805b9eef1de1877ab6cf",
-    "content/config-settings.html": "2cbc602283fcf9cf613f454d1b546bfa6113cf7e8fa78762dc8bd1071fc1fad8",
-    "content/config-workbench.html": "07d7f04cf7f8dcb5e4a9f11d2e56afc070a5c1cee6694a0ce3276f7c880b4aee",
+    "content/config-settings.html": "f55362a085024f507a135fdacba1f431deacbf0cec1ee5ef314c486c9df7fbb8",
+    "content/config-workbench.html": "6919e429eea221f70f44d8d3f329ecdb6c55b7201b63882442d8ae0f9f16536e",
     "content/config-workspace.html": "3b8e026541f0e47dfb4803dd0899cdbf3914d39ba946a15384b926d1fc1594b6",
     "content/contributions.html": "fb996e703f40c03ce9eb8f1db22a8f34324d90ddadceb979a79d2c99b8dcab1d",
     "content/dev-workspace.html": "d7448c8f2ae5fddb31ff6d15131bb7329d419dbbd6eb1e52bb4e1a09f2e159c8",
@@ -564,5 +564,5 @@
     "scripts/serve.mjs": "e38c0a3107b45231f4f9a3b8bf46a64e0f9533069af55b7283ec8421e97df286",
     "template.html": "a8ca7cdd55810a97b1bdcd9e67bddf0907a200315820f84e002961a398f491e1"
   },
-  "reviewedAt": "2026-12-25T15:17:34.878Z"
+  "reviewedAt": "2026-12-25T15:59:00.727Z"
 }

@@ -1332,6 +1332,14 @@ function ComposerView({
         }}
       >
         {!home ? typeof statusTray === 'function' ? statusTray(taskActive && hasDraft) : statusTray : null}
+        {!stripAttachmentReferences.length && draggingInlineAttachmentId ? (
+          <AttachmentStripDock
+            acceptingInlineAttachmentId={draggingInlineAttachmentId}
+            onDropInlineAttachment={handleDropInlineAttachment}
+            disabled={controller.workspaceSelectionBusy || controller.messageActionBusy}
+          />
+        ) : null}
+        <div className={`work-composer__input-area${!imageMode && !directMediaMode ? ' work-composer__input-area--with-polish' : ''}`}>
         {quotedSnippets.length > 0 ? (
           <div className="composer-quote-strip" role="list" aria-label="已引用内容">
             {quotedSnippets.map((snippet, index) => (
@@ -1359,13 +1367,6 @@ function ComposerView({
             baseReference ? `本轮底图：${baseReference.label} · ${baseReference.file.name}` : INVALID_IMAGE_EDIT_BASE}</span>
           <button type="button" className="btn btn--sm" disabled={controller.workspaceSelectionBusy || controller.messageActionBusy} onClick={controller.clearImageEditBase}>解除底图</button>
         </div>}
-        {!stripAttachmentReferences.length && draggingInlineAttachmentId ? (
-          <AttachmentStripDock
-            acceptingInlineAttachmentId={draggingInlineAttachmentId}
-            onDropInlineAttachment={handleDropInlineAttachment}
-            disabled={controller.workspaceSelectionBusy || controller.messageActionBusy}
-          />
-        ) : null}
         {stripAttachmentReferences.length || pendingUploads.length ? (
           <div className="work-attachments">
             {stripAttachmentReferences.length ? (
@@ -1396,7 +1397,6 @@ function ComposerView({
         {materialTarget && currentAttachmentReferences.some(({ file }) => file.material) && <div className="material-receipts" aria-label="本轮素材">
           {currentAttachmentReferences.map(({ id, label, file }) => file.material && <span key={id}>{file.material.name} · v{file.material.version} · 预计{label}{file.material.view ? ` · ${file.material.view}` : ''}</span>)}
         </div>}
-        <div className={`work-composer__input-area${!imageMode && !directMediaMode ? ' work-composer__input-area--with-polish' : ''}`}>
           <ComposerInput
           ref={inputRef}
           value={draft}

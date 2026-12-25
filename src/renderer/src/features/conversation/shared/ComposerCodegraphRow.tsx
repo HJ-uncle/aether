@@ -39,9 +39,9 @@ export function ComposerCodegraphRow({ sessionId, path, active, agentId, agentAl
 }): JSX.Element | null {
   const { ready } = useApp()
   const hasWorkspace = Boolean(path?.trim())
-  const index = useCodegraphIndex({ sessionId, path, active: active && hasWorkspace, ready })
-  if (!hasWorkspace) return null
   const access = resolveCodegraphAgentAccess({ agentId, agentAllowedTools, agentLoading })
+  const index = useCodegraphIndex({ sessionId, path, active: active && hasWorkspace && access !== 'disabled', ready })
+  if (!hasWorkspace || access === 'disabled') return null
   const summary = !ready ? '连接恢复后可建立索引' : index.error ? index.queryFailed ? '暂时无法读取索引，请重试。' : '索引未能完成，请重试。'
     : index.busy ? index.label : index.initialized ? codegraphRowSummary({ initialized: true, access })
       : index.checking || !index.known ? '正在读取当前工作区…' : codegraphRowSummary({ initialized: false, access })
