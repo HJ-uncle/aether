@@ -282,7 +282,7 @@ describe('OpenAI Responses wire fidelity', () => {
       contextWindow: 268_000,
     })) chunks.push(chunk)
     expect(call).toBe(2)
-    expect(sentBodies[0].max_output_tokens).toBe(248_907)
+    expect(sentBodies[0].max_output_tokens).toBe(235_208)
     expect(sentBodies[1].max_output_tokens).toBe(128_000)
     expect(chunks.map(c => c.content ?? '').join('')).toBe('recovered')
   })

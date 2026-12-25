@@ -41,7 +41,7 @@ function context(available = ['execute_cmd', 'ask_user']): AgentContext {
   }
 }
 async function execute(overrides: { root?: RootRun; resumedPending?: RootPending[]; available?: string[]; run?: (ctx: AgentContext) => Promise<void> } = {}) {
-  const run = overrides.run ?? vi.fn(async () => undefined)
+  const run = overrides.run ?? vi.fn(async (current: AgentContext) => { await current.runObserver?.onOutcome?.({ status: 'succeeded', stopReason: 'completed' }) })
   const ctx = context(overrides.available)
   const selected = overrides.root ?? root
   fixture.get.mockImplementation(async () => ({ ...structuredClone(selected), request: { pluginAgentOwner: { pluginId: access.id, revision: 1, boundSessionId: 'bound-session' } } }))

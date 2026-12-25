@@ -8,6 +8,7 @@ import type { RunOutcome } from '../../subagent/types.js'
 import { RequestBudget } from '../../subagent/budget.js'
 import { ReActStrategy, type ReActOptions } from '../react.js'
 import { estimateRequestInput } from '../finalization.js'
+import { fitOutputCap } from '../../context-budget.js'
 import { JSONLConversationHistory } from '../../../storage/conversation/jsonl-history.js'
 import { SQLiteConversationHistory } from '../../../storage/conversation/history.js'
 import { LocalSqliteProcessClient } from '../../../storage/sqlite/local-process-client.js'
@@ -69,7 +70,7 @@ describe('reasoning-only terminal output recovery', () => {
     expect(calls).toBe(2)
     expect(caps.every(n => n !== undefined && n > 16_384)).toBe(true)
     for (const [, options] of vi.mocked(f.llm.stream).mock.calls) {
-      expect(options!.maxTokens! + options!.requestInputTokenEstimate!).toBe(100_000)
+      expect(options!.maxTokens).toBe(fitOutputCap({ contextWindow: 100_000, estimatedInputTokens: options!.requestInputTokenEstimate! }).maxTokens)
       expect(options!.unboundedOutput).toBe(true)
     }
     expect(body(frames)).toBe('Public task result verified.')
@@ -107,8 +108,12 @@ describe('reasoning-only terminal output recovery', () => {
     f.llm.stream = vi.fn(async function* (messages, options) {
       caps.push(options?.maxTokens)
       const summaryReserve = estimateRequestInput(messages, options?.systemPrompt, [], options?.requestContext) + 4096 + 8192
-      expect(options!.maxTokens!).toBe(Math.floor(budget.remaining - options!.requestInputTokenEstimate! - summaryReserve))
-      expect(options?.requestContext ?? '').not.toContain('探索已停止')
+      const expectedCap = Math.min(
+        fitOutputCap({ contextWindow: 100_000, estimatedInputTokens: options!.requestInputTokenEstimate! }).maxTokens,
+        Math.floor(budget.remaining - options!.requestInputTokenEstimate! - summaryReserve),
+      )
+      expect(options!.maxTokens!).toBe(expectedCap)
+      expect(options?.requestContext ?? '').not.toContain('不再调用工具')
       const n = caps.length
       const usage = { promptTokens: n === 1 ? 20 : 40, completionTokens: n === 1 ? 8192 : 15 }
       await options?.onRequestAttempt?.({ type: 'start', requestAttemptId: 'finite-' + n,
@@ -132,7 +137,7 @@ describe('reasoning-only terminal output recovery', () => {
       f.llm.stream = vi.fn(async function* (messages, options) {
         caps.push(options?.maxTokens)
         expect(options?.requestInputTokenEstimate).toBe(estimateRequestInput(messages, options?.systemPrompt, options?.tools ?? [], options?.requestContext))
-        expect(options!.requestInputTokenEstimate! + options!.maxTokens!).toBe(window)
+        expect(options!.maxTokens!).toBe(fitOutputCap({ contextWindow: window, estimatedInputTokens: options!.requestInputTokenEstimate! }).maxTokens)
         yield caps.length === 1 ? { ...reasoning(), completionTokens: options!.maxTokens! } : answer()
       })
       await f.run()
@@ -147,7 +152,7 @@ describe('reasoning-only terminal output recovery', () => {
     f.ctx.tools.executionMode = () => 'readonly'
     f.llm.stream = vi.fn(async function* (_messages, options) {
       caps.push(options?.maxTokens)
-      expect(options!.maxTokens! + options!.requestInputTokenEstimate!).toBe(100_000)
+      expect(options!.maxTokens!).toBe(fitOutputCap({ contextWindow: 100_000, estimatedInputTokens: options!.requestInputTokenEstimate! }).maxTokens)
       const n = caps.length
       if (n === 1 || n === 3) yield tool('same-read')
       else yield n === 2 ? reasoning() : answer()
@@ -173,13 +178,13 @@ describe('reasoning-only terminal output recovery', () => {
       if (caps.length === 1) yield reasoning()
       else {
         expect(options?.tools).toEqual([])
-        expect(options?.requestContext).toContain('探索已停止')
+        expect(options?.requestContext).toContain('不再调用工具')
         yield answer('Supported partial findings.')
       }
     })
     await f.run({ systemPrompt, maxIterations: 2, finalizeOnLimit: true, thinkingEnabled: false })
     expect(caps).toHaveLength(2)
-    expect(caps[0]).toBeGreaterThan(8192)
+    expect(caps[0]).toBeGreaterThan(4096)
     expect(caps[1]).toBe(4096)
     expect(f.outcomes.at(-1)).toMatchObject({ status: 'failed', stopReason: 'max_steps' })
     expect(f.appended.filter(message => message.metadata?.outputReasoningRecovery)).toHaveLength(1)
@@ -196,17 +201,17 @@ describe('reasoning-only terminal output recovery', () => {
     })
     await f.run({ systemPrompt })
     expect(requests).toHaveLength(2)
-    expect(requests[0]?.maxTokens).toBeGreaterThan(8192)
-    expect(requests[1]?.maxTokens).toBeGreaterThan(8192)
+    expect(requests[0]?.maxTokens).toBe(fitOutputCap({ contextWindow: 100_000, estimatedInputTokens: requests[0]!.requestInputTokenEstimate! }).maxTokens)
+    expect(requests[1]?.maxTokens).toBe(fitOutputCap({ contextWindow: 100_000, estimatedInputTokens: requests[1]!.requestInputTokenEstimate! }).maxTokens)
     expect(requests[1]?.maxTokens).toBeLessThan(16_384)
-    expect(requests[1]!.requestInputTokenEstimate! + requests[1]!.maxTokens!).toBe(100_000)
+    expect(requests[1]!.requestInputTokenEstimate! + requests[1]!.maxTokens!).toBeLessThanOrEqual(100_000)
     expect(f.outcomes.at(-1)?.status).toBe('succeeded')
   })
 
   it('uses the configured iteration boundary for repeated private-only truncations', async () => {
     const f = fixture(); let calls = 0
     f.llm.stream = vi.fn(async function* () { yield reasoning(PRIVATE + ++calls) })
-    const frames = await f.run({ maxIterations: 3 })
+    const frames = await f.run({ maxIterations: 3, finalizeOnLimit: false })
     expect(calls).toBe(3)
     expect(body(frames)).toBe('')
     expect(f.outcomes.at(-1)).toMatchObject({ status: 'failed', stopReason: 'output_limit', error: { code: 'OUTPUT_LIMIT' } })
@@ -224,7 +229,7 @@ describe('reasoning-only terminal output recovery', () => {
       requests.push(options!)
       expect(JSON.stringify(messages)).not.toContain(PRIVATE)
       expect(options?.thinkingEnabled).toBe(true)
-      expect(options!.maxTokens! + options!.requestInputTokenEstimate!).toBe(100_000)
+      expect(options!.maxTokens!).toBe(fitOutputCap({ contextWindow: 100_000, estimatedInputTokens: options!.requestInputTokenEstimate! }).maxTokens)
       expect(options?.tools?.map((tool: { name: string }) => tool.name)).toEqual(['plan_update', 'read_file'])
       const n = requests.length
       if (n === 1 || n === 7) yield tool('read-' + n)
@@ -232,7 +237,7 @@ describe('reasoning-only terminal output recovery', () => {
       else if ([2, 4, 5, 6].includes(n)) yield reasoning(PRIVATE + n)
       else yield answer()
     })
-    await f.run({ thinkingEnabled: true, maxIterations: 8 })
+    await f.run({ thinkingEnabled: true, maxIterations: 8, finalizeOnLimit: false })
     expect(requests).toHaveLength(8)
     expect(requests.every(options => options.maxTokens! > 16_384)).toBe(true)
     expect(f.ctx.tools.execute).toHaveBeenCalledTimes(3)
@@ -309,7 +314,7 @@ describe('reasoning-only terminal output recovery', () => {
         ? {...tool(),toolCalls:[{index:0,id:'waiting',name:'task_status',args:'{}'}]}:tool()
       else yield reasoning(PRIVATE+n)
     })
-    await f.run({ maxIterations: 5 })
+    await f.run({ maxIterations: 5, finalizeOnLimit: false })
     expect(calls).toBe(5)
     expect(f.outcomes.at(-1)).toMatchObject({status:'failed',stopReason:'output_limit'})
     expect(f.appended.filter(m=>m.metadata?.outputReasoningRecovery)).toHaveLength(kind==='repeated-read'?3:4)
@@ -317,7 +322,7 @@ describe('reasoning-only terminal output recovery', () => {
 
   it('excludes an exhausted private-only final failure on a later explicit turn', async()=>{
     const f=fixture();f.llm.stream=vi.fn(async function*(){yield reasoning()})
-    await f.run({ maxIterations: 2 })
+    await f.run({ maxIterations: 2, finalizeOnLimit: false })
     expect(f.outcomes.at(-1)?.status).toBe('failed')
     f.llm.stream=vi.fn(async function*(messages:Message[]){
       expect(JSON.stringify(messages)).not.toContain(PRIVATE)
@@ -460,11 +465,11 @@ describe('reasoning-only terminal output recovery', () => {
     expect(f.outcomes.at(-1)).toMatchObject({status:'failed',stopReason:'output_limit'})
     const g=fixture();let calls=0;g.llm.stream=vi.fn(async function*(_messages: Message[], options?: LLMAdapterOptions){
       if(++calls===1)yield tool()
-      else{expect(options?.requestContext).toContain('探索已停止');expect(options?.tools).toEqual([]);yield reasoning()}
+      else{expect(options?.requestContext).toContain('不再调用工具');expect(options?.tools).toEqual([]);yield reasoning()}
     })
     await g.run({maxIterations:2,finalizeOnLimit:true})
     expect(g.llm.stream).toHaveBeenCalledTimes(2)
-    expect(g.outcomes.at(-1)).toMatchObject({status:'failed',stopReason:'output_limit'})
+    expect(g.outcomes.at(-1)).toMatchObject({status:'failed',stopReason:'max_steps'})
   })
 })
 

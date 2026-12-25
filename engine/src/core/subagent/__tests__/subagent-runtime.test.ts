@@ -470,6 +470,7 @@ it('archives complete browser screenshot output while keeping v2 event and resid
 describe('Subagent continuation ownership and concurrency', () => {
   const profile = { readOnly: true, systemPrompt: 'Keep the prior context', toolNames: ['read_file'], workspacePaths: [] }
   it('reuses the same durable child transcript while creating independent per-turn run records', async () => {
+    vi.stubEnv('AETHER_SQLITE_SHARED_PROCESS', '0')
     vi.stubEnv('DATA_DIR', path.join(fixtureDir, 'runs.db'))
     const actual = getDb()
     if (!(actual instanceof LocalSqliteProcessClient)) throw new Error('Expected the fixture-owned projection database adapter')

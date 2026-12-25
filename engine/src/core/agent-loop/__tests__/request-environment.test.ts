@@ -101,8 +101,8 @@ describe('automatic environment at the shared ReAct request boundary', () => {
     expect(snapshot(f.requestHistories[1], f.requests[1]).toolCount).toBe(0)
     expect(snapshot(f.requestHistories[1], f.requests[1]).tools).toBeUndefined()
     expect(f.requests[1].requestContext!.split('## 本次模型请求环境')).toHaveLength(2)
-    expect(f.requests[1].requestContext).toContain('探索已停止')
-    expect(f.requests[1].systemPrompt).not.toContain('探索已停止')
+    expect(f.requests[1].requestContext).toContain('不再调用工具')
+    expect(f.requests[1].systemPrompt).not.toContain('不再调用工具')
     expect(JSON.stringify(f.history)).not.toContain('## 本次模型请求环境')
   })
 
