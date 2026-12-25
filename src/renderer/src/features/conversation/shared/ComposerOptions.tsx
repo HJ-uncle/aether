@@ -17,7 +17,7 @@ import {
 import { normalizeSessionThinkingMode, type SessionThinkingMode } from './session-thinking-store'
 import { useSessionThinkingVisible } from './session-display-store'
 import type { ComposerThinkingMode } from './session-request-config'
-import { ComposerCodegraphRow } from './ComposerCodegraphRow'
+import { ComposerCodegraphRow, resolveCodegraphAgentAccess } from './ComposerCodegraphRow'
 import './composer-options.css'
 
 const EFFORT_SUMMARY: Record<string, string> = {
@@ -644,7 +644,7 @@ export function ComposerOptions({ sessionId, modelId, thinkingMode, onThinkingCh
           </Popover>
         </div>
         </div>
-        {workspacePath?.trim() ? (
+        {workspacePath?.trim() && resolveCodegraphAgentAccess({ agentId, agentAllowedTools, agentLoading }) !== 'disabled' ? (
           <div className="composer-options__workspace">
             <ComposerCodegraphRow
               sessionId={sessionId}

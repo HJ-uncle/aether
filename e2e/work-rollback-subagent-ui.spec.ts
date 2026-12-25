@@ -167,7 +167,7 @@ test.beforeAll(async () => {
   const address = server.address(); if (!address || typeof address === 'string') throw new Error('Missing fixture port')
   const origin = `http://127.0.0.1:${address.port}`
   writeFileSync(join(fixture, 'settings.json'), JSON.stringify({ engineMode: 'remote', remoteBaseUrl: origin, autoStartEngine: true,
-    remoteWorkspaceRoot: workspaceRoot, lastSessionId: '', lastFolder: '', lastModelId: modelId, appearance: 'light' }))
+    remoteWorkspaceRoot: workspaceRoot, lastSessionId: '', lastFolder: '', lastModelId: modelId, appearance: 'light', showConversationUsage: true }))
   const env: Record<string, string> = Object.fromEntries(Object.entries(process.env).flatMap(([key, value]) => value === undefined ? [] : [[key, value]]))
   for (const key of Object.keys(env)) if (['ELECTRON_RUN_AS_NODE', 'ELECTRON_RENDERER_URL', 'AETHER_IDE_REMOTE_API_KEY', 'AETHER_IDE_REMOTE_BEARER_TOKEN', 'AETHER_IDE_REMOTE_AUTH_URL'].includes(key.toUpperCase())) delete env[key]
   env.AETHER_IDE_REMOTE_INSTANCE_TOKEN = token; env.AETHER_GLOBAL_DIR = join(fixture, 'global')

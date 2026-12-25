@@ -219,7 +219,7 @@
 .input-composer.work-composer.chat__surface:has(> .work-composer__input-area > .input-composer__input:focus-visible) { box-shadow: var(--composer-focus-shadow); }
 .input-composer.work-composer > .input-composer__input,
 .input-composer.work-composer > .work-composer__input-area > .input-composer__input { min-height: 72px; max-height: 240px; padding: 0 2px; font-size: 14px; line-height: 1.7; }
-.work-composer__input-area { position: relative; min-width: 0; }
+.work-composer__input-area { position: relative; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .input-composer.work-composer > .work-composer__input-area--with-polish > .input-composer__input { padding-right: 34px; }
 .work-composer__input-area > .chat__polish-btn:not(.is-visible) {
   position: absolute;
@@ -271,7 +271,11 @@
   color: var(--accent);
   background: var(--bg-hover);
 }
-.input-composer.work-composer > :is(.work-attachments, .work-resource-strip) { padding: 0 2px; }
+.input-composer.work-composer > :is(.work-attachments, .work-resource-strip),
+.input-composer.work-composer > .work-composer__input-area > .work-attachments { padding: 0 2px; }
+/* 润色按钮锚在正文区右上角（含附件/引用/素材行时同样停在卡片右上角），
+ * 预留右侧避让宽度避免与首行内容重叠。 */
+.input-composer.work-composer > .work-composer__input-area--with-polish > :is(.work-attachments, .composer-quote-strip, .material-receipts) { padding-right: 34px; }
 .work-composer .input-composer__toolbar { padding: 4px 0 9px; border-top: 0; min-height: 40px; }
 .work-composer .input-composer__trailing > .chat__toolbar-btn {
   height: 27px;

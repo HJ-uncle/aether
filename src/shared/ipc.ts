@@ -741,7 +741,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   customAccentColor: '#4b95f1',
   graphicsMode: 'auto',
   visualEffects: 'auto',
-  showConversationUsage: true,
+  showConversationUsage: false,
   showNextStepRecommendations: true,
   taskModeWork: true,
   taskModeCode: false,
