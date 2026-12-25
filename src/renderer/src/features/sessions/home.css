@@ -1,0 +1,30 @@
+.work-page.work-home {
+  display: flex;
+  flex-direction: column;
+  padding: 32px;
+  background: var(--bg-surface);
+}
+.work-home .work-home__inner { max-width: 880px; margin: auto; padding-top: 0; }
+.work-home__heading { margin-bottom: 24px; text-align: center; }
+.work-home__heading h1 { color: var(--fg-strong); font-size: 22px; font-weight: 600; line-height: 28px; letter-spacing: -0.025em; }
+.work-home__heading p { margin-top: 6px; color: var(--fg-muted); font-size: 12px; line-height: 18px; }
+
+/* The workspace and keyboard hints sit outside the writing surface, like the conversation composer. */
+.work-home .work-composer-wrap--home {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.work-home .work-error { margin: 0 0 10px; }
+
+.work-home button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+@container work (max-width: 760px) {
+  .work-page.work-home { padding: 24px 20px; }
+}
+@container work (max-width: 560px) {
+  .work-page.work-home { padding: 20px 16px; }
+  .work-home__heading { margin-bottom: 16px; }
+}

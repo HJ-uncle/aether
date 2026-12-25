@@ -1,0 +1,49 @@
+{
+  "name": "agent-engine-sdk",
+  "version": "0.2.0",
+  "description": "agent-engine 双模式 SDK 与跨运行时业务客户端（embedded / remote + AgentClient）",
+  "main": "./dist/index.js",
+  "module": "./dist/esm/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/esm/index.js",
+      "require": "./dist/index.js"
+    },
+    "./client": {
+      "types": "./dist/client/index.d.ts",
+      "import": "./dist/esm/client/index.js",
+      "require": "./dist/client/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist/",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "node scripts/build-dual.mjs",
+    "build:full": "npm run build && node scripts/copy-bin.js",
+    "build:full:bundle": "npm run build && node scripts/copy-bin.js --mode=bundle",
+    "build:full:tsc": "npm run build && node scripts/copy-bin.js --mode=tsc",
+    "obfuscate": "node scripts/obfuscate.js dist bin/dist",
+    "build:release": "npm run build && node scripts/copy-bin.js && node scripts/obfuscate.js dist bin/dist",
+    "pack": "npm run build && npm pack",
+    "pack:full": "npm run build:full && npm pack",
+    "cdn:pack": "node scripts/create-cdn-package.js",
+    "cdn:pack:win": "node scripts/create-cdn-package.js 0.2.0 win32-x64",
+    "cdn:pack:mac": "node scripts/create-cdn-package.js 0.2.0 darwin-arm64",
+    "cdn:pack:linux": "node scripts/create-cdn-package.js 0.2.0 linux-x64",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.esm.json --noEmit",
+    "test:client": "node --test scripts/test-sdk-client.mjs",
+    "test:embedded": "node scripts/smoke-embedded-runtime.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "typescript": "^5.0.0"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

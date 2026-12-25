@@ -1,0 +1,211 @@
+<div class="learn-card">
+  <p class="learn-card__title">本页你将了解</p>
+  <ul>
+    <li>自动、关闭和自定义思考档位的界面入口与配置关系。</li>
+    <li>单模型上下文窗口、全局预算配置及两阶段自动压缩的触发规则。</li>
+    <li>首包前重试、备用模型降级与连续失败保护的生效前提和配置位置。</li>
+    <li>覆盖密钥更新、地址变更、请求头拦截、网关批量测试与导入的故障排查表。</li>
+  </ul>
+</div>
+
+<p>配置好模型连接后，你可以在会话中按任务复杂度即时调整思考深度，并按需通过配置文件微调上下文预算与容错策略。修改配置文件或环境变量后，均需在「设置 → 基础 → 引擎管理 → 当前连接 → 连接详情」点「重启引擎」（或重启应用）生效。</p>
+
+<h2 id="thinking-mode">思考档位与配置关系</h2>
+<p>思考深度由「按模型绑定的档位」「模型级开关」与「引擎默认力度」三层共同决定，日常推荐直接在对话界面切换：</p>
+
+<ul>
+  <li><strong>模型绑定的快捷入口</strong>：将鼠标悬停在输入框下方的模型名称或右侧箭头上（点击仍可切换模型），点击滑轨或左右拖动滑块。拖动时上方档位徽章同步滚动预览，松开后绑定保存到当前模型。例如将某模型拖至 <code>max</code> 后松开，后续新会话继续使用该模型时会自动沿用 <code>max</code>，切换其他模型时则自动恢复对应模型自己的档位。未单独设置过的模型默认使用 <code>high</code>（或自定义档位列表的中档）；也可聚焦滑条后用方向键选择「关闭」或当前模型的档位（默认 <code>low</code>、<code>high</code>、<code>max</code>）。点击齿轮 →「对话偏好」→「思考档位」，可在菜单底部输入自定义档位并按回车；同面板还提供「显示思考」开关。<strong>下一次发送生效</strong>。</li>
+  <li><strong>模型级开关与默认强度</strong>：打开「设置 → 工作区 → 模型 → 编辑模型 → 能力与运行参数」，可分别设置「思考模式」（开启 / 关闭，支持<a href="models-providers.html#model-capability-discovery">模型能力发现</a>的 DeepSeek 连接另有「自动」）与「默认思考强度」（留空自动，也可选预设或手填），并用「可选思考档位」配置菜单。保存后生效，实际支持情况取决于模型和服务商。</li>
+</ul>
+
+<table>
+  <thead>
+    <tr>
+      <th>界面思考档位</th>
+      <th>默认状态</th>
+      <th>实际推理力度</th>
+      <th>适用场景</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>关闭</td>
+      <td>可选</td>
+      <td>关闭扩展思考（<code>false</code>）</td>
+      <td>简单查询、格式化改写、低延迟快速交互。</td>
+    </tr>
+    <tr>
+      <td>模型档位</td>
+      <td><strong>默认中档</strong></td>
+      <td>使用所选档位；未配置列表时提供 <code>low</code>、<code>high</code>（默认）、<code>max</code></td>
+      <td>兼顾日常问答与复杂分析的默认推理深度，并按模型独立记忆。</td>
+    </tr>
+    <tr>
+      <td>自定义档位</td>
+      <td>可选</td>
+      <td>指定模型支持的标识，如 <code>minimal</code> 或 <code>xhigh</code></td>
+      <td>服务商支持的档位未在菜单中列出时。</td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="callout">
+  <p class="callout__title">界面档位、模型默认强度与 REASONING_EFFORT 的优先级关系</p>
+  <p>会话显式指定的档位优先。选择「自动」且模型支持思考时，依次使用「默认思考强度」、全局 <code>REASONING_EFFORT</code>、<code>medium</code>。模型默认值为 <code>none</code> 或 <code>disabled</code> 时，自动模式关闭思考。</p>
+  <p>如需调整全局默认值，可在「设置 → 基础 → 引擎管理 → 配置文件（aether.json）」的用户级 <code>env</code> 块或 <code>.env</code> 中写入 <code>REASONING_EFFORT</code>，并重启引擎生效。</p>
+</div>
+
+<p>档位标识为 1–64 个字符，首位须为英文字母或数字，其余可用英文字母、数字和 <code>._:-</code>。可选档位用逗号或空格分隔，去重后最多 16 项。菜单还会补充模型默认档位和当前选定的自定义档位。</p>
+<p>菜单含 <code>ultra</code> 档位时（如 Codex 目录导入），它是客户端档位：请求不会发送 ultra 本身，而是发送「ultra 对应的推理档位」配置的值；未配置时按 <code>max</code> → 列表最后一个非 ultra 档位 → <code>medium</code> 回落。其余自定义档位原样转发。</p>
+
+<h2 id="context-compaction">上下文预算与两阶段自动压缩</h2>
+<p>长对话与大段工具输出会持续消耗上下文空间。Aether 通过明确的有效预算上限与两阶段自动压缩机制，在不中断工作流的前提下保持长会话稳定。</p>
+
+<h3 id="context-budget">上下文窗口、单次输出上限与全局预算</h3>
+<ul>
+  <li><strong>界面调整单模型窗口与输出上限（立即生效）</strong>：打开「设置 → 工作区 → 模型 → 添加模型 / 编辑模型 → 能力与运行参数」，可分别配置「上下文窗口」（单位 <code>K</code>，新建 DeepSeek 对话连接默认留空，其他新建对话连接默认 <code>256</code>，留空自动识别）与「单次最大输出（tokens）」（留空遵循已识别的上游上限或协议默认策略）。网关对话模型同样支持在编辑弹窗中调整。</li>
+  <li><strong>配置文件调整全局预算（重启引擎生效）</strong>：未显式配置全局预算时，自动识别的模型窗口受 <strong>268,000</strong> token 默认预算限制；手动配置的模型窗口不受该默认值限制。可在「设置 → 基础 → 引擎管理 → 配置文件（aether.json）」中编辑用户级 <code>~/.aether/aether.json</code> 或受信任项目 <code>.ae/aether.json</code> 的 <code>agent.contextWindowBudget</code>，亦支持 <code>.env</code> 或系统环境变量。</li>
+  <li><strong>适用的限制取最小值</strong>：显式全局预算、模型上下文窗口和单次请求预算中，已设置的限制取最小值；未显式设置全局预算时按上述默认规则处理。手动填写更大的模型窗口或输出上限不能扩大上游模型的真实能力。</li>
+</ul>
+
+<pre><code class="language-json">{
+  "agent": {
+    "contextWindowBudget": 200000
+  }
+}</code></pre>
+
+<h3 id="two-stage-compaction">两阶段自动压缩与阈值</h3>
+
+<div class="callout">
+  <p class="callout__title">全自动压缩，无手动压缩按钮</p>
+  <p>上下文压缩在达到阈值后<strong>完全自动触发</strong>，当前不提供手动压缩按钮。对话输入区右侧的用量环仅用于只读查看当前上下文占用情况。</p>
+</div>
+
+<p>达到压缩阈值后，引擎按由轻到重依次执行两个阶段：</p>
+<ol>
+  <li><strong>第一阶段：微压缩（Micro-Compact）</strong>：优先完整保留最近 <strong>10 条消息</strong>（非 10 轮），仅对更早消息中的长工具输出做轻量折叠与裁剪，不产生额外模型调用。</li>
+  <li><strong>第二阶段：LLM 摘要压缩</strong>：若微压缩后空间仍不足，启动最多 <strong>4 轮</strong>渐进式摘要（仅在待替换的消息范围、内容、相关证据和摘要模型配置一致时复用后台摘要；若新增消息改变了压缩范围，则按当前范围重新生成）。摘要模型优先使用 <code>LLM_SUMMARIZE_MODEL</code>（可写 <code>~/.aether/aether.json</code> 的 <code>env</code> 块或 <code>.env</code>，重启引擎生效），未配置时使用当前主对话模型，<strong>绝不走轻任务模型</strong>（见<a href="models-overview.html#auxiliary-env-models">辅助模型配置</a>）。</li>
+</ol>
+
+<p>工具执行期间的后台预摘要默认关闭，不影响正式压缩、超限恢复或回合结束后的整理。若要试用会话级预摘要，可在引擎环境中设置以下变量并重启：</p>
+<pre><code>AETHER_PRECOMPACT_ENABLED=1
+AETHER_SESSION_COMPACTION=1
+AETHER_PRECOMPACT_RATIO=0.80</code></pre>
+<p>比例为大于 0、小于 1 的小数，未设置或无效时采用 0.80；设置 0.68 可恢复旧触发比例。仅设置比例不会开启预摘要。会话模式还要求预摘要线比正式线至少低 5 个百分点，且未达到正式线。将 <code>AETHER_PRECOMPACT_ENABLED</code> 设为 0 可关闭两种预摘要模式。</p>
+<p>会话内压缩与回合结束后后台整理的阈值可通过以下变量微调（均支持写入 <code>~/.aether/aether.json</code> 的 <code>env</code> 块、项目 <code>.env</code> 或系统环境变量，重启引擎生效）：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>配置变量</th>
+      <th>默认值</th>
+      <th>作用与边界说明</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code class="code-wrap">COMPRESS_THRESHOLD_RATIO</code></td>
+      <td><code>0.92</code></td>
+      <td>会话中自动触发压缩的占用比例，硬上限 <code>0.95</code>。</td>
+    </tr>
+    <tr>
+      <td><code class="code-wrap">AUTO_COMPACT_THRESHOLD_RATIO</code></td>
+      <td><code>0.92</code></td>
+      <td>回合结束后后台自动整理上下文的触发比例。</td>
+    </tr>
+    <tr>
+      <td><code class="code-wrap">AUTO_COMPACT_TOKEN_LIMIT</code></td>
+      <td><code>500000</code></td>
+      <td>仅在当前模型上下文窗口未知时，作为后台整理的兜底 token 上限。</td>
+    </tr>
+  </tbody>
+</table>
+
+<h3 id="context-admission-failure">上下文容量检查与失败边界</h3>
+<p>工具结果写入历史后，引擎会在下一次模型请求前，按系统提示、工具定义、消息和输出预留的统一口径估算输入，并在达到阈值时先压缩。较早的大段工具输出可折叠为证据索引，近期工具交换保持完整；已完成的工具和文件修改不会因此重放。</p>
+<ul>
+  <li><strong>本地容量不足</strong>：发送前检查仍无法容纳时，任务停止并报告 <code>CONTEXT_WINDOW_EXCEEDED</code>，诊断包含输入估算、输出预留与实际生效的上下文上限；该请求未发往模型网关，也不会原样重发。这里比较的是本次有效上限，不是模型的标称最大窗口。</li>
+  <li><strong>网关拒绝</strong>：请求实际到达网关后收到的 HTTP 或流式错误属于上游失败，不标为上述本地错误。可打开失败卡片的「查看诊断详情」保留运行 ID，再到「引擎监控 → 引擎输出」按运行 ID、时间和模型对照日志。</li>
+</ul>
+<p>会话展示的累计 token 是多次模型请求的累计用量，不等于单次请求的上下文占用；用量环也不能代替失败请求的诊断详情。</p>
+
+<h2 id="retry-and-fallback">重试、降级与失败保护边界</h2>
+<p>面对上游限流、瞬时网络波动或异常工具循环，Aether 采取严格可预测的容错边界，防止静默拼串或失控消耗。</p>
+
+<h3 id="pre-first-token-retry">首包前自动重试</h3>
+<p>首包前自动重试<strong>无需配置</strong>。普通 HTTP 错误与连接断连分开计数；判断模型容量不足时还能否重试，则要把两者已用的次数相加。</p>
+<ul>
+  <li><strong>普通可重试错误</strong>：遇到 <code>408</code>、<code>429</code> 或 <code>5xx</code> 时，自动重试最多 <strong>3 次</strong>，指数退避间隔依次为 <code>1s → 2s → 4s</code>，单次退避封顶 <code>30s</code>。</li>
+  <li><strong>连接与流断连</strong>：遇到连接中断或底层流提前关闭等网络异常时，使用独立重试轨道，最多重试 <strong>5 次</strong>，指数退避自 <code>5s</code> 起、单次封顶 <code>60s</code>。</li>
+  <li><strong>服务端 <code>Retry-After</code></strong>：若响应头给出等待时长，退避时间会至少等待该时长（上限 <code>120s</code>）。</li>
+  <li><strong>模型容量不足</strong>：按本次请求的累计重试次数，前三次分别等待 <code>2s → 5s → 10s</code>。例如，已因断连重试一次后再遇到容量不足，就从第 2 次的 <code>5s</code> 开始。累计已重试 3 次或更多时再遇到容量不足，系统会提示稍后重试或手动切换模型，不自动切换备用模型。等待时可在会话状态行查看进度，点击「停止任务」取消等待。</li>
+  <li><strong>Azure 流式错误</strong>：若网关返回 <code>azureai_error_chunk</code>，即使外层是 HTTP 500，也要看具体错误码。<code>capacity_exceeded</code> 和 <code>no_capacity</code> 表示容量不足；<code>internal_server_error</code> 等临时错误可按上述条件重试。<code>content_filter</code> 等策略错误或未识别的错误码不会触发重试或切换备用模型。</li>
+</ul>
+
+<div class="callout callout--pitfall">
+  <p class="callout__title">注意：自动重试与备用模型切换仅在首包前触发</p>
+  <p>自动重试与备用模型切换严格限定在<strong>首个输出分片返回之前</strong>。即使只收到思考内容、工具调用参数或用量统计，后续断连也不会静默重发或切换模型。容量重试的进度提示不算模型输出。</p>
+  <p>这不限制你<a href="workflow.html#composer-primary-action">手动切换模型继续原任务</a>。点击「停止任务」，待任务停止后切换模型，再点「继续」，新模型会接手原任务并保留已保存的进度。未切换时沿用原模型。若模型不可用或能力不兼容，请按提示重选模型后再继续。</p>
+</div>
+
+<h3 id="fallback-model">备用模型降级</h3>
+<p>备用模型降级无界面开关，且 <code>LLM_FALLBACK_MODEL</code> <strong>不能写入 <code>aether.json</code></strong>（写入会被忽略），仅支持在项目 <code>.env</code> 或进程环境变量中配置并重启引擎生效。</p>
+<p>切换前提：备用模型必须复用与主模型<strong>相同的供应商、接口地址与凭据</strong>；仅在主模型首包前重试耗尽、且备用模型上下文窗口足以容纳当前会话时才会自动切换。</p>
+
+<h3 id="consecutive-failure-limit">连续失败保护上限</h3>
+<p>多步工具调用或自动化执行场景中，可通过 <code>MAX_CONSECUTIVE_FAILURES</code> 设定连续失败次数上限，达到阈值即中止循环。默认不限制（<code>Infinity</code>），仅建议用于自动化测试或限流排查；该变量同样<strong>不能写入 <code>aether.json</code></strong>，仅支持在 <code>.env</code> 或进程环境变量配置并重启引擎生效。</p>
+
+<h2 id="troubleshooting">常见故障排查速查表</h2>
+<p>使用第三方代理时，先核对模型 ID、接口地址、API 格式和凭据。「测试连接」使用所选连接验证短流式文本回复，收到有效文本且正常结束才通过；工具调用及结果回传仍需在工作台另行验证。遇到 HTTP 400 时，查看任务的诊断详情；如果其中有引擎响应请求 ID，可用于关联日志，但它不一定是上游请求 ID。分享诊断前请去除凭据。</p>
+
+<div class="callout">
+  <p class="callout__title">对话模型支持一键测试连接</p>
+  <p>在「设置 → 工作区 → 模型」点击「一键测试连接」，会以最多 10 个并发的滑动队列测试已配置的对话模型（包括手动添加和网关导入的模型）（任意一个完成后立即补位测试下一个），并在各模型行显示结果。测试会发起<strong>真实模型调用，可能产生上游计费</strong>；它只检查连接与模型响应，不修改上下文窗口、API Key 或请求头。</p>
+</div>
+
+<table>
+  <thead>
+    <tr>
+      <th>故障现象</th>
+      <th>常见原因</th>
+      <th>排查与处理步骤</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>模型行副标题显示「密钥需更新」</td>
+      <td>加密主密钥变化或本地密文损坏导致解密失败；系统不会静默切换模型计费。</td>
+      <td>手动添加的模型直接点击该行右侧「更新密钥」，重填 API Key 并保存；远端引擎请先核对服务端启动环境变量 <code>ENCRYPTION_KEY</code>。</td>
+    </tr>
+    <tr>
+      <td>网关模型不能修改连接参数或密钥</td>
+      <td>网关导入的模型由网关配置统一管理；对话模型「编辑」仅调整能力开关与运行参数，不改变连接地址和密钥。</td>
+      <td>在「设置 → 工作区 → 模型」点击「导入网关」，重新选择同 <code>key</code> 配置文件，填入新 API Key 或请求头提交覆盖即可。</td>
+    </tr>
+    <tr>
+      <td>修改接口地址后保存或测试被拒</td>
+      <td>触发了 3 类地址变更保护（复制并改地址、改地址直接测试连接、含自定义头图像模型改地址），或明文 HTTP 触发内网门控。</td>
+      <td>场景 ①② 请重填 API Key；场景 ③ 须重新填写或移除原有自定义请求头（若同时保存了 API Key，也需一并重填或改为仅自定义请求头）。内网明文 HTTP 须本机引擎 + 回环/私网 IP 且勾选弹窗信任复选框（见<a href="models-gateway.html#insecure-http-gate">明文 HTTP 门控</a>）。</td>
+    </tr>
+    <tr>
+      <td>自定义请求头保存被拒</td>
+      <td>超过 16 条、键名不合法或忽略大小写重复，或接口地址含查询参数 / 非 HTTPS 非回环。<code>authorization</code> 等标准鉴权头已允许显式配置。</td>
+      <td>精简至 16 条内，键名只用字母、数字与连字符；显式配置的鉴权头优先于 API Key 生成的鉴权头，请确认值正确（见<a href="models-providers.html#extra-headers">自定义请求头校验规则</a>）。</td>
+    </tr>
+    <tr>
+      <td>网关 JSON 批量导入失败</td>
+      <td>包含了不支持的普通对话网关、超出体积或数量上限（512 KiB / 32 网关 / 200 单网关模型 / 1000 总模型），或含未知字段与明文密钥。</td>
+      <td>确认仅含 <code>openai-responses</code> 或纯标准图像网关，删去未知字段与明文密钥并在导入弹窗单独填写凭据（见<a href="models-gateway.html">网关与 Codex 批量导入</a>）。</td>
+    </tr>
+    <tr>
+      <td>界面改了轻任务或子代理模型不生效</td>
+      <td>界面指定的轻任务模型无视觉能力（不会再读 <code>VISION_PROXY_MODEL</code>）；或配置文件覆盖了界面子代理设置。</td>
+      <td>看图需为「轻任务」选支持视觉的模型；子代理请检查 <code>~/.aether/aether.json</code> 或 <code>.env</code> 是否配过 <code class="code-wrap">agents.defaultModel</code> 或 <code class="code-wrap">SUBAGENT_DEFAULT_MODEL</code>。</td>
+    </tr>
+    <tr>
+      <td>插件读不到图像 / 视频 / 音频模型</td>
+      <td>属于平台安全与能力边界的设计隔离，插件不直接读取独立媒体模型连接与凭据。</td>
+      <td>无需重配模型；请查阅<a href="platform.html">平台 API</a>与<a href="permissions.html">权限说明</a>了解插件可调用的授权范围。</td>
+    </tr>
+  </tbody>
+</table>

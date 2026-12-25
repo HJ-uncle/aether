@@ -1,0 +1,90 @@
+name: Build & Release
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: |
+            package-lock.json
+            engine/package-lock.json
+
+      - name: Cache Windows toolchains downloads
+        uses: actions/cache@v4
+        with:
+          path: .e2e-tmp/toolchains/downloads
+          key: win-toolchains-${{ hashFiles('scripts/windows-toolchains.lock.json') }}
+
+      - name: Install dependencies (desktop + engine)
+        run: npm run install:all
+
+      - name: Typecheck (desktop + engine)
+        run: npm run typecheck:all
+
+      - name: Build Windows installer (unsigned)
+        run: npm run build:win:full
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: aether-win-x64
+          path: |
+            dist/*.exe
+            dist/*.blockmap
+          if-no-files-found: error
+
+      - name: Publish to GitHub Release (on tag)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/*.exe
+            dist/*.blockmap
+          generate_release_notes: true
+
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: |
+            package-lock.json
+            engine/package-lock.json
+
+      - name: Install dependencies (desktop + engine)
+        run: npm run install:all
+
+      - name: Build macOS DMG (unsigned)
+        run: npm run build:mac:full
+
+      - name: Upload macOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: aether-macos-${{ runner.arch }}
+          path: dist/*.dmg
+          if-no-files-found: error
+
+      - name: Publish to GitHub Release (on tag)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.dmg
+          generate_release_notes: true

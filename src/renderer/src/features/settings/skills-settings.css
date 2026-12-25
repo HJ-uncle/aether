@@ -1,0 +1,69 @@
+/* Skills uses the shared resource list and modal rhythm; only its content
+   layouts live here so theme and control treatment stay consistent. */
+.settings-view.settings-view--skills { max-width: 760px; }
+.skills-row .resource-row__main { align-self: stretch; }
+.skills-row .resource-row__icon { align-self: flex-start; margin-top: 2px; }
+.skills-row__description { display: block; overflow: hidden; margin-top: 3px; color: var(--fg-muted); font-size: 12px; line-height: 1.5; text-overflow: ellipsis; white-space: nowrap; }
+.skills-row .resource-row__meta { gap: 10px; margin-top: 3px; }
+.skills-row.is-disabled .resource-row__copy strong { color: var(--fg-muted); }
+.skills-row .resource-row__main:hover .resource-row__copy strong { color: var(--accent); }
+
+.skills-import-summary { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 10px 2px; border: 0; border-radius: var(--radius); background: transparent; color: var(--fg-muted); font-family: var(--font-ui); text-align: left; cursor: pointer; }
+.skills-import-summary > svg { flex: none; }
+.skills-import-summary > span { display: grid; flex: 1; gap: 3px; min-width: 0; }
+.skills-import-summary strong { overflow: hidden; color: var(--fg); font-size: 12px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.skills-import-summary > span > span { overflow: hidden; font-size: 11px; line-height: 1.5; text-overflow: ellipsis; white-space: nowrap; }
+.skills-import-summary:hover { color: var(--fg-strong); }
+.skills-import-summary:focus-visible { outline: 2px solid var(--focus-ring-color); outline-offset: 2px; }
+
+.skills-history__toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin: 4px 0 12px; color: var(--fg-muted); font-size: 12px; }
+.skills-history__empty { padding: 6px 0 14px; }
+.skills-history-row { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 12px 0; border-top: 1px solid var(--border); }
+.skills-history-row > svg { flex: none; color: var(--fg-muted); }
+.skills-history-row > div { display: grid; flex: 1; gap: 3px; min-width: 0; }
+.skills-history-row strong { color: var(--fg); font-size: 12px; font-weight: 500; overflow-wrap: anywhere; }
+.skills-history-row span { color: var(--fg-muted); font-size: 11px; line-height: 1.55; overflow-wrap: anywhere; }
+.skills-history-row .btn { flex: none; }
+
+.skills-create-dialog .skills-create-body { min-height: 200px; font-family: var(--font-mono); font-size: 12px; line-height: 1.65; }
+.skills-create-overwrite { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 30px; color: var(--fg); font-size: 12px; line-height: 1.5; user-select: none; }
+.skills-create-overwrite > span { min-width: 0; overflow-wrap: anywhere; }
+
+.skills-import-drop { display: grid; justify-items: center; align-content: center; gap: 9px; min-width: 0; min-height: 176px; box-sizing: border-box; padding: 24px 16px; border: 1px dashed var(--border-strong); border-radius: var(--radius-panel); color: var(--fg-muted); text-align: center; }
+.skills-import-drop > strong { color: var(--fg); font-size: 13px; font-weight: 500; }
+.skills-import-drop > span { font-size: 12px; line-height: 1.5; }
+.skills-import-drop > .btn { margin-top: 4px; }
+.skills-import-drop.is-dragging { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 6%, transparent); }
+.skills-import-progress { display: grid; gap: 8px; min-width: 0; }
+.skills-import-progress__heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.skills-import-progress__heading strong { min-width: 0; color: var(--fg); font-size: 12px; font-weight: 500; overflow-wrap: anywhere; }
+.skills-import-progress__heading > span { flex: none; color: var(--fg-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.skills-import-progress progress { appearance: none; width: 100%; height: 4px; overflow: hidden; border: 0; border-radius: var(--radius-pill); background: var(--bg-control-subtle); }
+.skills-import-progress progress::-webkit-progress-bar { background: var(--bg-control-subtle); border-radius: var(--radius-pill); }
+.skills-import-progress progress::-webkit-progress-value { background: var(--accent); border-radius: var(--radius-pill); }
+.skills-import-progress p { margin: 0; color: var(--fg-muted); font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
+.skills-import-progress.is-failed p { color: var(--danger-fg); }
+.skills-import-progress.is-imported p { color: var(--ok-fg); }
+
+.skills-detail { display: grid; gap: 16px; min-width: 0; }
+.skills-detail__heading { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.skills-detail__heading > div { min-width: 0; }
+.skills-detail__heading strong { color: var(--fg-strong); font-size: 14px; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
+.skills-detail__content { margin: 0; padding: 16px 0 0; border-top: 1px solid var(--border); color: var(--fg); font: 12px/1.7 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.skills-detail__content:focus-visible { outline: 2px solid var(--focus-ring-color); outline-offset: 4px; border-radius: var(--radius); }
+.skills-detail__files ul { display: grid; gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; }
+.skills-detail__files li { display: flex; justify-content: space-between; gap: 16px; color: var(--fg-muted); font-size: 12px; line-height: 1.5; }
+.skills-detail__files li > span:first-child { display: flex; align-items: flex-start; gap: 8px; min-width: 0; color: var(--fg); overflow-wrap: anywhere; }
+.skills-detail__files li > span:first-child > svg { flex: none; margin-top: 1px; }
+.skills-detail__files li > span:first-child > span { min-width: 0; }
+.skills-detail__files li > span:last-child { flex: none; font-variant-numeric: tabular-nums; }
+.skills-detail-error { display: grid; justify-items: start; gap: 14px; }
+
+@container settings-body (max-width: 420px) {
+  .skills-row .resource-row__main { gap: 8px; }
+  .skills-row .resource-row__icon { flex-basis: 26px; height: 26px; }
+  .skills-row .resource-row__actions { gap: 6px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .skills-import-drop { transition: border-color var(--duration-fast) var(--ease-out), background var(--duration-fast) var(--ease-out); }
+}

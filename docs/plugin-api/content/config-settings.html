@@ -1,0 +1,271 @@
+<div class="learn-card">
+  <p class="learn-card__title">本页你将了解</p>
+  <ul>
+    <li>设置面板五大分组、16 个内置分区、可检索设置与 5 种过滤语法</li>
+    <li>外观、对话与执行（会话显示 / 防死循环保护 / 子代理并发）、模型委派的精确界面路径与生效方式</li>
+    <li>文件与搜索排除规则界面边界、临时过滤用法与多实例命令行启动</li>
+    <li><code>AE.md</code> / <code>AE.override.md</code> 落盘建议、合并顺序与热读取机制</li>
+  </ul>
+</div>
+
+<p>桌面端「设置」面板统一管理外观、引擎连接、模型委派、排除规则与扩展能力；项目指令文件则以自然语言向 AI 传达团队规范。编辑器、终端、Git、内置浏览器、快捷键与会话覆盖明细见 <a href="config-workbench.html">工作台偏好、快捷键与会话覆盖</a>。</p>
+
+<h2 id="settings-structure">设置面板五大分组与 16 个内置分区</h2>
+<p>可通过快捷键 <code>Ctrl+,</code>（macOS 为 <code>Cmd+,</code>）、左侧主导航底部「更多」菜单中的「设置」，或菜单栏「设置」打开设置面板（macOS 也可从屏幕顶部的「Aether → 设置…」进入）。</p>
+<p>面板分为五大分组共 16 个内置分区，历史分区路径（如 <code>files</code> / <code>search</code> / <code>knowledge</code> / <code>memory</code> / <code>codegraph</code> / <code>mcp</code> / <code>skills</code>）会自动映射至对应分区与子标签；插件声明的自定义设置会自动追加到「高级」分组内。</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>分组</th>
+      <th>内置分区（共 16 个）</th>
+      <th>核心配置能力</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td class="nowrap"><code>基础</code></td>
+      <td>个人账号、引擎管理、对话与执行、外观、应用更新</td>
+      <td>登录态与家庭子账号、本地/远端引擎与 <code>aether.json</code> 在线编辑、会话显示与高级执行策略（防死循环保护、子代理并发）、主题强调色、图形加速与桌面端版本</td>
+    </tr>
+    <tr>
+      <td class="nowrap"><code>文本编辑器</code></td>
+      <td>文本编辑器、终端</td>
+      <td>代码预览字体/字号/行高/缩进/换行/小地图，集成终端字体/行高/光标/滚动缓冲</td>
+    </tr>
+    <tr>
+      <td class="nowrap"><code>工作区</code></td>
+      <td>模型、文件与搜索、键盘</td>
+      <td>默认主模型与按用途指派模型、文件与搜索排除规则、快捷键录制</td>
+    </tr>
+    <tr>
+      <td class="nowrap"><code>功能</code></td>
+      <td>源代码管理、浏览器</td>
+      <td>自动获取远端更新开关与间隔、内置浏览器默认地址/缩放/视口/登录态保存/AI 开关及外部 Chrome/Edge 登录态复用</td>
+    </tr>
+    <tr>
+      <td class="nowrap"><code>高级</code></td>
+      <td>安全、知识与记忆、扩展服务、运行环境</td>
+      <td>当前会话安全模式与默认折叠的高级安全/网络防护及策略规则、知识库/长期记忆/<a href="ext-tools-cli.html#codegraph">代码索引</a>、外部服务（MCP）与技能管理、<a href="config-engine-ops.html#bundled-toolchains">本机工具链检测及托管 FFmpeg 管理</a></td>
+    </tr>
+  </tbody>
+</table>
+
+<h3 id="settings-search-filters">设置检索过滤语法</h3>
+<p>顶部搜索框内置 <strong>46 项</strong>可检索设置（37 项核心设置 + 9 项浏览器设置），搜索栏右侧还提供「仅显示已修改设置」开关（等价于 <code>@modified</code>，仅跟踪部分桌面端本地与浏览器偏好，不含独立保存的更新偏好）。搜索框支持关键词与 5 种前缀组合筛选：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>过滤前缀</th>
+      <th>作用</th>
+      <th>示例</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td class="nowrap"><code>@modified</code></td>
+      <td>仅列出当前偏离默认值的桌面本地与浏览器设置项（不含引擎远端配置）</td>
+      <td><code>@modified</code></td>
+    </tr>
+    <tr>
+      <td class="nowrap"><code>@user</code></td>
+      <td>仅筛选用户级全局设置项</td>
+      <td><code>@user 字体</code></td>
+    </tr>
+    <tr>
+      <td class="nowrap"><code>@workspace</code></td>
+      <td>仅筛选工作区相关设置项（文件排除、搜索排除与代码图索引）</td>
+      <td><code>@workspace exclude</code></td>
+    </tr>
+    <tr>
+      <td class="nowrap"><code>@id:&lt;片段&gt;</code></td>
+      <td>按设置唯一标识模糊或精确匹配</td>
+      <td><code>@id:files.exclude</code></td>
+    </tr>
+    <tr>
+      <td class="nowrap"><code>@tag:&lt;片段&gt;</code></td>
+      <td>按设置内置关键词标签过滤（如 <code>gpu</code>、<code>security</code>、<code>mcp</code>）</td>
+      <td><code>@tag:security</code></td>
+    </tr>
+  </tbody>
+</table>
+
+<h2 id="common-settings">外观、对话与应用级设置</h2>
+
+<h3 id="app-updates">应用更新</h3>
+<p>在「设置 → 基础 → 应用更新」查看当前桌面端版本。构建未配置更新源时，在线更新停用，「检查更新」不可用，也不会显示更新偏好。这不代表已安装最新版本。</p>
+<p>支持在线更新的构建默认使用稳定版通道，开启自动检查、自动下载和退出时自动安装。也可切换到测试版。例如，想自行选择下载时间，可关闭「自动下载更新」，发现新版本后再点「下载更新」。</p>
+<ul>
+  <li>本机更新版只提供稳定版。首次使用需安装一次绑定本机更新源的签名版本，之后可原地升级，无需先卸载。请保持「更新通道」为「稳定版」；开启自动检查后，新版本发布或服务重连时会检查更新。若没有收到通知，可在服务启动后点击「检查更新」。普通发行版不会自动连接本机服务。</li>
+  <li>下载期间可查看进度或取消下载。验证通过后可「重启并安装」，重启前请保存工作。若已关闭自动安装，「退出时安装」会重新开启该偏好。若安装暂缓，请根据提示处理后重试。</li>
+  <li>自动安装需要与当前版本匹配的回退包和可核实的数据兼容声明。无法确认本地引擎的数据格式、迁移未完成或需要不可逆迁移时，不会自动安装。若上次安装或回滚结果不明，请先核对实际版本及数据，不要反复安装。</li>
+  <li>更新失败时查看状态说明，解决问题后重新检查。更新偏好与项目、引擎设置分开保存。</li>
+</ul>
+<p>桌面外观与本地偏好原子写入桌面用户数据目录的 <code>settings.json</code>（文件损坏时自动回退默认值）；模型与子代理相关配置实时同步至当前连接的引擎。下表列出日常最常调整的设置项及精确入口：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>设置项与标识</th>
+      <th>界面路径</th>
+      <th>默认值</th>
+      <th>生效方式与行为说明</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>主题<span class="cell-sub">搜索名「颜色主题」· <code class="code-wrap">aether.appearance.theme</code></span></td>
+      <td>设置 → 基础 → 外观</td>
+      <td class="nowrap"><code>system</code></td>
+      <td><strong>实时生效</strong>；可选 <code>system</code>（跟随系统）、<code>dark</code>、<code>light</code></td>
+    </tr>
+    <tr>
+      <td>强调色<span class="cell-sub"><code class="code-wrap">aether.appearance.accent</code></span></td>
+      <td>设置 → 基础 → 外观</td>
+      <td class="nowrap"><code>blue</code></td>
+      <td><strong>实时生效</strong>；6 种预设（<code>blue</code> / <code>purple</code> / <code>pink</code> / <code>orange</code> / <code>green</code> / <code>graphite</code>）或 <code>custom</code> 自定义 <code>#RGB</code> / <code>#RRGGBB</code>（默认 <code>#4b95f1</code>）</td>
+    </tr>
+    <tr>
+      <td>图形加速<span class="cell-sub"><code class="code-wrap">aether.graphicsMode</code></span></td>
+      <td>设置 → 基础 → 外观</td>
+      <td>Windows <code>software</code><span class="cell-sub">其他平台 <code>auto</code></span></td>
+      <td><strong>下次启动生效</strong>；可选 <code>auto</code> / <code>enabled</code> / <code>software</code>；环境变量 <code>AETHER_ENABLE_GPU</code> 优先级更高（见 <a href="config-engine-ops.html#graphics-and-diagnostics">图形容错与恢复</a>）</td>
+    </tr>
+    <tr>
+      <td>视觉效果<span class="cell-sub"><code class="code-wrap">aether.visualEffects</code></span></td>
+      <td>设置 → 基础 → 外观</td>
+      <td class="nowrap"><code>auto</code></td>
+      <td><strong>实时生效</strong>；可选 <code>auto</code> / <code>full</code> / <code>reduced</code> / <code>solid</code>（中文标签为<strong>「实色」</strong>）；软件渲染或系统开启「减少透明度」时自动降级为「实色」</td>
+    </tr>
+    <tr>
+      <td>显示会话用量<span class="cell-sub"><code class="code-wrap">aether.conversationUsage</code></span></td>
+      <td>设置 → 基础 → 对话与执行</td>
+      <td class="nowrap"><code>true</code></td>
+      <td><strong>实时生效</strong>；控制会话顶部和每轮回复的 Token 用量与任务耗时展示。底部省略无数据的字段；弹层可查看输入、缓存与输出用量。关闭后仅保留超过 30 分钟的耗时。详见<a href="workflow.html#turn-output-measurement">「本次问答」用量与耗时</a></td>
+    </tr>
+    <tr>
+      <td>下一步建议<span class="cell-sub"><code class="code-wrap">aether.nextStepRecommendations</code></span></td>
+      <td>设置 → 基础 → 对话与执行</td>
+      <td class="nowrap"><code>true</code></td>
+      <td><strong>实时生效</strong>；回答结束后调用轻任务模型生成 0–3 条下一步追问建议，支持悬停预览、一键发送或填入编辑</td>
+    </tr>
+    <tr>
+      <td>默认与委派模型<span class="cell-sub"><code>aether.models.default</code></span></td>
+      <td>设置 → 工作区 → 模型</td>
+      <td class="nowrap">跟随引擎默认</td>
+      <td><strong>实时生效</strong>；可在「按用途指派」设定子代理与轻任务模型，并在图片/视频/音频分组中指派 5 类媒体委派。注意 <code class="code-wrap">SUBAGENT_DEFAULT_MODEL</code> 优先于界面子代理指派，界面轻任务优先于 <code class="code-wrap">VISION_PROXY_MODEL</code></td>
+    </tr>
+    <tr>
+      <td>防死循环保护</td>
+      <td>设置 → 基础 → 对话与执行 → 高级执行策略</td>
+      <td>自动提醒换思路（默认）</td>
+      <td>连接远端时只读。本地管理员可选择「不干预」「自动提醒换思路（默认）」或「自动限制重复操作」。当前引擎保存选择，适用于当前引擎的所有会话的下一次任务，不改变进行中的任务。旧引擎不支持时控件不可用。</td>
+    </tr>
+    <tr>
+      <td>子代理并发数量<span class="cell-sub"><code class="code-wrap">aether.subagents.concurrency</code></span></td>
+      <td>设置 → 基础 → 对话与执行 → 高级执行策略</td>
+      <td class="nowrap"><code>5</code></td>
+      <td><strong>实时生效</strong>；每个主会话并行执行的子代理上限，下拉预设 <code>1</code>–<code>16</code>（超出排队），仅作用于当前引擎内存，<strong>重启引擎后恢复默认 <code>5</code></strong></td>
+    </tr>
+  </tbody>
+</table>
+
+<h3 id="loop-protection">防死循环保护</h3>
+<p>例如，Agent 重复读取同一内容而没有新进展时，「不干预」不额外干预，「自动提醒换思路（默认）」会提醒 Agent 调整方法，「自动限制重复操作」还可能暂停反复无进展的操作，但不因重复次数结束整轮任务。例如，同一文件的重复操作被暂停后，Agent 仍可检查其他文件。所有模式均保留权限审批、防重复写入、上下文容量和显式预算限制。</p>
+<ul>
+  <li>选择后自动保存，新任务使用新设置。点击「恢复默认」可切回默认选项。防死循环保护和子代理并发数量分别保存。一项保存失败时，可按该项提示重试，不影响另一项的使用。</li>
+  <li>继续原任务时，引擎从最近的有效检查点恢复原模式和未确认的操作，补发尚未确认送达的治理提醒。</li>
+  <li>普通文本写入异常时，引擎会尝试核实落盘内容。单项操作结果不明不会单独导致整轮回复失败，也不代表该操作已成功。例如，文件被其他人修改后，Agent 可读取最新版本并重新规划编辑，不能直接重放原写入。写入或删除结果仍不明时，请逐个读取目标核实状态，不要直接重试。权限不足或一般读取失败不能证明文件已删除。</li>
+</ul>
+
+<h3 id="exclude-patterns">文件与搜索排除规则</h3>
+<p>文件排除（<code>files.exclude</code>）与搜索排除（<code>search.exclude</code>）均在「设置 → 工作区 → 文件与搜索」统一维护。两边均支持新增/删除模式及右侧开关切换「已排除 / 不排除」，写入本机用户设置并<strong>实时生效</strong>。</p>
+<ul>
+  <li><strong>默认 <code>files.exclude</code>（6 项）</strong>：<code>**/.git</code>、<code>**/.svn</code>、<code>**/.hg</code>、<code>**/.jj</code>、<code>**/.DS_Store</code>、<code>**/Thumbs.db</code>。</li>
+  <li><strong>默认 <code>search.exclude</code>（3 项）</strong>：<code>**/node_modules</code>、<code>**/bower_components</code>、<code>**/*.code-search</code>。</li>
+  <li><strong>叠加与显式放行</strong>：全文检索会自动合并两张表（同名模式以 <code>search.exclude</code> 为准）。不支持 <code>!</code> 前缀反排除语法；如需把已排除项（如 <code>**/node_modules</code>）重新放回检索范围，请将该条规则右侧开关切为「不排除」（配置中对应设为 <code>false</code>）。目录命中排除时整棵子树都会跳过。</li>
+</ul>
+
+<div class="callout">
+  <p class="callout__title">当前作用域说明与单次搜索临时过滤</p>
+  <p>当前桌面设置页仅编辑本机<strong>用户级</strong>排除规则，尚未提供在设置页切换到单工作区作用域的控件。如果只想临时缩小某一次搜索的范围，可在右侧「文件」页签的搜索面板点击 <code>⋯</code>（切换文件过滤），直接填写「包含 / 排除」规则，仅对当前搜索即时生效。</p>
+</div>
+
+<pre><code class="language-json">{
+  "filesExclude": {
+    "**/.git": true,
+    "**/.DS_Store": true,
+    "**/dist": true
+  },
+  "searchExclude": {
+    "**/node_modules": false,
+    "**/coverage": true,
+    "**/*.min.js": true
+  }
+}</code></pre>
+
+<h3 id="keybindings">快捷键定制速览</h3>
+<p>在「设置 → 工作区 → 键盘」（或顶部菜单「设置 → 外观与键盘 → 键盘快捷键」）可直接录制按键、检测冲突、清除绑定或恢复默认，实时生效且无需手动编辑 JSON 文件。完整默认键位与规则见 <a href="config-workbench.html#keybindings-reference">快捷键默认表与定制规则</a>。</p>
+
+<h3 id="engine-and-instances">离线引擎与多实例启动</h3>
+<p>在「设置 → 基础 → 引擎管理」可切换本地内置引擎与远端引擎、配置首选端口（默认 <code>12323</code>）、导入本地 <code>.tgz</code> 离线运行包，或在「配置摘要 → 查看配置与来源」排查配置层级（运维详情见 <a href="config-engine-ops.html">引擎管理、运维监控与故障恢复</a>）。</p>
+<p>桌面端默认启用单实例锁，避免多窗口争抢数据目录：不带参数直接启动桌面客户端可执行文件（或双击图标）始终回到默认实例。如需同时并行多个完全隔离的环境，可在终端启动桌面客户端时传入多实例参数：</p>
+
+<pre><code class="language-bash"># 以下参数传给桌面端可执行文件 aether
+# 不带参数启动：打开或唤起已运行的默认桌面实例
+aether
+
+# 每次生成一个全新的临时隔离实例（独立用户数据、设置、凭据与运行时）
+aether --new-instance
+
+# 启动具名隔离实例（首字符须为字母或数字，总长 1–64 位，可含点/下划线/连字符）；若同时传 --new-instance 则后者优先
+aether --aether-instance=review-sandbox</code></pre>
+
+<p>多实例运行时，每个实例的数据目录独立隔离在 <code>&lt;userData&gt;/instances/&lt;id&gt;/</code> 下，但共享跨进程端口租约机制，本机内置引擎会自动避让已占用端口，不会冲突。</p>
+
+<div class="callout">
+  <p class="callout__title">运行边界提示</p>
+  <p>右侧只读代码预览器不会自动启动跨文件 TypeScript 语言服务（LSP），需跳转定义或类型重构请配合外部 IDE。当前版本没有客户端在线自动更新器、界面多语言切换器、独立应用内网络代理界面或遥测开关。</p>
+</div>
+
+<h2 id="instruction-files">分层项目指令文件（AE.md / AGENTS.md）</h2>
+<p>项目指令文件以自然语言向 AI 阐明仓库结构、必跑验证、编码约定与禁忌事项。指令加载独立于 <code>.ae/aether.json</code> 信任白名单，并受 <code>projectDocMaxBytes</code> 字节上限保护，避免仓库用超大文档占满上下文。</p>
+
+<div class="callout">
+  <p class="callout__title">推荐文件落盘位置与生效方式</p>
+  <p>团队共享规范建议建在项目根目录 <code>AE.md</code>（或 <code>.ae/AE.md</code>）并提交 Git；个人覆盖文件与主文件同目录（根目录配 <code>AE.override.md</code>，<code>.ae/AE.override.md</code> 需 <code>.ae/AE.md</code> 存在才生效）并加入 <code>.gitignore</code>；跨项目习惯写 <code>~/.aether/AE.md</code>，保存后下一轮<strong>热读取</strong>。</p>
+</div>
+
+<h3 id="instruction-precedence">单目录查找优先级</h3>
+<p>每个目录最多选中一份最优先的非空 Markdown 文件，按以下顺序由高到低查找：</p>
+<ol>
+  <li><code>AE.override.md</code>（最高优先级，适合个人本地临时覆盖，建议加入 <code>.gitignore</code>）；</li>
+  <li><code>AE.md</code>（团队标准项目指令文件，推荐纳入版本控制）；</li>
+  <li><strong>后备文件名及各自覆盖版</strong>：按 <code>projectDocFallbackFilenames</code> 列表顺序逐个检查 <code>&lt;名称&gt;.override.md</code> 再检查 <code>&lt;名称&gt;.md</code>。默认顺序为 <code>AGENTS.override.md</code> → <code>AGENTS.md</code> → <code>.agents.override.md</code> → <code>.agents.md</code> → <code>CLAUDE.override.md</code> → <code>CLAUDE.md</code>。</li>
+</ol>
+
+<h3 id="instruction-merge">跨目录合并顺序、截断与热读取</h3>
+<p>面对 Monorepo 或多层子包仓库时，Aether 按「由外到内、局部细化」顺序叠加多份指令：</p>
+<ol>
+  <li>用户全局目录 <code>~/.aether/</code> 下的指令文件；</li>
+  <li>项目根目录的指令：若 <code>.ae/AE.md</code> 存在，先查 <code>.ae/AE.override.md</code>，再查 <code>.ae/AE.md</code>。只有读到非空内容时，才跳过根目录的 <code>AE.override.md</code> 和 <code>AE.md</code>；若两份都没有非空内容，则按上节顺序查找根目录指令。若 <code>.ae/AE.md</code> 不存在，则先兼容查找 <code>.aether/AE.md</code>，再查根目录；</li>
+  <li>从工作区根目录沿子目录路径向下，直至当前工作目录沿线的各层子目录指令文件（每层最多选一份，越靠近当前子目录越靠后；配置摘要仅展示工作区根目录解析结果）。</li>
+</ol>
+<p>合并后的正文总字节上限由 <code>projectDocMaxBytes</code> 控制（配置范围 1 KiB–1 MiB，默认 <strong>32 KiB</strong>，不含引擎注入的来源标题）。触及上限时按 UTF-8 字节截断并停止加载后续层，长手册建议拆分为 <a href="ext-skills.html">Skills 技能</a>。</p>
+<p>每次对话请求前都会<strong>热读取</strong>最新磁盘内容，修改保存后下一轮对话即刻生效，无需重启应用或引擎。</p>
+
+<pre><code class="language-markdown"># 团队工程约定
+
+## 必跑验证
+- 修改业务逻辑后运行单元测试与类型检查。
+- 涉及公共接口或配置项调整时同步更新对应参考文档。
+
+## 编码边界
+- 不直接硬编码主题颜色，统一使用设计令牌变量。
+- 不要在未确认的情况下删除用户既有数据文件。</code></pre>
+
+<div class="callout callout--pitfall">
+  <p class="callout__title">注意</p>
+  <p>Aether <strong>不支持</strong>在项目配置或指令文件中编写任意 Shell Hook 脚本。如需监听会话生命周期、拦截工具调用或运行受控后台周期任务，请使用带显式权限声明的 Aether 插件，参见 <a href="events.html">事件与后台任务</a> 与 <a href="permissions.html">权限管理</a>。</p>
+</div>

@@ -1,0 +1,127 @@
+<p>用 JSON 描述表单和内容，由 Aether 渲染主题、输入和按钮。适合设置和小型操作页面；需要自定义图表、复杂交互时使用 Webview。</p>
+<h2 id="page-declaration">页面声明</h2>
+<pre><code class="language-json">{ &quot;id&quot;: &quot;preferences&quot;, &quot;title&quot;: &quot;报告设置&quot;, &quot;kind&quot;: &quot;native&quot;, &quot;entry&quot;: &quot;ui/preferences.json&quot;, &quot;tools&quot;: [&quot;save&quot;] }
+</code></pre>
+<p><code>ui/preferences.json</code>：</p>
+<pre><code class="language-json">{
+  &quot;version&quot;: 1,
+  &quot;root&quot;: {
+    &quot;type&quot;: &quot;stack&quot;,
+    &quot;children&quot;: [
+      { &quot;type&quot;: &quot;heading&quot;, &quot;text&quot;: &quot;报告设置&quot; },
+      { &quot;type&quot;: &quot;input&quot;, &quot;bind&quot;: &quot;title&quot;, &quot;label&quot;: &quot;报告标题&quot;, &quot;value&quot;: &quot;检查报告&quot; },
+      { &quot;type&quot;: &quot;checkbox&quot;, &quot;bind&quot;: &quot;includeDetails&quot;, &quot;label&quot;: &quot;包含详情&quot;, &quot;value&quot;: true },
+      { &quot;type&quot;: &quot;button&quot;, &quot;label&quot;: &quot;保存&quot;, &quot;variant&quot;: &quot;primary&quot;, &quot;action&quot;: {
+        &quot;tool&quot;: &quot;save&quot;, &quot;args&quot;: { &quot;title&quot;: { &quot;$field&quot;: &quot;title&quot; }, &quot;details&quot;: { &quot;$field&quot;: &quot;includeDetails&quot; } }
+      } }
+    ]
+  }
+}
+</code></pre>
+<p>此例需要在清单中声明 <code>save</code> 工具。操作返回值会以格式化 JSON 显示在页面底部的只读结果区，出错时展示错误信息；修改原生页面 JSON 后，点击「插件 → 开发模式」顶部标题栏的<strong>「重新读取本地插件」</strong>即可立即查看效果。</p>
+<div class="callout">
+  <p class="callout__title">提示：显式声明 <code>tools</code> 白名单</p>
+  <p>在 <code>contributes.pages</code> 中声明 <code>kind: "native"</code> 页面时，建议始终显式写出 <code>"tools": [...]</code>（无需调用工具时写 <code>"tools": []</code>），以确保按钮 <code>action.tool</code> 调用与权限校验行为明确可预期。</p>
+</div>
+<h2 id="components">组件目录</h2>
+<table>
+<thead>
+<tr>
+<th><code>type</code></th>
+<th>用途</th>
+<th>常用属性</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>text</code></td>
+<td>正文</td>
+<td><code>text</code></td>
+</tr>
+<tr>
+<td><code>heading</code></td>
+<td>标题</td>
+<td><code>text</code></td>
+</tr>
+<tr>
+<td><code>markdown</code></td>
+<td>只读 Markdown</td>
+<td><code>text</code>；不加载其中的图片或提供外链操作</td>
+</tr>
+<tr>
+<td><code>image</code></td>
+<td>图片</td>
+<td><code>src, alt</code>；<code>src</code> 使用 PNG/JPEG/WebP/GIF 的 base64 data URL</td>
+</tr>
+<tr>
+<td><code>divider</code></td>
+<td>分隔线</td>
+<td>无</td>
+</tr>
+<tr>
+<td><code>stack</code></td>
+<td>纵向布局</td>
+<td><code>children, label?</code></td>
+</tr>
+<tr>
+<td><code>row</code></td>
+<td>横向布局</td>
+<td><code>children, label?</code></td>
+</tr>
+<tr>
+<td><code>card</code></td>
+<td>分组容器</td>
+<td><code>children, label?</code></td>
+</tr>
+<tr>
+<td><code>input</code></td>
+<td>单行文本</td>
+<td><code>bind, label, value?, placeholder?</code></td>
+</tr>
+<tr>
+<td><code>textarea</code></td>
+<td>多行文本</td>
+<td><code>bind, label, value?, placeholder?</code></td>
+</tr>
+<tr>
+<td><code>select</code></td>
+<td>选择项</td>
+<td><code>bind, label, value?, options</code></td>
+</tr>
+<tr>
+<td><code>checkbox</code></td>
+<td>开关</td>
+<td><code>bind, label, value?</code>，值为布尔值</td>
+</tr>
+<tr>
+<td><code>button</code></td>
+<td>执行动作</td>
+<td><code>label, action, variant?</code></td>
+</tr>
+</tbody></table>
+<p>所有组件可选 <code>id</code>（1–80 字符）。输入类控件（<code>input</code>、<code>textarea</code>、<code>select</code>、<code>checkbox</code>）未提供 <code>bind</code> 时会呈只读禁用态，<code>bind</code> 是当前页面字段名而非自动保存的配置键；<code>button</code> 未提供 <code>action</code> 时会置灰禁用。</p>
+<h2 id="bindings">字段绑定</h2>
+<p><code>bind</code> 在整个页面内必须唯一，使用字母开头的字母、数字、下划线，最多 64 字符，不使用 <code>constructor</code>、<code>prototype</code>。文本输入和下拉值为字符串，勾选值为布尔值；初始 <code>value</code> 也接受有限数值。</p>
+<pre><code class="language-json">{ &quot;type&quot;: &quot;select&quot;, &quot;bind&quot;: &quot;format&quot;, &quot;label&quot;: &quot;格式&quot;, &quot;value&quot;: &quot;markdown&quot;, &quot;options&quot;: [
+  { &quot;label&quot;: &quot;Markdown&quot;, &quot;value&quot;: &quot;markdown&quot; },
+  { &quot;label&quot;: &quot;纯文本&quot;, &quot;value&quot;: &quot;text&quot; }
+] }
+</code></pre>
+<p><code>value</code> 是初始值。<code>{ &quot;$field&quot;: &quot;format&quot; }</code> 必须为单键对象且引用同页已声明的 <code>bind</code>，在执行动作时替换为字段当前值，也可用于嵌套参数；不支持表达式计算或执行 JavaScript。</p>
+<h2 id="actions">动作</h2>
+<p><code>action</code> 在 <code>tool</code>（1–32 字符）与 <code>command</code>（1–48 字符）中二选一，两者均可附带可选 <code>args</code> 与 <code>$field</code>（<code>command</code> 指向 <code>tool</code> 命令时生效，指向 <code>page</code> 命令时忽略 <code>args</code>）；<code>args</code> 禁止 <code>__proto__</code>、<code>constructor</code>、<code>prototype</code> 键名：</p>
+<pre><code class="language-json">{ &quot;type&quot;: &quot;button&quot;, &quot;label&quot;: &quot;生成报告&quot;, &quot;action&quot;: { &quot;tool&quot;: &quot;generate&quot;, &quot;args&quot;: { &quot;format&quot;: { &quot;$field&quot;: &quot;format&quot; } } } }
+</code></pre>
+<pre><code class="language-json">{ &quot;type&quot;: &quot;button&quot;, &quot;label&quot;: &quot;打开报告&quot;, &quot;action&quot;: { &quot;command&quot;: &quot;open-report&quot; } }
+</code></pre>
+<p>工具必须在页面 <code>tools</code> 白名单中，命令必须在本插件声明。<code>variant</code> 支持 <code>primary</code>、<code>secondary</code>、<code>danger</code>；未提供 <code>action</code> 的按钮会置灰禁用，动作执行期间控件暂时禁用，返回值以格式化 JSON 显示在页面底部只读结果区。</p>
+<h2 id="v2">Native 2.0 动态页面（<code>version: 2</code>）</h2>
+<p><code>version: 2</code> 在保持纯 JSON、零脚本执行边界的同时，补齐动态列表、状态回填与挂载自动取数能力：</p>
+<ul>
+  <li><strong>生命周期与状态</strong>：支持 <code>initialState</code>、<code>onMount</code> 自动加载、动作 <code>resultTarget</code> 回填状态与 <code>visibleWhen</code> 条件显隐。</li>
+  <li><strong>新增 8 类轻量组件</strong>：<code>list</code>（搜索列表与 <code>itemAction</code>）、<code>table</code>、<code>detail</code>、<code>tabs</code>、<code>badge</code>、<code>progress</code>、<code>actionPanel</code> 与 <code>streamMarkdown</code>（支持 <code>statusFrom</code> 状态条与 <code>cancellable</code> 宿主「停止生成」按钮）。</li>
+  <li><strong>受控真流式动作（<code>action.stream</code>）</strong>：<code>action</code> 新增 <code>{ &quot;stream&quot;: &quot;ai.run&quot; | &quot;agents.manage&quot;, &quot;args&quot;?: {...}, &quot;target&quot;: &quot;...&quot;, &quot;statusTarget&quot;?: &quot;...&quot;, &quot;finalTarget&quot;?: &quot;...&quot;, &quot;append&quot;?: boolean }</code>，复用引擎流式背压、JIT 授权与沙箱外可信审批卡片；必须在 <code>permissions.requested</code> 中声明对应能力，且禁止在 <code>onMount</code> 中直接触发流式能力。</li>
+  <li><strong>安全数据路径</strong>：参数支持 <code>$field</code>、<code>$state</code> 与 <code>$item</code> 安全路径读取（禁止原型链保留字段）；默认官方模板 <code>native-dashboard</code> 展示了完整用法。</li>
+</ul>
+<h2 id="limits">限制</h2>
+<p><code>version: 1</code> 保持原有静态表单行为完全兼容；<code>version: 2</code> 节点上限 512 个，列表与表格单屏默认展示前 100 条。两者均不支持任意 React 模块、JSX、脚本或 HTML 注入。</p>
+<p>用于 <code>markdownFences</code> 与 <code>toolRenderers</code> 的紧凑只读子集（<code>NativeFragment</code>）进一步收敛为最多 64 个节点、深度 ≤ 8，禁用 <code>onMount</code>、<code>action.stream</code> 与表单输入控件，失败时自动无感降级为宿主原生视图。</p>

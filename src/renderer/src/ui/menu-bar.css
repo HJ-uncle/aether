@@ -1,0 +1,103 @@
+/* The window controls must keep their size; commands move into a menu before
+   flex compression can turn Chinese labels into vertical text. */
+.menu-bar .menu-bar__brand,
+.menu-bar .menu-bar__trigger {
+  height: var(--control-h-lg);
+  line-height: 1.5;
+  align-items: center;
+  justify-content: center;
+}
+.menu-bar .menu-bar__trigger {
+  /* Native button line boxes differ from the adjacent flex brand label. */
+  display: inline-flex;
+}
+.menu-bar .menu-bar__brand {
+  min-width: 0;
+  padding-inline: var(--space-2);
+}
+@supports (text-box-trim: trim-both) and (text-box-edge: text) {
+  .menu-bar__brand-name,
+  .menu-bar__label {
+    /* Center font bounds rather than the uneven leading around Latin/CJK text. */
+    text-box-trim: trim-both;
+    text-box-edge: text;
+  }
+}
+.menu-bar .menu-bar__menus {
+  display: flex;
+  align-items: center;
+  align-self: stretch;
+  flex: 0 0 auto;
+  gap: var(--space-1);
+}
+.menu-bar .menu-bar__menu,
+.menu-bar .menu-bar__brand,
+.menu-bar .menu-bar__actions,
+.menu-bar .menu-bar__win,
+.menu-bar .menu-bar__action,
+.menu-bar .menu-bar__win-btn {
+  flex-shrink: 0;
+}
+.menu-bar .menu-bar__trigger,
+.menu-bar .account-menu__trigger {
+  white-space: nowrap;
+}
+.menu-bar .menu-bar__compact-trigger {
+  display: none;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+}
+.menu-bar__dropdown {
+  max-width: min(var(--menu-surface-max-width), calc(100vw - 16px));
+  max-height: calc(100vh - var(--titlebar-h) - 24px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+/* Title-bar menus already have a bordered opaque surface; a large drop shadow
+   makes adjacent levels read as a separate heavy panel. */
+.menu-bar__dropdown,
+.menu-bar__submenu {
+  box-shadow: none;
+  user-select: none;
+}
+.menu-bar__group-label {
+  padding: var(--space-2) var(--space-2) var(--space-1);
+  color: var(--fg-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.menu-bar__dropdown [role='group'] + [role='group'] {
+  margin-top: var(--space-1);
+  border-top: 1px solid var(--border);
+}
+.menu-bar__separator {
+  height: 0;
+  margin: var(--space-1) var(--space-2);
+  border-top: 1px solid var(--border);
+  background: none;
+}
+.menu-bar__item > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.menu-bar__item:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.menu-bar__item--danger { color: var(--danger-fg); }
+.menu-bar__submenu-arrow { margin-left: auto; color: var(--fg-muted); }
+
+@media (max-width: 1080px) {
+  .menu-bar .menu-bar__menus { display: none; }
+  .menu-bar .menu-bar__compact-trigger { display: inline-flex; }
+}
+@media (max-width: 680px) {
+  .menu-bar .menu-bar__brand { min-width: auto; padding: 0; }
+  .menu-bar .menu-bar__brand-name,
+  .menu-bar .account-menu__trigger > span:not(.account-avatar) { display: none; }
+  .menu-bar .menu-bar__actions { gap: var(--space-1); }
+}

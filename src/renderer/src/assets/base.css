@@ -1,0 +1,358 @@
+/**
+ * 基础层（Base）
+ *
+ * 只放「全局性」的样式：重置、元素默认值、焦点环、滚动条。
+ * 这里不定义任何具体的控件外观 —— 那属于 components.css。
+ *
+ * 焦点环由 :focus-visible 驱动；文本输入用鼠标聚焦时也需要提示。
+ * 一个输入区域只由一层绘制焦点环：独立控件自身，复合控件的外壳。
+ */
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+:root,
+[data-appearance='dark'] {
+  color-scheme: dark;
+}
+
+[data-appearance='light'] {
+  color-scheme: light;
+}
+
+body {
+  background: var(--bg-app);
+  color: var(--fg);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow: hidden;
+}
+
+button {
+  font-family: inherit;
+  font-size: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+  cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    color var(--duration-fast) var(--ease-out),
+    background-color var(--duration-fast) var(--ease-out),
+    border-color var(--duration-fast) var(--ease-out),
+    box-shadow var(--duration-fast) var(--ease-out),
+    opacity var(--duration-fast) var(--ease-out);
+}
+
+button:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+input,
+textarea,
+select {
+  font-family: inherit;
+  font-size: inherit;
+  /* 文本插入光标也吃强调色：与焦点环、选中态同一套交互语义 */
+  caret-color: var(--accent);
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--fg-faint);
+  opacity: 1;
+}
+
+/* 统一原生控件的 macOS 基础形态；业务组件仍可通过自己的 class 调整布局。
+   排除链必须包在 :where() 里归零优先级：这条是「基线」不是「强制」，
+   否则排除链的 (0,5,1) 会压过所有业务类的 border:none/background:transparent，
+   把内嵌在装饰容器里的输入框（设置搜索、命令面板等）套成「框中框」。 */
+select:where(:not(.monaco-editor *, .xterm *)),
+input:where(:not([type='checkbox'], [type='radio'], [type='file'], [type='range'], [type='color'], [type='hidden'], [type='button'], [type='submit'], [type='reset'], [type='image'], .inputarea, .xterm-helper-textarea, .monaco-editor *, .xterm *)),
+textarea:where(:not(.inputarea, .xterm-helper-textarea, .monaco-editor *, .xterm *)) {
+  min-height: var(--control-h);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-input);
+  color: var(--fg-strong);
+  transition:
+    background-color var(--duration-fast) var(--ease-out),
+    border-color var(--duration-fast) var(--ease-out),
+    box-shadow var(--duration-fast) var(--ease-out);
+}
+
+select:where(:not(.monaco-editor *, .xterm *)):hover,
+input:where(:not([type='checkbox'], [type='radio'], [type='file'], [type='range'], [type='color'], [type='hidden'], [type='button'], [type='submit'], [type='reset'], [type='image'], .inputarea, .xterm-helper-textarea, .monaco-editor *, .xterm *)):hover,
+textarea:where(:not(.inputarea, .xterm-helper-textarea, .monaco-editor *, .xterm *)):hover {
+  border-color: var(--border-strong);
+}
+
+/* 文本选区：强调色低饱和底 —— 全局着色范围的最后一块拼图，
+   让"选中"这件事在整个 IDE 里有一致的颜色语言 */
+::selection {
+  background: var(--selection-bg);
+}
+
+pre {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* ==================== 焦点环 ==================== */
+
+/* Monaco / xterm 自带焦点反馈；包括搜索框和输入代理，不叠加应用表单的环。 */
+:focus-visible:where(:not(.inputarea, .xterm-helper-textarea, .monaco-editor *, .xterm *)) {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* 内容型浮层仍把焦点环叠在原有层次之上；菜单本身是扁平材质，
+   焦点只保留一圈环，不能因为聚焦重新长出投影。 */
+.popover__panel:focus-visible,
+.modal:focus-visible {
+  box-shadow: var(--material-shadow), var(--material-highlight), var(--focus-ring);
+}
+
+.context-menu:focus-visible,
+.menu-bar__dropdown:focus-visible,
+.palette:focus-visible,
+.popover__panel:has(> [role='menu']):focus-visible,
+.popover__panel:has(> [role='listbox']):focus-visible,
+.popover__panel:has(> .resource-menu__items):focus-visible,
+.popover__panel:has(> .mcp-server-menu__actions):focus-visible,
+.popover__panel:has(> .composer-options__dd-menu):focus-visible {
+  outline: 1px solid var(--list-focus-outline);
+  outline-offset: -1px;
+  box-shadow: none;
+}
+
+/* 独立输入控件用一圈完整的边框和柔和外环。
+   复合输入框必须在组件中将环交给外壳，并清除内层控件的焦点阴影。 */
+.field__input:focus-visible,
+.palette__input:focus-visible,
+input:where(:not([type='checkbox'], [type='radio'], [type='file'], [type='range'], [type='color'], [type='hidden'], [type='button'], [type='submit'], [type='reset'], [type='image'], .inputarea, .xterm-helper-textarea, .monaco-editor *, .xterm *)):focus-visible,
+textarea:where(:not(.inputarea, .xterm-helper-textarea, .monaco-editor *, .xterm *)):focus-visible,
+select:where(:not(.monaco-editor *, .xterm *)):focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring);
+}
+
+/* ==================== 滚动条 ==================== */
+
+/*
+ * 全站滚动条统一为 0 占位悬浮机制：
+ * - 普通 DOM 容器隐藏原生 ::-webkit-scrollbar（width/height: 0），由 overlay-scrollbar.ts
+ *   在容器边缘挂载固定定位悬浮条，彻底不占布局宽度。
+ * - 默认隐藏，划过区域或滚动时显示 4px 圆角细条，悬停/拖拽滚动条时平滑放大至 8px 并提亮。
+ */
+::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
+}
+
+.overlay-scrollbar {
+  position: fixed;
+  z-index: var(--z-scrollbar);
+  opacity: 0;
+  pointer-events: auto;
+  cursor: default;
+  touch-action: none;
+  user-select: none;
+  -webkit-app-region: no-drag;
+  transition: opacity 180ms ease;
+}
+
+.overlay-scrollbar[hidden] {
+  display: none;
+}
+
+.overlay-scrollbar.is-visible,
+.overlay-scrollbar:hover,
+.overlay-scrollbar.is-dragging {
+  opacity: 1;
+}
+
+.overlay-scrollbar__thumb {
+  position: absolute;
+}
+
+.overlay-scrollbar--y .overlay-scrollbar__thumb {
+  inset: 0 0 auto 0;
+  width: 100%;
+}
+
+.overlay-scrollbar--x .overlay-scrollbar__thumb {
+  inset: 0 auto 0 0;
+  height: 100%;
+}
+
+.overlay-scrollbar__thumb::after {
+  content: '';
+  position: absolute;
+  border-radius: var(--radius-pill);
+  background: var(--scrollbar-thumb);
+  transition: width 140ms ease, height 140ms ease, background-color 140ms ease;
+}
+
+.overlay-scrollbar--y .overlay-scrollbar__thumb::after {
+  top: 2px;
+  bottom: 2px;
+  right: 2px;
+  width: 4px;
+}
+
+.overlay-scrollbar--x .overlay-scrollbar__thumb::after {
+  left: 2px;
+  right: 2px;
+  bottom: 2px;
+  height: 4px;
+}
+
+.overlay-scrollbar--y:hover .overlay-scrollbar__thumb::after,
+.overlay-scrollbar--y.is-dragging .overlay-scrollbar__thumb::after {
+  width: 7px;
+  background: var(--scrollbar-thumb-hover);
+}
+
+.overlay-scrollbar--x:hover .overlay-scrollbar__thumb::after,
+.overlay-scrollbar--x.is-dragging .overlay-scrollbar__thumb::after {
+  height: 7px;
+  background: var(--scrollbar-thumb-hover);
+}
+
+/* 深色主题下的浅色纸面容器（如 color-scheme: light 的表格预览）：
+ * 避免使用深色主题的浅色半透明滑块导致在白底上隐形。 */
+.overlay-scrollbar--light-surface {
+  --scrollbar-thumb: rgba(0, 0, 0, 0.24);
+  --scrollbar-thumb-hover: rgba(0, 0, 0, 0.42);
+}
+
+/* xterm 6 与 Monaco 使用 VS Code 同源的 .scrollbar > .slider 自绘轨道：
+ * 用 body 前缀 + !important 覆盖后加载的 xterm.css 规则；
+ * 默认隐藏但保留命中热区；划过区域、滚动或悬停轨道时显示 4px 细条，悬停/拖拽滑块时平滑放大到 7px。 */
+body .xterm .xterm-scrollable-element > .scrollbar {
+  opacity: 0 !important;
+  pointer-events: auto !important;
+  transition: opacity 180ms ease !important;
+}
+
+body .xterm .xterm-scrollable-element > .scrollbar.invisible {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+body .xterm:hover .xterm-scrollable-element > .scrollbar:not(.invisible),
+body .xterm.terminal-scrolling .xterm-scrollable-element > .scrollbar:not(.invisible),
+body .xterm .xterm-scrollable-element > .scrollbar:not(.invisible):hover {
+  opacity: 1 !important;
+  pointer-events: auto !important;
+}
+
+body .xterm .xterm-scrollable-element > .scrollbar > .slider,
+body .monaco-scrollable-element > .scrollbar > .slider {
+  box-sizing: border-box !important;
+  border-inline: 5px solid transparent !important;
+  border-block: 2px solid transparent !important;
+  border-radius: var(--radius-pill) !important;
+  background-clip: padding-box !important;
+  transition: border-width 140ms ease, background-color 140ms ease !important;
+}
+
+body .xterm .xterm-scrollable-element > .scrollbar.horizontal > .slider,
+body .monaco-scrollable-element > .scrollbar.horizontal > .slider {
+  border-inline: 2px solid transparent !important;
+  border-block: 5px solid transparent !important;
+}
+
+body .xterm .xterm-scrollable-element > .scrollbar:hover > .slider,
+body .xterm .xterm-scrollable-element > .scrollbar.active > .slider,
+body .monaco-scrollable-element > .scrollbar:hover > .slider,
+body .monaco-scrollable-element > .scrollbar.active > .slider {
+  border-inline-width: 3.5px !important;
+}
+
+body .xterm .xterm-scrollable-element > .scrollbar.horizontal:hover > .slider,
+body .xterm .xterm-scrollable-element > .scrollbar.horizontal.active > .slider,
+body .monaco-scrollable-element > .scrollbar.horizontal:hover > .slider,
+body .monaco-scrollable-element > .scrollbar.horizontal.active > .slider {
+  border-inline-width: 2px !important;
+  border-block-width: 3.5px !important;
+}
+
+/* 单轴区域从首帧就不预留滚动条空间，浮动轨道由 horizontal-scrollbar.ts 管理。 */
+[data-scroll-axis='x'] {
+  scrollbar-width: none;
+}
+
+[data-scroll-axis='x']::-webkit-scrollbar {
+  height: 0;
+}
+
+/* Alpha渐隐让边缘内容融入所在表面，适配不同主题；不增加命中层和布局宽度。
+   只有仍有内容的物理边缘渐隐，独立于悬停时才出现的2px滚动条。 */
+[data-scroll-axis='x'][data-scroll-edges] {
+  --scroll-fade-left: 0px;
+  --scroll-fade-right: 0px;
+  mask-image: linear-gradient(to right,
+    transparent, var(--fg) var(--scroll-fade-left),
+    var(--fg) calc(100% - var(--scroll-fade-right)), transparent);
+  mask-mode: alpha;
+  mask-repeat: no-repeat;
+  mask-size: 100% 100%;
+}
+[data-scroll-axis='x']:is([data-scroll-edges='left'], [data-scroll-edges='both']) {
+  --scroll-fade-left: min(var(--horizontal-scroll-fade-width), 20%);
+}
+[data-scroll-axis='x']:is([data-scroll-edges='right'], [data-scroll-edges='both']) {
+  --scroll-fade-right: min(var(--horizontal-scroll-fade-width), 20%);
+}
+
+.horizontal-scrollbar {
+  position: fixed;
+  z-index: var(--z-scrollbar);
+  height: 12px;
+  pointer-events: none;
+  cursor: default;
+  touch-action: none;
+  user-select: none;
+  -webkit-app-region: no-drag;
+}
+.horizontal-scrollbar[hidden] { display: none; }
+.horizontal-scrollbar__thumb {
+  position: absolute;
+  inset: 0 auto 0 0;
+  height: 100%;
+  min-width: 24px;
+  pointer-events: auto;
+}
+.horizontal-scrollbar__thumb::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 2px;
+  border-radius: var(--radius-pill);
+  background: var(--scrollbar-thumb);
+  transition: height 140ms ease, background-color 140ms ease;
+}
+.horizontal-scrollbar:hover .horizontal-scrollbar__thumb::after,
+.horizontal-scrollbar:focus-visible .horizontal-scrollbar__thumb::after,
+.horizontal-scrollbar.is-dragging .horizontal-scrollbar__thumb::after {
+  height: 5px;
+  background: var(--scrollbar-thumb-hover);
+}

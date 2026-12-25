@@ -1,0 +1,9 @@
+# Keep byte-exact patch assets untouched by Git line-ending conversion.
+engine/scripts/patches/** -text
+*.exe binary
+*.ico binary
+*.icns binary
+*.png binary
+*.node binary
+*.wasm binary
+*.sha256 text eol=lf

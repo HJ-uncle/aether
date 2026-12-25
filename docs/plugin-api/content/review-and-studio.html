@@ -1,0 +1,97 @@
+<div class="learn-card">
+  <p class="learn-card__title">本页你将了解</p>
+  <ul>
+    <li>运行中「立即补充」与「下一轮」队列的界面入口与控制操作</li>
+    <li>用户消息 6 项悬停操作、仅「回退文件」撤回磁盘改动，以及多选对话入口</li>
+    <li>右侧「成果」页签 4 种改动评审视角、工作台快捷模板与会话深链接打开方式</li>
+    <li>全屏图片查看与标注编辑器工具栏及输出按钮</li>
+  </ul>
+</div>
+
+<p>在长任务推进与多模态制作中，你常需要边跑边补充指引、精准撤回某轮文件修改，或在图上圈出修改位置指导改图。本页给出这些进阶功能的完整界面路径。</p>
+
+<h2 id="followup-and-queue">运行中补充与「下一轮」队列</h2>
+<ul>
+<li>每个阶段从第一次工具调用起就默认收起，只显示一行摘要。点击摘要可查看执行记录；手动展开后，同一阶段新增工具调用不会自动收起列表。</li>
+<li>开启<a href="config-workbench.html#conversation-task-mode">任务模式</a>时，任务清单显示在<strong>「过程」</strong>底部，位于执行记录之后。运行结束后可重新展开「过程」，查看任务状态、优先级和说明。</li>
+<li>关闭任务模式不会禁用计划。执行记录按时间顺序显示，本轮回复底部的「任务清单」默认收起，显示完成数量和当前步骤。点击标题可展开所有任务，按原顺序查看标题和状态。运行结束后清单消失。</li>
+<li>开启任务模式且计划分为目标和步骤时，清单只按一级目标统计完成情况。展开目标可查看二级步骤及已有的进展和结果。没有层级的旧计划仍按原顺序平铺显示。</li>
+<li>开启任务模式后，展开目标还可查看子代理、工具调用、协作消息和文件变更。这里只列出已有记录中能明确关联到该目标或其步骤的内容，不推测归属。未关联的记录仍保留在原处。若文件变更加载失败，可点击「重新加载文件变更」。</li>
+<li>运行中也可以输入、粘贴图片或添加附件。图片会先显示预览，准备期间可以继续输入或移除附件。使用支持独立存储的本地引擎时，新添加的附件存入会话目录，不必等待项目的 Git 操作；远端和旧版引擎仍可能需要等待工作区就绪。</li>
+<li>例如，在已打开且没有任务运行的普通对话中，粘贴截图并输入问题后，若看到自动发送提示，可按 <kbd>Enter</kbd> 等附件就绪后自动发送。等待时可点<strong>「取消发送」</strong>，编辑草稿也会取消自动发送。如果添加失败，草稿会保留，请选择<strong>「重试」</strong>或<strong>「移除」</strong>，确认后再发送。</li>
+</ul>
+<p>按 <strong>Enter</strong> 或点提交按钮，消息按当前<strong>「发送方式」</strong>投递。本地会话添加附件后默认保持<strong>「立即补充」</strong>，提交工作区文件引用；使用远端连接、远端上传的附件或引擎不支持附件立即补充时，会自动切到<strong>「排到下一轮」</strong>。草稿为空且无已就绪附件时显示<strong>「停止任务」</strong>，不受待传或失败附件影响；有文字或可发送附件时切为提交按钮。</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>发送方式</th>
+      <th>触发时机与异常处理</th>
+      <th>适用场景与控制能力</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td class="nowrap">立即补充</td>
+      <td>沿用当前任务的模型和配置。提交后显示<strong>「排队中，将在本步后加入」</strong>，不表示 AI 已读；正式消息会替换临时气泡。确认归属后，补充要求随原问题计入同一轮。展开「过程」可按顺序查看补充和协作消息，收起时两者一起隐藏，原问题和最终回复仍可见。短协作消息直接显示，长消息可展开。导出本轮会包含补充和协作消息；从原问题删除本轮也会一并删除这些记录，不会删除已生成的文件。发送失败时保留未改动的草稿。</td>
+      <td>当前任务需要补充一条边界条件，但不想中止已完成的工作。</td>
+    </tr>
+    <tr>
+      <td class="nowrap">排到下一轮</td>
+      <td>暂存到输入栏上方的<strong>「下一轮」</strong>队列条（单会话上限 <strong>100 条</strong>）。上一轮成功且未暂停时自动发送，默认合并，也可切换为逐条发送。上一轮未成功时，需确认后恢复待发。</td>
+      <td>支持<strong>「暂停待发 / 恢复待发」</strong>、异常时自动复核回执、<strong>「核对并重试」</strong>与<strong>「放弃并移除」</strong>、<strong>「上移待发消息 / 下移待发消息」</strong>、<strong>「立即补充这条消息」</strong>、<strong>「编辑待发正文」</strong>、<strong>「取消这条待发消息」</strong>与<strong>「清空待发」</strong></td>
+    </tr>
+  </tbody>
+</table>
+
+<p>折叠「下一轮」队列可查看待发摘要，展开后可调整消息顺序。<a href="workflow.html#next-turn-queue">合并发送</a>时，配置兼容的消息按当前顺序编号，附件去重后一起发出；配置不兼容时自动逐条发送。</p>
+
+<h2 id="message-rollback-and-review">变更评审与整轮回退</h2>
+<p>除在右侧「Git」页签丢弃未暂存修改外，Aether 为每轮 AI 写盘维护了细粒度记录，让你按需要单独处理对话或同步回退文件。</p>
+
+<h3 id="single-turn-actions">单条消息操作与「回退文件」</h3>
+<p>悬停在历史用户消息上会显示 6 项操作按钮：<strong>「添加到对话」</strong>、<strong>「重新发起」</strong>、<strong>「从此处重新编辑」</strong>、<strong>「回退文件」</strong>、<strong>「复制」</strong>与<strong>「删除本轮」</strong>。</p>
+<ul>
+  <li><strong>仅「回退文件」会撤回磁盘改动</strong>：点击<strong>「回退文件」</strong>后，系统会先安全撤回该轮及之后 AI 产生的文件改动；全部撤回成功后，才删除对应对话并把原指令恢复到输入框。</li>
+  <li><strong>仅重置对话的操作</strong>：用户消息的<strong>「重新发起」</strong>、<strong>「从此处重新编辑」</strong>，以及助手回复底部的<strong>「重新生成」</strong>，都<strong>只删对话、保留已改文件</strong>，适合代码已保留但想换一种提问方式时使用。</li>
+  <li><strong>「删除本轮」</strong>：确认后立即隐藏本轮提问、回复和执行过程，保留后续轮次和文件。可在 5 秒内点击「撤销」；发送新消息或继续删除会提前提交。删除失败时会恢复本轮并提示原因。</li>
+  <li><strong>多选对话导出入口</strong>：如需勾选多条消息导出，请点击会话顶栏的<strong>「任务更多操作（...）」</strong>或顶部菜单<strong>「任务」→「选择对话」</strong>（不在单条消息悬停栏中）。</li>
+</ul>
+
+<p>当回复中并排显示「已修改 N 个文件」和「共 N 步」时，点击「共 N 步」可展开或收起执行过程。点击<strong>「已修改 N 个文件」</strong>，可在悬浮卡片里查看本轮文件列表，不会推移对话正文。有完整文本快照时，文件旁会显示新增和删除行数（如 <code>+12 −3</code>）。</p>
+<p>点击卡片右上角的<strong>「查看成果」</strong>，即可在右侧「成果」页签查看文件；能识别所属轮次时，列表会聚焦本轮改动。有可撤回的改动时，可点击旁边的<strong>「撤回修改」</strong>并确认。再次点击入口、点击卡片外或按 <kbd>Esc</kbd> 即可关闭。</p>
+
+<h3 id="change-review-tree">右侧「成果」页签的文件变更评审树</h3>
+<p>点击对话流中的文件改动摘要卡片、从顶部菜单点<strong>「查看 → 工作区 → 文件改动」</strong>，或在无其他交付文件时直接切到右侧<strong>「成果」</strong>页签，即可通过顶部视角下拉框审查 AI 的文件修改：</p>
+<ul>
+  <li><strong>列表与预览分栏</strong>：文件改动与交付物共用列表宽度和开合状态。横排时拖动分隔线调宽，双击恢复默认宽度（30%）；点击箭头收起或展开列表，窄栏也能操作。</li>
+  <li><strong>评审视角</strong>：常规提供<strong>「待确认改动」</strong>（查看尚未拍板的累计净改动）、<strong>「当前内容」</strong>（直接预览磁盘上当前文件全文）与<strong>「修改记录」</strong>（按单次写入步骤回溯）；从单轮改动摘要进入聚焦视图时，还会额外显示<strong>「本轮改动」</strong>。</li>
+  <li><strong>查看文件改动差异</strong>：仅在保留了完整快照时才能查看差异。差异对比支持 UTF-8 文本，修改前后的版本各自最多 20 MiB。此上限不适用于普通文件预览。旧版未保存的快照无法在升级后补回。</li>
+  <li><strong>历史文本快照缺失时</strong>：评审区会在原位置显示文件的当前内容，并明确标注这不是历史差异。已删除的文件不显示当前内容。若改动详情读取失败，可点击<strong>「重试」</strong>重新加载。</li>
+  <li><strong>保留或撤回改动</strong>：右侧评审树支持按文件或全局点击<strong>「保留此改动 / 保留待确认改动」</strong>与<strong>「撤回此改动 / 撤回待确认改动」</strong>；对话流内的改动摘要卡片则提供<strong>「撤回本轮成果」</strong>。这些操作<strong>仅撤回文件改动，不会删除对话历史</strong>。</li>
+</ul>
+
+<h2 id="session-management-and-deeplink">任务管理、深链接与任务栏提醒</h2>
+<ul>
+  <li><strong>首页快捷模板</strong>：工作台首页提供 5 个一键模板——<strong>「开始一个任务」</strong>、<strong>「调研一个主题」</strong>、<strong>「起草一份文档」</strong>、<strong>「分析资料」</strong>、<strong>「整理行动计划」</strong>。</li>
+  <li><strong>查找已有任务</strong>：在左侧任务列表切换<strong>「最近」</strong>、<strong>「项目」</strong>或<strong>「归档」</strong>，点击相应任务即可打开。</li>
+  <li><strong>会话排序</strong>：点击「归档」右侧的排序按钮，可按最后会话时间（默认降序）、创建时间、名称或标记颜色升降序排列。颜色升序为红、橙、黄、绿、蓝、紫，未标记的排在最后。置顶会话始终优先；项目和归档视图按组内排序，不改变项目顺序。</li>
+  <li><strong>任务更多操作菜单</strong>：点击左侧任务列表 <code>...</code> 或会话顶栏更多菜单，可执行重命名任务、置顶/取消置顶、颜色标记、添加到对话、<strong>「复制 → 复制会话链接」</strong>、打开方式、导出任务、归档/恢复任务、删除任务（<strong>「停止任务」</strong>仅显示在左侧任务列表 <code>...</code> 菜单中）。</li>
+  <li><strong>打开会话深链接</strong>：复制的 <code>aether://conversation/...</code> 链接不含凭据与正文；已安装打包版的默认实例支持直接点击链接系统唤起，也可通过顶部菜单<strong>「文件 → 打开任务 → 从会话链接打开…」</strong>打开（仅限当前连接与账号下的会话）。</li>
+  <li><strong>任务栏角标与多实例</strong>：后台长任务完成且未查看时，系统任务栏 / Dock 会显示未读完成角标；隔离环境测试时可用命令行 <code>--new-instance</code> 或 <code>--aether-instance=&lt;id&gt;</code> 启动独立实例（详见 <a href="config-settings.html#engine-and-instances">多实例启动</a>）。</li>
+</ul>
+
+<h2 id="image-annotator">全屏图片查看与标注编辑器</h2>
+<p>在对话消息、输入区草稿或「AI 画布」点击<strong>「查看原图」</strong>（画布亦可双击图片卡片），或在右侧「文件」页签的图片预览点击<strong>「标注图片」</strong>，即可进入全屏查看与标注器：</p>
+<ul>
+  <li><strong>默认显示整张图</strong>：打开或切换图片时，放不下的大图会自动缩小，放得下的小图保持 100%。可点当前缩放比例切回<strong>「实际大小」</strong>，也可点击<strong>「适应窗口」</strong>或在移动模式下双击图片重新适应。</li>
+  <li><strong>浏览与标注工具</strong>：支持缩放（<kbd>+</kbd> / <kbd>-</kbd> / <kbd>0</kbd>）、翻页（<kbd>←</kbd> / <kbd>→</kbd>）、旋转与「关联图片」分支切换；内置移动、<strong>画笔</strong>、箭头、矩形、椭圆、<strong>文字</strong>与橡皮擦，可调颜色与线宽并支持撤销/重做（<kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>Z</kbd>、<kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>Y</kbd>）。</li>
+  <li><strong>底部操作按钮</strong>：标注完成后，通过查看器底部的<strong>「复制图片」</strong>（<kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>C</kbd>）、<strong>「引用到会话」</strong>（将圈画后的图片加入对话输入框指导 AI 改图）、<strong>「应用编辑」</strong>（仅打开未发送的输入区草稿图片时出现，写回草稿）或<strong>「另存为」</strong>（<kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>S</kbd>）完成输出。</li>
+</ul>
+
+<h2 id="document-annotation">文档预览批注发给 AI</h2>
+<p>在右侧「文件」页签或文档预览器中查看 Markdown、HTML、PDF、Word（DOCX）、Excel（XLSX）或 PowerPoint（PPTX）文件时，可直接对当前文档或选中片段写下批注并发送给 AI 处理：</p>
+<ul>
+  <li><strong>触发入口</strong>：点击文档预览顶栏的<strong>「批注」</strong>按钮，或在预览区拖选文本后右键选择<strong>「批注所选内容并发给 AI」</strong>。</li>
+  <li><strong>填入或直接发送</strong>：批注条会自动附带工作区文件路径、当前页码/工作表/幻灯片锚点与所选摘录，支持<strong>「填入输入框」</strong>继续补充，或点击<strong>「发给 AI」</strong>（<kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>Enter</kbd>）直接提交。</li>
+</ul>

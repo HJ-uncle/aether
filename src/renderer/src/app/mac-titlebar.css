@@ -1,0 +1,30 @@
+.mac-titlebar__native-host {
+  display: none;
+}
+
+.mac-titlebar {
+  gap: 0;
+  padding-right: 8px;
+}
+
+.mac-titlebar__traffic-inset {
+  flex: 0 0 72px;
+  align-self: stretch;
+}
+
+.mac-titlebar .menu-bar__brand {
+  flex-shrink: 0;
+  padding-inline: 0;
+}
+
+.mac-titlebar .menu-bar__brand-name {
+  margin-left: var(--space-2);
+}
+
+@media (max-width: 1080px) {
+  .mac-titlebar .menu-bar__brand-name,
+  .mac-titlebar .account-menu__login-label {
+    display: none;
+  }
+  .mac-titlebar .account-menu__trigger { width: 32px; height: 32px; padding-inline: 4px; gap: 0; }
+}

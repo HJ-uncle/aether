@@ -1,0 +1,21 @@
+node_modules
+dist
+out
+.DS_Store
+.eslintcache
+*.tsbuildinfo
+*.log*
+.codegraph/
+.claude/
+/.aether/
+.ae/
+.e2e-tmp/
+.claude/settings.local.json
+.e2e-tmp/
+
+# Generated paired engine runtime staging
+resources/engine/
+resources/toolchains/
+test-results
+data/
+data/agent.db

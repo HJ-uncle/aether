@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+    branches: ['main']
+  pull_request:
+    branches: ['main']
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: |
+            package-lock.json
+            engine/package-lock.json
+
+      - name: Install dependencies
+        run: npm run install:all
+
+      - name: Check plugin API docs
+        run: npm run docs:check
+
+      - name: Typecheck (desktop + engine)
+        run: npm run typecheck:all
+
+      - name: Engine tests
+        run: npm --prefix engine test -- --run

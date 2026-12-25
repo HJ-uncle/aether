@@ -1,0 +1,507 @@
+/* Size the composer against its own pane, not the desktop window. */
+.input-composer.chat__surface {
+  /* Focus lifts the writing surface without adding a colored outline. */
+  --input-focus-border: var(--input-border);
+  --input-focus-shadow: var(--composer-focus-shadow);
+  container: input-composer / inline-size;
+  padding: var(--input-pad-x) var(--input-pad-x) 8px;
+  gap: 6px;
+  overflow: visible;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-card);
+}
+/* 工具按钮保留自己的焦点提示；正文聚焦只加柔和阴影，边框保持中性。 */
+.input-composer.chat__surface:has(> .input-composer__input:focus-visible):not(:has([aria-invalid='true'])),
+.input-composer.chat__surface:has(> .work-composer__input-area > .input-composer__input:focus-visible):not(:has([aria-invalid='true'])) {
+  border-color: var(--input-focus-border);
+  box-shadow: var(--input-focus-shadow);
+}
+.input-composer > .input-composer__input,
+.input-composer > .work-composer__input-area > .input-composer__input {
+  display: block;
+  width: 100%;
+  min-height: 56px;
+  max-height: 300px;
+  padding: 2px 36px 2px 4px;
+  overflow-y: auto;
+  color: var(--fg-strong);
+  background: transparent;
+  border: 0;
+  outline: none;
+  box-shadow: none;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.input-composer > .input-composer__input:focus-visible,
+.input-composer > .work-composer__input-area > .input-composer__input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+/* MentionInput removes empty browser residue. Element-only :has() checks
+ * cannot distinguish a lone <br> from authored text followed by <br>. */
+.input-composer__input:empty::before {
+  content: attr(data-placeholder);
+  color: var(--fg-faint);
+  pointer-events: none;
+}
+.input-composer > .chat__polish-btn {
+  top: 8px;
+  right: 8px;
+}
+/* Leave the polish corner clear even when attachments occupy the first row. */
+.input-composer
+  > :is(.chat__attach-strip, .work-attachments, .resource-binding-strip, .work-resource-strip) {
+  padding: 0 32px 0 4px;
+}
+.input-composer__toolbar {
+  gap: 4px;
+  user-select: none;
+}
+.input-composer__active-action { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.input-composer__trailing > .input-composer__continue,
+.input-composer__trailing > .input-composer__stop,
+.input-composer__active-action > .input-composer__stop {
+  width: 28px;
+  height: 28px;
+  color: var(--bg-elevated);
+  background: var(--fg);
+  border: 0;
+  border-radius: var(--radius-round);
+}
+.input-composer__trailing > .input-composer__continue:hover:not(:disabled),
+.input-composer__trailing > .input-composer__stop:hover:not(:disabled),
+.input-composer__active-action > .input-composer__stop:hover:not(:disabled) { color: var(--bg-elevated); background: var(--fg-strong); }
+.input-composer__trailing > .input-composer__continue:disabled,
+.input-composer__trailing > .input-composer__stop:disabled,
+.input-composer__active-action > .input-composer__stop:disabled { color: var(--fg-faint); background: var(--bg-active); }
+
+.input-composer__leading,
+.input-composer__trailing {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.input-composer__leading {
+  flex: 0 0 auto;
+}
+/* 媒体模式的内联参数保持单行：宽卡片展开显示，放不下的参数自动收进「更多」弹层，
+ * 确保右侧模型选择器（出图）和发送按钮始终完整留在卡片内且不增加工具条高度。 */
+.input-composer__toolbar:has(> .input-composer__leading > .media-turn-parameters--inline) > .chat__toolbar-spacer {
+  display: none;
+}
+.input-composer__leading:has(> .media-turn-parameters--inline) {
+  flex: 1 1 0%;
+  min-width: 0;
+  align-items: center;
+}
+.input-composer__leading:has(> .media-turn-parameters--inline) > .work-attach-button {
+  flex: 0 0 auto;
+}
+.input-composer__toolbar:has(> .input-composer__leading > .media-turn-parameters--inline) > .input-composer__trailing {
+  flex: 0 0 auto;
+}
+.input-composer__trailing {
+  flex: 0 1 auto;
+}
+.input-composer__trailing > :not(.model-picker) {
+  flex-shrink: 0;
+}
+.input-composer__leading > .work-quiet-button {
+  height: 28px;
+  padding: 0 6px;
+  color: var(--fg);
+}
+.input-composer__leading > :is(.work-attach-button, .work-folder-clear) {
+  width: 28px;
+  justify-content: center;
+  padding: 0;
+}
+.input-composer__leading > :is(.work-folder-button, .work-agent-button) {
+  min-width: 28px;
+}
+.input-composer__leading :is(.work-folder-button, .work-agent-button) > span {
+  max-width: 90px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.input-composer__trailing > .chat__send {
+  padding: 0;
+  align-self: center;
+}
+.input-composer .model-picker {
+  min-width: 0;
+  max-width: 190px;
+}
+.input-composer__trailing > .context-ring {
+  flex-shrink: 0;
+}
+.input-composer__delivery.select {
+  flex: 0 0 auto;
+  width: auto;
+}
+.input-composer__delivery .select__trigger {
+  width: 24px;
+  min-width: 24px;
+  min-height: 28px;
+  height: 28px;
+  padding: 0 4px;
+  white-space: nowrap;
+  border: 0;
+  border-radius: var(--radius);
+  color: var(--fg);
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  box-shadow: none;
+  transition: background-color var(--motion-hover) var(--ease-out);
+}
+.input-composer__delivery .select__trigger:is(:hover, [aria-expanded="true"]):not(:disabled) { background: var(--bg-hover); }
+.input-composer__delivery .select__trigger:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+:root .input-composer.work-composer.chat__surface .input-composer__delivery--draft .select__trigger:not([aria-invalid='true']):not(.is-invalid) {
+  border-color: color-mix(in srgb, var(--warning, #d97706) 42%, var(--border));
+  background: color-mix(in srgb, var(--warning, #d97706) 11%, var(--bg-elevated));
+  color: color-mix(in srgb, var(--warning, #d97706) 88%, var(--fg-strong));
+  font-weight: 500;
+}
+:root .input-composer.work-composer.chat__surface .input-composer__delivery--draft .select__trigger:is(:hover, [aria-expanded='true']):not(:disabled) {
+  border-color: color-mix(in srgb, var(--warning, #d97706) 56%, var(--border));
+  background: color-mix(in srgb, var(--warning, #d97706) 16%, var(--bg-elevated));
+}
+.input-composer.is-draft-mode.chat__surface {
+  border-color: color-mix(in srgb, var(--warning, #d97706) 40%, var(--border));
+}
+.input-composer__followup-hint--draft {
+  color: color-mix(in srgb, var(--warning, #d97706) 88%, var(--fg-strong));
+  font-weight: 500;
+}
+.chat__send.chat__send--draft:not(:disabled) {
+  background: color-mix(in srgb, var(--warning, #d97706) 88%, #92400e);
+  color: #fff;
+}
+.chat__send.chat__send--draft:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--warning, #d97706) 96%, #78350f);
+}
+:root :is(.input-composer__delivery-menu, .root-followup-details, .root-followup-history)[data-motion-state] {
+  opacity: 1;
+  transition-property: translate;
+}
+.input-composer__followup { min-width: 0; height: 28px; margin-top: 6px; padding-inline: 4px; font-size: 12px; color: var(--fg-muted); user-select: none; }
+.input-composer__followup p { margin: 0; line-height: 20px; overflow-wrap: anywhere; }
+.input-composer__followup [role="alert"] { color: var(--danger); user-select: text; }
+.input-composer__followup-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.input-composer__followup-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; min-width: 0; }
+.input-composer__followup-row > p { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.input-composer__followup-row > .popover { flex-shrink: 0; }
+.input-composer__followup-row > button { flex-shrink: 0; }
+/* The home and conversation use one Work composer; only their page placement differs. */
+.input-composer.work-composer.chat__surface {
+  padding: 0 14px 0;
+  gap: 10px;
+  border-radius: var(--radius-panel);
+  transition: box-shadow var(--duration-fast) var(--ease-out);
+}
+/* Keep exact 14px breathing room above the input whether the docked status tray
+ * is absent, entering at 0fr, or fully expanded (10px flex gap + 4px = 14px). */
+.input-composer.work-composer.chat__surface > :first-child:not(.work-run-status-tray) {
+  margin-top: 14px;
+}
+.input-composer.work-composer.chat__surface > .work-run-status-tray + * {
+  margin-top: 4px;
+}
+.input-composer.work-composer.chat__surface:focus-within { box-shadow: var(--shadow-card); }
+.input-composer.work-composer.chat__surface:has(> .input-composer__input:focus-visible),
+.input-composer.work-composer.chat__surface:has(> .work-composer__input-area > .input-composer__input:focus-visible) { box-shadow: var(--composer-focus-shadow); }
+.input-composer.work-composer > .input-composer__input,
+.input-composer.work-composer > .work-composer__input-area > .input-composer__input { min-height: 72px; max-height: 240px; padding: 0 2px; font-size: 14px; line-height: 1.7; }
+.work-composer__input-area { position: relative; min-width: 0; }
+.input-composer.work-composer > .work-composer__input-area--with-polish > .input-composer__input { padding-right: 34px; }
+.work-composer__input-area > .chat__polish-btn:not(.is-visible) {
+  position: absolute;
+  top: -1px;
+  right: 0;
+  z-index: 2;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: var(--radius-round);
+  color: var(--fg-muted);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: scale(0.92);
+  transition:
+    opacity var(--duration-fast) var(--ease-out),
+    transform var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out),
+    background var(--duration-fast) var(--ease-out),
+    visibility 0s linear var(--duration-fast);
+}
+.work-composer__input-area > .chat__polish-btn.is-visible {
+  position: absolute;
+  top: -1px;
+  right: 0;
+  z-index: 2;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: var(--radius-round);
+  color: var(--fg-muted);
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: scale(1);
+  transition:
+    opacity var(--duration-fast) var(--ease-out),
+    transform var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out),
+    background var(--duration-fast) var(--ease-out),
+    visibility 0s linear 0s;
+}
+.work-composer__input-area > .chat__polish-btn.is-visible:disabled:not([aria-busy='true']) {
+  opacity: 0.45;
+  cursor: default;
+}
+.work-composer__input-area > .chat__polish-btn:hover:not(:disabled) {
+  color: var(--accent);
+  background: var(--bg-hover);
+}
+.input-composer.work-composer > :is(.work-attachments, .work-resource-strip) { padding: 0 2px; }
+.work-composer .input-composer__toolbar { padding: 4px 0 9px; border-top: 0; min-height: 40px; }
+.work-composer .input-composer__trailing > .chat__toolbar-btn {
+  height: 27px;
+  min-height: 27px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--bg-surface) 70%, var(--bg-app));
+  color: var(--fg);
+  font-size: 12px;
+}
+.work-composer .input-composer__trailing > .chat__toolbar-btn:hover:not(:disabled) {
+  background: var(--bg-elevated);
+  border-color: var(--border-strong);
+  color: var(--fg-strong);
+}
+.work-composer .input-composer__trailing > .input-composer__stop { border-radius: var(--radius-pill); }
+.work-composer .input-composer__leading > .work-quiet-button {
+  height: 27px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--bg-surface) 70%, var(--bg-app));
+  color: var(--fg);
+  font-size: 12px;
+  transition: background var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
+}
+.work-composer .input-composer__leading > .work-quiet-button:hover:not(:disabled),
+.work-composer .input-composer__leading > .work-quiet-button[aria-expanded='true']:not(:disabled) {
+  background: var(--bg-elevated);
+  border-color: var(--border-strong);
+  color: var(--fg-strong);
+}
+.work-composer .input-composer__leading > :is(.work-attach-button, .work-folder-clear) {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-round);
+  background: transparent;
+  color: var(--fg-muted);
+}
+.work-composer .input-composer__leading > :is(.work-attach-button, .work-folder-clear):hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--fg-strong);
+}
+.work-composer .work-attachments .attach-chip:not(.attach-chip--image) {
+  border-color: var(--border);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--bg-surface) 70%, var(--bg-app));
+}
+.input-composer.work-composer .model-picker { max-width: 228px; }
+/* Soft-pill toolbar triggers keep visual parity with the docked status tray while
+ * leaving the model trigger quiet until hovered or opened. */
+:root .input-composer.work-composer.chat__surface :is(.input-composer__delivery, .composer-access-picker) .select__trigger:not([aria-invalid='true']):not(.is-invalid) {
+  min-height: 27px;
+  height: 27px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--bg-surface) 70%, var(--bg-app));
+  color: var(--fg);
+  box-shadow: none;
+  font-size: 12px;
+  transition: background var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
+}
+:root .input-composer.work-composer.chat__surface :is(.input-composer__delivery, .composer-access-picker) .select__trigger:is(:hover, [aria-expanded='true']):not(:disabled) {
+  background: var(--bg-elevated);
+  border-color: var(--border-strong);
+  color: var(--fg-strong);
+}
+:root .input-composer.work-composer.chat__surface .input-composer__delivery .select__trigger:not([aria-invalid='true']):not(.is-invalid) {
+  width: auto;
+  padding: 0 8px;
+  white-space: nowrap;
+  border-color: var(--border);
+  background: transparent;
+  color: var(--fg);
+}
+:root .input-composer.work-composer.chat__surface .composer-access-picker .select__trigger:not([aria-invalid='true']):not(.is-invalid) {
+  background: transparent;
+  border-color: transparent;
+}
+:root .input-composer.work-composer.chat__surface .model-picker .select__trigger:not([aria-invalid='true']):not(.is-invalid) {
+  min-height: 27px;
+  height: 27px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--fg);
+  box-shadow: none;
+  font-size: 12px;
+  transition: background var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
+}
+:root .input-composer.work-composer.chat__surface .model-picker .select__trigger:is(:hover, [aria-expanded='true']):not(:disabled) {
+  background: color-mix(in srgb, var(--bg-surface) 70%, var(--bg-app));
+  border-color: var(--border);
+  color: var(--fg-strong);
+}
+.work-composer-wrap .input-composer__followup { margin: 6px 0 0; height: auto; min-height: 28px; padding: 0 2px; font-size: 11px; }
+.work-composer-wrap .input-composer__followup-row { min-height: 22px; flex-wrap: wrap; gap: 0 8px; }
+.work-composer-wrap .input-composer__followup-row > p { text-align: right; }
+.input-composer__history-button { display: inline-flex; align-items: center; gap: 5px; min-height: 26px; padding: 2px 8px; border: 0; border-radius: var(--radius-pill); background: transparent; color: var(--fg-muted); font: inherit; cursor: pointer; }
+.input-composer__history-button:hover, .input-composer__history-button[aria-expanded="true"] { color: var(--fg); background: var(--bg-hover); }
+.input-composer__history-button:focus-visible, .root-followup-history summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.input-composer__history-count { min-width: 16px; padding-inline: 5px; border-radius: var(--radius-pill); background: var(--bg-hover); text-align: center; font-variant-numeric: tabular-nums; }
+.popover__panel.popover__panel--flush.input-composer__delivery-menu,
+.popover__panel:is(.root-followup-details, .root-followup-history) {
+  border-color: var(--border);
+  border-radius: var(--radius-panel);
+  background: color-mix(in srgb, var(--bg-surface) 78%, var(--bg-app));
+  box-shadow: var(--material-shadow), var(--material-highlight);
+}
+.input-composer__delivery-menu .select__panel {
+  gap: 4px;
+  padding: 7px;
+}
+.input-composer__delivery-menu .select__item {
+  align-items: flex-start;
+  gap: 8px;
+  min-height: auto;
+  padding: 7px 9px;
+  border: 1px solid transparent;
+  border-radius: calc(var(--radius-panel) - 3px);
+  background: transparent;
+  color: var(--fg);
+  transition: background var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out);
+}
+.input-composer__delivery-menu .select__item:hover,
+.input-composer__delivery-menu .select__item.is-highlight:not(.is-active) {
+  background: var(--menu-hover-bg);
+  border-color: transparent;
+}
+.input-composer__delivery-menu .select__item.is-active {
+  background: var(--bg-elevated);
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+}
+.input-composer__delivery-menu .select__item.is-active:is(:hover, .is-highlight) {
+  background: var(--bg-elevated);
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+}
+.input-composer__delivery-menu .select__item-head {
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.35;
+}
+.input-composer__delivery-menu .select__item-desc {
+  font-size: 11px;
+  line-height: 1.35;
+}
+.input-composer__delivery-menu .select__check-slot {
+  align-self: flex-start;
+  margin-top: 2px;
+}
+.root-followup-history { max-width: calc(100vw - 16px); font-size: 12px; color: var(--fg); }
+.root-followup-history__header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px 6px; border-bottom: 0; }
+.root-followup-history__header strong { font-weight: 600; }
+.root-followup-history__list { display: flex; flex-direction: column; gap: 5px; max-height: min(320px, 45vh); overflow-y: auto; overscroll-behavior: contain; padding: 4px 12px 8px 8px; }
+.root-followup-history__item { border: 1px solid var(--border); border-radius: calc(var(--radius-panel) - 3px); background: var(--bg-elevated); overflow: hidden; }
+.root-followup-history__item > summary { display: flex; align-items: center; gap: 6px; min-height: 36px; padding: 6px 8px; border-radius: calc(var(--radius-panel) - 3px); list-style: none; cursor: pointer; }
+.root-followup-history__item > summary::-webkit-details-marker { display: none; }
+.root-followup-history__item > summary:hover { background: var(--bg-hover); }
+.root-followup-history__item > summary > svg { flex-shrink: 0; color: var(--fg-muted); transition: transform var(--motion-exit) var(--motion-ease); }
+.root-followup-history__item[open] > summary > svg { transform: rotate(90deg); transition-duration: var(--motion-enter); }
+.root-followup-history__summary { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.root-followup-history__status { flex-shrink: 0; max-width: 46%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 11px; color: var(--fg-muted); }
+.root-followup-history__detail { padding: 2px 10px 10px 28px; }
+.root-followup-history__detail pre { max-height: 160px; overflow: auto; margin: 2px 0 10px; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; line-height: 1.6; }
+.root-followup-history__hint { margin: 0; padding: 4px 12px 10px; border-top: 0; color: var(--fg-muted); font-size: 11px; }
+.root-followup-details { font-size: 12px; color: var(--fg); }
+.root-followup-details__body { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; max-height: min(360px, 50vh); overflow: auto; padding: 12px; line-height: 1.6; }
+.root-followup-details__body p { margin: 0; overflow-wrap: anywhere; }
+.root-followup-details__body pre { max-height: 160px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+.root-followup-details__body summary { cursor: pointer; }
+:is(.root-followup-details, .root-followup-history) .input-composer__followup-actions button,
+:is(.root-followup-details, .root-followup-history) .btn { border-radius: var(--radius-pill); }
+@container input-composer (max-width: 520px) {
+  .input-composer.work-composer .model-picker { max-width: 160px; }
+  /* The same permission control remains in the preferences popover. */
+  .input-composer__leading .composer-access-picker {
+    display: none;
+  }
+  .input-composer__leading :is(.work-folder-button, .work-agent-button) > span {
+    display: none;
+  }
+  .input-composer .model-picker {
+    max-width: 160px;
+  }
+}
+@container input-composer (max-width: 430px) {
+  /* Reserve full labels for delivery; model names remain in the menu and
+   * preferences, including when the running task locks model selection. */
+  .input-composer .model-picker.select {
+    flex: 0 0 40px;
+    width: 40px;
+    max-width: 40px;
+  }
+  .input-composer .model-picker .select__trigger {
+    padding-inline: 4px;
+    justify-content: center;
+    font-size: 12px;
+  }
+  .input-composer .model-picker :is(.select__value, .select__caret) {
+    display: none;
+  }
+  .input-composer .model-picker .select__compact-value {
+    display: inline;
+    white-space: nowrap;
+  }
+}
+@container input-composer (max-width: 390px) {
+  .input-composer__leading,
+  .input-composer__trailing {
+    gap: 2px;
+  }
+  .input-composer .model-picker {
+    max-width: 120px;
+  }
+  .input-composer__leading .chat__index-cta .picker__label {
+    display: none;
+  }
+  .input-composer__leading .chat__index-cta {
+    width: 26px;
+    padding-inline: 0;
+    justify-content: center;
+  }
+}
+@container input-composer (max-width: 330px) {
+  .input-composer .model-picker {
+    max-width: 95px;
+  }
+}

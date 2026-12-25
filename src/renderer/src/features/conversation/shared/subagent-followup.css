@@ -1,0 +1,25 @@
+.subagent-followup__error { margin: 6px 0 0; color: var(--danger); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.subagent-tracking-recovery { min-width: 0; color: var(--fg-muted); font-size: 11px; line-height: 1.5; }
+.subagent-tracking-recovery > summary { cursor: pointer; min-height: 24px; }
+.subagent-tracking-recovery > p { margin: 4px 0; overflow-wrap: anywhere; }
+.subagent-tracking-recovery > div { display: flex; flex-wrap: wrap; gap: 12px; }
+.subagent-receipt-history { min-width: 0; margin-top: 8px; color: var(--fg-muted); font-size: 12px; line-height: 1.5; }
+.subagent-receipt-history summary { display: flex; align-items: center; gap: 8px; min-height: 28px; cursor: pointer; list-style: none; }
+.subagent-receipt-history summary::before { content: '›'; flex: 0 0 10px; text-align: center; }
+.subagent-receipt-history details[open] > summary::before, .subagent-receipt-history[open] > summary::before { transform: rotate(90deg); }
+.subagent-receipt-history summary::-webkit-details-marker { display: none; }
+.subagent-receipt-history summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: var(--radius); }
+.subagent-receipt-history summary > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.subagent-receipt-history summary > time { flex: 0 0 auto; font-size: 11px; }
+.subagent-receipt-history p { margin: 4px 0; overflow-wrap: anywhere; }
+.subagent-receipt-history__list { max-height: 260px; overflow-y: auto; overscroll-behavior: contain; }
+.subagent-receipt-history__list > article { padding-block: 6px; border-top: 1px solid var(--border); }
+.subagent-receipt-history__scope { color: var(--fg-muted); font-size: 11px; }
+.subagent-receipt-history pre { margin: 8px 0; padding: 8px 10px; border-radius: var(--radius); background: var(--bg-input); color: var(--fg); font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+.subagent-receipt-history__actions, .subagent-receipt-history__confirm { display: flex; flex-wrap: wrap; gap: 6px 12px; }
+.subagent-receipt-history__actions > button, .subagent-receipt-history__confirm > button { min-height: 28px; }
+.subagent-receipt-history__confirm > p { flex-basis: 100%; }
+.collaboration-inspector__evidence { margin: 8px 0; }
+.collaboration-inspector__evidence > div { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 8px; padding-block: 3px; }
+.collaboration-inspector__evidence dt { color: var(--fg-muted); }
+.collaboration-inspector__evidence dd { margin: 0; color: var(--fg); overflow-wrap: anywhere; }

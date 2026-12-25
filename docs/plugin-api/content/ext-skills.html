@@ -1,0 +1,159 @@
+<div class="learn-card">
+  <p class="learn-card__title">本页你将了解</p>
+  <ul>
+    <li>Aether 扫描 Skills 的 6 级目录优先级，以及 <code>SKILLS_ROOT</code> 与 <code>skillsPath</code> 规则</li>
+    <li>技能包结构、<code>SKILL.md</code> 四字段 Frontmatter 与可选 <code>plugin.json</code> 规范</li>
+    <li>「设置 → 高级 → 技能」创建、导入与启停步骤，及 <code>skills.config.json</code> 格式</li>
+    <li>500ms 防抖热重载、对话挂载、渐进式加载与 <code>safe</code> 安全边界</li>
+  </ul>
+</div>
+
+<h2 id="directory-priority">6 级技能目录优先级</h2>
+<p>Skills（技能）用于将团队最佳实践、领域检查清单与配套脚本封装为可复用的能力包。Aether 按固定 <strong>6 级</strong>顺序扫描技能目录；当不同位置出现同名技能时，优先级更高的定义覆盖优先级更低的版本。</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>优先级</th>
+      <th>目录位置</th>
+      <th>作用域与生效说明</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>1（最高）</td>
+      <td><code>&lt;项目&gt;/.ae/skills/</code></td>
+      <td>当前项目推荐路径，界面创建「项目层」技能时默认写入此目录</td>
+    </tr>
+    <tr>
+      <td>2</td>
+      <td><code>&lt;项目&gt;/.aether/skills/</code></td>
+      <td>项目级兼容目录，用于承接早期项目结构</td>
+    </tr>
+    <tr>
+      <td>3</td>
+      <td><code>&lt;项目&gt;/SKILLs/</code></td>
+      <td>项目根目录技能文件夹，便于与已有仓库目录结构兼容</td>
+    </tr>
+    <tr>
+      <td>4</td>
+      <td><code>~/.aether/skills/</code></td>
+      <td>用户全局目录（受 <code>AETHER_GLOBAL_DIR</code> 影响），界面创建「全局层」技能时写入此处</td>
+    </tr>
+    <tr>
+      <td>5</td>
+      <td><code>SKILLS_ROOT</code> 或 <code>skillsPath</code></td>
+      <td>通过环境变量 <code>SKILLS_ROOT</code> 或 <code>aether.json</code> 中的 <code>skillsPath</code> 挂载团队共享根目录（桌面内置宿主默认自动注入本机 <code>SKILLS_ROOT</code>；未绑定工作区时与 <code>~/.aether/skills/</code> 共存，不扫描项目目录）</td>
+    </tr>
+    <tr>
+      <td>6（基础）</td>
+      <td>内置 <code>aether-office</code></td>
+      <td>随 Aether 预装的办公与文档处理技能集（仅在 <code>general</code> 工具档位下暴露）</td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="callout callout--pitfall">
+  <p class="callout__title">注意：<code>skillsPath</code> 作用域与重启要求</p>
+  <p><code>skillsPath</code> 仅允许配置在用户级、命名档案级或托管级 <code>aether.json</code> 中，<strong>不在项目级配置白名单内</strong>，写在 <code>&lt;项目&gt;/.ae/aether.json</code> 中会被引擎剥离（参见 <a href="config-hierarchy.html#project-config-whitelist">项目级白名单</a>）。修改 <code>SKILLS_ROOT</code>、<code>skillsPath</code> 或 <code>AETHER_GLOBAL_DIR</code> 后须<strong>重启引擎</strong>生效。</p>
+</div>
+
+<h2 id="skill-structure">技能包结构与 <code>SKILL.md</code> 规范</h2>
+<p>每个技能必须位于技能根目录下的<strong>独立子目录</strong>中（目录名与技能标识须匹配 <code>^[a-z0-9][a-z0-9-_]*$</code>），以 <code>SKILL.md</code> 作为必填入口文件，按需附带 <code>plugin.json</code>、脚本与模板资源：</p>
+<pre><code class="language-text">.ae/skills/
+└── release-check/
+    ├── SKILL.md           # 必填：单行 key: value Frontmatter + 分步骤执行规范
+    ├── plugin.json        # 可选：技能包附加元数据与默认排序/启停
+    ├── scripts/
+    │   └── check-deps.mjs # 可选：可被模型按需调用的辅助脚本
+    └── templates/
+        └── notes.md       # 可选：参考模板或示例文件
+</code></pre>
+
+<h3 id="skill-md-template"><code>SKILL.md</code> 与 <code>plugin.json</code> 规范</h3>
+<p><code>SKILL.md</code> 顶部 Frontmatter <strong>仅解析单行 <code>key: value</code></strong>，支持 <code>name</code>、<code>description</code>、<code>version</code>、<code>author</code> 四个字段（不支持嵌套 YAML 列表）。适用场景与触发条件请直接写在 <code>description</code> 或正文中：</p>
+<pre><code class="language-markdown">---
+name: release-check
+description: 发布版本前核对变更日志、依赖版本与构建产物一致性。
+version: 1.0.0
+author: team-release
+---
+
+# 发布前核对规范
+
+## 适用场景
+当用户准备打包发版、整理更新日志或确认待发布分支状态时使用本技能。
+
+## 执行步骤
+1. 检查当前工作区是否存在未提交修改，并确认目标分支名称。
+2. 核对版本号字段与最近提交记录是否一致，标出缺失说明的变更项。
+3. 如需核验依赖清单，调用本技能随附的只读检查脚本汇总差异。
+4. 按「阻塞项 / 建议项 / 已通过项」三段输出结构化核对结论。
+
+## 输出约束
+- 所有文件路径与命令均基于当前工作区，不臆测未验证的结果。
+- 发现阻塞项时明确给出修复建议，不擅自修改发布版本号。
+</code></pre>
+
+<p>若需补充入口脚本、默认排序或初始启停状态，可在技能子目录根部添加可选的 <code>plugin.json</code>，支持 <code>id</code>、<code>name</code>、<code>description</code>、<code>version</code>、<code>author</code>、<code>main</code>、<code>order</code>、<code>enabled</code> 八个字段：</p>
+<pre><code class="language-json">{
+  "id": "release-check",
+  "name": "发布前核对",
+  "description": "核对变更日志、依赖版本与构建产物一致性",
+  "version": "1.0.0",
+  "author": "team-release",
+  "main": "SKILL.md",
+  "order": 10,
+  "enabled": true
+}
+</code></pre>
+
+<div class="callout">
+  <p class="callout__title">提示</p>
+  <p><code>SKILL.md</code> 中的 <code>description</code> 会直接进入模型可见的技能摘要清单。把适用任务类型、目标文件与排除条件写具体，能明显提高模型自动命中该技能的准确率。</p>
+</div>
+
+<h2 id="config-and-hot-reload">界面管理、配置与热重载</h2>
+<p>技能同时支持桌面端可视化管理与目录配置文件声明式维护。在桌面端打开<strong>「设置 → 高级 → 技能」</strong>，不同角色看到的权限范围有所区分：管理员、技能管理员或本机免鉴权模式下显示<strong>「已安装技能」</strong>并开放全部管理操作；普通成员仅以只读方式查看<strong>「可用技能」</strong>。</p>
+<ul>
+  <li><strong>创建技能</strong>：点击<strong>「创建技能」</strong>，填写名称（自动规范化并须符合 <code>^[a-z0-9][a-z0-9-_]*$</code>）、保存层级（<strong>「项目层」</strong>写入 <code>&lt;项目&gt;/.ae/skills/</code>，<strong>「全局层」</strong>写入 <code>~/.aether/skills/</code>）、「描述 · 可选」（留空默认使用名称）与技能正文，可选勾选<strong>「已存在时覆盖并备份旧版本」</strong>。</li>
+  <li><strong>导入技能</strong>：点击<strong>「导入技能」</strong>上传 <code>.zip</code>、<code>.tar</code>、<code>.tgz</code>、<code>.tar.gz</code>、<code>.gz</code> 或 <code>.md</code> 技能包；桌面上传入口上限 <strong>20 MB</strong>（引擎端可通过 <code>SKILL_IMPORT_MAX_MB</code> 收紧校验阈值，改后重启引擎），超过 <strong>5 MB</strong> 自动按 <strong>2 MB</strong> 顺序分片上传（中断后需重新上传，不支持断点续传）；冲突策略可选<strong>「保留版本」「覆盖并备份」「拒绝冲突」</strong>。</li>
+  <li><strong>日常维护与历史</strong>：行内提供启停开关、<strong>「查看详情」</strong>与<strong>「删除技能」</strong>；顶部可点<strong>「刷新技能」</strong>同步磁盘变更，底部可查看<strong>「导入历史」</strong>。</li>
+  <li><strong>对话中使用</strong>：在对话输入框键入 <code>/</code>，从<strong>「技能」</strong>列表按需挂载；在 <code>general</code> 工具档位下键入 <code>@</code>，还可选用<strong>「Skill 管理」</strong>内置工具包。</li>
+</ul>
+
+<h3 id="skills-config-example"><code>skills.config.json</code> 配置格式</h3>
+<p><code>skills.config.json</code> 放在技能根目录（如 <code>&lt;项目&gt;/.ae/skills/</code> 或 <code>~/.aether/skills/</code>），顶层键为 <code>defaults</code>，按目录名控制默认启停与 <code>order</code>；兼容目录技能在界面切换时也写入 <code>.ae/skills/skills.config.json</code>，手工修改自动热重载：</p>
+<pre><code class="language-json">{
+  "defaults": {
+    "release-check": {
+      "enabled": true,
+      "order": 1
+    },
+    "legacy-report-formatter": {
+      "enabled": false,
+      "order": 99
+    }
+  }
+}
+</code></pre>
+
+<h3 id="hot-reload-behavior">自动热重载机制</h3>
+<p>Aether 引擎会对技能目录建立文件监听（基于 <code>fs.watch</code>，内置 <strong>500ms</strong> 防抖窗口）。当你在编辑器中新增技能子目录、修改 <code>SKILL.md</code>、调整 <code>plugin.json</code> 或保存 <code>skills.config.json</code> 时，引擎会在保存后自动重新扫描并刷新技能索引，<strong>无需重启 Aether 或重建会话</strong>。</p>
+<p>500ms 防抖会合并连续保存或批量写入事件，避免索引在文件未写完时读到半成品。注意：调整环境变量 <code>SKILLS_ROOT</code>、<code>SKILL_IMPORT_MAX_MB</code> 或 <code>aether.json</code> 中的 <code>skillsPath</code> 属于启动期配置，仍需<strong>重启引擎</strong>生效。</p>
+
+<h2 id="progressive-loading">渐进式加载与安全边界</h2>
+<p>为避免把大量 <code>SKILL.md</code> 全文一次性注入系统提示词导致上下文膨胀，Aether 在运行时采用三步<strong>渐进式加载</strong>机制：</p>
+<ol>
+  <li><strong>默认只提供摘要清单</strong>：模型先看到当前可用技能的 <code>name</code> 和简要说明，不加载全部正文。说明中的连续空白会合并为一个空格，建议用简短的单行文字写明适用场景。</li>
+  <li><strong>命中后按需读取正文</strong>：任务匹配时，模型按清单中的 <code>name</code> 原样读取对应的 <code>SKILL.md</code>。不确定名称时，先查 <code>list_skills</code>。例如，若清单列出 <code>design</code>，则调用 <code>get_skill({"name":"design"})</code>。名称不匹配时不会自动改用相似技能。</li>
+  <li><strong>必要时执行随附脚本</strong>：模型先阅读技能说明，再按说明使用现有工具。只有技能提供了脚本且明确要求运行时，才调用 <code>run_skill_script</code>。</li>
+</ol>
+
+<div class="callout callout--pitfall">
+  <p class="callout__title">注意</p>
+  <ul>
+    <li><strong><code>safe</code>（安全）会话模式拦截</strong>：在 <code>safe</code> 模式下，只读查看 <code>list_skills</code> 与 <code>get_skill</code> 仍可使用，但 <code>run_skill_script</code> 与未受隔离的外部执行扩展会被策略拦截；放行规则详见 <a href="config-security.html">安全模式与策略规则</a>。</li>
+    <li><strong>脚本遵循工作区边界与只读优先</strong>：随附脚本应优先执行只读分析与报告生成，避免静默改动工作区外文件或发起未声明网络请求；文件写入与源码保护边界详见 <a href="config-workspace.html">工作区绑定、源码保护与执行边界</a>。</li>
+  </ul>
+</div>

@@ -1,0 +1,76 @@
+appId: io.github.hj-uncle.aether
+productName: aether
+electronDist: node_modules/electron/dist
+# Preserve the installed profile name; development checkouts historically use "Aether ".
+extraMetadata:
+  productName: aether
+protocols:
+  - name: Aether 会话
+    schemes:
+      - aether
+directories:
+  buildResources: build
+files:
+  # Only built application assets are distributable. Workspaces, user data, cached archives and toolchains must stay outside ASAR.
+  - 'out/**'
+  - 'resources/icon.png'
+  - 'docs/plugin-api/dist/**'
+afterPack: ./scripts/verify-packaged-runtime.mjs
+asarUnpack:
+  - resources/icon.png
+  - 'docs/plugin-api/dist/**'
+  - 'out/main/**/*.ico'
+  - out/main/queue-storage-worker.cjs
+  - out/main/background-utility.cjs
+win:
+  executableName: aether
+  # Re-signing the hash-pinned desktop and engine native helpers would break their integrity checks.
+  signExts: ['!command-supervisor.exe', '!aether-sandbox-runner.exe', '!aether-desktop-cua.exe']
+  extraResources:
+    # electron-builder omits node_modules at the root of each file set; the engine's own dependencies must stay nested.
+    - from: resources
+      to: .
+      filter:
+        - 'engine/win32-${arch}/**/*'
+        - 'toolchains/win32-${arch}/**/*'
+        # Relocated CPython can regenerate its cache; developer runs may have embedded local paths in it.
+        - '!toolchains/**/__pycache__/**'
+        - '!toolchains/**/*.pyc'
+nsis:
+  include: build/aether-running.nsh
+  artifactName: ${name}-${version}-setup.${ext}
+  shortcutName: ${productName}
+  uninstallDisplayName: ${productName}
+  createDesktopShortcut: always
+  # Skip pointless 7z re-compression of the pre-compressed Zstd engine archive.
+  preCompressedFileExtensions: ['.avi', '.mov', '.m4v', '.mp4', '.m4p', '.qt', '.mkv', '.webm', '.vmdk', '.zst']
+mac:
+  extraResources:
+    - from: resources
+      to: .
+      filter:
+        - 'engine/darwin-${arch}/**/*'
+  entitlementsInherit: build/entitlements.mac.plist
+  extendInfo:
+    - NSCameraUsageDescription: Application requests access to the device's camera.
+    - NSMicrophoneUsageDescription: Application requests access to the device's microphone.
+    - NSDocumentsFolderUsageDescription: Application requests access to the user's Documents folder.
+    - NSDownloadsFolderUsageDescription: Application requests access to the user's Downloads folder.
+  notarize: false
+dmg:
+  artifactName: ${name}-${version}.${ext}
+linux:
+  target:
+    - AppImage
+    - snap
+    - deb
+  maintainer: electronjs.org
+  category: Utility
+appImage:
+  artifactName: ${name}-${version}.${ext}
+npmRebuild: false
+# Configure your release update endpoint before enabling auto-updates.
+# publish:
+#   provider: github
+#   owner: HJ-uncle
+#   repo: aether

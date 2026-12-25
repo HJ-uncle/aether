@@ -1,0 +1,106 @@
+.action-menu__trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+
+.action-menu__trigger:hover:not(:disabled),
+.action-menu__trigger[aria-expanded='true'] {
+  background: var(--bg-hover);
+  color: var(--fg-strong);
+}
+
+.action-menu__trigger:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.action-menu__panel {
+  min-width: var(--menu-surface-min-width);
+  display: flex;
+  flex-direction: column;
+  gap: var(--menu-row-gap);
+  padding: var(--menu-padding);
+  user-select: none;
+}
+
+.action-menu__separator {
+  flex: 0 0 auto;
+  height: 0;
+  margin: var(--space-1) var(--space-2);
+  border-top: 1px solid var(--border);
+}
+
+.action-menu__item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  gap: var(--menu-icon-gap);
+  min-height: var(--menu-row-height);
+  padding: var(--menu-row-padding);
+  border: 0;
+  border-radius: var(--menu-row-radius);
+  background: transparent;
+  color: var(--fg);
+  text-align: left;
+  font-size: var(--menu-title-size);
+  cursor: pointer;
+}
+
+.action-menu__item:hover:not(:disabled),
+.action-menu__item.is-highlight:not(:disabled) {
+  background: var(--menu-hover-bg);
+  color: var(--fg-strong);
+}
+
+.action-menu__item:focus-visible {
+  outline: 1px solid var(--list-focus-outline);
+  outline-offset: -1px;
+  box-shadow: none;
+}
+
+.action-menu__item:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.action-menu__item svg,
+.action-menu__item-spacer {
+  width: 16px;
+  flex: none;
+  color: var(--fg-muted);
+}
+
+.action-menu__item-copy {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
+
+.action-menu__item-copy small {
+  color: var(--fg-muted);
+  font-size: var(--menu-description-size);
+  line-height: 1.5;
+}
+
+.action-menu__item--danger {
+  color: var(--danger-fg);
+}
+
+.action-menu__item--danger:is(:hover, .is-highlight):not(:disabled) { color: var(--danger-fg); }
+
+.action-menu__item--danger svg {
+  color: var(--danger-fg);
+}

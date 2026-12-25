@@ -1,0 +1,256 @@
+.tool-result {
+  min-width: 0;
+}
+
+.tool-result__images {
+  display: grid;
+  gap: 12px;
+}
+
+.tool-result__image {
+  margin: 0;
+  min-width: 0;
+}
+
+.tool-result__preview {
+  display: flex;
+  max-width: 100%;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-elevated);
+  cursor: zoom-in;
+}
+
+.tool-result__preview img {
+  display: block;
+  max-width: 100%;
+  max-height: 360px;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+}
+
+.tool-result__preview:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.tool-result__image-error {
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+
+.tool-result__image-error {
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.tool-browser-snapshot {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--fg);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.tool-browser-snapshot__empty {
+  color: var(--fg-muted);
+}
+
+.tool-browser-click__heading {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+.tool-browser-click__coords {
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.tool-browser-click__target {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin-top: 3px;
+  overflow-wrap: anywhere;
+}
+
+.tool-browser-click__target > span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.tool-browser-click__caption,
+.tool-browser-click__missing {
+  color: var(--fg-muted);
+  font-size: 11px;
+}
+
+.tool-browser-click__map {
+  display: block;
+  width: 100%;
+  height: 150px;
+  margin: 8px 0;
+  overflow: hidden;
+}
+
+.tool-browser-click__viewport {
+  fill: var(--bg-surface);
+  stroke: var(--border-strong);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+
+.tool-browser-click__guides {
+  fill: none;
+  stroke: var(--fg-faint);
+  stroke-dasharray: 3 4;
+  stroke-width: 1;
+  opacity: 0.6;
+  vector-effect: non-scaling-stroke;
+}
+
+.tool-browser-click__bounds {
+  fill: var(--accent);
+  fill-opacity: 0.15;
+  stroke: var(--accent);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.tool-browser-click__halo {
+  fill: var(--accent);
+  opacity: 0.2;
+}
+
+.tool-browser-click__point {
+  fill: var(--accent);
+  stroke: var(--bg-elevated);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+
+.tool-browser-click__missing {
+  margin: 0 0 var(--space-2);
+}
+
+.tool-browser-position__preview {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: zoom-in;
+}
+
+.tool-browser-position__preview:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.tool-browser-position__map--image {
+  height: 240px;
+}
+
+.tool-browser-position__map--expanded {
+  height: min(70vh, 720px);
+  margin: 0;
+}
+
+.tool-browser-position__hint {
+  color: var(--fg-muted);
+  font-size: 11px;
+}
+
+.modal--browser-position .modal__body {
+  min-width: 0;
+  overflow: auto;
+}
+.tool-browser-snapshot__expand {
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+.tool-browser-snapshot__expand:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.tool-browser-snapshot__status {
+  padding-bottom: var(--space-2);
+  color: var(--fg-muted);
+  font-size: 11px;
+}
+
+.tool-browser-snapshot__text p {
+  margin: 8px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.tool-browser-snapshot__text > summary {
+  padding-block: 6px;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+
+.tool-browser-snapshot__text > summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--radius);
+}
+
+.tool-browser-click .tool-browser-click__map {
+  width: min(var(--browser-preview-width), calc(360px * var(--browser-preview-ratio)));
+  max-width: 100%;
+  height: auto;
+  max-height: 360px;
+}
+
+.tool-browser-click .tool-browser-position__preview {
+  width: fit-content;
+  max-width: 100%;
+  margin: var(--space-2) 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-elevated);
+}
+
+.tool-browser-click .tool-browser-position__preview .tool-browser-click__map {
+  margin: 0;
+}
+
+.tool-browser-click .tool-browser-click__heading strong {
+  font-weight: 500;
+}
+
+.tool-browser-snapshot__after {
+  margin-top: var(--space-2);
+}
+
+.tool-browser-snapshot__after > summary {
+  padding-block: var(--space-2);
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+
+.tool-browser-snapshot__after > summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--radius);
+}

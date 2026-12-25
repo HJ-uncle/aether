@@ -1,0 +1,802 @@
+/**
+ * 设计令牌（Design Tokens）
+ *
+ * 这是全局样式的「唯一事实来源」。所有颜色、圆角、间距、材质、层级都定义在这里，
+ * components.css 只允许引用变量，不允许写死颜色值。这样维护成本从
+ * 「N 个组件 × M 个主题」降到「1 份令牌 × M 个主题」。
+ *
+ * ── 主题切换机制 ──
+ * 主题通过 <html> 上的两个 data 属性驱动，由 App 在启动与设置变更时写入：
+ *   data-appearance = 'dark' | 'light'   → 决定整套灰阶与材质
+ *   data-accent     = 'blue' | 'purple' | ... → 决定强调色
+ * 两个维度正交，可以任意组合，因此这里拆成两组独立的覆盖块：
+ *   [data-appearance='light'] 只覆盖灰阶/文字/材质
+ *   [data-accent='purple']    只覆盖强调色相关的 4 个变量
+ * 自定义颜色由 useTheme 注入基础色变量，并按当前背景保证对比；
+ * 仍由这些覆盖块统一派生交互令牌，系统明暗切换走同一入口。
+ *
+ * ── 视觉规范 ──
+ * 对齐 Apple Human Interface Guidelines：
+ *   - 分层用「系统灰阶」表达深度（基底层 → 内容层 → 抬升层），而非靠描边堆叠
+ *   - 矩形表面统一使用对话输入框的 12px 圆角，形状控件单独定义
+ *   - 描边只做「最低限度的分离」，主线是灰阶与留白
+ *   - 浮层与标题栏用「磨砂玻璃」材质，模拟 macOS 的 NSVisualEffectView
+ *
+ * ── 材质（material）体系 ──
+ * 所有"浮在内容之上"的表面（弹窗 / 浮层 / 菜单 / 标题栏 / 命令面板）一律用
+ * --material-* 这一组令牌，而不是各自写 background + box-shadow。
+ * 原因有两个：一是磨砂表面必须同时协调「底色 / 描边 / 顶部高光 / 投影」四件事，
+ * 散落各处必然调不齐；二是明暗切换时只需要在这里改一组值，不必翻遍每个组件。
+ */
+
+/* ==================== 尺寸与节奏（与主题无关，不随明暗变化） ==================== */
+
+:root {
+  /* macOS 优先使用系统 SF；无 SF 的非 Windows 平台沿用内置 Inter。 */
+  --font-ui:
+    -apple-system, BlinkMacSystemFont, 'Inter Variable', system-ui, 'Segoe UI', 'PingFang SC',
+    'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', 'Cascadia Mono', Consolas, monospace;
+
+  /* The composer is the shared curvature reference for rectangular surfaces.
+     Keep the existing aliases so lazy-loaded pages and controls cannot drift. */
+  --radius: 12px;
+  --radius-sm: var(--radius);
+  --radius-lg: var(--radius);
+  --radius-xl: var(--radius);
+  --radius-panel: var(--radius);
+  /* Shape cues, not container frames: checkboxes stay distinct from radios;
+     tiny highlights, folder glyphs and chart marks keep their geometry. */
+  --radius-check: 4px;
+  --radius-mark: 2px;
+  --radius-pill: 999px;
+  --radius-round: 50%;
+
+  /* Menus share one surface and one row geometry across the title bar, context
+     actions, and nested levels. Content-specific pickers may still add their
+     own inner layout without changing this outer contract. */
+  --menu-surface-min-width: 220px;
+  --menu-surface-max-width: 344px;
+  --menu-padding: 6px;
+  --menu-row-radius: var(--radius);
+  --menu-row-height: 32px;
+  --menu-row-padding: 6px 10px;
+  --menu-row-gap: 2px;
+  --menu-icon-gap: 8px;
+  --menu-title-size: 13px;
+  --menu-description-size: 11px;
+
+  /* 控件尺寸（macOS 标准控件高度偏紧凑，正文 13px） */
+  --control-h-compact: 24px;
+  --control-h: 28px;
+  --control-h-lg: 34px;
+  /* Text inputs share their material across forms and compound search fields;
+     compact toolbars and multiline editors keep their own layout dimensions. */
+  --input-radius: var(--radius);
+  --input-height: 32px;
+  --input-font-size: 13px;
+  /* 文字与框的统一内边距：单行只用水平值，多行加垂直值；
+     为图标/按钮预留的不对称 padding 保留预留侧，其余侧用同一令牌。 */
+  --input-pad-x: 10px;
+  --input-pad-y: 6px;
+  --input-pad-x-compact: 6px;
+  --input-bg: var(--bg-input);
+  --input-fg: var(--fg-strong);
+  --input-placeholder: var(--fg-muted);
+  --input-border: var(--border);
+  --input-border-hover: var(--border-strong);
+  --input-disabled-bg: var(--bg-surface);
+  --input-disabled-fg: var(--fg-muted);
+  /* macOS window chrome reserves a quiet 48px drag zone.  The extra breathing
+     room keeps menus and window actions from reading as a cramped web toolbar. */
+  --titlebar-h: 46px;
+
+  /* 所有工作区横向 chrome 使用同一条基线，避免三列标题/工具条错位。 */
+  --chrome-h: 36px;
+  --chrome-h-compact: 48px;
+  /* 横向列表优先滚动，给标题和操作文字保留可读空间。 */
+  --horizontal-tab-min-width: 160px;
+  --horizontal-option-min-width: 80px;
+  --horizontal-scroll-fade-width: 28px;
+
+  /* 间距节奏：4 的倍数为基准，控件内边距 / 区块间距都从这里取，避免 5px、7px 这类碎值 */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 32px;
+
+  /* 统一的动效曲线与时长，所有业务组件共享同一套反馈节奏。 */
+  --ease-out: cubic-bezier(0.25, 0.46, 0.45, 0.94);
+  --duration-fast: 100ms;
+  --duration-normal: 150ms;
+  --duration-slow: 180ms;
+  --motion-enter: 150ms;
+  --motion-exit: 100ms;
+  --motion-hover: 90ms;
+  --motion-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --motion-distance: 4px;
+
+  /* 层级（z-index）：越靠后的用途越"浮"在上层，新浮层一律从这里取值 */
+  --z-content: 1; /* 内容里需要抬起的自绘元素 */
+  --z-sticky: 10; /* 粘性表头/工具栏 */
+  --z-scrollbar: 20; /* 浮动滚动条，在菜单和模态下方 */
+  --z-popover: 100; /* 浮层：popover / 下拉菜单 / 选择器 */
+  --z-overlay: 200; /* 遮罩：模态框、命令面板 */
+  --z-fullscreen: 1000; /* 全屏预览、系统级授权遮罩 */
+  --z-drop-overlay: 9000; /* 全局拖拽导入遮罩 */
+  --z-toast: 10000; /* 全局轻提示：始终高于模态框、图片预览与全屏遮罩 */
+
+  /* 毛玻璃模糊半径 + 焦点环：都是「与明暗无关」的定义。
+     环的宽度/混合比、blur 半径在深浅两套外观里必须完全一致，所以只在这里定义一次；
+     --focus-ring-color 派生自 --accent，而 --accent 本身已按主题分别取值，
+     环因此会自然跟随主题色，无需在浅色块重复。
+     （踩过的坑：这四条原先只在深色块定义，浅色下它们未定义 →
+       :focus-visible 的 box-shadow / backdrop-filter 整条声明静默失效，
+       键盘焦点环和所有毛玻璃 blur 在浅色模式里一起消失。） */
+  --material-blur: 12px;
+  --focus-ring-w: 1px;
+  --focus-ring-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  --focus-ring: 0 0 0 var(--focus-ring-w) var(--focus-ring-color);
+
+  --activity-bar-w: 54px;
+  --status-bar-h: 28px;
+
+  /* 自绘滚动数字（.ctx-number）的基线校准值。
+     数字被逐位塞进定宽定高的字格再整体平移，inline-flex 盒子的基线是「盒子底边」，
+     需靠 vertical-align 把数字基线拉回文字基线；该偏移量随字体基线/行高变化，故按平台取值：
+       - 内置 Inter 实测 +0.025em（13/14/18px 下最坏误差 0.16px）；
+       - macOS 的系统 SF 沿用 -0.08em。
+     html 上的 data-platform 由 main.tsx 在渲染前写入。 */
+  --ctx-baseline: 0.025em;
+}
+
+[data-platform='darwin'] {
+  --ctx-baseline: -0.08em;
+}
+
+[data-platform='win32'] {
+  --font-ui: 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', system-ui, sans-serif;
+}
+
+/* ==================== 深色外观（默认） ==================== */
+
+:root:not([data-appearance='light']),
+[data-appearance='dark'] {
+  /* 灰阶层级：app(最底) → surface(侧栏/面板) → elevated(浮层/卡片) → input(输入控件) */
+  --bg-app: #1c1c1e;
+  --bg-surface: #232325;
+  --bg-elevated: #2c2c2e;
+  --bg-input: #3a3a3c;
+  /* 色谱呈现真实 sRGB；基础黑白与色相带不随界面明暗反转。 */
+  --picker-white: #ffffff;
+  --picker-black: #000000;
+  --picker-outline: rgba(0, 0, 0, 0.28);
+  --picker-hue-strip: linear-gradient(to right, #ff0000, #ffff00, #00ff00, #00ffff, #0000ff, #ff00ff, #ff0000);
+  --picker-wheel: conic-gradient(#ff0000, #ffff00, #00ff00, #00ffff, #0000ff, #ff00ff, #ff0000);
+  /* Explicit workbench levels keep the three-column shell readable at a glance. */
+  --bg-activity: #202023;
+  --bg-sidebar: #262629;
+  --bg-editor: #1b1b1d;
+  --bg-panel: #242427;
+  --bg-hover: rgba(255, 255, 255, 0.055);
+  --bg-control-subtle: color-mix(in srgb, var(--bg-hover) 60%, transparent);
+  --bg-active: rgba(255, 255, 255, 0.1);
+  /* Keep small link text readable over both the canvas and its tinted states. */
+  --link-fg: color-mix(in srgb, var(--accent) 75%, var(--fg-strong));
+  --link-hover-bg: color-mix(in srgb, var(--accent) 12%, transparent);
+  --link-active-bg: color-mix(in srgb, var(--accent) 20%, transparent);
+  --selection-bg: color-mix(in srgb, var(--accent) 30%, transparent);
+  --selection-overlay-bg: color-mix(in srgb, var(--accent) 32%, #000000);
+  --selection-overlay-blend: screen;
+  --menu-hover-bg: var(--bg-hover);
+  --menu-selected-bg: var(--bg-active);
+  /* 选中态（列表/文件树里"被选中待操作"的行）。
+     比 hover / active 都更实：选中是持久状态，不能和"鼠标扫过"混为一谈。
+     深色底上用白色叠加，与 --bg-active 同向后微调即可。 */
+  --bg-selected: rgba(255, 255, 255, 0.14);
+  /* 失焦时的选中态：焦点跑到编辑器/终端后，选区仍然要看得见，
+     但必须明显弱于持有焦点时 —— 否则用户分不清"键盘此刻作用在哪个面板"，
+     方向键一按才发现动的是树。取回 --bg-active 的强度即可。 */
+  --bg-selected-inactive: rgba(255, 255, 255, 0.07);
+
+  /* 键盘焦点描边（列表/树的活动行）。跟随强调色，
+     与 --focus-ring 的分工：那个是"控件自己被聚焦"的外环，
+     这个是"列表内部当前行"的指示，只能画在行内、不能外扩。 */
+  --list-focus-outline: color-mix(in srgb, var(--accent) 70%, transparent);
+
+  /* 缩进参考线：竖线要极淡，它的作用是暗示层级而非划分表格。
+     深色底加白，浅色底加黑，方向与 --bg-* 相反 —— 参考线是"线条"不是"面"。 */
+  --indent-guide: rgba(255, 255, 255, 0.05);
+
+  /* 描边：HIG 用极低对比的 hairline，避免「表格感」 */
+  --border: rgba(255, 255, 255, 0.09);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  /* 主面板垂直分割线：比普通描边更淡，并带极轻的微亮高光，避免深色底上显得生硬。 */
+  --panel-seam: rgba(255, 255, 255, 0.035);
+  --panel-seam-glow: rgba(255, 255, 255, 0.02);
+
+  /* 文字四级灰阶（macOS label 体系） */
+  --fg: #e5e5e7;
+  --fg-strong: #ffffff;
+  --fg-muted: #9a9a9e;
+  --fg-faint: #85858a;
+
+  /* 语义色（macOS Dark） */
+  --danger: #ff453a;
+  --danger-hover: #e83c32;
+  --danger-active: #ce3128;
+  --warn: #ffd60a;
+  --ok: #32d74b;
+  /* 语义色的浅色文字版：深色底上直接用 --danger 当文字会偏暗，
+     单独给一个提亮版本，避免每个组件各自 rgba() 调 */
+  --danger-fg: #f19c9c;
+  --ok-fg: #7ee08b;
+  --task-label-red: #ff6961;
+  --task-label-orange: #ffb340;
+  --task-label-yellow: #ffd60a;
+  --task-label-green: #66d580;
+  --task-label-blue: #64a9ff;
+  --task-label-purple: #c596f0;
+  --activity-bars: #bf5af2;
+  --file-icon-word: #64a8ff;
+  --file-icon-excel: #60b880;
+  --file-icon-powerpoint: #e89673;
+  --file-icon-pdf: #ef7e83;
+  --agent-hue: 210;
+  --agent-identity-top-lightness: 78%;
+  --agent-identity-bottom-lightness: 66%;
+  --agent-identity-fg: #fff;
+  /* 缓存复用使用柔和绿色，与输出的鲜绿色区分。 */
+  --usage-cache: #86caa3;
+  /* 子代理总消耗使用琥珀色，与主代理输入（强调色）和输出（绿色）区分。 */
+  --usage-subagent: #f0a848;
+  /* 语义色的低饱和大面积底：错误提示条、失败徽章等 */
+  --danger-soft: rgba(241, 76, 76, 0.14);
+  --ok-soft: rgba(50, 215, 75, 0.14);
+  --warn-soft: rgba(255, 214, 10, 0.14);
+  /* 会话内关键词高亮（CSS Custom Highlight API，深色底用柔和琥珀与高对比强调底区分普通/当前命中） */
+  --search-highlight-bg: color-mix(in srgb, var(--accent) 26%, transparent);
+  --search-highlight-fg: var(--fg-strong);
+  --search-highlight-current-bg: var(--accent);
+  --search-highlight-current-fg: var(--accent-fg);
+  /* 系统黄实底搭配中性深色文字，避免浅底上的黄色文字失去对比。 */
+  --warn-action-fg: #1c1c1e;
+  --warn-action-bg: #ffd60a;
+  /* 压在 --danger 实底上的文字色：危险是安全色，不随强调色变 */
+  --danger-contrast: #ffffff;
+  /* 今日提交高亮色 */
+  --today-commit-color: #7e9dbf;
+
+  /* git 装饰色（文件名着色 / ahead-behind 徽章 / ref 徽章）。
+     深色底沿用 GitHub Dark 的哑光色板；浅色外观下有专门压深的版本（见 light 块）。 */
+  --git-modified: #e2c08d;
+  --git-added: #73c991;
+  --git-deleted: #f14c4c;
+  --git-author: #59a4f9;
+  --git-ref-head: #59a4f9;
+  --git-ref-remote: #b180d7;
+  --git-ref-tag: #e2c08d;
+  /* Git 合并冲突区块高亮（柔和低饱和青绿/浅蓝，避免刺眼红框制造焦虑） */
+  --conflict-current-header-bg: rgba(64, 200, 174, 0.24);
+  --conflict-current-content-bg: rgba(64, 200, 174, 0.10);
+  --conflict-incoming-header-bg: rgba(64, 166, 255, 0.24);
+  --conflict-incoming-content-bg: rgba(64, 166, 255, 0.10);
+  --conflict-splitter-bg: rgba(255, 255, 255, 0.06);
+  --conflict-ancestor-bg: rgba(226, 192, 141, 0.10);
+
+  /* 引擎监控趋势线：六条曲线需要彼此可辨，且在深色底上保持同亮度档。 */
+  --monitor-cpu: #4b95f1;
+  --monitor-memory: #bf5af2;
+  --monitor-read: #59c2d6;
+  --monitor-write: #ff9f0a;
+  --monitor-loop: #32d74b;
+  --monitor-heartbeat: #32d74b;
+
+  /* 安全/不可用表面：用于禁用态、只读区、代码块底 */
+  --bg-inset: rgba(0, 0, 0, 0.22);
+
+  /* 文档纸面独立于应用主题；无填充的单元格也必须衬住文件原有的文字颜色。 */
+  --document-paper: #ffffff;
+  --document-ink: #1d1d1f;
+  --document-grid: #dedee3;
+  --document-header-bg: #f5f5f7;
+  --document-header-fg: #5f6368;
+  --document-chart-1: #4472c4;
+  --document-chart-2: #ed7d31;
+  --document-chart-3: #70ad47;
+  --document-chart-4: #a55a9d;
+  --document-chart-5: #5b9bd5;
+  --document-chart-6: #c59a25;
+  --document-chart-7: #63676d;
+  --document-chart-8: #2a8b89;
+
+  /* 编辑器 Chrome：把标签/路径/操作条与 Monaco 画布分层，
+     让编辑器像一个有明确层次的工作区，而不是一整块灰色面板。 */
+  /* 编辑器与资源管理器、对话使用同一工作区表面层级。 */
+  --editor-chrome: var(--bg-surface);
+  --editor-chrome-deep: var(--bg-surface);
+  --editor-canvas: var(--bg-surface);
+  /* 编辑器标签的选中态不能固定成蓝色：它必须跟随当前强调色，
+     否则切换成紫/粉/橙主题后设置导航已变色，顶部标签仍会残留蓝色。 */
+  --editor-tab-active: color-mix(in srgb, var(--accent) 16%, var(--editor-chrome));
+  --editor-tab-hover: rgba(255, 255, 255, 0.075);
+  --editor-border: var(--border);
+  --editor-active-border: var(--accent);
+  --editor-active-fg: color-mix(in srgb, var(--accent) 72%, var(--fg-strong));
+
+  /* ── 材质：浮起的表面（磨砂玻璃） ──
+     配方 = 半透明底色 + blur + 饱和度提升 + 描边 + 顶部高光 + 投影，
+     对齐 macOS NSVisualEffectView 的四层结构。底色 alpha 取 ~0.85：
+     模糊后的背景以极低对比透出，有玻璃的层次感，又不影响正文可读。
+     *_solid 是 backdrop-filter 不可用时的回退底色（见文件末尾 @supports），
+     宁可退成实心，也不允许出现"半透明但不模糊"的穿透观感。 */
+  --material-bg: rgba(44, 44, 46, 0.85);
+  --material-bg-solid: #2c2c2e;
+  /* 更厚的材质：模态弹窗、命令面板这类压在滚动正文上的表面 */
+  --material-bg-thick: rgba(38, 38, 40, 0.92);
+  --material-bg-thick-solid: #262628;
+  /* 更薄的材质：标题栏。透出身后灰阶是加分项 */
+  --material-bg-thin: rgba(30, 30, 32, 0.78);
+  /* 顶部 1px 高光：macOS 面板受光后边缘那圈亮线，是"玻璃感"的关键一半；
+     只靠投影会像一块不透明的塑料片 */
+  --material-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  --material-border: rgba(255, 255, 255, 0.1);
+  --material-shadow: 0 16px 40px rgba(0, 0, 0, 0.5);
+  --shadow-control:
+    0 0 0 0.5px rgba(0, 0, 0, 0.28),
+    0 1px 2px rgba(0, 0, 0, 0.22);
+  --shadow-card:
+    0 0 0 0.5px rgba(0, 0, 0, 0.24),
+    0 4px 14px rgba(0, 0, 0, 0.2);
+  --composer-focus-shadow:
+    0 3px 10px rgba(0, 0, 0, 0.24),
+    0 10px 28px rgba(0, 0, 0, 0.28);
+  --shadow-inset: inset 0 0 0 0.5px rgba(0, 0, 0, 0.24);
+  --editor-minimap-shadow: inset -6px 0 6px -6px rgba(0, 0, 0, 0.5);
+  /* 遮罩黑度：浅色外观下要更浅，否则对比过强像"关灯" */
+  --overlay-bg: rgba(0, 0, 0, 0.36);
+  /* Image inspection keeps a quiet dark surround in either app appearance. */
+  --image-viewer-backdrop: rgba(10, 12, 16, 0.92);
+  --image-viewer-chrome: rgba(35, 37, 42, 0.96);
+  --image-viewer-fg: #f5f5f7;
+  --image-viewer-muted: #b8bbc4;
+  --image-viewer-border: rgba(255, 255, 255, 0.12);
+  --image-viewer-hover: rgba(255, 255, 255, 0.1);
+  --image-viewer-selected: rgba(255, 255, 255, 0.18);
+  --image-viewer-shadow: 0 8px 32px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --image-viewer-checker: rgba(255, 255, 255, 0.06);
+  --scrollbar-thumb: rgba(255, 255, 255, 0.16);
+  --scrollbar-thumb-hover: rgba(255, 255, 255, 0.3);
+
+  /* Canvas Apple HIG frameless media & macOS segmented controls */
+  --canvas-scrim: rgba(0, 0, 0, 0.62);
+  --canvas-glass-bg: rgba(24, 24, 28, 0.68);
+  --canvas-glass-bg-hover: rgba(24, 24, 28, 0.84);
+  --canvas-glass-fg: #f5f5f7;
+  --canvas-glass-muted: rgba(245, 245, 247, 0.78);
+  --canvas-glass-border: rgba(255, 255, 255, 0.16);
+  --canvas-media-shadow:
+    0 1px 3px rgba(0, 0, 0, 0.28),
+    0 10px 28px rgba(0, 0, 0, 0.28);
+  --canvas-media-shadow-hover:
+    0 4px 12px rgba(0, 0, 0, 0.34),
+    0 16px 36px rgba(0, 0, 0, 0.34);
+  --canvas-selection-ring:
+    0 0 0 2px var(--accent),
+    0 0 0 5px color-mix(in srgb, var(--accent) 24%, transparent);
+  --segmented-bg: rgba(255, 255, 255, 0.07);
+  --segmented-thumb: rgba(255, 255, 255, 0.16);
+  --segmented-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
+}
+
+/* ==================== 浅色外观 ==================== */
+
+/*
+ * 只覆盖「会随明暗变化」的那部分令牌：灰阶方向反转、文字反转、材质变亮。
+ * 圆角/间距/层级不在此重复定义 —— 它们与明暗无关。
+ *
+ * 注意浅色下 --bg-* 的排列方向仍然是 app < surface < elevated（越浮越亮），
+ * 只是绝对亮度整体抬高、层间对比收窄：macOS 浅色模式里相邻层级只差 2~3% 亮度，
+ * 拉开太多就变成"灰块堆叠"，失去 HIG 的轻盈感。
+ */
+[data-appearance='light'] {
+  --bg-app: #f2f2f4;
+  --bg-surface: #fafafa;
+  --bg-elevated: #ffffff;
+  --bg-input: #ffffff;
+  --picker-white: #ffffff;
+  --picker-black: #000000;
+  --picker-outline: rgba(0, 0, 0, 0.2);
+  --picker-hue-strip: linear-gradient(to right, #ff0000, #ffff00, #00ff00, #00ffff, #0000ff, #ff00ff, #ff0000);
+  --picker-wheel: conic-gradient(#ff0000, #ffff00, #00ff00, #00ffff, #0000ff, #ff00ff, #ff0000);
+  --bg-activity: #e9e9ec;
+  --bg-sidebar: #f7f7f9;
+  --bg-editor: #ffffff;
+  /* Panels sit on the white document canvas in Light appearance. A faint
+     border and hover tint provide separation without turning every surface
+     into a gray card. */
+  --bg-panel: #ffffff;
+  /* 浅色下 hover 要用"加黑"而不是"加白"，方向必须反转 */
+  --bg-hover: rgba(0, 0, 0, 0.045);
+  --bg-control-subtle: color-mix(in srgb, var(--bg-hover) 60%, transparent);
+  --bg-active: rgba(0, 0, 0, 0.08);
+  --link-fg: color-mix(in srgb, var(--accent) 82%, var(--fg-strong));
+  --link-hover-bg: color-mix(in srgb, var(--accent) 7%, transparent);
+  --link-active-bg: color-mix(in srgb, var(--accent) 13%, transparent);
+  --selection-bg: color-mix(in srgb, var(--accent) 30%, transparent);
+  --selection-overlay-bg: color-mix(in srgb, var(--accent) 26%, #ffffff);
+  --selection-overlay-blend: multiply;
+  --menu-hover-bg: var(--bg-hover);
+  --menu-selected-bg: var(--bg-active);
+  --bg-selected: rgba(0, 0, 0, 0.12);
+  /* 浅色下失焦选区同样要"退一档"，退到 --bg-active 的量级 */
+  --bg-selected-inactive: rgba(0, 0, 0, 0.055);
+  --list-focus-outline: color-mix(in srgb, var(--accent) 85%, transparent);
+  --indent-guide: rgba(0, 0, 0, 0.07);
+
+  --border: rgba(0, 0, 0, 0.1);
+  --border-strong: rgba(0, 0, 0, 0.18);
+  --panel-seam: rgba(0, 0, 0, 0.035);
+  --panel-seam-glow: rgba(255, 255, 255, 0.3);
+
+  --fg: #2b2b2e;
+  --fg-strong: #000000;
+  --fg-muted: #6e6e73;
+  --fg-faint: #85858a;
+
+  /* 语义色（macOS Light）：比 Dark 版更深，浅底上才有足够对比 */
+  --danger: #d70015;
+  --danger-hover: #c20013;
+  --danger-active: #ab0011;
+  --warn: #b25000;
+  --ok: #1a7f37;
+  --danger-fg: #b3261e;
+  --ok-fg: #1a7f37;
+  --task-label-red: #c6333b;
+  --task-label-orange: #b85c00;
+  --task-label-yellow: #8c7000;
+  --task-label-green: #287b43;
+  --task-label-blue: #256bc2;
+  --task-label-purple: #8051aa;
+  --activity-bars: #8944ab;
+  --file-icon-word: #1c63bb;
+  --file-icon-excel: #247847;
+  --file-icon-powerpoint: #b85632;
+  --file-icon-pdf: #c54148;
+  --agent-hue: 210;
+  --agent-identity-top-lightness: 70%;
+  --agent-identity-bottom-lightness: 58%;
+  --agent-identity-fg: #fff;
+  --usage-cache: #4f8967;
+  --usage-subagent: #c97316;
+  /* 浅色下软底的透明度要更低：同样的 alpha 在亮底上会显得脏 */
+  --danger-soft: rgba(215, 0, 21, 0.08);
+  --ok-soft: rgba(26, 127, 55, 0.1);
+  --warn-soft: rgba(178, 80, 0, 0.1);
+  /* 会话内关键词高亮（浅色底降低普通命中的填充饱和度，保持正文清晰可读） */
+  --search-highlight-bg: color-mix(in srgb, var(--accent) 20%, transparent);
+  --search-highlight-fg: var(--fg-strong);
+  --search-highlight-current-bg: var(--accent);
+  --search-highlight-current-fg: var(--accent-fg);
+  --warn-action-fg: #1c1c1e;
+  --warn-action-bg: #ffcc00;
+  --danger-contrast: #ffffff;
+  /* 今日提交高亮色 */
+  --today-commit-color: #4b95f1;
+
+  /* git 装饰色的浅色版本：深色底那套在 #fafafa 上对比度只有 ~1.6:1，
+     基本不可见；这里压深到 GitHub Light 色板（对比度 ≥ 3.5:1）。 */
+  --git-modified: #9a6700;
+  --git-added: #116329;
+  --git-deleted: #cf222e;
+  --git-author: #0969da;
+  --git-ref-head: #0969da;
+  --git-ref-remote: #8250df;
+  --git-ref-tag: #9a6700;
+  /* Git 合并冲突区块高亮（浅色主题对应柔和版本） */
+  --conflict-current-header-bg: rgba(17, 150, 120, 0.20);
+  --conflict-current-content-bg: rgba(17, 150, 120, 0.09);
+  --conflict-incoming-header-bg: rgba(9, 105, 218, 0.18);
+  --conflict-incoming-content-bg: rgba(9, 105, 218, 0.08);
+  --conflict-splitter-bg: rgba(0, 0, 0, 0.05);
+  --conflict-ancestor-bg: rgba(154, 103, 0, 0.08);
+
+  /* 引擎监控趋势线的浅色版本：浅底上需要压深一档才有足够对比。 */
+  --monitor-cpu: #0071e3;
+  --monitor-memory: #8944ab;
+  --monitor-read: #0a7ea4;
+  --monitor-write: #c76a00;
+  --monitor-loop: #1a7f37;
+  --monitor-heartbeat: #1a7f37;
+
+  --bg-inset: rgba(0, 0, 0, 0.05);
+
+  /* 与暗色主题使用同一张纸，切换应用外观不改变文件的默认配色。 */
+  --document-paper: #ffffff;
+  --document-ink: #1d1d1f;
+  --document-grid: #dedee3;
+  --document-header-bg: #f5f5f7;
+  --document-header-fg: #5f6368;
+  --document-chart-1: #4472c4;
+  --document-chart-2: #ed7d31;
+  --document-chart-3: #70ad47;
+  --document-chart-4: #a55a9d;
+  --document-chart-5: #5b9bd5;
+  --document-chart-6: #c59a25;
+  --document-chart-7: #63676d;
+  --document-chart-8: #2a8b89;
+
+  --editor-chrome: var(--bg-surface);
+  --editor-chrome-deep: var(--bg-surface);
+  --editor-canvas: var(--bg-surface);
+  /* 浅色下用更轻的强调色混合，保持标签与画布的层次，同时仍能看出当前主题。 */
+  --editor-tab-active: color-mix(in srgb, var(--accent) 12%, var(--editor-chrome));
+  --editor-tab-hover: rgba(0, 0, 0, 0.055);
+  --editor-border: var(--border);
+  --editor-active-border: var(--accent);
+  --editor-active-fg: color-mix(in srgb, var(--accent) 82%, var(--fg-strong));
+
+  /* 浅色材质整体提亮，玻璃感靠模糊后的白雾呈现（macOS 浅色窗口的质感） */
+  --material-bg: rgba(255, 255, 255, 0.78);
+  --material-bg-solid: #ffffff;
+  --material-bg-thick: rgba(252, 252, 254, 0.88);
+  --material-bg-thick-solid: #fbfbfd;
+  --material-bg-thin: rgba(246, 246, 248, 0.72);
+  /* 高光反转：浅色面板的"受光边"在顶部应更白，而描边要变暗 */
+  --material-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --material-border: rgba(0, 0, 0, 0.08);
+  --material-shadow: 0 16px 40px rgba(0, 0, 0, 0.18);
+  --shadow-control:
+    0 0 0 0.5px rgba(0, 0, 0, 0.12),
+    0 1px 2px rgba(0, 0, 0, 0.08);
+  --shadow-card:
+    0 0 0 0.5px rgba(0, 0, 0, 0.1),
+    0 4px 14px rgba(0, 0, 0, 0.08);
+  --composer-focus-shadow:
+    0 3px 10px rgba(0, 0, 0, 0.06),
+    0 10px 28px rgba(0, 0, 0, 0.12);
+  --shadow-inset: inset 0 0 0 0.5px rgba(0, 0, 0, 0.12);
+  --editor-minimap-shadow: inset -6px 0 6px -6px rgba(0, 0, 0, 0.24);
+  --overlay-bg: rgba(0, 0, 0, 0.2);
+  --image-viewer-backdrop: rgba(18, 20, 24, 0.88);
+  --image-viewer-chrome: rgba(43, 45, 50, 0.96);
+  --image-viewer-fg: #f5f5f7;
+  --image-viewer-muted: #c1c3cb;
+  --image-viewer-border: rgba(255, 255, 255, 0.14);
+  --image-viewer-hover: rgba(255, 255, 255, 0.1);
+  --image-viewer-selected: rgba(255, 255, 255, 0.18);
+  --image-viewer-shadow: 0 8px 32px rgba(0, 0, 0, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  --image-viewer-checker: rgba(255, 255, 255, 0.06);
+  --scrollbar-thumb: rgba(0, 0, 0, 0.2);
+  --scrollbar-thumb-hover: rgba(0, 0, 0, 0.35);
+
+  /* Canvas Apple HIG frameless media & macOS segmented controls */
+  --canvas-scrim: rgba(0, 0, 0, 0.56);
+  --canvas-glass-bg: rgba(28, 28, 32, 0.66);
+  --canvas-glass-bg-hover: rgba(28, 28, 32, 0.82);
+  --canvas-glass-fg: #ffffff;
+  --canvas-glass-muted: rgba(255, 255, 255, 0.82);
+  --canvas-glass-border: rgba(255, 255, 255, 0.2);
+  --canvas-media-shadow:
+    0 1px 3px rgba(0, 0, 0, 0.08),
+    0 8px 24px rgba(0, 0, 0, 0.1);
+  --canvas-media-shadow-hover:
+    0 4px 12px rgba(0, 0, 0, 0.12),
+    0 14px 32px rgba(0, 0, 0, 0.14);
+  --canvas-selection-ring:
+    0 0 0 2px var(--accent),
+    0 0 0 5px color-mix(in srgb, var(--accent) 20%, transparent);
+  --segmented-bg: rgba(0, 0, 0, 0.06);
+  --segmented-thumb: #ffffff;
+  --segmented-shadow:
+    0 1px 3px rgba(0, 0, 0, 0.12),
+    0 0 0 0.5px rgba(0, 0, 0, 0.05);
+
+  /* 语法高亮也属于主题令牌，避免 Markdown 在浅色模式里残留深色主题色。 */
+  --syntax-keyword: #9b4dca;
+  --syntax-string: #2f8f46;
+  --syntax-number: #a75d16;
+  --syntax-title: #1671b8;
+  --syntax-type: #9a6b00;
+  --syntax-variable: #c23845;
+  --syntax-meta: #007b86;
+}
+
+/* 深色语法色需要更亮，确保代码块在暗底上仍能保持清晰层次。 */
+:root:not([data-appearance='light']),
+[data-appearance='dark'] {
+  --syntax-keyword: #c792ea;
+  --syntax-string: #98c379;
+  --syntax-number: #d19a66;
+  --syntax-title: #61afef;
+  --syntax-type: #e5c07b;
+  --syntax-variable: #e06c75;
+  --syntax-meta: #56b6c2;
+}
+
+/* ==================== 强调色 ==================== */
+
+/*
+ * 只定义 4 个变量，其余全部派生：
+ *   --accent      实底填充（按钮、选中行、开关）
+ *   --accent-hover 悬停时略亮/略深
+ *   --accent-fg   压在 --accent 上的文字色（浅色系强调色要用深色字）
+ *   --accent-soft 强调色的低饱和大面积底（标签、浅色徽章）
+ *
+ * 焦点环与选中态阴影都通过 color-mix 从 --accent 派生，所以新增一套强调色
+ * 只要写 4 行，不需要逐个控件去改 —— 这是把主题做成令牌体系的主要收益。
+ *
+ * 色彩取自 macOS 系统偏好设置 → 外观 → 强调色：
+ * 每个色相都给了 Dark / Light 两个版本，因为同一色相在深底和浅底上
+ * 需要不同的明度才能保证「填充不俗气、文字可读」。
+ */
+
+/* 默认强调色：蓝色。紫色仍保留为可选主题；蓝色与编辑器状态、链接和焦点环
+   的语义最接近源码编辑器，且在深浅两种外观下都更容易扫读。 */
+:root,
+[data-accent='blue'] {
+  --accent: #4b95f1;
+  --accent-hover: #6ba8f5;
+  --accent-fg: #ffffff;
+  --accent-soft: rgba(75, 149, 241, 0.18);
+}
+
+[data-accent='purple'] {
+  --accent: #bf5af2;
+  --accent-hover: #cd7bf6;
+  --accent-fg: #ffffff;
+  --accent-soft: rgba(191, 90, 242, 0.18);
+}
+
+[data-accent='pink'] {
+  --accent: #ff375f;
+  --accent-hover: #ff5c7c;
+  --accent-fg: #ffffff;
+  --accent-soft: rgba(255, 55, 95, 0.16);
+}
+
+[data-accent='orange'] {
+  --accent: #ff9f0a;
+  --accent-hover: #ffb340;
+  /* 橙色明度高，白字对比不足，改用深色字（macOS 自身也是这么处理橙色标签的） */
+  --accent-fg: #1c1c1e;
+  --accent-soft: rgba(255, 159, 10, 0.18);
+}
+
+[data-accent='green'] {
+  --accent: #32d74b;
+  --accent-hover: #5ce070;
+  --accent-fg: #1c1c1e;
+  --accent-soft: rgba(50, 215, 75, 0.18);
+}
+
+[data-accent='graphite'] {
+  --accent: #8e8e93;
+  --accent-hover: #a5a5a9;
+  --accent-fg: #ffffff;
+  --accent-soft: rgba(142, 142, 147, 0.2);
+}
+
+/* 浅色外观下的强调色：蓝/紫/粉/橙 统一压深，保证白字或黑字的对比都达标 */
+[data-appearance='light'][data-accent='blue'] {
+  --accent: #0071e3;
+  --accent-hover: #1a82f0;
+  --accent-soft: rgba(0, 113, 227, 0.12);
+}
+
+[data-appearance='light'][data-accent='purple'] {
+  --accent: #8944ab;
+  --accent-hover: #9c56bd;
+  --accent-soft: rgba(137, 68, 171, 0.12);
+}
+
+[data-appearance='light'][data-accent='pink'] {
+  --accent: #d70041;
+  --accent-hover: #e81a56;
+  --accent-soft: rgba(215, 0, 65, 0.12);
+}
+
+[data-appearance='light'][data-accent='orange'] {
+  --accent: #c76a00;
+  --accent-hover: #db7a0a;
+  --accent-fg: #ffffff;
+  --accent-soft: rgba(199, 106, 0, 0.12);
+}
+
+[data-appearance='light'][data-accent='green'] {
+  --accent: #1a7f37;
+  --accent-hover: #22964a;
+  --accent-fg: #ffffff;
+  --accent-soft: rgba(26, 127, 55, 0.12);
+}
+
+[data-appearance='light'][data-accent='graphite'] {
+  --accent: #6e6e73;
+  --accent-hover: #838388;
+  --accent-soft: rgba(110, 110, 115, 0.14);
+}
+
+/* 自定义基础色按当前背景统一校正明度；深浅外观调整软色的混合比例。
+   黑/白文字按基础色亮度选择，避免浅色或极深色填充导致按钮文字消失。 */
+[data-accent='custom'] {
+  --custom-accent: #4b95f1;
+  --custom-accent-hover: #6ba8f5;
+  --custom-accent-rgb: 75, 149, 241;
+  --custom-accent-light-fg: #ffffff;
+  --custom-accent-dark-fg: #000000;
+  --accent: var(--custom-accent);
+  --accent-hover: var(--custom-accent-hover);
+  --accent-fg: var(--custom-accent-light-fg);
+  --accent-soft: rgba(var(--custom-accent-rgb), 0.18);
+}
+
+[data-appearance='light'][data-accent='custom'] {
+  --custom-accent-light-fg: #ffffff;
+  --custom-accent-dark-fg: #000000;
+  --accent-soft: rgba(var(--custom-accent-rgb), 0.12);
+}
+
+[data-accent='custom'][data-custom-accent-foreground='dark'] {
+  --accent-fg: var(--custom-accent-dark-fg);
+}
+
+/* ==================== 材质工具类 ==================== */
+
+/*
+ * 磨砂玻璃的统一样式。
+ *
+ * 早期版本曾在浮层上禁用 backdrop-filter：当时浮层还嵌在带 transform/filter
+ * 的容器里，Chromium 会退化成"半透明但不模糊"，背后的文字以锐利形态透出，
+ * 观感就是"穿透"。现在全部浮层都 portal 到 <body>（html/body 上没有任何
+ * filter/transform/opacity），backdrop 采样必然命中整页，玻璃材质得以恢复。
+ *
+ * 配方四件事缺一不可：
+ *   半透明底色（--material-bg）+ blur（--material-blur）+ saturate 提浓 +
+ *   顶部 1px 高光与投影（--material-highlight / --material-shadow）。
+ * 组件可以引用这些工具类，也可以自己拼同款四件套（components.css 的既有做法）。
+ */
+.material {
+  background: var(--material-bg);
+  border: 1px solid var(--material-border);
+  box-shadow: var(--material-shadow), var(--material-highlight);
+  backdrop-filter: blur(var(--material-blur)) saturate(180%);
+  -webkit-backdrop-filter: blur(var(--material-blur)) saturate(180%);
+}
+
+.material--thick {
+  background: var(--material-bg-thick);
+}
+
+.material--thin {
+  background: var(--material-bg-thin);
+  backdrop-filter: blur(var(--material-blur)) saturate(180%);
+  -webkit-backdrop-filter: blur(var(--material-blur)) saturate(180%);
+  box-shadow: var(--material-highlight);
+}
+
+/* Resolve the hue on the avatar so its local identity survives inherited theme tokens. */
+.work-agent-manager__avatar {
+  --agent-identity-bg: linear-gradient(
+    135deg,
+    oklch(var(--agent-identity-top-lightness) 0.15 var(--agent-hue)),
+    oklch(var(--agent-identity-bottom-lightness) 0.17 var(--agent-hue))
+  );
+}
+
+/* 回退：无法模糊时退到实心材质，杜绝"半透明但不模糊"的穿透观感 */
+@supports not (backdrop-filter: blur(1px)) {
+  .material {
+    background: var(--material-bg-solid);
+  }
+
+  .material--thick {
+    background: var(--material-bg-thick-solid);
+  }
+
+  .material--thin {
+    background: var(--material-bg-solid);
+  }
+}

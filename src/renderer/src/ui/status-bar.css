@@ -1,0 +1,200 @@
+.status-bar__engine {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+}
+
+.status-bar__engine .status-bar__item {
+  gap: var(--space-2);
+  padding-inline: var(--space-2);
+  background: transparent;
+  transition: color var(--motion-hover) var(--motion-ease);
+}
+
+.status-bar__engine .status-bar__item:hover:not(:disabled) {
+  background: transparent;
+  color: var(--fg-strong);
+}
+
+.status-bar__engine .status-bar__item:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+
+.status-bar__mesh-peer {
+  color: var(--fg-strong);
+  font-weight: 500;
+}
+
+.status-bar__mesh-return {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  margin-left: 2px;
+  padding: 0 7px;
+  border-radius: var(--radius-pill);
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--link-fg);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  user-select: none;
+  transition: background var(--motion-hover) var(--motion-ease), color var(--motion-hover) var(--motion-ease);
+}
+
+.status-bar__mesh-return:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+  color: var(--fg-strong);
+}
+
+.status-bar__mesh-return:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .status-bar__engine .status-bar__item { transition: none; }
+}
+
+.status-bar__dev-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 16px;
+  margin-left: var(--space-1);
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent);
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  line-height: 1;
+  user-select: none;
+}
+
+.status-bar__git {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+  margin-left: var(--space-1);
+}
+
+.status-bar__git-branch,
+.status-bar__git-sync {
+  gap: 4px;
+  padding-inline: 6px;
+  max-width: 180px;
+}
+
+.status-bar__git-actions {
+  gap: 4px;
+  min-width: 24px;
+  padding-inline: 5px;
+  justify-content: center;
+}
+
+.status-bar__git-changes {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 15px;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--link-fg);
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
+  user-select: none;
+}
+
+.status-bar__git-changes.is-conflict {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.popover__panel.git-quick {
+  max-width: calc(100vw - 24px);
+  max-height: calc(100vh - 56px);
+  overflow-y: auto;
+}
+
+.git-quick .git-panel {
+  height: auto;
+  background: var(--bg-surface);
+}
+
+.git-quick__footer {
+  align-items: center;
+  padding: var(--space-1) var(--space-2);
+}
+
+.git-quick__conflicts {
+  color: var(--warn);
+}
+
+.git-quick__open {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-left: auto;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-lg);
+  font-size: 12px;
+  color: var(--fg-muted);
+  user-select: none;
+}
+
+.git-quick__open:hover,
+.status-bar__git-actions[aria-expanded='true'],
+.status-bar__git-branch.is-open {
+  background: var(--bg-hover);
+  color: var(--fg-strong);
+}
+
+.status-bar__git-branch:disabled,
+.status-bar__git-sync:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.status-bar__git-branch-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: none;
+}
+
+.status-bar__git-counts {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  user-select: none;
+}
+
+.status-bar__git-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+}
+
+.status-bar__git-icon.is-spinning {
+  animation: status-bar-git-spin 0.9s linear infinite;
+}
+
+.status-bar__git-popover {
+  padding: var(--space-2);
+}
+
+@keyframes status-bar-git-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .status-bar__git-icon.is-spinning { animation: none; }
+}

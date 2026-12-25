@@ -1,0 +1,474 @@
+.session-canvas {
+  position: relative; isolation: isolate; container-type: inline-size;
+  flex: 1; width: 100%; height: 100%; min-width: 0; min-height: 0; overflow: hidden;
+  color: var(--fg); background: var(--bg-surface); font: 13px/1.45 var(--font-ui);
+}
+.session-canvas__viewport {
+  position: absolute; inset: 0; overflow: clip; overscroll-behavior: contain; touch-action: none;
+  background-color: var(--bg-surface);
+  outline: 0; cursor: grab; user-select: none;
+}
+.session-canvas__grid {
+  position: absolute; top: -24px; left: -24px; width: calc(150% + 64px); height: calc(150% + 64px);
+  pointer-events: none; transform-origin: 0 0;
+  background-image: radial-gradient(circle, var(--border) 0.85px, transparent 1px);
+  background-size: 24px 24px;
+}
+/* Canvas surface keeps keyboard focus for shortcuts without drawing a viewport or toolbar focus ring; individual cards and buttons show their own focus rings. */
+.session-canvas__viewport:focus-visible { outline: 0; }
+/* Camera and card positions track the pointer exactly, including under the shared reduced-motion rule. */
+.session-canvas__viewport, .session-canvas__world, .session-canvas__node { transition-property: none; }
+/* The graph is in the same coordinate space as its cards, including while dragging. */
+.session-canvas__links { position: absolute; top: 0; left: 0; overflow: visible; pointer-events: none; }
+.session-canvas__links > path { stroke: var(--fg-muted); stroke-opacity: 0.65; stroke-width: 1.5px; fill: none; }
+.session-canvas__links marker path { fill: var(--fg-muted); fill-opacity: 0.72; }
+.session-canvas__caption > small { flex: none; font-size: 10px; color: var(--fg-muted); }
+.session-canvas__more { opacity: 0; transition: opacity 150ms ease; }
+.session-canvas__node:is(:hover, :focus-within, .is-selected) .session-canvas__more { opacity: 1; }
+.session-canvas__world { position: absolute; inset: 0; pointer-events: none; transform-origin: 0 0; }
+/* Only the lightweight grid is promoted: promoting and restoring thousands of cards as one world layer makes software rendering rebuild the whole layer tree after wheel input. */
+.session-canvas__viewport.is-dragging .session-canvas__grid { will-change: transform; }
+.session-canvas__node { contain: layout style; }
+.session-canvas__drag-lod0-overview { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
+.session-canvas__media-content { display: contents; }
+.session-canvas__prompt[hidden] { display: none; }
+
+/* Base node shell (used by frames and notes; media & images override to frameless) */
+.session-canvas__node {
+  position: absolute; display: flex; flex-direction: column; box-sizing: border-box; overflow: hidden; pointer-events: auto;
+  background: var(--bg-elevated); border: 1px solid var(--border); border-radius: var(--radius);
+  box-shadow: var(--shadow-card); outline: none; cursor: grab;
+}
+.session-canvas__node.is-selected { z-index: 2; box-shadow: var(--canvas-selection-ring); }
+.session-canvas__node:focus-within:not(.is-selected) { outline: 2px solid var(--list-focus-outline); outline-offset: 2px; }
+
+/* Frameless image & video cards: pure content with soft elevation, metadata on hover/focus/selection */
+.session-canvas__node[data-canvas-node='image'],
+.session-canvas__node[data-canvas-node='media'][data-media-kind='video'] {
+  background: var(--bg-inset);
+  border: 0;
+  border-radius: var(--radius);
+  box-shadow: var(--canvas-media-shadow);
+}
+.session-canvas__node[data-canvas-node='image']:hover,
+.session-canvas__node[data-canvas-node='media'][data-media-kind='video']:hover {
+  box-shadow: var(--canvas-media-shadow-hover);
+}
+.session-canvas__node[data-canvas-node='image'].is-selected,
+.session-canvas__node[data-canvas-node='media'][data-media-kind='video'].is-selected {
+  box-shadow: var(--canvas-selection-ring);
+}
+
+/* Audio card: compact frosted Apple HIG player capsule */
+.session-canvas__node[data-canvas-node='media'][data-media-kind='audio'] {
+  background: var(--material-bg);
+  border: 1px solid var(--material-border);
+  border-radius: var(--radius);
+  box-shadow: var(--material-highlight), var(--shadow-card);
+}
+.session-canvas__node[data-canvas-node='media'][data-media-kind='audio'].is-selected {
+  border-color: var(--accent);
+  box-shadow: var(--material-highlight), var(--canvas-selection-ring);
+}
+
+/* Note card: warm Apple Notes surface */
+.session-canvas__node[data-canvas-node='note'] {
+  background: color-mix(in srgb, var(--task-label-yellow) 12%, var(--bg-elevated));
+  border: 1px solid color-mix(in srgb, var(--task-label-yellow) 18%, var(--border));
+  box-shadow: var(--shadow-card);
+}
+.session-canvas__node[data-canvas-node='note'].is-selected {
+  box-shadow: var(--canvas-selection-ring);
+}
+
+/* Frame placeholder card */
+.session-canvas__node[data-canvas-node='image-frame'] {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-card);
+}
+
+.session-canvas__node[data-canvas-lod='0'][data-canvas-node] {
+  background: var(--bg-elevated); border: 1px solid var(--border); box-shadow: none;
+  backdrop-filter: none; -webkit-backdrop-filter: none;
+}
+.session-canvas__node[data-canvas-lod='0'][data-image-role='input'] { background: var(--accent-soft); }
+.session-canvas__node[data-canvas-lod='0'][data-image-role='output'] { background: color-mix(in srgb, var(--accent) 24%, var(--bg-elevated)); }
+.session-canvas__node[data-canvas-lod='0'][data-canvas-node='media'] { background: color-mix(in srgb, var(--task-label-blue) 20%, var(--bg-elevated)); }
+.session-canvas__node[data-canvas-lod='0'][data-canvas-node='note'] { background: color-mix(in srgb, var(--task-label-yellow) 28%, var(--bg-elevated)); }
+.session-canvas__node[data-canvas-lod='0'][data-canvas-node]:is(:hover, .is-selected) { box-shadow: none; }
+.session-canvas__node[data-canvas-lod='0'].is-selected[data-canvas-node] { outline: 2px solid var(--accent); }
+.session-canvas__node[data-canvas-lod='0'] > .session-canvas__media-content { display: none; }
+
+.session-canvas__viewport.is-select-mode { cursor: crosshair; }
+.session-canvas__viewport.is-dragging, .session-canvas__viewport.is-dragging * { cursor: grabbing; }
+.session-canvas__viewport.is-select-mode.is-dragging, .session-canvas__viewport.is-select-mode.is-dragging * { cursor: crosshair; }
+.session-canvas__marquee {
+  position: absolute; z-index: var(--z-sticky); pointer-events: none; box-sizing: border-box;
+  border: 1px solid var(--accent); border-radius: 6px;
+  background: var(--accent-soft);
+}
+
+.session-canvas__note-title, .session-canvas__caption {
+  display: flex; flex: 0 0 32px; align-items: center; min-width: 0; gap: 7px;
+  padding: 0 8px 0 12px; color: var(--fg-muted); font-size: 12px; line-height: 1.25;
+}
+.session-canvas__caption { flex-basis: clamp(32px, calc(17px / var(--canvas-zoom)), 48px); font-size: clamp(12px, calc(10px / var(--canvas-zoom)), 30px); }
+.session-canvas__note-title { flex-basis: 36px; color: var(--fg); font-weight: 600; }
+.session-canvas__note-title > svg { color: color-mix(in srgb, var(--task-label-orange) 62%, var(--fg)); }
+.session-canvas__caption > span, .session-canvas__note-title > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.session-canvas__node textarea {
+  display: block; flex: 1 1 auto; box-sizing: border-box; align-self: stretch; min-height: 0; min-width: 0;
+  margin: 0; padding: 0 14px 10px; border: 0; border-radius: 0; outline: 0; box-shadow: none;
+  appearance: none; background: transparent; color: var(--fg-strong); font: 14px/1.55 var(--font-ui);
+  resize: none; user-select: text; touch-action: auto; cursor: text;
+}
+.session-canvas .session-canvas__node textarea:is(:focus, :focus-visible) { outline: 0; border: 0; box-shadow: none; background: transparent; }
+.session-canvas__node textarea::placeholder { color: var(--fg-muted); }
+
+/* Scoped canvas button defaults */
+.session-canvas__viewport button,
+.session-canvas__tools button,
+.session-canvas__selection-bar button,
+.session-canvas__zoom button,
+.session-canvas__prompt button {
+  font: inherit; color: var(--fg); cursor: pointer;
+}
+.session-canvas__viewport button:focus-visible,
+.session-canvas__tools button:focus-visible,
+.session-canvas__selection-bar button:focus-visible,
+.session-canvas__zoom button:focus-visible,
+.session-canvas__prompt button:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: -2px;
+}
+.session-canvas__viewport button:disabled,
+.session-canvas__tools button:disabled,
+.session-canvas__selection-bar button:disabled,
+.session-canvas__zoom button:disabled {
+  opacity: .42; cursor: default;
+}
+
+.session-canvas__prepare, .session-canvas__node-action,
+.session-canvas__tools button, .session-canvas__selection-bar button, .session-canvas__zoom button, .session-canvas__image-state button {
+  display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;
+  border: 0; padding: 0; background: transparent;
+}
+.session-canvas__node-action { flex: 0 0 24px; height: 24px; border-radius: 7px; color: var(--fg-muted); }
+.session-canvas__node-action:hover:not(:disabled) { color: var(--fg); background: var(--bg-hover); }
+.session-canvas button.session-canvas__prepare {
+  align-self: flex-end; gap: 5px; min-height: 26px; margin: 0 8px 8px; padding: 2px 9px; border-radius: 8px;
+  color: var(--fg); font-size: 11px; font-weight: 550;
+}
+
+/* Frameless image surface */
+.session-canvas__image-area { position: relative; display: grid; flex: 1; width: 100%; height: 100%; min-height: 0; place-items: center; overflow: hidden; contain: layout style paint; background: var(--bg-inset); }
+.session-canvas__image-area img { display: block; width: 100%; height: 100%; min-width: 0; min-height: 0; object-fit: contain; -webkit-user-drag: none; }
+.session-canvas__image-area:has(img) { cursor: grab; }
+.session-canvas__image-state { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; padding: 12px; color: var(--fg-muted); font-size: 12px; text-align: center; overflow-wrap: anywhere; user-select: text; }
+.session-canvas__image-state button { color: var(--accent); text-decoration: underline; }
+.session-canvas__image-actions { display: inline-flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+
+/* Floating top-right glass action pills on image & video cards */
+.session-canvas__floating-actions {
+  position: absolute; top: 8px; right: 8px; z-index: 2;
+  display: inline-flex; align-items: center; gap: 5px;
+  opacity: 0; pointer-events: none; transition: opacity 160ms ease;
+}
+.session-canvas__node:is(:hover, :focus-visible, :has(:focus-visible)) .session-canvas__floating-actions {
+  opacity: 1; pointer-events: auto;
+}
+.session-canvas__viewport button.session-canvas__glass-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 28px; height: 28px; padding: 0; border-radius: var(--radius-pill);
+  border: 1px solid var(--canvas-glass-border);
+  background: var(--canvas-glass-bg); color: var(--canvas-glass-fg);
+  transition: background-color 140ms ease, transform 120ms ease;
+}
+.session-canvas__viewport button.session-canvas__glass-btn:hover:not(:disabled) {
+  background: var(--canvas-glass-bg-hover);
+}
+.session-canvas__viewport button.session-canvas__glass-btn:active:not(:disabled) {
+  transform: scale(0.95);
+}
+.session-canvas__viewport button.session-canvas__original { cursor: zoom-in; }
+
+.session-canvas__reference-badge {
+  position: absolute; left: 8px; bottom: 32px; z-index: 1;
+  padding: 2px 7px; border-radius: var(--radius-pill);
+  background: var(--canvas-glass-bg); color: var(--canvas-glass-fg);
+  font-size: 12px; line-height: 1.4; white-space: nowrap; pointer-events: none;
+}
+
+/* Hover bottom scrim caption for image cards */
+.session-canvas__hover-caption {
+  position: absolute; left: 0; right: 0; bottom: 0; z-index: 1;
+  display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+  padding: 24px 10px 8px;
+  background: linear-gradient(to top, var(--canvas-scrim), transparent);
+  color: var(--canvas-glass-fg);
+  opacity: 0; pointer-events: none; transition: opacity 160ms ease;
+}
+.session-canvas__node:is(:hover, :focus-visible, :has(:focus-visible)) .session-canvas__hover-caption { opacity: 1; }
+.session-canvas__hover-title {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 12px; font-weight: 550; color: var(--canvas-glass-fg);
+}
+.session-canvas__hover-meta {
+  flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 11px; color: var(--canvas-glass-muted); font-variant-numeric: tabular-nums;
+}
+
+.session-canvas__video { --video-player-fit: contain; }
+.session-canvas__video .video-player__hud { opacity: 0; pointer-events: none; }
+.session-canvas__node:is(:hover, :focus-visible, :has(:focus-visible, [aria-expanded='true'], .media-scrubber:active)) .session-canvas__video .video-player__hud {
+  opacity: 1; pointer-events: auto;
+}
+
+.session-canvas__audio-card {
+  position: relative; display: flex; align-items: center; flex: 1; min-width: 0; min-height: 0;
+  padding: 10px 14px; box-sizing: border-box;
+}
+.session-canvas__audio-error { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--danger-fg); }
+.session-canvas__audio-error button { border: 0; background: transparent; color: var(--accent); text-decoration: underline; padding: 0; }
+.session-canvas__audio-actions {
+  position: absolute; top: 6px; right: 6px; z-index: 2;
+  display: inline-flex; align-items: center; gap: 2px; padding: 2px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--material-border);
+  background: var(--material-bg-thick);
+  backdrop-filter: blur(var(--material-blur)) saturate(180%);
+  -webkit-backdrop-filter: blur(var(--material-blur)) saturate(180%);
+  box-shadow: var(--shadow-control);
+  opacity: 0; pointer-events: none; transition: opacity 150ms ease;
+}
+.session-canvas__node:is(:hover, :focus-within, .is-selected) .session-canvas__audio-actions {
+  opacity: 1; pointer-events: auto;
+}
+
+.session-canvas__audio-card:has(.session-canvas__audio-actions) .audio-player__header { padding-inline-end: 78px; }
+
+/* Floating toolbars (macOS glass pill) */
+.session-canvas__tools, .session-canvas__selection-bar, .session-canvas__zoom {
+  position: absolute; z-index: var(--z-sticky); display: inline-flex; align-items: center; gap: 2px; padding: 4px;
+  border: 1px solid var(--material-border); border-radius: var(--radius); background: var(--material-bg);
+  backdrop-filter: blur(var(--material-blur)) saturate(180%);
+  -webkit-backdrop-filter: blur(var(--material-blur)) saturate(180%);
+  box-shadow: var(--material-highlight), var(--shadow-control);
+  user-select: none;
+}
+.session-canvas__tools { top: 14px; left: 14px; }
+.session-canvas__selection-bar { left: 14px; bottom: 14px; gap: 3px; }
+.session-canvas__zoom { right: 14px; bottom: 14px; }
+.session-canvas__tools button, .session-canvas__selection-bar button, .session-canvas__zoom button {
+  width: 30px; height: 28px; flex-shrink: 0; border-radius: 8px;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.session-canvas__tools > .session-canvas__add, .session-canvas__selection-bar > .session-canvas__selection-action {
+  width: auto; gap: 6px; padding: 0 10px; font-size: 12px; font-weight: 550;
+}
+.session-canvas__tools button.is-active, .session-canvas__zoom button.is-active { background: var(--accent-soft); color: var(--accent); }
+.session-canvas__tools-sep { width: 1px; height: 16px; margin: 0 3px; background: var(--border); flex-shrink: 0; }
+.session-canvas__selection-count { padding: 0 7px; font-size: 12px; font-weight: 600; color: var(--fg); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.session-canvas__tools button:hover:not(:disabled), .session-canvas__selection-bar button:hover:not(:disabled), .session-canvas__zoom button:hover:not(:disabled),
+.session-canvas__prepare:hover:not(:disabled) { background: var(--bg-hover); }
+.session-canvas__tools button.is-active:hover:not(:disabled), .session-canvas__zoom button.is-active:hover:not(:disabled) { background: var(--accent-soft); }
+.session-canvas__zoom output { min-width: 38px; color: var(--fg-muted); text-align: center; font-size: 12px; font-variant-numeric: tabular-nums; }
+.session-canvas__shortcuts-anchor, .session-canvas__shortcuts-anchor > .popover__trigger { display: inline-flex; align-items: center; }
+
+.session-canvas__shortcuts-panel {
+  width: 376px;
+  max-width: calc(100vw - 16px);
+  overflow: hidden;
+}
+.session-canvas__shortcuts {
+  display: flex;
+  flex-direction: column;
+  max-height: min(540px, calc(100vh - 96px));
+  color: var(--fg);
+}
+.session-canvas__shortcuts-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 10px 7px 14px;
+  border-bottom: 1px solid var(--border);
+  flex: none;
+  user-select: none;
+}
+.session-canvas__shortcuts-head strong {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg-strong);
+  letter-spacing: -0.01em;
+}
+.session-canvas__shortcuts-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.session-canvas__shortcuts-close:hover {
+  background: var(--bg-hover);
+  color: var(--fg-strong);
+}
+.session-canvas__shortcuts-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 14px 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  outline: none;
+  user-select: none;
+}
+.session-canvas__shortcuts-group {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.session-canvas__shortcuts-group-title {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--fg-muted);
+  letter-spacing: 0.01em;
+}
+.session-canvas__shortcuts-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.session-canvas__shortcuts-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 22px;
+  font-size: 12px;
+  line-height: 1.35;
+}
+.session-canvas__shortcuts-label {
+  color: var(--fg-strong);
+  min-width: 0;
+}
+.session-canvas__shortcuts-keys {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.session-canvas__shortcuts-combo {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.session-canvas__shortcuts-plus, .session-canvas__shortcuts-sep {
+  font-size: 10px;
+  color: var(--fg-faint);
+  user-select: none;
+}
+.session-canvas__kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-check);
+  background: var(--bg-control-subtle);
+  color: var(--fg-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1;
+  white-space: nowrap;
+  user-select: none;
+}
+
+.session-canvas__empty {
+  position: absolute; inset: 48px 16px; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 6px; pointer-events: none; text-align: center; color: var(--fg-muted);
+}
+.session-canvas__empty > strong { color: var(--fg-strong); font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
+.session-canvas__empty > span { max-width: 24em; font-size: 12px; line-height: 1.65; text-wrap: balance; }
+.session-canvas__empty-art { position: relative; width: 68px; height: 51px; margin-bottom: 8px; }
+.session-canvas__empty-art i { position: absolute; display: grid; place-items: center; width: 43px; height: 36px; border: 1px solid var(--border); border-radius: 9px; box-shadow: var(--shadow-control); }
+.session-canvas__empty-art i:first-child { left: 1px; top: 9px; color: var(--accent); background: var(--bg-elevated); transform: rotate(-10deg); }
+.session-canvas__empty-art i:last-child { right: 0; top: 1px; width: 34px; height: 32px; color: var(--fg-muted); background: color-mix(in srgb, var(--task-label-yellow) 19%, var(--bg-elevated)); transform: rotate(9deg); }
+
+.session-canvas__save-error {
+  position: absolute; z-index: var(--z-sticky); display: flex; align-items: center; gap: 7px;
+  inset: 58px auto auto 14px; margin: 0; padding: 7px 11px; max-width: calc(100% - 28px);
+  border: 1px solid var(--material-border); background: var(--material-bg-thick); color: var(--fg);
+  backdrop-filter: blur(var(--material-blur)) saturate(180%);
+  -webkit-backdrop-filter: blur(var(--material-blur)) saturate(180%);
+  box-shadow: var(--material-highlight), var(--shadow-control); border-radius: var(--radius); font-size: 12px;
+}
+.session-canvas__save-error > svg { flex-shrink: 0; color: var(--task-label-orange); }
+.session-canvas__save-error > .ui-notice-close { margin-left: 0; }
+
+@container (max-width: 360px) {
+  .session-canvas__tools { top: 8px; left: 8px; }
+  .session-canvas__selection-bar { left: 8px; bottom: 48px; }
+  .session-canvas__zoom { right: 8px; bottom: 8px; }
+  .session-canvas__empty > span { max-width: 17em; }
+}
+@media (hover: none) {
+  .session-canvas .session-canvas__floating-actions,
+  .session-canvas .session-canvas__hover-caption,
+  .session-canvas .session-canvas__audio-actions { opacity: 1; pointer-events: auto; }
+}
+
+/* Unified Apple HIG Inspector Popover (Images, Videos, Audio, Frames) */
+.session-canvas__prompt {
+  position: absolute; z-index: calc(var(--z-sticky) + 2);
+  display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; box-sizing: border-box;
+  cursor: auto; text-align: left;
+  border: 1px solid var(--material-border); border-radius: var(--radius);
+  color: var(--fg); background: var(--material-bg-thick);
+  backdrop-filter: blur(var(--material-blur)) saturate(180%);
+  -webkit-backdrop-filter: blur(var(--material-blur)) saturate(180%);
+  box-shadow: var(--material-highlight), var(--material-shadow);
+}
+.session-canvas__prompt header { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 24px; flex: none; user-select: none; }
+.session-canvas__prompt header strong { font-size: 12px; font-weight: 600; color: var(--fg-strong); letter-spacing: -0.01em; }
+.session-canvas__prompt-actions { display: inline-flex; align-items: center; gap: 6px; }
+.session-canvas__prompt-loading { font-size: 11px; color: var(--fg-muted); user-select: none; }
+.session-canvas__prompt header button { display: grid; place-items: center; flex: none; width: 26px; height: 26px; color: var(--fg-muted); background: transparent; border: 0; border-radius: 7px; }
+.session-canvas__prompt header button:hover { color: var(--fg); background: var(--bg-hover); }
+.session-canvas__prompt-body { min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.session-canvas__prompt-text { user-select: text; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.55; color: var(--fg-strong); }
+.session-canvas__prompt-data { display: grid; gap: 5px; flex: none; margin: 6px 0 2px; padding-top: 9px; border-top: 1px solid var(--border); font-size: 12px; user-select: text; }
+.session-canvas__prompt-data > div { display: grid; grid-template-columns: minmax(0, 108px) minmax(0, 1fr); gap: 8px; }
+.session-canvas__prompt-data dt { color: var(--fg-muted); }
+.session-canvas__prompt-data dd { min-width: 0; margin: 0; overflow-wrap: anywhere; color: var(--fg); }
+.session-canvas__prompt-data ol { margin: 0; padding-inline-start: 18px; }
+.session-canvas__prompt-body > .session-canvas__prompt-data:first-child { border-top: 0; padding-top: 2px; }
+.session-canvas__prompt:has(.session-canvas__prompt-body--image) { container-type: inline-size; }
+.session-canvas__prompt-body--image { scrollbar-width: none; }
+@container (min-width: 510px) {
+  .session-canvas__prompt-body--image { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+  .session-canvas__prompt-body--image > .session-canvas__prompt-data { margin: 0; padding: 0 0 0 14px; border-top: 0; border-left: 1px solid var(--border); }
+  .session-canvas__prompt-body--image > .session-canvas__prompt-data > div { grid-column: 1 / -1; grid-template-columns: subgrid; gap: inherit; }
+  .session-canvas__prompt-body--image > .session-canvas__prompt-data { grid-template-columns: max-content minmax(0, 1fr); column-gap: 10px; }
+}
+
+/* Fitting four frames into a sidebar should not shrink their status to four screen pixels. */
+.session-canvas__frame-body { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 8px; background: var(--bg-inset); color: var(--fg-muted); font-size: clamp(12px, calc(11px / var(--canvas-zoom)), 38px); line-height: 1.3; }
+.session-canvas__frame-body > :first-child { transform: scale(clamp(1, calc(.65 / var(--canvas-zoom)), 2)); }

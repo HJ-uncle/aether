@@ -1,0 +1,254 @@
+<p>以下方法在 Aether 承载的 Webview 插件页面中通过 <code>window.$AE</code> 使用，也适用于开发预览和内置浏览器里的插件标签。普通网页和 Node 工具没有这些页面方法。除 <code>services.subscribe</code> 返回取消函数外，方法均返回 Promise；失败抛出错误。</p>
+<p>页面调用不附加插件专属参数容量限制，遵循平台传输和系统资源配置。长结果优先使用流式能力。</p>
+<h2 id="invoke">invoke(tool, args?)</h2>
+<p>调用本页面 <code>tools</code> 白名单中的本地工具。</p>
+<pre><code class="language-js">const { result } = await $AE.invoke(&#39;count&#39;, { text: &#39;你好🍎&#39; })
+</code></pre>
+<p><code>tool</code> 是工具名；<code>args</code> 是参数对象，默认 <code>{}</code>。返回 <code>{ result, artifacts, stderr, stderrTruncated?, durationMs, plugin: { id, revision, hash } }</code>，业务结果在 <code>result</code>。<code>stderrTruncated: true</code> 仅表示返回的日志尾部预览省略了早期内容。</p>
+<h2 id="navigate">navigate(page)</h2>
+<p>打开本插件声明的页面，<code>page</code> 为局部页面 ID。完成后返回 <code>null</code>。</p>
+<pre><code class="language-js">await $AE.navigate(&#39;preferences&#39;)
+</code></pre>
+<h2 id="commands-execute">commands.execute(id, args?)</h2>
+<p>执行本插件的声明命令。<code>args</code> 默认 <code>{}</code>，同名字段覆盖命令的默认参数。</p>
+<pre><code class="language-js">await $AE.commands.execute(&#39;review&#39;, { title: &#39;本次检查&#39; })
+</code></pre>
+<p>工具命令返回工具回执；页面命令打开页面并返回 <code>null</code>。命令接收当前页面绑定的会话与目标上下文。</p>
+<h2 id="download">download(input)</h2>
+<p>打开保存对话框，将内容保存到用户选择的位置。</p>
+<pre><code class="language-js">const { saved } = await $AE.download({
+  fileName: &#39;report.md&#39;, content: &#39;# 检查结果\n&#39;, encoding: &#39;utf8&#39;
+})
+</code></pre>
+<p><code>fileName</code> 是文件名，不能带目录；<code>content</code> 为字符串；<code>encoding</code> 为 <code>utf8</code>（默认）或 <code>base64</code>。返回 <code>{ saved, bytes? }</code>，取消时 <code>saved: false</code>，不返回本机路径。</p>
+<p>文件名的 UTF-8 长度最多 240 字节，不能含控制字符、Windows 非法字符或保留设备名，也不能以点或空格结尾。Base64 必须使用标准字符、补齐方式和规范编码。每个窗口同时只允许一个插件保存流程；保存前会再次确认页面有效。文件内容不另设插件专属容量上限。</p>
+<h2 id="services">services</h2>
+<p>管理本插件通过 <code>contributes.services</code> 声明的服务。参数 <code>id</code> 使用清单里的 <code>contributes.services[].id</code>，不要传带平台前缀的快照 ID。</p>
+<ul>
+  <li><strong>运行中展示</strong>：会话作用域中运行或等待处理的服务会显示在当前会话顶栏「更多工作区」弹层的实时<strong>「正在进行」</strong>列表、底部状态栏<strong>「进行中 / 消息」</strong>与工作区首页的「运行中」摘要（服务未打开页面时也会计入）。</li>
+  <li><strong>活动与历史查看</strong>：「更多工作区」弹层仅展示实时「正在进行」列表（不含历史按钮）；底部状态栏<strong>「进行中 / 消息」</strong>展示活跃服务与未读通知（有实时项或通知时显示），<strong>「消息历史」</strong>仅保留通知记录（空态自动隐藏），也可随时从顶部菜单<strong>「查看 → 活动与消息」</strong>与<strong>「查看 → 消息历史」</strong>打开。服务结束、停止或出错离开活动列表后无独立历史面板，如需留痕请在插件页面展示或调用 <code>$AE.ui.notify()</code>。</li>
+  <li><strong>未运行与全局服务</strong>：<code>idle</code> 服务不出现在上述列表中，仍可通过 SDK 读取和启动；全局服务通过插件页面和 SDK 管理。</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>用途</th>
+<th>返回</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>services.get()</code></td>
+<td>读取当前可见服务</td>
+<td>服务快照数组</td>
+</tr>
+<tr>
+<td><code>services.start(id, args?)</code></td>
+<td>调用服务的 <code>tool</code>；合并默认参数</td>
+<td>更新后的快照数组</td>
+</tr>
+<tr>
+<td><code>services.stop(id)</code></td>
+<td>调用 <code>stopTool</code></td>
+<td>更新后的快照数组</td>
+</tr>
+<tr>
+<td><code>services.refresh(id)</code></td>
+<td>调用 <code>statusTool</code></td>
+<td>更新后的快照数组</td>
+</tr>
+<tr>
+<td><code>services.subscribe(listener)</code></td>
+<td>接收快照变化</td>
+<td>同步返回取消函数</td>
+</tr>
+</tbody></table>
+<pre><code class="language-js">let services = await $AE.services.get()
+const unsubscribe = $AE.services.subscribe(next =&gt; { services = next })
+await $AE.services.start(&#39;timer&#39;, { seconds: 60 })
+// 页面组件不再使用订阅时调用：
+unsubscribe()
+</code></pre>
+<ul>
+  <li><strong>快照字段与工具回执</strong>：快照包含 <code>id</code>（不透明实例标识）、<code>pluginId</code>、<code>instanceId</code>、<code>revision</code>、<code>label</code>、<code>status</code>、<code>updatedAt</code>，以及可选 <code>detail</code>、<code>sessionId</code>、<code>notification</code>（快照列表同时包含 <code>ui.notify()</code> 写入的通知项，其 <code>notification: true</code>）。服务工具返回 <code>{ status?, detail?, completesAt? }</code>（<code>completesAt</code> 须在未来 7 天内）。</li>
+  <li><strong>状态枚举</strong>：<code>idle</code> / <code>running</code> / <code>waiting</code> / <code>completed</code> / <code>stopped</code> / <code>error</code>。未声明 <code>stopTool</code> 或 <code>statusTool</code> 时，对应操作会失败。</li>
+</ul>
+<h2 id="dialog">ui.dialog(input)</h2>
+<p>显示原生消息或确认对话框。权限：<code>ui.dialogs</code>。</p>
+<p>原生对话框、系统通知与剪贴板均在当前连接的引擎上验证权限。如果服务要求跳转到另一个地址，桌面不会把登录凭据转发过去；请在「设置 → 基础 → 引擎管理」（或顶部菜单「设置 → 账号与连接 → 引擎管理」、点击左下角状态栏 <code>引擎：…</code>）连接最终地址后重试。</p>
+<pre><code class="language-js">const { canceled } = await $AE.ui.dialog({
+  kind: &#39;question&#39;, title: &#39;生成报告&#39;, message: &#39;现在生成当前会话报告？&#39;,
+  buttons: [&#39;生成&#39;, &#39;取消&#39;]
+})
+</code></pre>
+<p><code>kind</code> 可为 <code>info</code>（默认）、<code>warning</code>、<code>error</code>、<code>question</code>；<code>title</code>、<code>message</code> 必填；<code>buttons</code> 默认 <code>[&#39;好&#39;]</code>，最多 4 个。返回 <code>{ response, canceled }</code>：<code>response</code> 是按钮索引，多个按钮时最后一个作为取消按钮。当前不提供文本输入框。</p>
+<p>标题为 1–120 字符（宿主会自动加上 <code>&lt;插件 ID&gt; · </code> 前缀，无需在 <code>title</code> 中重复写入插件 ID），消息为 1–10000 字符，每个按钮文案为 1–40 字符。每个窗口同时只允许一个插件消息对话框；等待已有对话框关闭后再发起下一个。</p>
+<h2 id="notify">ui.notify(input)</h2>
+<p>发送应用内通知并请求显示系统通知。权限：<code>ui.notifications</code>。</p>
+<pre><code class="language-js">const { shown } = await $AE.ui.notify({ title: &#39;处理完成&#39;, body: &#39;已生成 3 份报告&#39; })
+</code></pre>
+<ul>
+  <li><strong>参数与频率</strong>：<code>title</code>（1–120 字符，系统通知会自动加上 <code>&lt;插件 ID&gt; · </code> 前缀）与 <code>body</code>（1–2000 字符）均为必填非空。每插件每窗口限 5 次/分钟：<strong>超过限额会直接抛错且不写入应用内通知</strong>；仅在系统通知不受支持时返回 <code>{ shown: false }</code> 且应用内通知仍正常显示（运行期应用内通知最多保留 64 条）。</li>
+  <li><strong>应用内活动展示</strong>：通知显示在当前引擎全局的底部状态栏<strong>「进行中 / 消息」</strong>（也可从顶部菜单<strong>「查看 → 活动与消息」</strong>打开），切换会话后仍可见并共享未读/已读状态；权限校验仍按调用页面绑定的会话身份。</li>
+  <li><strong>已读历史保留</strong>：已读通知统一进入底部状态栏<strong>「消息历史」</strong>（空态自动隐藏，也可随时从顶部菜单<strong>「查看 → 消息历史」</strong>打开），最多本地保留 100 条（摘要详情最多 1,024 字符），按引擎连接与账户隔离，重载界面后仍可查看；未读通知保存在当前运行期内存中。</li>
+</ul>
+<h2 id="clipboard">ui.clipboard</h2>
+<p>读写系统文本剪贴板。权限：<code>ui.clipboard</code>。</p>
+<pre><code class="language-js">const { text } = await $AE.ui.clipboard.read()
+await $AE.ui.clipboard.write(&#39;报告摘要&#39;)
+</code></pre>
+<p><code>read()</code> 返回完整 <code>{ text }</code>；<code>write(text)</code> 返回 <code>{ written: true }</code>。文本读写不附加插件专属长度限制。不支持图片或文件剪贴板。</p>
+<h2 id="editor">ui.editor</h2>
+<p>操作当前会话中已接入插件能力的代码预览。权限：<code>ui.editor</code>。需要存在唯一可用目标；普通成果文本、PDF、图片及通过<a href="workspace-tools.html#code-preview-and-lsp">「打开本机文件（只读预览）…」</a>打开的独立本机文件都不是此接口的编辑目标。</p>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>参数</th>
+<th>返回与行为</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>ui.editor.get()</code></td>
+<td>无</td>
+<td><code class="code-wrap">{ path, content, selectionText, range, readOnly }</code></td>
+</tr>
+<tr>
+<td><code>ui.editor.reveal({ line, column? })</code></td>
+<td>从 1 开始的行列，列默认 1</td>
+<td>定位、滚动并聚焦；返回 <code class="code-wrap">{ revealed: true, lineNumber, column }</code></td>
+</tr>
+<tr>
+<td><code>ui.editor.replaceSelection(text)</code></td>
+<td>替换文本</td>
+<td>当前代码预览为只读，此调用报错；写文件使用 <code>workspace.write</code></td>
+</tr>
+</tbody></table>
+<pre><code class="language-js">const editor = await $AE.ui.editor.get()
+await $AE.ui.editor.reveal({ line: 12, column: 1 })
+</code></pre>
+<p>菜单命令需要开菜单时的选区，读取 <a href="platform.html#context"><code>context().selectionText</code></a>；<code>editor.get()</code> 读取执行当时的实时选区。</p>
+<div class="callout callout--pitfall">
+  <p class="callout__title">注意：只读预览与修改方式</p>
+  <p>当前接入插件能力的代码预览为只读视图，调用 <code>ui.editor.replaceSelection()</code> 会直接报错。需要修改工作区文件内容时，请申请 <code>workspace.write</code> 权限并改用 <a href="platform.html#workspace-write"><code>$AE.workspace.write()</code></a>。</p>
+</div>
+<h2 id="composer">ui.composer</h2>
+<p>操作当前绑定会话的输入框。权限：<code>ui.composer</code>；必须绑定会话且当前存在唯一活跃输入框目标。</p>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>返回与行为</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>ui.composer.get()</code></td>
+<td><code>{ text, mentions, sessionId }</code>；<code>mentions</code> 为现有引用信息</td>
+</tr>
+<tr>
+<td><code>ui.composer.set(text)</code></td>
+<td>替换草稿文本、保留已有引用标签，返回 <code>{ text, mentions }</code></td>
+</tr>
+<tr>
+<td><code>ui.composer.insert(text)</code></td>
+<td>在草稿末尾追加文本、保留引用，返回 <code>{ text, mentions }</code></td>
+</tr>
+<tr>
+<td><code>ui.composer.submit()</code></td>
+<td>把当前提交动作交给输入框，返回 <code>{ dispatched: true }</code>。只提交草稿，不会触发主按钮的停止或继续任务操作。这不是模型接收请求的回执。</td>
+</tr>
+</tbody></table>
+<pre><code class="language-js">await $AE.ui.composer.insert(&#39;\n请同时检查无障碍支持。&#39;)
+// 在用户确认提交时调用；由输入框处理草稿，不要自行清空或重试。
+await $AE.ui.composer.submit()
+</code></pre>
+<p><code>insert</code> 始终追加到末尾（不按光标位置插入）；当前 API 不提供创建附件或自定义引用标签的方法。</p>
+
+<h3 id="composer-validation">提交校验与异常恢复</h3>
+<ul>
+  <li><strong>模型不可用时保留草稿</strong>：若会话中明确选择的模型已不可用，开始任务、发送新一轮或排到下一轮时，输入框会保留草稿并提示用户重新选择，<strong>不会改用其他模型</strong>；密钥需更新时可在模型设置中修复原记录，或直接选择其他可用模型。</li>
+  <li><strong>目录冲突拦截</strong>：若选中的目录包含引擎的会话存储目录，输入框同样保留草稿并提示用户更换工作区。</li>
+  <li><strong>无需自动重试</strong>：插件收到派发回执后无需自动重试；提交按钮不可用或目标已关闭时调用会直接报错。</li>
+</ul>
+
+<h3 id="composer-media-boundaries">与出图、AI 画布及媒体交付的边界</h3>
+<p>完整的多模态创作流程见 <a href="multimedia.html">多模态创作与 AI 画布</a>。从插件侧调用 <code>ui.composer</code> 时，需明确以下宿主行为与接口边界：</p>
+<table>
+  <thead>
+    <tr>
+      <th>场景</th>
+      <th>宿主默认行为</th>
+      <th>插件边界</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>出图与参考图</strong></td>
+      <td>
+        <ul>
+          <li>选择图像生成模型可提交描述生图，或附加 PNG / JPEG / WebP 参考图（最多 4 张，单张 ≤ 20 MiB，合计 ≤ 32 MiB）；键入 <kbd>@</kbd> 可选当前附件或历史图片，进入会话后也可从<a href="multimedia.html#project-material-library">素材库</a>选用参考图。仅列在历史中的图片不会随消息发送；引用本身不算编辑描述，需另写修改说明。其他文件/资源引用需切回对话模型。</li>
+          <li>首次添加图像模型时自动选定为当前出图模型；默认连接不可用时回退至其余可用图像连接，全部不可用时不调用出图工具。支持工具调用的普通对话模型可按需委派当前出图模型，输入框的主模型保持不变且主模型无需具备视觉能力。</li>
+          <li>正在出图时新提交会排到下一轮，不能更改已发出的描述。</li>
+        </ul>
+      </td>
+      <td>插件不能绕过输入框限制，不应在等待图片时反复提交，也不能通过输入框替换用户在模型设置或网关导入中确定的出图接口和模型。</td>
+    </tr>
+    <tr>
+      <td><strong>AI 画布与底图</strong></td>
+      <td>
+        <ul>
+          <li>生成、编辑或合成的图片自动进入当前会话的 AI 画布，无需手动加入；编辑结果按实际使用的底图和参考图绘制连线，独立出图不会连到上一张（无来源记录的旧图不补画推测连线）。</li>
+          <li>「在画布中查看」定位对应图片；画布便签仅准备草稿不提交；「加入会话」只把所选原图加入用户草稿，不会发送。</li>
+          <li>配套引擎支持时，用户可用「设为本轮底图」指定本轮修改原图（只更新草稿不发送；普通参考图不等于底图）；若底图原件失效，提交会被拦住，需重新指定或解除底图。</li>
+        </ul>
+      </td>
+      <td>插件没有读取或更改画布、设置当前出图模型、应用参考图的接口，也不能代用户指定底图。</td>
+    </tr>
+    <tr>
+      <td><strong>连续分镜出图</strong></td>
+      <td>
+        <ul>
+          <li>未指定数量时默认生成 1 张图片；指定张数或按分镜连续出图时可顺序连续生成多张（不设每轮 3 张上限）：连续帧衔接刚生成的上一帧，独立图片没有前后依赖，每帧有自己的提示词（未提交帧显示计划提示词）。</li>
+          <li>执行时会话显示进度、画布先占位再原位替换；同轮多图以一张主图和可滚动的缩略图切换（宽屏在右侧、窄屏在下方），部分成功显示实际数量（如「已生成 1 / 3 张」）。当前主图下方显示原图文件大小和已记录的本帧请求耗时。</li>
+          <li>画布卡片展示提示词、模型、尺寸、格式、参考图与耗时（本帧请求耗时、整批出图工具耗时与本轮耗时分开显示；本帧请求耗时从发起请求到收齐原图并完成格式校验，不含参考图准备与写盘；Token 是本轮会话用量，可能含估算，不是单张图片的用量）。</li>
+          <li>「成果清单更新时间」是整份成果清单的更新时间，不是单帧生成完成时间。旧图片未记录本帧请求耗时不倒推或补算。查看原图时可按方向键沿分支看上一张、下一张，多分支时通过「关联图片」切换后沿同一分支往返；在画布移除卡片不会删除原图及来源关系。</li>
+        </ul>
+      </td>
+      <td>同轮多图进度、分支浏览与画布卡片管理均由宿主直接控制，不向插件暴露写接口。</td>
+    </tr>
+    <tr>
+      <td><strong>MP4 / WAV 与文档交付</strong></td>
+      <td>
+        <ul>
+          <li>已发布 MP4 交付物、WAV 音频和办公文档提供「预览」和「下载」入口（单件读取上限为 32 MiB）；编码受支持的 MP4 和 WAV 可播放和拖动进度，下载保存的是发布时的原件而非工作区后续改动。</li>
+          <li>点击媒体卡片的「画布」可定位到当前会话的媒体卡片，按需加载后可直接在画布上播放、拖动进度并查看已记录详情（未记录的提示词不从相邻消息推测）；附加操作在悬停或键盘聚焦时显示。</li>
+          <li>「成果」列表不会默认打开排在第一位的媒体，点文件名即可预览；关闭预览会停止播放，移除画布卡片不会删除会话中的发布原件。</li>
+        </ul>
+      </td>
+      <td>输入框 API 不控制播放或下载，不提供音视频生成接口；插件不能读取画布媒体详情或控制画布播放。</td>
+    </tr>
+  </tbody>
+</table>
+<h2 id="page-environment">页面环境</h2>
+<ul>
+  <li><strong>沙箱、CSP 与网络限制</strong>：页面在独立不透明源 iframe 中运行（<code>sandbox=&quot;allow-scripts allow-forms&quot;</code>），CSP 禁止 <code>connect-src</code>、<code>frame-src</code>、<code>worker-src</code>、<code>object-src</code> 与 <code>form-action</code>，因此无法使用 <code>localStorage</code>、<code>fetch</code> 或 Web Worker（持久数据请用 <code>$AE.settings</code>，网络请求放到 Node 工具）。脚本与样式须内联，图片用 data URL 或 blob；表单提交应调用 <code>event.preventDefault()</code>。</li>
+  <li><strong>注入对象与生命周期</strong>：宿主自动注入 <code>window.$AE</code>（兼容保留 <code>window.aetherPlugin</code> 旧版子集，不含 Electron IPC 或本机文件访问）。普通 HTTP/HTTPS 浏览器标签不会注入 <code>$AE</code>。<code>sessionId</code> 变化会重载页面，<code>workspacePath</code> 变化会中止进行中的流与事件订阅；触发审批弹层时 iframe 会临时置为 <code>inert</code>。停用、修订替换、切引擎或关闭页面均会释放订阅并取消流。</li>
+  <li><strong>桌面开发预览流程</strong>：① 进入「插件 → 开发模式」打开本机目录 → ② 在下方选择绑定的会话 → ③ 切到「界面预览」或点顶部「在浏览器中打开」联调 → ④ 修改源码后点顶部标题栏<strong>「重新读取本地插件」</strong>刷新生效。</li>
+</ul>
+<p>宿主在最近活跃的最多 4 个已发布 Webview 页面间维持 LRU 保活池，切回已打开页签无需重新加载。全局页面跨会话切换时保持实例存活。</p>
+<p>可通过 <code>$AE.onContextChange()</code>、<code>$AE.onVisibilityChange()</code> 与 <code>$AE.settings.onChange()</code> 感知变化（配置热更新受 <code>settings.read</code> 权限门控且自动剥离 <code>x-secret</code> 密钥）：</p>
+<pre><code class="language-js">const stopCtx = $AE.onContextChange(ctx =&gt; console.log(ctx.sessionId, ctx.workspacePath))
+const stopVis = $AE.onVisibilityChange(({ visible }) =&gt; console.log(&#39;visible:&#39;, visible))
+const stopCfg = $AE.settings.onChange(({ values, changedKeys, settingsVersion }) =&gt; console.log(settingsVersion, changedKeys, values))
+</code></pre>
+<p>主题在首帧加载前即预注入 <code>&lt;style id=&quot;aether-host-theme&quot;&gt;</code> 并自动同步 <code>color-scheme</code>、<code>data-appearance</code> 与以下 CSS 变量，避免白闪且切换主题无需重载页面：</p>
+<pre><code class="language-css">/* 示例：继承平台配色 */
+main { background: var(--bg-surface); color: var(--fg); font-family: var(--font-sans); }
+button { background: var(--accent); color: var(--accent-fg); border-radius: var(--radius-sm); }
+</code></pre>
+<ul>
+  <li><strong>背景</strong>：<code>--bg-app</code>、<code>--bg-surface</code>、<code>--bg-elevated</code>、<code>--bg-input</code>、<code>--bg-hover</code>、<code>--bg-active</code></li>
+  <li><strong>文字与强调</strong>：<code>--fg</code>、<code>--fg-strong</code>、<code>--fg-muted</code>、<code>--fg-faint</code>、<code>--accent</code>、<code>--accent-hover</code>、<code>--accent-fg</code>、<code>--accent-soft</code></li>
+  <li><strong>边框与语义色</strong>：<code>--border</code>、<code>--border-strong</code>、<code>--success</code>、<code>--warning</code>、<code>--danger</code></li>
+  <li><strong>圆角与字体</strong>：<code>--radius</code>、<code>--radius-sm</code>、<code>--radius-md</code>、<code>--radius-lg</code>、<code>--font-sans</code>、<code>--font-mono</code></li>
+</ul>

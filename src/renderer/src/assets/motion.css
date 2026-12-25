@@ -1,0 +1,228 @@
+/* Shared workbench motion contract. Positioning transforms remain
+ * untouched: translate is independent of transforms used by portals/editors. */
+:root [data-motion-state] {
+  --motion-offset-x: 0px;
+  --motion-offset-y: calc(-1 * var(--motion-distance));
+  opacity: 1;
+  /* A settled surface must not become a containing block for its fixed menus. */
+  translate: none;
+  transition: opacity var(--motion-enter) var(--motion-ease),
+    translate var(--motion-enter) var(--motion-ease);
+}
+:root [data-motion-axis='x'] {
+  --motion-offset-x: var(--motion-distance);
+  --motion-offset-y: 0px;
+}
+:root [data-motion-state='entering'],
+:root [data-motion-state='closing'] {
+  opacity: 0;
+  translate: var(--motion-offset-x) var(--motion-offset-y);
+}
+:root [data-motion-state='closing'] {
+  pointer-events: none;
+  transition-duration: var(--motion-exit);
+}
+/* Collapse disclosures act as pure drawers: height only, no opacity fade or
+ * upward shift that would grey out text or paint over the summary toggle. */
+:root .ui-motion-collapse {
+  display: grid;
+  grid-template-rows: 1fr;
+  min-width: 0;
+  opacity: 1;
+  translate: none;
+  transition: grid-template-rows var(--motion-enter) var(--motion-ease);
+}
+:root .ui-motion-collapse:is([data-motion-state='entering'], [data-motion-state='closing']) {
+  grid-template-rows: 0fr;
+  opacity: 1;
+  translate: none;
+}
+:root .ui-motion-collapse[data-motion-state='closing'] { transition-duration: var(--motion-exit); }
+.ui-motion-collapse__content { min-width: 0; min-height: 0; overflow: clip; }
+/* "open" starts the height transition; it does not mean the occupied height
+ * has settled. Keep paint inside that changing height, then release shadows
+ * and focus outlines without measuring layout or scheduling React updates. */
+.ui-motion-collapse[data-motion-state='open'] > .ui-motion-collapse__content {
+  overflow: visible;
+  animation: ui-collapse-clip var(--motion-enter) step-end;
+}
+@keyframes ui-collapse-clip {
+  from, to { overflow: clip; }
+}
+
+/* Backdrops fade in place; only their bounded content slides. Moving a full
+ * window overlay would uncover an edge and makes the whole desktop wobble. */
+:root :is(.modal-overlay, .palette-overlay, .replace-preview-overlay)[data-motion-state] { translate: none; }
+:root :is(.modal-overlay, .palette-overlay, .replace-preview-overlay)[data-motion-state] > :is(.modal, .palette, .replace-preview) {
+  translate: none;
+  transition: translate var(--motion-enter) var(--motion-ease);
+}
+:root :is(.modal-overlay, .palette-overlay, .replace-preview-overlay):is([data-motion-state='entering'], [data-motion-state='closing']) > :is(.modal, .palette, .replace-preview) {
+  translate: 0 var(--motion-distance);
+}
+:root :is(.modal-overlay, .palette-overlay, .replace-preview-overlay)[data-motion-state='closing'] > :is(.modal, .palette, .replace-preview) { transition-duration: var(--motion-exit); }
+:root :is(.palette-overlay.is-leaving, .toast-host__item)[data-motion-state] { animation: none; }
+:root .toast-host__item[data-motion-state] {
+  opacity: 1;
+  translate: 0 0;
+  scale: 1;
+  transition:
+    opacity 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    translate 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    scale 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+:root .toast-host__item[data-motion-state='entering'] {
+  opacity: 0;
+  translate: 20px 6px;
+  scale: 0.97;
+  will-change: opacity, translate, scale;
+}
+:root .toast-host__item[data-motion-state='closing'] {
+  opacity: 0;
+  translate: 16px 0;
+  scale: 0.97;
+  pointer-events: none;
+  will-change: opacity, translate, scale;
+  transition:
+    opacity 160ms cubic-bezier(0.4, 0, 1, 1),
+    translate 160ms cubic-bezier(0.4, 0, 1, 1),
+    scale 160ms cubic-bezier(0.4, 0, 1, 1);
+}
+:root .toast-host__item[data-motion-state='open'][data-toast-pulse='a'] {
+  animation: toast-pulse-a 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+:root .toast-host__item[data-motion-state='open'][data-toast-pulse='b'] {
+  animation: toast-pulse-b 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes toast-pulse-a {
+  0% { scale: 1; }
+  40% { scale: 1.035; }
+  100% { scale: 1; }
+}
+@keyframes toast-pulse-b {
+  0% { scale: 1; }
+  40% { scale: 1.035; }
+  100% { scale: 1; }
+}
+
+/* Chromium's native details content supplies both directions without keeping
+ * expensive receipts active or measuring their height on every frame. */
+@supports (interpolate-size: allow-keywords) {
+  details { interpolate-size: allow-keywords; }
+  details::details-content {
+    block-size: 0;
+    overflow: clip;
+    transition: block-size var(--motion-exit) var(--motion-ease),
+      content-visibility var(--motion-exit) allow-discrete;
+  }
+  details[open]::details-content { block-size: auto; transition-duration: var(--motion-enter); }
+}
+
+/* Hover tools keep their existing visibility rules. The always-visible Work
+ * reply footer and workspace tab close buttons stay in place. */
+:root :is(.message__actions, .work-user-message-actions,
+  .editor-tab__close, .work-resource-tabs__close,
+  .welcome__recent-remove, .recent-dialog__remove,
+  .git-panel__group-btn, .git-panel__stash-actions, .explorer__recent-del,
+  .logline__chevron, .work-agent-card__actions) {
+  transition: opacity var(--motion-hover) var(--motion-ease),
+    translate var(--motion-hover) var(--motion-ease), transform var(--motion-hover) var(--motion-ease),
+    background-color var(--motion-hover) var(--motion-ease), color var(--motion-hover) var(--motion-ease);
+  translate: -2px 0;
+}
+:root :is(.message, .work-message, .editor-tab, .work-resource-tabs__item,
+  .welcome__recent, .recent-dialog__item, .git-panel__group-head,
+  .git-panel__stash-row, .explorer__recent-row, .work-sidebar__task, .logline-wrap, .work-agent-card):is(:hover, :focus-within)
+  :is(.message__actions, .work-user-message-actions,
+    .editor-tab__close, .work-resource-tabs__close,
+    .welcome__recent-remove, .recent-dialog__remove,
+    .git-panel__group-btn, .git-panel__stash-actions, .explorer__recent-del,
+    .logline__chevron, .work-agent-card__actions),
+:root .editor-tab.is-active .editor-tab__close,
+:root .logline[aria-expanded='true'] .logline__chevron { translate: 0 0; }
+
+/* Kept-alive views preserve editor/terminal state. Discrete display transitions
+ * let CSS visibility changes finish before removing them from layout. */
+:root :is(.panel__view, .work-subagents__composer,
+  .terminal-view__item-close, .work-task-primary, .work-workspace) {
+  transition: opacity var(--motion-enter) var(--motion-ease),
+    translate var(--motion-enter) var(--motion-ease), display var(--motion-exit) allow-discrete;
+}
+@starting-style {
+  :root :is(.panel__view, .work-subagents__composer,
+    .terminal-view__item-close) { opacity: 0; translate: 0 -4px; }
+}
+:root :is(.panel__view, .work-subagents__composer)[hidden] {
+  opacity: 0; translate: 0 -4px;
+}
+/* Slide the split as a unit. Only the conversation absorbs the negative space;
+ * the workspace keeps its final width and divider drags never animate the ratio. */
+@container work (width > 990px) {
+  :root .work-task-body[data-workspace='true'] {
+    overflow: clip;
+  }
+  :root .work-task-body[data-workspace] > .work-task-primary {
+    flex: 0 0 100%;
+  }
+  :root .work-task-body[data-workspace-open='true'] > .work-task-primary {
+    flex-shrink: 1;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    :root .work-task-body[data-workspace='true'] > .work-task-primary {
+      transition: flex-shrink var(--motion-exit) var(--motion-ease);
+    }
+    :root .work-task-body[data-workspace-open='true'] > .work-task-primary {
+      transition-duration: var(--duration-slow);
+    }
+  }
+  :root .work-task-body > .work-workspace[data-motion-state] {
+    flex: 0 0 calc(100% - var(--work-conversation-ratio));
+    opacity: 1;
+    translate: none;
+    transition: none;
+  }
+}
+:root .workbench__sidebar[data-motion-state] { --motion-offset-x: calc(-1 * var(--motion-distance)); }
+:root .workbench__chat--left[data-motion-state] { --motion-offset-x: calc(-1 * var(--motion-distance)); }
+:root .panel__view[hidden] { display: none; }
+:root .work-navigation-scrim[data-motion-state] { translate: none; }
+@supports (interpolate-size: allow-keywords) {
+  :root .message__bubble-content {
+    interpolate-size: allow-keywords;
+    height: auto;
+    transition: height var(--motion-enter) var(--motion-ease);
+  }
+  :root .message__bubble-content.is-collapsed {
+    height: 13.2em;
+    max-height: none;
+    transition-duration: var(--motion-exit);
+  }
+}
+
+/* The navigation shell changes width only on explicit collapse; resizable
+ * editor and file panes deliberately keep direct, unanimated drag feedback. */
+:root .work-sidebar {
+  transition: width var(--motion-enter) var(--motion-ease), min-width var(--motion-enter) var(--motion-ease),
+    padding var(--motion-enter) var(--motion-ease);
+}
+:root :is(.work-sidebar__brand, .work-navigation__item > span, .work-new-task > span,
+  .work-sidebar__history, .work-count) {
+  transition: opacity var(--motion-enter) var(--motion-ease), translate var(--motion-enter) var(--motion-ease),
+    display var(--motion-exit) allow-discrete;
+}
+:root .work-view[data-collapsed='true']:not([data-nav-open='true'])
+  :is(.work-sidebar__brand, .work-navigation__item > span, .work-new-task > span,
+    .work-sidebar__history, .work-count) { opacity: 0; translate: -4px 0; }
+@starting-style {
+  :root :is(.work-sidebar__brand, .work-navigation__item > span, .work-new-task > span,
+    .work-sidebar__history, .work-count) { opacity: 0; translate: -4px 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --motion-enter: 0ms; --motion-exit: 0ms; --motion-hover: 0ms; --motion-distance: 0px; }
+  :root [data-motion-state], :root [data-motion-state] *, details::details-content {
+    transition: none !important;
+    animation: none !important;
+    translate: none !important;
+  }
+}
