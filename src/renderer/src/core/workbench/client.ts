@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react'
 import { request } from '../engine/client'
 import { getEngineSource, getExpectedEngine, getEngineStorageKey } from '../engine/source'
 import type { ClientSurfaceScope } from '../platform/surface-scope'
-import { getTerminalState, getSessionStatus } from '../../features/terminal/terminal-store'
+import { getTerminalState, getSessionStatus, isProjectTerminalWorkspace, matchesTerminalScope } from '../../features/terminal/terminal-store'
 import { PREVIEW_FORMATS, WORKBENCH_ACTIONS, setWorkbenchConnected } from './capabilities'
 import { isWorkbenchOwnerCurrent } from './connection-scope'
 
@@ -14,6 +14,8 @@ export interface WorkbenchCommand {
 export interface WorkbenchAdapter {
   context(): Record<string, unknown> | Promise<Record<string, unknown>>
   open(path: string, line: number | undefined, current: () => boolean): Promise<Record<string, unknown>>
+  /** Authoritative workspace root bound to the active session; never from model args. */
+  workspacePath?(): string | null | undefined
 }
 /** Commands arrive from the authenticated engine, with an exact active-receipt check before execution. */
 export function workbenchCommandMatchesSession(command: WorkbenchCommand, sessionId: string): boolean {
@@ -26,24 +28,60 @@ interface Registration { clientId: string; clientToken: string }
 class WorkbenchRequestError extends Error { constructor(message: string, readonly code?: number) { super(message) } }
 const message = (error: unknown) => error instanceof Error ? error.message : String(error)
 
-/** User PTYs have their own owner; a model cannot read another session's terminal. */
-export function sessionTerminals(sessionId: string) {
-  const source = getEngineStorageKey()
-  return getTerminalState().sessions.filter(item => item.source === source && item.sessionId === sessionId)
+export interface SessionTerminalsOptions {
+  /** Authoritative workspace root bound to `sessionId`; never from model args. */
+  workspacePath?: string | null
+  /** Delegated plugin calls stay restricted to terminals created in `sessionId`. */
+  pluginDelegated?: boolean
+  /** Override engine storage key (mainly for deterministic unit tests). */
+  source?: string
 }
-export function terminalSnapshot(sessionId: string, terminalId?: string, maxLines = 80): Record<string, unknown> {
-  const sessions = sessionTerminals(sessionId)
-  if (!terminalId) return { terminals: sessions.slice(0, 100).map(item => ({ id: item.id, title: item.title, cwd: item.cwd, status: getSessionStatus(item.id) })), hasMoreTerminals: sessions.length > 100,
-    commandExecution: 'execute_cmd / command_output / cancel_command 管理 AI 命令任务；这里是所属会话的用户终端，只读。' }
+
+/**
+ * Resolve read-only user PTYs visible to `sessionId`.
+ * Real project directories share terminals across same-source root sessions,
+ * while scratch/unbound sessions, different projects/sources, rebound stale
+ * terminals and delegated plugin calls stay strictly isolated.
+ */
+export function sessionTerminals(sessionId: string, options: SessionTerminalsOptions = {}) {
+  const source = options.source ?? getEngineStorageKey()
+  const projectWorkspace = isProjectTerminalWorkspace(options.workspacePath) ? options.workspacePath : null
+  const allowProjectShared = !options.pluginDelegated && projectWorkspace !== null
+  return getTerminalState().sessions.filter(item => {
+    if (item.source !== source) return false
+    if (item.sessionId !== sessionId) {
+      if (!allowProjectShared) return false
+      return matchesTerminalScope(item, source, sessionId, projectWorkspace)
+    }
+    return matchesTerminalScope(item, source, sessionId, projectWorkspace)
+  })
+}
+export function terminalSnapshot(sessionId: string, terminalId?: string, maxLines = 80, options: SessionTerminalsOptions = {}): Record<string, unknown> {
+  const source = options.source ?? getEngineStorageKey()
+  const projectWorkspace = isProjectTerminalWorkspace(options.workspacePath) ? options.workspacePath : null
+  const sessions = sessionTerminals(sessionId, { ...options, source })
+  const meta = (item: typeof sessions[number]) => ({
+    scope: projectWorkspace !== null && matchesTerminalScope(item, source, sessionId, projectWorkspace) ? 'project' as const : 'session' as const,
+    origin: item.sessionId === sessionId ? 'current-session' as const : 'shared-project' as const
+  })
+  if (!terminalId) return {
+    terminals: sessions.slice(0, 100).map(item => ({ id: item.id, title: item.title, cwd: item.cwd, status: getSessionStatus(item.id), ...meta(item) })),
+    hasMoreTerminals: sessions.length > 100,
+    commandExecution: options.pluginDelegated
+      ? 'execute_cmd / command_output / cancel_command 管理 AI 命令任务；这里是当前委托会话的用户终端，只读。'
+      : 'execute_cmd / command_output / cancel_command 管理 AI 命令任务；这里包含当前项目共享的用户终端（origin=shared-project 表示由其他同项目会话打开），只读。'
+  }
   const session = sessions.find(item => item.id === terminalId)
-  if (!session) throw new Error('终端不存在或不属于当前会话。请先查询工作台终端列表。')
+  if (!session) throw new Error(options.pluginDelegated
+    ? '终端不存在或不属于当前委托会话。请先查询工作台终端列表。'
+    : '终端不存在或不属于当前会话/当前项目。请先查询工作台终端列表。')
   const buffer = session.term.buffer.active
   const count = Math.max(1, Math.min(200, maxLines))
   const start = Math.max(0, buffer.length - count)
   const lines: string[] = []
   for (let i = start; i < buffer.length; i++) lines.push(buffer.getLine(i)?.translateToString(true) ?? '')
   const output = lines.join('\n')
-  return { terminalId, title: session.title, status: getSessionStatus(terminalId), output: output.slice(-24000), truncated: start > 0 || output.length > 24000 }
+  return { terminalId, title: session.title, status: getSessionStatus(terminalId), ...meta(session), output: output.slice(-24000), truncated: start > 0 || output.length > 24000 }
 }
 
 /** Readiness acknowledges the actual selected preview, not just a setState call. */
@@ -131,10 +169,14 @@ export function useWorkbenchClient(sessionId: string | null, enabled: boolean, m
                 .then(status => { if (!status.active) revoked = true }).catch(() => { revoked = true })
             }, 5000) : undefined
             try {
+              const terminalOptions: SessionTerminalsOptions = {
+                workspacePath: latest.current.adapter.workspacePath?.() ?? null,
+                pluginDelegated: Boolean(command.hostDelegation)
+              }
               const data = command.action === 'workspace.context'
-                ? { ...await latest.current.adapter.context(), foreground: true, ...terminalSnapshot(sessionId), previewFormats: PREVIEW_FORMATS, actions }
+                ? { ...await latest.current.adapter.context(), foreground: true, ...terminalSnapshot(sessionId, undefined, 80, terminalOptions), previewFormats: PREVIEW_FORMATS, actions }
                 : command.action === 'terminal.read'
-                  ? terminalSnapshot(sessionId, command.args.terminalId, command.args.maxLines)
+                  ? terminalSnapshot(sessionId, command.args.terminalId, command.args.maxLines, terminalOptions)
                   : command.action === 'artifact.render' ? await (await import('./render')).renderWorkbenchPage(sessionId, command.args, commandCurrent)
                   : command.action === 'artifact.open' && typeof command.args.path === 'string'
                     ? await latest.current.adapter.open(command.args.path, command.args.line, commandCurrent)

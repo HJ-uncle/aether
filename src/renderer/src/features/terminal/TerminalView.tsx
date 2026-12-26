@@ -27,16 +27,19 @@ import {
   copyTerminalSelection,
   createLocalSession,
   getTerminalState,
+  getTerminalActiveIdForScope,
   getTerminalScopeState,
   getSessionStatus,
   isSessionAttached,
   isSessionDead,
   markSessionAttached,
+  matchesTerminalScope,
   pasteTerminalClipboard,
   reconnectSession,
   renameSession,
   restartSession,
   setActiveSession,
+  terminalScopeKey,
   useTerminalStore,
   type TerminalSession
 } from './terminal-store'
@@ -64,12 +67,13 @@ export function TerminalView({ active: activeProp, sessionId: sessionIdProp, cwd
   const root = sessionScoped ? cwd ?? null : cwd === undefined ? workspace.root : cwd
   const state = useTerminalStore()
   const source = getEngineStorageKey()
-  const sessions = state.sessions.filter(session => sessionScoped ? session.source === source && session.sessionId === sessionId : !session.scopedToSession)
-  const scopeState = getTerminalScopeState(sessionScoped ? sessionId : undefined)
-  const selectedByScope = useRef(new Map<string, string>())
-  const viewScope = JSON.stringify([source, sessionScoped ? sessionId : null])
-  if (state.activeId && sessions.some(session => session.id === state.activeId)) selectedByScope.current.set(viewScope, state.activeId)
-  const activeId = sessions.find(session => session.id === selectedByScope.current.get(viewScope))?.id ?? sessions.at(-1)?.id
+  const sessions = state.sessions.filter(session => matchesTerminalScope(session, source, sessionScoped ? sessionId : undefined, root))
+  const scopeState = getTerminalScopeState(sessionScoped ? sessionId : undefined, root, source)
+  const viewScope = sessionScoped ? terminalScopeKey(source, sessionId, root) : JSON.stringify([source, null])
+  const rememberedActiveId = getTerminalActiveIdForScope(sessionScoped ? sessionId : undefined, root, source)
+  const activeId = sessions.find(session => session.id === rememberedActiveId)?.id
+    ?? sessions.find(session => session.id === state.activeId)?.id
+    ?? sessions.at(-1)?.id
   const waitingForRemote = !ready && (engine.snapshot.mode === 'remote' || settings.engineMode === 'remote')
   const canCreate = visible && settingsLoaded && !waitingForRemote && (!sessionScoped || Boolean(sessionId))
   const menuSeq = useRef(0)
@@ -92,7 +96,7 @@ export function TerminalView({ active: activeProp, sessionId: sessionIdProp, cwd
   }
   const closeAll = (): void => {
     const closingAny = sessions.length > 0
-    closeAllSessions(sessions.map(session => session.id), sessionScoped ? { sessionId, source } : undefined)
+    closeAllSessions(sessions.map(session => session.id), sessionScoped ? { sessionId, cwd: root, source } : undefined)
     if (closingAny) onClosePane?.()
   }
   useEffect(() => { if (visible && activeId) setActiveSession(activeId) }, [visible, activeId, viewScope])
@@ -114,7 +118,7 @@ export function TerminalView({ active: activeProp, sessionId: sessionIdProp, cwd
       const scope = scopeRef.current
       if ((!sessionScoped && !scope.root) || !scope.sessionId || !scope.visible) throw new Error('请先打开工作区和会话')
       if (session.source !== getEngineStorageKey()) throw new Error('终端所属账号或连接已变化，请使用当前连接的终端')
-      if (sessionScoped && session.sessionId !== scope.sessionId) throw new Error('终端不属于当前任务')
+      if (sessionScoped && !matchesTerminalScope(session, session.source, scope.sessionId, scope.root)) throw new Error('终端不属于当前项目或任务')
       const fileName = `terminal-${Date.now()}-${crypto.randomUUID().slice(0, 8)}.txt`
       const currentScope = (): void => {
         if (getEngineSource() !== source || !scopeRef.current.visible || scopeRef.current.root !== scope.root || scopeRef.current.sessionId !== scope.sessionId) throw new Error('当前工作区或会话已切换，请重新添加')
@@ -154,7 +158,7 @@ export function TerminalView({ active: activeProp, sessionId: sessionIdProp, cwd
     return setTerminalMenuTarget({
       id: activeSession.id, title: activeSession.title, selection, output,
       status: getSessionStatus(activeSession.id), canCreate, creating: state.creating, attaching,
-      canAddToChat: (sessionScoped || Boolean(root)) && Boolean(sessionId) && activeSession.source === source && (!sessionScoped || activeSession.sessionId === sessionId),
+      canAddToChat: (sessionScoped || Boolean(root)) && Boolean(sessionId) && activeSession.source === source && (!sessionScoped || matchesTerminalScope(activeSession, source, sessionId, root)),
       visibleCount: sessions.length, sessions: sessions.map(session => ({ id: session.id, title: session.title }))
     }, {
       rename: () => setRenaming(activeSession.id),
@@ -181,8 +185,8 @@ export function TerminalView({ active: activeProp, sessionId: sessionIdProp, cwd
     void (needsTree ? restoreLastFolder() : Promise.resolve()).then(() => {
       if (cancelled) return
       const current = getTerminalState()
-      const scoped = getTerminalScopeState(sessionScoped ? sessionId : undefined)
-      const hasSessions = current.sessions.some(session => sessionScoped ? session.source === source && session.sessionId === sessionId : !session.scopedToSession)
+      const scoped = getTerminalScopeState(sessionScoped ? sessionId : undefined, root, source)
+      const hasSessions = current.sessions.some(session => matchesTerminalScope(session, source, sessionScoped ? sessionId : undefined, root))
       if (hasSessions || current.creating || scoped.createFailed || scoped.closedAll) return
       void createLocalSession((needsTree ? getWorkspaceState().root : root) ?? undefined, sessionScoped ? sessionId : undefined)
     })
@@ -271,7 +275,7 @@ export function TerminalView({ active: activeProp, sessionId: sessionIdProp, cwd
           { id: 'copy-all', label: '复制全部输出', onSelect: () => { setMenu(null); void copyTerminalSelection(readTerminalOutput(menuSession.term.buffer.active)) } },
           { id: 'paste', label: '粘贴', hint: navigator.platform.toLowerCase().includes('mac') ? 'Cmd+V' : 'Ctrl+V', disabled: isSessionDead(menuSession.id), onSelect: () => { setMenu(null); setActiveSession(menuSession.id); void pasteTerminalClipboard(menuSession.id) } },
           { id: 'select-all', label: '全选', onSelect: () => { setMenu(null); setActiveSession(menuSession.id); menuSession.term.selectAll() } },
-          { id: 'add-to-chat', label: '添加到当前会话', separatorBefore: true, hint: menu.selection ? '选中内容' : '保留的全部输出', disabled: attaching || !menuText.trim() || (!sessionScoped && !root) || !sessionId || menuSession.source !== source || (sessionScoped && menuSession.sessionId !== sessionId), onSelect: () => {
+          { id: 'add-to-chat', label: '添加到当前会话', separatorBefore: true, hint: menu.selection ? '选中内容' : '保留的全部输出', disabled: attaching || !menuText.trim() || (!sessionScoped && !root) || !sessionId || menuSession.source !== source || (sessionScoped && !matchesTerminalScope(menuSession, source, sessionId, root)), onSelect: () => {
             setMenu(null)
             const text = menuText
             if (!text.trim()) toast.info('终端还没有可添加的输出')

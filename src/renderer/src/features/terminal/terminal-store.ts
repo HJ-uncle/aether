@@ -21,6 +21,7 @@ import { getSettings, getSnapshot } from '@renderer/core/engine/client'
 import { engineConnectionKey, engineStorageKey, getEngineSource, getEngineStorageKey, sessionStorageKey } from '@renderer/core/engine/source'
 import { ipcErrorMessage } from '@renderer/core/ipc-error'
 import { captureSessionFileTarget } from '@renderer/core/workspace/fs-client'
+import { isSessionScratchPath, sessionWorkspacePathKey, validSessionWorkspacePath } from '../workspace/workspace-history'
 import { buildTerminalTheme } from './terminal-theme'
 import { getTerminalPreferences, onTerminalPreferencesChanged } from './terminal-preferences'
 
@@ -41,6 +42,8 @@ export interface TerminalSession {
   source: string
   cwd?: string
   sessionId?: string
+  /** Resolved project/session bucket used to keep tabs scoped to a workspace. */
+  scopeKey?: string
   /** Session ownership keeps task terminals out of the shared list. */
   scopedToSession?: boolean
 }
@@ -78,9 +81,42 @@ interface TerminalState {
 
 const internals = new Map<string, SessionInternals>()
 const sessionScopeStates = new Map<string, { closedAll: boolean; createFailed: string | null }>()
-const scopeKey = (sessionId: string, source = getEngineStorageKey()): string => JSON.stringify([source, sessionId])
-export function getTerminalScopeState(sessionId?: string): { closedAll: boolean; createFailed: string | null } {
-  return sessionId === undefined ? state : sessionScopeStates.get(scopeKey(sessionId)) ?? { closedAll: false, createFailed: null }
+const activeIdByScope = new Map<string, string>()
+
+/** Project directories share interactive terminal buffers; scratch/unbound tasks stay per-session. */
+export function isProjectTerminalWorkspace(cwd?: string | null): cwd is string {
+  const trimmed = cwd?.trim() ?? ''
+  return Boolean(trimmed) && validSessionWorkspacePath(trimmed) && !isSessionScratchPath(trimmed)
+}
+
+export function terminalScopeKey(source: string, sessionId?: string, cwd?: string | null): string {
+  if (isProjectTerminalWorkspace(cwd)) {
+    return JSON.stringify([source, 'project', sessionWorkspacePathKey(cwd)])
+  }
+  return JSON.stringify([source, 'session', sessionId?.trim() ?? ''])
+}
+
+export function sessionTerminalScopeKey(session: Pick<TerminalSession, 'source' | 'sessionId' | 'cwd' | 'scopeKey'>): string {
+  return session.scopeKey ?? terminalScopeKey(session.source, session.sessionId, session.cwd)
+}
+
+export function matchesTerminalScope(
+  session: Pick<TerminalSession, 'source' | 'sessionId' | 'cwd' | 'scopedToSession' | 'scopeKey'>,
+  source: string,
+  sessionId: string | undefined,
+  cwd?: string | null
+): boolean {
+  if (sessionId === undefined) return !session.scopedToSession
+  if (session.source !== source) return false
+  return sessionTerminalScopeKey(session) === terminalScopeKey(source, sessionId, cwd)
+}
+
+export function getTerminalActiveIdForScope(sessionId?: string, cwd?: string | null, source = getEngineStorageKey()): string | undefined {
+  return sessionId === undefined ? state.activeId ?? undefined : activeIdByScope.get(terminalScopeKey(source, sessionId, cwd))
+}
+
+export function getTerminalScopeState(sessionId?: string, cwd?: string | null, source = getEngineStorageKey()): { closedAll: boolean; createFailed: string | null } {
+  return sessionId === undefined ? state : sessionScopeStates.get(terminalScopeKey(source, sessionId, cwd)) ?? { closedAll: false, createFailed: null }
 }
 interface TerminalCreation {
   scope?: string
@@ -177,6 +213,8 @@ export function markSessionAttached(id: string): void {
 }
 
 export function setActiveSession(id: string): void {
+  const session = state.sessions.find(item => item.id === id)
+  if (session?.scopedToSession) activeIdByScope.set(sessionTerminalScopeKey(session), id)
   if (state.activeId !== id) setState({ activeId: id })
 }
 
@@ -305,6 +343,7 @@ function markDead(id: string, term: Terminal, message: string, status: 'disconne
 
 /** 结束创建：登记会话并激活（两条轨道共用） */
 function registerSession(session: TerminalSession): void {
+  if (session.scopedToSession) activeIdByScope.set(sessionTerminalScopeKey(session), session.id)
   setState({
     sessions: [...state.sessions, session],
     activeId: session.id,
@@ -324,7 +363,9 @@ async function createSession(cwd?: string, replacing?: TerminalSession, requeste
   const sourceGeneration = getEngineSource()
   const scopedToSession = replacing?.scopedToSession ?? requestedSessionId !== undefined
   const ownedSessionId = replacing?.sessionId ?? requestedSessionId?.trim()
-  const creationScope = scopedToSession ? scopeKey(ownedSessionId ?? '', replacing?.source ?? getEngineStorageKey()) : undefined
+  const creationScope = scopedToSession
+    ? (replacing ? sessionTerminalScopeKey(replacing) : terminalScopeKey(getEngineStorageKey(), ownedSessionId ?? '', cwd))
+    : undefined
   const creation: TerminalCreation = { scope: creationScope, replacingId: replacing?.id }
   pendingCreation = creation
   const currentCreation = (): boolean => pendingCreation === creation && sourceGeneration === getEngineSource()
@@ -450,6 +491,7 @@ async function createSession(cwd?: string, replacing?: TerminalSession, requeste
       source: engineStorageKey(snapshot),
       cwd: resolvedCwd,
       sessionId,
+      ...(creationScope ? { scopeKey: creationScope } : {}),
       scopedToSession
     })
     createdId = undefined
@@ -515,12 +557,15 @@ export function closeOtherSessions(id: string, visibleIds?: readonly string[]): 
   for (const session of [...state.sessions]) if (session.id !== id && (!visibleIds || visibleIds.includes(session.id))) closeSession(session.id)
 }
 
-export function closeAllSessions(visibleIds?: readonly string[], scope?: { sessionId: string; source?: string }): void {
-  const targetScope = scope ? scopeKey(scope.sessionId, scope.source ?? getEngineStorageKey()) : undefined
+export function closeAllSessions(visibleIds?: readonly string[], scope?: { sessionId: string; cwd?: string | null; source?: string }): void {
+  const targetScope = scope ? terminalScopeKey(scope.source ?? getEngineStorageKey(), scope.sessionId, scope.cwd) : undefined
   // A task can also display a shared terminal for the same session. The caller's
   // scope, rather than the listed terminal's origin, owns a pending creation.
   for (const session of [...state.sessions]) if (!visibleIds || visibleIds.includes(session.id)) closeTerminalSession(session.id, false)
-  if (targetScope) sessionScopeStates.set(targetScope, { closedAll: true, createFailed: null })
+  if (targetScope) {
+    sessionScopeStates.set(targetScope, { closedAll: true, createFailed: null })
+    activeIdByScope.delete(targetScope)
+  }
   const creation = pendingCreation
   if (creation && (!visibleIds || creation.scope === targetScope)) cancelCreation(creation)
   setState(!scope ? { closedAll: true, createFailed: null } : {})
@@ -541,13 +586,21 @@ function closeTerminalSession(id: string, cancelPending: boolean): void {
   session.term.dispose()
 
   const remaining = state.sessions.filter((item) => item.id !== id)
-  if (session.sessionId && !remaining.some(item => item.source === session.source && item.sessionId === session.sessionId)) {
-    sessionScopeStates.set(scopeKey(session.sessionId, session.source), { closedAll: true, createFailed: null })
+  const closedScope = session.scopedToSession ? sessionTerminalScopeKey(session) : undefined
+  const scopeRemaining = closedScope
+    ? remaining.filter(item => item.scopedToSession && sessionTerminalScopeKey(item) === closedScope)
+    : []
+  if (closedScope) {
+    if (scopeRemaining.length === 0) {
+      sessionScopeStates.set(closedScope, { closedAll: true, createFailed: null })
+      activeIdByScope.delete(closedScope)
+    } else if (activeIdByScope.get(closedScope) === id) {
+      activeIdByScope.set(closedScope, scopeRemaining[scopeRemaining.length - 1].id)
+    }
   }
   const creation = pendingCreation
-  const closedScope = session.sessionId ? scopeKey(session.sessionId, session.source) : undefined
   if (cancelPending && creation && (creation.replacingId === id ||
-      (creation.scope ? creation.scope === closedScope && !remaining.some(item => item.source === session.source && item.sessionId === session.sessionId)
+      (creation.scope ? creation.scope === closedScope && scopeRemaining.length === 0
         : !session.scopedToSession && !remaining.some(item => !item.scopedToSession)))) cancelCreation(creation)
   setState({
     sessions: remaining,
