@@ -21,6 +21,7 @@ import { accountService, configureAccountService } from './account/service'
 import { assertUpdateAdmission, observeRuntimeChanges } from './updates/admission'
 import { registerSessionNextTurnQueue } from './session-next-turn-ipc'
 import { disconnectBrowserClients } from './browser-ipc'
+import { canBroadcastToWebContents } from './renderer-recovery'
 import type { AccountProfileInput } from '../shared/account'
 import type {
   CopyIntoWorkspaceInput,
@@ -169,7 +170,12 @@ function ensureNotActivatingRuntime(): void {
 
 function broadcast(channel: string, payload: unknown): void {
   for (const wc of webContents.getAllWebContents()) {
-    if (!wc.isDestroyed()) wc.send(channel, payload)
+    if (!canBroadcastToWebContents(wc)) continue
+    try {
+      wc.send(channel, payload)
+    } catch {
+      /* renderer frame may dispose between checks during reload/crash */
+    }
   }
 }
 

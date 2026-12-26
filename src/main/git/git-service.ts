@@ -2206,17 +2206,31 @@ export async function compareBranch(cwd: string, baseRef: string): Promise<GitBr
   return withMainGitOperation(cwd, async () => {
     const root = resolveCwd(cwd)
     const ref = baseRef.trim()
-    if (!ref || ref.startsWith('-') || /[\0\r\n]/.test(ref)) {
+    if (
+      !ref ||
+      ref.length > 512 ||
+      ref.startsWith('-') ||
+      ref.includes(':') ||
+      ref.includes('..') ||
+      ref.includes('@{') ||
+      /[\u0000-\u001f\u007f\s]/.test(ref)
+    ) {
       return { success: false, error: '基准分支名无效。' }
     }
     try {
-      const headRef = (await runGit(root, ['rev-parse', '--abbrev-ref', 'HEAD'])).trim() || 'HEAD'
-      let mergeBase = ref
+      let baseCommit: string
       try {
-        const resolved = (await runGit(root, ['merge-base', ref, 'HEAD'])).trim()
+        baseCommit = (await runGit(root, ['rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`])).trim()
+      } catch {
+        return { success: false, error: `基准分支或提交不存在：${ref}` }
+      }
+      const headRef = (await runGit(root, ['rev-parse', '--abbrev-ref', 'HEAD'])).trim() || 'HEAD'
+      let mergeBase = baseCommit
+      try {
+        const resolved = (await runGit(root, ['merge-base', baseCommit, 'HEAD'])).trim()
         if (resolved) mergeBase = resolved
       } catch {
-        // 无共同祖先时直接以 ref 为对比基线
+        // 无共同祖先时直接以解析后的 baseCommit 为对比基线
       }
       let commitCount = 0
       try {

@@ -38,10 +38,12 @@ import { isRemoteEngine } from '../engine/source'
 import { withBranchMetadata } from './git-branch-metadata'
 import {
   captureWorkspaceGitTarget,
+  GitRequestError,
   gitRead,
   gitAction,
   gitFailure,
   gitLocal,
+  gitLocalFallback,
   gitFilePath,
   type GitTarget
 } from './git-target'
@@ -559,17 +561,52 @@ export function createGitClient(target: GitTarget) {
       target.route === 'session'
         ? gitRead<GitCommitInfoResult>(target, 'commit-show', { hash })
         : gitLocal(target, (api) => api.commitShow(target.cwd, hash)),
-    gitShowCommitFile: (hash: string, path: string): Promise<GitHeadFileResult> =>
-      target.route === 'session'
-        ? gitRead<GitHeadFileResult>(target, 'show-commit-file', { hash, path: gitFilePath(path) })
-        : gitLocal(target, (api) => api.showCommitFile(target.cwd, hash, path)),
-    gitCompareBranch: (baseRef: string): Promise<GitBranchCompareResult> =>
-      target.route === 'session'
-        ? Promise.resolve({
-            success: false,
-            error: '远程引擎模式下暂不支持本地分支对比 Review，请在本地工作区使用。'
-          })
-        : gitLocal(target, (api) => api.compareBranch(target.cwd, baseRef)),
+    gitShowCommitFile: async (hash: string, path: string): Promise<GitHeadFileResult> => {
+      if (target.route !== 'session') {
+        return gitLocal(target, (api) => api.showCommitFile(target.cwd, hash, path))
+      }
+      const normalizedPath = gitFilePath(path)
+      try {
+        return await gitRead<GitHeadFileResult>(target, 'show-commit-file', {
+          hash,
+          path: normalizedPath
+        })
+      } catch (error) {
+        const msg =
+          error instanceof GitRequestError
+            ? error.failure.error || error.message
+            : error instanceof Error
+              ? error.message
+              : String(error)
+        if (hash === 'HEAD' && /hash\s*无效/i.test(msg)) {
+          return gitRead<GitHeadFileResult>(target, 'head-file-content', { path: normalizedPath })
+        }
+        throw error
+      }
+    },
+    gitCompareBranch: async (baseRef: string): Promise<GitBranchCompareResult> => {
+      if (target.route !== 'session') {
+        return gitLocal(target, (api) => api.compareBranch(target.cwd, baseRef))
+      }
+      try {
+        return await gitRead<GitBranchCompareResult>(target, 'compare-branch', { baseRef })
+      } catch (error) {
+        const msg =
+          error instanceof GitRequestError
+            ? error.failure.error || error.message
+            : error instanceof Error
+              ? error.message
+              : String(error)
+        if (!/不支持的 Git 查询:\s*compare-branch/i.test(msg)) throw error
+        if (!isRemoteEngine()) {
+          return gitLocalFallback(target, (api, localCwd) => api.compareBranch(localCwd, baseRef))
+        }
+        return {
+          success: false,
+          error: '当前远程引擎版本暂不支持分支对比 Review，请升级引擎后重试。'
+        }
+      }
+    },
     gitFileHistory: (
       path: string,
       limit?: number,

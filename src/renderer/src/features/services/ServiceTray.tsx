@@ -109,7 +109,7 @@ function ScopedServiceTray({ sessionId, jobs, active = true, variant = 'activity
     ...(() => {
       const git = getGitActivity(contextSessionId, trayContext.workspacePath)
       const gitKey = git?.workspacePath ?? git?.sessionId
-      return git ? [{ id: `git:${gitKey}`, kind: 'plugin' as const, label: git.label, detail: git.detail, status: 'running', statusLabel: '进行中',
+      return git?.busy ? [{ id: `git:${gitKey}`, kind: 'plugin' as const, label: git.label, detail: git.detail, status: 'running', statusLabel: '进行中',
         active: true, attention: false, tone: 'active' as const, updatedAt: git.updatedAt, revision: 0, openDirect: true, icon: 'git' as const,
         contribution: { id: `git:${gitKey}`, pluginId: 'aether-live', instanceId: contextSessionId, revision: 0, label: git.label,
           status: 'running' as const, detail: git.detail, updatedAt: git.updatedAt, sessionId: contextSessionId, open: trayContext.onOpenGit } }] : []

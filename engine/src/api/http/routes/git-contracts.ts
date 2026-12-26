@@ -201,3 +201,147 @@ export async function conflictAuthors(run: GitRun, workspace: GitWorkspace, file
   }
   return { success: true, ...(current ? { current } : {}), ...(incoming ? { incoming } : {}) }
 }
+
+export interface GitBranchCompareFile {
+  path: string
+  oldPath?: string
+  code: string
+  additions: number
+  deletions: number
+  binary: boolean
+}
+
+export interface GitBranchCompareResult {
+  success: boolean
+  error?: string
+  baseRef?: string
+  headRef?: string
+  mergeBase?: string
+  commitCount?: number
+  files?: GitBranchCompareFile[]
+}
+
+/**
+ * Branch comparison (baseRef...HEAD): read-only query returning merge-base,
+ * ahead commit count, and file diff summary relative to repository root.
+ */
+export async function compareBranch(
+  run: GitRun,
+  workspace: GitWorkspace,
+  baseRef: string,
+): Promise<GitBranchCompareResult> {
+  if (!workspace.repository) throw new Error('The current workspace is not a Git repository')
+  const ref = baseRef.trim()
+  if (
+    !ref ||
+    ref.length > 512 ||
+    ref.startsWith('-') ||
+    ref.includes(':') ||
+    ref.includes('..') ||
+    ref.includes('@{') ||
+    /[\u0000-\u001f\u007f\s]/.test(ref)
+  ) {
+    return { success: false, error: '基准分支名无效。' }
+  }
+  const repo = { ...workspace, cwd: workspace.repository.workTree }
+  let baseCommit: string
+  try {
+    baseCommit = (await run(repo, ['rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`])).trim()
+  } catch {
+    return { success: false, error: `基准分支或提交不存在：${ref}` }
+  }
+  if (!/^[0-9a-f]{7,64}$/i.test(baseCommit)) {
+    return { success: false, error: `基准分支或提交无效：${ref}` }
+  }
+
+  const headRef = (await run(repo, ['rev-parse', '--abbrev-ref', 'HEAD'])).trim() || 'HEAD'
+  let mergeBase = baseCommit
+  try {
+    const resolved = (await run(repo, ['merge-base', baseCommit, 'HEAD'])).trim()
+    if (resolved) mergeBase = resolved
+  } catch {
+    // Disjoint histories (e.g. orphan branch): fall back to the resolved base commit hash.
+  }
+
+  let commitCount = 0
+  try {
+    const countRaw = (await run(repo, ['rev-list', '--count', `${mergeBase}..HEAD`])).trim()
+    commitCount = Number.parseInt(countRaw, 10) || 0
+  } catch {
+    commitCount = 0
+  }
+
+  const [statusOut, numstatOut] = await Promise.all([
+    run(repo, ['diff', '--name-status', '-M', '-z', mergeBase, 'HEAD']),
+    run(repo, ['diff', '--numstat', '-M', '-z', mergeBase, 'HEAD']),
+  ])
+
+  const files: GitBranchCompareFile[] = []
+  const byPath = new Map<string, GitBranchCompareFile>()
+  const statusTokens = statusOut.split('\0')
+  for (let i = 0; i < statusTokens.length; ) {
+    const rawCode = statusTokens[i++]
+    if (!rawCode) continue
+    const code = rawCode.replace(/\d+$/, '').toUpperCase() || 'M'
+    if (code === 'R' || code === 'C') {
+      const oldPath = statusTokens[i++]
+      const nextPath = statusTokens[i++]
+      if (!nextPath) continue
+      const entry: GitBranchCompareFile = {
+        path: nextPath,
+        oldPath: oldPath || undefined,
+        code,
+        additions: 0,
+        deletions: 0,
+        binary: false,
+      }
+      files.push(entry)
+      byPath.set(nextPath, entry)
+    } else {
+      const nextPath = statusTokens[i++]
+      if (!nextPath) continue
+      const entry: GitBranchCompareFile = {
+        path: nextPath,
+        code,
+        additions: 0,
+        deletions: 0,
+        binary: false,
+      }
+      files.push(entry)
+      byPath.set(nextPath, entry)
+    }
+  }
+
+  const numTokens = numstatOut.split('\0')
+  for (let i = 0; i < numTokens.length; ) {
+    const rec = numTokens[i++]
+    if (!rec) continue
+    const parts = rec.split('\t')
+    if (parts.length < 3) continue
+    const [addStr, delStr, maybePath] = parts
+    let filePath = maybePath
+    if (filePath === '') {
+      // -z -M rename format: <add>\t<del>\t\0<oldPath>\0<newPath>\0
+      i += 1
+      filePath = numTokens[i++] ?? ''
+    }
+    const entry = byPath.get(filePath)
+    if (!entry) continue
+    if (addStr === '-' || delStr === '-') {
+      entry.binary = true
+    } else {
+      entry.additions = Number.parseInt(addStr, 10) || 0
+      entry.deletions = Number.parseInt(delStr, 10) || 0
+    }
+  }
+
+  return {
+    success: true,
+    baseRef: ref,
+    headRef,
+    mergeBase,
+    commitCount,
+    files,
+  }
+}
+

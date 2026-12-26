@@ -15,12 +15,12 @@
   font-family: var(--font-ui);
   font-size: var(--menu-title-size);
   color: var(--fg);
-  background: var(--material-bg-thick) !important;
+  background: var(--material-bg) !important;
   border: 1px solid var(--material-border);
   border-radius: var(--radius-panel);
-  box-shadow: var(--material-shadow), var(--material-highlight);
-  backdrop-filter: blur(16px) saturate(160%);
-  -webkit-backdrop-filter: blur(16px) saturate(160%);
+  box-shadow: none;
+  backdrop-filter: blur(var(--material-blur)) saturate(165%);
+  -webkit-backdrop-filter: blur(var(--material-blur)) saturate(165%);
 }
 :root[data-visual-effects='solid'] .monaco-menu,
 :root[data-graphics-rendering='software'] .monaco-menu {
@@ -39,9 +39,10 @@
 :root .monaco-menu .monaco-action-bar.vertical .actions-container {
   display: flex;
   flex-direction: column;
+  align-items: stretch;
   gap: var(--menu-row-gap);
 }
-:root .monaco-menu .monaco-action-bar.vertical .action-menu-item {
+:root .monaco-menu .monaco-action-bar.vertical .action-menu-item:not([role='presentation']) {
   box-sizing: border-box;
   min-height: var(--menu-row-height);
   height: auto;
@@ -50,10 +51,18 @@
   gap: var(--space-3);
   border-radius: var(--menu-row-radius);
 }
+:root .monaco-menu .monaco-action-bar.vertical .action-menu-item[role='presentation'] {
+  min-height: 0;
+  height: auto;
+  margin: 0;
+  padding: 0;
+  cursor: default;
+}
 :root .monaco-menu .monaco-action-bar.vertical .action-label:not(.separator) {
   padding: 0;
   font-size: var(--menu-title-size);
   line-height: 20px;
+  text-align: left;
 }
 :root .monaco-menu .monaco-action-bar.vertical .keybinding,
 :root .monaco-menu .monaco-action-bar.vertical .submenu-indicator {
@@ -66,13 +75,15 @@
 :root .monaco-menu .monaco-action-bar.vertical .submenu-indicator.codicon::before { margin: 0; }
 :root .monaco-menu .monaco-action-bar.vertical .action-menu-item.checked { padding-left: 28px; }
 :root .monaco-menu .monaco-action-bar.vertical .menu-item-check { left: 8px; width: 16px; }
-:root .monaco-menu .monaco-action-bar.vertical .action-item.disabled { opacity: .45; }
+:root .monaco-menu .monaco-action-bar.vertical .action-item.disabled:not(:has([role='presentation'])) { opacity: .45; }
 :root .monaco-menu .monaco-action-bar.vertical .action-label.separator {
+  width: auto;
   height: 0 !important;
   margin: var(--space-1) var(--space-2) !important;
-  border-bottom-color: var(--border);
+  padding: 0 !important;
+  border-bottom: 1px solid var(--border);
 }
-:root .monaco-menu .monaco-action-bar.vertical .action-item:not(.disabled) .action-menu-item:is(:hover, :focus) {
+:root .monaco-menu .monaco-action-bar.vertical .action-item:not(.disabled) .action-menu-item:not([role='presentation']):is(:hover, :focus) {
   background: var(--menu-hover-bg) !important;
   color: var(--fg-strong) !important;
 }

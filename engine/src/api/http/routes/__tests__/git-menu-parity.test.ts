@@ -241,3 +241,45 @@ it('merge history hashes and parent identities connect exactly across every log 
   git(['checkout', '-b', 'graph-before', initial]); git(['branch', '--set-upstream-to=origin/main'])
   assertTopology((await query('incoming')).data.commits, expected.size - 1)
 })
+
+it('compare-branch returns merge-base, commit count, file stats, and works with show-commit-file HEAD', async () => {
+  const baseCommit = git(['rev-parse', 'HEAD']).trim()
+  git(['checkout', '-b', 'feat/review'])
+  write('added.txt', 'line1\nline2\n')
+  git(['mv', 'tracked.txt', 'renamed file.txt'])
+  write('renamed file.txt', 'baseline\nupdated\n')
+  fs.writeFileSync(path.join(scope.root, 'icon.bin'), Buffer.from([0x00, 0x01, 0x02, 0x03]))
+  commit('feat commit 1')
+  write('added.txt', 'line1\nline2\nline3\n')
+  commit('feat commit 2')
+
+  const res = await query('compare-branch', { baseRef: 'main' })
+  expect(res.code).toBe(200)
+  expect(res.data).toMatchObject({
+    success: true,
+    baseRef: 'main',
+    headRef: 'feat/review',
+    mergeBase: baseCommit,
+    commitCount: 2,
+  })
+  expect(res.data.files).toEqual(
+    expect.arrayContaining([
+      { path: 'added.txt', code: 'A', additions: 3, deletions: 0, binary: false },
+      { path: 'renamed file.txt', oldPath: 'tracked.txt', code: 'R', additions: 1, deletions: 0, binary: false },
+      { path: 'icon.bin', code: 'A', additions: 0, deletions: 0, binary: true },
+    ]),
+  )
+
+  const oldSide = await query('show-commit-file', { hash: res.data.mergeBase, path: 'tracked.txt' })
+  const newSide = await query('show-commit-file', { hash: 'HEAD', path: 'renamed file.txt' })
+  expect(oldSide.data).toEqual({ success: true, content: 'baseline\n' })
+  expect(newSide.data).toEqual({ success: true, content: 'baseline\nupdated\n' })
+
+  const missing = await query('compare-branch', { baseRef: 'nonexistent-branch' })
+  expect(missing.code).toBe(200)
+  expect(missing.data.success).toBe(false)
+
+  const rejected = await query('compare-branch', { baseRef: '--exec=bad' })
+  expect(rejected.code).toBe(50000)
+  expect(rejected.data.success).toBe(false)
+})

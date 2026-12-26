@@ -52,6 +52,7 @@
     .popover__panel,
     .context-menu,
     .work-sidebar__agent-menu,
+    .work-sidebar__more-card,
     .think-picker__popup,
     .replace-preview,
     .git-hovercard,
@@ -63,8 +64,8 @@
     .resource-picker,
     .ui-surface--floating
   ) {
-  backdrop-filter: blur(8px) saturate(125%);
-  -webkit-backdrop-filter: blur(8px) saturate(125%);
+  backdrop-filter: blur(var(--material-blur)) saturate(165%);
+  -webkit-backdrop-filter: blur(var(--material-blur)) saturate(165%);
 }
 
 /* Native Windows 11 Mica paints behind the shell without Chromium resampling DOM pixels.
@@ -87,6 +88,7 @@
 }
 :root[data-window-surface='mica'] .work-main {
   border-top-left-radius: var(--radius-panel);
+  border-bottom-left-radius: var(--radius-panel);
   border-top: 1px solid var(--border);
   border-left: 1px solid var(--border);
 }

@@ -154,3 +154,26 @@ export function describeRendererGoneReason(reason: string): string {
       return `渲染进程中断（${reason}）`
   }
 }
+
+export interface BroadcastTargetWebContents {
+  isDestroyed(): boolean
+  isCrashed?: () => boolean
+  mainFrame?: { detached?: boolean; isDestroyed?: () => boolean } | null
+}
+
+/**
+ * After render-process-gone, a BrowserWindow's WebContents can still report
+ * isDestroyed() === false while its mainFrame is already disposed. Checking
+ * crashed/detached before calling webContents.send prevents Electron from
+ * spamming "Render frame was disposed before WebFrameMain could be accessed".
+ */
+export function canBroadcastToWebContents(wc: BroadcastTargetWebContents): boolean {
+  if (wc.isDestroyed() || wc.isCrashed?.()) return false
+  try {
+    const frame = wc.mainFrame
+    if (!frame || frame.detached || frame.isDestroyed?.()) return false
+    return true
+  } catch {
+    return false
+  }
+}

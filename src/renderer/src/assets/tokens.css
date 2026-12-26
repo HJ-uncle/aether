@@ -333,11 +333,11 @@
 
   /* ── 材质：浮起的表面（磨砂玻璃） ──
      配方 = 半透明底色 + blur + 饱和度提升 + 描边 + 顶部高光 + 投影，
-     对齐 macOS NSVisualEffectView 的四层结构。底色 alpha 取 ~0.85：
+     对齐 macOS NSVisualEffectView 的四层结构。底色 alpha 取 ~0.92：
      模糊后的背景以极低对比透出，有玻璃的层次感，又不影响正文可读。
      *_solid 是 backdrop-filter 不可用时的回退底色（见文件末尾 @supports），
      宁可退成实心，也不允许出现"半透明但不模糊"的穿透观感。 */
-  --material-bg: rgba(44, 44, 46, 0.85);
+  --material-bg: rgba(44, 44, 46, 0.92);
   --material-bg-solid: #2c2c2e;
   /* 更厚的材质：模态弹窗、命令面板这类压在滚动正文上的表面 */
   --material-bg-thick: rgba(38, 38, 40, 0.92);
@@ -548,7 +548,7 @@
   --editor-active-fg: color-mix(in srgb, var(--accent) 82%, var(--fg-strong));
 
   /* 浅色材质整体提亮，玻璃感靠模糊后的白雾呈现（macOS 浅色窗口的质感） */
-  --material-bg: rgba(255, 255, 255, 0.78);
+  --material-bg: rgba(255, 255, 255, 0.9);
   --material-bg-solid: #ffffff;
   --material-bg-thick: rgba(252, 252, 254, 0.88);
   --material-bg-thick-solid: #fbfbfd;

@@ -10,7 +10,7 @@ import path from 'node:path'
 import { withRepositoryLease, prepareCloneDestinationLock, repositoryFailureMetadata } from '../../../workspace/repository-lease.js'
 import { workspaceManager } from '../../../workspace/index.js'
 import { success, fail } from '../response.js'
-import { readDiff, selectedPatch, mergeState, blame, userName, listAuthors, conflictAuthors } from './git-contracts.js'
+import { readDiff, selectedPatch, mergeState, blame, userName, listAuthors, conflictAuthors, compareBranch } from './git-contracts.js'
 import { expectedBinding, withGitBinding, gitLeaseStatus, recoverGitLease } from './git-binding.js'
 import { resolveGitPath, resolveGitCloneSource, gitArguments, gitEnvironment, type GitWorkspace } from './git-workspace.js'
 import { parseGitRemotes } from './git-remotes.js'
@@ -19,7 +19,7 @@ import { fillStatusStats, type StatusStatFile } from './git-status-stats.js'
 
 
 const tenant = (req: FastifyRequest) => (req as any).authContext?.tenantId ?? 'default'
-interface Query { sessionId?: string; cwd?: string; path?: string; staged?: string; base?: string; includeContent?: string; limit?: string; skip?: string; hash?: string; index?: string; search?: string; author?: string; refs?: string; ref?: string; expectedRoot?: string; bindingEpoch?: string }
+interface Query { sessionId?: string; cwd?: string; path?: string; staged?: string; base?: string; baseRef?: string; includeContent?: string; limit?: string; skip?: string; hash?: string; index?: string; search?: string; author?: string; refs?: string; ref?: string; expectedRoot?: string; bindingEpoch?: string }
 interface ActionBody {
   sessionId?: string; cwd?: string; op?: string; path?: string; paths?: string[]; message?: string;
   branch?: string; oldName?: string; newName?: string; ref?: string; remote?: string; name?: string;
@@ -400,6 +400,13 @@ function commitHash(value: unknown): string {
   return hash
 }
 
+function commitRevision(value: unknown): string {
+  const hash = text(value, 'hash', 80)
+  if (hash === 'HEAD') return hash
+  if (!/^[0-9a-f]{7,64}$/i.test(hash)) throw new Error('hash 无效')
+  return hash
+}
+
 export async function gitRoutes(fastify: FastifyInstance) {
   fastify.post<{ Body: ActionBody }>('/git/action', async (request, reply) => {
     let admitted=false
@@ -552,7 +559,8 @@ export async function gitRoutes(fastify: FastifyInstance) {
           const fileChanges = parseCommitFiles(await run(cwd, args))
           return success({ success: true, commit: { hash: full, shortHash, author, date, subject, body: body || '', parents: (parents || '').split(' ').filter(Boolean), refs: refs ? refs.split(',').filter(Boolean).map((name) => ({ name: name.trim(), type: 'branch' })) : [], additions: 0, deletions: 0, fileChanges } })
         }
-        case 'show-commit-file': { const hash = commitHash(request.query.hash); const file = relative(request.query.path, 'path'); const content = await run(cwd, ['show', `${hash}:${file}`]); return success({ success: true, content }) }
+        case 'show-commit-file': { const hash = commitRevision(request.query.hash); const file = relative(request.query.path, 'path'); const content = await run(cwd, ['show', `${hash}:${file}`]); return success({ success: true, content }) }
+        case 'compare-branch': { const baseRef = gitName(request.query.baseRef, 'baseRef'); return success(await compareBranch(run, cwd, baseRef)) }
         case 'file-history': { const file = relative(request.query.path, 'path'); const limit = Math.min(Math.max(Number(request.query.limit ?? 50), 1), 500); const out = await run(cwd, ['log', `-${limit}`, '--follow', '--date=iso-strict', '--pretty=format:%H%x1f%h%x1f%an%x1f%aI%x1f%s%x1f%b%x1f%P%x1e', '--', file]); return success({ success: true, entries: parseLog(out).map((item: any) => ({ ...item, changeCode: 'M', changePath: file })) }) }
         case 'head-file': case 'head-file-content': { const file = relative(request.query.path, 'path'); const content = await run(cwd, ['show', `HEAD:${file}`]).catch(() => ''); return success({ success: true, content }) }
         case 'list-stashes': { const out = await run(cwd, ['stash', 'list', '--format=%gd%x09%H%x09%gs%x09%aI']); const stashes = out.split(/\r?\n/).filter(Boolean).map((line) => { const [ref, hash, message, date] = line.split('\t'); return { index: Number((ref ?? '').match(/\d+/)?.[0] ?? 0), hash, message, date } }); return success({ success: true, stashes }) }
