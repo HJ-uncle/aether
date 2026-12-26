@@ -30,6 +30,7 @@ const HEAVY_TEST_FILES = [
   'src/api/http/routes/__tests__/command-jobs.test.ts',
   'src/security/__tests__/code-boundaries.test.ts',
   'src/core/sandbox/__tests__/sandbox-phase1.test.ts',
+  'src/api/http/routes/__tests__/chat-ordered-publication.test.ts',
 ]
 
 const testTier = process.env.AETHER_TEST_TIER?.trim().toLowerCase()
