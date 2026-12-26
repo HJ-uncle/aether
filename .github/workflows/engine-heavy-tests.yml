@@ -1,0 +1,40 @@
+name: Engine Heavy Tests
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Weekly on Monday 04:00 CST (Sunday 20:00 UTC)
+    - cron: '0 20 * * 0'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  heavy-tests:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: |
+            package-lock.json
+            engine/package-lock.json
+
+      - name: Install dependencies
+        run: npm run install:all
+
+      - name: Install ripgrep
+        run: choco install ripgrep --yes --no-progress
+
+      - name: Build SDK package
+        run: npm --prefix engine/sdk-package run build
+
+      - name: Run heavy engine tests
+        env:
+          AETHER_TEST_TIER: heavy
+        run: npm --prefix engine test -- --run --minWorkers=1 --maxWorkers=1 --testTimeout=60000 --hookTimeout=60000

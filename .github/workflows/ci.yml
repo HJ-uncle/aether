@@ -62,4 +62,6 @@ jobs:
         run: npm --prefix engine/sdk-package run build
 
       - name: Engine tests (shard ${{ matrix.shard }}/4)
+        env:
+          AETHER_TEST_TIER: pr
         run: npm --prefix engine test -- --run --shard=${{ matrix.shard }}/4 --minWorkers=1 --maxWorkers=2 --testTimeout=60000 --hookTimeout=60000
