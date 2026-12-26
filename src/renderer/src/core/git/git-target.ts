@@ -290,6 +290,21 @@ export async function gitLocal<T>(
   assertGitTarget(target)
   return result
 }
+export async function gitLocalFallback<T>(
+  target: GitTarget,
+  action: (git: Window['aether']['git'], localCwd: string) => Promise<T>
+): Promise<T> {
+  assertGitTarget(target)
+  if (isRemoteEngine()) throw new Error('远程引擎模式不可使用本地 IPC')
+  if (!window.aether) throw new Error('IPC 桥未就绪：preload 未加载')
+  const base = target.root.replace(/[\\/]+$/, '')
+  if (!base) throw new Error('本地 Git 目录无效')
+  const rel = target.cwd && target.cwd !== '.' ? target.cwd.replace(/^[\\/]+/, '') : ''
+  const localCwd = rel ? `${base}/${rel}` : target.root
+  const result = await action(window.aether.git, localCwd)
+  assertGitTarget(target)
+  return result
+}
 export async function gitUtilityChat(
   target: GitTarget,
   input: UtilityChatInput

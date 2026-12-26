@@ -30,7 +30,6 @@ import { gitFilePath } from '@renderer/core/git/git-target'
 import { publishGitActivity } from '@renderer/core/git/git-activity'
 import { changeCountOf, totalAdditionsOf, totalDeletionsOf } from '@renderer/core/git/git-store'
 import type { GitBranchCompareFile, GitBranchCompareResult, GitCommitFileChange } from '@shared/git-types'
-import { isRemoteEngine } from '@renderer/core/engine/source'
 import {
   dispatchComposerQuote,
   formatReviewCommentsForAi,
@@ -114,7 +113,7 @@ function TaskGitPanel({
     const label = changes > 0 ? `Git · ${changes} 个变更` : repository?.label || git.operation || (git.committing ? '提交更改' : '刷新仓库状态')
     const detail = git.branch ? `当前分支 ${git.branch}` : selectedCwd
     const statusLabel = changes > 0 ? `+${additions.toLocaleString()}  -${deletions.toLocaleString()}` : '进行中'
-    publishGitActivity(sessionIdRef.current, { label, detail, statusLabel, updatedAt: Date.now() }, workspaceCwd)
+    publishGitActivity(sessionIdRef.current, { label, detail, statusLabel, busy, updatedAt: Date.now() }, workspaceCwd)
     return () => publishGitActivity(sessionIdRef.current, null, workspaceCwd)
   }, [workspaceCwd, selectedCwd, git.files, git.loading, git.committing, git.operation, git.incomingLoading, git.logLoading, git.timelineLoading, git.repositoryOperation, git.branch])
   const [comparison, setComparison] = useState<{
@@ -129,7 +128,7 @@ function TaskGitPanel({
   const [reviewLoading, setReviewLoading] = useState(false)
   const [reviewError, setReviewError] = useState('')
   const [reviewComments, setReviewComments] = useState<GitReviewComment[]>([])
-  const canBranchReview = !isRemoteEngine() && git.isRepo && Boolean(git.branch)
+  const canBranchReview = git.isRepo && Boolean(git.branch)
   const compareCandidates = useMemo(() => {
     const merged = [...new Set([...git.branches, ...git.remoteBranches])]
     return merged.filter((name) => name && name !== git.branch)
@@ -279,7 +278,7 @@ function TaskGitPanel({
             </div>
           ) : null}
           {reviewOpen && canBranchReview ? (
-            <section className="work-git-review__drawer" aria-label="本地分支对比 Review">
+            <section className="work-git-review__drawer" aria-label="分支对比 Review">
               <header className="work-git-review__controls">
                 <div className="work-git-review__base">
                   <span>对比基准</span>

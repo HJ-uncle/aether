@@ -1,6 +1,7 @@
 /** Main-process renderer crash & GPU recovery policy (pure-function test). */
 import { test, expect, vi } from 'vitest'
 import {
+  canBroadcastToWebContents,
   describeRendererGoneReason,
   forceCrashUnresponsiveRenderer,
   reloadRendererAfterCrash,
@@ -94,4 +95,56 @@ test('unresponsive recovery dialog handles reload and continue-wait choices', as
   reload.mockClear()
   await showUnresponsiveRecoveryDialog(showMessageBox, reload)
   expect(reload).not.toHaveBeenCalled()
+})
+
+test('canBroadcastToWebContents skips crashed, detached, or disposed frames', () => {
+  expect(
+    canBroadcastToWebContents({
+      isDestroyed: () => false,
+      isCrashed: () => false,
+      mainFrame: { detached: false }
+    })
+  ).toBe(true)
+
+  expect(
+    canBroadcastToWebContents({
+      isDestroyed: () => true,
+      isCrashed: () => false,
+      mainFrame: { detached: false }
+    })
+  ).toBe(false)
+
+  expect(
+    canBroadcastToWebContents({
+      isDestroyed: () => false,
+      isCrashed: () => true,
+      mainFrame: { detached: false }
+    })
+  ).toBe(false)
+
+  expect(
+    canBroadcastToWebContents({
+      isDestroyed: () => false,
+      isCrashed: () => false,
+      mainFrame: null
+    })
+  ).toBe(false)
+
+  expect(
+    canBroadcastToWebContents({
+      isDestroyed: () => false,
+      isCrashed: () => false,
+      mainFrame: { detached: true }
+    })
+  ).toBe(false)
+
+  expect(
+    canBroadcastToWebContents({
+      isDestroyed: () => false,
+      isCrashed: () => false,
+      get mainFrame() {
+        throw new Error('Render frame was disposed before WebFrameMain could be accessed')
+      }
+    })
+  ).toBe(false)
 })

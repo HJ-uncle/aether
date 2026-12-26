@@ -8,6 +8,8 @@ export interface GitActivitySnapshot {
   detail: string
   /** Compact status summary shown beside the Git activity row. */
   statusLabel?: string
+  /** True only while a Git operation or refresh is actively running. */
+  busy?: boolean
   updatedAt: number
 }
 
@@ -48,6 +50,7 @@ export function publishGitActivity(
       previous.label === next.label &&
       previous.detail === next.detail &&
       previous.statusLabel === next.statusLabel &&
+      previous.busy === next.busy &&
       previous.updatedAt === next.updatedAt &&
       previous.workspacePath === next.workspacePath
     ) return

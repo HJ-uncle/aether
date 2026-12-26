@@ -252,14 +252,26 @@ it('shares sub-repository selection per project and migrates/clears legacy keys'
 it('shares git activity by normalized workspace path and isolates non-absolute sessions', () => {
   publishGitActivity(
     'session-a',
-    { label: 'Git · 3 个变更', detail: '当前分支 main', statusLabel: '+10  -2', updatedAt: 100 },
+    { label: 'Git · 3 个变更', detail: '当前分支 main', statusLabel: '+10  -2', busy: false, updatedAt: 100 },
     'D:\\dev\\shared-activity'
   )
   expect(getGitActivity('session-b', 'd:/dev/shared-activity/')).toMatchObject({
     label: 'Git · 3 个变更',
+    busy: false,
     workspacePath: 'd:/dev/shared-activity'
   })
   expect(getGitActivity('session-b', 'D:\\dev\\other-activity')).toBeNull()
+
+  publishGitActivity(
+    'session-a',
+    { label: 'Git · 3 个变更', detail: '当前分支 main', statusLabel: '+10  -2', busy: true, updatedAt: 100 },
+    'D:\\dev\\shared-activity'
+  )
+  expect(getGitActivity('session-b', 'd:/dev/shared-activity/')).toMatchObject({
+    label: 'Git · 3 个变更',
+    busy: true,
+    workspacePath: 'd:/dev/shared-activity'
+  })
 
   publishGitActivity('session-b', null, 'd:/dev/shared-activity/')
   expect(getGitActivity('session-a', 'D:\\dev\\shared-activity')).toBeNull()

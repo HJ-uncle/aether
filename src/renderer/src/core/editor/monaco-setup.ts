@@ -21,6 +21,13 @@ import cssWorker from 'monaco-editor/language/css/css.worker?worker'
 import htmlWorker from 'monaco-editor/language/html/html.worker?worker'
 import tsWorker from 'monaco-editor/language/typescript/ts.worker?worker'
 
+/**
+ * Monaco 0.56 默认把原生右键菜单等浮层挂进编辑器节点内的 Shadow DOM：
+ * 菜单在 shadow 里只能靠改写 Menu 注入样式，窗口级指针监听也拿不到真实目标。
+ * 统一让这些浮层留在 light DOM，命中测试、:hover 和外部点击关闭都走普通路径。
+ */
+export const monacoContextViewOptions = { useShadowDOM: false } as const
+
 let initialized = false
 
 /** 安装 worker 工厂。幂等，可重复调用。 */

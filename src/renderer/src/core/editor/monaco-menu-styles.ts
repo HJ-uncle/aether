@@ -1,40 +1,22 @@
-import { Menu } from 'monaco-editor/base/browser/ui/menu/menu'
 import { ContextMenuHandler } from 'monaco-editor/platform/contextview/browser/contextMenuHandler'
-import menuStyles from '../../assets/monaco-menu.css?inline'
 import { isMacPlatform } from '../platform/platform'
 
-/** Convert :root selectors to Shadow DOM equivalents while keeping html attribute rules working. */
-export function toShadowMenuStyles(css: string): string {
-  return css
-    .replace(/:root(\[[^\]]+\])/g, ':host-context($1)')
-    .replaceAll(':root', ':host')
-}
-
-const shadowStyles = toShadowMenuStyles(menuStyles)
 let initialized = false
 
+/**
+ * 原生菜单外观由全局 assets/monaco-menu.css 接管（monacoContextViewOptions 关闭了
+ * useShadowDOM，菜单渲染在编辑器容器的 light DOM 中），这里只保留外部点击关闭。
+ *
+ * Standalone Monaco 禁用 blockMouse 后，它自己的冒泡阶段 mousedown 监听会在
+ * defaultPrevented 时跳过，而编辑器 MouseHandler 恰好会对内容区点击 preventDefault，
+ * 菜单因此卡住不关。改在捕获阶段关闭，且不拦下这次点击，外部单击既关菜单又立即生效。
+ */
 export function setupMonacoMenuStyles(): void {
   if (initialized) return
   initialized = true
 
-  const initializeStyleSheet = Menu.prototype.initializeOrUpdateStyleSheet
-  // Monaco 0.56 invokes this hook before constructing and measuring its scroll
-  // surface, including submenus. Synchronous styles preserve its fixed Shadow
-  // DOM placement without a later restyle invalidating scrollbar measurements.
-  Menu.prototype.initializeOrUpdateStyleSheet = function (container, style): void {
-    initializeStyleSheet.call(this, container, style)
-    if (container.getRootNode() instanceof ShadowRoot && this.styleSheet) {
-      this.styleSheet.textContent = `${this.styleSheet.textContent ?? ''}\n${shadowStyles}`
-    }
-  }
-
   const showContextMenu = ContextMenuHandler.prototype.showContextMenu
-  // Standalone Monaco disables blockMouse and its bubble-phase mousedown listener
-  // ignores defaultPrevented events. Monaco's own MouseHandler calls preventDefault()
-  // on content/gutter clicks, leaving the menu stuck open. Dismiss on capture instead
-  // without blocking the click so a single left-click closes and acts immediately.
   ContextMenuHandler.prototype.showContextMenu = function (delegate): void {
-    const handler = this
     const originalOnHide = delegate.onHide
     const ownerWindow =
       delegate.domForShadowRoot instanceof HTMLElement
@@ -48,7 +30,7 @@ export function setupMonacoMenuStyles(): void {
     }
     const onOutsideMouseDown = (event: MouseEvent): void => {
       if (event.button === 2 || (isMacPlatform() && event.button === 0 && event.ctrlKey)) return
-      const container = handler.lastContainer
+      const container = this.lastContainer
       if (!container) {
         cleanup()
         return
@@ -60,10 +42,10 @@ export function setupMonacoMenuStyles(): void {
           : event.target instanceof Node && container.contains(event.target)
       if (inside) return
       cleanup()
-      handler.contextViewService.hideContextView(true)
+      this.contextViewService.hideContextView(true)
     }
     let closedDuringShow = false
-    showContextMenu.call(handler, {
+    showContextMenu.call(this, {
       ...delegate,
       onHide: (didCancel) => {
         closedDuringShow = true
@@ -71,7 +53,7 @@ export function setupMonacoMenuStyles(): void {
         originalOnHide?.(didCancel)
       }
     })
-    if (!closedDuringShow && handler.lastContainer) {
+    if (!closedDuringShow && this.lastContainer) {
       active = true
       ownerWindow.addEventListener('mousedown', onOutsideMouseDown, true)
     }

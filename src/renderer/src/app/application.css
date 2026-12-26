@@ -288,7 +288,7 @@
   background: var(--material-bg);
   backdrop-filter: blur(var(--material-blur)) saturate(165%);
   -webkit-backdrop-filter: blur(var(--material-blur)) saturate(165%);
-  box-shadow: var(--material-shadow), var(--material-highlight);
+  box-shadow: none;
   transform-origin: bottom center;
   animation: work-more-card-in var(--motion-enter) var(--motion-ease);
 }

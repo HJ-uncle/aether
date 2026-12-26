@@ -1,6 +1,6 @@
 import { useEffect, useRef, type JSX } from 'react'
 import { currentEditorThemeName, refreshEditorTheme } from '@renderer/core/editor/editor-theme'
-import { monaco, setupMonacoEnvironment } from '@renderer/core/editor/monaco-setup'
+import { monaco, monacoContextViewOptions, setupMonacoEnvironment } from '@renderer/core/editor/monaco-setup'
 import { watchTheme } from '@renderer/core/theme/palette'
 import './json-code-editor.css'
 
@@ -35,6 +35,7 @@ export function JsonCodeEditor({
     const model = monaco.editor.createModel(latest.current.value, 'json')
     model.updateOptions({ tabSize: 2, insertSpaces: true })
     const instance = monaco.editor.create(host, {
+      ...monacoContextViewOptions,
       model,
       theme: currentEditorThemeName(),
       automaticLayout: true,
