@@ -2,7 +2,7 @@ import { useContext, useEffect, useId, useMemo, useRef, useState, type JSX } fro
 import { ErrorText } from '@renderer/ui/ErrorText'
 import { createPortal } from 'react-dom'
 import type { editor } from 'monaco-editor'
-import { languageForPath, monaco, setupMonacoEnvironment } from '@renderer/core/editor/monaco-setup'
+import { languageForPath, monaco, monacoContextViewOptions, setupMonacoEnvironment } from '@renderer/core/editor/monaco-setup'
 import { currentEditorThemeName, refreshEditorTheme } from '@renderer/core/editor/editor-theme'
 import { getEditorDisplayOptions, onEditorDisplayOptionsChanged, toMonacoEditorOptions } from '@renderer/core/editor/editor-display-options'
 import { cssColor, watchTheme } from '@renderer/core/theme/palette'
@@ -77,6 +77,7 @@ function previewEditorOptions(
   const base = toMonacoEditorOptions(displayOptions)
   return {
     ...base,
+    ...monacoContextViewOptions,
     renderValidationDecorations: 'off',
     wordBasedSuggestions: 'currentDocument',
     occurrencesHighlight: 'singleFile',

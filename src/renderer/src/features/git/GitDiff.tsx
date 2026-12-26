@@ -8,7 +8,7 @@ import {
   loadGitBranchCompareDiff,
   type GitReviewComment
 } from './git-review'
-import { languageForPath, monaco, setupMonacoEnvironment } from '@renderer/core/editor/monaco-setup'
+import { languageForPath, monaco, monacoContextViewOptions, setupMonacoEnvironment } from '@renderer/core/editor/monaco-setup'
 import { currentEditorThemeName, refreshEditorTheme } from '@renderer/core/editor/editor-theme'
 import {
   getEditorDisplayOptions,
@@ -105,6 +105,7 @@ export function GitDiff({
     refreshEditorTheme()
     const view = monaco.editor.createDiffEditor(container.current, {
       ...toMonacoEditorOptions(getEditorDisplayOptions()),
+      ...monacoContextViewOptions,
       theme: currentEditorThemeName(),
       automaticLayout: true,
       readOnly: true,
