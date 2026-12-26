@@ -87,7 +87,7 @@ export class AgentManagementService {
   }
 
   private async assertPluginTools(tenantId: string, names?: readonly string[]): Promise<void> {
-    const pluginNames = names?.filter(name => name.startsWith('plugin_') && !(PLUGIN_MANAGEMENT_TOOLS as readonly string[]).includes(name)) ?? []
+    const pluginNames = names?.filter(name => name.startsWith('plugin_') && name !== 'plugin_deliver' && !(PLUGIN_MANAGEMENT_TOOLS as readonly string[]).includes(name)) ?? []
     if (!pluginNames.length) return
     const { pluginToolDefinitions } = await import('../plugins/catalogue.js')
     const available = new Set((await pluginToolDefinitions(tenantId)).map(tool => tool.name))

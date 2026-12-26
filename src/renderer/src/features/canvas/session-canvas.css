@@ -59,9 +59,9 @@
   box-shadow: var(--canvas-selection-ring);
 }
 
-/* Audio card: compact frosted Apple HIG player capsule */
+/* Audio card: solid surface because ancestor canvas world uses transform and contain. */
 .session-canvas__node[data-canvas-node='media'][data-media-kind='audio'] {
-  background: var(--material-bg);
+  background: var(--bg-elevated);
   border: 1px solid var(--material-border);
   border-radius: var(--radius);
   box-shadow: var(--material-highlight), var(--shadow-card);

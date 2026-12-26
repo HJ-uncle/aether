@@ -251,7 +251,9 @@ function parseCommitFiles(raw: string): Array<{ code: string; path: string; oldP
 
 async function runAction(cwd: GitWorkspace, body: ActionBody): Promise<Record<string, unknown>> {
   const op = argument(body.op, 'op', 64)
+  const repositoryRootCwd = cwd.repository ? { ...cwd, cwd: cwd.repository.workTree } : cwd
   const result = (args: string[]) => run(cwd, args).then(() => ({ success: true })).catch((error: any) => ({ success: false, error: String(error?.stderr || error?.message || error), ...repositoryFailureMetadata(error) }))
+  const rootResult = (args: string[]) => run(repositoryRootCwd, args).then(() => ({ success: true })).catch((error: any) => ({ success: false, error: String(error?.stderr || error?.message || error), ...repositoryFailureMetadata(error) }))
   const file = () => relative(body.path, 'path')
   const many = () => paths(body.paths)
   const message = () => commitMessage(body.message, op === 'commit-empty')
@@ -287,15 +289,15 @@ async function runAction(cwd: GitWorkspace, body: ActionBody): Promise<Record<st
         }
       },0,cwd.bindingResource)
     }
-    case 'stage': return result(['add', '-f', '--', file()])
-    case 'stage-files': { const items = many(); return items.length ? { ...(await result(['--literal-pathspecs', 'add', '-f', '--', ...items])), stagedPaths: items } : { success: true, stagedPaths: [] } }
-    case 'unstage': await unstagePaths(cwd, [file()]); return { success: true }
-    case 'unstage-files': await unstagePaths(cwd, many()); return { success: true }
-    case 'check-ignored': { const items = many(); const output = await run(cwd, ['check-ignore', '--', ...items]).catch((error: any) => String(error?.stdout || '')); const set = new Set(output.split(/\r?\n/).filter(Boolean).map((item) => item.replace(/\\/g, '/'))); const ignored: Record<string, boolean> = {}; for (const item of items) ignored[item] = set.has(item); return { success: true, ignored } }
-    case 'discard-file': await discardPaths(cwd, [file()], false); return { success: true }
-    case 'discard-worktree': await discardPaths(cwd, [file()], true); return { success: true }
-    case 'discard-files': await discardPaths(cwd, many(), false); return { success: true }
-    case 'discard-worktree-files': await discardPaths(cwd, many(), true); return { success: true }
+    case 'stage': return rootResult(['add', '-f', '--', file()])
+    case 'stage-files': { const items = many(); return items.length ? { ...(await rootResult(['--literal-pathspecs', 'add', '-f', '--', ...items])), stagedPaths: items } : { success: true, stagedPaths: [] } }
+    case 'unstage': await unstagePaths(repositoryRootCwd, [file()]); return { success: true }
+    case 'unstage-files': await unstagePaths(repositoryRootCwd, many()); return { success: true }
+    case 'check-ignored': { const items = many(); const output = await run(repositoryRootCwd, ['check-ignore', '--', ...items]).catch((error: any) => String(error?.stdout || '')); const set = new Set(output.split(/\r?\n/).filter(Boolean).map((item) => item.replace(/\\/g, '/'))); const ignored: Record<string, boolean> = {}; for (const item of items) ignored[item] = set.has(item); return { success: true, ignored } }
+    case 'discard-file': await discardPaths(repositoryRootCwd, [file()], false); return { success: true }
+    case 'discard-worktree': await discardPaths(repositoryRootCwd, [file()], true); return { success: true }
+    case 'discard-files': await discardPaths(repositoryRootCwd, many(), false); return { success: true }
+    case 'discard-worktree-files': await discardPaths(repositoryRootCwd, many(), true); return { success: true }
     case 'discard-hunk': case 'stage-hunk': case 'unstage-hunk': {
       const selected = await selectedPatch(run, cwd, file(), argument(body.hunkId, 'hunkId', 128), op === 'unstage-hunk')
       const args = ['apply', '--recount', '--whitespace=nowarn']

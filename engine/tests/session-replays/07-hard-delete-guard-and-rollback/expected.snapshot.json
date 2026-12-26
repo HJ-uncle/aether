@@ -12,7 +12,7 @@
           "ok": false,
           "hasSpillNotice": false,
           "blocked": true,
-          "summary": "命令被策略拒绝: 删除文件必须通过 delete_file 工具完成（它会记录改动并交给用户确认，可撤回）；不允许通过命令行或脚本删除文件。请改用 delete_file。"
+          "summary": "命令被策略拒绝: 删除文件或空目录必须通过 delete_file 工具完成（它会记录改动并交给用户确认，可撤回）；不允许通过命令行或脚本删除文件。请改用 delete_file。"
         },
         {
           "name": "load_tools",

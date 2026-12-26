@@ -45,11 +45,19 @@ export function useVisualEffects(preference: VisualEffects): void {
   useEffect(() => {
     const media = window.matchMedia('(prefers-reduced-transparency: reduce)')
     const apply = (): void => {
-      document.documentElement.dataset.visualEffects = resolveVisualEffects(
+      const effectiveEffects = resolveVisualEffects(
         preference,
         graphics?.hardwareAcceleration === true,
         media.matches
       )
+      document.documentElement.dataset.visualEffects = effectiveEffects
+      document.documentElement.dataset.windowSurface =
+        graphics?.nativeMaterial === 'mica' &&
+        !graphics.opaqueSurface &&
+        preference !== 'solid' &&
+        !media.matches
+          ? 'mica'
+          : 'opaque'
       document.documentElement.dataset.graphicsRendering =
         graphics?.hardwareAcceleration === false ? 'software' : 'hardware'
       document.documentElement.dataset.windowHidden = document.hidden ? 'true' : 'false'

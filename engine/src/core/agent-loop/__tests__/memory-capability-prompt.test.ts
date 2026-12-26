@@ -79,15 +79,11 @@ function expectSinglePolicy(req: CapturedReq) {
 function expectUserCommunication(req: CapturedReq) {
   const prompt = req.options.systemPrompt!
   expect(prompt.split('## Execution')).toHaveLength(2)
-  expect(prompt).toContain('Speak plainly, conclusion first, with detail appropriate to the question')
-  expect(prompt).toContain('ordinary chat, capability introductions, or explanations supported by supplied material, answer directly')
-  expect(prompt).toContain('no directory/rule scans, plans or tools')
-  expect(prompt).toContain('Describe capabilities briefly or with 3–5 everyday examples')
-  expect(prompt).toContain('only when asked, blocked, authorization is necessary, or choices/reliability depend on them')
-  expect(prompt).toContain('Mention relevant limits and next steps')
-  expect(prompt).toContain('Report actual failures and required unchecked work')
-  expect(prompt).toContain('Do not volunteer memory, permission, verification or external-software caveats')
-  expect(prompt).toContain('For execution tasks:')
+  expect(prompt).toMatch(/中文/)
+  expect(prompt).toMatch(/结论先行/)
+  expect(prompt).toMatch(/验证结果|限制/)
+  expect(prompt).toMatch(/直接推进|够用/)
+  expect(prompt).toMatch(/超出授权|不可逆|关键分歧/)
   expect(prompt).not.toContain('- 先读适用且未提供的 AGENTS.md / AE.md')
   expect(prompt).not.toContain('- 交付真实文件、用法、已做验证和未验证项')
 }

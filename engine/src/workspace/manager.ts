@@ -409,7 +409,7 @@ export class WorkspaceManager {
     const child = this.childScope(ctx)
     if (child && (snapshot.root !== child.snapshot.root || snapshot.epoch !== child.snapshot.epoch)) throw new Error('Child workspace snapshot mismatch')
     const securityCtx = child ? child.parent : ctx
-    if (!options.enforceBoundWorkspaces && getSecurityMode(securityCtx.tenantId, securityCtx.sessionId) !== 'safe') {
+    if (!options.enforceBoundWorkspaces && child?.kind !== 'child' && getSecurityMode(securityCtx.tenantId, securityCtx.sessionId) !== 'safe') {
       if (isPersonalAccountTenant(securityCtx.tenantId)) {
         const target=canonicalFilePathSync(resolved)
         // Ordinary in-workspace reads need no second pass over all bindings.

@@ -2,6 +2,7 @@ import { mkdtempSync, mkdirSync, rmSync, lstatSync, existsSync, statSync } from 
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { statfs } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { LocalSqliteProcessClient } from '../../../storage/sqlite/local-process-client.js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cpuDeltas, createAdminMonitor, hostLoadAverage, type CpuFrame } from '../admin/monitor.js'
@@ -57,9 +58,16 @@ describe('actual on-demand engine administration metrics', () => {
     expect(snapshot.dataVolume!.availableBytes).toBeLessThanOrEqual(snapshot.dataVolume!.totalBytes)
     expect(snapshot.resources).toEqual({ mainDatabaseBytes: statSync(file).size, walBytes: statSync(file + '-wal').size, queuePending: 2, queueRunning: 1 })
     for (const needle of [file, path.basename(file), sentinel, 'payload', 'tenant_id']) expect(JSON.stringify(snapshot).includes(needle)).toBe(false)
-    await client.execute('DROP INDEX idx_jobs_status'); await client.execute('PRAGMA journal_mode=DELETE')
+    await client.execute('DROP INDEX idx_jobs_status')
+    // Switch journal_mode on a single native connection after closing the client:
+    // LocalSqliteProcessClient keeps a separate WAL read-only connection that blocks DELETE mode.
+    await client.closeWithReceipt()
+    const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite') as { DatabaseSync: new (file: string) => { exec: (sql: string) => void; close: () => void } }
+    const native = new DatabaseSync(file)
+    try { native.exec('PRAGMA journal_mode=DELETE') } finally { native.close() }
+    db = new LocalSqliteProcessClient({ url: `file:${file}` })
     expect(existsSync(file + '-wal')).toBe(false)
-    const partial = await read(); expect(partial.dataVolume).not.toBeNull(); expect(partial.resources).toMatchObject({ queuePending: null, queueRunning: null, walBytes: 0 })
+    const partial = await createAdminStorageReader(() => db!)(); expect(partial.dataVolume).not.toBeNull(); expect(partial.resources).toMatchObject({ queuePending: null, queueRunning: null, walBytes: 0 })
   })
 
   it('reports an exact indexed backlog beyond 100,000 so high-load thresholds remain meaningful', async () => {

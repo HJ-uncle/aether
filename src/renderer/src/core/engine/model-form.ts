@@ -8,6 +8,7 @@ import type {
   UpdateModelInput
 } from './models'
 import {
+  DEFAULT_REASONING_EFFORT_TIERS,
   isDisableReasoningEffort,
   normalizeReasoningEffort,
   parseReasoningEffortListInput,
@@ -290,6 +291,21 @@ export function contextWindowText(value: number): string {
   return fraction ? String(whole) + '.' + fraction : String(whole)
 }
 
+/** Effective effort tiers used to pre-fill the form when no manual override is saved. */
+function defaultSupportedReasoningEfforts(model?: EngineModel): readonly string[] {
+  if (model?.resolvedCapabilities?.supportedReasoningEfforts?.length) {
+    return model.resolvedCapabilities.supportedReasoningEfforts
+  }
+  if (model?.capabilities?.supportedReasoningEfforts?.length) {
+    return model.capabilities.supportedReasoningEfforts
+  }
+  return DEFAULT_REASONING_EFFORT_TIERS
+}
+
+function sameEffortList(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((item, index) => item === b[index])
+}
+
 /** Form choices describe manual overrides, never inferred/resolved defaults. */
 export function initialModelForm(model?: EngineModel): ModelFormState {
   const videoCfg = model?.modelKind === 'video' ? (model.mediaConfig as VideoMediaConfig | null | undefined) : undefined
@@ -319,7 +335,11 @@ export function initialModelForm(model?: EngineModel): ModelFormState {
     maxOutputTokens: model?.capabilityOverrides?.maxOutputTokens ? String(model.capabilityOverrides.maxOutputTokens) : '',
     defaultTemperature: model?.capabilityOverrides?.defaultTemperature !== undefined ? String(model.capabilityOverrides.defaultTemperature) : '',
     defaultReasoningEffort: model?.capabilityOverrides?.defaultReasoningEffort ?? '',
-    supportedReasoningEfforts: model?.capabilityOverrides?.supportedReasoningEfforts?.join(', ') ?? '',
+    supportedReasoningEfforts: (
+      model?.capabilityOverrides?.supportedReasoningEfforts?.length
+        ? model.capabilityOverrides.supportedReasoningEfforts
+        : defaultSupportedReasoningEfforts(model)
+    ).join(', '),
     ultraReasoningEffort: model?.capabilityOverrides?.ultraReasoningEffort ?? '',
     chatExtraParams: formatMediaExtraParams(model?.capabilityOverrides?.extraParams),
     videoProtocol: videoCfg?.protocol ?? 'fal-queue',
@@ -589,8 +609,13 @@ export function buildChatCapabilityPatch(model: EngineModel, form: ModelFormStat
   const prevSupportedEfforts = model.capabilityOverrides?.supportedReasoningEfforts?.length
     ? model.capabilityOverrides.supportedReasoningEfforts
     : null
-  if (JSON.stringify(supportedReasoningEfforts) !== JSON.stringify(prevSupportedEfforts)) {
-    capabilities.supportedReasoningEfforts = supportedReasoningEfforts
+  const nextSupportedEfforts = prevSupportedEfforts === null
+    && supportedReasoningEfforts !== null
+    && sameEffortList(supportedReasoningEfforts, defaultSupportedReasoningEfforts(model))
+    ? null
+    : supportedReasoningEfforts
+  if (JSON.stringify(nextSupportedEfforts) !== JSON.stringify(prevSupportedEfforts)) {
+    capabilities.supportedReasoningEfforts = nextSupportedEfforts
   }
   const ultraReasoningEffort = parseUltraReasoningEffort(form.ultraReasoningEffort)
   if (ultraReasoningEffort !== (model.capabilityOverrides?.ultraReasoningEffort ?? null)) {
@@ -674,7 +699,9 @@ export function newModelOverrides(form: ModelFormState): ModelCapabilities | und
   const defaultReasoningEffort = parseDefaultReasoningEffort(form.defaultReasoningEffort)
   if (defaultReasoningEffort !== null) overrides.defaultReasoningEffort = defaultReasoningEffort
   const supportedReasoningEfforts = parseSupportedReasoningEfforts(form.supportedReasoningEfforts)
-  if (supportedReasoningEfforts !== null) overrides.supportedReasoningEfforts = supportedReasoningEfforts
+  if (supportedReasoningEfforts !== null && !sameEffortList(supportedReasoningEfforts, DEFAULT_REASONING_EFFORT_TIERS)) {
+    overrides.supportedReasoningEfforts = supportedReasoningEfforts
+  }
   const ultraReasoningEffort = parseUltraReasoningEffort(form.ultraReasoningEffort)
   if (ultraReasoningEffort !== null) overrides.ultraReasoningEffort = ultraReasoningEffort
   const extraParams = parseChatExtraParams(form.chatExtraParams)

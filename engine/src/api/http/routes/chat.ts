@@ -59,7 +59,7 @@ import { getSessionToolkits } from '../../../storage/session/toolkits.js'
 import { resolveOSMMode } from '../../../core/osm.js'
 import { success, fail } from '../response.js'
 import { mainAgentToolkitTools } from '../../../core/builtin-agents.js'
-import { withHistoryLock, withSessionHistoryLock, isSessionHistoryMutating, isCompressionPreemptedError } from '../../../storage/conversation/serialization.js'
+import { withSessionHistoryLock, isSessionHistoryMutating, isCompressionPreemptedError } from '../../../storage/conversation/serialization.js'
 import { rootRunStore, type RootRun, type RootPending } from '../../../storage/root-runs/index.js'
 import { readPluginRootProvenance } from '../../../storage/root-admission/plugin-owner.js'
 import { persistedTurnProjection } from '../chat-snapshot.js'
@@ -438,7 +438,7 @@ export async function stopOwnedRoot(tenantId: string, sessionId: string, runId: 
     if (binding.tenantId === tenantId && binding.rootSessionId === sessionId && binding.rootRunId === runId
       && (!expectedAttemptId || binding.rootAttemptId === expectedAttemptId)) serviceForOwner(cap).fence(cap, 'cancel', reason)
   }
-  const captured = await withHistoryLock(tenantId, async () => {
+  const captured = await withSessionHistoryLock(tenantId, sessionId, async () => {
     const run = await rootRunStore.get(tenantId, runId)
     if (!run || run.sessionId !== sessionId || !['running','waiting'].includes(run.status)
       || expectedAttemptId && run.attemptId !== expectedAttemptId) return null
@@ -452,7 +452,7 @@ export async function stopOwnedRoot(tenantId: string, sessionId: string, runId: 
     const busRun = bus?.snapshot().projection.find(frame => frame.run)?.run as RootRun | undefined
     if (busRun?.runId === runId && !bus?.abortController.signal.aborted) bus?.abortController.abort(cause)
     return { run, owner, service, record, preparation, completion: record?.completion, bus: busRun?.runId === runId ? bus : undefined }
-  })
+  }, { label: 'chat.stop-owned-root' })
   if (!captured) return false
   if (!captured.owner && captured.preparation) {
     await captured.preparation.done
@@ -510,11 +510,11 @@ export async function stopOwnedSession(tenantId: string, sessionId: string, stop
   // create/answer enqueue their writes on this same queue. Enqueue the DB-only
   // recovered/parked snapshot now, before the first await: later manual writes
   // cannot cross this fence, even while the prior history lease is held.
-  const rootsAtBoundary = withHistoryLock(tenantId, async () => {
+  const rootsAtBoundary = withSessionHistoryLock(tenantId, sessionId, async () => {
     const roots = (await rootRunStore.list(tenantId, sessionId)).filter(run => ['running','waiting'].includes(run.status))
     const stored = await Promise.all(roots.map(run => rootRunStore.get(tenantId, run.runId)))
     return stored.filter((run): run is NonNullable<typeof run> => run !== null)
-  })
+  }, { label: 'chat.stop-owned-session' })
   const preparationResults = await Promise.allSettled([rootsAtBoundary, ...pending])
   const rootSnapshot = preparationResults[0]
   if (rootSnapshot.status === 'fulfilled' && Array.isArray(rootSnapshot.value)) {
@@ -823,10 +823,10 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
       if (previous) {
         if (wantsJsonAdmission) {
           const scope = { tenantId: getTenantId(request), sessionId: keyedAdmission.sessionId }
-          return reply.send({ ok: true, data: await withHistoryLock(scope.tenantId, async () => {
+          return reply.send({ ok: true, data: await withSessionHistoryLock(scope.tenantId, scope.sessionId, async () => {
             const current = await rootRunStore.findUserAdmission(scope.tenantId, scope.sessionId, keyedAdmission) ?? previous
             return buildUserAdmissionReceiptPayload(rootRunStore, snapshotHistory, scope, { ...current, run: rootRunStore.public(current.run) })
-          }) })
+          }, { label: 'chat.duplicate-admission-receipt' }) })
         }
         await projectTerminalAdmissionUsers(await rootRunStore.admissionDatabase(), snapshotHistory, { tenantId: getTenantId(request), sessionId: keyedAdmission.sessionId }, previous.run.runId)
         async function* duplicateAdmission() { yield '\x00__run__' + JSON.stringify(rootRunStore.public(previous!.run)) }
@@ -2135,7 +2135,7 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
               attachments: attachments?.map(attachmentHistoryMetadata),
               ...(imageEditBase ? { imageEditBase } : {}) } })))
         }
-        const started = await withHistoryLock(tenantId, async () => {
+        const started = await withSessionHistoryLock(tenantId, sessionId, async () => {
           const current = await rootRunStore.get(tenantId, rootRun.runId)
           throwIfUserStopped(abortController.signal)
           const cancelledBeforeStart = (cancellationEpochs.get(admissionKey) ?? 0) !== admissionEpoch
@@ -2177,7 +2177,7 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
           }
           await publishRun(startedRun)
           return true
-        })
+        }, { label: 'chat.start-run' })
         if (!started && rootRun.status === 'running') await publishRun(await finishRoot({ status: 'cancelled', stopReason: 'Cancelled before execution started' }))
         if (!started && executionOwner) serviceForOwner(executionOwner).registerCompletion(executionOwner, Promise.resolve())
         return started ? 'started' as const : 'stopped' as const
@@ -2223,7 +2223,7 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
         return { protocolVersion: 1 as const, status: 'accepted' as const, run: rootRun, receipt: continuation ? rootRun.continuationReceipt : rootRun.admissionReceipt }
       }
       const scope = { tenantId, sessionId: keyedAdmission.sessionId }
-      return withHistoryLock(tenantId, async () => {
+      return withSessionHistoryLock(tenantId, scope.sessionId, async () => {
         const accepted = await rootRunStore.findUserAdmission(tenantId, scope.sessionId, keyedAdmission)
         if (accepted) return buildUserAdmissionReceiptPayload(rootRunStore, snapshotHistory, scope, { ...accepted, run: rootRunStore.public(accepted.run) })
         return buildUserAdmissionReceiptPayload(rootRunStore, snapshotHistory, scope, {
@@ -2231,7 +2231,7 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
           receipt: rootRun.admissionReceipt,
           attemptId: attemptId || rootRun.attemptId || ''
         })
-      })
+      }, { label: 'chat.inline-admission-receipt' })
     }
     if (admission === 'receipt') {
       if (wantsJsonAdmission) {
@@ -2618,14 +2618,65 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
     const { sessionId } = request.query
     if (!sessionId) return reply.code(400).send(fail(40001, 'sessionId is required'))
     const tenantId = getTenantId(request)
+    const snapshotStarted = performance.now()
+    const timing = {
+      waitAdmissionMs: 0,
+      waitLockMs: 0,
+      forkOriginMs: 0,
+      displayReadMs: 0,
+      changesReadMs: 0,
+      usageMs: 0,
+      childRecoveryMs: 0,
+    }
+    const roundMs = (value: number): number => Math.round(value)
+    // Only fixed labels, durations, branch names and counts. Never log session/tenant IDs or message bodies.
+    const emitSnapshotTiming = (
+      branch: 'child-recovery-cached' | 'child-recovery' | 'compaction-cache' | 'initial-display' | 'live-display' | 'full-history',
+      counts?: { historyCount?: number; changesCount?: number; runsCount?: number; subagentRunsCount?: number },
+    ): void => {
+      const totalMs = roundMs(performance.now() - snapshotStarted)
+      const waitLockMs = roundMs(timing.waitLockMs)
+      const isSlow = totalMs >= 100 || waitLockMs >= 50
+      const buildPayload = () => {
+        const rawLength = reply.getHeader('content-length')
+        const parsedLength = typeof rawLength === 'number' ? rawLength : typeof rawLength === 'string' ? Number(rawLength) : undefined
+        return {
+          branch,
+          totalMs,
+          waitAdmissionMs: roundMs(timing.waitAdmissionMs),
+          waitLockMs,
+          forkOriginMs: roundMs(timing.forkOriginMs),
+          displayReadMs: roundMs(timing.displayReadMs),
+          changesReadMs: roundMs(timing.changesReadMs),
+          usageMs: roundMs(timing.usageMs),
+          childRecoveryMs: roundMs(timing.childRecoveryMs),
+          ...(counts ?? {}),
+          ...(Number.isFinite(parsedLength) ? { responseBytes: parsedLength } : {}),
+        }
+      }
+      if (isSlow) {
+        reply.raw.once('finish', () => {
+          request.log.warn(buildPayload(), '[chat-snapshot] slow snapshot')
+        })
+      } else {
+        reply.raw.once('finish', () => {
+          request.log.debug(buildPayload(), '[chat-snapshot] timing')
+        })
+      }
+    }
     const loadForkOrigin = async (): Promise<(SessionForkOrigin & { sourceExists: boolean }) | undefined> => {
-      const origin = await forkLineageStore.getOrigin(tenantId, sessionId)
-      if (!origin) return undefined
-      const [sourceHistory, sourceRuns] = await Promise.all([
-        snapshotHistory.getFullHistory({ tenantId, sessionId: origin.sourceSessionId }).catch(() => []),
-        rootRunStore.list(tenantId, origin.sourceSessionId).catch(() => []),
-      ])
-      return { ...origin, sourceExists: sourceHistory.length > 0 || sourceRuns.length > 0 }
+      const started = performance.now()
+      try {
+        const origin = await forkLineageStore.getOrigin(tenantId, sessionId)
+        if (!origin) return undefined
+        const [sourceHistory, sourceRuns] = await Promise.all([
+          snapshotHistory.getFullHistory({ tenantId, sessionId: origin.sourceSessionId }).catch(() => []),
+          rootRunStore.list(tenantId, origin.sourceSessionId).catch(() => []),
+        ])
+        return { ...origin, sourceExists: sourceHistory.length > 0 || sourceRuns.length > 0 }
+      } finally {
+        timing.forkOriginMs += performance.now() - started
+      }
     }
     // Resolve parent fork existence outside the child's session history lock so
     // reading sourceSessionId never attempts a cross-session lock switch.
@@ -2718,10 +2769,29 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
               originalProjectionCount: snapshot.projection.length, endpoint: '/chat/snapshot/projection' } }))
         }
         const cached = compactionSnapshots.get(key)
-        if (cached && activeStreams.get(key) && !isSessionHistoryMutating(tenantId, sessionId)) return reply.send(await capture(cached, await readForkOrigin()))
+        if (cached && activeStreams.get(key) && !isSessionHistoryMutating(tenantId, sessionId)) {
+          const started = performance.now()
+          const envelope = await capture(cached, await readForkOrigin())
+          timing.childRecoveryMs += performance.now() - started
+          emitSnapshotTiming('child-recovery-cached')
+          return reply.send(envelope)
+        }
+        const admissionStart = performance.now()
         await Promise.all(pendingAdmissions.get(key) ?? [])
+        timing.waitAdmissionMs += performance.now() - admissionStart
         const forkOrigin = await readForkOrigin()
-        return reply.send(await withSessionHistoryLock(tenantId, sessionId, () => capture(undefined, forkOrigin)))
+        const lockStart = performance.now()
+        const envelope = await withSessionHistoryLock(tenantId, sessionId, async () => {
+          timing.waitLockMs += performance.now() - lockStart
+          const recoveryStart = performance.now()
+          try {
+            return await capture(undefined, forkOrigin)
+          } finally {
+            timing.childRecoveryMs += performance.now() - recoveryStart
+          }
+        }, { label: 'chat-snapshot.child-recovery' })
+        emitSnapshotTiming('child-recovery')
+        return reply.send(envelope)
       } catch (error) { return sendChildRecoveryFailure(reply, error) }
     }
     try {
@@ -2750,6 +2820,12 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
             throw Object.assign(new Error('SUBAGENT_RECOVERY_REQUIRED: Published child checkpoint is unavailable'), { statusCode: 409 })
           const subagentRuns = publishedSubagentRuns(childRuns, publishedChildren, { tenantId, sessionId }, subagentProtocol, run.turnId)
           const projection = subagentProjectionForViewer(snapshot.projection, publishedChildren, subagentProtocol)
+          emitSnapshotTiming('compaction-cache', {
+            historyCount: cache.history.length,
+            changesCount: changes.length,
+            runsCount: projectedRuns.length,
+            subagentRunsCount: subagentRuns.length,
+          })
           return reply.send(success({ ...snapshot, projection, source: 'live', sessionId, run, executionRun: runs.find(item => item.runId === run.runId), runs: projectedRuns,
             history: await publicSessionHistoryMessages(tenantId, cache.history, sessionId), historyCompacted: cache.history.some(message => message.role === 'system' && message.metadata?.isCompactSummary === true),
             ...(forkOrigin ? { forkOrigin } : {}),
@@ -2758,9 +2834,15 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
             sessionSubagentUsage: sessionSubagentUsage(subagentRuns, { tenantId, sessionId }) }))
         }
       }
+      const admissionStart = performance.now()
       await Promise.all(pendingAdmissions.get(key) ?? [])
+      timing.waitAdmissionMs += performance.now() - admissionStart
       const forkOrigin = await readForkOrigin()
+      let chosenBranch: 'initial-display' | 'live-display' | 'full-history' = 'full-history'
+      let counts: { historyCount?: number; changesCount?: number; runsCount?: number; subagentRunsCount?: number } | undefined
+      const lockStart = performance.now()
       const result = await withSessionHistoryLock(tenantId, sessionId, async () => {
+        timing.waitLockMs += performance.now() - lockStart
         // An admission can begin while this reader was queued for the history lock.
         if (pendingAdmissions.get(key)?.size) return null
         await projectTerminalAdmissionUsers(await rootRunStore.admissionDatabase(), snapshotHistory, { tenantId, sessionId })
@@ -2770,10 +2852,17 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
         ])
         const latest = runs.at(-1)
         const changesStore = new ChangeStore()
-        const usageTotals = async () => latest && snapshotHistory.getUsageTotals
-          ? snapshotHistory.getUsageTotals({ tenantId, sessionId }, latest.turnId)
-          : { sessionUsage: await snapshotHistory.getSessionUsage({ tenantId, sessionId }),
-            turnUsage: latest ? await snapshotHistory.getSessionUsage({ tenantId, sessionId }, latest.turnId) : {} }
+        const usageTotals = async () => {
+          const started = performance.now()
+          try {
+            return latest && snapshotHistory.getUsageTotals
+              ? await snapshotHistory.getUsageTotals({ tenantId, sessionId }, latest.turnId)
+              : { sessionUsage: await snapshotHistory.getSessionUsage({ tenantId, sessionId }),
+                turnUsage: latest ? await snapshotHistory.getSessionUsage({ tenantId, sessionId }, latest.turnId) : {} }
+          } finally {
+            timing.usageMs += performance.now() - started
+          }
+        }
         // Completed streams stay available for SSE replay for a minute. A reader
         // opting into display history does not need to replay that finished turn.
         const displayBus = activeStreams.get(key)
@@ -2788,18 +2877,25 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
             const windowed = request.query.displayMode === 'window'
             const options = { limit: windowed ? INITIAL_WINDOW_TURNS : 10, groupRootFollowups: true, groupSteers: true,
               deferBodies: true, deferReasoning: true, ...(windowed ? { processPage: 'summary' as const } : {}) }
+            const displayStart = performance.now()
             const page = await snapshotHistory.getDisplayHistory({ tenantId, sessionId }, options)
             const publicDisplay = await publicDisplayPage(tenantId, sessionId, page, true, undefined, jobs)
             // Keep an older, indivisible turn off the critical path. It is
             // still reachable by anchor, with its original identity intact.
             const displayPage = boundDisplayPageBytes(publicDisplay, windowed ? INITIAL_WINDOW_BYTES : DISPLAY_PAGE_BYTE_BUDGET)
+            timing.displayReadMs += performance.now() - displayStart
             // A successful run row alone does not prove its answer reached the
             // history file. Never replace the last available live answer with a gap.
             if (!displayBus || displayPage.messages.some(message =>
               message.role === 'assistant' && message.id === latest?.assistantMessageId)) {
+              const timedChanges = async () => {
+                const started = performance.now()
+                try { return await changesStore.listForDisplay(tenantId, sessionId, DISPLAY_INLINE_BYTES) }
+                finally { timing.changesReadMs += performance.now() - started }
+              }
               const [rootRuns, changes, totals, childUsage] = await Promise.all([
                 rootRunStore.listForDisplay(tenantId, sessionId, displayRunSelectors(displayPage)),
-                changesStore.listForDisplay(tenantId, sessionId, DISPLAY_INLINE_BYTES), usageTotals(),
+                timedChanges(), usageTotals(),
                 snapshotSubagents.currentChildUsage(tenantId, sessionId),
               ])
               const subagentUsage = childUsage ?? sessionSubagentUsage(
@@ -2808,6 +2904,8 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
               const owner = activeStreams.get(key)
               if ((owner && owner !== displayBus) || pendingAdmissions.get(key)?.size) return null
               const visibleRuns = initialDisplayRuns(runs, displayPage.messages)
+              chosenBranch = 'initial-display'
+              counts = { historyCount: displayPage.messages.length, changesCount: changes.length, runsCount: visibleRuns.length, subagentRunsCount: 0 }
               return { schemaVersion: 1, source: 'persisted', sessionId, eventId: null, finished: true,
                 projection: [], run: latest, runs: visibleRuns, history: displayPage.messages,
                 historyCompacted: page.completeness === 'sqlite_compacted', ...(forkOrigin ? { forkOrigin } : {}),
@@ -2824,28 +2922,65 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
             request.log.warn({ err: error, sessionId }, 'Initial display unavailable; returning original snapshot')
           }
         }
-        const fullHistory = async () => publicSessionHistoryMessages(tenantId,
-          await snapshotHistory.getFullHistory({ tenantId, sessionId }), sessionId)
+        const fullHistory = async () => {
+          const started = performance.now()
+          try {
+            return await publicSessionHistoryMessages(tenantId,
+              await snapshotHistory.getFullHistory({ tenantId, sessionId }), sessionId)
+          } finally {
+            timing.displayReadMs += performance.now() - started
+          }
+        }
+        const todosCoveredByMessages = (items: ReadonlyArray<{ id: string }>, messages: readonly Message[]): boolean => {
+          if (!items.length) return true
+          const covered = new Set<string>()
+          for (const msg of messages) {
+            if (msg.role !== 'tool') continue
+            if (msg.toolName === 'plan_update' && typeof msg.content === 'string') {
+              try {
+                const parsed = JSON.parse(msg.content) as { plan?: unknown }
+                if (Array.isArray(parsed.plan)) {
+                  for (const entry of parsed.plan) {
+                    const id = (entry as { id?: unknown } | null)?.id
+                    if (typeof id === 'string' && id) covered.add(id)
+                  }
+                }
+              } catch { /* ignore unparseable tool output */ }
+            } else if (msg.toolName === 'todo_create' && typeof msg.content === 'string') {
+              const id = /\[([^\]]+)\]/.exec(msg.content)?.[1]
+              if (id) covered.add(id)
+            }
+          }
+          return items.every(item => covered.has(item.id))
+        }
         const loadTranscript = async () => {
           // Older clients discard an unfinished snapshot's directory. Require a separate opt-in.
-          // Plan ownership may depend on tools from prior turns; keep those transcripts whole.
+          // Only fall back to full history when an active todo's origin lies outside the active turn window.
           if (request.query.liveDisplay === '1' && request.query.initialDisplay === '1' && request.query.displayMode === 'window' &&
-            (displayBus || latest?.status === 'waiting') && !todos.length && !isSessionHistoryMutating(tenantId, sessionId)) {
+            (displayBus || latest?.status === 'waiting') && !isSessionHistoryMutating(tenantId, sessionId)) {
             try {
+              const started = performance.now()
               const page = await activeDisplayPage(snapshotHistory, { tenantId, sessionId }, runs)
-              if (page) {
+              if (page && todosCoveredByMessages(todos, page.messages)) {
                 const history = await publicSessionHistoryMessages(tenantId, page.messages, sessionId)
+                timing.displayReadMs += performance.now() - started
                 return { history, displayHistory: { ...page, messages: undefined, messagesFromHistory: true,
                   pageTruncated: page.loadedTurnIds.length < page.turns.length } }
               }
+              timing.displayReadMs += performance.now() - started
             } catch (error) {
               request.log.warn({ err: error, sessionId }, 'Active display unavailable; returning original snapshot')
             }
           }
           return { history: await fullHistory(), displayHistory: undefined }
         }
+        const timedChangesFull = async () => {
+          const started = performance.now()
+          try { return await changesStore.list(tenantId, sessionId) }
+          finally { timing.changesReadMs += performance.now() - started }
+        }
         const [transcript, changes, childRuns] = await Promise.all([
-          loadTranscript(), changesStore.list(tenantId, sessionId),
+          loadTranscript(), timedChangesFull(),
           subagentProtocol === 2 ? snapshotSubagents.listRunViewsForParent(tenantId, sessionId) : snapshotSubagents.listRunsForParent(tenantId, sessionId),
         ])
         let { history, displayHistory } = transcript
@@ -2854,12 +2989,18 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
         let snapshot = activeStreams.get(key)?.snapshot()
         if (displayHistory) {
           if (pendingAdmissions.get(key)?.size || activeStreams.get(key) !== displayBus) return null
-          if (childRuns.length || !latest || !matchesActiveDisplay(latest, snapshot)) {
+          // Only fall back when a subagent is still active or belongs to the current live turn;
+          // completed subagents from earlier turns do not require reloading the whole transcript.
+          const hasActiveChildInCurrentTurn = childRuns.some(child =>
+            ['running', 'waiting'].includes(child.status) || child.parentConversationId === latest?.turnId
+          )
+          if (hasActiveChildInCurrentTurn || !latest || !matchesActiveDisplay(latest, snapshot)) {
             displayHistory = undefined
             history = await fullHistory()
             snapshot = activeStreams.get(key)?.snapshot()
           }
         }
+        chosenBranch = displayHistory ? 'live-display' : 'full-history'
         const visibleRuns = displayHistory ? initialDisplayRuns(runs, history) : runs
         const historyCompacted = history.some(message => message.role === 'system' && message.metadata?.isCompactSummary === true)
         if (snapshot) {
@@ -2875,6 +3016,7 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
               throw Object.assign(new Error('SUBAGENT_RECOVERY_REQUIRED: Published child checkpoint is unavailable'), { statusCode: 409 })
             const subagentRuns = publishedSubagentRuns(childRuns, publishedChildren, { tenantId, sessionId }, subagentProtocol, run.turnId)
             const projection = subagentProjectionForViewer(snapshot.projection, publishedChildren, subagentProtocol)
+            counts = { historyCount: history.length, changesCount: changes.length, runsCount: projectedRuns.length, subagentRunsCount: subagentRuns.length }
             // Publication can stop at a bounded prefix while the owned task
             // continues. Keep that prefix/cursor exact and expose execution
             // separately so recovery can observe its eventual terminal state.
@@ -2883,12 +3025,17 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
               sessionSubagentUsage: sessionSubagentUsage(subagentRuns, { tenantId, sessionId }), subagentRuns }
           }
         }
+        const subagentRuns = publishedSubagentRuns(childRuns, [], { tenantId, sessionId }, subagentProtocol)
+        counts = { historyCount: history.length, changesCount: changes.length, runsCount: visibleRuns.length, subagentRunsCount: subagentRuns.length }
         return { schemaVersion: 1, source: 'persisted', sessionId, eventId: null, finished: true,
           projection: [], run: latest, runs: visibleRuns, history, displayHistory, historyCompacted, ...(forkOrigin ? { forkOrigin } : {}), todos, changes, commandJobs: jobs,
           sessionUsage: totals.sessionUsage, sessionSubagentUsage: sessionSubagentUsage(childRuns, { tenantId, sessionId }),
-          subagentRuns: publishedSubagentRuns(childRuns, [], { tenantId, sessionId }, subagentProtocol) }
-      })
-      if (result) return reply.send(success(result))
+          subagentRuns }
+      }, { label: 'chat-snapshot' })
+      if (result) {
+        emitSnapshotTiming(chosenBranch, counts)
+        return reply.send(success(result))
+      }
     }
     } catch (error) {
       // A missing published checkpoint needs explicit recovery, not a generic server failure or a newer snapshot.
@@ -2916,11 +3063,22 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
     },
   }, async (request, reply) => {
     const { sessionId } = request.query
-    const streamBus = activeStreams.get(makeAbortKey(getTenantId(request), sessionId))
-    const run = (await rootRunStore.latest(getTenantId(request), sessionId)) ?? undefined
+    const tenantId = getTenantId(request)
+    const streamBus = activeStreams.get(makeAbortKey(tenantId, sessionId))
+    const [run, historyRevision, changesCount] = await Promise.all([
+      rootRunStore.latest(tenantId, sessionId).then(value => value ?? undefined),
+      snapshotHistory.getDisplayRevision
+        ? snapshotHistory.getDisplayRevision({ tenantId, sessionId }).catch(() => undefined)
+        : Promise.resolve(undefined),
+      new ChangeStore().count(tenantId, sessionId).catch(() => undefined),
+    ])
+    const meta = {
+      ...(historyRevision !== undefined ? { historyRevision } : {}),
+      ...(changesCount !== undefined ? { changesCount } : {}),
+    }
     const busRunId = streamBus?.currentRunId
     if (!streamBus || !busRunId || run?.runId !== busRunId) {
-      return reply.code(200).send(success({ running: false, finished: Boolean(run), run }))
+      return reply.code(200).send(success({ running: false, finished: Boolean(run), run, ...meta }))
     }
     const lastEventId = streamBus.lastEventId
     return reply.code(200).send(success({
@@ -2928,6 +3086,7 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
       finished: streamBus.finished,
       lastEventId,
       run,
+      ...meta,
     }))
   })
 

@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type JSX } from 'react'
+import { useEffect, useId, useRef, useState, type JSX } from 'react'
 import { createPortal } from 'react-dom'
 import { openAppSettings } from '../settings/app-settings-navigation'
 import { ACCOUNT_STATUS_LABELS, useAccount } from './account-store'
@@ -12,6 +12,20 @@ export function AccountMenu(): JSX.Element {
   const tooltipId = useId()
   const user = account.user
   const show = (): void => { setAnchor(button.current?.getBoundingClientRect() ?? null) }
+  useEffect(() => {
+    if (!anchor) return
+    const close = (): void => setAnchor(null)
+    const onOutsidePointerDown = (event: PointerEvent): void => {
+      if (button.current && event.target instanceof Node && button.current.contains(event.target)) return
+      close()
+    }
+    document.addEventListener('pointerdown', onOutsidePointerDown, true)
+    window.addEventListener('blur', close)
+    return () => {
+      document.removeEventListener('pointerdown', onOutsidePointerDown, true)
+      window.removeEventListener('blur', close)
+    }
+  }, [anchor])
   return <>
     <button ref={button} type="button" className="menu-bar__action account-menu__trigger"
       aria-label={user ? '个人账号' : '登录账号'} aria-describedby={anchor ? tooltipId : undefined}

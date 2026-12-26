@@ -211,13 +211,13 @@ function ProcessPager({ window: slice, active, load }: {
     if (active && summary && failed === null) void read(0)
   }, [active, summary, failed, read])
   return <div className="work-message__process-navigation" role="group" aria-label="过程分页" aria-busy={reading}>
-    {failed !== null ? <button type="button" className="btn btn--sm" onClick={() => void read(failed)}>读取失败，重试</button> : null}
+    {failed !== null ? <button type="button" className="btn btn--xs" onClick={() => void read(failed)}>读取失败，重试</button> : null}
     {summary ? (failed === null ? <small role="status">正在读取步骤…</small> : null) : <>
       <button type="button" className="work-message__process-jump" aria-label="查看最早步骤" title="查看最早步骤"
         disabled={reading || page === last} onClick={() => void read(last)}><Icon name="chevron-double-up" size={15} /></button>
-      <button type="button" className="btn btn--sm" disabled={reading || page === last} onClick={() => void read(page + 1)}>更早</button>
+      <button type="button" className="btn btn--xs" disabled={reading || page === last} onClick={() => void read(page + 1)}>更早</button>
       <small aria-live="polite">{slice.start + 1}–{slice.end} / {slice.total}</small>
-      <button type="button" className="btn btn--sm" disabled={reading || page === 0} onClick={() => void read(page - 1)}>较新</button>
+      <button type="button" className="btn btn--xs" disabled={reading || page === 0} onClick={() => void read(page - 1)}>较新</button>
       <button type="button" className="work-message__process-jump" aria-label="查看最新步骤" title="查看最新步骤"
         disabled={reading || page === 0} onClick={() => void read(0)}><Icon name="chevron-double-down" size={15} /></button>
     </>}
@@ -619,7 +619,7 @@ export const MessageContent = memo(function MessageContent({
       onKeyDownCapture={onFileKeyDown}
     >
       {deferredPending ? <div className="work-history-body-status" role="status">
-        {deferredState.status === 'failed' ? <>历史正文加载失败。<button type="button" className="btn btn--sm" onClick={() => setDeferredAttempt(value => value + 1)}>重试</button></> : '正在加载历史正文…'}
+        {deferredState.status === 'failed' ? <>历史正文加载失败。<button type="button" className="btn btn--xs" onClick={() => setDeferredAttempt(value => value + 1)}>重试</button></> : '正在加载历史正文…'}
       </div> : null}
       {message.role === 'user' ? (
         peer ? <PeerDeliveryMessage reveal={reveal?.messageId === message.id ? reveal : undefined} message={message} fileContext={fileContext} /> :

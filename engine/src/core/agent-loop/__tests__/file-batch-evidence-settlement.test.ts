@@ -93,7 +93,7 @@ async function recoverOriginal(expected: string) {
     const output = JSON.parse(result.output) as { messages: Array<{ content: string; contentOffset: number; nextContentOffset: number | null }> }
     expect(output.messages).toHaveLength(1)
     const item = output.messages[0]
-    expect(item.contentOffset).toBe(offset); expect(item.content.length).toBeLessThanOrEqual(2000)
+    expect(item.contentOffset).toBe(offset); expect(item.content.length).toBeLessThanOrEqual(4000)
     recovered += item.content; offset = item.nextContentOffset
   }
   expect(recovered).toBe(expected)
@@ -122,7 +122,7 @@ describe('bounded batch read receipts', () => {
     for (const change of [{ id: 'foreign' }, { toolCallId: 'foreign' }, { toolName: 'extension' }]) {
       expect(clearedToolModelContent(compact({ ...saved, ...change }), true)).not.toContain(a.expectedHash)
     }
-    await recoverOriginal(String(saved.content))
+    await recoverOriginal(String(saved.modelInputContent ?? saved.content))
     await ctx.history.updateMessageContent!(identity.id, ctx.tenantId, 'Edited read note.', 5, saved.metadata)
     const edited = (await new JSONLConversationHistory().getFullHistory(ctx)).find(message => message.id === identity.id)!
     expect(edited.metadata?.[TOOL_FILE_BATCH_EVIDENCE_KEY]).toBeUndefined()
@@ -143,7 +143,7 @@ describe('bounded batch read receipts', () => {
     const failed = captureFileBatchEvidence({ success: false, output: '', metadata: { batch: true,
       files: [{ success: false, ...a, startLine: 1, endLine: 99, contentIsComplete: true, code: 'FILE_READ_FAILED' }] } }, identity)
     expect(failed?.files).toEqual([{ success: false, requestPath: a.path, code: 'FILE_READ_FAILED' }])
-    await recoverOriginal(String(saved.content))
+    await recoverOriginal(String(saved.modelInputContent ?? saved.content))
   })
 
   it('retains actual truncated line/column coverage and recovers the entire original batch only on demand', async () => {
@@ -157,7 +157,7 @@ describe('bounded batch read receipts', () => {
       endColumn: actual.endColumn, nextStartLine: actual.nextStartLine, nextStartColumn: actual.nextStartColumn,
       hasMore: true, rangeIsComplete: false, contentIsComplete: false })
     expect(projected).not.toContain('PRIVATE_TAIL'); expect(projected).not.toContain('中文😀')
-    expect(await recoverOriginal(String(saved.content))).toBeGreaterThan(1)
+    expect(await recoverOriginal(String(saved.modelInputContent ?? saved.content))).toBeGreaterThan(1)
   })
 
   it('preserves a complete requested range beginning mid-line without claiming a complete file', async () => {

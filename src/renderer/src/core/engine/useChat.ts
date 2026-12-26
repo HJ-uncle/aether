@@ -560,6 +560,7 @@ export function useChat(): {
   const restoredSessionRef = useRef<string | null>(null)
   const restoredEmptySessionRef = useRef<string | null>(null)
   const viewStaleRef = useRef(false)
+  const viewSanitizedRef = useRef(false)
   const hydratedDisplayKeyRef = useRef<string | null>(null)
   const displayRefreshVersionRef = useRef(0)
   const isHistoryReady = useCallback((sessionId: string): boolean => restoredSessionRef.current === sessionId && sourceRef.current === getEngineSource(), [])
@@ -809,6 +810,7 @@ export function useChat(): {
   const answeringRef = useRef(new Set<string>())
   const approvalRefreshRef = useRef<{ sessionId: string; source: number } | null>(null)
   const historyRequestRef = useRef(0)
+  const recoveryAbortRef = useRef<AbortController | null>(null)
   const consumedEventIdRef = useRef<string | null>(null)
   const viewEpochRef = useRef(0)
   const mountedRef = useRef(true)
@@ -844,6 +846,8 @@ export function useChat(): {
     sourceRef.current === getEngineSource() && sameRecoveryScope(scope, recoveryScope(viewSessionRef.current ?? '')), [recoveryScope])
   const invalidateRecovery = useCallback((): void => {
     viewEpochRef.current++
+    recoveryAbortRef.current?.abort()
+    recoveryAbortRef.current = null
     recoveryLoop.cancel()
     snapshotReads.clear()
     idleRootDiscovery.clear()
@@ -1007,6 +1011,7 @@ export function useChat(): {
     restoredSessionRef.current = null
     restoredEmptySessionRef.current = null
     viewStaleRef.current = false
+    viewSanitizedRef.current = false
     setReconciling(false)
     setHistoryError(null)
     consumedEventIdRef.current = null
@@ -1093,6 +1098,7 @@ export function useChat(): {
     if (opts?.activity && !fingerprintMatchesActivity(cached.versionFingerprint, opts.activity)) cached.stale = true
     const effectiveStale = prepared.sanitized || cached.stale
     viewStaleRef.current = effectiveStale
+    viewSanitizedRef.current = prepared.sanitized
     setReconciling(effectiveStale)
 
     activeStreamRef.current = null
@@ -2029,22 +2035,36 @@ export function useChat(): {
     const generation = ++historyRequestRef.current
     const current = () => scopeIsCurrent(scope) && generation === historyRequestRef.current && !activeStreamRef.current
     const started = performance.now()
+    const timing = {
+      capabilitiesMs: 0,
+      snapshotIpcMs: 0,
+      prepareInViewMs: 0,
+      replayMs: 0,
+      commitMs: 0,
+    }
     let stage = 'capabilities'
     // Only fixed labels, numeric codes and duration. No request, message or session identifiers.
     const recordFailure = (code: number): void => {
       console.warn('[chat-recovery] snapshot failed', { stage, code: Number.isFinite(code) ? code : 0, elapsedMs: Math.round(performance.now() - started) })
     }
     try {
+      const capStart = performance.now()
       const capabilities = await engine.getSubagentCapabilities()
+      timing.capabilitiesMs = performance.now() - capStart
       const protocol = capabilities.protocol
       if (!current()) return { kind: 'stale' }
       stage = 'request'
+      recoveryAbortRef.current?.abort()
+      const recoveryAbort = new AbortController()
+      recoveryAbortRef.current = recoveryAbort
+      const requestStart = performance.now()
       const [result] = await Promise.all([
         engine.request<ChatRecoverySnapshot>({ ...(protocol === 2 ? { subagentProtocol: 2 as const } : {}), method: 'GET', path: '/chat/snapshot',
           query: { sessionId, initialDisplay: '1', displayMode: 'window',
-            ...(capabilities.childRecovery ? { childRecoveryProtocol: 1 } : { liveDisplay: '1' }) } }),
+            ...(capabilities.childRecovery ? { childRecoveryProtocol: 1 } : { liveDisplay: '1' }) } }, { signal: recoveryAbort.signal }),
         capabilities.childRecovery ? Promise.resolve() : refreshSubagentRuns(sessionId).catch(() => {})
       ])
+      timing.snapshotIpcMs = performance.now() - requestStart
       if (!current()) return { kind: 'stale' }
       if (!result.ok || !result.data || result.data.schemaVersion !== 1 || result.data.sessionId !== sessionId ||
         result.data.eventId !== null && !parseEngineStreamCursor(result.data.eventId)) {
@@ -2057,12 +2077,17 @@ export function useChat(): {
         return typeof failure === 'object' ? { kind: 'blocked', message: failure.blocked } : { kind: 'retry' }
       }
       stage = 'child-recovery'
+      const prepareStart = performance.now()
       const snapshot = capabilities.childRecovery
         ? await prepareInView(result.data, source, () => scopeIsCurrent(scope) && generation === historyRequestRef.current)
         : result.data
+      timing.prepareInViewMs = performance.now() - prepareStart
       if (!current()) return { kind: 'stale' }
       stage = 'replay'
+      const replayStart = performance.now()
       const restored = restoreChatSnapshot(snapshot)
+      timing.replayMs = performance.now() - replayStart
+      const commitStart = performance.now()
       displayLiveTurnIdsRef.current.clear()
       if (snapshot.source !== 'persisted' && snapshot.run) displayLiveTurnIdsRef.current.add(snapshot.run.userMessageId)
       setHistoryCompacted(Boolean(snapshot.historyCompacted) || snapshot.history.some(row =>
@@ -2126,6 +2151,7 @@ export function useChat(): {
       restoredSessionRef.current = sessionId
       restoredEmptySessionRef.current = isEmptySession ? sessionId : null
       viewStaleRef.current = false
+      viewSanitizedRef.current = false
       setReconciling(false)
       hydratedDisplayKeyRef.current = null
       bumpDisplayRefreshVersion()
@@ -2142,6 +2168,21 @@ export function useChat(): {
         setDisplayHistoryError(null)
         const lastUser = restoredMessages.findLast(message => message.role === 'user')
         hydratedDisplayKeyRef.current = `${sessionId}\0${lastUser?.id ?? ''}\0${(snapshot.executionRun ?? snapshot.run)?.status === 'running' ? 1 : 0}\0${displayRefreshVersionRef.current}`
+      }
+      timing.commitMs = performance.now() - commitStart
+      const totalMs = Math.round(performance.now() - started)
+      if (totalMs >= 150) {
+        const branch = capabilities.childRecovery ? 'child-recovery' : snapshot.displayHistory ? 'display-window' : 'legacy'
+        console.warn('[chat-recovery] slow restore', {
+          branch,
+          totalMs,
+          capabilitiesMs: Math.round(timing.capabilitiesMs),
+          snapshotIpcMs: Math.round(timing.snapshotIpcMs),
+          prepareInViewMs: Math.round(timing.prepareInViewMs),
+          replayMs: Math.round(timing.replayMs),
+          commitMs: Math.round(timing.commitMs),
+          messageCount: restoredMessages.length,
+        })
       }
       return { kind: 'restored', snapshot }
     } catch (cause) {
@@ -2320,20 +2361,54 @@ export function useChat(): {
     const clearReconcilingIfCurrent = (): void => {
       if (viewSessionRef.current === sessionId) setReconciling(false)
     }
-    if (viewStaleRef.current) {
+    const reconcileStarted = performance.now()
+    let statusMs = 0
+    let resumeMs = 0
+    const emitSlowReconcile = (path: 'stale' | 'status-unchanged' | 'status-revision-fresh' | 'status-resumed' | 'status-stale-resume' | 'status-error-resume' | 'catch-resume'): void => {
+      const totalMs = Math.round(performance.now() - reconcileStarted)
+      if (totalMs < 150) return
+      // Only fixed labels and durations. No session/message identifiers.
+      console.warn('[chat-recovery] slow reconcile', {
+        path,
+        totalMs,
+        statusMs: Math.round(statusMs),
+        resumeMs: Math.round(resumeMs),
+      })
+    }
+    const cachedDisplayRevision = displayHistoryRef.current?.sessionId === sessionId
+      ? displayHistoryRef.current.page.revision
+      : undefined
+    const canProbeStaleStatus = !viewSanitizedRef.current && typeof cachedDisplayRevision === 'string' && cachedDisplayRevision.length > 0
+    if (viewStaleRef.current && !canProbeStaleStatus) {
       setReconciling(true)
       try {
-        return await resumeStream(sessionId)
+        const resumeStart = performance.now()
+        const outcome = await resumeStream(sessionId)
+        resumeMs = performance.now() - resumeStart
+        emitSlowReconcile('stale')
+        return outcome
       } finally {
         clearReconcilingIfCurrent()
       }
     }
     try {
-      const result = await engine.request<{ running?: boolean; finished?: boolean; run?: unknown; lastEventId?: string | null }>({
+      recoveryAbortRef.current?.abort()
+      const recoveryAbort = new AbortController()
+      recoveryAbortRef.current = recoveryAbort
+      const statusStart = performance.now()
+      const result = await engine.request<{
+        running?: boolean
+        finished?: boolean
+        run?: unknown
+        lastEventId?: string | null
+        historyRevision?: string
+        changesCount?: number
+      }>({
         method: 'GET',
         path: '/chat/status',
         query: { sessionId }
-      })
+      }, { signal: recoveryAbort.signal })
+      statusMs = performance.now() - statusStart
       if (!stillCurrent()) return false
       if (!result.ok || !result.data) {
         const message = !result.ok && result.message ? result.message : '无法读取任务状态，正在重新连接'
@@ -2342,11 +2417,17 @@ export function useChat(): {
           sessionViewCache.invalidate(scope.source, getEngineStorageKey(), sessionId)
           viewStaleRef.current = true
         }
-        return await resumeStream(sessionId)
+        const resumeStart = performance.now()
+        const outcome = await resumeStream(sessionId)
+        resumeMs = performance.now() - resumeStart
+        emitSlowReconcile('status-error-resume')
+        return outcome
       }
       const statusRun = normalizeRootRun(result.data.run)
       const statusLastEventId = typeof result.data.lastEventId === 'string' && result.data.lastEventId.trim()
         ? result.data.lastEventId : null
+      const statusHistoryRevision = typeof result.data.historyRevision === 'string' && result.data.historyRevision.length > 0
+        ? result.data.historyRevision : undefined
       const serverRunning = Boolean(result.data.running || statusRun?.status === 'running')
 
       if (serverRunning) {
@@ -2361,6 +2442,7 @@ export function useChat(): {
           !['foreign', 'invalid'].includes(inspectStreamCursor(cursor, statusLastEventId))
         )
         if (!viewStaleRef.current && sameRun && cursor && cursorCompatible && !publishedHydrationRef.current?.active()) {
+          const resumeStart = performance.now()
           const attached = await startResumedStream(
             scope,
             cursor,
@@ -2370,6 +2452,8 @@ export function useChat(): {
               return run?.status === 'running'
             }
           )
+          resumeMs = performance.now() - resumeStart
+          emitSlowReconcile('status-resumed')
           if (attached) {
             void refreshCommandJobs(sessionId).catch(() => {})
             void refreshSubagentRuns(sessionId).catch(() => {})
@@ -2378,25 +2462,52 @@ export function useChat(): {
           return false
         }
         viewStaleRef.current = true
-        return await resumeStream(sessionId)
+        const resumeStart = performance.now()
+        const outcome = await resumeStream(sessionId)
+        resumeMs = performance.now() - resumeStart
+        emitSlowReconcile('status-stale-resume')
+        return outcome
       }
 
       const unchanged = fingerprintMatchesStatus(fingerprint, statusRun, {
         finished: result.data.finished, lastEventId: statusLastEventId
       })
       const emptyConsistent = statusRun !== undefined || restoredEmptySessionRef.current === sessionId || messagesRef.current.length > 0
-      if (!viewStaleRef.current && unchanged && emptyConsistent) {
+      const revisionFresh = Boolean(
+        viewStaleRef.current &&
+        canProbeStaleStatus &&
+        statusHistoryRevision !== undefined &&
+        statusHistoryRevision === cachedDisplayRevision
+      )
+      if ((!viewStaleRef.current || revisionFresh) && unchanged && emptyConsistent) {
         if (streamingRef.current) setStreaming(false)
+        if (revisionFresh) {
+          viewStaleRef.current = false
+          viewSanitizedRef.current = false
+          const cached = sessionViewCache.peek(scope.source, getEngineStorageKey(), sessionId)
+          if (cached) cached.stale = false
+          emitSlowReconcile('status-revision-fresh')
+        } else {
+          emitSlowReconcile('status-unchanged')
+        }
         void refreshCommandJobs(sessionId).catch(() => {})
         void refreshSubagentRuns(sessionId).catch(() => {})
         return false
       }
       viewStaleRef.current = true
       setReconciling(true)
-      return await resumeStream(sessionId)
+      const resumeStart = performance.now()
+      const outcome = await resumeStream(sessionId)
+      resumeMs = performance.now() - resumeStart
+      emitSlowReconcile('status-stale-resume')
+      return outcome
     } catch {
       if (!stillCurrent()) return false
-      return await resumeStream(sessionId)
+      const resumeStart = performance.now()
+      const outcome = await resumeStream(sessionId)
+      resumeMs = performance.now() - resumeStart
+      emitSlowReconcile('catch-resume')
+      return outcome
     } finally {
       clearReconcilingIfCurrent()
     }

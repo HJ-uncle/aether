@@ -308,6 +308,7 @@
   line-height: 1.4;
   font-variant-numeric: tabular-nums;
   backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
 }
 .work-image-batch__badge { left: 10px; max-width: calc(100% - 88px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .work-image-batch__time { right: 10px; }

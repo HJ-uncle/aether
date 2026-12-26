@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import Fastify, { type FastifyInstance } from 'fastify'
-import { createClient, type Client } from '@libsql/client'
+import { LocalSqliteProcessClient } from '../../../storage/sqlite/local-process-client.js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AgentContext, Pending } from '../../agent-context/types.js'
 import { publicPending, pendingWireFrames } from '../public-pending.js'
@@ -13,20 +13,30 @@ import { createPluginManagementTools } from '../../../plugins/management-tools.j
 import { runPlugin } from '../../../plugins/runtime.js'
 
 const scratch = path.resolve('.e2e-tmp/pending-publication-tests')
-let root: string | undefined, db: Client | undefined, app: FastifyInstance | undefined, bus: StreamBus | undefined
+let root: string | undefined, db: LocalSqliteProcessClient | undefined, app: FastifyInstance | undefined, bus: StreamBus | undefined
+function retryWindowsFs(action: () => void): void {
+  for (let attempt = 0; ; attempt++) {
+    try { action(); return }
+    catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      if ((code !== 'EBUSY' && code !== 'EPERM') || attempt >= 40) throw error
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50)
+    }
+  }
+}
 function removeOwned(directory: string): void {
   if (!root || (directory !== root && !directory.startsWith(root + path.sep)) || fs.lstatSync(directory).isSymbolicLink()) throw new Error('Unsafe publication test cleanup')
   for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
     const file = path.join(directory, entry.name)
     if (fs.lstatSync(file).isSymbolicLink()) throw new Error('Refusing linked publication test cleanup')
-    if (entry.isDirectory()) removeOwned(file); else fs.unlinkSync(file)
+    if (entry.isDirectory()) removeOwned(file); else retryWindowsFs(() => fs.unlinkSync(file))
   }
   if (fs.readdirSync(directory).length) throw new Error('Publication fixture no longer empty')
-  fs.rmdirSync(directory)
+  retryWindowsFs(() => fs.rmdirSync(directory))
 }
 afterEach(async () => {
   if (bus && !bus.finished) await bus.endOrdered()
-  await app?.close(); db?.close(); vi.restoreAllMocks(); vi.unstubAllEnvs()
+  await app?.close(); if (db) await db.closeWithReceipt(); vi.restoreAllMocks(); vi.unstubAllEnvs()
   if (root) { if (path.dirname(root) !== scratch) throw new Error('Unsafe publication fixture root'); removeOwned(root) }
   if (fs.existsSync(scratch) && !fs.lstatSync(scratch).isSymbolicLink() && fs.readdirSync(scratch).length === 0) fs.rmdirSync(scratch)
   root = undefined; db = undefined; app = undefined; bus = undefined
@@ -90,7 +100,7 @@ describe('public pending display versus private approval authority', () => {
   it('publishes eight real merge approvals over SSE while durable sealed sources exceed 1 MiB and resume unchanged', async () => {
     fs.mkdirSync(scratch, { recursive: true }); root = fs.mkdtempSync(path.join(scratch, 'run-'))
     vi.stubEnv('AUTH_ENABLED', 'false')
-    db = createClient({ url: 'file:' + path.join(root, 'run.db').replace(/\\/g, '/') })
+    db = new LocalSqliteProcessClient({ url: 'file:' + path.join(root, 'run.db').replace(/\\/g, '/') })
     let store = new RootRunStore(() => db!)
     let plugins = new PluginService(path.join(root, 'plugins'))
     const manifest = { apiVersion: 1 as const, id: 'publication-fixture', name: 'Publication fixture', version: '1.0.0', description: 'Large approved source edits', runtime: 'node' as const,
@@ -120,7 +130,7 @@ describe('public pending display versus private approval authority', () => {
       for (const frame of pendingWireFrames(pending, { sessionId: run.sessionId, rootRunId: run.runId, turnId: run.turnId })) await bus.publish(frame)
       // Close/reopen SQLite and run startup recovery while waiting. Resumption
       // must use durable authority, never SSE data or an in-memory candidate.
-      db.close(); db = createClient({ url: 'file:' + path.join(root, 'run.db').replace(/\\/g, '/') })
+      await db.closeWithReceipt(); db = new LocalSqliteProcessClient({ url: 'file:' + path.join(root, 'run.db').replace(/\\/g, '/') })
       store = new RootRunStore(() => db!); await store.initialize()
       plugins = new PluginService(path.join(root, 'plugins'))
       const accepted = await store.answer('default', run.sessionId, run.runId, pending.requestId, pending.toolCallId, tool.name, 'approved')

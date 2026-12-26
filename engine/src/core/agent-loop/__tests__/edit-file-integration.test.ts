@@ -73,12 +73,18 @@ async function executeEdits(sessionId: string, files: FileEdit[], externalConten
     async *stream(messages, options) {
       requests++
       const schema = options?.tools?.find(tool => tool.name === 'edit_file')?.parameters
-      expect(schema).toMatchObject({ type: 'object', required: ['path', 'expectedHash', 'edits'], properties: {
+      expect(schema).toMatchObject({ type: 'object', additionalProperties: false, properties: {
         expectedHash: { type: 'string', pattern: '^sha256:[a-f0-9]{64}$' },
         edits: { type: 'array', minItems: 1, items: { required: ['oldText', 'newText'], properties: {
           oldText: { type: 'string', minLength: 1 }, newText: { type: 'string' },
         } } },
-      } })
+        files: { type: 'array', minItems: 1, maxItems: 16, items: {
+          type: 'object', additionalProperties: false, required: ['path', 'expectedHash', 'edits'],
+        } },
+      }, oneOf: [
+        expect.objectContaining({ required: ['path', 'expectedHash', 'edits'], not: { required: ['files'] } }),
+        expect.objectContaining({ required: ['files'] }),
+      ] })
       schemaSeen = true
       if (requests === 1) {
         yield { done: true, finishReason: 'tool_calls', toolCalls: files.map((file, index) => ({
@@ -89,8 +95,10 @@ async function executeEdits(sessionId: string, files: FileEdit[], externalConten
           const message = toolMessage(messages, `read-${index}`)
           expect(message.metadata).toMatchObject({ success: true, status: 'succeeded', rootRunId: run.runId, turnId: run.turnId })
           const read = JSON.parse(String(message.content))
-          expect(read).toMatchObject({ expectedHash: hash(file.before), encoding: 'utf-8', content: file.before,
-            lineEnding: file.lineEnding, utf8Bom: file.before.startsWith('\uFEFF'), startLine: 1 })
+          expect(read).toMatchObject({ expectedHash: hash(file.before), content: file.before,
+            lineEnding: file.lineEnding, startLine: 1 })
+          expect(read.encoding ?? 'utf-8').toBe('utf-8')
+          expect(Boolean(read.utf8Bom)).toBe(file.before.startsWith('\uFEFF'))
           expect(path.isAbsolute(read.path)).toBe(true)
           expect(read.endLine).toBe(read.totalLines)
           expect(fs.readFileSync(read.path, 'utf8')).toBe(file.before)

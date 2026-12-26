@@ -6,7 +6,7 @@ import type { ConversationHistory, Message } from '../../../core/agent-context/t
 import type { FinalResult, FinalResultItem } from '../../../core/final-result.js'
 import { clearSecurityMode, getExplicitSecurityMode, setSecurityMode } from '../../../security/policy-engine.js'
 import { displayTurnOrigin } from '../../../storage/conversation/display-history.js'
-import { withHistoryLock } from '../../../storage/conversation/serialization.js'
+import { withSessionHistoryLocks } from '../../../storage/conversation/serialization.js'
 import { sessionMediaAssets } from '../../../storage/media-assets/index.js'
 import { peekMemoryDb, resolveMemoryDbPath } from '../../../storage/memory/db.js'
 import { getSessionMemorySettings, setSessionMemoryEnabled } from '../../../storage/memory/settings.js'
@@ -372,7 +372,7 @@ export async function registerConversationForkRoute(
     const fingerprint = requestKey ? buildRequestFingerprint(body) : undefined
 
     try {
-      const outcome = await withHistoryLock(tenantId, async (): Promise<{ result: ConversationForkResult; replayed: boolean }> => {
+      const outcome = await withSessionHistoryLocks(tenantId, [sourceSessionId, targetSessionId], async (): Promise<{ result: ConversationForkResult; replayed: boolean }> => {
         const db = getDb()
         if (requestKey && fingerprint) {
           const existing = await readForkReceipt(db, tenantId, requestKey)

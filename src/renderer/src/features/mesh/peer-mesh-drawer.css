@@ -41,8 +41,8 @@
   width: min(880px, 100%);
   height: min(620px, calc(100vh - 64px));
   background: var(--material-bg-thick);
-  backdrop-filter: blur(28px) saturate(160%);
-  -webkit-backdrop-filter: blur(28px) saturate(160%);
+  backdrop-filter: blur(16px) saturate(150%);
+  -webkit-backdrop-filter: blur(16px) saturate(150%);
   color: var(--fg);
   border: 1px solid var(--material-border);
   border-radius: 14px;
@@ -970,8 +970,8 @@
   border-radius: 14px;
   border: 1px solid var(--material-border);
   background: var(--material-bg-thick);
-  backdrop-filter: blur(28px) saturate(160%);
-  -webkit-backdrop-filter: blur(28px) saturate(160%);
+  backdrop-filter: blur(16px) saturate(150%);
+  -webkit-backdrop-filter: blur(16px) saturate(150%);
   box-shadow: var(--material-highlight), var(--material-shadow);
   display: flex;
   flex-direction: column;

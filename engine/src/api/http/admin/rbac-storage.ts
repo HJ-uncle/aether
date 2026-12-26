@@ -78,10 +78,18 @@ export class AdminRbacStore {
   }
   async close(): Promise<void> { const receipt = await this.db.closeWithReceipt(); if (!receipt.healthy) throw new Error('后台数据库未确认关闭') }
   private async transaction<T>(mode: 'read'|'write', fn: (tx: Transaction) => Promise<T>): Promise<T> {
-    const tx = await this.db.transaction(mode)
-    try { const value = await fn(tx); await tx.commit(); return value }
-    catch (error) { if (!tx.closed) await tx.rollback(); throw error }
-    finally { tx.close() }
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const tx = await this.db.transaction(mode)
+        try { const value = await fn(tx); await tx.commit(); return value }
+        catch (error) { if (!tx.closed) await tx.rollback(); throw error }
+        finally { tx.close() }
+      } catch (error) {
+        const busy = mode === 'write' && attempt < 40 && /SQLITE_BUSY|database is locked/i.test(String(error instanceof Error ? error.message : error))
+        if (!busy) throw error
+        await new Promise(resolve => setTimeout(resolve, 25 + Math.floor(Math.random() * 50)))
+      }
+    }
   }
   ready(): Promise<void> {
     return this.initialization ??= this.transaction('write', async tx => {

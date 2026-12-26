@@ -27,7 +27,7 @@ const fixture = vi.hoisted(() => ({ waitMany: vi.fn(), waitOne: vi.fn(), project
 vi.mock('../../collaboration/execution-owner.js', async importOriginal => ({
   ...await importOriginal<typeof import('../../collaboration/execution-owner.js')>(),
   assertOwnedDispatch: vi.fn(),
-  serviceForOwner: () => ({ db: {}, producerForExecution: () => ({}), collaboration: {
+  serviceForOwner: () => ({ db, producerForExecution: () => ({}), collaboration: {
     executionBinding: () => fixture.binding, store: { assertProducer: fixture.assert, executionInvocations: fixture.rows },
   } }),
 }))

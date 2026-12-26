@@ -48,9 +48,9 @@ describe('per-run capabilities', () => {
 
   it('defaults file artifacts to Markdown only when file delivery tools are available', () => {
     const withWriter = buildExecutionProtocol({ list: () => [tool('write_file')] }, 'general')
-    expect(withWriter).toContain('用户未明确指定 Word/DOCX')
-    expect(withWriter).toContain('默认用 UTF-8 Markdown 文件（`.md`）')
-    expect(withWriter).toContain('表格默认使用 Markdown 表格')
+    expect(withWriter).toContain('未明确要求 Word/DOCX、Excel/XLSX、PPT/PPTX 或 PDF 时')
+    expect(withWriter).toContain('默认用 Markdown（要求落文件且未指定格式时用 `.md`）')
+    expect(withWriter).toContain('不要把“文档/报告/方案”当成 Office 要求')
     expect(buildExecutionProtocol({ list: () => [tool('read_file')] }, 'general'))
       .not.toContain('输出格式选择')
   })
@@ -78,8 +78,6 @@ describe('per-run capabilities', () => {
     expect(full).toContain('Run services/watchers in supported background jobs')
     expect(full).toContain('Do not repeat an action with unknown outcome')
     expect(full).toContain('editing pages/coordinates')
-    expect(full).toContain('registration, connection, execution and verification differ')
-    expect(full).toContain('More files/tools need no renewed approval')
   })
   it('automatically refreshes the engine clock and resolved roots without duplicating tool schemas', () => {
     vi.useFakeTimers()
@@ -181,7 +179,6 @@ describe('per-run capabilities', () => {
     const behavior = buildExecutionProtocol(ctx.tools, 'general')
     expect(behavior).toContain('按收益自主委派')
     expect(behavior).toContain('load_tools first')
-    expect(behavior).toContain('Call only currently offered tools')
-    expect(behavior).toContain('including finalization')
+    expect(behavior).toContain('call only currently offered tools')
   })
 })

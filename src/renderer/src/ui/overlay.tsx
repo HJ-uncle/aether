@@ -86,8 +86,28 @@ function roots(id: string, includeTriggers = false): HTMLElement[] {
   })
 }
 
-export function ownsOverlayTarget(id: string, target: Node | null): boolean {
-  return Boolean(target && roots(id, true).some(root => root.contains(target)))
+function eventTargetPath(event: Event): Node[] {
+  if (typeof event.composedPath === 'function') {
+    const nodes = event.composedPath().filter((node): node is Node => node instanceof Node)
+    if (nodes.length) return nodes
+  }
+  return event.target instanceof Node ? [event.target] : []
+}
+
+function isScrollbarEvent(event: Event): boolean {
+  const path = eventTargetPath(event)
+  if (path.some(node => node instanceof Element && node.matches('.overlay-scrollbar, .horizontal-scrollbar'))) return true
+  return event.target instanceof Element && Boolean(event.target.closest('.overlay-scrollbar, .horizontal-scrollbar'))
+}
+
+function pathMatchesRoots(allowed: HTMLElement[], target: Node | null, path?: Node[]): boolean {
+  if (!allowed.length) return false
+  const candidates = path && path.length ? path : target ? [target] : []
+  return candidates.some(node => allowed.some(root => root === node || root.contains(node)))
+}
+
+export function ownsOverlayTarget(id: string, target: Node | null, path?: Node[]): boolean {
+  return pathMatchesRoots(roots(id, true), target, path)
 }
 
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([disabled]), [contenteditable="true"], [tabindex]:not([tabindex="-1"])'
@@ -175,7 +195,8 @@ function clearPointerDownHandled(): void {
 
 function dismissOutside(target: Node | null, event?: Event, skipModal = false): boolean {
   const current = top()
-  if (!current || (skipModal && current.read().modal) || current.read().closeOnOutside === false || ownsOverlayTarget(current.id, target)) return false
+  const path = event ? eventTargetPath(event) : undefined
+  if (!current || (skipModal && current.read().modal) || current.read().closeOnOutside === false || ownsOverlayTarget(current.id, target, path)) return false
   if (event) {
     lastOutsideDismissEvent = event
     queueMicrotask(() => { if (lastOutsideDismissEvent === event) lastOutsideDismissEvent = null })
@@ -196,7 +217,7 @@ export function dismissOutsideOverlays(target: Node | null): boolean {
 }
 
 function outsidePointerDown(event: PointerEvent): void {
-  if (event.target instanceof Element && event.target.closest('.overlay-scrollbar, .horizontal-scrollbar')) return
+  if (isScrollbarEvent(event)) return
   // Surfaces such as the AI canvas call preventDefault() on pointerdown, which suppresses
   // the compatibility mousedown event. Handle outside dismissal on pointerdown and skip the
   // paired mousedown from the same physical press so one click only dismisses one layer.
@@ -207,7 +228,7 @@ function outsidePointerDown(event: PointerEvent): void {
 }
 
 function outsideMouseDown(event: MouseEvent): void {
-  if (event.target instanceof Element && event.target.closest('.overlay-scrollbar, .horizontal-scrollbar')) return
+  if (isScrollbarEvent(event)) return
   if (pointerDownHandled) {
     clearPointerDownHandled()
     return
@@ -225,7 +246,7 @@ function outsideFramePointerDown(event: Event): void {
 function focusin(event: FocusEvent): void {
   if (focusRedirecting) return
   const modal = topModal()
-  if (!modal || modal.read().trapFocus === false || event.target instanceof Node && roots(modal.id).some(root => root.contains(event.target as Node))) return
+  if (!modal || modal.read().trapFocus === false || pathMatchesRoots(roots(modal.id), event.target instanceof Node ? event.target : null, eventTargetPath(event))) return
   focusRedirecting = true
   try { focusLayer(modal) } finally { focusRedirecting = false }
 }

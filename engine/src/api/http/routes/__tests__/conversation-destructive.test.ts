@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as database from '../../../../storage/sqlite/db.js'
 import { rootRunStore, type RootRun } from '../../../../storage/root-runs/index.js'
 import { createConversationHistory } from '../../../../storage/conversation/factory.js'
-import { bindHistoryGeneration, withHistoryLock } from '../../../../storage/conversation/serialization.js'
+import { bindHistoryGeneration, withSessionHistoryLock } from '../../../../storage/conversation/serialization.js'
 import { conversationRoutes } from '../conversation.js'
 import type { Message } from '../../../../core/agent-context/types.js'
 import { ChangeStore } from '../../../../storage/changes/index.js'
@@ -512,7 +512,7 @@ describe('destructive conversation routes', () => {
       // Simulate a producer already admitted before the mutation began. Bypass only the
       // create guard to exercise the final fresh snapshot even if future startup regresses.
       inFlight = { ...run, runId: randomUUID(), turnId: randomUUID(), userMessageId: randomUUID(), assistantMessageId: randomUUID(), status: 'running', pending: [] }
-      await withHistoryLock(tenantId, async () => {
+      await withSessionHistoryLock(tenantId, sessionId, async () => {
         await db.execute({
           sql: 'INSERT INTO root_runs(tenant_id,session_id,run_id,turn_id,state) VALUES(?,?,?,?,?)',
           args: [tenantId, sessionId, inFlight.runId, inFlight.turnId, JSON.stringify({ ...inFlight, request: {}, attemptId: randomUUID() })],

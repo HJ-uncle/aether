@@ -4,10 +4,10 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { JSONLConversationHistory } from '../jsonl-history.js'
 import { closeDb, getDb } from '../../sqlite/db.js'
-import { LocalSqliteProcessClient } from '../../sqlite/local-process-client.js'
+import type { SqliteCloseableClient } from '../../sqlite/local-process-client.js'
 
 let root: string
-let ownedProjectionDb: LocalSqliteProcessClient | undefined
+let ownedProjectionDb: SqliteCloseableClient | undefined
 const ctx = { tenantId: 'cache-tenant', sessionId: 'cache-session' }
 const archiveFile = () => path.join(root, 'sessions', ctx.tenantId, `${ctx.sessionId}.jsonl`)
 beforeEach(() => {
@@ -17,9 +17,10 @@ beforeEach(() => {
   const file = archiveFile(); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, '')
 })
 afterEach(async () => {
-  if (ownedProjectionDb) { closeDb(); await ownedProjectionDb.whenClosed() }
+  await closeDb()
+  if (ownedProjectionDb) await ownedProjectionDb.whenClosed()
   vi.restoreAllMocks(); vi.unstubAllEnvs()
-  fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 })
+  fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
 })
 const message = (id: string) => ({ id, role: 'user' as const, content: `message ${id}`, tokens: 3 })
 const restart = () => new JSONLConversationHistory()
@@ -186,9 +187,9 @@ describe('JSONL bounded append projection cache', () => {
 
   it('clears cache accounting and rebuilds a new session without resurrecting the old archive', async () => {
     const history = restart()
-    const actual = getDb()
-    if (!(actual instanceof LocalSqliteProcessClient)) throw new Error('Expected the fixture-owned projection database adapter')
-    ownedProjectionDb = actual
+    const actual = getDb() as Partial<SqliteCloseableClient>
+    if (typeof actual.whenClosed !== 'function') throw new Error('Expected the fixture-owned projection database adapter')
+    ownedProjectionDb = actual as SqliteCloseableClient
     await history.append(message('old'), ctx)
     await history.clear(ctx)
     const now = Date.now(); vi.spyOn(Date, 'now').mockReturnValue(now + 6_000)

@@ -124,7 +124,9 @@ describe.each(['sqlite', 'jsonl'] as const)('%s provider input snapshot', backen
 
 it('recovers actual attachment facts from the real JSONL archive after an omitting summary and restart', async () => {
   let history = new JSONLConversationHistory()
-  const actual = 'Extracted file contents: ' + 'ordinary development details '.repeat(600) + 'TAIL_ATTACHMENT_DECISION=7913; exact migration limit is 43.'
+  // Place the marker in the middle of the oversized attachment so retainedContext's head+tail
+  // verbatim retention truncates it out and recovery must come from the JSONL archive.
+  const actual = 'Extracted file contents: ' + 'ordinary development details '.repeat(300) + 'TAIL_ATTACHMENT_DECISION=7913; exact migration limit is 43. ' + 'ordinary development details '.repeat(300)
   await history.append({ id: 'attachment-turn', role: 'user', content: 'Read requirements.md.', modelInputContent: actual, metadata: { turnId: 'original-turn', attachments: [{ name: 'requirements.md' }] } }, scope)
   for (let index = 0; index < 6; index++) await history.append({ id: `continued-${index}`, role: 'assistant', content: 'Continued project work.' }, scope)
   const summarize = buildCompactSummarizeFn({ complete: async () => ({ content: '<summary>Continue the project. This summary omitted the attachment decision.</summary>' }) }, { archiveAvailable: true, contextWindow: 100_000 })

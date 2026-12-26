@@ -67,7 +67,8 @@ describe.skipIf(!rgAvailable)('subagent project overview with real search and hi
         await options?.onRequestAttempt?.({ type: 'start', requestAttemptId, provider: 'fixture', model: 'fixture-overview', estimatedInputTokens: 180_000, maxOutputTokens: 100 })
         const usage = { promptTokens: 180_000, completionTokens: 20_000 }
         if (calls === 1) {
-          expect(messages.find((message) => message.role === 'user')?.content).toBe('Inspect this project: search its purpose, read the source evidence, and summarize it.')
+          const userContent = String(messages.find((message) => message.role === 'user')?.content ?? '')
+          expect(userContent.split('\n\n[Turn runtime context]\n')[0]).toBe('Inspect this project: search its purpose, read the source evidence, and summarize it.')
           yield { done: true, finishReason: 'tool_calls', ...usage,
             toolCalls: [{ id: 'overview-search', name: 'grep', args: JSON.stringify({ pattern: 'PROJECT_PURPOSE', maxResults: 3 }), index: 0 }] }
         } else if (calls === 2) {
@@ -90,7 +91,7 @@ describe.skipIf(!rgAvailable)('subagent project overview with real search and hi
     tools.register(grepTool)
     tools.register(readFileTool)
     const history = createConversationHistory()
-    const resolvedModel = { model: 'fixture-overview', provider: 'fixture', capabilities: resolveCapabilities({ model: 'gpt-4o', provider: 'openai' }) }
+    const resolvedModel = { model: 'fixture-overview', provider: 'fixture', capabilities: { ...resolveCapabilities({ model: 'gpt-4o', provider: 'openai' }), contextWindow: 1_000_000 } }
     const parent = createAgentContext({ tenantId: 'overview-tenant', sessionId: 'overview-parent', projectRoot, cwd: projectRoot,
       logger: pino({ level: 'silent' }), tools, history, tokenBudget: 100_000, modelName: resolvedModel.model,
       resolvedModel, modelCaps: resolvedModel.capabilities, conversationId: 'overview-turn', currentMessageId: 'overview-dispatch' })

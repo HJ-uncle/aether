@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as database from '../sqlite/db.js'
 import { RootRunStore } from './index.js'
 import { createConversationHistory } from '../conversation/factory.js'
-import { withHistoryLock, bindHistoryGeneration, invalidateSessionHistory } from '../conversation/serialization.js'
+import { withSessionHistoryLock, bindHistoryGeneration, invalidateSessionHistory } from '../conversation/serialization.js'
 import type { DeferredToolCall } from '../../core/agent-context/types.js'
 
 let fixture: string
@@ -339,7 +339,7 @@ describe('history serialization across instances', () => {
     expect((await historyB.getFullHistory(ctx)).map(message => message.id)).toContain('new')
     expect((await historyB.getFullHistory(ctx)).some(message => String(message.content).includes('critical constraint'))).toBe(true)
     const last = await historyA.getMessageById('new', ctx.tenantId)
-    await withHistoryLock(ctx.tenantId, async () => {
+    await withSessionHistoryLock(ctx.tenantId, ctx.sessionId, async () => {
       await historyA.deleteMessagesAfterId(last!.dbId, ctx.sessionId, ctx.tenantId)
       await historyA.deleteMessage('new', ctx.tenantId)
     })
@@ -358,7 +358,7 @@ describe('history serialization across instances', () => {
     let entered!: () => void
     const started = new Promise<void>(resolve => { entered = resolve })
     const gate = new Promise<void>(resolve => { release = resolve })
-    const blocker = withHistoryLock(ctx.tenantId, async () => { entered(); await gate })
+    const blocker = withSessionHistoryLock(ctx.tenantId, ctx.sessionId, async () => { entered(); await gate })
     await started
     const append = history.append({ id: 'late', role: 'assistant', content: 'late' }, ctx)
     const check = expect(append).rejects.toThrow('may no longer append')

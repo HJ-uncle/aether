@@ -15,9 +15,11 @@ function fixture() {
     resource: sourceFile,
     source: path.resolve('src/renderer/src/core/engine/source.ts'),
     scope: path.resolve('src/renderer/src/core/browser/scope.ts'),
+    browserApi: path.resolve('src/shared/browser-api.ts'),
     presentation: path.resolve('src/renderer/src/core/browser/presentation.ts'),
   };
   const aliases = { '@renderer/core/engine/source': 'source', '../engine/source': 'source',
+    '@shared/browser-api': 'browserApi',
     '@renderer/core/browser/scope': 'scope', './scope': 'scope', '@renderer/core/browser/presentation': 'presentation' };
   const requireModule = name => {
     if (name === 'react') return { useSyncExternalStore: (_subscribe, get) => get() };
@@ -40,12 +42,14 @@ function fixture() {
     return module.exports;
   };
   const engine = requireModule('source');
+  const browserApi = requireModule('browserApi');
+  const presentationApi = requireModule('presentation');
   const snapshot = index => ({ mode: 'embedded', baseUrl: 'http://localhost:12345', phase: 'ready', instanceId: 'engine-' + index, accountId: 'fixture' });
   engine.publishEngineSource(snapshot(source));
   const store = requireModule('resource');
   const target = sessionId => ({ sessionId, root: 'D:/company', source: ':account:fixture', engineSource: engine.getEngineSource() });
-  const presentation = (sessionId, index = source, mode = 'work') => ({ mode, sessionId, engineId: engine.engineConnectionKey(snapshot(index)) });
-  return { store, target, calls, presentation, reject: () => { rejectTarget = true; },
+  const presentation = (sessionId, index = source, mode = 'work') => ({ mode, sessionId, engineId: browserApi.browserEngineId(snapshot(index)) });
+  return { store, target, calls, presentation, engine, browserApi, presentationApi, snapshot, reject: () => { rejectTarget = true; },
     switchSource: () => { engine.publishEngineSource(snapshot(++source)); } };
 }
 
@@ -165,4 +169,15 @@ test('scope rejection makes no store change; unsubscribed listeners receive no f
   assert.throws(() => s.openSessionFileResource('D:/company/b.pdf', f.target('one')), /scope rejected/);
   assert.equal(s.getSessionResources('one'), before); s.selectSessionResource('one', 'web:existing');
   assert.equal(calls, 1);
+});
+
+test('renderer browser presentation scope shares the 4-tuple browserEngineId contract while engineConnectionKey keeps meshPeer', () => {
+  const { engine, browserApi, presentationApi, snapshot } = fixture();
+  const withMesh = { ...snapshot(1), meshPeer: { nodeId: 'peer-1', displayName: 'Peer' } };
+  engine.publishEngineSource(withMesh);
+  const scope = presentationApi.getBrowserPresentationScope('work', 'session-1');
+  assert.equal(scope.engineId, browserApi.browserEngineId(withMesh));
+  assert.deepEqual(JSON.parse(scope.engineId), ['embedded', 'http://localhost:12345', 'engine-1', 'fixture']);
+  assert.notEqual(engine.engineConnectionKey(withMesh), scope.engineId);
+  assert.deepEqual(JSON.parse(engine.engineConnectionKey(withMesh)), ['embedded', 'http://localhost:12345', 'engine-1', 'fixture', 'peer-1']);
 });

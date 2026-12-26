@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto'
 const fixture = path.resolve('.e2e-tmp', 'vitest-runtime', randomUUID())
 // Clear inherited host runtime env vars so tests never connect to live
 // operator stores or modes when spawned inside an Aether desktop session.
+if (process.env.NODE_ENV === 'production') process.env.NODE_ENV = 'test'
 for (const key of [
   'AETHER_ASSOCIATED_DB',
   'AETHER_CONFIG_STORE',

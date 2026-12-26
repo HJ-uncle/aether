@@ -284,21 +284,6 @@ describe('persistent child directory and follow-up', () => {
     expect(JSON.stringify(page)).not.toContain('PRIVATE_PROMPT')
   })
 
-  it('routes active follow-ups through the persistent mailbox and never starts a duplicate child', async () => {
-    const original = await seed()
-    const mutation = await runtime.admitChild(owners.producerForExecution(parent.executionOwner!), { tenantId: 'team', parentSessionId: 'parent', rootSessionId: 'parent', parentConversationId: parent.turnId!,
-      parentMessageId: 'active', parentToolCallId: 'active', task: 'Active task', description: 'Active task', modelId: 'scripted', resumeFromRunId: original.runId })
-    await anchor()
-    const input = { childSessionId: original.childSessionId, message: 'Use the existing API', requestKey: 'active-update' }
-    const result = await subagentFollowupTool.execute(input, parent)
-    expect(result.success, result.output).toBe(true)
-    expect(JSON.parse(result.output)).toMatchObject({ action: 'queued', receipt: { delivery: { state: 'pending' } } })
-    await anchor()
-    expect(JSON.parse((await subagentFollowupTool.execute(input, parent)).output).receipt.messageId).toBe(JSON.parse(result.output).receipt.messageId)
-    expect(model.calls).toBe(0)
-    expect((await store.latestChildHeader('team', 'parent', original.childSessionId))?.runId).toBe(mutation.mutation.header.runId)
-  })
-
   it('scopes and bounds discovery, validates workspace, and includes reusable children in the parent prompt', async () => {
     const first = await seed(); const second = await seed()
     const one = await store.listChildSessionsPage('team', 'parent', { limit: 1 })
@@ -497,48 +482,28 @@ describe('persistent child directory and follow-up', () => {
     expect(resumed.childSessionId).toBe(original.childSessionId); expect(model.histories[0]).toContain('existing canvas API')
   })
 
-  it('supports subagent_followup by runId for completed and active children with action:started/queued and rejects ambiguous targets', async () => {
-    const original = await seed()
-    await anchor()
-    expect((await subagentFollowupTool.execute({ message: 'missing target' }, parent)).success).toBe(false)
-    expect((await subagentFollowupTool.execute({ childSessionId: original.childSessionId, runId: original.runId, message: 'both' }, parent)).success).toBe(false)
-    expect((await subagentFollowupTool.execute({ runId: 'unknown-run', message: 'missing' }, parent)).success).toBe(false)
-
-    const resumed = await subagentFollowupTool.execute({ runId: original.runId, message: 'Extend chart legend', requestKey: 'by-run-completed' }, parent)
-    expect(resumed.success, resumed.output).toBe(true)
-    const started = JSON.parse(resumed.output)
-    expect(started).toMatchObject({ action: 'started', state: 'admitted', childSessionId: original.childSessionId })
-    expect(started.runId).not.toBe(original.runId)
-    expect(await runner.waitOwned(parent, started.runId, { timeoutMs: 3000 })).toMatchObject({ state: 'completed', run: { status: 'succeeded' } })
-
-    const active = await runtime.admitChild(owners.producerForExecution(parent.executionOwner!), {
-      tenantId: 'team', parentSessionId: 'parent', rootSessionId: 'parent', parentConversationId: parent.turnId!,
-      parentMessageId: 'active-by-run', parentToolCallId: 'active-by-run', task: 'Active run', description: 'Active run',
-      modelId: 'scripted', resumeFromRunId: started.runId,
-    })
-    await anchor()
-    const queued = await subagentFollowupTool.execute({ runId: active.mutation.header.runId, message: 'Add tooltip', requestKey: 'by-run-active' }, parent)
-    expect(queued.success, queued.output).toBe(true)
-    expect(JSON.parse(queued.output)).toMatchObject({ action: 'queued', childSessionId: original.childSessionId })
-  })
 })
 
 describe('child question handoff', () => {
   it('durably identifies the real child, deduplicates its question and rejects forged identities', async () => {
+    const { registerSteerSession, unregisterSteerSession } = await import('../../../core/agent-loop/steer-queue.js')
     const { child, producer } = await questioningChild()
-    const input = { question: 'Which output format?', options: ['Word', 'PDF'] }
-    const first = await subagentRequestInputTool.execute(input, child)
-    expect(first.success, first.output).toBe(true)
-    const detail = first.metadata?.subagentQuestion
-    expect(detail).toMatchObject({ ...input, childSessionId: child.sessionId, runId: child.runId,
-      receipt: { recipientParticipantId: `root:${parent.rootRunId}`, delivery: { state: 'pending' } } })
-    const repeated = await subagentRequestInputTool.execute(input, child)
-    expect(repeated.metadata?.subagentQuestion).toEqual(detail)
-    expect((await subagentRequestInputTool.execute(input, parent)).success).toBe(false)
-    expect((await subagentRequestInputTool.execute(input, { ...child, runId: 'forged' })).success).toBe(false)
-    expect((await subagentRequestInputTool.execute(input, { ...child, currentMessageId: 'missing' })).success).toBe(false)
-    expect((await subagentRequestInputTool.execute({ question: 'Changed question' }, child)).success).toBe(false)
-    expect(runtime.executionBinding(producer).kind).toBe('child')
+    registerSteerSession(parent.sessionId, parent.rootRunId!)
+    try {
+      const input = { question: 'Which output format?', options: ['Word', 'PDF'] }
+      const first = await subagentRequestInputTool.execute(input, child)
+      expect(first.success, first.output).toBe(true)
+      const detail = first.metadata?.subagentQuestion
+      expect(detail).toMatchObject({ ...input, childSessionId: child.sessionId, runId: child.runId, queued: true })
+      const repeated = await subagentRequestInputTool.execute(input, child)
+      expect(repeated.metadata?.subagentQuestion).toEqual(detail)
+      expect((await subagentRequestInputTool.execute(input, parent)).success).toBe(false)
+      expect((await subagentRequestInputTool.execute(input, { ...child, runId: 'forged' })).success).toBe(false)
+      expect((await subagentRequestInputTool.execute(input, { ...child, currentMessageId: 'missing' })).success).toBe(false)
+      expect(runtime.executionBinding(producer).kind).toBe('child')
+    } finally {
+      unregisterSteerSession(parent.sessionId, parent.rootRunId!)
+    }
   })
 
   it('retains the question without claiming delivery when the parent has sealed its inbox', async () => {

@@ -887,7 +887,7 @@ describe('D5 complete request context admission', () => {
       expect(options?.requestContext ?? '').not.toMatch(/Old session|## 本次模型请求环境/)
     }
     expect(calls[0][1]?.requestContext).toBeUndefined()
-    expect(calls[1][1]?.requestContext).toContain('当前阶段已汇报')
+    expect(calls[1][1]?.requestContext).toMatch(/已汇报/)
     expect(calls[1][0]).toEqual(expect.arrayContaining([
       expect.objectContaining({ role: 'assistant', toolCallId: 'current-read' }),
       expect.objectContaining({ role: 'tool', toolCallId: 'current-read', content: 'file contents' }),

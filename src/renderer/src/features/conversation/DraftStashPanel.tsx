@@ -279,7 +279,7 @@ export function DraftStashPanel({
           </ol>
           <div className="work-draft-stash__footer">
             <span>放回时若输入框已有内容，会自动互换不覆盖</span>
-            <button type="button" className="btn btn--sm" disabled={Boolean(busyId)} onClick={() => { void clearAll() }}>清空草稿</button>
+            <button type="button" className="btn btn--xs" disabled={Boolean(busyId)} onClick={() => { void clearAll() }}>清空草稿</button>
           </div>
         </div>
       </MotionPresence>

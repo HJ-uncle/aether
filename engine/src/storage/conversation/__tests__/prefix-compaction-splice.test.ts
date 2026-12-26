@@ -322,8 +322,9 @@ describe('ReActStrategy background prefix splice integration', () => {
       parameters: { type: 'object', properties: {} },
       execute: async () => {
         await bgStarted.promise
-        // Return a large enough tool output so iteration 2 crosses 92% of 20k while background is still in flight.
-        return { status: 'succeeded', output: 'LIVE_BIG_TOOL_RESULT ' + 'payload_token_block '.repeat(1800) }
+        // Return a large enough tool output so iteration 2 crosses 92% of 20k while background is still in flight,
+        // yet small enough that splicing the background prefix summary brings the request back under threshold.
+        return { status: 'succeeded', output: 'LIVE_BIG_TOOL_RESULT ' + 'payload_token_block '.repeat(500) }
       },
     }
 

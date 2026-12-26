@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AgentContext, Message, Tool } from '../../agent-context/index.js'
 import { ReActStrategy } from '../../agent-loop/react.js'
+import { fitOutputCap } from '../../context-budget.js'
 import type { RunOutcome } from '../../subagent/types.js'
 import { AnthropicAdapter } from '../anthropic.js'
 import type { LLMRequestAttemptEvent } from '../types.js'
@@ -105,7 +106,11 @@ function fixture(contextWindow = 268_000) {
       expect(Number.isInteger(request.max_tokens)).toBe(true)
       expect(request.max_tokens).toBe(starts[index].maxOutputTokens)
       expect(Number(request.max_tokens) + starts[index].estimatedInputTokens!).toBeLessThanOrEqual(contextWindow)
-      expect(request.max_tokens).toBe(Math.min(393_216, contextWindow - starts[index].estimatedInputTokens!))
+      expect(request.max_tokens).toBe(fitOutputCap({
+        contextWindow,
+        estimatedInputTokens: starts[index].estimatedInputTokens!,
+        requestedMaxTokens: 393_216,
+      }).maxTokens)
       expect(JSON.stringify(request.messages)).not.toContain(PRIVATE)
       expect(JSON.stringify(request)).not.toContain('"type":"disabled"')
     }

@@ -1426,7 +1426,7 @@ function ChatCapabilitiesGroup({
           aria-label="可选思考档位"
           disabled={saving}
           value={form.supportedReasoningEfforts}
-          placeholder="例如 low, high, max"
+          placeholder="留空恢复默认（low, high, max）"
           spellCheck={false}
           onChange={(event) => onPatch({ supportedReasoningEfforts: event.target.value })}
           onKeyDown={onSubmit}

@@ -96,12 +96,32 @@ export async function getMessageBody(sessionId: string, messageId: string): Prom
   return row
 }
 
-export function request<T = unknown>(input: EngineRequestInput): Promise<EngineRequestResult<T>> {
+export function request<T = unknown>(input: EngineRequestInput, options?: { signal?: AbortSignal }): Promise<EngineRequestResult<T>> {
+  const signal = options?.signal
+  const expectedEngine = input.expectedEngine ?? getExpectedEngine()
+  if (!signal) {
+    return bridge().engine.request<T>({
+      ...input,
+      // Normalize legacy IPC inputs here, including non-chat callers such as Git.
+      toolProfile: 'general',
+      expectedEngine
+    })
+  }
+  if (signal.aborted) {
+    return Promise.resolve({ ok: false, code: -1, message: '请求已取消', data: null })
+  }
+  const requestId = input.requestId ?? (globalThis.crypto?.randomUUID?.() ?? `req-${Date.now()}-${Math.random().toString(16).slice(2)}`)
+  const onAbort = (): void => {
+    void bridge().engine.abortRequest(requestId).catch(() => undefined)
+  }
+  signal.addEventListener('abort', onAbort, { once: true })
   return bridge().engine.request<T>({
     ...input,
-    // Normalize legacy IPC inputs here, including non-chat callers such as Git.
+    requestId,
     toolProfile: 'general',
-    expectedEngine: input.expectedEngine ?? getExpectedEngine()
+    expectedEngine
+  }).finally(() => {
+    signal.removeEventListener('abort', onAbort)
   })
 }
 
@@ -184,7 +204,8 @@ export interface SubagentConnection {
 }
 type SubagentScope = { parentSessionId?: string; rootSessionId?: string; parentConversationId?: string }
 type SubagentPageOptions = { cursor?: string; limit?: number }
-let subagentCapabilities: { key: string; promise: Promise<SubagentCapabilities> } | undefined
+const SUBAGENT_CAPABILITIES_CACHE_LIMIT = 8
+const subagentCapabilitiesCache = new Map<string, Promise<SubagentCapabilities>>()
 
 export function captureSubagentConnection(): SubagentConnection {
   return { source: getEngineSource(), expectedEngine: getExpectedEngine() }
@@ -215,8 +236,13 @@ export function getSubagentCapabilities(
 ): Promise<SubagentCapabilities> {
   assertSubagentConnection(connection)
   const key = subagentSourceKey(connection)
-  if (subagentCapabilities?.key === key) return subagentCapabilities.promise
-  const operation: { key: string; promise: Promise<SubagentCapabilities> } = { key, promise: Promise.resolve({ protocol: 1, discovery: false }) }
+  const cached = subagentCapabilitiesCache.get(key)
+  if (cached) {
+    // Refresh LRU order on cache hit so the active engine connection stays hot.
+    subagentCapabilitiesCache.delete(key)
+    subagentCapabilitiesCache.set(key, cached)
+    return cached
+  }
   const promise = (async (): Promise<SubagentCapabilities> => {
     const response = await withSubagentReadPermit(() => {
       assertSubagentConnection(connection)
@@ -242,11 +268,15 @@ export function getSubagentCapabilities(
     if (fields.some(field => value[field] !== undefined && value[field] !== false && value[field] !== 0 && value[field] !== 1)) throw new Error('子代理恢复能力协议无效')
     return { protocol: 2, discovery, childRecovery: fields.every(field => value[field] === 1) }
   })().catch((error: unknown) => {
-    if (subagentCapabilities === operation) subagentCapabilities = undefined
+    if (subagentCapabilitiesCache.get(key) === promise) subagentCapabilitiesCache.delete(key)
     throw error
   })
-  operation.promise = promise
-  subagentCapabilities = operation
+  subagentCapabilitiesCache.set(key, promise)
+  while (subagentCapabilitiesCache.size > SUBAGENT_CAPABILITIES_CACHE_LIMIT) {
+    const oldest = subagentCapabilitiesCache.keys().next().value
+    if (oldest === undefined) break
+    subagentCapabilitiesCache.delete(oldest)
+  }
   return promise
 }
 

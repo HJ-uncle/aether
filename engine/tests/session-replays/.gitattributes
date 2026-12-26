@@ -1,0 +1,6 @@
+# Keep replay fixtures and snapshots LF across platforms so byte lengths and diffs stay deterministic.
+* text=auto eol=lf
+*.json text eol=lf
+*.jsonl text eol=lf
+**/workspace.init/** text eol=lf
+**/workspace.expected/** text eol=lf

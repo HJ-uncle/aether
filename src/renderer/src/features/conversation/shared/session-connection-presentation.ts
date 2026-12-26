@@ -19,3 +19,18 @@ export function sessionConnectionPresentation(options: {
   // 首次读取/后台刷新已由会话正文的「正在读取任务…」占位提示，顶部只保留故障状态，避免双重加载提示。
   return null
 }
+
+/**
+ * 已有缓存消息、正在后台同步（顶部已显示「正在同步最新内容…」）或首条发送中时，
+ * 正文不再同时展示「正在读取任务…」，避免双重加载提示和内容跳动。
+ */
+export function shouldShowInitialTaskLoading(options: {
+  loading: boolean
+  launching: boolean
+  reconciling: boolean
+  hasMessages: boolean
+  connection: RecoveryState | null
+}): boolean {
+  if (options.launching || options.reconciling || options.hasMessages) return false
+  return options.loading || (options.connection?.phase === 'connecting' && options.connection.failures === 0)
+}

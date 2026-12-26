@@ -7,6 +7,7 @@ import { validateNativePluginDocument } from '../native-ui.js'
 import { onPluginChanged } from '../change-events.js'
 import { runDeclarativeHttpTool } from '../http-tool-runner.js'
 import { openDevPlugin, getDevPluginSettings, updateDevPluginSettings, subscribeDevPluginChanges, closeAllDevPlugins } from '../dev-session.js'
+import { closeDb } from '../../storage/sqlite/db.js'
 import type { CreatePluginInput } from '../types.js'
 
 const fixtureRoot = path.resolve('.e2e-tmp/p1-stream-and-settings')
@@ -22,6 +23,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   await closeAllDevPlugins()
+  await closeDb()
   vi.restoreAllMocks()
   vi.unstubAllEnvs()
   if (fs.existsSync(root)) fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })

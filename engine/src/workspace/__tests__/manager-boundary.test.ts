@@ -186,6 +186,10 @@ describe('WorkspaceManager boundary validation', () => {
     fs.mkdirSync(path.join(primary, 'real'), { recursive: true })
     fs.mkdirSync(secondary, { recursive: true })
     fs.mkdirSync(outside, { recursive: true })
+    const oldAllowed = process.env.AETHER_ALLOWED_WORKSPACE_ROOTS
+    const oldAuth = process.env.AUTH_ENABLED
+    process.env.AETHER_ALLOWED_WORKSPACE_ROOTS = f.allowed
+    process.env.AUTH_ENABLED = 'false'
     const manager = new WorkspaceManager(f.privateRoot)
     const ctx = { tenantId: 'default', sessionId: 'bound-path-session', cwd: primary, projectRoot: primary, workspacePaths: [primary, secondary] }
     manager.bind(ctx, primary)
@@ -207,6 +211,8 @@ describe('WorkspaceManager boundary validation', () => {
       expect(() => manager.resolveBoundWorkspacePath(ctx, path.join(linkDir, 'a.txt'), { forbidSymlinkComponents: true })).toThrow(/symbolic link/)
     } finally {
       clearSecurityMode(ctx.tenantId, ctx.sessionId)
+      if (oldAuth === undefined) delete process.env.AUTH_ENABLED; else process.env.AUTH_ENABLED = oldAuth
+      if (oldAllowed === undefined) delete process.env.AETHER_ALLOWED_WORKSPACE_ROOTS; else process.env.AETHER_ALLOWED_WORKSPACE_ROOTS = oldAllowed
     }
   })
 })

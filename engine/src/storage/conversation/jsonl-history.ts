@@ -1604,6 +1604,18 @@ export class JSONLConversationHistory implements ConversationHistory {
       throw new CollaborationError('conflict', 'JSONL display prefix changed while reading')
   }
 
+  /** Zero-scan display revision matching getDisplayHistory().revision for lock-free reconciliation. */
+  async getDisplayRevision(ctx: Ctx): Promise<string | undefined> {
+    try {
+      const stat = await fs.promises.stat(this.filePath(ctx))
+      const identity = this.collaborationFileIdentity(stat)
+      return crypto.createHash('sha256').update(`${identity}:${this.fileRevision(stat)}`).digest('hex')
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 'empty'
+      return undefined
+    }
+  }
+
   /** One frozen transcript read supplies both navigation and complete selected turns. */
   async getDisplayHistory(ctx: Ctx, options: DisplayOptions = {}): Promise<ConversationDisplayHistory> {
     selectDisplayTurnIds([], { limit: options.limit })

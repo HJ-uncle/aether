@@ -65,6 +65,23 @@ export function ContextUsageIndicator({
     closeTimerRef.current = window.setTimeout(() => setHoverAnchor(null), 200)
   }
   useEffect(() => () => window.clearTimeout(closeTimerRef.current), [])
+  useEffect(() => {
+    if (!hoverAnchor) return
+    const closeImmediately = (): void => {
+      window.clearTimeout(closeTimerRef.current)
+      setHoverAnchor(null)
+    }
+    const onOutsidePointerDown = (event: PointerEvent): void => {
+      if (ringRef.current && event.target instanceof Node && ringRef.current.contains(event.target)) return
+      closeImmediately()
+    }
+    document.addEventListener('pointerdown', onOutsidePointerDown, true)
+    window.addEventListener('blur', closeImmediately)
+    return () => {
+      document.removeEventListener('pointerdown', onOutsidePointerDown, true)
+      window.removeEventListener('blur', closeImmediately)
+    }
+  }, [hoverAnchor])
   // A connection change invalidates a body-level usage tooltip.
   useEffect(() => {
     window.clearTimeout(closeTimerRef.current)

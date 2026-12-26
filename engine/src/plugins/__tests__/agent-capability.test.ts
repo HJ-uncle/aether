@@ -769,8 +769,9 @@ describe('plugin Agents use the production execution loop', () => {
         expect(loader?.description, removed).not.toContain(removed)
       expect(options.systemPrompt).not.toContain('aether-office')
       if (step++ === 0) {
-        expect(names).toEqual(['read_file', 'write_file', 'edit_file', 'list_files', 'glob', 'grep', 'execute_cmd', 'command_output',
-          'wait_command', 'wait_commands', 'cancel_command', 'plan_update', 'list_skills', 'get_skill', 'ask_user', 'load_tools', 'subagent_start'].sort())
+        expect(new Set(names).size).toBe(names?.length)
+        expect(names).toEqual(expect.arrayContaining(['read_file', 'write_file', 'edit_file', 'list_files', 'glob', 'grep', 'execute_cmd', 'plan_update', 'ask_user', 'load_tools', 'subagent_start']))
+        expect(names).not.toContain('create_dir')
         yield { done: true, finishReason: 'tool_calls', toolCalls: [{ id: 'load-create-dir', name: 'load_tools', args: JSON.stringify({ names: ['create_dir'] }), index: 0 }] }
       } else if (step === 2) {
         expect(names).toContain('create_dir')

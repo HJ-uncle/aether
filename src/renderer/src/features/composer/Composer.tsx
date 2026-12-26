@@ -1365,7 +1365,7 @@ function ComposerView({
         {(imageEditBase !== undefined || controller.imageEditBasePending) && <div className="work-attachments">
           <span role="status">{controller.imageEditBasePending ? '正在读取所选底图…' :
             baseReference ? `本轮底图：${baseReference.label} · ${baseReference.file.name}` : INVALID_IMAGE_EDIT_BASE}</span>
-          <button type="button" className="btn btn--sm" disabled={controller.workspaceSelectionBusy || controller.messageActionBusy} onClick={controller.clearImageEditBase}>解除底图</button>
+          <button type="button" className="btn btn--xs" disabled={controller.workspaceSelectionBusy || controller.messageActionBusy} onClick={controller.clearImageEditBase}>解除底图</button>
         </div>}
         {stripAttachmentReferences.length || pendingUploads.length ? (
           <div className="work-attachments">

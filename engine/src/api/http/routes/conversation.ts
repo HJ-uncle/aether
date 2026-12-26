@@ -13,7 +13,7 @@ import { getSubagentRunner } from '../../../core/subagent/runner.js'
 import { projectPendingSubagents } from '../../../core/subagent/projection.js'
 import { subagentRoutes } from './subagent.js'
 import { rootRunStore, type CompactionState } from '../../../storage/root-runs/index.js'
-import { withHistoryLock, withSessionHistoryLock, invalidateSessionHistory, withSessionHistoryMutation, bindHistoryGeneration, withSessionHistoryCompression, isCompressionPreemptedError } from '../../../storage/conversation/serialization.js'
+import { withSessionHistoryLock, invalidateSessionHistory, withSessionHistoryMutation, bindHistoryGeneration, withSessionHistoryCompression, isCompressionPreemptedError } from '../../../storage/conversation/serialization.js'
 import type { Message } from '../../../core/agent-context/types.js'
 import { commandJobs } from '../../../core/command-jobs/index.js'
 import { mediaJobs } from '../../../core/media-jobs/index.js'
@@ -154,7 +154,7 @@ export async function conversationRoutes(fastify: FastifyInstance) {
   })
   await subagentRoutes(fastify)
 
-  async function removeChildRuns(tenantId: string, sessionId: string, parentMessageIds?: Set<string>, parentTurnIds?: Set<string>): Promise<void> {
+  async function removeChildRuns(tenantId: string, sessionId: string, parentMessageIds?: Set<string>, parentTurnIds?: Set<string>): Promise<string[]> {
     // Compaction can hide a dispatch from the current message projection. A
     // complete removed turn still owns its children through the durable ID.
     const runs = (await getSubagentStore().listRunsForParent(tenantId, sessionId)).filter(run =>
@@ -164,9 +164,18 @@ export async function conversationRoutes(fastify: FastifyInstance) {
     // Resuming a child reuses its transcript. Only remove an unreferenced
     // transcript; a surviving invocation must keep its reusable context.
     const retainedChildSessions = new Set(await getSubagentStore().listChildSessionIds(tenantId))
+    const orphaned: string[] = []
     for (const childSessionId of new Set(runs.map(run => run.childSessionId))) {
       if (retainedChildSessions.has(childSessionId)) continue
       invalidateSessionHistory(tenantId, childSessionId)
+      orphaned.push(childSessionId)
+    }
+    return orphaned
+  }
+
+  /** Clear unreferenced child transcripts outside the parent session lock to avoid cross-session lock nesting. */
+  async function clearOrphanedChildSessions(tenantId: string, childSessionIds: readonly string[]): Promise<void> {
+    for (const childSessionId of new Set(childSessionIds)) {
       await history.clear({ tenantId, sessionId: childSessionId })
     }
   }
@@ -181,27 +190,31 @@ export async function conversationRoutes(fastify: FastifyInstance) {
     return active.map(run => run.turnId)
   }
 
-  /** The lease prevents new roots; child completion must run outside the history lock. */
+  /** The lease prevents new roots; child completion and transcript cleanup run outside the parent history lock. */
   async function mutateHistory<T>(tenantId: string, sessionId: string, reason: string,
-    select: () => Promise<TurnMessage[] | null>, apply: (messages: TurnMessage[], interruptedTurns: string[]) => Promise<T>): Promise<T | null> {
+    select: () => Promise<TurnMessage[] | null>,
+    apply: (messages: TurnMessage[], interruptedTurns: string[], orphanedChildren: string[]) => Promise<T>): Promise<T | null> {
     return withSessionHistoryMutation(tenantId, sessionId, async () => {
-      const initial = await withHistoryLock(tenantId, async () => {
+      const initial = await withSessionHistoryLock(tenantId, sessionId, async () => {
         if (await select() === null) return null
         return interruptSession(tenantId, sessionId, reason)
-      })
+      }, { label: 'conversation.mutate-select' })
       if (initial === null) return null
       schedulerFor(fastify.server).invalidate(tenantId, sessionId)
       await stopOwnedSession(tenantId, sessionId, reason)
       await getSubagentRunner().cancelRunsForParent(tenantId, sessionId)
       await commandJobs.cancelScope({ tenantId, sessionId }, reason)
       await mediaJobs.cancelSession(tenantId, sessionId)
-      return withHistoryLock(tenantId, async () => {
+      const orphanedChildren: string[] = []
+      const outcome = await withSessionHistoryLock(tenantId, sessionId, async () => {
         // Re-read after child settlement: no stale message/turn snapshot may drive deletion.
         const messages = await select()
         if (messages === null) return null
         const interrupted = await interruptSession(tenantId, sessionId, reason)
-        return apply(messages, [...new Set([...initial, ...interrupted])])
-      })
+        return apply(messages, [...new Set([...initial, ...interrupted])], orphanedChildren)
+      }, { label: 'conversation.mutate-apply' })
+      if (orphanedChildren.length) await clearOrphanedChildSessions(tenantId, orphanedChildren)
+      return outcome
     })
   }
 
@@ -499,8 +512,8 @@ export async function conversationRoutes(fastify: FastifyInstance) {
       return reply.code(200).send(fail(40001, '参数验证失败：sessionId 不能为空'))
     }
     await mutateHistory(tenantId, sessionId, 'History cleared by user',
-      () => history.getFullHistory({ tenantId, sessionId }), async () => {
-        await removeChildRuns(tenantId, sessionId)
+      () => history.getFullHistory({ tenantId, sessionId }), async (_messages, _interrupted, orphanedChildren) => {
+        orphanedChildren.push(...await removeChildRuns(tenantId, sessionId))
         await history.clear({ tenantId, sessionId })
         await rootRunStore.deleteTurns(tenantId, sessionId)
       })
@@ -519,9 +532,9 @@ export async function conversationRoutes(fastify: FastifyInstance) {
     }
 
     await mutateHistory(tenantId, sessionId, 'Session deleted by user',
-      () => history.getFullHistory({ tenantId, sessionId }), async () => {
+      () => history.getFullHistory({ tenantId, sessionId }), async (_messages, _interrupted, orphanedChildren) => {
         await mcpSessionPool.disconnectSession(tenantId, sessionId)
-        await removeChildRuns(tenantId, sessionId)
+        orphanedChildren.push(...await removeChildRuns(tenantId, sessionId))
         await history.clear({ tenantId, sessionId })
         await rootRunStore.deleteTurns(tenantId, sessionId)
         await new SessionStore().clearBinding(sessionId, tenantId)
@@ -610,8 +623,8 @@ export async function conversationRoutes(fastify: FastifyInstance) {
       }
       const messages = (await history.getFullHistory({ tenantId, sessionId }) as TurnMessage[]).filter(message => message.conversationId === conversationId)
       return messages.length ? messages : null
-    }, async messages => {
-      await removeChildRuns(tenantId, sessionId, messageIds(messages), new Set([conversationId]))
+    }, async (messages, _interrupted, orphanedChildren) => {
+      orphanedChildren.push(...await removeChildRuns(tenantId, sessionId, messageIds(messages), new Set([conversationId])))
       await rootRunStore.deleteTurns(tenantId, sessionId, [conversationId])
       // Include compacted archive rows and billing, while keeping another
       // session safe even if it reused this legacy conversation ID.
@@ -631,8 +644,8 @@ export async function conversationRoutes(fastify: FastifyInstance) {
     const tenantId = getTenantId(request)
     if (!messageId || !sessionId) return reply.code(400).send(fail(40001, 'messageId and sessionId are required'))
     const removed = await mutateHistory(tenantId, sessionId, 'Message deleted by user',
-      () => selectMessages(tenantId, sessionId, messageId), async messages => {
-        await removeChildRuns(tenantId, sessionId, messageIds(messages))
+      () => selectMessages(tenantId, sessionId, messageId), async (messages, _interrupted, orphanedChildren) => {
+        orphanedChildren.push(...await removeChildRuns(tenantId, sessionId, messageIds(messages)))
         if (messages[0].conversationId) await rootRunStore.deleteTurns(tenantId, sessionId, [messages[0].conversationId])
         await history.deleteMessage(messageId, tenantId)
         return true
@@ -666,12 +679,13 @@ export async function conversationRoutes(fastify: FastifyInstance) {
         throw Object.assign(new Error('新分支仍在运行；原回退记录保留，不能中断新分支重放旧请求'), { statusCode: 409 })
       }
       const reason = 'Conversation rolled back by user'
-      await withHistoryLock(tenantId, () => interruptSession(tenantId, sessionId, reason))
+      await withSessionHistoryLock(tenantId, sessionId, () => interruptSession(tenantId, sessionId, reason), { label: 'conversation.revert-interrupt' })
       await stopOwnedSession(tenantId, sessionId, reason)
       await getSubagentRunner().cancelRunsForParent(tenantId, sessionId)
       await commandJobs.cancelScope({ tenantId, sessionId }, reason)
       await mediaJobs.cancelSession(tenantId, sessionId)
-      return withHistoryLock(tenantId, async () => {
+      const orphanedChildren: string[] = []
+      const outcome = await withSessionHistoryLock(tenantId, sessionId, async () => {
         await interruptSession(tenantId, sessionId, reason)
         if (!saved) {
           const runs = await rootRunStore.list(tenantId, sessionId)
@@ -695,13 +709,15 @@ export async function conversationRoutes(fastify: FastifyInstance) {
         }
         // Exact turn tombstones include compacted archive rows and cannot erase
         // a branch appended after an interrupted previous cleanup attempt.
-        await removeChildRuns(tenantId, sessionId, new Set(), new Set(saved.turnIds))
+        orphanedChildren.push(...await removeChildRuns(tenantId, sessionId, new Set(), new Set(saved.turnIds)))
         for (const turnId of saved.turnIds) await history.deleteByConversationId(turnId, tenantId, sessionId)
         await rootRunStore.deleteTurns(tenantId, sessionId, saved.turnIds)
         saved = { ...saved, state: 'succeeded' }
         await journal.save(tenantId, sessionId, messageId, requestKey, saved)
         return complete(saved.report!)
       })
+      if (orphanedChildren.length) await clearOrphanedChildSessions(tenantId, orphanedChildren)
+      return outcome
     })
     return reply.send(success(result))
   })
@@ -716,7 +732,7 @@ export async function conversationRoutes(fastify: FastifyInstance) {
       return reply.code(200).send(fail(40001, '参数验证失败：sessionId 与 messageId 不能为空'))
     }
     const removed = await mutateHistory(tenantId, sessionId, 'History truncated by user',
-      () => selectMessages(tenantId, sessionId, messageId, true), async (messages, interruptedTurns) => {
+      () => selectMessages(tenantId, sessionId, messageId, true), async (messages, interruptedTurns, orphanedChildren) => {
         const target = await history.getMessageById(messageId, tenantId, sessionId)
         if (!target) return null
         const turnIds = new Set([...interruptedTurns, ...messages.flatMap(message => message.conversationId ? [message.conversationId] : [])])
@@ -728,7 +744,7 @@ export async function conversationRoutes(fastify: FastifyInstance) {
         // Truncating a supplement does not remove earlier dispatches in its
         // root turn; only exact removed message anchors select those children.
         if (targetRun?.userMessageId !== messageId && messages[0].conversationId) completeTurns.delete(messages[0].conversationId)
-        await removeChildRuns(tenantId, sessionId, messageIds(messages), completeTurns)
+        orphanedChildren.push(...await removeChildRuns(tenantId, sessionId, messageIds(messages), completeTurns))
         await history.deleteMessagesAfterId(target.dbId, sessionId, tenantId)
         await history.deleteMessage(messageId, tenantId)
         await rootRunStore.deleteTurns(tenantId, sessionId, [...turnIds])

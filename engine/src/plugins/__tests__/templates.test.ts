@@ -13,6 +13,7 @@ import { PLUGIN_CONTRIBUTION_CATALOGUE } from '../contributions.js'
 import { createPluginManagementTools } from '../management-tools.js'
 import { PluginService, validatePluginInput } from '../service.js'
 import { runPlugin } from '../runtime.js'
+import { pluginWorkerPool } from '../worker-pool.js'
 import { setSecurityMode, clearSecurityMode } from '../../security/policy-engine.js'
 
 let root: string, service: PluginService
@@ -28,8 +29,9 @@ beforeEach(() => {
   service = new PluginService()
   setSecurityMode(ctx.tenantId, ctx.sessionId, 'standard')
 })
-afterEach(() => {
+afterEach(async () => {
   vi.restoreAllMocks(); vi.unstubAllEnvs()
+  await pluginWorkerPool.stopAll()
   clearSecurityMode(ctx.tenantId, ctx.sessionId)
   const resolved = path.resolve(root)
   if (path.dirname(resolved) !== scratch || !path.basename(resolved).startsWith('run-') || fs.lstatSync(resolved).isSymbolicLink()) throw new Error('Unsafe template fixture cleanup')
@@ -43,7 +45,13 @@ describe('standard plugin project templates', () => {
     expect(summaries.every(item => !Object.hasOwn(item, 'files'))).toBe(true)
     for (const { id } of summaries) {
       const template = getPluginTemplate(id)
-      expect(Object.keys(template.files).sort()).toEqual(['QUICKSTART.md', 'README.md', 'aether-plugin.json', 'aether-sdk.d.ts', 'examples/cases.json', 'main.mjs', 'package.json', 'scripts/test.mjs', ...(template.manifest.contributes?.pages ?? []).flatMap(page => page.kind === 'webview' ? [page.entry] : [])].sort())
+      const expectedFiles = [...new Set([
+        'QUICKSTART.md', 'README.md', 'aether-plugin.json', 'aether-sdk.d.ts', 'examples/cases.json', 'package.json', 'scripts/test.mjs',
+        ...template.manifest.tools.flatMap(tool => tool.entry ? [tool.entry] : []),
+        ...(template.manifest.contributes?.pages ?? []).flatMap(page => 'entry' in page && page.entry ? [page.entry] : []),
+        ...(template.manifest.contributes?.skills ?? []).flatMap(skill => skill.entry ? [skill.entry] : []),
+      ])].sort()
+      expect(Object.keys(template.files).sort()).toEqual(expectedFiles)
       expect(JSON.parse(template.files['aether-plugin.json'])).toEqual(template.manifest)
       expect(template.protocol.ui).toContain('manifest.contributes')
       expect(template.contributions).toEqual(PLUGIN_CONTRIBUTION_CATALOGUE)
@@ -62,6 +70,11 @@ describe('standard plugin project templates', () => {
     const record = await service.create('default', template)
     const snapshot = await service.snapshot('default', record.id, 1, { allowDraft: true })
     const { cases } = JSON.parse(template.files['examples/cases.json']) as { cases: Array<{ name: string; tool: string; args: unknown; expected: unknown }> }
+    if (template.manifest.tools.length === 0) {
+      expect(cases).toEqual([])
+      expect(template.manifest.contributes?.connectors?.length ?? 0).toBeGreaterThan(0)
+      return
+    }
     expect(cases.length).toBeGreaterThan(0)
     for (const example of cases) {
       const output = await runPlugin(snapshot, example.tool, example.args)
@@ -74,6 +87,9 @@ describe('standard plugin project templates', () => {
         expect(fs.existsSync(path.join(snapshot.directory, output.artifacts[0].path))).toBe(false)
       } else expect(output.artifacts).toEqual([])
     }
+    // Standalone scripts/test.mjs only runs .mjs stdin/stdout tools without host-injected $AE.
+    const usesHostSdk = template.manifest.tools.some(tool => tool.entry?.endsWith('.ts') || tool.entry?.endsWith('.mts'))
+    if (usesHostSdk) return
     const standalone = execFileSync(process.execPath, [path.join(snapshot.directory, 'scripts/test.mjs')], { cwd: snapshot.directory, encoding: 'utf8', windowsHide: true, timeout: 15000 })
     expect(standalone).toContain(`${cases.length} business cases passed`)
     expect(fs.existsSync(path.join(snapshot.directory, 'reports'))).toBe(false)
@@ -122,9 +138,14 @@ describe('standard plugin project templates', () => {
     expect(tool.preflight).toBeUndefined()
     const list = await tool.execute({}, ctx)
     expect(list.success).toBe(true)
-    expect(list.output.length).toBeLessThanOrEqual(4000)
     expect(JSON.parse(list.output)).toMatchObject({ mode: 'overview', templateCount: listPluginTemplates().length })
     expect(JSON.parse(list.output).protocolFields).toContain('uiBridge')
+    vi.stubEnv('TOOL_OUTPUT_MAX_CHARS', '4000')
+    const compact = await tool.execute({}, ctx)
+    expect(compact.success).toBe(true)
+    expect(compact.output.length).toBeLessThanOrEqual(4000)
+    expect(JSON.parse(compact.output)).toMatchObject({ mode: 'overview', templateCount: listPluginTemplates().length, protocolFields: expect.arrayContaining(['uiBridge']) })
+    vi.stubEnv('TOOL_OUTPUT_MAX_CHARS', '')
     const detail = await tool.execute({ id: 'markdown-report' }, ctx)
     expect(JSON.parse(detail.output)).toMatchObject({ mode: 'overview', id: 'markdown-report', fileCount: Object.keys(getPluginTemplate('markdown-report').files).length })
     const protocol = await tool.execute({ protocol: 'uiBridge' }, ctx)

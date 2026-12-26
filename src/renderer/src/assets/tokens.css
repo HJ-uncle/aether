@@ -181,6 +181,10 @@
   --bg-sidebar: #262629;
   --bg-editor: #1b1b1d;
   --bg-panel: #242427;
+  --shell-bg: var(--bg-app);
+  --shell-titlebar-bg: var(--bg-sidebar);
+  --shell-sidebar-bg: var(--bg-sidebar);
+  --shell-statusbar-bg: var(--bg-sidebar);
   --bg-hover: rgba(255, 255, 255, 0.055);
   --bg-control-subtle: color-mix(in srgb, var(--bg-hover) 60%, transparent);
   --bg-active: rgba(255, 255, 255, 0.1);
@@ -415,6 +419,10 @@
   --bg-activity: #e9e9ec;
   --bg-sidebar: #f7f7f9;
   --bg-editor: #ffffff;
+  --shell-bg: var(--bg-app);
+  --shell-titlebar-bg: var(--bg-sidebar);
+  --shell-sidebar-bg: var(--bg-sidebar);
+  --shell-statusbar-bg: var(--bg-sidebar);
   /* Panels sit on the white document canvas in Light appearance. A faint
      border and hover tint provide separation without turning every surface
      into a gray card. */

@@ -14,6 +14,10 @@ export interface BrowserConnectInput {
   expectedEngine: Pick<EngineSnapshot, 'mode' | 'baseUrl' | 'instanceId' | 'accountId'>
 }
 
+export function browserEngineId(snapshot: BrowserConnectInput['expectedEngine']): string {
+  return JSON.stringify([snapshot.mode, snapshot.baseUrl.replace(/\/+$/, ''), snapshot.instanceId ?? null, snapshot.accountId ?? null])
+}
+
 export interface BrowserConnectionState {
   status: 'disconnected' | 'connecting' | 'connected' | 'error'
   message?: string

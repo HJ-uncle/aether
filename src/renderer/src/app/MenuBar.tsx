@@ -17,7 +17,7 @@ import '../ui/menu-bar.css'
 import { getUserKeybindingRules, onUserKeybindingsChanged } from '@renderer/core/platform/user-keybindings'
 import { useApp } from '@renderer/core/app-context'
 import { useApplicationMenu } from './application-menu-state'
-import { isMacPlatform } from '@renderer/core/platform/platform'
+import { isMacPlatform, isWindowsPlatform } from '@renderer/core/platform/platform'
 import { onBrowserMenuTargetChanged, getBrowserMenuTarget } from '@renderer/features/browser/browser-menu'
 
 const COMPACT_MENU = '应用菜单'
@@ -168,6 +168,6 @@ export function MenuBar(): JSX.Element {
       {shownMenu.label === COMPACT_MENU ? menus.map(menu => <div key={menu.label} className="menu-bar__group" role="group" aria-label={menu.label}><div className="menu-bar__group-label">{menu.label}</div>{renderItems(menu.items)}</div>) : renderItems(menus.find(menu => menu.label === shownMenu.label)?.items ?? [])}
     </div></OverlayScope>, document.body) : null}
     {submenu && activeSubmenu && open ? <OverlayScope id={overlay.id}><ContextMenu className="menu-bar__submenu" ariaLabel={activeSubmenu.label} x={(dropdownRef.current?.getBoundingClientRect().right ?? shownMenu?.anchor.left ?? 0) + 2} y={submenu.anchor.top - 4} anchor={dropdownRef.current} items={activeSubmenu.children ?? []} onClose={() => close(true)} onDismiss={() => { setSubmenu(null); dropdownRef.current?.querySelector<HTMLButtonElement>(`[data-menu-item-id="${activeSubmenu.id}"]`)?.focus({ preventScroll: true }) }} onNavigate={navigateDropdown} inline /></OverlayScope> : null}
-    <div className="menu-bar__spacer" /><div className="menu-bar__actions"><ThemeToggleButton /><AccountMenu /></div><WindowControls />
+    <div className="menu-bar__spacer" /><div className="menu-bar__actions"><ThemeToggleButton /><AccountMenu /></div>{isWindowsPlatform() ? null : <WindowControls />}
   </header>
 }

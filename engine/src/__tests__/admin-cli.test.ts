@@ -200,7 +200,7 @@ describe('one-command deployment setup', () => {
     try {
       await database.initDb()
       const db = database.getDb(), tables = async () => (await db.execute("SELECT name FROM sqlite_master WHERE type='table'")).rows.map(r => String(r.name))
-      expect(await tables()).not.toContain('users')
+      expect(await tables()).toContain('users')
       const result = command(['admin','setup'], env, true)
       expect(result.code).toBe(0); expect(result.err.length).toBe(0)
       const ownerFile = backup('admin'), tenantFile = backup('default-tenant-admin')

@@ -45,6 +45,7 @@
   background: color-mix(in srgb, var(--bg-elevated) 92%, var(--bg-surface));
   box-shadow: var(--shadow-card);
   backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
 }
 
 .work-conversation-find__bar.is-invalid {

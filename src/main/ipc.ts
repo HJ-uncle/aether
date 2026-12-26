@@ -129,6 +129,7 @@ let streamGeneration = 0
 const engineStreamKey = (senderId: number, streamId: string): string => JSON.stringify([senderId, streamId])
 const resultThumbnailRequests = new ResultThumbnailRequests()
 const attachmentRequests = new ResultThumbnailRequests('附件')
+const cancelableEngineRequests = new ResultThumbnailRequests('请求')
 const workspaceThumbnailRequests = new ResultThumbnailRequests('工作区缩略图')
 let runtimeImportBusy = false
 let runtimeActivationBusy = false
@@ -600,8 +601,18 @@ export function registerIpcHandlers(quitApplication: () => void): void {
   ipcMain.handle(IPC.invoke.engineRequest, (event, input: EngineRequestInput) => {
     assertTrustedRenderer(event, '引擎请求')
     const snapshot = engineHost.getSnapshot()
-    return engineRequest(input.expectedEngine ? input : { ...input, expectedEngine: engineIdentityOf(snapshot) })
+    const boundInput = input.expectedEngine ? input : { ...input, expectedEngine: engineIdentityOf(snapshot) }
+    const requestId = typeof input.requestId === 'string' && input.requestId.trim() ? input.requestId : null
+    if (!requestId) return engineRequest(boundInput)
+    const senderId = event.sender.id
+    const signal = cancelableEngineRequests.register(requestId, event.sender)
+    return engineRequest(boundInput, signal)
+      .finally(() => cancelableEngineRequests.release(requestId, senderId, signal))
   })
+  ipcMain.handle(IPC.invoke.engineAbortRequest, (event, requestId: unknown) => (
+    assertTrustedRenderer(event, '引擎请求取消'),
+    cancelableEngineRequests.cancel(requestId, event.sender.id)
+  ))
   ipcMain.handle(IPC.invoke.engineUpload, (event, input) => {
     assertTrustedRenderer(event, '引擎上传')
     const snapshot = engineHost.getSnapshot()
@@ -1110,7 +1121,12 @@ export function registerIpcHandlers(quitApplication: () => void): void {
       await applyEngineConnection(connectionInputForSettings(saved, patch))
     }
     const next = Object.keys(ordinary).length ? updateSettings(ordinary) : getSettings()
-    if (ordinary.graphicsMode !== undefined || ordinary.visualEffects !== undefined) publishGraphicsSnapshot()
+    if (
+      ordinary.graphicsMode !== undefined ||
+      ordinary.visualEffects !== undefined ||
+      ordinary.appearance !== undefined
+    )
+      publishGraphicsSnapshot()
     return next
   })
   const remoteTokenStatus = (url = getSettings().remoteBaseUrl): RemoteTokenStatus => {
@@ -1252,6 +1268,7 @@ export function registerIpcHandlers(quitApplication: () => void): void {
   handleTrusted(IPC.invoke.fsCopy, '复制工作区路径', (_event, src: string, dest: string) =>
     fileService.copyPath(src, dest)
   )
+  handleTrusted(IPC.invoke.clipboardReadText, '读取剪贴板', () => clipboard.readText())
   handleTrusted(IPC.invoke.clipboardWriteText, '写入剪贴板', (_event, text: unknown) => {
     if (typeof text !== 'string') throw new Error('剪贴板内容无效')
     clipboard.writeText(text)

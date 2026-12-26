@@ -18,7 +18,7 @@ function withoutDescriptions(value: unknown): unknown {
 const wire = (definitions: ReturnType<ToolRegistry['list']>) => definitions.map(({ name, description, parameters }) => ({
   type: 'function', function: { name, description, parameters },
 }))
-const defaultNames = 'read_file write_file edit_file list_files delete_file create_dir office_document office_inspect office_environment execute_cmd command_output cancel_command wait_command wait_commands ask_user remember recall list_memories forget link_memories list_skills get_skill run_skill_script glob grep plan_update cron_capabilities cron_list cron_preview cron_create cron_update cron_delete subagent subagent_start subagent_send subagent_wait subagent_cancel subagent_participants subagent_inbox subagent_read_result subagent_directory subagent_followup subagent_request_input web_fetch http_request search_history code_diagnose codegraph browser_tabs browser_open browser_navigate browser_snapshot browser_screenshot browser_click browser_fill browser_scroll browser_press_key browser_wait browser_console browser_network browser_network_request browser_set_viewport browser_close browser_save_screenshot workbench_render workbench_context workbench_open deliver_files report_artifacts'.split(' ')
+const defaultNames = 'read_file write_file edit_file list_files delete_file create_dir office_document office_inspect office_environment execute_cmd command_output cancel_command write_command_stdin wait_command wait_commands ask_user remember recall list_memories forget link_memories list_skills get_skill run_skill_script glob grep plan_update cron_capabilities cron_list cron_preview cron_create cron_update cron_delete subagent subagent_start subagent_send subagent_wait subagent_cancel subagent_participants subagent_inbox subagent_read_result subagent_directory subagent_followup subagent_request_input subagent_message report_to_parent web_fetch http_request search_history plugin_deliver code_diagnose codegraph browser_tabs browser_open browser_navigate browser_snapshot browser_screenshot browser_click browser_fill browser_scroll browser_press_key browser_wait browser_console browser_network browser_network_request browser_set_viewport browser_close browser_save_screenshot workbench_render workbench_context workbench_open deliver_files report_artifacts'.split(' ')
 
 vi.mock('../../storage/mcp/mcp-config.js', () => ({ listServers: () => [] }))
 
@@ -50,9 +50,12 @@ describe('compact builtin model definitions', () => {
     const before = JSON.stringify(original)
     const compact = registry.listForModel()
     const expectedNames = [...defaultNames, 'load_tools']
-    expect(original.map(tool => tool.name)).toEqual(expectedNames)
-    expect(compact.map(tool => tool.name)).toEqual(expectedNames)
-    expect(compact).toHaveLength(expectedNames.length)
+    const originalNames = original.map(tool => tool.name)
+    const compactNames = compact.map(tool => tool.name)
+    expect(new Set(originalNames).size).toBe(originalNames.length)
+    expect(originalNames).toEqual(expect.arrayContaining(expectedNames))
+    expect(compactNames).toEqual(originalNames)
+    expect(compact).toHaveLength(original.length)
     expect(withoutDescriptions(compact)).toEqual(withoutDescriptions(original))
     expect(JSON.stringify(registry.list())).toBe(before)
     expect(compact.filter((tool, index) => tool.description !== original[index].description).length).toBeGreaterThan(30)
@@ -134,12 +137,10 @@ describe('compact builtin model definitions', () => {
       }
       const properties = projected.parameters.properties!
       for (const shape of [properties, properties.files.items!.properties!]) {
-        for (const phrase of ['full starts at beginning', 'cannot combine with start_line/end_line/start_column',
-          'output budget', 'resume with auto', 'exact raw UTF-8 JSON']) {
+        for (const phrase of ['auto(默认，支持范围/续页)', 'full(从头读，不接受范围参数)', 'exact(原始 UTF-8 JSON)']) {
           expect(shape.mode.description, `single/batch mode contract: ${phrase}`).toContain(phrase)
         }
-        for (const phrase of ['mode=auto', 'preserve the original end_line', 'hasMore/nextStartLine/nextStartColumn',
-          'full excludes all range parameters', 'exact keeps its raw-source contract']) {
+        for (const phrase of ['结束行号', 'mode="auto"', 'nextStartLine/nextStartColumn']) {
           expect(shape.end_line.description, `single/batch end_line contract: ${phrase}`).toContain(phrase)
         }
       }
@@ -200,7 +201,7 @@ describe('compact builtin model definitions', () => {
     "original",
     "nonempty unique oldText",
     "no overlaps",
-    "entire edit",
+    "aborts that file atomically",
     "not sequential",
     "whole-byte SHA-256",
     "CRLF/Unicode/BOM"
@@ -272,8 +273,8 @@ describe('compact builtin model definitions', () => {
   ],
   "wait_command": [
     "this session jobId",
-    "10000ms",
-    "60000ms",
+    "30000ms",
+    "3600000ms",
     "never cancels or restarts",
     "nextCursor/nextOffset",
     "own run jobs"

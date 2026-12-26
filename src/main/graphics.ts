@@ -1,8 +1,20 @@
-import { app } from 'electron'
+import { app, nativeTheme, type BrowserWindow } from 'electron'
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { release } from 'node:os'
 import { join } from 'node:path'
 import { getSettings } from './settings-store'
-import { shouldUseHardware, type GraphicsMode, type GraphicsRecovery, type GraphicsSnapshot } from '../shared/graphics'
+import {
+  resolveTitleBarOverlayOptions,
+  resolveWindowFallbackColor,
+  resolveWindowSurfacePolicy,
+  shouldUseHardware,
+  WINDOW_TRANSPARENT_BG,
+  type GraphicsMode,
+  type GraphicsRecovery,
+  type GraphicsSnapshot,
+  type NativeWindowMaterial,
+  type WindowSurfacePolicy
+} from '../shared/graphics'
 
 interface RecoveryRecord {
   version: 1
@@ -17,6 +29,102 @@ let bootMode: GraphicsMode = 'auto'
 let hardwareRequested = false
 const listeners = new Set<(snapshot: GraphicsSnapshot) => void>()
 let healthyTimer: NodeJS.Timeout | undefined
+let trackedWindow: BrowserWindow | null = null
+let nativeThemeBound = false
+let lastAppliedSurfaceKey = ''
+
+function readGpuCompositing(): string {
+  return app.isReady() ? (app.getGPUFeatureStatus().gpu_compositing ?? 'unavailable') : 'unavailable'
+}
+
+export function syncNativeThemeFromSettings(): void {
+  const appearance = getSettings().appearance
+  if (nativeTheme.themeSource !== appearance) {
+    nativeTheme.themeSource = appearance
+  }
+}
+
+export function getWindowSurfacePolicy(): WindowSurfacePolicy {
+  ensureState()
+  const gpuCompositing = readGpuCompositing()
+  return resolveWindowSurfacePolicy({
+    platform: process.platform,
+    osRelease: release(),
+    hardwareAcceleration: hardwareRequested && gpuCompositing === 'enabled',
+    visualEffects: getSettings().visualEffects
+  })
+}
+
+export function getInitialWindowSurfaceOptions(): {
+  backgroundColor: string
+  backgroundMaterial?: NativeWindowMaterial
+  titleBarOverlay?: { color: string; symbolColor: string; height: number }
+} {
+  syncNativeThemeFromSettings()
+  const prefersDark = nativeTheme.shouldUseDarkColors
+  const policy = getWindowSurfacePolicy()
+  const backgroundColor = policy.opaqueSurface
+    ? resolveWindowFallbackColor(prefersDark)
+    : WINDOW_TRANSPARENT_BG
+  return {
+    backgroundColor,
+    ...(policy.nativeMaterialSupported ? { backgroundMaterial: policy.nativeMaterial } : {}),
+    ...(process.platform === 'win32'
+      ? { titleBarOverlay: resolveTitleBarOverlayOptions(prefersDark) }
+      : {})
+  }
+}
+
+export function applyWindowSurface(win: BrowserWindow | null = trackedWindow): void {
+  if (!win || win.isDestroyed()) return
+  syncNativeThemeFromSettings()
+  const prefersDark = nativeTheme.shouldUseDarkColors
+  const policy = getWindowSurfacePolicy()
+  const key = `${prefersDark ? 'dark' : 'light'}:${policy.nativeMaterial}:${policy.opaqueSurface}`
+  if (win === trackedWindow && key === lastAppliedSurfaceKey) return
+  lastAppliedSurfaceKey = key
+  const backgroundColor = policy.opaqueSurface
+    ? resolveWindowFallbackColor(prefersDark)
+    : WINDOW_TRANSPARENT_BG
+  try {
+    win.setBackgroundColor(backgroundColor)
+  } catch {
+    /* best effort when window is tearing down */
+  }
+  if (policy.nativeMaterialSupported) {
+    try {
+      win.setBackgroundMaterial(policy.nativeMaterial)
+    } catch {
+      /* driver or compositor rejected backdrop material */
+    }
+  }
+  if (process.platform === 'win32') {
+    try {
+      win.setTitleBarOverlay(resolveTitleBarOverlayOptions(prefersDark))
+    } catch {
+      /* unsupported window frame configuration */
+    }
+  }
+}
+
+export function attachGraphicsWindow(win: BrowserWindow): () => void {
+  trackedWindow = win
+  lastAppliedSurfaceKey = ''
+  if (!nativeThemeBound) {
+    nativeThemeBound = true
+    nativeTheme.on('updated', () => {
+      applyWindowSurface()
+      publishGraphicsSnapshot()
+    })
+  }
+  applyWindowSurface(win)
+  return () => {
+    if (trackedWindow === win) {
+      trackedWindow = null
+      lastAppliedSurfaceKey = ''
+    }
+  }
+}
 
 /** Resolve profile state lazily so a multi-instance launch can set userData first. */
 function ensureState(): void {
@@ -76,24 +184,33 @@ export function configureGraphics(): void {
 
 export function getGraphicsSnapshot(): GraphicsSnapshot {
   ensureState()
-  const gpuCompositing = app.isReady()
-    ? (app.getGPUFeatureStatus().gpu_compositing ?? 'unavailable')
-    : 'unavailable'
+  const gpuCompositing = readGpuCompositing()
+  const hardwareAcceleration = hardwareRequested && gpuCompositing === 'enabled'
+  const surface = resolveWindowSurfacePolicy({
+    platform: process.platform,
+    osRelease: release(),
+    hardwareAcceleration,
+    visualEffects: getSettings().visualEffects
+  })
   return {
     configuredMode: getSettings().graphicsMode,
     bootMode,
-    hardwareAcceleration: hardwareRequested && gpuCompositing === 'enabled',
+    hardwareAcceleration,
     gpuCompositing,
     environmentOverride: override === '0' || override === '1',
     restartRequired:
       getSettings().graphicsMode !== bootMode ||
       hardwareRequested !==
         shouldUseHardware(getSettings().graphicsMode, record.failure ?? null, override),
-    recovery: record.failure ?? null
+    recovery: record.failure ?? null,
+    nativeMaterialSupported: surface.nativeMaterialSupported,
+    nativeMaterial: surface.nativeMaterial,
+    opaqueSurface: surface.opaqueSurface
   }
 }
 
 export function publishGraphicsSnapshot(): void {
+  applyWindowSurface()
   const snapshot = getGraphicsSnapshot()
   listeners.forEach((listener) => listener(snapshot))
 }

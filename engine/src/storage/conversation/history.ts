@@ -21,7 +21,7 @@ import { BILLING_USAGE_KEYS } from './usage.js'
 import { up as createUsageArchive } from '../sqlite/migrations/025_conversation_usage_archive.js'
 import type { Client } from '@libsql/client'
 import { createHash } from 'node:crypto'
-import { assertCompressionContext, tryEnterCompressionCommit, withHistoryLock, withSessionHistoryLock, withSessionHistoryCompression, awaitCompressionSummary } from './serialization.js'
+import { assertCompressionContext, tryEnterCompressionCommit, withSessionHistoryLock, withSessionHistoryCompression, awaitCompressionSummary } from './serialization.js'
 import { ensureProjectionReceipts, findActiveToolCallAnchor, readProjectionReceipt, validateProjection, writeProjectionReceipt } from './projection-receipts.js'
 import { acknowledgeAdmissionUser, readAdmissionSeed, validateAdmissionUser } from '../root-admission/projection.js'
 import { admissionError } from '../root-admission/index.js'
@@ -893,7 +893,7 @@ export class SQLiteConversationHistory implements ConversationHistory {
     }
     const digest = (rows: Row[]) => createHash('sha256').update(JSON.stringify(rows,
       (_key, value) => typeof value === 'bigint' ? String(value) : value)).digest('hex')
-    const prepared = await withHistoryLock(ctx.tenantId, async () => {
+    const prepared = await withSessionHistoryLock(ctx.tenantId, ctx.sessionId, async () => {
       assertCompressionContext(ctx)
       await ensureUsageArchive(db)
       const result = await db.execute(readStatement)
@@ -912,7 +912,7 @@ export class SQLiteConversationHistory implements ConversationHistory {
       const leafSeq = retiredRows.reduce((max, row) => Math.max(max, Number(row.id)), 0)
       return { pinned: [...pinned], tokensBefore, olderMessages, recentMessages, retiredRows, pinnedRows,
         floorSeq, leafSeq, revision: digest(result.rows), agentIds }
-    })
+    }, { label: 'sqlite.read-compression' })
     const coverage = compressionCoverage(ctx, 'sqlite', prepared.olderMessages, prepared.pinned)
     const leafMessageId = prepared.olderMessages.at(-1)?.id
     const anchor: PrefixCompactionAnchor | undefined = coverage && leafMessageId && prepared.retiredRows.length
@@ -964,7 +964,7 @@ export class SQLiteConversationHistory implements ConversationHistory {
       }
       const digest = (rows: Row[]) => createHash('sha256').update(JSON.stringify(rows,
         (_key, value) => typeof value === 'bigint' ? String(value) : value)).digest('hex')
-      return withHistoryLock(ctx.tenantId, async () => {
+      return withSessionHistoryLock(ctx.tenantId, ctx.sessionId, async () => {
         assertCompressionContext(ctx)
         await ensureUsageArchive(db)
         const tx = await db.transaction('write')
@@ -1127,7 +1127,7 @@ export class SQLiteConversationHistory implements ConversationHistory {
       preTokens: tokensBefore,
     })
     const summaryTokens = estimateTokens(summaryContent)
-    return withHistoryLock(ctx.tenantId, async () => {
+    return withSessionHistoryLock(ctx.tenantId, ctx.sessionId, async () => {
     assertCompressionContext(ctx)
     // 事务化重建：clear + summary + recent，任一失败整体回滚。
     // ⚠️ 不经 this.clear()：它是独立连接的非事务删除，失败时已无法回滚。

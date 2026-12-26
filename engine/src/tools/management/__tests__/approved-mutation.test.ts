@@ -101,7 +101,7 @@ describe('Session full-access management approvals', () => {
       { call: { id: 'question', name: 'ask_user', args: { question: 'Which format?', options: ['PDF', 'HTML'] } }, messageId: 'message' },
     ], ctx)
     expect(batch.pending).toMatchObject({ requestId: 'question', kind: 'ask', options: ['PDF', 'HTML'] })
-    expect(batch.results[0].status).toBe('interrupted')
+    expect(batch.results[0]).toMatchObject({ status: 'waiting', metadata: { deferred: true, waitingReason: 'batch_waiting' } })
     expect(apply).not.toHaveBeenCalled()
     expect(answer).not.toHaveBeenCalled()
   })

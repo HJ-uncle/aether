@@ -7,6 +7,7 @@
   font: 13px/1.5 var(--font-ui);
   background: var(--material-bg-thick);
   backdrop-filter: blur(var(--material-blur));
+  -webkit-backdrop-filter: blur(var(--material-blur));
   border: 1px solid var(--material-border);
   border-radius: var(--radius-panel);
   box-shadow: var(--material-highlight), var(--material-shadow);
@@ -90,7 +91,7 @@
   gap: 6px;
   padding: 6px 8px 6px 10px;
   border-radius: var(--radius-panel);
-  background: var(--material-bg-thick);
+  background: var(--material-bg-thick-solid);
   border: 1px solid var(--material-border);
   box-shadow: var(--material-highlight), var(--material-shadow);
   font-size: 12px;
@@ -173,6 +174,7 @@
   font: 12px/1.45 var(--font-ui);
   background: var(--material-bg-thick);
   backdrop-filter: blur(var(--material-blur));
+  -webkit-backdrop-filter: blur(var(--material-blur));
   border: 1px solid var(--material-border);
   border-radius: var(--radius-panel);
   box-shadow: var(--material-highlight), var(--material-shadow);

@@ -181,7 +181,7 @@ describe('incremental edit input boundaries', () => {
     [{ files: { 'README.md': 'new' }, deleteFiles: ['readme.md'] }, '同时删除和写入'],
     [{ deleteFiles: ['obsolete.txt', 'obsolete.txt'] }, '重复删除'],
     [{ deleteFiles: ['not-existing.txt'] }, '不存在'],
-    [{ deleteFiles: ['main.mjs'] }, '已有的 .mjs 文件'],
+    [{ deleteFiles: ['main.mjs'] }, '已有的 .mjs / .ts / .mts 文件'],
     [{ files: { '../escape.mjs': 'bad' } }, '目录穿越'],
     [{ files: { 'CON.txt': 'bad' } }, '保留名称'],
     [{ files: { 'lib\\escape.mjs': 'bad' } }, '安全的相对路径'],
@@ -201,7 +201,7 @@ describe('incremental edit input boundaries', () => {
     await rejected({ ...args({}), manifest: { ...record.manifest, id: 'other-id' } }, '编辑不能改变插件 ID')
     await rejected({ ...args({ 'readme.md': 'different casing' }) }, '大小写冲突')
     await rejected({ ...args({}), manifest: { ...record.manifest, contributes: { pages: [{ id: 'page', title: 'Missing page', kind: 'webview', entry: 'ui/missing.html', tools: [] }] } } }, 'files 中缺少')
-    await rejected({ ...args(), deleteFiles: ['main.mjs'] }, '已有的 .mjs 文件')
+    await rejected({ ...args(), deleteFiles: ['main.mjs'] }, '已有的 .mjs / .ts / .mts 文件')
   })
 
   it('merges a source file larger than one MiB and retains the existing valid project', async () => {

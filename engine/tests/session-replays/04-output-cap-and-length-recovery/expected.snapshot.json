@@ -15,7 +15,7 @@
           "hasLoadTools": true,
           "messageCount": 1,
           "addedTools": [],
-          "maxTokens": 1390
+          "maxTokens": 1336
         },
         {
           "actor": "main",
@@ -23,7 +23,7 @@
           "hasLoadTools": true,
           "messageCount": 3,
           "addedTools": [],
-          "maxTokens": 1149
+          "maxTokens": 1095
         }
       ]
     }
