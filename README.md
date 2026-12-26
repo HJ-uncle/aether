@@ -152,7 +152,7 @@ npm run build:unpack
 
 这两个命令默认读取已构建的同级引擎，也可用 `AETHER_ENGINE_TGZ` 指向 Windows x64 引擎发布包。Node（含匹配的 npm/npx）取自 Node.js 官方 Windows 发行包，CPython 取自 Astral 的 python-build-standalone，MinGit 取自 Git for Windows 官方 Windows x64 发行包；精确版本、上游地址和 SHA-256 均在 [运行时锁文件](scripts/windows-toolchains.lock.json)。
 
-首次 `npm run prepare:engine` 会在构建机下载并校验这些归档，后续构建可复用 `.e2e-tmp/toolchains/downloads/`。离线构建可将 `AETHER_NODE_ARCHIVE`、`AETHER_PYTHON_ARCHIVE` 和 `AETHER_GIT_ARCHIVE` 分别指向与锁文件一致的本地归档。安装后使用这些工具不需要再次下载。
+首次 `npm run prepare:engine` 会在构建机下载并校验这些归档；遇到连接重置、超时或临时 HTTP 错误时会自动重试，后续构建可复用 `.e2e-tmp/toolchains/downloads/`。离线构建可将 `AETHER_NODE_ARCHIVE`、`AETHER_PYTHON_ARCHIVE` 和 `AETHER_GIT_ARCHIVE` 分别指向与锁文件一致的本地归档。安装后使用这些工具不需要再次下载。
 
 `npm run verify:toolchains` 验证已准备的 Python、venv、pip、Node、npm、npx 和 Git；也可运行 `node scripts/verify-windows-toolchains.mjs <解包应用的resources目录>` 检查实际发行产物。`npm run verify:engine` 单独检查引擎原生依赖与语言服务。
 
