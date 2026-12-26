@@ -25,6 +25,10 @@ const HEAVY_TEST_FILES = [
   'src/plugins/__tests__/agent-capability.test.ts',
   'src/storage/sqlite/shared-process-host.test.ts',
   'src/scheduler/__tests__/cron-lifecycle.test.ts',
+  'src/security/__tests__/tool-policy-sandbox.test.ts',
+  'src/api/http/routes/__tests__/chat-production-admission.test.ts',
+  'src/api/http/routes/__tests__/command-jobs.test.ts',
+  'src/security/__tests__/code-boundaries.test.ts',
 ]
 
 const testTier = process.env.AETHER_TEST_TIER?.trim().toLowerCase()

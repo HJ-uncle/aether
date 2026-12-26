@@ -19,7 +19,7 @@ describe('on-demand engine runtime measurements', () => {
   })
 
   it('measures real event loop intervals and resets after idle expiry', async () => {
-    const collector = createRuntimeDiagnostics({ minIntervalMs: 15, idleTimeoutMs: 150 })
+    const collector = createRuntimeDiagnostics({ minIntervalMs: 15, idleTimeoutMs: 500 })
     try {
       collector.read()
       await wait(65)
@@ -33,7 +33,7 @@ describe('on-demand engine runtime measurements', () => {
       expect(measured.eventLoop.utilization).toBeLessThanOrEqual(1)
       expect(measured.eventLoop.delay!.maxMs).toBeGreaterThan(20)
       expect(measured.eventLoop.delay!.p95Ms).toBeGreaterThan(0)
-      await wait(190)
+      await wait(600)
       const resumed = collector.read()
       expect(resumed.eventLoop).toEqual({ state: 'warming', intervalMs: null, utilization: null, delay: null })
       expect(resumed.sampledAt).toBeGreaterThan(measured.sampledAt)
