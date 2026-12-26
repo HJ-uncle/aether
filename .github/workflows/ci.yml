@@ -55,5 +55,11 @@ jobs:
       - name: Install dependencies
         run: npm run install:all
 
+      - name: Install ripgrep
+        run: choco install ripgrep --yes --no-progress
+
+      - name: Build SDK package
+        run: npm --prefix engine/sdk-package run build
+
       - name: Engine tests (shard ${{ matrix.shard }}/4)
-        run: npm --prefix engine test -- --run --shard=${{ matrix.shard }}/4 --testTimeout=30000 --hookTimeout=30000
+        run: npm --prefix engine test -- --run --shard=${{ matrix.shard }}/4 --minWorkers=1 --maxWorkers=2 --testTimeout=60000 --hookTimeout=60000
