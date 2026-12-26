@@ -266,7 +266,7 @@
     "frontend/src/main/engine/protocol.ts": "78827258cf73a58a172eee85fb493e5c892a4b929bec802a73772626c6fe6d94",
     "frontend/src/main/engine/request-timeout.ts": "28f1aa70aa564420b57ded44cb5de0af54c202398098855892502656dbf531d3",
     "frontend/src/main/index.ts": "9b6bff1adf739ec86d03fbfb50d7f6c8ca659b12821d55a945cd9dc999d447be",
-    "frontend/src/main/ipc.ts": "452efa22f21cc1ca5ecabb4dc961c7df41509416e15214faeb71185e5c2e2851",
+    "frontend/src/main/ipc.ts": "3de75a1c7603e8dabd988a6d06948d06e504d4e5b3f2757e5345ee9729510585",
     "frontend/src/main/plugin-background.ts": "302a8001b05a1a7ba513e4a03b721f694c32465d86a555df35dc8eb6c08f270c",
     "frontend/src/main/plugin-download.ts": "6d7a3cd82ccdcac941e84d7ebbe5d2b4fb9b152912e6bb249a4e0dece1121105",
     "frontend/src/main/plugin-host.ts": "ca45fa18953b782669e78869f8b4cdc8f5631fccd497b4399861a53c576574a4",
@@ -326,7 +326,7 @@
     "frontend/src/renderer/src/features/extensions/webview-document.ts": "22aedd5564c152417f451cbed3e12f5fe821a0ac48344f75e301d508cfe7e086",
     "frontend/src/renderer/src/features/extensions/webview-pool.ts": "ee64e44a390a223ef0952d538f9806e93d33c9fadc4634dd84400acb1c9bc26a",
     "frontend/src/renderer/src/features/extensions/workbench-slots.tsx": "4cb150c4b91f2c2f895ba37a8e341fd65f5bf57a34000952347966abba3a33bc",
-    "frontend/src/renderer/src/features/git/GitDiff.tsx": "ab5011a10ced06846f5ddc16cf2aab99f1f4580e494cc2d63837db968b560720",
+    "frontend/src/renderer/src/features/git/GitDiff.tsx": "d595d8608f165d05f05dcfe132b66165b01c1d0b4ac658e7de9640abdf82ea1a",
     "frontend/src/renderer/src/features/git/GitStatusBarWidget.tsx": "8b4a18061d2664f0c4a84d7f7a9f4668b43a0a87f55c05d19f50ab14e871ae3b",
     "frontend/src/renderer/src/features/interactions/permission-presentation.ts": "711e7c6de273001023676b32219eef384f2014d465856552f4f012541c48177a",
     "frontend/src/renderer/src/features/plugins/plugin-archive-import.css": "6d39b33248cd88a7b5b1bba84b20ba4f5ef673a03b2c50c7d45abeea9356a842",
@@ -353,14 +353,14 @@
     "frontend/src/renderer/src/features/services/notification-store.ts": "ade856829c0daf8a9353748b49150323bbbc0a9d57be9b782c1aa4f9cf1a7229",
     "frontend/src/renderer/src/features/services/service-model.ts": "769bffca9ae96c32e52d51d262b39c66a8d77ef6d7f2069a24b4269865dad85b",
     "frontend/src/renderer/src/features/services/services.css": "6084f60edf13d424604026a8b7bc70fe328e4ad43621ff37a71055f2886d2ebf",
-    "frontend/src/renderer/src/features/services/ServiceTray.tsx": "8cdcf272b725cb0a0e9c2f2c878bd9d8bebe6bd97faa8ebb13292b2fe9ddce8c",
+    "frontend/src/renderer/src/features/services/ServiceTray.tsx": "45aba4ddfdf3f061455fe87a5772d9c6a71392883876390e4335453a310c3dd0",
     "frontend/src/renderer/src/features/services/tray-context.ts": "16e106949dd23e44a64182104bc5181aeda90b31c83260c40b77468e557bda0e",
     "frontend/src/renderer/src/features/services/unified-tray-model.ts": "f1135a3bc271a838ebf6016436f319ab4bb5767f45726629a490a986924e4aee",
     "frontend/src/renderer/src/features/services/workspace-activity.ts": "a19acaeed82e4baa689c0d6fd86e3e1d57c3bcbb55e27b0dbccbb6b217f76bf3",
     "frontend/src/renderer/src/features/sessions/SidebarTask.tsx": "6aade2aa822e958c09200a0d74b59ccddf314ccb925ed330b776c9042b5e1c0e",
     "frontend/src/renderer/src/features/settings/AppSettingsView.tsx": "4af326fb3ff7de73b482fe8ba61f6cfe5e18ba07ff2da2831594111cd2b66c18",
     "frontend/src/renderer/src/features/settings/McpSettingsView.tsx": "376f08aae58603c328074761ece77e3dd70445d5cf12880f1b77b78718277d1e",
-    "frontend/src/renderer/src/features/workspace/CodePreview.tsx": "bd32715ba139c60ab50d270b54bb82f301e29610dc3742afa504e1c3d6cdad5e",
+    "frontend/src/renderer/src/features/workspace/CodePreview.tsx": "a0816de62394186b470eb1fd045982208d82440f84c8432508f3e5d330e2b35f",
     "frontend/src/renderer/src/features/workspace/workspace-tabs.ts": "55f0a516cbe8dc02518f9f3f1351c95edc677b1bff7fd70f73968919fb789d57",
     "frontend/src/renderer/src/features/workspace/WorkspacePanel.tsx": "b9626f88163606d5732d47f6945c3147beb5b4c3875d94f43b390761fc0f3c72",
     "frontend/src/renderer/src/features/workspace/WorkspaceView.tsx": "cd133207383c434673871d14627e7922658a24921ef98386d978adbb825b99b0",
@@ -564,5 +564,5 @@
     "scripts/serve.mjs": "e38c0a3107b45231f4f9a3b8bf46a64e0f9533069af55b7283ec8421e97df286",
     "template.html": "a8ca7cdd55810a97b1bdcd9e67bddf0907a200315820f84e002961a398f491e1"
   },
-  "reviewedAt": "2026-12-26T04:23:44.713Z"
+  "reviewedAt": "2026-12-26T13:41:56.181Z"
 }
