@@ -1213,6 +1213,7 @@ export function ApplicationView({ renderSettings }: {
   }, [openWorkspace, controller.artifacts, task?.id, revealWorkspaceFile, setSelectedArtifact])
   useWorkbenchClient(controller.securitySessionId, isEngineReady(), 'work', {
     context: () => ({ mode: 'work', selectedArtifact, files: controller.artifacts.slice(0, 100).map(item => ({ path: item.path, name: item.name, status: item.status })), hasMoreFiles: controller.artifacts.length > 100 }),
+    workspacePath: () => controller.activeTask?.id === controller.securitySessionId ? (controller.activeTask.workspacePath ?? null) : null,
     open: async (path, _line, current) => {
       if (!current() || !controller.activeTask || controller.activeTask.id !== controller.securitySessionId) throw new Error('请先打开此任务的工作区。')
       const revision = requestSessionPreview(getEngineSource(), controller.securitySessionId, path)

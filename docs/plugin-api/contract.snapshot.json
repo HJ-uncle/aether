@@ -275,7 +275,7 @@
     "frontend/src/main/protocol-schemes.ts": "9e80322bf6c696f46f6e3cdba7c0b685308280a4450a2cae7fd638b4f70974be",
     "frontend/src/preload/index.ts": "18df99f10d89794511cba43c98d4b9104376604dee6ea53b8efe1ac523203484",
     "frontend/src/renderer/src/App.tsx": "6904345a39c8059353f131b36c322d4dd516dc023c61fa3a41aa04e67d4c292a",
-    "frontend/src/renderer/src/app/ApplicationView.tsx": "7232ad4d1a1019bb1cfeb1a10b3d7e0b6a7b9b8afb150cf03ab2b66ba934f920",
+    "frontend/src/renderer/src/app/ApplicationView.tsx": "20f0d9d140712cc6447972e291a3ad2a55b15b87450cae46b7ae96af429246ad",
     "frontend/src/renderer/src/app/MenuBar.tsx": "827778cba8e46f6d97f5318d06aa514f2a0d1ce5670878d7d15800317aed5171",
     "frontend/src/renderer/src/app/pages.tsx": "db1a7115d8ff1c69b3d669011845f5ca9dd05149024e537d78353f87e0fc3fdb",
     "frontend/src/renderer/src/app/StatusBar.tsx": "53aeb7d693b1267c1438e06d9753ad227f7832012632214b9d0e7c95a1c2532c",
@@ -285,7 +285,7 @@
     "frontend/src/renderer/src/core/engine/plugin-development-permissions.ts": "2c74ff43b8707e50f2827f278993219294d880b54a74b00f08971172ea36a9d3",
     "frontend/src/renderer/src/core/engine/plugin-permissions.ts": "6f72edace54990a738979f323278fe7f9d638a6fb40cb5c141212eefd933c2fa",
     "frontend/src/renderer/src/core/engine/plugins.ts": "5bc7982f15a271ec087b9cfb4d456c34931c45ba9148dbba3736a80f720720fd",
-    "frontend/src/renderer/src/core/workbench/client.ts": "73ae604842598a68997746daec458abaf71a37a0ae26921e6a6bca4f14620092",
+    "frontend/src/renderer/src/core/workbench/client.ts": "b0dc83436ccab720100f14de13c227408a5b26c8dad26366b9a4e4f8e3f54342",
     "frontend/src/renderer/src/core/workspace/file-mutation-events.ts": "8d5e16c6243f037f7cb4425c0a74bad499901a55417a48b7edad368159f4e4f2",
     "frontend/src/renderer/src/core/workspace/fs-client.ts": "ec7e4ae698b537853e9ba2aedd62cc734722ccb7ee10ed422bcdb34155e1c2df",
     "frontend/src/renderer/src/features/artifacts/ArtifactPanel.tsx": "95394867373188cfe0fe546ffae4538048053ede46894e1bb80ecc7226643e0e",
@@ -564,5 +564,5 @@
     "scripts/serve.mjs": "e38c0a3107b45231f4f9a3b8bf46a64e0f9533069af55b7283ec8421e97df286",
     "template.html": "a8ca7cdd55810a97b1bdcd9e67bddf0907a200315820f84e002961a398f491e1"
   },
-  "reviewedAt": "2026-12-26T13:41:56.181Z"
+  "reviewedAt": "2026-12-26T14:07:17.180Z"
 }
