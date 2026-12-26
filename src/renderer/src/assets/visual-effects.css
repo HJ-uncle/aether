@@ -41,7 +41,7 @@
   -webkit-backdrop-filter: blur(var(--material-blur)) saturate(145%);
 }
 
-/* Small transient surfaces share a bounded blur radius. */
+/* Small transient surfaces share a bounded lightweight blur radius. */
 :root
   :is(
     .material,
@@ -63,8 +63,51 @@
     .resource-picker,
     .ui-surface--floating
   ) {
-  backdrop-filter: blur(var(--material-blur)) saturate(145%);
-  -webkit-backdrop-filter: blur(var(--material-blur)) saturate(145%);
+  backdrop-filter: blur(8px) saturate(125%);
+  -webkit-backdrop-filter: blur(8px) saturate(125%);
+}
+
+/* Native Windows 11 Mica paints behind the shell without Chromium resampling DOM pixels.
+   Only outer chrome and sidebar expose the material; editor/chat canvases remain solid. */
+:root[data-window-surface='mica'] {
+  --shell-bg: transparent;
+  --shell-titlebar-bg: transparent;
+  --shell-sidebar-bg: transparent;
+  --shell-statusbar-bg: transparent;
+}
+:root[data-window-surface='mica']
+  :is(body, .workbench, .workbench-content > .work-view, .work-view, .work-sidebar) {
+  background: transparent;
+}
+:root[data-window-surface='mica'] .menu-bar,
+:root[data-window-surface='mica'] .status-bar {
+  background: transparent !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+:root[data-window-surface='mica'] .work-main {
+  border-top-left-radius: var(--radius-panel);
+  border-top: 1px solid var(--border);
+  border-left: 1px solid var(--border);
+}
+:root[data-window-surface='mica'] .status-bar {
+  border-top-color: color-mix(in srgb, var(--border) 60%, transparent);
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root[data-window-surface='mica'] {
+    --shell-bg: var(--bg-app);
+    --shell-titlebar-bg: var(--bg-sidebar);
+    --shell-sidebar-bg: var(--bg-sidebar);
+    --shell-statusbar-bg: var(--bg-sidebar);
+  }
+  :root[data-window-surface='mica']
+    :is(body, .workbench, .workbench-content > .work-view, .work-view, .work-sidebar, .menu-bar, .status-bar) {
+    background: var(--shell-sidebar-bg) !important;
+  }
+  :root[data-window-surface='mica'] body,
+  :root[data-window-surface='mica'] .workbench {
+    background: var(--shell-bg) !important;
+  }
 }
 
 /* Auto resolves to reduced on an accelerated compositor. Chrome does not need
@@ -143,7 +186,24 @@
     .session-canvas__audio-actions,
     .session-canvas__save-error,
     .image-editor__dock,
-    .ui-surface--floating
+    .ui-surface--floating,
+    .work-sidebar__more-card,
+    .work-conversation__top-overlay > .session-connection-notice,
+    .work-conversation__switching,
+    .work-conversation__floating > .chat__toast,
+    .work-follow-latest,
+    .notes,
+    .notes-hover-card,
+    .peer-mesh-drawer,
+    .peer-mesh-modal,
+    .work-subagents__followup,
+    .chat__nav-preview,
+    .hover-detail,
+    .session-portability-drop,
+    .work-conversation-find__bar,
+    .jit-consent__backdrop,
+    .work-image-batch__badge,
+    .work-image-batch__time
   ),
 :root[data-visual-effects='solid']
   :is(
@@ -188,10 +248,35 @@
     .session-canvas__audio-actions,
     .session-canvas__save-error,
     .image-editor__dock,
-    .ui-surface--floating
+    .ui-surface--floating,
+    .work-sidebar__more-card,
+    .work-conversation__top-overlay > .session-connection-notice,
+    .work-conversation__switching,
+    .work-conversation__floating > .chat__toast,
+    .work-follow-latest,
+    .notes,
+    .notes-hover-card,
+    .peer-mesh-drawer,
+    .peer-mesh-modal,
+    .work-subagents__followup,
+    .chat__nav-preview,
+    .hover-detail,
+    .session-portability-drop,
+    .work-conversation-find__bar,
+    .jit-consent__backdrop,
+    .work-image-batch__badge,
+    .work-image-batch__time
   ) {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
+}
+:root:not([data-visual-effects]) .jit-consent__backdrop,
+:root[data-visual-effects='solid'] .jit-consent__backdrop {
+  background: var(--bg-app);
+}
+:root:not([data-visual-effects]) :is(.work-image-batch__badge, .work-image-batch__time),
+:root[data-visual-effects='solid'] :is(.work-image-batch__badge, .work-image-batch__time) {
+  background: var(--bg-elevated);
 }
 @media (prefers-reduced-transparency: reduce) {
   :root {
@@ -242,10 +327,33 @@
       .session-canvas__audio-actions,
       .session-canvas__save-error,
       .image-editor__dock,
-      .ui-surface--floating
+      .ui-surface--floating,
+      .work-sidebar__more-card,
+      .work-conversation__top-overlay > .session-connection-notice,
+      .work-conversation__switching,
+      .work-conversation__floating > .chat__toast,
+      .work-follow-latest,
+      .notes,
+      .notes-hover-card,
+      .peer-mesh-drawer,
+      .peer-mesh-modal,
+      .work-subagents__followup,
+      .chat__nav-preview,
+      .hover-detail,
+      .session-portability-drop,
+      .work-conversation-find__bar,
+      .jit-consent__backdrop,
+      .work-image-batch__badge,
+      .work-image-batch__time
     ) {
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
+  }
+  :root .jit-consent__backdrop {
+    background: var(--bg-app);
+  }
+  :root :is(.work-image-batch__badge, .work-image-batch__time) {
+    background: var(--bg-elevated);
   }
 }
 

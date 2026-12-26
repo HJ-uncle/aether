@@ -129,14 +129,14 @@
     <tr>
       <td>图形加速<span class="cell-sub"><code class="code-wrap">aether.graphicsMode</code></span></td>
       <td>设置 → 基础 → 外观</td>
-      <td>Windows <code>software</code><span class="cell-sub">其他平台 <code>auto</code></span></td>
+      <td><code>auto</code><span class="cell-sub">全平台默认</span></td>
       <td><strong>下次启动生效</strong>；可选 <code>auto</code> / <code>enabled</code> / <code>software</code>；环境变量 <code>AETHER_ENABLE_GPU</code> 优先级更高（见 <a href="config-engine-ops.html#graphics-and-diagnostics">图形容错与恢复</a>）</td>
     </tr>
     <tr>
       <td>视觉效果<span class="cell-sub"><code class="code-wrap">aether.visualEffects</code></span></td>
       <td>设置 → 基础 → 外观</td>
       <td class="nowrap"><code>auto</code></td>
-      <td><strong>实时生效</strong>；可选 <code>auto</code> / <code>full</code> / <code>reduced</code> / <code>solid</code>（中文标签为<strong>「实色」</strong>）；软件渲染或系统开启「减少透明度」时自动降级为「实色」</td>
+      <td><strong>实时生效</strong>；可选 <code>auto</code> / <code>full</code> / <code>reduced</code> / <code>solid</code>（中文标签为<strong>「实色」</strong>）；Windows 11 22H2+ 开启硬件加速时外框与侧栏默认使用原生 <strong>Mica</strong>，小浮层使用轻量模糊；软件渲染、旧系统或系统开启「减少透明度」时自动回退为实色</td>
     </tr>
     <tr>
       <td>显示会话用量<span class="cell-sub"><code class="code-wrap">aether.conversationUsage</code></span></td>

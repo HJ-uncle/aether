@@ -55,12 +55,13 @@ function download(relativePath: string) {
   return app.inject({ method: 'GET', url: `/api/v1/workspace/file/download?${query}` })
 }
 
-it('the system prompt example downloads the exact company-relative nested file with an encoded session', async () => {
+it('downloads the exact company-relative nested file with an encoded session while prompt avoids hand-crafted URLs', async () => {
   const relativePath = '资料/项目说明 初稿.md'
   artifact(relativePath, 'confirmed nested finance artifact')
   const prompt = buildWorkspaceDownloadPrompt(identity.sessionId)
-  const link = prompt.match(/\]\((\/api\/v1\/workspace\/file\/download\?[^)]+)\)/)?.[1]
-  if (!link) throw new Error('The system prompt has no usable Markdown download example')
+  expect(prompt).not.toContain('/api/v1/workspace/file/download')
+  expect(prompt).toContain('无需手拼 `file://` 或 HTTP 下载链接')
+  const link = `/api/v1/workspace/file/download?${new URLSearchParams({ sessionId: identity.sessionId, path: relativePath })}`
   const parsed = new URL(link, 'http://fixture.invalid')
   expect([...parsed.searchParams]).toEqual([['sessionId', identity.sessionId], ['path', relativePath]])
   expect(link).not.toMatch(/[\s()]/)
@@ -70,12 +71,16 @@ it('the system prompt example downloads the exact company-relative nested file w
   expect(response.headers['content-disposition']).toBe(`attachment; filename*=UTF-8''${encodeURIComponent(path.basename(relativePath))}`)
 })
 
-it('uses registered Work cards once while retaining the link contract for clients without cards', () => {
+it('describes registered Work cards once while sharing the relative-link contract for clients without cards', () => {
   const work = buildWorkspaceDownloadPrompt(identity.sessionId, 'cards')
-  expect(work).toContain('不再列同文件的Markdown下载链接')
-  expect(work).toContain('用户明确索要正文链接')
-  expect(work).toContain('URLSearchParams')
-  expect(buildWorkspaceDownloadPrompt(identity.sessionId)).not.toContain('不再列同文件')
+  expect(work).toContain('deliver_files')
+  expect(work).toContain('不重复贴这些文件的纯裸文件名列表')
+  expect(work).toContain('相对 Markdown 链接')
+  expect(work).toContain('无需手拼 `file://` 或 HTTP 下载链接')
+  const plain = buildWorkspaceDownloadPrompt(identity.sessionId)
+  expect(plain).not.toContain('deliver_files')
+  expect(plain).toContain('相对 Markdown 链接')
+  expect(plain).toContain('无需手拼 `file://` 或 HTTP 下载链接')
 })
 
 it('preserves Chinese names, spaces and query/Markdown delimiters without truncation or double decoding', async () => {

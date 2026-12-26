@@ -8,6 +8,7 @@ import { commandJobs, type CommandJobSnapshot } from '../../../core/command-jobs
 import * as database from '../../../storage/sqlite/db.js'
 import { up } from '../../../storage/sqlite/migrations/011_add_security_and_perf.js'
 import { clearSecurityMode, policyEngine, setSecurityMode } from '../../../security/policy-engine.js'
+import { setSourceChangeProtectionForTest } from '../../../security/source-change-policy.js'
 import { auditLogStore } from '../../../security/audit-log.js'
 import { workspaceManager } from '../../../workspace/index.js'
 import { cmdTool, commandJobScope } from '../cmd-tool.js'
@@ -37,6 +38,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await commandJobs.cancelScope(commandJobScope(ctx), 'test_cleanup')
+  setSourceChangeProtectionForTest(undefined)
   clearSecurityMode(ctx.tenantId, ctx.sessionId)
   db.close()
   vi.restoreAllMocks()
@@ -69,6 +71,7 @@ describe('D7 command tools with real policy and processes', () => {
   })
 
   it('keeps source-change approval and build logs retryable when reading logs fails', async () => {
+    setSourceChangeProtectionForTest(true)
     vi.spyOn(commandJobs, 'output').mockRejectedValue(new Error('isolated output read failure'))
     fs.mkdirSync(path.join(fixture, 'src'))
     fs.writeFileSync(path.join(fixture, 'package.json'), '{"version":"1.0.0"}')
@@ -117,6 +120,7 @@ describe('D7 command tools with real policy and processes', () => {
   })
 
   it('parks a build when source changes, then resumes the same invocation only with an explicit choice', async () => {
+    setSourceChangeProtectionForTest(true)
     fs.mkdirSync(path.join(fixture, 'src'), { recursive: true })
     fs.writeFileSync(path.join(fixture, 'package.json'), JSON.stringify({ version: '1.0.0' }))
     fs.writeFileSync(path.join(fixture, 'src', 'main.ts'), 'before')
@@ -133,6 +137,7 @@ describe('D7 command tools with real policy and processes', () => {
   })
 
   it('records an active foreign writer so the client can wait and recheck automatically', async () => {
+    setSourceChangeProtectionForTest(true)
     fs.mkdirSync(path.join(fixture, 'src'), { recursive: true })
     fs.writeFileSync(path.join(fixture, 'package.json'), JSON.stringify({ version: '1.0.0' }))
     fs.writeFileSync(path.join(fixture, 'src', 'main.ts'), 'before')
@@ -153,6 +158,7 @@ describe('D7 command tools with real policy and processes', () => {
   }, 15_000)
 
   it('requires a second pending choice when a resumed build changes source again', async () => {
+    setSourceChangeProtectionForTest(true)
     fs.mkdirSync(path.join(fixture, 'src'), { recursive: true })
     fs.writeFileSync(path.join(fixture, 'package.json'), JSON.stringify({ version: '1.0.0' }))
     fs.writeFileSync(path.join(fixture, 'src', 'main.ts'), 'before')
@@ -168,6 +174,7 @@ describe('D7 command tools with real policy and processes', () => {
   })
 
   it('does not allow background builds to bypass the final source-version check', async () => {
+    setSourceChangeProtectionForTest(true)
     fs.mkdirSync(path.join(fixture, 'src'), { recursive: true })
     fs.writeFileSync(path.join(fixture, 'package.json'), JSON.stringify({ version: '1.0.0' }))
     fs.writeFileSync(path.join(fixture, 'src', 'main.ts'), 'before')
@@ -346,6 +353,8 @@ describe('D7 command tools with real policy and processes', () => {
   })
 
   it('allows a cwd inside another bound workspace in safe mode', async () => {
+    vi.stubEnv('AUTH_ENABLED', 'false')
+    vi.stubEnv('AETHER_DESKTOP_OWNED', '1')
     const secondWorkspace = fs.mkdtempSync(path.join(fixtureRoot, 'aether-command-second-'))
     const multiCtx = { ...ctx, tenantId: 'default', workspacePaths: [fixture, secondWorkspace], approvedToolCallId: ctx.currentToolCallId }
     try {
@@ -361,6 +370,8 @@ describe('D7 command tools with real policy and processes', () => {
   })
 
   it('rejects a cwd outside all bound workspaces in safe mode', async () => {
+    vi.stubEnv('AUTH_ENABLED', 'false')
+    vi.stubEnv('AETHER_DESKTOP_OWNED', '1')
     const outsideDir = fs.mkdtempSync(path.join(fixtureRoot, 'aether-command-outside-'))
     try {
       setSecurityMode(ctx.tenantId, ctx.sessionId, 'safe')

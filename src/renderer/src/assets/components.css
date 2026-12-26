@@ -2133,8 +2133,8 @@
   width: 30px;
   height: 30px;
   border-radius: var(--radius-round);
-  background: var(--material-bg, var(--bg-surface));
-  border: 1px solid var(--material-border, var(--border));
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
   color: var(--fg);
   box-shadow: var(--material-shadow);
 }
@@ -4939,17 +4939,17 @@
   height: 56px;
   border: none;
   border-radius: var(--radius-lg);
-  background: var(--material-bg, rgba(0, 0, 0, 0.35));
+  background: var(--image-viewer-chrome);
   color: #fff;
   cursor: pointer;
-  opacity: 0.75;
+  opacity: 0.82;
   transition: opacity 0.15s ease, background 0.15s ease;
   z-index: 2;
 }
 
 .viewer__nav:hover:not(:disabled) {
   opacity: 1;
-  background: var(--material-bg-strong, rgba(0, 0, 0, 0.55));
+  background: color-mix(in srgb, var(--image-viewer-chrome) 88%, #ffffff);
 }
 
 .viewer__nav:disabled {
@@ -6394,9 +6394,23 @@ select.field__input {
 /* ==================== 按钮补充尺寸 ==================== */
 
 .btn--sm {
+  height: var(--control-h);
+  min-height: var(--control-h);
+  padding: 0 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: -0.005em;
+}
+
+.btn--xs {
   height: var(--control-h-compact);
+  min-height: var(--control-h-compact);
   padding: 0 var(--space-2);
+  border-radius: 6px;
   font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
 }
 
 .btn--danger-ghost {
@@ -9820,7 +9834,7 @@ select.field__input {
    仍负责交互语义，这里只决定它们在窗口中的层级、留白和视觉密度。 */
 
 .workbench {
-  background: var(--bg-app);
+  background: var(--shell-bg);
 }
 
 .menu-bar {
@@ -9828,7 +9842,7 @@ select.field__input {
   min-height: var(--titlebar-h);
   padding: 0 14px;
   gap: 4px;
-  background: var(--bg-sidebar);
+  background: var(--shell-titlebar-bg);
   border-bottom: 0;
   box-shadow: none;
 }
@@ -9873,7 +9887,7 @@ select.field__input {
 }
 
 .workbench__body {
-  background: var(--bg-sidebar);
+  background: var(--shell-sidebar-bg);
 }
 
 .workbench__sidebar {
@@ -10199,7 +10213,7 @@ select.field__input {
   background: var(--bg-input);
 }
 
-.btn {
+.btn:where(:not(.btn--sm, .btn--xs)) {
   min-height: 30px;
   border-radius: var(--radius);
 }
@@ -11466,7 +11480,7 @@ select.field__input {
 }
 
 /* ==================== 跨页面控件基线 ==================== */
-.btn {
+.btn:where(:not(.btn--sm, .btn--xs)) {
   min-height: var(--control-h-lg);
   padding-inline: var(--space-3);
   border-radius: var(--radius-lg);
@@ -11872,7 +11886,7 @@ select.field__input {
 .menu-bar {
   padding-inline: var(--space-3);
   gap: var(--space-1);
-  background: var(--bg-sidebar);
+  background: var(--shell-titlebar-bg);
   border-bottom: 0;
   box-shadow: none;
 }

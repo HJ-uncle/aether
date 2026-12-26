@@ -16,7 +16,8 @@ describe('native PDF office delivery', () => {
     expect(report.content).toContain('星澜科技经营分析')
     expect(report.content).toContain('收入 120000 元')
     expect(report.content).toContain('第 85 项')
-    expect(report.content).toContain('Aether')
+    expect(report.content).toContain('1 / ')
+    expect(report.content).not.toContain('Aether')
     expect(report.summary.previewTruncated).toBe(false)
   })
 
@@ -104,33 +105,45 @@ describe('native PPTX office delivery', () => {
     await expect(editPptx(writeOfficeZip(pkg), [{ oldText: '经营评审第一版', newText: '修订' }])).rejects.toThrow('字段')
   })
 
-  it('locates an overflowing table cell and distinguishes forbidden line breaks', async () => {
-    await expect(createPptx({ slides: [{ title: '正常页' }, { title: '预算',
-      table: { headers: ['项目', '说明'], rows: [['物料', '长'.repeat(26)]] } }] })).rejects.toThrow('第 2 页表格第 2 行第 2 列（表头为第 1 行）内容过长：宽度 52/50')
-    await expect(createPptx({ slides: [{ title: '预算',
-      table: { headers: ['项目\n名称', '说明'], rows: [['物料', '短']] } }] })).rejects.toThrow('第 1 页表格第 1 行第 1 列（表头为第 1 行）不支持换行')
+  it('wraps long table cells and line breaks without dropping text, and rejects true table overflow', async () => {
+    const wrapped = await inspectPptx(await createPptx({ slides: [{ title: '正常页' }, { title: '预算',
+      table: { headers: ['项目', '说明'], rows: [['物料', '长'.repeat(26)]] } }] }))
+    expect(wrapped.content).toContain('长'.repeat(26))
+    const broken = await inspectPptx(await createPptx({ slides: [{ title: '预算',
+      table: { headers: ['项目\n名称', '说明'], rows: [['物料', '短']] } }] }))
+    expect(broken.content).toContain('项目')
+    expect(broken.content).toContain('名称')
+    await expect(createPptx({ slides: [{ title: '含要点表格', bullets: ['要点一', '要点二'],
+      table: { headers: Array(6).fill('C'.repeat(16)), rows: Array.from({ length: 5 }, () => Array(6).fill('C'.repeat(16))) } }] })).rejects.toThrow('表格预检发现')
   })
 
   it.each<{ name: string; slide: PptxSlide; message: string }>([
-    { name: 'plain slide bullet count', slide: { title: '要点', bullets: Array(7).fill('item') }, message: '第 3 页要点数量 7/6，最多 6 条' },
-    { name: 'table slide bullet count', slide: { title: '表格', bullets: ['一', '二', '三'], table: { headers: ['项目'], rows: [['值']] } }, message: '第 3 页含表格，要点数量 3/2，最多 2 条' },
-    { name: 'second bullet width', slide: { title: '要点', bullets: ['正常', '宽'.repeat(71)] }, message: '第 3 页第 2 条要点过长：宽度 142/140' },
-    { name: 'second bullet newline', slide: { title: '要点', bullets: ['正常', '需\n拆分'] }, message: '第 3 页第 2 条要点不支持换行' },
-    { name: 'second bullet character limit', slide: { title: '要点', bullets: ['正常', 'a'.repeat(161)] }, message: '第 3 页第 2 条要点 文本为空或超过 160 字符' },
-    { name: 'title width', slide: { title: '宽'.repeat(48) }, message: '第 3 页标题过长：宽度 96/94' },
-    { name: 'title newline', slide: { title: '需\n拆分' }, message: '第 3 页标题不支持换行' },
-    { name: 'table columns', slide: { title: '表格', table: { headers: Array(7).fill('列'), rows: [] } }, message: '第 3 页表格列数 7/6，需要 1–6 列' },
-    { name: 'table without columns', slide: { title: '表格', table: { headers: [], rows: [] } }, message: '第 3 页表格列数 0/6，需要 1–6 列' },
-    { name: 'plain table rows', slide: { title: '表格', table: { headers: ['列'], rows: Array.from({ length: 9 }, () => ['值']) } }, message: '第 3 页表格数据行数 9/8，最多 8 行（不含表头）' },
-    { name: 'table with bullets rows', slide: { title: '表格', bullets: ['要点'], table: { headers: ['列'], rows: Array.from({ length: 6 }, () => ['值']) } }, message: '第 3 页表格含要点，数据行数 6/5，最多 5 行（不含表头）' },
-    { name: 'second data row columns', slide: { title: '表格', table: { headers: ['一', '二'], rows: [[1, 2], [3]] } }, message: '第 3 页表格第 3 行（表头为第 1 行）单元格数量 1/2，必须与表头一致' },
-    { name: 'slide notes', slide: { title: '备注', notes: 'a'.repeat(4001) }, message: '第 3 页备注 notes 文本为空或超过 4000 字符' },
+    { name: 'plain slide bullet count', slide: { title: '要点', bullets: Array(7).fill('item') }, message: 'slides.2.bullets: Array must contain at most 6 element(s)' },
+    { name: 'table slide bullet count', slide: { title: '表格', bullets: ['一', '二', '三'], table: { headers: ['项目'], rows: [['值']] } }, message: '第 3 页表格最多附带 2 条要点，请拆页' },
+    { name: 'second bullet character limit', slide: { title: '要点', bullets: ['正常', 'a'.repeat(161)] }, message: 'slides.2.bullets.1: String must contain at most 160 character(s)' },
+    { name: 'title width', slide: { title: '宽'.repeat(48) }, message: '第 3 页文本超出布局容量；请缩短内容、增大文本框或拆分页面' },
+    { name: 'table columns', slide: { title: '表格', table: { headers: Array(7).fill('列'), rows: [] } }, message: 'slides.2.table.headers: Array must contain at most 6 element(s)' },
+    { name: 'table without columns', slide: { title: '表格', table: { headers: [], rows: [] } }, message: 'slides.2.table.headers: Array must contain at least 1 element(s)' },
+    { name: 'plain table rows', slide: { title: '表格', table: { headers: ['列'], rows: Array.from({ length: 9 }, () => ['值']) } }, message: 'slides.2.table.rows: Array must contain at most 8 element(s)' },
+    { name: 'second data row columns', slide: { title: '表格', table: { headers: ['一', '二'], rows: [[1, 2], [3]] } }, message: '第 3 页 presentation.slides.2.table表格第 3 行列数必须与表头一致' },
+    { name: 'slide notes', slide: { title: '备注', notes: 'a'.repeat(4001) }, message: 'slides.2.notes: String must contain at most 4000 character(s)' },
   ])('locates $name on a later slide without echoing the presentation', async ({ slide, message }) => {
     await expect(createPptx({ slides: [{ title: '正常第一页' }, { title: '正常第二页' }, slide] })).rejects.toThrow(message)
   })
 
+  it.each<{ name: string; slide: PptxSlide; expected: string }>([
+    { name: 'long bullet wraps inside capacity', slide: { title: '要点', bullets: ['正常', '宽'.repeat(71)] }, expected: '宽'.repeat(71) },
+    { name: 'bullet with newline preserves both lines', slide: { title: '要点', bullets: ['正常', '需\n拆分'] }, expected: '拆分' },
+    { name: 'title with newline preserves both lines', slide: { title: '需\n拆分' }, expected: '拆分' },
+    { name: 'table with bullets and six rows fits layout', slide: { title: '表格', bullets: ['要点'], table: { headers: ['列'], rows: Array.from({ length: 6 }, (_, i) => [`值${i + 1}`]) } }, expected: '值6' },
+  ])('supports $name under the designed layout engine', async ({ slide, expected }) => {
+    const result = await inspectPptx(await createPptx({ slides: [{ title: '正常第一页' }, { title: '正常第二页' }, slide] }))
+    expect(result.summary.slides).toBe(3)
+    expect(result.content).toContain(expected)
+  })
+
   it('keeps exact layout limits valid without truncating text or table rows', async () => {
-    const title = 'A'.repeat(94), bullet = 'B'.repeat(140), cell = 'C'.repeat(16)
+    const title = 'A'.repeat(94), bullet = 'B'.repeat(60), cell = 'C'.repeat(8)
     const result = await inspectPptx(await createPptx({ slides: [
       { title, bullets: Array(6).fill(bullet) },
       { title: '含要点表格', bullets: ['要点一', '要点二'], table: { headers: Array(6).fill(cell), rows: Array.from({ length: 5 }, () => Array(6).fill(cell)) } },
@@ -144,9 +157,9 @@ describe('native PPTX office delivery', () => {
   })
 
   it('rejects layout overloads, malformed rows and corrupted slide relationships', async () => {
-    await expect(createPptx({ slides: [{ title: 'Too much', bullets: Array(7).fill('item') }] })).rejects.toThrow('最多 6')
-    await expect(createPptx({ slides: [{ title: 'Invalid', table: { headers: ['一', '二'], rows: [[1]] } }] })).rejects.toThrow('数量')
-    await expect(createPptx({ slides: [{ title: 'Overload', table: { headers: ['一', '二'], rows: [['长'.repeat(80), 2]] } }] })).rejects.toThrow('过长')
+    await expect(createPptx({ slides: [{ title: 'Too much', bullets: Array(7).fill('item') }] })).rejects.toThrow('at most 6')
+    await expect(createPptx({ slides: [{ title: 'Invalid', table: { headers: ['一', '二'], rows: [[1]] } }] })).rejects.toThrow('列数必须与表头一致')
+    await expect(createPptx({ slides: [{ title: 'Overload', table: { headers: ['一', '二'], rows: [['长'.repeat(101), 2]] } }] })).rejects.toThrow('at most 100')
     const pkg = readOfficeZip(await presentation())
     pkg['ppt/_rels/presentation.xml.rels'] = Buffer.from(Buffer.from(pkg['ppt/_rels/presentation.xml.rels']).toString().replace('Target="slides/slide1.xml"', 'Target="../../outside.xml"'))
     await expect(inspectPptx(writeOfficeZip(pkg))).rejects.toThrow('幻灯片路径')

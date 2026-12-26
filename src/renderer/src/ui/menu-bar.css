@@ -91,6 +91,11 @@
 .menu-bar__item--danger { color: var(--danger-fg); }
 .menu-bar__submenu-arrow { margin-left: auto; color: var(--fg-muted); }
 
+/* Reserve horizontal room for the native Windows caption buttons under titleBarOverlay. */
+:root[data-platform='win32'] .menu-bar {
+  padding-right: calc(max(138px, 100vw - env(titlebar-area-width, 100vw)) + var(--space-2));
+}
+
 @media (max-width: 1080px) {
   .menu-bar .menu-bar__menus { display: none; }
   .menu-bar .menu-bar__compact-trigger { display: inline-flex; }

@@ -4,7 +4,7 @@ import type { RootRun, RootRunStore } from '../../../storage/root-runs/index.js'
 import type { ConversationHistory } from '../../../core/agent-context/types.js'
 import { admissionError, validateNamespace } from '../../../storage/root-admission/index.js'
 import { readAdmissionSeed, projectTerminalAdmissionUsers } from '../../../storage/root-admission/projection.js'
-import { withHistoryLock } from '../../../storage/conversation/serialization.js'
+import { withSessionHistoryLock } from '../../../storage/conversation/serialization.js'
 import { success } from '../response.js'
 import { getRequestToolProfile, getRequestRunLifetime } from '../tool-profile.js'
 import { getRequestSubagentProtocol } from '../chat-subagent-protocol.js'
@@ -71,12 +71,12 @@ export async function registerUserAdmissionRoutes(app: FastifyInstance, roots: R
       bodyDigest: { type: 'string', pattern: '^[a-f0-9]{64}$' }, namespace: { type: 'object', additionalProperties: false, required: ['id', 'generation'],
         properties: { id: { type: 'string', minLength: 1, maxLength: 256 }, generation: { type: 'string', minLength: 1, maxLength: 256 } } } },
   } } }, async request => {
-    return withHistoryLock(tenantFrom(request), async () => {
+    return withSessionHistoryLock(tenantFrom(request), request.body.sessionId, async () => {
     const tenantId = tenantFrom(request), { sessionId, requestKey, bodyDigest } = request.body
     const namespace = validateNamespace(request.body.namespace)
     const accepted = await roots.findUserAdmission(tenantId, sessionId, { namespace, requestKey, bodyDigest })
     if (!accepted) return success({ protocolVersion: 1, namespace, sessionId, requestKey, status: 'absent' as const })
     return success(await buildUserAdmissionReceiptPayload(roots, history, { tenantId, sessionId }, { ...accepted, run: roots.public(accepted.run) }))
-    })
+    }, { label: 'chat-admission.receipt' })
   })
 }

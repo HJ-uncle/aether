@@ -12,6 +12,7 @@ import { serializeConversationHistory, bindHistoryGeneration, invalidateSessionH
 import { ensureProjectionReceipts } from '../../../storage/conversation/projection-receipts.js'
 const state = vi.hoisted(() => ({ db: null as unknown as LocalSqliteProcessClient, store: null as unknown as SubagentStore }))
 vi.mock('../../../storage/sqlite/db.js', () => ({ getDb: () => state.db,
+  mainDatabaseFile: () => process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : null,
   // The isolated native connection is the fixture's only current datasource.
   getDbEpoch: (db: LocalSqliteProcessClient) => db === state.db ? 1 : undefined }))
 vi.mock('../store.js', async original => ({ ...await original<typeof import('../store.js')>(), getSubagentStore: () => state.store }))

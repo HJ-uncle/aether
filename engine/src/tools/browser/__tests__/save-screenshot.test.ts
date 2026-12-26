@@ -24,7 +24,7 @@ beforeEach(() => {
   fs.mkdirSync(path.resolve('.e2e-tmp'), { recursive: true })
   fixture = fs.mkdtempSync(path.resolve('.e2e-tmp/browser-save-')); root = path.join(fixture, 'project')
   fs.mkdirSync(root)
-  vi.stubEnv('AUTH_ENABLED', 'false'); vi.stubEnv('DATA_DIR', path.join(fixture, 'agent.db'))
+  vi.stubEnv('AUTH_ENABLED', 'false'); vi.stubEnv('AETHER_DESKTOP_OWNED', '1'); vi.stubEnv('DATA_DIR', path.join(fixture, 'agent.db'))
   db = createClient({ url: 'file::memory:' }); vi.spyOn(database, 'getDb').mockReturnValue(db)
   ctx = { tenantId: 'browser-assets', sessionId: path.basename(fixture), rootSessionId: path.basename(fixture), rootRunId: 'save-run', turnId: 'save-turn',
     workspacePaths: [root], projectRoot: root, cwd: root, modelName: 'gpt-4o', modelCaps: { vision: true }, toolProfile: 'general',

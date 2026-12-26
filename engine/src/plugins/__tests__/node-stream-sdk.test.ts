@@ -50,7 +50,9 @@ describe('Node plugin streaming IPC', () => {
     })
     expect(output.result).toEqual({ text: '先到🙂再到', events: ['先到🙂', '再到'] })
     expect(stages).toEqual(['first-ack', 'second-ack', 'complete-ack'])
-    expect(timers.mock.calls.some(([, delay]) => delay === 30000 || delay === 60000 || delay === 120000)).toBe(false)
+    expect(timers.mock.calls.some(([, delay]) => delay === 60000 || delay === 120000)).toBe(false)
+    // Default idle watchdog (30s) resets on capability IPC activity rather than acting as a fixed deadline.
+    expect(timers.mock.calls.filter(([, delay]) => delay === 30000).length).toBeGreaterThanOrEqual(2)
   })
 
   it('supports more than four simultaneous SDK calls without a hidden Node request cap', async () => {

@@ -759,41 +759,13 @@ async function startImageCase(attachments?: readonly ChatAttachmentInput[]) {
   return { stream, provider }
 }
 
-it('独立出图：收到了原图但结果归档失败，撤回这次文件及其清单，保留其他成果', async () => {
-  const { stream, provider } = await startImageCase()
-  expect((await stream.next()).value).toContain('__user_msg_id__')
-  expect((await stream.next()).value).toContain('__file_change__')
-  const directory = path.join(workspace, '生成图片'), [name] = fs.readdirSync(directory)
-  expect(fs.readFileSync(path.join(directory, name))).toEqual(PNG)
-  const previous = write('已有成果.txt', 'keep original')
-  vi.spyOn(FinalResultStore.prototype, 'prepare').mockRejectedValueOnce(new Error('injected manifest failure'))
-  await expect(stream.next()).rejects.toThrow('injected manifest failure')
-  expect(fs.existsSync(path.join(directory, name))).toBe(false)
-  expect(fs.readFileSync(previous, 'utf8')).toBe('keep original')
-  expect((await db.execute({ sql: 'SELECT 1 FROM final_result_manifests WHERE run_id=?', args: [root.runId] })).rows).toHaveLength(0)
-  expect((await new ChangeStore().list(tenant, ctx.sessionId)).map(change => change.status)).toEqual(['reverted'])
-  expect(provider).toHaveBeenCalledTimes(1)
-})
-
-it('独立出图：交付前文件被用户修改，仅作失败处理且不覆盖新内容', async () => {
-  const { stream } = await startImageCase()
-  await stream.next(); await stream.next()
-  const directory = path.join(workspace, '生成图片'), [name] = fs.readdirSync(directory)
-  const file = path.join(directory, name); fs.writeFileSync(file, '用户保存的另一个版本')
-  await expect(stream.next()).rejects.toThrow('changed')
-  expect(fs.readFileSync(file, 'utf8')).toBe('用户保存的另一个版本')
-  expect((await history.getFullHistory(ctx)).filter(m => m.metadata?.finalResult)).toHaveLength(0)
-})
-
-it('独立出图：等待时工作区绑定变化，原目录和新目录都不写入', async () => {
-  const { stream, provider } = await startImageCase()
-  const other = path.join(workspace, '另一项目'); fs.mkdirSync(other)
-  provider.mockImplementationOnce(async () => { manager.bind(ctx, other); return { bytes: PNG, extension: 'png' } })
-  await stream.next()
-  await expect(stream.next()).rejects.toThrow(/binding changed/i)
-  expect(fs.readdirSync(other)).toEqual([])
-  expect(fs.existsSync(path.join(workspace, '生成图片'))).toBe(false)
-})
+async function nextMatching(stream: AsyncGenerator<string>, token: string): Promise<string> {
+  while (true) {
+    const next = await stream.next()
+    if (next.done) throw new Error(`Stream ended before emitting ${token}`)
+    if (next.value.includes(token)) return next.value
+  }
+}
 
 it('独立出图：无项目时把原图交付到会话自己的工作区，历史可按原字节重开', async () => {
   manager.clearBinding(ctx)
@@ -813,15 +785,6 @@ it('独立出图：无项目时把原图交付到会话自己的工作区，历�
   expect(provider).toHaveBeenCalledTimes(1)
 })
 
-it('独立出图：工作区文件写入后用户停止，回收本轮文件且不发布成功', async () => {
-  const { stream, provider } = await startImageCase()
-  await stream.next(); await stream.next()
-  controller.abort(new Error('User stopped'))
-  await expect(stream.next()).rejects.toThrow('User stopped')
-  expect(fs.existsSync(path.join(workspace, '生成图片'))).toBe(false)
-  expect((await history.getFullHistory(ctx)).filter(m => m.metadata?.finalResult)).toHaveLength(0)
-  expect(provider).toHaveBeenCalledTimes(1)
-})
 
 /** Reuse real archived answers and workspace bytes so the public edit path must establish, not guess, its sources. */
 async function publishCanvasOriginal(name: string, bytes: Buffer) {

@@ -1,14 +1,41 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import path from 'node:path'
+import { performance } from 'node:perf_hooks'
 import type { ConversationHistory } from '../../core/agent-context/types.js'
 import { forwardConversationOrigin } from './jsonl-origin.js'
 
+export const HISTORY_LOCK_SLOW_WAIT_MS = 100
+
+export interface HistoryLockWaitEvent {
+  scope: 'session' | 'sessions'
+  waitMs: number
+  label: string
+  holderTag: string
+}
+
+export interface HistoryLockOptions {
+  /** Fixed operation tag for slow-wait diagnostics; never pass session/user identifiers. */
+  label?: string
+}
+
+type HistoryLockSlowWaitObserver = (event: HistoryLockWaitEvent) => void
+
+let slowWaitObserver: HistoryLockSlowWaitObserver | undefined
+
+/** Register a process-level slow-wait observer (returns disposer). */
+export function observeSlowHistoryLockWaits(observer: HistoryLockSlowWaitObserver): () => void {
+  slowWaitObserver = observer
+  return () => {
+    if (slowWaitObserver === observer) slowWaitObserver = undefined
+  }
+}
+
 interface HistoryQueue {
-  barrier?: Promise<void>
   sessions: Map<string, Promise<void>>
+  sessionLabels: Map<string, string>
 }
 const queues = new Map<string, HistoryQueue>()
-const held = new AsyncLocalStorage<{ key: string; sessionId?: string; active: boolean }>()
+const held = new AsyncLocalStorage<{ key: string; sessionIds: Set<string>; active: boolean }>()
 const generations = new Map<string, number>()
 const mutations = new Set<string>()
 export type CompressionAbortCode = 'HISTORY_COMPRESSION_CONFLICT' | 'HISTORY_COMPRESSION_PREEMPTED'
@@ -198,47 +225,72 @@ export function bindHistoryGeneration(history: ConversationHistory, tenantId: st
   } }))
 }
 
-/** ID-only history mutations require tenant scope; all backends share this lock. */
-export async function withHistoryLock<T>(tenantId: string, action: () => Promise<T>): Promise<T> {
-  return enqueueHistory(tenantId, undefined, action)
+/** Acquire a single-session history lock. No tenant-wide barrier exists. */
+export function withSessionHistoryLock<T>(tenantId: string, sessionId: string, action: () => Promise<T>, options?: HistoryLockOptions): Promise<T> {
+  return enqueueSessions(tenantId, [sessionId], action, options)
 }
 
-export function withSessionHistoryLock<T>(tenantId: string, sessionId: string, action: () => Promise<T>): Promise<T> {
-  return enqueueHistory(tenantId, sessionId, action)
+/**
+ * Acquire multiple session history locks in deduplicated lexicographical order
+ * so cross-session operations (e.g. fork) never deadlock and never stall unrelated sessions.
+ */
+export function withSessionHistoryLocks<T>(tenantId: string, sessionIds: readonly string[], action: () => Promise<T>, options?: HistoryLockOptions): Promise<T> {
+  return enqueueSessions(tenantId, sessionIds, action, options)
 }
 
-async function enqueueHistory<T>(tenantId: string, sessionId: string | undefined, action: () => Promise<T>): Promise<T> {
+async function enqueueSessions<T>(tenantId: string, rawSessionIds: readonly string[], action: () => Promise<T>, options?: HistoryLockOptions): Promise<T> {
+  const orderedIds = [...new Set(rawSessionIds.filter(Boolean))].sort()
+  if (orderedIds.length === 0) return action()
   const key = `${path.resolve(process.env.DATA_DIR ?? './data/agent.db')}\0${tenantId}`
+  const label = options?.label ?? 'unknown'
   const current = held.getStore()
   if (current?.active) {
-    if (current.key === key && (current.sessionId === undefined || current.sessionId === sessionId)) return action()
-    throw new Error('Cannot upgrade or switch history locks; acquire tenant scope first for cross-session operations')
+    if (current.key === key && orderedIds.every(id => current.sessionIds.has(id))) return action()
+    throw new Error('Cannot switch or expand history locks; acquire all required session locks together')
   }
-  const queue: HistoryQueue = queues.get(key) ?? { sessions: new Map() }
+  const queue: HistoryQueue = queues.get(key) ?? { sessions: new Map(), sessionLabels: new Map() }
   queues.set(key, queue)
-  let release!: () => void
-  const next = new Promise<void>(resolve => { release = resolve })
-  // Install each tail before yielding. A barrier joins all prior tails, then
-  // becomes the predecessor of even previously unseen sessions.
-  if (sessionId === undefined) {
-    const prior = [queue.barrier, ...queue.sessions.values()]
-    queue.barrier = next
-    queue.sessions.clear()
-    await Promise.all(prior)
-  } else {
-    const prior = queue.sessions.get(sessionId) ?? queue.barrier
-    queue.sessions.set(sessionId, next)
-    await prior
-  }
-  const lease = { key, sessionId, active: true }
-  try { return await held.run(lease, action) }
-  finally {
-    lease.active = false
-    release()
-    if (sessionId === undefined) {
-      if (queue.barrier === next) delete queue.barrier
-    } else if (queue.sessions.get(sessionId) === next) queue.sessions.delete(sessionId)
-    if (!queue.barrier && !queue.sessions.size) queues.delete(key)
+  const scope: 'session' | 'sessions' = orderedIds.length === 1 ? 'session' : 'sessions'
+  const acquired: Array<{ id: string; token: Promise<void>; release: () => void }> = []
+  const waitStarted = performance.now()
+  let waited = false
+  let holderTag = 'none'
+  try {
+    // Acquire in sorted order, installing each tail before yielding so siblings serialize cleanly.
+    for (const sessionId of orderedIds) {
+      let release!: () => void
+      const next = new Promise<void>(resolve => { release = resolve })
+      const prior = queue.sessions.get(sessionId)
+      if (prior) {
+        waited = true
+        if (holderTag === 'none') holderTag = queue.sessionLabels.get(sessionId) ?? 'unknown'
+      }
+      queue.sessions.set(sessionId, next)
+      queue.sessionLabels.set(sessionId, label)
+      acquired.push({ id: sessionId, token: next, release })
+      if (prior) await prior
+    }
+    if (waited) {
+      const waitMs = performance.now() - waitStarted
+      if (waitMs >= HISTORY_LOCK_SLOW_WAIT_MS) {
+        const event: HistoryLockWaitEvent = { scope, waitMs: Math.round(waitMs), label, holderTag }
+        if (slowWaitObserver) slowWaitObserver(event)
+        else console.warn('[history-lock] slow wait', event)
+      }
+    }
+    const lease = { key, sessionIds: new Set(orderedIds), active: true }
+    try { return await held.run(lease, action) }
+    finally { lease.active = false }
+  } finally {
+    for (let i = acquired.length - 1; i >= 0; i--) {
+      const { id, token, release } = acquired[i]
+      release()
+      if (queue.sessions.get(id) === token) {
+        queue.sessions.delete(id)
+        queue.sessionLabels.delete(id)
+      }
+    }
+    if (!queue.sessions.size) queues.delete(key)
   }
 }
 
@@ -253,11 +305,15 @@ export function serializeConversationHistory(history: ConversationHistory, group
     let batch = tail && pending.get(tail)
     if (!batch || batch.method !== method || batch.calls.length >= 32) {
       const calls: (() => Promise<unknown>)[] = []
+      let token: Promise<void> | undefined
       const done = withSessionHistoryLock(tenantId, sessionId, async () => {
-        pending.delete(token)
+        // Yield one microtask so the caller records `token` in `pending` before
+        // draining, allowing synchronous sibling calls to coalesce into this batch.
+        await Promise.resolve()
+        if (token) pending.delete(token)
         return Promise.allSettled(calls.map(async call => call()))
-      })
-      const token = queues.get(key)!.sessions.get(sessionId)!
+      }, { label: `history.group.${String(method)}` })
+      token = queues.get(key)!.sessions.get(sessionId)!
       batch = { method, calls, done }
       pending.set(token, batch)
     }
@@ -273,7 +329,8 @@ export function serializeConversationHistory(history: ConversationHistory, group
       // Both production backends split compress into prepare/commit critical
       // sections. Keeping this outer lock would still serialize other sessions
       // behind the network call between them.
-      if (property === 'compress' || property === 'previewCompression' || property === 'installPrefixCompaction') return (...args: unknown[]) => value.apply(target, args)
+      // getDisplayRevision is a lock-free metadata stat for /chat/status reconciliation.
+      if (property === 'compress' || property === 'previewCompression' || property === 'installPrefixCompaction' || property === 'getDisplayRevision') return (...args: unknown[]) => value.apply(target, args)
       return (...args: unknown[]) => {
         const candidate = property === 'append' || property === 'appendIfActiveToolCallAnchor' || property === 'appendAdmissionUser' ? args[1] : args[0]
         const ctx = candidate && typeof candidate === 'object' && 'tenantId' in candidate ? candidate as { tenantId: string; sessionId?: string } : undefined
@@ -283,11 +340,26 @@ export function serializeConversationHistory(history: ConversationHistory, group
         const sessionId = ctx?.sessionId ?? (property === 'deleteMessagesAfterId' ? args[1] :
           property === 'getMessageById' || property === 'deleteByConversationId' ? args[2] : undefined)
         const invoke = () => value.apply(target, args)
+        const opLabel = `history.${String(property)}`
         if (groupVisual && (property === 'appendVisual' || property === 'visualEpoch') && typeof sessionId === 'string' && sessionId && !held.getStore()?.active)
           return group(tenantId, sessionId, property, invoke)
-        return typeof sessionId === 'string' && sessionId.length
-          ? withSessionHistoryLock(tenantId, sessionId, invoke)
-          : withHistoryLock(tenantId, invoke)
+        if (typeof sessionId === 'string' && sessionId.length) {
+          return withSessionHistoryLock(tenantId, sessionId, invoke, { label: opLabel })
+        }
+        // Read-only tenant/ID lookups never need a lock.
+        if (property === 'listSessions' || property === 'getMessageById') return invoke()
+        // Legacy ID-only message mutations resolve their sessionId first so they lock only that session.
+        if ((property === 'deleteMessage' || property === 'updateMessageContent') && typeof args[0] === 'string' && typeof target.getMessageById === 'function') {
+          return Promise.resolve(target.getMessageById(args[0], tenantId)).then(found => {
+            const ownerSessionId = found && 'sessionId' in found && typeof found.sessionId === 'string'
+              ? found.sessionId
+              : undefined
+            return ownerSessionId
+              ? withSessionHistoryLock(tenantId, ownerSessionId, invoke, { label: opLabel })
+              : invoke()
+          })
+        }
+        return invoke()
       }
     },
   }))

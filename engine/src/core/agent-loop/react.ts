@@ -1534,7 +1534,8 @@ export class ReActStrategy implements LoopStrategy {
       }
       // Correct exhausted read cycles without changing the persisted conversation,
       // task plan, tool permissions or the product's unlimited execution default.
-      const recoveryPrompt = pendingNotices.length ? undefined : coordinator.reportHint
+      const recoveryPrompt = toolProgress.recoveryPrompt()
+      const reportHint = pendingNotices.length ? undefined : coordinator.reportHint
       const workflowReviewPrompt = toolProgress.workflowReviewPrompt()
       let baseSystemPrompt: string | undefined
       let injectedSystemTokens = 0
@@ -1591,7 +1592,7 @@ export class ReActStrategy implements LoopStrategy {
         requestDelegationContext = buildDelegationRequestContext({ list: () => effectiveTools }, ownedRuns)
         steeringExtras = [
           ctx.executionContinuation ? EXECUTION_CONTINUATION_PROMPT : undefined,
-          deliveryPrompt, recoveryPrompt, workflowReviewPrompt, readonlyHistoryNotice(readonlyHistoryPairs),
+          deliveryPrompt, recoveryPrompt, reportHint, workflowReviewPrompt, readonlyHistoryNotice(readonlyHistoryPairs),
           ...loopWarnings,
           childReview.pending ? CHILD_RESULT_REVIEW_PROMPT : undefined,
           delegationCorrectionUsed && this.options.hasPendingDelegations?.()
@@ -1719,7 +1720,11 @@ export class ReActStrategy implements LoopStrategy {
       let rawEstimatedInput = estimateRequestInput(messages, baseSystemPrompt, effectiveTools, requestContext)
       let rawTokens = calibrateInputTokens(rawEstimatedInput, promptCalibrationAnchor, this.llm.model) + outputReservation
       const ensureArchiveRecoveryToolLoaded = (): boolean => {
-        if (ctx.modelCaps?.toolCalling === false || ctx.tools.has?.('search_history') !== true) return false
+        if (
+          ctx.modelCaps?.toolCalling === false
+          || ctx.tools.has?.('search_history') !== true
+          || ctx.tools.executionMode?.('search_history', {}) !== 'readonly'
+        ) return false
         if (toolList.some(tool => tool.name === 'search_history')) return false
         ctx.tools.loadForModel?.(['search_history'])
         const refreshed = ctx.tools.listForRequest?.() ?? ctx.tools.listForModel?.() ?? ctx.tools.list()
@@ -1731,9 +1736,14 @@ export class ReActStrategy implements LoopStrategy {
       if (!writeProjectionActive && Number.isFinite(effectiveBudget) && rawTokens > writeProjectionThreshold) {
         // Defer completed-write argument projection and past-read folding until context pressure rises,
         // avoiding mid-history rewrites and search_history schema churn on normal turns.
+        // Do not eagerly load search_history before projection confirms a trusted payload was projected.
         writeProjectionActive = true
-        ensureArchiveRecoveryToolLoaded()
         messages = await readCurrentModelHistory()
+        const refreshed = ctx.tools.listForRequest?.() ?? ctx.tools.listForModel?.() ?? ctx.tools.list()
+        if (refreshed.length !== toolList.length || refreshed.some((tool, idx) => tool.name !== toolList[idx]?.name)) {
+          toolList = refreshed
+          effectiveTools = toolList.filter(tool => tool.name !== 'ask_user' || askUserCount < maxAskUserCount)
+        }
         rawEstimatedInput = estimateRequestInput(messages, baseSystemPrompt, effectiveTools, requestContext)
         rawTokens = calibrateInputTokens(rawEstimatedInput, promptCalibrationAnchor, this.llm.model) + outputReservation
       }
@@ -2283,12 +2293,12 @@ export class ReActStrategy implements LoopStrategy {
       let reserveImageAnswerId = false
       const persistPartial = async (status: 'failed' | 'cancelled', stopReason: string,
         responseDiagnostics?: Record<string, unknown>, recoveryIndex?: number,
-        recoveryKind: 'tool' | 'reasoning' | 'empty' = 'tool') => {
+        recoveryKind: 'tool' | 'reasoning' | 'empty' = 'tool', preserveAssistantId = false) => {
         if (partialSaved || (!response.content && !response.reasoningContent && !responseDiagnostics
           && !promptUsageReported && !completionUsageReported && !toolCallsMap.size)) return
         // Recoverable segments need independent IDs; the final reply still owns
         // the root assistant ID, and every physical request keeps its own usage.
-        const messageId = recoveryIndex !== undefined || reserveImageAnswerId ? uuidv4() : ctx.assistantMessageId ?? uuidv4()
+        const messageId = recoveryIndex !== undefined || reserveImageAnswerId || preserveAssistantId ? uuidv4() : ctx.assistantMessageId ?? uuidv4()
         const promptTokens = invocationPromptTokens()
         const completionTokens = invocationCompletionTokens()
         await appendRunHistory({ id: messageId, role: 'assistant', content: deferDependencyText ? '' : response.content, ...dependencyDraft(),
@@ -2319,9 +2329,9 @@ export class ReActStrategy implements LoopStrategy {
       let persistenceOutcomeReported = false
       let failureDiagnostic: string | undefined
       let rebudgetBeforeDispatch = false
-      const persistInterruptedPartial = async () => {
+      const persistInterruptedPartial = async (preserveAssistantId = false) => {
         if (partialSaved || partialPersistenceFailed) return
-        try { await persistPartial(ctx.signal?.aborted ? 'cancelled' : 'failed', ctx.signal?.aborted ? 'cancelled' : failureReason) }
+        try { await persistPartial(ctx.signal?.aborted ? 'cancelled' : 'failed', ctx.signal?.aborted ? 'cancelled' : failureReason, undefined, undefined, 'tool', preserveAssistantId) }
         catch (error) {
           partialPersistenceFailed = true
           ctx.logger.error({ err: error, failureReason }, 'Failed to persist interrupted model response')
@@ -2610,7 +2620,7 @@ export class ReActStrategy implements LoopStrategy {
           && !ctx.signal?.aborted && err?.name !== 'AbortError' && streamChunkCount > 0 && !hasPartialOrAnnouncedToolCall
           && !explicit413(err) && isRetryable(err) && !isContextOverflowError(err)
           && streamInterruptRecoveryAttempts < MAX_STREAM_INTERRUPT_RECOVERY_ATTEMPTS) {
-          await persistInterruptedPartial()
+          await persistInterruptedPartial(true)
           if (!partialPersistenceFailed) {
             streamInterruptRecoveryAttempts++
             ctx.logger.warn({ iteration, streamInterruptRecoveryAttempts, err: err instanceof Error ? err.message : String(err) },

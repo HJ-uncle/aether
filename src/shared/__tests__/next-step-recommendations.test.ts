@@ -37,7 +37,7 @@ import {
 import { replayMessages } from '../../renderer/src/core/engine/chat-history'
 import { restoreChatSnapshot, type ChatRecoverySnapshot } from '../../renderer/src/core/engine/chat-recovery'
 import { engineStorageKey } from '../../renderer/src/core/engine/source'
-import { sessionConnectionPresentation } from '../../renderer/src/features/conversation/shared/session-connection-presentation'
+import { sessionConnectionPresentation, shouldShowInitialTaskLoading } from '../../renderer/src/features/conversation/shared/session-connection-presentation'
 import { visibleQueueEntries } from '../../renderer/src/features/conversation/next-turn-queue'
 import type { NextTurnQueueState } from '../next-turn-queue'
 
@@ -348,6 +348,45 @@ test('sessionConnectionPresentation leaves initial connecting to the inline plac
     ready: true, sessionId: 'session-conn', source: 1,
     connection: { scope, phase: 'idle', failures: 0 }, active: false
   })).toBeNull()
+})
+
+test('shouldShowInitialTaskLoading hides inline placeholder when cache exists or reconciling is active', () => {
+  const scope = { source: 1, sessionId: 'session-loading', viewEpoch: 1 }
+  // 首次无缓存读取时显示「正在读取任务…」
+  expect(shouldShowInitialTaskLoading({
+    loading: true, launching: false, reconciling: false, hasMessages: false, connection: null
+  })).toBe(true)
+  expect(shouldShowInitialTaskLoading({
+    loading: false, launching: false, reconciling: false, hasMessages: false,
+    connection: { scope, phase: 'connecting', failures: 0 }
+  })).toBe(true)
+
+  // 已有缓存消息或正在同步最新内容时，不再显示「正在读取任务…」避免双重加载提示
+  expect(shouldShowInitialTaskLoading({
+    loading: false, launching: false, reconciling: true, hasMessages: true,
+    connection: { scope, phase: 'connecting', failures: 0 }
+  })).toBe(false)
+  expect(shouldShowInitialTaskLoading({
+    loading: false, launching: false, reconciling: false, hasMessages: true,
+    connection: { scope, phase: 'connecting', failures: 0 }
+  })).toBe(false)
+  expect(shouldShowInitialTaskLoading({
+    loading: false, launching: false, reconciling: true, hasMessages: false,
+    connection: { scope, phase: 'connecting', failures: 0 }
+  })).toBe(false)
+
+  // 首条发送中或已转入失败重试（由顶部故障条负责）时不显示内联占位
+  expect(shouldShowInitialTaskLoading({
+    loading: true, launching: true, reconciling: false, hasMessages: false, connection: null
+  })).toBe(false)
+  expect(shouldShowInitialTaskLoading({
+    loading: false, launching: false, reconciling: false, hasMessages: false,
+    connection: { scope, phase: 'connecting', failures: 1 }
+  })).toBe(false)
+  expect(shouldShowInitialTaskLoading({
+    loading: false, launching: false, reconciling: false, hasMessages: false,
+    connection: { scope, phase: 'retrying', failures: 1 }
+  })).toBe(false)
 })
 
 test('visibleQueueEntries ignores retained terminal, accepted, and recovery entries', () => {

@@ -87,7 +87,7 @@ describe('native office tool publication and artifact evidence', () => {
     const input = { operation: 'create', path: 'retry.pptx', expectedHash: 'missing', presentation }
     const rejected = await officeDocumentTool.execute(input, ctx)
     expect(rejected).toMatchObject({ success: false, error: 'OFFICE_FORMAT_FAILED', metadata: { fileMutationApplied: false } })
-    expect(JSON.parse(rejected.output).message).toContain('第 3 页含表格，要点数量 3/2，最多 2 条')
+    expect(JSON.parse(rejected.output).message).toContain('第 3 页表格最多附带 2 条要点，请拆页')
     expect(fs.existsSync(path.join(root, 'retry.pptx'))).toBe(false)
     expect(await store.list(ctx.tenantId, ctx.sessionId)).toHaveLength(0)
     expect(fs.readdirSync(root).filter(name => name.startsWith('.aether-office-'))).toEqual([])

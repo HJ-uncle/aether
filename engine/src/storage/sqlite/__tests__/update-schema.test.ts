@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { closeDb, getDb, initDb, peekAppliedSchema } from '../db.js'
+import { closeDb, COORDINATION_ENGINE_SCHEMA_VERSION, FULL_ENGINE_SCHEMA_VERSION, getDb, initDb, peekAppliedSchema } from '../db.js'
 
 const root = resolve('.e2e-tmp/update-schema')
 let fixture: string
@@ -29,17 +29,17 @@ it('publishes only a successful migration on the current SQLite epoch', async ()
   expect(peekAppliedSchema(db)).toBeNull()
   await db.execute('DROP TABLE conversations')
   await initDb()
-  expect(peekAppliedSchema(db)).toEqual({ engineSchema: 46, engineProfile: 'full' })
+  expect(peekAppliedSchema(db)).toEqual({ engineSchema: FULL_ENGINE_SCHEMA_VERSION, engineProfile: 'full' })
   expect((await db.execute('PRAGMA table_info(agents)')).rows.some(row => row.name === 'reasoning_effort')).toBe(true)
   vi.stubEnv('AETHER_SQLITE_SCHEMA', 'coordination-only')
-  expect(peekAppliedSchema(db)).toEqual({ engineSchema: 46, engineProfile: 'full' })
+  expect(peekAppliedSchema(db)).toEqual({ engineSchema: FULL_ENGINE_SCHEMA_VERSION, engineProfile: 'full' })
   db.reconnect()
   expect(peekAppliedSchema(db)).toBeNull()
   await closeDb()
   const next = getDb()
   expect(peekAppliedSchema(next)).toBeNull()
   await initDb()
-  expect(peekAppliedSchema(next)).toEqual({ engineSchema: 46, engineProfile: 'coordination-only' })
+  expect(peekAppliedSchema(next)).toEqual({ engineSchema: COORDINATION_ENGINE_SCHEMA_VERSION, engineProfile: 'coordination-only' })
   expect(peekAppliedSchema(db)).toBeNull()
   await closeDb()
   expect(peekAppliedSchema(next)).toBeNull()

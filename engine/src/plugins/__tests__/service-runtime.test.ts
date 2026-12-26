@@ -334,7 +334,12 @@ describe('isolated Node plugin execution', () => {
     `)
     const text = 'large-input-result'.repeat(180000)
     const result = await runPlugin(snapshot, 'echo', { text }, { timeoutMs: 0, maxInputBytes: 0, maxOutputBytes: 0, maxStderrBytes: 0 })
-    expect(result.result).toEqual({ text, flags: ['--disable-proto=throw', '--no-addons'] })
+    const payload = result.result as { text: string; flags: string[] }
+    expect(payload.text).toBe(text)
+    expect(payload.flags.slice(0, 2)).toEqual(['--disable-proto=throw', '--no-addons'])
+    expect(payload.flags).toHaveLength(4)
+    expect(payload.flags[2]).toBe('--import')
+    expect(payload.flags[3]).toMatch(/^data:text\/javascript;base64,[A-Za-z0-9+/=]+$/)
     expect(result.artifacts).toHaveLength(17)
     expect(result.artifacts.every(artifact => artifact.content.length === 256 * 1024)).toBe(true)
     expect(result.stderrTruncated).toBe(true)

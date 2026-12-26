@@ -25,7 +25,7 @@
 .extension-page__pool { position: relative; display: flex; flex: 1; min-width: 0; min-height: 0; width: 100%; height: 100%; }
 .extension-page__pool-item { display: flex; flex: 1; min-width: 0; min-height: 0; width: 100%; height: 100%; }
 .extension-page__pool-item--hidden { display: none; }
-.jit-consent__backdrop { position: fixed; inset: 0; z-index: var(--z-fullscreen); display: grid; place-items: center; padding: 20px; background: color-mix(in srgb, var(--bg-app) 68%, transparent); backdrop-filter: blur(4px); }
+.jit-consent__backdrop { position: fixed; inset: 0; z-index: var(--z-fullscreen); display: grid; place-items: center; padding: 20px; background: color-mix(in srgb, var(--bg-app) 68%, transparent); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
 .jit-consent__backdrop[data-motion-state] { translate: none; }
 .jit-consent__backdrop[data-motion-state] > .jit-consent__dialog { translate: none; scale: 1; transition: translate var(--motion-enter) var(--motion-ease), scale var(--motion-enter) var(--motion-ease); }
 .jit-consent__backdrop:is([data-motion-state='entering'], [data-motion-state='closing']) > .jit-consent__dialog { translate: 0 6px; scale: 0.98; }

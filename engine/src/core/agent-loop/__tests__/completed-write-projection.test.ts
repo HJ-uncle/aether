@@ -39,7 +39,7 @@ function fixture(kind: Case) {
   // Pressure-gated projection activates once request input exceeds 75% of budget;
   // keep a tight budget for pressure cases (still large enough to accommodate
   // restored original args on closeout) and a spacious budget for low-pressure checks.
-  const tokenBudget = kind === 'write-low-pressure' ? 200_000 : 18_000
+  const tokenBudget = kind === 'write-low-pressure' ? 200_000 : kind === 'recovery' ? 20_000 : 18_000
   const ctx = { tenantId: 'completed-write', sessionId: 'projection', rootRunId: 'run', turnId: 'turn', toolProfile: 'general',
     tokenBudget, workspaceDir: '/completed-write-test', memoryScopes: [], tools: registry,
     history: { append: vi.fn(async (message: Message) => { persisted.push(message); return message.id ?? 'saved' }),
@@ -114,8 +114,8 @@ describe('completed payload projection through real ReAct dispatch', () => {
     expect(result.metadata.success).toBe(true)
     const page = JSON.parse(result.content as string).messages[0]
     expect(page.contentSource).toBe('tool_arguments')
-    expect(page.content).toBe(JSON.stringify(writeArgs).slice(0, 2000))
-    expect(page.nextContentOffset).toBe(2000)
+    expect(page.content).toBe(JSON.stringify(writeArgs).slice(0, 16_000))
+    expect(page.nextContentOffset).toBe(16_000)
     expect(page.content).not.toContain('Historical write payload omitted')
   })
 

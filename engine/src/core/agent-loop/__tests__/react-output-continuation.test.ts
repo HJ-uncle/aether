@@ -5,6 +5,7 @@ import { RequestBudget } from '../../subagent/budget.js'
 import type { RunOutcome } from '../../subagent/types.js'
 import { ReActStrategy, type ReActOptions } from '../react.js'
 import { estimateRequestInput } from '../finalization.js'
+import { fitOutputCap } from '../../context-budget.js'
 import { runInNewContext } from 'node:vm'
 
 vi.mock('../../../storage/todo/index.js', () => ({ TodoStore: class { async list() { return [] } } }))
@@ -141,7 +142,7 @@ describe('single-response output limit continuation', () => {
   it('stops repeated reasoning-only truncations at the explicitly configured iteration boundary', async () => {
     const f = fixture()
     f.llm.stream = vi.fn(async function* () { yield { done: true, reasoningContent: 'unfinished reasoning', finishReason: 'length' as const } })
-    await f.run({ maxIterations: 3 })
+    await f.run({ maxIterations: 3, finalizeOnLimit: false })
     expect(f.llm.stream).toHaveBeenCalledTimes(3)
     expect(f.outcomes.at(-1)).toMatchObject({ status: 'failed', stopReason: 'output_limit' })
   })
@@ -199,7 +200,7 @@ describe('single-response output limit continuation', () => {
       yield { done: true, content: 'completed evidence', finishReason: 'length' as const, promptTokens: 99_000, completionTokens: 1_000 }
     })
     await f.run()
-    expect(f.llm.stream).toHaveBeenCalledTimes(2)
+    expect(f.llm.stream).toHaveBeenCalledTimes(1)
     expect(budget.snapshot).toMatchObject({ charged: 100_000, reserved: 0, remaining: 0 })
     expect(f.outcomes.at(-1)).toMatchObject({ status: 'failed', stopReason: 'budget', partialOutput: 'completed evidence',
       error: { code: 'TOKEN_BUDGET_EXCEEDED' } })
@@ -217,7 +218,7 @@ describe('single-response output limit continuation', () => {
     })
     let calls = 0
     f.llm.stream = vi.fn(async function* (messages, options) {
-      expect(options!.requestInputTokenEstimate! + options!.maxTokens!).toBe(6_000)
+      expect(options!.maxTokens).toBe(fitOutputCap({ contextWindow: 6_000, estimatedInputTokens: options!.requestInputTokenEstimate! }).maxTokens)
       if (++calls === 1) yield { done: true, content: firstPart, finishReason: 'length' as const }
       else {
         expect(messages[0].content).toContain('FINAL_ANCHOR=43')

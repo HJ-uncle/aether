@@ -16,14 +16,13 @@ describe('knowledge reading runtime context', () => {
     expect(await buildKnowledgeReadContext('other', ['base'], true)).not.toContain('笑话集')
   })
 
-  it('explains a missing selection without confusing a search miss with an empty library', async () => {
-    const context = await buildKnowledgeReadContext('owner', [], false)
-    expect(context).toContain('没有显式选择')
-    expect(context).toContain('不能据此断言知识库为空')
+  it('omits empty selections and avoids confusing a search miss with an empty library', async () => {
+    expect(await buildKnowledgeReadContext('owner', [], false)).toBe('')
     const management = await buildKnowledgeReadContext('owner', null, true)
     expect(management).toContain('先使用 knowledge_list')
+    expect(management).toContain('不能据此断言知识库为空')
     expect(management).not.toContain('请用户重新选择')
-    expect(await buildKnowledgeReadContext('owner', [], true)).toContain('没有显式选择')
+    expect(await buildKnowledgeReadContext('owner', [], true)).toBe('')
   })
 
   it('excludes reference identifiers and metadata from automatic retrieval terms', () => {

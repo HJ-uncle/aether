@@ -16,6 +16,7 @@ import type { Terminal } from '@xterm/xterm'
 import type { FitAddon } from '@xterm/addon-fit'
 import type { TerminalDataEvent, TerminalExitInfo } from '@shared/ipc'
 import { toast } from '@renderer/core/toast'
+import { readClipboardText } from '@renderer/core/clipboard'
 import { getSettings, getSnapshot } from '@renderer/core/engine/client'
 import { engineConnectionKey, engineStorageKey, getEngineSource, getEngineStorageKey, sessionStorageKey } from '@renderer/core/engine/source'
 import { ipcErrorMessage } from '@renderer/core/ipc-error'
@@ -205,7 +206,7 @@ export async function pasteTerminalClipboard(id: string): Promise<void> {
     return
   }
   try {
-    const text = await navigator.clipboard.readText()
+    const text = await readClipboardText()
     // Reading the OS clipboard is asynchronous. Never redirect a pending paste
     // into a newly selected tab, or write to a disposed terminal.
     if (state.activeId !== id || !state.sessions.includes(session) || isSessionDead(id) || !session.term.element?.getClientRects().length) {

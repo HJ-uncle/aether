@@ -9,6 +9,7 @@ import type { GraphicsMode, VisualEffects } from '@shared/graphics'
 import { Icon } from '@renderer/ui/icons'
 import { InlineNotice } from '@renderer/ui/InlineNotice'
 import { Popover } from '@renderer/ui/Popover'
+import { wasDismissedByOverlay } from '@renderer/ui/overlay'
 import { AccentColorPicker } from './AccentColorPicker'
 import {
   SettingsGroup,
@@ -262,8 +263,8 @@ export function AppearanceSettingsView(): JSX.Element {
                   aria-label="编辑自定义强调色"
                   aria-haspopup="dialog"
                   aria-expanded={pickerOpen}
-                  onMouseDown={(event) => event.stopPropagation()}
                   onClick={(event) => {
+                    if (wasDismissedByOverlay(event.nativeEvent)) return
                     openerRef.current = event.currentTarget
                     if (pickerOpen) cancelPicker()
                     else openPicker()
@@ -299,7 +300,13 @@ export function AppearanceSettingsView(): JSX.Element {
             <span className="appearance-render-status" role="status">
               <span>当前渲染</span>
               <strong>
-                {graphics ? (graphics.hardwareAcceleration ? '硬件加速' : '软件渲染') : '正在检测…'}
+                {graphics
+                  ? graphics.hardwareAcceleration
+                    ? graphics.nativeMaterial === 'mica' && !graphics.opaqueSurface
+                      ? '硬件加速 · Mica'
+                      : '硬件加速 · 实色'
+                    : '软件渲染'
+                  : '正在检测…'}
               </strong>
             </span>
           </span>
@@ -395,7 +402,7 @@ export function AppearanceSettingsView(): JSX.Element {
             <div>
               <dt>系统适配</dt>
               <dd>
-                软件渲染或系统要求减少透明度时，实际效果使用实色。自定义强调色会随主题调整明度以保持可读性。
+                Windows 11 22H2 及以上且启用硬件加速时，窗口外框与侧栏默认使用系统原生 Mica 材质；软件渲染、实色模式、旧系统或减少透明度时自动回退为实色。自定义强调色会随主题调整明度以保持可读性。
               </dd>
             </div>
           </dl>

@@ -6,6 +6,7 @@ import type { AgentContext, Tool } from '../../core/agent-context/types.js'
 import { resolvePluginCreateInput } from '../create-input.js'
 import { createPluginManagementTools } from '../management-tools.js'
 import { runPlugin } from '../runtime.js'
+import { pluginWorkerPool } from '../worker-pool.js'
 import { PluginService } from '../service.js'
 import * as templates from '../templates.js'
 import type { CreatePluginInput, PluginRecord } from '../types.js'
@@ -21,8 +22,9 @@ beforeEach(() => {
   vi.stubEnv('DATA_DIR', path.join(root, 'state', 'agent.db'))
   vi.stubEnv('DEFAULT_SECURITY_MODE', 'standard')
 })
-afterEach(() => {
+afterEach(async () => {
   vi.restoreAllMocks(); vi.unstubAllEnvs()
+  await pluginWorkerPool.stopAll()
   if (path.dirname(root) !== fixtures || !path.basename(root).startsWith('case-')) throw new Error('Unsafe template fixture cleanup')
   function removeOwned(directory: string): void {
     if (fs.lstatSync(directory).isSymbolicLink()) throw new Error('Refusing linked template fixture cleanup')

@@ -1,6 +1,6 @@
 // Real Fastify + SQLite: duplicate saves, deleted identity reuse and concurrent admission.
 import Fastify, { type FastifyInstance } from 'fastify'
-import { createClient, type Client } from '@libsql/client'
+import { type Client } from '@libsql/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as database from '../../../../storage/sqlite/db.js'
 import { ModelsStore } from '../../../../storage/sqlite/models.js'
@@ -8,6 +8,10 @@ import { LocalSqliteProcessClient } from '../../../../storage/sqlite/local-proce
 import { up as modelSchema } from '../../../../storage/sqlite/migrations/007_add_models_management.js'
 import { up as capabilitySchema } from '../../../../storage/sqlite/migrations/014_add_model_capabilities.js'
 import { up as apiFormatSchema } from '../../../../storage/sqlite/migrations/032_add_model_api_format.js'
+import { up as modelKindSchema } from '../../../../storage/sqlite/migrations/040_model_kind.js'
+import { up as imageHostModelSchema } from '../../../../storage/sqlite/migrations/041_image_host_model.js'
+import { up as imageHeadersSchema } from '../../../../storage/sqlite/migrations/042_model_image_headers.js'
+import { up as multimodalSchema } from '../../../../storage/sqlite/migrations/043_multimodal_models.js'
 import { modelsRoutes } from '../models.js'
 
 vi.hoisted(() => { process.env.ENCRYPTION_KEY = 'a1'.repeat(32) })
@@ -19,11 +23,15 @@ let app: FastifyInstance
 let store: ModelsStore
 
 beforeEach(async () => {
-  db = createClient({ url: 'file::memory:' })
+  db = new LocalSqliteProcessClient({ url: 'file::memory:' })
   vi.spyOn(database, 'getDb').mockReturnValue(db)
   await modelSchema(db)
   await capabilitySchema(db)
   await apiFormatSchema(db)
+  await modelKindSchema(db)
+  await imageHostModelSchema(db)
+  await imageHeadersSchema(db)
+  await multimodalSchema(db)
   store = new ModelsStore()
   app = Fastify()
   app.decorateRequest('authContext', null)
@@ -153,6 +161,10 @@ describe('model identity writes', () => {
     await modelSchema(db)
     await capabilitySchema(db)
     await apiFormatSchema(db)
+    await modelKindSchema(db)
+    await imageHostModelSchema(db)
+    await imageHeadersSchema(db)
+    await multimodalSchema(db)
     const first = await create()
     expect(first.statusCode).toBe(200)
     const id = first.json().data.id

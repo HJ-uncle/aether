@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { auditRetentionPolicyFromEnvironment, startAuditMaintenance } from '../audit-maintenance.js'
 
+beforeEach(() => { vi.stubEnv('AUDIT_MAINTENANCE_ENABLED', 'true') })
 afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs() })
 
 describe('audit maintenance lifecycle', () => {

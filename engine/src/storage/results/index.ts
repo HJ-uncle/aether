@@ -11,7 +11,7 @@ import { workspaceManager } from '../../workspace/index.js'
 import { getDb } from '../sqlite/db.js'
 import { rootRunStore } from '../root-runs/index.js'
 import { sessionMediaAssets } from '../media-assets/index.js'
-import { withHistoryLock } from '../conversation/serialization.js'
+import { withSessionHistoryLock } from '../conversation/serialization.js'
 import { resultAssetIsBinary, resultAssetMimeType } from './content-type.js'
 import { ImageThumbnailCache, ImageThumbnailError, supportsThumbnailMime, type StoredImageThumbnail } from './image-thumbnail.js'
 import { resultImageExtension, resultToolImages } from './tool-images.js'
@@ -483,7 +483,7 @@ export class FinalResultStore {
       await this.rememberSource(scope.tenantId, scope.sessionId, item.assetId, sourceChangeId)
       items.push(item)
     }
-    await withHistoryLock(scope.tenantId, async () => {
+    await withSessionHistoryLock(scope.tenantId, scope.sessionId, async () => {
       ownedScope(ctx)
       const run = await rootRunStore.get(scope.tenantId, scope.runId)
       ownedScope(ctx)
@@ -545,7 +545,7 @@ export class FinalResultStore {
         sha256: digest(ref.bytes), kind: 'image', ...(ref.sourceImage ? { sourceImage: { ...ref.sourceImage } } : {}), ...(ref.sourceAttachment ? {sourceAttachment:{...ref.sourceAttachment}} : {}) }
       await this.saveBytes(scope.tenantId, ref.bytes, input); inputItems.push(input)
     }
-    return withHistoryLock(scope.tenantId,async()=>{
+    return withSessionHistoryLock(scope.tenantId, scope.sessionId, async () => {
       const run = await rootRunStore.get(scope.tenantId,scope.runId)
       ownedScope(ctx)
       if (!run || run.status !== 'running' || run.sessionId !== scope.sessionId || run.turnId !== scope.turnId || run.attemptId !== scope.attemptId) throw new Error('Final result attempt is no longer active')
@@ -603,7 +603,7 @@ export class FinalResultStore {
     if (!verified || verified.sha256 !== item.sha256 || verified.sizeBytes !== item.size) {
       throw new Error('Generated media asset integrity check failed')
     }
-    return withHistoryLock(scope.tenantId, async () => {
+    return withSessionHistoryLock(scope.tenantId, scope.sessionId, async () => {
       ownedScope(ctx)
       const run = await rootRunStore.get(scope.tenantId, scope.runId)
       if (!run || run.status !== 'running' || run.sessionId !== scope.sessionId || run.turnId !== scope.turnId || run.attemptId !== scope.attemptId) {
@@ -639,7 +639,7 @@ export class FinalResultStore {
   async prepareMedia(ctx: AgentContext, assistantMessageId: string): Promise<FinalResult> {
     const scope = ownedScope(ctx), db = this.db
     await ready(db)
-    return withHistoryLock(scope.tenantId, async () => {
+    return withSessionHistoryLock(scope.tenantId, scope.sessionId, async () => {
       ownedScope(ctx)
       const run = await rootRunStore.get(scope.tenantId, scope.runId)
       ownedScope(ctx)
@@ -670,7 +670,7 @@ export class FinalResultStore {
     if (!ctx.rootRunId || !ctx.turnId || ctx.parentSessionId || !ctx.executionOwner) return undefined
     const scope = ownedScope(ctx), db = this.db
     await ready(db)
-    return withHistoryLock(scope.tenantId, async () => {
+    return withSessionHistoryLock(scope.tenantId, scope.sessionId, async () => {
       ownedScope(ctx)
       const run = await rootRunStore.get(scope.tenantId, scope.runId)
       if (!run || run.status !== 'running' || run.sessionId !== scope.sessionId || run.turnId !== scope.turnId || run.attemptId !== scope.attemptId) throw new Error('Final result attempt is no longer active')
@@ -735,7 +735,7 @@ export class FinalResultStore {
   async discardUnpublishedImage(ctx: Pick<AgentContext, 'tenantId' | 'sessionId'>, runId: string, attemptId: string): Promise<boolean> {
     const db = this.db
     await ready(db)
-    return withHistoryLock(ctx.tenantId, async () => {
+    return withSessionHistoryLock(ctx.tenantId, ctx.sessionId, async () => {
       const run = await rootRunStore.get(ctx.tenantId, runId)
       if (!run || run.sessionId !== ctx.sessionId || run.attemptId !== attemptId || run.status === 'succeeded') return false
       const args = [ctx.tenantId, ctx.sessionId, runId, attemptId]

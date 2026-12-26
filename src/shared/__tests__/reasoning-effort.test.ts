@@ -114,4 +114,50 @@ describe('reasoning-effort contract and frontend round-trip', () => {
       supportedReasoningEfforts: null,
     })
   })
+
+  test('pre-fills default or reported supportedReasoningEfforts without creating redundant overrides', () => {
+    const fresh = initialModelForm()
+    expect(fresh.supportedReasoningEfforts).toBe('low, high, max')
+    expect(newModelOverrides(fresh)?.supportedReasoningEfforts).toBeUndefined()
+    expect(newModelOverrides({ ...fresh, supportedReasoningEfforts: 'low, high, max, xhigh' })).toMatchObject({
+      supportedReasoningEfforts: ['low', 'high', 'max', 'xhigh'],
+    })
+
+    const bare: EngineModel = {
+      id: 'm-bare',
+      tenantId: 't1',
+      provider: 'openai',
+      modelId: 'gpt-5.4',
+      baseUrl: 'https://api.openai.com/v1',
+      isEnabled: true,
+      createdAt: 1,
+      updatedAt: 1,
+      resolvedCapabilities: { vision: true, thinking: true, toolCalling: true },
+      capabilityOverrides: null,
+    }
+    const bareForm = initialModelForm(bare)
+    expect(bareForm.supportedReasoningEfforts).toBe('low, high, max')
+    expect(buildChatCapabilityPatch(bare, bareForm)).toEqual({})
+    expect(buildChatCapabilityPatch(bare, { ...bareForm, supportedReasoningEfforts: 'low, high, max, xhigh' })).toEqual({
+      supportedReasoningEfforts: ['low', 'high', 'max', 'xhigh'],
+    })
+    expect(buildChatCapabilityPatch(bare, { ...bareForm, supportedReasoningEfforts: '' })).toEqual({})
+
+    const reported: EngineModel = {
+      ...bare,
+      id: 'm-reported',
+      resolvedCapabilities: {
+        vision: true,
+        thinking: true,
+        toolCalling: true,
+        supportedReasoningEfforts: ['low', 'xhigh'],
+      },
+    }
+    const reportedForm = initialModelForm(reported)
+    expect(reportedForm.supportedReasoningEfforts).toBe('low, xhigh')
+    expect(buildChatCapabilityPatch(reported, reportedForm)).toEqual({})
+    expect(buildChatCapabilityPatch(reported, { ...reportedForm, supportedReasoningEfforts: 'low, high, max' })).toEqual({
+      supportedReasoningEfforts: ['low', 'high', 'max'],
+    })
+  })
 })

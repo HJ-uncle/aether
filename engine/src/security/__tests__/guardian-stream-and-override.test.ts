@@ -71,7 +71,7 @@ describe('P5-3: Guardian live review stream events, projection snapshot, overrid
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aether-p53-guardian-'))
     prevDataDir = process.env.DATA_DIR
     process.env.DATA_DIR = path.join(tmpDir, 'agent.db')
-    closeDb()
+    await closeDb()
     await initDb()
     resetGuardianConfigCache()
     clearSecurityMode(TENANT, SESSION)
@@ -82,10 +82,10 @@ describe('P5-3: Guardian live review stream events, projection snapshot, overrid
     vi.useRealTimers()
     clearSecurityMode(TENANT, SESSION)
     resetGuardianConfigCache()
-    closeDb()
+    await closeDb()
     if (prevDataDir === undefined) delete process.env.DATA_DIR
     else process.env.DATA_DIR = prevDataDir
-    fs.rmSync(tmpDir, { recursive: true, force: true })
+    fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   })
 
   it('emits phase=started immediately during a 3s delayed mock Guardian review and preserves started/completed in CurrentTurnProjection.snapshot()', async () => {

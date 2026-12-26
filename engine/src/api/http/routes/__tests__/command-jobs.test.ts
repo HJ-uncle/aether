@@ -367,11 +367,15 @@ describe('D7 command job HTTP and history lifecycle', () => {
         const { resolveWorkspaceSandboxCache } = await import('../../../../core/sandbox/extension-policy.js')
         const { tmpDir } = resolveWorkspaceSandboxCache({ kind: 'command', workspaceRoot: cwd })
         const { computeWindowsAppContainerProfileName } = await import('../../../../core/sandbox/windows-adapter.js')
-        const profile = computeWindowsAppContainerProfileName('workspace-write', cwd)!
+        const profile = computeWindowsAppContainerProfileName('workspace-write', cwd)
         const local = path.join(tmpDir, 'appdata-local')
         expect(env).toMatchObject({ home: tmpDir, automatic: 'false' })
         // AppContainer can project LOCALAPPDATA into the profile's own AC subdirectory.
-        expect([local, path.join(local, 'Packages', profile, 'AC')]).toContain(env.local)
+        if (profile) {
+          expect([local, path.join(local, 'Packages', profile, 'AC')]).toContain(env.local)
+        } else {
+          expect(typeof env.local === 'string' && (env.local === local || env.local.startsWith(path.join(local, 'Packages') + path.sep))).toBe(true)
+        }
       } else {
         expect(env.home).toBe(cwd)
         if (process.platform === 'win32') expect(env).toMatchObject({ local: process.env.LOCALAPPDATA ?? null, automatic: 'false' })

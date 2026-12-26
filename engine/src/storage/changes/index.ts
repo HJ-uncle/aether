@@ -495,6 +495,16 @@ export class ChangeStore {
     return rows.rows.length > 0
   }
 
+  /** Indexed metadata-only count for lock-free session status reconciliation. */
+  async count(tenantId: string, sessionId: string): Promise<number> {
+    await this.ensureTable()
+    const res = await this.db.execute({
+      sql: 'SELECT COUNT(*) AS n FROM file_changes WHERE tenant_id=? AND session_id=?',
+      args: [tenantId, sessionId],
+    })
+    return Number(res.rows[0]?.n ?? 0)
+  }
+
   /** Complete server-side scope; UI pagination must never define what "all" means. */
   async list(tenantId: string, sessionId: string, status?: ChangeStatus, createdAfter?: number): Promise<FileChange[]> {
     await this.ensureTable()

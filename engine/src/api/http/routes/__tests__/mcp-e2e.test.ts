@@ -21,13 +21,16 @@ let root: string
 let app: FastifyInstance
 let oldConfig: string | undefined
 let oldGlobal: string | undefined
+let oldAuth: string | undefined
 
 beforeEach(async () => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'aether-mcp-e2e-'))
   oldConfig = process.env.MCP_CONFIG_PATH
   oldGlobal = process.env.AETHER_GLOBAL_DIR
+  oldAuth = process.env.AUTH_ENABLED
   process.env.MCP_CONFIG_PATH = path.join(root, 'mcp.json')
   process.env.AETHER_GLOBAL_DIR = path.join(root, 'global')
+  process.env.AUTH_ENABLED = 'false'
   app = Fastify()
   await app.register(mcpRoutes)
 })
@@ -38,6 +41,8 @@ afterEach(async () => {
   else process.env.MCP_CONFIG_PATH = oldConfig
   if (oldGlobal === undefined) delete process.env.AETHER_GLOBAL_DIR
   else process.env.AETHER_GLOBAL_DIR = oldGlobal
+  if (oldAuth === undefined) delete process.env.AUTH_ENABLED
+  else process.env.AUTH_ENABLED = oldAuth
   fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 })
 })
 

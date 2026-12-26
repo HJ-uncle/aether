@@ -179,21 +179,22 @@ export function ResourcePicker({
   useEffect(() => {
     const onPointerDown = (event: PointerEvent): void => {
       if (!isMotionInteractive(rootRef.current)) return
-      // The shared layer dismisses on mousedown; closing here first would let
+      // The shared layer dismisses on pointerdown; closing here first would let
       // that same gesture fall through to its parent layer a moment later.
       if (rootRef.current?.closest('[data-overlay-id]')) return
-      if (rootRef.current?.contains(event.target as Node)) return
+      const path = typeof event.composedPath === 'function' ? event.composedPath() : []
+      if (rootRef.current && (path.includes(rootRef.current) || (event.target instanceof Node && rootRef.current.contains(event.target)))) return
       onClose()
     }
     const onViewportChange = (): void => { if (isMotionInteractive(rootRef.current)) onClose() }
     // CompletionPopover repositions on ancestor scrolling and dismisses only
     // when the composer is actually clipped out of view. Conversation follow-up
     // scrolling must not close a menu that is still visible beside the composer.
-    document.addEventListener('pointerdown', onPointerDown)
+    document.addEventListener('pointerdown', onPointerDown, true)
     window.addEventListener('resize', onViewportChange)
     window.addEventListener('blur', onViewportChange)
     return () => {
-      document.removeEventListener('pointerdown', onPointerDown)
+      document.removeEventListener('pointerdown', onPointerDown, true)
       window.removeEventListener('resize', onViewportChange)
       window.removeEventListener('blur', onViewportChange)
     }

@@ -170,14 +170,9 @@
   gap: 12px;
 }
 
-/* Override cross-page .btn baseline inside the inspector-style library surface. */
+/* Add icon/label spacing to the shared 28px .btn--sm baseline inside the library surface. */
 .material-library .btn--sm,
 .material-asset-dialog .btn--sm {
-  min-height: 28px;
-  height: 28px;
-  padding: 0 10px;
-  border-radius: 8px;
-  font-size: 12px;
   gap: 5px;
 }
 

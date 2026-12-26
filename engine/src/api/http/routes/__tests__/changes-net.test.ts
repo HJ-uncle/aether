@@ -320,9 +320,13 @@ describe('pending changes represent final byte differences', () => {
       await store.record('restart', { sessionId: 'restart', path: file, kind: 'delete', oldContent: 'temporary', newContent: null });
       const visible = path.join(root, 'visible.txt'); fs.writeFileSync(visible, 'visible');
       await store.record('restart', { sessionId: 'restart', path: visible, kind: 'write', oldContent: null, newContent: 'visible' });`
-    const run = (script: string) => JSON.parse(execFileSync(process.execPath, ['--import', 'tsx', '--input-type=module', '--eval', imports + script + result], {
-      encoding: 'utf8', timeout: 30_000, windowsHide: true, env: { ...process.env, AETHER_ASSOCIATED_DB: path.join(fixture, 'history.db'), DATA_DIR: path.join(fixture, 'history.db') }
-    }).trim())
+    const run = (script: string) => {
+      const probe = path.join(fixture, 'restart-probe.mts')
+      fs.writeFileSync(probe, imports + script + result)
+      return JSON.parse(execFileSync(process.execPath, ['--import', 'tsx', probe], {
+        encoding: 'utf8', timeout: 30_000, windowsHide: true, env: { ...process.env, AETHER_ASSOCIATED_DB: path.join(fixture, 'history.db'), DATA_DIR: path.join(fixture, 'history.db') }
+      }).trim())
+    }
     const before = run(seed)
     const after = run('')
     expect(after).toEqual(before)

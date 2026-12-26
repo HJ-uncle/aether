@@ -30,9 +30,13 @@ function git(cwd: string, args: string[]) { return execFileSync('git', ['-C', cw
 function init(cwd: string) { fs.mkdirSync(cwd, { recursive: true }); git(cwd, ['init','-b','main']); git(cwd,['config','user.name','Fixture']); git(cwd,['config','user.email','fixture@example.invalid']); git(cwd,['config','commit.gpgSign','false']); git(cwd,['config','core.autocrlf','false']); fs.writeFileSync(path.join(cwd,'tracked.txt'),'initial\n');git(cwd,['add','-A']);git(cwd,['commit','-m','initial']) }
 async function mutation(op: string, fields: Record<string,unknown> = {}, sessionId = 'session') { const snapshot=holder.manager!.getBindingSnapshot(ctx(sessionId));return (await app.inject({method:'POST',url:'/git/action',payload:{sessionId,expectedRoot:snapshot.root,bindingEpoch:snapshot.epoch,op,...fields}})).json() }
 function newProcess(script: string) {
-  const managerUrl=pathToFileURL(path.join(process.env.AETHER_GIT_TEST_COMPILED_ROOT ?? path.resolve('../owned-compiled'),'workspace/manager.js')).href
-  const result=spawnSync(process.execPath,['--input-type=module','--eval',`import {WorkspaceManager} from ${JSON.stringify(managerUrl)};const m=new WorkspaceManager(process.env.WORKSPACE_ROOT),ctx={tenantId:'default',sessionId:'session'};${script}`],{cwd:path.resolve('.'),env:env(),encoding:'utf8',windowsHide:true,timeout:15000})
-  expect(result.error).toBeUndefined();expect(result.status,result.stderr).toBe(0);return JSON.parse(result.stdout.trim().split(/\r?\n/).at(-1)!)
+  const compiledCandidate = path.join(process.env.AETHER_GIT_TEST_COMPILED_ROOT ?? path.resolve('../owned-compiled'), 'workspace/manager.js')
+  const useCompiled = fs.existsSync(compiledCandidate)
+  const managerUrl = pathToFileURL(useCompiled ? compiledCandidate : path.resolve('src/workspace/manager.ts')).href
+  const scriptPath = path.join(fixture, `new-process-${randomUUID()}.${useCompiled ? 'mjs' : 'mts'}`)
+  fs.writeFileSync(scriptPath, `import {WorkspaceManager} from ${JSON.stringify(managerUrl)};const m=new WorkspaceManager(process.env.WORKSPACE_ROOT),ctx={tenantId:'default',sessionId:'session'};${script}`)
+  const result = spawnSync(process.execPath, useCompiled ? [scriptPath] : ['--import', 'tsx', scriptPath], { cwd: path.resolve('.'), env: env(), encoding: 'utf8', windowsHide: true, timeout: 15000 })
+  expect(result.error).toBeUndefined(); expect(result.status, result.stderr).toBe(0); return JSON.parse(result.stdout.trim().split(/\r?\n/).at(-1)!)
 }
 beforeEach(async()=>{
   fixture=path.resolve('.e2e-tmp','git-binding-'+randomUUID());const privateRoot=path.join(fixture,'private'),projects=path.join(fixture,'projects');a=path.join(projects,'a');b=path.join(projects,'b');state=path.join(fixture,'state','bindings.json');fs.mkdirSync(privateRoot,{recursive:true});init(a);init(b)

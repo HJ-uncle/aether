@@ -33,8 +33,10 @@ if (values.help) {
     } finally { native.close() }
   } else {
     const db = new LocalSqliteProcessClient({ url: 'file:' + database.replaceAll('\\', '/') })
+    let before: Awaited<ReturnType<typeof getHistoryMaintenanceStorageStats>>
+    let after: Awaited<ReturnType<typeof getHistoryMaintenanceStorageStats>>
     try {
-      const before = await getHistoryMaintenanceStorageStats(db)
+      before = await getHistoryMaintenanceStorageStats(db)
       let afterId: string | undefined, more: boolean
       do {
         const result = await compactTerminalHistoryMaintenance(db, { afterId,
@@ -43,14 +45,27 @@ if (values.help) {
           ...(values['max-payload-bytes'] ? { maxPayloadBytes: Number(values['max-payload-bytes']) } : {}) })
         console.log(JSON.stringify({ mode: 'apply-batch', ...result })); afterId = result.afterId; more = result.hasMore
       } while (values.all && more)
-      if (values.vacuum) {
-        await db.execute('PRAGMA locking_mode=EXCLUSIVE')
-        await db.execute('BEGIN EXCLUSIVE'); await db.execute('COMMIT')
-        const checkpoint = (await db.execute('PRAGMA wal_checkpoint(TRUNCATE)')).rows[0]
-        if (checkpoint && Number(checkpoint.busy) !== 0) throw new Error('Database is busy; offline VACUUM was refused')
-        await db.execute('VACUUM')
+      if (!values.vacuum) {
+        after = await getHistoryMaintenanceStorageStats(db)
       }
-      console.log(JSON.stringify({ mode: 'applied', before, after: await getHistoryMaintenanceStorageStats(db), vacuum: !!values.vacuum }, null, 2))
     } finally { db.close(); await db.whenClosed() }
+    if (values.vacuum) {
+      // Offline VACUUM must run on a single native connection; LocalSqliteProcessClient
+      // keeps a separate read-only WAL connection that blocks locking_mode=EXCLUSIVE.
+      const native = new DatabaseSync(database)
+      try {
+        native.exec('PRAGMA locking_mode=EXCLUSIVE')
+        native.exec('BEGIN EXCLUSIVE; COMMIT')
+        const checkpoint = native.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get() as { busy?: number } | undefined
+        if (checkpoint && Number(checkpoint.busy) !== 0) throw new Error('Database is busy; offline VACUUM was refused')
+        native.exec('VACUUM')
+        const readonlyClient = { execute: async (statement: InStatement) => {
+          const sql = typeof statement === 'string' ? statement : statement.sql
+          return { rows: native.prepare(sql).all() }
+        } } as unknown as Client
+        after = await getHistoryMaintenanceStorageStats(readonlyClient)
+      } finally { native.close() }
+    }
+    console.log(JSON.stringify({ mode: 'applied', before, after: after!, vacuum: !!values.vacuum }, null, 2))
   }
 }

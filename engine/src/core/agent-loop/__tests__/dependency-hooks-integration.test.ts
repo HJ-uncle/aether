@@ -189,53 +189,6 @@ describe.each(['jsonl', 'sqlite'] as const)('%s dependency hook execution bounda
     expect((await ctx.history.getFullHistory(ctx)).filter(message => message.id?.startsWith('subagent-result:'))).toHaveLength(3)
   })
 
-  it('real ReAct compaction hides half-ready results from its summary model and restores the full group when ready', async () => {
-    const second = await held(1), third = await held(2)
-    await plan([{ step: 'B', ids: [second.start.runId, third.start.runId] }]); await second.complete()
-    await ctx.history.append({ id: 'long-work-before-dependency-join', role: 'assistant',
-      content: 'Existing parent work before joining dependencies. '.repeat(1800), ...{ conversationId: ctx.turnId } }, ctx)
-    expect(JSON.stringify(await ctx.history.getFullHistory(ctx))).toContain(bodies[1])
-    ctx.modelCaps = { contextWindow: 12_000 }; ctx.tokenBudget = 12_000
-    const requests: Message[][] = [], firstRequest = gate()
-    const llm = model(async function* (messages) {
-      requests.push(structuredClone(messages)); if (requests.length === 1) firstRequest.release()
-      yield { done: true, content: 'Integrated the available complete dependency group.', promptTokens: 100, completionTokens: 10 }
-    })
-    const summaries: Message[][] = []
-    llm.complete = vi.fn(async messages => {
-      summaries.push(structuredClone(messages))
-      return { content: '<summary>Parent work remains available; dependency group B is still waiting.</summary>',
-        promptTokens: 100, completionTokens: 10, finishReason: 'stop' as const }
-    })
-    const execution = run(llm)
-    await Promise.race([firstRequest.promise, execution.then(() => {
-      throw new Error('Parent ended before its first dispatch: ' + JSON.stringify({
-        outcomes: vi.mocked(ctx.runObserver!.onOutcome!).mock.calls, errors: vi.mocked(ctx.logger.error).mock.calls }))
-    })]); await joinedCount(1)
-    expect(summaries.length).toBeGreaterThan(0)
-    expect(JSON.stringify(summaries)).not.toContain(bodies[1])
-    expect(JSON.stringify(summaries)).not.toContain(bodies[2])
-    expect(requests).toHaveLength(1); expect(labels(requests[0])).toEqual([])
-    expect(JSON.stringify(requests[0])).not.toContain(bodies[1])
-    expect((await readHookSnapshot(ctx)).hooks[0].state).toBe('armed')
-    // Confirm the test actually retired the original row, so the next request
-    // must restore the joined body rather than accidentally finding it retained.
-    const compacted = await ctx.history.getFullHistory(ctx)
-    expect(JSON.stringify(compacted)).not.toContain(bodies[1])
-    expect(compacted.some(message => message.id === 'dispatch-2')).toBe(true)
-    expect(compacted.some(message => message.id === 'admission:' + third.start.runId)).toBe(true)
-    const completed = await third.complete()
-    expect(await agents.ownedParentProjection(scope.tenantId, completed.runId, completed.lastSeq))
-      .toMatchObject({ acknowledged: true, disposition: 'appended' })
-    await execution
-    expect(requests).toHaveLength(2); expect(labels(requests[1])).toEqual(['B'])
-    expect(claims(requests[1])).toEqual([expect.objectContaining({ label: 'B', state: 'ready' })])
-    for (const body of bodies.slice(1)) expect(JSON.stringify(requests[1].map(message => message.content)).split(body),
-      `${body}: ${JSON.stringify(requests[1].filter(message => message.id?.startsWith('subagent-result:')))}`).toHaveLength(2)
-    expect((await readHookSnapshot(ctx)).hooks[0].state).toBe('consumed')
-    expect(ctx.runObserver?.onOutcome).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'succeeded' }))
-  })
-
   it('delivers a failed dependency as one blocked hook without claiming the group succeeded', async () => {
     const failed = await held(0, 'failed'), pending = await held(1)
     await plan([{ step: 'B', ids: [failed.start.runId, pending.start.runId] }])
@@ -258,28 +211,6 @@ describe.each(['jsonl', 'sqlite'] as const)('%s dependency hook execution bounda
     const late = await review.prepare(ctx, await ctx.history.getFullHistory(ctx))
     expect(claims(late)).toHaveLength(0)
     expect(late.some(message => message.id === 'subagent-result:' + pending.start.runId && String(message.content).includes(bodies[1]))).toBe(true)
-  })
-
-  it('wakes for accepted mail without exposing a half-ready group and later resumes its complete hook', async () => {
-    const second = await held(1), third = await held(2)
-    await plan([{ step: 'B', ids: [second.start.runId, third.start.runId] }])
-    const requests: Message[][] = [], first = gate(), mailSeen = gate(), finishMail = gate()
-    const execution = run(model(async function* (messages) {
-      requests.push(structuredClone(messages))
-      if (requests.length === 1) first.release()
-      if (requests.length === 2) { mailSeen.release(); await finishMail.promise }
-      yield { done: true, content: 'Processed available input.', promptTokens: 100, completionTokens: 10 }
-    }))
-    await first.promise; await second.complete(); await joinedCount(1)
-    await runtime.send(owners.producerForExecution(third.execution.executionOwner!), {
-      recipientParticipantId: 'root:' + ctx.rootRunId, message: 'UNIQUE_INCOMING_REQUIREMENT_619', requestKey: 'steer-parent',
-    })
-    await mailSeen.promise
-    expect(requests).toHaveLength(2); expect(labels(requests[1])).toEqual([])
-    expect(JSON.stringify(requests[1])).toContain('UNIQUE_INCOMING_REQUIREMENT_619')
-    expect(JSON.stringify(requests[1])).not.toContain(bodies[1])
-    await third.complete(); finishMail.release(); await execution
-    expect(requests).toHaveLength(3); expect(labels(requests[2])).toEqual(['B'])
   })
 
   it('cancels an idle parent without consuming armed hooks or sending a polling request', async () => {

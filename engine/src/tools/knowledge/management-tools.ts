@@ -78,9 +78,17 @@ function documentSummary(document: KBDocument): KBDocument {
   return { id, revision, tenantId, knowledgeBaseId, filename, contentType, chunkCount, status, contentExact, createdAt, updatedAt }
 }
 function readWorkspaceFile(ctx: AgentContext, submittedPath: string): { path: string; bytes: Buffer; hash: string } {
-  const safe = workspaceManager.resolveSafePath(ctx, submittedPath)
+  // Keep relative paths, parent traversal, and in-workspace symlink/junction escapes
+  // strictly inside bound workspaces in every security mode. Explicit absolute paths
+  // without traversal segments follow resolveSafePath (denied in safe mode; confirmed
+  // in standard/full-access mode).
+  const allowModeAwareAbsolute = path.isAbsolute(submittedPath) && !submittedPath.split(/[\\/]/).includes('..')
+  const resolveImportPath = (target: string) => allowModeAwareAbsolute
+    ? workspaceManager.resolveSafePath(ctx, target)
+    : workspaceManager.resolveBoundWorkspacePath(ctx, target)
+  const safe = resolveImportPath(submittedPath)
   const canonical = canonicalFilePathSync(safe)
-  workspaceManager.resolveSafePath(ctx, canonical)
+  resolveImportPath(canonical)
   // A bounded read also protects against a file growing after stat().
   const handle = fs.openSync(canonical, 'r')
   try {

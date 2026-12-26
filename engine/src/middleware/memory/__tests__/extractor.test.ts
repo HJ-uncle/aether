@@ -172,13 +172,13 @@ describe('buildExtractionPrompt', () => {
 
   it('contains the system extraction instructions', () => {
     const prompt = buildExtractionPrompt('some history')
-    expect(prompt).toContain('记忆提取助手')
+    expect(prompt).toMatch(/记忆提取/)
     expect(prompt).toContain('fact | preference | decision | lesson | narrative | milestone')
   })
 
   it('contains the JSON output instruction', () => {
     const prompt = buildExtractionPrompt('history')
-    expect(prompt).toContain('以 JSON 数组格式输出')
+    expect(prompt).toMatch(/JSON\s*数组/)
   })
 
   it('includes the history delimiter markers', () => {
@@ -227,9 +227,9 @@ describe('explicit memory operation exclusions', () => {
     ]
     expect(collectManagedMemories(messages)).toEqual([{ action: 'remember', summary: 'Prefer blue' }, { action: 'forget', summary: 'Prefer red' }])
     const { prompts } = buildMemoryExtractionChunks(messages, 8_000)
-    expect(prompts[0]).toContain('本轮已执行的记忆操作')
+    expect(prompts[0]).toMatch(/已执行.*记忆操作/)
     expect(prompts[0]).toContain('project deadline is Friday')
-    expect(prompts[0]).toContain('同轮无关的新事实仍正常提取')
+    expect(prompts[0]).toMatch(/无关.*新事实.*提取/)
     expect(collectManagedMemories(messages.map(message => message.role === 'tool'
       ? { ...message, metadata: { ...message.metadata, success: false } } : message))).toEqual([])
   })

@@ -10,6 +10,7 @@ import type { WorkspaceBindingSnapshot } from '../workspace/manager.js'
 import { ensureControllerSchema, assertControllerRoot } from '../core/collaboration/controller-origin.js'
 import { resolveSourceChangeChoice } from '../runtime/source-change-protocol.js'
 import type { CapabilityAccess, PluginExecutionContext } from './capability-runtime.js'
+import { ExecutionParkError } from '../core/utils/abort.js'
 import { bindPluginWorkbench } from './workbench-binding.js'
 import { PluginError } from './types.js'
 import { browserBridge } from '../tools/browser/browser-bridge.js'
@@ -167,7 +168,7 @@ export async function executePluginAgentRoot(input: {
     }
   } catch (error) {
     if (owner && !settled && !committing) { await rootRunStore.finishOwned(owner, { status: controller.signal.aborted ? 'cancelled' : 'failed', stopReason: 'plugin_execution_failed' }); settled = true }
-    else if (owner && parked && controller.signal.aborted) { await rootRunStore.cancelParked(owner, 'plugin_cancelled_while_waiting'); parked = false }
+    else if (owner && parked && controller.signal.aborted && !(controller.signal.reason instanceof ExecutionParkError)) { await rootRunStore.cancelParked(owner, 'plugin_cancelled_while_waiting'); parked = false }
     throw error
   } finally {
     let cleanupError: unknown

@@ -31,6 +31,9 @@ const makeCtx = (overrides: Partial<AgentContext> = {}): AgentContext => ({
 
 beforeEach(async () => {
   fixture = knowledgeFixture()
+  vi.stubEnv('AUTH_ENABLED', 'false')
+  vi.stubEnv('AETHER_DESKTOP_OWNED', '1')
+  vi.stubEnv('AETHER_WORKSPACE_BINDINGS_FILE', path.join(fixture.root, 'workspace-bindings.json'))
   vi.spyOn(database, 'getDb').mockReturnValue(fixture.db)
   primary = path.join(fixture.root, 'primary')
   secondary = path.join(fixture.root, 'secondary')
@@ -44,6 +47,7 @@ beforeEach(async () => {
 afterEach(async () => {
   clearSecurityMode('default', `kb-import-${path.basename(fixture.root)}`)
   vi.restoreAllMocks()
+  vi.unstubAllEnvs()
   fs.rmSync(outside, { recursive: true, force: true })
   await fixture.close()
 })

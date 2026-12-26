@@ -441,6 +441,8 @@ const api = {
 
     request: <T = unknown>(input: EngineRequestInput): Promise<EngineRequestResult<T>> =>
       ipcRenderer.invoke(IPC.invoke.engineRequest, input),
+    abortRequest: (requestId: string): Promise<{ cancelled: boolean }> =>
+      ipcRenderer.invoke(IPC.invoke.engineAbortRequest, requestId),
     upload: <T = unknown>(input: EngineUploadInput): Promise<EngineRequestResult<T>> =>
       ipcRenderer.invoke(IPC.invoke.engineUpload, input),
     uploadAttachment: (input: RemoteAttachmentInput): Promise<RemoteAttachmentResult> =>
@@ -657,6 +659,7 @@ const api = {
   },
 
   clipboard: {
+    readText: (): Promise<string> => ipcRenderer.invoke(IPC.invoke.clipboardReadText),
     writeText: (text: string): Promise<void> => ipcRenderer.invoke(IPC.invoke.clipboardWriteText, text),
     writeImage: (pngBytes: Uint8Array): Promise<void> => ipcRenderer.invoke(IPC.invoke.clipboardWriteImage, pngBytes)
   },

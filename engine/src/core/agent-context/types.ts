@@ -260,6 +260,8 @@ export interface ConversationHistory {
   getArchive?(ctx: Pick<AgentContext, 'tenantId' | 'sessionId'>, page?: { offset: number; limit: number }): Promise<ConversationArchive>
   /** Complete user-turn navigation and selected display bodies, independent of model compaction. */
   getDisplayHistory?(ctx: Pick<AgentContext, 'tenantId' | 'sessionId'>, options?: ConversationDisplayOptions): Promise<ConversationDisplayHistory>
+  /** Lock-free metadata-only display revision (matches getDisplayHistory().revision without scanning bodies). */
+  getDisplayRevision?(ctx: Pick<AgentContext, 'tenantId' | 'sessionId'>): Promise<string | undefined>
   clear(ctx: Pick<AgentContext, 'tenantId' | 'sessionId'>, options?: { tombstone?: boolean }): Promise<void>
   summarize(ctx: AgentContext): Promise<void>
   /** 物理删除某条消息（及其对应的数据库行） */

@@ -3,6 +3,7 @@ import type { RunOutcome } from '../subagent/types.js'
 import { modelRequestObservationMessage } from '../utils/model-context.js'
 import { estimateProviderRequestInput } from '../utils/multimodal-context.js'
 import { requestContextMessages, stripTurnRuntimeContextText } from '../llm-adapter/request-context.js'
+import { ExecutionParkError } from '../utils/abort.js'
 
 /** One attempt per run, including when the observer rejects after a possible write. */
 export class TerminalCommitter {
@@ -23,7 +24,8 @@ export class TerminalCommitter {
     this.attempt = Promise.resolve().then(async () => {
       const candidate = this.pending!
       this.pending = undefined
-      const terminal: RunOutcome = this.signal?.aborted || candidate.status === 'cancelled'
+      const cancelledBySignal = Boolean(this.signal?.aborted && !(candidate.status === 'blocked' && this.signal.reason instanceof ExecutionParkError))
+      const terminal: RunOutcome = cancelledBySignal || candidate.status === 'cancelled'
         ? { status: 'cancelled', stopReason: 'cancelled', partialOutput: candidate.partialOutput }
         : candidate
       // Cancellation can also win while draining child work inside the durable observer.

@@ -56,7 +56,7 @@ describe('SQLite compaction preserves retained message identity', () => {
         conversationId: 'current-turn', metadata: { rootRunId: 'current-run', turnId: 'current-turn' } },
     ]
     const older: Array<Message & { conversationId: string }> = Array.from({ length: 4 }, (_, index) => ({
-      id: `old-${index}`, role: index % 2 ? 'assistant' : 'user', content: `Older context ${index}`, tokens: 100,
+      id: `old-${index}`, role: index % 2 ? 'assistant' : 'user', content: `Older context ${index} ` + 'historical detail '.repeat(12), tokens: 100,
       conversationId: 'previous-turn', modelId: index % 2 ? 'previous-model' : undefined,
       metadata: { rootRunId: 'previous-run', turnId: 'previous-turn' },
     }))
@@ -74,7 +74,7 @@ describe('SQLite compaction preserves retained message identity', () => {
     const stats = await history.compress(ctx, summarize, retention === 'count' ? 4 : { keepRecentTokens: estimateModelHistoryTokens(before.slice(4)) })
     const after = await history.getFullHistory(ctx)
 
-    expect(summarize).toHaveBeenCalledWith(before.slice(0, 4))
+    expect(summarize).toHaveBeenCalledWith(before.slice(0, 4), undefined, expect.any(String))
     expect(after).toHaveLength(5)
     expect(after[0]).toMatchObject({ role: 'system', content: 'Summary retaining the previous request constraints.' })
     expect(after[0].createdAt).toBeLessThanOrEqual(after[1].createdAt!)

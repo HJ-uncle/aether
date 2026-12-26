@@ -115,7 +115,7 @@
 .memory-settings__editor-row > .select .select__trigger { width: 100%; min-width: 0; }
 .settings-menu-field .select__trigger { background: var(--bg-input); }
 
-.settings-view .btn {
+.settings-view .btn:where(:not(.btn--sm, .btn--xs)) {
   min-height: 30px;
   border-radius: var(--radius);
 }
@@ -374,6 +374,8 @@
   flex: none;
   min-inline-size: 0;
   inline-size: var(--control-h);
+  block-size: var(--control-h);
+  min-height: var(--control-h);
   padding: 0;
   justify-content: center;
   /* 去掉描边：每行三四个圆圈在视觉上盖过模型名，图标本身已足够表达动作。

@@ -140,7 +140,7 @@
   <tbody>
     <tr>
       <td class="nowrap">GPU 加速与自动回退</td>
-      <td>在「设置 → 基础 → 外观」支持 4 档视觉效果（自动 / 完整 / 精简 / <strong>实色</strong>，对应 <code>solid</code>）与 3 档 GPU 模式（Windows 默认 <code>software</code>，macOS / Linux 默认 <code>auto</code>，重启应用生效）；仅 <code>auto</code> 模式下，若启动前 <strong>5 秒</strong>异常中断或运行期 GPU 进程崩溃，将记录故障并于<strong>下次启动</strong>自动回退软件渲染；修复驱动后可在同页点击<strong>「清除回退记录」</strong>重置，下次启动生效</td>
+      <td>在「设置 → 基础 → 外观」支持 4 档视觉效果（自动 / 完整 / 精简 / <strong>实色</strong>，对应 <code>solid</code>）与 3 档 GPU 模式（全平台默认 <code>auto</code>，重启应用生效）；Windows 11 22H2+ 在硬件加速可用且非「实色」模式下，窗口外框与侧栏自动启用系统原生 <strong>Mica</strong> 材质（搭配 <code>titleBarOverlay</code> 原生窗口按钮），其余环境自动回退实色。仅 <code>auto</code> 模式下，若启动前 <strong>5 秒</strong>异常中断或运行期 GPU 进程崩溃，将记录故障并于<strong>下次启动</strong>自动回退软件渲染；修复驱动后可在同页点击<strong>「清除回退记录」</strong>重置，下次启动生效</td>
     </tr>
     <tr>
       <td class="nowrap">活动与通知</td>

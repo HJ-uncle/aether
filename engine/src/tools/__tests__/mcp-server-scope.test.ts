@@ -10,6 +10,7 @@ import { createToolRegistry } from '../registry-factory.js'
 import { createServer } from '../../storage/mcp/mcp-config.js'
 import { skillsRegistry } from '../../skills/index.js'
 import { clearSecurityMode, setSecurityMode } from '../../security/policy-engine.js'
+import { mcpSessionPool } from '../mcp/session-pool.js'
 
 const fixtures = vi.hoisted(() => ({ connected: [] as string[] }))
 vi.mock('../mcp/client.js', () => ({
@@ -39,7 +40,8 @@ beforeEach(() => {
   for (const id of ['alpha', 'beta']) createServer({ id, name: id, description: '', enabled: true, isBuiltIn: false, transportType: 'http', url: 'http://fixture.invalid' }, root)
 })
 
-afterEach(() => {
+afterEach(async () => {
+  await mcpSessionPool.disconnectAll()
   clearSecurityMode(context.tenantId, context.sessionId)
   vi.restoreAllMocks(); vi.unstubAllEnvs()
   const canonical = fs.realpathSync(root)

@@ -1,5 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises'
-import type { BrowserConnectInput, BrowserConnectionState } from '../shared/browser-api'
+import { browserEngineId, type BrowserConnectInput, type BrowserConnectionState } from '../shared/browser-api'
 import type { BrowserContext, BrowserToolRequest, BrowserToolResult } from '../shared/browser'
 import type { EngineSnapshot } from '../shared/ipc'
 import { engineHost } from './engine/host'
@@ -37,9 +37,7 @@ interface Command {
   expiresAt: number | null
 }
 
-export function browserEngineId(snapshot: BrowserConnectInput['expectedEngine']): string {
-  return JSON.stringify([snapshot.mode, snapshot.baseUrl.replace(/\/+$/, ''), snapshot.instanceId ?? null, snapshot.accountId ?? null])
-}
+export { browserEngineId }
 
 class BridgeError extends Error {
   constructor(message: string, readonly status: number) { super(message) }

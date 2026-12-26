@@ -71,7 +71,7 @@ describe('plugin AI uses the configured model request path', () => {
     const user = (requests[0].messages as any[]).find((message: any) => message.role === 'user')
     expect(user.content).toEqual([
       { type: 'text', text: '检查这张图' },
-      { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'iVBORw==' } },
+      { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'iVBORw==' }, cache_control: { type: 'ephemeral' } },
     ])
   })
 

@@ -224,7 +224,9 @@ describe('P5a live fixed child recovery HTTP', () => {
     await bus.publish('\x00__tool_end__' + JSON.stringify({ toolCallId: 'outer-tool', name: 'subagent', output: 'ORDINARY_TOOL_OUTPUT', success: true,
       ...(nested === 'subagent' ? { subagent: view, metadata: { ordinary: 'RETAINED_METADATA' } } : { metadata: { subagent: view, ordinary: 'RETAINED_METADATA' } }) }))
     await bus.publish('ORDINARY_AFTER')
-    const original = bus.snapshot(), snapshot = await read(snapshotUrl); expect(snapshot.status).toBe(200)
+    const beforeSnapshot = bus.snapshot(), snapshot = await read(snapshotUrl); expect(snapshot.status).toBe(200)
+    const original = bus.snapshot()
+    expect(original.projection.length).toBeGreaterThanOrEqual(beforeSnapshot.projection.length)
     const data = snapshot.json.data
     const resultFrame = data.projection.find((frame: { toolEnd?: { toolCallId: string } }) => frame.toolEnd?.toolCallId === 'outer-tool')
     expect(resultFrame).toBeDefined()

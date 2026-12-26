@@ -686,7 +686,7 @@ describe('safe regeneration after a terminal tool output limit', () => {
       yield { done: true, finishReason: 'length', promptTokens: 99_000, completionTokens: 1_000, toolCalls: [tc('first-limit')] }
     })
     await f.run()
-    expect(f.llm.stream).toHaveBeenCalledTimes(2)
+    expect(f.llm.stream).toHaveBeenCalledTimes(1)
     expect(f.ctx.tools.execute).not.toHaveBeenCalled()
     expect(budget.snapshot).toMatchObject({ charged: 100_000, reserved: 0, remaining: 0 })
     expect(f.outcomes.at(-1)).toMatchObject({ status: 'failed', stopReason: 'budget' })

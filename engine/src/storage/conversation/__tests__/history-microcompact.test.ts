@@ -18,8 +18,8 @@ const ctx: Ctx = { tenantId: 'micro-compact-tenant', sessionId: 'micro-compact-s
 let fixture: string
 let savedDataDir: string | undefined
 
-function tool(id: string, content: string): Message {
-  return { id, role: 'tool', content, toolCallId: `call-${id}`, toolName: 'execute_cmd', tokens: Math.max(1, Math.ceil(content.length / 4)) }
+function tool(id: string, content: string, toolName = 'execute_cmd'): Message {
+  return { id, role: 'tool', content, toolCallId: `call-${id}`, toolName, tokens: Math.max(1, Math.ceil(content.length / 4)) }
 }
 function user(id: string): Message { return { id, role: 'user', content: `message-${id}`, tokens: 2 } }
 
@@ -182,7 +182,8 @@ describe.each(['sqlite', 'jsonl'] as const)('%s micro-compaction', backend => {
     expect(result.messages.find(message => message.id === 'short-tool')?.content).toBe('small output')
   }, 15_000)
   it('清理最近十条内超出 maxChars 的结果，同时清理窗口外旧结果', async () => {
-    const messages = [user('old-user'), tool('old-tool', 'old output')]
+    // Use a non-critical tool name so the row outside keepRecent (10) is not retained by the SQLite critical-tool grace window (keepRecent + 4).
+    const messages = [user('old-user'), tool('old-tool', 'old output', 'read_file')]
     for (let index = 0; index < 8; index++) messages.push(user(`context-${index}`))
     messages.push(tool('recent-huge', 'x'.repeat(200)), user('latest'))
     const result = await runScenario(backend, messages)

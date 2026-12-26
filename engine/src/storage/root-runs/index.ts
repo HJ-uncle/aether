@@ -4,7 +4,7 @@ import type { ConfirmedImageInput, ImageBatchProgress, ImageFramePlan, ImageFram
 
 import type { Client } from '@libsql/client'
 import { getDb, getDbEpoch } from '../sqlite/db.js'
-import { withHistoryLock, isSessionHistoryMutating, isSessionHistoryCompressing, preemptSessionPostTurnCompression, waitForSessionHistoryCompression } from '../conversation/serialization.js'
+import { withSessionHistoryLock, isSessionHistoryMutating, isSessionHistoryCompressing, preemptSessionPostTurnCompression, waitForSessionHistoryCompression } from '../conversation/serialization.js'
 import type { CompactionState } from '../../core/subagent/types.js'
 import type { PendingAction, DeferredToolCall, Message } from '../../core/agent-context/types.js'
 import { createConversationHistory } from '../conversation/factory.js'
@@ -390,7 +390,7 @@ export class RootRunStore {
     while (true) {
     preemptSessionPostTurnCompression(tenantId, sessionId)
     await waitForSessionHistoryCompression(tenantId, sessionId, signal)
-    const admitted = await withHistoryLock(tenantId, async () => {
+    const admitted = await withSessionHistoryLock(tenantId, sessionId, async () => {
       signal?.throwIfAborted()
       // Maintenance can register between the lock-free wait and this lease.
       if (isSessionHistoryCompressing(tenantId, sessionId)) return null
@@ -430,7 +430,7 @@ export class RootRunStore {
         return this.public({ ...persisted, seq: Number(committed.rows[0].seq) })
       }
       return this.public(run)
-    })
+    }, { label: 'root-run.create' })
     if (admitted) return admitted
     }
   }
@@ -485,7 +485,7 @@ export class RootRunStore {
     while (true) {
       preemptSessionPostTurnCompression(tenantId, input.sessionId)
       await waitForSessionHistoryCompression(tenantId, input.sessionId, signal)
-      const accepted = await withHistoryLock(tenantId, async () => {
+      const accepted = await withSessionHistoryLock(tenantId, input.sessionId, async () => {
         signal?.throwIfAborted()
         if (isSessionHistoryCompressing(tenantId, input.sessionId)) return null
         if (isSessionHistoryMutating(tenantId, input.sessionId)) throw Object.assign(new Error('Session history is being changed'), { statusCode: 409 })
@@ -510,7 +510,7 @@ export class RootRunStore {
           if (committed.attemptId !== prepared.run.attemptId) throw new Error('CONTINUATION_ACK_IDENTITY_CONFLICT')
           return { ...committed, duplicate: false }
         }
-      })
+      }, { label: 'root-run.continue' })
       if (accepted) return accepted
     }
   }
@@ -525,7 +525,7 @@ export class RootRunStore {
     while (true) {
       preemptSessionPostTurnCompression(tenantId, admission.sessionId)
       await waitForSessionHistoryCompression(tenantId, admission.sessionId, signal)
-      const accepted = await withHistoryLock(tenantId, async () => {
+      const accepted = await withSessionHistoryLock(tenantId, admission.sessionId, async () => {
         signal?.throwIfAborted()
         if (isSessionHistoryCompressing(tenantId, admission.sessionId)) return null
         if (isSessionHistoryMutating(tenantId, admission.sessionId)) throw Object.assign(new Error('Session history is being changed'), { statusCode: 409 })
@@ -564,14 +564,16 @@ export class RootRunStore {
           if (committed.run.runId !== prepared.runId || committed.attemptId !== prepared.attemptId) throw new Error('USER_ADMISSION_ACK_IDENTITY_CONFLICT')
           return { run: this.public(committed.run), receipt: committed.receipt, duplicate: false }
         }
-      })
+      }, { label: 'root-run.create-user-admission' })
       if (accepted) return accepted
     }
   }
 
   async update(tenantId: string, runId: string, change: Partial<RootRunMutation>, expectedAttemptId?: string): Promise<RootRun | null> {
     if ('activity' in change) throw new Error('ROOT_ACTIVITY_REQUIRES_OWNER')
-    return withHistoryLock(tenantId, async () => {
+    const existing = await this.get(tenantId, runId)
+    if (!existing) return null
+    return withSessionHistoryLock(tenantId, existing.sessionId, async () => {
       const run = await this.get(tenantId, runId)
       if (!run) return null
       if (expectedAttemptId && run.attemptId !== expectedAttemptId) return null
@@ -596,7 +598,7 @@ export class RootRunStore {
         await projectAutomationRoot(tx, tenantId, run)
       })
       return this.public(run)
-    })
+    }, { label: 'root-run.update' })
   }
 
   /** Reserve the whole plan before dispatch. A dropped acknowledgement, duplicate tool call or
@@ -667,7 +669,7 @@ export class RootRunStore {
     service.assertDispatch(owner)
     const db = await this.ready()
     if (binding.kind !== 'root' || service.db !== db) throw new Error('Invalid image execution owner')
-    return withHistoryLock(binding.tenantId, () =>
+    return withSessionHistoryLock(binding.tenantId, binding.rootSessionId, () =>
       withCronWrite(db, async (tx) => {
         service.assertDispatch(owner)
         await service.collaboration.store.assertProducer(tx, binding, true)
@@ -695,8 +697,8 @@ export class RootRunStore {
         })
         service.assertDispatch(owner)
         return this.public(r)
-      })
-    )
+      }),
+    { label: 'root-run.image' })
   }
 
   /** Activity is execution-owned state, never a tool receipt or a model turn. */
@@ -706,7 +708,7 @@ export class RootRunStore {
     service.assertDispatch(owner)
     const db = await this.ready()
     if (service.db !== db) throw new Error('ROOT_ACTIVITY_DATASOURCE_MISMATCH')
-    return withHistoryLock(binding.tenantId, () => withCronWrite(db, async tx => {
+    return withSessionHistoryLock(binding.tenantId, binding.rootSessionId, () => withCronWrite(db, async tx => {
       service.assertDispatch(owner)
       await service.collaboration.store.assertProducer(tx, binding, true)
       const result = await tx.execute({ sql: 'SELECT seq,state FROM root_runs WHERE tenant_id=? AND run_id=?', args: [binding.tenantId, binding.rootRunId] })
@@ -722,7 +724,7 @@ export class RootRunStore {
       // Cancellation during either write rolls back the entire observation.
       service.assertDispatch(owner)
       return this.public(run)
-    }))
+    }), { label: 'root-run.set-activity' })
   }
 
   /** Drain proof and the exact private attempt are rechecked inside one physical write transaction. */
@@ -734,7 +736,7 @@ export class RootRunStore {
     const db = await this.ready()
     const scope = service.assertSettlement(owner, proof, db)
     if (scope.binding.tenantId !== tenantId || scope.binding.rootRunId !== runId) throw new Error('ROOT_SETTLEMENT_IDENTITY_MISMATCH')
-    return withHistoryLock(tenantId, async () => {
+    return withSessionHistoryLock(tenantId, scope.binding.rootSessionId, async () => {
       // History recovery may open its own SQL transaction. Write the stable,
       // idempotent tool receipts before the root write transaction instead of
       // making the two storage layers wait on each other.
@@ -781,7 +783,7 @@ export class RootRunStore {
       await projectAutomationRoot(tx, tenantId, run)
       return this.public(run)
     })
-    })
+    }, { label: 'root-run.settle' })
   }
 
   finishOwned(owner: ExecutionOwner, change: Partial<Pick<RootRun, 'status' | 'error' | 'stopReason' | 'heartbeatSilent'>>, pending?: Omit<RootPending, 'status'> | Array<Omit<RootPending, 'status'>>,
@@ -839,7 +841,7 @@ export class RootRunStore {
     service.fence(owner, 'cancel', reason)
     const db = await this.ready()
     if (service.db !== db) throw new Error('ROOT_CANCEL_DATASOURCE_MISMATCH')
-    const cancelled = await withHistoryLock(record.binding.tenantId, async () => {
+    const cancelled = await withSessionHistoryLock(record.binding.tenantId, record.binding.rootSessionId, async () => {
       const previous = await this.get(record.binding.tenantId, record.binding.rootRunId)
       if (!previous) throw new Error('ROOT_CANCEL_MISSING')
       if (previous.attemptId !== record.binding.rootAttemptId || !['waiting','cancelled'].includes(previous.status)) throw new Error('ROOT_CANCEL_STALE_PARK')
@@ -864,14 +866,16 @@ export class RootRunStore {
       await projectAutomationRoot(tx, record.binding.tenantId, run)
       return this.public(run)
     })
-    })
+    }, { label: 'root-run.cancel-parked' })
     service.completeParkCancellation(owner)
     return cancelled
   }
 
   async pending(tenantId: string, runId: string, pending: Omit<RootPending, 'status'> | Array<Omit<RootPending, 'status'>>, expectedAttemptId?: string, deferredToolCalls: DeferredToolCall[] = []): Promise<RootRun | null> {
     const pendingItems = Array.isArray(pending) ? pending : [pending]
-    return withHistoryLock(tenantId, async () => {
+    const existing = await this.get(tenantId, runId)
+    if (!existing) return null
+    return withSessionHistoryLock(tenantId, existing.sessionId, async () => {
       const run = await this.get(tenantId, runId)
       if (!run) return null
       const incomingIds = new Set(pendingItems.map(item => item.requestId))
@@ -883,11 +887,11 @@ export class RootRunStore {
         ],
         deferredToolCalls: deferredToolCalls.map(item => ({ ...structuredClone(item), parkedAttemptId: item.parkedAttemptId ?? run.attemptId })),
       }, expectedAttemptId)
-    })
+    }, { label: 'root-run.pending' })
   }
 
   async answer(tenantId: string, sessionId: string, runId: string, requestId: string, toolCallId: string, toolName: string, output: string, signal?: AbortSignal, onPrepared?: (runId: string, attemptId: string) => void, actor?: ControllerSubject): Promise<{ run: RootRun; pending: RootPending; duplicate: boolean; readyToResume: boolean; batchAnswers: RootPending[] }> {
-    return withHistoryLock(tenantId, async () => {
+    return withSessionHistoryLock(tenantId, sessionId, async () => {
       signal?.throwIfAborted()
       if (isSessionHistoryMutating(tenantId, sessionId)) throw Object.assign(new Error('Session history is being changed'), { statusCode: 409 })
       const stored = await this.get(tenantId, runId)
@@ -968,7 +972,7 @@ export class RootRunStore {
         await projectAutomationRoot(tx, tenantId, stored)
       })
       return { run: this.public(stored), pending, duplicate: false, readyToResume: true, batchAnswers: structuredClone(batchAnswers) }
-    })
+    }, { label: 'root-run.answer' })
   }
 
   async deleteTurns(tenantId: string, sessionId: string, turnIds?: string[]): Promise<void> {

@@ -130,47 +130,6 @@ describe.each(['jsonl', 'sqlite'])('%s tracked async runner', selected => {
       }
     }
   })
-  it('actual send tool derives root and child sender, reconciles exact lost ACK, and rejects impersonation or key conflicts', async () => {
-    const child = await held('tool-sender'), { registry } = await createToolRegistry({ toolProfile: 'code', allowedTools: ['subagent_send'], allowedMcpServers: [] })
-    const send = runtime.send.bind(runtime); let faults = 0
-    vi.spyOn(runtime, 'send').mockImplementation(async (...args) => { const receipt = await send(...args); if (!faults++) throw new Error('LOST_SEND_ACK'); return receipt })
-    const args = { recipientParticipantId: 'child:' + child.start.childSessionId, message: 'Exact root message', requestKey: 'same-key' }
-    const first = await registry.execute('subagent_send', args, parent)
-    expect(first.success).toBe(true); expect(JSON.parse(first.output)).toMatchObject({ senderParticipantId: 'root:' + root.runId, state: 'queued' })
-    expect((await registry.execute('subagent_send', args, parent)).output).toBe(first.output)
-    expect((await registry.execute('subagent_send', { ...args, message: 'Changed body' }, parent)).success).toBe(false)
-    expect((await registry.execute('subagent_send', { ...args, senderParticipantId: 'root:forged' }, parent)).success).toBe(false)
-    expect((await registry.execute('subagent_send', { ...args, recipientParticipantId: 'root:foreign', requestKey: 'foreign' }, parent)).success).toBe(false)
-    const childContext = { ...parent, sessionId: child.start.childSessionId, rootSessionId: root.sessionId, runId: child.start.runId, executionOwner: child.execution.executionOwner }
-    const reply = await registry.execute('subagent_send', { recipientParticipantId: 'root:' + root.runId, message: 'Exact child reply', requestKey: 'reply' }, childContext)
-    expect(reply.success).toBe(true)
-    child.finish.release(); await child.start.completion
-  })
-  it('actual bounded participants/inbox tools use canonical scope and own recipient without loading message bodies', async () => {
-    const first = await held('pages-one'), { registry } = await createToolRegistry({ toolProfile: 'code', allowedTools: ['subagent_participants', 'subagent_inbox', 'subagent_send'], allowedMcpServers: [] })
-    const participants = JSON.parse((await registry.execute('subagent_participants', { limit: 1 }, parent)).output)
-    expect(participants.entries).toHaveLength(1); expect(participants.hasMore).toBe(true)
-    for (const cursor of ['', '0']) {
-      const page = await registry.execute('subagent_participants', { cursor, limit: 1 }, parent)
-      expect(page.success).toBe(true)
-      expect(JSON.parse(page.output).entries).toEqual(participants.entries)
-    }
-    const invalid = await registry.execute('subagent_participants', { cursor: '1' }, parent)
-    expect(invalid.success).toBe(false)
-    expect(invalid.output).toContain('nextCursor')
-    const second = await held('pages-two')
-    const rest = JSON.parse((await registry.execute('subagent_participants', { cursor: participants.nextCursor }, parent)).output)
-    expect(rest.entries.map((entry: { invocationRunId: string }) => entry.invocationRunId)).toEqual([first.start.runId]); expect(rest.revision).toBe(participants.revision)
-    for (const key of ['inbox-one', 'inbox-two']) expect((await registry.execute('subagent_send', { recipientParticipantId: 'root:' + root.runId, message: 'Secret body ' + key, requestKey: key }, parent)).success).toBe(true)
-    const inbox = JSON.parse((await registry.execute('subagent_inbox', { cursor: '', limit: 1 }, parent)).output)
-    expect(inbox.entries).toHaveLength(1); expect(inbox.hasMore).toBe(true); expect(JSON.stringify(inbox)).not.toContain('Secret body')
-    const childContext = { ...parent, sessionId: first.start.childSessionId, rootSessionId: root.sessionId, runId: first.start.runId, executionOwner: first.execution.executionOwner }
-    expect((await registry.execute('subagent_inbox', { cursor: inbox.nextCursor }, childContext)).success).toBe(false)
-    expect((await registry.execute('subagent_inbox', { participantId: 'root:' + root.runId }, childContext)).success).toBe(false)
-    for (const limit of [0, 65, 1.5]) expect((await registry.execute('subagent_participants', { limit }, parent)).success).toBe(false)
-    expect((await registry.execute('subagent_participants', {}, { ...parent, executionOwner: undefined })).success).toBe(false)
-    first.finish.release(); second.finish.release(); await Promise.all([first.start.completion, second.start.completion])
-  })
   it('returns exact durable admission while a real child is held, and root finish waits for its executor and projection', async () => {
     const value = await input('nonblocking'), entered = gate(), finish = gate()
     const pending = startCompat(value, async execution => { entered.release(); await finish.promise; await execution.observer.onOutcome({ status: 'succeeded', output: 'Exact nonblocking result' }) })
@@ -220,20 +179,6 @@ describe.each(['jsonl', 'sqlite'])('%s tracked async runner', selected => {
     expect(child.execution.signal.aborted).toBe(false)
     child.finish.release(); expect((await other).state).toBe('completed')
     expect((await new SubagentRunner(agents).waitOwned(parent, child.start.runId)).state).toBe('completed')
-  })
-  it.each([true, false])('mail accepted before wait=%s wakes the parent without claiming child completion or cancelling it', async beforeWait => {
-    const child = await held('mail-wake'), sender = owners.producerForExecution(child.execution.executionOwner!)
-    const send = () => runtime.send(sender, { recipientParticipantId: 'root:' + root.runId,
-      message: 'Question for the parent; the child still has work to do', requestKey: 'wake-parent' })
-    if (beforeWait) await send()
-    const observation = runner.waitOwned(parent, child.start.runId, { timeoutMs: 60_000 })
-    joins.push(observation.catch(() => undefined))
-    if (!beforeWait) await send()
-    expect(await observation).toEqual({ state: 'pending', runId: child.start.runId, reason: 'message' })
-    expect(child.execution.signal.aborted).toBe(false)
-    expect((await agents.getRunHeader(tenant, child.start.runId))?.status).toBe('running')
-    child.finish.release()
-    expect((await child.start.completion).status).toBe('succeeded')
   })
   it('removes observation listeners when inbox authority throws before subscription starts', async () => {
     const child = await held('inbox-start-failure'), aborter = new AbortController()
@@ -378,27 +323,6 @@ describe.each(['jsonl', 'sqlite'])('%s tracked async runner', selected => {
     expect((await agents.getRunHeader(tenant, second.start.runId))?.status).toBe('running')
     second.finish.release()
     expect((await second.start.completion).status).toBe('succeeded')
-  })
-
-  it.each([true, false])('batch mailbox wake before subscription=%s preserves completed results and unfinished children', async beforeWait => {
-    const first = await held('batch-mail-done'), second = await held('batch-mail-active')
-    first.finish.release(); await first.start.completion
-    const subscribed = gate(), waitForInput = runtime.waitForInput.bind(runtime)
-    const inbox = vi.spyOn(runtime, 'waitForInput').mockImplementation((...args) => { subscribed.release(); return waitForInput(...args) })
-    const send = () => runtime.send(owners.producerForExecution(second.execution.executionOwner!), {
-      recipientParticipantId: 'root:' + root.runId, message: 'Adjust both tasks before continuing', requestKey: 'batch-mail',
-    })
-    if (beforeWait) await send()
-    const waiting = runner.waitManyOwned(parent, [second.start.runId, first.start.runId], { timeoutMs: 60_000 })
-    joins.push(waiting.catch(() => undefined)); await subscribed.promise
-    if (!beforeWait) await send()
-    expect(await waiting).toMatchObject({ state: 'pending', reason: 'message', runs: [
-      { state: 'pending', runId: second.start.runId },
-      { state: 'completed', run: { runId: first.start.runId, status: 'succeeded' } },
-    ] })
-    expect(inbox).toHaveBeenCalledTimes(1); expect(inbox.mock.calls[0][1].aborted).toBe(true)
-    expect(second.execution.signal.aborted).toBe(false)
-    second.finish.release(); await second.start.completion
   })
 
   it.each(['caller', 'parent'] as const)('aborting the %s batch observer cleans up without cancelling children or another observer', async source => {

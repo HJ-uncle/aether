@@ -381,8 +381,10 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
   // ---------- 菜单 ----------
   const [viewMenuOpen, setViewMenuOpen] = useState(false)
   const [viewMenuPos, setViewMenuPos] = useState({ x: 0, y: 0 })
+  const viewMenuTriggerRef = useRef<HTMLButtonElement>(null)
   const [moreMenuOpen, setMoreMenuOpen] = useState(false)
   const [moreMenuPos, setMoreMenuPos] = useState({ x: 0, y: 0 })
+  const moreMenuTriggerRef = useRef<HTMLButtonElement>(null)
   const [contextMenu, setContextMenu] = useState<{
     x: number
     y: number
@@ -2778,6 +2780,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
                         onMouseLeave={handleStashHoverLeave}
                         onContextMenu={(e) => {
                           e.preventDefault()
+                          hideStashHover()
                           setStashMenu({ x: e.clientX, y: e.clientY, stash })
                         }}
                       >
@@ -2886,6 +2889,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
         {gitRepoAvailable ? (
           <>
             {!quick && <button
+              ref={viewMenuTriggerRef}
               type="button"
               className="git-panel__tool-btn"
               title="查看与排序"
@@ -2971,6 +2975,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
         </button>
         {gitRepoAvailable ? (
           <button
+            ref={moreMenuTriggerRef}
             type="button"
             className="git-panel__tool-btn"
             title="更多操作"
@@ -3108,6 +3113,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
         <ContextMenu
           x={viewMenuPos.x}
           y={viewMenuPos.y}
+          anchor={viewMenuTriggerRef.current}
           onClose={() => setViewMenuOpen(false)}
           items={[
             {
@@ -3144,6 +3150,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
         <ContextMenu
           x={moreMenuPos.x}
           y={moreMenuPos.y}
+          anchor={moreMenuTriggerRef.current}
           onClose={() => {
             setMoreMenuOpen(false)
           }}

@@ -464,6 +464,7 @@ export class SubagentRunner {
     let release: (() => void) | undefined
     let requestBudget: RequestBudget | undefined
     let terminal: Promise<SubagentRunView> | undefined
+    let pendingOutcome: RunOutcome | undefined
     const commit = (candidate: RunOutcome) => terminal ??= Promise.resolve().then(() => persist(candidate))
     let attemptsSeen = false
     let partialOutput = ''
@@ -477,10 +478,12 @@ export class SubagentRunner {
     this.budgetUsers.set(group, (this.budgetUsers.get(group) ?? 0) + 1)
     const observer: RunObserver = {
       onOutcome: async value => {
-        const receipt = await commit(value)
-        if (receipt.status === value.status) return value
-        return { status: receipt.status === 'cancelled' ? 'cancelled' : 'failed', stopReason: receipt.stopReason,
-          error: receipt.error, partialOutput: receipt.partialOutput }
+        pendingOutcome ??= value
+        if (controller.signal.aborted) {
+          return { status: timedOut ? 'failed' : 'cancelled', stopReason: timedOut ? 'deadline_exceeded' : 'cancelled',
+            partialOutput: value.partialOutput ?? value.finalOutput ?? value.output ?? latestCompleteOutput }
+        }
+        return value
       },
       onCompaction: async (compaction) => {
         // Keep the negotiated v2 event vocabulary compatible with older viewers.
@@ -557,7 +560,7 @@ export class SubagentRunner {
         if (!executionHeader) throw new Error(`Subagent run ${runId} disappeared before execution`)
         await execute({ snapshot: executionHeader, signal: controller.signal, observer, onRequestAttempt, executionOwner, requestBudget: requestBudget ?? parent.requestBudget ?? (!parent.onRequestAttempt ? fallback : undefined) })
       }
-      if (!terminal) return { status: 'failed', stopReason: 'missing_outcome', error: { code: 'MISSING_RUN_OUTCOME', message: '子代理循环未报告明确终态，未将文本误判为成功。', retryable: false } }
+      if (!terminal) return pendingOutcome ?? { status: 'failed', stopReason: 'missing_outcome', error: { code: 'MISSING_RUN_OUTCOME', message: '子代理循环未报告明确终态，未将文本误判为成功。', retryable: false } }
     } catch (error) {
       return { status: 'failed', stopReason: error instanceof BudgetExceededError ? 'budget_exceeded' : 'execution_error', error: errorInfo(error) }
     } finally {

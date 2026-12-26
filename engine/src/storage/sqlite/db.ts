@@ -65,6 +65,8 @@ const migrations = [
   up41, up42, up43, up44, up45, up46, up47, up48, up49,
 ] as const
 type AppliedSchema = Readonly<{ engineSchema: number; engineProfile: 'full' | 'coordination-only' }>
+export const FULL_ENGINE_SCHEMA_VERSION = migrations.length
+export const COORDINATION_ENGINE_SCHEMA_VERSION = migrations.indexOf(up46) + 1
 let applied: { epoch: number; schema: AppliedSchema } | undefined
 
 /** A receipt is valid only for the exact open SQLite process that completed initDb. */
@@ -198,7 +200,7 @@ async function initializeSchema(db: Client): Promise<AppliedSchema> {
     await up38(db)
     const last = up46
     await last(db)
-    return { engineProfile: 'coordination-only', engineSchema: migrations.indexOf(last) + 1 }
+    return { engineProfile: 'coordination-only', engineSchema: COORDINATION_ENGINE_SCHEMA_VERSION }
   }
   // 运行完整迁移（所有 CREATE TABLE IF NOT EXISTS，幂等）
   await repairLegacyCronTimeoutSchema(db)
@@ -218,7 +220,7 @@ async function initializeSchema(db: Client): Promise<AppliedSchema> {
   await db.execute(
     'CREATE INDEX IF NOT EXISTS idx_conversations_conv_id ON conversations(conversation_id)',
   ).catch(() => {})
-  return { engineProfile: 'full', engineSchema: migrations.length }
+  return { engineProfile: 'full', engineSchema: FULL_ENGINE_SCHEMA_VERSION }
 }
 
 export function closeDb(): Promise<SqliteDatabaseCloseReceipt | null> {

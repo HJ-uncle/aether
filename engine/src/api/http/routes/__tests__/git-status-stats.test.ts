@@ -88,13 +88,13 @@ it('normalizes nested workspace status paths and rename origins before counting 
   write('packages/client/tracked.txt', 'worktree\nextra\n'); write('packages/client/new.txt', 'new\nfile\n')
   git('mv', 'packages/client/old name.txt', 'packages/client/new name.txt')
   const files = await status('packages/client')
-  expect(files.map(file => file.path).sort()).toEqual(['new name.txt', 'new.txt', 'tracked.txt'])
-  expect(files.find(file => file.path === 'tracked.txt')).toMatchObject({ additions: 3, deletions: 2, stagedAdditions: 1, stagedDeletions: 1, unstagedAdditions: 2, unstagedDeletions: 1 })
-  expect(files.find(file => file.path === 'new.txt')).toMatchObject({ additions: 2, unstagedAdditions: 2, binary: false })
-  expect(files.find(file => file.path === 'new name.txt')).toMatchObject({ oldPath: 'old name.txt', stagedAdditions: 0, stagedDeletions: 0 })
-  expect(files.reduce((sum, file) => sum + file.additions, 0)).toBe(5)
+  expect(files.map(file => file.path).sort()).toEqual(['outside-new.txt', 'outside.txt', 'packages/client/new name.txt', 'packages/client/new.txt', 'packages/client/tracked.txt'])
+  expect(files.find(file => file.path === 'packages/client/tracked.txt')).toMatchObject({ additions: 3, deletions: 2, stagedAdditions: 1, stagedDeletions: 1, unstagedAdditions: 2, unstagedDeletions: 1 })
+  expect(files.find(file => file.path === 'packages/client/new.txt')).toMatchObject({ additions: 2, unstagedAdditions: 2, binary: false })
+  expect(files.find(file => file.path === 'packages/client/new name.txt')).toMatchObject({ oldPath: 'packages/client/old name.txt', stagedAdditions: 0, stagedDeletions: 0 })
+  expect(files.filter(file => file.path.startsWith('packages/client/')).reduce((sum, file) => sum + file.additions, 0)).toBe(5)
   const staged = (await app.inject({ method: 'POST', url: '/git/action', payload: {
-    sessionId: 'session', expectedRoot: scope.root, bindingEpoch: 'status-stats', cwd: 'packages/client', op: 'stage', path: 'new.txt'
+    sessionId: 'session', expectedRoot: scope.root, bindingEpoch: 'status-stats', cwd: 'packages/client', op: 'stage', path: 'packages/client/new.txt'
   } })).json()
   expect(staged).toMatchObject({ code: 200, data: { success: true } })
   expect(git('show', ':packages/client/new.txt')).toBe('new\nfile\n')

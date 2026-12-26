@@ -68,14 +68,19 @@ it('authorizes auto and sync, propagates results and retains sync status', async
 })
 
 it('serializes concurrent starts and resumes after failed rebuild and close', async () => {
+  vi.stubEnv('AETHER_CODEGRAPH_WORKER', '0')
   const resume = vi.fn()
   let release!: (resume: () => void) => void
   mocks.suspendGraph.mockReturnValue(new Promise(resolve => { release = resolve }))
-  const launch = () => startIndexing(process.cwd(), { rebuild: true })
-  expect(await Promise.all([launch(), launch()])).toEqual([{ started: true }, { started: false, alreadyRunning: true }])
-  expect(getIndexRunState()?.phase).toBe('preparing')
-  release(resume)
-  await vi.waitFor(() => expect(resume).toHaveBeenCalledOnce())
-  expect(mocks.close).toHaveBeenCalledOnce()
-  expect(getIndexRunState()?.phase).toBe('failed')
+  try {
+    const launch = () => startIndexing(process.cwd(), { rebuild: true })
+    expect(await Promise.all([launch(), launch()])).toEqual([{ started: true }, { started: false, alreadyRunning: true }])
+    expect(getIndexRunState()?.phase).toBe('preparing')
+    release(resume)
+    await vi.waitFor(() => expect(resume).toHaveBeenCalledOnce())
+    expect(mocks.close).toHaveBeenCalledOnce()
+    expect(getIndexRunState()?.phase).toBe('failed')
+  } finally {
+    vi.unstubAllEnvs()
+  }
 })

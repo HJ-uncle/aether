@@ -123,7 +123,7 @@ export function projectCompletedWriteHistory(messages: Message[], options: Compl
     projectedCalls++
     const toolCall = { id: call.id, name: call.name, args }
     originalCalls.set(toolCall, call)
-    return { ...message, toolCall }
+    return { ...message, toolCall, tokens: undefined }
   })
   return projectedCalls ? { messages: projected, projectedCalls, omittedCharacters } : unchanged
 }

@@ -30,6 +30,7 @@ import { getTopOverlayId } from '@renderer/ui/overlay'
 import { markSessionTaskCompletionRead } from '../sessions/state'
 import { PublishedRecoveryNotice } from './shared/PublishedRecoveryNotice'
 import { SessionConnectionNotice } from './shared/SessionConnectionNotice'
+import { shouldShowInitialTaskLoading } from './shared/session-connection-presentation'
 import { MessageNav } from './MessageNav'
 import { sessionConversationGroups, sessionConversationComplete, sessionConversationEntries, sessionMissingDisplayTurns, type SessionConversationEntry, type SessionConversationGroup } from './conversation-turns'
 import { sessionGroupedDisplayTurns, sessionConversationCatalog, selectedConversationIds, conversationLayout, type ConversationLayoutEntry } from './message-nav'
@@ -1523,7 +1524,13 @@ export function Conversation({
           {controller.displayHistoryLoading && !controller.messages.length ? <p className="work-history-status" role="status">正在加载完整对话…</p> : null}
           {controller.displayHistoryCompleteness === 'sqlite_compacted' ? <p className="work-history-notice" role="status">此会话的部分早期记录已被旧版存储清理，以下仅显示仍保留的原始对话。</p> : null}
           {historyCompactedNotice.visible ? <div className="work-history-notice" role="status"><span>当前记录经过压缩，正在显示的内容可能不完整。</span><button type="button" className="btn btn--sm" onClick={() => loadDisplayHistory()}>加载完整对话</button><DismissButton disabled={controller.displayHistoryLoading} onDismiss={historyCompactedNotice.dismiss} /></div> : null}
-          {(controller.loading || controller.historyRecovery?.phase === 'connecting' && controller.historyRecovery.failures === 0) && !controller.launching && (
+          {shouldShowInitialTaskLoading({
+            loading: controller.loading,
+            launching: controller.launching,
+            reconciling: controller.reconciling,
+            hasMessages: controller.messages.length > 0,
+            connection: controller.historyRecovery
+          }) && (
             <div className="work-loading">
               <Spinner />
               正在读取任务…

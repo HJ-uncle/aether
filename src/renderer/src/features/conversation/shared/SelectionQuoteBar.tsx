@@ -395,6 +395,12 @@ export function SelectionQuoteBar({
       const selection = window.getSelection()
       if (!selection || selection.isCollapsed) setBar(null)
     }
+    const onPointerDown = (event: PointerEvent): void => {
+      const path = typeof event.composedPath === 'function' ? event.composedPath() : []
+      if (path.some((node) => node instanceof Element && node.matches('.selection-quote-bar'))) return
+      if (event.target instanceof Element && event.target.closest('.selection-quote-bar')) return
+      setBar(null)
+    }
     const onMouseUp = (event: MouseEvent): void => {
       // Ignore right-click mouseup so it does not reopen the floating bar over the context menu.
       if (event.button === 2) return
@@ -411,6 +417,7 @@ export function SelectionQuoteBar({
     container.addEventListener('contextmenu', onContextMenu)
     container.addEventListener('scroll', hideBar, { passive: true, capture: true })
     document.addEventListener('selectionchange', onSelectionChange)
+    document.addEventListener('pointerdown', onPointerDown, true)
     window.addEventListener('keydown', onKeyDown)
     window.addEventListener('resize', hideBar)
     return () => {
@@ -419,6 +426,7 @@ export function SelectionQuoteBar({
       container.removeEventListener('contextmenu', onContextMenu)
       container.removeEventListener('scroll', hideBar, true)
       document.removeEventListener('selectionchange', onSelectionChange)
+      document.removeEventListener('pointerdown', onPointerDown, true)
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('resize', hideBar)
     }

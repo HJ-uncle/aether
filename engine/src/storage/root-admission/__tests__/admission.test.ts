@@ -133,7 +133,7 @@ describe('WQ2 user root admission and database namespace', () => {
     expect(await counts()).toEqual({ root_runs: 1, user_root_admissions: 1, user_root_admission_seeds: 1 })
   })
   it('keeps physical admission unique with independent connections even without the process-local history queue', async () => {
-    vi.spyOn(historySerialization, 'withHistoryLock').mockImplementation(async (_tenant, action) => action())
+    vi.spyOn(historySerialization, 'withSessionHistoryLock').mockImplementation(async (_tenant, _session, action) => action())
     const request = body('physical-race')
     const results = await Promise.all([admit(sa, request), admit(sb, request)])
     expect(results.map(result => result.receipt)).toEqual([results[0].receipt, results[0].receipt])

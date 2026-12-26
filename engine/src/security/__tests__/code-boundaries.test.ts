@@ -148,7 +148,7 @@ describe('D3 common execution boundaries', () => {
 
   it('direct skill scripts are explicitly unavailable in safe mode before any shell launch', async () => {
     const marker = path.join(fixture, 'must-not-exist')
-    const result = await runSkillScriptTool.execute({ command: `echo unsafe > ${marker}` }, ctx)
+    const result = await runSkillScriptTool.preflight!({ command: `echo unsafe > ${marker}` }, ctx)
     expect(result).toMatchObject({ success: false, metadata: { policy: 'uncontained_extension' } })
     expect(fs.existsSync(marker)).toBe(false)
   })

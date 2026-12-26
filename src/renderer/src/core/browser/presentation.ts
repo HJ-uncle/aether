@@ -1,7 +1,8 @@
 import type { BrowserSurfaceOwner, BrowserTabPresentation } from '@shared/browser'
 import type { ClientSurfaceScope } from '../platform/surface-scope'
 import { getAppSettings, onAppSettingsChanged } from '../app-provider'
-import { engineConnectionKey, getExpectedEngine, isEngineReady, subscribeEngineSource } from '../engine/source'
+import { browserEngineId } from '@shared/browser-api'
+import { getExpectedEngine, isEngineReady, subscribeEngineSource } from '../engine/source'
 import { getBrowserSessionId, onBrowserSessionChanged } from './connection'
 import { browserPendingSourceId, browserScopeKey } from './scope'
 
@@ -11,7 +12,7 @@ export function getBrowserSurfaceOwner(): BrowserSurfaceOwner { return current }
 export function getBrowserPresentationScope(mode: ClientSurfaceScope = 'work', sessionId = getBrowserSessionId(mode)): BrowserTabPresentation {
   const expected = getExpectedEngine(), settings = getAppSettings()
   return { mode, sessionId, ...(isEngineReady()
-    ? { engineId: engineConnectionKey({ ...expected, phase: 'ready' }) }
+    ? { engineId: browserEngineId(expected) }
     : { pendingSourceId: browserPendingSourceId(settings.engineMode, settings.remoteBaseUrl, expected.accountId) }) }
 }
 export function onBrowserPresentationChanged(listener: () => void): () => void {

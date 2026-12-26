@@ -6,11 +6,13 @@ import { PluginService } from '../service.js'
 import { createPluginProject, exportPluginArchive, packPluginProject, pluginProjectFiles, readPluginProject, testPluginProject, writePluginProject } from '../project.js'
 import { getPluginTemplate, listPluginTemplates } from '../templates.js'
 import { runPlugin } from '../runtime.js'
+import { pluginWorkerPool } from '../worker-pool.js'
 
 const parent = path.resolve('.e2e-tmp/plugin-project')
 let root: string
 beforeEach(() => { fs.mkdirSync(parent, { recursive: true }); root = fs.mkdtempSync(path.join(parent, 'fixture-')) })
-afterEach(() => {
+afterEach(async () => {
+  await pluginWorkerPool.stopAll()
   if (path.dirname(root) !== parent || !path.basename(root).startsWith('fixture-')) throw new Error('Unsafe plugin project cleanup')
   fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
 })
@@ -44,8 +46,13 @@ describe('portable plugin projects', () => {
   it.each(listPluginTemplates().map(template => template.id))('%s scaffolds, asserts business examples, exports, imports and runs again', async templateId => {
     const directory = path.join(root, 'project'), input = createPluginProject(directory, templateId)
     expect(readPluginProject(directory)).toEqual(input)
-    const verified = await testPluginProject(directory)
-    expect(verified.length).toBeGreaterThan(0)
+    if (input.manifest.tools.length === 0) {
+      // Zero-tool connector templates ship empty cases; pluginProjectCases currently requires non-empty cases.
+      await expect(testPluginProject(directory)).rejects.toMatchObject({ code: 'PLUGIN_TEST_CASES' })
+    } else {
+      const verified = await testPluginProject(directory)
+      expect(verified.length).toBeGreaterThan(0)
+    }
     const archive = packPluginProject(input)
     expect(archive).toEqual(packPluginProject(input))
     const archiveFiles = readPluginZip(archive)

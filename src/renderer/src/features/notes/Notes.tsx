@@ -1,6 +1,7 @@
 import { memo, useEffect, useImperativeHandle, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type Ref } from 'react'
 import { Icon, type IconName } from '@renderer/ui/icons'
 import { ContextMenu, type ContextMenuItem } from '@renderer/ui/ContextMenu'
+import { readClipboardText } from '@renderer/core/clipboard'
 import { useFrame } from './useFrame'
 import { useNotebook, type Note } from './useNotebook'
 import { insertNote } from './insert'
@@ -199,7 +200,7 @@ export default function Notes({ panel, close }: { panel: Ref<() => void>; close:
     }
     const paste = async () => {
       try {
-        const clip = await navigator.clipboard.readText()
+        const clip = await readClipboardText()
         if (clip) replaceRange(clip)
       } catch {
         setMessage('读取剪贴板失败，请使用快捷键粘贴')

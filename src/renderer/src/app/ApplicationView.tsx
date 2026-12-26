@@ -384,7 +384,7 @@ export function ApplicationView({ renderSettings }: {
   useEffect(() => {
     if (!agentMenuOpen) return
     if (!controller.ready || controller.agentLocked) { setAgentMenuOpen(false); return }
-    const onPointerDown = (event: MouseEvent): void => {
+    const onPointerDown = (event: PointerEvent): void => {
       if (agentMenuRef.current && !agentMenuRef.current.contains(event.target as Node)) setAgentMenuOpen(false)
     }
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -394,16 +394,16 @@ export function ApplicationView({ renderSettings }: {
         agentTriggerRef.current?.focus()
       }
     }
-    window.addEventListener('mousedown', onPointerDown)
+    document.addEventListener('pointerdown', onPointerDown, true)
     window.addEventListener('keydown', onKeyDown)
     return () => {
-      window.removeEventListener('mousedown', onPointerDown)
+      document.removeEventListener('pointerdown', onPointerDown, true)
       window.removeEventListener('keydown', onKeyDown)
     }
   }, [agentMenuOpen, controller.ready, controller.agentLocked])
   useEffect(() => {
     if (!moreMenuOpen) return
-    const onPointerDown = (event: MouseEvent): void => {
+    const onPointerDown = (event: PointerEvent): void => {
       if (moreMenuRef.current && !moreMenuRef.current.contains(event.target as Node)) setMoreMenuOpen(false)
     }
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -413,10 +413,10 @@ export function ApplicationView({ renderSettings }: {
         moreTriggerRef.current?.focus()
       }
     }
-    window.addEventListener('mousedown', onPointerDown)
+    document.addEventListener('pointerdown', onPointerDown, true)
     window.addEventListener('keydown', onKeyDown)
     return () => {
-      window.removeEventListener('mousedown', onPointerDown)
+      document.removeEventListener('pointerdown', onPointerDown, true)
       window.removeEventListener('keydown', onKeyDown)
     }
   }, [moreMenuOpen])
@@ -1284,9 +1284,7 @@ export function ApplicationView({ renderSettings }: {
       </MotionPresence>
       <aside className="work-sidebar" aria-label="应用导航">
         <div className="work-sidebar__top">
-          <div className="work-sidebar__agent-picker" ref={agentMenuRef} onBlur={event => {
-            if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setAgentMenuOpen(false)
-          }}>
+          <div className="work-sidebar__agent-picker" ref={agentMenuRef}>
             <button
               ref={agentTriggerRef}
               type="button"

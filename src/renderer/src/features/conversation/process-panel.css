@@ -15,8 +15,28 @@
   align-items: center;
   flex: 0 0 auto;
   gap: 2px;
+  margin-left: auto;
 }
-.work-message__process-navigation { margin-left: auto; }
+.work-message__process-navigation .btn.btn--xs {
+  border: 0;
+  background: transparent;
+  color: var(--fg-muted);
+}
+.work-message__process-navigation .btn.btn--xs:where(:not(.btn--primary, .btn--danger)):hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--fg-strong);
+}
+.work-message__process-navigation .btn.btn--xs:disabled {
+  color: var(--fg-faint);
+}
+.work-message__process-navigation > small {
+  padding: 0 4px;
+  color: var(--fg-muted);
+  font-size: 11px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 .work-message__process-bar:has(> .work-message__file-summary) {
   flex-wrap: wrap;
   column-gap: var(--space-4);
@@ -34,8 +54,9 @@
   color: var(--fg-muted);
   cursor: pointer;
 }
-.work-message__process-jump:hover { background: var(--bg-hover); color: var(--fg); }
+.work-message__process-jump:hover:not(:disabled) { background: var(--bg-hover); color: var(--fg); }
 .work-message__process-jump:focus-visible,
+.work-message__process-navigation .btn.btn--xs:focus-visible,
 .work-message__process-viewport:focus-visible,
 .work-process-section__toggle:focus-visible,
 .work-process-section__viewport:focus-visible,

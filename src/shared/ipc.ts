@@ -68,6 +68,7 @@ export const IPC = {
     engineActivateLocalRuntime: 'engine:activate-local-runtime',
     engineDeleteLocalRuntime: 'engine:delete-local-runtime',
     engineRequest: 'engine:request',
+    engineAbortRequest: 'engine:abort-request',
     engineUpload: 'engine:upload',
     engineUploadAttachment: 'engine:upload-attachment',
     engineReadWorkspaceAttachment: 'engine:read-workspace-attachment',
@@ -133,9 +134,11 @@ export const IPC = {
     fsTrash: 'fs:trash',
     fsStat: 'fs:stat',
     fsReveal: 'fs:reveal',
-    /** Write plain text from the trusted workbench window (no read access). */
+    /** Read plain text from the trusted workbench window. */
+    clipboardReadText: 'clipboard:read-text',
+    /** Write plain text from the trusted workbench window. */
     clipboardWriteText: 'clipboard:write-text',
-    /** Write PNG bytes from the trusted workbench window (no read access). */
+    /** Write PNG bytes from the trusted workbench window. */
     clipboardWriteImage: 'clipboard:write-image',
     fsOpenInSystem: 'fs:open-in-system',
     fsWatchDocuments: 'fs:watch-documents',
@@ -785,6 +788,8 @@ export interface EngineRequestInput {
   path: string
   query?: Record<string, string | number | boolean | undefined>
   body?: unknown
+  /** Optional renderer-scoped cancellation ID for aborting in-flight GET requests (e.g. /chat/status, /chat/snapshot). */
+  requestId?: string
   /** MCP connect/test only: absent keeps the management default; 0 disables its deadline. */
   timeoutMs?: number
 }

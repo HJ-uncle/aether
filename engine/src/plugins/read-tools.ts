@@ -73,12 +73,15 @@ function overview(source: Source, ctx: AgentContext): ToolResult {
     quickstart: PLUGIN_SDK_QUICKSTART,
     read: { section: source.files ? 'file' : 'protocol', ...(source.files ? { file: files[0]?.file ?? 'main.mjs' } : { protocol: 'uiBridge' }), offset: 0, revision: source.revision },
     note: '按 section 读取；连续拼接 content，沿用 revision 和 nextOffset。manifest 为精确 JSON，file 为原始源码。' }
-  const value = { ...base, fileCount: files.length, fileListComplete: true, files, ...(source.templates ? { templateCount: templates.length, templateListComplete: true, templates } : {}),
+  const value: Record<string, unknown> = { ...base, fileCount: files.length, fileListComplete: true, files, ...(source.templates ? { templateCount: templates.length, templateListComplete: true, templates } : {}),
     protocolFields: Object.keys(PLUGIN_TEMPLATE_PROTOCOL) }
+  // Drop optional inline quickstart copy before removing directory rows so small
+  // budgets still return file/template catalogues and protocol field names.
+  if (receipt(value).length > limit && 'quickstart' in value) delete value.quickstart
   // Remove only catalogue rows, never clip strings/JSON or hide a nonempty
   // catalogue without indicating that the dedicated section remains readable.
-  while (receipt(value).length > limit && value.files.length) { value.files.pop(); value.fileListComplete = false }
-  while (receipt(value).length > limit && value.templates?.length) { value.templates.pop(); value.templateListComplete = false }
+  while (receipt(value).length > limit && (value.files as typeof files).length) { (value.files as typeof files).pop(); value.fileListComplete = false }
+  while (receipt(value).length > limit && (value.templates as typeof templates | undefined)?.length) { (value.templates as typeof templates).pop(); value.templateListComplete = false }
   if (receipt(value).length <= limit) return success(receipt(value))
   const compact = { mode: 'overview', ...(source.id ? { id: source.id } : {}), revision: source.revision, sections: readableSections(source),
     fileCount: directory(source).length, ...(source.templates ? { templateCount: source.templates.length } : {}),

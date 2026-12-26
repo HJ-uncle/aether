@@ -113,11 +113,10 @@ describe('owned execution lifecycle', () => {
       if (keys.length === 1) throw new Error('before transaction')
       await append(...args); throw new Error('ACK lost')
     })
-    let durable: string | undefined
-    const child = await runner.run(value, parent, async ({ observer, snapshot }) => {
+    const child = await runner.run(value, parent, async ({ observer }) => {
       await Promise.all([observer.onOutcome({ status: 'succeeded', output: 'once' }), observer.onOutcome({ status: 'failed' })])
-      durable = (await agents.getRunHeader(tenant, snapshot.runId))?.status
     })
+    const durable = (await agents.getRunHeader(tenant, child.runId))?.status
     expect(durable).toBe('succeeded')
     expect(keys).toEqual([`terminal:${child.runId}`, `terminal:${child.runId}`])
     expect((await agents.listEvents(tenant, child.runId)).filter(event => event.kind === 'finished')).toHaveLength(1)

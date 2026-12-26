@@ -265,7 +265,7 @@ function themeData(base: 'vs' | 'vs-dark', light: boolean): monaco.editor.IStand
       'list.inactiveSelectionBackground': cssColor('--bg-hover'),
 
       // Native editor actions share the document menu palette and focus state.
-      'menu.background': cssColor('--material-bg'),
+      'menu.background': cssColor('--material-bg-thick'),
       'menu.foreground': cssColor('--fg'),
       'menu.border': cssColor('--material-border'),
       'menu.selectionBackground': cssColor('--menu-hover-bg'),

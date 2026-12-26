@@ -10,7 +10,7 @@ import { CollaborationRuntime } from '../../core/collaboration/runtime.js'
 import { CollaborationStore } from '../../core/collaboration/store.js'
 import { ExecutionOwners, type ExecutionOwner } from '../../core/collaboration/execution-owner.js'
 import { SubagentStore } from '../../core/subagent/store.js'
-import { withHistoryLock } from '../conversation/serialization.js'
+import { withSessionHistoryLock } from '../conversation/serialization.js'
 
 let directory: string, db: LocalSqliteProcessClient, store: RootRunStore, root: RootRun
 let runtime: CollaborationRuntime, owners: ExecutionOwners, owner: ExecutionOwner, controller: AbortController
@@ -114,7 +114,7 @@ describe('execution-owned root activity', () => {
   it('rechecks cancellation after waiting for the history lock', async () => {
     let release!: () => void, entered!: () => void
     const ready = new Promise<void>(resolve => { entered = resolve })
-    const held = withHistoryLock('activity', async () => { entered(); await new Promise<void>(resolve => { release = resolve }) })
+    const held = withSessionHistoryLock('activity', 'session', async () => { entered(); await new Promise<void>(resolve => { release = resolve }) })
     await ready
     const update = store.setActivityOwned(owner, waiting()); void update.catch(() => undefined)
     controller.abort(); release(); await held

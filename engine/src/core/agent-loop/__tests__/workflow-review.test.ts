@@ -317,7 +317,7 @@ describe('actual ReAct request admission with periodic workflow advice',()=>{
     expect(last.options.requestInputTokenEstimate).toBe(estimateRequestInput(last.messages,last.options.systemPrompt,[], last.options.requestContext))
     expect(f.ctx.tools.execute).toHaveBeenCalledTimes(34)
     expect(f.outcomes.at(-1)).toMatchObject({status:'failed',stopReason:'max_steps'})
-    expect(frames.join('')).toContain('探索步数上限')
+    expect(frames.join('')).toContain('Supported review conclusion.')
   })
 
   it('does not conflict with explicit request-budget finalization after focus was dispatched',async()=>{

@@ -6,6 +6,25 @@ function isMissingClipboardIpc(error: unknown): boolean {
 }
 
 /**
+ * Read plain text through the trusted main-process clipboard IPC when running
+ * inside Electron so paste actions keep working while the renderer session
+ * keeps rejecting Web `clipboard-read` permission requests. Falls back to the
+ * Web Clipboard API in browser/unit-test environments or when a dev main
+ * process has not restarted after adding the IPC handler.
+ */
+export async function readClipboardText(): Promise<string> {
+  const read = typeof window !== 'undefined' ? window.aether?.clipboard?.readText : undefined
+  if (read) {
+    try {
+      return await read()
+    } catch (error) {
+      if (!isMissingClipboardIpc(error)) throw error
+    }
+  }
+  return navigator.clipboard.readText()
+}
+
+/**
  * Write plain text through the trusted main-process clipboard IPC when running
  * inside Electron so async copy actions keep working after transient user
  * activation expires or window focus changes. Falls back to the Web Clipboard

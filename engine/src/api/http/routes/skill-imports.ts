@@ -285,7 +285,11 @@ export async function skillImportRoutes(fastify: FastifyInstance) {
       workspace = captureWorkspaceRouteBinding(request)
       projectRoot = workspace.projectRoot
       scope = skillScopeQuery(request)
-    } catch (error) { return reply.code(200).send(fail(40001, (error as Error).message)) }
+    } catch (error) {
+      const statusCode = (error as { statusCode?: number }).statusCode
+      if (statusCode === 403) return reply.code(403).send(fail(40300, (error as Error).message))
+      return reply.code(200).send(fail(40001, (error as Error).message))
+    }
     // 全局层目录可能在启动后才创建（首次全局导入）：动态探测采纳
     skillsRegistry.ensureGlobalLayer()
     // ?reload=1：强制重扫磁盘（NFS 等共享卷上 fs.watch 可能不触发时的兜底）

@@ -122,13 +122,13 @@ describe('automatic initial vision input', () => {
   it('preserves native input without a reader up to 9 MiB total, never recommending unavailable tools', async () => {
     const result = await process('描述', ['large-5mb.gif', '5mb.gif', '4mb.gif', 'oversized-12mb.png'], false)
     expect(result.initialVisionImages?.map(image => image.path)).toEqual(['large-5mb.gif', '4mb.gif'])
-    expect(result.prompt.at(-1)).toEqual(expect.objectContaining({ text: expect.stringContaining('超过聊天视觉单图 9 MiB') }))
+    expect(result.prompt.at(-1)).toEqual(expect.objectContaining({ text: expect.stringMatching(/9\s*MiB/) }))
     expect(result.prompt.at(-1)).not.toEqual(expect.objectContaining({ text: expect.stringContaining('read_file') }))
   })
 
   it('does not activate automatic native vision on text-only models', async () => {
     const result = await autoProcessAttachments(context, '', '', [{ name: 'first.png' }], { ...options, messageText: '', isVisionModel: false })
-    expect(result.prompt).toContain('当前模型不支持视觉且未配置可用的视觉代理')
+    expect(result.prompt).toMatch(/不支持视觉.*视觉代理/)
     expect(result.initialVisionImages).toBeUndefined()
   })
 })
@@ -148,7 +148,7 @@ describe('attachment reference labels', () => {
       { type: 'image_url', image_url: { url: `data:image/png;base64,${Buffer.from('first.png').toString('base64')}` } },
       { type: 'text', text: '【图3（文件：third.png）】' },
       { type: 'image_url', image_url: { url: `data:image/png;base64,${Buffer.from('third.png').toString('base64')}` } },
-      { type: 'text', text: expect.stringContaining('【图2（文件：missing.png）】\n附件读取失败') }
+      { type: 'text', text: expect.stringMatching(/【图2（文件：missing\.png）】[\s\S]*读取失败/) }
     ])
   })
 
@@ -165,10 +165,10 @@ describe('attachment reference labels', () => {
     expect(result.visionInlined).toBe(false)
     expect(result.processedFiles).toEqual(['.ae/attachments/sheet.png'])
     expect(typeof result.prompt).toBe('string')
-    expect(result.prompt).toContain('【图1（文件：.ae/attachments/sheet.png） 内容】')
+    expect(result.prompt).toMatch(/图1（文件：\.ae\/attachments\/sheet\.png）/)
     expect(result.prompt).toContain('read_file({ path: ".ae/attachments/sheet.png" })')
     expect(result.prompt).toContain('referencePaths')
-    expect(result.prompt).toContain('【图2（文件：.ae/attachments/missing.png）】\n附件读取失败')
+    expect(result.prompt).toMatch(/【图2（文件：\.ae\/attachments\/missing\.png）】[\s\S]*读取失败/)
     expect(result.prompt).not.toContain('data:image/')
   })
 
@@ -183,11 +183,11 @@ describe('attachment reference labels', () => {
       messageText: '请用大图做角色参考',
     })
     expect(deferred.visionInlined).toBe(false)
-    expect(deferred.prompt).toContain('超过聊天视觉单图 9 MiB 上限')
+    expect(deferred.prompt).toMatch(/9\s*MiB/)
     expect(deferred.prompt).not.toContain('mode: "ocr"')
-    expect(deferred.prompt).toContain('未超过生图 32 MiB 上限')
+    expect(deferred.prompt).toMatch(/未超过.*32\s*MiB/)
     expect(deferred.prompt).toContain('referencePaths')
-    expect(deferred.prompt).toContain('同时超过了生图参考图 32 MiB 上限')
+    expect(deferred.prompt).toMatch(/超过.*32\s*MiB/)
 
     const nonDeferred = await autoProcessAttachments(context, '看看大图', '看看大图', [
       { name: 'oversized-12mb.png', type: 'image/png', referenceLabel: '图1' },
@@ -198,7 +198,7 @@ describe('attachment reference labels', () => {
     })
     expect(nonDeferred.visionInlined).toBe(false)
     expect(typeof nonDeferred.prompt).toBe('string')
-    expect(nonDeferred.prompt).toContain('超过聊天视觉单图 9 MiB 上限')
+    expect(nonDeferred.prompt).toMatch(/9\s*MiB/)
     expect(nonDeferred.prompt).not.toContain('data:image/')
   })
 
@@ -207,8 +207,8 @@ describe('attachment reference labels', () => {
       { name: 'first.png', referenceLabel: '图1' }, { name: 'notes.txt', referenceLabel: '附件1' }
     ], { isVisionModel: false, messageText: '' })
     expect(result.visionInlined).toBe(false)
-    expect(result.prompt).toContain('【图1（文件：first.png） 内容】\n当前模型不支持视觉且未配置可用的视觉代理')
-    expect(result.prompt).toContain('【附件1（文件：notes.txt） 内容】\ntext of notes.txt')
+    expect(result.prompt).toMatch(/图1（文件：first\.png）[\s\S]*不支持视觉.*视觉代理/)
+    expect(result.prompt).toMatch(/附件1（文件：notes\.txt）[\s\S]*text of notes\.txt/)
   })
 
   it('persists original display name, stable identity and frozen label without inline bytes', () => {

@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { initDb, closeDb, getDb } from '../../../../storage/sqlite/db.js'
 import { closeMemoryDb } from '../../../../storage/memory/db.js'
 import { rootRunStore } from '../../../../storage/root-runs/index.js'
-import { withHistoryLock } from '../../../../storage/conversation/serialization.js'
+import { withSessionHistoryLock } from '../../../../storage/conversation/serialization.js'
 import { getExecutionOwners } from '../../../../core/collaboration/execution-owner.js'
 import { ReActStrategy } from '../../../../core/agent-loop/index.js'
 import { activeStreams } from '../../../../core/stream-pipeline/stream-bus.js'
@@ -160,7 +160,7 @@ describe('owned server stop HTTP boundary', () => {
     const discovery = hungDiscovery(), sessionId = 'owned-later-manual'
     const old = chat(sessionId, [discovery.server]); const processes = await ownedProcesses(discovery.marker)
     const held = hold(), historyEntered = hold()
-    const history = withHistoryLock('default', async () => { historyEntered.release(); await held.promise })
+    const history = withSessionHistoryLock('default', sessionId, async () => { historyEntered.release(); await held.promise })
     await historyEntered.promise
     let stopped = false
     const stopping = stopOwnedSession('default', sessionId, 'Stop original request').then(result => { stopped = true; return result })
@@ -191,7 +191,7 @@ describe('owned server stop HTTP boundary', () => {
     const old = chat(sessionId, [discovery.server]); const processes = await ownedProcesses(discovery.marker)
     const priorCommand = await command(sessionId, 'old-command.pid'), ack = holdCommandTerminalAck(priorCommand.job.jobId)
     const held = hold(), historyEntered = hold()
-    const history = withHistoryLock('default', async () => { historyEntered.release(); await held.promise })
+    const history = withSessionHistoryLock('default', sessionId, async () => { historyEntered.release(); await held.promise })
     await historyEntered.promise
     let cancelled = false
     const cancelling = fetch(base + '/api/v1/chat/cancel', { method: 'POST', headers: { 'content-type': 'application/json' },

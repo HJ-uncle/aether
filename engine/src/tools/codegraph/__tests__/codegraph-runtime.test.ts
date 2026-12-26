@@ -8,12 +8,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentContext } from '../../../core/agent-context/types.js'
 import { projectDataPath } from '../../../core/project-storage.js'
 import { codegraphRoutes } from '../../../api/http/routes/codegraph.js'
+import { workspaceManager } from '../../../workspace/index.js'
 import { loadCodeGraph } from '../codegraph-module.js'
 import { codegraphTool } from '../codegraph-tool.js'
 import { getIndexRunState, isIndexRunning, startIndexing } from '../index-runner.js'
 
 const previousCodeGraphDirectory = process.env.CODEGRAPH_DIR
-const fixtureParent = fs.realpathSync(os.tmpdir())
+const fixtureParent = (() => {
+  const dir = path.resolve(process.env.WORKSPACE_ROOT || os.tmpdir())
+  fs.mkdirSync(dir, { recursive: true })
+  return fs.realpathSync(dir)
+})()
 let fixtureDir: string
 let ctx: AgentContext
 let app: FastifyInstance | undefined
@@ -160,16 +165,18 @@ describe.sequential('codegraph installed runtime integration', () => {
   }, 35_000)
 
   it('creates and rebuilds via HTTP and exposes newly indexed source through the shared tool', async () => {
+    const httpSession = 'codegraph-http-runtime-test'
+    workspaceManager.bind({ tenantId: 'default', sessionId: httpSession }, fixtureDir)
     app = Fastify()
     await app.register(codegraphRoutes)
-    const created = await app.inject({ method: 'POST', url: '/codegraph/index', payload: { path: fixtureDir } })
+    const created = await app.inject({ method: 'POST', url: '/codegraph/index', payload: { path: fixtureDir, sessionId: httpSession } })
     expect(created.json()).toMatchObject({ code: 200, data: { started: true, root: fixtureDir, rebuild: false } })
     await finishIndexing()
     expect(getIndexRunState()).toMatchObject({ phase: 'complete', mode: 'create' })
 
     fs.writeFileSync(path.join(fixtureDir, 'discount.ts'), 'export function applyDiscount(total: number): number { return total * 0.9 }\n')
     const rebuilt = await app.inject({
-      method: 'POST', url: '/codegraph/index', payload: { path: fixtureDir, force: true },
+      method: 'POST', url: '/codegraph/index', payload: { path: fixtureDir, sessionId: httpSession, force: true },
     })
     expect(rebuilt.json()).toMatchObject({ code: 200, data: { started: true, rebuild: true } })
     await finishIndexing()

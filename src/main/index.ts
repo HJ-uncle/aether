@@ -14,7 +14,13 @@ import { flushSettingsStore, getSettings } from './settings-store'
 import { registerBrowserIpc } from './browser-ipc'
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { initializeNativeDiagnostics } from './native-diagnostics'
-import { configureGraphics, confirmGraphicsStartup, initializeGraphicsRecovery } from './graphics'
+import {
+  attachGraphicsWindow,
+  configureGraphics,
+  confirmGraphicsStartup,
+  getInitialWindowSurfaceOptions,
+  initializeGraphicsRecovery
+} from './graphics'
 import {
   describeRendererGoneReason,
   forceCrashUnresponsiveRenderer,
@@ -155,6 +161,7 @@ function isDevInstance(): boolean {
 function createWindow(): void {
   const winState = loadWindowState()
   const devInstance = isDevInstance()
+  const surfaceOptions = getInitialWindowSurfaceOptions()
   const mainWindow = new BrowserWindow({
     title: devInstance ? 'Aether [DEV]' : 'Aether',
     width: winState.width,
@@ -164,9 +171,16 @@ function createWindow(): void {
     minHeight: 600,
     show: false,
     autoHideMenuBar: true,
-    // macOS 由系统绘制内缩红绿灯；窗口内不再重复标题和窗口控制按钮。
-    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset' as const } : { frame: false }),
-    backgroundColor: '#1e1e1e',
+    // macOS 由系统绘制内缩红绿灯；Windows 使用隐藏标题栏 + 原生 Overlay 以支持 Mica 与 Snap Layouts。
+    ...(process.platform === 'darwin'
+      ? { titleBarStyle: 'hiddenInset' as const }
+      : process.platform === 'win32'
+        ? { titleBarStyle: 'hidden' as const, titleBarOverlay: surfaceOptions.titleBarOverlay }
+        : { frame: false }),
+    backgroundColor: surfaceOptions.backgroundColor,
+    ...(surfaceOptions.backgroundMaterial
+      ? { backgroundMaterial: surfaceOptions.backgroundMaterial }
+      : {}),
     icon: nativeWindowIcon,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
@@ -188,6 +202,7 @@ function createWindow(): void {
       mainWindow.setTitle('Aether [DEV]')
     })
   }
+  const detachGraphicsWindow = attachGraphicsWindow(mainWindow)
   registerNativeApplicationMenu(mainWindow)
   trackWindowState(mainWindow)
   attachPluginBackground(mainWindow, appIcon)
@@ -351,6 +366,7 @@ function createWindow(): void {
 
   mainWindow.on('closed', () => {
     clearUnresponsiveTimer()
+    detachGraphicsWindow()
     screen.removeListener('display-removed', keepWindowOnScreen)
     screen.removeListener('display-metrics-changed', keepWindowOnScreen)
     clearRunningTasksForOwner(ownerWebContentsId)

@@ -23,6 +23,7 @@ beforeEach(() => {
   fs.mkdirSync(root, { recursive: true })
   vi.stubEnv('AETHER_GLOBAL_DIR', path.join(root, 'global'))
   vi.stubEnv('SKILLS_ROOT', '')
+  vi.stubEnv('WORKSPACE_ROOT', '')
   registry = new SkillsRegistry()
 })
 afterEach(() => {

@@ -20,6 +20,7 @@ beforeEach(() => {
   fs.mkdirSync(project)
   const manager = new WorkspaceManager(path.join(fixture.root, 'private-workspaces'))
   vi.spyOn(workspaceManager, 'resolveSafePath').mockImplementation((scope, value) => manager.resolveSafePath(scope, value))
+  vi.spyOn(workspaceManager, 'resolveBoundWorkspacePath').mockImplementation((scope, value, options) => manager.resolveBoundWorkspacePath(scope, value, options))
   vi.spyOn(workspaceManager, 'getPaths').mockImplementation(scope => manager.getPaths(scope))
   vi.spyOn(workspaceManager, 'bindingReadGuard').mockImplementation((scope, expected) => manager.bindingReadGuard(scope, expected))
   ctx = { tenantId: 'tenant-a', sessionId: 'session-a', cwd: project, workspacePaths: [project],

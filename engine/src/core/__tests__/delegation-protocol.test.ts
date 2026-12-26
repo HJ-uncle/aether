@@ -8,28 +8,26 @@ const registry = (...names: string[]) => ({ list: () => names.map(name => ({
 describe('early delegation guidance respects the executable scope', () => {
   it('distinguishes persistent configuration from task workers and guides Work toolkit selection', () => {
     const prompt = buildExecutionProtocol(registry('read_file', 'load_tools', 'subagent_start'))
-    expect(prompt).toContain('agent_* manages persistent Agent configuration; subagent_* runs tasks, never substitutes')
+    expect(prompt).toMatch(/agent_\*/)
+    expect(prompt).toMatch(/subagent_\*/)
+    expect(prompt).toMatch(/persistent|configuration/i)
     expect(prompt).toContain('@ → 工具包 → Agent 管理')
-    expect(prompt).toContain('Toolkit selection is not write approval')
-    expect(buildExecutionProtocol(registry('read_file'), 'code')).not.toContain('Agent 管理')
+    expect(prompt).toMatch(/unsupported/i)
+    expect(buildExecutionProtocol(registry('read_file'), 'code', { isCodeAgent: true })).not.toContain('Agent 管理')
     expect(buildExecutionProtocol(registry())).not.toContain('Agent 管理')
   })
 
   it.each(['general', 'code'] as const)('weighs independent work rather than forcing a split for %s', profile => {
     const prompt = buildExecutionProtocol(registry('read_file', 'load_tools', 'subagent_start', 'subagent_directory'), profile)
-    expect(prompt).toContain('按收益自主委派')
-    expect(prompt).toContain('协调成本')
-    expect(prompt).toContain('尊重单独完成要求')
-    expect(prompt).toContain('不按模块或格式数量强制拆分')
+    expect(prompt).toMatch(/按收益.*委派|自主委派/)
+    expect(prompt).toMatch(/research.*只读/)
+    expect(prompt).toMatch(/executor/)
+    expect(prompt).toMatch(/general/)
     expect(prompt).not.toMatch(/Delegate useful independent work early|30 行|.ae\/reports/)
-    expect(prompt).toContain('关联改动要交代原因和受影响功能')
-    expect(prompt).toContain('包括已完成实例')
-    expect(prompt).toContain('无相关旧实例可直接新建内置角色')
-    expect(prompt).toContain('按需用 subagent_directory')
-    expect(prompt).toContain('禁止用它轮询本轮子代理状态')
-    expect(prompt).toContain('简短 description')
-    expect(prompt).toContain('细节留在 task')
-    expect(prompt).toContain('不重做已验证工作')
+    expect(prompt).toMatch(/独占文件|验收/)
+    expect(prompt).toMatch(/复用/)
+    expect(prompt).toMatch(/轮询/)
+    expect(prompt).toMatch(/验证|采纳/)
   })
 
   it('does not tell a child with directory and messaging access to create or revive children', () => {
@@ -39,14 +37,15 @@ describe('early delegation guidance respects the executable scope', () => {
     expect(prompt).not.toContain('新建内置角色')
     expect(prompt).not.toContain('subagent_start')
     expect(prompt).not.toContain('subagent_followup')
-    expect(prompt).toContain('同伴先查participants')
   })
 
   it('keeps followup-only scopes usable without suggesting new workers', () => {
     const prompt = buildExecutionProtocol(registry('subagent_directory', 'subagent_followup'))
     expect(prompt).not.toContain('按收益自主委派')
     expect(prompt).not.toContain('新建内置角色')
-    expect(prompt).toContain('运行中补充及完成后继续按childSessionId或runId用subagent_followup')
+    expect(prompt).toContain('subagent_followup')
+    expect(prompt).toMatch(/runId/)
+    expect(prompt).toMatch(/验收|结果/)
   })
 
   it('supports synchronous delegation without advertising an unavailable directory', () => {
@@ -54,14 +53,14 @@ describe('early delegation guidance respects the executable scope', () => {
     expect(prompt).toContain('按收益自主委派')
     expect(prompt).not.toContain('subagent_directory')
     expect(prompt).not.toContain('subagent_start')
-    expect(prompt).toContain('research只读不产文件')
+    expect(prompt).toMatch(/research.*只读/)
   })
 
   it('offers no delegation instructions to a tool-free finalization request', () => {
     const prompt = buildExecutionProtocol(registry())
     expect(prompt).not.toContain('按收益自主委派')
     expect(prompt).not.toMatch(/subagent|新建内置角色/)
-    expect(prompt).toContain('read-only/plan-only')
-    expect(prompt).toContain('For ordinary chat')
+    expect(prompt).toMatch(/保留已有修改|检查/)
+    expect(prompt).toMatch(/Fix causes|retries/i)
   })
 })

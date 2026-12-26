@@ -1,6 +1,7 @@
 import { CompactionScheduler } from '../compaction-scheduler.js'
 import { vi, onTestFinished } from 'vitest'
 import { ReActStrategy, truncateToolOutput } from '../react.js'
+import { fitOutputCap } from '../../context-budget.js'
 import type { AgentContext, Message } from '../../agent-context/index.js'
 import type { LLMAdapter, LLMResponse } from '../../llm-adapter/index.js'
 import { largeNativePng } from '../../utils/__tests__/fixtures/native-image.js'
@@ -140,7 +141,7 @@ describe('ReActStrategy', () => {
     expect(llm.stream).toHaveBeenCalledWith(expect.any(Array), expect.objectContaining({ unboundedOutput: true }))
     const options = vi.mocked(llm.stream).mock.calls[0][1]!
     expect(options.maxTokens).toBeGreaterThan(16_384)
-    expect(options.maxTokens! + options.requestInputTokenEstimate!).toBe(100_000)
+    expect(options.maxTokens).toBe(fitOutputCap({ contextWindow: 100_000, estimatedInputTokens: options.requestInputTokenEstimate! }).maxTokens)
     expect(llm.stream).toHaveBeenCalledTimes(1)
   })
 

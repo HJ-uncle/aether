@@ -204,7 +204,7 @@ describe('tool output configuration', () => {
   it.each([undefined, '', '0', '-10', 'NaN', 'Infinity'])('falls back for general budget %s before the real limiter', value => {
     vi.stubEnv('OSM_MODE', 'off')
     vi.stubEnv('TOOL_OUTPUT_MAX_CHARS', value)
-    expect(getToolOutputLimit('general')).toBe(4000)
+    expect(getToolOutputLimit('general')).toBe(20000)
     expect(JSON.parse(truncateToolOutput('{"code":"failure"}'))).toEqual({ code: 'failure' })
   })
   it.each(['1', '2', '83'])('preserves valid small configured budgets %s', value => {

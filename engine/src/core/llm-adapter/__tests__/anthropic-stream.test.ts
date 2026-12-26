@@ -130,7 +130,16 @@ describe('Anthropic streaming block fidelity', () => {
   it('preserves refusal and redacted-block shape without exposing private data', async () => {
     const chunks = await consume([start(), block(0, { type: 'redacted_thinking', data: 'private-hidden-data' }), blockStop(0), ...stop('refusal')])
     expect(chunks.at(-1)?.streamDiagnostics).toMatchObject({ rawStopReason: 'refusal', blockTypes: { redacted_thinking: 1 } })
-    expect(JSON.stringify(chunks)).not.toContain('private-hidden-data')
+    const visibleChunks = chunks.map(({ providerReasoning: _replay, ...visible }) => visible)
+    expect(JSON.stringify(visibleChunks)).not.toContain('private-hidden-data')
+    expect(JSON.stringify(chunks.at(-1)?.streamDiagnostics)).not.toContain('private-hidden-data')
+    // Internal replay field intentionally retains the opaque redacted_thinking block
+    // for Anthropic prefix-binding round-trips; history-projection strips it from clients.
+    expect(chunks.at(-1)?.providerReasoning).toMatchObject({
+      protocol: 'anthropic',
+      blocks: [{ type: 'redacted_thinking', data: 'private-hidden-data' }],
+    })
+    expect(reasoning(chunks)).toBe('')
     expect(text(chunks)).toBe('')
   })
 

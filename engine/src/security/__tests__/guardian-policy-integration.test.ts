@@ -97,12 +97,14 @@ afterAll(() => {
 })
 
 beforeEach(async () => {
+  vi.stubEnv('AUTH_ENABLED', 'false')
   resetGuardianConfigCache()
   await saveGuardianConfig({ enabled: true, modelKey: 'test-guardian-model', timeoutMs: 5000 })
 })
 
 afterEach(async () => {
   await saveGuardianConfig({ enabled: false, modelKey: null, timeoutMs: 8000 })
+  vi.unstubAllEnvs()
 })
 
 describe('PolicyEngine guardianEligible & policyCategory red lines', () => {

@@ -11,6 +11,18 @@ const root = resolve(dirname(selfPath), '..')
 const lock = JSON.parse(readFileSync(new URL('windows-toolchains.lock.json', import.meta.url), 'utf8'))
 const scratch = join(root, '.e2e-tmp', 'toolchains')
 const archives = join(scratch, 'downloads')
+const DOWNLOAD_ATTEMPTS = 3
+const DOWNLOAD_RETRY_DELAYS = [1_000, 3_000]
+const RETRYABLE_DOWNLOAD_CODES = new Set([
+  'ECONNRESET',
+  'ETIMEDOUT',
+  'EAI_AGAIN',
+  'ECONNREFUSED',
+  'UND_ERR_CONNECT_TIMEOUT',
+  'UND_ERR_HEADERS_TIMEOUT',
+  'UND_ERR_BODY_TIMEOUT',
+  'UND_ERR_SOCKET'
+])
 
 // Staging/cleanup is confined to real directories owned by this checkout, including when a parent path has been replaced with a junction.
 function ownedPath(path) {
@@ -59,9 +71,7 @@ async function artifact(spec, override) {
     data = readFileSync(path)
   } else {
     console.log(`[toolchains] Downloading ${filename}`)
-    const res = await fetch(spec.url, { signal: AbortSignal.timeout(180_000) })
-    if (!res.ok || !res.url.startsWith('https://')) throw new Error(`[toolchains] Download failed: ${res.status} (${spec.url})`)
-    data = Buffer.from(await res.arrayBuffer())
+    data = await downloadArtifact(spec)
   }
   if (data.length !== spec.bytes || createHash('sha256').update(data).digest('hex') !== spec.sha256) {
     throw new Error(`[toolchains] Archive does not match the release lock: ${path}`)
@@ -69,6 +79,42 @@ async function artifact(spec, override) {
   // Do not cache a partial or corrupt download and do not overwrite an operator's offline archive.
   if (!override && !existsSync(path)) writeFileSync(path, data, { flag: 'wx' })
   return path
+}
+
+// eslint-disable-next-line @typescript-eslint/explicit-function-return-type
+function isRetryableDownloadError(error) {
+  const code = error?.cause?.code || error?.code
+  return RETRYABLE_DOWNLOAD_CODES.has(code) || error?.name === 'TimeoutError'
+}
+
+// eslint-disable-next-line @typescript-eslint/explicit-function-return-type
+export async function downloadArtifact(spec) {
+  let lastError
+  for (let attempt = 1; attempt <= DOWNLOAD_ATTEMPTS; attempt += 1) {
+    try {
+      const res = await fetch(spec.url, { signal: AbortSignal.timeout(180_000) })
+      if (res.ok) {
+        if (!res.url.startsWith('https://')) throw new Error(`[toolchains] Download redirected outside HTTPS (${spec.url})`)
+        return Buffer.from(await res.arrayBuffer())
+      }
+      if (![408, 429, 500, 502, 503, 504].includes(res.status)) {
+        throw new Error(`[toolchains] Download failed: ${res.status} (${spec.url})`)
+      }
+      lastError = new Error(`HTTP ${res.status}`)
+    } catch (error) {
+      if (!isRetryableDownloadError(error)) throw error
+      lastError = error
+    }
+
+    if (attempt < DOWNLOAD_ATTEMPTS) {
+      const delay = DOWNLOAD_RETRY_DELAYS[attempt - 1]
+      const reason = lastError.cause?.message || lastError.message
+      console.warn(`[toolchains] Download attempt ${attempt}/${DOWNLOAD_ATTEMPTS} failed (${reason}); retrying in ${delay} ms`)
+      await new Promise(resolve => setTimeout(resolve, delay))
+    }
+  }
+  const reason = lastError.cause?.message || lastError.message
+  throw new Error(`[toolchains] Download failed after ${DOWNLOAD_ATTEMPTS} attempts (${spec.url}): ${reason}`, { cause: lastError })
 }
 
 function readLockedTlsMeta() {
