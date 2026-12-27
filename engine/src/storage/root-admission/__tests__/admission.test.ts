@@ -66,7 +66,7 @@ beforeEach(async () => {
   await sa.list(tenant, session)
 })
 afterEach(async () => {
-  database.closeDb(); const receipts = await Promise.all([a.closeWithReceipt(), b.closeWithReceipt()])
+  await database.closeDb(); const receipts = await Promise.all([a.closeWithReceipt(), b.closeWithReceipt()])
   expect(receipts.every(receipt => receipt.healthy)).toBe(true)
   vi.restoreAllMocks(); vi.unstubAllEnvs()
   if (!path.resolve(fixture).startsWith(path.resolve('.e2e-tmp') + path.sep)) throw new Error('Unsafe admission fixture cleanup')

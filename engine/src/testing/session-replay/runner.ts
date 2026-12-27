@@ -583,7 +583,37 @@ export async function runRecordedScenario(scenarioDir: string): Promise<Normaliz
 
     expect(fs.existsSync(snapshotPath), `Missing expected snapshot: ${snapshotPath}`).toBe(true)
     const expected = JSON.parse(fs.readFileSync(snapshotPath, 'utf8')) as NormalizedReplaySnapshot
-    expect(snapshot).toEqual(expected)
+    if (spec.contextWindow !== undefined) {
+      // Bounded contextWindow scenarios validate fitOutputCap tightening, while
+      // exact prompt token counts shift slightly with machine workspace/node paths.
+      const stripMaxTokens = (snap: NormalizedReplaySnapshot): NormalizedReplaySnapshot => ({
+        ...snap,
+        turns: snap.turns.map(turn => ({
+          ...turn,
+          modelCalls: turn.modelCalls.map(({ maxTokens: _maxTokens, ...rest }) => rest),
+        })),
+      })
+      for (let t = 0; t < expected.turns.length; t++) {
+        const expectedCalls = expected.turns[t].modelCalls
+        const actualCalls = snapshot.turns[t]?.modelCalls ?? []
+        expect(actualCalls).toHaveLength(expectedCalls.length)
+        for (let c = 0; c < expectedCalls.length; c++) {
+          const expectedMax = expectedCalls[c].maxTokens
+          const actualMax = actualCalls[c].maxTokens
+          if (typeof expectedMax === 'number') {
+            expect(typeof actualMax).toBe('number')
+            expect(actualMax!).toBeGreaterThan(0)
+            if (spec.maxTokens !== undefined) {
+              expect(actualMax!).toBeLessThan(spec.maxTokens)
+            }
+            expect(Math.abs(actualMax! - expectedMax)).toBeLessThanOrEqual(64)
+          }
+        }
+      }
+      expect(stripMaxTokens(snapshot)).toEqual(stripMaxTokens(expected))
+    } else {
+      expect(snapshot).toEqual(expected)
+    }
 
     if (fs.existsSync(expectedWorkspaceDir)) {
       const expectedFiles = collectWorkspaceFiles(expectedWorkspaceDir)
