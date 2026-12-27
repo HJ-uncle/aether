@@ -270,15 +270,14 @@ export function formatPackageScriptCommand(pm: PackageManager, scriptName: strin
   return `${pm} run ${arg}`
 }
 
-/** 构造供 Monaco Hover 显示的受信任白名单 Markdown（仅放行单条运行命令）。 */
+/** 构造供 Monaco Hover 显示的受信任白名单 Markdown（仅放行单条运行命令，不重复展示当前行命令内容）。 */
 export function buildPackageScriptHoverMarkdown(
   entry: PackageScriptEntry,
   commandId: string
 ): { value: string; isTrusted: { enabledCommands: string[] } } {
   const encodedArgs = encodeURIComponent(JSON.stringify([entry.name]))
-  const safePreview = entry.command.replace(/\r?\n/g, ' ').replace(/`/g, "'").slice(0, 200)
   return {
-    value: `[运行脚本](command:${commandId}?${encodedArgs} "在终端中运行 ${entry.name}")\n\n\`${safePreview}\``,
+    value: `[运行脚本](command:${commandId}?${encodedArgs})`,
     isTrusted: { enabledCommands: [commandId] }
   }
 }

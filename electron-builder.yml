@@ -1,7 +1,8 @@
 appId: io.github.hj-uncle.aether
-productName: aether
+productName: Aether
 electronDist: node_modules/electron/dist
-# Preserve the installed profile name; development checkouts historically use "Aether ".
+# Keep the packaged runtime profile name lowercase so installed users' userData
+# directory stays at "aether" across Windows/macOS/Linux without data migration.
 extraMetadata:
   productName: aether
 protocols:

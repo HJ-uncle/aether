@@ -83,6 +83,7 @@ describe('package.json script Hover parser & command builder', () => {
       'aether.work.runPackageScript.test1'
     )
     expect(hover.value).toContain('[运行脚本](command:aether.work.runPackageScript.test1?')
+    expect(hover.value).not.toContain('node scripts/check.mjs')
     expect(hover.isTrusted).toEqual({ enabledCommands: ['aether.work.runPackageScript.test1'] })
   })
 })

@@ -51,6 +51,18 @@
     Pop $0
 !macroend
 
+!macro customInstall
+  ; NSIS string comparison (!=) is case-insensitive, so upgrading from "aether" to "Aether"
+  ; would keep lowercase shortcut filenames on NTFS unless renamed explicitly.
+  ${if} ${FileExists} "$DESKTOP\aether.lnk"
+    Rename "$DESKTOP\aether.lnk" "$DESKTOP\Aether.lnk"
+  ${endIf}
+  ${if} ${FileExists} "$SMPROGRAMS\aether.lnk"
+    Rename "$SMPROGRAMS\aether.lnk" "$SMPROGRAMS\Aether.lnk"
+  ${endIf}
+  System::Call 'Shell32::SHChangeNotify(i 0x8000000, i 0, i 0, i 0)'
+!macroend
+
 !macro customUnInstall
   DeleteRegKey HKCU "Software\Google\Chrome\NativeMessagingHosts\io.github.aether.cookie_sync"
   DeleteRegKey HKCU "Software\Microsoft\Edge\NativeMessagingHosts\io.github.aether.cookie_sync"

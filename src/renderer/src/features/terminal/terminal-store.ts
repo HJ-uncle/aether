@@ -24,6 +24,8 @@ import { captureSessionFileTarget } from '@renderer/core/workspace/fs-client'
 import { isSessionScratchPath, sessionWorkspacePathKey, validSessionWorkspacePath } from '../workspace/workspace-history'
 import { buildTerminalTheme } from './terminal-theme'
 import { getTerminalPreferences, onTerminalPreferencesChanged } from './terminal-preferences'
+import { registerTerminalLinks } from './terminal-links'
+import { getSessionState } from '../sessions/state'
 
 /** 本地轨共用的会话操作面：上层不感知数据是走 IPC 还是 WS */
 export interface TerminalTransport {
@@ -573,6 +575,19 @@ async function createSession(
     }
     const { term, fit } = await newTerminal(id)
     pendingTerm = term
+    const offLinks = registerTerminalLinks(term, () => {
+      const currentSession = state.sessions.find(item => item.id === id)
+      const sid = currentSession?.sessionId ?? sessionId
+      const sessionState = getSessionState(currentSession?.source ?? engineStorageKey(snapshot))
+      const taskRoot = sid
+        ? sessionState.tasks.find(item => item.id === sid)?.workspacePath
+        : sessionState.homeWorkspacePath
+      return {
+        cwd: currentSession?.cwd ?? resolvedCwd,
+        workspaceRoot: taskRoot ?? currentSession?.cwd ?? resolvedCwd ?? null,
+        sessionId: sid
+      }
+    })
 
     const transport: TerminalTransport = {
       write: (data) => { if (!isSessionDead(id)) void window.aether.terminal.write(id, data).catch(error => markDead(id, term, ipcErrorMessage(error), id.startsWith('remote:') ? 'disconnected' : 'exited')) },
@@ -610,6 +625,7 @@ async function createSession(
     const offInput = term.onData((data) => transport.write(data))
     withInternals(id, {
       cleanup: () => {
+        offLinks.dispose()
         offData()
         offExit()
         offInput.dispose()
