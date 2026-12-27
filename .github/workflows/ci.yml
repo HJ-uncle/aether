@@ -10,12 +10,48 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   verify:
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 20
+    outputs:
+      engine_changed: ${{ steps.changes.outputs.engine_changed }}
     steps:
       - uses: actions/checkout@v7
+
+      - name: Detect changed paths
+        id: changes
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            BASE="${{ github.event.pull_request.base.sha }}"
+            HEAD="${{ github.event.pull_request.head.sha }}"
+          else
+            BASE="${{ github.event.before }}"
+            HEAD="${{ github.sha }}"
+          fi
+          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
+            echo "engine_changed=true" >> "$GITHUB_OUTPUT"
+            echo "No base SHA available; running engine-tests."
+            exit 0
+          fi
+          if ! git fetch --no-tags --depth=1 origin "$BASE" "$HEAD"; then
+            echo "engine_changed=true" >> "$GITHUB_OUTPUT"
+            echo "Unable to fetch base/head SHA; running engine-tests."
+            exit 0
+          fi
+          CHANGED="$(git diff --name-only "$BASE" "$HEAD" || true)"
+          echo "Changed files:"
+          echo "$CHANGED"
+          if echo "$CHANGED" | grep -qE '^(engine/|\.github/workflows/ci\.yml$)'; then
+            echo "engine_changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "engine_changed=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - uses: actions/setup-node@v7
         with:
@@ -35,6 +71,8 @@ jobs:
         run: npm run typecheck:all
 
   engine-tests:
+    needs: verify
+    if: needs.verify.outputs.engine_changed == 'true'
     runs-on: windows-latest
     timeout-minutes: 45
     strategy:
@@ -48,12 +86,10 @@ jobs:
         with:
           node-version: '24'
           cache: 'npm'
-          cache-dependency-path: |
-            package-lock.json
-            engine/package-lock.json
+          cache-dependency-path: engine/package-lock.json
 
-      - name: Install dependencies
-        run: npm run install:all
+      - name: Install engine dependencies
+        run: npm --prefix engine ci --include=dev
 
       - name: Install ripgrep
         run: choco install ripgrep --yes --no-progress
