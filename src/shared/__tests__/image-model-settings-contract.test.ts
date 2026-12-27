@@ -109,7 +109,8 @@ test('手填 Images 可仅用请求头，编辑时不回填值且显式移除旧
   expect(buildModelUpdate(image, edit)).toEqual({})
   expect(buildModelUpdate(image, { ...edit, headersOnly: true, requestHeaders: [edit.requestHeaders[0], entered] }))
     .toEqual({ apiKey: null, extraHeaders: { 'x-new': entered.value, 'x-old': null } })
-  expect(() => buildModelUpdate(image, { ...edit, modelKind: 'chat' })).toThrow('请先移除')
+  expect(() => buildModelUpdate(image, { ...edit, modelKind: 'video' })).toThrow('请先移除')
+  expect(() => buildModelUpdate(image, { ...edit, imageHostModel: 'host-a' })).toThrow('请先移除')
   expect(() => buildModelUpdate(image, { ...edit, baseUrl: 'https://other.invalid/v1' })).toThrow('重新填写或移除')
 })
 

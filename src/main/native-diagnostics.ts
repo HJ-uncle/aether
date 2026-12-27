@@ -108,7 +108,7 @@ export function initializeNativeDiagnostics(): void {
     if (raw) {
       const previous = JSON.parse(raw)
       if (Number.isInteger(previous?.pid) && previous.pid > 0 && typeof previous.startedAt === 'string' && typeof previous.version === 'string') {
-        record('previous-exit-unconfirmed', {
+        recordSync('previous-exit-unconfirmed', {
           previousPid: previous.pid, previousStartedAt: previous.startedAt, previousVersion: previous.version
         })
       }
@@ -125,9 +125,9 @@ export function initializeNativeDiagnostics(): void {
   try {
     // Dumps remain on this computer. No endpoint is configured and no upload is permitted.
     crashReporter.start({ uploadToServer: false, compress: true })
-    record('crash-reporter-ready')
+    recordSync('crash-reporter-ready')
   } catch {
-    record('crash-reporter-unavailable')
+    recordSync('crash-reporter-unavailable')
   }
   app.on('child-process-gone', (_event, details) => {
     record('child-process-gone', { type: details.type, reason: details.reason, exitCode: details.exitCode })
