@@ -11,7 +11,7 @@ export { ExtensionRegistry, extensionRegistry, extensionVisible } from './regist
 export { startExtensionHost, refreshExtensionHost, getExtensionHostSnapshot, subscribeExtensionHost, setExtensionContext, unloadExtension } from './host'
 export { getExtensionNavigationRequest, subscribeExtensionNavigation, requestExtensionPage } from './navigation'
 export const getExtensionPage = (id: string) => extensionRegistry.getPage(id)
-export const useExtensionContext = (): ExtensionContext => useSyncExternalStore(subscribeExtensionContext, getExtensionContextSnapshot)
+export const useExtensionContext = (): ExtensionContext => useSyncExternalStore(subscribeExtensionContext, getExtensionContextSnapshot, getExtensionContextSnapshot)
 
 export function useExtensionContributions(context: ExtensionContext) {
   const snapshot = useSyncExternalStore(extensionRegistry.subscribe, extensionRegistry.getSnapshot)

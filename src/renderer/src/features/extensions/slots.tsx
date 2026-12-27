@@ -86,7 +86,7 @@ export function useExtensionToolRenderer(
   localToolName: string | undefined,
   context: ExtensionContext,
 ) {
-  const snapshot = useSyncExternalStore(extensionRegistry.subscribe, extensionRegistry.getSnapshot)
+  const snapshot = useSyncExternalStore(extensionRegistry.subscribe, extensionRegistry.getSnapshot, extensionRegistry.getSnapshot)
   if (!pluginId || !localToolName || !snapshot.toolRenderers.length) return undefined
   return snapshot.toolRenderers.find(item =>
     item.identity.pluginId === pluginId

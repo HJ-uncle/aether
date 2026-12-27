@@ -323,6 +323,7 @@ describe.each(['jsonl', 'sqlite'])('%s actual production creator admission', bac
   })
   it('dispatches a scheduled Aether Code turn through /chat and records the resolved Agent', async () => {
     vi.stubEnv('HISTORY_BACKEND', backend)
+    vi.stubEnv('LLM_PRIMARY_MODEL', 'scripted-only')
     await app.register(chatRoutes, { liveChildRecovery: true, newStreamPublication: true, durableChildRecovery: true })
     vi.mocked(modelResolver.createAdapterFromResolved).mockImplementation(config => ({
       provider: 'fixture', model: config.model, countTokens: text => Math.ceil(text.length / 4),
@@ -360,6 +361,7 @@ describe.each(['jsonl', 'sqlite'])('%s actual production creator admission', bac
     let body: Record<string, unknown> = { sessionId, message: 'Exact admitted parent input', model: 'scripted-only', workspacePaths: [directory], memoryScope: 'off', thinkingMode: false, skills: [], mcpServers: [], knowledgeBases: [] }
     let occurrenceId: string | undefined
     if (mode === 'cron') {
+      vi.stubEnv('LLM_PRIMARY_MODEL', 'scripted-only')
       const jobs = new CronStore(), runs = new CronRunStore(db), now = Math.floor(Date.now() / 60000) * 60000
       const job = await jobs.create(tenant, { name: 'Actual route occurrence', message: String(body.message), thinkingMode: false, agentId: 'builtin:developer',
         configuration: { version: 2, schedule: { kind: 'interval', everyMinutes: 1, anchorAt: now }, target: { kind: 'standalone' }, notificationPolicy: 'silent', toolProfile: 'general' } })

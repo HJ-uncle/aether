@@ -1,5 +1,6 @@
 # Keep byte-exact patch assets untouched by Git line-ending conversion.
 engine/scripts/patches/** -text
+engine/scripts/longrun/fixtures/node-pty-1.1.0-original/** -text
 *.exe binary
 *.ico binary
 *.icns binary

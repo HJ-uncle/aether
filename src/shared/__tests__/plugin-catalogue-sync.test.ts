@@ -73,7 +73,7 @@ test('only the owned catalogue stream can invalidate plugins; ordinary chat and 
     h.start()
     expect(h.starts).toHaveLength(1)
     const { input } = h.starts[0]
-    expect(input).toMatchObject({ method: 'GET', path: '/plugins/runtime/changes', body: null, toolProfile: 'general', expectedEngine: { instanceId: 'catalogue-a' } })
+    expect(input).toMatchObject({ method: 'GET', path: '/plugins/runtime/changes?initial=0', body: null, toolProfile: 'general', expectedEngine: { instanceId: 'catalogue-a' } })
     h.payload('ordinary-chat', change('refresh', '*'))
     h.payload(input.streamId, { content: 'plugin_publish completed' })
     h.payload(input.streamId, change('update', '../outside'))
@@ -113,6 +113,7 @@ test('disconnect reconnects once and the new initial refresh repairs mutations m
     expect(h.timers.size).toBe(1)
     expect(h.runTimer()).toBe(1000)
     expect(h.starts).toHaveLength(2)
+    expect(h.starts[1].input.path).toBe('/plugins/runtime/changes')
     h.payload(first.input.streamId, change('update', 'missed-plugin'))
     h.payload(h.starts[1].input.streamId, change('refresh', '*'))
     expect(h.changes.map(({ action, id }) => ({ action, id }))).toEqual([{ action: 'refresh', id: '*' }, { action: 'refresh', id: '*' }])
