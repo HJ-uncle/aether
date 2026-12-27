@@ -99,7 +99,7 @@ export function toMonacoEditorOptions(
     fontLigatures: value.fontLigatures,
     tabSize: value.tabSize,
     wordWrap: value.wordWrap,
-    // Git / diagnostics decorations use the same right-side overview ruler as VS Code.
+    // Git / diagnostics decorations render on the right-side overview ruler.
     // Keep the ruler explicit so a future Monaco default change cannot hide those marks.
     overviewRulerLanes: 3,
     stickyScroll: { enabled: true, maxLineCount: 5 },

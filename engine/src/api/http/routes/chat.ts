@@ -78,7 +78,7 @@ import { commandJobs, type CommandScopeCapture } from '../../../core/command-job
 import { normalizeClientCapabilities, type ClientCapabilityManifest } from '../../../core/client-capabilities.js'
 import { activeDisplayPage, matchesActiveDisplay, boundDisplayPageBytes, DISPLAY_INLINE_BYTES, displayRunSelectors, DISPLAY_PAGE_BYTE_BUDGET, INITIAL_WINDOW_BYTES, INITIAL_WINDOW_TURNS, executionRecoveryRuns, hasUnfinishedRun, initialDisplayRuns, publicDisplayPage } from '../initial-display.js'
 import { publicSessionHistoryMessages } from '../history-projection.js'
-import { getExecutionOwners, serviceForOwner, type ExecutionOwner } from '../../../core/collaboration/execution-owner.js'
+import { DowngradableFinishDrainError, getExecutionOwners, serviceForOwner, type ExecutionOwner } from '../../../core/collaboration/execution-owner.js'
 import { prepareUserAdmission, type UserAdmissionSelector } from '../../../storage/root-admission/index.js'
 import { prepareRootContinuation, switchedModelRequest, type RootContinuationSelector } from '../../../storage/root-admission/continuation.js'
 import { admissionProjectingHistory, projectTerminalAdmissionUsers, readAdmissionSeed } from '../../../storage/root-admission/projection.js'
@@ -425,9 +425,49 @@ export function abortActiveChat(tenantId: string, sessionId: string, stop: strin
   return true
 }
 
+export class RunCleanupUnknownError extends Error {
+  readonly statusCode = 409
+  readonly code = 40905
+  readonly detail?: string
+  constructor(detail?: string) {
+    super('任务清理状态未确认，请使用「强制解锁会话」结束当前会话状态。')
+    this.name = 'RunCleanupUnknownError'
+    this.detail = detail
+  }
+}
+
+export type SnapshotExecutionHealth = 'active' | 'cleanup_unknown' | 'orphaned'
+
+function describeExecutionHealth(
+  tenantId: string,
+  sessionId: string,
+  run: Pick<RootRun, 'runId' | 'attemptId' | 'status'> | undefined,
+  streamBus?: StreamBus,
+): { executionHealth?: SnapshotExecutionHealth; unsettledReason?: string } {
+  if (!run || run.status !== 'running') return {}
+  const owner = run.attemptId ? getExecutionOwners().find(tenantId, run.runId, run.attemptId) : undefined
+  if (owner) {
+    const service = serviceForOwner(owner)
+    const phase = service.phaseOf(owner)
+    if (phase === 'cleanup_unknown') {
+      return {
+        executionHealth: 'cleanup_unknown',
+        unsettledReason: service.cleanupReason(owner) ?? 'RUN_CLEANUP_UNKNOWN',
+      }
+    }
+    return { executionHealth: 'active' }
+  }
+  const key = makeAbortKey(tenantId, sessionId)
+  const preparing = Boolean(pendingAdmissions.get(key)?.size || ownedRootPreparations.has(preparationRootKey(tenantId, run.runId)))
+  const liveBus = Boolean(streamBus && !streamBus.finished && streamBus.currentRunId === run.runId)
+  if (preparing || liveBus) return { executionHealth: 'active' }
+  return { executionHealth: 'orphaned', unsettledReason: 'ORPHANED_RUNNING_RUN' }
+}
+
 /** Exact owned stop joins the producer; viewer disconnect is never this API. */
 export async function stopOwnedRoot(tenantId: string, sessionId: string, runId: string, stop: string | Error = 'Owned run cancelled', expectedAttemptId?: string,
-  commandsAtBoundary?: CommandScopeCapture | null): Promise<boolean> {
+  commandsAtBoundary?: CommandScopeCapture | null, options?: { force?: boolean }): Promise<boolean> {
+  const force = options?.force === true
   const cause = stopError(stop), reason = cause.message
   // The precise preparation identity is registered before its root write. Do
   // not wait for a held history/commit lease before revoking that dispatch.
@@ -460,13 +500,42 @@ export async function stopOwnedRoot(tenantId: string, sessionId: string, runId: 
     await captured.preparation.done
     const current = await rootRunStore.get(tenantId, runId)
     if (!current || !['running','waiting'].includes(current.status)) return true
-    return stopOwnedRoot(tenantId, sessionId, runId, cause, captured.run.attemptId, commands)
+    return stopOwnedRoot(tenantId, sessionId, runId, cause, captured.run.attemptId, commands, options)
   }
   // Tools may be waiting on independent command job completion. Cancel that
   // exact scope before awaiting the child executor, without a history lease.
-  if (commands) await commandJobs.cancelCaptured(commands, reason)
+  if (commands) {
+    if (force) {
+      await commandJobs.cancelCaptured(commands, reason).catch(() => undefined)
+    } else {
+      await commandJobs.cancelCaptured(commands, reason)
+    }
+  }
   let updated: RootRun | null
   if (captured.owner) {
+    if (captured.record!.phase === 'cleanup_unknown') {
+      if (force) {
+        updated = await rootRunStore.forceInterruptCleanupUnknown(
+          captured.owner,
+          reason || 'Force unlocked after cleanup_unknown',
+        )
+        const key = makeAbortKey(tenantId, sessionId)
+        if (captured.bus && activeStreams.get(key) === captured.bus) {
+          if (!captured.bus.finished) await observePublication(captured.bus, () => captured.bus!.publishRunStateOrdered(updated!)).catch(() => undefined)
+          if (captured.bus.finished) activeStreams.delete(key)
+        }
+        publishRootAgentEvent(tenantId, updated)
+        return true
+      }
+      try {
+        updated = await rootRunStore.retryCancelCleanupUnknown(captured.owner, reason)
+      } catch {
+        throw new RunCleanupUnknownError(captured.service!.cleanupReason(captured.owner))
+      }
+      publishRootAgentEvent(tenantId, updated)
+      if (captured.bus) await observePublication(captured.bus, () => captured.bus!.publishRunStateOrdered(updated!)).catch(() => undefined)
+      return true
+    }
     if (captured.record!.phase === 'closed') {
       // The producer may release its cap while command exit persistence is
       // held. Read its exact attempt/generation close; never use latest run.
@@ -480,16 +549,28 @@ export async function stopOwnedRoot(tenantId: string, sessionId: string, runId: 
     }
     await captured.completion
   } else {
-    // This is an unstarted admission or a parked run recovered on startup.
+    // This is an unstarted admission or a parked/orphaned run with no live owner.
     // Recovery must already have interrupted any prior process executors.
-    updated = await rootRunStore.update(tenantId, runId, { status: 'cancelled', stopReason: reason }, captured.run.attemptId)
+    updated = await rootRunStore.update(
+      tenantId,
+      runId,
+      force && captured.run.status === 'running'
+        ? {
+            status: 'interrupted',
+            stopReason: reason,
+            error: { code: 'ORPHANED_RUN_RECOVERED', message: reason, retryable: false },
+          }
+        : { status: 'cancelled', stopReason: reason },
+      captured.run.attemptId,
+    )
   }
   if (updated) publishRootAgentEvent(tenantId, updated)
   if (updated && captured.bus) await observePublication(captured.bus, () => captured.bus!.publishRunStateOrdered(updated!))
   return true
 }
 
-export async function stopOwnedSession(tenantId: string, sessionId: string, stop: string | Error, onStoppedRoot?: (runId: string) => void): Promise<boolean> {
+export async function stopOwnedSession(tenantId: string, sessionId: string, stop: string | Error, onStoppedRoot?: (runId: string) => void, options?: { force?: boolean }): Promise<boolean> {
+  const force = options?.force === true
   const cause = stopError(stop), reason = cause.message
   const sessionKey = makeAbortKey(tenantId, sessionId)
   // Freeze in-memory identities before waiting for a held history lease. A
@@ -497,7 +578,9 @@ export async function stopOwnedSession(tenantId: string, sessionId: string, stop
   const pending = [...(pendingAdmissions.get(sessionKey) ?? [])]
   const commands = commandJobs.captureScope({ tenantId, sessionId })
   const hadCommands = commandJobs.hasCapturedWork(commands)
-  const commandCompletion = commandJobs.cancelCaptured(commands, reason)
+  const commandCompletion = force
+    ? commandJobs.cancelCaptured(commands, reason).catch(() => undefined)
+    : commandJobs.cancelCaptured(commands, reason)
   const owners = getExecutionOwners().ownedRoots().filter(cap => {
     const binding = serviceForOwner(cap).record(cap).binding
     return binding.tenantId === tenantId && binding.rootSessionId === sessionId
@@ -526,10 +609,16 @@ export async function stopOwnedSession(tenantId: string, sessionId: string, stop
     if (!identities.has(id)) identities.set(id, attemptId)
   }
   const outcomes = await Promise.allSettled([commandCompletion, ...[...identities].map(async ([runId, attemptId]) => {
-    if (await stopOwnedRoot(tenantId, sessionId, runId, cause, attemptId, null)) onStoppedRoot?.(runId)
+    if (await stopOwnedRoot(tenantId, sessionId, runId, cause, attemptId, null, options)) onStoppedRoot?.(runId)
   })])
   const failures = [...preparationResults, ...outcomes].filter((result): result is PromiseRejectedResult => result.status === 'rejected')
-  if (failures.length) throw new AggregateError(failures.map(result => result.reason), 'SESSION_CLEANUP_UNKNOWN')
+  if (failures.length) {
+    const cleanupUnknown = failures.find(result => result.reason instanceof RunCleanupUnknownError)
+    if (cleanupUnknown && failures.every(result => result.reason instanceof RunCleanupUnknownError)) {
+      throw cleanupUnknown.reason
+    }
+    throw new AggregateError(failures.map(result => result.reason), 'SESSION_CLEANUP_UNKNOWN')
+  }
   return preparationCancelled || identities.size > 0 || pending.length > 0 || hadCommands
 }
 
@@ -589,10 +678,11 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
   const agentStore = new SQLiteAgentStore()
 
   // ── 取消正在运行的会话 ────────────────────────────────────────────────────
-  // POST /chat/cancel  body: { sessionId, runId?, waitForCleanup? }
+  // POST /chat/cancel  body: { sessionId, runId?, waitForCleanup?, force? }
   // 即使前端 SSE 连接异常未触发 close，前端也可主动调用此接口终止后端运行。
   // waitForCleanup=false 时立即触发中断并在短宽限期后返回，不阻塞界面等待后台进程/落盘清理。
-  fastify.post<{ Body: { sessionId: string; runId?: string; waitForCleanup?: boolean } }>('/chat/cancel', {
+  // force=true 用于在 cleanup_unknown 死锁态显式强制收口并释放会话。
+  fastify.post<{ Body: { sessionId: string; runId?: string; waitForCleanup?: boolean; force?: boolean } }>('/chat/cancel', {
     schema: {
       body: {
         type: 'object',
@@ -601,40 +691,63 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
           sessionId: { type: 'string', minLength: 1 },
           runId: { type: 'string', minLength: 1 },
           waitForCleanup: { type: 'boolean' },
+          force: { type: 'boolean' },
         },
       },
     },
   }, async (request, reply) => {
-    const { sessionId, runId, waitForCleanup = true } = request.body
+    const { sessionId, runId, waitForCleanup = true, force = false } = request.body
     const tenantId = getTenantId(request)
     const browserAuthority = browserAuthorityFromRequest(request)
+    const cancelReason = force
+      ? 'Force unlocked by user via /chat/cancel'
+      : runId
+        ? 'Owned run cancelled'
+        : 'Cancelled by user via /chat/cancel'
     const stopPromise = runId
-      ? stopOwnedRoot(tenantId, sessionId, runId, new UserChatStop('Owned run cancelled')).then(cancelled => {
+      ? stopOwnedRoot(tenantId, sessionId, runId, new UserChatStop(cancelReason), undefined, undefined, { force }).then(cancelled => {
           if (cancelled && browserAuthority) browserBridge.hostDemands.releaseRoot(browserAuthority, sessionId, runId)
           return cancelled
         })
-      : stopOwnedSession(tenantId, sessionId, new UserChatStop('Cancelled by user via /chat/cancel'), run => {
+      : stopOwnedSession(tenantId, sessionId, new UserChatStop(cancelReason), run => {
           if (browserAuthority) browserBridge.hostDemands.releaseRoot(browserAuthority, sessionId, run)
-        })
-    if (!waitForCleanup) {
+        }, { force })
+    const respondCleanupUnknown = (error: RunCleanupUnknownError) =>
+      reply.code(409).send(fail(error.code, error.message, {
+        reason: 'RUN_CLEANUP_UNKNOWN',
+        cleanupUnknown: true,
+        forceUnlockSupported: true,
+        ...(error.detail ? { detail: error.detail } : {}),
+      }))
+    if (!waitForCleanup && !force) {
       let timer: ReturnType<typeof setTimeout> | undefined
-      const outcome = await Promise.race([
-        stopPromise.then(cancelled => ({ done: true as const, cancelled })),
-        new Promise<{ done: false }>(resolve => { timer = setTimeout(() => resolve({ done: false }), 400) }),
-      ]).finally(() => { if (timer) clearTimeout(timer) })
-      if (!outcome.done) {
-        void stopPromise.catch(err => {
-          request.log.warn({ err, sessionId, runId }, 'Background chat cancellation cleanup failed')
-        })
-        return reply.code(200).send({ code: 200, message: 'OK',
-          data: { sessionId, ...(runId ? { runId } : {}), cancelled: true, settled: false }, timestamp: Date.now() })
+      try {
+        const outcome = await Promise.race([
+          stopPromise.then(cancelled => ({ done: true as const, cancelled })),
+          new Promise<{ done: false }>(resolve => { timer = setTimeout(() => resolve({ done: false }), 400) }),
+        ]).finally(() => { if (timer) clearTimeout(timer) })
+        if (!outcome.done) {
+          void stopPromise.catch(err => {
+            request.log.warn({ err, sessionId, runId }, 'Background chat cancellation cleanup failed')
+          })
+          return reply.code(200).send({ code: 200, message: 'OK',
+            data: { sessionId, ...(runId ? { runId } : {}), cancelled: true, settled: false }, timestamp: Date.now() })
+        }
+        return reply.code(200).send({ code: 200, message: outcome.cancelled ? 'OK' : 'No active owned run',
+          data: { sessionId, ...(runId ? { runId } : {}), cancelled: outcome.cancelled, settled: outcome.cancelled }, timestamp: Date.now() })
+      } catch (error) {
+        if (error instanceof RunCleanupUnknownError) return respondCleanupUnknown(error)
+        throw error
       }
-      return reply.code(200).send({ code: 200, message: outcome.cancelled ? 'OK' : 'No active owned run',
-        data: { sessionId, ...(runId ? { runId } : {}), cancelled: outcome.cancelled, settled: outcome.cancelled }, timestamp: Date.now() })
     }
-    const cancelled = await stopPromise
-    return reply.code(200).send({ code: 200, message: cancelled ? 'OK' : 'No active owned run',
-      data: { sessionId, ...(runId ? { runId } : {}), cancelled, settled: cancelled }, timestamp: Date.now() })
+    try {
+      const cancelled = await stopPromise
+      return reply.code(200).send({ code: 200, message: cancelled ? 'OK' : 'No active owned run',
+        data: { sessionId, ...(runId ? { runId } : {}), cancelled, settled: cancelled, ...(force ? { forced: true } : {}) }, timestamp: Date.now() })
+    } catch (error) {
+      if (error instanceof RunCleanupUnknownError) return respondCleanupUnknown(error)
+      throw error
+    }
   })
 
   // ── 单独停止某个子代理 ────────────────────────────────────────────────────
@@ -1933,7 +2046,18 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
     const finishRoot = (change: Partial<Pick<RootRun, 'status' | 'error' | 'stopReason' | 'heartbeatSilent'>>, pending?: Omit<RootPending, 'status'> | Array<Omit<RootPending, 'status'>>, deferredToolCalls?: DeferredToolCall[]): Promise<RootRun> => {
       if (!executionOwner) throw new Error('ROOT_EXECUTION_OWNER_MISSING')
       // All producer error paths join the same attempt. Only the store may reconcile a lost ACK.
-      return terminalAttempt ??= rootRunStore.finishOwned(executionOwner, change, pending, deferredToolCalls)
+      // A downgradable finish rejection (all children settled, but suppressed projection forbids
+      // succeeded) clears terminalAttempt so catch paths can durably settle as failed/cancelled.
+      if (!terminalAttempt) {
+        const attempt = rootRunStore.finishOwned(executionOwner, change, pending, deferredToolCalls)
+        terminalAttempt = attempt
+        void attempt.catch(error => {
+          if (error instanceof DowngradableFinishDrainError && terminalAttempt === attempt) {
+            terminalAttempt = undefined
+          }
+        })
+      }
+      return terminalAttempt
     }
     let conversationId = ''
     let precedingTurnUsage: Record<string, number> = {}
@@ -2759,8 +2883,10 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
               ? await snapshotHistory.getUsageTotals({tenantId,sessionId},run.turnId)
               : {sessionUsage:await snapshotHistory.getSessionUsage({tenantId,sessionId}),turnUsage:await snapshotHistory.getSessionUsage({tenantId,sessionId},run.turnId)})
             const publishedUsage = checkpoint.snapshot.projection.find(frame=>frame.usage)?.usage as Record<string,unknown>|undefined
+            const executionRun = rootRunStore.public(stillOwned!)
             return checkedChildEnvelope(success({...checkpoint.snapshot,finished:closure.closed,...(closure.error?{error:closure.error}:{}),
-              source:'persisted-published',sessionId,run,executionRun:rootRunStore.public(stillOwned!),
+              source:'persisted-published',sessionId,run,executionRun,
+              ...describeExecutionHealth(tenantId, sessionId, executionRun, bus),
               runs:[...runs.filter(item=>item.runId!==run.runId),run].sort((a,b)=>a.seq-b.seq),history:await publicSessionHistoryMessages(tenantId, storedHistory, sessionId),
               historySource:cached?'pre-compaction-cache':'current-history',historyCompacted:storedHistory.some(item=>item.role==='system' && item.metadata?.isCompactSummary===true),
               ...(forkOrigin ? { forkOrigin } : {}),
@@ -2793,7 +2919,9 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
             : { sessionUsage: await snapshotHistory.getSessionUsage({ tenantId, sessionId }), turnUsage: await snapshotHistory.getSessionUsage({ tenantId, sessionId }, run.turnId) })
           const publishedUsage = snapshot.projection.find(frame => frame.usage)?.usage as Record<string, unknown> | undefined
           const { subagentWatermarks: _legacyWatermarks, ...header } = snapshot
-          return checkedChildEnvelope(success({ ...header, projection, projectionIndices, source: 'live', sessionId, run, executionRun: rootRunStore.public(owned!),
+          const executionRun = rootRunStore.public(owned!)
+          return checkedChildEnvelope(success({ ...header, projection, projectionIndices, source: 'live', sessionId, run, executionRun,
+            ...describeExecutionHealth(tenantId, sessionId, executionRun, bus),
             runs: [...runs.filter(item => item.runId !== run.runId), run].sort((a, b) => a.seq - b.seq),
             history: await publicSessionHistoryMessages(tenantId, storedHistory, sessionId), historyCompacted: storedHistory.some(message => message.role === 'system' && message.metadata?.isCompactSummary === true),
             ...(forkOrigin ? { forkOrigin } : {}),
@@ -2942,6 +3070,7 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
               counts = { historyCount: displayPage.messages.length, changesCount: changes.length, runsCount: visibleRuns.length, subagentRunsCount: 0 }
               return { schemaVersion: 1, source: 'persisted', sessionId, eventId: null, finished: true,
                 projection: [], run: latest, runs: visibleRuns, history: displayPage.messages,
+                ...describeExecutionHealth(tenantId, sessionId, latest, owner),
                 historyCompacted: page.completeness === 'sqlite_compacted', ...(forkOrigin ? { forkOrigin } : {}),
                 todos, changes, commandJobs: jobs, sessionUsage: totals.sessionUsage, sessionSubagentUsage: subagentUsage,
                 // Visible cards carry lazy child references; older turns fetch their own run metadata by anchor.
@@ -3055,6 +3184,7 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
             // continues. Keep that prefix/cursor exact and expose execution
             // separately so recovery can observe its eventual terminal state.
             return { ...snapshot, projection, source: 'live', sessionId, run, executionRun: latest, runs: projectedRuns, history, displayHistory, historyCompacted, ...(forkOrigin ? { forkOrigin } : {}), todos, changes, commandJobs: jobs,
+              ...describeExecutionHealth(tenantId, sessionId, latest, activeStreams.get(key)),
               sessionUsage: sessionUsageAtWatermark(totals.sessionUsage, totals.turnUsage, publishedUsage),
               sessionSubagentUsage: sessionSubagentUsage(subagentRuns, { tenantId, sessionId }), subagentRuns }
           }
@@ -3063,6 +3193,7 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
         counts = { historyCount: history.length, changesCount: changes.length, runsCount: visibleRuns.length, subagentRunsCount: subagentRuns.length }
         return { schemaVersion: 1, source: 'persisted', sessionId, eventId: null, finished: true,
           projection: [], run: latest, runs: visibleRuns, history, displayHistory, historyCompacted, ...(forkOrigin ? { forkOrigin } : {}), todos, changes, commandJobs: jobs,
+          ...describeExecutionHealth(tenantId, sessionId, latest, activeStreams.get(key)),
           sessionUsage: totals.sessionUsage, sessionSubagentUsage: sessionSubagentUsage(childRuns, { tenantId, sessionId }),
           subagentRuns }
       }, { label: 'chat-snapshot' })
@@ -3110,9 +3241,10 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
       ...(historyRevision !== undefined ? { historyRevision } : {}),
       ...(changesCount !== undefined ? { changesCount } : {}),
     }
+    const health = describeExecutionHealth(tenantId, sessionId, run, streamBus)
     const busRunId = streamBus?.currentRunId
     if (!streamBus || !busRunId || run?.runId !== busRunId) {
-      return reply.code(200).send(success({ running: false, finished: Boolean(run), run, ...meta }))
+      return reply.code(200).send(success({ running: false, finished: Boolean(run), run, ...health, ...meta }))
     }
     const lastEventId = streamBus.lastEventId
     return reply.code(200).send(success({
@@ -3120,6 +3252,7 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
       finished: streamBus.finished,
       lastEventId,
       run,
+      ...health,
       ...meta,
     }))
   })

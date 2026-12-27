@@ -1,4 +1,5 @@
 import React from 'react'
+import pkg from '../../../package.json'
 import { List } from 'antd-mobile'
 import {
   UserOutline,
@@ -40,7 +41,7 @@ const MENU: MenuItem[] = [
   {
     key: 'about',
     icon: <InformationCircleOutline />,
-    label: '关于 Agent Console',
+    label: '关于 Aether 控制台',
     path: '/settings/about',
   },
 ]
@@ -70,7 +71,7 @@ export default function MeSettingsPage() {
           ))}
         </List>
 
-        <div className={styles.version}>v1.0.0</div>
+        <div className={styles.version}>v{pkg.version}</div>
       </div>
     </div>
   )

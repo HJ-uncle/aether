@@ -245,9 +245,17 @@ export function stageMacEngineRuntime({ appRoot, engineBin, platform, nodeBinary
     copyTree(source, stageDir)
     const runtimeDir = join(stageDir, 'runtime')
     mkdirSync(runtimeDir, { recursive: true })
+    const resolvedNode = realpathSync(nodeBinary)
     const stagedNode = join(runtimeDir, 'node')
-    copyFileSync(realpathSync(nodeBinary), stagedNode)
+    copyFileSync(resolvedNode, stagedNode)
     chmodSync(stagedNode, 0o755)
+    const nodeLicenseCandidates = [
+      join(dirname(resolvedNode), '..', 'LICENSE'),
+      join(dirname(resolvedNode), '..', 'share', 'doc', 'node', 'LICENSE'),
+      join(root, 'build', 'node-LICENSE')
+    ]
+    const nodeLicense = nodeLicenseCandidates.find((candidate) => existsSync(candidate))
+    if (nodeLicense) copyFileSync(nodeLicense, join(runtimeDir, 'LICENSE'))
     const node = inspectNode(stagedNode, targetPlatform)
     const manifest = writeMacEngineStageManifest(stageDir, targetPlatform, node)
     if (existsSync(target)) {

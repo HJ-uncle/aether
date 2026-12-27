@@ -367,4 +367,47 @@ describe('owned execution lifecycle', () => {
     expect(dropped).toBe(true); expect(executes).toBe(1); expect(result.status).toBe('succeeded')
     expect((await roots.finishOwned(owner, { status: 'succeeded' })).status).toBe('succeeded')
   })
+
+  it('retries transient SQLITE_BUSY settlement failures with backoff while receipt confirms uncommitted', async () => {
+    const settle = roots.settleOwned.bind(roots)
+    const busy = Object.assign(new Error('SQLITE_BUSY: database is locked'), { code: 'SQLITE_BUSY' })
+    const writes = vi.spyOn(roots, 'settleOwned')
+      .mockRejectedValueOnce(busy)
+      .mockRejectedValueOnce(busy)
+      .mockImplementationOnce(settle)
+    const finished = await roots.finishOwned(owner, { status: 'succeeded' })
+    expect(finished.status).toBe('succeeded')
+    expect(writes).toHaveBeenCalledTimes(3)
+  })
+
+  it('retries cancellation from cleanup_unknown when all child tickets are settled cleanly', async () => {
+    const settle = roots.settleOwned.bind(roots)
+    const writes = vi.spyOn(roots, 'settleOwned').mockRejectedValue(new Error('transient disk fault'))
+    await expect(roots.finishOwned(owner, { status: 'succeeded' })).rejects.toThrow('ROOT_SETTLEMENT_ACK_UNKNOWN')
+    expect(service.phaseOf(owner)).toBe('cleanup_unknown')
+    writes.mockImplementation(settle)
+    const cancelled = await roots.retryCancelCleanupUnknown(owner, 'user retry cancel')
+    expect(cancelled.status).toBe('cancelled')
+    expect((await roots.get(tenant, root.runId))?.status).toBe('cancelled')
+    expect(service.find(tenant, root.runId, root.attemptId!)).toBeUndefined()
+  })
+
+  it('force-interrupts cleanup_unknown with failed child ticket and unlocks the session for new runs', async () => {
+    const value = input('force-unlock-fault'); await seed(value)
+    vi.spyOn(history, 'appendIfActiveToolCallAnchor').mockRejectedValueOnce(new Error('Synthetic projection storage fault'))
+    await expect(runner.run(value, parent, async ({ observer }) => { await observer.onOutcome({ status: 'succeeded' }) })).rejects.toThrow('projection storage fault')
+    await expect(roots.finishOwned(owner, { status: 'succeeded' })).rejects.toThrow('CHILD_CLEANUP_UNKNOWN')
+    expect(service.phaseOf(owner)).toBe('cleanup_unknown')
+    await expect(roots.retryCancelCleanupUnknown(owner, 'normal retry')).rejects.toThrow('CHILD_CLEANUP_UNKNOWN')
+
+    const unlocked = await roots.forceInterruptCleanupUnknown(owner, 'Force unlocked by user')
+    expect(unlocked.status).toBe('interrupted')
+    expect(unlocked.error?.code).toBe('FORCE_UNLOCKED_CLEANUP_UNKNOWN')
+    expect((await roots.get(tenant, root.runId))?.status).toBe('interrupted')
+    expect((await db.execute('SELECT phase FROM collaboration_roots WHERE root_run_id=?', [root.runId])).rows[0]?.phase).toBe('interrupted')
+    expect(service.find(tenant, root.runId, root.attemptId!)).toBeUndefined()
+
+    const next = await roots.create(tenant, root.sessionId, 'synthetic-no-model', [dir], {})
+    expect(next.status).toBe('running')
+  })
 })

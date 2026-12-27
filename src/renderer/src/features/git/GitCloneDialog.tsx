@@ -15,7 +15,7 @@ import {
   useGitCloneFlow
 } from '@renderer/core/git/git-clone-flow'
 
-/** 容忍整条 `git clone <url>` 命令（对齐 VSCode cloneManager 的清洗） */
+/** 容忍直接粘贴整条 `git clone <url>` 命令并自动清洗前缀 */
 function cleanUrl(raw: string): string {
   return raw.trim().replace(/^git\s+clone\s+/i, '')
 }

@@ -37,6 +37,16 @@
   background: var(--bg-hover);
   color: var(--fg-strong);
 }
+.session-connection-notice__row > .session-connection-notice__unlock {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--border));
+  background: var(--danger-soft);
+  color: var(--danger-fg);
+}
+.session-connection-notice__row > .session-connection-notice__unlock:hover:not(:disabled) {
+  border-color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 18%, var(--bg-elevated));
+  color: var(--danger-fg);
+}
 .session-connection-notice details { padding-inline-start: 21px; }
 .session-connection-notice summary { cursor: pointer; width: fit-content; font-size: 11.5px; }
 .session-connection-notice details p {

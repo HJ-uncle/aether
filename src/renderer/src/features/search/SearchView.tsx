@@ -105,7 +105,7 @@ export function SearchPanel({ root, search, actions, active = true, embedded = f
     cancelRef.current?.focus()
   }, [search.previewVisible])
 
-  // 打开视图即聚焦输入框（VS Code 行为）；Ctrl+Shift+F 重复触发时夺回焦点
+  // 打开视图即聚焦输入框；Ctrl+Shift+F 重复触发时夺回焦点
   useEffect(() => {
     if (!active) return
     if (search.focusSeq !== lastFocusSeq.current) {
@@ -531,7 +531,7 @@ export function SearchPanel({ root, search, actions, active = true, embedded = f
         </div>
       )}
 
-      {/* ── 替换预览（照搬 VS Code Replace Preview：确认后才真正写盘）── */}
+      {/* ── 替换预览：确认后才真正写盘 ── */}
       {previewMotion.present && createPortal(<OverlayScope id={previewOverlay.id}>
         <div className={`replace-preview-overlay${embedded ? ' replace-preview-overlay--embedded' : ''}`} {...previewMotion.motionProps} {...previewOverlay.layerProps} style={{ position: 'fixed', zIndex: previewOverlay.zIndex }}>
           <div

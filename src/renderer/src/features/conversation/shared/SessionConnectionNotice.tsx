@@ -6,7 +6,7 @@ import { sessionConnectionPresentation } from './session-connection-presentation
 import './session-connection-notice.css'
 
 /** One shared transport fault status; initial loading is owned by the conversation placeholder. */
-export function SessionConnectionNotice({ ready, sessionId, source, connection, active, error, onRetry }: {
+export function SessionConnectionNotice({ ready, sessionId, source, connection, active, error, onRetry, onForceUnlock }: {
   ready: boolean
   sessionId: string
   source: number
@@ -14,25 +14,37 @@ export function SessionConnectionNotice({ ready, sessionId, source, connection, 
   active: boolean
   error?: string | null
   onRetry: () => void | Promise<unknown>
+  onForceUnlock?: () => void | Promise<unknown>
 }): JSX.Element | null {
   const [retrying, setRetrying] = useState(false)
+  const [unlocking, setUnlocking] = useState(false)
   const [retryError, setRetryError] = useState('')
   const presentation = sessionConnectionPresentation({ ready, sessionId, source, connection, active })
   if (!presentation) return null
   const detail = retryError || error || connection?.reason
+  const busyAction = retrying || unlocking
   const retry = async (): Promise<void> => {
-    if (retrying) return
+    if (busyAction) return
     setRetrying(true)
     setRetryError('')
     try { await onRetry() }
     catch (cause) { setRetryError(cause instanceof Error ? cause.message : String(cause)) }
     finally { setRetrying(false) }
   }
+  const forceUnlock = async (): Promise<void> => {
+    if (busyAction || !onForceUnlock) return
+    setUnlocking(true)
+    setRetryError('')
+    try { await onForceUnlock() }
+    catch (cause) { setRetryError(cause instanceof Error ? cause.message : String(cause)) }
+    finally { setUnlocking(false) }
+  }
   return <div className="session-connection-notice" aria-label="会话连接状态">
     <div className="session-connection-notice__row">
-      <span aria-hidden="true">{presentation.busy || retrying ? <Spinner size={13} /> : <Icon name="alert-circle" size={13} />}</span>
+      <span aria-hidden="true">{presentation.busy || busyAction ? <Spinner size={13} /> : <Icon name="alert-circle" size={13} />}</span>
       <span role="status" aria-live="polite">{presentation.label}</span>
-      {presentation.retry ? <button type="button" className="chat__toolbar-btn" disabled={retrying} aria-busy={retrying} onClick={() => void retry()}>{retrying ? '正在重试…' : '重新加载'}</button> : null}
+      {presentation.unlock && onForceUnlock ? <button type="button" className="chat__toolbar-btn session-connection-notice__unlock" disabled={busyAction} aria-busy={unlocking} onClick={() => void forceUnlock()}>{unlocking ? '正在解锁…' : '强制解锁会话'}</button> : null}
+      {presentation.retry ? <button type="button" className="chat__toolbar-btn" disabled={busyAction} aria-busy={retrying} onClick={() => void retry()}>{retrying ? '正在重试…' : '重新加载'}</button> : null}
     </div>
     {detail ? <details><summary>查看连接详情</summary><p>{detail}</p></details> : null}
   </div>

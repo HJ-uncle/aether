@@ -19,13 +19,13 @@ import { OverlayScope, useOverlay } from './overlay'
 const TOGGLE_COMMAND = 'aether.commandPalette.toggle'
 
 /**
- * 命令面板（对标 VS Code 的 Ctrl+Shift+P）
+ * 命令面板（Ctrl+Shift+P）
  *
  * 命令注册表当初收敛为 ID 的目标在这里兑现：面板零成本列出全部功能，
  * 不过滤、不感知具体实现。开关命令与键位注册在组件内部 —— 它们与面板
  * UI 同生共死，不放进 contrib（contrib 登记的是「功能」，这里是「原语」）。
  *
- * 行为照搬 VS Code CommandsQuickAccess：无输入时最近使用的命令置顶并
+ * 行为：无输入时最近使用的命令置顶并
  * 分「最近使用 / 其他命令」两组；有输入时按模糊得分排序、命中字符高亮。
  * 打开时才挂载对话框子组件：query/选中项随挂载自然重置，不需要重置逻辑。
  */

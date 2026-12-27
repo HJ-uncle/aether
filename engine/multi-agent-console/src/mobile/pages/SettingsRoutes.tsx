@@ -1,4 +1,5 @@
 import React from 'react'
+import pkg from '../../../package.json'
 import { Routes, Route } from 'react-router-dom'
 import { List } from 'antd-mobile'
 import { AppNavBar } from '../components/AppNavBar'
@@ -56,8 +57,8 @@ function AboutPage() {
       <div className={`${styles.content} scroll-area`}>
         <div className={styles.about}>
           <div className={styles.logo}>🤖</div>
-          <h2 className={styles.appName}>Multi-Agent Console</h2>
-          <p className={styles.ver}>版本 v1.0.0</p>
+          <h2 className={styles.appName}>Aether 控制台</h2>
+          <p className={styles.ver}>版本 v{pkg.version}</p>
           <p className={styles.desc}>多智能体协作控制台</p>
         </div>
       </div>

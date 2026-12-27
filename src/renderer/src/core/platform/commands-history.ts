@@ -1,9 +1,9 @@
 /**
- * 命令面板最近使用（MRU，照搬 VS Code CommandsHistory）
+ * 命令面板最近使用（MRU）
  *
- * 从命令面板执行的命令记入 LRU（上限 50，与 VS Code 默认一致），
+ * 从命令面板执行的命令记入 LRU（上限 50），
  * localStorage 持久化；面板无输入时 MRU 置顶并以「最近使用」分组展示。
- * 只记录面板内执行：键位/菜单触发的命令不算「使用过」（与 VS Code 一致）。
+ * 只记录面板内执行：键位/菜单触发的命令不算「使用过」。
  */
 const STORAGE_KEY = 'aether.commandMru'
 const MAX_ENTRIES = 50

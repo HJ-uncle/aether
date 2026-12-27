@@ -55,7 +55,7 @@ function isDetachedBranch(branch: string): boolean {
 }
 
 /**
- * Pure presentation model for the VS Code-style status bar Git widget.
+ * Pure presentation model for the status bar Git widget.
  * Keeps branch dirty indicators, ahead/behind counts, publish eligibility and busy/loading locks deterministic.
  */
 export function buildGitStatusBarViewModel(state: GitStoreState): GitStatusBarViewModel {

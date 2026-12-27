@@ -1,5 +1,5 @@
 /**
- * AI Agent Engine TypeScript / JavaScript SDK（历史路径薄转发入口）
+ * Aether Engine TypeScript / JavaScript SDK（历史路径薄转发入口）
  *
  * 正式包已统一收口至 `sdk-package`（`agent-engine-sdk` >= 0.2.0）：
  * - Node 18+（含 embedded/remote 生命周期）：`import { AgentEngineSdk, AgentClient } from 'agent-engine-sdk'`

@@ -6,7 +6,7 @@
  * 只能各存一份。两处最坏的结果只是「资源管理器藏着、搜索却搜到」，
  * 不会损坏数据，因此不值得为共用而把主进程的逻辑搬到渲染层去。
  *
- * 与 VS Code 对齐的三条语义：
+ * 排除规则三条语义：
  *   1. 搜索的排除表 = files.exclude 与 search.exclude 的并集，同名键以 search 为准；
  *   2. 值为 false 表示「显式不排除」，用于把继承来的默认规则放回来
  *      （例如把 files.exclude 里的某条规则在 search.exclude 里写成 false）；
@@ -116,7 +116,7 @@ export function isSearchExcluded(rules: CompiledRule[], relPath: string, name: s
 /**
  * 合并两张排除表：files.exclude 打底，search.exclude 覆盖同名键。
  *
- * 与 VS Code 的 `getExcludes` 一致（objects.mixin 的后者优先）。
+ * 合并策略为后者覆盖前者（同名键以 search.exclude 为准）。
  * false 值保留在表里 —— 它的含义是「显式不排除」，由 compileSearchExclude
  * 编译成 exclude:false 的规则，从而把打底表里的同名规则挡回去。
  */

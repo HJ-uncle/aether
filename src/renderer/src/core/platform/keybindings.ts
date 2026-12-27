@@ -4,7 +4,7 @@
  * 声明式地把「按键组合 → 命令 ID」注册进来，由一个全局监听器统一派发。
  * 组件内部不写 keydown 处理，避免同一个快捷键在多个组件里重复实现。
  *
- * 派发顺序对齐 VS Code KeybindingResolver：用户自定义规则（user-keybindings）
+ * 派发顺序：用户自定义规则（user-keybindings）
  * 永远优先；默认绑定里被用户负规则删除的不再响应。
  */
 import { evaluateWhen } from './context-keys'
@@ -190,7 +190,7 @@ function eventKeyName(event: KeyboardEvent): string {
 
 function matches(binding: ResolvedBinding, event: KeyboardEvent): boolean {
   const isMac = isMacPlatform()
-  // mac 上 ctrl 语义映射为 Cmd，与 VS Code 一致
+  // macOS 上 ctrl 语义映射为 Cmd
   const ctrlPressed = isMac ? event.metaKey : event.ctrlKey
 
   return (
@@ -245,7 +245,7 @@ export function installKeybindingDispatcher(): () => void {
   const onKeyDown = (event: KeyboardEvent): void => {
     const editing = isEditingContext(event.target)
 
-    // 1) 用户自定义规则优先；逆序遍历 = 同键位后定义覆盖先定义（VS Code 语义）
+    // 1) 用户自定义规则优先；逆序遍历 = 同键位后定义覆盖先定义
     const userBindings = getParsedUserBindings()
     for (let i = userBindings.length - 1; i >= 0; i--) {
       const binding = userBindings[i]

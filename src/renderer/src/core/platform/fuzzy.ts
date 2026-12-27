@@ -1,8 +1,8 @@
 /**
- * 模糊匹配（照搬 VS Code fuzzyScorer 的评分行为）
+ * 模糊匹配评分
  *
  * 子序列贪心匹配：查询的每个字符按顺序在目标中找位置，全部命中才算匹配。
- * 评分对齐 fuzzyScorer 的核心权重：连续命中、词首命中（字符串开头 /
+ * 核心权重包括：连续命中、词首命中（字符串开头 /
  * 分隔符后 / 驼峰边界）、大小写一致均加分，目标更短整体分更高。
  * 返回命中位置供列表项逐字符高亮；不匹配返回 null。
  */
@@ -46,7 +46,7 @@ export function fuzzyMatch(query: string, target: string): FuzzyResult | null {
     searchFrom = index + 1
   }
 
-  // 同分时更短的目标更相关（VS Code 隐含偏好短路径/短命令）
+  // 同分时偏好更短的路径/命令
   score += Math.max(0, 16 - Math.floor(target.length / 8))
   return { score, positions }
 }

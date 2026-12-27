@@ -382,7 +382,7 @@ export interface GitLogResult extends GitResult {
   commits?: GitLogEntry[]
 }
 
-/** 提交历史过滤条件（对齐 VSCode scmHistory 的 filterText / author / refs） */
+/** 提交历史过滤条件（search / author / refs） */
 export interface GitLogQuery {
   /** 按提交信息首行模糊过滤（git --grep） */
   search?: string

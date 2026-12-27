@@ -10,7 +10,12 @@ export interface RecoveryLease {
   isCurrent: () => boolean
 }
 
-export type RecoveryOutcome = 'attached' | 'idle' | 'retry' | { blocked: string }
+export type RecoveryOutcome =
+  | 'attached'
+  | 'idle'
+  | 'retry'
+  | 'retry-unattachable'
+  | { blocked: string; unlockable?: boolean }
 export type RecoveryPhase = 'idle' | 'connecting' | 'retrying' | 'attached' | 'blocked' | 'disposed'
 export interface RecoveryState {
   scope: Readonly<RecoveryScope> | null
@@ -18,6 +23,7 @@ export interface RecoveryState {
   failures: number
   retryInMs?: number
   reason?: string
+  unlockable?: boolean
 }
 
 interface Completion { promise: Promise<boolean>; resolve: (attached: boolean) => void }
@@ -29,6 +35,7 @@ interface Generation {
   timer: unknown | null
   retryRequested: boolean
   failures: number
+  unattachableRetries: number
   phase: RecoveryPhase
 }
 
@@ -41,6 +48,7 @@ export interface RecoveryLoopOptions {
   unschedule?: (timer: unknown) => void
   baseDelayMs?: number
   maxDelayMs?: number
+  maxUnattachableRetries?: number
 }
 
 export function sameRecoveryScope(left: RecoveryScope, right: RecoveryScope): boolean {
@@ -134,11 +142,29 @@ export function createRecoveryLoop(options: RecoveryLoopOptions): {
       if (!live(generation)) return
       if (typeof outcome === 'object') {
         generation.retryRequested = false
-        publish(generation, 'blocked', { reason: outcome.blocked })
+        generation.unattachableRetries = 0
+        publish(generation, 'blocked', {
+          reason: outcome.blocked,
+          ...(outcome.unlockable ? { unlockable: true } : {}),
+        })
         settle(generation, false)
+      } else if (outcome === 'retry-unattachable') {
+        const limit = Math.max(1, Math.floor(options.maxUnattachableRetries ?? 4))
+        generation.unattachableRetries++
+        if (generation.unattachableRetries >= limit) {
+          generation.retryRequested = false
+          publish(generation, 'blocked', {
+            reason: '任务流已断开且后台运行状态未收敛，可点击「重新加载」或「强制解锁会话」。',
+            unlockable: true,
+          })
+          settle(generation, false)
+        } else {
+          generation.retryRequested = true
+        }
       } else if (outcome === 'retry') {
         generation.retryRequested = true
       } else if (!generation.retryRequested) {
+        generation.unattachableRetries = 0
         publish(generation, outcome === 'attached' ? 'attached' : 'idle')
         settle(generation, outcome === 'attached')
       }
@@ -157,7 +183,7 @@ export function createRecoveryLoop(options: RecoveryLoopOptions): {
     if (!current || !sameRecoveryScope(current.scope, scope)) {
       if (current) drop(current)
       current = { scope: Object.freeze({ ...scope }), controller: new AbortController(), completion: null,
-        flight: null, timer: null, retryRequested: false, failures: 0, phase: 'idle' }
+        flight: null, timer: null, retryRequested: false, failures: 0, unattachableRetries: 0, phase: 'idle' }
     }
     return current
   }
@@ -180,6 +206,7 @@ export function createRecoveryLoop(options: RecoveryLoopOptions): {
   function progress(scope: RecoveryScope): void {
     if (!current || !sameRecoveryScope(current.scope, scope) || !live(current)) return
     current.failures = 0
+    current.unattachableRetries = 0
     if (publicState.failures !== 0) publish(current, current.phase)
   }
 
@@ -192,10 +219,27 @@ export function snapshotRecoveryOutcome(snapshot: {
   source: 'live' | 'persisted' | 'persisted-published'; finished: boolean; eventId: string | null
   run?: { status: string }
   executionRun?: { status: string }
-}): 'attach' | 'idle' | 'retry' {
+  executionHealth?: 'active' | 'cleanup_unknown' | 'orphaned'
+  unsettledReason?: string
+}): 'attach' | 'idle' | 'retry' | { blocked: string; unlockable: true } {
   const execution = snapshot.executionRun ?? snapshot.run
   if (execution && ['succeeded', 'failed', 'cancelled', 'interrupted'].includes(execution.status)) return 'idle'
   if (execution?.status === 'waiting') return 'idle'
+  if (execution?.status === 'running') {
+    if (snapshot.executionHealth === 'cleanup_unknown') {
+      const detail = snapshot.unsettledReason ? `（${snapshot.unsettledReason}）` : ''
+      return {
+        blocked: `任务清理状态未确认，无法自动恢复连接${detail}。可尝试「重新加载」或点击「强制解锁会话」。`,
+        unlockable: true,
+      }
+    }
+    if (snapshot.executionHealth === 'orphaned') {
+      return {
+        blocked: '后台运行状态残留且已无活动连接。可点击「强制解锁会话」结束残留状态。',
+        unlockable: true,
+      }
+    }
+  }
   if ((snapshot.source === 'live' || snapshot.source === 'persisted-published') && !snapshot.finished && snapshot.eventId) return 'attach'
   return execution?.status === 'running' ? 'retry' : 'idle'
 }
@@ -217,7 +261,7 @@ export function recoveryFailure(code: number, message: string): RecoveryOutcome 
 export type RecoveryRestoreResult<T> =
   | { kind: 'restored'; snapshot: T }
   | { kind: 'attached' | 'retry' | 'stale' }
-  | { kind: 'blocked'; message: string }
+  | { kind: 'blocked'; message: string; unlockable?: boolean }
 
 /** The recovery adapter only reads and subscribes; it must never POST the original task again. */
 export async function recoverSnapshot<T extends Parameters<typeof snapshotRecoveryOutcome>[0]>(
@@ -227,10 +271,11 @@ export async function recoverSnapshot<T extends Parameters<typeof snapshotRecove
 ): Promise<RecoveryOutcome> {
   const result = await restore(lease)
   if (!lease.isCurrent()) return 'idle'
-  if (result.kind === 'blocked') return { blocked: result.message }
+  if (result.kind === 'blocked') return { blocked: result.message, ...(result.unlockable ? { unlockable: true } : {}) }
   if (result.kind === 'attached') return 'attached'
   if (result.kind !== 'restored') return 'retry'
   const outcome = snapshotRecoveryOutcome(result.snapshot)
+  if (outcome === 'retry') return 'retry-unattachable'
   if (outcome !== 'attach') return outcome
   await attach(result.snapshot, lease)
   return 'attached'

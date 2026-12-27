@@ -5,7 +5,7 @@
  * - 输入框随内容自动撑高（最多 10 行），Enter 提交（仅当主按钮处于提交态）；
  * - 右上角 AI 生成提交信息按钮（gitSuggestCommitMessage，成功后回填输入框）；
  * - 主操作槽位：有改动时「提交」（暂存区非空只提交暂存区，否则 smart commit 全量）；
- *   仓库干净后按上游状态切换为「同步更改」/「发布」，与 VSCode actionButton 优先级链一致；
+ *   仓库干净后按上游状态切换为「同步更改」/「发布」；
  * - 右侧下拉（ContextMenu）：提交（暂存区）/ 提交（全部改动）/ 提交并推送 / 提交并同步 /
  *   amend / undo / 空提交 / 同步 / 拉取 / 推送|发布。
  *
@@ -105,7 +105,7 @@ export function GitCommitBar({ onMenuActionsChange }: GitCommitBarProps = {}): J
   const canCommitStaged = canCommitStagedOf(s)
   const hasPendingSync = (s.ahead ?? 0) > 0 || (s.behind ?? 0) > 0
 
-  /** 主按钮语义：Commit > Publish > Sync（对齐 VSCode actionButton） */
+  /** 主按钮语义优先级：Commit > Publish > Sync */
   const primaryMode: 'commit' | 'publish' | 'sync' = hasChanges
     ? 'commit'
     : !s.upstream

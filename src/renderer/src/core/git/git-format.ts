@@ -5,7 +5,7 @@
  * 因此可以和造数据单测，不需要真的起一个仓库。
  *
  * 与 git-status-visuals 的关系：
- * - git-status-visuals 持有 VSCode gitDecoration 系的字母/hex/排序权重（纯数据表）；
+ * - git-status-visuals 持有状态字母、主题令牌引用与排序权重（纯数据表）；
  * - 本文件的 changeCode 消费它的 STATUS_LETTER，并额外给出 aether 组件 CSS
  *   需要的样式 class（`git-change__code--*`）。一处视觉真相，避免两边维护字母表。
  */
@@ -53,7 +53,7 @@ const CHANGE_TYPE_CLASS: Record<GitVisualKey, string> = {
  *
  * 一个文件可能同时有暂存与工作区改动（git 的 MM 状态）：
  * 优先显示暂存区变更（用户最先关心「我暂存了什么」），否则显示工作区变更。
- * 冲突优先于一切（对齐 VSCode 冲突徽标永远最显眼的语义）。
+ * 冲突优先于一切（冲突徽标永远最显眼）。
  */
 export function changeCode(change: GitFileChange): string {
   if (change.conflict) return STATUS_LETTER.conflict

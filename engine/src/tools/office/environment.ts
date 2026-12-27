@@ -93,7 +93,7 @@ const notes = [
   'python-docx/python-pptx/openpyxl 可读写相应格式，但不提供 Office 原版式渲染；openpyxl 不计算 Excel 公式。',
   'reportlab 可新建 PDF；PyMuPDF 可检查和渲染 PDF。重新绘制 PDF 不等于从原 DOCX/PPTX 导出。',
   'COM 注册或 LibreOffice 文件存在只是转换候选；本工具不启动 Office、不导出、不安装依赖，conversionVerified 始终为 false。',
-  '缺依赖时仅在当前角色工作区建立独立 venv，或报告平台缺项；不要修改全局/--user 环境，也不要借用其他任务或 Codex 私有运行时。',
+  '缺依赖时仅在当前角色工作区建立独立 venv，或报告平台缺项；不要修改全局/--user 环境，也不要借用其他任务或私有应用运行时。',
 ]
 
 /** One bounded probe is shared by simultaneous sessions; no model arguments choose executables. */
@@ -242,7 +242,7 @@ export class OfficeEnvironmentService {
 const environmentService = new OfficeEnvironmentService()
 export const officeEnvironmentTool: Tool = {
   name: 'office_environment', displayName: '办公运行环境',
-  description: '只读探测宿主可信Python/办公库版本、Office/WPS COM注册、LibreOffice候选；共享有界探测，缓存2分钟。不启动Office、不安装/导出，不读其他任务/任意项目/Codex私有依赖。安装/注册≠转换验证，PyMuPDF/reportlab不替代DOCX/PPTX原样渲染。',
+  description: '只读探测宿主可信Python/办公库版本、Office/WPS COM注册、LibreOffice候选；共享有界探测，缓存2分钟。不启动Office、不安装/导出，不读其他任务/任意项目/其他应用私有依赖。安装/注册≠转换验证，PyMuPDF/reportlab不替代DOCX/PPTX原样渲染。',
   parameters: { type: 'object', properties: {}, additionalProperties: false },
   async execute(args: unknown, ctx: AgentContext) {
     if (!args || typeof args !== 'object' || Array.isArray(args) || Object.keys(args).length) return {

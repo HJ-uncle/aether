@@ -9,7 +9,6 @@ interface ImportMeta {
   readonly env: ImportMetaEnv
 }
 
-declare module 'react-file-icon';
 declare module 'highlight.js';
 
 // 允许直接 import CSS 文件作为副作用（无返回值）

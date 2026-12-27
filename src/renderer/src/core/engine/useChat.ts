@@ -837,7 +837,13 @@ export function useChat(): {
     attempt: lease => recoveryAttemptRef.current(lease),
     isScopeCurrent: scope => mountedRef.current && sourceRef.current === getEngineSource() &&
       scope.source === sourceRef.current && scope.sessionId === viewSessionRef.current && scope.viewEpoch === viewEpochRef.current,
-    onState: state => { if (mountedRef.current) setConnection(state) }
+    onState: state => {
+      if (!mountedRef.current) return
+      setConnection(state)
+      if (state.phase === 'blocked' && state.unlockable && !activeStreamRef.current) {
+        setStreaming(false)
+      }
+    }
   }))
   const recoveryScope = useCallback((sessionId: string): RecoveryScope => ({
     source: sourceRef.current, sessionId, viewEpoch: viewEpochRef.current
@@ -2145,7 +2151,8 @@ export function useChat(): {
       setTodos(restored.todos)
       setHistoryError(null)
       setRecoveryNoticeState(notice => snapshotRecoveryNotice(snapshot, notice))
-      setStreaming((snapshot.executionRun ?? snapshot.run)?.status === 'running')
+      const unsettled = snapshot.executionHealth === 'cleanup_unknown' || snapshot.executionHealth === 'orphaned'
+      setStreaming(!unsettled && (snapshot.executionRun ?? snapshot.run)?.status === 'running')
       const isEmptySession = !rootRunsRef.current.size && !snapshot.history.length && !snapshot.historyCompacted && !snapshot.forkOrigin
       if (isEmptySession) resetDisplayHistory()
       restoredSessionRef.current = sessionId

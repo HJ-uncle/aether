@@ -42,7 +42,7 @@ function normalizePath(p: string): string {
 const REFRESH_DEBOUNCE_MS = 300
 const REFRESH_MIN_INTERVAL_MS = 5000
 
-/** 时间线分页大小，对齐 VSCode timeline.pageSize 默认值 */
+/** 时间线分页大小 */
 const TIMELINE_PAGE_SIZE = 50
 const LOG_CACHE_TTL_MS = 60_000
 
@@ -396,7 +396,7 @@ export function createGitStore(options: GitStoreOptions = {}) {
 
   // ---------- 投影（files 规模小，现算即可） ----------
 
-  /** 暂存组：分别以「暂存视角」出现的文件（对齐 VSCode 分组，一个 MM 文件两边各出现一次；合并冲突专属「合并更改」组） */
+  /** 暂存组：以「暂存视角」出现的文件（MM 文件两边各出现一次；合并冲突归入「合并更改」组） */
   function stagedFilesOf(s: GitStoreState): GitFileChange[] {
     return s.files.flatMap((f) => {
       if (f.conflict || f.stagedChange == null) return []
@@ -428,7 +428,7 @@ export function createGitStore(options: GitStoreOptions = {}) {
     })
   }
 
-  /** 合并冲突文件列表（porcelain `u` 行；VSCode 的 Merge Changes 组） */
+  /** 合并冲突文件列表（porcelain `u` 行，「合并更改」组） */
   function conflictFilesOf(s: GitStoreState): GitFileChange[] {
     return s.files.filter((f) => f.conflict === true)
   }
@@ -442,7 +442,7 @@ export function createGitStore(options: GitStoreOptions = {}) {
   function totalDeletionsOf(s: GitStoreState): number {
     return s.files.reduce((sum, f) => sum + f.deletions, 0)
   }
-  /** 是否存在可提交内容：暂存区或工作区任一有改动即可（对齐 VSCode smart commit） */
+  /** 是否存在可提交内容：暂存区或工作区任一有改动即可（smart commit） */
   function hasChangesToCommitOf(s: GitStoreState): boolean {
     return stagedFilesOf(s).length > 0 || s.files.length > 0
   }

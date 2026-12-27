@@ -19,7 +19,7 @@ describe('matchTitleFastLane', () => {
   it('matches titles and workspace paths synchronously and deduplicates against content hits', () => {
     const tasks = [
       makeTask({ id: 's1', title: '修复 Guardian 熔断机制', workspacePath: 'D:\\dev\\aether' }),
-      makeTask({ id: 's2', title: '终端输出合帧优化', workspacePath: 'D:\\dev\\guardian-lab' }),
+      makeTask({ id: 's2', title: '终端输出合帧优化', workspacePath: 'D:\\dev\\guardian-demo' }),
       makeTask({ id: 's3', title: 'Guardian 自动审批复议', workspacePath: 'D:\\dev\\aether' })
     ]
     const contentHits: ConversationSearchHit[] = [

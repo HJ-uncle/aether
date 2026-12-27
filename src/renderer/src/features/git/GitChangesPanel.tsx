@@ -1116,7 +1116,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
     [expandedCommitHash, loadCommitDetails]
   )
 
-  // 提交 hover 卡片：400ms 延迟显示，离开 150ms 后关闭（对齐 VSCode hover 交互）
+  // 提交 hover 卡片：400ms 延迟显示，离开 150ms 后关闭
   const handleCommitHover = useCallback(
     (vm: HistoryVM, event: React.MouseEvent<HTMLElement>): void => {
       if (commitMenu) return

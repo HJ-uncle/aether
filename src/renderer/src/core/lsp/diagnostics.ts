@@ -48,7 +48,7 @@ const MARKER_OWNER = 'aether-engine-lsp'
 const seqByFile = new Map<string, number>()
 let nextSequence = 0
 
-/** 补丁/差异文件不跑 LSP：VS Code 也不会对 .diff/.patch/.rej 跑 linter，
+/** 补丁/差异文件不跑 LSP（不对 .diff/.patch/.rej 跑 linter），
  *  否则 tsc/eslint 会把整份补丁判成语法错误，编辑器满屏红波浪线。 */
 const NO_LINT_EXTENSIONS = new Set(['.diff', '.patch', '.rej'])
 

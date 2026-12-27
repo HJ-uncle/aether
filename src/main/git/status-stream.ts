@@ -27,7 +27,7 @@ export function mapPorcelainChangeType(code: string | undefined): GitChangeType 
   }
 }
 
-/** 零子进程检查仓库是否存在瞬态 .git/index.lock（参考 VS Code isIndexLocked） */
+/** 零子进程检查仓库是否存在瞬态 .git/index.lock */
 export function isGitIndexLocked(cwd: string): boolean {
   try {
     const dotGit = resolveDotGitDir(cwd)

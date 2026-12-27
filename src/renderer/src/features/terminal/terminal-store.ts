@@ -150,8 +150,7 @@ let state: TerminalState = {
 }
 const listeners = new Set<() => void>()
 
-// Settings changes apply to existing sessions as well as newly created ones,
-// matching VS Code's live terminal preference behavior.
+// Settings changes apply live to existing sessions as well as newly created ones.
 onTerminalPreferencesChanged(() => {
   const preferences = getTerminalPreferences()
   for (const session of state.sessions) {

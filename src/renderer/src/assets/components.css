@@ -528,7 +528,7 @@
   user-select: none;
 }
 
-/* ── 全局搜索视图（VS Code 形态）── */
+/* ── 全局搜索视图 ── */
 
 .search-view {
   display: flex;
@@ -577,7 +577,7 @@
   flex: 0 0 16px;
 }
 
-/* 输入容器：主题深色底，聚焦时 accent 边框（VS Code 搜索框样式） */
+/* 输入容器：主题深色底，聚焦时 accent 边框 */
 .search-view__field {
   display: flex;
   align-items: center;
@@ -641,7 +641,7 @@
   background: var(--bg-active);
 }
 
-/* 选项开关（Aa / ab / .*）：开启时 accent 底色，与 VS Code 一致 */
+/* 选项开关（Aa / ab / .*）：开启时 accent 底色 */
 .search-view__toggle {
   display: inline-flex;
   align-items: center;
@@ -1102,7 +1102,7 @@
   color: var(--fg-faint);
 }
 
-/* ── 终端视图（VS Code 形态：内容区 + 右侧实例列表）── */
+/* ── 终端视图（内容区 + 右侧实例列表）── */
 
 .terminal-view {
   display: flex;
@@ -1683,7 +1683,7 @@
   color: var(--fg-strong);
 }
 
-/* 对齐 VS Code 面板标签：激活项文字提亮 + 底部高亮线，无背景块 */
+/* 面板标签：激活项文字提亮 + 底部高亮线，无背景块 */
 .panel__tab.is-active {
   color: var(--fg-strong);
   background: transparent;
@@ -6454,7 +6454,7 @@ select.field__input {
 .explorer__toolbar {
   display: flex;
   align-items: center;
-  /* 间距 4px：对齐 VS Code 标题栏按钮间距，也为 24px 按钮留出呼吸感 */
+  /* 间距 4px：标题栏按钮间距，也为 24px 按钮留出呼吸感 */
   gap: 4px;
   flex: 0 0 auto;
   height: var(--chrome-h);
@@ -6643,7 +6643,7 @@ select.field__input {
   color: var(--fg-strong);
 }
 
-/* 焦点不在树上时，选区退到更弱的底色（对齐 VS Code 的 inactiveSelectionBackground）。
+/* 焦点不在树上时，选区退到更弱的底色（inactiveSelectionBackground）。
    选区本身不消失 —— 它记录的是"选了哪些"，与谁持有键盘焦点无关；
    变的只是"当前该由谁响应键盘"这个提示的强度。 */
 .explorer__tree:not(.is-focused) .tree-row.is-selected,
@@ -10488,7 +10488,7 @@ select.field__input {
 
 /* 行内 diff 部件（暂未挂载：aether 编辑器无 gutter/viewZone 宿主） */
 
-/* ── 替换预览（照搬 VS Code Replace Preview）── */
+/* ── 替换预览（Replace Preview）── */
 
 .replace-preview-overlay {
   position: absolute;

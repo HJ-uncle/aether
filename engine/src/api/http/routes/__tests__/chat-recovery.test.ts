@@ -14,6 +14,7 @@ import { hashFileContent } from '../../../../shared/file-version.js'
 import { StreamBus, activeStreams } from '../../../../core/stream-pipeline/stream-bus.js'
 import { ReActStrategy } from '../../../../core/agent-loop/index.js'
 import { SubagentStore } from '../../../../core/subagent/store.js'
+import { getExecutionOwners, serviceForOwner } from '../../../../core/collaboration/execution-owner.js'
 import { chatRoutes, registerActiveChat, unregisterActiveChat, waitForPriorToolBatch } from '../chat.js'
 
 const tenantId = 'd4-recovery-tenant'
@@ -567,5 +568,84 @@ describe('negotiated child snapshot HTTP recovery', () => {
     const unrelated = await app.inject({ url: '/chat/snapshot?sessionId=' + sessionId, headers: { 'x-aether-subagent-protocol': '2' } })
     expect(unrelated.statusCode).toBe(500)
     expect(unrelated.body).not.toContain('checkpointRequired')
+  })
+})
+
+describe('executionHealth and cleanup_unknown force unlock recovery', () => {
+  it('reports orphaned running runs in snapshot and status, and force cancel unlocks them', async () => {
+    const run = await seedTurn('running')
+    const snap = await snapshot()
+    expect(snap.source).toBe('persisted')
+    expect(snap.executionHealth).toBe('orphaned')
+    expect(snap.unsettledReason).toBe('ORPHANED_RUNNING_RUN')
+
+    const statusRes = await app.inject({ method: 'GET', url: '/chat/status?sessionId=' + sessionId })
+    expect(statusRes.statusCode).toBe(200)
+    expect(statusRes.json().data).toMatchObject({
+      running: false,
+      executionHealth: 'orphaned',
+      unsettledReason: 'ORPHANED_RUNNING_RUN',
+    })
+
+    const unlockRes = await app.inject({
+      method: 'POST',
+      url: '/chat/cancel',
+      payload: { sessionId, force: true },
+    })
+    expect(unlockRes.statusCode, unlockRes.body).toBe(200)
+    expect(unlockRes.json().data).toMatchObject({ cancelled: true, settled: true, forced: true })
+    expect((await rootRunStore.get(tenantId, run.runId))?.status).toBe('interrupted')
+  })
+
+  it('reports cleanup_unknown, returns 409 on normal cancel, and unlocks with force: true', async () => {
+    const run = await seedTurn('running')
+    const stored = await rootRunStore.get(tenantId, run.runId)
+    const owner = await getExecutionOwners().admitRoot({
+      tenantId,
+      rootRunId: run.runId,
+      rootAttemptId: stored!.attemptId,
+      controller: new AbortController(),
+    })
+    const service = serviceForOwner(owner)
+    const ticket = service.reserveChild(owner)
+    service.failChild(ticket, new Error('synthetic child failure'))
+    await expect(rootRunStore.finishOwned(owner, { status: 'succeeded' })).rejects.toThrow('CHILD_CLEANUP_UNKNOWN')
+    expect(service.phaseOf(owner)).toBe('cleanup_unknown')
+
+    const snap = await snapshot()
+    expect(snap.executionHealth).toBe('cleanup_unknown')
+    expect(snap.unsettledReason).toContain('CHILD_CLEANUP_UNKNOWN')
+
+    const statusRes = await app.inject({ method: 'GET', url: '/chat/status?sessionId=' + sessionId })
+    expect(statusRes.statusCode).toBe(200)
+    expect(statusRes.json().data).toMatchObject({
+      running: false,
+      executionHealth: 'cleanup_unknown',
+    })
+
+    const normalCancel = await app.inject({
+      method: 'POST',
+      url: '/chat/cancel',
+      payload: { sessionId },
+    })
+    expect(normalCancel.statusCode, normalCancel.body).toBe(409)
+    expect(normalCancel.json()).toMatchObject({
+      code: 40905,
+      data: { reason: 'RUN_CLEANUP_UNKNOWN', cleanupUnknown: true, forceUnlockSupported: true },
+    })
+
+    const forceCancel = await app.inject({
+      method: 'POST',
+      url: '/chat/cancel',
+      payload: { sessionId, force: true },
+    })
+    expect(forceCancel.statusCode, forceCancel.body).toBe(200)
+    expect(forceCancel.json().data).toMatchObject({ cancelled: true, settled: true, forced: true })
+    expect((await rootRunStore.get(tenantId, run.runId))?.status).toBe('interrupted')
+    expect(service.find(tenantId, run.runId, stored!.attemptId)).toBeUndefined()
+
+    const afterSnap = await snapshot()
+    expect(afterSnap.executionHealth).toBeUndefined()
+    expect(afterSnap.run?.status).toBe('interrupted')
   })
 })

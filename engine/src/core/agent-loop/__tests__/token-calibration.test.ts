@@ -16,11 +16,11 @@ afterEach(() => { vi.unstubAllEnvs() })
 
 describe('token calibration', () => {
   it('uses observed promptTokens baseline plus raw delta when local heuristic overestimates', () => {
-    // Reproduces work-eee29741: observed=153,053 vs rawEstimate=207,825, next turn +28,838 raw delta.
+    // Observed=153,053 vs rawEstimate=207,825, next turn +28,838 raw delta.
     const anchor = createCalibrationAnchor('gemini-4-neon', 153_053, 207_825)
     expect(calibrateInputTokens(207_825 + 28_838, anchor, 'gemini-4-neon')).toBe(153_053 + 28_838)
 
-    // Reproduces work-home-a7e1b684: observed=173,715 vs rawEstimate=200,202, next turn +26,500 raw delta.
+    // Observed=173,715 vs rawEstimate=200,202, next turn +26,500 raw delta.
     const screenshotAnchor = createCalibrationAnchor('gemini-4-neon', 173_715, 200_202)
     expect(calibrateInputTokens(200_202 + 26_500, screenshotAnchor, 'gemini-4-neon')).toBe(173_715 + 26_500)
   })

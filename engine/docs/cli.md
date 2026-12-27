@@ -26,7 +26,7 @@
 
 ### 分层项目指令
 
-Aether 保留 `AE.md` 作为规范名称，同时吸收 Codex 的目录级指令链：
+Aether 保留 `AE.md` 作为规范名称，并支持目录级分层指令链：
 
 - 用户层：`~/.aether/AE.md`（也支持 `AE.override.md`）。
 - 项目层：优先 `<project>/.ae/AE.md`；旧 `<project>/.aether/AE.md` 和根目录 `AE.md` 只读兼容。

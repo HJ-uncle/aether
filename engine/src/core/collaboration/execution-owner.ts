@@ -13,8 +13,26 @@ export type ExecutionOwner = Readonly<{ [authority]: 'execution' }>
 export type DrainEvidence = Readonly<{ [authority]: 'drain' }>
 export type ChildTicket = Readonly<{ [authority]: 'ticket' }>
 export type RootPreparation = Readonly<{ [authority]: 'preparation' }>
-type Phase = 'accepting' | 'draining' | 'cancelling' | 'parking' | 'closed' | 'parked' | 'cleanup_unknown'
+export type ExecutionOwnerPhase = 'accepting' | 'draining' | 'cancelling' | 'parking' | 'closed' | 'parked' | 'cleanup_unknown'
+type Phase = ExecutionOwnerPhase
 export type DrainIntent = 'finish' | 'cancel' | 'park'
+export class DowngradableFinishDrainError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'DowngradableFinishDrainError'
+  }
+}
+function summarizeCleanupReason(error: unknown): string {
+  if (error instanceof AggregateError) {
+    const head = error.message?.trim()
+    const first = error.errors[0]
+    const sub = first instanceof Error ? first.message?.trim() : undefined
+    if (head && sub && head !== sub) return `${head}: ${sub}`.slice(0, 160)
+    if (head) return head.slice(0, 160)
+  }
+  if (error instanceof Error && error.message?.trim()) return error.message.trim().slice(0, 160)
+  return 'RUN_CLEANUP_UNKNOWN'
+}
 interface TicketRecord {
   owner: RecordOwner
   controller: AbortController
@@ -40,6 +58,7 @@ interface RecordOwner {
   phase: Phase
   intent?: DrainIntent
   cancellationRequested?: boolean
+  cleanupReason?: string
   tickets: Set<TicketRecord>
   completion: Promise<void>
   completionRegistered: boolean
@@ -235,7 +254,7 @@ export class ExecutionOwners {
     const record = this.record(cap)
     this.fence(cap, intent, intent, false)
     if (record.drain) return record.drain
-    record.drain = (async () => {
+    const runningDrain = (async () => {
       await this.collaboration.beginDrain(record.producer)
       // Admission was synchronously closed before this snapshot. A held admission
       // remains a ticket until its executor and durable receipts actually settle.
@@ -247,12 +266,23 @@ export class ExecutionOwners {
       for (const row of rows) {
         const local = [...record.tickets].find(ticket => ticket.runId === row.runId)
         if (!local?.done || local.error || local.terminalSeq !== row.seq || !row.terminal) fail('A durable child has no exact joined executor receipt')
-        if (record.intent === 'finish' && local!.projection === 'suppressed') fail('Successful root cannot claim a suppressed parent result')
+        if (record.intent === 'finish' && local!.projection === 'suppressed') {
+          throw new DowngradableFinishDrainError('EXECUTION_OWNERSHIP: Successful root cannot claim a suppressed parent result')
+        }
       }
       const result = Object.freeze({}) as DrainEvidence
       evidence.set(result, record); return result
-    })().catch(error => { record.phase = 'cleanup_unknown'; throw error })
-    return record.drain
+    })().catch(error => {
+      if (error instanceof DowngradableFinishDrainError) {
+        if (record.drain === runningDrain) record.drain = undefined
+        throw error
+      }
+      record.phase = 'cleanup_unknown'
+      record.cleanupReason = summarizeCleanupReason(error)
+      throw error
+    })
+    record.drain = runningDrain
+    return runningDrain
   }
   assertSettlement(cap: ExecutionOwner, proof: DrainEvidence, db: Client): { binding: CollaborationBinding; intent: DrainIntent; cancellationRequested: boolean } {
     const record = this.record(cap)
@@ -263,17 +293,102 @@ export class ExecutionOwners {
     const record = this.record(cap)
     this.fence(cap, intent, intent, false)
     if (record.final) return record.final as Promise<T>
-    record.final = (async () => {
+    const runningFinal = (async () => {
       const proof = await this.drain(cap, intent)
       const result = await commit(proof)
       // A park commit may finish before its transport ACK, while cancellation
       // wins locally. Reflect the committed result; finishOwned closes that
       // exact waiting attempt before reporting cancellation complete.
       record.phase = result && typeof result === 'object' && 'status' in result && result.status === 'waiting' ? 'parked' : 'closed'
+      record.cleanupReason = undefined
       this.collaboration.revokeExecutionProducers(record.producer)
       return result
-    })().catch(error => { record.phase = 'cleanup_unknown'; throw error })
-    return record.final as Promise<T>
+    })().catch(error => {
+      if (error instanceof DowngradableFinishDrainError) {
+        if (record.final === runningFinal) record.final = undefined
+        throw error
+      }
+      record.phase = 'cleanup_unknown'
+      record.cleanupReason = summarizeCleanupReason(error)
+      throw error
+    })
+    record.final = runningFinal
+    return runningFinal as Promise<T>
+  }
+  phaseOf(cap: ExecutionOwner): ExecutionOwnerPhase {
+    return this.record(cap).phase
+  }
+  cleanupReason(cap: ExecutionOwner): string | undefined {
+    return this.record(cap).cleanupReason
+  }
+  async retryCancelFromCleanupUnknown<T>(
+    cap: ExecutionOwner,
+    reason: string,
+    commit: (proof: DrainEvidence) => Promise<T>,
+  ): Promise<T> {
+    const record = this.record(cap)
+    if (record.phase !== 'cleanup_unknown') return this.settle(cap, 'cancel', commit)
+    this.fence(cap, 'cancel', reason)
+    // Only retry cancellation automatically when all known child tickets have
+    // actually terminated cleanly (for example after a transient DB write fault).
+    const joined = await Promise.allSettled([...record.tickets].map(ticket => ticket.settled))
+    const failures = joined.filter((result): result is PromiseRejectedResult => result.status === 'rejected')
+    if (failures.length) {
+      const err = new AggregateError(failures.map(result => result.reason), 'CHILD_CLEANUP_UNKNOWN')
+      record.cleanupReason = summarizeCleanupReason(err)
+      throw err
+    }
+    this.live(record)
+    await this.collaboration.beginDrain(record.producer)
+    const rows = await this.collaboration.store.executionInvocations(record.binding)
+    for (const row of rows) {
+      const local = [...record.tickets].find(ticket => ticket.runId === row.runId)
+      if (!local?.done || local.error || local.terminalSeq !== row.seq || !row.terminal) {
+        const err = new Error('EXECUTION_OWNERSHIP: A durable child has no exact joined executor receipt')
+        record.cleanupReason = summarizeCleanupReason(err)
+        throw err
+      }
+    }
+    record.intent = 'cancel'
+    record.cancellationRequested = true
+    record.phase = 'cancelling'
+    const proof = Object.freeze({}) as DrainEvidence
+    evidence.set(proof, record)
+    try {
+      const result = await commit(proof)
+      record.phase = 'closed'
+      record.cleanupReason = undefined
+      this.collaboration.revokeExecutionProducers(record.producer)
+      return result
+    } catch (error) {
+      record.phase = 'cleanup_unknown'
+      record.cleanupReason = summarizeCleanupReason(error)
+      throw error
+    }
+  }
+  forceCloseCleanupUnknown(cap: ExecutionOwner, reason: string): { binding: CollaborationBinding; db: Client; epoch: number } {
+    const record = this.record(cap)
+    const abortError = new Error(reason)
+    if (!record.controller.signal.aborted) record.controller.abort(abortError)
+    for (const ticket of record.tickets) {
+      if (!ticket.controller.signal.aborted) ticket.controller.abort(abortError)
+    }
+    record.cancellationRequested = true
+    try { this.collaboration.revokeExecutionProducers(record.producer) } catch { /* already revoked */ }
+    return { binding: record.binding, db: this.db, epoch: record.epoch }
+  }
+  forceReleaseRoot(cap: ExecutionOwner): void {
+    const found = owners.get(cap)
+    if (!found || found.child) return
+    const record = found.record
+    record.phase = 'closed'
+    record.cleanupReason = undefined
+    try { this.collaboration.revokeExecutionProducers(record.producer) } catch { /* already revoked */ }
+    for (const ticket of record.tickets) for (const child of ticket.childCaps) owners.delete(child)
+    owners.delete(cap)
+    const id = key(record.binding.tenantId, record.binding.rootRunId, record.binding.rootAttemptId)
+    this.roots.delete(id)
+    if (databaseRoots.get(this.db)?.get(id) === record) databaseRoots.get(this.db)?.delete(id)
   }
   completeParkCancellation(cap: ExecutionOwner): void {
     const record = this.record(cap)

@@ -501,7 +501,7 @@ export function setSelection(paths: Iterable<string>): void {
 /**
  * 点选某一行。
  *
- * 三种语义与 VS Code / 系统文件管理器一致：
+ * 三种语义与系统文件管理器一致：
  *   - 普通点击：只选中这一行
  *   - Ctrl 点击：在该行上取反
  *   - Shift 点击：从上次点击处连选一段

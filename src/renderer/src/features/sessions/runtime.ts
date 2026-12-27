@@ -92,7 +92,7 @@ import { requestedThinkingMode } from '../conversation/shared/session-request-co
 import { rootFollowupRun } from '../conversation/shared/root-followup'
 import { normalizeRunPending, type PendingInteraction } from '@renderer/core/engine/pending'
 import type { AgentCollaborator, SubagentRun } from '@shared/subagent'
-import { createSessionStatusDiscovery, pollSessionTaskStatuses, sessionTaskActivityFromRun, sessionTaskRunAdmitted, sessionTaskRunPatch } from './status-poller'
+import { createSessionStatusDiscovery, pollSessionTaskStatuses, sessionTaskActivityFromRun, sessionTaskRunAdmitted, sessionTaskRunPatch, sessionTaskStatusFromRun, type SessionRunStatus } from './status-poller'
 import { buildForkedSessionTask, buildSessionForkIndex, forkOriginFromEngine, type ConversationForkAnchor, type ConversationForkResponse } from './conversation-fork'
 import { cancelSessionTask } from './task-cancel'
 import { recoverSessionTurn } from '../conversation/turn-recovery'
@@ -3298,7 +3298,11 @@ export function useSessionController(options?: SessionControllerOptions) {
         if (getSessionState(source).activeTaskId === activeTask.id) await resumeStream(activeTask.id, { force: true })
       }
     } catch (cause) {
-      if (epoch === getEngineSource() && getSessionState(source).activeTaskId === activeTask.id) setError(messageOf(cause))
+      if (epoch === getEngineSource() && getSessionState(source).activeTaskId === activeTask.id) {
+        setError(messageOf(cause))
+        sessionViewCache.invalidate(epoch, source, activeTask.id)
+        void resumeStream(activeTask.id, { force: true }).catch(() => {})
+      }
     } finally {
       stoppingTaskIdsRef.current.delete(activeTask.id)
       setStoppingTaskIds(new Set(stoppingTaskIdsRef.current))
@@ -4457,6 +4461,47 @@ export function useSessionController(options?: SessionControllerOptions) {
     if (activeId) sessionViewCache.invalidate(epoch, source, activeId)
     triggerForceHistory()
   }, [activeId, epoch, source, triggerForceHistory])
+  const forceUnlockSession = useCallback(async (): Promise<void> => {
+    const taskId = activeId
+    if (!taskId || !engineReady) return
+    invalidateStatusProbe(taskId)
+    stoppingTaskIdsRef.current.add(taskId)
+    setStoppingTaskIds(new Set(stoppingTaskIdsRef.current))
+    setError(null)
+    try {
+      await requestOrThrow({
+        method: 'POST',
+        path: '/chat/cancel',
+        body: { sessionId: taskId, force: true, waitForCleanup: true },
+      })
+      assertEngineSource(epoch)
+      sessionViewCache.invalidate(epoch, source, taskId)
+      const status = await requestOrThrow<SessionRunStatus>({
+        method: 'GET',
+        path: '/chat/status',
+        query: { sessionId: taskId },
+      }).catch(() => null)
+      assertEngineSource(epoch)
+      const nextStatus = status ? sessionTaskStatusFromRun(status, 'interrupted') : 'interrupted'
+      updateTask(taskId, {
+        status: ['running', 'waiting'].includes(nextStatus) ? 'interrupted' : nextStatus,
+        runStartedAt: undefined,
+        updatedAt: Date.now(),
+      })
+      if (getSessionState(source).activeTaskId === taskId) {
+        await resumeStream(taskId, { force: true })
+      }
+    } catch (cause) {
+      if (epoch === getEngineSource() && getSessionState(source).activeTaskId === taskId) {
+        setError(messageOf(cause))
+      }
+      throw cause
+    } finally {
+      stoppingTaskIdsRef.current.delete(taskId)
+      setStoppingTaskIds(new Set(stoppingTaskIdsRef.current))
+      invalidateStatusProbe(taskId)
+    }
+  }, [activeId, engineReady, epoch, resumeStream, source, updateTask])
 
   return {
     draftSource: source,
@@ -4626,6 +4671,7 @@ export function useSessionController(options?: SessionControllerOptions) {
     addReference,
     clearError,
     retryHistory,
+    forceUnlockSession,
     restartFailedTask
   }
 }

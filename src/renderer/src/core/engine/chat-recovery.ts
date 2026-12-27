@@ -15,6 +15,8 @@ export interface ChatRecoverySnapshot {
   schemaVersion: 1
   source: 'live' | 'persisted' | 'persisted-published'
   executionRun?: RootRun
+  executionHealth?: 'active' | 'cleanup_unknown' | 'orphaned'
+  unsettledReason?: string
   publishedUsage?: import('@shared/published-child').PublishedChildUsage
   subagentRecovery?: unknown
   projectionIndices?: number[]

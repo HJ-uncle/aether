@@ -1,5 +1,5 @@
 /**
- * Git 通用选择对话框（对齐 VSCode QuickPick 的用途）
+ * Git 通用选择对话框
  *
  * Git 选择弹窗组件，使用项目内置 UI 原语
  * 换成 aether workbench 的 Dialog。纯展示组件，不持有任何 git 状态：
