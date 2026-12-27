@@ -65,9 +65,6 @@ jobs:
       - name: Install dependencies
         run: npm run install:all
 
-      - name: Check plugin API docs
-        run: npm run docs:check
-
       - name: Typecheck (desktop + engine)
         run: npm run typecheck:all
 

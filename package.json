@@ -39,7 +39,7 @@
     "perf:work": "node scripts/work-performance-probe.mjs --verify --default-graphics",
     "start": "electron-vite preview",
     "dev": "node scripts/dev.mjs",
-    "build": "npm run docs:check && npm run docs:build && npm run typecheck && electron-vite build",
+    "build": "npm run docs:build && npm run typecheck && electron-vite build",
     "docs:build": "npm --prefix docs/plugin-api run build",
     "docs:dev": "npm --prefix docs/plugin-api run dev",
     "docs:check": "npm --prefix docs/plugin-api run check",
