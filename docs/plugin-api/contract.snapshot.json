@@ -190,7 +190,7 @@
   "sources": {
     "engine/src/api/http/plugin-capability-stream.ts": "87c804b11f19b31c0f6c4a19a120db611bca4452a8657877ecfd575ff50aa5d9",
     "engine/src/api/http/root-agent-events.ts": "974aeac388ac79bae095a455b54454e76854ad527525eeaf8288ec594fc35bce",
-    "engine/src/api/http/routes/chat.ts": "e79da2fae4eca1f22f26206f5ce139b9b07b7b2dd314271dd8958165cb238ca5",
+    "engine/src/api/http/routes/chat.ts": "c23e8f27a7bf4ef25027b5bf4047eb83d7237eb2215ea995301e61aed1e5ac33",
     "engine/src/api/http/routes/plugins.ts": "70756f6b4197f05f91078b643c38414978acd153ae4af04fb7c690a69c73300b",
     "engine/src/api/http/routes/tools.ts": "60fcada6c8d660121483da85d38e24a801b9a24907514542131f05e4b3bcf28a",
     "engine/src/api/http/server.ts": "649e5851d2205252cec8a5db27fad029ba8dda1e1680836d1a4dc9432581c17d",
@@ -564,5 +564,5 @@
     "scripts/serve.mjs": "e38c0a3107b45231f4f9a3b8bf46a64e0f9533069af55b7283ec8421e97df286",
     "template.html": "a8ca7cdd55810a97b1bdcd9e67bddf0907a200315820f84e002961a398f491e1"
   },
-  "reviewedAt": "2026-12-27T00:33:59.434Z"
+  "reviewedAt": "2026-12-27T14:15:18.683Z"
 }
