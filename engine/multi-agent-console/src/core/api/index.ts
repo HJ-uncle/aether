@@ -1220,8 +1220,7 @@ export const terminalApi = {
    * 生产环境：同域，自动用 window.location.host
    */
   wsUrl: (terminalId: string): string => {
-    // setupProxy.js 已配置 ws:true，WS upgrade 走同域 proxy
-    // 生产/开发环境统一用 window.location.host（同域相对路径）
+    // 生产/开发环境统一用 window.location.host（同域相对路径；代理需启用 ws: true）
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
     return `${protocol}//${window.location.host}/api/v1/terminal/ws/${terminalId}`
   },

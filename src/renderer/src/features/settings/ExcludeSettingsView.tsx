@@ -10,7 +10,7 @@ import { clearWorkspaceSetting, getWorkspaceSettings, onWorkspaceSettingsChanged
 /**
  * 排除规则表（files.exclude 与 search.exclude 共用）
  *
- * 照搬 VS Code 的交互：一张「glob 模式 → 是否排除」的表，逐行可改可删，
+ * 一张「glob 模式 → 是否排除」的表格，逐行可改可删，
  * 底部再加一行空白输入用于新增。改动即时生效。
  *
  * 用「文本域整表编辑」会更省事，但那样用户看不到「一行一条规则」的结构，

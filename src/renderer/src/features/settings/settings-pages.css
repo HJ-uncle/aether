@@ -990,7 +990,7 @@
   }
 }
 
-/* VS Code-style settings affordances: one searchable registry above the
+/* Searchable settings affordances: one searchable registry above the
  * navigation/content split, with a small scope switch and filter button. */
 .app-settings {
   grid-template-rows: auto minmax(0, 1fr);

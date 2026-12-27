@@ -43,7 +43,12 @@ export class PublishedTurnBootstraps {
     const row = (await tx.execute({ sql: `SELECT turn_id,json_extract(state,'$.attemptId') AS attempt_id,
       json_extract(state,'$.version') AS version,json_extract(state,'$.status') AS status
       FROM root_runs WHERE tenant_id=? AND session_id=? AND run_id=?`, args: [scope.tenantId,scope.parentSessionId,scope.rootRunId] })).rows[0]
-    if (!row || row.turn_id !== scope.parentTurnId || row.attempt_id !== scope.attemptId || version !== undefined && Number(row.version) !== version)
+    const dbVersion = row ? Number(row.version) : NaN
+    // Allow monotonic version advances by the same execution owner: chat.ts commits
+    // metadata/terminal updates before enqueuing publishRun(), so an earlier queued
+    // frame's beforeVisible capture can temporarily observe snapshot.version < dbVersion.
+    if (!row || row.turn_id !== scope.parentTurnId || row.attempt_id !== scope.attemptId ||
+      version !== undefined && (!Number.isSafeInteger(dbVersion) || dbVersion < version))
       requireChildRecovery('root_owner_changed')
     if (version === undefined && row.status !== 'running') requireChildRecovery('root_owner_inactive')
   }

@@ -676,8 +676,12 @@ const api = {
    */
   git: {
     init: (cwd: string): Promise<GitResult> => ipcRenderer.invoke(IPC.invoke.gitInit, cwd),
-    status: (cwd: string, options?: { mode?: 'complete' | 'tracked' }): Promise<GitStatusResult> =>
+    status: (
+      cwd: string,
+      options?: { mode?: 'complete' | 'tracked'; untrackedMode?: 'all' | 'normal' | 'no'; entryLimit?: number; preempt?: boolean }
+    ): Promise<GitStatusResult> =>
       ipcRenderer.invoke(IPC.invoke.gitStatus, cwd, options),
+    cancelStatus: (cwd: string): Promise<GitResult> => ipcRenderer.invoke(IPC.invoke.gitCancelStatus, cwd),
     leaseStatus: (cwd: string): Promise<GitLeaseResult> => ipcRenderer.invoke(IPC.invoke.gitLeaseStatus, cwd),
     recoverLease: (cwd: string, generation: string): Promise<GitLeaseResult> => ipcRenderer.invoke(IPC.invoke.gitRecoverLease, cwd, generation),
     outputList: (cwd?: string): Promise<GitOutputListResult> => ipcRenderer.invoke(IPC.invoke.gitOutputList, cwd),

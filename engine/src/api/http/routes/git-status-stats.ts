@@ -93,16 +93,32 @@ async function untrackedStats(root: string, relativePath: string): Promise<{ add
   } finally { await handle.close() }
 }
 
-const UNTRACKED_CONCURRENCY = 8
+export interface StatusStatsOptions {
+  skipUntracked?: boolean
+  maxUntrackedFiles?: number
+  maxUntrackedMs?: number
+}
 
-export async function fillUntrackedStats(cwd: string, files: StatusStatFile[]): Promise<void> {
-  const untracked = files.filter(file => file.changeType === 'untracked')
+const UNTRACKED_CONCURRENCY = 8
+const DEFAULT_MAX_UNTRACKED_FILES = 200
+const DEFAULT_MAX_UNTRACKED_MS = 300
+
+export async function fillUntrackedStats(
+  cwd: string,
+  files: StatusStatFile[],
+  options?: Pick<StatusStatsOptions, 'maxUntrackedFiles' | 'maxUntrackedMs'>
+): Promise<void> {
+  const maxFiles = options?.maxUntrackedFiles ?? DEFAULT_MAX_UNTRACKED_FILES
+  const maxMs = options?.maxUntrackedMs ?? DEFAULT_MAX_UNTRACKED_MS
+  if (maxFiles <= 0 || maxMs <= 0) return
+  const untracked = files.filter(file => file.changeType === 'untracked' && !file.path.endsWith('/')).slice(0, maxFiles)
   if (!untracked.length) return
   const root = await realpath(cwd)
+  const deadline = Date.now() + maxMs
   let nextIndex = 0
   const workerCount = Math.min(UNTRACKED_CONCURRENCY, untracked.length)
   await Promise.all(Array.from({ length: workerCount }, async () => {
-    while (nextIndex < untracked.length) {
+    while (nextIndex < untracked.length && Date.now() < deadline) {
       const file = untracked[nextIndex++]
       try {
         const stats = await untrackedStats(root, file.path)
@@ -120,7 +136,12 @@ export async function fillUntrackedStats(cwd: string, files: StatusStatFile[]): 
 }
 
 /** Two repository-wide Git reads; untracked files are absent from both diffs. */
-export async function fillStatusStats(cwd: string, files: StatusStatFile[], run: (args: string[]) => Promise<string>): Promise<void> {
+export async function fillStatusStats(
+  cwd: string,
+  files: StatusStatFile[],
+  run: (args: string[]) => Promise<string>,
+  options?: StatusStatsOptions
+): Promise<void> {
   const sides = ['unstaged', 'staged'] as const
   const outputs = await Promise.all(sides.map(side =>
     run(['diff', '--numstat', '-z', '--relative', '--no-ext-diff', '--no-textconv', ...(side === 'staged' ? ['--cached'] : []), '--'])
@@ -132,6 +153,8 @@ export async function fillStatusStats(cwd: string, files: StatusStatFile[], run:
     file.additions = (file.stagedAdditions ?? 0) + (file.unstagedAdditions ?? 0)
     file.deletions = (file.stagedDeletions ?? 0) + (file.unstagedDeletions ?? 0)
   }
-  await fillUntrackedStats(cwd, files)
+  if (!options?.skipUntracked) {
+    await fillUntrackedStats(cwd, files, options)
+  }
 }
 

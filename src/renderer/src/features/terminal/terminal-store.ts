@@ -24,6 +24,8 @@ import { captureSessionFileTarget } from '@renderer/core/workspace/fs-client'
 import { isSessionScratchPath, sessionWorkspacePathKey, validSessionWorkspacePath } from '../workspace/workspace-history'
 import { buildTerminalTheme } from './terminal-theme'
 import { getTerminalPreferences, onTerminalPreferencesChanged } from './terminal-preferences'
+import { registerTerminalLinks } from './terminal-links'
+import { getSessionState } from '../sessions/state'
 
 /** 本地轨共用的会话操作面：上层不感知数据是走 IPC 还是 WS */
 export interface TerminalTransport {
@@ -46,6 +48,8 @@ export interface TerminalSession {
   scopeKey?: string
   /** Session ownership keeps task terminals out of the shared list. */
   scopedToSession?: boolean
+  /** Optional script task key (cwd + script name) for reusing exited/idle script tabs. */
+  taskKey?: string
 }
 
 export type TerminalStatus = 'running' | 'disconnected' | 'exited' | 'reconnecting'
@@ -58,6 +62,10 @@ interface SessionInternals {
   status: TerminalStatus
   /** 退订该会话的全部事件 / 释放传输层 */
   cleanup: () => void
+  /** 最近一次收到 PTY 输出的时间戳（ms），用于判断交互式 shell 是否空闲 */
+  lastOutputAt: number
+  /** 等待新开 shell 首段输出就绪的回调集合 */
+  readyWaiters: Set<() => void>
 }
 
 interface TerminalState {
@@ -150,8 +158,7 @@ let state: TerminalState = {
 }
 const listeners = new Set<() => void>()
 
-// Settings changes apply to existing sessions as well as newly created ones,
-// matching VS Code's live terminal preference behavior.
+// Settings changes apply live to existing sessions as well as newly created ones.
 onTerminalPreferencesChanged(() => {
   const preferences = getTerminalPreferences()
   for (const session of state.sessions) {
@@ -353,18 +360,141 @@ function registerSession(session: TerminalSession): void {
   })
 }
 
+/** 判定交互式终端当前是否回到 shell 提示符且处于空闲状态（避免打断正在运行的 dev server 或构建）。 */
+export function isTerminalPromptIdle(cursorLine: string, isAlternateScreen: boolean, idleMs: number): boolean {
+  if (isAlternateScreen || idleMs < 250) return false
+  const trimmed = cursorLine.trimEnd()
+  if (!trimmed) return false
+  if (/^(?:>{2,}|\.{3,}|…)$/.test(trimmed)) return false
+  return /[>$#%❯➜λ]$/.test(trimmed)
+}
+
+function readSessionCursorLine(session: TerminalSession): { line: string; alternate: boolean } {
+  const buffer = session.term.buffer.active
+  const line = buffer.getLine(buffer.baseY + buffer.cursorY)?.translateToString(true) ?? ''
+  return { line, alternate: buffer.type === 'alternate' }
+}
+
+function isSessionIdleForReuse(session: TerminalSession): boolean {
+  const entry = internals.get(session.id)
+  if (!entry || entry.status !== 'running') return false
+  const { line, alternate } = readSessionCursorLine(session)
+  return isTerminalPromptIdle(line, alternate, Date.now() - entry.lastOutputAt)
+}
+
+function waitForShellReady(id: string, timeoutMs = 1200): Promise<boolean> {
+  const entry = internals.get(id)
+  if (!entry || entry.status !== 'running') return Promise.resolve(false)
+  if (entry.lastOutputAt > 0) {
+    return new Promise((resolve) => setTimeout(() => resolve(!isSessionDead(id)), 100))
+  }
+  return new Promise((resolve) => {
+    let settled = false
+    const finish = (delayMs: number): void => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      internals.get(id)?.readyWaiters.delete(onOutput)
+      if (delayMs > 0) {
+        setTimeout(() => resolve(!isSessionDead(id)), delayMs)
+      } else {
+        resolve(!isSessionDead(id))
+      }
+    }
+    const onOutput = (): void => finish(120)
+    const timer = setTimeout(() => finish(0), timeoutMs)
+    entry.readyWaiters.add(onOutput)
+  })
+}
+
+export interface RunTerminalScriptOptions {
+  title: string
+  taskKey: string
+  command: string
+  /** 脚本实际执行目录（例如 package.json 所在子目录） */
+  cwd?: string
+  /** 所属工作区根路径，用于保持标签归属当前工作区/任务终端栏 */
+  scopeCwd?: string | null
+  sessionId?: string
+}
+
+/**
+ * 在终端中运行脚本：
+ * - 同名（同 taskKey）标签优先复用已退出/已断开的标签（原地重启替换）；
+ * - 其次复用运行中且处于空闲 shell 提示符的同名标签；
+ * - 若同名标签正在运行且忙碌（如 dev server / 构建中），新建同名标签不打断现场。
+ */
+export async function runScriptInTerminal(options: RunTerminalScriptOptions): Promise<boolean> {
+  const scopedToSession = options.sessionId !== undefined
+  const ownedSessionId = options.sessionId?.trim()
+  const source = getEngineStorageKey()
+  const scopeCwd = options.scopeCwd ?? options.cwd
+  const scopeKey = scopedToSession
+    ? terminalScopeKey(source, ownedSessionId ?? '', scopeCwd)
+    : undefined
+
+  const candidates = state.sessions.filter(
+    (session) =>
+      session.taskKey === options.taskKey &&
+      matchesTerminalScope(session, source, scopedToSession ? ownedSessionId : undefined, scopeCwd)
+  )
+
+  // 1. 优先复用已退出/已断开的同名标签（原地重启）
+  const exitedCandidate = [...candidates].reverse().find((session) => {
+    const status = getSessionStatus(session.id)
+    return status === 'exited' || status === 'disconnected'
+  })
+  if (exitedCandidate) {
+    const created = await createSession(options.cwd, exitedCandidate, options.sessionId, {
+      title: options.title,
+      taskKey: options.taskKey,
+      scopeKey
+    })
+    if (!created) return false
+    const ready = await waitForShellReady(created.id)
+    if (!ready) return false
+    created.transport.write(`${options.command}\r`)
+    return true
+  }
+
+  // 2. 其次复用运行中且空闲（处于 shell 提示符）的同名标签
+  const idleCandidate = [...candidates].reverse().find((session) => isSessionIdleForReuse(session))
+  if (idleCandidate) {
+    setActiveSession(idleCandidate.id)
+    idleCandidate.transport.write(`${options.command}\r`)
+    return true
+  }
+
+  // 3. 否则新建同名任务标签
+  const created = await createSession(options.cwd, undefined, options.sessionId, {
+    title: options.title,
+    taskKey: options.taskKey,
+    scopeKey
+  })
+  if (!created) return false
+  const ready = await waitForShellReady(created.id)
+  if (!ready) return false
+  created.transport.write(`${options.command}\r`)
+  return true
+}
+
 /** 新建终端；cwd 跟随工作区根目录（未打开文件夹时用主目录） */
 export async function createLocalSession(cwd?: string, sessionId?: string): Promise<void> {
   await createSession(cwd, undefined, sessionId)
 }
 
-async function createSession(cwd?: string, replacing?: TerminalSession, requestedSessionId?: string): Promise<void> {
-  if (state.creating) return
+async function createSession(
+  cwd?: string,
+  replacing?: TerminalSession,
+  requestedSessionId?: string,
+  meta?: { title?: string; taskKey?: string; scopeKey?: string }
+): Promise<TerminalSession | undefined> {
+  if (state.creating) return undefined
   const sourceGeneration = getEngineSource()
   const scopedToSession = replacing?.scopedToSession ?? requestedSessionId !== undefined
   const ownedSessionId = replacing?.sessionId ?? requestedSessionId?.trim()
   const creationScope = scopedToSession
-    ? (replacing ? sessionTerminalScopeKey(replacing) : terminalScopeKey(getEngineStorageKey(), ownedSessionId ?? '', cwd))
+    ? (meta?.scopeKey ?? (replacing ? sessionTerminalScopeKey(replacing) : terminalScopeKey(getEngineStorageKey(), ownedSessionId ?? '', cwd)))
     : undefined
   const creation: TerminalCreation = { scope: creationScope, replacingId: replacing?.id }
   pendingCreation = creation
@@ -390,7 +520,7 @@ async function createSession(cwd?: string, replacing?: TerminalSession, requeste
   try {
     if (scopedToSession && !ownedSessionId) throw new Error('请先选择当前任务，再创建终端')
     const [settings, snapshot] = await Promise.all([getSettings(), getSnapshot()])
-    if (!currentCreation()) return
+    if (!currentCreation()) return undefined
     if (replacing && (replacing.source !== engineStorageKey(snapshot) || !state.sessions.some(session => session.id === replacing.id))) {
       throw new Error('终端所属连接或账号已变化，请在当前工作区新建终端')
     }
@@ -400,7 +530,7 @@ async function createSession(cwd?: string, replacing?: TerminalSession, requeste
     const remote = snapshot.mode === 'remote' || (snapshot.phase !== 'ready' && settings.engineMode === 'remote')
     if (remote && (snapshot.mode !== 'remote' || snapshot.phase !== 'ready')) {
       if (replacing) throw new Error('请先连接远端引擎')
-      return
+      return undefined
     }
     // 后台创建用默认尺寸，首次挂载时由 fit 修正
     // Capture ownership for local PTYs too; later model reads must not infer it
@@ -420,7 +550,7 @@ async function createSession(cwd?: string, replacing?: TerminalSession, requeste
       ? (await captureSessionFileTarget(sessionId)).root
       : cwd
     const current = await getSnapshot()
-    if (!currentCreation() || current.mode !== snapshot.mode || (remote && (current.phase !== 'ready' || engineConnectionKey(current) !== engineConnectionKey(snapshot)))) return
+    if (!currentCreation() || current.mode !== snapshot.mode || (remote && (current.phase !== 'ready' || engineConnectionKey(current) !== engineConnectionKey(snapshot)))) return undefined
     // Shell banners can arrive during the IPC creation handshake. Listen before
     // creating, then replay only the returned terminal's events in their order.
     const early: ({ kind: 'data'; value: TerminalDataEvent } | { kind: 'exit'; value: TerminalExitInfo })[] = []
@@ -445,6 +575,19 @@ async function createSession(cwd?: string, replacing?: TerminalSession, requeste
     }
     const { term, fit } = await newTerminal(id)
     pendingTerm = term
+    const offLinks = registerTerminalLinks(term, () => {
+      const currentSession = state.sessions.find(item => item.id === id)
+      const sid = currentSession?.sessionId ?? sessionId
+      const sessionState = getSessionState(currentSession?.source ?? engineStorageKey(snapshot))
+      const taskRoot = sid
+        ? sessionState.tasks.find(item => item.id === sid)?.workspacePath
+        : sessionState.homeWorkspacePath
+      return {
+        cwd: currentSession?.cwd ?? resolvedCwd,
+        workspaceRoot: taskRoot ?? currentSession?.cwd ?? resolvedCwd ?? null,
+        sessionId: sid
+      }
+    })
 
     const transport: TerminalTransport = {
       write: (data) => { if (!isSessionDead(id)) void window.aether.terminal.write(id, data).catch(error => markDead(id, term, ipcErrorMessage(error), id.startsWith('remote:') ? 'disconnected' : 'exited')) },
@@ -452,11 +595,21 @@ async function createSession(cwd?: string, replacing?: TerminalSession, requeste
       dispose: () => { void window.aether.terminal.dispose(id).catch(error => toast.error(`关闭终端失败：${ipcErrorMessage(error)}`)) }
     }
 
-    internals.set(id, { attached: false, status: 'running', cleanup: () => {} })
+    internals.set(id, { attached: false, status: 'running', cleanup: () => {}, lastOutputAt: 0, readyWaiters: new Set() })
 
     // 会话级数据路由：只把属于自己的数据写进自己的缓冲
     const receiveData = (event: TerminalDataEvent): void => {
-      if (event.id === id && routeLive) term.write(event.chunk)
+      if (event.id !== id || !routeLive) return
+      const entry = internals.get(id)
+      if (entry) {
+        entry.lastOutputAt = Date.now()
+        if (entry.readyWaiters.size > 0) {
+          const waiters = [...entry.readyWaiters]
+          entry.readyWaiters.clear()
+          for (const notify of waiters) notify()
+        }
+      }
+      term.write(event.chunk)
     }
     const receiveExit = (info: TerminalExitInfo): void => {
       if (info.id !== id || !routeLive) return
@@ -472,6 +625,7 @@ async function createSession(cwd?: string, replacing?: TerminalSession, requeste
     const offInput = term.onData((data) => transport.write(data))
     withInternals(id, {
       cleanup: () => {
+        offLinks.dispose()
         offData()
         offExit()
         offInput.dispose()
@@ -482,9 +636,9 @@ async function createSession(cwd?: string, replacing?: TerminalSession, requeste
     // The replacement now exists; closing its old tab must not cancel the
     // completed attempt or mark the newly registered scope as closed.
     pendingCreation = null
-    registerSession({
+    const nextSession: TerminalSession = {
       id,
-      title: replacing?.title ?? `终端 ${state.counter + 1}`,
+      title: meta?.title ?? replacing?.title ?? `终端 ${state.counter + 1}`,
       term,
       fit,
       transport,
@@ -492,8 +646,10 @@ async function createSession(cwd?: string, replacing?: TerminalSession, requeste
       cwd: resolvedCwd,
       sessionId,
       ...(creationScope ? { scopeKey: creationScope } : {}),
-      scopedToSession
-    })
+      scopedToSession,
+      ...(meta?.taskKey ?? replacing?.taskKey ? { taskKey: meta?.taskKey ?? replacing?.taskKey } : {})
+    }
+    registerSession(nextSession)
     createdId = undefined
     pendingTerm = undefined
     for (const event of early) {
@@ -502,6 +658,7 @@ async function createSession(cwd?: string, replacing?: TerminalSession, requeste
     }
     // Keep the previous output available until a replacement actually exists.
     if (replacing) closeSession(replacing.id)
+    return nextSession
   } catch (error) {
     if (createdId) {
       const entry = internals.get(createdId)
@@ -510,13 +667,14 @@ async function createSession(cwd?: string, replacing?: TerminalSession, requeste
       else void window.aether.terminal.dispose(createdId).catch(() => undefined)
       pendingTerm?.dispose()
     }
-    if (!currentCreation()) return
+    if (!currentCreation()) return undefined
     // 创建失败（如环境不支持 ConPTY）不能只把 creating 复位了事：
     // 视图层的「无会话则自动新建」effect 依赖 sessions.length/creating，
     // 复位后依赖变化会立刻再触发一次创建 —— 失败-复位-重试的无限循环。
     // 用 createFailed 顶住，让视图层知道"这次尝试明确失败了"，不再自动重试。
     setCreation(false, ipcErrorMessage(error))
     if (state.sessions.length > 0) toast.error(`终端启动失败：${ipcErrorMessage(error)}`)
+    return undefined
   } finally {
     offEarlyData?.()
     offEarlyExit?.()

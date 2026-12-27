@@ -149,11 +149,11 @@ export default function GeneralSettings() {
           <div className={styles.settingItem}>
             <div className={styles.itemInfo}>
               <div className={styles.itemTitle}>主题风格</div>
-              <div className={styles.itemDescription}>当前使用 VS Code 风格的主题</div>
+              <div className={styles.itemDescription}>当前使用内置深色主题</div>
             </div>
             <div className={styles.itemControls}>
               <div className={styles.controlRow}>
-                <Input value="VS Code Dark+" disabled style={{ width: 120, background: '#2d2d2d', border: '1px solid #444' }} />
+                <Input value="深色主题" disabled style={{ width: 120, background: '#2d2d2d', border: '1px solid #444' }} />
               </div>
             </div>
           </div>

@@ -61,7 +61,7 @@ export const runSkillScriptTool: Tool & { source: string } = {
   displayName: '运行技能脚本',
   description:
     '执行技能目录中的 Node.js、Python 或 shell 脚本。' +
-    '当 SKILL.md 指示运行 bash 命令（如 `bash "$SKILLS_ROOT/web-search/scripts/search.sh" "query"`）时使用。' +
+    '当 SKILL.md 指示运行 bash 命令（如 `bash "$SKILLS_ROOT/<skill>/scripts/run.sh" "arg"`）时使用。' +
     '工具会自动注入 SKILLS_ROOT 环境变量。',
   source: 'skill',
   preflight: async (_args, ctx) => extensionPolicy(ctx),
@@ -72,7 +72,7 @@ export const runSkillScriptTool: Tool & { source: string } = {
         type: 'string',
         description:
           '要执行的完整 Shell 命令，必须与 SKILL.md 中展示的格式完全一致。' +
-          '示例：`bash "$SKILLS_ROOT/web-search/scripts/search.sh" "TypeScript 5 features" 10`',
+          '示例：`bash "$SKILLS_ROOT/<skill>/scripts/run.sh" "arg"`',
       },
       timeoutMs: {
         type: 'integer', minimum: 0, maximum: MAX_OPERATION_TIMEOUT_MS,

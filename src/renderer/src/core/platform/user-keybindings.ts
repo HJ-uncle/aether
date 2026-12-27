@@ -1,10 +1,10 @@
 /**
- * 用户自定义键位（对标 VS Code 的 keybindings.json）
+ * 用户自定义键位
  *
- * 规则格式与 VS Code 一致：{ key, command, when? }，其中 command 以 '-'
+ * 规则格式：{ key, command, when? }，其中 command 以 '-'
  * 开头的是「负规则」—— 删除该按键上的默认绑定（不执行任何命令）。
  *
- * 解析语义照搬 VS Code KeybindingResolver：
+ * 解析语义：
  *   - 用户规则永远优先于默认绑定；
  *   - 同一按键的规则，后定义的覆盖先定义的（匹配时按逆序找第一条命中）；
  *   - 负规则只负责屏蔽，落在默认绑定匹配阶段处理（见 keybindings.ts）。

@@ -1,4 +1,5 @@
 import React from 'react'
+import pkg from '../../../package.json'
 import { Modal, Tabs, ConfigProvider, theme } from 'antd'
 import {
   SettingOutlined,
@@ -237,10 +238,10 @@ export default function SettingsModal() {
       label: (
         <span>
           <InfoCircleOutlined />
-          <span style={{ marginLeft: 8 }}>关于 Agent Console</span>
+          <span style={{ marginLeft: 8 }}>关于 Aether 控制台</span>
         </span>
       ),
-      children: <div className={styles.settingsContainer}><div className={styles.sectionTitle}>版本信息: v1.0.0</div></div>,
+      children: <div className={styles.settingsContainer}><div className={styles.sectionTitle}>版本信息: v{pkg.version}</div></div>,
     },
   ]
 

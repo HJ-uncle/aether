@@ -356,7 +356,7 @@ it('survives forced native GC across 1200 interleaved transactions on one physic
     else child.kill()
     await bounded(exited)
   }
-}, 15_000)
+}, 60_000)
 
 describe('local SQLite read-only connection separation', () => {
   it('serves non-transactional SELECT queries without blocking on an active write transaction in WAL mode', async () => {

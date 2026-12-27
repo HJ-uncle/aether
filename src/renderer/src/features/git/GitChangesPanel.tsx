@@ -1116,7 +1116,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
     [expandedCommitHash, loadCommitDetails]
   )
 
-  // 提交 hover 卡片：400ms 延迟显示，离开 150ms 后关闭（对齐 VSCode hover 交互）
+  // 提交 hover 卡片：400ms 延迟显示，离开 150ms 后关闭
   const handleCommitHover = useCallback(
     (vm: HistoryVM, event: React.MouseEvent<HTMLElement>): void => {
       if (commitMenu) return
@@ -2302,10 +2302,18 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
     )
   } else if (git.errorMessage && !gitRepoAvailable) {
     summary = 'Git 状态读取失败'
+    const errorTitle =
+      git.errorCode === 'status-limit-exceeded'
+        ? 'Git 仓库变更数量超出上限'
+        : git.errorCode === 'git-timeout'
+          ? 'Git 状态读取超时'
+          : git.errorCode === 'dubious-ownership'
+            ? 'Git 安全目录校验未通过'
+            : '暂时无法读取 Git 仓库'
     content = (
       <div className="git-panel__empty">
         <Icon name="git" size={32} />
-        <div className="git-panel__empty-title">暂时无法读取 Git 仓库</div>
+        <div className="git-panel__empty-title">{errorTitle}</div>
         {/Resource is busy: workspace session/i.test(git.errorMessage) ? (
           <>
             <div className="git-panel__empty-desc">任务工作区仍被上次操作占用，暂时无法读取 Git。</div>
@@ -2335,9 +2343,67 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
     )
   } else {
     summary = changeCount > 0 ? `${changeCount} 个变更` : '工作空间干净'
+    const KNOWN_HUGE_DIRS = new Set([
+      'node_modules', 'dist', 'build', 'out', 'target', '.venv', 'venv',
+      '.next', '.nuxt', '.cache', 'coverage', '__pycache__', '.e2e-tmp'
+    ])
+    const suggestedIgnoreDirs = git.statusTruncated && !git.transientTruncation
+      ? [...new Set(
+          git.files
+            .filter((file) => file.changeType === 'untracked')
+            .map((file) => {
+              const trimmed = file.path.replace(/\/+$/, '')
+              const top = trimmed.split('/')[0] ?? ''
+              return KNOWN_HUGE_DIRS.has(top) ? top : ''
+            })
+            .filter(Boolean)
+        )].slice(0, 3)
+      : []
     content = quick ? null : (
       <div className="git-panel__scroll">
         <div className="git-panel__body">
+          {/* 大仓库降级提示横幅 */}
+          {git.statusTruncated && !git.transientTruncation ? (
+            <div className="git-panel__merge-banner" role="status">
+              <div className="git-panel__merge-banner-title">
+                <Icon name="git" size={16} />
+                <span>
+                  {git.statusUntrackedMode === 'normal'
+                    ? '检测到大量未跟踪文件，已按目录折叠展示'
+                    : `检测到大量变更，已截断仅显示前 ${git.statusTruncatedLimit ?? 5000} 条`}
+                </span>
+              </div>
+              <div className="git-panel__merge-banner-msg">
+                已追踪文件的修改均已完整保留；为避免界面卡顿已暂停高频自动轮询。建议将无关构建或依赖目录加入 .gitignore。
+              </div>
+              <div className="git-panel__merge-banner-actions">
+                {suggestedIgnoreDirs.map((dir) => (
+                  <button
+                    key={dir}
+                    type="button"
+                    className="btn btn--primary"
+                    disabled={gitBusy}
+                    onClick={() => {
+                      void store.appendGitignore(dir).then((res) => {
+                        if (!res.success) setNotice(res.error ?? '写入 .gitignore 失败')
+                      })
+                    }}
+                  >
+                    忽略 {dir}/
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={gitBusy}
+                  onClick={() => void refreshGit(git.cwd)}
+                >
+                  手动刷新
+                </button>
+              </div>
+            </div>
+          ) : null}
+
           {/* 合并进行中横幅 */}
           {conflicts.length > 0 ? (
             <div className="git-panel__merge-banner">

@@ -39,7 +39,7 @@ import type { SessionArtifactSelection } from '../features/artifacts/session-art
 import { UsageMeter } from '../features/conversation/shared/ConversationUsage'
 import { useMotionPresence, MotionPresence } from '@renderer/ui/MotionPresence'
 import { requestedThinkingMode } from '../features/conversation/shared/session-request-config'
-import { subscribeAutomationEditor } from '../features/automations/automation-navigation'
+import { subscribeAutomationAgents, subscribeAutomationEditor, subscribeAutomationRun } from '../features/automations/automation-navigation'
 import { flushSessionDrafts, getSessionState, updateSessionState } from '../features/sessions/state'
 import { useBrowserState, hideBrowserSurfaces, selectBrowserTab, openBrowser, createBrowserTab, browserAction } from '../features/browser/browser-store'
 import { registerBrowserMenuNavigation } from '../features/browser/browser-menu'
@@ -829,6 +829,14 @@ export function ApplicationView({ renderSettings }: {
     setNavigationOpen(false)
     set({ page: 'automations' })
   }), [set])
+  useEffect(() => subscribeAutomationRun(run => {
+    void openAutomationRunRef.current?.(run)?.catch((cause: unknown) => {
+      toast.error(cause instanceof Error ? cause.message : '无法打开运行记录。')
+    })
+  }), [])
+  useEffect(() => subscribeAutomationAgents(() => {
+    navigate('agents')
+  }), [navigate])
   useEffect(() => {
     // A card opens a single draft; revisiting the management page must not replay it.
     if (view.page !== 'automations') setAutomationRequest(null)

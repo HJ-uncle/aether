@@ -1350,7 +1350,12 @@ export function registerIpcHandlers(quitApplication: () => void): void {
   ): void => handleTrusted(channel, 'Git 操作', (event, ...args: Args) => guard(() => handler(event, ...args)))
 
   handleGit(IPC.invoke.gitInit, (_e, cwd: string) => gitService.init(cwd))
-  handleGit(IPC.invoke.gitStatus, (_e, cwd: string, options?: { mode?: 'complete' | 'tracked' }) => gitService.status(cwd, options))
+  handleGit(
+    IPC.invoke.gitStatus,
+    (_e, cwd: string, options?: { mode?: 'complete' | 'tracked'; untrackedMode?: 'all' | 'normal' | 'no'; entryLimit?: number; preempt?: boolean }) =>
+      gitService.status(cwd, options)
+  )
+  handleGit(IPC.invoke.gitCancelStatus, async (_e, cwd: string) => gitService.cancelStatus(cwd))
   handleGit(IPC.invoke.gitLeaseStatus, async (_e, cwd: string) => ({ success: true, lease: await mainGitLeaseStatus(cwd) }))
   handleGit(IPC.invoke.gitRecoverLease, async (_e, cwd: string, generation: string) => ({ success: true, lease: await recoverMainGitLease(cwd, generation) }))
   handleGit(IPC.invoke.gitOutputList, async (_e, cwd?: string) => ({ success: true, entries: listGitOutput(cwd) }))

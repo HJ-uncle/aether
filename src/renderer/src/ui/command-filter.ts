@@ -1,7 +1,7 @@
 /**
  * 命令列表过滤（命令面板与快速打开的 `>` 命令模式共用）
  *
- * 排序照搬 VS Code CommandsQuickAccess：无输入时 MRU 置顶并分
+ * 排序规则：无输入时 MRU 置顶并分
  * 「最近使用 / 其他命令」两组；有输入时按模糊得分排序。
  */
 import type { CommandEntry } from '@renderer/core/platform/commands'

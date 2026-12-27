@@ -1,4 +1,4 @@
-export type SessionTerminalAction = 'toggle' | 'new'
+export type SessionTerminalAction = 'toggle' | 'new' | 'reveal'
 
 const listeners = new Set<(action: SessionTerminalAction) => void>()
 

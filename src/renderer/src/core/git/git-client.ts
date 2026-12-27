@@ -189,11 +189,47 @@ export function createGitClient(target: GitTarget) {
       target.route === 'session'
         ? gitAction(target, 'init')
         : gitLocal(target, (api) => api.init(target.cwd)),
-    supportsTrackedFastPath: (): boolean => target.route === 'local',
-    gitStatus: (options?: { mode?: GitStatusMode }): Promise<GitStatusResult> =>
-      target.route === 'session'
-        ? gitRead<GitStatusResult>(target, 'status')
-        : gitLocal(target, (api) => api.status(target.cwd, options)),
+    supportsTrackedFastPath: (): boolean => true,
+    gitStatus: (options?: { mode?: GitStatusMode; untrackedMode?: 'all' | 'normal' | 'no'; entryLimit?: number; signal?: AbortSignal; preempt?: boolean }): Promise<GitStatusResult> => {
+      if (target.route === 'session') {
+        return gitRead<GitStatusResult>(
+          target,
+          'status',
+          {
+            ...(options?.mode ? { mode: options.mode } : {}),
+            ...(options?.untrackedMode ? { untrackedMode: options.untrackedMode } : {}),
+            ...(options?.entryLimit !== undefined ? { entryLimit: String(options.entryLimit) } : {})
+          },
+          options?.signal
+        )
+      }
+      return gitLocal(target, (api) => {
+        const signal = options?.signal
+        if (!signal) {
+          return api.status(target.cwd, options ? {
+            mode: options.mode,
+            untrackedMode: options.untrackedMode,
+            entryLimit: options.entryLimit,
+            preempt: options.preempt
+          } : undefined)
+        }
+        if (signal.aborted) {
+          return Promise.reject(Object.assign(new Error('Git 请求已取消'), { name: 'AbortError', code: 'ABORT_ERR' }))
+        }
+        const onAbort = (): void => {
+          void api.cancelStatus?.(target.cwd).catch(() => undefined)
+        }
+        signal.addEventListener('abort', onAbort, { once: true })
+        return api.status(target.cwd, {
+          mode: options?.mode,
+          untrackedMode: options?.untrackedMode,
+          entryLimit: options?.entryLimit,
+          preempt: options?.preempt
+        }).finally(() => {
+          signal.removeEventListener('abort', onAbort)
+        })
+      })
+    },
     gitDiff: (path: string, staged: boolean, base?: 'index' | 'head', includeContent?: boolean): Promise<GitDiffResult> =>
       target.route === 'session'
         ? gitRead<GitDiffResult>(target, 'diff', {

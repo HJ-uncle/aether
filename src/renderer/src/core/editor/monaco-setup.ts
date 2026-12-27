@@ -97,9 +97,9 @@ export function languageForPath(filePath: string): string {
 
 // ==================== Diff 语言（Monaco 0.56 已移除，补回） ====================
 //
-// VS Code 通过 extensions/diff 提供 diff 语法（TextMate），Monaco 用 Monarch。
-// 这里手写一份，token 名照搬 VS Code TextMate scope，editor-theme.ts 里按
-// VS Code Dark+/Light+ 默认配色着色——patch 文件不再满屏红。
+// Monaco 0.56 已移除内置 diff 语言，这里补充 Monarch 语法规则。
+// token 名沿用 TextMate scope 约定，editor-theme.ts 里按
+// Dark+/Light+ 配色着色——patch 文件不再满屏红。
 let diffRegistered = false
 function registerDiffLanguage(): void {
   if (diffRegistered) return

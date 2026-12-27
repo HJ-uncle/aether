@@ -1,13 +1,12 @@
 /**
  * 文件排除规则（`files.exclude`）的匹配器。
  *
- * 语义照搬 VS Code 的 glob：
+ * glob 排除语义：
  *   - 单星匹配一段路径内的任意字符（不跨分隔符）
  *   - 问号匹配单个字符（不跨分隔符）
  *   - 双星匹配任意层级（跨分隔符）
  *   - 模式不含分隔符时视为「匹配任意层级的同名项」，即在前面补上双星加斜杠
- *     （VS Code 里写 node_modules 与加上双星前缀是有区别的 ——
- *      前者只挡顶层；这里跟随「用户直觉」放宽为任意层级，与实际使用一致）
+ *     （写 node_modules 与带双星前缀在此处等价，统一按任意层级匹配）
  *   - 末尾的斜杠与斜杠加双星都表示「目录及其内容」，编译时裁掉
  *
  * 值 false 表示显式不排除，用于在内层覆盖出厂默认（如把 .git 放出来）。
@@ -63,7 +62,7 @@ function globToRegExpSource(glob: string): string {
  * 编译排除表。
  *
  * 一个模式会编译成两条正则（锚定整段路径 / 锚定 basename），匹配时各试一次。
- * 规则不多（默认 6 条），不必做 VS Code 那套 basename 聚合优化的复杂度。
+ * 规则不多（默认 6 条），无需引入额外的 basename 聚合优化。
  */
 export function compileExclude(exclude: FilesExclude | undefined): CompiledRule[] {
   if (!exclude) return []

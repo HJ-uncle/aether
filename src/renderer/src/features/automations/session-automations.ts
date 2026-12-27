@@ -1,0 +1,97 @@
+import type { CronAutomationRun } from '@shared/automation'
+import type { AutomationJob } from './automation-client'
+import { RUN_LABELS } from './automation-draft'
+
+export type SessionAutomationTone = 'running' | 'waiting' | 'failed' | 'enabled' | 'paused'
+
+/**
+ * Matches only automations explicitly bound to the given session.
+ * Workspace path targets and standalone jobs are intentionally excluded.
+ */
+export function isJobBoundToSession(job: AutomationJob, sessionId: string): boolean {
+  if (!sessionId) return false
+  const target = job.configuration?.target
+  if (target) {
+    if (target.kind === 'session') return target.sessionId === sessionId
+    if (target.kind === 'workspace') {
+      return 'sourceSessionId' in target && target.sourceSessionId === sessionId
+    }
+    return false
+  }
+  return job.sessionId === sessionId
+}
+
+/** Filters to session-bound jobs with enabled jobs first and soonest nextRunAt at the front. */
+export function filterSessionAutomations(
+  jobs: readonly AutomationJob[],
+  sessionId: string
+): AutomationJob[] {
+  return jobs
+    .filter((job) => isJobBoundToSession(job, sessionId))
+    .slice()
+    .sort((a, b) => {
+      if (a.enabled !== b.enabled) return a.enabled ? -1 : 1
+      const aNext = typeof a.nextRunAt === 'number' ? a.nextRunAt : Number.POSITIVE_INFINITY
+      const bNext = typeof b.nextRunAt === 'number' ? b.nextRunAt : Number.POSITIVE_INFINITY
+      if (aNext !== bNext) return aNext - bNext
+      const aUpdated = typeof a.updatedAt === 'number' ? a.updatedAt : a.createdAt
+      const bUpdated = typeof b.updatedAt === 'number' ? b.updatedAt : b.createdAt
+      if (aUpdated !== bUpdated) return bUpdated - aUpdated
+      return a.name.localeCompare(b.name, 'zh-CN')
+    })
+}
+
+export function compactScheduleLabel(
+  job: Pick<AutomationJob, 'configuration' | 'cronExpr'>
+): string {
+  const schedule = job.configuration?.schedule
+  if (!schedule) return job.cronExpr || '旧版规则'
+  if (schedule.kind === 'interval') return `每 ${schedule.everyMinutes} 分钟`
+  if (schedule.kind === 'once') return '一次性'
+  if (schedule.kind === 'legacy') return schedule.expression
+  const days = schedule.daysOfWeek
+  if (!days?.length || days.length === 7) return `每天 ${schedule.localTime}`
+  if (days.length === 5 && [1, 2, 3, 4, 5].every((day) => days.includes(day))) {
+    return `工作日 ${schedule.localTime}`
+  }
+  return `每周 ${schedule.localTime}`
+}
+
+function pad2(value: number): string {
+  return String(value).padStart(2, '0')
+}
+
+export function formatNextRunCompact(nextRunAt: number | undefined, now = Date.now()): string {
+  if (typeof nextRunAt !== 'number' || !Number.isFinite(nextRunAt)) return ''
+  const target = new Date(nextRunAt)
+  const current = new Date(now)
+  const time = `${pad2(target.getHours())}:${pad2(target.getMinutes())}`
+  const targetDay = new Date(target.getFullYear(), target.getMonth(), target.getDate()).getTime()
+  const currentDay = new Date(current.getFullYear(), current.getMonth(), current.getDate()).getTime()
+  const diffDays = Math.round((targetDay - currentDay) / 86_400_000)
+  if (diffDays === 0) return time
+  if (diffDays === 1) return `明天 ${time}`
+  return `${target.getMonth() + 1}/${target.getDate()} ${time}`
+}
+
+export function resolveSessionAutomationStatus(
+  job: AutomationJob,
+  latestRun?: CronAutomationRun | null
+): { tone: SessionAutomationTone; label: string } {
+  if (latestRun?.status === 'claimed' || latestRun?.status === 'running') {
+    return { tone: 'running', label: RUN_LABELS[latestRun.status] }
+  }
+  if (latestRun?.status === 'waiting') {
+    return { tone: 'waiting', label: RUN_LABELS.waiting }
+  }
+  if (job.configuration?.toolProfile === 'code') {
+    return { tone: 'waiting', label: '待确认范围' }
+  }
+  if (!job.enabled) {
+    return { tone: 'paused', label: '已暂停' }
+  }
+  if (latestRun?.status === 'failed' || latestRun?.status === 'interrupted') {
+    return { tone: 'failed', label: RUN_LABELS[latestRun.status] }
+  }
+  return { tone: 'enabled', label: '已启用' }
+}

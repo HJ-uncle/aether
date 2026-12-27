@@ -10,6 +10,7 @@ import {
   verifyExternalLinkedWorktree,
   type ExternalCommonDirAuthorizer
 } from '../../../workspace/git-worktree.js'
+import { hardenEngineGitArgs } from './git-status-stream.js'
 
 export interface GitWorkspace {
   base: string
@@ -134,14 +135,15 @@ export function gitEnvironment(workspace: GitWorkspace): NodeJS.ProcessEnv {
 }
 
 export function gitArguments(workspace: GitWorkspace, args: string[]): string[] {
-  if (args[0] === 'clone') return ['-C', workspace.cwd, ...args]
+  const hardened = hardenEngineGitArgs(args)
+  if (args[0] === 'clone') return ['-C', workspace.cwd, ...hardened]
   if (!workspace.repository) {
-    if (args[0] === 'init') return ['-C', workspace.cwd, ...args]
+    if (args[0] === 'init') return ['-C', workspace.cwd, ...hardened]
     throw new Error('The current workspace is not a Git repository')
   }
   const { workTree, gitDir } = workspace.repository
   // Explicit work-tree also defeats a stored core.worktree pointing elsewhere.
-  return ['-C', workspace.cwd, `--git-dir=${gitDir}`, `--work-tree=${workTree}`, ...args]
+  return ['-C', workspace.cwd, `--git-dir=${gitDir}`, `--work-tree=${workTree}`, ...hardened]
 }
 
 export async function resolveGitPath(workspace: GitWorkspace, relativePath: string): Promise<string> {

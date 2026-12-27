@@ -76,3 +76,4 @@ Thumbs.db
 .tmp
 test-projects
 conditional-write.fixtures.json
+/default/

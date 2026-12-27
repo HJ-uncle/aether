@@ -1,7 +1,8 @@
 appId: io.github.hj-uncle.aether
-productName: aether
+productName: Aether
 electronDist: node_modules/electron/dist
-# Preserve the installed profile name; development checkouts historically use "Aether ".
+# Keep the packaged runtime profile name lowercase so installed users' userData
+# directory stays at "aether" across Windows/macOS/Linux without data migration.
 extraMetadata:
   productName: aether
 protocols:
@@ -15,6 +16,8 @@ files:
   - 'out/**'
   - 'resources/icon.png'
   - 'docs/plugin-api/dist/**'
+  - 'LICENSE'
+  - 'THIRD_PARTY_NOTICES.md'
 afterPack: ./scripts/verify-packaged-runtime.mjs
 asarUnpack:
   - resources/icon.png
@@ -67,7 +70,7 @@ linux:
     - AppImage
     - snap
     - deb
-  maintainer: electronjs.org
+  maintainer: HJ-uncle <1055614269@qq.com>
   category: Utility
 appImage:
   artifactName: ${name}-${version}.${ext}

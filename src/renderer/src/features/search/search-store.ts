@@ -2,7 +2,7 @@
  * 全局搜索状态（模块级 store）
  *
  * 状态放在这里而不是组件 useState：侧边栏切换视图会卸载组件，
- * 搜索条件与结果必须保留（VS Code 的搜索视图隐藏后再打开也不丢状态）。
+ * 搜索条件与结果必须保留（切换视图隐藏后再打开也不丢状态）。
  *
  * 前端持有一份与主进程同语义的匹配实现（literal/regex/全字/大小写），
  * 用于：点击结果时计算列号 → 编辑器选中高亮；以及结果行的片段着色。
@@ -72,7 +72,7 @@ export interface SearchState {
   useRegex: boolean
   include: string
   exclude: string
-  /** 是否套用设置里的排除规则（对应 VS Code 的 Use Exclude Settings and Ignore Files） */
+  /** 是否套用设置里的排除规则与忽略文件 */
   useExcludeSettings: boolean
   replaceVisible: boolean
   filtersVisible: boolean
@@ -91,7 +91,7 @@ export interface SearchState {
   focusSeq: number
   replaceBusy: boolean
   replaceMessage: string | null
-  /** 替换预览（照搬 VS Code Replace Preview：全部替换前确认） */
+  /** 替换预览：全部替换前确认 */
   previewVisible: boolean
   previewOutcome: ReplacePreviewOutcome | null
   previewBusy: boolean
@@ -185,7 +185,7 @@ export function getSearchOptions(): SearchOptions {
 
 /**
  * 传给主进程的递归排除表：settings 的 files.exclude 与 search.exclude 合并，
- * search 侧同名键覆盖 files 侧 —— 与 VS Code 的 search.exclude 语义一致。
+ * search 侧同名键覆盖 files 侧。
  *
  * 渲染层读设置、随请求传参，而不是让主进程自己读：主进程保持无状态，
  * 且改完设置立刻生效，不必等主进程的缓存刷新。
@@ -375,7 +375,7 @@ export function selectHit(root: string, hit: SearchHit): void {
 
 // ── 替换预览与执行 ──
 
-/** 「全部替换」入口：先出预览确认（VS Code 的 Replace Preview 流程） */
+/** 「全部替换」入口：先出预览确认 */
 export async function openReplacePreview(root: string): Promise<void> {
   const query = state.query.trim()
   if (!query || state.previewBusy) return

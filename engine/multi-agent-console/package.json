@@ -28,17 +28,14 @@
     "echarts-for-react": "^3.0.6",
     "fuse.js": "^7.0.0",
     "highlight.js": "^11.11.1",
-    "http-proxy-middleware": "^3.0.5",
     "i18next": "^26.0.8",
     "monaco-editor": "^0.52.0",
     "react": "^19.2.5",
     "react-dom": "^19.2.5",
-    "react-file-icon": "^1.6.0",
     "react-hook-form": "^7.73.1",
     "react-i18next": "^17.0.4",
     "react-markdown": "^10.1.0",
     "react-router-dom": "^7.14.2",
-    "react-scripts": "5.0.1",
     "react-window": "^1.8.10",
     "rehype-highlight": "^7.0.2",
     "rehype-katex": "^7.0.1",
@@ -48,8 +45,6 @@
     "simple-git": "^3.27.0",
     "trash": "^8.1.1",
     "typescript": "^5.0.0",
-    "vscode-icons-js": "^11.6.1",
-    "web-vitals": "^2.1.4",
     "yup": "^1.7.1",
     "zustand": "^5.0.12"
   },
@@ -61,13 +56,11 @@
     "underscore": "^1.13.8"
   },
   "devDependencies": {
-    "@craco/craco": "^7.1.0",
     "@playwright/test": "^1.44.0",
     "@types/echarts": "^4.9.22",
     "@types/react-window": "^1.8.8",
     "@vitejs/plugin-react": "^6.0.1",
     "esbuild": "^0.25.0",
-    "monaco-editor-webpack-plugin": "^7.1.0",
     "ts-node": "^10.9.2",
     "vite": "^8.0.12",
     "vite-plugin-monaco-editor": "^1.1.0"
@@ -77,16 +70,11 @@
     "build": "vite build",
     "preview": "vite preview",
     "test": "vitest",
-    "eject": "react-scripts eject",
     "typecheck": "tsc --noEmit",
     "perf:bench": "ts-node scripts/perf-benchmark.ts",
     "check:mobile": "node scripts/check-mobile-bundle.js"
   },
   "eslintConfig": {
-    "extends": [
-      "react-app",
-      "react-app/jest"
-    ],
     "overrides": [
       {
         "files": [

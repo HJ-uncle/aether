@@ -1,7 +1,7 @@
 /**
  * Settings metadata is deliberately separate from page components.
  *
- * VS Code can search every registered setting because the setting id, label,
+ * Every registered setting is searchable because the setting id, label,
  * description, aliases, and scope are data. Keeping the same small registry
  * here lets new settings pages be added without turning AppSettingsView into
  * another hand-maintained search switch statement.

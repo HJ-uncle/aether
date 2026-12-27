@@ -149,6 +149,7 @@ export const IPC = {
     /** 版本控制（IDE 自己跑 git；全部返回 { success, error? } 信封，见 git-types.ts） */
     gitInit: 'git:init',
     gitStatus: 'git:status',
+    gitCancelStatus: 'git:cancel-status',
     gitLeaseStatus: 'git:lease-status',
     gitRecoverLease: 'git:recover-lease',
     gitOutputList: 'git:output-list',
@@ -417,13 +418,13 @@ export interface SearchHit {
   length?: number
 }
 
-/** 搜索选项（与 VS Code 搜索视图的开关一一对应） */
+/** 搜索选项 */
 export interface SearchOptions {
-  /** 区分大小写（VS Code 的 Aa） */
+  /** 区分大小写（Aa） */
   caseSensitive: boolean
-  /** 全字匹配（VS Code 的 ab） */
+  /** 全字匹配（ab） */
   wholeWord: boolean
-  /** 正则表达式（VS Code 的 .*） */
+  /** 正则表达式（.*） */
   useRegex: boolean
   /** 包含文件 glob，逗号分隔；空 = 全部 */
   include: string
@@ -461,7 +462,7 @@ export interface ReplacePreviewFile {
   lines: ReplacePreviewLine[]
 }
 
-/** 替换预览（照搬 VS Code Replace Preview：执行前确认每处变更） */
+/** 替换预览：执行前确认每处变更 */
 export interface ReplacePreviewOutcome {
   files: ReplacePreviewFile[]
   /** 真实替换总数（预览行数有展示上限，两者可能不同） */
@@ -576,7 +577,7 @@ export type AccentColor = 'blue' | 'purple' | 'pink' | 'orange' | 'green' | 'gra
 /**
  * 文件排除表：glob 模式 → 是否隐藏。
  *
- * 照搬 VS Code 的 `files.exclude` 语义：
+ * `files.exclude` 语义：
  *   - 键是 glob（形如 `.git`、`*.log` 的写法，星号表示跨层级通配），值为 true=隐藏；
  *   - 值为 false 表示「显式不隐藏」，用来在内层覆盖外层的同名规则；
  *   - 匹配的是「相对工作区根的路径」+ 文件名（basename），二者任一命中即隐藏；
@@ -585,10 +586,9 @@ export type AccentColor = 'blue' | 'purple' | 'pink' | 'orange' | 'green' | 'gra
 export type FilesExclude = Record<string, boolean>
 
 /**
- * `files.exclude` 的出厂默认值，与 VS Code 保持一致：
+ * `files.exclude` 的出厂默认值：
  * 只挡版本控制元数据与操作系统垃圾文件，不含 node_modules
- * （VS Code 把 node_modules 放在 search.exclude 而非 files.exclude ——
- * 资源管理器里应当看得见它，全文搜索才默认跳过）。
+ * （node_modules 放在 search.exclude 中，资源管理器可见，全文搜索默认跳过）。
  */
 export const DEFAULT_FILES_EXCLUDE: FilesExclude = {
   '**/.git': true,
@@ -600,7 +600,7 @@ export const DEFAULT_FILES_EXCLUDE: FilesExclude = {
 }
 
 /**
- * `search.exclude` 的出厂默认值，与 VS Code 保持一致：
+ * `search.exclude` 的出厂默认值：
  * 只挡依赖目录与索引目录 —— 它们在资源管理器里应当看得见（那是 files.exclude 的事），
  * 但全文搜索没有理由去翻。
  */
@@ -694,7 +694,7 @@ export interface AppSettings {
   /**
    * 全文搜索的额外排除规则（glob → 是否排除）。
    *
-   * 照搬 VS Code 的 `search.exclude`：搜索结果 = filesExclude 与 searchExclude 的并集，
+   * `search.exclude` 语义：搜索结果 = filesExclude 与 searchExclude 的并集，
    * 同名键以本表为准 —— 这样默认被排除的 node_modules 可以在这里写成 false 放回来，
    * 而用户又不必为了搜索再抄一遍 filesExclude 里已有的规则。
    */

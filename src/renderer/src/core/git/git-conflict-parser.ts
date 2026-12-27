@@ -1,7 +1,7 @@
 /**
  * Git 合并冲突标记解析器（渲染进程侧，纯函数）
  *
- * 对齐 VSCode extensions/merge-conflict 的解析语义：
+ * 解析语义（遵循 Git 合并冲突标记与 diff3 规范）：
  * - 标记行用 startsWith 容忍带 label 的变体（<<<<<<< HEAD、>>>>>>> feature (abc123)）
  * - splitter（=======）要求整行严格相等，避免正文里长横线分隔注释被误判
  * - 支持 diff3 风格的公共祖先段（||||||| ... =======，0 到多个）
@@ -13,7 +13,7 @@
  * - 性能：先做字符串 includes 预检，无标记的文件零扫描
  */
 
-/** 冲突标记常量（与 VSCode mergeConflictParser 相同的容忍集） */
+/** Git 合并冲突标记常量 */
 const START_MARKER = '<<<<<<<'
 const ANCESTOR_MARKER = '|||||||'
 const SPLIT_MARKER = '======='
@@ -88,7 +88,7 @@ interface ScanState {
 }
 
 /**
- * @description 扫描全文，产出冲突块列表。逐行状态机（VSCode scanDocument 语义）：
+ * @description 扫描全文，产出冲突块列表（逐行状态机）：
  * 嵌套 / 未闭合到文件尾的残块一律不产出，避免半残数据驱动 UI
  * @param content 文件全文
  */
@@ -374,7 +374,7 @@ export function findConflictAtLine(
 }
 
 /**
- * @description 找下一个冲突块（VSCode findConflictForNavigation 语义）：
+ * @description 找下一个冲突块：
  * 前向取首个起点在光标之后的块；反向取最后一个起点在光标之前的块；均无时回绕到首/尾块
  */
 export function nextConflict(

@@ -19,8 +19,6 @@ const HEAVY_TEST_FILES = [
   'src/tools/cmd/__tests__/execute-command-sandbox.test.ts',
   'src/tools/cmd/__tests__/command-environment.test.ts',
   'src/tools/cmd/__tests__/command-jobs.test.ts',
-  'src/storage/conversation/__tests__/archive-fts-search.test.ts',
-  'tests/session-replays/replay.corpus.test.ts',
   'src/api/http/routes/__tests__/live-child-recovery.test.ts',
   'src/plugins/__tests__/agent-capability.test.ts',
   'src/storage/sqlite/shared-process-host.test.ts',
@@ -30,8 +28,6 @@ const HEAVY_TEST_FILES = [
   'src/api/http/routes/__tests__/command-jobs.test.ts',
   'src/security/__tests__/code-boundaries.test.ts',
   'src/core/sandbox/__tests__/sandbox-phase1.test.ts',
-  'src/api/http/routes/__tests__/chat-ordered-publication.test.ts',
-  'src/storage/sqlite/local-process-client.test.ts',
 ]
 
 const testTier = process.env.AETHER_TEST_TIER?.trim().toLowerCase()

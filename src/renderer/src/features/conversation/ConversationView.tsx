@@ -1469,7 +1469,7 @@ export function Conversation({
           <SessionConnectionNotice key={`connection:${controller.draftSource}:${task.id}`} ready={controller.ready} sessionId={task.id}
             source={getEngineSource()} connection={controller.historyRecovery}
             active={controller.streaming || ['running', 'waiting'].includes(task.status)}
-            error={controller.historyError} onRetry={controller.retryHistory} />
+            error={controller.historyError} onRetry={controller.retryHistory} onForceUnlock={controller.forceUnlockSession} />
         </div>
         <MotionPresence show={conversationFind.open} asChild>
           <ConversationFindBar

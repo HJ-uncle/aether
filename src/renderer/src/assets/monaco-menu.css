@@ -91,3 +91,122 @@
   outline: 1px solid var(--list-focus-outline) !important;
   outline-offset: -1px !important;
 }
+
+/* Monaco editor hover shares the same glass surface and corner geometry as Aether menus. */
+:root .monaco-editor .monaco-hover {
+  border-radius: var(--radius-panel) !important;
+  border: 1px solid var(--material-border) !important;
+  background: var(--material-bg) !important;
+  color: var(--fg) !important;
+  font-family: var(--font-ui) !important;
+  font-size: 12px;
+  line-height: 1.5;
+  box-shadow: var(--material-shadow), var(--material-highlight) !important;
+  backdrop-filter: blur(var(--material-blur)) saturate(165%);
+  -webkit-backdrop-filter: blur(var(--material-blur)) saturate(165%);
+  overflow: hidden;
+}
+:root[data-visual-effects='solid'] .monaco-editor .monaco-hover,
+:root[data-graphics-rendering='software'] .monaco-editor .monaco-hover {
+  background: var(--material-bg-thick-solid) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root .monaco-editor .monaco-hover {
+    background: var(--material-bg-thick-solid) !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+}
+:root .monaco-editor .monaco-hover .hover-row:not(:first-child):not(:empty) {
+  border-top: 1px solid var(--border) !important;
+}
+:root .monaco-editor .monaco-hover .hover-row.hover-row-with-copy {
+  padding-right: 32px;
+}
+:root .monaco-editor .monaco-hover .hover-copy-button {
+  top: 6px;
+  right: 6px;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 6px;
+  color: var(--fg-muted);
+  transition:
+    opacity var(--duration-fast) var(--ease-out),
+    background-color var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out);
+}
+:root .monaco-editor .monaco-hover .hover-copy-button .codicon {
+  font-size: 13px;
+  color: currentColor;
+}
+:root .monaco-editor .monaco-hover .hover-copy-button:hover {
+  background-color: var(--menu-hover-bg) !important;
+  color: var(--fg-strong);
+}
+:root .monaco-editor .monaco-hover .hover-row:has(a[data-href^="command:aether.work.runPackageScript"]) {
+  padding-right: 0 !important;
+}
+:root .monaco-editor .monaco-hover .hover-row:has(a[data-href^="command:aether.work.runPackageScript"]) .hover-copy-button {
+  display: none !important;
+}
+:root .monaco-editor .monaco-hover .hover-contents {
+  padding: 6px 10px;
+}
+:root .monaco-editor .monaco-hover .rendered-markdown p {
+  margin: 0;
+}
+:root .monaco-editor .monaco-hover .rendered-markdown code {
+  background: var(--bg-surface);
+  border-radius: 6px;
+  padding: 1px 5px;
+  font-family: var(--font-mono);
+}
+:root .monaco-editor .monaco-hover .hover-contents:has(a[data-href^="command:aether.work.runPackageScript"]) {
+  padding: 4px;
+}
+:root .monaco-editor .monaco-hover a[data-href^="command:aether.work.runPackageScript"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: calc(var(--radius-panel) - 4px);
+  color: var(--fg-strong) !important;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  text-decoration: none !important;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out);
+}
+:root .monaco-editor .monaco-hover a[data-href^="command:aether.work.runPackageScript"]::before {
+  content: '';
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  flex: none;
+  background-color: var(--accent);
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 3.2c0-.7.76-1.13 1.36-.77l8.2 4.8c.6.35.6 1.19 0 1.54l-8.2 4.8c-.6.36-1.36-.07-1.36-.77V3.2Z'/%3E%3C/svg%3E");
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 3.2c0-.7.76-1.13 1.36-.77l8.2 4.8c.6.35.6 1.19 0 1.54l-8.2 4.8c-.6.36-1.36-.07-1.36-.77V3.2Z'/%3E%3C/svg%3E");
+  mask-size: contain;
+  -webkit-mask-size: contain;
+  mask-repeat: no-repeat;
+  -webkit-mask-repeat: no-repeat;
+  mask-position: center;
+  -webkit-mask-position: center;
+}
+:root .monaco-editor .monaco-hover a[data-href^="command:aether.work.runPackageScript"]:hover {
+  background: var(--menu-hover-bg) !important;
+  color: var(--fg-strong) !important;
+  text-decoration: none !important;
+}
+:root .monaco-editor .monaco-hover a[data-href^="command:aether.work.runPackageScript"]:active {
+  background: var(--accent-soft) !important;
+}

@@ -1,5 +1,5 @@
 /**
- * AgentClient — AI Agent Engine TypeScript / JavaScript 业务客户端
+ * AgentClient — Aether Engine TypeScript / JavaScript 业务客户端
  *
  * 零第三方依赖，纯标准 Fetch API 实现，可在 Node 18+、浏览器、Electron Renderer 与 Edge 运行时直接使用。
  *

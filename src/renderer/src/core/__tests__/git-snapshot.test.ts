@@ -52,9 +52,36 @@ it('uses tracked then complete status when the local client supports fast paint'
   const fast = vi.spyOn(client, 'supportsTrackedFastPath').mockReturnValue(true)
   try {
     await Promise.all([store.refreshGit('/repo'), store.refreshGit('/repo')])
-    expect(client.gitStatus.mock.calls).toEqual([[{ mode: 'tracked' }], []])
+    expect(client.gitStatus.mock.calls).toEqual([
+      [{ mode: 'tracked', signal: expect.any(AbortSignal), preempt: true }],
+      [{ mode: 'complete', signal: expect.any(AbortSignal), preempt: true }]
+    ])
     expect(store.getGitState().status?.branch).toBe('main')
   } finally { fast.mockRestore() }
+})
+
+it('preempts an in-flight background status when a foreground refresh arrives', async () => {
+  const store = makeStore(false)
+  await store.refreshGit('/repo')
+  let bgSignal: AbortSignal | undefined
+  let resolveBg!: (value: typeof snapshot) => void
+  let markStarted!: () => void
+  const started = new Promise<void>((resolve) => { markStarted = resolve })
+  client.gitStatus
+    .mockImplementationOnce((opts?: { signal?: AbortSignal }) => {
+      bgSignal = opts?.signal
+      markStarted()
+      return new Promise((resolve) => { resolveBg = resolve })
+    })
+    .mockResolvedValueOnce({ ...snapshot, headOid: '2'.repeat(40) })
+
+  const bgPromise = store.refreshGit('/repo', { background: true })
+  await started
+  const fgPromise = store.refreshGit('/repo')
+  expect(bgSignal?.aborted).toBe(true)
+  resolveBg(snapshot)
+  await Promise.all([bgPromise, fgPromise])
+  expect(store.getGitState().errorMessage).toBe('')
 })
 
 it('falls back on legacy status, rechecks nonempty stashes and retains last good status on failure', async () => {

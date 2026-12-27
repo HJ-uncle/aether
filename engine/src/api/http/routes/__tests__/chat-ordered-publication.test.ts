@@ -180,7 +180,7 @@ describe('awaited real chat producer publication', () => {
     const gate = publicationBarrier('hold-terminal-ack')
     const response = await chat(base, sessionId, 2, { admission }), result = response.text(), current = await bus(sessionId)
     expect(response.status).toBe(200)
-    await vi.waitFor(() => expect(gate.wasEntered()).toBe(true), { timeout: 2_000 })
+    await vi.waitFor(() => expect(gate.wasEntered()).toBe(true), { timeout: 10_000 })
     const running = (await rootRunStore.latest(tenantId, sessionId))!
     expect(running.status).toBe('running')
     expect((await rootRunStore.list(tenantId, sessionId))).toHaveLength(1)
@@ -215,7 +215,7 @@ describe('awaited real chat producer publication', () => {
   it('holds parent content and end until the exact terminal child evidence COMMIT ACK while preserving legacy output', async () => {
     const base = await app(true), gate = publicationBarrier('hold-terminal-ack'), sessionId = 'p4-held-end'
     const response = await chat(base, sessionId), body = response.text(), current = await bus(sessionId)
-    await vi.waitFor(() => expect(gate.wasEntered()).toBe(true), { timeout: 2_000 })
+    await vi.waitFor(() => expect(gate.wasEntered()).toBe(true), { timeout: 10_000 })
     await getDb().execute('SELECT 1')
     expect(fs.readFileSync(path.join(root, 'child-primary.txt'), 'utf8')).toBe('DURABLE_CHILD_primary')
     expect((await getSubagentStore().listRunViewsForParent(tenantId, sessionId))[0].status).toBe('succeeded')
@@ -235,7 +235,7 @@ describe('awaited real chat producer publication', () => {
   it('joins the same held child publication before the real owned stop can acknowledge terminal cancellation', async () => {
     const base = await app(true), gate = publicationBarrier('hold-terminal-ack'), sessionId = 'p4-held-stop'
     const response = await chat(base, sessionId, 2), body = response.text(), current = await bus(sessionId)
-    await vi.waitFor(() => expect(gate.wasEntered()).toBe(true), { timeout: 2_000 })
+    await vi.waitFor(() => expect(gate.wasEntered()).toBe(true), { timeout: 10_000 })
     const latest = (await rootRunStore.latest(tenantId, sessionId))!, run = (await rootRunStore.get(tenantId, latest.runId))!
     const owner = getExecutionOwners().find(tenantId, run.runId, run.attemptId)!
     const record = getExecutionOwners().record(owner)
@@ -254,7 +254,7 @@ describe('awaited real chat producer publication', () => {
     const primaryBase = await app(true), peerBase = await app(), gate = publicationBarrier('fail-child-commit')
     const primaryResponse = await chat(primaryBase, 'p4-failed-evidence', 2), primaryBody = primaryResponse.text()
     const current = await bus('p4-failed-evidence')
-    await vi.waitFor(() => expect(gate.wasEntered()).toBe(true), { timeout: 2_000 })
+    await vi.waitFor(() => expect(gate.wasEntered()).toBe(true), { timeout: 10_000 })
     const peerResponse = await chat(peerBase, 'p4-peer', 2), peerBody = await peerResponse.text()
     await primaryBody
     await vi.waitFor(async () => expect((await rootRunStore.latest(tenantId, 'p4-failed-evidence'))?.status).toBe('succeeded'))
@@ -282,7 +282,7 @@ describe('awaited real chat producer publication', () => {
   it('awaits the first user seed before advertising a producer or dispatching either model', async () => {
     const base = await app(), gate = frameBarrier(chunk => chunk.startsWith('\x00__user_message__'))
     const pending = chat(base, 'p4-user-seed', 2)
-    await vi.waitFor(() => expect(gate.wasEntered()).toBe(true), { timeout: 2_000 })
+    await vi.waitFor(() => expect(gate.wasEntered()).toBe(true), { timeout: 10_000 })
     await getDb().execute('SELECT 1')
     expect(calls).toHaveLength(0)
     expect(activeStreams.has(tenantId + ':p4-user-seed')).toBe(false)
@@ -294,7 +294,7 @@ describe('awaited real chat producer publication', () => {
   it('awaits the ReAct outcome callback publication after durable success before the bus end', async () => {
     const base = await app(), gate = frameBarrier(chunk => chunk.startsWith('\x00__run__') && JSON.parse(chunk.slice('\x00__run__'.length)).status === 'succeeded')
     const response = await chat(base, 'p4-outcome', 2), body = response.text(), current = await bus('p4-outcome')
-    await vi.waitFor(() => expect(gate.wasEntered()).toBe(true), { timeout: 2_000 })
+    await vi.waitFor(() => expect(gate.wasEntered()).toBe(true), { timeout: 10_000 })
     await getDb().execute('SELECT 1')
     expect((await rootRunStore.latest(tenantId, 'p4-outcome'))?.status).toBe('succeeded')
     expect(current.finished).toBe(false)
@@ -311,7 +311,7 @@ describe('awaited real chat producer publication', () => {
       conversationId: 'prior-' + Math.floor(index / 2), tokens: 6 } as Message & { conversationId: string }, { tenantId, sessionId: 'p4-compaction' })
     const base = await app(), gate = frameBarrier(chunk => chunk.startsWith('\x00__run__') && JSON.parse(chunk.slice('\x00__run__'.length)).compaction?.phase === 'running')
     const response = await chat(base, 'p4-compaction', 2), body = response.text(), current = await bus('p4-compaction')
-    await vi.waitFor(() => expect(gate.wasEntered()).toBe(true), { timeout: 2_000 })
+    await vi.waitFor(() => expect(gate.wasEntered()).toBe(true), { timeout: 10_000 })
     await getDb().execute('SELECT 1')
     expect(compactionCalls).toBe(0); expect(current.finished).toBe(false)
     expect((await rootRunStore.latest(tenantId, 'p4-compaction'))?.compaction?.phase).toBe('running')

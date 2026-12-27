@@ -15,11 +15,18 @@ import { expectedBinding, withGitBinding, gitLeaseStatus, recoverGitLease } from
 import { resolveGitPath, resolveGitCloneSource, gitArguments, gitEnvironment, type GitWorkspace } from './git-workspace.js'
 import { parseGitRemotes } from './git-remotes.js'
 import { listBranchInfos } from './git-branches.js'
-import { fillStatusStats, type StatusStatFile } from './git-status-stats.js'
+import { fillStatusStats } from './git-status-stats.js'
+import {
+  DEFAULT_STATUS_ENTRY_LIMIT,
+  StreamingPorcelainV1Parser,
+  gitCommandTimeoutMs,
+  isGitIndexLocked,
+  withGitLockRetry
+} from './git-status-stream.js'
 
 
 const tenant = (req: FastifyRequest) => (req as any).authContext?.tenantId ?? 'default'
-interface Query { sessionId?: string; cwd?: string; path?: string; staged?: string; base?: string; baseRef?: string; includeContent?: string; limit?: string; skip?: string; hash?: string; index?: string; search?: string; author?: string; refs?: string; ref?: string; expectedRoot?: string; bindingEpoch?: string }
+interface Query { sessionId?: string; cwd?: string; path?: string; staged?: string; base?: string; baseRef?: string; includeContent?: string; limit?: string; skip?: string; hash?: string; index?: string; search?: string; author?: string; refs?: string; ref?: string; expectedRoot?: string; bindingEpoch?: string; mode?: string; untrackedMode?: string; entryLimit?: string }
 interface ActionBody {
   sessionId?: string; cwd?: string; op?: string; path?: string; paths?: string[]; message?: string;
   branch?: string; oldName?: string; newName?: string; ref?: string; remote?: string; name?: string;
@@ -45,13 +52,28 @@ function relative(value: unknown, label: string): string {
 async function run(cwd: GitWorkspace, args: string[]): Promise<string>{
   cwd.assertBinding?.()
   if(!cwd.processScope)throw new Error('Git command was dispatched without a repository scope')
-  return cwd.processScope.run('git',gitArguments(cwd,args),{cwd:cwd.cwd,env:gitEnvironment(cwd),maxBytes:16*1024*1024,timeoutMs:30_000})
+  const timeoutMs = gitCommandTimeoutMs(args)
+  return withGitLockRetry(() =>
+    cwd.processScope!.run('git',gitArguments(cwd,args),{cwd:cwd.cwd,env:gitEnvironment(cwd),maxBytes:16*1024*1024,timeoutMs})
+  )
+}
+
+async function runStreaming(cwd: GitWorkspace, args: string[], onStdoutChunk: (chunk: Buffer) => boolean | void): Promise<void>{
+  cwd.assertBinding?.()
+  if(!cwd.processScope)throw new Error('Git command was dispatched without a repository scope')
+  const timeoutMs = gitCommandTimeoutMs(args)
+  await withGitLockRetry(() =>
+    cwd.processScope!.run('git',gitArguments(cwd,args),{cwd:cwd.cwd,env:gitEnvironment(cwd),maxBytes:16*1024*1024,timeoutMs,onStdoutChunk})
+  )
 }
 
 async function runInput(cwd: GitWorkspace, args: string[], input: string): Promise<string>{
   cwd.assertBinding?.()
   if(!cwd.processScope)throw new Error('Git command was dispatched without a repository scope')
-  return cwd.processScope.run('git',gitArguments(cwd,args),{cwd:cwd.cwd,env:gitEnvironment(cwd),input,maxBytes:16*1024*1024,timeoutMs:30_000})
+  const timeoutMs = gitCommandTimeoutMs(args)
+  return withGitLockRetry(() =>
+    cwd.processScope!.run('git',gitArguments(cwd,args),{cwd:cwd.cwd,env:gitEnvironment(cwd),input,maxBytes:16*1024*1024,timeoutMs})
+  )
 }
 
 function resultFromInput(cwd: GitWorkspace, args: string[], input: string): Promise<Record<string, unknown>> {
@@ -113,14 +135,15 @@ function gitErrorText(error: unknown): string {
 function gitQueryFailure(error: unknown): {
   success: false
   error: string
-  errorCode?: 'workspace-unavailable' | 'git-not-installed' | 'git-busy'
+  errorCode?: 'workspace-unavailable' | 'git-not-installed' | 'git-busy' | 'status-limit-exceeded' | 'git-timeout' | 'dubious-ownership'
   executionDisposition?: 'not_started' | 'may_have_effects'
 } {
   const raw = gitErrorText(error)
+  const code = (error as { code?: unknown } | null)?.code
   const metadata = repositoryFailureMetadata(error)
   const leaseErrorCode =
     metadata.errorCode ??
-    ((error as { code?: unknown })?.code === 'WORKSPACE_LEASE_BUSY' ? ('git-busy' as const) : undefined)
+    (code === 'WORKSPACE_LEASE_BUSY' ? ('git-busy' as const) : undefined)
   if (leaseErrorCode) {
     return {
       success: false,
@@ -138,6 +161,12 @@ function gitQueryFailure(error: unknown): {
     return { success: false, error: '当前工作区目录不可用：目录不存在或已被移除。', errorCode: 'workspace-unavailable' }
   if (/(?:spawn|exec(?:file)?)[^\n]*git(?:\.exe)?[^\n]*(?:ENOENT|not found)|git(?:\.exe)?\s+command\s+not\s+found|command not found/i.test(raw))
     return { success: false, error: '未找到 git 命令：请安装 Git 并加入 PATH 后重试。', errorCode: 'git-not-installed' }
+  if (code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' || /Git command output exceeded limit/i.test(raw))
+    return { success: false, error: 'Git 仓库未跟踪或变更文件过多，状态输出超出安全上限。请检查 .gitignore（如忽略 node_modules、dist 等目录）后重试。', errorCode: 'status-limit-exceeded' }
+  if (code === 'ETIMEDOUT' || /Git command timed out/i.test(raw))
+    return { success: false, error: 'Git 命令执行超时，仓库响应较慢。请检查磁盘占用或 .gitignore 配置后重试。', errorCode: 'git-timeout' }
+  if (/dubious ownership|safe\.directory/i.test(raw))
+    return { success: false, error: 'Git 安全目录校验未通过：当前仓库所有者与当前用户不一致，请先将其加入 git safe.directory。', errorCode: 'dubious-ownership' }
   return { success: false, error: raw || 'Git 查询失败' }
 }
 
@@ -368,23 +397,12 @@ async function runAction(cwd: GitWorkspace, body: ActionBody): Promise<Record<st
   }
 }
 
-function parseStatus(raw: string) {
-  const files: Array<StatusStatFile & { staged: boolean; stagedChange: string | null; unstagedChange: string | null; oldPath?: string; conflict?: boolean }> = []
-  const tokens = raw.split('\0')
-  const change = (code: string) => code === 'A' ? 'added' : code === 'D' ? 'deleted' : code === 'R' ? 'renamed' : code === 'C' ? 'copied' : code === '?' ? 'untracked' : code === ' ' ? null : 'modified'
-  for (let index = 0; index < tokens.length; index++) {
-    const token = tokens[index]
-    if (!token || token.startsWith('##')) continue
-    const code = token.slice(0, 2)
-    const filePath = token.slice(3)
-    if (!filePath) continue
-    const oldPath = /[RC]/.test(code) ? tokens[++index] : undefined
-    const conflict = ['DD', 'AU', 'UD', 'UA', 'DU', 'AA', 'UU'].includes(code)
-    const stagedChange = conflict || code[0] === '?' ? null : change(code[0])
-    const unstagedChange = conflict ? (change(code[1]) ?? change(code[0]) ?? 'modified') : change(code[1])
-    files.push({ path: filePath, ...(conflict ? { conflict: true } : {}), ...(oldPath ? { oldPath } : {}), changeType: unstagedChange ?? stagedChange ?? 'modified', staged: stagedChange !== null, stagedChange, unstagedChange, binary: false, additions: 0, deletions: 0 })
-  }
-  return files
+function classifyEngineStatusOverflow(error: unknown): 'output-limit' | 'timeout' | null {
+  const code = (error as { code?: unknown } | null)?.code
+  const raw = gitErrorText(error)
+  if (code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' || /output exceeded limit/i.test(raw)) return 'output-limit'
+  if (code === 'ETIMEDOUT' || /timed out/i.test(raw)) return 'timeout'
+  return null
 }
 
 function parseLog(raw: string) {
@@ -448,8 +466,6 @@ export async function gitRoutes(fastify: FastifyInstance) {
     }
   })
 
-  const inFlightStatus = new Map<string, Promise<unknown>>()
-
   fastify.get<{ Params: { op: string }; Querystring: Query }>('/git/:op', async (request, reply) => {
     const controller = new AbortController()
     const cancel = () => controller.abort()
@@ -470,38 +486,85 @@ export async function gitRoutes(fastify: FastifyInstance) {
       switch (op) {
         case 'status': {
           if (!cwd.repository) return success({ success: true, isRepo: false, files: [] })
-          const statusKey = process.platform === 'win32' ? cwd.repository.workTree.toLowerCase() : cwd.repository.workTree
-          const inflight = inFlightStatus.get(statusKey)
-          if (inflight) return inflight
-          const runStatus = (async () => {
-            const raw = await run(cwd, ['status', '--porcelain=v1', '-z', '--branch', '--untracked-files=all'])
-            const header = raw.split('\0').find((line) => line.startsWith('##')) ?? ''
-            const branch = header.slice(3).replace(/^No commits yet on /, '').split('...')[0].split(' ')[0] || ''
-            // Porcelain v1 -z names files from the repository root. Preserve
-            // that stable contract even when the caller asks for a subdirectory;
-            // callers can then pass the returned path back to every Git action
-            // without accidentally prefixing the selected cwd twice.
-            const repositoryRoot = cwd.repository!.workTree
-            const repositoryRelative = (filePath: string): string | undefined => {
-              const normalized = filePath.replace(/\\/g, '/')
-              const absolute = path.resolve(repositoryRoot, normalized)
-              const relative = path.relative(repositoryRoot, absolute)
-              if (!relative || path.isAbsolute(relative) || relative === '..' || relative.startsWith('..' + path.sep)) return undefined
-              return relative.split(path.sep).join('/')
+          const mode: 'complete' | 'tracked' = request.query.mode === 'tracked' ? 'tracked' : 'complete'
+          const requestedUntracked: 'all' | 'normal' | 'no' =
+            request.query.untrackedMode === 'all' || request.query.untrackedMode === 'normal' || request.query.untrackedMode === 'no'
+              ? request.query.untrackedMode
+              : mode === 'tracked' ? 'no' : 'all'
+          const parsedLimit = request.query.entryLimit !== undefined ? Number(request.query.entryLimit) : NaN
+          const entryLimit = Number.isFinite(parsedLimit) && parsedLimit >= 0 ? Math.floor(parsedLimit) : DEFAULT_STATUS_ENTRY_LIMIT
+          const repositoryRoot = cwd.repository.workTree
+          const repositoryRelative = (filePath: string): string | undefined => {
+            const normalized = filePath.replace(/\\/g, '/')
+            const absolute = path.resolve(repositoryRoot, normalized)
+            const rel = path.relative(repositoryRoot, absolute)
+            if (!rel || path.isAbsolute(rel) || rel === '..' || rel.startsWith('..' + path.sep)) return undefined
+            return rel.split(path.sep).join('/')
+          }
+          const runStreamOnce = async (untrackedMode: 'all' | 'normal' | 'no') => {
+            const parser = new StreamingPorcelainV1Parser(repositoryRelative, entryLimit)
+            await runStreaming(
+              cwd,
+              ['status', '--porcelain=v1', '-z', '--branch', `--untracked-files=${untrackedMode}`],
+              (chunk) => parser.pushChunk(chunk)
+            )
+            return parser.finish()
+          }
+          const lockedBefore = isGitIndexLocked(cwd.repository.gitDir)
+          let effectiveUntracked = requestedUntracked
+          let truncated = false
+          let truncatedReason: 'entry-limit' | 'output-limit' | 'timeout' | undefined
+          let parsed: Awaited<ReturnType<typeof runStreamOnce>>
+          try {
+            parsed = await runStreamOnce(effectiveUntracked)
+            if (parsed.hitEntryLimit) {
+              truncated = true
+              truncatedReason = 'entry-limit'
+              if (effectiveUntracked === 'all') {
+                effectiveUntracked = 'normal'
+                parsed = await runStreamOnce(effectiveUntracked)
+              }
             }
-            const files = parseStatus(raw).flatMap(file => {
-              const relative = repositoryRelative(file.path)
-              return relative ? [{ ...file, path: relative, ...(file.oldPath ? { oldPath: repositoryRelative(file.oldPath) } : {}) }] : []
-            })
+          } catch (error) {
+            const reason = classifyEngineStatusOverflow(error)
+            if (!reason || effectiveUntracked !== 'all' || controller.signal.aborted) {
+              throw error
+            }
+            truncated = true
+            truncatedReason = reason
+            effectiveUntracked = 'normal'
+            parsed = await runStreamOnce(effectiveUntracked)
+          }
+          const { files, branch, branchInfo } = parsed
+          if (mode === 'complete') {
             // The status paths are repository-relative, so numstat and untracked
             // byte counting must use the same root rather than `cwd`.
-            await fillStatusStats(repositoryRoot, files, args => run(cwd, args.filter(argument => argument !== '--relative')))
-            return success({ success: true, isRepo: true, files, branch, ...await mergeState(cwd) })
-          })().finally(() => {
-            if (inFlightStatus.get(statusKey) === runStatus) inFlightStatus.delete(statusKey)
+            await fillStatusStats(
+              repositoryRoot,
+              files,
+              args => run(cwd, args.filter(argument => argument !== '--relative')),
+              { skipUntracked: truncated || effectiveUntracked !== 'all' }
+            )
+          }
+          const transientTruncation = truncated ? (lockedBefore || isGitIndexLocked(cwd.repository.gitDir)) : undefined
+          return success({
+            success: true,
+            isRepo: true,
+            phase: mode,
+            files,
+            branch,
+            branchInfo,
+            untrackedMode: effectiveUntracked,
+            ...(truncated
+              ? {
+                  truncated: true,
+                  truncatedReason,
+                  ...(entryLimit > 0 ? { truncatedLimit: entryLimit } : {}),
+                  ...(transientTruncation ? { transientTruncation: true } : {})
+                }
+              : {}),
+            ...await mergeState(cwd)
           })
-          inFlightStatus.set(statusKey, runStatus)
-          return runStatus
         }
         case 'branch-info': {
           const branch = (await run(cwd, ['branch', '--show-current'])).trim() || 'HEAD'

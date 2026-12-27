@@ -134,13 +134,13 @@ function markDocumentEdited(filePath: string): void {
  *
  * 不放进 EditorState：它不是渲染数据（没有任何组件订阅它），
  * 放进去会让每次光标移动都触发全量重渲染。也不随文件关闭删除：
- * 关闭再打开应当回到原位（与 VS Code 一致），上限兜内存。
+ * 关闭再打开应当回到原位，上限兜内存。
  */
 const viewStates = new Map<string, unknown>()
 const VIEW_STATE_LIMIT = 50
 
 /**
- * 已关闭的文件栈（VS Code 的「重新打开已关闭的编辑器」）。
+ * 已关闭的文件栈（「重新打开已关闭的编辑器」）。
  * 只记文件不记固定视图 —— 固定视图走 closedEditorViews，两者语义不同。
  */
 const closedFiles: Array<{ path: string; target?: SessionFileTarget }> = []
@@ -380,7 +380,7 @@ export async function reopenLastClosedFile(): Promise<boolean> {
       const reopened = getDocument(filePath)
       if (!reopened || reopened.error) throw new Error(reopened?.error ?? '文件已关闭')
       assertDocumentConnection(reopened)
-      // 重开的文件要切到前台：VS Code 的 Ctrl+Shift+T 会把它激活。
+      // 重开的文件要切到前台并激活（Ctrl+Shift+T）。
       // 只打开不激活的话它只是后台标签，文档槽不会渲染 Monaco，
       // 上次的光标位置也就无从恢复。
       activateDocument(filePath)

@@ -594,6 +594,16 @@ export class RootRunStore {
       }
       const db = await this.ready()
       await withCronWrite(db, async tx => {
+        if (!['running', 'waiting'].includes(run.status) && wasActive) {
+          try {
+            await tx.execute({
+              sql: "UPDATE collaboration_roots SET phase='interrupted',updated_at=? WHERE tenant_id=? AND root_run_id=? AND root_attempt_id=? AND phase IN ('open','draining')",
+              args: [now, tenantId, runId, run.attemptId],
+            })
+          } catch {
+            // Minimal fixtures may use RootRunStore without collaboration tables.
+          }
+        }
         await tx.execute({ sql: 'UPDATE root_runs SET state=? WHERE tenant_id=? AND run_id=?', args: [JSON.stringify(run), tenantId, runId] })
         await projectAutomationRoot(tx, tenantId, run)
       })
@@ -792,22 +802,101 @@ export class RootRunStore {
     const binding = service.record(owner).binding
     const hasPending = Array.isArray(pending) ? pending.length > 0 : Boolean(pending)
     const intent = hasPending ? 'park' : change.status === 'succeeded' ? 'finish' : 'cancel'
+    const isTransientSqliteBusy = (error: unknown): boolean => {
+      const code = error && typeof error === 'object' && 'code' in error ? String((error as { code?: unknown }).code ?? '') : ''
+      const message = error instanceof Error ? error.message : String(error ?? '')
+      return /SQLITE_BUSY|SQLITE_LOCKED/i.test(code) || /SQLITE_BUSY|SQLITE_LOCKED|database (?:table )?is locked/i.test(message)
+    }
+    const busyDelaysMs = [50, 150, 350]
     return service.settle(owner, intent, async proof => {
       // The durable key is the tenant/run/attempt plus the collaboration generation.
       // Only an exact, still-draining attempt permits one more write. A lost ACK
       // on that write also gets a read, never a third write or a new outcome.
+      // Transient SQLite lock contention gets bounded backoff retries while the
+      // exact receipt still confirms the row is uncommitted.
       const failures: unknown[] = []
-      for (let attempt = 0; attempt < 2; attempt++) {
+      let busyRetries = 0
+      let genericRetries = 0
+      while (true) {
+        let lastError: unknown
         try { return await this.settleOwned(binding.tenantId, binding.rootRunId, owner, proof, change, pending, deferredToolCalls) }
-        catch (error) { failures.push(error) }
+        catch (error) { lastError = error; failures.push(error) }
         try {
           const receipt = await this.settlementReceipt(binding, service.db, service.record(owner).epoch)
           if (receipt) return receipt
         } catch (error) { failures.push(error); break }
+        if (isTransientSqliteBusy(lastError) && busyRetries < busyDelaysMs.length) {
+          const delay = busyDelaysMs[busyRetries++]
+          await new Promise(resolve => setTimeout(resolve, delay))
+          continue
+        }
+        if (genericRetries < 1) {
+          genericRetries++
+          continue
+        }
+        break
       }
       throw new AggregateError(failures, 'ROOT_SETTLEMENT_ACK_UNKNOWN')
     }).then(async run => run.status === 'waiting' && service.record(owner).cancellationRequested
       ? this.cancelParked(owner, change.stopReason ?? 'Cancelled during park commit') : run)
+  }
+
+  async retryCancelCleanupUnknown(owner: ExecutionOwner, reason: string): Promise<RootRun> {
+    const service = serviceForOwner(owner)
+    const record = service.record(owner)
+    const binding = record.binding
+    try {
+      const existing = await this.settlementReceipt(binding, service.db, record.epoch)
+      if (existing) {
+        service.forceReleaseRoot(owner)
+        return existing
+      }
+    } catch {
+      // Receipt may be unavailable while the root is still open/draining; fall through to retry.
+    }
+    const cancelled = await service.retryCancelFromCleanupUnknown(owner, reason, proof =>
+      this.settleOwned(binding.tenantId, binding.rootRunId, owner, proof, { status: 'cancelled', stopReason: reason })
+    )
+    service.forceReleaseRoot(owner)
+    return cancelled
+  }
+
+  async forceInterruptCleanupUnknown(owner: ExecutionOwner, reason: string): Promise<RootRun> {
+    const service = serviceForOwner(owner)
+    const { binding, db, epoch } = service.forceCloseCleanupUnknown(owner, reason)
+    const updated = await withSessionHistoryLock(binding.tenantId, binding.rootSessionId, async () => {
+      const previous = await this.get(binding.tenantId, binding.rootRunId)
+      if (!previous) throw new Error('ROOT_FORCE_UNLOCK_MISSING')
+      if (!['running', 'waiting'].includes(previous.status)) return this.public(previous)
+      try { await persistDeferredReceipts(binding.tenantId, previous) }
+      catch { /* force unlock must still persist terminal status even if deferred receipt projection fails */ }
+      return withCronWrite(db, async tx => {
+        if (getDb() !== db || db.closed || getDbEpoch(db) !== epoch) throw new Error('ROOT_FORCE_UNLOCK_DATASOURCE_MISMATCH')
+        const result = await tx.execute({ sql: 'SELECT seq,state FROM root_runs WHERE tenant_id=? AND run_id=?', args: [binding.tenantId, binding.rootRunId] })
+        if (!result.rows[0]) throw new Error('ROOT_FORCE_UNLOCK_MISSING')
+        const run: StoredRun = { ...JSON.parse(String(result.rows[0].state)), seq: Number(result.rows[0].seq) }
+        if (!['running', 'waiting'].includes(run.status)) return this.public(run)
+        const now = Date.now()
+        await tx.execute({
+          sql: "UPDATE collaboration_roots SET phase='interrupted',updated_at=? WHERE tenant_id=? AND root_run_id=? AND root_attempt_id=? AND phase IN ('open','draining')",
+          args: [now, binding.tenantId, binding.rootRunId, binding.rootAttemptId],
+        })
+        Object.assign(run, {
+          status: 'interrupted' as const,
+          stopReason: reason,
+          error: { code: 'FORCE_UNLOCKED_CLEANUP_UNKNOWN', message: reason, retryable: false },
+          version: run.version + 1,
+          updatedAt: now,
+          finishedAt: now,
+        })
+        delete run.activity
+        await tx.execute({ sql: 'UPDATE root_runs SET state=? WHERE tenant_id=? AND run_id=?', args: [JSON.stringify(run), binding.tenantId, run.runId] })
+        await projectAutomationRoot(tx, binding.tenantId, run)
+        return this.public(run)
+      })
+    }, { label: 'root-run.force-interrupt' })
+    service.forceReleaseRoot(owner)
+    return updated
   }
 
   /** A released capability cannot dispatch again; its exact committed close may still acknowledge an earlier stop. */

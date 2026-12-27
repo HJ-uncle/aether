@@ -192,4 +192,26 @@ describe('durable SQL sequence source', () => {
         await expect(resolvePublishedProjectionReferences(counted, { ...fence, ...patch } as PublishedFence, raw)).rejects.toMatchObject({ statusCode: 409, recoveryRequired: true, reason })
     } finally { await tx.rollback(); tx.close() }
   })
+  it('allows monotonic root version advance by the same owner during capture while rejecting attempt takeover or regression', async () => {
+    await oldReceipt()
+    // Same owner advances DB version (e.g. assistantMessageId/actualModelId update) before queued publishRun reaches the projection.
+    await a.execute({
+      sql: `UPDATE root_runs SET state=json_set(state,'$.version',2) WHERE tenant_id=? AND session_id=? AND run_id=?`,
+      args: [scope.tenantId, scope.parentSessionId, scope.rootRunId],
+    })
+    const checkpoint = await authority.captureBootstrap(bus)
+    expect(checkpoint.snapshot.projection.find(frame => frame.run)?.run).toMatchObject({ runId: scope.rootRunId, version: 1 })
+    // Version regression must still fail closed with root_owner_changed.
+    await a.execute({
+      sql: `UPDATE root_runs SET state=json_set(state,'$.version',0) WHERE tenant_id=? AND session_id=? AND run_id=?`,
+      args: [scope.tenantId, scope.parentSessionId, scope.rootRunId],
+    })
+    await expect(authority.captureBootstrap(bus)).rejects.toMatchObject({ reason: 'root_owner_changed' })
+    // Attempt ownership change must still fail closed with root_owner_changed.
+    await a.execute({
+      sql: `UPDATE root_runs SET state=json_set(state,'$.version',3,'$.attemptId','attempt-takeover') WHERE tenant_id=? AND session_id=? AND run_id=?`,
+      args: [scope.tenantId, scope.parentSessionId, scope.rootRunId],
+    })
+    await expect(authority.captureBootstrap(bus)).rejects.toMatchObject({ reason: 'root_owner_changed' })
+  })
 })

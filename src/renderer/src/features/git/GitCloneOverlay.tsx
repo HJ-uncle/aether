@@ -1,7 +1,7 @@
 /**
  * 「克隆仓库」全局单例 UI
  *
- * 组合：URL 输入弹窗（GitCloneDialog）+ 右下角浮动进度卡（对齐 VSCode Notification 进度）。
+ * 组合：URL 输入弹窗（GitCloneDialog）+ 右下角浮动进度卡。
  * 流程状态在 core/git/git-clone-flow（模块级单例），各空状态入口共享同一份；
  * 进度订阅也只在这里挂一次（subscribeCloneProgress）。
  *

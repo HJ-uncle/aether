@@ -10,7 +10,7 @@ import {
   EditOutlined,
   DeleteOutlined
 } from '@ant-design/icons'
-import { getIconForFile, getIconForFolder, getIconForOpenFolder } from 'vscode-icons-js'
+import { renderNodeIcon } from './explorer/file-icon'
 import { workspaceApi } from '@core/api'
 import { useSessionStore } from '@core/store/session'
 import styles from './ExplorerPanel.module.css'
@@ -263,32 +263,7 @@ export default function ExplorerPanel() {
               useSessionStore.setState({ activeFile: e.node.key as string })
             }
           }}
-          icon={(props: any) => {
-            let iconName: string | undefined = ''
-            if (props.type === 'dir') {
-              iconName = props.expanded 
-                ? getIconForOpenFolder(props.name) 
-                : getIconForFolder(props.name)
-            } else {
-              iconName = getIconForFile(props.name)
-            }
-            
-            // Fallback for folders if vscode-icons-js returns empty/default
-            if (!iconName && props.type === 'dir') {
-              iconName = props.expanded ? 'default_folder_opened.svg' : 'default_folder.svg'
-            }
-            if (!iconName) {
-              iconName = 'default_file.svg'
-            }
-
-            return (
-              <img 
-                src={`https://cdn.jsdelivr.net/gh/vscode-icons/vscode-icons@master/icons/${iconName}`} 
-                alt="" 
-                style={{ width: 16, height: 16, display: 'block' }} 
-              />
-            )
-          }}
+          icon={(props: any) => renderNodeIcon(props.name ?? '', props.type === 'dir', !!props.expanded)}
           switcherIcon={(props: any) => {
             if (props.isLeaf) return <span style={{ width: 14 }} />
             return props.expanded 

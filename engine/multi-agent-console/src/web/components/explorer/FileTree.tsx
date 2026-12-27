@@ -2,7 +2,7 @@ import React, { useCallback, useRef, useState } from 'react'
 import { Tree, Input } from 'antd'
 import type { DataNode, EventDataNode } from 'antd/es/tree'
 import { DownOutlined, RightOutlined } from '@ant-design/icons'
-import { getIconForFile, getIconForFolder, getIconForOpenFolder } from 'vscode-icons-js'
+import { renderNodeIcon } from './file-icon'
 import { workspaceApi } from '@core/api'
 import { useExplorerStore } from '@core/store/explorer'
 import { ContextMenu, ContextMenuState } from './ContextMenu'
@@ -23,20 +23,6 @@ interface FileTreeProps {
   sessionId: string
   onRefresh: () => void
 }
-
-// ─── Icon renderer ────────────────────────────────────────────────────────────
-
-function resolveIcon(node: FileNode, expanded: boolean): string {
-  if (node.type === 'dir') {
-    const iconName = expanded
-      ? getIconForOpenFolder(node.name)
-      : getIconForFolder(node.name)
-    return iconName || (expanded ? 'default_folder_opened.svg' : 'default_folder.svg')
-  }
-  return getIconForFile(node.name) || 'default_file.svg'
-}
-
-const CDN = 'https://cdn.jsdelivr.net/gh/vscode-icons/vscode-icons@master/icons/'
 
 // ─── FileTree ─────────────────────────────────────────────────────────────────
 
@@ -155,14 +141,7 @@ export function FileTree({ treeData, sessionId, onRefresh }: FileTreeProps) {
     nodes.map(n => ({
       ...n,
       title: renderTitle(n),
-      icon: (props: any) => (
-        <img
-          src={`${CDN}${resolveIcon(n, !!props.expanded)}`}
-          alt=""
-          style={{ width: 16, height: 16, display: 'block', flexShrink: 0 }}
-          onError={e => { (e.target as HTMLImageElement).src = `${CDN}default_file.svg` }}
-        />
-      ),
+      icon: (props: any) => renderNodeIcon(n.name, n.type === 'dir', !!props.expanded),
       children: n.children ? decorateNodes(n.children) : undefined,
     }))
 

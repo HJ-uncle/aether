@@ -34,6 +34,10 @@ const TOOL_NAME_MAP: Record<string, string> = {
   list_skills: '列出技能',
   get_skill: '获取技能',
   run_skill_script: '运行脚本',
+  glob: '查找文件',
+  grep: '搜索内容',
+  web_fetch: '读取网页',
+  // 以下旧工具名仅用于历史会话回放兼容
   search_files: '搜索文件',
   read_url: '读取网页',
   get_weather: '获取天气',

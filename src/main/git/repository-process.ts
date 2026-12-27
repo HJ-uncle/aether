@@ -22,6 +22,8 @@ export interface RunOptions {
   signal?: AbortSignal
   beforeDispatch?: () => void
   onStderr?: (data: string) => void
+  /** 流式消费 stdout；返回 false 表示调用方已收集足够数据，立即安全中止子进程并正常 resolve。 */
+  onStdoutChunk?: (chunk: Buffer) => boolean | void
 }
 
 export interface RepositoryProcessScope {
@@ -84,6 +86,7 @@ function runDirectProcess(
   let cancelled = false
   let timedOut = false
   let overflowed = false
+  let stoppedEarly = false
   let killing = false
 
   const triggerKill = (): void => {
@@ -143,10 +146,23 @@ function runDirectProcess(
     }
 
     spawned.stdout.on('data', (chunk: Buffer) => {
+      if (stoppedEarly || overflowed || cancelled || timedOut) return
       stdoutBytes += chunk.length
       if (stdoutBytes > maxBytes) {
         overflowed = true
         triggerKill()
+        return
+      }
+      if (options.onStdoutChunk) {
+        try {
+          if (options.onStdoutChunk(chunk) === false) {
+            stoppedEarly = true
+            triggerKill()
+          }
+        } catch {
+          stoppedEarly = true
+          triggerKill()
+        }
         return
       }
       stdoutChunks.push(chunk)
@@ -194,6 +210,10 @@ function runDirectProcess(
       })
       resolveSettled()
 
+      if (stoppedEarly) {
+        resolve(stdout)
+        return
+      }
       if (overflowed) {
         reject(Object.assign(new Error('Git command output exceeded limit'), { code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER', stdout, stderr }))
         return
