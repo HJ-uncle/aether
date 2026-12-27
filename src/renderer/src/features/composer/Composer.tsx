@@ -51,6 +51,8 @@ import { ResourcePicker, type ResourceItem } from '@renderer/features/conversati
 import { ComposerThinkingSlider } from '@renderer/features/conversation/shared/ComposerOptions'
 import { ComposerPreferences } from './ComposerPreferences'
 import { ComposerWorkspace } from './ComposerWorkspace'
+import { SessionAutomationStrip } from '../automations/SessionAutomationStrip'
+import { requestedThinkingMode } from '../conversation/shared/session-request-config'
 import { NotesButton } from '../notes/NotesButton'
 import { registerNoteTarget } from '../notes/insert'
 import { openAppSettings } from '../settings/app-settings-navigation'
@@ -1309,6 +1311,16 @@ function ComposerView({
         </div>
       ) : null}
       {home ? <DraftStashPanel controller={controller} canEnqueue={false} inline /> : null}
+      {!home ? (
+        <SessionAutomationStrip
+          sessionId={controller.activeTask?.id ?? null}
+          ready={controller.ready}
+          workspacePath={controller.workspacePath}
+          agentId={controller.agentId}
+          thinkingMode={requestedThinkingMode(controller.thinkingMode)}
+          sessions={controller.tasks}
+        />
+      ) : null}
       <InputComposer
         ref={composerRef}
         className={`work-composer${draftIntent ? ' is-draft-mode' : ''}`}
