@@ -36,7 +36,20 @@ import { requestOrThrow } from '@renderer/core/engine/client'
 import { createGitClient } from '@renderer/core/git/git-client'
 import { nextConflict, type DocumentMergeConflict } from '@renderer/core/git/git-conflict-parser'
 import { captureSessionGitTarget } from '@renderer/core/git/git-target'
-import { captureSessionFileTarget, paths } from '@renderer/core/workspace/fs-client'
+import { captureSessionFileTarget, paths, readDir } from '@renderer/core/workspace/fs-client'
+import { toast } from '@renderer/core/toast'
+import { requestSessionTerminal } from '../terminal/terminal-navigation'
+import { runScriptInTerminal } from '../terminal/terminal-store'
+import {
+  buildPackageScriptHoverMarkdown,
+  detectPackageManagerFromFilenames,
+  detectPackageManagerFromPackageJson,
+  findPackageScriptAtPosition,
+  formatPackageScriptCommand,
+  isPackageJsonPath,
+  parsePackageJsonScripts,
+  type PackageManager
+} from './package-scripts'
 import { openSessionFileResource } from './resource-store'
 import {
   buildWorkspaceDefinitionRegex,
@@ -215,6 +228,70 @@ export function CodePreview({ content, name, path, sessionId, workspacePath, ori
     const target = await captureSessionFileTarget(currentSession, currentWorkspace)
     if (!paths.contains(target.root, candidate.path)) return
     openSessionFileResource(candidate.path, target, { reveal: { line: candidate.line, column: candidate.column, revision: Date.now() } })
+  }
+
+  const runPackageScript = useRef<(scriptName: string) => Promise<void>>(async () => {})
+  runPackageScript.current = async (scriptName: string): Promise<void> => {
+    const activeModel = instanceRef.current?.getModel()
+    const currentPath = latest.current.path
+    const currentName = latest.current.name
+    if (!activeModel || !isPackageJsonPath(currentPath, currentName)) return
+    const modelText = activeModel.getValue()
+    const scripts = parsePackageJsonScripts(modelText)
+    if (!scripts.some(item => item.name === scriptName)) return
+
+    const currentSession = latest.current.sessionId
+    const currentWorkspace = latest.current.workspacePath
+    const normalizedPath = currentPath.replace(/\\/g, '/')
+    const lastSlash = normalizedPath.lastIndexOf('/')
+    const packageDir = lastSlash > 0 ? currentPath.slice(0, lastSlash) : (currentWorkspace ?? undefined)
+
+    let pm: PackageManager = detectPackageManagerFromPackageJson(modelText) ?? 'npm'
+    if (!detectPackageManagerFromPackageJson(modelText) && packageDir) {
+      try {
+        const target = currentSession
+          ? await captureSessionFileTarget(currentSession, currentWorkspace)
+          : undefined
+        let cursor = packageDir
+        for (let depth = 0; depth < 6; depth++) {
+          const entries = await readDir(cursor, target).catch(() => [])
+          const detected = detectPackageManagerFromFilenames(entries.map(entry => entry.name))
+          if (detected) {
+            pm = detected
+            break
+          }
+          if (currentWorkspace && paths.relative(currentWorkspace, cursor) === '') break
+          const clean = cursor.replace(/[\\/]+$/, '')
+          const sep = Math.max(clean.lastIndexOf('/'), clean.lastIndexOf('\\'))
+          if (sep <= 0) break
+          const parent = clean.slice(0, sep)
+          if (!parent || parent === cursor || (currentWorkspace && !paths.contains(currentWorkspace, parent))) break
+          cursor = parent
+        }
+      } catch {
+        // 检测失败时安全回退 npm
+      }
+    }
+
+    const command = formatPackageScriptCommand(pm, scriptName)
+    if (!command) {
+      toast.error(`无法运行脚本「${scriptName}」：脚本名包含不支持的控制字符`)
+      return
+    }
+    const taskKey = `${(packageDir ?? '').replace(/\\/g, '/').toLowerCase()}::${scriptName}`
+    const runPromise = runScriptInTerminal({
+      title: scriptName,
+      taskKey,
+      command,
+      cwd: packageDir,
+      scopeCwd: currentWorkspace ?? packageDir,
+      sessionId: currentSession ?? undefined
+    })
+    requestSessionTerminal('reveal')
+    const started = await runPromise
+    if (!started) {
+      toast.error(`未能启动脚本「${scriptName}」，请稍后重试`)
+    }
   }
 
   const gotoDefinitionAt = useRef<(position: monaco.IPosition | null) => Promise<void>>(async () => {})
@@ -450,6 +527,15 @@ export function CodePreview({ content, name, path, sessionId, workspacePath, ori
         }
       }
     )
+    const runPackageScriptCommandId = `aether.work.runPackageScript.${targetId.replace(/[^A-Za-z0-9_-]/g, '')}`
+    const runPackageScriptCommand = monaco.editor.registerCommand(
+      runPackageScriptCommandId,
+      (_accessor: unknown, scriptName: unknown) => {
+        if (typeof scriptName === 'string' && scriptName) {
+          void runPackageScript.current(scriptName)
+        }
+      }
+    )
     const conflictLensEmitter = new monaco.Emitter<monaco.languages.CodeLensProvider>()
     const conflictCodeLensProvider: monaco.languages.CodeLensProvider = {
       onDidChange: conflictLensEmitter.event,
@@ -540,10 +626,19 @@ export function CodePreview({ content, name, path, sessionId, workspacePath, ori
     const hoverProvider = monaco.languages.registerHoverProvider('*', {
       provideHover: async (model, position, token) => {
         if (instance.getModel() !== model || !latest.current.active) return null
+        const currentPath = latest.current.path
+        if (isPackageJsonPath(currentPath, latest.current.name)) {
+          const scriptEntry = findPackageScriptAtPosition(model.getValue(), position.lineNumber, position.column)
+          if (scriptEntry) {
+            return {
+              range: scriptEntry.entryRange,
+              contents: [buildPackageScriptHoverMarkdown(scriptEntry, runPackageScriptCommandId)]
+            }
+          }
+        }
         const wordInfo = model.getWordAtPosition(position)
         const word = wordInfo?.word?.trim()
         if (!word || word.length < 2) return null
-        const currentPath = latest.current.path
         const cacheKey = `${currentPath}:${word}:${model.getVersionId()}`
         const cached = hoverCache.get(cacheKey)
         const toRange = (): monaco.IRange => ({
@@ -720,7 +815,7 @@ export function CodePreview({ content, name, path, sessionId, workspacePath, ori
       container.removeEventListener('keydown', menuKey, true); container.removeEventListener('pointerdown', menuPointer, true)
       menuOpening.dispose(); pluginMenuContext.current = null
       clearTimeout(selectionTimer)
-      selection.dispose(); contentChanged.dispose(); mouseDown.dispose(); hoverProvider.dispose(); conflictCodeLens.dispose(); conflictLensEmitter.dispose(); resolveConflictCommand.dispose(); hoverCache.clear(); hoverCacheRef.current = null; enabled.reset(); unwatchTheme(); unwatchOptions()
+      selection.dispose(); contentChanged.dispose(); mouseDown.dispose(); hoverProvider.dispose(); conflictCodeLens.dispose(); conflictLensEmitter.dispose(); resolveConflictCommand.dispose(); runPackageScriptCommand.dispose(); hoverCache.clear(); hoverCacheRef.current = null; enabled.reset(); unwatchTheme(); unwatchOptions()
       conflictLensRefreshRef.current = null
       mergeDecorationsRef.current?.clear()
       mergeDecorationsRef.current = null
