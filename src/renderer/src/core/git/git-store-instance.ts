@@ -22,7 +22,9 @@ import type {
   GitLogQuery,
   GitRemote,
   GitRemoteBranchInfo,
-  GitResult
+  GitResult,
+  GitStatusTruncatedReason,
+  GitUntrackedMode
 } from '@shared/git-types'
 import { createGitClient, gitAddSshKey } from './git-client'
 import { createGitQueryLane } from './git-query-lane'
@@ -114,6 +116,12 @@ export interface GitStoreState {
   }[]
   /** 是否已针对当前 root 成功拉取过（旧 UI 据此区分「加载中」与「空态」） */
   loaded: boolean
+  /** 本次状态是否因仓库文件过多而触发了截断/目录折叠降级 */
+  statusTruncated: boolean
+  statusTruncatedReason: GitStatusTruncatedReason | undefined
+  statusTruncatedLimit: number | undefined
+  statusUntrackedMode: GitUntrackedMode | undefined
+  transientTruncation: boolean
 }
 
 function emptyState(): GitStoreState {
@@ -165,7 +173,12 @@ function emptyState(): GitStoreState {
     timelineError: '',
     status: null,
     legacyCommits: [],
-    loaded: false
+    loaded: false,
+    statusTruncated: false,
+    statusTruncatedReason: undefined,
+    statusTruncatedLimit: undefined,
+    statusUntrackedMode: undefined,
+    transientTruncation: false
   }
 }
 export interface GitStoreOptions {
@@ -564,6 +577,8 @@ export function createGitStore(options: GitStoreOptions = {}) {
     selectedConnection = connectionIdentity()
     // A previous endpoint may use the exact same absolute path. None of its
     // repository metadata or in-flight results belongs to this selection.
+    activeStatusAbort?.abort()
+    activeStatusAbort = null
     inflight = null
     lane.invalidate()
     headOid = undefined
@@ -596,6 +611,14 @@ export function createGitStore(options: GitStoreOptions = {}) {
 
   // ==================== 刷新 ====================
 
+  let activeStatusAbort: AbortController | null = null
+
+  function isAbortError(error: unknown): boolean {
+    if (!error || typeof error !== 'object') return false
+    const err = error as { name?: unknown; code?: unknown; message?: unknown }
+    return err.name === 'AbortError' || err.code === 'ABORT_ERR' || /已取消|aborted|cancelled/i.test(String(err.message ?? ''))
+  }
+
   /** Identical observers share one refresh. Writes and explicit invalidations advance the revision. */
   function refreshGit(root: string | null, options: { background?: boolean } = {}): Promise<void> {
     wireConnection()
@@ -606,12 +629,20 @@ export function createGitStore(options: GitStoreOptions = {}) {
     const target = captureGitTarget()
     if (inflight && inflightRevision === lane.revision) {
       if (background || !backgroundFlight) return inflight
-      // A foreground save can arrive after the poll has already sampled the index.
+      // A foreground save/manual retry preempts a slow in-flight background poll.
+      activeStatusAbort?.abort()
+      activeStatusAbort = null
       lane.invalidate()
+    } else if (!background && activeStatusAbort) {
+      activeStatusAbort.abort()
+      activeStatusAbort = null
     }
+    const statusAbort = new AbortController()
+    activeStatusAbort = statusAbort
     backgroundFlight = background
     inflightRevision = lane.revision
-    const run = doRefresh(target, background).finally(() => {
+    const run = doRefresh(target, background, statusAbort.signal).finally(() => {
+      if (activeStatusAbort === statusAbort) activeStatusAbort = null
       if (inflight === run) inflight = null
     })
     inflight = run
@@ -621,14 +652,18 @@ export function createGitStore(options: GitStoreOptions = {}) {
   async function readStatus(
     _target: GitTarget,
     capturedClient: ScopedGitClient,
-    mode: 'complete' | 'tracked' = 'complete'
+    mode: 'complete' | 'tracked' = 'complete',
+    signal?: AbortSignal,
+    preempt = false
   ) {
-    return mode === 'tracked' ? capturedClient.gitStatus({ mode: 'tracked' }) : capturedClient.gitStatus()
+    return mode === 'tracked'
+      ? capturedClient.gitStatus({ mode: 'tracked', signal, preempt })
+      : capturedClient.gitStatus({ mode: 'complete', signal, preempt })
   }
 
-  async function doRefresh(target: GitTarget, background: boolean): Promise<void> {
+  async function doRefresh(target: GitTarget, background: boolean, signal?: AbortSignal): Promise<void> {
     const revision = lane.revision
-    const current = (): boolean => sameGitTarget(target) && revision === lane.revision
+    const current = (): boolean => !signal?.aborted && sameGitTarget(target) && revision === lane.revision
     let headChanged = false
     const nextCwd = target.cwd
     const previousBranch = state.branch
@@ -654,7 +689,7 @@ export function createGitStore(options: GitStoreOptions = {}) {
         if (!background && !state.loaded && snapshotClient.supportsTrackedFastPath()) {
           const fastRes = await lane.schedule(() => {
             assertGitTarget(target)
-            return current() ? readStatus(target, snapshotClient, 'tracked') : Promise.resolve(undefined)
+            return current() ? readStatus(target, snapshotClient, 'tracked', signal, true) : Promise.resolve(undefined)
           }, false)
           if (fastRes && current() && fastRes.success && fastRes.isRepo === true) {
             const fastFiles = fastRes.files ?? []
@@ -688,7 +723,7 @@ export function createGitStore(options: GitStoreOptions = {}) {
         }
         const statusRes = await lane.schedule(() => {
           assertGitTarget(target)
-          return current() ? readStatus(target, snapshotClient, 'complete') : Promise.resolve(undefined)
+          return current() ? readStatus(target, snapshotClient, 'complete', signal, !background) : Promise.resolve(undefined)
         }, background)
         if (!statusRes) return
         if (!current()) return
@@ -752,6 +787,11 @@ export function createGitStore(options: GitStoreOptions = {}) {
           ...(!isRepo && state.isRepo ? { stashes: [], commits: [], legacyCommits: [], logLoaded: false,
             logLoading: false, logLoadingMore: false, logError: '' } : {}),
           loaded: true,
+          statusTruncated: Boolean(statusRes.truncated),
+          statusTruncatedReason: statusRes.truncated ? statusRes.truncatedReason : undefined,
+          statusTruncatedLimit: statusRes.truncated ? statusRes.truncatedLimit : undefined,
+          statusUntrackedMode: statusRes.untrackedMode,
+          transientTruncation: Boolean(statusRes.transientTruncation),
           errorMessage: '',
           errorCode: undefined
         }
@@ -800,6 +840,7 @@ export function createGitStore(options: GitStoreOptions = {}) {
       if (state.isRepo && (state.logLoaded || state.logLoading))
         void reloadLog(Math.max(50, state.commits.length))
     } catch (error) {
+      if (signal?.aborted || isAbortError(error)) return
       const failure = gitFailure(error)
       const message = failure.error || '获取变更失败'
       if (current() && (state.errorMessage !== message || state.errorCode !== failure.errorCode))

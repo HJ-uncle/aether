@@ -1,4 +1,5 @@
 import type { StreamEvent } from '@shared/ipc'
+import { isTerminalGitErrorCode } from '@shared/git-error-state'
 import type { GitStore } from './git-store-instance'
 import { onSnapshot, onStreamEvent } from '../engine/client'
 import { getEngineSource, isEngineReady } from '../engine/source'
@@ -47,6 +48,27 @@ export function wireGitStoreLiveSync(options: {
   const { store } = options
   let disposed = false
   let initialTimer: ReturnType<typeof setTimeout> | null = null
+  let watchedCwd: string | null = null
+  let watchActive = false
+
+  const syncDotGitWatcher = (): void => {
+    const nextCwd = eligible() ? options.cwd() : null
+    if (nextCwd === watchedCwd) return
+    const previous = watchedCwd
+    watchedCwd = nextCwd
+    watchActive = false
+    if (previous) void window.aether?.git?.watchStop?.(previous)
+    if (nextCwd && window.aether?.git?.watchStart) {
+      void window.aether.git.watchStart(nextCwd).then((res) => {
+        if (!disposed && watchedCwd === nextCwd) {
+          watchActive = Boolean(res?.success)
+        }
+      }).catch(() => {
+        if (watchedCwd === nextCwd) watchActive = false
+      })
+    }
+  }
+
   const eligible = (): boolean => !disposed && document.visibilityState !== 'hidden' && options.eligible()
   const scheduler = createGitSyncScheduler({
     target: options.target,
@@ -59,10 +81,19 @@ export function wireGitStoreLiveSync(options: {
       return Boolean(state.operation || state.committing || state.loaded && state.loading || repository?.pending || repository?.phase === 'running')
     },
     refresh: async () => {
+      syncDotGitWatcher()
       const before = store.getGitState().status
       await store.refreshGit(options.cwd(), { background: true })
       const after = store.getGitState()
-      return { changed: before !== after.status, failed: Boolean(after.errorMessage) }
+      const failed = Boolean(after.errorMessage)
+      return {
+        changed: before !== after.status,
+        failed,
+        terminal: failed && isTerminalGitErrorCode(after.errorCode),
+        timeout: failed && after.errorCode === 'git-timeout',
+        truncated: Boolean(after.statusTruncated && !after.transientTruncation),
+        eventDriven: watchActive
+      }
     }
   })
   const wake = (): void => {
@@ -71,6 +102,7 @@ export function wireGitStoreLiveSync(options: {
       clearTimeout(initialTimer)
       initialTimer = null
     }
+    syncDotGitWatcher()
     if (eligible()) store.startGitAutoFetch()
     else store.stopGitAutoFetch()
     scheduler.wake()
@@ -79,8 +111,7 @@ export function wireGitStoreLiveSync(options: {
   const disposeStream = onStreamEvent(event => {
     if (eligible() && gitStreamInvalidates(event, options.matchesSession)) scheduler.changed()
   })
-  const initialCwd = options.cwd()
-  if (initialCwd) void window.aether?.git?.watchStart?.(initialCwd)
+  syncDotGitWatcher()
   const disposeDotGit = window.aether?.git?.onRepoChanged?.((payload) => {
     const currentCwd = options.cwd()
     if (!currentCwd || !eligible()) return
@@ -119,7 +150,11 @@ export function wireGitStoreLiveSync(options: {
     unsubscribe?.()
     disposeStream()
     disposeDotGit?.()
-    if (initialCwd) void window.aether?.git?.watchStop?.(initialCwd)
+    if (watchedCwd) {
+      void window.aether?.git?.watchStop?.(watchedCwd)
+      watchedCwd = null
+    }
+    watchActive = false
     disposeSnapshot()
     document.removeEventListener('visibilitychange', wake)
     window.removeEventListener('focus', wake)

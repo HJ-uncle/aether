@@ -23,7 +23,6 @@ import type {
   GitBranchInfo,
   GitBranchInfoResult,
   GitBranchListResult,
-  GitChangeType,
   GitCommitFileChange,
   GitCommitInfoResult,
   GitCommitRef,
@@ -31,7 +30,6 @@ import type {
   GitConflictSideAuthor,
   GitDiffResult,
   GitDivergenceResult,
-  GitFileChange,
   GitFileHistoryEntry,
   GitFileHistoryResult,
   GitHeadFileResult,
@@ -47,13 +45,16 @@ import type {
   GitStashEntry,
   GitStashListResult,
   GitStatusMode,
+  GitStatusOptions,
   GitStatusResult,
+  GitStatusTruncatedReason,
   GitSuggestMessageResult,
   GitTagListResult,
+  GitUntrackedMode,
   GitUserListResult,
   GitUserResult
 } from '../../shared/git-types'
-import { classifyGitError, gitErrorMessage } from '../../shared/git-error-state'
+import { classifyGitError, classifyGitFailureCode, gitErrorMessage } from '../../shared/git-error-state'
 import { assertAllowed } from '../fs/file-service'
 import { gitProcessEnvironment, resolveGitExecutable } from './git-resolver'
 import { hardenGitArgs } from './git-security'
@@ -64,6 +65,8 @@ import { fillStatusStats } from './status-stats'
 import { gitCommandTimeoutMs, withGitLockRetry } from './git-retry'
 import { executeEnhancedSync } from './git-sync-helper'
 import { recordGitOutput } from './git-output-log'
+import { resolveDotGitDir } from './git-dotgit-watcher'
+import { DEFAULT_STATUS_ENTRY_LIMIT, StreamingPorcelainV2Parser, isGitIndexLocked } from './status-stream'
 
 
 
@@ -277,7 +280,7 @@ function toFriendlyMessage(error: unknown): string {
 function fail(error: unknown): GitResult {
   const raw = toMessage(error)
   const metadata = repositoryFailureMetadata(error)
-  const errorCode = classifyGitError(metadata.errorCode, raw)
+  const errorCode = classifyGitFailureCode(metadata.errorCode, raw)
   return {
     success: false,
     error: errorCode ? gitErrorMessage(errorCode) : toFriendlyMessage(error),
@@ -298,15 +301,42 @@ function workspaceUnavailable(): GitStatusResult {
  * 运行一次 git，返回 stdout。非零退出抛错（错误上带 stderr），
  * 由调用方包成 GitResult 信封。
  */
-async function runGit(cwd: string, args: string[]): Promise<string>{
+async function runGit(cwd: string, args: string[], signal?: AbortSignal): Promise<string>{
   const timeoutMs = gitCommandTimeoutMs(args)
   const startedAt = Date.now()
   try {
     const out = await withGitLockRetry(() =>
-      mainGitProcessScope().run(resolveGitExecutable(), hardenGitArgs(args), {cwd,env:gitProcessEnvironment(),timeoutMs,maxBytes:GIT_MAX_BUFFER})
+      mainGitProcessScope().run(resolveGitExecutable(), hardenGitArgs(args), {cwd,env:gitProcessEnvironment(),timeoutMs,maxBytes:GIT_MAX_BUFFER,signal})
     )
     recordGitOutput({ cwd, args, durationMs: Date.now() - startedAt, ok: true })
     return out
+  } catch (error) {
+    recordGitOutput({ cwd, args, durationMs: Date.now() - startedAt, ok: false, stderr: toMessage(error) })
+    throw error
+  }
+}
+
+/** 流式消费 stdout 的 git 调用（用于 status -z 增量解析与提前截断） */
+async function runGitStreaming(
+  cwd: string,
+  args: string[],
+  onStdoutChunk: (chunk: Buffer) => boolean | void,
+  signal?: AbortSignal
+): Promise<void> {
+  const timeoutMs = gitCommandTimeoutMs(args)
+  const startedAt = Date.now()
+  try {
+    await withGitLockRetry(() =>
+      mainGitProcessScope().run(resolveGitExecutable(), hardenGitArgs(args), {
+        cwd,
+        env: gitProcessEnvironment(),
+        timeoutMs,
+        maxBytes: GIT_MAX_BUFFER,
+        signal,
+        onStdoutChunk
+      })
+    )
+    recordGitOutput({ cwd, args, durationMs: Date.now() - startedAt, ok: true })
   } catch (error) {
     recordGitOutput({ cwd, args, durationMs: Date.now() - startedAt, ok: false, stderr: toMessage(error) })
     throw error
@@ -349,11 +379,12 @@ function isWorkspacePath(root: string, relativePath: string | undefined): boolea
 
 // ==================== 状态与 diff ====================
 
-async function isGitRepo(cwd: string): Promise<boolean> {
+async function isGitRepo(cwd: string, signal?: AbortSignal): Promise<boolean> {
   try {
-    const out = await runGit(cwd, ['rev-parse', '--is-inside-work-tree'])
+    const out = await runGit(cwd, ['rev-parse', '--is-inside-work-tree'], signal)
     return out.trim() === 'true'
   } catch (error) {
+    if ((error as { code?: unknown })?.code === 'ABORT_ERR') throw error
     // A normal non-repository response is expected here. A missing Git
     // executable is an environment failure and must not be misreported as a
     // directory that merely needs `git init`.
@@ -382,46 +413,115 @@ export async function init(cwd: string): Promise<GitResult>{
   }, false, true)
 }
 
-/** porcelain XY 状态码 → 变更类型 */
-function mapChangeType(code: string | undefined): GitChangeType | null {
-  switch (code) {
-    case '.':
-    case undefined:
-      return null
-    case 'A':
-      return 'added'
-    case 'D':
-      return 'deleted'
-    case 'R':
-      return 'renamed'
-    case 'C':
-      return 'copied'
-    default:
-      return 'modified'
-  }
+const inFlightStatus = new Map<string, Promise<GitStatusResult>>()
+const activeStatusControllers = new Map<string, AbortController>()
+
+function normalizedStatusCwd(cwd: string): string {
+  const resolved = resolveCwd(cwd)
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved
 }
 
-const inFlightStatus = new Map<string, Promise<GitStatusResult>>()
+/** 抢占取消指定目录正在执行的本地 status 子进程（Last-Write-Wins）。 */
+export function cancelStatus(cwd: string): GitResult {
+  try {
+    const normalized = normalizedStatusCwd(cwd)
+    for (const mode of ['complete', 'tracked'] as const) {
+      const key = `${mode}:${normalized}`
+      const controller = activeStatusControllers.get(key)
+      if (controller) {
+        activeStatusControllers.delete(key)
+        controller.abort()
+      }
+      inFlightStatus.delete(key)
+    }
+    return { success: true }
+  } catch (error) {
+    return fail(error)
+  }
+}
 
 /**
  * 读取工作区状态：
  * - `mode: 'tracked'`（快车道）：跳过全目录 `--untracked-files=all` 扫描与逐文件行数统计，几十毫秒返回分支与已追踪变更；
- * - `mode: 'complete'`（默认）：完整 `--untracked-files=all` + numstat + 合并状态。
+ * - `mode: 'complete'`（默认）：流式 `--porcelain=v2 -z` + 条目/输出上限保护，超限时自动降级为 `--untracked-files=normal` 折叠目录。
  */
-export async function status(cwd: string, options?: { mode?: GitStatusMode }): Promise<GitStatusResult>{
+export async function status(
+  cwd: string,
+  options?: GitStatusOptions & { preempt?: boolean }
+): Promise<GitStatusResult>{
   const mode: GitStatusMode = options?.mode === 'tracked' ? 'tracked' : 'complete'
-  const normalizedCwd = process.platform === 'win32' ? resolveCwd(cwd).toLowerCase() : resolveCwd(cwd)
+  const untrackedMode: GitUntrackedMode =
+    options?.untrackedMode ?? (mode === 'tracked' ? 'no' : 'all')
+  const entryLimit =
+    typeof options?.entryLimit === 'number' && Number.isFinite(options.entryLimit) && options.entryLimit >= 0
+      ? Math.floor(options.entryLimit)
+      : DEFAULT_STATUS_ENTRY_LIMIT
+  const normalizedCwd = normalizedStatusCwd(cwd)
   const key = `${mode}:${normalizedCwd}`
-  const existing = inFlightStatus.get(key)
-  if (existing) return existing
-  const pending = runStatus(cwd, mode).finally(() => {
+  const isCustomQuery = options?.untrackedMode !== undefined || options?.entryLimit !== undefined
+  if (options?.preempt) {
+    activeStatusControllers.get(key)?.abort()
+    activeStatusControllers.delete(key)
+    inFlightStatus.delete(key)
+  } else if (!isCustomQuery) {
+    const existing = inFlightStatus.get(key)
+    if (existing) return existing
+  }
+  const controller = new AbortController()
+  activeStatusControllers.set(key, controller)
+  const pending = runStatus(cwd, mode, untrackedMode, entryLimit, controller.signal).finally(() => {
+    if (activeStatusControllers.get(key) === controller) activeStatusControllers.delete(key)
     if (inFlightStatus.get(key) === pending) inFlightStatus.delete(key)
   })
-  inFlightStatus.set(key, pending)
+  if (!isCustomQuery) inFlightStatus.set(key, pending)
   return pending
 }
 
-async function runStatus(cwd: string, mode: GitStatusMode): Promise<GitStatusResult>{
+function classifyStatusOverflowReason(error: unknown): GitStatusTruncatedReason | null {
+  const code = (error as { code?: unknown } | null)?.code
+  const message = toMessage(error)
+  if (code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' || /output exceeded limit/i.test(message)) {
+    return 'output-limit'
+  }
+  if (code === 'ETIMEDOUT' || /timed out/i.test(message)) {
+    return 'timeout'
+  }
+  return null
+}
+
+async function executeStreamingStatus(
+  root: string,
+  untrackedMode: GitUntrackedMode,
+  entryLimit: number,
+  signal: AbortSignal
+) {
+  const parser = new StreamingPorcelainV2Parser((filePath) => isWorkspacePath(root, filePath), entryLimit)
+  await runGitStreaming(
+    root,
+    [
+      '-c',
+      'status.relativePaths=true',
+      'status',
+      '--porcelain=v2',
+      '-z',
+      '--branch',
+      '--show-stash',
+      `--untracked-files=${untrackedMode}`,
+      '--renames'
+    ],
+    (chunk) => parser.pushChunk(chunk),
+    signal
+  )
+  return parser.finish()
+}
+
+async function runStatus(
+  cwd: string,
+  mode: GitStatusMode,
+  requestedUntrackedMode: GitUntrackedMode,
+  entryLimit: number,
+  signal: AbortSignal
+): Promise<GitStatusResult>{
   return withMainGitOperation(cwd, async () => {
   const root = resolveCwd(cwd)
   try {
@@ -432,90 +532,70 @@ async function runStatus(cwd: string, mode: GitStatusMode): Promise<GitStatusRes
   }
   let repository = false
   try {
-    repository = await isGitRepo(root)
+    repository = await isGitRepo(root, signal)
   } catch (error) {
     return fail(error) as GitStatusResult
   }
   if (!repository) {
     return { success: true, isRepo: false, files: [], phase: mode }
   }
+  const lockedBefore = isGitIndexLocked(root)
   try {
-    const untrackedArg = mode === 'tracked' ? '--untracked-files=no' : '--untracked-files=all'
-    const out = await runGit(root, ['-c', 'status.relativePaths=true', 'status', '--porcelain=v2', '--branch', '--show-stash', untrackedArg, '--renames'])
-    const files: GitFileChange[] = []
+    let effectiveUntrackedMode: GitUntrackedMode = requestedUntrackedMode
+    let truncated = false
+    let truncatedReason: GitStatusTruncatedReason | undefined
+    let parsed: Awaited<ReturnType<typeof executeStreamingStatus>>
 
-    for (const line of out.split('\n')) {
-      if (!line) continue
-      const kind = line[0]
-      if (kind === '1' || kind === '2') {
-        // 普通条目 / 重命名条目。重命名行多一个 score 字段，路径起点不同，tab 后是原路径
-        const parts = line.split(' ')
-        const xy = parts[1] ?? '..'
-        const tabParts = kind === '2' ? line.split('\t') : null
-        const filePath = kind === '2' ? tabParts?.[0].split(' ').slice(9).join(' ') : parts.slice(8).join(' ')
-        const oldPath = kind === '2' ? tabParts?.[1] : undefined
-        if (!filePath) continue
-        // A nested workspace can receive parent-repository status entries
-        // such as `../../../package.json`; never expose those outside paths.
-        if (!isWorkspacePath(root, filePath)) continue
-        const stagedChange = mapChangeType(xy[0])
-        const unstagedChange = mapChangeType(xy[1])
-        files.push({
-          path: filePath,
-          oldPath: oldPath && isWorkspacePath(root, oldPath) ? oldPath : undefined,
-          changeType: unstagedChange ?? stagedChange ?? 'modified',
-          staged: stagedChange !== null,
-          stagedChange,
-          unstagedChange,
-          binary: false,
-          additions: 0,
-          deletions: 0
-        })
-      } else if (kind === 'u') {
-        // 未合并（冲突）行：XY 之后还有 submodule/mode 字段，路径从第 11 字段起。
-        // 冲突条目处于 stage 1/2/3 而非 stage 0，绝不能标记为 staged，否则会被归入暂存组且点“标记为已解决”会反向取消暂存。
-        const parts = line.split(' ')
-        const xy = parts[1] ?? '..'
-        const filePath = parts.slice(10).join(' ')
-        if (!filePath) continue
-        if (!isWorkspacePath(root, filePath)) continue
-        const changeType = mapChangeType(xy[1]) ?? mapChangeType(xy[0]) ?? 'modified'
-        files.push({
-          path: filePath,
-          changeType,
-          staged: false,
-          stagedChange: null,
-          unstagedChange: changeType,
-          conflict: true,
-          binary: false,
-          additions: 0,
-          deletions: 0
-        })
-      } else if (kind === '?') {
-        const filePath = line.slice(2)
-        if (!filePath) continue
-        if (!isWorkspacePath(root, filePath)) continue
-        files.push({
-          path: filePath,
-          changeType: 'untracked',
-          staged: false,
-          stagedChange: null,
-          unstagedChange: 'untracked',
-          binary: false,
-          additions: 0,
-          deletions: 0
-        })
+    try {
+      parsed = await executeStreamingStatus(root, effectiveUntrackedMode, entryLimit, signal)
+      if (parsed.hitEntryLimit) {
+        truncated = true
+        truncatedReason = 'entry-limit'
+        if (effectiveUntrackedMode === 'all') {
+          effectiveUntrackedMode = 'normal'
+          parsed = await executeStreamingStatus(root, effectiveUntrackedMode, entryLimit, signal)
+        }
       }
+    } catch (error) {
+      const reason = classifyStatusOverflowReason(error)
+      if (!reason || effectiveUntrackedMode !== 'all' || signal.aborted) {
+        throw error
+      }
+      truncated = true
+      truncatedReason = reason
+      effectiveUntrackedMode = 'normal'
+      parsed = await executeStreamingStatus(root, effectiveUntrackedMode, entryLimit, signal)
     }
 
+    const { files, branchInfo, headOid, stashCount } = parsed
     if (mode === 'complete') {
-      await fillStatusStats(root, files, args => runGit(root, args))
+      await fillStatusStats(
+        root,
+        files,
+        (args) => runGit(root, args, signal),
+        { skipUntracked: truncated || effectiveUntrackedMode !== 'all' }
+      )
     }
     const mergeState = await readMergeState(root)
-    return { success: true, isRepo: true, files, phase: mode, ...mergeState,
-      branchInfo: parseBranchInfo(out),
-      headOid: /^# branch\.oid (\S+)/m.exec(out)?.[1],
-      stashCount: Number(/^# stash (\d+)/m.exec(out)?.[1] ?? 0)
+    const transientTruncation = truncated ? (lockedBefore || isGitIndexLocked(root)) : undefined
+    return {
+      success: true,
+      isRepo: true,
+      files,
+      phase: mode,
+      ...mergeState,
+      branchInfo,
+      headOid,
+      stashCount,
+      untrackedMode: effectiveUntrackedMode,
+      ...(truncated
+        ? {
+            truncated: true,
+            truncatedReason,
+            ...(entryLimit > 0 ? { truncatedLimit: entryLimit } : {}),
+            ...(transientTruncation ? { transientTruncation: true } : {})
+          }
+        : {})
     }
   } catch (error) {
     return fail(error)
@@ -524,8 +604,23 @@ async function runStatus(cwd: string, mode: GitStatusMode): Promise<GitStatusRes
   }, true, false)
 }
 
-/** 合并状态：MERGE_HEAD 存在即合并中，顺带读出 git 自动生成的 MERGE_MSG */
+/** 合并状态：优先零子进程直读 .git/MERGE_HEAD 与 MERGE_MSG，找不到 .git 时回退 CLI */
 async function readMergeState(cwd: string): Promise<{ merging: boolean; mergeMessage?: string }> {
+  const dotGit = resolveDotGitDir(cwd)
+  if (dotGit) {
+    if (!existsSync(path.join(dotGit, 'MERGE_HEAD'))) return { merging: false }
+    try {
+      const content = await readFile(path.join(dotGit, 'MERGE_MSG'), 'utf8')
+      const message = content
+        .split('\n')
+        .filter((line) => !line.startsWith('#'))
+        .join('\n')
+        .trimEnd()
+      return { merging: true, mergeMessage: message || undefined }
+    } catch {
+      return { merging: true }
+    }
+  }
   try {
     await runGit(cwd, ['rev-parse', '-q', '--verify', 'MERGE_HEAD'])
   } catch {

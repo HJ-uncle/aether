@@ -51,7 +51,8 @@ export async function withMainGitOperation<T>(
           options.input === undefined &&
           !options.signal &&
           !options.beforeDispatch &&
-          !options.onStderr
+          !options.onStderr &&
+          !options.onStdoutChunk
         ) {
           const delegated = backgroundUtilitySupervisor.execGitReadOnly(file, args, {
             cwd: options.cwd,

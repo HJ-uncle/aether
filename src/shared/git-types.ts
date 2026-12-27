@@ -144,6 +144,12 @@ export type GitErrorCode =
   | 'workspace-unavailable'
   /** Git itself is not available on the selected execution host. */
   | 'git-not-installed'
+  /** Git status output or entry count exceeded safe bounds even after fallback. */
+  | 'status-limit-exceeded'
+  /** Git command timed out. */
+  | 'git-timeout'
+  /** Git safe.directory ownership check failed. */
+  | 'dubious-ownership'
 export interface GitLeaseState { busy: boolean; recoverable: boolean; generation?: string; reason?: string }
 export interface GitLeaseResult extends GitResult { lease?: GitLeaseState }
 
@@ -177,6 +183,16 @@ export interface GitDivergenceResult extends GitResult {
 }
 
 export type GitStatusMode = 'complete' | 'tracked'
+export type GitUntrackedMode = 'all' | 'normal' | 'no'
+export type GitStatusTruncatedReason = 'entry-limit' | 'output-limit' | 'timeout'
+
+export interface GitStatusOptions {
+  mode?: GitStatusMode
+  /** Override untracked file scanning strategy; defaults to 'all' for complete mode and 'no' for tracked mode. */
+  untrackedMode?: GitUntrackedMode
+  /** Override streaming status entry cutoff; 0 disables entry-limit cutoff. */
+  entryLimit?: number
+}
 
 export interface GitStatusResult extends GitResult {
   /** Optional porcelain snapshot; older engines require separate reads. */
@@ -192,6 +208,16 @@ export interface GitStatusResult extends GitResult {
   merging?: boolean
   /** 合并中时 git 自动写入的提交信息（.git/MERGE_MSG 正文，已去除 # 注释行） */
   mergeMessage?: string
+  /** 是否因仓库文件过多或输出超限而触发了截断/降级 */
+  truncated?: boolean
+  /** 触发截断/降级的原因 */
+  truncatedReason?: GitStatusTruncatedReason
+  /** 触发条目截断时的上限值 */
+  truncatedLimit?: number
+  /** 本次实际采用的未跟踪文件扫描模式 */
+  untrackedMode?: GitUntrackedMode
+  /** 是否因 .git/index.lock 瞬态锁导致超限（瞬态情况不应进入持久大仓降级态） */
+  transientTruncation?: boolean
 }
 
 /** 忽略状态查询结果 */

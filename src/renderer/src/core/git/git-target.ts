@@ -2,7 +2,7 @@ import { hasEncodedPathTraversal, normalizeRelativeDotSegments } from '@shared/p
 import type { EngineRequestInput } from '@shared/ipc'
 import { request, requestOrThrow } from '../engine/client'
 import type { GitResult } from '@shared/git-types'
-import { classifyGitError, gitErrorMessage } from '@shared/git-error-state'
+import { classifyGitFailureCode, gitErrorMessage } from '@shared/git-error-state'
 import {
   assertEngineSource,
   getEngineSource,
@@ -38,7 +38,7 @@ export class GitRequestError extends Error {
 }
 export function gitFailure(value: unknown, message = 'Git 操作失败'): GitResult {
   const normalize = (failure: GitResult): GitResult => {
-    const classified = classifyGitError(failure.errorCode, failure.error || '')
+    const classified = classifyGitFailureCode(failure.errorCode, failure.error || '')
     return classified
       ? { ...failure, error: gitErrorMessage(classified), errorCode: classified }
       : failure
@@ -52,11 +52,14 @@ export function gitFailure(value: unknown, message = 'Git 操作失败'): GitRes
     'clone-cancelled',
     'git-busy',
     'workspace-unavailable',
-    'git-not-installed'
+    'git-not-installed',
+    'status-limit-exceeded',
+    'git-timeout',
+    'dubious-ownership'
   ]
   const rawError = typeof item?.error === 'string' ? item.error : value instanceof Error ? value.message : message
   const knownCode = item?.errorCode && codes.includes(item.errorCode) ? item.errorCode : undefined
-  const classified = classifyGitError(knownCode, rawError)
+  const classified = classifyGitFailureCode(knownCode, rawError)
   return { success: false, error: classified ? gitErrorMessage(classified) : rawError,
     ...(item?.executionDisposition === 'not_started' || item?.executionDisposition === 'may_have_effects'
       ? { executionDisposition: item.executionDisposition } : {}),
@@ -206,13 +209,16 @@ async function verifyBinding(target: GitTarget): Promise<void> {
   }
   assertGitTarget(target)
 }
-async function scopedRequest<T>(target: GitTarget, input: EngineRequestInput): Promise<T> {
+async function scopedRequest<T>(target: GitTarget, input: EngineRequestInput, signal?: AbortSignal): Promise<T> {
+  if (signal?.aborted) throw Object.assign(new Error('Git 请求已取消'), { name: 'AbortError', code: 'ABORT_ERR' })
   await verifyBinding(target)
+  if (signal?.aborted) throw Object.assign(new Error('Git 请求已取消'), { name: 'AbortError', code: 'ABORT_ERR' })
   const result = await request<T>({
     ...input,
     expectedEngine: target.expectedEngine,
     toolProfile: 'general'
-  })
+  }, signal ? { signal } : undefined)
+  if (signal?.aborted) throw Object.assign(new Error('Git 请求已取消'), { name: 'AbortError', code: 'ABORT_ERR' })
   await verifyBinding(target)
   if (!result.ok) throw new GitRequestError(Object.freeze(gitFailure(result.data, result.message || 'Git 请求失败')))
   return result.data as T
@@ -220,7 +226,8 @@ async function scopedRequest<T>(target: GitTarget, input: EngineRequestInput): P
 export async function gitRead<T>(
   target: GitTarget,
   op: string,
-  query: Record<string, string | undefined> = {}
+  query: Record<string, string | undefined> = {},
+  signal?: AbortSignal
 ): Promise<T> {
   const startedAt = Date.now()
   try {
@@ -228,17 +235,19 @@ export async function gitRead<T>(
       method: 'GET',
       path: `/git/${op}`,
       query: { ...query, sessionId: target.sessionId, cwd: target.cwd, expectedRoot: target.root, bindingEpoch: target.bindingEpoch }
-    })
+    }, signal)
     recordRendererGitOutput({ cwd: target.root || target.cwd, command: `git ${op}`, durationMs: Date.now() - startedAt, ok: true })
     return res
   } catch (error) {
-    recordRendererGitOutput({
-      cwd: target.root || target.cwd,
-      command: `git ${op}`,
-      durationMs: Date.now() - startedAt,
-      ok: false,
-      stderr: error instanceof Error ? error.message : String(error)
-    })
+    if (!signal?.aborted) {
+      recordRendererGitOutput({
+        cwd: target.root || target.cwd,
+        command: `git ${op}`,
+        durationMs: Date.now() - startedAt,
+        ok: false,
+        stderr: error instanceof Error ? error.message : String(error)
+      })
+    }
     throw error
   }
 }

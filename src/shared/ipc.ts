@@ -149,6 +149,7 @@ export const IPC = {
     /** 版本控制（IDE 自己跑 git；全部返回 { success, error? } 信封，见 git-types.ts） */
     gitInit: 'git:init',
     gitStatus: 'git:status',
+    gitCancelStatus: 'git:cancel-status',
     gitLeaseStatus: 'git:lease-status',
     gitRecoverLease: 'git:recover-lease',
     gitOutputList: 'git:output-list',

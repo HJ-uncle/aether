@@ -93,10 +93,34 @@ async function untrackedStats(root: string, relativePath: string): Promise<{ add
   } finally { await handle.close() }
 }
 
-export async function fillUntrackedStats(cwd: string, files: StatusStatFile[]): Promise<void> {
+export interface StatusStatsOptions {
+  /** 跳过未跟踪文件读盘统计（大仓降级/折叠目录场景必须跳过） */
+  skipUntracked?: boolean
+  /** 最多统计的未跟踪文件数量上限，防止海量新文件拖慢甚至超时 */
+  maxUntrackedFiles?: number
+  /** 未跟踪文件读盘统计总时间预算（毫秒） */
+  maxUntrackedMs?: number
+}
+
+const DEFAULT_MAX_UNTRACKED_FILES = 200
+const DEFAULT_MAX_UNTRACKED_MS = 300
+
+export async function fillUntrackedStats(
+  cwd: string,
+  files: StatusStatFile[],
+  options?: Pick<StatusStatsOptions, 'maxUntrackedFiles' | 'maxUntrackedMs'>
+): Promise<void> {
+  const maxFiles = options?.maxUntrackedFiles ?? DEFAULT_MAX_UNTRACKED_FILES
+  const maxMs = options?.maxUntrackedMs ?? DEFAULT_MAX_UNTRACKED_MS
+  if (maxFiles <= 0 || maxMs <= 0) return
   const root = await realpath(cwd)
+  const deadline = Date.now() + maxMs
+  let processed = 0
   for (const file of files) {
     if (file.changeType !== 'untracked') continue
+    if (file.path.endsWith('/')) continue
+    if (processed >= maxFiles || Date.now() >= deadline) break
+    processed++
     try {
       const stats = await untrackedStats(root, file.path)
       if (!stats) continue
@@ -112,7 +136,12 @@ export async function fillUntrackedStats(cwd: string, files: StatusStatFile[]): 
 }
 
 /** Two repository-wide Git reads; untracked files are absent from both diffs. */
-export async function fillStatusStats(cwd: string, files: StatusStatFile[], run: (args: string[]) => Promise<string>): Promise<void> {
+export async function fillStatusStats(
+  cwd: string,
+  files: StatusStatFile[],
+  run: (args: string[]) => Promise<string>,
+  options?: StatusStatsOptions
+): Promise<void> {
   for (const side of ['unstaged', 'staged'] as const) {
     const args = ['diff', '--numstat', '-z', '--relative', '--no-ext-diff', '--no-textconv', ...(side === 'staged' ? ['--cached'] : []), '--']
     applyStatusNumstat(await run(args), files, side)
@@ -121,6 +150,8 @@ export async function fillStatusStats(cwd: string, files: StatusStatFile[], run:
     file.additions = (file.stagedAdditions ?? 0) + (file.unstagedAdditions ?? 0)
     file.deletions = (file.stagedDeletions ?? 0) + (file.unstagedDeletions ?? 0)
   }
-  await fillUntrackedStats(cwd, files)
+  if (!options?.skipUntracked) {
+    await fillUntrackedStats(cwd, files, options)
+  }
 }
 
