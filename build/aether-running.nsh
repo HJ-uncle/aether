@@ -45,6 +45,13 @@
     SetErrorLevel 1618
     Quit
   aetherReady:
+    nsProcess::_KillProcess "chrome-cookie-host.exe"
+    Pop $0
     Pop $1
     Pop $0
+!macroend
+
+!macro customUnInstall
+  DeleteRegKey HKCU "Software\Google\Chrome\NativeMessagingHosts\io.github.aether.cookie_sync"
+  DeleteRegKey HKCU "Software\Microsoft\Edge\NativeMessagingHosts\io.github.aether.cookie_sync"
 !macroend

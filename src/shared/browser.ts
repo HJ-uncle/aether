@@ -321,3 +321,38 @@ export interface BrowserScreenshot {
   /** Input coordinates use CSS pixels; image dimensions may include device scaling. */
   viewport: { width: number; height: number; deviceScaleFactor: number }
 }
+
+export interface ChromeCookieSyncStatus {
+  supported: boolean
+  hostRegistered: boolean
+  extensionConnected: boolean
+  extensionVersion?: string
+  extensionDir: string
+  hostExecutablePath?: string
+  manifestPath?: string
+  extensionId: string
+  lastError?: string
+}
+
+export interface ChromeCookieSyncRequest {
+  domains?: string[]
+}
+
+export type ChromeCookieSyncResultStatus =
+  | 'success'
+  | 'partial-success'
+  | 'no-data'
+  | 'not_connected'
+  | 'failed'
+
+export interface ChromeCookieSyncResult {
+  status: ChromeCookieSyncResultStatus
+  discovered: number
+  imported: number
+  skippedExpired: number
+  skippedFiltered: number
+  failed: number
+  domainsImported: number
+  error?: string
+}
+

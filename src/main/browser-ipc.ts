@@ -1,7 +1,7 @@
 import { dialog, ipcMain, shell, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { BROWSER_IPC, type BrowserConnectInput, type BrowserFileOpenOptions } from '../shared/browser-api'
-import type { BrowserAction, BrowserBoundsInput, BrowserContext, BrowserCreateInput, BrowserExternalChannel, BrowserReadKind, BrowserSettings, BrowserSurfaceOwner } from '../shared/browser'
+import type { BrowserAction, BrowserBoundsInput, BrowserContext, BrowserCreateInput, BrowserExternalChannel, BrowserReadKind, BrowserSettings, BrowserSurfaceOwner, ChromeCookieSyncRequest } from '../shared/browser'
 import type { BrowserNetworkQuery, BrowserNetworkDetailOptions } from '../shared/browser-network'
 import { BrowserService } from './browser/service'
 import { BrowserEngineBridge, browserEngineId } from './browser-bridge'
@@ -204,6 +204,24 @@ export function registerBrowserIpc(window: BrowserWindow): { dispose: () => void
           value = service.externalLaunchCommand(
             args[0] as { channel?: BrowserExternalChannel; cdpUrl?: string } | undefined
           ); break
+        case 'chromeSyncStatus':
+          value = await service.chromeSyncStatus(); break
+        case 'chromeSyncRegisterHost':
+          value = await service.chromeSyncRegisterHost(); break
+        case 'chromeSyncOpenExtensionFolder': {
+          const folder = service.chromeSyncExtensionDir()
+          shell.showItemInFolder(folder)
+          break
+        }
+        case 'chromeSyncOpenSetup': {
+          const extensionDir = service.chromeSyncExtensionDir()
+          const openedChrome = service.chromeSyncOpenExtensionsPage()
+          shell.showItemInFolder(extensionDir)
+          value = { openedChrome, openedFolder: true, extensionDir }
+          break
+        }
+        case 'chromeSyncCookies':
+          value = await service.chromeSyncCookies(args[0] as ChromeCookieSyncRequest | undefined); break
         default: throw new Error('不支持的浏览器操作')
       }
       return { ok: true, value }

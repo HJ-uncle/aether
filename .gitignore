@@ -16,6 +16,7 @@ out
 # Generated paired engine runtime staging
 resources/engine/
 resources/toolchains/
+resources/chrome-cookie-host.exe
 test-results
 data/
 data/agent.db

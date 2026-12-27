@@ -4,6 +4,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realp
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { verifyChromeCookieSyncAssets } from '../verify-packaged-runtime.mjs'
 import windowsRelease from '../sign-windows-release.cjs'
 
 const {
@@ -94,6 +95,8 @@ test('the release config inherits default NSIS resources and enables one SHA-256
       assert.equal(config.nsis.script, undefined)
       assert.deepEqual(config.win.target, [{ target: 'nsis', arch: ['x64'] }])
       assert.deepEqual(config.win.signExts, ['!command-supervisor.exe', '!aether-sandbox-runner.exe', '!aether-desktop-cua.exe'])
+      assert.ok(config.win.extraResources.some(entry => entry.from === 'resources' && entry.filter.includes('chrome-cookie-host.exe')))
+      assert.ok(config.win.extraResources.some(entry => entry.from === 'extensions/chrome-cookie-sync' && entry.to === 'extensions/chrome-cookie-sync'))
       assert.equal(config.win.forceCodeSigning, true)
       assert.equal(config.win.signtoolOptions.sign, './scripts/sign-windows-release.cjs')
       assert.deepEqual(config.win.signtoolOptions.signingHashAlgorithms, ['sha256'])
@@ -391,4 +394,15 @@ Set-Alias -Name $verification.SignTool -Value Invoke-FixtureSignTool
 & $verify @verification -Mode Candidate -Manifest ${quote(validManifestFile)}
 Assert-Rejected 'Invalid native helper SHA-256 entry' @{ Mode = 'Candidate'; Manifest = ${quote(brokenManifestFile)} }
 `)
+})
+
+test('verifyChromeCookieSyncAssets validates packaged native host and unpacked extension files', t => {
+  const { directory, write } = fixture(t)
+  assert.throws(() => verifyChromeCookieSyncAssets(directory), /Missing packaged native host/)
+  write('resources/chrome-cookie-host.exe', 'MZ')
+  assert.throws(() => verifyChromeCookieSyncAssets(directory), /Missing packaged extension file/)
+  for (const file of ['manifest.json', 'background.js', 'popup.html', 'popup.js']) {
+    write(`resources/extensions/chrome-cookie-sync/${file}`, '{}')
+  }
+  verifyChromeCookieSyncAssets(directory)
 })
