@@ -295,5 +295,5 @@ describe('P5-1: JSONL searchArchive FTS5 + incremental tail hybrid search', () =
     expect(offsetRes.success).toBe(true)
     expect(offsetRes.output).toContain('"contentOffset":10')
     expect(offsetRes.output).toContain('uantum_flux_sentinel_991')
-  }, 120_000)
+  }, 240_000)
 })

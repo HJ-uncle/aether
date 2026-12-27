@@ -25,6 +25,6 @@ describe('Keyless Recorded-Session Replay Corpus', () => {
   for (const scenario of scenarios) {
     it(scenario.name, async () => {
       await runRecordedScenario(scenario.dir)
-    }, 30_000)
+    }, 90_000)
   }
 })

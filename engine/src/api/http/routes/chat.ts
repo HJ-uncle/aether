@@ -61,6 +61,8 @@ import { success, fail } from '../response.js'
 import { mainAgentToolkitTools } from '../../../core/builtin-agents.js'
 import { withSessionHistoryLock, isSessionHistoryMutating, isCompressionPreemptedError } from '../../../storage/conversation/serialization.js'
 import { rootRunStore, type RootRun, type RootPending } from '../../../storage/root-runs/index.js'
+import { systemConfigStore } from '../../../storage/sqlite/system-config.js'
+import { resolveAutomationDefaultModel } from '../../../scheduler/cron-model-fallback.js'
 import { readPluginRootProvenance } from '../../../storage/root-admission/plugin-owner.js'
 import { persistedTurnProjection } from '../chat-snapshot.js'
 import { continuedTurnUsage, sessionUsageAtWatermark, sessionSubagentUsage } from '../chat-usage.js'
@@ -1455,8 +1457,9 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
     const rejectContinuationModel = (message = '所选模型不可用，请检查模型配置或重新选择后继续。') =>
       reply.code(422).send(fail(42201, message))
     const gatewayStore = new ModelGatewayStore()
+    const modelsStore = new ModelsStore()
     const gatewayRef = continuation?.model ?? requestedModelRef
-    const gatewayModel = gatewayRef ? await gatewayStore.getModelById(gatewayRef, tenantId) : null
+    let gatewayModel = gatewayRef ? await gatewayStore.getModelById(gatewayRef, tenantId) : null
     if (continuation?.model && gatewayModel && !gatewayModel.isEnabled) return rejectContinuationModel()
     let currentModelName = gatewayModel?.modelId ?? effectiveModel ?? process.env.LLM_PRIMARY_MODEL ?? process.env.LLM_MODEL ?? '当前配置 of AI'
     if (requestedModelRef && (gatewayModel && !gatewayModel.isEnabled || !gatewayModel && !directMedia)) return reply.code(409).send(fail(40900, '所选网关模型已不可用，请重新选择模型。'))
@@ -1470,7 +1473,38 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
     // An explicit gateway stays bound to its configuration ID until adapter resolution.
     let resolvedModel: string | undefined = effectiveModel
 
-    const modelsStore = new ModelsStore()
+    if (validatedAutomationRun && !effectiveModel && !requestedModelRef) {
+      const inherited = await resolveAutomationDefaultModel({
+        tenantId,
+        sessionId,
+        targetKind: validatedAutomationRun.snapshot.configuration.target.kind,
+        modelsStore,
+        gatewayStore,
+        rootRunStore,
+        getConfig: key => systemConfigStore.get(key),
+      })
+      if (inherited.kind === 'missing') {
+        reqLogger.warn({ cronJobId: validatedAutomationRun.jobId, automationRunId: validatedAutomationRun.id }, inherited.message)
+        return reply.code(409).send(fail(40900, inherited.message))
+      }
+      if (inherited.kind === 'gateway') {
+        gatewayModel = inherited.record
+        currentModelName = inherited.modelId
+        resolvedModel = inherited.reference
+        effectiveModel = inherited.reference
+        reqLogger.info({ model: inherited.modelId, source: inherited.source }, 'Automation inherited default gateway model')
+      } else if (inherited.kind === 'model') {
+        currentModelName = inherited.modelId
+        resolvedModel = inherited.reference
+        effectiveModel = inherited.reference
+        reqLogger.info({ model: inherited.modelId, source: inherited.source }, 'Automation inherited default chat model')
+      } else if (inherited.kind === 'configured') {
+        currentModelName = inherited.modelId
+        resolvedModel = inherited.modelId
+        effectiveModel = inherited.modelId
+      }
+    }
+
     let modelInfo: Awaited<ReturnType<typeof findModelForUse>>
     let gatewayCredential: Awaited<ReturnType<typeof resolveModelGatewayCredential>> | undefined
     try {
