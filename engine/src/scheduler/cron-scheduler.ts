@@ -98,6 +98,7 @@ export class CronScheduler {
   ): Promise<CronAutomationRun | null> {
     if (this.stopping || updateFrozen()) throw new CronValidationError('引擎正在更新或停止，暂不支持立即运行。', 409, 'CRON_SCHEDULER_STOPPING')
     if (isRequestAuthenticationRequired()) throw new CronValidationError('Authenticated automation dispatch is not supported by this engine', 409, 'CRON_EXECUTION_UNSUPPORTED')
+    if (process.env.AETHER_CRON_ENABLED === 'false') throw new CronValidationError('定时调度器未开启（AETHER_CRON_ENABLED=false）；请移除 AETHER_CRON_ENABLED=false 或设置为 true 并重启引擎后再试跑。', 409, 'CRON_SCHEDULER_DISABLED')
     if (tenantId !== 'default') throw new CronValidationError('Local automation cannot dispatch another tenant', 403, 'CRON_TENANT_UNSUPPORTED')
     const store = this.store.getById ? this.store : new CronStore()
     const job = await store.getById!(jobId, tenantId)

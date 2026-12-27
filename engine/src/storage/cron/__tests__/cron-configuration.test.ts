@@ -155,6 +155,15 @@ describe('Shared Cron service, HTTP and AI tool contract',()=>{
     await expect(service.create('default',{name:'Denied',message:'Synthetic',configuration})).rejects.toThrow('not supported')
     expect((await db.execute('SELECT * FROM cron_jobs')).rows).toHaveLength(0)
   })
+  it('reports scheduler_disabled when AETHER_CRON_ENABLED=false and only permits paused plans',async()=>{
+    await up29(db);vi.stubEnv('AETHER_CRON_ENABLED','false')
+    expect(cronCapabilities()).toMatchObject({executionSupported:false,reason:'scheduler_disabled'})
+    await expect(service.create('default',{name:'Blocked enabled',message:'Synthetic',configuration})).rejects.toMatchObject({statusCode:409,code:'CRON_SCHEDULER_DISABLED'})
+    expect((await db.execute('SELECT * FROM cron_jobs')).rows).toHaveLength(0)
+    const paused=await service.create('default',{name:'Allowed paused',message:'Synthetic',configuration,enabled:false})
+    expect(paused.enabled).toBe(false)
+    await expect(service.update('default',paused.id,{enabled:true,expectedRevision:paused.revision})).rejects.toMatchObject({statusCode:409,code:'CRON_SCHEDULER_DISABLED'})
+  })
   it('saves and reopens a paused plan under unsupported authentication without scheduling it',async()=>{
     await up29(db);vi.stubEnv('AUTH_ENABLED','true');configureRequestAuthentication()
     const created=await service.create('default',{name:'Paused draft',message:'Synthetic',configuration,enabled:false,thinkingMode:false,timeoutSeconds:0})

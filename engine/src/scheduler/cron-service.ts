@@ -10,16 +10,21 @@ import { recommendedAgentTools } from '../core/agent-management.js'
 
 const record=(value:unknown):value is Record<string,unknown>=>Boolean(value && typeof value==='object' && !Array.isArray(value))
 const fields=new Set(['name','description','cronExpr','message','sessionId','agentId','thinkingMode','timeoutSeconds','enabled','configuration','expectedRevision','confirmToolMigration'])
+export function isCronSchedulerEnabled(): boolean {
+  return process.env.AETHER_CRON_ENABLED !== 'false'
+}
 export interface CronCapabilities {
-  version:2;executionSupported:boolean;reason?:'authenticated_dispatch_not_supported'
+  version:2;executionSupported:boolean;reason?:'authenticated_dispatch_not_supported'|'scheduler_disabled'
   schedules:Array<'once'|'interval'|'calendar'|'legacy'>;targets:Array<'session'|'standalone'|'workspace'>
   notificationPolicies:Array<CronNotificationPolicy>;overlapPolicy:'skip';missedRunPolicy:'skip';missedRunPolicies?:Array<CronMissedRunPolicy>
   manualRun:boolean;authEnabledDispatch:false;runHistory:boolean;ownedCancellation:boolean;persistentNotifications:boolean;workspacePathTarget?:boolean
   maxConcurrency?:number;jobMemory?:boolean;worktreeIsolation?:boolean;autoArchive?:boolean
 }
 export function cronCapabilities():CronCapabilities {
-  const executionSupported=!isRequestAuthenticationRequired()
-  return {version:2,executionSupported,...(!executionSupported?{reason:'authenticated_dispatch_not_supported' as const}:{}),
+  const authBlocked=isRequestAuthenticationRequired()
+  const schedulerDisabled=!authBlocked && !isCronSchedulerEnabled()
+  const executionSupported=!authBlocked && !schedulerDisabled
+  return {version:2,executionSupported,...(authBlocked?{reason:'authenticated_dispatch_not_supported' as const}:schedulerDisabled?{reason:'scheduler_disabled' as const}:{}),
     schedules:['once','interval','calendar','legacy'],targets:['session','standalone','workspace'],notificationPolicies:['all_runs','on_alert','silent'],
     overlapPolicy:'skip',missedRunPolicy:'skip',missedRunPolicies:['skip','coalesce'],manualRun:true,authEnabledDispatch:false,
     runHistory:true,ownedCancellation:true,persistentNotifications:true,workspacePathTarget:true,maxConcurrency:Number(process.env.AETHER_CRON_MAX_CONCURRENCY)||3,jobMemory:true,worktreeIsolation:true,autoArchive:true}
@@ -38,6 +43,7 @@ export class CronService {
   private assertExecution(tenantId:string):void{
     if(isRequestAuthenticationRequired())throw new CronValidationError('Authenticated automation dispatch is not supported by this engine',409,'CRON_EXECUTION_UNSUPPORTED')
     if(tenantId!=='default')throw new CronValidationError('Local automation cannot dispatch another tenant',403,'CRON_TENANT_UNSUPPORTED')
+    if(!isCronSchedulerEnabled())throw new CronValidationError('定时调度器未开启（AETHER_CRON_ENABLED=false）；请移除 AETHER_CRON_ENABLED=false 或设置为 true 并重启引擎后再启用。',409,'CRON_SCHEDULER_DISABLED')
   }
   private async validateTarget(
     tenantId:string,

@@ -208,7 +208,7 @@ export function AutomationEditor({ job, capabilities, sessions, currentSessionId
   </>}>
     {savedJob && capabilities?.runHistory ? <div className="automation-editor__tabs" role="tablist" aria-label="自动化详情"><button type="button" role="tab" aria-selected={tab === 'settings'} disabled={saving} onClick={() => setTab('settings')}>设置</button><button type="button" role="tab" aria-selected={tab === 'runs'} disabled={saving} onClick={() => setTab('runs')}>运行记录</button></div> : null}
     {error ? <p className="automation-error" role="alert"><ErrorText message={error} /></p> : null}
-    {capabilities?.executionSupported === false ? <p className="automation-note" role="status">当前引擎的认证模式暂不支持自动派发。可以编辑并保存为已暂停，已有运行记录仍可查看。</p> : !capabilities ? <p className="automation-note">当前引擎使用旧版规则；保留已有聊天与时间表达式。</p> : null}
+    {capabilities?.executionSupported === false ? <p className="automation-note" role="status">{capabilities.reason === 'scheduler_disabled' ? '当前引擎未开启定时调度（请移除 AETHER_CRON_ENABLED=false 或设为 true 并重启引擎后启用）。可以编辑并保存为已暂停，已有运行记录仍可查看。' : '当前引擎的认证模式暂不支持自动派发。可以编辑并保存为已暂停，已有运行记录仍可查看。'}</p> : !capabilities ? <p className="automation-note">当前引擎使用旧版规则；保留已有聊天与时间表达式。</p> : null}
     {tab === 'runs' && savedJob && capabilities?.runHistory ? <AutomationRuns key={savedJob.id} jobId={savedJob.id} capabilities={capabilities} onOpenRun={onOpenRun} /> : <form ref={formRef} className="automation-editor__form" onSubmit={event => { event.preventDefault(); void save() }} onKeyDown={event => {
       // Some IMEs report their commit Enter as keyCode 229 even after isComposing clears.
       if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
