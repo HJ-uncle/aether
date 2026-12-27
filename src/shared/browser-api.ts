@@ -3,7 +3,8 @@ import type { BrowserNetworkQuery, BrowserNetworkList, BrowserNetworkDetail, Bro
 import type {
   BrowserAction, BrowserBoundsInput, BrowserContext, BrowserCreateInput, BrowserEvent,
   BrowserExternalChannel, BrowserReadKind, BrowserSettings, BrowserSurfaceOwner, BrowserTabState,
-  BrowserToolResult, BrowserLocalFileContent, ExternalBrowserLaunchCommand, ExternalBrowserStatus
+  BrowserToolResult, BrowserLocalFileContent, ChromeCookieSyncRequest, ChromeCookieSyncResult,
+  ChromeCookieSyncStatus, ExternalBrowserLaunchCommand, ExternalBrowserStatus
 } from './browser'
 
 export const BROWSER_IPC = { invoke: 'browser:invoke', event: 'browser:event', connection: 'browser:connection' } as const
@@ -70,6 +71,11 @@ export interface BrowserApi {
   externalLaunchLoginWindow(input?: { channel?: BrowserExternalChannel; url?: string }): Promise<ExternalBrowserStatus>
   externalDisconnect(): Promise<ExternalBrowserStatus>
   externalLaunchCommand(input?: { channel?: BrowserExternalChannel; cdpUrl?: string }): Promise<ExternalBrowserLaunchCommand>
+  chromeSyncStatus(): Promise<ChromeCookieSyncStatus>
+  chromeSyncRegisterHost(): Promise<ChromeCookieSyncStatus>
+  chromeSyncOpenExtensionFolder(): Promise<void>
+  chromeSyncOpenSetup(): Promise<{ openedChrome: boolean; openedFolder: boolean; extensionDir: string }>
+  chromeSyncCookies(request?: ChromeCookieSyncRequest): Promise<ChromeCookieSyncResult>
   read(tabId: string, kind: BrowserReadKind): Promise<BrowserToolResult>
   pickElement(tabId: string): Promise<BrowserPickedElement | null>
   cancelPickElement(tabId: string): Promise<void>

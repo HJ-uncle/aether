@@ -41,6 +41,7 @@ import { sendBrowserAnnotationToAi } from './browser-annotation'
 import { BrowserTabContextMenu, openBrowserTabContextMenu } from './BrowserTabContextMenu'
 import { BrowserLocalPreview } from './BrowserLocalPreview'
 import { BrowserDisplayMenu } from './BrowserDisplayMenu'
+import { ChromeImportBanner, extractSyncHost } from './ChromeImportBanner'
 import { setBrowserMenuTarget } from './browser-menu'
 import './browser.css'
 type Inspector = 'console' | 'network' | null
@@ -357,6 +358,32 @@ export function BrowserView({ surfaceMode = 'work', hideTabStrip = false, tabId 
   const menuInvocation = useRef(0)
   const [addingToChat, setAddingToChat] = useState(false)
   const addingToChatRef = useRef(false)
+  const [chromeImportOpen, setChromeImportOpen] = useState(false)
+  const currentSyncHost = extractSyncHost(tab?.url)
+  const quickSyncCurrentSite = async (): Promise<void> => {
+    try {
+      const status = await window.aether.browser.chromeSyncStatus()
+      if (!status.extensionConnected) {
+        setChromeImportOpen(true)
+        return
+      }
+      const res = await window.aether.browser.chromeSyncCookies(
+        currentSyncHost ? { domains: [currentSyncHost] } : undefined
+      )
+      if (res.status === 'success' || res.status === 'partial-success') {
+        toast.success(
+          currentSyncHost
+            ? `已同步 ${currentSyncHost} 登录态（${res.imported} 条）`
+            : `已同步 ${res.domainsImported} 个站点的登录态`
+        )
+        run('reload')
+      } else {
+        setChromeImportOpen(true)
+      }
+    } catch {
+      setChromeImportOpen(true)
+    }
+  }
   const menuTab = state.tabs.find((item) => item.tabId === menu?.tabId)
   useEffect(() => {
     void initializeBrowser().then(refreshBrowserSettings)
@@ -773,6 +800,23 @@ export function BrowserView({ surfaceMode = 'work', hideTabStrip = false, tabId 
               onSelect: () => browserAction(() => openLocalBrowserDirectory())
             },
             {
+              id: 'sync-chrome-current',
+              label: currentSyncHost ? `一键同步 ${currentSyncHost} 登录态` : '一键同步 Chrome 登录态',
+              icon: 'globe',
+              separatorBefore: true,
+              disabled: localPreview || pluginPreview,
+              onSelect: () => {
+                void quickSyncCurrentSite()
+              }
+            },
+            {
+              id: 'import-chrome-cookies',
+              label: 'Chrome 登录态同步选项…',
+              icon: 'settings',
+              disabled: localPreview || pluginPreview,
+              onSelect: () => setChromeImportOpen(true)
+            },
+            {
               id: 'devtools',
               label: '开发者工具',
               icon: 'terminal',
@@ -790,6 +834,14 @@ export function BrowserView({ surfaceMode = 'work', hideTabStrip = false, tabId 
           ]}
         />
       </form>
+      {!localPreview && !pluginPreview ? (
+        <ChromeImportBanner
+          currentUrl={tab?.url}
+          panelOpen={chromeImportOpen}
+          onPanelOpenChange={setChromeImportOpen}
+          onImported={() => run('reload')}
+        />
+      ) : null}
       {pickingElement ? (
         <div className="browser-annotation-status" role="status">
           <span>请在下方网页中点击要修改的元素（按 Esc 取消）</span>

@@ -84,7 +84,7 @@ function signingRole(output, file, paths) {
   const role = roles.find(key => paths[key] === candidate)
   if (role) return role
   const vendor = join('win-unpacked', 'resources')
-  if (candidate === join(vendor, 'update-helper.exe')) {
+  if (candidate === join(vendor, 'update-helper.exe') || candidate === join(vendor, 'chrome-cookie-host.exe')) {
     runVerification('File', ['-Artifact', file])
     return null
   }

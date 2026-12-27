@@ -60,7 +60,7 @@ export type UpdateCronJobV2 = Partial<CreateCronJobV2> & { expectedRevision?: nu
 export interface CronCapabilities {
   version: 2
   executionSupported: boolean
-  reason?: 'authenticated_dispatch_not_supported'
+  reason?: 'authenticated_dispatch_not_supported' | 'scheduler_disabled'
   schedules: Array<'once' | 'interval' | 'calendar' | 'legacy'>
   targets: Array<'session' | 'standalone' | 'workspace'>
   notificationPolicies: Array<CronNotificationPolicy>

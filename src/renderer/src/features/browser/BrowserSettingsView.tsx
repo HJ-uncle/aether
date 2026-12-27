@@ -27,6 +27,7 @@ import {
   viewportPreset,
   customViewportLabel
 } from './viewport-display'
+import { ChromeImportDialog } from './ChromeImportBanner'
 
 export function BrowserSettingsView(): JSX.Element {
   const { settings, ready, error } = useBrowserState()
@@ -38,6 +39,7 @@ export function BrowserSettingsView(): JSX.Element {
   const [externalStatus, setExternalStatus] = useState<ExternalBrowserStatus | null>(null)
   const [launchInfo, setLaunchInfo] = useState<ExternalBrowserLaunchCommand | null>(null)
   const [externalBusy, setExternalBusy] = useState<'' | 'launch' | 'test' | 'disconnect' | 'copy'>('')
+  const [chromeImportOpen, setChromeImportOpen] = useState(false)
   const storeError = useDismissedValue(error, 'browser-settings')
   const visibleError = saveError || (storeError.visible ? storeError.value : '')
   useEffect(() => {
@@ -290,12 +292,18 @@ export function BrowserSettingsView(): JSX.Element {
             onChange={(aiEnabled) => browserAction(() => updateBrowserSettings({ aiEnabled }))}
           />
         </SettingsRow>
+        <SettingsRow label="从 Chrome 同步登录态" description="通过极简 Chrome 扩展将登录状态同步到内置浏览器，无需关闭 Chrome。">
+          <button type="button" className="btn" onClick={() => setChromeImportOpen(true)}>
+            同步…
+          </button>
+        </SettingsRow>
         <SettingsRow label="站点数据" description="仅清除内置浏览器的 Cookie、缓存和登录状态，绝不影响外部 Chrome/Edge。">
           <button type="button" className="btn" onClick={() => browserAction(clear)}>
             清除浏览器数据…
           </button>
         </SettingsRow>
       </SettingsGroup>
+      <ChromeImportDialog open={chromeImportOpen} onClose={() => setChromeImportOpen(false)} />
       <SettingsGroup
         title="连接模式与外部登录态"
         footer="本地 HTML 预览与插件页始终运行在内置浏览器中；Aether 绝不读取系统默认 Chrome 的 Cookie 数据库，也绝不关闭或终止外部浏览器进程。"

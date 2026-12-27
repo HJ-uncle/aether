@@ -33,9 +33,12 @@ win:
       filter:
         - 'engine/win32-${arch}/**/*'
         - 'toolchains/win32-${arch}/**/*'
+        - 'chrome-cookie-host.exe'
         # Relocated CPython can regenerate its cache; developer runs may have embedded local paths in it.
         - '!toolchains/**/__pycache__/**'
         - '!toolchains/**/*.pyc'
+    - from: extensions/chrome-cookie-sync
+      to: extensions/chrome-cookie-sync
 nsis:
   include: build/aether-running.nsh
   artifactName: ${name}-${version}-setup.${ext}

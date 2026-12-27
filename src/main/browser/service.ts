@@ -6,10 +6,11 @@ import type {
   BrowserAction, BrowserBoundsInput, BrowserClickInteraction, BrowserConsoleEntry, BrowserContext, BrowserCreateInput,
   BrowserElement, BrowserEvent, BrowserExecutionIdentity, BrowserExternalChannel, BrowserLocalFileContent, BrowserLocalFileInfo, BrowserReadKind, BrowserScreenshot,
   BrowserSettings, BrowserSnapshot, BrowserSurfaceOwner, BrowserTabPresentation, BrowserTabState, BrowserToolRequest, BrowserToolResult, BrowserUnavailableSnapshot,
-  ExternalBrowserLaunchCommand, ExternalBrowserStatus
+  ChromeCookieSyncRequest, ChromeCookieSyncResult, ChromeCookieSyncStatus, ExternalBrowserLaunchCommand, ExternalBrowserStatus
 } from '../../shared/browser'
 import { BrowserSettingsStore } from './settings'
 import { ExternalBrowserBackend } from './external-backend'
+import { ChromeExtensionCookieSync } from './chrome-extension-sync'
 import { BrowserNetworkCollector } from './network-collector'
 import type { BrowserNetworkDetail, BrowserNetworkDetailOptions, BrowserNetworkList, BrowserNetworkQuery } from '../../shared/browser-network'
 import type { BrowserConnectInput, BrowserPickedElement } from '../../shared/browser-api'
@@ -185,10 +186,16 @@ export class BrowserService {
     getSettings: () => this.settings.get(),
     getUserDataDir: () => app.getPath('userData')
   })
+  private readonly chromeSync = new ChromeExtensionCookieSync({
+    getTargetSession: () => session.fromPartition('persist:aether-browser'),
+    onCookiesPushed: (domains) => this.reloadTabsMatchingDomains(domains)
+  })
   private disposed = false
 
   constructor(private readonly getWindow: () => BrowserWindow | undefined, private readonly emit: (event: BrowserEvent) => void,
-    private readonly workspacePreview?: (context: BrowserContext, url: string) => Promise<string | undefined>) {}
+    private readonly workspacePreview?: (context: BrowserContext, url: string) => Promise<string | undefined>) {
+    void this.chromeSync.ensureStarted().catch(() => undefined)
+  }
 
   getSettings(): BrowserSettings { return this.settings.get() }
 
@@ -228,6 +235,55 @@ export class BrowserService {
 
   externalLaunchCommand(input?: { channel?: BrowserExternalChannel; cdpUrl?: string }): ExternalBrowserLaunchCommand {
     return this.external.getLaunchCommand(input)
+  }
+
+  async chromeSyncStatus(): Promise<ChromeCookieSyncStatus> {
+    await this.chromeSync.ensureStarted().catch(() => undefined)
+    return this.chromeSync.getStatus()
+  }
+
+  async chromeSyncRegisterHost(): Promise<ChromeCookieSyncStatus> {
+    const status = this.chromeSync.registerNativeHost()
+    await this.chromeSync.ensureStarted().catch(() => undefined)
+    return { ...status, ...this.chromeSync.getStatus() }
+  }
+
+  chromeSyncExtensionDir(): string {
+    return this.chromeSync.getExtensionDir()
+  }
+
+  chromeSyncOpenExtensionsPage(): boolean {
+    try {
+      this.chromeSync.registerNativeHost()
+    } catch {
+      /* ignore if host exe missing in dev */
+    }
+    void this.chromeSync.ensureStarted().catch(() => undefined)
+    return this.chromeSync.openChromeExtensionsPage()
+  }
+
+  private reloadTabsMatchingDomains(domains: readonly string[]): void {
+    const normalized = domains.map((d) => d.trim().toLowerCase().replace(/^\.+/, '')).filter(Boolean)
+    for (const entry of this.tabs.values()) {
+      if (entry.state.localFile || entry.state.pluginPage || entry.view.webContents.isDestroyed()) continue
+      if (normalized.length === 0) {
+        entry.view.webContents.reloadIgnoringCache()
+        continue
+      }
+      try {
+        const host = new URL(entry.state.url).hostname.toLowerCase()
+        if (normalized.some((allowed) => host === allowed || host.endsWith(`.${allowed}`))) {
+          entry.view.webContents.reloadIgnoringCache()
+        }
+      } catch {
+        /* ignore non-URL tabs */
+      }
+    }
+  }
+
+  async chromeSyncCookies(request?: ChromeCookieSyncRequest): Promise<ChromeCookieSyncResult> {
+    const targetSession = session.fromPartition('persist:aether-browser')
+    return await this.chromeSync.syncCookies(targetSession, request)
   }
 
   list(): BrowserTabState[] { return [...this.tabs.values()].map((entry) => this.state(entry)) }
@@ -548,6 +604,7 @@ export class BrowserService {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    this.chromeSync.dispose()
     void this.external.dispose()
     this.inputQueue.dispose()
     this.localFiles.dispose()

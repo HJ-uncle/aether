@@ -765,3 +765,173 @@
   opacity: 0.45;
   cursor: not-allowed;
 }
+.browser-chrome-import__logo {
+  flex: none;
+  display: block;
+}
+.browser-chrome-import-banner {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: var(--space-2);
+  min-height: 38px;
+  padding: var(--space-1) var(--space-3);
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--material-bg-thin) 88%, var(--bg-surface));
+  color: var(--fg);
+  font-size: 12px;
+  user-select: none;
+}
+.browser-chrome-import-banner__text {
+  display: flex;
+  align-items: baseline;
+  flex: 1;
+  min-width: 0;
+  gap: var(--space-2);
+  overflow: hidden;
+}
+.browser-chrome-import-banner__text > strong {
+  flex: none;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--fg-strong, var(--fg));
+}
+.browser-chrome-import-banner__text > span {
+  font-size: 11.5px;
+  color: var(--fg-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.browser-chrome-import-banner__action {
+  flex: none;
+}
+.browser-chrome-import-banner__close {
+  width: 24px;
+  height: 24px;
+  flex-basis: 24px;
+}
+.chrome-import-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.chrome-import-dialog__source {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius);
+  background: var(--bg-panel);
+}
+.chrome-import-dialog__source-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 1px;
+}
+.chrome-import-dialog__source-text > strong {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--fg-strong, var(--fg));
+}
+.chrome-import-dialog__status-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.chrome-import-dialog__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-round);
+  background: var(--fg-faint);
+  flex: none;
+}
+.chrome-import-dialog__dot.is-connected {
+  background: var(--ok);
+}
+.chrome-import-dialog__setup {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.chrome-import-dialog__steps {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--fg-muted);
+}
+.chrome-import-dialog__steps code {
+  padding: 1px 5px;
+  border-radius: var(--radius-mark);
+  background: var(--bg-panel);
+  color: var(--fg);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.chrome-import-dialog__setup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.chrome-import-dialog__source-text > span {
+  font-size: 11.5px;
+  color: var(--fg-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chrome-import-dialog__scope {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 3px;
+  border-radius: var(--radius);
+  background: var(--bg-panel);
+}
+.chrome-import-dialog__seg {
+  height: var(--control-h);
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: calc(var(--radius) - 3px);
+  background: transparent;
+  color: var(--fg-muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition:
+    background var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out);
+}
+.chrome-import-dialog__seg:hover:not(:disabled) {
+  color: var(--fg);
+}
+.chrome-import-dialog__seg.is-active {
+  background: var(--bg-active);
+  color: var(--fg-strong, var(--fg));
+  font-weight: 500;
+}
+.chrome-import-dialog__note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--fg-muted);
+}
+.chrome-import-dialog__error {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius);
+  background: var(--danger-soft);
+  color: var(--danger-fg);
+  font-size: 12px;
+  line-height: 1.5;
+}
+

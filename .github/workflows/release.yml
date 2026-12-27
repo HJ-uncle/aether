@@ -16,9 +16,9 @@ jobs:
       # Renderer bundle exceeds Node's default ~2 GB heap during electron-vite build.
       NODE_OPTIONS: --max-old-space-size=4096
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '24'
           cache: 'npm'
@@ -27,7 +27,7 @@ jobs:
             engine/package-lock.json
 
       - name: Cache Windows toolchains downloads
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .e2e-tmp/toolchains/downloads
           key: win-toolchains-${{ hashFiles('scripts/windows-toolchains.lock.json') }}
@@ -42,7 +42,7 @@ jobs:
         run: npm run build:win:full
 
       - name: Upload Windows artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: aether-win-x64
           path: |
@@ -56,9 +56,9 @@ jobs:
       # Renderer bundle exceeds Node's default ~2 GB heap during electron-vite build.
       NODE_OPTIONS: --max-old-space-size=4096
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '24'
           cache: 'npm'
@@ -73,7 +73,7 @@ jobs:
         run: npm run build:mac:full
 
       - name: Upload macOS artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: aether-macos-${{ runner.arch }}
           path: dist/*.dmg
@@ -85,31 +85,66 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    concurrency:
+      group: publish-release-${{ github.ref }}
+      cancel-in-progress: false
     steps:
       - name: Download release artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: release-assets
           merge-multiple: true
 
-      - name: Verify release assets
+      - name: Verify downloaded artifacts
         run: |
           ls -lh release-assets
           compgen -G "release-assets/*.exe" > /dev/null
           compgen -G "release-assets/*.dmg" > /dev/null
 
-      - name: Publish to GitHub Release
+      - name: Check for conflicting published release
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           TAG_NAME: ${{ github.ref_name }}
         run: |
-          # Create as draft first so all assets finish uploading before immutable release locking.
-          gh release create "$TAG_NAME" release-assets/* \
-            --repo "$GITHUB_REPOSITORY" \
-            --title "$TAG_NAME" \
-            --generate-notes \
-            --draft
-          gh release edit "$TAG_NAME" \
-            --repo "$GITHUB_REPOSITORY" \
-            --draft=false
+          err_file="$(mktemp)"
+          trap 'rm -f "$err_file"' EXIT
+          # Block early if the tag already has a published release (e.g. created manually in GitHub UI
+          # and locked by Immutable Releases), instead of silently succeeding with empty assets.
+          if release_json="$(gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft,url 2>"$err_file")"; then
+            is_draft="$(printf '%s' "$release_json" | jq -r '.isDraft')"
+            release_url="$(printf '%s' "$release_json" | jq -r '.url')"
+            if [ "$is_draft" != "true" ]; then
+              echo "::error::Tag $TAG_NAME already has a published release: $release_url"
+              echo "::error::Push a new version tag directly without manually creating a release in the GitHub UI."
+              exit 1
+            fi
+            echo "Found existing draft release for $TAG_NAME: $release_url (will reuse and publish)."
+          elif grep -qi 'release not found' "$err_file"; then
+            echo "No existing release for $TAG_NAME; proceeding to create."
+          else
+            cat "$err_file" >&2
+            exit 1
+          fi
+
+      - name: Publish to GitHub Release
+        id: release
+        uses: softprops/action-gh-release@v3
+        with:
+          files: release-assets/*
+          fail_on_unmatched_files: true
+          generate_release_notes: true
+
+      - name: Verify published release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          release_json="$(gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft,url,assets)"
+          printf '%s\n' "$release_json" | jq '{url, isDraft, assets: [.assets[] | {name, size}]}'
+          printf '%s' "$release_json" | jq -e '
+            .isDraft == false and
+            ([.assets[] | select((.name | endswith(".exe")) and .size > 0)] | length > 0) and
+            ([.assets[] | select((.name | endswith(".dmg")) and .size > 0)] | length > 0)
+          ' > /dev/null
