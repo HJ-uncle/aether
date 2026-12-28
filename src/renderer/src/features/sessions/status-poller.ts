@@ -92,6 +92,33 @@ export function sessionTaskRunPatch(task: SessionStatusTask, response: SessionRu
     runStartedAt: active(status) ? sameAttempt ? task.runStartedAt ?? startedAt : startedAt : undefined }
 }
 
+/** Reflect an engine-acknowledged cancellation immediately when background cleanup
+ * is still draining. Keeps the server `version` intact so the authoritative terminal
+ * receipt still wins, while blocking stale draining `running` polls from reverting UI. */
+export function optimisticStoppedTaskPatch(
+  task: SessionStatusTask,
+  now: number,
+  runId?: string
+): { status: 'stopped'; activity?: SessionTaskActivity; updatedAt: number; runStartedAt: undefined } | undefined {
+  if (!active(task.status)) return undefined
+  const activity = task.activity && active(task.activity.status) && (!runId || task.activity.runId === runId)
+    ? {
+        ...task.activity,
+        status: 'cancelled' as const,
+        pendingAsk: 0,
+        pendingPermission: 0,
+        pendingSourceWait: 0,
+        execution: undefined
+      }
+    : undefined
+  return {
+    status: 'stopped',
+    updatedAt: Math.max(task.updatedAt, now),
+    runStartedAt: undefined,
+    ...(activity ? { activity } : {})
+  }
+}
+
 /** Discovery is separate from live polling: at most two idle rows per pass,
  * with a per-row cooldown and rotation so old tasks cannot starve. */
 export function createSessionStatusDiscovery(): {

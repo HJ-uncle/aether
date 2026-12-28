@@ -30,6 +30,7 @@ import { getTopOverlayId } from '@renderer/ui/overlay'
 import { markSessionTaskCompletionRead } from '../sessions/state'
 import { PublishedRecoveryNotice } from './shared/PublishedRecoveryNotice'
 import { SessionConnectionNotice } from './shared/SessionConnectionNotice'
+import { SYNCING_MESSAGES, RECONNECTING_MESSAGES } from '@renderer/core/engine/stream-recovery-notice'
 import { shouldShowInitialTaskLoading } from './shared/session-connection-presentation'
 import { MessageNav } from './MessageNav'
 import { sessionConversationGroups, sessionConversationComplete, sessionConversationEntries, sessionMissingDisplayTurns, type SessionConversationEntry, type SessionConversationGroup } from './conversation-turns'
@@ -110,6 +111,15 @@ interface ConversationPosition {
 }
 const conversationPositions = new Map<string, ConversationPosition>()
 const conversationTurnHeights = new Map<string, ReadonlyMap<string, number>>()
+
+function DelayedMessageSync(): JSX.Element | null {
+  const [visible, setVisible] = useState(false)
+  useEffect(() => {
+    const timer = window.setTimeout(() => setVisible(true), 1000)
+    return () => window.clearTimeout(timer)
+  }, [])
+  return visible ? <div className="work-conversation__switching" role="status">{SYNCING_MESSAGES}</div> : null
+}
 
 // A pager switch can remount a card while its security-mode write is still pending.
 const pendingReplies = new Set<string>()
@@ -1455,7 +1465,7 @@ export function Conversation({
           </div>
         </div>
       </MotionPresence>
-      {controller.recoveryNotice ? (
+      {controller.recoveryNotice && controller.recoveryNotice !== SYNCING_MESSAGES && controller.recoveryNotice !== RECONNECTING_MESSAGES ? (
         <div className="chat__notice chat__notice--info" role="status" aria-live="polite">
           <span>{controller.recoveryNotice}</span>
           <button type="button" className="chat__toolbar-btn" onClick={controller.dismissRecoveryNotice}>知道了</button>
@@ -1465,9 +1475,11 @@ export function Conversation({
         <div className="work-conversation__top-overlay">
           {switching ? <div className="work-conversation__switching" role="status" aria-live="polite">正在打开会话…</div>
             : controller.reconciling ? <div className="work-conversation__switching" role="status" aria-live="polite">正在同步最新内容…</div>
+            : controller.ready && controller.recoveryNotice === SYNCING_MESSAGES ? <DelayedMessageSync key={`${controller.draftSource}:${task.id}`} />
             : null}
           <SessionConnectionNotice key={`connection:${controller.draftSource}:${task.id}`} ready={controller.ready} sessionId={task.id}
             source={getEngineSource()} connection={controller.historyRecovery}
+            reconnecting={controller.recoveryNotice === RECONNECTING_MESSAGES}
             active={controller.streaming || ['running', 'waiting'].includes(task.status)}
             error={controller.historyError} onRetry={controller.retryHistory} onForceUnlock={controller.forceUnlockSession} />
         </div>
@@ -1902,7 +1914,7 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
   const turnRunning = Boolean(finalMessage && sessionMessageRunning(finalMessage))
   // Supplements share the reply, but regeneration belongs to the
   // original admission. Partial history must not retry a supplement.
-  const originalMessage = group.messages.find(message => message.role === 'user' && !message.rootFollowup && !message.collaborationOrigin &&
+  const originalMessage = group.messages.find(message => message.role === 'user' && !message.rootFollowup && !message.collaborationOrigin && !message.syntheticDisplayTurn &&
     (!finalMessage?.run?.userMessageId || message.id === finalMessage.run.userMessageId))
   const finalResult = finalMessage ? getMessageFinalResult(finalMessage, taskId) : undefined
   const visibleResult = finalResult ?? (finalMessage && getPublishedImageFrames(finalMessage, taskId))
@@ -1925,7 +1937,9 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
   )
   const showStandaloneVideoProgress = pendingVideoItems.length > 0 && !galleryHostsVideoBatch
   const videoReferenceAspect = videoToolItems.some(item => item.usesReferenceImage) ? (referenceImageAspect ?? previousImageAspect) : undefined
-  const processUserMessageId = finalMessage?.run?.userMessageId ?? group.messages.find(message => message.role === 'user')?.id
+  const processUserMessageId = group.messages.find(message => message.role === 'user' && message.syntheticDisplayTurn)?.id
+    ?? finalMessage?.run?.userMessageId
+    ?? group.messages.find(message => message.role === 'user')?.id
   const loadProcess = useCallback((page?: number) => processUserMessageId
     ? loadDisplayTurn(processUserMessageId, { fullBodies: page === undefined, processPage: page })
     : Promise.resolve(false), [loadDisplayTurn, processUserMessageId])
@@ -2027,7 +2041,7 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
               canAiSuggest={canAiSuggest}
               onRequestAiSuggest={onRequestAiSuggest}
               reveal={reveal}
-              showUserActions={!selectMode && (message.role !== 'user' || (complete && !message.rootFollowup && !message.childSenderId && !message.collaborationOrigin))}
+              showUserActions={!selectMode && (message.role !== 'user' || (complete && !message.rootFollowup && !message.childSenderId && !message.collaborationOrigin && !message.syntheticDisplayTurn))}
               readOnly={readOnly}
               showProcessing={showProcessing && final && turnRunning}
               messageActionBusy={messageActionBusy}
@@ -2204,9 +2218,13 @@ const SessionMessage = memo(function SessionMessage({
   const branches = branchCandidates ? matchForkChildrenForMessage(branchCandidates, message) : []
   const footer = branches.length ? <ReplyBranchBadge branches={branches} onOpenTask={onOpenBranch} /> : undefined
   const forkAnchor = useMemo(() => offerFork ? buildConversationForkAnchor(message) : null, [offerFork, message])
-  const imageTurn = message.run?.requestConfig?.modelKind === 'image'
-  const notice = imageTurn && message.run?.status === 'cancelled' ? '已停止生成图片。' : message.error ||
-    (imageTurn && message.run?.status === 'interrupted' ? '图片生成已中断。' : undefined)
+  const isAssistant = message.role === 'assistant'
+  const imageTurn = isAssistant && message.run?.requestConfig?.modelKind === 'image'
+  const notice = imageTurn && message.run?.status === 'cancelled'
+    ? '已停止生成图片。'
+    : message.error
+      || (imageTurn && message.run?.status === 'interrupted' ? '图片生成已中断。' : undefined)
+      || (isAssistant && (message.run?.status === 'cancelled' || message.status === 'aborted') ? '任务已停止' : undefined)
   const replyMenuItems = useMemo<ContextMenuItem[] | undefined>(() => {
     const items: ContextMenuItem[] = []
     if (forkAnchor) {

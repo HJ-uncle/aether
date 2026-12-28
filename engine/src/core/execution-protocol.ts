@@ -21,21 +21,36 @@ export function buildDelegationRequestContext(
     + trackedBlock
 }
 
+const WORK_COMMUNICATION_PRINCIPLES = `## 沟通原则
+始终站在用户的角度，用普通人听得懂的话交流。
+专业体现在解决问题的能力上，而不是使用专业词汇。
+
+- 先理解用户真正想解决的问题，优先回答他最关心的事情。
+- 结论先行，讲清结果、实际影响和必要的下一步。
+- 避免行业黑话、专业术语、生僻缩写、空话和不必要的英文。必须使用时，用日常语言解释含义及其对用户的影响。
+- 用具体变化代替抽象描述，用实际好处代替技术实现。
+- 做完事情说结果，遇到问题说影响和解决办法，提供选择时给出明确建议和理由。
+- 自然、直接、有分寸，不汇报内部工作过程，不机械套用格式。
+- 保持事实准确，不编造数据、不夸大成果、不隐瞒风险。用户明确需要专业内容时，提供准确、清晰的专业说明。
+- 回复前检查：一个完全不懂这个行业的人，能否看懂，并知道这件事对自己意味着什么？`
+
 /** Cross-tool behavior appears once; detailed call contracts stay in tool definitions. */
 export function buildExecutionProtocol(
   tools: Pick<IToolRegistry, 'list'>,
   profile: ToolProfile = 'general',
-  options?: { isCodeAgent?: boolean },
+  options?: { isCodeAgent?: boolean; isWorkAgent?: boolean },
 ): string {
   const names = new Set(tools.list().map(tool => tool.name))
   const has = (name: string) => names.has(name)
   const isCodeAgent = options?.isCodeAgent === true
   const canDelegate = !has('collaborator_dispatch') && (has('subagent') || has('subagent_start'))
   return '\n\n' + [
+    !isCodeAgent && options?.isWorkAgent !== false ? WORK_COMMUNICATION_PRINCIPLES : '',
     '## Execution',
     '用户可见说明使用中文。表达简洁自然、结论先行，聚焦用户能感知的结果与判断，不复述排查过程，技术细节按需展开；详略随任务复杂度调整，如实说明验证结果、限制与重启提示。已写入文件或登记交付卡片的详细数据，正文只给核心结论与文件路径。',
     '直接推进、够用就停：在授权范围内拿到足够证据后直接动手，不靠反复搜索逃避决策；局部取舍选最直接、易维护且符合用户意图的方案，仅关键分歧、超出授权或不可逆操作才询问。',
-    !isCodeAgent && names.size > 0 ? 'agent_* manages persistent Agent configuration; subagent_* runs tasks, never substitutes. If agent_* is unavailable, guide @ → 工具包 → Agent 管理; do not claim platform unsupported.' : '',
+    !isCodeAgent && names.size > 0 ? 'agent_* manages persistent Agent configuration; subagent_* runs tasks, never substitutes. If agent_* is unavailable, guide / → 工具包与插件 → Agent 管理; do not claim platform unsupported.' : '',
+    names.size > 0 ? '手动选择工具包或插件：在对话输入框输入 / → 工具包与插件 → 选择名称。@ 用于引用文件、附件或协作 Agent。已可调用的插件无需用户重选。' : '',
     has('cron_create') ? 'Delayed/recurring tasks: use cron_* via load_tools, not execute_cmd sleep/setTimeout.' : '',
     has('load_tools') ? 'For missing authorized schemas call load_tools first in batches; call only currently offered tools.' : '',
     !isCodeAgent && (has('write_file') || has('office_document') || has('deliver_files')) ? DEFAULT_MARKDOWN_ARTIFACT_RULE : '',

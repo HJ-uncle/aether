@@ -61,6 +61,7 @@ export interface BrowserApi {
   action(input: BrowserAction): Promise<BrowserTabState>
   activateSurface(owner: BrowserSurfaceOwner): Promise<void>
   setBounds(input: BrowserBoundsInput): Promise<void>
+  confirmPaintLease(tabId: string, requestId: string): Promise<void>
   close(tabId: string): Promise<void>
   share(tabId: string, expectedContext: BrowserContext): Promise<BrowserTabState>
   getSettings(): Promise<BrowserSettings>

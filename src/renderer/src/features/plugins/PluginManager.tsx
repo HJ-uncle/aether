@@ -166,13 +166,16 @@ export function PluginManager({ ready, onCreateWithAI, menuRequest, requestRevis
     setEditor({ id: record.id, revision: record.revision, record, manifest, files, baseline: fingerprint(manifest, files) })
     showNotice('草稿已保存')
   }
+  const publishNotice = (plugin: PluginRecord): string =>
+    `「${plugin.name}」v${plugin.manifest.version} 已发布并启用。` +
+    (plugin.manifest.tools.length ? '在对话框输入 /，从「工具包与插件」选择它。' : '')
   const publish = async (): Promise<void> => {
     if (!editor?.id || changed) throw new Error('请先保存当前草稿，再发布。')
     const { plugin } = await requestOrThrow<{ plugin: PluginRecord }>({ method: 'POST', path: `${pluginPath(editor.id)}/publish`, body: { expectedRevision: editor.revision } })
     announce('publish', plugin.id)
     if (!current()) return
     setEditor(value => value ? { ...value, record: plugin, revision: plugin.revision } : value)
-    showNotice(`版本 ${plugin.manifest.version} 已发布并启用，可在 @ 中选择。`)
+    showNotice(publishNotice(plugin))
   }
   const publishPlugin = (plugin: PluginRecord): void => { void run(async () => {
     const { plugin: updated } = await requestOrThrow<{ plugin: PluginRecord }>({
@@ -184,7 +187,7 @@ export function PluginManager({ ready, onCreateWithAI, menuRequest, requestRevis
     if (current()) {
       setPlugins(values => values.map(item => item.id === updated.id ? { ...item, ...updated } : item))
       setEditor(value => value?.id === updated.id ? { ...value, record: updated, revision: updated.revision } : value)
-      showNotice(`「${updated.name}」v${updated.manifest.version} 已发布并启用。`)
+      showNotice(publishNotice(updated))
     }
   }) }
   const toggle = (plugin: PluginRecord, enabled: boolean): void => {

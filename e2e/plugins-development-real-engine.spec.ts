@@ -136,7 +136,7 @@ test('真实开发模式源码运行、页面刷新、权限保留与撤销及�
     await expect(frame.locator('#result')).toContainText('SOURCE_R2_本地工程')
     writeFileSync(join(project, 'tools/greet.mjs'), pluginSource('`SOURCE_BROWSER_R3_${args.name}`'))
     const browserFrame = browser.locator('iframe[title="源码质量助手"]'), beforeRefresh = await browserFrame.getAttribute('src')
-    await browser.getByRole('button', { name: '刷新网页（Ctrl+R）', exact: true }).click()
+    await browser.getByRole('button', { name: '刷新网页（Ctrl+R，硬刷新 Ctrl+Shift+R）', exact: true }).click()
     await expect(browserFrame).not.toHaveAttribute('src', beforeRefresh!)
     await expect(browserFrame).toHaveAttribute('data-ready', 'true')
     await frame.getByRole('button', { name: '处理输入' }).click()

@@ -14,7 +14,7 @@
 import { useSyncExternalStore } from 'react'
 import type { Terminal } from '@xterm/xterm'
 import type { FitAddon } from '@xterm/addon-fit'
-import type { TerminalDataEvent, TerminalExitInfo } from '@shared/ipc'
+import type { TerminalDataEvent, TerminalExitInfo, TerminalWindowsPtyInfo } from '@shared/ipc'
 import { toast } from '@renderer/core/toast'
 import { readClipboardText } from '@renderer/core/clipboard'
 import { getSettings, getSnapshot } from '@renderer/core/engine/client'
@@ -293,7 +293,7 @@ function loadXtermModules(): Promise<{
   return xtermModulesPromise
 }
 
-async function newTerminal(id: string): Promise<{ term: Terminal; fit: FitAddon }> {
+async function newTerminal(id: string, windowsPty?: TerminalWindowsPtyInfo): Promise<{ term: Terminal; fit: FitAddon }> {
   const { Terminal, FitAddon } = await loadXtermModules()
   const preferences = getTerminalPreferences()
   const term = new Terminal({
@@ -303,6 +303,7 @@ async function newTerminal(id: string): Promise<{ term: Terminal; fit: FitAddon 
     cursorBlink: preferences.cursorBlink,
     scrollback: preferences.scrollback,
     allowProposedApi: true,
+    ...(windowsPty ? { windowsPty } : {}),
     // 背景与面板区同材质（--bg-surface），终端不再是一块"贴进来的黑砖"
     theme: buildTerminalTheme()
   })
@@ -565,7 +566,7 @@ async function createSession(
       if (!routeLive && (!createdEventId || value.id === createdEventId)) early.push({ kind: 'exit', value })
     })
     creation.detach = () => { offEarlyData?.(); offEarlyExit?.() }
-    const { id } = await window.aether.terminal.create({ cwd: resolvedCwd, cols: 80, rows: 24, ...(sessionId ? { sessionId } : {}) })
+    const { id, windowsPty } = await window.aether.terminal.create({ cwd: resolvedCwd, cols: 80, rows: 24, ...(sessionId ? { sessionId } : {}) })
     createdId = id
     createdEventId = id
     const after = await getSnapshot()
@@ -573,7 +574,7 @@ async function createSession(
         (replacing && !state.sessions.some(session => session.id === replacing.id))) {
       throw new Error('连接或目标终端已变化，终端创建已取消')
     }
-    const { term, fit } = await newTerminal(id)
+    const { term, fit } = await newTerminal(id, windowsPty)
     pendingTerm = term
     const offLinks = registerTerminalLinks(term, () => {
       const currentSession = state.sessions.find(item => item.id === id)

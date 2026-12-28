@@ -31,7 +31,7 @@ const sqliteHistoryScope = (tenantId: string, sessionId: string) => ({ tenantId,
 import { currentHistoryMaintenance, maintenancePinnedIds, maintenanceSummaryEvidence, reserveHistoryMaintenance } from '../../core/collaboration/history-maintenance.js'
 import { registerSQLiteHistory } from './sqlite-origin.js'
 import { windowProcessMessages } from './process-window.js'
-import { displayTurn, displayUserIdentity, displayUserTurnIds, selectDisplayTurnIds, type DisplayOptions } from './display-history.js'
+import { buildOrphanDisplayTurn, displayTurn, displayUserIdentity, displayUserTurnIds, selectDisplayTurnIds, type DisplayOptions } from './display-history.js'
 import { ensureDisplayHistoryRevision } from './sqlite-display-revision.js'
 import type { ConversationDisplayHistory } from '../../core/agent-context/types.js'
 
@@ -513,9 +513,30 @@ export class SQLiteConversationHistory implements ConversationHistory {
       const userTurns = displayUserTurnIds(userMessages.map(displayUserIdentity), options.groupRootFollowups,
         options.groupSteers && !ctx.sessionId.startsWith('subagent-'))
       const turns = userMessages.filter(message => userTurns.get(message.id!) === message.id).map(displayTurn)
+      const leadingOrphans: Array<Message & { conversationId?: string }> = []
+      for (const message of all) {
+        if (message.role === 'user') break
+        if (message.role === 'assistant' || message.role === 'tool') leadingOrphans.push(message)
+      }
+      let orphanTurn: ReturnType<typeof buildOrphanDisplayTurn> | undefined
+      if (leadingOrphans.length > 0) {
+        let previewMsg = leadingOrphans[0]
+        for (let i = leadingOrphans.length - 1; i >= 0; i--) {
+          const candidate = leadingOrphans[i]
+          if (candidate.role === 'assistant') {
+            previewMsg = candidate
+            if (typeof candidate.content === 'string' && candidate.content.trim()) break
+          }
+        }
+        orphanTurn = buildOrphanDisplayTurn(leadingOrphans[0], previewMsg, userTurns)
+        turns.unshift(orphanTurn.turn)
+      }
       const loadedTurnIds = selectDisplayTurnIds(turns.map(turn => turn.userMessageId), options, userTurns)
       const selected = new Set(loadedTurnIds), messages: Message[] = []
-      let currentUser: string | undefined, completeness: ConversationDisplayHistory['completeness'] = 'complete'
+      let currentUser: string | undefined, completeness: ConversationDisplayHistory['completeness'] = orphanTurn ? 'sqlite_compacted' : 'complete'
+      if (orphanTurn && selected.has(orphanTurn.turn.userMessageId)) {
+        messages.push(orphanTurn.message, ...leadingOrphans)
+      }
       for (const message of all) {
         if (message.role === 'system' && message.metadata?.isCompactSummary) { completeness = 'sqlite_compacted'; continue }
         if (message.role === 'user') currentUser = userTurns.get(message.id!)

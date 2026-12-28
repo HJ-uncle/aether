@@ -31,6 +31,10 @@ export function commandJobStopMessage(job: CommandJobSnapshot): string | undefin
 export function commandJobInvocation(job: CommandJobSnapshot): string {
   return commandInvocation(JSON.stringify({ command: job.command, args: job.args })) ?? job.command
 }
+// Tool registration precedes serial dispatch. Live output can arrive before the job snapshot.
+export function commandAwaitingLaunch(tool: ToolActivity): boolean {
+  return tool.name === 'execute_cmd' && tool.state === 'running' && !tool.commandJob && !tool.liveOutput
+}
 export function commandJobActive(job: CommandJobSnapshot): boolean { return job.status === 'running' || job.status === 'cancelling' }
 export function normalizeCommandJob(value: unknown): CommandJobSnapshot | undefined {
   if (!value || typeof value !== 'object') return undefined

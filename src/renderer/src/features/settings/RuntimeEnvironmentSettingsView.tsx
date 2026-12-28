@@ -97,7 +97,7 @@ export function RuntimeEnvironmentSettingsView(): JSX.Element {
     try {
       const inspectFn = window.aether?.engine?.inspectLocalToolchains
       if (typeof inspectFn !== 'function') {
-        setLoadError('桌面端主进程尚未加载运行环境检测接口，请重启 Aether 后重试。')
+        setLoadError('暂时无法检测运行环境，请重启 Aether 后重试。')
         return
       }
       const next = await inspectFn()
@@ -109,7 +109,7 @@ export function RuntimeEnvironmentSettingsView(): JSX.Element {
     } catch (err) {
       const raw = err instanceof Error ? err.message : ''
       if (/No handler registered|not a function/i.test(raw)) {
-        setLoadError('桌面端主进程尚未加载最新运行环境检测接口，请重启 Aether 后重试。')
+        setLoadError('暂时无法检测运行环境，请重启 Aether 后重试。')
       } else {
         setLoadError(raw || '无法检测本机运行环境。')
       }

@@ -5,6 +5,7 @@ import { browserEngineId } from '@shared/browser-api'
 import { getExpectedEngine, isEngineReady, subscribeEngineSource } from '../engine/source'
 import { getBrowserSessionId, onBrowserSessionChanged } from './connection'
 import { browserPendingSourceId, browserScopeKey } from './scope'
+import { ensureWebviewHostBridge } from '@renderer/features/browser/webview-host-store'
 
 let current: BrowserSurfaceOwner = { mode: 'work', generation: 0 }
 const listeners = new Set<() => void>()
@@ -23,6 +24,7 @@ export function onBrowserPresentationChanged(listener: () => void): () => void {
 /** Installed before React mounts, even when the active mode contains only a
  * document. Native views must be hidden without waiting for another browser. */
 export function wireBrowserPresentation(): () => void {
+  ensureWebviewHostBridge()
   let activated = false
   const sync = (): void => {
     const owner = getBrowserPresentationScope()

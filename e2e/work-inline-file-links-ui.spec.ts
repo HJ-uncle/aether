@@ -792,6 +792,7 @@ test('历史文件链接首次点击和成果树选择打开同一份改动，�
   await review.getByRole('button', { name: '差异范围', exact: true }).click()
   await page.getByRole('menuitem', { name: /^当前内容/ }).click()
   await expect(review.getByRole('alert')).toContainText('文件不在当前任务工作区')
+  await expect(review.getByRole('alert')).toContainText('无法在当前任务中直接编辑。你可以选择只读预览或在系统中打开。')
   await expect(review.getByRole('button', { name: '重试', exact: true })).toHaveCount(0)
   await expect(review.getByRole('button', { name: '只读预览', exact: true })).toBeVisible()
   await expect(review.getByRole('button', { name: '在系统中打开', exact: true })).toBeVisible()

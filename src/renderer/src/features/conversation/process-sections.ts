@@ -2,6 +2,7 @@ import type { EngineFileChange } from '@shared/ipc'
 import { normalizeFilePathKey } from '@renderer/core/engine/tool-file-changes'
 import type { SessionPresentationSegment } from './message-timeline'
 import { sessionToolChanges, sessionToolKind } from './tool-presentation'
+import { sessionActivityState } from './inline-activity-state'
 
 export type ProcessItem = Extract<SessionPresentationSegment, { kind: 'process' }>['segments'][number]
 export type ProcessSection = {
@@ -12,6 +13,32 @@ export type ProcessSection = {
   activityCount: number
   fileChangeCount: number
   thinkingCount: number
+}
+export type ProcessSectionEntry = ProcessSection | Extract<ProcessItem, { kind: 'content' | 'followup' }>
+
+/** Latest visible stage in a process timeline. New prose ends the previous stage
+ * even before the next tool arrives; hidden reasoning never takes over an earlier stage. */
+export function latestProcessSection(
+  sections: readonly ProcessSectionEntry[],
+  thinkingOpen: boolean
+): ProcessSection | undefined {
+  const latest = sections.findLast(item => item.kind !== 'section' || item.toolCount > 0 || (thinkingOpen && item.thinkingCount > 0))
+  return latest?.kind === 'section' ? latest : undefined
+}
+
+/** Whether any rendered ProcessSection already displays a live running indicator
+ * on its collapsible header during an active turn. */
+export function hasRunningProcessSection(
+  sections: readonly ProcessSectionEntry[],
+  thinkingOpen: boolean
+): boolean {
+  const latest = latestProcessSection(sections, thinkingOpen)
+  if (latest && latest.toolCount > 0) return true
+  return sections.some(item => item.kind === 'section' && item.toolCount > 0 && item.segments.some(segment => {
+    const tools = segment.kind === 'tool' ? [segment.tool]
+      : segment.kind === 'tools' || segment.kind === 'collaboration' ? segment.tools : []
+    return tools.some(tool => ['running', 'waiting'].includes(sessionActivityState(tool)))
+  }))
 }
 
 /** Prose and user follow-ups are reading boundaries, not part of a tool summary.

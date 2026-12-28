@@ -178,6 +178,8 @@ export interface ChatMessage {
   id: string
   clientMessageId?: string
   role: 'user' | 'assistant'
+  /** Display-only placeholder emitted when compaction removed a turn's original user row. */
+  syntheticDisplayTurn?: boolean
   capacityRetry?: 1 | 2 | 3
   rootFollowup?: RootFollowupMessage
   content: string
@@ -362,6 +364,11 @@ export interface DisplayReadOptions {
 
 const DISPLAY_HISTORY_COMMIT_DELAY_MS = 32
 
+export interface ChatAbortResult {
+  backgroundCleanup?: boolean
+  runId?: string
+}
+
 export function useChat(): {
   messages: ChatMessage[]
   /** Authoritative lifetime billing plus only usage added after the current snapshot. */
@@ -436,7 +443,7 @@ export function useChat(): {
   assertPendingResponse: (requestId: string, sessionId: string, runId: string) => void
   /** Read the authoritative source guard state before automatic recheck. */
   waitForSourceChange: (input: { sessionId: string; runId: string; requestId: string }) => Promise<import('./pending').SourceChangeWaitStatus>
-  abort: () => Promise<void>
+  abort: () => Promise<ChatAbortResult | void>
   /** 清空当前会话；传入 sessionId 时同步删除引擎侧历史；失败时抛错且不清理界面 */
   clear: (sessionId?: string) => Promise<void>
   /** 删除一整轮对话（引擎侧 + 界面） */
@@ -815,7 +822,7 @@ export function useChat(): {
   const viewEpochRef = useRef(0)
   const mountedRef = useRef(true)
   const stoppingRef = useRef<RecoveryScope | null>(null)
-  const stoppingFlightRef = useRef<{ scope: RecoveryScope; promise: Promise<void> } | null>(null)
+  const stoppingFlightRef = useRef<{ scope: RecoveryScope; promise: Promise<ChatAbortResult | void> } | null>(null)
   const backgroundStopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const clearBackgroundStopSync = useCallback((): void => {
     if (backgroundStopTimerRef.current !== null) {
@@ -2662,7 +2669,7 @@ export function useChat(): {
     return status
   }, [renderSource])
 
-  const abort = useCallback((): Promise<void> => {
+  const abort = useCallback((): Promise<ChatAbortResult | void> => {
     assertEngineSource(renderSource)
     const streamId = activeStreamRef.current
     const sessionId = viewSessionRef.current ?? activeSessionRef.current
@@ -2698,7 +2705,7 @@ export function useChat(): {
     }
     let backgroundCleanupPending = false
     let backgroundCleanupRunId: string | undefined
-    const promise = (async (): Promise<void> => {
+    const promise = (async (): Promise<ChatAbortResult | void> => {
       try {
         let body = durableCancelBody(sessionId, knownRun)
         if (!body) {
@@ -2734,7 +2741,7 @@ export function useChat(): {
             rootRunsRef.current.set(body.runId, { ...cachedRun, status: 'cancelled' })
           }
           clearSessionSteers(sessionId)
-          return
+          return { backgroundCleanup: true, runId: body.runId }
         }
         // An accepted cancellation is not a renderer terminal state. A false
         // acknowledgement may also mean this precise run finished naturally.
@@ -2769,7 +2776,7 @@ export function useChat(): {
               // Quietly reconcile the authoritative terminal snapshot once engine
               // process/store cleanup finishes, without flipping UI back to running.
               const targetRunId = backgroundCleanupRunId
-              const delays = [400, 800, 1200, 1500, 1500, 1500, 2000, 2000]
+              const delays = [200, 300, 500, 800, 1000, 1500, 2000, 2000, 2000, 3000]
               const pollSettled = (attempt: number): void => {
                 clearBackgroundStopSync()
                 if (!scopeIsCurrent(scope) || activeStreamRef.current || stoppingRef.current) return

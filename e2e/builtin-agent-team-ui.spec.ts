@@ -355,7 +355,7 @@ test('builtin instances, resume and live followup keep their exact child identit
     await expect(panel.locator('.work-subagents__compaction')).toHaveText('正在自动压缩上下文…')
     await expect(transcript.getByRole('article', { name: '用户消息', exact: true }).last()).toContainText('运行中追加：保持原接口兼容')
     childUpdate(undefined, 'succeeded')
-    await expect(panel.locator('.work-subagents__compaction')).toHaveText('上下文已自动压缩')
+    await expect(panel.locator('.work-subagents__compaction')).toHaveCount(0)
     // A second revision received during an in-flight archive read must be read
     // afterwards, even when it is the last event in the stream.
     holdNextArchive = true
@@ -407,7 +407,8 @@ test('builtin instances, resume and live followup keep their exact child identit
     // Revisit the child carrying the verified compaction state in dark mode.
     await panel.getByRole('button', { name: '返回子代理列表', exact: true }).click()
     await panel.getByRole('button', { name: '查看 执行代理 1 子代理详情', exact: true }).click()
-    await expect(panel.locator('.work-subagents__compaction')).toHaveText('上下文已自动压缩')
+    await expect(transcript).toContainText('正在读取时的补充二')
+    await expect(panel.locator('.work-subagents__compaction')).toHaveCount(0)
     await expect(panel.locator('[data-live-run-id]')).toHaveCount(0)
     await page.screenshot({ path: info.outputPath('team-dark.png') })
     // Restore an immutable published child reference, then read its independent

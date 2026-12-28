@@ -15,6 +15,7 @@ import { isMacPlatform } from '@renderer/core/platform/platform'
 import { hydrateOffThreadStorage, isOffThreadStorageReady } from '@renderer/core/platform/off-thread-storage'
 import { StatusBar } from './StatusBar'
 import { GitDiffHost } from '@renderer/features/git/GitDiffHost'
+import { BrowserWebviewHost } from '@renderer/features/browser/BrowserWebviewHost'
 import { getHelpDialogState, subscribeHelpDialogs } from '@renderer/features/help/help-store'
 import './shell.css'
 
@@ -142,6 +143,7 @@ export function ApplicationShell(): JSX.Element {
         </IconProvider>
       </div>
       <StatusBar />
+      <BrowserWebviewHost />
       <CommandPaletteHost />
       <GitDiffHost />
       <HelpDialogsHost />

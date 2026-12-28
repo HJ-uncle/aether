@@ -359,6 +359,27 @@ test.describe.serial('Git 面板紧凑布局', () => {
     }
   })
 
+  test('新文件按目录汇总时不显示警告，仍达上限时在变更数处提示', async () => {
+    const refresh = panel().locator('.git-panel__toolbar').getByRole('button', { name: '刷新', exact: true })
+    const summary = panel().locator('.git-panel__summary')
+    const grouped: GitStatusResult = {
+      success: true, isRepo: true, truncated: true, untrackedMode: 'normal', truncatedLimit: 10,
+      files: [files[0], { path: 'node_modules/', changeType: 'untracked', staged: false, binary: false, additions: 0, deletions: 0 }]
+    }
+    statusOverride = grouped
+    await refresh.click()
+    await expect(summary).toHaveAttribute('title', /新文件按目录汇总/)
+    await expect(summary).toHaveText('2 个变更')
+    await expect(panel().locator('.git-panel__merge-banner')).toHaveCount(0)
+    statusOverride = { ...grouped, truncatedLimit: 2 }
+    await refresh.click()
+    await expect(summary).toHaveText('仅显示前 2 项变更')
+    statusOverride = undefined
+    await refresh.click()
+    await expect(summary).toHaveText('2 个变更')
+    await expect(summary).not.toHaveAttribute('title')
+  })
+
   test('工作区目录消失时显示不可用状态而不是初始化 Git 或原始 ENOENT', async ({}, info) => {
     statusOverride = { success: false, error: "ENOENT: no such file or directory, lstat 'C:\\workspace\\removed'" }
     await panel().locator('.git-panel__toolbar').getByRole('button', { name: '刷新', exact: true }).click()

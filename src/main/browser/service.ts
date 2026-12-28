@@ -1,12 +1,12 @@
-import { app, BrowserWindow, nativeImage, session, WebContentsView } from 'electron'
-import type { Session } from 'electron'
+import { app, BrowserWindow, nativeImage, session } from 'electron'
+import type { Session, WebContents } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import {
   WORKSPACE_PREVIEW_SCHEME,
   type BrowserAction, type BrowserBoundsInput, type BrowserClickInteraction, type BrowserConsoleEntry, type BrowserContext, type BrowserCreateInput,
   type BrowserElement, type BrowserEvent, type BrowserExecutionIdentity, type BrowserExternalChannel, type BrowserLocalFileContent, type BrowserLocalFileInfo, type BrowserReadKind, type BrowserScreenshot,
-  type BrowserSettings, type BrowserSnapshot, type BrowserSurfaceOwner, type BrowserTabPresentation, type BrowserTabState, type BrowserToolRequest, type BrowserToolResult, type BrowserUnavailableSnapshot,
+  type BrowserSettings, type BrowserSnapshot, type BrowserSurfaceOwner, type BrowserTabPresentation, type BrowserTabState, type BrowserToolRequest, type BrowserToolResult, type BrowserUnavailableSnapshot, type BrowserViewport,
   type ChromeCookieSyncRequest, type ChromeCookieSyncResult, type ChromeCookieSyncStatus, type ExternalBrowserLaunchCommand, type ExternalBrowserStatus
 } from '../../shared/browser'
 import type { BrowserPreviewAuthorization, BrowserPreviewServer } from '../browser-preview'
@@ -22,10 +22,25 @@ import { BrowserLocalFiles, isLocalFileUrl, userLocalPath, type LocalBrowserGran
 import { readLocalFileContent } from './local-file-content'
 import { inspectLocalDirectoryEntry, readLocalDirectory, type LocalDirectoryGrant, type LocalDirectoryTarget } from './local-directory'
 import { BrowserPresentationRegistry, BrowserSurfaceOwnership, validatePresentation } from './surface-ownership'
+import { BrowserWebviewGate } from './webview-gate'
+import {
+  BrowserTabStore,
+  parsePendingSourceEngine,
+  toPersistedBrowserTab,
+  type PersistedBrowserTab
+} from './tab-persistence'
+
+export type BrowserWebviewFactory = (options: {
+  tabId: string
+  owner: BrowserWindow
+  session: Session
+  partition: string
+  signal: AbortSignal
+}) => Promise<WebContents>
 
 interface BrowserEntry {
   owner: BrowserWindow
-  view: WebContentsView
+  webContents: WebContents
   state: BrowserTabState
   pendingEngine?: BrowserConnectInput['expectedEngine']
   /** Display continuity only; this never participates in AI adoption or context binding. */
@@ -44,6 +59,7 @@ interface BrowserEntry {
   refs: Map<string, number>
   ready?: Promise<void>
   visibilityWaiters: Map<string, (error?: Error) => void>
+  paintLeaseWaiters: Map<string, (error?: Error) => void>
   queue: Promise<unknown>
   logId: number
   localFile?: LocalBrowserGrant
@@ -87,6 +103,7 @@ const MAX_TEXT = 24000
 const MAX_PREVIEW_EDGE = 1600
 const MAX_PREVIEW_BYTES = 1024 * 1024
 const CAPTURE_ATTEMPT_TIMEOUT_MS = 3000
+const PAINT_LEASE_TIMEOUT_MS = 800
 const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
 
 interface BrowserPageFrame {
@@ -193,12 +210,64 @@ export class BrowserService {
     getTargetSession: () => session.fromPartition('persist:aether-browser'),
     onCookiesPushed: (domains) => this.reloadTabsMatchingDomains(domains)
   })
+  private readonly webviewGate = new BrowserWebviewGate()
+  private readonly tabStore = new BrowserTabStore()
+  private readonly pendingRestore = new Map<string, PersistedBrowserTab>()
+  private readonly pendingPresentations = new Map<string, { presentation: BrowserTabPresentation; pendingEngine?: BrowserConnectInput['expectedEngine'] }>()
+  private readonly restoringPromises = new Map<string, Promise<BrowserEntry>>()
+  private readonly tabOrder: string[] = []
+  private persistTimer: ReturnType<typeof setTimeout> | undefined
   private disposed = false
 
   constructor(private readonly getWindow: () => BrowserWindow | undefined, private readonly emit: (event: BrowserEvent) => void,
     private readonly workspacePreview?: (context: BrowserContext, url: string) => Promise<string | undefined>,
-    private readonly previewServer?: BrowserPreviewServer) {
+    private readonly previewServer?: BrowserPreviewServer,
+    private readonly webviewFactory?: BrowserWebviewFactory) {
+    if (!this.webviewFactory) {
+      for (const tab of this.tabStore.load()) {
+        this.pendingRestore.set(tab.tabId, tab)
+        this.trackTabOrder(tab.tabId)
+      }
+    }
     void this.chromeSync.ensureStarted().catch(() => undefined)
+  }
+
+  private trackTabOrder(tabId: string): void {
+    if (!this.tabOrder.includes(tabId)) this.tabOrder.push(tabId)
+  }
+
+  private untrackTabOrder(tabId: string): void {
+    const index = this.tabOrder.indexOf(tabId)
+    if (index >= 0) this.tabOrder.splice(index, 1)
+  }
+
+  private pendingTabState(saved: PersistedBrowserTab): BrowserTabState {
+    const bound = this.pendingPresentations.get(saved.tabId)
+    return {
+      tabId: saved.tabId,
+      url: saved.url,
+      title: saved.title,
+      loading: false,
+      canGoBack: false,
+      canGoForward: false,
+      zoomFactor: saved.zoomFactor,
+      viewport: saved.viewport ? { ...saved.viewport } : null,
+      navigationId: 0,
+      presentation: bound?.presentation ?? { mode: saved.presentation.mode, sessionId: saved.presentation.sessionId },
+      pendingRestore: true
+    }
+  }
+
+  attachHostWindow(window: BrowserWindow): void {
+    this.webviewGate.attachWindow(window, tabId => {
+      if (this.tabs.has(tabId)) this.emit({ type: 'guest-pointer-down', tabId })
+    })
+  }
+
+  confirmPaintLease(tabId: string, requestId: string): void {
+    const entry = this.tabs.get(tabId)
+    if (!entry) return
+    entry.paintLeaseWaiters.get(requestId)?.()
   }
 
   getSettings(): BrowserSettings { return this.settings.get() }
@@ -272,15 +341,15 @@ export class BrowserService {
   private reloadTabsMatchingDomains(domains: readonly string[]): void {
     const normalized = domains.map((d) => d.trim().toLowerCase().replace(/^\.+/, '')).filter(Boolean)
     for (const entry of this.tabs.values()) {
-      if (entry.state.localFile || entry.state.previewFile || entry.state.pluginPage || entry.view.webContents.isDestroyed()) continue
+      if (entry.state.localFile || entry.state.previewFile || entry.state.pluginPage || entry.webContents.isDestroyed()) continue
       if (normalized.length === 0) {
-        entry.view.webContents.reloadIgnoringCache()
+        entry.webContents.reloadIgnoringCache()
         continue
       }
       try {
         const host = new URL(entry.state.url).hostname.toLowerCase()
         if (normalized.some((allowed) => host === allowed || host.endsWith(`.${allowed}`))) {
-          entry.view.webContents.reloadIgnoringCache()
+          entry.webContents.reloadIgnoringCache()
         }
       } catch {
         /* ignore non-URL tabs */
@@ -293,12 +362,26 @@ export class BrowserService {
     return await this.chromeSync.syncCookies(targetSession, request)
   }
 
-  list(): BrowserTabState[] { return [...this.tabs.values()].map((entry) => this.state(entry)) }
+  list(): BrowserTabState[] {
+    const ordered = new Map<string, BrowserTabState>()
+    const push = (tabId: string): void => {
+      const live = this.tabs.get(tabId)
+      if (live) { ordered.set(tabId, this.state(live)); return }
+      const saved = this.pendingRestore.get(tabId)
+      if (saved) ordered.set(tabId, this.pendingTabState(saved))
+    }
+    for (const tabId of this.tabOrder) push(tabId)
+    for (const tabId of this.pendingRestore.keys()) if (!ordered.has(tabId)) push(tabId)
+    for (const tabId of this.tabs.keys()) if (!ordered.has(tabId)) push(tabId)
+    return [...ordered.values()]
+  }
 
   async create(input: BrowserCreateInput = {}, pendingEngine?: BrowserConnectInput['expectedEngine'], onCreated?: () => void,
     presentation?: BrowserTabPresentation, authorizedLocalFile?: LocalBrowserGrant, userLocalFile?: BrowserLocalFileInfo,
     localPresentationEngine?: BrowserConnectInput['expectedEngine'], localDirectory?: BrowserEntry['localDirectory'],
-    authorizedPreview?: BrowserPreviewAuthorization): Promise<BrowserTabState> {
+    authorizedPreview?: BrowserPreviewAuthorization,
+    restored?: { tabId: string; title: string; zoomFactor: number; viewport: BrowserViewport | null },
+    waitForLoad = true): Promise<BrowserTabState> {
     if (this.disposed) throw new Error('浏览器服务已关闭')
     const owner = this.getWindow()
     if (!owner || owner.isDestroyed()) throw new Error('编辑器窗口尚未就绪')
@@ -328,52 +411,74 @@ export class BrowserService {
     const partition = localFile || userLocalFile ? this.localPartition : settings.persistSession ? 'persist:aether-browser' : this.temporaryPartition
     const browserSession = session.fromPartition(partition)
     if (localFile) this.localFiles.attach(browserSession, (webContentsId, target) => {
-      const owner = [...this.tabs.values()].find(tab => tab.view.webContents.id === webContentsId)
+      const owner = [...this.tabs.values()].find(tab => tab.webContents.id === webContentsId)
       if (!owner?.localFile) return false
       try { this.localFiles.normalize(target, owner.localFile); return true } catch { return false }
     })
     if (!localFile && !userLocalFile && this.previewServer) this.previewServer.attach(browserSession)
     this.configureSession(browserSession)
-    const view = new WebContentsView({ webPreferences: {
-      session: browserSession, sandbox: true, contextIsolation: true, nodeIntegration: false,
-      nodeIntegrationInSubFrames: false, webSecurity: true, allowRunningInsecureContent: false,
-      spellcheck: false, backgroundThrottling: false, safeDialogs: true
-    } })
+    const tabId = restored?.tabId && !this.tabs.has(restored.tabId) ? restored.tabId : randomUUID()
+    const closed = new AbortController()
+    let wc: WebContents
+    if (this.webviewFactory) {
+      wc = await this.webviewFactory({ tabId, owner, session: browserSession, partition, signal: closed.signal })
+    } else {
+      this.attachHostWindow(owner)
+      const issued = this.webviewGate.issueToken(tabId, browserSession, partition, closed.signal)
+      this.emit({ type: 'mount-webview', tabId, attachToken: issued.token })
+      try {
+        wc = await issued.promise
+      } catch (error) {
+        this.emit({ type: 'unmount-webview', tabId })
+        throw error
+      }
+      if (restored && !this.pendingRestore.has(tabId)) {
+        this.emit({ type: 'unmount-webview', tabId })
+        if (!wc.isDestroyed()) wc.close({ waitForBeforeUnload: false })
+        throw new Error('浏览器标签已关闭')
+      }
+    }
     const entry: BrowserEntry = {
-      owner, view, localFile, previewOrigin: preview?.origin, localDirectory, pendingEngine: !context && pendingEngine ? structuredClone(pendingEngine) : undefined,
+      owner, webContents: wc, localFile, previewOrigin: preview?.origin, localDirectory, pendingEngine: !context && pendingEngine ? structuredClone(pendingEngine) : undefined,
       localPresentationEngine: userLocalFile && localPresentationEngine ? structuredClone(localPresentationEngine) : undefined,
       visible: false, layoutVersion: 0, bounds: { x: 0, y: 0, width: 800, height: 600 }, emulationScale: 1, console: [],
       network: new BrowserNetworkCollector(async (method, params) => { await this.ensureInitialized(entry); await this.debugger(entry); return this.command(entry, method, params) }),
-      networkInterrupted: false, initialization: Promise.resolve(), initializationState: 'starting', navigationVersion: 0, closed: new AbortController(), refs: new Map(),
-      queue: Promise.resolve(), logId: 0, visibilityWaiters: new Map(),
-      state: { tabId: randomUUID(), url, title: userLocalFile?.name ?? preview?.file?.name ?? '浏览器', loading: true, canGoBack: false, canGoForward: false,
-        zoomFactor: settings.zoomFactor, viewport: settings.defaultViewport, navigationId: 0, ...(context ? { context } : {}),
+      networkInterrupted: false, initialization: Promise.resolve(), initializationState: 'starting', navigationVersion: 0, closed, refs: new Map(),
+      queue: Promise.resolve(), logId: 0, visibilityWaiters: new Map(), paintLeaseWaiters: new Map(),
+      state: { tabId, url, title: restored?.title ?? userLocalFile?.name ?? preview?.file?.name ?? '浏览器', loading: true, canGoBack: false, canGoForward: false,
+        zoomFactor: restored?.zoomFactor ?? settings.zoomFactor, viewport: restored !== undefined ? restored.viewport : settings.defaultViewport, navigationId: 0, ...(context ? { context } : {}),
         ...(presentation ? { presentation } : {}), ...(userLocalFile ? { localFile: { ...userLocalFile } } : {}),
         ...(preview?.file ? { previewFile: { ...preview.file } } : {}) }
     }
     this.tabs.set(entry.state.tabId, entry)
+    this.pendingRestore.delete(entry.state.tabId)
+    this.pendingPresentations.delete(entry.state.tabId)
+    this.trackTabOrder(entry.state.tabId)
+    this.schedulePersistTabs()
     onCreated?.()
-    owner.contentView.addChildView(view)
-    view.setBounds({ x: 0, y: 0, width: 800, height: 600 })
-    view.setVisible(false)
     this.observeOwner(owner)
     this.observe(entry)
     // Publish a usable lifecycle barrier before exposing the tab to the renderer.
     // The renderer may submit an address immediately in response to `created`.
     entry.initialization = this.initialize(entry, settings)
-    this.emit({ type: 'created', tabId: entry.state.tabId, tab: this.state(entry) })
-    try {
-      await entry.initialization
-      // A user address submitted during initialization takes precedence over homeUrl.
-      if (url !== 'about:blank' && (!userLocalFile || localFile) && entry.navigationVersion === 0) await this.navigate(entry, url)
-      else this.changed(entry)
-    } catch (error) {
-      if (!view.webContents.isDestroyed()) {
-        entry.state.error = browserError(error)
-        entry.state.loading = false
-        this.changed(entry)
+    // Deferred tabs are already present in the strip; hydrate them in place so
+    // mounting a background/previous tab can never steal active selection.
+    this.emit({ type: restored ? 'changed' : 'created', tabId: entry.state.tabId, tab: this.state(entry) })
+    const load = (async (): Promise<void> => {
+      try {
+        await entry.initialization
+        // A user address submitted during initialization takes precedence over homeUrl.
+        if (url !== 'about:blank' && (!userLocalFile || localFile) && entry.navigationVersion === 0) await this.navigate(entry, url)
+        else this.changed(entry)
+      } catch (error) {
+        if (!wc.isDestroyed()) {
+          entry.state.error = browserError(error)
+          entry.state.loading = false
+          this.changed(entry)
+        }
       }
-    }
+    })()
+    if (waitForLoad) await load
     this.entry(entry.state.tabId)
     return this.state(entry)
   }
@@ -382,7 +487,7 @@ export class BrowserService {
   async openLocalFile(input: string, presentation?: BrowserTabPresentation, localPresentationEngine?: BrowserConnectInput['expectedEngine'], directoryOnly = false): Promise<BrowserTabState> {
     const authorized = await this.localFiles.openUserFile(input, directoryOnly)
     const directory = authorized.directory ? { grant: authorized.directory, history: [authorized.info.path], index: 0 } : undefined
-    try { return await this.create({}, undefined, undefined, presentation, authorized.grant, authorized.info, localPresentationEngine, directory) }
+    try { return await this.create({}, undefined, undefined, presentation, authorized.grant, authorized.info, localPresentationEngine, directory, undefined, undefined, false) }
     catch (error) { if (authorized.grant) this.localFiles.revoke(authorized.grant); throw error }
   }
 
@@ -407,7 +512,7 @@ export class BrowserService {
         if (authorized.grant) this.localFiles.revoke(authorized.grant)
         return this.state(entry)
       }
-      return await this.create({}, undefined, undefined, entry.state.presentation, authorized.grant, authorized.info, entry.localPresentationEngine)
+      return await this.create({}, undefined, undefined, entry.state.presentation, authorized.grant, authorized.info, entry.localPresentationEngine, undefined, undefined, undefined, false)
     } catch (error) { if (authorized.grant) this.localFiles.revoke(authorized.grant); throw error }
   }
 
@@ -427,7 +532,18 @@ export class BrowserService {
   }
 
   async duplicate(tabId: string): Promise<BrowserTabState> {
-    const source = this.entry(tabId)
+    const source = this.tabs.get(tabId)
+    if (!source) {
+      const saved = this.pendingRestore.get(tabId)
+      if (!saved) throw new Error('浏览器标签不存在或已关闭')
+      const state = this.pendingTabState(saved)
+      if (!this.surfaceOwnership.canPresent(state.presentation)) throw new Error('请在该标签所属的会话中复制标签页')
+      const bound = this.pendingPresentations.get(tabId)
+      const copy = await this.create({ url: saved.url }, bound?.pendingEngine,
+        undefined, state.presentation, undefined, undefined, undefined, undefined, undefined, undefined, false)
+      await this.action({ tabId: copy.tabId, action: 'viewport', viewport: saved.viewport })
+      return await this.action({ tabId: copy.tabId, action: 'zoom', zoomFactor: saved.zoomFactor })
+    }
     if (!this.surfaceOwnership.canPresent(source.state.presentation)) throw new Error('请在该标签所属的会话中复制标签页')
     const original = this.state(source)
     const localFile = source.localFile && original.url.startsWith(`${source.localFile.origin}/`)
@@ -438,7 +554,7 @@ export class BrowserService {
     try {
       const copy = await this.create({ url: original.url, context: original.context }, source.pendingEngine,
         undefined, original.presentation, localFile, original.localFile, source.localPresentationEngine,
-        source.localDirectory ? structuredClone(source.localDirectory) : undefined, preview)
+        source.localDirectory ? structuredClone(source.localDirectory) : undefined, preview, undefined, false)
       await this.action({ tabId: copy.tabId, action: 'viewport', viewport: original.viewport })
       return await this.action({ tabId: copy.tabId, action: 'zoom', zoomFactor: original.zoomFactor })
     } catch (error) {
@@ -448,8 +564,28 @@ export class BrowserService {
   }
 
   async action(input: BrowserAction): Promise<BrowserTabState> {
+    if (!this.tabs.has(input.tabId) && this.pendingRestore.has(input.tabId)) {
+      const saved = this.pendingRestore.get(input.tabId)!
+      if (input.action === 'stop' || input.action === 'back' || input.action === 'forward') {
+        return this.pendingTabState(saved)
+      }
+      if (input.action === 'zoom' || input.action === 'viewport') {
+        if (input.action === 'zoom') saved.zoomFactor = validateZoom(input.zoomFactor)
+        else saved.viewport = validateViewport(input.viewport)
+        const next = this.pendingTabState(saved)
+        this.emit({ type: 'changed', tabId: saved.tabId, tab: next })
+        this.schedulePersistTabs()
+        return next
+      }
+      if (input.action === 'navigate') {
+        const hydrated = await this.hydratePendingTab(input.tabId, input.url)
+        this.changed(hydrated)
+        return this.state(hydrated)
+      }
+      await this.hydratePendingTab(input.tabId)
+    }
     const entry = this.entry(input.tabId)
-    const wc = entry.view.webContents
+    const wc = entry.webContents
     if (input.action === 'navigate') {
       await this.navigate(entry, input.url)
       this.changed(entry)
@@ -476,13 +612,15 @@ export class BrowserService {
       case 'reload':
         entry.state.error = undefined
         if (entry.state.localFile && !entry.localFile) { entry.state.navigationId += 1; break }
-        // An explicit browser refresh starts a new document capture even when
-        // Chromium has a cached response for the same URL. Bypass that cache so
-        // the page, console, and network timeline are all actually reloaded.
-        wc.reloadIgnoringCache()
+        // Ordinary refresh uses normal cache semantics for snappy browsing;
+        // local/workspace previews send no-store, while Ctrl+Shift+R and cookie sync stay hard reloads.
+        wc.reload()
         break
       case 'stop': wc.stop(); break
-      case 'zoom': entry.state.zoomFactor = validateZoom(input.zoomFactor); wc.setZoomFactor(input.zoomFactor); break
+      case 'zoom':
+        entry.state.zoomFactor = validateZoom(input.zoomFactor)
+        if (!entry.state.viewport) wc.setZoomFactor(entry.state.zoomFactor)
+        break
       case 'viewport': entry.state.viewport = validateViewport(input.viewport); await this.applyViewport(entry); break
       case 'devtools': if (wc.isDevToolsOpened()) wc.closeDevTools(); else wc.openDevTools({ mode: 'detach' }); break
       default: throw new Error('未知浏览器操作')
@@ -505,6 +643,114 @@ export class BrowserService {
         this.changed(entry)
       }
     }
+    this.restoreTabsForSurface(owner, verifiedEngine)
+  }
+
+  private async hydratePendingTab(tabId: string, overrideUrl?: string): Promise<BrowserEntry> {
+    const existing = this.tabs.get(tabId)
+    if (existing) return existing
+    const inflight = this.restoringPromises.get(tabId)
+    if (inflight) return inflight
+    const saved = this.pendingRestore.get(tabId)
+    if (!saved) throw new Error('浏览器标签不存在或已关闭')
+    const bound = this.pendingPresentations.get(tabId)
+    const owner = this.surfaceOwnership.currentOwner()
+    const presentation: BrowserTabPresentation = bound?.presentation ?? {
+      mode: saved.presentation.mode,
+      sessionId: saved.presentation.sessionId,
+      ...(owner?.mode === saved.presentation.mode && (owner.sessionId ?? null) === saved.presentation.sessionId && owner.engineId
+        ? { engineId: owner.engineId }
+        : owner?.mode === saved.presentation.mode && (owner.sessionId ?? null) === saved.presentation.sessionId && owner.pendingSourceId
+          ? { pendingSourceId: owner.pendingSourceId }
+          : {})
+    }
+    const pendingEngine = bound?.pendingEngine ?? parsePendingSourceEngine(presentation.pendingSourceId)
+    const task = (async (): Promise<BrowserEntry> => {
+      try {
+        await this.create(
+          { url: overrideUrl ?? saved.url },
+          pendingEngine,
+          undefined,
+          presentation,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          { tabId: saved.tabId, title: saved.title, zoomFactor: saved.zoomFactor, viewport: saved.viewport },
+          false
+        )
+        return this.entry(tabId)
+      } finally {
+        this.restoringPromises.delete(tabId)
+      }
+    })()
+    this.restoringPromises.set(tabId, task)
+    return task
+  }
+
+  private restoreTabsForSurface(owner: BrowserSurfaceOwner, verifiedEngine?: BrowserConnectInput['expectedEngine']): void {
+    if (this.disposed || this.pendingRestore.size === 0) return
+    const targetSession = owner.sessionId ?? null
+    const pendingEngine = verifiedEngine ?? parsePendingSourceEngine(owner.pendingSourceId)
+    // Expose every matching deferred tab immediately in original order without
+    // spawning guest `<webview>` processes until a tab is actually shown or used.
+    for (const tabId of this.tabOrder) {
+      const saved = this.pendingRestore.get(tabId)
+      if (!saved || this.tabs.has(tabId)) continue
+      if (saved.presentation.mode !== owner.mode || saved.presentation.sessionId !== targetSession) continue
+      const nextPresentation: BrowserTabPresentation = {
+        mode: owner.mode,
+        sessionId: targetSession,
+        ...(owner.engineId ? { engineId: owner.engineId } : {}),
+        ...(owner.pendingSourceId ? { pendingSourceId: owner.pendingSourceId } : {})
+      }
+      const previous = this.pendingPresentations.get(tabId)
+      const sameScope = previous
+        && previous.presentation.mode === nextPresentation.mode
+        && previous.presentation.sessionId === nextPresentation.sessionId
+        && previous.presentation.engineId === nextPresentation.engineId
+        && previous.presentation.pendingSourceId === nextPresentation.pendingSourceId
+      if (sameScope) continue
+      this.pendingPresentations.set(tabId, { presentation: nextPresentation, pendingEngine })
+      this.emit({ type: 'changed', tabId, tab: this.pendingTabState(saved) })
+    }
+  }
+
+  private collectPersistedTabs(): PersistedBrowserTab[] {
+    const ordered = new Map<string, PersistedBrowserTab>()
+    const push = (tabId: string): void => {
+      const live = this.tabs.get(tabId)
+      if (live) {
+        const persisted = toPersistedBrowserTab(live.state)
+        if (persisted) ordered.set(tabId, persisted)
+        return
+      }
+      const saved = this.pendingRestore.get(tabId)
+      if (saved) ordered.set(tabId, saved)
+    }
+    for (const tabId of this.tabOrder) push(tabId)
+    for (const tabId of this.pendingRestore.keys()) if (!ordered.has(tabId)) push(tabId)
+    for (const tabId of this.tabs.keys()) if (!ordered.has(tabId)) push(tabId)
+    return [...ordered.values()]
+  }
+
+  private schedulePersistTabs(): void {
+    if (this.disposed || this.webviewFactory) return
+    if (this.persistTimer) clearTimeout(this.persistTimer)
+    this.persistTimer = setTimeout(() => {
+      this.persistTimer = undefined
+      if (!this.disposed) this.tabStore.save(this.collectPersistedTabs())
+    }, 250)
+  }
+
+  private flushPersistTabs(): void {
+    if (this.persistTimer) {
+      clearTimeout(this.persistTimer)
+      this.persistTimer = undefined
+    }
+    if (this.webviewFactory) return
+    this.tabStore.save(this.collectPersistedTabs())
   }
 
   currentSurface(): BrowserSurfaceOwner | undefined { return this.surfaceOwnership.currentOwner() }
@@ -527,11 +773,36 @@ export class BrowserService {
     this.hideSurfaces()
   }
 
+  /**
+   * Called on main-frame renderer reload (dev HMR / Ctrl+R). Synchronously captures
+   * open web tabs into `pendingRestore` before the old DOM tears down its `<webview>`
+   * guests so the reloaded workbench deterministically restores every tab with no race.
+   */
+  prepareRendererReload(): void {
+    this.resetSurface()
+    this.pendingPresentations.clear()
+    for (const entry of [...this.tabs.values()]) {
+      const snapshot = toPersistedBrowserTab(entry.state)
+      if (snapshot) this.pendingRestore.set(snapshot.tabId, snapshot)
+      this.tabs.delete(entry.state.tabId)
+      if (entry.localFile) this.localFiles.revoke(entry.localFile)
+      entry.closed.abort()
+      for (const resolve of [...entry.visibilityWaiters.values()]) resolve(new Error('页面正在刷新'))
+      for (const resolve of [...entry.paintLeaseWaiters.values()]) resolve(new Error('页面正在刷新'))
+      if (!entry.webContents.isDestroyed()) {
+        if (entry.webContents.debugger.isAttached()) entry.webContents.debugger.detach()
+        entry.webContents.close({ waitForBeforeUnload: false })
+      }
+      entry.refs.clear()
+      entry.network.clear()
+    }
+    this.flushPersistTabs()
+  }
+
   private hideSurfaces(): void {
     for (const entry of this.tabs.values()) {
       entry.layoutVersion++
       entry.visible = false
-      entry.view.setVisible(false)
     }
   }
 
@@ -539,16 +810,37 @@ export class BrowserService {
     // Old RAFs and async hide requests cannot show the previous mode's page or
     // hide a page after the user has switched back to a newer generation.
     if (!this.surfaceOwnership.accepts(input.surface)) return
-    const entry = this.entry(input.tabId)
+    const entry = this.tabs.get(input.tabId)
+    if (!entry) {
+      const saved = this.pendingRestore.get(input.tabId)
+      if (!saved) return
+      if (!this.surfaceOwnership.canPresent(this.pendingTabState(saved).presentation)) return
+      if (input.visible === true && input.bounds.width > 0 && input.bounds.height > 0) {
+        void this.hydratePendingTab(input.tabId)
+          .then((hydrated) => {
+            if (!this.tabs.has(hydrated.state.tabId)) return
+            this.setBounds(input)
+          })
+          .catch((error: unknown) => {
+            if (this.pendingRestore.has(input.tabId) && !this.disposed) {
+              this.emit({
+                type: 'changed',
+                tabId: input.tabId,
+                tab: { ...this.pendingTabState(saved), error: browserError(error) }
+              })
+            }
+          })
+      }
+      return
+    }
     if (!this.surfaceOwnership.canPresent(entry.state.presentation)) return
     const layoutVersion = ++entry.layoutVersion
     const [width, height] = entry.owner.getContentSize()
     const bounds = clampBounds(input.bounds, { width, height })
     if (bounds.width > 0 && bounds.height > 0) entry.bounds = bounds
     entry.visible = !(entry.state.localFile && entry.state.localFile.kind !== 'html') && input.visible === true && bounds.width > 0 && bounds.height > 0
-    entry.view.setVisible(entry.visible)
     if (bounds.width > 0 && bounds.height > 0) {
-      // A visible flag is not an acknowledgement until native geometry and
+      // A visible flag is not an acknowledgement until guest geometry and
       // emulation have settled. Never dispatch input against the previous layout.
       this.applyViewport(entry).then(() => {
         if (entry.layoutVersion === layoutVersion && entry.visible && input.revealRequestId) {
@@ -564,17 +856,28 @@ export class BrowserService {
   }
 
   close(tabId: string): void {
+    const hadPending = this.pendingRestore.delete(tabId)
+    this.pendingPresentations.delete(tabId)
+    this.untrackTabOrder(tabId)
     const entry = this.tabs.get(tabId)
-    if (!entry) return
+    if (!entry) {
+      if (!this.disposed) {
+        this.schedulePersistTabs()
+        if (hadPending) this.emit({ type: 'closed', tabId })
+      }
+      return
+    }
     this.tabs.delete(tabId)
+    if (!this.disposed) this.schedulePersistTabs()
     if (entry.localFile) this.localFiles.revoke(entry.localFile)
     entry.closed.abort()
     for (const resolve of [...entry.visibilityWaiters.values()]) resolve(new Error('浏览器标签已关闭'))
-    if (!entry.owner.isDestroyed()) entry.owner.contentView.removeChildView(entry.view)
-    if (!entry.view.webContents.isDestroyed()) {
-      if (entry.view.webContents.debugger.isAttached()) entry.view.webContents.debugger.detach()
+    for (const resolve of [...entry.paintLeaseWaiters.values()]) resolve(new Error('浏览器标签已关闭'))
+    this.emit({ type: 'unmount-webview', tabId })
+    if (!entry.webContents.isDestroyed()) {
+      if (entry.webContents.debugger.isAttached()) entry.webContents.debugger.detach()
       // No page beforeunload handler may keep a closed editor tab alive.
-      entry.view.webContents.close({ waitForBeforeUnload: false })
+      entry.webContents.close({ waitForBeforeUnload: false })
     }
     entry.refs.clear()
     entry.network.clear()
@@ -609,6 +912,12 @@ export class BrowserService {
   }
 
   async clearData(): Promise<void> {
+    this.pendingRestore.clear()
+    this.pendingPresentations.clear()
+    for (let i = this.tabOrder.length - 1; i >= 0; i--) {
+      if (!this.tabs.has(this.tabOrder[i])) this.tabOrder.splice(i, 1)
+    }
+    if (!this.webviewFactory) this.tabStore.clear()
     const sessions = new Set(this.configuredSessions)
     sessions.add(session.fromPartition('persist:aether-browser'))
     for (const browserSession of sessions) {
@@ -620,7 +929,9 @@ export class BrowserService {
 
   dispose(): void {
     if (this.disposed) return
+    this.flushPersistTabs()
     this.disposed = true
+    this.webviewGate.disposeAll()
     this.chromeSync.dispose()
     void this.external.dispose()
     this.inputQueue.dispose()
@@ -646,11 +957,11 @@ export class BrowserService {
     if (entry.localFile || entry.localDirectory) {
       throw new Error('本地文件预览不支持网页元素点选，可直接写整页批注')
     }
-    const url = entry.view.webContents.getURL() || entry.state.url || ''
+    const url = entry.webContents.getURL() || entry.state.url || ''
     if (!url || /^(?:about:|chrome:|devtools:|edge:|view-source:)/i.test(url)) {
       throw new Error('当前页面不支持元素点选，请打开普通网页或直接写整页批注')
     }
-    const wc = entry.view.webContents
+    const wc = entry.webContents
     if (wc.isDestroyed()) return null
     await this.cancelPickElement(tabId).catch(() => undefined)
 
@@ -811,8 +1122,8 @@ export class BrowserService {
 
   async cancelPickElement(tabId: string): Promise<void> {
     const entry = this.tabs.get(tabId)
-    if (!entry || entry.view.webContents.isDestroyed()) return
-    await entry.view.webContents
+    if (!entry || entry.webContents.isDestroyed()) return
+    await entry.webContents
       .executeJavaScript(`(() => { const p = window.__aetherElementPicker; if (p && typeof p.cancel === 'function') p.cancel(); })()`, true)
       .catch(() => undefined)
   }
@@ -833,8 +1144,8 @@ export class BrowserService {
   private networkWarnings(entry: BrowserEntry): string[] {
     if (entry.initializationState === 'starting') return ['浏览器正在初始化，Network.enable 尚未就绪；当前网络列表可能为空']
     if (entry.initializationState === 'failed') return ['浏览器初始化失败，网络捕获未就绪；请关闭此标签后重新打开']
-    if (entry.view.webContents.isDevToolsOpened()) return ['开发者工具正在占用调试连接，网络捕获已暂停；已采集记录仍可查看，关闭开发者工具后继续捕获']
-    if (!entry.view.webContents.debugger.isAttached()) return ['网络调试连接尚未就绪或已断开，当前列表不是实时完整记录']
+    if (entry.webContents.isDevToolsOpened()) return ['开发者工具正在占用调试连接，网络捕获已暂停；已采集记录仍可查看，关闭开发者工具后继续捕获']
+    if (!entry.webContents.debugger.isAttached()) return ['网络调试连接尚未就绪或已断开，当前列表不是实时完整记录']
     return entry.networkInterrupted ? ['网络捕获曾暂停；暂停期间的请求可能未被采集'] : []
   }
 
@@ -930,14 +1241,14 @@ export class BrowserService {
 
   private entry(tabId: string): BrowserEntry {
     const entry = this.tabs.get(tabId)
-    if (!entry || entry.view.webContents.isDestroyed()) throw new Error('浏览器标签已关闭，请重新打开')
+    if (!entry || entry.webContents.isDestroyed()) throw new Error('浏览器标签已关闭，请重新打开')
     return entry
   }
 
   private state(entry: BrowserEntry): BrowserTabState {
     const window = entry.owner.isDestroyed() ? 'closed' : entry.owner.isMinimized() ? 'minimized'
       : entry.owner.isVisible() ? 'visible' : 'hidden'
-    const visible = !entry.view.webContents.isDestroyed() && entry.visible && entry.view.getVisible()
+    const visible = !entry.webContents.isDestroyed() && entry.visible
     const interaction = entry.initializationState === 'failed' || window === 'closed' ? 'unavailable'
       : window !== 'visible' ? 'needs_user' : visible ? 'ready' : 'needs_reveal'
     return { ...structuredClone(entry.state), availability: { window, surface: visible ? 'visible' : 'hidden',
@@ -948,9 +1259,9 @@ export class BrowserService {
     // Chromium needs a document before Runtime.enable. Navigations wait for this
     // initial document and Network.enable, so first-load traffic cannot disappear.
     try {
-      await this.withLifetime(entry, entry.view.webContents.loadURL('about:blank'), '初始化空白页', 15000)
+      await this.withLifetime(entry, entry.webContents.loadURL('about:blank'), '初始化空白页', 15000)
       await this.debugger(entry)
-      entry.view.webContents.setZoomFactor(settings.zoomFactor)
+      entry.webContents.setZoomFactor(settings.zoomFactor)
       await this.applyViewport(entry)
       entry.initializationState = 'ready'
     } catch (error) { entry.initializationState = 'failed'; throw error }
@@ -962,13 +1273,14 @@ export class BrowserService {
   }
 
   private changed(entry: BrowserEntry): void {
-    if (!this.tabs.has(entry.state.tabId) || entry.view.webContents.isDestroyed()) return
-    const wc = entry.view.webContents
+    if (!this.tabs.has(entry.state.tabId) || entry.webContents.isDestroyed()) return
+    const wc = entry.webContents
     const staticLocal = entry.state.localFile && !entry.localFile
     entry.state.canGoBack = entry.localDirectory ? entry.localDirectory.index > 0 : !staticLocal && wc.navigationHistory.canGoBack()
     entry.state.canGoForward = entry.localDirectory ? entry.localDirectory.index < entry.localDirectory.history.length - 1 : !staticLocal && wc.navigationHistory.canGoForward()
     entry.state.loading = !staticLocal && wc.isLoading()
     this.emit({ type: 'changed', tabId: entry.state.tabId, tab: this.state(entry) })
+    this.schedulePersistTabs()
   }
 
   private commitLocalDirectory(entry: BrowserEntry, target: LocalDirectoryTarget, historyIndex?: number): void {
@@ -1000,7 +1312,7 @@ export class BrowserService {
       const allowed = permission === 'clipboard-sanitized-write'
       callback(allowed)
       if (!allowed) {
-        const entry = [...this.tabs.values()].find((tab) => tab.view.webContents === wc)
+        const entry = [...this.tabs.values()].find((tab) => tab.webContents === wc)
         if (entry) this.log(entry, 'warning', `网页请求的 ${permission} 权限未授权`)
       }
     })
@@ -1020,13 +1332,12 @@ export class BrowserService {
       if (!mainFrame) return
       for (const entry of this.tabs.values()) if (entry.owner === owner) {
         entry.visible = false
-        entry.view.setVisible(false)
       }
     })
   }
 
   private observe(entry: BrowserEntry): void {
-    const wc = entry.view.webContents
+    const wc = entry.webContents
     wc.on('focus', () => this.emit({ type: 'focused', tabId: entry.state.tabId }))
     wc.on('before-input-event', (event, input) => {
       if (input.type !== 'keyDown' || !(input.control || input.meta) || input.alt) return
@@ -1041,7 +1352,7 @@ export class BrowserService {
         }
         else this.action({ tabId: entry.state.tabId, action: 'reload' }).catch((error: unknown) => this.log(entry, 'error', browserError(error)))
       } else if (key === 't') {
-        this.create({ context: entry.state.context }, entry.pendingEngine, undefined, entry.state.presentation).then((tab) => {
+        this.create({ context: entry.state.context }, entry.pendingEngine, undefined, entry.state.presentation, undefined, undefined, undefined, undefined, undefined, undefined, false).then((tab) => {
           this.focusOwner(entry)
           this.emit({ type: 'focus-address', tabId: tab.tabId })
         }).catch((error: unknown) => this.log(entry, 'error', browserError(error)))
@@ -1063,7 +1374,7 @@ export class BrowserService {
     wc.on('will-navigate', (event, url) => {
       if (entry.state.localFile && /^https?:/i.test(url)) {
         event.preventDefault()
-        this.create({ url }, undefined, undefined, entry.state.presentation).catch((error: unknown) => this.log(entry, 'error', browserError(error)))
+        this.create({ url }, undefined, undefined, entry.state.presentation, undefined, undefined, undefined, undefined, undefined, undefined, false).catch((error: unknown) => this.log(entry, 'error', browserError(error)))
         return
       }
       try { this.normalizeEntryUrl(entry, url); entry.navigationVersion += 1 } catch (error) { event.preventDefault(); entry.state.error = browserError(error); this.changed(entry) }
@@ -1143,9 +1454,21 @@ export class BrowserService {
     wc.on('console-message', (details) => this.log(entry, details.level, details.message, details.sourceId, details.lineNumber))
     wc.on('destroyed', () => {
       entry.closed.abort()
+      for (const resolve of [...entry.visibilityWaiters.values()]) resolve(new Error('浏览器标签已关闭'))
+      for (const resolve of [...entry.paintLeaseWaiters.values()]) resolve(new Error('浏览器标签已关闭'))
       if (entry.localFile) this.localFiles.revoke(entry.localFile)
       entry.network.clear()
       if (!this.tabs.delete(entry.state.tabId)) return
+      // Passive guest destruction (e.g., renderer reload / Vite HMR full refresh)
+      // must keep the tab snapshot so the reloaded workbench restores it seamlessly.
+      if (!this.disposed) {
+        const snapshot = toPersistedBrowserTab(entry.state)
+        if (snapshot) {
+          this.pendingRestore.set(snapshot.tabId, snapshot)
+          this.schedulePersistTabs()
+        }
+      }
+      this.emit({ type: 'unmount-webview', tabId: entry.state.tabId })
       this.emit({ type: 'closed', tabId: entry.state.tabId })
     })
     wc.debugger.on('detach', () => { entry.ready = undefined; entry.networkInterrupted = true })
@@ -1165,7 +1488,7 @@ export class BrowserService {
   }
 
   private async debugger(entry: BrowserEntry): Promise<void> {
-    const wc = entry.view.webContents
+    const wc = entry.webContents
     if (wc.isDevToolsOpened()) throw new Error('请先关闭此网页的开发者工具，再让 AI 操作浏览器')
     if (entry.ready && wc.debugger.isAttached()) return entry.ready
     entry.ready = undefined
@@ -1186,7 +1509,7 @@ export class BrowserService {
 
   private async command<T = Record<string, unknown>>(entry: BrowserEntry, method: string, params?: Record<string, unknown>, budget?: BrowserReadBudget): Promise<T> {
     const timeout = this.readTimeout(budget)
-    return this.withLifetime(entry, entry.view.webContents.debugger.sendCommand(method, params) as Promise<T>, method, timeout, budget?.signal)
+    return this.withLifetime(entry, entry.webContents.debugger.sendCommand(method, params) as Promise<T>, method, timeout, budget?.signal)
   }
 
   private async withLifetime<T>(entry: BrowserEntry, operation: Promise<T>, label: string, timeout: number, signal?: AbortSignal): Promise<T> {
@@ -1229,11 +1552,11 @@ export class BrowserService {
     if (version !== entry.navigationVersion) return
     entry.state.error = undefined
     entry.state.url = target
-    try { await entry.view.webContents.loadURL(target) }
+    try { await entry.webContents.loadURL(target) }
     catch (error) {
       // A later address intentionally cancels the earlier load; it is not a page error.
       if (version !== entry.navigationVersion) return
-      if (!entry.view.webContents.isDestroyed()) { entry.state.error = browserError(error); this.changed(entry) }
+      if (!entry.webContents.isDestroyed()) { entry.state.error = browserError(error); this.changed(entry) }
       throw error
     }
   }
@@ -1284,15 +1607,16 @@ export class BrowserService {
   }
 
   private async applyViewport(entry: BrowserEntry): Promise<void> {
-    const wc = entry.view.webContents
+    const wc = entry.webContents
     if (wc.isDestroyed()) return
     const viewport = entry.state.viewport
     if (viewport) {
       const bounds = entry.bounds
       const scale = Math.min(1, bounds.width / viewport.width, bounds.height / viewport.height)
-      const width = Math.max(1, Math.round(viewport.width * scale))
-      const height = Math.max(1, Math.round(viewport.height * scale))
-      entry.view.setBounds({ x: bounds.x + Math.round((bounds.width - width) / 2), y: bounds.y, width, height })
+      // Inside a zoomed host page, keep guest zoom fixed at 1 while the renderer
+      // sizes the `<webview>` CSS box to `viewport * scale / hostZoom`, matching
+      // `bounds` (already scaled into DIPs) so CDP click coordinates stay exact.
+      wc.setZoomFactor(1)
       wc.enableDeviceEmulation({
         screenPosition: viewport.mobile ? 'mobile' : 'desktop', screenSize: { width: viewport.width, height: viewport.height },
         viewPosition: { x: 0, y: 0 }, viewSize: { width: viewport.width, height: viewport.height },
@@ -1301,8 +1625,8 @@ export class BrowserService {
       })
       entry.emulationScale = scale
     } else {
-      if (entry.bounds.width > 0 && entry.bounds.height > 0) entry.view.setBounds(entry.bounds)
       wc.disableDeviceEmulation()
+      wc.setZoomFactor(entry.state.zoomFactor)
       entry.emulationScale = 1
     }
     if (wc.debugger.isAttached()) await this.command(entry, 'Emulation.setTouchEmulationEnabled', { enabled: !!viewport?.mobile, maxTouchPoints: 1 })
@@ -1430,12 +1754,12 @@ export class BrowserService {
 
   private async viewportScreenshot(entry: BrowserEntry, navigationId: number, expected: BrowserPageFrame, budget?: BrowserReadBudget): Promise<Pick<BrowserSnapshot, 'screenshot' | 'screenshotUnavailable'>> {
     try {
-      const wc = entry.view.webContents
+      const wc = entry.webContents
       const zoom = wc.getZoomFactor(), emulationScale = entry.emulationScale
-      const viewBounds = entry.view.getBounds()
+      const viewBounds = { ...entry.bounds }
       const isCurrent = (frame: BrowserPageFrame): boolean => entry.state.navigationId === navigationId
         && frame.pageUrl === expected.pageUrl && wc.getZoomFactor() === zoom && entry.emulationScale === emulationScale
-        && (['x', 'y', 'width', 'height'] as const).every(key => entry.view.getBounds()[key] === viewBounds[key])
+        && (['x', 'y', 'width', 'height'] as const).every(key => entry.bounds[key] === viewBounds[key])
         && (['width', 'height', 'deviceScaleFactor', 'scrollX', 'scrollY'] as const).every(key => frame.viewport[key] === expected.viewport[key])
       if (!isCurrent(await this.evaluate<BrowserPageFrame>(entry, PAGE_FRAME_EXPRESSION, budget))) return { screenshotUnavailable: '页面视口在截图时发生变化，请重新截图' }
       // Capture the whole guest surface: Electron already applies native density,
@@ -1459,7 +1783,7 @@ export class BrowserService {
       return { screenshot: { dataUrl: `data:image/png;base64,${png.toString('base64')}`, width, height } }
     } catch (error) {
       budget?.assertActive()
-      if (entry.closed.signal.aborted || budget?.signal?.aborted || entry.view.webContents.isDestroyed()) throw error
+      if (entry.closed.signal.aborted || budget?.signal?.aborted || entry.webContents.isDestroyed()) throw error
       // Failed pixels do not undo a successful action, but callers need to
       // distinguish a text observation from captured visual evidence.
       return { screenshotUnavailable: `未能获取页面截图：${browserError(error)}` }
@@ -1480,37 +1804,80 @@ export class BrowserService {
     } catch { return true }
   }
 
+  /**
+   * Hidden `<webview>` elements stop producing compositor frames on Windows.
+   * Acquire a transient `opacity: 0.001` paint lease from the renderer before
+   * capturing a hidden tab, then release immediately in `finally`.
+   */
+  private async withPaintLease<T>(entry: BrowserEntry, budget: BrowserReadBudget | undefined, work: () => Promise<T>): Promise<T> {
+    if (entry.visible || this.webviewFactory || entry.owner.isDestroyed() || entry.owner.isMinimized()) {
+      return work()
+    }
+    const requestId = randomUUID()
+    let releaseSent = false
+    const release = (): void => {
+      if (releaseSent) return
+      releaseSent = true
+      entry.paintLeaseWaiters.delete(requestId)
+      this.emit({ type: 'paint-lease', tabId: entry.state.tabId, requestId, active: false })
+    }
+    try {
+      await new Promise<void>((resolve) => {
+        let settled = false
+        const finish = (): void => {
+          if (settled) return
+          settled = true
+          clearTimeout(timer)
+          entry.paintLeaseWaiters.delete(requestId)
+          budget?.signal?.removeEventListener('abort', finish)
+          entry.closed.signal.removeEventListener('abort', finish)
+          resolve()
+        }
+        const timer = setTimeout(finish, PAINT_LEASE_TIMEOUT_MS)
+        entry.paintLeaseWaiters.set(requestId, finish)
+        budget?.signal?.addEventListener('abort', finish, { once: true })
+        entry.closed.signal.addEventListener('abort', finish, { once: true })
+        this.emit({ type: 'paint-lease', tabId: entry.state.tabId, requestId, active: true })
+      })
+      return await work()
+    } finally {
+      release()
+    }
+  }
+
   private async capturePng(entry: BrowserEntry, budget?: BrowserReadBudget): Promise<Buffer> {
-    // Reserve a bounded second attempt. A native timeout must not consume the
-    // fallback's entire allowance, while an outer action deadline still wins.
-    const captureBudget: BrowserReadBudget = { deadline: Math.min(budget?.deadline ?? Infinity, Date.now() + CAPTURE_ATTEMPT_TIMEOUT_MS * 2),
-      assertActive: budget?.assertActive ?? (() => {}), signal: budget?.signal }
-    try {
-      const nativeTimeout = this.readTimeout(captureBudget, CAPTURE_ATTEMPT_TIMEOUT_MS)
-      const image = await this.withLifetime(entry, entry.view.webContents.capturePage(undefined, { stayHidden: true, stayAwake: true }),
-        '页面截图', nativeTimeout, captureBudget.signal)
-      if (!image.isEmpty()) return image.toPNG()
-    } catch (error) {
-      budget?.assertActive()
-      if (entry.closed.signal.aborted || budget?.signal?.aborted || entry.view.webContents.isDestroyed()) throw error
-    }
-    // Electron's native capture can lack a display surface in a hidden tab.
-    // CDP captures that same page without showing a window or replaying input.
-    try {
-      const connectionTimeout = this.readTimeout(captureBudget)
-      await this.withLifetime(entry, this.debugger(entry), '截图连接', connectionTimeout, captureBudget.signal)
-      const fallbackBudget = { ...captureBudget, deadline: Math.min(captureBudget.deadline, Date.now() + CAPTURE_ATTEMPT_TIMEOUT_MS) }
-      const { data } = await this.command<{ data: string }>(entry, 'Page.captureScreenshot',
-        { format: 'png', fromSurface: true, captureBeyondViewport: false }, fallbackBudget)
-      if (typeof data !== 'string' || data.length > 12 * 1024 * 1024) throw new Error('截图内容无效或过大')
-      const png = Buffer.from(data, 'base64')
-      if (png.length < 24 || !png.subarray(0, 8).equals(PNG_SIGNATURE)) throw new Error('截图内容不是有效 PNG')
-      return png
-    } catch (error) {
-      budget?.assertActive()
-      if (entry.closed.signal.aborted || budget?.signal?.aborted) throw error
-      throw new Error(`浏览器截图表面不可用；可继续读取页面快照，恢复窗口后再截图。${browserError(error)}`)
-    }
+    return this.withPaintLease(entry, budget, async () => {
+      // Reserve a bounded second attempt. A native timeout must not consume the
+      // fallback's entire allowance, while an outer action deadline still wins.
+      const captureBudget: BrowserReadBudget = { deadline: Math.min(budget?.deadline ?? Infinity, Date.now() + CAPTURE_ATTEMPT_TIMEOUT_MS * 2),
+        assertActive: budget?.assertActive ?? (() => {}), signal: budget?.signal }
+      try {
+        const nativeTimeout = this.readTimeout(captureBudget, CAPTURE_ATTEMPT_TIMEOUT_MS)
+        const image = await this.withLifetime(entry, entry.webContents.capturePage(undefined, { stayHidden: true, stayAwake: true }),
+          '页面截图', nativeTimeout, captureBudget.signal)
+        if (!image.isEmpty()) return image.toPNG()
+      } catch (error) {
+        budget?.assertActive()
+        if (entry.closed.signal.aborted || budget?.signal?.aborted || entry.webContents.isDestroyed()) throw error
+      }
+      // Electron's native capture can lack a display surface in a hidden tab.
+      // CDP captures that same page without showing a window or replaying input.
+      try {
+        const connectionTimeout = this.readTimeout(captureBudget)
+        await this.withLifetime(entry, this.debugger(entry), '截图连接', connectionTimeout, captureBudget.signal)
+        const fallbackBudget = { ...captureBudget, deadline: Math.min(captureBudget.deadline, Date.now() + CAPTURE_ATTEMPT_TIMEOUT_MS) }
+        const { data } = await this.command<{ data: string }>(entry, 'Page.captureScreenshot',
+          { format: 'png', fromSurface: true, captureBeyondViewport: false }, fallbackBudget)
+        if (typeof data !== 'string' || data.length > 12 * 1024 * 1024) throw new Error('截图内容无效或过大')
+        const png = Buffer.from(data, 'base64')
+        if (png.length < 24 || !png.subarray(0, 8).equals(PNG_SIGNATURE)) throw new Error('截图内容不是有效 PNG')
+        return png
+      } catch (error) {
+        budget?.assertActive()
+        if (entry.closed.signal.aborted || budget?.signal?.aborted) throw error
+        throw new Error(`浏览器截图表面不可用；可继续读取页面快照，恢复窗口后再截图。${browserError(error)}`)
+      }
+    })
   }
 
   private async screenshot(entry: BrowserEntry, budget?: BrowserReadBudget): Promise<BrowserScreenshot> {
@@ -1569,8 +1936,8 @@ export class BrowserService {
       } catch (error) {
         assertActive()
         reason = browserError(error)
-        if (entry.closed.signal.aborted || Date.now() >= budget.deadline || entry.view.webContents.isDestroyed()) break
-        const navigating = navigationId !== entry.state.navigationId || entry.view.webContents.isLoadingMainFrame()
+        if (entry.closed.signal.aborted || Date.now() >= budget.deadline || entry.webContents.isDestroyed()) break
+        const navigating = navigationId !== entry.state.navigationId || entry.webContents.isLoadingMainFrame()
           || /页面正在导航|Cannot find (?:default execution )?context|Execution context was destroyed|Inspected target navigated/i.test(reason)
         if (!navigating) break
       }
@@ -1581,7 +1948,7 @@ export class BrowserService {
 
   private async waitForDocument(entry: BrowserEntry, budget: BrowserReadBudget): Promise<void> {
     const timeout = this.readTimeout(budget)
-    const wc = entry.view.webContents
+    const wc = entry.webContents
     if (wc.isDestroyed()) throw new Error('浏览器标签已关闭，页面快照不可用')
     if (!wc.isLoadingMainFrame()) return
     let ready: (() => void) | undefined
@@ -1609,7 +1976,7 @@ export class BrowserService {
 
   private assertInputVisible(entry: BrowserEntry, assertActive: () => void): void {
     this.assertInputWindow(entry, assertActive)
-    if (!entry.visible || !entry.view.getVisible()) throw new Error('目标浏览器标签当前不可见，尚未执行页面操作；请重新显示目标页面后重试')
+    if (!entry.visible) throw new Error('目标浏览器标签当前不可见，尚未执行页面操作；请重新显示目标页面后重试')
   }
 
   private async focus(entry: BrowserEntry, assertActive: () => void, signal?: AbortSignal): Promise<void> {
@@ -1645,7 +2012,7 @@ export class BrowserService {
     this.assertInputVisible(entry, assertActive)
     await this.debugger(entry)
     this.assertInputVisible(entry, assertActive)
-    entry.view.webContents.focus()
+    entry.webContents.focus()
   }
 
   private focusOwner(entry: BrowserEntry): void {

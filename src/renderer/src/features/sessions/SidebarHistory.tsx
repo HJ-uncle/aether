@@ -16,8 +16,6 @@ import { countUnreadSidebarTasks, DEFAULT_SESSION_SORT, projectSidebarStatus, so
 import { buildSessionForkIndex, type MessageRevealTarget } from './conversation-fork'
 import type { SessionTask } from './state'
 import type { SessionTaskActionController } from './useSessionTaskActions'
-import { requestSessionImportDialog } from './session-portability'
-import { requestPeerMeshDrawer } from '../mesh/peer-mesh-client'
 import './sidebar-history.css'
 
 const PAGE_SIZE = 6
@@ -27,7 +25,8 @@ type Scope = typeof scopes[number]
 type SidebarProjectGroup = ProjectGroup | { key: '__independent__'; name: string; tasks: SessionTask[]; pinned: false; archived: false }
 const groupKey = (group: SidebarProjectGroup): string => 'path' in group ? group.path : group.key
 
-const sortFields = { activity: '按最后会话时间', created: '按创建时间', name: '按名称', color: '按标记颜色' }
+const sortFields = { activity: '按最近活跃', created: '按创建时间', name: '按名称', color: '按标记颜色' }
+const sortFieldHints = { activity: '最近活跃', created: '创建时间', name: '名称', color: '标记颜色' }
 const sortDirections = { desc: '降序', asc: '升序' }
 const sortKey = 'aether.sidebar.session-sort.v1'
 
@@ -341,41 +340,26 @@ export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onO
     }))
   ]
 
-  const historyMenuItems = (): ContextMenuItem[] => [
-    {
-      id: 'peer-mesh',
-      label: '设备协同…',
-      title: '局域网与物联网设备协同（发现、配对、会话同步与调度）',
-      icon: <Icon name="globe" size={14} />,
-      disabled: !ready,
-      onSelect: () => requestPeerMeshDrawer()
-    },
-    {
-      id: 'import-session',
-      label: '导入会话…',
-      title: '导入会话包（.aether-session）',
-      icon: <Icon name="download" size={14} />,
-      disabled: !ready,
-      onSelect: () => requestSessionImportDialog()
-    },
-    {
-      id: 'project-sort',
-      label: '项目排序',
-      hint: projectSortLabel(preferences.sort),
-      icon: <Icon name="folder-outline" size={14} />,
-      separatorBefore: true,
-      children: projectSortItems(),
-      onSelect: () => undefined
-    },
-    {
-      id: 'sort',
-      label: '会话排序',
-      hint: `${sortFields[sort.field]} · ${sort.direction === 'desc' ? '降序' : '升序'}`,
-      icon: <Icon name="sort" size={14} />,
-      children: sortItems(),
-      onSelect: () => undefined
-    }
-  ]
+  const historyMenuItems = (): ContextMenuItem[] => scope === 'recent'
+    ? sortItems()
+    : [
+        {
+          id: 'project-sort',
+          label: '项目排序',
+          hint: projectSortLabel(preferences.sort),
+          icon: <Icon name="folder-outline" size={14} />,
+          children: projectSortItems(),
+          onSelect: () => undefined
+        },
+        {
+          id: 'sort',
+          label: '会话排序',
+          hint: `${sortFieldHints[sort.field]} · ${sortDirections[sort.direction]}`,
+          icon: <Icon name="sort" size={14} />,
+          children: sortItems(),
+          onSelect: () => undefined
+        }
+      ]
 
   return <section className="work-sidebar__history" aria-label="会话历史">
     <div className="work-sidebar__history-toolbar">
@@ -392,14 +376,15 @@ export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onO
           tabs.current[next]?.focus()
         }}>{value === 'recent' ? '最近' : value === 'projects' ? '项目' : '归档'}</button>)}
     </div>
-    <button type="button" className="work-sidebar__history-sort" aria-label="会话更多操作" aria-haspopup="menu"
-      aria-expanded={Boolean(sortMenu && !sortMenu.closing)} title="会话更多操作（设备协同、导入会话、排序）"
+    <button type="button" className="work-sidebar__history-sort" aria-label="排序" aria-haspopup="menu"
+      aria-expanded={Boolean(sortMenu && !sortMenu.closing)}
+      title={scope === 'recent' ? `排序（${sortFieldHints[sort.field]} · ${sortDirections[sort.direction]}）` : '排序'}
       onClick={event => {
         const anchor = event.currentTarget
         const { right, bottom } = anchor.getBoundingClientRect()
         setSortMenu(previous => previous && !previous.closing ? null : { id: ++menuSequence.current, anchor, x: right - 208, y: bottom + 4 })
-      }}><Icon name="dots-horizontal" size={15} /></button>
-    {sortMenu && <ContextMenu key={sortMenu.id} {...sortMenu} ariaLabel="会话更多操作" items={historyMenuItems()}
+      }}><Icon name="sort" size={15} /></button>
+    {sortMenu && <ContextMenu key={sortMenu.id} {...sortMenu} ariaLabel="排序" items={historyMenuItems()}
       onDismiss={() => {
         const closingId = sortMenu.id
         setSortMenu(previous => previous?.id === closingId ? { ...previous, closing: true } : previous)

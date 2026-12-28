@@ -92,7 +92,11 @@ export function BrowserSnapshotResult({ snapshot, clickResult = false }: {
       {pageText ? <SessionPageText text={pageText} /> : null}
     </> : null}
     {interaction && snapshot.snapshotUnavailable ? <div className="tool-browser-snapshot__empty" role="status">
-      操作已执行，页面快照暂不可用：{snapshot.snapshotUnavailable}
+      操作已执行，但暂时无法查看更新后的页面。
+      <details className="tool-browser-snapshot__text">
+        <summary>查看详情</summary>
+        <p>{snapshot.snapshotUnavailable}</p>
+      </details>
     </div> : null}
   </section>
 }

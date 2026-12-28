@@ -480,7 +480,7 @@ function ArtifactContent({
           <div className="work-artifact-panel-v2__error work-artifact-panel-v2__error--boundary" role="alert">
             <strong>文件不在当前任务工作区</strong>
             <p className="work-artifact-panel-v2__error-detail">
-              远端引擎保持严格工作区隔离，无法在当前任务中直接读写区外文件。
+              无法在当前任务中直接编辑。你可以选择只读预览或在系统中打开。
             </p>
             <div className="work-artifact-panel-v2__error-actions">
               <button

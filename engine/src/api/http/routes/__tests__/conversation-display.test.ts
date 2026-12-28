@@ -303,3 +303,65 @@ it('opts into root followup grouping through HTTP while keeping legacy requests 
   expect((await http.inject(url + '&groupRootFollowups=false')).json().data).toEqual(legacy.json().data)
   expect((await http.inject(url + '&groupRootFollowups=1')).statusCode).toBe(400)
 })
+
+it('synthesizes a display-only turn for leading orphan assistant replies without resurrecting tombstoned user turns', async () => {
+  // 1) JSONL session with only summary + orphan assistant reply (e.g. legacy mid-turn compacted fork)
+  write([
+    marker('summary', { summary: 'Compacted earlier turns', leafSeq: 0 }),
+    row('orphan-a1', 'assistant', 2, 'Compacted turn final answer', 'turn-orphan'),
+  ])
+  const http = await server()
+  const onlyOrphanRes = await http.inject(`/conversation/display?sessionId=${scope.sessionId}&limit=10`)
+  expect(onlyOrphanRes.statusCode, onlyOrphanRes.body).toBe(200)
+  const onlyOrphan = onlyOrphanRes.json().data
+  expect(onlyOrphan.completeness).toBe('sqlite_compacted')
+  expect(onlyOrphan.turns).toEqual([{
+    userMessageId: 'display-orphan:orphan-a1',
+    preview: 'Compacted turn final answer',
+    origin: 'system',
+    conversationId: 'turn-orphan',
+    createdAt: 2,
+  }])
+  expect(onlyOrphan.loadedTurnIds).toEqual(['display-orphan:orphan-a1'])
+  expect(onlyOrphan.messages.map((m: Message) => ({ id: m.id, role: m.role, synthetic: m.metadata?.syntheticDisplayTurn }))).toEqual([
+    { id: 'display-orphan:orphan-a1', role: 'user', synthetic: true },
+    { id: 'orphan-a1', role: 'assistant', synthetic: undefined },
+  ])
+
+  // Anchored lookup on the synthetic display turn id also resolves cleanly
+  const anchoredRes = await http.inject(`/conversation/display?sessionId=${scope.sessionId}&anchorMessageId=${encodeURIComponent('display-orphan:orphan-a1')}&limit=1`)
+  expect(anchoredRes.statusCode, anchoredRes.body).toBe(200)
+  expect(anchoredRes.json().data.messages.map((m: Message) => m.id)).toEqual(['display-orphan:orphan-a1', 'orphan-a1'])
+
+  // 2) Explicitly tombstoned user row must NOT resurrect its orphaned assistant reply
+  write([
+    row('deleted-u1', 'user', 1, 'deleted question', 'turn-deleted'),
+    row('leftover-a1', 'assistant', 2, 'leftover answer', 'turn-deleted'),
+    marker('tombstone', { scope: 'message', targetUuid: 'deleted-u1' }),
+    row('kept-u2', 'user', 3, 'kept question', 'turn-kept'),
+    row('kept-a2', 'assistant', 4, 'kept answer', 'turn-kept'),
+  ])
+  const afterTombstone = await new JSONLConversationHistory().getDisplayHistory(scope)
+  expect(afterTombstone.turns.map(t => t.userMessageId)).toEqual(['kept-u2'])
+  expect(afterTombstone.messages.map(m => m.id)).toEqual(['kept-u2', 'kept-a2'])
+
+  // 3) SQLite session with summary + leading orphan assistant reply before later normal turn
+  const sqlite = new SQLiteConversationHistory()
+  const sqliteScope = { tenantId: scope.tenantId, sessionId: `${scope.sessionId}-sqlite` }
+  await sqlite.append({ id: 'sql-sum', role: 'system', content: 'Compacted', metadata: { isCompactSummary: true } }, sqliteScope)
+  await sqlite.append({ id: 'sql-orphan-a', role: 'assistant', content: 'SQLite orphan reply', conversationId: 'sql-t1' }, sqliteScope)
+  await sqlite.append({ id: 'sql-u2', role: 'user', content: 'SQLite next question', conversationId: 'sql-t2' }, sqliteScope)
+  await sqlite.append({ id: 'sql-a2', role: 'assistant', content: 'SQLite next reply', conversationId: 'sql-t2' }, sqliteScope)
+  const sqliteDisplay = await sqlite.getDisplayHistory(sqliteScope, { limit: 10 })
+  expect(sqliteDisplay.completeness).toBe('sqlite_compacted')
+  expect(sqliteDisplay.turns.map(t => [t.userMessageId, t.origin])).toEqual([
+    ['display-orphan:sql-orphan-a', 'system'],
+    ['sql-u2', 'human'],
+  ])
+  expect(sqliteDisplay.messages.map(m => m.id)).toEqual([
+    'display-orphan:sql-orphan-a',
+    'sql-orphan-a',
+    'sql-u2',
+    'sql-a2',
+  ])
+})

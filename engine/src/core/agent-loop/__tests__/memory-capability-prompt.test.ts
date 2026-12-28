@@ -88,6 +88,26 @@ function expectUserCommunication(req: CapturedReq) {
   expect(prompt).not.toContain('- 交付真实文件、用法、已做验证和未验证项')
 }
 
+describe('Work communication principles', () => {
+  it.each([
+    ['Work', {}, true],
+    ['Code', { agentId: 'builtin:developer' }, false],
+    ['custom Agent', { agentId: 'custom' }, false],
+    ['subagent', { parentSessionId: 'parent' }, false],
+  ] as const)('applies the Work style only to Work: %s', async (_, context, isWork) => {
+    const f = fixture('general', 1)
+    Object.assign(f.ctx, context)
+    await f.run({ maxIterations: 2, finalizeOnLimit: true })
+    expect(f.requests).toHaveLength(2)
+    for (const request of f.requests) {
+      expectUserCommunication(request)
+      const prompt = request.options.systemPrompt!
+      expect(prompt.match(/## 沟通原则/g) ?? []).toHaveLength(isWork ? 1 : 0)
+      expect(prompt.includes('避免行业黑话')).toBe(isWork)
+    }
+  })
+})
+
 describe('memory capabilities at the shared ReAct request boundary', () => {
   it.each(['general', 'code'] as const)('%s delivers everyday capability-introduction instructions together with the internal memory guard', async profile => {
     const f = fixture(profile)

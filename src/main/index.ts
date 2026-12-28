@@ -187,6 +187,9 @@ function createWindow(): void {
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
+      // Controlled embedded browser tabs render via `<webview>` gated by main-process
+      // `will-attach-webview` one-time tokens while keeping OS sandbox enabled.
+      webviewTag: true,
       additionalArguments: workbenchPreloadArguments(),
       // The Windows Chromium spell-checker can raise STATUS_BREAKPOINT when
       // its per-user dictionary is missing or blocked by enterprise policy.

@@ -26,15 +26,15 @@ export const LegacyTodoProgress = memo(function LegacyTodoProgress({ todos, runn
     <section className="work-legacy-progress__section work-legacy-progress__section--todos" aria-label="任务清单">
       <button type="button" className="work-legacy-progress__todo-toggle" aria-expanded={expanded} aria-controls={listId} onClick={() => setExpanded(value => !value)}>
         <span className="work-legacy-progress__title"><Icon name="check-all" size={15} /><span>任务清单</span></span>
+        {!expanded && current ? <span className="work-legacy-progress__current-todo" aria-label={running ? '当前步骤' : '未确认完成的步骤'}>
+          <span className={`work-legacy-progress__todo-icon work-legacy-progress__todo-icon--${running ? 'in_progress' : 'pending'}`} aria-hidden="true">
+            {running ? <Spinner size={15} variant="pulse" /> : <Icon name="circle" size={15} />}
+          </span>
+          <span className="work-legacy-progress__current-todo-text" title={current.title}>{current.title}{running ? '' : ' · 未确认完成'}</span>
+        </span> : null}
         <span className="work-legacy-progress__count" aria-live="polite">{done} / {todos.length} 已完成{cancelled ? ` · ${cancelled} 已取消` : ''}</span>
         <Icon name="chevron-right" size={13} className="work-legacy-progress__changes-chevron" />
       </button>
-      {!expanded && current ? <div className="work-legacy-progress__current-todo" aria-label={running ? '当前步骤' : '未确认完成的步骤'}>
-        <span className={`work-legacy-progress__todo-icon work-legacy-progress__todo-icon--${running ? 'in_progress' : 'pending'}`} aria-hidden="true">
-          {running ? <Spinner size={15} variant="pulse" /> : <Icon name="circle" size={15} />}
-        </span>
-        <span title={current.title}>{current.title}{running ? '' : ' · 未确认完成'}</span>
-      </div> : null}
       <ol id={listId} className="work-legacy-progress__todos" hidden={!expanded}>
         {todos.map(todo => <li key={todo.id} data-todo-id={todo.id} data-status={todo.status} aria-label={`${todo.title} · ${label(todo)}`}>
           <span className={`work-legacy-progress__todo-icon work-legacy-progress__todo-icon--${!running && todo.status === 'in_progress' ? 'pending' : todo.status}`} aria-hidden="true">

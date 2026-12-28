@@ -1550,7 +1550,10 @@ export class ReActStrategy implements LoopStrategy {
         const behavioralTools = finalizing || ctx.modelCaps?.toolCalling === false
           ? []
           : ctx.tools.hasModelToolLoader?.() === true ? ctx.tools.list() : toolList
-        return buildExecutionProtocol({ list: () => behavioralTools }, ctx.toolProfile, { isCodeAgent })
+        return buildExecutionProtocol({ list: () => behavioralTools }, ctx.toolProfile, {
+          isCodeAgent,
+          isWorkAgent: !ctx.agentId && !ctx.parentSessionId,
+        })
       }
       let requestEnvironment = ''
       let requestCodegraphContext = ''

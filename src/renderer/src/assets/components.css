@@ -6908,6 +6908,20 @@ select.field__input {
   box-shadow: var(--editor-minimap-shadow);
 }
 
+/* 小地图与概览标尺铺底，遮住底层横跨其下的 .lines-content（editorScrollbar 在
+   小地图居右时按 contentWidth + minimapWidth 布局，长代码行会延伸到小地图和
+   滚动条下方）。Monaco 0.56 中 minimap canvas 带有 opacity: 0.9 且自身无背景，
+   正文会透过小地图；小数 DPR 下 minimap / overviewRuler canvas 宽度向下取整，
+   与概览标尺交界处也会漏出约 1px 的亮缝。 */
+.monaco-editor .minimap {
+  background: var(--vscode-editor-background, var(--editor-canvas));
+}
+
+.monaco-editor .overflow-guard:has(> .minimap:not([style*='width: 0px'])) .decorationsOverviewRuler {
+  background: var(--vscode-editor-background, var(--editor-canvas));
+  box-shadow: -1px 0 0 0 var(--vscode-editor-background, var(--editor-canvas));
+}
+
 /* 光标位置读数：数字位数变化会让它呼吸，等宽避免相邻项跟着抖 */
 
 .doc-placeholder {

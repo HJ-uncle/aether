@@ -375,6 +375,17 @@ export interface TerminalCreateInput {
   sessionId?: string
 }
 
+export interface TerminalWindowsPtyInfo {
+  backend: 'conpty' | 'winpty'
+  buildNumber: number
+}
+
+export interface TerminalCreateResult {
+  id: string
+  /** Present for local Windows PTYs so xterm enables its ConPTY/WinPTY heuristics. */
+  windowsPty?: TerminalWindowsPtyInfo
+}
+
 export interface TerminalExitInfo {
   id: string
   exitCode: number

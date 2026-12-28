@@ -569,12 +569,13 @@ function detectUnsupportedResponsesParam(
     }
   }
   if (reasoningObj && reasoningObj.effort === 'none') {
+    const rejectsNoneWording = /(?:unsupported|invalid|not supported|does not support|doesn't support|not allowed|must be|supported values|expected)/i
     const rejectsNoneEffort = (
       (explicitParam === 'reasoning.effort' || explicitParam === 'reasoning')
-      && /(?:unsupported|invalid|not supported|not allowed|must be|supported values|expected)/i.test(message)
+      && rejectsNoneWording.test(message)
     ) || (
       /\bnone\b/i.test(message)
-      && /(?:unsupported|invalid|not supported|not allowed|must be|supported values|expected)/i.test(message)
+      && rejectsNoneWording.test(message)
       && /\b(?:effort|reasoning|value)\b/i.test(message)
     )
     if (rejectsNoneEffort) {

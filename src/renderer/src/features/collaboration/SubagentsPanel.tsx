@@ -616,12 +616,12 @@ export function SubagentsPanel({ sessionId, tools, busy = false, active: panelAc
         label: '重新读取', disabled: !ready || directory.loading, onClick: () => readDirectory(directoryFailure.restart)
       } : undefined} /> : null}
     {selected ? <>
-      {transcriptRun?.compaction ? <p className="work-subagents__compaction" role="status" title={transcriptRun.compaction.phase === 'failed' ? transcriptRun.compaction.error : undefined}>
-        {transcriptRun.compaction.phase === 'running' ? <Spinner size={12} /> : <Icon name={transcriptRun.compaction.phase === 'succeeded' ? 'check' : 'info'} size={12} />}
-        {transcriptRun.compaction.phase === 'running' ? '正在自动压缩上下文…' : transcriptRun.compaction.phase === 'succeeded' ? '上下文已自动压缩' : '本次上下文压缩未完成'}
+      {transcriptRun?.compaction && transcriptRun.compaction.phase !== 'succeeded' ? <p className="work-subagents__compaction" role="status" title={transcriptRun.compaction.phase === 'failed' ? transcriptRun.compaction.error : undefined}>
+        {transcriptRun.compaction.phase === 'running' ? <Spinner size={12} /> : <Icon name="info" size={12} />}
+        {transcriptRun.compaction.phase === 'running' ? '正在自动压缩上下文…' : '本次上下文压缩未完成'}
       </p> : null}
       {transcriptIdentity?.childSessionId ? <SubagentTranscript source={source} parentSessionId={sessionId!} childSessionId={transcriptIdentity.childSessionId} runId={transcriptIdentity.runId} name={selected.label} memory={memory.transcripts.get(selected.key)!} active={panelActive} running={!fixedConversation && selected.active} lastSeq={transcriptRun?.lastSeq} status={transcriptRun?.status} refreshKey={refreshKey} statusNote={!fixedConversation ? transcriptRun?.error?.message : undefined} liveRun={!fixedConversation ? activeRun : undefined} onHistoryLoaded={trimTranscriptWindows} /> : <div className="work-subagents__detail" ref={detailRef} onScroll={event => memory.detailTop.set(selected.key, event.currentTarget.scrollTop)} aria-label={`${selected.label} 的工作记录`}>
-        <p className="work-subagents__snapshot-note">{selected.latest.subagentRef || publishedFixedChildren ? '已发布快照 · 此处保留发布时的记录' : '代理开始后可查看独立对话'}</p>
+        <p className="work-subagents__snapshot-note">{selected.latest.subagentRef || publishedFixedChildren ? '发布时的记录' : '代理开始后可查看独立对话'}</p>
         {[...roundWindow.items].reverse().map((tool, index) => <article className="work-subagents__round" key={tool.subagent?.runId || tool.id} data-run-id={tool.subagent?.runId}>
           <SubagentCard tool={tool} sessionId={sessionId!} defaultOpen={index === roundWindow.items.length - 1} visible={panelActive} onPublishedLoaded={rememberFixedDetail} round={{ number: selected.tools.length - roundWindow.end + index + 1, createdAt: tool.subagent?.createdAt }} />
         </article>)}

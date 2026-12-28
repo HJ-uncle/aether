@@ -1,4 +1,4 @@
-import { commandJobDisplayLabel } from './command-job-state'
+import { commandAwaitingLaunch, commandJobDisplayLabel } from './command-job-state'
 import { commandFailureLabel } from './tool-feedback'
 import { toolDisplayName } from './tool-labels'
 import { subagentResultPresentation } from './subagent-result'
@@ -75,6 +75,7 @@ export function toolStatusLabel(tool: ToolActivity): string {
   const commandFailure = commandFailureLabel(tool)
   if (commandFailure) return commandFailure
   if (tool.commandJob) return commandJobDisplayLabel(tool.commandJob)
+  if (commandAwaitingLaunch(tool)) return tool.guardianReview?.phase === 'started' ? '安全评估中' : '等待启动'
   const partial = partialBatchCounts(tool)
   if (partial) return `部分完成（${partial.succeeded}/${partial.total}）`
   if (tool.state === 'done' && (tool.name === 'generate_image' || tool.name === 'generate_video' || tool.name === 'generate_audio' || tool.name === 'generate_music' || tool.name === 'transcribe_audio')) return '已完成'

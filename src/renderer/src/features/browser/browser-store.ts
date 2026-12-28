@@ -133,7 +133,17 @@ export function useBrowserState(mode?: ClientSurfaceScope): BrowserState {
   return useSyncExternalStore(onBrowserState, () => getBrowserState(mode))
 }
 
+function isWebviewHostEvent(event: BrowserEvent): boolean {
+  return (
+    event.type === 'mount-webview' ||
+    event.type === 'unmount-webview' ||
+    event.type === 'paint-lease' ||
+    event.type === 'guest-pointer-down'
+  )
+}
+
 function receive(event: BrowserEvent): void {
+  if (isWebviewHostEvent(event)) return
   registry.receive(event)
   publish({})
 }
@@ -156,6 +166,7 @@ export function initializeBrowser(): Promise<void> {
   if (starting) return starting
   const observed = new Set<string>()
   unsubscribe = window.aether.browser.onEvent((event) => {
+    if (isWebviewHostEvent(event)) return
     observed.add(event.tabId)
     receive(event)
   })

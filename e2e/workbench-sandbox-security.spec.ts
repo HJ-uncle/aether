@@ -132,5 +132,19 @@ test('主窗口在 sandbox: true 下启动，preload 正确暴露 window.aether 
     await page.evaluate(url => window.aether.inlinePreview.release(url), previewUrl)
   }
 
+  // 5. 验证主窗口开启 webviewTag: true 后，未持主进程一次性 token 的任意 <webview> 会被 will-attach-webview 彻底拦截
+  const beforeWcCount = await app.evaluate(({ webContents }) => webContents.getAllWebContents().length)
+  await page.evaluate(() => {
+    const unauthorized = document.createElement('webview')
+    unauthorized.id = 'unauthorized-webview-probe'
+    unauthorized.setAttribute('src', 'data:text/html,<h1>blocked</h1>')
+    unauthorized.setAttribute('nodeintegration', 'true')
+    document.body.appendChild(unauthorized)
+  })
+  await page.waitForTimeout(250)
+  const afterWcCount = await app.evaluate(({ webContents }) => webContents.getAllWebContents().length)
+  await page.evaluate(() => document.getElementById('unauthorized-webview-probe')?.remove())
+  expect(afterWcCount).toBe(beforeWcCount)
+
   expect(pageErrors).toEqual([])
 })

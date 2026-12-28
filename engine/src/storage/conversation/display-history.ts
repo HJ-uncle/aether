@@ -143,3 +143,53 @@ export function displayTurn(message: Message): ConversationDisplayTurn {
     ...(conversationId ? { conversationId } : {}),
     ...(typeof message.createdAt === 'number' && Number.isFinite(message.createdAt) ? { createdAt: message.createdAt } : {}) }
 }
+
+export const ORPHAN_DISPLAY_TURN_PREFIX = 'display-orphan:'
+export const ORPHAN_DISPLAY_TURN_NOTICE = '（本轮用户提问已被上下文压缩归档）'
+
+/**
+ * Synthesize a display-only turn anchor when visible assistant/tool rows remain
+ * without a preceding user message (for example after mid-turn compaction).
+ * Never persisted to storage; keeps /conversation/display non-empty and compliant
+ * with the client turn-indexing protocol.
+ */
+export function buildOrphanDisplayTurn(
+  firstMessage: Message & { conversationId?: string },
+  previewMessage: Message = firstMessage,
+  existingUserIds?: ReadonlyMap<string, string>,
+): { turn: ConversationDisplayTurn; message: Message & { conversationId?: string } } {
+  if (!firstMessage.id) throw new Error('Display history orphan message has no identity')
+  let id = `${ORPHAN_DISPLAY_TURN_PREFIX}${firstMessage.id}`
+  if (existingUserIds?.has(id)) {
+    let suffix = 2
+    while (existingUserIds.has(`${id}:${suffix}`)) suffix += 1
+    id = `${id}:${suffix}`
+  }
+  const conversationId = firstMessage.conversationId
+    ?? (typeof firstMessage.metadata?.turnId === 'string' && firstMessage.metadata.turnId ? firstMessage.metadata.turnId : undefined)
+  const createdAt = typeof firstMessage.createdAt === 'number' && Number.isFinite(firstMessage.createdAt)
+    ? firstMessage.createdAt
+    : undefined
+  const previewSource = displayTurn({ ...previewMessage, id, role: 'user' }).preview
+  const preview = previewSource && previewSource !== '附件消息' ? previewSource : '已压缩的历史对话'
+  const turn: ConversationDisplayTurn = {
+    userMessageId: id,
+    preview,
+    origin: 'system',
+    ...(conversationId ? { conversationId } : {}),
+    ...(createdAt !== undefined ? { createdAt } : {}),
+  }
+  const message: Message & { conversationId?: string } = {
+    id,
+    role: 'user',
+    content: ORPHAN_DISPLAY_TURN_NOTICE,
+    ...(conversationId ? { conversationId } : {}),
+    ...(createdAt !== undefined ? { createdAt } : {}),
+    metadata: {
+      syntheticDisplayTurn: true,
+      ...(conversationId ? { turnId: conversationId } : {}),
+    },
+  }
+  return { turn, message }
+}
+

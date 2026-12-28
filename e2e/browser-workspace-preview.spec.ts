@@ -48,25 +48,23 @@ function snapshot(baseUrl: string, mode: 'embedded' | 'remote' = 'embedded', ins
     runtimeSource: null, version: null, dataDir: null, error: null, updatedAt: 1, instanceId }
 }
 
-function inertElectron() {
-  const webContents = () => ({
+function createFakeWebContents() {
+  return {
     id: 1, on() {}, once() {}, setWindowOpenHandler() {}, isDestroyed: () => false,
     isLoading: () => false, loadURL: async () => {}, close() {},
     isDevToolsOpened: () => false, disableDeviceEmulation() {},
     debugger: { attached: false, on() {}, isAttached() { return this.attached }, attach() { this.attached = true }, detach() {}, sendCommand: async () => ({}) },
     navigationHistory: { canGoBack: () => false, canGoForward: () => false },
     setZoomFactor() {}, getZoomFactor: () => 1,
-  })
+  }
+}
+
+function inertElectron() {
   return {
     app: { isReady: () => true, getPath: () => fixture },
     protocol: { registerSchemesAsPrivileged() {} },
     session: { fromPartition: () => ({ setPermissionCheckHandler() {}, setPermissionRequestHandler() {}, on() {} }) },
     nativeImage: { createFromBuffer: () => ({ getSize: () => ({ width: 1, height: 1 }) }) },
-    WebContentsView: class {
-      webContents = webContents()
-      setBounds() {}
-      setVisible() {}
-    },
   }
 }
 
@@ -80,11 +78,12 @@ function load() {
 function service(subject: Subject): InstanceType<Subject['BrowserService']> {
   const owner = {
     isDestroyed: () => false, isMinimized: () => false, isVisible: () => true, once() {}, webContents: { on() {} },
-    contentView: { addChildView() {}, removeChildView() {} },
+    getContentSize: () => [1280, 800],
   } as unknown as BrowserWindow
   return new subject.BrowserService(() => owner, () => {},
     (context, url) => preview ? subject.workspacePreviewUrl(context, url, preview) : Promise.reject(new Error('Workspace preview fixture is not initialized')),
-    preview)
+    preview,
+    async () => createFakeWebContents() as unknown as import('electron').WebContents)
 }
 
 interface PendingCommand { requestId: string; sessionId: string; action: 'open'; args: { url: string }; expiresAt: null }

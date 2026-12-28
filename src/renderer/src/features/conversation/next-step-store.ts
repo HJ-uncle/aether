@@ -36,6 +36,7 @@ interface SessionRecommendationEntry {
   invalidatedAnchor: string | null
   pendingTimer: ReturnType<typeof setTimeout> | null
   lastParams: RequestParams | null
+  retryManual: boolean
   snapshot: NextStepRecommendationSnapshot
 }
 
@@ -180,6 +181,7 @@ function getOrCreateEntry(scopeKey: string): SessionRecommendationEntry {
       invalidatedAnchor: null,
       pendingTimer: null,
       lastParams: null,
+      retryManual: false,
       snapshot: EMPTY_SNAPSHOT
     }
     entries.set(scopeKey, entry)
@@ -258,6 +260,7 @@ export function invalidateNextStepRecommendations(scopeKey: string, anchorKey?: 
   existing.notice = ''
   existing.requestedAnchor = null
   existing.lastParams = null
+  existing.retryManual = false
   refreshSnapshot(existing)
   emit()
 }
@@ -419,6 +422,7 @@ export function requestNextStepRecommendations(
   entry.notice = ''
   entry.requestedAnchor = answerKey
   entry.lastParams = params
+  entry.retryManual = false
   refreshSnapshot(entry)
   emit()
 
@@ -507,6 +511,7 @@ export function requestNextStepRecommendations(
       entry.requestedAnchor = null
       entry.items = Object.freeze([])
       entry.phase = 'error'
+      entry.retryManual = manual
       entry.notice = manual ? MANUAL_FAILED_NOTICE : FAILED_NOTICE
       refreshSnapshot(entry)
       emit()
@@ -637,7 +642,7 @@ export function retryNextStepRecommendations(
   }
   const params = entry.lastParams ?? fallbackParams
   if (!params) return Promise.resolve()
-  return requestNextStepRecommendations(scopeKey, params, { forceRetry: true })
+  return requestNextStepRecommendations(scopeKey, params, { forceRetry: true, manual: entry.retryManual })
 }
 
 /** 仅供单测注入 mock 生成器，生产环境不调用。 */

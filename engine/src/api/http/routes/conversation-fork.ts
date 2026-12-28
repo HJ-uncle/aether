@@ -126,11 +126,90 @@ function hasUnclosedToolCalls(messages: HistoryMessage[]): boolean {
   return open.size > 0
 }
 
+function messageTurnId(message: HistoryMessage): string | undefined {
+  if (typeof message.conversationId === 'string' && message.conversationId) return message.conversationId
+  return typeof message.metadata?.turnId === 'string' && message.metadata.turnId ? message.metadata.turnId : undefined
+}
+
+/**
+ * When compaction splits a turn mid-flight (its opening user message was folded
+ * into the summary while later assistant/tool messages remain after the summary),
+ * recover the missing prefix of that split turn from the append-only archive so
+ * forked branches stay turn-atomic without losing un-summarized context.
+ */
+async function recoverCompactionSplitPrefix(
+  rawPrefix: HistoryMessage[],
+  loadArchiveHistory: () => Promise<HistoryMessage[]>,
+  alreadyFromArchive: boolean,
+): Promise<HistoryMessage[]> {
+  if (alreadyFromArchive) return rawPrefix
+  let lastSummaryIdx = -1
+  for (let i = rawPrefix.length - 1; i >= 0; i--) {
+    if (isCompactSummaryMessage(rawPrefix[i])) {
+      lastSummaryIdx = i
+      break
+    }
+  }
+  const postBoundary = lastSummaryIdx >= 0 ? rawPrefix.slice(lastSummaryIdx + 1) : rawPrefix
+  const firstNonSystemIdx = postBoundary.findIndex(msg => msg.role !== 'system')
+  if (firstNonSystemIdx < 0) return rawPrefix
+  const firstNonSystem = postBoundary[firstNonSystemIdx]
+  if (firstNonSystem.role === 'user' || !firstNonSystem.id) return rawPrefix
+
+  const archiveHistory = await loadArchiveHistory()
+  if (archiveHistory.length === 0) return rawPrefix
+  const archiveMatchIdx = archiveHistory.findIndex(msg => msg.id === firstNonSystem.id)
+  if (archiveMatchIdx <= 0) return rawPrefix
+
+  const splitTurnId = messageTurnId(firstNonSystem)
+  let splitUserIdx = -1
+  for (let i = archiveMatchIdx - 1; i >= 0; i--) {
+    const candidate = archiveHistory[i]
+    if (candidate.role !== 'user') continue
+    const candidateTurnId = messageTurnId(candidate)
+    if (splitTurnId) {
+      if (candidateTurnId === splitTurnId) {
+        splitUserIdx = i
+        continue
+      }
+      if (splitUserIdx >= 0) break
+      if (!candidateTurnId) {
+        splitUserIdx = i
+        break
+      }
+      break
+    }
+    splitUserIdx = i
+    break
+  }
+  if (splitUserIdx < 0) return rawPrefix
+
+  const postIds = new Set(postBoundary.map(msg => msg.id).filter((id): id is string => Boolean(id)))
+  const recoveredLead = archiveHistory
+    .slice(splitUserIdx, archiveMatchIdx)
+    .filter(msg => !isCompactSummaryMessage(msg) && (!msg.id || !postIds.has(msg.id)))
+  if (recoveredLead.length === 0) return rawPrefix
+
+  const leadingSystem = postBoundary.slice(0, firstNonSystemIdx)
+  const remainingPost = postBoundary.slice(firstNonSystemIdx)
+  if (lastSummaryIdx < 0) {
+    return [...leadingSystem, ...recoveredLead, ...remainingPost]
+  }
+  const hasEarlierTurnsBeforeSplit = archiveHistory.slice(0, splitUserIdx).some(msg => msg.role !== 'system')
+  const beforePost = hasEarlierTurnsBeforeSplit
+    ? rawPrefix.slice(0, lastSummaryIdx + 1)
+    : rawPrefix.slice(0, lastSummaryIdx).filter(msg => !isCompactSummaryMessage(msg))
+  return [...beforePost, ...leadingSystem, ...recoveredLead, ...remainingPost]
+}
+
 /**
  * Extract a turn-atomic immutable prefix up to the anchor:
  * - Preserves compaction summaries and system rows
- * - Strips orphan assistant/tool rows that appear before any user message at the
- *   start of the transcript or immediately after a compaction summary boundary
+ * - After a compaction boundary (or when the transcript contains no user rows at
+ *   all), retains post-summary assistant replies and paired tool exchanges while
+ *   dropping only orphaned tool rows whose matching toolCall was compacted away
+ * - Strips leading non-user rows before the first user turn when no compaction
+ *   boundary precedes them
  * - Counts complete user turns included in the inherited prefix
  */
 function extractCompleteTurnPrefix(
@@ -139,11 +218,16 @@ function extractCompleteTurnPrefix(
 ): { messages: HistoryMessage[]; turnCount: number } {
   const result: HistoryMessage[] = []
   let seenUserSinceBoundary = false
+  let afterCompactSummary = false
   let turnCount = 0
+  const hasAnyUser = messages.some(msg => msg.role === 'user')
+  const openPostBoundaryToolCalls = new Set<string>()
   for (const msg of messages) {
     if (isCompactSummaryMessage(msg)) {
       result.push(msg)
       seenUserSinceBoundary = false
+      afterCompactSummary = true
+      openPostBoundaryToolCalls.clear()
       continue
     }
     if (msg.role === 'system') {
@@ -152,11 +236,29 @@ function extractCompleteTurnPrefix(
     }
     if (msg.role === 'user') {
       seenUserSinceBoundary = true
+      afterCompactSummary = false
+      openPostBoundaryToolCalls.clear()
       turnCount += 1
       result.push(msg)
       continue
     }
-    if (seenUserSinceBoundary || (anchorId && msg.id === anchorId)) {
+    if (seenUserSinceBoundary) {
+      result.push(msg)
+      continue
+    }
+    if (afterCompactSummary || !hasAnyUser) {
+      if (msg.role === 'assistant') {
+        if (msg.toolCall?.id) openPostBoundaryToolCalls.add(msg.toolCall.id)
+        result.push(msg)
+      } else if (msg.role === 'tool' && msg.toolCallId && openPostBoundaryToolCalls.has(msg.toolCallId)) {
+        openPostBoundaryToolCalls.delete(msg.toolCallId)
+        result.push(msg)
+      } else if (anchorId && msg.id === anchorId) {
+        result.push(msg)
+      }
+      continue
+    }
+    if (anchorId && msg.id === anchorId) {
       result.push(msg)
     }
   }
@@ -573,8 +675,15 @@ export async function registerConversationForkRoute(
         }
 
         // Extract turn-atomic immutable prefix up through the resolved anchor message.
-        const extractedPrefix = extractCompleteTurnPrefix(
+        // If compaction split a turn mid-flight, try to recover its missing opening
+        // prefix from the append-only archive before building the forked transcript.
+        const rawPrefix = await recoverCompactionSplitPrefix(
           sourceHistory.slice(0, anchorMsgIndex + 1),
+          loadArchiveHistory,
+          sourceHistory === archiveHistoryCache,
+        )
+        const extractedPrefix = extractCompleteTurnPrefix(
+          rawPrefix,
           anchorMsg.id,
         )
         const prefixMessages = extractedPrefix.messages

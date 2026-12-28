@@ -90,6 +90,12 @@ describe('precise plugin invocation metadata', () => {
     expect(created.invocationNote).toContain('发布不会自动')
     expect(created.invocationNote).toContain('plugin_test')
     expect(created.invocationNote).toContain('操作页')
+    const tools = createPluginManagementTools(service)
+    for (const note of [created.invocationNote, ...['plugin_publish', 'plugin_deliver'].map(name => tools.find(tool => tool.name === name)!.description)]) {
+      expect(note).toContain('输入 /，从「工具包与插件」按名称选择')
+      expect(note).toContain('按需自动调用时无需手选')
+      expect(note).not.toContain('@')
+    }
     const recordPath = path.join(service.rootDir, 'tenant-' + createHash('sha256').update('default').digest('hex'), authored.manifest.id, 'record.json')
     const stored = JSON.parse(fs.readFileSync(recordPath, 'utf8'))
     expect(stored).not.toHaveProperty('globalToolNames')

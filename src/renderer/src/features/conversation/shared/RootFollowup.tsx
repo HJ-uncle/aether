@@ -96,8 +96,8 @@ export function RootFollowupDelivery({ controller, disabled = false, queueOnly =
     { value: 'next', label: '排到下一轮', description: '当前出图任务结束后发送，可单独选择模型' }
   ] : [
     { value: 'draft', label: '暂存草稿', description: '连续收进草稿列表，不会发送给 Agent' },
-    { value: 'next', label: '排到下一轮', description: '当前任务结束后发送，可单独选择模型' },
-    { value: 'current', label: '立即补充', description: '补充当前任务，沿用当前模型和设置' }
+    { value: 'current', label: '立即补充', description: '补充当前任务，沿用当前模型和设置' },
+    { value: 'next', label: '排到下一轮', description: '当前任务结束后发送，可单独选择模型' }
   ]
   return <Select className={`input-composer__delivery${value === 'draft' ? ' input-composer__delivery--draft' : ''}`} ariaLabel="发送方式" title="选择发送去向"
     triggerLabel={triggerLabel}

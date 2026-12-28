@@ -587,6 +587,7 @@ test.describe.serial('Work 输入区上下文', () => {
         await expect(card.getByTestId('context-used-number')).toHaveAttribute('data-value', '113300')
         if (phase === 'running') {
           await expect(ring).toHaveAttribute('aria-busy', 'true')
+          await expect(work()).toContainText('正在整理对话…')
           await expect(card.getByRole('progressbar', { name: '自动压缩上下文' })).toHaveAttribute('aria-valuetext', '正在自动压缩')
           await expect(card.getByRole('status')).toHaveText('正在自动压缩上下文（历史估算 113.3k）')
         } else {

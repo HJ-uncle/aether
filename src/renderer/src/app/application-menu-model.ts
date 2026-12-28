@@ -55,7 +55,8 @@ export function buildApplicationMenu({ application, settings, updateSettings, en
         command('aether.task.openLink', '从会话链接打开…', true)
       ]),
       group('file-workspace', '工作区标签', [command('aether.workspace.openLocal', '打开本机文件（只读预览）…'), command('aether.workspace.home', '新建首页标签'), command('aether.workspace.closeTab', '关闭当前工作区标签')], true),
-      ...(task ? [command('aether.task.export', '导出当前任务（JSON）…', true)] : []),
+      command('aether.session.importBundle', '导入会话…', true),
+      ...(task ? [command('aether.task.export', '导出当前任务（JSON）…')] : []),
       command('aether.app.quit', '退出 Aether', true)
     ] },
     { label: '任务', items: taskItems }
@@ -93,7 +94,8 @@ export function buildApplicationMenu({ application, settings, updateSettings, en
   menus.push({ label: '工具', items: [
     group('agents', 'Agent', [external('manage-agents', '管理 Agent', !application, () => application!.onPage('agents')), command('aether.agents.new')]),
     group('automations', '自动化', [external('manage-automations', '管理自动化', !application, () => application!.onPage('automations')), command('aether.automations.new')]),
-    group('plugins', '插件', [external('manage-plugins', '管理插件', !application, () => application!.onPage('plugins')), command('aether.plugins.new'), command('aether.plugins.import'), command('aether.plugins.development')])
+    group('plugins', '插件', [external('manage-plugins', '管理插件', !application, () => application!.onPage('plugins')), command('aether.plugins.new'), command('aether.plugins.import'), command('aether.plugins.development')]),
+    command('aether.mesh.open', '设备协同…', true)
   ] })
   const appearance: { id: Appearance; label: string }[] = [{ id: 'system', label: '跟随系统' }, { id: 'light', label: '浅色' }, { id: 'dark', label: '深色' }]
   menus.push({ label: '设置', items: [

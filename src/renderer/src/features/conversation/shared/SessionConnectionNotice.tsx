@@ -1,17 +1,19 @@
 import { useState, type JSX } from 'react'
 import type { RecoveryState } from '@renderer/core/engine/chat-recovery-loop'
+import { RECONNECTING_MESSAGES } from '@renderer/core/engine/stream-recovery-notice'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { Icon } from '@renderer/ui/icons'
 import { sessionConnectionPresentation } from './session-connection-presentation'
 import './session-connection-notice.css'
 
 /** One shared transport fault status; initial loading is owned by the conversation placeholder. */
-export function SessionConnectionNotice({ ready, sessionId, source, connection, active, error, onRetry, onForceUnlock }: {
+export function SessionConnectionNotice({ ready, sessionId, source, connection, active, reconnecting, error, onRetry, onForceUnlock }: {
   ready: boolean
   sessionId: string
   source: number
   connection: RecoveryState | null
   active: boolean
+  reconnecting?: boolean
   error?: string | null
   onRetry: () => void | Promise<unknown>
   onForceUnlock?: () => void | Promise<unknown>
@@ -42,7 +44,7 @@ export function SessionConnectionNotice({ ready, sessionId, source, connection, 
   return <div className="session-connection-notice" aria-label="会话连接状态">
     <div className="session-connection-notice__row">
       <span aria-hidden="true">{presentation.busy || busyAction ? <Spinner size={13} /> : <Icon name="alert-circle" size={13} />}</span>
-      <span role="status" aria-live="polite">{presentation.label}</span>
+      <span role="status" aria-live="polite">{reconnecting && presentation.busy ? RECONNECTING_MESSAGES : presentation.label}</span>
       {presentation.unlock && onForceUnlock ? <button type="button" className="chat__toolbar-btn session-connection-notice__unlock" disabled={busyAction} aria-busy={unlocking} onClick={() => void forceUnlock()}>{unlocking ? '正在解锁…' : '强制解锁会话'}</button> : null}
       {presentation.retry ? <button type="button" className="chat__toolbar-btn" disabled={busyAction} aria-busy={retrying} onClick={() => void retry()}>{retrying ? '正在重试…' : '重新加载'}</button> : null}
     </div>

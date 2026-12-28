@@ -1001,8 +1001,8 @@ test('侧栏项目排序支持按名称、运行状态、最近活跃与会话�
   await tab('项目').click()
   const groupKeys = () => panel().locator('.work-sidebar__project-group').evaluateAll(elements => elements.map(el => el.getAttribute('data-project-key')))
   const selectSidebarProjectSort = async (label: string): Promise<void> => {
-    await sidebar().getByRole('button', { name: '会话更多操作', exact: true }).click()
-    const menu = page.getByRole('menu', { name: '会话更多操作' })
+    await sidebar().getByRole('button', { name: '排序', exact: true }).click()
+    const menu = page.getByRole('menu', { name: '排序' })
     const item = menu.getByRole('menuitem', { name: /项目排序/ })
     await expect(item).toBeVisible()
     await item.hover()

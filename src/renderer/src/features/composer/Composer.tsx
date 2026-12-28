@@ -718,12 +718,13 @@ function ComposerView({
       (queueIntent ? queuingDraft : sendingDraft && !taskActive) || (immediateIntent
         ? controller.loading || !controller.historyReady || !rootAccepting || Boolean(toolkitLimitation || rootFollowupLimitation(mentionsRef.current, referencedAttachments, resourceChangePending, rootFollowup.attachmentsSupported))
         : queueIntent ? queueBusy : taskActive || busy) || !controller.ready || (!hasPrompt && !hasQuote && !referencedAttachments.length)
+  const offlineHint = !controller.ready ? '暂时无法发送，草稿会保留。' : ''
   const sendDisabledHint = sendDisabled && (hasPrompt || hasQuote || referencedAttachments.length)
     ? imageDraftIssue
       || mediaIssue
       || draftIssue
       || (controller.workspaceSelectionBusy ? '正在切换工作区，请稍候。' : '')
-      || (!controller.ready ? '引擎尚未就绪，草稿会保留。' : '')
+      || offlineHint
       || (controller.stopping ? '正在停止当前任务，请稍候。' : '')
       || (resolvingReference ? '正在读取引用内容，请稍候。' : '')
       || (controller.loading || !controller.historyReady ? '正在读取会话，完成后可发送。' : '')
@@ -803,7 +804,7 @@ function ComposerView({
       if (materialTargetRef.current === materialTarget) toast.error(materialError(error))
     })
   }
-  const materialOptions = home ? undefined : { choices: materialCatalogue.choices, notice: !materialTarget ? materialUnavailable : materialCatalogue.error ?? (materialCatalogue.loading ? '正在读取素材库…' : undefined), onSelect: selectMaterial }
+  const materialOptions = home ? undefined : { choices: materialCatalogue.choices, notice: !materialTarget ? materialUnavailable : materialCatalogue.error ?? undefined, onSelect: selectMaterial }
   const addFiles = (files: File[]): void => {
     if (!files.length) return
     uploadSend.cancel()
@@ -1862,7 +1863,7 @@ function ComposerView({
         currentHint={currentFollowupHint}
         fallbackHint={draftIntent
           ? `当前去向：暂存草稿 · 按 ${sendKeyLabel} 收进草稿列表（不会发给 Agent）`
-          : uploadSend.waiting ? '' : canWaitForUploads && hasPendingUploads && !hasFailedUploads ? `正在准备附件，按 ${sendKeyLabel} 可在准备好后自动发送。` : uploadSendBlockHint || sendDisabledHint || imageDraftIssue || (!controller.ready ? '引擎尚未就绪，草稿会保留。' : toolkitChangePending ? '工具包变更将在下一轮生效' :
+          : uploadSend.waiting ? '' : canWaitForUploads && hasPendingUploads && !hasFailedUploads ? `正在准备附件，按 ${sendKeyLabel} 可在准备好后自动发送。` : uploadSendBlockHint || sendDisabledHint || imageDraftIssue || offlineHint || (toolkitChangePending ? '工具包变更将在下一轮生效' :
           !imageMode && referencedAttachments.some(file => file.sourceImage) ? '要编辑刚选的画布原图，可在模型菜单选择图像模型，并在指令中使用图号。' :
           queueIntent ? `${sendKeyLabel} 排到下一轮 · ${modKeyLabel} + Shift + Enter 立即补充 · ${newlineKeyLabel} 换行` : taskActive ? (controller.pendingInitialStart ? '首条消息正在发送，可继续编辑；发送后再补充。' : '消息正在发送，可继续编辑；发送后再补充。') : imageMode ? `${sendKeyLabel} 生成图片 · ${newlineKeyLabel} 换行` : `${sendKeyLabel} 发送 · ${newlineKeyLabel} 换行`)}
         footerLeading={<div className="work-composer-leading">

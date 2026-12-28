@@ -43,7 +43,7 @@
 <p>默认双层合并以顶层对象 <code>mcpServers</code> 的<strong>服务标识（键名）</strong>为粒度：不同标识的服务并存，同名标识由项目级整项覆盖用户全局。修改环境变量 <code>MCP_CONFIG_PATH</code> 或 <code>AETHER_GLOBAL_DIR</code> 后须重启引擎；直接编辑 JSON 文件或在界面保存配置，则在<strong>下一轮对话</strong>按新配置生效。</p>
 
 <h2 id="transport-and-schema">四种传输方式与字段规范</h2>
-<p>每个 MCP 服务在 <code>mcpServers</code> 下对应一条对象配置，通过 <code>transportType</code> 声明协议类型。服务标识须符合正则 <code>^[a-z0-9][a-z0-9-_]*$</code>；经由 <code>@MCP 管理</code> 维护时校验单文件上限 <strong>2 MiB</strong>、最多 <strong>1,000</strong> 个服务器（手工编辑文件亦建议遵守）。</p>
+<p>每个 MCP 服务在 <code>mcpServers</code> 下对应一条对象配置，通过 <code>transportType</code> 声明协议类型。服务标识须符合正则 <code>^[a-z0-9][a-z0-9-_]*$</code>；经由「MCP 管理」工具包维护时校验单文件上限 <strong>2 MiB</strong>、最多 <strong>1,000</strong> 个服务器（手工编辑文件亦建议遵守）。</p>
 
 <table>
   <thead>
@@ -224,7 +224,7 @@
   <li><strong>新增、编辑与删除服务器</strong>：点击右上角<strong>「新增服务器」</strong>（或点<strong>「刷新」</strong>同步磁盘变更），填写「显示名称」「标识」「连接方式」「保存到」（选「项目」写入 <code>&lt;项目&gt;/.ae/mcp.json</code>，选「全局」写入 <code>~/.aether/mcp.json</code>）、「启动命令」或「服务地址」「启动参数」「描述 · 可选」；展开<strong>「高级选项」</strong>可设置「环境变量（JSON）」或「请求头（JSON）」「禁用工具」「请求超时（毫秒）」。对已有服务点行末 <code>⋯</code> 可选<strong>「编辑」</strong>（编辑时锁定「标识」与「保存到」）或<strong>「删除」</strong>。</li>
   <li><strong>连通性测试与逐工具开关</strong>：点击服务行内的<strong>「测试」</strong>检查连接并拉取工具、资源与提示模板摘要（显示 <code>resourceCount</code>、<code>promptCount</code> 与服务端声明能力徽标）；展开<strong>「工具 N」</strong>即可逐条切换单个工具的启停开关，界面会自动将对应原始工具名写回 <code>disabledTools</code>，无需手工抄写。</li>
   <li><strong>批量 JSON 导入与合并</strong>：展开页面底部<strong>「JSON 配置」</strong>，先选「保存到」（项目或全局），可点<strong>「导入 JSON 文件」</strong>载入已有文件，或点<strong>「读取当前配置」</strong>载入文本框修改，确认后点<strong>「应用 JSON」</strong>按服务标识<strong>合并更新</strong>（从 JSON 中删去某项不会删除已有服务，需用行末 <code>⋯ → 删除</code>）。界面导出文本使用 <code>type</code> 字段，手工覆盖磁盘文件前请改回 <code>transportType</code>。</li>
-  <li><strong>在对话中按需挂载</strong>：在对话输入框键入 <code>/</code>，从<strong>「MCP 服务」</strong>列表勾选当前会话需要的已启用服务；在 <code>general</code> 工具档位下键入 <code>@</code>，还可选用<strong>「MCP 管理」</strong>内置工具包让模型协助维护服务配置。</li>
+  <li><strong>在对话中按需挂载</strong>：在对话输入框键入 <code>/</code>，从<strong>「外部服务（MCP）」</strong>勾选当前会话需要的已启用服务；在 <code>general</code> 工具档位下，还可从同一菜单的「工具包与插件」选用<strong>「MCP 管理」</strong>内置工具包让模型协助维护服务配置。</li>
 </ul>
 
 <div class="callout">

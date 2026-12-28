@@ -55,6 +55,7 @@ export function registerBrowserIpc(window: BrowserWindow): { dispose: () => void
   let chatPreview: { sessionId: string; engineId: string; access: Awaited<ReturnType<typeof sessionPreviewAccess>> } | undefined
   const service = new BrowserService(() => window.isDestroyed() ? undefined : window, event => send(BROWSER_IPC.event, event),
     (context, url) => workspacePreviewUrl(context, url, preview), preview)
+  service.attachHostWindow(window)
   service.resetSurface()
   const bridge = new BrowserEngineBridge(service, state => send(BROWSER_IPC.connection, state))
   const nativeHost = new NativeBrowserHostManager(service, () => engineHost.nativeBrowserHostTransports())
@@ -81,7 +82,9 @@ export function registerBrowserIpc(window: BrowserWindow): { dispose: () => void
         case 'list': value = service.list(); break
         case 'create': {
           const scope = creationScope()
-          value = await service.create({ url: (args[0] as BrowserCreateInput | undefined)?.url, context: scope.context }, scope.pendingEngine, undefined, scope.presentation); break
+          // UI tab creation must switch to the new tab immediately instead of blocking
+          // on the full remote page load; AI tools still await navigation via default waitForLoad=true.
+          value = await service.create({ url: (args[0] as BrowserCreateInput | undefined)?.url, context: scope.context }, scope.pendingEngine, undefined, scope.presentation, undefined, undefined, undefined, undefined, undefined, undefined, false); break
         }
         case 'openInSystemBrowser': {
           assertTrustedRenderer(event, '在系统浏览器中打开网页')
@@ -109,6 +112,9 @@ export function registerBrowserIpc(window: BrowserWindow): { dispose: () => void
             width: input.bounds.width * zoom, height: input.bounds.height * zoom
           } }); break
         }
+        case 'confirmPaintLease':
+          service.confirmPaintLease(String(args[0]), String(args[1]))
+          break
         case 'close': value = service.close(String(args[0])); break
         case 'share': {
           const context = bridge.getContext()
@@ -187,7 +193,7 @@ export function registerBrowserIpc(window: BrowserWindow): { dispose: () => void
           const authorizedPreview = preview.authorize(url)
           value = await (reusePreview(service, url, scope.presentation, options?.autoPreview) ??
             service.create({ url, context: scope.context }, scope.pendingEngine, undefined, scope.presentation,
-              undefined, undefined, undefined, undefined, authorizedPreview)); break
+              undefined, undefined, undefined, undefined, authorizedPreview, undefined, false)); break
         }
         case 'connect': value = await bridge.connect(args[0] as BrowserConnectInput); break
         case 'disconnect': bridge.disconnect(); break
@@ -251,7 +257,7 @@ export function registerBrowserIpc(window: BrowserWindow): { dispose: () => void
   // Reload removes the DOM geometry and its selected session until bootstrap completes again.
   window.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
     if (!isMainFrame || isInPlace) return
-    service.resetSurface()
+    service.prepareRendererReload()
     bridge.disconnect()
   })
   return { dispose, openWeb: async url => {

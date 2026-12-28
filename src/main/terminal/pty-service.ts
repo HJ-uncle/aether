@@ -7,12 +7,12 @@
  */
 import type { IPty } from 'node-pty'
 import { createRequire } from 'node:module'
-import { homedir, platform } from 'node:os'
+import { homedir, platform, release } from 'node:os'
 import { randomUUID } from 'node:crypto'
 import { dirname, delimiter, join, normalize, resolve } from 'node:path'
 import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import type { TerminalCleanupError, TerminalCreateInput, TerminalExitInfo } from '@shared/ipc'
+import type { TerminalCleanupError, TerminalCreateInput, TerminalCreateResult, TerminalExitInfo, TerminalWindowsPtyInfo } from '@shared/ipc'
 import { assertUpdateAdmission } from '../updates/admission'
 import { PtyLifecycle } from './pty-lifecycle'
 import { localToolchainEnvironment } from '../local-toolchains'
@@ -141,11 +141,21 @@ function pickShell(): ShellSpec {
   return { file: process.env.SHELL || '/bin/bash', args: ['--login'], env }
 }
 
+/** Parse Windows OS build number so xterm can apply matching ConPTY/WinPTY reflow and scrollback heuristics. */
+export function detectWindowsPtyInfo(platformName = platform(), osRelease = release()): TerminalWindowsPtyInfo | undefined {
+  if (platformName !== 'win32') return undefined
+  const match = /^\d+\.\d+\.(\d+)/.exec(osRelease)
+  if (!match) return undefined
+  const buildNumber = Number(match[1])
+  if (!Number.isInteger(buildNumber) || buildNumber <= 0) return undefined
+  return { backend: buildNumber >= 18309 ? 'conpty' : 'winpty', buildNumber }
+}
+
 export function createTerminal(
   input: TerminalCreateInput,
   onData: (id: string, chunk: string) => void,
   onExit: (info: TerminalExitInfo) => void
-): { id: string } {
+): TerminalCreateResult {
   assertUpdateAdmission()
   const id = randomUUID()
   const { file, args, env, homeDir } = pickShell()
@@ -178,7 +188,8 @@ export function createTerminal(
   })
   terminals.set(id, { pty, lifecycle })
   pty.onData((chunk) => onData(id, chunk))
-  return { id }
+  const windowsPty = detectWindowsPtyInfo()
+  return windowsPty ? { id, windowsPty } : { id }
 }
 
 export function writeTerminal(id: string, data: string): void {

@@ -62,6 +62,37 @@ function WorkspacePanelFallback(): JSX.Element {
   )
 }
 
+function revealWorkspaceTab(strip: HTMLElement, activeEntry: HTMLElement): void {
+  // scrollIntoView also moves ancestor scrollers, including the workspace.
+  // Revealing a tab should only change this strip's horizontal position.
+  const viewport = strip.getBoundingClientRect()
+  const entry = activeEntry.getBoundingClientRect()
+  const entryStyle = getComputedStyle(activeEntry)
+  const marginLeft = Number.parseFloat(entryStyle.marginLeft) || 0
+  const marginRight = Number.parseFloat(entryStyle.marginRight) || 0
+  const entryLeft = entry.left - marginLeft
+  const entryRight = entry.right + marginRight
+  const left = viewport.left + strip.clientLeft
+  const right = left + strip.clientWidth
+  const rawFade = Number.parseFloat(getComputedStyle(strip).getPropertyValue('--horizontal-scroll-fade-width')) || 0
+  const fade = Math.min(Math.max(0, rawFade), strip.clientWidth * 0.2)
+  // Scrolling the first/last tab flush with its margin clears that edge's fade mask;
+  // middle tabs need fade clearance so the mask never dims the active tab.
+  const leftBound = activeEntry.previousElementSibling ? left + fade : left
+  const rightBound = activeEntry.nextElementSibling ? right - fade : right
+  const entryWidth = entryRight - entryLeft
+  const safeLeftBound = entryWidth > rightBound - leftBound ? left : leftBound
+  const safeRightBound = entryWidth > rightBound - leftBound ? right : rightBound
+  if (entryLeft < safeLeftBound) {
+    strip.scrollLeft = !activeEntry.previousElementSibling ? 0 : strip.scrollLeft + (entryLeft - safeLeftBound)
+  } else if (entryRight > safeRightBound) {
+    const canFlushEnd = !activeEntry.nextElementSibling && entryWidth <= strip.clientWidth
+    strip.scrollLeft = canFlushEnd
+      ? strip.scrollWidth
+      : strip.scrollLeft + Math.min(entryRight - safeRightBound, Math.max(0, entryLeft - safeLeftBound))
+  }
+}
+
 export function Workspace({
   motionProps,
   controller,
@@ -122,6 +153,7 @@ export function Workspace({
   const orderedResources = resourceCandidates
   const resourceIds = orderedResources.map(item => item.id)
   const resourceSignature = resourceIds.join('\u0000')
+  const resourceLayoutSignature = orderedResources.map(item => `${item.id}\u0001${item.name}`).join('\u0000')
   const selectedResource = resolvedSessionResourceId(resources, webTabs.map(item => item.tabId), browser.activeTabId)
   // A single ordered entry list backs the unified tab strip
   // controller. Resource files/pages and built-in Work surfaces share the
@@ -283,17 +315,27 @@ export function Workspace({
     buttons[next]?.focus()
   }, [closeResource, closeTab, visibleEntries])
   const tabsRef = useRef<HTMLDivElement>(null)
+  const revealedTabRef = useRef<{ key: string; scrollLeft: number } | null>(null)
+  const activeTabKey = `${tab}\u0000${tab === 'browser' ? selectedResource ?? '' : ''}`
   useLayoutEffect(() => {
     const strip = tabsRef.current
     const activeEntry = strip?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.closest<HTMLElement>('.work-workspace__tab')
     if (!strip || !activeEntry) return
-    // scrollIntoView also moves ancestor scrollers, including the workspace.
-    // Revealing a tab should only change this strip's horizontal position.
-    const viewport = strip.getBoundingClientRect(), entry = activeEntry.getBoundingClientRect()
-    const left = viewport.left + strip.clientLeft, right = left + strip.clientWidth
-    if (entry.left < left) strip.scrollLeft += entry.left - left
-    else if (entry.right > right) strip.scrollLeft += entry.right - right
-  }, [selectedResource, tab, visibleEntries.length])
+    const reveal = (force: boolean): void => {
+      if (!strip.clientWidth) return
+      const previous = revealedTabRef.current
+      if (!force && previous?.key === activeTabKey && Math.abs(strip.scrollLeft - previous.scrollLeft) > 1) return
+      revealWorkspaceTab(strip, activeEntry)
+      revealedTabRef.current = { key: activeTabKey, scrollLeft: strip.scrollLeft }
+    }
+    const forceReveal = revealedTabRef.current?.key !== activeTabKey
+    reveal(forceReveal)
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => reveal(false))
+    observer.observe(strip)
+    observer.observe(activeEntry)
+    return () => observer.disconnect()
+  }, [active, activeTabKey, visibleEntries.length, resourceLayoutSignature])
   return (
     <section className="work-workspace" aria-label="任务工作区" {...motionProps} data-motion-axis="x"
       onDragOver={(event: DragEvent<HTMLElement>) => {

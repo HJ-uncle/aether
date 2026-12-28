@@ -111,6 +111,8 @@ export interface BrowserTabState {
   error?: string
   /** Live host conditions, distinct from page loading and ownership. */
   availability?: BrowserAvailability
+  /** Restored from persistence; its native `<webview>` mounts lazily when shown or used. */
+  pendingRestore?: boolean
 }
 
 export interface BrowserLocalFileInfo {
@@ -161,6 +163,10 @@ export type BrowserEvent =
   | { type: 'closed'; tabId: string }
   | { type: 'focus-address'; tabId: string }
   | { type: 'focused'; tabId: string }
+  | { type: 'mount-webview'; tabId: string; attachToken: string }
+  | { type: 'unmount-webview'; tabId: string }
+  | { type: 'paint-lease'; tabId: string; requestId: string; active: boolean }
+  | { type: 'guest-pointer-down'; tabId: string }
 
 export interface BrowserSurfaceOwner {
   mode: 'code' | 'work'

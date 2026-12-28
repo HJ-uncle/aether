@@ -45,7 +45,7 @@ import type { VisualReceipt } from '../../core/agent-loop/visual-receipt.js'
 import { advanceVisualStatements, assertLive, visualEpoch, visualGeneration, visualStale, withVisualGuard, type VisualGuard } from './visual-epoch.js'
 import { VISUAL_LIMIT, type VisualWrite, joinVisualWrite, appendJSONLVisual, clearJSONLVisual, readJSONLVisual, visualKey, visualLine, visualScope } from './visual-log.js'
 import { PROCESS_PAGE_SIZE, processRow, indexProcess, processWindow, includeProcessRow, stampProcess, type ProcessIndex } from './process-window.js'
-import { displayTurn, displayUserIdentity, displayUserTurnIds, selectDisplayTurnIds, type DisplayUserIdentity, type DisplayOptions } from './display-history.js'
+import { buildOrphanDisplayTurn, displayTurn, displayUserIdentity, displayUserTurnIds, selectDisplayTurnIds, type DisplayUserIdentity, type DisplayOptions } from './display-history.js'
 import type { ConversationDisplayHistory } from '../../core/agent-context/types.js'
 import { cacheJSONLPhysicalSnapshot, getJSONLPhysicalSnapshot, invalidateJSONLPhysicalSnapshot } from './jsonl-physical-cache.js'
 const invalidateJSONLDeliveries = async (_ledger: unknown, _ctx: unknown) => {}
@@ -113,6 +113,7 @@ interface DisplayIndex {
   edits: Map<string, DisplaySpan[]>
   ranges: Map<string, DisplaySpan[]>
   processes: Map<string, ProcessIndex>
+  syntheticLeads: Map<string, Message>
   bytes: number
 }
 
@@ -1556,28 +1557,65 @@ export class JSONLConversationHistory implements ConversationHistory {
       if (entry.user) users.push(entry.user)
     }
     const userTurns = displayUserTurnIds(users, options.groupRootFollowups, groupSteers)
-    const turns: DisplayIndex['turns'] = [], groups = new Map<string, Entry[]>()
+    const turns: DisplayIndex['turns'] = [], groups = new Map<string, Entry[]>(), orphanEntries: Entry[] = []
     let currentUser: string | undefined, completeness: DisplayIndex['completeness'] = 'complete'
+    let seenAnyUser = false, sawDeletedUser = false
     for (const entry of entries) {
       if (!visible(entry)) {
-        if (entry.type === 'user') currentUser = undefined
+        if (entry.type === 'user') { currentUser = undefined; sawDeletedUser = true }
         continue
       }
       if (entry.summary) { completeness = 'sqlite_compacted'; continue }
       if (entry.user) {
+        seenAnyUser = true
         currentUser = userTurns.get(entry.user.id)
         if (currentUser === entry.user.id) turns.push(entry.turn!)
       }
-      if (!currentUser) continue
+      if (!currentUser) {
+        if (!seenAnyUser && !sawDeletedUser && (entry.type === 'assistant' || entry.type === 'tool')) {
+          orphanEntries.push(entry)
+        }
+        continue
+      }
       const group = groups.get(currentUser) ?? []
       group.push(entry)
       groups.set(currentUser, group)
     }
+    const syntheticLeads = new Map<string, Message>()
+    if (orphanEntries.length > 0) {
+      const firstOrphan = orphanEntries[0]
+      let previewOrphan = firstOrphan
+      for (let i = orphanEntries.length - 1; i >= 0; i--) {
+        if (orphanEntries[i].type === 'assistant') { previewOrphan = orphanEntries[i]; break }
+      }
+      const readOrphanEntry = async (entry: Entry): Promise<Message | undefined> => {
+        for await (const { row } of forwardScopedRows(handle, entry.end, ctx, entry.start)) {
+          const message = this.rowToMessage(row, { navigationOnly: true })
+          const overrides = edits.get(entry.uuid)
+          if (overrides) applyUpdate(message, await this.displayUpdate(handle, ctx, entry.uuid, overrides), true)
+          return message
+        }
+        return undefined
+      }
+      const firstMsg = await readOrphanEntry(firstOrphan)
+      const previewMsg = previewOrphan === firstOrphan ? firstMsg : await readOrphanEntry(previewOrphan)
+      if (firstMsg) {
+        const orphan = buildOrphanDisplayTurn(firstMsg, previewMsg ?? firstMsg, userTurns)
+        turns.unshift(orphan.turn)
+        groups.set(orphan.turn.userMessageId, orphanEntries)
+        syntheticLeads.set(orphan.turn.userMessageId, orphan.message)
+        completeness = 'sqlite_compacted'
+      }
+    }
     const ranges = new Map<string, DisplaySpan[]>(), processes = new Map<string, ProcessIndex>()
     let rangeCount = 0
     for (const [id, group] of groups) {
-      const process = group.length > 2 * PROCESS_PAGE_SIZE + 2
-        ? indexProcess(group.map(entry => entry.type === 'assistant' && edits.has(entry.uuid) ? undefined : entry.step))
+      const syntheticLead = syntheticLeads.get(id)
+      const process = group.length + (syntheticLead ? 1 : 0) > 2 * PROCESS_PAGE_SIZE + 2
+        ? indexProcess([
+          ...(syntheticLead ? [processRow(syntheticLead)] : []),
+          ...group.map(entry => entry.type === 'assistant' && edits.has(entry.uuid) ? undefined : entry.step),
+        ])
         : undefined
       const spans: DisplaySpan[] = []
       if (process) processes.set(id, process)
@@ -1590,8 +1628,8 @@ export class JSONLConversationHistory implements ConversationHistory {
     }
     await this.assertDisplayPrefix(handle, stat)
     this.cacheBilling(this.sessionKey(ctx), this.fileRevision(stat), billing.totals())
-    const bytes = 512 + JSON.stringify(turns).length * 2 + rangeCount * 128 + editCount * 320 + userTurns.size * 256
-    return { revision, mutationRevision: mutation.digest('hex'), turns, completeness, userTurns, ranges, processes, edits, bytes }
+    const bytes = 512 + JSON.stringify(turns).length * 2 + rangeCount * 128 + editCount * 320 + userTurns.size * 256 + syntheticLeads.size * 512
+    return { revision, mutationRevision: mutation.digest('hex'), turns, completeness, userTurns, ranges, processes, syntheticLeads, edits, bytes }
   }
 
   // Display reads are pinned to a descriptor and bounded by the initial size. Unlike
@@ -1642,13 +1680,18 @@ export class JSONLConversationHistory implements ConversationHistory {
       const loadedTurnIds = selectDisplayTurnIds(index.turns.map(turn => turn.userMessageId), options, index.userTurns)
       const messages: Message[] = []
       for (const id of loadedTurnIds) {
+        const syntheticLead = index.syntheticLeads.get(id)
         const process = options.processPage !== undefined ? index.processes.get(id) : undefined
         const window = process && processWindow(process, options.processPage!)
         const ranges: DisplaySpan[] = []
+        const stepOffset = syntheticLead ? 1 : 0
         for (const [i, span] of (index.ranges.get(id) ?? []).entries()) {
-          if (!process || !window || includeProcessRow(process.steps[i], window)) appendSpan(ranges, span.start, span.end)
+          if (!process || !window || includeProcessRow(process.steps[i + stepOffset], window)) appendSpan(ranges, span.start, span.end)
         }
         const body: Message[] = []
+        if (syntheticLead && (!process || !window || includeProcessRow(process.steps[0], window))) {
+          body.push(structuredClone(syntheticLead))
+        }
         for (const range of ranges) {
           for await (const { row } of forwardScopedRows(handle, range.end, ctx, range.start)) {
             const message = this.rowToMessage(row, options)

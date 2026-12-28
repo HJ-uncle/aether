@@ -316,6 +316,8 @@ test.describe.serial('Work 成果保留', () => {
     await expect(action).toBeEnabled()
     await action.click()
     const dialog = page.getByRole('dialog', { name: '撤回本轮成果', exact: true })
+    await expect(dialog).toContainText('本轮新增的文件将删除')
+    await expect(dialog).toContainText('后来又被修改或无法恢复的文件将保持不变，并列出原因。对话历史保持不变。')
     await dialog.getByRole('button', { name: '取消', exact: true }).click()
     expect(revertRequests).toHaveLength(0)
     await action.click()
@@ -363,6 +365,14 @@ test.describe.serial('Work 成果保留', () => {
       const detailWidth = () => detail.evaluate(element => element.getBoundingClientRect().width)
       await expect(separator).toBeVisible()
       await expect.poll(listPercent).toBe(36)
+      const expandedLayout = await split.evaluate(element => {
+        const detailRect = element.querySelector(':scope > .preview-split__detail')!.getBoundingClientRect()
+        const dividerRect = element.querySelector(':scope > .preview-split__controls > .work-panel-divider')!.getBoundingClientRect()
+        const toggleRect = element.querySelector(':scope > .preview-split__controls > .preview-split__toggle')!.getBoundingClientRect()
+        return { detailRight: detailRect.right, dividerLeft: dividerRect.left, toggleLeft: toggleRect.left }
+      })
+      expect(expandedLayout.dividerLeft).toBeGreaterThanOrEqual(expandedLayout.detailRight - 1)
+      expect(expandedLayout.toggleLeft).toBeGreaterThanOrEqual(expandedLayout.detailRight - 1)
       const before = await detailWidth()
       const bounds = (await split.boundingBox())!
       const bar = (await separator.boundingBox())!
@@ -386,6 +396,24 @@ test.describe.serial('Work 成果保留', () => {
       await expect(list.locator('[aria-current="true"]')).toHaveAttribute('data-final-result-item', second.id)
       await assertSelected(second)
       await expect.poll(detailWidth).toBeGreaterThan(before)
+      const collapsedLayout = await split.evaluate(element => {
+        const detailRect = element.querySelector(':scope > .preview-split__detail')!.getBoundingClientRect()
+        const controlsRect = element.querySelector(':scope > .preview-split__controls')!.getBoundingClientRect()
+        const toggleRect = element.querySelector(':scope > .preview-split__controls > .preview-split__toggle')!.getBoundingClientRect()
+        return {
+          detailRight: detailRect.right,
+          controlsLeft: controlsRect.left,
+          controlsWidth: controlsRect.width,
+          controlsHeight: controlsRect.height,
+          toggleLeft: toggleRect.left,
+          toggleHeight: toggleRect.height
+        }
+      })
+      expect(collapsedLayout.controlsWidth).toBeGreaterThanOrEqual(18)
+      expect(collapsedLayout.controlsWidth).toBeLessThanOrEqual(24)
+      expect(collapsedLayout.controlsLeft).toBeGreaterThanOrEqual(collapsedLayout.detailRight - 1)
+      expect(collapsedLayout.toggleLeft).toBeGreaterThanOrEqual(collapsedLayout.detailRight - 1)
+      expect(Math.abs(collapsedLayout.toggleHeight - collapsedLayout.controlsHeight)).toBeLessThanOrEqual(2)
 
       await page.reload()
       await expect(toggle).toHaveAccessibleName('展开成果列表')
@@ -408,6 +436,18 @@ test.describe.serial('Work 成果保留', () => {
       await toggle.click()
       await expect(list).toBeHidden()
       await assertSelected(second)
+      const compactCollapsed = await split.evaluate(element => {
+        const splitRect = element.getBoundingClientRect()
+        const controls = element.querySelector<HTMLElement>(':scope > .preview-split__controls')!
+        const controlsRect = controls.getBoundingClientRect()
+        return {
+          splitWidth: splitRect.width,
+          controlsWidth: controlsRect.width,
+          borderLeft: getComputedStyle(controls).borderLeftWidth
+        }
+      })
+      expect(Math.abs(compactCollapsed.controlsWidth - compactCollapsed.splitWidth)).toBeLessThanOrEqual(2)
+      expect(compactCollapsed.borderLeft).toBe('0px')
       await toggle.click()
       await expect(list).toBeVisible()
     } finally {

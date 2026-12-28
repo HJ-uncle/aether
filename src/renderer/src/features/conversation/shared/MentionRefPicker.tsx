@@ -71,9 +71,13 @@ export function MentionRefPicker({ root, query, open = true, showSearch = false,
   const attachmentOptions = useMemo<ReferenceOption[]>(() => agentAlias !== null || explicitToolkitQuery !== null ? [] : attachments
     .filter(reference => `${reference.label} ${reference.file.name}`.toLowerCase().includes(keyword.trim().toLowerCase()))
     .map(reference => ({ id: `attachment:${reference.id}`, kind: 'attachment', reference })), [attachments, keyword, agentAlias, explicitToolkitQuery])
-  const historyOptions = useMemo<ReferenceOption[]>(() => agentAlias !== null || explicitToolkitQuery !== null ? [] : historyImages
-    .filter(reference => `${reference.label} ${reference.file.name}`.toLowerCase().includes(keyword.trim().toLowerCase()))
-    .map(reference => ({ id: `history-image:${reference.id}`, kind: 'history-image', reference })), [historyImages, keyword, agentAlias, explicitToolkitQuery])
+  const historyOptions = useMemo<ReferenceOption[]>(() => {
+    const needle = keyword.trim().toLowerCase()
+    if (!needle || agentAlias !== null || explicitToolkitQuery !== null) return []
+    return historyImages
+      .filter(reference => `${reference.label} ${reference.file.name}`.toLowerCase().includes(needle))
+      .map(reference => ({ id: `history-image:${reference.id}`, kind: 'history-image', reference }))
+  }, [historyImages, keyword, agentAlias, explicitToolkitQuery])
   const fileOptions = useMemo<ReferenceOption[]>(() => agentAlias !== null || explicitToolkitQuery !== null ? [] : (keyword.trim() ? files.filtered : files.filtered.slice(0, 3))
     .map(entry => ({ id: `${entry.isDir ? 'dir' : 'file'}:${entry.path}`, kind: 'file', entry })), [files.filtered, agentAlias, explicitToolkitQuery, keyword])
   const agentOptions = useMemo<ReferenceOption[]>(() => {

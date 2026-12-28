@@ -30,6 +30,19 @@ import { COMMAND_OUTPUT_BYTES, COMMAND_PAGE_BYTES, COMMAND_STDIN_MAX_BYTES, clam
 const PTY_KILL_GRACE_MS = 1_200
 const DEFAULT_WIN_APPCONTAINER_FG_TIMEOUT_MS = 10 * 60 * 1000
 const DEFAULT_WIN_APPCONTAINER_CPU_SPIN_SILENT_MS = 60_000
+const DEFAULT_FOREGROUND_TEST_TIMEOUT_MS = 10 * 60 * 1000
+
+// Match entry points, not arbitrary shell text or paths containing “test”.
+function isForegroundTest(input: CommandJobLaunch): boolean {
+  if (input.background || input.interactive || input.pty) return false
+  const name = path.basename(input.command).toLowerCase().replace(/\.(cmd|exe|bat)$/, '')
+  const [first, second] = input.args
+  if (name === 'vitest' || name === 'jest') return true
+  if (name === 'npx') return first === 'vitest' || first === 'jest'
+  if (name === 'node') return /(?:^|[\\/])(?:vitest\.mjs|jest\.js)$/.test(first ?? '')
+  if (!['npm', 'pnpm', 'yarn', 'bun'].includes(name)) return false
+  return first === 'test' || (first === 'run' && second === 'test') || (name === 'npm' && first === 't')
+}
 
 function resolveWinAppContainerDefaultTimeoutMs(): number | undefined {
   const raw = process.env.AETHER_WIN_APPCONTAINER_DEFAULT_TIMEOUT_MS?.trim()
@@ -722,18 +735,21 @@ export class CommandJobManager {
         throw workspaceConflict(error instanceof Error ? error.message : undefined)
       }
       const windows = process.platform === 'win32'
+      // Vitest can watch even with stdin closed. Only change this job's cloned environment.
+      const foregroundTest = isForegroundTest(input)
+      if (foregroundTest && input.env.CI === undefined) input.env.CI = 'true'
       const plan = createCommandLaunchPlan(input.command, input.args, input.cwd, input.env)
       const attachLifecycle = () => {
         const isWinAppContainerFg = !input.background
           && job.sandbox?.enforced === true
           && job.sandbox.mechanism === 'windows-appcontainer'
-        const effectiveTimeoutMs = input.timeoutMs !== undefined
-          ? input.timeoutMs
-          : (isWinAppContainerFg ? resolveWinAppContainerDefaultTimeoutMs() : undefined)
+        const effectiveTimeoutMs = input.timeoutMs ?? (isWinAppContainerFg ? resolveWinAppContainerDefaultTimeoutMs()
+          : foregroundTest ? DEFAULT_FOREGROUND_TEST_TIMEOUT_MS : undefined)
         if (effectiveTimeoutMs !== undefined) {
           const timeoutMessage = input.timeoutMs !== undefined
             ? `Command timed out after ${effectiveTimeoutMs}ms`
-            : `Command timed out after default Windows AppContainer foreground limit (${effectiveTimeoutMs}ms)`
+            : isWinAppContainerFg ? `Command timed out after default Windows AppContainer foreground limit (${effectiveTimeoutMs}ms)`
+              : `Foreground test timed out after ${effectiveTimeoutMs}ms. Use background=true for watch mode or specify a longer timeoutMs.`
           this.armTimeout(live, effectiveTimeoutMs, timeoutMessage)
         }
         const abort = () => {

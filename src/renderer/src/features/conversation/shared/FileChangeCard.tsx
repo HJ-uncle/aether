@@ -152,10 +152,10 @@ export function FileChangeCard({
 
       <FileChangePresence show={!collapsed} embedded={embedded}>{change.truncated ? (
         <div className="diff-card__body diff-card__body--empty">
-          文件过大或为二进制格式，未保存内容快照（无法展示差异，也不支持自动撤回）。
+          此文件无法预览改动，也无法自动撤回。
         </div>
       ) : rows === null ? (
-        <div className="diff-card__body diff-card__body--empty">缺少完整内容快照，无法计算差异。</div>
+        <div className="diff-card__body diff-card__body--empty">文件历史记录不完整，无法查看改动。</div>
       ) : previewRows.length === 0 ? (
         <div className="diff-card__body diff-card__body--empty">
           {change.kind === 'delete' ? '（删除空文件）' : isNew ? '（新建空文件）' : '（无文本差异）'}

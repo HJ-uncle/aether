@@ -197,7 +197,7 @@
   <li><strong>导入插件</strong>：点击「插件 → 导入插件」，支持<strong>「GitHub」「本地目录」「ZIP 文件」</strong>三种来源，以及<strong>「Aether 原生插件」</strong>与<strong>「remark · Markdown 处理插件」</strong>两种格式（remark 格式安装时拉取依赖并禁用 npm 安装脚本；导出 ZIP 仅支持无 <code>node_modules</code> 的原生插件）。GitHub 与本地目录预览后支持<strong>「安装并启用」</strong>或<strong>「仅保存为草稿」</strong>（同 ID 已有插件可「升级并启用」）；批量 ZIP 按钮为<strong>「安装并启用（N）」</strong>，单次最多 20 个、单个 ≤ 20 MiB、总计 ≤ 50 MiB，支持根目录含 <code>aether-plugin.json</code> 或 <code>plugins/*.zip</code> 组合包。</li>
   <li><strong>设置、编辑、发布与列表管理</strong>：列表页支持「启用插件」开关、「批量删除」「权限管理」「刷新插件」。点击插件默认进入简洁设置页（含权限、版本与来源、导出 ZIP、编辑代码）；展开「插件工作室」或点「编辑代码」进入三页签模式：<strong>「设置与权限」「代码」「测试」</strong>，版本历史为折叠区。编辑器「测试 → 运行测试」不连接宿主能力调度器也不绑定会话，测平台 API 请使用「开发模式」。</li>
 </ul>
-<p>新建或编辑插件时，保存得到草稿，发布后才会启用当前修订并按需授权；导入插件时可直接「安装并启用」或「仅保存为草稿」。默认情况下主会话 Agent 需通过 <code>@</code> 选用插件，也可在权限面板或导入预览中开启「允许 AI 按需自动调用」。</p>
+<p>新建或编辑插件时，保存得到草稿，发布后才会启用当前修订并按需授权；导入插件时可直接「安装并启用」或「仅保存为草稿」。要让主会话 Agent 使用插件工具，可在输入框输入 <code>/</code>，从「工具包与插件」按名称选择，也可在权限面板或导入预览中开启「允许 AI 按需自动调用」。</p>
 <h2 id="file-constraints">文件约束</h2>
 <ul>
   <li><strong>编码与打包范围</strong>：文件使用 UTF-8，路径使用 <code>/</code> 分隔的包内相对路径。源码文件数、单文件、工程和页面大小不设插件专属上限；不包含凭据、缓存、数据库、<code>node_modules</code> 以及 <code>.git</code>、<code>.staging</code>、<code>.versions</code> 等内部目录。Webview 的脚本和样式内联，第三方依赖需预先打包进自包含文件。</li>

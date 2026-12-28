@@ -11,10 +11,17 @@ describe('early delegation guidance respects the executable scope', () => {
     expect(prompt).toMatch(/agent_\*/)
     expect(prompt).toMatch(/subagent_\*/)
     expect(prompt).toMatch(/persistent|configuration/i)
-    expect(prompt).toContain('@ → 工具包 → Agent 管理')
+    expect(prompt).toContain('/ → 工具包与插件 → Agent 管理')
     expect(prompt).toMatch(/unsupported/i)
     expect(buildExecutionProtocol(registry('read_file'), 'code', { isCodeAgent: true })).not.toContain('Agent 管理')
     expect(buildExecutionProtocol(registry())).not.toContain('Agent 管理')
+  })
+
+  it.each([false, true])('routes manual plugin selection to the slash menu (Code: %s)', isCodeAgent => {
+    const prompt = buildExecutionProtocol(registry('plugin_deliver', 'load_tools'), 'general', { isCodeAgent })
+    expect(prompt).toContain('/ → 工具包与插件 → 选择名称')
+    expect(prompt).not.toContain('@ → 工具包')
+    expect(prompt).toContain('已可调用的插件无需用户重选')
   })
 
   it.each(['general', 'code'] as const)('weighs independent work rather than forcing a split for %s', profile => {

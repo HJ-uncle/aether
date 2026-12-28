@@ -1,6 +1,7 @@
 import { memo, useId, useLayoutEffect, useMemo, useRef, type JSX, type ReactNode } from 'react'
 import { cleanTerminalOutput } from '@shared/ansi'
 import { isCommandTool } from '@shared/command-receipt'
+import { commandAwaitingLaunch } from '@renderer/core/engine/command-job-state'
 import { readGuardianApproval } from '@renderer/core/engine/chat-history'
 import {
   guardianReviewToDecisionMeta,
@@ -144,6 +145,7 @@ function formatTimeoutLabel(timeoutMs: number): string {
 function RunningCommandPreview({
   args,
   fallbackCommand,
+  awaitingLaunch,
   state,
   guardianReview,
   liveOutput,
@@ -152,6 +154,7 @@ function RunningCommandPreview({
 }: {
   args: string
   fallbackCommand?: string
+  awaitingLaunch: boolean
   state: ToolActivity['state']
   guardianReview?: ToolGuardianReviewState
   liveOutput?: string
@@ -168,7 +171,7 @@ function RunningCommandPreview({
     ? 'Guardian 正在进行安全评估，完成后自动执行…'
     : state === 'waiting'
       ? '等待确认后开始执行…'
-      : '命令正在运行，暂未收到输出（可能尚未写入或正在缓冲）…'
+      : awaitingLaunch ? '等待启动，同一批命令会按顺序执行…' : '命令正在运行，暂未收到输出…'
 
   return (
     <div className="command-live-preview" data-running-command-preview="true">
@@ -412,6 +415,7 @@ export const CompactToolRow = memo(function CompactToolRow({
             <RunningCommandPreview
               args={tool.args}
               fallbackCommand={summaryDetail || summary}
+              awaitingLaunch={commandAwaitingLaunch(tool)}
               state={state}
               guardianReview={tool.guardianReview}
               liveOutput={tool.liveOutput}

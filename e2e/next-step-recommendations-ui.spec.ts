@@ -270,6 +270,10 @@ const server = createServer((request, response) => {
       response.writeHead(404).end(envelope(null))
       return
     }
+    if (request.method === 'POST' && path === '/api/v1/codegraph/activate') {
+      response.end(envelope({ leaseRequired: false }))
+      return
+    }
     if (request.method !== 'GET') throw new Error(`Unexpected mutation ${request.method} ${path}`)
     if (path === '/api/v1/chat/snapshot') {
       snapshotRequests += 1
@@ -387,7 +391,7 @@ test.describe.serial('下一步建议：生成、悬停预览、编辑回填、�
   test.beforeEach(async () => {
     reset()
     await page.evaluate(({ key, sessionId, title, modelId, workspaceRoot }) => {
-      localStorage.setItem(key, JSON.stringify({
+      const state = {
         tasks: [{
           id: sessionId,
           title,
@@ -402,7 +406,9 @@ test.describe.serial('下一步建议：生成、悬停预览、编辑回填、�
           sources: []
         }],
         activeTaskId: sessionId
-      }))
+      }
+      if (!window.aether.storage.set(key, state)) throw new Error('Could not seed the isolated session')
+      window.aether.storage.flush()
       localStorage.setItem('aether.work.view.v1', JSON.stringify({
         page: 'home',
         collapsed: false,
@@ -575,6 +581,22 @@ test.describe.serial('下一步建议：生成、悬停预览、编辑回填、�
     await expect(page.locator('[data-next-step-retry="true"]')).toHaveCount(0)
     await expect(page.locator('[data-next-step-loading="true"]')).toHaveCount(0)
     expect(utilityRequests).toHaveLength(1)
+  })
+
+  test('主动生成 AI 建议失败后，重试仍使用手动提示词和温度', async () => {
+    utilityMode = 'empty'
+    await sendAndFinish('请比较两种方案，先不改代码')
+    const suggest = page.locator('[data-next-step-suggest="true"]')
+    await expect(suggest).toBeVisible()
+    utilityMode = 'fail-once'
+    await suggest.click()
+    await expect(page.locator('[data-next-step-empty="true"]')).toContainText('AI 建议生成失败')
+    await page.locator('[data-next-step-retry="true"]').click()
+    await expect(page.locator('[data-next-step-recommendations]')).toBeVisible()
+    expect(utilityRequests).toHaveLength(3)
+    expect(utilityRequests[1].systemPrompt).toContain('用户主动探索指定轮次')
+    expect(utilityRequests[2].systemPrompt).toBe(utilityRequests[1].systemPrompt)
+    expect(utilityRequests.map(request => request.temperature)).toEqual([0, 0.4, 0.4])
   })
 
   test('生成失败时显示弱提示并支持手动重试恢复', async () => {

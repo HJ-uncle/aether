@@ -1441,8 +1441,8 @@
 .work-message__process-toggle[aria-expanded='true'] .work-message__process-chevron { transform: rotate(90deg); transition-duration: var(--motion-enter); }
 .work-message__process[hidden] { display: none; }
 .work-message__timeline { min-width: 0; }
-/* Keep the empty-turn acknowledgement on the assistant row, without a second
- * card competing with the docked run status. */
+/* Keep live run acknowledgement on the assistant row when no process stage
+ * header owns it, without adding a second card beside the docked run status. */
 .work-message__processing {
   display: flex;
   align-items: center;
@@ -1453,6 +1453,9 @@
   font-size: 13px;
   line-height: 20px;
   user-select: none;
+}
+.work-message__timeline:not(:empty) + .work-message__processing {
+  margin-top: var(--space-1);
 }
 .work-message__processing-text {
   display: inline-block;

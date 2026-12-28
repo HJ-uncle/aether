@@ -2172,6 +2172,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
 
   let content: JSX.Element | null
   let summary: string
+  let summaryHint: string | undefined
   if (cloneStage !== 'idle') {
     summary = cloneStage === 'picking' ? '请选择克隆目标目录…' : '正在克隆仓库'
     content = (
@@ -2343,67 +2344,19 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
     )
   } else {
     summary = changeCount > 0 ? `${changeCount} 个变更` : '工作空间干净'
-    const KNOWN_HUGE_DIRS = new Set([
-      'node_modules', 'dist', 'build', 'out', 'target', '.venv', 'venv',
-      '.next', '.nuxt', '.cache', 'coverage', '__pycache__', '.e2e-tmp'
-    ])
-    const suggestedIgnoreDirs = git.statusTruncated && !git.transientTruncation
-      ? [...new Set(
-          git.files
-            .filter((file) => file.changeType === 'untracked')
-            .map((file) => {
-              const trimmed = file.path.replace(/\/+$/, '')
-              const top = trimmed.split('/')[0] ?? ''
-              return KNOWN_HUGE_DIRS.has(top) ? top : ''
-            })
-            .filter(Boolean)
-        )].slice(0, 3)
-      : []
+    if (git.statusTruncated && !git.transientTruncation) {
+      // 按目录重扫也会标记 truncated，只有重扫后仍达上限才需要提示列表可能不完整。
+      const atLimit = git.statusTruncatedLimit != null && git.files.length >= git.statusTruncatedLimit
+      if (git.statusUntrackedMode === 'normal' && !atLimit) {
+        summaryHint = '新文件按目录汇总，点击刷新可查看最新变更'
+      } else {
+        summary = `仅显示前 ${git.files.length} 项变更`
+        summaryHint = summary
+      }
+    }
     content = quick ? null : (
       <div className="git-panel__scroll">
         <div className="git-panel__body">
-          {/* 大仓库降级提示横幅 */}
-          {git.statusTruncated && !git.transientTruncation ? (
-            <div className="git-panel__merge-banner" role="status">
-              <div className="git-panel__merge-banner-title">
-                <Icon name="git" size={16} />
-                <span>
-                  {git.statusUntrackedMode === 'normal'
-                    ? '检测到大量未跟踪文件，已按目录折叠展示'
-                    : `检测到大量变更，已截断仅显示前 ${git.statusTruncatedLimit ?? 5000} 条`}
-                </span>
-              </div>
-              <div className="git-panel__merge-banner-msg">
-                已追踪文件的修改均已完整保留；为避免界面卡顿已暂停高频自动轮询。建议将无关构建或依赖目录加入 .gitignore。
-              </div>
-              <div className="git-panel__merge-banner-actions">
-                {suggestedIgnoreDirs.map((dir) => (
-                  <button
-                    key={dir}
-                    type="button"
-                    className="btn btn--primary"
-                    disabled={gitBusy}
-                    onClick={() => {
-                      void store.appendGitignore(dir).then((res) => {
-                        if (!res.success) setNotice(res.error ?? '写入 .gitignore 失败')
-                      })
-                    }}
-                  >
-                    忽略 {dir}/
-                  </button>
-                ))}
-                <button
-                  type="button"
-                  className="btn"
-                  disabled={gitBusy}
-                  onClick={() => void refreshGit(git.cwd)}
-                >
-                  手动刷新
-                </button>
-              </div>
-            </div>
-          ) : null}
-
           {/* 合并进行中横幅 */}
           {conflicts.length > 0 ? (
             <div className="git-panel__merge-banner">
@@ -2949,7 +2902,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
       {/* 顶部工具条 */}
       <div className="git-panel__repository-header">
       <div className="git-panel__toolbar">
-        <span className="git-panel__summary">{summary}</span>
+        <span className="git-panel__summary" title={summaryHint}>{summary}</span>
         <span className="git-panel__spacer" />
 
         {gitRepoAvailable ? (
@@ -3033,6 +2986,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
           type="button"
           className="git-panel__tool-btn"
           title="刷新"
+          aria-label="刷新"
           disabled={git.loading || Boolean(host.unavailableReason)}
           aria-busy={git.loading}
           onClick={() => void refreshGit(git.cwd)}

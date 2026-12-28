@@ -37,7 +37,7 @@ import { DeliveryOriginalFiles } from './DeliveryOriginalFiles'
 import { ProcessPanel } from './ProcessPanel'
 import { ProcessSection } from './ProcessSection'
 import { stageText, useMessageStage } from './SessionRunFeedback'
-import { sessionProcessSections, type ProcessItem } from './process-sections'
+import { hasRunningProcessSection, latestProcessSection, sessionProcessSections, type ProcessItem } from './process-sections'
 import { ToolActivity } from './ToolActivity'
 import { SESSION_THINKING_LABEL, captureSessionCollaborationMembership, sessionMessageThinking, sessionMessageTimeline, sessionMessagePresentation, sessionTranscriptPresentation, type SessionCollaborationMembership, type SessionMessageSegment, type SessionPresentationSegment } from './message-timeline'
 import { replaceLastAssistantSegments } from './conversation-turns'
@@ -448,7 +448,6 @@ export const MessageContent = memo(function MessageContent({
     [effectiveFileChanges, processTools, sessionId, fileContext.receiptParentSessionId]
   )
   const hasReplyContent = presentation.some(segment => segment.kind === 'answer' || segment.kind === 'content')
-  const hasStandaloneActivity = presentation.some(segment => segment.kind === 'tool' || segment.kind === 'collaboration')
   // Image and plan inspections keep the same manual choice across run phases.
   const hasImageStep = processTools.some(tool =>
     tool.name === 'generate_image' || tool.name === 'generate_video' || tool.name === 'generate_audio' || tool.name === 'generate_music' || tool.name === 'transcribe_audio'
@@ -491,15 +490,19 @@ export const MessageContent = memo(function MessageContent({
     }
     setSingleSectionOpen(next)
   }
-  // A folded process is not visible output. Keep acknowledging active work
-  // instead of leaving only its disclosure bar and an empty reply, except when
-  // an active image batch skeleton card already owns the visible wait state.
+  // Keep live run feedback visible on the assistant row whenever no active
+  // process stage header or image batch skeleton already owns the status indicator
+  // (for example after text output, silent plan updates, or hidden thinking).
   const hasActiveImageBatch = Boolean(
     message.run?.sessionId === sessionId
     && message.run?.assistantMessageId === message.id
     && message.run.imageBatch?.frames.some(frame => frame.state === 'running' || frame.state === 'queued')
   )
-  const awaitingVisibleOutput = showProcessing && turnRunning && !message.error && !hasReplyContent && !hasStandaloneActivity && !hasActiveImageBatch && (!hasProcess || !processOpen)
+  const hasRunningProcessIndicator = !showAllContent
+    && hasProcess
+    && (Boolean(singleSection) || (processOpen && !processWindow && showDirectProcessPanel))
+    && hasRunningProcessSection(processSections, thinkingOpen)
+  const showTailProcessing = showProcessing && turnRunning && !message.error && !hasActiveImageBatch && !hasRunningProcessIndicator
   const processId = `work-process-${useId().replace(/:/g, '')}`
   const article = useRef<HTMLElement>(null)
   const processBar = useRef<HTMLDivElement>(null)
@@ -568,10 +571,7 @@ export const MessageContent = memo(function MessageContent({
     // The page is already an explicitly opened tool group; don't require a second disclosure.
     if (processWindow) return segment.segments.map(item => renderProcessItem(item))
     const sections = precomputed ?? sessionProcessSections(segment.segments, fileContext.sessionId, fileContext.receiptParentSessionId, extraChangesByToolId)
-    // New prose ends the previous stage, even before the next tool arrives.
-    // Hidden reasoning must not take over the visible stage's disclosure.
-    const latest = sections.findLast(item => item.kind !== 'section' || item.toolCount > 0 || thinkingOpen && item.thinkingCount > 0)
-    const latestSection = latest?.kind === 'section' ? latest : undefined
+    const latestSection = latestProcessSection(sections, thinkingOpen)
     const latestSectionKey = latestSection?.key
     const latestItemKey = latestItemKeyForSection(latestSection)
     return sections.map(item => item.kind === 'section' ? (
@@ -729,7 +729,7 @@ export const MessageContent = memo(function MessageContent({
               </MotionPresence>
             ))}
           </div>
-          {awaitingVisibleOutput ? (
+          {showTailProcessing ? (
             <div className="work-message__processing" role="status">
               <Spinner size={13} variant="bars" />
               <span className="work-message__processing-text">{stage ? stageText(stage) : thinking ? SESSION_THINKING_LABEL : '处理中…'}</span>

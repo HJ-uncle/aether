@@ -1,4 +1,5 @@
 import { createContext, use, useEffect, useState, type JSX, type ReactNode } from 'react'
+import { commandAwaitingLaunch } from '@renderer/core/engine/command-job-state'
 import { isSupersededRunningTool } from '@renderer/core/engine/chat-timeline'
 import { isVisibleToolActivity } from '@renderer/core/engine/task-plan'
 import { toolDisplayName } from '@renderer/core/engine/tool-labels'
@@ -13,7 +14,7 @@ import { sessionWaitingStatus } from './waiting-status'
 export function toolFeedback(tool: ToolActivity, workspacePath?: string | null) {
   const name = tool.name === 'subagent' || tool.subagent || tool.subagentRef ? sessionSubagentName(tool) : undefined
   return {
-    phase: 'tool' as const, toolId: tool.id, label: `${name ?? toolDisplayName(tool.name)}…`,
+    phase: 'tool' as const, toolId: tool.id, label: commandAwaitingLaunch(tool) ? '等待启动…' : `${name ?? toolDisplayName(tool.name)}…`,
     detail: sessionToolTarget(tool, workspacePath) || '正在执行操作。',
     fullTarget: sessionToolTarget(tool, undefined, true), subagent: Boolean(name)
   }
@@ -49,13 +50,21 @@ function runFeedback(controller: SessionController, pendingCount: number) {
     if (controller.stopping) return { phase: 'stopping', label: '正在停止任务…' }
     if (controller.launching) return { phase: 'preparing', label: '正在准备任务…' }
     if (waiting) return { phase: 'waiting', icon: waitingStatus.icon, label: pendingCount > 1 ? `待处理 ${pendingCount} 项` : waitingStatus.label }
-    if (current?.run?.compaction?.phase === 'running') return { phase: 'compacting', label: '正在自动压缩上下文…' }
+    if (current?.run?.compaction?.phase === 'running') return { phase: 'compacting', label: '正在整理对话…' }
     if (current?.capacityRetry) return { phase: 'retrying', label: `模型服务繁忙，正在重试（${current.capacityRetry}/3）` }
     const dependency = sessionDependencyProgress(current?.run)
     if (dependency) return { phase: 'waiting_children', ...dependency }
-    const running = current?.tools.findLast(tool =>
-      tool.state === 'running' && isVisibleToolActivity(tool) && !isSupersededRunningTool(current, tool))
+    let pendingCommand: ToolActivity | undefined
+    const running = current?.tools.findLast(tool => {
+      if (tool.state !== 'running' || !isVisibleToolActivity(tool)) return false
+      if (commandAwaitingLaunch(tool)) {
+        if (!pendingCommand && !isSupersededRunningTool(current, tool)) pendingCommand = tool
+        return false
+      }
+      return !isSupersededRunningTool(current, tool)
+    })
     if (running) return toolFeedback(running, controller.workspacePath)
+    if (pendingCommand) return toolFeedback(pendingCommand, controller.workspacePath)
     if (current && sessionMessageThinking(current)) return { phase: 'thinking', label: SESSION_THINKING_LABEL }
     // An earlier progress note is not fresh output after a tool has finished.
     if (current?.content && (!current.items?.length || current.items.at(-1)?.kind === 'content')) {

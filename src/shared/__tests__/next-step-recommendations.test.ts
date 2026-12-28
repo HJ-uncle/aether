@@ -685,7 +685,34 @@ test('extractNextStepContextForMessage extracts historical turns and canRequestN
   }))).toBe(false)
 })
 
-test('manual mode uses relaxed prompt and temperature and retryNextStepRecommendations honors fallbackParams after hydrate', async () => {
+test('latest retry keeps the failed manual mode across failures without changing the next automatic turn', async () => {
+  const scope = '1:local:session-retry-mode'
+  const context = { messageId: 'a1', answerKey: 'first', userPrompt: '只比较', assistantResponse: '比较结果', previousRounds: [] }
+  const captured: Array<{ systemPrompt: string; temperature: number }> = []
+  setNextStepGeneratorForTest(async ({ systemPrompt, temperature }) => {
+    captured.push({ systemPrompt, temperature })
+    if (captured.length === 1) throw new Error('manual request failed')
+    if (captured.length === 2 || captured.length === 4) return { text: 'invalid' }
+    return { text: '[]' }
+  })
+
+  await requestNextStepRecommendations(scope, { context }, { forceRetry: true, manual: true })
+  await retryNextStepRecommendations(scope, 'a1')
+  expect(getNextStepSnapshot(scope, 'a1').notice).toBe('AI 建议生成失败')
+  await retryNextStepRecommendations(scope, 'a1')
+  expect(getNextStepSnapshot(scope, 'a1').phase).toBe('empty')
+  const manual = { systemPrompt: NEXT_STEP_MANUAL_SYSTEM_PROMPT, temperature: 0.4 }
+  expect(captured).toEqual([manual, manual, manual])
+
+  await requestNextStepRecommendations(scope, { context: { ...context, messageId: 'a2', answerKey: 'second' } })
+  await retryNextStepRecommendations(scope, 'a1')
+  await retryNextStepRecommendations(scope, 'a2')
+  const auto = { systemPrompt: NEXT_STEP_SYSTEM_PROMPT, temperature: 0 }
+  expect(captured.slice(3)).toEqual([auto, auto])
+  expect(getNextStepSnapshot(scope, 'a2').notice).toBe('暂时没有下一步建议')
+})
+
+test('manual mode uses its own prompt and temperature and retryNextStepRecommendations honors fallbackParams after hydrate', async () => {
   const scope = '1:local:session-manual-latest'
   const context = extractCompletedNextStepContext(
     [msg('u-1', 'user', '对比两个方案'), msg('a-1', 'assistant', '方案一轻量，方案二扩展性强。')],

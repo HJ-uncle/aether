@@ -326,7 +326,7 @@ export const cmdTool: Tool = {
       command: { type: 'string', description: '仅程序名/路径，如node或npm；不加引号或参数。Windows支持PATH/PATHEXT的.cmd/.bat。' },
       args: { type: 'array', items: { type: 'string' }, description: '逐项原文，不加shell引号；例["-v"]。Node/Python源码直接跟在-e/-c后。管道/重定向显式用shell解析：Windows command="cmd.exe", args=["/d","/s","/c","脚本"]。' },
       cwd: { type: 'string', description: '工作目录，受工作区策略限制' },
-      timeoutMs: { type: 'number', description: '可选正数毫秒；省略则直到退出或取消（Windows AppContainer 前台命令默认上限 10 分钟，可通过 AETHER_WIN_APPCONTAINER_DEFAULT_TIMEOUT_MS 调整或设 <=0 关闭）' },
+      timeoutMs: { type: 'number', description: '可选正数毫秒；常见非交互前台测试（如 npm test、vitest）默认 10 分钟，未设置 CI 时补 CI=true，监听请用后台。Windows AppContainer 前台命令默认 10 分钟，可用 AETHER_WIN_APPCONTAINER_DEFAULT_TIMEOUT_MS 调整或设 <=0 关闭。其余省略则等退出或取消。' },
       background: { type: 'boolean', description: '默认false（构建/测试等有限命令保持false前台直等）；仅watch/常驻服务设true启动后返回jobId' },
       interactive: { type: 'boolean', description: '默认false（关闭stdin，零额外开销）；仅需向运行中的后台进程写入stdin时设为true，随后用write_command_stdin发送输入' },
       pty: { type: 'boolean', description: '默认false；设为true时通过伪终端（Windows ConPTY / POSIX PTY）运行并隐式开启interactive=true' },
@@ -360,8 +360,7 @@ export const cmdTool: Tool = {
     // fresh source identity. Full-access approvals never bypass this guard.
     const protectionEnabled = await isSourceChangeProtectionEnabled()
     const buildSnapshot = protectionEnabled ? tryBuildSourceSnapshot(cwd, command, args) : undefined
-    // An omitted deadline is unlimited in every profile. A caller can still
-    // opt into an explicit positive timeout for a bounded probe.
+    // Leave omitted deadlines to the job manager's test and sandbox policies.
     if (background && buildSnapshot) return { success: false, status: 'failed', output: '构建源码保护要求前台执行，以便在结束时完成最终版本复核；请将 background 设为 false 后重试。', error: 'SOURCE_GUARD_REQUIRES_FOREGROUND', metadata: { sourceChange: { code: 'SOURCE_GUARD_REQUIRES_FOREGROUND', fileMutationApplied: false } } }
     const timeout = timeoutMs === undefined ? undefined
       : (Number.isFinite(timeoutMs) && timeoutMs > 0 ? Math.max(1, Math.floor(timeoutMs)) : undefined)

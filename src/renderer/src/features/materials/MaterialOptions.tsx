@@ -40,9 +40,10 @@ export function MaterialOption({ choice: { scope, card }, active, id, onActivate
     <span className="mention-ref-picker__copy"><strong>{card.name}</strong><small>{description}</small></span>
   </button>
 }
-export function MaterialOptionGroup({ children, notice }: { children: JSX.Element[]; notice?: string }): JSX.Element {
+export function MaterialOptionGroup({ children, notice }: { children: JSX.Element[]; notice?: string }): JSX.Element | null {
+  if (!children.length && !notice) return null
   return <div role="group" aria-label="素材库" className="mention-ref-picker__group">
     <div className="mention-ref-picker__heading" aria-hidden="true">素材库</div>{children}
-    {!children.length && <div className="mention-ref-picker__more" role="status">{notice || '没有匹配的素材。可在共享素材库中新建。'}</div>}
+    {!children.length && notice ? <div className="mention-ref-picker__more" role="status">{notice}</div> : null}
   </div>
 }

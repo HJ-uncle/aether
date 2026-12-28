@@ -89,7 +89,9 @@ it('sends the bound developer role in the upstream system message on first and l
   }
 
   const developerGuidance = ['纯咨询或只读审查不改文件', '工具被拒绝不绕过', '检查直接调用方与共享状态',
-    '不混入无关优化', '最小充分验证', '未覆盖风险与环境限制', '不削弱断言']
+    '不混入无关优化', '最小充分验证', '未覆盖风险与环境限制', '不削弱断言',
+    '不擅自改变核心需求', '优先复用已有能力', '涉及交互时验证真实使用场景',
+    '不把预期收益当成实测结果', '不默认用户懂编程，不堆砌行业黑话']
   const ordinary = await send('ordinary-role', '你是谁？')
   expect(ordinary.includes(defaultIdentity), 'tenant default identity').toBe(true)
   expect(ordinary.includes(developerIdentity), 'developer identity absent from the default session').toBe(false)

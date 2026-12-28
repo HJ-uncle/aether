@@ -187,6 +187,7 @@ import type {
   StreamStartInput,
   StreamStartResult,
   TerminalCreateInput,
+  TerminalCreateResult,
   TerminalDataEvent,
   TerminalExitInfo,
   RemoteTokenStatus,
@@ -265,6 +266,7 @@ const browserApi: BrowserApi = {
   action: input => invokeBrowser('action', input),
   activateSurface: owner => invokeBrowser('activateSurface', owner),
   setBounds: input => invokeBrowser('setBounds', input),
+  confirmPaintLease: (tabId, requestId) => invokeBrowser('confirmPaintLease', tabId, requestId),
   close: tabId => invokeBrowser('close', tabId),
   share: (tabId, expectedContext) => invokeBrowser('share', tabId, expectedContext),
   getSettings: () => invokeBrowser('getSettings'),
@@ -907,7 +909,7 @@ const api = {
    * onData/onExit 返回取消订阅函数，与 engine 的事件订阅同构。
    */
   terminal: {
-    create: (input: TerminalCreateInput): Promise<{ id: string }> =>
+    create: (input: TerminalCreateInput): Promise<TerminalCreateResult> =>
       ipcRenderer.invoke(IPC.invoke.terminalCreate, input),
     write: (id: string, data: string): Promise<void> =>
       ipcRenderer.invoke(IPC.invoke.terminalWrite, id, data),

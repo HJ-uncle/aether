@@ -111,7 +111,7 @@ export function BrowserTabContextMenu({
       disabled: !!tab.pluginPage || !!tab.localFile || addToChatDisabled,
       onSelect: onAddToChat
     },
-    { id: 'devtools', label: '开发者工具', separatorBefore: true, disabled: !!tab.pluginPage || !!tab.localFile && tab.localFile.kind !== 'html', onSelect: onDevtools },
+    { id: 'devtools', label: '开发者工具', hint: '打开时会暂停 AI 操作与网络捕获', separatorBefore: true, disabled: !!tab.pluginPage || !!tab.localFile && tab.localFile.kind !== 'html', onSelect: onDevtools },
     { id: 'close', label: '关闭标签页', separatorBefore: true, hint: 'Ctrl+W', onSelect: onCloseTab },
     {
       id: 'close-others',

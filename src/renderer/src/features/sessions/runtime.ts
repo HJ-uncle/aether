@@ -92,7 +92,7 @@ import { requestedThinkingMode } from '../conversation/shared/session-request-co
 import { rootFollowupRun } from '../conversation/shared/root-followup'
 import { normalizeRunPending, type PendingInteraction } from '@renderer/core/engine/pending'
 import type { AgentCollaborator, SubagentRun } from '@shared/subagent'
-import { createSessionStatusDiscovery, pollSessionTaskStatuses, sessionTaskActivityFromRun, sessionTaskRunAdmitted, sessionTaskRunPatch, sessionTaskStatusFromRun, type SessionRunStatus } from './status-poller'
+import { createSessionStatusDiscovery, optimisticStoppedTaskPatch, pollSessionTaskStatuses, sessionTaskActivityFromRun, sessionTaskRunAdmitted, sessionTaskRunPatch, sessionTaskStatusFromRun, type SessionRunStatus } from './status-poller'
 import { buildForkedSessionTask, buildSessionForkIndex, forkOriginFromEngine, type ConversationForkAnchor, type ConversationForkResponse } from './conversation-fork'
 import { cancelSessionTask } from './task-cancel'
 import { recoverSessionTurn } from '../conversation/turn-recovery'
@@ -3285,9 +3285,15 @@ export function useSessionController(options?: SessionControllerOptions) {
     setStoppingTaskIds(new Set(stoppingTaskIdsRef.current))
     setError(null)
     try {
-      if (chat.streaming) await abort()
-      else {
-        await cancelSessionTask({
+      if (chat.streaming) {
+        const outcome = await abort()
+        if (outcome?.backgroundCleanup && epoch === getEngineSource()) {
+          const current = getSessionState(source).tasks.find(item => item.id === activeTask.id)
+          const patch = current && optimisticStoppedTaskPatch(current, Date.now(), outcome.runId)
+          if (patch) updateTask(activeTask.id, patch)
+        }
+      } else {
+        const status = await cancelSessionTask({
           sessionId: activeTask.id,
           readStatus: () => requestOrThrow({ method: 'GET', path: '/chat/status', query: { sessionId: activeTask.id } }),
           cancel: body => requestOrThrow({ method: 'POST', path: '/chat/cancel', body }),
@@ -3295,6 +3301,11 @@ export function useSessionController(options?: SessionControllerOptions) {
         })
         assertEngineSource(epoch)
         sessionViewCache.invalidate(epoch, source, activeTask.id)
+        if (status === 'stopped') {
+          const current = getSessionState(source).tasks.find(item => item.id === activeTask.id)
+          const patch = current && optimisticStoppedTaskPatch(current, Date.now())
+          if (patch) updateTask(activeTask.id, patch)
+        }
         if (getSessionState(source).activeTaskId === activeTask.id) await resumeStream(activeTask.id, { force: true })
       }
     } catch (cause) {
@@ -3360,9 +3371,13 @@ export function useSessionController(options?: SessionControllerOptions) {
       })
       // A newer selected-session event takes precedence over this background read.
       sessionViewCache.invalidate(epoch, source, id)
-      if (taskRevisionsRef.current.get(id) === revision) updateTask(id, {
-        status, ...(!['running', 'waiting'].includes(status) ? { runStartedAt: undefined } : {}), updatedAt: Date.now()
-      })
+      if (taskRevisionsRef.current.get(id) === revision) {
+        const current = getSessionState(source).tasks.find(item => item.id === id)
+        const stoppedPatch = status === 'stopped' && current ? optimisticStoppedTaskPatch(current, Date.now()) : undefined
+        updateTask(id, stoppedPatch ?? {
+          status, ...(!['running', 'waiting'].includes(status) ? { runStartedAt: undefined } : {}), updatedAt: Date.now()
+        })
+      }
     } finally {
       stoppingTaskIdsRef.current.delete(id)
       setStoppingTaskIds(new Set(stoppingTaskIdsRef.current))

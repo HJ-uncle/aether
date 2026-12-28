@@ -883,6 +883,123 @@ describe.each(['jsonl', 'sqlite'] as const)('POST /conversation/fork (%s backend
     expect(sourceHistory.find(m => m.id === t1.run.userMessageId)?.content).toBe(originalUserText)
   })
 
+  it('preserves turn-atomic history and display output when compaction splits a turn mid-flight', async () => {
+    await seedCompletedTurn({ userText: 'turn 1 question', assistantText: 'turn 1 answer', createdAt: 1_700_000_000_000 })
+    const secondCallId = `call_${randomUUID().slice(0, 8)}`
+    const t2 = await seedCompletedTurn({
+      userText: 'turn 2 multi-tool question',
+      assistantText: 'turn 2 final report',
+      withTool: true,
+      createdAt: 1_700_000_001_000,
+      beforeAnswer: async (run) => {
+        await appendMsg({
+          id: randomUUID(),
+          role: 'assistant',
+          content: '',
+          toolCall: { id: secondCallId, name: 'read_file', args: { path: 'NOTES.md' } },
+          tokens: 12,
+          createdAt: 1_700_000_001_025,
+          conversationId: run.turnId,
+          modelId: 'gpt-4.1',
+          metadata: { rootRunId: run.runId, turnId: run.turnId },
+        })
+        await appendMsg({
+          id: `tool-result:${run.runId}:${secondCallId}`,
+          role: 'tool',
+          toolCallId: secondCallId,
+          toolName: 'read_file',
+          content: 'NOTES contents',
+          tokens: 15,
+          createdAt: 1_700_000_001_028,
+          conversationId: run.turnId,
+          metadata: { rootRunId: run.runId, turnId: run.turnId, success: true },
+        })
+      },
+    })
+
+    // Split right in the middle of turn 2: [u1, a1, u2, a2_tc1, t2_tr1 | a2_tc2, t2_tr2, a2_final]
+    // In JSONL, also append t3 before compressing to verify a later turn's compaction splitting t2.
+    const t3 = backend === 'jsonl'
+      ? await seedCompletedTurn({ userText: 'turn 3 question', assistantText: 'turn 3 answer', createdAt: 1_700_000_002_000 })
+      : null
+    await history.compress(
+      { tenantId, sessionId: sourceSessionId },
+      async () => 'Summary through mid-turn 2',
+      t3 ? 5 : 3,
+    )
+    const compactedSource = await history.getFullHistory({ tenantId, sessionId: sourceSessionId })
+    expect(compactedSource[0].metadata?.isCompactSummary).toBe(true)
+    expect(compactedSource[1].role).toBe('assistant')
+
+    // 1) Fork directly from the compaction-split turn (t2)
+    const splitTargetId = `work-${randomUUID()}`
+    const splitRes = await app.inject({
+      method: 'POST',
+      url: '/conversation/fork',
+      payload: {
+        sourceSessionId,
+        targetSessionId: splitTargetId,
+        anchorMessageId: t2.run.assistantMessageId,
+      },
+    })
+    expect(splitRes.statusCode, splitRes.body).toBe(201)
+    expect(splitRes.json().data.compacted).toBe(true)
+    const splitHistory = await history.getFullHistory({ tenantId, sessionId: splitTargetId })
+    expect(splitHistory[0].metadata?.isCompactSummary).toBe(true)
+    expect(splitHistory.some(m => m.content === 'turn 2 final report')).toBe(true)
+    expect(splitHistory.some(m => m.content === 'turn 3 question')).toBe(false)
+
+    const splitDisplayRes = await app.inject(`/conversation/display?sessionId=${encodeURIComponent(splitTargetId)}&limit=10`)
+    expect(splitDisplayRes.statusCode, splitDisplayRes.body).toBe(200)
+    const splitDisplay = splitDisplayRes.json().data
+    expect(splitDisplay.turns.length).toBeGreaterThanOrEqual(1)
+    expect(splitDisplay.messages.some((m: Message) => m.content === 'turn 2 final report')).toBe(true)
+
+    if (backend === 'jsonl') {
+      expect(splitRes.json().data.inheritedTurnCount).toBe(1)
+      expect(splitHistory.some(m => m.role === 'user' && m.content === 'turn 2 multi-tool question')).toBe(true)
+      expect(splitHistory.some(m => m.role === 'tool' && m.content === 'README contents')).toBe(true)
+      expect(splitHistory.some(m => m.role === 'tool' && m.content === 'NOTES contents')).toBe(true)
+      expect(splitDisplay.turns[0].preview).toContain('turn 2 multi-tool question')
+
+      // 2) Fork from the following turn (t3): turn 2's post-summary report must NOT be silently dropped
+      const nextTargetId = `work-${randomUUID()}`
+      const nextRes = await app.inject({
+        method: 'POST',
+        url: '/conversation/fork',
+        payload: {
+          sourceSessionId,
+          targetSessionId: nextTargetId,
+          anchorMessageId: t3!.run.assistantMessageId,
+        },
+      })
+      expect(nextRes.statusCode, nextRes.body).toBe(201)
+      expect(nextRes.json().data.inheritedTurnCount).toBe(2)
+      const nextHistory = await history.getFullHistory({ tenantId, sessionId: nextTargetId })
+      expect(nextHistory[0].metadata?.isCompactSummary).toBe(true)
+      expect(nextHistory.some(m => m.role === 'user' && m.content === 'turn 2 multi-tool question')).toBe(true)
+      expect(nextHistory.some(m => m.content === 'turn 2 final report')).toBe(true)
+      expect(nextHistory.some(m => m.role === 'user' && m.content === 'turn 3 question')).toBe(true)
+      expect(nextHistory.some(m => m.content === 'turn 3 answer')).toBe(true)
+
+      const nextDisplayRes = await app.inject(`/conversation/display?sessionId=${encodeURIComponent(nextTargetId)}&limit=10`)
+      expect(nextDisplayRes.statusCode, nextDisplayRes.body).toBe(200)
+      const nextDisplay = nextDisplayRes.json().data
+      expect(nextDisplay.turns).toHaveLength(2)
+      expect(nextDisplay.messages.some((m: Message) => m.content === 'turn 2 final report')).toBe(true)
+      expect(nextDisplay.messages.some((m: Message) => m.content === 'turn 3 answer')).toBe(true)
+    } else {
+      // SQLite physically purged earlier rows, so the post-summary tool exchange & final answer
+      // must still survive and render via the synthetic display turn fallback instead of blanking out.
+      expect(splitHistory.some(m => m.role === 'tool' && m.content === 'NOTES contents')).toBe(true)
+      expect(splitDisplay.turns[0].userMessageId).toMatch(/^display-orphan:/)
+      expect(splitDisplay.turns[0].origin).toBe('system')
+      expect(splitDisplay.completeness).toBe('sqlite_compacted')
+      expect(splitDisplay.messages[0].role).toBe('user')
+      expect(splitDisplay.messages[0].metadata?.syntheticDisplayTurn).toBe(true)
+    }
+  })
+
   it('aborts without overwriting a pre-existing target attachment and rolls back earlier copies', async () => {
     const firstPath = '.ae/attachments/first.txt'
     const conflictPath = '.ae/attachments/conflict.txt'
