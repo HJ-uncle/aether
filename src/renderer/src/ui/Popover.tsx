@@ -229,7 +229,8 @@ export function Popover({
     <OverlayScope id={overlay.id}><div className={`popover${className ? ` ${className}` : ''}`} ref={triggerRef}>
       <div
         className={`popover__trigger${disabled ? ' is-disabled' : ''}`}
-        title={triggerTitle}
+        data-popover-open={open ? 'true' : undefined}
+        title={open ? undefined : triggerTitle}
         onClick={() => {
           if (!disabled) setOpen(!open)
         }}

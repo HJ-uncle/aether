@@ -208,7 +208,9 @@ export function TurnUsage({
         <button
           type="button"
           className={`turn-usage__trigger${open ? ' is-open' : ''}`}
-          title="查看本次问答的时间、耗时与 Token 明细"
+          aria-label="查看本次问答的时间、耗时与 Token 明细"
+          aria-expanded={open}
+          data-tooltip={open ? undefined : '查看本次问答的时间、耗时与 Token 明细'}
         >
           <Icon name="usage-meter" size={16} />
           <span className="turn-usage__text">
@@ -218,7 +220,7 @@ export function TurnUsage({
                 <span className="turn-usage__unit">tokens</span>
               </span>
             ) : null}
-            {duration ? <span className="turn-usage__time" title="任务耗时">{duration}</span> : null}
+            {duration ? <span className="turn-usage__time" data-tooltip={open ? undefined : '任务耗时'}>{duration}</span> : null}
             {!hasFooterValue ? <span>问答用量</span> : null}
           </span>
         </button>
@@ -230,7 +232,7 @@ export function TurnUsage({
       </div>
       <div className="usage-popover__total">
         {hasTotal ? <>
-          <span className="usage-popover__total-value" title={`${tokens.toLocaleString('en-US')} tokens`}>{formatTokens(tokens)}</span>
+          <span className="usage-popover__total-value" data-tooltip={`${tokens.toLocaleString('en-US')} tokens`}>{formatTokens(tokens)}</span>
           <span className="usage-popover__total-unit">tokens</span>
         </> : <span className="usage-popover__total-unit">总 Token 未报告</span>}
         {duration ? <span className="usage-popover__meta">耗时 {duration}</span> : null}
@@ -362,23 +364,25 @@ export function UsageMeter({
         <button
           type="button"
           className={`usage-meter__trigger${open ? ' is-open' : ''}`}
-          title="查看本会话的 Token 明细"
+          aria-label="查看本会话的 Token 明细"
+          aria-expanded={open}
+          data-tooltip={open ? undefined : '查看本会话的 Token 明细'}
         >
           <Icon name="usage-meter" size={16} />
           <span className="usage-meter__tokens">{formatTokens(total)}</span>
           <span className="usage-meter__unit">tokens</span>
-          {duration ? <span className="usage-meter__time" title={durationTitle}>{timing.incomplete ? '≥' : ''}{duration}</span> : null}
+          {duration ? <span className="usage-meter__time" data-tooltip={open ? undefined : durationTitle}>{timing.incomplete ? '≥' : ''}{duration}</span> : null}
         </button>
       )}
     >
       <div className="usage-popover__head">
         <span className="usage-popover__title">本会话用量</span>
-        <span className="usage-popover__meta" title={durationTitle}>
+        <span className="usage-popover__meta" data-tooltip={durationTitle}>
           已加载 {rounds} 轮{duration ? ` · 累计 ${timing.incomplete ? '≥' : ''}${duration}` : ''}
         </span>
       </div>
       <div className="usage-popover__total">
-        <span className="usage-popover__total-value" title={`${total.toLocaleString('en-US')} tokens`}>{formatTokens(total)}</span>
+        <span className="usage-popover__total-value" data-tooltip={`${total.toLocaleString('en-US')} tokens`}>{formatTokens(total)}</span>
         <span className="usage-popover__total-unit">tokens</span>
         {cacheHitRate ? <OverallCacheHitBadge rate={cacheHitRate} /> : null}
       </div>
