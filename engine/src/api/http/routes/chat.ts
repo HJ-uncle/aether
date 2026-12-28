@@ -28,7 +28,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify'
 import type { DeferredToolCall, Pending } from '../../../core/agent-context/types.js'
 import type { AuthContext } from '../../../auth/types.js'
 import { browserPrincipalFromAuth } from '../../../core/browser-execution.js'
-import { browserAuthorityFromRequest, controllerSubjectFromRequest } from '../middleware.js'
+import { browserAuthorityFromRequest, controllerSubjectFromRequest, isOwnedDesktopRequest } from '../middleware.js'
 import { browserBridge } from '../../../tools/browser/browser-bridge.js'
 import { mcpSessionPool } from '../../../tools/mcp/session-pool.js'
 
@@ -107,8 +107,16 @@ import { readCatalogSnapshot } from '../../../storage/models/capability-discover
 import { findModelForUse } from '../../../storage/models/credential-view.js'
 import { ModelGatewayStore, resolveModelGatewayCredential } from '../../../storage/models/model-gateways.js'
 import { resolveCapabilities, loadDbCapabilityOverrides } from '../../../core/model-capabilities/index.js'
-import { extractAndStoreMemories, reserveMemoryExtraction, buildMemoryRecallBlock, maintainMemoryEmbeddings } from '../../../middleware/memory/index.js'
-import { getSessionMemorySettings, setSessionMemoryScope, type MemoryMode } from '../../../storage/memory/settings.js'
+import {
+  extractAndStoreMemories,
+  reserveMemoryExtraction,
+  buildMemoryRecallBlock,
+  maintainMemoryEmbeddings,
+  resolveRequestMemoryPolicy,
+  MEMORY_POLICY_VERSION,
+  isApprovedMemoryChangeChoice,
+} from '../../../middleware/memory/index.js'
+import { getSessionMemorySettings, setSessionMemoryScope, MemoryPolicyUpgradeRequired, type MemoryMode } from '../../../storage/memory/settings.js'
 import { createMemoryUsageObserver } from '../../../middleware/memory/usage.js'
 
 interface ChatBody {
@@ -126,6 +134,8 @@ interface ChatBody {
   sessionId?: string
   /** Per-conversation memory policy. Omitted means the stored session policy/default. */
   memoryScope?: MemoryMode
+  /** Client-advertised memory policy protocol version (Stage 03/04 negotiation). */
+  memoryPolicyVersion?: number
   /** Root-session opt-in tools. Omitted inherits the saved selection; [] disables it. */
   toolkits?: string[]
   agentId?: string
@@ -678,11 +688,11 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
   const agentStore = new SQLiteAgentStore()
 
   // ── 取消正在运行的会话 ────────────────────────────────────────────────────
-  // POST /chat/cancel  body: { sessionId, runId?, waitForCleanup?, force? }
+  // POST /chat/cancel  body: { sessionId, runId?, waitForCleanup?, force?, reason? }
   // 即使前端 SSE 连接异常未触发 close，前端也可主动调用此接口终止后端运行。
   // waitForCleanup=false 时立即触发中断并在短宽限期后返回，不阻塞界面等待后台进程/落盘清理。
   // force=true 用于在 cleanup_unknown 死锁态显式强制收口并释放会话。
-  fastify.post<{ Body: { sessionId: string; runId?: string; waitForCleanup?: boolean; force?: boolean } }>('/chat/cancel', {
+  fastify.post<{ Body: { sessionId: string; runId?: string; waitForCleanup?: boolean; force?: boolean; reason?: string } }>('/chat/cancel', {
     schema: {
       body: {
         type: 'object',
@@ -692,18 +702,20 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
           runId: { type: 'string', minLength: 1 },
           waitForCleanup: { type: 'boolean' },
           force: { type: 'boolean' },
+          reason: { type: 'string', maxLength: 240 },
         },
       },
     },
   }, async (request, reply) => {
-    const { sessionId, runId, waitForCleanup = true, force = false } = request.body
+    const { sessionId, runId, waitForCleanup = true, force = false, reason } = request.body
     const tenantId = getTenantId(request)
     const browserAuthority = browserAuthorityFromRequest(request)
-    const cancelReason = force
+    const customReason = typeof reason === 'string' && reason.trim() ? reason.trim().slice(0, 240) : undefined
+    const cancelReason = customReason ?? (force
       ? 'Force unlocked by user via /chat/cancel'
       : runId
         ? 'Owned run cancelled'
-        : 'Cancelled by user via /chat/cancel'
+        : 'Cancelled by user via /chat/cancel')
     const stopPromise = runId
       ? stopOwnedRoot(tenantId, sessionId, runId, new UserChatStop(cancelReason), undefined, undefined, { force }).then(cancelled => {
           if (cancelled && browserAuthority) browserBridge.hostDemands.releaseRoot(browserAuthority, sessionId, runId)
@@ -844,6 +856,7 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
           inlineKnowledgeBases: { type: 'array' },
           inlineMemoriesXml: { type: 'string' },
           memoryScope: { type: 'string', enum: ['off', 'global', 'session'] },
+          memoryPolicyVersion: { type: 'integer', minimum: 1 },
           metadata: { type: 'object' },
           extraHeaders: { type: 'object' }
         },
@@ -1095,7 +1108,7 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
     } = request.body
     const imageEditBase = request.body.imageEditBase === undefined ? undefined : (storedImageEditBase(request.body.imageEditBase) ?? undefined)
     const requestedMetadata = rawRequestedMetadata && typeof rawRequestedMetadata === 'object'
-      ? (({ imageEditBase: _ignored, ...rest }) => rest)(rawRequestedMetadata as Record<string, unknown>) as ChatBody['metadata']
+      ? (({ imageEditBase: _ignored, automationTrigger: _ignoredTrigger, ...rest }) => rest)(rawRequestedMetadata as Record<string, unknown>) as ChatBody['metadata']
       : rawRequestedMetadata
 
     // Get tenant from auth context (set by auth middleware)
@@ -1110,12 +1123,38 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
     // saved selector is historical, so replay must preserve any newer choice.
     // The tenant's independent global gate always comes from current settings.
     if (!resumeRecord && requestedMemoryScope !== undefined) {
-      await setSessionMemoryScope(tenantId, sessionId, requestedMemoryScope)
+      try {
+        await setSessionMemoryScope(tenantId, sessionId, requestedMemoryScope)
+      } catch (error) {
+        if (error instanceof MemoryPolicyUpgradeRequired) return reply.code(409).send(fail(40900, error.message))
+        throw error
+      }
     }
+    const requestAuth = (request as FastifyRequest & { authContext?: AuthContext }).authContext
+    const desktopOwned = isOwnedDesktopRequest(request)
+    const rawMemoryPolicyVersion = request.body.memoryPolicyVersion
+      ?? (resumeRecord?.request as { memoryPolicyVersion?: unknown } | undefined)?.memoryPolicyVersion
+      ?? (request.headers['x-aether-memory-policy-version'] === '1' ? MEMORY_POLICY_VERSION : undefined)
+    const interactiveMemoryConfirmation = rawMemoryPolicyVersion === MEMORY_POLICY_VERSION
+      && !request.body.automationRunId
+      && !request.body.cronJobId
+      && !directMedia
+    const memoryConfirmation = interactiveMemoryConfirmation
+      ? { memoryPolicyVersion: MEMORY_POLICY_VERSION, remember: true, forget: true, writableScopes: ['session', 'global'] as const }
+      : undefined
     const storedMemorySettings = await getSessionMemorySettings(tenantId, sessionId, toolProfile)
-    const effectiveMemoryScope = storedMemorySettings.effectiveScope
-    const effectiveMemoryScopes = storedMemorySettings.effectiveScopes
-    reqLogger.info({ effectiveMemoryScopes }, 'Conversation memory policy resolved')
+    const memoryPolicy = resolveRequestMemoryPolicy(storedMemorySettings, {
+      tenantId, sessionId, auth: requestAuth, desktopOwned, confirmation: memoryConfirmation,
+    })
+    const effectiveMemoryScopes = memoryPolicy.automaticScopes
+    const effectiveMemoryScope: MemoryMode = effectiveMemoryScopes.includes('session')
+      ? 'session'
+      : effectiveMemoryScopes.includes('global') ? 'global' : 'off'
+    const verifyAutoWriteScope = async (scope: 'global' | 'session') => {
+      const latest = await getSessionMemorySettings(tenantId, sessionId, toolProfile)
+      return resolveRequestMemoryPolicy(latest, { tenantId, sessionId, auth: requestAuth, desktopOwned }).automaticScopes.includes(scope)
+    }
+    reqLogger.info({ mode: memoryPolicy.mode, effectiveMemoryScopes, recallScopes: memoryPolicy.recallPolicy.map(r => r.scope) }, 'Conversation memory policy resolved')
 
     // ── 会话 Agent 绑定与续聊切换 ───────────────────────────────────────────────
     // 首次请求绑定 agentId；已开始的会话在续聊显式传入 agentId 时允许切换（空字符串表示切回默认 Aether Work），
@@ -1336,6 +1375,7 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
         delegatedAudioMusicRequested: Boolean(request.body.audioMusicModelRef),
         memoryScope: effectiveMemoryScope,
         memoryScopes: effectiveMemoryScopes,
+        memoryPolicy,
         allowedSkills,
         allowedTools,
         allowedMcpServers,
@@ -1428,6 +1468,7 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
       toolProfile,
       memoryScope: effectiveMemoryScope,
       memoryScopes: effectiveMemoryScopes,
+      memoryPolicy,
       sessionId,
       tenantId,
       // The persisted binding is authoritative after a workspace switch. Do
@@ -1462,11 +1503,17 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
         // Best-effort live command snapshot must never interrupt a turn.
       }
     }
-    ctx.emitMcpElicitation = event => {
-      try {
-        streamBus.publishTransient('\x00__mcp_elicitation__' + JSON.stringify(event))
-      } catch {
-        // Best-effort transient MCP elicitation frame must never interrupt a turn.
+    const isUnattendedAutomation = Boolean(
+      validatedAutomationRun && validatedAutomationRun.snapshot.configuration.target.kind !== 'session'
+    )
+    // Unattended automations omit interactive elicitation so McpElicitationBroker declines immediately instead of hanging.
+    if (!isUnattendedAutomation) {
+      ctx.emitMcpElicitation = event => {
+        try {
+          streamBus.publishTransient('\x00__mcp_elicitation__' + JSON.stringify(event))
+        } catch {
+          // Best-effort transient MCP elicitation frame must never interrupt a turn.
+        }
       }
     }
     ctx.emitMcpEvent = event => {
@@ -1952,14 +1999,15 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
     }
 
     const memoryLlmModel = selectedRecord?.modelId ?? resolvedModel
-    // 并行执行 RAG 和 记忆检索
-    const enableMemory = !imageModel && effectiveMemoryScopes.length > 0
+    // 分离「记忆召回」与「自动提取/向量维护」：仅用户指定模式只做本地有界召回，不启动自动提取或向量维护。
+    const enableMemoryRecall = !imageModel && !directMedia && memoryPolicy.recallPolicy.length > 0
+    const enableAutoExtraction = !imageModel && !directMedia && effectiveMemoryScopes.length > 0
     const [ragChunks, memoryRecallBlock] = await Promise.all([
       (async () => {
         if (imageModel) return []
         return await searchChunks(tenantId, plainTextQuery, ragTopK, boundKnowledgeBases ?? undefined)
       })(),
-      enableMemory ? buildMemoryRecallBlock(tenantId, plainTextQuery, {
+      enableMemoryRecall ? buildMemoryRecallBlock(tenantId, plainTextQuery, {
         model: memoryLlmModel,
         contextWindow: effectiveContextWindow(modelCaps.contextWindow, undefined, { modelWindowConfigured }),
         apiKey: modelApiKey,
@@ -1968,7 +2016,9 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
         apiFormat: modelApiFormat,
         signal: ctx.signal,
         onRequestAttempt: memoryUsage.observe,
-      }, { sessionId, scopes: effectiveMemoryScopes }) : Promise.resolve('')
+      }, storedMemorySettings.mode === null
+        ? { sessionId, scopes: effectiveMemoryScopes }
+        : { sessionId, scopes: effectiveMemoryScopes, recallPolicy: memoryPolicy.recallPolicy }) : Promise.resolve('')
     ])
     
     let ragPrompt = ''
@@ -2011,6 +2061,7 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
       inlineMemories: inlineMemoriesBlock, contextWindow: effectiveContextWindow(modelCaps.contextWindow, undefined, { modelWindowConfigured }),
       download: buildWorkspaceDownloadPrompt(sessionId, registry.has('deliver_files') ? 'cards' : 'links'),
       mediaTools: mediaToolPrompt, attachments: attachmentPrompt,
+      memoryPolicy,
       mode: '', office: officeExecutionPrompt,
       memoryScopes: effectiveMemoryScopes,
     })
@@ -2152,12 +2203,14 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
             resumedIds.add(resumedPending.toolCallId)
             const sourceChoice = resumedPending.pendingAction?.type === 'source_change'
               ? resolveSourceChangeChoice(resumedPending.pendingAction, resumedPending.output) !== undefined : false
+            const memoryChangeApproved = resumedPending.pendingAction?.type === 'memory_change'
+              ? isApprovedMemoryChangeChoice(resumedPending.pendingAction, resumedPending.output) : false
             const npmBuild = resumedPending.output === APPROVE_NPM_BUILD && offersNpmBuildApproval(resumedPending.toolName, resumedPending.pendingAction)
             return {
               toolCall: { id: resumedPending.toolCallId, name: normalizeToolName(resumedPending.toolName), args: resumedPending.args,
                 ...('planStepId' in resumedPending && typeof resumedPending.planStepId === 'string' ? { planStepId: resumedPending.planStepId } : {}) },
               messageId: resumedPending.messageId ?? '',
-              decision: resumedPending.kind === 'permission' ? (resumedPending.output === 'approved' || sourceChoice || npmBuild ? 'approved' : 'rejected') : 'answered',
+              decision: resumedPending.kind === 'permission' ? (resumedPending.output === 'approved' || sourceChoice || memoryChangeApproved || npmBuild ? 'approved' : 'rejected') : 'answered',
               output: resumedPending.output,
               pendingAction: resumedPending.pendingAction,
             }
@@ -2287,9 +2340,17 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
           }
           }
         } else {
+          const automationTriggerMeta = validatedAutomationRun ? {
+            automationTrigger: {
+              kind: validatedAutomationRun.triggerKind === 'manual' ? 'manual' as const : 'scheduled' as const,
+              jobId: validatedAutomationRun.jobId,
+              runId: validatedAutomationRun.id,
+              jobName: validatedAutomationRun.snapshot.name,
+            }
+          } : undefined
           await publishObserved(() => streamBus.publish('\x00__user_message__' + JSON.stringify({ id: rootRun.userMessageId, role: 'user', content: message,
             conversationId: rootRun.turnId, createdAt: rootRun.createdAt,
-            metadata: { ...requestedMetadata, rootRunId: rootRun.runId, turnId: rootRun.turnId,
+            metadata: { ...requestedMetadata, ...automationTriggerMeta, rootRunId: rootRun.runId, turnId: rootRun.turnId,
               attachments: attachments?.map(attachmentHistoryMetadata),
               ...(imageEditBase ? { imageEditBase } : {}) } })))
         }
@@ -2413,7 +2474,7 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
     let finalUsage: any = null
 
     async function* runAgent(): AsyncIterable<string> {
-      const memoryReservation = enableMemory ? reserveMemoryExtraction({ tenantId, sessionId, memoryScopes: effectiveMemoryScopes }) : undefined
+      const memoryReservation = enableAutoExtraction ? reserveMemoryExtraction({ tenantId, sessionId, memoryScopes: effectiveMemoryScopes }) : undefined
       let memoryExtractionScheduled = false
       try {
         // 提取消息中的纯文本部分（message 可能是数组格式）
@@ -2501,6 +2562,14 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
           initialVisionImages,
           displayContent: admittedInputContent ?? (keyedAdmission ? keyedAdmission.userContent : message || null),
           metadata: { ...requestedMetadata,
+            ...(validatedAutomationRun ? {
+              automationTrigger: {
+                kind: validatedAutomationRun.triggerKind === 'manual' ? 'manual' as const : 'scheduled' as const,
+                jobId: validatedAutomationRun.jobId,
+                runId: validatedAutomationRun.id,
+                jobName: validatedAutomationRun.snapshot.name,
+              }
+            } : {}),
             attachments: attachments?.map(attachmentHistoryMetadata),
             ...(imageEditBase ? { imageEditBase } : {}) },
         })
@@ -2543,71 +2612,80 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
           yield chunk
         }
 
-        // Fetch history and tool calls from history to include in the log
-        const fullHistory = await (ctx.history as any).getByConversationId(conversationId, tenantId)
-        const sessionHistory = await ctx.history.getHistory(ctx)
-        
-        // Exclude the current conversation's messages from the "historical" list to avoid duplication
-        const historicalMessages = sessionHistory.filter(m => {
-          const isCurrentInHistory = fullHistory.some((curr: any) => curr.id === m.id)
-          return !isCurrentInHistory
-        }).map(m => ({
-          role: m.role,
-          content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content),
-          tokens: m.tokens
-        }))
+        const qaLogEnabled = process.env.QA_LOG_ENABLED === 'true'
+        // Only read the current session's turn messages when QA logging or automatic memory extraction needs them.
+        const fullHistory = qaLogEnabled || enableAutoExtraction
+          ? await ctx.history.getByConversationId(conversationId, tenantId, sessionId)
+          : []
 
-        const toolCalls: QALogEntry['toolCalls'] = []
-        
-        // Match assistant tool calls with their tool results
-        for (const msg of fullHistory) {
-          if (msg.role === 'assistant' && msg.toolCall) {
-            const resultMsg = fullHistory.find((m: any) => m.role === 'tool' && m.toolCallId === msg.toolCall?.id)
-            toolCalls.push({
-              name: msg.toolCall.name,
-              arguments: msg.toolCall.args,
-              output: typeof resultMsg?.content === 'string' ? resultMsg.content : JSON.stringify(resultMsg?.content ?? ''),
-              success: !(typeof resultMsg?.content === 'string' ? resultMsg.content : JSON.stringify(resultMsg?.content ?? '')).includes('[Error:')
-            })
+        if (qaLogEnabled) {
+          const sessionHistory = await ctx.history.getHistory(ctx)
+
+          // Exclude the current conversation's messages from the "historical" list to avoid duplication
+          const historicalMessages = sessionHistory.filter(m => {
+            const isCurrentInHistory = fullHistory.some((curr: any) => curr.id === m.id)
+            return !isCurrentInHistory
+          }).map(m => ({
+            role: m.role,
+            content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content),
+            tokens: m.tokens
+          }))
+
+          const toolCalls: QALogEntry['toolCalls'] = []
+
+          // Match assistant tool calls with their tool results
+          for (const msg of fullHistory) {
+            if (msg.role === 'assistant' && msg.toolCall) {
+              const resultMsg = fullHistory.find((m: any) => m.role === 'tool' && m.toolCallId === msg.toolCall?.id)
+              toolCalls.push({
+                name: msg.toolCall.name,
+                arguments: msg.toolCall.args,
+                output: typeof resultMsg?.content === 'string' ? resultMsg.content : JSON.stringify(resultMsg?.content ?? ''),
+                success: !(typeof resultMsg?.content === 'string' ? resultMsg.content : JSON.stringify(resultMsg?.content ?? '')).includes('[Error:')
+              })
+            }
           }
+
+          // Log the completed Q&A
+          QALogger.getInstance().log({
+            sessionId,
+            conversationId,
+            requestId,
+            tenantId,
+            userMessage: message,
+            assistantResponse,
+            reasoningContent: reasoningContent || undefined,
+            systemPromptContent: measuredSystemPrompt || undefined,
+            ragContent: ragPrompt || undefined,
+            skillPromptContent: skillsPrompt || undefined,
+            builtinToolsContent: builtinToolDefsText || undefined,
+            mcpToolsContent: mcpToolDefsText || undefined,
+            history: historicalMessages,
+            toolCalls,
+            usage: finalUsage,
+            createdAt: Date.now()
+          })
         }
 
-        // Log the completed Q&A
-        QALogger.getInstance().log({
-          sessionId,
-          conversationId,
-          requestId,
-          tenantId,
-          userMessage: message,
-          assistantResponse,
-          reasoningContent: reasoningContent || undefined,
-          systemPromptContent: measuredSystemPrompt || undefined,
-          ragContent: ragPrompt || undefined,
-          skillPromptContent: skillsPrompt || undefined,
-          builtinToolsContent: builtinToolDefsText || undefined,
-          mcpToolsContent: mcpToolDefsText || undefined,
-          history: historicalMessages,
-          toolCalls,
-          usage: finalUsage,
-          createdAt: Date.now()
-        })
-
-        memoryExtractionScheduled = enableMemory
+        memoryExtractionScheduled = enableAutoExtraction
         setImmediate(() => {
           // Reuse the request's capability decision; an explicit conversation
           // memory policy also applies to code-profile runs.
-          if (enableMemory) {
+          if (enableAutoExtraction) {
             extractAndStoreMemories({
               extractionTracker: memoryReservation,
               sourceTurnId: conversationId,
               messages: fullHistory.map((m: any) => ({
                 role: m.role as string,
                 content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content),
+                conversationId: m.conversationId,
                 toolCall: m.toolCall, toolCallId: m.toolCallId, metadata: m.metadata,
               })),
               sessionId,
               tenantId,
               memoryScopes: effectiveMemoryScopes,
+              excludeManagementTurns: storedMemorySettings.mode !== null,
+              verifyWriteScope: verifyAutoWriteScope,
               llm: {
                 model: memoryLlmModel,
                 contextWindow: effectiveContextWindow(modelCaps.contextWindow, undefined, { modelWindowConfigured }),
@@ -2626,7 +2704,7 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
               if (res.errors.length > 0) {
                 reqLogger.warn({ errors: res.errors }, 'Memory extraction had errors')
               }
-              await maintainMemoryEmbeddings(tenantId, { sessionId, scopes: effectiveMemoryScopes }, ctx.signal)
+              await maintainMemoryEmbeddings(tenantId, { sessionId, scopes: effectiveMemoryScopes }, ctx.signal, verifyAutoWriteScope)
             }).catch((err) => {
               reqLogger.warn({ err: (err as Error)?.message }, 'Memory extraction failed silently')
             }).finally(() => memoryReservation?.close())

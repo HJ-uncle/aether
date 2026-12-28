@@ -273,15 +273,85 @@ describe('normalizeErrorFingerprint & fingerprint-aware ConsecutiveFailureGuard'
     }
     expect(lastStatus.action).toBe('ok')
 
-    // Same tool + same fingerprint: warns at 4, continues at 8
+    // Same tool + same deterministic parameter error: warns at 4, hard-breaks at 8
     guard.reset()
     for (let i = 1; i <= 3; i++) {
-      expect(guard.recordBatch([{ name: 'subagent_send' }], [fail('Provide recipientParticipantId')]).action).toBe('ok')
+      expect(guard.recordBatch([{ name: 'subagent_send', args: { message: 'hi' } }], [fail('Provide recipientParticipantId')]).action).toBe('ok')
     }
-    expect(guard.recordBatch([{ name: 'subagent_send' }], [fail('Provide recipientParticipantId')]).action).toBe('warn')
+    expect(guard.recordBatch([{ name: 'subagent_send', args: { message: 'hi' } }], [fail('Provide recipientParticipantId')]).action).toBe('warn')
     for (let i = 5; i <= 7; i++) {
-      expect(guard.recordBatch([{ name: 'subagent_send' }], [fail('Provide recipientParticipantId')]).action).toBe('ok')
+      expect(guard.recordBatch([{ name: 'subagent_send', args: { message: 'hi' } }], [fail('Provide recipientParticipantId')]).action).toBe('ok')
     }
-    expect(guard.recordBatch([{ name: 'subagent_send' }], [fail('Provide recipientParticipantId')]).action).toBe('ok')
+    const broken = guard.recordBatch([{ name: 'subagent_send', args: { message: 'hi' } }], [fail('Provide recipientParticipantId')])
+    expect(broken.action).toBe('break')
+    expect(guard.blockReason({ name: 'subagent_send', args: { message: 'hi' } })).toContain('硬熔断')
+    // Fixing the argument shape is allowed through and resets the breaker on success.
+    expect(guard.blockReason({ name: 'subagent_send', args: { runId: 'r1', message: 'hi' } })).toBeUndefined()
+    expect(guard.recordBatch([{ name: 'subagent_send', args: { runId: 'r1', message: 'hi' } }], [{ success: true, status: 'succeeded', output: 'ok' }]).action).toBe('ok')
+    expect(guard.blockReason({ name: 'subagent_send', args: { message: 'hi' } })).toBeUndefined()
+  })
+
+  it('hard-breaks repeated deterministic parameter conflicts even when target path mutates or unrelated tools succeed', () => {
+    const guard = new ConsecutiveFailureGuard()
+    const conflict: ToolResult = {
+      success: false,
+      status: 'failed',
+      output: 'delete_file 参数冲突：path 与 paths 不能同时传入',
+    }
+    for (let i = 1; i <= 7; i++) {
+      const status = guard.recordBatch(
+        [{ name: 'delete_file', args: { path: `measure-${i}.ts`, paths: ['measure.ts'] } }],
+        [conflict],
+      )
+      expect(status.action).toBe(i === 4 ? 'warn' : 'ok')
+      // Interleaved unrelated successful tool calls must not reset per-tool parameter failure streak.
+      guard.recordBatch([{ name: 'grep', args: { pattern: 'x' } }], [{ success: true, status: 'succeeded', output: 'hit' }])
+    }
+    const broken = guard.recordBatch(
+      [{ name: 'delete_file', args: { path: '', paths: ['measure.ts'] } }],
+      [conflict],
+    )
+    expect(broken).toMatchObject({ action: 'break', toolName: 'delete_file', streak: 8 })
+    expect(guard.blockReason({ name: 'delete_file', args: { path: 'other.ts', paths: ['measure.ts'] } })).toContain('硬熔断')
+    expect(guard.blockReason({ name: 'delete_file', args: { paths: ['measure.ts'] } })).toBeUndefined()
+
+    // Checkpoint round-trip preserves the circuit-breaker without leaking raw names or arguments.
+    const restored = new ConsecutiveFailureGuard()
+    restored.restore(JSON.parse(JSON.stringify(guard.checkpoint())))
+    expect(restored.blockReason({ name: 'delete_file', args: { path: 'any.ts', paths: ['measure.ts'] } })).toContain('硬熔断')
+    expect(restored.blockReason({ name: 'delete_file', args: { paths: ['measure.ts'] } })).toBeUndefined()
+  })
+
+  it('preserves perToolShape across mid-streak checkpoint restore so corrected args remain unblocked', () => {
+    const conflict: ToolResult = {
+      success: false,
+      status: 'failed',
+      output: 'delete_file 参数冲突：path 与 paths 不能同时传入',
+    }
+    const guard = new ConsecutiveFailureGuard()
+    for (let i = 1; i <= 5; i++) {
+      guard.recordBatch([{ name: 'delete_file', args: { path: `p${i}.ts`, paths: ['a.ts'] } }], [conflict])
+    }
+    const restored = new ConsecutiveFailureGuard()
+    restored.restore(JSON.parse(JSON.stringify(guard.checkpoint())))
+    for (let i = 6; i <= 7; i++) {
+      expect(restored.recordBatch([{ name: 'delete_file', args: { path: `p${i}.ts`, paths: ['a.ts'] } }], [conflict]).action).toBe('ok')
+    }
+    const broken = restored.recordBatch([{ name: 'delete_file', args: { path: 'p8.ts', paths: ['a.ts'] } }], [conflict])
+    expect(broken.action).toBe('break')
+    expect(restored.blockReason({ name: 'delete_file', args: { path: 'p9.ts', paths: ['a.ts'] } })).toContain('硬熔断')
+    expect(restored.blockReason({ name: 'delete_file', args: { paths: ['a.ts'] } })).toBeUndefined()
+  })
+
+  it('does not misclassify errors containing 1500ms, port 5173, or :523: as transient HTTP 5xx failures', () => {
+    const guard = new ConsecutiveFailureGuard({ warningThreshold: 2, breakThreshold: 3 })
+    const errWithDigits: ToolResult = {
+      success: false,
+      status: 'failed',
+      output: '参数无效：at foo.ts:523:4 (max <= 1500ms, port 5173)',
+    }
+    expect(guard.recordBatch([{ name: 'custom_tool', args: { bad: 1 } }], [errWithDigits]).action).toBe('ok')
+    expect(guard.recordBatch([{ name: 'custom_tool', args: { bad: 1 } }], [errWithDigits]).action).toBe('warn')
+    expect(guard.recordBatch([{ name: 'custom_tool', args: { bad: 1 } }], [errWithDigits]).action).toBe('break')
   })
 })

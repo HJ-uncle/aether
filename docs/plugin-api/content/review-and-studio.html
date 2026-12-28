@@ -52,8 +52,9 @@
 <h3 id="single-turn-actions">单条消息操作与「回退文件」</h3>
 <p>悬停在历史用户消息上会显示 6 项操作按钮：<strong>「添加到对话」</strong>、<strong>「重新发起」</strong>、<strong>「从此处重新编辑」</strong>、<strong>「回退文件」</strong>、<strong>「复制」</strong>与<strong>「删除本轮」</strong>。</p>
 <ul>
-  <li><strong>仅「回退文件」会撤回磁盘改动</strong>：点击<strong>「回退文件」</strong>后，系统会先安全撤回该轮及之后 AI 产生的文件改动；全部撤回成功后，才删除对应对话并把原指令恢复到输入框。</li>
-  <li><strong>仅重置对话的操作</strong>：用户消息的<strong>「重新发起」</strong>、<strong>「从此处重新编辑」</strong>，以及助手回复底部的<strong>「重新生成」</strong>，都<strong>只删对话、保留已改文件</strong>，适合代码已保留但想换一种提问方式时使用。</li>
+  <li><strong>仅「回退文件」会尝试撤回磁盘改动</strong>：点击<strong>「回退文件」</strong>后，系统会逐项撤回该轮及之后记录的改动并在成功后回滚对话。<strong>注意该操作并非原子事务</strong>：遇到冲突或错误时部分文件可能已恢复而对话仍保留，且命令执行期间的改动记录可能包含同期手动编辑。</li>
+  <li><strong>「重新发起」与「重新生成」</strong>：确认后，会话顶栏立即显示「正在重新发起…」。系统删除当前会话中该轮及之后的对话，保留已改文件，再按原指令和附件重新发送。开始发送或操作失败后，提示消失。</li>
+  <li><strong>「从此处重新编辑」</strong>：删除该条及之后的对话，保留已改文件，将原指令和附件放回输入框，不会自动发送。</li>
   <li><strong>「删除本轮」</strong>：确认后立即隐藏本轮提问、回复和执行过程，保留后续轮次和文件。可在 5 秒内点击「撤销」；发送新消息或继续删除会提前提交。删除失败时会恢复本轮并提示原因。</li>
   <li><strong>多选对话导出入口</strong>：如需勾选多条消息导出，请点击会话顶栏的<strong>「任务更多操作（...）」</strong>或顶部菜单<strong>「任务」→「选择对话」</strong>（不在单条消息悬停栏中）。</li>
 </ul>
@@ -73,7 +74,7 @@
 
 <h2 id="session-management-and-deeplink">任务管理、深链接与任务栏提醒</h2>
 <ul>
-  <li><strong>首页快捷模板</strong>：工作台首页提供 5 个一键模板——<strong>「开始一个任务」</strong>、<strong>「调研一个主题」</strong>、<strong>「起草一份文档」</strong>、<strong>「分析资料」</strong>、<strong>「整理行动计划」</strong>。</li>
+  <li><strong>发起新任务</strong>：工作台首页显示简洁标题与输入框，直接输入需求或添加附件并点击<strong>「开始任务」</strong>即可开启会话。</li>
   <li><strong>查找已有任务</strong>：在左侧任务列表切换<strong>「最近」</strong>、<strong>「项目」</strong>或<strong>「归档」</strong>，点击相应任务即可打开。</li>
   <li><strong>项目排序与会话排序</strong>：点击「归档」右侧的 <code>...</code> 更多操作菜单可分别切换<strong>「项目排序」</strong>与<strong>「会话排序」</strong>。项目排序默认<strong>按名称</strong>排列，并支持<strong>按运行状态</strong>（待授权/待补充 → 运行中 → 异常/未读 → 空闲）、<strong>按最近活跃</strong>与<strong>按会话数量</strong>，与独立项目页实时同步；置顶项目始终优先，「独立会话」固定在末尾。会话排序支持按最后会话时间（默认降序）、创建时间、名称或标记颜色升降序排列，颜色升序为红、橙、黄、绿、蓝、紫，未标记的排在最后，置顶会话始终优先，项目与归档视图内按组内排序。</li>
   <li><strong>任务更多操作菜单</strong>：点击左侧任务列表 <code>...</code> 或会话顶栏更多菜单，可执行重命名任务、置顶/取消置顶、颜色标记、添加到对话、<strong>「复制 → 复制会话链接」</strong>、打开方式、导出任务、归档/恢复任务、删除任务（<strong>「停止任务」</strong>仅显示在左侧任务列表 <code>...</code> 菜单中）。</li>

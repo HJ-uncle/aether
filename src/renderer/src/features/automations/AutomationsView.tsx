@@ -13,6 +13,7 @@ import { Toggle } from '../settings/SettingsGroup'
 import { automationCapabilities, deleteAutomation, getAutomation, getAutomationNotifications, listAutomations, runAutomationNow, setAutomationEnabled,
   type AutomationJob, type AutomationSession } from './automation-client'
 import { automationTimeoutLabel, scheduleLabel } from './automation-draft'
+import { isCompletedOnceJob } from './session-automations'
 import { AutomationEditor } from './AutomationEditor'
 import { AutomationInbox } from './AutomationInbox'
 import './automations.css'
@@ -35,6 +36,8 @@ export function AutomationsView(props: {
   const source = useSyncExternalStore(subscribeEngineSource, getEngineSource)
   const [jobs, setJobs] = useState<AutomationJob[]>([]), [capabilities, setCapabilities] = useState<CronCapabilities | null>(null)
   const [loading, setLoading] = useState(true), [error, setError] = useState(''), [query, setQuery] = useState('')
+  const [filter, setFilter] = useState<'active' | 'paused' | 'completed' | 'all'>('active')
+  const [cleaningCompleted, setCleaningCompleted] = useState(false)
   const [editor, setEditor] = useState<{ job?: AutomationJob; tab: 'settings' | 'runs'; key: number } | null>(null)
   const [removing, setRemoving] = useState<AutomationJob | null>(null), [busy, setBusy] = useState<string | null>(null), [runningNowId, setRunningNowId] = useState<string | null>(null)
   const [notice, setNotice] = useState<{ text: string; job?: AutomationJob } | null>(null)
@@ -75,7 +78,7 @@ export function AutomationsView(props: {
   useEffect(() => {
     if (openInboxRequest) setInbox(true)
   }, [openInboxRequest])
-  useEffect(() => { setBusy(null) }, [source])
+  useEffect(() => { setBusy(null); setRunningNowId(null); setCleaningCompleted(false) }, [source])
   useEffect(() => {
     owned.current = true; loadedOnce.current = false; setJobs([]); setCapabilities(null); setLoadedSource(null); setEditor(null); setRemoving(null); setInbox(false); setUnreadCount(0); setError(''); handledRequest.current = null
     void refresh()
@@ -146,7 +149,41 @@ export function AutomationsView(props: {
     }
   }
   const currentScope = loadedSource === source
-  const visibleJobs = currentScope ? jobs.filter(job => !query.trim() || `${job.name} ${job.description ?? ''} ${job.message}`.toLowerCase().includes(query.trim().toLowerCase())) : []
+  const completedJobs = currentScope ? jobs.filter(isCompletedOnceJob) : []
+  const pausedJobs = currentScope ? jobs.filter(job => !job.enabled && !isCompletedOnceJob(job)) : []
+  const activeJobs = currentScope ? jobs.filter(job => job.enabled) : []
+  const scopedJobs = currentScope
+    ? filter === 'active'
+      ? activeJobs
+      : filter === 'paused'
+        ? pausedJobs
+        : filter === 'completed'
+          ? completedJobs
+          : jobs
+    : []
+  const visibleJobs = scopedJobs.filter(job => !query.trim() || `${job.name} ${job.description ?? ''} ${job.message}`.toLowerCase().includes(query.trim().toLowerCase()))
+  const clearCompleted = async (): Promise<void> => {
+    const stamp = getEngineSource()
+    if (cleaningCompleted || !completedJobs.length) return
+    setCleaningCompleted(true); setError('')
+    try {
+      const removed = new Set<string>()
+      for (const item of completedJobs) {
+        await deleteAutomation(item.id)
+        removed.add(item.id)
+        if (!owned.current || stamp !== getEngineSource()) return
+      }
+      setJobs(previous => previous.filter(item => !removed.has(item.id)))
+      setNotice({ text: `已清理 ${removed.size} 个已完成的一次性任务（运行记录保留）` })
+    } catch (cause) {
+      if (owned.current && stamp === getEngineSource()) {
+        setError(cause instanceof Error ? cause.message : '清理已完成任务失败')
+        void refresh(true)
+      }
+    } finally {
+      if (owned.current && stamp === getEngineSource()) setCleaningCompleted(false)
+    }
+  }
   const open = (job?: AutomationJob, tab: 'settings' | 'runs' = 'settings'): void => setEditor({ job, tab, key: ++editorKey.current })
   useEffect(() => {
     if (props.newRequest && ready && currentScope && !loading && (capabilities || currentSessionId)) open()
@@ -160,21 +197,31 @@ export function AutomationsView(props: {
     {error ? <div className="automation-error" role="alert"><span><ErrorText message={error} /></span><button className="btn btn--sm" type="button" disabled={loading} onClick={() => void refresh()}>重试</button><DismissButton onDismiss={() => setError('')} /></div> : null}
     {notice ? <div className="automation-notice" role="status"><span>{notice.text}</span>{notice.job && capabilities?.runHistory ? <button className="btn btn--sm" type="button" onClick={() => { const targetJob = notice.job!; setNotice(null); open(targetJob, 'runs') }}>查看运行记录</button> : null}<DismissButton onDismiss={() => setNotice(null)} /></div> : null}
     {!ready ? <div className="automation-empty"><Icon name="engine" size={26} /><h3>引擎尚未就绪</h3><p>连接引擎后即可创建、查看与管理计划。</p></div> : inbox && capabilities?.persistentNotifications ? <AutomationInbox key={source} onUnreadCount={count => { setUnreadCount(count); onUnreadCountChange?.(count) }} onOpenRun={onOpenRun} /> : loading && !jobs.length ? <p className="automation-loading" role="status"><Spinner size={18} />正在读取自动化…</p> : <>
-      {jobs.length ? <label className="automations-search ui-input-shell ui-input-shell--compact"><Icon name="search" size={15} /><input className="ui-input-field" aria-label="搜索自动化" value={query} placeholder="搜索名称或任务内容" onChange={event => setQuery(event.target.value)} /></label> : null}
+      {jobs.length ? <div className="automations-toolbar__filters" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+        <div role="tablist" aria-label="自动化状态筛选" style={{ display: 'flex', gap: 6 }}>
+          <button type="button" role="tab" aria-selected={filter === 'active'} className={`btn btn--sm${filter === 'active' ? ' btn--primary' : ''}`} onClick={() => setFilter('active')}>启用中 {activeJobs.length}</button>
+          <button type="button" role="tab" aria-selected={filter === 'paused'} className={`btn btn--sm${filter === 'paused' ? ' btn--primary' : ''}`} onClick={() => setFilter('paused')}>已暂停 {pausedJobs.length}</button>
+          <button type="button" role="tab" aria-selected={filter === 'completed'} className={`btn btn--sm${filter === 'completed' ? ' btn--primary' : ''}`} onClick={() => setFilter('completed')}>已完成 {completedJobs.length}</button>
+          <button type="button" role="tab" aria-selected={filter === 'all'} className={`btn btn--sm${filter === 'all' ? ' btn--primary' : ''}`} onClick={() => setFilter('all')}>全部 {jobs.length}</button>
+        </div>
+        {completedJobs.length > 0 ? <button type="button" className="btn btn--sm" disabled={cleaningCompleted} onClick={() => void clearCompleted()}>{cleaningCompleted ? <Spinner size={13} /> : <Icon name="trash" size={13} />}清理已完成</button> : null}
+        <label className="automations-search ui-input-shell ui-input-shell--compact" style={{ flex: 1, minWidth: 200 }}><Icon name="search" size={15} /><input className="ui-input-field" aria-label="搜索自动化" value={query} placeholder="搜索名称或任务内容" onChange={event => setQuery(event.target.value)} /></label>
+      </div> : null}
       {visibleJobs.length ? <div className="automation-list">{visibleJobs.map(job => {
         const needsToolConfirm = job.configuration?.toolProfile === 'code'
+        const completedOnce = isCompletedOnceJob(job)
         const nextLabel = needsToolConfirm
           ? '请编辑计划并确认执行 Agent'
           : job.enabled
             ? job.nextRunAt ? `下次 ${new Date(job.nextRunAt).toLocaleString()}` : '下次时间待确认'
-            : '已暂停'
+            : completedOnce ? '已执行完成' : '已暂停'
         const lastLabel = job.lastRunAt ? ` · 最近 ${new Date(job.lastRunAt).toLocaleString()}` : ''
         const toggleDisabled = !job.enabled && (needsToolConfirm || capabilities?.executionSupported === false)
         const canRunNow = Boolean(capabilities?.manualRun && capabilities.executionSupported && !needsToolConfirm)
         return <article className="automation-list-row" data-job-id={job.id} key={job.id}>
           <span className="automation-list-row__icon"><Icon name="clock-outline" size={20} /></span>
           <button className="automation-list-row__main" type="button" onClick={() => open(job)} aria-label={`编辑自动化 ${job.name}`}>
-            <span className="automation-list-row__name"><strong>{job.name}</strong><span className="automation-state" data-enabled={job.enabled}>{needsToolConfirm ? '待确认' : job.enabled ? '已启用' : '已暂停'}</span></span>
+            <span className="automation-list-row__name"><strong>{job.name}</strong><span className="automation-state" data-enabled={job.enabled}>{needsToolConfirm ? '待确认' : job.enabled ? '已启用' : completedOnce ? '已完成' : '已暂停'}</span></span>
             <span className="automation-list-row__description">{job.description || job.message}</span>
             <span className="automation-list-row__schedule">{scheduleLabel(job)} · 最长 {automationTimeoutLabel(job.timeoutSeconds)} · {nextLabel}{lastLabel}</span>
           </button>

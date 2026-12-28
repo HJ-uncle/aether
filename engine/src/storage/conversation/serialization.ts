@@ -338,7 +338,8 @@ export function serializeConversationHistory(history: ConversationHistory, group
           property === 'deleteMessagesAfterId' ? args[2] : args[1])
         if (typeof tenantId !== 'string') throw new Error(`Missing history tenant for ${String(property)}`)
         const sessionId = ctx?.sessionId ?? (property === 'deleteMessagesAfterId' ? args[1] :
-          property === 'getMessageById' || property === 'deleteByConversationId' ? args[2] : undefined)
+          property === 'getMessageById' || property === 'deleteMessage' || property === 'deleteByConversationId' || property === 'getByConversationId' ? args[2] :
+          property === 'updateMessageContent' ? args[5] : undefined)
         const invoke = () => value.apply(target, args)
         const opLabel = `history.${String(property)}`
         if (groupVisual && (property === 'appendVisual' || property === 'visualEpoch') && typeof sessionId === 'string' && sessionId && !held.getStore()?.active)
@@ -347,16 +348,19 @@ export function serializeConversationHistory(history: ConversationHistory, group
           return withSessionHistoryLock(tenantId, sessionId, invoke, { label: opLabel })
         }
         // Read-only tenant/ID lookups never need a lock.
-        if (property === 'listSessions' || property === 'getMessageById') return invoke()
-        // Legacy ID-only message mutations resolve their sessionId first so they lock only that session.
-        if ((property === 'deleteMessage' || property === 'updateMessageContent') && typeof args[0] === 'string' && typeof target.getMessageById === 'function') {
+        if (property === 'listSessions' || property === 'getMessageById' || property === 'getByConversationId') return invoke()
+        // Legacy ID-only message mutations resolve their sessionId first so they lock only that session
+        // and forward the resolved sessionId to avoid scanning the tenant directory a second time.
+        if (sessionId === undefined && (property === 'deleteMessage' || property === 'updateMessageContent') && typeof args[0] === 'string' && typeof target.getMessageById === 'function') {
           return Promise.resolve(target.getMessageById(args[0], tenantId)).then(found => {
             const ownerSessionId = found && 'sessionId' in found && typeof found.sessionId === 'string'
               ? found.sessionId
               : undefined
-            return ownerSessionId
-              ? withSessionHistoryLock(tenantId, ownerSessionId, invoke, { label: opLabel })
-              : invoke()
+            if (!ownerSessionId) return invoke()
+            const scopedArgs = [...args]
+            if (property === 'deleteMessage') scopedArgs[2] = ownerSessionId
+            else scopedArgs[5] = ownerSessionId
+            return withSessionHistoryLock(tenantId, ownerSessionId, () => value.apply(target, scopedArgs), { label: opLabel })
           })
         }
         return invoke()

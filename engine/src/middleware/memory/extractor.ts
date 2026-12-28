@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { deduplicateMemories, memoryContexts, memoryWriteScope } from './policy.js'
+import { deduplicateMemories, isExplicitOnlyRecall, memoryContexts, memoryRecallContexts, memoryWriteScope } from './policy.js'
+import { AUTOMATIC_ORIGINS, type MemoryContext, type MemoryReadPolicy } from '../../storage/memory/types.js'
 import { SQLiteMemoryManager } from '../../storage/memory/memory-manager.js'
 import { createLLMAdapterWithDbConfig, type LLMAdapter, type LLMAdapterOptions } from '../../core/llm-adapter/index.js'
 import type { ExtractedMemory, LLMCredentials, MemoryRequestStage } from './types.js'
@@ -30,7 +31,12 @@ function utilityRequestOptions(
   }
 }
 
-type RecallContext = { sessionId?: string; scope?: MemoryScope; scopes?: readonly MemoryScope[] }
+export type RecallContext = {
+  sessionId?: string
+  scope?: MemoryScope
+  scopes?: readonly MemoryScope[]
+  recallPolicy?: readonly MemoryReadPolicy[]
+}
 const embeddingMaintenanceFailures = new Map<string, number>()
 function deferEmbeddingMaintenance(key: string) {
   embeddingMaintenanceFailures.delete(key)
@@ -39,8 +45,13 @@ function deferEmbeddingMaintenance(key: string) {
 }
 
 /** Bounded post-turn maintenance, never on the response's foreground recall path. */
-export async function maintainMemoryEmbeddings(tenantId: string, memoryContext: RecallContext, signal?: AbortSignal): Promise<void> {
-  if (signal?.aborted) return
+export async function maintainMemoryEmbeddings(
+  tenantId: string,
+  memoryContext: RecallContext,
+  signal?: AbortSignal,
+  verifyScope?: (scope: MemoryScope) => Promise<boolean> | boolean,
+): Promise<void> {
+  if (signal?.aborted || process.env.ENABLE_LONG_TERM_MEMORY === 'false') return
   const contexts = memoryContexts({ tenantId, sessionId: memoryContext.sessionId, memoryScope: memoryContext.scope, memoryScopes: memoryContext.scopes })
     .map(ctx => ({ ctx, key: JSON.stringify([process.env.DATA_DIR, ctx.tenantId, ctx.scope, ctx.sessionId]) }))
     .filter(({ key }) => (embeddingMaintenanceFailures.get(key) ?? 0) <= Date.now())
@@ -51,7 +62,8 @@ export async function maintainMemoryEmbeddings(tenantId: string, memoryContext: 
   if (!service || signal?.aborted) return
   const manager = new SQLiteMemoryManager()
   for (const { ctx, key } of contexts) {
-    if (signal?.aborted) return
+    if (signal?.aborted || process.env.ENABLE_LONG_TERM_MEMORY === 'false') return
+    if (verifyScope && !(await verifyScope(ctx.scope!))) continue
     try {
       const result = await backfillMemoryEmbeddings(manager, ctx, service, { limit: 20, signal })
       if (result.errors.length) deferEmbeddingMaintenance(key)
@@ -113,8 +125,65 @@ function formatMessages(messages: Array<{ role: string; content: string }>): str
     .join('\n\n')
 }
 
-type ExtractionMessage = { role: string; content: string; toolCall?: Message['toolCall']; toolCallId?: string; metadata?: Message['metadata'] }
+type ExtractionMessage = { role: string; content: string; conversationId?: string; toolCall?: Message['toolCall']; toolCallId?: string; metadata?: Message['metadata'] }
 type ManagedMemory = { action: 'remember' | 'forget'; summary: string }
+
+const MEMORY_MUTATION_TOOLS = new Set(['remember', 'forget'])
+
+function splitExtractionTurns(messages: readonly ExtractionMessage[]): ExtractionMessage[][] {
+  if (!messages.length) return []
+  const hasConversationIds = messages.some(message => typeof message.conversationId === 'string' && message.conversationId.length > 0)
+  const turns: ExtractionMessage[][] = []
+  let current: ExtractionMessage[] = []
+  let currentId: string | undefined
+  for (const message of messages) {
+    if (hasConversationIds) {
+      const id = message.conversationId
+      if (current.length && id !== currentId) { turns.push(current); current = [] }
+      currentId = id
+      current.push(message)
+    } else {
+      if (message.role === 'user' && current.length) { turns.push(current); current = [] }
+      current.push(message)
+    }
+  }
+  if (current.length) turns.push(current)
+  return turns
+}
+
+function isBlockedManagementTurn(turn: readonly ExtractionMessage[], excludeAllManagementTurns: boolean): boolean {
+  const mutationCalls = new Map<string, Message['toolCall']>()
+  for (const message of turn) {
+    if (message.role === 'assistant' && message.toolCall && MEMORY_MUTATION_TOOLS.has(message.toolCall.name)) {
+      if (excludeAllManagementTurns) return true
+      mutationCalls.set(message.toolCall.id, message.toolCall)
+    }
+    const meta = message.metadata
+    if (meta?.pendingAction?.type === 'memory_change' || meta?.memoryMutation?.origin === 'explicit' || meta?.memoryMutation?.action === 'update') {
+      return true
+    }
+  }
+  if (!mutationCalls.size) return false
+  const succeededCalls = new Set<string>()
+  for (const message of turn) {
+    if (message.role !== 'tool' || !message.toolCallId || !mutationCalls.has(message.toolCallId)) continue
+    if (message.metadata?.success !== true) return true
+    succeededCalls.add(message.toolCallId)
+  }
+  // An interrupted, cancelled, rejected or unresolved memory management call must not be bypassed.
+  return succeededCalls.size < mutationCalls.size
+}
+
+/** Drop memory-management turns so cancelled, rejected, failed or explicit requests are never bypassed by auto extraction. */
+export function filterExtractableMessages(
+  messages: readonly ExtractionMessage[],
+  opts?: { excludeAllManagementTurns?: boolean },
+): ExtractionMessage[] {
+  const excludeAll = opts?.excludeAllManagementTurns === true
+  return splitExtractionTurns(messages)
+    .filter(turn => !isBlockedManagementTurn(turn, excludeAll))
+    .flat()
+}
 
 /** Use paired successful engine receipts, never declarations in user/assistant prose. */
 export function collectManagedMemories(messages: readonly ExtractionMessage[]): ManagedMemory[] {
@@ -124,8 +193,15 @@ export function collectManagedMemories(messages: readonly ExtractionMessage[]): 
   for (const message of messages) {
     if (message.role !== 'tool' || !message.toolCallId || message.metadata?.success !== true) continue
     const call = calls.get(message.toolCallId), receipt = message.metadata?.memoryMutation
-    if (!call || !receipt || !['remember', 'forget'].includes(call.name) || receipt.action !== call.name
-      || typeof receipt.id !== 'string' || typeof receipt.summary !== 'string' || !receipt.summary.trim()) continue
+    if (!call || !receipt || !['remember', 'forget'].includes(call.name) || typeof receipt.id !== 'string' || typeof receipt.summary !== 'string' || !receipt.summary.trim()) continue
+    if (receipt.action === 'update' && call.name === 'remember') {
+      managed.push({ action: 'remember', summary: receipt.summary })
+      if (typeof receipt.previousSummary === 'string' && receipt.previousSummary.trim()) {
+        managed.push({ action: 'forget', summary: receipt.previousSummary })
+      }
+      continue
+    }
+    if (receipt.action !== call.name) continue
     if (call.name === 'forget' && receipt.id !== call.args.id) continue
     if (call.name === 'remember' && receipt.summary !== call.args.content) continue
     managed.push({ action: receipt.action, summary: receipt.summary })
@@ -231,18 +307,23 @@ export async function extractAndStoreMemories(opts: {
   memoryScopes?: readonly MemoryScope[]
   sourceTurnId?: string
   extractionTracker?: MemoryExtractionTracker
+  excludeManagementTurns?: boolean
+  /** Re-verify before LLM work and right before committing; if tightened, discard rather than redirecting. */
+  verifyWriteScope?: (scope: MemoryScope) => Promise<boolean> | boolean
 }): Promise<{ extracted: number; stored: number; errors: string[] }> {
   const result = { extracted: 0, stored: 0, errors: [] as string[] }
   const minImp = opts.minImportance ?? 0.3
   const writeScope = memoryWriteScope(opts)
   if (!writeScope || (writeScope === 'session' && !opts.sessionId)) { opts.extractionTracker?.close(); return result }
-  const ctx = { tenantId: opts.tenantId, sessionId: writeScope === 'session' ? opts.sessionId : '', scope: writeScope }
+  const ctx = { tenantId: opts.tenantId, sessionId: writeScope === 'session' ? opts.sessionId : '', scope: writeScope, origins: AUTOMATIC_ORIGINS }
   const tracker = opts.extractionTracker ?? trackMemoryExtraction(ctx)
 
   try {
     throwIfAborted(opts.llm.signal)
     if (!tracker.matches(ctx)) throw new Error('Memory extraction reservation does not match the active database and scope')
-    const historyText = formatMessages(opts.messages)
+    if (opts.verifyWriteScope && !(await opts.verifyWriteScope(writeScope))) return result
+    const extractableMessages = filterExtractableMessages(opts.messages, { excludeAllManagementTurns: opts.excludeManagementTurns })
+    const historyText = formatMessages(extractableMessages)
     if (!historyText.trim()) return result
 
     let adapter: LLMAdapter
@@ -264,9 +345,9 @@ export async function extractAndStoreMemories(opts: {
     for (let retry = 0; retry < 3; retry++) {
     throwIfAborted(opts.llm.signal)
     const snapshot = tracker.snapshot()
-    const managed = [...collectManagedMemories(opts.messages), ...snapshot.exclusions]
+    const managed = [...collectManagedMemories(extractableMessages), ...snapshot.exclusions]
     let memories: ExtractedMemory[] = []
-    const chunks = buildMemoryExtractionChunks(opts.messages, contextWindow, managed)
+    const chunks = buildMemoryExtractionChunks(extractableMessages, contextWindow, managed)
     for (let index = 0; index < chunks.prompts.length; index++) try {
       const messages: Message[] = [{ role: 'user', content: chunks.prompts[index], createdAt: Date.now() }]
       const completeOpts: LLMAdapterOptions = {
@@ -336,6 +417,10 @@ export async function extractAndStoreMemories(opts: {
 
     const committed = await tracker.commit(snapshot.revision, async () => {
     throwIfAborted(opts.llm.signal)
+    // Re-verify the original automatic write scope right before persisting.
+    // A tightened policy discards pending extracted items instead of writing to another scope.
+    if (process.env.ENABLE_LONG_TERM_MEMORY === 'false') return
+    if (opts.verifyWriteScope && !(await opts.verifyWriteScope(writeScope))) return
     for (const memory of filtered) {
       throwIfAborted(opts.llm.signal)
       try {
@@ -493,8 +578,27 @@ export function renderMemoryRecallBlock(nodes: MemoryNode[], contextWindow = 100
   return lines.length ? header + lines.join('\n') + footer(lines.length, excerpts) : ''
 }
 
+async function recallExplicitLocal(
+  manager: SQLiteMemoryManager,
+  ctx: MemoryContext,
+  query: string,
+  limit: number,
+  nodeMap: Map<string, MemoryNode>,
+  directIds: Set<string>,
+): Promise<void> {
+  const recent = await manager.listNodes({ orderBy: 'timestamp', orderDir: 'DESC', limit }, ctx)
+  for (const node of recent) nodeMap.set(node.id, node)
+  // Only run an extra bounded keyword lookup when explicit records exceed the recent page.
+  if (recent.length === limit) {
+    const matches = await manager.listNodes({ keyword: query, orderBy: 'importance', orderDir: 'DESC', limit: 15 }, ctx)
+    for (const node of matches) { nodeMap.set(node.id, node); directIds.add(node.id) }
+  }
+}
+
 /**
- * 组装记忆召回块，利用三脑架构（向量、关系、图）综合提取记忆节点
+ * 组装记忆召回块：
+ * - 仅用户指定模式：纯本地有界 SQL 查询，不调辅助模型、不调向量模型、不做图谱扩展。
+ * - 自动记忆模式：沿用三脑协同检索，并按策略边界隔离来源与作用域。
  */
 export async function buildMemoryRecallBlock(
   tenantId: string,
@@ -503,22 +607,45 @@ export async function buildMemoryRecallBlock(
   memoryContext?: RecallContext,
 ): Promise<string> {
   try {
-    const contexts = memoryContexts({ tenantId, sessionId: memoryContext?.sessionId, memoryScope: memoryContext?.scope, memoryScopes: memoryContext?.scopes })
-    if (!query?.trim() || !llm || !contexts.length) return ''
-    throwIfAborted(llm.signal)
+    const contexts = memoryRecallContexts({
+      tenantId,
+      sessionId: memoryContext?.sessionId,
+      memoryScope: memoryContext?.scope,
+      memoryScopes: memoryContext?.scopes,
+      recallPolicy: memoryContext?.recallPolicy,
+    })
+    if (!query?.trim() || !contexts.length) return ''
+    const explicitOnlyRequested = isExplicitOnlyRecall(contexts)
+    if (!explicitOnlyRequested && !llm) return ''
+    throwIfAborted(llm?.signal)
     // Only exact greetings are safe to skip without a model; keep mixed requests.
     if (/^(?:你好|您好|嗨|哈喽|哈啰|在吗|在么|hello|hi|hey)[\s!！?？。.,，~～]*$/i.test(query.trim())) return ''
 
     const manager = new SQLiteMemoryManager()
-    const populatedContexts = []
+    const populatedContexts: MemoryContext[] = []
     for (const ctx of contexts) {
-      if (await manager.countNodes({}, ctx)) populatedContexts.push(ctx)
+      if (await manager.hasNodes(ctx)) populatedContexts.push(ctx)
     }
     if (!populatedContexts.length) return ''
-    throwIfAborted(llm.signal)
+    throwIfAborted(llm?.signal)
+
+    const nodeMap = new Map<string, MemoryNode>()
+    const directIds = new Set<string>()
+    if (isExplicitOnlyRecall(populatedContexts)) {
+      for (const ctx of populatedContexts) {
+        throwIfAborted(llm?.signal)
+        await recallExplicitLocal(manager, ctx, query, 30, nodeMap, directIds)
+      }
+      const contextualNodes = deduplicateMemories(Array.from(nodeMap.values()))
+      return contextualNodes.length ? renderMemoryRecallBlock(contextualNodes, llm?.contextWindow ?? 100_000, directIds) : ''
+    }
+
+    if (!llm) return ''
+    const explicitOnlyContexts = populatedContexts.filter(ctx => isExplicitOnlyRecall([ctx]))
+    const automaticContexts = populatedContexts.filter(ctx => !isExplicitOnlyRecall([ctx]))
+
     let aiQuery = ''
     let adapter: LLMAdapter | null = null
-    
     try {
       adapter = await createLLMAdapterWithDbConfig({
         model: llm.model,
@@ -537,11 +664,15 @@ export async function buildMemoryRecallBlock(
       return '' // 简单寒暄，不需要记忆
     }
 
+    // Explicit-only namespaces in a mixed auto policy still stay local and bounded (no graph expansion).
+    for (const ctx of explicitOnlyContexts) {
+      throwIfAborted(llm.signal)
+      await recallExplicitLocal(manager, ctx, query, 20, nodeMap, directIds)
+    }
+
     // ==================================================
     // 三脑协同架构 (Three-Brain Architecture) 检索
     // ==================================================
-    const nodeMap = new Map<string, MemoryNode>()
-    const directIds = new Set<string>()
     let embeddingService: MemoryEmbeddingService | undefined
     try { embeddingService = await createMemoryEmbeddingService() } catch { /* Lexical recall remains available. */ }
     let queryEmbedding: number[] | undefined
@@ -552,10 +683,13 @@ export async function buildMemoryRecallBlock(
     }
     // Query each authorized namespace separately. Graph traversal never crosses
     // tenant/scope boundaries; intent and query embedding are computed once.
-    for (const ctx of populatedContexts) {
+    for (const ctx of automaticContexts) {
       throwIfAborted(llm.signal)
       const scopedNodes = new Map<string, MemoryNode>()
       const anchorIds: string[] = []
+      if (ctx.origins?.includes('explicit')) {
+        await recallExplicitLocal(manager, { ...ctx, origins: ['explicit'] }, query, 20, scopedNodes, directIds)
+      }
       if (queryEmbedding?.length) {
         try {
           const similar = await manager.recallSimilar(queryEmbedding, 10, ctx, 0.65, embeddingService?.spaceId ?? '')

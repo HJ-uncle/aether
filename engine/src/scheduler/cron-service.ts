@@ -4,12 +4,14 @@ import { SessionStore } from '../storage/session/index.js'
 import { workspaceManager } from '../workspace/manager.js'
 import { probeGitRepoRoot, verifyGitBaseRef } from '../workspace/worktree-lifecycle.js'
 import { isRequestAuthenticationRequired } from '../api/http/middleware.js'
-import { CronValidationError, normalizeCronConfiguration, previewCronSchedule, type CronConfigurationV2, type CronMissedRunPolicy, type CronNotificationPolicy } from './cron-schedule.js'
+import { CronValidationError, MIN_INTERVAL_SECONDS, normalizeCronConfiguration, previewCronSchedule, type CronConfigurationV2, type CronMissedRunPolicy, type CronNotificationPolicy } from './cron-schedule.js'
+const nudgeScheduler = (): void => { void import('./cron-scheduler.js').then(({ cronScheduler }) => cronScheduler.nudge()).catch(() => undefined) }
 import { resolveMainAgent } from '../core/builtin-agents.js'
 import { recommendedAgentTools } from '../core/agent-management.js'
 
 const record=(value:unknown):value is Record<string,unknown>=>Boolean(value && typeof value==='object' && !Array.isArray(value))
 const fields=new Set(['name','description','cronExpr','message','sessionId','agentId','thinkingMode','timeoutSeconds','enabled','configuration','expectedRevision','confirmToolMigration'])
+const CONFIG_ONLY_FIELDS = new Set(['schedule', 'target', 'notificationPolicy', 'missedRunPolicy', 'autoArchive', 'toolProfile'])
 export function isCronSchedulerEnabled(): boolean {
   return process.env.AETHER_CRON_ENABLED !== 'false'
 }
@@ -19,19 +21,26 @@ export interface CronCapabilities {
   notificationPolicies:Array<CronNotificationPolicy>;overlapPolicy:'skip';missedRunPolicy:'skip';missedRunPolicies?:Array<CronMissedRunPolicy>
   manualRun:boolean;authEnabledDispatch:false;runHistory:boolean;ownedCancellation:boolean;persistentNotifications:boolean;workspacePathTarget?:boolean
   maxConcurrency?:number;jobMemory?:boolean;worktreeIsolation?:boolean;autoArchive?:boolean
+  minIntervalSeconds?:number;currentTimeMs?:number
 }
 export function cronCapabilities():CronCapabilities {
   const authBlocked=isRequestAuthenticationRequired()
   const schedulerDisabled=!authBlocked && !isCronSchedulerEnabled()
   const executionSupported=!authBlocked && !schedulerDisabled
+  const rawMaxConcurrency=Number(process.env.AETHER_CRON_MAX_CONCURRENCY)
+  const maxConcurrency=Number.isSafeInteger(rawMaxConcurrency) && rawMaxConcurrency>=1 && rawMaxConcurrency<=32 ? rawMaxConcurrency : 3
   return {version:2,executionSupported,...(authBlocked?{reason:'authenticated_dispatch_not_supported' as const}:schedulerDisabled?{reason:'scheduler_disabled' as const}:{}),
     schedules:['once','interval','calendar','legacy'],targets:['session','standalone','workspace'],notificationPolicies:['all_runs','on_alert','silent'],
     overlapPolicy:'skip',missedRunPolicy:'skip',missedRunPolicies:['skip','coalesce'],manualRun:true,authEnabledDispatch:false,
-    runHistory:true,ownedCancellation:true,persistentNotifications:true,workspacePathTarget:true,maxConcurrency:Number(process.env.AETHER_CRON_MAX_CONCURRENCY)||3,jobMemory:true,worktreeIsolation:true,autoArchive:true}
+    runHistory:true,ownedCancellation:true,persistentNotifications:true,workspacePathTarget:true,maxConcurrency,jobMemory:true,worktreeIsolation:true,autoArchive:true,
+    minIntervalSeconds:MIN_INTERVAL_SECONDS,currentTimeMs:Date.now()}
 }
 function input(value:unknown,create:boolean):CreateCronJobInput|UpdateCronJobInput{
   if(!record(value))throw new CronValidationError('Cron configuration body must be an object')
-  for(const key of Object.keys(value))if(!fields.has(key)||create&&(key==='expectedRevision'||key==='confirmToolMigration'))throw new CronValidationError('Unsupported cron field: '+key)
+  for(const key of Object.keys(value))if(!fields.has(key)||create&&(key==='expectedRevision'||key==='confirmToolMigration')){
+    const hint = CONFIG_ONLY_FIELDS.has(key) ? ` (move it inside configuration.${key})` : ''
+    throw new CronValidationError('Unsupported cron field: '+key+hint)
+  }
   if(create){for(const key of ['name','message'])if(typeof value[key]!=='string'||!String(value[key]).trim())throw new CronValidationError(key+' is required')}
   const normalized={...value,...(value.configuration!==undefined?{configuration:normalizeCronConfiguration(value.configuration)}:{})} as CreateCronJobInput|UpdateCronJobInput
   validateCronFields(normalized)
@@ -107,7 +116,9 @@ export class CronService {
     return {...value,configuration}
   }
   async create(tenantId:string,raw:unknown,defaults:{sessionId?:string;source?:'http'|'tool'}={},preparedId?:string,signal?:AbortSignal):Promise<CronJob>{
-    return this.store.create(tenantId,await this.prepareCreate(tenantId,raw,defaults),preparedId,signal)
+    const created=await this.store.create(tenantId,await this.prepareCreate(tenantId,raw,defaults),preparedId,signal)
+    if(created.enabled)nudgeScheduler()
+    return created
   }
   async prepareUpdate(tenantId:string,id:string,raw:unknown,options:{sessionId?:string;source?:'http'|'tool'}={}):Promise<UpdateCronJobInput|null>{
     const value=input(raw,false) as UpdateCronJobInput
@@ -135,7 +146,9 @@ export class CronService {
   }
   async update(tenantId:string,id:string,raw:unknown,signal?:AbortSignal,options?:{sessionId?:string;source?:'http'|'tool'}):Promise<CronJob|null>{
     const prepared=await this.prepareUpdate(tenantId,id,raw,options)
-    return prepared ? this.store.update(id,tenantId,prepared,signal) : null
+    const updated=prepared ? await this.store.update(id,tenantId,prepared,signal) : null
+    if(updated?.enabled)nudgeScheduler()
+    return updated
   }
   async list(tenantId:string):Promise<CronJob[]>{return this.store.list(tenantId)}
   async get(tenantId:string,id:string):Promise<CronJob|null>{return this.store.getById(id,tenantId)}

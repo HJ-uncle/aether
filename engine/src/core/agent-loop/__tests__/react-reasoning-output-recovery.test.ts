@@ -142,7 +142,8 @@ describe('reasoning-only terminal output recovery', () => {
       })
       await f.run()
       expect(caps).toHaveLength(2)
-      expect(caps.every(n => n !== undefined && n > window / 2)).toBe(true)
+      const minExpected = window <= 8000 ? 2048 : window / 2
+      expect(caps.every(n => n !== undefined && n > minExpected && n < window)).toBe(true)
       expect(f.outcomes.at(-1)?.status).toBe('succeeded')
     },
   )

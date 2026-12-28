@@ -60,6 +60,26 @@ describe('SQLite retained billing archive', () => {
     expect(await history.getSessionUsage(other)).toMatchObject({ totalTokens: 32 })
   })
 
+  it('scopes single-message deletion to one session for both live and archived usage', async () => {
+    const history = new SQLiteConversationHistory()
+    const other = { ...ctx, sessionId: 'other-billing-session' }
+    for (const scope of [ctx, other]) {
+      await history.append({ id: 'first', role: 'user', content: 'first' }, scope)
+      await history.append(call('archived', 'old', 10), scope)
+      await history.append({ id: 'second', role: 'user', content: 'second' }, scope)
+      await history.append(call('live', 'new', 20), scope)
+      await history.compress(scope, async () => 'summary', 2)
+    }
+    expect(await history.getMessageById('archived', ctx.tenantId, ctx.sessionId)).toBeNull()
+    expect(await history.getSessionUsage(ctx)).toMatchObject({ totalTokens: 34 })
+    await history.deleteMessage('archived', ctx.tenantId, ctx.sessionId)
+    await history.deleteMessage('live', ctx.tenantId, ctx.sessionId)
+    expect(await history.getMessageById('live', ctx.tenantId, ctx.sessionId)).toBeNull()
+    expect((await history.getSessionUsage(ctx)).totalTokens ?? 0).toBe(0)
+    expect(await history.getMessageById('live', other.tenantId, other.sessionId)).toMatchObject({ id: 'live' })
+    expect(await history.getSessionUsage(other)).toMatchObject({ totalTokens: 34 })
+  })
+
   it('keeps billed orphan prefixes through history cleanup and JSONL migration', async () => {
     const history = new SQLiteConversationHistory()
     await history.append(call('orphan', 'orphan-turn', 10), ctx)
@@ -164,5 +184,22 @@ describe('SQLite retained billing archive', () => {
     expect((await jsonl.getArchive(ctx)).messages.some(item => item.id === 'old-call')).toBe(false)
     await jsonl.deleteByConversationId('old', ctx.tenantId)
     expect(await jsonl.getSessionUsage(ctx)).toMatchObject({ totalTokens: 22 })
+  })
+
+  it('scopes getByConversationId and updateMessageContent to one session and exposes sessionId on getMessageById', async () => {
+    const history = new SQLiteConversationHistory()
+    const other = { ...ctx, sessionId: 'other-scoped-session' }
+    await history.append({ id: 'shared-msg', role: 'user', content: 'owned', conversationId: 'shared-turn' } as Message, ctx)
+    await history.append({ id: 'shared-msg', role: 'user', content: 'foreign', conversationId: 'shared-turn' } as Message, other)
+
+    expect(await history.getMessageById('shared-msg', ctx.tenantId, ctx.sessionId)).toMatchObject({ content: 'owned', sessionId: ctx.sessionId })
+    expect(await history.getMessageById('shared-msg', other.tenantId, other.sessionId)).toMatchObject({ content: 'foreign', sessionId: other.sessionId })
+
+    expect((await history.getByConversationId('shared-turn', ctx.tenantId, ctx.sessionId)).map(m => m.content)).toEqual(['owned'])
+    expect((await history.getByConversationId('shared-turn', other.tenantId, other.sessionId)).map(m => m.content)).toEqual(['foreign'])
+
+    await history.updateMessageContent('shared-msg', ctx.tenantId, 'owned-edited', 5, undefined, ctx.sessionId)
+    expect(await history.getMessageById('shared-msg', ctx.tenantId, ctx.sessionId)).toMatchObject({ content: 'owned-edited' })
+    expect(await history.getMessageById('shared-msg', other.tenantId, other.sessionId)).toMatchObject({ content: 'foreign' })
   })
 })

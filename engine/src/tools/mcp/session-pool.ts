@@ -343,17 +343,24 @@ export class McpSessionPool {
       definitions,
       (def, rawArgs, ctx) => this.executeTool(entry, def.name, rawArgs, ctx),
     )
-    return this.reconcileAdapterTools(entry, adapterTools)
+    return this.reconcileAdapterTools(entry, adapterTools, definitions)
   }
 
-  reconcileAdapterTools(entry: PooledMcpConnection, adapterTools: Tool[]): string[] {
+  reconcileAdapterTools(entry: PooledMcpConnection, adapterTools: Tool[], definitions?: MCPToolDefinition[]): string[] {
     const binding = entry.registryBinding
     if (!binding) return []
 
-    const prefix = `mcp_${entry.serverId.replace(/[^a-zA-Z0-9_-]/g, '_')}_`
-    const available = adapterTools.filter(tool => {
+    const normalizeSegment = (value: string): string => value.replace(/[^a-zA-Z0-9_-]/g, '_')
+    const prefix = `mcp_${normalizeSegment(entry.serverId)}_`
+    const disabledSet = new Set(binding.disabledTools ?? [])
+    const normalizedDisabledSet = new Set((binding.disabledTools ?? []).map(normalizeSegment))
+    const available = adapterTools.filter((tool, index) => {
       const definitionName = tool.name.startsWith(prefix) ? tool.name.slice(prefix.length) : tool.name
-      return !binding.disabledTools?.includes(definitionName)
+      const rawName = definitions?.[index]?.name
+      const disabled = rawName !== undefined
+        ? disabledSet.has(rawName) || disabledSet.has(definitionName)
+        : disabledSet.has(definitionName) || normalizedDisabledSet.has(definitionName)
+      return !disabled
         && (!binding.toolFilter || binding.toolFilter(tool.name))
     })
 

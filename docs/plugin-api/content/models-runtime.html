@@ -50,9 +50,9 @@
 </table>
 
 <div class="callout">
-  <p class="callout__title">界面档位、模型默认强度与 REASONING_EFFORT 的优先级关系</p>
-  <p>会话显式指定的档位优先。选择「自动」且模型支持思考时，依次使用「默认思考强度」、全局 <code>REASONING_EFFORT</code>、<code>medium</code>。模型默认值为 <code>none</code> 或 <code>disabled</code> 时，自动模式关闭思考。</p>
-  <p>如需调整全局默认值，可在「设置 → 基础 → 引擎管理 → 配置文件（aether.json）」的用户级 <code>env</code> 块或 <code>.env</code> 中写入 <code>REASONING_EFFORT</code>，并重启引擎生效。</p>
+  <p class="callout__title">界面档位、模型默认强度与 REASONING_EFFORT</p>
+  <p>常规会话菜单无独立「自动」项；未显式绑定档位时优先取 <code>high</code>，其次 <code>medium</code>，最后取列表中间项。显式指定的档位始终优先。</p>
+  <p>如需调整全局默认值，可在「设置 → 基础 → 引擎管理 → 配置文件（aether.json）」的用户级 <code>env</code> 块或 <code>.env</code> 写入 <code>REASONING_EFFORT</code>，并重启引擎生效。</p>
 </div>
 
 <p>档位标识为 1–64 个字符，首位须为英文字母或数字，其余可用英文字母、数字和 <code>._:-</code>。可选档位用逗号或空格分隔，去重后最多 16 项。菜单还会补充模型默认档位和当前选定的自定义档位。</p>
@@ -87,11 +87,11 @@
   <li><strong>第二阶段：LLM 摘要压缩</strong>：若微压缩后空间仍不足，启动最多 <strong>4 轮</strong>渐进式摘要（仅在待替换的消息范围、内容、相关证据和摘要模型配置一致时复用后台摘要；若新增消息改变了压缩范围，则按当前范围重新生成）。摘要模型优先使用 <code>LLM_SUMMARIZE_MODEL</code>（可写 <code>~/.aether/aether.json</code> 的 <code>env</code> 块或 <code>.env</code>，重启引擎生效），未配置时使用当前主对话模型，<strong>绝不走轻任务模型</strong>（见<a href="models-overview.html#auxiliary-env-models">辅助模型配置</a>）。</li>
 </ol>
 
-<p>工具执行期间的后台预摘要默认关闭，不影响正式压缩、超限恢复或回合结束后的整理。若要试用会话级预摘要，可在引擎环境中设置以下变量并重启：</p>
-<pre><code>AETHER_PRECOMPACT_ENABLED=1
-AETHER_SESSION_COMPACTION=1
-AETHER_PRECOMPACT_RATIO=0.80</code></pre>
-<p>比例为大于 0、小于 1 的小数，未设置或无效时采用 0.80；设置 0.68 可恢复旧触发比例。仅设置比例不会开启预摘要。会话模式还要求预摘要线比正式线至少低 5 个百分点，且未达到正式线。将 <code>AETHER_PRECOMPACT_ENABLED</code> 设为 0 可关闭两种预摘要模式。</p>
+<p>工具执行期间的后台预摘要<strong>默认开启</strong>（触发比例默认 <code>0.80</code>），可能会产生额外摘要模型调用。可在引擎环境中通过以下变量调整并重启：</p>
+<pre><code>AETHER_PRECOMPACT_ENABLED=0   # 设为 0 可关闭后台预摘要
+AETHER_SESSION_COMPACTION=1   # 可选：切换为会话级预摘要模式
+AETHER_PRECOMPACT_RATIO=0.80  # 触发比例（0–1 小数，0.68 为旧默认值）</code></pre>
+<p>比例为大于 0、小于 1 的小数，未设置或无效时采用 0.80；会话级模式还要求预摘要线比正式线至少低 5 个百分点，且未达到正式线。</p>
 <p>会话内压缩与回合结束后后台整理的阈值可通过以下变量微调（均支持写入 <code>~/.aether/aether.json</code> 的 <code>env</code> 块、项目 <code>.env</code> 或系统环境变量，重启引擎生效）：</p>
 
 <table>
@@ -143,9 +143,9 @@ AETHER_PRECOMPACT_RATIO=0.80</code></pre>
 </ul>
 
 <div class="callout callout--pitfall">
-  <p class="callout__title">注意：自动重试与备用模型切换仅在首包前触发</p>
-  <p>自动重试与备用模型切换严格限定在<strong>首个输出分片返回之前</strong>。即使只收到思考内容、工具调用参数或用量统计，后续断连也不会静默重发或切换模型。容量重试的进度提示不算模型输出。</p>
-  <p>这不限制你<a href="workflow.html#composer-primary-action">手动切换模型继续原任务</a>。点击「停止任务」，待任务停止后切换模型，再点「继续」，新模型会接手原任务并保留已保存的进度。未切换时沿用原模型。若模型不可用或能力不兼容，请按提示重选模型后再继续。</p>
+  <p class="callout__title">注意：原样重放仅首包前；首包后断流支持有限续写</p>
+  <p>适配器不会在首个输出分片返回后原样重发或切换备用模型。但遇到符合条件的瞬时断流且尚无部分工具调用时，执行循环会保留已收正文并发起<strong>最多 2 次自动续写</strong>。</p>
+  <p>你也可随时点击「停止任务」，切换模型后再点「继续」，由新模型接手已保存进度。</p>
 </div>
 
 <h3 id="fallback-model">备用模型降级</h3>
@@ -184,8 +184,8 @@ AETHER_PRECOMPACT_RATIO=0.80</code></pre>
     </tr>
     <tr>
       <td>修改接口地址后保存或测试被拒</td>
-      <td>触发了 3 类地址变更保护（复制并改地址、改地址直接测试连接、含自定义头图像模型改地址），或明文 HTTP 触发内网门控。</td>
-      <td>场景 ①② 请重填 API Key；场景 ③ 须重新填写或移除原有自定义请求头（若同时保存了 API Key，也需一并重填或改为仅自定义请求头）。内网明文 HTTP 须本机引擎 + 回环/私网 IP 且勾选弹窗信任复选框（见<a href="models-gateway.html#insecure-http-gate">明文 HTTP 门控</a>）。</td>
+      <td>触发了地址变更保护（复制并改地址、改址直接测试连接、含自定义头的对话或 Images API 模型改址），或明文 HTTP 触发校验。</td>
+      <td>请重填 API Key 或移除/重填自定义请求头。网关导入的内网明文 HTTP 需本机引擎 + 弹窗信任确认；手工自定义头要求 HTTPS 或本机回环地址（见<a href="models-gateway.html#insecure-http-gate">明文 HTTP 门控</a>）。</td>
     </tr>
     <tr>
       <td>自定义请求头保存被拒</td>

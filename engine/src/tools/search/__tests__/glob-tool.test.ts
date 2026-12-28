@@ -112,8 +112,33 @@ describe('glob output budgets and lightweight counts', () => {
     } finally { fs.unlinkSync(outside) }
   })
 
-  it.each([null, [], {}, { pattern: 42 }, { pattern: '*' , limit: 2001 }, { pattern: '*', offset: -1 },
+  it.each([null, [], {}, { pattern: 42 }, { pattern: '*' , limit: 2001 }, { pattern: '*', limit: -1 }, { pattern: '*', offset: -1 },
+    { pattern: '*', cwd: 123 }, { pattern: '*', path: 123 },
     { pattern: '*', countOnly: 'true' }, { pattern: '*', countOnly: true, offset: 1 }])('rejects invalid arguments %j', async args => {
     expect((await globTool.execute(args, ctx)).success).toBe(false)
+  })
+
+  it('falls back from empty cwd to path, keeps cwd priority when both are non-empty, and treats limit:0 as default', async () => {
+    const dirA = path.join(root, 'dir-a')
+    const dirB = path.join(root, 'dir-b')
+    fs.mkdirSync(dirA); fs.mkdirSync(dirB)
+    fs.writeFileSync(path.join(dirA, 'a.ts'), '')
+    fs.writeFileSync(path.join(dirB, 'b.ts'), '')
+
+    // Empty/null cwd falls back to path alias; limit:0 falls back to default 100.
+    const fromAlias = await globTool.execute({ pattern: '*.ts', cwd: '', path: 'dir-b', limit: 0, offset: 0, countOnly: false }, ctx)
+    expect(fromAlias.success, fromAlias.output).toBe(true)
+    expect(fromAlias.output).toContain('b.ts')
+    expect(fromAlias.output).not.toContain('a.ts')
+
+    const fromNullCwd = await globTool.execute({ pattern: '*.ts', cwd: null, path: 'dir-b', limit: null, offset: null, countOnly: null }, ctx)
+    expect(fromNullCwd.success, fromNullCwd.output).toBe(true)
+    expect(fromNullCwd.output).toContain('b.ts')
+
+    // When both cwd and path are non-empty and differ, cwd keeps priority.
+    const cwdWins = await globTool.execute({ pattern: '*.ts', cwd: 'dir-a', path: 'dir-b', limit: 0 }, ctx)
+    expect(cwdWins.success, cwdWins.output).toBe(true)
+    expect(cwdWins.output).toContain('a.ts')
+    expect(cwdWins.output).not.toContain('b.ts')
   })
 })

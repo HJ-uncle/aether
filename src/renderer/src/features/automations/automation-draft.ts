@@ -1,4 +1,4 @@
-import type { AutomationReceipt, CronCapabilities, CronConfigurationV2, CronMissedRunPolicy, CronNotificationPolicy, CronRunStatus, CronSchedule, CronThinkingMode, CronWorkspaceIsolation } from '@shared/automation'
+import { MIN_INTERVAL_SECONDS, type AutomationReceipt, type CronCapabilities, type CronConfigurationV2, type CronMissedRunPolicy, type CronNotificationPolicy, type CronRunStatus, type CronSchedule, type CronThinkingMode, type CronWorkspaceIsolation } from '@shared/automation'
 import { isValidReasoningEffort } from '@shared/reasoning-effort'
 import type { AutomationJob } from './automation-client'
 
@@ -9,6 +9,7 @@ export interface AutomationDraft {
   repeat: 'once' | 'interval' | 'daily' | 'weekdays' | 'weekly' | 'legacy'
   runAt: number
   everyMinutes: string
+  intervalUnit: 'minutes' | 'seconds'
   anchorAt: number
   localTime: string
   daysOfWeek: number[]
@@ -44,47 +45,48 @@ export const RUN_LABELS: Record<CronRunStatus, string> = {
   failed: '执行失败', cancelled: '已停止', interrupted: '已中断', skipped: '已跳过'
 }
 export function localTimeZone(): string { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC' }
-interface ZoneParts { year: number; month: number; day: number; hour: number; minute: number }
-function zoneParts(at: number, timeZone: string): ZoneParts | null {
+interface ZoneParts { year: number; month: number; day: number; hour: number; minute: number; second?: number }
+function zoneParts(at: number, timeZone: string, withSeconds = false): ZoneParts | null {
   try {
     const formatter = new Intl.DateTimeFormat('en-CA', {
       timeZone, calendar: 'gregory', numberingSystem: 'latn',
-      year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+      year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', ...(withSeconds ? { second: '2-digit' } : {}), hourCycle: 'h23'
     })
     const parts = Object.fromEntries(formatter.formatToParts(at).map(part => [part.type, part.value]))
-    return { year: Number(parts.year), month: Number(parts.month), day: Number(parts.day), hour: Number(parts.hour), minute: Number(parts.minute) }
+    return { year: Number(parts.year), month: Number(parts.month), day: Number(parts.day), hour: Number(parts.hour), minute: Number(parts.minute), ...(withSeconds ? { second: Number(parts.second) } : {}) }
   } catch { return null }
 }
 /** Format an epoch timestamp as a datetime-local string in the specified IANA time zone. */
-export function formatDateTimeInputInZone(epochMs: number, timeZone: string): string {
-  const parts = zoneParts(epochMs, timeZone)
+export function formatDateTimeInputInZone(epochMs: number, timeZone: string, withSeconds = false): string {
+  const parts = zoneParts(epochMs, timeZone, withSeconds)
   if (!parts) {
     const date = new Date(epochMs)
     const pad = (value: number): string => String(value).padStart(2, '0')
-    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}${withSeconds ? `:${pad(date.getSeconds())}` : ''}`
   }
   const pad = (value: number): string => String(value).padStart(2, '0')
-  return `${String(parts.year).padStart(4, '0')}-${pad(parts.month)}-${pad(parts.day)}T${pad(parts.hour)}:${pad(parts.minute)}`
+  return `${String(parts.year).padStart(4, '0')}-${pad(parts.month)}-${pad(parts.day)}T${pad(parts.hour)}:${pad(parts.minute)}${withSeconds ? `:${pad(parts.second ?? 0)}` : ''}`
 }
 /** Parse a datetime-local string in the given IANA time zone, keeping the earliest instant on DST fall-back. */
 export function parseDateTimeInputInZone(value: string, timeZone: string): number | null {
-  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(value.trim())
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(value.trim())
   if (!match) return null
-  const local: ZoneParts = { year: Number(match[1]), month: Number(match[2]), day: Number(match[3]), hour: Number(match[4]), minute: Number(match[5]) }
-  const nominal = Date.UTC(local.year, local.month - 1, local.day, local.hour, local.minute)
+  const sec = match[6] === undefined ? 0 : Number(match[6])
+  const local: ZoneParts = { year: Number(match[1]), month: Number(match[2]), day: Number(match[3]), hour: Number(match[4]), minute: Number(match[5]), second: sec }
+  const nominal = Date.UTC(local.year, local.month - 1, local.day, local.hour, local.minute, sec)
   const offsets = new Set<number>()
   for (let hours = -36; hours <= 36; hours += 6) {
     const probe = nominal + hours * 3_600_000
-    const actual = zoneParts(probe, timeZone)
+    const actual = zoneParts(probe, timeZone, true)
     if (!actual) return null
-    const actualNominal = Date.UTC(actual.year, actual.month - 1, actual.day, actual.hour, actual.minute)
-    offsets.add(actualNominal - Math.floor(probe / 60_000) * 60_000)
+    const actualNominal = Date.UTC(actual.year, actual.month - 1, actual.day, actual.hour, actual.minute, actual.second ?? 0)
+    offsets.add(actualNominal - Math.floor(probe / 1000) * 1000)
   }
   const candidates = [...offsets]
     .map(offset => nominal - offset)
     .filter(at => {
-      const actual = zoneParts(at, timeZone)
-      return Boolean(actual && actual.year === local.year && actual.month === local.month && actual.day === local.day && actual.hour === local.hour && actual.minute === local.minute)
+      const actual = zoneParts(at, timeZone, true)
+      return Boolean(actual && actual.year === local.year && actual.month === local.month && actual.day === local.day && actual.hour === local.hour && actual.minute === local.minute && (actual.second ?? 0) === sec)
     })
     .sort((a, b) => a - b)
   return candidates[0] ?? null
@@ -112,8 +114,9 @@ export function createAutomationDraft(options: { job?: AutomationJob; sessionId?
       ? !schedule.daysOfWeek?.length || schedule.daysOfWeek.length === 7 ? 'daily'
         : schedule.daysOfWeek.length === 5 && [1, 2, 3, 4, 5].every(day => schedule.daysOfWeek!.includes(day)) ? 'weekdays' : 'weekly'
       : job || !capabilities ? 'legacy' : 'daily',
-    runAt: schedule?.kind === 'once' ? schedule.runAt : Math.floor(((options.now ?? Date.now()) + 10 * 60000) / 60000) * 60000,
-    everyMinutes: String(schedule?.kind === 'interval' ? schedule.everyMinutes : 60),
+    runAt: schedule?.kind === 'once' ? schedule.runAt : Math.floor(((options.now ?? Date.now()) + 10 * 60000) / 1000) * 1000,
+    everyMinutes: String(schedule?.kind === 'interval' ? ('everySeconds' in schedule && schedule.everySeconds !== undefined ? schedule.everySeconds : schedule.everyMinutes) : 60),
+    intervalUnit: schedule?.kind === 'interval' && 'everySeconds' in schedule && schedule.everySeconds !== undefined ? 'seconds' : 'minutes',
     anchorAt: schedule?.kind === 'interval' ? schedule.anchorAt : Math.floor((options.now ?? Date.now()) / 60000) * 60000,
     localTime: schedule?.kind === 'calendar' ? schedule.localTime : '09:00',
     daysOfWeek: schedule?.kind === 'calendar' ? schedule.daysOfWeek ?? [] : [1],
@@ -137,16 +140,26 @@ export function createAutomationDraft(options: { job?: AutomationJob; sessionId?
     enabled: job?.configuration?.toolProfile === 'code' ? false : job?.enabled ?? (capabilities ? capabilities.executionSupported : true)
   }
 }
-export function scheduleFromDraft(draft: AutomationDraft): CronSchedule {
+export function scheduleFromDraft(draft: AutomationDraft, minIntervalSeconds = MIN_INTERVAL_SECONDS): CronSchedule {
   if (draft.repeat === 'interval') {
-    const minutes = Number(draft.everyMinutes)
-    if (!/^\d+$/.test(draft.everyMinutes.trim()) || !Number.isSafeInteger(minutes) || minutes < 1 || minutes > Math.floor(Number.MAX_SAFE_INTEGER / 60000)) throw new Error('请输入有效的大于 0 的整数分钟数。')
+    const amount = Number(draft.everyMinutes)
+    if (draft.intervalUnit === 'seconds') {
+      const minSeconds = Number.isSafeInteger(minIntervalSeconds) && minIntervalSeconds >= 1 ? minIntervalSeconds : MIN_INTERVAL_SECONDS
+      if (!/^\d+$/.test(draft.everyMinutes.trim()) || !Number.isSafeInteger(amount) || amount < minSeconds || amount > Math.floor(Number.MAX_SAFE_INTEGER / 1000)) {
+        throw new Error(`请输入不小于 ${minSeconds} 的整数秒数。`)
+      }
+      if (!Number.isSafeInteger(draft.anchorAt) || draft.anchorAt < 0 || draft.anchorAt > 8640000000000000 || draft.anchorAt % 1000 !== 0) {
+        throw new Error('起始时间必须有效并精确到秒。')
+      }
+      return { kind: 'interval', everySeconds: amount, anchorAt: draft.anchorAt }
+    }
+    if (!/^\d+$/.test(draft.everyMinutes.trim()) || !Number.isSafeInteger(amount) || amount < 1 || amount > Math.floor(Number.MAX_SAFE_INTEGER / 60000)) throw new Error('请输入有效的大于 0 的整数分钟数。')
     if (!Number.isSafeInteger(draft.anchorAt) || draft.anchorAt < 0 || draft.anchorAt > 8640000000000000 || draft.anchorAt % 60000 !== 0) throw new Error('起始时间必须有效并精确到分钟。')
-    return { kind: 'interval', everyMinutes: minutes, anchorAt: draft.anchorAt }
+    return { kind: 'interval', everyMinutes: amount, anchorAt: draft.anchorAt }
   }
   try { new Intl.DateTimeFormat('zh-CN', { timeZone: draft.timeZone }).format(0) } catch { throw new Error('请输入有效的 IANA 时区，例如 Asia/Shanghai。') }
   if (draft.repeat === 'once') {
-    if (!Number.isSafeInteger(draft.runAt) || draft.runAt < 0 || draft.runAt > 8640000000000000 || draft.runAt % 60000 !== 0) throw new Error('请选择有效的执行日期与时间（精确到分钟）。')
+    if (!Number.isSafeInteger(draft.runAt) || draft.runAt < 0 || draft.runAt > 8640000000000000) throw new Error('请选择有效的执行日期与时间。')
     return { kind: 'once', runAt: draft.runAt, timeZone: draft.timeZone }
   }
   if (draft.repeat === 'legacy') {
@@ -163,7 +176,7 @@ export function draftErrors(draft: AutomationDraft, capabilities: CronCapabiliti
   if (!draft.name.trim()) errors.name = '请输入自动化名称。'
   if (!draft.message.trim()) errors.message = '请说明每次运行需要完成什么。'
   try {
-    const schedule = scheduleFromDraft(draft)
+    const schedule = scheduleFromDraft(draft, capabilities?.minIntervalSeconds)
     if (capabilities && !capabilities.schedules.includes(schedule.kind)) errors.schedule = '当前引擎不支持这种执行规则。'
   } catch (error) { errors.schedule = error instanceof Error ? error.message : '执行规则无效。' }
   if (draft.target === 'session' && !draft.sessionId) errors.target = '请选择要在其中运行的已有会话。'
@@ -212,7 +225,7 @@ export function automationWriteBody(draft: AutomationDraft, capabilities: CronCa
   const supportsCoalesce = capabilities.missedRunPolicies?.includes('coalesce') === true
   const supportsAutoArchive = capabilities.autoArchive === true
   return { ...common, ...(draft.target === 'session' ? {} : draft.agentId ? { agentId: draft.agentId } : job?.agentId ? { agentId: null } : {}), configuration: {
-    version: 2, schedule: scheduleFromDraft(draft), target, notificationPolicy: draft.notificationPolicy,
+    version: 2, schedule: scheduleFromDraft(draft, capabilities.minIntervalSeconds), target, notificationPolicy: draft.notificationPolicy,
     ...(supportsCoalesce && draft.missedRunPolicy === 'coalesce' ? { missedRunPolicy: 'coalesce' as const } : {}),
     ...(supportsAutoArchive && draft.target !== 'session' && draft.autoArchive ? { autoArchive: true } : {}),
     toolProfile: 'general'
@@ -222,7 +235,11 @@ export function scheduleLabel(job: Pick<AutomationJob, 'configuration' | 'cronEx
   const schedule = job.configuration?.schedule
   if (!schedule) return job.cronExpr || '规则不可用'
   if (schedule.kind === 'once') return `运行一次 · ${new Date(schedule.runAt).toLocaleString('zh-CN', { timeZone: schedule.timeZone, hour12: false })} · ${schedule.timeZone}`
-  if (schedule.kind === 'interval') return `每 ${schedule.everyMinutes} 分钟`
+  if (schedule.kind === 'interval') {
+    return 'everySeconds' in schedule && schedule.everySeconds !== undefined
+      ? `每 ${schedule.everySeconds} 秒`
+      : `每 ${schedule.everyMinutes} 分钟`
+  }
   if (schedule.kind === 'legacy') return `${schedule.expression} · ${schedule.timeZone}`
   const days = schedule.daysOfWeek
   const label = !days?.length || days.length === 7 ? '每天' : days.length === 5 && [1, 2, 3, 4, 5].every(day => days.includes(day)) ? '工作日'
@@ -238,6 +255,32 @@ export function parseAutomationReceipt(value: unknown): AutomationReceipt | null
   if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) return null
   const receipt = candidate as Record<string, unknown>
   if (receipt.kind !== 'automation' || receipt.schemaVersion !== 2 || typeof receipt.jobId !== 'string' || !receipt.jobId.trim()
-    || !['created', 'updated', 'enabled', 'disabled'].includes(String(receipt.operation))) return null
-  return { kind: 'automation', schemaVersion: 2, jobId: receipt.jobId, operation: receipt.operation as AutomationReceipt['operation'] }
+    || !['created', 'updated', 'enabled', 'disabled', 'deleted'].includes(String(receipt.operation))) return null
+  const status = receipt.status === 'deleted' || receipt.status === 'not_found' ? receipt.status : undefined
+  let snapshot: AutomationReceipt['snapshot']
+  if (receipt.snapshot && typeof receipt.snapshot === 'object' && !Array.isArray(receipt.snapshot)) {
+    const raw = receipt.snapshot as Record<string, unknown>
+    if (typeof raw.name === 'string' && raw.name.trim() && typeof raw.scheduleSummary === 'string' && raw.scheduleSummary.trim()) {
+      const scheduleKind = ['once', 'interval', 'calendar', 'legacy'].includes(String(raw.scheduleKind))
+        ? (raw.scheduleKind as NonNullable<AutomationReceipt['snapshot']>['scheduleKind'])
+        : undefined
+      const targetKind = ['session', 'standalone', 'workspace'].includes(String(raw.targetKind))
+        ? (raw.targetKind as NonNullable<AutomationReceipt['snapshot']>['targetKind'])
+        : undefined
+      snapshot = {
+        name: raw.name.trim(),
+        scheduleSummary: raw.scheduleSummary.trim(),
+        ...(scheduleKind ? { scheduleKind } : {}),
+        ...(targetKind ? { targetKind } : {})
+      }
+    }
+  }
+  return {
+    kind: 'automation',
+    schemaVersion: 2,
+    jobId: receipt.jobId,
+    operation: receipt.operation as AutomationReceipt['operation'],
+    ...(status ? { status } : {}),
+    ...(snapshot ? { snapshot } : {})
+  }
 }

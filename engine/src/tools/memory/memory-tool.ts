@@ -1,7 +1,8 @@
-import { memoryContexts } from '../../middleware/memory/policy.js'
+import { memoryContexts, memoryRecallContexts } from '../../middleware/memory/policy.js'
+import { commitMemoryChange, prepareForgetChange, prepareRememberChange } from '../../middleware/memory/explicit-service.js'
 import type { Tool, AgentContext, ToolResult } from '../../core/agent-context/index.js'
 import { SQLiteMemoryManager } from '../../storage/memory/memory-manager.js'
-import type { MemoryContext, MemoryEdgeType, MemoryNodeType } from '../../storage/memory/types.js'
+import type { MemoryContext, MemoryEdgeType, MemoryNodeType, MemoryScope } from '../../storage/memory/types.js'
 
 const memoryPageParameters = {
   keyword: { type: 'string', description: '记忆原文的字面子串，区分大小写；不拆词、不解析通配符或正则。可用来定位标签未知的旧副本。' },
@@ -32,6 +33,22 @@ function resolveMemoryContext(ctx: AgentContext): { context?: MemoryContext; con
   return contexts.length ? { context: contexts[0], contexts } : { contexts, error: '长期记忆已对当前会话关闭。' }
 }
 
+function resolveReadContexts(ctx: AgentContext): { context?: MemoryContext; contexts: MemoryContext[]; error?: string } {
+  if (ctx.memoryPolicy && ctx.memoryPolicy.mode !== null) {
+    const contexts = memoryRecallContexts({
+      tenantId: ctx.tenantId,
+      sessionId: ctx.sessionId,
+      recallPolicy: ctx.memoryPolicy.recallPolicy,
+    })
+    return contexts.length ? { context: contexts[0], contexts } : { contexts, error: '长期记忆已对当前会话关闭。' }
+  }
+  return resolveMemoryContext(ctx)
+}
+
+function isPolicyModeActive(ctx: AgentContext): boolean {
+  return ctx.memoryPolicy !== undefined && ctx.memoryPolicy.mode !== null
+}
+
 function disabledResult(message: string): ToolResult {
   return { success: false, output: message, error: 'MEMORY_DISABLED' }
 }
@@ -51,11 +68,28 @@ export function createMemoryTools(): Tool[] {
         tags: { type: 'array', items: { type: 'string' }, description: '3-5个分类标签' },
         emotionalValence: { type: 'number', description: '情感效价 (-1.0 到 1.0)' },
         emotionalTrigger: { type: 'string', description: '触发情绪的事物或情境' },
+        requestedScope: { type: 'string', enum: ['session', 'global'], description: '建议范围（仅作确认卡默认参考，最终以用户确认与服务端策略为准）' },
+        targetId: { type: 'string', description: '纠正已有记忆时传入目标记忆 ID' },
       },
       required: ['content', 'type', 'tags'],
     },
     async execute(args: unknown, rawCtx: AgentContext): Promise<ToolResult> {
       const ctx = rawCtx
+      if (isPolicyModeActive(ctx)) {
+        if (ctx.resumeToolCall?.pendingAction?.type === 'memory_change') {
+          return commitMemoryChange(ctx.resumeToolCall.pendingAction, ctx.resumeToolCall.output, ctx)
+        }
+        const { content, type, tags, emotionalValence, emotionalTrigger, requestedScope, targetId } = args as {
+          content: string
+          type?: MemoryNodeType
+          tags?: string[]
+          emotionalValence?: number
+          emotionalTrigger?: string
+          requestedScope?: MemoryScope
+          targetId?: string
+        }
+        return prepareRememberChange({ content, type, tags, emotionalValence, emotionalTrigger, requestedScope, targetId }, ctx)
+      }
       const resolved = resolveMemoryContext(ctx)
       if (!resolved.context) return disabledResult(resolved.error!)
       const { content, type, tags, emotionalValence, emotionalTrigger } = args as any
@@ -85,7 +119,7 @@ export function createMemoryTools(): Tool[] {
     },
     async execute(args: unknown, rawCtx: AgentContext): Promise<ToolResult> {
       const ctx = rawCtx
-      const resolved = resolveMemoryContext(ctx)
+      const resolved = resolveReadContexts(ctx)
       if (!resolved.context) return disabledResult(resolved.error!)
       const { tags } = args as { tags: string[] }
       const page = memoryPageArgs(args as Parameters<typeof memoryPageArgs>[0], 30)
@@ -101,7 +135,7 @@ export function createMemoryTools(): Tool[] {
     parameters: { type: 'object', properties: { limit: { type: 'number', description: '返回数量限制，默认10' }, ...memoryPageParameters }, required: [] },
     async execute(args: unknown, rawCtx: AgentContext): Promise<ToolResult> {
       const ctx = rawCtx
-      const resolved = resolveMemoryContext(ctx)
+      const resolved = resolveReadContexts(ctx)
       if (!resolved.context) return disabledResult(resolved.error!)
       const page = memoryPageArgs(args as Parameters<typeof memoryPageArgs>[0], 10)
       const nodes = await manager.listNodesInContexts({ summaryContains: page.keyword, orderBy: 'timestamp', limit: page.limit + 1, offset: page.offset }, resolved.contexts)
@@ -113,12 +147,27 @@ export function createMemoryTools(): Tool[] {
     name: 'forget',
     displayName: '删除记忆',
     description: '只删除当前授权记忆范围内指定 ID 的节点。用户要求按内容忘记时，先检索确认匹配副本并逐个使用真实 ID 删除，每批删除后从offset=0重查，直到无匹配；无须对已授权的同内容副本重复询问。只指定 ID 时不扩大删除范围。',
-    parameters: { type: 'object', properties: { id: { type: 'string', description: '要删除的记忆节点 ID' } }, required: ['id'] },
+    parameters: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: '要删除的记忆节点 ID' },
+        keyword: { type: 'string', description: '按关键词查找候选记忆供用户确认删除（仅用户确认后删除单条）' },
+      },
+      required: [],
+    },
     async execute(args: unknown, rawCtx: AgentContext): Promise<ToolResult> {
       const ctx = rawCtx
+      if (isPolicyModeActive(ctx)) {
+        if (ctx.resumeToolCall?.pendingAction?.type === 'memory_change') {
+          return commitMemoryChange(ctx.resumeToolCall.pendingAction, ctx.resumeToolCall.output, ctx)
+        }
+        const { id, keyword, query } = (args ?? {}) as { id?: string; keyword?: string; query?: string }
+        return prepareForgetChange({ id, keyword, query }, ctx)
+      }
       const resolved = resolveMemoryContext(ctx)
       if (!resolved.context) return disabledResult(resolved.error!)
       const { id } = args as { id: string }
+      if (!id) return { success: false, output: '请提供要删除的记忆节点 ID。', error: 'INVALID_ARGS' }
       const candidates = await Promise.all(resolved.contexts.map(async context => ({ context, node: await manager.getNode(id, context) })))
       const target = candidates.find(candidate => candidate.node !== null)
       if (!target?.node) return { success: false, output: `记忆 ${id} 不存在于当前记忆范围。`, error: 'MEMORY_NOT_FOUND' }

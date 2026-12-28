@@ -790,6 +790,13 @@ export function WorkspacePanel({ sessionId, workspaceRoot, active = true, reveal
       await loadDirectory(captured, directory, generation.current, true)
     })
   }
+  const isTrashUnavailable = (cause: unknown): boolean => {
+    if (!cause || typeof cause !== 'object') return false
+    const record = cause as { code?: unknown; message?: unknown; data?: { errorCode?: unknown } }
+    return record.data?.errorCode === 'TRASH_UNAVAILABLE'
+      || record.code === 40901
+      || (typeof record.message === 'string' && record.message.includes('无法移至回收站'))
+  }
   const deletePaths = async (selected: string[]): Promise<void> => {
     if (!target || !currentOwner()) return
     const files = sessionOperationPaths(selected, target.root)
@@ -797,13 +804,27 @@ export function WorkspacePanel({ sessionId, workspaceRoot, active = true, reveal
     const accepted = await confirmDialog({ title: '删除文件', body: files.length === 1 ? `确定删除「${paths.basename(files[0])}」吗？` : `确定删除选中的 ${files.length} 项吗？`, confirmText: '删除', danger: true })
     if (!accepted || !currentOwner()) return
     await runOperation(async captured => {
+      const deleted: string[] = []
       for (const path of files) {
         if (!currentOwner()) return
-        await trash(path, captured)
+        try {
+          await trash(path, captured)
+        } catch (cause) {
+          if (!isTrashUnavailable(cause)) throw cause
+          const confirmPermanent = await confirmDialog({
+            title: '无法移至回收站',
+            body: `系统无法将「${paths.basename(path)}」移至回收站。是否改为永久删除？此操作不可撤销。`,
+            confirmText: '永久删除',
+            danger: true,
+          })
+          if (!confirmPermanent || !currentOwner()) continue
+          await trash(path, captured, { permanent: true })
+        }
+        deleted.push(path)
         syncSessionFileOperation(captured, path)
       }
-      if (!currentOwner() || !scope) return
-      const latest = readFileTreeMemory(scope), retained = (path: string): boolean => !files.some(parent => paths.contains(parent, path))
+      if (!currentOwner() || !deleted.length || !scope) return
+      const latest = readFileTreeMemory(scope), retained = (path: string): boolean => !deleted.some(parent => paths.contains(parent, path))
       updateMemory({ selection: latest.selection.filter(retained), expanded: latest.expanded.filter(retained),
         cursorPath: latest.cursorPath && retained(latest.cursorPath) ? latest.cursorPath : null,
         activeFilePath: latest.activeFilePath && retained(latest.activeFilePath) ? latest.activeFilePath : null })

@@ -41,8 +41,23 @@ export const listFilesTool: Tool = {
     required: [],
   },
   async execute(rawArgs: unknown, ctx: AgentContext): Promise<ToolResult> {
-    const { path: dirPath = '.', recursive = false, maxResults: rawMax, limit, includeSizes = false } = rawArgs as { path?: string; recursive?: boolean; maxResults?: number; limit?: number; includeSizes?: boolean }
-    const maxResults = rawMax ?? limit ?? 500
+    const raw = (rawArgs && typeof rawArgs === 'object' ? rawArgs : {}) as {
+      path?: unknown; recursive?: unknown; maxResults?: unknown; limit?: unknown; includeSizes?: unknown
+    }
+    const dirPath = raw.path === undefined || raw.path === null
+      ? '.'
+      : typeof raw.path === 'string'
+        ? raw.path.trim()
+        : raw.path
+    if (typeof dirPath !== 'string') {
+      return { success: false, output: 'list_files 参数无效：path 必须为字符串' }
+    }
+    const recursive = raw.recursive === undefined || raw.recursive === null ? false : Boolean(raw.recursive)
+    const includeSizes = raw.includeSizes === undefined || raw.includeSizes === null ? false : Boolean(raw.includeSizes)
+    // Treat 0 / null placeholders as omitted so all-fields calls can fall back to the sibling alias or default 500.
+    const rawMax = raw.maxResults === null || raw.maxResults === 0 ? undefined : raw.maxResults
+    const rawLimit = raw.limit === null || raw.limit === 0 ? undefined : raw.limit
+    const maxResults = (rawMax ?? rawLimit ?? 500) as number
     try {
       const budget = createListingBudget(maxResults)
       const binding = workspaceManager.bindingReadGuard(ctx)
@@ -88,7 +103,7 @@ export const listFilesTool: Tool = {
 const MAX_DELETE_BATCH_SIZE = 200
 
 type DeleteFileArgs = {
-  path?: string
+  path?: unknown
   paths?: unknown
 }
 
@@ -191,7 +206,7 @@ export const deleteFileTool: Tool = {
   name: 'delete_file',
   displayName: '删除文件',
   description:
-    '删除一个或多个普通文件（移入操作系统回收站，可恢复）或空目录（原子非递归移除，可从改动记录撤回重建）；非空目录和符号链接会被拒绝。批量删除时优先传 paths 数组在单次调用中完成。',
+    '删除一个或多个普通文件（移入操作系统回收站，可恢复）或空目录（原子非递归移除，可从改动记录撤回重建）；非空目录和符号链接会被拒绝。path（单个）与 paths（批量数组，最多 200 项）二选一，不要同时传入；批量删除优先使用 paths 在单次调用中完成。',
   parameters: {
     type: 'object',
     properties: {
@@ -207,16 +222,29 @@ export const deleteFileTool: Tool = {
   },
   async execute(rawArgs: unknown, ctx: AgentContext): Promise<ToolResult> {
     const args = (rawArgs && typeof rawArgs === 'object' ? rawArgs : {}) as DeleteFileArgs
-    const hasSingle = args.path !== undefined
-    const hasBatch = args.paths !== undefined
-    if (hasSingle && hasBatch) {
-      return { success: false, output: 'delete_file 参数冲突：path 与 paths 不能同时传入' }
+    const singlePresent = args.path !== undefined
+    const batchPresent = args.paths !== undefined
+    // Treat empty placeholders (null / blank string / empty array) as omitted when the sibling field is supplied.
+    const singleEmpty = args.path === undefined || args.path === null
+      || (typeof args.path === 'string' && !args.path.trim())
+    const batchEmpty = args.paths === undefined || args.paths === null
+      || (Array.isArray(args.paths) && args.paths.length === 0)
+    const hasSingle = !singleEmpty
+    const hasBatch = !batchEmpty
+    if (!singlePresent && !batchPresent) {
+      return { success: false, output: 'delete_file 缺少参数：请提供 path 或 paths' }
     }
     if (!hasSingle && !hasBatch) {
+      if (singlePresent && !batchPresent) {
+        return { success: false, output: 'delete_file 参数无效：path 必须是非空字符串' }
+      }
+      if (batchPresent && !singlePresent) {
+        return { success: false, output: 'delete_file 参数无效：paths 必须是非空数组' }
+      }
       return { success: false, output: 'delete_file 缺少参数：请提供 path 或 paths' }
     }
 
-    if (hasSingle) {
+    if (hasSingle && !hasBatch) {
       const filePath = args.path
       if (typeof filePath !== 'string' || !filePath.trim()) {
         return { success: false, output: 'delete_file 参数无效：path 必须是非空字符串' }
@@ -256,6 +284,9 @@ export const deleteFileTool: Tool = {
       }
     }
 
+    if (hasSingle && hasBatch && (typeof args.path !== 'string' || !Array.isArray(args.paths))) {
+      return { success: false, output: 'delete_file 参数冲突：path 与 paths 不能同时传入' }
+    }
     if (!Array.isArray(args.paths) || args.paths.length === 0) {
       return { success: false, output: 'delete_file 参数无效：paths 必须是非空数组' }
     }
@@ -284,6 +315,13 @@ export const deleteFileTool: Tool = {
         }
         seenKeys.add(key)
         resolvedEntries.push({ index: i, requestPath, safePath })
+      }
+      if (hasSingle && hasBatch) {
+        // Allow redundant strict-schema fills only when `path` resolves to an entry already in `paths`.
+        const redundantSingle = workspaceManager.resolveSafePath(ctx, args.path as string)
+        if (!seenKeys.has(normalizeDeletePathKey(redundantSingle))) {
+          return { success: false, output: 'delete_file 参数冲突：path 与 paths 不能同时传入' }
+        }
       }
 
       return await withFileLocks(resolvedEntries.map(entry => entry.safePath), async (canonicalPaths) => {

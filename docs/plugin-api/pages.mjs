@@ -36,7 +36,7 @@ export const sections = [
     sidebarHeading: '能力扩展',
     badge: '生态',
     footer: 'Aether 能力扩展',
-    tagline: 'MCP 服务、Skills 技能、知识库、长期记忆、Agent 与自动化。',
+    tagline: 'MCP 服务、Skills 技能、知识库、记忆体、Agent 与自动化。',
     homeFile: 'ext-mcp.html'
   },
   {
@@ -252,10 +252,10 @@ export const pages = [
     id: 'ext-knowledge-memory',
     section: 'extensions',
     file: 'ext-knowledge-memory.html',
-    title: '知识库与长期记忆',
-    summary: '应用内资料库格式与 OCR 限制、会话附加范围，以及全局与会话双开关记忆图谱。',
+    title: '知识库与记忆体',
+    summary: '应用内资料库格式与 OCR 限制、会话附加范围，以及三态记忆体模式与知识图谱。',
     group: '工具与知识',
-    label: '知识库与记忆'
+    label: '知识库与记忆体'
   },
   {
     id: 'ext-agents-automation',

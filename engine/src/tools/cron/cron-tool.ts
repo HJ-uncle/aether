@@ -1,15 +1,16 @@
 import { randomUUID } from 'node:crypto'
 import type { Tool, ToolResult, JSONSchema } from '../../core/agent-context/index.js'
 import { cronService, cronCapabilities } from '../../scheduler/cron-service.js'
-import { summarizeCronSchedule } from '../../scheduler/cron-schedule.js'
+import { MIN_INTERVAL_SECONDS, summarizeCronSchedule } from '../../scheduler/cron-schedule.js'
 import type { CronJob, CreateCronJobInput, UpdateCronJobInput } from '../../storage/cron/index.js'
 import { createApprovedMutationTool } from '../management/approved-mutation.js'
 
 const schedule:JSONSchema={oneOf:[
-  {type:'object',additionalProperties:false,properties:{kind:{const:'once'},runAt:{type:'integer',minimum:0,description:'Epoch milliseconds to run once'},timeZone:{type:'string',description:'IANA time zone'}},required:['kind','runAt','timeZone']},
-  {type:'object',additionalProperties:false,properties:{kind:{const:'interval'},everyMinutes:{type:'integer',minimum:1},anchorAt:{type:'integer',minimum:0}},required:['kind','everyMinutes','anchorAt']},
+  {type:'object',additionalProperties:false,properties:{kind:{const:'once'},runAt:{type:'integer',minimum:0,description:'Epoch milliseconds to run once (second precision supported)'},timeZone:{type:'string',description:'IANA time zone'}},required:['kind','runAt','timeZone']},
+  {type:'object',additionalProperties:false,properties:{kind:{const:'interval'},everyMinutes:{type:'integer',minimum:1},anchorAt:{type:'integer',minimum:0,description:'Epoch milliseconds anchor (aligned to minute)'}},required:['kind','everyMinutes','anchorAt']},
+  {type:'object',additionalProperties:false,properties:{kind:{const:'interval'},everySeconds:{type:'integer',minimum:MIN_INTERVAL_SECONDS,description:`Seconds between runs (minimum ${MIN_INTERVAL_SECONDS})`},anchorAt:{type:'integer',minimum:0,description:'Epoch milliseconds anchor (aligned to second)'}},required:['kind','everySeconds','anchorAt']},
   {type:'object',additionalProperties:false,properties:{kind:{const:'calendar'},localTime:{type:'string',description:'HH:mm'},timeZone:{type:'string',description:'IANA time zone'},daysOfWeek:{type:'array',items:{type:'integer',minimum:0,maximum:6},minItems:1}},required:['kind','localTime','timeZone']},
-  {type:'object',additionalProperties:false,properties:{kind:{const:'legacy'},expression:{type:'string'},timeZone:{type:'string'}},required:['kind','expression','timeZone']}
+  {type:'object',additionalProperties:false,properties:{kind:{const:'legacy'},expression:{type:'string',description:'Five-field cron expression (minute hour day month weekday)'},timeZone:{type:'string'}},required:['kind','expression','timeZone']}
 ]}
 const configuration:JSONSchema={type:'object',additionalProperties:false,properties:{version:{const:2},schedule,
   target:{oneOf:[{type:'object',additionalProperties:false,properties:{kind:{const:'session'},sessionId:{type:'string'}},required:['kind','sessionId']},
@@ -35,7 +36,7 @@ function receipt(job:CronJob,operation:'created'|'updated'|'enabled'|'disabled')
 }
 const safe=async(action:()=>Promise<ToolResult>):Promise<ToolResult>=>{try{return await action()}catch(error){return {success:false,output:error instanceof Error?error.message:String(error)}}}
 export const cronTools:Tool[]=[
-  {name:'cron_capabilities',displayName:'自动化运行能力',description:'Check supported schedules, targets and background execution before creating an automation. If executionSupported=false, only explicitly paused plans (enabled:false) can be saved; never claim they will run. Manual test runs are user-initiated from the UI, not via AI tools.',
+  {name:'cron_capabilities',displayName:'自动化运行能力',description:'Check supported schedules, targets, currentTimeMs, minIntervalSeconds and background execution before creating an automation. If executionSupported=false, only explicitly paused plans (enabled:false) can be saved; never claim they will run. Manual test runs are user-initiated from the UI, not via AI tools.',
     parameters:{type:'object',additionalProperties:false,properties:{},required:[]},execute:async(_,ctx)=>{
       const capabilities=cronCapabilities()
       return {success:true,output:JSON.stringify({...capabilities,...(ctx.tenantId!=='default'?{executionSupported:false,reason:'tenant_dispatch_not_supported'}:{})})}
@@ -45,7 +46,7 @@ export const cronTools:Tool[]=[
   {name:'cron_preview',displayName:'预览定时规则',description:'Preview actual upcoming UTC occurrences without saving or running a task.',
     parameters:{type:'object',additionalProperties:false,properties:{schedule,after:{type:'integer',minimum:0},count:{type:'integer',minimum:1,maximum:20}},required:['schedule']},
     execute:args=>safe(async()=>({success:true,output:JSON.stringify(cronService.preview(args))}))},
-  createApprovedMutationTool<{version:1;tenantId:string;id:string;input:CreateCronJobInput}>({name:'cron_create',displayName:'创建定时任务',description:'先查看 cron_capabilities。创建定时任务；支持间隔、带时区日历规则和旧 cron。工作区目标要求已选项目；重复和错过的运行跳过。',
+  createApprovedMutationTool<{version:1;tenantId:string;id:string;input:CreateCronJobInput}>({name:'cron_create',displayName:'创建定时任务',description:`先查看 cron_capabilities（内含 currentTimeMs 和 minIntervalSeconds）。创建定时任务：支持 once（毫秒精度）、interval（everySeconds >= ${MIN_INTERVAL_SECONDS} 或 everyMinutes >= 1）、带时区 calendar 及 5 字段 legacy cron。schedule、target、notificationPolicy 必须放在 configuration 对象内；工作区目标要求已选项目；重复和错过的运行默认跳过。`,
     parameters:{type:'object',additionalProperties:false,properties,required:['name','message'],anyOf:[{required:['configuration']},{required:['cronExpr']}]},
     prepare:async(raw,ctx)=>({version:1,tenantId:ctx.tenantId,id:randomUUID(),input:await cronService.prepareCreate(ctx.tenantId,raw,{sessionId:ctx.sessionId,source:'tool'})}),
     preview:operation=>operation.input,
@@ -82,6 +83,10 @@ export const cronTools:Tool[]=[
     preview:operation=>operation.before,
     apply:async(operation,ctx)=>{
       if(!await cronService.delete(ctx.tenantId,operation.id,operation.before.revision,ctx.signal))throw new Error('Automation no longer exists')
-      return {success:true,status:'succeeded',output:'Automation deleted',metadata:{resourceChange:{kind:'automation',action:'delete',id:operation.id}}}
+      const before=operation.before
+      const snapshot={name:before.name,scheduleSummary:summarizeCronSchedule(before.configuration.schedule),scheduleKind:before.configuration.schedule.kind,targetKind:before.configuration.target.kind}
+      return {success:true,status:'succeeded',metadata:{resourceChange:{kind:'automation',action:'delete',id:operation.id}},
+        output:JSON.stringify({automationReceipt:{kind:'automation',schemaVersion:2,jobId:operation.id,operation:'deleted',status:'deleted',snapshot},
+          summary:`已删除 ${snapshot.name} · ${snapshot.scheduleSummary}`,deleted:true,snapshot})}
     }})
 ]

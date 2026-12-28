@@ -1804,6 +1804,14 @@
   align-items: flex-end;
   gap: 6px;
 }
+.work-message__source {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  line-height: 1.2;
+  color: var(--fg-muted);
+}
 .work-message__attachments {
   display: flex;
   flex-wrap: wrap;

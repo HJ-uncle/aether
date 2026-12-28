@@ -176,4 +176,52 @@ describe('MCP model tool loading', () => {
     await registerMCPTools(registry, undefined, [server], undefined, undefined, undefined, undefined, { pool })
     expect(registry.listForRequest().map(tool => tool.name)).toEqual(tools.map(tool => tool.name))
   })
+
+  it('matches disabledTools against raw MCP tool names without hiding normalized siblings', () => {
+    const registry = new ToolRegistry()
+    const makeAdapter = (name: string): Tool => ({
+      name,
+      description: name,
+      parameters: { type: 'object', properties: {} },
+      source: 'mcp:my.srv',
+      execute: vi.fn(async () => ({ success: true, output: 'ok' })),
+    })
+    const entry = {
+      serverId: 'my.srv',
+      registryBinding: {
+        registry,
+        disabledTools: ['fs.read'],
+        eagerLimit: Number.POSITIVE_INFINITY,
+        registeredTools: new Map(),
+      },
+    } as never
+
+    // With raw definitions: blocks exact raw "fs.read" only, keeps sibling "fs_read"
+    const bound = pool.reconcileAdapterTools(
+      entry,
+      [makeAdapter('mcp_my_srv_fs_read'), makeAdapter('mcp_my_srv_fs_read_v2')],
+      [
+        { name: 'fs.read', description: 'dotted', inputSchema: { type: 'object' } },
+        { name: 'fs_read', description: 'underscore', inputSchema: { type: 'object' } },
+      ],
+    )
+    expect(bound).toEqual(['mcp_my_srv_fs_read_v2'])
+
+    // Without raw definitions (prebuilt fallback): normalized disabled entry still matches
+    const registry2 = new ToolRegistry()
+    const entry2 = {
+      serverId: 'my.srv',
+      registryBinding: {
+        registry: registry2,
+        disabledTools: ['fs.delete'],
+        eagerLimit: Number.POSITIVE_INFINITY,
+        registeredTools: new Map(),
+      },
+    } as never
+    const fallbackBound = pool.reconcileAdapterTools(entry2, [
+      makeAdapter('mcp_my_srv_fs_delete'),
+      makeAdapter('mcp_my_srv_fs_list'),
+    ])
+    expect(fallbackBound).toEqual(['mcp_my_srv_fs_list'])
+  })
 })

@@ -18,6 +18,7 @@ import { canonicalAdmissionBody } from '../root-admission/index.js'
 import { ensureSessionToolkitsSchema, persistSessionToolkits } from '../session/toolkits.js'
 import { publicPending, publicPermissionText } from '../../core/stream-pipeline/public-pending.js'
 import { SOURCE_CHANGE_CHOICES, SOURCE_WRITE_CHANGE_CHOICES } from '../../runtime/source-change-protocol.js'
+import { isMemoryChangePendingAction, resolveMemoryChangeChoice } from '../../middleware/memory/explicit-service.js'
 import { APPROVE_NPM_BUILD, offersNpmBuildApproval } from '../../runtime/npm-build-approval.js'
 import { markedPluginRootProvenance } from '../root-admission/plugin-owner.js'
 import { ensureRootContinuationSchema, bindRootAdmissionSubject, assertRootContinuationSubject, lookupRootContinuation, prepareContinuationAttempt, validateContinuationTarget,
@@ -1001,6 +1002,7 @@ export class RootRunStore {
         throw Object.assign(new Error('Waiting execution has been cancelled'), { statusCode: 409 })
       const sourcePendingAction = pending.pendingAction
       const sourceAction = sourcePendingAction?.type === 'source_change'
+      const memoryChangeAction = sourcePendingAction?.type === 'memory_change'
       const rawSourceChoices = sourceAction && Array.isArray(sourcePendingAction.choices) ? sourcePendingAction.choices : undefined
       const allowedSourceChoices = sourcePendingAction?.phase === 'write' ? SOURCE_WRITE_CHANGE_CHOICES : SOURCE_CHANGE_CHOICES
       const canonicalSourceChoices = rawSourceChoices && rawSourceChoices.length > 0 && rawSourceChoices.length <= allowedSourceChoices.length &&
@@ -1009,11 +1011,21 @@ export class RootRunStore {
       const sourceChoices = sourceAction && canonicalSourceChoices ? rawSourceChoices as typeof SOURCE_CHANGE_CHOICES[number][] : undefined
       if (sourceAction && (!['build', 'write'].includes(String(sourcePendingAction.phase)) || !canonicalSourceChoices)) throw Object.assign(new Error('Invalid source-change choices'), { statusCode: 400 })
       if (sourceAction && pending.kind !== 'permission') throw Object.assign(new Error('Source-change requests must be permission interactions'), { statusCode: 400 })
+      if (memoryChangeAction && (!isMemoryChangePendingAction(sourcePendingAction) || pending.kind !== 'permission')) {
+        throw Object.assign(new Error('Invalid memory-change confirmation request'), { statusCode: 400 })
+      }
       if (pending.kind === 'permission') {
         const npmBuild = output === APPROVE_NPM_BUILD && pending.options?.includes(output) &&
           offersNpmBuildApproval(pending.toolName, pending.pendingAction)
-        const valid = sourceChoices ? sourceChoices.includes(output as typeof SOURCE_CHANGE_CHOICES[number]) : output === 'approved' || output === 'rejected' || npmBuild
-        if (!valid) throw Object.assign(new Error(sourceChoices ? 'Source-change answer must be one of the offered choices' : 'Approval answer must be approved or rejected'), { statusCode: 400 })
+        const memoryChoiceValid = memoryChangeAction && resolveMemoryChangeChoice(sourcePendingAction, output) !== undefined
+        const valid = memoryChangeAction
+          ? memoryChoiceValid
+          : sourceChoices ? sourceChoices.includes(output as typeof SOURCE_CHANGE_CHOICES[number]) : output === 'approved' || output === 'rejected' || npmBuild
+        if (!valid) throw Object.assign(new Error(
+          memoryChangeAction ? 'Memory-change answer must be one of the offered choices'
+            : sourceChoices ? 'Source-change answer must be one of the offered choices'
+            : 'Approval answer must be approved or rejected',
+        ), { statusCode: 400 })
       }
       const previousAttemptId = stored.attemptId, previousAttempt = JSON.stringify(this.public(stored))
       pending.status = 'answered'; pending.output = output

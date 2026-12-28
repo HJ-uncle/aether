@@ -647,7 +647,7 @@ export async function conversationRoutes(fastify: FastifyInstance) {
       () => selectMessages(tenantId, sessionId, messageId), async (messages, _interrupted, orphanedChildren) => {
         orphanedChildren.push(...await removeChildRuns(tenantId, sessionId, messageIds(messages)))
         if (messages[0].conversationId) await rootRunStore.deleteTurns(tenantId, sessionId, [messages[0].conversationId])
-        await history.deleteMessage(messageId, tenantId)
+        await history.deleteMessage(messageId, tenantId, sessionId)
         return true
       })
     if (removed === null) return reply.code(404).send(fail(40400, 'Message not found in this session'))
@@ -746,7 +746,7 @@ export async function conversationRoutes(fastify: FastifyInstance) {
         if (targetRun?.userMessageId !== messageId && messages[0].conversationId) completeTurns.delete(messages[0].conversationId)
         orphanedChildren.push(...await removeChildRuns(tenantId, sessionId, messageIds(messages), completeTurns))
         await history.deleteMessagesAfterId(target.dbId, sessionId, tenantId)
-        await history.deleteMessage(messageId, tenantId)
+        await history.deleteMessage(messageId, tenantId, sessionId)
         await rootRunStore.deleteTurns(tenantId, sessionId, [...turnIds])
         return true
       })

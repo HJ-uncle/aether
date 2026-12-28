@@ -81,6 +81,31 @@ describe('automation toolkit durable mutations', () => {
     expect(await fixture.jobs.getById(job.id, 'default')).toMatchObject({ enabled: false })
   })
 
+  it('returns a structured deletion snapshot receipt so deleted jobs remain identifiable in history', async () => {
+    const job = await fixture.jobs.create('default', { name: '待删除周报', message: '整理本周进度', configuration })
+    const remove = { id: job.id }
+    const waiting = await tool('cron_delete').execute(remove, ctx())
+    expect(waiting.needsConfirmation).toBe(true)
+    const deleted = await tool('cron_delete').execute(remove, approved('cron_delete', remove, waiting))
+    expect(deleted.success).toBe(true)
+    expect(JSON.parse(deleted.output)).toMatchObject({
+      deleted: true,
+      automationReceipt: {
+        kind: 'automation',
+        schemaVersion: 2,
+        jobId: job.id,
+        operation: 'deleted',
+        status: 'deleted',
+        snapshot: {
+          name: '待删除周报',
+          scheduleKind: 'calendar',
+          targetKind: 'standalone',
+        },
+      },
+    })
+    expect(await fixture.jobs.getById(job.id, 'default')).toBeNull()
+  })
+
   it('reports unsupported tenant dispatch and refuses activation while allowing a paused draft', async () => {
     const capabilities = await tool('cron_capabilities').execute({}, ctx('other'))
     expect(JSON.parse(capabilities.output)).toMatchObject({ executionSupported: false, manualRun: true })

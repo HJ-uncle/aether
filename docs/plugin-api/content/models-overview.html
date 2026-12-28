@@ -150,26 +150,22 @@
     </tr>
     <tr>
       <td>下一步建议</td>
-      <td>「设置 → 基础 → 引擎管理 → 会话显示」打开「下一步建议」</td>
+      <td>「设置 → 基础 → 对话与执行 → 会话显示与交互」打开「下一步建议」</td>
       <td>轻任务 &gt; 当前会话 &gt; 默认对话</td>
-      <td>固定 <code>temperature: 0</code>、最大输出 2048 token，参考最近 5 轮对话。</td>
+      <td>自动生成 <code>temperature: 0</code>、手动重新生成 <code>0.4</code>，输出上限 2048 token。</td>
     </tr>
     <tr>
       <td>视觉代理（看图）</td>
-      <td>AI 读图且当前主对话模型无视觉能力时自动调用</td>
-      <td>界面「轻任务」 &gt; <code class="code-wrap">VISION_PROXY_MODEL</code></td>
-      <td>要求所选模型具备视觉能力；未配或无视觉能力时回退 OCR。</td>
+      <td>AI 读图且当前主对话模型无视觉能力时（仅自动模式）尝试调用</td>
+      <td>界面「轻任务」</td>
+      <td>要求所选模型具备视觉能力；未配或调用失败时明确报错（无自动 OCR 回退）。</td>
     </tr>
   </tbody>
 </table>
 
 <div class="callout">
-  <p class="callout__title">视觉代理（看图理解）：界面与配置双路径及优先级</p>
-  <ul>
-    <li><strong>推荐界面配置</strong>：在「设置 → 工作区 → 模型 → 按用途指派 → 轻任务」选一个具备视觉能力的对话模型，立即生效。</li>
-    <li><strong>备选配置文件 / 环境变量</strong>：在 <code>~/.aether/aether.json</code> 的 <code>env</code> 块写入 <code>"VISION_PROXY_MODEL": "模型ID"</code>（或 <code>"模型ID:供应商"</code>），或写入项目 <code>.env</code> / 系统环境变量，重启引擎生效。</li>
-    <li><strong>优先级与注意</strong>：<strong>界面「轻任务」优先于 <code>VISION_PROXY_MODEL</code></strong>。只要你在界面手动选了轻任务模型，即使该模型不支持看图，系统也<strong>不会</strong>再回退读取 <code>VISION_PROXY_MODEL</code>，而是直接提示改用 OCR 文字识别；两者均未提供视觉模型时同样回退 OCR。</li>
-  </ul>
+  <p class="callout__title">视觉代理（看图理解）：仅读取界面「轻任务」配置</p>
+  <p>在「设置 → 工作区 → 模型 → 按用途指派 → 轻任务」选择具备视觉能力的对话模型，立即生效；不再读取旧的 <code>VISION_PROXY_MODEL</code> 环境变量。未配置或所选模型无视觉能力时将直接提示错误。</p>
 </div>
 
 <div class="callout callout--pitfall">
@@ -187,7 +183,7 @@
   }
 }</code></pre>
 
-<p>长期记忆的语义检索使用向量嵌入模型（知识库采用全文关键词检索，不依赖向量嵌入），桌面端暂未提供图形配置页，需在项目 <code>.env</code> 或系统环境变量中配置（<code>EMBEDDING_BASE_URL</code> 也允许写入 <code>aether.json</code>）。<strong>所有密钥类变量（如 <code>EMBEDDING_API_KEY</code>）严禁写入 <code>aether.json</code>。</strong></p>
+<p>记忆体的语义检索使用向量嵌入模型（知识库采用全文关键词检索，不依赖向量嵌入），桌面端暂未提供图形配置页，需在项目 <code>.env</code> 或系统环境变量中配置（<code>EMBEDDING_BASE_URL</code> 也允许写入 <code>aether.json</code>）。<strong>所有密钥类变量（如 <code>EMBEDDING_API_KEY</code>）严禁写入 <code>aether.json</code>。</strong></p>
 
 <pre><code class="language-ini">EMBEDDING_BASE_URL=https://api.openai.com/v1
 EMBEDDING_MODEL=text-embedding-3-small
@@ -244,7 +240,7 @@ EMBEDDING_SEND_DIMENSIONS=false</code></pre>
   </tbody>
 </table>
 
-<p>改完配置文件或环境变量后，在「设置 → 基础 → 引擎管理 → 当前连接 → 连接详情」点「重启引擎」生效。向量检索详见<a href="ext-knowledge-memory.html">知识库与长期记忆</a>，完整配置层级见<a href="config-hierarchy.html">配置层级</a>与<a href="config-env-cli.html">环境变量与启动参数</a>。</p>
+<p>改完配置文件或环境变量后，在「设置 → 基础 → 引擎管理 → 当前连接 → 连接详情」点「重启引擎」生效。向量检索详见<a href="ext-knowledge-memory.html">知识库与记忆体</a>，完整配置层级见<a href="config-hierarchy.html">配置层级</a>与<a href="config-env-cli.html">环境变量与启动参数</a>。</p>
 
 <h2 id="subagent-routing">子代理六级路由与并发上限</h2>
 <p>主会话派发子代理执行并行调研、批量修改或专项审查时，子代理最终使用的对话模型按以下 6 级优先级从高到低依次解析，命中第一项有效配置即生效：</p>
@@ -268,7 +264,7 @@ EMBEDDING_SEND_DIMENSIONS=false</code></pre>
 <p>子代理运行时还受两项资源上限约束：</p>
 <ul>
   <li><strong>有效上下文窗口</strong>：同时受全局上下文预算、父会话窗口与子模型窗口约束（取较小值），避免突破任一侧上限。</li>
-  <li><strong>子代理并发数量上限</strong>：在「设置 → 工作区 → 模型 → 子代理执行 → 子代理并发数量」调整。下拉预设提供 <code>1 个</code> 至 <code>16 个</code>（默认 <code>5 个（默认）</code>），选择后<strong>立即热生效</strong>，调低上限不会中断正在运行的子代理。</li>
+  <li><strong>子代理并发数量上限</strong>：在「设置 → 基础 → 对话与执行 → 高级执行策略 → 子代理并发数量」调整。下拉预设提供 <code>1 个</code> 至 <code>16 个</code>（默认 <code>5 个（默认）</code>），选择后<strong>立即热生效</strong>，调低上限不会中断正在运行的子代理。</li>
   <li><strong>持久化边界</strong>：桌面端<strong>不支持</strong>通过环境变量或 <code>aether.json</code> 持久化该并发上限；修改仅在当前引擎运行期间有效，重启引擎或应用后恢复为默认 <strong>5</strong> 个。</li>
 </ul>
 

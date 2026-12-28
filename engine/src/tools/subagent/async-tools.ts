@@ -26,8 +26,9 @@ function page(args: Record<string, unknown>): { cursor?: string; limit?: number 
 }
 const MAX_SUBAGENT_WAIT_MS = 3_600_000
 function timeout(value: unknown): number | undefined {
-  if (value !== undefined && (!Number.isSafeInteger(value) || Number(value) < 0 || Number(value) > MAX_SUBAGENT_WAIT_MS)) throw new Error(`Wait timeout must be 0..${MAX_SUBAGENT_WAIT_MS} ms`)
-  return value as number | undefined
+  if (value === undefined || value === null) return undefined
+  if (!Number.isSafeInteger(value) || Number(value) < 0 || Number(value) > MAX_SUBAGENT_WAIT_MS) throw new Error(`Wait timeout must be 0..${MAX_SUBAGENT_WAIT_MS} ms`)
+  return value as number
 }
 async function canonical(ctx: AgentContext) {
   if (!ctx.executionOwner) throw new Error('A canonical execution owner is required')
@@ -62,20 +63,45 @@ const batchCancelParameters = { type: 'object', properties: {
 }, additionalProperties: false }
 
 function parseTargetSelector(args: Record<string, unknown>, label: string): { mode: 'single'; runId: string } | { mode: 'many'; runIds: string[] } | { mode: 'all' } {
-  const hasRunId = args.runId !== undefined
-  const hasRunIds = args.runIds !== undefined
-  const hasAll = args.all !== undefined
-  const count = Number(hasRunId) + Number(hasRunIds) + Number(hasAll)
-  if (count !== 1) throw new Error(`Provide exactly one of runId, runIds, or all:true for ${label}`)
+  if (args.runId !== undefined && args.runId !== null && typeof args.runId !== 'string') {
+    throw new Error('runId must be a nonempty string')
+  }
+  if (args.runIds !== undefined && args.runIds !== null && !Array.isArray(args.runIds)) {
+    throw new Error('runIds must contain 1..8 unique nonempty IDs')
+  }
+  if (args.all !== undefined && args.all !== null && typeof args.all !== 'boolean') {
+    throw new Error('all must be true when provided')
+  }
+  // Treat empty placeholders (null / blank string / [] / all:false alongside another target) as omitted.
+  const hasRunId = typeof args.runId === 'string' && args.runId.trim().length > 0
+  const hasRunIds = Array.isArray(args.runIds) && args.runIds.length > 0
+  const hasAll = args.all === true
+  const activeCount = Number(hasRunId) + Number(hasRunIds) + Number(hasAll)
+  if (activeCount === 0) {
+    if (args.all === false && args.runId === undefined && args.runIds === undefined) {
+      throw new Error('all must be true when provided')
+    }
+    if (Array.isArray(args.runIds) && args.runIds.length === 0 && args.runId === undefined && args.all === undefined) {
+      throw new Error('runIds must contain 1..8 unique nonempty IDs')
+    }
+    throw new Error(`Provide exactly one of runId, runIds, or all:true for ${label}`)
+  }
   if (hasAll) {
-    if (args.all !== true) throw new Error('all must be true when provided')
+    if (hasRunId || hasRunIds) throw new Error(`Provide exactly one of runId, runIds, or all:true for ${label}`)
     return { mode: 'all' }
   }
-  if (hasRunId) return { mode: 'single', runId: text(args.runId, 'runId') }
-  if (!Array.isArray(args.runIds) || args.runIds.length < 1 || args.runIds.length > 8) throw new Error('runIds must contain 1..8 unique nonempty IDs')
-  const runIds = (args.runIds as unknown[]).map(value => text(value, 'runIds item'))
-  if (new Set(runIds).size !== runIds.length) throw new Error('runIds must contain unique IDs')
-  return { mode: 'many', runIds }
+  if (hasRunIds) {
+    const rawIds = args.runIds as unknown[]
+    if (rawIds.length > 8) throw new Error('runIds must contain 1..8 unique nonempty IDs')
+    const runIds = rawIds.map(value => text(value, 'runIds item'))
+    if (new Set(runIds).size !== runIds.length) throw new Error('runIds must contain unique IDs')
+    if (hasRunId) {
+      const singleId = text(args.runId, 'runId')
+      if (!runIds.includes(singleId)) throw new Error(`Provide exactly one of runId, runIds, or all:true for ${label}`)
+    }
+    return { mode: 'many', runIds }
+  }
+  return { mode: 'single', runId: text(args.runId, 'runId') }
 }
 
 async function formatObservationReceipt(
@@ -129,11 +155,16 @@ export const subagentSendTool: Tool = {
 export async function sendAgentMessage(raw: unknown, ctx: AgentContext, collaborationKind: 'progress' | 'final'): Promise<ToolResult> {
     ctx.signal?.throwIfAborted()
     const args = argsOnly(raw, ['recipientParticipantId', 'runId', 'message', 'requestKey'])
-    const hasParticipant = typeof args.recipientParticipantId === 'string' ? args.recipientParticipantId.trim().length > 0 : args.recipientParticipantId !== undefined
-    const hasRunId = typeof args.runId === 'string' ? args.runId.trim().length > 0 : args.runId !== undefined
+    const hasParticipant = args.recipientParticipantId !== undefined && args.recipientParticipantId !== null
+      && (typeof args.recipientParticipantId !== 'string' || args.recipientParticipantId.trim().length > 0)
+    const hasRunId = args.runId !== undefined && args.runId !== null
+      && (typeof args.runId !== 'string' || args.runId.trim().length > 0)
     if (hasParticipant && hasRunId) throw new Error('Provide either recipientParticipantId or runId, not both')
     const message = text(args.message, 'message')
-    const requestKey = text(args.requestKey ?? ctx.currentToolCallId, 'requestKey')
+    const rawRequestKey = args.requestKey === null || (typeof args.requestKey === 'string' && !args.requestKey.trim())
+      ? undefined
+      : args.requestKey
+    const requestKey = text(rawRequestKey ?? ctx.currentToolCallId, 'requestKey')
     const rootSessionId = ctx.rootSessionId ?? ctx.sessionId
     const isChild = Boolean(ctx.parentSessionId && ctx.sessionId !== rootSessionId)
     const senderParticipantId = isChild ? `child:${ctx.sessionId}` : `root:${ctx.rootRunId ?? ctx.runId ?? ctx.sessionId}`

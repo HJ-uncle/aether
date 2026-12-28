@@ -547,6 +547,7 @@ export class EngineQueueGateway implements QueueDispatchGateway {
       else if (envelope.thinking.kind === 'on') body.thinkingMode = true
       else if (envelope.thinking.kind === 'effort') body.thinkingMode = envelope.thinking.effort
       if (envelope.memory.kind === 'override') body.memoryScope = envelope.memory.scope
+      body.memoryPolicyVersion = 1
     }
     if (envelope.imageGenerationModelRef) body.imageGenerationModelRef = envelope.imageGenerationModelRef
     if (envelope.videoGenerationModelRef) body.videoGenerationModelRef = envelope.videoGenerationModelRef

@@ -17,6 +17,10 @@ import { finalResults } from '../../../../storage/results/index.js'
 import { sessionMediaAssets } from '../../../../storage/media-assets/index.js'
 import { WorkspaceManager, workspaceManager } from '../../../../workspace/index.js'
 import type { FinalResult } from '../../../../core/final-result.js'
+import { closeMemoryDb, initMemoryDb } from '../../../../storage/memory/db.js'
+import { MEMORY_SCHEMA } from '../../../../storage/memory/schema.js'
+import { SQLiteMemoryManager } from '../../../../storage/memory/memory-manager.js'
+import { getSessionMemorySettings, setMemoryPolicyPreferences, setSessionMemoryEnabled } from '../../../../storage/memory/settings.js'
 
 const mocks = vi.hoisted(() => ({
   abort: vi.fn(),
@@ -114,6 +118,7 @@ describe.each(['jsonl', 'sqlite'] as const)('POST /conversation/fork (%s backend
     clearSecurityMode(tenantId, sourceSessionId)
     try { workspaceManager.clearBinding({ tenantId, sessionId: sourceSessionId }) } catch { /* ignore */ }
     await app?.close()
+    await closeMemoryDb()
     if (db) expect((await db.closeWithReceipt()).healthy).toBe(true)
     vi.restoreAllMocks()
     vi.unstubAllEnvs()
@@ -1040,5 +1045,48 @@ describe.each(['jsonl', 'sqlite'] as const)('POST /conversation/fork (%s backend
     expect(await history.getFullHistory({ tenantId, sessionId: targetSessionId })).toHaveLength(0)
     expect(await rootRunStore.list(tenantId, targetSessionId)).toHaveLength(0)
     expect(await forkLineageStore.getOrigin(tenantId, targetSessionId)).toBeNull()
+  })
+
+  it('inherits auto-mode session override on fork, skips paused overrides in explicit/off modes, and never copies explicit memories', async () => {
+    await initMemoryDb(MEMORY_SCHEMA)
+    const memManager = new SQLiteMemoryManager()
+    await setMemoryPolicyPreferences(tenantId, { mode: 'auto', sessionDefaultEnabled: true })
+    await setSessionMemoryEnabled(tenantId, sourceSessionId, false, { allowPolicyMode: true })
+    await memManager.createExplicitNode({ type: 'preference', summary: 'Source-only explicit rule' }, { tenantId, scope: 'session', sessionId: sourceSessionId })
+
+    const t1 = await seedCompletedTurn({ userText: 'Fork with memory policy', assistantText: 'Ready', createdAt: 1_700_000_000_000 })
+    const autoTarget = `fork-auto-${randomUUID()}`
+    const autoRes = await app.inject({
+      method: 'POST',
+      url: '/conversation/fork',
+      payload: { sourceSessionId, targetSessionId: autoTarget, anchorMessageId: t1.run.assistantMessageId },
+    })
+    expect(autoRes.statusCode, autoRes.body).toBe(201)
+    expect((await getSessionMemorySettings(tenantId, autoTarget)).sessionOverride).toBe(false)
+    expect(await memManager.countNodes({}, { tenantId, scope: 'session', sessionId: autoTarget })).toBe(0)
+
+    // In explicit mode, paused overrides are not copied and fork still succeeds cleanly.
+    await setMemoryPolicyPreferences(tenantId, { mode: 'explicit' })
+    const explicitTarget = `fork-explicit-${randomUUID()}`
+    const explicitRes = await app.inject({
+      method: 'POST',
+      url: '/conversation/fork',
+      payload: { sourceSessionId, targetSessionId: explicitTarget, anchorMessageId: t1.run.assistantMessageId },
+    })
+    expect(explicitRes.statusCode, explicitRes.body).toBe(201)
+    expect((await getSessionMemorySettings(tenantId, explicitTarget)).sessionOverride).toBeNull()
+    expect(await memManager.countNodes({}, { tenantId, scope: 'session', sessionId: explicitTarget })).toBe(0)
+
+    // When server disables memory, fork still succeeds without touching memory settings.
+    vi.stubEnv('ENABLE_LONG_TERM_MEMORY', 'false')
+    const disabledTarget = `fork-disabled-${randomUUID()}`
+    const disabledRes = await app.inject({
+      method: 'POST',
+      url: '/conversation/fork',
+      payload: { sourceSessionId, targetSessionId: disabledTarget, anchorMessageId: t1.run.assistantMessageId },
+    })
+    expect(disabledRes.statusCode, disabledRes.body).toBe(201)
+    vi.stubEnv('ENABLE_LONG_TERM_MEMORY', undefined)
+    expect((await getSessionMemorySettings(tenantId, disabledTarget)).sessionOverride).toBeNull()
   })
 })

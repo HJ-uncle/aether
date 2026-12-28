@@ -318,6 +318,7 @@ export function remoteRequestError(mode: 'embedded' | 'remote', method: string, 
   if (method === 'POST' && /^\/api\/v1\/(security\/(?:policies(?:\/reset)?|network-policy\/reset)|changes\/(keep-all|keep-many)|codegraph\/(?:index|activate|auto|sync)|lsp\/diagnose)$/.test(pathname)) return null
   if (method === 'POST' && pathname === '/api/v1/lsp/request') return null
   if (method === 'PUT' && /^\/api\/v1\/(knowledge\/(documents|bases)\/[a-zA-Z0-9_-]+|mcp\/servers\/[a-zA-Z0-9_-]+)$/.test(pathname)) return null
+  if (method === 'POST' && /^\/api\/v1\/memory\/nodes\/[a-zA-Z0-9_.:-]+\/promote$/.test(pathname)) return null
   if (method === 'PUT' && /^\/api\/v1\/memory\/(settings|[a-zA-Z0-9_.:-]+)$/.test(pathname)) return null
   if (method === 'PUT' && /^\/api\/v1\/cron\/[a-zA-Z0-9_-]+$/.test(pathname)) return null
   if (method === 'PATCH' && /^\/api\/v1\/(mcp\/servers|skills)\/[a-zA-Z0-9_-]+$/.test(pathname)) return null

@@ -226,6 +226,8 @@ export interface ChatMessage {
   childSenderId?: string
   planStepId?: string
   collaborationOrigin?: import('./peer-delivery-origin').PeerDeliveryOrigin
+  /** Read-only source metadata attached by the engine for automation-triggered turns. */
+  automationTrigger?: import('@renderer/features/conversation/shared/automation-trigger').AutomationTrigger
   /** A supplied attachment could not be displayed; the message itself remains. */
   attachmentUnavailable?: boolean
 }
@@ -437,7 +439,8 @@ export function useChat(): {
     requestId: string,
     values: string[],
     options: Pick<SendOptions, 'sessionId' | 'model' | 'workspacePaths' | 'workspaceRoot' | 'workspaceBindingEpoch'> &
-      Partial<Pick<SendOptions, 'thinkingMode' | 'subagentModel' | 'utilityModel'>>
+      Partial<Pick<SendOptions, 'thinkingMode' | 'subagentModel' | 'utilityModel'>>,
+    onAccepted?: () => void
   ) => Promise<void>
   /** Recheck the selected durable request before a related UI side effect. */
   assertPendingResponse: (requestId: string, sessionId: string, runId: string) => void
@@ -815,6 +818,7 @@ export function useChat(): {
   const activeRunIdRef = useRef<string | null>(null)
   const optimisticIdsRef = useRef<{ userId?: string; assistantId?: string }>({})
   const answeringRef = useRef(new Set<string>())
+  const responseAcceptedRef = useRef<{ streamId: string | null; notify: () => void } | null>(null)
   const approvalRefreshRef = useRef<{ sessionId: string; source: number } | null>(null)
   const historyRequestRef = useRef(0)
   const recoveryAbortRef = useRef<AbortController | null>(null)
@@ -1307,6 +1311,12 @@ export function useChat(): {
     const off = engine.onStreamEvent((event: StreamEvent) => {
       // Reject before ingesting child/job snapshots; IDs can collide across engines.
       if (sourceRef.current !== getEngineSource() || event.streamId !== activeStreamRef.current) return
+      if (responseAcceptedRef.current && event.type !== 'error' &&
+        (responseAcceptedRef.current.streamId === null || responseAcceptedRef.current.streamId === event.streamId)) {
+        const accepted = responseAcceptedRef.current
+        responseAcceptedRef.current = null
+        accepted.notify()
+      }
       // Snapshot controls do not consume a cursor. Verify data ownership before
       // admitting it to either the root reducer or a shared child store.
       if (event.type !== 'snapshot-required') {
@@ -2580,7 +2590,8 @@ export function useChat(): {
       requestId: string,
       values: string[],
       options: Pick<SendOptions, 'sessionId' | 'model' | 'workspacePaths' | 'workspaceRoot' | 'workspaceBindingEpoch'> &
-        Partial<Pick<SendOptions, 'thinkingMode' | 'subagentModel' | 'utilityModel'>>
+        Partial<Pick<SendOptions, 'thinkingMode' | 'subagentModel' | 'utilityModel'>>,
+      onAccepted?: () => void
     ) => {
       const source = getEngineSource()
       assertEngineSource(renderSource)
@@ -2606,6 +2617,8 @@ export function useChat(): {
       setStreaming(true)
       let responseStreamId: string | null = null
       let responseScope: RecoveryScope | null = null
+      const acceptedTracker = onAccepted ? { streamId: null as string | null, notify: onAccepted } : null
+      if (acceptedTracker) responseAcceptedRef.current = acceptedTracker
       try {
         // The engine restores the original model/workspace and acknowledges the request before UI marks it answered.
         const response = runStream({
@@ -2617,9 +2630,15 @@ export function useChat(): {
             : {})
         })
         responseStreamId = activeStreamRef.current
+        if (acceptedTracker) acceptedTracker.streamId = responseStreamId
         responseScope = recoveryScope(options.sessionId)
         await response
+        if (acceptedTracker && responseAcceptedRef.current === acceptedTracker) {
+          responseAcceptedRef.current = null
+          acceptedTracker.notify()
+        }
       } catch (error) {
+        if (acceptedTracker && responseAcceptedRef.current === acceptedTracker) responseAcceptedRef.current = null
         if (source !== getEngineSource() || (responseScope && !scopeIsCurrent(responseScope)) || viewSessionRef.current !== options.sessionId ||
           (activeStreamRef.current !== null && activeStreamRef.current !== responseStreamId)) return
         answeringRef.current.delete(key)

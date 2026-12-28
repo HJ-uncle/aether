@@ -9,7 +9,7 @@
   </ul>
 </div>
 
-<p>打开「设置 → 工作区 → 模型」（或按 <code>Ctrl+Shift+M</code>，也可从顶部菜单「设置 → AI 与工具 → 模型」或输入区模型选择器底部「管理模型…」进入），点击「添加模型」即可逐条配置对话与多模态模型连接。</p>
+<p>打开「设置 → 工作区 → 模型」（或按 <code>Ctrl+Shift+M</code>），点击「添加模型」逐条配置。开启账户认证时，模型增改删需要 <code>admin</code> 或 <code>tenant-admin</code> 角色。</p>
 
 <h2 id="builtin-providers">内置供应商与本地 Ollama</h2>
 <p>在「添加模型 → 基本信息」中，先选择「模型类型」（对话 / 图像 / 视频 / 音频），再从「供应商」下拉菜单选择内置预设：</p>
@@ -121,9 +121,9 @@
 </table>
 
 <div class="callout">
-  <p class="callout__title">单条接入与批量导入</p>
-  <p>接入 Gemini 原生服务时，「供应商」选「自定义」，「API 格式」选「Google / Gemini」；接入提供 Responses 接口的服务时，格式选「OpenAI Responses」。按服务方说明填写接口地址、模型 ID 和凭据，再点「测试连接」。</p>
-  <p>已有网关 JSON 或 Codex <code>config.toml</code> 时，仍可用<a href="models-gateway.html">「导入网关」批量配置</a>。</p>
+  <p class="callout__title">单条接入、Gemini 兼容与批量导入</p>
+  <p>接入 Gemini 原生服务时，「供应商」选「自定义」，「API 格式」选「Google / Gemini」；引擎会自动适配常见工具参数 Schema（如联合类型、空值、<code>oneOf</code> 等，复杂工具仍建议实测）。</p>
+  <p>已有网关 JSON 或 Codex <code>config.toml</code> 时，可用<a href="models-gateway.html">「导入网关」批量配置</a>。</p>
 </div>
 
 <h2 id="chat-capabilities-and-params">对话模型能力开关与运行参数</h2>
@@ -269,10 +269,10 @@
 </ul>
 
 <div class="callout callout--pitfall">
-  <p class="callout__title">仅这 3 种修改接口地址场景要求重填凭证</p>
+  <p class="callout__title">修改接口地址与自定义请求头限制</p>
   <ul>
-    <li><strong>强制重填凭证（仅 3 种情况）</strong>：① 通过「复制」新建副本并修改了接口地址；② 修改接口地址后直接点「测试连接」；③ 含自定义请求头的 Images API 图像模型修改了接口地址。</li>
-    <li><strong>可留空沿用原密钥</strong>：普通无自定义请求头的对话、视频或音频模型，直接「编辑 → 修改接口地址 → 保存」时可留空 API Key 沿用原密钥，但会重置连接验证状态。</li>
+    <li><strong>强制重填凭证</strong>：① 复制副本并修改地址；② 改址后直接点「测试连接」；③ 含自定义请求头的<strong>对话模型或 Images API 图像模型</strong>修改接口地址（须重填或移除原头，沿用旧 Key 同样受限）。</li>
+    <li><strong>可留空沿用原密钥</strong>：无自定义请求头的普通模型直接「编辑 → 改址 → 保存」可留空 Key 沿用原密钥，但会重置验证状态。</li>
   </ul>
 </div>
 

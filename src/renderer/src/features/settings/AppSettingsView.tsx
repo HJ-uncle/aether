@@ -200,10 +200,10 @@ const SECTIONS: Section[] = [
   },
   {
     id: 'knowledge-memory',
-    label: '知识与记忆',
+    label: '知识与记忆体',
     icon: 'brain',
     group: '高级',
-    description: '管理知识库文档、长期记忆与项目代码索引。',
+    description: '管理知识库文档、记忆体与项目代码索引。',
     component: KnowledgeMemorySection
   },
   {

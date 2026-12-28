@@ -307,6 +307,29 @@ export function permissionPresentation(pending: PendingInteraction): PermissionP
   }
   const plugin = pluginPermissionPresentation(pending, presentation)
   if (plugin) return plugin
+  if (pending.memoryChange) {
+    const mc = pending.memoryChange
+    const typeLabels: Record<string, string> = {
+      fact: '事实', preference: '偏好', decision: '决策', lesson: '经验', narrative: '叙事', milestone: '里程碑'
+    }
+    presentation.kind = 'tool'
+    presentation.title = mc.action === 'forget' ? '确认忘记记忆体' : mc.action === 'update' ? '确认更新记忆体' : '确认写入记忆体'
+    presentation.destructive = mc.action === 'forget'
+    presentation.confirmLabel = mc.action === 'forget' ? '确认删除' : '确认保存'
+    const multipleCandidates = mc.action === 'forget' && mc.options.filter(o => o.action === 'forget').length > 1
+    if (multipleCandidates) {
+      presentation.summary = '找到多条相关记忆体，请选择要忘记的 1 条'
+    } else if (mc.action === 'update' && mc.previousSummary) {
+      presentation.fields.push({ label: '记忆体内容', value: mc.summary, previous: mc.previousSummary })
+    } else {
+      presentation.fields.push({ label: '记忆体内容', value: mc.summary })
+    }
+    if (mc.memoryType && typeLabels[mc.memoryType]) {
+      presentation.fields.push({ label: '类型', value: typeLabels[mc.memoryType] })
+    }
+    presentation.reason = '仅在你点击下方选项后生效，不会自动批准。'
+    return presentation
+  }
   const action = /^agent_(?:do_)?(create|update|delete)$/.exec(pending.toolName)?.[1] as
     AgentAction | undefined
   if (action) {

@@ -38,6 +38,7 @@ export interface RootPending {
   status: 'pending' | 'answered'
   output?: string
   sourceChangeWait?: Record<string, unknown>
+  memoryChange?: Record<string, unknown>
 }
 /** Only safe scalar composer settings are returned by the engine. */
 export interface RootRunRequestConfig {

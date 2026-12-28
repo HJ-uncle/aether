@@ -12,12 +12,15 @@ import type { ChatMessage, ToolActivity } from './useChat'
 
 export type DisplayHistoryTurnOrigin = 'human' | 'peer' | 'system'
 
+import { normalizeAutomationTrigger, type AutomationTrigger } from '@renderer/features/conversation/shared/automation-trigger'
+
 export interface DisplayHistoryTurn {
   userMessageId: string
   conversationId?: string
   preview: string
   createdAt?: number
   origin?: DisplayHistoryTurnOrigin
+  automationTrigger?: AutomationTrigger
 }
 export type DisplayHistoryCompleteness = 'complete' | 'sqlite_compacted'
 export interface DisplayHistoryPage {
@@ -163,11 +166,13 @@ export function checkDisplayHistory(raw: unknown, anchorMessageId?: string, limi
       value.origin === 'human' || value.origin === 'peer' || value.origin === 'system'
         ? value.origin
         : undefined
+    const automationTrigger = normalizeAutomationTrigger(value.automationTrigger)
     ids?.add(value.userMessageId)
     turns.push({ userMessageId: value.userMessageId, preview: value.preview,
       ...(typeof value.conversationId === 'string' ? { conversationId: value.conversationId } : {}),
       ...(typeof value.createdAt === 'number' ? { createdAt: value.createdAt } : {}),
-      ...(origin ? { origin } : {}) })
+      ...(origin ? { origin } : {}),
+      ...(automationTrigger ? { automationTrigger } : {}) })
   }
   const start = anchorMessageId ? turns.findIndex(turn => turn.userMessageId === anchorMessageId) : Math.max(0, turns.length - limit)
   if (start < 0) return invalid('display.anchor_not_found', '请求的历史锚点不存在，请刷新会话')

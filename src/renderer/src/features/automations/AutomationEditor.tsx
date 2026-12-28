@@ -14,11 +14,20 @@ import { AutomationRuns } from './AutomationRuns'
 import { SettingsDisclosure } from '../settings/SettingsGroup'
 import '../settings/settings-pages.css'
 
-function toLocalInput(value: number): string {
+function toLocalInput(value: number, withSeconds = false): string {
   const date = new Date(value)
   const pad = (number: number): string => String(number).padStart(2, '0')
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}${withSeconds ? `:${pad(date.getSeconds())}` : ''}`
 }
+function formatPreviewTime(timestamp: number, timeZone?: string): string {
+  if (!timeZone) return new Date(timestamp).toLocaleString('zh-CN')
+  try {
+    return new Date(timestamp).toLocaleString('zh-CN', { timeZone })
+  } catch {
+    return new Date(timestamp).toLocaleString('zh-CN')
+  }
+}
+
 const days = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
 
 export function AutomationEditor({ job, capabilities, sessions, currentSessionId, currentWorkspacePath, currentAgentId, thinkingMode, initialTab = 'settings', onClose: dismiss, onSaved, onOpenRun, onManageAgent }: {
@@ -89,7 +98,7 @@ export function AutomationEditor({ job, capabilities, sessions, currentSessionId
     ...(['agentId', 'target', 'sessionId', 'sourceSessionId', 'workspacePath', 'workspaceMode'].includes(key) ? { confirmToolMigration: false } : {})
   }))
   const errors = useMemo(() => draftErrors(draft, capabilities), [draft, capabilities])
-  const scheduleKey = JSON.stringify({ repeat: draft.repeat, runAt: draft.runAt, everyMinutes: draft.everyMinutes, anchorAt: draft.anchorAt, localTime: draft.localTime, daysOfWeek: draft.daysOfWeek, timeZone: draft.timeZone, expression: draft.expression })
+  const scheduleKey = JSON.stringify({ repeat: draft.repeat, runAt: draft.runAt, everyMinutes: draft.everyMinutes, intervalUnit: draft.intervalUnit, anchorAt: draft.anchorAt, localTime: draft.localTime, daysOfWeek: draft.daysOfWeek, timeZone: draft.timeZone, expression: draft.expression })
   useEffect(() => {
     let alive = true
     const source = getEngineSource()
@@ -196,6 +205,8 @@ export function AutomationEditor({ job, capabilities, sessions, currentSessionId
     draft.thinking !== 'auto' ||
     draft.timeoutPreset !== 'unlimited' ||
     draft.notificationPolicy !== 'all_runs' ||
+    draft.missedRunPolicy === 'coalesce' ||
+    draft.autoArchive ||
     Boolean(draft.description.trim())
   const initialAdvancedOpen = useRef(Boolean(job) && hasAdvancedConfig).current
   const advancedHasError = attempted && Boolean(errors.thinking || errors.timeout || (draft.repeat === 'legacy' && errors.schedule))
@@ -223,19 +234,19 @@ export function AutomationEditor({ job, capabilities, sessions, currentSessionId
       <section className="automation-editor__section" aria-label="执行计划">
         <div className="automation-section-heading"><h3>执行计划</h3></div>
         <div className="automation-field-grid"><div className="automation-field"><span>重复</span><Select panelClassName="automation-select-panel" ariaLabel="自动化重复类型" value={draft.repeat} options={repeatOptions} disabled={disabled} onChange={value => update('repeat', value as AutomationDraft['repeat'])} /></div>
-          {draft.repeat === 'once' ? <label className="automation-field"><span>执行日期与时间（{draft.timeZone}）</span><input className="ui-input" type="datetime-local" value={formatDateTimeInputInZone(draft.runAt, draft.timeZone)} disabled={disabled} onChange={event => { const parsed = parseDateTimeInputInZone(event.target.value, draft.timeZone); if (parsed !== null) update('runAt', parsed) }} /></label> : draft.repeat === 'interval' ? <label className="automation-field"><span>间隔（分钟）</span><input className="ui-input" type="number" min={1} step={1} value={draft.everyMinutes} disabled={disabled} onChange={event => update('everyMinutes', event.target.value)} /></label> : draft.repeat === 'legacy' ? <label className="automation-field"><span>时间表达式</span><input className="ui-input" value={draft.expression} disabled={disabled} placeholder="分 时 日 月 周" onChange={event => update('expression', event.target.value)} /></label> : <label className="automation-field"><span>执行时间</span><input className="ui-input" type="time" value={draft.localTime} disabled={disabled} onChange={event => update('localTime', event.target.value)} /></label>}
+          {draft.repeat === 'once' ? <label className="automation-field"><span>执行日期与时间（{draft.timeZone}）</span><input className="ui-input" type="datetime-local" step={1} value={formatDateTimeInputInZone(draft.runAt, draft.timeZone, true)} disabled={disabled} onChange={event => { const parsed = parseDateTimeInputInZone(event.target.value, draft.timeZone); if (parsed !== null) update('runAt', parsed) }} /></label> : draft.repeat === 'interval' ? <div className="automation-field"><span>间隔</span><div className="automation-path-row"><input className="ui-input" type="number" min={draft.intervalUnit === 'seconds' ? (capabilities?.minIntervalSeconds ?? 10) : 1} step={1} value={draft.everyMinutes} disabled={disabled} onChange={event => update('everyMinutes', event.target.value)} /><Select panelClassName="automation-select-panel" ariaLabel="间隔单位" value={draft.intervalUnit} disabled={disabled} options={[{ value: 'minutes', label: '分钟' }, { value: 'seconds', label: '秒' }]} onChange={value => { const nextUnit = value as 'minutes' | 'seconds'; setDraft(previous => ({ ...previous, intervalUnit: nextUnit, anchorAt: nextUnit === 'minutes' ? Math.floor(previous.anchorAt / 60000) * 60000 : Math.floor(previous.anchorAt / 1000) * 1000, everyMinutes: nextUnit === 'seconds' && Number(previous.everyMinutes) < (capabilities?.minIntervalSeconds ?? 10) ? String(capabilities?.minIntervalSeconds ?? 10) : previous.everyMinutes })) }} /></div></div> : draft.repeat === 'legacy' ? <label className="automation-field"><span>时间表达式</span><input className="ui-input" value={draft.expression} disabled={disabled} placeholder="分 时 日 月 周" onChange={event => update('expression', event.target.value)} /></label> : <label className="automation-field"><span>执行时间</span><input className="ui-input" type="time" value={draft.localTime} disabled={disabled} onChange={event => update('localTime', event.target.value)} /></label>}
         </div>
         {draft.repeat === 'weekly' ? <div className="automation-weekdays" role="group" aria-label="每周执行日期">{days.map((day, index) => <button type="button" key={day} aria-pressed={draft.daysOfWeek.includes(index)} disabled={disabled} onClick={() => update('daysOfWeek', draft.daysOfWeek.includes(index) ? draft.daysOfWeek.filter(value => value !== index) : [...draft.daysOfWeek, index])}>{day}</button>)}</div> : null}
-        {draft.repeat === 'interval' ? <label className="automation-field"><span>起始时间（本机时间）</span><input className="ui-input" type="datetime-local" value={toLocalInput(draft.anchorAt)} disabled={disabled} onChange={event => { const value = new Date(event.target.value).getTime(); if (Number.isFinite(value)) update('anchorAt', Math.floor(value / 60000) * 60000) }} /></label> : capabilities ? <label className="automation-field"><span>时区</span><input className="ui-input" list={`${id}-timezones`} value={draft.timeZone} disabled={disabled} onChange={event => {
+        {draft.repeat === 'interval' ? <label className="automation-field"><span>起始时间（本机时间）</span><input className="ui-input" type="datetime-local" step={draft.intervalUnit === 'seconds' ? 1 : 60} value={toLocalInput(draft.anchorAt, draft.intervalUnit === 'seconds')} disabled={disabled} onChange={event => { const value = new Date(event.target.value).getTime(); if (Number.isFinite(value)) update('anchorAt', draft.intervalUnit === 'seconds' ? Math.floor(value / 1000) * 1000 : Math.floor(value / 60000) * 60000) }} /></label> : capabilities ? <label className="automation-field"><span>时区</span><input className="ui-input" list={`${id}-timezones`} value={draft.timeZone} disabled={disabled} onChange={event => {
           const nextZone = event.target.value
           setDraft(previous => {
             if (previous.repeat !== 'once') return { ...previous, timeZone: nextZone }
-            const wall = formatDateTimeInputInZone(previous.runAt, previous.timeZone)
+            const wall = formatDateTimeInputInZone(previous.runAt, previous.timeZone, true)
             const reparsed = parseDateTimeInputInZone(wall, nextZone)
             return { ...previous, timeZone: nextZone, ...(reparsed !== null ? { runAt: reparsed } : {}) }
           })
         }} /><datalist id={`${id}-timezones`}>{[...new Set([draft.timeZone, 'Asia/Shanghai', 'UTC', 'Asia/Tokyo', 'Europe/London', 'America/New_York', 'America/Los_Angeles'])].map(zone => <option key={zone} value={zone} />)}</datalist></label> : null}
-        <div className="automation-preview" aria-live="polite">{previewLoading ? <span><Spinner size={13} />正在预览执行时间…</span> : previewError ? <p className="automation-field-error"><ErrorText message={previewError} /></p> : preview ? <><strong>{preview.summary}</strong><span>下一次 {preview.nextRunAt ? new Date(preview.nextRunAt).toLocaleString('zh-CN', draft.repeat === 'interval' ? undefined : { timeZone: draft.timeZone }) : '没有可执行的时间'}</span><small>{draft.repeat === 'once' ? `到点执行一次后自动停用（${draft.timeZone}）。` : draft.repeat === 'interval' ? '按起始时间连续间隔执行。' : `以上时间使用 ${draft.timeZone}。`} {draft.missedRunPolicy === 'coalesce' ? '休眠或离线错过触发时，唤醒后最多补跑 1 次。' : '错过的时间不会补跑，'}前一次未完成时跳过新一轮。</small></> : <span>{savedJob?.nextRunAt ? `下一次 ${new Date(savedJob.nextRunAt).toLocaleString()}` : '保存后由引擎确定执行时间。'}</span>}</div>
+        <div className="automation-preview" aria-live="polite">{previewLoading ? <span><Spinner size={13} />正在预览执行时间…</span> : previewError ? <p className="automation-field-error"><ErrorText message={previewError} /></p> : preview ? <><strong>{preview.summary}</strong><span>下一次 {preview.nextRunAt ? formatPreviewTime(preview.nextRunAt, draft.repeat === 'interval' ? undefined : draft.timeZone) : '没有可执行的时间'}</span><small>{draft.repeat === 'once' ? `到点执行一次后自动停用（${draft.timeZone}）。` : draft.repeat === 'interval' ? '按起始时间连续间隔执行。' : `以上时间使用 ${draft.timeZone}。`} {draft.missedRunPolicy === 'coalesce' ? '休眠或离线错过触发时，唤醒后最多补跑 1 次。' : '错过的时间不会补跑，'}前一次未完成时跳过新一轮。</small></> : <span>{savedJob?.nextRunAt ? `下一次 ${new Date(savedJob.nextRunAt).toLocaleString()}` : '保存后由引擎确定执行时间。'}</span>}</div>
         {attempted && errors.schedule ? <p className="automation-field-error">{errors.schedule}</p> : null}
       </section>
       <section className="automation-editor__section" aria-label="运行目标">

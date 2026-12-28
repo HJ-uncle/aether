@@ -17,7 +17,7 @@ import { DEVELOPER_AGENT_ID } from '@renderer/core/engine/agent-catalogue'
 import { SidebarAgentMenu } from './SidebarAgentMenu'
 import { Icon } from '@renderer/ui/icons'
 import { ContextMenu, type ContextMenuItem } from '@renderer/ui/ContextMenu'
-import { IconButton, SectionHeading } from '@renderer/ui/ui-primitives'
+import { IconButton, SectionHeading, Spinner } from '@renderer/ui/ui-primitives'
 import { openAppSettings } from '../features/settings/app-settings-navigation'
 import { useSessionController } from '../features/sessions/runtime'
 import { SessionReferenceProvider } from '../features/conversation/ReferenceNavigation'
@@ -41,6 +41,7 @@ import { useMotionPresence, MotionPresence } from '@renderer/ui/MotionPresence'
 import { requestedThinkingMode } from '../features/conversation/shared/session-request-config'
 import { subscribeAutomationAgents, subscribeAutomationEditor, subscribeAutomationRun } from '../features/automations/automation-navigation'
 import { flushSessionDrafts, getSessionState, updateSessionState } from '../features/sessions/state'
+import { sessionTaskRunPatch, type SessionRunStatus } from '../features/sessions/status-poller'
 import { useBrowserState, hideBrowserSurfaces, selectBrowserTab, openBrowser, createBrowserTab, browserAction } from '../features/browser/browser-store'
 import { registerBrowserMenuNavigation } from '../features/browser/browser-menu'
 import './application.css'
@@ -534,12 +535,132 @@ export function ApplicationView({ renderSettings }: {
       }).catch(() => undefined)
     }
     syncStatus()
+    const syncingAutomationSessions = new Set<string>()
+    const pendingAutomationResyncs = new Map<string, {
+      runId?: unknown; jobId?: unknown; jobName?: unknown; status?: unknown; sessionId?: unknown; updatedAt?: unknown
+    }>()
+    const statusFromCronEvent = (status: unknown): SessionTask['status'] | null => {
+      switch (status) {
+        case 'claimed':
+        case 'running': return 'running'
+        case 'waiting': return 'waiting'
+        case 'succeeded': return 'done'
+        case 'failed': return 'error'
+        case 'cancelled': return 'stopped'
+        case 'interrupted': return 'interrupted'
+        default: return null
+      }
+    }
+    const syncAutomationSessionRow = (params: {
+      runId?: unknown; jobId?: unknown; jobName?: unknown; status?: unknown; sessionId?: unknown; updatedAt?: unknown
+    }): void => {
+      const sessionId = typeof params.sessionId === 'string' ? params.sessionId : ''
+      const runId = typeof params.runId === 'string' ? params.runId : ''
+      const jobId = typeof params.jobId === 'string' ? params.jobId : ''
+      const jobName = typeof params.jobName === 'string' ? params.jobName : ''
+      const mapped = statusFromCronEvent(params.status)
+      if (!sessionId || !mapped) return
+      const sourceEpoch = getEngineSource()
+      const storageSource = getEngineStorageKey()
+      const updatedAt = typeof params.updatedAt === 'number' && Number.isFinite(params.updatedAt) ? params.updatedAt : Date.now()
+      const stateSnapshot = getSessionState(storageSource)
+      const existing = stateSnapshot.tasks.find(item => item.id === sessionId)
+      const active = mapped === 'running' || mapped === 'waiting'
+      const shouldMarkUnread = !active && stateSnapshot.activeTaskId !== sessionId
+      if (existing) {
+        const needsUnread = shouldMarkUnread && existing.completionUnread !== true
+        if (existing.status !== mapped || (active && !existing.runStartedAt) || needsUnread) {
+          updateSessionState(storageSource, previous => ({
+            ...previous,
+            tasks: previous.tasks.map(item => item.id === sessionId
+              ? {
+                  ...item,
+                  status: mapped,
+                  updatedAt: Math.max(item.updatedAt, updatedAt),
+                  runStartedAt: active ? item.runStartedAt ?? updatedAt : undefined,
+                  ...(shouldMarkUnread && previous.activeTaskId !== sessionId ? { completionUnread: true } : {})
+                }
+              : item)
+          }))
+        }
+      }
+      if (syncingAutomationSessions.has(sessionId)) {
+        pendingAutomationResyncs.set(sessionId, params)
+        return
+      }
+      syncingAutomationSessions.add(sessionId)
+      void (async () => {
+        try {
+          const response = await requestOrThrow<SessionRunStatus>({ method: 'GET', path: '/chat/status', query: { sessionId } })
+          if (!alive || sourceEpoch !== getEngineSource()) return
+          const currentState = getSessionState(storageSource)
+          const current = currentState.tasks.find(item => item.id === sessionId)
+          if (current) {
+            const patch = sessionTaskRunPatch(current, response, Date.now())
+            const markUnread = shouldMarkUnread && currentState.activeTaskId !== sessionId && current.completionUnread !== true
+            if (patch || markUnread) {
+              updateSessionState(storageSource, previous => ({
+                ...previous,
+                tasks: previous.tasks.map(item => item.id === sessionId
+                  ? {
+                      ...item,
+                      ...(patch ?? {}),
+                      ...(shouldMarkUnread && previous.activeTaskId !== sessionId ? { completionUnread: true } : {})
+                    }
+                  : item)
+              }))
+            }
+            return
+          }
+          if (!runId || !jobId) return
+          const run = await getAutomationRun(runId).catch(() => null)
+          if (!alive || sourceEpoch !== getEngineSource() || !run) return
+          if (getSessionState(storageSource).tasks.some(item => item.id === sessionId)) return
+          const createdAt = typeof response.run?.createdAt === 'number' ? response.run.createdAt : updatedAt
+          const baseTask: SessionTask = {
+            id: sessionId,
+            title: run.snapshot.name || jobName || '定时任务',
+            draft: '',
+            status: mapped,
+            createdAt,
+            updatedAt,
+            ...(active ? { runStartedAt: updatedAt } : {}),
+            ...(shouldMarkUnread && getSessionState(storageSource).activeTaskId !== sessionId ? { completionUnread: true } : {}),
+            workspacePath: run.snapshot.configuration.target.kind === 'workspace' && 'workspacePath' in run.snapshot.configuration.target
+              ? run.snapshot.configuration.target.workspacePath
+              : null,
+            modelId: run.snapshot.effectiveModelId || '',
+            agentId: run.snapshot.effectiveAgentId || run.snapshot.agentId,
+            agentLocked: true,
+            attachments: [],
+            sources: [],
+            origin: { kind: 'automation', jobId: run.jobId, runId: run.id }
+          }
+          const patch = sessionTaskRunPatch(baseTask, response, Date.now())
+          updateSessionState(storageSource, previous => previous.tasks.some(item => item.id === sessionId)
+            ? previous
+            : { ...previous, tasks: [patch ? { ...baseTask, ...patch } : baseTask, ...previous.tasks] })
+        } catch {
+          // Best-effort sidebar sync; periodic poller and manual open remain authoritative.
+        } finally {
+          syncingAutomationSessions.delete(sessionId)
+          const queued = pendingAutomationResyncs.get(sessionId)
+          if (queued) {
+            pendingAutomationResyncs.delete(sessionId)
+            if (alive && sourceEpoch === getEngineSource()) syncAutomationSessionRow(queued)
+          }
+        }
+      })()
+    }
     const unsubscribe = window.aether?.engine?.onNotification?.(notification => {
       if (notification.method === 'cron.notification.created' || notification.method === 'cron.run.updated') {
         syncStatus()
       }
       if (notification.method === 'cron.run.updated') {
-        const params = notification.params as { sessionId?: unknown; archivedAt?: unknown } | undefined
+        const params = notification.params as {
+          runId?: unknown; jobId?: unknown; jobName?: unknown; status?: unknown; sessionId?: unknown; archivedAt?: unknown; updatedAt?: unknown
+        } | undefined
+        if (params) syncAutomationSessionRow(params)
         const sessionId = typeof params?.sessionId === 'string' ? params.sessionId : ''
         if (sessionId && (typeof params?.archivedAt === 'number' || params?.archivedAt === null)) {
           const storageSource = getEngineStorageKey()
@@ -1648,7 +1769,11 @@ export function ApplicationView({ renderSettings }: {
                       total={controller.sessionUsage.total} rounds={controller.sessionUsage.rounds} summary={controller.sessionUsage.summary}
                       messages={controller.messages} /> : null}
                     {controller.usageSyncNotice ? <span className="work-usage-notice" role="status" title={controller.usageSyncNotice}>统计待同步</span> : null}
-                    {task.status === 'done' || (task.status === 'running' && controller.ready) ? null : <TaskStatus task={task} ready={controller.ready} />}
+                    {controller.messageRetryPending ? (
+                      <span className="work-status work-status--running" role="status">
+                        <Spinner size={12} variant="pulse" />正在重新发起…
+                      </span>
+                    ) : task.status === 'done' || (task.status === 'running' && controller.ready) ? null : <TaskStatus task={task} ready={controller.ready} />}
                     {!conversationActive ? <SessionRootStop key={task.id} controller={controller} /> : null}
                     <ResourceTabs
                       key={`${browserSource}:${task.id}`}

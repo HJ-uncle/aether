@@ -23,7 +23,7 @@ export function isTransientToolFailure(result: ToolResult): boolean {
   if (result.metadata?.retryable === true) return true
   const metadataCode = result.metadata?.code ?? result.metadata?.errorCode ?? result.metadata?.errorType
   const text = `${metadataCode ?? ''} ${result.error ?? ''} ${result.output ?? ''}`.toLowerCase()
-  return /(?:timeout|timed out|time\s*out|econnreset|econnrefused|ehostunreach|enetunreach|enetreset|socket hang up|network|temporar|rate.?limit|too many requests|service unavailable|gateway (?:timeout|unavailable)|(?:^|[^a-z])5\d\d(?:[^a-z]|$))/.test(text)
+  return /(?:timeout|timed out|time\s*out|econnreset|econnrefused|ehostunreach|enetunreach|enetreset|socket hang up|network|temporar|rate.?limit|too many requests|service unavailable|gateway (?:timeout|unavailable)|(?:^|[^a-z0-9:.])5\d\d(?:[^a-z0-9:.]|$))/.test(text)
 }
 
 function canonical(value: unknown): unknown {
@@ -189,7 +189,7 @@ export function operationIdentity(call: ObservedCall): { scopeKey: string; opera
   const { path, paths: rawPaths, files, jobId, runId, taskId } = call.args
   const paths = Array.isArray(files)
     ? files.map(file => record(file) ? file.path : undefined)
-    : Array.isArray(rawPaths)
+    : Array.isArray(rawPaths) && rawPaths.length > 0
       ? rawPaths
       : [path]
   const maxTrackedPaths = call.name === 'delete_file' ? MAX_EFFECT_TARGETS : 16
@@ -262,7 +262,7 @@ function hasConfirmedBatchOutcomes(meta: Record<string, unknown> | undefined): b
 
 function reconciliationFor(call: ObservedCall, result: ToolResult | undefined, scopeKey: string, index: number): FileReconciliation {
   const files = Array.isArray(call.args.files) ? call.args.files : undefined
-  const rawPaths = !files && Array.isArray(call.args.paths) ? call.args.paths : undefined
+  const rawPaths = !files && Array.isArray(call.args.paths) && call.args.paths.length > 0 ? call.args.paths : undefined
   const args: Record<string, unknown> = files ? files[index] as Record<string, unknown> : rawPaths ? { path: rawPaths[index] } : call.args
   const isBatch = Boolean(files || rawPaths)
   const batchLength = files ? files.length : rawPaths ? rawPaths.length : 0
@@ -295,7 +295,7 @@ function markUnknownEffect(call: ObservedCall, item: ProgressEvidence, result?: 
   item.unknownEffect = true
   item.kind = 'unknown'
   if (!item.mutationScopes) return
-  if (Array.isArray(call.args.files) || Array.isArray(call.args.paths)) {
+  if (Array.isArray(call.args.files) || (Array.isArray(call.args.paths) && call.args.paths.length > 0)) {
     item.reconciliation = item.mutationScopes.map((scope, i) => reconciliationFor(call, result, scope, i))
   } else Object.assign(item, reconciliationFor(call, result, item.scopeKey, 0))
 }
@@ -344,7 +344,7 @@ function classify(call: ObservedCall, result: ToolResult, item: ProgressEvidence
       markUnknownEffect(call, item, result)
       return
     }
-    if (!Array.isArray(call.args.files) && !Array.isArray(call.args.paths)) {
+    if (!Array.isArray(call.args.files) && !(Array.isArray(call.args.paths) && call.args.paths.length > 0)) {
       if (before) item.beforeVersion = before
       if (after) item.afterVersion = after
     }

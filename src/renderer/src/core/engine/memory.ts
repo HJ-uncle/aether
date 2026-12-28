@@ -9,13 +9,19 @@ import { assertEngineSource, getEngineSource } from './source'
 
 export type MemoryScope = 'off' | 'global' | 'session'
 export type MemoryReadScope = 'global' | 'session'
+export type MemoryPolicyMode = 'off' | 'explicit' | 'auto' | null
+export const MEMORY_POLICY_VERSION = 1 as const
 
 export interface MemoryPreferences {
   globalEnabled: boolean
   sessionDefaultEnabled: boolean
   enabled: boolean
+  mode?: MemoryPolicyMode
+  memoryPolicyVersion?: number
 }
-export type MemoryPreferencesPatch = Partial<Pick<MemoryPreferences, 'globalEnabled' | 'sessionDefaultEnabled'>>
+export type MemoryPreferencesPatch = Partial<Pick<MemoryPreferences, 'globalEnabled' | 'sessionDefaultEnabled'>> & {
+  mode?: Exclude<MemoryPolicyMode, null>
+}
 
 export interface MemorySettings {
   sessionId: string
@@ -29,10 +35,19 @@ export interface MemorySettings {
   sessionOverride?: boolean | null
   sessionEnabled?: boolean
   effectiveScopes?: MemoryReadScope[]
+  mode?: MemoryPolicyMode
+  memoryPolicyVersion?: number
 }
 
 export const MEMORY_DISABLED_REASON = 'MEMORY_DISABLED_BY_SERVER'
 export const MEMORY_DISABLED_MESSAGE = '服务端已关闭长期记忆，请在服务端启用后重试。'
+export const MEMORY_MODE_NOT_AUTO_REASON = 'MEMORY_MODE_NOT_AUTO'
+
+function parseMemoryMode(value: unknown): MemoryPolicyMode | undefined {
+  if (value === undefined) return undefined
+  if (value === null || value === 'off' || value === 'explicit' || value === 'auto') return value
+  throw new Error('引擎返回了未知的记忆模式，请重新读取')
+}
 
 /** A rejected capability change confirms that the requested scope was not saved. */
 export class MemoryDisabledError extends Error {
@@ -80,6 +95,10 @@ export function parseMemorySettings(data: unknown, expectedSessionId: string): M
     value.effectiveScopes.some(scope => scope !== 'global' && scope !== 'session') || new Set(value.effectiveScopes).size !== value.effectiveScopes.length)) {
     throw new Error('引擎返回了未知的有效记忆范围')
   }
+  const mode = parseMemoryMode(value.mode)
+  const memoryPolicyVersion = typeof value.memoryPolicyVersion === 'number' && Number.isInteger(value.memoryPolicyVersion)
+    ? value.memoryPolicyVersion
+    : undefined
   return {
     sessionId,
     memoryScope,
@@ -89,7 +108,9 @@ export function parseMemorySettings(data: unknown, expectedSessionId: string): M
     ...(typeof value.sessionDefaultEnabled === 'boolean' ? { sessionDefaultEnabled: value.sessionDefaultEnabled } : {}),
     ...(value.sessionOverride === null || typeof value.sessionOverride === 'boolean' ? { sessionOverride: value.sessionOverride } : {}),
     ...(typeof value.sessionEnabled === 'boolean' ? { sessionEnabled: value.sessionEnabled } : {}),
-    ...(Array.isArray(value.effectiveScopes) ? { effectiveScopes: enabled ? value.effectiveScopes as MemoryReadScope[] : [] } : {})
+    ...(Array.isArray(value.effectiveScopes) ? { effectiveScopes: enabled ? value.effectiveScopes as MemoryReadScope[] : [] } : {}),
+    ...(mode !== undefined ? { mode } : {}),
+    ...(memoryPolicyVersion !== undefined ? { memoryPolicyVersion } : {})
   }
 }
 
@@ -146,7 +167,17 @@ export function parseMemoryPreferences(data: unknown): MemoryPreferences {
   if (typeof value.globalEnabled !== 'boolean' || typeof value.sessionDefaultEnabled !== 'boolean' || typeof value.enabled !== 'boolean') {
     throw new Error('引擎未提供有效的独立记忆开关，请升级引擎后重试')
   }
-  return { globalEnabled: value.globalEnabled, sessionDefaultEnabled: value.sessionDefaultEnabled, enabled: value.enabled }
+  const mode = parseMemoryMode(value.mode)
+  const memoryPolicyVersion = typeof value.memoryPolicyVersion === 'number' && Number.isInteger(value.memoryPolicyVersion)
+    ? value.memoryPolicyVersion
+    : undefined
+  return {
+    globalEnabled: value.globalEnabled,
+    sessionDefaultEnabled: value.sessionDefaultEnabled,
+    enabled: value.enabled,
+    ...(mode !== undefined ? { mode } : {}),
+    ...(memoryPolicyVersion !== undefined ? { memoryPolicyVersion } : {})
+  }
 }
 
 export async function getMemoryPreferences(): Promise<MemoryPreferences> {
@@ -157,25 +188,40 @@ export async function getMemoryPreferences(): Promise<MemoryPreferences> {
   return parseMemoryPreferences(result.data)
 }
 
-export async function setMemoryPreferences(patch: MemoryPreferencesPatch): Promise<MemoryPreferences> {
+export async function setMemoryPreferences(patch: MemoryPreferencesPatch, options?: { v1?: boolean }): Promise<MemoryPreferences> {
   const keys = Object.keys(patch)
-  if (!keys.length || keys.some(key => key !== 'globalEnabled' && key !== 'sessionDefaultEnabled') ||
+  const useV1 = options?.v1 === true || patch.mode !== undefined
+  if (!keys.length || keys.some(key => key !== 'globalEnabled' && key !== 'sessionDefaultEnabled' && (!useV1 || key !== 'mode')) ||
     (patch.globalEnabled !== undefined && typeof patch.globalEnabled !== 'boolean') ||
-    (patch.sessionDefaultEnabled !== undefined && typeof patch.sessionDefaultEnabled !== 'boolean')) {
-    throw new Error('记忆默认设置必须包含有效的布尔值')
+    (patch.sessionDefaultEnabled !== undefined && typeof patch.sessionDefaultEnabled !== 'boolean') ||
+    (patch.mode !== undefined && patch.mode !== 'off' && patch.mode !== 'explicit' && patch.mode !== 'auto')) {
+    throw new Error('记忆默认设置参数无效')
   }
   const source = getEngineSource()
-  const result = await request({ method: 'PUT', path: '/memory/preferences', body: patch })
+  const result = await request({
+    method: 'PUT',
+    path: '/memory/preferences',
+    body: useV1 ? { ...patch, memoryPolicyVersion: MEMORY_POLICY_VERSION } : patch
+  })
   assertEngineSource(source)
   if (!result.ok) throw memoryRequestError(result, '保存记忆默认设置失败')
   return parseMemoryPreferences(result.data)
 }
 
-export async function setSessionMemoryEnabled(sessionId: string, sessionEnabled: boolean | null): Promise<MemorySettings> {
+export async function setSessionMemoryEnabled(
+  sessionId: string,
+  sessionEnabled: boolean | null,
+  options?: { v1?: boolean }
+): Promise<MemorySettings> {
   if (!sessionId) throw new Error('缺少会话 ID，无法切换会话记忆')
   if (sessionEnabled !== null && typeof sessionEnabled !== 'boolean') throw new Error('会话记忆开关必须为布尔值或 null')
+  const useV1 = options?.v1 === true
   const source = getEngineSource()
-  const result = await request({ method: 'PUT', path: '/memory/settings', body: { sessionId, sessionEnabled } })
+  const result = await request({
+    method: 'PUT',
+    path: '/memory/settings',
+    body: useV1 ? { sessionId, sessionEnabled, memoryPolicyVersion: MEMORY_POLICY_VERSION } : { sessionId, sessionEnabled }
+  })
   assertEngineSource(source)
   if (!result.ok) throw memoryRequestError(result, '切换会话记忆失败', sessionId)
   return parseMemorySettings(result.data, sessionId)

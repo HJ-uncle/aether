@@ -44,7 +44,7 @@
   <a class="feature-card" href="ext-mcp.html">
     <span class="feature-card__eyebrow">能力扩展</span>
     <span class="feature-card__title">MCP、Skills、知识库与自动化</span>
-    <span class="feature-card__desc">接入外部 MCP 工具、编排领域技能与长期记忆、定制专属 Agent 角色与定时自动化任务。</span>
+    <span class="feature-card__desc">接入外部 MCP 工具、编排领域技能与记忆体、定制专属 Agent 角色与定时自动化任务。</span>
   </a>
   <a class="feature-card" href="plugin-overview.html">
     <span class="feature-card__eyebrow">Aether 插件</span>
@@ -66,10 +66,10 @@
 
 <ol>
   <li>
-    <strong>确认引擎就绪</strong>：点击左下角状态栏的「引擎：{状态}」（直达「设置 → 基础 → 引擎管理」），或点击左侧栏底部（「设置」上方）的「引擎监控」确认引擎已连接就绪。
+    <strong>确认引擎就绪</strong>：点击左下角状态栏的「引擎：{状态}」（直达「设置 → 基础 → 引擎管理」），或打开侧栏底部<strong>「更多 → 引擎监控」</strong>确认引擎已连接就绪。
   </li>
   <li>
-    <strong>配置对话与辅助模型</strong>：按 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd> 或点左侧底部「设置 → 工作区 → 模型」添加至少一个对话模型，也支持通过网关清单批量导入。在同一页的「按用途指派 → 轻任务」中，可一并指定轻任务模型，用于输入润色、自动标题、下一步建议及视觉代理等辅助能力。详见 <a href="models-providers.html">供应商与媒体模型接入</a> 与 <a href="models-gateway.html">网关与 Codex 批量导入</a>。
+    <strong>配置对话与辅助模型</strong>：按 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd> 或打开侧栏底部<strong>「更多 → 设置 → 工作区 → 模型」</strong>添加至少一个对话模型，也支持网关清单批量导入。在同一页的「按用途指派 → 轻任务」中可指定轻任务模型，用于输入润色、自动标题、下一步建议及视觉代理。详见 <a href="models-providers.html">供应商与媒体模型接入</a> 与 <a href="models-gateway.html">网关与 Codex 批量导入</a>。
   </li>
   <li>
     <strong>为新会话选择工作区</strong>：在左侧「项目 / 搜索 → 添加工作区」先保存本机或远端目录，再从该项目新建会话。绑定后，AI 可按会话权限读取目录、运行终端命令，并配合右侧「Git」页签追踪改动。详见 <a href="config-workspace.html#add-workspace">在项目中添加工作区</a>。空闲会话需要改用其他目录时，可在「项目」中将会话拖到目标项目标题，保留原会话 ID、历史与草稿，详见 <a href="config-workspace.html#switch-workspace">同会话拖拽改绑</a>。
@@ -106,7 +106,7 @@
     </tr>
     <tr>
       <td>审批与冲突保护透明</td>
-      <td>风险命令审批、AI 提问确认与外部源码冲突提示统一停靠在输入栏上方的待处理托盘中，每一步敏感动作都展示目标与说明，绝不静默覆盖你的手改代码。</td>
+      <td>风险命令审批与 AI 提问统一停靠在输入栏上方的待处理托盘中；单文件版本校验默认防静默覆盖（冲突时拒绝写入），开启目录级源码保护后还可弹窗人工确认。</td>
       <td><a href="config-workspace.html">工作区与源码保护</a></td>
     </tr>
     <tr>

@@ -134,7 +134,7 @@ function Project({ source, path, pathKey, sessionId }: { source: number; path: s
         {(!indexed || !legacy) && <button className="cg-outline" disabled={blocked || failure?.action === 'read'} onClick={() => indexed ? perform.current('sync') : build()}>{indexed ? '立即同步' : '创建索引'}</button>}
       </footer>}
     </article>
-    <p>{indexed && legacy ? '升级引擎后可管理自动更新和手动同步。' : '索引保存在项目的 .codegraph 目录中。创建或重建索引不会修改源代码。'}</p>
+    <p>{indexed && legacy ? '升级引擎后可管理自动更新和手动同步。' : '索引保存在项目的 .ae/codegraph.db 中。创建或重建索引不会修改源代码。'}</p>
     <dialog ref={dialog} aria-label="重建索引"><h3>重建索引？</h3><p>将删除当前索引并重新扫描整个项目。大型项目可能需要几分钟。</p>
       <footer><button autoFocus onClick={() => dialog.current?.close()}>取消</button><button className="cg-outline" disabled={blocked} onClick={() => { dialog.current?.close(); perform.current('index') }}>确认重建</button></footer>
     </dialog>

@@ -4,6 +4,7 @@ import { horizontalWheelTarget } from '@renderer/core/platform/horizontal-scroll
 import { ContextMenu, type ContextMenuItem } from '@renderer/ui/ContextMenu'
 import { Icon } from '@renderer/ui/icons'
 import { NAV_WAVE_HEIGHT, navWaveWindow, resolveOrderedNavIndex, resolveScrubNavIndex } from './message-nav'
+import { automationTriggerLabel } from './automation-trigger'
 import './message-nav.css'
 
 /** 可选的标记颜色（存 localStorage 的是色值本身，换主题也不失真） */
@@ -597,7 +598,7 @@ export function MessageNavRail({
       </button>
       {preview && turns[previewIndex] ? <div ref={previewRef} id={previewId} role="tooltip" className="chat__nav-preview"
         style={{ left: preview.left, top: preview.top, width: preview.width }}>
-        <small>第 {previewIndex + 1} 条</small><span>{turns[previewIndex].preview}</span>
+        <small>第 {previewIndex + 1} 条{turns[previewIndex].message.automationTrigger ? ` · ${automationTriggerLabel(turns[previewIndex].message.automationTrigger!)}` : ''}</small><span>{turns[previewIndex].preview}</span>
       </div> : null}
 
       {menu ? (
@@ -634,7 +635,7 @@ const MessageNavWave = memo(function MessageNavWave({
     className={`chat__nav-wave${active ? ' is-active' : ''}${previewing ? ' is-preview' : ''}${near ? ' is-near' : ''}`}
     data-nav-index={index} data-turn-id={turn.id}
     tabIndex={tabIndex}
-    aria-label={`跳转到：${turn.preview}`} aria-current={active ? 'true' : undefined}
+    aria-label={`跳转到：${turn.message.automationTrigger ? `${automationTriggerLabel(turn.message.automationTrigger)}，` : ''}${turn.preview}`} aria-current={active ? 'true' : undefined}
     aria-describedby={previewing ? previewId : undefined}
     onMouseEnter={event => onPreview(turn, event.currentTarget)}
     onFocus={event => { onFocusIndex(index); onPreview(turn, event.currentTarget) }}

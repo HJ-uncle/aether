@@ -1,18 +1,18 @@
 <div class="learn-card">
   <p class="learn-card__title">本页你将了解</p>
   <ul>
-    <li>在「设置 → 高级 → 知识库」维护资料与检索测试，以及对话 <code>/</code> 整体挂载方式</li>
-    <li>文档格式、大小限制，以及扫描版 PDF 与图片共用的 OCR 环境变量配置</li>
-    <li>长期记忆运行前置、双独立租户开关、单会话开关与记忆条目界面管理</li>
-    <li>记忆图谱 6 类节点与 6 类边、向量与整理环境变量，以及代码图索引入口</li>
+    <li>在「设置 → 高级 → 知识与记忆体 → 知识库」维护资料与检索测试，以及对话 <code>/</code> 整体挂载方式</li>
+    <li>文档格式与双重大小限制（原始文件 ≤ 2 MiB 且提取正文 ≤ 1 MiB）</li>
+    <li>记忆体运行前置、三态记忆体模式（关闭 / 仅用户指定 / 自动记忆）、单会话自动开关、对话确认与记忆体条目管理</li>
+    <li>记忆体图谱 6 类节点与 6 类边、向量与整理环境变量，以及代码图索引入口</li>
   </ul>
 </div>
 
 <h2 id="knowledge-base">应用内知识库（Knowledge Base）</h2>
-<p>应用内知识库用于沉淀项目规格书、接口手册、设计文档、表格与参考截图。所有维护操作均在<strong>「设置 → 高级 → 知识库」</strong>完成，改动保存后即时生效：</p>
+<p>应用内知识库用于沉淀项目规格书、接口手册、设计文档与表格。维护操作在<strong>「设置 → 高级 → 知识与记忆体 → 知识库」</strong>完成，保存后即时生效：</p>
 <ul>
   <li><strong>知识库管理与测试</strong>：页面顶部可切换<strong>「当前知识库」</strong>，点击<strong>「新建知识库」「刷新」</strong>，选中具体知识库后点顶部 <code>⋯</code> 菜单可执行<strong>「编辑知识库」「删除知识库」</strong>，并通过<strong>「检索测试」</strong>直接验证召回效果。</li>
-  <li><strong>文档导入与维护</strong>：点击<strong>「导入文档」</strong>支持上传「文件」（≤ <strong>2 MiB</strong>）或粘贴「文本」（≤ <strong>1 MiB</strong>）；文档列表每行支持<strong>「查看详情」「编辑」「删除」</strong>。</li>
+  <li><strong>文档导入与维护</strong>：点击<strong>「导入文档」</strong>支持上传「文件」（原始文件 ≤ <strong>2 MiB</strong>，提取后正文须非空且 UTF-8 ≤ <strong>1 MiB</strong>）或粘贴「文本」（≤ <strong>1 MiB</strong>）；文档列表每行支持<strong>「查看详情」「编辑」「删除」</strong>。</li>
   <li><strong>在对话中挂载</strong>：在对话输入框键入 <code>/</code>，从<strong>「知识库」</strong>列表按<strong>知识库整体</strong>勾选挂载（单轮最多挂载 <strong>100</strong> 个知识库，不支持单条文档粒度挂载）；也可在自定义 Agent 的<strong>「资源绑定 → 知识库」</strong>预绑定，详见 <a href="ext-agents-automation.html#agent-sources">自定义 Agent 与自动化</a>。</li>
 </ul>
 
@@ -49,33 +49,19 @@
     <tr>
       <td>Office 与文档</td>
       <td><code>.docx</code>、<code>.doc</code>、<code>.xlsx</code>、<code>.xls</code>、<code>.pdf</code></td>
-      <td>解析文档结构与表格内容；无文本层的 PDF 自动走 OCR 回退</td>
-    </tr>
-    <tr>
-      <td>图片格式</td>
-      <td><strong>7</strong> 种常见图片格式</td>
-      <td>上传后自动执行 OCR 识别提取图中文字用于检索</td>
+      <td>提取内嵌文本与表格内容（须非空且 UTF-8 ≤ 1 MiB）；扫描版无文本层 PDF 不会自动 OCR，导入时会被拒绝</td>
     </tr>
   </tbody>
 </table>
 
-<h3 id="pdf-ocr-fallback">PDF 与图片 OCR 识别配置</h3>
-<p>上传 PDF 时，Aether 优先提取内嵌文本层以保证速度与保真度；若检测到为扫描件或无可用文本层，则自动回退到 OCR。图片文件上传后同样走本地 OCR 管线。可通过以下环境变量（写入 <code>.env</code> 或系统环境变量，<strong>重启引擎</strong>生效）调整行为：</p>
-<ul>
-  <li><strong><code>KNOWLEDGE_OCR_LANGUAGE</code></strong>：控制 OCR 语言包组合，默认值 <code>eng+chi_sim</code>（英文与简体中文混合），<strong>同时作用于扫描版 PDF 与 7 种图片格式</strong>。</li>
-  <li><strong><code>KNOWLEDGE_PDF_OCR_PAGES</code></strong>：控制扫描版 PDF 自动回退 OCR 的识别页数，默认 <strong>3 页</strong>，可配置范围 <strong>1–10</strong> 页。</li>
-</ul>
+<h3 id="pdf-ocr-fallback">扫描版 PDF 与图片说明</h3>
+<p>当前版本知识库<strong>不支持图片文件与扫描版 PDF 自动 OCR</strong>。如资料为截图或扫描件，请先使用外部工具识别为纯文本、Markdown 或带文本层的 PDF 后再导入。</p>
 
-<div class="callout">
-  <p class="callout__title">提示</p>
-  <p>如果扫描版 PDF 页数较多，建议仅截取关键章节导出为独立文件，或先在本地做好文字识别再导入知识库，以突破 10 页回退上限并降低扫描噪点干扰。</p>
-</div>
+<h2 id="long-term-memory">记忆体（Long-Term Memory）</h2>
+<p>记忆体分为<strong>用户主动指定</strong>与<strong>自动提取</strong>两类能力：你可以完全关闭，也可以在关闭自动提取的前提下使用默认的<strong>「仅用户指定」</strong>，在对话里主动要求记住、纠正或忘记内容（每次变更均需卡片确认，不自动放行）；需要后台沉淀时再切到<strong>「自动记忆」</strong>。</p>
 
-<h2 id="long-term-memory">长期记忆（Long-Term Memory）</h2>
-<p>与显式管理的知识库不同，长期记忆用于在持续协作中自动沉淀沟通偏好、架构决策、排查经验与阶段里程碑，让模型在后续对话中保留必要背景。</p>
-
-<h3 id="memory-switches">启用层级、双独立开关与条目管理</h3>
-<p>长期记忆由「运行环境前置 + 租户级双独立开关 + 单会话覆盖」三层共同控制，各层级入口与生效关系如下：</p>
+<h3 id="memory-switches">启用层级、三态模式与条目管理</h3>
+<p>记忆体由「运行环境前置 + 租户级记忆体模式与自动范围 + 单会话自动覆盖」三层共同控制，各层级入口与生效关系如下：</p>
 
 <table>
   <thead>
@@ -91,32 +77,40 @@
       <td>运行环境前置</td>
       <td><code class="code-wrap">ENABLE_LONG_TERM_MEMORY</code></td>
       <td><strong>默认开启</strong></td>
-      <td>所有运行档案默认启用服务端能力；仅当显式设为 <code>false</code> 时在服务端禁用。变更环境变量需<strong>重启引擎</strong></td>
+      <td>设为 <code>false</code> 并<strong>重启引擎</strong>后，停止参考、写入和整理记忆体，不能查看或修改条目。原有偏好和聊天历史保留</td>
     </tr>
     <tr>
-      <td>租户级双开关</td>
-      <td>「设置 → 高级 → 记忆 → 使用偏好」（多租户需管理员）：<strong>全局记忆</strong>（<code>globalEnabled</code>）与<strong>默认开启会话记忆</strong>（<code class="code-wrap">sessionDefaultEnabled</code>）</td>
+      <td>租户级记忆体模式</td>
+      <td>「设置 → 高级 → 知识与记忆体 → 记忆体 → 使用偏好」（多租户需管理员）：<strong>关闭</strong>（<code>off</code>）、<strong>仅用户指定</strong>（<code>explicit</code>）、<strong>自动记忆</strong>（<code>auto</code>）</td>
+      <td><strong>默认「仅用户指定」</strong></td>
+      <td>默认关闭自动提取，不读取旧自动记录，对话中主动说记住 / 纠正 / 忘记会先弹出确认卡由你点击范围或条目后才落盘（不自动批准）；已开启旧版自动开关的用户升级后保留原自动范围；切到<strong>「关闭」</strong>或<strong>「仅用户指定」</strong>均暂停自动提取并<strong>保留</strong>原有自动范围、存量记录与聊天历史</td>
+    </tr>
+    <tr>
+      <td>自动范围双开关</td>
+      <td>仅在<strong>「自动记忆」</strong>模式或未切换模式的老用户兼容态下展开：<strong>全局记忆体</strong>（<code>globalEnabled</code>）与<strong>默认开启会话记忆体</strong>（<code class="code-wrap">sessionDefaultEnabled</code>）</td>
       <td>均默认<strong>关闭</strong></td>
-      <td>两项开关<strong>相互独立、非主从关系</strong>，改动即时生效。关闭「全局记忆」<strong>不会</strong>禁用会话记忆；两者都开时新记忆优先写入当前会话范围；仅当偏好未加载、出错或功能被禁用时显示<strong>「重新读取记忆偏好」</strong></td>
+      <td>两项开关<strong>相互独立、非主从关系</strong>，改动即时生效。从空白进入「自动记忆」时默认只开启会话自动提取，不会自动开启全局共享；两者都开时新自动提取优先写入当前会话范围</td>
     </tr>
     <tr>
-      <td>单会话覆盖</td>
-      <td>对话输入框齿轮图标「对话偏好 → 本会话记忆」</td>
+      <td>单会话自动覆盖</td>
+      <td>对话输入框齿轮图标「对话偏好 → 本会话自动记忆体」</td>
       <td>恢复默认</td>
-      <td>可选<strong>「本会话开启」「本会话关闭」</strong>或<strong>「恢复默认」</strong>（跟随「默认开启会话记忆」），即时生效</td>
+      <td>在<strong>「自动记忆」</strong>模式下可选<strong>「本会话开启」「本会话关闭」</strong>或<strong>「恢复默认」</strong>；在「关闭」或「仅用户指定」模式下锁定提示且不会暗改租户模式</td>
     </tr>
   </tbody>
 </table>
 
-<p>要查看或手工维护记忆内容，请进入<strong>「设置 → 高级 → 记忆 → 记忆条目」</strong>：支持<strong>「刷新」「新建记忆」</strong>、在<strong>「全局记忆 / 会话记忆」</strong>间切换（查看「会话记忆」需先选择或填入会话 ID）、<strong>「搜索记忆」「按类型筛选」</strong>，以及对单条执行<strong>「查看详情」「编辑」「删除」</strong>。</p>
+<p>要查看或手工维护记忆体内容，请进入<strong>「设置 → 高级 → 知识与记忆体 → 记忆体 → 记忆体条目」</strong>：支持<strong>「刷新」「新建记忆体」</strong>（设置页新建条目默认标记为「用户指定」），以及在<strong>「全局记忆体 / 会话记忆体」</strong>间切换（查看「会话记忆体」需先选择或填入会话 ID）。</p>
+<p>列表支持<strong>「搜索记忆体」「按类型筛选」「按来源筛选」</strong>（用户指定 / 自动提取 / 历史记录），并可对单条执行<strong>「查看详情」「编辑」「转为用户指定」「删除」</strong>（带版本冲突保护；关闭模式下仍可清理存量）。</p>
 
 <div class="callout callout--pitfall">
-  <p class="callout__title">注意</p>
-  <p>即使服务端默认开启了 <code>ENABLE_LONG_TERM_MEMORY</code>，界面中的<strong>「全局记忆」</strong>与<strong>「默认开启会话记忆」</strong>默认仍均为关闭，且两者相互独立。请进入「设置 → 高级 → 记忆 → 使用偏好」按需打开，或在单会话「对话偏好 → 本会话记忆」中单独开启。</p>
+  <p class="callout__title">升级不会替你打开自动提取</p>
+  <p>例如，两个默认开关都关闭，只有会话 A 单独开启。升级后仍只有 A 使用会话记忆体。若全局记忆体已开启，单独关闭 A 的会话记忆体不会关闭全局记忆体。</p>
+  <p>首次升级旧记忆体库前会在同一目录备份。若提示记忆体库暂不可用，聊天仍可继续。请检查磁盘空间、目录权限与引擎日志，再重启引擎。不要用旧备份直接覆盖当前库，以免丢失新记录或恢复已删除的内容。</p>
 </div>
 
-<h3 id="memory-graph-model">记忆图谱数据模型</h3>
-<p>长期记忆以结构化图谱存储，由 <strong>6 种节点类型</strong>（中文标签与界面筛选器一致）与 <strong>6 种关联边类型</strong>构成，便于在时间推移中追踪结论演进与冲突：</p>
+<h3 id="memory-graph-model">记忆体图谱数据模型</h3>
+<p>记忆体以结构化图谱存储，由 <strong>6 种节点类型</strong>（中文标签与界面筛选器一致）与 <strong>6 种关联边类型</strong>构成，便于在时间推移中追踪结论演进与冲突：</p>
 
 <table>
   <thead>

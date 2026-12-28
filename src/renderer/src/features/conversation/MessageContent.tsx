@@ -45,6 +45,7 @@ import { imageProcessOutcome, sessionMessageRunning, sessionToolKind } from './t
 import './followup-disclosure.css'
 import { sessionDeliveryProse } from './delivery-prose'
 import { parseMentionContent, type Mention } from './shared/mention-context'
+import { automationTriggerLabel, stripInternalAutomationWrappers } from './shared/automation-trigger'
 import { useSessionReferenceNavigation } from './ReferenceNavigation'
 import { sessionChangePathKey } from '../artifacts/file-changes'
 import { sessionNetFileChangeStats } from '../artifacts/file-change-presentation'
@@ -850,8 +851,16 @@ export function SessionUserMessageBody({
       id: attachmentIdentity(file), label: '', file
     }))
   const unavailable = message.attachmentUnavailable === true
+  const trigger = message.automationTrigger
+  const displayContent = trigger ? stripInternalAutomationWrappers(message.content) : message.content
   return (
     <div className="work-message__user">
+      {trigger ? (
+        <div className="work-message__source" role="note" aria-label={automationTriggerLabel(trigger)}>
+          <Icon name={trigger.kind === 'manual' ? 'play' : 'clock-outline'} size={12} />
+          <span>{automationTriggerLabel(trigger)}</span>
+        </div>
+      ) : null}
       {attachments.length ? (
         <div className="work-message__attachments" aria-label="附件">
           {attachments.map((file) => (
@@ -883,10 +892,10 @@ export function SessionUserMessageBody({
           附件不可用
         </span>
       ) : null}
-      {message.content.trim() ? (
+      {displayContent.trim() ? (
         <div className="message__bubble">
           <UserMessageContent
-            content={message.content}
+            content={displayContent}
             imageAttachment={imageAttachment}
             documentAttachment={documentAttachment}
             attachmentRoot={root}

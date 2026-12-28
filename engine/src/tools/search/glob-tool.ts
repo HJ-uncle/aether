@@ -34,10 +34,18 @@ export const globTool: Tool = {
     if (!rawArgs || typeof rawArgs !== 'object' || Array.isArray(rawArgs)) {
       return { success: false, output: 'glob: 请提供 pattern 和可选分页参数。' }
     }
-    const { pattern, cwd: rawCwd, path: pathAlias, limit: rawLimit, offset: rawOffset, countOnly = false } = rawArgs as { pattern: string; cwd?: string; path?: string; limit?: number; offset?: number; countOnly?: boolean }
-    const cwd = rawCwd ?? pathAlias ?? '.'
-    const pageArgs = normalizeOffsetLimit(rawOffset, rawLimit, { defaultLimit: 100, minLimit: 1, maxLimit: 2000, maxOffset: 100000 })
-    if (typeof pattern !== 'string' || !pattern.trim() || typeof cwd !== 'string' || typeof countOnly !== 'boolean'
+    const { pattern, cwd: rawCwd, path: pathAlias, limit: rawLimit, offset: rawOffset, countOnly: rawCountOnly } = rawArgs as {
+      pattern: unknown; cwd?: unknown; path?: unknown; limit?: unknown; offset?: unknown; countOnly?: unknown
+    }
+    const invalidDir = (v: unknown) => v !== undefined && v !== null && typeof v !== 'string'
+    const nonEmptyDir = (v: unknown): string | undefined => typeof v === 'string' && v.trim() ? v : undefined
+    // Keep cwd priority when both are non-empty; fall back to path when cwd is empty/null.
+    const cwd = nonEmptyDir(rawCwd) ?? nonEmptyDir(pathAlias) ?? '.'
+    const normalizedLimit = rawLimit === null || rawLimit === 0 ? undefined : rawLimit
+    const normalizedOffset = rawOffset === null ? undefined : rawOffset
+    const countOnly = rawCountOnly === undefined || rawCountOnly === null ? false : rawCountOnly
+    const pageArgs = normalizeOffsetLimit(normalizedOffset, normalizedLimit, { defaultLimit: 100, minLimit: 1, maxLimit: 2000, maxOffset: 100000 })
+    if (typeof pattern !== 'string' || !pattern.trim() || invalidDir(rawCwd) || invalidDir(pathAlias) || typeof countOnly !== 'boolean'
       || !pageArgs.ok || countOnly && pageArgs.offset !== 0) {
       return { success: false, output: 'glob: pattern 必须非空；limit 为1至2000的整数；offset 为0至100000的整数；countOnly 需为布尔值且不接受非零offset。' }
     }

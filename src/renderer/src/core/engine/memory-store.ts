@@ -1,13 +1,31 @@
 import { useSyncExternalStore } from 'react'
 import { getMemorySettings, setMemoryScope, setSessionMemoryEnabled, getMemoryPreferences, setMemoryPreferences,
-  type MemoryScope, type MemoryPreferencesPatch } from './memory'
+  MEMORY_POLICY_VERSION, type MemoryScope, type MemoryPreferencesPatch } from './memory'
 import { createMemoryScopeStore, createMemoryPreferencesStore, type MemoryScopeState, type MemoryPreferencesState } from './memory-state'
 import { getEngineSource, subscribeEngineSource } from './source'
 
 export type { MemoryScopeState, MemoryPreferencesState } from './memory-state'
 
-const store = createMemoryScopeStore({ read: getMemorySettings, write: setMemoryScope, writeSession: setSessionMemoryEnabled })
-const preferencesStore = createMemoryPreferencesStore({ read: getMemoryPreferences, write: setMemoryPreferences })
+const store = createMemoryScopeStore({
+  read: getMemorySettings,
+  write: setMemoryScope,
+  writeSession: (sessionId, sessionEnabled) =>
+    setSessionMemoryEnabled(sessionId, sessionEnabled, {
+      v1: store.getSnapshot().memoryPolicyVersion === MEMORY_POLICY_VERSION
+        || preferencesStore.getSnapshot().preferences?.memoryPolicyVersion === MEMORY_POLICY_VERSION
+    })
+})
+const preferencesStore = createMemoryPreferencesStore({
+  read: getMemoryPreferences,
+  write: (patch) =>
+    setMemoryPreferences(patch, {
+      v1: patch.mode !== undefined || preferencesStore.getSnapshot().preferences?.memoryPolicyVersion === MEMORY_POLICY_VERSION
+    })
+})
+export function isMemoryPolicyV1Supported(): boolean {
+  return preferencesStore.getSnapshot().preferences?.memoryPolicyVersion === MEMORY_POLICY_VERSION
+    || store.getSnapshot().memoryPolicyVersion === MEMORY_POLICY_VERSION
+}
 export const getMemoryScopeState = store.getSnapshot
 export const onMemoryScopeChanged = store.subscribe
 export const refreshMemoryScope = store.refresh
@@ -44,6 +62,7 @@ export function useMemoryScope(sessionId: string): MemoryScopeState & {
   if (snapshot.sessionId !== sessionId) {
     return { sessionId, scope: null, effectiveScope: null, enabled: null, loaded: false, loading: false,
       globalEnabled: null, sessionDefaultEnabled: null, sessionOverride: null, sessionEnabled: null, effectiveScopes: null,
+      mode: undefined, memoryPolicyVersion: null,
       error: null, refresh: refreshMemoryScope, change: changeMemoryScope, changeSession: changeSessionMemoryEnabled }
   }
   return { ...snapshot, refresh: refreshMemoryScope, change: changeMemoryScope, changeSession: changeSessionMemoryEnabled }

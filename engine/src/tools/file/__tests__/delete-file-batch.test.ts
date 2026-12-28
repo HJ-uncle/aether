@@ -134,7 +134,10 @@ describe('delete_file single & batch support', () => {
     fs.writeFileSync(file, 'keep', 'utf8')
 
     expect((await deleteFileTool.execute({}, ctx)).success).toBe(false)
-    expect((await deleteFileTool.execute({ path: 'keep.txt', paths: ['keep.txt'] }, ctx)).success).toBe(false)
+    expect((await deleteFileTool.execute({ path: '', paths: [] }, ctx)).success).toBe(false)
+    expect((await deleteFileTool.execute({ path: null, paths: null }, ctx)).success).toBe(false)
+    expect((await deleteFileTool.execute({ path: 'keep.txt', paths: ['other.txt'] }, ctx)).success).toBe(false)
+    expect((await deleteFileTool.execute({ path: '../outside.txt', paths: ['keep.txt'] }, ctx)).success).toBe(false)
     expect((await deleteFileTool.execute({ paths: [] }, ctx)).success).toBe(false)
     expect((await deleteFileTool.execute({ paths: ['keep.txt', './keep.txt'] }, ctx)).success).toBe(false)
     expect((await deleteFileTool.execute({ paths: ['keep.txt', '../outside.txt'] }, ctx)).success).toBe(false)
@@ -143,6 +146,33 @@ describe('delete_file single & batch support', () => {
     expect(moveManyToSystemTrash).not.toHaveBeenCalled()
     expect(moveToSystemTrash).not.toHaveBeenCalled()
     expect(fs.existsSync(file)).toBe(true)
+  })
+
+  it('tolerates empty placeholder sibling fields and redundant path already included in paths', async () => {
+    const f1 = path.join(root, 'p1.txt')
+    const f2 = path.join(root, 'p2.txt')
+    const f3 = path.join(root, 'p3.txt')
+    const f4 = path.join(root, 'p4.txt')
+    const f5 = path.join(root, 'p5.txt')
+    for (const f of [f1, f2, f3, f4, f5]) fs.writeFileSync(f, 'x', 'utf8')
+
+    const r1 = await deleteFileTool.execute({ path: 'p1.txt', paths: [] }, ctx)
+    expect(r1.success).toBe(true)
+    expect(fs.existsSync(f1)).toBe(false)
+
+    const r2 = await deleteFileTool.execute({ path: 'p2.txt', paths: null }, ctx)
+    expect(r2.success).toBe(true)
+    expect(fs.existsSync(f2)).toBe(false)
+
+    const r3 = await deleteFileTool.execute({ path: '', paths: ['p3.txt'] }, ctx)
+    expect(r3.success).toBe(true)
+    expect(fs.existsSync(f3)).toBe(false)
+
+    const r4 = await deleteFileTool.execute({ path: './p4.txt', paths: ['p4.txt', 'p5.txt'] }, ctx)
+    expect(r4.success).toBe(true)
+    expect(r4.changes).toHaveLength(2)
+    expect(fs.existsSync(f4)).toBe(false)
+    expect(fs.existsSync(f5)).toBe(false)
   })
 
   it('handles partial failures (missing file / non-empty directory) while deleting valid files and empty directories in one batch', async () => {

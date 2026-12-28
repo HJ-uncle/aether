@@ -37,5 +37,9 @@ export function shouldShowInitialTaskLoading(options: {
   connection: RecoveryState | null
 }): boolean {
   if (options.launching || options.reconciling || options.hasMessages) return false
-  return options.loading || (options.connection?.phase === 'connecting' && options.connection.failures === 0)
+  const conn = options.connection
+  if (conn && (conn.phase === 'blocked' || (conn.failures > 0 && (conn.phase === 'connecting' || conn.phase === 'retrying')))) {
+    return false
+  }
+  return options.loading || (conn?.phase === 'connecting' && conn.failures === 0)
 }

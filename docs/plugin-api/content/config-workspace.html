@@ -40,7 +40,7 @@
 </ul>
 
 <h3 id="tenant-isolation">目录白名单与零重叠租户隔离</h3>
-<p>在多租户或远端共享服务端部署中，运维人员可通过进程启动环境变量 <code>AETHER_ALLOWED_WORKSPACE_ROOTS</code> 限定允许绑定的工作区根目录白名单，多路径按系统分隔符拼接（Linux / macOS 用 <code>:</code>，Windows 用 <code>;</code>）。白名单之外或试图经由符号链接逃逸的路径都会被直接拒绝。</p>
+<p>运维人员可通过进程启动环境变量 <code>AETHER_ALLOWED_WORKSPACE_ROOTS</code> <strong>额外追加</strong>允许绑定的工作区根目录（不会替换引擎工作区根目录），多路径按系统分隔符拼接（Linux/macOS 用 <code>:</code>，Windows 用 <code>;</code>）。托管家庭子账号在免鉴权本机引擎下仍按受认证账号约束。</p>
 <ul>
   <li><strong>生效范围与配置位置</strong>：仅在<strong>桌面端内置本机无鉴权模式</strong>（桌面托管且 <code>AUTH_ENABLED=false</code>）下豁免白名单，独立部署即使关闭鉴权仍强制校验；该变量<strong>禁止写入系统托管 <code>settings.json</code></strong>，仅能通过进程启动环境变量配置并<strong>重启引擎生效</strong>。</li>
   <li><strong>零重叠租户隔离</strong>：多租户环境下，不同租户的工作区目录必须完全独立，既不能共享同一目录，也不允许父子目录嵌套，从文件系统边界上彻底隔离源码与产物。</li>

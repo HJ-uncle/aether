@@ -271,7 +271,19 @@ export function reducePayload(message: ChatMessage, payload: ChatSsePayload,
     const index = normalized.id ? tools.findIndex((tool) => tool.id === normalized.id) : -1
     // A fresh invocation can follow the durable answered run before that run
     // frame reaches the renderer. Restore its receipt without waiting for it.
-    const invocation = { hidden: normalized.name === 'ask_user' ? true : undefined,
+    const isNonBlockingAsk = normalized.name === 'ask_user' && (
+      normalized.metadata?.askUserMode === 'non_blocking' ||
+      (() => {
+        if (!normalized.args) return false
+        try {
+          const parsed = JSON.parse(normalized.args) as Record<string, unknown>
+          return parsed?.blocking === false
+        } catch {
+          return false
+        }
+      })()
+    )
+    const invocation = { hidden: normalized.name === 'ask_user' && !isNonBlockingAsk ? true : undefined,
       planStepId: normalized.planStepId ?? tools[index]?.planStepId }
 
     if (kind === 'start') {

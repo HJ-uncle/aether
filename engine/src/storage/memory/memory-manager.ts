@@ -1,29 +1,32 @@
 import { getMemoryDb } from './db.js'
-import type { InValue } from '@libsql/client'
-import type { MemoryManager, MemoryNode, MemoryEdge, MemoryGraphMeta, MemoryContext, MemoryScope, MemoryNodeType, MemoryEdgeType, MemoryNodeFilter, CreateMemoryNodeInput, UpdateMemoryNodeInput, CreateMemoryEdgeInput } from './types.js'
+import type { Client, InValue } from '@libsql/client'
+import type { MemoryManager, MemoryNode, MemoryEdge, MemoryGraphMeta, MemoryContext, MemoryScope, MemoryOrigin, MemoryNodeType, MemoryEdgeType, MemoryNodeFilter, CreateMemoryNodeInput, UpdateMemoryNodeInput, CreateMemoryEdgeInput } from './types.js'
+import { normalizeContext, scoped, scopeBoundary, visibleEdges } from './scope.js'
 import { v4 as uuidv4 } from 'uuid'
 import { coordinateMemoryDeletion } from './extraction-coordinator.js'
 
-type Executor = { execute(stmt: { sql: string; args: InValue[] } | string): Promise<any> }
+type Executor = Pick<Client, 'execute'>
 
-function normalizeContext(ctx?: MemoryContext): Required<MemoryContext> {
-  const tenantId = ctx?.tenantId || 'default'
-  const scope: MemoryScope = ctx?.scope ?? 'global'
-  const sessionId = ctx?.sessionId ?? ''
-  if (scope === 'session' && sessionId.trim().length === 0) throw new Error('session scope requires a non-empty sessionId')
-  return { tenantId, sessionId, scope }
+export class MemoryRevisionConflict extends Error {
+  constructor() { super('记忆已变更或不可用，请重新确认。') }
 }
-function scoped(alias: string, ctx: Required<MemoryContext>): { sql: string; args: InValue[] } {
-  const p = alias ? `${alias}.` : ''; const args: InValue[] = [ctx.tenantId, ctx.scope]
-  let sql = `${p}tenant_id = ? AND ${p}scope = ?`
-  if (ctx.scope === 'session') { sql += ` AND ${p}session_id = ?`; args.push(ctx.sessionId) }
-  return { sql, args }
+
+function mutationTarget(id: string, ctx: Required<MemoryContext>, expectedRevision?: number) {
+  const s = scoped('', ctx)
+  if (expectedRevision !== undefined) {
+    if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 1) throw new MemoryRevisionConflict()
+    s.sql += ' AND revision=?'
+    s.args.push(expectedRevision)
+  }
+  return { sql: `id=? AND ${s.sql}`, args: [id, ...s.args] }
 }
+
 function mapNodeRow(row: Record<string, unknown>): MemoryNode {
   const embeddingJson = (row.embedding_json as string) || null
   let jsonEmbedding: number[] | undefined
   if (embeddingJson) { try { jsonEmbedding = JSON.parse(embeddingJson) } catch { jsonEmbedding = undefined } }
-  return { id: row.id as string, tenantId: row.tenant_id as string, scope: (row.scope as MemoryScope) || 'global', sessionId: (row.session_id as string) || '', type: row.type as MemoryNodeType, timestamp: row.timestamp as number, lastAccessed: row.last_accessed as number, strength: row.strength as number, importance: row.importance as number, summary: row.summary as string, detail: (row.detail as string) || null, triggerContext: (row.trigger_context as string) || null, emotionalValence: (row.emotional_valence as number) ?? 0, emotionalTrigger: (row.emotional_trigger as string) || null, sourceSessionId: (row.source_session_id as string) || null, sourceInteractionIndex: (row.source_interaction_index as number) ?? null, sourceToolsUsed: row.source_tools_used ? JSON.parse(row.source_tools_used as string) : null, sourceContextSnapshot: (row.source_context_snapshot as string) || null, decayRate: (row.decay_rate as number) ?? 0.01, lastStrengthUpdate: row.last_strength_update as number, embeddingJson, embeddingSpace: (row.embedding_space as string) || null, embedding: row.embedding ? Array.from(new Float32Array(row.embedding as ArrayBuffer)) : jsonEmbedding, createdAt: row.created_at as number, updatedAt: row.updated_at as number }
+  return { id: row.id as string, origin: row.origin as MemoryOrigin, revision: Number(row.revision),
+    tenantId: row.tenant_id as string, scope: (row.scope as MemoryScope) || 'global', sessionId: (row.session_id as string) || '', type: row.type as MemoryNodeType, timestamp: row.timestamp as number, lastAccessed: row.last_accessed as number, strength: row.strength as number, importance: row.importance as number, summary: row.summary as string, detail: (row.detail as string) || null, triggerContext: (row.trigger_context as string) || null, emotionalValence: (row.emotional_valence as number) ?? 0, emotionalTrigger: (row.emotional_trigger as string) || null, sourceSessionId: (row.source_session_id as string) || null, sourceInteractionIndex: (row.source_interaction_index as number) ?? null, sourceToolsUsed: row.source_tools_used ? JSON.parse(row.source_tools_used as string) : null, sourceContextSnapshot: (row.source_context_snapshot as string) || null, decayRate: (row.decay_rate as number) ?? 0.01, lastStrengthUpdate: row.last_strength_update as number, embeddingJson, embeddingSpace: (row.embedding_space as string) || null, embedding: row.embedding ? Array.from(new Float32Array(row.embedding as ArrayBuffer)) : jsonEmbedding, createdAt: row.created_at as number, updatedAt: row.updated_at as number }
 }
 function mapEdgeRow(row: Record<string, unknown>): MemoryEdge {
   return { id: row.id as string, tenantId: row.tenant_id as string, scope: (row.scope as MemoryScope) || 'global', sessionId: (row.session_id as string) || '', sourceNodeId: row.source_node_id as string, targetNodeId: row.target_node_id as string, type: row.type as MemoryEdgeType, strength: row.strength as number, description: (row.description as string) || null, createdAt: row.created_at as number }
@@ -37,24 +40,77 @@ function cosineDistance(a: number[], b: number[]): number {
 }
 
 export class SQLiteMemoryManager implements MemoryManager {
+  // Neither client fields nor a read policy constitute approval to create an explicit memory.
   async createNode(input: CreateMemoryNodeInput, ctx: MemoryContext, executor?: Executor): Promise<MemoryNode> {
+    if (executor || !input.tags?.length) return this.insertNode(input, ctx, 'legacy', executor)
+    const tx = await getMemoryDb().transaction('write')
+    try {
+      const node = await this.insertNode(input, ctx, 'legacy', tx)
+      await tx.commit()
+      return node
+    } catch (error) {
+      if (!tx.closed) await tx.rollback()
+      throw error
+    }
+  }
+
+  /** Trusted server entry point for user-authorized explicit memory creation (settings save or confirmed dialog). */
+  async createExplicitNode(input: CreateMemoryNodeInput, ctx: MemoryContext, executor?: Executor): Promise<MemoryNode> {
+    if (executor || !input.tags?.length) return this.insertNode(input, ctx, 'explicit', executor)
+    const tx = await getMemoryDb().transaction('write')
+    try {
+      const node = await this.insertNode(input, ctx, 'explicit', tx)
+      await tx.commit()
+      return node
+    } catch (error) {
+      if (!tx.closed) await tx.rollback()
+      throw error
+    }
+  }
+
+  /** Explicitly convert a legacy or automatic record into an explicit user-designated memory with revision check. */
+  async promoteNodeToExplicit(id: string, ctx: MemoryContext, expectedRevision: number): Promise<MemoryNode | null> {
     const c = normalizeContext(ctx)
+    const target = mutationTarget(id, c, expectedRevision)
+    const db = getMemoryDb()
+    const { rows } = await db.execute({
+      sql: `UPDATE memory_nodes
+            SET origin='explicit', decay_rate=0, revision=revision+1, updated_at=unixepoch()
+            WHERE ${target.sql} AND origin<>'explicit' RETURNING *`,
+      args: target.args,
+    })
+    if (rows.length) {
+      const node = mapNodeRow(rows[0] as Record<string, unknown>)
+      node.tags = await this._readTags(id, c, db)
+      return node
+    }
+    const existing = await this.getNode(id, c, db)
+    if (!existing) return null
+    if (existing.revision !== expectedRevision) throw new MemoryRevisionConflict()
+    return existing
+  }
+
+  private async insertNode(input: CreateMemoryNodeInput, ctx: MemoryContext, origin: MemoryOrigin, executor?: Executor): Promise<MemoryNode> {
+    const c = normalizeContext(ctx)
+    if (!c.origins.includes(origin)) throw new Error('Memory origin is outside the allowed scope')
     const db = executor ?? getMemoryDb()
     const id = uuidv4()
     const now = Math.floor(Date.now() / 1000)
+    const decayRate = origin === 'explicit' ? 0 : (input.decayRate ?? 0.01)
     const commonArgs: InValue[] = [
-      id, c.tenantId, c.scope, c.sessionId, input.type, input.timestamp ?? now,
+      id, c.tenantId, c.scope, c.sessionId, origin, input.type, input.timestamp ?? now,
       input.strength ?? 1, input.importance ?? 0.5, input.summary, input.detail ?? null,
       input.triggerContext ?? null, input.emotionalValence ?? 0, input.emotionalTrigger ?? null,
       input.sourceSessionId ?? null, input.sourceInteractionIndex ?? null,
       input.sourceToolsUsed ? JSON.stringify(input.sourceToolsUsed) : null,
-      input.sourceContextSnapshot ?? null, input.decayRate ?? 0.01, now,
+      input.sourceContextSnapshot ?? null, decayRate, now,
       input.embedding ? JSON.stringify(input.embedding) : null,
       input.embeddingSpace ?? null,
     ]
-    const columns = 'id,tenant_id,scope,session_id,type,timestamp,strength,importance,summary,detail,trigger_context,emotional_valence,emotional_trigger,source_session_id,source_interaction_index,source_tools_used,source_context_snapshot,decay_rate,last_strength_update,embedding_json,embedding_space,embedding,created_at,updated_at'
-    const values = `${Array(21).fill('?').join(',')},vector32(?),?,?`
-    const plainValues = `${Array(21).fill('?').join(',')},NULL,?,?`
+    const columns = 'id,tenant_id,scope,session_id,origin,type,timestamp,strength,importance,summary,detail,trigger_context,emotional_valence,emotional_trigger,source_session_id,source_interaction_index,source_tools_used,source_context_snapshot,decay_rate,last_strength_update,embedding_json,embedding_space,embedding,created_at,updated_at'
+    const placeholders = commonArgs.map(() => '?').join(',')
+    const values = `${placeholders},vector32(?),?,?`
+    const plainValues = `${placeholders},NULL,?,?`
     const useNativeVector = input.embedding?.length === 1536
     try {
       await db.execute({ sql: `INSERT INTO memory_nodes (${columns}) VALUES (${useNativeVector ? values : plainValues})`, args: useNativeVector ? [...commonArgs, JSON.stringify(input.embedding), now, now] : [...commonArgs, now, now] })
@@ -68,67 +124,89 @@ export class SQLiteMemoryManager implements MemoryManager {
     return (await this.getNode(id, c, db))!
   }
   async getNode(id: string, ctx: MemoryContext, executor?: Executor): Promise<MemoryNode | null> { const c = normalizeContext(ctx); const db = executor ?? getMemoryDb(); const s = scoped('', c); const r = await db.execute({ sql: `SELECT * FROM memory_nodes WHERE id=? AND ${s.sql}`, args: [id, ...s.args] }); if (!r.rows.length) return null; const node = mapNodeRow(r.rows[0] as Record<string, unknown>); node.tags = await this._readTags(id, c, db); return node }
-  async updateNode(id: string, updates: UpdateMemoryNodeInput, ctx: MemoryContext): Promise<MemoryNode | null> {
-    const c = normalizeContext(ctx); const db = getMemoryDb(); const sets: string[] = []; const args: InValue[] = []; const add = (col: string, value: InValue) => { sets.push(`${col}=?`); args.push(value) }
-    if (updates.type !== undefined) add('type', updates.type); if (updates.strength !== undefined) add('strength', updates.strength); if (updates.importance !== undefined) add('importance', updates.importance); if (updates.summary !== undefined) add('summary', updates.summary); if (updates.detail !== undefined) add('detail', updates.detail); if (updates.triggerContext !== undefined) add('trigger_context', updates.triggerContext); if (updates.emotionalValence !== undefined) add('emotional_valence', updates.emotionalValence); if (updates.emotionalTrigger !== undefined) add('emotional_trigger', updates.emotionalTrigger); if (updates.decayRate !== undefined) add('decay_rate', updates.decayRate); if (updates.lastAccessed !== undefined) add('last_accessed', updates.lastAccessed); if (updates.embeddingJson !== undefined) add('embedding_json', updates.embeddingJson)
-    // A changed summary/detail invalidates an embedding generated from the old
-    // text.  Clear both representations unless the caller supplied a fresh
-    // embedding explicitly, preventing stale semantic recall.
+  async updateNode(id: string, updates: UpdateMemoryNodeInput, ctx: MemoryContext, expectedRevision?: number): Promise<MemoryNode | null> {
+    const c = normalizeContext(ctx)
+    const target = mutationTarget(id, c, expectedRevision)
+    const sets: string[] = [], args: InValue[] = []
+    const add = (column: string, value: InValue | undefined) => {
+      if (value !== undefined) { sets.push(`${column}=?`); args.push(value) }
+    }
+    add('type', updates.type)
+    add('strength', updates.strength)
+    add('importance', updates.importance)
+    add('summary', updates.summary)
+    add('detail', updates.detail)
+    add('trigger_context', updates.triggerContext)
+    add('emotional_valence', updates.emotionalValence)
+    add('emotional_trigger', updates.emotionalTrigger)
+    add('decay_rate', updates.decayRate)
+    const tags = updates.tags?.map(tag => String(tag).trim()).filter(Boolean)
+    // One content revision per edit, not per label, access or embedding refresh.
+    if (sets.length || tags) sets.push('revision=revision+1')
+    add('last_accessed', updates.lastAccessed)
     const textChanged = updates.summary !== undefined || updates.detail !== undefined
-    if (textChanged && updates.embedding === undefined && updates.embeddingJson === undefined) {
-      sets.push('embedding_json=NULL', 'embedding=NULL', 'embedding_space=NULL')
+    const json = updates.embedding === undefined ? updates.embeddingJson
+      : updates.embedding === null ? null : JSON.stringify(updates.embedding)
+    if (textChanged || json !== undefined) {
+      add('embedding_json', json ?? null)
+      add('embedding_space', json ? updates.embeddingSpace ?? null : null)
+    } else add('embedding_space', updates.embeddingSpace)
+    if (!sets.length) {
+      const node = await this.getNode(id, c)
+      if (expectedRevision !== undefined && node?.revision !== expectedRevision) throw new MemoryRevisionConflict()
+      return node
     }
-    if (updates.embeddingSpace !== undefined) add('embedding_space', updates.embeddingSpace)
-    else if (updates.embedding !== undefined || updates.embeddingJson !== undefined) add('embedding_space', null)
-    if (updates.embedding !== undefined) { if (updates.embedding === null) { sets.push('embedding=NULL', 'embedding_json=NULL', 'embedding_space=NULL') } else if (updates.embedding.length === 1536) { sets.push('embedding=vector32(?)', 'embedding_json=?'); args.push(JSON.stringify(updates.embedding), JSON.stringify(updates.embedding)) } else { sets.push('embedding=NULL', 'embedding_json=?'); args.push(JSON.stringify(updates.embedding)) } }
-    const hasTags = updates.tags !== undefined
-    if (!sets.length && !hasTags) return this.getNode(id, c)
     sets.push('updated_at=unixepoch()')
-    const s = scoped('', c)
+    const db = getMemoryDb()
+    const tx = tags ? await db.transaction('write') : undefined
+    const executor = tx ?? db
     try {
-      if (sets.length) await db.execute({ sql: `UPDATE memory_nodes SET ${sets.join(',')} WHERE id=? AND ${s.sql}`, args: [...args, id, ...s.args] })
-    } catch (error) {
-      if (updates.embedding === undefined || updates.embedding === null || !/vector32|vector/i.test(String((error as Error)?.message))) throw error
-      const fallbackSets = sets.map(set => set.startsWith('embedding=vector32(?)') ? 'embedding=NULL' : set)
-      // embedding_json remains valid in vector-extension-free SQLite builds.
-      const fallbackArgs = updates.embedding !== undefined && updates.embedding !== null
-        ? [...args.slice(0, -2), args[args.length - 1]]
-        : args
-      await db.execute({ sql: `UPDATE memory_nodes SET ${fallbackSets.join(',')} WHERE id=? AND ${s.sql}`, args: [...fallbackArgs, id, ...s.args] })
-    }
-    if (hasTags) {
-      // Verify ownership before replacing labels.  A scoped update must never
-      // mutate a node visible only from another tenant/session.
-      const owned = await this.getNode(id, c, db)
-      if (!owned) return null
-      const tags = Array.from(new Set((updates.tags ?? []).map(tag => String(tag).trim()).filter(Boolean)))
-      const tx = await db.transaction('write')
-      try {
+      const write = (native: boolean) => executor.execute({
+        sql: `UPDATE memory_nodes SET ${sets.join(',')}${native ? ',embedding=vector32(?)' : textChanged || json !== undefined ? ',embedding=NULL' : ''} WHERE ${target.sql} RETURNING *`,
+        args: native ? [...args, json!, ...target.args] : [...args, ...target.args],
+      })
+      const native = updates.embedding?.length === 1536
+      const { rows } = await write(native).catch(error => {
+        if (!native || !/vector32|vector/i.test(String(error))) throw error
+        return write(false)
+      })
+      if (!rows.length) {
+        if (expectedRevision !== undefined) throw new MemoryRevisionConflict()
+        if (tx) await tx.rollback()
+        return null
+      }
+      if (tags && tx) {
         await tx.execute({ sql: 'DELETE FROM memory_node_tags WHERE node_id=?', args: [id] })
         if (tags.length) await this._attachTags(id, tags, c, tx)
-        await tx.commit()
-      } catch (error) {
-        await tx.rollback()
-        throw error
       }
+      const node = mapNodeRow(rows[0])
+      node.tags = await this._readTags(id, c, executor)
+      if (tx) await tx.commit()
+      return node
+    } catch (error) {
+      if (tx && !tx.closed) await tx.rollback()
+      throw error
     }
-    return this.getNode(id, c)
   }
-  async deleteNode(id: string, ctx: MemoryContext): Promise<void> {
-    const c = normalizeContext(ctx), s = scoped('', c)
+
+  async deleteNode(id: string, ctx: MemoryContext, expectedRevision?: number): Promise<void> {
+    const c = normalizeContext(ctx), target = mutationTarget(id, c, expectedRevision)
     await coordinateMemoryDeletion(c, async () => {
-      const tx = await getMemoryDb().transaction('write')
-      try {
-        const node = await this.getNode(id, c, tx)
-        await tx.execute({ sql: `DELETE FROM memory_nodes WHERE id=? AND ${s.sql}`, args: [id, ...s.args] })
-        await tx.commit()
-        return { value: undefined, summary: node?.summary }
-      } catch (error) { await tx.rollback(); throw error }
+      // FK cascades and the removed value belong to the same atomic statement.
+      const { rows } = await getMemoryDb().execute({ sql: `DELETE FROM memory_nodes WHERE ${target.sql} RETURNING summary`, args: target.args })
+      if (!rows.length && expectedRevision !== undefined) throw new MemoryRevisionConflict()
+      return { value: undefined, summary: rows[0]?.summary as string | undefined }
     })
   }
   async listNodes(filter: MemoryNodeFilter, ctx: MemoryContext): Promise<MemoryNode[]> {
     const c = normalizeContext(ctx); const db = getMemoryDb(); const { cond, args } = this._nodeWhere(filter, c)
     const columns: Record<string, string> = { timestamp: 'timestamp', strength: 'strength', importance: 'importance', last_accessed: 'last_accessed' }; const order = columns[filter.orderBy ?? 'timestamp'] || 'timestamp'; const dir = filter.orderDir === 'ASC' ? 'ASC' : 'DESC'; const r = await db.execute({ sql: `SELECT * FROM memory_nodes WHERE ${cond.join(' AND ')} ORDER BY ${order} ${dir},${order === 'timestamp' ? '' : 'timestamp DESC,'}id ASC LIMIT ? OFFSET ?`, args: [...args, filter.limit ?? 50, filter.offset ?? 0] }); return this._mapWithTags(r.rows, c)
+  }
+  /** Foreground recall needs only one visible match, not the size of the namespace. */
+  async hasNodes(ctx: MemoryContext): Promise<boolean> {
+    const s = scoped('', normalizeContext(ctx))
+    const result = await getMemoryDb().execute({ sql: `SELECT 1 FROM memory_nodes WHERE ${s.sql} LIMIT 1`, args: s.args })
+    return result.rows.length > 0
   }
   async countNodes(filter: MemoryNodeFilter, ctx: MemoryContext): Promise<number> {
     const c = normalizeContext(ctx); const db = getMemoryDb(); const { cond, args } = this._nodeWhere(filter, c)
@@ -140,7 +218,10 @@ export class SQLiteMemoryManager implements MemoryManager {
     const unique = new Map<string, Required<MemoryContext>>()
     for (const context of contexts) {
       const c = normalizeContext(context)
-      unique.set(JSON.stringify([c.tenantId, c.scope, c.scope === 'session' ? c.sessionId : '']), c)
+      const key = JSON.stringify([c.tenantId, c.scope, c.scope === 'session' ? c.sessionId : ''])
+      const previous = unique.get(key)
+      if (previous) c.origins = [...new Set([...previous.origins, ...c.origins])]
+      unique.set(key, c)
     }
     const normalized = [...unique.values()]
     if (!normalized.length) return []
@@ -201,17 +282,17 @@ export class SQLiteMemoryManager implements MemoryManager {
     const tx = await getMemoryDb().transaction('write')
     try {
       const existing = await this.findNodeBySummary(input.summary, ctx, tx)
-      const node = existing ?? await this.createNode(input, ctx, tx)
+      const node = existing ?? await this.insertNode(input, ctx, 'automatic', tx)
       await tx.commit()
       return { node, created: !existing }
     } catch (error) { await tx.rollback(); throw error }
   }
 
   async createExtractedEdgeIfAbsent(input: CreateMemoryEdgeInput, ctx: MemoryContext): Promise<MemoryEdge> {
-    const c = normalizeContext(ctx); const s = scoped('', c)
+    const c = normalizeContext(ctx); const s = visibleEdges('e', c)
     const tx = await getMemoryDb().transaction('write')
     try {
-      const existing = await tx.execute({ sql: `SELECT * FROM memory_edges WHERE ${s.sql} AND source_node_id=? AND target_node_id=? AND type=? ORDER BY created_at ASC,id ASC LIMIT 1`,
+      const existing = await tx.execute({ sql: `SELECT e.* FROM memory_edges e WHERE ${s.sql} AND source_node_id=? AND target_node_id=? AND type=? ORDER BY created_at ASC,id ASC LIMIT 1`,
         args: [...s.args, input.sourceNodeId, input.targetNodeId, input.type] })
       const edge = existing.rows.length ? mapEdgeRow(existing.rows[0] as Record<string, unknown>) : await this.createEdge(input, c, tx)
       await tx.commit()
@@ -249,11 +330,29 @@ export class SQLiteMemoryManager implements MemoryManager {
   }
 
   async createEdge(input: CreateMemoryEdgeInput, ctx: MemoryContext, executor?: Executor): Promise<MemoryEdge> {
-    const c = normalizeContext(ctx); const db = executor ?? getMemoryDb(); const s = scoped('n', c); const nodes = await db.execute({ sql: `SELECT id FROM memory_nodes n WHERE n.id IN (?,?) AND ${s.sql}`, args: [input.sourceNodeId, input.targetNodeId, ...s.args] }); if (nodes.rows.length !== 2) throw new Error('both edge endpoints must be in the same tenant and memory scope')
-    const id = uuidv4(); const now = Math.floor(Date.now() / 1000); await db.execute({ sql: 'INSERT INTO memory_edges (id,tenant_id,scope,session_id,source_node_id,target_node_id,type,strength,description,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)', args: [id, c.tenantId, c.scope, c.scope === 'session' ? c.sessionId : '', input.sourceNodeId, input.targetNodeId, input.type, input.strength ?? 0.5, input.description ?? null, now] }); const es = scoped('', c); const r = await db.execute({ sql: `SELECT * FROM memory_edges WHERE id=? AND ${es.sql}`, args: [id, ...es.args] }); return mapEdgeRow(r.rows[0] as Record<string, unknown>)
+    const c = normalizeContext(ctx), s = scoped('n', c)
+    const { rows } = await (executor ?? getMemoryDb()).execute({
+      sql: `INSERT INTO memory_edges (id,tenant_id,scope,session_id,source_node_id,target_node_id,type,strength,description,created_at)
+            SELECT ?,?,?,?,?,?,?,?,?,unixepoch()
+            WHERE (SELECT COUNT(*) FROM memory_nodes n WHERE n.id IN (?,?) AND ${s.sql}) = 2 RETURNING *`,
+      args: [uuidv4(), c.tenantId, c.scope, c.scope === 'session' ? c.sessionId : '', input.sourceNodeId, input.targetNodeId,
+        input.type, input.strength ?? 0.5, input.description ?? null, input.sourceNodeId, input.targetNodeId, ...s.args],
+    })
+    if (!rows.length) throw new Error('both edge endpoints must be in the same tenant and memory scope')
+    return mapEdgeRow(rows[0])
   }
-  async deleteEdge(id: string, ctx: MemoryContext): Promise<void> { const c = normalizeContext(ctx); const db = getMemoryDb(); const s = scoped('', c); await db.execute({ sql: `DELETE FROM memory_edges WHERE id=? AND ${s.sql}`, args: [id, ...s.args] }) }
-  async getEdges(nodeId: string, ctx: MemoryContext): Promise<MemoryEdge[]> { const c = normalizeContext(ctx); const db = getMemoryDb(); const n = scoped('n', c); const e = scoped('e', c); const r = await db.execute({ sql: `SELECT e.* FROM memory_edges e JOIN memory_nodes n ON n.id=? AND ${n.sql} WHERE (e.source_node_id=? OR e.target_node_id=?) AND ${e.sql}`, args: [nodeId, ...n.args, nodeId, nodeId, ...e.args] }); return r.rows.map((row: any) => mapEdgeRow(row)) }
+  async deleteEdge(id: string, ctx: MemoryContext): Promise<void> {
+    const e = visibleEdges('e', normalizeContext(ctx))
+    await getMemoryDb().execute({ sql: `DELETE FROM memory_edges AS e WHERE e.id=? AND ${e.sql}`, args: [id, ...e.args] })
+  }
+  async getEdges(nodeId: string, ctx: MemoryContext): Promise<MemoryEdge[]> {
+    const e = visibleEdges('e', normalizeContext(ctx))
+    const { rows } = await getMemoryDb().execute({
+      sql: `SELECT e.* FROM memory_edges e WHERE (e.source_node_id=? OR e.target_node_id=?) AND ${e.sql}`,
+      args: [nodeId, nodeId, ...e.args],
+    })
+    return rows.map(mapEdgeRow)
+  }
   async getNeighbors(nodeId: string, edgeTypes?: MemoryEdgeType[], ctx?: MemoryContext): Promise<MemoryNode[]> {
     return (await this.getRelatedNodes([nodeId], edgeTypes, ctx)).filter(node => node.id !== nodeId)
   }
@@ -275,7 +374,7 @@ export class SQLiteMemoryManager implements MemoryManager {
       return nodes
     }
     const c = normalizeContext(ctx); const db = getMemoryDb()
-    const start = scoped('start', c), e = scoped('e', c), next = scoped('next', c), end = scoped('n', c)
+    const start = scoped('start', c), e = scopeBoundary('e', c), next = scoped('next', c), end = scoped('n', c)
     const type = edgeTypes?.length ? ` AND e.type IN (${edgeTypes.map(() => '?').join(',')})` : ''
     const typeArgs: InValue[] = edgeTypes ?? []
     // Separate indexed endpoint branches. The former OR join could build a
@@ -302,25 +401,51 @@ export class SQLiteMemoryManager implements MemoryManager {
   }
   async getRelatedNodes(nodeIds: string[], edgeTypes?: MemoryEdgeType[], ctx?: MemoryContext, maxNodes?: number): Promise<MemoryNode[]> {
     if (!nodeIds.length || (maxNodes !== undefined && (!Number.isSafeInteger(maxNodes) || maxNodes < 1))) return []
-    const c = normalizeContext(ctx); const db = getMemoryDb(); const n = scoped('n', c), e = scoped('e', c)
+    const c = normalizeContext(ctx); const db = getMemoryDb()
+    const start = scoped('start', c), n = scoped('n', c), e = scopeBoundary('e', c)
     const ids = nodeIds.map(() => '?').join(',')
     const type = edgeTypes?.length ? ` AND e.type IN (${edgeTypes.map(() => '?').join(',')})` : ''
     const typeArgs: InValue[] = edgeTypes ?? []
-    const sql = `SELECT n.* FROM memory_nodes n WHERE n.id IN (
-      SELECT e.target_node_id FROM memory_edges e WHERE ${e.sql} AND e.source_node_id IN (${ids})${type}
+    const sql = `WITH seeds AS (SELECT start.id FROM memory_nodes start WHERE start.id IN (${ids}) AND ${start.sql})
+      SELECT n.* FROM memory_nodes n WHERE n.id IN (
+      SELECT e.target_node_id FROM memory_edges e WHERE ${e.sql} AND e.source_node_id IN (SELECT id FROM seeds)${type}
       UNION
-      SELECT e.source_node_id FROM memory_edges e WHERE ${e.sql} AND e.target_node_id IN (${ids})${type}
+      SELECT e.source_node_id FROM memory_edges e WHERE ${e.sql} AND e.target_node_id IN (SELECT id FROM seeds)${type}
        ) AND ${n.sql} ORDER BY n.strength DESC,n.importance DESC,n.timestamp DESC,n.id ASC${maxNodes !== undefined ? ' LIMIT ?' : ''}`
-    const rows = await db.execute({ sql, args: [...e.args, ...nodeIds, ...typeArgs, ...e.args, ...nodeIds, ...typeArgs, ...n.args, ...(maxNodes !== undefined ? [maxNodes] : [])] })
+    const rows = await db.execute({ sql, args: [...nodeIds, ...start.args, ...e.args, ...typeArgs, ...e.args, ...typeArgs, ...n.args, ...(maxNodes !== undefined ? [maxNodes] : [])] })
     return this._mapWithTags(rows.rows, c)
   }
 
-  async addTag(nodeId: string, tag: string, ctx: MemoryContext): Promise<void> { const c = normalizeContext(ctx); await this._attachTags(nodeId, [tag], c) }
-  async removeTag(nodeId: string, tag: string, ctx: MemoryContext): Promise<void> { const c = normalizeContext(ctx); const db = getMemoryDb(); const s = scoped('n', c); await db.execute({ sql: `DELETE FROM memory_node_tags WHERE node_id=? AND EXISTS (SELECT 1 FROM memory_nodes n WHERE n.id=? AND ${s.sql}) AND tag_id IN (SELECT id FROM memory_tags WHERE tenant_id=? AND name=?)`, args: [nodeId, nodeId, ...s.args, c.tenantId, tag] }) }
+  addTag(nodeId: string, tag: string, ctx: MemoryContext): Promise<void> {
+    return this.changeTag(nodeId, tag, ctx, 'add')
+  }
+  removeTag(nodeId: string, tag: string, ctx: MemoryContext): Promise<void> {
+    return this.changeTag(nodeId, tag, ctx, 'remove')
+  }
+  private async changeTag(id: string, tag: string, ctx: MemoryContext, action: 'add' | 'remove'): Promise<void> {
+    const c = normalizeContext(ctx), target = mutationTarget(id, c)
+    const tx = await getMemoryDb().transaction('write')
+    try {
+      const changed = action === 'add' ? await this._attachTags(id, [tag], c, tx)
+        : (await tx.execute({
+          sql: `DELETE FROM memory_node_tags WHERE node_id=? AND EXISTS (SELECT 1 FROM memory_nodes WHERE ${target.sql})
+                AND tag_id IN (SELECT id FROM memory_tags WHERE tenant_id=? AND name=?)`,
+          args: [id, ...target.args, c.tenantId, tag],
+        })).rowsAffected
+      if (changed) await tx.execute({
+        sql: `UPDATE memory_nodes SET revision=revision+1, updated_at=unixepoch() WHERE ${target.sql}`,
+        args: target.args,
+      })
+      await tx.commit()
+    } catch (error) {
+      if (!tx.closed) await tx.rollback()
+      throw error
+    }
+  }
   async getTags(nodeId: string, ctx: MemoryContext): Promise<string[]> { return this._readTags(nodeId, normalizeContext(ctx)) }
-  async decayNodes(ctx: MemoryContext): Promise<number> { const c = normalizeContext(ctx); const db = getMemoryDb(); const now = Math.floor(Date.now() / 1000); const s = scoped('', c); const r = await db.execute({ sql: `UPDATE memory_nodes SET strength=MAX(0.0,strength-(decay_rate*(?-last_strength_update)/86400.0)),last_strength_update=?,updated_at=? WHERE ${s.sql} AND strength>0 AND last_strength_update<?-3600`, args: [now, now, now, ...s.args, now] }); return r.rowsAffected }
-  async consolidate(ctx: MemoryContext): Promise<string> { const c = normalizeContext(ctx); const db = getMemoryDb(); const now = Math.floor(Date.now() / 1000); const iso = new Date(now * 1000).toISOString(); const s = scoped('', c); const r = await db.execute({ sql: `SELECT COUNT(*) total_nodes,COUNT(DISTINCT CASE WHEN strength<0.2 THEN id END) weak_nodes FROM memory_nodes WHERE ${s.sql}`, args: s.args }); const row = r.rows[0] as any; await db.execute({ sql: "INSERT OR REPLACE INTO memory_graph_meta(key,value,updated_at) VALUES ('last_consolidation',?,?)", args: [iso, now] }); return [`## Memory Graph Consolidation Report`, `- Timestamp: ${iso}`, `- Total Nodes: ${row.total_nodes ?? 0}`, `- Weak Nodes (strength < 0.2): ${row.weak_nodes ?? 0}`, `- Tenant: ${c.tenantId}`, `- Scope: ${c.scope}${c.scope === 'session' ? ` (${c.sessionId})` : ''}`].join('\n') }
-  async getGraphMeta(ctx: MemoryContext): Promise<MemoryGraphMeta> { const c = normalizeContext(ctx); const db = getMemoryDb(); const n = scoped('n', c); const e = scoped('e', c); const nr = await db.execute({ sql: `SELECT COUNT(*) cnt FROM memory_nodes n WHERE ${n.sql}`, args: n.args }); const er = await db.execute({ sql: `SELECT COUNT(*) cnt FROM memory_edges e WHERE ${e.sql}`, args: e.args }); const mr = await db.execute({ sql: "SELECT key,value FROM memory_graph_meta WHERE key IN ('version','last_consolidation','owner','description')", args: [] }); const m: Record<string, string | null> = {}; mr.rows.forEach((x: any) => { m[x.key] = x.value }); return { version: m.version || '1.0', lastConsolidation: m.last_consolidation || null, totalNodes: Number((nr.rows[0] as any).cnt || 0), totalEdges: Number((er.rows[0] as any).cnt || 0), owner: m.owner || null, description: m.description || null } }
+  async decayNodes(ctx: MemoryContext): Promise<number> { const c = normalizeContext(ctx); const db = getMemoryDb(); const now = Math.floor(Date.now() / 1000); const s = scoped('', c); const r = await db.execute({ sql: `UPDATE memory_nodes SET strength=MAX(0.0,strength-(decay_rate*(?-last_strength_update)/86400.0)),last_strength_update=?,updated_at=? WHERE ${s.sql} AND origin<>'explicit' AND strength>0 AND last_strength_update<?-3600`, args: [now, now, now, ...s.args, now] }); return r.rowsAffected }
+  async consolidate(ctx: MemoryContext): Promise<string> { const c = normalizeContext(ctx); const db = getMemoryDb(); const now = Math.floor(Date.now() / 1000); const iso = new Date(now * 1000).toISOString(); const s = scoped('', c); const r = await db.execute({ sql: `SELECT COUNT(*) total_nodes,COUNT(DISTINCT CASE WHEN origin<>'explicit' AND strength<0.2 THEN id END) weak_nodes FROM memory_nodes WHERE ${s.sql}`, args: s.args }); const row = r.rows[0] as any; await db.execute({ sql: "INSERT OR REPLACE INTO memory_graph_meta(key,value,updated_at) VALUES ('last_consolidation',?,?)", args: [iso, now] }); return [`## Memory Graph Consolidation Report`, `- Timestamp: ${iso}`, `- Total Nodes: ${row.total_nodes ?? 0}`, `- Weak Nodes (strength < 0.2): ${row.weak_nodes ?? 0}`, `- Tenant: ${c.tenantId}`, `- Scope: ${c.scope}${c.scope === 'session' ? ` (${c.sessionId})` : ''}`].join('\n') }
+  async getGraphMeta(ctx: MemoryContext): Promise<MemoryGraphMeta> { const c = normalizeContext(ctx); const db = getMemoryDb(); const n = scoped('n', c); const e = visibleEdges('e', c); const nr = await db.execute({ sql: `SELECT COUNT(*) cnt FROM memory_nodes n WHERE ${n.sql}`, args: n.args }); const er = await db.execute({ sql: `SELECT COUNT(*) cnt FROM memory_edges e WHERE ${e.sql}`, args: e.args }); const mr = await db.execute({ sql: "SELECT key,value FROM memory_graph_meta WHERE key IN ('version','last_consolidation','owner','description')", args: [] }); const m: Record<string, string | null> = {}; mr.rows.forEach((x: any) => { m[x.key] = x.value }); return { version: m.version || '1.0', lastConsolidation: m.last_consolidation || null, totalNodes: Number((nr.rows[0] as any).cnt || 0), totalEdges: Number((er.rows[0] as any).cnt || 0), owner: m.owner || null, description: m.description || null } }
 
   private _nodeWhere(filter: MemoryNodeFilter, c: Required<MemoryContext>): { cond: string[]; args: InValue[] } {
     const s = scoped('', c); const cond = [s.sql]; const args: InValue[] = [...s.args]
@@ -342,9 +467,25 @@ export class SQLiteMemoryManager implements MemoryManager {
     if (filter.tags?.length) { const p = filter.tags.map(() => '?').join(','); cond.push(`id IN (SELECT mnt.node_id FROM memory_node_tags mnt JOIN memory_tags mt ON mt.id=mnt.tag_id WHERE mt.name IN (${p}) AND mt.tenant_id=?)`); args.push(...filter.tags, c.tenantId) }
     return { cond, args }
   }
-  async writeBatch(nodes: CreateMemoryNodeInput[], edges: CreateMemoryEdgeInput[], ctx: MemoryContext): Promise<{ nodes: MemoryNode[]; edges: MemoryEdge[] }> { const db = getMemoryDb(); const tx = await db.transaction('write'); try { const createdNodes: MemoryNode[] = []; for (const input of nodes) createdNodes.push(await this.createNode(input, ctx, tx)); const createdEdges: MemoryEdge[] = []; for (const input of edges) createdEdges.push(await this.createEdge(input, ctx, tx)); await tx.commit(); return { nodes: createdNodes, edges: createdEdges } } catch (error) { await tx.rollback(); throw error } }
+  async writeBatch(nodes: CreateMemoryNodeInput[], edges: CreateMemoryEdgeInput[], ctx: MemoryContext): Promise<{ nodes: MemoryNode[]; edges: MemoryEdge[] }> { const db = getMemoryDb(); const tx = await db.transaction('write'); try { const createdNodes: MemoryNode[] = []; for (const input of nodes) createdNodes.push(await this.insertNode(input, ctx, 'automatic', tx)); const createdEdges: MemoryEdge[] = []; for (const input of edges) createdEdges.push(await this.createEdge(input, ctx, tx)); await tx.commit(); return { nodes: createdNodes, edges: createdEdges } } catch (error) { await tx.rollback(); throw error } }
   private async _mapWithTags(rows: any[], ctx: Required<MemoryContext>): Promise<MemoryNode[]> { const nodes = rows.map((r: any) => mapNodeRow(r)); if (nodes.length) { const tags = await this._readTagsBatch(nodes.map(n => n.id), ctx); nodes.forEach(n => { n.tags = tags[n.id] || [] }) }; return nodes }
   private async _readTagsBatch(ids: string[], ctx: Required<MemoryContext>): Promise<Record<string, string[]>> { if (!ids.length) return {}; const db = getMemoryDb(); const p = ids.map(() => '?').join(','); const s = scoped('n', ctx); const r = await db.execute({ sql: `SELECT mnt.node_id,mt.name FROM memory_tags mt JOIN memory_node_tags mnt ON mnt.tag_id=mt.id JOIN memory_nodes n ON n.id=mnt.node_id WHERE mnt.node_id IN (${p}) AND mt.tenant_id=? AND ${s.sql} ORDER BY mnt.node_id ASC,mt.name ASC`, args: [...ids, ctx.tenantId, ...s.args] }); const out: Record<string, string[]> = {}; r.rows.forEach((x: any) => { (out[x.node_id] ||= []).push(x.name) }); return out }
   private async _readTags(id: string, ctx: Required<MemoryContext>, executor?: Executor): Promise<string[]> { const db = executor ?? getMemoryDb(); const s = scoped('n', ctx); const r = await db.execute({ sql: `SELECT mt.name FROM memory_tags mt JOIN memory_node_tags mnt ON mnt.tag_id=mt.id JOIN memory_nodes n ON n.id=mnt.node_id WHERE mnt.node_id=? AND mt.tenant_id=? AND ${s.sql} ORDER BY mt.name ASC`, args: [id, ctx.tenantId, ...s.args] }); return r.rows.map((x: any) => x.name as string) }
-  private async _attachTags(id: string, tags: string[], ctx: Required<MemoryContext>, executor?: Executor): Promise<void> { if (!tags.length) return; const db = executor ?? getMemoryDb(); const s = scoped('n', ctx); const a = await db.execute({ sql: `SELECT 1 FROM memory_nodes n WHERE n.id=? AND ${s.sql}`, args: [id, ...s.args] }); if (!a.rows.length) throw new Error('memory node is outside the requested tenant and scope'); for (const tag of tags) await db.execute({ sql: 'INSERT OR IGNORE INTO memory_tags(tenant_id,name) VALUES (?,?)', args: [ctx.tenantId, tag] }); const p = tags.map(() => '?').join(','); const r = await db.execute({ sql: `SELECT id FROM memory_tags WHERE tenant_id=? AND name IN (${p})`, args: [ctx.tenantId, ...tags] }); for (const row of r.rows) await db.execute({ sql: 'INSERT OR IGNORE INTO memory_node_tags(node_id,tag_id) VALUES (?,?)', args: [id, row.id as number] }) }
+  private async _attachTags(id: string, tags: string[], ctx: Required<MemoryContext>, db: Executor): Promise<number> {
+    const target = mutationTarget(id, ctx)
+    const owned = await db.execute({ sql: `SELECT 1 FROM memory_nodes WHERE ${target.sql}`, args: target.args })
+    if (!owned.rows.length) throw new Error('memory node is outside the requested tenant and scope')
+    // Two statements for the entire label set, not two process round trips per label.
+    const labels = JSON.stringify(tags)
+    await db.execute({
+      sql: 'INSERT OR IGNORE INTO memory_tags(tenant_id,name) SELECT ?,value FROM json_each(?)',
+      args: [ctx.tenantId, labels],
+    })
+    const result = await db.execute({
+      sql: `INSERT OR IGNORE INTO memory_node_tags(node_id,tag_id)
+            SELECT ?,id FROM memory_tags WHERE tenant_id=? AND name IN (SELECT value FROM json_each(?))`,
+      args: [id, ctx.tenantId, labels],
+    })
+    return result.rowsAffected
+  }
 }

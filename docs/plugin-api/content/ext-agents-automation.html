@@ -134,7 +134,7 @@
     <tr>
       <td><code>knowledgeBases</code></td>
       <td>string[]</td>
-      <td>默认挂载的知识库标识列表（参见 <a href="ext-knowledge-memory.html">知识库与长期记忆</a>）</td>
+      <td>默认挂载的知识库标识列表（参见 <a href="ext-knowledge-memory.html">知识库与记忆体</a>）</td>
     </tr>
     <tr>
       <td><code>allowedTools</code></td>
@@ -145,7 +145,7 @@
 </table>
 
 <h3 id="agent-json-example">完整 Agent 模板示例</h3>
-<p>以下示例定义了一个只读代码变更审查模板，保存为 <code>&lt;项目&gt;/.ae/agents/pr-reviewer.json</code> 后标识为 <code>project:pr-reviewer</code>，调用时按需读取：</p>
+<p>以下示例定义了一个只读代码变更审查模板，保存为 <code>&lt;项目&gt;/.ae/agents/pr-reviewer.json</code> 后标识为 <code>project:pr-reviewer</code>。注意只读或安全模式会强制清空 MCP 列表，<code>model</code>、<code>skills</code>、<code>knowledgeBases</code> 须替换为当前可用标识：</p>
 <pre><code class="language-json">{
   "name": "变更审查助手",
   "description": "只读审阅代码差异、核对发布清单并汇总潜在回归风险。",
@@ -156,7 +156,6 @@
   "temperature": 0.2,
   "readOnly": true,
   "skills": ["release-check"],
-  "mcpServers": ["local-docs"],
   "knowledgeBases": ["architecture-specs"],
   "allowedTools": ["read_file", "grep", "glob", "get_skill"]
 }
@@ -165,7 +164,7 @@
 <h2 id="subagent-orchestration">多代理编排与并发控制</h2>
 <p>处理跨模块调研或并行验证任务时，主会话可将子任务委派给多个子代理并发执行。并发上限作用于<strong>单个父会话</strong>（默认上限 <strong>5</strong> 个），超出上限的委派请求自动排队等待；子代理模型选择遵循 6 级路由规则，详见 <a href="models-overview.html#subagent-routing">子代理模型六级路由</a>。主 AI 在发起新委托时同时生成简短标题；完整路径、只读或写入约束及验收要求保留在任务正文中，已有历史记录的标题不会自动重写。</p>
 <ul>
-  <li><strong>界面临时热调节</strong>：在<strong>「设置 → 工作区 → 模型 → 子代理执行 → 子代理并发数量」</strong>可直接调整上限，<strong>实时热生效</strong>（调低不会中断正在运行的子代理），但仅存于当前进程内存，<strong>重启引擎后固定恢复默认 5 个</strong>（无对应的持久化环境变量）。</li>
+  <li><strong>界面临时热调节</strong>：在<strong>「设置 → 基础 → 对话与执行 → 高级执行策略 → 子代理并发数量」</strong>可直接调整上限，<strong>实时热生效</strong>（调低不会中断正在运行的子代理），但仅存于当前进程内存，<strong>重启引擎后固定恢复默认 5 个</strong>（无对应的持久化环境变量）。</li>
   <li><strong>持久化全局配置</strong>：若需跨重启固定子代理总开关、默认模型、思考强度或中断提示，可在用户级、命名档案级或托管级 <code>aether.json</code>（<strong>项目级禁止设置</strong>）的 <code>agents</code> 块配置 <code>enabled</code> / <code>defaultModel</code> / <code>defaultReasoningEffort</code> / <code>interruptionMessage</code>，或写入对应环境变量（<strong>重启引擎</strong>生效）：<code>SUBAGENT_ENABLED</code>、<code>SUBAGENT_DEFAULT_MODEL</code>、<code>SUBAGENT_REASONING_EFFORT</code>、<code>SUBAGENT_INTERRUPTION_MESSAGE</code>。</li>
 </ul>
 
@@ -219,12 +218,12 @@
   <tbody>
     <tr>
       <td>运行一次（<code>once</code>）</td>
-      <td>指定日期时间与 IANA 时区（精确到分钟）</td>
+      <td>指定日期时间与 IANA 时区（支持到秒，<code>runAt</code> 为毫秒时间戳）</td>
       <td>一次性延迟或定时任务（如 10 分钟后、明天 10:00），执行一次后自动停用</td>
     </tr>
     <tr>
       <td>间隔（<code>interval</code>）</td>
-      <td>固定时间间隔</td>
+      <td>整数 <code>everySeconds ≥ 10</code> 或 <code>everyMinutes ≥ 1</code>（二选一，配 <code>anchorAt</code>）</td>
       <td>按固定周期轮询检查或定时汇总状态</td>
     </tr>
     <tr>
@@ -234,8 +233,8 @@
     </tr>
     <tr>
       <td>传统 Cron（<code>legacy</code>）</td>
-      <td>标准 5 段 Cron 表达式 + IANA 时区</td>
-      <td>复用既有运维或脚本生态里的标准 Cron 表达式</td>
+      <td>5 段数字表达式子集 + IANA 时区（日期与星期同时满足触发）</td>
+      <td>仅支持常用 5 字段子集，保存前请核对下次运行预览</td>
     </tr>
   </tbody>
 </table>
@@ -251,9 +250,9 @@
       <li><strong>「新建项目会话」</strong>（<code>workspace</code>）：支持直接点击<strong>「选择文件夹…」</strong>（或输入服务端项目绝对路径）绑定项目目录，每次触发新建独立项目会话，不依赖其他会话；支持勾选<strong>「在独立 Git Worktree 中运行」</strong>（以 <code>--detach</code> 隔离执行不污染主目录，无改动自动清理，有改动或新提交时自动挂接 <code>aether/auto/…</code> 分支保留待审，非 Git 目录拒绝保存）；存量沿用会话目录引用（<code>sourceSessionId</code>）的计划继续兼容并支持一键转为直接绑定目录。对话中的 AI 定时工具仅允许绑定当前会话或已授权打开过的项目目录，未授权新目录须由用户在界面选择。</li>
     </ul>
   </li>
-  <li><strong>「Agent」</strong>：新建会话可选「引擎默认 Agent」、内置 <strong>Aether Code</strong> 或自定义 Agent。例如要每天检查项目测试，选择「新建项目会话」，指定已绑定项目的会话，再选择 Aether Code。复用会话则沿用其绑定，不另选 Agent。模型由 Agent 或引擎默认配置决定。</li>
+  <li><strong>「Agent」</strong>：新建会话可选「引擎默认 Agent」、内置 <strong>Aether Code</strong> 或自定义 Agent。例如要每天检查项目测试，选择「新建项目会话」，点击「选择文件夹…」绑定项目目录，再选择 Aether Code。复用会话则沿用其绑定，不另选 Agent。模型由 Agent 或引擎默认配置决定。</li>
   <li><strong>待确认工具范围</strong>：旧版使用 <code>code</code> 工具范围的计划保留原配置，不再自动运行。新范围可能包含更多工具，请打开「编辑计划」，核对运行目标和 Agent，勾选确认后保存。保存后仍为暂停，需另点「恢复计划」。对话里的定时任务工具不能代为确认。不接受变更可保持暂停或删除计划。</li>
-  <li><strong>「高级执行选项」</strong>（展开后可见）：配置<strong>「通知」</strong>（每次运行通知 <code>all_runs</code>、仅异常或有更新时提醒 <code>on_alert</code>（Heartbeat 模式：无异常时模型回复 <code>HEARTBEAT_OK</code> 自动静默，有告警、执行失败或待回复时推送提醒）或静默 <code>silent</code>）、<strong>「思考档位」</strong>（自动、关闭、极简、低、中、高、超高，或选择「自定义档位…」输入模型支持的标识；详见 <a href="models-runtime.html">思考模式、上下文压缩与排障</a>）、<strong>「单次最长运行时间」</strong>与<strong>「说明（可选）」</strong>。</li>
+  <li><strong>「高级执行选项」</strong>（展开后可见）：配置<strong>「通知」</strong>（每次运行通知 <code>all_runs</code>、仅异常或有更新时提醒 <code>on_alert</code>（Heartbeat 模式：无异常时模型回复 <code>HEARTBEAT_OK</code> 自动静默，有告警、执行失败或待回复时推送提醒）或静默 <code>silent</code>）、<strong>「错过触发策略」</strong>（跳过 <code>skip</code> / 唤醒合并补跑一次 <code>coalesce</code>）、<strong>「自动归档」</strong>（仅非复用会话可用）、<strong>「思考档位」</strong>（自动、关闭、极简、低、中、高、超高，或选择「自定义档位…」输入模型支持的标识；详见 <a href="models-runtime.html">思考模式、上下文压缩与排障</a>）、<strong>「单次最长运行时间」</strong>、<strong>「使用自定义 Cron 表达式」</strong>开关、<strong>「说明（可选）」</strong>，以及既有独立/项目计划的<strong>「跨运行记忆（<code>memory.md</code>）」</strong>查看与清空。</li>
 </ul>
 
 <div class="callout callout--pitfall">
@@ -263,6 +262,7 @@
     <li><strong>重叠策略固定为 <code>skip</code></strong>：上一轮尚未完成时到达下一次触发点，直接跳过本轮，不会并发堆叠实例；手动试跑同样遵守防重叠规则，若已有活跃实例会拒绝重复启动。</li>
     <li><strong>错过触发策略（<code>skip</code> / <code>coalesce</code>）与并发控流</strong>：默认 <code>skip</code> 不补跑；可在高级选项切换为 <code>coalesce</code>（设备休眠或离线错过多个触发点后唤醒仅补跑 1 次，周期任务 24 小时窗口内有效、<code>interval</code> 有周期上限、<code>once</code> 无 24 小时限制，且系统唤醒会自动触发一次即时对账）。调度器内置全局并发上限（默认 3，<code>waiting</code> 等待人工审批不占槽位）、确定性秒级 Jitter（常规任务错峰防整点打爆模型限流且不累积漂移）以及过期终态记录与通知自动 TTL 清理。</li>
     <li><strong>任务级跨运行记忆（<code>memory.md</code>）与自动归档</strong>：独立会话与项目会话计划默认拥有任务私有跨运行记忆（32KB UTF-8 护栏，存储在引擎私有目录不污染项目 Git，随任务删除自动清理），模型可借助 <code>cron_memory_write</code> 记录检查游标与已汇报项去重。开启「自动归档」后，仅成功且无未合并 Worktree 变更的运行会自动归档；失败、待审批、保留待审 Worktree 或复用主会话绝不自动归档，用户在会话中继续发消息会自动取消归档。</li>
+    <li><strong>对话内定时任务工具受审批保护</strong>：AI 可调用 <code>cron_create</code>、<code>cron_update</code>、<code>cron_delete</code> 创建、调整或删除定时计划，均需先预览并经用户确认；删除计划（<code>cron_delete</code>）不取消在途运行且保留历史记录，并在对话中展示已删除快照回执卡片。</li>
     <li><strong>支持界面「立即试跑」（<code>manualRun: true</code>）</strong>：可在列表或编辑弹窗中立即试跑已启用或已暂停的计划（不影响原有定时游标与停用状态）；旧版待迁移 <code>code</code> 工具范围或未保存草稿须先确认/保存后再试跑。AI 工具不直接发起手动试跑。</li>
     <li><strong>桌面托盘保活与原生通知</strong>：内置本地引擎存在已启用、运行中或待确认的自动化任务时，关闭主窗口将最小化至系统托盘继续执行（需彻底退出请在托盘菜单点击「退出 Aether」）；后台运行完成、失败或进入待审批状态时将弹出系统原生通知，点击可直接打开对应会话处理。</li>
     <li><strong>多租户鉴权远程引擎禁止激活（<code>authEnabledDispatch: false</code>）</strong>：连接启用多租户鉴权的远程引擎时禁止激活定时任务，仅可保存为暂停草稿。</li>

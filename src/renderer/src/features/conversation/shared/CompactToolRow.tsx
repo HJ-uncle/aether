@@ -31,6 +31,7 @@ import { FileGlyph } from '../../explorer/FileGlyph'
 import { isPluginDeliveryCardData, PluginDeliveryCard } from '../../plugins/PluginDeliveryCard'
 import { useExtensionContext, useExtensionToolRenderer } from '../../extensions'
 import { PluginToolResultCard, resolvePluginToolSummary } from '../../extensions/workbench-slots'
+import { InlineAskUserCard } from './InlineAskUserCard'
 import './command-receipt.css'
 
 const LIVE_OUTPUT_PIN_THRESHOLD_PX = 24
@@ -285,6 +286,7 @@ export const CompactToolRow = memo(function CompactToolRow({
   }, [fileContext?.sessionId, tool.id, revealRevision, setMemory])
   const delivery = tool.name === 'deliver_files' && state === 'done' && !feedback && !tool.error &&
     !tool.deferredBody && !deferredStatus && !tool.metadata?.code && tool.metadata?.success !== false
+  const nonBlockingAsk = tool.name === 'ask_user' && tool.metadata?.askUserMode === 'non_blocking' && state === 'done' && !feedback && !tool.error
   const extensionContext = useExtensionContext()
   const pluginOwner = useMemo(() => {
     const raw = tool.metadata?.plugin
@@ -396,6 +398,7 @@ export const CompactToolRow = memo(function CompactToolRow({
       {isPluginDeliveryCardData(tool.metadata?.pluginDeliveryCard) ? (
         <div className="logline__detail"><PluginDeliveryCard card={tool.metadata.pluginDeliveryCard} /></div>
       ) : null}
+      {nonBlockingAsk ? <InlineAskUserCard tool={tool} sessionId={fileContext?.sessionId} /> : null}
       {open && hasDetail && summaryOnly ? (
         <div id={detailId} className="logline__detail"><ToolOutcome tool={tool} feedback={feedback} /></div>
       ) : open && hasDetail && collaboration && !feedback ? (

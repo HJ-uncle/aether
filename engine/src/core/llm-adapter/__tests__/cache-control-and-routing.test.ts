@@ -20,6 +20,7 @@ import { DeepSeekAdapter } from '../deepseek.js'
 import { OpenAIAdapter } from '../openai.js'
 import { clearRejectedResponsesParamsForTests, OpenAIResponsesAdapter } from '../openai-responses.js'
 import { resolveCapabilities } from '../../model-capabilities/index.js'
+import { buildMemoryRequestContext } from '../../memory-request-context.js'
 import type { LLMAdapterOptions, LLMStreamChunk } from '../types.js'
 import type { Message, Tool } from '../../agent-context/types.js'
 
@@ -189,6 +190,42 @@ describe('OpenAI Chat cache control, usage and routing stickiness (Plan 2)', () 
 })
 
 describe('OpenAI Responses cache key, fallback and incomplete usage accounting (Plan 2)', () => {
+  it('keeps the wire cache key, tools and full input prefix stable as recalled memory appears, changes and disappears', async () => {
+    const bodies: Array<{ prompt_cache_key: string; input: unknown[]; tools: unknown[] }> = []
+    vi.stubGlobal('fetch', vi.fn(async (_url: unknown, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)))
+      return responsesStream([{ type: 'response.completed', response: { status: 'completed', output: [], output_text: 'ok' } }])
+    }))
+    const adapter = new OpenAIResponsesAdapter('gpt-6.2-sol', 'test-key', 'https://memory-prefix.invalid/v1')
+    const history: Message[] = [
+      { role: 'user', content: 'Review the project.' },
+      { role: 'assistant', content: 'Reviewed.' },
+      { role: 'user', content: 'Summarize it.' },
+    ]
+    const recalls = ['', 'MEMORY_A_723', 'MEMORY_B_824', '']
+    for (const recall of recalls) {
+      const options: LLMAdapterOptions = {
+        model: 'gpt-6.2-sol', systemPrompt: 'Stable policy.', tools: [sampleTool],
+        telemetryContext: { sessionId: 'memory-prefix', actor: 'main' },
+        requestContext: buildMemoryRequestContext(recall),
+      }
+      for await (const _chunk of adapter.stream(history, options)) { /* capture serialized requests */ }
+    }
+    expect(bodies).toHaveLength(recalls.length)
+    const baseline = bodies[0]
+    expect(baseline.prompt_cache_key).toMatch(/^aether-[a-f0-9]{32}$/)
+    expect(baseline.tools).toHaveLength(1)
+    expect(baseline.input).toHaveLength(history.length + 1)
+    bodies.forEach((body, index) => {
+      expect(body.prompt_cache_key).toBe(baseline.prompt_cache_key)
+      expect(JSON.stringify(body.tools)).toBe(JSON.stringify(baseline.tools))
+      expect(JSON.stringify(body.input.slice(0, baseline.input.length))).toBe(JSON.stringify(baseline.input))
+      const tail = body.input.slice(baseline.input.length)
+      expect(tail).toHaveLength(recalls[index] ? 1 : 0)
+      expect(JSON.stringify(tail).match(/MEMORY_\w+/g) ?? []).toEqual(recalls[index] ? [recalls[index]] : [])
+    })
+  })
+
   it('injects prompt_cache_key, falls back on 400/422 rejection and caches per route', async () => {
     const bodies: Array<Record<string, unknown>> = []
     let calls = 0

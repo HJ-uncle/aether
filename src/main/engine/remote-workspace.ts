@@ -63,7 +63,7 @@ export async function prepareRemoteChatBody(body: unknown, context: RemoteChatCo
   // credentials remain deliberately stripped from remote requests.
   const allowed = [
     'message', 'sessionId', 'agentId', 'model', 'modelRef', 'subagentModel', 'utilityModel',
-    'thinkingMode', 'memoryScope', 'runId', 'skills', 'mcpServers', 'knowledgeBases', 'toolkits',
+    'thinkingMode', 'memoryScope', 'memoryPolicyVersion', 'runId', 'skills', 'mcpServers', 'knowledgeBases', 'toolkits',
     'allowedTools', 'ragTopK', 'collaborators'
   ]
   const clean = Object.fromEntries(allowed.filter(key => input[key] !== undefined).map(key => [key, input[key]]))
@@ -129,6 +129,9 @@ export async function prepareRemoteChatBody(body: unknown, context: RemoteChatCo
   }
   if (clean.memoryScope !== undefined && (typeof clean.memoryScope !== 'string' || !['off', 'global', 'session'].includes(clean.memoryScope))) {
     throw new Error('远端聊天 memoryScope 无效')
+  }
+  if (clean.memoryPolicyVersion !== undefined && clean.memoryPolicyVersion !== 1) {
+    throw new Error('远端聊天 memoryPolicyVersion 无效')
   }
   if (clean.ragTopK !== undefined && (typeof clean.ragTopK !== 'number' || !Number.isInteger(clean.ragTopK) || clean.ragTopK < 0 || clean.ragTopK > 50)) {
     throw new Error('远端聊天 ragTopK 无效')

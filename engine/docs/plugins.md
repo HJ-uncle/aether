@@ -8,7 +8,7 @@ Aether 只有一个默认界面。「插件」管理页、开发模式、直接�
 
 清单、源文件和引用验证以 `src/plugins/service.ts` 为准；参数验证由 `schema.ts` 实现；贡献和原生页面分别由 `contributions.ts`、`native-ui.ts` 校验。字段签名、完整示例和实际限制统一维护在 [插件文件与清单](../../docs/plugin-api/content/manifest.html)。
 
-`runtime.ts` 为每次工具调用创建独立 Node 进程，发送一次 UTF-8 请求后关闭 stdin，解析最后一个非空 stdout 行。模块导出不会被自动调用。非零退出码、无效结果和顶层错误分别进入失败路径；嵌套业务结果不由宿主猜测成功与否，测试需断言业务值。
+`runtime.ts` 默认为每次工具调用创建独立 Node 进程（完成即退出；也可在清单设为 `executionMode: "persistent"` 并使用 `$AE.defineTools()` 复用热进程池）。传统协议发送一次 UTF-8 请求后关闭 stdin，解析最后一个非空 stdout 行；非零退出码、无效结果和顶层错误分别进入失败路径，测试需断言业务值。
 
 产物需按执行入口分开审阅：
 
@@ -38,9 +38,9 @@ Remark 适配使用独立 unified/remark 管线执行封存源码。安装阶段
 
 Node 子进程隔离故障和生命周期，**不是操作系统沙箱**，以引擎进程用户身份运行。安全模式拒绝无法约束副作用的执行。`application.ts` 用户操作接口使用引擎默认安全策略，不能借用猜测的会话 ID 绕过限制。
 
-当前默认不附加插件专属超时、V8 堆、输入输出容量或并发配额。可选调用配额需显式传入；日志通过磁盘缓冲和流式背压处理，返回的 stderr 仅保留最多 64 KiB 尾部预览，省略早期内容时标记 `stderrTruncated`。运行缓冲结束后清理，不是完整日志归档。取消需终止本次拥有的进程树。
+Published / Dev 的 Node 工具默认附带空闲 30 秒、总时长 300 秒超时护栏（活跃 `$AE` 调用或流式输出可续期，显式 `timeoutMs: 0` 可关闭；后台周期任务默认 60 秒、普通 hook 默认 15 秒）；输入/输出/stderr 字节上限默认关闭（可通过环境变量按需开启）。日志通过磁盘缓冲和流式背压处理，返回的 stderr 仅保留最多 64 KiB 尾部预览，省略早期内容时标记 `stderrTruncated`。运行缓冲结束后清理，不是完整日志归档。取消需终止本次拥有的进程树。
 
-环境仅保留平台必要变量，Electron 显式设置 `ELECTRON_RUN_AS_NODE=1`，不继承 API key、NODE_OPTIONS 或代理秘密。原生包不自动安装 npm 依赖，也没有插件专用秘密配置、任意常驻 activate/dispose 入口或市场自动升级。
+环境仅保留平台必要变量，Electron 显式设置 `ELECTRON_RUN_AS_NODE=1`，不继承 API key、NODE_OPTIONS 或代理秘密。原生包不自动安装 npm 依赖；插件设置支持 `settingsSchema` 与 `x-secret: true` 加密落盘，托管 MCP 连接器支持 `${secret:<key>}` 出站注入（明文均不对插件进程或前端暴露）。没有任意常驻 activate/dispose 入口或市场自动升级。
 
 插件 Agent 由 `agent-capability.ts`、`agent-execution-root.ts`、`agent-tool-registry.ts` 等模块组成，复用平台执行根、持久交互和子代理上下文，但只开放明确登记的六组、35 个基础工具。Office、浏览器控制、成果、工作台和管理工具不因主 Agent 可用而自动开放。自定义工具、MCP、Skills 按实时权限装配，子代理不能扩张父任务权力。公开范围见 [Agent API](../../docs/plugin-api/content/platform.html#agents-tools)。
 

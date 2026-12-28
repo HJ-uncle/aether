@@ -25,6 +25,7 @@ import {
   compactScheduleLabel,
   filterSessionAutomations,
   formatNextRunCompact,
+  isCompletedOnceJob,
   resolveSessionAutomationStatus
 } from './session-automations'
 import './automations.css'
@@ -83,7 +84,7 @@ export function SessionAutomationStrip({
       const [caps, list] = await Promise.all([automationCapabilities(), listAutomations()])
       if (!owned.current || id !== generation.current || stamp !== getEngineSource()) return
       setCapabilities(caps)
-      const matched = filterSessionAutomations(list, sessionId)
+      const matched = filterSessionAutomations(list, sessionId).filter((job) => !isCompletedOnceJob(job))
       setJobs(matched)
       setLoadedScope(`${stamp}:${sessionId}`)
       setSelectedId((prev) => (prev && matched.some((item) => item.id === prev) ? prev : null))

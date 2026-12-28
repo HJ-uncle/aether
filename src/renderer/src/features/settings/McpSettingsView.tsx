@@ -216,8 +216,9 @@ function McpSettingsContent({ source, remote, projectRoot, sessionId, bindingEpo
   }
   const remove = async (server: McpServer): Promise<void> => { const key = serverKey(server); if (busyServersRef.current.has(key) || !isCurrent()) return; const confirmed = await confirmDialog({ title: '删除 MCP 配置', body: `确定删除「${server.name || server.id}」吗？`, confirmText: '删除', danger: true }); if (!confirmed || !isCurrent()) return; await withServerBusy(key, async () => { setError(''); try { await requestOrThrow({ method: 'DELETE', path: `/mcp/servers/${encodeURIComponent(server.id)}`, query: { ...(query ?? {}), scope: server.scope ?? 'project' } }); await refresh(true); toast.success('MCP 配置已删除') } catch (e) { setError(e instanceof Error ? e.message : String(e)) } }) }
   const test = async (server: McpServer): Promise<void> => withServerBusy(serverKey(server), async () => { setError(''); try { const result = await requestOrThrow<McpTestResponse>({ method: 'POST', path: `/mcp/servers/${encodeURIComponent(server.id)}/test`, timeoutMs: server.timeoutMs, query: { ...(query ?? {}), scope: server.scope ?? 'project' } }); setDiscoveredTools(current => ({ ...current, [server.id]: result.tools ?? [] })); setTestSummaries(current => ({ ...current, [server.id]: { toolCount: result.toolCount, resourceCount: typeof result.resourceCount === 'number' ? result.resourceCount : undefined, promptCount: typeof result.promptCount === 'number' ? result.promptCount : undefined, capabilities: normalizeMcpCapabilities(result.capabilities) } })); const parts = [`发现 ${result.toolCount} 个工具`]; if (typeof result.resourceCount === 'number') parts.push(`${result.resourceCount} 个资源`); if (typeof result.promptCount === 'number') parts.push(`${result.promptCount} 个提示词`); toast.success(`${server.name} 连接成功，${parts.join('、')}`) } catch (e) { setError(e instanceof Error ? e.message : String(e)) } })
+  const normalizeToolSegment = (value: string): string => value.replace(/[^a-zA-Z0-9_-]/g, '_')
   const toolDefinitionName = (server: McpServer, tool: McpTool): string => {
-    const prefix = `mcp_${server.id}_`
+    const prefix = `mcp_${normalizeToolSegment(server.id)}_`
     return tool.name.startsWith(prefix) ? tool.name.slice(prefix.length) : tool.name
   }
   const toggleTool = async (server: McpServer, tool: McpTool, enabled: boolean): Promise<void> => {
@@ -225,7 +226,13 @@ function McpSettingsContent({ source, remote, projectRoot, sessionId, bindingEpo
     const name = toolDefinitionName(server, tool)
     const previousDisabled = server.disabledTools ?? []
     const disabled = new Set(previousDisabled)
-    if (enabled) disabled.delete(name); else disabled.add(name)
+    if (enabled) {
+      for (const item of [...disabled]) {
+        if (item === name || normalizeToolSegment(item) === name) disabled.delete(item)
+      }
+    } else {
+      disabled.add(name)
+    }
     const nextDisabled = [...disabled]
     setError('')
     setServers(current => current.map(item => serverKey(item) === key ? { ...item, disabledTools: nextDisabled } : item))
@@ -485,12 +492,14 @@ function McpServerRow({ server, busy, tools, testSummary, onToggle, onTest, onEd
       <summary><Icon name="chevron-right" size={12} /><span>工具 {tools.length}</span><span>连接成功</span></summary>
       <div className="mcp-tool-list">
         {tools.length ? tools.map(tool => {
-          const prefix = 'mcp_' + server.id + '_'
+          const normalizeSegment = (value: string): string => value.replace(/[^a-zA-Z0-9_-]/g, '_')
+          const prefix = 'mcp_' + normalizeSegment(server.id) + '_'
           const definitionName = tool.name.startsWith(prefix) ? tool.name.slice(prefix.length) : tool.name
           const label = mcpToolDisplayName(server.id, tool.name)
+          const isDisabled = Boolean(server.disabledTools?.some(item => item === definitionName || normalizeSegment(item) === definitionName))
           return <div className="mcp-tool" key={tool.name}>
             <div><strong title={definitionName}>{label}</strong>{tool.description ? <p title={tool.description}>{compactMcpToolDescription(tool.description)}</p> : null}</div>
-            <Toggle checked={!server.disabledTools?.includes(definitionName)} onChange={value => onToggleTool(tool, value)} label={label + ' 启用'} disabled={busy} />
+            <Toggle checked={!isDisabled} onChange={value => onToggleTool(tool, value)} label={label + ' 启用'} disabled={busy} />
           </div>
         }) : <p className="mcp-tool-list__empty">此服务器未返回工具。</p>}
       </div>

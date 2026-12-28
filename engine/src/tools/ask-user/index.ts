@@ -24,6 +24,10 @@ function invalidArgs(message: string): ToolResult {
   return {
     success: false,
     error: 'ASK_USER_INVALID_ARGUMENTS',
+    metadata: {
+      code: 'INVALID_ARGUMENTS',
+      retryable: true,
+    },
     output: JSON.stringify({
       code: 'ASK_USER_INVALID_ARGUMENTS',
       retryable: true,
@@ -69,6 +73,9 @@ function validateQuestionItem(item: Record<string, unknown>, prefix: string): st
 
 function validateAskUserArgs(args: unknown): ToolResult | undefined {
   if (!isRecord(args)) return invalidArgs('ask_user arguments must be a JSON object.')
+  if (Object.hasOwn(args, 'blocking') && args.blocking !== undefined && typeof args.blocking !== 'boolean') {
+    return invalidArgs('blocking must be a boolean when provided.')
+  }
   const hasQuestions = Object.hasOwn(args, 'questions') && args.questions !== undefined
   const hasSingleFields =
     (Object.hasOwn(args, 'question') && args.question !== undefined)
@@ -113,7 +120,10 @@ function validateAskUserArgs(args: unknown): ToolResult | undefined {
 export const askUserTool: Tool = {
   name: 'ask_user',
   displayName: '向用户提问',
-  description: `ONLY USE THIS TOOL when you need the user to make a critical decision among specific options to continue a complex task. For normal conversational questions, open-ended clarifications, or when chatting naturally, DO NOT use this tool — just output your question as plain text.
+  description: `Use this tool when you need the user to choose among specific options.
+- By default (\`blocking: true\`), use it ONLY for critical decisions required to continue a complex task.
+- Set \`blocking: false\` for optional preferences or supplementary questions that should NOT pause execution: continue with a sensible default while the user sees an inline non-blocking card and can reply later.
+For normal conversational questions, open-ended clarifications, or when chatting naturally, DO NOT use this tool — just output your question as plain text.
 
 IMPORTANT RULES for options:
 1. You MUST provide at least 2 meaningful, specific options.
@@ -124,6 +134,7 @@ IMPORTANT RULES for options:
   parameters: {
     type: 'object',
     properties: {
+      blocking: { type: 'boolean', description: 'true (default): pause and wait for the user. false: show an inline non-blocking supplementary card and continue with a sensible default.' },
       question: { type: 'string' },
       options: optionListSchema,
       multiSelect: { type: 'boolean' },
@@ -157,7 +168,15 @@ IMPORTANT RULES for options:
     ],
   },
   preflight: async (args) => validateAskUserArgs(args),
-  execute: async () => {
+  execute: async (args) => {
+    if (isRecord(args) && args.blocking === false) {
+      return {
+        success: true,
+        status: 'succeeded',
+        output: '已向用户展示非阻塞补充问题，请先按合理默认继续推进。',
+        metadata: { askUserMode: 'non_blocking' },
+      }
+    }
     return {
       success: true,
       output: `提问请求已发出，等待用户选择。`,

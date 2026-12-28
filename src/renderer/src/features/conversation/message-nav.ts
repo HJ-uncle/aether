@@ -1,5 +1,6 @@
 import type { ChatMessage } from '@renderer/core/engine/useChat'
 import type { DisplayHistoryTurn } from '@renderer/core/engine/display-history'
+import { stripInternalAutomationWrappers } from './shared/automation-trigger'
 import type { NavTurn } from './shared/MessageNavRail'
 import { userMessageText } from './shared/mention-context'
 import { isRootFollowupFor } from '@renderer/core/engine/root-followup-message'
@@ -24,7 +25,10 @@ export function sessionConversationCatalog<T extends SessionNavigationGroup>(gro
   const visibleIndex = sessionGroupedDisplayTurns(groups, index)
   const toEntry = (group: T): ConversationCatalogEntry<T> => {
     const user = primaryUserMessage(group.messages)
-    const preview = group.messages.map(message => userMessageText(message.content).trim()).find(Boolean) ??
+    const preview = group.messages.map(message => {
+      const text = userMessageText(message.content)
+      return (message.automationTrigger ? stripInternalAutomationWrappers(text) : text).trim()
+    }).find(Boolean) ??
       group.messages.flatMap(message => message.attachments ?? [])[0]?.name ?? '附件消息'
     return { id: group.id, userMessageId: user?.id ?? '', preview, group }
   }
@@ -198,7 +202,8 @@ export function sessionNavigationTurns(groups: readonly SessionNavigationGroup[]
   const loaded = groups.flatMap(group => {
     const message = primaryUserMessage(group.messages)
     if (!message) return []
-    const text = userMessageText(message.content).replace(/\s+/g, ' ').trim()
+    const cleaned = message.automationTrigger ? stripInternalAutomationWrappers(message.content) : message.content
+    const text = userMessageText(cleaned).replace(/\s+/g, ' ').trim()
     return [{ id: group.id, message, preview: text.slice(0, 60) || message.attachments?.[0]?.name || '附件消息' }]
   })
   index = sessionGroupedDisplayTurns(groups, index, loadedTurnIds)
@@ -211,6 +216,7 @@ export function sessionNavigationTurns(groups: readonly SessionNavigationGroup[]
     // This row is only an index entry; navigation loads the actual turn before
     // mounting it or copying its user prompt.
     message: { id: turn.userMessageId, role: 'user' as const, content: turn.preview,
+      ...(turn.automationTrigger ? { automationTrigger: turn.automationTrigger } : {}),
       thinking: '', tools: [], items: [], status: 'done' as const,
       createdAt: turn.createdAt ?? 0, conversationId: turn.conversationId }
   }), ...loaded.filter(turn => !indexed.has(turn.message.id))]

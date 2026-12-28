@@ -5,7 +5,7 @@ import {
   isDelegatedAudioTranscriptionTool,
   isDelegatedAudioMusicTool,
 } from '../core/media-generation/delegated-tools.js'
-import { effectiveMemoryScopes } from '../middleware/memory/policy.js'
+import { effectiveMemoryScopes, type ResolvedMemoryPolicy } from '../middleware/memory/policy.js'
 /**
  * 统一工具注册工厂
  *
@@ -102,6 +102,8 @@ export interface RegistryFactoryOptions {
   /** Explicit memory extension for a conversation, independent of the programming profile. */
   memoryScope?: import('../storage/memory/settings.js').MemoryMode
   memoryScopes?: readonly import('../storage/memory/types.js').MemoryScope[]
+  /** Authoritative Stage 03/04 resolved request memory policy (per-tool registration). */
+  memoryPolicy?: ResolvedMemoryPolicy
   /** 允许的 skill 列表，undefined = 全部，[] = 全部，传入列表则过滤 */
   allowedSkills?: string[] | null
   /** Custom-Agent bindings are exact: [] exposes no external skills, rather than the legacy all-skills default. */
@@ -199,7 +201,20 @@ export async function createToolRegistry(opts: RegistryFactoryOptions = {}): Pro
   const pluginImplementations = new Set(allPluginTools)
   const defaultExposure = opts.toolExposure !== 'catalogue' && explicitAllowedTools === undefined
   const memoryTools = createMemoryTools()
-  const memoryEnabled = effectiveMemoryScopes({ ...opts, toolProfile: profile }).length > 0
+  const resolvedMemoryPolicy = opts.memoryPolicy
+  const hasPolicyMode = resolvedMemoryPolicy !== undefined && resolvedMemoryPolicy.mode !== null
+  const legacyMemoryEnabled = !hasPolicyMode && effectiveMemoryScopes({ ...opts, toolProfile: profile }).length > 0
+  const allowMemoryTool = (name: string): boolean => {
+    if (!hasPolicyMode) return legacyMemoryEnabled
+    if (name === 'recall' || name === 'list_memories') return resolvedMemoryPolicy.recallPolicy.length > 0
+    if (name === 'remember') return resolvedMemoryPolicy.canRequestRemember
+    if (name === 'forget') return resolvedMemoryPolicy.canRequestForget
+    if (name === 'link_memories') return resolvedMemoryPolicy.automaticScopes.length > 0
+    return false
+  }
+  const memoryEnabled = hasPolicyMode
+    ? resolvedMemoryPolicy.recallPolicy.length > 0 || resolvedMemoryPolicy.canRequestRemember || resolvedMemoryPolicy.canRequestForget
+    : legacyMemoryEnabled
   const serviceImplementations = new Set([...memoryTools, officeDocumentTool, officeEnvironmentTool])
   const internalPlanTools = new Set(todoTools.filter(tool => tool.name === 'plan_update'))
   const ownedControls = new Set(opts.ownedCollaboration ? ownedCollaborationTools : [])
@@ -353,9 +368,9 @@ export async function createToolRegistry(opts: RegistryFactoryOptions = {}): Pro
   // 4. Explicit capability selection also applies to interactive tools in unattended runs.
   if (shouldRegister(askUserTool.name)) registerBuiltin(askUserTool)
 
-  // Memory requires an authorized scope in addition to the tool selection.
-  if (memoryEnabled) memoryTools.forEach(t => {
-    if (shouldRegister(t.name)) registerBuiltin(t)
+  // Memory requires an authorized scope/capability in addition to the tool selection.
+  memoryTools.forEach(t => {
+    if (allowMemoryTool(t.name) && shouldRegister(t.name)) registerBuiltin(t)
   })
 
   // 6. 外部 Skill 工具（按 allowedSkills 过滤；合并 inlineSkills）
@@ -504,7 +519,10 @@ export async function createToolRegistry(opts: RegistryFactoryOptions = {}): Pro
   // 因工具名变更而"静默失去能力"。只在注册最多的完整场景（allowedTools
   // 为 undefined，即本次 registry 理论上应包含所有内置工具）触发。
   if (profile === 'general' && effectiveAllowedTools === undefined) {
-    const result = runOSMSelfCheck(registry, { memoryEnabled })
+    const expectedMemoryTools = hasPolicyMode
+      ? new Set(['remember', 'recall'].filter(name => allowMemoryTool(name)))
+      : undefined
+    const result = runOSMSelfCheck(registry, { memoryEnabled, expectedMemoryTools })
     logOSMSelfCheck(logger, result)
   }
 

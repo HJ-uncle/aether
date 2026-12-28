@@ -9,7 +9,7 @@ export type KnowledgeMemoryTab = 'knowledge' | 'memory' | 'codegraph'
 
 const TABS: readonly { id: KnowledgeMemoryTab; label: string }[] = [
   { id: 'knowledge', label: '知识库' },
-  { id: 'memory', label: '长期记忆' },
+  { id: 'memory', label: '记忆体' },
   { id: 'codegraph', label: '代码索引' }
 ]
 
@@ -38,7 +38,7 @@ export function KnowledgeMemorySettingsView({
 
   return (
     <div className="settings-subtabs-page">
-      <div className="settings-subtabs" role="tablist" aria-label="知识与记忆子分区">
+      <div className="settings-subtabs" role="tablist" aria-label="知识与记忆体子分区">
         {TABS.map((tab) => (
           <button
             key={tab.id}

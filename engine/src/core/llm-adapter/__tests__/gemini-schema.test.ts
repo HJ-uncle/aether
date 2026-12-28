@@ -86,9 +86,10 @@ describe('Gemini tool schema sanitization', () => {
 
     const previewOpenAI = sanitizeGeminiToolSchema(previewTool.parameters, 'openai') as Record<string, any>
     expect(previewOpenAI.properties.schedule.oneOf).toBeUndefined()
-    expect(previewOpenAI.properties.schedule.anyOf).toHaveLength(4)
+    expect(previewOpenAI.properties.schedule.anyOf).toHaveLength(5)
     expect(previewOpenAI.properties.schedule.anyOf.map((branch: any) => branch.properties.kind)).toEqual([
       { type: 'string', enum: ['once'] },
+      { type: 'string', enum: ['interval'] },
       { type: 'string', enum: ['interval'] },
       { type: 'string', enum: ['calendar'] },
       { type: 'string', enum: ['legacy'] },

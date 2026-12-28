@@ -7,7 +7,7 @@ import * as database from '../../storage/sqlite/db.js'
 import { CronStore, computeCronNextRun } from '../../storage/cron/index.js'
 import { CronRunStore, ensureCronRunSchema } from '../../storage/cron/runs.js'
 import { CronScheduler } from '../cron-scheduler.js'
-import { cronJitterOffsetMs, cronMissedWindowMs } from '../cron-schedule.js'
+import { cronJitterOffsetMs, cronMissedWindowMs, normalizeCronSchedule, nextOccurrence, summarizeCronSchedule } from '../cron-schedule.js'
 import { configureRequestAuthentication } from '../../api/http/middleware.js'
 
 let db: LocalSqliteProcessClient
@@ -213,5 +213,58 @@ describe('P1-1: coalesce catch-up, concurrency cap, deterministic jitter, and hi
     expect(remainingRuns).toEqual(['r-dirty', 'r-recent', 'r-wait'])
     const remainingNotifs = (await db.execute('SELECT id FROM cron_notifications')).rows.map(r => String(r.id))
     expect(remainingNotifs).toEqual(['n-recent-read'])
+  })
+
+  it('supports second-level intervals (>=10s) without jitter and does not skip fresh second-level once jobs across minute boundaries', async () => {
+    const salt = 'fixed-test-salt-0123456789abcdef'
+    expect(() => normalizeCronSchedule({ kind: 'interval', everySeconds: 9, anchorAt: 1_000 })).toThrow(/10/)
+    expect(() => normalizeCronSchedule({ kind: 'interval', everySeconds: 20, everyMinutes: 1, anchorAt: 0 })).toThrow(/exactly one/)
+    expect(() => normalizeCronSchedule({ kind: 'legacy', expression: '*/20 * * * * *', timeZone: 'UTC' })).toThrow(/everySeconds/)
+
+    const secSchedule = normalizeCronSchedule({ kind: 'interval', everySeconds: 20, anchorAt: 12_500 })
+    expect(secSchedule).toEqual({ kind: 'interval', everySeconds: 20, anchorAt: 12_000 })
+    expect(nextOccurrence(secSchedule, 12_000)).toBe(32_000)
+    expect(summarizeCronSchedule(secSchedule)).toBe('每 20 秒')
+    expect(cronJitterOffsetMs('job-sec', secSchedule, salt, 45_000)).toBe(0)
+    expect(cronMissedWindowMs(secSchedule)).toBe(3_600_000)
+
+    // Once job scheduled at 10:12:55 checked at 10:13:00 (5s late across minute boundary) must claim, not skip!
+    const minuteBoundary = Date.UTC(2026, 0, 1, 10, 13, 0)
+    const runAt = minuteBoundary - 5_000
+    expect(summarizeCronSchedule({ kind: 'once', runAt, timeZone: 'UTC' })).toContain('10:12:55')
+    const once = await jobs.create('default', {
+      name: 'Fresh second-level once',
+      message: 'Trigger promptly',
+      configuration: {
+        version: 2,
+        schedule: { kind: 'once', runAt, timeZone: 'UTC' },
+        target: { kind: 'standalone' },
+        notificationPolicy: 'silent',
+        missedRunPolicy: 'skip',
+        toolProfile: 'general',
+      },
+    })
+    await db.execute({ sql: 'UPDATE cron_jobs SET next_run_at=? WHERE id=?', args: [runAt, once.id] })
+    const loadedOnce = (await jobs.getById(once.id, 'default'))!
+    const claimed = await runs.claimDue(loadedOnce, runAt, null, minuteBoundary)
+    expect(claimed?.status).toBe('claimed')
+
+    // Second-level interval scheduled 15s ago across minute boundary must also claim, not skip!
+    const secJob = await jobs.create('default', {
+      name: 'Fresh 20s interval',
+      message: 'Tick',
+      configuration: {
+        version: 2,
+        schedule: { kind: 'interval', everySeconds: 20, anchorAt: minuteBoundary - 15_000 },
+        target: { kind: 'standalone' },
+        notificationPolicy: 'silent',
+        missedRunPolicy: 'skip',
+        toolProfile: 'general',
+      },
+    })
+    await db.execute({ sql: 'UPDATE cron_jobs SET next_run_at=? WHERE id=?', args: [minuteBoundary - 15_000, secJob.id] })
+    const loadedSec = (await jobs.getById(secJob.id, 'default'))!
+    const secClaimed = await runs.claimDue(loadedSec, minuteBoundary - 15_000, minuteBoundary + 5_000, minuteBoundary)
+    expect(secClaimed?.status).toBe('claimed')
   })
 })

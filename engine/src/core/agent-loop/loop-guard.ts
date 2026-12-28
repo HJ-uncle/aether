@@ -15,6 +15,7 @@ import { isTransientToolFailure } from './tool-progress.js'
 export const DEFAULT_MAX_ITERATIONS = Number.POSITIVE_INFINITY
 export const DEFAULT_MAX_DURATION_MS = Number.POSITIVE_INFINITY
 export const DEFAULT_CONSECUTIVE_FAILURE_WARNING_THRESHOLD = 4
+export const DEFAULT_DETERMINISTIC_PARAM_BREAK_THRESHOLD = 8
 
 const READONLY_EXPLORATION_TOOLS = new Set([
   'read_file',
@@ -31,6 +32,9 @@ export const READONLY_LOOP_WARNING_PROMPT =
 
 export const CONSECUTIVE_FAILURE_WARNING_PROMPT =
   'Recent tool calls failed repeatedly. Review the error and change approach before retrying.'
+
+export const DETERMINISTIC_PARAM_BREAK_PROMPT =
+  'A tool has repeatedly failed with the same deterministic parameter error and has been circuit-broken for that invalid argument pattern. Stop retrying the same parameter combination; fix the arguments to match the schema, use another approach, or report the blocker.'
 
 export interface LoopGuardToolCall {
   name: string
@@ -149,6 +153,10 @@ const failureGuardState = z.object({
   tools: z.tuple([hash, streak.positive(), hash]).array().max(MAX_SAVED_KEYS)
     .refine(rows => new Set(rows.map(([key]) => key)).size === rows.length),
   warned: hash.array().max(MAX_SAVED_KEYS).refine(keys => new Set(keys).size === keys.length),
+  broken: z.tuple([hash, hash.nullable()]).array().max(MAX_SAVED_KEYS)
+    .refine(rows => new Set(rows.map(([key]) => key)).size === rows.length).optional(),
+  shapes: z.tuple([hash, hash.nullable()]).array().max(MAX_SAVED_KEYS)
+    .refine(rows => new Set(rows.map(([key]) => key)).size === rows.length).optional(),
 }).strict().refine(state => !state.globalWarned || state.globalStreak > 0)
 
 export class ReadonlyLoopGuard {
@@ -259,13 +267,53 @@ export class ReadonlyLoopGuard {
 
 export interface ConsecutiveFailureGuardOptions {
   warningThreshold?: number
+  breakThreshold?: number
 }
 
 export type ConsecutiveFailureStatus =
   | { action: 'ok' }
   | { action: 'warn'; prompt: string; toolName?: string; streak: number }
+  | { action: 'break'; prompt: string; toolName: string; streak: number; reason: string }
 
 const TARGET_SCOPED_TOOLS = new Set(['read_file', 'edit_file', 'write_file', 'delete_file', 'execute_cmd'])
+
+const DETERMINISTIC_PARAM_ERROR_CODES = /^(?:invalid_args?|invalid_arguments?|invalid_params?|invalid_parameters?|invalid_input|schema_error|validation_error|param(?:eter)?_conflict|argument_conflict|full_read_range_conflict|invalid_skill_name|missing_required_param(?:eter)?)$/i
+
+const DETERMINISTIC_PARAM_ERROR_TEXT_ZH = /(?:参数冲突|参数无效|缺少参数|缺少必填|不能同时传入|不能同时提供|不能混用|二选一|不支持同时|单批最多|批量参数包含重复|无效的参数|参数格式错误|参数类型错误|必须是非空(?:字符串|数组)|请提供\s*[a-zA-Z_]+\s*或\s*[a-zA-Z_]+)/
+
+const DETERMINISTIC_PARAM_ERROR_TEXT_EN = /(?:\b(?:mutually exclusive|cannot (?:be )?combine[d]?|must not combine|never mix|provide either|provide exactly one|at least one of|missing required|invalid (?:param(?:eter)?s?|arg(?:ument)?s?)|schema validation|must be a non-empty|full_read_range_conflict|invalid_skill_name)\b|^provide\s+[a-z][a-z0-9_]*\b)/i
+
+/**
+ * Identifies deterministic schema/argument validation failures (mutually exclusive
+ * fields, missing/invalid parameters) as distinct from runtime/environment errors
+ * like ENOENT, failing tests, or transient network timeouts.
+ */
+export function isDeterministicParameterError(result: ToolResult): boolean {
+  const resolvedStatus = result.status ?? (result.success ? 'succeeded' : 'failed')
+  if (resolvedStatus !== 'failed') return false
+  if (result.metadata?.governanceBlocked === true) return false
+  if (isCancellationError(result) || isTransientToolFailure(result)) return false
+  const code = String(result.metadata?.errorCode ?? result.metadata?.code ?? result.metadata?.errorType ?? '').trim()
+  if (code && DETERMINISTIC_PARAM_ERROR_CODES.test(code)) return true
+  const rawText = [
+    typeof result.error === 'string' ? result.error : '',
+    typeof result.output === 'string' ? result.output : '',
+  ].filter(Boolean).join('\n').slice(0, 600)
+  const firstLine = rawText
+    .split(/\r?\n/)
+    .map(l => l.trim())
+    .find(l => l.length > 0 && !/^at\s+/.test(l)) ?? ''
+  if (!firstLine) return false
+  return DETERMINISTIC_PARAM_ERROR_TEXT_ZH.test(firstLine) || DETERMINISTIC_PARAM_ERROR_TEXT_EN.test(firstLine)
+}
+
+function argShapeKey(call: LoopGuardToolCall): string {
+  const args = call.args ?? {}
+  const keys = Object.keys(args)
+    .filter(k => args[k] !== undefined)
+    .sort()
+  return `${call.name}|keys:${keys.join(',')}`
+}
 
 function isCancellationError(result: ToolResult): boolean {
   const code = String(result.metadata?.errorCode ?? result.metadata?.code ?? '').toLowerCase()
@@ -319,8 +367,11 @@ export function normalizeErrorFingerprint(call: LoopGuardToolCall, result: ToolR
     .trim()
     .toLowerCase()
     .slice(0, 120)
-  const target = extractTargetScope(call)
-  return `${call.name}|${code || 'err'}|${target ?? '*'}|${normalizedLine || 'unknown'}`
+  // Parameter/schema validation errors belong to the tool's argument contract,
+  // not a specific target path; ignore target scope so mutating `path` cannot
+  // evade the repeated-parameter-error circuit breaker.
+  const target = isDeterministicParameterError(result) ? '*' : (extractTargetScope(call) ?? '*')
+  return `${call.name}|${code || 'err'}|${target}|${normalizedLine || 'unknown'}`
 }
 
 /**
@@ -331,20 +382,28 @@ export function normalizeErrorFingerprint(call: LoopGuardToolCall, result: ToolR
  */
 export class ConsecutiveFailureGuard {
   private readonly warningThreshold: number
+  private readonly breakThreshold: number
   private readonly perToolLastFingerprint = new Map<string, string>()
   private readonly perToolStreak = new Map<string, number>()
+  private readonly perToolShape = new Map<string, string | null>()
   private readonly warnedFingerprints = new Set<string>()
+  private readonly brokenTools = new Map<string, string | null>()
   private globalStreak = 0
   private globalWarned = false
 
   constructor(options: ConsecutiveFailureGuardOptions = {}) {
     this.warningThreshold = options.warningThreshold ?? DEFAULT_CONSECUTIVE_FAILURE_WARNING_THRESHOLD
+    this.breakThreshold = options.breakThreshold
+      ?? Math.max(this.warningThreshold + 1, DEFAULT_DETERMINISTIC_PARAM_BREAK_THRESHOLD)
   }
 
   checkpoint(): z.infer<typeof failureGuardState> {
-    return { version: 1, globalStreak: this.globalStreak, globalWarned: this.globalWarned,
+    return {
+      version: 1, globalStreak: this.globalStreak, globalWarned: this.globalWarned,
       tools: [...this.perToolStreak].slice(-MAX_SAVED_KEYS).map(([key, n]) => [key, n, this.perToolLastFingerprint.get(key)!]),
       warned: [...this.warnedFingerprints].slice(-MAX_SAVED_KEYS),
+      ...(this.brokenTools.size ? { broken: [...this.brokenTools].slice(-MAX_SAVED_KEYS) } : {}),
+      ...(this.perToolShape.size ? { shapes: [...this.perToolShape].slice(-MAX_SAVED_KEYS) } : {}),
     }
   }
 
@@ -360,36 +419,85 @@ export class ConsecutiveFailureGuard {
       this.perToolLastFingerprint.set(key, fp)
     }
     for (const fp of state.warned) this.warnedFingerprints.add(fp)
+    if (state.broken) {
+      for (const [key, shape] of state.broken) this.brokenTools.set(key, shape)
+    }
+    if (state.shapes) {
+      for (const [key, shape] of state.shapes) this.perToolShape.set(key, shape)
+    }
+  }
+
+  hasBrokenTools(): boolean {
+    return this.brokenTools.size > 0
+  }
+
+  /**
+   * Returns a refusal reason when `call` matches a circuit-broken deterministic
+   * parameter pattern. Calls with a genuinely different top-level key shape are
+   * allowed through so the model can recover by fixing its arguments.
+   */
+  blockReason(call: LoopGuardToolCall): string | undefined {
+    const key = guardHash(call.name)
+    if (!this.brokenTools.has(key)) return undefined
+    const blockedShape = this.brokenTools.get(key)
+    if (blockedShape !== null && blockedShape !== guardHash(argShapeKey(call))) return undefined
+    return `该操作未执行：工具 ${call.name} 已因重复触发同一确定性参数错误被硬熔断。请勿继续使用相同参数组合重试；请修正参数结构、改用其他方法，或向用户说明阻塞原因。`
   }
 
   recordBatch(calls: LoopGuardToolCall[], results: ToolResult[]): ConsecutiveFailureStatus {
     let anySuccess = false
     let invalidSkillStreak = 0
     let worstWarn: { toolName?: string; fingerprint?: string; streak: number } | undefined
+    let worstBreak: { toolName: string; streak: number; reason: string } | undefined
 
     for (let index = 0; index < calls.length; index++) {
       const call = calls[index]
       const result = results[index]
       if (!call || !result || isTaskPlanControl(call.name)) continue
+      if (result.metadata?.governanceBlocked === true) continue
       if (isTransientToolFailure(result)) continue
 
       const key = guardHash(call.name)
-      if (result.status === 'succeeded') {
+      const resolvedStatus = result.status ?? (result.success ? 'succeeded' : 'failed')
+      if (resolvedStatus === 'succeeded') {
         anySuccess = true
         this.perToolStreak.delete(key)
         this.perToolLastFingerprint.delete(key)
-      } else if (result.status === 'failed') {
+        this.perToolShape.delete(key)
+        this.brokenTools.delete(key)
+      } else if (resolvedStatus === 'failed') {
         const fingerprint = normalizeErrorFingerprint(call, result)
         if (!fingerprint) continue // Cancellation excluded
         const fp = guardHash(fingerprint)
         const prevFp = this.perToolLastFingerprint.get(key)
         const nextToolStreak = prevFp === fp ? (this.perToolStreak.get(key) ?? 0) + 1 : 1
+        const shapeHash = guardHash(argShapeKey(call))
+        if (nextToolStreak === 1 || !this.perToolShape.has(key)) {
+          this.perToolShape.set(key, shapeHash)
+        } else if (this.perToolShape.get(key) !== shapeHash) {
+          this.perToolShape.set(key, null)
+        }
         this.perToolLastFingerprint.set(key, fp)
         this.perToolStreak.delete(key)
         this.perToolStreak.set(key, nextToolStreak)
         this.globalStreak += 1
         invalidSkillStreak = fingerprint.startsWith('get_skill|INVALID_SKILL_NAME|')
           ? Math.min(nextToolStreak, this.globalStreak) : 0
+
+        if (isDeterministicParameterError(result) && nextToolStreak >= this.breakThreshold) {
+          this.brokenTools.set(key, this.perToolShape.get(key) ?? null)
+          if (!worstBreak || nextToolStreak > worstBreak.streak) {
+            const rawReason = (typeof result.error === 'string' && result.error.trim())
+              || (typeof result.output === 'string' && result.output.trim())
+              || fingerprint
+            worstBreak = {
+              toolName: call.name,
+              streak: nextToolStreak,
+              reason: rawReason.split(/\r?\n/)[0].slice(0, 200),
+            }
+          }
+          continue
+        }
 
         if (
           nextToolStreak >= this.warningThreshold
@@ -410,6 +518,16 @@ export class ConsecutiveFailureGuard {
       && (!worstWarn || this.globalStreak > worstWarn.streak)
     ) {
       worstWarn = { streak: this.globalStreak }
+    }
+
+    if (worstBreak) {
+      return {
+        action: 'break',
+        toolName: worstBreak.toolName,
+        streak: worstBreak.streak,
+        reason: worstBreak.reason,
+        prompt: DETERMINISTIC_PARAM_BREAK_PROMPT,
+      }
     }
 
     if (!anySuccess && invalidSkillStreak >= 2 && invalidSkillStreak < this.warningThreshold) {
@@ -436,7 +554,9 @@ export class ConsecutiveFailureGuard {
   reset(): void {
     this.perToolLastFingerprint.clear()
     this.perToolStreak.clear()
+    this.perToolShape.clear()
     this.warnedFingerprints.clear()
+    this.brokenTools.clear()
     this.globalStreak = 0
     this.globalWarned = false
   }

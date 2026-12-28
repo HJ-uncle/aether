@@ -375,13 +375,21 @@ test('shouldShowInitialTaskLoading hides inline placeholder when cache exists or
     connection: { scope, phase: 'connecting', failures: 0 }
   })).toBe(false)
 
-  // 首条发送中或已转入失败重试（由顶部故障条负责）时不显示内联占位
+  // 首条发送中或已转入失败重试（由顶部故障条负责）时不显示内联占位，即使 loading 仍为 true
   expect(shouldShowInitialTaskLoading({
     loading: true, launching: true, reconciling: false, hasMessages: false, connection: null
   })).toBe(false)
   expect(shouldShowInitialTaskLoading({
     loading: false, launching: false, reconciling: false, hasMessages: false,
     connection: { scope, phase: 'connecting', failures: 1 }
+  })).toBe(false)
+  expect(shouldShowInitialTaskLoading({
+    loading: true, launching: false, reconciling: false, hasMessages: false,
+    connection: { scope, phase: 'retrying', failures: 1 }
+  })).toBe(false)
+  expect(shouldShowInitialTaskLoading({
+    loading: true, launching: false, reconciling: false, hasMessages: false,
+    connection: { scope, phase: 'blocked', failures: 2, unlockable: true }
   })).toBe(false)
   expect(shouldShowInitialTaskLoading({
     loading: false, launching: false, reconciling: false, hasMessages: false,

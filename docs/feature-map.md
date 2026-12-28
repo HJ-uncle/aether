@@ -1,6 +1,6 @@
 # 前端功能覆盖与源码地图
 
-更新日期：2026-11-17。此表按当前默认界面的入口、组件接线与主进程边界盘点，不以目录存在或历史测试结果推定功能已经对用户开放。操作步骤集中在[使用指南](user-guide.md)，进程与身份关系见[前端结构](frontend-architecture.md)。
+更新日期：2026-12-28。此表按当前默认界面的入口、组件接线与主进程边界盘点，不以目录存在或历史测试结果推定功能已经对用户开放。完整用户操作手册统一以[公开 HTML 站点](plugin-api/dist/index.html)（正文 `docs/plugin-api/content/*.html`）为准；进程与身份关系见[前端结构](frontend-architecture.md)。
 
 ## 功能域覆盖
 
@@ -33,8 +33,13 @@
 | services | 当前会话运行／结束服务、终端跳转与停止；全局插件通知的未读／历史 | [ServiceTray.tsx](../src/renderer/src/features/services/ServiceTray.tsx)、[workspace-activity.ts](../src/renderer/src/features/services/workspace-activity.ts) | 使用指南；前端结构 |
 | plugins | 插件管理、导入／编辑／测试／发布、授权、本地开发模式 | [plugins](../src/renderer/src/features/plugins/) | [插件 HTML 参考](plugin-api/content/overview.html) |
 | extensions | 贡献注册、作用域、命令／菜单／视图、隔离页面与平台桥、版本失效 | [extensions](../src/renderer/src/features/extensions/)、[plugin-contributions.ts](../src/shared/plugin-contributions.ts) | 前端结构；插件 HTML 参考 |
+| canvas | 会话 AI 画布、原图引用与来源连线、便签、快捷键与视口持久化 | [SessionCanvas.tsx](../src/renderer/src/features/canvas/SessionCanvas.tsx)、[canvas-shortcuts.ts](../src/renderer/src/features/canvas/canvas-shortcuts.ts)、[CanvasSessionProvider.tsx](../src/renderer/src/features/canvas/CanvasSessionProvider.tsx) | [多模态与 AI 画布](plugin-api/content/multimedia.html) |
+| materials | 跨工作区共享素材库、多图主备切换、分类与标签筛选 | [MaterialLibrary.tsx](../src/renderer/src/features/materials/MaterialLibrary.tsx)、[material-tags-contract.ts](../src/renderer/src/features/materials/material-tags-contract.ts) | [多模态与 AI 画布](plugin-api/content/multimedia.html#project-material-library) |
+| mesh | 局域网与物联网设备协同抽屉、6 位配对码、会话差异比对与按需同步 | [PeerMeshDrawer.tsx](../src/renderer/src/features/mesh/PeerMeshDrawer.tsx)、[peer-mesh-client.ts](../src/renderer/src/features/mesh/peer-mesh-client.ts) | [工作台与核心工作流](plugin-api/content/workflow.html#peer-mesh) |
+| notes | 输入区备忘录、插入草稿与 AI 润色对比 | [Notes.tsx](../src/renderer/src/features/notes/Notes.tsx)、[NotesButton.tsx](../src/renderer/src/features/notes/NotesButton.tsx)、[polish.ts](../src/renderer/src/features/notes/polish.ts) | [工作台与核心工作流](plugin-api/content/workflow.html#notes) |
+| help | 帮助菜单、快捷键与诊断说明弹窗 | [HelpDialogs.tsx](../src/renderer/src/features/help/HelpDialogs.tsx)、[help-menu.ts](../src/renderer/src/features/help/help-menu.ts) | [工作台与快捷键](plugin-api/content/config-workbench.html) |
 
-表中覆盖当前 `features/` 下全部 26 个目录，另列 `app` 装配入口，共 27 行。资源功能中的记忆、MCP、知识库、技能和代码图位于 `settings`，不因没有独立目录而遗漏。
+表中覆盖当前 `features/` 下全部 31 个目录（不含 `__tests__`），另列 `app` 装配入口，共 32 行。资源功能中的记忆、MCP、知识库、技能和代码图位于 `settings`，不因没有独立目录而遗漏。
 
 ## 主进程、IPC 与持久化边界
 

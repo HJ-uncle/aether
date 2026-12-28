@@ -5,6 +5,7 @@ import { getDb } from '../sqlite/db.js'
 import { cronJobFromRow, ensureCronJobP1Schema, type CronJob, type CronThinkingMode } from './index.js'
 import { CronValidationError, cronMissedWindowMs, shouldNotifyCronRun, type CronConfigurationV2 } from '../../scheduler/cron-schedule.js'
 import { emitCronNotificationCreated, emitCronRunUpdated } from '../../scheduler/cron-events.js'
+import { deleteCronMemory } from '../../scheduler/cron-memory.js'
 import type { RootRun } from '../root-runs/index.js'
 import { throwIfAborted } from '../../core/utils/abort.js'
 
@@ -59,6 +60,25 @@ function queueRunUpdated(q: Query, run: CronAutomationRun, archivedAt?: number |
   }))
 }
 const terminal = (status: CronRunStatus) => !['claimed', 'running', 'waiting'].includes(status)
+
+/** Default wait cap for unattended (standalone/workspace) runs stuck in `waiting`. */
+export const DEFAULT_UNATTENDED_WAITING_TIMEOUT_SECONDS = 30 * 60
+export const UNATTENDED_WAITING_TIMEOUT_REASON = '等待授权超时（30 分钟），已自动终止并保留现场'
+
+export function resolveUnattendedWaitingTimeoutMs(): number {
+  const raw = process.env.AETHER_CRON_WAITING_TIMEOUT_SECONDS
+  if (raw === undefined || raw === '') return DEFAULT_UNATTENDED_WAITING_TIMEOUT_SECONDS * 1000
+  const parsed = Number(raw)
+  if (!Number.isFinite(parsed) || parsed < 0) return DEFAULT_UNATTENDED_WAITING_TIMEOUT_SECONDS * 1000
+  return Math.floor(parsed) * 1000
+}
+
+function originalRunDeadline(run: CronAutomationRun): number | null {
+  const timeout = run.snapshot.timeoutSeconds
+  if (!timeout || timeout <= 0 || run.startedAt == null) return null
+  const deadline = run.startedAt + timeout * 1000
+  return Number.isSafeInteger(deadline) ? deadline : null
+}
 
 /** Determine whether a finished run qualifies for automatic archiving without risking user work. */
 export function computeAutoArchiveReason(run: CronAutomationRun): string | null {
@@ -200,7 +220,13 @@ export async function validateAutomationAdmission(q: Query, tenantId: string, se
   if (run.triggerKind === 'manual') {
     if (!job || job.configuration.toolProfile === 'code' || job.revision !== run.jobRevision) conflict('Automation configuration changed before admission')
   } else {
-    if (!job || !job.enabled || job.revision !== run.jobRevision || job.scheduleRevision !== run.scheduleRevision) conflict('Automation configuration changed before admission')
+    const onceConsumedByClaim =
+      job?.configuration.schedule.kind === 'once' &&
+      !job.enabled &&
+      job.nextRunAt == null &&
+      job.revision === run.jobRevision &&
+      job.scheduleRevision === run.scheduleRevision
+    if (!job || (!job.enabled && !onceConsumedByClaim) || job.revision !== run.jobRevision || job.scheduleRevision !== run.scheduleRevision) conflict('Automation configuration changed before admission')
   }
   const snapshot = run.snapshot
   if (request.automationRunId !== run.id || request.cronJobId !== run.jobId || sessionId !== run.sessionId || request.sessionId !== run.sessionId ||
@@ -264,13 +290,31 @@ export async function projectAutomationRoot(q: Query, tenantId: string, root: Ro
   const run = runFromRow(rows.rows[0])
   if (run.sessionId !== root.sessionId) return
   if (terminal(run.status)) {if(run.status===root.status)await notify(q,run,'terminal');return}
+  const previousStatus = run.status
   run.status = root.status; run.reason = root.stopReason ?? root.error?.message
   run.finishedAt = root.finishedAt
+  let nextDeadline: number | null = run.deadlineAt ?? null
+  const unattended = run.snapshot.configuration.target.kind !== 'session'
+  if (unattended && run.status === 'waiting') {
+    const waitingTimeoutMs = resolveUnattendedWaitingTimeoutMs()
+    if (waitingTimeoutMs > 0 && (previousStatus !== 'waiting' || nextDeadline === null)) {
+      const waitingDeadline = Date.now() + waitingTimeoutMs
+      if (Number.isSafeInteger(waitingDeadline)) {
+        nextDeadline = nextDeadline === null ? waitingDeadline : Math.min(nextDeadline, waitingDeadline)
+      }
+    }
+  } else if (unattended && previousStatus === 'waiting' && run.status === 'running') {
+    // Restore the job's original deadline once waiting resolves so approval is not cut short by the wait cap.
+    nextDeadline = originalRunDeadline(run)
+  } else if (terminal(run.status)) {
+    nextDeadline = run.deadlineAt ?? null
+  }
+  run.deadlineAt = nextDeadline ?? undefined
   const heartbeatOutcome = run.snapshot.configuration.notificationPolicy === 'on_alert' && terminal(run.status)
     ? (run.status === 'succeeded' && root.heartbeatSilent === true ? 'ok' as const : 'alert' as const)
     : run.snapshot.heartbeatOutcome
   run.snapshot={...run.snapshot,effectiveModelId:root.actualModelId ?? root.modelId,...(heartbeatOutcome ? { heartbeatOutcome } : {})}
-  await q.execute({ sql:'UPDATE cron_runs SET status=?,reason=?,finished_at=?,snapshot_json=? WHERE tenant_id=? AND id=?',args:[run.status,run.reason ?? null,run.finishedAt ?? null,JSON.stringify(run.snapshot),tenantId,run.id] })
+  await q.execute({ sql:'UPDATE cron_runs SET status=?,reason=?,finished_at=?,deadline_at=?,snapshot_json=? WHERE tenant_id=? AND id=?',args:[run.status,run.reason ?? null,run.finishedAt ?? null,nextDeadline,JSON.stringify(run.snapshot),tenantId,run.id] })
   // Non-worktree runs can auto-archive immediately upon projection; worktree runs wait for post-settlement.
   const isWorktree = run.snapshot.configuration.target.kind === 'workspace' && run.snapshot.configuration.target.isolation === 'worktree'
   if (!isWorktree && !run.archivedAt) {
@@ -328,15 +372,22 @@ export class CronRunStore {
       const busy=await tx.execute({sql:"SELECT 1 FROM cron_runs WHERE tenant_id=? AND job_id=? AND status IN ('claimed','running','waiting') LIMIT 1",args:[job.tenantId,job.id]})
       const sessionBusy=target.kind !== 'session' ? false : (await tx.execute({sql:"SELECT 1 FROM root_runs WHERE tenant_id=? AND session_id=? AND json_extract(state,'$.status') IN ('running','waiting') LIMIT 1",args:[job.tenantId,sessionId]})).rows.length > 0
       const graceMs=Math.max(0, options?.queuedGraceMs ?? 0)
-      const isPast=scheduledAt < Math.floor(now/60000)*60000 - graceMs
+      const schedule=current.configuration.schedule
+      const isSecondInterval=schedule.kind==='interval' && 'everySeconds' in schedule && schedule.everySeconds!==undefined
+      const isPast=schedule.kind==='once'
+        ? now - scheduledAt > 60_000 + graceMs
+        : isSecondInterval
+          ? now - scheduledAt > Math.max(30_000, schedule.everySeconds * 1_000) + graceMs
+          : scheduledAt < Math.floor(now/60000)*60000 - graceMs
       let missed=isPast
       let coalescedFrom:number|undefined
       if (isPast && (current.configuration.missedRunPolicy ?? 'skip') === 'coalesce') {
-        const windowMs=cronMissedWindowMs(current.configuration.schedule)
+        const windowMs=cronMissedWindowMs(schedule)
         const withinWindow=windowMs === null || (now - scheduledAt) <= windowMs
         if (withinWindow) {
-          // 60s cooldown avoids double-firing immediately after a recent manual or scheduled run.
-          if (current.lastRunAt != null && now - current.lastRunAt < 60_000) {
+          // Cooldown avoids double-firing immediately after a recent manual or scheduled run.
+          const cooldownMs=isSecondInterval ? Math.min(60_000, schedule.everySeconds * 1_000) : 60_000
+          if (current.lastRunAt != null && now - current.lastRunAt < cooldownMs) {
             await tx.execute({sql:'UPDATE cron_jobs SET next_run_at=?,next_run_nominal_at=?,enabled=? WHERE tenant_id=? AND id=?',args:[nextRunAt,nextNominal,nextEnabled,job.tenantId,job.id]})
             return null
           }
@@ -462,22 +513,27 @@ export class CronRunStore {
     readNotificationDays?: number
     unreadNotificationDays?: number
     maxNotificationsPerTenant?: number
+    completedOnceRetentionHours?: number
     batchSize?: number
     now?: number
-  } = {}): Promise<{ deletedRuns: number; deletedNotifications: number }> {
+  } = {}): Promise<{ deletedRuns: number; deletedNotifications: number; deletedJobs: number }> {
     const now = options.now ?? Date.now()
     const runRetentionDays = options.runRetentionDays ?? (Number(process.env.AETHER_CRON_RUN_RETENTION_DAYS) || 30)
     const maxRunsPerJob = options.maxRunsPerJob ?? (Number(process.env.AETHER_CRON_MAX_RUNS_PER_JOB) || 500)
     const readNotifDays = options.readNotificationDays ?? 14
     const unreadNotifDays = options.unreadNotificationDays ?? 90
     const maxNotifsPerTenant = options.maxNotificationsPerTenant ?? 1000
+    const rawCompletedOnceHours = options.completedOnceRetentionHours ?? Number(process.env.AETHER_CRON_COMPLETED_ONCE_RETENTION_HOURS)
+    const completedOnceRetentionHours = Number.isFinite(rawCompletedOnceHours) && rawCompletedOnceHours >= 0 ? rawCompletedOnceHours : 24
     const batchSize = Math.max(10, Math.min(1000, options.batchSize ?? 200))
     const runCutoff = now - runRetentionDays * 86_400_000
     const readCutoff = now - readNotifDays * 86_400_000
     const unreadCutoff = now - unreadNotifDays * 86_400_000
+    const completedOnceCutoff = now - completedOnceRetentionHours * 3_600_000
 
     let deletedRuns = 0
     let deletedNotifications = 0
+    let deletedJobs = 0
 
     // 1. Delete expired terminal runs that do not retain a dirty worktree (batched).
     while (true) {
@@ -571,7 +627,42 @@ export class CronRunStore {
       }
     }
 
-    return { deletedRuns, deletedNotifications }
+    // 5. Delete completed one-shot jobs past retention when no active run or dirty worktree depends on them.
+    // Run history rows stay intact and automatically report jobDeleted=true.
+    const removedJobs: Array<{ tenantId: string; id: string }> = []
+    while (true) {
+      const batch = await withCronWrite(this.db, async tx => {
+        const candidates = await tx.execute({
+          sql: `SELECT j.tenant_id, j.id FROM cron_jobs j
+                WHERE j.enabled = 0
+                  AND j.next_run_at IS NULL
+                  AND j.last_run_at IS NOT NULL
+                  AND j.last_run_at < ?
+                  AND json_extract(j.configuration_json, '$.schedule.kind') = 'once'
+                  AND NOT EXISTS (
+                    SELECT 1 FROM cron_runs r
+                    WHERE r.tenant_id = j.tenant_id AND r.job_id = j.id
+                      AND (r.status IN ('claimed','running','waiting') OR r.worktree_state = 'retained_dirty')
+                  )
+                LIMIT ?`,
+          args: [completedOnceCutoff, batchSize],
+        })
+        const items: Array<{ tenantId: string; id: string }> = []
+        for (const row of candidates.rows) {
+          const tenantId = String(row.tenant_id)
+          const id = String(row.id)
+          const res = await tx.execute({ sql: 'DELETE FROM cron_jobs WHERE tenant_id=? AND id=?', args: [tenantId, id] })
+          if ((res.rowsAffected ?? 0) > 0) items.push({ tenantId, id })
+        }
+        return items
+      })
+      removedJobs.push(...batch)
+      deletedJobs += batch.length
+      if (batch.length < batchSize) break
+    }
+    for (const item of removedJobs) deleteCronMemory(item.tenantId, item.id)
+
+    return { deletedRuns, deletedNotifications, deletedJobs }
   }
   async updateWorktree(
     tenantId: string,

@@ -111,7 +111,7 @@ export const ToolResult = memo(function ToolResult({
     if (next && group) setSelection({ group, identity: next.identity, open: true, scope })
   }
   const data = useMemo(() => !result.images.length && !result.browserSnapshots?.length ? parseToolResultData(result.text) : null, [result])
-  const receipt = useMemo(() => ['cron_create', 'cron_update'].includes(toolName ?? '')
+  const receipt = useMemo(() => ['cron_create', 'cron_update', 'cron_delete'].includes(toolName ?? '')
     ? parseAutomationReceipt(value ?? result.text) : null, [toolName, value, result.text])
   const commandReceipts = useMemo(() => parseCommandReceipts(result.text, toolName), [result.text, toolName])
   if (commandReceipts) return <CommandReceipts receipts={commandReceipts} metadata={metadata} context={fileContext} active={active} args={toolArgs} />

@@ -4,7 +4,7 @@ import type { Client } from '@libsql/client'
 import type { AgentContext } from '../agent-context/index.js'
 import { serviceForOwner } from '../collaboration/execution-owner.js'
 import { ExecutionGovernor, type GovernanceMode } from './execution-governor.js'
-import { ConsecutiveFailureGuard, ReadonlyLoopGuard } from './loop-guard.js'
+import { ConsecutiveFailureGuard, DETERMINISTIC_PARAM_BREAK_PROMPT, ReadonlyLoopGuard } from './loop-guard.js'
 import { interruptedEvidence, ToolProgressTracker } from './tool-progress.js'
 
 const digest = (text: string) => createHash('sha256').update(text).digest('hex')
@@ -47,13 +47,13 @@ function ensure(db: Client) {
   return ready
 }
 
-// Preserve the v1 wire shape without running independent guards alongside the governor.
+// Preserve the v1 wire shape while keeping the failure guard live for deterministic parameter circuit-breaking.
 const emptyReads = new ReadonlyLoopGuard().checkpoint()
-const emptyFailures = new ConsecutiveFailureGuard().checkpoint()
 const prompts = {
   warn: '近期操作重复，请核对是否获得了新证据。',
   pause: '仅暂停重复操作。请重新规划，继续独立工作或改用其他方法。',
   replan: '请停止重复同一路径，改用可验证的新方法；等待任务时请使用阻塞等待。',
+  param_break: DETERMINISTIC_PARAM_BREAK_PROMPT,
   verify: '有操作效果未确认。请逐项核实目标状态，只处理未完成的部分，不要直接重复执行。',
   reconciled: '请核对已有文件版本，跳过已完成的部分，仅按原权限和版本条件处理剩余部分。'
 }
@@ -62,6 +62,7 @@ type Notice = keyof typeof prompts
 /** Trusted engine storage only. Never restore from model messages or tool output. */
 export class GovernanceJournal {
   readonly tracker: ToolProgressTracker
+  readonly failures = new ConsecutiveFailureGuard()
   governor: ExecutionGovernor
   round = 0
   logicalId: string
@@ -123,7 +124,7 @@ export class GovernanceJournal {
           journal.queue('verify')
         }
         new ReadonlyLoopGuard().restore(state.reads)
-        new ConsecutiveFailureGuard().restore(state.failures)
+        journal.failures.restore(state.failures)
         journal.tracker.restore(state.tracker)
         if (source === journal.key) {
           journal.revision = String(row.revision)
@@ -169,7 +170,7 @@ export class GovernanceJournal {
     if (!this.db) return
     const payload = pack(JSON.stringify({ version: 1, logicalId: this.logicalId, notices: [...this.notices.keys()],
       round: this.round, stop: this.tracker.failureBudgetReached(), governor: this.governor.checkpoint(), tracker: this.tracker.checkpoint(),
-      reads: emptyReads, failures: emptyFailures }))
+      reads: emptyReads, failures: this.failures.checkpoint() }))
     const next = randomUUID()
     const args = [next, payload, digest(this.key + payload), ...this.ownership, Date.now(), Number(this.governor.unknownCount > 0), this.key]
     const result = await this.db.execute(this.revision ? {

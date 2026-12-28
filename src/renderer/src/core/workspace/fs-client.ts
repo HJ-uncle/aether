@@ -966,19 +966,20 @@ export async function writeFile(path: string, content: string, target?: SessionF
   })
   return remoteStat(context, path)
 }
-async function mutate(path: string, route: string, target?: SessionFileTarget): Promise<void> {
+async function mutate(path: string, route: string, target?: SessionFileTarget, extraBody?: Record<string, unknown>): Promise<void> {
   if (target) {
     const relative = sessionRelativePath(target.root, path)
     await verifySessionBinding(target)
     await sessionRequest(target, { method: 'POST', path: route, body: {
-      ...readQuery(target, relative)
+      ...readQuery(target, relative),
+      ...(extraBody ?? {}),
     } })
     assertSessionFileTarget(target)
     return
   }
   const context = await remoteWorkspaceContext()
   await remoteRequest(context.target, { method: 'POST', path: route,
-    body: { ...scope(context.target), path: remoteWorkspaceRelativePath(context, path) } })
+    body: { ...scope(context.target), path: remoteWorkspaceRelativePath(context, path), ...(extraBody ?? {}) } })
 }
 export function createFile(path: string, target?: SessionFileTarget): Promise<void> {
   const result = target || isRemoteEngine() ? mutate(path, '/workspace/file/create', target) : bridge().fs.createFile(path)
@@ -988,8 +989,9 @@ export function createFolder(path: string, target?: SessionFileTarget): Promise<
   const result = target || isRemoteEngine() ? mutate(path, '/workspace/folder/create', target) : bridge().fs.createFolder(path)
   return result.then(() => { if (target) publishFileMutation({ source: target.source, sessionId: target.sessionId, workspacePath: target.root, path, operation: 'mkdir' }) })
 }
-export function trash(path: string, target?: SessionFileTarget): Promise<void> {
-  const result = target || isRemoteEngine() ? mutate(path, '/workspace/file/trash', target) : bridge().fs.trash(path)
+export function trash(path: string, target?: SessionFileTarget, options?: { permanent?: boolean }): Promise<void> {
+  const extraBody = options?.permanent ? { permanent: true } : undefined
+  const result = target || isRemoteEngine() ? mutate(path, '/workspace/file/trash', target, extraBody) : bridge().fs.trash(path)
   return result.then(() => { if (target) publishFileMutation({ source: target.source, sessionId: target.sessionId, workspacePath: target.root, path, operation: 'delete' }) })
 }
 async function transfer(src: string, dest: string, route: string, target?: SessionFileTarget): Promise<void> {

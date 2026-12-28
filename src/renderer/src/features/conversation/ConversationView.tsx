@@ -53,6 +53,8 @@ import { MotionPresence, useMotionValue } from '@renderer/ui/MotionPresence'
 import { PermissionCard } from '../interactions/PermissionCard'
 import { QuestionCard } from '../interactions/QuestionCard'
 import { McpElicitationCard, McpEventStatusStrip } from './shared/McpElicitationCard'
+import { forgetInlineAskUserState, InlineSupplementContext } from './shared/InlineAskUserCard'
+import { sendSteer } from '@renderer/core/engine/steer-queue'
 import { sessionMessageRunning } from './tool-presentation'
 import { buildTurnInlineFileContexts } from './inline-file-references'
 import { MessageContent, type MessageReveal } from './MessageContent'
@@ -135,6 +137,7 @@ subscribeEngineSource(() => {
 })
 
 export function forgetConversationViewCache(sessionId: string): void {
+  forgetInlineAskUserState(sessionId)
   const positionSuffix = `:${sessionId}`
   for (const key of [...conversationPositions.keys()]) {
     if (key.endsWith(positionSuffix)) conversationPositions.delete(key)
@@ -737,6 +740,20 @@ export function Conversation({
   const sendRecommendation = useCallback((item: NextStepRecommendation): void => {
     void controllerRef.current.sendFollowUpRecommendation(item.userMessage)
   }, [])
+  const inlineSupplement = useMemo(() => ({
+    submit: async (text: string): Promise<void> => {
+      const targetSessionId = task.id
+      if (controllerRef.current.streaming) {
+        const result = await sendSteer({ sessionId: targetSessionId, message: text })
+        if (result.outcome === 'queued') return
+        if (result.outcome === 'failed') throw new Error(result.error)
+      }
+      if (controllerRef.current.activeTask?.id !== targetSessionId) {
+        throw new Error('已切换会话，本次补充未发送，请切回原会话后重试')
+      }
+      await controllerRef.current.sendInlineSupplement(text)
+    }
+  }), [task.id])
   const editRecommendation = useCallback((item: NextStepRecommendation): void => {
     controllerRef.current.fillRecommendationDraft(item.userMessage)
   }, [])
@@ -1556,6 +1573,7 @@ export function Conversation({
               description={task.archived ? '暂无对话记录。恢复会话后可继续输入。' : '在下方描述目标。执行过程、需要补充的问题和最终结果都会出现在这里。'}
             />
           )}
+          <InlineSupplementContext.Provider value={inlineSupplement}>
           <ConversationTurnWindow
             scrollRef={scrollRef}
             handleRef={turnWindowRef}
@@ -1571,6 +1589,7 @@ export function Conversation({
             catalogCount={conversationCatalog.length}
             renderItem={renderWindowTurn}
           />
+          </InlineSupplementContext.Provider>
 
           {!taskModeEnabled && taskRunning && turnTodos.has('') ? <LegacyTodoProgress todos={turnTodos.get('')!} running={taskRunning} /> : null}
         </div>
@@ -2492,7 +2511,9 @@ function SessionPending({
       // mode update submit the old approval through a different task's controller.
       if (!isCurrent()) return
       assertCurrent()
-      await respond(requestId, replyValues)
+      await respond(requestId, replyValues, () => {
+        if (scope.current?.current) setSubmitting(null)
+      })
     } catch (reason) {
       if (isCurrent() && !pending.sourceChange?.wait) {
         const issue = presentClientIssue(reason, { operation: 'session-run', intent: 'mutation', hasContent: true })

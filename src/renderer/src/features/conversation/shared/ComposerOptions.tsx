@@ -282,6 +282,8 @@ export function ComposerOptions({ sessionId, modelId, thinkingMode, onThinkingCh
     sessionOverride: memoryOverride,
     sessionEnabled,
     sessionDefaultEnabled,
+    mode: memoryPolicyMode,
+    memoryPolicyVersion,
     enabled: memoryEnabled,
     loaded: memoryLoaded,
     loading: memoryLoading,
@@ -312,24 +314,32 @@ export function ComposerOptions({ sessionId, modelId, thinkingMode, onThinkingCh
   const secSummary = loading
     ? '正在读取安全模式…'
     : error ?? (mode ? SECURITY_MENU[mode].description : '尚未确认引擎当前权限')
+  const memoryV1 = memoryPolicyVersion === 1
+  const memoryModePaused = memoryV1 && (memoryPolicyMode === 'off' || memoryPolicyMode === 'explicit')
+  const memoryRowTitle = memoryV1 ? '本会话自动记忆体' : '本会话记忆体'
   const memoryChoice = !memoryLoaded ? '' : memoryOverride === null ? 'default' : memoryOverride ? 'on' : 'off'
   const memoryLabel = !ready ? '引擎未连接' : memoryLoading ? '同步中…' : memoryEnabled === false ? '服务端已关闭'
-    : !memoryLoaded ? '尚未确认' : memoryOverride === null ? `跟随默认 · ${sessionEnabled ? '开启' : '关闭'}`
-      : `本会话${sessionEnabled ? '开启' : '关闭'}`
+    : !memoryLoaded ? '尚未确认'
+      : memoryPolicyMode === 'off' ? '已关闭'
+        : memoryPolicyMode === 'explicit' ? '仅用户指定'
+          : memoryOverride === null ? `跟随默认 · ${sessionEnabled ? '开启' : '关闭'}`
+            : `本会话${sessionEnabled ? '开启' : '关闭'}`
   const memoryOptions = [
     { value: 'on', label: '本会话开启', summary: '仅本会话开启，覆盖默认设置。' },
     { value: 'off', label: '本会话关闭', summary: '仅本会话关闭，保留聊天历史。' },
     { value: 'default', label: '恢复默认', summary: `跟随默认${sessionDefaultEnabled ? '开启' : '关闭'}，可在设置中修改。` }
   ]
   const memorySummary = memoryLoading
-    ? '正在同步本会话记忆设置…'
+    ? '正在同步本会话记忆体设置…'
     : memoryError
-      ? memoryEnabled === false ? '服务端已关闭长期记忆。聊天历史会继续保留。' : '记忆设置未能同步，请重新读取后再试。'
+      ? memoryEnabled === false ? '服务端已关闭记忆体。聊天历史会继续保留。' : '记忆体设置未能同步，请重新读取后再试。'
       : memoryEnabled === false
-        ? '服务端已关闭长期记忆。聊天历史会继续保留。'
-        : !memoryLoaded ? '尚未确认本会话的记忆设置。'
-          : memoryOverride === null ? '使用设置中的默认值。聊天历史会继续保留。'
-            : '仅本会话生效，可随时恢复默认。聊天历史会继续保留。'
+        ? '服务端已关闭记忆体。聊天历史会继续保留。'
+        : !memoryLoaded ? '尚未确认本会话的记忆体设置。'
+          : memoryPolicyMode === 'off' ? '当前记忆体模式为「关闭」；可在设置 → 高级 → 知识与记忆体中切换。聊天历史会继续保留。'
+            : memoryPolicyMode === 'explicit' ? '当前为「仅用户指定」模式：不会自动提取，仅参考你确认写入记忆体的内容；对话里主动说记住/忘记会先请你确认。'
+              : memoryOverride === null ? '使用设置中的默认值。聊天历史会继续保留。'
+                : '仅本会话生效，可随时恢复默认。聊天历史会继续保留。'
 
   const pickThinking = (next: string): void => {
     if (!ready) return
@@ -362,7 +372,7 @@ export function ComposerOptions({ sessionId, modelId, thinkingMode, onThinkingCh
   }
 
   const pickMemory = (next: string): void => {
-    if (next === memoryChoice || memoryLoading || !memoryLoaded || !ready || !sessionId) return
+    if (next === memoryChoice || memoryLoading || !memoryLoaded || !ready || !sessionId || memoryModePaused) return
     if (next !== 'on' && next !== 'off' && next !== 'default') return
     if (next === 'on' && memoryEnabled === false) return
     void changeSessionMemoryEnabled(sessionId, next === 'default' ? null : next === 'on').catch(() => undefined)
@@ -400,7 +410,7 @@ export function ComposerOptions({ sessionId, modelId, thinkingMode, onThinkingCh
         <button
           type="button"
           className={`composer-options__trigger${isOpen ? ' is-open' : ''}`}
-          title={`对话偏好：${secDescriptor?.label ?? '访问权限尚未确认'} / 本会话记忆 / 思考档位 / 显示思考`}
+          title={`对话偏好：${secDescriptor?.label ?? '访问权限尚未确认'} / 本会话记忆体 / 思考档位 / 显示思考`}
           aria-label="对话偏好"
           aria-expanded={isOpen}
           aria-haspopup="dialog"
@@ -419,17 +429,17 @@ export function ComposerOptions({ sessionId, modelId, thinkingMode, onThinkingCh
         <div className="composer-options__row">
           <Icon name="graph" size={16} />
           <div className="composer-options__text">
-            <div className="composer-options__title">本会话记忆</div>
+            <div className="composer-options__title">{memoryRowTitle}</div>
             <div className="composer-options__summary">
               {memorySummary}
               {memoryEnabled === false && !memoryError ? (
-                <button type="button" disabled={memoryLoading} onClick={() => void refreshMemory(sessionId)}>重新读取记忆设置</button>
+                <button type="button" disabled={memoryLoading} onClick={() => void refreshMemory(sessionId)}>重新读取记忆体设置</button>
               ) : null}
             </div>
           </div>
           <Popover
             className="composer-options__dd"
-            label="本会话记忆"
+            label={memoryRowTitle}
             placement="up"
             align="end"
             width={320}
@@ -440,9 +450,17 @@ export function ComposerOptions({ sessionId, modelId, thinkingMode, onThinkingCh
               <button
                 type="button"
                 className={`composer-options__dd-btn${isOpen ? ' is-open' : ''}`}
-                disabled={!ready || !sessionId || memoryLoading || !memoryLoaded}
-                title={!sessionId ? '建立会话后可设置本会话记忆' : memoryEnabled === false ? '服务端已关闭长期记忆，仍可关闭本会话记忆或恢复默认' : '选择本会话记忆，或恢复默认'}
-                aria-label={`本会话记忆：${memoryLabel}`}
+                disabled={!ready || !sessionId || memoryLoading || !memoryLoaded || memoryModePaused}
+                title={
+                  !sessionId ? '建立会话后可设置本会话记忆体'
+                    : memoryModePaused
+                      ? memoryPolicyMode === 'explicit'
+                        ? '当前为「仅用户指定」模式；如需按会话开启自动提取，请在设置 → 高级 → 知识与记忆体中切换到「自动记忆」'
+                        : '当前记忆体模式为「关闭」，请在设置 → 高级 → 知识与记忆体中切换'
+                      : memoryEnabled === false ? '服务端已关闭记忆体，仍可关闭本会话记忆体或恢复默认'
+                        : '选择本会话记忆体，或恢复默认'
+                }
+                aria-label={`${memoryRowTitle}：${memoryLabel}`}
                 aria-expanded={isOpen}
                 aria-haspopup="menu"
               >
@@ -451,7 +469,7 @@ export function ComposerOptions({ sessionId, modelId, thinkingMode, onThinkingCh
               </button>
             )}
           >
-            <div className="composer-options__dd-menu" role="menu" aria-label="本会话记忆">
+            <div className="composer-options__dd-menu" role="menu" aria-label={memoryRowTitle}>
               {memoryOptions.map((item) => (
                 <MenuOption
                   key={item.value}

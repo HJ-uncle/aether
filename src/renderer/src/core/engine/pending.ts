@@ -88,6 +88,24 @@ export interface PendingQuestionGroup {
   allowInput: boolean
 }
 
+export interface MemoryChangeOptionSummary {
+  id: string
+  label: string
+  action: 'remember' | 'update' | 'forget' | 'cancel'
+  scope?: 'global' | 'session'
+  targetId?: string
+  previousSummary?: string
+}
+
+export interface MemoryChangeSummary {
+  action: 'remember' | 'update' | 'forget'
+  summary: string
+  previousSummary?: string
+  memoryType?: string
+  options: MemoryChangeOptionSummary[]
+  expiresAt: number
+}
+
 export interface PendingInteraction {
   requestId?: string
   runId?: string
@@ -109,6 +127,8 @@ export interface PendingInteraction {
   groups: PendingQuestionGroup[]
   /** Present only when the engine explicitly parked a source-change choice. */
   sourceChange?: { choices: SourceChangeChoice[]; wait?: SourceChangeWait }
+  /** Present only when the engine explicitly parked a user-confirmed memory change. */
+  memoryChange?: MemoryChangeSummary
   /** Guardian 自动审批审查结果（升级人工确认或回退时随 pendingAction 下发）。 */
   guardianReview?: GuardianDecisionMeta
 }
@@ -126,6 +146,7 @@ export const PERMISSION_OPTIONS: PendingOption[] = [
  *  在胶囊上看起来完全一样，切换前无法分辨。混合分组只要有一组可多选就标「多选」。 */
 export function pendingKindLabel(pending: PendingInteraction): string {
   if (pending.kind === 'ask') return pending.groups.some(group => group.multiSelect) ? '多选' : '单选'
+  if (pending.memoryChange) return '记忆体'
   return pending.sourceChange ? '源码' : '授权'
 }
 
@@ -221,6 +242,41 @@ export function normalizeSourceChangeWaitStatus(raw: unknown): SourceChangeWaitS
     ...(value.stableSince !== undefined ? { stableSince: value.stableSince } : {}), stableWindowMs: value.stableWindowMs, blockers }
 }
 
+function normalizeMemoryChange(raw: unknown): MemoryChangeSummary | undefined {
+  const value = asRecord(raw)
+  if (!value) return undefined
+  const action = value.action
+  if (action !== 'remember' && action !== 'update' && action !== 'forget') return undefined
+  if (typeof value.summary !== 'string' || !Array.isArray(value.options) || !value.options.length) return undefined
+  if (typeof value.expiresAt !== 'number' || !Number.isFinite(value.expiresAt)) return undefined
+  const options: MemoryChangeOptionSummary[] = []
+  for (const item of value.options) {
+    const rec = asRecord(item)
+    if (!rec || typeof rec.id !== 'string' || !rec.id || typeof rec.label !== 'string' || !rec.label) return undefined
+    if (rec.action !== 'remember' && rec.action !== 'update' && rec.action !== 'forget' && rec.action !== 'cancel') return undefined
+    options.push({
+      id: rec.id,
+      label: rec.label,
+      action: rec.action,
+      ...(rec.scope === 'global' || rec.scope === 'session' ? { scope: rec.scope } : {}),
+      ...(typeof rec.targetId === 'string' ? { targetId: rec.targetId } : {}),
+      ...(typeof rec.previousSummary === 'string' ? { previousSummary: rec.previousSummary } : {})
+    })
+  }
+  return {
+    action,
+    summary: value.summary,
+    ...(typeof value.previousSummary === 'string' ? { previousSummary: value.previousSummary } : {}),
+    ...(typeof value.memoryType === 'string' ? { memoryType: value.memoryType } : {}),
+    options,
+    expiresAt: value.expiresAt
+  }
+}
+
+function isMemoryChangeOptionList(raw: unknown): boolean {
+  if (!Array.isArray(raw) || raw.length === 0) return false
+  return raw.some(item => typeof item === 'string' && /^(remember|update|promote|forget):/.test(item))
+}
 function sourceChangeWaitFrom(source: Record<string, unknown>): SourceChangeWait | undefined {
   const nested = asRecord(source.sourceChange)
   return sourceChangeWait(source.wait) ?? sourceChangeWait(source.sourceChangeWait) ??
@@ -250,10 +306,18 @@ export function normalizePendingPermission(raw: unknown): PendingInteraction | n
   const description = readString(permission, 'description', 'question', 'message')
   const question = description || `安全策略拦截了 ${toolDisplayName(toolName)}，是否允许执行？`
   const args = Array.isArray(permission.args) ? null : asRecord(permission.args)
-  const sourceOptions = sourceChangeOptions(permission.options)
+  const memoryChange = normalizeMemoryChange(permission.memoryChange)
+  const memoryOptions = memoryChange
+    ? memoryChange.options.map(option => ({
+        label: option.label,
+        value: option.id,
+        ...(option.scope ? { description: option.scope === 'global' ? '对所有会话生效' : '仅对当前会话生效' } : {})
+      }))
+    : null
+  const sourceOptions = memoryOptions ? null : sourceChangeOptions(permission.options)
   const wait = sourceOptions ? sourceChangeWaitFrom(permission) : undefined
-  const options = sourceOptions ?? PERMISSION_OPTIONS
-  const npmBuild = toolName === 'execute_cmd' && args?.unsandboxed === true && !sourceOptions &&
+  const options = memoryOptions ?? sourceOptions ?? PERMISSION_OPTIONS
+  const npmBuild = toolName === 'execute_cmd' && args?.unsandboxed === true && !sourceOptions && !memoryOptions &&
     Array.isArray(permission.options) && permission.options.includes(APPROVE_NPM_BUILD)
   const guardianReview = normalizeGuardianDecisionMeta(permission.guardianReview ?? permission.guardian_review)
   return {
@@ -268,6 +332,7 @@ export function normalizePendingPermission(raw: unknown): PendingInteraction | n
     multiSelect: false,
     groups: [{ tab: '', question, options, multiSelect: false, allowInput: false }],
     ...(sourceOptions ? { sourceChange: { choices: sourceOptions.map(option => option.value as SourceChangeChoice), ...(wait ? { wait } : {}) } } : {}),
+    ...(memoryChange ? { memoryChange } : {}),
     ...(guardianReview ? { guardianReview } : {})
   }
 }
@@ -281,8 +346,8 @@ export function normalizePending(payload: ChatSsePayload): PendingInteraction | 
     const toolCallId = readString(ask, 'toolCallId', 'tool_call_id', 'id')
     if (!toolCallId) return null
     // The stream sends an ask_user alias before the authoritative permission
-    // frame. Source-change values must never become an ask_user response.
-    if (sourceChangeOptions(ask.options)) return null
+    // frame. Source-change and memory-change values must never become an ask_user response.
+    if (sourceChangeOptions(ask.options) || isMemoryChangeOptionList(ask.options)) return null
     return askInteraction(toolCallId, ask)
   }
 

@@ -478,11 +478,13 @@ export function PermissionCard({
     // A previous long section must not leave the next section scrolled past its heading.
     if (panel.current) panel.current.scrollTop = 0
   }
-  const options = [...pending.options].sort(
-    (a, b) => Number(a.value === 'approved') - Number(b.value === 'approved')
-  )
-  // Neither source conflicts nor a one-shot sandbox exception grant session-wide access.
-  const canGrantFullAccess = allowFullAccess && !pending.sourceChange && !presentation.sandboxEscalation &&
+  const options = pending.memoryChange
+    ? [...pending.options]
+    : [...pending.options].sort(
+        (a, b) => Number(a.value === 'approved') - Number(b.value === 'approved')
+      )
+  // Neither source conflicts, memory confirmations nor a one-shot sandbox exception grant session-wide access.
+  const canGrantFullAccess = allowFullAccess && !pending.sourceChange && !pending.memoryChange && !presentation.sandboxEscalation &&
     options.some(option => option.value === 'approved')
   const rawButton = (
     <button
@@ -954,12 +956,14 @@ export function PermissionCard({
         ) : null}
         <div className="work-permission__decisions">
           {options.map((option) => {
-            const primaryChoice = option.value === 'approved' || (dockedSourceConflict && option.value === 'recheck')
+            const isMemoryAction = Boolean(pending.memoryChange) && option.value !== 'cancel'
+            const primaryChoice = option.value === 'approved' || (dockedSourceConflict && option.value === 'recheck') || isMemoryAction
+            const isDanger = presentation.destructive && (option.value === 'approved' || isMemoryAction)
             return (
               <button
                 key={option.value}
                 type="button"
-                className={`btn${primaryChoice ? (presentation.destructive && option.value === 'approved' ? ' btn--danger' : ' btn--primary') : ''}`}
+                className={`btn${primaryChoice ? (isDanger ? ' btn--danger' : ' btn--primary') : ''}`}
                 disabled={blocked}
                 title={dockedSourceConflict ? dockedSourceChangeOptionTitle(option.description) : option.description}
                 onClick={() => handleReplyWithTracking([option.value])}

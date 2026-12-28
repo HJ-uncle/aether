@@ -44,15 +44,15 @@
   <tbody>
     <tr>
       <td class="nowrap">文件读写与删除</td>
-      <td><code>read_file</code> 支持 <code class="code-wrap">auto/full/summary/vision/ocr/exact</code> 模式及 UTF-16 列偏移。视觉模型单读示例：<code class="code-wrap">read_file({path:"ui.png", mode:"vision", imageDetail:"high"})</code>。<code>imageDetail</code> 支持 auto、overview、standard、high、original；新策略下 auto 使用标准分析图，vision 省略精度时仍请求原图。单图及单次图片合计上限 9 MiB，另受上下文和网关限制。同一轮优先复用已包含的同版本画面，细节不足可升档；遇到请求体超限可降低分析图精度重试一次，不会擅自缩小明确要求的原图。原文件不变。支持最多 <strong>16 个文件</strong>批量读写、基于 SHA-256 <code>expectedHash</code> 的防覆盖校验；<code>delete_file</code> 对普通文件跨平台严格移入系统回收站，对空目录使用原子非递归移除并记录改动以支持撤回重建，拒绝非空目录、符号链接/Junction 与工作区根目录，绝不静默永久删除</td>
+      <td><code>read_file</code> 支持 <code class="code-wrap">auto/full/summary/vision/exact</code> 模式及 UTF-16 列偏移。视觉模型单读示例：<code class="code-wrap">read_file({path:"ui.png", mode:"vision", imageDetail:"high"})</code>。<code>imageDetail</code> 支持 auto、overview、standard、high、original；新策略下 auto 使用标准分析图，vision 省略精度时仍请求原图。单图及单次图片合计上限 9 MiB，另受上下文和网关限制。同一轮优先复用已包含的同版本画面，细节不足可升档；遇到请求体超限可降低分析图精度重试一次，不会擅自缩小明确要求的原图。原文件不变。支持最多 <strong>16 个文件</strong>批量读写、基于 SHA-256 <code>expectedHash</code> 的防覆盖校验；<code>delete_file</code> 对普通文件跨平台严格移入系统回收站，对空目录使用原子非递归移除并记录改动以支持撤回重建，拒绝非空目录、符号链接/Junction 与工作区根目录，绝不静默永久删除</td>
     </tr>
     <tr>
       <td class="nowrap">原生 Office 套件</td>
       <td>桌面会话可按权限使用 <code>office_document</code>、只读检查 <code>office_inspect</code> 与环境诊断 <code>office_environment</code>。支持 DOCX、XLSX（整工作簿最高 10 万单元格、公式重算、每表 8 张图表）、PPTX（含备注与图表）及 PDF（支持新建与只读检查，不支持原地修改已有 PDF）；批量检查最多 <strong>16 份</strong>、单文件上限 <strong>32 MiB</strong>。离屏 960×540 视觉渲染核对由桌面端 <code>workbench_render</code>（配视觉模型）独立提供</td>
     </tr>
     <tr>
-      <td class="nowrap">视觉代理与 OCR</td>
-      <td>主对话模型不支持直接看图时，自动通过轻任务视觉代理模型理解截图；无视觉模型时自动回退至带文件头魔数校验的本地 Tesseract OCR</td>
+      <td class="nowrap">视觉代理</td>
+      <td>主对话模型不支持直接看图时，仅 <code>auto</code> 模式会尝试使用已配置的视觉代理模型理解截图；未配置视觉代理或代理调用失败时将明确报错（无自动本地 OCR 回退）</td>
     </tr>
     <tr>
       <td class="nowrap">原始历史回溯</td>
@@ -145,8 +145,8 @@
 <pre><code class="language-bash"># 交互模式：指定运行档案、命名配置档案与工作目录
 aether chat --runtime-profile full --config-profile team-dev --cwd .
 
-# 无头单次执行并禁用工具（注意 --json 仅适用于 models / models export，不可用于 chat）
-aether chat -p "检查最近一次提交的潜在风险" --no-tools
+# 无头单次执行并禁用工具（--json 适用于 models / session / 多项 peer 命令，不适用于 chat）
+aether chat -p "请将以下内容总结为 3 条要点：..." --no-tools
 
 # 以 JSON 格式查看模型清单
 aether models --json

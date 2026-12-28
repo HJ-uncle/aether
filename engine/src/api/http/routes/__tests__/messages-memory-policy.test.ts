@@ -6,8 +6,9 @@ import Fastify, { type FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { messagesRoutes } from '../messages.js'
 import { initDb, closeDb } from '../../../../storage/sqlite/db.js'
-import { closeMemoryDb } from '../../../../storage/memory/db.js'
-import { setMemoryPreferences, setSessionMemoryEnabled, getSessionMemorySettings } from '../../../../storage/memory/settings.js'
+import { closeMemoryDb, getMemoryDb, initMemoryDb } from '../../../../storage/memory/db.js'
+import { MEMORY_SCHEMA } from '../../../../storage/memory/schema.js'
+import { setMemoryPreferences, setMemoryPolicyPreferences, setSessionMemoryEnabled, getSessionMemorySettings } from '../../../../storage/memory/settings.js'
 import { createConversationHistory } from '../../../../storage/conversation/factory.js'
 import { ReActStrategy } from '../../../../core/agent-loop/index.js'
 import type { ReActOptions } from '../../../../core/agent-loop/react.js'
@@ -87,6 +88,21 @@ it.each(['edit', 'regenerate'])('%s ignores forged array and old metadata policy
   expect(factory.createToolRegistry).toHaveBeenCalledWith(expect.objectContaining({ memoryScope: 'off', memoryScopes: [] }))
   expect(memoryRuntime.buildMemoryRecallBlock).not.toHaveBeenCalled(); expect(memoryRuntime.extractAndStoreMemories).not.toHaveBeenCalled()
   expect(await getSessionMemorySettings(tenants[0], sessionId)).toMatchObject({ sessionOverride: false, globalEnabled: false, effectiveScopes: [] })
+})
+
+it('can regenerate from chat history with no recall, extraction or repeated migration after an incompatible memory startup', async () => {
+  await setMemoryPreferences(tenants[0], { globalEnabled: true, sessionDefaultEnabled: true })
+  const sql = "UPDATE memory_graph_meta SET value='future' WHERE key='memory_policy_schema_version'"
+  await getMemoryDb().execute(sql)
+  await closeMemoryDb()
+  await expect(initMemoryDb(MEMORY_SCHEMA)).rejects.toThrow(/Unsupported memory policy/)
+  const result = await regenerate()
+  expect(result.statusCode, result.body).toBe(200)
+  expect(result.body).toContain('CURRENT LEGACY POLICY')
+  expect(contexts[0]).toMatchObject({ tenantId: tenants[0], sessionId, memoryScope: 'off', memoryScopes: [] })
+  expect(memoryRuntime.buildMemoryRecallBlock).not.toHaveBeenCalled()
+  expect(memoryRuntime.extractAndStoreMemories).not.toHaveBeenCalled()
+  expect(() => getMemoryDb()).toThrow(/记忆库/)
 })
 
 it('extracts only the regenerated turn and preserves structured memory receipts', async () => {
@@ -191,4 +207,129 @@ it('retains equal-named sessions independently and an old expiry cannot evict a 
       if (call[1] === 60000 && result.type === 'return') clearTimeout(result.value)
     })
   }
+})
+
+it('JSONL DELETE and PUT /messages/:messageId reuse located sessionId without rescanning unrelated sessions', async () => {
+  vi.stubEnv('HISTORY_BACKEND', 'jsonl')
+  const jsonlTenant = 'jsonl-legacy-scope'
+  const ownedSession = 'z-owned-jsonl'
+  const foreignSession = 'a-foreign-jsonl'
+  const sharedTurnId = 'shared-legacy-turn'
+  const history = createConversationHistory()
+  await setSessionMemoryEnabled(jsonlTenant, ownedSession, true)
+  await history.append({ id: 'foreign-u', role: 'user', content: 'Foreign prompt', conversationId: sharedTurnId } as Message & { conversationId: string }, { tenantId: jsonlTenant, sessionId: foreignSession })
+  await history.append({ id: 'owned-u', role: 'user', content: 'Owned prompt', conversationId: sharedTurnId } as Message & { conversationId: string }, { tenantId: jsonlTenant, sessionId: ownedSession })
+  await history.append({ id: 'owned-a', role: 'assistant', content: 'Owned reply', conversationId: sharedTurnId } as Message & { conversationId: string }, { tenantId: jsonlTenant, sessionId: ownedSession })
+  await history.append({ id: 'delete-u', role: 'user', content: 'Delete me', conversationId: 'shared-delete-turn' } as Message & { conversationId: string }, { tenantId: jsonlTenant, sessionId: ownedSession })
+  await history.append({ id: 'delete-a', role: 'assistant', content: 'Delete reply', conversationId: 'shared-delete-turn' } as Message & { conversationId: string }, { tenantId: jsonlTenant, sessionId: ownedSession })
+  await history.append({ id: 'keep-foreign', role: 'user', content: 'Keep foreign', conversationId: 'shared-delete-turn' } as Message & { conversationId: string }, { tenantId: jsonlTenant, sessionId: foreignSession })
+
+  const jsonlApp = Fastify(); jsonlApp.decorateRequest('authContext', null)
+  jsonlApp.addHook('onRequest', async (request, reply) => {
+    Object.assign(request, { authContext: { tenantId: jsonlTenant } })
+    reply.raw.setTimeout = () => reply.raw
+  })
+  await jsonlApp.register(messagesRoutes)
+  const tenantSessionsDir = path.resolve(directory, 'sessions', jsonlTenant)
+  try {
+    const listings = vi.spyOn(fs, 'readdirSync')
+    const delRes = await jsonlApp.inject({ method: 'DELETE', url: '/messages/delete-u' })
+    expect(delRes.statusCode, delRes.body).toBe(200)
+    // Only the initial ID-only getMessageById lookup may list the tenant directory;
+    // follow-up deleteByConversationId and deleteMessage must reuse the resolved sessionId.
+    const deleteListings = listings.mock.calls.filter(([dir]) => path.resolve(String(dir)) === tenantSessionsDir)
+    expect(deleteListings).toHaveLength(1)
+    expect(await history.getMessageById('delete-u', jsonlTenant, ownedSession)).toBeNull()
+    expect(await history.getMessageById('delete-a', jsonlTenant, ownedSession)).toBeNull()
+    expect(await history.getMessageById('keep-foreign', jsonlTenant, foreignSession)).toMatchObject({ content: 'Keep foreign', sessionId: foreignSession })
+
+    listings.mockClear()
+    const putRes = await jsonlApp.inject({ method: 'PUT', url: '/messages/owned-u', payload: { content: 'Edited owned prompt' } })
+    expect(putRes.statusCode, putRes.body).toBe(200)
+    await vi.waitFor(() => expect(memoryRuntime.extractAndStoreMemories).toHaveBeenCalledTimes(1))
+    // Initial ID-only getMessageById lists once; updateMessageContent and post-turn getByConversationId must not rescan.
+    const putListings = listings.mock.calls.filter(([dir]) => path.resolve(String(dir)) === tenantSessionsDir)
+    expect(putListings).toHaveLength(1)
+    expect(await history.getMessageById('owned-u', jsonlTenant, ownedSession)).toMatchObject({ content: 'Edited owned prompt', sessionId: ownedSession })
+    expect(await history.getMessageById('foreign-u', jsonlTenant, foreignSession)).toMatchObject({ content: 'Foreign prompt', sessionId: foreignSession })
+  } finally {
+    const key = `${jsonlTenant}:${ownedSession}`
+    activeStreams.get(key)?.end()
+    activeStreams.delete(key)
+    await jsonlApp.close()
+  }
+})
+
+it('splits explicit-only recall from automatic extraction on regenerate when mode is explicit', async () => {
+  vi.stubEnv('AUTH_ENABLED', 'false')
+  await setMemoryPolicyPreferences(tenants[0], { mode: 'explicit' })
+  const recalled = 'EXPLICIT_ONLY_RULE: 始终用简体中文回答。'
+  vi.mocked(memoryRuntime.buildMemoryRecallBlock).mockResolvedValue(recalled)
+  const reserveSpy = vi.spyOn(memoryRuntime, 'reserveMemoryExtraction')
+  const maintainSpy = vi.spyOn(memoryRuntime, 'maintainMemoryEmbeddings').mockResolvedValue(undefined)
+  let captured: ReActOptions | undefined
+  vi.mocked(ReActStrategy.prototype.run).mockImplementation(async function* (this: ReActStrategy, _prompt, ctx) {
+    contexts.push(ctx)
+    captured = (this as unknown as { options: ReActOptions }).options
+    yield 'EXPLICIT MODE REPLY'
+  })
+
+  const response = await regenerate()
+  expect(response.statusCode, response.body).toBe(200)
+  expect(response.body).toContain('EXPLICIT MODE REPLY')
+  // Automatic scopes stay empty; recallPolicy carries explicit-only bounds.
+  expect(contexts[0].memoryScopes).toEqual([])
+  expect(contexts[0].memoryPolicy).toMatchObject({
+    mode: 'explicit',
+    automaticScopes: [],
+    recallPolicy: [
+      { scope: 'session', origins: ['explicit'] },
+      { scope: 'global', origins: ['explicit'] },
+    ],
+  })
+  expect(factory.createToolRegistry).toHaveBeenCalledWith(expect.objectContaining({ memoryScope: 'off', memoryScopes: [] }))
+  expect(memoryRuntime.buildMemoryRecallBlock).toHaveBeenCalledTimes(1)
+  expect(vi.mocked(memoryRuntime.buildMemoryRecallBlock).mock.calls[0][3]).toEqual({
+    sessionId,
+    scopes: [],
+    recallPolicy: [
+      { scope: 'session', origins: ['explicit'] },
+      { scope: 'global', origins: ['explicit'] },
+    ],
+  })
+  expect(captured?.requestContext).toContain(recalled)
+  expect(captured?.systemPrompt).not.toContain(recalled)
+  await new Promise(resolve => setImmediate(resolve))
+  expect(reserveSpy).not.toHaveBeenCalled()
+  expect(memoryRuntime.extractAndStoreMemories).not.toHaveBeenCalled()
+  expect(maintainSpy).not.toHaveBeenCalled()
+})
+
+it('skips both recall and extraction when mode is off and re-verifies auto write scope on tightening', async () => {
+  vi.stubEnv('AUTH_ENABLED', 'false')
+  await setMemoryPolicyPreferences(tenants[0], { mode: 'off' })
+  const offResponse = await regenerate()
+  expect(offResponse.statusCode).toBe(200)
+  expect(memoryRuntime.buildMemoryRecallBlock).not.toHaveBeenCalled()
+  expect(memoryRuntime.extractAndStoreMemories).not.toHaveBeenCalled()
+
+  // Switch tenant[1] to auto with both global & session enabled; verifyWriteScope detects session tightening without redirecting to global.
+  await setMemoryPolicyPreferences(tenants[1], { mode: 'auto', globalEnabled: true, sessionDefaultEnabled: true })
+  await setSessionMemoryEnabled(tenants[1], sessionId, true, { allowPolicyMode: true })
+  let capturedVerify: ((scope: 'global' | 'session') => Promise<boolean> | boolean) | undefined
+  let capturedExclude: boolean | undefined
+  vi.mocked(memoryRuntime.extractAndStoreMemories).mockImplementationOnce(async options => {
+    capturedVerify = options.verifyWriteScope
+    capturedExclude = options.excludeManagementTurns
+    return { extracted: 0, stored: 0, errors: [] }
+  })
+  const autoResponse = await regenerate(tenants[1])
+  expect(autoResponse.statusCode).toBe(200)
+  await vi.waitFor(() => expect(capturedVerify).toBeDefined())
+  expect(capturedExclude).toBe(true)
+  expect(await capturedVerify!('session')).toBe(true)
+  await setSessionMemoryEnabled(tenants[1], sessionId, false, { allowPolicyMode: true })
+  expect(await capturedVerify!('session')).toBe(false)
+  await setMemoryPolicyPreferences(tenants[1], { mode: 'explicit' })
+  expect(await capturedVerify!('global')).toBe(false)
 })

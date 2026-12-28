@@ -611,57 +611,63 @@ export class SQLiteConversationHistory implements ConversationHistory {
   }
 
   /** 按 conversationId 查询单轮对话的所有消息 */
-  async getByConversationId(conversationId: string, tenantId: string): Promise<(Message & { conversationId?: string })[]> {
+  async getByConversationId(conversationId: string, tenantId: string, sessionId?: string): Promise<(Message & { conversationId?: string })[]> {
     const db = getDb()
     const result = await db.execute({
       sql: `SELECT message_id, role, content, reasoning_content, tool_call_id, tool_call_name, tool_name, tool_args, tokens, token_usage, created_at, conversation_id, metadata
             FROM conversations
-            WHERE conversation_id = ? AND tenant_id = ?
+            WHERE conversation_id = ? AND tenant_id = ?${sessionId === undefined ? '' : ' AND session_id = ?'}
             ORDER BY created_at ASC, id ASC`,
-      args: [conversationId, tenantId],
+      args: sessionId === undefined ? [conversationId, tenantId] : [conversationId, tenantId, sessionId],
     })
     return result.rows.map(row => rowToMessage(row))
   }
 
   /** 获取单条消息 */
-  async getMessageById(messageId: string, tenantId: string, sessionId?: string): Promise<(Message & { conversationId?: string; dbId: number }) | null> {
+  async getMessageById(messageId: string, tenantId: string, sessionId?: string): Promise<(Message & { conversationId?: string; dbId: number; sessionId?: string }) | null> {
     const db = getDb()
     const result = await db.execute({
-      sql: `SELECT id, message_id, role, content, reasoning_content, tool_call_id, tool_call_name, tool_name, tool_args, tokens, token_usage, created_at, conversation_id, metadata
+      sql: `SELECT id, session_id, message_id, role, content, reasoning_content, tool_call_id, tool_call_name, tool_name, tool_args, tokens, token_usage, created_at, conversation_id, metadata
             FROM conversations
             WHERE message_id = ? AND tenant_id = ?${sessionId === undefined ? '' : ' AND session_id = ?'}`,
       args: [messageId, tenantId, ...(sessionId === undefined ? [] : [sessionId])],
     })
     if (result.rows.length === 0) return null
     const row = result.rows[0]
-    return { ...rowToMessage(row), dbId: Number(row['id']) }
+    const ownerSessionId = typeof row['session_id'] === 'string' ? row['session_id'] : undefined
+    return { ...rowToMessage(row), dbId: Number(row['id']), ...(ownerSessionId ? { sessionId: ownerSessionId } : {}) }
   }
 
   /** 硬删除指定消息 */
-  async deleteMessage(messageId: string, tenantId: string): Promise<void> {
+  async deleteMessage(messageId: string, tenantId: string, sessionId?: string): Promise<void> {
     const db = getDb()
     await ensureUsageArchive(db)
     await ensureSQLiteDeliverySchema(db)
-    await db.batch([{
-      sql: `DELETE FROM conversations WHERE message_id = ? AND tenant_id = ?`,
-      args: [messageId, tenantId],
-    }, { sql: 'DELETE FROM conversation_usage_archive WHERE message_id=? AND tenant_id=?', args: [messageId, tenantId] }], 'write')
+    const filter = `message_id=? AND tenant_id=?${sessionId === undefined ? '' : ' AND session_id=?'}`
+    const args = sessionId === undefined ? [messageId, tenantId] : [messageId, tenantId, sessionId]
+    await db.batch([
+      { sql: `DELETE FROM conversations WHERE ${filter}`, args },
+      { sql: `DELETE FROM conversation_usage_archive WHERE ${filter}`, args },
+    ], 'write')
   }
 
   /** 更新消息内容（用于编辑功能） */
-  async updateMessageContent(messageId: string, tenantId: string, content: string | any[], tokens: number, metadata?: any): Promise<void> {
+  async updateMessageContent(messageId: string, tenantId: string, content: string | any[], tokens: number, metadata?: any, sessionId?: string): Promise<void> {
     const db = getDb()
     await ensureSQLiteDeliverySchema(db)
+    const scopeFilter = sessionId === undefined ? '' : ' AND session_id = ?'
     await db.batch([...invalidateSQLiteDeliveryStatements({
-      sql: 'SELECT tenant_id,session_id FROM conversations WHERE tenant_id=? AND message_id=?', args: [tenantId, messageId],
+      sql: `SELECT tenant_id,session_id FROM conversations WHERE tenant_id=? AND message_id=?${scopeFilter}`,
+      args: sessionId === undefined ? [tenantId, messageId] : [tenantId, messageId, sessionId],
     }), {
-      sql: `UPDATE conversations SET content = ?, tokens = ?, metadata = ? WHERE message_id = ? AND tenant_id = ?`,
+      sql: `UPDATE conversations SET content = ?, tokens = ?, metadata = ? WHERE message_id = ? AND tenant_id = ?${scopeFilter}`,
       args: [
         typeof content === 'string' ? content : JSON.stringify(content), 
         tokens, 
         serializeMessageMetadata({ metadata: withoutToolEvidence(metadata) }),
         messageId, 
-        tenantId
+        tenantId,
+        ...(sessionId === undefined ? [] : [sessionId]),
       ],
     }], 'write')
   }

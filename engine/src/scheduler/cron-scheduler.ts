@@ -17,12 +17,13 @@ export function configuredCronMaxConcurrency(): number {
 export class CronScheduler {
   private timer:ReturnType<typeof setInterval>|null=null
   private initialTimer:ReturnType<typeof setTimeout>|null=null
-  private jitterTimers=new Set<ReturnType<typeof setTimeout>>()
+  private jitterTimers=new Map<number, ReturnType<typeof setTimeout>>()
   private lastPruneAt=0
   private pruning=false
   private store: Pick<CronStore, 'listEnabled'> & Partial<Pick<CronStore, 'getById'>>
   private runs: Pick<CronRunStore, 'get' | 'claimDue' | 'finishUnadmitted'> & Partial<Pick<CronRunStore, 'claimManual' | 'pruneHistory'>>
-  private baseUrl:string
+  private configuredBaseUrl:string|undefined
+  private get baseUrl():string { return this.configuredBaseUrl ?? cronBaseUrl() }
   private maxConcurrency:number
   private running=false
   private generation=0
@@ -39,7 +40,7 @@ export class CronScheduler {
     reconcile?: typeof reconcileCronRuns; dispatch?: typeof dispatchCronRun; stopOwned?: typeof stopCronOwnedRun
     maxConcurrency?: number
   } = {}) {
-    this.baseUrl=baseUrl ?? cronBaseUrl(); this.store=dependencies.store ?? new CronStore(); this.runs=dependencies.runs ?? new CronRunStore()
+    this.configuredBaseUrl=baseUrl; this.store=dependencies.store ?? new CronStore(); this.runs=dependencies.runs ?? new CronRunStore()
     this.maxConcurrency=dependencies.maxConcurrency ?? configuredCronMaxConcurrency()
   }
   start() {
@@ -57,7 +58,7 @@ export class CronScheduler {
     stopCronDeadlineTimers()
     if(this.initialTimer){clearTimeout(this.initialTimer);this.initialTimer=null}
     if(this.timer){clearInterval(this.timer);this.timer=null}
-    for (const handle of this.jitterTimers) clearTimeout(handle)
+    for (const handle of this.jitterTimers.values()) clearTimeout(handle)
     this.jitterTimers.clear()
     if (!this.tick && this.activeJobs.size === 0 && this.failures.length===0) return Promise.resolve()
     const stopped = (async () => {
@@ -175,15 +176,16 @@ export class CronScheduler {
     }
     if (this.running && generation === this.generation && upcomingInMinute.size > 0) {
       for (const targetTime of upcomingInMinute) {
+        if (this.jitterTimers.has(targetTime)) continue
         const delay = Math.max(50, targetTime - Date.now() + 20)
         const handle = setTimeout(() => {
-          this.jitterTimers.delete(handle)
+          this.jitterTimers.delete(targetTime)
           if (this.running && generation === this.generation) {
             void this.checkAndRun().catch(error => console.error('[CronScheduler] jitter tick error:', error))
           }
         }, delay)
         handle.unref?.()
-        this.jitterTimers.add(handle)
+        this.jitterTimers.set(targetTime, handle)
       }
     }
   }

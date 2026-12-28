@@ -147,7 +147,7 @@ const STORAGE_LABELS: Readonly<Record<string, string>> = {
   caches: '缓存',
   runtime: '引擎运行时',
   runtimes: '引擎运行时',
-  memory: '长期记忆（磁盘）',
+  memory: '记忆体（磁盘）',
   config: '配置',
   other: '其他文件',
   unknown: '未分类文件'

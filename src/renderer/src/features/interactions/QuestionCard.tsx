@@ -17,6 +17,7 @@ interface Props {
   onSkip?: () => void
   allowIncomplete?: boolean
   docked?: boolean
+  hideFooter?: boolean
 }
 
 /** The request keeps its answers in WorkPending so navigating questions never submits or loses a draft. */
@@ -32,7 +33,8 @@ export function QuestionCard({
   onCancel,
   onSkip,
   allowIncomplete = false,
-  docked = false
+  docked = false,
+  hideFooter = false
 }: Props): JSX.Element {
   const [active, setActive] = useState(0)
   const body = useRef<HTMLDivElement>(null)
@@ -171,6 +173,7 @@ export function QuestionCard({
           </div>
         </fieldset>
       ) : null}
+      {!hideFooter ? (
       <footer className="work-question__footer">
         <span className="work-question__progress">
           {pending.groups.length > 1
@@ -228,6 +231,7 @@ export function QuestionCard({
           </button>
         </div>
       </footer>
+      ) : null}
     </div>
   )
 }

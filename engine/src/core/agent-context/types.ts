@@ -264,18 +264,18 @@ export interface ConversationHistory {
   getDisplayRevision?(ctx: Pick<AgentContext, 'tenantId' | 'sessionId'>): Promise<string | undefined>
   clear(ctx: Pick<AgentContext, 'tenantId' | 'sessionId'>, options?: { tombstone?: boolean }): Promise<void>
   summarize(ctx: AgentContext): Promise<void>
-  /** 物理删除某条消息（及其对应的数据库行） */
-  deleteMessage(messageId: string, tenantId: string): Promise<void>
-  /** 更新消息内容（用于编辑） */
-  updateMessageContent(messageId: string, tenantId: string, content: string | any[], tokens: number, metadata?: any): Promise<void>
+  /** 删除单条消息；指定会话时只在该会话中查找和删除，不回退到其他会话。 */
+  deleteMessage(messageId: string, tenantId: string, sessionId?: string): Promise<void>
+  /** 更新消息内容（用于编辑）；指定会话时只在该会话中查找和更新，不回退到其他会话。 */
+  updateMessageContent(messageId: string, tenantId: string, content: string | any[], tokens: number, metadata?: any, sessionId?: string): Promise<void>
   /** 删除某个 ID 之后的所有消息（用于回滚） */
   deleteMessagesAfterId(dbId: number, sessionId: string, tenantId: string): Promise<void>
   /** 删除一整轮（该 conversation_id 的所有行），返回删除条数 */
   deleteByConversationId(conversationId: string, tenantId: string, sessionId?: string): Promise<number>
   /** Exact message lookup, including archived evidence; a supplied sessionId confines reads to that tenant/session. */
-  getMessageById(messageId: string, tenantId: string, sessionId?: string): Promise<(Message & { conversationId?: string; dbId: number }) | null>
-  /** 按 conversationId 查询整轮消息 */
-  getByConversationId(conversationId: string, tenantId: string): Promise<(Message & { conversationId?: string })[]>
+  getMessageById(messageId: string, tenantId: string, sessionId?: string): Promise<(Message & { conversationId?: string; dbId: number; sessionId?: string }) | null>
+  /** 按 conversationId 查询整轮消息；指定会话时只查询该会话，不扫描其他会话。 */
+  getByConversationId(conversationId: string, tenantId: string, sessionId?: string): Promise<(Message & { conversationId?: string })[]>
   /** 会话列表（供历史面板展示） */
   listSessions(tenantId: string): Promise<Array<{ sessionId: string; lastMessage?: string; lastAt?: number; messageCount: number; title?: string; lastReply?: string }>>
   /** 会话 token 使用统计 */
@@ -405,12 +405,20 @@ export interface ConversationDisplayOptions {
 
 export type ConversationDisplayTurnOrigin = 'human' | 'peer' | 'system'
 
+export interface ConversationAutomationTrigger {
+  kind: 'scheduled' | 'manual'
+  jobId: string
+  runId: string
+  jobName?: string
+}
+
 export interface ConversationDisplayTurn {
   userMessageId: string
   conversationId?: string
   preview: string
   createdAt?: number
   origin?: ConversationDisplayTurnOrigin
+  automationTrigger?: ConversationAutomationTrigger
 }
 
 export interface ConversationDisplayHistory {
@@ -538,6 +546,7 @@ export interface AgentContext {
   /** Memory mode is selected by the root request; each context uses its own sessionId boundary. */
   memoryScope?: import('../../storage/memory/settings.js').MemoryMode
   memoryScopes?: readonly import('../../storage/memory/types.js').MemoryScope[]
+  memoryPolicy?: import('../../middleware/memory/policy.js').ResolvedMemoryPolicy
   requestBudget?: RequestBudget
   finalizationReserveTokens?: number
   runObserver?: Partial<RunObserver>
@@ -624,6 +633,7 @@ export interface CreateAgentContextOptions {
   toolProfile?: ToolProfile
   memoryScope?: import('../../storage/memory/settings.js').MemoryMode
   memoryScopes?: readonly import('../../storage/memory/types.js').MemoryScope[]
+  memoryPolicy?: import('../../middleware/memory/policy.js').ResolvedMemoryPolicy
   requestBudget?: RequestBudget
   finalizationReserveTokens?: number
   runObserver?: Partial<RunObserver>

@@ -68,9 +68,20 @@ export const PRODUCT_SURFACE_GROUPS = [
     files: [
       'frontend/src/shared/project-material-contract.ts',
       'frontend/src/renderer/src/features/materials/material-tags-contract.ts',
+      'frontend/src/renderer/src/features/canvas/canvas-shortcuts.ts',
       'frontend/src/renderer/src/features/conversation/shared/image-annotations.ts',
       'frontend/src/shared/conversation-link.ts',
       'frontend/src/shared/taskbar.ts'
+    ]
+  },
+  {
+    id: 'learn-peer-mesh-notes',
+    section: '快速上手',
+    title: '设备协同与备忘录',
+    pages: ['workflow', 'config-env-cli'],
+    files: [
+      'frontend/src/renderer/src/features/mesh/peer-mesh-client.ts',
+      'frontend/src/renderer/src/features/notes/polish.ts'
     ]
   },
 
@@ -95,6 +106,7 @@ export const PRODUCT_SURFACE_GROUPS = [
       'engine/src/core/llm-adapter/protocol.ts',
       'engine/src/core/llm-adapter/factory.ts',
       'engine/src/core/llm-adapter/resolve-model.ts',
+      'engine/src/core/llm-adapter/gemini-schema.ts',
       'engine/src/storage/models/capability-discovery.ts',
       'engine/src/storage/models/verification-state.ts',
       'engine/src/core/image-generation/request-headers.ts',
@@ -122,6 +134,7 @@ export const PRODUCT_SURFACE_GROUPS = [
       'engine/src/core/llm-adapter/thinking-family.ts',
       'engine/src/core/llm-adapter/retry.ts',
       'engine/src/core/context-budget.ts',
+      'engine/src/core/agent-loop/compaction-metrics.ts',
       'engine/src/storage/conversation/compression.ts'
     ]
   },
@@ -161,6 +174,7 @@ export const PRODUCT_SURFACE_GROUPS = [
       'engine/src/security/project-rules.ts',
       'engine/src/security/network-policy.ts',
       'engine/src/security/cmd-whitelist.ts',
+      'engine/src/security/source-change-policy.ts',
       'engine/src/api/http/routes/security.ts',
       'engine/src/runtime/workspace-runtime.ts',
       'engine/src/runtime/source-change-protocol.ts'
@@ -217,7 +231,7 @@ export const PRODUCT_SURFACE_GROUPS = [
   {
     id: 'ext-mcp-skills-knowledge',
     section: '能力扩展',
-    title: 'MCP、Skills、知识库与长期记忆',
+    title: 'MCP、Skills、知识库与记忆体',
     pages: ['ext-mcp', 'ext-skills', 'ext-knowledge-memory'],
     files: [
       'engine/src/storage/mcp/mcp-config.ts',

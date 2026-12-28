@@ -261,7 +261,7 @@ export const SETTINGS_DEFINITIONS: readonly SettingDefinition[] = [
     description: '管理当前工作区的代码符号索引并查看索引状态。',
     section: 'knowledge-memory',
     subTab: 'codegraph',
-    category: '高级 / 知识与记忆',
+    category: '高级 / 知识与记忆体',
     scope: 'workspace',
     keywords: ['codegraph', 'graph', 'index', 'symbol', '代码图', '代码图索引', '代码索引', '符号', '调用链']
   },
@@ -291,19 +291,19 @@ export const SETTINGS_DEFINITIONS: readonly SettingDefinition[] = [
     description: '管理文档索引和检索知识库。',
     section: 'knowledge-memory',
     subTab: 'knowledge',
-    category: '高级 / 知识与记忆',
+    category: '高级 / 知识与记忆体',
     scope: 'user',
     keywords: ['knowledge', 'search', '知识库', '检索']
   },
   {
     key: 'aether.memory.scope',
-    label: '长期记忆',
-    description: '管理全局记忆和会话记忆的作用范围。',
+    label: '记忆体',
+    description: '管理记忆体模式、全局记忆体和会话记忆体的作用范围。',
     section: 'knowledge-memory',
     subTab: 'memory',
-    category: '高级 / 知识与记忆',
+    category: '高级 / 知识与记忆体',
     scope: 'user',
-    keywords: ['memory', '记忆', '长期记忆', 'session', '会话']
+    keywords: ['memory', '记忆体', '记忆', '长期记忆', 'session', '会话']
   },
   {
     key: 'aether.keybindings',

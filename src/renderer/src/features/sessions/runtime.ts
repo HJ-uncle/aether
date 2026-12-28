@@ -1730,6 +1730,7 @@ export function useSessionController(options?: SessionControllerOptions) {
       : draftHasWorkspaceReferences ? '移除草稿中的附件或文件引用后可切换工作区。'
       : activeTask && !restored ? '正在读取会话，完成后可切换工作区。' : null
   const streaming = Boolean((restored || previewReady) && chat.streaming)
+  const activeMessageAction = messageAction?.source === source && messageAction.taskId === activeId ? messageAction.action : null
   const recoveryEntries = nextTurnQueue.state?.scope.taskId === activeId
     ? nextTurnQueue.state.entries.filter(entry => entry.envelope.recovery) : []
   // Only actively dispatching/streaming recovery entries should block new messages;
@@ -3034,6 +3035,41 @@ export function useSessionController(options?: SessionControllerOptions) {
     ]
   )
 
+  const sendInlineSupplement = useCallback(
+    async (text: string): Promise<void> => {
+      const trimmed = text.trim()
+      if (!trimmed) throw new Error('请输入补充内容后再发送')
+      if (!activeTask) throw new Error('当前没有活动会话，无法发送补充')
+      if (activeTask.archived) throw new Error('会话已归档，恢复后再发送补充')
+      flushSessionDrafts(source)
+      if (workspaceSelectionRef.current?.epoch === epoch) throw new Error('正在切换工作区，请稍后发送')
+      if (!engineReady) throw new Error('引擎尚未就绪，请稍后重试')
+      if (restartPending || hasSessionWork(activeTask.id) || streaming) throw new Error('当前任务正在执行中，请稍后重试')
+      if (pending.length) throw new Error('当前存在待确认事项，请先处理后再发送补充')
+      if (uploadCountRef.current) throw new Error('附件仍在上传中，请稍后重试')
+      if (messageActionRef.current?.taskId === activeId) throw new Error('正在处理消息操作，请稍后重试')
+      if (!restored || !isHistoryReady(activeTask.id)) throw new Error('会话历史正在同步，请稍后重试')
+      const currentTask = getSessionState(source).tasks.find(task => task.id === activeTask.id)
+      if (!currentTask || currentTask.archived) throw new Error('当前会话已不可用，补充未发送')
+      invalidateNextStepRecommendations(nextStepScopeKey(source, currentTask.id, epoch))
+      await sendTask(currentTask, trimmed, [], 'follow-up')
+    },
+    [
+      activeTask,
+      activeId,
+      engineReady,
+      streaming,
+      restartPending,
+      hasSessionWork,
+      pending.length,
+      restored,
+      isHistoryReady,
+      sendTask,
+      source,
+      epoch
+    ]
+  )
+
   const fillRecommendationDraft = useCallback(
     (text: string): void => {
       const trimmed = text.trim()
@@ -3465,7 +3501,7 @@ export function useSessionController(options?: SessionControllerOptions) {
     return payload
   }, [source, epoch, activeId, messages, chat.commandJobs, chat.sessionModel])
   const respond = useCallback(
-    async (requestId: string, values: string[]): Promise<void> => {
+    async (requestId: string, values: string[], onAccepted?: () => void): Promise<void> => {
       if (!activeTask || !restored) return
       if (workspaceRebindRef.current?.epoch === epoch && workspaceRebindRef.current.id === activeTask.id)
         throw new Error('工作区正在切换，请稍后再处理此请求。')
@@ -3473,7 +3509,7 @@ export function useSessionController(options?: SessionControllerOptions) {
       invalidateStatusProbe(activeTask.id)
       setError(null)
       try {
-        await chatRespond(requestId, values, await optionsWithWorkspaceBinding(activeTask, await optionsFor(activeTask, { activeRun: true })))
+        await chatRespond(requestId, values, await optionsWithWorkspaceBinding(activeTask, await optionsFor(activeTask, { activeRun: true })), onAccepted)
       } catch (cause) {
         // The pending card owns this interaction's error and recovery action.
         // Re-throw so it can offer a real response retry instead of leaving a
@@ -4638,9 +4674,11 @@ export function useSessionController(options?: SessionControllerOptions) {
     editSettledTurn,
     prepareCanvasImageDraft,
     userMessageAction,
-    messageActionBusy: restartPending || messageAction?.source === source && messageAction.taskId === activeId,
+    messageActionBusy: restartPending || activeMessageAction !== null,
+    messageRetryPending: activeMessageAction === 'retry' && !streaming,
     send,
     sendFollowUpRecommendation,
+    sendInlineSupplement,
     fillRecommendationDraft,
     stop,
     stopping: Boolean(activeId && stoppingTaskIds.has(activeId)) || Boolean(restored && chat.stopping),

@@ -1902,8 +1902,8 @@ export class JSONLConversationHistory implements ConversationHistory {
     this.states.delete(key)
   }
 
-  async deleteMessage(messageId: string, tenantId: string): Promise<void> {
-    const ctx = await this.locateMessage(messageId, tenantId)
+  async deleteMessage(messageId: string, tenantId: string, sessionId?: string): Promise<void> {
+    const ctx = await this.locateMessage(messageId, tenantId, sessionId)
     if (!ctx) return
     await this.appendRow(ctx, {
       uuid: crypto.randomUUID(),
@@ -1943,13 +1943,8 @@ export class JSONLConversationHistory implements ConversationHistory {
   }
 
   async deleteByConversationId(conversationId: string, tenantId: string, sessionId?: string): Promise<number> {
-    const dir = this.tenantPath(tenantId)
     let count = 0
-    if (!fs.existsSync(dir)) return 0
-    for (const name of fs.readdirSync(dir)) {
-      if (!name.endsWith('.jsonl')) continue
-      const ctx: Ctx = { tenantId, sessionId: name.slice(0, -'.jsonl'.length) }
-      if (sessionId !== undefined && ctx.sessionId !== sessionId) continue
+    for (const ctx of this.candidateSessions(tenantId, sessionId)) {
       let matchingMessages = 0
       await this.scanArchive(ctx, { limit: 0 }, message => {
         if ((message as Message & { conversationId?: string }).conversationId === conversationId) matchingMessages++
@@ -1980,8 +1975,9 @@ export class JSONLConversationHistory implements ConversationHistory {
     content: string | any[],
     tokens: number,
     metadata?: unknown,
+    sessionId?: string,
   ): Promise<void> {
-    const ctx = await this.locateMessage(messageId, tenantId)
+    const ctx = await this.locateMessage(messageId, tenantId, sessionId)
     if (!ctx) return
     await this.appendRow(ctx, {
       uuid: crypto.randomUUID(),
@@ -2113,29 +2109,29 @@ export class JSONLConversationHistory implements ConversationHistory {
     messageId: string,
     tenantId: string,
     sessionId?: string,
-  ): Promise<(Message & { conversationId?: string; dbId: number }) | null> {
+  ): Promise<(Message & { conversationId?: string; dbId: number; sessionId?: string }) | null> {
     // Admission already knows its owning session. A missing reserved assistant
     // must not search unrelated archives or borrow another session's same ID.
     const ctx = sessionId === undefined ? await this.locateMessage(messageId, tenantId) : { tenantId, sessionId }
     if (!ctx) return null
     const state = await this.loadSession(ctx)
     const msg = state.byId.get(messageId)
-    if (msg) return msg as Message & { conversationId?: string; dbId: number }
+    if (msg) return { ...msg, sessionId: ctx.sessionId } as Message & { conversationId?: string; dbId: number; sessionId: string }
     const archived = await this.searchArchive(ctx, { messageId, limit: 1 })
-    return (archived.messages[0] as Message & { conversationId?: string; dbId: number }) ?? null
+    const archivedMsg = archived.messages[0]
+    return archivedMsg
+      ? ({ ...archivedMsg, sessionId: ctx.sessionId } as Message & { conversationId?: string; dbId: number; sessionId: string })
+      : null
   }
 
   async getByConversationId(
     conversationId: string,
     tenantId: string,
+    sessionId?: string,
   ): Promise<(Message & { conversationId?: string })[]> {
-    const dir = this.tenantPath(tenantId)
-    if (!fs.existsSync(dir)) return []
     const result: (Message & { conversationId?: string })[] = []
-    for (const name of fs.readdirSync(dir)) {
-      if (!name.endsWith('.jsonl')) continue
-      const sessionId = name.slice(0, -'.jsonl'.length)
-      const state = await this.loadSession({ tenantId, sessionId })
+    for (const ctx of this.candidateSessions(tenantId, sessionId)) {
+      const state = await this.loadSession(ctx)
       for (const m of state.messages) {
         if ((m as unknown as Record<string, unknown>).conversationId === conversationId) {
           result.push(m as Message & { conversationId?: string })
@@ -2583,18 +2579,26 @@ export class JSONLConversationHistory implements ConversationHistory {
     if (state) state.mtimeMs = 0
   }
 
-  /** 全局定位消息所在会话：内存索引未命中时扫 tenant 目录 */
-  private async locateMessage(messageId: string, tenantId: string): Promise<Ctx | null> {
+  /** Only legacy ID-only calls may enumerate archives. A scoped miss must stay a miss. */
+  private *candidateSessions(tenantId: string, sessionId?: string): Iterable<Ctx> {
+    if (sessionId !== undefined) {
+      yield { tenantId, sessionId }
+      return
+    }
     const dir = this.tenantPath(tenantId)
-    if (!fs.existsSync(dir)) return null
+    if (!fs.existsSync(dir)) return
     for (const name of fs.readdirSync(dir)) {
-      if (!name.endsWith('.jsonl')) continue
-      const sessionId = name.slice(0, -'.jsonl'.length)
-      const state = await this.loadSession({ tenantId, sessionId })
-      if (state.byId.has(messageId)) return { tenantId, sessionId }
+      if (name.endsWith('.jsonl')) yield { tenantId, sessionId: name.slice(0, -'.jsonl'.length) }
+    }
+  }
+
+  private async locateMessage(messageId: string, tenantId: string, sessionId?: string): Promise<Ctx | null> {
+    for (const ctx of this.candidateSessions(tenantId, sessionId)) {
+      const state = await this.loadSession(ctx)
+      if (state.byId.has(messageId)) return ctx
       // Compaction hides covered rows only from model replay. Editing,
       // deleting and exact-ID lookup must still locate retained originals.
-      if ((await this.scanArchive({ tenantId, sessionId }, { messageId, limit: 1 }, undefined, true)).messages.length) return { tenantId, sessionId }
+      if ((await this.scanArchive(ctx, { messageId, limit: 1 }, undefined, true)).messages.length) return ctx
     }
     return null
   }

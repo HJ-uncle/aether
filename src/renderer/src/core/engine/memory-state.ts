@@ -1,4 +1,4 @@
-import type { MemoryScope, MemorySettings, MemoryReadScope, MemoryPreferences, MemoryPreferencesPatch } from './memory'
+import type { MemoryScope, MemorySettings, MemoryReadScope, MemoryPreferences, MemoryPreferencesPatch, MemoryPolicyMode } from './memory'
 import { MemoryDisabledError } from './memory'
 import { getEngineSource } from './source'
 
@@ -15,6 +15,8 @@ export interface MemoryScopeState {
   sessionOverride: boolean | null
   sessionEnabled: boolean | null
   effectiveScopes: MemoryReadScope[] | null
+  mode?: MemoryPolicyMode
+  memoryPolicyVersion: number | null
 }
 
 interface MemoryScopeTransport {
@@ -26,7 +28,8 @@ interface MemoryScopeTransport {
 const emptyState = (): MemoryScopeState => ({
   sessionId: '', scope: null, effectiveScope: null, enabled: null,
   loading: false, error: null, loaded: false, globalEnabled: null,
-  sessionDefaultEnabled: null, sessionOverride: null, sessionEnabled: null, effectiveScopes: null
+  sessionDefaultEnabled: null, sessionOverride: null, sessionEnabled: null, effectiveScopes: null,
+  mode: undefined, memoryPolicyVersion: null
 })
 
 function confirmedState(sessionId: string, settings: MemorySettings, error: string | null = null): MemoryScopeState {
@@ -39,6 +42,8 @@ function confirmedState(sessionId: string, settings: MemorySettings, error: stri
       : settings.memoryScope === 'session' ? true : settings.memoryScope === 'off' ? false : null,
     sessionEnabled: settings.sessionEnabled ?? settings.memoryScope === 'session',
     effectiveScopes: !settings.enabled ? [] : settings.effectiveScopes ?? (settings.effectiveScope === 'off' ? [] : [settings.effectiveScope]),
+    mode: settings.mode,
+    memoryPolicyVersion: settings.memoryPolicyVersion ?? null,
   }
 }
 
@@ -222,7 +227,7 @@ export function createMemoryPreferencesStore(transport: {
     subscribe: (listener: () => void): (() => void) => { listeners.add(listener); return () => listeners.delete(listener) },
     refresh: (): Promise<void> => inflight?.catch(() => undefined) ?? run(() => transport.read(), false),
     change: (patch: MemoryPreferencesPatch): Promise<void> => {
-      if (state.preferences?.enabled === false && patch.globalEnabled === true) {
+      if (state.preferences?.enabled === false && (patch.globalEnabled === true || patch.mode === 'explicit' || patch.mode === 'auto')) {
         const error = new MemoryDisabledError(); publish({ ...state, error: error.message }); return Promise.reject(error)
       }
       return run(() => transport.write(patch), true)

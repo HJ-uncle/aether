@@ -192,8 +192,8 @@
     </tr>
     <tr>
       <td><code>agent.*</code></td>
-      <td>默认 <code>268000</code> /<br><code>20000</code> / <code>4000</code></td>
-      <td>无桌面开关，修改后重启引擎生效。含 <code>contextWindowBudget</code>、<code>historyMaxTokens</code>、<code>toolOutputMaxChars</code>；项目允许、托管默认（<code>maxIterations</code> / <code>tokenBudget</code> 仅遗留兼容）。</td>
+      <td>默认 <code>268000</code> /<br><code>20000</code> / <code>20000</code></td>
+      <td>无桌面开关，修改后重启引擎生效。含 <code>contextWindowBudget</code>、<code>historyMaxTokens</code>、<code>toolOutputMaxChars</code>（运行通用基础值 20000，默认 balanced 后 40000；设置接口兼容返回 4000）；项目允许、托管默认。</td>
     </tr>
     <tr>
       <td><code>agents.*</code></td>
@@ -290,7 +290,7 @@
 <ul>
   <li><strong>项目级（5 键）</strong>：仅运行时读取上述 5 个预算键（在桌面端编辑器中项目级仅编辑结构化 <code>agent.*</code> 与白名单顶层键，不允许写入 <code>env</code> 块）；诸如 <code>LANG</code>、<code>PATH</code>、接口地址或密钥均会被直接剥离。</li>
   <li><strong>用户 / 命名档案级（39 键）</strong>：允许存储后端、维护开关、文档限额、OSM、子代理、压缩比例、默认模型以及 5 个模型通道 <code>*_BASE_URL</code>；禁止根路径、认证密钥、容器运行时与 <code>NODE_OPTIONS</code> / <code>LD_PRELOAD</code> 等进程注入键（桌面端读取旧文件时如含敏感 <code>env</code> 键会自动脱敏提示）。</li>
-  <li><strong>系统托管级（72 个有效键）</strong>：在用户白名单基础上额外允许端口/监听地址、认证与加密密钥、外部登录源配置、主流供应商 API Key、容器运行时/镜像、日志与知识库 OCR 开关；仍禁止重定向根目录（如 <code>WORKSPACE_ROOT</code>、<code>DATA_DIR</code>、<code>AETHER_ALLOWED_WORKSPACE_ROOTS</code>）与进程预加载钩子。</li>
+  <li><strong>系统托管级（70 个有效键）</strong>：在用户白名单基础上额外允许端口/监听地址、认证与加密密钥、外部登录源配置、主流供应商 API Key、容器运行时/镜像与日志开关；仍禁止重定向根目录（如 <code>WORKSPACE_ROOT</code>、<code>DATA_DIR</code>、<code>AETHER_ALLOWED_WORKSPACE_ROOTS</code>）与进程预加载钩子。</li>
 </ul>
 <p>若发现写入 <code>env</code> 块的变量未生效，可在「设置 → 基础 → 引擎管理 → 配置摘要 → 查看配置与来源 → 配置诊断」直接核对是否命中拒绝或剥离记录。</p>
 
@@ -365,7 +365,7 @@
 
 <h2 id="runtime-profiles">运行档案（runtimeProfile）对比</h2>
 <p><code>runtimeProfile</code> 决定引擎启动时的默认存储后端与常驻维护服务组合。无论独立 CLI 还是桌面端内置宿主，均默认以 <code>cli-lite</code> 启动以减少本机内存与磁盘开销。</p>
-<p>如需在桌面端开启定时任务（Cron）或 SQLite 持久化，请在 <code>~/.aether/aether.json</code> 写入 <code>"runtimeProfile": "full"</code> 或设 <code>AETHER_RUNTIME_PROFILE=full</code>，再到「设置 → 基础 → 引擎管理 → 当前连接 → 连接详情」点「重启引擎」生效。</p>
+<p>两档默认均开启 Cron 调度（仅本地默认无鉴权租户派发；设 <code>AETHER_CRON_ENABLED=false</code> 可关闭）。如需 SQLite 持久化与维护服务，可在 <code>~/.aether/aether.json</code> 设 <code>"runtimeProfile": "full"</code> 后重启引擎。</p>
 
 <table>
   <thead>
@@ -387,9 +387,9 @@
       <td><code>historyBackend: sqlite</code>、<code>sqliteMode: persistent</code>、<code>sqliteSchema: full</code></td>
     </tr>
     <tr>
-      <td class="nowrap">长期记忆与定时调度</td>
-      <td>默认开启长期记忆服务端能力（租户与会话偏好仍默认关闭）；默认关闭 Cron 调度、审计维护与历史维护三类后台常驻任务</td>
-      <td>默认开启长期记忆及上述三类后台常驻任务</td>
+      <td class="nowrap">记忆体与定时调度</td>
+      <td>默认开启记忆体服务端能力（默认「仅用户指定」模式）与 Cron 调度；默认关闭审计维护与历史维护</td>
+      <td>默认开启记忆体、Cron 调度及审计/历史维护</td>
     </tr>
   </tbody>
 </table>

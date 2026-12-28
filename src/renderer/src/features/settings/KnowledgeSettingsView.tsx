@@ -221,7 +221,7 @@ function KnowledgeSettingsContent({ source }: { source: number }): JSX.Element {
       // Binary formats are extracted by the engine during multipart upload;
       // text files remain editable in the preview area.
       const ext = file.name.slice(file.name.lastIndexOf('.')).toLowerCase()
-      const binary = ['.xlsx', '.xls', '.docx', '.doc', '.pdf', '.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.tiff'].includes(ext)
+      const binary = ['.xlsx', '.xls', '.docx', '.doc', '.pdf'].includes(ext)
       if (binary) {
         setFilename(file.name)
         setContent('')
@@ -413,10 +413,10 @@ function KnowledgeSettingsContent({ source }: { source: number }): JSX.Element {
               onDragLeave={event => { const next = event.relatedTarget; if (!(next instanceof Node) || !event.currentTarget.contains(next)) setFileDragging(false) }}
               onDrop={event => { event.preventDefault(); setFileDragging(false); const file = event.dataTransfer.files?.[0]; if (file && !busy) void readFile(file) }}>
               <span className="knowledge-file-drop__icon">{selectedFile ? <FileGlyph name={selectedFile.name} mimeType={selectedFile.type} size={30} /> : <Icon name="upload-outline" size={28} />}</span>
-              <div className="knowledge-file-drop__copy"><strong>{selectedFile ? selectedFile.name : '拖拽文件到这里'}</strong><span>{selectedFile ? `${(selectedFile.size / 1024).toFixed(1)} KB · 待上传` : '文档、表格、图片或文本文件'}</span></div>
+              <div className="knowledge-file-drop__copy"><strong>{selectedFile ? selectedFile.name : '拖拽文件到这里'}</strong><span>{selectedFile ? `${(selectedFile.size / 1024).toFixed(1)} KB · 待上传` : '文档、表格或文本文件'}</span></div>
               <button type="button" className="btn" disabled={busy !== null} onClick={() => fileInput.current?.click()}>{selectedFile ? '更换文件' : '选择文件'}</button>
               <input ref={fileInput} className="knowledge-file-input" type="file" disabled={busy !== null}
-                accept={supportedExtensions.length ? supportedExtensions.join(',') : '.txt,.md,.markdown,.json,.html,.htm,.xml,.svg,.csv,.ts,.tsx,.js,.jsx,.py,.go,.java,.c,.cpp,.h,.hpp,.rs,.css,.scss,.less,.sh,.yaml,.yml,.toml,.ini,.lock,.log,.xlsx,.xls,.docx,.doc,.pdf,.png,.jpg,.jpeg,.gif,.webp,.bmp,.tiff'}
+                accept={supportedExtensions.length ? supportedExtensions.join(',') : '.txt,.md,.markdown,.json,.html,.htm,.xml,.svg,.csv,.ts,.tsx,.js,.jsx,.py,.go,.java,.c,.cpp,.h,.hpp,.rs,.css,.scss,.less,.sh,.yaml,.yml,.toml,.ini,.lock,.log,.xlsx,.xls,.docx,.doc,.pdf'}
                 onChange={event => { const file = event.target.files?.[0]; event.currentTarget.value = ''; if (file) void readFile(file) }} aria-label="选择文档文件" />
             </div>
             <details className="resource-disclosure knowledge-formats"><summary>支持的文件格式</summary><p>{supportedFormats}</p></details>

@@ -18,7 +18,13 @@ function invalid(name: string): never { throw new Error(`自动化${name}协议�
 export function isAutomationSchedule(value: unknown): value is CronSchedule {
   if (!record(value)) return false
   if (value.kind === 'once') return time(value.runAt) && text(value.timeZone)
-  if (value.kind === 'interval') return positive(value.everyMinutes) && time(value.anchorAt)
+  if (value.kind === 'interval') {
+    const hasMinutes = value.everyMinutes !== undefined
+    const hasSeconds = value.everySeconds !== undefined
+    return hasMinutes !== hasSeconds
+      && (hasMinutes ? positive(value.everyMinutes) : positive(value.everySeconds))
+      && time(value.anchorAt)
+  }
   if (value.kind === 'legacy') return typeof value.expression === 'string' && text(value.timeZone)
   return value.kind === 'calendar' && typeof value.localTime === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value.localTime)
     && text(value.timeZone) && (value.daysOfWeek === undefined || Array.isArray(value.daysOfWeek)
@@ -48,7 +54,9 @@ export function validateAutomationCapabilities(value: unknown): CronCapabilities
     || ['runHistory', 'ownedCancellation', 'persistentNotifications'].some(key => typeof value[key] !== 'boolean')
     || (value.missedRunPolicies !== undefined && (!Array.isArray(value.missedRunPolicies) || !value.missedRunPolicies.every(item => item === 'skip' || item === 'coalesce')))
     || ['workspacePathTarget', 'jobMemory', 'worktreeIsolation', 'autoArchive'].some(key => value[key] !== undefined && typeof value[key] !== 'boolean')
-    || (value.maxConcurrency !== undefined && !positive(value.maxConcurrency))) invalid('能力')
+    || (value.maxConcurrency !== undefined && !positive(value.maxConcurrency))
+    || (value.minIntervalSeconds !== undefined && !positive(value.minIntervalSeconds))
+    || (value.currentTimeMs !== undefined && !time(value.currentTimeMs))) invalid('能力')
   return value as unknown as CronCapabilities
 }
 export function validateAutomationJob(value: unknown, expectedId?: string): AutomationJob {
@@ -76,7 +84,11 @@ export function validateAutomationPreview(value: unknown, expected: CronSchedule
   // A preview belongs to the submitted rule; a stale or unrelated response cannot become its next run.
   const received = value.schedule
   const equal = received.kind === 'once' && expected.kind === 'once' ? received.runAt === expected.runAt && received.timeZone === expected.timeZone
-    : received.kind === 'interval' && expected.kind === 'interval' ? received.everyMinutes === expected.everyMinutes && received.anchorAt === expected.anchorAt
+    : received.kind === 'interval' && expected.kind === 'interval'
+      ? received.anchorAt === expected.anchorAt
+        && ('everySeconds' in received && received.everySeconds !== undefined
+          ? 'everySeconds' in expected && expected.everySeconds === received.everySeconds
+          : 'everyMinutes' in expected && expected.everyMinutes === received.everyMinutes)
     : received.kind === 'legacy' && expected.kind === 'legacy' ? received.expression === expected.expression && received.timeZone === expected.timeZone
       : received.kind === 'calendar' && expected.kind === 'calendar' && received.localTime === expected.localTime && received.timeZone === expected.timeZone
         && [...new Set(received.daysOfWeek ?? [])].sort().join(',') === [...new Set(expected.daysOfWeek ?? [])].sort().join(',')

@@ -46,7 +46,11 @@ export function compactScheduleLabel(
 ): string {
   const schedule = job.configuration?.schedule
   if (!schedule) return job.cronExpr || '旧版规则'
-  if (schedule.kind === 'interval') return `每 ${schedule.everyMinutes} 分钟`
+  if (schedule.kind === 'interval') {
+    return 'everySeconds' in schedule && schedule.everySeconds !== undefined
+      ? `每 ${schedule.everySeconds} 秒`
+      : `每 ${schedule.everyMinutes} 分钟`
+  }
   if (schedule.kind === 'once') return '一次性'
   if (schedule.kind === 'legacy') return schedule.expression
   const days = schedule.daysOfWeek
@@ -65,13 +69,25 @@ export function formatNextRunCompact(nextRunAt: number | undefined, now = Date.n
   if (typeof nextRunAt !== 'number' || !Number.isFinite(nextRunAt)) return ''
   const target = new Date(nextRunAt)
   const current = new Date(now)
-  const time = `${pad2(target.getHours())}:${pad2(target.getMinutes())}`
+  const time = target.getSeconds() !== 0
+    ? `${pad2(target.getHours())}:${pad2(target.getMinutes())}:${pad2(target.getSeconds())}`
+    : `${pad2(target.getHours())}:${pad2(target.getMinutes())}`
   const targetDay = new Date(target.getFullYear(), target.getMonth(), target.getDate()).getTime()
   const currentDay = new Date(current.getFullYear(), current.getMonth(), current.getDate()).getTime()
   const diffDays = Math.round((targetDay - currentDay) / 86_400_000)
   if (diffDays === 0) return time
   if (diffDays === 1) return `明天 ${time}`
   return `${target.getMonth() + 1}/${target.getDate()} ${time}`
+}
+
+export function isCompletedOnceJob(
+  job: Pick<AutomationJob, 'configuration' | 'enabled' | 'nextRunAt' | 'lastRunAt'>
+): boolean {
+  return job.configuration?.schedule?.kind === 'once'
+    && !job.enabled
+    && job.nextRunAt == null
+    && typeof job.lastRunAt === 'number'
+    && Number.isFinite(job.lastRunAt)
 }
 
 export function resolveSessionAutomationStatus(
@@ -86,6 +102,9 @@ export function resolveSessionAutomationStatus(
   }
   if (job.configuration?.toolProfile === 'code') {
     return { tone: 'waiting', label: '待确认范围' }
+  }
+  if (isCompletedOnceJob(job)) {
+    return { tone: 'paused', label: '已完成' }
   }
   if (!job.enabled) {
     return { tone: 'paused', label: '已暂停' }

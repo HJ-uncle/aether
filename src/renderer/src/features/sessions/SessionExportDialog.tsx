@@ -221,7 +221,7 @@ export function SessionExportDialog({
             <label className="session-portability__option">
               <input type="checkbox" checked={includeSessionMemory} disabled={exporting} onChange={e => setIncludeSessionMemory(e.target.checked)} />
               <span className="session-portability__option-body">
-                <span className="session-portability__option-label">包含本会话记忆（不包含全局记忆）</span>
+                <span className="session-portability__option-label">包含本会话记忆体（不包含全局记忆体）</span>
               </span>
             </label>
 

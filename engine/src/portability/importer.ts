@@ -12,7 +12,7 @@ import { clearSecurityMode, getExplicitSecurityMode, setSecurityMode, type Secur
 import { peekMemoryDb } from '../storage/memory/db.js'
 import { workspaceManager } from '../workspace/index.js'
 import { isSubagentPayloadReference } from '../core/subagent/payload-files.js'
-import { ensurePortabilityTargetSchemas, safeQueryRows, tableExists } from './db-helpers.js'
+import { ensurePortabilityTargetSchemas, getTableColumns, safeQueryRows, tableExists } from './db-helpers.js'
 import { getOrCreateNodeIdentity } from './node-identity.js'
 import {
   detectCaseCollisions,
@@ -356,6 +356,7 @@ function buildGenericInsertStatements(
   table: string,
   rows: readonly Record<string, unknown>[],
   skipAutoIncrementSeq = false,
+  conflict: 'REPLACE' | 'ABORT' = 'REPLACE',
 ): InStatement[] {
   const stmts: InStatement[] = []
   for (const row of rows) {
@@ -369,11 +370,68 @@ function buildGenericInsertStatements(
       return v as string | number | null | Uint8Array
     })
     stmts.push({
-      sql: `INSERT OR REPLACE INTO ${table} (${keys.join(', ')}) VALUES (${placeholders})`,
+      sql: `INSERT OR ${conflict} INTO ${table} (${keys.join(', ')}) VALUES (${placeholders})`,
       args,
     })
   }
   return stmts
+}
+
+interface SessionMemoryRows {
+  nodes?: Array<Record<string, unknown>>
+  edges?: Array<Record<string, unknown>>
+}
+
+async function restoreSessionMemory(
+  db: Client,
+  memory: SessionMemoryRows,
+  tenantId: string,
+  sessionId: string,
+  isRemapped: boolean,
+): Promise<number> {
+  if (!memory.nodes?.length) return 0
+  const target = "tenant_id = ? AND scope = 'session' AND session_id = ?"
+  const nodeIds = new Map<string, string>()
+  const statements: InStatement[] = []
+  for (const table of ['memory_nodes', 'memory_edges'] as const) {
+    const columns = new Set(Array.from(await getTableColumns(db, table), name => name.toLowerCase()))
+    if (!columns.size) break
+    // Delete target edges before nodes, including on connections without FK cascades.
+    statements.unshift({ sql: `DELETE FROM ${table} WHERE ${target}`, args: [tenantId, sessionId] })
+    const rows = table === 'memory_nodes' ? memory.nodes : memory.edges
+    if (!rows?.length) continue
+
+    // Both primary keys are database-wide. Preserve unoccupied IDs on a normal restore.
+    const conflicts = isRemapped ? [] : (await db.execute({
+      sql: `SELECT id FROM ${table} WHERE id IN (SELECT value FROM json_each(?)) AND NOT (${target})`,
+      args: [JSON.stringify(rows.map(row => String(row.id))), tenantId, sessionId],
+    })).rows
+    const occupied = new Set(conflicts.map(row => String(row.id)))
+    const mapped: Array<Record<string, unknown>> = []
+    for (const row of rows) {
+      // SQLite identifiers are case-insensitive. Only accept canonical keys from the local schema.
+      const fields = Object.fromEntries(Object.entries(row).filter(([key]) => columns.has(key)))
+      const oldId = String(row.id)
+      const id = isRemapped || occupied.has(oldId) ? randomUUID() : oldId
+      if (table === 'memory_nodes') {
+        if (columns.has('origin')) fields.origin = 'legacy'
+        if (columns.has('revision')) fields.revision = 1
+        if (fields.source_session_id != null) fields.source_session_id = sessionId
+        nodeIds.set(oldId, id)
+      } else {
+        const source = nodeIds.get(String(fields.source_node_id))
+        const targetNode = nodeIds.get(String(fields.target_node_id))
+        if (!source || !targetNode) continue
+        fields.source_node_id = source
+        fields.target_node_id = targetNode
+      }
+      mapped.push({ ...fields, id, tenant_id: tenantId, scope: 'session', session_id: sessionId })
+    }
+    // A concurrent insert after the collision check must not be replaced.
+    statements.push(...buildGenericInsertStatements(table, mapped, false, 'ABORT'))
+  }
+  if (statements.length) await db.batch(statements, 'write')
+  return nodeIds.size
 }
 
 function rewriteSubagentPayloadTenants(
@@ -931,10 +989,7 @@ export async function importSessionBundle(
       dirChanges?: Array<Record<string, unknown>>
       snapshotRefToHash?: Record<string, string>
     }>(files['engine/changes.json'], {})
-    const sessionMemoryJson = parseJsonSafe<{
-      nodes?: Array<Record<string, unknown>>
-      edges?: Array<Record<string, unknown>>
-    }>(files['engine/memory-session.json'], {})
+    const sessionMemoryJson = parseJsonSafe<SessionMemoryRows>(files['engine/memory-session.json'], {})
     const clientMeta = files['client/meta.json']
       ? parseJsonSafe<Record<string, unknown> | null>(files['client/meta.json'], null)
       : null
@@ -1459,30 +1514,9 @@ export async function importSessionBundle(
       else clearSecurityMode(tenantId, targetSessionId)
 
       // Session-scoped memory (strictly scope='session')
-      const memDb = peekMemoryDb()
-      if (memDb && sessionMemoryJson.nodes?.length && (await tableExists(memDb, 'memory_nodes'))) {
-        const memStmts: InStatement[] = [
-          { sql: "DELETE FROM memory_nodes WHERE tenant_id = ? AND scope = 'session' AND session_id = ?", args: [tenantId, targetSessionId] },
-        ]
-        const nodeIdMap = new Map<string, string>()
-        const mappedNodes = sessionMemoryJson.nodes.map(n => {
-          const newId = isRemapped ? randomUUID() : String(n.id)
-          nodeIdMap.set(String(n.id), newId)
-          return { ...n, id: newId, tenant_id: tenantId, scope: 'session', session_id: targetSessionId }
-        })
-        memStmts.push(...buildGenericInsertStatements('memory_nodes', mappedNodes))
-        if (sessionMemoryJson.edges?.length && (await tableExists(memDb, 'memory_edges'))) {
-          const mappedEdges = sessionMemoryJson.edges.map(e => ({
-            ...e,
-            id: isRemapped ? randomUUID() : String(e.id),
-            tenant_id: tenantId,
-            source_id: nodeIdMap.get(String(e.source_id)) ?? String(e.source_id),
-            target_id: nodeIdMap.get(String(e.target_id)) ?? String(e.target_id),
-          }))
-          memStmts.push(...buildGenericInsertStatements('memory_edges', mappedEdges))
-        }
-        await memDb.batch(memStmts, 'write')
-        restoredSessionMemory = mappedNodes.length
+      const memDb = process.env.ENABLE_LONG_TERM_MEMORY === 'false' ? undefined : peekMemoryDb()
+      if (memDb) {
+        restoredSessionMemory = await restoreSessionMemory(memDb, sessionMemoryJson, tenantId, targetSessionId, isRemapped)
       }
 
       // Stage 4B: Workspace sync & binding

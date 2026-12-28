@@ -8,7 +8,7 @@ import { clearSecurityMode, getExplicitSecurityMode, setSecurityMode } from '../
 import { displayTurnOrigin } from '../../../storage/conversation/display-history.js'
 import { withSessionHistoryLocks } from '../../../storage/conversation/serialization.js'
 import { sessionMediaAssets } from '../../../storage/media-assets/index.js'
-import { peekMemoryDb, resolveMemoryDbPath } from '../../../storage/memory/db.js'
+import { memoryDbUnavailable, peekMemoryDb, resolveMemoryDbPath } from '../../../storage/memory/db.js'
 import { getSessionMemorySettings, setSessionMemoryEnabled } from '../../../storage/memory/settings.js'
 import { finalResults } from '../../../storage/results/index.js'
 import { rootRunStore, type StoredRun } from '../../../storage/root-runs/index.js'
@@ -1036,13 +1036,15 @@ export async function registerConversationForkRoute(
             }
           }
 
-          if (includeMemorySettings) {
+          if (includeMemorySettings && process.env.ENABLE_LONG_TERM_MEMORY !== 'false' && !memoryDbUnavailable()) {
             const memoryDbPath = resolveMemoryDbPath()
             const hasMemoryDb = Boolean(peekMemoryDb()) || (memoryDbPath !== 'file::memory:' && fs.existsSync(memoryDbPath))
             if (hasMemoryDb) {
               const settings = await getSessionMemorySettings(tenantId, sourceSessionId)
-              if (settings.sessionOverride !== null) {
-                await setSessionMemoryEnabled(tenantId, targetSessionId, settings.sessionOverride)
+              // Inherit only the session's automatic-memory override when automatic mode is active
+              // (or legacy null). Never copy explicit memories, operations or pending authorizations.
+              if (settings.sessionOverride !== null && (settings.mode === null || settings.mode === 'auto')) {
+                await setSessionMemoryEnabled(tenantId, targetSessionId, settings.sessionOverride, { allowPolicyMode: settings.mode === 'auto' })
                 memoryOverrideWritten = true
               }
             }

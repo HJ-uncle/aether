@@ -5,6 +5,7 @@ import { withOriginalDeliveryGuidance } from '@shared/delivery-fallback-contract
 import { getEngineSource } from './source'
 import { requireDirectMedia } from './model-settings-request'
 import { clientCapabilities } from '../workbench/capabilities'
+import { MEMORY_POLICY_VERSION } from './memory'
 
 export async function attachmentSha256(bytes: ArrayBuffer): Promise<string> {
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
@@ -89,6 +90,7 @@ export async function dispatchChatRequest(
     subagentModel: options.subagentModel,
     utilityModel: options.utilityModel,
     memoryScope: options.memoryScope,
+    memoryPolicyVersion: MEMORY_POLICY_VERSION,
     clientCapabilities: clientCapabilities(getEngineSource(), options.sessionId, 'work'),
     attachments: serializedAttachments.length ? serializedAttachments : undefined
   }

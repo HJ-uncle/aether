@@ -1,4 +1,4 @@
-import { CronRunStore, ensureCronRunSchema, validateAutomationAdmission, type CronAutomationRun } from '../storage/cron/runs.js'
+import { CronRunStore, UNATTENDED_WAITING_TIMEOUT_REASON, ensureCronRunSchema, validateAutomationAdmission, type CronAutomationRun } from '../storage/cron/runs.js'
 import { getDb } from '../storage/sqlite/db.js'
 import { rootRunStore } from '../storage/root-runs/index.js'
 import { SessionStore } from '../storage/session/index.js'
@@ -15,6 +15,13 @@ const deadlines=new Map<string,{deadlineAt:number;timer:ReturnType<typeof setTim
 let deadlineGeneration=0
 function clearDeadline(id:string):void {const entry=deadlines.get(id);if(entry)clearTimeout(entry.timer);deadlines.delete(id)}
 export function stopCronDeadlineTimers():void {deadlineGeneration++;for(const id of deadlines.keys())clearDeadline(id)}
+function isWaitingCapDeadline(run: CronAutomationRun): boolean {
+  if (run.status !== 'waiting' || run.snapshot.configuration.target.kind === 'session' || run.deadlineAt == null) return false
+  const jobTimeout = run.snapshot.timeoutSeconds
+  if (!jobTimeout || jobTimeout <= 0 || run.startedAt == null) return true
+  return run.deadlineAt < run.startedAt + jobTimeout * 1000
+}
+
 function armDeadline(run:CronAutomationRun,baseUrl:string):void {
   if(run.deadlineAt==null || !['running','waiting'].includes(run.status)){clearDeadline(run.id);return}
   if(deadlines.get(run.id)?.deadlineAt===run.deadlineAt)return
@@ -26,7 +33,12 @@ function armDeadline(run:CronAutomationRun,baseUrl:string):void {
       deadlines.delete(run.id)
       if(generation!==deadlineGeneration)return
       if(Date.now()<deadlineAt){arm();return}
-      try{const current=await cancelCronRun(run.tenantId,run.id,baseUrl);if(generation===deadlineGeneration && current && ['running','waiting'].includes(current.status))arm(1000)}
+      try{
+        const latest=await runs.get(run.tenantId,run.id)
+        const waitTimedOut=Boolean(latest && isWaitingCapDeadline(latest))
+        const current=await cancelCronRun(run.tenantId,run.id,baseUrl,waitTimedOut?{reason:UNATTENDED_WAITING_TIMEOUT_REASON}:undefined)
+        if(generation===deadlineGeneration && current && ['running','waiting'].includes(current.status))arm(1000)
+      }
       catch(error){if(generation!==deadlineGeneration)return;console.error('[CronScheduler] deadline cancellation failed:',error);const retry=setTimeout(()=>arm(),1000);retry.unref?.();deadlines.set(run.id,{deadlineAt,timer:retry})}
     },Math.max(retryDelay,Math.max(0,Math.min(deadlineAt-Date.now(),2_147_483_647))))
     timer.unref?.();deadlines.set(run.id,{deadlineAt,timer})
@@ -93,17 +105,18 @@ export async function reconcileCronRun(run:CronAutomationRun):Promise<CronAutoma
 }
 
 /** Stopping an old automation must never stop a later manual turn in its session. */
-export async function cancelCronRun(tenantId:string,id:string,baseUrl=cronBaseUrl()):Promise<CronAutomationRun|null> {
+export async function cancelCronRun(tenantId:string,id:string,baseUrl=cronBaseUrl(),options:{reason?:string}={}):Promise<CronAutomationRun|null> {
   let run=await runs.get(tenantId,id)
   if (!run || !['claimed','running','waiting'].includes(run.status)) return run
   if (!run.rootRunId) {
-    run=await runs.finishUnadmitted(tenantId,id,'cancelled','Cancelled before admission')
+    run=await runs.finishUnadmitted(tenantId,id,'cancelled',options.reason ?? 'Cancelled before admission')
     if (!run?.rootRunId || !['running','waiting'].includes(run.status)) return run
   }
   run=await reconcileCronRun(run)
   if (!run || !['running','waiting'].includes(run.status) || !run.rootRunId) return run
   const headers=cronDispatchHeaders(baseUrl,run)
-  const response=await fetch(baseUrl+'/api/v1/chat/cancel',{method:'POST',headers,redirect:'error',body:JSON.stringify({sessionId:run.sessionId,runId:run.rootRunId}),signal:AbortSignal.timeout(10000)})
+  const payload:{sessionId:string;runId:string;reason?:string}={sessionId:run.sessionId,runId:run.rootRunId,...(options.reason?{reason:options.reason}:{})}
+  const response=await fetch(baseUrl+'/api/v1/chat/cancel',{method:'POST',headers,redirect:'error',body:JSON.stringify(payload),signal:AbortSignal.timeout(10000)})
   if (!response.ok) throw new Error('Automation cancellation failed: '+response.status)
   const envelope=await response.json() as {code?:number}
   if (envelope.code !== 200) throw new Error('Automation cancellation was rejected')
@@ -207,6 +220,9 @@ export async function dispatchCronRun(run:CronAutomationRun,options:{baseUrl?:st
     return runs.finishUnadmitted(current.tenantId,current.id,'failed','Automation chat ended without a persisted root identity')
   }
   if(current && generation===deadlineGeneration && !options.signal?.aborted)armDeadline(current,baseUrl)
-  if (current && ['running','waiting'].includes(current.status) && current.deadlineAt != null && current.deadlineAt <= Date.now()) return cancelCronRun(current.tenantId,current.id,baseUrl)
+  if (current && ['running','waiting'].includes(current.status) && current.deadlineAt != null && current.deadlineAt <= Date.now()) {
+    const waitTimedOut = isWaitingCapDeadline(current)
+    return cancelCronRun(current.tenantId,current.id,baseUrl,waitTimedOut?{reason:UNATTENDED_WAITING_TIMEOUT_REASON}:undefined)
+  }
   return current
 }
