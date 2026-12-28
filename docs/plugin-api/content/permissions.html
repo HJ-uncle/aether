@@ -1,11 +1,11 @@
 <p>在清单 <code>permissions.requested</code> 中声明所需权限，再由用户在界面中显式授权后才会生效：</p>
 <ul>
-  <li><strong>安装即用与升级增量审查</strong>：在<strong>「插件 → 导入插件」</strong>中预览本地目录、ZIP 或 GitHub 插件后，可直接按风险分组勾选权限并点击<strong>「安装并启用」</strong>（默认仅预选低风险只读与界面交互权限，写入与 AI/后台类权限默认不勾选）；也可选择仅保存草稿。对同源同 ID 插件再次导入会展示<strong>权限增量 Diff（保留 / 新增 / 移除）</strong>并支持原地升级；异源同 ID 替换须显式确认并重置历史授权。</li>
-  <li><strong>运行时按需授权（JIT Consent）</strong>：当已启用插件触发在清单中声明但尚未授予的权限时，宿主会在页面外弹出确认框，支持选择<strong>「仅本次会话允许」</strong>（仅存于引擎内存，切换/重启/停用后自动失效）或<strong>「永久允许」</strong>，并自动重试本次操作一次；未在清单声明的权限会直接以 <code>PLUGIN_CAPABILITY_UNDECLARED</code> 拒绝，绝不弹窗。</li>
-  <li><strong>AI 对话按需发现</strong>：在单插件「权限」面板或安装预览中可开启<strong>「允许 AI 按需自动调用」</strong>，让当前会话的 AI 通过 <code>load_tools("plugin:&lt;插件ID&gt;")</code> 按需加载该插件工具；旧版 <code>plugin-&lt;id&gt;--r&lt;rev&gt;</code> 会话绑定在新轮次中也会自动跟随最新已发布版本。</li>
-  <li><strong>单插件授权</strong>：左侧主导航点<strong>「插件」</strong>→<strong>「编辑插件」</strong>→<strong>「权限」</strong>页签。存在未保存草稿时开关置灰，须先点「保存草稿」；可逐项切换或点击「全部开启」「全部关闭」「刷新权限目录」，存在旧修订授权时可点「撤销旧版本授权」。</li>
-  <li><strong>批量授权</strong>：在插件列表工具栏点<strong>「权限管理」</strong>→ 勾选目标插件（或点「选择当前列表全部插件」）→ 批量切换权限开关 → 点<strong>「完成」</strong>。</li>
-  <li><strong>开发模式授权</strong>：在<strong>「插件 → 开发模式 → 权限」</strong>页签逐项开关（无全部开启/关闭按钮；同一工程刷新时保留仍声明的已授权项）。</li>
+  <li><strong>安装即用与升级增量审查</strong>：在<strong>「插件 → 导入插件」</strong>中预览本地目录或 GitHub 插件后，可按风险分组勾选权限并点击<strong>「安装并启用」</strong>（默认仅预选低风险只读与界面交互权限）；也可仅保存草稿。同源同 ID 再次导入会展示<strong>权限增量 Diff（保留 / 新增 / 移除）</strong>；异源替换须显式确认并重置历史授权。ZIP 导入使用独立界面并按相同默认规则自动计算授权，批量按钮为「安装并启用（N）」。</li>
+  <li><strong>运行时按需授权（JIT Consent）</strong>：当已启用插件触发在清单中声明但尚未授予的权限时，宿主会在页面外弹出确认框，支持选择<strong>「仅本次会话允许」</strong>（仅存于引擎内存，按租户、会话、插件与修订隔离，切换会话不销毁原会话授权；引擎重启、发布、停用或撤权时失效；旧引擎返回 404/405 时拒绝静默升级为永久授权）或<strong>「始终允许」</strong>，并自动重试本次操作一次；未在清单声明的权限会直接以 <code>PLUGIN_CAPABILITY_UNDECLARED</code> 拒绝，绝不弹窗。开发模式禁用 JIT。</li>
+  <li><strong>AI 对话按需发现</strong>：在单插件权限面板或导入预览中可开启<strong>「允许 AI 按需自动调用」</strong>，让当前会话的 AI 通过 <code>load_tools({ &quot;names&quot;: [&quot;plugin:&lt;插件ID&gt;&quot;] })</code> 按需加载该插件工具；旧版 <code>plugin-&lt;id&gt;--r&lt;rev&gt;</code> 会话绑定在新轮次中也会自动跟随最新已发布版本。</li>
+  <li><strong>单插件授权</strong>：左侧主导航点<strong>「插件」</strong>→ 点击目标插件（默认简洁设置页，或「编辑代码 → 设置与权限」）。存在未保存草稿时开关置灰，须先点「保存草稿」；可逐项切换或点击「全部开启」「全部关闭」，存在旧修订授权时可点「撤销旧版授权」。</li>
+  <li><strong>批量授权</strong>：插件数超过 1 个时，在列表工具栏点<strong>「权限管理」</strong>→ 勾选目标插件（或点「全选当前结果」）→ 批量切换权限开关（即时保存）→ 点<strong>「完成」</strong>退出选择模式。</li>
+  <li><strong>开发模式授权</strong>：在<strong>「插件 → 插件工作室 → 开发模式 → 权限」</strong>页签逐项开关（无全部开启/关闭按钮；提供「刷新开发权限目录」，同一工程刷新时保留仍声明的已授权项）。</li>
 </ul>
 <pre><code class="language-json">{ &quot;permissions&quot;: { &quot;requested&quot;: [&quot;session.read&quot;, &quot;models.read&quot;, &quot;ai.run&quot;] } }
 </code></pre>
@@ -139,7 +139,7 @@
 <p>管理插件、授权插件能力、批准一次会话操作是三层不同的检查：</p>
 <ul>
   <li><strong>管理角色</strong>：开启账户认证的部署要求当前账户具有 <code>admin</code> 或 <code>plugin-manager</code> 角色才能管理插件；设置环境变量 <code>AUTH_ENABLED=false</code> 的本机免鉴权模式允许本机未鉴权请求或 <code>tenant-admin</code> 角色管理。管理角色不会自动授予插件上述能力，能力开关也不会替代会话安全策略。</li>
-  <li><strong>安全模式与受管理子账号隔离</strong>：会话处于安全模式（<code>safe</code>，含全部受管理子账号）时会拦截 <code>plugin</code>、<code>mcp</code> 与 <code>skill</code> 扩展工具，且默认 <code>safe</code> 模式禁止运行插件应用。子账号中的插件 Agent 仅能在自己的工作区或服务允许且未被其他账号占用的项目内运行；主账号的完全访问和桌面服务默认权限不会传给子账号。</li>
+  <li><strong>安全模式与受管理子账号隔离</strong>：会话处于安全模式（<code>safe</code>，含全部受管理子账号）时，默认禁止运行插件应用，普通会话插件工具仅在满足 OS 沙箱条件时允许运行。子账号中的插件 Agent 仅能在自己的工作区或服务允许且未被其他账号占用的项目内运行；主账号的完全访问和桌面服务默认权限不会传给子账号。</li>
   <li><strong>工作区边界示例</strong>：已获 <code>workspace.read</code> 授权的插件可调用 <code>$AE.workspace.read({ path: 'docs/requirements.md' })</code> 读取当前工作区内的文件，但无法通过更换路径读取主账号的私有工作区。</li>
 </ul>
 <h2 id="session-approval">会话操作确认</h2>
@@ -157,8 +157,8 @@
 </div>
 <h2 id="agent-tool-controls">Agent 工具禁用与命令规则</h2>
 <ul>
-  <li><strong>用户逐项禁用</strong>：须进入单个插件的<strong>「编辑插件 → 权限」</strong>（或<strong>「开发模式 → 权限」</strong>），展开底部的<strong>「Agent 工具」</strong>折叠区按名称搜索并逐项禁用（批量「权限管理」模式下不显示该面板）。设置立即保存且升级版本仍保留，禁用在实际执行前复核；插件通过 <code>disabledTools</code> 只能追加禁用，不能覆盖用户选择。</li>
+  <li><strong>用户逐项禁用</strong>：进入单个插件设置或<strong>「设置与权限」</strong>（或<strong>「开发模式 → 权限」</strong>），展开底部的<strong>「Agent 工具」</strong>折叠区按名称搜索并逐项禁用（仅在选中单个声明了 Agent 能力的插件时显示）。设置立即保存且升级版本仍保留，禁用在实际执行前复核；插件通过 <code>disabledTools</code> 只能追加禁用，不能覆盖用户选择。</li>
   <li><strong>固定内置范围</strong>：插件 Agent 的内置范围固定为<a href="platform.html#engine-tool-catalogue">六类、35 个工具</a>。其他 <code>$AE</code> 能力供插件代码直接调用，授权后不会自动变成 Agent 工具；显式配置的 MCP 和本插件自定义工具分别按对应授权执行。</li>
-  <li><strong>项目命令规则与硬边界</strong>：插件 Agent 的命令执行沿用当前会话的项目配置模式与安全策略。在标准模式下，可信工作区可从 <code>.ae/rules</code> 加载项目级命令规则（仅加载指令或关闭项目配置时不加载），规则可影响普通命令的 <code>allow</code> / <code>ask</code> / <code>deny</code> 决策，但不能绕过硬编码高危删除命令拦截、路径越界、注入检测和审批等硬边界（<code>engine.tools</code> 与自定义工具同样受此约束）。</li>
+  <li><strong>项目命令规则与硬边界</strong>：插件 Agent 的命令执行沿用当前会话的项目配置模式与安全策略。在标准模式下，可信工作区可从 <code>.ae/rules</code> 加载项目级命令规则（仅加载指令或关闭项目配置时不加载），规则可影响普通命令的 <code>allow</code> / <code>ask</code> / <code>deny</code> 决策，但不能绕过硬编码高危删除命令拦截、路径越界、注入检测和审批等硬边界。自定义 Node 工具走插件运行器边界，不等同于平台命令工具的逐操作审查。</li>
   <li><strong>「完全访问并放行」的实际边界</strong>：主账号选择「完全访问并放行」后，引擎仍保留硬编码高危删除命令拦截，以及插件权限开关、参数与角色校验；但会跳过工作区路径限制、常规操作审批、<code>.ae/rules</code> 与注入检测（受管理子账号无法启用完全访问）。</li>
 </ul>

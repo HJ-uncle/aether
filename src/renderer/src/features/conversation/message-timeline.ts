@@ -198,7 +198,7 @@ function browserPageTarget(value: string): string {
     const url = new URL(value)
     // Capability origins and encoded local paths are internal routing,
     // not useful names for an office-facing browser operation.
-    if (url.protocol === 'file:' || url.protocol === 'aether-local:') {
+    if (url.protocol === 'file:' || url.protocol === 'aether-local:' || url.protocol === 'aether-preview:') {
       const name = url.pathname.split('/').filter(Boolean).at(-1)
       return name ? decodeURIComponent(name) : '本地页面'
     }
@@ -242,7 +242,7 @@ export function sessionToolTarget(tool: ToolActivity, workspacePath?: string | n
     const snapshot = toolPresentation(tool).browserSnapshots?.[0]
     const title = snapshot?.title.trim()
     if (full && snapshot) return [title, snapshot.url].filter(Boolean).join('\n')
-    if (title && title !== snapshot?.url && !/^(?:[a-z][a-z\d+.-]*:\/\/|file:|aether-local:)/i.test(title)) {
+    if (title && title !== snapshot?.url && !/^(?:[a-z][a-z\d+.-]*:\/\/|file:|aether-local:|aether-preview:)/i.test(title)) {
       return title.length > 80 ? `${title.slice(0, 77)}…` : title
     }
     if (snapshot?.url) return browserPageTarget(snapshot.url)

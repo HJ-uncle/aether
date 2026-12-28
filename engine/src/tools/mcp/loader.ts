@@ -1,6 +1,7 @@
 import type { IToolRegistry } from '../../core/agent-context/index.js'
 import { logger } from '../../observability/index.js'
-import { listServers, type McpToolLoadingMode } from '../../storage/mcp/mcp-config.js'
+import { listServers, type McpServerRecord, type McpToolLoadingMode } from '../../storage/mcp/mcp-config.js'
+import { resolvePluginManagedMcpHeaders } from '../../plugins/capability-bundle.js'
 import type { NetworkContext } from '../../security/guarded-http.js'
 import { throwIfAborted } from '../../core/utils/abort.js'
 import { McpSessionPool, mcpSessionPool } from './session-pool.js'
@@ -102,10 +103,12 @@ export async function registerMCPTools(
   if (localServers.length === 0 && validInlineServers.length === 0) return registeredNames
 
   const connectAndBind = async (
-    server: Pick<InlineMcpServer, 'id' | 'name' | 'transportType' | 'url' | 'command' | 'args' | 'env' | 'headers' | 'timeoutMs' | 'disabledTools' | 'toolLoading'>,
+    server: Pick<InlineMcpServer, 'id' | 'name' | 'transportType' | 'url' | 'command' | 'args' | 'env' | 'headers' | 'timeoutMs' | 'disabledTools' | 'toolLoading'>
+      & Partial<Pick<McpServerRecord, 'managedByPluginId' | 'connectorId'>>,
     isInline: boolean,
   ): Promise<void> => {
     try {
+      const resolvedHeaders = isInline ? server.headers : resolvePluginManagedMcpHeaders(tenantId, server)
       const eagerLimit = resolveMcpEagerLimit(server.toolLoading)
       const entry = await pool.acquire({
         tenantId,
@@ -118,7 +121,7 @@ export async function registerMCPTools(
           args: server.args,
           env: server.env,
           transportType: server.transportType,
-          headers: server.headers,
+          headers: resolvedHeaders,
           timeoutMs: server.timeoutMs,
           toolLoading: server.toolLoading,
         },

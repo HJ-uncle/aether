@@ -22,8 +22,8 @@ const composer = (p: Page): Locator => p.locator('.work-composer-wrap').filter({
 const homeComposer = (p: Page): Locator => p.locator('.work-composer-wrap').filter({ has: p.getByRole('textbox', { name: '任务目标', exact: true }) })
 
 async function startProjectSession(page: Page, path: string, register: boolean): Promise<void> {
-  await page.getByRole('complementary', { name: '应用导航' }).getByTitle('项目', { exact: true }).click()
-  const projects = page.getByRole('region', { name: '项目', exact: true })
+  await page.getByRole('complementary', { name: '应用导航' }).getByTitle('项目 / 搜索', { exact: true }).click()
+  const projects = page.getByRole('region', { name: '项目 / 搜索', exact: true })
   if (register) {
     await projects.getByRole('button', { name: '添加工作区', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: '添加工作区', exact: true })

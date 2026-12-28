@@ -38,6 +38,14 @@ export function extractSyncHost(url?: string): string {
   }
 }
 
+function browserLabel(browser?: 'chrome' | 'msedge'): string {
+  return browser === 'msedge' ? 'Edge' : 'Chrome'
+}
+
+function extensionsUrlFor(browser?: 'chrome' | 'msedge'): string {
+  return browser === 'msedge' ? 'edge://extensions' : 'chrome://extensions'
+}
+
 function ChromeMark({ size = 18 }: { size?: number }): JSX.Element {
   return (
     <svg
@@ -95,7 +103,7 @@ export function ChromeImportDialog({
     void refreshStatus(false)
   }, [open, currentHost, refreshStatus])
 
-  // Auto-detect connection right after the user drags the extension folder into Chrome.
+  // Auto-detect connection as soon as Chrome starts, extension is re-enabled, or folder is dropped.
   useEffect(() => {
     if (!open || status?.extensionConnected) return
     const timer = window.setInterval(() => {
@@ -104,22 +112,82 @@ export function ChromeImportDialog({
     return () => window.clearInterval(timer)
   }, [open, status?.extensionConnected, refreshStatus])
 
-  const handleOneClickSetup = async (): Promise<void> => {
+  const diagnosis = status?.diagnosis ?? 'extension_not_installed'
+  const bName = browserLabel(status?.detectedBrowser)
+  const extUrl = extensionsUrlFor(status?.detectedBrowser)
+
+  const handleLaunchBrowserOnly = async (): Promise<void> => {
     setOpeningSetup(true)
     setError('')
     try {
-      const res = await window.aether.browser.chromeSyncOpenSetup()
+      const res = await window.aether.browser.chromeSyncOpenSetup({
+        openFolder: false,
+        copyUrl: false,
+        browser: status?.detectedBrowser
+      })
       if (res.openedChrome) {
-        toast.info('已打开 Chrome 扩展页并选中扩展文件夹，直接拖进去即可')
+        toast.info(`正在启动 ${bName}，启动后将自动连接`)
       } else {
-        await writeClipboardText('chrome://extensions').catch(() => undefined)
-        toast.info('已高亮扩展文件夹并复制 chrome://extensions，请在 Chrome 粘贴打开后拖入文件夹')
+        setError(`未能自动启动 ${bName}，请手动打开后等待 1～2 秒。`)
       }
       void refreshStatus(true)
     } catch (reason: unknown) {
       setError(reason instanceof Error ? reason.message : String(reason))
     } finally {
       setOpeningSetup(false)
+    }
+  }
+
+  const handleOpenEnableGuide = async (): Promise<void> => {
+    setOpeningSetup(true)
+    setError('')
+    try {
+      const res = await window.aether.browser.chromeSyncOpenSetup({
+        openFolder: false,
+        copyUrl: true,
+        browser: status?.detectedBrowser
+      })
+      const targetUrl = res.extensionsUrl || extUrl
+      await writeClipboardText(targetUrl).catch(() => undefined)
+      toast.info(`已复制 ${targetUrl}：在 ${bName} 地址栏按 Ctrl+V 回车，重新开启「Aether 登录态同步」开关`)
+      void refreshStatus(true)
+    } catch (reason: unknown) {
+      setError(reason instanceof Error ? reason.message : String(reason))
+    } finally {
+      setOpeningSetup(false)
+    }
+  }
+
+  const handleOneClickInstallSetup = async (): Promise<void> => {
+    setOpeningSetup(true)
+    setError('')
+    try {
+      const res = await window.aether.browser.chromeSyncOpenSetup({
+        openFolder: true,
+        copyUrl: true,
+        browser: status?.detectedBrowser
+      })
+      const targetUrl = res.extensionsUrl || extUrl
+      await writeClipboardText(targetUrl).catch(() => undefined)
+      if (res.openedChrome) {
+        toast.info(`已复制 ${targetUrl}：在 ${bName} 地址栏按 Ctrl+V 回车，再拖入高亮文件夹`)
+      } else {
+        toast.info(`已高亮文件夹并复制 ${targetUrl}，请在 ${bName} 地址栏粘贴打开后拖入文件夹`)
+      }
+      void refreshStatus(true)
+    } catch (reason: unknown) {
+      setError(reason instanceof Error ? reason.message : String(reason))
+    } finally {
+      setOpeningSetup(false)
+    }
+  }
+
+  const handleCopyExtensionsUrl = async (): Promise<void> => {
+    try {
+      await writeClipboardText(extUrl)
+      toast.success(`已复制 ${extUrl}`)
+    } catch {
+      /* ignore */
     }
   }
 
@@ -152,11 +220,11 @@ export function ChromeImportDialog({
       } else if (res.status === 'no-data') {
         setError(
           scope === 'current' && currentHost
-            ? `Chrome 里暂未登录 ${currentHost}，请先在 Chrome 登录或切换「全部站点」。`
-            : 'Chrome 中暂未找到可同步的登录状态。'
+            ? `${bName} 里暂未登录 ${currentHost}，请先在 ${bName} 登录或切换「全部站点」。`
+            : `${bName} 中暂未找到可同步的登录状态。`
         )
       } else {
-        setError(res.error || '同步未成功，请确认 Chrome 已打开后重试。')
+        setError(res.error || `同步未成功，请确认 ${bName} 已打开后重试。`)
         void refreshStatus(true)
       }
     } catch (reason: unknown) {
@@ -166,46 +234,113 @@ export function ChromeImportDialog({
     }
   }
 
-  const connected = Boolean(status?.extensionConnected)
+  const connected = diagnosis === 'connected'
+
+  const dialogTitle =
+    connected
+      ? `同步 ${bName} 登录态`
+      : diagnosis === 'chrome_not_running'
+        ? `启动 ${bName} 以连接`
+        : diagnosis === 'extension_disabled'
+          ? `重新开启 ${bName} 扩展`
+          : diagnosis === 'extension_sleeping'
+            ? `等待 ${bName} 扩展重连`
+            : '连接 Chrome（仅需一次）'
+
+  const renderFooter = (): JSX.Element => {
+    if (connected) {
+      return (
+        <>
+          <button type="button" className="btn" disabled={busy} onClick={onClose}>
+            取消
+          </button>
+          <button
+            type="button"
+            className="btn btn--primary"
+            disabled={busy || loading}
+            onClick={() => void runSync()}
+          >
+            {busy ? '同步中…' : error ? '重试' : '立即同步'}
+          </button>
+        </>
+      )
+    }
+    if (diagnosis === 'chrome_not_running') {
+      return (
+        <>
+          <button type="button" className="btn" onClick={onClose}>
+            稍后再说
+          </button>
+          <button
+            type="button"
+            className="btn btn--primary"
+            disabled={openingSetup || loading}
+            onClick={() => void handleLaunchBrowserOnly()}
+          >
+            {openingSetup ? '正在启动…' : `启动 ${bName}`}
+          </button>
+        </>
+      )
+    }
+    if (diagnosis === 'extension_disabled') {
+      return (
+        <>
+          <button type="button" className="btn" onClick={onClose}>
+            稍后再说
+          </button>
+          <button
+            type="button"
+            className="btn btn--primary"
+            disabled={openingSetup || loading}
+            onClick={() => void handleOpenEnableGuide()}
+          >
+            {openingSetup ? '正在打开…' : `打开 ${bName} 去开启`}
+          </button>
+        </>
+      )
+    }
+    if (diagnosis === 'extension_sleeping') {
+      return (
+        <>
+          <button type="button" className="btn" onClick={onClose}>
+            关闭
+          </button>
+          <button
+            type="button"
+            className="btn btn--primary"
+            disabled={loading}
+            onClick={() => void refreshStatus(false)}
+          >
+            {loading ? '检查中…' : '立即检查连接'}
+          </button>
+        </>
+      )
+    }
+    return (
+      <>
+        <button type="button" className="btn" onClick={onClose}>
+          稍后再说
+        </button>
+        <button
+          type="button"
+          className="btn btn--primary"
+          disabled={openingSetup || loading || !status?.supported}
+          onClick={() => void handleOneClickInstallSetup()}
+        >
+          {openingSetup ? '正在打开…' : '打开 Chrome 与文件夹'}
+        </button>
+      </>
+    )
+  }
 
   return (
     <Dialog
       open={open}
       closeDisabled={busy}
-      title={connected ? '同步 Chrome 登录态' : '连接 Chrome（仅需一次）'}
+      title={dialogTitle}
       width={384}
       onClose={onClose}
-      footer={
-        connected ? (
-          <>
-            <button type="button" className="btn" disabled={busy} onClick={onClose}>
-              取消
-            </button>
-            <button
-              type="button"
-              className="btn btn--primary"
-              disabled={busy || loading}
-              onClick={() => void runSync()}
-            >
-              {busy ? '同步中…' : error ? '重试' : '立即同步'}
-            </button>
-          </>
-        ) : (
-          <>
-            <button type="button" className="btn" onClick={onClose}>
-              稍后再说
-            </button>
-            <button
-              type="button"
-              className="btn btn--primary"
-              disabled={openingSetup || loading || !status?.supported}
-              onClick={() => void handleOneClickSetup()}
-            >
-              {openingSetup ? '正在打开…' : '打开 Chrome 与文件夹'}
-            </button>
-          </>
-        )
-      }
+      footer={renderFooter()}
     >
       <div className="chrome-import-dialog">
         {loading && !status ? (
@@ -219,9 +354,9 @@ export function ChromeImportDialog({
               <div className="chrome-import-dialog__source-text">
                 <strong className="chrome-import-dialog__status-title">
                   <span className="chrome-import-dialog__dot is-connected" aria-hidden="true" />
-                  已连接 Chrome
+                  已连接 {bName}
                 </strong>
-                <span>不用关 Chrome，点一下即可把登录态带入内置浏览器</span>
+                <span>不用关浏览器，点一下即可把登录态带入内置浏览器</span>
               </div>
             </div>
 
@@ -257,7 +392,55 @@ export function ChromeImportDialog({
             ) : null}
 
             <p className="chrome-import-dialog__note">
-              同步完成后会自动刷新当前网页；在 Chrome 点击插件图标也可随时推送。
+              同步完成后会自动刷新当前网页；在 {bName} 点击 Aether 插件图标也可随时推送。
+            </p>
+          </>
+        ) : diagnosis === 'chrome_not_running' ? (
+          <>
+            <div className="chrome-import-dialog__source">
+              <ChromeMark size={20} />
+              <div className="chrome-import-dialog__source-text">
+                <strong className="chrome-import-dialog__status-title">
+                  <span className="chrome-import-dialog__dot" aria-hidden="true" />
+                  {bName} 未运行
+                </strong>
+                <span>已检测到扩展安装正常（{status?.detectedProfile ?? 'Default'}），启动 {bName} 后会自动连上</span>
+              </div>
+            </div>
+            <p className="chrome-import-dialog__note">
+              无需重新安装扩展，点击右下角「启动 {bName}」后等待 1～2 秒即可直接同步。
+            </p>
+          </>
+        ) : diagnosis === 'extension_disabled' ? (
+          <>
+            <div className="chrome-import-dialog__source">
+              <ChromeMark size={20} />
+              <div className="chrome-import-dialog__source-text">
+                <strong className="chrome-import-dialog__status-title">
+                  <span className="chrome-import-dialog__dot" aria-hidden="true" />
+                  扩展已被禁用
+                </strong>
+                <span>已检测到扩展（{status?.detectedProfile ?? 'Default'}），但开关目前处于关闭状态</span>
+              </div>
+            </div>
+            <p className="chrome-import-dialog__note">
+              点右下角「打开 {bName} 去开启」，在地址栏按 <code>Ctrl+V</code> 回车打开 <code>{extUrl}</code>，重新打开「Aether 登录态同步」开关即可自动连上。
+            </p>
+          </>
+        ) : diagnosis === 'extension_sleeping' ? (
+          <>
+            <div className="chrome-import-dialog__source">
+              <ChromeMark size={20} />
+              <div className="chrome-import-dialog__source-text">
+                <strong className="chrome-import-dialog__status-title">
+                  <span className="chrome-import-dialog__dot" aria-hidden="true" />
+                  正在等待扩展重连…
+                </strong>
+                <span>扩展已启用且 {bName} 正在运行，通常几秒内会自动恢复连接</span>
+              </div>
+            </div>
+            <p className="chrome-import-dialog__note">
+              若长时间未自动变绿，可在 {bName} 右上角点一下 Aether 插件图标（或点「重连」）立即唤醒。
             </p>
           </>
         ) : (
@@ -267,7 +450,7 @@ export function ChromeImportDialog({
               <div className="chrome-import-dialog__source-text">
                 <strong className="chrome-import-dialog__status-title">
                   <span className="chrome-import-dialog__dot" aria-hidden="true" />
-                  等待拖入 Chrome 扩展
+                  未安装 Chrome 扩展
                 </strong>
                 <span>装好后这里会自动变绿，以后一键同步不用再配</span>
               </div>
@@ -275,7 +458,7 @@ export function ChromeImportDialog({
 
             <ol className="chrome-import-dialog__steps">
               <li>
-                点右下角 <strong>「打开 Chrome 与文件夹」</strong>，在 Chrome 页面右上角打开 <strong>开发者模式</strong>。
+                点右下角 <strong>「打开 Chrome 与文件夹」</strong>，在 Chrome 地址栏按 <code>Ctrl+V</code> 回车（已自动复制 <code>{extUrl}</code>），并开启右上角 <strong>开发者模式</strong>。
               </li>
               <li>
                 把已高亮的 <code>chrome-cookie-sync</code> <strong>整个文件夹</strong>直接拖进 Chrome 页面即可（不用点开里面的文件）。
@@ -283,6 +466,13 @@ export function ChromeImportDialog({
             </ol>
 
             <div className="chrome-import-dialog__setup-actions">
+              <button
+                type="button"
+                className="btn btn--sm"
+                onClick={() => void handleCopyExtensionsUrl()}
+              >
+                复制 {extUrl}
+              </button>
               <button
                 type="button"
                 className="btn btn--sm"
@@ -345,9 +535,23 @@ export function ChromeImportBanner({
     writeDismissed(true)
   }
 
-  // True 1-click sync right from the banner when Chrome is already connected.
-  const handleQuickSync = async (): Promise<void> => {
+  const handleBannerAction = async (): Promise<void> => {
     if (quickSyncing) return
+    if (status?.diagnosis === 'chrome_not_running') {
+      setQuickSyncing(true)
+      try {
+        await window.aether.browser.chromeSyncOpenSetup({
+          openFolder: false,
+          copyUrl: false,
+          browser: status.detectedBrowser
+        })
+        toast.info(`正在启动 ${browserLabel(status.detectedBrowser)}，启动后将自动连接`)
+        onPanelOpenChange(true)
+      } finally {
+        setQuickSyncing(false)
+      }
+      return
+    }
     if (!status?.extensionConnected) {
       onPanelOpenChange(true)
       return
@@ -376,7 +580,49 @@ export function ChromeImportBanner({
   }
 
   const showBanner = loaded && !dismissed && Boolean(status?.supported)
-  const connected = Boolean(status?.extensionConnected)
+  const diagnosis = status?.diagnosis ?? 'extension_not_installed'
+  const bName = browserLabel(status?.detectedBrowser)
+
+  const bannerTitle =
+    diagnosis === 'connected'
+      ? `同步 ${bName} 登录态`
+      : diagnosis === 'chrome_not_running'
+        ? `${bName} 未运行`
+        : diagnosis === 'extension_disabled'
+          ? `${bName} 扩展已关闭`
+          : diagnosis === 'extension_sleeping'
+            ? `等待 ${bName} 扩展重连`
+            : '免登录打开常用网站'
+
+  const bannerDesc =
+    diagnosis === 'connected'
+      ? currentHost
+        ? `一键把 ${bName} 的 ${currentHost} 登录状态带入当前页面`
+        : `一键把 ${bName} 的登录状态带入内置浏览器`
+      : diagnosis === 'chrome_not_running'
+        ? `已检测到扩展安装正常，打开 ${bName} 即可同步登录态`
+        : diagnosis === 'extension_disabled'
+          ? `检测到扩展开关已关闭，在 ${bName} 扩展页开启即可恢复同步`
+          : diagnosis === 'extension_sleeping'
+            ? `扩展已启用，稍候或点击 ${bName} 扩展图标即可唤醒`
+            : '连接一次 Chrome，内置浏览器即可直接免登录'
+
+  const bannerActionLabel =
+    quickSyncing
+      ? diagnosis === 'chrome_not_running'
+        ? '启动中…'
+        : '同步中…'
+      : diagnosis === 'connected'
+        ? currentHost
+          ? `同步 ${currentHost}`
+          : '一键同步'
+        : diagnosis === 'chrome_not_running'
+          ? `启动 ${bName}`
+          : diagnosis === 'extension_disabled'
+            ? '去开启'
+            : diagnosis === 'extension_sleeping'
+              ? '查看状态'
+              : '去连接'
 
   return (
     <>
@@ -384,28 +630,16 @@ export function ChromeImportBanner({
         <div className="browser-chrome-import-banner" role="region" aria-label="Chrome 登录态同步">
           <ChromeMark size={16} />
           <div className="browser-chrome-import-banner__text">
-            <strong>{connected ? '同步 Chrome 登录态' : '免登录打开常用网站'}</strong>
-            <span>
-              {connected
-                ? currentHost
-                  ? `一键把 Chrome 的 ${currentHost} 登录状态带入当前页面`
-                  : '一键把 Chrome 的登录状态带入内置浏览器'
-                : '连接一次 Chrome，内置浏览器即可直接免登录'}
-            </span>
+            <strong>{bannerTitle}</strong>
+            <span>{bannerDesc}</span>
           </div>
           <button
             type="button"
             className="btn btn--sm browser-chrome-import-banner__action"
             disabled={quickSyncing}
-            onClick={() => void handleQuickSync()}
+            onClick={() => void handleBannerAction()}
           >
-            {quickSyncing
-              ? '同步中…'
-              : connected
-                ? currentHost
-                  ? `同步 ${currentHost}`
-                  : '一键同步'
-                : '去连接'}
+            {bannerActionLabel}
           </button>
           <button
             type="button"

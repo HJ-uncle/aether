@@ -100,20 +100,20 @@
 </tbody></table>
 <p>所有组件可选 <code>id</code>（1–80 字符）。输入类控件（<code>input</code>、<code>textarea</code>、<code>select</code>、<code>checkbox</code>）未提供 <code>bind</code> 时会呈只读禁用态，<code>bind</code> 是当前页面字段名而非自动保存的配置键；<code>button</code> 未提供 <code>action</code> 时会置灰禁用。</p>
 <h2 id="bindings">字段绑定</h2>
-<p><code>bind</code> 在整个页面内必须唯一，使用字母开头的字母、数字、下划线，最多 64 字符，不使用 <code>constructor</code>、<code>prototype</code>。文本输入和下拉值为字符串，勾选值为布尔值；初始 <code>value</code> 也接受有限数值。</p>
+<p><code>bind</code> 在整个页面内必须唯一，使用字母开头的字母、数字、下划线，最多 64 字符，不使用 <code>constructor</code>、<code>prototype</code>。编辑后文本输入和下拉值为字符串、勾选值为布尔值；若初始 <code>value</code> 为有限数值且尚未编辑，<code>$field</code> 会原样传出该数值。</p>
 <pre><code class="language-json">{ &quot;type&quot;: &quot;select&quot;, &quot;bind&quot;: &quot;format&quot;, &quot;label&quot;: &quot;格式&quot;, &quot;value&quot;: &quot;markdown&quot;, &quot;options&quot;: [
   { &quot;label&quot;: &quot;Markdown&quot;, &quot;value&quot;: &quot;markdown&quot; },
   { &quot;label&quot;: &quot;纯文本&quot;, &quot;value&quot;: &quot;text&quot; }
 ] }
 </code></pre>
-<p><code>value</code> 是初始值。<code>{ &quot;$field&quot;: &quot;format&quot; }</code> 必须为单键对象且引用同页已声明的 <code>bind</code>，在执行动作时替换为字段当前值，也可用于嵌套参数；不支持表达式计算或执行 JavaScript。</p>
+<p><code>value</code> 是初始值。<code>{ &quot;$field&quot;: &quot;format&quot; }</code> 必须为单键对象，在执行动作时按绑定字段名取值并校验是否存在（多键对象按普通参数处理）；不支持表达式计算或执行 JavaScript。</p>
 <h2 id="actions">动作</h2>
 <p><code>action</code> 在 <code>tool</code>（1–32 字符）与 <code>command</code>（1–48 字符）中二选一，两者均可附带可选 <code>args</code> 与 <code>$field</code>（<code>command</code> 指向 <code>tool</code> 命令时生效，指向 <code>page</code> 命令时忽略 <code>args</code>）；<code>args</code> 禁止 <code>__proto__</code>、<code>constructor</code>、<code>prototype</code> 键名：</p>
 <pre><code class="language-json">{ &quot;type&quot;: &quot;button&quot;, &quot;label&quot;: &quot;生成报告&quot;, &quot;action&quot;: { &quot;tool&quot;: &quot;generate&quot;, &quot;args&quot;: { &quot;format&quot;: { &quot;$field&quot;: &quot;format&quot; } } } }
 </code></pre>
 <pre><code class="language-json">{ &quot;type&quot;: &quot;button&quot;, &quot;label&quot;: &quot;打开报告&quot;, &quot;action&quot;: { &quot;command&quot;: &quot;open-report&quot; } }
 </code></pre>
-<p>工具必须在页面 <code>tools</code> 白名单中，命令必须在本插件声明。<code>variant</code> 支持 <code>primary</code>、<code>secondary</code>、<code>danger</code>；未提供 <code>action</code> 的按钮会置灰禁用，动作执行期间控件暂时禁用，返回值以格式化 JSON 显示在页面底部只读结果区。</p>
+<p>工具必须在页面 <code>tools</code> 白名单中，命令必须在本插件声明。<code>variant</code> 支持 <code>primary</code>、<code>secondary</code>、<code>danger</code>；未设 <code>action</code> 的按钮置灰禁用，动作执行期间控件暂时禁用。V1 及未设 <code>resultTarget</code> 的普通动作在底部只读结果区显示完整回执，V2 设 <code>resultTarget</code> 时将业务结果写入目标状态。</p>
 <h2 id="v2">Native 2.0 动态页面（<code>version: 2</code>）</h2>
 <p><code>version: 2</code> 在保持纯 JSON、零脚本执行边界的同时，补齐动态列表、状态回填与挂载自动取数能力：</p>
 <ul>
@@ -123,5 +123,5 @@
   <li><strong>安全数据路径</strong>：参数支持 <code>$field</code>、<code>$state</code> 与 <code>$item</code> 安全路径读取（禁止原型链保留字段）；默认官方模板 <code>native-dashboard</code> 展示了完整用法。</li>
 </ul>
 <h2 id="limits">限制</h2>
-<p><code>version: 1</code> 保持原有静态表单行为完全兼容；<code>version: 2</code> 节点上限 512 个，列表与表格单屏默认展示前 100 条。两者均不支持任意 React 模块、JSX、脚本或 HTML 注入。</p>
-<p>用于 <code>markdownFences</code> 与 <code>toolRenderers</code> 的紧凑只读子集（<code>NativeFragment</code>）进一步收敛为最多 64 个节点、深度 ≤ 8，禁用 <code>onMount</code>、<code>action.stream</code> 与表单输入控件，失败时自动无感降级为宿主原生视图。</p>
+<p><code>version: 1</code> 保持静态表单行为完全兼容；<code>version: 2</code> 节点上限 512 个，列表与表格单屏默认展示前 100 条，流式文本显示上限 <code>512 × 1024</code> 字符（超出追加截断提示）。两者均不支持任意 React 模块、JSX、脚本或 HTML 注入。</p>
+<p>用于 <code>markdownFences</code> 与 <code>toolRenderers</code> 的紧凑只读子集（<code>NativeFragment</code>）须为 <code>version: 2</code>，上限 64 个节点、深度 ≤ 8、列表与表格各最多 20 行，禁用 <code>onMount</code>、<code>action.stream</code> 与表单输入控件（允许受控按钮与列表项动作调用白名单工具/命令），失败时自动降级为宿主原生视图。</p>

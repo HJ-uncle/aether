@@ -743,7 +743,7 @@ test('项目页和侧栏实时同步置顶、名称、归档与恢复，保留�
     activity: { runId: 'root-work-sidebar-unified-active', seq: 1, version: 2, status: 'running', updatedAt: now, pendingAsk: 0, pendingPermission: 0 } }
   const archived: SessionTask = { ...tasks[1], id: 'work-sidebar-unified-archived', title: '单独归档的会话', workspacePath: alpha, archived: true }
   await seed(null, [active, archived, { ...tasks[2], workspacePath: beta }])
-  await sidebar().getByRole('button', { name: '项目', exact: true }).click()
+  await sidebar().getByRole('button', { name: '项目 / 搜索', exact: true }).click()
   const projects = page.locator('.work-projects')
   const option = (path: string) => projects.locator(`.work-project-nav-item[data-project-path="${path}"]`)
   const sideGroup = () => panel().locator(`.work-sidebar__project-group[data-project-key="${alpha}"]`)
@@ -980,3 +980,58 @@ test('项目标题汇总分页外状态，收起后持续更新且不自动展�
   await expect(heading).toHaveAttribute('aria-expanded', 'true')
   await expect(row(projectTasks[6].id)).toHaveAttribute('data-selected', 'true')
 })
+
+test('侧栏项目排序支持按名称、运行状态、最近活跃与会话数量，并与项目页实时同步', async () => {
+  const alpha = '/remote/sort-alpha'
+  const beta = '/remote/sort-beta'
+  const gamma = '/remote/sort-gamma'
+  const sortTasks: SessionTask[] = [
+    { ...tasks[0], id: 'work-sidebar-sort-alpha-1', title: 'Alpha 1', workspacePath: alpha, status: 'done', updatedAt: now - 30_000, createdAt: now - 60_000 },
+    { ...tasks[1], id: 'work-sidebar-sort-alpha-2', title: 'Alpha 2', workspacePath: alpha, status: 'done', updatedAt: now - 40_000, createdAt: now - 60_000 },
+    { ...tasks[2], id: 'work-sidebar-sort-alpha-3', title: 'Alpha 3', workspacePath: alpha, status: 'done', updatedAt: now - 50_000, createdAt: now - 60_000 },
+    { ...tasks[3], id: 'work-sidebar-sort-beta-1', title: 'Beta 运行中', workspacePath: beta, status: 'running', updatedAt: now - 20_000, createdAt: now - 60_000,
+      activity: { runId: 'run-work-sidebar-sort-beta-1', seq: 1, version: 2, status: 'running', updatedAt: now - 20_000, pendingAsk: 0, pendingPermission: 0 } },
+    { ...tasks[4], id: 'work-sidebar-sort-gamma-1', title: 'Gamma 最近活跃', workspacePath: gamma, status: 'done', updatedAt: now - 1_000, createdAt: now - 60_000 },
+    { ...tasks[5], id: 'work-sidebar-sort-independent-1', title: '独立会话', workspacePath: null, status: 'running', updatedAt: now, createdAt: now - 60_000 }
+  ]
+  await seed(null, sortTasks)
+  await sidebar().getByRole('button', { name: '项目 / 搜索', exact: true }).click()
+  const projects = page.locator('.work-projects')
+  const projectSortButton = projects.getByRole('button', { name: '项目排序', exact: true })
+  await tab('项目').click()
+  const groupKeys = () => panel().locator('.work-sidebar__project-group').evaluateAll(elements => elements.map(el => el.getAttribute('data-project-key')))
+  const selectSidebarProjectSort = async (label: string): Promise<void> => {
+    await sidebar().getByRole('button', { name: '会话更多操作', exact: true }).click()
+    const menu = page.getByRole('menu', { name: '会话更多操作' })
+    const item = menu.getByRole('menuitem', { name: /项目排序/ })
+    await expect(item).toBeVisible()
+    await item.hover()
+    await page.getByRole('menuitem', { name: label, exact: true }).click()
+    await expect(menu).toHaveCount(0)
+  }
+
+  // 默认按名称排序，独立会话固定在末尾
+  await expect.poll(groupKeys).toEqual([alpha, beta, gamma, '__independent__'])
+  await expect(projectSortButton).toContainText('按名称')
+
+  // 按运行状态：运行中的 beta 最前，其余按最近活跃
+  await selectSidebarProjectSort('按运行状态')
+  await expect.poll(groupKeys).toEqual([beta, gamma, alpha, '__independent__'])
+  await expect(projectSortButton).toContainText('按运行状态')
+
+  // 按最近活跃：gamma > beta > alpha
+  await selectSidebarProjectSort('按最近活跃')
+  await expect.poll(groupKeys).toEqual([gamma, beta, alpha, '__independent__'])
+  await expect(projectSortButton).toContainText('按最近活跃')
+
+  // 按会话数量：alpha (3) > gamma (1, 较新) > beta (1)
+  await selectSidebarProjectSort('按会话数量')
+  await expect.poll(groupKeys).toEqual([alpha, gamma, beta, '__independent__'])
+  await expect(projectSortButton).toContainText('按会话数量')
+
+  // 从项目页切回按名称，侧栏实时同步
+  await projectSortButton.click()
+  await page.getByRole('menuitem', { name: '按名称', exact: true }).click()
+  await expect.poll(groupKeys).toEqual([alpha, beta, gamma, '__independent__'])
+})
+

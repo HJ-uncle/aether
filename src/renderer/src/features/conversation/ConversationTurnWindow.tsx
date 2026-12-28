@@ -223,6 +223,12 @@ export function ConversationTurnWindow<T extends ConversationWindowEntry = Conve
   // During follow, scroll events describe the previous height map. Anchor the
   // window to its end instead of chasing those coordinates through old turns.
   const atTail = followTail && !target
+  const atTailRef = useRef(atTail)
+  atTailRef.current = atTail
+  const virtualRef = useRef(virtual)
+  virtualRef.current = virtual
+  const rowsRef = useRef(rows)
+  rowsRef.current = rows
   const windowTop = atTail ? Math.max(0, total - viewport.height) : viewport.top
   const { start, end } = virtual ? conversationWindowRange(rows, windowTop, viewport.height) : { start: 0, end: items.length }
   const visible = useMemo(
@@ -261,10 +267,20 @@ export function ConversationTurnWindow<T extends ConversationWindowEntry = Conve
   const measure = useCallback((id: string, height: number): void => {
     if (height <= 0) return
     pendingHeightsRef.current.set(id, height)
+    const lastRow = rowsRef.current.at(-1)
+    if (virtualRef.current && atTailRef.current && lastRow && id === lastRow.id && Math.abs(height - lastRow.height) >= 0.5) {
+      // Keep the virtualized container height and tail scroll offset in sync
+      // before paint so a growing streaming turn's footer never clips or jumps
+      // behind a ResizeObserver -> rAF -> state lag.
+      const root = rootRef.current
+      const parent = scrollRef.current
+      if (root) root.style.height = `${lastRow.top + height}px`
+      if (parent && parent.clientHeight) parent.scrollTop = parent.scrollHeight
+    }
     if (!measureFrameRef.current) {
       measureFrameRef.current = requestAnimationFrame(flushPendingHeights)
     }
-  }, [flushPendingHeights])
+  }, [flushPendingHeights, scrollRef])
   useLayoutEffect(() => {
     if (!virtual) {
       if (measureFrameRef.current) {

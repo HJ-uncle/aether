@@ -28,7 +28,10 @@ import { sortSessionSidebarTasks } from '../sessions/sidebar-task'
 import { SESSION_TASK_PAGE_SIZE } from '../sessions/view-performance'
 import { WorkspacePathDialog } from '../workspace/WorkspacePathDialog'
 import { validSessionWorkspacePath } from '../workspace/workspace-history'
-import { buildProjectGroups, normalizeProjectPath, PROJECT_PREFERENCES_KEY, readProjectPreferences, type ProjectGroup as SharedProjectGroup } from './project-preferences'
+import {
+  buildProjectGroups, DEFAULT_PROJECT_SORT, isProjectSort, normalizeProjectPath,
+  PROJECT_PREFERENCES_KEY, PROJECT_SORT_OPTIONS, readProjectPreferences, type ProjectGroup as SharedProjectGroup
+} from './project-preferences'
 import { useProjectPreferences } from './useProjectPreferences'
 import { createDefaultProjectViewState, patchProjectViewState, readProjectViewState } from './project-view-state'
 import './projects.css'
@@ -130,9 +133,9 @@ export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, sour
   const searchRef = useRef<HTMLInputElement>(null)
   const allProjectsRef = useRef<HTMLButtonElement>(null)
   const independentRef = useRef<HTMLButtonElement>(null)
-  const groups = useMemo(() => buildProjectGroups(tasks, preferences, 'all', { includeRegistered: true }), [tasks, preferences])
-  const currentGroups = useMemo(() => buildProjectGroups(tasks, preferences, 'current', { includeRegistered: true }), [tasks, preferences])
-  const scopedGroups = useMemo(() => filter === 'archived' ? buildProjectGroups(tasks, preferences, 'archived', { includeRegistered: true }) : currentGroups, [tasks, preferences, filter, currentGroups])
+  const groups = useMemo(() => buildProjectGroups(tasks, preferences, 'all', { includeRegistered: true, ready }), [tasks, preferences, ready])
+  const currentGroups = useMemo(() => buildProjectGroups(tasks, preferences, 'current', { includeRegistered: true, ready }), [tasks, preferences, ready])
+  const scopedGroups = useMemo(() => filter === 'archived' ? buildProjectGroups(tasks, preferences, 'archived', { includeRegistered: true, ready }) : currentGroups, [tasks, preferences, filter, currentGroups, ready])
   const query = search.trim().toLocaleLowerCase()
   const titleQuery = searchMode === 'title' ? query : ''
   const filtered = useMemo(() => scopedGroups.flatMap((group): ProjectGroup[] => {
@@ -363,14 +366,14 @@ export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, sour
       }) }
   ] : []
 
-  return <section className="work-projects" aria-label="项目" data-detail={showContentSearchResults || (mobileDetail && (Boolean(selected) || showIndependent || showAllProjects)) || undefined} onKeyDown={event => {
+  return <section className="work-projects" aria-label="项目 / 搜索" data-detail={showContentSearchResults || (mobileDetail && (Boolean(selected) || showIndependent || showAllProjects)) || undefined} onKeyDown={event => {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f' && searchRef.current) {
       event.preventDefault(); event.stopPropagation(); searchRef.current.focus(); searchRef.current.select()
     }
   }}>
     <header className="work-projects__header">
       <div className="work-projects__heading">
-        <h1>项目</h1>
+        <h1>项目 / 搜索</h1>
         <p className="work-projects__summary">{groups.length} 个项目<span>·</span>{total} 项任务
           {independentTasks.length > 0 && <><span>·</span>{currentIndependent.length} 个独立会话</>}</p>
       </div>
@@ -431,8 +434,8 @@ export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, sour
             <button type="button" aria-label="已归档" aria-pressed={filter === 'archived'} onClick={() => setFilter('archived')}>已归档</button>
           </div>
           <Select ariaLabel="项目排序" title="项目排序" value={preferences.sort}
-            options={[{ value: 'recent', label: '最近更新' }, { value: 'name', label: '名称排序' }]}
-            onChange={value => persist({ sort: value === 'name' ? 'name' : 'recent' })} width={160}
+            options={PROJECT_SORT_OPTIONS.map(option => ({ value: option.value, label: option.label }))}
+            onChange={value => persist({ sort: isProjectSort(value) ? value : DEFAULT_PROJECT_SORT })} width={160}
             className="work-projects__sort" align="end" />
         </div>
         {filtered.length ? <ProjectNavigator items={navigation} selectedPath={showIndependent || showAllProjects ? null : selected?.path ?? null}

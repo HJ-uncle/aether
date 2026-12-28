@@ -1,7 +1,9 @@
-import { createServer, type Server } from 'node:http'
+import type { Session } from 'electron'
+import './protocol-schemes'
 import { randomBytes } from 'node:crypto'
 import { readFile, realpath, stat } from 'node:fs/promises'
-import { extname, isAbsolute, relative, resolve, sep } from 'node:path'
+import { basename, extname, isAbsolute, relative, resolve, sep } from 'node:path'
+import { WORKSPACE_PREVIEW_SCHEME } from '../shared/browser'
 import { assertAllowed } from './fs/file-service'
 
 const MIME: Record<string, string> = {
@@ -18,7 +20,11 @@ function within(root: string, path: string): boolean {
   return rel === '' || (!isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${sep}`))
 }
 
-interface PreviewEntry { server: Server; origin: string; token: string }
+interface PreviewEntry {
+  origin: string
+  root: string
+  access?: BrowserPreviewAccess
+}
 
 /** Issued only by the main process after checking the authenticated session.
  * This permission never enters the general desktop filesystem allow-list. */
@@ -28,14 +34,20 @@ export interface BrowserPreviewAccess {
   validate(): Promise<void>
 }
 
-function closePreview(entry: PreviewEntry): void {
-  entry.server.closeAllConnections()
-  if (entry.server.listening) entry.server.close()
+export interface BrowserPreviewAuthorization {
+  origin: string
+  file?: { path: string; name: string }
 }
 
-/** Short-lived workspace servers run scripts without exposing an unrestricted file:// origin. */
+// Multiple windows or test instances may share a persistent Electron session.
+// Dispatch by random origin through a single per-session protocol handler.
+const sessionRegistries = new WeakMap<Session, Set<BrowserPreviewServer>>()
+
+/** Serve workspace HTML previews over an isolated custom protocol without binding a local TCP port. */
 export class BrowserPreviewServer {
-  private servers = new Map<string, Promise<PreviewEntry>>()
+  private readonly entriesByKey = new Map<string, PreviewEntry>()
+  private readonly entriesByOrigin = new Map<string, PreviewEntry>()
+  private readonly attachedSessions = new Set<Session>()
   private disposed = false
 
   async open(filePath: string, workspaceRoot: string, access?: BrowserPreviewAccess): Promise<string> {
@@ -49,76 +61,136 @@ export class BrowserPreviewServer {
       throw new Error('请选择当前工作区中的 HTML 文件，应用项目请使用开发服务器地址')
     }
     const key = JSON.stringify([access?.key ?? null, root])
-    let pending = this.servers.get(key)
-    if (!pending) {
-      // Publish the promise before awaiting listen: simultaneous file opens
-      // must share one server so disposal cannot lose the earlier instance.
-      pending = this.start(root, access)
-      this.servers.set(key, pending)
-      const current = pending
-      void pending.catch(() => {
-        if (this.servers.get(key) === current) this.servers.delete(key)
-      })
+    let entry = this.entriesByKey.get(key)
+    if (!entry) {
+      const origin = `${WORKSPACE_PREVIEW_SCHEME}://${randomBytes(24).toString('hex')}`
+      entry = { origin, root, access }
+      this.entriesByKey.set(key, entry)
+      this.entriesByOrigin.set(origin, entry)
     }
-    const entry = await pending
     await access?.validate()
-    if (this.disposed) {
-      closePreview(entry)
-      throw new Error('网页预览服务已关闭')
-    }
-    return `${entry.origin}/${entry.token}/${relative(root, target).split(sep).map(encodeURIComponent).join('/')}`
+    if (this.disposed) throw new Error('网页预览服务已关闭')
+    return `${entry.origin}/${relative(root, target).split(sep).map(encodeURIComponent).join('/')}`
   }
 
-  private async start(root: string, access?: BrowserPreviewAccess): Promise<PreviewEntry> {
-      const token = randomBytes(24).toString('hex')
-      const cookieName = `aether_preview_${token.slice(0, 12)}`
-      const server = createServer((request, response) => {
-        void (async () => {
-          if (this.disposed) { response.writeHead(503); response.end('Preview closed'); return }
-          if (!['GET', 'HEAD'].includes(request.method ?? '')) { response.writeHead(405); response.end(); return }
-          const raw = request.url ?? '/'
-          const url = new URL(raw, 'http://preview.invalid')
-          const prefix = `/${token}/`
-          const capabilityUrl = url.pathname.startsWith(prefix)
-          const cookies = (request.headers.cookie ?? '').split(';').map(value => value.trim())
-          if (!capabilityUrl && !cookies.includes(`${cookieName}=${token}`)) { response.writeHead(404); response.end('Not found'); return }
-          const path = decodeURIComponent(url.pathname.slice(capabilityUrl ? prefix.length : 1))
-          if (path.includes('\0')) {
-            response.writeHead(403); response.end('Forbidden'); return
+  attach(browserSession: Session): void {
+    if (this.disposed || this.attachedSessions.has(browserSession) || typeof browserSession.protocol?.handle !== 'function') return
+    let registry = sessionRegistries.get(browserSession)
+    if (!registry) {
+      registry = new Set()
+      sessionRegistries.set(browserSession, registry)
+      browserSession.protocol.handle(WORKSPACE_PREVIEW_SCHEME, request => {
+        try {
+          const parsed = new URL(request.url)
+          const origin = `${parsed.protocol}//${parsed.host}`
+          for (const candidate of registry!) {
+            if (candidate.ownsOrigin(origin)) return candidate.respond(request)
           }
-          await access?.validate()
-          const requested = resolve(root, path)
-          if (!within(root, requested)) { response.writeHead(403); response.end('Forbidden'); return }
-          const candidate = await realpath(access ? requested : assertAllowed(requested))
-          if (!within(root, candidate)) { response.writeHead(403); response.end('Forbidden'); return }
-          const info = await stat(candidate)
-          if (!info.isFile() || info.size > 32 * 1024 * 1024) { response.writeHead(413); response.end('File unavailable'); return }
-          const content = request.method === 'HEAD' ? undefined : await readFile(candidate)
-          // A session can be rebound or deleted while disk IO is pending.
-          // Never send headers or bytes until the owning binding is rechecked.
-          await access?.validate()
-          response.writeHead(200, { 'Content-Type': MIME[extname(candidate).toLowerCase()] ?? 'application/octet-stream',
-            'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
-            // Root-relative resources need the same capability after the initial
-            // token URL. HttpOnly keeps the capability out of page JavaScript.
-            ...(capabilityUrl ? { 'Set-Cookie': `${cookieName}=${token}; Path=/; HttpOnly; SameSite=Strict` } : {}) })
-          response.end(content)
-        })().catch(() => { if (!response.headersSent) response.writeHead(404); response.end('File unavailable') })
+        } catch { /* fall through to 404 */ }
+        return new Response('Not found', { status: 404 })
       })
-      await new Promise<void>((done, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', done) })
-      const address = server.address()
-      if (!address || typeof address === 'string') { server.close(); throw new Error('无法启动本地网页预览') }
-      const entry = { server, origin: `http://127.0.0.1:${address.port}`, token }
-      // listen may finish after the window was closed; a late server must
-      // never outlive the owning browser surface.
-      if (this.disposed) { closePreview(entry); throw new Error('网页预览服务已关闭') }
-      return entry
+    }
+    registry.add(this)
+    this.attachedSessions.add(browserSession)
+  }
+
+  ownsOrigin(origin: string): boolean {
+    return !this.disposed && this.entriesByOrigin.has(origin)
+  }
+
+  normalize(input: string, allowedOrigin: string): string {
+    const url = new URL(input.trim())
+    const origin = `${url.protocol}//${url.host}`
+    const entry = this.entriesByOrigin.get(allowedOrigin)
+    if (this.disposed || url.protocol !== `${WORKSPACE_PREVIEW_SCHEME}:` || origin !== allowedOrigin || !entry
+      || url.username || url.password) {
+      throw new Error('本地预览地址不属于当前工作区')
+    }
+    const decoded = decodeURIComponent(url.pathname.slice(1))
+    if (decoded.includes('\0') || !within(entry.root, resolve(entry.root, decoded))) {
+      throw new Error('本地预览路径超出工作区范围')
+    }
+    return url.href
+  }
+
+  resolveDisplayInfo(input: string): { path: string; name: string } | undefined {
+    try {
+      const url = new URL(input.trim())
+      if (this.disposed || url.protocol !== `${WORKSPACE_PREVIEW_SCHEME}:`) return undefined
+      const entry = this.entriesByOrigin.get(`${url.protocol}//${url.host}`)
+      if (!entry) return undefined
+      const decoded = decodeURIComponent(url.pathname.slice(1))
+      if (!decoded || decoded.includes('\0')) return undefined
+      const requested = resolve(entry.root, decoded)
+      if (!within(entry.root, requested)) return undefined
+      return { path: requested, name: basename(requested) }
+    } catch {
+      return undefined
+    }
+  }
+
+  authorize(input: string): BrowserPreviewAuthorization | undefined {
+    try {
+      const url = new URL(input.trim())
+      if (this.disposed || url.protocol !== `${WORKSPACE_PREVIEW_SCHEME}:`) return undefined
+      const origin = `${url.protocol}//${url.host}`
+      if (!this.entriesByOrigin.has(origin)) return undefined
+      this.normalize(input, origin)
+      return { origin, file: this.resolveDisplayInfo(input) }
+    } catch {
+      return undefined
+    }
+  }
+
+  async respond(request: Request): Promise<Response> {
+    try {
+      if (this.disposed) return new Response('Preview closed', { status: 503 })
+      if (!['GET', 'HEAD'].includes(request.method)) return new Response(null, { status: 405 })
+      const url = new URL(request.url)
+      if (url.protocol !== `${WORKSPACE_PREVIEW_SCHEME}:`) return new Response('Not found', { status: 404 })
+      const entry = this.entriesByOrigin.get(`${url.protocol}//${url.host}`)
+      if (!entry) return new Response('Not found', { status: 404 })
+      const path = decodeURIComponent(url.pathname.slice(1))
+      if (path.includes('\0')) return new Response('Forbidden', { status: 403 })
+      await entry.access?.validate()
+      const requested = resolve(entry.root, path)
+      if (!within(entry.root, requested)) return new Response('Forbidden', { status: 403 })
+      const candidate = await realpath(entry.access ? requested : assertAllowed(requested))
+      if (!within(entry.root, candidate)) return new Response('Forbidden', { status: 403 })
+      const info = await stat(candidate)
+      if (!info.isFile() || info.size > 32 * 1024 * 1024) return new Response('File unavailable', { status: 413 })
+      const content = request.method === 'HEAD' ? undefined : await readFile(candidate)
+      // A session can be rebound or deleted while disk IO is pending.
+      // Never send headers or bytes until the owning binding is rechecked.
+      await entry.access?.validate()
+      if (this.disposed || !this.entriesByOrigin.has(entry.origin)) return new Response('Preview closed', { status: 503 })
+      return new Response(content ? Uint8Array.from(content) : null, {
+        status: 200,
+        headers: {
+          'Content-Type': MIME[extname(candidate).toLowerCase()] ?? 'application/octet-stream',
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+          'Referrer-Policy': 'no-referrer'
+        }
+      })
+    } catch {
+      return new Response('File unavailable', { status: 404 })
+    }
   }
 
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
-    for (const pending of this.servers.values()) void pending.then(closePreview, () => {})
-    this.servers.clear()
+    this.entriesByKey.clear()
+    this.entriesByOrigin.clear()
+    for (const browserSession of this.attachedSessions) {
+      const registry = sessionRegistries.get(browserSession)
+      registry?.delete(this)
+      if (registry && registry.size === 0) {
+        sessionRegistries.delete(browserSession)
+        try { browserSession.protocol.unhandle(WORKSPACE_PREVIEW_SCHEME) } catch { /* ignore destroyed session */ }
+      }
+    }
+    this.attachedSessions.clear()
   }
 }

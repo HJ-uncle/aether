@@ -1872,7 +1872,7 @@ function ComposerView({
               runId={controller.workspaceRunId} draft={home || controller.activeTask?.status === 'draft'}
               ready={controller.ready} active={true} remote={controller.remote}
               onNewWorkspace={onNewWorkspace}
-              selection={home || controller.activeTask?.status === 'draft' ? {
+              selection={home || (controller.activeTask?.status === 'draft' && !controller.pendingInitialStart) ? {
                 history: controller.workspaceHistory,
                 busy: controller.workspaceSelectionBusy,
                 reason: controller.workspaceSelectionReason,

@@ -18,6 +18,7 @@ import { workspaceManager } from '../workspace/index.js'
 import { withFileLocks } from '../shared/file-version.js'
 import { listKnowledgeBases, getDocument, searchChunks, addDocument, updateDocument } from '../storage/knowledge/kb-repo.js'
 import { listServers } from '../storage/mcp/mcp-config.js'
+import { resolvePluginManagedMcpHeaders } from './capability-bundle.js'
 import { HTTPMCPClient } from '../tools/mcp/client.js'
 import { extensionPolicy } from '../security/tool-policy.js'
 import type { AgentContext, Message } from '../core/agent-context/types.js'
@@ -420,7 +421,8 @@ async function dispatch(access: CapabilityAccess, tenantId: string, call: Capabi
       if (denied) throw new PluginError('PLUGIN_FORBIDDEN', denied.output, 403)
       const server = listServers(project()).find(server => server.enabled && server.id === input.serverId)
       if (!server) throw new PluginError('PLUGIN_FORBIDDEN', 'MCP 服务未启用', 403)
-      const client = new HTTPMCPClient(server, ctx)
+      const headers = resolvePluginManagedMcpHeaders(tenantId, server)
+      const client = new HTTPMCPClient({ ...server, headers }, ctx)
       try { return { tools: (await client.listTools(signal)).filter(tool => !server.disabledTools?.includes(tool.name)).map(tool => ({ name: tool.name, description: tool.description, inputSchema: tool.inputSchema })) } }
       catch { throw new PluginError('PLUGIN_MCP_FAILED', 'MCP 工具列表读取失败，请检查服务状态', 502) }
       finally { await client.disconnect().catch(() => undefined) }
@@ -431,7 +433,8 @@ async function dispatch(access: CapabilityAccess, tenantId: string, call: Capabi
       if (denied) throw new PluginError('PLUGIN_FORBIDDEN', denied.output, 403)
       const server = listServers(project()).find(server => server.enabled && server.id === input.serverId)
       if (!server || server.disabledTools?.includes(input.tool)) throw new PluginError('PLUGIN_FORBIDDEN', 'MCP 服务或工具未启用', 403)
-      const client = new HTTPMCPClient(server, ctx)
+      const headers = resolvePluginManagedMcpHeaders(tenantId, server)
+      const client = new HTTPMCPClient({ ...server, headers }, ctx)
       try { return { output: await client.callTool(input.tool, input.arguments, signal) } }
       catch { throw new PluginError('PLUGIN_MCP_FAILED', 'MCP 调用失败，请检查服务状态', 502) }
       finally { await client.disconnect().catch(() => undefined) }

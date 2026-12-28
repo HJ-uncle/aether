@@ -87,4 +87,32 @@ describe('self-contained plugin project runner', () => {
     expect(result.code === 0, result.stderr).toBe(accepted)
     if (accepted) expect(result.stdout).toContain('1 business cases passed')
   })
+
+  it('supports .ts entries and skips declarative http tools with clear summary', async () => {
+    const directory = path.join(root, 'ts-http-project')
+    createPluginProject(directory, 'json-tool')
+    const manifest = JSON.parse(fs.readFileSync(path.join(directory, 'aether-plugin.json'), 'utf8'))
+    manifest.network = { allowHosts: ['example.com'] }
+    manifest.tools[0].entry = 'main.ts'
+    manifest.tools.push({
+      name: 'remote_fetch',
+      description: 'Fetch remote JSON',
+      kind: 'http',
+      http: { method: 'GET', urlTemplate: 'https://example.com/data' },
+      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    })
+    fs.writeFileSync(path.join(directory, 'aether-plugin.json'), JSON.stringify(manifest, null, 2))
+    fs.writeFileSync(path.join(directory, 'main.ts'), `let raw='';for await(const c of process.stdin)raw+=c;const {args}=JSON.parse(raw) as {args:{text:string}};console.log(JSON.stringify({result:{ok:args.text.trim()}}))`)
+    fs.writeFileSync(path.join(directory, 'examples/cases.json'), JSON.stringify({
+      cases: [
+        { name: 'ts-case', tool: 'normalize_text', args: { text: ' hello ' }, expected: { ok: 'hello' } },
+        { name: 'http-case', tool: 'remote_fetch', args: {}, expected: { skipped: true } },
+      ],
+    }))
+    const result = await run(directory)
+    expect(result.code, result.stderr).toBe(0)
+    expect(result.stdout).toContain('PASS ts-case')
+    expect(result.stdout).toContain('SKIP http-case')
+    expect(result.stdout).toContain('1 business cases passed, 1 skipped')
+  })
 })

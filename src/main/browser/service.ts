@@ -2,12 +2,14 @@ import { app, BrowserWindow, nativeImage, session, WebContentsView } from 'elect
 import type { Session } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
-import type {
-  BrowserAction, BrowserBoundsInput, BrowserClickInteraction, BrowserConsoleEntry, BrowserContext, BrowserCreateInput,
-  BrowserElement, BrowserEvent, BrowserExecutionIdentity, BrowserExternalChannel, BrowserLocalFileContent, BrowserLocalFileInfo, BrowserReadKind, BrowserScreenshot,
-  BrowserSettings, BrowserSnapshot, BrowserSurfaceOwner, BrowserTabPresentation, BrowserTabState, BrowserToolRequest, BrowserToolResult, BrowserUnavailableSnapshot,
-  ChromeCookieSyncRequest, ChromeCookieSyncResult, ChromeCookieSyncStatus, ExternalBrowserLaunchCommand, ExternalBrowserStatus
+import {
+  WORKSPACE_PREVIEW_SCHEME,
+  type BrowserAction, type BrowserBoundsInput, type BrowserClickInteraction, type BrowserConsoleEntry, type BrowserContext, type BrowserCreateInput,
+  type BrowserElement, type BrowserEvent, type BrowserExecutionIdentity, type BrowserExternalChannel, type BrowserLocalFileContent, type BrowserLocalFileInfo, type BrowserReadKind, type BrowserScreenshot,
+  type BrowserSettings, type BrowserSnapshot, type BrowserSurfaceOwner, type BrowserTabPresentation, type BrowserTabState, type BrowserToolRequest, type BrowserToolResult, type BrowserUnavailableSnapshot,
+  type ChromeCookieSyncRequest, type ChromeCookieSyncResult, type ChromeCookieSyncStatus, type ExternalBrowserLaunchCommand, type ExternalBrowserStatus
 } from '../../shared/browser'
+import type { BrowserPreviewAuthorization, BrowserPreviewServer } from '../browser-preview'
 import { BrowserSettingsStore } from './settings'
 import { ExternalBrowserBackend } from './external-backend'
 import { ChromeExtensionCookieSync } from './chrome-extension-sync'
@@ -45,6 +47,7 @@ interface BrowserEntry {
   queue: Promise<unknown>
   logId: number
   localFile?: LocalBrowserGrant
+  previewOrigin?: string
   localDirectory?: { grant: LocalDirectoryGrant; history: string[]; index: number }
 }
 
@@ -193,7 +196,8 @@ export class BrowserService {
   private disposed = false
 
   constructor(private readonly getWindow: () => BrowserWindow | undefined, private readonly emit: (event: BrowserEvent) => void,
-    private readonly workspacePreview?: (context: BrowserContext, url: string) => Promise<string | undefined>) {
+    private readonly workspacePreview?: (context: BrowserContext, url: string) => Promise<string | undefined>,
+    private readonly previewServer?: BrowserPreviewServer) {
     void this.chromeSync.ensureStarted().catch(() => undefined)
   }
 
@@ -252,20 +256,23 @@ export class BrowserService {
     return this.chromeSync.getExtensionDir()
   }
 
-  chromeSyncOpenExtensionsPage(): boolean {
+  chromeSyncOpenExtensionsPage(browser?: 'chrome' | 'msedge'): {
+    openedChrome: boolean
+    extensionsUrl: string
+  } {
     try {
       this.chromeSync.registerNativeHost()
     } catch {
       /* ignore if host exe missing in dev */
     }
     void this.chromeSync.ensureStarted().catch(() => undefined)
-    return this.chromeSync.openChromeExtensionsPage()
+    return this.chromeSync.openChromeExtensionsPage(browser)
   }
 
   private reloadTabsMatchingDomains(domains: readonly string[]): void {
     const normalized = domains.map((d) => d.trim().toLowerCase().replace(/^\.+/, '')).filter(Boolean)
     for (const entry of this.tabs.values()) {
-      if (entry.state.localFile || entry.state.pluginPage || entry.view.webContents.isDestroyed()) continue
+      if (entry.state.localFile || entry.state.previewFile || entry.state.pluginPage || entry.view.webContents.isDestroyed()) continue
       if (normalized.length === 0) {
         entry.view.webContents.reloadIgnoringCache()
         continue
@@ -290,7 +297,8 @@ export class BrowserService {
 
   async create(input: BrowserCreateInput = {}, pendingEngine?: BrowserConnectInput['expectedEngine'], onCreated?: () => void,
     presentation?: BrowserTabPresentation, authorizedLocalFile?: LocalBrowserGrant, userLocalFile?: BrowserLocalFileInfo,
-    localPresentationEngine?: BrowserConnectInput['expectedEngine'], localDirectory?: BrowserEntry['localDirectory']): Promise<BrowserTabState> {
+    localPresentationEngine?: BrowserConnectInput['expectedEngine'], localDirectory?: BrowserEntry['localDirectory'],
+    authorizedPreview?: BrowserPreviewAuthorization): Promise<BrowserTabState> {
     if (this.disposed) throw new Error('浏览器服务已关闭')
     const owner = this.getWindow()
     if (!owner || owner.isDestroyed()) throw new Error('编辑器窗口尚未就绪')
@@ -309,7 +317,11 @@ export class BrowserService {
     if (isLocalFileUrl(requestedUrl) && pendingEngine?.mode === 'remote') throw new Error('远端会话不能通过文件地址访问本机文件')
     // Capabilities are supplied only by main-process duplication or explicit user-file authorization.
     const localFile = authorizedLocalFile ?? (!userLocalFile && isLocalFileUrl(requestedUrl) ? await this.localFiles.open(requestedUrl) : undefined)
-    const url = localFile?.url ?? (userLocalFile ? this.localFiles.fileUrl(userLocalFile) : normalizeBrowserUrl(requestedUrl))
+    const preview = !localFile && !userLocalFile ? authorizedPreview : undefined
+    const previewUrl = preview
+      ? (this.previewServer ? this.previewServer.normalize(requestedUrl, preview.origin) : requestedUrl)
+      : undefined
+    const url = localFile?.url ?? (userLocalFile ? this.localFiles.fileUrl(userLocalFile) : previewUrl ?? normalizeBrowserUrl(requestedUrl))
     // Registration may have finished during file authorization, before the
     // new native entry existed for rememberPresentation to update.
     presentation ??= this.presentations.get(context)
@@ -320,6 +332,7 @@ export class BrowserService {
       if (!owner?.localFile) return false
       try { this.localFiles.normalize(target, owner.localFile); return true } catch { return false }
     })
+    if (!localFile && !userLocalFile && this.previewServer) this.previewServer.attach(browserSession)
     this.configureSession(browserSession)
     const view = new WebContentsView({ webPreferences: {
       session: browserSession, sandbox: true, contextIsolation: true, nodeIntegration: false,
@@ -327,15 +340,16 @@ export class BrowserService {
       spellcheck: false, backgroundThrottling: false, safeDialogs: true
     } })
     const entry: BrowserEntry = {
-      owner, view, localFile, localDirectory, pendingEngine: !context && pendingEngine ? structuredClone(pendingEngine) : undefined,
+      owner, view, localFile, previewOrigin: preview?.origin, localDirectory, pendingEngine: !context && pendingEngine ? structuredClone(pendingEngine) : undefined,
       localPresentationEngine: userLocalFile && localPresentationEngine ? structuredClone(localPresentationEngine) : undefined,
       visible: false, layoutVersion: 0, bounds: { x: 0, y: 0, width: 800, height: 600 }, emulationScale: 1, console: [],
       network: new BrowserNetworkCollector(async (method, params) => { await this.ensureInitialized(entry); await this.debugger(entry); return this.command(entry, method, params) }),
       networkInterrupted: false, initialization: Promise.resolve(), initializationState: 'starting', navigationVersion: 0, closed: new AbortController(), refs: new Map(),
       queue: Promise.resolve(), logId: 0, visibilityWaiters: new Map(),
-      state: { tabId: randomUUID(), url, title: userLocalFile?.name ?? '浏览器', loading: true, canGoBack: false, canGoForward: false,
+      state: { tabId: randomUUID(), url, title: userLocalFile?.name ?? preview?.file?.name ?? '浏览器', loading: true, canGoBack: false, canGoForward: false,
         zoomFactor: settings.zoomFactor, viewport: settings.defaultViewport, navigationId: 0, ...(context ? { context } : {}),
-        ...(presentation ? { presentation } : {}), ...(userLocalFile ? { localFile: { ...userLocalFile } } : {}) }
+        ...(presentation ? { presentation } : {}), ...(userLocalFile ? { localFile: { ...userLocalFile } } : {}),
+        ...(preview?.file ? { previewFile: { ...preview.file } } : {}) }
     }
     this.tabs.set(entry.state.tabId, entry)
     onCreated?.()
@@ -418,10 +432,13 @@ export class BrowserService {
     const original = this.state(source)
     const localFile = source.localFile && original.url.startsWith(`${source.localFile.origin}/`)
       ? this.localFiles.duplicate(original.url, source.localFile) : undefined
+    const preview = source.previewOrigin && original.url.startsWith(`${source.previewOrigin}/`)
+      ? (this.previewServer?.authorize(original.url) ?? { origin: source.previewOrigin, file: original.previewFile ? { ...original.previewFile } : undefined })
+      : undefined
     try {
       const copy = await this.create({ url: original.url, context: original.context }, source.pendingEngine,
         undefined, original.presentation, localFile, original.localFile, source.localPresentationEngine,
-        source.localDirectory ? structuredClone(source.localDirectory) : undefined)
+        source.localDirectory ? structuredClone(source.localDirectory) : undefined, preview)
       await this.action({ tabId: copy.tabId, action: 'viewport', viewport: original.viewport })
       return await this.action({ tabId: copy.tabId, action: 'zoom', zoomFactor: original.zoomFactor })
     } catch (error) {
@@ -861,7 +878,9 @@ export class BrowserService {
       if (request.action === 'open') {
         const url = request.url === undefined ? undefined : await this.workspacePreview?.(context, request.url)
         assertConnection()
-        const tab = await this.create({ url: url ?? request.url, context }, undefined, () => { dispatched = true })
+        const authorizedPreview = url ? this.previewServer?.authorize(url) ?? (url.startsWith(`${WORKSPACE_PREVIEW_SCHEME}:`) ? { origin: `${WORKSPACE_PREVIEW_SCHEME}://${new URL(url).host}` } : undefined) : undefined
+        const tab = await this.create({ url: url ?? request.url, context }, undefined, () => { dispatched = true },
+          undefined, undefined, undefined, undefined, undefined, authorizedPreview)
         assertConnection()
         return tab.error ? { success: false, output: tab, error: tab.error, metadata: metadata(false) } : { success: true, output: tab, metadata: metadata(true) }
       }
@@ -1055,8 +1074,14 @@ export class BrowserService {
     wc.setWindowOpenHandler(({ url }) => {
       // Keep popup ownership explicit, including the AI session that opened the parent.
       try {
-        const target = normalizeBrowserUrl(url)
-        this.create({ url: target, context: entry.state.context }, entry.pendingEngine, undefined, entry.state.presentation).catch((error: unknown) => this.log(entry, 'error', browserError(error)))
+        const samePreview = entry.previewOrigin && url.startsWith(`${entry.previewOrigin}/`)
+          ? (this.previewServer?.authorize(url) ?? { origin: entry.previewOrigin })
+          : undefined
+        const target = samePreview
+          ? (this.previewServer ? this.previewServer.normalize(url, samePreview.origin) : url)
+          : normalizeBrowserUrl(url)
+        this.create({ url: target, context: entry.state.context }, entry.pendingEngine, undefined, entry.state.presentation,
+          undefined, undefined, undefined, undefined, samePreview).catch((error: unknown) => this.log(entry, 'error', browserError(error)))
       } catch (error) { this.log(entry, 'warning', browserError(error)) }
       return { action: 'deny' }
     })
@@ -1065,6 +1090,7 @@ export class BrowserService {
       if (entry.state.localFile && url === 'about:blank') return
       entry.state.url = url
       entry.state.error = undefined
+      this.refreshPreviewFileInfo(entry, url)
       if (!inPlace) {
         // A top-level document gets a fresh console/network timeline. Same-
         // document hash/history changes keep the current page diagnostics.
@@ -1072,7 +1098,7 @@ export class BrowserService {
         entry.refs.clear()
         entry.console.length = 0
         entry.network.beginNavigation(entry.state.navigationId, url)
-        entry.state.title = entry.state.localFile?.name ?? '加载中…'
+        entry.state.title = entry.state.localFile?.name ?? entry.state.previewFile?.name ?? '加载中…'
       }
       this.changed(entry)
     })
@@ -1080,24 +1106,26 @@ export class BrowserService {
       if (entry.state.localFile && url === 'about:blank') return
       entry.state.url = url
       this.refreshLocalFileInfo(entry, url)
+      this.refreshPreviewFileInfo(entry, url)
       this.changed(entry)
     })
     wc.on('did-navigate-in-page', (_event, url, mainFrame) => {
       if (mainFrame && !(entry.state.localFile && url === 'about:blank')) {
         entry.state.url = url
         this.refreshLocalFileInfo(entry, url)
+        this.refreshPreviewFileInfo(entry, url)
         this.changed(entry)
       }
     })
     wc.on('page-title-updated', (_event, title) => {
       if (entry.state.localFile && (!entry.localFile || wc.getURL() === 'about:blank')) return
-      entry.state.title = title || entry.state.localFile?.name || '浏览器'; this.changed(entry)
+      entry.state.title = this.resolveEntryTitle(entry, title); this.changed(entry)
     })
     wc.on('did-start-loading', () => this.changed(entry))
     wc.on('did-stop-loading', () => {
       if (!wc.isDestroyed()) {
         entry.state.title = entry.state.localFile && (!entry.localFile || wc.getURL() === 'about:blank')
-          ? entry.state.localFile.name : wc.getTitle() || entry.state.localFile?.name || (wc.getURL() === 'about:blank' ? '新标签页' : '浏览器')
+          ? entry.state.localFile.name : this.resolveEntryTitle(entry, wc.getTitle())
         this.changed(entry)
       }
     })
@@ -1212,7 +1240,33 @@ export class BrowserService {
 
   private normalizeEntryUrl(entry: BrowserEntry, url: string): string {
     if (entry.state.localFile && !url.startsWith('aether-local:')) throw new Error('请在新标签中打开网页，本地预览仅访问已授权目录')
-    return entry.localFile && url.startsWith('aether-local:') ? this.localFiles.normalize(url, entry.localFile) : normalizeBrowserUrl(url)
+    if (entry.localFile && url.startsWith('aether-local:')) return this.localFiles.normalize(url, entry.localFile)
+    if (entry.previewOrigin && url.startsWith(`${WORKSPACE_PREVIEW_SCHEME}:`)) {
+      if (this.previewServer) return this.previewServer.normalize(url, entry.previewOrigin)
+      const parsed = new URL(url.trim())
+      if (`${parsed.protocol}//${parsed.host}` !== entry.previewOrigin) throw new Error('本地预览地址不属于当前工作区')
+      return parsed.href
+    }
+    return normalizeBrowserUrl(url)
+  }
+
+  private refreshPreviewFileInfo(entry: BrowserEntry, url: string): void {
+    if (!entry.previewOrigin) return
+    if (url.startsWith(`${entry.previewOrigin}/`)) {
+      entry.state.previewFile = this.previewServer?.resolveDisplayInfo(url) ?? entry.state.previewFile
+    } else if (url !== 'about:blank') {
+      entry.state.previewFile = undefined
+    }
+  }
+
+  private resolveEntryTitle(entry: BrowserEntry, rawTitle?: string): string {
+    const title = rawTitle?.trim() ?? ''
+    const previewName = entry.state.previewFile?.name
+    if (previewName && (!title || title === entry.state.url || title.startsWith(`${WORKSPACE_PREVIEW_SCHEME}://`)
+      || title === entry.state.url.replace(new RegExp(`^${WORKSPACE_PREVIEW_SCHEME}://`, 'i'), ''))) {
+      return previewName
+    }
+    return title || entry.state.localFile?.name || previewName || (entry.state.url === 'about:blank' ? '新标签页' : '浏览器')
   }
 
   private refreshLocalFileInfo(entry: BrowserEntry, url: string): void {

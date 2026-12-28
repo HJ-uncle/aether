@@ -1178,7 +1178,7 @@ export class EngineHost extends EventEmitter {
       })
 
       if (!res.ok || !res.body) {
-        const envelope = await res.json().catch(() => ({})) as { code?: number; message?: string }
+        const envelope = await res.json().catch(() => ({})) as { code?: number; message?: string; data?: unknown }
         if (res.status === 409 && envelope.code === 40902) {
           this.emit('stream', { streamId, type: 'snapshot-required', reason: 'retention-gap' } satisfies StreamEvent)
           return
@@ -1189,7 +1189,8 @@ export class EngineHost extends EventEmitter {
         const message = envelope.message || `引擎流式请求失败：HTTP ${res.status}`
         this.emit('stream', { streamId, type: 'error', status: res.status, code: envelope.code,
           message: safeRequestId ? `${message}\n引擎响应请求 ID：${safeRequestId}` : message,
-          requestRejected: isExplicitRequestRejection(res.status, envelope.code) } satisfies StreamEvent)
+          requestRejected: isExplicitRequestRejection(res.status, envelope.code),
+          ...(envelope.data !== undefined ? { data: envelope.data } : {}) } satisfies StreamEvent)
         return
       }
 
@@ -1200,15 +1201,18 @@ export class EngineHost extends EventEmitter {
         const text = await res.text()
         let message = `引擎返回了非流式响应（HTTP ${res.status}）`
         let code: number | undefined
+        let data: unknown
         try {
-          const envelope = JSON.parse(text) as { code?: number; message?: string }
+          const envelope = JSON.parse(text) as { code?: number; message?: string; data?: unknown }
           if (envelope.message) message = envelope.message
           if (typeof envelope.code === 'number') code = envelope.code
+          if (envelope.data !== undefined) data = envelope.data
         } catch {
           if (text) message = text.slice(0, 500)
         }
         this.emit('stream', { streamId, type: 'error', status: res.status, code, message,
-          requestRejected: isExplicitRequestRejection(res.status, code) } satisfies StreamEvent)
+          requestRejected: isExplicitRequestRejection(res.status, code),
+          ...(data !== undefined ? { data } : {}) } satisfies StreamEvent)
         return
       }
 

@@ -401,7 +401,16 @@ test('verifyChromeCookieSyncAssets validates packaged native host and unpacked e
   assert.throws(() => verifyChromeCookieSyncAssets(directory), /Missing packaged native host/)
   write('resources/chrome-cookie-host.exe', 'MZ')
   assert.throws(() => verifyChromeCookieSyncAssets(directory), /Missing packaged extension file/)
-  for (const file of ['manifest.json', 'background.js', 'popup.html', 'popup.js']) {
+  for (const file of [
+    'manifest.json',
+    'background.js',
+    'popup.html',
+    'popup.js',
+    'icons/icon-16.png',
+    'icons/icon-32.png',
+    'icons/icon-48.png',
+    'icons/icon-128.png'
+  ]) {
     write(`resources/extensions/chrome-cookie-sync/${file}`, '{}')
   }
   verifyChromeCookieSyncAssets(directory)

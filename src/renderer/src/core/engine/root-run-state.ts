@@ -1,6 +1,7 @@
 import { normalizeImageBatch, normalizeRootRunActivity, normalizeRootRunCompaction, normalizeRootRunRequestConfig, type RootRun, type RootRunStatus } from '@shared/root-run'
 import type { ChatMessage } from './useChat'
 import { normalizeRunPending } from './pending'
+import { commandJobActive } from './command-job-state'
 import { mergeContinuationAssistantSegments } from './chat-timeline'
 
 const statuses: RootRunStatus[] = ['running', 'waiting', 'succeeded', 'failed', 'cancelled', 'interrupted']
@@ -343,7 +344,14 @@ export function applyRootRun(
           hidden: tool.name === 'ask_user' ? true : undefined
         }
         if (interaction?.status === 'answered' && tool.hidden) return { ...tool, hidden: tool.name === 'ask_user' ? true : undefined }
-        if (tool.subagent || tool.commandJob) return tool
+        if (tool.subagent) return tool
+        if (tool.commandJob) {
+          if (tool.commandJob.background === false && commandJobActive(tool.commandJob) && run.status !== 'running' && run.status !== 'waiting') {
+            const settled = run.status === 'cancelled' ? 'cancelled' as const : 'interrupted' as const
+            return { ...tool, state: settled, commandJob: { ...tool.commandJob, status: settled } }
+          }
+          return tool
+        }
         const deferred = deferredIds.has(tool.id) || tool.state === 'waiting' && tool.metadata?.deferred === true
         if (deferred && run.status !== 'running' && (tool.state === 'waiting' || tool.state === 'unknown')) return {
           ...tool,

@@ -30,7 +30,7 @@ export type NavigationGroup = 'work' | 'capabilities' | 'system'
 
 export const NAVIGATION: Array<{ id: Page; label: string; icon: IconName; group: NavigationGroup }> = [
   { id: 'home', label: '工作台', icon: 'dashboard', group: 'work' },
-  { id: 'projects', label: '项目', icon: 'folder-outline', group: 'work' },
+  { id: 'projects', label: '项目 / 搜索', icon: 'folder-outline', group: 'work' },
   // capabilities 与 system 组不再常驻主导航，统一与“设置”收纳在侧栏底部「更多」上滑卡片中。
   { id: 'agents', label: 'Agent', icon: 'account-outline', group: 'capabilities' },
   { id: 'skills', label: 'Skill', icon: 'book-open', group: 'capabilities' },

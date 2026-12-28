@@ -4,7 +4,7 @@ import type { CommandJobSnapshot } from '@shared/command-job'
 import { request as engineRequest } from './client'
 import type { EngineRequestInput } from '@shared/ipc'
 import type { CommandJobOutput } from '@shared/command-job'
-import { emptyCommandOutput, mergeCommandJob, mergeCommandOutput, normalizeCommandJob, sameCommandOwner, type CommandOutputState } from './command-job-state'
+import { commandJobActive, emptyCommandOutput, mergeCommandJob, mergeCommandOutput, normalizeCommandJob, sameCommandOwner, type CommandOutputState } from './command-job-state'
 
 export interface CommandJobView { job: CommandJobSnapshot; output: CommandOutputState }
 const jobs = new Map<string, CommandJobView>()
@@ -18,6 +18,7 @@ const listings = new Map<string, Promise<void>>()
 const activeSessions = new Map<string, string>()
 const sessionLru = new Map<string, true>()
 const deletedJobs = new Set<string>()
+const optimisticJobs = new Set<string>()
 const sessionEpochs = new Map<string, object>()
 const LIST_TTL_MS = 1000
 const SESSION_CACHE_LIMIT = 6
@@ -46,7 +47,7 @@ function clearSessionCache(sessionId: string): void {
     sessionLru.delete(sessionId)
   }
   const prefix = JSON.stringify([sessionId]).slice(0, -1) + ','
-  for (const [id, view] of jobs) if (view.job.sessionId === sessionId) { jobs.delete(id); dropOutput(id); notifyJob(id) }
+  for (const [id, view] of jobs) if (view.job.sessionId === sessionId) { jobs.delete(id); optimisticJobs.delete(id); dropOutput(id); notifyJob(id) }
   for (const id of requests.keys()) if (id.startsWith(prefix)) requests.delete(id)
   if (!ownsSession(sessionId)) for (const id of outputReaders.keys()) if (id.startsWith(prefix)) outputReaders.delete(id)
   listings.delete(sessionId)
@@ -152,12 +153,43 @@ function ingest(raw: unknown, broadcast = true): { job: CommandJobSnapshot; chan
   const id = key(incoming.sessionId, incoming.jobId)
   if (deletedJobs.has(id)) return undefined
   const previous = jobs.get(id)
-  const job = mergeCommandJob(previous?.job, incoming)
+  let job: CommandJobSnapshot
+  if (previous && optimisticJobs.has(id)) {
+    if (sameCommandOwner(previous.job, incoming) && incoming.cursor >= previous.job.cursor &&
+      (incoming.version > previous.job.version || !commandJobActive(incoming))) {
+      optimisticJobs.delete(id)
+      job = incoming
+    } else {
+      job = previous.job
+    }
+  } else {
+    job = mergeCommandJob(previous?.job, incoming)
+  }
   const changed = statusChanged(previous?.job, job)
   if (job !== previous?.job) { jobs.set(id, { job, output: previous?.output ?? emptyCommandOutput }); notifyJob(id); if (broadcast && changed) notify() }
   return { job, changed }
 }
 export function ingestCommandJob(raw: unknown): CommandJobSnapshot | undefined { return ingest(raw)?.job }
+/** Immediately settle foreground command cards on user stop without bumping server versions. */
+export function settleForegroundCommandJobs(
+  sessionId: string,
+  jobIds: readonly string[],
+  status: 'cancelled' | 'interrupted' = 'cancelled'
+): void {
+  if (!jobIds.length || !ownsSession(sessionId)) return
+  let changed = false
+  for (const jobId of jobIds) {
+    const id = key(sessionId, jobId)
+    const view = jobs.get(id)
+    if (!view || view.job.background !== false || !commandJobActive(view.job)) continue
+    const nextJob: CommandJobSnapshot = { ...view.job, status }
+    optimisticJobs.add(id)
+    jobs.set(id, { ...view, job: nextJob })
+    notifyJob(id)
+    changed = true
+  }
+  if (changed) notify()
+}
 export function forgetCommandSession(sessionId: string): void {
   for (const [owner, active] of activeSessions) if (active === sessionId) activeSessions.delete(owner)
   const prefix = JSON.stringify([sessionId]).slice(0, -1) + ','
@@ -269,6 +301,7 @@ subscribeEngineSource(() => {
   sessionLru.clear()
   sessionEpochs.clear()
   deletedJobs.clear()
+  optimisticJobs.clear()
   jobs.clear()
   outputLru.clear(); outputReaders.clear(); listedAt.clear()
   requests.clear()

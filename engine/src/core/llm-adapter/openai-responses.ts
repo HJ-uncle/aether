@@ -17,6 +17,7 @@ import { estimateTokens } from '../utils/tokens.js'
 import { modelMessageContent } from '../utils/model-context.js'
 import { imageDimensionsDescription, imageToolPayload, imageVersionDescription } from '../utils/multimodal-context.js'
 import { browserSnapshotImageText } from '../utils/browser-output.js'
+import { isGeminiModel, sanitizeGeminiToolSchema } from './gemini-schema.js'
 import { applyChatExtraParams } from '../model-capabilities/overrides.js'
 import { redactGatewayApiKey } from '../model-gateways/contract.js'
 import type { Message, ProviderReasoningReplay, ResponsesReasoningItem } from '../agent-context/index.js'
@@ -741,7 +742,7 @@ export class OpenAIResponsesAdapter implements LLMAdapter {
       ...(options?.temperature !== undefined && !rejectsTemperature ? { temperature: options.temperature } : {}),
       ...(reasoningParam ? { reasoning: reasoningParam } : {}),
       ...(options?.reasoningEffort && !dropReasoningInclude ? { include: ['reasoning.encrypted_content'] } : {}),
-      ...(options?.tools?.length ? { tools: options.tools.map(tool => ({ type: 'function' as const, name: tool.name, description: tool.description, parameters: tool.parameters, strict: false })), tool_choice: 'auto' as const } : {}),
+      ...(options?.tools?.length ? { tools: options.tools.map(tool => ({ type: 'function' as const, name: tool.name, description: tool.description, parameters: isGeminiModel(targetModel) ? sanitizeGeminiToolSchema(tool.parameters, 'openai') : tool.parameters, strict: false })), tool_choice: 'auto' as const } : {}),
     }
     applyChatExtraParams(params, options?.extraParams)
     if (params.prompt_cache_key === undefined) {

@@ -287,6 +287,24 @@ export const pages = [
     label: '概览'
   },
   {
+    id: 'plugin-ai-create',
+    section: 'plugins',
+    file: 'plugin-ai-create.html',
+    title: '用 AI 创建第一个插件',
+    summary: '无需写代码，通过对话描述需求、确认审批卡片并直接试用或回滚插件。',
+    group: '开始',
+    label: 'AI 创建教程'
+  },
+  {
+    id: 'plugin-quickstart',
+    section: 'plugins',
+    file: 'plugin-quickstart.html',
+    title: '开发你的第一个插件',
+    summary: '从三个文件出发，完成开发预览、能力授权、测试与发布启用。',
+    group: '开始',
+    label: '快速入门教程'
+  },
+  {
     id: 'manifest',
     section: 'plugins',
     file: 'manifest.html',

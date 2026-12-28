@@ -2,6 +2,7 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProper
 import { highlightFileChangeLine, type FileChangePreviewRow } from './file-change-preview'
 import { useExtensionContext, useExtensionDiffAnnotations } from '@renderer/features/extensions'
 import { DiffLineAnnotationPill, useDiffAnnotationsController, type DiffAnnotationLine } from '@renderer/features/extensions/workbench-slots'
+import { Icon } from '@renderer/ui/icons'
 import './virtual-file-change-diff.css'
 
 const ROW_HEIGHT = 22
@@ -87,7 +88,12 @@ export function VirtualFileChangeDiff({ rows, language, displayPath }: {
     }
     return items
   }, [diffAnnotationProviders.length, rows])
-  const { byLine: annotationsByLine } = useDiffAnnotationsController({
+  const {
+    byLine: annotationsByLine,
+    hasToolProviders,
+    running: pluginDiffRunning,
+    runManualCheck: runPluginDiffCheck,
+  } = useDiffAnnotationsController({
     contributions: diffAnnotationProviders,
     filePath: displayPath,
     language,
@@ -112,6 +118,20 @@ export function VirtualFileChangeDiff({ rows, language, displayPath }: {
       event.currentTarget.scrollTop = event.key === 'Home' ? 0 : event.currentTarget.scrollHeight
       scheduleViewport()
     }}>
+    {hasToolProviders ? (
+      <div className="virtual-file-change-diff__toolbar">
+        <button
+          type="button"
+          className="btn btn--ghost virtual-file-change-diff__check-btn"
+          title="运行已安装插件对当前文件差异进行行级检查"
+          disabled={pluginDiffRunning}
+          onClick={runPluginDiffCheck}
+        >
+          <Icon name="puzzle" size={12} />
+          {pluginDiffRunning ? '检查中…' : '插件检查'}
+        </button>
+      </div>
+    ) : null}
     <div className="virtual-file-change-diff__track" style={{ height: rows.length * ROW_HEIGHT,
       minWidth: `max(100%, calc(${dimensions.columns + dimensions.digits + 2}ch + 24px))` }}>
       <div className="virtual-file-change-diff__window" style={{ top: start * ROW_HEIGHT }}>

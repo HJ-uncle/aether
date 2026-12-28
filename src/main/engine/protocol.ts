@@ -257,6 +257,7 @@ export function remoteRequestError(mode: 'embedded' | 'remote', method: string, 
     if (/^\/api\/v1\/plugins\/[a-z0-9][a-z0-9-]{0,47}\/connectors\/[a-z][a-z0-9-]{0,47}\/secret$/.test(pathname)) return ['GET', 'PUT', 'DELETE'].includes(method) ? null : '插件连接器凭据仅支持 GET、PUT 或 DELETE。'
     if (/^\/api\/v1\/plugins\/[a-z0-9][a-z0-9-]{0,47}\/agent-tools$/.test(pathname)) return method === 'GET' || method === 'PUT' ? null : '插件 Agent 工具仅支持 GET 或 PUT。'
     if (/^\/api\/v1\/plugins\/(?:[a-z0-9][a-z0-9-]{0,47}|dev\/[a-zA-Z0-9_-]+)\/agents\/[a-zA-Z0-9_-]+\/respond$/.test(pathname)) return method === 'POST' ? null : '插件任务确认仅支持 POST。'
+    if (/^\/api\/v1\/plugins\/[a-z0-9][a-z0-9-]{0,47}\/settings$/.test(pathname)) return method === 'GET' || method === 'PUT' ? null : '插件设置仅支持 GET 或 PUT。'
     if (/^\/api\/v1\/plugins\/[a-z0-9][a-z0-9-]{0,47}\/permissions$/.test(pathname)) return method === 'PUT' ? null : '插件权限仅支持 PUT。'
     if (/^\/api\/v1\/plugins\/[a-z0-9][a-z0-9-]{0,47}\/permissions\/session$/.test(pathname)) return method === 'POST' ? null : '插件临时会话权限仅支持 POST。'
     if (/^\/api\/v1\/plugins\/dev(?:\/|$)/.test(pathname)) {
@@ -268,7 +269,7 @@ export function remoteRequestError(mode: 'embedded' | 'remote', method: string, 
     if (/^\/api\/v1\/plugins\/[a-z0-9][a-z0-9-]{0,47}\/capabilities\/(?:invoke|stream)$/.test(pathname)) return method === 'POST' ? null : '插件能力仅支持 POST。'
     if (pathname === '/api/v1/plugins/imports/preview-batch') return method === 'POST' ? null : '批量导入预览仅支持 POST。'
     if (/^\/api\/v1\/plugins\/runtime\/apps(?:\/|$)/.test(pathname)) {
-      return (method === 'GET' && (/^\/api\/v1\/plugins\/runtime\/apps\/[a-z0-9][a-z0-9-]{0,47}$/.test(pathname) || /^\/api\/v1\/plugins\/runtime\/apps\/[a-z0-9][a-z0-9-]{0,47}\/documents\/[a-z][a-z0-9-]{0,47}$/.test(pathname)))
+      return (method === 'GET' && (/^\/api\/v1\/plugins\/runtime\/apps\/[a-z0-9][a-z0-9-]{0,47}$/.test(pathname) || /^\/api\/v1\/plugins\/runtime\/apps\/[a-z0-9][a-z0-9-]{0,47}\/documents\/(?:(?:fence--|tool-renderer--)?[a-z][a-z0-9-]{0,47})$/.test(pathname)))
         || (method === 'POST' && /^\/api\/v1\/plugins\/runtime\/apps\/[a-z0-9][a-z0-9-]{0,47}\/invoke$/.test(pathname)) ? null : '此插件运行路径或方法尚未接入远端服务。'
     }
     // Project templates use a separate namespace, preserving existing plugin IDs.

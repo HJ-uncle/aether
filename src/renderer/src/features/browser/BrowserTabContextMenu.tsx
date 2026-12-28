@@ -103,7 +103,7 @@ export function BrowserTabContextMenu({
       disabled: !tab.loading,
       onSelect: onStop
     },
-    { id: 'copy-address', label: tab.localFile ? '复制文件路径' : '复制网页地址', separatorBefore: true, onSelect: onCopyAddress },
+    { id: 'copy-address', label: tab.localFile || tab.previewFile ? '复制文件路径' : '复制网页地址', separatorBefore: true, onSelect: onCopyAddress },
     {
       id: 'add-to-chat',
       label: '添加到当前会话',

@@ -1035,8 +1035,8 @@ export function ApplicationView({ renderSettings }: {
     } : null)
   }, [task?.workspacePath, task?.updatedAt, controller.tasks, projectPreferences])
   const projects = useMemo(
-    () => buildProjectGroups(controller.tasks, projectPreferences, 'current', { includeRegistered: true }),
-    [controller.tasks, projectPreferences]
+    () => buildProjectGroups(controller.tasks, projectPreferences, 'current', { includeRegistered: true, ready: controller.ready }),
+    [controller.tasks, projectPreferences, controller.ready]
   )
   // 标题栏只选择要查看的项目；进入任务仍由项目页的显式操作决定。
   const openProject = useCallback((path: string): void => {

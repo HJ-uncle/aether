@@ -6,7 +6,10 @@ import { Icon } from '@renderer/ui/icons'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { PromptDialog } from '@renderer/ui/PromptDialog'
 import { confirmDialog } from '@renderer/ui/ConfirmDialog'
-import { buildProjectGroups, isProjectTaskArchived, normalizeProjectPath, projectDisplayName, PROJECT_PREFERENCES_KEY, type ProjectGroup, type ProjectPreferences } from '../projects/project-preferences'
+import {
+  buildProjectGroups, isProjectTaskArchived, normalizeProjectPath, projectDisplayName, projectSortLabel,
+  PROJECT_PREFERENCES_KEY, PROJECT_SORT_OPTIONS, type ProjectGroup, type ProjectPreferences, type ProjectSort
+} from '../projects/project-preferences'
 import { useProjectPreferences } from '../projects/useProjectPreferences'
 import { SidebarTask } from './SidebarTask'
 import { countUnreadSidebarTasks, DEFAULT_SESSION_SORT, projectSidebarStatus, sortSessionSidebarTasks, type SessionSort } from './sidebar-task'
@@ -37,8 +40,10 @@ function readSort(): SessionSort {
   return DEFAULT_SESSION_SORT
 }
 
-function groupTasksByProject(tasks: readonly SessionTask[], preferences: ProjectPreferences, scope: 'current' | 'archived', sessionSort: SessionSort): SidebarProjectGroup[] {
-  const groups = buildProjectGroups(tasks, preferences, scope, { includeRegistered: scope === 'current', sessionSort })
+function groupTasksByProject(
+  tasks: readonly SessionTask[], preferences: ProjectPreferences, scope: 'current' | 'archived', sessionSort: SessionSort, ready: boolean
+): SidebarProjectGroup[] {
+  const groups = buildProjectGroups(tasks, preferences, scope, { includeRegistered: scope === 'current', sessionSort, ready })
   const independent = sortSessionSidebarTasks(tasks.filter(task => !task.workspacePath && Boolean(task.archived) === (scope === 'archived')), sessionSort)
   // Independent sessions stay last in both collections, keeping project work primary.
   return independent.length ? [...groups, { key: '__independent__', name: '独立会话', tasks: independent, pinned: false, archived: false }] : groups
@@ -92,12 +97,12 @@ export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onO
     setTaskLabelColor: (id, color) => actionController.current.setTaskLabelColor(id, color)
   }), [ready])
   const [sort, setSort] = useState(readSort)
-  const [sortMenu, setSortMenu] = useState<{ x: number; y: number; anchor: HTMLButtonElement } | null>(null)
+  const [sortMenu, setSortMenu] = useState<{ id: number; x: number; y: number; anchor: HTMLButtonElement; closing?: boolean } | null>(null)
   const lists = useMemo(() => ({
     recent: sortSessionSidebarTasks(tasks.filter(task => !isProjectTaskArchived(task, preferences)), sort),
-    projects: groupTasksByProject(tasks, preferences, 'current', sort),
-    archived: groupTasksByProject(tasks, preferences, 'archived', sort)
-  }), [tasks, preferences, sort])
+    projects: groupTasksByProject(tasks, preferences, 'current', sort, ready),
+    archived: groupTasksByProject(tasks, preferences, 'archived', sort, ready)
+  }), [tasks, preferences, sort, ready])
   const [scope, setScope] = useState<Scope>('recent')
   const [recentLimit, setRecentLimit] = useState(RECENT_INITIAL_SIZE)
   const [projectLimits, setProjectLimits] = useState<Record<string, number>>({})
@@ -304,6 +309,20 @@ export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onO
     ]
   }
 
+  const applyProjectSort = (next: ProjectSort): void => {
+    persistPreferences({ sort: next })
+    positions.current.projects = 0
+    positions.current.archived = 0
+    if (scope !== 'recent' && scrollRef.current) scrollRef.current.scrollTop = 0
+  }
+  const projectSortItems = (): ContextMenuItem[] =>
+    PROJECT_SORT_OPTIONS.map(option => ({
+      id: `project-sort-${option.value}`,
+      label: option.label,
+      icon: preferences.sort === option.value && <Icon name="check" size={14} />,
+      onSelect: () => applyProjectSort(option.value)
+    }))
+
   const applySort = (next: SessionSort): void => {
     setSort(next)
     positions.current = { recent: 0, projects: 0, archived: 0 }
@@ -340,11 +359,19 @@ export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onO
       onSelect: () => requestSessionImportDialog()
     },
     {
+      id: 'project-sort',
+      label: '项目排序',
+      hint: projectSortLabel(preferences.sort),
+      icon: <Icon name="folder-outline" size={14} />,
+      separatorBefore: true,
+      children: projectSortItems(),
+      onSelect: () => undefined
+    },
+    {
       id: 'sort',
       label: '会话排序',
       hint: `${sortFields[sort.field]} · ${sort.direction === 'desc' ? '降序' : '升序'}`,
       icon: <Icon name="sort" size={14} />,
-      separatorBefore: true,
       children: sortItems(),
       onSelect: () => undefined
     }
@@ -366,14 +393,22 @@ export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onO
         }}>{value === 'recent' ? '最近' : value === 'projects' ? '项目' : '归档'}</button>)}
     </div>
     <button type="button" className="work-sidebar__history-sort" aria-label="会话更多操作" aria-haspopup="menu"
-      aria-expanded={!!sortMenu} title="会话更多操作（设备协同、导入会话、排序）"
+      aria-expanded={Boolean(sortMenu && !sortMenu.closing)} title="会话更多操作（设备协同、导入会话、排序）"
       onClick={event => {
         const anchor = event.currentTarget
         const { right, bottom } = anchor.getBoundingClientRect()
-        setSortMenu(sortMenu ? null : { anchor, x: right - 208, y: bottom + 4 })
+        setSortMenu(previous => previous && !previous.closing ? null : { id: ++menuSequence.current, anchor, x: right - 208, y: bottom + 4 })
       }}><Icon name="dots-horizontal" size={15} /></button>
-    {sortMenu && <ContextMenu {...sortMenu} ariaLabel="会话更多操作" items={historyMenuItems()}
-      onDismiss={() => sortMenu.anchor.focus()} onClose={() => setSortMenu(null)} />}
+    {sortMenu && <ContextMenu key={sortMenu.id} {...sortMenu} ariaLabel="会话更多操作" items={historyMenuItems()}
+      onDismiss={() => {
+        const closingId = sortMenu.id
+        setSortMenu(previous => previous?.id === closingId ? { ...previous, closing: true } : previous)
+        sortMenu.anchor.focus()
+      }}
+      onClose={() => {
+        const closingId = sortMenu.id
+        setSortMenu(previous => previous?.id === closingId ? null : previous)
+      }} />}
     </div>
     <div key={scope} id={panelId} ref={scrollRef} className="work-sidebar__recent" role="tabpanel"
       aria-label={scopeLabel(scope)} tabIndex={0}

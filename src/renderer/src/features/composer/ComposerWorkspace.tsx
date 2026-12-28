@@ -29,8 +29,15 @@ export function ComposerWorkspace({ sessionId, selectedPath, runId, draft, ready
   onNewWorkspace?: () => void
 }): JSX.Element {
   const source = getEngineSource()
+  const sessionKey = JSON.stringify([source, sessionId])
   const scope = JSON.stringify([source, sessionId, selectedPath, runId, draft])
-  const [resolved, setResolved] = useState<{ scope: string; root?: string; error?: string }>()
+  const [resolved, setResolved] = useState<{ sessionKey: string; scope: string; root?: string; error?: string }>()
+  const lastDraftRef = useRef<{ sessionKey: string; root: string | null } | null>(null)
+  if (draft && sessionId) {
+    lastDraftRef.current = { sessionKey, root: selectedPath }
+  } else if (!sessionId || lastDraftRef.current?.sessionKey !== sessionKey) {
+    lastDraftRef.current = null
+  }
   const [open, setOpen] = useState(false)
   const [retry, setRetry] = useState(0)
   const [retrying, setRetrying] = useState(false)
@@ -43,7 +50,12 @@ export function ComposerWorkspace({ sessionId, selectedPath, runId, draft, ready
   const reasonId = useId()
   const openRef = useRef(open)
   openRef.current = open
-  const unavailable = Boolean(resolved?.scope === scope && resolved.error)
+  const current = resolved?.sessionKey === sessionKey ? resolved : undefined
+  // Keep a live draft->running transition on the same session showing the root
+  // the user just sent with, while existing sessions never fall back to a stale
+  // local hint before the engine confirms the binding.
+  const draftFallback = !draft && lastDraftRef.current?.sessionKey === sessionKey ? lastDraftRef.current : undefined
+  const unavailable = Boolean(!draft && current?.error)
   const focusChoices = useCallback((element: HTMLDivElement | null): void => {
     if (!element) return
     // The picker is portalled: move keyboard focus with it instead of tabbing through the page behind it.
@@ -55,24 +67,23 @@ export function ComposerWorkspace({ sessionId, selectedPath, runId, draft, ready
       focus?.focus({ preventScroll: true })
     })
   }, [])
-  useEffect(() => { setOpen(false); setFailed(false); setRetrying(false) }, [source, sessionId])
+  useEffect(() => { setOpen(false); setFailed(false); setRetrying(false) }, [source, sessionId, draft])
   useEffect(() => {
     if (!active || !ready || draft || !sessionId) return
     let current = true
     void sessionWorkspaceContext(sessionId).then(context => {
-      if (current && source === getEngineSource()) setResolved({ scope, root: context.root })
+      if (current && source === getEngineSource()) setResolved({ sessionKey, scope, root: context.root })
     }).catch((cause: unknown) => {
-      if (current && source === getEngineSource()) setResolved({ scope, error: cause instanceof Error ? cause.message : '暂时无法确认工作区' })
+      if (current && source === getEngineSource()) setResolved({ sessionKey, scope, error: cause instanceof Error ? cause.message : '暂时无法确认工作区' })
     }).finally(() => {
       if (current && source === getEngineSource()) setRetrying(false)
     })
     return () => { current = false }
-  }, [active, ready, draft, sessionId, scope, source, retry])
-  const current = resolved?.scope === scope ? resolved : undefined
-  const root = draft ? selectedPath : current?.root
+  }, [active, ready, draft, sessionId, sessionKey, scope, source, retry])
+  const root = draft ? selectedPath : current?.root ?? (!unavailable ? draftFallback?.root ?? undefined : undefined)
   const name = root?.split(/[\\/]/).filter(Boolean).at(-1) || root
-  const label = name ? `工作区 · ${name}` : draft ? '默认工作区' : !ready ? '工作区未连接' : unavailable ? '原工作区不可用' : '正在确认工作区…'
-  const detail = root ?? (draft ? '引擎会为这个任务创建独立目录。' : current?.error ?? (!ready ? '连接引擎后可确认当前工作区。' : '正在读取当前会话的工作区。'))
+  const label = name ? `工作区 · ${name}` : draft || (draftFallback && !unavailable) ? '默认工作区' : !ready ? '工作区未连接' : unavailable ? '原工作区不可用' : '正在确认工作区…'
+  const detail = root ?? (draft || (draftFallback && !unavailable) ? '引擎会为这个任务创建独立目录。' : current?.error ?? (!ready ? '连接引擎后可确认当前工作区。' : '正在读取当前会话的工作区。'))
   const busy = picking || selection?.busy
   const disabled = Boolean(busy || selection?.reason)
   const history = selection?.history.filter(item => item.path.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())) ?? []
@@ -87,7 +98,7 @@ export function ComposerWorkspace({ sessionId, selectedPath, runId, draft, ready
     finally { setPicking(false) }
   }
   return <div className="work-composer-workspace">
-  <Popover key={JSON.stringify([source, sessionId, draft])} className="work-composer-workspace__popover"
+  <Popover key={JSON.stringify([source, sessionId])} className="work-composer-workspace__popover"
     panelClassName={selection ? 'work-workspace-picker' : 'work-composer-workspace__details'}
     placement="up" align="start" width={360} label={selection ? '选择工作区' : '当前工作区'} disabled={!active}
     open={open} onOpenChange={next => { setOpen(next); if (next) { setQuery(''); setEditingPath(false); setFailed(false) } }}

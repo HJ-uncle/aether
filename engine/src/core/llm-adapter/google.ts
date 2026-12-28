@@ -2,6 +2,7 @@ import crypto from 'node:crypto'
 import { modelMessageContent } from '../utils/model-context.js'
 import { imageToolPayload } from '../utils/multimodal-context.js'
 import type { Message, Tool } from '../agent-context/index.js'
+import { sanitizeGeminiToolSchema } from './gemini-schema.js'
 import { readThoughtSignature, toolThoughtSignature } from './thought-signature.js'
 import type { LLMAdapter, LLMAdapterOptions, LLMResponse, LLMStreamChunk } from './types.js'
 
@@ -35,34 +36,8 @@ function buildGoogleEndpoint(baseUrl: string, model: string, stream: boolean): s
   return `${prefix}/${encodeURIComponent(cleanModel)}:${action}`
 }
 
-function sanitizeJsonSchemaForGoogle(schema: unknown): unknown {
-  if (!schema || typeof schema !== 'object') return schema
-  if (Array.isArray(schema)) return schema.map(sanitizeJsonSchemaForGoogle)
-  const record = schema as Record<string, unknown>
-  const next: Record<string, unknown> = {}
-  for (const [key, value] of Object.entries(record)) {
-    if (key === '$schema' || key === 'additionalProperties' || key === '$id' || key === '$defs' || key === 'definitions') {
-      continue
-    }
-    if (key === 'properties' && value && typeof value === 'object' && !Array.isArray(value)) {
-      const props: Record<string, unknown> = {}
-      for (const [propName, propSchema] of Object.entries(value as Record<string, unknown>)) {
-        props[propName] = sanitizeJsonSchemaForGoogle(propSchema)
-      }
-      next[key] = props
-      continue
-    }
-    if (key === 'items') {
-      next[key] = sanitizeJsonSchemaForGoogle(value)
-      continue
-    }
-    if ((key === 'anyOf' || key === 'oneOf' || key === 'allOf') && Array.isArray(value)) {
-      next[key] = value.map(sanitizeJsonSchemaForGoogle)
-      continue
-    }
-    next[key] = value
-  }
-  return next
+export function sanitizeJsonSchemaForGoogle(schema: unknown): unknown {
+  return sanitizeGeminiToolSchema(schema, 'google')
 }
 
 const visionDisabled = 'Image pixels were not sent: vision is disabled for the selected model.'

@@ -125,7 +125,7 @@ test('全部 HTML 离线可读，5 分栏顶栏、导航与页内链接有效，
   const page = await context.newPage()
   try {
     const htmlFiles = fs.readdirSync(site).filter(name => name.endsWith('.html'))
-    expect(htmlFiles.length).toBe(32)
+    expect(htmlFiles.length).toBe(34)
     for (const file of htmlFiles) {
       await open(page, file)
       await expect(page.locator('main h1')).toHaveCount(1)
@@ -151,6 +151,12 @@ test('全部 HTML 离线可读，5 分栏顶栏、导航与页内链接有效，
       await expect(page).toHaveURL(pattern)
       await expect(topNav.getByRole('link', { name: label, exact: true })).toHaveAttribute('aria-current', 'true')
     }
+    await page.getByRole('navigation', { name: '文档导航', exact: true }).getByRole('link', { name: 'AI 创建教程', exact: true }).click()
+    await expect(page).toHaveURL(/plugin-ai-create\.html$/)
+    await expect(page.locator('#step-4-use')).toBeAttached()
+    await page.getByRole('navigation', { name: '文档导航', exact: true }).getByRole('link', { name: '快速入门教程', exact: true }).click()
+    await expect(page).toHaveURL(/plugin-quickstart\.html$/)
+    await expect(page.locator('#cordis-boundary')).toBeAttached()
     await page.getByRole('navigation', { name: '文档导航', exact: true }).getByRole('link', { name: '平台 API', exact: true }).click()
     await expect(page).toHaveURL(/platform\.html$/)
     await expect(page.locator('#agents-run')).toBeAttached()

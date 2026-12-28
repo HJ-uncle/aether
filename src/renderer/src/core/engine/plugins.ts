@@ -273,7 +273,14 @@ function streamPluginRequest(path: string, body: Record<string, unknown>, option
     eventsOff = onStreamEvent(event => { void (async () => {
       if (settled || completing || event.streamId !== streamId) return
       if (source !== getEngineSource()) { finish(new Error('引擎连接已变化。')); return }
-      if (event.type !== 'payload') { finish(new Error(event.type === 'error' ? event.message : '插件连接已结束，未收到完整结果。')); return }
+      if (event.type !== 'payload') {
+        if (event.type === 'error' && event.requestRejected && event.data !== undefined) {
+          finish(new EngineRequestError({ code: event.code ?? event.status ?? 400, message: event.message, data: event.data }))
+        } else {
+          finish(new Error(event.type === 'error' ? event.message : '插件连接已结束，未收到完整结果。'))
+        }
+        return
+      }
       try {
         const value = streamEvent(event.payload)
         await options.onEvent?.(value)
@@ -289,7 +296,16 @@ function streamPluginRequest(path: string, body: Record<string, unknown>, option
     options.signal?.addEventListener('abort', cancelled, { once: true }); window.addEventListener('pagehide', unloaded, { once: true })
     started = true
     try { void startStream({ streamId, method: 'POST', flowControl: 'ack', path, expectedEngine, body
-    }).then(result => { if (!result.ok) finish(new Error(result.rejection?.message || '插件流式请求未被接受。')) }).catch(error => finish(error instanceof Error ? error : new Error('插件连接失败。'))) }
+    }).then(result => {
+      if (!result.ok) {
+        const rejection = result.rejection
+        if (rejection?.data !== undefined) {
+          finish(new EngineRequestError({ code: rejection.code ?? rejection.status ?? 400, message: rejection.message || '插件流式请求未被接受。', data: rejection.data }))
+        } else {
+          finish(new Error(rejection?.message || '插件流式请求未被接受。'))
+        }
+      }
+    }).catch(error => finish(error instanceof Error ? error : new Error('插件连接失败。'))) }
     catch (error) { finish(error instanceof Error ? error : new Error('插件连接失败。')) }
   })
 }

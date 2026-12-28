@@ -2271,4 +2271,57 @@ test.describe.serial('附件引用真实拖拽与往返', () => {
     await expect(imageReference).toHaveCount(1); await expect(references).toHaveCount(3)
     await expectEmptyLineReference(mode, imageReference, cardLineDrag, image.path, 'CARD_EMPTY_LINE_ANCHOR')
   })
+
+  test('work：顶部附件条重排并拖入第一张到输入框后，剩余图片缩略图保持正常显示', async () => {
+    await seed('work')
+    const input = composer('work')
+    await input.locator('xpath=ancestor::*[contains(@class, "input-composer")][1]').locator('input[type="file"]').setInputFiles([
+      { name: 'reorder-red.png', mimeType: 'image/png', buffer: redPng },
+      { name: 'reorder-blue.png', mimeType: 'image/png', buffer: bluePng }
+    ])
+    await expect(cards('work')).toHaveCount(2)
+    await expect(cards('work').locator('img.attach-chip__thumb')).toHaveCount(2)
+    const [redId, blueId] = (await savedDraft('work')).attachments!.map(file => file.attachmentId!)
+    const byId = (id: string): Locator => surface('work').locator(`.attachment-strip__item[data-attachment-id="${id}"]`)
+
+    const expectHealthyThumb = async (card: Locator): Promise<void> => {
+      const thumb = card.locator('img.attach-chip__thumb')
+      await expect(thumb).toBeVisible()
+      await expect.poll(() => thumb.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true)
+    }
+
+    // Reorder repeatedly in both directions to exercise DOM insertBefore moves on observed chips.
+    await nativeDrag(byId(redId).locator('.attach-chip__image-btn'), async () => {
+      const target = await byId(blueId).boundingBox(); if (!target) throw new Error('Missing blue card')
+      return { x: target.x + target.width - 3, y: target.y + 12 }
+    })
+    await expect.poll(() => cards('work').evaluateAll(elements => elements.map(element => (element as HTMLElement).dataset.attachmentId))).toEqual([blueId, redId])
+    await expectHealthyThumb(byId(blueId))
+    await expectHealthyThumb(byId(redId))
+
+    await nativeDrag(byId(redId).locator('.attach-chip__image-btn'), async () => {
+      const target = await byId(blueId).boundingBox(); if (!target) throw new Error('Missing blue card')
+      return { x: target.x + 3, y: target.y + 12 }
+    })
+    await expect.poll(() => cards('work').evaluateAll(elements => elements.map(element => (element as HTMLElement).dataset.attachmentId))).toEqual([redId, blueId])
+    await expectHealthyThumb(byId(redId))
+    await expectHealthyThumb(byId(blueId))
+
+    await nativeDrag(byId(redId).locator('.attach-chip__image-btn'), async () => {
+      const target = await byId(blueId).boundingBox(); if (!target) throw new Error('Missing blue card')
+      return { x: target.x + target.width - 3, y: target.y + 12 }
+    })
+    await expect.poll(() => cards('work').evaluateAll(elements => elements.map(element => (element as HTMLElement).dataset.attachmentId))).toEqual([blueId, redId])
+    await expectHealthyThumb(byId(blueId))
+    await expectHealthyThumb(byId(redId))
+
+    // Drag the first reordered card down into the composer editor; the remaining strip card must stay decoded and visible.
+    await input.fill('点击后')
+    await nativeDrag(byId(blueId).locator('.attach-chip__image-btn'), () => textPoint('work', '点击后'))
+    await expect(chips('work', blueId)).toHaveCount(1)
+    await expect(chips('work', blueId).locator('img.mention-chip__thumbnail')).toBeVisible()
+    await expect(byId(blueId)).toHaveCount(0)
+    await expect(byId(redId)).toHaveCount(1)
+    await expectHealthyThumb(byId(redId))
+  })
 })

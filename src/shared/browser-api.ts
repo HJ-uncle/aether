@@ -74,7 +74,16 @@ export interface BrowserApi {
   chromeSyncStatus(): Promise<ChromeCookieSyncStatus>
   chromeSyncRegisterHost(): Promise<ChromeCookieSyncStatus>
   chromeSyncOpenExtensionFolder(): Promise<void>
-  chromeSyncOpenSetup(): Promise<{ openedChrome: boolean; openedFolder: boolean; extensionDir: string }>
+  chromeSyncOpenSetup(options?: {
+    openFolder?: boolean
+    copyUrl?: boolean
+    browser?: 'chrome' | 'msedge'
+  }): Promise<{
+    openedChrome: boolean
+    openedFolder: boolean
+    extensionDir: string
+    extensionsUrl: string
+  }>
   chromeSyncCookies(request?: ChromeCookieSyncRequest): Promise<ChromeCookieSyncResult>
   read(tabId: string, kind: BrowserReadKind): Promise<BrowserToolResult>
   pickElement(tabId: string): Promise<BrowserPickedElement | null>

@@ -3,6 +3,7 @@ import { Component, useCallback, useEffect, useMemo, useRef, useState, useSyncEx
 import { PluginRunner } from '@renderer/features/plugins/PluginRunner'
 import { getPluginUiDocument, invokePluginCapability, invokePluginDevelopment, respondPluginAgent, streamPluginCapability, subscribePluginHostEvents, subscribePluginSettingsChanges, type PluginCapabilityStreamEvent, type PluginDevelopmentSession } from '@renderer/core/engine/plugins'
 import { getEngineSource, isEngineReady } from '@renderer/core/engine/source'
+import { subscribeResourceCatalogueChanges } from '@renderer/core/engine/resource-catalogue'
 import { currentAppearance, watchTheme } from '@renderer/core/theme/palette'
 import { PLUGIN_UI_THEME_TOKENS } from '@shared/plugin-ui'
 import { extensionRegistry, extensionVisible } from './registry'
@@ -366,8 +367,32 @@ export function ExtensionWebview({ page, context, onNavigate, development, visib
       finally { pending.current.delete(id) }
     }
     const listener = (event: MessageEvent): void => { void receive(event) }
+    const teardownEvents = (message?: string): void => {
+      subscriptions.clear()
+      clearTimeout(pollTimer)
+      sseOff?.()
+      sseOff = undefined
+      interestOff?.()
+      interestOff = undefined
+      if (message && !stopped) setError(message)
+    }
+    const catalogueOff = subscribeResourceCatalogueChanges(['plugin'], change => {
+      if (stopped || !subscriptions.size || !active()) return
+      if (change.id && change.id !== page.identity.pluginId) return
+      if (!['permissions', 'disable', 'delete', 'set_enabled', 'publish'].includes(change.action ?? '')) return
+      const registered = registration ?? extensionRegistry.getRegistration(page.identity.pluginId)
+      if (!registered) {
+        teardownEvents('插件权限已变更或已停用，事件订阅已停止。')
+        return
+      }
+      void authorizeExtensionHost(registered, scopedContext.current, 'events.subscribe', development).catch(cause => {
+        if (!stopped && subscriptions.size) {
+          teardownEvents(cause instanceof Error ? cause.message : String(cause))
+        }
+      })
+    })
     window.addEventListener('message', listener)
-    return () => { scope.active = false; stopped = true; for (const stream of streams.values()) stream.controller.abort(); streams.clear(); setDecisions({}); subscriptions.clear(); clearTimeout(pollTimer); sseOff?.(); sseOff = undefined; interestOff?.(); current.current = false; pending.current.clear(); window.removeEventListener('message', listener) }
+    return () => { scope.active = false; stopped = true; catalogueOff(); for (const stream of streams.values()) stream.controller.abort(); streams.clear(); setDecisions({}); teardownEvents(); current.current = false; pending.current.clear(); window.removeEventListener('message', listener) }
   }, [channel, page, onNavigate, source, development, registration, serviceHost, active, context.sessionId, context.workspacePath])
   if (docLoading && !error) return <div className="extension-page__webview" aria-busy="true"><div className="extension-page__loading" role="status">正在打开插件…</div></div>
   if (!html && !error) return <p className="extension-page__notice" role="alert">{development ? '插件页面文件不可用，请检查源码后刷新本地工程。' : '插件页面文件不可用，请重新发布插件。'}</p>

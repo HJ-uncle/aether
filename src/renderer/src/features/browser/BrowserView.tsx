@@ -388,7 +388,7 @@ export function BrowserView({ surfaceMode = 'work', hideTabStrip = false, tabId 
   useEffect(() => {
     void initializeBrowser().then(refreshBrowserSettings)
   }, [])
-  const locationKey = `${tab?.tabId ?? ''}:${tab?.localFile?.path ?? ''}:${tab?.url ?? ''}`
+  const locationKey = `${tab?.tabId ?? ''}:${tab?.localFile?.path ?? ''}:${tab?.previewFile?.path ?? ''}:${tab?.url ?? ''}`
   const [visible, setVisible] = useState(false)
   const observed = visible
   useEffect(() => {
@@ -399,7 +399,7 @@ export function BrowserView({ surfaceMode = 'work', hideTabStrip = false, tabId 
   const [observedLocation, setObservedLocation] = useState('')
   if (observedLocation !== locationKey) {
     setObservedLocation(locationKey)
-    setAddress(tab?.localFile?.path ?? (tab?.url === 'about:blank' ? '' : (tab?.url ?? '')))
+    setAddress(tab?.localFile?.path ?? tab?.previewFile?.path ?? (tab?.url === 'about:blank' ? '' : (tab?.url ?? '')))
   }
   useEffect(() => {
     if (localPreview || pluginPreview) setInspector(null)
@@ -492,15 +492,20 @@ export function BrowserView({ surfaceMode = 'work', hideTabStrip = false, tabId 
       )
   }
   const navigate = (): void => {
-    if (!address.trim()) return
-    const localPath = localBrowserInput(address)
+    const trimmed = address.trim()
+    if (!trimmed) return
+    if (tab?.previewFile && trimmed === tab.previewFile.path) {
+      run('reload')
+      return
+    }
+    const localPath = localBrowserInput(trimmed)
     if (localPath !== null) {
       browserAction(() => openLocalBrowserFile(localPath))
     } else if (tab && !tab.localFile && !tab.pluginPage)
       browserAction(() =>
-        window.aether.browser.action({ tabId: tab.tabId, action: 'navigate', url: address.trim() })
+        window.aether.browser.action({ tabId: tab.tabId, action: 'navigate', url: trimmed })
       )
-    else browserAction(() => openBrowser(address.trim(), { reveal: Boolean(tab?.pluginPage) }))
+    else browserAction(() => openBrowser(trimmed, { reveal: Boolean(tab?.pluginPage) }))
   }
   const [pickingElement, setPickingElement] = useState(false)
   const [annotationDraft, setAnnotationDraft] = useState<{
@@ -526,7 +531,7 @@ export function BrowserView({ surfaceMode = 'work', hideTabStrip = false, tabId 
       return
     }
     const targetTabId = tab.tabId
-    const fallbackUrl = tab.url
+    const fallbackUrl = tab.previewFile?.path ?? tab.url
     const fallbackTitle = tab.title
     setAnnotationDraft(null)
     setPickingElement(true)
@@ -537,7 +542,7 @@ export function BrowserView({ surfaceMode = 'work', hideTabStrip = false, tabId 
         if (!picked) return
         setAnnotationDraft({
           tabId: targetTabId,
-          pageUrl: picked.pageUrl || fallbackUrl,
+          pageUrl: tab.previewFile?.path ?? (picked.pageUrl || fallbackUrl),
           pageTitle: picked.pageTitle || fallbackTitle,
           element: picked,
           comment: ''
@@ -624,7 +629,7 @@ export function BrowserView({ surfaceMode = 'work', hideTabStrip = false, tabId 
               aria-expanded={menu?.tabId === item.tabId}
               aria-selected={item.tabId === tab?.tabId}
               tabIndex={item.tabId === tab?.tabId ? 0 : -1}
-              title={`${item.localFile?.path ?? item.url} · 右键查看更多操作`}
+              title={`${item.localFile?.path ?? item.previewFile?.path ?? item.url} · 右键查看更多操作`}
               onClick={() => selectBrowserTab(item.tabId)}
               onKeyDown={(event) => {
                 if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
@@ -652,8 +657,9 @@ export function BrowserView({ surfaceMode = 'work', hideTabStrip = false, tabId 
             >
               {item.loading ? <Spinner size={12} /> : item.pluginPage ? <Icon name="puzzle" size={14} /> : item.localFile
                 ? item.localFile.kind === 'directory' ? <Icon name="explorer" size={14} /> : <FileGlyph name={item.localFile.path} size={14} />
+                : item.previewFile ? <FileGlyph name={item.previewFile.path} size={14} />
                 : <Icon name="globe" size={14} />}
-              <span>{item.title || (item.url === 'about:blank' ? '新标签页' : item.url)}</span>
+              <span>{item.title || item.previewFile?.name || (item.url === 'about:blank' ? '新标签页' : item.url)}</span>
             </button>
             <button
               type="button"
@@ -702,8 +708,8 @@ export function BrowserView({ surfaceMode = 'work', hideTabStrip = false, tabId 
           }
           onCopyAddress={() =>
             browserAction(async () => {
-              await navigator.clipboard.writeText(menuTab.localFile?.path ?? menuTab.url)
-              toast.success(menuTab.localFile ? '文件路径已复制' : '网页地址已复制')
+              await navigator.clipboard.writeText(menuTab.localFile?.path ?? menuTab.previewFile?.path ?? menuTab.url)
+              toast.success(menuTab.localFile || menuTab.previewFile ? '文件路径已复制' : '网页地址已复制')
             })
           }
           onAddToChat={() => addToChat(menuTab)}

@@ -8,10 +8,10 @@ export type StreamEventBody =
   | { type: 'payload'; payload: ChatSsePayload; eventName?: string }
   | { type: 'done'; payload?: Record<string, unknown> }
   | { type: 'snapshot-required'; reason?: StreamRecoveryReason }
-  | { type: 'error'; message: string; status?: number; code?: number; requestRejected?: boolean }
+  | { type: 'error'; message: string; status?: number; code?: number; requestRejected?: boolean; data?: unknown }
 
 /** Only transport-confirmed non-admission can be returned as a safe-to-edit send failure. */
-export interface StreamRequestRejection { message: string; status?: number; code?: number }
+export interface StreamRequestRejection { message: string; status?: number; code?: number; data?: unknown }
 export interface StreamStartResult { ok: boolean; rejection?: StreamRequestRejection }
 
 export function isExplicitRequestRejection(status?: number, code?: number): boolean {

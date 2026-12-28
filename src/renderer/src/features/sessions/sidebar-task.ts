@@ -41,6 +41,18 @@ export interface ProjectSidebarStatus extends SessionSidebarStatus {
   detail: string
 }
 
+// 'waiting' is the auto-resuming source guard: it needs no user action, so
+// it must not outrank real approvals or questions in the project summary.
+export const PROJECT_STATUS_PRIORITY = ['permission', 'question', 'disconnected', 'running', 'waiting', 'error', 'interrupted', 'unread'] as const
+
+/** Lower rank means more urgent/active; idle projects rank last. */
+export function projectSidebarStatusRank(tasks: readonly SessionTask[], ready = true, options: { includeArchived?: boolean } = {}): number {
+  const status = projectSidebarStatus(tasks, ready, options)
+  if (!status) return PROJECT_STATUS_PRIORITY.length
+  const rank = PROJECT_STATUS_PRIORITY.indexOf(status.kind as typeof PROJECT_STATUS_PRIORITY[number])
+  return rank === -1 ? PROJECT_STATUS_PRIORITY.length : rank
+}
+
 /** Summarize the full project, including sessions outside the visible page. */
 export function projectSidebarStatus(tasks: readonly SessionTask[], ready: boolean, options: { includeArchived?: boolean } = {}): ProjectSidebarStatus | undefined {
   const waiting: SessionSidebarStatus[] = []
@@ -61,10 +73,10 @@ export function projectSidebarStatus(tasks: readonly SessionTask[], ready: boole
     if (previous) previous.count++
     else counts.set(key, { status, count: 1 })
   }
-  // 'waiting' is the auto-resuming source guard: it needs no user action, so
-  // it must not outrank real approvals or questions in the project summary.
-  const priority = ['permission', 'question', 'disconnected', 'running', 'waiting', 'error', 'interrupted', 'unread']
-  const states = [...counts.values()].sort((a, b) => priority.indexOf(a.status.kind) - priority.indexOf(b.status.kind) || a.status.label.localeCompare(b.status.label, 'zh-CN'))
+  const states = [...counts.values()].sort((a, b) =>
+    PROJECT_STATUS_PRIORITY.indexOf(a.status.kind as typeof PROJECT_STATUS_PRIORITY[number]) -
+    PROJECT_STATUS_PRIORITY.indexOf(b.status.kind as typeof PROJECT_STATUS_PRIORITY[number]) ||
+    a.status.label.localeCompare(b.status.label, 'zh-CN'))
   if (!states.length) return undefined
   const detail = states.map(({ status, count }) => `${status.label} · ${count} 个会话`).join('；')
   if (waiting.length) {

@@ -31,19 +31,30 @@ export function settleOrphanRunningTools(
   let changed = false
   const next = tools.map((tool) => {
     const clearGhostGuardian = tool.guardianReview?.phase === 'started' && !keepIds?.has(tool.id)
-    if (tool.state !== 'running' || isDetachedRunningTool(tool) || keepIds?.has(tool.id)) {
+    const activeForegroundJob = Boolean(
+      tool.commandJob && tool.commandJob.background === false && commandJobActive(tool.commandJob)
+    )
+    if ((tool.state !== 'running' && !activeForegroundJob) || isDetachedRunningTool(tool) || keepIds?.has(tool.id)) {
       if (!clearGhostGuardian) return tool
       changed = true
       return { ...tool, guardianReview: undefined }
     }
     changed = true
-    const settledJob = tool.commandJob && tool.commandJob.background === false && commandJobActive(tool.commandJob)
+    const settledJob = activeForegroundJob && tool.commandJob
       ? { ...tool.commandJob, status: status === 'cancelled' ? 'cancelled' as const : 'interrupted' as const }
       : tool.commandJob
+    const {
+      liveOutput: _liveOutput,
+      liveOutputTruncated: _liveOutputTruncated,
+      liveOutputDroppedBytes: _liveOutputDroppedBytes,
+      liveOutputPty: _liveOutputPty,
+      guardianReview,
+      ...rest
+    } = tool
     return {
-      ...tool,
+      ...rest,
       ...(settledJob ? { commandJob: settledJob } : {}),
-      ...(tool.guardianReview?.phase === 'started' ? { guardianReview: undefined } : {}),
+      ...(guardianReview && guardianReview.phase !== 'started' ? { guardianReview } : {}),
       state: status,
       metadata: {
         ...tool.metadata,
@@ -54,6 +65,73 @@ export function settleOrphanRunningTools(
     }
   })
   return changed ? next : tools
+}
+
+/**
+ * Immediately reflect a user stop across the active assistant turn so UI
+ * surfaces (turnRunning, process header, foreground command card, task plan)
+ * stop showing "运行中" without waiting for engine process/store cleanup.
+ * Keeps server `version` numbers intact so authoritative receipts still win.
+ */
+export function applyOptimisticStop(
+  messages: ChatMessage[],
+  runId?: string | null
+): { messages: ChatMessage[]; settledCommandJobIds: string[] } {
+  const settledCommandJobIds: string[] = []
+  const hasMatchingRun = Boolean(
+    runId && messages.some(msg => msg.role === 'assistant' && (msg.runId === runId || msg.run?.runId === runId))
+  )
+  const fallbackIndex = hasMatchingRun ? -1 : messages.findLastIndex(msg => msg.role === 'assistant')
+  let changed = false
+  const next = messages.map((msg, index) => {
+    if (msg.role !== 'assistant') return msg
+    const targeted = hasMatchingRun
+      ? msg.runId === runId || msg.run?.runId === runId
+      : index === fallbackIndex
+    if (!targeted) return msg
+    const runActive = Boolean(msg.run && (msg.run.status === 'running' || msg.run.status === 'waiting'))
+    const statusActive = msg.status === 'streaming' || msg.status === 'waiting'
+    let toolsChanged = false
+    const nextTools = msg.tools.map((tool) => {
+      const activeForegroundJob = Boolean(
+        tool.commandJob && tool.commandJob.background === false && commandJobActive(tool.commandJob)
+      )
+      const activeForegroundTool = !isDetachedRunningTool(tool) &&
+        (tool.state === 'running' || tool.state === 'waiting' || activeForegroundJob)
+      const clearGhostGuardian = tool.guardianReview?.phase === 'started'
+      if (!activeForegroundTool && !clearGhostGuardian) return tool
+      toolsChanged = true
+      if (activeForegroundJob && tool.commandJob) settledCommandJobIds.push(tool.commandJob.jobId)
+      const {
+        liveOutput: _liveOutput,
+        liveOutputTruncated: _liveOutputTruncated,
+        liveOutputDroppedBytes: _liveOutputDroppedBytes,
+        liveOutputPty: _liveOutputPty,
+        guardianReview,
+        ...rest
+      } = tool
+      if (!activeForegroundTool) {
+        return { ...rest }
+      }
+      return {
+        ...rest,
+        ...(guardianReview && guardianReview.phase !== 'started' ? { guardianReview } : {}),
+        state: 'cancelled' as const,
+        ...(activeForegroundJob && tool.commandJob
+          ? { commandJob: { ...tool.commandJob, status: 'cancelled' as const } }
+          : {})
+      }
+    })
+    if (!runActive && !statusActive && !toolsChanged) return msg
+    changed = true
+    return {
+      ...msg,
+      ...(statusActive || runActive ? { status: 'aborted' as const } : {}),
+      ...(runActive && msg.run ? { run: { ...msg.run, status: 'cancelled' as const } } : {}),
+      ...(toolsChanged ? { tools: nextTools } : {})
+    }
+  })
+  return { messages: changed ? next : messages, settledCommandJobIds }
 }
 
 /**

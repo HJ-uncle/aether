@@ -1,6 +1,6 @@
 import type { CommandJobSnapshot } from '@shared/command-job'
 import { attachCommandJobs, normalizeCommandJob } from './command-job-state'
-import { subscribeCommandJobs, getCommandJobs, ingestCommandJob, refreshCommandJobs, activateCommandSession, deactivateCommandSession } from './command-job-store'
+import { subscribeCommandJobs, getCommandJobs, ingestCommandJob, refreshCommandJobs, activateCommandSession, deactivateCommandSession, settleForegroundCommandJobs } from './command-job-store'
 import type { SubagentRun, SubagentDiscoveryRef } from '@shared/subagent'
 import { normalizeRootRunCompaction, normalizeRootRunRequestConfig, type RootRun, type RootRunCompaction, type RootRunRequestConfig } from '@shared/root-run'
 import { applyRootRun, finishTransport, mergeRootRun, normalizeRootRun } from './root-run-state'
@@ -104,7 +104,7 @@ import { DisplayHistoryUnsupportedError, loadCompleteDisplayHistory } from './co
 import { DisplayHistoryReadScheduler } from './display-history-read-scheduler'
 import { isRootFollowupFor, normalizeRootFollowupMessage, type RootFollowupMessage } from './root-followup-message'
 import { applyProjectedFinalResult } from './final-result'
-import { applyProjectedUserMessage, applyProjectedAssistantSegment, bindProjectedAssistantId, applyProjectedUsage } from './chat-timeline'
+import { applyOptimisticStop, applyProjectedUserMessage, applyProjectedAssistantSegment, bindProjectedAssistantId, applyProjectedUsage } from './chat-timeline'
 import { ChatRequestRejectedError, dispatchChatRequest } from './chat-send-request'
 import { requireImageProtocol, requireImageFeature, requireMediaTurnOverrides } from './model-settings-request'
 import { imageEditBaseForChat, type ImageEditBase } from '@shared/model-kind'
@@ -816,6 +816,14 @@ export function useChat(): {
   const mountedRef = useRef(true)
   const stoppingRef = useRef<RecoveryScope | null>(null)
   const stoppingFlightRef = useRef<{ scope: RecoveryScope; promise: Promise<void> } | null>(null)
+  const backgroundStopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const clearBackgroundStopSync = useCallback((): void => {
+    if (backgroundStopTimerRef.current !== null) {
+      clearTimeout(backgroundStopTimerRef.current)
+      backgroundStopTimerRef.current = null
+    }
+  }, [])
+  useEffect(() => clearBackgroundStopSync, [clearBackgroundStopSync])
   const outgoingSendRef = useRef<{ scope: RecoveryScope; streamId: string; knownRunIds: Set<string>; firstTurn: boolean; admitted: boolean; onAdmitted?: OnChatSendAdmitted } | null>(null)
   const rejectedSendScopeRef = useRef<RecoveryScope | null>(null)
   const [stopping, setStopping] = useState(false)
@@ -866,10 +874,11 @@ export function useChat(): {
     if (mountedRef.current) setRecoveryNoticeState(null)
     stoppingRef.current = null
     stoppingFlightRef.current = null
+    clearBackgroundStopSync()
     outgoingSendRef.current = null
     rejectedSendScopeRef.current = null
     if (mountedRef.current) { setStopping(false); setStopError(null) }
-  }, [recoveryLoop, snapshotReads, idleRootDiscovery])
+  }, [recoveryLoop, snapshotReads, idleRootDiscovery, clearBackgroundStopSync])
   const hasSessionWork = useCallback((sessionId = viewSessionRef.current): boolean => {
     if (!sessionId || sessionId !== viewSessionRef.current) return false
     const scope = recoveryScope(sessionId)
@@ -2674,26 +2683,21 @@ export function useChat(): {
     settledStreamIdRef.current = null
     if (streamId) void engine.abortStream(streamId).catch(() => {})
     setStreaming(false)
-    // Immediately reflect the stop intent in the active turn so running tool rows
-    // do not stay stuck on "运行中" while the engine finishes process/store cleanup.
+    // Immediately reflect the stop intent in the active turn (message status,
+    // root run status, foreground tools and commandJob store) so running rows
+    // and process spinners do not stay stuck on "运行中" during engine cleanup.
+    let settledCommandJobIds: string[] = []
     setMessages(prev => {
-      let changed = false
-      const next = prev.map((msg, idx) => {
-        if (idx !== prev.length - 1 || msg.role !== 'assistant') return msg
-        const hasRunningTools = msg.tools.some(tool => tool.state === 'running')
-        if (!hasRunningTools && msg.status !== 'streaming' && msg.status !== 'waiting') return msg
-        changed = true
-        return {
-          ...msg,
-          status: 'aborted' as const,
-          tools: hasRunningTools
-            ? msg.tools.map(tool => tool.state === 'running' ? { ...tool, state: 'cancelled' as const } : tool)
-            : msg.tools,
-        }
-      })
-      return changed ? next : prev
+      const stopped = applyOptimisticStop(prev, knownRun?.runId ?? activeRunIdRef.current)
+      settledCommandJobIds = stopped.settledCommandJobIds
+      return stopped.messages
     })
+    if (settledCommandJobIds.length) {
+      settleForegroundCommandJobs(sessionId, settledCommandJobIds, 'cancelled')
+      setCommandJobs(getCommandJobs(sessionId))
+    }
     let backgroundCleanupPending = false
+    let backgroundCleanupRunId: string | undefined
     const promise = (async (): Promise<void> => {
       try {
         let body = durableCancelBody(sessionId, knownRun)
@@ -2723,6 +2727,12 @@ export function useChat(): {
           // The engine has already interrupted the run and fenced all new tool calls;
           // process/storage cleanup continues in the background without blocking UI.
           backgroundCleanupPending = true
+          backgroundCleanupRunId = body.runId
+          if (activeRunIdRef.current === body.runId) activeRunIdRef.current = null
+          const cachedRun = rootRunsRef.current.get(body.runId)
+          if (cachedRun && ['running', 'waiting'].includes(cachedRun.status)) {
+            rootRunsRef.current.set(body.runId, { ...cachedRun, status: 'cancelled' })
+          }
           clearSessionSteers(sessionId)
           return
         }
@@ -2753,14 +2763,51 @@ export function useChat(): {
             // Reattach after settled/failed outcomes so failure does not hide a still-live
             // run. Skip immediate reattach when background cleanup is still draining so the
             // UI does not briefly flip back to running before cleanup finishes.
-            if (!backgroundCleanupPending) void resumeStream(sessionId, { force: true }).catch(() => {})
+            if (!backgroundCleanupPending) {
+              void resumeStream(sessionId, { force: true }).catch(() => {})
+            } else if (backgroundCleanupRunId) {
+              // Quietly reconcile the authoritative terminal snapshot once engine
+              // process/store cleanup finishes, without flipping UI back to running.
+              const targetRunId = backgroundCleanupRunId
+              const delays = [400, 800, 1200, 1500, 1500, 1500, 2000, 2000]
+              const pollSettled = (attempt: number): void => {
+                clearBackgroundStopSync()
+                if (!scopeIsCurrent(scope) || activeStreamRef.current || stoppingRef.current) return
+                backgroundStopTimerRef.current = setTimeout(() => {
+                  backgroundStopTimerRef.current = null
+                  if (!scopeIsCurrent(scope) || activeStreamRef.current || stoppingRef.current) return
+                  void engine.request<{
+                    run?: { sessionId?: string; runId?: string; status?: string }
+                    executionRun?: { sessionId?: string; runId?: string; status?: string }
+                    executionHealth?: string
+                  }>({ method: 'GET', path: '/chat/status', query: { sessionId } }).then(res => {
+                    if (!scopeIsCurrent(scope) || activeStreamRef.current || stoppingRef.current) return
+                    if (res.ok && res.data) {
+                      const run = res.data.executionRun?.runId === targetRunId
+                        ? res.data.executionRun
+                        : res.data.run?.runId === targetRunId ? res.data.run : undefined
+                      const unsettled = res.data.executionHealth === 'cleanup_unknown' || res.data.executionHealth === 'orphaned'
+                      const stillActive = run && (run.status === 'running' || run.status === 'waiting')
+                      if (unsettled || !stillActive) {
+                        void restoreSession(sessionId).catch(() => {})
+                        return
+                      }
+                    }
+                    if (attempt + 1 < delays.length) pollSettled(attempt + 1)
+                  }).catch(() => {
+                    if (attempt + 1 < delays.length) pollSettled(attempt + 1)
+                  })
+                }, delays[attempt])
+              }
+              pollSettled(0)
+            }
           }
         }
       }
     })()
     stoppingFlightRef.current = { scope, promise }
     return promise
-  }, [flushStreamPatches, renderSource, hasSessionWork, invalidateRecovery, recoveryScope, scopeIsCurrent, restoreSession, resumeStream])
+  }, [flushStreamPatches, renderSource, hasSessionWork, invalidateRecovery, clearBackgroundStopSync, recoveryScope, scopeIsCurrent, restoreSession, resumeStream])
 
   /**
    * 清空当前会话。

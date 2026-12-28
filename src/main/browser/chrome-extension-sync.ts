@@ -1,10 +1,11 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import net from 'node:net'
 import { join } from 'node:path'
 import type { CookiesSetDetails, Session } from 'electron'
 import type {
+  ChromeCookieSyncDiagnosis,
   ChromeCookieSyncRequest,
   ChromeCookieSyncResult,
   ChromeCookieSyncStatus
@@ -32,12 +33,22 @@ export interface ExtensionRawCookie {
   sameSite?: string
 }
 
+export interface ChromiumExtensionInstallInspection {
+  installed: boolean
+  enabled: boolean
+  disabled: boolean
+  browser?: 'chrome' | 'msedge'
+  profile?: string
+}
+
 export interface ChromeExtensionSyncOptions {
   platform?: NodeJS.Platform
   env?: NodeJS.ProcessEnv
   stateDir?: string
   hostExecutablePath?: string
   extensionDir?: string
+  userDataDirs?: Partial<Record<'chrome' | 'msedge', string>>
+  isBrowserRunning?: (browser: 'chrome' | 'msedge') => boolean
   getTargetSession?: () => Pick<Session, 'cookies'>
   onCookiesPushed?: (domains: string[], imported: number) => void
   registryWriter?: (regKey: string, manifestPath: string) => void
@@ -233,6 +244,187 @@ export function resolveChromeCookieExtensionDir(explicitDir?: string): string {
   return candidates[candidates.length - 1]
 }
 
+function isDirectoryPath(targetPath: string): boolean {
+  try {
+    return statSync(targetPath).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+function readJsonFileSafely(filePath: string): Record<string, unknown> | null {
+  try {
+    if (!existsSync(filePath)) return null
+    const parsed = JSON.parse(readFileSync(filePath, 'utf8')) as unknown
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null
+  } catch {
+    return null
+  }
+}
+
+function extractDisableReasons(raw: unknown): number[] {
+  if (Array.isArray(raw)) {
+    return raw.filter((item): item is number => typeof item === 'number' && item !== 0)
+  }
+  if (typeof raw === 'number' && raw !== 0) {
+    return [raw]
+  }
+  return []
+}
+
+function listOrderedChromiumProfiles(userDataDir: string): string[] {
+  if (!isDirectoryPath(userDataDir)) return []
+  const ordered: string[] = []
+  const seen = new Set<string>()
+  const pushIfUsable = (name: unknown): void => {
+    if (typeof name !== 'string' || !name || seen.has(name)) return
+    const profilePath = join(userDataDir, name)
+    if (
+      existsSync(join(profilePath, 'Preferences')) ||
+      existsSync(join(profilePath, 'Secure Preferences'))
+    ) {
+      seen.add(name)
+      ordered.push(name)
+    }
+  }
+
+  const localState = readJsonFileSafely(join(userDataDir, 'Local State'))
+  const profileMeta = localState?.profile
+  if (profileMeta && typeof profileMeta === 'object' && !Array.isArray(profileMeta)) {
+    const meta = profileMeta as Record<string, unknown>
+    pushIfUsable(meta.last_used)
+    if (Array.isArray(meta.last_active_profiles)) {
+      for (const item of meta.last_active_profiles) pushIfUsable(item)
+    }
+  }
+
+  try {
+    const entries = readdirSync(userDataDir, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && (entry.name === 'Default' || /^Profile \d+$/.test(entry.name)))
+      .map((entry) => entry.name)
+      .sort()
+    for (const name of entries) pushIfUsable(name)
+  } catch {
+    /* ignore unreadable directory */
+  }
+  return ordered
+}
+
+function inspectExtensionInProfile(
+  profilePath: string,
+  extensionId: string
+): { installed: boolean; enabled: boolean; disabled: boolean } {
+  let registered = false
+  let state: number | null = null
+  let unpackedPath: string | null = null
+  let disableReasons: number[] = []
+
+  // Windows Chromium stores extension settings in Secure Preferences first, falling back to Preferences.
+  for (const fileName of ['Secure Preferences', 'Preferences']) {
+    const prefs = readJsonFileSafely(join(profilePath, fileName))
+    const extensions = prefs?.extensions
+    if (!extensions || typeof extensions !== 'object' || Array.isArray(extensions)) continue
+    const settings = (extensions as Record<string, unknown>).settings
+    if (!settings || typeof settings !== 'object' || Array.isArray(settings)) continue
+    const entry = (settings as Record<string, unknown>)[extensionId]
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue
+
+    const record = entry as Record<string, unknown>
+    registered = true
+    state = typeof record.state === 'number' ? record.state : null
+    unpackedPath = typeof record.path === 'string' && record.path.trim() ? record.path : null
+    disableReasons = extractDisableReasons(record.disable_reasons)
+    break
+  }
+
+  const packedDir = join(profilePath, 'Extensions', extensionId)
+  let packedInstalled = false
+  if (isDirectoryPath(packedDir)) {
+    try {
+      packedInstalled = readdirSync(packedDir, { withFileTypes: true }).some((entry) => entry.isDirectory())
+    } catch {
+      packedInstalled = false
+    }
+  }
+
+  const unpackedInstalled = unpackedPath !== null && isDirectoryPath(unpackedPath)
+  const installed = packedInstalled || unpackedInstalled
+  const disabled = state === 0 || disableReasons.length > 0
+  const enabled = installed && registered && !disabled
+  return { installed, enabled, disabled }
+}
+
+/**
+ * Read-only inspection of Chrome / Edge plaintext Preferences & Secure Preferences.
+ * Never modifies browser files and requires no elevation.
+ */
+export function inspectChromiumExtensionInstall(options: {
+  extensionId?: string
+  env?: NodeJS.ProcessEnv
+  userDataDirs?: Partial<Record<'chrome' | 'msedge', string>>
+} = {}): ChromiumExtensionInstallInspection {
+  const extensionId = options.extensionId ?? CHROME_COOKIE_SYNC_EXTENSION_ID
+  const localAppData = options.env?.LOCALAPPDATA ?? process.env.LOCALAPPDATA ?? ''
+  const roots: Array<{ browser: 'chrome' | 'msedge'; dir: string }> = []
+
+  const chromeDir =
+    options.userDataDirs?.chrome ??
+    (localAppData ? join(localAppData, 'Google', 'Chrome', 'User Data') : '')
+  const edgeDir =
+    options.userDataDirs?.msedge ??
+    (localAppData ? join(localAppData, 'Microsoft', 'Edge', 'User Data') : '')
+
+  if (chromeDir) roots.push({ browser: 'chrome', dir: chromeDir })
+  if (edgeDir) roots.push({ browser: 'msedge', dir: edgeDir })
+
+  let disabledMatch: ChromiumExtensionInstallInspection | null = null
+
+  for (const root of roots) {
+    const profiles = listOrderedChromiumProfiles(root.dir)
+    for (const profile of profiles) {
+      const result = inspectExtensionInProfile(join(root.dir, profile), extensionId)
+      if (result.enabled) {
+        return {
+          installed: true,
+          enabled: true,
+          disabled: false,
+          browser: root.browser,
+          profile
+        }
+      }
+      if (result.installed && !disabledMatch) {
+        disabledMatch = {
+          installed: true,
+          enabled: false,
+          disabled: true,
+          browser: root.browser,
+          profile
+        }
+      }
+    }
+  }
+
+  return disabledMatch ?? { installed: false, enabled: false, disabled: false }
+}
+
+function defaultIsBrowserRunning(browser: 'chrome' | 'msedge'): boolean {
+  if (process.platform !== 'win32') return false
+  const imageName = browser === 'msedge' ? 'msedge.exe' : 'chrome.exe'
+  try {
+    const output = execFileSync('tasklist.exe', ['/FI', `IMAGENAME eq ${imageName}`, '/FO', 'CSV', '/NH'], {
+      windowsHide: true,
+      encoding: 'utf8',
+      timeout: 2000,
+      stdio: ['ignore', 'pipe', 'ignore']
+    })
+    return output.toLowerCase().includes(`"${imageName}"`)
+  } catch {
+    return false
+  }
+}
+
 function defaultStateDir(env: NodeJS.ProcessEnv = process.env): string {
   const base = env.LOCALAPPDATA || process.cwd()
   return join(base, 'Aether', 'chrome-cookie-sync')
@@ -282,6 +474,8 @@ export class ChromeExtensionCookieSync {
   private readonly token: string
   private readonly registryWriter: (regKey: string, manifestPath: string) => void
   private readonly registryReader: (regKey: string) => string | null
+  private readonly isBrowserRunningFn: (browser: 'chrome' | 'msedge') => boolean
+  private readonly runningCache = new Map<'chrome' | 'msedge', { value: boolean; at: number }>()
 
   private server: net.Server | null = null
   private started = false
@@ -300,6 +494,19 @@ export class ChromeExtensionCookieSync {
     this.token = randomBytes(32).toString('hex')
     this.registryWriter = options.registryWriter ?? defaultRegistryWriter
     this.registryReader = options.registryReader ?? defaultRegistryReader
+    this.isBrowserRunningFn = options.isBrowserRunning ?? defaultIsBrowserRunning
+  }
+
+  private checkBrowserRunning(browser: 'chrome' | 'msedge'): boolean {
+    if (this.options.isBrowserRunning) {
+      return this.isBrowserRunningFn(browser)
+    }
+    const now = Date.now()
+    const cached = this.runningCache.get(browser)
+    if (cached && now - cached.at < 1000) return cached.value
+    const value = this.isBrowserRunningFn(browser)
+    this.runningCache.set(browser, { value, at: now })
+    return value
   }
 
   getRuntimeFilePath(): string {
@@ -310,22 +517,32 @@ export class ChromeExtensionCookieSync {
     return resolveChromeCookieExtensionDir(this.options.extensionDir)
   }
 
-  openChromeExtensionsPage(): boolean {
-    if (this.platform !== 'win32') return false
+  openChromeExtensionsPage(preferredBrowser?: 'chrome' | 'msedge'): {
+    openedChrome: boolean
+    extensionsUrl: string
+  } {
+    const defaultUrl = preferredBrowser === 'msedge' ? 'edge://extensions' : 'chrome://extensions'
+    const defaultResult = { openedChrome: false, extensionsUrl: defaultUrl }
+    if (this.platform !== 'win32') return defaultResult
     const installed = detectInstalledExternalBrowsers()
-    const chrome = installed.find((item) => item.channel === 'chrome') ?? installed[0]
-    if (!chrome) return false
-    const url = chrome.channel === 'msedge' ? 'edge://extensions' : 'chrome://extensions'
+    const browser =
+      (preferredBrowser ? installed.find((item) => item.channel === preferredBrowser) : undefined) ??
+      installed.find((item) => item.channel === 'chrome') ??
+      installed[0]
+    if (!browser) return defaultResult
+    const extensionsUrl = browser.channel === 'msedge' ? 'edge://extensions' : 'chrome://extensions'
     try {
-      const child = spawn(chrome.executablePath, [url], {
+      // Chromium intentionally strips chrome:// URLs from external CLI invocations and falls back
+      // to a New Tab; open a clean New Tab (address bar focused) and pair with clipboard copy.
+      const child = spawn(browser.executablePath, ['--new-tab'], {
         detached: true,
         stdio: 'ignore',
         windowsHide: false
       })
       child.unref()
-      return true
+      return { openedChrome: true, extensionsUrl }
     } catch {
-      return false
+      return { openedChrome: false, extensionsUrl }
     }
   }
 
@@ -412,6 +629,7 @@ export class ChromeExtensionCookieSync {
     const supported = this.platform === 'win32'
     const hostExecutablePath = resolveChromeCookieHostPath(this.options.hostExecutablePath)
     const extensionDir = this.getExtensionDir()
+    const extensionConnected = this.isExtensionConnected()
     let hostRegistered = false
 
     if (supported && existsSync(this.manifestFilePath) && hostExecutablePath) {
@@ -421,10 +639,47 @@ export class ChromeExtensionCookieSync {
         registeredPath.toLowerCase() === this.manifestFilePath.toLowerCase()
     }
 
+    const inspection: ChromiumExtensionInstallInspection = supported
+      ? inspectChromiumExtensionInstall({
+          extensionId: CHROME_COOKIE_SYNC_EXTENSION_ID,
+          env: this.options.env,
+          userDataDirs: this.options.userDataDirs
+        })
+      : { installed: false, enabled: false, disabled: false }
+
+    const detectedBrowser = inspection.browser
+    const browserRunning = supported
+      ? extensionConnected ||
+        (detectedBrowser
+          ? this.checkBrowserRunning(detectedBrowser)
+          : this.checkBrowserRunning('chrome') || this.checkBrowserRunning('msedge'))
+      : false
+
+    let diagnosis: ChromeCookieSyncDiagnosis
+    if (!supported) {
+      diagnosis = 'unsupported'
+    } else if (extensionConnected) {
+      diagnosis = 'connected'
+    } else if (inspection.installed && !inspection.enabled) {
+      diagnosis = 'extension_disabled'
+    } else if (inspection.installed && inspection.enabled && !browserRunning) {
+      diagnosis = 'chrome_not_running'
+    } else if (inspection.installed && inspection.enabled && browserRunning) {
+      diagnosis = 'extension_sleeping'
+    } else {
+      diagnosis = 'extension_not_installed'
+    }
+
     return {
       supported,
       hostRegistered,
-      extensionConnected: this.isExtensionConnected(),
+      extensionConnected,
+      diagnosis,
+      browserRunning,
+      extensionInstalled: extensionConnected || inspection.installed,
+      extensionEnabled: extensionConnected || inspection.enabled,
+      ...(detectedBrowser ? { detectedBrowser } : {}),
+      ...(inspection.profile ? { detectedProfile: inspection.profile } : {}),
       ...(this.connection?.extensionVersion ? { extensionVersion: this.connection.extensionVersion } : {}),
       extensionDir,
       ...(hostExecutablePath ? { hostExecutablePath } : {}),

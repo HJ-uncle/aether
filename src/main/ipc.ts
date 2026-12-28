@@ -398,7 +398,14 @@ export function registerIpcHandlers(quitApplication: () => void): void {
   })
   engineHost.on('stream', (event: StreamEvent) => {
     const completion = streamResults.get(event.streamId)
-    if (completion && event.type === 'error' && event.requestRejected) completion.rejection = { message: event.message, status: event.status, code: event.code }
+    if (completion && event.type === 'error' && event.requestRejected) {
+      completion.rejection = {
+        message: event.message,
+        status: event.status,
+        code: event.code,
+        ...(event.data !== undefined ? { data: event.data } : {})
+      }
+    }
     const owner = streamRoutes.get(event.streamId)
     if (!owner) return
     if (owner.sender.isDestroyed()) {
@@ -806,7 +813,8 @@ export function registerIpcHandlers(quitApplication: () => void): void {
               owner.rejection = {
                 message: prepared.errorEvent.message,
                 status: prepared.errorEvent.status,
-                code: prepared.errorEvent.code
+                code: prepared.errorEvent.code,
+                ...(prepared.errorEvent.data !== undefined ? { data: prepared.errorEvent.data } : {})
               }
             }
             if (!owner.sender.isDestroyed()) {

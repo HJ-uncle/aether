@@ -39,7 +39,7 @@ export function buildApplicationMenu({ application, settings, updateSettings, en
       external('conversation-selection', application!.conversationSelected ? '退出选择对话' : '选择对话', application?.page !== 'home', () => application!.onSelectConversation(), true),
       ...application!.taskActions
     ] : [external('no-active-task', '当前没有打开的任务', true, () => {})]),
-    external('projects', '项目与目录', !application, () => application!.onPage('projects'), true),
+    external('projects', '项目 / 搜索', !application, () => application!.onPage('projects'), true),
     ...(application?.project ? [
       external('project-new', '在当前项目中新建任务…', application.project.archived, () => { void application!.onNewProjectTask(application.project!.path) }),
       external('project-pin', application.project.pinned ? '取消置顶项目' : '置顶项目', false, () => { void application!.onProjectPreference({ pinned: !application!.project!.pinned }) }),

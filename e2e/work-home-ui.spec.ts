@@ -577,7 +577,7 @@ test.describe.serial('Work 首页', () => {
   test('Work 图标：导航语义、跨门户一致性与浅深主题', async ({}, info) => {
     const sidebar = page.getByRole('complementary', { name: '应用导航', exact: true })
     const primaryNavigation = [
-      ['工作台', 'dashboard'], ['项目', 'folder-outline'],
+      ['工作台', 'dashboard'], ['项目 / 搜索', 'folder-outline'],
     ]
     const moreNavigation = [
       ['Agent', 'account-outline'], ['Skill', 'book-open'], ['MCP', 'plug'],
@@ -1272,7 +1272,7 @@ test.describe.serial('Work 首页', () => {
   test('自动标题：项目首发被拒不命名，重发接纳后生成失败保留本地标题', async () => {
     const text = '请整理项目交付要求。' + '先梳理客户资料和背景。'.repeat(8)
     await seed({ homeDraft: '首页保留的草稿' }, [], [{ ...tasks[4], workspacePath: otherWorkspace }])
-    await page.locator('.work-sidebar').getByTitle('项目', { exact: true }).click()
+    await page.locator('.work-sidebar').getByTitle('项目 / 搜索', { exact: true }).click()
     await page.locator(`.work-project-nav-item[data-project-path=${JSON.stringify(otherWorkspace)}]`).click({ button: 'right' })
     await page.getByRole('menuitem', { name: '在此项目中新建任务', exact: true }).click()
     await expect(taskHeading().locator('h1')).toHaveText('新任务')

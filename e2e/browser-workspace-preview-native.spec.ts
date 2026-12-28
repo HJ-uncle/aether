@@ -95,7 +95,7 @@ test('AI 打开独立任务 HTML 时在真实浏览器中运行脚本并加载�
       engineHost.setSnapshot({mode:'embedded',phase:'ready',baseUrl,port:null,pid:null,adopted:false,entryPath:null,
         runtimeSource:null,version:null,dataDir:null,error:null,updatedAt:1,instanceId:'native-test'});
       const preview=new BrowserPreviewServer();
-      const service=new BrowserService(()=>owner,()=>{},(context,url)=>workspacePreviewUrl(context,url,preview));
+      const service=new BrowserService(()=>owner,()=>{},(context,url)=>workspacePreviewUrl(context,url,preview),preview);
       service.updateSettings({aiEnabled:true,persistSession:false,zoomFactor:1,defaultViewport:null});
       const bridge=new BrowserEngineBridge(service,()=>{});
       const state=globalThis.nativePreview={
@@ -110,7 +110,7 @@ test('AI 打开独立任务 HTML 时在真实浏览器中运行脚本并加载�
             scriptRan:window.gomokuScriptRan===true,boardReady:document.getElementById('board')?.dataset.ready,
             cells:document.querySelectorAll('#board button').length,
             boardColor:getComputedStyle(document.getElementById('board')).backgroundColor,
-            resources:performance.getEntriesByType('resource').map(entry=>entry.name)
+            resources:[...Array.from(document.styleSheets,s=>s.href),...Array.from(document.scripts,s=>s.src)].filter(Boolean)
           })\`);
         },
         async capture(){
@@ -139,11 +139,12 @@ test('AI 打开独立任务 HTML 时在真实浏览器中运行脚本并加载�
   await expect.poll(() => app!.evaluate(() => (globalThis as typeof globalThis & { nativePreview?: Harness }).nativePreview?.result?.requestId)).toBe('open-native')
   const result = await app.evaluate(() => (globalThis as typeof globalThis & { nativePreview: Harness }).nativePreview.result)
   expect(result, result?.error).toMatchObject({ requestId: 'open-native', success: true })
-  const opened = JSON.parse(result?.output ?? '{}') as { url?: string; title?: string; error?: string }
+  const opened = JSON.parse(result?.output ?? '{}') as { url?: string; title?: string; error?: string; previewFile?: { path: string; name: string } }
   expect(opened.error).toBeUndefined()
-  expect(new URL(opened.url!).protocol).toBe('http:')
-  expect(new URL(opened.url!).hostname).toBe('127.0.0.1')
+  expect(new URL(opened.url!).protocol).toBe('aether-preview:')
+  expect(opened.url).not.toContain('127.0.0.1')
   expect(opened.url).not.toContain('file:')
+  expect(opened.previewFile?.name).toBe('gomoku.html')
   expect(opened.title).toBe('Gomoku native preview')
 
   await expect.poll(() => app!.evaluate(async () => {
@@ -151,7 +152,7 @@ test('AI 打开独立任务 HTML 时在真实浏览器中运行脚本并加载�
     return page.scriptRan && page.boardColor === 'rgb(240, 200, 120)'
   })).toBe(true)
   const page = await app.evaluate(async () => (globalThis as typeof globalThis & { nativePreview: Harness }).nativePreview.readPage())
-  expect(page).toMatchObject({ title: 'Gomoku native preview', protocol: 'http:', heading: 'Native Gomoku',
+  expect(page).toMatchObject({ title: 'Gomoku native preview', protocol: 'aether-preview:', heading: 'Native Gomoku',
     status: 'Relative JavaScript executed', scriptRan: true, boardReady: 'true', cells: 9, boardColor: 'rgb(240, 200, 120)' })
   expect(page.resources).toEqual(expect.arrayContaining([expect.stringContaining('/gomoku.css'), expect.stringContaining('/gomoku.js')]))
   const requests = await app.evaluate(() => (globalThis as typeof globalThis & { nativePreview: Harness }).nativePreview.requests)

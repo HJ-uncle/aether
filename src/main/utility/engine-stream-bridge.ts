@@ -406,7 +406,7 @@ export class EngineStreamBridge {
 
       if (!res.ok || !res.body) {
         const safeRequestId = extractSafeRequestId(res.headers)
-        const envelope = (await res.json().catch(() => ({}))) as { code?: number; message?: string }
+        const envelope = (await res.json().catch(() => ({}))) as { code?: number; message?: string; data?: unknown }
         if (res.status === 409 && envelope.code === 40902) {
           diagnostic = makeDiagnostic('snapshot-required-http', {
             status: res.status,
@@ -433,7 +433,12 @@ export class EngineStreamBridge {
           : baseMessage
         const requestRejected = isExplicitRequestRejection(res.status, envelope.code)
         if (requestRejected) {
-          rejection = { message, status: res.status, code: envelope.code }
+          rejection = {
+            message,
+            status: res.status,
+            code: envelope.code,
+            ...(envelope.data !== undefined ? { data: envelope.data } : {})
+          }
         }
         this.emitToRenderer(active, {
           streamId: req.streamId,
@@ -441,7 +446,8 @@ export class EngineStreamBridge {
           status: res.status,
           code: envelope.code,
           message,
-          requestRejected
+          requestRejected,
+          ...(envelope.data !== undefined ? { data: envelope.data } : {})
         })
         return
       }
@@ -452,10 +458,12 @@ export class EngineStreamBridge {
         const text = await res.text()
         let message = `引擎返回了非流式响应（HTTP ${res.status}）`
         let code: number | undefined
+        let data: unknown
         try {
-          const parsed = JSON.parse(text) as { code?: number; message?: string }
+          const parsed = JSON.parse(text) as { code?: number; message?: string; data?: unknown }
           if (typeof parsed.message === 'string' && parsed.message) message = parsed.message
           if (typeof parsed.code === 'number') code = parsed.code
+          if (parsed.data !== undefined) data = parsed.data
         } catch {
           // Non-JSON payload keeps default error message.
         }
@@ -466,7 +474,12 @@ export class EngineStreamBridge {
         })
         const requestRejected = isExplicitRequestRejection(res.status, code)
         if (requestRejected) {
-          rejection = { message, status: res.status, code }
+          rejection = {
+            message,
+            status: res.status,
+            code,
+            ...(data !== undefined ? { data } : {})
+          }
         }
         this.emitToRenderer(active, {
           streamId: req.streamId,
@@ -474,7 +487,8 @@ export class EngineStreamBridge {
           status: res.status,
           code,
           message,
-          requestRejected
+          requestRejected,
+          ...(data !== undefined ? { data } : {})
         })
         return
       }

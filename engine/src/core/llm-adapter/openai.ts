@@ -11,6 +11,7 @@ import type { Headers as SdkHeaders } from 'openai/core'
 import { inspectionBody, inspectionPayload } from './data-inspection.js'
 import { preserveProviderStreamErrors } from './anthropic-stream-error.js'
 import { mergeThoughtSignature, readMessageThoughtSignature, readThoughtSignature, SKIP_THOUGHT_SIGNATURE, thoughtSignatureRoute, toolThoughtSignature } from './thought-signature.js'
+import { isGeminiModel, sanitizeGeminiToolSchema } from './gemini-schema.js'
 import { applyChatExtraParams } from '../model-capabilities/overrides.js'
 
 // OpenAI SDK 4 discards a top-level JSON error code unless it is nested under `error`.
@@ -828,44 +829,7 @@ export function sanitizeGeminiMessages(
   return sanitized
 }
 
-function isGeminiModel(model: string): boolean {
-  return /gemini/i.test(model)
-}
-
-/**
- * Vertex AI (Gemini) rejects functionDeclaration schemas that combine
- * `anyOf` / `oneOf` / `not` alongside `type` or `properties` on the same node.
- * Strip those sibling combinators while preserving all property definitions
- * and descriptions; leave standalone union schemas (e.g. `{ anyOf: [...] }`) intact.
- */
-export function sanitizeGeminiToolSchema(schema: unknown): unknown {
-  if (!schema || typeof schema !== 'object') return schema
-  if (Array.isArray(schema)) return schema.map(sanitizeGeminiToolSchema)
-
-  const record = schema as Record<string, unknown>
-  const hasStructuredFields = 'type' in record || 'properties' in record
-  const next: Record<string, unknown> = {}
-
-  for (const [key, value] of Object.entries(record)) {
-    if (hasStructuredFields && (key === 'anyOf' || key === 'oneOf' || key === 'not')) {
-      continue
-    }
-    if (key === 'properties' && value && typeof value === 'object' && !Array.isArray(value)) {
-      const props: Record<string, unknown> = {}
-      for (const [propName, propSchema] of Object.entries(value as Record<string, unknown>)) {
-        props[propName] = sanitizeGeminiToolSchema(propSchema)
-      }
-      next[key] = props
-    } else if (key === 'items' || key === 'additionalProperties') {
-      next[key] = typeof value === 'object' && value !== null ? sanitizeGeminiToolSchema(value) : value
-    } else if ((key === 'anyOf' || key === 'oneOf' || key === 'allOf') && Array.isArray(value)) {
-      next[key] = value.map(sanitizeGeminiToolSchema)
-    } else {
-      next[key] = value
-    }
-  }
-  return next
-}
+export { sanitizeGeminiToolSchema } from './gemini-schema.js'
 
 function toolToOpenAI(tool: Tool, geminiCompatible = false): OpenAI.Chat.ChatCompletionTool {
   const parameters = geminiCompatible

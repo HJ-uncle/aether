@@ -169,7 +169,8 @@ export function AttachmentChip({
   onPreview,
   sessionId,
   referenceLabel,
-  disabled = false
+  disabled = false,
+  eager = false
 }: {
   root: string | null
   file: ChatAttachment
@@ -178,6 +179,7 @@ export function AttachmentChip({
   sessionId?: string
   referenceLabel?: string
   disabled?: boolean
+  eager?: boolean
 }): JSX.Element {
   const isImage = isImageAttachment(file)
   const isText =
@@ -202,10 +204,11 @@ export function AttachmentChip({
     }
   }, [file.path])
   useEffect(() => {
-    if (!isImage || !chipRef.current) return
+    if (!isImage || eager || !chipRef.current) return
     return observeAttachmentThumbnailPriority(chipRef.current, '240px', setPriority)
-  }, [isImage])
-  const { src, error, retry } = useAttachmentImageThumbnail(root, file, sessionId, isImage ? priority : null)
+  }, [isImage, eager])
+  const effectivePriority = isImage ? (eager ? 'visible' : priority) : null
+  const { src, error, retry } = useAttachmentImageThumbnail(root, file, sessionId, effectivePriority)
   const thumbFailed = Boolean(error || (src && failedSrc === src))
   const pastedLabel = pastedTextLabel(file.name, file.type)
   const dragOutPath = useMemo(() => {

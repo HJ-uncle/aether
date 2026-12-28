@@ -176,7 +176,8 @@ function timestamp(value: unknown, field: string): number {
   return value
 }
 export function normalizeCronSchedule(value: unknown, options: { allowInvalidLegacy?: boolean } = {}): CronSchedule {
-  if (!object(value)) throw new CronValidationError('schedule is required')
+  if (value === undefined || value === null) throw new CronValidationError('schedule is required')
+  if (!object(value)) throw new CronValidationError('schedule must be an object with kind (once, interval, calendar, or legacy)')
   if (value.kind === 'interval') {
     supportedFields(value,['kind','everyMinutes','anchorAt'])
     if (typeof value.everyMinutes !== 'number' || !Number.isSafeInteger(value.everyMinutes) || value.everyMinutes <= 0 || value.everyMinutes > Math.floor(Number.MAX_SAFE_INTEGER / minute))

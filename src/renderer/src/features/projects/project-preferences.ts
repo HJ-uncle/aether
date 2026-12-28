@@ -1,9 +1,30 @@
 import type { SessionTask } from '../sessions/state'
-import { sortSessionSidebarTasks, type SessionSort } from '../sessions/sidebar-task'
+import { projectSidebarStatusRank, sortSessionSidebarTasks, type SessionSort } from '../sessions/sidebar-task'
 import { validSessionWorkspacePath } from '../workspace/workspace-history'
 
 export const PROJECT_PREFERENCES_KEY = 'aether.work.projects.v1'
 const preferencesEvent = 'aether:project-preferences'
+
+export type ProjectSort = 'name' | 'status' | 'recent' | 'count'
+export const DEFAULT_PROJECT_SORT: ProjectSort = 'name'
+export const PROJECT_SORT_VERSION = 2
+export const PROJECT_SORT_OPTIONS: ReadonlyArray<{ value: ProjectSort; label: string }> = [
+  { value: 'name', label: '按名称' },
+  { value: 'status', label: '按运行状态' },
+  { value: 'recent', label: '按最近活跃' },
+  { value: 'count', label: '按会话数量' }
+]
+const projectSortSet = new Set<string>(PROJECT_SORT_OPTIONS.map(option => option.value))
+const projectSortLabels = new Map<ProjectSort, string>(PROJECT_SORT_OPTIONS.map(option => [option.value, option.label]))
+const projectNameOrder = new Intl.Collator('zh-CN', { numeric: true })
+
+export function isProjectSort(value: unknown): value is ProjectSort {
+  return typeof value === 'string' && projectSortSet.has(value)
+}
+
+export function projectSortLabel(sort: ProjectSort): string {
+  return projectSortLabels.get(sort) ?? projectSortLabels.get(DEFAULT_PROJECT_SORT)!
+}
 
 export interface ProjectPreferences {
   registeredPaths: string[]
@@ -13,7 +34,9 @@ export interface ProjectPreferences {
   selectedPath: string | null
   /** 'all-projects' aggregates every listed project in the detail pane; it is not a workspace path. */
   selectedCollection: 'projects' | 'independent' | 'all-projects'
-  sort: 'recent' | 'name'
+  sort: ProjectSort
+  /** Tracks default sort migrations so legacy implicit 'recent' upgrades once without overriding new explicit choices. */
+  sortVersion: number
 }
 export type ProjectPreferencesChange = Partial<ProjectPreferences> | ((current: ProjectPreferences) => Partial<ProjectPreferences>)
 export interface ProjectGroup {
@@ -43,6 +66,10 @@ function normalizePreferences(value: unknown): ProjectPreferences {
       if (!registered.has(key)) registered.set(key, path)
     }
   }
+  const rawSortVersion = typeof record.sortVersion === 'number' && Number.isFinite(record.sortVersion) ? record.sortVersion : 1
+  const normalizedSort: ProjectSort = isProjectSort(record.sort)
+    ? (rawSortVersion < PROJECT_SORT_VERSION && record.sort === 'recent' ? DEFAULT_PROJECT_SORT : record.sort)
+    : DEFAULT_PROJECT_SORT
   return {
     registeredPaths: [...registered.values()],
     pinnedPaths: paths(Array.isArray(value) ? value : record.pinnedPaths),
@@ -54,7 +81,8 @@ function normalizePreferences(value: unknown): ProjectPreferences {
     selectedPath: typeof record.selectedPath === 'string' && record.selectedPath.trim() ? normalizeProjectPath(record.selectedPath) : null,
     selectedCollection: record.selectedCollection === 'independent' ? 'independent'
       : record.selectedCollection === 'all-projects' ? 'all-projects' : 'projects',
-    sort: record.sort === 'name' ? 'name' : 'recent'
+    sort: normalizedSort,
+    sortVersion: PROJECT_SORT_VERSION
   }
 }
 
@@ -127,7 +155,7 @@ export function isProjectTaskArchived(task: Pick<SessionTask, 'workspacePath' | 
 
 export function buildProjectGroups(
   tasks: readonly SessionTask[], preferences: ProjectPreferences, scope: 'current' | 'archived' | 'all',
-  { includeRegistered = false, sessionSort }: { includeRegistered?: boolean; sessionSort?: SessionSort } = {}
+  { includeRegistered = false, sessionSort, ready = true }: { includeRegistered?: boolean; sessionSort?: SessionSort; ready?: boolean } = {}
 ): ProjectGroup[] {
   const byPath = new Map<string, SessionTask[]>()
   for (const task of tasks) {
@@ -144,13 +172,31 @@ export function buildProjectGroups(
   for (const path of registered.keys()) {
     if (!byPath.has(path) && (scope === 'all' || archived.has(path) === (scope === 'archived'))) byPath.set(path, [])
   }
-  return [...byPath].map(([path, items]): ProjectGroup => ({
+  const groups = [...byPath].map(([path, items]): ProjectGroup => ({
     path, directory: registered.get(path) ?? items[0]?.workspacePath ?? path,
     name: projectDisplayName(path, preferences), tasks: sortSessionSidebarTasks(items, sessionSort),
     // A pinned old session must not make its project appear older than its
     // other sessions; this also matches the sidebar's run-start ordering.
     updatedAt: items.reduce((latest, task) => Math.max(latest, task.updatedAt, task.runStartedAt ?? 0), 0),
     pinned: pinned.has(path), archived: archived.has(path)
-  })).sort((a, b) => Number(b.pinned) - Number(a.pinned) ||
-    (preferences.sort === 'name' ? a.name.localeCompare(b.name, 'zh-CN', { numeric: true }) : b.updatedAt - a.updatedAt) || a.path.localeCompare(b.path))
+  }))
+  const statusRanks = preferences.sort === 'status'
+    ? new Map(groups.map(group => [group.path, projectSidebarStatusRank(group.tasks, ready, { includeArchived: scope === 'archived' })]))
+    : null
+  return groups.sort((a, b) => {
+    const pinnedDiff = Number(b.pinned) - Number(a.pinned)
+    if (pinnedDiff) return pinnedDiff
+    switch (preferences.sort) {
+      case 'name':
+        return projectNameOrder.compare(a.name, b.name) || b.updatedAt - a.updatedAt || a.path.localeCompare(b.path)
+      case 'status':
+        return (statusRanks?.get(a.path) ?? 0) - (statusRanks?.get(b.path) ?? 0) ||
+          b.updatedAt - a.updatedAt || projectNameOrder.compare(a.name, b.name) || a.path.localeCompare(b.path)
+      case 'count':
+        return b.tasks.length - a.tasks.length ||
+          b.updatedAt - a.updatedAt || projectNameOrder.compare(a.name, b.name) || a.path.localeCompare(b.path)
+      case 'recent':
+        return b.updatedAt - a.updatedAt || projectNameOrder.compare(a.name, b.name) || a.path.localeCompare(b.path)
+    }
+  })
 }

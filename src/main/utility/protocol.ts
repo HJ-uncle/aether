@@ -32,6 +32,7 @@ export interface StreamRejectionSummary {
   message: string
   status?: number
   code?: number
+  data?: unknown
 }
 
 export interface StreamHttpRejectedDiagnostic {

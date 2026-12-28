@@ -1,9 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import type { RootRun } from '@shared/root-run'
+import type { CommandJobSnapshot } from '@shared/command-job'
 import type { ChatMessage, ToolActivity } from '../useChat'
 import { replayMessages } from '../chat-history'
-import { applyProjectedAssistantSegment, isSupersededRunningTool, mergeContinuationAssistantSegments } from '../chat-timeline'
+import { applyOptimisticStop, applyProjectedAssistantSegment, isSupersededRunningTool, mergeContinuationAssistantSegments } from '../chat-timeline'
 import { restoreProjectedTimeline } from '../chat-snapshot-timeline'
+import { applyRootRun } from '../root-run-state'
+import { activateCommandSession, forgetCommandSession, getCommandJobs, ingestCommandJob, settleForegroundCommandJobs } from '../command-job-store'
+import { sessionActivityState } from '../../../features/conversation/inline-activity-state'
+import { sessionMessageRunning } from '../../../features/conversation/tool-presentation'
 
 function makeTool(overrides: Partial<ToolActivity> = {}): ToolActivity {
   return {
@@ -242,5 +247,160 @@ describe('orphan running tool recovery', () => {
     expect(assistant!.tools.find((t) => t.id === 'c10BoD26')?.state).toBe('interrupted')
     expect(assistant!.tools.find((t) => t.id === 'unclosed-prev')?.state).toBe('interrupted')
     expect(assistant!.tools.find((t) => t.id === 'xKxmn7GK')?.state).toBe('done')
+  })
+
+  it('immediately settles root run status, foreground execute_cmd job and turnRunning on optimistic stop', () => {
+    const fgJob: CommandJobSnapshot = {
+      schemaVersion: 1,
+      jobId: 'job-fg-1',
+      sessionId: 'session-stop',
+      ownerSessionId: 'session-stop',
+      runId: 'run-stop',
+      ownerRunId: 'run-stop',
+      turnId: 'turn-stop',
+      toolCallId: 'cmd-fg-1',
+      version: 3,
+      status: 'running',
+      command: 'node',
+      args: ['-e', 'console.log(1)'],
+      cwd: 'D:\\dev\\aether',
+      background: false,
+      createdAt: 1000,
+      updatedAt: 1200,
+      cursor: 1,
+      earliestCursor: 0,
+      exitCode: null,
+      signal: null
+    }
+    const bgJob: CommandJobSnapshot = {
+      ...fgJob,
+      jobId: 'job-bg-1',
+      toolCallId: 'cmd-bg-1',
+      background: true
+    }
+    const run = makeRun({ runId: 'run-stop', sessionId: 'session-stop', turnId: 'turn-stop', version: 4, status: 'running' })
+    const messages: ChatMessage[] = [
+      {
+        id: 'assistant-stop',
+        role: 'assistant',
+        runId: 'run-stop',
+        conversationId: 'turn-stop',
+        run,
+        content: '',
+        thinking: '',
+        status: 'streaming',
+        createdAt: 1000,
+        items: [{ kind: 'tool', id: 'cmd-fg-1' }, { kind: 'tool', id: 'cmd-bg-1' }],
+        tools: [
+          makeTool({ id: 'cmd-fg-1', name: 'execute_cmd', state: 'running', commandJob: fgJob, liveOutput: 'running...' }),
+          makeTool({ id: 'cmd-bg-1', name: 'execute_cmd', state: 'running', commandJob: bgJob })
+        ]
+      },
+      {
+        id: 'user-steer',
+        role: 'user',
+        conversationId: 'turn-stop',
+        content: 'follow-up steer',
+        thinking: '',
+        tools: [],
+        items: [],
+        status: 'done',
+        createdAt: 1300
+      }
+    ]
+
+    const { messages: stopped, settledCommandJobIds } = applyOptimisticStop(messages, 'run-stop')
+    expect(settledCommandJobIds).toEqual(['job-fg-1'])
+    const assistant = stopped[0]
+    expect(assistant.status).toBe('aborted')
+    expect(assistant.run?.status).toBe('cancelled')
+    expect(assistant.run?.version).toBe(4)
+    expect(sessionMessageRunning(assistant)).toBe(false)
+
+    const fgTool = assistant.tools.find(tool => tool.id === 'cmd-fg-1')!
+    expect(fgTool.state).toBe('cancelled')
+    expect(fgTool.commandJob?.status).toBe('cancelled')
+    expect(fgTool.commandJob?.version).toBe(3)
+    expect(fgTool.liveOutput).toBeUndefined()
+    expect(sessionActivityState(fgTool)).toBe('cancelled')
+
+    const bgTool = assistant.tools.find(tool => tool.id === 'cmd-bg-1')!
+    expect(bgTool.state).toBe('running')
+    expect(bgTool.commandJob?.status).toBe('running')
+
+    // Authoritative terminal root run with higher version still merges cleanly.
+    const terminalRun = makeRun({
+      runId: 'run-stop',
+      sessionId: 'session-stop',
+      turnId: 'turn-stop',
+      assistantMessageId: 'assistant-stop',
+      version: 5,
+      status: 'cancelled',
+      finishedAt: 2000
+    })
+    const reconciled = applyRootRun(stopped, terminalRun)
+    expect(reconciled[0].run?.version).toBe(5)
+    expect(reconciled[0].endedAt).toBe(2000)
+
+    // Store-level settlement immediately updates CommandJobCard cache without blocking authoritative receipts.
+    activateCommandSession('session-stop', 'test-owner')
+    try {
+      ingestCommandJob(fgJob)
+      ingestCommandJob(bgJob)
+      settleForegroundCommandJobs('session-stop', settledCommandJobIds, 'cancelled')
+      const settledJobs = getCommandJobs('session-stop')
+      expect(settledJobs.find(job => job.jobId === 'job-fg-1')?.status).toBe('cancelled')
+      expect(settledJobs.find(job => job.jobId === 'job-bg-1')?.status).toBe('running')
+      // Stale pre-stop running snapshot must not flip it back to running.
+      ingestCommandJob(fgJob)
+      expect(getCommandJobs('session-stop').find(job => job.jobId === 'job-fg-1')?.status).toBe('cancelled')
+      // Authoritative higher-version engine receipt replaces the optimistic status even on race completion.
+      ingestCommandJob({ ...fgJob, version: 4, status: 'succeeded', exitCode: 0, finishedAt: 1900 })
+      expect(getCommandJobs('session-stop').find(job => job.jobId === 'job-fg-1')?.status).toBe('succeeded')
+    } finally {
+      forgetCommandSession('session-stop')
+    }
+  })
+
+  it('settles foreground active commandJob when applyRootRun receives a terminal run', () => {
+    const fgJob: CommandJobSnapshot = {
+      schemaVersion: 1,
+      jobId: 'job-fg-2',
+      sessionId: 'session-1',
+      ownerSessionId: 'session-1',
+      runId: 'run-1',
+      ownerRunId: 'run-1',
+      turnId: 'turn-1',
+      toolCallId: 'cmd-fg-2',
+      version: 2,
+      status: 'running',
+      command: 'node',
+      args: ['-e', 'process.exit(0)'],
+      cwd: 'D:\\dev\\aether',
+      background: false,
+      createdAt: 1000,
+      updatedAt: 1100,
+      cursor: 0,
+      earliestCursor: 0,
+      exitCode: null,
+      signal: null
+    }
+    const messages: ChatMessage[] = [{
+      id: 'assistant-2',
+      role: 'assistant',
+      runId: 'run-1',
+      conversationId: 'turn-1',
+      content: '',
+      thinking: '',
+      status: 'streaming',
+      createdAt: 1000,
+      items: [{ kind: 'tool', id: 'cmd-fg-2' }],
+      tools: [makeTool({ id: 'cmd-fg-2', name: 'execute_cmd', state: 'running', commandJob: fgJob })]
+    }]
+    const settled = applyRootRun(messages, makeRun({ status: 'cancelled', version: 3, finishedAt: 1800 }))
+    const tool = settled[0].tools[0]
+    expect(tool.state).toBe('cancelled')
+    expect(tool.commandJob?.status).toBe('cancelled')
+    expect(sessionActivityState(tool)).toBe('cancelled')
   })
 })

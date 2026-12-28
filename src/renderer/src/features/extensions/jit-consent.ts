@@ -177,10 +177,9 @@ export async function withPluginJitConsent<T>(action: () => Promise<T>, ctx: Jit
         await grantPluginSessionPermission(ctx.pluginId, missing.revision, ctx.sessionId, missing.capability)
       } catch (grantError) {
         if (grantError instanceof EngineRequestError && (grantError.code === 404 || grantError.code === 405)) {
-          await persistAlwaysGrant(ctx.pluginId, missing.revision, missing.capability)
-        } else {
-          throw grantError
+          throw new Error('当前引擎版本不支持「仅本次会话允许」，请改选「始终允许」或在插件管理中手动授权。')
         }
+        throw grantError
       }
     } else {
       await persistAlwaysGrant(ctx.pluginId, missing.revision, missing.capability)

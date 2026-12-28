@@ -176,7 +176,7 @@ export function AttachmentStrip({
       onDragLeave={event => {
         if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDropTarget(null)
       }}>
-      <AttachmentChip root={root} sessionId={sessionId} file={reference.file} disabled={disabled}
+      <AttachmentChip root={root} sessionId={sessionId} file={reference.file} disabled={disabled} eager
         onRemove={() => onRemove(reference.file)} onPreview={onPreview} />
     </div>)}
     <span className="attachment-strip__announcement" role="status">{announcement}</span>

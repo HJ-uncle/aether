@@ -1,4 +1,4 @@
-import { dialog, ipcMain, shell, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
+import { clipboard, dialog, ipcMain, shell, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { BROWSER_IPC, type BrowserConnectInput, type BrowserFileOpenOptions } from '../shared/browser-api'
 import type { BrowserAction, BrowserBoundsInput, BrowserContext, BrowserCreateInput, BrowserExternalChannel, BrowserReadKind, BrowserSettings, BrowserSurfaceOwner, ChromeCookieSyncRequest } from '../shared/browser'
@@ -54,7 +54,7 @@ export function registerBrowserIpc(window: BrowserWindow): { dispose: () => void
   const preview = new BrowserPreviewServer()
   let chatPreview: { sessionId: string; engineId: string; access: Awaited<ReturnType<typeof sessionPreviewAccess>> } | undefined
   const service = new BrowserService(() => window.isDestroyed() ? undefined : window, event => send(BROWSER_IPC.event, event),
-    (context, url) => workspacePreviewUrl(context, url, preview))
+    (context, url) => workspacePreviewUrl(context, url, preview), preview)
   service.resetSurface()
   const bridge = new BrowserEngineBridge(service, state => send(BROWSER_IPC.connection, state))
   const nativeHost = new NativeBrowserHostManager(service, () => engineHost.nativeBrowserHostTransports())
@@ -184,8 +184,10 @@ export function registerBrowserIpc(window: BrowserWindow): { dispose: () => void
           assertOwner()
           const url = await preview.open(String(args[0]), String(args[1]), access)
           assertOwner()
+          const authorizedPreview = preview.authorize(url)
           value = await (reusePreview(service, url, scope.presentation, options?.autoPreview) ??
-            service.create({ url, context: scope.context }, scope.pendingEngine, undefined, scope.presentation)); break
+            service.create({ url, context: scope.context }, scope.pendingEngine, undefined, scope.presentation,
+              undefined, undefined, undefined, undefined, authorizedPreview)); break
         }
         case 'connect': value = await bridge.connect(args[0] as BrowserConnectInput); break
         case 'disconnect': bridge.disconnect(); break
@@ -214,10 +216,14 @@ export function registerBrowserIpc(window: BrowserWindow): { dispose: () => void
           break
         }
         case 'chromeSyncOpenSetup': {
+          const opts = (args[0] as { openFolder?: boolean; copyUrl?: boolean; browser?: 'chrome' | 'msedge' } | undefined) ?? {}
+          const openFolder = opts.openFolder !== false
+          const copyUrl = opts.copyUrl !== false
           const extensionDir = service.chromeSyncExtensionDir()
-          const openedChrome = service.chromeSyncOpenExtensionsPage()
-          shell.showItemInFolder(extensionDir)
-          value = { openedChrome, openedFolder: true, extensionDir }
+          const { openedChrome, extensionsUrl } = service.chromeSyncOpenExtensionsPage(opts.browser)
+          if (copyUrl) clipboard.writeText(extensionsUrl)
+          if (openFolder) shell.showItemInFolder(extensionDir)
+          value = { openedChrome, openedFolder: openFolder, extensionDir, extensionsUrl }
           break
         }
         case 'chromeSyncCookies':

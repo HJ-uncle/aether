@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import * as clientApi from '@renderer/core/engine/client'
 import { EngineRequestError } from '@renderer/core/engine/client'
 import * as pluginsApi from '@renderer/core/engine/plugins'
 import {
@@ -145,6 +146,34 @@ describe('P1 frontend extension upgrades (WP-11 / WP-12 / WP-14)', () => {
       }),
     ).rejects.toThrow(/已拒绝/)
     expect(getActiveJitConsent()).toBeNull()
+  })
+
+  it('never silently upgrades session-scoped JIT grants to permanent grants on 404/405', async () => {
+    const grantSpy = vi.spyOn(pluginsApi, 'grantPluginSessionPermission').mockRejectedValue(
+      new EngineRequestError({ code: 404, message: 'Not Found', data: null }),
+    )
+    const permSpy = vi.spyOn(clientApi, 'requestOrThrow').mockResolvedValue({} as never)
+    const missingErr = new EngineRequestError({
+      code: 403,
+      message: 'missing session.read',
+      data: {
+        errorCode: 'PLUGIN_PERMISSION',
+        details: { pluginId: 'demo', revision: 2, capability: 'session.read', declared: true },
+      },
+    })
+    const promise = withPluginJitConsent(() => Promise.reject(missingErr), {
+      pluginId: 'demo',
+      pluginName: 'Demo',
+      revision: 2,
+      sessionId: 's2',
+    })
+    await Promise.resolve()
+    const active = getActiveJitConsent()
+    expect(active?.capability).toBe('session.read')
+    resolveActiveJitConsent(active!.id, 'session')
+    await expect(promise).rejects.toThrow(/仅本次会话允许/)
+    expect(grantSpy).toHaveBeenCalledTimes(1)
+    expect(permSpy).not.toHaveBeenCalled()
   })
 
   it('WP-14: pre-injects initial theme tokens into <head> safely and enforces 4-entry LRU keep-alive pool', () => {

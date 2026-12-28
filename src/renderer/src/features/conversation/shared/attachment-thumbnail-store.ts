@@ -269,13 +269,32 @@ export async function readWithBoundedAttachmentThumbnailRetry<T>(read: () => Pro
  * observers preserve that distinction instead of treating every near hit as visible. */
 export function observeAttachmentThumbnailPriority(element: Element, rootMargin: string,
   update: (priority: ThumbnailPriority | null) => void): () => void {
-  let visible = false, near = false
-  const publish = (): void => update(visible ? 'visible' : near ? 'near' : null)
-  const viewport = new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; publish() })
-  const proximity = new IntersectionObserver(([entry]) => { near = entry.isIntersecting; publish() }, { rootMargin })
+  let visible = false, near = false, disconnected = false
+  const publish = (): void => { if (!disconnected) update(visible ? 'visible' : near ? 'near' : null) }
+  const makeHandler = (set: (value: boolean) => void): IntersectionObserverCallback => {
+    let reobserving = false
+    return (entries, observer) => {
+      const entry = entries[entries.length - 1]
+      if (!entry || disconnected) return
+      // Moving an observed subtree with insertBefore (e.g. list reordering) causes
+      // Chromium to emit a transient detached entry (rootBounds === null) and can
+      // stall future updates unless the still-connected element is re-observed.
+      if (!entry.isIntersecting && entry.rootBounds === null && element.isConnected && !reobserving) {
+        reobserving = true
+        observer.unobserve(element)
+        observer.observe(element)
+        return
+      }
+      reobserving = false
+      set(entry.isIntersecting)
+      publish()
+    }
+  }
+  const viewport = new IntersectionObserver(makeHandler(value => { visible = value }))
+  const proximity = new IntersectionObserver(makeHandler(value => { near = value }), { rootMargin })
   viewport.observe(element)
   proximity.observe(element)
-  return () => { viewport.disconnect(); proximity.disconnect(); update(null) }
+  return () => { disconnected = true; viewport.disconnect(); proximity.disconnect(); update(null) }
 }
 
 export function useSharedAttachmentThumbnail(store: AttachmentThumbnailStore, request: {

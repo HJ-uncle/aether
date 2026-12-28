@@ -29,7 +29,7 @@ import { PluginCatalogueStream } from '../../../plugins/catalogue-stream.js'
 import { PluginCapabilityHttpStreams } from '../plugin-capability-stream.js'
 import { PluginMarketService } from '../../../plugins/market.js'
 import { pluginWorkerPool } from '../../../plugins/worker-pool.js'
-import { PluginCapabilityBundleCoordinator } from '../../../plugins/capability-bundle.js'
+import { PluginCapabilityBundleCoordinator, setActivePluginBundleCoordinator } from '../../../plugins/capability-bundle.js'
 
 function tenant(request: FastifyRequest): string {
   const principal = (request as FastifyRequest & { authContext?: AuthContext }).authContext
@@ -60,10 +60,11 @@ export async function pluginRoutes(app: FastifyInstance) {
   const service = new PluginService(), importer = new PluginImporter(service)
   const market = new PluginMarketService(service, importer)
   const bundles = new PluginCapabilityBundleCoordinator(service)
+  setActivePluginBundleCoordinator(bundles)
   void bundles.syncTenant('default').catch(() => undefined)
   const capabilityStreams = new PluginCapabilityHttpStreams()
   app.addHook('preClose', async () => { await capabilityStreams.close() })
-  app.addHook('preClose', async () => { bundles.close() })
+  app.addHook('preClose', async () => { setActivePluginBundleCoordinator(null); bundles.close() })
   app.addHook('preClose', async () => { await pluginWorkerPool.stopAll() })
   const catalogueStream = new PluginCatalogueStream(service.rootDir)
   app.addHook('preClose', async () => { catalogueStream.close() })
@@ -287,7 +288,7 @@ export async function pluginRoutes(app: FastifyInstance) {
   })
   app.get('/plugins/runtime/apps/:id/documents/:pageId', async request => {
     const tid = tenant(request), id = pluginId(request)
-    const { pageId } = z.object({ pageId: z.string().regex(/^[a-z][a-z0-9-]{0,47}$/) }).parse(request.params)
+    const { pageId } = z.object({ pageId: z.string().regex(/^(?:(?:fence--|tool-renderer--)?[a-z][a-z0-9-]{0,47})$/) }).parse(request.params)
     const query = z.object({ revision: z.coerce.number().int().positive() }).strict().safeParse(request.query)
     if (!query.success) throw new PluginError('PLUGIN_ARGUMENTS', 'revision 必须为正整数')
     return success(await getPluginUiDocument(service, tid, id, query.data.revision, pageId))

@@ -1,5 +1,8 @@
 import type { BrowserNetworkQuery, BrowserNetworkDetailOptions } from './browser-network'
 
+/** Custom Electron protocol serving workspace HTML previews without a local HTTP port. */
+export const WORKSPACE_PREVIEW_SCHEME = 'aether-preview'
+
 /** The browser surface and AI tools address the same isolated WebContents. */
 export interface BrowserContext {
   sessionId: string
@@ -101,6 +104,8 @@ export interface BrowserTabState {
   presentation?: BrowserTabPresentation
   /** Explicit user-selected local preview; never grants an AI context. */
   localFile?: BrowserLocalFileInfo
+  /** Friendly display info for a workspace HTML preview served via aether-preview://. */
+  previewFile?: { path: string; name: string }
   /** Renderer-owned plugin document. It never creates a native website or grants URL authority. */
   pluginPage?: { pluginId: string; pageId: string; revision: number; development: boolean }
   error?: string
@@ -322,10 +327,24 @@ export interface BrowserScreenshot {
   viewport: { width: number; height: number; deviceScaleFactor: number }
 }
 
+export type ChromeCookieSyncDiagnosis =
+  | 'connected'
+  | 'chrome_not_running'
+  | 'extension_disabled'
+  | 'extension_sleeping'
+  | 'extension_not_installed'
+  | 'unsupported'
+
 export interface ChromeCookieSyncStatus {
   supported: boolean
   hostRegistered: boolean
   extensionConnected: boolean
+  diagnosis: ChromeCookieSyncDiagnosis
+  browserRunning: boolean
+  extensionInstalled: boolean
+  extensionEnabled: boolean
+  detectedBrowser?: 'chrome' | 'msedge'
+  detectedProfile?: string
   extensionVersion?: string
   extensionDir: string
   hostExecutablePath?: string
