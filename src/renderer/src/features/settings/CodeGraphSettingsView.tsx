@@ -118,22 +118,26 @@ function Project({ source, path, pathKey, sessionId }: { source: number; path: s
   const build = (): void => { if (indexed) dialog.current?.showModal(); else perform.current('index') }
   const retry = failure?.action ?? (failedBuild ? 'index' : 'retry')
   return <>
-    <article className="cg-card">
+    <article className="cg-card cg-card--hero">
       <header>
-        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><path strokeLinejoin="round" d="M3 6a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+        <div className="cg-icon" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6"><path strokeLinejoin="round" d="M3 6a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+        </div>
         <div className="cg-name" title={root}><strong>{root.split(/[\\/]/).filter(Boolean).at(-1) || root}</strong><small>{root}</small></div>
-        <div className="cg-state">{state}{time && Number.isFinite(time.getTime()) && <small>上次同步 {time.toLocaleString()}</small>}</div>
+        <div className="cg-state"><span className="cg-state__badge">{state}</span>{time && Number.isFinite(time.getTime()) && <small>上次同步 {time.toLocaleString()}</small>}</div>
       </header>
-      {indexed && <dl className="cg-stats">{Object.entries({ 文件: stats?.fileCount, 符号: stats?.nodeCount, 关系: stats?.edgeCount, 索引大小: stats?.dbSizeBytes == null ? undefined : `${(stats.dbSizeBytes / 1048576).toFixed(1)} MB` }).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value?.toLocaleString() ?? '—'}</dd></div>)}</dl>}
       {problem && <div role="alert"><span>{problem}</span><button disabled={!!busy} onClick={() => retry === 'index' ? build() : perform.current(retry)}>重试</button></div>}
-      {indexed && !legacy && <div className="cg-auto"><div>自动更新索引<small>项目打开时监听文件变化，自动同步变更。关闭后仍可手动同步。</small></div>
-        <button role="switch" aria-label="自动更新索引" aria-checked={!!sync?.enabled} disabled={blocked || failure?.action === 'read'} onClick={() => perform.current('auto')} /></div>}
       {status && <footer>
         <span role="status">{indexing && progress?.total ? `${progress.current} / ${progress.total}` : note}</span>
         {indexed && <button disabled={blocked || failure?.action === 'read'} onClick={build}>重建索引</button>}
         {(!indexed || !legacy) && <button className="cg-outline" disabled={blocked || failure?.action === 'read'} onClick={() => indexed ? perform.current('sync') : build()}>{indexed ? '立即同步' : '创建索引'}</button>}
       </footer>}
     </article>
+    {indexed && <dl className="cg-stats">{Object.entries({ 文件: stats?.fileCount, 符号: stats?.nodeCount, 关系: stats?.edgeCount, 索引大小: stats?.dbSizeBytes == null ? undefined : `${(stats.dbSizeBytes / 1048576).toFixed(1)} MB` }).map(([label, value]) => <div key={label} className="cg-stat-card"><dt>{label}</dt><dd>{value?.toLocaleString() ?? '—'}</dd></div>)}</dl>}
+    {indexed && !legacy && <div className="cg-card cg-card--auto">
+      <div className="cg-auto"><div>自动更新索引<small>项目打开时监听文件变化，自动同步变更。关闭后仍可手动同步。</small></div>
+        <button role="switch" aria-label="自动更新索引" aria-checked={!!sync?.enabled} disabled={blocked || failure?.action === 'read'} onClick={() => perform.current('auto')} /></div>
+    </div>}
     <p>{indexed && legacy ? '升级引擎后可管理自动更新和手动同步。' : '索引保存在项目的 .ae/codegraph.db 中。创建或重建索引不会修改源代码。'}</p>
     <dialog ref={dialog} aria-label="重建索引"><h3>重建索引？</h3><p>将删除当前索引并重新扫描整个项目。大型项目可能需要几分钟。</p>
       <footer><button autoFocus onClick={() => dialog.current?.close()}>取消</button><button className="cg-outline" disabled={blocked} onClick={() => { dialog.current?.close(); perform.current('index') }}>确认重建</button></footer>

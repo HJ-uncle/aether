@@ -18,7 +18,7 @@ export function ConversationSettingsView(): JSX.Element {
       <SettingsGroup title="会话显示与交互" ariaLabel="会话显示">
         <SettingsRow
           label="显示会话用量"
-          description="显示 Token、模型用量与详情；关闭后仅保留超过 30 分钟的运行时间。"
+          description="展示 Token、模型用量与详情；关闭后仅保留超过 30 分钟的耗时。"
           ariaLabel="显示会话用量"
         >
           <Toggle

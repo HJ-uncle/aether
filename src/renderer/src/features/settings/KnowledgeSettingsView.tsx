@@ -37,7 +37,11 @@ import { ResourceSettingsEmpty, ResourceSettingsField, ResourceSettingsHeader, R
 import './knowledge-settings.css'
 import './settings-pages.css'
 
-function formatDate(timestamp?: number): string { return timestamp ? new Date(timestamp * 1000).toLocaleString() : '—' }
+function formatDate(timestamp?: number): string {
+  if (!timestamp) return '—'
+  const ms = timestamp > 1e12 ? timestamp : timestamp * 1000
+  return new Date(ms).toLocaleString()
+}
 function statusLabel(status?: KnowledgeDocument['status']): string {
   return status === 'error' ? '错误' : status === 'processing' ? '处理中' : '已就绪'
 }

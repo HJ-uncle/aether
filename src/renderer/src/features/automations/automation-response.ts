@@ -1,5 +1,5 @@
 import { isValidReasoningEffort } from '@shared/reasoning-effort'
-import type { CronAutomationRun, CronCapabilities, CronConfigurationV2, CronNotification, CronNotificationPage, CronPage, CronPreviewResponse, CronSchedule } from '@shared/automation'
+import type { CronAutomationRun, CronCapabilities, CronConfigurationV2, CronNotification, CronNotificationPage, CronNotificationsReadAllResult, CronPage, CronPreviewResponse, CronSchedule } from '@shared/automation'
 import type { AutomationAgent, AutomationJob, AutomationSessionBinding } from './automation-client'
 
 type RecordValue = Record<string, unknown>
@@ -125,6 +125,10 @@ export function validateAutomationNotification(value: unknown, expectedId?: stri
 export function validateAutomationNotificationPage(value: unknown): CronNotificationPage {
   if (!record(value) || !time(value.unreadCount)) invalid('未读数量')
   return { ...page(value, item => validateAutomationNotification(item)), unreadCount: value.unreadCount }
+}
+export function validateAutomationNotificationsReadAll(value: unknown): CronNotificationsReadAllResult {
+  if (!record(value) || !time(value.updatedCount) || !time(value.unreadCount) || !time(value.readAt)) invalid('批量已读结果')
+  return { updatedCount: value.updatedCount, unreadCount: value.unreadCount, readAt: value.readAt }
 }
 export function validateAutomationBinding(value: unknown): AutomationSessionBinding {
   if (!record(value) || typeof value.started !== 'boolean' || value.agentId !== null && !text(value.agentId)

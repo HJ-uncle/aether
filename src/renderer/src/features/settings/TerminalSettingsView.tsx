@@ -61,6 +61,22 @@ export function TerminalSettingsView(): JSX.Element {
           />
         </SettingsRow>
       </SettingsGroup>
+      <SettingsGroup title="实时预览" ariaLabel="实时终端预览">
+        <div className="terminal-settings__preview-wrap">
+          <pre
+            className="terminal-settings__preview"
+            aria-label="终端字体与行高预览"
+            style={{
+              fontFamily: preferences.fontFamily,
+              fontSize: preferences.fontSize,
+              lineHeight: preferences.lineHeight
+            }}
+          >
+            {'$ npm run typecheck:web\n✓ 0 errors · ready in 1.8s\n$ '}
+            <span className={`terminal-settings__cursor${preferences.cursorBlink ? ' is-blink' : ''}`} aria-hidden="true">▌</span>
+          </pre>
+        </div>
+      </SettingsGroup>
       <div className="settings-view__actions">
         <button type="button" className="btn" onClick={resetTerminalPreferences}>
           恢复默认（{DEFAULT_TERMINAL_PREFERENCES.fontSize}px）

@@ -185,7 +185,8 @@ export function EngineSettingsView(): JSX.Element {
     } catch (cause) { connectionEditor.finish(id, accountErrorMessage(cause)) }
   }
   return <div className="settings-view settings-view--engine">
-    <SettingsGroup title="当前连接" ariaLabel="当前引擎连接">
+    <div className="engine-top-grid">
+      <SettingsGroup title="当前连接" ariaLabel="当前引擎连接">
       <SettingsContent className="engine-status__content">
         <div className="engine-status__hero" aria-live="polite">
           <span className={`engine-status__dot is-${snapshot.phase}`} aria-hidden="true" />
@@ -274,6 +275,7 @@ export function EngineSettingsView(): JSX.Element {
         </SettingsDisclosure> : (!configLoading && !configError ? <p className="sg__note">引擎尚未就绪，暂无配置摘要。</p> : null)}
       </SettingsContent>
     </SettingsGroup>
+    </div>
     <AetherConfigFileEditor
       ready={configReady}
       engineTargetKey={engineTargetKey}

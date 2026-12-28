@@ -484,6 +484,14 @@ export class CronRunStore {
       return rows.rows[0] ? notificationFromRow(rows.rows[0]) : null
     })
   }
+  async readAllNotifications(tenantId:string):Promise<{updatedCount:number;unreadCount:number;readAt:number}> {
+    const readAt=Date.now()
+    return withCronWrite(this.db,async tx=>{
+      const updated=await tx.execute({sql:'UPDATE cron_notifications SET read_at=? WHERE tenant_id=? AND read_at IS NULL',args:[readAt,tenantId]})
+      const count=await tx.execute({sql:'SELECT count(*) AS count FROM cron_notifications WHERE tenant_id=? AND read_at IS NULL',args:[tenantId]})
+      return {updatedCount:Number(updated.rowsAffected??0),unreadCount:Number(count.rows[0]?.count??0),readAt}
+    })
+  }
   async getRuntimeStatus(tenantId:string):Promise<{enabledJobCount:number;activeRunCount:number;waitingRunCount:number;unreadNotificationCount:number}> {
     await ensureCronRunSchema(this.db)
     const [jobRows, runRows, unreadRows] = await Promise.all([

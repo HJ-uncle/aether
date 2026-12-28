@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain } from 'electron'
+import { app, BrowserWindow, ipcMain, shell } from 'electron'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { UPDATE_IPC, type UpdateSnapshot } from '../../shared/updates'
@@ -13,6 +13,7 @@ import {
 } from '../engine/bundled-archive'
 import { UpdateManager, defaults, preferences } from './manager'
 import { createProvider } from './provider'
+import { GithubReleaseTracker } from './github-releases'
 import { subscribeLocalUpdates } from './local-notifications'
 import { confirmHealthy, inspectInterruptedUpdate, isQuarantined, prepareHelper } from './helper'
 import { acquireUpdateGate, inspectUpdateBlocker } from './readiness'
@@ -104,19 +105,59 @@ export function startUpdates(): void {
   const prefsFile = join(app.getPath('userData'), 'update-preferences.json')
   const config = configuration()
   let prefs = defaults
+  try {
+    prefs = preferences(defaults, JSON.parse(readFileSync(prefsFile, 'utf8')))
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      console.error('[updates] 更新偏好读取失败，已使用默认设置')
+    }
+  }
+  const savePrefs = (value: typeof prefs): void => {
+    writeFileSync(prefsFile + '.tmp', JSON.stringify(value), { flush: true })
+    renameSync(prefsFile + '.tmp', prefsFile)
+  }
   let provider: ReturnType<typeof createProvider> | null = null
   if (config) {
     try {
-      try {
-        prefs = preferences(defaults, JSON.parse(readFileSync(prefsFile, 'utf8')))
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-      }
       mkdirSync(directory, { recursive: true })
       provider = createProvider({ ...config, directory: join(directory, 'downloads') })
     } catch {
       console.error('[updates] 更新设置不可用，已禁用自动更新')
     }
+  }
+  // Without signed-release build configuration, fall back to read-only GitHub Releases checks
+  // (skipped under Playwright E2E so tests never issue outbound requests).
+  if (!provider && !process.env.PLAYWRIGHT_TEST) {
+    const tracker = new GithubReleaseTracker(version, prefs, {
+      publish,
+      save: savePrefs
+    })
+    const actions = {
+      snapshot: () => tracker.snapshot(),
+      check: () => tracker.check(false),
+      download: () => tracker.snapshot(),
+      cancelDownload: () => tracker.snapshot(),
+      configure: (patch: unknown) => tracker.configure(patch),
+      install: () => tracker.snapshot(),
+      openDownload: async () => {
+        const url = tracker.releaseDownloadUrl()
+        if (url) await shell.openExternal(url)
+      }
+    }
+    for (const key of Object.keys(actions) as (keyof typeof actions)[]) {
+      ipcMain.handle(UPDATE_IPC[key], (event, input) => {
+        assertTrustedRenderer(event, '更新')
+        return actions[key](input)
+      })
+    }
+    if (app.isPackaged && !process.env.ELECTRON_RENDERER_URL) {
+      const scheduled = (): void => {
+        void tracker.check(true).catch(() => console.error('[updates] 自动检查失败'))
+        timer = setTimeout(scheduled, 24 * 3600_000).unref()
+      }
+      timer = setTimeout(scheduled, 15_000 + Math.random() * 15_000).unref()
+    }
+    return
   }
   const service = (manager = new UpdateManager(version, prefs, {
     provider,
@@ -147,10 +188,7 @@ export function startUpdates(): void {
         authorize(clean)
       }
     },
-    save(value) {
-      writeFileSync(prefsFile + '.tmp', JSON.stringify(value), { flush: true })
-      renameSync(prefsFile + '.tmp', prefsFile)
-    }
+    save: savePrefs
   }))
   const actions = {
     snapshot: () => service.snapshot(),
@@ -158,7 +196,8 @@ export function startUpdates(): void {
     download: () => service.download(),
     cancelDownload: () => service.cancel(),
     configure: service.configure.bind(service),
-    install: service.install.bind(service)
+    install: service.install.bind(service),
+    openDownload: () => undefined
   }
   for (const key of Object.keys(actions) as (keyof typeof actions)[]) {
     ipcMain.handle(UPDATE_IPC[key], (event, input) => {

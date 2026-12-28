@@ -1,6 +1,6 @@
 import { ErrorText } from '@renderer/ui/ErrorText'
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type KeyboardEvent } from 'react'
-import { formatReasoningEffortLabel, parseReasoningEffortListInput } from '@shared/reasoning-effort'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type KeyboardEvent, type ReactNode } from 'react'
+import { DEFAULT_REASONING_EFFORT_TIERS, formatReasoningEffortLabel, parseReasoningEffortListInput } from '@shared/reasoning-effort'
 import {
   PROVIDERS,
   detectCapabilities,
@@ -41,9 +41,10 @@ import { MEDIA_ASPECT_RATIOS, mediaPixelPresets } from '@renderer/core/engine/me
 import { imageHeaderLimit } from '@renderer/core/engine/model-request-headers'
 import { assertEngineSource, getEngineSource } from '@renderer/core/engine/source'
 import { Dialog } from '@renderer/ui/Dialog'
+import { Icon } from '@renderer/ui/icons'
 import { useMotionDismiss } from '@renderer/ui/MotionPresence'
 import { Select } from '@renderer/ui/Select'
-import { Segmented, SettingsContent, SettingsGroup, SettingsRow } from '../settings/SettingsGroup'
+import { Segmented, SettingsContent, SettingsGroup, Toggle } from '../settings/SettingsGroup'
 import { ContextWindowInput } from './ContextWindowInput'
 import { ModelCatalogRow } from './ModelCatalogRow'
 import { MediaPresetInput, mediaAspectPresets, mediaQualityPresets, mediaTextPresets } from './MediaPresetInput'
@@ -132,6 +133,9 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
   const [error, setError] = useState<string | null>(null)
   const [serverConflict, setServerConflict] = useState<ModelAlreadyExistsError | null>(null)
   const [caps, setCaps] = useState<ModelCapabilities | null>(null)
+  const [showApiKey, setShowApiKey] = useState(false)
+  const [protocolOpenTouched, setProtocolOpenTouched] = useState<boolean | null>(null)
+  const [advancedOpenTouched, setAdvancedOpenTouched] = useState<boolean | null>(null)
   const duplicate = !isEdit ? findModelConflict(models, form) : undefined
   const hasConflict = !isEdit && Boolean(duplicate || serverConflict)
   useLayoutEffect(() => {
@@ -500,37 +504,180 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
     <ModelCatalogRow model={editingModel} form={form} draftSource={draftSource} saving={saving} />
   ) : undefined
 
+  const apiFormatShortLabel =
+    form.apiFormat === 'openai'
+      ? 'OpenAI'
+      : form.apiFormat === 'openai-responses'
+        ? 'Responses'
+        : form.apiFormat === 'google'
+          ? 'Gemini'
+          : form.apiFormat === 'anthropic'
+            ? 'Anthropic'
+            : '自动识别'
+
+  const authSummaryLabel = form.headersOnly
+    ? '仅请求头'
+    : imageModel && form.apiFormat === 'anthropic'
+      ? 'x-api-key'
+      : 'API Key'
+
+  const protocolSummary = chatModel
+    ? `${apiFormatShortLabel} · ${authSummaryLabel}${form.requestHeaders.length ? ` · +${form.requestHeaders.length} 头` : ''}`
+    : imageModel
+      ? `${responses ? 'Responses 工具' : 'Images API'} · ${authSummaryLabel}${form.requestHeaders.length ? ` · +${form.requestHeaders.length} 头` : ''}`
+      : videoModel
+        ? 'fal 队列'
+        : authSummaryLabel
+
+  const defaultContextWindowText = isEdit || isCopy ? '' : '256'
+  const defaultEffortsText = DEFAULT_REASONING_EFFORT_TIERS.join(', ')
+  const customChatParamCount = [
+    form.contextWindow.trim() !== defaultContextWindowText ? form.contextWindow.trim() : '',
+    form.maxOutputTokens.trim(),
+    form.defaultTemperature.trim(),
+    form.defaultReasoningEffort.trim(),
+    form.supportedReasoningEfforts.trim() !== defaultEffortsText ? form.supportedReasoningEfforts.trim() : '',
+    form.ultraReasoningEffort.trim(),
+    form.chatExtraParams.trim()
+  ].filter(Boolean).length
+
+  const customMediaExtraCount = [
+    imageModel ? form.imageSeed : videoModel ? form.videoSeed : audioModel ? form.audioSeed : '',
+    form.mediaExtraParams
+  ].filter(v => v.trim()).length
+
+  const protocolOpen = protocolOpenTouched ?? (
+    imageModel ||
+    Boolean(hostProblem || videoTaskProblem) ||
+    form.apiFormat !== 'auto' ||
+    form.headersOnly ||
+    form.requestHeaders.length > 0 ||
+    Boolean(credentialModel?.extraHeaderNames?.length)
+  )
+
+  const advancedOpen = advancedOpenTouched ?? (
+    catalog ||
+    isGatewayEdit ||
+    Boolean(aspectProblem || resolutionProblem) ||
+    (chatModel ? customChatParamCount > 0 : customMediaExtraCount > 0)
+  )
+
+  const coreFooterCaption = isCopy
+    ? `复制自「${copySource?.displayName?.trim() || copySource?.modelId}」。保存时会新建一条记录，并沿用原模型已保存的密钥${copySource?.extraHeaderNames?.length ? '和自定义请求头' : ''}；留空 API Key 表示沿用。`
+    : repairingCredential
+      ? '原密钥无法使用。填写新的 API Key 后保存，即可继续使用这个模型。'
+      : imageModel
+        ? `填写支持 ${responses ? '/responses 出图工具' : '/images/generations'} 的 API 前缀；自建网关可选「自定义」。`
+        : videoModel
+          ? '填写 fal 队列服务前缀（如 https://queue.fal.run）；在画布视频节点中按选定帧生成视频片段。'
+          : audioModel
+            ? form.audioProtocol === 'fal-queue'
+              ? '填写 fal 队列服务前缀，例如 https://queue.fal.run 或兼容的本机网关地址。'
+              : form.audioProtocol === 'elevenlabs-tts'
+                ? '填写 ElevenLabs API 前缀，例如 https://api.elevenlabs.io/v1。'
+                : '填写支持 /audio/transcriptions 的 API 前缀，例如 https://api.openai.com/v1。'
+            : [providerMeta?.hint ?? (needsProvider ? '自建网关可选「自定义」' : ''), '支持公网、内网和本机的 http(s) 模型接口。'].filter(Boolean).join(' · ')
+
+  const detectButton = !isGatewayEdit && chatModel ? (
+    <button
+      type="button"
+      className="mf-link-btn"
+      disabled={saving || Boolean(identityHint)}
+      title={identityHint ?? '根据模型资料推断，不调用供应商'}
+      onClick={() => void runDetect()}
+    >
+      检测能力
+    </button>
+  ) : undefined
+
+  const renderApiKeyRow = !form.headersOnly ? (
+    <ModelFormRow
+      label="API Key"
+      htmlFor={undefined}
+    >
+      <div className="mf-input-wrap">
+        <input
+          className="field__input mf-input--mono"
+          type={showApiKey ? 'text' : 'password'}
+          autoComplete="off"
+          aria-label="API Key"
+          ref={apiKeyInput}
+          disabled={saving}
+          value={form.apiKey}
+          placeholder={
+            repairingCredential
+              ? '输入新的 API Key'
+              : isEdit
+                ? `留空不修改（当前 ${editingModel?.apiKey || '未设置'}）`
+                : isCopy
+                  ? `留空沿用（当前 ${copySource?.apiKey || '未设置'}）`
+                  : '输入 API Key'
+          }
+          onChange={(event) => patch({ apiKey: event.target.value })}
+          onKeyDown={submitOnEnter}
+        />
+        <button
+          type="button"
+          className="mf-input-eye"
+          disabled={saving}
+          aria-label={showApiKey ? '隐藏 API Key' : '显示 API Key'}
+          title={showApiKey ? '隐藏 API Key' : '显示 API Key'}
+          onClick={() => setShowApiKey(prev => !prev)}
+        >
+          <Icon name="eye-outline" size={14} />
+        </button>
+      </div>
+    </ModelFormRow>
+  ) : null
+
   return (
     <Dialog
       open={show}
-      className="modal--model-form"
+      width={560}
+      className={`modal--model-form${isGatewayEdit && !gatewayChat ? ' modal--model-form-compact' : ''}`}
       title={isEdit ? '编辑模型' : isCopy ? '复制模型' : '添加模型'}
       footer={
         <>
           <div className="model-form__secondary-actions">
-            {!isGatewayEdit ? <>
-            <button
-              type="button"
-              className="btn"
-              disabled={testing || saving || Boolean(validation)}
-              title={
-                validation ??
-                (chatModel
-                  ? '会向供应商发送一条测试消息，可能产生费用'
-                  : videoModel
-                    ? '仅做只读端点探测，不发起付费视频生成'
-                    : audioModel
-                      ? '仅查询只读音色列表或模型信息，不发起付费音频生成'
-                      : '只查询模型信息，不生成图片')
-              }
-              onClick={() => void runTest()}
-            >
-              {testing ? '测试中…' : '测试连接'}
-            </button>
-            {chatModel && <button type="button" className="btn" disabled={saving || Boolean(identityHint)} title={identityHint ?? '根据模型资料推断，不调用供应商'} onClick={() => void runDetect()}>
-              检测能力
-            </button>}
-            </> : null}
+            {!isGatewayEdit ? (
+              <>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={testing || saving || Boolean(validation)}
+                  title={
+                    validation ??
+                    (chatModel
+                      ? '会向供应商发送一条测试消息，可能产生费用'
+                      : videoModel
+                        ? '仅做只读端点探测，不发起付费视频生成'
+                        : audioModel
+                          ? '仅查询只读音色列表或模型信息，不发起付费音频生成'
+                          : '只查询模型信息，不生成图片')
+                  }
+                  onClick={() => void runTest()}
+                >
+                  {testing ? '测试中…' : '测试连接'}
+                </button>
+                {testResult && !(testResult.kind === 'error' && testResult.message.length > 28) ? (
+                  <span
+                    role={testResult.kind === 'error' ? 'alert' : 'status'}
+                    className={`mf-test-status mf-test-status--${testResult.kind}`}
+                    title={testResult.message}
+                  >
+                    <span className="mf-test-status__dot" aria-hidden="true" />
+                    <span className="mf-test-status__text">
+                      {testResult.kind === 'error' ? <ErrorText message={testResult.message} /> : testResult.message}
+                    </span>
+                  </span>
+                ) : testResult ? (
+                  <span className="mf-test-status mf-test-status--error" title={testResult.message}>
+                    <span className="mf-test-status__dot" aria-hidden="true" />
+                    <span className="mf-test-status__text">连接未通过</span>
+                  </span>
+                ) : null}
+              </>
+            ) : null}
           </div>
           <div className="model-form__primary-actions">
             <button type="button" className="btn" onClick={onClose}>
@@ -551,78 +698,85 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
       onClose={onClose}
     >
       {isGatewayEdit ? (
-        <SettingsGroup title="基本信息">
-          <SettingsContent>
-            <p className="sg__note">
-              {`${editingModel?.displayName?.trim() || editingModel?.modelId} · ${editingModel?.provider.replace(/^gateway:/, '')}（仅编辑此模型自身的参数，不改变所属网关的地址和凭据）`}
-            </p>
-          </SettingsContent>
-          <SettingsRow label="显示名称" description="列表中展示的名字，留空则显示模型 ID">
+        <ModelFormGroup
+          title="基本信息"
+          footer={`${editingModel?.displayName?.trim() || editingModel?.modelId} · ${editingModel?.provider.replace(/^gateway:/, '')}（仅编辑此模型自身的参数，不改变所属网关的地址和凭据）`}
+        >
+          <ModelFormRow label="显示名称">
             <input
               ref={displayNameInput}
-              className="field__input sg__input sg__input--wide"
+              className="field__input"
               value={form.displayName}
               aria-label="显示名称"
               disabled={saving}
-              placeholder="可选"
+              placeholder="可选，留空则显示模型 ID"
               onChange={(event) => patch({ displayName: event.target.value })}
               onKeyDown={submitOnEnter}
             />
-          </SettingsRow>
-        </SettingsGroup>
+          </ModelFormRow>
+        </ModelFormGroup>
       ) : null}
+
       {gatewayChat ? (
-        <ChatCapabilitiesGroup
+        <ChatCapabilitiesSection
           form={form}
           catalogRow={catalogRow}
           saving={saving}
           reportedVision={reportedVision}
           reportedThinking={reportedThinking}
           reportedToolCalling={reportedToolCalling}
+          advancedOpen={advancedOpen}
+          advancedSummary={customChatParamCount ? `已自定义 ${customChatParamCount} 项` : '全部默认'}
+          onToggleAdvanced={() => setAdvancedOpenTouched(!advancedOpen)}
           onPatch={patch}
           onSubmit={submitOnEnter}
         />
       ) : null}
+
       {gatewayMedia && imageModel ? (
-        <SettingsGroup title="出图路由">
-          <SettingsRow label="出图方式">
-            <Select className="sg__select-field" panelClassName="model-form__popover" ariaLabel="出图方式"
-              disabled={saving} value={responses ? 'responses' : 'images'} options={imageProtocolOptions}
+        <ModelFormGroup title="出图路由">
+          <ModelFormRow label="出图方式">
+            <Select
+              className="sg__select-field"
+              panelClassName="model-form__popover"
+              ariaLabel="出图方式"
+              disabled={saving}
+              value={responses ? 'responses' : 'images'}
+              options={imageProtocolOptions}
               onChange={value => patch({ imageHostModel: value === 'responses' ? form.imageHostModel ?? editingModel?.imageHostModel ?? '' : null })}
             />
-          </SettingsRow>
-          {responses && <SettingsRow label="调用模型" description={<span id={hostHintId}>{hostProblem || '此网关中支持 image_generation 工具的对话模型。'}</span>}>
-            <input className="field__input sg__input sg__input--wide" aria-label="调用模型 ID" aria-describedby={hostHintId}
-              aria-invalid={Boolean(hostProblem && form.imageHostModel) || undefined} required value={form.imageHostModel ?? ''} disabled={saving}
-              placeholder="对话模型 ID" onChange={event => patch({ imageHostModel: event.target.value })} onKeyDown={submitOnEnter} />
-          </SettingsRow>}
-        </SettingsGroup>
+          </ModelFormRow>
+          {responses ? (
+            <ModelFormRow label="调用模型">
+              <input
+                className="field__input mf-input--mono"
+                aria-label="调用模型 ID"
+                aria-describedby={hostHintId}
+                aria-invalid={Boolean(hostProblem && form.imageHostModel) || undefined}
+                required
+                value={form.imageHostModel ?? ''}
+                disabled={saving}
+                placeholder="对话模型 ID"
+                onChange={event => patch({ imageHostModel: event.target.value })}
+                onKeyDown={submitOnEnter}
+              />
+            </ModelFormRow>
+          ) : null}
+        </ModelFormGroup>
       ) : null}
+      {gatewayMedia && imageModel && responses ? (
+        <p id={hostHintId} className="mf-footer">{hostProblem || '此网关中支持 image_generation 工具的对话模型。'}</p>
+      ) : null}
+
       {gatewayChat && error ? <div role="alert" className="notice notice--error"><ErrorText message={error} /></div> : null}
+
       {!isGatewayEdit ? <>
-      <SettingsGroup title="基本信息">
-        {isCopy ? (
-          <SettingsContent>
-            <p className="sg__note">
-              复制自「{copySource?.displayName?.trim() || copySource?.modelId}」。保存时会新建一条记录，并沿用原模型已保存的密钥
-              {copySource?.extraHeaderNames?.length ? '和自定义请求头' : ''}；修改下面任意配置后再保存即可。
-            </p>
-          </SettingsContent>
-        ) : null}
-        <SettingsRow
-          label="模型类型"
-          description={
-            imageModel
-              ? '在对话或画布中生成与编辑图像。'
-              : videoModel
-                ? '在画布视频节点中按选定帧生成视频片段，不混入普通对话默认模型。'
-                : audioModel
-                  ? '在对话或画布中生成语音、音乐或执行音频转写，不混入普通对话默认模型。'
-                  : undefined
-          }
-        >
+        {/* Top full-width Model Kind Segmented Control */}
+        <div className="mf-kind-bar">
           <Segmented<ModelKind>
-            ariaLabel="模型类型" disabled={isEdit || saving} value={kind}
+            ariaLabel="模型类型"
+            disabled={isEdit || saving}
+            value={kind}
             options={[
               { value: 'chat', label: '对话' },
               { value: 'image', label: '图像' },
@@ -631,843 +785,1081 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
             ]}
             onChange={modelKind => patch({ modelKind })}
           />
-        </SettingsRow>
-        <SettingsRow
-          label="供应商"
-          description={
-            imageModel
-              ? '选择提供图像生成接口的供应商；自建网关可选「自定义」。'
-              : videoModel
-                ? '首版支持 fal.ai 队列式视频生成；兼容网关可选「自定义」。'
-                : audioModel
-                  ? '支持 ElevenLabs 配音、OpenAI 音频转写与 fal 队列音乐生成；兼容网关可选「自定义」。'
-                  : providerMeta?.hint ?? (needsProvider ? '自建网关可选「自定义」。' : undefined)
-          }
-        >
-          <Select
-            className="sg__select-field"
-            panelClassName="model-form__popover"
-            id={providerSelectId}
-            ariaLabel="供应商"
-            triggerLabel={form.provider ? undefined : isEdit ? '未设置' : '选择供应商'}
-            value={form.provider}
-            disabled={isEdit || saving}
-            options={PROVIDERS.filter(item => !item.kinds || item.kinds.includes(kind) || (isEdit && item.value === form.provider)).map((item) => ({ value: item.value, label: item.label }))}
-            onChange={changeProvider}
-          />
-        </SettingsRow>
-        <SettingsRow label="显示名称" description="列表中展示的名字，留空则显示模型 ID">
-          <input
-            ref={displayNameInput}
-            className="field__input sg__input sg__input--wide"
-            value={form.displayName}
-            aria-label="显示名称"
-            disabled={saving}
-            placeholder="可选"
-            onChange={(event) => patch({ displayName: event.target.value })}
-            onKeyDown={submitOnEnter}
-          />
-        </SettingsRow>
-        <SettingsRow
-          label={videoModel || (audioModel && form.audioProtocol === 'fal-queue') ? '端点 / 模型 ID' : '模型 ID'}
-          description={
-            imageModel
-              ? '填写负责生成图片的模型 ID。'
-              : videoModel
-                ? '填写视频端点 ID，如 fal-ai/veo3.1/image-to-video。'
-                : audioModel
-                  ? form.audioProtocol === 'fal-queue'
-                    ? '填写 fal 队列音乐模型 ID，如 minimax/music-3。'
-                    : form.audioProtocol === 'elevenlabs-tts'
-                      ? '填写语音模型 ID，如 eleven_multilingual_v2。'
-                      : '填写音频转写模型 ID，如 whisper-1 或 gpt-4o-transcribe。'
-                  : undefined
-          }
-        >
-          <input
-            ref={modelIdInput}
-            className="field__input sg__input sg__input--wide"
-            value={form.modelId}
-            placeholder={
-              videoModel
-                ? '例如 fal-ai/veo3.1/image-to-video'
-                : audioModel
-                  ? form.audioProtocol === 'fal-queue'
-                    ? '例如 minimax/music-3'
-                    : form.audioProtocol === 'openai-audio-transcription'
-                      ? '例如 whisper-1'
-                      : '例如 eleven_multilingual_v2'
-                  : '供应商提供的模型 ID'
-            }
-            aria-label="模型 ID"
-            aria-invalid={hasConflict || undefined}
-            aria-describedby={hasConflict ? conflictId : undefined}
-            disabled={isEdit || saving}
-            onChange={(event) => patch({ modelId: event.target.value })}
-            onKeyDown={submitOnEnter}
-          />
-        </SettingsRow>
-        {hasConflict ? (
-          <SettingsContent>
-            <div id={conflictId} role="alert" className="notice notice--error">
-              <div>{MODEL_CONFLICT_MESSAGE}</div>
-              <span className="chip-row">
-                {duplicate ? (
-                  <button type="button" className="btn btn--sm" onClick={editExisting}>
-                    编辑已有模型
+        </div>
+
+        {/* Group 1: Core Connection Info (zero-scroll first screen) */}
+        <ModelFormGroup footer={coreFooterCaption}>
+          <ModelFormRow label="供应商">
+            <Select
+              className="sg__select-field"
+              panelClassName="model-form__popover"
+              id={providerSelectId}
+              ariaLabel="供应商"
+              triggerLabel={form.provider ? undefined : isEdit ? '未设置' : '选择供应商'}
+              value={form.provider}
+              disabled={isEdit || saving}
+              options={PROVIDERS
+                .filter(item => !item.kinds || item.kinds.includes(kind) || (isEdit && item.value === form.provider))
+                .map((item) => ({ value: item.value, label: item.label }))}
+              onChange={changeProvider}
+            />
+          </ModelFormRow>
+
+          <ModelFormRow label={videoModel || (audioModel && form.audioProtocol === 'fal-queue') ? '端点 / 模型 ID' : '模型 ID'}>
+            <input
+              ref={modelIdInput}
+              className="field__input mf-input--mono"
+              value={form.modelId}
+              placeholder={
+                videoModel
+                  ? '例如 fal-ai/veo3.1/image-to-video'
+                  : audioModel
+                    ? form.audioProtocol === 'fal-queue'
+                      ? '例如 minimax/music-3'
+                      : form.audioProtocol === 'openai-audio-transcription'
+                        ? '例如 whisper-1'
+                        : '例如 eleven_multilingual_v2'
+                    : '供应商提供的模型 ID'
+              }
+              aria-label="模型 ID"
+              aria-invalid={hasConflict || undefined}
+              aria-describedby={hasConflict ? conflictId : undefined}
+              disabled={isEdit || saving}
+              onChange={(event) => patch({ modelId: event.target.value })}
+              onKeyDown={submitOnEnter}
+            />
+          </ModelFormRow>
+
+          <ModelFormRow label="显示名称">
+            <input
+              ref={displayNameInput}
+              className="field__input"
+              value={form.displayName}
+              aria-label="显示名称"
+              disabled={saving}
+              placeholder="可选，留空则显示模型 ID"
+              onChange={(event) => patch({ displayName: event.target.value })}
+              onKeyDown={submitOnEnter}
+            />
+          </ModelFormRow>
+
+          {imageModel ? (
+            <ModelFormRow label="出图方式">
+              <Select
+                className="sg__select-field"
+                panelClassName="model-form__popover"
+                ariaLabel="出图方式"
+                disabled={saving}
+                value={responses ? 'responses' : 'images'}
+                options={imageProtocolOptions}
+                onChange={value => patch({ imageHostModel: value === 'responses' ? form.imageHostModel ?? editingModel?.imageHostModel ?? '' : null })}
+              />
+            </ModelFormRow>
+          ) : null}
+
+          {imageModel && responses ? (
+            <ModelFormRow label="调用模型">
+              <input
+                className="field__input mf-input--mono"
+                aria-label="调用模型 ID"
+                aria-describedby={hostHintId}
+                aria-invalid={Boolean(hostProblem && form.imageHostModel) || undefined}
+                required
+                value={form.imageHostModel ?? ''}
+                disabled={saving}
+                placeholder="支持 image_generation 工具的对话模型 ID"
+                onChange={event => patch({ imageHostModel: event.target.value })}
+                onKeyDown={submitOnEnter}
+              />
+            </ModelFormRow>
+          ) : null}
+
+          {videoModel ? (
+            <ModelFormRow label="协议与任务">
+              <Select
+                className="sg__select-field"
+                panelClassName="model-form__popover"
+                ariaLabel="视频任务"
+                ariaDescribedBy={videoTaskHintId}
+                ariaInvalid={Boolean(videoTaskProblem) || undefined}
+                disabled={saving}
+                value={form.videoOperation}
+                options={[
+                  { value: 'image-to-video', label: 'fal 队列 · 图生视频' },
+                  { value: 'text-to-video', label: 'fal 队列 · 文生视频' },
+                  { value: 'first-last-frame-to-video', label: 'fal 队列 · 首尾帧生视频' }
+                ]}
+                onChange={(value) => {
+                  if (value === 'image-to-video' || value === 'text-to-video' || value === 'first-last-frame-to-video') {
+                    patch({ videoOperation: value as VideoOperation })
+                  }
+                }}
+              />
+            </ModelFormRow>
+          ) : null}
+
+          {audioModel ? (
+            <ModelFormRow label="协议与任务">
+              <Select
+                className="sg__select-field"
+                panelClassName="model-form__popover"
+                ariaLabel="音频协议"
+                disabled={saving}
+                value={form.audioProtocol}
+                options={[
+                  { value: 'elevenlabs-tts', label: 'ElevenLabs · 语音合成（Speech）' },
+                  { value: 'openai-audio-transcription', label: 'OpenAI · 音频转写（Transcriptions）' },
+                  { value: 'fal-queue', label: 'fal 队列 · 音乐生成（Text-to-Music）' }
+                ]}
+                onChange={(value) => {
+                  if (value === 'elevenlabs-tts' || value === 'openai-audio-transcription' || value === 'fal-queue') {
+                    patch({ audioProtocol: value as AudioProtocol })
+                  }
+                }}
+              />
+            </ModelFormRow>
+          ) : null}
+
+          <ModelFormRow label="接口地址">
+            <input
+              className="field__input mf-input--mono"
+              value={form.baseUrl}
+              aria-label="接口地址"
+              disabled={saving}
+              placeholder="输入完整的 http(s) 接口地址"
+              onChange={(event) => patch({ baseUrl: event.target.value })}
+              onKeyDown={submitOnEnter}
+            />
+          </ModelFormRow>
+
+          {renderApiKeyRow}
+
+          {hasConflict ? (
+            <div className="mf-row mf-row--stack">
+              <div id={conflictId} role="alert" className="notice notice--error">
+                <div>{MODEL_CONFLICT_MESSAGE}</div>
+                <span className="chip-row">
+                  {duplicate ? (
+                    <button type="button" className="btn btn--sm" onClick={editExisting}>
+                      编辑已有模型
+                    </button>
+                  ) : null}
+                  <button type="button" className="btn btn--sm" disabled={loading || saving} onClick={() => void refreshConflicts()}>
+                    {loading ? '刷新中…' : '刷新模型列表'}
                   </button>
-                ) : null}
-                <button type="button" className="btn btn--sm" disabled={loading || saving} onClick={() => void refreshConflicts()}>
-                  {loading ? '刷新中…' : '刷新模型列表'}
-                </button>
-              </span>
-            </div>
-          </SettingsContent>
-        ) : null}
-      </SettingsGroup>
-
-      <SettingsGroup title="连接">
-        {imageModel && <SettingsRow label="出图方式">
-          <Select className="sg__select-field" panelClassName="model-form__popover" ariaLabel="出图方式"
-            disabled={saving} value={responses ? 'responses' : 'images'} options={imageProtocolOptions}
-            onChange={value => patch({ imageHostModel: value === 'responses' ? form.imageHostModel ?? editingModel?.imageHostModel ?? '' : null })}
-          />
-        </SettingsRow>}
-        {responses && <SettingsRow label="调用模型" description={<span id={hostHintId}>{hostProblem || '此网关中支持 image_generation 工具的对话模型。'}</span>}>
-          <input className="field__input sg__input sg__input--wide" aria-label="调用模型 ID" aria-describedby={hostHintId}
-            aria-invalid={Boolean(hostProblem && form.imageHostModel) || undefined} required value={form.imageHostModel ?? ''} disabled={saving}
-            placeholder="对话模型 ID" onChange={event => patch({ imageHostModel: event.target.value })} onKeyDown={submitOnEnter} />
-        </SettingsRow>}
-        {videoModel && (
-          <SettingsRow label="协议与任务" description={<span id={videoTaskHintId}>{videoTaskProblem ?? '预设端点须与视频任务对应。自定义端点可手动选择任务。'}</span>}>
-            <Select
-              className="sg__select-field"
-              panelClassName="model-form__popover"
-              ariaLabel="视频任务"
-              ariaDescribedBy={videoTaskHintId}
-              ariaInvalid={Boolean(videoTaskProblem) || undefined}
-              disabled={saving}
-              value={form.videoOperation}
-              options={[
-                { value: 'image-to-video', label: 'fal 队列 · 图生视频' },
-                { value: 'text-to-video', label: 'fal 队列 · 文生视频' },
-                { value: 'first-last-frame-to-video', label: 'fal 队列 · 首尾帧生视频' }
-              ]}
-              onChange={(value) => {
-                if (value === 'image-to-video' || value === 'text-to-video' || value === 'first-last-frame-to-video') {
-                  patch({ videoOperation: value as VideoOperation })
-                }
-              }}
-            />
-          </SettingsRow>
-        )}
-        {audioModel && (
-          <SettingsRow label="协议与任务" description="配音、音乐生成与转写使用独立协议，不混用参数。">
-            <Select
-              className="sg__select-field"
-              panelClassName="model-form__popover"
-              ariaLabel="音频协议"
-              disabled={saving}
-              value={form.audioProtocol}
-              options={[
-                { value: 'elevenlabs-tts', label: 'ElevenLabs · 语音合成（Speech）' },
-                { value: 'openai-audio-transcription', label: 'OpenAI · 音频转写（Transcriptions）' },
-                { value: 'fal-queue', label: 'fal 队列 · 音乐生成（Text-to-Music）' }
-              ]}
-              onChange={(value) => {
-                if (value === 'elevenlabs-tts' || value === 'openai-audio-transcription' || value === 'fal-queue') {
-                  patch({ audioProtocol: value as AudioProtocol })
-                }
-              }}
-            />
-          </SettingsRow>
-        )}
-        <SettingsRow
-          label="接口地址"
-          description={
-            imageModel
-              ? `填写支持 ${responses ? '/responses 出图工具' : '/images/generations'} 的 API 前缀，例如 https://api.openai.com/v1。`
-              : videoModel
-                ? '填写 fal 队列服务前缀，例如 https://queue.fal.run。'
-                : audioModel
-                  ? form.audioProtocol === 'fal-queue'
-                    ? '填写 fal 队列服务前缀，例如 https://queue.fal.run 或兼容的本机网关地址。'
-                    : form.audioProtocol === 'elevenlabs-tts'
-                      ? '填写 ElevenLabs API 前缀，例如 https://api.elevenlabs.io/v1。'
-                      : '填写支持 /audio/transcriptions 的 API 前缀，例如 https://api.openai.com/v1。'
-                  : '支持公网、内网和本机的 http(s) 模型接口'
-          }
-        >
-          <input
-            className="field__input sg__input sg__input--wide"
-            value={form.baseUrl}
-            aria-label="接口地址"
-            disabled={saving}
-            placeholder="输入完整的接口地址"
-            onChange={(event) => patch({ baseUrl: event.target.value })}
-            onKeyDown={submitOnEnter}
-          />
-        </SettingsRow>
-        {imageModel ? <SettingsRow label="密钥发送方式" description={form.headersOnly
-          ? isEdit && editingModel?.apiKey ? '保存后将清除原有 API Key，只发送配置的自定义请求头。' : '不发送 API Key，只发送配置的自定义请求头。'
-          : '图像服务通常使用 Bearer；按网关要求选择，也可在下方添加其他请求头。'}>
-          <Select className="sg__select-field" panelClassName="model-form__popover" ariaLabel="密钥发送方式"
-            value={form.headersOnly ? 'headers' : form.apiFormat === 'anthropic' ? 'anthropic' : 'openai'} disabled={saving}
-            options={[{ value: 'openai', label: 'Bearer' }, { value: 'anthropic', label: 'x-api-key' },
-              ...(images ? [{ value: 'headers', label: '仅自定义请求头' }] : [])]}
-            onChange={value => {
-              if (value === 'headers') patch({ headersOnly: true, apiKey: '' })
-              else if (value === 'openai' || value === 'anthropic') patch({ apiFormat: value, headersOnly: false })
-            }}
-          />
-        </SettingsRow> : chatModel ? <>
-          <SettingsRow
-            label="API 格式"
-            description="默认按供应商和地址识别；第三方网关可手动指定，以所选格式为准"
-          >
-            <Select
-              className="sg__select-field"
-              panelClassName="model-form__popover"
-              ariaLabel="API 格式"
-              value={form.apiFormat}
-              disabled={saving}
-              options={[
-                { value: 'auto', label: '自动识别' },
-                { value: 'openai', label: 'OpenAI', description: 'Chat Completions 格式' },
-                { value: 'openai-responses', label: 'OpenAI Responses', description: 'Responses 格式（推荐用于推理模型）' },
-                { value: 'google', label: 'Google / Gemini', description: 'Gemini 原生格式（generateContent）' },
-                { value: 'anthropic', label: 'Anthropic', description: 'Messages 格式' }
-              ]}
-              onChange={(value) => {
-                if (value === 'auto' || value === 'openai' || value === 'openai-responses' || value === 'google' || value === 'anthropic') patch({ apiFormat: value })
-              }}
-            />
-          </SettingsRow>
-          <SettingsRow
-            label="鉴权方式"
-            description={form.headersOnly
-              ? isEdit && editingModel?.apiKey ? '保存后将清除原有 API Key，不发送默认鉴权头，仅发送下方配置的自定义请求头。' : '不发送默认鉴权头，仅发送下方配置的自定义请求头。'
-              : '默认使用 API Key 鉴权；也可在下方按需添加自定义 HTTP 请求头。'}
-          >
-            <Select
-              className="sg__select-field"
-              panelClassName="model-form__popover"
-              ariaLabel="鉴权方式"
-              value={form.headersOnly ? 'headers' : 'api-key'}
-              disabled={saving}
-              options={[
-                { value: 'api-key', label: 'API Key' },
-                { value: 'headers', label: '仅自定义请求头' }
-              ]}
-              onChange={(value) => {
-                if (value === 'headers') patch({ headersOnly: true, apiKey: '' })
-                else if (value === 'api-key') patch({ headersOnly: false })
-              }}
-            />
-          </SettingsRow>
-        </> : null}
-        {!form.headersOnly && <SettingsRow
-          label="API Key"
-          description={repairingCredential ? '原密钥无法使用。填写新的 API Key 后保存，即可继续使用这个模型。' : isEdit ? '仅在更换密钥时填写，留空表示不修改' : isCopy ? '留空则沿用原模型已保存的密钥；填写后以新密钥保存。' : undefined}
-        >
-          <input
-            className="field__input sg__input sg__input--wide"
-            type="password"
-            autoComplete="off"
-            aria-label="API Key"
-            ref={apiKeyInput}
-            disabled={saving}
-            value={form.apiKey}
-            placeholder={
-              repairingCredential ? '输入新的 API Key' : isEdit ? `留空表示不修改（当前 ${editingModel?.apiKey || '未设置'}）` : isCopy ? `留空沿用原密钥（当前 ${copySource?.apiKey || '未设置'}）` : '输入 API Key'
-            }
-            onChange={(event) => patch({ apiKey: event.target.value })}
-            onKeyDown={submitOnEnter}
-          />
-        </SettingsRow>}
-        {(allowsHeaders || form.requestHeaders.length > 0) && <SettingsContent>
-          <div className="model-form__headers" role="group" aria-label="自定义请求头">
-            <div className="field__hint">作为自定义 HTTP 请求头随请求一并发送给上游接口。已保存的值不会显示，留空将保留原值。</div>
-            {form.requestHeaders.map((row, index) => (
-              <div key={row.id} className="model-form__header">
-                <input className="field__input" aria-label={`请求头名称 ${index + 1}`} placeholder="请求头名称"
-                  value={row.name} readOnly={row.saved} disabled={saving} autoComplete="off" spellCheck={false}
-                  onChange={event => patch({ requestHeaders: form.requestHeaders.map(item => item.id === row.id ? { ...item, name: event.target.value } : item) })}
-                  onKeyDown={submitOnEnter} />
-                <input className="field__input" aria-label={`请求头值 ${index + 1}`} type="password" autoComplete="off"
-                  placeholder={row.saved ? '留空保留原值' : '请求头值'} value={row.value} disabled={saving}
-                  onChange={event => patch({ requestHeaders: form.requestHeaders.map(item => item.id === row.id ? { ...item, value: event.target.value } : item) })}
-                  onKeyDown={submitOnEnter} />
-                <button type="button" className="btn btn--sm" aria-label={`移除请求头 ${index + 1}`} disabled={saving}
-                  onClick={() => patch({ requestHeaders: form.requestHeaders.filter(item => item.id !== row.id) })}>移除</button>
+                </span>
               </div>
-            ))}
-            {allowsHeaders && <button type="button" className="btn btn--sm" disabled={saving || form.requestHeaders.length >= imageHeaderLimit}
-              onClick={() => patch({ requestHeaders: [...form.requestHeaders, { id: nextHeaderId.current++, name: '', value: '' }] })}>添加请求头</button>}
-          </div>
-        </SettingsContent>}
-      </SettingsGroup>
+            </div>
+          ) : null}
+        </ModelFormGroup>
+        {imageModel && responses && hostProblem ? (
+          <p id={hostHintId} className="mf-footer" role="alert">{hostProblem}</p>
+        ) : null}
+        {videoModel && videoTaskProblem ? (
+          <p id={videoTaskHintId} className="mf-footer" role="alert">{videoTaskProblem}</p>
+        ) : null}
 
-      {chatModel && (
-        <ChatCapabilitiesGroup
-          form={form}
-          catalogRow={catalogRow}
-          saving={saving}
-          reportedVision={editingModel ? reportedVision : undefined}
-          reportedThinking={editingModel ? reportedThinking : undefined}
-          reportedToolCalling={editingModel ? reportedToolCalling : undefined}
-          onPatch={patch}
-          onSubmit={submitOnEnter}
-        />
-      )}
+        {/* Group 2: Quick Capabilities (Chat) */}
+        {chatModel ? (
+          <ChatCapabilitiesSection
+            form={form}
+            catalogRow={catalogRow}
+            saving={saving}
+            headerAction={detectButton}
+            reportedVision={editingModel ? reportedVision : undefined}
+            reportedThinking={editingModel ? reportedThinking : undefined}
+            reportedToolCalling={editingModel ? reportedToolCalling : undefined}
+            advancedOpen={advancedOpen}
+            advancedSummary={customChatParamCount ? `已自定义 ${customChatParamCount} 项` : '全部默认'}
+            onToggleAdvanced={() => setAdvancedOpenTouched(!advancedOpen)}
+            onPatch={patch}
+            onSubmit={submitOnEnter}
+            renderProtocolDisclosure={
+              <ModelFormDisclosure
+                title="协议、鉴权与请求头"
+                summary={protocolSummary}
+                open={protocolOpen}
+                onToggle={() => setProtocolOpenTouched(!protocolOpen)}
+              >
+                <ModelFormRow label="API 格式">
+                  <Select
+                    className="sg__select-field"
+                    panelClassName="model-form__popover"
+                    ariaLabel="API 格式"
+                    value={form.apiFormat}
+                    disabled={saving}
+                    options={[
+                      { value: 'auto', label: '自动识别' },
+                      { value: 'openai', label: 'OpenAI', description: 'Chat Completions 格式' },
+                      { value: 'openai-responses', label: 'OpenAI Responses', description: 'Responses 格式（推荐用于推理模型）' },
+                      { value: 'google', label: 'Google / Gemini', description: 'Gemini 原生格式（generateContent）' },
+                      { value: 'anthropic', label: 'Anthropic', description: 'Messages 格式' }
+                    ]}
+                    onChange={(value) => {
+                      if (value === 'auto' || value === 'openai' || value === 'openai-responses' || value === 'google' || value === 'anthropic') patch({ apiFormat: value })
+                    }}
+                  />
+                </ModelFormRow>
+                <ModelFormRow label="鉴权方式">
+                  <Select
+                    className="sg__select-field"
+                    panelClassName="model-form__popover"
+                    ariaLabel="鉴权方式"
+                    value={form.headersOnly ? 'headers' : 'api-key'}
+                    disabled={saving}
+                    options={[
+                      { value: 'api-key', label: 'API Key' },
+                      { value: 'headers', label: '仅自定义请求头' }
+                    ]}
+                    onChange={(value) => {
+                      if (value === 'headers') patch({ headersOnly: true, apiKey: '' })
+                      else if (value === 'api-key') patch({ headersOnly: false })
+                    }}
+                  />
+                </ModelFormRow>
+                {(allowsHeaders || form.requestHeaders.length > 0) ? (
+                  <div className="mf-row mf-row--stack">
+                    <div className="model-form__headers" role="group" aria-label="自定义请求头">
+                      <div className="mf-headers-head">
+                        <span className="mf-row__label">自定义请求头</span>
+                        {allowsHeaders ? (
+                          <button
+                            type="button"
+                            className="btn btn--sm"
+                            disabled={saving || form.requestHeaders.length >= imageHeaderLimit}
+                            onClick={() => patch({ requestHeaders: [...form.requestHeaders, { id: nextHeaderId.current++, name: '', value: '' }] })}
+                          >
+                            添加请求头
+                          </button>
+                        ) : null}
+                      </div>
+                      {form.requestHeaders.map((row, index) => (
+                        <div key={row.id} className="model-form__header">
+                          <input
+                            className="field__input"
+                            aria-label={`请求头名称 ${index + 1}`}
+                            placeholder="请求头名称"
+                            value={row.name}
+                            readOnly={row.saved}
+                            disabled={saving}
+                            autoComplete="off"
+                            spellCheck={false}
+                            onChange={event => patch({ requestHeaders: form.requestHeaders.map(item => item.id === row.id ? { ...item, name: event.target.value } : item) })}
+                            onKeyDown={submitOnEnter}
+                          />
+                          <input
+                            className="field__input"
+                            aria-label={`请求头值 ${index + 1}`}
+                            type="password"
+                            autoComplete="off"
+                            placeholder={row.saved ? '留空保留原值' : '请求头值'}
+                            value={row.value}
+                            disabled={saving}
+                            onChange={event => patch({ requestHeaders: form.requestHeaders.map(item => item.id === row.id ? { ...item, value: event.target.value } : item) })}
+                            onKeyDown={submitOnEnter}
+                          />
+                          <button
+                            type="button"
+                            className="btn btn--sm"
+                            aria-label={`移除请求头 ${index + 1}`}
+                            disabled={saving}
+                            onClick={() => patch({ requestHeaders: form.requestHeaders.filter(item => item.id !== row.id) })}
+                          >
+                            移除
+                          </button>
+                        </div>
+                      ))}
+                      <div className="mf-row__desc">
+                        {form.headersOnly && isEdit && editingModel?.apiKey
+                          ? '保存后将清除原有 API Key，仅发送配置的自定义请求头。'
+                          : '随请求一并发送给上游接口。已保存的值不会显示，留空将保留原值。'}
+                      </div>
+                    </div>
+                  </div>
+                ) : null}
+              </ModelFormDisclosure>
+            }
+          />
+        ) : null}
       </> : null}
 
       {!gatewayChat ? <>
-      {imageModel && <SettingsGroup title="图像默认参数">
-        <SettingsRow label="默认画幅" description="可输入或选择画幅；留空由模型决定。">
-          <MediaPresetInput            ariaLabel="图像默认画幅"
-            value={form.imageAspectRatio}
-            placeholder="例如 16:9 / 1:1 / 21:9"
-            disabled={saving}
-            presets={mediaAspectPresets(['auto', ...MEDIA_ASPECT_RATIOS])}
-            problem={aspectProblem}
-            onChange={(imageAspectRatio) => patch({ imageAspectRatio })}
-            onSubmit={submitOnEnter}
-          />
-        </SettingsRow>
-        <SettingsRow label="像素尺寸" description="预设随画幅变化。手填宽×高须匹配画幅，也可填 auto 或留空。">
-          <MediaPresetInput            ariaLabel="图像像素尺寸"
-            value={form.imageSize}
-            placeholder="输入宽×高或选择预设"
-            disabled={saving}
-            presets={[...mediaTextPresets(['auto']), ...mediaPixelPresets(form.imageAspectRatio)]}
-            problem={resolutionProblem}
-            onChange={(imageSize) => patch({ imageSize })}
-            onSubmit={submitOnEnter}
-          />
-        </SettingsRow>
-        <SettingsRow label="默认画质" description="可输入或选择供应商支持的画质；留空不传。">
-          <MediaPresetInput            ariaLabel="图像默认画质"
-            value={form.imageQuality}
-            placeholder="例如 high / medium / standard"
-            disabled={saving}
-            presets={mediaQualityPresets(['low', 'medium', 'high', 'hd', 'standard'])}
-            onChange={(imageQuality) => patch({ imageQuality })}
-            onSubmit={submitOnEnter}
-          />
-        </SettingsRow>
-        <SettingsRow label="随机种子（可选）" description="固定 seed 可提高重现性；留空由供应商随机分配。">
-          <input
-            className="field__input sg__input sg__input--wide"
-            aria-label="图像随机种子"
-            disabled={saving}
-            value={form.imageSeed}
-            placeholder="可选，例如 42"
-            onChange={(event) => patch({ imageSeed: event.target.value })}
-            onKeyDown={submitOnEnter}
-          />
-        </SettingsRow>
-        <ExtraParamsRow
-          value={form.mediaExtraParams}
-          disabled={saving}
-          placeholder='例如 {"style": "vivid", "guidance_scale": 7.5}'
-          onChange={(mediaExtraParams) => patch({ mediaExtraParams })}
-        />
-      </SettingsGroup>}
-
-      {videoModel && (() => {
-        const constraints = VIDEO_OPERATION_CONSTRAINTS[form.videoOperation]
-        return (
-          <SettingsGroup title="视频默认参数">
-            <SettingsRow label="默认时长" description="可输入或选择时长；留空不传，执行时可按节点覆盖。">
-              <MediaPresetInput                ariaLabel="视频默认时长"
-                value={form.videoDuration}
-                placeholder="例如 4s / 5s / 6s / 8s / 10s"
-                disabled={saving}
-                presets={mediaTextPresets([...constraints.durations, '5s', '10s'])}
-                onChange={(videoDuration) => patch({ videoDuration })}
-                onSubmit={submitOnEnter}
-              />
-            </SettingsRow>
-            <SettingsRow label="默认画幅" description="可输入或选择画幅；留空由模型决定。">
-              <MediaPresetInput                ariaLabel="视频默认画幅"
-                value={form.videoAspectRatio}
-                placeholder="例如 16:9 / 9:16 / auto / 21:9"
-                disabled={saving}
-                presets={mediaAspectPresets([...constraints.aspectRatios, ...MEDIA_ASPECT_RATIOS])}
-                problem={aspectProblem}
-                onChange={(videoAspectRatio) => patch({ videoAspectRatio })}
-                onSubmit={submitOnEnter}
-              />
-            </SettingsRow>
-            <SettingsRow label="默认清晰度" description="可用 720p 等标识；若接口支持宽×高，像素尺寸须匹配画幅，预设随画幅变化。">
-              <MediaPresetInput                ariaLabel="视频默认清晰度"
-                value={form.videoResolution}
-                placeholder="例如 720p，或选择匹配画幅的尺寸"
-                disabled={saving}
-                presets={[
-                  ...mediaTextPresets(['480p', ...constraints.resolutions]),
-                  ...mediaPixelPresets(form.videoAspectRatio)
-                ]}
-                problem={resolutionProblem}
-                onChange={(videoResolution) => patch({ videoResolution })}
-                onSubmit={submitOnEnter}
-              />
-            </SettingsRow>
-            <SettingsRow label="视频原声" description="选「不指定」时不向接口传 generate_audio，兼容不支持该参数的模型。">
-              <Segmented<'default' | 'off' | 'on'>
-                ariaLabel="视频原声"
-                disabled={saving}
-                value={form.videoGenerateAudio === null ? 'default' : form.videoGenerateAudio ? 'on' : 'off'}
-                options={[
-                  { value: 'default', label: '不指定' },
-                  { value: 'off', label: '关闭' },
-                  { value: 'on', label: '开启' }
-                ]}
-                onChange={(v) => patch({ videoGenerateAudio: v === 'default' ? null : v === 'on' })}
-              />
-            </SettingsRow>
-            <SettingsRow label="随机种子（可选）" description="固定 seed 可提高重现性；留空由供应商随机分配。">
-              <input
-                className="field__input sg__input sg__input--wide"
-                aria-label="视频随机种子"
-                disabled={saving}
-                value={form.videoSeed}
-                placeholder="可选，例如 42"
-                onChange={(event) => patch({ videoSeed: event.target.value })}
-                onKeyDown={submitOnEnter}
-              />
-            </SettingsRow>
-            <ExtraParamsRow
-              value={form.mediaExtraParams}
-              disabled={saving}
-              placeholder='例如 {"cfg_scale": 0.7, "negative_prompt": "blurry"}'
-              onChange={(mediaExtraParams) => patch({ mediaExtraParams })}
-            />
-          </SettingsGroup>
-        )
-      })()}
-
-      {audioModel && <SettingsGroup title="音频默认参数">
-        {form.audioProtocol === 'fal-queue' ? (
+        {imageModel ? (
           <>
-            <SettingsRow label="默认时长" description="可手填时长（如 10s、30s、60s）或点预设；留空由模型决定，对话调用时可按需覆盖。">
-              <MediaPresetInput                ariaLabel="音乐默认时长"
-                value={form.audioDuration}
-                placeholder="留空不指定，例如 10s / 30s / 60s"
-                disabled={saving}
-                presets={mediaTextPresets(['10s', '30s', '60s'])}
-                onChange={(audioDuration) => patch({ audioDuration })}
-                onSubmit={submitOnEnter}
-              />
-            </SettingsRow>
-            <SettingsRow label="输出格式" description="可手填任意上游支持的音频格式（如 mp3、wav、flac）或点预设；留空由接口默认。">
-              <MediaPresetInput                ariaLabel="音乐输出格式"
-                value={form.audioOutputFormat}
-                placeholder="留空不指定，例如 mp3 / wav / flac"
-                disabled={saving}
-                presets={[
-                  { value: 'mp3', label: 'mp3' },
-                  { value: 'wav', label: 'wav' },
-                  { value: 'flac', label: 'flac' }
-                ]}
-                onChange={(audioOutputFormat) => patch({ audioOutputFormat })}
-                onSubmit={submitOnEnter}
-              />
-            </SettingsRow>
-            <SettingsRow label="随机种子（可选）" description="固定 seed 可提高重现性；留空由供应商随机分配。">
-              <input
-                className="field__input sg__input sg__input--wide"
-                aria-label="音乐随机种子"
-                disabled={saving}
-                value={form.audioSeed}
-                placeholder="可选，例如 42"
-                onChange={(event) => patch({ audioSeed: event.target.value })}
-                onKeyDown={submitOnEnter}
-              />
-            </SettingsRow>
-            <ExtraParamsRow
-              value={form.mediaExtraParams}
-              disabled={saving}
-              placeholder='例如 {"audio_setting": {"sample_rate": 44100}}'
-              onChange={(mediaExtraParams) => patch({ mediaExtraParams })}
-            />
-          </>
-        ) : form.audioProtocol === 'elevenlabs-tts' ? (
-          <>
-            <SettingsRow
-              label="默认音色 ID"
-              description={probedVoices.length ? `已从账号拉取 ${probedVoices.length} 个音色，可直接选用或手动填写 voice_id。` : '点击「测试连接」可免费拉取当前账号可用音色列表，或直接填写 voice_id。'}
+            <ModelFormGroup title="图像默认参数" footer="预设随画幅变化；留空项由供应商或模型默认决定。">
+              <ModelFormRow label="默认画幅" top>
+                <MediaPresetInput
+                  ariaLabel="图像默认画幅"
+                  value={form.imageAspectRatio}
+                  placeholder="例如 16:9 / 1:1 / 21:9"
+                  disabled={saving}
+                  presets={mediaAspectPresets(['auto', ...MEDIA_ASPECT_RATIOS])}
+                  problem={aspectProblem}
+                  onChange={(imageAspectRatio) => patch({ imageAspectRatio })}
+                  onSubmit={submitOnEnter}
+                />
+              </ModelFormRow>
+              <ModelFormRow label="像素尺寸" top>
+                <MediaPresetInput
+                  ariaLabel="图像像素尺寸"
+                  value={form.imageSize}
+                  placeholder="输入宽×高或选择预设"
+                  disabled={saving}
+                  presets={[...mediaTextPresets(['auto']), ...mediaPixelPresets(form.imageAspectRatio)]}
+                  problem={resolutionProblem}
+                  onChange={(imageSize) => patch({ imageSize })}
+                  onSubmit={submitOnEnter}
+                />
+              </ModelFormRow>
+              <ModelFormRow label="默认画质" top>
+                <MediaPresetInput
+                  ariaLabel="图像默认画质"
+                  value={form.imageQuality}
+                  placeholder="例如 high / medium / standard"
+                  disabled={saving}
+                  presets={mediaQualityPresets(['low', 'medium', 'high', 'hd', 'standard'])}
+                  onChange={(imageQuality) => patch({ imageQuality })}
+                  onSubmit={submitOnEnter}
+                />
+              </ModelFormRow>
+            </ModelFormGroup>
+
+            <ModelFormDisclosure
+              title="密钥发送方式与请求头"
+              summary={protocolSummary}
+              open={protocolOpen}
+              onToggle={() => setProtocolOpenTouched(!protocolOpen)}
             >
-              <MediaPresetInput                ariaLabel="默认音色 ID"
-                disabled={saving}
-                value={form.audioVoiceId}
-                placeholder={probedVoices.length ? '输入音色 ID 或选择音色' : '例如 21m00Tcm4TlvDq8ikWAM'}
-                presets={probedVoices.map(v => ({ value: v.voiceId, label: v.category ? `${v.name} (${v.category})` : v.name }))}
-                onChange={(audioVoiceId) => patch({ audioVoiceId })}
-                onSubmit={submitOnEnter}
-              />
-            </SettingsRow>
-            <SettingsRow label="输出格式" description="可手填任意编码格式（如 mp3_44100_128、pcm_44100、opus_48000_64）或点预设；留空由接口默认。">
-              <MediaPresetInput                ariaLabel="音频输出格式"
-                value={form.audioOutputFormat}
-                placeholder="留空不指定，例如 mp3_44100_128 / wav_44100 / pcm_44100"
-                disabled={saving}
-                presets={[
-                  { value: 'mp3_44100_128', label: 'mp3_44100_128' },
-                  { value: 'wav_44100', label: 'wav_44100' },
-                  { value: 'pcm_44100', label: 'pcm_44100' },
-                  { value: 'opus_48000_64', label: 'opus_48000_64' }
-                ]}
-                onChange={(audioOutputFormat) => patch({ audioOutputFormat })}
-                onSubmit={submitOnEnter}
-              />
-            </SettingsRow>
-            <SettingsRow label="默认语言代码" description="可选，如 zh、en、ja 或 BCP-47 代码，留空由模型自动识别。">
-              <input
-                className="field__input sg__input sg__input--wide"
-                aria-label="默认语言代码"
-                disabled={saving}
-                value={form.audioLanguageCode}
-                placeholder="可选，例如 zh"
-                onChange={(event) => patch({ audioLanguageCode: event.target.value })}
-                onKeyDown={submitOnEnter}
-              />
-            </SettingsRow>
-            <SettingsRow label="默认语速" description="可选，范围 0.1–4.0（不同厂商支持范围各异），留空不传。">
-              <input
-                className="field__input sg__input sg__input--wide"
-                aria-label="默认语速"
-                disabled={saving}
-                value={form.audioSpeed}
-                placeholder="可选，例如 1.0"
-                onChange={(event) => patch({ audioSpeed: event.target.value })}
-                onKeyDown={submitOnEnter}
-              />
-            </SettingsRow>
-            <ExtraParamsRow
-              value={form.mediaExtraParams}
-              disabled={saving}
-              placeholder='例如 {"voice_settings": {"stability": 0.5, "similarity_boost": 0.75}}'
-              onChange={(mediaExtraParams) => patch({ mediaExtraParams })}
-            />
-          </>
-        ) : (
-          <>
-            <SettingsRow label="默认语言代码" description="可选，如 zh、en，用于提示转写语言；留空自动识别。">
-              <input
-                className="field__input sg__input sg__input--wide"
-                aria-label="默认语言代码"
-                disabled={saving}
-                value={form.audioLanguageCode}
-                placeholder="可选，例如 zh"
-                onChange={(event) => patch({ audioLanguageCode: event.target.value })}
-                onKeyDown={submitOnEnter}
-              />
-            </SettingsRow>
-            <SettingsRow label="返回格式" description="可手填任意上游支持的 response_format（如 verbose_json、json、text、srt、vtt）或点预设；留空不传。">
-              <MediaPresetInput                ariaLabel="转写返回格式"
-                value={form.audioResponseFormat}
-                placeholder="留空不指定，例如 verbose_json / json / text / srt / vtt"
-                disabled={saving}
-                presets={[
-                  { value: 'verbose_json', label: 'verbose_json' },
-                  { value: 'json', label: 'json' },
-                  { value: 'text', label: 'text' },
-                  { value: 'srt', label: 'srt' },
-                  { value: 'vtt', label: 'vtt' }
-                ]}
-                onChange={(audioResponseFormat) => patch({ audioResponseFormat })}
-                onSubmit={submitOnEnter}
-              />
-            </SettingsRow>
-            <SettingsRow label="分段时间戳" description="选「不指定」时不传 timestamp_granularities[]，兼容不支持该参数的转写接口。">
-              <Segmented<'default' | 'on' | 'off'>
-                ariaLabel="分段时间戳"
-                disabled={saving}
-                value={form.audioTimestamps === null ? 'default' : form.audioTimestamps ? 'on' : 'off'}
-                options={[
-                  { value: 'default', label: '不指定' },
-                  { value: 'on', label: '开启' },
-                  { value: 'off', label: '关闭' }
-                ]}
-                onChange={(v) => patch({ audioTimestamps: v === 'default' ? null : v === 'on' })}
-              />
-            </SettingsRow>
-            <ExtraParamsRow
-              value={form.mediaExtraParams}
-              disabled={saving}
-              placeholder='例如 {"temperature": 0, "prompt": "专业术语提示"}'
-              onChange={(mediaExtraParams) => patch({ mediaExtraParams })}
-            />
-          </>
-        )}
-      </SettingsGroup>}
-
-      {testResult || caps || error ? (
-        <div ref={feedbackRef} className="model-form__feedback">
-          {testResult ? (
-            <div role={testResult.kind === 'error' ? 'alert' : 'status'} className={testResult.kind === 'info' ? 'notice' : `notice notice--${testResult.kind}`}>{testResult.kind === 'error' ? <ErrorText message={testResult.message} /> : testResult.message}</div>
-          ) : null}
-
-          {caps ? (
-            <SettingsGroup title="推断能力" footer="仅作参考，引擎会在每次请求时自行解析">
-              <SettingsContent>
-                <span className="chip-row">
-                  {Object.entries(caps)
-                    .filter(([, enabled]) => enabled)
-                    .map(([key]) => (
-                      <span key={key} className="chip chip--static">
-                        {key}
-                      </span>
+              <ModelFormRow label="密钥发送方式">
+                <Select
+                  className="sg__select-field"
+                  panelClassName="model-form__popover"
+                  ariaLabel="密钥发送方式"
+                  value={form.headersOnly ? 'headers' : form.apiFormat === 'anthropic' ? 'anthropic' : 'openai'}
+                  disabled={saving}
+                  options={[
+                    { value: 'openai', label: 'Bearer' },
+                    { value: 'anthropic', label: 'x-api-key' },
+                    ...(images ? [{ value: 'headers', label: '仅自定义请求头' }] : [])
+                  ]}
+                  onChange={value => {
+                    if (value === 'headers') patch({ headersOnly: true, apiKey: '' })
+                    else if (value === 'openai' || value === 'anthropic') patch({ apiFormat: value, headersOnly: false })
+                  }}
+                />
+              </ModelFormRow>
+              {(allowsHeaders || form.requestHeaders.length > 0) ? (
+                <div className="mf-row mf-row--stack">
+                  <div className="model-form__headers" role="group" aria-label="自定义请求头">
+                    <div className="mf-headers-head">
+                      <span className="mf-row__label">自定义请求头</span>
+                      {allowsHeaders ? (
+                        <button
+                          type="button"
+                          className="btn btn--sm"
+                          disabled={saving || form.requestHeaders.length >= imageHeaderLimit}
+                          onClick={() => patch({ requestHeaders: [...form.requestHeaders, { id: nextHeaderId.current++, name: '', value: '' }] })}
+                        >
+                          添加请求头
+                        </button>
+                      ) : null}
+                    </div>
+                    {form.requestHeaders.map((row, index) => (
+                      <div key={row.id} className="model-form__header">
+                        <input
+                          className="field__input"
+                          aria-label={`请求头名称 ${index + 1}`}
+                          placeholder="请求头名称"
+                          value={row.name}
+                          readOnly={row.saved}
+                          disabled={saving}
+                          autoComplete="off"
+                          spellCheck={false}
+                          onChange={event => patch({ requestHeaders: form.requestHeaders.map(item => item.id === row.id ? { ...item, name: event.target.value } : item) })}
+                          onKeyDown={submitOnEnter}
+                        />
+                        <input
+                          className="field__input"
+                          aria-label={`请求头值 ${index + 1}`}
+                          type="password"
+                          autoComplete="off"
+                          placeholder={row.saved ? '留空保留原值' : '请求头值'}
+                          value={row.value}
+                          disabled={saving}
+                          onChange={event => patch({ requestHeaders: form.requestHeaders.map(item => item.id === row.id ? { ...item, value: event.target.value } : item) })}
+                          onKeyDown={submitOnEnter}
+                        />
+                        <button
+                          type="button"
+                          className="btn btn--sm"
+                          aria-label={`移除请求头 ${index + 1}`}
+                          disabled={saving}
+                          onClick={() => patch({ requestHeaders: form.requestHeaders.filter(item => item.id !== row.id) })}
+                        >
+                          移除
+                        </button>
+                      </div>
                     ))}
-                  {Object.values(caps).every((value) => !value) ? (
-                    <small className="field__hint">未匹配到已知能力，将按基础模型处理</small>
-                  ) : null}
-                </span>
-                <span className="chip-row">
-                  {caps.vision ? (
-                    <button
-                      type="button"
-                      className="chip"
-                      disabled={saving}
-                      title="把推断出的「图像理解」填入上方开关"
-                      onClick={() => patch({ vision: true })}
-                    >
-                      → 填入图片输入
-                    </button>
-                  ) : null}
-                  {caps.thinking ? (
-                    <button
-                      type="button"
-                      className="chip"
-                      disabled={saving}
-                      title="把推断出的「推理模式」填入上方开关"
-                      onClick={() => patch({ thinking: true })}
-                    >
-                      → 填入思考模式
-                    </button>
-                  ) : null}
-                </span>
-              </SettingsContent>
-            </SettingsGroup>
-          ) : null}
+                    <div className="mf-row__desc">
+                      {form.headersOnly && isEdit && editingModel?.apiKey
+                        ? '保存后将清除原有 API Key，只发送配置的自定义请求头。'
+                        : '作为自定义 HTTP 请求头随请求一并发送给上游接口。已保存的值不会显示，留空将保留原值。'}
+                    </div>
+                  </div>
+                </div>
+              ) : null}
+            </ModelFormDisclosure>
 
-          {error ? <div role="alert" className="notice notice--error"><ErrorText message={error} /></div> : null}
-        </div>
-      ) : null}
+            <ModelFormDisclosure
+              title="扩展参数与随机种子"
+              summary={customMediaExtraCount ? `已自定义 ${customMediaExtraCount} 项` : '全部默认'}
+              open={advancedOpen}
+              onToggle={() => setAdvancedOpenTouched(!advancedOpen)}
+            >
+              <ModelFormRow label="随机种子">
+                <input
+                  className="field__input mf-input--mono"
+                  aria-label="图像随机种子"
+                  disabled={saving}
+                  value={form.imageSeed}
+                  placeholder="可选，例如 42"
+                  onChange={(event) => patch({ imageSeed: event.target.value })}
+                  onKeyDown={submitOnEnter}
+                />
+              </ModelFormRow>
+              <ExtraParamsRow
+                value={form.mediaExtraParams}
+                disabled={saving}
+                placeholder='例如 {"style": "vivid", "guidance_scale": 7.5}'
+                onChange={(mediaExtraParams) => patch({ mediaExtraParams })}
+              />
+            </ModelFormDisclosure>
+          </>
+        ) : null}
+
+        {videoModel ? (() => {
+          const constraints = VIDEO_OPERATION_CONSTRAINTS[form.videoOperation]
+          return (
+            <>
+              <ModelFormGroup title="视频默认参数" footer="预设端点须与视频任务对应；参数在执行时可按画布节点覆盖。">
+                <ModelFormRow label="默认时长" top>
+                  <MediaPresetInput
+                    ariaLabel="视频默认时长"
+                    value={form.videoDuration}
+                    placeholder="例如 4s / 5s / 6s / 8s / 10s"
+                    disabled={saving}
+                    presets={mediaTextPresets([...constraints.durations, '5s', '10s'])}
+                    onChange={(videoDuration) => patch({ videoDuration })}
+                    onSubmit={submitOnEnter}
+                  />
+                </ModelFormRow>
+                <ModelFormRow label="默认画幅" top>
+                  <MediaPresetInput
+                    ariaLabel="视频默认画幅"
+                    value={form.videoAspectRatio}
+                    placeholder="例如 16:9 / 9:16 / auto / 21:9"
+                    disabled={saving}
+                    presets={mediaAspectPresets([...constraints.aspectRatios, ...MEDIA_ASPECT_RATIOS])}
+                    problem={aspectProblem}
+                    onChange={(videoAspectRatio) => patch({ videoAspectRatio })}
+                    onSubmit={submitOnEnter}
+                  />
+                </ModelFormRow>
+                <ModelFormRow label="默认清晰度" top>
+                  <MediaPresetInput
+                    ariaLabel="视频默认清晰度"
+                    value={form.videoResolution}
+                    placeholder="例如 720p，或选择匹配画幅的尺寸"
+                    disabled={saving}
+                    presets={[
+                      ...mediaTextPresets(['480p', ...constraints.resolutions]),
+                      ...mediaPixelPresets(form.videoAspectRatio)
+                    ]}
+                    problem={resolutionProblem}
+                    onChange={(videoResolution) => patch({ videoResolution })}
+                    onSubmit={submitOnEnter}
+                  />
+                </ModelFormRow>
+                <ModelFormRow label="视频原声">
+                  <Segmented<'default' | 'off' | 'on'>
+                    ariaLabel="视频原声"
+                    disabled={saving}
+                    value={form.videoGenerateAudio === null ? 'default' : form.videoGenerateAudio ? 'on' : 'off'}
+                    options={[
+                      { value: 'default', label: '不指定' },
+                      { value: 'off', label: '关闭' },
+                      { value: 'on', label: '开启' }
+                    ]}
+                    onChange={(v) => patch({ videoGenerateAudio: v === 'default' ? null : v === 'on' })}
+                  />
+                </ModelFormRow>
+              </ModelFormGroup>
+              <ModelFormDisclosure
+                title="扩展参数与随机种子"
+                summary={customMediaExtraCount ? `已自定义 ${customMediaExtraCount} 项` : '全部默认'}
+                open={advancedOpen}
+                onToggle={() => setAdvancedOpenTouched(!advancedOpen)}
+              >
+                <ModelFormRow label="随机种子">
+                  <input
+                    className="field__input mf-input--mono"
+                    aria-label="视频随机种子"
+                    disabled={saving}
+                    value={form.videoSeed}
+                    placeholder="可选，例如 42"
+                    onChange={(event) => patch({ videoSeed: event.target.value })}
+                    onKeyDown={submitOnEnter}
+                  />
+                </ModelFormRow>
+                <ExtraParamsRow
+                  value={form.mediaExtraParams}
+                  disabled={saving}
+                  placeholder='例如 {"cfg_scale": 0.7, "negative_prompt": "blurry"}'
+                  onChange={(mediaExtraParams) => patch({ mediaExtraParams })}
+                />
+              </ModelFormDisclosure>
+            </>
+          )
+        })() : null}
+
+        {audioModel ? (
+          <>
+            <ModelFormGroup
+              title="音频默认参数"
+              footer={
+                form.audioProtocol === 'elevenlabs-tts'
+                  ? probedVoices.length
+                    ? `已从账号拉取 ${probedVoices.length} 个音色，可直接选用或手动填写 voice_id。`
+                    : '点击「测试连接」可免费拉取当前账号可用音色列表，或直接填写 voice_id。'
+                  : '留空项由供应商接口默认决定，调用时可按需覆盖。'
+              }
+            >
+              {form.audioProtocol === 'fal-queue' ? (
+                <>
+                  <ModelFormRow label="默认时长" top>
+                    <MediaPresetInput
+                      ariaLabel="音乐默认时长"
+                      value={form.audioDuration}
+                      placeholder="留空不指定，例如 10s / 30s / 60s"
+                      disabled={saving}
+                      presets={mediaTextPresets(['10s', '30s', '60s'])}
+                      onChange={(audioDuration) => patch({ audioDuration })}
+                      onSubmit={submitOnEnter}
+                    />
+                  </ModelFormRow>
+                  <ModelFormRow label="输出格式" top>
+                    <MediaPresetInput
+                      ariaLabel="音乐输出格式"
+                      value={form.audioOutputFormat}
+                      placeholder="留空不指定，例如 mp3 / wav / flac"
+                      disabled={saving}
+                      presets={[
+                        { value: 'mp3', label: 'mp3' },
+                        { value: 'wav', label: 'wav' },
+                        { value: 'flac', label: 'flac' }
+                      ]}
+                      onChange={(audioOutputFormat) => patch({ audioOutputFormat })}
+                      onSubmit={submitOnEnter}
+                    />
+                  </ModelFormRow>
+                </>
+              ) : form.audioProtocol === 'elevenlabs-tts' ? (
+                <>
+                  <ModelFormRow label="默认音色 ID" top>
+                    <MediaPresetInput
+                      ariaLabel="默认音色 ID"
+                      disabled={saving}
+                      value={form.audioVoiceId}
+                      placeholder={probedVoices.length ? '输入音色 ID 或选择音色' : '例如 21m00Tcm4TlvDq8ikWAM'}
+                      presets={probedVoices.map(v => ({ value: v.voiceId, label: v.category ? `${v.name} (${v.category})` : v.name }))}
+                      onChange={(audioVoiceId) => patch({ audioVoiceId })}
+                      onSubmit={submitOnEnter}
+                    />
+                  </ModelFormRow>
+                  <ModelFormRow label="输出格式" top>
+                    <MediaPresetInput
+                      ariaLabel="音频输出格式"
+                      value={form.audioOutputFormat}
+                      placeholder="例如 mp3_44100_128 / wav_44100"
+                      disabled={saving}
+                      presets={[
+                        { value: 'mp3_44100_128', label: 'mp3_44100_128' },
+                        { value: 'wav_44100', label: 'wav_44100' },
+                        { value: 'pcm_44100', label: 'pcm_44100' },
+                        { value: 'opus_48000_64', label: 'opus_48000_64' }
+                      ]}
+                      onChange={(audioOutputFormat) => patch({ audioOutputFormat })}
+                      onSubmit={submitOnEnter}
+                    />
+                  </ModelFormRow>
+                  <ModelFormRow label="默认语言代码">
+                    <input
+                      className="field__input"
+                      aria-label="默认语言代码"
+                      disabled={saving}
+                      value={form.audioLanguageCode}
+                      placeholder="可选，例如 zh / en"
+                      onChange={(event) => patch({ audioLanguageCode: event.target.value })}
+                      onKeyDown={submitOnEnter}
+                    />
+                  </ModelFormRow>
+                  <ModelFormRow label="默认语速">
+                    <input
+                      className="field__input"
+                      aria-label="默认语速"
+                      disabled={saving}
+                      value={form.audioSpeed}
+                      placeholder="可选，范围 0.1–4.0"
+                      onChange={(event) => patch({ audioSpeed: event.target.value })}
+                      onKeyDown={submitOnEnter}
+                    />
+                  </ModelFormRow>
+                </>
+              ) : (
+                <>
+                  <ModelFormRow label="默认语言代码">
+                    <input
+                      className="field__input"
+                      aria-label="默认语言代码"
+                      disabled={saving}
+                      value={form.audioLanguageCode}
+                      placeholder="可选，例如 zh / en"
+                      onChange={(event) => patch({ audioLanguageCode: event.target.value })}
+                      onKeyDown={submitOnEnter}
+                    />
+                  </ModelFormRow>
+                  <ModelFormRow label="返回格式" top>
+                    <MediaPresetInput
+                      ariaLabel="转写返回格式"
+                      value={form.audioResponseFormat}
+                      placeholder="例如 verbose_json / json / text / srt"
+                      disabled={saving}
+                      presets={[
+                        { value: 'verbose_json', label: 'verbose_json' },
+                        { value: 'json', label: 'json' },
+                        { value: 'text', label: 'text' },
+                        { value: 'srt', label: 'srt' },
+                        { value: 'vtt', label: 'vtt' }
+                      ]}
+                      onChange={(audioResponseFormat) => patch({ audioResponseFormat })}
+                      onSubmit={submitOnEnter}
+                    />
+                  </ModelFormRow>
+                  <ModelFormRow label="分段时间戳">
+                    <Segmented<'default' | 'on' | 'off'>
+                      ariaLabel="分段时间戳"
+                      disabled={saving}
+                      value={form.audioTimestamps === null ? 'default' : form.audioTimestamps ? 'on' : 'off'}
+                      options={[
+                        { value: 'default', label: '不指定' },
+                        { value: 'on', label: '开启' },
+                        { value: 'off', label: '关闭' }
+                      ]}
+                      onChange={(v) => patch({ audioTimestamps: v === 'default' ? null : v === 'on' })}
+                    />
+                  </ModelFormRow>
+                </>
+              )}
+            </ModelFormGroup>
+            <ModelFormDisclosure
+              title={form.audioProtocol === 'fal-queue' ? '扩展参数与随机种子' : '自定义额外参数（JSON）'}
+              summary={customMediaExtraCount ? `已自定义 ${customMediaExtraCount} 项` : '全部默认'}
+              open={advancedOpen}
+              onToggle={() => setAdvancedOpenTouched(!advancedOpen)}
+            >
+              {form.audioProtocol === 'fal-queue' ? (
+                <ModelFormRow label="随机种子">
+                  <input
+                    className="field__input mf-input--mono"
+                    aria-label="音乐随机种子"
+                    disabled={saving}
+                    value={form.audioSeed}
+                    placeholder="可选，例如 42"
+                    onChange={(event) => patch({ audioSeed: event.target.value })}
+                    onKeyDown={submitOnEnter}
+                  />
+                </ModelFormRow>
+              ) : null}
+              <ExtraParamsRow
+                value={form.mediaExtraParams}
+                disabled={saving}
+                placeholder={
+                  form.audioProtocol === 'fal-queue'
+                    ? '例如 {"audio_setting": {"sample_rate": 44100}}'
+                    : form.audioProtocol === 'elevenlabs-tts'
+                      ? '例如 {"voice_settings": {"stability": 0.5, "similarity_boost": 0.75}}'
+                      : '例如 {"temperature": 0, "prompt": "专业术语提示"}'
+                }
+                onChange={(mediaExtraParams) => patch({ mediaExtraParams })}
+              />
+            </ModelFormDisclosure>
+          </>
+        ) : null}
+
+        {(testResult && testResult.kind === 'error' && testResult.message.length > 28) || caps || error ? (
+          <div ref={feedbackRef} className="model-form__feedback">
+            {testResult && testResult.kind === 'error' && testResult.message.length > 28 ? (
+              <div role="alert" className="notice notice--error">
+                <ErrorText message={testResult.message} />
+              </div>
+            ) : null}
+
+            {caps ? (
+              <SettingsGroup title="推断能力" footer="仅作参考，引擎会在每次请求时自行解析">
+                <SettingsContent>
+                  <span className="chip-row">
+                    {Object.entries(caps)
+                      .filter(([, enabled]) => enabled)
+                      .map(([key]) => (
+                        <span key={key} className="chip chip--static">
+                          {key}
+                        </span>
+                      ))}
+                    {Object.values(caps).every((value) => !value) ? (
+                      <small className="field__hint">未匹配到已知能力，将按基础模型处理</small>
+                    ) : null}
+                  </span>
+                  <span className="chip-row">
+                    {caps.vision ? (
+                      <button
+                        type="button"
+                        className="chip"
+                        disabled={saving}
+                        title="把推断出的「图像理解」填入上方开关"
+                        onClick={() => patch({ vision: true })}
+                      >
+                        → 填入图片输入
+                      </button>
+                    ) : null}
+                    {caps.thinking ? (
+                      <button
+                        type="button"
+                        className="chip"
+                        disabled={saving}
+                        title="把推断出的「推理模式」填入上方开关"
+                        onClick={() => patch({ thinking: true })}
+                      >
+                        → 填入思考模式
+                      </button>
+                    ) : null}
+                  </span>
+                </SettingsContent>
+              </SettingsGroup>
+            ) : null}
+
+            {error ? <div role="alert" className="notice notice--error"><ErrorText message={error} /></div> : null}
+          </div>
+        ) : null}
       </> : null}
     </Dialog>
   )
 }
 
-interface ChatCapabilitiesGroupProps {
+function ModelFormGroup({
+  title,
+  action,
+  footer,
+  children
+}: {
+  title?: string
+  action?: ReactNode
+  footer?: string
+  children: ReactNode
+}): JSX.Element {
+  return (
+    <section className="mf-group">
+      {title || action ? (
+        <div className="mf-group__header">
+          {title ? <h3 className="mf-group__title">{title}</h3> : <span />}
+          {action}
+        </div>
+      ) : null}
+      <div className="mf-card">{children}</div>
+      {footer ? <p className="mf-footer">{footer}</p> : null}
+    </section>
+  )
+}
+
+function ModelFormRow({
+  label,
+  description,
+  htmlFor,
+  switchLayout = false,
+  top = false,
+  children
+}: {
+  label: ReactNode
+  description?: ReactNode
+  htmlFor?: string
+  switchLayout?: boolean
+  top?: boolean
+  children: ReactNode
+}): JSX.Element {
+  const className = `mf-row${switchLayout ? ' mf-row--switch' : ''}${top ? ' mf-row--top' : ''}`
+  if (switchLayout) {
+    return (
+      <div className={className}>
+        <div className="mf-row__meta">
+          <span className="mf-row__label">{label}</span>
+          {description ? <span className="mf-row__desc">{description}</span> : null}
+        </div>
+        <div className="mf-row__control">{children}</div>
+      </div>
+    )
+  }
+  return (
+    <div className={className}>
+      {htmlFor ? (
+        <label className="mf-row__label" htmlFor={htmlFor}>{label}</label>
+      ) : (
+        <span className="mf-row__label">{label}</span>
+      )}
+      <div className="mf-row__control">{children}</div>
+    </div>
+  )
+}
+
+function ModelFormDisclosure({
+  title,
+  summary,
+  open,
+  onToggle,
+  children
+}: {
+  title: string
+  summary?: string
+  open: boolean
+  onToggle: () => void
+  children: ReactNode
+}): JSX.Element {
+  return (
+    <div className="mf-disclosure" data-open={open ? 'true' : 'false'}>
+      <button
+        type="button"
+        className="mf-disclosure__trigger"
+        aria-expanded={open}
+        onClick={onToggle}
+      >
+        <span className="mf-disclosure__left">
+          <span className="mf-disclosure__chevron" aria-hidden="true">
+            <Icon name="chevron-right" size={13} />
+          </span>
+          <span>{title}</span>
+        </span>
+        {summary ? <span className="mf-disclosure__summary">{summary}</span> : null}
+      </button>
+      {open ? <div className="mf-disclosure__panel">{children}</div> : null}
+    </div>
+  )
+}
+
+interface ChatCapabilitiesSectionProps {
   form: ModelFormState
   catalogRow?: JSX.Element
   saving: boolean
+  headerAction?: ReactNode
   reportedVision?: boolean
   reportedThinking?: boolean
   reportedToolCalling?: boolean
-  headerNote?: string
+  advancedOpen: boolean
+  advancedSummary: string
+  onToggleAdvanced: () => void
+  renderProtocolDisclosure?: ReactNode
   onPatch: (next: Partial<ModelFormState>) => void
   onSubmit: (event: KeyboardEvent<HTMLInputElement>) => void
 }
 
-function ChatCapabilitiesGroup({
+function ChatCapabilitiesSection({
   form,
   catalogRow,
   saving,
+  headerAction,
   reportedVision,
   reportedThinking,
   reportedToolCalling,
-  headerNote,
+  advancedOpen,
+  advancedSummary,
+  onToggleAdvanced,
+  renderProtocolDisclosure,
   onPatch,
   onSubmit
-}: ChatCapabilitiesGroupProps): JSX.Element {
-  const capabilitySwitch = (key: 'vision' | 'thinking' | 'toolCalling'): JSX.Element => (
-    <Segmented
-      disabled={saving}
-      options={[
-        ...(catalogRow ? [{ value: 'auto', label: '自动' }] : []),
-        { value: 'on', label: '开启' },
-        { value: 'off', label: '关闭' }
-      ]}
-      value={catalogRow && form[key] === null ? 'auto' : form[key] === false ? 'off' : 'on'}
-      onChange={(value) => onPatch({ [key]: value === 'auto' ? null : value === 'on' })}
-    />
-  )
-  const visionHint =
-    reportedVision === false
-      ? '当前引擎推断不支持；若上游代理支持图片输入，请选「开启」。'
-      : '默认开启；关闭后不再向模型发送图片。'
-  const thinkingHint =
-    reportedThinking === false
-      ? '当前引擎推断不支持；若上游代理支持思考模式，请选「开启」。'
-      : '默认开启；按供应商支持的方式请求推理，关闭后不请求推理。'
-  const toolCallingHint =
-    reportedToolCalling === undefined
-      ? '默认开启；关闭后不再向模型下发工具定义。'
+}: ChatCapabilitiesSectionProps): JSX.Element {
+  const renderCapabilityControl = (
+    key: 'vision' | 'thinking' | 'toolCalling',
+    groupLabel: string,
+    switchLabel: string
+  ): JSX.Element => {
+    if (catalogRow) {
+      return (
+        <div role="group" aria-label={groupLabel}>
+          <Segmented
+            disabled={saving}
+            options={[
+              { value: 'auto', label: '自动' },
+              { value: 'on', label: '开启' },
+              { value: 'off', label: '关闭' }
+            ]}
+            value={form[key] === null ? 'auto' : form[key] === false ? 'off' : 'on'}
+            onChange={(value) => onPatch({ [key]: value === 'auto' ? null : value === 'on' })}
+          />
+        </div>
+      )
+    }
+    return (
+      <Toggle
+        label={switchLabel}
+        checked={form[key] !== false}
+        disabled={saving}
+        onChange={(checked) => onPatch({ [key]: checked })}
+      />
+    )
+  }
+
+  const visionHint = catalogRow
+    ? '关闭后不再向模型发送图片。'
+    : reportedVision === false
+      ? '引擎推断不支持；若上游支持图片输入请开启。'
+      : '关闭后不再向此模型发送图片附件。'
+  const thinkingHint = catalogRow
+    ? '按当前连接支持的协议请求推理。'
+    : reportedThinking === false
+      ? '引擎推断不支持；若上游支持思考模式请开启。'
+      : '按供应商支持的方式请求推理。'
+  const toolCallingHint = catalogRow
+    ? '关闭后不再向模型下发工具定义。'
+    : reportedToolCalling === undefined
+      ? '允许模型调用本地工具与外部能力。'
       : reportedToolCalling
-        ? '当前引擎推断支持；选「关闭」可禁止该模型调用工具。'
-        : '当前引擎推断不支持；若上游代理支持工具调用，请选「开启」。'
+        ? '引擎推断支持；关闭可禁止调用工具。'
+        : '引擎推断不支持；若上游支持工具调用请开启。'
 
   return (
-    <SettingsGroup
-      title="能力与运行参数"
-      footer="上下文窗口以 K 为单位（1 K = 1000 token）；单次最大输出、默认温度和附加参数留空时恢复模型或适配层默认，不会扩大上游实际容量。"
-    >
-      {catalogRow}
-      {headerNote ? (
-        <SettingsContent>
-          <p className="sg__note">{headerNote}</p>
-        </SettingsContent>
-      ) : null}
-      <SettingsRow
-        label="支持图片输入"
-        description={catalogRow ? '关闭后不再向模型发送图片。' : visionHint}
+    <>
+      <ModelFormGroup title="能力开关" action={headerAction}>
+        {catalogRow}
+        <ModelFormRow label="支持图片输入" description={visionHint} switchLayout>
+          {renderCapabilityControl('vision', '图片输入能力', '支持图片输入')}
+        </ModelFormRow>
+        <ModelFormRow label="思考模式" description={thinkingHint} switchLayout>
+          {renderCapabilityControl('thinking', '思考能力', '思考模式')}
+        </ModelFormRow>
+        <ModelFormRow label="工具调用" description={toolCallingHint} switchLayout>
+          {renderCapabilityControl('toolCalling', '工具调用能力', '工具调用')}
+        </ModelFormRow>
+      </ModelFormGroup>
+
+      {renderProtocolDisclosure}
+
+      <ModelFormDisclosure
+        title="运行参数与进阶设置"
+        summary={advancedSummary}
+        open={advancedOpen}
+        onToggle={onToggleAdvanced}
       >
-        <div role="group" aria-label="图片输入能力">
-          {capabilitySwitch('vision')}
-        </div>
-      </SettingsRow>
-      <SettingsRow
-        label="思考模式"
-        description={catalogRow ? '按当前连接支持的协议请求推理。' : thinkingHint}
-      >
-        <div role="group" aria-label="思考能力">
-          {capabilitySwitch('thinking')}
-        </div>
-      </SettingsRow>
-      <SettingsRow label="工具调用" description={catalogRow ? '关闭后不再向模型下发工具定义。' : toolCallingHint}>
-        <div role="group" aria-label="工具调用能力">
-          {capabilitySwitch('toolCalling')}
-        </div>
-      </SettingsRow>
-      <SettingsRow
-        label="上下文窗口"
-        description="留空自动识别。1 K = 1000 token，最多三位小数；这是模型能处理的上下文范围，不是单次输出上限。"
-      >
-        <ContextWindowInput
-          value={form.contextWindow}
-          disabled={saving}
-          onChange={(contextWindow) => onPatch({ contextWindow })}
-          onSubmit={onSubmit}
-        />
-      </SettingsRow>
-      <SettingsRow
-        label="单次最大输出（tokens）"
-        description={catalogRow ? '留空时使用上游声明或协议默认值；填写后也不会超过已声明的上限。'
-          : '留空时由模型或适配层自行决定（Responses 等协议省略 max_output_tokens）；填写后按此上限发送。'}
-      >
-        <PresetTextInput
-          ariaLabel="单次最大输出"
-          value={form.maxOutputTokens}
-          placeholder={catalogRow ? '留空自动，例如 8192 / 32768' : '留空不限，例如 8192 / 32768 / 64000'}
-          disabled={saving}
-          presets={[
-            { value: '4096', label: '4096' },
-            { value: '8192', label: '8192' },
-            { value: '16384', label: '16384' },
-            { value: '32768', label: '32768' },
-            { value: '64000', label: '64000' },
-            { value: '128000', label: '128000' }
-          ]}
-          onChange={(maxOutputTokens) => onPatch({ maxOutputTokens })}
-          onSubmit={onSubmit}
-        />
-      </SettingsRow>
-      <SettingsRow
-        label="默认温度"
-        description="0–2 之间的小数；留空跟随模型默认。不支持采样温度的推理模型与原生思考模式会自动忽略。"
-      >
-        <PresetTextInput
-          ariaLabel="默认温度"
-          value={form.defaultTemperature}
-          placeholder="留空默认，例如 0 / 0.3 / 0.7 / 1"
-          disabled={saving}
-          presets={[
-            { value: '0', label: '0' },
-            { value: '0.3', label: '0.3' },
-            { value: '0.7', label: '0.7' },
-            { value: '1', label: '1' }
-          ]}
-          onChange={(defaultTemperature) => onPatch({ defaultTemperature })}
-          onSubmit={onSubmit}
-        />
-      </SettingsRow>
-      <SettingsRow
-        label="默认思考强度"
-        description="留空表示自动；可点击预设或手填自定义档位（如 minimal、xhigh）。"
-      >
-        <PresetTextInput
-          ariaLabel="默认思考强度"
-          value={form.defaultReasoningEffort}
-          placeholder="留空表示自动，支持手填如 xhigh"
-          disabled={saving}
-          presets={[
-            { value: 'low', label: 'Low' },
-            { value: 'high', label: 'High' },
-            { value: 'max', label: 'Max' },
-            ...parseReasoningEffortListInput(form.supportedReasoningEfforts).efforts.map((effort) => ({
-              value: effort,
-              label: formatReasoningEffortLabel(effort),
-            }))
-          ]}
-          onChange={(defaultReasoningEffort) => onPatch({ defaultReasoningEffort })}
-          onSubmit={onSubmit}
-        />
-      </SettingsRow>
-      <SettingsRow
-        label="可选思考档位"
-        description="选填。用逗号或空格分隔该模型支持的档位列表（默认 low, high, max），用于对话思考菜单展示。"
-      >
-        <input
-          className="field__input sg__input sg__input--wide"
-          aria-label="可选思考档位"
-          disabled={saving}
-          value={form.supportedReasoningEfforts}
-          placeholder="留空恢复默认（low, high, max）"
-          spellCheck={false}
-          onChange={(event) => onPatch({ supportedReasoningEfforts: event.target.value })}
-          onKeyDown={onSubmit}
-        />
-      </SettingsRow>
-      <SettingsRow
-        label="ultra 对应的推理档位"
-        description="选填。选择 ultra 时实际发送给模型的档位（Codex 目录的 multi_agent_reasoning_effort）；留空则自动回落到 max 或次高档位。"
-      >
-        <PresetTextInput
-          ariaLabel="ultra 对应的推理档位"
-          value={form.ultraReasoningEffort}
-          placeholder="留空自动回落，例如 xhigh"
-          disabled={saving}
-          presets={[
-            { value: 'xhigh', label: 'xhigh' },
-            { value: 'max', label: 'max' },
-            ...parseReasoningEffortListInput(form.supportedReasoningEfforts).efforts
-              .filter((effort) => effort !== 'ultra' && effort !== 'xhigh' && effort !== 'max')
-              .map((effort) => ({ value: effort, label: effort }))
-          ]}
-          onChange={(ultraReasoningEffort) => onPatch({ ultraReasoningEffort })}
-          onSubmit={onSubmit}
-        />
-      </SettingsRow>
-      <SettingsRow
-        label="附加请求参数（JSON）"
-        description="选填。透传给模型请求体的非敏感扩展字段（如 top_p、presence_penalty）；禁止覆盖鉴权、model、messages 或 tools。"
-      >
-        <textarea
-          className="field__input sg__input sg__input--wide media-extra-params-input"
-          aria-label="附加请求参数 JSON"
-          rows={3}
-          disabled={saving}
-          value={form.chatExtraParams}
-          placeholder='例如 {"top_p": 0.9}'
-          spellCheck={false}
-          onChange={(event) => onPatch({ chatExtraParams: event.target.value })}
-        />
-      </SettingsRow>
-    </SettingsGroup>
+        <ModelFormRow label="上下文窗口">
+          <ContextWindowInput
+            value={form.contextWindow}
+            disabled={saving}
+            onChange={(contextWindow) => onPatch({ contextWindow })}
+            onSubmit={onSubmit}
+          />
+        </ModelFormRow>
+        <ModelFormRow label="单次最大输出" top>
+          <PresetTextInput
+            ariaLabel="单次最大输出"
+            value={form.maxOutputTokens}
+            placeholder={catalogRow ? '留空自动，例如 8192 / 32768' : '留空不限，例如 8192 / 32768'}
+            disabled={saving}
+            presets={[
+              { value: '4096', label: '4096' },
+              { value: '8192', label: '8192' },
+              { value: '16384', label: '16384' },
+              { value: '32768', label: '32768' },
+              { value: '64000', label: '64000' },
+              { value: '128000', label: '128000' }
+            ]}
+            onChange={(maxOutputTokens) => onPatch({ maxOutputTokens })}
+            onSubmit={onSubmit}
+          />
+        </ModelFormRow>
+        <ModelFormRow label="默认温度" top>
+          <PresetTextInput
+            ariaLabel="默认温度"
+            value={form.defaultTemperature}
+            placeholder="0–2 之间的小数，留空跟随模型默认"
+            disabled={saving}
+            presets={[
+              { value: '0', label: '0' },
+              { value: '0.3', label: '0.3' },
+              { value: '0.7', label: '0.7' },
+              { value: '1', label: '1' }
+            ]}
+            onChange={(defaultTemperature) => onPatch({ defaultTemperature })}
+            onSubmit={onSubmit}
+          />
+        </ModelFormRow>
+        <ModelFormRow label="默认思考强度" top>
+          <PresetTextInput
+            ariaLabel="默认思考强度"
+            value={form.defaultReasoningEffort}
+            placeholder="留空自动，支持手填如 xhigh"
+            disabled={saving}
+            presets={[
+              { value: 'low', label: 'Low' },
+              { value: 'high', label: 'High' },
+              { value: 'max', label: 'Max' },
+              ...parseReasoningEffortListInput(form.supportedReasoningEfforts).efforts.map((effort) => ({
+                value: effort,
+                label: formatReasoningEffortLabel(effort)
+              }))
+            ]}
+            onChange={(defaultReasoningEffort) => onPatch({ defaultReasoningEffort })}
+            onSubmit={onSubmit}
+          />
+        </ModelFormRow>
+        <ModelFormRow label="可选思考档位">
+          <input
+            className="field__input mf-input--mono"
+            aria-label="可选思考档位"
+            disabled={saving}
+            value={form.supportedReasoningEfforts}
+            placeholder="默认 low, high, max"
+            spellCheck={false}
+            onChange={(event) => onPatch({ supportedReasoningEfforts: event.target.value })}
+            onKeyDown={onSubmit}
+          />
+        </ModelFormRow>
+        <ModelFormRow label="ultra 映射档位" top>
+          <PresetTextInput
+            ariaLabel="ultra 对应的推理档位"
+            value={form.ultraReasoningEffort}
+            placeholder="留空自动回落，例如 xhigh"
+            disabled={saving}
+            presets={[
+              { value: 'xhigh', label: 'xhigh' },
+              { value: 'max', label: 'max' },
+              ...parseReasoningEffortListInput(form.supportedReasoningEfforts).efforts
+                .filter((effort) => effort !== 'ultra' && effort !== 'xhigh' && effort !== 'max')
+                .map((effort) => ({ value: effort, label: effort }))
+            ]}
+            onChange={(ultraReasoningEffort) => onPatch({ ultraReasoningEffort })}
+            onSubmit={onSubmit}
+          />
+        </ModelFormRow>
+        <ModelFormRow label="附加参数 JSON" top>
+          <textarea
+            className="field__input media-extra-params-input"
+            aria-label="附加请求参数 JSON"
+            rows={3}
+            disabled={saving}
+            value={form.chatExtraParams}
+            placeholder='例如 {"top_p": 0.9}'
+            spellCheck={false}
+            onChange={(event) => onPatch({ chatExtraParams: event.target.value })}
+          />
+        </ModelFormRow>
+      </ModelFormDisclosure>
+    </>
   )
 }
 
@@ -1502,7 +1894,7 @@ function PresetTextInput({
   return (
     <div className="media-preset-field">
       <input
-        className="field__input sg__input sg__input--wide"
+        className="field__input"
         aria-label={ariaLabel}
         disabled={disabled}
         value={value}
@@ -1550,12 +1942,9 @@ interface ExtraParamsRowProps {
 
 function ExtraParamsRow({ value, disabled, placeholder, onChange }: ExtraParamsRowProps): JSX.Element {
   return (
-    <SettingsRow
-      label="自定义额外参数（JSON）"
-      description="选填。以 JSON 对象透传厂商专有字段（如 guidance_scale、cfg_scale 等）；留空不传，禁止覆盖鉴权或文件字段。"
-    >
+    <ModelFormRow label="额外参数 JSON" top>
       <textarea
-        className="field__input sg__input sg__input--wide media-extra-params-input"
+        className="field__input media-extra-params-input"
         aria-label="自定义额外参数 JSON"
         rows={3}
         disabled={disabled}
@@ -1564,6 +1953,6 @@ function ExtraParamsRow({ value, disabled, placeholder, onChange }: ExtraParamsR
         spellCheck={false}
         onChange={(event) => onChange(event.target.value)}
       />
-    </SettingsRow>
+    </ModelFormRow>
   )
 }

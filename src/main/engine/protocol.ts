@@ -295,6 +295,7 @@ export function remoteRequestError(mode: 'embedded' | 'remote', method: string, 
       pathname === '/api/v1/cron/preview'
       || pathname === '/api/v1/cron/runtime/nudge'
       || /^\/api\/v1\/cron\/runs\/[a-zA-Z0-9_-]+\/(?:cancel|archive|unarchive|cleanup-worktree)$/.test(pathname)
+      || pathname === '/api/v1/cron/notifications/read-all'
       || /^\/api\/v1\/cron\/notifications\/[a-zA-Z0-9_-]+\/read$/.test(pathname)
     )
     return supported ? null : '此自动化路径或方法尚未接入远端服务。'
@@ -314,6 +315,7 @@ export function remoteRequestError(mode: 'embedded' | 'remote', method: string, 
   if (method === 'POST' && pathname === '/api/v1/cron/preview') return null
   if (method === 'POST' && pathname === '/api/v1/cron/runtime/nudge') return null
   if (method === 'POST' && /^\/api\/v1\/cron\/runs\/[a-zA-Z0-9_-]+\/(?:cancel|archive|unarchive|cleanup-worktree)$/.test(pathname)) return null
+  if (method === 'POST' && pathname === '/api/v1/cron/notifications/read-all') return null
   if (method === 'POST' && /^\/api\/v1\/cron\/notifications\/[a-zA-Z0-9_-]+\/read$/.test(pathname)) return null
   if (method === 'POST' && /^\/api\/v1\/(security\/(?:policies(?:\/reset)?|network-policy\/reset)|changes\/(keep-all|keep-many)|codegraph\/(?:index|activate|auto|sync)|lsp\/diagnose)$/.test(pathname)) return null
   if (method === 'POST' && pathname === '/api/v1/lsp/request') return null

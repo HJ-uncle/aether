@@ -5,6 +5,7 @@ export const UPDATE_IPC = {
   cancelDownload: 'updates:cancel-download',
   install: 'updates:install',
   configure: 'updates:configure',
+  openDownload: 'updates:open-download',
   changed: 'updates:changed'
 } as const
 
@@ -33,6 +34,9 @@ export interface UpdateSnapshot {
   totalBytes: number | null
   error: string | null
   preferences: UpdatePreferences
+  mode?: 'signed' | 'github-releases'
+  releaseUrl?: string | null
+  checkedAt?: number | null
 }
 export interface InstallRequest {
   mode: 'on-exit' | 'restart'
@@ -45,5 +49,16 @@ export interface UpdatesApi {
   cancelDownload(): Promise<UpdateSnapshot>
   configure(patch: Partial<UpdatePreferences>): Promise<UpdateSnapshot>
   install(input: InstallRequest): Promise<UpdateSnapshot>
+  openDownload(): Promise<void>
   onChanged(listener: (snapshot: UpdateSnapshot) => void): () => void
+}
+
+export function hasAvailableAppUpdate(
+  snapshot: Pick<UpdateSnapshot, 'phase' | 'targetVersion'> | undefined
+): boolean {
+  return Boolean(
+    snapshot &&
+      snapshot.targetVersion &&
+      (snapshot.phase === 'available' || snapshot.phase === 'ready' || snapshot.phase === 'deferred')
+  )
 }

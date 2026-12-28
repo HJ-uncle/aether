@@ -314,6 +314,7 @@ const updates: UpdatesApi = {
   cancelDownload: () => ipcRenderer.invoke(UPDATE_IPC.cancelDownload),
   install: input => ipcRenderer.invoke(UPDATE_IPC.install, input),
   configure: patch => ipcRenderer.invoke(UPDATE_IPC.configure, patch),
+  openDownload: () => ipcRenderer.invoke(UPDATE_IPC.openDownload),
   onChanged: listener => {
     const handler = (_event: unknown, snapshot: UpdateSnapshot): void => listener(snapshot)
     ipcRenderer.on(UPDATE_IPC.changed, handler)

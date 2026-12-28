@@ -60,7 +60,7 @@ export function SessionMediaDelegateSettings({ controller }: { controller: Sessi
     </SettingsRow>]
   })
   if (!rows.length) return null
-  return <SettingsGroup title="当前会话 · 对话委派" ariaLabel="当前会话 · 对话委派"
+  return <SettingsGroup className="models-delegate-group" title="当前会话 · 对话委派" ariaLabel="当前会话 · 对话委派"
     footer="仅影响当前会话通过对话调用的媒体生成，不改变主模型、直接生成或全局默认。">
     {rows}
   </SettingsGroup>

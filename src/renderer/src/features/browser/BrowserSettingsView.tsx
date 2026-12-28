@@ -310,7 +310,7 @@ export function BrowserSettingsView(): JSX.Element {
       >
         <SettingsRow
           label="连接模式"
-          description="推荐使用独立浏览器环境，登录一次即可重复使用，不影响日常浏览器。"
+          description="推荐使用独立浏览器环境，登录一次即可复用，不影响日常使用。"
         >
           <Select
             value={settings.connectionMode}

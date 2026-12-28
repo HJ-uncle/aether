@@ -1,6 +1,6 @@
 /* ── Shared settings disclosure ─────────────────────────────────────────── */
 .sg__disclosure {
-  border-top: 1px solid var(--border);
+  border-top: 0.5px solid var(--border);
   min-width: 0;
 }
 
@@ -9,8 +9,8 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-  min-height: 38px;
-  padding: 7px 18px;
+  min-height: 40px;
+  padding: 8px 18px;
   color: var(--fg);
   cursor: pointer;
   list-style: none;
@@ -108,6 +108,22 @@
 /* The connection page uses the same insets, materials and focus treatment as
    adjacent preferences. The only persistent emphasis is the available action. */
 .settings-view--engine { --engine-inset: 18px; }
+.engine-top-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 16px;
+  margin-bottom: 18px;
+}
+.engine-top-grid > .sg {
+  margin-bottom: 0;
+  min-width: 0;
+}
+@container settings-body (max-width: 860px) {
+  .engine-top-grid {
+    grid-template-columns: 1fr;
+  }
+}
 .settings-view--engine .sg__row.engine-status__content { display: block; min-height: 0; padding: 0; }
 .engine-status__hero { display: flex; align-items: center; gap: 13px; padding: 16px var(--engine-inset); }
 .engine-status__dot { flex: 0 0 9px; height: 9px; border-radius: var(--radius-round); background: var(--fg-faint); box-shadow: 0 0 0 3px var(--bg-active); }

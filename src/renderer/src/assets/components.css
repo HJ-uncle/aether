@@ -11029,6 +11029,15 @@ select.field__input {
   color: var(--accent);
 }
 
+.app-settings__nav-dot {
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  margin-left: auto;
+  border-radius: 50%;
+  background: var(--danger);
+}
+
 .app-settings__body {
   min-width: 0;
   /* The settings editor can share the window with the chat panel. Keep the

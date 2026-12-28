@@ -145,6 +145,7 @@ export interface CronNotification {
 }
 export interface CronPage<T> { items: T[]; nextCursor: string | null }
 export type CronNotificationPage = CronPage<CronNotification> & { unreadCount: number }
+export interface CronNotificationsReadAllResult { updatedCount: number; unreadCount: number; readAt: number }
 
 /** Structured tool receipt; arbitrary output must not masquerade as an automation card. */
 export interface AutomationReceiptSnapshot {

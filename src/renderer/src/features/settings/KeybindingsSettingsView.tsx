@@ -100,10 +100,10 @@ export function KeybindingsSettingsView(): JSX.Element {
     return () => window.removeEventListener('keydown', onKeyDown, { capture: true })
   }, [recording])
 
-  const sourceOf = (command: string): { label: string; modified: boolean } => {
-    if (getEffectiveUserBinding(command)) return { label: '已修改', modified: true }
-    if (hasUserKeybindingRules(command)) return { label: '已清除', modified: true }
-    return { label: '默认', modified: false }
+  const sourceOf = (command: string): { label: string; kind: 'default' | 'modified' | 'cleared' } => {
+    if (getEffectiveUserBinding(command)) return { label: '已修改', kind: 'modified' }
+    if (hasUserKeybindingRules(command)) return { label: '已清除', kind: 'cleared' }
+    return { label: '默认', kind: 'default' }
   }
 
   return (
@@ -118,13 +118,14 @@ export function KeybindingsSettingsView(): JSX.Element {
         />
         <span className="keybindings__tip">点击键位录制，Enter 确认，Esc 取消</span>
       </div>
-      <div className="keybindings__head" role="row">
-        <span>命令</span>
-        <span>键位</span>
-        <span>来源</span>
-        <span />
-      </div>
-      <div className="keybindings__list">
+      <div className="keybindings__card">
+        <div className="keybindings__head" role="row">
+          <span>命令</span>
+          <span>键位</span>
+          <span>来源</span>
+          <span className="keybindings__head-actions">操作</span>
+        </div>
+        <div className="keybindings__list">
         {filtered.length === 0 ? <div className="keybindings__empty">没有匹配的命令。</div> : null}
         {filtered.map((entry) => {
           const isRecording = recording?.command === entry.id
@@ -160,7 +161,7 @@ export function KeybindingsSettingsView(): JSX.Element {
                     : '按下组合键…'
                   : (getKeybindingHint(entry.id) ?? '无')}
               </button>
-              <span className={`keybindings__source${source.modified ? ' is-modified' : ''}`}>
+              <span className={`keybindings__source keybindings__source--${source.kind}`}>
                 {source.label}
               </span>
               <div className="keybindings__actions">
@@ -193,6 +194,7 @@ export function KeybindingsSettingsView(): JSX.Element {
             </div>
           )
         })}
+        </div>
       </div>
     </div>
   )

@@ -192,17 +192,16 @@ export function ExcludeSettingsView({
             </div>
           ))}
         </div>
+        <div className="settings-card-footer">
+          {dirty && <span className="settings-view__saved">规则已更新</span>}
+          <button type="button" className="btn" onClick={addRow}>
+            添加规则
+          </button>
+          <button type="button" className="btn" onClick={reset}>
+            恢复默认
+          </button>
+        </div>
       </SettingsGroup>
-
-      <div className="settings-view__actions">
-        <button type="button" className="btn" onClick={addRow}>
-          添加规则
-        </button>
-        <button type="button" className="btn" onClick={reset}>
-          恢复默认
-        </button>
-        {dirty && <span className="settings-view__saved">规则已更新</span>}
-      </div>
     </div>
   )
 }

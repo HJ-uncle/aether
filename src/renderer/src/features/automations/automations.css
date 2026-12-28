@@ -89,6 +89,7 @@
 .automation-run footer { display: flex; gap: 8px; flex-wrap: wrap; }
 .automation-load-more { align-self: center; }
 .automation-inbox { display: flex; flex-direction: column; gap: 16px; }
+.automation-inbox__actions { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; }
 .automation-notification { display: flex; align-items: center; text-align: left; gap: 12px; border: 1px solid var(--border); background: var(--bg-surface); color: var(--fg); border-radius: var(--radius); padding: 14px; min-width: 0; cursor: pointer; font: inherit; }
 .automation-notification > span:nth-child(2) { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
 .automation-notification strong { font-size: 13px; font-weight: 500; overflow-wrap: anywhere; }

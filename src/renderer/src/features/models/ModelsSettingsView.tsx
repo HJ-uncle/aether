@@ -771,57 +771,54 @@ export function ModelsSettingsView({ controller }: { controller?: SessionControl
         )
       })() : null}
 
-      <SettingsGroup title="按用途指派">
-        <SettingsContent>
-          <p className="sg__note">
-            默认所有场景都用输入框旁选的主对话模型。这里可以把子代理、轻任务单独指派给
-            更便宜的模型省 token——子代理跑的是范围明确的子任务；轻任务是图片理解、
-            提交信息生成、输入润色这类「拿结果即走」的旁路调用，都不需要最强推理。
-          </p>
-        </SettingsContent>
-        <SettingsRow
-          label="子代理"
-          description="派发的子 Agent（调研/并行任务）使用的模型"
+      <div className="models-bottom-grid">
+        <SettingsGroup
+          title="按用途指派"
+          footer="已保存的密钥只显示尾号。标有「密钥需更新」的模型可以在原记录上重新填写密钥，其他模型可继续使用。"
         >
-          <Select
-            className="sg__select-field"
-            title="子代理使用的模型"
-            width={240}
-            disabled={!ready || (!assignableModels.length && !settings.subagentModelId)}
-            value={assignedSubagentModel}
-            onChange={(value) => void updateSettings({ subagentModelId: value })}
-            options={[
-              { value: '', label: '跟随主对话模型' },
-              ...assignableOptions
-            ]}
-          />
-        </SettingsRow>
-        <SettingsRow
-          label="轻任务"
-          description="图片理解、提交信息生成、输入润色等旁路调用使用的模型"
-        >
-          <Select
-            className="sg__select-field"
-            title="轻任务使用的模型"
-            width={240}
-            disabled={!ready || (!assignableModels.length && !settings.utilityModelId)}
-            value={assignedUtilityModel}
-            onChange={(value) => void updateSettings({ utilityModelId: value })}
-            options={[
-              { value: '', label: '跟随主对话模型' },
-              ...assignableOptions
-            ]}
-          />
-        </SettingsRow>
-      </SettingsGroup>
-
-      <SettingsGroup title="说明">
-        <SettingsContent>
-          <p className="sg__note">
-            已保存的密钥只显示尾号。标有「密钥需更新」的模型可以在原记录上重新填写密钥，其他模型可继续使用。
-          </p>
-        </SettingsContent>
-      </SettingsGroup>
+          <SettingsContent>
+            <p className="sg__note">
+              默认所有场景都用输入框旁选的主对话模型。这里可以把子代理、轻任务单独指派给
+              更便宜的模型省 token——子代理跑的是范围明确的子任务；轻任务是图片理解、
+              提交信息生成、输入润色这类「拿结果即走」的旁路调用，都不需要最强推理。
+            </p>
+          </SettingsContent>
+          <SettingsRow
+            label="子代理"
+            description="派发的子 Agent（调研/并行任务）使用的模型"
+          >
+            <Select
+              className="sg__select-field"
+              title="子代理使用的模型"
+              width={240}
+              disabled={!ready || (!assignableModels.length && !settings.subagentModelId)}
+              value={assignedSubagentModel}
+              onChange={(value) => void updateSettings({ subagentModelId: value })}
+              options={[
+                { value: '', label: '跟随主对话模型' },
+                ...assignableOptions
+              ]}
+            />
+          </SettingsRow>
+          <SettingsRow
+            label="轻任务"
+            description="图片理解、提交信息生成、输入润色等旁路调用使用的模型"
+          >
+            <Select
+              className="sg__select-field"
+              title="轻任务使用的模型"
+              width={240}
+              disabled={!ready || (!assignableModels.length && !settings.utilityModelId)}
+              value={assignedUtilityModel}
+              onChange={(value) => void updateSettings({ utilityModelId: value })}
+              options={[
+                { value: '', label: '跟随主对话模型' },
+                ...assignableOptions
+              ]}
+            />
+          </SettingsRow>
+        </SettingsGroup>
+      </div>
 
       {importing && importFile ? <ModelGatewayImportDialog
         file={importFile}

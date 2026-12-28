@@ -19,6 +19,8 @@ import { Icon } from '@renderer/ui/icons'
 import { ContextMenu, type ContextMenuItem } from '@renderer/ui/ContextMenu'
 import { IconButton, SectionHeading, Spinner } from '@renderer/ui/ui-primitives'
 import { openAppSettings } from '../features/settings/app-settings-navigation'
+import { useUpdateSnapshot } from '../features/settings/use-update-snapshot'
+import { hasAvailableAppUpdate } from '@shared/updates'
 import { useSessionController } from '../features/sessions/runtime'
 import { SessionReferenceProvider } from '../features/conversation/ReferenceNavigation'
 import { ImageConversationProvider } from '../features/conversation/shared/image-conversation'
@@ -380,6 +382,7 @@ export function ApplicationView({ renderSettings }: {
   const agentTriggerRef = useRef<HTMLButtonElement>(null)
   const agentMenuRef = useRef<HTMLDivElement | null>(null)
   const [moreMenuOpen, setMoreMenuOpen] = useState(false)
+  const updateAvailable = hasAvailableAppUpdate(useUpdateSnapshot())
   const moreMenuRef = useRef<HTMLDivElement | null>(null)
   const moreTriggerRef = useRef<HTMLButtonElement | null>(null)
   useEffect(() => {
@@ -1546,6 +1549,7 @@ export function ApplicationView({ renderSettings }: {
                   <button
                     type="button"
                     className="work-sidebar__more-item"
+                    title={updateAvailable ? '设置（有新版本可用）' : undefined}
                     onClick={() => {
                       setMoreMenuOpen(false)
                       openAppSettings()
@@ -1553,6 +1557,7 @@ export function ApplicationView({ renderSettings }: {
                   >
                     <Icon name="settings" size={16} />
                     <span>设置</span>
+                    {updateAvailable ? <i className="work-sidebar__update-dot" aria-hidden="true" /> : null}
                     <kbd className="work-sidebar__more-kbd" aria-hidden="true">
                       {navigator.platform.toLowerCase().includes('mac') ? '⌘,' : 'Ctrl+,'}
                     </kbd>
@@ -1568,7 +1573,13 @@ export function ApplicationView({ renderSettings }: {
               aria-expanded={moreMenuOpen}
               aria-controls={moreMenuOpen ? 'work-sidebar-more-card' : undefined}
               data-active-page={activeMoreItem ? 'true' : undefined}
-              title={activeMoreItem ? `更多（当前：${activeMoreItem.label}）` : '更多'}
+              title={
+                activeMoreItem
+                  ? `更多（当前：${activeMoreItem.label}${updateAvailable ? '，有新版本可用' : ''}）`
+                  : updateAvailable
+                    ? '更多（有新版本可用）'
+                    : '更多'
+              }
               onClick={() => {
                 setAgentMenuOpen(false)
                 setMoreMenuOpen(open => !open)
@@ -1576,6 +1587,7 @@ export function ApplicationView({ renderSettings }: {
             >
               <Icon name="panels" size={18} />
               <span>更多</span>
+              {updateAvailable ? <i className="work-sidebar__update-dot" aria-hidden="true" /> : null}
               {activeMoreItem ? (
                 <em className="work-sidebar__more-active" aria-hidden="true">{activeMoreItem.label}</em>
               ) : null}

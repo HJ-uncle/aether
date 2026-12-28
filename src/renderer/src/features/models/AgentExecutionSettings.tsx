@@ -25,10 +25,10 @@ function ExecutionSettingControls({ source, ready, remote }: { source: number; r
   ].filter(Boolean).join(' ')
 
   return (
-    <SettingsGroup title={null} ariaLabel="高级执行策略" footer={footer || undefined}>
+    <SettingsGroup title="执行策略" ariaLabel="高级执行策略" footer={footer || undefined}>
       <SettingsDisclosure
         title="高级执行策略"
-        description="防死循环保护与子代理并发数量"
+        description="防死循环保护与子代理并发数量。"
         badge={hasNonDefault ? '已调整' : undefined}
         defaultOpen={defaultOpen}
         layout="row"

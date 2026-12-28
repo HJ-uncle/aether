@@ -16,7 +16,7 @@ export function GitSettingsView(): JSX.Element {
 
   return (
     <div className="settings-view settings-view--git">
-      <SettingsGroup title="源代码管理" footer="自动获取只读取远端状态，不会修改工作区内容。失败时会静默退避。">
+      <SettingsGroup title={null} ariaLabel="源代码管理" footer="自动获取只读取远端状态，不会修改工作区内容。失败时会静默退避。">
         <SettingsRow label="自动获取远端更新" description="在后台定期执行 git fetch，保持分支状态及时。">
           <Toggle checked={preferences.autoFetch} label="自动获取远端更新" onChange={setGitAutoFetch} />
         </SettingsRow>
@@ -35,19 +35,19 @@ export function GitSettingsView(): JSX.Element {
             <span className="settings-unit">分钟</span>
           </div>
         </SettingsRow>
+        <div className="settings-card-footer">
+          <button
+            type="button"
+            className="btn"
+            onClick={() => {
+              setGitAutoFetch(DEFAULT_GIT_AUTO_FETCH)
+              setGitAutoFetchIntervalMs(DEFAULT_GIT_AUTO_FETCH_INTERVAL_MS)
+            }}
+          >
+            恢复默认
+          </button>
+        </div>
       </SettingsGroup>
-      <div className="settings-view__actions">
-        <button
-          type="button"
-          className="btn"
-          onClick={() => {
-            setGitAutoFetch(DEFAULT_GIT_AUTO_FETCH)
-            setGitAutoFetchIntervalMs(DEFAULT_GIT_AUTO_FETCH_INTERVAL_MS)
-          }}
-        >
-          恢复默认
-        </button>
-      </div>
     </div>
   )
 }

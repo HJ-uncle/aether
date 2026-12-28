@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState, type FormEvent, type JSX } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type JSX } from 'react'
 import type { AccountProfileInput, AccountProvider, AccountSession, AccountState, AccountUser } from '@shared/account'
 import type { EngineSnapshot, RemoteAuthCredential } from '@shared/ipc'
 import { sameRemoteService } from '@shared/remote-service-url'
@@ -210,6 +210,28 @@ export function AccountSettingsView(): JSX.Element {
   </> })
 
   return <div className="account-settings settings-view">
+    <div className="account-metrics" aria-label="账号状态概览">
+      <div className="account-metric">
+        <span className="account-metric__label">当前状态</span>
+        <strong className="account-metric__value">{loading ? '读取中' : authenticated ? (isChild ? '子账号' : '主账号') : httpUntrusted ? '待确认' : '未登录'}</strong>
+        <span className="account-metric__hint">{local ? '本机工作空间' : '远端协作服务'}</span>
+      </div>
+      <div className="account-metric">
+        <span className="account-metric__label">连接方式</span>
+        <strong className="account-metric__value">{local ? '本机回环' : httpUntrusted ? 'HTTP 未确认' : httpTrusted ? '内网已信任' : '远程服务'}</strong>
+        <span className="account-metric__hint">{account.persistence === 'encrypted' ? '系统加密存储' : account.persistence === 'session' ? '仅本次运行' : '未保存凭据'}</span>
+      </div>
+      <div className="account-metric">
+        <span className="account-metric__label">登录会话</span>
+        <strong className="account-metric__value">{authenticated ? (sessions ? `${sessions.length} 个` : '点击展开') : '—'}</strong>
+        <span className="account-metric__hint">{authenticated ? '支持撤销与全退' : '登录后可管理'}</span>
+      </div>
+      <div className="account-metric">
+        <span className="account-metric__label">恢复凭证</span>
+        <strong className="account-metric__value">{authenticated && !isChild ? (account.recovery?.exportedAt ? '已备份' : hasRecovery ? '待保存' : '未配置') : isChild ? '由主账号管理' : '—'}</strong>
+        <span className="account-metric__hint">仅存登录凭证</span>
+      </div>
+    </div>
     <section className="account-summary" aria-label="账号概览">
       <AccountAvatar name={user?.name} avatarUrl={user?.avatarUrl} large />
       <div className="account-summary__copy"><h2>{user?.name || (local ? '本机工作空间' : '连接你的账号')}</h2>
@@ -219,14 +241,15 @@ export function AccountSettingsView(): JSX.Element {
       <button type="button" className="btn account-icon-button" aria-label="刷新账号状态" title="刷新账号状态" disabled={blocked} onClick={() => { storeLoadError.reset(); void refreshAccount() }}><Icon name="restart" size={15} /></button>
     </section>
     <div className="account-service"><span>{local ? '本机服务' : '远程服务'}</span><span className="account-service__address">{account.serviceUrl || '尚未连接'}</span><button type="button" className="btn account-icon-button" aria-label="查看个人账号登录说明" {...loginHelpTriggerProps}><Icon name="alert-circle" size={14} /></button>{loginHelpTooltip}</div>
-    {!user && local ? <p className="account-context">登录后进入独立账号空间；退出后可回到本机空间。此处不迁移或同步本机文件。</p> : null}
+    {!user && local && authenticated ? <p className="account-context">登录后进入独立账号空间；退出后可回到本机空间。此处不迁移或同步本机文件。</p> : null}
     {displayedError && !signupOpen && !reauthOpen && !onboarding ? <InlineNotice className="account-message account-message--error" tone="error" onDismiss={dismissDisplayedError}>{displayedError}</InlineNotice> : null}
     {notice ? <InlineNotice className="account-message account-message--success" tone="success" onDismiss={() => setNotice('')}>{notice}</InlineNotice> : null}
     {accountMessage && accountMessage !== displayedError && !httpUntrusted && !(account.persistence === 'session' && authenticated) ? <div className="account-message" role="status"><ErrorText message={accountMessage} fallback="暂时无法确认账号状态，请刷新重试。" /></div> : null}
     {account.persistence === 'session' && user ? <p className="account-message account-message--warning" role="status">系统加密存储暂不可用，本次登录只在应用运行期间保留。请保存登录凭证。</p> : null}
     {httpUntrusted || httpTrusted ? <section className="account-transport" aria-label="内网 HTTP 连接"><div className="account-transport__copy"><strong>{httpTrusted ? '已信任此内网服务' : '确认内网连接'}</strong><p>HTTP 会明文传输登录凭证，仅用于可信内网。信任仅对当前地址生效。</p></div><button className="btn" disabled={blocked} onClick={() => void perform(action('http-trust', () => window.aether.account.setHttpTrust(account.serviceUrl, !httpTrusted)))}>{httpTrusted ? '撤销信任' : '信任此内网服务'}</button></section> : null}
 
-    {!authenticated ? <>
+    {!authenticated ? <section className="account-entry-card" aria-label="开始使用">
+      {!user && local ? <p className="account-context">登录后进入独立账号空间；退出后可回到本机空间。此处不迁移或同步本机文件。</p> : null}
       <div className="account-entry-actions">{bootstrapAvailable ? <button type="button" className="btn btn--primary" disabled={loginBlocked} onClick={() => void bootstrap()}>{busy === 'bootstrap' ? '正在初始化…' : '一键初始化并进入'}</button> : null}<button type="button" className={`btn${bootstrapAvailable ? '' : ' btn--primary'}`} disabled={loginBlocked} aria-expanded={loginOpen} aria-controls="account-login-form" onClick={() => setLoginOpen(value => !value)}>{account.status === 'expired' ? '重新登录' : '登录已有账号'}</button>
         {!bootstrapAvailable && account.registrationEnabled && account.status !== 'expired' ? <button className="btn" disabled={loginBlocked} onClick={() => { setError(''); setActivationCode(''); setSignupOpen(true) }}>创建主账号</button> : null}
       </div>
@@ -243,7 +266,7 @@ export function AccountSettingsView(): JSX.Element {
         {account.childPasswordAvailable ? <ChildSignIn key={accountIdentity} scope={childPasswordScope(account)} blocked={loginBlocked} /> : null}
       </section> : null}
       {!account.serviceUrl || account.status === 'unavailable' ? <button type="button" className="btn" onClick={() => openAppSettings('general')}>检查引擎连接</button> : null}
-    </> : null}
+    </section> : null}
 
     {authenticated && user && !isChild ? <SettingsGroup title="登录与恢复">
       <SettingsRow label="登录凭证" description={hasRecovery ? account.recovery?.exportedAt ? `最近保存于 ${formatTime(account.recovery.exportedAt)}` : '尚未保存恢复文件。建议现在保存，以便再次登录。' : '此设备没有恢复码。可使用已绑定的登录方式，或在「账号安全」中重新生成。'}>
@@ -262,7 +285,7 @@ export function AccountSettingsView(): JSX.Element {
       onSensitive={(label, task) => { void perform(action(`family:${label}`, task, undefined, true)) }} /> : null}
     <AccountServiceCredentials account={account} blocked={blocked} saving={busy === 'service-credential'} onSave={applyCredential} />
 
-    {user ? <Fragment key={accountIdentity}>
+    {user ? <div className="account-bento-grid" key={accountIdentity}>
       <SettingsGroup title="账号资料" ariaLabel="账号资料" className="account-preferences">
         <SettingsDisclosure layout="row" title="个人资料" description="姓名、邮箱和简介">
           <ProfileForm key={`${accountIdentity}:${user.name}:${user.email}:${user.bio}`} user={user} busy={blocked || !authenticated}
@@ -318,7 +341,7 @@ export function AccountSettingsView(): JSX.Element {
           <button type="button" className="btn" disabled={blocked} onClick={() => void backup()}>保存恢复文件</button>
         </SettingsRow> : null}
       </SettingsGroup>
-    </Fragment> : null}
+    </div> : null}
 
     {canActivateExisting ? <SettingsGroup title="子账号"><SettingsRow label="启用主账号" description="使用管理员签发的开通码，即可在现有账号中管理子账号。原有数据会保留。"><button type="button" className="btn" disabled={blocked} onClick={() => { setError(''); setActivationCode(''); setSignupOpen(true) }}>输入开通码</button></SettingsRow></SettingsGroup> : null}
     {signupOpen && !reauthOpen && (!authenticated || canActivateExisting) ? <Dialog title={canActivateExisting ? '启用主账号' : '创建主账号'} width={460} closeDisabled={!!busy} onClose={() => { setSignupOpen(false); setActivationCode(''); setError('') }} footer={<button className="btn" disabled={!!busy} onClick={() => { setSignupOpen(false); setActivationCode(''); setError('') }}>取消</button>}>

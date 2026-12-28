@@ -1,9 +1,9 @@
-import type { CronCapabilities, CronConfigurationV2, CronJobV2, CronPreviewRequest } from '@shared/automation'
+import type { CronCapabilities, CronConfigurationV2, CronJobV2, CronNotificationsReadAllResult, CronPreviewRequest } from '@shared/automation'
 import type { EngineRequestInput } from '@shared/ipc'
 import { request, requestOrThrow } from '@renderer/core/engine/client'
 import { assertEngineSource, getEngineSource } from '@renderer/core/engine/source'
 import { validateAutomationAgents, validateAutomationBinding, validateAutomationCapabilities, validateAutomationJob, validateAutomationList,
-  validateAutomationNotification, validateAutomationNotificationPage, validateAutomationPreview, validateAutomationRun, validateAutomationRunPage } from './automation-response'
+  validateAutomationNotification, validateAutomationNotificationPage, validateAutomationNotificationsReadAll, validateAutomationPreview, validateAutomationRun, validateAutomationRunPage } from './automation-response'
 
 /** Old jobs stay editable without inventing a structured rule or revision. */
 export interface AutomationJob extends Omit<CronJobV2, 'tenantId' | 'configuration' | 'revision' | 'scheduleRevision' | 'updatedAt' | 'cronExpr' | 'sessionId'> {
@@ -106,7 +106,48 @@ export const cancelAutomationRun = async (id: string) => validateAutomationRun(a
 export const cleanupAutomationRunWorktree = async (id: string, deleteBranch = false) => validateAutomationRun(await ownedRequest({ method: 'POST', path: `/cron/runs/${encodeURIComponent(id)}/cleanup-worktree`, body: { deleteBranch } }), id)
 export const archiveAutomationRun = async (id: string, options: { cleanupWorktree?: boolean; deleteBranch?: boolean } = {}) => validateAutomationRun(await ownedRequest({ method: 'POST', path: `/cron/runs/${encodeURIComponent(id)}/archive`, body: options }), id)
 export const unarchiveAutomationRun = async (id: string) => validateAutomationRun(await ownedRequest({ method: 'POST', path: `/cron/runs/${encodeURIComponent(id)}/unarchive`, body: {} }), id)
-export const getAutomationNotifications = async (cursor?: string) => validateAutomationNotificationPage(await ownedRequest({ method: 'GET', path: '/cron/notifications', query: { limit: 24, ...(cursor ? { cursor } : {}) } }))
+export const getAutomationNotifications = async (cursor?: string, options?: { limit?: number; unreadOnly?: boolean }) => validateAutomationNotificationPage(await ownedRequest({
+  method: 'GET',
+  path: '/cron/notifications',
+  query: {
+    limit: options?.limit ?? 24,
+    ...(cursor ? { cursor } : {}),
+    ...(options?.unreadOnly ? { unreadOnly: 'true' } : {})
+  }
+}))
 export const markAutomationNotificationRead = async (id: string) => validateAutomationNotification(await ownedRequest({ method: 'POST', path: `/cron/notifications/${encodeURIComponent(id)}/read`, body: {} }), id)
+export async function markAllAutomationNotificationsRead(): Promise<CronNotificationsReadAllResult> {
+  const source = getEngineSource()
+  const response = await request<unknown>({ method: 'POST', path: '/cron/notifications/read-all', body: {} })
+  assertEngineSource(source)
+  if (response.ok) return validateAutomationNotificationsReadAll(response.data)
+  if (![404, 40400, 501, 50100].includes(response.code)) {
+    throw new Error(response.message || '全部标为已读失败')
+  }
+  // Fallback for older engines that do not expose POST /cron/notifications/read-all yet.
+  const seen = new Set<string>()
+  let updatedCount = 0
+  let lastReadAt = Date.now()
+  let unreadCount = 0
+  for (let round = 0; round < 50; round += 1) {
+    const page = await getAutomationNotifications(undefined, { limit: 100, unreadOnly: true })
+    assertEngineSource(source)
+    unreadCount = page.unreadCount
+    const fresh = page.items.filter(item => !seen.has(item.id))
+    if (!fresh.length) break
+    for (const item of fresh) {
+      seen.add(item.id)
+      const updated = await markAutomationNotificationRead(item.id)
+      assertEngineSource(source)
+      updatedCount += 1
+      if (updated.readAt) lastReadAt = updated.readAt
+    }
+    if (page.unreadCount <= fresh.length && !page.nextCursor) {
+      unreadCount = 0
+      break
+    }
+  }
+  return { updatedCount, unreadCount, readAt: lastReadAt }
+}
 export const getAutomationSessionBinding = async (id: string) => validateAutomationBinding(await ownedRequest({ method: 'GET', path: `/sessions/${encodeURIComponent(id)}/binding` }))
 export const getAutomationAgents = async () => validateAutomationAgents(await ownedRequest({ method: 'GET', path: '/agents' }))

@@ -365,6 +365,13 @@
   border-radius: 50%;
   background: var(--accent);
 }
+.work-sidebar__update-dot {
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--danger);
+}
 .work-sidebar__more-kbd {
   flex-shrink: 0;
   font-family: inherit;

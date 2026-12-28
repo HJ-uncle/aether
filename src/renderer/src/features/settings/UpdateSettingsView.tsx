@@ -2,11 +2,13 @@ import { useEffect, useState, type JSX } from 'react'
 import type { UpdateSnapshot } from '@shared/updates'
 import { Segmented, SettingsGroup, SettingsRow, Toggle } from './SettingsGroup'
 
-function updateStatus({ phase, targetVersion, receivedBytes, totalBytes, error, preferences }: UpdateSnapshot): string {
+function updateStatus({ phase, targetVersion, receivedBytes, totalBytes, error, preferences, mode, checkedAt }: UpdateSnapshot): string {
   const version = targetVersion ?? ''
   switch (phase) {
     case 'disabled': return error || '当前版本未启用在线更新。'
-    case 'idle': return '暂无可用更新信息。'
+    case 'idle':
+      if (mode === 'github-releases') return checkedAt ? '已是最新版本。' : '暂未检查更新。'
+      return '暂无可用更新信息。'
     case 'checking': return '正在检查更新…'
     case 'available': return `发现新版本 ${version}`
     case 'downloading': {
@@ -57,29 +59,47 @@ export function UpdateSettingsView(): JSX.Element {
     }
   }
 
+  async function openDownload(): Promise<void> {
+    setPending('打开下载页')
+    setFailure(undefined)
+    try {
+      await api.openDownload()
+    } catch {
+      setFailure('打开下载页失败，请重试。')
+    } finally {
+      setPending(current => current === '打开下载页' ? undefined : current)
+    }
+  }
+
   const phase = snapshot?.phase
+  const isGithubReleases = snapshot?.mode === 'github-releases'
   const preferences = snapshot?.preferences
   const version = snapshot?.targetVersion
   const locked = !!pending || phase === 'disabled' || phase === 'checking' || phase === 'downloading'
     || phase === 'verifying' || phase === 'preparing'
-  const options = [
-    ['autoCheck', '自动检查更新'],
-    ['autoDownload', '自动下载更新'],
-    ['installOnExit', '退出时自动安装']
-  ] as const
+  const options: ReadonlyArray<readonly ['autoCheck' | 'autoDownload' | 'installOnExit', string]> = isGithubReleases
+    ? [['autoCheck', '自动检查更新']]
+    : [
+        ['autoCheck', '自动检查更新'],
+        ['autoDownload', '自动下载更新'],
+        ['installOnExit', '退出时自动安装']
+      ]
 
   return (
-    <div className="settings-view">
+    <div className="settings-view settings-view--updates">
       <SettingsGroup title="桌面端">
         <SettingsRow
           label={snapshot ? `当前版本 ${snapshot.currentVersion}` : '应用版本'}
           description={<span role="status">{snapshot ? updateStatus(snapshot) : failure ? null : '正在读取版本…'}</span>}
         >
           {!snapshot && failure && <button type="button" className="btn" disabled={!!pending} onClick={() => run('读取状态', api.getSnapshot)}>重试</button>}
-          {(phase === 'disabled' || phase === 'idle' || phase === 'failed' || phase === 'checking') && (
+          {(phase === 'disabled' || phase === 'idle' || phase === 'failed' || phase === 'checking' || (isGithubReleases && phase === 'available')) && (
             <button type="button" className="btn" disabled={locked} onClick={() => run('检查更新', api.check)}>检查更新</button>
           )}
-          {phase === 'available' && <button type="button" className="btn" disabled={locked} onClick={() => run('下载更新', api.download)}>下载更新</button>}
+          {isGithubReleases && phase === 'available' && snapshot?.releaseUrl && (
+            <button type="button" className="btn btn--primary" disabled={locked} onClick={() => void openDownload()}>前往下载页</button>
+          )}
+          {!isGithubReleases && phase === 'available' && <button type="button" className="btn" disabled={locked} onClick={() => run('下载更新', api.download)}>下载更新</button>}
           {(phase === 'downloading' || phase === 'verifying') && (
             <button type="button" className="btn" disabled={pending === '取消下载'} onClick={() => run('取消下载', api.cancelDownload)}>取消下载</button>
           )}
@@ -94,17 +114,19 @@ export function UpdateSettingsView(): JSX.Element {
       </SettingsGroup>
       {preferences && phase !== 'disabled' && (
         <SettingsGroup title="更新偏好">
-          <SettingsRow label="更新通道" description="测试版可能不稳定。">
-            <Segmented
-              ariaLabel="更新通道"
-              value={preferences.channel}
-              options={[{ label: '稳定版', value: 'stable' }, { label: '测试版', value: 'beta' }]}
-              disabled={locked}
-              onChange={channel => run('切换通道', () => api.configure({ channel }))}
-            />
-          </SettingsRow>
+          {!isGithubReleases && (
+            <SettingsRow label="更新通道" description="测试版可能不稳定。">
+              <Segmented
+                ariaLabel="更新通道"
+                value={preferences.channel}
+                options={[{ label: '稳定版', value: 'stable' }, { label: '测试版', value: 'beta' }]}
+                disabled={locked}
+                onChange={channel => run('切换通道', () => api.configure({ channel }))}
+              />
+            </SettingsRow>
+          )}
           {options.map(([key, label]) => (
-            <SettingsRow key={key} label={label}>
+            <SettingsRow key={key} label={label} description={isGithubReleases ? '启动后及每 24 小时静默检查 GitHub Releases。' : undefined}>
               <Toggle label={label} checked={preferences[key]} disabled={locked}
                 onChange={value => run('保存偏好', () => api.configure({ [key]: value }))} />
             </SettingsRow>

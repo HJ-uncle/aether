@@ -10,6 +10,8 @@ import { connectionEditor } from './engine-connection-editor'
 import { AccountSettingsView } from '../account/AccountSettingsView'
 import { ConversationSettingsView } from './ConversationSettingsView'
 import { UpdateSettingsView } from './UpdateSettingsView'
+import { useUpdateSnapshot } from './use-update-snapshot'
+import { hasAvailableAppUpdate } from '@shared/updates'
 import { AppearanceSettingsView } from './AppearanceSettingsView'
 import { FilesAndSearchSettingsView, type FilesSearchFocusTab } from './FilesAndSearchSettingsView'
 import { KnowledgeMemorySettingsView, type KnowledgeMemoryTab } from './KnowledgeMemorySettingsView'
@@ -239,6 +241,7 @@ export function AppSettingsView({ controller }: { controller: SessionController 
 const SettingsPanel = memo(function SettingsPanel(): JSX.Element {
   // Keep the address when switching tabs; closing Preferences discards the draft.
   useEffect(() => () => connectionEditor.clearDraft(), [])
+  const updateAvailable = hasAvailableAppUpdate(useUpdateSnapshot())
   const extensionContext = useExtensionContext()
   const extensions = useSyncExternalStore(extensionRegistry.subscribe, extensionRegistry.getSnapshot)
   const sections: Section[] = useMemo(() => {
@@ -334,69 +337,60 @@ const SettingsPanel = memo(function SettingsPanel(): JSX.Element {
 
   return (
     <div className="app-settings">
-      <div className="app-settings__toolbar" role="search">
-        <div className="app-settings__search-wrap ui-input-shell ui-input-shell--compact">
-          <Icon name="magnify" size={16} />
-          <input
-            className="app-settings__search ui-input-field"
-            aria-label="搜索设置"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="搜索设置（例如：字体、换行、MCP）"
-          />
-          {query ? (
-            <button type="button" className="app-settings__search-clear" aria-label="清除设置搜索" onClick={() => setQuery('')}>
-              <Icon name="close" size={14} />
-            </button>
-          ) : null}
-          <button
-            type="button"
-            className={`app-settings__filter${modifiedOnly ? ' is-active' : ''}`}
-            aria-pressed={modifiedOnly}
-            title="仅显示已修改设置"
-            onClick={() => setModifiedOnly((value) => !value)}
-          >
-            <Icon name="filter-remove" size={15} />
-          </button>
-        </div>
-        {query.trim() ? (
-          <div className="app-settings__search-results" role="listbox" aria-label="设置搜索结果">
-            {results.length > 0 ? results.map((result) => (
-              <button
-                type="button"
-                role="option"
-                aria-selected={result.section === selectedSectionId}
-                className="app-settings__search-result"
-                key={result.key}
-                onClick={() => {
-                  selectSection(result.section, result.subTab)
-                  setQuery('')
-                }}
-              >
-                <span className="app-settings__search-result-copy">
-                  <strong>{result.label}</strong>
-                  <small>{result.description}</small>
-                </span>
-                <span className="app-settings__search-result-meta">{resultLabel(result)}</span>
-              </button>
-            )) : <div className="app-settings__search-empty">未找到匹配的设置</div>}
-          </div>
-        ) : null}
-      </div>
       <aside className="app-settings__nav" aria-label="设置分区">
-        <div className="app-settings__nav-header">
-          <span className="app-settings__nav-header-icon" aria-hidden="true">
-            <Icon name="settings" size={17} />
-          </span>
-          <div>
-            <strong>设置</strong>
-            <span>Aether</span>
+        <div className="app-settings__toolbar" role="search">
+          <div className="app-settings__search-wrap ui-input-shell ui-input-shell--compact">
+            <Icon name="magnify" size={14} />
+            <input
+              className="app-settings__search ui-input-field"
+              aria-label="搜索设置"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="搜索设置"
+            />
+            {query ? (
+              <button type="button" className="app-settings__search-clear" aria-label="清除设置搜索" onClick={() => setQuery('')}>
+                <Icon name="close" size={13} />
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className={`app-settings__filter${modifiedOnly ? ' is-active' : ''}`}
+              aria-pressed={modifiedOnly}
+              title="仅显示已修改设置"
+              onClick={() => setModifiedOnly((value) => !value)}
+            >
+              <Icon name="filter-remove" size={14} />
+            </button>
           </div>
+          {query.trim() ? (
+            <div className="app-settings__search-results" role="listbox" aria-label="设置搜索结果">
+              {results.length > 0 ? results.map((result) => (
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={result.section === selectedSectionId}
+                  className="app-settings__search-result"
+                  key={result.key}
+                  onClick={() => {
+                    selectSection(result.section, result.subTab)
+                    setQuery('')
+                  }}
+                >
+                  <span className="app-settings__search-result-copy">
+                    <strong>{result.label}</strong>
+                    <small>{result.description}</small>
+                  </span>
+                  <span className="app-settings__search-result-meta">{resultLabel(result)}</span>
+                </button>
+              )) : <div className="app-settings__search-empty">未找到匹配的设置</div>}
+            </div>
+          ) : null}
         </div>
         <div className="app-settings__nav-list" role="tablist" aria-label="设置分区">
-          {visibleGroups.map((group) => (
+          {visibleGroups.map((group, groupIndex) => (
             <div className="app-settings__nav-group" key={group.label} role="presentation">
-              <div className="app-settings__nav-group-title">{group.label}</div>
+              {groupIndex > 0 ? <div className="app-settings__nav-sep" role="separator" /> : null}
               {group.items.map((item) => (
                 <button
                   key={item.id}
@@ -404,12 +398,13 @@ const SettingsPanel = memo(function SettingsPanel(): JSX.Element {
                   role="tab"
                   aria-selected={item.id === active}
                   aria-label={item.label}
-                  title={item.label}
+                  title={item.id === 'updates' && updateAvailable ? `${item.label}（有新版本可用）` : item.label}
                   className={`app-settings__nav-item${item.id === active ? ' is-active' : ''}`}
                   onClick={() => setActive(item.id)}
                 >
-                  <Icon name={item.icon} size={16} />
+                  <Icon name={item.icon} size={15} />
                   <span>{item.label}</span>
+                  {item.id === 'updates' && updateAvailable ? <i className="app-settings__nav-dot" aria-hidden="true" /> : null}
                 </button>
               ))}
             </div>
@@ -419,7 +414,6 @@ const SettingsPanel = memo(function SettingsPanel(): JSX.Element {
       </aside>
       <main className="app-settings__body">
         <header className="app-settings__header" aria-label={`${visibleSection.label}设置`}>
-          <div className="app-settings__header-eyebrow">设置 / {visibleSection.group}</div>
           <h1 className="app-settings__title">{visibleSection.label}</h1>
           <p className="app-settings__subtitle">{visibleSection.description}</p>
         </header>
