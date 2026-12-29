@@ -1,7 +1,7 @@
 import type { ChatMessage } from '@renderer/core/engine/useChat'
 import { t } from '@renderer/core/i18n'
 import type { SubagentRun } from '@shared/subagent'
-import { asUsageFrame, getSubagentUsageNote, hasCompleteUsageDetails, hasUsageDenominatorGap, summarizeSubagentUsage, sumUsage, type SubagentUsageSample, type UsageDetailRow, type UsageTotal } from './usage'
+import { asUsageFrame, BILLING_KEYS, getSubagentUsageNote, hasCompleteUsageDetails, hasUsageDenominatorGap, summarizeSubagentUsage, sumUsage, type SubagentUsageSample, type UsageDetailRow, type UsageTotal } from './usage'
 
 export interface SessionSubagentUsage {
   totalTokens: number
@@ -24,13 +24,6 @@ interface ChildUsageSnapshot extends SubagentUsageSample {
   unknown: boolean
   lastSeq: number
 }
-
-const BILLING_KEYS = [
-  'systemPromptTokens', 'systemToolsTokens', 'messagesTokens', 'skillTokens',
-  'promptTokens', 'completionTokens', 'totalTokens', 'ragTokens', 'builtinToolsTokens',
-  'mcpToolsTokens', 'toolResultsTokens', 'userInputTokens', 'cacheHitTokens',
-  'cacheMissTokens', 'reasoningTokens'
-] as const
 
 /** Recreate this anchor whenever the same source/session receives a new authoritative snapshot or archive window. */
 export function createSessionUsageAnchor(

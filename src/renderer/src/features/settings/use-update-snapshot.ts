@@ -1,22 +1,29 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import type { UpdateSnapshot } from '@shared/updates'
 
-/** Shared subscription for update snapshots; guards against out-of-order IPC replies. */
-export function useUpdateSnapshot(): UpdateSnapshot | undefined {
+/** Replies from commands and the initial read can arrive after newer broadcasts. */
+export function useUpdateState() {
   const api = typeof window !== 'undefined' ? window.aether?.updates : undefined
   const [snapshot, setSnapshot] = useState<UpdateSnapshot>()
+  const [failed, setFailed] = useState(false)
+  const accept = useCallback((next: UpdateSnapshot): void => {
+    setSnapshot(current => current && current.revision >= next.revision ? current : next)
+  }, [])
+  const reload = useCallback((): void => {
+    setFailed(false)
+    if (!api) { setFailed(true); return }
+    void api.getSnapshot().then(accept, () => setFailed(true))
+  }, [api, accept])
 
   useEffect(() => {
-    if (!api) return
-    let active = true
-    const accept = (next: UpdateSnapshot): void => {
-      if (!active) return
-      setSnapshot(current => current && current.revision >= next.revision ? current : next)
-    }
-    const unsubscribe = api.onChanged(accept)
-    void api.getSnapshot().then(accept, () => undefined)
-    return () => { active = false; unsubscribe() }
-  }, [api])
+    const unsubscribe = api?.onChanged(accept)
+    reload()
+    return unsubscribe
+  }, [api, accept, reload])
 
-  return snapshot
+  return { snapshot, accept, failed: !snapshot && failed, reload }
+}
+
+export function useUpdateSnapshot(): UpdateSnapshot | undefined {
+  return useUpdateState().snapshot
 }

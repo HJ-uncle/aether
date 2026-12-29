@@ -1011,6 +1011,8 @@ export interface EngineUploadInput {
 
 export interface EngineRequestResult<T = unknown> {
   ok: boolean
+  /** Set by the desktop transport, not copied from the engine response. */
+  localFailure?: 'target_changed' | 'remote_unsupported' | 'invalid_path'
   /** 引擎返回的 code（ok=false 时用于区分业务错误） */
   code: number
   message: string

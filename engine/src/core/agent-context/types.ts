@@ -471,6 +471,8 @@ export interface IToolRegistry {
   /** Request exposure may defer trusted builtin schemas; it never grants execution rights. */
   listForRequest?(history?: readonly Message[]): ReturnType<IToolRegistry['list']>
   loadForModel?(names: readonly string[]): string[]
+  /** Ordered names of deferred tools currently loaded in this registry instance. */
+  loadedModelToolNames?(): readonly string[]
   modelToolLoadingCandidates?(): readonly string[]
   /** Implementation identity checks stay server-side, never inferred from a tool name. */
   hasModelToolLoader?(): boolean

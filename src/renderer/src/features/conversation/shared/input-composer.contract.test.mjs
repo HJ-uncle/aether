@@ -9,6 +9,11 @@ import ts from 'typescript'
 // Execute the real component handlers with inert hooks and a plain JSX tree.
 // No DOM, Electron, model, upload, or connection is created by these tests.
 const directory = dirname(fileURLToPath(import.meta.url))
+const messages = {
+  ...JSON.parse(readFileSync(resolve(directory, '../../../core/i18n/messages/zh-CN/conversation.json'), 'utf8')),
+  ...JSON.parse(readFileSync(resolve(directory, '../../../core/i18n/messages/zh-CN/composer.json'), 'utf8'))
+}
+const t = (key, args) => (messages[key] ?? key).replace(/\{(\w+)\}/g, (match, name) => args?.[name] ?? match)
 const react = {
   forwardRef: render => props => render(props, null),
   lazy: () => () => null,
@@ -30,6 +35,7 @@ function load(file, imports = {}) {
   new vm.Script(`(function(require,exports){${code}\n})`).runInThisContext()(name => {
     if (name === 'react') return react
     if (name === 'react/jsx-runtime') return { jsx, jsxs: jsx }
+    if (name === '@renderer/core/i18n' || name === '../../../core/i18n') return { t, useT: () => t }
     return imports[name] ?? {}
   }, exports)
   return exports
@@ -85,7 +91,7 @@ function sessionFixture(overrides = {}, upload, delivery = 'current', draftText 
     resources: { skills: [], mcpServers: [], knowledgeBases: [] },
     streaming: true, uploading: false, loading: false, historyReady: true, ready: true,
     pendingInitialStart: false, nextTurnQueue: { pendingCount: 0, ready: true, saving: false, state: { entries: [] } },
-    agentLocked: true, workspaceLocked: true,
+    agentIdentity: {}, agentLocked: true, workspaceLocked: true, thinkingModeForModel: () => undefined,
     attachmentsForMentions: () => [],
     addFiles: async files => { uploads.push(files); await upload?.() },
     addProjectMaterial: async () => [],
@@ -95,6 +101,13 @@ function sessionFixture(overrides = {}, upload, delivery = 'current', draftText 
   }
   const { ConversationComposer } = load('../../composer/Composer.tsx', {
     '@renderer/features/conversation/shared/InputComposer': composer,
+    '@renderer/core/app-context': { useApp: () => ({ settings: {} }) },
+    '@renderer/core/platform/platform': { isMacPlatform: () => false },
+    '@renderer/core/engine/image-delegate': { resolveAudioTranscriptionDelegate: () => null },
+    '@renderer/features/conversation/shared/draft-stash': { hasStashableDraftContent: draft => Boolean(draft.text || draft.attachments.length) },
+    '../conversation/shared/SelectionQuoteBar': { composePromptWithQuotes: (_quotes, text) => text },
+    '../conversation/shared/session-request-config': { requestedThinkingMode: mode => mode },
+    './prompt-history': { recordPromptHistory: () => {} },
     '@renderer/features/conversation/shared/context-presentation': { contextPresentation: () => ({ primary: null }), contextPresentationLimit: () => 0 },
     '@renderer/core/engine/source': { getEngineSource: () => 1, isRemoteEngine: () => Boolean(options.remote), subscribeEngineSource: () => () => {} },
     '../materials/material-ui-scope': { currentMaterialTarget: () => null, sameMaterialTarget: () => false, receiveCanvasMaterial: () => () => {}, receiveOpenMaterialLibrary: () => () => {}, useMaterialCatalogue: () => ({ choices: [], loading: false }), NO_PROJECT: '无项目' },
@@ -133,7 +146,7 @@ function sessionFixture(overrides = {}, upload, delivery = 'current', draftText 
         setDelivery: value => deliveries.push(value), submit: async text => { followups.push(text); return { outcome: 'queued' } } })
     },
     '../conversation/shared/useResourceMentions': { useResourceMentions: () => {} },
-    '../extensions': { useExtensionMenuItems: () => [] },
+    '../extensions': { useExtensionMenuItems: () => [], useExtensionSlashCommands: () => [] },
     '@renderer/core/toast': { toast: { info: message => notices.push(message) } },
     '../sessions/state': { useSessionDraft: () => draft, getSessionDraft: () => draft, flushSessionDrafts: () => {} }
   })
@@ -141,7 +154,8 @@ function sessionFixture(overrides = {}, upload, delivery = 'current', draftText 
     delivery, active: controller.pending.length === 0, waiting: controller.pending.length > 0, busy: false, pending: null,
     attachmentsSupported: options.attachmentsSupported ?? overrides.attachmentsSupported ?? true,
     setDelivery: value => deliveries.push(value),
-    submit: async (text, attachments) => { followups.push(text); followupAttachments.push(attachments); return { outcome: 'queued' } }
+    clearError: () => {},
+    submit: async (text, attachments) => { followups.push(text); followupAttachments.push(attachments); return { outcome: options.outcome ?? 'queued' } }
   } })
   const tree = nodes(view.type(view.props))
   const sendComponent = tree.find(node => node.type === composer.ComposerSend)
@@ -219,6 +233,29 @@ test('immediate follow-ups forward workspace attachments and consume their cards
   // Accepted immediate sends must clear the same cards a deferred send would.
   assert.deepEqual(fixture.removed, ['src/a.ts'])
 })
+
+for (const outcome of ['not_active', 'failed']) {
+  test(`immediate follow-up ${outcome} preserves the draft without sending or queuing a new turn`, async context => {
+    const attachment = { path: 'src/a.ts', name: 'a.ts', type: 'text/plain', size: 12, sourceAttachment: true }
+    const send = context.mock.fn(async () => {})
+    const enqueueNextTurn = context.mock.fn(async () => {})
+    const setDraft = context.mock.fn()
+    const consumeDraftResources = context.mock.fn()
+    const fixture = sessionFixture({
+      attachments: [attachment], attachmentsForMentions: () => [attachment],
+      send, enqueueNextTurn, setDraft, consumeDraftResources
+    }, undefined, 'current', '补充要求', { outcome })
+    fixture.submit()
+    await settle()
+    assert.deepEqual(fixture.followups, ['补充要求'])
+    assert.deepEqual(fixture.followupAttachments, [[attachment]])
+    assert.equal(send.mock.callCount(), 0)
+    assert.equal(enqueueNextTurn.mock.callCount(), 0)
+    assert.equal(setDraft.mock.callCount(), 0)
+    assert.equal(consumeDraftResources.mock.callCount(), 0)
+    assert.deepEqual(fixture.removed, [])
+  })
+}
 
 test('attachments are rejected for the immediate channel only when the engine declines them', () => {
   const mentionContext = load('mention-context.ts', {

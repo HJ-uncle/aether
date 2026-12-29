@@ -133,6 +133,67 @@ function catalogue(definitions: readonly Definition[], candidates?: ReadonlySet<
   return lines.join('\n')
 }
 
+const SUBAGENT_TRIGGER_TOOLS = new Set(['subagent', 'subagent_directory', 'subagent_start', 'subagent_followup'])
+const SUBAGENT_LIFECYCLE_TOOLS = ['subagent_start', 'subagent_followup', 'subagent_wait', 'subagent_cancel', 'subagent_send', 'subagent_read_result'] as const
+
+/** Extract ordered tool names evidenced by successful tool / load_tools receipts
+ * (and carried-forward compaction retainedContext) in a message slice.
+ * Used both by live request selection and compaction retention so cross-turn
+ * `tools[]` stays byte-identical after mid-session compaction. */
+export function extractRestorableToolsFromHistory(history: readonly Message[]): string[] {
+  const result: string[] = []
+  const seen = new Set<string>()
+  const add = (name: string) => {
+    if (name && !seen.has(name)) {
+      seen.add(name)
+      result.push(name)
+    }
+  }
+  const dispatches = new Map<string, Message['toolCall']>()
+  for (const message of history) {
+    if (message.role === 'system' && message.metadata?.isCompactSummary === true) {
+      const retained = message.metadata.retainedContext as { loadedTools?: unknown } | undefined
+      if (Array.isArray(retained?.loadedTools)) {
+        for (const name of retained.loadedTools) {
+          if (typeof name === 'string' && name.trim()) add(name)
+        }
+      }
+      add('search_history')
+      continue
+    }
+    if (message.id?.startsWith('subagent-result:')) add('subagent_read_result')
+    if (message.role === 'assistant' && message.toolCall) {
+      dispatches.set(message.toolCall.id, message.toolCall)
+    }
+    if (message.role !== 'tool' || !message.toolCallId) continue
+    const call = dispatches.get(message.toolCallId)
+    if (!call || message.metadata?.success === false || (message.metadata?.success !== true && message.metadata?.status !== 'succeeded')) continue
+    add(call.name)
+    if (SUBAGENT_TRIGGER_TOOLS.has(call.name)) {
+      for (const name of SUBAGENT_LIFECYCLE_TOOLS) add(name)
+    }
+    if (call.name !== 'load_tools' || typeof message.content !== 'string') continue
+    try {
+      const receipt = JSON.parse(message.content) as { loaded?: unknown }
+      const requestedNames = new Set<string>()
+      let hasGroupSelector = false
+      if (Array.isArray(call.args?.names)) {
+        for (const selector of call.args.names) {
+          if (typeof selector !== 'string') continue
+          if (isMcpServerSource(selector) || isPluginSelector(selector)) hasGroupSelector = true
+          else requestedNames.add(selector)
+        }
+      }
+      if (Array.isArray(receipt.loaded)) {
+        for (const name of receipt.loaded) {
+          if (typeof name === 'string' && name.trim() && (hasGroupSelector || requestedNames.has(name))) add(name)
+        }
+      }
+    } catch { /* ignore malformed receipts */ }
+  }
+  return result
+}
+
 function restoreSelection(
   history: readonly Message[],
   available: ReadonlySet<string>,
@@ -142,6 +203,16 @@ function restoreSelection(
 ): void {
   const dispatches = new Map<string, Message['toolCall']>()
   for (const message of history) {
+    if (message.role === 'system' && message.metadata?.isCompactSummary === true) {
+      const retained = message.metadata.retainedContext as { loadedTools?: unknown } | undefined
+      if (Array.isArray(retained?.loadedTools)) {
+        for (const name of retained.loadedTools) {
+          if (typeof name === 'string' && available.has(name)) loaded.add(name)
+        }
+      }
+      if (available.has('search_history')) loaded.add('search_history')
+      continue
+    }
     if (message.id?.startsWith('subagent-result:') && available.has('subagent_read_result')) loaded.add('subagent_read_result')
     if (message.role === 'assistant' && message.toolCall) {
       dispatches.set(message.toolCall.id, message.toolCall)
@@ -154,8 +225,8 @@ function restoreSelection(
     if (available.has(call.name)) loaded.add(call.name)
     // A real delegation or directory observation unlocks the authorized
     // lifecycle controls next, avoiding a separate load-only model turn.
-    if (['subagent', 'subagent_directory', 'subagent_start', 'subagent_followup'].includes(call.name)) {
-      for (const name of ['subagent_start', 'subagent_followup', 'subagent_wait', 'subagent_cancel', 'subagent_send', 'subagent_read_result']) {
+    if (SUBAGENT_TRIGGER_TOOLS.has(call.name)) {
+      for (const name of SUBAGENT_LIFECYCLE_TOOLS) {
         if (available.has(name)) loaded.add(name)
       }
     }

@@ -173,7 +173,11 @@ export function MenuBar(): JSX.Element {
       }} style={{ position: 'fixed', zIndex: overlay.zIndex, top: shownMenu.anchor.bottom + 2, left: Math.max(8, Math.min(shownMenu.anchor.left, window.innerWidth - 352)) }}>
       {shownMenu.label === COMPACT_MENU_ID ? menus.map(menu => <div key={menu.id ?? menu.label} className="menu-bar__group" role="group" aria-label={menu.label}><div className="menu-bar__group-label">{menu.label}</div>{renderItems(menu.items)}</div>) : renderItems(menus.find(menu => (menu.id ?? menu.label) === shownMenu.label)?.items ?? [])}
     </div></OverlayScope>, document.body) : null}
-    {submenu && activeSubmenu && open ? <OverlayScope id={overlay.id}><ContextMenu className="menu-bar__submenu" ariaLabel={activeSubmenu.label} x={(dropdownRef.current?.getBoundingClientRect().right ?? shownMenu?.anchor.left ?? 0) + 2} y={submenu.anchor.top - 4} anchor={dropdownRef.current} items={activeSubmenu.children ?? []} onClose={() => close(true)} onDismiss={() => { setSubmenu(null); dropdownRef.current?.querySelector<HTMLButtonElement>(`[data-menu-item-id="${activeSubmenu.id}"]`)?.focus({ preventScroll: true }) }} onNavigate={navigateDropdown} inline /></OverlayScope> : null}
+    {submenu && activeSubmenu && open ? <OverlayScope id={overlay.id}><ContextMenu className="menu-bar__submenu" ariaLabel={activeSubmenu.label} x={(dropdownRef.current?.getBoundingClientRect().right ?? shownMenu?.anchor.left ?? 0) + 2} y={submenu.anchor.top - 4} anchor={dropdownRef.current} items={activeSubmenu.children?.map(item => ({
+      ...item,
+      // A selection closes both levels before opening a dialog. Escape only dismisses the submenu.
+      onSelect: () => { close(); item.onSelect() }
+    })) ?? []} onClose={() => close(true)} onDismiss={() => { setSubmenu(null); dropdownRef.current?.querySelector<HTMLButtonElement>(`[data-menu-item-id="${activeSubmenu.id}"]`)?.focus({ preventScroll: true }) }} onNavigate={navigateDropdown} inline /></OverlayScope> : null}
     <div className="menu-bar__spacer" /><div className="menu-bar__actions"><ThemeToggleButton /><AccountMenu /></div>{isWindowsPlatform() ? null : <WindowControls />}
   </header>
 }

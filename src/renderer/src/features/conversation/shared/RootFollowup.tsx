@@ -34,6 +34,7 @@ export function useRootFollowup(input: {
   const error = errorState?.scope === scope ? errorState.message : ''
 
   const setDelivery = useCallback((value: RootFollowupDeliveryMode) => {
+    setErrorState(undefined)
     setChoice({ scope, value })
   }, [scope])
 
@@ -45,8 +46,9 @@ export function useRootFollowup(input: {
     message: string,
     attachments?: readonly ChatAttachment[]
   ): Promise<SendSteerResult> => {
-    if (!input.sessionId || !input.active || busyRef.current) {
-      const result: SendSteerResult = { outcome: 'not_active', error: t('conversation.s2.followup.taskEnded') }
+    if (busyRef.current) return { outcome: 'failed', error: t('conversation.core.nextTurnQueue.followupBusy') }
+    if (!input.sessionId || !input.active || !input.rootRunId) {
+      const result: SendSteerResult = { outcome: 'failed', error: t('conversation.s2.followup.unavailable') }
       setErrorState({ scope, message: result.error })
       return result
     }

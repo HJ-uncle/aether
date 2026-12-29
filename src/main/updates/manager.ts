@@ -87,6 +87,7 @@ export class UpdateManager {
     this.release = this.packages = undefined
     return this.update({
       preferences: next,
+      checkedAt: null,
       phase: 'idle',
       targetVersion: null,
       receivedBytes: 0,
@@ -125,7 +126,7 @@ export class UpdateManager {
     )
       return this.state
     const request = (this.request = new AbortController())
-    this.update({ phase: 'checking', error: null })
+    this.update({ phase: 'checking', error: null, checkedAt: null })
     try {
       if ((await this.reconcile()) || request.signal.aborted) return this.state
       const release = await provider.check(
@@ -138,6 +139,7 @@ export class UpdateManager {
       if (!release)
         return this.update({
           phase: 'idle',
+          checkedAt: Date.now(),
           targetVersion: null,
           receivedBytes: 0,
           totalBytes: null

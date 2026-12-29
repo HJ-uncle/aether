@@ -62,6 +62,11 @@
     "verify:toolchains": "node scripts/verify-windows-toolchains.mjs",
     "verify:engine": "node scripts/verify-windows-toolchains.mjs"
   },
+  "overrides": {
+    "exceljs": {
+      "unzipper": "0.12.5"
+    }
+  },
   "dependencies": {
     "@electron-toolkit/utils": "^4.0.0",
     "@napi-rs/canvas": "^1.2.1",

@@ -2,6 +2,7 @@
 import { expect, test } from 'vitest'
 import type { ChatMessage, ToolActivity } from '../../renderer/src/core/engine/useChat'
 import type { SubagentRunV1 } from '../subagent'
+import { subagentMeterData } from '../../renderer/src/features/collaboration/subagent-usage'
 import { createSessionUsageAnchor, sessionUsageTotal } from '../../renderer/src/features/conversation/shared/session-usage'
 
 function child(runId: string, totalTokens: number, lastSeq = 2): ToolActivity & { subagent: SubagentRunV1 } {
@@ -21,6 +22,25 @@ function message(id: string, tools: ToolActivity[] = [], totalTokens = 0): ChatM
 }
 
 const scalar = { totalTokens: 100, count: 1, unknown: 0 }
+
+test('agent meter counts latest snapshots and resumed rounds once, without adding replay', () => {
+  const first = child('first', 100)
+  const resumed = child('second', 0)
+  resumed.subagent.childSessionId = first.subagent.childSessionId
+  resumed.subagent.usage = { inputTokens: 80, outputTokens: 20, cacheReadTokens: 60 }
+  const usage = subagentMeterData([first, resumed, child('first', 70, 1)], [message('dup', [], 200)])
+  expect(usage).toMatchObject({ total: 200, rounds: 2, partial: false })
+  expect(usage?.summary.find(row => row.kind === 'cache_hit')?.tokens).toBe(60)
+  first.subagent.usage = { unknown: true }
+  expect(subagentMeterData([first])).toBeNull()
+  expect(subagentMeterData([first, resumed])).toMatchObject({ total: 100, partial: true })
+})
+
+test('agent meter uses the independent transcript for published history and missing snapshots', () => {
+  const history = [message('archived', [], 250)]
+  expect(subagentMeterData([], history)?.total).toBe(250)
+  expect(subagentMeterData([child('published', 90)], history, true)?.total).toBe(250)
+})
 
 test('late detail for a legacy scalar does not double its child total', () => {
   const anchor = createSessionUsageAnchor([], undefined, scalar)

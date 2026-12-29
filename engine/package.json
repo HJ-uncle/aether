@@ -56,6 +56,11 @@
     "build:cdn:release": "npm run build:sdk:release && cd sdk-package && npm run cdn:pack",
     "cli": "tsx src/cli.ts"
   },
+  "overrides": {
+    "exceljs": {
+      "unzipper": "0.12.5"
+    }
+  },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.20",
     "@colbymchenry/codegraph": "^1.6.0",

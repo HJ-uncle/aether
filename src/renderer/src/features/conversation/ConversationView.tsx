@@ -795,13 +795,15 @@ export function Conversation({
   const inlineSupplement = useMemo(() => ({
     submit: async (text: string): Promise<void> => {
       const targetSessionId = task.id
-      if (controllerRef.current.streaming) {
-        const result = await sendSteer({ sessionId: targetSessionId, message: text })
-        if (result.outcome === 'queued') return
-        if (result.outcome === 'failed') throw new Error(result.error)
-      }
       if (controllerRef.current.activeTask?.id !== targetSessionId) {
         throw new Error(t('conversation.core.view.switchedSessionFollowupNotSent'))
+      }
+      if (controllerRef.current.streaming) {
+        const runId = controllerRef.current.workspaceRunId
+        if (!runId) throw new Error(t('conversation.s2.followup.unavailable'))
+        const result = await sendSteer({ sessionId: targetSessionId, runId, message: text })
+        if (result.outcome !== 'queued') throw new Error(result.error)
+        return
       }
       await controllerRef.current.sendInlineSupplement(text)
     }

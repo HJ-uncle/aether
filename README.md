@@ -1,6 +1,8 @@
 # Aether
 
-基于 Electron、React 与 TypeScript 的 AI 桌面工作台，以会话为中心组织需求、Agent 协作、工作区、交付成果、浏览器、终端与 Git。AI 运行时位于同级仓库 `engine`，前端使用统一的默认界面。
+Aether 是一款 AI 桌面工作台。你可以在同一个会话里让多个 Agent 协作，查看文件和交付成果，使用浏览器、终端和 Git。
+
+[下载安装包](https://github.com/HJ-uncle/aether/releases) · [首次使用](docs/user-guide.md#第一次使用) · [从源码运行](#开发启动) · [GitHub 仓库](https://github.com/HJ-uncle/aether) · [反馈问题](https://github.com/HJ-uncle/aether/issues) · [MIT 许可](LICENSE)
 
 ## 文档入口
 
@@ -47,14 +49,16 @@
 
 ## 开发启动
 
-前置：兼容当前 Electron 39／electron-vite 5 的 Node.js、同级 `engine` 源码及其已安装依赖。
+准备 Git 和 Node.js 24（含 npm）。桌面端和引擎 `engine/` 在同一个仓库中，只需克隆一次。Windows 开发还需安装 [Windows 打包](#windows-打包) 中列出的 .NET Framework 编译组件。
 
 ```bash
-npm install
+git clone https://github.com/HJ-uncle/aether.git
+cd aether
+npm run install:all
 npm run dev
 ```
 
-`npm run dev` 调用 [scripts/dev.mjs](scripts/dev.mjs)，把当前引擎源码构建到 `engine/.tmp/aether-dev/` 下的新目录，验证构建标识后启动客户端。不会覆盖同级引擎的共享 `dist/` 或重启已有引擎；编译失败或编译期间源码变化会停止启动。
+`npm run dev` 调用 [scripts/dev.mjs](scripts/dev.mjs)，把当前引擎源码构建到 `engine/.tmp/aether-dev/` 下的新目录，验证构建标识后启动客户端。不会覆盖 `engine/dist/` 或重启已有引擎；编译失败或编译期间源码变化会停止启动。
 
 前端使用开发热更新；引擎在本次运行中固定使用启动时快照。修改引擎后，等任务结束，再停止并重新运行开发命令。快照不会在其他实例运行时自动清理。
 
@@ -141,16 +145,18 @@ npx playwright test --config e2e/config/playwright.config.ts -g "资源管理器
 npm run build:win:full
 ```
 
-默认从同级引擎源码构建（也可用 `AETHER_ENGINE_SOURCE` 指定源码目录），生成一份新的 bundle `.tgz`，再用它打包客户端。流程校验归档摘要与包内引擎构建标识，成功后打印安装包和 `.tgz` 的路径。只生成本地产物，不上传。
+默认从仓库内的 `engine/` 源码构建（也可用 `AETHER_ENGINE_SOURCE` 指定源码目录），生成一份新的 bundle `.tgz`，再用它打包客户端。流程校验归档摘要与包内引擎构建标识，成功后打印安装包和 `.tgz` 的路径。只生成本地产物，不上传。
 
-如果已经有可用的引擎构建产物，仍可单独打包客户端：
+Windows 完整构建需要 .NET Framework 4.x 的 64 位 C# 编译器（`Framework64\v4.0.30319\csc.exe`）及 WPF/UI Automation 程序集。构建时从 C# 源码编译 `chrome-cookie-host.exe`、`command-supervisor.exe`、`aether-sandbox-runner.exe` 和 `aether-desktop-cua.exe`。产品名统一为 `Aether`，产品版本取自根 `package.json`，不使用独立的引擎版本号。编译失败会中止，不会改用仓库中的旧 EXE。受控签名构建在签名和验签后重新计算引擎助手的摘要。
+
+也可单独打包客户端：
 
 ```bash
 npm run build:win
 npm run build:unpack
 ```
 
-这两个命令默认读取已构建的同级引擎，也可用 `AETHER_ENGINE_TGZ` 指向 Windows x64 引擎发布包。Node（含匹配的 npm/npx）取自 Node.js 官方 Windows 发行包，CPython 取自 Astral 的 python-build-standalone，MinGit 取自 Git for Windows 官方 Windows x64 发行包；精确版本、上游地址和 SHA-256 均在 [运行时锁文件](scripts/windows-toolchains.lock.json)。
+这两个命令默认先构建引擎。若显式用 `AETHER_ENGINE_TGZ` 指向 Windows x64 引擎发布包，则复用包内的引擎助手，不重新编译它们；请选用与本次桌面版本匹配的归档。Node（含匹配的 npm/npx）取自 Node.js 官方 Windows 发行包，CPython 取自 Astral 的 python-build-standalone，MinGit 取自 Git for Windows 官方 Windows x64 发行包；精确版本、上游地址和 SHA-256 均在 [运行时锁文件](scripts/windows-toolchains.lock.json)。
 
 首次 `npm run prepare:engine` 会在构建机下载并校验这些归档；遇到连接重置、超时或临时 HTTP 错误时会自动重试，后续构建可复用 `.e2e-tmp/toolchains/downloads/`。离线构建可将 `AETHER_NODE_ARCHIVE`、`AETHER_PYTHON_ARCHIVE` 和 `AETHER_GIT_ARCHIVE` 分别指向与锁文件一致的本地归档。安装后使用这些工具不需要再次下载。
 

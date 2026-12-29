@@ -1,38 +1,15 @@
 const { spawnSync } = require('node:child_process')
 const { createHash } = require('node:crypto')
-const { appendFileSync, copyFileSync, createReadStream, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } = require('node:fs')
-const { basename, dirname, isAbsolute, join, relative, resolve, sep } = require('node:path')
+const { appendFileSync, createReadStream, existsSync, lstatSync, readFileSync, realpathSync, writeFileSync } = require('node:fs')
+const { basename, isAbsolute, join, relative, resolve, sep } = require('node:path')
 
 const root = resolve(__dirname, '..')
 const roles = ['application', 'uninstaller', 'installer']
 const journalName = '.windows-release-signing.jsonl'
 const manifestName = 'windows-release-manifest.json'
-const SHA256_HEX = /^[a-f0-9]{64}$/
 const SHA256_TAGGED = /^sha256:[a-f0-9]{64}$/
 
-const nativeEngineHelpers = [
-  {
-    id: 'command-supervisor',
-    relDir: 'core/command-jobs/assets',
-    exeName: 'command-supervisor.exe',
-    shaName: 'command-supervisor.sha256',
-    relExe: 'core/command-jobs/assets/command-supervisor.exe'
-  },
-  {
-    id: 'aether-sandbox-runner',
-    relDir: 'core/command-jobs/assets',
-    exeName: 'aether-sandbox-runner.exe',
-    shaName: 'aether-sandbox-runner.sha256',
-    relExe: 'core/command-jobs/assets/aether-sandbox-runner.exe'
-  },
-  {
-    id: 'aether-desktop-cua',
-    relDir: 'tools/desktop/assets',
-    exeName: 'aether-desktop-cua.exe',
-    shaName: 'aether-desktop-cua.sha256',
-    relExe: 'tools/desktop/assets/aether-desktop-cua.exe'
-  }
-]
+const { nativeEngineHelpers, compileEngineHelper, digest } = require('../engine/scripts/windows-helpers.cjs')
 
 function signingOptions(env = process.env) {
   const tool = env.AETHER_WIN_SIGNTOOL?.trim() || ''
@@ -119,19 +96,7 @@ function signBinaryWithOptions(file, options, label) {
     '/tr', options.timestamp, '/td', 'SHA256', file], `SignTool 签名 ${label}`)
 }
 
-function readDigestHexFile(filePath, label) {
-  const info = lstatSync(filePath, { throwIfNoEntry: false })
-  if (!info || info.isSymbolicLink() || !info.isFile() || info.size <= 0) {
-    throw new Error(`缺少有效的校验文件（${label}）：${filePath}`)
-  }
-  const digest = readFileSync(filePath, 'utf8').trim().split(/\s+/, 1)[0]?.toLowerCase() || ''
-  if (!SHA256_HEX.test(digest)) {
-    throw new Error(`校验文件格式无效（${label}）：${filePath}`)
-  }
-  return digest
-}
-
-async function stageAndSignEngineNativeHelpers(engineRoot, stagingDir, options, deps = {}) {
+async function stageAndSignEngineNativeHelpers(engineRoot, stagingDir, options, version, deps = {}) {
   const dirInfo = lstatSync(stagingDir, { throwIfNoEntry: false })
   if (!dirInfo || dirInfo.isSymbolicLink() || !dirInfo.isDirectory()) {
     throw new Error(`原生辅助程序签名临时目录无效：${stagingDir}`)
@@ -142,22 +107,13 @@ async function stageAndSignEngineNativeHelpers(engineRoot, stagingDir, options, 
   const assets = {}
 
   for (const helper of nativeEngineHelpers) {
-    const srcExe = join(engineRoot, 'src', ...helper.relDir.split('/'), helper.exeName)
-    const srcSha = join(engineRoot, 'src', ...helper.relDir.split('/'), helper.shaName)
-    const srcInfo = lstatSync(srcExe, { throwIfNoEntry: false })
-    if (!srcInfo || srcInfo.isSymbolicLink() || !srcInfo.isFile() || srcInfo.size <= 0) {
-      throw new Error(`缺少待签名的引擎原生辅助程序：${helper.relExe}`)
+    const compile = deps.compile || compileEngineHelper
+    const built = compile(engineRoot, canonicalStaging, helper, version)
+    const stagedExe = join(canonicalStaging, helper.relExe)
+    const stagedSha = join(canonicalStaging, helper.relDir, helper.shaName)
+    if (digest(stagedExe) !== built.sha256 || digest(built.sourcePath) !== built.sourceSha256) {
+      throw new Error('待签名的引擎原生辅助程序与编译结果不一致：' + helper.relExe)
     }
-    const expectedUnsignedHex = readDigestHexFile(srcSha, helper.shaName)
-    const actualUnsignedHex = (await sha256(srcExe)).slice('sha256:'.length)
-    if (actualUnsignedHex !== expectedUnsignedHex) {
-      throw new Error(`待签名的引擎原生辅助程序与源码校验不一致：${helper.relExe}`)
-    }
-
-    const stagedExe = join(canonicalStaging, ...helper.relDir.split('/'), helper.exeName)
-    const stagedSha = join(canonicalStaging, ...helper.relDir.split('/'), helper.shaName)
-    mkdirSync(dirname(stagedExe), { recursive: true })
-    copyFileSync(srcExe, stagedExe)
 
     // Sign first, verify Authenticode + timestamp, then compute and write SHA-256.
     await signFile(stagedExe, options, helper.id)
@@ -171,6 +127,7 @@ async function stageAndSignEngineNativeHelpers(engineRoot, stagingDir, options, 
     const signedHex = signedTaggedSha.slice('sha256:'.length)
     writeFileSync(stagedSha, `${signedHex}  ${helper.exeName}\n`, 'utf8')
     assets[helper.relExe] = {
+      sourceSha256: built.sourceSha256,
       sha256: signedTaggedSha,
       bytes: signedInfo.size
     }
@@ -179,6 +136,7 @@ async function stageAndSignEngineNativeHelpers(engineRoot, stagingDir, options, 
   const manifest = {
     schemaVersion: 1,
     signed: true,
+    productVersion: version,
     publisher: { subject: options.subject, thumbprint: options.thumbprint },
     signedAtUtc: new Date().toISOString(),
     assets

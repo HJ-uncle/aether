@@ -1,3 +1,5 @@
+import type { EngineRequestResult } from '@shared/ipc'
+import { t } from '../i18n'
 import { request } from './client'
 import { serializeChatAttachments } from './chat-send-request'
 import { isRemoteEngine } from './source'
@@ -59,6 +61,33 @@ export function clearSessionSteers(sessionId: string): void {
   notify()
 }
 
+interface SteerReply {
+  code?: string
+  queued?: boolean
+  clientMessageId?: string
+  runId?: string
+}
+
+function steerFailure(response: EngineRequestResult<SteerReply>): SendSteerResult {
+  const failed = (error: string): SendSteerResult => ({ outcome: 'failed', error })
+  if (response.localFailure === 'target_changed') return failed(t('conversation.s2.followup.targetChanged'))
+  if (response.localFailure === 'invalid_path') return failed(t('conversation.s2.followup.remoteAttachmentNextTurn'))
+  if (response.localFailure === 'remote_unsupported' || response.code === 405 || response.code === 501) {
+    return failed(t('conversation.s2.followup.unsupported'))
+  }
+  // A missing route or a desktop-side conflict says nothing about the state of the run.
+  const reason = response.data?.code ?? response.message
+  if (response.code === 404 && reason === 'NO_ACTIVE_RUN') {
+    return { outcome: 'not_active', error: t('conversation.s2.followup.taskEnded') }
+  }
+  if (response.code === 409 && reason === 'RUN_MISMATCH') return failed(t('conversation.s2.followup.runChanged'))
+  if (response.code === 404) return failed(t('conversation.s2.followup.unavailable'))
+  if (response.code >= 400 && response.code < 500 && ![408, 499].includes(response.code)) {
+    return failed(t('conversation.s2.followup.rejected'))
+  }
+  return failed(t('conversation.s2.followup.unconfirmed'))
+}
+
 export async function sendSteer(input: {
   sessionId: string
   runId?: string
@@ -80,7 +109,7 @@ export async function sendSteer(input: {
   notify()
 
   try {
-    const response = await request({
+    const response = await request<SteerReply>({
       method: 'POST',
       path: `/sessions/${encodeURIComponent(input.sessionId)}/steer`,
       body: {
@@ -91,20 +120,15 @@ export async function sendSteer(input: {
       }
     })
 
-    if (response.ok) {
+    if (response.ok && response.data?.queued === true && response.data.clientMessageId === clientMessageId &&
+      (!input.runId || response.data.runId === input.runId)) {
       return { outcome: 'queued', clientMessageId }
     }
 
     acknowledgeSteer(input.sessionId, clientMessageId)
-    if (response.code === 404 || response.code === 409) {
-      return { outcome: 'not_active', error: response.message || '当前任务已结束' }
-    }
-    return { outcome: 'failed', error: response.message || '补充发送失败' }
-  } catch (error) {
+    return steerFailure(response)
+  } catch {
     acknowledgeSteer(input.sessionId, clientMessageId)
-    return {
-      outcome: 'failed',
-      error: error instanceof Error ? error.message : String(error || '补充发送失败')
-    }
+    return { outcome: 'failed', error: t('conversation.s2.followup.unconfirmed') }
   }
 }

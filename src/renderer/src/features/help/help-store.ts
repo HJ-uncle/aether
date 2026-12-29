@@ -1,15 +1,11 @@
-import { formatApplicationDiagnostics, type ApplicationDiagnostics } from '@shared/application-diagnostics'
+import { formatApplicationDiagnostics } from '@shared/application-diagnostics'
 import { writeClipboardText } from '@renderer/core/clipboard'
-import { t } from '@renderer/core/i18n'
 
-export type HelpDialogState = {
-  kind: 'about'
-  diagnostics: ApplicationDiagnostics | null
-  error: string | null
-}
+export type HelpDialogState =
+  | { kind: 'about' }
+  | { kind: 'diagnostics'; summary?: string; failed?: boolean }
 
 let current: HelpDialogState | null = null
-let generation = 0
 const listeners = new Set<() => void>()
 function publish(state: HelpDialogState | null): void {
   current = state
@@ -20,26 +16,26 @@ export function subscribeHelpDialogs(listener: () => void): () => void {
   return () => listeners.delete(listener)
 }
 export function getHelpDialogState(): HelpDialogState | null { return current }
-export function closeHelpDialog(): void { generation++; publish(null) }
+export function closeHelpDialog(): void { publish(null) }
+export function openAboutDialog(): void { publish({ kind: 'about' }) }
 
-export async function openAboutDialog(): Promise<ApplicationDiagnostics> {
-  const request = ++generation
-  publish({ kind: 'about', diagnostics: null, error: null })
+async function readDiagnostics(): Promise<string> {
+  return formatApplicationDiagnostics(await window.aether.application.getDiagnostics())
+}
+
+export async function openDiagnosticsDialog(): Promise<void> {
+  const request = { kind: 'diagnostics' } as const
+  publish(request)
   try {
-    const diagnostics = await window.aether.application.getDiagnostics()
-    if (request === generation) publish({ kind: 'about', diagnostics, error: null })
-    return diagnostics
-  } catch (error) {
-    const message = error instanceof Error ? error.message : t('help.cmd.diagnosticsReadFailed')
-    if (request === generation) publish({ kind: 'about', diagnostics: null, error: message })
-    throw error
+    const summary = await readDiagnostics()
+    // A late reply must not replace a newer dialog or reopen a dismissed one.
+    if (current === request) publish({ ...request, summary })
+  } catch {
+    if (current === request) publish({ ...request, failed: true })
   }
 }
 
-export async function copyVisibleDiagnostics(): Promise<void> {
-  if (current?.kind !== 'about') await openAboutDialog()
-  const visible = current
-  const diagnostics = visible?.kind === 'about' ? visible.diagnostics : null
-  if (!diagnostics) throw new Error(visible?.kind === 'about' && visible.error ? visible.error : t('help.cmd.diagnosticsNotReady'))
-  await writeClipboardText(formatApplicationDiagnostics(diagnostics))
+export async function copyDiagnostics(): Promise<void> {
+  const visible = current?.kind === 'diagnostics' ? current.summary : undefined
+  await writeClipboardText(visible ?? await readDiagnostics())
 }

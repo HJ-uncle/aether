@@ -348,13 +348,57 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
       await expect(toggle).toHaveAttribute('aria-expanded', 'false')
       await expect(list.getByLabel('当前步骤')).toHaveText('第 2 轮：核对文件')
       await expect(list.getByRole('list')).toBeHidden()
+      const toggleBefore = (await toggle.boundingBox())!
+      const scrollTopBefore = await page.locator('.work-conversation__scroll').evaluate(node => node.scrollTop)
       await toggle.click()
+      const drawer = list.locator('.work-legacy-progress__drawer')
+      await expect(drawer).toHaveAttribute('data-motion-state', 'open')
       await expect(list.getByRole('listitem')).toHaveCount(2)
       await expect(list.getByRole('listitem').last()).toContainText('核对文件')
       await expect(list.locator('details')).toHaveCount(0)
       await expect(list).not.toContainText('优先级：')
-      await toggle.press('Enter')
+      // Drawer grows upward above the fixed toggle bar without shifting scroll.
+      await expect.poll(async () => {
+        const box = await drawer.boundingBox()
+        const olBox = await list.getByRole('list').boundingBox()
+        return box && olBox ? box.height >= olBox.height - 2 : false
+      }).toBe(true)
+      const toggleAfter = (await toggle.boundingBox())!
+      const drawerBox = (await drawer.boundingBox())!
+      const sectionBox = (await list.boundingBox())!
+      const scrollTopAfter = await page.locator('.work-conversation__scroll').evaluate(node => node.scrollTop)
+      expect(Math.abs(toggleAfter.y - toggleBefore.y)).toBeLessThanOrEqual(1)
+      expect(Math.abs(drawerBox.y + drawerBox.height - (sectionBox.y + 1))).toBeLessThanOrEqual(1.5)
+      expect(drawerBox.y).toBeLessThan(toggleAfter.y)
+      expect(Math.abs(scrollTopAfter - scrollTopBefore)).toBeLessThanOrEqual(1)
+      // Escape closes the drawer and restores focus to the toggle button.
+      await page.keyboard.press('Escape')
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+      await expect(toggle).toBeFocused()
+      await expect(list.getByRole('list')).toBeHidden()
+      // Rapid toggle reversals settle cleanly without getting stuck hidden or mid-exit.
+      await toggle.click()
+      await toggle.click()
+      await toggle.click()
+      await expect(drawer).toHaveAttribute('data-motion-state', 'open')
+      await expect(list.getByRole('list')).toBeVisible()
+      // Long task lists stay capped and scroll internally above the toggle bar.
+      const manyTodos: EngineTodo[] = Array.from({ length: 14 }, (_, idx) => ({
+        id: `many-${idx}`,
+        title: `第 ${idx + 1} 项：核对长列表滚动边界`,
+        priority: 'medium',
+        status: idx === 0 ? 'in_progress' : idx < 3 ? 'done' : 'pending'
+      }))
+      publish({ todo: { todos: manyTodos, runId: run.runId, turnId: run.turnId } })
+      await expect(list.getByRole('listitem')).toHaveCount(14)
+      await expect.poll(() => list.getByRole('list').evaluate(node => {
+        const style = getComputedStyle(node)
+        return style.overflowY === 'auto' && node.scrollHeight > node.clientHeight
+      })).toBe(true)
+      const updatedToggle = list.getByRole('button', { name: /任务清单.*2 \/ 14 已完成/ })
+      await updatedToggle.press('Enter')
       await expect(list.getByLabel('当前步骤')).toBeVisible()
+      await expect(list.getByRole('list')).toBeHidden()
       transition('succeeded')
       await expect(taskLists()).toHaveCount(0)
     } finally {
@@ -375,7 +419,8 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
     await expect(turn(run).locator('.work-process-stack > .work-progress-panel:last-child')).toBeVisible()
     await expect(list).toContainText('核对交付内容与原始要求')
     await list.locator('summary').last().click()
-    await expect(list.locator('details[open]').getByText('优先级：中')).toBeVisible()
+    await expect(list.locator('details[open] .work-plan__detail')).toContainText('核对交付内容与原始要求')
+    await expect(list.locator('details[open]')).not.toContainText('优先级：')
     todos.push({ id: 'parallel', title: '并行核对附件', priority: 'medium', status: 'in_progress' })
     publish({ todo: { todos: [...todos], runId: run.runId, turnId: run.turnId } })
     await expect(list.locator('[data-status="in_progress"]')).toHaveCount(2)
@@ -405,7 +450,8 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
     const current = todos.locator('[data-status="in_progress"]')
     await expect(current).toContainText('核对交付内容与原始要求')
     await current.locator('summary').click()
-    await expect(current.getByText('优先级：中')).toBeVisible()
+    await expect(current.locator('.work-plan__detail')).toContainText('核对交付内容与原始要求')
+    await expect(current).not.toContainText('优先级：')
     await expect(todos.locator('li')).toHaveCount(2)
     transition('running'); await expect(work().locator('.work-task-heading__actions .work-status')).toHaveCount(0)
     await expect(toggle).toHaveCount(0)

@@ -346,12 +346,16 @@ export function UsageMeter({
   total,
   rounds,
   summary,
-  messages
+  messages,
+  subagent = false,
+  partial = false
 }: {
   total: number
   rounds: number
   summary: UsageDetailRow[]
   messages: readonly ChatMessage[]
+  subagent?: boolean
+  partial?: boolean
 }): JSX.Element | null {
   const t = useT()
   const { settings } = useApp()
@@ -370,11 +374,16 @@ export function UsageMeter({
   const cacheHitRate = useMemo(() => overallCacheHitRate(summary), [summary])
 
   if (!settings.showConversationUsage) return null
+  const title = subagent
+    ? partial ? t('conversation.s2.usage.subagentKnownUsage') : t('conversation.s2.usage.subagentUsage')
+    : t('conversation.s1.usage.sessionTitle')
+  const triggerLabel = subagent ? title : t('conversation.s1.usage.sessionTriggerTooltip')
+  const displayTotal = `${partial ? '≥' : ''}${formatTokens(total)}`
 
   return (
     <Popover
       className="usage-meter"
-      label={t('conversation.s1.usage.sessionPopoverLabel')}
+      label={subagent ? title : t('conversation.s1.usage.sessionPopoverLabel')}
       placement="down"
       align="end"
       width={320}
@@ -382,19 +391,19 @@ export function UsageMeter({
         <button
           type="button"
           className={`usage-meter__trigger${open ? ' is-open' : ''}`}
-          aria-label={t('conversation.s1.usage.sessionTriggerTooltip')}
+          aria-label={triggerLabel}
           aria-expanded={open}
-          data-tooltip={open ? undefined : t('conversation.s1.usage.sessionTriggerTooltip')}
+          data-tooltip={open ? undefined : triggerLabel}
         >
           <Icon name="usage-meter" size={16} />
-          <span className="usage-meter__tokens">{formatTokens(total)}</span>
+          <span className="usage-meter__tokens">{displayTotal}</span>
           <span className="usage-meter__unit">tokens</span>
           {duration ? <span className="usage-meter__time" data-tooltip={open ? undefined : durationTitle}>{timing.incomplete ? '≥' : ''}{duration}</span> : null}
         </button>
       )}
     >
       <div className="usage-popover__head">
-        <span className="usage-popover__title">{t('conversation.s1.usage.sessionTitle')}</span>
+        <span className="usage-popover__title">{title}</span>
         <span className="usage-popover__meta" data-tooltip={durationTitle}>
           {duration
             ? t('conversation.s1.usage.loadedRoundsWithDuration', { rounds, duration: `${timing.incomplete ? '≥' : ''}${duration}` })
@@ -402,7 +411,7 @@ export function UsageMeter({
         </span>
       </div>
       <div className="usage-popover__total">
-        <span className="usage-popover__total-value" data-tooltip={`${total.toLocaleString('en-US')} tokens`}>{formatTokens(total)}</span>
+        <span className="usage-popover__total-value" data-tooltip={`${partial ? '≥' : ''}${total.toLocaleString('en-US')} tokens`}>{displayTotal}</span>
         <span className="usage-popover__total-unit">tokens</span>
         {cacheHitRate ? <OverallCacheHitBadge rate={cacheHitRate} /> : null}
       </div>

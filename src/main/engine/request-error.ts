@@ -5,7 +5,7 @@ import type { EngineRequestResult } from '../../shared/ipc'
 export function engineTransportFailure(
   error: unknown, signal: AbortSignal, method: string, staleMessage: string | null
 ): EngineRequestResult<never> {
-  if (staleMessage) return { ok: false, code: 409, message: staleMessage, data: null }
+  if (staleMessage) return { ok: false, code: 409, message: staleMessage, data: null, localFailure: 'target_changed' }
   const name = (value: unknown): string | undefined => value && typeof value === 'object' && 'name' in value && typeof value.name === 'string' ? value.name : undefined
   const timeout = name(error) === 'TimeoutError' || signal.aborted && name(signal.reason) === 'TimeoutError'
   const readOnly = method === 'GET' || method === 'HEAD'

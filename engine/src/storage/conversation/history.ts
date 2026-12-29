@@ -1045,6 +1045,7 @@ export class SQLiteConversationHistory implements ConversationHistory {
           const retainedContext = collectRetainedContext(currentPrefixMessages, {
             contextWindow: (ctx as Partial<AgentContext>).modelCaps?.contextWindow,
             preTokens,
+            loadedTools: (ctx as Partial<AgentContext>).tools?.loadedModelToolNames?.(),
           })
           const summaryTokens = estimateTokens(summaryContent)
           const leafCreatedAtSec = Number(currentPrefixRows.at(-1)?.created_at ?? Date.now() / 1000)
@@ -1152,6 +1153,7 @@ export class SQLiteConversationHistory implements ConversationHistory {
     const retainedContext = collectRetainedContext(prepared.olderMessages, {
       contextWindow: (ctx as Partial<AgentContext>).modelCaps?.contextWindow,
       preTokens: tokensBefore,
+      loadedTools: (ctx as Partial<AgentContext>).tools?.loadedModelToolNames?.(),
     })
     const summaryTokens = estimateTokens(summaryContent)
     return withSessionHistoryLock(ctx.tenantId, ctx.sessionId, async () => {

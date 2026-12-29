@@ -131,8 +131,12 @@ export async function executeEngineRequest<T = unknown>(
   if (snapshot.mode === 'remote' && input.method === 'POST' && /^(?:[A-Za-z]:[\\/]|\\\\|\/)/.test(String((input.body as Record<string, unknown> | undefined)?.path ?? '')) && /\/workspace\/file(?:\/|$)/.test(input.path)) {
     return { ok: false, code: 409, message: '远端工作区请求必须使用相对路径，不能携带本机绝对路径', data: null }
   }
-  const unsupported = engineTargetError(snapshot, expectedEngine) ?? remoteRequestError(snapshot.mode, input.method, input.path, input.body) ?? remoteWorkspacePathError(snapshot.mode, input.method, input.path, input.body)
-  if (unsupported) return { ok: false, code: 409, message: unsupported, data: null }
+  const changed = engineTargetError(snapshot, expectedEngine)
+  if (changed) return { ok: false, code: 409, message: changed, data: null, localFailure: 'target_changed' }
+  const unsupported = remoteRequestError(snapshot.mode, input.method, input.path, input.body)
+  if (unsupported) return { ok: false, code: 409, message: unsupported, data: null, localFailure: 'remote_unsupported' }
+  const invalidPath = remoteWorkspacePathError(snapshot.mode, input.method, input.path, input.body)
+  if (invalidPath) return { ok: false, code: 409, message: invalidPath, data: null, localFailure: 'invalid_path' }
   const baseUrl = host.baseUrl
   if (!baseUrl) return { ok: false, code: -1, message: '引擎未就绪', data: null }
   const path = normalizeEnginePath(input.path)
@@ -251,7 +255,7 @@ export async function executeEngineRequest<T = unknown>(
   }
 
   const staleResponse = engineTargetError(host.getSnapshot(), expectedEngine)
-  if (staleResponse) return { ok: false, code: 409, message: staleResponse, data: null }
+  if (staleResponse) return { ok: false, code: 409, message: staleResponse, data: null, localFailure: 'target_changed' }
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
     return {
       ok: false,

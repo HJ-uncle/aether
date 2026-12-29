@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { DEFAULT_PACKAGED_DESKTOP_CUA_SHA256 } from '../../runtime/windows-helper-digests.js'
 import { resolveDistPath } from '../../runtime/dist-paths.js'
 
 const SHA256_HEX = /^[a-f0-9]{64}$/
@@ -9,8 +10,6 @@ const MIN_TIMEOUT_MS = 50
 const MAX_STDOUT_BYTES = 24 * 1024 * 1024
 
 declare const __AETHER_PACKAGED_DESKTOP_CUA_SHA256__: string | undefined
-
-const DEFAULT_PACKAGED_DESKTOP_CUA_SHA256 = '1e462a9f40c166e24e1a60e08cf5c1bc49daac214313be5892377e072d752afa'
 
 export const PACKAGED_DESKTOP_CUA_SHA256: string =
   typeof __AETHER_PACKAGED_DESKTOP_CUA_SHA256__ === 'string' && SHA256_HEX.test(__AETHER_PACKAGED_DESKTOP_CUA_SHA256__)

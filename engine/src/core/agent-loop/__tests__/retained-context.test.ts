@@ -321,4 +321,39 @@ describe('compaction retained context (verbatim user + verified ask_user retenti
     expect(retained?.userMessages).toEqual([{ id: 'u1', content: 'Prefix constraint: keep zero external deps.' }])
     expect(retained?.confirmations).toEqual([{ toolCallId: 'ask-fmt', question: '输出格式？', answer: 'Markdown' }])
   })
+
+  it('persists and carries forward ordered loadedTools across repeated JSONL compactions without emitting extra messages', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'retained-tools-'))
+    tempDirs.push(dir)
+    vi.stubEnv('AETHER_CONVERSATIONS_DIR', dir)
+    const store = new JSONLConversationHistory()
+    const loadedOrder = ['web_fetch', 'http_request', 'browser_open']
+    const baseCtx = {
+      tenantId: 't1',
+      sessionId: 's-tools',
+      tools: { loadedModelToolNames: () => [...loadedOrder] },
+    } as unknown as AgentContext
+
+    await store.append({ id: 'u1', role: 'user', content: 'Fetch and inspect the page.' }, baseCtx)
+    await store.append({ id: 'a1', role: 'assistant', content: 'Long analysis ' + 'a'.repeat(3000) }, baseCtx)
+    await store.append({ id: 'u2', role: 'user', content: 'Follow up.' }, baseCtx)
+    await store.compress(baseCtx, async () => 'Summary 1', { keepRecentTokens: 50 })
+
+    // Simulate a second compaction after loading one more tool in the live registry.
+    loadedOrder.push('search_history', 'delete_file')
+    await store.append({ id: 'a2', role: 'assistant', content: 'More analysis ' + 'b'.repeat(3000) }, baseCtx)
+    await store.append({ id: 'u3', role: 'user', content: 'Next turn.' }, baseCtx)
+    await store.compress(baseCtx, async () => 'Summary 2', { keepRecentTokens: 50 })
+
+    const stored = await store.getFullHistory(baseCtx)
+    const retained = storedRetainedContext(stored[0].metadata?.retainedContext)
+    expect(retained?.loadedTools).toEqual(['web_fetch', 'http_request', 'browser_open', 'search_history', 'delete_file'])
+    // Expanding retainedContext must NOT turn loadedTools into synthetic text messages.
+    const expanded = expandRetainedContextMessages(stored)
+    expect(expanded.some(m => typeof m.content === 'string' && m.content.includes('browser_open'))).toBe(false)
+
+    // Backward compatibility: legacy summary without loadedTools still parses cleanly.
+    const legacy = storedRetainedContext({ version: 1, userMessages: [{ id: 'u1', content: 'hi' }], confirmations: [] })
+    expect(legacy).toEqual({ version: 1, userMessages: [{ id: 'u1', content: 'hi' }], confirmations: [] })
+  })
 })

@@ -2316,6 +2316,7 @@ export class JSONLConversationHistory implements ConversationHistory {
           authoritativeUsers,
           contextWindow: (ctx as Partial<AgentContext>).modelCaps?.contextWindow,
           preTokens,
+          loadedTools: (ctx as Partial<AgentContext>).tools?.loadedModelToolNames?.(),
         })
         const summaryModelMsg: Message = {
           role: 'system',
@@ -2375,6 +2376,7 @@ export class JSONLConversationHistory implements ConversationHistory {
         authoritativeUsers,
         contextWindow: (ctx as Partial<AgentContext>).modelCaps?.contextWindow,
         preTokens: prepared.preTokens,
+        loadedTools: (ctx as Partial<AgentContext>).tools?.loadedModelToolNames?.(),
       })
       const summaryModelMsg: Message = {
         role: 'system',

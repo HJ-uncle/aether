@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import net from 'node:net'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
+import { DEFAULT_PACKAGED_SANDBOX_RUNNER_SHA256 } from '../../runtime/windows-helper-digests.js'
 import { resolveDistPath } from '../../runtime/dist-paths.js'
 import { buildSandboxRunnerArgs, type CommandLaunchPlan } from './launch-plan.js'
 import type { CommandSandboxConfig } from './types.js'
@@ -11,8 +12,6 @@ const SHA256_HEX = /^[a-f0-9]{64}$/
 const LOW_INTEGRITY_SID = 'S-1-16-4096'
 
 declare const __AETHER_PACKAGED_SANDBOX_RUNNER_SHA256__: string | undefined
-
-const DEFAULT_PACKAGED_SANDBOX_RUNNER_SHA256 = '918e69a4ca092ae59fb65603ce5acb7bc2a7aee03747dabd906cd46870bc14a7'
 
 export const PACKAGED_SANDBOX_RUNNER_SHA256: string =
   typeof __AETHER_PACKAGED_SANDBOX_RUNNER_SHA256__ === 'string' && SHA256_HEX.test(__AETHER_PACKAGED_SANDBOX_RUNNER_SHA256__)

@@ -13,10 +13,6 @@ using System.Threading;
 
 [assembly: AssemblyTitle("Aether Windows OS Sandbox Runner")]
 [assembly: AssemblyDescription("AppContainer and Low-IL process sandbox helper for Aether")]
-[assembly: AssemblyCompany("Aether")]
-[assembly: AssemblyProduct("Aether")]
-[assembly: AssemblyVersion("2.0.0.0")]
-[assembly: AssemblyFileVersion("2.0.0.0")]
 
 internal static class Program
 {

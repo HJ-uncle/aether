@@ -63,7 +63,7 @@ function resetHistory(): void {
     for (const [index, offset] of [-7 * 3600_000, -3 * 3600_000, -600_000].entries())
       appendRun(id, index + 1, now + offset, now + offset + 10_000, 'succeeded')
   }
-  appendRun(live, 4, now - 5000, undefined, 'running')
+  appendRun(live, 4, now - 5000, undefined, 'running', { usage: { currentPromptTokens: 7000, contextWindow: 128_000 } })
   appendRun(long, 1, now - (31 * 60_000), now, 'succeeded')
   appendRun(unknown, 1, undefined, undefined, 'succeeded')
   appendRun(partial, 4, undefined, undefined, 'succeeded')
@@ -263,8 +263,9 @@ async function setAppearance(appearance: 'light' | 'dark'): Promise<void> {
 }
 
 async function setUsageVisibility(visible: boolean): Promise<void> {
-  await page.getByRole('complementary', { name: '应用导航', exact: true }).getByRole('button', { name: '设置', exact: true }).click()
+  await page.keyboard.press('ControlOrMeta+,')
   const settings = page.getByRole('dialog', { name: '设置', exact: true })
+  await settings.getByRole('tab', { name: '对话与执行', exact: true }).click()
   await expect(settings.getByRole('region', { name: '会话显示', exact: true })).toBeVisible()
   const toggle = settings.getByRole('switch', { name: '显示会话用量', exact: true })
   if ((await toggle.getAttribute('aria-checked')) !== String(visible)) await toggle.click()
@@ -440,6 +441,27 @@ test.describe.serial('会话累计执行用时', () => {
     await expect(work().locator('.turn-usage__time')).toHaveText('31分00秒')
   })
 
+  test('新一轮只有上下文快照时保留上次缓存比例，完整用量到达后原地更新', async () => {
+    await selectTask(live)
+    await expect.poll(() => Boolean(activeStream)).toBe(true)
+    await meter().locator('button').click()
+    const hit = detailRow('缓存命中').locator('.usage-detail__percent')
+    const miss = detailRow('缓存未命中').locator('.usage-detail__percent')
+    await expect(hit).toHaveText('60%')
+    await expect(miss).toHaveText('40%')
+    const payload: ChatSsePayload = { usage: { promptTokens: 7000, completionTokens: 300, totalTokens: 7300,
+      cacheHitTokens: 5600, cacheMissTokens: 1400 } }
+    activeStream!.write(`id: ${latestRun(live)!.runId}:${++eventSequence}\ndata: ${JSON.stringify(payload)}\n\n`)
+    await expect(hit).toHaveText('65%')
+    await expect(miss).toHaveText('35%')
+    await page.keyboard.press('Escape')
+    await selectTask(settled)
+    await meter().locator('button').click()
+    await expect(hit).toHaveText('60%')
+    await expect(miss).toHaveText('40%')
+    await page.keyboard.press('Escape')
+  })
+
   test('新一轮仅增加本轮执行时间，终态后时钟前进不再增加', async () => {
     await selectTask(live)
     await expect.poll(() => Boolean(activeStream)).toBe(true)
@@ -594,6 +616,30 @@ test.describe.serial('会话累计执行用时', () => {
       }, original)
       await page.keyboard.press('Escape'); await page.keyboard.press('Escape')
     }
+  })
+
+  test('子代理详情的用量卡片只统计当前代理，关闭明细不退出详情', async ({}, info) => {
+    await selectTask(withSubagent)
+    await expect(meter().locator('.usage-meter__tokens')).toHaveText('100k')
+    await work().getByRole('button', { name: '更多工作区', exact: true }).click()
+    await page.getByRole('menuitem', { name: /^子代理 / }).click()
+    const panel = work().getByRole('region', { name: '协作代理', exact: true })
+    await panel.locator('.work-subagents__row').click()
+    const trigger = panel.getByRole('button', { name: '子代理用量', exact: true })
+    await expect(trigger.locator('.usage-meter__tokens')).toHaveText('20k')
+    await trigger.click()
+    const usage = page.getByRole('dialog', { name: '子代理用量', exact: true })
+    await expect(usage.locator('.usage-popover__cache-rate-value')).toHaveText('66.7%')
+    await expect(usage.locator('.usage-detail__tokens')).toHaveText(['18k', '12k', '6k', '2k'])
+    await page.screenshot({ path: info.outputPath('subagent-usage.png'), animations: 'disabled' })
+    await usage.locator('.usage-detail__row').first().focus()
+    await page.keyboard.press('Escape')
+    await expect(usage).toHaveCount(0)
+    await expect(panel.getByRole('button', { name: '代理信息', exact: true })).toBeVisible()
+    await setUsageVisibility(false)
+    await expect(meter()).toHaveCount(0)
+    await setUsageVisibility(true)
+    await expect(trigger).toBeVisible()
   })
 
   test('子代理独立配色并展示悬停口径与单轮明细，长模型名宽窗不截断且窄窗不溢出', async ({}, info) => {

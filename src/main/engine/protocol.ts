@@ -203,7 +203,9 @@ const REMOTE_READ_ROUTES = [
   /^\/api\/v1\/media\/(?:assets(?:\/[a-zA-Z0-9_-]+(?:\/stream)?)?|jobs(?:\/[a-zA-Z0-9_-]+)?|graph|export\/capabilities|exports)$/
 ]
 
+const REMOTE_STEER_ROUTE = /^\/api\/v1\/sessions\/[a-zA-Z0-9_-]+\/steer$/
 const REMOTE_CHAT_ROUTES = [
+  REMOTE_STEER_ROUTE,
   // Tokens and exact execution identity remain in the authenticated POST body.
   /^\/api\/v1\/workbench\/clients$/,
   /^\/api\/v1\/workbench\/clients\/[a-zA-Z0-9_-]+\/(?:poll|state|results|disconnect)$/,
@@ -366,6 +368,13 @@ export function remoteRequestError(mode: 'embedded' | 'remote', method: string, 
 export function remoteWorkspacePathError(mode: 'embedded' | 'remote', method: string, path: string, body: unknown): string | null {
   if (mode !== 'remote' || method !== 'POST') return null
   const pathname = normalizeEnginePath(path).split('?')[0]
+  // Remote uploads belong to the next-turn channel. Never forward local attachment records here.
+  if (REMOTE_STEER_ROUTE.test(pathname)) {
+    if (!body || typeof body !== 'object' || Array.isArray(body) ||
+      Object.keys(body).some(key => !['message', 'clientMessageId', 'expectedRunId'].includes(key)) ||
+      Object.values(body).some(value => typeof value !== 'string')) return '远端立即补充仅支持文字，附件请排到下一轮发送。'
+    return null
+  }
   if (!/^\/api\/v1\/workspace\/(?:file|file\/create|folder\/create|file\/trash|file\/move|file\/copy)$/.test(pathname)) return null
   if (!body || typeof body !== 'object' || Array.isArray(body)) return '远端工作区请求缺少有效的相对路径参数'
   const record = body as Record<string, unknown>

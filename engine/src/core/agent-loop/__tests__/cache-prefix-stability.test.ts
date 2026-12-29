@@ -1089,4 +1089,101 @@ describe('Main Agent cache prefix stability (Plan 1)', () => {
     expect(streamedText).not.toContain('重复中间汇报应被静默抑制。')
     expect(streamedText).toContain('排查完成，这是最终结论。')
   })
+
+  it('preserves exact cross-turn tools[] names and order on a fresh ToolRegistry after mid-session compaction', () => {
+    const buildScopedRegistry = (includeBrowser = true) => {
+      const reg = new ToolRegistry()
+      reg.register(trustBuiltinTool({
+        name: 'read_file',
+        description: 'Read a file.',
+        parameters: { type: 'object' },
+        execute: async () => ({ success: true, output: 'ok' }),
+      }, 'readonly'))
+      reg.register(loadToolsTool)
+      const deferred = [
+        'web_fetch',
+        'http_request',
+        ...(includeBrowser ? ['browser_open'] : []),
+        'delete_file',
+        'search_history',
+      ]
+      for (const name of deferred) {
+        reg.register(trustBuiltinTool({
+          name,
+          description: `Deferred ${name}`,
+          parameters: { type: 'object' },
+          execute: async () => ({ success: true, output: 'ok' }),
+        }, 'readonly'), { description: `Deferred ${name}`, parameters: { type: 'object' } })
+      }
+      return reg
+    }
+
+    // Turn 1: load deferred tools in a specific order, then compact, then load one more tool.
+    const turn1Registry = buildScopedRegistry(true)
+    turn1Registry.loadForModel(['web_fetch', 'browser_open', 'http_request'])
+    const compactedPrefix: Message[] = [
+      { id: 'u1', role: 'user', content: 'Analyze release artifacts.' },
+      { id: 'a1', role: 'assistant', content: 'Done.' },
+    ]
+    const retainedContext = {
+      version: 1 as const,
+      userMessages: [{ id: 'u1', content: 'Analyze release artifacts.' }],
+      confirmations: [],
+      loadedTools: turn1Registry.loadedModelToolNames(),
+    }
+    // Engine auto-loads search_history on compaction, then model loads delete_file post-compaction.
+    turn1Registry.loadForModel(['search_history'])
+    turn1Registry.loadForModel(['delete_file'])
+
+    const postCompactionHistory: Message[] = [
+      {
+        id: 'sum-1',
+        role: 'system',
+        content: '【历史上下文摘要】summary',
+        metadata: { isCompactSummary: true, retainedContext },
+      },
+      {
+        id: 'a-load',
+        role: 'assistant',
+        content: '',
+        toolCall: { id: 'tc-load', name: 'load_tools', args: { names: ['delete_file'] } },
+      },
+      {
+        id: 't-load',
+        role: 'tool',
+        toolCallId: 'tc-load',
+        toolName: 'load_tools',
+        content: JSON.stringify({ loaded: ['delete_file'] }),
+        metadata: { status: 'succeeded', success: true },
+      },
+      { id: 'u2', role: 'user', content: 'Follow-up question on the next turn.' },
+    ]
+    const turn1LastTools = turn1Registry.listForRequest(postCompactionHistory).map(t => t.name)
+
+    // Turn 2: fresh ToolRegistry must produce the exact same tools[] names and order.
+    const turn2Registry = buildScopedRegistry(true)
+    const turn2Tools = turn2Registry.listForRequest(postCompactionHistory).map(t => t.name)
+    expect(turn2Tools).toEqual(turn1LastTools)
+    expect(turn2Tools.slice(2)).toEqual(['web_fetch', 'browser_open', 'http_request', 'search_history', 'delete_file'])
+
+    // Security boundary: if browser_open is disabled/unregistered on Turn 2, it is never re-exposed.
+    const restrictedTurn2 = buildScopedRegistry(false)
+    const restrictedTools = restrictedTurn2.listForRequest(postCompactionHistory).map(t => t.name)
+    expect(restrictedTools).not.toContain('browser_open')
+    expect(restrictedTools.slice(2)).toEqual(['web_fetch', 'http_request', 'search_history', 'delete_file'])
+
+    // Legacy summary without loadedTools still restores search_history + post-compaction load_tools cleanly.
+    const legacyHistory: Message[] = [
+      {
+        id: 'sum-legacy',
+        role: 'system',
+        content: '【历史上下文摘要】legacy summary',
+        metadata: { isCompactSummary: true },
+      },
+      ...postCompactionHistory.slice(1),
+    ]
+    const legacyRegistry = buildScopedRegistry(true)
+    expect(legacyRegistry.listForRequest(legacyHistory).map(t => t.name).slice(2)).toEqual(['search_history', 'delete_file'])
+    expect(compactedPrefix.length).toBe(2)
+  })
 })

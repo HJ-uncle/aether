@@ -91,7 +91,14 @@ export async function prepareDevEngine({ root = appRoot, env = process.env, run 
     const source = join(engineRoot, 'src', name), destination = join(dist, name)
     ordinary(source); mkdirSync(dirname(destination), { recursive: true }); copyFileSync(source, destination)
   }
-  const optionalAssetGroups = [
+  const compiler = join(engineRoot, 'scripts/windows-helpers.cjs')
+  const compileNative = process.platform === 'win32' && existsSync(compiler)
+  if (compileNative) {
+    const { buildTscHelpers } = createRequire(import.meta.url)(compiler)
+    buildTscHelpers(engineRoot, dist, JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version)
+  }
+  // Older external engines may only expose optional prebuilt assets.
+  const optionalAssetGroups = compileNative ? [] : [
     { dir: 'core/command-jobs/assets', pattern: /^(?:command-supervisor|aether-sandbox-runner)\..+$/ },
     { dir: 'core/sandbox/assets', pattern: /^aether-sandbox-runner\..+$/ },
     { dir: 'sandbox/assets', pattern: /^aether-sandbox-runner\..+$/ },

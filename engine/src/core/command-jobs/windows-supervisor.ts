@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import net from 'node:net'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
+import { DEFAULT_PACKAGED_COMMAND_SUPERVISOR_SHA256 } from '../../runtime/windows-helper-digests.js'
 import { resolveDistPath } from '../../runtime/dist-paths.js'
 import { buildWindowsCommandLine, type CommandLaunchPlan } from './launch-plan.js'
 
@@ -9,8 +10,6 @@ const SPEC_ENV_NAME = 'AETHER_CMD_SUPERVISOR_SPEC'
 const SHA256_HEX = /^[a-f0-9]{64}$/
 
 declare const __AETHER_PACKAGED_COMMAND_SUPERVISOR_SHA256__: string | undefined
-
-const DEFAULT_PACKAGED_COMMAND_SUPERVISOR_SHA256 = '26f1c1ccecd094761f3e196fb49773b682687cce270c67af60ef5700b5dff15b'
 
 export const PACKAGED_COMMAND_SUPERVISOR_SHA256: string =
   typeof __AETHER_PACKAGED_COMMAND_SUPERVISOR_SHA256__ === 'string' && SHA256_HEX.test(__AETHER_PACKAGED_COMMAND_SUPERVISOR_SHA256__)

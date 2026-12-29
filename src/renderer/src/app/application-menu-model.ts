@@ -121,10 +121,14 @@ export function buildApplicationMenu({ application, settings, updateSettings, en
   ] })
   menus.push({ id: 'window', label: t('menu.window'), items: [command('aether.window.minimize'), command('aether.window.maximize'), command('aether.window.close')] })
   menus.push({ id: 'help', label: t('menu.help'), items: [
-    command('aether.help.docs'), command('aether.preferences.openKeybindings', t('menu.help.keybindings')),
+    command('aether.help.docs'), command('aether.help.releases'), command('aether.help.feedback'), command('aether.help.github'),
+    command('aether.preferences.openKeybindings', t('menu.help.keybindings')),
     external('monitor', t('menu.help.monitor'), !application, () => application!.onPage('monitor'), true), setting('general', t('menu.help.connectionSettings')),
     group('engine', engine.snapshot.mode === 'remote' ? t('menu.help.engineConnection') : t('menu.help.engine'), [command('aether.engine.start', engine.snapshot.mode === 'remote' ? t('menu.help.connectEngine') : undefined), command('aether.engine.stop', engine.snapshot.mode === 'remote' ? t('menu.help.disconnectEngine') : undefined), command('aether.engine.restart', engine.snapshot.mode === 'remote' ? t('menu.help.reconnectEngine') : undefined)]),
-    command('aether.help.openLogs', t('menu.help.openLogs'), true), command('aether.help.copyDiagnostics', t('menu.help.copyDiagnostics')), command('aether.help.about', t('menu.help.about'), true)
+    group('troubleshooting', t('menu.help.troubleshooting'), [
+      command('aether.help.diagnostics'), command('aether.help.copyDiagnostics'), command('aether.help.openLogs')
+    ], true),
+    command('aether.help.about', t('menu.help.about'), true)
   ] })
   if (extensionItems.length) menus.push({ id: 'plugins', label: t('menu.plugins'), items: extensionItems.map(item => ({ ...item, hint: getKeybindingHint(item.id) })) })
   return menus

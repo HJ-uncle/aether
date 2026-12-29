@@ -24,7 +24,7 @@ test.beforeAll(async () => {
   const env: Record<string, string> = Object.fromEntries(Object.entries(process.env).flatMap(([key, value]) => value === undefined ? [] : [[key, value]]))
   for (const key of Object.keys(env)) if (['ELECTRON_RUN_AS_NODE', 'ELECTRON_RENDERER_URL', 'AETHER_IDE_REMOTE_API_KEY', 'AETHER_IDE_REMOTE_BEARER_TOKEN', 'AETHER_IDE_REMOTE_AUTH_URL', 'AETHER_IDE_REMOTE_INSTANCE_TOKEN'].includes(key.toUpperCase())) delete env[key]
   env.AETHER_GLOBAL_DIR = join(profile, 'global')
-  app = await electron.launch({ args: [process.env.AETHER_E2E_APP_ENTRY || join(root, 'out/main/index.js'), `--user-data-dir=${profile}`], cwd: root, env })
+  app = await electron.launch({ args: [process.env.AETHER_E2E_APP_ENTRY || root, `--user-data-dir=${profile}`], cwd: root, env })
   page = await app.firstWindow()
   page.on('pageerror', error => errors.push(error.message))
   page.on('crash', () => errors.push('Renderer crashed'))
@@ -150,7 +150,7 @@ test('工具子菜单与对应父项对齐，中文命令名称不会退化为�
   expect(submenuBox!.x).toBeGreaterThanOrEqual(parentBox!.x + parentBox!.width)
 })
 
-test('窄窗口收拢菜单且内容不裁切，帮助关于读取真实诊断', async ({}, info) => {
+test('窄窗口收拢菜单且内容不裁切，关于显示真实版本与许可而非诊断', async ({}, info) => {
   await windowSize(720)
   await expect(page.locator('.menu-bar__menus')).toBeHidden()
   await page.getByRole('button', { name: '应用菜单', exact: true }).click()
@@ -165,10 +165,61 @@ test('窄窗口收拢菜单且内容不裁切，帮助关于读取真实诊断',
   await menu.getByRole('group', { name: '帮助', exact: true }).getByRole('menuitem', { name: '关于 Aether', exact: true }).click()
   const about = page.getByRole('dialog', { name: '关于 Aether', exact: true })
   await expect(about).toBeVisible()
-  await expect(about).toContainText('Electron')
-  await expect(about).toContainText('平台: win32')
-  await expect(about).not.toContainText('127.0.0.1')
+  await expect(about).toContainText('与 AI 一起写代码、处理文件的桌面工作台')
+  await expect(about).toContainText(await app!.evaluate(({ app }) => app.getVersion()))
+  await expect(about).not.toContainText(/Electron|平台:|127\.0\.0\.1|诊断/)
+  await expect.poll(() => about.locator('img').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0)
+  expect(await about.locator('.modal__body').evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true)
+  await about.screenshot({ path: info.outputPath('about.png'), animations: 'disabled' })
+  await about.getByRole('button', { name: 'MIT 许可' }).click()
+  const license = page.getByRole('dialog', { name: 'MIT 许可' })
+  await expect(license).toContainText('Copyright (c) 2026 HJ-uncle')
+  await page.keyboard.press('Escape')
+  await expect(license).toBeHidden()
+  await expect(about).toBeVisible()
   await windowSize(1440)
+})
+
+test('状态栏不再展示 GitHub，帮助菜单与关于弹窗均可打开项目仓库', async () => {
+  const repository = 'https://github.com/HJ-uncle/aether'
+  const label = '打开 GitHub 仓库'
+  const opened = () => app!.evaluate(() => (globalThis as { __repoUrls?: string[] }).__repoUrls)
+  const original = await app!.evaluateHandle(({ shell }) => shell.openExternal)
+  try {
+    await app!.evaluate(({ shell }) => {
+      const urls: string[] = []
+      Object.assign(globalThis, { __repoUrls: urls })
+      shell.openExternal = async url => { urls.push(url) }
+    })
+    await page.locator('.menu-bar__menus').getByRole('button', { name: '帮助', exact: true }).click()
+    await page.getByRole('menuitem', { name: label, exact: true }).click()
+    await expect.poll(opened).toEqual([repository])
+    for (const width of [720, 1440]) {
+      await windowSize(width)
+      await expect(page.locator('.status-bar__engine')).toBeVisible()
+      await expect(page.locator('.status-bar').getByRole('button', { name: /GitHub/, includeHidden: true })).toHaveCount(0)
+    }
+    await page.locator('.menu-bar__menus').getByRole('button', { name: '帮助', exact: true }).click()
+    await page.getByRole('menuitem', { name: '关于 Aether' }).click()
+    const about = page.getByRole('dialog', { name: '关于 Aether' })
+    const button = about.getByRole('button', { name: 'GitHub', exact: true })
+    await expect(button).toHaveText('GitHub')
+    await expect(about.getByText('项目主页', { exact: true })).toHaveCount(0)
+    for (const name of ['更新日志', '反馈问题', 'GitHub']) await about.getByRole('button', { name, exact: true }).click()
+    await expect.poll(opened).toEqual([repository, `${repository}/releases`, `${repository}/issues`, repository])
+    await app!.evaluate(({ shell }) => { shell.openExternal = async () => { throw new Error('Browser unavailable') } })
+    await button.press('Enter')
+    await expect(page.getByText('无法在系统浏览器中打开 Aether 的 GitHub 仓库。', { exact: true })).toBeVisible()
+    await about.getByRole('button', { name: '关闭', exact: true }).click()
+    await expect(about).toBeHidden()
+  } finally {
+    await app!.evaluate(({ shell }, restore) => {
+      shell.openExternal = restore
+      delete (globalThis as { __repoUrls?: string[] }).__repoUrls
+    }, original)
+    await original.dispose()
+    await windowSize(1440)
+  }
 })
 
 test('帮助菜单提供「打开 Aether 文档」并通过本机服务打开首页', async () => {
@@ -191,6 +242,10 @@ test('帮助菜单提供「打开 Aether 文档」并通过本机服务打开首
     const openedUrls = await app!.evaluate(() => (globalThis as { __openedUrls?: string[] }).__openedUrls ?? [])
     expect(openedUrls).toHaveLength(1)
     documentationUrl = openedUrls[0]
+    await page.locator('.menu-bar__menus').getByRole('button', { name: '帮助', exact: true }).click()
+    await page.getByRole('menuitem', { name: '关于 Aether' }).click()
+    await page.getByRole('dialog', { name: '关于 Aether' }).getByRole('button', { name: '使用文档' }).click()
+    await expect.poll(() => app!.evaluate(() => (globalThis as { __openedUrls?: string[] }).__openedUrls)).toEqual([documentationUrl, documentationUrl])
     const url = new URL(documentationUrl)
     expect(url.protocol).toBe('http:')
     expect(url.hostname).toBe('127.0.0.1')
@@ -207,4 +262,77 @@ test('帮助菜单提供「打开 Aether 文档」并通过本机服务打开首
       delete state.__openedUrls
     })
   }
+})
+
+test('关于不提供复制版本号按钮，故障排查支持查看、直接复制和打开日志目录', async () => {
+  const original = await app!.evaluateHandle(({ clipboard, shell }) => ({ write: clipboard.writeText, open: shell.openPath }))
+  const help = page.locator('.menu-bar__menus').getByRole('button', { name: '帮助', exact: true })
+  const troubleshoot = async (name: string) => {
+    await help.click()
+    await page.getByRole('menuitem', { name: '故障排查' }).click()
+    await page.getByRole('menu', { name: '故障排查' }).getByRole('menuitem', { name, exact: true }).click()
+    await expect(help).toHaveAttribute('aria-expanded', 'false')
+  }
+  const writes = () => app!.evaluate(() => (globalThis as { __helpWrites?: string[] }).__helpWrites)
+  try {
+    await app!.evaluate(({ app, clipboard, shell }) => {
+      const writes: string[] = []
+      Object.assign(globalThis, { __helpWrites: writes })
+      clipboard.writeText = text => { writes.push(text) }
+      shell.openPath = async path => { if (path === app.getPath('logs')) writes.push('logs'); return '' }
+    })
+    await help.click()
+    await page.getByRole('menuitem', { name: '关于 Aether' }).click()
+    await expect(page.getByRole('dialog', { name: '关于 Aether' }).getByRole('button', { name: /复制/ })).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await troubleshoot('查看诊断信息')
+    const dialog = page.getByRole('dialog', { name: '诊断信息' })
+    await expect(dialog).toContainText('Electron')
+    await expect(dialog).toContainText(`平台: ${process.platform}`)
+    await expect(dialog).not.toContainText('127.0.0.1')
+    const summary = await dialog.locator('pre').textContent()
+    await dialog.getByRole('button', { name: '复制诊断摘要' }).click()
+    await expect.poll(writes).toEqual([summary])
+    await page.keyboard.press('Escape')
+    await troubleshoot('复制诊断摘要')
+    await expect.poll(writes).toEqual([summary, summary])
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await troubleshoot('打开日志目录')
+    await expect.poll(writes).toEqual([summary, summary, 'logs'])
+  } finally {
+    await app!.evaluate(({ clipboard, shell }, restore) => {
+      clipboard.writeText = restore.write
+      shell.openPath = restore.open
+      delete (globalThis as { __helpWrites?: string[] }).__helpWrites
+    }, original)
+    await original.dispose()
+  }
+})
+
+test('关于可重试更新检查、显示进度并跳转应用更新设置', async () => {
+  // Last case in the isolated profile: simulate only the update service, never install anything.
+  await app!.evaluate(({ app, ipcMain }) => {
+    const snapshot = { currentVersion: app.getVersion(), phase: 'idle', revision: 100, targetVersion: null }
+    ipcMain.removeHandler('updates:snapshot')
+    ipcMain.removeHandler('updates:check')
+    ipcMain.handle('updates:snapshot', () => snapshot)
+    ipcMain.handle('updates:check', () => {
+      if (++snapshot.revision === 101) return { ...snapshot, phase: 'failed' }
+      return { ...snapshot, checkedAt: Date.now() }
+    })
+  })
+  await page.locator('.menu-bar__menus').getByRole('button', { name: '帮助', exact: true }).click()
+  await page.getByRole('menuitem', { name: '关于 Aether' }).click()
+  const dialog = page.getByRole('dialog', { name: '关于 Aether' })
+  await dialog.getByRole('button', { name: '检查更新', exact: true }).click()
+  await expect(dialog).toContainText('暂时无法检查更新')
+  await dialog.getByRole('button', { name: '重试' }).click()
+  await expect(dialog).toContainText('已是最新版本')
+  await app!.evaluate(({ BrowserWindow, app }) => BrowserWindow.getAllWindows()[0].webContents.send('updates:changed', {
+    currentVersion: app.getVersion(), revision: 103, phase: 'downloading', targetVersion: '2.0.0', totalBytes: 100, receivedBytes: 65
+  }))
+  await expect(dialog).toContainText('正在下载 2.0.0 · 65%')
+  await dialog.getByRole('button', { name: '查看进度' }).click()
+  await expect(dialog).toBeHidden()
+  await expect(page.locator('.settings-view--updates')).toBeVisible()
 })

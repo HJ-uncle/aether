@@ -6,7 +6,7 @@ import { useApp } from '@renderer/core/app-context'
 import { useSecondClock } from '@renderer/core/shared-second-clock'
 import type { ChatAttachment, ToolActivity } from '@renderer/core/engine/useChat'
 import { isVisibleToolActivity } from '@renderer/core/engine/task-plan'
-import { getEngineSource, subscribeEngineSource } from '@renderer/core/engine/source'
+import { getEngineSource, isRemoteEngine, subscribeEngineSource } from '@renderer/core/engine/source'
 import { clearSessionSteers, getPendingSteers, sendSteer, subscribeSteerQueue } from '@renderer/core/engine/steer-queue'
 import { assertSubagentConnection, captureSubagentConnection, getSubagentRun } from '@renderer/core/engine/client'
 import { getSubagentDirectory, getSubagentDiscovery, getSubagentRuns, loadMoreSubagentRuns, refreshSubagentRuns, restartSubagentDirectory, requestSubagentCancellation, captureSubagentRunScope, subscribeSubagents, subscribeSubagentMetadata } from '@renderer/core/engine/subagent-store'
@@ -14,11 +14,13 @@ import { isSubagentActive, isSubagentNeedsUser, isSubagentWaitingForRoot, toolSt
 import { Icon } from '@renderer/ui/icons'
 import { IssueNotice } from '@renderer/ui/IssueNotice'
 import { presentClientIssue, type ClientIssue } from '@renderer/core/errors/client-issue'
-import { DismissButton, useDismissedValue } from '@renderer/ui/InlineNotice'
+import { DismissButton } from '@renderer/ui/InlineNotice'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { Popover } from '@renderer/ui/Popover'
 import { VirtualList } from '@renderer/ui/VirtualList'
 import { SubagentCard } from '../conversation/shared/SubagentCard'
+import { UsageMeter } from '../conversation/shared/ConversationUsage'
+import { subagentMeterData } from './subagent-usage'
 import { FileGlyph } from '../explorer/FileGlyph'
 import { SubagentFollowupInput } from '../conversation/shared/SubagentFollowup'
 import { subagentToolPresentation } from '../conversation/shared/subagent-tool-presentation'
@@ -96,7 +98,7 @@ function currentAction(group: SessionSubagentGroup): string {
 
 /** The list represents durable child contexts; run cards belong only in their own detail view. */
 export function SubagentsPanel({ sessionId, tools, busy = false, active: panelActive = true, publishedFixedChildren = false, onContinue, attachments = [], reveal }: SubagentsPanelProps): JSX.Element {
-  const { ready } = useApp()
+  const { ready, settings } = useApp()
   const followupId = useId()
   const [revision, setRevision] = useState(0)
   const [directoryFailure, setDirectoryFailure] = useState<{ issue: ClientIssue; restart: boolean } | null>(null)
@@ -132,7 +134,10 @@ export function SubagentsPanel({ sessionId, tools, busy = false, active: panelAc
   memoryBySession.set(scope, memory)
   trimSessionSubagentSessionCaches(memoryBySession)
   const redraw = (): void => setRevision(value => value + 1)
-  const availableAttachments = [...new Map(attachments.map(file => [file.path, file])).values()]
+  const remote = isRemoteEngine()
+  const availableAttachments = [...new Map(attachments.filter(file => !remote ||
+    (!/^(?:[a-z]+:|[\\/])/i.test(file.path.trim()) && !file.path.split(/[\\/]/).includes('..') && !/[\\/]/.test(file.name))
+  ).map(file => [file.path, file])).values()]
   const referencedFiles = (key: string): ChatAttachment[] => availableAttachments.filter(file => memory.attachments.get(key)?.has(file.path))
 
   useEffect(() => {
@@ -333,8 +338,6 @@ export function SubagentsPanel({ sessionId, tools, busy = false, active: panelAc
     () => getPendingSteers(selectedChildSessionId)
   )
   const [steerBusy, setSteerBusy] = useState(false)
-  const [steerErrorState, setSteerErrorState] = useState<{ selection: string; message: string } | null>(null)
-  const steerError = steerErrorState?.selection === selectionKey ? steerErrorState.message : ''
   useEffect(() => {
     if (selectedChildSessionId && !activeRun) clearSessionSteers(selectedChildSessionId)
   }, [selectedChildSessionId, activeRun])
@@ -344,12 +347,11 @@ export function SubagentsPanel({ sessionId, tools, busy = false, active: panelAc
     operation: 'subagent-sync', intent: 'background-read', hasContent: groups.length > 0, consecutiveFailures: discovery.failedCycles
   }) : null
   const actionIssue = actionFailure?.selection === selectionKey ? actionFailure.issue : null
-  useEffect(() => { setActionFailure(null); setSteerErrorState(null) }, [selectionKey])
+  useEffect(() => { setActionFailure(null) }, [selectionKey])
   const refreshStatus = (): void => {
     manualRefresh.current = true
     setRefreshKey(value => value + 1)
   }
-  const followupErrorNotice = useDismissedValue(steerError || null, selectionKey)
   const selectedMemoryError = selected ? memory.errors.get(selected.key) : undefined
   const timingActive = panelActive && Boolean(selected?.active)
   const now = useSecondClock(timingActive)
@@ -370,6 +372,10 @@ export function SubagentsPanel({ sessionId, tools, busy = false, active: panelAc
   const trimTranscriptWindows = (): void => trimSessionSubagentTranscriptWindows(memoryBySession,
     panelActive && selected ? memory.transcripts.get(selected.key) : undefined)
   trimTranscriptWindows()
+  const usageTools = settings.showConversationUsage && panelActive ? selected?.tools : undefined
+  const usageArchive = selected && transcriptIdentity?.childSessionId ? memory.transcripts.get(selected.key)?.messages : undefined
+  const usage = useMemo(() => usageTools ? subagentMeterData(usageTools, usageArchive, fixedConversation) : null,
+    [usageTools, usageArchive, fixedConversation])
   useLayoutEffect(() => {
     if (!panelActive) return
     if (selected) {
@@ -506,16 +512,17 @@ export function SubagentsPanel({ sessionId, tools, busy = false, active: panelAc
       await continueRun(group, original)
       return
     }
-    if (!group.childSessionId) {
-      setSteerErrorState({ selection: selectionKey, message: '子代理会话尚未就绪，请稍后重试' })
+    if (!group.childSessionId || !activeRun?.runId) {
+      memory.errors.set(group.key, '子代理会话尚未就绪，请稍后重试')
+      redraw()
       return
     }
     setSteerBusy(true)
-    setSteerErrorState(null)
+    memory.errors.delete(group.key)
     try {
       const result = await sendSteer({
         sessionId: group.childSessionId,
-        runId: selectedRunIdRef.current,
+        runId: activeRun.runId,
         message: composed
       })
       if (!mounted.current || source !== getEngineSource() || sourceGeneration !== generation.current
@@ -526,10 +533,9 @@ export function SubagentsPanel({ sessionId, tools, busy = false, active: panelAc
           if (memory.attachments.get(group.key) === originalFiles) memory.attachments.delete(group.key)
           redraw()
         }
-      } else if (result.outcome === 'not_active') {
-        setSteerErrorState({ selection: selectionKey, message: '子代理本轮已结束' })
       } else {
-        setSteerErrorState({ selection: selectionKey, message: result.error })
+        memory.errors.set(group.key, result.error)
+        redraw()
       }
     } finally {
       if (mounted.current) setSteerBusy(false)
@@ -572,7 +578,7 @@ export function SubagentsPanel({ sessionId, tools, busy = false, active: panelAc
     if (!selected && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f' && searchRef.current) { event.preventDefault(); event.stopPropagation(); searchRef.current.focus() }
     // Popover handles Escape at document level. Let it close the information
     // surface before a later Escape navigates away from the agent detail.
-    if (event.key === 'Escape' && event.currentTarget.querySelector(':is(.work-subagents__info-trigger, .work-subagents__attachment-trigger)[aria-expanded="true"]')) return
+    if (event.key === 'Escape' && event.currentTarget.querySelector(':is(.work-subagents__info-trigger, .work-subagents__attachment-trigger, .usage-meter__trigger)[aria-expanded="true"]')) return
     if (event.key === 'Escape' && selected && event.target instanceof HTMLElement && !event.target.closest('textarea')) { event.preventDefault(); backToList() }
   }}>
     <header className="work-subagents__header">
@@ -587,6 +593,7 @@ export function SubagentsPanel({ sessionId, tools, busy = false, active: panelAc
         {!activeRun && continuationRun?.continuation && ['cancelled', 'failed', 'interrupted'].includes(continuationRun.status) && onContinue ?
           <button type="button" className="work-subagents__stop" aria-label="继续子代理任务" title="继续原任务" disabled={!ready || busy || fixedBusy || sendingKey !== null}
             onClick={() => void continueRun(selected, '', true)}>{sendingKey === selected.key ? <Spinner size={14} /> : <Icon name="play" size={14} />}</button> : null}
+        {usage ? <UsageMeter key={`usage:${scope}:${selected.key}`} subagent {...usage} /> : null}
         <Popover key={`${scope}:${selected.key}`} align="end" width={280} label="代理信息" className="work-subagents__info" panelClassName="work-subagents__info-panel"
           trigger={({ open }) => <button type="button" className="work-subagents__info-trigger" aria-label="代理信息" aria-expanded={open} title="代理信息"><Icon name="info" size={16} /></button>}>
           <dl className="work-subagents__facts">
@@ -620,7 +627,7 @@ export function SubagentsPanel({ sessionId, tools, busy = false, active: panelAc
         {transcriptRun.compaction.phase === 'running' ? <Spinner size={12} /> : <Icon name="info" size={12} />}
         {transcriptRun.compaction.phase === 'running' ? '正在自动压缩上下文…' : '本次上下文压缩未完成'}
       </p> : null}
-      {transcriptIdentity?.childSessionId ? <SubagentTranscript source={source} parentSessionId={sessionId!} childSessionId={transcriptIdentity.childSessionId} runId={transcriptIdentity.runId} name={selected.label} memory={memory.transcripts.get(selected.key)!} active={panelActive} running={!fixedConversation && selected.active} lastSeq={transcriptRun?.lastSeq} status={transcriptRun?.status} refreshKey={refreshKey} statusNote={!fixedConversation ? transcriptRun?.error?.message : undefined} liveRun={!fixedConversation ? activeRun : undefined} onHistoryLoaded={trimTranscriptWindows} /> : <div className="work-subagents__detail" ref={detailRef} onScroll={event => memory.detailTop.set(selected.key, event.currentTarget.scrollTop)} aria-label={`${selected.label} 的工作记录`}>
+      {transcriptIdentity?.childSessionId ? <SubagentTranscript source={source} parentSessionId={sessionId!} childSessionId={transcriptIdentity.childSessionId} runId={transcriptIdentity.runId} name={selected.label} memory={memory.transcripts.get(selected.key)!} active={panelActive} running={!fixedConversation && selected.active} lastSeq={transcriptRun?.lastSeq} status={transcriptRun?.status} refreshKey={refreshKey} statusNote={!fixedConversation ? transcriptRun?.error?.message : undefined} liveRun={!fixedConversation ? activeRun : undefined} onHistoryLoaded={() => { trimTranscriptWindows(); if (settings.showConversationUsage) redraw() }} /> : <div className="work-subagents__detail" ref={detailRef} onScroll={event => memory.detailTop.set(selected.key, event.currentTarget.scrollTop)} aria-label={`${selected.label} 的工作记录`}>
         <p className="work-subagents__snapshot-note">{selected.latest.subagentRef || publishedFixedChildren ? '发布时的记录' : '代理开始后可查看独立对话'}</p>
         {[...roundWindow.items].reverse().map((tool, index) => <article className="work-subagents__round" key={tool.subagent?.runId || tool.id} data-run-id={tool.subagent?.runId}>
           <SubagentCard tool={tool} sessionId={sessionId!} defaultOpen={index === roundWindow.items.length - 1} visible={panelActive} onPublishedLoaded={rememberFixedDetail} round={{ number: selected.tools.length - roundWindow.end + index + 1, createdAt: tool.subagent?.createdAt }} />
@@ -647,8 +654,6 @@ export function SubagentsPanel({ sessionId, tools, busy = false, active: panelAc
         {referencedFiles(selected.key).length ? <div className="work-subagents__attachment-chips">{referencedFiles(selected.key).map(file => <span key={file.path} title={file.path}><FileGlyph name={file.name} size={12} />{file.name}<button type="button" aria-label={`移除引用 ${file.name}`} disabled={steerBusy || sendingKey !== null} onClick={() => { const next = new Set(memory.attachments.get(selected.key)); next.delete(file.path); memory.attachments.set(selected.key, next); redraw() }}><Icon name="close" size={12} /></button></span>)}</div> : null}
         <p id={`${followupId}-hint`} className={`work-subagents__composer-hint${(selected.active ? !pendingSteers.length : !busy && !fixedBusy) ? " work-subagents__composer-hint--quiet" : ""}`}>{pendingSteers.length ? '排队中，将在本步后加入' : selected.active ? '保留代理上下文 · Ctrl / ⌘ Enter 发送' : fixedBusy ? '此代理仍在执行，完成后可继续' : busy ? '请等待主任务结束后发送' : '保留代理上下文 · Ctrl / ⌘ Enter 继续'}</p>
         </form>
-        {followupErrorNotice.visible ? <IssueNotice compact onDismiss={followupErrorNotice.dismiss}
-          issue={presentClientIssue(followupErrorNotice.value, { operation: 'subagent-followup', intent: 'mutation', hasContent: true })} /> : null}
         {selectedMemoryError ? <div id={`${followupId}-error`} className="work-subagents__error" role="alert"><span>{selectedMemoryError}</span><DismissButton onDismiss={() => { memory.errors.delete(selected.key); redraw() }} /></div> : null}
       </div> : selectedMemoryError ? <div className="work-subagents__error" role="alert"><span>{selectedMemoryError}</span><DismissButton onDismiss={() => { memory.errors.delete(selected.key); redraw() }} /></div> : null}
       <IssueNotice compact issue={actionIssue} onDismiss={() => setActionFailure(null)}

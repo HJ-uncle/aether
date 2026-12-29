@@ -1,9 +1,10 @@
 import { spawnSync } from 'node:child_process'
-import { chmodSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { builtinModules } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import windowsHelpers from './windows-helpers.cjs'
 import { build as esbuild } from 'esbuild'
 import { createBuildManifest } from '../src/runtime/build-identity.ts'
 
@@ -14,32 +15,8 @@ const runtimeDir = path.join(outDir, 'runtime')
 const SHA256_HEX = /^[a-f0-9]{64}$/
 const THUMBPRINT_HEX = /^[A-F0-9]{40}$/
 
-const NATIVE_WINDOWS_HELPERS = [
-  {
-    id: 'command-supervisor',
-    relDir: 'core/command-jobs/assets',
-    exeName: 'command-supervisor.exe',
-    shaName: 'command-supervisor.sha256',
-    sourceName: 'command-supervisor.cs',
-    defineSymbol: '__AETHER_PACKAGED_COMMAND_SUPERVISOR_SHA256__',
-  },
-  {
-    id: 'aether-sandbox-runner',
-    relDir: 'core/command-jobs/assets',
-    exeName: 'aether-sandbox-runner.exe',
-    shaName: 'aether-sandbox-runner.sha256',
-    sourceName: 'aether-sandbox-runner.cs',
-    defineSymbol: '__AETHER_PACKAGED_SANDBOX_RUNNER_SHA256__',
-  },
-  {
-    id: 'aether-desktop-cua',
-    relDir: 'tools/desktop/assets',
-    exeName: 'aether-desktop-cua.exe',
-    shaName: 'aether-desktop-cua.sha256',
-    sourceName: 'aether-desktop-cua.cs',
-    defineSymbol: '__AETHER_PACKAGED_DESKTOP_CUA_SHA256__',
-  },
-]
+const { nativeEngineHelpers: NATIVE_WINDOWS_HELPERS, compileEngineHelper, digest, productVersion } = windowsHelpers
+const desktopVersion = process.platform === 'win32' ? productVersion() : null
 
 function readVerifiedRegularFile(filePath, label) {
   const stat = lstatSync(filePath, { throwIfNoEntry: false })
@@ -62,6 +39,7 @@ function resolveNativeWindowsHelpers() {
   const signedDirRaw = process.env.AETHER_SIGNED_NATIVE_ASSETS_DIR?.trim() || ''
   if (!signedDirRaw) {
     const resolved = NATIVE_WINDOWS_HELPERS.map(helper => {
+      if (process.platform === 'win32') return compileEngineHelper(root, outDir, helper, desktopVersion)
       const srcDir = path.join(root, 'src', helper.relDir)
       const exePath = path.join(srcDir, helper.exeName)
       const shaPath = path.join(srcDir, helper.shaName)
@@ -89,6 +67,7 @@ function resolveNativeWindowsHelpers() {
     !manifest ||
     manifest.schemaVersion !== 1 ||
     manifest.signed !== true ||
+    manifest.productVersion !== desktopVersion ||
     !manifest.publisher ||
     typeof manifest.publisher.subject !== 'string' ||
     !manifest.publisher.subject.trim() ||
@@ -111,6 +90,7 @@ function resolveNativeWindowsHelpers() {
     const shaPath = path.join(assetDir, helper.shaName)
     const sourcePath = path.join(root, 'src', helper.relDir, helper.sourceName)
     const entry = manifest.assets[relExe]
+    if (entry?.sourceSha256 !== digest(sourcePath)) throw new Error('Signed helper source changed: ' + relExe)
     const manifestSha = typeof entry?.sha256 === 'string'
       ? entry.sha256.trim().toLowerCase().replace(/^sha256:/, '')
       : ''
@@ -159,6 +139,8 @@ const EXTERNAL_RUNTIME_DEPENDENCIES = [
 
 // Optional or dev-only imports that must remain external to esbuild without being required in production node_modules.
 const OPTIONAL_EXTERNAL_IMPORTS = [
+  // Only unzipper.Open.s3_v3 loads this SDK; ExcelJS uses unzipper.Parse for XLSX streams.
+  '@aws-sdk/client-s3',
   'trash',
   'tsx',
   'bufferutil',
@@ -180,14 +162,14 @@ if (patched.error) throw patched.error
 if (patched.status !== 0) process.exit(patched.status ?? 1)
 
 const before = createBuildManifest(root)
+// Rebuild into a clean output directory so stale chunks or manifests never linger.
+rmSync(outDir, { recursive: true, force: true })
+mkdirSync(outDir, { recursive: true })
+
 const nativeHelperSelection = resolveNativeWindowsHelpers()
 const esbuildDefine = Object.fromEntries(
   nativeHelperSelection.helpers.map(helper => [helper.defineSymbol, JSON.stringify(helper.sha256)]),
 )
-
-// Rebuild into a clean output directory so stale chunks or manifests never linger.
-rmSync(outDir, { recursive: true, force: true })
-mkdirSync(outDir, { recursive: true })
 
 const esbuildResult = await esbuild({
   absWorkingDir: root,
@@ -228,8 +210,10 @@ for (const helper of nativeHelperSelection.helpers) {
   const destExe = path.join(destDir, helper.exeName)
   const destSha = path.join(destDir, helper.shaName)
   const destSrc = path.join(destDir, helper.sourceName)
-  copyFileSync(helper.exePath, destExe)
-  copyFileSync(helper.shaPath, destSha)
+  if (helper.exePath !== destExe) {
+    copyFileSync(helper.exePath, destExe)
+    copyFileSync(helper.shaPath, destSha)
+  }
   copyFileSync(helper.sourcePath, destSrc)
   const copiedExeSha = createHash('sha256').update(readFileSync(destExe)).digest('hex')
   const copiedFileSha = readSha256DigestFile(destSha, helper.shaName)
@@ -334,6 +318,7 @@ const bundleManifest = {
   },
   nativeAssets: {
     signed: nativeHelperSelection.signed,
+    ...(desktopVersion ? { productVersion: desktopVersion } : {}),
     ...(nativeHelperSelection.publisher ? { publisher: nativeHelperSelection.publisher } : {}),
     files: Object.fromEntries(
       nativeHelperSelection.helpers.map(helper => [helper.relExe, { sha256: `sha256:${helper.sha256}` }]),

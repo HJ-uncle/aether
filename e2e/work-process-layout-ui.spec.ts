@@ -1043,11 +1043,11 @@ test.describe.serial('Work 展开过程阅读', () => {
     const group = viewport().locator(`[data-process-section="tool:${editId}"]`)
     const summary = group.locator('.work-process-section__toggle')
 
-    // 1. Streaming toolArgs (preparing edits) -> collapsed header shows 「正在准备修改」 + indeterminate meter.
+    // 1. Streaming toolArgs (preparing edits) -> collapsed header keeps text only; tool row shows preparing meter.
     publish({ toolStart: { id: editId, name: 'edit_file' } })
     publish({ toolArgs: { id: editId, name: 'edit_file', args: '{"files":[{"path":"src/a.ts"}' } })
     await expect(summary).toContainText('正在准备修改')
-    await expect(summary.locator('.work-progress-meter[data-progress-kind="preparing"]')).toBeVisible()
+    await expect(summary.locator('.work-progress-meter')).toHaveCount(0)
 
     // Expand tool group to check inline CompactToolRow during preparation.
     await summary.click()
@@ -1065,18 +1065,16 @@ test.describe.serial('Work 展开过程阅读', () => {
     publish({ fileBatchProgress: { toolCallId: editId, processed: 2, total: 4 } })
     await expect(editRow.locator('.logline__status')).toHaveText('已处理 2/4')
     await expect(summary).toContainText('已处理 2/4')
-    await expect(summary.locator('.work-progress-meter[data-progress-kind="determinate"]')).toHaveAttribute('data-progress-processed', '2')
+    await expect(summary.locator('.work-progress-meter')).toHaveCount(0)
 
-    // Type a draft so the docked run status bar appears with accessible role="progressbar".
+    // Type a draft so the docked run status bar appears with text progress only (no outer bar).
     const composer = conversation().locator('[contenteditable="true"]').first()
     await composer.click()
     await page.keyboard.type('检查进度栏')
     const dockedBar = page.locator('.work-run-status--docked')
     await expect(dockedBar).toBeVisible()
     await expect(dockedBar.locator('.work-run-status__detail')).toContainText('已处理 2/4')
-    const progressbar = dockedBar.getByRole('progressbar', { name: '已处理 2/4' })
-    await expect(progressbar).toHaveAttribute('aria-valuenow', '2')
-    await expect(progressbar).toHaveAttribute('aria-valuemax', '4')
+    await expect(dockedBar.locator('.work-progress-meter')).toHaveCount(0)
 
     for (const appearance of ['light', 'dark'] as const) {
       await page.locator('html').evaluate((el, value) => el.setAttribute('data-appearance', value), appearance)
@@ -1093,12 +1091,12 @@ test.describe.serial('Work 展开过程阅读', () => {
     publish({ toolEnd: { id: editId, name: 'edit_file', output: JSON.stringify({ batch: true, batchStatus: 'all_succeeded', files: batchFiles.map(f => ({ path: f.path, success: true })) }), success: true } })
     await expect(editRow.locator('.work-progress-meter')).toHaveCount(0)
 
-    // 3. Unknown-total query (grep) -> indeterminate bar, never fake percentage.
+    // 3. Unknown-total query (grep) -> indeterminate bar on tool row only, never fake percentage.
     publish({ toolStart: { id: queryId, name: 'grep', args: { pattern: 'sessionToolProgress' } } })
     const queryRow = receipt(live, 61)
     await expect(queryRow.locator('.logline__status')).toHaveText('查找中')
     await expect(queryRow.locator('.work-progress-meter[data-progress-kind="indeterminate"]')).toBeVisible()
-    await expect(summary.locator('.work-progress-meter[data-progress-kind="indeterminate"]')).toBeVisible()
+    await expect(summary.locator('.work-progress-meter')).toHaveCount(0)
     await expect(queryRow).not.toContainText('%')
 
     publish({ toolEnd: { id: queryId, name: 'grep', output: 'Found 3 matches', success: true } })

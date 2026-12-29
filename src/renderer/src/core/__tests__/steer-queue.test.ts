@@ -16,6 +16,10 @@ import {
   subscribeSteerQueue
 } from '../engine/steer-queue'
 
+function acceptSteer({ body }: { body: { clientMessageId: string; expectedRunId: string } }) {
+  return { ok: true, code: 200, message: 'ok', data: { queued: true, runId: body.expectedRunId, clientMessageId: body.clientMessageId } }
+}
+
 afterEach(() => {
   requestMock.mockReset()
   clearSessionSteers('child-session-1')
@@ -31,7 +35,7 @@ test('getPendingSteers returns a reference-stable empty snapshot for empty or mi
 })
 
 test('getPendingSteers keeps snapshot identity stable between mutations and returns to empty constant when cleared', async () => {
-  requestMock.mockResolvedValue({ ok: true, code: 200, message: 'ok', data: null })
+  requestMock.mockImplementation(acceptSteer)
   const empty = getPendingSteers('')
   const notifications: number[] = []
   const unsubscribe = subscribeSteerQueue(() => notifications.push(Date.now()))
@@ -61,8 +65,37 @@ test('getPendingSteers keeps snapshot identity stable between mutations and retu
   }
 })
 
+const steer = { sessionId: 'child-session-1', runId: 'run-1', message: '继续检查' }
+
+test.each([
+  [{ code: 404, data: { code: 'NO_ACTIVE_RUN' } }, 'not_active', '本轮已结束'],
+  [{ code: 404, message: 'NO_ACTIVE_RUN' }, 'not_active', '本轮已结束'],
+  [{ code: 409, data: { code: 'RUN_MISMATCH' } }, 'failed', '任务轮次已变化'],
+  [{ code: 409, message: 'RUN_MISMATCH' }, 'failed', '任务轮次已变化'],
+  [{ code: 404, message: 'Route missing' }, 'failed', '检查任务状态'],
+  [{ code: 409, message: 'Conflict' }, 'failed', '原文已保留'],
+  [{ code: 409, localFailure: 'remote_unsupported' }, 'failed', '不支持运行中补充'],
+  [{ code: 409, localFailure: 'target_changed' }, 'failed', '连接已变化'],
+  [{ code: 408 }, 'failed', '暂未确认'],
+  [{ code: 503 }, 'failed', '暂未确认'],
+  [{ ok: true, code: 200, data: { queued: true, clientMessageId: 'other' } }, 'failed', '暂未确认']
+] as const)('only explicit run errors describe task state: %j', async (response, outcome, hint) => {
+  requestMock.mockResolvedValue(response)
+  expect(await sendSteer(steer)).toMatchObject({ outcome, error: expect.stringContaining(hint) })
+  expect(getPendingSteers(steer.sessionId)).toHaveLength(0)
+  expect(requestMock).toHaveBeenCalledTimes(1)
+})
+
+test('a dropped response clears only its own pending entry and does not retry', async () => {
+  requestMock.mockImplementationOnce(acceptSteer).mockRejectedValueOnce(new Error('IPC error'))
+  const first = await sendSteer(steer)
+  expect(await sendSteer(steer)).toMatchObject({ outcome: 'failed', error: expect.stringContaining('暂未确认') })
+  expect(requestMock).toHaveBeenCalledTimes(2)
+  expect(getPendingSteers(steer.sessionId)).toMatchObject([{ clientMessageId: first.outcome === 'queued' && first.clientMessageId }])
+})
+
 test('sendSteer serializes attachments using workspace path as name and filename as displayName', async () => {
-  requestMock.mockResolvedValue({ ok: true, code: 200, message: 'ok', data: null })
+  requestMock.mockImplementation(acceptSteer)
 
   const result = await sendSteer({
     sessionId: 'child-session-1',

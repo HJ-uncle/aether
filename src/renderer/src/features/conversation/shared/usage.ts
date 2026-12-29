@@ -31,12 +31,20 @@ export interface UsageFrame {
   builtinToolsTokens?: number
   mcpToolsTokens?: number
   toolResultsTokens?: number
+  userInputTokens?: number
   /** 缓存是输入的复用情况，与提示词构成是不同维度，不额外计入总用量。 */
   cacheHitTokens?: number
   cacheMissTokens?: number
   /** 输出细分（属于「输出」组） */
   reasoningTokens?: number
 }
+
+export const BILLING_KEYS = [
+  'promptTokens', 'completionTokens', 'totalTokens',
+  'systemPromptTokens', 'systemToolsTokens', 'messagesTokens', 'skillTokens', 'ragTokens', 'builtinToolsTokens',
+  'mcpToolsTokens', 'toolResultsTokens', 'userInputTokens', 'cacheHitTokens',
+  'cacheMissTokens', 'reasoningTokens'
+] as const
 
 export interface UsageDetailBreakdownItem {
   label: string
@@ -297,7 +305,8 @@ export function sumUsage(messages: ChatMessage[]): UsageTotal {
     }
 
     const frame = asUsageFrame(message.usage)
-    if (!frame) continue
+    // 请求开始时只有上下文快照，不是缺少输入量的账单。等计数到达再更新占比。
+    if (!frame || !BILLING_KEYS.some(key => frame[key] !== undefined)) continue
 
     display.frames += 1
     const reportedHit = Math.max(0, frame.cacheHitTokens ?? 0)

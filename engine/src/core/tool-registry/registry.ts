@@ -69,6 +69,10 @@ export class ToolRegistry implements IToolRegistry {
     return loadModelTools(this.listForModel(), this.loadedModelTools, names)
   }
 
+  loadedModelToolNames(): string[] {
+    return [...this.loadedModelTools]
+  }
+
   hasModelToolLoader(): boolean { return this.tools.get('load_tools') === loadToolsTool }
 
   supportsHistoryProjection(name: string): boolean {

@@ -53,19 +53,11 @@ function StatusIcon({ status }: { status: keyof typeof LABEL_KEYS }) {
   </span>
 }
 
-const PRIORITY_KEYS = {
-  low: 'conversation.core.todo.priority.low',
-  medium: 'conversation.core.todo.priority.medium',
-  high: 'conversation.core.todo.priority.high'
-} as const
-
 function Notes({ todo }: { todo: EngineTodo }) {
   const translate = useT()
   const description = todo.description?.trim()
-  const priorityKey = PRIORITY_KEYS[todo.priority]
   return <>
     {description && description !== todo.title ? <div>{description}</div> : null}
-    {priorityKey && <div>{translate('conversation.core.todo.priorityLabel', { priority: translate(priorityKey) })}</div>}
     {todo.progressText?.trim() && <div>{translate('conversation.core.todo.progressLabel', { text: todo.progressText })}</div>}
     {todo.resultText?.trim() && <div>{translate('conversation.core.todo.resultLabel', { text: todo.resultText })}</div>}
   </>

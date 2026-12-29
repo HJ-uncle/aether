@@ -835,9 +835,8 @@ function ComposerView({
     DEFAULT_CONTEXT_WINDOW_BUDGET
   )
   const attachmentSignature = (files: readonly ChatAttachment[]): string => files.map(file => `${file.path}\u0000${file.attachmentId ?? ''}`).join('\n')
-  const taskActiveRef = useRef(taskActive)
-  taskActiveRef.current = taskActive
-  const resolveRootFollowup = (operation: () => ReturnType<typeof rootFollowup.submit>, sentMessage: string, sentAttachments: readonly ChatAttachment[] = [], fallbackToQueue = false): void => {
+  const resolveRootFollowup = (sentMessage: string, sentAttachments: readonly ChatAttachment[]): void => {
+    const sentQuotes = quotedSnippetsRef.current
     const sessionId = controller.activeTask?.id
     if (!sessionId) return
     const source = getEngineSource(), original = getSessionDraft(controller.draftSource, sessionId), revision = draftRevisionRef.current
@@ -846,30 +845,15 @@ function ComposerView({
     try {
       const originalAttachments = controller.attachmentsForMentions(original.mentions)
       sameDraft = !original.mediaTurnDraft && attachmentSignature(originalAttachments) === attachmentSignature(sentAttachments) &&
-        rootFollowupMessage(original.text, original.mentions, originalAttachments, resourceChangePending, rootFollowup.attachmentsSupported) === sentMessage
+        rootFollowupMessage(composePromptWithQuotes(sentQuotes, original.text), original.mentions, originalAttachments, resourceChangePending, rootFollowup.attachmentsSupported) === sentMessage
     } catch { /* Keep later attachment edits. */ }
     flushSessionDrafts(controller.draftSource)
-    void operation().then(result => {
+    void rootFollowup.submit(sentMessage, sentAttachments).then(result => {
       if (!sameDraft || source !== getEngineSource() || taskLiveRef.current !== sessionId || draftRevisionRef.current !== revision
         || getSessionDraft(controller.draftSource, sessionId) !== original) return
-      if (result.outcome !== 'queued') {
-        if (!fallbackToQueue || result.outcome !== 'not_active') return
-        rootFollowup.clearError()
-        const shouldQueue = taskActiveRef.current || controller.nextTurnQueue.pendingCount > 0
-        if (shouldQueue) setQueuingDraft(true)
-        else setSendingDraft(true)
-        void (shouldQueue
-          ? controller.enqueueNextTurn(original.text, original.mentions, revision)
-          : controller.send(original.text, original.mentions)
-        ).catch((cause: unknown) => {
-          reportError(cause)
-          toast.error(t('composer.status.submitUnconfirmed'))
-        }).finally(() => {
-          if (shouldQueue) setQueuingDraft(false)
-          else setSendingDraft(false)
-        })
-        return
-      }
+      // An immediate follow-up never authorizes starting or queuing a different turn.
+      if (result.outcome !== 'queued') return
+      if (sentQuotes.length) setScopedQuotes(prev => prev.filter(item => !sentQuotes.includes(item)))
       controller.consumeDraftResources(original, sentResources)
       // The immediate channel consumes the same attachment cards a deferred send would.
       for (const file of sentAttachments) controller.removeAttachment(file.path)
@@ -1007,11 +991,11 @@ function ComposerView({
       catch (cause) { reportError(cause); return }
       recordPromptHistory(historyScopeKey, draft || outgoing)
       historyNavRef.current = INITIAL_PROMPT_HISTORY_NAV
-      setScopedQuotes(() => [])
-      resolveRootFollowup(() => rootFollowup.submit(message, sendingAttachments), message, sendingAttachments, true)
+      resolveRootFollowup(message, sendingAttachments)
       return
     }
     if (mentionQuery !== null || resourceQuery !== null || (!hasPrompt && !hasQuote && !referencedAttachments.length) || !controller.ready) return
+    if (rootFollowup.error) rootFollowup.clearError()
     const outgoingDraft = composePromptWithQuotes(quotedSnippetsRef.current, draft)
     recordPromptHistory(historyScopeKey, draft || outgoingDraft)
     historyNavRef.current = INITIAL_PROMPT_HISTORY_NAV

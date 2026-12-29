@@ -452,25 +452,10 @@ async function main() {
     fs.copyFileSync(shellAssetSrc, shellAssetDst)
   }
 
-  // Preserve already-built (including signed) native helpers copied from dist-bundle/ or dist/.
-  // Only fall back to src/ when an asset is missing, and verify every packaged helper against its .sha256 and bundle-manifest.
-  const nativeHelperSpecs = [
-    { relDir: 'core/command-jobs/assets', exeName: 'command-supervisor.exe', shaName: 'command-supervisor.sha256', srcName: 'command-supervisor.cs' },
-    { relDir: 'core/command-jobs/assets', exeName: 'aether-sandbox-runner.exe', shaName: 'aether-sandbox-runner.sha256', srcName: 'aether-sandbox-runner.cs' },
-    { relDir: 'tools/desktop/assets', exeName: 'aether-desktop-cua.exe', shaName: 'aether-desktop-cua.sha256', srcName: 'aether-desktop-cua.cs' },
-  ]
-  for (const spec of nativeHelperSpecs) {
-    const dstDir = path.join(binDistDir, ...spec.relDir.split('/'))
-    fs.mkdirSync(dstDir, { recursive: true })
-    for (const assetName of [spec.exeName, spec.shaName, spec.srcName]) {
-      const dstPath = path.join(dstDir, assetName)
-      if (!fs.existsSync(dstPath)) {
-        const srcPath = path.join(agentEngineRoot, 'src', ...spec.relDir.split('/'), assetName)
-        if (fs.existsSync(srcPath)) {
-          fs.copyFileSync(srcPath, dstPath)
-        }
-      }
-    }
+  // Never replace a missing build output with a prebuilt binary from src/.
+  const { nativeEngineHelpers } = require('../../scripts/windows-helpers.cjs')
+  for (const spec of nativeEngineHelpers) {
+    const dstDir = path.join(binDistDir, spec.relDir)
     const exePath = path.join(dstDir, spec.exeName)
     const shaPath = path.join(dstDir, spec.shaName)
     if (!fs.existsSync(exePath) || !fs.existsSync(shaPath)) {

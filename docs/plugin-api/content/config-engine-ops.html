@@ -148,7 +148,7 @@
     </tr>
     <tr>
       <td class="nowrap">诊断摘要与日志目录</td>
-      <td>通过顶部菜单<strong>「帮助 → 复制脱敏诊断摘要」</strong>（或「帮助 → 关于 Aether」弹窗内「复制诊断摘要」）一键复制系统、引擎与运行状态摘要（不含账号、本地路径、服务地址与凭据）；打开日志文件请点<strong>「帮助 → 打开本机日志目录」</strong></td>
+      <td>在<strong>「帮助 → 故障排查」</strong>中，选「查看诊断信息」可先核对系统、引擎与运行状态，再复制摘要；也可直接选「复制诊断摘要」，不会打开弹窗。摘要不含账号、本地路径、服务地址与凭据。需要查看日志时，选同一子菜单中的「打开日志目录」。</td>
     </tr>
   </tbody>
 </table>
@@ -159,7 +159,8 @@
 <ul>
   <li><strong>审计归档与历史维护</strong>：审计默认保留放行记录 <strong>30 天</strong>、重要决策 <strong>180 天</strong>并每小时按批（250 条 / 4 MiB）压缩归档；<code>HISTORY_MAINTENANCE_*</code> 负责 SQLite 终端协作记录的定期压缩维护（30 秒延迟、每小时 16 条 / 8 MiB），而 <code>aether-history-cold</code> v1 为离线 Gzip + SHA-256 冷归档格式，用于手动封存已切分的 <code>.jsonl.*.bak</code> 备份文件（无后台定时任务），变量见 <a href="config-env-cli.html#env-maintenance-tools">维护与归档变量</a>。</li>
   <li><strong>命令策略维护</strong>：全局策略编辑与项目级 <code>.ae/rules/*.json</code> 自检排查详见 <a href="config-security.html#policy-rules">全局策略与项目级规则</a>。</li>
-  <li><strong>文档中心</strong>：从「帮助 → 打开文档中心」访问公开文档。桌面端通过仅监听本机回环地址的静态文档服务在系统浏览器中打开，不启动引擎、不读取账户数据，也不需要联网或安装额外服务。</li>
+  <li><strong>项目仓库</strong>：点击「关于 Aether」弹窗中的「GitHub」，或选择「帮助 → 打开 GitHub 仓库」，即可在系统默认浏览器中访问 Aether 的项目主页。此操作需要联网。</li>
+  <li><strong>文档中心</strong>：从「帮助 → 打开 Aether 文档」访问公开文档。桌面端通过仅监听本机回环地址的静态文档服务在系统浏览器中打开，不启动引擎、不读取账户数据，也不需要联网或安装额外服务。</li>
 </ul>
 
 <h3 id="admin-cli-summary">离线运维命令组（admin-cli）</h3>

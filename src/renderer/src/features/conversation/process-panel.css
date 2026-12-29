@@ -159,10 +159,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.work-process-section__progress {
-  flex: 0 0 44px;
-  width: 44px;
-}
 .work-process-section__count {
   display: inline-flex;
   align-items: center;
