@@ -531,7 +531,8 @@ export async function executeSubagent(rawArgs: unknown, ctx: AgentContext, optio
           reasoningEffort: resolved.reasoningEffort,
           thinkingConfig: resolved.thinkingConfig,
           responseThinkingField: resolved.responseThinkingField,
-          systemPrompt: [systemPrompt, skillsPrompt, resourcePrompt, projectContext, officePrompt].filter(Boolean).join('\n\n'),
+          systemPrompt: [systemPrompt, skillsPrompt, resourcePrompt, projectContext].filter(Boolean).join('\n\n'),
+          requestContext: officePrompt.trim() || undefined,
         })
         // run accepts one content value. Status, tools and usage travel through the observer, never text parsing.
         for await (const _chunk of strategy.run(snapshot.continuationMode === 'continue' ? null : task, child)) { /* parent prose remains separate from child events */ }

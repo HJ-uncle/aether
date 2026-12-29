@@ -634,6 +634,8 @@ export function finishTool(previous: ToolActivity, raw: unknown): ToolActivity {
     liveOutputTruncated: _liveOutputTruncated,
     liveOutputDroppedBytes: _liveOutputDroppedBytes,
     liveOutputPty: _liveOutputPty,
+    batchProgress: _batchProgress,
+    preparingArgs: _preparingArgs,
     guardianReview,
     ...rest
   } = previous

@@ -85,6 +85,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     concurrency:
       group: publish-release-${{ github.ref }}
       cancel-in-progress: false
@@ -94,12 +96,62 @@ jobs:
         with:
           path: release-assets
           merge-multiple: true
+          digest-mismatch: error
 
-      - name: Verify downloaded artifacts
+      - name: Verify downloaded artifacts and generate SHA256SUMS.txt
+        shell: bash
         run: |
+          set -euo pipefail
+          shopt -s nullglob
           ls -lh release-assets
-          compgen -G "release-assets/*.exe" > /dev/null
-          compgen -G "release-assets/*.dmg" > /dev/null
+
+          if [ -e release-assets/SHA256SUMS.txt ] || [ -L release-assets/SHA256SUMS.txt ]; then
+            echo "::error::Unexpected pre-existing release-assets/SHA256SUMS.txt" >&2
+            exit 1
+          fi
+
+          exe_files=(release-assets/*.exe)
+          dmg_files=(release-assets/*.dmg)
+          if [ "${#exe_files[@]}" -eq 0 ] || [ "${#dmg_files[@]}" -eq 0 ]; then
+            echo "::error::Missing required Windows (.exe) or macOS (.dmg) release artifact" >&2
+            exit 1
+          fi
+
+          (
+            cd release-assets
+            raw_names=()
+            for entry in *; do
+              if [ -L "$entry" ] || [ ! -f "$entry" ]; then
+                echo "::error::Unexpected non-regular entry in release-assets: $entry" >&2
+                exit 1
+              fi
+              if [ ! -s "$entry" ]; then
+                echo "::error::Empty release artifact: $entry" >&2
+                exit 1
+              fi
+              if [[ "$entry" == *$'\n'* || "$entry" == *$'\r'* || "$entry" == *'\\'* || "$entry" == *'/'* ]]; then
+                echo "::error::Unsupported character in release artifact name: $entry" >&2
+                exit 1
+              fi
+              raw_names+=("$entry")
+            done
+
+            if [ "${#raw_names[@]}" -eq 0 ]; then
+              echo "::error::No release artifacts found in release-assets" >&2
+              exit 1
+            fi
+
+            sorted_output="$(printf '%s\n' "${raw_names[@]}" | LC_ALL=C sort)"
+            mapfile -t asset_names <<< "$sorted_output"
+            LC_ALL=C sha256sum -- "${asset_names[@]}" > SHA256SUMS.txt
+            LC_ALL=C sha256sum -c --strict SHA256SUMS.txt
+            line_count="$(wc -l < SHA256SUMS.txt | tr -d '[:space:]')"
+            if [ "$line_count" -ne "${#asset_names[@]}" ]; then
+              echo "::error::SHA256SUMS.txt line count mismatch ($line_count != ${#asset_names[@]})" >&2
+              exit 1
+            fi
+          )
+          cat release-assets/SHA256SUMS.txt
 
       - name: Check for conflicting published release
         env:
@@ -127,6 +179,12 @@ jobs:
             exit 1
           fi
 
+      - name: Attest build provenance
+        id: attest
+        uses: actions/attest@v4
+        with:
+          subject-path: release-assets/*
+
       - name: Publish to GitHub Release
         id: release
         uses: softprops/action-gh-release@v3
@@ -134,17 +192,42 @@ jobs:
           files: release-assets/*
           fail_on_unmatched_files: true
           generate_release_notes: true
+          body: |
+            ### 安装包校验（未签名开源构建）
+
+            当前 GitHub Releases 自动构建的 Windows（`.exe`）与 macOS（`.dmg`）安装包未附加商业代码签名，安装时可能出现系统安全提示。下载后请先核对同页的 `SHA256SUMS.txt`，也可用 GitHub CLI 核对官方构建来源证明：
+
+            ```bash
+            gh attestation verify <安装包文件名> --repo ${{ github.repository }}
+            ```
 
       - name: Verify published release assets
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           TAG_NAME: ${{ github.ref_name }}
+          ATTESTATION_ID: ${{ steps.attest.outputs.attestation-id }}
         run: |
+          set -euo pipefail
+          if [ -z "$ATTESTATION_ID" ]; then
+            echo "::error::Missing attestation-id from actions/attest" >&2
+            exit 1
+          fi
           release_json="$(gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft,url,assets)"
-          printf '%s\n' "$release_json" | jq '{url, isDraft, assets: [.assets[] | {name, size}]}'
+          printf '%s\n' "$release_json" | jq '{url, isDraft, attestationId: env.ATTESTATION_ID, assets: [.assets[] | {name, size, digest}]}'
           printf '%s' "$release_json" | jq -e '
             .isDraft == false and
             ([.assets[] | select((.name | endswith(".exe")) and .size > 0)] | length > 0) and
-            ([.assets[] | select((.name | endswith(".dmg")) and .size > 0)] | length > 0)
+            ([.assets[] | select((.name | endswith(".dmg")) and .size > 0)] | length > 0) and
+            ([.assets[] | select(.name == "SHA256SUMS.txt" and .size > 0)] | length == 1)
           ' > /dev/null
+          while IFS= read -r line; do
+            [ -n "$line" ] || continue
+            digest="${line%% *}"
+            rest="${line#* }"
+            asset_name="${rest#[ *]}"
+            printf '%s' "$release_json" | jq -e --arg name "$asset_name" --arg digest "sha256:$digest" '
+              [.assets[] | select(.name == $name and .size > 0 and (.digest == null or .digest == "" or .digest == $digest))] | length == 1
+            ' > /dev/null
+          done < release-assets/SHA256SUMS.txt

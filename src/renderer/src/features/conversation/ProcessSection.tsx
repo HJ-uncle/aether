@@ -8,6 +8,7 @@ import { ProcessPanel } from './ProcessPanel'
 import { stageText, toolFeedback, type Stage } from './SessionRunFeedback'
 import type { ProcessSection as Section } from './process-sections'
 import { sessionActivityState } from './inline-activity-state'
+import { ToolProgressMeter } from './shared/ToolProgressMeter'
 
 export function ProcessSection({
   section, memoryKey, running, stage, thinking, showThinking, isLatest = false, workspacePath, revealTool,
@@ -38,8 +39,10 @@ export function ProcessSection({
   ).findLast(tool => ['running', 'waiting'].includes(sessionActivityState(tool))) : undefined
   const sectionRunning = running && (Boolean(activeTool) || isLatest)
   const showRunningIndicator = sectionRunning && !(quietRunning && (!activeTool || activeTool.name === 'generate_image'))
-  const runningText = shared ? stageText(shared) : activeTool ? stageText(toolFeedback(activeTool, workspacePath))
+  const activeStage = shared ?? (activeTool ? toolFeedback(activeTool, workspacePath) : undefined)
+  const runningText = activeStage ? stageText(activeStage)
     : thinking ? t('conversation.core.timeline.thinking') : t('conversation.core.processSection.processing')
+  const runningProgress = activeStage?.phase === 'tool' ? activeStage.progress : undefined
   const visible = collapsible || showThinking && section.thinkingCount > 0
   const consumedReveal = useRef<number | undefined>(undefined)
   const pendingJump = useRef<'first' | 'latest' | null>(null)
@@ -123,6 +126,7 @@ export function ProcessSection({
         <>
           {shared?.phase === 'waiting' ? <Icon name={shared.icon} size={12} /> : <Spinner size={12} variant="bars" />}
           <span className="work-process-section__running" title={runningText} aria-hidden="true">{runningText}</span>
+          {runningProgress ? <ToolProgressMeter progress={runningProgress} className="work-process-section__progress" decorative /> : null}
         </>
       ) : (
         <>

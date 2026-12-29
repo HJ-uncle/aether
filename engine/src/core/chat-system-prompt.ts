@@ -24,13 +24,14 @@ export interface ChatSystemPromptParts {
 
 export function buildChatSystemPrompts(parts: ChatSystemPromptParts): { fullSystemPrompt: string; pureSystemPrompt: string; requestContext: string } {
   const suffix = '\n\n' + [
-    '当前模型：' + parts.modelName + '。', buildMemoryPolicyGuidance(parts.memoryScopes, parts.memoryPolicy), PROJECT_INSTRUCTION_READ_GUIDANCE, parts.download, parts.codegraph, parts.mediaTools, parts.mode, parts.office,
+    '当前模型：' + parts.modelName + '。', buildMemoryPolicyGuidance(parts.memoryScopes, parts.memoryPolicy), PROJECT_INSTRUCTION_READ_GUIDANCE, parts.download, parts.codegraph, parts.mediaTools, parts.mode,
   ].filter(Boolean).join('\n\n')
   const staticSystemPrompt = parts.base + suffix
   const requestContext = [
     buildMemoryRequestContext(parts.memory, parts.inlineMemories, parts.contextWindow),
     parts.rag?.trim(),
     parts.attachments?.trim(),
+    parts.office?.trim(),
   ].filter(Boolean).join('\n\n')
   return {
     fullSystemPrompt: staticSystemPrompt,

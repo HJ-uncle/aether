@@ -12,7 +12,7 @@ const succeeded = (output = 'new evidence'): ToolResult => ({success:true,status
 const read = (line: number): ToolCall => ({id:String(line),name:'read_file',args:{path:'PRIVATE_SOURCE',start_line:line,end_line:line}})
 
 describe('periodic workflow review without manufacturing no-progress failures', () => {
-  it('retains exploration focus through varying reads at the 33 and 64 operation boundaries', () => {
+  it('fires periodic focus review once at each 32-operation boundary without pinning later steps', () => {
     const tracker=new ToolProgressTracker(()=> 'readonly')
     for(let index=1;index<=31;index++) {expect(tracker.observe([read(index)],[succeeded()])).toBe(0);expect(tracker.workflowReviewPrompt()).toBeUndefined()}
     expect(tracker.observe([read(32),read(33)],[succeeded(),succeeded()])).toBe(0)
@@ -20,21 +20,23 @@ describe('periodic workflow review without manufacturing no-progress failures', 
     expect(tracker.recoveryPrompt()).toBeUndefined()
     for(let index=0;index<3;index++)expect(tracker.workflowReviewPrompt()).toBe(WORKFLOW_REVIEW_PROMPT)
     tracker.markWorkflowReviewDispatched()
-    expect(tracker.workflowReviewPrompt()).toBe(WORKFLOW_REVIEW_PROMPT)
+    expect(tracker.workflowReviewPrompt()).toBeUndefined()
     for(let index=34;index<=64;index++) {
       expect(tracker.observe([read(index)],[succeeded()])).toBe(0)
       expect(tracker.hasCompletedProgress()).toBe(true)
       expect(tracker.recoveryPrompt()).toBeUndefined()
-      expect(tracker.workflowReviewPrompt()).toBe(WORKFLOW_REVIEW_PROMPT)
+      expect(tracker.workflowReviewPrompt()).toBe(index === 64 ? WORKFLOW_REVIEW_PROMPT : undefined)
       tracker.markWorkflowReviewDispatched()
     }
+    expect(tracker.workflowReviewPrompt()).toBeUndefined()
   })
 
 
-  it('keeps dispatched focus through actions and later read evidence in the same turn', () => {
+  it('clears dispatched review and only counts substantive operations toward the next 32-op boundary', () => {
     const tracker=new ToolProgressTracker(call=>call.name==='read_file'?'readonly':call.name==='unknown_mode'?undefined:'serial')
     for(let index=1;index<=32;index++)tracker.observe([read(index)],[succeeded()])
     tracker.markWorkflowReviewDispatched()
+    expect(tracker.workflowReviewPrompt()).toBeUndefined()
     const excluded:Array<{call:ToolCall,result:ToolResult}>= [
       ...['plan_update','todo_list','todo_create','todo_update','todo_delete'].map(name=>({call:{...read(100),name},result:succeeded()})),
       {call:{...read(101),name:'command_output'},result:{...succeeded(),metadata:{commandJob:{status:'running'}}}},
@@ -42,22 +44,26 @@ describe('periodic workflow review without manufacturing no-progress failures', 
       {call:{...read(103),name:'write_file'},result:{success:false,status:'cancelled',output:'cancelled'}},
       {call:{...read(104),name:'write_file'},result:{success:false,status:'interrupted',output:'interrupted'}},
       {call:{...read(105),name:'write_file'},result:{success:false,status:'failed',output:'temporary timeout',metadata:{retryable:true}}},
+      // The 3 items below ARE substantive (permanent failure, unknown_mode success, read_file success = 3 ops)
       {call:{...read(106),name:'write_file'},result:{success:false,status:'failed',output:'invalid input'}},
       {call:{...read(107),name:'unknown_mode'},result:succeeded()},
       {call:read(108),result:succeeded()},
     ]
     for(const {call,result} of excluded) {
       tracker.observe([call],[result])
+      expect(tracker.workflowReviewPrompt()).toBeUndefined()
       tracker.markWorkflowReviewDispatched()
-      expect(tracker.workflowReviewPrompt()).toBe(WORKFLOW_REVIEW_PROMPT)
     }
+    // 4th substantive op
     tracker.observe([{...read(109),name:'write_file'}],[succeeded('written')])
-    expect(tracker.workflowReviewPrompt()).toBe(WORKFLOW_REVIEW_PROMPT)
-    for(let index=110;index<141;index++) {
+    expect(tracker.workflowReviewPrompt()).toBeUndefined()
+    // 27 more substantive ops -> total 31 (still below 32)
+    for(let index=110;index<137;index++) {
       expect(tracker.observe([read(index)],[succeeded()])).toBe(0)
-      expect(tracker.workflowReviewPrompt()).toBe(WORKFLOW_REVIEW_PROMPT)
+      expect(tracker.workflowReviewPrompt()).toBeUndefined()
     }
-    expect(tracker.observe([read(141)],[succeeded()])).toBe(0)
+    // 32nd substantive op rearms the periodic review once
+    expect(tracker.observe([read(137)],[succeeded()])).toBe(0)
     expect(tracker.workflowReviewPrompt()).toBe(WORKFLOW_REVIEW_PROMPT)
   })
 
@@ -66,65 +72,76 @@ describe('periodic workflow review without manufacturing no-progress failures', 
     ...['done','failed','cancelled'].map(status=>({name:'task_status',result:succeeded(JSON.stringify({status}))})),
     ...['succeeded','failed','cancelled'].map(status=>({name:'command_output',result:{...succeeded('terminal command output'),metadata:{commandJob:{status}}}})),
     {name:'task_list',result:succeeded('[]')},
-  ])('keeps focus after a successful $name query regardless of the observed terminal state',({name,result})=>{
+  ])('clears after dispatch and tracks progress across a successful $name query regardless of terminal state',({name,result})=>{
     // The registry serializes task queries; serialization alone is not a mutation.
     const tracker=new ToolProgressTracker(call=>call.name==='read_file'?'readonly':'serial')
     for(let index=1;index<=32;index++)tracker.observe([read(index)],[succeeded()])
+    expect(tracker.workflowReviewPrompt()).toBe(WORKFLOW_REVIEW_PROMPT)
     tracker.markWorkflowReviewDispatched()
     expect(tracker.observe([{...read(100),name,args:{taskId:'task'}}],[result])).toBe(0)
     expect(tracker.hasCompletedProgress()).toBe(true)
-    expect(tracker.workflowReviewPrompt()).toBe(WORKFLOW_REVIEW_PROMPT)
+    expect(tracker.workflowReviewPrompt()).toBeUndefined()
     tracker.markWorkflowReviewDispatched()
     expect(tracker.observe([read(101)],[succeeded()])).toBe(0)
-    expect(tracker.workflowReviewPrompt()).toBe(WORKFLOW_REVIEW_PROMPT)
+    expect(tracker.workflowReviewPrompt()).toBeUndefined()
   })
 
-  it.each(['write_file','edit_file','execute_cmd','subagent'])('retains focus after a successful permitted %s action',name=>{
+  it.each(['write_file','edit_file','execute_cmd','subagent'])('clears after dispatch and keeps progress accounting after a successful permitted %s action',name=>{
     const tracker=new ToolProgressTracker(call=>call.name==='read_file'?'readonly':'serial')
     for(let index=1;index<=32;index++)tracker.observe([read(index)],[succeeded()])
+    expect(tracker.workflowReviewPrompt()).toBe(WORKFLOW_REVIEW_PROMPT)
     tracker.markWorkflowReviewDispatched()
-    expect(tracker.workflowReviewPrompt()).toBe(WORKFLOW_REVIEW_PROMPT)
+    expect(tracker.workflowReviewPrompt()).toBeUndefined()
     expect(tracker.observe([{...read(100),name}],[succeeded('completed authorized action')])).toBe(0)
-    expect(tracker.workflowReviewPrompt()).toBe(WORKFLOW_REVIEW_PROMPT)
+    expect(tracker.workflowReviewPrompt()).toBeUndefined()
     expect(tracker.hasCompletedProgress()).toBe(true)
   })
 
 
-  it('retains focus across 500 identical successful diagnostic commands without a new stop condition', () => {
+  it('fires periodically across 500 identical successful diagnostic commands without a new stop condition', () => {
     vi.stubEnv('MAX_CONSECUTIVE_FAILURES', undefined)
     const tracker = new ToolProgressTracker(call => call.name === 'read_file' ? 'readonly' : 'serial')
     for (let index = 0; index < 32; index++) tracker.observe([read(index)], [succeeded()])
+    expect(tracker.workflowReviewPrompt()).toBe(WORKFLOW_REVIEW_PROMPT)
     tracker.markWorkflowReviewDispatched()
     const command: ToolCall = { id: 'diagnostic', name: 'execute_cmd', args: { command: 'node', args: ['-v'] } }
     let consecutive = 0
+    let periodicFires = 0
     for (let index = 0; index < 500; index++) {
       consecutive = tracker.observe([command], [succeeded('v24')])
+      if (tracker.workflowReviewPrompt() === WORKFLOW_REVIEW_PROMPT) periodicFires++
       tracker.markWorkflowReviewDispatched()
-      expect(tracker.workflowReviewPrompt()).toBe(WORKFLOW_REVIEW_PROMPT)
+      expect(tracker.workflowReviewPrompt()).toBeUndefined()
     }
+    expect(periodicFires).toBe(Math.floor(500 / 32))
     expect(consecutive).toBe(499)
     expect(toolFailureLimit()).toBe(Infinity)
     expect(consecutive).toBeLessThan(toolFailureLimit())
   })
 
-  it('retains focus through novel command arguments and output while preserving progress accounting', () => {
+  it('fires periodically through novel command arguments and output while preserving progress accounting', () => {
     const tracker = new ToolProgressTracker(() => 'serial')
     for (let index = 0; index < 32; index++) tracker.observe([read(index)], [succeeded()])
+    expect(tracker.workflowReviewPrompt()).toBe(WORKFLOW_REVIEW_PROMPT)
     tracker.markWorkflowReviewDispatched()
+    let periodicFires = 0
     for (let index = 0; index < 100; index++) {
       const call: ToolCall = { id: String(index), name: 'execute_cmd', args: { command: 'node', args: ['-e', 'console.log(' + index + ')'] } }
       expect(tracker.observe([call], [succeeded('stdout ' + index)])).toBe(0)
       expect(tracker.hasCompletedProgress()).toBe(true)
-      expect(tracker.workflowReviewPrompt()).toBe(WORKFLOW_REVIEW_PROMPT)
+      if (tracker.workflowReviewPrompt() === WORKFLOW_REVIEW_PROMPT) periodicFires++
+      tracker.markWorkflowReviewDispatched()
     }
+    expect(periodicFires).toBe(Math.floor(100 / 32))
   })
 
   it('keeps focus isolated from the counters and hints of a new turn', () => {
     const first = new ToolProgressTracker(() => 'readonly')
     for (let index = 0; index < 32; index++) first.observe([read(index)], [succeeded()])
-    first.markWorkflowReviewDispatched()
     const next = new ToolProgressTracker(() => 'readonly')
     expect(first.workflowReviewPrompt()).toBe(WORKFLOW_REVIEW_PROMPT)
+    first.markWorkflowReviewDispatched()
+    expect(first.workflowReviewPrompt()).toBeUndefined()
     expect(next.workflowReviewPrompt()).toBeUndefined()
     expect(next.recoveryPrompt()).toBeUndefined()
     expect(next.hasCompletedProgress()).toBe(false)
@@ -204,7 +221,7 @@ describe('actual ReAct request admission with periodic workflow advice',()=>{
   it.each(['code','general'] as const)('keeps %s policy, budgeting and complete durable evidence through changing read ranges',async profile=>{
     const f=fixture(profile,66),frames=await f.run()
     expect(f.requests).toHaveLength(67)
-    expect(f.requests.map((request,index)=>request.options.requestContext?.includes(WORKFLOW_REVIEW_PROMPT)?index:-1).filter(index=>index>=0)).toEqual(Array.from({length:35},(_,index)=>index+32))
+    expect(f.requests.map((request,index)=>request.options.requestContext?.includes(WORKFLOW_REVIEW_PROMPT)?index:-1).filter(index=>index>=0)).toEqual([32, 64])
     const admitted=f.requests[32]
     expect(admitted.options.systemPrompt).toContain('Read-only comprehensive audit; do not modify files.')
     expect(admitted.options.systemPrompt).not.toContain('PRIVATE_SOURCE')
@@ -240,7 +257,7 @@ describe('actual ReAct request admission with periodic workflow advice',()=>{
     })
     await f.run()
     expect(f.requests).toHaveLength(37)
-    expect(f.requests.slice(32).every(request=>request.options.requestContext?.includes(WORKFLOW_REVIEW_PROMPT))).toBe(true)
+    expect(f.requests.map((request,index)=>request.options.requestContext?.includes(WORKFLOW_REVIEW_PROMPT)?index:-1).filter(index=>index>=0)).toEqual([32])
     expect(f.requests.every(request=>request.options.systemPrompt?.includes('Read-only comprehensive audit; do not modify files.'))).toBe(true)
     expect(f.requests.every(request=>!request.options.tools?.some(tool=>['write_file','edit_file','execute_cmd','subagent'].includes(tool.name)))).toBe(true)
     expect(f.ctx.tools.execute).toHaveBeenCalledTimes(36)
@@ -265,7 +282,7 @@ describe('actual ReAct request admission with periodic workflow advice',()=>{
     })
     await f.run()
     expect(f.requests).toHaveLength(35)
-    expect(f.requests.slice(32).every(request=>request.options.requestContext?.includes(WORKFLOW_REVIEW_PROMPT))).toBe(true)
+    expect(f.requests.map((request,index)=>request.options.requestContext?.includes(WORKFLOW_REVIEW_PROMPT)?index:-1).filter(index=>index>=0)).toEqual([32])
     expect(JSON.stringify(f.requests[33].messages)).toContain('Continue the same user task')
     expect(f.requests[34].options.systemPrompt).toContain('Read-only comprehensive audit; do not modify files.')
     expect(f.requests.every(request=>request.options.tools?.map(tool=>tool.name).join(',')==='read_file,task_status')).toBe(true)
@@ -278,7 +295,7 @@ describe('actual ReAct request admission with periodic workflow advice',()=>{
     const f=fixture('general',67,34)
     await f.run({systemPrompt:'Implement and verify the requested file using only the provided tools and existing permissions.'})
     expect(f.requests).toHaveLength(68)
-    expect(f.requests.map((request,index)=>request.options.requestContext?.includes(WORKFLOW_REVIEW_PROMPT)?index:-1).filter(index=>index>=0)).toEqual(Array.from({length:36},(_,index)=>index+32))
+    expect(f.requests.map((request,index)=>request.options.requestContext?.includes(WORKFLOW_REVIEW_PROMPT)?index:-1).filter(index=>index>=0)).toEqual([32, 64])
     expect(f.requests.every(request=>JSON.stringify(request.options.tools?.map(tool=>tool.name))===JSON.stringify(['read_file','write_file']))).toBe(true)
     expect(f.requests.every(request=>!request.options.systemPrompt?.includes('PRIVATE_SOURCE') && !request.options.systemPrompt?.includes('TOOL_OUTPUT_ATTACK'))).toBe(true)
     expect(f.ctx.tools.execute).toHaveBeenCalledTimes(67)
@@ -295,7 +312,8 @@ describe('actual ReAct request admission with periodic workflow advice',()=>{
     const consume = async () => { for await (const _frame of strategy.run('Deliver the requested review.', f.ctx)) { /* consume the mock run */ } }
     await consume()
     expect(f.requests).toHaveLength(35)
-    expect(f.requests.at(-1)!.options.requestContext).toContain(WORKFLOW_REVIEW_PROMPT)
+    expect(f.requests[32].options.requestContext).toContain(WORKFLOW_REVIEW_PROMPT)
+    expect(f.requests.at(-1)!.options.requestContext ?? '').not.toContain(WORKFLOW_REVIEW_PROMPT)
     await consume()
     expect(f.requests).toHaveLength(36)
     expect(f.requests.at(-1)!.options.requestContext ?? '').not.toContain(WORKFLOW_REVIEW_PROMPT)
@@ -308,7 +326,8 @@ describe('actual ReAct request admission with periodic workflow advice',()=>{
   it('does not conflict with explicit max-step evidence-only finalization after focus was dispatched',async()=>{
     const f=fixture('general'),frames=await f.run({maxIterations:35,finalizeOnLimit:true})
     expect(f.requests).toHaveLength(35)
-    expect(f.requests[33].options.requestContext).toContain(WORKFLOW_REVIEW_PROMPT)
+    expect(f.requests[32].options.requestContext).toContain(WORKFLOW_REVIEW_PROMPT)
+    expect(f.requests[33].options.requestContext ?? '').not.toContain(WORKFLOW_REVIEW_PROMPT)
     const last=f.requests.at(-1)!
     expect(last.options.tools).toEqual([])
     expect(last.options.requestContext).toContain(FINALIZATION_PROMPT)
@@ -326,7 +345,8 @@ describe('actual ReAct request admission with periodic workflow advice',()=>{
     await f.run()
     const last=f.requests.at(-1)!
     expect(f.requests).toHaveLength(35)
-    expect(f.requests[33].options.requestContext).toContain(WORKFLOW_REVIEW_PROMPT)
+    expect(f.requests[32].options.requestContext).toContain(WORKFLOW_REVIEW_PROMPT)
+    expect(f.requests[33].options.requestContext ?? '').not.toContain(WORKFLOW_REVIEW_PROMPT)
     expect(last.options.tools).toEqual([])
     expect(last.options.requestContext).toContain(FINALIZATION_PROMPT)
     expect(last.options.requestContext).not.toContain(WORKFLOW_REVIEW_PROMPT)
@@ -345,10 +365,10 @@ describe('actual ReAct request admission with periodic workflow advice',()=>{
     })
     await f.run()
     expect(f.requests).toHaveLength(34)
-    expect(f.requests.map((request,index)=>request.options.requestContext?.includes(WORKFLOW_REVIEW_PROMPT)?index:-1).filter(index=>index>=0)).toEqual([32,33])
+    expect(f.requests.map((request,index)=>request.options.requestContext?.includes(WORKFLOW_REVIEW_PROMPT)?index:-1).filter(index=>index>=0)).toEqual([32])
     if(kind==='body')expect(JSON.stringify(f.requests[33].messages)).toContain('Continue the same user task')
     else expect(f.requests[33].options.requestContext).toContain('before producing a public answer')
-    expect(f.requests[33].options.requestContext).toContain(WORKFLOW_REVIEW_PROMPT)
+    expect(f.requests[33].options.requestContext ?? '').not.toContain(WORKFLOW_REVIEW_PROMPT)
     expect(f.requests[33].options.requestInputTokenEstimate!+f.requests[33].options.maxTokens!).toBeLessThanOrEqual(100000)
     expect(f.requests[33].messages.some(message=>String(message.content).includes(WORKFLOW_REVIEW_PROMPT))).toBe(false)
     if(kind==='reasoning')expect(JSON.stringify(f.requests[33].messages)).not.toContain('PRIVATE_REASONING')
@@ -395,7 +415,7 @@ describe('actual ReAct request admission with periodic workflow advice',()=>{
     expect(completeRequests.every(request=>!request.options?.systemPrompt?.includes(WORKFLOW_REVIEW_PROMPT)
       && !request.options?.requestContext?.includes(WORKFLOW_REVIEW_PROMPT) && !JSON.stringify(request.messages).includes(WORKFLOW_REVIEW_PROMPT))).toBe(true)
     expect(f.requests).toHaveLength(35)
-    expect(f.requests.map((request,index)=>request.options.requestContext?.includes(WORKFLOW_REVIEW_PROMPT)?index:-1).filter(index=>index>=0)).toEqual([32,33,34])
+    expect(f.requests.map((request,index)=>request.options.requestContext?.includes(WORKFLOW_REVIEW_PROMPT)?index:-1).filter(index=>index>=0)).toEqual([32])
     expect(f.history.filter(message=>message.role==='tool')).toHaveLength(34)
     expect(f.outcomes.at(-1)).toMatchObject({status:'succeeded',stopReason:'completed'})
   })

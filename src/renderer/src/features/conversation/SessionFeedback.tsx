@@ -9,6 +9,7 @@ import { MOTION_ENTER_MS } from '@renderer/ui/motion'
 import { formatSessionElapsed } from './elapsed'
 import { type SessionController, reportError } from '../sessions/session-presentation'
 import { isSessionRunTerminal } from './shared/root-followup'
+import { ToolProgressMeter } from './shared/ToolProgressMeter'
 
 function canShowRootStop(controller: SessionController): boolean {
   const terminal = isSessionRunTerminal(controller)
@@ -171,6 +172,7 @@ export function SessionRunStatus({
           <>
             <span className="work-run-status__sep" aria-hidden="true">·</span>
             <span className="work-run-status__detail" title={runningTool ? runningTool.fullTarget : dependency!.detail}>{detail}</span>
+            {runningTool?.progress ? <ToolProgressMeter progress={runningTool.progress} className="work-run-status__progress" /> : null}
           </>
         ) : null}
       </div>

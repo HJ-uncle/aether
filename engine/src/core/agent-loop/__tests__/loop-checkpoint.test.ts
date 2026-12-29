@@ -44,13 +44,14 @@ describe('guard checkpoints', () => {
   it('preserves progress hints, counts, partial deduplication, and the legacy id sequence', () => {
     const a = tracker(), b = tracker()
     for (let i = 0; i < 32; i++) a.observe([read], [ok])
-    a.markWorkflowReviewDispatched()
     const batch = { runId: 'private-run', batchId: 'private-batch', decisionRoundId: 'private-round', phase: 'partial' as const,
       persistence: 'confirmed' as const, revision: 1, calls: [read], results: [failed] }
     a.observeBatch(batch)
     b.restore(roundtrip(a))
     expect(b.checkpoint()).toEqual(a.checkpoint())
     expect(b.workflowReviewPrompt()).toBeTruthy()
+    b.markWorkflowReviewDispatched()
+    expect(b.workflowReviewPrompt()).toBeUndefined()
     expect(b.recoveryPrompt()).toBeTruthy()
     expect(b.observeBatch(batch)).toEqual({ kind: 'duplicate' })
     expect(b.observeBatch({ ...batch, phase: 'settled', revision: 2 })).toMatchObject({

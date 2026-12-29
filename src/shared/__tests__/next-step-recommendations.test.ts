@@ -12,12 +12,18 @@ import {
   extractCompletedNextStepContext,
   extractNextStepContextForMessage,
   formatRecommendationDetail,
+  hasPendingNextStepDeferredBodies,
   isUnsentUserAction,
   NEXT_STEP_MANUAL_SYSTEM_PROMPT,
   NEXT_STEP_SYSTEM_PROMPT,
   parseNextStepRecommendationsStrict,
+  resolveNextStepContextForMessage,
   stableNextStepAnswerKey
 } from '../../renderer/src/features/conversation/next-step-recommendations'
+import {
+  clearDeferredMessageBodyCache,
+  loadDeferredMessageContent
+} from '../../renderer/src/core/engine/deferred-body-cache'
 import {
   clearAllNextStepRecommendations,
   deleteNextStepRecommendations,
@@ -59,6 +65,7 @@ afterEach(() => {
   setNextStepGeneratorForTest(undefined)
   setNextStepCacheForTest(undefined)
   clearAllNextStepRecommendations()
+  clearDeferredMessageBodyCache()
 })
 
 test('parseNextStepRecommendationsStrict parses fenced JSON, filters user actions, truncates and deduplicates', () => {
@@ -818,4 +825,130 @@ test('requestManualNextStepRecommendations isolates historical turns from latest
 
   deleteNextStepRecommendations(scope)
   expect(getManualNextStepSnapshot(scope, 'a-1').phase).toBe('idle')
+})
+
+test('extract and resolve reuse deferredBodyCache, load only target turn on demand, and protect incomplete/failed bodies', async () => {
+  const sessionId = 'session-deferred'
+  const engineSource = 42
+  const messages: ChatMessage[] = [
+    msg('u-1', 'user', '', {
+      conversationId: 't-1',
+      deferredContent: { sessionId, messageIds: ['u-1'], bytes: 9000 }
+    }),
+    msg('a-1', 'assistant', '', {
+      conversationId: 't-1',
+      deferredContent: { sessionId, messageIds: ['a-1'], bytes: 9500 }
+    }),
+    msg('u-2', 'user', '', {
+      conversationId: 't-2',
+      deferredContent: { sessionId, messageIds: ['u-2'], bytes: 9200 }
+    }),
+    msg('a-2', 'assistant', '先说明一下思路', {
+      conversationId: 't-2',
+      deferredContent: { sessionId, messageIds: ['a-2'], bytes: 12000 }
+    })
+  ]
+
+  // Before cache population, incomplete deferred bodies must not build partial recommendations.
+  expect(extractNextStepContextForMessage(messages, sessionId, 'a-2', engineSource)).toBeNull()
+  expect(extractCompletedNextStepContext(messages, sessionId, engineSource)).toBeNull()
+  expect(hasPendingNextStepDeferredBodies(messages, sessionId, 'a-2', engineSource)).toBe(true)
+
+  // Loading failure propagates cleanly and does not poison cache, so retry succeeds.
+  const loadedIds: string[] = []
+  let failOnce = true
+  await expect(resolveNextStepContextForMessage(messages, sessionId, 'a-2', {
+    engineSource,
+    loadBody: async (_sid, messageId) => {
+      loadedIds.push(messageId)
+      if (failOnce && messageId === 'a-2') {
+        failOnce = false
+        throw new Error('offline')
+      }
+      if (messageId === 'u-2') return { id: 'u-2', role: 'user', content: '请检查长文档排版细节' }
+      if (messageId === 'a-2') return { id: 'a-2', role: 'assistant', content: '完整的长回复结论。' }
+      throw new Error(`unexpected history read: ${messageId}`)
+    }
+  })).rejects.toThrow('offline')
+
+  // Retry loads only target turn (u-2 already cached from first attempt, a-2 retried), never older turn u-1/a-1.
+  const resolved = await resolveNextStepContextForMessage(messages, sessionId, 'a-2', {
+    engineSource,
+    loadBody: async (_sid, messageId) => {
+      loadedIds.push(messageId)
+      if (messageId === 'a-2') return { id: 'a-2', role: 'assistant', content: '完整的长回复结论。' }
+      throw new Error(`unexpected body read: ${messageId}`)
+    }
+  })
+  expect(resolved).not.toBeNull()
+  expect(resolved!.userPrompt).toBe('请检查长文档排版细节')
+  expect(resolved!.assistantResponse).toBe('先说明一下思路\n\n完整的长回复结论。')
+  expect(resolved!.previousRounds).toEqual([])
+  expect(loadedIds).toEqual(['u-2', 'a-2', 'a-2'])
+
+  // Now cached: synchronous extraction succeeds with zero further loads.
+  expect(hasPendingNextStepDeferredBodies(messages, sessionId, 'a-2', engineSource)).toBe(false)
+  const syncContext = extractNextStepContextForMessage(messages, sessionId, 'a-2', engineSource)
+  expect(syncContext).toEqual(resolved)
+  expect(extractCompletedNextStepContext(messages, sessionId, engineSource)).toEqual(resolved)
+
+  // Once older turn is loaded into cache (e.g. rendered on screen), it automatically joins previousRounds without new reads.
+  await loadDeferredMessageContent(
+    messages[0].deferredContent!,
+    engineSource,
+    async () => ({ role: 'user', content: '第一轮长问题' }),
+    value => String(value ?? '')
+  )
+  await loadDeferredMessageContent(
+    messages[1].deferredContent!,
+    engineSource,
+    async () => ({ role: 'assistant', content: '第一轮长回答' }),
+    value => String(value ?? '')
+  )
+  const withHistory = extractNextStepContextForMessage(messages, sessionId, 'a-2', engineSource)
+  expect(withHistory?.previousRounds).toEqual([
+    { userPrompt: '第一轮长问题', assistantResponse: '第一轮长回答' }
+  ])
+})
+
+test('excludes childSenderId and syntheticDisplayTurn from user prompt while supporting attachment-only user turns', () => {
+  const sessionId = 'session-boundaries'
+  const withChild = [
+    msg('u-1', 'user', '请审查当前实现', { conversationId: 't-1', runId: 'r-1' }),
+    msg('child-1', 'user', '子代理补充意见：建议顺便重构', {
+      conversationId: 't-1',
+      runId: 'r-1',
+      childSenderId: 'child:sub-1',
+      rootFollowup: { messageId: 'cm-1', rootRunId: 'r-1', turnId: 't-1', rootUserMessageId: 'u-1' }
+    }),
+    msg('a-1', 'assistant', '已审查完毕，无阻塞问题。', { conversationId: 't-1', runId: 'r-1' }),
+    msg('child-2', 'user', '子代理尾随回报', {
+      conversationId: 't-1',
+      runId: 'r-1',
+      childSenderId: 'child:sub-2',
+      rootFollowup: { messageId: 'cm-2', rootRunId: 'r-1', turnId: 't-1', rootUserMessageId: 'u-1' }
+    })
+  ]
+  const childCtx = extractNextStepContextForMessage(withChild, sessionId, 'a-1')
+  expect(childCtx).not.toBeNull()
+  expect(childCtx!.userPrompt).toBe('请审查当前实现')
+  expect(childCtx!.userPrompt).not.toContain('子代理')
+
+  const syntheticOnly = [
+    msg('syn-1', 'user', '', { conversationId: 't-syn', syntheticDisplayTurn: true }),
+    msg('a-syn', 'assistant', '孤立的旧回答', { conversationId: 't-syn' })
+  ]
+  expect(extractNextStepContextForMessage(syntheticOnly, sessionId, 'a-syn')).toBeNull()
+
+  const attachmentOnly = [
+    msg('u-att', 'user', '', {
+      conversationId: 't-att',
+      attachments: [{ path: '.ae/attachments/screenshot.png', name: '截图.png', type: 'image/png', size: 1200 }]
+    }),
+    msg('a-att', 'assistant', '截图里是配色对比问题。', { conversationId: 't-att' })
+  ]
+  const attCtx = extractNextStepContextForMessage(attachmentOnly, sessionId, 'a-att')
+  expect(attCtx).not.toBeNull()
+  expect(attCtx!.userPrompt).toBe('[附件：截图.png]')
+  expect(attCtx!.assistantResponse).toBe('截图里是配色对比问题。')
 })

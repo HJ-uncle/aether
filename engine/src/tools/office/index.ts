@@ -6,6 +6,7 @@ import { throwIfAborted } from '../../core/utils/abort.js'
 import { boundedToolContext, getToolOutputLimit } from '../../core/agent-loop/tool-output-limit.js'
 import { canonicalFilePathSync, hashFileContent, readFileVersionSync, withFileLocks } from '../../shared/file-version.js'
 import { workspaceManager } from '../../workspace/index.js'
+import { startFileBatchProgress } from '../file/file-batch-progress.js'
 import { ChangeRecordingError, commitWriteChange, discardUnpublishedSnapshot, readOldSnapshot, type ChangeSnapshot } from '../file/change-recorder.js'
 import { createDocx, editDocx, inspectDocx } from './docx.js'
 import { createXlsx, editXlsx, inspectXlsx, appendXlsxSheets } from './xlsx.js'
@@ -407,6 +408,7 @@ async function prepareInspectionBatch(files: ReadonlyInspectArguments[], ctx: Ag
 async function executeInspectionBatch(plan: InspectionBatchPlan, ctx: AgentContext): Promise<ToolResult> {
   const items: InspectionBatchItem[] = new Array(plan.files.length)
   const metadata: Record<string, unknown>[] = new Array(plan.files.length)
+  const itemProcessed = startFileBatchProgress(ctx, plan.files.length)
   let cursor = 0, waiting: ToolResult | undefined
   const worker = async () => {
     for (;;) {
@@ -454,6 +456,7 @@ async function executeInspectionBatch(plan: InspectionBatchPlan, ctx: AgentConte
       metadata[index] = { ...result.metadata, path: result.metadata?.path ?? plan.canonicalPaths[index], success: result.success, executed,
         ...(result.success ? { contentIncluded: receipt.contentIncluded, contentTruncated: receipt.contentTruncated, contentPage: receipt.contentPage } : { error: items[index].error }),
         fileMutationApplied: false }
+      if (!waiting || executed) itemProcessed(result)
     }
   }
   // Parse at most two Office packages concurrently; queued files observe abort.

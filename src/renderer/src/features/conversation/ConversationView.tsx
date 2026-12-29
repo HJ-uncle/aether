@@ -91,7 +91,14 @@ import { RootFollowupReceipt, useRootFollowupReceipts } from './RootFollowupRece
 import type { RootFollowupDisplay } from '@renderer/core/engine/root-followup-display'
 import { NextStepRecommendations } from './NextStepRecommendations'
 import { NextStepSuggestionsPopover } from './NextStepSuggestionsPopover'
-import { canRequestNextStepSuggestions, extractNextStepContextForMessage, type NextStepRecommendation } from './next-step-recommendations'
+import {
+  canRequestNextStepSuggestions,
+  extractNextStepContextForMessage,
+  hasPendingNextStepDeferredBodies,
+  resolveNextStepContextForMessage,
+  type NextStepRecommendation,
+  type NextStepRecommendationContext
+} from './next-step-recommendations'
 import {
   nextStepScopeKey,
   requestManualNextStepRecommendations,
@@ -726,19 +733,62 @@ export function Conversation({
   }, [settings.showNextStepRecommendations, task.archived, controller.pending.length, controller.restartPending, hasActiveQueuedTurns, conversationCatalog])
   const nextStepSnapshot = useNextStepRecommendations(nextStepScope, latestRecommendationMessageId)
   const [historySuggestTarget, setHistorySuggestTarget] = useState<{ messageId: string; anchor: HTMLElement | null } | null>(null)
-  useEffect(() => { setHistorySuggestTarget(null) }, [task.id, task.archived])
+  const aiSuggestRequestSeqRef = useRef(0)
+  const aiSuggestMountedRef = useRef(true)
+  useEffect(() => () => {
+    aiSuggestMountedRef.current = false
+    aiSuggestRequestSeqRef.current += 1
+  }, [])
+  useEffect(() => {
+    setHistorySuggestTarget(null)
+    aiSuggestRequestSeqRef.current += 1
+  }, [task.id, task.archived])
   const historySuggestSnapshot = useManualNextStepRecommendations(nextStepScope, historySuggestTarget?.messageId ?? null)
+  const toNextStepParams = useCallback((context: NextStepRecommendationContext): RequestParams => ({
+    context,
+    utilityModel: settings.utilityModelId,
+    sessionModel: controllerRef.current.activeTask?.modelId || task.modelId,
+    defaultModel: settings.lastModelId,
+    expectedEngine: getExpectedEngine()
+  }), [task.modelId, settings.utilityModelId, settings.lastModelId])
   const buildNextStepParams = useCallback((messageId: string): RequestParams | null => {
     const context = extractNextStepContextForMessage(controllerRef.current.messages, task.id, messageId)
-    if (!context) return null
-    return {
-      context,
-      utilityModel: settings.utilityModelId,
-      sessionModel: controllerRef.current.activeTask?.modelId || task.modelId,
-      defaultModel: settings.lastModelId,
-      expectedEngine: getExpectedEngine()
+    return context ? toNextStepParams(context) : null
+  }, [task.id, toNextStepParams])
+  const resolveNextStepParamsAsync = useCallback(async (
+    messageId: string,
+    seq: number
+  ): Promise<{ status: 'ready'; params: RequestParams } | { status: 'unavailable' } | { status: 'stale' }> => {
+    const expectedTaskId = task.id
+    const expectedSource = getEngineSource()
+    try {
+      const context = await resolveNextStepContextForMessage(controllerRef.current.messages, expectedTaskId, messageId, {
+        engineSource: expectedSource,
+        getLatestMessages: () => controllerRef.current.messages
+      })
+      if (
+        !aiSuggestMountedRef.current ||
+        seq !== aiSuggestRequestSeqRef.current ||
+        expectedSource !== getEngineSource() ||
+        controllerRef.current.activeTask?.id !== expectedTaskId ||
+        controllerRef.current.activeTask?.archived
+      ) {
+        return { status: 'stale' }
+      }
+      return context ? { status: 'ready', params: toNextStepParams(context) } : { status: 'unavailable' }
+    } catch {
+      if (
+        !aiSuggestMountedRef.current ||
+        seq !== aiSuggestRequestSeqRef.current ||
+        expectedSource !== getEngineSource() ||
+        controllerRef.current.activeTask?.id !== expectedTaskId ||
+        controllerRef.current.activeTask?.archived
+      ) {
+        return { status: 'stale' }
+      }
+      return { status: 'unavailable' }
     }
-  }, [task.id, task.modelId, settings.utilityModelId, settings.lastModelId])
+  }, [task.id, toNextStepParams])
   const sendRecommendation = useCallback((item: NextStepRecommendation): void => {
     void controllerRef.current.sendFollowUpRecommendation(item.userMessage)
   }, [])
@@ -762,43 +812,105 @@ export function Conversation({
   const retryRecommendation = useCallback((): void => {
     if (!latestRecommendationMessageId) return
     const fallback = buildNextStepParams(latestRecommendationMessageId) ?? undefined
-    void retryNextStepRecommendations(nextStepScope, latestRecommendationMessageId, fallback)
-  }, [nextStepScope, latestRecommendationMessageId, buildNextStepParams])
+    if (fallback || !hasPendingNextStepDeferredBodies(controllerRef.current.messages, task.id, latestRecommendationMessageId)) {
+      void retryNextStepRecommendations(nextStepScope, latestRecommendationMessageId, fallback)
+      return
+    }
+    const seq = ++aiSuggestRequestSeqRef.current
+    const targetMessageId = latestRecommendationMessageId
+    const targetScope = nextStepScope
+    void resolveNextStepParamsAsync(targetMessageId, seq).then(result => {
+      if (result.status === 'stale') return
+      void retryNextStepRecommendations(targetScope, targetMessageId, result.status === 'ready' ? result.params : undefined)
+    })
+  }, [nextStepScope, latestRecommendationMessageId, buildNextStepParams, resolveNextStepParamsAsync, task.id])
   const generateLatestManualRecommendation = useCallback((): void => {
     if (!latestRecommendationMessageId) return
-    const params = buildNextStepParams(latestRecommendationMessageId)
-    if (!params) {
+    const seq = ++aiSuggestRequestSeqRef.current
+    const immediate = buildNextStepParams(latestRecommendationMessageId)
+    if (immediate) {
+      void requestNextStepRecommendations(nextStepScope, immediate, { forceRetry: true, manual: true })
+      return
+    }
+    if (!hasPendingNextStepDeferredBodies(controllerRef.current.messages, task.id, latestRecommendationMessageId)) {
       toast.error(t('conversation.core.view.turnNotFullyLoadedNoSuggest'))
       return
     }
-    void requestNextStepRecommendations(nextStepScope, params, { forceRetry: true, manual: true })
-  }, [nextStepScope, latestRecommendationMessageId, buildNextStepParams, t])
+    const targetMessageId = latestRecommendationMessageId
+    const targetScope = nextStepScope
+    void resolveNextStepParamsAsync(targetMessageId, seq).then(result => {
+      if (result.status === 'stale') return
+      if (result.status === 'unavailable') {
+        toast.error(t('conversation.core.view.turnNotFullyLoadedNoSuggest'))
+        return
+      }
+      void requestNextStepRecommendations(targetScope, result.params, { forceRetry: true, manual: true })
+    })
+  }, [nextStepScope, latestRecommendationMessageId, buildNextStepParams, resolveNextStepParamsAsync, task.id, t])
   const requestAiSuggestForMessage = useCallback((messageId: string): void => {
-    const params = buildNextStepParams(messageId)
-    if (!params) {
+    const seq = ++aiSuggestRequestSeqRef.current
+    const isLatest = messageId === latestRecommendationMessageId
+    const anchor = isLatest ? null : (scrollRef.current?.querySelector<HTMLElement>(
+      `.work-message[data-message-id="${CSS.escape(messageId)}"] .message__action[aria-label="${CSS.escape(t('conversation.core.message.moreReplyActions'))}"]`
+    ) ?? null)
+    const immediate = buildNextStepParams(messageId)
+    if (immediate) {
+      if (isLatest) {
+        setHistorySuggestTarget(null)
+        void requestNextStepRecommendations(nextStepScope, immediate, { forceRetry: true, manual: true })
+      } else {
+        setHistorySuggestTarget({ messageId, anchor })
+        void requestManualNextStepRecommendations(nextStepScope, immediate)
+      }
+      return
+    }
+    if (!hasPendingNextStepDeferredBodies(controllerRef.current.messages, task.id, messageId)) {
       toast.error(t('conversation.core.view.turnNotFullyLoadedNoSuggest'))
       return
     }
-    if (messageId === latestRecommendationMessageId) {
+    if (isLatest) {
       setHistorySuggestTarget(null)
-      void requestNextStepRecommendations(nextStepScope, params, { forceRetry: true, manual: true })
-      return
+    } else {
+      setHistorySuggestTarget({ messageId, anchor })
     }
-    const anchor = scrollRef.current?.querySelector<HTMLElement>(
-      `.work-message[data-message-id="${CSS.escape(messageId)}"] .message__action[aria-label="${CSS.escape(t('conversation.core.message.moreReplyActions'))}"]`
-    ) ?? null
-    setHistorySuggestTarget({ messageId, anchor })
-    void requestManualNextStepRecommendations(nextStepScope, params)
-  }, [buildNextStepParams, latestRecommendationMessageId, nextStepScope, t])
+    const targetScope = nextStepScope
+    void resolveNextStepParamsAsync(messageId, seq).then(result => {
+      if (result.status === 'stale') return
+      if (result.status === 'unavailable') {
+        if (!isLatest) setHistorySuggestTarget(prev => prev?.messageId === messageId ? null : prev)
+        toast.error(t('conversation.core.view.turnNotFullyLoadedNoSuggest'))
+        return
+      }
+      if (isLatest) {
+        void requestNextStepRecommendations(targetScope, result.params, { forceRetry: true, manual: true })
+      } else {
+        void requestManualNextStepRecommendations(targetScope, result.params)
+      }
+    })
+  }, [buildNextStepParams, resolveNextStepParamsAsync, latestRecommendationMessageId, nextStepScope, task.id, t])
   const regenerateHistorySuggest = useCallback((): void => {
     if (!historySuggestTarget) return
-    const params = buildNextStepParams(historySuggestTarget.messageId)
-    if (!params) {
+    const seq = ++aiSuggestRequestSeqRef.current
+    const targetMessageId = historySuggestTarget.messageId
+    const immediate = buildNextStepParams(targetMessageId)
+    if (immediate) {
+      void requestManualNextStepRecommendations(nextStepScope, immediate, { force: true })
+      return
+    }
+    if (!hasPendingNextStepDeferredBodies(controllerRef.current.messages, task.id, targetMessageId)) {
       toast.error(t('conversation.core.view.turnNotFullyLoadedNoSuggest'))
       return
     }
-    void requestManualNextStepRecommendations(nextStepScope, params, { force: true })
-  }, [historySuggestTarget, buildNextStepParams, nextStepScope, t])
+    const targetScope = nextStepScope
+    void resolveNextStepParamsAsync(targetMessageId, seq).then(result => {
+      if (result.status === 'stale') return
+      if (result.status === 'unavailable') {
+        toast.error(t('conversation.core.view.turnNotFullyLoadedNoSuggest'))
+        return
+      }
+      void requestManualNextStepRecommendations(targetScope, result.params, { force: true })
+    })
+  }, [historySuggestTarget, buildNextStepParams, resolveNextStepParamsAsync, nextStepScope, task.id, t])
   const canRequestAiSuggest = !task.archived && controller.ready && controller.historyReady
   const selectableGroups = conversationGroups
   const selectableGroupIds = useMemo(() => new Set(selectableGroups.map(group => group.id)), [selectableGroups])

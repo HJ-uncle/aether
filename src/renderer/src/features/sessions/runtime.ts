@@ -107,6 +107,7 @@ import {
   recommendationVersion
 } from './background-next-step'
 import { extractCompletedNextStepContext } from '../conversation/next-step-recommendations'
+import { subscribeDeferredBodyCache } from '@renderer/core/engine/deferred-body-cache'
 import {
   deleteNextStepRecommendations,
   hydrateNextStepRecommendations,
@@ -1892,7 +1893,9 @@ export function useSessionController(options?: SessionControllerOptions) {
 
   const hasQueuedNextTurns = activeQueueEntries(nextTurnQueue.state).length > 0
   const launchingActive = Boolean(activeTask && pendingStart.current?.source === source && pendingStart.current.id === activeTask.id)
+  const syncDeferredActiveRecommendationsRef = useRef<(() => void) | null>(null)
   useEffect(() => {
+    syncDeferredActiveRecommendationsRef.current = null
     if (!activeTask || activeTask.archived || !engineReady || !restored || !isHistoryReady(activeTask.id)) return
     const scopeKey = nextStepScopeKey(source, activeTask.id, epoch)
     const busy = streaming || launchingActive || restartPending || chat.stopping ||
@@ -1905,26 +1908,35 @@ export function useSessionController(options?: SessionControllerOptions) {
       return
     }
     if (!settings.showNextStepRecommendations) return
-    if (!observedRunningRecommendationsRef.current.has(scopeKey)) {
-      const cachedContext = extractCompletedNextStepContext(messages, activeTask.id)
-      if (cachedContext) void hydrateNextStepRecommendations(scopeKey, cachedContext)
-      return
+    const syncActiveRecommendations = (): boolean => {
+      if (!observedRunningRecommendationsRef.current.has(scopeKey)) {
+        const cachedContext = extractCompletedNextStepContext(messages, activeTask.id)
+        if (!cachedContext) return false
+        void hydrateNextStepRecommendations(scopeKey, cachedContext)
+        return true
+      }
+      const context = extractCompletedNextStepContext(messages, activeTask.id)
+      if (!context) return false
+      // Navigating away after a foreground completion must not fetch the same answer again.
+      const version = recommendationVersion(activeTask)
+      cancelBackgroundRecommendationTimer(scopeKey)
+      if (version) {
+        backgroundRecommendationStateRef.current.set(scopeKey, { versionKey: version, attempts: 0, inFlight: false, done: true })
+      }
+      void requestNextStepRecommendations(scopeKey, {
+        context,
+        utilityModel: settings.utilityModelId,
+        sessionModel: resolvedModelId || modelId,
+        defaultModel: canonicalModelId(settings.lastModelId || agentIdentity.model),
+        expectedEngine: getExpectedEngine()
+      })
+      return true
     }
-    const context = extractCompletedNextStepContext(messages, activeTask.id)
-    if (!context) return
-    // Navigating away after a foreground completion must not fetch the same answer again.
-    const version = recommendationVersion(activeTask)
-    cancelBackgroundRecommendationTimer(scopeKey)
-    if (version) {
-      backgroundRecommendationStateRef.current.set(scopeKey, { versionKey: version, attempts: 0, inFlight: false, done: true })
+    if (!syncActiveRecommendations() && messages.some(message => Boolean(message.deferredContent))) {
+      syncDeferredActiveRecommendationsRef.current = () => {
+        if (syncActiveRecommendations()) syncDeferredActiveRecommendationsRef.current = null
+      }
     }
-    void requestNextStepRecommendations(scopeKey, {
-      context,
-      utilityModel: settings.utilityModelId,
-      sessionModel: resolvedModelId || modelId,
-      defaultModel: canonicalModelId(settings.lastModelId || agentIdentity.model),
-      expectedEngine: getExpectedEngine()
-    })
   }, [
     activeTask,
     engineReady,
@@ -1948,6 +1960,9 @@ export function useSessionController(options?: SessionControllerOptions) {
     canonicalModelId,
     cancelBackgroundRecommendationTimer
   ])
+  useEffect(() => subscribeDeferredBodyCache(() => {
+    syncDeferredActiveRecommendationsRef.current?.()
+  }), [])
 
   // Give a click on the completion indicator priority. The foreground already
   // has the answer; only tasks left in the background need a separate tail read.

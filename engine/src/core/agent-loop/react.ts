@@ -74,7 +74,7 @@ import { rootRunStore } from '../../storage/root-runs/index.js'
 import { DeliveryCloseout } from './delivery-closeout.js'
 import { projectCompletedWriteHistory, restoreCompletedWriteHistory } from '../utils/completed-write-history.js'
 import { ChildResultReview, CHILD_RESULT_REVIEW_PROMPT } from './child-result-review.js'
-import { getSubagentRunner } from '../subagent/runner.js'
+import { getSubagentRunner, type OwnedSubagentSummary } from '../subagent/runner.js'
 import { SteerJournal } from './steer-journal.js'
 import { drainPendingSteers, hasPendingSteer, pendingCollaborationInterrupt, finishInput, type SteerItem, registerSteerSession, unregisterSteerSession } from './steer-queue.js'
 
@@ -515,15 +515,137 @@ function setFoldedTurnContext(ctx: AgentContext, messageId: string, contentDiges
   foldedTurnContextCache.set(key, { contentDigest, turnContext })
 }
 
-function getFoldedTurnContext(ctx: AgentContext, message: Message): string | undefined {
-  if (message.role !== 'user' || !message.id) return undefined
-  const key = foldedTurnContextKey(ctx, message.id)
-  const entry = foldedTurnContextCache.get(key)
+const COMPACT_SUMMARY_ANCHOR_KEY = '__compact_summary__'
+
+function foldAnchorKey(message: Message): string | undefined {
+  if (message.id) return message.id
+  if (message.metadata?.isCompactSummary === true) return COMPACT_SUMMARY_ANCHOR_KEY
+  return undefined
+}
+
+function getFoldedTurnContext(ctx: AgentContext, message: Message, key = foldAnchorKey(message)): string | undefined {
+  if (!key || (message.role !== 'user' && message.metadata?.isCompactSummary !== true)) return undefined
+  const cacheKey = foldedTurnContextKey(ctx, key)
+  const entry = foldedTurnContextCache.get(cacheKey)
   if (!entry) return undefined
   if (entry.contentDigest !== messageContentDigest(modelMessageContent(message))) return undefined
-  foldedTurnContextCache.delete(key)
-  foldedTurnContextCache.set(key, entry)
+  foldedTurnContextCache.delete(cacheKey)
+  foldedTurnContextCache.set(cacheKey, entry)
   return entry.turnContext
+}
+
+/** Normalize volatile codegraph index stats (stale flag / file-node-edge counts /
+ * transient read-failure fallback parenthetical) so mid-turn edits or background
+ * refreshes do not pin a disposable trailing codegraph message on every step.
+ * Still detects workspace switches, newly indexed roots, or loss of all indexes. */
+function codegraphSemanticKey(text: string): string {
+  const trimmed = text.trim()
+  if (!trimmed) return ''
+  return trimmed
+    .split(/\r?\n/)
+    .map(line => line.replace(/^(- "(?:[^"\\]|\\.)*")（[^）]*）$/, '$1'))
+    .join('\n')
+}
+
+/** Pick the durable message that carries the turn's folded runtime context.
+ * Prefers the current turn's live user message; after mid-turn compaction drops it,
+ * re-anchors onto the compacted retained user message (or the summary itself) so
+ * subsequent steps stay append-only instead of emitting a disposable trailing tail. */
+function selectTurnFoldAnchor(
+  messages: readonly Message[],
+  currentTurnUserMessageId: string | undefined,
+): { message: Message; key: string } | undefined {
+  if (currentTurnUserMessageId) {
+    const live = messages.find(
+      m => m.role === 'user' && m.id === currentTurnUserMessageId && !m.metadata?.retainedFromCompaction,
+    )
+    if (live?.id) return { message: live, key: live.id }
+  }
+  const hasCompactionSummary = messages.some(m => m.metadata?.isCompactSummary === true)
+  if (!hasCompactionSummary) return undefined
+  if (currentTurnUserMessageId) {
+    const retainedCurrent = messages.find(
+      m => m.role === 'user' && m.id && m.metadata?.retainedFromCompaction === true
+        && m.metadata?.sourceMessageId === currentTurnUserMessageId,
+    )
+    if (retainedCurrent?.id) return { message: retainedCurrent, key: retainedCurrent.id }
+  }
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]
+    if (m.role === 'user' && m.id && m.metadata?.retainedFromCompaction === true) {
+      return { message: m, key: m.id }
+    }
+  }
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]
+    if (m.metadata?.isCompactSummary === true) {
+      const key = foldAnchorKey(m)
+      if (key) return { message: m, key }
+    }
+  }
+  return undefined
+}
+
+/** Check whether every tracked owned subagent is already represented in intact
+ * model-bound history (or in the current anchor's folded baseline), including
+ * terminal evidence once a run leaves `running`. */
+function hasOwnedSubagentReceipts(
+  messages: readonly Message[],
+  ownedRuns: readonly OwnedSubagentSummary[],
+  baselineDelegation: string,
+): boolean {
+  const tracked = ownedRuns.slice(0, 16)
+  if (tracked.length === 0) return true
+  const validCallIds = new Set(
+    messages
+      .filter(m => m.role === 'assistant' && m.toolCall?.id && m.toolCall?.name)
+      .map(m => m.toolCall!.id),
+  )
+  const visibleTexts: string[] = []
+  const terminalRunIds = new Set<string>()
+  for (const message of messages) {
+    if (message.role === 'tool' && message.toolCallId && !validCallIds.has(message.toolCallId)) continue
+    if (message.role === 'tool' && isClearedToolMessage(message)) continue
+    const raw = modelMessageContent(message)
+    const text = typeof raw === 'string'
+      ? raw
+      : Array.isArray(raw)
+        ? raw.filter((p: any) => p?.type === 'text' && typeof p.text === 'string').map((p: any) => p.text).join('\n')
+        : ''
+    if (!text || text === CLEARED_TOOL_RESULT) continue
+    visibleTexts.push(text)
+    const notifRunId = (message.metadata?.subagentNotification as { runId?: unknown } | undefined)?.runId
+    if (typeof notifRunId === 'string' && notifRunId) terminalRunIds.add(notifRunId)
+    const subMeta = message.metadata?.subagent as { runId?: unknown; status?: unknown } | undefined
+    if (typeof subMeta?.runId === 'string' && subMeta.runId && subMeta.status && subMeta.status !== 'running' && subMeta.status !== 'queued') {
+      terminalRunIds.add(subMeta.runId)
+    }
+    if (typeof message.id === 'string' && message.id.startsWith('subagent-result:')) {
+      terminalRunIds.add(message.id.slice('subagent-result:'.length))
+    }
+    const isWaitOrCancel = message.role === 'tool' && (
+      message.toolName === 'subagent_wait' || message.toolName === 'subagent_cancel'
+      || message.metadata?.toolName === 'subagent_wait' || message.metadata?.toolName === 'subagent_cancel'
+    )
+    if (isWaitOrCancel) {
+      for (const run of tracked) {
+        if (run.state !== 'running' && text.includes(run.runId) && (
+          text.includes('"succeeded"') || text.includes('"failed"') || text.includes('"cancelled"')
+          || text.includes('"interrupted"') || text.includes('"completed"')
+        )) {
+          terminalRunIds.add(run.runId)
+        }
+      }
+    }
+  }
+  return tracked.every(run => {
+    const inBaseline = baselineDelegation.includes(run.runId) && baselineDelegation.includes(run.childSessionId)
+    const inHistory = visibleTexts.some(text => text.includes(run.runId) && text.includes(run.childSessionId))
+    if (!inBaseline && !inHistory) return false
+    if (run.state === 'running') return true
+    if (terminalRunIds.has(run.runId)) return true
+    return inBaseline && baselineDelegation.includes(`"runId":"${run.runId}"`) && baselineDelegation.includes(`"state":"${run.state}"`)
+  })
 }
 
 export function clearFoldedTurnContextCacheForTests(): void {
@@ -1496,12 +1618,18 @@ export class ReActStrategy implements LoopStrategy {
       contentDigest: string
       turnContext: string
       envSemanticKey: string
-      codegraph: string
+      codegraphSemanticKey: string
+      baseDelegation: string
       delegation: string
       plan: string
     }
     let foldedTurnBaseline: FoldedTurnBaseline | undefined
     let foldedTurnBaselineLocked = false
+    type RuntimeDeltaBaseline = Pick<FoldedTurnBaseline, 'envSemanticKey' | 'codegraphSemanticKey' | 'baseDelegation' | 'delegation' | 'plan'>
+    let continuationBaseline: RuntimeDeltaBaseline | undefined
+    let pendingContinuationBaseline: RuntimeDeltaBaseline | undefined
+    let continuationPromptDelivered = false
+    let lastNotifiedReadonlyCollapsedPairs = 0
 
     for (let iteration = 0; iteration < maxIterations; iteration++) {
       // ── 每轮迭代开始时检查 abort signal，确保用户中止能及时生效 ──────────────
@@ -1638,14 +1766,24 @@ export class ReActStrategy implements LoopStrategy {
           : []
         // Keep subagent_wait stable in tools[] once loaded instead of toggling
         // it on/off as child review states transition.
-        effectiveTools = deliveryCloseout.tools(toolList.filter(tool => tool.name !== 'ask_user' || askUserCount < maxAskUserCount))
+        // Keep tools[] invariant during DeliveryCloseout so post-delivery closeout
+        // turns do not bust the tools+history KV prefix twice; enforce phase
+        // restrictions at dispatch preflight via the `offered` allowlist below.
+        effectiveTools = toolList.filter(tool => tool.name !== 'ask_user' || askUserCount < maxAskUserCount)
         const runtimeEnvState = buildRuntimeCapabilitiesContextState(ctx, effectiveTools)
         requestEnvironment = runtimeEnvState.text
         requestCodegraphContext = effectiveTools.some(tool => tool.name === 'codegraph') ? codegraphContext : ''
+        const baseDelegationContext = buildDelegationRequestContext({ list: () => effectiveTools }, [])
         requestDelegationContext = buildDelegationRequestContext({ list: () => effectiveTools }, ownedRuns)
+        if (readonlyHistoryPairs < lastNotifiedReadonlyCollapsedPairs) {
+          lastNotifiedReadonlyCollapsedPairs = readonlyHistoryPairs
+        }
+        const pendingReadonlyNotice = readonlyHistoryPairs > lastNotifiedReadonlyCollapsedPairs
+          ? readonlyHistoryNotice(readonlyHistoryPairs)
+          : undefined
         steeringExtras = [
-          ctx.executionContinuation ? EXECUTION_CONTINUATION_PROMPT : undefined,
-          deliveryPrompt, recoveryPrompt, reportHint, workflowReviewPrompt, readonlyHistoryNotice(readonlyHistoryPairs),
+          ctx.executionContinuation && !continuationPromptDelivered ? EXECUTION_CONTINUATION_PROMPT : undefined,
+          deliveryPrompt, recoveryPrompt, reportHint, workflowReviewPrompt, pendingReadonlyNotice,
           ...loopWarnings,
           childReview.pending ? CHILD_RESULT_REVIEW_PROMPT : undefined,
           delegationCorrectionUsed && this.options.hasPendingDelegations?.()
@@ -1659,37 +1797,61 @@ export class ReActStrategy implements LoopStrategy {
           outputToolRecovery && toolOutputRecoveryRepeats > 1
             ? 'The last incomplete tool arguments repeated without completing. Reduce the next argument payload further or use authorized file references while preserving the task requirements. Generate a new complete call; never append to the interrupted fragment.' : undefined,
         ]
-        // Fold turn-initial runtime state into the turn's projected user message
+        // Fold turn-initial runtime state into the turn's projected anchor message
         // (never persisted) so multi-step tool loops and follow-up turns stay
-        // strictly append-only for KV prefix caching. Only mid-turn state deltas
-        // or steering prompts travel in the trailing requestContext message.
-        const currentTurnUserMsg = currentTurnUserMessageId
-          ? current.find(message => message.role === 'user' && message.id === currentTurnUserMessageId)
-          : undefined
-        if (currentTurnUserMsg && !foldedTurnBaselineLocked) {
+        // strictly append-only for KV prefix caching. If mid-turn compaction or
+        // image unloading replaces/changes the anchor, re-anchor once on the new
+        // post-compaction anchor so later steps do not fall back to a disposable tail.
+        const foldAnchor = selectTurnFoldAnchor(current, currentTurnUserMessageId)
+        const foldAnchorDigest = foldAnchor ? messageContentDigest(modelMessageContent(foldAnchor.message)) : undefined
+        const currentCodegraphKey = codegraphSemanticKey(requestCodegraphContext)
+        const anchorMatchesBaseline = Boolean(
+          foldedTurnBaseline
+          && foldAnchor
+          && foldAnchor.key === foldedTurnBaseline.userMessageId
+          && foldAnchorDigest === foldedTurnBaseline.contentDigest,
+        )
+        if (foldAnchor && (!foldedTurnBaselineLocked || !anchorMatchesBaseline)) {
+          foldedTurnBaselineLocked = false
           const turnContext = [requestEnvironment, this.options.requestContext, requestCodegraphContext, requestDelegationContext, planContext]
             .filter(Boolean)
             .join('\n\n')
           foldedTurnBaseline = turnContext ? {
-            userMessageId: currentTurnUserMsg.id!,
-            contentDigest: messageContentDigest(modelMessageContent(currentTurnUserMsg)),
+            userMessageId: foldAnchor.key,
+            contentDigest: foldAnchorDigest!,
             turnContext,
             envSemanticKey: runtimeEnvState.semanticKey,
-            codegraph: requestCodegraphContext,
+            codegraphSemanticKey: currentCodegraphKey,
+            baseDelegation: baseDelegationContext,
             delegation: requestDelegationContext,
             plan: planContext,
           } : undefined
         }
         currentTurnFoldedInMessages = Boolean(
           foldedTurnBaseline
-          && currentTurnUserMsg
-          && messageContentDigest(modelMessageContent(currentTurnUserMsg)) === foldedTurnBaseline.contentDigest,
+          && foldAnchor
+          && foldAnchor.key === foldedTurnBaseline.userMessageId
+          && foldAnchorDigest === foldedTurnBaseline.contentDigest,
         )
-        if (currentTurnFoldedInMessages && foldedTurnBaseline) {
-          const envChanged = runtimeEnvState.semanticKey !== foldedTurnBaseline.envSemanticKey
-          const codegraphChanged = requestCodegraphContext !== foldedTurnBaseline.codegraph
-          const delegationChanged = requestDelegationContext !== foldedTurnBaseline.delegation
-          const planChanged = planContext !== foldedTurnBaseline.plan
+        const deltaBaseline: RuntimeDeltaBaseline | undefined = currentTurnFoldedInMessages && foldedTurnBaseline
+          ? foldedTurnBaseline
+          : (ctx.executionContinuation ? continuationBaseline : undefined)
+        pendingContinuationBaseline = ctx.executionContinuation && !currentTurnFoldedInMessages && !continuationBaseline
+          ? {
+            envSemanticKey: runtimeEnvState.semanticKey,
+            codegraphSemanticKey: currentCodegraphKey,
+            baseDelegation: baseDelegationContext,
+            delegation: requestDelegationContext,
+            plan: planContext,
+          }
+          : undefined
+        if (deltaBaseline) {
+          const envChanged = runtimeEnvState.semanticKey !== deltaBaseline.envSemanticKey
+          const codegraphChanged = currentCodegraphKey !== deltaBaseline.codegraphSemanticKey
+          const delegationChanged = baseDelegationContext !== deltaBaseline.baseDelegation
+            || (requestDelegationContext !== deltaBaseline.delegation
+              && !hasOwnedSubagentReceipts(current, ownedRuns, deltaBaseline.delegation))
+          const planChanged = planContext !== deltaBaseline.plan
             && !hasCurrentPlanReceipt(current, requestPlanRevision, planSnapshotJson)
           injectedExtras = [
             envChanged ? requestEnvironment : undefined,
@@ -1715,14 +1877,15 @@ export class ReActStrategy implements LoopStrategy {
         const baseMessages = effectiveTools.some(tool => tool.name === 'search_history') ? current : restoreCompletedWriteHistory(current)
         const replayPriorFoldedContext = !ctx.executionContinuation
         return baseMessages.map((message) => {
-          if (message.role !== 'user' || !message.id || message.metadata?.retainedFromCompaction) return message
+          const key = foldAnchorKey(message)
+          if (!key) return message
           let folded: string | undefined
-          if (foldedTurnBaseline && message.id === foldedTurnBaseline.userMessageId) {
+          if (foldedTurnBaseline && key === foldedTurnBaseline.userMessageId) {
             if (messageContentDigest(modelMessageContent(message)) === foldedTurnBaseline.contentDigest) {
               folded = foldedTurnBaseline.turnContext
             }
-          } else if (replayPriorFoldedContext) {
-            folded = getFoldedTurnContext(ctx, message)
+          } else if (replayPriorFoldedContext && (message.role === 'user' || message.metadata?.isCompactSummary === true)) {
+            folded = getFoldedTurnContext(ctx, message, key)
           }
           if (!folded) return message
           const projected: Message = { ...message, content: attachTurnRuntimeContext(modelMessageContent(message), folded) }
@@ -2247,6 +2410,16 @@ export class ReActStrategy implements LoopStrategy {
         historyBudgetRefreshes = 0
         contextWindowRecoveryAttempts = 0
         toolProgress.markWorkflowReviewDispatched()
+        if (reportHint) coordinator.markReportHintDispatched()
+        if (ctx.executionContinuation && requestContext?.includes(EXECUTION_CONTINUATION_PROMPT)) {
+          continuationPromptDelivered = true
+        }
+        if (pendingContinuationBaseline && !continuationBaseline) {
+          continuationBaseline = pendingContinuationBaseline
+        }
+        if (readonlyHistoryPairs > lastNotifiedReadonlyCollapsedPairs) {
+          lastNotifiedReadonlyCollapsedPairs = readonlyHistoryPairs
+        }
         pendingEmptyOutputRecovery = false
         pendingStreamContinuationNotice = undefined
         pendingWindowHandoffNotice = undefined
@@ -3249,7 +3422,11 @@ export class ReActStrategy implements LoopStrategy {
             ctx,
             {
               kind: 'ordinary', items: registered, revision: requestPlanRevision,
-              offered: ctx.tools.listForRequest || deliveryCloseout.phase ? new Set(effectiveTools.map(tool => tool.name)) : undefined,
+              offered: deliveryCloseout.phase
+                ? new Set(deliveryCloseout.tools(effectiveTools).map(tool => tool.name))
+                : ctx.tools.listForRequest
+                  ? new Set(effectiveTools.map(tool => tool.name))
+                  : undefined,
               block: call => this.turnContextGuards.checkDeterministicBlock(call.name, call.args),
             },
             hasPendingInterrupt,

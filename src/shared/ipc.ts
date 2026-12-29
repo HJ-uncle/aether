@@ -1068,6 +1068,8 @@ export interface ChatSsePayload {
   /** Independent model backoff frame; 0 clears the live indicator. */
   capacityRetry?: 0 | 1 | 2 | 3
   fileChange?: EngineFileChange
+  /** Absolute count of resolved batch items; the terminal tool receipt owns success/failure. */
+  fileBatchProgress?: { toolCallId: string; processed: number; total: number }
   commandJob?: import('./command-job').CommandJobSnapshot
   commandOutputDelta?: EngineCommandOutputDelta
   mcpElicitation?: McpElicitationWireEvent

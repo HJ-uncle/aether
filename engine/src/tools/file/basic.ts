@@ -3,6 +3,7 @@ import path from 'node:path'
 import type { Tool, AgentContext, ToolResult } from '../../core/agent-context/index.js'
 import { workspaceManager } from '../../workspace/index.js'
 import { createListingBudget, listDirectoryEntries } from './bounded-listing.js'
+import { startFileBatchProgress } from './file-batch-progress.js'
 import { readOldSnapshot, commitDeleteChange, ChangeRecordingError } from './change-recorder.js'
 import { moveToSystemTrash, moveManyToSystemTrash } from './trash.js'
 import { canonicalFilePathSync, withFileLocks } from '../../shared/file-version.js'
@@ -360,6 +361,11 @@ export const deleteFileTool: Tool = {
         }
 
         const receipts: BatchItemReceipt[] = new Array(resolvedEntries.length)
+        const itemProcessed = startFileBatchProgress(ctx, resolvedEntries.length)
+        const recordReceipt = (index: number, receipt: BatchItemReceipt) => {
+          receipts[index] = receipt
+          itemProcessed()
+        }
         const validCandidates: ValidCandidate[] = []
         const validEmptyDirCandidates: ValidEmptyDirCandidate[] = []
 
@@ -373,12 +379,12 @@ export const deleteFileTool: Tool = {
               workspaceManager.resolveSafePath(ctx, canonicalPath)
               const invalidReason = validateEmptyDirectoryTarget(ctx, entry.safePath, canonicalPath, stat)
               if (invalidReason) {
-                receipts[i] = {
+                recordReceipt(i, {
                   path: entry.requestPath,
                   success: false,
                   error: invalidReason,
                   fileMutationApplied: false,
-                }
+                })
                 continue
               }
               validEmptyDirCandidates.push({
@@ -391,12 +397,12 @@ export const deleteFileTool: Tool = {
               continue
             }
             if (!stat.isFile() || stat.isSymbolicLink()) {
-              receipts[i] = {
+              recordReceipt(i, {
                 path: entry.requestPath,
                 success: false,
                 error: 'delete_file 仅支持普通文件或空目录，不支持符号链接',
                 fileMutationApplied: false,
-              }
+              })
               continue
             }
             workspaceManager.resolveSafePath(ctx, canonicalPath)
@@ -409,12 +415,12 @@ export const deleteFileTool: Tool = {
               snapshot,
             })
           } catch (itemErr) {
-            receipts[i] = {
+            recordReceipt(i, {
               path: entry.requestPath,
               success: false,
               error: itemErr instanceof Error ? itemErr.message : 'Unknown error',
               fileMutationApplied: false,
-            }
+            })
           }
         }
 
@@ -443,32 +449,32 @@ export const deleteFileTool: Tool = {
             const candidate = validCandidates[j]
             const outcome = trashResults[j]
             if (!outcome?.ok) {
-              receipts[candidate.index] = {
+              recordReceipt(candidate.index, {
                 path: candidate.requestPath,
                 success: false,
                 error: outcome?.error || 'Failed to move to trash',
                 fileMutationApplied: !fs.existsSync(candidate.canonicalPath),
-              }
+              })
               continue
             }
             try {
               const change = await commitDeleteChange(ctx, candidate.requestPath, candidate.canonicalPath, candidate.snapshot)
               if (change) changes.push(change)
-              receipts[candidate.index] = {
+              recordReceipt(candidate.index, {
                 path: candidate.requestPath,
                 success: true,
                 output: `Moved to trash: ${candidate.requestPath}`,
                 fileMutationApplied: true,
                 ...(change && typeof change.id === 'string' ? { changeId: change.id } : {}),
-              }
+              })
             } catch (recordErr) {
               if (recordErr instanceof ChangeRecordingError) changeRecordingFailed = true
-              receipts[candidate.index] = {
+              recordReceipt(candidate.index, {
                 path: candidate.requestPath,
                 success: false,
                 error: recordErr instanceof Error ? recordErr.message : 'Unknown error',
                 fileMutationApplied: true,
-              }
+              })
             }
           }
         }
@@ -488,22 +494,22 @@ export const deleteFileTool: Tool = {
                 dirCandidate.stat,
               )
               if (change) changes.push(change)
-              receipts[dirCandidate.index] = {
+              recordReceipt(dirCandidate.index, {
                 path: dirCandidate.requestPath,
                 success: true,
                 output: `Removed empty directory: ${dirCandidate.requestPath}`,
                 fileMutationApplied: true,
                 ...(change && typeof change.id === 'string' ? { changeId: change.id } : {}),
-              }
+              })
             } catch (dirErr) {
               const isRecordingFailure = dirErr instanceof ChangeRecordingError
               if (isRecordingFailure) changeRecordingFailed = true
-              receipts[dirCandidate.index] = {
+              recordReceipt(dirCandidate.index, {
                 path: dirCandidate.requestPath,
                 success: false,
                 error: isRecordingFailure ? dirErr.message : formatRemoveEmptyDirError(dirErr),
                 fileMutationApplied: isRecordingFailure,
-              }
+              })
             }
           }
         }

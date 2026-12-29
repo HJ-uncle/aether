@@ -1489,6 +1489,9 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
     // Shared producers always publish bounded deltas; each viewer negotiates its own conversion.
     ctx.subagentEventVersion = 2
     ctx.emitSubagentEvent = event => publishObserved(() => streamBus.publish('\x00__subagent_event__' + JSON.stringify(event)))
+    ctx.emitFileBatchProgress = ({ toolCallId, processed, total }) => {
+      streamBus.publishTransient('\x00__file_batch_progress__' + JSON.stringify({ toolCallId, processed, total }))
+    }
     ctx.emitCommandOutputDelta = event => {
       try {
         streamBus.publishTransient('\x00__command_output_delta__' + JSON.stringify(event))

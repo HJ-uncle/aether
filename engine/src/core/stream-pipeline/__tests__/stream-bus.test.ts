@@ -631,4 +631,36 @@ describe('StreamBus resumable subscriptions', () => {
     const received = await collect(iterator)
     expect(received).toEqual([first, second])
   })
+
+  it('projects latest monotonic fileBatchProgress without durable seq and clears on waiting/settlement', async () => {
+    const bus = new StreamBus(new AbortController())
+    const iterator = busToIterable(bus)
+    // Unknown tool is ignored in projection.
+    expect(bus.publishTransient(frame('file_batch_progress', { toolCallId: 'ghost', processed: 1, total: 4 }))).toBe(true)
+    expect(bus.snapshot().projection).toEqual([])
+
+    const start = bus.push(frame('tool_start', { toolCallId: 'edit-1', toolName: 'edit_file', args: { files: [{ path: 'a.ts' }, { path: 'b.ts' }, { path: 'c.ts' }] } }))!
+    expect(bus.publishTransient(frame('file_batch_progress', { toolCallId: 'edit-1', processed: 0, total: 3 }))).toBe(true)
+    expect(bus.publishTransient(frame('file_batch_progress', { toolCallId: 'edit-1', processed: 2, total: 3 }))).toBe(true)
+    // Out-of-order / regressive / terminal counts are ignored.
+    expect(bus.publishTransient(frame('file_batch_progress', { toolCallId: 'edit-1', processed: 1, total: 3 }))).toBe(true)
+    expect(bus.publishTransient(frame('file_batch_progress', { toolCallId: 'edit-1', processed: 3, total: 3 }))).toBe(true)
+    expect(bus.snapshot().projection).toContainEqual({ fileBatchProgress: { toolCallId: 'edit-1', processed: 2, total: 3 } })
+
+    // Permission wait clears live progress and blocks updates while waiting.
+    bus.push(frame('permission_request', { toolCallId: 'edit-1', requestId: 'req-1', toolName: 'edit_file' }))
+    expect(bus.publishTransient(frame('file_batch_progress', { toolCallId: 'edit-1', processed: 2, total: 3 }))).toBe(true)
+    expect(bus.snapshot().projection.some(item => 'fileBatchProgress' in item)).toBe(false)
+
+    // Settled tool rejects late progress frames.
+    bus.push(frame('tool_end', { toolCallId: 'edit-1', toolName: 'edit_file', output: 'ok', success: true }))
+    expect(bus.publishTransient(frame('file_batch_progress', { toolCallId: 'edit-1', processed: 2, total: 3 }))).toBe(true)
+    expect(bus.snapshot().projection.some(item => 'fileBatchProgress' in item)).toBe(false)
+
+    bus.end()
+    const received = await collect(iterator)
+    const transientFrames = received.filter(item => item.id === '' && item.chunk.includes('__file_batch_progress__'))
+    expect(transientFrames.length).toBeGreaterThanOrEqual(3)
+    expect(start.id).toMatch(/:1$/)
+  })
 })

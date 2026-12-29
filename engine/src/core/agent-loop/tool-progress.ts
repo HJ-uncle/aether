@@ -458,20 +458,21 @@ export class ToolProgressTracker {
     return prompts.length ? prompts.join('\n\n') : undefined
   }
 
-  /** Focus persists for this turn once due, without classifying useful exploration as stalled. */
+  /** Periodic one-shot focus review: fires once per threshold crossing and clears
+   * upon dispatch so it never pins a disposable trailing message on every later step. */
   workflowReviewPrompt(): string | undefined {
-    const prompts = [this.workflowReviewPending || this.workflowReviewActive ? WORKFLOW_REVIEW_PROMPT : '',
-      this.officeReviewPending || this.officeReviewActive ? OFFICE_RESEARCH_REVIEW_PROMPT : ''].filter(Boolean)
+    const prompts = [this.workflowReviewPending ? WORKFLOW_REVIEW_PROMPT : '',
+      this.officeReviewPending ? OFFICE_RESEARCH_REVIEW_PROMPT : ''].filter(Boolean)
     return prompts.length ? prompts.join('\n\n') : undefined
   }
   markWorkflowReviewDispatched(): void {
-    if (this.workflowReviewPending) this.workflowReviewActive = true
     this.workflowReviewPending = false
+    this.workflowReviewActive = false
     if (this.officeReviewPending) {
       this.officeReviewIssued = true
-      this.officeReviewActive = true
     }
     this.officeReviewPending = false
+    this.officeReviewActive = false
   }
 
   /** Only new completed evidence may reopen a reasoning-output recovery episode. */

@@ -2593,6 +2593,69 @@
   opacity: 0.8;
 }
 
+.work-progress-meter {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 52px;
+  width: 52px;
+  height: 4px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--fg-muted) 26%, transparent);
+}
+
+.work-progress-meter__fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--accent);
+  transform-origin: left center;
+}
+
+.work-progress-meter--determinate > .work-progress-meter__fill {
+  transition: transform 160ms var(--motion-ease);
+}
+
+.work-progress-meter--indeterminate > .work-progress-meter__fill {
+  width: 42%;
+  border-radius: 999px;
+  transform: translateX(0);
+}
+
+@keyframes ui-progress-slide {
+  0% { transform: translateX(-105%); }
+  100% { transform: translateX(245%); }
+}
+
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .work-progress-meter--indeterminate > .work-progress-meter__fill {
+    will-change: transform;
+    animation: ui-progress-slide 1.4s var(--motion-ease) infinite;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .work-progress-meter--determinate > .work-progress-meter__fill {
+    transition: none;
+  }
+  .work-progress-meter--indeterminate > .work-progress-meter__fill {
+    width: 38%;
+    opacity: 0.72;
+    transform: translateX(30%);
+  }
+}
+
+@media (forced-colors: active) {
+  .work-progress-meter {
+    border: 1px solid CanvasText;
+    background: Canvas;
+  }
+  .work-progress-meter__fill {
+    background: Highlight;
+  }
+}
+
 /* 展开箭头平时收起，hover 才出现：成列时一排箭头太吵 */
 .logline__chevron {
   flex: none;

@@ -137,7 +137,9 @@ describe('batch exact edit', () => {
       alias = path.join(root, 'linked.txt')
       fs.linkSync(item.path, alias)
     }
+    ctx.currentToolCallId = 'edit'; ctx.emitFileBatchProgress = vi.fn()
     const result = await editFileTool.execute({ files: [independent, item, { ...item, path: alias }] }, ctx)
+    expect(ctx.emitFileBatchProgress).not.toHaveBeenCalled()
     expect(result).toMatchObject({ success: false, error: 'EDIT_BATCH_PREFLIGHT_FAILED' })
     expect(JSON.parse(result.output)).toMatchObject({ preflightFailed: true, succeededCount: 0, failedCount: 3, files: [
       { error: 'EDIT_BATCH_NOT_EXECUTED' }, { error: 'FILE_BATCH_TARGET_CONFLICT' }, { error: 'FILE_BATCH_TARGET_CONFLICT' },
@@ -153,7 +155,10 @@ describe('batch exact edit', () => {
     const last = batchItem(['valid-last.txt', 'alpha', 'gamma'])
     fs.writeFileSync(stale.path, 'alpha plus external change')
     const actualHash = hashFileContent('alpha plus external change')
-    const result = await editFileTool.execute({ files: [first, stale, noMatch, last] }, ctx)
+    const progress = vi.fn()
+    const result = await editFileTool.execute({ files: [first, stale, noMatch, last] },
+      { ...ctx, currentToolCallId: 'edit', emitFileBatchProgress: progress })
+    expect(progress.mock.calls).toEqual([0, 1, 2, 3].map(processed => [{ toolCallId: 'edit', processed, total: 4 }]))
     expect(result).toMatchObject({ success: false, error: 'EDIT_BATCH_FAILED', metadata: { fileMutationApplied: true } })
     expect(JSON.parse(result.output)).toMatchObject({
       batchStatus: 'partial_success',
@@ -486,11 +491,13 @@ describe('D6 exact text edits with full byte versions', () => {
   })
 
   it('locates multiple replacements against the same original text rather than cascading new matches', async () => {
+    ctx.currentToolCallId = 'edit'; ctx.emitFileBatchProgress = vi.fn()
     const { file, expectedHash } = seed()
     const result = await editFileTool.execute({ path: file, expectedHash, edits: [
       { oldText: 'beta', newText: 'alpha' }, { oldText: 'alpha', newText: 'beta' },
     ] }, ctx)
     expect(result.success).toBe(true)
+    expect(ctx.emitFileBatchProgress).not.toHaveBeenCalled()
     expect(fs.readFileSync(file, 'utf8')).toBe('beta=1\r\nalpha=2\r\n')
     expect(await store.list(ctx.tenantId, ctx.sessionId)).toHaveLength(1)
   })

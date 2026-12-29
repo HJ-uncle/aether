@@ -135,6 +135,10 @@ export interface ToolActivity {
   liveOutputTruncated?: boolean
   liveOutputDroppedBytes?: number
   liveOutputPty?: boolean
+  /** 纯内存瞬态字段：文件批量工具运行期间已处理的项数（不含终态，结束/等待/停止时清空） */
+  batchProgress?: { processed: number; total: number }
+  /** 纯内存瞬态字段：模型正在流式生成工具参数，尚未开始执行 */
+  preparingArgs?: boolean
   /** Guardian 实时安全评估状态（started 评估中 / completed 放行或升级人工确认） */
   guardianReview?: ToolGuardianReviewState
   /**
@@ -1635,6 +1639,7 @@ export function useChat(): {
         !payload.content &&
         !payload.thinking &&
         !payload.fileChange &&
+        !payload.fileBatchProgress &&
         !payload.mcpElicitation &&
         !payload.mcpEvent &&
         !(payload as { guardianReview?: unknown }).guardianReview &&
@@ -1664,6 +1669,7 @@ export function useChat(): {
           !payload.content &&
           !payload.thinking &&
           !payload.fileChange &&
+          !payload.fileBatchProgress &&
           !payload.commandJob &&
           !payload.commandOutputDelta &&
           !payload.finalResult &&

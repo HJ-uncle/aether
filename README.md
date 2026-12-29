@@ -203,4 +203,28 @@ npm run build:mac:full
 
 完整打包使用构建机的本机架构，将配套引擎和独立 Node.js 一并放入 macOS 安装包，并校验实际 `.app` 内的引擎文件；不会发布到更新服务器。`build:mac` 保留为只运行 electron-vite 和 electron-builder 的快速打包入口，不包含内置引擎；Linux 仍使用 `build:linux`。
 
+## GitHub Releases 发布与安装包校验
+
+推送 `v*` 标签后会触发 [`.github/workflows/release.yml`](.github/workflows/release.yml)：先并行构建未签名的 Windows x64 安装包（`.exe`、`.blockmap`）与 macOS 安装包（`.dmg`），随后在 `publish` 任务中汇总产物（校验下载摘要）、生成并自检 `SHA256SUMS.txt`、检查标签冲突，再通过 `actions/attest@v4`（需要 `id-token: write` 与 `attestations: write`）为所有发布文件（含 `SHA256SUMS.txt`）签发 GitHub 构建来源证明，最后发布到 GitHub Releases 并核对已发布的资产与证明记录。
+
+从 GitHub Releases 下载安装包后，可按以下方式核对完整性与官方构建来源：
+
+```powershell
+# Windows PowerShell：计算 SHA-256，并与同版本下载的 SHA256SUMS.txt 逐字比对
+Get-FileHash .\aether-<版本号>-setup.exe -Algorithm SHA256
+```
+
+```bash
+# macOS 终端：计算 DMG 的 SHA-256，并与 SHA256SUMS.txt 比对
+shasum -a 256 ./aether-<版本号>.dmg
+
+# Windows / macOS（需安装 GitHub CLI）：核对 GitHub 构建来源证明
+gh attestation verify ./aether-<版本号>-setup.exe --repo HJ-uncle/aether
+# 如需进一步限定必须由本仓库发布工作流签发，可追加：
+# gh attestation verify ./aether-<版本号>-setup.exe --repo HJ-uncle/aether --signer-workflow HJ-uncle/aether/.github/workflows/release.yml
+```
+
+- **能力边界**：`SHA256SUMS.txt` 与构建来源证明用于确认文件未被篡改且来自官方 GitHub Actions 构建，不能替代 Windows Authenticode 或 Apple Developer 代码签名，也不能自动消除 SmartScreen、macOS 隔离提示或杀毒软件告警。
+- **仓库可见性**：GitHub Artifact Attestations 对所有公开仓库免费可用；若在私有或内部 Fork 中运行 `publish`，需要 GitHub Enterprise Cloud 计划。
+
 开发前阅读 [AGENTS.md](AGENTS.md)。当前说明依据 2026-11-17 源码核对；历史调查和验证报告用于追溯，不覆盖现行指南。

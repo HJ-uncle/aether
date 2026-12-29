@@ -97,15 +97,21 @@ export class ExecutionCoordinator {
   // Run-local and independent of projected/compacted history. Reading another
   // page, running a command or rewriting the plan is not a new milestone.
   reported = false
+  private reportHintPending = false
   private lastBlocker?: string
 
   report() {
+    if (!this.reported) this.reportHintPending = true
     this.reported = true
   }
 
   get reportHint() {
-    if (!this.reported || this.journal.warnings().length) return undefined
+    if (!this.reportHintPending || this.journal.warnings().length) return undefined
     return '当前阶段已汇报。继续工具操作时不要重复说明；最终回答仍须完整。'
+  }
+
+  markReportHintDispatched() {
+    this.reportHintPending = false
   }
 
   private observe(calls: Call[], results: ToolResult[]) {
@@ -118,11 +124,13 @@ export class ExecutionCoordinator {
     const blocker = evidence.find(e => e.errorFingerprint)?.errorFingerprint
     if (evidence.some(e => !e.blocked && !e.unknownEffect && (e.kind === 'progress' || (e.kind === 'evidence' && e.afterVersion)))) {
       this.reported = false
+      this.reportHintPending = false
       this.lastBlocker = undefined
     }
     if (blocker && blocker !== this.lastBlocker) {
       this.lastBlocker = blocker
       this.reported = false
+      this.reportHintPending = false
     }
     const decision = governor.observe(result.observation)
     if (decision.notice) {

@@ -9,6 +9,7 @@ import { MAX_FILE_SIZE } from './constants.js'
 import { ChangeRecordingError, commitWriteChangeWithReceipt, decodeEditableText, readOldSnapshot } from './change-recorder.js'
 import { describeFileBytes, formatWriteReceipt } from './write-receipt.js'
 import { fileBatchSchema, hasFileBatch } from './file-batch.js'
+import { startFileBatchProgress } from './file-batch-progress.js'
 
 interface TextEdit { oldText: string; newText: string }
 interface EditFileArgs { path: string; expectedHash: string; edits: TextEdit[] }
@@ -451,9 +452,11 @@ async function executeBatch(raw: Record<string, unknown>, ctx: AgentContext): Pr
       }
       if (targets.some(target => target.structuralProblem)) return abortPreflight()
       const results: ToolResult[] = []
+      const itemProcessed = startFileBatchProgress(ctx, targets.length)
+      const record = (result: ToolResult) => { results.push(result); itemProcessed(result) }
       for (const target of targets) {
         if (target.itemProblem) {
-          results.push(target.itemProblem)
+          record(target.itemProblem)
           continue
         }
         const file = canonicalByIndex.get(target.index)!
@@ -462,14 +465,14 @@ async function executeBatch(raw: Record<string, unknown>, ctx: AgentContext): Pr
         try {
           throwIfAborted(ctx.signal)
           if (pathKey(canonicalFilePathSync(workspaceManager.resolveSafePath(ctx, target.rawPath))) !== expectedPathKey) {
-            results.push(failure('FILE_BATCH_PATH_CHANGED', 'The target changed after batch preflight.'))
+            record(failure('FILE_BATCH_PATH_CHANGED', 'The target changed after batch preflight.'))
             continue
           }
           const stat = batchStat(file)
-          results.push('success' in stat ? stat : (expectedIdentity !== null && fileIdentity(file, stat) !== expectedIdentity)
+          record('success' in stat ? stat : (expectedIdentity !== null && fileIdentity(file, stat) !== expectedIdentity)
             ? failure('FILE_BATCH_PATH_CHANGED', 'The file identity changed after batch preflight.')
             : await executeEdit(file, target.args!, ctx))
-        } catch (error) { results.push(editError(error)) }
+        } catch (error) { record(editError(error)) }
       }
       return finish(results, false)
     })

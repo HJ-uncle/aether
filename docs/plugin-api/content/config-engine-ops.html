@@ -53,7 +53,7 @@
 <div class="callout callout--pitfall">
   <p class="callout__title">说明：更新方式与安装协调</p>
   <p>Windows 覆盖安装时，支持安装协调的默认客户端空闲时会正常退出，安装程序随后继续。若有任务、审批、排队消息或终端，请处理完再点「重试」。旧版客户端、其他实例或状态无法确认时，请保存工作并手动退出后重试。新版安装程序不会强制结束应用，静默安装受阻时返回 1618。</p>
-  <p>符合发布条件的 Windows x64 打包版内置在线自动更新（默认 <code>stable</code> 通道）；其他构建或未配置更新源时停用，请使用官方新安装包覆盖安装。Windows 用户可先<a href="index.html#windows-install-signature">核对数字签名与发布者</a>。本地引擎版本也可在「设置 → 基础 → 引擎管理 → 连接设置 → 高级设置」导入离线 <code>.tgz</code> 运行包并切换。</p>
+  <p>符合发布条件的 Windows x64 打包版内置在线自动更新（默认 <code>stable</code> 通道）；未配置专属更新源的公开构建会检查 GitHub Releases 并引导前往下载页覆盖安装，下载后可先<a href="index.html#windows-install-signature">核对安装包校验值、来源证明或数字签名</a>。本地引擎版本也可在「设置 → 基础 → 引擎管理 → 连接设置 → 高级设置」导入离线 <code>.tgz</code> 运行包并切换。</p>
 </div>
 
 <h3 id="bundled-toolchains">本地工具链、运行环境与托管 FFmpeg</h3>

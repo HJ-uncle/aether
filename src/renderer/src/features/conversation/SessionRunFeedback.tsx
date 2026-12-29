@@ -10,14 +10,23 @@ import { sessionDependencyProgress } from '../sessions/dependency-progress'
 import type { SessionController } from '../sessions/session-presentation'
 import { sessionMessageThinking, sessionThinkingLabel, sessionToolTarget } from './message-timeline'
 import { sessionMessageRunning } from './tool-presentation'
+import { sessionToolProgress } from './tool-progress'
 import { sessionWaitingStatus } from './waiting-status'
 
 export function toolFeedback(tool: ToolActivity, workspacePath?: string | null) {
   const name = tool.name === 'subagent' || tool.subagent || tool.subagentRef ? sessionSubagentName(tool) : undefined
+  const awaiting = commandAwaitingLaunch(tool)
+  const progress = !name && !awaiting ? sessionToolProgress(tool, 'running') : undefined
+  const target = sessionToolTarget(tool, workspacePath)
+  const progressPrefix = progress?.kind === 'determinate' || progress?.kind === 'preparing' ? progress.label : undefined
+  const detail = progressPrefix
+    ? (target ? `${progressPrefix} · ${target}` : progressPrefix)
+    : (target || t('conversation.core.runFeedback.executingAction'))
   return {
-    phase: 'tool' as const, toolId: tool.id, label: commandAwaitingLaunch(tool) ? t('conversation.core.runFeedback.awaitingLaunch') : `${name ?? toolDisplayName(tool.name)}…`,
-    detail: sessionToolTarget(tool, workspacePath) || t('conversation.core.runFeedback.executingAction'),
-    fullTarget: sessionToolTarget(tool, undefined, true), subagent: Boolean(name)
+    phase: 'tool' as const, toolId: tool.id, label: awaiting ? t('conversation.core.runFeedback.awaitingLaunch') : `${name ?? toolDisplayName(tool.name)}…`,
+    detail,
+    fullTarget: sessionToolTarget(tool, undefined, true), subagent: Boolean(name),
+    progress
   }
 }
 
@@ -97,7 +106,12 @@ function useStableStage(live: Feedback, scope: string): Stage {
   if (key && (stage.phase === 'tool' || stage.phase === 'thinking')) {
     const last = previous?.stage
     if (previous?.key !== key || last?.phase !== stage.phase || last.label !== stage.label ||
-      stage.phase === 'tool' && last.phase === 'tool' && (last.toolId !== stage.toolId || last.detail !== stage.detail || last.fullTarget !== stage.fullTarget)) {
+      stage.phase === 'tool' && last.phase === 'tool' && (
+        last.toolId !== stage.toolId || last.detail !== stage.detail || last.fullTarget !== stage.fullTarget ||
+        last.progress?.kind !== stage.progress?.kind ||
+        (stage.progress?.kind === 'determinate' && last.progress?.kind === 'determinate' &&
+          (last.progress.processed !== stage.progress.processed || last.progress.total !== stage.progress.total))
+      )) {
       setPrevious({ key, stage })
     }
   } else if (previous) setPrevious(null)

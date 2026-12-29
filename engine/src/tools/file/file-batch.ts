@@ -11,6 +11,7 @@ import { handlerRegistry } from './handlers/registry.js'
 import { TextHandler } from './handlers/text-handler.js'
 import { decodeEditableText } from './change-recorder.js'
 import { fullReadRangeFailure } from './read-mode.js'
+import { startFileBatchProgress } from './file-batch-progress.js'
 
 const MAX_BATCH_FILES = 16
 const readScopes = new WeakSet<AgentContext>()
@@ -219,7 +220,8 @@ export async function readFileBatch(raw: unknown, ctx: AgentContext, single: Too
   if (blocked) return blocked
   const budgets = allocateReadBudgets(files, ctx, limit - overhead)
   const problemsByIndex = new Map(problems.map(entry => [entry.index, entry.problem]))
-  const results = await Promise.all(files.map(async (item, index) => {
+  const itemProcessed = startFileBatchProgress(ctx, files.length)
+  const readItem = async (item: Record<string, unknown>, index: number): Promise<ToolResult> => {
     const itemAllowance = budgets[index]
     const bounded = boundedToolContext(ctx, itemAllowance)
     const problem = problemsByIndex.get(index)
@@ -239,6 +241,11 @@ export async function readFileBatch(raw: unknown, ctx: AgentContext, single: Too
       return { ...batchFailure(bounded, 'FILE_BATCH_REQUIRES_SINGLE_READ', 'This format/range exceeds its batch allowance. Read a narrower range or use the single-file interface; no content from this item is included.'),
         metadata: { ...result.metadata, batch: true, contentIsComplete: false, fileMutationApplied: false } }
     }
+    return result
+  }
+  const results = await Promise.all(files.map(async (item, index) => {
+    const result = await readItem(item, index)
+    itemProcessed(result)
     return result
   }))
   const rows = files.map((item, index) => readRow(item, results[index]))
@@ -430,10 +437,12 @@ export async function writeFileBatch(raw: unknown, ctx: AgentContext, single: To
   const blocked = await preflightFileWriteBatch(raw, ctx)
   if (blocked) return blocked
   const results: ToolResult[] = []
+  const itemProcessed = startFileBatchProgress(ctx, prepared.targets.length)
   let stop = false
+  const append = (result: ToolResult) => { results.push(result); if (!stop) itemProcessed(result) }
   for (const target of prepared.targets) {
     if (target.invalidResult) {
-      results.push(target.invalidResult)
+      append(target.invalidResult)
       continue
     }
     if (stop || ctx.signal?.aborted) {
@@ -448,6 +457,7 @@ export async function writeFileBatch(raw: unknown, ctx: AgentContext, single: To
         results.push({ ...decision, needsConfirmation: false, status: 'failed',
           error: decision.error ?? 'FILE_BATCH_POLICY_CHANGED', output: decision.output,
           metadata: { ...decision.metadata, fileMutationApplied: false } })
+        itemProcessed(decision)
         stop = true
       } else {
         // Permission hooks may await user/policy state. Recheck aliases after
@@ -456,12 +466,12 @@ export async function writeFileBatch(raw: unknown, ctx: AgentContext, single: To
           || identity(target.path) !== target.identity
           || target.sourcePath && record(target.args.copyFrom)
             && pathKey(canonicalFilePathSync(workspaceManager.resolveSafePath(ctx, String(target.args.copyFrom.path)))) !== pathKey(target.sourcePath)) {
-          results.push(batchFailure(ctx, 'FILE_BATCH_PATH_CHANGED', 'File identity changed after batch validation; this item was not written.'))
+          append(batchFailure(ctx, 'FILE_BATCH_PATH_CHANGED', 'File identity changed after batch validation; this item was not written.'))
           continue
         }
-        results.push(await single.execute(target.args, ctx))
+        append(await single.execute(target.args, ctx))
       }
-    } catch (error) { results.push(batchFailure(ctx, 'FILE_WRITE_FAILED', error instanceof Error ? error.message : String(error))) }
+    } catch (error) { append(batchFailure(ctx, 'FILE_WRITE_FAILED', error instanceof Error ? error.message : String(error))) }
   }
   const changes = results.flatMap(result => [...(result.change ? [result.change] : []), ...(result.changes ?? [])])
   const rows = prepared.targets.map((target, index) => writeRow(target, results[index]))

@@ -48,6 +48,8 @@ export function settleOrphanRunningTools(
       liveOutputTruncated: _liveOutputTruncated,
       liveOutputDroppedBytes: _liveOutputDroppedBytes,
       liveOutputPty: _liveOutputPty,
+      batchProgress: _batchProgress,
+      preparingArgs: _preparingArgs,
       guardianReview,
       ...rest
     } = tool
@@ -107,6 +109,8 @@ export function applyOptimisticStop(
         liveOutputTruncated: _liveOutputTruncated,
         liveOutputDroppedBytes: _liveOutputDroppedBytes,
         liveOutputPty: _liveOutputPty,
+        batchProgress: _batchProgress,
+        preparingArgs: _preparingArgs,
         guardianReview,
         ...rest
       } = tool

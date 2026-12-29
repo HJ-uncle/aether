@@ -235,6 +235,8 @@ export function reducePayload(message: ChatMessage, payload: ChatSsePayload,
         return {
           ...tool,
           state: 'waiting' as const,
+          batchProgress: undefined,
+          preparingArgs: undefined,
           hidden: tool.name === 'ask_user' ? true : tool.hidden,
           guardianReview: nextGuardianReview
         }
@@ -288,13 +290,14 @@ export function reducePayload(message: ChatMessage, payload: ChatSsePayload,
 
     if (kind === 'start') {
       const items = [...message.items]
+      const preparingArgs = payload.toolStart && !normalized.args ? true : undefined
       if (index >= 0) {
         const previous = tools[index]
         const metadata = { ...previous.metadata, ...normalized.metadata }
         // A resumed invocation reuses its original row, not its parked receipt.
         for (const key of ['deferred', 'notExecuted', 'notExecutedReason', 'waitingReason']) delete metadata[key]
-        tools[index] = { ...previous, ...normalized, state: 'running', metadata,
-          finishedAt: undefined, error: undefined, ...invocation }
+        tools[index] = { ...previous, ...normalized, args: normalized.args || previous.args, state: 'running', metadata,
+          batchProgress: undefined, preparingArgs, finishedAt: undefined, error: undefined, ...invocation }
       } else {
         const id = normalized.id || (receipt?.fallbackId ?? newId())
         tools.push({
@@ -303,6 +306,7 @@ export function reducePayload(message: ChatMessage, payload: ChatSsePayload,
           args: normalized.args || '',
           result: '',
           state: 'running',
+          preparingArgs,
           startedAt: (receipt?.now ?? Date.now()),
           ...invocation
         })
@@ -317,7 +321,13 @@ export function reducePayload(message: ChatMessage, payload: ChatSsePayload,
     // 完整参数随后会由 __tool_start__/__tool_call__ 整串覆盖，不会重复累积。
     if (kind === 'args') {
       if (index >= 0) {
-        tools[index] = { ...tools[index], planStepId: invocation.planStepId, args: `${tools[index].args}${normalized.args ?? ''}` }
+        tools[index] = {
+          ...tools[index],
+          planStepId: invocation.planStepId,
+          args: `${tools[index].args}${normalized.args ?? ''}`,
+          preparingArgs: true,
+          batchProgress: undefined
+        }
         return { ...message, tools }
       }
       // args 先于 start：此刻就是该工具真实开始的时间点，占位工具同步进时间线
@@ -328,6 +338,7 @@ export function reducePayload(message: ChatMessage, payload: ChatSsePayload,
         args: normalized.args || '',
         result: '',
         state: 'running',
+        preparingArgs: true,
         startedAt: (receipt?.now ?? Date.now()),
         ...invocation
       })
@@ -349,6 +360,29 @@ export function reducePayload(message: ChatMessage, payload: ChatSsePayload,
       state: 'unknown'
     }, raw))
     return { ...message, tools, items: [...message.items, { kind: 'tool', id }] }
+  }
+
+  if (payload.fileBatchProgress) {
+    const { toolCallId, processed, total } = payload.fileBatchProgress
+    if (
+      !toolCallId ||
+      typeof processed !== 'number' ||
+      typeof total !== 'number' ||
+      !Number.isSafeInteger(processed) ||
+      !Number.isSafeInteger(total) ||
+      total < 2 ||
+      processed < 0 ||
+      processed >= total
+    ) return message
+    const index = message.tools.findIndex((tool) => tool.id === toolCallId)
+    if (index < 0) return message
+    const target = message.tools[index]
+    if (target.state !== 'running') return message
+    const previous = target.batchProgress
+    if (previous && previous.total === total && processed <= previous.processed) return message
+    const tools = message.tools.slice()
+    tools[index] = { ...target, preparingArgs: undefined, batchProgress: { processed, total } }
+    return { ...message, tools }
   }
 
   if (payload.commandJob) {
@@ -422,10 +456,18 @@ export function reducePayload(message: ChatMessage, payload: ChatSsePayload,
   }
 
   const terminalPayload = payload as { done?: unknown; error?: unknown }
-  if ((terminalPayload.done || terminalPayload.error) && message.tools.some((tool) => tool.guardianReview?.phase === 'started')) {
+  if (
+    (terminalPayload.done || terminalPayload.error) &&
+    message.tools.some((tool) => tool.guardianReview?.phase === 'started' || tool.batchProgress || tool.preparingArgs)
+  ) {
     return {
       ...message,
-      tools: message.tools.map((tool) => clearPendingGuardianReview(tool))
+      tools: message.tools.map((tool) => {
+        const cleared = clearPendingGuardianReview(tool)
+        if (!cleared.batchProgress && !cleared.preparingArgs) return cleared
+        const { batchProgress: _batchProgress, preparingArgs: _preparingArgs, ...rest } = cleared
+        return rest
+      })
     }
   }
 

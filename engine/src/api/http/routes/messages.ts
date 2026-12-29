@@ -340,7 +340,7 @@ export async function messagesRoutes(fastify: FastifyInstance) {
     const officeExecutionPrompt = buildOfficeExecutionPrompt(toolProfile, registry, externalSkills, {
       text: newMessageContent ?? '', attachments: metadata?.attachments, history: officeHistory,
     })
-    const pureSystemPromptForMessages = finalSystemPrompt + '\n\n' + MEMORY_REFERENCE_GUIDANCE + officeExecutionPrompt + `
+    const pureSystemPromptForMessages = finalSystemPrompt + '\n\n' + MEMORY_REFERENCE_GUIDANCE + `
 ---
 # 智能交互规则
 1. 当你需要澄清用户的意图、确认关键操作或提供选择时，请调用 \`ask_user\` 工具。调用该工具后，系统将自动暂停执行，并向用户展示交互式选择界面，等待用户回复后再继续。
@@ -415,7 +415,7 @@ export async function messagesRoutes(fastify: FastifyInstance) {
         const llm = createAdapterFromResolved(ctx.resolvedModel)
         const strategy = new ReActStrategy(llm, {
           systemPrompt: fullSystemPrompt || undefined,
-          requestContext: [buildMemoryRequestContext(memoryRecallBlock), ragPrompt.trim()].filter(Boolean).join('\n\n') || undefined,
+          requestContext: [buildMemoryRequestContext(memoryRecallBlock), ragPrompt.trim(), officeExecutionPrompt.trim()].filter(Boolean).join('\n\n') || undefined,
           temperature: ctx.resolvedModel.capabilities.defaultTemperature,
           modelMaxOutputTokens: ctx.resolvedModel.capabilities.maxOutputTokens,
           includeStreamUsage: ctx.resolvedModel.capabilities.streamUsage,

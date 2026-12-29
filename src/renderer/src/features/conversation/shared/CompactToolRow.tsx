@@ -28,6 +28,8 @@ import { IssueNotice } from '@renderer/ui/IssueNotice'
 import { directoryListingFeedback, isInvalidArgumentFailure, sessionToolFeedback } from '../tool-feedback'
 import type { ReadActivityFileSummary, ReadActivityLineRange } from '../activity-presentation'
 import { ToolIcon } from './tool-icon'
+import { sessionToolProgress } from '../tool-progress'
+import { ToolProgressMeter } from './ToolProgressMeter'
 import { FileGlyph } from '../../explorer/FileGlyph'
 import { isPluginDeliveryCardData, PluginDeliveryCard } from '../../plugins/PluginDeliveryCard'
 import { useExtensionContext, useExtensionToolRenderer } from '../../extensions'
@@ -339,7 +341,8 @@ export const CompactToolRow = memo(function CompactToolRow({
     && !/[\r\n]/.test(failure) && result.text.trim() === failure.trim() && !result.images.length && !result.browserSnapshots?.length)
   const isRunningCommand = !summaryOnly && !collaboration && isCommandTool(tool.name) && (state === 'running' || state === 'waiting')
   const hasDetail = summaryOnly ? Boolean(feedback?.detail) : collaboration ? Boolean(feedback || (tool.name !== 'subagent_send' && (tool.result || tool.error || tool.durationMs !== undefined))) : Boolean(tool.deferredBody || result.text || result.images.length || result.browserSnapshots?.length || failure || feedback || detailFooter || isRunningCommand)
-  const statusLabel = feedback?.label ?? toolStatusLabel(state !== tool.state ? { ...tool, state } : tool)
+  const toolProgress = !summaryOnly && !collaboration && !guardianBadge ? sessionToolProgress(tool, state) : undefined
+  const statusLabel = feedback?.label ?? toolProgress?.label ?? toolStatusLabel(state !== tool.state ? { ...tool, state } : tool)
   const visibleReadRange = !summaryOnly && state === 'done' && !visibleFiles ? readRange : undefined
   const { triggerProps, tooltip } = useHoverDetail({
     enabled: !delivery && !feedback?.summaryOnly && feedback?.kind !== 'denied' && !collaboration && Boolean(visibleFiles || summaryDetail || summary), label, preferredSide: 'above',
@@ -360,7 +363,7 @@ export const CompactToolRow = memo(function CompactToolRow({
         {...triggerProps}
         type="button"
         className={`logline${hasDetail ? '' : ' logline--static'}`}
-        aria-label={`${hasDetail ? `${open ? translate('conversation.s1.commandJob.collapse') : translate('conversation.s1.commandJob.expand')} ${label}${summary ? ` · ${summary}` : ''}${includeStatus ? ` · ${statusLabel}` : ''}` : `${label}${summary ? ` · ${summary}` : ''} · ${toolStatusLabel(tool)}`}${visibleReadRange ? ` · ${visibleReadRange.label}` : ''}`}
+        aria-label={`${hasDetail ? `${open ? translate('conversation.s1.commandJob.collapse') : translate('conversation.s1.commandJob.expand')} ${label}${summary ? ` · ${summary}` : ''}${includeStatus ? ` · ${statusLabel}` : ''}` : `${label}${summary ? ` · ${summary}` : ''} · ${statusLabel}`}${visibleReadRange ? ` · ${visibleReadRange.label}` : ''}`}
         aria-expanded={open}
         aria-controls={hasDetail ? detailId : undefined}
         disabled={!hasDetail}
@@ -379,6 +382,7 @@ export const CompactToolRow = memo(function CompactToolRow({
         </span> : summary ? <span className="logline__summary">{summary}</span> : null}
         {/* “命令跑完但退出码非零”属于正常迭代：行内不再重复失败文案，
             退出码与诊断仍保留在展开后的处理结果里。未启动/超时/被终止仍要提示。 */}
+        {toolProgress ? <ToolProgressMeter progress={toolProgress} className="logline__progress" decorative /> : null}
         {includeStatus && !feedback?.routine ? <span className="logline__status">{statusLabel}</span> : null}
         {guardianBadge ? (
           <span

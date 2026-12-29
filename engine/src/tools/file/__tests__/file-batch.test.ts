@@ -1,5 +1,4 @@
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { createClient, type Client } from '@libsql/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -13,9 +12,11 @@ import { hashFileContent } from '../../../shared/file-version.js'
 import { handlerRegistry } from '../handlers/registry.js'
 import { readFileTool, writeFileTool } from '../super-file-tool.js'
 
+const fixtureRoot = path.resolve('.e2e-tmp', 'file-batch')
 let root: string, ctx: AgentContext, db: Client, changes: ChangeStore
 beforeEach(() => {
-  root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'aether-file-batch-')))
+  fs.mkdirSync(fixtureRoot, { recursive: true })
+  root = fs.realpathSync.native(fs.mkdtempSync(path.join(fixtureRoot, 'aether-file-batch-')))
   vi.stubEnv('AUTH_ENABLED', 'false')
   vi.stubEnv('DATA_DIR', path.join(root, 'agent.db'))
   vi.stubEnv('TOOL_OUTPUT_MAX_CHARS', '4000')
@@ -31,7 +32,7 @@ afterEach(() => {
   clearSecurityMode(ctx.tenantId, ctx.sessionId)
   db.close()
   vi.restoreAllMocks(); vi.unstubAllEnvs()
-  if (path.dirname(root) !== fs.realpathSync.native(os.tmpdir()) || !path.basename(root).startsWith('aether-file-batch-')) throw new Error('Unsafe batch fixture cleanup')
+  if (path.dirname(root) !== fs.realpathSync.native(fixtureRoot) || !path.basename(root).startsWith('aether-file-batch-')) throw new Error('Unsafe batch fixture cleanup')
   fs.rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
 })
 function seed(name: string, content: string | Buffer) {
@@ -84,6 +85,31 @@ describe('explicit read_file files batch', () => {
     expect(JSON.parse(result.output).files[0].output).toMatchObject({ hasMore: true, contentIsComplete: false })
   })
 
+  it('reports settled reads in completion order, including failures, while preserving receipt order', async () => {
+    const files = ['first.txt', 'second.txt', 'missing.txt'].map(path => ({ path }))
+    seed('first.txt', 'one'); seed('second.txt', 'two')
+    const progress = vi.fn()
+    let releaseFirst!: () => void, releaseSecond!: () => void, checks = 0
+    const first = new Promise<void>(resolve => { releaseFirst = resolve })
+    const second = new Promise<void>(resolve => { releaseSecond = resolve })
+    ctx.tools.preflight = vi.fn(async () => {
+      // After the whole-batch checks, hold both valid reads until the last item fails.
+      const check = ++checks
+      if (check === 4) await first
+      if (check === 5) await second
+      return undefined
+    })
+    const pending = readFileTool.execute({ files }, { ...ctx, currentToolCallId: 'read', emitFileBatchProgress: progress })
+    const event = (processed: number) => [{ toolCallId: 'read', processed, total: 3 }]
+    try {
+      await expect.poll(() => progress.mock.calls).toEqual([event(0), event(1)])
+      releaseSecond()
+      await expect.poll(() => progress.mock.calls).toEqual([event(0), event(1), event(2)])
+    } finally { releaseFirst(); releaseSecond(); await pending }
+    expect(decode(await pending).files.map(item => item.success)).toEqual([true, true, false])
+    expect(progress).toHaveBeenCalledTimes(3)
+  })
+
   it('keeps a missing item separate from a successful item', async () => {
     const exists = seed('exists.txt', 'keep me')
     const result = await readFileTool.execute({ files: [{ path: exists.path }, { path: 'missing.txt' }] }, ctx)
@@ -103,12 +129,14 @@ describe('explicit read_file files batch', () => {
   })
 
   it('preflights all read permissions before any read begins and preserves waiting', async () => {
+    ctx.currentToolCallId = 'read'; ctx.emitFileBatchProgress = vi.fn()
     const a = seed('a.txt', 'one'), b = seed('b.txt', 'two')
     ctx.tools.preflight = vi.fn(async (_name, args): Promise<ToolResult | undefined> => (args as any).path === b.path
       ? { success: false, needsConfirmation: true, status: 'waiting', pendingAction: { type: 'approval' }, output: 'Waiting' } : undefined)
     const args = { files: [{ path: a.path }, { path: b.path }] }
     expect(await readFileTool.preflight!(args, ctx)).toMatchObject({ needsConfirmation: true })
     expect(await readFileTool.execute(args, ctx)).toMatchObject({ needsConfirmation: true, pendingAction: { type: 'approval' } })
+    expect(ctx.emitFileBatchProgress).not.toHaveBeenCalled()
     expect(ctx.logger.info).not.toHaveBeenCalled()
   })
 
@@ -220,24 +248,43 @@ describe('explicit write_file files batch', () => {
     expect((result.metadata?.files as any[])[0].compatibilityAlias).toBe('content')
   })
 
+  it('never requires progress delivery, and skips missing call IDs and one-item batches', async () => {
+    const progress = vi.fn().mockImplementationOnce(() => { throw new Error('offline') }).mockRejectedValueOnce(new Error('offline'))
+    ctx.emitFileBatchProgress = progress
+    expect((await writeFileTool.execute({ files: [write('a'), write('b')] }, ctx)).success).toBe(true)
+    ctx.currentToolCallId = 'write'
+    expect((await writeFileTool.execute({ files: [write('c')] }, ctx)).success).toBe(true)
+    expect(progress).not.toHaveBeenCalled()
+    const result = await writeFileTool.execute({ files: [write('d'), write('e')] }, ctx)
+    expect(result.success, result.output).toBe(true)
+    expect(result.changes).toHaveLength(2)
+    expect(progress).toHaveBeenCalledTimes(2)
+  })
+
   it('checks the entire batch before writing when a later item requires permission', async () => {
+    ctx.currentToolCallId = 'write'; ctx.emitFileBatchProgress = vi.fn()
     ctx.tools.preflight = vi.fn(async (_name, args): Promise<ToolResult | undefined> => (args as any).path === 'approval.txt'
       ? { success: false, needsConfirmation: true, status: 'waiting', pendingAction: { type: 'approval' }, output: 'Permission required' } : undefined)
     const args = { files: [write('first.txt'), write('approval.txt')] }
     expect(await writeFileTool.preflight!(args, ctx)).toMatchObject({ needsConfirmation: true, metadata: { fileMutationApplied: false } })
     expect(await writeFileTool.execute(args, ctx)).toMatchObject({ needsConfirmation: true })
+    expect(ctx.emitFileBatchProgress).not.toHaveBeenCalled()
     expect(fs.existsSync(path.join(root, 'first.txt'))).toBe(false)
     expect(await changes.list(ctx.tenantId, ctx.sessionId)).toHaveLength(0)
   })
 
   it('keeps already-written receipts when a later policy changes, without parking partial writes as waiting', async () => {
+    const progress = vi.fn()
     let seen = 0
-    ctx.tools.preflight = vi.fn(async (): Promise<ToolResult | undefined> => ++seen === 4
+    ctx.tools.preflight = vi.fn(async (): Promise<ToolResult | undefined> => ++seen === 5
       ? { success: false, needsConfirmation: true, status: 'waiting', output: 'Policy changed' } : undefined)
-    const result = await writeFileTool.execute({ files: [write('first.txt'), write('blocked.txt')] }, ctx)
+    const files = [write('first.txt'), write('blocked.txt'), write('skipped.txt')]
+    const result = await writeFileTool.execute({ files }, { ...ctx, currentToolCallId: 'write', emitFileBatchProgress: progress })
+    expect(progress.mock.calls).toEqual([0, 1].map(processed => [{ toolCallId: 'write', processed, total: 3 }]))
     const body = decode(result)
     expect(body.files[0].success).toBe(true)
     expect(body.files[1]).toMatchObject({ success: false, error: 'FILE_BATCH_POLICY_CHANGED' })
+    expect(body.files[2]).toMatchObject({ success: false, status: 'interrupted' })
     expect(result.needsConfirmation).not.toBe(true)
     expect(result.changes).toHaveLength(1)
     expect(fs.existsSync(path.join(root, 'blocked.txt'))).toBe(false)
@@ -344,7 +391,10 @@ describe('explicit write_file files batch', () => {
 
   it('keeps successful siblings when a version conflict fails one file', async () => {
     const old = seed('existing.txt', 'old')
-    const result = await writeFileTool.execute({ files: [write('first.txt'), write('existing.txt'), write('last.txt')] }, ctx)
+    const progress = vi.fn()
+    const files = [write('first.txt'), write('existing.txt'), write('last.txt')]
+    const result = await writeFileTool.execute({ files }, { ...ctx, currentToolCallId: 'write', emitFileBatchProgress: progress })
+    expect(progress.mock.calls).toEqual([0, 1, 2].map(processed => [{ toolCallId: 'write', processed, total: 3 }]))
     const body = decode(result)
     expect(body.files.map(item => item.success)).toEqual([true, false, true])
     expect(body.files[1].output).toMatchObject({ actualHash: old.expectedHash, fileMutationApplied: false })

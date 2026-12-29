@@ -12,7 +12,7 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
-import { loadExternalSkills, type ExternalSkill } from './external-loader.js'
+import { compareExternalSkills, loadExternalSkills, type ExternalSkill } from './external-loader.js'
 import { logger } from '../observability/index.js'
 import { loadProjectSkills, projectSkillRoots } from './project-skills.js'
 import { loadBuiltinOfficeSkills } from './builtin-office.js'
@@ -201,7 +201,7 @@ export class SkillsRegistry {
     if (!this.explicitRoot) {
       for (const skill of loadProjectSkills(launchProjectRoot())) merged.set(skill.name.toLowerCase(), skill)
     }
-    this.allSkills = [...merged.values()]
+    this.allSkills = [...merged.values()].sort(compareExternalSkills)
     this.skills = this.allSkills.filter((skill) => skill.enabled)
   }
 
@@ -246,7 +246,7 @@ export class SkillsRegistry {
     for (const root of roots) {
       for (const skill of loadExternalSkills(root, { includeDisabled: true })) byName.set(skill.name.toLowerCase(), { ...skill, scope })
     }
-    return [...byName.values()]
+    return [...byName.values()].sort(compareExternalSkills)
   }
 
   /**
@@ -277,7 +277,7 @@ export class SkillsRegistry {
       for (const skill of loadExternalSkills(root, { includeDisabled: true, ...(confined ? { containmentRoot: root } : {}) })) merged.set(skill.name.toLowerCase(), { ...skill, scope })
     }
     if (requested) for (const skill of loadProjectSkills(requested, confined)) merged.set(skill.name.toLowerCase(), skill)
-    const values = [...merged.values()]
+    const values = [...merged.values()].sort(compareExternalSkills)
     return includeDisabled ? values : values.filter((skill) => skill.enabled)
   }
 

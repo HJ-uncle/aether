@@ -25,7 +25,7 @@ function reduceFrame(messages: ChatMessage[], payload: ChatSsePayload, run: Root
   if (payload.assistantSegment) return applyProjectedAssistantSegment(messages, payload.assistantSegment, run)
   let owner = messages.length - 1
   const raw = payload.toolStart ?? payload.toolCall ?? payload.toolArgs ?? payload.toolEnd ?? payload.toolResult
-  const toolId = raw ? normalizeTool(raw).id : payload.fileChange?.toolCallId ?? payload.publishedChild?.identity.parentToolCallId
+  const toolId = raw ? normalizeTool(raw).id : payload.fileBatchProgress?.toolCallId ?? payload.fileChange?.toolCallId ?? payload.publishedChild?.identity.parentToolCallId
   const toolOwner = toolId ? toolsById.get(toolId) : undefined
   if (toolOwner) owner = toolOwner.message
   if (messages[owner]?.role !== 'assistant') return messages
@@ -185,6 +185,8 @@ export function restoreProjectedTimeline(snapshot: ChatRecoverySnapshot, history
       changed = true
       return {
         ...tool,
+        batchProgress: undefined,
+        preparingArgs: undefined,
         ...(tool.guardianReview?.phase === 'started' ? { guardianReview: undefined } : {}),
         state: 'interrupted' as const,
         metadata: {

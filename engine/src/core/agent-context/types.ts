@@ -557,6 +557,8 @@ export interface AgentContext {
   emitMcpElicitation?: (event: import('../../tools/mcp/types.js').McpElicitationWireEvent) => void
   emitMcpEvent?: (event: import('../../tools/mcp/types.js').McpServerWireEvent) => void
   emitGuardianReview?: (event: import('../stream-pipeline/stream-projection.js').GuardianReviewEvent) => void
+  /** Best-effort absolute count of resolved items, including failures; not a receipt. */
+  emitFileBatchProgress?: (event: { toolCallId: string; processed: number; total: number }) => void
   emitImageResult?: (result: import('../final-result.js').FinalResult) => void | Promise<void>
   emitRootActivity?: (run: import('../../storage/root-runs/index.js').RootRun) => void | Promise<void>
   rootSessionId?: string
@@ -644,6 +646,7 @@ export interface CreateAgentContextOptions {
   emitMcpElicitation?: (event: import('../../tools/mcp/types.js').McpElicitationWireEvent) => void
   emitMcpEvent?: (event: import('../../tools/mcp/types.js').McpServerWireEvent) => void
   emitGuardianReview?: (event: import('../stream-pipeline/stream-projection.js').GuardianReviewEvent) => void
+  emitFileBatchProgress?: AgentContext['emitFileBatchProgress']
   emitRootActivity?: (run: import('../../storage/root-runs/index.js').RootRun) => void | Promise<void>
   rootSessionId?: string
   parentSessionId?: string

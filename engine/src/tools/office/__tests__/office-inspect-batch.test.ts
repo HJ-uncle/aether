@@ -1,6 +1,5 @@
 /** Actual Office packages and paging; only policy decisions and parse gates are scripted. */
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentContext, IToolRegistry, ToolResult } from '../../../core/agent-context/index.js'
@@ -18,10 +17,12 @@ import { createXlsx, inspectXlsx } from '../xlsx.js'
 import { createPptx, inspectPptx } from '../pptx.js'
 import { createPdf, inspectPdf } from '../pdf.js'
 
+const fixtureRoot = path.resolve('.e2e-tmp', 'office-inspect-batch')
 let root: string, ctx: AgentContext
 const preflight = vi.fn<NonNullable<IToolRegistry['preflight']>>()
 beforeEach(() => {
-  root = fs.mkdtempSync(path.join(os.tmpdir(), 'aether-office-batch-'))
+  fs.mkdirSync(fixtureRoot, { recursive: true })
+  root = fs.mkdtempSync(path.join(fixtureRoot, 'aether-office-batch-'))
   vi.stubEnv('AUTH_ENABLED', 'false')
   vi.stubEnv('DATA_DIR', path.join(root, 'fixture.db'))
   vi.stubEnv('OSM_MODE', 'off')
@@ -37,7 +38,7 @@ afterEach(() => {
   clearSecurityMode(ctx.tenantId, ctx.sessionId)
   vi.restoreAllMocks(); vi.unstubAllEnvs()
   const resolved = path.resolve(root)
-  if (path.dirname(resolved) !== path.resolve(os.tmpdir()) || !path.basename(resolved).startsWith('aether-office-batch-')) throw new Error('Unsafe batch fixture cleanup')
+  if (path.dirname(resolved) !== fixtureRoot || !path.basename(resolved).startsWith('aether-office-batch-')) throw new Error('Unsafe batch fixture cleanup')
   fs.rmSync(resolved, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
 })
 async function word(name: string, content = '第一段🙂，第二段"\\，费用与收入。'.repeat(100)) {
@@ -151,6 +152,7 @@ describe('Office batch inspection', () => {
   })
 
   it('prechecks every path and continuation before reading even the first permitted file', async () => {
+    ctx.currentToolCallId = 'inspect'; ctx.emitFileBatchProgress = vi.fn()
     const first = await word('允许'), parser = vi.spyOn(docx, 'inspectDocx')
     const cases = [
       [{ path: first.file }, { path: path.join(path.dirname(root), 'outside.docx') }],
@@ -158,6 +160,7 @@ describe('Office batch inspection', () => {
       [{ path: first.file }, { path: first.file, contentOffset: 1 }],
     ]
     for (const files of cases) expect(await batch(files)).toMatchObject({ success: false, metadata: { executed: false } })
+    expect(ctx.emitFileBatchProgress).not.toHaveBeenCalled()
     expect(parser).not.toHaveBeenCalled()
   })
 
@@ -185,7 +188,10 @@ describe('Office batch inspection', () => {
 
   it('preserves successful pages alongside missing-file and stale-version failures', async () => {
     const first = await word('有效', '有效内容'), stale = await word('过期', '当前版本')
+    const progress = vi.fn()
+    ctx.currentToolCallId = 'inspect'; ctx.emitFileBatchProgress = progress
     const result = await batch([{ path: first.file }, { path: stale.file, expectedHash: 'sha256:' + '0'.repeat(64) }, { path: path.join(root, 'missing.docx') }])
+    expect(progress.mock.calls).toEqual([0, 1, 2].map(processed => [{ toolCallId: 'inspect', processed, total: 3 }]))
     const parsed = receipt(result)
     expect(result).toMatchObject({ success: false, error: 'OFFICE_BATCH_PARTIAL_FAILURE' })
     expect(parsed).toMatchObject({ completedFiles: 1, totalFiles: 3, cancelled: false })
@@ -200,7 +206,9 @@ describe('Office batch inspection', () => {
     let checks = 0
     preflight.mockImplementation(async () => ++checks === 3
       ? { success: false, status: 'waiting', needsConfirmation: true, output: 'Permission changed.' } : undefined)
-    const result = await batch(files.map(file => ({ path: file.file })))
+    const progress = vi.fn()
+    const result = await batch(files.map(file => ({ path: file.file })), { ...ctx, currentToolCallId: 'inspect', emitFileBatchProgress: progress })
+    expect(progress.mock.calls).toEqual([[{ toolCallId: 'inspect', processed: 0, total: 2 }]])
     expect(result).toMatchObject({ success: false, status: 'waiting', needsConfirmation: true })
     expect(receipt(result).files.every((file: any) => !file.executed)).toBe(true)
     expect(parser).not.toHaveBeenCalled()
@@ -225,7 +233,8 @@ describe('Office batch inspection', () => {
       maximum = Math.max(maximum, ++active)
       try { await gate; return await native(bytes) } finally { active-- }
     })
-    const pending = batch(words.map(file => ({ path: file.file })))
+    const progress = vi.fn()
+    const pending = batch(words.map(file => ({ path: file.file })), { ...ctx, currentToolCallId: 'inspect', emitFileBatchProgress: progress })
     try {
       await expect.poll(() => parser.mock.calls.length).toBe(2)
       controller.abort(new Error('User cancelled')); release()
@@ -235,6 +244,7 @@ describe('Office batch inspection', () => {
         [true, 'OFFICE_INSPECT_CANCELLED'], [true, 'OFFICE_INSPECT_CANCELLED'],
         [false, 'OFFICE_INSPECT_CANCELLED'], [false, 'OFFICE_INSPECT_CANCELLED'],
       ])
+      expect(progress.mock.calls).toEqual([[{ toolCallId: 'inspect', processed: 0, total: 4 }]])
       expect(parser).toHaveBeenCalledTimes(2); expect(maximum).toBe(2)
     } finally { release(); await pending }
   })

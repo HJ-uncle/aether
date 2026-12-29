@@ -1025,4 +1025,83 @@ test.describe.serial('Work 展开过程阅读', () => {
     await expect(header).toHaveAttribute('aria-expanded', 'false')
     await expect(item.locator('.logline__detail')).toHaveCount(0)
   })
+
+  test('批量编辑与查询在准备、逐项执行与结束阶段展示真实进度条（明暗主题）', async ({}, info) => {
+    await selectTask(live)
+    await expectInlineProcess()
+    await expect.poll(() => streams.has(live)).toBe(true)
+    const publish = (payload: ChatSsePayload): void => {
+      projections.push(payload)
+      streams.get(live)!.write(`id: ${ownedRun(live)!.runId}:${projections.length}\ndata: ${JSON.stringify(payload)}\n\n`)
+    }
+    const shotDir = join(root, '.e2e-tmp', 'batch-progress-verify')
+    mkdirSync(shotDir, { recursive: true })
+
+    publish({ content: '准备批量更新组件与排查引用。' })
+    const editId = toolId(live, 60)
+    const queryId = toolId(live, 61)
+    const group = viewport().locator(`[data-process-section="tool:${editId}"]`)
+    const summary = group.locator('.work-process-section__toggle')
+
+    // 1. Streaming toolArgs (preparing edits) -> collapsed header shows 「正在准备修改」 + indeterminate meter.
+    publish({ toolStart: { id: editId, name: 'edit_file' } })
+    publish({ toolArgs: { id: editId, name: 'edit_file', args: '{"files":[{"path":"src/a.ts"}' } })
+    await expect(summary).toContainText('正在准备修改')
+    await expect(summary.locator('.work-progress-meter[data-progress-kind="preparing"]')).toBeVisible()
+
+    // Expand tool group to check inline CompactToolRow during preparation.
+    await summary.click()
+    const editRow = receipt(live, 60)
+    await expect(editRow.locator('.logline__status')).toHaveText('正在准备修改')
+    await expect(editRow.locator('.work-progress-meter[data-progress-kind="preparing"]')).toBeVisible()
+
+    // 2. Full toolStart + fileBatchProgress (determinate 0/4 -> 2/4) in light & dark themes + docked bar.
+    const batchFiles = ['src/a.ts', 'src/b.ts', 'src/c.ts', 'src/d.ts'].map(path => ({ path: `${workspaceRoot}/${path}` }))
+    publish({ toolStart: { id: editId, name: 'edit_file', args: { files: batchFiles } } })
+    publish({ fileBatchProgress: { toolCallId: editId, processed: 0, total: 4 } })
+    await expect(editRow.locator('.logline__status')).toHaveText('已处理 0/4')
+    await expect(editRow.locator('.work-progress-meter[data-progress-kind="determinate"]')).toHaveAttribute('data-progress-processed', '0')
+
+    publish({ fileBatchProgress: { toolCallId: editId, processed: 2, total: 4 } })
+    await expect(editRow.locator('.logline__status')).toHaveText('已处理 2/4')
+    await expect(summary).toContainText('已处理 2/4')
+    await expect(summary.locator('.work-progress-meter[data-progress-kind="determinate"]')).toHaveAttribute('data-progress-processed', '2')
+
+    // Type a draft so the docked run status bar appears with accessible role="progressbar".
+    const composer = conversation().locator('[contenteditable="true"]').first()
+    await composer.click()
+    await page.keyboard.type('检查进度栏')
+    const dockedBar = page.locator('.work-run-status--docked')
+    await expect(dockedBar).toBeVisible()
+    await expect(dockedBar.locator('.work-run-status__detail')).toContainText('已处理 2/4')
+    const progressbar = dockedBar.getByRole('progressbar', { name: '已处理 2/4' })
+    await expect(progressbar).toHaveAttribute('aria-valuenow', '2')
+    await expect(progressbar).toHaveAttribute('aria-valuemax', '4')
+
+    for (const appearance of ['light', 'dark'] as const) {
+      await page.locator('html').evaluate((el, value) => el.setAttribute('data-appearance', value), appearance)
+      const shot = join(shotDir, `batch-edit-progress-${appearance}.png`)
+      await page.screenshot({ path: shot, animations: 'disabled' })
+      await info.attach(`batch-edit-progress-${appearance}`, { path: shot, contentType: 'image/png' })
+    }
+    await page.locator('html').evaluate(el => el.setAttribute('data-appearance', 'light'))
+
+    // Clear draft and finish batch edit -> meter disappears cleanly.
+    await composer.click()
+    await page.keyboard.press('Control+A')
+    await page.keyboard.press('Backspace')
+    publish({ toolEnd: { id: editId, name: 'edit_file', output: JSON.stringify({ batch: true, batchStatus: 'all_succeeded', files: batchFiles.map(f => ({ path: f.path, success: true })) }), success: true } })
+    await expect(editRow.locator('.work-progress-meter')).toHaveCount(0)
+
+    // 3. Unknown-total query (grep) -> indeterminate bar, never fake percentage.
+    publish({ toolStart: { id: queryId, name: 'grep', args: { pattern: 'sessionToolProgress' } } })
+    const queryRow = receipt(live, 61)
+    await expect(queryRow.locator('.logline__status')).toHaveText('查找中')
+    await expect(queryRow.locator('.work-progress-meter[data-progress-kind="indeterminate"]')).toBeVisible()
+    await expect(summary.locator('.work-progress-meter[data-progress-kind="indeterminate"]')).toBeVisible()
+    await expect(queryRow).not.toContainText('%')
+
+    publish({ toolEnd: { id: queryId, name: 'grep', output: 'Found 3 matches', success: true } })
+    await expect(queryRow.locator('.work-progress-meter')).toHaveCount(0)
+  })
 })

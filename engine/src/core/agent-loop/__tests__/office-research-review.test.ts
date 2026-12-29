@@ -28,15 +28,16 @@ describe('bounded Office research review', () => {
     expect(toolFailureLimit('')).toBe(Infinity)
   })
 
-  it('retains one request-local Office reminder without multiplying it across hundreds of reads', () => {
+  it('emits one request-local Office reminder once per episode without pinning hundreds of later reads', () => {
     const progress = tracker()
     progress.observe([skill], [success()])
     reads(progress, 6)
     expect(progress.workflowReviewPrompt()).toContain(OFFICE_RESEARCH_REVIEW_PROMPT)
     progress.markWorkflowReviewDispatched()
+    expect(progress.workflowReviewPrompt()).toBeUndefined()
     for (let i = 0; i < 100; i++) {
       progress.observe([read(i + 10)], [success()])
-      expect(progress.workflowReviewPrompt()?.split(OFFICE_RESEARCH_REVIEW_PROMPT)).toHaveLength(2)
+      expect(progress.workflowReviewPrompt()?.includes(OFFICE_RESEARCH_REVIEW_PROMPT) ?? false).toBe(false)
       progress.markWorkflowReviewDispatched()
     }
   })
@@ -80,7 +81,7 @@ describe('bounded Office research review', () => {
     expect(progress.workflowReviewPrompt()).toContain(OFFICE_RESEARCH_REVIEW_PROMPT)
   })
 
-  it('does not withdraw or duplicate its active reminder after inspections or a failed write', () => {
+  it('does not re-arm or duplicate its reminder after inspections or a failed write', () => {
     const progress = tracker()
     progress.observe([skill], [success()])
     reads(progress, 6)
@@ -88,7 +89,7 @@ describe('bounded Office research review', () => {
     progress.observe([call('office_document', { operation: 'inspect' }), call('office_document', { operation: 'create' })],
       [success({ fileMutationApplied: false }), failure])
     reads(progress, 12)
-    expect(progress.workflowReviewPrompt()?.split(OFFICE_RESEARCH_REVIEW_PROMPT)).toHaveLength(2)
+    expect(progress.workflowReviewPrompt()).toBeUndefined()
   })
 
   it('plain code work, a failed load or another skill never activates the Office reminder', () => {

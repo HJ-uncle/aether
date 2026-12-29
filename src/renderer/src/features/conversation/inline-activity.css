@@ -37,7 +37,9 @@
   .logline__name, .logline__summary, .logline__read-range,
   .logline__file-name, .logline__file-range, .logline__file-state
 ) { color: var(--fg); }
-.compact-tool-row--quiet .logline__status { flex: 0 0 auto; margin-left: auto; font-size: 11px; color: var(--fg-muted); white-space: nowrap; }
+.compact-tool-row--quiet .logline__progress { flex: 0 0 48px; margin-left: auto; }
+.compact-tool-row--quiet .logline__status { flex: 0 0 auto; margin-left: auto; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--fg-muted); white-space: nowrap; }
+.compact-tool-row--quiet .logline__progress + .logline__status { margin-left: 0; }
 .compact-tool-row--quiet > .logline:has(> .logline__read-range) > .logline__summary { flex: 0 1 auto; }
 .compact-tool-row--quiet .logline__read-range { flex: 0 0 auto; color: var(--fg-muted); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* A receipt occupies one stable row. Its full file list stays available in the

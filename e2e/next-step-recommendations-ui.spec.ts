@@ -26,6 +26,8 @@ const workspaceRoot = '/remote/next-step-rec'
 
 const runs: RootRun[] = []
 const history: EngineHistoryRow[] = []
+const deferredBodies = new Map<string, EngineHistoryRow>()
+const bodyReads: string[] = []
 const projection: ChatSsePayload[] = []
 const errors: string[] = []
 const chats: Array<Record<string, unknown>> = []
@@ -84,6 +86,13 @@ function appendRun(status: RootRun['status'], prompt: string, reply: string): Ro
   return run
 }
 
+function deferBody(row: EngineHistoryRow): void {
+  if (!row.id || typeof row.content !== 'string') throw new Error('Missing fixture body')
+  deferredBodies.set(row.id, { ...row })
+  row.deferredContent = { sessionId, messageIds: [row.id], bytes: Buffer.byteLength(row.content) }
+  row.content = ''
+}
+
 function closeStream(): void {
   stream?.end('data: [DONE]\n\n')
   stream = undefined
@@ -117,6 +126,8 @@ function reset(): void {
   generation += 1
   runs.length = 0
   history.length = 0
+  deferredBodies.clear()
+  bodyReads.length = 0
   projection.length = 0
   chats.length = 0
   utilityRequests.length = 0
@@ -251,6 +262,14 @@ const server = createServer((request, response) => {
     }
     const matching = id === sessionId
     const rows = matching ? history : []
+    if (path === '/api/v1/conversation/message-body') {
+      const messageId = url.searchParams.get('messageId') ?? ''
+      bodyReads.push(messageId)
+      const body = matching ? deferredBodies.get(messageId) : undefined
+      if (!body) response.writeHead(404).end(envelope(null))
+      else response.end(envelope(body))
+      return
+    }
     if (path === '/api/v1/conversation/display') {
       const users = rows.filter(row => row.role === 'user')
       response.end(envelope({
@@ -581,6 +600,80 @@ test.describe.serial('下一步建议：生成、悬停预览、编辑回填、�
     await expect(page.locator('[data-next-step-retry="true"]')).toHaveCount(0)
     await expect(page.locator('[data-next-step-loading="true"]')).toHaveCount(0)
     expect(utilityRequests).toHaveLength(1)
+  })
+
+  test('长问答已经显示后，从更多回复操作生成 AI 建议，复用正文且不重复读取', async () => {
+    const question = '请核对下面的配色方案。' + '原始配色'.repeat(720)
+    const answer = '逐条核对结果：' + '配色可用'.repeat(720) + '建议保留浅灰底色。'
+    current = appendRun('succeeded', question, answer)
+    deferBody(history.at(-2)!)
+    deferBody(history.at(-1)!)
+    await page.reload()
+    const reply = work().locator('.work-message--assistant').filter({ hasText: '建议保留浅灰底色。' })
+    await expect(reply).toBeVisible()
+    await expect(work()).toContainText('请核对下面的配色方案。')
+    expect(utilityRequests).toHaveLength(0)
+    await reply.hover()
+    await reply.getByRole('button', { name: '更多回复操作', exact: true }).click()
+    await page.getByRole('menuitem', { name: 'AI 建议', exact: true }).click()
+    await expect(page.locator('[data-next-step-recommendations]')).toBeVisible()
+    expect(utilityRequests).toHaveLength(1)
+    expect(utilityRequests[0].userPrompt).toContain(question)
+    expect(utilityRequests[0].userPrompt).toContain(answer)
+    expect(utilityRequests[0].temperature).toBe(0.4)
+    expect(bodyReads.sort()).toEqual([current.userMessageId, current.assistantMessageId].sort())
+  })
+
+  test('历史长问答弹出独立 AI 建议浮层，正文缺失时保持拦截并在恢复后可用', async () => {
+    const histQuestion = '请总结历史长文档要点。' + '历史提问'.repeat(720)
+    const histAnswer = '历史长文档总结：' + '关键要点'.repeat(720) + '建议补充核对清单。'
+    const firstLongRun = appendRun('succeeded', histQuestion, histAnswer)
+    deferBody(history.at(-2)!)
+    deferBody(history.at(-1)!)
+    const missingQuestion = '请复核缺失正文拦截场景。' + '缺失提问'.repeat(720)
+    const missingAnswer = '缺失正文回复：' + '正常回答'.repeat(720) + '已整理结论。'
+    current = appendRun('succeeded', missingQuestion, missingAnswer)
+    deferBody(history.at(-2)!)
+    deferBody(history.at(-1)!)
+    const savedMissingUser = deferredBodies.get(current.userMessageId)!
+    deferredBodies.delete(current.userMessageId)
+
+    await page.reload()
+    const histReply = work().locator('.work-message--assistant').filter({ hasText: '建议补充核对清单。' })
+    const latestReply = work().locator('.work-message--assistant').filter({ hasText: '已整理结论。' })
+    await expect(histReply).toBeVisible()
+    await expect(latestReply).toBeVisible()
+
+    // 1. 历史长问答从更多回复操作打开独立 AI 建议浮层
+    await histReply.hover()
+    await histReply.getByRole('button', { name: '更多回复操作', exact: true }).click()
+    await page.getByRole('menuitem', { name: 'AI 建议', exact: true }).click()
+    const popover = page.locator('[data-next-step-popover="true"]')
+    await expect(popover).toBeVisible()
+    await expect(popover.locator('[data-next-step-item="hover-candidates"]')).toBeVisible()
+    expect(utilityRequests).toHaveLength(1)
+    expect(utilityRequests[0].userPrompt).toContain(histAnswer)
+    await expect(page.locator('[data-next-step-recommendations]')).toHaveCount(0)
+    await popover.getByRole('button', { name: '关闭 AI 建议', exact: true }).click()
+    await expect(popover).toHaveCount(0)
+
+    // 2. 最新轮用户正文缺失（404）时，点 AI 建议应给出明确拦截提示，不发模型请求
+    await latestReply.hover()
+    await latestReply.getByRole('button', { name: '更多回复操作', exact: true }).click()
+    await page.getByRole('menuitem', { name: 'AI 建议', exact: true }).click()
+    await expect(page.getByText('当前轮次正文尚未完整加载，暂无法生成建议')).toBeVisible()
+    expect(utilityRequests).toHaveLength(1)
+
+    // 3. 恢复后端正文后再次点击 AI 建议，可按需补载并成功生成
+    deferredBodies.set(current.userMessageId, savedMissingUser)
+    await latestReply.hover()
+    await latestReply.getByRole('button', { name: '更多回复操作', exact: true }).click()
+    await page.getByRole('menuitem', { name: 'AI 建议', exact: true }).click()
+    await expect(page.locator('[data-next-step-recommendations]')).toBeVisible()
+    expect(utilityRequests).toHaveLength(2)
+    expect(utilityRequests[1].userPrompt).toContain(missingQuestion)
+    expect(utilityRequests[1].userPrompt).toContain(missingAnswer)
+    expect(firstLongRun.assistantMessageId).not.toBe(current.assistantMessageId)
   })
 
   test('主动生成 AI 建议失败后，重试仍使用手动提示词和温度', async () => {
