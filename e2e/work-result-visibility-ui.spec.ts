@@ -403,6 +403,19 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
       expect(Math.abs(drawerBox.y + drawerBox.height - (sectionBox.y + 1))).toBeLessThanOrEqual(1.5)
       expect(drawerBox.y).toBeLessThan(toggleAfter.y)
       expect(Math.abs(scrollTopAfter - scrollTopBefore)).toBeLessThanOrEqual(1)
+      // Clicking inside the drawer keeps it open; clicking elsewhere closes it without stealing focus.
+      await list.getByRole('listitem').first().click()
+      await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+      await expect(list.getByRole('list')).toBeVisible()
+      const composer = work().getByRole('textbox', { name: '补充要求', exact: true })
+      const outside = (await composer.count()) ? composer : page.locator('.work-conversation__scroll')
+      await outside.click({ position: { x: 16, y: 16 } })
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+      await expect(list.getByRole('list')).toBeHidden()
+      if (await composer.count()) await expect(composer).toBeFocused()
+      // Re-open to test Escape closing and focus restoration.
+      await toggle.click()
+      await expect(drawer).toHaveAttribute('data-motion-state', 'open')
       // Escape closes the drawer and restores focus to the toggle button.
       await page.keyboard.press('Escape')
       await expect(toggle).toHaveAttribute('aria-expanded', 'false')

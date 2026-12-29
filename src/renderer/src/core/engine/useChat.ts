@@ -927,8 +927,12 @@ export function useChat(): {
     // Keep stream completion separate so callers that await execution still do.
     submission.admitted = true
     restoredEmptySessionRef.current = null
+    const anchor = sessionUsageAnchorRef.current
+    if (anchor?.newChildTurns) {
+      commitUsageAnchor({ ...anchor, newChildTurns: new Set(anchor.newChildTurns).add(run.turnId) })
+    }
     submission.onAdmitted?.({ run, firstTurn: submission.firstTurn })
-  }, [scopeIsCurrent])
+  }, [commitUsageAnchor, scopeIsCurrent])
   const recoverRef = useRef<(sessionId: string) => Promise<boolean>>(async () => false)
   const [publishedUsageRefresh] = useState(() => createPublishedUsageRefresh({
     current: scope => scopeIsCurrent(scope) && scope.historyEpoch === historyRequestRef.current &&

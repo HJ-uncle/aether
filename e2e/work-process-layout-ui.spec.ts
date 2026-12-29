@@ -855,11 +855,27 @@ test.describe.serial('Work 展开过程阅读', () => {
     await expect(tailStatus).toHaveCount(1)
     await expect(tailStatus).toHaveText('正在生成回复…')
     await expect(tailStatus.locator('.ui-spinner--bars > i')).toHaveCount(3)
+    const shortHeight = (await tailStatus.boundingBox())!.height
     publish({ thinking: 'BULK_HIDDEN_THOUGHT' })
     await expect(tailStatus).toHaveText('正在思考…')
     publish({ toolStart: { id: toolId(bulk, 2), name: 'read_file', args: { path: `${workspaceRoot}/check.txt` } } })
     await expect(tailStatus).toHaveCount(0)
     publish({ toolEnd: { id: toolId(bulk, 2), name: 'read_file', output: 'ok', success: true } })
+    const longCommand = `node -e "${'const value=1;'.repeat(24)}"`
+    publish({ toolStart: { id: toolId(bulk, 3), name: 'execute_cmd', args: { command: longCommand } } })
+    publish({ content: 'BULK_WAITING_NOTE：等待命令执行。' })
+    await expect(tailStatus).toContainText('node -e')
+    const longStatusBox = (await tailStatus.boundingBox())!
+    expect(Math.abs(longStatusBox.height - shortHeight)).toBeLessThanOrEqual(1)
+    const tailText = tailStatus.locator('.work-message__processing-text')
+    await expect(tailText).toHaveAttribute('title', new RegExp('node -e'))
+    const overflow = await tailText.evaluate(node => ({
+      whiteSpace: getComputedStyle(node).whiteSpace,
+      textOverflow: getComputedStyle(node).textOverflow,
+      clipped: node.scrollWidth > node.clientWidth
+    }))
+    expect(overflow).toEqual({ whiteSpace: 'nowrap', textOverflow: 'ellipsis', clipped: true })
+    publish({ toolEnd: { id: toolId(bulk, 3), name: 'execute_cmd', output: 'ok', success: true } })
     const path = info.outputPath('bulk-file-receipts.png')
     await page.screenshot({ path, animations: 'disabled' }); await info.attach('批量文件回执', { path, contentType: 'image/png' })
   })

@@ -742,12 +742,16 @@ export const MessageContent = memo(function MessageContent({
               </MotionPresence>
             ))}
           </div>
-          {showTailProcessing ? (
-            <div className="work-message__processing" role="status">
-              <Spinner size={13} variant="bars" />
-              <span className="work-message__processing-text">{stage ? stageText(stage) : thinking ? t('conversation.core.timeline.thinking') : t('conversation.core.processSection.processing')}</span>
-            </div>
-          ) : null}
+          {showTailProcessing ? (() => {
+            const text = stage ? stageText(stage) : thinking ? t('conversation.core.timeline.thinking') : t('conversation.core.processSection.processing')
+            const title = stage?.phase === 'tool' && stage.fullTarget ? `${stage.label} · ${stage.fullTarget}` : text
+            return (
+              <div className="work-message__processing" role="status">
+                <Spinner size={13} variant="bars" />
+                <span className="work-message__processing-text" title={title}>{text}</span>
+              </div>
+            )
+          })() : null}
         </>
       )}
       {children}

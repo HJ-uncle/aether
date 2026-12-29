@@ -1,4 +1,4 @@
-import { memo, useId, useLayoutEffect, useRef, useState, type JSX } from 'react'
+import { memo, useEffect, useId, useLayoutEffect, useRef, useState, type JSX } from 'react'
 import { useT } from '@renderer/core/i18n'
 import type { EngineTodo } from '../../../../shared/ipc'
 import { Icon } from '../../ui/icons'
@@ -33,6 +33,16 @@ export const LegacyTodoProgress = memo(function LegacyTodoProgress({ todos, runn
     const available = Math.floor(section.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 12)
     section.style.setProperty('--legacy-todo-drawer-max-h', `${Math.max(96, Math.min(320, available))}px`)
   }, [expanded, todos.length])
+  useEffect(() => {
+    if (!expanded) return
+    const handleOutside = (event: PointerEvent) => {
+      const target = event.target
+      if (target instanceof Node && sectionRef.current?.contains(target)) return
+      setExpanded(false)
+    }
+    document.addEventListener('pointerdown', handleOutside, true)
+    return () => document.removeEventListener('pointerdown', handleOutside, true)
+  }, [expanded])
   const done = todos.filter(todo => todo.status === 'done').length
   const cancelled = todos.filter(todo => todo.status === 'cancelled').length
   const current = todos.find(todo => todo.status === 'in_progress')

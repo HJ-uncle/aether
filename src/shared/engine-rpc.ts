@@ -16,6 +16,7 @@ export const ENGINE_RPC_ENV = {
 export const ENGINE_RPC_PROTOCOL_VERSION = 1 as const
 
 export const ENGINE_RPC_DEFAULT_SUBSCRIPTIONS = [
+  'chat.run.settled',
   'subagent.lifecycle',
   'mcp.elicitation.request',
   'mcp.server.event',
@@ -222,6 +223,7 @@ export interface CommandOutputDeltaNotificationParams {
 }
 
 export interface EngineRpcNotificationMap {
+  'chat.run.settled': { sessionId: string; runId: string }
   'subagent.lifecycle': SubagentLifecycleNotificationParams
   'mcp.elicitation.request': McpElicitationRequestNotificationParams
   'mcp.server.event': McpServerEventNotificationParams

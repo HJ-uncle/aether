@@ -17,9 +17,12 @@ export interface SessionUsageAnchor {
   visible: UsageTotal
   visibleParent: Record<string, number>
   alignedChildren?: ReadonlyMap<string, ChildUsageSnapshot>
+  /** Only confirmed post-snapshot turns can introduce new IDs while history is incomplete. */
+  newChildTurns?: ReadonlySet<string>
 }
 
 interface ChildUsageSnapshot extends SubagentUsageSample {
+  parentTurnId: string
   totalTokens: number
   unknown: boolean
   lastSeq: number
@@ -50,13 +53,16 @@ export function createSessionUsageAnchor(
   // A zero-run scalar is the only legacy snapshot with provably empty coverage.
   const coveredRuns = alignedChildRuns ?? (childUsage?.count === 0 && childUsage.totalTokens === 0 && childUsage.unknown === 0 ? [] : undefined)
   const alignedChildren = publishedChildren || coveredRuns === undefined ? undefined : childSnapshots(coveredRuns)
+  // Initial display can return [] even when the scalar already includes historical runs.
+  const partial = alignedChildren && childUsage && alignedChildren.size < childUsage.count
   return {
     ...(publishedChildren ? { publishedChildren } : {}),
     ...(parentUsage ? { parent: parentUsage } : {}),
     ...(childUsage ? { children: childUsage } : {}),
     visible,
     visibleParent: visibleParentUsage(messages),
-    ...(alignedChildren === undefined ? {} : { alignedChildren })
+    ...(alignedChildren === undefined ? {} : { alignedChildren }),
+    ...(partial ? { newChildTurns: new Set<string>() } : {})
   }
 }
 
@@ -81,16 +87,11 @@ export function sessionUsageTotal(messages: ChatMessage[], anchor?: SessionUsage
     id: 'session-usage-parent', role: 'assistant', content: '', thinking: '',
     tools: [], items: [], status: 'done', createdAt: 0, usage: parentUsage
   }] : messages.map(message => ({ ...message, tools: [], usage: billingUsage(message.usage) })))
-  const alignedGrowth = anchor.publishedChildren || anchor.alignedChildren === undefined ? undefined
-    : childGrowth(messages, anchor.alignedChildren)
-  const children = anchor.publishedChildren ? anchor.publishedChildren.scalar : anchor.children && alignedGrowth
-    ? {
-      totalTokens: anchor.children.totalTokens + alignedGrowth.totalTokens,
-      count: anchor.children.count + alignedGrowth.count,
-      unknown: Math.max(0, anchor.children.unknown + alignedGrowth.unknown)
-    }
-    // Without a coverage list, newly loaded details may already be billed in the scalar.
-    : anchor.children ?? { totalTokens: visible.subagentTotal, count: childCount(messages), unknown: visible.unknownSubagents }
+  const aligned = !anchor.publishedChildren && anchor.children && anchor.alignedChildren
+    ? mergeChildUsage(messages, anchor.children, anchor.alignedChildren, anchor.newChildTurns)
+    : undefined
+  const children = anchor.publishedChildren?.scalar ?? aligned?.usage ?? anchor.children ??
+    { totalTokens: visible.subagentTotal, count: childCount(messages), unknown: visible.unknownSubagents }
   const summary: UsageDetailRow[] = parent.summary.map(row => {
     if (!anchor.parent || !row.child) return row
     const side = row.group === 'output' ? 'output' : 'input'
@@ -112,9 +113,9 @@ export function sessionUsageTotal(messages: ChatMessage[], anchor?: SessionUsage
     const visibleSubagent = !anchor.publishedChildren && !anchor.children
       ? visible.summary.find(row => row.kind === 'subagent_summary' || (!row.kind && row.label === t('conversation.s2.usage.subagentKnown')))
       : undefined
-    const alignedSubagent = !anchor.publishedChildren && anchor.alignedChildren !== undefined
+    const alignedSubagent = aligned?.details
       ? summarizeSubagentUsage(
-        mergedChildSnapshots(messages, anchor.alignedChildren).values(),
+        aligned.details.values(),
         {
           expectedCount: children.count,
           authoritativeTotal: children.totalTokens,
@@ -197,6 +198,7 @@ function childSnapshots(runs: Iterable<SubagentRun>): Map<string, ChildUsageSnap
     const tokens = usage.totalTokens ?? (usage.inputTokens !== undefined && usage.outputTokens !== undefined
       ? usage.inputTokens + usage.outputTokens : undefined)
     snapshots.set(run.runId, {
+      parentTurnId: run.parentConversationId,
       totalTokens: tokens === undefined ? 0 : nonnegative(tokens),
       unknown: usage.unknown === true || tokens === undefined || !Number.isFinite(tokens),
       lastSeq: run.lastSeq,
@@ -207,37 +209,45 @@ function childSnapshots(runs: Iterable<SubagentRun>): Map<string, ChildUsageSnap
   return snapshots
 }
 
-function mergedChildSnapshots(
+function mergeChildUsage(
   messages: ChatMessage[],
-  baseline: ReadonlyMap<string, ChildUsageSnapshot>
-): Map<string, ChildUsageSnapshot> {
-  const merged = new Map<string, ChildUsageSnapshot>(baseline)
+  scalar: SessionSubagentUsage,
+  baseline: ReadonlyMap<string, ChildUsageSnapshot>,
+  newTurns?: ReadonlySet<string>
+): { usage: SessionSubagentUsage; details?: ReadonlyMap<string, ChildUsageSnapshot> } {
+  const details = new Map(baseline)
   const current = childSnapshots(messages.flatMap(message => message.tools.flatMap(tool => tool.subagent ? [tool.subagent] : [])))
-  for (const [runId, observed] of current) {
-    const previous = merged.get(runId)
-    if (previous && observed.lastSeq < previous.lastSeq) continue
-    if (!previous || observed.lastSeq > previous.lastSeq || observed.totalTokens > previous.totalTokens) {
-      merged.set(runId, observed)
-    }
-  }
-  return merged
-}
-
-function childGrowth(messages: ChatMessage[], baseline: ReadonlyMap<string, ChildUsageSnapshot>): {
-  totalTokens: number; count: number; unknown: number
-} {
-  const current = childSnapshots(messages.flatMap(message => message.tools.flatMap(tool => tool.subagent ? [tool.subagent] : [])))
-  let totalTokens = 0, count = 0, unknown = 0
+  let { totalTokens, count, unknown } = scalar
   for (const [runId, observed] of current) {
     const previous = baseline.get(runId)
     // Old archive rows cannot roll an authoritative run back to unknown or
     // make already billed usage appear as new consumption.
     if (previous && observed.lastSeq < previous.lastSeq) continue
+    if (!previous || observed.lastSeq > previous.lastSeq || observed.totalTokens > previous.totalTokens) {
+      details.set(runId, observed)
+    }
+    // A late historical card supplies detail, not another charge. New turns are
+    // identified by the send acknowledgement, never by arrival order or time.
+    if (!previous && newTurns && !newTurns.has(observed.parentTurnId)) continue
     totalTokens += Math.max(0, observed.totalTokens - (previous?.totalTokens ?? 0))
     if (!previous) count++
     unknown += Number(observed.unknown) - Number(previous?.unknown ?? false)
   }
-  return { totalTokens, count, unknown }
+  const usage = { totalTokens, count, unknown: Math.max(0, unknown) }
+  if (newTurns && details.size >= count) {
+    // Once all IDs are present the aggregate can advance, but stale history
+    // must not lower the snapshot or supply percentages for a different total.
+    if (details.size > count) return { usage }
+    let observedTotal = 0, observedUnknown = 0
+    for (const item of details.values()) {
+      observedTotal += item.totalTokens
+      observedUnknown += Number(item.unknown)
+    }
+    if (observedTotal < totalTokens || observedUnknown > usage.unknown) return { usage }
+    usage.totalTokens = observedTotal
+    usage.unknown = observedUnknown
+  }
+  return { usage, details }
 }
 
 function nonnegative(value: number): number {

@@ -228,6 +228,7 @@ export interface CronNotificationCreatedNotification {
 }
 
 export type RpcNotificationMethod =
+  | 'chat.run.settled'
   | 'subagent.lifecycle'
   | 'mcp.elicitation.request'
   | 'mcp.server.event'

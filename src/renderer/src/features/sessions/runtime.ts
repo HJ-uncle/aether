@@ -873,20 +873,25 @@ export function useSessionController(options?: SessionControllerOptions) {
     let cancelled = false
     let syncing = false
     let timer: ReturnType<typeof setTimeout> | undefined
+    // A settlement can arrive after the engine sampled a still-running row but
+    // before that response returns. Coalesce wakes without losing the trailing read.
+    const pending = new Set<string>()
     const sync = async (): Promise<void> => {
-      if (syncing) return
+      if (syncing || cancelled || epoch !== getEngineSource()) return
+      const targets = pending.size ? new Set(pending) : undefined
+      pending.clear()
       syncing = true
       try {
         await pollSessionTaskStatuses({
           tasks: () => getSessionState(source).tasks,
           revision: id => taskRevisionsRef.current.get(id) ?? 0,
-          shouldPoll: task => !stoppingTaskIdsRef.current.has(task.id) && !deletingTaskKeysRef.current.has(`${source}\0${task.id}`) &&
+          shouldPoll: task => (!targets || targets.has(task.id)) && !stoppingTaskIdsRef.current.has(task.id) && !deletingTaskKeysRef.current.has(`${source}\0${task.id}`) &&
             !(messageActionRef.current?.source === source && messageActionRef.current.taskId === task.id) &&
             !(pendingStart.current?.source === source && pendingStart.current.id === task.id) &&
             !(probeAuthorityRef.current.selectedId === task.id && probeAuthorityRef.current.selectedLive),
           isCurrent: () => !cancelled && epoch === getEngineSource(),
           request: id => requestOrThrow({ method: 'GET', path: '/chat/status', query: { sessionId: id } }),
-          discovery,
+          discovery: targets ? undefined : discovery,
           apply: (id, _status, activity, response) => {
             const task = getSessionState(source).tasks.find(item => item.id === id)
             const storedSubmission = submitted.current.get(id)
@@ -905,12 +910,37 @@ export function useSessionController(options?: SessionControllerOptions) {
         })
       } finally {
         syncing = false
-        if (!cancelled) timer = setTimeout(() => void sync(), document.hidden ? 5000 : 1500)
+        if (pending.size) void sync()
+        else if (!cancelled) timer = setTimeout(() => void sync(), document.hidden ? 5000 : 1500)
       }
     }
+    const refresh = (sessionId?: string, runId?: string): void => {
+      for (const task of getSessionState(source).tasks) {
+        if (sessionId !== undefined && task.id !== sessionId) continue
+        if (task.status !== 'running' && task.status !== 'waiting') continue
+        if (task.id === probeAuthorityRef.current.selectedId && probeAuthorityRef.current.selectedLive) continue
+        if (runId && task.activity && task.activity.runId !== runId && ['running', 'waiting'].includes(task.activity.status)) continue
+        pending.add(task.id)
+      }
+      if (!pending.size) return
+      if (timer !== undefined) clearTimeout(timer)
+      void sync()
+    }
+    const wake = (): void => { if (!document.hidden) refresh() }
+    const unsubscribe = window.aether?.engine?.onNotification?.(notification => {
+      if (notification.method !== 'chat.run.settled') return
+      const params = notification.params as { sessionId?: unknown; runId?: unknown } | undefined
+      if (typeof params?.sessionId !== 'string' || typeof params.runId !== 'string') return
+      refresh(params.sessionId, params.runId)
+    })
+    window.addEventListener('focus', wake)
+    document.addEventListener('visibilitychange', wake)
     void sync()
     return () => {
       cancelled = true
+      unsubscribe?.()
+      window.removeEventListener('focus', wake)
+      document.removeEventListener('visibilitychange', wake)
       if (timer !== undefined) clearTimeout(timer)
     }
   }, [engineReady, epoch, source, updateTask])

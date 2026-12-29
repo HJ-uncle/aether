@@ -66,7 +66,9 @@ export function CanvasPromptInspector({
   loading = false,
   details,
   panelRef,
-  onClose
+  onClose,
+  onPointerEnter,
+  onPointerLeave
 }: {
   text?: string
   planned?: boolean
@@ -79,6 +81,8 @@ export function CanvasPromptInspector({
   details: readonly ImageDetailRow[]
   panelRef: Ref<HTMLElement>
   onClose: () => void
+  onPointerEnter?: () => void
+  onPointerLeave?: () => void
 }): JSX.Element {
   const [copied, setCopied] = useState('')
 
@@ -96,6 +100,8 @@ export function CanvasPromptInspector({
       className="session-canvas__prompt"
       role="region"
       aria-label={heading}
+      onPointerEnter={onPointerEnter}
+      onPointerLeave={onPointerLeave}
       onKeyDown={(event) => {
         event.stopPropagation()
         if (event.key === 'Escape') {

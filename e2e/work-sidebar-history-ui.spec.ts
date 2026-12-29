@@ -232,6 +232,40 @@ for (const status of ['running', 'waiting'] as const) test(`后台结束后切�
   await expect(conversation.locator('.work-pending')).toHaveCount(0)
 })
 
+test('项目侧栏：定时检查暂停时，后台完成通知与窗口恢复都无需点开任务', async () => {
+  const [finished, running] = tasks.slice(0, 2).map((task): SessionTask => ({ ...task, status: 'running',
+    activity: { runId: `root-${task.id}`, seq: 1, version: 3, status: 'running', updatedAt: task.updatedAt, pendingPermission: 0, pendingAsk: 0 } }))
+  await seed(tasks[2].id, [finished, running, tasks[2]])
+  await tab('项目').click()
+  const conversation = page.locator('.work-conversation')
+  await expect(conversation).toContainText(`SIDEBAR_OPENED:${tasks[2].id}`)
+  await expect(panel().locator('.work-sidebar__task-row .work-sidebar__running-dots')).toHaveCount(2)
+  // Let the last real timer fire before settling either task; only wakeups can refresh them now.
+  await page.clock.install()
+  await page.clock.pauseAt(new Date(Date.now() + 10000))
+  await page.waitForTimeout(1800)
+  const settle = (task: SessionTask): void => {
+    task.status = 'done'
+    task.activity = { ...task.activity!, version: 4, status: 'succeeded' }
+  }
+  const notify = (task: SessionTask): Promise<void> => app!.evaluate(({ BrowserWindow }, params) => {
+    BrowserWindow.getAllWindows()[0].webContents.send('engine:notification', { method: 'chat.run.settled', params })
+  }, { sessionId: task.id, runId: task.activity!.runId })
+  try {
+    settle(finished)
+    await notify(finished)
+    await expect(row(finished.id).locator('.work-sidebar__completion-dot')).toHaveCount(1, { timeout: 3000 })
+    await expect(row(running.id).locator('.work-sidebar__running-dots')).toHaveCount(1)
+    settle(running)
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await expect(row(running.id).locator('.work-sidebar__completion-dot')).toHaveCount(1, { timeout: 3000 })
+    await expect(conversation).toContainText(`SIDEBAR_OPENED:${tasks[2].id}`)
+  } finally { await page.clock.resume() }
+  await row(finished.id).locator('.work-sidebar__task').click()
+  await expect(conversation).toContainText(`SIDEBAR_OPENED:${finished.id}`)
+  await expect(row(finished.id).locator('.work-sidebar__completion-dot')).toHaveCount(0)
+})
+
 for (const mode of ['立即查看', '预生成', '拒绝预读', '迟到响应'] as const) test('任务刚结束：' + mode + '不读取全量历史且只生成一次建议', async () => {
   const id = 'work-sidebar-finish-' + ['立即查看', '预生成', '拒绝预读', '迟到响应'].indexOf(mode)
   const task: SessionTask = { ...tasks[0], id, status: 'running', activity: { runId: 'root-' + id, seq: 1, version: 2,

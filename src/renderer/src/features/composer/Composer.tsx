@@ -1641,7 +1641,7 @@ function ComposerView({
                     disabled={!canQueueFiles}
                     aria-busy={controller.uploading}
                   >
-                    {controller.uploading && !hasPendingUploads ? <Spinner /> : <Icon name="plus" size={18} />}
+                    {controller.uploading && !hasPendingUploads ? <Spinner /> : <Icon name="paperclip" size={16} />}
                   </button>
               {(imageMode || directMediaMode) && <MediaTurnParameters
                 inline

@@ -618,13 +618,22 @@ const CanvasLinks = memo(function CanvasLinks({ links, marker, register }: {
   </svg>
 })
 
+const HOVER_INSPECT_DELAY_MS = 1500
+const HOVER_INSPECT_LEAVE_MS = 150
+
+type InspectableNode = CanvasImage | CanvasMedia | CanvasImageFrame | CanvasMediaFrame
+function isInspectableNode(node: CanvasNode | undefined): node is InspectableNode {
+  return Boolean(node && (node.kind === 'image-frame' || node.kind === 'media-frame' || node.kind === 'image' || node.kind === 'media'))
+}
+
 type MenuNode = CanvasImage | CanvasMedia | CanvasImageFrame | CanvasMediaFrame
 const CanvasNodeCard = memo(function CanvasNodeCard({ board, node, view, frameZoom, selected, multiSelected, mediaReady, playback,
-  register, onFocus, onOpenImage, onOpenMedia, onDecode, onMediaMeta, onRemove, onMenu, onPrepare, dragging, wheelMoving, positions }: {
+  register, onFocus, onHoverStart, onHoverEnd, onOpenImage, onOpenMedia, onDecode, onMediaMeta, onRemove, onMenu, onPrepare, dragging, wheelMoving, positions }: {
   board: CanvasBoard; node: CanvasNode; view: CardView; frameZoom?: number; selected: boolean; multiSelected: boolean;
   mediaReady: boolean; playback: CanvasPlayback; register: (id: string, element: HTMLElement | null) => void;
   positions: Map<string, number>
-  onFocus: (id: string) => void; onOpenImage: (id: string) => void; onOpenMedia: (node: CanvasMedia) => void;
+  onFocus: (id: string) => void; onHoverStart: (id: string) => void; onHoverEnd: (id: string) => void
+  onOpenImage: (id: string) => void; onOpenMedia: (node: CanvasMedia) => void;
   onDecode: ImageDecoded; onMediaMeta: (node: CanvasMedia, meta: MediaMeta) => void;
   onRemove: (id: string) => void; onMenu: (node: MenuNode | null, x: number, y: number, anchor?: HTMLElement) => void;
   onPrepare: (text: string) => void
@@ -661,6 +670,8 @@ const CanvasNodeCard = memo(function CanvasNodeCard({ board, node, view, frameZo
     data-frame-index={node.kind === 'image-frame' ? node.index : node.kind === 'image' ? node.result.items[0].imageFrame?.index : undefined}
     data-frame-status={node.kind === 'image-frame' ? node.state : node.kind === 'image' && node.result.items[0].imageFrame ? 'succeeded' : undefined}
     data-image-role={node.kind === 'image' ? node.input ? 'input' : 'output' : undefined}
+    onPointerEnter={node.kind !== 'note' ? event => { if (event.pointerType !== 'touch') onHoverStart(node.id) } : undefined}
+    onPointerLeave={node.kind !== 'note' ? event => { if (event.pointerType !== 'touch') onHoverEnd(node.id) } : undefined}
     onContextMenu={groupMenu || canSingleMenu ? event => {
       event.preventDefault(); event.stopPropagation()
       onMenu(!groupMenu && node.kind !== 'note' ? node : null, event.clientX, event.clientY)
@@ -832,12 +843,75 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
   const [wheelMoving, setWheelMoving] = useState(false), wheelTimer = useRef<number | undefined>(undefined)
   const [cameraMoving, setCameraMoving] = useState(false)
   const [draggedIds, setDraggedIds] = useState<ReadonlySet<string>>(new Set())
+  const [suppressInspector, setSuppressInspector] = useState(false)
+  const [hoveredInspectId, setHoveredInspectId] = useState<string | null>(null)
+  const hoveredInspectIdRef = useRef<string | null>(null)
+  hoveredInspectIdRef.current = hoveredInspectId
+  const hoveredCandidateRef = useRef<string | null>(null)
+  const hoverShowTimer = useRef<number | undefined>(undefined)
+  const hoverHideTimer = useRef<number | undefined>(undefined)
+  const hoverBlockedRef = useRef(false)
+  hoverBlockedRef.current = Boolean(menu || expandedId || dragging || wheelMoving)
+  const clearHoverTimers = useCallback((): void => {
+    if (hoverShowTimer.current !== undefined) { window.clearTimeout(hoverShowTimer.current); hoverShowTimer.current = undefined }
+    if (hoverHideTimer.current !== undefined) { window.clearTimeout(hoverHideTimer.current); hoverHideTimer.current = undefined }
+  }, [])
+  const clearHoverInspect = useCallback((): void => {
+    clearHoverTimers()
+    hoveredCandidateRef.current = null
+    setHoveredInspectId(null)
+  }, [clearHoverTimers])
+  const startHoverInspect = useCallback((id: string): void => {
+    if (hoverHideTimer.current !== undefined) { window.clearTimeout(hoverHideTimer.current); hoverHideTimer.current = undefined }
+    if (gesture.current || hoverBlockedRef.current) return
+    if (hoveredInspectIdRef.current === id) {
+      if (hoverShowTimer.current !== undefined) { window.clearTimeout(hoverShowTimer.current); hoverShowTimer.current = undefined }
+      hoveredCandidateRef.current = id
+      return
+    }
+    if (hoverShowTimer.current !== undefined) window.clearTimeout(hoverShowTimer.current)
+    hoveredCandidateRef.current = id
+    hoverShowTimer.current = window.setTimeout(() => {
+      hoverShowTimer.current = undefined
+      if (gesture.current || hoverBlockedRef.current || hoveredCandidateRef.current !== id) return
+      setHoveredInspectId(id)
+    }, HOVER_INSPECT_DELAY_MS)
+  }, [])
+  const endHoverInspect = useCallback((id: string): void => {
+    if (hoveredCandidateRef.current === id) {
+      hoveredCandidateRef.current = null
+      if (hoverShowTimer.current !== undefined) { window.clearTimeout(hoverShowTimer.current); hoverShowTimer.current = undefined }
+    }
+    if (hoveredInspectIdRef.current === id) {
+      if (hoverHideTimer.current !== undefined) window.clearTimeout(hoverHideTimer.current)
+      hoverHideTimer.current = window.setTimeout(() => {
+        hoverHideTimer.current = undefined
+        setHoveredInspectId(current => (current === id ? null : current))
+      }, HOVER_INSPECT_LEAVE_MS)
+    }
+  }, [])
+  const enterInspector = useCallback((): void => {
+    if (hoverHideTimer.current !== undefined) { window.clearTimeout(hoverHideTimer.current); hoverHideTimer.current = undefined }
+  }, [])
+  const leaveInspector = useCallback((): void => {
+    const id = hoveredInspectIdRef.current
+    if (!id) return
+    if (hoverHideTimer.current !== undefined) window.clearTimeout(hoverHideTimer.current)
+    hoverHideTimer.current = window.setTimeout(() => {
+      hoverHideTimer.current = undefined
+      setHoveredInspectId(current => (current === id ? null : current))
+    }, HOVER_INSPECT_LEAVE_MS)
+  }, [])
+  useEffect(() => clearHoverInspect, [board, clearHoverInspect])
+  useEffect(() => {
+    if (menu || expandedId || dragging || wheelMoving) clearHoverInspect()
+  }, [menu, expandedId, dragging, wheelMoving, clearHoverInspect])
   const frame = useRef<number | undefined>(undefined), commitTimer = useRef<number | undefined>(undefined)
   const focusNewNote = useRef(false), suppressDoubleClick = useRef(0), suppressFocusSelect = useRef(false)
   const [undoBoard, setUndoBoard] = useState<CanvasBoard | null>(null)
   const [previousBoard, setPreviousBoard] = useState(board)
   if (previousBoard !== board) {
-    setPreviousBoard(board); setCardViews(new Map()); setDragging(false); setDraggedIds(new Set()); setWheelMoving(false); setCameraMoving(false); setUndoBoard(null); setMenu(null); setShortcutsOpen(false); setExpandedId(null); setToolMode('pan'); setSpaceHeld(false); setMediaMeta({})
+    setPreviousBoard(board); setCardViews(new Map()); setDragging(false); setDraggedIds(new Set()); setWheelMoving(false); setCameraMoving(false); setUndoBoard(null); setMenu(null); setShortcutsOpen(false); setExpandedId(null); setToolMode('pan'); setSpaceHeld(false); setMediaMeta({}); setSuppressInspector(false); setHoveredInspectId(null)
   }
   const activeMedia = openedMedia?.board === board && openedMedia.source === source && mediaReady
     ? state.nodes.find((node): node is CanvasMedia => node.kind === 'media' && node.id === openedMedia.id) : undefined
@@ -1040,7 +1114,10 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
   const remove = useCallback((id: string): void => removeIds([id]), [removeIds])
   const focusNode = useCallback((id: string): void => {
     setFocusedNode(id)
-    if (!suppressFocusSelect.current && !gesture.current && !board.snapshot().selectedIds.includes(id)) board.select(id)
+    if (!suppressFocusSelect.current && !gesture.current) {
+      setSuppressInspector(false)
+      if (!board.snapshot().selectedIds.includes(id)) board.select(id)
+    }
   }, [board])
   const openImage = useCallback((id: string): void => {
     setShortcutsOpen(false)
@@ -1083,6 +1160,7 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
     const temporaryPan = event.button === 0 && spaceHeld
     const shell = target.closest<HTMLElement>('[data-node-id]')
     const node = event.button === 0 && !temporaryPan && shell ? nodeIndex.get(shell.dataset.nodeId) : undefined
+    clearHoverInspect()
     if (node) {
       const isInteractiveTarget = Boolean(target.closest(interactive) || (node.kind === 'note' && shell?.dataset.canvasLod !== '0' && !target.closest('[data-note-handle]')))
       const toggleMod = event.ctrlKey || event.metaKey || event.shiftKey
@@ -1093,6 +1171,8 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
         return
       }
       const inMulti = snap.selectedIds.length > 1 && snap.selectedIds.includes(node.id)
+      // Defer the detail popover until pointerup without movement so pressing to drag never flashes or drags it along.
+      if (!isInteractiveTarget) setSuppressInspector(true)
       if (!inMulti || isInteractiveTarget) board.select(node.id)
       if (isInteractiveTarget) return
       event.preventDefault()
@@ -1161,8 +1241,13 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
     if (!cancel) move(event)
     gesture.current = null
     if (!cancel && !g.moved) {
-      if (g.kind === 'nodes' && g.narrowOnClick) board.select(g.narrowOnClick)
-      else if (g.kind !== 'nodes' && g.primary && !g.additive) board.select(null)
+      if (g.kind === 'nodes') {
+        setSuppressInspector(false)
+        if (g.narrowOnClick) board.select(g.narrowOnClick)
+      } else if (g.primary && !g.additive) {
+        setSuppressInspector(false)
+        board.select(null)
+      }
     }
     if (g.moved) suppressDoubleClick.current = performance.now() + 350
     settle(!cancel || document.visibilityState === 'hidden'); setDragging(false); setDraggedIds(new Set()); setCameraMoving(false)
@@ -1247,7 +1332,10 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
   }
   const { models } = useModels()
   const selectedNode = selectedIds.length === 1 ? nodeIndex.get(selectedIds[0]) : undefined
-  const inspect = selectedNode?.kind === 'image-frame' || selectedNode?.kind === 'media-frame' || selectedNode?.kind === 'image' || selectedNode?.kind === 'media' ? selectedNode : undefined
+  const selectedInspect = isInspectableNode(selectedNode) ? selectedNode : undefined
+  const hoveredNode = hoveredInspectId ? nodeIndex.get(hoveredInspectId) : undefined
+  const hoveredInspect = isInspectableNode(hoveredNode) ? hoveredNode : undefined
+  const inspect = hoveredInspect ?? selectedInspect
   const inspectMediaJobId = inspect?.kind === 'media' ? inspect.result.items[0].mediaJobId : undefined
   const inspectJobKey = inspectMediaJobId ? JSON.stringify([source, sessionId, inspectMediaJobId]) : ''
   const inspectJobEntry = mediaReady && inspectJobKey ? jobCache[inspectJobKey] : undefined
@@ -1323,7 +1411,13 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
     }
     return { nodes, edges, incident }
   }, [state.nodes, links])
-  const inspectorMounted = Boolean(inspect && !menu && !expandedId)
+  const inspectorMounted = Boolean(!menu && !expandedId && (hoveredInspect ? !dragging && !wheelMoving : selectedInspect && !suppressInspector))
+  const closeInspector = (): void => {
+    const activeId = inspect?.id
+    clearHoverInspect()
+    if (activeId && selectedInspect?.id === activeId) board.select(null)
+    viewport.current?.focus({ preventScroll: true })
+  }
   useLayoutEffect(() => {
     draw.current = next => {
       const live = next?.board === board ? next : null
@@ -1428,7 +1522,7 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
         {renderedNodes.map(node => <CanvasNodeCard key={node.id} board={board} node={node} view={cardViews.get(node.id) ?? EMPTY_CARD_VIEW}
           frameZoom={node.kind === 'image-frame' || node.kind === 'media-frame' ? state.camera.zoom : undefined} selected={selectedSet.has(node.id)}
           multiSelected={multiSelected && selectedSet.has(node.id)} mediaReady={mediaReady} playback={playback} register={registerNode}
-          onFocus={focusNode} onOpenImage={openImage} onOpenMedia={openMedia} onDecode={onDecode} onMediaMeta={onMediaMeta}
+          onFocus={focusNode} onHoverStart={startHoverInspect} onHoverEnd={endHoverInspect} onOpenImage={openImage} onOpenMedia={openMedia} onDecode={onDecode} onMediaMeta={onMediaMeta}
           onRemove={remove} onMenu={openMenu} onPrepare={onPrepare} dragging={(cardViews.get(node.id) ?? EMPTY_CARD_VIEW).lod !== 0 && dragging} wheelMoving={(cardViews.get(node.id) ?? EMPTY_CARD_VIEW).lod !== 0 && wheelMoving} positions={mediaPositions} />)}
       </div>
       <canvas ref={overviewCanvas} hidden className="session-canvas__drag-lod0-overview" data-testid="canvas-drag-lod0-overview" aria-hidden="true" />
@@ -1436,7 +1530,7 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
       {!state.nodes.length && <div className="session-canvas__empty"><div className="session-canvas__empty-art" aria-hidden="true"><i><Icon name="image" size={25} /></i><i><Icon name="pencil" size={20} /></i></div>
         <strong>这张画布还是空的</strong><span>生成的图片、视频和音频会显示在这里。也可以添加便签记下想法。</span></div>}
     </div>
-    {inspect && !menu && !expandedId && (inspect.kind === 'media' ? (
+    {inspectorMounted && inspect && (inspect.kind === 'media' ? (
         <CanvasPromptInspector
           key={inspect.id}
           title={inspect.mediaKind === 'video'
@@ -1450,7 +1544,9 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
           details={mediaInspectInfo?.rows ?? []}
           text={mediaInspectInfo?.prompt}
           panelRef={inspector}
-          onClose={() => { board.select(null); viewport.current?.focus({ preventScroll: true }) }} />
+          onPointerEnter={enterInspector}
+          onPointerLeave={leaveInspector}
+          onClose={closeInspector} />
       ) : inspect.kind === 'media-frame' ? (
         <CanvasPromptInspector
           key={inspect.id}
@@ -1460,7 +1556,9 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
           text={inspect.prompt}
           emptyPromptText={`这个${mediaKindLabel(inspect.mediaKind)}生成任务没有保存可核对的提示词。`}
           panelRef={inspector}
-          onClose={() => { board.select(null); viewport.current?.focus({ preventScroll: true }) }} />
+          onPointerEnter={enterInspector}
+          onPointerLeave={leaveInspector}
+          onClose={closeInspector} />
       ) : (
         <CanvasPromptInspector
           key={inspect.id}
@@ -1469,7 +1567,10 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
           wideImage
           details={imageDetailsList}
           text={inspect.kind === 'image-frame' ? inspect.prompt : inspect.result.items[0].imageFrame?.prompt ?? inspect.legacyPrompt}
-          panelRef={inspector} onClose={() => { board.select(null); viewport.current?.focus({ preventScroll: true }) }} />
+          panelRef={inspector}
+          onPointerEnter={enterInspector}
+          onPointerLeave={leaveInspector}
+          onClose={closeInspector} />
       ))}
     <div className="session-canvas__tools" role="group" aria-label="画布工具">
       <button type="button" className={toolMode === 'pan' ? 'is-active' : undefined} aria-label="平移模式" aria-pressed={toolMode === 'pan'} title={shortcutTitles.pan} data-testid="canvas-mode-pan" onClick={() => { setToolMode('pan'); viewport.current?.focus({ preventScroll: true }) }}><Icon name="hand" size={15} /></button>
