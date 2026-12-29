@@ -1,8 +1,8 @@
 .work-inline-activity { min-width: 0; margin-bottom: 6px; }
 .work-inline-activity + .md > :first-child { margin-top: 12px; }
 .work-inline-activity .work-process { margin-bottom: 0; }
-.work-inline-activity__chevron { transition: transform var(--motion-exit) var(--motion-ease); }
-.work-inline-activity .work-process[aria-expanded='true'] .work-inline-activity__chevron { transform: rotate(90deg); transition-duration: var(--motion-enter); }
+.work-inline-activity__chevron { transition: transform var(--motion-collapse-exit) var(--motion-collapse-ease-out); }
+.work-inline-activity .work-process[aria-expanded='true'] .work-inline-activity__chevron { transform: rotate(90deg); transition: transform var(--motion-collapse-enter) var(--motion-collapse-ease-in); }
 .work-inline-activity__body {
   min-width: 0;
   margin: 2px 0 6px 7px;
@@ -78,7 +78,8 @@
 .compact-tool-row--quiet .logline__icon--error,
 .compact-tool-row--quiet .logline__icon--interrupted { color: var(--fg-muted); }
 /* 折叠行只在操作时提示入口，展开后保留收起提示；占位固定，文字不会跳动。 */
-:root .compact-tool-row--quiet > .logline > .logline__chevron { flex: 0 0 12px; opacity: 0; margin-left: auto; translate: none; transition: opacity var(--motion-hover) var(--motion-ease), transform var(--motion-hover) var(--motion-ease); }
+:root .compact-tool-row--quiet > .logline > .logline__chevron { flex: 0 0 12px; opacity: 0; margin-left: auto; translate: none; transition: opacity var(--motion-hover) var(--motion-ease), transform var(--motion-collapse-exit) var(--motion-collapse-ease-out); }
+:root .compact-tool-row--quiet > .logline[aria-expanded='true'] > .logline__chevron { transition: opacity var(--motion-hover) var(--motion-ease), transform var(--motion-collapse-enter) var(--motion-collapse-ease-in); }
 :root .compact-tool-row--quiet[data-tool-state='running'] > .logline:not(:disabled) > .logline__chevron,
 :root .compact-tool-row--quiet[data-tool-state='running'] > .command-job-card__head > .logline:not(:disabled) > .logline__chevron { opacity: 0.38; }
 :root .compact-tool-row--quiet > .logline:is(:hover, :focus-visible, [aria-expanded='true']) > .logline__chevron,

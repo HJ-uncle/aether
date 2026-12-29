@@ -3,7 +3,7 @@ import { useT } from '@renderer/core/i18n'
 import { ActionMenu, type ActionMenuItem } from '@renderer/ui/ActionMenu'
 import { Dialog } from '@renderer/ui/Dialog'
 import { Icon } from '@renderer/ui/icons'
-import { MotionPresence, useMotionPresence } from '@renderer/ui/MotionPresence'
+import { MotionPresence } from '@renderer/ui/MotionPresence'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { presentSessionError, sessionErrorStatusLabel, type SessionErrorContext, type SessionErrorPresentation } from './error-presenter'
 import { sanitizeDiagnostic } from '../../core/errors/issue-diagnostics'
@@ -40,7 +40,6 @@ export function ErrorNotice({
   const resolvedBusyLabel = busyLabel ?? t('conversation.core.errorNotice.continuing')
   const presentation = useMemo(() => presentSessionError(error, context), [error, context])
   const [open, setOpen] = useState(false)
-  const presence = useMotionPresence(open)
   const [retrying, setRetrying] = useState(false)
   const [editing, setEditing] = useState(false)
   const actionPending = useRef(false)
@@ -151,9 +150,20 @@ export function ErrorNotice({
           {presentation.status ? <span>{sessionErrorStatusLabel(presentation.status)}</span> : null}
         </div>
       ) : null}
-      <details open={open} onToggle={event => setOpen(event.currentTarget.open)}>
-        <summary>{open ? t('conversation.core.errorNotice.collapseDetails') : t('conversation.core.errorNotice.viewDetails')}</summary>
-        {presence.present ? <pre {...presence.motionProps}>{diagnosticDetail}</pre> : null}
+      <details
+        open={open}
+        onToggle={event => {
+          const next = event.currentTarget.open
+          setOpen(prev => (prev === next ? prev : next))
+        }}
+      >
+        <summary
+          onClick={event => {
+            event.preventDefault()
+            setOpen(prev => !prev)
+          }}
+        >{open ? t('conversation.core.errorNotice.collapseDetails') : t('conversation.core.errorNotice.viewDetails')}</summary>
+        <pre>{diagnosticDetail}</pre>
       </details>
       <div className="work-error-notice__actions" role="group" aria-label={t('conversation.core.errorNotice.errorActionsAria')}>
         {onRetry && presentation.retryable ? (

@@ -23,6 +23,7 @@ import {
 import { Icon } from '@renderer/ui/icons'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { useMotionPresence } from '@renderer/ui/MotionPresence'
+import { MOTION_COLLAPSE_EXIT_MS } from '@renderer/ui/motion'
 import { Markdown } from './Markdown'
 import { IssueNotice } from '@renderer/ui/IssueNotice'
 import { presentClientIssue } from '@renderer/core/errors/client-issue'
@@ -214,8 +215,7 @@ function SubagentRunCard({
   // 「执行详情」折叠态：默认收起（运行进展由「当前：xxx」行露出）；用户点过后以用户为准
   const toolsCollapsed = toolsManual ?? true
   const toolsVisible = open && visible && !toolsCollapsed
-  const toolsPresence = useMotionPresence(toolsVisible)
-  const resultPresence = useMotionPresence(open && visible && Boolean(result))
+  const toolsPresence = useMotionPresence(toolsVisible, { exitMs: MOTION_COLLAPSE_EXIT_MS })
   const workspaceRoot = getSessionMeta(sessionId).workspacePath
   const fileContext = useMemo(() => ({ sessionId, workspaceRoot }), [sessionId, workspaceRoot])
 
@@ -381,8 +381,8 @@ function SubagentRunCard({
       )}
 
       {/* 返回结果：实背景块，产出主体（与过程记录拉开层次） */}
-      {resultPresence.present ? (
-        <div className="subagent-card__result-block" {...resultPresence.motionProps}>
+      {result ? (
+        <div className="subagent-card__result-block">
           <div className="subagent-card__result-label">
             {run ? subagentResultPresentation(run, result).label : t('conversation.s2.subagent.returnResult')}
           </div>

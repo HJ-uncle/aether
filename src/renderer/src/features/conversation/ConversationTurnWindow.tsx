@@ -163,7 +163,9 @@ export function ConversationTurnWindow<T extends ConversationWindowEntry = Conve
   const [viewport, setViewport] = useState<{ top: number; height: number; ready: boolean; direction: PrefetchDirection }>({ top: 0, height: 600, ready: false, direction: 'idle' })
   const [heights, setHeights] = useState<ReadonlyMap<string, number>>(() => (initialHeights?.size ? new Map(initialHeights) : new Map()))
   const heightsRef = useRef<ReadonlyMap<string, number>>(heights)
-  heightsRef.current = heights
+  const liveHeightsRef = useRef<Map<string, number> | null>(null)
+  const settleTimerRef = useRef(0)
+  if (!liveHeightsRef.current) heightsRef.current = heights
   const heightsChangeCallback = useRef(onHeightsChange)
   const activeSessionKeyRef = useRef(sessionKey)
   useLayoutEffect(() => { heightsChangeCallback.current = onHeightsChange }, [onHeightsChange])
@@ -198,8 +200,14 @@ export function ConversationTurnWindow<T extends ConversationWindowEntry = Conve
       cancelAnimationFrame(measureFrameRef.current)
       measureFrameRef.current = 0
     }
-    if (pendingHeightsRef.current.size > 0) {
-      const merged = new Map(heightsRef.current)
+    if (settleTimerRef.current) {
+      window.clearTimeout(settleTimerRef.current)
+      settleTimerRef.current = 0
+    }
+    const base = liveHeightsRef.current ?? heightsRef.current
+    liveHeightsRef.current = null
+    if (pendingHeightsRef.current.size > 0 || base !== heightsRef.current) {
+      const merged = new Map(base)
       for (const [id, height] of pendingHeightsRef.current) merged.set(id, height)
       heightsRef.current = merged
       pendingHeightsRef.current.clear()
@@ -230,6 +238,10 @@ export function ConversationTurnWindow<T extends ConversationWindowEntry = Conve
   const rowsRef = useRef(rows)
   rowsRef.current = rows
   const windowTop = atTail ? Math.max(0, total - viewport.height) : viewport.top
+  const windowTopRef = useRef(windowTop)
+  windowTopRef.current = windowTop
+  const itemIdsRef = useRef(itemIds)
+  itemIdsRef.current = itemIds
   const { start, end } = virtual ? conversationWindowRange(rows, windowTop, viewport.height) : { start: 0, end: items.length }
   const visible = useMemo(
     () => (virtual ? conversationWindowVisibleRows(rows, start, end, [focused, target?.id], pinTail) : []),
@@ -238,32 +250,87 @@ export function ConversationTurnWindow<T extends ConversationWindowEntry = Conve
   // Coalesce concurrent ResizeObserver callbacks into one state update per frame.
   const pendingHeightsRef = useRef<Map<string, number>>(new Map())
   const measureFrameRef = useRef(0)
-  const flushPendingHeights = useCallback((): void => {
+  const commitHeights = useCallback((next: Map<string, number>): void => {
+    if (settleTimerRef.current) {
+      window.clearTimeout(settleTimerRef.current)
+      settleTimerRef.current = 0
+    }
+    liveHeightsRef.current = null
+    // Gap identities change as pages arrive. They are not durable anchors.
+    const gaps = new Set(itemsRef.current.filter(item => item.gap).map(item => item.id))
+    for (const id of next.keys()) if (id.startsWith('gap:') && !gaps.has(id)) next.delete(id)
+    heightsRef.current = next
+    heightsChangeCallback.current?.(next)
+    setHeights(next)
+  }, [])
+  const applyLiveDomRows = useCallback((nextHeights: ReadonlyMap<string, number>): void => {
+    const root = rootRef.current
+    if (!virtualRef.current || !root) return
+    const layout = conversationWindowRows(itemIdsRef.current, nextHeights)
+    root.style.height = `${layout.total}px`
+    const rowById = new Map<string, ConversationWindowRow>()
+    for (const row of layout.rows) rowById.set(row.id, row)
+    for (const child of root.children) {
+      if (!(child instanceof HTMLElement)) continue
+      const rowId = child.dataset.windowTurn
+      if (!rowId) continue
+      const row = rowById.get(rowId)
+      if (!row) continue
+      const top = `${row.top}px`
+      if (child.style.top !== top) child.style.top = top
+    }
+    rowsRef.current = layout.rows
+    heightsRef.current = nextHeights
+    const parent = scrollRef.current
+    if (atTailRef.current && parent && parent.clientHeight) parent.scrollTop = parent.scrollHeight
+  }, [scrollRef])
+  const flushPendingHeights = useCallback((immediate = false): void => {
     if (measureFrameRef.current) {
       cancelAnimationFrame(measureFrameRef.current)
       measureFrameRef.current = 0
     }
     const pending = pendingHeightsRef.current
-    if (pending.size === 0) return
+    if (pending.size === 0) {
+      if (immediate && liveHeightsRef.current) commitHeights(liveHeightsRef.current)
+      return
+    }
     pendingHeightsRef.current = new Map()
-    setHeights(previous => {
-      let next: Map<string, number> | null = null
-      for (const [id, height] of pending) {
-        if (Math.abs((previous.get(id) ?? 0) - height) < 0.5) continue
-        next ??= new Map(previous)
-        next.set(id, height)
+    const base = liveHeightsRef.current ?? heightsRef.current
+    let next: Map<string, number> | null = null
+    let needsImmediateCommit = immediate || !virtualRef.current
+    const oldRowsById = needsImmediateCommit ? null : new Map(rowsRef.current.map(row => [row.id, row]))
+    for (const [id, height] of pending) {
+      if (Math.abs((base.get(id) ?? 0) - height) < 0.5) continue
+      if (!needsImmediateCommit) {
+        if (!base.has(id)) {
+          needsImmediateCommit = true
+        } else {
+          const oldRow = oldRowsById?.get(id)
+          if (oldRow && oldRow.top + oldRow.height <= windowTopRef.current) needsImmediateCommit = true
+        }
       }
-      if (next) {
-        // Gap identities change as pages arrive. They are not durable anchors.
-        const gaps = new Set(itemsRef.current.filter(item => item.gap).map(item => item.id))
-        for (const id of next.keys()) if (id.startsWith('gap:') && !gaps.has(id)) next.delete(id)
-        heightsRef.current = next
-        heightsChangeCallback.current?.(next)
-        return next
-      }
-      return previous
-    })
-  }, [])
+      next ??= new Map(base)
+      next.set(id, height)
+    }
+    if (!next) {
+      if (immediate && liveHeightsRef.current) commitHeights(liveHeightsRef.current)
+      return
+    }
+    if (needsImmediateCommit) {
+      commitHeights(next)
+      return
+    }
+    // Keep disclosure/streaming animations off the React reconciliation path:
+    // shift mounted siblings in DOM at frame rate, then commit state once settled.
+    liveHeightsRef.current = next
+    applyLiveDomRows(next)
+    if (settleTimerRef.current) window.clearTimeout(settleTimerRef.current)
+    settleTimerRef.current = window.setTimeout(() => {
+      settleTimerRef.current = 0
+      const settled = liveHeightsRef.current
+      if (settled) commitHeights(settled)
+    }, 120)
+  }, [applyLiveDomRows, commitHeights])
   const measure = useCallback((id: string, height: number): void => {
     if (height <= 0) return
     pendingHeightsRef.current.set(id, height)
@@ -278,7 +345,7 @@ export function ConversationTurnWindow<T extends ConversationWindowEntry = Conve
       if (parent && parent.clientHeight) parent.scrollTop = parent.scrollHeight
     }
     if (!measureFrameRef.current) {
-      measureFrameRef.current = requestAnimationFrame(flushPendingHeights)
+      measureFrameRef.current = requestAnimationFrame(() => flushPendingHeights(false))
     }
   }, [flushPendingHeights, scrollRef])
   useLayoutEffect(() => {
@@ -287,6 +354,11 @@ export function ConversationTurnWindow<T extends ConversationWindowEntry = Conve
         cancelAnimationFrame(measureFrameRef.current)
         measureFrameRef.current = 0
       }
+      if (settleTimerRef.current) {
+        window.clearTimeout(settleTimerRef.current)
+        settleTimerRef.current = 0
+      }
+      liveHeightsRef.current = null
       pendingHeightsRef.current.clear()
     }
     return () => {
@@ -294,8 +366,14 @@ export function ConversationTurnWindow<T extends ConversationWindowEntry = Conve
         cancelAnimationFrame(measureFrameRef.current)
         measureFrameRef.current = 0
       }
-      if (pendingHeightsRef.current.size > 0) {
-        const merged = new Map(heightsRef.current)
+      if (settleTimerRef.current) {
+        window.clearTimeout(settleTimerRef.current)
+        settleTimerRef.current = 0
+      }
+      const base = liveHeightsRef.current ?? heightsRef.current
+      liveHeightsRef.current = null
+      if (pendingHeightsRef.current.size > 0 || base !== heightsRef.current) {
+        const merged = new Map(base)
         for (const [id, height] of pendingHeightsRef.current) merged.set(id, height)
         heightsRef.current = merged
         pendingHeightsRef.current.clear()
@@ -306,7 +384,7 @@ export function ConversationTurnWindow<T extends ConversationWindowEntry = Conve
   // Child layout effects have measured the newly mounted rows. Commit their
   // heights before paint; later observer notifications still coalesce per frame.
   useLayoutEffect(() => {
-    if (virtual && atTail && pendingHeightsRef.current.size) flushPendingHeights()
+    if (virtual && atTail && pendingHeightsRef.current.size) flushPendingHeights(true)
   }, [virtual, atTail, start, end, itemIds, flushPendingHeights])
   const revealCallback = useRef(onReveal)
   useLayoutEffect(() => { revealCallback.current = onReveal }, [onReveal])
@@ -382,7 +460,7 @@ export function ConversationTurnWindow<T extends ConversationWindowEntry = Conve
   }, [virtual, scrollRef])
   useLayoutEffect(() => {
     if (!target) return
-    if (virtual && pendingHeightsRef.current.size > 0) flushPendingHeights()
+    if (virtual && (pendingHeightsRef.current.size > 0 || liveHeightsRef.current)) flushPendingHeights(true)
     const root = rootRef.current, parent = scrollRef.current
     const row = root?.querySelector<HTMLElement>(`:scope > [data-window-turn="${CSS.escape(target.id)}"] [data-turn-id]`)
     if (!root || !parent || !row) return
@@ -439,10 +517,17 @@ function MeasuredTurn({ id, onMeasure, children }: { id: string; onMeasure: (id:
   useLayoutEffect(() => {
     const element = ref.current
     if (!element) return
+    let lastChild: Element | null = null
+    let lastClassName = ''
+    let cachedMargin = 0
     const update = (): void => {
       const child = element.firstElementChild
-      const margin = child ? Number.parseFloat(getComputedStyle(child).marginBottom) || 0 : 0
-      onMeasure(id, element.getBoundingClientRect().height + margin)
+      if (child !== lastChild || (child && child.className !== lastClassName)) {
+        lastChild = child
+        lastClassName = child ? child.className : ''
+        cachedMargin = child ? Number.parseFloat(getComputedStyle(child).marginBottom) || 0 : 0
+      }
+      onMeasure(id, element.getBoundingClientRect().height + cachedMargin)
     }
     const observer = new ResizeObserver(update)
     observer.observe(element)

@@ -5,6 +5,7 @@ import type { SubagentRun } from '@shared/subagent'
 import type { ChatMessage, ToolActivity } from '@renderer/core/engine/useChat'
 import { FileChangeRow } from '../artifacts/FileChangeRow'
 import { Icon } from '@renderer/ui/icons'
+import { useMotionPresence } from '@renderer/ui/MotionPresence'
 import { ToolActivity as ToolActivityRow } from './ToolActivity'
 import { getSubagentRuns, subscribeSubagents } from '@renderer/core/engine/subagent-store'
 import { loadSessionChanges, resetSessionChangesCache } from '@renderer/core/engine/session-changes-cache'
@@ -202,7 +203,52 @@ function collectStructured(ids: Set<string>, scope: ActivityScope, live: Subagen
   return { agents, peers, files: [...files.values()], tools: [...toolItems.values()], dispatchToolById, toolStateById }
 }
 
-export const GoalRecords = memo(function GoalRecords({ scope, ids, running }: { scope: ActivityScope; ids: Set<string>; running: boolean }) {
+const RECORD_CLOSE_MS = 170
+
+function RecordSection<T>({ label, icon, rows, render, isOpen, onSetOpen, all, onToggleAll }: {
+  label: string
+  icon: ComponentProps<typeof Icon>['name']
+  rows: T[]
+  render: (row: T) => ReactNode
+  isOpen: boolean
+  onSetOpen: (next: boolean) => void
+  all: boolean
+  onToggleAll: () => void
+}) {
+  const translate = useT()
+  // Retain record rows through the close animation so details::details-content
+  // collapses from its real height instead of snapping to zero on frame 0.
+  const presence = useMotionPresence(isOpen, { exitMs: RECORD_CLOSE_MS })
+  const visible = all ? rows : rows.slice(0, DEFAULT_VISIBLE_RECORDS)
+  return <details
+    className="work-plan__record-section"
+    open={isOpen}
+    onToggle={event => {
+      const next = event.currentTarget.open
+      if (next !== isOpen) onSetOpen(next)
+    }}
+  >
+    <summary
+      className="work-plan__record-summary"
+      onClick={event => {
+        event.preventDefault()
+        onSetOpen(!isOpen)
+      }}
+    >
+      <Icon name={icon} size={14} /><span>{label} · {rows.length}</span>
+      <Icon name="chevron-right" size={12} className="work-plan__arrow" />
+    </summary>
+    {presence.present && <div className="work-plan__record-inner" inert={!isOpen || undefined} aria-hidden={!isOpen || undefined}>
+      {visible.map(render)}
+      {rows.length > DEFAULT_VISIBLE_RECORDS && <button type="button" className="work-plan__records-more" aria-expanded={all}
+        onClick={onToggleAll}>
+        {all ? translate('conversation.core.goalRecords.collapse') : translate('conversation.core.goalRecords.expandMore', { count: rows.length - visible.length })}
+      </button>}
+    </div>}
+  </details>
+}
+
+export const GoalRecords = memo(function GoalRecords({ scope, ids, running, open = true }: { scope: ActivityScope; ids: Set<string>; running: boolean; open?: boolean }) {
   const translate = useT()
   const { sessionId, runId, tools } = scope
   const dispatch = useMemo(() => dispatchIds(tools), [tools])
@@ -213,8 +259,10 @@ export const GoalRecords = memo(function GoalRecords({ scope, ids, running }: { 
   const [retry, setRetry] = useState(0)
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
   const prevRunningRef = useRef(running)
+  const fetchedWhileRunningRef = useRef<boolean | null>(null)
 
   useEffect(() => {
+    if (!open) return
     const update = () => {
       const next = relevantSubagents(getSubagentRuns(sessionId), sessionId, dispatch, ids)
       const nextSig = subagentSignature(next)
@@ -225,43 +273,31 @@ export const GoalRecords = memo(function GoalRecords({ scope, ids, running }: { 
     }
     update()
     return subscribeSubagents(update)
-  }, [sessionId, dispatch, ids])
+  }, [open, sessionId, dispatch, ids])
 
   useEffect(() => {
     const finishedNow = prevRunningRef.current && !running
     prevRunningRef.current = running
-    if (!runId || !sessionId) return
+    if (!open || !runId || !sessionId) return
+    const needsFinalRefresh = !running && fetchedWhileRunningRef.current === true
+    const force = finishedNow || needsFinalRefresh || retry > 0
     let current = true
     setError(false)
-    loadRunChanges(sessionId, runId, finishedNow || retry > 0)
+    fetchedWhileRunningRef.current = running
+    loadRunChanges(sessionId, runId, force)
       .then(rows => { if (current) setHistory(rows) })
       .catch(() => { if (current) setError(true) })
     return () => { current = false }
-  }, [sessionId, runId, running, retry])
+  }, [open, sessionId, runId, running, retry])
 
   const structured = useMemo(() => collectStructured(ids, scope, live, history), [ids, scope, live, history])
 
   const [opened, setOpened] = useState<Record<string, boolean>>({})
-  function section<T>(key: string, label: string, icon: ComponentProps<typeof Icon>['name'], rows: T[], render: (row: T) => ReactNode) {
-    if (!rows.length) return null
-    const all = expanded[key]
-    const visible = all ? rows : rows.slice(0, DEFAULT_VISIBLE_RECORDS)
-    return <details className="work-plan__record-section" onToggle={event => {
-      const open = event.currentTarget.open
-      setOpened(prev => ({ ...prev, [key]: open }))
-    }}>
-      <summary className="work-plan__record-summary">
-        <Icon name={icon} size={14} /><span>{label} · {rows.length}</span>
-        <Icon name="chevron-right" size={12} className="work-plan__arrow" />
-      </summary>
-      {opened[key] && <div className="work-plan__record-inner">
-        {visible.map(render)}
-        {rows.length > DEFAULT_VISIBLE_RECORDS && <button type="button" className="work-plan__records-more" aria-expanded={!!all}
-          onClick={() => setExpanded(prev => ({ ...prev, [key]: !all }))}>
-          {all ? translate('conversation.core.goalRecords.collapse') : translate('conversation.core.goalRecords.expandMore', { count: rows.length - visible.length })}
-        </button>}
-      </div>}
-    </details>
+  const setSectionOpen = (key: string, next: boolean) => {
+    setOpened(prev => (prev[key] === next ? prev : { ...prev, [key]: next }))
+  }
+  const toggleSectionAll = (key: string) => {
+    setExpanded(prev => ({ ...prev, [key]: !prev[key] }))
   }
   const hasRecords = Boolean(
     structured.agents.length ||
@@ -272,13 +308,13 @@ export const GoalRecords = memo(function GoalRecords({ scope, ids, running }: { 
   )
   if (!hasRecords) return null
   return <div className="work-plan__records">
-    {section('agents', translate('conversation.core.goalRecords.sectionAgents'), 'users', structured.agents, run => <GoalActivity key={run.runId} scope={scope} running={running} run={run} tool={structured.dispatchToolById.get(run.parentToolCallId)} />)}
-    {section('peers', translate('conversation.core.goalRecords.sectionPeers'), 'users', structured.peers, message => <div key={message.id}>{scope.renderPeer?.(message) ?? message.content}</div>)}
-    {section('files', translate('conversation.core.goalRecords.sectionFiles'), 'file', structured.files, change => <div key={change.id} className="work-plan__file-row">
+    {structured.agents.length ? <RecordSection label={translate('conversation.core.goalRecords.sectionAgents')} icon="users" rows={structured.agents} isOpen={Boolean(opened.agents)} onSetOpen={next => setSectionOpen('agents', next)} all={Boolean(expanded.agents)} onToggleAll={() => toggleSectionAll('agents')} render={run => <GoalActivity key={run.runId} scope={scope} running={running} run={run} tool={structured.dispatchToolById.get(run.parentToolCallId)} />} /> : null}
+    {structured.peers.length ? <RecordSection label={translate('conversation.core.goalRecords.sectionPeers')} icon="users" rows={structured.peers} isOpen={Boolean(opened.peers)} onSetOpen={next => setSectionOpen('peers', next)} all={Boolean(expanded.peers)} onToggleAll={() => toggleSectionAll('peers')} render={message => <div key={message.id}>{scope.renderPeer?.(message) ?? message.content}</div>} /> : null}
+    {structured.files.length ? <RecordSection label={translate('conversation.core.goalRecords.sectionFiles')} icon="file" rows={structured.files} isOpen={Boolean(opened.files)} onSetOpen={next => setSectionOpen('files', next)} all={Boolean(expanded.files)} onToggleAll={() => toggleSectionAll('files')} render={change => <div key={change.id} className="work-plan__file-row">
       <FileChangeRow change={change} state={(change.toolCallId && structured.toolStateById.get(change.toolCallId)) || 'done'} onOpenChange={scope.onOpenChange} />
       {change.status === 'reverted' && <small className="work-plan__file-reverted">{translate('conversation.core.goalRecords.reverted')}</small>}
-    </div>)}
-    {section('tools', translate('conversation.core.goalRecords.sectionTools'), 'terminal', structured.tools, tool => <GoalActivity key={tool.id} scope={scope} running={running} tool={tool} />)}
+    </div>} /> : null}
+    {structured.tools.length ? <RecordSection label={translate('conversation.core.goalRecords.sectionTools')} icon="terminal" rows={structured.tools} isOpen={Boolean(opened.tools)} onSetOpen={next => setSectionOpen('tools', next)} all={Boolean(expanded.tools)} onToggleAll={() => toggleSectionAll('tools')} render={tool => <GoalActivity key={tool.id} scope={scope} running={running} tool={tool} />} /> : null}
     {error && <button type="button" className="work-plan__records-more" onClick={() => setRetry(n => n + 1)}>{translate('conversation.core.goalRecords.reloadFileChanges')}</button>}
   </div>
 })

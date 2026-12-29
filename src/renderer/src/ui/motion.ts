@@ -1,6 +1,8 @@
 /** Shared timing contract; CSS tokens use the same defaults. */
 export const MOTION_ENTER_MS = 150
 export const MOTION_EXIT_MS = 100
+/** Slightly past --motion-collapse-exit (160ms) so DOM unmount never clips the final frame. */
+export const MOTION_COLLAPSE_EXIT_MS = 170
 export const MOTION_REDUCED_QUERY = '(prefers-reduced-motion: reduce)'
 export type MotionState = 'entering' | 'open' | 'closing'
 

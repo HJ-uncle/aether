@@ -5,6 +5,7 @@ import type { ToolActivity } from '@renderer/core/engine/useChat'
 import { isVisibleToolActivity } from '@renderer/core/engine/task-plan'
 import { Icon } from '@renderer/ui/icons'
 import { useMotionPresence } from '@renderer/ui/MotionPresence'
+import { MOTION_COLLAPSE_EXIT_MS } from '@renderer/ui/motion'
 import { useCollapseMemory } from './shared/useCollapseMemory'
 import type { ChatFileContext } from './shared/chat-link'
 import { sessionPageRange } from '../sessions/view-performance'
@@ -75,7 +76,7 @@ export function InlineActivity({ tools: receipts, fileContext, onOpenChange, rev
   }, [revealTool, tools, setManual, pageSize, setSelectedPage])
   const open = expanded || Boolean(commandCard) || (manual ?? false)
   // The owning process animates expanded receipts as one stable block.
-  const presence = useMotionPresence(!expanded && open)
+  const presence = useMotionPresence(!expanded && open, { exitMs: MOTION_COLLAPSE_EXIT_MS })
   if (!summary) return null
   const { tool, state, label, target } = summary
   const fullTarget = sessionToolTarget(tool, undefined, true)
@@ -151,7 +152,7 @@ function SessionActivityGroup({ tools, fileContext, revealTool, children }: {
   }, [revealTool, tools, setOpen])
   const label = toolDisplayName(first.name)
   const target = sessionToolTarget(first, fileContext.workspaceRoot)
-  const presence = useMotionPresence(open)
+  const presence = useMotionPresence(open, { exitMs: MOTION_COLLAPSE_EXIT_MS })
   return <div className="work-activity-group" data-operation-count={tools.length}>
     <button type="button" className="work-activity-group__toggle" aria-expanded={open} aria-controls={id}
       aria-label={t(open ? 'conversation.core.inlineActivity.collapseGroupAria' : 'conversation.core.inlineActivity.expandGroupAria', { label, target, count: tools.length })}

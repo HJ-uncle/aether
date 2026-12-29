@@ -1,5 +1,5 @@
 import { cloneElement, createContext, isValidElement, useCallback, useContext, useLayoutEffect, useRef, useState, useSyncExternalStore, type HTMLAttributes, type ReactElement, type ReactNode } from 'react'
-import { MOTION_EXIT_MS, MOTION_REDUCED_QUERY, startMotionTransition, type MotionState } from './motion'
+import { MOTION_COLLAPSE_EXIT_MS, MOTION_EXIT_MS, MOTION_REDUCED_QUERY, startMotionTransition, type MotionState } from './motion'
 
 const MotionVisibility = createContext(true)
 /** Exit frames retain their children, but asynchronous readers must stop at
@@ -61,7 +61,8 @@ export function MotionPresence({ show, axis = 'y', asChild = false, children, ex
   exitMs?: number
   onExited?: () => void
 } & HTMLAttributes<HTMLDivElement>) {
-  const presence = useMotionPresence(show, { exitMs, onExited })
+  const effectiveExitMs = exitMs ?? (asChild ? MOTION_EXIT_MS : MOTION_COLLAPSE_EXIT_MS)
+  const presence = useMotionPresence(show, { exitMs: effectiveExitMs, onExited })
   const ancestorVisible = useMotionVisibility()
   const last = useRef(children)
   useLayoutEffect(() => { if (show) last.current = children }, [show, children])

@@ -30,21 +30,24 @@
   min-width: 0;
   opacity: 1;
   translate: none;
-  transition: grid-template-rows var(--motion-enter) var(--motion-ease);
+  transition: grid-template-rows var(--motion-collapse-enter) var(--motion-collapse-ease-in);
 }
 :root .ui-motion-collapse:is([data-motion-state='entering'], [data-motion-state='closing']) {
   grid-template-rows: 0fr;
   opacity: 1;
   translate: none;
 }
-:root .ui-motion-collapse[data-motion-state='closing'] { transition-duration: var(--motion-exit); }
+:root .ui-motion-collapse[data-motion-state='closing'] {
+  transition-duration: var(--motion-collapse-exit);
+  transition-timing-function: var(--motion-collapse-ease-out);
+}
 .ui-motion-collapse__content { min-width: 0; min-height: 0; overflow: clip; }
 /* "open" starts the height transition; it does not mean the occupied height
  * has settled. Keep paint inside that changing height, then release shadows
  * and focus outlines without measuring layout or scheduling React updates. */
 .ui-motion-collapse[data-motion-state='open'] > .ui-motion-collapse__content {
   overflow: visible;
-  animation: ui-collapse-clip var(--motion-enter) step-end;
+  animation: ui-collapse-clip var(--motion-collapse-enter) step-end;
 }
 @keyframes ui-collapse-clip {
   from, to { overflow: clip; }
@@ -112,10 +115,15 @@
   details::details-content {
     block-size: 0;
     overflow: clip;
-    transition: block-size var(--motion-exit) var(--motion-ease),
-      content-visibility var(--motion-exit) allow-discrete;
+    transition:
+      block-size var(--motion-collapse-exit) var(--motion-collapse-ease-out),
+      content-visibility var(--motion-collapse-exit) allow-discrete;
   }
-  details[open]::details-content { block-size: auto; transition-duration: var(--motion-enter); }
+  details[open]::details-content {
+    block-size: auto;
+    transition-duration: var(--motion-collapse-enter);
+    transition-timing-function: var(--motion-collapse-ease-in);
+  }
 }
 
 /* Hover tools keep their existing visibility rules. The always-visible Work
@@ -219,7 +227,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  :root { --motion-enter: 0ms; --motion-exit: 0ms; --motion-hover: 0ms; --motion-distance: 0px; }
+  :root { --motion-enter: 0ms; --motion-exit: 0ms; --motion-collapse-enter: 0ms; --motion-collapse-exit: 0ms; --motion-hover: 0ms; --motion-distance: 0px; }
   :root [data-motion-state], :root [data-motion-state] *, details::details-content {
     transition: none !important;
     animation: none !important;

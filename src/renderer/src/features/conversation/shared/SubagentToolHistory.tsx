@@ -7,6 +7,7 @@ import { getEngineSource, subscribeEngineSource } from '@renderer/core/engine/so
 import { isVisibleToolActivity } from '@renderer/core/engine/task-plan'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { Icon } from '@renderer/ui/icons'
+import { MotionPresence } from '@renderer/ui/MotionPresence'
 import { VirtualList } from '@renderer/ui/VirtualList'
 import { ToolResult } from './ToolResult'
 import { looksLikeStructuredResult } from './tool-result-data'
@@ -128,9 +129,11 @@ export function SubagentToolRow({ call, run, latestSeq, open: controlledOpen, on
       {readRange ? <span className="subagent-card__call-range" title={readRange.title}>{readRange.label}</span> : null}
       {hasDetail ? <Icon name="chevron-right" size={12} className="subagent-card__call-chevron" /> : null}
     </button>
-    {open && visible ? <div className="subagent-card__call-detail"><ToolOutcome tool={outcomeTool} feedback={feedback} />
-      {feedback?.kind === 'denied' ? null : run ? <ToolDetail call={call} run={run} latestSeq={latestSeq} visible={open && visible} /> : call.output && !feedback?.diagnosticOnly ? <><div className="subagent-card__call-section">{t('conversation.s2.subagent.output')}</div><ToolResult parsed={parsed} toolId={call.id} toolName={call.name} toolArgs={call.args} active={open && visible} textClassName="subagent-card__call-pre" /></> : null}
-    </div> : null}
+    <MotionPresence show={Boolean(open && visible)}>
+      <div className="subagent-card__call-detail"><ToolOutcome tool={outcomeTool} feedback={feedback} />
+        {feedback?.kind === 'denied' ? null : run ? <ToolDetail call={call} run={run} latestSeq={latestSeq} visible={open && visible} /> : call.output && !feedback?.diagnosticOnly ? <><div className="subagent-card__call-section">{t('conversation.s2.subagent.output')}</div><ToolResult parsed={parsed} toolId={call.id} toolName={call.name} toolArgs={call.args} active={open && visible} textClassName="subagent-card__call-pre" /></> : null}
+      </div>
+    </MotionPresence>
   </div>
 }
 

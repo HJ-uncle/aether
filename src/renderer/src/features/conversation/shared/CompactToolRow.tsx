@@ -14,6 +14,7 @@ import { isTaskPlanControl } from '@renderer/core/engine/task-plan'
 import { isNotExecutedTool, toolStatusLabel } from '@renderer/core/engine/subagent-state'
 import { commandInvocation, toolFailureMessage } from '@renderer/core/engine/tool-feedback'
 import { Icon } from '@renderer/ui/icons'
+import { MotionPresence } from '@renderer/ui/MotionPresence'
 import { useHoverDetail } from '@renderer/ui/useHoverDetail'
 import type { ChatFileContext } from './chat-link'
 import { toolDisplayName, toolParamSummary } from './tool-names'
@@ -404,48 +405,50 @@ export const CompactToolRow = memo(function CompactToolRow({
         <div className="logline__detail"><PluginDeliveryCard card={tool.metadata.pluginDeliveryCard} /></div>
       ) : null}
       {nonBlockingAsk ? <InlineAskUserCard tool={tool} sessionId={fileContext?.sessionId} /> : null}
-      {open && hasDetail && summaryOnly ? (
-        <div id={detailId} className="logline__detail"><ToolOutcome tool={tool} feedback={feedback} /></div>
-      ) : open && hasDetail && collaboration && !feedback ? (
-        <div id={detailId} className="logline__detail">
-          {label} · {statusLabel}{typeof tool.durationMs === 'number' ? translate('conversation.s1.compactTool.durationMs', { ms: tool.durationMs }) : ''}
-          <p>{translate('conversation.s1.compactTool.subagentDetailHint')}</p>
-        </div>
-      ) : open && hasDetail ? (
-        <div id={detailId} className="logline__detail">
-          {deferredStatus ?? (feedback ? <ToolOutcome tool={tool} feedback={feedback} includeOutput={missingDirectory} /> : failure ? (
-            <IssueNotice compact issue={presentClientIssue(failure, {
-              operation: 'session-run', intent: 'execution', hasContent: true,
-              code: typeof tool.metadata?.code === 'string' || typeof tool.metadata?.code === 'number' ? tool.metadata.code : undefined
-            })} />
-          ) : null)}
-          {!deferredStatus && isRunningCommand ? (
-            <RunningCommandPreview
-              args={tool.args}
-              fallbackCommand={summaryDetail || summary}
-              awaitingLaunch={commandAwaitingLaunch(tool)}
-              state={state}
-              guardianReview={tool.guardianReview}
-              liveOutput={tool.liveOutput}
-              liveOutputTruncated={tool.liveOutputTruncated}
-              liveOutputDroppedBytes={tool.liveOutputDroppedBytes}
-            />
-          ) : null}
-          {!deferredStatus && !explainedOutput && !duplicateSessionFailure && (result.text || result.images.length || result.browserSnapshots?.length) ? (
-            pluginToolRenderer && state === 'done' ? (
-              <PluginToolResultCard
-                renderer={pluginToolRenderer}
-                input={pluginResultProjectionInput}
-                context={extensionContext}
-                fallback={<ToolResult parsed={result} toolId={tool.id} toolName={tool.name} toolArgs={tool.args} metadata={tool.metadata} fileContext={fileContext} active={active && open} />}
+      <MotionPresence show={Boolean(open && hasDetail)}>
+        {summaryOnly ? (
+          <div id={detailId} className="logline__detail"><ToolOutcome tool={tool} feedback={feedback} /></div>
+        ) : collaboration && !feedback ? (
+          <div id={detailId} className="logline__detail">
+            {label} · {statusLabel}{typeof tool.durationMs === 'number' ? translate('conversation.s1.compactTool.durationMs', { ms: tool.durationMs }) : ''}
+            <p>{translate('conversation.s1.compactTool.subagentDetailHint')}</p>
+          </div>
+        ) : (
+          <div id={detailId} className="logline__detail">
+            {deferredStatus ?? (feedback ? <ToolOutcome tool={tool} feedback={feedback} includeOutput={missingDirectory} /> : failure ? (
+              <IssueNotice compact issue={presentClientIssue(failure, {
+                operation: 'session-run', intent: 'execution', hasContent: true,
+                code: typeof tool.metadata?.code === 'string' || typeof tool.metadata?.code === 'number' ? tool.metadata.code : undefined
+              })} />
+            ) : null)}
+            {!deferredStatus && isRunningCommand ? (
+              <RunningCommandPreview
+                args={tool.args}
+                fallbackCommand={summaryDetail || summary}
+                awaitingLaunch={commandAwaitingLaunch(tool)}
+                state={state}
+                guardianReview={tool.guardianReview}
+                liveOutput={tool.liveOutput}
+                liveOutputTruncated={tool.liveOutputTruncated}
+                liveOutputDroppedBytes={tool.liveOutputDroppedBytes}
               />
-            ) : (
-              <ToolResult parsed={result} toolId={tool.id} toolName={tool.name} toolArgs={tool.args} metadata={tool.metadata} fileContext={fileContext} active={active && open} />
-            )
-          ) : null}
-          {detailFooter}
-        </div>
-      ) : null}
+            ) : null}
+            {!deferredStatus && !explainedOutput && !duplicateSessionFailure && (result.text || result.images.length || result.browserSnapshots?.length) ? (
+              pluginToolRenderer && state === 'done' ? (
+                <PluginToolResultCard
+                  renderer={pluginToolRenderer}
+                  input={pluginResultProjectionInput}
+                  context={extensionContext}
+                  fallback={<ToolResult parsed={result} toolId={tool.id} toolName={tool.name} toolArgs={tool.args} metadata={tool.metadata} fileContext={fileContext} active={active && open} />}
+                />
+              ) : (
+                <ToolResult parsed={result} toolId={tool.id} toolName={tool.name} toolArgs={tool.args} metadata={tool.metadata} fileContext={fileContext} active={active && open} />
+              )
+            ) : null}
+            {detailFooter}
+          </div>
+        )}
+      </MotionPresence>
     </div>
   )
 })

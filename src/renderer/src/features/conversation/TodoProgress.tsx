@@ -70,12 +70,23 @@ const PlanRow = memo(function PlanRow({ todo, steps, running, scope }: { scope?:
   const goalIds = useMemo(() => new Set([todo.id, ...(steps ?? []).map(step => step.id)]), [todo.id, steps])
   const preview = (status === 'done' ? todo.resultText : todo.progressText)?.trim() || todo.description?.trim()
   return <li data-todo-id={todo.id} data-status={status}>
-    <details onToggle={event => setOpen(event.currentTarget.open)}>
-      <summary>
+    <details
+      open={open}
+      onToggle={event => {
+        const next = event.currentTarget.open
+        setOpen(prev => (prev === next ? prev : next))
+      }}
+    >
+      <summary
+        onClick={event => {
+          event.preventDefault()
+          setOpen(prev => !prev)
+        }}
+      >
         <StatusIcon status={status} />
         <span className="work-plan__copy">
           <span>{todo.title}</span>
-          {preview && preview !== todo.title ? <small className="work-plan__preview">{preview}</small> : null}
+          {preview && preview !== todo.title ? <small className="work-plan__preview" aria-hidden={open || undefined}>{preview}</small> : null}
         </span>
         <span className="work-plan__state">{translate(LABEL_KEYS[status])}</span>
         <Icon name="chevron-right" size={13} className="work-plan__arrow" />
@@ -92,7 +103,7 @@ const PlanRow = memo(function PlanRow({ todo, steps, running, scope }: { scope?:
             </li>
           })}
         </ol> : null}
-        {open && scope && <GoalRecords key={scope.sessionId + ':' + scope.runId} running={running} scope={scope} ids={goalIds} />}
+        {scope && <GoalRecords key={scope.sessionId + ':' + scope.runId} open={open} running={running} scope={scope} ids={goalIds} />}
       </div>
     </details>
   </li>

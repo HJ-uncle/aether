@@ -115,6 +115,10 @@
   --duration-slow: 180ms;
   --motion-enter: 150ms;
   --motion-exit: 100ms;
+  --motion-collapse-enter: 180ms;
+  --motion-collapse-exit: 160ms;
+  --motion-collapse-ease-in: cubic-bezier(0.22, 1, 0.36, 1);
+  --motion-collapse-ease-out: cubic-bezier(0.4, 0, 0.2, 1);
   --motion-hover: 90ms;
   --motion-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   --motion-distance: 4px;
