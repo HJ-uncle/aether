@@ -1,4 +1,5 @@
 import { useId, useState, type JSX } from 'react'
+import { useT } from '@renderer/core/i18n'
 import { groupRevertResults, revertComplete, revertStatusLabel, revertSummary, type RevertReport } from '@renderer/core/engine/change-revert'
 import { Icon } from '@renderer/ui/icons'
 import { FileGlyph } from '../../explorer/FileGlyph'
@@ -16,7 +17,9 @@ export function ChangeRevertReport(props: ChangeRevertReportProps): JSX.Element 
   return <ReportContent key={JSON.stringify(props.report)} {...props} />
 }
 
-function ReportContent({ report, onDismiss, label = '文件回退结果' }: ChangeRevertReportProps): JSX.Element {
+function ReportContent({ report, onDismiss, label }: ChangeRevertReportProps): JSX.Element {
+  const t = useT()
+  const resolvedLabel = label ?? t('conversation.s1.revert.defaultAriaLabel')
   const complete = revertComplete(report)
   const empty = complete && report.total === 0
   const previouslyReverted = complete && !empty && report.results.every(item => item.status === 'already_reverted')
@@ -24,30 +27,30 @@ function ReportContent({ report, onDismiss, label = '文件回退结果' }: Chan
   const [expanded, setExpanded] = useState(!complete)
   const detailsId = useId()
   const missing = Math.max(0, report.total - report.results.length)
-  const title = empty ? '没有需要撤回的改动' : !complete ? hasRestored ? '部分改动未能回退' : '文件回退未完成' : previouslyReverted ? '此前已撤回' : '文件回退完成'
-  return <section className="change-revert-report" aria-label={label} aria-live="polite" data-complete={complete}>
+  const title = empty ? t('conversation.s1.revert.titleEmpty') : !complete ? hasRestored ? t('conversation.s1.revert.titlePartial') : t('conversation.s1.revert.titleIncomplete') : previouslyReverted ? t('conversation.s1.revert.titlePreviouslyReverted') : t('conversation.s1.revert.titleComplete')
+  return <section className="change-revert-report" aria-label={resolvedLabel} aria-live="polite" data-complete={complete}>
     <div className="change-revert-report__header">
       <span className="change-revert-report__icon"><Icon name={empty ? 'info' : complete ? 'check' : 'alert-circle'} size={15} /></span>
       <div className="change-revert-report__heading">
         <strong>{title}</strong>
-        {!empty ? <span className="change-revert-report__count">{report.total} 处改动</span> : null}
+        {!empty ? <span className="change-revert-report__count">{t('conversation.s1.revert.changeCount', { count: report.total })}</span> : null}
       </div>
       <div className="change-revert-report__controls">
-        {!empty ? <button type="button" className="change-revert-report__button" aria-label="逐文件结果" aria-expanded={expanded} aria-controls={detailsId} onClick={() => setExpanded(value => !value)}>
-          <span>详情</span><Icon name={expanded ? 'chevron-up' : 'chevron-down'} size={12} />
+        {!empty ? <button type="button" className="change-revert-report__button" aria-label={t('conversation.s1.revert.perFileResults')} aria-expanded={expanded} aria-controls={detailsId} onClick={() => setExpanded(value => !value)}>
+          <span>{t('conversation.s1.revert.details')}</span><Icon name={expanded ? 'chevron-up' : 'chevron-down'} size={12} />
         </button> : null}
-        <button type="button" className="change-revert-report__button change-revert-report__dismiss" aria-label="关闭回退结果" title="关闭回退结果" onClick={onDismiss}><Icon name="close" size={14} /></button>
+        <button type="button" className="change-revert-report__button change-revert-report__dismiss" aria-label={t('conversation.s1.revert.dismiss')} title={t('conversation.s1.revert.dismiss')} onClick={onDismiss}><Icon name="close" size={14} /></button>
       </div>
     </div>
     {!empty ? <div className="change-revert-report__details" id={detailsId} hidden={!expanded}>
       <p className="change-revert-report__summary">{revertSummary(report)}</p>
-      {!complete ? <p className="change-revert-report__hint">{missing ? `有 ${missing} 处改动尚未返回结果。` : report.results.length !== report.total ? '返回的结果数量与回退范围不一致。' : ''}请检查未完成项后重试。</p> : null}
+      {!complete ? <p className="change-revert-report__hint">{missing ? t('conversation.s1.revert.hintMissing', { count: missing }) : report.results.length !== report.total ? t('conversation.s1.revert.hintMismatch') : t('conversation.s1.revert.hintDefault')}</p> : null}
       <ul>{groupRevertResults(report).map(({ path, items }) => <li key={path}>
         <span className="change-revert-report__file-icon">{items.every(item => item.entryType === 'directory')
           ? <Icon name="folder-outline" size={16} /> : <FileGlyph name={path} size={16} />}</span>
         <div className="change-revert-report__file">
-          <span className="change-revert-report__path">{path.replace(/\\/g, '/') || '未提供路径的改动'}</span>
-          <span className="change-revert-report__statuses">{[...new Set(items.map(item => item.status))].map(status => <span key={status} data-status={status}>{revertStatusLabel[status]} {items.filter(item => item.status === status).length} 处</span>)}</span>
+          <span className="change-revert-report__path">{path.replace(/\\/g, '/') || t('conversation.s1.revert.missingPathChange')}</span>
+          <span className="change-revert-report__statuses">{[...new Set(items.map(item => item.status))].map(status => <span key={status} data-status={status}>{t('conversation.s1.revert.statusCount', { status: revertStatusLabel[status], count: items.filter(item => item.status === status).length })}</span>)}</span>
           {[...new Set(items.map(item => item.message).filter(Boolean))].map(message => <p className="change-revert-report__message" key={message}>{message}</p>)}
         </div>
       </li>)}</ul>

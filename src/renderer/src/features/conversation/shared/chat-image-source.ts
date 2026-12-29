@@ -1,4 +1,5 @@
 import { normalizeRelativeDotSegments } from '@shared/path-safety'
+import { t } from '@renderer/core/i18n'
 import { mimeFor } from '../../../core/editor/preview'
 import { classifyChatLink } from './chat-link'
 import { rasterDataUrl, validRasterPrefix } from './tool-image'
@@ -9,19 +10,19 @@ export type ChatImageSource =
   | { kind: 'unavailable'; message: string }
 
 export const MAX_CHAT_IMAGE_BYTES = 20 * 1024 * 1024
-const TOO_LARGE = '图片超过 20 MiB，无法在消息中预览。'
-const INVALID_IMAGE = '图片数据无效或格式不支持。'
-const INVALID_PATH = '图片路径无效，无法加载。'
+const tooLargeError = (): string => t('conversation.s1.chatImageSource.tooLarge')
+const invalidImageError = (): string => t('conversation.s1.chatImageSource.invalidImage')
+const invalidPathError = (): string => t('conversation.s1.chatImageSource.invalidPath')
 const SVG_MIME = 'image/svg+xml'
 
 function assertByteLimit(size: number): void {
-  if (!Number.isFinite(size) || size < 0) throw new Error(INVALID_IMAGE)
-  if (size > MAX_CHAT_IMAGE_BYTES) throw new Error(TOO_LARGE)
+  if (!Number.isFinite(size) || size < 0) throw new Error(invalidImageError())
+  if (size > MAX_CHAT_IMAGE_BYTES) throw new Error(tooLargeError())
 }
 
 function boundedBase64(value: string): string {
   const data = value.replace(/[\u0009-\u000d\u0020]/g, '')
-  if (!data || data.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) throw new Error(INVALID_IMAGE)
+  if (!data || data.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) throw new Error(invalidImageError())
   assertByteLimit(data.length / 4 * 3 - (data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0))
   return data
 }
@@ -38,11 +39,11 @@ function encodeBytes(bytes: Uint8Array): string {
 function assertSvgRoot(text: string): void {
   const root = text.replace(/^\uFEFF/, '').trimStart()
     .replace(/^(?:(?:<\?xml\b[\s\S]*?\?>|<!--[\s\S]*?-->|<!DOCTYPE\s+svg\b[^>]*>)\s*)*/i, '')
-  if (!/^<svg(?:\s|\/?>)/i.test(root)) throw new Error(INVALID_IMAGE)
+  if (!/^<svg(?:\s|\/?>)/i.test(root)) throw new Error(invalidImageError())
 }
 
 function svgDataUrl(text: string): string {
-  if (text.length > MAX_CHAT_IMAGE_BYTES) throw new Error(TOO_LARGE)
+  if (text.length > MAX_CHAT_IMAGE_BYTES) throw new Error(tooLargeError())
   const bytes = new TextEncoder().encode(text)
   assertByteLimit(bytes.byteLength)
   assertSvgRoot(text)
@@ -56,25 +57,25 @@ function svgBase64Source(data: string): string {
     const binary = atob(payload)
     const bytes = Uint8Array.from(binary, character => character.charCodeAt(0))
     text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
-  } catch { throw new Error(INVALID_IMAGE) }
+  } catch { throw new Error(invalidImageError()) }
   return svgDataUrl(text)
 }
 
 function imageDataSource(value: string): string {
   const comma = value.indexOf(',')
-  if (comma < 0) throw new Error(INVALID_IMAGE)
+  if (comma < 0) throw new Error(invalidImageError())
   const header = value.slice(0, comma).toLowerCase()
   const body = value.slice(comma + 1)
   if (/^data:image\/svg\+xml(?:;(?:charset=(?:utf-8|us-ascii)|utf8))?(?:;base64)?$/.test(header)) {
     if (header.endsWith(';base64')) return svgBase64Source(body)
     // Percent data is decoded once; encoded percent signs inside SVG text are literal.
-    if (body.length > MAX_CHAT_IMAGE_BYTES * 3) throw new Error(TOO_LARGE)
+    if (body.length > MAX_CHAT_IMAGE_BYTES * 3) throw new Error(tooLargeError())
     return svgDataUrl(decodeURIComponent(body))
   }
-  if (!/^data:image\/[a-z0-9.+-]+;base64$/.test(header)) throw new Error(INVALID_IMAGE)
+  if (!/^data:image\/[a-z0-9.+-]+;base64$/.test(header)) throw new Error(invalidImageError())
   const data = boundedBase64(body)
   const source = rasterDataUrl(`${header},${data}`)
-  if (!source) throw new Error(INVALID_IMAGE)
+  if (!source) throw new Error(invalidImageError())
   return source
 }
 
@@ -83,7 +84,7 @@ function filePath(value: string): string {
   if (!path || path.startsWith('#') || path.startsWith('//') || /[\u0000-\u001f\u007f]/.test(path) ||
       /^[A-Za-z]:(?![\\/])/.test(path) ||
       (/^[a-z][a-z0-9+.-]*:/i.test(path) && !/^[A-Za-z]:[\\/]/.test(path)) ||
-      path.replace(/\\/g, '/').split('/').some(part => part === '.' || part === '..')) throw new Error(INVALID_PATH)
+      path.replace(/\\/g, '/').split('/').some(part => part === '.' || part === '..')) throw new Error(invalidPathError())
   // Do not URL-decode filesystem paths: %, #, spaces and Unicode belong to the name.
   return path
 }
@@ -91,9 +92,9 @@ function filePath(value: string): string {
 function localFileUrlPath(href: string): string {
   // Requiring an empty authority also rejects file://localhost, which URL
   // normalizes to an empty hostname and would otherwise evade the host check.
-  if (!/^file:\/\/\//i.test(href) || /[?#]/.test(href)) throw new Error('图片文件地址必须是无主机、无查询参数的本地文件 URL。')
+  if (!/^file:\/\/\//i.test(href) || /[?#]/.test(href)) throw new Error(t('conversation.s1.chatImageSource.localFileUrlRequired'))
   const url = new URL(href)
-  if (url.hostname || url.username || url.password || url.search || url.hash || /%2f|%5c/i.test(url.pathname)) throw new Error(INVALID_PATH)
+  if (url.hostname || url.username || url.password || url.search || url.hash || /%2f|%5c/i.test(url.pathname)) throw new Error(invalidPathError())
   return filePath(decodeURIComponent(url.pathname))
 }
 
@@ -103,18 +104,18 @@ export function classifyChatImage(href: string, sessionId?: string, engineBaseUr
   try {
     const value = href.trim()
     if (/^data:/i.test(value)) return { kind: 'data', src: imageDataSource(value) }
-    if (/[\u0000-\u001f\u007f]/.test(value)) throw new Error(INVALID_PATH)
+    if (/[\u0000-\u001f\u007f]/.test(value)) throw new Error(invalidPathError())
     if (/^file:/i.test(value)) return { kind: 'file', path: localFileUrlPath(value) }
     if (value.startsWith('/api/') || /^https?:/i.test(value)) {
       const target = classifyChatLink(value, sessionId, engineBaseUrl)
       if (target.kind === 'artifact') return { kind: 'file', path: target.path }
       if (target.kind === 'invalid') return { kind: 'unavailable', message: target.message }
-      return { kind: 'unavailable', message: '外部图片链接暂不支持直接预览，请使用会话中的图片文件。' }
+      return { kind: 'unavailable', message: t('conversation.s1.chatImageSource.externalUnsupported') }
     }
     return { kind: 'file', path: filePath(value) }
   } catch (error) {
     return { kind: 'unavailable', message: error instanceof URIError || error instanceof TypeError
-      ? INVALID_IMAGE : error instanceof Error ? error.message : INVALID_IMAGE }
+      ? invalidImageError() : error instanceof Error ? error.message : invalidImageError() }
   }
 }
 
@@ -124,14 +125,14 @@ export function chatImageFileBlob(file: { path: string; bytes: ArrayBuffer }): B
   const name = file.path.replace(/\\/g, '/').split('/').pop() ?? ''
   const mime = /\.svg$/i.test(name) ? SVG_MIME : mimeFor(name)
   const type = mime === 'image/apng' ? 'image/png' : mime
-  if (!type?.startsWith('image/')) throw new Error(INVALID_IMAGE)
+  if (!type?.startsWith('image/')) throw new Error(invalidImageError())
   const bytes = new Uint8Array(file.bytes)
   if (type === SVG_MIME) {
     let text: string
-    try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes) } catch { throw new Error(INVALID_IMAGE) }
+    try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes) } catch { throw new Error(invalidImageError()) }
     assertSvgRoot(text)
   } else if (type === 'image/x-icon') {
-    if (bytes.length < 6 || bytes[0] !== 0 || bytes[1] !== 0 || bytes[2] !== 1 || bytes[3] !== 0 || !(bytes[4] || bytes[5])) throw new Error(INVALID_IMAGE)
-  } else if (!validRasterPrefix(type, String.fromCharCode(...bytes.subarray(0, 48)))) throw new Error(INVALID_IMAGE)
+    if (bytes.length < 6 || bytes[0] !== 0 || bytes[1] !== 0 || bytes[2] !== 1 || bytes[3] !== 0 || !(bytes[4] || bytes[5])) throw new Error(invalidImageError())
+  } else if (!validRasterPrefix(type, String.fromCharCode(...bytes.subarray(0, 48)))) throw new Error(invalidImageError())
   return new Blob([file.bytes], { type })
 }

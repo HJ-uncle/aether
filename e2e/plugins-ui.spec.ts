@@ -486,7 +486,7 @@ test.describe.serial('插件管理与会话选择', () => {
       ])
       await manager().getByRole('button',{ name: '预览插件', exact: true }).click()
       await expect.poll(() => previewStarted).toBe(1)
-      await page.getByRole('navigation').getByRole('button',{ name: '工作台', exact: true }).click()
+      await page.locator('.work-sidebar').getByRole('button', { name: '新任务', exact: true }).click()
       await expect(manager()).toHaveCount(0)
       release()
       await expect.poll(() => [...imports.values()].map(item => item.status)).toEqual(['cancelled'])

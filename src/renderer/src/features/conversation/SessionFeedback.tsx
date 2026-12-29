@@ -1,9 +1,11 @@
 import type { JSX } from 'react'
+import { useT } from '@renderer/core/i18n'
 import { useSecondClock } from '@renderer/core/shared-second-clock'
 import { useSessionRunFeedback } from './SessionRunFeedback'
 import { Icon } from '@renderer/ui/icons'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { useMotionPresence, useMotionValue } from '@renderer/ui/MotionPresence'
+import { MOTION_ENTER_MS } from '@renderer/ui/motion'
 import { formatSessionElapsed } from './elapsed'
 import { type SessionController, reportError } from '../sessions/session-presentation'
 import { isSessionRunTerminal } from './shared/root-followup'
@@ -16,10 +18,11 @@ function canShowRootStop(controller: SessionController): boolean {
 
 /** Root cancellation stays discoverable when the conversation pane is hidden. */
 export function SessionRootStop({ controller, compact = false }: { controller: SessionController; compact?: boolean }): JSX.Element | null {
+  const t = useT()
   const stopping = controller.stopping
   if (!canShowRootStop(controller)) return null
   return <button className={compact ? 'work-run-stop' : 'btn btn--sm'} type="button"
-    aria-label={stopping ? '正在停止任务' : '停止任务'} aria-busy={stopping} title={stopping ? '正在停止任务' : '停止任务'}
+    aria-label={stopping ? t('conversation.core.sessionFeedback.stoppingTask') : t('conversation.core.sessionFeedback.stopTask')} aria-busy={stopping} title={stopping ? t('conversation.core.sessionFeedback.stoppingTask') : t('conversation.core.sessionFeedback.stopTask')}
     disabled={!controller.ready || stopping} onClick={() => {
     if (stopping) return
     void controller.stop().catch(reportError)
@@ -30,8 +33,32 @@ export function SessionRootStop({ controller, compact = false }: { controller: S
         <rect x="8" y="8" width="8" height="8" rx="1.6" />
       </svg>
     ) : <Icon name="stop" size={13} />}
-    {!compact && (stopping ? '正在停止…' : '停止任务')}
+    {!compact && (stopping ? t('conversation.core.sessionFeedback.stoppingEllipsis') : t('conversation.core.sessionFeedback.stopTask'))}
   </button>
+}
+
+/** Keep the docked card mounted briefly on close/collapse so accepting a permission
+ * tucks away smoothly instead of snapping out of the composer tray in one frame. */
+function DockedPendingPanel({
+  show,
+  panel,
+  appear = true
+}: {
+  show: boolean
+  panel?: JSX.Element | null
+  appear?: boolean
+}): JSX.Element | null {
+  const presence = useMotionPresence(show, { exitMs: MOTION_ENTER_MS, appear })
+  const retained = useMotionValue(show ? panel : null)
+  const content = show ? panel : retained
+  if (!presence.present || !content) return null
+  return (
+    <div {...presence.motionProps} className="work-pending-dock">
+      <div className="work-pending-dock__inner">
+        {content}
+      </div>
+    </div>
+  )
 }
 
 /** Single unified run status bar, docked seamlessly to the top of the composer
@@ -55,6 +82,7 @@ export function SessionRunStatus({
   hasPending?: boolean
   pendingCollapsed?: boolean
 }): JSX.Element | null {
+  const t = useT()
   const live = useSessionRunFeedback()
   const dockedPending = docked && hasPending
   const showTray = (live.active && visible) || dockedPending
@@ -73,38 +101,38 @@ export function SessionRunStatus({
   const sweep = feedback.active && !waiting && phase !== 'stopping'
     ? (runningTool || dependency ? 'activity' : 'status') : undefined
   const detail = phase === 'stopping'
-    ? '正在停止当前任务，已生成的内容会保留。'
+    ? t('conversation.core.sessionFeedback.detail.stopping')
     : phase === 'preparing'
-      ? '正在连接任务会话，准备开始执行。'
+      ? t('conversation.core.sessionFeedback.detail.preparing')
       : phase === 'waiting'
         ? isSourceWaitOnly
-          ? '正在等待其他任务完成，完成后自动复核并继续。'
+          ? t('conversation.core.sessionFeedback.detail.sourceWait')
           : docked
             ? pendingCollapsed
-              ? '请展开并处理当前确认或补充请求，任务会继续执行。'
-              : '请在上方处理当前确认或补充请求，任务会继续执行。'
-            : '请回复上方的问题或确认请求，任务会继续执行。'
+              ? t('conversation.core.sessionFeedback.detail.dockedCollapsed')
+              : t('conversation.core.sessionFeedback.detail.dockedExpanded')
+            : t('conversation.core.sessionFeedback.detail.waitingAbove')
         : phase === 'compacting'
-          ? '正在整理上下文，完成后继续当前任务。'
+          ? t('conversation.core.sessionFeedback.detail.compacting')
           : phase === 'retrying'
-            ? '上游模型服务繁忙，系统正在自动重试，可以随时停止。'
+            ? t('conversation.core.sessionFeedback.detail.retrying')
           : dependency
             ? dependency.detail
             : phase === 'thinking'
-              ? 'Agent 已开始分析任务，结果会接着显示在这里。'
+              ? t('conversation.core.sessionFeedback.detail.thinking')
               : phase === 'generating'
-                ? '回复正在生成，可以随时停止。'
+                ? t('conversation.core.sessionFeedback.detail.generating')
                 : phase === 'tool'
                   ? stage.detail
                   : seconds >= 15
-                    ? '暂未收到回复内容，可以继续等待或停止任务。'
-                    : '任务已发送，正在等待首个响应。'
+                    ? t('conversation.core.sessionFeedback.detail.slowResponse')
+                    : t('conversation.core.sessionFeedback.detail.sentWaiting')
 
   const controls = (
     <>
       {dockedPending ? pendingControls : null}
       {live.active ? (
-        <span className="work-run-status__elapsed" title="本轮累计用时（含等待）">
+        <span className="work-run-status__elapsed" title={t('conversation.core.sessionFeedback.elapsedTitle')}>
           {elapsed}
         </span>
       ) : null}
@@ -112,8 +140,8 @@ export function SessionRunStatus({
     </>
   )
   const stageTitle = dependency?.detail ?? (!runningTool ? detail : undefined)
-  const stageAriaLabel = dependency?.accessibleLabel ?? '任务运行状态'
-  const renderedPendingPanel = dockedPending && !pendingCollapsed ? pendingPanel : null
+  const stageAriaLabel = dependency?.accessibleLabel ?? t('conversation.core.sessionFeedback.stageAria')
+  const showPendingPanel = dockedPending && !pendingCollapsed && Boolean(pendingPanel)
 
   const tray = (
     <div
@@ -121,7 +149,7 @@ export function SessionRunStatus({
       data-current-run-feedback={live.active ? 'true' : undefined}
       data-state={waiting || dockedPending ? 'waiting' : 'running'}
       data-phase={phase}
-      aria-label="Agent 执行反馈"
+      aria-label={t('conversation.core.sessionFeedback.trayAria')}
       title={!runningTool ? detail : undefined}
     >
       <span className="work-run-status__indicator" aria-hidden="true">
@@ -162,10 +190,13 @@ export function SessionRunStatus({
           {/* The request card leads and the status row closes the tray: the decision
               buttons stay directly under the content they belong to, while the pager
               and run controls move with the status row instead of crowding the card. */}
-          {renderedPendingPanel ? (
-            <div className="work-pending-dock">
-              {renderedPendingPanel}
-            </div>
+          {docked ? (
+            <DockedPendingPanel
+              key={controller.activeTask?.id ?? ''}
+              show={showPendingPanel}
+              panel={pendingPanel}
+              appear={presence.state !== 'entering'}
+            />
           ) : null}
           {tray}
         </div>

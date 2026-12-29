@@ -45,9 +45,23 @@ export function batchFailure(ctx: AgentContext, code: string, message: string, e
 }
 
 function batchItems(raw: unknown, ctx: AgentContext): { files: Record<string, unknown>[] } | ToolResult {
-  if (!record(raw) || Object.keys(raw).some(key => key !== 'files') || !Array.isArray(raw.files)
-    || raw.files.length < 1 || raw.files.length > MAX_BATCH_FILES || raw.files.some(item => !record(item) || Object.hasOwn(item, 'files'))) {
-    return batchFailure(ctx, 'FILE_BATCH_INVALID_ARGUMENTS', 'Use only files:[{single-file arguments}], with 1 to 16 independent files; nested batches and mixed top-level arguments are invalid.')
+  if (!record(raw)) {
+    return batchFailure(ctx, 'FILE_BATCH_INVALID_ARGUMENTS', 'Batch arguments must be an object with {files:[...]}.')
+  }
+  const extraTopKey = Object.keys(raw).find(key => key !== 'files')
+  if (extraTopKey !== undefined) {
+    return batchFailure(ctx, 'FILE_BATCH_INVALID_ARGUMENTS', `Cannot mix top-level "${extraTopKey}" with "files"; use only files:[{single-file arguments}].`)
+  }
+  if (!Array.isArray(raw.files) || raw.files.length < 1 || raw.files.length > MAX_BATCH_FILES) {
+    return batchFailure(ctx, 'FILE_BATCH_INVALID_ARGUMENTS', `files must be an array with 1 to ${MAX_BATCH_FILES} items (got ${Array.isArray(raw.files) ? raw.files.length : typeof raw.files}).`)
+  }
+  for (const [index, item] of raw.files.entries()) {
+    if (!record(item)) {
+      return batchFailure(ctx, 'FILE_BATCH_INVALID_ARGUMENTS', `files[${index}] must be an object with single-file arguments.`)
+    }
+    if (Object.hasOwn(item, 'files')) {
+      return batchFailure(ctx, 'FILE_BATCH_INVALID_ARGUMENTS', `files[${index}] cannot nest "files"; pass flat single-file items.`)
+    }
   }
   return { files: raw.files as Record<string, unknown>[] }
 }
@@ -244,7 +258,19 @@ export async function readFileBatch(raw: unknown, ctx: AgentContext, single: Too
       files: results.map((result, index) => ({ path: rowPath(files[index]), success: result.success, ...result.metadata })) } }
 }
 
-interface WriteTarget { args: Record<string, unknown>; path: string; sourcePath?: string; identity: string; sourceIdentity?: string }
+const WRITE_ITEM_KEYS = ['path', 'data', 'content', 'copyFrom', 'expectedHash', 'createOnly', 'trailingNewline'] as const
+
+interface WriteTarget {
+  index: number
+  args: Record<string, unknown>
+  path: string
+  hasPath: boolean
+  sourcePath?: string
+  identity?: string
+  sourceIdentity?: string
+  invalidReason?: string
+  invalidResult?: ToolResult
+}
 const identity = (file: string): string => {
   try { const stat = fs.statSync(file); if (stat.ino) return `${stat.dev}:${stat.ino}` } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
@@ -295,39 +321,94 @@ function prepareWrites(raw: unknown, ctx: AgentContext): { targets: WriteTarget[
   const parsed = batchItems(raw, ctx)
   if (!('files' in parsed)) return parsed
   const targets: WriteTarget[] = []
+  let currentIndex = 0
   try {
-    for (const args of parsed.files) {
-      const normalized = normalizeWriteFileArgs(args)
-      if (!normalized.ok) return batchFailure(ctx, normalized.error.code, normalized.error.message)
-      if (Object.keys(args).some(key => !['path', 'data', 'content', 'copyFrom', 'expectedHash', 'createOnly', 'trailingNewline'].includes(key))) {
-        return batchFailure(ctx, 'WRITE_INVALID_ARGUMENTS', 'Unknown per-file argument; no files were written.')
-      }
-      const target = canonicalFilePathSync(workspaceManager.resolveSafePath(ctx, normalized.args.path))
-      workspaceManager.resolveSafePath(ctx, target)
-      const sourcePath = normalized.args.copyFrom ? canonicalFilePathSync(workspaceManager.resolveSafePath(ctx, normalized.args.copyFrom.path)) : undefined
+    for (const [index, args] of parsed.files.entries()) {
+      currentIndex = index
+      const rawPath = typeof args.path === 'string' ? args.path : ''
+      const hasPath = rawPath.trim().length > 0
+      const rawSourcePath = record(args.copyFrom) && typeof args.copyFrom.path === 'string' && args.copyFrom.path.trim()
+        ? args.copyFrom.path
+        : undefined
+      const extraKey = Object.keys(args).find(key => !(WRITE_ITEM_KEYS as readonly string[]).includes(key))
+      const normalized = extraKey === undefined ? normalizeWriteFileArgs(args) : null
+      let invalidReason: string | undefined = extraKey !== undefined
+        ? `unsupported argument "${extraKey}"`
+        : normalized && !normalized.ok
+          ? normalized.error.message
+          : undefined
+
+      const targetPath = hasPath ? canonicalFilePathSync(workspaceManager.resolveSafePath(ctx, rawPath)) : ''
+      if (hasPath) workspaceManager.resolveSafePath(ctx, targetPath)
+      const sourcePath = rawSourcePath ? canonicalFilePathSync(workspaceManager.resolveSafePath(ctx, rawSourcePath)) : undefined
       if (sourcePath) workspaceManager.resolveSafePath(ctx, sourcePath)
-      const ext = path.extname(target).toLowerCase()
-      const isTextOrJson = handlerRegistry.getHandler(target) instanceof TextHandler || ext === '.svg' || ext === '.json'
-      if (normalized.args.trailingNewline && normalized.args.trailingNewline !== 'preserve'
-        && (!isTextOrJson || typeof normalized.args.data !== 'string'
-          || decodeEditableText(target, Buffer.from(normalized.args.data, 'utf8')) !== normalized.args.data)) {
-        return batchFailure(ctx, 'WRITE_INVALID_ARGUMENTS', 'trailingNewline formatting requires an ordinary UTF-8 text string. No files were written.')
+
+      if (invalidReason === undefined && normalized?.ok && hasPath) {
+        const ext = path.extname(targetPath).toLowerCase()
+        const isTextOrJson = handlerRegistry.getHandler(targetPath) instanceof TextHandler || ext === '.svg' || ext === '.json'
+        if (normalized.args.trailingNewline && normalized.args.trailingNewline !== 'preserve'
+          && (!isTextOrJson || typeof normalized.args.data !== 'string'
+            || decodeEditableText(targetPath, Buffer.from(normalized.args.data, 'utf8')) !== normalized.args.data)) {
+          invalidReason = 'trailingNewline formatting requires an ordinary UTF-8 text string'
+        }
       }
-      targets.push({ args, path: target, sourcePath, identity: identity(target), ...(sourcePath ? { sourceIdentity: identity(sourcePath) } : {}) })
+
+      const invalidResult: ToolResult | undefined = invalidReason === undefined ? undefined : {
+        success: false,
+        error: 'WRITE_INVALID_ARGUMENTS',
+        output: `WRITE_INVALID_ARGUMENTS: files[${index}]: ${invalidReason}. This item was not written.`,
+        metadata: {
+          code: 'WRITE_INVALID_ARGUMENTS',
+          fileMutationApplied: false,
+          ...(typeof args.expectedHash === 'string' ? { expectedHash: args.expectedHash } : {}),
+        },
+      }
+      targets.push({
+        index,
+        args,
+        path: targetPath,
+        hasPath,
+        ...(sourcePath ? { sourcePath, sourceIdentity: identity(sourcePath) } : {}),
+        ...(hasPath ? { identity: identity(targetPath) } : {}),
+        ...(invalidReason !== undefined ? { invalidReason, invalidResult } : {}),
+      })
     }
-    if (targets.some((target, index) => targets.some((other, j) => index !== j && (target.identity === other.identity
-      || pathKey(target.path).startsWith(pathKey(other.path) + path.sep))))) {
-      return batchFailure(ctx, 'FILE_BATCH_TARGET_CONFLICT', 'Batch destinations must be distinct files without aliases or ancestor/descendant conflicts. No files were written.')
+    if (targets.every(target => target.invalidReason !== undefined)) {
+      const invalidItems = targets.map(target => ({ index: target.index, path: target.path, reason: target.invalidReason! }))
+      const detail = invalidItems.map(entry => `files[${entry.index}]: ${entry.reason}`).join('; ')
+      return batchFailure(ctx, 'WRITE_INVALID_ARGUMENTS', `${detail}. No files were written.`, {
+        invalidItems,
+        batchStatus: 'all_failed',
+        succeededCount: 0,
+        failedCount: targets.length,
+      })
     }
-    if (targets.some(target => target.sourceIdentity && targets.some(other => target.sourceIdentity === other.identity))) {
-      return batchFailure(ctx, 'FILE_BATCH_COPY_DEPENDENCY', 'copyFrom sources cannot be destinations in the same batch. Finish the source write first and use its actual receipt in a later call. No files were written.')
+    for (let i = 0; i < targets.length; i++) {
+      const target = targets[i]
+      if (!target.hasPath) continue
+      for (let j = i + 1; j < targets.length; j++) {
+        const other = targets[j]
+        if (!other.hasPath) continue
+        if (target.identity === other.identity
+          || pathKey(target.path).startsWith(pathKey(other.path) + path.sep)
+          || pathKey(other.path).startsWith(pathKey(target.path) + path.sep)) {
+          return batchFailure(ctx, 'FILE_BATCH_TARGET_CONFLICT', `files[${i}] and files[${j}] conflict: batch destinations must be distinct files without aliases or ancestor/descendant conflicts. No files were written.`)
+        }
+      }
+    }
+    for (const target of targets) {
+      if (!target.sourceIdentity) continue
+      const conflict = targets.find(other => other.hasPath && target.sourceIdentity === other.identity)
+      if (conflict) {
+        return batchFailure(ctx, 'FILE_BATCH_COPY_DEPENDENCY', `files[${target.index}].copyFrom depends on destination files[${conflict.index}]: copyFrom sources cannot be destinations in the same batch. Finish the source write first and use its actual receipt in a later call. No files were written.`)
+      }
     }
     // Reserve a worst-case fixed receipt before any mutation, including escaped
     // error text. Paths are known now; successful receipts never include file bodies.
-    const budget = envelope(targets.map(maximumWriteRow)).length
+    const budget = envelope(targets.map(maximumWriteRow), 'partial_success', { succeededCount: targets.length, failedCount: targets.length }).length
     if (budget > getToolOutputLimit(ctx.toolProfile, ctx)) return batchFailure(ctx, 'FILE_BATCH_OUTPUT_BUDGET', 'This write batch cannot fit all on-disk receipts in the shared output budget. Split it or increase the output budget. No files were written.')
     return { targets }
-  } catch (error) { return batchFailure(ctx, 'FILE_BATCH_PATH_INVALID', `${error instanceof Error ? error.message : String(error)} No files were written.`) }
+  } catch (error) { return batchFailure(ctx, 'FILE_BATCH_PATH_INVALID', `files[${currentIndex}]: ${error instanceof Error ? error.message : String(error)} No files were written.`) }
 }
 
 export async function preflightFileWriteBatch(raw: unknown, ctx: AgentContext): Promise<ToolResult | undefined> {
@@ -335,6 +416,7 @@ export async function preflightFileWriteBatch(raw: unknown, ctx: AgentContext): 
   const prepared = prepareWrites(raw, ctx)
   if (!('targets' in prepared)) return prepared
   for (const target of prepared.targets) {
+    if (target.invalidResult) continue
     if (ctx.signal?.aborted) return batchFailure(ctx, 'FILE_BATCH_CANCELLED', 'Cancelled before the batch; no files were written.')
     const decision = await ctx.tools?.preflight?.('write_file', target.args, ctx)
     if (decision) return { ...decision, metadata: { ...decision.metadata, batch: true, fileMutationApplied: false } }
@@ -350,6 +432,10 @@ export async function writeFileBatch(raw: unknown, ctx: AgentContext, single: To
   const results: ToolResult[] = []
   let stop = false
   for (const target of prepared.targets) {
+    if (target.invalidResult) {
+      results.push(target.invalidResult)
+      continue
+    }
     if (stop || ctx.signal?.aborted) {
       results.push({ ...batchFailure(ctx, 'FILE_BATCH_CANCELLED', 'Not executed: the batch was cancelled or its policy changed.'), status: ctx.signal?.aborted ? 'cancelled' : 'interrupted' })
       continue
@@ -379,6 +465,9 @@ export async function writeFileBatch(raw: unknown, ctx: AgentContext, single: To
   }
   const changes = results.flatMap(result => [...(result.change ? [result.change] : []), ...(result.changes ?? [])])
   const rows = prepared.targets.map((target, index) => writeRow(target, results[index]))
+  const succeededCount = rows.filter(row => row.success).length
+  const failedCount = rows.length - succeededCount
+  const batchStatus = batchStatusOf(succeededCount, rows.length)
   // Preserve complete small-byte evidence when the batch has room. Never trim
   // a preview and then claim it is complete; hashes/versions take priority.
   for (const [index, result] of results.entries()) {
@@ -387,11 +476,11 @@ export async function writeFileBatch(raw: unknown, ctx: AgentContext, single: To
     const candidate: Record<string, unknown> = { ...receipt, textPreview: metadata.textPreview, textPreviewIsComplete: true }
     delete candidate.textPreviewOmitted
     rows[index].output = candidate
-    if (envelope(rows).length > getToolOutputLimit(ctx.toolProfile, ctx)) rows[index].output = receipt
+    if (envelope(rows, batchStatus, { succeededCount, failedCount }).length > getToolOutputLimit(ctx.toolProfile, ctx)) rows[index].output = receipt
   }
-  return { success: results.every(result => result.success), output: envelope(rows),
+  return { success: results.every(result => result.success), output: envelope(rows, batchStatus, { succeededCount, failedCount }),
     ...(changes.length ? { changes } : {}), metadata: { batch: true,
-      batchStatus: rows.every(row => row.success) ? 'all_succeeded' : rows.some(row => row.success) ? 'partial_success' : 'all_failed', succeededCount: rows.filter(row => row.success).length, failedCount: rows.filter(row => !row.success).length,
+      batchStatus, succeededCount, failedCount,
       fileMutationApplied: results.some(result => result.metadata?.fileMutationApplied === true || result.change || result.changes?.length),
       files: results.map((result, index) => ({ ...result.metadata, path: prepared.targets[index].path, success: result.success, error: rows[index].error, status: result.status })) } }
 }

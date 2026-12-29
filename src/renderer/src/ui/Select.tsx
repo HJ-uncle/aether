@@ -12,6 +12,7 @@ import {
 import { Icon, type IconName } from './icons'
 import { Popover, type PopoverAlign, type PopoverPlacement } from './Popover'
 import { useHoverDetail } from './useHoverDetail'
+import { useT } from '@renderer/core/i18n'
 
 export interface SelectOption {
   value: string
@@ -192,6 +193,7 @@ export function Select({
     }
     return -1
   }
+  const t = useT()
   const hasOptionIcons = options.some(option => option.icon)
   const changeOpen = useCallback(
     (next: boolean): void => {
@@ -330,7 +332,7 @@ export function Select({
       <OptionButton
         key={option.value}
         detail={option.detail}
-        detailLabel={option.detailLabel ?? `${option.label}详情`}
+        detailLabel={option.detailLabel ?? t('ui.optionDetails', { label: option.label })}
         detailEnabled={open && !disabled && !option.disabled}
         type="button"
         role="menuitem"
@@ -362,7 +364,7 @@ export function Select({
   return (
     <Popover
       className={`select${className ? ` ${className}` : ''}`}
-      label={previewPanel?.label ?? title ?? '选择'}
+      label={previewPanel?.label ?? title ?? t('action.select')}
       placement={placement}
       align={align}
       width={previewPanel?.width ?? width ?? 220}
@@ -435,7 +437,7 @@ export function Select({
         {actions.length ? (() => {
           const hasActionIcons = actions.some(action => Boolean(action.icon))
           return (
-          <div className="select__actions" role="group" aria-label="更多操作">
+          <div className="select__actions" role="group" aria-label={t('action.moreActions')}>
             {actions.map((action, index) => {
               const itemIndex = options.length + index
               return (

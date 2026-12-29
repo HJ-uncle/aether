@@ -20,7 +20,7 @@
   /* Soft opaque elevation keeps this readout aligned with neighboring popovers. */
   background: color-mix(in srgb, var(--bg-surface) 78%, var(--bg-app));
   border-color: var(--border);
-  box-shadow: var(--shadow-card);
+  box-shadow: none;
 }
 
 .ctx-card__header {

@@ -1,4 +1,5 @@
 import { memo, useEffect, useMemo, useState, useSyncExternalStore, type JSX, type ReactNode } from 'react'
+import { useT } from '@renderer/core/i18n'
 import { getMessageBody } from '@renderer/core/engine/client'
 import { normalizeTool } from '@renderer/core/engine/chat-history'
 import type { EngineFileChange } from '@shared/ipc'
@@ -42,6 +43,7 @@ function CommandFileChanges({ changes, state, onOpenChange }: {
   state: ToolActivityRecord['state']
   onOpenChange?: (change: EngineFileChange) => void
 }): JSX.Element | null {
+  const t = useT()
   const [expanded, setExpanded] = useState(false)
   if (!changes.length) return null
   const collapsible = changes.length > COMMAND_FILE_CHANGES_COLLAPSE_THRESHOLD
@@ -49,7 +51,7 @@ function CommandFileChanges({ changes, state, onOpenChange }: {
     {collapsible ? <button type="button" className="work-command-changes__toggle"
       aria-expanded={expanded} onClick={() => setExpanded(open => !open)}>
       <Icon name={expanded ? 'chevron-down' : 'chevron-right'} size={12} />
-      <span>命令附带 {changes.length} 个文件变更</span>
+      <span>{t('conversation.core.toolActivity.commandFileChanges', { count: changes.length })}</span>
     </button> : null}
     {!collapsible || expanded ? changes.map(change => <FileChangeRow key={change.id} change={change} state={state} onOpenChange={onOpenChange} />) : null}
   </div>
@@ -76,6 +78,7 @@ function DeferredReceipt(props: ToolActivityProps): JSX.Element {
 }
 
 function BodyReader({ tool, fileContext, active = true, onLoaded }: ToolActivityProps & { onLoaded: (result: string) => void }): JSX.Element {
+  const t = useT()
   const { sessionId, messageId } = tool.deferredBody!
   const [failed, setFailed] = useState(false)
   const belongs = sessionId === fileContext.sessionId
@@ -86,19 +89,20 @@ function BodyReader({ tool, fileContext, active = true, onLoaded }: ToolActivity
     void getMessageBody(sessionId, messageId).then(row => {
       if (!current || source !== getEngineSource()) return
       if (row.toolCallId !== tool.id) {
-        throw new Error('工具输出与当前记录不匹配')
+        throw new Error(t('conversation.core.toolActivity.outputMismatch'))
       }
       onLoaded(normalizeTool(row).result ?? '')
     }).catch(() => { if (current && source === getEngineSource()) setFailed(true) })
     return () => { current = false }
-  }, [active, belongs, failed, sessionId, messageId, tool.id, onLoaded])
-  if (!belongs) return <span role="alert">工具输出不属于当前会话。</span>
-  return failed ? <div className="work-tool-outcome__summary" role="alert">工具输出加载失败。
-    <button type="button" onClick={() => setFailed(false)}>重试</button>
-  </div> : <span role="status">正在加载工具输出…</span>
+  }, [active, belongs, failed, sessionId, messageId, tool.id, onLoaded, t])
+  if (!belongs) return <span role="alert">{t('conversation.core.toolActivity.outputWrongSession')}</span>
+  return failed ? <div className="work-tool-outcome__summary" role="alert">{t('conversation.core.toolActivity.outputLoadFailed')}
+    <button type="button" onClick={() => setFailed(false)}>{t('conversation.core.toolActivity.retry')}</button>
+  </div> : <span role="status">{t('conversation.core.toolActivity.loadingOutput')}</span>
 }
 
 function Activity({ tool, fileContext, onOpenChange, revealRevision, turnRunning, active = true, readOnly = false, recovered = false, deferredStatus }: ToolActivityProps & { deferredStatus?: ReactNode }): JSX.Element {
+  const t = useT()
   const displayListing = useMemo(() => presentDirectoryListing(tool, fileContext), [tool, fileContext])
   const kind = sessionToolKind(displayListing)
   const outputOnly = displayListing.metadata?.archiveOutputOnly === true
@@ -114,14 +118,14 @@ function Activity({ tool, fileContext, onOpenChange, revealRevision, turnRunning
   // file content is what belongs in the inline preview. The source stays intact.
   const readPreview = useMemo(() => readActivityPreview(displayListing), [displayListing])
   const readFiles = useMemo(() => outputOnly ? undefined : readActivityFiles(displayListing), [displayListing, outputOnly])
-  const displayTool = useMemo(() => readPreview ? { ...displayListing, result: readPreview.content || '文件内容为空' } : displayListing, [displayListing, readPreview])
+  const displayTool = useMemo(() => readPreview ? { ...displayListing, result: readPreview.content || t('conversation.core.activity.emptyFileContent') } : displayListing, [displayListing, readPreview, t])
   // An image invocation produces a file as a side effect. Its receipt remains the same action
   // after completion, with the recorded file accessible inside its disclosure.
   const imageOutput = (displayListing.name === 'generate_image' || displayListing.name === 'generate_video' || displayListing.name === 'generate_audio' || displayListing.name === 'generate_music') && changes.length > 0
   const imageFiles = imageOutput ? changes.map(change => <FileChangeRow key={change.id} change={change} state={fileChangeState} onOpenChange={onOpenChange} />) : undefined
   const toolMemoryKey = `work-tool:${getEngineSource()}:${fileContext.sessionId}:${tool.id}${previewScope}`
-  const details = <CompactToolRow tool={displayTool} deferredStatus={deferredStatus} state={state} summary={outputOnly ? '调用记录未载入' : sessionToolTarget(displayListing, fileContext.workspaceRoot)}
-    summaryDetail={outputOnly ? '调用记录未载入' : sessionToolTarget(displayListing, undefined, true)}
+  const details = <CompactToolRow tool={displayTool} deferredStatus={deferredStatus} state={state} summary={outputOnly ? t('conversation.core.toolActivity.callRecordNotLoaded') : sessionToolTarget(displayListing, fileContext.workspaceRoot)}
+    summaryDetail={outputOnly ? t('conversation.core.toolActivity.callRecordNotLoaded') : sessionToolTarget(displayListing, undefined, true)}
     memoryKey={toolMemoryKey} fileContext={fileContext}
     readRange={readPreview?.range} readFiles={readFiles} recovered={recovered} detailFooter={imageFiles}
     revealRevision={revealRevision} active={active} />

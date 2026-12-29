@@ -1,3 +1,4 @@
+import { t } from '@renderer/core/i18n'
 import type { SessionTask } from '../sessions/state'
 
 /** Waiting alone does not say what the user needs to do. All task surfaces
@@ -5,12 +6,12 @@ import type { SessionTask } from '../sessions/state'
 export function sessionWaitingStatus(pendingAsk = 0, pendingPermission = 0, pendingSourceWait = 0) {
   if (pendingPermission > 0) return {
     kind: 'permission' as const,
-    label: pendingAsk > 0 ? '待授权与补充' : '待授权',
+    label: pendingAsk > 0 ? t('conversation.core.waiting.permissionAndAsk') : t('conversation.core.waiting.permission'),
     icon: 'shield' as const
   }
-  if (pendingAsk > 0) return { kind: 'question' as const, label: '等你补充', icon: 'chat' as const }
-  if (pendingSourceWait > 0) return { kind: 'waiting' as const, label: '源码保护', icon: 'clock-outline' as const }
-  return { kind: 'question' as const, label: '待处理', icon: 'chat' as const }
+  if (pendingAsk > 0) return { kind: 'question' as const, label: t('conversation.core.waiting.ask'), icon: 'chat' as const }
+  if (pendingSourceWait > 0) return { kind: 'waiting' as const, label: t('conversation.core.waiting.sourceWait'), icon: 'clock-outline' as const }
+  return { kind: 'question' as const, label: t('conversation.core.waiting.pending'), icon: 'chat' as const }
 }
 
 export function sessionTaskWaitingStatus(task: Pick<SessionTask, 'status' | 'activity'>) {

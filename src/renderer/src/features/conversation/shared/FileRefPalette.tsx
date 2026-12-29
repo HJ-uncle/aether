@@ -9,6 +9,7 @@
  * 文件路径的父目录推导。键盘 ↑↓ 选择、Enter/Tab 确认、Esc 关闭。
  */
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type JSX } from 'react'
+import { useT } from '@renderer/core/i18n'
 import { FileGlyph } from '@renderer/features/explorer/FileGlyph'
 import { listAllFiles, listSessionReferenceFiles } from '@renderer/core/workspace/fs-client'
 import { formatPathDisplay, type Mention } from './mention-context'
@@ -34,6 +35,7 @@ export interface FileReferenceEntry {
 }
 
 export function useFileReferences(root: string | null, query: string, sessionId?: string, enabled = true) {
+  const t = useT()
   const source = useSyncExternalStore(subscribeEngineSource, getEngineSource)
   const [entries, setEntries] = useState<FileReferenceEntry[] | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -64,7 +66,7 @@ export function useFileReferences(root: string | null, query: string, sessionId?
       .catch((cause) => {
         if (!cancelled && source === getEngineSource()) {
           setEntries([])
-          setError(cause instanceof Error ? cause.message : '无法读取工作区文件')
+          setError(cause instanceof Error ? cause.message : t('conversation.s1.fileRefPalette.readFailed'))
         }
       })
     return () => {
@@ -92,6 +94,7 @@ export function useFileReferences(root: string | null, query: string, sessionId?
 }
 
 export function FileRefPalette({ root, keyword, showSearch = false, onSelect, onClose }: FileRefPaletteProps): JSX.Element {
+  const t = useT()
   const [activeIndex, setActiveIndex] = useState(0)
   const [search, setSearch] = useState('')
   const listRef = useRef<HTMLDivElement>(null)
@@ -163,19 +166,19 @@ export function FileRefPalette({ root, keyword, showSearch = false, onSelect, on
         <input
           type="text"
           className="file-palette__search ui-input ui-input--compact"
-          placeholder="搜索文件或目录…"
+          placeholder={t('conversation.s1.fileRefPalette.searchPlaceholder')}
           autoFocus
           value={search}
           onChange={(event) => setSearch(event.target.value)}
         />
       ) : null}
-      <div ref={listRef} className="file-palette__list" role="listbox" aria-label="选择文件或目录" aria-busy={loading}>
+      <div ref={listRef} className="file-palette__list" role="listbox" aria-label={t('conversation.s1.fileRefPalette.selectAria')} aria-busy={loading}>
         {loading ? (
-          <div className="file-palette__empty" role="status">正在加载文件与目录…</div>
+          <div className="file-palette__empty" role="status">{t('conversation.s1.fileRefPalette.loading')}</div>
         ) : error ? (
-          <div className="file-palette__empty" role="alert">{error}<button type="button" data-mention-list-control className="mention-ref-picker__retry" onClick={retry}>重试</button></div>
+          <div className="file-palette__empty" role="alert">{error}<button type="button" data-mention-list-control className="mention-ref-picker__retry" onClick={retry}>{t('conversation.s1.fileRefPalette.retry')}</button></div>
         ) : filtered.length === 0 ? (
-          <div className="file-palette__empty">没有匹配的文件或目录</div>
+          <div className="file-palette__empty">{t('conversation.s1.fileRefPalette.noMatch')}</div>
         ) : (
           filtered.map((entry, index) => (
             <button
@@ -206,7 +209,7 @@ export function FileRefPalette({ root, keyword, showSearch = false, onSelect, on
           ))
         )}
       </div>
-      <div className="file-palette__hint">↑↓ 选择 · Enter 确认 · Esc 关闭</div>
+      <div className="file-palette__hint">{t('conversation.s1.fileRefPalette.keyboardHint')}</div>
     </div>
   )
 }

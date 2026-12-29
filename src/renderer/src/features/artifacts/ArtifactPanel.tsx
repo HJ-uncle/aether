@@ -1,4 +1,4 @@
-import { lazy, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type JSX } from 'react'
+import { lazy, memo, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type JSX } from 'react'
 import { ErrorText } from '@renderer/ui/ErrorText'
 import type { SessionArtifact } from '../sessions/state'
 import { captureSessionFileTarget, isCleanAbsolutePath, isOutsideWorkspaceError, isWorkspaceRecoveryPath, openInSystem, paths, readFile, readLocalRecoveryFile, readSessionFile, saveSessionFile, workspaceRecoveryCandidates, writeExternalFile, writeFile, type SessionFileTarget } from '@renderer/core/workspace/fs-client'
@@ -116,7 +116,7 @@ async function readExternalFile(file: File): Promise<FsFileContent> {
 
 /** Work's artifact surface is deliberately session-scoped: a receipt may be stale,
  * so preview reads the workspace before falling back to the receipt content. */
-export function ArtifactPanel(props: ArtifactPanelProps): JSX.Element {
+export const ArtifactPanel = memo(function ArtifactPanel(props: ArtifactPanelProps): JSX.Element {
   const epoch = useSyncExternalStore(subscribeEngineSource, getEngineSource)
   const inheritedHeader = useContext(PreviewHeaderTargets)
   const [previewToolbar, setPreviewToolbar] = useState<HTMLDivElement | null>(null)
@@ -141,7 +141,7 @@ export function ArtifactPanel(props: ArtifactPanelProps): JSX.Element {
       {content}
     </div>
   </PreviewHeaderTargets.Provider>
-}
+})
 
 function ArtifactContent({
   artifact,
@@ -173,11 +173,16 @@ function ArtifactContent({
   const previousRequestRevision = useRef(0)
   const readKey = `${artifact?.deferredReceipt ? 'deferred' : 'inline'}:${artifact?.content ?? ''}:${effectivePickedToken ?? ''}:${readVersion}:${requestRevision}`
   const [read, setRead] = useState<{ receipt: string; value: SessionArtifactContent | null; path?: string }>({ receipt: readKey, value: null })
+  // ArtifactContent remounts on file/session/workspace changes. Within one file,
+  // retain the last valid preview while re-reading in the background so AI writes
+  // or refreshes update CodePreview in place without destroying Monaco or jumping.
+  const canRetainPreview = Boolean(read.value && read.value.coverage !== 'unavailable')
   const value = artifact && !artifact.path
     ? { content: null, coverage: 'unavailable' as const, notice: '该成果没有有效的文件路径，无法读取。' }
-    : read.receipt === readKey ? read.value : null
+    : read.receipt === readKey || canRetainPreview ? read.value : null
   const content = value?.content ?? null
   const loading = Boolean(artifact && !value)
+  const refreshing = Boolean(artifact && value && read.receipt !== readKey)
   const error = value?.coverage === 'unavailable' && !value.isBinary ? value.notice : ''
   const outsideWorkspace = Boolean(error && isOutsideWorkspaceError(error))
   const degradeNoticeText = value && value.coverage !== 'current' && value.coverage !== 'unavailable' ? value.notice ?? null : null
@@ -298,12 +303,65 @@ function ArtifactContent({
 
   useLayoutEffect(() => {
     setCodeSelections(previous => previous.length ? [] : previous)
-  }, [artifact?.id, active, readKey, mode, sourcePreview])
+  }, [artifact?.id, active, content, mode, sourcePreview])
 
   useEffect(() => {
     setSelection('')
     return active && !sourcePreview && previewRef.current ? observePreviewSelection(previewRef.current, setSelection) : undefined
-  }, [artifact?.id, active, readKey, mode, sourcePreview])
+  }, [artifact?.id, active, content, mode, sourcePreview])
+
+  const codeCallbacksRef = useRef({
+    active,
+    epoch,
+    artifact,
+    coverage: value?.coverage,
+    onAddToConversation,
+    sessionId,
+    workspaceRoot,
+    fileTarget,
+    readPath: read.path,
+  })
+  codeCallbacksRef.current = {
+    active,
+    epoch,
+    artifact,
+    coverage: value?.coverage,
+    onAddToConversation,
+    sessionId,
+    workspaceRoot,
+    fileTarget,
+    readPath: read.path,
+  }
+  const addCodeReference = useCallback((reference?: Mention): void => {
+    const current = codeCallbacksRef.current
+    if (!current.active || !current.artifact || current.epoch !== getEngineSource()) return
+    const suffix = current.coverage === 'receipt' ? '（历史回执）' : current.coverage === 'partial' ? '（预览片段）' : ''
+    const quoted = reference && suffix ? { ...reference, displayText: `${reference.displayText}${suffix}` } : reference
+    current.onAddToConversation?.({ ...current.artifact, content: null }, reference?.content, reference ? current.coverage : undefined, quoted)
+  }, [])
+  const saveCodeContent = useCallback(async (nextContent: string, explicitPath?: string): Promise<void> => {
+    const current = codeCallbacksRef.current
+    const targetPath = explicitPath ?? current.readPath ?? current.artifact?.path
+    if (!targetPath) return
+    if (current.sessionId && current.workspaceRoot && paths.contains(current.workspaceRoot, targetPath)) {
+      const target = current.fileTarget ?? await captureSessionFileTarget(current.sessionId, current.workspaceRoot)
+      if (!paths.contains(target.root, targetPath)) {
+        if (isRemoteEngine() || target.expectedEngine?.mode === 'remote') throw new Error('文件不在当前工作区内，无法保存')
+        await writeExternalFile(targetPath, nextContent)
+      } else {
+        await writeFile(targetPath, nextContent, target)
+      }
+    } else if (!isRemoteEngine() && current.fileTarget?.expectedEngine?.mode !== 'remote' && isCleanAbsolutePath(targetPath)) {
+      await writeExternalFile(targetPath, nextContent)
+    } else {
+      throw new Error('文件不在当前工作区内，无法保存')
+    }
+    invalidateSessionFileReadCachePaths([targetPath], current.workspaceRoot)
+    if (targetPath === (current.readPath ?? current.artifact?.path)) {
+      setRead(previous => previous.value ? { ...previous, value: { ...previous.value, content: nextContent } } : previous)
+    }
+    toast.success('已保存')
+  }, [])
 
   if (!artifact)
     return (
@@ -386,15 +444,9 @@ function ArtifactContent({
     // the receipt bytes as though they were the successfully read version.
     onAddToConversation?.({ ...artifact, content: null }, sourcePreview ? undefined : selection || undefined, !sourcePreview && selection ? value?.coverage : undefined)
   }
-  const addCodeReference = (reference?: Mention): void => {
-    if (!active || epoch !== getEngineSource()) return
-    const suffix = value?.coverage === 'receipt' ? '（历史回执）' : value?.coverage === 'partial' ? '（预览片段）' : ''
-    const quoted = reference && suffix ? { ...reference, displayText: `${reference.displayText}${suffix}` } : reference
-    onAddToConversation?.({ ...artifact, content: null }, reference?.content, reference ? value?.coverage : undefined, quoted)
-  }
   // Use the file that actually satisfied the preview read, including a bounded
   // local recovery, rather than the possibly stale path in a write receipt.
-  const runPath = read.receipt === readKey ? read.path : undefined
+  const runPath = read.path
   const runRoot = runPath && workspaceRoot && paths.contains(workspaceRoot, runPath)
     ? workspaceRoot : runPath ? paths.dirname(runPath) : undefined
   const canRun = /\.html?$/i.test(artifact.name) && !externalFile && !effectivePickedToken && !isRemoteEngine()
@@ -419,7 +471,7 @@ function ArtifactContent({
           .catch((reason: unknown) => toast.error(reason instanceof Error ? reason.message : String(reason)))
       } }] : []),
     ...(onShowHistory ? [{ id: 'history', label: '在成果中查看改动', icon: 'clock-outline' as const, onSelect: onShowHistory }] : []),
-    { id: 'refresh', label: '刷新成果预览', icon: 'refresh', disabled: loading || !artifact.path,
+    { id: 'refresh', label: '刷新成果预览', icon: 'refresh', disabled: loading || refreshing || !artifact.path,
       onSelect: () => { if (epoch === getEngineSource()) setReadVersion(version => version + 1) } },
     ...(content !== null ? [{ id: 'copy', label: copyLabel, icon: 'copy' as const, separatorBefore: true, onSelect: copy }] : []),
     { id: 'save', label: saveLabel, icon: 'download', separatorBefore: content === null, onSelect: download,
@@ -434,7 +486,7 @@ function ArtifactContent({
     })),
   ]
   return (
-    <section className="work-artifact-panel-v2" aria-label="成果预览" data-document-session={sessionId} data-document-path={artifact.path} data-document-active={active ? 'true' : 'false'} data-workbench-request={requestRevision} data-file-read-status={loading ? 'loading' : value?.coverage ?? 'unavailable'} data-resource-tab={inResourceTab ? 'true' : 'false'} data-producer-child-session={artifact.producerChildSessionId} data-producer-run={artifact.producerRunId}>
+    <section className="work-artifact-panel-v2" aria-label="成果预览" data-document-session={sessionId} data-document-path={artifact.path} data-document-active={active ? 'true' : 'false'} data-workbench-request={requestRevision} data-file-read-status={loading || refreshing ? 'loading' : value?.coverage ?? 'unavailable'} data-resource-tab={inResourceTab ? 'true' : 'false'} data-producer-child-session={artifact.producerChildSessionId} data-producer-run={artifact.producerRunId}>
       <PreviewActions><div className="work-artifact-panel-v2__actions" role="group" aria-label="文件预览操作">
         {canRun ? <button type="button" className="work-artifact-panel-v2__action work-artifact-panel-v2__action--primary"
           aria-label="在浏览器中运行" title="在当前任务浏览器中运行 HTML"
@@ -569,28 +621,7 @@ function ArtifactContent({
                 (!isRemoteEngine() && fileTarget?.expectedEngine?.mode !== 'remote' && isCleanAbsolutePath(read.path ?? artifact.path))
               )
             )}
-            onSave={async (nextContent, explicitPath) => {
-              const targetPath = explicitPath ?? read.path ?? artifact.path
-              if (!targetPath) return
-              if (sessionId && workspaceRoot && paths.contains(workspaceRoot, targetPath)) {
-                const target = fileTarget ?? await captureSessionFileTarget(sessionId, workspaceRoot)
-                if (!paths.contains(target.root, targetPath)) {
-                  if (isRemoteEngine() || target.expectedEngine?.mode === 'remote') throw new Error('文件不在当前工作区内，无法保存')
-                  await writeExternalFile(targetPath, nextContent)
-                } else {
-                  await writeFile(targetPath, nextContent, target)
-                }
-              } else if (!isRemoteEngine() && fileTarget?.expectedEngine?.mode !== 'remote' && isCleanAbsolutePath(targetPath)) {
-                await writeExternalFile(targetPath, nextContent)
-              } else {
-                throw new Error('文件不在当前工作区内，无法保存')
-              }
-              invalidateSessionFileReadCachePaths([targetPath], workspaceRoot)
-              if (targetPath === (read.path ?? artifact.path)) {
-                setRead(previous => previous.receipt === readKey && previous.value ? { ...previous, value: { ...previous.value, content: nextContent } } : previous)
-              }
-              toast.success('已保存')
-            }}
+            onSave={saveCodeContent}
             path={effectivePickedToken ? artifact.name : read.path ?? artifact.path} origin={inResourceTab ? 'workspace' : 'artifact'} reveal={reveal} active={active}
             onSelectionChange={setCodeSelections} onAddToConversation={onAddToConversation ? addCodeReference : undefined} />
           </Suspense>

@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import type { EngineFileChange } from '@shared/ipc'
 import type { ChatMessage, ToolActivity } from '@renderer/core/engine/useChat'
 import { getChange, requestOrThrow } from '@renderer/core/engine/client'
-import { watchChangeContent } from './deferred-change'
+import { deferredChangeContentKey, hydrateDeferredChange, watchChangeContent } from './deferred-change'
 import { getEngineSource, getExpectedEngine, subscribeEngineSource } from '@renderer/core/engine/source'
 import { getRevertReport, subscribeReverts } from '@renderer/core/engine/change-revert'
 import { useWorkbenchVisible } from '@renderer/core/platform/workbench-visibility'
@@ -31,11 +31,11 @@ import { sessionProgressRetryDelay } from '../conversation/progress-state'
 import { sessionFileChangeCode, sessionFilePrefersPreview } from './file-change-presentation'
 import { sessionChangePathKey } from './file-changes'
 import {
-  ARTIFACT_PROJECTION_NOTICES, artifactChangeStats, artifactChangeStatus, artifactFileIsDeleted, artifactSelectionAvailable, artifactToolRevision,
+  ARTIFACT_PROJECTION_NOTICES, artifactChangeStats, artifactChangeStatus, artifactDiffViewKey, artifactFileIsDeleted, artifactSelectionAvailable, artifactToolRevision,
   artifactViews,
   artifactChangeTurnScope, artifactTurnScopeKey, buildArtifactTurnOptions,
   buildSessionArtifactFiles, buildSessionArtifactTree, currentArtifactForFile, defaultArtifactView, ownedArtifactChanges, resolveArtifactChoice,
-  filterSessionArtifactFiles, reconcileArtifactChanges, scopeArtifactChanges, searchArtifactFiles,
+  filterSessionArtifactFiles, reconcileArtifactChanges, sameArtifactChange, scopeArtifactChanges, searchArtifactFiles,
   type SessionArtifactChoice, type SessionArtifactDetailView, type SessionArtifactSelection, type SessionArtifactTreeNode,
   type SessionArtifactTurnOption, type SessionArtifactTurnScope, type SessionArtifactView, type SessionArtifactFile
 } from './session-artifacts'
@@ -454,20 +454,54 @@ function ScopedSessionArtifacts({ sessionId, workspacePath: workspaceHint, ready
       ? { scope: displayedView, change: artifactViews(selectedFile, displayedView)[0] } : null
   const actionsDisabled = !enabled || Boolean(error) || !loaded || !workspacePath || workspacePending
   const missingRequested = Boolean(requested && (!selectedFile || requested.changeId && !selected?.view))
-  // Scope details to the visible selection, never to all rows in the tree. The
-  // parent remounts on session/engine changes; ignore late selection responses too.
+  // Scope details to the visible selection, never to all rows in the tree. Key
+  // hydration by immutable content endpoints instead of object identity so
+  // background polls and unrelated file writes never unmount or jump the diff.
   const deferred = enabled && !missingRequested && !prefersPreview && selectedView?.change.deferredContent ? selectedView.change : null
-  const [detail, setDetail] = useState<{ request: EngineFileChange; value?: EngineFileChange } | null>(null)
+  const deferredKey = deferred ? deferredChangeContentKey(sessionId, deferred) : null
+  const deferredRef = useRef(deferred)
+  deferredRef.current = deferred
+  const selectedDiffKey = selectedFile && selectedView
+    ? artifactDiffViewKey(turnScope, selectedFile.key, selectedView)
+    : null
+  const [detail, setDetail] = useState<{ key: string; diffKey: string | null; value?: EngineFileChange } | null>(null)
   const [retry, setRetry] = useState(0)
   useEffect(() => {
-    setDetail(null)
-    if (!deferred || source !== getEngineSource()) return
-    return watchChangeContent(sessionId, deferred, getChange, value => {
-      if (source === getEngineSource()) setDetail({ request: deferred, value })
+    const request = deferredRef.current
+    if (!deferredKey || !request || source !== getEngineSource()) return
+    const targetDiffKey = selectedDiffKey
+    return watchChangeContent(sessionId, request, getChange, value => {
+      if (source === getEngineSource()) setDetail({ key: deferredKey, diffKey: targetDiffKey, value })
     })
-  }, [deferred, retry, sessionId, source])
-  const result = detail?.request === deferred ? detail : null
-  const displayView = selectedView && result?.value ? { ...selectedView, change: result.value } : selectedView
+  }, [deferredKey, retry, sessionId, source, selectedDiffKey])
+  const result = deferredKey && detail?.key === deferredKey ? detail : null
+  // While the same continuous turn/net diff extends in the background, retain
+  // the last hydrated snapshot so the viewport updates in place without flashing.
+  const carriedDetail = !result && deferredKey && selectedDiffKey && detail?.value && detail.diffKey === selectedDiffKey ? detail : null
+  const stableDisplayViewRef = useRef<SessionArtifactView | null>(null)
+  const displayView = useMemo<SessionArtifactView | null>(() => {
+    if (!selectedView) {
+      stableDisplayViewRef.current = null
+      return null
+    }
+    const candidateChange = result?.value
+      ? hydrateDeferredChange(selectedView.change, result.value)
+      : carriedDetail?.value
+        ? carriedDetail.value
+        : selectedView.change
+    const previous = stableDisplayViewRef.current
+    if (previous && previous.scope === selectedView.scope && sameArtifactChange(previous.change, candidateChange)) {
+      return previous
+    }
+    const next: SessionArtifactView = { scope: selectedView.scope, change: candidateChange }
+    stableDisplayViewRef.current = next
+    return next
+  }, [selectedView, result, carriedDetail])
+  const retryDeferredDetail = useCallback((): void => {
+    setDetail(previous => previous && previous.key === deferredKey && !previous.value ? null : previous)
+    setRetry(value => value + 1)
+  }, [deferredKey])
+  const diffFileContext = useMemo(() => ({ sessionId, workspaceRoot: workspacePath }), [sessionId, workspacePath])
   const snapshot = displayView?.change
   // Never substitute disk bytes for a historical version. Only the selected
   // file may fall back to a separately labelled, read-only current preview.
@@ -655,7 +689,7 @@ function ScopedSessionArtifacts({ sessionId, workspacePath: workspaceHint, ready
           {displayedView === 'current' || fallback ? currentDeleted ? <DeletedArtifact path={selectedFile.path} /> : <>
             {fallback ? <div className="work-session-artifacts__notice" role="status">
               {detailFailed ? '历史记录读取失败' : '历史快照不完整'}，下方为当前文件，不是历史差异。
-              {detailFailed && <button type="button" className="work-quiet-button" onClick={() => setRetry(value => value + 1)}>重试</button>}
+              {detailFailed && <button type="button" className="work-quiet-button" onClick={retryDeferredDetail}>重试</button>}
             </div> : null}
             <div className="work-session-artifacts__preview" data-artifact-view="current">
               <ArtifactPanel artifact={currentArtifact} sessionId={sessionId} workspaceRoot={workspacePath} active={active}
@@ -668,12 +702,12 @@ function ScopedSessionArtifacts({ sessionId, workspacePath: workspaceHint, ready
             {!currentDeleted ? <button type="button" className="work-quiet-button" disabled={!enabled} onClick={() => setScope('current')}>预览当前文件</button> : null}
           </div>
           : displayView?.change.deferredContent ? result ? <div className="work-session-artifacts__notice" role="alert">
-            无法读取历史修改记录。<button type="button" className="work-quiet-button" onClick={() => setRetry(value => value + 1)}>重试</button>
+            无法读取历史修改记录。<button type="button" className="work-quiet-button" onClick={retryDeferredDetail}>重试</button>
           </div> : <p className="work-session-artifacts__empty" role="status">正在加载历史修改记录…</p>
           : selectedView && displayView ? <div className="work-session-artifacts__diff" data-change-id={selectedView.change.id} data-diff-scope={selectedView.scope}>
-            <FileChangeCard key={`${selectedView.scope}:${selectedView.change.id}`} change={displayView.change} state="done" defaultOpen embedded
+            <FileChangeCard key={selectedDiffKey ?? `${selectedView.scope}:${selectedView.change.id}`} diffKey={selectedDiffKey ?? selectedView.change.id} change={displayView.change} state="done" defaultOpen embedded
               memoryKey={`work-artifacts:${source}:${sessionId}:${selectedView.scope}:${selectedView.change.id}`}
-              fileContext={{ sessionId, workspaceRoot: workspacePath }} onOpenFile={onOpenCurrentFile} />
+              fileContext={diffFileContext} onOpenFile={onOpenCurrentFile} />
           </div> : <p className="work-session-artifacts__empty" role="status">{displayedView === 'net' ? '此文件在当前范围没有待确认改动。' : '此文件在当前范围没有修改记录。'}</p>}
           </>}
         </> : <p className="work-session-artifacts__empty" role="status">当前范围没有匹配的文件。</p>}

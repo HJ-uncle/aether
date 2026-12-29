@@ -5,6 +5,7 @@ import type { SessionTask } from './state'
 import type { MessageRevealTarget, SessionForkIndex } from './conversation-fork'
 import { TaskMenu } from './TaskMenu'
 import { useSessionTaskActions, type SessionTaskActionController } from './useSessionTaskActions'
+import { useT } from '@renderer/core/i18n'
 
 /** Task actions are deliberately plain buttons so keyboard users get the same
  * operations as pointer users and a future task list can reuse the controller. */
@@ -36,6 +37,7 @@ export function TaskActions({
   /** Renders the compact overflow menu directly on the task title with a dropdown chevron. */
   titleTrigger?: { title: string; tooltip?: string }
 }): JSX.Element {
+  const t = useT()
   const [editing, setEditing] = useState(false)
   const [title, setTitle] = useState('')
   const [busy, setBusy] = useState(false)
@@ -47,7 +49,7 @@ export function TaskActions({
     ...(onFindInConversation
       ? [{
           id: 'find-in-conversation',
-          label: '在会话中查找',
+          label: t('sessions.actions.findInConversation'),
           hint: navigator.platform.toLowerCase().includes('mac') ? '⌘F' : 'Ctrl+F',
           separatorBefore: true,
           onSelect: onFindInConversation,
@@ -57,7 +59,7 @@ export function TaskActions({
     ...(onSelectConversation
       ? [{
           id: 'select-conversation',
-          label: conversationSelected ? '退出选择对话' : '复制/导出对话',
+          label: conversationSelected ? t('sessions.actions.exitSelectConversation') : t('sessions.actions.copyExportConversation'),
           separatorBefore: !onFindInConversation,
           onSelect: onSelectConversation,
           disabled: conversationDisabled
@@ -92,10 +94,10 @@ export function TaskActions({
   }
   const isTitleMenu = Boolean(compact && titleTrigger)
   return (
-    <div className={`work-task-actions${isTitleMenu ? ' work-task-actions--title' : ''}`} role="group" aria-label={`${task.title} 操作`}>
+    <div className={`work-task-actions${isTitleMenu ? ' work-task-actions--title' : ''}`} role="group" aria-label={t('sessions.actions.groupAria', { title: task.title })}>
       {editing ? (
         <input className={`ui-input ui-input--compact${isTitleMenu ? ' work-task-heading__rename-input' : ''}`}
-          aria-label="任务名称"
+          aria-label={t('sessions.actions.taskNameAria')}
           value={title}
           onChange={(event) => setTitle(event.target.value)}
           onKeyDown={(event) => {
@@ -106,15 +108,15 @@ export function TaskActions({
           autoFocus
         />
       ) : !compact ? (
-        <button type="button" onClick={startRename} aria-label="重命名任务">
-          重命名
+        <button type="button" onClick={startRename} aria-label={t('sessions.actions.renameTask')}>
+          {t('sessions.actions.rename')}
         </button>
       ) : null}
       {compact ? (
         isTitleMenu && editing ? null : (
           <TaskMenu
             key={task.id}
-            label="任务更多操作"
+            label={t('sessions.actions.moreActions')}
             disabled={busy || actions.busy !== null}
             items={actions.items}
             className={isTitleMenu ? 'work-task-heading__menu' : undefined}
@@ -129,17 +131,17 @@ export function TaskActions({
           />
         )
       ) : <>
-      <button type="button" disabled={busy || !controller.ready} onClick={() => runAction(() => controller.addConversationReference(task.id))}>添加到对话</button>
+      <button type="button" disabled={busy || !controller.ready} onClick={() => runAction(() => controller.addConversationReference(task.id))}>{t('sessions.actions.addToConversation')}</button>
       {active && showStop ? (
-        <button type="button" disabled={busy} onClick={() => runAction(() => controller.stopTask(task.id))} aria-label="停止任务">
-          停止
+        <button type="button" disabled={busy} onClick={() => runAction(() => controller.stopTask(task.id))} aria-label={t('sessions.actions.stopTask')}>
+          {t('action.stop')}
         </button>
       ) : null}
       <button type="button" onClick={() => controller.archiveTask(task.id, !task.archived)}>
-        {task.archived ? '恢复' : '归档'}
+        {task.archived ? t('sessions.actions.restore') : t('action.archive')}
       </button>
-      <button type="button" disabled={busy} onClick={() => runAction(() => controller.exportTask(task.id))}>导出</button>
-      <button type="button" disabled={busy} onClick={() => runAction(() => controller.deleteTask(task.id))}>删除</button>
+      <button type="button" disabled={busy} onClick={() => runAction(() => controller.exportTask(task.id))}>{t('sessions.actions.export')}</button>
+      <button type="button" disabled={busy} onClick={() => runAction(() => controller.deleteTask(task.id))}>{t('sessions.actions.delete')}</button>
       </>}
       {actions.dialogs}
     </div>

@@ -1,4 +1,5 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type JSX } from 'react'
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type JSX } from 'react'
+import { useT } from '@renderer/core/i18n'
 import { highlightFileChangeLine, type FileChangePreviewRow } from './file-change-preview'
 import { useExtensionContext, useExtensionDiffAnnotations } from '@renderer/features/extensions'
 import { DiffLineAnnotationPill, useDiffAnnotationsController, type DiffAnnotationLine } from '@renderer/features/extensions/workbench-slots'
@@ -26,11 +27,12 @@ function displayColumns(text: string): number {
 
 /** The inspector supplies a bounded flex area. Only its visible rows and a
  * small overscan are mounted or highlighted; every diff row remains reachable. */
-export function VirtualFileChangeDiff({ rows, language, displayPath }: {
+export const VirtualFileChangeDiff = memo(function VirtualFileChangeDiff({ rows, language, displayPath }: {
   rows: readonly FileChangePreviewRow[]
   language: string | undefined
   displayPath: string
 }): JSX.Element {
+  const t = useT()
   const viewportRef = useRef<HTMLDivElement>(null)
   const frameRef = useRef<number | null>(null)
   const [viewport, setViewport] = useState({ top: 0, height: 0 })
@@ -57,6 +59,10 @@ export function VirtualFileChangeDiff({ rows, language, displayPath }: {
       frameRef.current = null
     }
   }, [scheduleViewport, syncViewport])
+
+  useLayoutEffect(() => {
+    syncViewport()
+  }, [rows.length, syncViewport])
 
   const dimensions = useMemo(() => {
     let columns = 0
@@ -110,7 +116,7 @@ export function VirtualFileChangeDiff({ rows, language, displayPath }: {
   }
 
   return <div ref={viewportRef} className="diff-card__body virtual-file-change-diff" tabIndex={0}
-    aria-label={`${displayPath} 文件差异`} data-diff-scroll="" data-total-rows={rows.length}
+    aria-label={t('conversation.s2.diff.fileDiffAria', { path: displayPath })} data-diff-scroll="" data-total-rows={rows.length}
     data-visible-start={start} data-visible-end={end} style={style} onScroll={scheduleViewport}
     onKeyDown={event => {
       if (event.target !== event.currentTarget || event.altKey || (event.key !== 'Home' && event.key !== 'End')) return
@@ -123,12 +129,12 @@ export function VirtualFileChangeDiff({ rows, language, displayPath }: {
         <button
           type="button"
           className="btn btn--ghost virtual-file-change-diff__check-btn"
-          title="运行已安装插件对当前文件差异进行行级检查"
+          title={t('conversation.s2.diff.pluginCheckTitle')}
           disabled={pluginDiffRunning}
           onClick={runPluginDiffCheck}
         >
           <Icon name="puzzle" size={12} />
-          {pluginDiffRunning ? '检查中…' : '插件检查'}
+          {pluginDiffRunning ? t('conversation.s2.diff.checking') : t('conversation.s2.diff.pluginCheck')}
         </button>
       </div>
     ) : null}
@@ -137,7 +143,7 @@ export function VirtualFileChangeDiff({ rows, language, displayPath }: {
       <div className="virtual-file-change-diff__window" style={{ top: start * ROW_HEIGHT }}>
         {visibleRows.map(({ row, index, html }) => row.type === 'gap' ? (
           <div key={index} className="diff-card__gap" data-diff-index={index}>
-            <span>已省略 {row.count} 行未修改内容</span>
+            <span>{t('conversation.s2.diff.omittedUnchangedLines', { count: row.count })}</span>
           </div>
         ) : (
           <div key={index} className={`diff-row diff-row--${row.type}`} data-diff-index={index}>
@@ -147,7 +153,7 @@ export function VirtualFileChangeDiff({ rows, language, displayPath }: {
             </span>
             <span className="diff-row__text">
               <code dangerouslySetInnerHTML={{ __html: html }} />
-              {row.noNewline ? <span className="diff-card__hint">（文件末尾无换行）</span> : null}
+              {row.noNewline ? <span className="diff-card__hint">{t('conversation.s2.diff.noTrailingNewline')}</span> : null}
               {annotationsByLine.size > 0 && row.type !== 'context' ? (() => {
                 const side = row.type === 'del' ? 'original' : 'modified'
                 const lineNo = row.type === 'del' ? row.oldNo : row.newNo
@@ -160,4 +166,4 @@ export function VirtualFileChangeDiff({ rows, language, displayPath }: {
       </div>
     </div>
   </div>
-}
+})

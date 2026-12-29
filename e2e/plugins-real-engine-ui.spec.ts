@@ -143,7 +143,7 @@ test('真实引擎完成插件编辑、子进程测试、版本固定、导入�
     await manager().getByRole('button',{ name: '编辑插件 真实问候助手', exact: true }).click()
     await manager().getByRole('button',{ name: '发布并启用', exact: true }).click()
     await expect.poll(async () => (await api<{ plugin: PluginRecord }>('/plugins/real-greeting')).plugin.publishedRevision).toBe(2)
-    await page.getByRole('navigation').getByRole('button',{ name: '工作台', exact: true }).click()
+    await page.locator('.work-sidebar').getByRole('button', { name: '新任务', exact: true }).click()
     await input.focus(); await page.keyboard.press('Control+End'); await page.keyboard.insertText(' @真实问候')
     await page.locator('.mention-ref-picker:visible [data-toolkit-id="plugin-real-greeting--r2"]').click()
     await expect(input.locator('.mention-chip--toolkit')).toHaveCount(2)
@@ -198,7 +198,7 @@ test('真实引擎完成插件编辑、子进程测试、版本固定、导入�
 
     // Mutate through the real engine from outside the renderer. The management page
     // is unmounted, so only the catalogue stream can update these contribution slots.
-    await page.getByRole('navigation').getByRole('button', { name: '工作台', exact: true }).click()
+    await page.locator('.work-sidebar').getByRole('button', { name: '新任务', exact: true }).click()
     await expect(manager()).toHaveCount(0)
     await page.evaluate(() => { document.body.dataset.realPluginLifecycle = 'same-document' })
     const disabledTimer = await apiMutation<{ plugin: PluginRecord }>('PATCH', '/plugins/real-desktop-timer', { enabled: false })
@@ -223,7 +223,7 @@ test('真实引擎完成插件编辑、子进程测试、版本固定、导入�
     await expect(timerFrame.locator('#detail')).toHaveText('30 秒倒计时')
     await timerFrame.getByRole('button', { name: '停止', exact: true }).click()
     await expect(timerFrame.locator('#state')).toHaveText('已停止')
-    await page.getByRole('navigation').getByRole('button', { name: '工作台', exact: true }).click()
+    await page.locator('.work-sidebar').getByRole('button', { name: '新任务', exact: true }).click()
     await apiMutation('DELETE', '/plugins/real-desktop-timer', { expectedRevision: 1 })
     await expect(timerNavigation).toHaveCount(0)
     await expect(page.locator('iframe[title="计时器"]')).toHaveCount(0)

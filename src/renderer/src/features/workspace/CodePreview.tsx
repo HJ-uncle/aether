@@ -1,4 +1,4 @@
-import { useContext, useEffect, useId, useMemo, useRef, useState, type JSX } from 'react'
+import { memo, useContext, useEffect, useId, useMemo, useRef, useState, type JSX } from 'react'
 import { ErrorText } from '@renderer/ui/ErrorText'
 import { createPortal } from 'react-dom'
 import type { editor } from 'monaco-editor'
@@ -146,7 +146,7 @@ function buildMergeConflictDecorations(conflicts: readonly DocumentMergeConflict
 
 /** A preview owns a temporary read-only model; remote paths never acquire a
  * writable local workspace model. Plugin actions use that same scoped preview. */
-export function CodePreview({ content, name, path, sessionId, workspacePath, origin = 'workspace', reveal, active = true, extensionAccess = true, showGitChanges = false, editable = false, onDirtyChange, onSave, onAddToConversation, onSelectionChange }: {
+export const CodePreview = memo(function CodePreview({ content, name, path, sessionId, workspacePath, origin = 'workspace', reveal, active = true, extensionAccess = true, showGitChanges = false, editable = false, onDirtyChange, onSave, onAddToConversation, onSelectionChange }: {
   content: string
   name: string
   path: string
@@ -919,10 +919,21 @@ export function CodePreview({ content, name, path, sessionId, workspacePath, ori
     } else {
       if (entry.savedContent !== content) {
         if (!entry.dirty) {
+          // Updating the active model in place via setValue resets Monaco's scroll
+          // and cursor to line 1; capture and restore the viewport unless a reveal owns it.
+          const isCurrentModel = instance.getModel() === entry.model
+          const preservedViewState = isCurrentModel ? instance.saveViewState() : null
+          const preservedScrollTop = isCurrentModel ? instance.getScrollTop() : null
+          const preservedScrollLeft = isCurrentModel ? instance.getScrollLeft() : null
           entry.model.setValue(content)
           modelCache.updateContent(nextKey, content, language, nextKey)
           modelCache.markSaved(nextKey, content)
           latest.current.onSelectionChange?.([])
+          if (isCurrentModel && !latest.current.reveal) {
+            if (preservedViewState) instance.restoreViewState(preservedViewState)
+            if (preservedScrollTop !== null) instance.setScrollTop(preservedScrollTop)
+            if (preservedScrollLeft !== null) instance.setScrollLeft(preservedScrollLeft)
+          }
         } else if (entry.model.getValue() === content) {
           modelCache.markSaved(nextKey, content)
         } else {
@@ -1055,10 +1066,13 @@ export function CodePreview({ content, name, path, sessionId, workspacePath, ori
     return () => collection.clear()
   }, [active, content, decorations])
 
+  const canAddToConversation = Boolean(onAddToConversation)
   useEffect(() => {
-    referenceEnabled.current?.set(Boolean(active && onAddToConversation))
+    referenceEnabled.current?.set(Boolean(active && canAddToConversation))
+  }, [active, canAddToConversation])
+  useEffect(() => {
     if (active) instanceRef.current?.layout()
-  }, [active, onAddToConversation])
+  }, [active])
   useEffect(() => {
     const instance = instanceRef.current, model = instance?.getModel()
     if (!active || !instance || !model || !reveal || !Number.isFinite(reveal.line)) return
@@ -1164,4 +1178,4 @@ export function CodePreview({ content, name, path, sessionId, workspacePath, ori
     <div ref={containerRef} className="work-code-preview__editor" />
     {active && decorations.length ? <div className="work-code-preview__plugin-status" aria-label="编辑器插件提示">{decorations.map(item => <span key={item.id} title={item.tooltip} data-severity={item.severity}>{item.text}</span>)}</div> : null}
   </div>
-}
+})

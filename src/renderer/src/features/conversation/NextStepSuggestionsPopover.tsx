@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react'
 import { createPortal } from 'react-dom'
+import { useT } from '@renderer/core/i18n'
 import { Icon } from '@renderer/ui/icons'
 import { useMotionPresence, useMotionValue } from '@renderer/ui/MotionPresence'
 import { useOverlay } from '@renderer/ui/overlay'
@@ -36,6 +37,7 @@ export function NextStepSuggestionsPopover({
   onSend: (item: NextStepRecommendation) => void
   onEdit: (item: NextStepRecommendation) => void
 }): JSX.Element | null {
+  const t = useT()
   const motion = useMotionPresence(open)
   const panelRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLElement | null>(null)
@@ -141,7 +143,7 @@ export function NextStepSuggestionsPopover({
       data-next-step-phase={displaySnapshot.phase}
       className={`popover__panel next-step-popover popover__panel--${pos?.placement ?? 'down'}${pos ? ' is-positioned' : ''}`}
       role="dialog"
-      aria-label="AI 建议"
+      aria-label={t('conversation.core.nextStep.popoverTitle')}
       style={{
         zIndex: overlay.zIndex,
         left: pos?.left ?? 0,
@@ -151,15 +153,15 @@ export function NextStepSuggestionsPopover({
       <div className="next-step-popover__header">
         <span className="next-step-popover__title">
           <Icon name="sparkles" size={13} />
-          <span>AI 建议</span>
+          <span>{t('conversation.core.nextStep.popoverTitle')}</span>
         </span>
         <div className="next-step-popover__header-actions">
           <button
             type="button"
             className="next-step-popover__icon-btn"
             disabled={isLoading}
-            title="重新生成"
-            aria-label="重新生成 AI 建议"
+            title={t('conversation.core.nextStep.regenerate')}
+            aria-label={t('conversation.core.nextStep.regenerateAiAria')}
             data-next-step-popover-refresh="true"
             onClick={onRegenerate}
           >
@@ -168,8 +170,8 @@ export function NextStepSuggestionsPopover({
           <button
             type="button"
             className="next-step-popover__icon-btn"
-            title="关闭"
-            aria-label="关闭 AI 建议"
+            title={t('conversation.core.nextStep.close')}
+            aria-label={t('conversation.core.nextStep.closeAiAria')}
             onClick={onClose}
           >
             <Icon name="close" size={13} />
@@ -180,7 +182,7 @@ export function NextStepSuggestionsPopover({
       <div className="next-step-popover__body">
         {isLoading ? (
           <div className="next-step-popover__status" role="status" aria-live="polite" data-next-step-popover-loading="true">
-            <span className="next-step-status__shimmer">正在生成建议…</span>
+            <span className="next-step-status__shimmer">{t('conversation.core.nextStep.generating')}</span>
           </div>
         ) : isReady ? (
           <div className="next-step-popover__list" role="list">
@@ -205,14 +207,14 @@ export function NextStepSuggestionsPopover({
         ) : (
           <div className={`next-step-popover__status${isError ? ' next-step-popover__status--error' : ''}`} role="status">
             <span className="next-step-status__text">
-              {displaySnapshot.notice || (isError ? 'AI 建议生成失败' : '暂未生成合适建议，可重新生成')}
+              {displaySnapshot.notice || (isError ? t('conversation.core.nextStep.manualFailedNotice') : t('conversation.core.nextStep.manualEmptyNotice'))}
             </span>
             <button
               type="button"
               className="next-step-status__retry"
               onClick={onRegenerate}
             >
-              <span>{isError ? '重试' : '重新生成'}</span>
+              <span>{isError ? t('conversation.core.nextStep.retry') : t('conversation.core.nextStep.regenerate')}</span>
             </button>
           </div>
         )}

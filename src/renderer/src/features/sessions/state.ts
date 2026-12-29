@@ -13,6 +13,7 @@ import type { RootRun, RootRunActivity, RootRunStatus } from '@shared/root-run'
 import { normalizeSessionTaskActivity, sessionTaskStatusFromRun } from './status-poller'
 import { trackSessionTaskCompletion } from '../conversation/completion-state'
 import { onOffThreadStorageHydrated, readOffThreadJson, writeOffThreadJson } from '@renderer/core/platform/off-thread-storage'
+import { t } from '@renderer/core/i18n'
 
 export type TaskStatus =
   'draft' | 'running' | 'waiting' | 'done' | 'error' | 'stopped' | 'interrupted'
@@ -410,7 +411,7 @@ function storedForkOrigin(value: unknown): SessionTaskForkOrigin | undefined {
   const origin = value as Record<string, unknown>
   const sourceSessionId = optionalForkString(origin.sourceSessionId)
   if (!sourceSessionId) return undefined
-  const sourceTitle = optionalForkString(origin.sourceTitle) ?? '原会话'
+  const sourceTitle = optionalForkString(origin.sourceTitle) ?? t('sessions.fork.parentFallback')
   const sourceTurnId = optionalForkString(origin.sourceTurnId)
   const sourceRunId = optionalForkString(origin.sourceRunId)
   const sourceAssistantMessageId = optionalForkString(origin.sourceAssistantMessageId)
@@ -660,5 +661,10 @@ export function sessionArtifacts(messages: ChatMessage[], commandJobs: CommandJo
 }
 
 export function sessionArtifactStatusLabel(status: SessionArtifact['status']): string {
-  return { ready: '已写入', draft: '写入中', deleted: '已删除', unverified: '待核验' }[status]
+  switch (status) {
+    case 'ready': return t('sessions.artifact.ready')
+    case 'draft': return t('sessions.artifact.draft')
+    case 'deleted': return t('sessions.artifact.deleted')
+    case 'unverified': return t('sessions.artifact.unverified')
+  }
 }

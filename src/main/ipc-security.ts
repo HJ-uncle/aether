@@ -13,8 +13,10 @@ import { pathToFileURL } from 'node:url'
 import {
   isTrustedWorkbenchUrl,
   WORKBENCH_DEV_INSTANCE_ARG,
-  WORKBENCH_ENTRY_ARG_PREFIX
+  WORKBENCH_ENTRY_ARG_PREFIX,
+  WORKBENCH_LOCALE_ARG_PREFIX
 } from '../shared/workbench-url'
+import type { SupportedLocale } from '../shared/i18n'
 
 export function workbenchEntryUrl(): string {
   return !app.isPackaged && process.env.ELECTRON_RENDERER_URL
@@ -23,10 +25,13 @@ export function workbenchEntryUrl(): string {
 }
 
 /** Arguments forwarded to the sandboxed workbench preload (no Node modules in preload). */
-export function workbenchPreloadArguments(): string[] {
+export function workbenchPreloadArguments(initialLocale?: SupportedLocale): string[] {
   const args = [`${WORKBENCH_ENTRY_ARG_PREFIX}${workbenchEntryUrl()}`]
   if (process.env.AETHER_DESKTOP_INSTANCE_ID === 'dev' || Boolean(process.env.ELECTRON_RENDERER_URL)) {
     args.push(WORKBENCH_DEV_INSTANCE_ARG)
+  }
+  if (initialLocale) {
+    args.push(`${WORKBENCH_LOCALE_ARG_PREFIX}${initialLocale}`)
   }
   return args
 }

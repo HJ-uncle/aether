@@ -8,7 +8,8 @@ import {
   isTrustedPreloadDocument,
   parseWorkbenchPreloadArgs,
   WORKBENCH_DEV_INSTANCE_ARG,
-  WORKBENCH_ENTRY_ARG_PREFIX
+  WORKBENCH_ENTRY_ARG_PREFIX,
+  WORKBENCH_LOCALE_ARG_PREFIX
 } from '../../shared/workbench-url'
 
 const registeredHandlers = new Map<string, (...args: unknown[]) => unknown>()
@@ -66,9 +67,10 @@ describe('preload sandbox argument contract', () => {
     const parsed = parseWorkbenchPreloadArgs([
       '--type=renderer',
       `${WORKBENCH_ENTRY_ARG_PREFIX}${entry}`,
-      WORKBENCH_DEV_INSTANCE_ARG
+      WORKBENCH_DEV_INSTANCE_ARG,
+      `${WORKBENCH_LOCALE_ARG_PREFIX}en-US`
     ])
-    expect(parsed).toEqual({ entryUrl: entry, isDevInstance: true })
+    expect(parsed).toEqual({ entryUrl: entry, isDevInstance: true, initialLocale: 'en-US' })
     expect(isTrustedPreloadDocument(true, `${entry}?session=1#panel`, parsed)).toBe(true)
     expect(isTrustedPreloadDocument(false, entry, parsed)).toBe(false)
     expect(isTrustedPreloadDocument(true, 'file:///C:/app/out/renderer/other.html', parsed)).toBe(false)
@@ -77,7 +79,7 @@ describe('preload sandbox argument contract', () => {
 
   test('fails closed when workbench entry argument is missing', () => {
     const parsed = parseWorkbenchPreloadArgs(['--type=renderer'])
-    expect(parsed).toEqual({ entryUrl: null, isDevInstance: false })
+    expect(parsed).toEqual({ entryUrl: null, isDevInstance: false, initialLocale: null })
     expect(isTrustedPreloadDocument(true, 'file:///C:/app/out/renderer/index.html', parsed)).toBe(false)
   })
 })
@@ -88,7 +90,7 @@ describe('main window sandbox & preload static guard', () => {
     expect(mainSource).toContain('sandbox: true')
     expect(mainSource).toContain('contextIsolation: true')
     expect(mainSource).toContain('nodeIntegration: false')
-    expect(mainSource).toContain('additionalArguments: workbenchPreloadArguments()')
+    expect(mainSource).toMatch(/additionalArguments:\s*workbenchPreloadArguments\(/)
     expect(mainSource).not.toContain('sandbox: false')
   })
 

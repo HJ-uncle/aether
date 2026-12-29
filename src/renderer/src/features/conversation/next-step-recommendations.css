@@ -301,7 +301,7 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-panel);
   background: color-mix(in srgb, var(--bg-surface) 92%, var(--bg-app));
-  box-shadow: var(--material-shadow), var(--material-highlight);
+  box-shadow: none;
 }
 
 .next-step-popover__header {
@@ -395,7 +395,7 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-panel);
   background: color-mix(in srgb, var(--bg-surface) 78%, var(--bg-app));
-  box-shadow: var(--material-shadow), var(--material-highlight);
+  box-shadow: none;
   animation: next-step-popover-in var(--duration-fast) var(--motion-ease);
 }
 

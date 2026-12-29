@@ -1,0 +1,8 @@
+{
+  "settings.language.label": "界面语言",
+  "settings.language.description": "选择桌面端界面显示语言；不影响 AI 的回复语言。",
+  "settings.language.category": "外观 / 语言",
+  "settings.language.registryDescription": "选择跟随系统、简体中文、繁體中文或 English；与 AI 回复语言分开配置。",
+  "settings.language.editorReloadHint": "已加载的代码编辑器菜单语言将在重新加载窗口后生效。",
+  "settings.language.previewHint": "多语言词条正在分阶段迁移中，尚未迁移的页面会回退显示中文。"
+}

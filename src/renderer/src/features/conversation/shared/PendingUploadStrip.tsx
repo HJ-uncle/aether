@@ -1,4 +1,5 @@
 import { useEffect, useState, type JSX } from 'react'
+import { useT } from '@renderer/core/i18n'
 import { Icon } from '@renderer/ui/icons'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { FileGlyph } from '@renderer/features/explorer/FileGlyph'
@@ -20,17 +21,17 @@ function isPendingImageFile(file: File): boolean {
   return (file.type || '').startsWith('image/') || IMAGE_EXT_RE.test(file.name || '')
 }
 
-function pendingUploadStatusText(item: PendingUploadItem): string {
+function pendingUploadStatusText(item: PendingUploadItem, translate: ReturnType<typeof useT>): string {
   switch (item.status) {
     case 'queued':
-      return '附件排队中…'
+      return translate('conversation.s2.pendingUpload.queued')
     case 'waiting-workspace':
-      return '等待工作区就绪'
+      return translate('conversation.s2.pendingUpload.waitingWorkspace')
     case 'uploading':
-      return '正在准备附件…'
+      return translate('conversation.s2.pendingUpload.uploading')
     case 'failed': {
       const reason = item.error?.trim()
-      return reason ? `上传失败：${reason}` : '上传失败'
+      return reason ? translate('conversation.s2.pendingUpload.failedWithReason', { reason }) : translate('conversation.s2.pendingUpload.failed')
     }
   }
 }
@@ -44,6 +45,7 @@ function PendingUploadCard({
   onRetry: (id: string) => void
   onRemove: (id: string) => void
 }): JSX.Element {
+  const t = useT()
   const isImage = isPendingImageFile(item.file)
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
   const [previewFailed, setPreviewFailed] = useState(false)
@@ -66,7 +68,7 @@ function PendingUploadCard({
     }
   }, [item.file, isImage])
 
-  const statusText = pendingUploadStatusText(item)
+  const statusText = pendingUploadStatusText(item, t)
   const isFailed = item.status === 'failed'
   const sizeText = item.file.size > 0 ? formatAttachmentBytes(item.file.size) : ''
 
@@ -112,19 +114,19 @@ function PendingUploadCard({
           <button
             type="button"
             className="pending-upload-card__btn pending-upload-card__btn--retry"
-            title={`重试上传 ${item.file.name}`}
+            title={t('conversation.s2.pendingUpload.retryUploadTitle', { name: item.file.name })}
             onClick={() => onRetry(item.id)}
           >
-            重试
+            {t('conversation.s2.pendingUpload.retry')}
           </button>
         ) : null}
         <button
           type="button"
           className="pending-upload-card__btn pending-upload-card__btn--remove"
-          title={`移除 ${item.file.name}`}
+          title={t('conversation.s2.pendingUpload.removeTitle', { name: item.file.name })}
           onClick={() => onRemove(item.id)}
         >
-          移除
+          {t('conversation.s2.pendingUpload.remove')}
         </button>
       </div>
     </div>
@@ -140,8 +142,9 @@ export function PendingUploadStrip({
   onRetry: (id: string) => void
   onRemove: (id: string) => void
 }): JSX.Element {
+  const t = useT()
   return (
-    <div className="pending-upload-strip" role="list" aria-label="待上传附件">
+    <div className="pending-upload-strip" role="list" aria-label={t('conversation.s2.pendingUpload.listAria')}>
       {items.map(item => (
         <PendingUploadCard key={item.id} item={item} onRetry={onRetry} onRemove={onRemove} />
       ))}

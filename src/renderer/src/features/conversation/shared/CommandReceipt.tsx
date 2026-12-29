@@ -1,4 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type JSX } from 'react'
+import { useT } from '@renderer/core/i18n'
 import { cleanTerminalOutput } from '@shared/ansi'
 import type { CommandJobSnapshot } from '@shared/command-job'
 import { useApp } from '@renderer/core/app-context'
@@ -18,15 +19,17 @@ import { commandReceiptBelongs, commandReceiptJob, readCommandReceiptPage } from
 import './command-receipt.css'
 
 function Invocation({ job, args }: { job?: CommandJobSnapshot; args?: unknown }): JSX.Element | null {
+  const t = useT()
   const input = job ? JSON.stringify({ command: job.command, args: job.args }) : typeof args === 'string' ? args : JSON.stringify(args ?? {})
   const command = commandInvocation(input)
-  return command ? <details className="command-receipt__command"><summary>查看命令</summary><pre>{command}</pre>
+  return command ? <details className="command-receipt__command"><summary>{t('conversation.s1.commandReceipt.viewCommand')}</summary><pre>{command}</pre>
     {job?.cwd ? <div className="command-receipt__cwd">{job.cwd}</div> : null}</details> : null
 }
 
 function ReceiptPage({ initial, job, context, active, args }: {
   initial: Receipt; job?: CommandJobSnapshot; context?: ChatFileContext; active: boolean; args?: unknown
 }): JSX.Element {
+  const t = useT()
   const { ready } = useApp()
   const ancestorVisible = useMotionVisibility(), readingActive = active && ancestorVisible
   const source = useSyncExternalStore(subscribeEngineSource, getEngineSource)
@@ -72,27 +75,27 @@ function ReceiptPage({ initial, job, context, active, args }: {
     () => page.entries.map((entry) => ({ seq: entry.seq, stream: entry.stream, text: cleanTerminalOutput(entry.text) })),
     [page.entries]
   )
-  return <section className="command-receipt" aria-label="命令结果" aria-busy={loading} data-command-job-id={initial.jobId}>
+  return <section className="command-receipt" aria-label={t('conversation.s1.commandReceipt.resultAria')} aria-busy={loading} data-command-job-id={initial.jobId}>
     <div className="command-receipt__status" role="status"><span>{commandStatusLabels[page.status]}</span>
-      {page.exitCode !== null ? <span>退出码 {page.exitCode}</span> : null}{page.signal ? <span>信号 {page.signal}</span> : null}
-      {position ? <span>后续输出 · 第 {trail.length + 2} 页</span> : null}</div>
+      {page.exitCode !== null ? <span>{t('conversation.s1.commandReceipt.exitCode', { code: page.exitCode })}</span> : null}{page.signal ? <span>{t('conversation.s1.commandReceipt.signal', { signal: page.signal })}</span> : null}
+      {position ? <span>{t('conversation.s1.commandReceipt.followUpPage', { page: trail.length + 2 })}</span> : null}</div>
     {sandbox ? <p className="command-receipt__notice">{sandbox.title}</p> : null}
     <Invocation job={job} args={args} />
     {page.notice ? <p className="command-receipt__notice" role="status">{page.notice}</p> : null}
     {page.error && page.status !== 'cancelled' && page.status !== 'interrupted' ? <IssueNotice compact issue={presentClientIssue(page.error.message || page.error.code, {
       operation: 'command-run', intent: 'execution', hasContent: Boolean(page.entries.length), code: page.error.code
     })} /> : null}
-    {page.truncated ? <p className="command-receipt__notice">较早的日志已超出保留范围，以下为仍可读取的输出。</p> : null}
-    {cleanedEntries.length ? <VirtualLog entries={cleanedEntries} className="command-receipt__log" tabIndex={0} ariaLabel="命令输出" /> : <p className="command-receipt__notice">{running ? '暂时没有新输出' : '此页没有输出'}</p>}
+    {page.truncated ? <p className="command-receipt__notice">{t('conversation.s1.commandReceipt.truncatedNotice')}</p> : null}
+    {cleanedEntries.length ? <VirtualLog entries={cleanedEntries} className="command-receipt__log" tabIndex={0} ariaLabel={t('conversation.s1.commandJob.commandOutputAria')} /> : <p className="command-receipt__notice">{running ? t('conversation.s1.commandReceipt.noNewOutputYet') : t('conversation.s1.commandReceipt.emptyPageOutput')}</p>}
     <IssueNotice compact issue={error} busy={loading} action={error?.recovery === 'read' ? {
-      label: retryPrevious ? '重读上一页' : '重新读取输出', onClick: () => read(retryPrevious), disabled: !canRead
+      label: retryPrevious ? t('conversation.s1.commandReceipt.rereadPreviousPage') : t('conversation.s1.commandJob.rereadOutput'), onClick: () => read(retryPrevious), disabled: !canRead
     } : undefined} />
     {position || page.hasMore || running ? <div className="command-receipt__actions">
-      {position && (!error || !retryPrevious) ? <button type="button" disabled={loading || trail.length > 0 && !canRead} onClick={() => void read(true)}>上一页</button> : null}
+      {position && (!error || !retryPrevious) ? <button type="button" disabled={loading || trail.length > 0 && !canRead} onClick={() => void read(true)}>{t('conversation.s1.commandReceipt.previousPage')}</button> : null}
       {(page.hasMore || running) && (!error || retryPrevious) ? <button type="button" disabled={!canRead || loading} onClick={() => void read()}
-        aria-label={page.hasMore ? '读取更多命令输出' : '更新命令输出'} title={page.hasMore ? undefined : '更新输出'}>
-        {loading ? <Spinner size={13} /> : <Icon name={page.hasMore ? 'chevron-right' : 'restart'} size={14} />}{page.hasMore ? '读取更多' : null}</button> : null}
-      {page.hasMore && !canRead ? <span className="command-receipt__notice">{ready && active ? '此记录缺少可验证的命令归属，无法继续读取。' : '连接就绪后可继续读取。'}</span> : null}
+        aria-label={page.hasMore ? t('conversation.s1.commandReceipt.readMoreAria') : t('conversation.s1.commandReceipt.refreshOutputAria')} title={page.hasMore ? undefined : t('conversation.s1.commandReceipt.refreshOutputTitle')}>
+        {loading ? <Spinner size={13} /> : <Icon name={page.hasMore ? 'chevron-right' : 'restart'} size={14} />}{page.hasMore ? t('conversation.s1.commandReceipt.readMore') : null}</button> : null}
+      {page.hasMore && !canRead ? <span className="command-receipt__notice">{ready && active ? t('conversation.s1.commandReceipt.unverifiedOwner') : t('conversation.s1.commandReceipt.readyToContinue')}</span> : null}
     </div> : null}
   </section>
 }
@@ -100,15 +103,17 @@ function ReceiptPage({ initial, job, context, active, args }: {
 export function CommandReceipts({ receipts, metadata, context, active = true, args }: {
   receipts: CommandReceiptItem[]; metadata?: Record<string, unknown>; context?: ChatFileContext; active?: boolean; args?: unknown
 }): JSX.Element {
+  const t = useT()
   return <div className="command-receipts">{receipts.length ? receipts.map((item, index) => 'type' in item
     ? <ReceiptPage key={`${context?.sessionId ?? ''}:${item.jobId}:${index}`} initial={item} job={commandReceiptJob(item.jobId, metadata)} context={context} active={active} args={args} />
     : <IssueNotice compact key={`${item.jobId}:${index}`} issue={presentClientIssue(item.error, {
       operation: 'command-receipt', intent: 'user-read', hasContent: false
-    })} />) : <p className="command-receipt__notice">本次未返回命令结果。</p>}</div>
+    })} />) : <p className="command-receipt__notice">{t('conversation.s1.commandReceipt.noResultReturned')}</p>}</div>
 }
 
 export function LegacyCommandResult({ text, metadata, args }: { text: string; metadata?: Record<string, unknown>; args?: unknown }): JSX.Element {
+  const t = useT()
   const value = metadata?.commandJob
   const job = value && typeof value === 'object' && 'jobId' in value && typeof value.jobId === 'string' ? commandReceiptJob(value.jobId, metadata) : undefined
-  return <div className="command-receipt"><Invocation job={job} args={args} /><VirtualLog text={cleanTerminalOutput(text)} className="command-receipt__log" tabIndex={0} ariaLabel="命令输出" /></div>
+  return <div className="command-receipt"><Invocation job={job} args={args} /><VirtualLog text={cleanTerminalOutput(text)} className="command-receipt__log" tabIndex={0} ariaLabel={t('conversation.s1.commandJob.commandOutputAria')} /></div>
 }

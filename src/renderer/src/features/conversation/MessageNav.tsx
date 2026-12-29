@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type JSX, type RefObject } from 'react'
+import { useT } from '@renderer/core/i18n'
 import type { ChatMessage } from '@renderer/core/engine/useChat'
 import type { DisplayHistoryTurn } from '@renderer/core/engine/display-history'
 import { toast } from '@renderer/core/toast'
@@ -31,6 +32,7 @@ export function MessageNav({
   /** Retain the newest explicit target if a cold history prefix arrives later. */
   onPositioned: (messageId: string, top: boolean) => void
 }): JSX.Element {
+  const t = useT()
   const turns = useMemo(() => sessionNavigationTurns(groups, historyIndex, loadedTurnIds), [groups, historyIndex, loadedTurnIds])
   const pending = useRef<{ userId: string; top: boolean; ready: boolean } | null>(null)
   const pendingCopy = useRef<string | null>(null)
@@ -94,8 +96,8 @@ export function MessageNav({
   }, [onLatest])
   const copyText = useCallback((message: ChatMessage): void => {
     void copyUserMessage(message.content, { sessionId, workspaceRoot, attachments: message.attachments })
-      .then(() => toast.success('已复制'), () => toast.error('复制失败，请重试'))
-  }, [sessionId, workspaceRoot])
+      .then(() => toast.success(t('conversation.core.nav.copied')), () => toast.error(t('conversation.core.nav.copyFailed')))
+  }, [sessionId, workspaceRoot, t])
   const copy = useCallback((message: ChatMessage) => {
     // Never copy the abbreviated index preview as though it were the prompt.
     const existing = current.current.messages.find(item => item.id === message.id)

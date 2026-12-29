@@ -3,6 +3,37 @@ import { sessionChangePathKey } from './file-changes'
 
 type ReadChange = (sessionId: string, id: string) => Promise<EngineFileChange>
 
+/** Immutable content identity for deferred diff hydration. Metadata-only updates
+ * or freshly derived turn summaries with identical endpoints reuse hydrated bytes. */
+export function deferredChangeContentKey(sessionId: string, change: EngineFileChange): string {
+  const ids = change.changeIds?.length ? change.changeIds : [change.id]
+  return JSON.stringify([
+    sessionId,
+    change.id,
+    ids[0] ?? '',
+    ids.at(-1) ?? '',
+    sessionChangePathKey(change.path),
+    change.kind,
+    change.oldHash ?? null,
+    change.newHash ?? null,
+    change.truncated ?? false,
+    change.isNew ?? null,
+  ])
+}
+
+/** Merge previously hydrated endpoint bytes onto the latest metadata snapshot. */
+export function hydrateDeferredChange(change: EngineFileChange, hydrated: EngineFileChange): EngineFileChange {
+  return {
+    ...change,
+    deferredContent: false,
+    oldContent: hydrated.oldContent,
+    newContent: hydrated.newContent,
+    oldHash: change.oldHash ?? hydrated.oldHash,
+    isNew: change.isNew ?? hydrated.isNew,
+    truncated: change.truncated || hydrated.truncated,
+  }
+}
+
 /** Projection IDs are not ledger IDs. Keep the projection's review metadata and
  * hydrate only the immutable endpoints, in the order supplied by the ledger. */
 export async function resolveChangeContent(sessionId: string, change: EngineFileChange, read: ReadChange): Promise<EngineFileChange> {

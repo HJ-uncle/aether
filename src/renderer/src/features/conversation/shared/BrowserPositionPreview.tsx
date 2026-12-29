@@ -1,4 +1,5 @@
 import { useState, type JSX, type ReactNode } from 'react'
+import { useT } from '@renderer/core/i18n'
 import { Dialog } from '@renderer/ui/Dialog'
 import type { ToolBrowserSnapshot } from './browser-snapshot'
 
@@ -11,6 +12,7 @@ export function BrowserPositionPreview({ screenshot, viewport, title, descriptio
   className: string
   children?: ReactNode
 }): JSX.Element {
+  const t = useT()
   const [expanded, setExpanded] = useState(false)
   const [failedSource, setFailedSource] = useState('')
   const source = screenshot?.dataUrl
@@ -28,11 +30,13 @@ export function BrowserPositionPreview({ screenshot, viewport, title, descriptio
   return (
     <>
       {hasImage ? (
-        <button type="button" className="tool-browser-position__preview" aria-label={`放大查看 ${title}`}
-          title={children ? '放大查看截图与位置' : '放大查看截图'} onClick={() => setExpanded(true)}>{map()}</button>
+        <button type="button" className="tool-browser-position__preview" aria-label={t('conversation.s1.browserPreview.zoomTitle', { title })}
+          title={children ? t('conversation.s1.browserPreview.zoomWithPosition') : t('conversation.s1.browserPreview.zoomScreenshot')} onClick={() => setExpanded(true)}>{map()}</button>
       ) : children ? map() : null}
       {!hasImage ? <div className="tool-browser-position__hint">
-        {source ? '截图无法显示' : '此记录未保存截图'}{children ? '，已显示位置示意图' : ''}
+        {source
+          ? (children ? t('conversation.s1.browserPreview.screenshotUnavailableWithDiagram') : t('conversation.s1.browserPreview.screenshotUnavailable'))
+          : (children ? t('conversation.s1.browserPreview.screenshotNotSavedWithDiagram') : t('conversation.s1.browserPreview.screenshotNotSaved'))}
       </div> : null}
       <Dialog title={title} className="modal--browser-position" width={1040} open={expanded && hasImage} onClose={() => setExpanded(false)}>
         {map(true)}

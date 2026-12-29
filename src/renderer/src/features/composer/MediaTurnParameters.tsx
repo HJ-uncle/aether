@@ -8,11 +8,31 @@ import { VIDEO_OPERATION_CONSTRAINTS, directMediaSlotOf, type AudioMediaConfig, 
 import { MediaPresetInput, mediaAspectPresets, mediaQualityPresets, mediaTextPresets } from '@renderer/features/models/MediaPresetInput'
 import { Icon } from '@renderer/ui/icons'
 import { Popover } from '@renderer/ui/Popover'
+import { t as translate, useT, type CoreMessageKey } from '@renderer/core/i18n'
 import './media-turn-parameters.css'
 
-const slotLabels: Record<MediaTurnSlot, string> = { image: '图像', video: '视频', audioTts: '配音', audioMusic: '音乐' }
-const fieldLabels: Record<MediaTurnField, string> = {
-  aspectRatio: '画幅', size: '像素尺寸', quality: '画质', resolution: '清晰度', duration: '时长', voiceId: '音色 ID', speed: '语速', outputFormat: '输出格式'
+const slotLabelKeys: Record<MediaTurnSlot, CoreMessageKey> = {
+  image: 'composer.media.slot.image',
+  video: 'composer.media.slot.video',
+  audioTts: 'composer.media.slot.audioTts',
+  audioMusic: 'composer.media.slot.audioMusic'
+}
+const fieldLabelKeys: Record<MediaTurnField, CoreMessageKey> = {
+  aspectRatio: 'composer.media.field.aspectRatio',
+  size: 'composer.media.field.size',
+  quality: 'composer.media.field.quality',
+  resolution: 'composer.media.field.resolution',
+  duration: 'composer.media.field.duration',
+  voiceId: 'composer.media.field.voiceId',
+  speed: 'composer.media.field.speed',
+  outputFormat: 'composer.media.field.outputFormat'
+}
+const speedNoteKeys: Record<string, CoreMessageKey> = {
+  '0.75': 'composer.media.speed.slower',
+  '1': 'composer.media.speed.normal',
+  '1.25': 'composer.media.speed.slightlyFast',
+  '1.5': 'composer.media.speed.fast',
+  '2': 'composer.media.speed.veryFast'
 }
 const optionalFields: Partial<Record<MediaTurnSlot, readonly MediaTurnField[]>> = {
   image: ['quality'], video: ['resolution'], audioTts: ['speed'], audioMusic: ['outputFormat']
@@ -77,8 +97,10 @@ function MediaMore({ slot, activeCount, invalid, open, disabled, onOpenChange, c
   onOpenChange: (open: boolean) => void
   children: ReactNode
 }): JSX.Element {
+  const t = useT()
   const button = useRef<HTMLButtonElement>(null)
-  const label = `本轮${slotLabels[slot]}更多参数`
+  const slotName = t(slotLabelKeys[slot])
+  const label = t('composer.media.moreLabel', { slot: slotName })
   return <Popover className="media-turn-parameters__more" panelClassName="media-turn-parameters__more-panel"
     label={label} placement="up" align="start" width={340} flush open={open} disabled={disabled}
     onOpenChange={onOpenChange} trigger={({ open: expanded }) => <>
@@ -96,15 +118,15 @@ function MediaMore({ slot, activeCount, invalid, open, disabled, onOpenChange, c
           }
         }}>
         <Icon name="settings" size={14} />
-        <span>更多</span>
+        <span>{t('action.more')}</span>
         {activeCount > 0 && <span className="media-turn-parameters__more-badge">{activeCount}</span>}
         <Icon name={expanded ? 'chevron-up' : 'chevron-down'} size={12} />
       </button>
     </>}>
     <div className="media-turn-parameters__more-popup">
       <header className="media-turn-parameters__more-header">
-        <h3>更多{slotLabels[slot]}参数</h3>
-        <button type="button" className="media-turn-parameters__more-close" aria-label={`关闭${label}`} title="关闭"
+        <h3>{t('composer.media.moreHeading', { slot: slotName })}</h3>
+        <button type="button" className="media-turn-parameters__more-close" aria-label={t('composer.media.closeMore', { label })} title={t('action.close')}
           onClick={() => { onOpenChange(false); button.current?.focus({ preventScroll: true }) }}><Icon name="close" size={16} /></button>
       </header>
       <div className="media-turn-parameters__more-fields">{children}</div>
@@ -171,7 +193,7 @@ function modelFields(slot: MediaTurnSlot, model: EngineModel, aspect: string, im
       speed: speeds.map(value => ({
         value,
         label: value + '×',
-        note: direct ? '支持 0.7–1.2×，可输入自定义倍率' : { '0.75': '稍慢', '1': '标准', '1.25': '稍快', '1.5': '较快', '2': '很快' }[value]
+        note: direct ? translate('composer.media.speedDirectHint') : speedNoteKeys[value] ? translate(speedNoteKeys[value]!) : undefined
       }))
     } }
   }
@@ -195,6 +217,7 @@ function MediaTurnParameterGroup({ slot, model, draft, issue, issueId, imageEdit
   onEdit: (slot: MediaTurnSlot, connectionId: string, field: MediaTurnField, value: string) => void
   onClear?: () => void
 }): JSX.Element {
+  const t = useT()
   const [moreOpen, setMoreOpen] = useState(false)
   const fieldsRef = useRef<HTMLDivElement>(null)
   const fieldWidthsRef = useRef<Partial<Record<MediaTurnField, number>>>({})
@@ -248,33 +271,34 @@ function MediaTurnParameterGroup({ slot, model, draft, issue, issueId, imageEdit
 
   function fieldInput(field: MediaTurnField): JSX.Element {
     const hint = defaults[field]
-    const label = fieldLabels[field]
+    const label = t(fieldLabelKeys[field])
+    const slotName = t(slotLabelKeys[slot])
     const invalid = checked.problem && field === (checked.problem.field === 'aspectRatio' ? 'aspectRatio' : dimension)
     return <div key={field} data-media-field={field} className={`media-turn-parameters__field media-turn-parameters__${field === dimension ? 'dimension' : field}`}>
       <div className="media-turn-parameters__control" data-custom={Boolean(values?.[field]?.trim())}>
       <span className="media-turn-parameters__label" aria-hidden="true">{label}</span>
-      <MediaPresetInput ariaLabel={`本轮${slotLabels[slot]}${label}`} value={values?.[field] ?? ''}
-        placeholder={hint !== undefined && hint !== '' ? `默认：${hint}` : field === 'voiceId' ? '输入音色 ID' : '默认'}
+      <MediaPresetInput ariaLabel={t('composer.media.fieldAria', { slot: slotName, field: label })} value={values?.[field] ?? ''}
+        placeholder={hint !== undefined && hint !== '' ? t('composer.media.defaultWithHint', { hint: String(hint) }) : field === 'voiceId' ? t('composer.media.enterVoiceId') : t('composer.media.default')}
         presets={presets[field] ?? []} disabled={disabled} maxLength={mediaTurnFieldLimit(field)}
         problemId={invalid ? (localIssue ? localIssueId : issueId) : undefined}
-        clearLabel="恢复模型默认" clearButton placement="up" onChange={value => onEdit(slot, model.id, field, value)} />
+        clearLabel={t('composer.media.resetDefault')} clearButton placement="up" onChange={value => onEdit(slot, model.id, field, value)} />
       </div>
       {field === 'size' && suggestion && <button type="button" className="media-turn-parameters__correction"
         disabled={disabled} onClick={() => onEdit(slot, model.id, field, suggestion.value)}>
-        修正为 {suggestion.label}
+        {t('composer.media.fixTo', { label: suggestion.label })}
       </button>}
     </div>
   }
 
-  return <div className="media-turn-parameters__group" role="group" aria-label={`本轮${slotLabels[slot]}参数`}>
-    {!inline && <span className="media-turn-parameters__title">{slotLabels[slot]}</span>}
+  return <div className="media-turn-parameters__group" role="group" aria-label={t('composer.media.groupAria', { slot: t(slotLabelKeys[slot]) })}>
+    {!inline && <span className="media-turn-parameters__title">{t(slotLabelKeys[slot])}</span>}
     <div className="media-turn-parameters__fields" ref={fieldsRef}>
       {inlineFields.map(fieldInput)}
       {moreFields.length > 0 && <MediaMore slot={slot} activeCount={activeMoreCount} invalid={moreInvalid} open={moreOpen} disabled={disabled}
         onOpenChange={setMoreOpen}>
         {moreFields.map(fieldInput)}
         {localIssueInMore && <div className="media-turn-parameters__notice" id={localIssueId} role="status">{localIssue}</div>}
-        {draft && onClear && <button className="media-turn-parameters__clear" type="button" disabled={disabled} onClick={() => { onClear(); setMoreOpen(false) }}>清空本轮参数</button>}
+        {draft && onClear && <button className="media-turn-parameters__clear" type="button" disabled={disabled} onClick={() => { onClear(); setMoreOpen(false) }}>{t('composer.media.clearTurnParams')}</button>}
       </MediaMore>}
       {localIssue && !localIssueInMore && !inline && <div className="media-turn-parameters__notice" id={localIssueId} role="status">{localIssue}</div>}
     </div>
@@ -292,13 +316,14 @@ export function MediaTurnParameters({ models, draft, issue, imageEdit, directMod
   onEdit: (slot: MediaTurnSlot, connectionId: string, field: MediaTurnField, value: string) => void
   onClear: () => void
 }): JSX.Element | null {
+  const t = useT()
   const issueId = useId()
   const activeSlots = MEDIA_TURN_SLOTS.filter(slot => Boolean(models[slot]))
   if (!draft && !activeSlots.length) return null
   const compactInline = inline && activeSlots.length <= 1
-  const clearButton = draft ? <button className="media-turn-parameters__clear" type="button" disabled={disabled} onClick={onClear}>清空本轮参数</button> : null
+  const clearButton = draft ? <button className="media-turn-parameters__clear" type="button" disabled={disabled} onClick={onClear}>{t('composer.media.clearTurnParams')}</button> : null
   const showNotice = Boolean(issue) || (Boolean(draft) && !activeSlots.length)
-  return <div className={`media-turn-parameters${compactInline ? ' media-turn-parameters--inline' : ''}`} role="group" aria-label="本轮媒体参数">
+  return <div className={`media-turn-parameters${compactInline ? ' media-turn-parameters--inline' : ''}`} role="group" aria-label={t('composer.media.turnParamsAria')}>
     {activeSlots.map(slot => {
       const model = models[slot]!
       return <MediaTurnParameterGroup key={`${slot}:${model.id}`} slot={slot} model={model}

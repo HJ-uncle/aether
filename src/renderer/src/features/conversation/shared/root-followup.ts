@@ -1,5 +1,6 @@
 import type { RootRun } from '../../../../../shared/root-run'
 import type { ChatMessage, ChatAttachment } from '../../../core/engine/useChat'
+import { t } from '../../../core/i18n'
 import { buildMentionMessage, type Mention } from './mention-context'
 
 /** True only when the latest visible assistant turn (or bound run when idle) has finished. */
@@ -40,10 +41,10 @@ export function rootFollowupRun(messages: readonly Pick<ChatMessage, 'run' | 'ru
  * outright, so they must be deferred instead of silently dropped. */
 function attachmentLimitation(attachments: readonly ChatAttachment[], attachmentsSupported: boolean | undefined): string {
   if (!attachments.length) return ''
-  if (attachmentsSupported === false) return '当前引擎版本不支持立即补充附件，请排到下一轮。'
+  if (attachmentsSupported === false) return t('conversation.s2.followup.attachmentUnsupported')
   // The controller contract addresses attachments by workspace-relative path.
   // A remote upload token has no such path, so it cannot ride the immediate channel.
-  return attachments.some(file => file.remoteUploadId) ? '远端附件请排到下一轮发送。' : ''
+  return attachments.some(file => file.remoteUploadId) ? t('conversation.s2.followup.remoteAttachmentNextTurn') : ''
 }
 
 export function rootFollowupAttachmentRequiresNextTurn(
@@ -57,8 +58,8 @@ export function rootFollowupAttachmentRequiresNextTurn(
 export function rootFollowupLimitation(mentions: readonly Mention[], attachments: readonly ChatAttachment[], resourceChanges = false, attachmentsSupported: boolean | undefined = true): string {
   const attachmentIssue = attachmentLimitation(attachments, attachmentsSupported)
   if (attachmentIssue) return attachmentIssue
-  if (mentions.some(item => item.source === 'agent')) return '新增协作 Agent 请排到下一轮；当前任务可立即补充文字和文件引用。'
-  if (resourceChanges) return '技能、MCP 和知识库的变更请排到下一轮，资源选择会随下一轮指令生效。'
+  if (mentions.some(item => item.source === 'agent')) return t('conversation.s2.followup.agentMentionNextTurn')
+  if (resourceChanges) return t('conversation.s2.followup.resourceChangeNextTurn')
   return ''
 }
 

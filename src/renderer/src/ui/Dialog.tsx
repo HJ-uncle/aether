@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { Icon } from './icons'
 import { useMotionPresence } from './MotionPresence'
 import { OverlayScope, useOverlay } from './overlay'
+import { useT } from '@renderer/core/i18n'
 
 interface DialogProps {
   /** 标题栏文案 */
@@ -51,6 +52,7 @@ export function Dialog({
   closeDisabled = false,
   ownerId
 }: DialogProps): JSX.Element | null {
+  const t = useT()
   const panelRef = useRef<HTMLDivElement>(null)
   const [dismissed, setDismissed] = useState(false)
   const show = open ?? !dismissed
@@ -79,7 +81,7 @@ export function Dialog({
       >
         {!hideHeader && <header className="modal__header">
           <span>{title}</span>
-          <button type="button" className="modal__close" aria-label="关闭" disabled={closeDisabled} onClick={close}>
+          <button type="button" className="modal__close" aria-label={t('action.close')} disabled={closeDisabled} onClick={close}>
             <Icon name="close" size={16} />
           </button>
         </header>}

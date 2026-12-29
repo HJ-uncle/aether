@@ -1,7 +1,7 @@
 {
   "name": "aether",
   "productName": "Aether",
-  "version": "1.2.12",
+  "version": "1.2.13",
   "description": "AI 原生桌面工作台：以会话为中心，集成多 Agent 协作、工作区与文件交付、浏览器、终端、Git、插件及自动化",
   "main": "./out/main/index.js",
   "license": "MIT",
@@ -17,6 +17,7 @@
     "lint:gate": "node scripts/check-static-gate.mjs",
     "lint:gate:changed": "node scripts/check-static-gate.mjs --changed",
     "lint:gate:update": "node scripts/check-static-gate.mjs --update-baseline",
+    "i18n:check": "node scripts/check-i18n.mjs",
     "typecheck:node": "tsc --noEmit -p tsconfig.node.json --composite false",
     "typecheck:web": "tsc --noEmit -p tsconfig.web.json --composite false",
     "typecheck": "npm run typecheck:node && npm run typecheck:web",

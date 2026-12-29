@@ -62,7 +62,7 @@ import { type SessionSubagentReveal, onSessionSubagentRequest } from '../feature
 import { sessionSubagentCounts, type SessionSubagentCounts } from '../features/collaboration/subagents'
 import { ensureSubagentDirectory, getSubagentRuns, subscribeSubagents } from '@renderer/core/engine/subagent-store'
 import { createLocalSession } from '../features/terminal/terminal-store'
-import { initialView, type ViewState, VIEW_KEY, type Page, type WorkspaceTab, NAVIGATION } from './navigation'
+import { initialView, type ViewState, VIEW_KEY, type Page, type WorkspaceTab, NAVIGATION, navigationLabel } from './navigation'
 import { type ActivitySelection, type ConversationRevealRequest, type FinalSelection, type SessionTask, type ArtifactNavigation, filename, useSessionTools } from '../features/sessions/session-presentation'
 import { getForkChildren, resolveForkParent, revealTargetForBranch, revealTargetForParent, type MessageRevealTarget } from '../features/sessions/conversation-fork'
 import { SessionRootStop } from '../features/conversation/SessionFeedback'
@@ -88,6 +88,7 @@ import { pickFolder } from '@renderer/core/workspace/fs-client'
 import { WorkspacePathDialog } from '../features/workspace/WorkspacePathDialog'
 import { readProjectPreferences, patchProjectPreferences, subscribeProjectPreferences, normalizeProjectPath, projectDisplayName, buildProjectGroups } from '../features/projects/project-preferences'
 import { confirmDialog } from '../ui/ConfirmDialog'
+import { useT, type CoreMessageKey } from '@renderer/core/i18n'
 
 const EMPTY_MENU_TASK: SessionTask = {
   id: '', title: '', status: 'draft', createdAt: 0, updatedAt: 0, draft: '',
@@ -186,6 +187,7 @@ function SessionPortabilityLazyHost({ onOpenSession }: { onOpenSession: (session
 export function ApplicationView({ renderSettings }: {
   renderSettings: (controller: ReturnType<typeof useSessionController>) => JSX.Element
 }): JSX.Element {
+  const t = useT()
   const onTaskCreatedRef = useRef<(() => void) | null>(null)
   const onTaskCreated = useCallback((): void => { onTaskCreatedRef.current?.() }, [])
   const controller = useSessionController({ onTaskCreated })
@@ -354,7 +356,7 @@ export function ApplicationView({ renderSettings }: {
     if (extensionRequest.source !== getEngineSource()) { consumedExtensionRequest.current = requestKey; switchingExtensionRequest.current = ''; return }
     if (extensionRequest.sessionId && !controller.tasks.some(item => item.id === extensionRequest.sessionId)) {
       consumedExtensionRequest.current = requestKey; switchingExtensionRequest.current = ''; setExtensionTarget(null)
-      toast.error('此会话已不存在，无法打开插件页面。'); return
+      toast.error(t('app.view.sessionMissingPlugin')); return
     }
     if (extensionRequest.sessionId && extensionRequest.sessionId !== task?.id) {
       if (switchingExtensionRequest.current !== requestKey) {
@@ -503,21 +505,21 @@ export function ApplicationView({ renderSettings }: {
       next.set(item.id, item.status)
       const before = previous.get(item.id)
       if (before === 'running' && item.status === 'done') {
-        const label = item.title?.trim() || '当前会话'
+        const label = item.title?.trim() || t('app.view.currentSession')
         void window.aether?.window?.notifyTask?.({
           kind: 'completed',
           sessionId: item.id,
-          title: '任务已完成',
+          title: t('app.view.taskCompleted'),
           body: label,
           mode: 'unfocused'
         }).catch(() => undefined)
       } else if (before === 'running' && item.status === 'waiting') {
-        const label = item.title?.trim() || '当前会话'
+        const label = item.title?.trim() || t('app.view.currentSession')
         void window.aether?.window?.notifyTask?.({
           kind: 'approval',
           sessionId: item.id,
-          title: '任务等待确认',
-          body: `${label} 需要你的审批或回复`,
+          title: t('app.view.taskWaiting'),
+          body: t('app.view.taskNeedsAttention', { label }),
           mode: 'unfocused'
         }).catch(() => undefined)
       }
@@ -622,7 +624,7 @@ export function ApplicationView({ renderSettings }: {
           const createdAt = typeof response.run?.createdAt === 'number' ? response.run.createdAt : updatedAt
           const baseTask: SessionTask = {
             id: sessionId,
-            title: run.snapshot.name || jobName || '定时任务',
+            title: run.snapshot.name || jobName || t('app.view.scheduledTask'),
             draft: '',
             status: mapped,
             createdAt,
@@ -871,11 +873,11 @@ export function ApplicationView({ renderSettings }: {
   const openConversation = useCallback((url: string): void => {
     try {
       const link = parseConversationLink(url)
-      if (!link) throw new Error('会话链接格式不正确。')
+      if (!link) throw new Error(t('app.view.invalidLink'))
       const target = conversationLinkTask(link)
       openTask(target.id)
-    } catch (error) { toast.error(error instanceof Error ? error.message : '无法打开引用会话。') }
-  }, [openTask])
+    } catch (error) { toast.error(error instanceof Error ? error.message : t('app.view.openRefFailed')) }
+  }, [openTask, t])
   useEffect(() => onOpenConversationRequest(openConversation), [openConversation])
   useEffect(() => {
     if (!controller.ready) return
@@ -890,26 +892,22 @@ export function ApplicationView({ renderSettings }: {
           requested = false
           const links = await window.aether.conversationLinks.takePending()
           if (epoch !== getEngineSource()) {
-            if (links.length) toast.info('连接已变化，请重新打开会话链接。')
+            if (links.length) toast.info(t('app.view.connectionChangedLink'))
             return
           }
           for (const link of links) openConversation(buildConversationLink(link))
         } while (requested)
-      } catch (error) { toast.error(error instanceof Error ? error.message : '无法打开会话链接。') }
+      } catch (error) { toast.error(error instanceof Error ? error.message : t('app.view.openLinkFailed')) }
       finally { draining = false }
     }
     // Subscribe before draining so cold-start and already-running app links share one inbox.
     const off = window.aether.conversationLinks.onAvailable(() => { void drain() })
     void drain()
     return off
-  }, [controller.ready, openConversation])
+  }, [controller.ready, openConversation, t])
   const newTask = useCallback((): void => {
-    controller.showHome()
-    setNavigationOpen(false)
-    // Home hides the workspace on its own; keep its open/closed preference so
-    // switching back to an existing task restores the previously open file pane.
-    set({ page: 'home', pane: 'conversation' })
-  }, [set, controller.showHome])
+    navigate('home')
+  }, [navigate])
   const revealWorkspaceTask = useCallback((id: string, origin: typeof workspaceOpenScope): void => {
     if (origin.epoch !== getEngineSource() || origin.source !== getEngineStorageKey() ||
       workspaceOpenScopeRef.current?.page !== origin.page || getSessionState(origin.source).activeTaskId !== id) return
@@ -920,16 +918,16 @@ export function ApplicationView({ renderSettings }: {
     const scope = workspaceOpenScopeRef.current
     if (!scope) return
     const id = await controller.createProjectTask(path, () => workspaceOpenScopeRef.current === scope)
-    if (!id) throw new Error('暂时无法新建会话，请稍后重试。')
+    if (!id) throw new Error(t('app.view.createSessionFailed'))
     revealWorkspaceTask(id, scope)
-  }, [controller.createProjectTask, revealWorkspaceTask])
+  }, [controller.createProjectTask, revealWorkspaceTask, t])
   const confirmWorkspaceOpen = useCallback(async (request: WorkspaceOpenRequest, path: string): Promise<void> => {
     const current = (): boolean => openingWorkspace.current === request && workspaceOpenScopeRef.current === request.scope
     if (!current()) return
     const id = await controller.createWorkspaceTask(path, current)
-    if (!id) throw new Error('暂时无法新建会话，请稍后重试。')
+    if (!id) throw new Error(t('app.view.createSessionFailed'))
     revealWorkspaceTask(id, request.scope)
-  }, [controller.createWorkspaceTask, revealWorkspaceTask])
+  }, [controller.createWorkspaceTask, revealWorkspaceTask, t])
   const openNewWorkspace = useCallback((): void => {
     const scope = workspaceOpenScopeRef.current
     if (!scope || scope.page !== 'home' || !scope.taskId || !scope.conversationActive ||
@@ -943,11 +941,11 @@ export function ApplicationView({ renderSettings }: {
       if (path) await confirmWorkspaceOpen(request, path)
     })().catch((cause: unknown) => {
       if (openingWorkspace.current === request && scope.epoch === getEngineSource())
-        toast.error(cause instanceof Error ? cause.message : '未能打开工作区，请重试。')
+        toast.error(cause instanceof Error ? cause.message : t('app.view.openWorkspaceFailed'))
     }).finally(() => {
       if (openingWorkspace.current === request) openingWorkspace.current = null
     })
-  }, [confirmWorkspaceOpen, controller.remote])
+  }, [confirmWorkspaceOpen, controller.remote, t])
   useEffect(() => subscribeAutomationEditor(jobId => {
     setAutomationRequest({ jobId, revision: ++automationRequestRevision.current })
     setNavigationOpen(false)
@@ -955,9 +953,9 @@ export function ApplicationView({ renderSettings }: {
   }), [set])
   useEffect(() => subscribeAutomationRun(run => {
     void openAutomationRunRef.current?.(run)?.catch((cause: unknown) => {
-      toast.error(cause instanceof Error ? cause.message : '无法打开运行记录。')
+      toast.error(cause instanceof Error ? cause.message : t('app.view.openRunFailed'))
     })
-  }), [])
+  }), [t])
   useEffect(() => subscribeAutomationAgents(() => {
     navigate('agents')
   }), [navigate])
@@ -969,10 +967,10 @@ export function ApplicationView({ renderSettings }: {
     const source = getEngineSource()
     const storageSource = getEngineStorageKey()
     const snapshot = await requestOrThrow<ChatRecoverySnapshot>({ method: 'GET', path: '/chat/snapshot', query: { sessionId: run.sessionId } })
-    if (source !== getEngineSource()) throw new Error('引擎连接已变化，请重新打开运行记录。')
-    if (snapshot.schemaVersion !== 1 || snapshot.sessionId !== run.sessionId) throw new Error('运行会话返回了不匹配的历史。')
+    if (source !== getEngineSource()) throw new Error(t('app.view.connectionChangedRun'))
+    if (snapshot.schemaVersion !== 1 || snapshot.sessionId !== run.sessionId) throw new Error(t('app.view.runHistoryMismatch'))
     const root = snapshot.run ?? snapshot.runs.at(-1)
-    if (!root || root.sessionId !== run.sessionId) throw new Error('当前运行尚未建立可查看的会话。')
+    if (!root || root.sessionId !== run.sessionId) throw new Error(t('app.view.runNoSession'))
     flushSessionDrafts(storageSource)
     if (!getSessionState(storageSource).tasks.some(item => item.id === run.sessionId)) {
       const status: SessionTask['status'] = root.status === 'running' ? 'running' : root.status === 'waiting' ? 'waiting'
@@ -1070,7 +1068,7 @@ export function ApplicationView({ renderSettings }: {
         opened = true
         set({ page: 'home', workspace: true, tab: 'browser', pane: 'workspace' })
       } finally {
-        if (!opened) await window.aether.fs.releasePickedFile(picked.token).catch(error => console.warn('无法释放本机文件引用', error))
+        if (!opened) await window.aether.fs.releasePickedFile(picked.token).catch(error => console.warn(t('app.view.releaseFileFailed'), error))
       }
     },
     'aether.workspace.reveal': () => openWorkspaceHome(),
@@ -1091,35 +1089,39 @@ export function ApplicationView({ renderSettings }: {
     'aether.plugins.development': () => { navigate('plugins'); setPluginMenuRequest(previous => ({ kind: 'plugin-development', revision: (previous?.revision ?? 0) + 1 })) }
   }
   useEffect(() => {
-    const titles: Record<string, string> = {
-      'aether.workspace.openLocal': '打开本机文件（只读预览）…',
-      'aether.workspace.reveal': '显示工作区',
-      'aether.workspace.home': '首页',
-      'aether.workspace.toggle': '显示 / 收起当前任务工作区',
-      'aether.workspace.conversation': '协作对话',
-      'aether.workspace.files': '文件',
-      'aether.workspace.canvas': 'AI 画布',
-      'aether.workspace.deliverables': '成果',
-      'aether.workspace.changes': '文件改动',
-      'aether.workspace.sources': '附件',
-      'aether.workspace.subagents': '子代理',
-      'aether.git.open': '打开源代码管理',
-      'aether.agents.new': '新建 Agent…',
-      'aether.automations.new': '新建自动化…',
-      'aether.plugins.new': '新建插件…',
-      'aether.plugins.import': '导入插件…',
-      'aether.plugins.development': '插件开发',
-      'aether.task.openLink': '从会话链接打开…',
-      'aether.task.export': '导出当前任务（JSON）…'
+    const commandMeta: Record<string, { title: string; titleKey: CoreMessageKey }> = {
+      'aether.workspace.openLocal': { title: '打开本机文件（只读预览）…', titleKey: 'menu.file.openLocalPreview' },
+      'aether.workspace.reveal': { title: '显示工作区', titleKey: 'cmd.workspace.show' },
+      'aether.workspace.home': { title: '首页', titleKey: 'menu.view.home' },
+      'aether.workspace.toggle': { title: '显示 / 收起当前任务工作区', titleKey: 'menu.view.toggleWorkspace' },
+      'aether.workspace.conversation': { title: '协作对话', titleKey: 'menu.view.conversation' },
+      'aether.workspace.files': { title: '文件', titleKey: 'menu.view.files' },
+      'aether.workspace.canvas': { title: 'AI 画布', titleKey: 'menu.view.canvas' },
+      'aether.workspace.deliverables': { title: '成果', titleKey: 'menu.view.deliverables' },
+      'aether.workspace.changes': { title: '文件改动', titleKey: 'menu.view.changes' },
+      'aether.workspace.sources': { title: '附件', titleKey: 'menu.view.sources' },
+      'aether.workspace.subagents': { title: '子代理', titleKey: 'menu.view.subagents' },
+      'aether.git.open': { title: '打开源代码管理', titleKey: 'menu.git.open' },
+      'aether.agents.new': { title: '新建 Agent…', titleKey: 'cmd.agents.new' },
+      'aether.automations.new': { title: '新建自动化…', titleKey: 'cmd.automations.new' },
+      'aether.plugins.new': { title: '新建插件…', titleKey: 'cmd.plugins.new' },
+      'aether.plugins.import': { title: '导入插件…', titleKey: 'cmd.plugins.import' },
+      'aether.plugins.development': { title: '插件开发', titleKey: 'cmd.plugins.development' },
+      'aether.task.openLink': { title: '从会话链接打开…', titleKey: 'menu.file.openLink' },
+      'aether.task.export': { title: '导出当前任务（JSON）…', titleKey: 'menu.file.exportTaskJson' }
     }
-    return registerCommands(Object.keys(titles).map(id => ({
-    id, title: titles[id]!, category: '工作区',
-    enabled: () => id.startsWith('aether.workspace.') ? Boolean(task) && (id !== 'aether.workspace.conversation' || view.page === 'home') &&
-      (id !== 'aether.workspace.sources' || Boolean(task?.sources.length)) &&
-      (!['aether.workspace.deliverables', 'aether.workspace.changes'].includes(id) || controller.artifacts.length > 0) &&
-      (id !== 'aether.workspace.subagents' || hasViewableSubagents) :
-      id === 'aether.task.openLink' ? true : id.startsWith('aether.git.') ? Boolean(task) : controller.ready,
-    run: () => menuCommandsRef.current[id]?.()
+    return registerCommands(Object.keys(commandMeta).map(id => ({
+      id,
+      title: commandMeta[id]!.title,
+      titleKey: commandMeta[id]!.titleKey,
+      category: '工作区',
+      categoryKey: 'cmd.category.workspace',
+      enabled: () => id.startsWith('aether.workspace.') ? Boolean(task) && (id !== 'aether.workspace.conversation' || view.page === 'home') &&
+        (id !== 'aether.workspace.sources' || Boolean(task?.sources.length)) &&
+        (!['aether.workspace.deliverables', 'aether.workspace.changes'].includes(id) || controller.artifacts.length > 0) &&
+        (id !== 'aether.workspace.subagents' || hasViewableSubagents) :
+        id === 'aether.task.openLink' ? true : id.startsWith('aether.git.') ? Boolean(task) : controller.ready,
+      run: () => menuCommandsRef.current[id]?.()
     })))
   }, [Boolean(task), view.page, controller.ready, task?.sources.length, controller.artifacts.length, hasViewableSubagents])
   const openRenameTaskDialog = useCallback(() => setMenuDialogs('rename-task'), [])
@@ -1134,10 +1136,10 @@ export function ApplicationView({ renderSettings }: {
   const activeBranchMenuItems = useMemo<ContextMenuItem[]>(() => activeForkChildren.map(child => ({
     id: `header-branch:${child.id}`,
     label: child.title,
-    hint: child.archived ? '已归档' : undefined,
+    hint: child.archived ? t('app.view.archived') : undefined,
     icon: <Icon name="source-branch" size={14} />,
     onSelect: () => openTask(child.id, child.forkedFrom ? revealTargetForBranch(child.forkedFrom) : undefined)
-  })), [activeForkChildren, openTask])
+  })), [activeForkChildren, openTask, t])
   menuCommandsRef.current['aether.task.openLink'] = () => setMenuDialogs('conversation-link')
   menuCommandsRef.current['aether.task.export'] = () => { taskMenuActions.items.find(item => item.id === 'export')?.onSelect() }
   const projectPreferencesKey = sessionStorageKey('aether.work.projects.v1', getEngineStorageKey())
@@ -1170,9 +1172,9 @@ export function ApplicationView({ renderSettings }: {
   }, [projectPreferencesKey, navigate])
   const updateProjectPreference = useCallback(async (change: { pinned?: boolean; archived?: boolean }): Promise<void> => {
     if (!project || change.archived === true && !await confirmDialog({
-      title: '归档项目',
-      body: `归档“${project.name}”后，可在“已归档”中查看和恢复。已有任务与磁盘文件会保留，正在进行的任务不受影响。`,
-      confirmText: '归档'
+      title: t('app.view.archiveProjectTitle'),
+      body: t('app.view.archiveProjectMessage', { name: project.name }),
+      confirmText: t('action.archive')
     })) return
     const current = readProjectPreferences(projectPreferencesKey)
     patchProjectPreferences(projectPreferencesKey, {
@@ -1183,8 +1185,8 @@ export function ApplicationView({ renderSettings }: {
         ? [...new Set([...current.archivedPaths, project.path])]
         : current.archivedPaths.filter(path => path !== project.path)
     })
-    if (change.archived !== undefined) toast.success(change.archived ? '已归档项目' : '已恢复项目')
-  }, [project, projectPreferencesKey])
+    if (change.archived !== undefined) toast.success(change.archived ? t('app.view.projectArchived') : t('app.view.projectRestored'))
+  }, [project, projectPreferencesKey, t])
   const menuHandlersLiveRef = useRef({
     navigate,
     newTask,
@@ -1220,7 +1222,7 @@ export function ApplicationView({ renderSettings }: {
     onOpenConversation: (url: string) => menuHandlersLiveRef.current.openConversation(url),
     onNewProjectTask: (path: string) => {
       void menuHandlersLiveRef.current.newProjectTask(path).catch((cause: unknown) => {
-        toast.error(cause instanceof Error ? cause.message : '暂时无法新建会话，请稍后重试。')
+        toast.error(cause instanceof Error ? cause.message : t('app.view.createSessionFailed'))
       })
     },
     onWorkspace: (tab: WorkspaceTab) => menuHandlersLiveRef.current.openWorkspace(tab),
@@ -1241,7 +1243,7 @@ export function ApplicationView({ renderSettings }: {
       latest.navigate('home')
       latest.newTask()
       if (latest.compactNavigation) setNavigationOpen(true)
-      requestAnimationFrame(() => document.querySelectorAll<HTMLButtonElement>('[aria-label="任务列表"] [role="tab"]')[2]?.click())
+      requestAnimationFrame(() => document.querySelectorAll<HTMLButtonElement>('[data-sidebar-tabs] [role="tab"]')[2]?.click())
     },
     onShowArchivedProjects: () => {
       menuHandlersLiveRef.current.navigate('projects')
@@ -1290,14 +1292,14 @@ export function ApplicationView({ renderSettings }: {
   ])
   usePublishApplicationMenu(menuValue)
   const menuDialogsHost = <>
-    {menuDialogs === 'conversation-link' ? <PromptDialog title="从会话链接打开" label="会话链接" confirmLabel="打开"
+    {menuDialogs === 'conversation-link' ? <PromptDialog title={t('app.view.openFromLinkTitle')} label={t('app.view.sessionLinkLabel')} confirmLabel={t('action.open')}
       onConfirm={value => { openConversation(value); setMenuDialogs(null) }} onClose={() => setMenuDialogs(null)} /> : null}
-    {menuDialogs === 'rename-task' && task ? <PromptDialog title="重命名任务" label="任务名称" initialValue={task.title}
+    {menuDialogs === 'rename-task' && task ? <PromptDialog title={t('app.view.renameTaskTitle')} label={t('app.view.taskNameLabel')} initialValue={task.title}
       onConfirm={value => { controller.renameTask(task.id, value); setMenuDialogs(null) }} onClose={() => setMenuDialogs(null)} /> : null}
     {task ? taskMenuActions.dialogs : null}
   </>
   useEffect(() => onSessionTerminalRequest(action => {
-    if (!task) { toast.info('请先打开一个任务，再使用终端'); return }
+    if (!task) { toast.info(t('app.view.openTaskBeforeTerminal')); return }
     if (action === 'toggle' && view.page === 'home' && view.workspace && view.tab === 'terminal' && view.pane === 'workspace') {
       set({ workspace: false, pane: 'conversation' })
       return
@@ -1347,7 +1349,7 @@ export function ApplicationView({ renderSettings }: {
     context: () => ({ mode: 'work', selectedArtifact, files: controller.artifacts.slice(0, 100).map(item => ({ path: item.path, name: item.name, status: item.status })), hasMoreFiles: controller.artifacts.length > 100 }),
     workspacePath: () => controller.activeTask?.id === controller.securitySessionId ? (controller.activeTask.workspacePath ?? null) : null,
     open: async (path, _line, current) => {
-      if (!current() || !controller.activeTask || controller.activeTask.id !== controller.securitySessionId) throw new Error('请先打开此任务的工作区。')
+      if (!current() || !controller.activeTask || controller.activeTask.id !== controller.securitySessionId) throw new Error(t('app.view.openWorkspaceFirst'))
       const revision = requestSessionPreview(getEngineSource(), controller.securitySessionId, path)
       openArtifact(`path:${path}`)
       return waitForSessionPreview(controller.securitySessionId, path, current, revision)
@@ -1382,7 +1384,9 @@ export function ApplicationView({ renderSettings }: {
       registerCommand({
         id: 'aether.work.new',
         title: '新建任务',
+        titleKey: 'cmd.work.new',
         category: '会话',
+        categoryKey: 'cmd.category.session',
         run: () => {
           newTaskRef.current()
         }
@@ -1411,11 +1415,11 @@ export function ApplicationView({ renderSettings }: {
         <button
           className="work-navigation-scrim"
           type="button"
-          aria-label="关闭导航抽屉"
+          aria-label={t('app.nav.closeDrawer')}
           onClick={() => setNavigationOpen(false)}
         />
       </MotionPresence>
-      <aside className="work-sidebar" aria-label="应用导航">
+      <aside className="work-sidebar" aria-label={t('app.nav.ariaLabel')}>
         <div className="work-sidebar__top">
           <div className="work-sidebar__agent-picker" ref={agentMenuRef}>
             <button
@@ -1424,9 +1428,9 @@ export function ApplicationView({ renderSettings }: {
               className={`work-sidebar__brand-trigger${agentMenuOpen ? ' is-open' : ''}`}
               aria-haspopup="menu"
               aria-expanded={agentMenuOpen}
-              aria-label="切换 Agent"
+              aria-label={t('app.agent.switch')}
               disabled={!controller.ready || controller.agentLocked}
-              title={controller.agentLocked ? '运行中暂不可切换，本轮结束后可切换' : '切换 Agent（下一轮生效）'}
+              title={controller.agentLocked ? t('app.agent.switchBlockedRunning') : t('app.agent.switchNextTurn')}
               onKeyDown={event => {
                 if (event.key !== 'ArrowDown') return
                 event.preventDefault()
@@ -1439,7 +1443,7 @@ export function ApplicationView({ renderSettings }: {
               }}
             >
               <span className="work-sidebar__brand">
-                {controller.agentIdentity.name || (controller.agentIdentity.loading ? '读取 Agent…' : controller.agentId)}
+                {controller.agentIdentity.name || (controller.agentIdentity.loading ? t('app.agent.loading') : controller.agentId)}
               </span>
               <Icon name="chevron-down" size={12} className="work-sidebar__brand-chevron" />
             </button>
@@ -1455,8 +1459,8 @@ export function ApplicationView({ renderSettings }: {
             icon="layout-sidebar"
             label={
               (compactNavigation ? !navigationOpen : view.collapsed)
-                ? '展开 应用导航'
-                : '收起 应用导航'
+                ? t('app.nav.expand')
+                : t('app.nav.collapse')
             }
             onClick={() =>
               compactNavigation
@@ -1465,12 +1469,12 @@ export function ApplicationView({ renderSettings }: {
             }
           />
         </div>
-        <button type="button" className="btn work-new-task" aria-label="新任务" onClick={newTask}>
+        <button type="button" className="btn work-new-task" aria-label={t('app.nav.newTask')} onClick={newTask}>
           <Icon name="plus" size={16} />
-          <span>新任务</span>
+          <span>{t('app.nav.newTask')}</span>
         </button>
         <nav className="work-navigation">
-          {[...NAVIGATION.filter(item => item.group === 'work').map(item => ({ ...item, key: item.id })), ...extensions.navigation.flatMap(item => isExtensionDestination(item.page) ? [{ id: item.page, label: item.title, icon: extensionIcon(item.icon), key: item.id, group: 'capabilities' as const }] : [])].map((item, index, list) => (
+          {[...NAVIGATION.filter(item => item.group === 'work').map(item => ({ ...item, label: navigationLabel(item), key: item.id })), ...extensions.navigation.flatMap(item => isExtensionDestination(item.page) ? [{ id: item.page, label: item.title, icon: extensionIcon(item.icon), key: item.id, group: 'capabilities' as const }] : [])].map((item, index, list) => (
             <Fragment key={item.key}>
               {index > 0 && item.group !== list[index - 1]?.group ? <div className="work-navigation__divider" role="separator" /> : null}
               <button
@@ -1486,10 +1490,6 @@ export function ApplicationView({ renderSettings }: {
               >
                 <Icon name={item.icon} size={18} />
                 <span>{item.label}</span>
-                {item.id === 'home' && (waiting > 0 || runningCount > 0) && <b className="work-count"
-                  title={waiting ? `${waiting} 个任务等待处理` : `${runningCount} 个任务运行中`}
-                  aria-label={waiting ? `${waiting} 个任务等待处理` : `${runningCount} 个任务运行中`}
-                  data-waiting={waiting > 0 || undefined}>{waiting || runningCount}</b>}
               </button>
             </Fragment>
           ))}
@@ -1499,6 +1499,8 @@ export function ApplicationView({ renderSettings }: {
           visible={compactNavigation ? navigationOpen : !view.collapsed} onOpen={openTask}
           onCreateTask={path => path ? newProjectTask(path) : newTask()}
           onMoveTask={controller.moveTaskWorkspace}
+          waitingCount={waiting}
+          runningCount={runningCount}
           projectPreferencesKey={sessionStorageKey('aether.work.projects.v1', getEngineStorageKey())} />
         <div className="work-sidebar__bottom">
           {/* 能力管理与系统入口统一收纳在底部「更多」上滑卡片中，释放侧栏任务列表视野。 */}
@@ -1508,7 +1510,7 @@ export function ApplicationView({ renderSettings }: {
                 id="work-sidebar-more-card"
                 className="work-sidebar__more-card"
                 role="region"
-                aria-label="更多功能"
+                aria-label={t('app.nav.moreFeatures')}
               >
                 <div className="work-sidebar__more-list">
                   {moreCapabilities.map(item => (
@@ -1523,7 +1525,7 @@ export function ApplicationView({ renderSettings }: {
                       }}
                     >
                       <Icon name={item.icon} size={16} />
-                      <span>{item.label}</span>
+                      <span>{navigationLabel(item)}</span>
                       {view.page === item.id ? <i className="work-sidebar__more-dot" aria-hidden="true" /> : null}
                     </button>
                   ))}
@@ -1542,21 +1544,21 @@ export function ApplicationView({ renderSettings }: {
                       }}
                     >
                       <Icon name={item.icon} size={16} />
-                      <span>{item.label}</span>
+                      <span>{navigationLabel(item)}</span>
                       {view.page === item.id ? <i className="work-sidebar__more-dot" aria-hidden="true" /> : null}
                     </button>
                   ))}
                   <button
                     type="button"
                     className="work-sidebar__more-item"
-                    title={updateAvailable ? '设置（有新版本可用）' : undefined}
+                    title={updateAvailable ? t('app.settingsWithUpdate') : undefined}
                     onClick={() => {
                       setMoreMenuOpen(false)
                       openAppSettings()
                     }}
                   >
                     <Icon name="settings" size={16} />
-                    <span>设置</span>
+                    <span>{t('app.settings')}</span>
                     {updateAvailable ? <i className="work-sidebar__update-dot" aria-hidden="true" /> : null}
                     <kbd className="work-sidebar__more-kbd" aria-hidden="true">
                       {navigator.platform.toLowerCase().includes('mac') ? '⌘,' : 'Ctrl+,'}
@@ -1575,10 +1577,13 @@ export function ApplicationView({ renderSettings }: {
               data-active-page={activeMoreItem ? 'true' : undefined}
               title={
                 activeMoreItem
-                  ? `更多（当前：${activeMoreItem.label}${updateAvailable ? '，有新版本可用' : ''}）`
+                  ? t('app.nav.moreWithActive', {
+                    label: navigationLabel(activeMoreItem),
+                    updateSuffix: updateAvailable ? t('app.nav.updateAvailableSuffix') : ''
+                  })
                   : updateAvailable
-                    ? '更多（有新版本可用）'
-                    : '更多'
+                    ? t('app.nav.moreWithUpdate')
+                    : t('action.more')
               }
               onClick={() => {
                 setAgentMenuOpen(false)
@@ -1586,10 +1591,10 @@ export function ApplicationView({ renderSettings }: {
               }}
             >
               <Icon name="panels" size={18} />
-              <span>更多</span>
+              <span>{t('action.more')}</span>
               {updateAvailable ? <i className="work-sidebar__update-dot" aria-hidden="true" /> : null}
               {activeMoreItem ? (
-                <em className="work-sidebar__more-active" aria-hidden="true">{activeMoreItem.label}</em>
+                <em className="work-sidebar__more-active" aria-hidden="true">{navigationLabel(activeMoreItem)}</em>
               ) : null}
               <Icon name="chevron-up" size={12} className="work-sidebar__more-chevron" />
             </button>
@@ -1600,11 +1605,11 @@ export function ApplicationView({ renderSettings }: {
             className="work-sidebar__resizer"
             role="separator"
             aria-orientation="vertical"
-            aria-label="调整导航侧边栏宽度"
+            aria-label={t('app.nav.resizeSidebar')}
             aria-valuemin={180}
             aria-valuemax={420}
             aria-valuenow={sidebarWidth}
-            title="拖拽调整侧边栏宽度（双击恢复默认）"
+            title={t('app.nav.resizeSidebarTitle')}
             onDoubleClick={() => {
               rootRef.current?.style.setProperty('--work-sidebar-width', '216px')
               commitSidebarWidth(216)
@@ -1652,7 +1657,7 @@ export function ApplicationView({ renderSettings }: {
         ) : null}
       </aside>
       <main className="work-main">
-        <Suspense fallback={<div className="application-loading" role="status">正在打开…</div>}>
+        <Suspense fallback={<div className="application-loading" role="status">{t('status.opening')}</div>}>
         {view.page === 'home' && task ? (
           <>
             <div
@@ -1666,7 +1671,7 @@ export function ApplicationView({ renderSettings }: {
                 <header className="work-task-heading">
                   <div className="work-task-heading__title">
                     <button type="button" className="work-breadcrumb" onClick={newTask}>
-                      工作台
+                      {t('app.nav.home')}
                     </button>
                     <span aria-hidden="true">/</span>
                     <TaskActions
@@ -1676,7 +1681,10 @@ export function ApplicationView({ renderSettings }: {
                       showStop={false}
                       titleTrigger={{
                         title: task.title,
-                        tooltip: `会话：${task.title}\n项目目录：${task.workspacePath ? filename(task.workspacePath) : '独立任务'}`
+                        tooltip: t('app.view.sessionTooltip', {
+                          title: task.title,
+                          project: task.workspacePath ? filename(task.workspacePath) : t('app.view.standaloneTask')
+                        })
                       }}
                       onFindInConversation={() => conversationFindOpen.current?.()}
                       onSelectConversation={() => conversationSelectionToggle.current?.()}
@@ -1692,11 +1700,11 @@ export function ApplicationView({ renderSettings }: {
                         data-missing={!activeForkParent.parentTask || undefined}
                         disabled={!activeForkParent.parentTask}
                         aria-label={activeForkParent.parentTask
-                          ? `前往原会话：${activeForkParent.parentTitle}`
-                          : `原会话已删除：${activeForkParent.parentTitle}`}
+                          ? t('app.view.goToParentSession', { title: activeForkParent.parentTitle })
+                          : t('app.view.parentSessionDeleted', { title: activeForkParent.parentTitle })}
                         title={activeForkParent.parentTask
-                          ? `分支自「${activeForkParent.parentTitle}」，点击跳转至原回复`
-                          : `分支自「${activeForkParent.parentTitle}」（原会话已删除）`}
+                          ? t('app.view.forkedFromTitle', { title: activeForkParent.parentTitle })
+                          : t('app.view.forkedFromDeletedTitle', { title: activeForkParent.parentTitle })}
                         onClick={() => {
                           if (activeForkParent.parentTask) {
                             openTask(activeForkParent.parentTask.id, revealTargetForParent(activeForkParent.origin))
@@ -1704,7 +1712,7 @@ export function ApplicationView({ renderSettings }: {
                         }}
                       >
                         <Icon name="source-branch" size={13} />
-                        <span>来自：{activeForkParent.parentTitle}{activeForkParent.parentTask ? '' : '（已删除）'}</span>
+                        <span>{t('app.view.fromPrefix')}{activeForkParent.parentTitle}{activeForkParent.parentTask ? '' : t('app.view.deletedSuffix')}</span>
                       </button>
                     ) : null}
                     {activeForkChildren.length > 0 ? (
@@ -1712,13 +1720,13 @@ export function ApplicationView({ renderSettings }: {
                         type="button"
                         className="work-task-heading__branches"
                         aria-label={activeForkChildren.length === 1
-                          ? `查看分支会话：${activeForkChildren[0].title}`
-                          : `查看 ${activeForkChildren.length} 个分支会话`}
+                          ? t('app.view.viewForkSingle', { title: activeForkChildren[0].title })
+                          : t('app.view.viewForkMultiple', { count: activeForkChildren.length })}
                         aria-haspopup={activeForkChildren.length > 1 ? 'menu' : undefined}
                         aria-expanded={activeForkChildren.length > 1 ? Boolean(branchMenu) : undefined}
                         title={activeForkChildren.length === 1
-                          ? `查看分支会话「${activeForkChildren[0].title}」`
-                          : `此会话包含 ${activeForkChildren.length} 个分支，点击选择跳转`}
+                          ? t('app.view.viewForkSingleTitle', { title: activeForkChildren[0].title })
+                          : t('app.view.viewForkMultipleTitle', { count: activeForkChildren.length })}
                         onClick={event => {
                           if (activeForkChildren.length === 1) {
                             const child = activeForkChildren[0]
@@ -1731,7 +1739,7 @@ export function ApplicationView({ renderSettings }: {
                         }}
                       >
                         <Icon name="source-branch" size={13} />
-                        <span>{activeForkChildren.length} 个分支</span>
+                        <span>{t('app.view.branchCount', { count: activeForkChildren.length })}</span>
                         {activeForkChildren.length > 1 ? <Icon name="chevron-down" size={12} /> : null}
                       </button>
                     ) : null}
@@ -1739,10 +1747,10 @@ export function ApplicationView({ renderSettings }: {
                       <button
                         type="button"
                         className="work-task-heading__agent"
-                        aria-label="查看 Agent 配置"
+                        aria-label={t('app.agent.viewConfig')}
                         title={controller.agentIdentity.error
-                          ? `${controller.agentIdentity.error} · Agent ID：${controller.agentId}`
-                          : `${controller.agentIdentity.name || controller.agentId}${controller.agentLocked ? ' · 当前轮运行中' : ''}`}
+                          ? `${controller.agentIdentity.error} · Agent ID: ${controller.agentId}`
+                          : `${controller.agentIdentity.name || controller.agentId}${controller.agentLocked ? ` ${t('app.agent.turnRunning')}` : ''}`}
                         onClick={() => navigate('agents')}
                       >
                         <Icon name="account-outline" size={14} />
@@ -1767,7 +1775,7 @@ export function ApplicationView({ renderSettings }: {
                       ))
                       : sessionHeaderPluginItems.length >= 3
                         ? <ActionMenu
-                            label="会话插件操作"
+                            label={t('app.view.sessionPluginActions')}
                             items={sessionHeaderPluginItems.map(item => ({
                               id: item.id,
                               label: item.label,
@@ -1780,10 +1788,10 @@ export function ApplicationView({ renderSettings }: {
                     {controller.sessionUsage && (controller.sessionUsage.total > 0 || controller.sessionUsage.unknownSubagents > 0) ? <UsageMeter
                       total={controller.sessionUsage.total} rounds={controller.sessionUsage.rounds} summary={controller.sessionUsage.summary}
                       messages={controller.messages} /> : null}
-                    {controller.usageSyncNotice ? <span className="work-usage-notice" role="status" title={controller.usageSyncNotice}>统计待同步</span> : null}
+                    {controller.usageSyncNotice ? <span className="work-usage-notice" role="status" title={controller.usageSyncNotice}>{t('app.view.usageSyncPending')}</span> : null}
                     {controller.messageRetryPending ? (
                       <span className="work-status work-status--running" role="status">
-                        <Spinner size={12} variant="pulse" />正在重新发起…
+                        <Spinner size={12} variant="pulse" />{t('app.view.resubmitting')}
                       </span>
                     ) : task.status === 'done' || (task.status === 'running' && controller.ready) ? null : <TaskStatus task={task} ready={controller.ready} />}
                     {!conversationActive ? <SessionRootStop key={task.id} controller={controller} /> : null}
@@ -1810,20 +1818,20 @@ export function ApplicationView({ renderSettings }: {
                     />
                   </div>
                 </header>
-                <div className="work-mobile-tabs" aria-label="任务视图">
+                <div className="work-mobile-tabs" aria-label={t('app.view.taskViewAria')}>
                   <button
                     type="button"
                     aria-pressed={view.pane === 'conversation'}
                     onClick={() => set({ pane: 'conversation' })}
                   >
-                    协作对话
+                    {t('app.view.conversationPane')}
                   </button>
                   <button
                     type="button"
                     aria-pressed={view.pane === 'workspace'}
                     onClick={() => set({ workspace: true, pane: 'workspace' })}
                   >
-                    工作区
+                    {t('app.view.workspacePane')}
                   </button>
                 </div>
                 <Conversation
@@ -1851,7 +1859,7 @@ export function ApplicationView({ renderSettings }: {
                     y={branchMenu.y}
                     anchor={branchMenu.anchor}
                     items={activeBranchMenuItems}
-                    ariaLabel="分支会话列表"
+                    ariaLabel={t('app.view.branchListAria')}
                     onClose={() => setBranchMenu(null)}
                   />
                 ) : null}
@@ -1891,10 +1899,10 @@ export function ApplicationView({ renderSettings }: {
         ) : isExtensionDestination(view.page) ? (
           <ExtensionPage contributionId={view.page} context={extensionTarget?.pageId === view.page && extensionTarget.source === getEngineSource() && extensionTarget.sessionId === task?.id ? { ...extensionContext, ...extensionTarget.context } : extensionContext} />
         ) : view.page === 'browser' ? (
-          <section className="work-standalone-browser" aria-label="浏览器">
+          <section className="work-standalone-browser" aria-label={t('app.view.browserTitle')}>
             <header className="work-task-heading">
-              <h1>浏览器</h1>
-              <span className="work-note">浏览网页、查阅资料，随时开始工作。</span>
+              <h1>{t('app.view.browserTitle')}</h1>
+              <span className="work-note">{t('app.view.browserSubtitle')}</span>
             </header>
             <Browser />
           </section>
@@ -1939,7 +1947,7 @@ export function ApplicationView({ renderSettings }: {
             ) : (
               <div className="work-page work-page--capability">
                 <div className="work-page__inner">
-                  <SectionHeading title="自动化" description="让重复工作按计划执行。" />
+                  <SectionHeading title={t('app.view.automationsTitle')} description={t('app.view.automationsSubtitle')} />
                   <AutomationsView newRequest={automationNewRequest} ready={controller.ready} sessions={controller.tasks} currentSessionId={controller.activeTask?.id}
                     currentWorkspacePath={controller.workspacePath}
                     currentAgentId={controller.agentId} thinkingMode={requestedThinkingMode(controller.thinkingMode)}
@@ -1963,7 +1971,7 @@ export function ApplicationView({ renderSettings }: {
     <PeerMeshDrawerHost onOpenSession={openTask} />
     <UnsavedPreviewDialog />
     {workspaceDialog?.scope === workspaceOpenScope && controller.ready && <WorkspacePathDialog
-      key={workspaceDialog.id} action="打开新工作区" history={controller.workspaceHistory}
+      key={workspaceDialog.id} action="open" title={t('app.view.openNewWorkspace')} history={controller.workspaceHistory}
       onConfirm={path => confirmWorkspaceOpen(workspaceDialog, path)} onClose={() => {
         if (openingWorkspace.current === workspaceDialog) openingWorkspace.current = null
         setWorkspaceDialog(previous => previous === workspaceDialog ? null : previous)

@@ -1,4 +1,5 @@
 import { useEffect, useRef, type HTMLAttributes, type JSX, type KeyboardEvent } from 'react'
+import { useT } from '@renderer/core/i18n'
 import {
   resolveConversationSearchCaseSensitive,
   type ConversationSearchCaseMode,
@@ -46,6 +47,7 @@ export function ConversationFindBar({
   className,
   ...rest
 }: ConversationFindBarProps): JSX.Element {
+  const t = useT()
   const inputRef = useRef<HTMLInputElement>(null)
   const composingRef = useRef(false)
 
@@ -61,20 +63,20 @@ export function ConversationFindBar({
   const regexEnabled = matchMode === 'regex'
   const effectiveCaseSensitive = resolveConversationSearchCaseSensitive(trimmed, matchMode, caseMode)
   const caseTitle = caseSensitive
-    ? '区分大小写（已开启）'
+    ? t('conversation.core.findBar.caseOnTitle')
     : effectiveCaseSensitive
-      ? '区分大小写（智能大小写：含大写字母，当前区分）'
-      : '区分大小写（未开启时自动采用智能大小写）'
+      ? t('conversation.core.findBar.caseSmartOnTitle')
+      : t('conversation.core.findBar.caseSmartOffTitle')
 
   const hasMatches = totalCount > 0 && !error
   const countLabel = !trimmed
     ? ''
     : error
-      ? '无效'
+      ? t('conversation.core.findBar.invalid')
       : totalCount > 0
         ? `${currentIndex + 1}/${totalCount}${truncated ? '+' : ''}${scanningRemote ? '…' : ''}`
         : scanningRemote
-          ? '检索中…'
+          ? t('conversation.core.findBar.scanning')
           : '0/0'
 
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>): void => {
@@ -99,7 +101,7 @@ export function ConversationFindBar({
       {...rest}
       className={['work-conversation-find', className].filter(Boolean).join(' ')}
       role="search"
-      aria-label="在会话中查找"
+      aria-label={t('conversation.core.findBar.searchAria')}
       data-find-ignore="true"
     >
       <div className={`work-conversation-find__bar${error ? ' is-invalid' : ''}`}>
@@ -109,8 +111,8 @@ export function ConversationFindBar({
           type="search"
           className="work-conversation-find__input"
           value={query}
-          placeholder="在当前会话查找…"
-          aria-label="在当前会话查找"
+          placeholder={t('conversation.core.findBar.placeholder')}
+          aria-label={t('conversation.core.findBar.inputAria')}
           aria-invalid={Boolean(error)}
           spellCheck={false}
           onChange={event => onQueryChange(event.target.value)}
@@ -124,11 +126,11 @@ export function ConversationFindBar({
           }}
           onKeyDown={handleKeyDown}
         />
-        <div className="work-conversation-find__toggles" role="group" aria-label="匹配选项">
+        <div className="work-conversation-find__toggles" role="group" aria-label={t('conversation.core.findBar.matchOptionsAria')}>
           <button
             type="button"
             className="work-conversation-find__toggle"
-            aria-label="区分大小写"
+            aria-label={t('conversation.core.findBar.caseSensitive')}
             aria-pressed={caseSensitive}
             title={caseTitle}
             onClick={onToggleCaseSensitive}
@@ -138,9 +140,9 @@ export function ConversationFindBar({
           <button
             type="button"
             className="work-conversation-find__toggle"
-            aria-label="使用正则表达式"
+            aria-label={t('conversation.core.findBar.regex')}
             aria-pressed={regexEnabled}
-            title={regexEnabled ? '使用正则表达式（已开启）' : '使用正则表达式'}
+            title={regexEnabled ? t('conversation.core.findBar.regexOnTitle') : t('conversation.core.findBar.regex')}
             onClick={onToggleRegex}
           >
             .*
@@ -159,8 +161,8 @@ export function ConversationFindBar({
         <button
           type="button"
           className="work-conversation-find__nav"
-          aria-label="上一处匹配"
-          title="上一处（Shift+Enter）"
+          aria-label={t('conversation.core.findBar.prevMatchAria')}
+          title={t('conversation.core.findBar.prevMatchTitle')}
           disabled={!hasMatches}
           onClick={onPrev}
         >
@@ -169,8 +171,8 @@ export function ConversationFindBar({
         <button
           type="button"
           className="work-conversation-find__nav"
-          aria-label="下一处匹配"
-          title="下一处（Enter）"
+          aria-label={t('conversation.core.findBar.nextMatchAria')}
+          title={t('conversation.core.findBar.nextMatchTitle')}
           disabled={!hasMatches}
           onClick={onNext}
         >
@@ -179,8 +181,8 @@ export function ConversationFindBar({
         <button
           type="button"
           className="work-conversation-find__close"
-          aria-label="关闭查找"
-          title="关闭（Esc）"
+          aria-label={t('conversation.core.findBar.closeAria')}
+          title={t('conversation.core.findBar.closeTitle')}
           onClick={onClose}
         >
           <Icon name="close" size={14} />

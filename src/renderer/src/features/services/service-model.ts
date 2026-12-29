@@ -1,6 +1,7 @@
 import type { CommandJobSnapshot } from '@shared/command-job'
 import { commandJobActive, commandJobDisplayLabel, commandJobInvocation, mergeCommandJob } from '../../core/engine/command-job-state'
 import type { IconName } from '@renderer/ui/icons'
+import { t } from '@renderer/core/i18n'
 
 /** Runtime callbacks belong to the contribution owner and are withdrawn on unload. */
 export interface ServiceContribution {
@@ -61,8 +62,15 @@ export function getHistoryServiceItems(items: readonly ServiceItem[]): ServiceIt
   return items.filter(item => !item.active && item.status !== 'idle' && !(item.kind === 'plugin' && item.contribution?.notification === true))
 }
 
-const pluginLabels: Record<ServiceContribution['status'], string> = {
-  idle: '未运行', running: '运行中', waiting: '等待处理', completed: '已完成', stopped: '已停止', error: '失败'
+function pluginStatusLabel(status: ServiceContribution['status']): string {
+  switch (status) {
+    case 'idle': return t('status.idle')
+    case 'running': return t('status.running')
+    case 'waiting': return t('status.waiting')
+    case 'completed': return t('status.completed')
+    case 'stopped': return t('status.stopped')
+    case 'error': return t('status.failed')
+  }
 }
 
 /** A terminal snapshot cannot be revived by a late running event from the same job. */
@@ -88,7 +96,7 @@ export function buildServiceItems(jobs: readonly CommandJobSnapshot[], sessionId
   }
   for (const [id, contribution] of plugins) items.push({
     id: `plugin:${id}`, kind: 'plugin', label: contribution.label, detail: contribution.detail ?? '',
-    status: contribution.status, statusLabel: pluginLabels[contribution.status],
+    status: contribution.status, statusLabel: pluginStatusLabel(contribution.status),
     active: contribution.status === 'running' || contribution.status === 'waiting',
     attention: ['waiting', 'completed', 'stopped', 'error'].includes(contribution.status),
     tone: contribution.status === 'error' ? 'error' : contribution.status === 'waiting' ? 'warning' : contribution.status === 'running' ? 'active' : 'quiet',

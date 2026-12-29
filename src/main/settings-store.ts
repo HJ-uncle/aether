@@ -22,6 +22,7 @@ function normalizeStoredThinkingMode(value: unknown): AppSettings['thinkingMode'
 }
 import { normalizeAccentHex } from '../shared/accent-color'
 import { defaultGraphicsMode, isGraphicsMode, isVisualEffects } from '../shared/graphics'
+import { isAppLanguage, normalizeAppLanguage } from '../shared/i18n'
 import { validateRemoteWorkspaceRoot } from './engine/remote-workspace'
 import { mergeImageDelegateSettings, mergeMediaDelegateSettings } from '../shared/image-delegate-setting'
 import { remoteServiceUrl } from '../shared/remote-service-url'
@@ -156,6 +157,7 @@ export function getSettings(): AppSettings {
     cache.customAccentColor =
       normalizeAccentHex(raw.customAccentColor) ?? DEFAULT_SETTINGS.customAccentColor
     cache.graphicsMode = isGraphicsMode(raw.graphicsMode) ? raw.graphicsMode : defaults.graphicsMode
+    cache.language = normalizeAppLanguage(raw.language)
     cache.visualEffects = isVisualEffects(raw.visualEffects)
       ? raw.visualEffects
       : DEFAULT_SETTINGS.visualEffects
@@ -186,6 +188,8 @@ export function updateSettings(patch: Partial<AppSettings>): AppSettings {
     throw new Error('无效的图形加速设置')
   if (patch.visualEffects !== undefined && !isVisualEffects(patch.visualEffects))
     throw new Error('无效的视觉效果设置')
+  if (patch.language !== undefined && !isAppLanguage(patch.language))
+    throw new Error('无效的界面语言设置')
   if (patch.customAccentColor !== undefined) {
     const color = normalizeAccentHex(patch.customAccentColor)
     if (!color) throw new Error('自定义强调色需要使用 #RGB 或 #RRGGBB 格式')

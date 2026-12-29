@@ -1,0 +1,20 @@
+{
+  "tray.tooltipRunning": "Aether 后台运行中",
+  "tray.tooltipWithSummary": "Aether · {summary}",
+  "tray.listSeparator": "，",
+  "tray.activeAutomations": "{count} 个自动化运行中",
+  "tray.enabledAutomations": "{count} 个自动化计划",
+  "tray.waitingRuns": "{count} 个待确认",
+  "tray.pluginTasks": "{count} 个后台插件任务",
+  "tray.cronSummaryBase": "自动化：{count} 个已启用",
+  "tray.cronSummaryActive": " · {count} 个运行中",
+  "tray.cronSummaryWaiting": " · {count} 个待确认",
+  "tray.openAether": "打开 Aether",
+  "tray.viewAutomationsUnread": "查看自动化通知（未读 {count}）",
+  "tray.viewAutomations": "查看自动化通知",
+  "tray.refreshStatus": "刷新状态",
+  "tray.quitAether": "退出 Aether",
+  "tray.minimizedTitle": "Aether 已最小化到系统托盘",
+  "tray.minimizedBody": "自动化计划将在后台继续运行。如需彻底退出，请在托盘菜单选择「退出 Aether」。",
+  "settings.invalidLanguage": "无效的界面语言设置"
+}

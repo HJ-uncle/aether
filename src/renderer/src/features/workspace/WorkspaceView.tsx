@@ -592,6 +592,37 @@ const WorkspacePane = memo(function WorkspacePane({ id, hidden, active, controll
   // message object for each streamed token, while its tool receipt arrays stay
   // referentially stable until a tool actually changes. Passing this snapshot
   // lets the heavy activity/artifact/subagent panes skip text-only renders.
+  const controllerRef = useRef(controller)
+  controllerRef.current = controller
+  const selectedWorkspaceFileRef = useRef(selectedWorkspaceFile)
+  selectedWorkspaceFileRef.current = selectedWorkspaceFile
+  const addArtifactToConversation = useCallback((...args: Parameters<NonNullable<ArtifactPanelProps['onAddToConversation']>>): void => {
+    addSessionArtifactToConversation(controllerRef.current, 'artifact', ...args)
+  }, [])
+  const addWorkspaceArtifactToConversation = useCallback((...args: Parameters<NonNullable<ArtifactPanelProps['onAddToConversation']>>): void => {
+    addSessionArtifactToConversation(controllerRef.current, 'workspace', ...args)
+  }, [])
+  const openTaskArtifactInBrowser = useCallback((item: SessionArtifact): void => {
+    const currentSelection = selectedWorkspaceFileRef.current
+    if (currentSelection) {
+      try {
+        openSessionFileResource(item.path, currentSelection.target, currentSelection)
+        openTab('browser')
+      } catch (error) { reportError(error) }
+      return
+    }
+    const currentController = controllerRef.current
+    void openFileFromChat(item.path, {
+      sessionId: currentController.activeTask?.id ?? '',
+      workspaceRoot: currentController.activeTask?.workspacePath
+    }).then(() => openTab('browser')).catch(reportError)
+  }, [openTab])
+  const matchedTaskArtifact = useMemo(
+    () => selectedArtifact && !selectedArtifact.startsWith('path:')
+      ? controller.artifacts.find(item => item.id === selectedArtifact) ?? null
+      : null,
+    [controller.artifacts, selectedArtifact]
+  )
   const tools = useSessionTools(controller.messages)
   const messagesRef = useRef(controller.messages)
   messagesRef.current = controller.messages
@@ -632,7 +663,7 @@ const WorkspacePane = memo(function WorkspacePane({ id, hidden, active, controll
             <ArtifactsWorkspace sessionId={controller.activeTask!.id} workspacePath={controller.activeTask?.workspacePath}
               ready={controller.ready} streaming={controller.streaming || controller.launching || ['running', 'waiting'].includes(controller.activeTask?.status ?? '')}
               active={active} tools={tools} messages={controller.messages} selection={changeSelection} finalSelection={finalSelection} onOpenCurrentFile={openWorkspacePath}
-              onAddToConversation={(...args) => addSessionArtifactToConversation(controller, 'artifact', ...args)} />
+              onAddToConversation={addArtifactToConversation} />
           ) : id === 'workspace' ? (
             <PreviewSplit className="work-files-workspace" storageKey="aether:work-files-tree" label="工作区目录" dividerLabel="调整工作区文件与预览宽度" defaultRatio={32} listPosition="end" list={
               <div className="work-files-workspace__tree">
@@ -650,23 +681,14 @@ const WorkspacePane = memo(function WorkspacePane({ id, hidden, active, controll
             }>
               <div className="work-files-workspace__preview">
                 <TaskArtifactPanel
-                  controller={controller}
+                  sessionId={controller.activeTask?.id}
+                  workspacePath={controller.activeTask?.workspacePath}
+                  matchedArtifact={matchedTaskArtifact}
                   active={active}
                   selectedId={selectedArtifact}
                   selection={selectedWorkspaceFile}
-                  onOpenFile={(item) => {
-                    if (selectedWorkspaceFile) {
-                      try {
-                        openSessionFileResource(item.path, selectedWorkspaceFile.target, selectedWorkspaceFile)
-                        openTab('browser')
-                      } catch (error) { reportError(error) }
-                      return
-                    }
-                    void openFileFromChat(item.path, {
-                      sessionId: controller.activeTask?.id ?? '',
-                      workspaceRoot: controller.activeTask?.workspacePath
-                    }).then(() => openTab('browser')).catch(reportError)
-                  }}
+                  onOpenFile={openTaskArtifactInBrowser}
+                  onAddToConversation={addWorkspaceArtifactToConversation}
                 />
               </div>
             </PreviewSplit>
@@ -739,14 +761,14 @@ function useResourceArtifactPath(controller: SessionController, file: ReturnType
   useEffect(() => {
     let subscribed = true
     const target = file.target
-    setMatch(null)
+    setMatch(previous => previous?.identity === identity ? previous : null)
     if (!target || target.sessionId !== sessionId || target.source !== source || !sessionId || !controller.ready || !active) {
       return () => { subscribed = false }
     }
     void (async () => {
       assertSessionFileTarget(target)
       const result = await requestOrThrow<SessionFileChange[]>({
-        method: 'GET', path: '/changes', query: { sessionId }, expectedEngine: target.expectedEngine
+        method: 'GET', path: '/changes', query: { sessionId, initialDisplay: '1' }, expectedEngine: target.expectedEngine
       })
       assertSessionFileTarget(target)
       if (!subscribed) return
@@ -799,28 +821,38 @@ function SessionResourceFile({ controller, file, onOpenArtifacts, active }: {
     await controller.addFiles([input])
     toast.success('已加入对话附件，发送时将上传副本')
   }
+  const resourceArtifact = useMemo<SessionArtifact>(() => ({
+    id: file.id, path: file.path, name: file.name, content: null, status: 'ready', createdAt: 0
+  }), [file.id, file.path, file.name])
+  const resourceActionsRef = useRef({ controller, file, addExternalToConversation })
+  resourceActionsRef.current = { controller, file, addExternalToConversation }
+  const handleResourceAddToConversation = useCallback<NonNullable<ArtifactPanelProps['onAddToConversation']>>((item, selection, coverage, mention) => {
+    const { controller: currentController, file: currentFile, addExternalToConversation: addExternal } = resourceActionsRef.current
+    if (currentFile.pickedFile && (mention || selection)) {
+      const text = mention?.content ?? selection
+      if (text !== undefined) currentController.addMentions([{ ...mention, source: mention?.source ?? 'file', origin: 'attachment',
+        path: currentFile.name, displayText: `${currentFile.name}（${coverage === 'partial' ? '预览片段' : '选区'}）`, content: text }])
+    } else if (mention || selection) {
+      addSessionArtifactToConversation(currentController, 'workspace', item, selection, coverage, mention)
+    } else if (currentFile.externalFile || currentFile.externalPath || currentFile.pickedFile) {
+      void addExternal().catch(reportError)
+    } else {
+      try { currentController.addWorkspaceReferences([{ path: item.path, kind: 'file' }]) }
+      catch (reason) { toast.error(reason instanceof Error ? reason.message : String(reason)) }
+    }
+  }, [])
+  const openHistoryRef = useRef(openArtifactHistory)
+  openHistoryRef.current = openArtifactHistory
+  const handleShowHistory = useCallback(() => openHistoryRef.current(), [])
   return <div className="work-artifacts-shell__detail work-resource-file" hidden={!active}>
     <Suspense fallback={<WorkspacePanelFallback />}>
     <ArtifactPanel
-    artifact={{ id: file.id, path: file.path, name: file.name, content: null, status: 'ready', createdAt: 0 }}
+    artifact={resourceArtifact}
     workspaceRoot={file.target?.root ?? controller.activeTask?.workspacePath} sessionId={sessionId} externalFile={file.externalFile} externalPath={file.externalPath}
     pickedFileToken={file.pickedFile?.token} fileTarget={file.exactPath ? file.target ?? undefined : undefined} reveal={file.reveal}
     inResourceTab active={active}
-    onShowHistory={artifactPath ? openArtifactHistory : undefined}
-    onAddToConversation={(item, selection, coverage, mention) => {
-      if (file.pickedFile && (mention || selection)) {
-        const text = mention?.content ?? selection
-        if (text !== undefined) controller.addMentions([{ ...mention, source: mention?.source ?? 'file', origin: 'attachment',
-          path: file.name, displayText: `${file.name}（${coverage === 'partial' ? '预览片段' : '选区'}）`, content: text }])
-      } else if (mention || selection) {
-        addSessionArtifactToConversation(controller, 'workspace', item, selection, coverage, mention)
-      } else if (file.externalFile || file.externalPath || file.pickedFile) {
-        void addExternalToConversation().catch(reportError)
-      } else {
-        try { controller.addWorkspaceReferences([{ path: item.path, kind: 'file' }]) }
-        catch (reason) { toast.error(reason instanceof Error ? reason.message : String(reason)) }
-      }
-    }}
+    onShowHistory={artifactPath ? handleShowHistory : undefined}
+    onAddToConversation={handleResourceAddToConversation}
   />
     </Suspense>
   </div>
@@ -838,20 +870,36 @@ function addSessionArtifactToConversation(controller: SessionController, origin:
   } catch (reason) { toast.error(reason instanceof Error ? reason.message : String(reason)) }
 }
 
-function TaskArtifactPanel({ controller, active, selectedId, selection, onOpenFile }: {
-  controller: SessionController
+const TaskArtifactPanel = memo(function TaskArtifactPanel({
+  sessionId,
+  workspacePath,
+  matchedArtifact,
+  active,
+  selectedId,
+  selection,
+  onOpenFile,
+  onAddToConversation,
+}: {
+  sessionId?: string
+  workspacePath?: string | null
+  matchedArtifact: SessionArtifact | null
   active: boolean
   selectedId: string | null
   selection?: WorkspaceFileSelection
   onOpenFile: (item: SessionArtifact) => void
+  onAddToConversation: NonNullable<ArtifactPanelProps['onAddToConversation']>
 }): JSX.Element {
   const path = selectedId?.startsWith('path:') ? selectedId.slice(5) : null
-  const artifact = path ? { id: selectedId!, path, name: filename(path), content: null, status: 'ready' as const, createdAt: 0 }
-    : controller.artifacts.find(item => item.id === selectedId) ?? null
-  return <Suspense fallback={<WorkspacePanelFallback />}><ArtifactPanel artifact={artifact} sessionId={controller.activeTask?.id} workspaceRoot={selection?.target.root ?? controller.activeTask?.workspacePath}
+  const artifact = useMemo<SessionArtifact | null>(
+    () => path
+      ? { id: selectedId!, path, name: filename(path), content: null, status: 'ready' as const, createdAt: 0 }
+      : matchedArtifact,
+    [path, selectedId, matchedArtifact]
+  )
+  return <Suspense fallback={<WorkspacePanelFallback />}><ArtifactPanel artifact={artifact} sessionId={sessionId} workspaceRoot={selection?.target.root ?? workspacePath}
     active={active} fileTarget={selection?.target} reveal={selection?.reveal} onOpenFile={onOpenFile} showGitChanges
-    onAddToConversation={(...args) => addSessionArtifactToConversation(controller, 'workspace', ...args)} /></Suspense>
-}
+    onAddToConversation={onAddToConversation} /></Suspense>
+})
 
 function SourcePanel({ controller }: { controller: SessionController }): JSX.Element {
   const references = useSessionReferenceNavigation()

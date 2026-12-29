@@ -57,11 +57,13 @@ import './settings-pages.css'
  * 在 SECTIONS 里加一行即可。
  */
 
+type SettingsGroupId = 'general' | 'editor' | 'workspace' | 'features' | 'advanced'
+
 interface Section {
   id: string
   label: string
   icon: IconName
-  group: '基础' | '文本编辑器' | '工作区' | '功能' | '高级'
+  group: SettingsGroupId
   description: string
   component: () => JSX.Element
 }
@@ -103,7 +105,7 @@ const SECTIONS: Section[] = [
     id: 'account',
     label: '个人账号',
     icon: 'account-outline',
-    group: '基础',
+    group: 'general',
     description: '管理个人资料、登录方式和账号安全。',
     component: AccountSettingsView
   },
@@ -111,7 +113,7 @@ const SECTIONS: Section[] = [
     id: 'general',
     label: '引擎管理',
     icon: 'engine',
-    group: '基础',
+    group: 'general',
     description: '选择在哪里运行任务，查看当前连接与引擎配置。',
     component: EngineSettingsView
   },
@@ -119,7 +121,7 @@ const SECTIONS: Section[] = [
     id: 'conversation',
     label: '对话与执行',
     icon: 'settings',
-    group: '基础',
+    group: 'general',
     description: '调整会话显示、发送方式、自动归档与执行保护策略。',
     component: ConversationSettingsView
   },
@@ -127,7 +129,7 @@ const SECTIONS: Section[] = [
     id: 'appearance',
     label: '外观',
     icon: 'palette',
-    group: '基础',
+    group: 'general',
     description: '调整主题、强调色和界面的整体表现。',
     component: AppearanceSettingsView
   },
@@ -135,7 +137,7 @@ const SECTIONS: Section[] = [
     id: 'updates',
     label: '应用更新',
     icon: 'cloud-download-outline',
-    group: '基础',
+    group: 'general',
     description: '查看桌面端版本，管理更新方式。',
     component: UpdateSettingsView
   },
@@ -143,7 +145,7 @@ const SECTIONS: Section[] = [
     id: 'editor',
     label: '文本编辑器',
     icon: 'file-edit-outline',
-    group: '文本编辑器',
+    group: 'editor',
     description: '调整字体、缩进、换行、小地图和编辑器显示。',
     component: EditorSettingsView
   },
@@ -151,7 +153,7 @@ const SECTIONS: Section[] = [
     id: 'terminal',
     label: '终端',
     icon: 'terminal',
-    group: '文本编辑器',
+    group: 'editor',
     description: '调整集成终端的字体、光标和滚动体验。',
     component: TerminalSettingsView
   },
@@ -159,7 +161,7 @@ const SECTIONS: Section[] = [
     id: 'models',
     label: '模型',
     icon: 'model',
-    group: '工作区',
+    group: 'workspace',
     description: '配置模型、服务地址、密钥以及按用途指派。',
     component: withController(ModelsSettingsView)
   },
@@ -167,7 +169,7 @@ const SECTIONS: Section[] = [
     id: 'files-search',
     label: '文件与搜索',
     icon: 'search',
-    group: '工作区',
+    group: 'workspace',
     description: '设置资源管理器与全局搜索的排除规则。',
     component: FilesAndSearchSection
   },
@@ -175,7 +177,7 @@ const SECTIONS: Section[] = [
     id: 'keybindings',
     label: '键盘',
     icon: 'keyboard',
-    group: '工作区',
+    group: 'workspace',
     description: '查看和调整常用操作的键盘快捷键。',
     component: KeybindingsSettingsView
   },
@@ -183,12 +185,12 @@ const SECTIONS: Section[] = [
     id: 'git',
     label: '源代码管理',
     icon: 'git',
-    group: '功能',
+    group: 'features',
     description: '配置 Git 自动同步和远端更新检查。',
     component: GitSettingsView
   },
   {
-    id: 'browser', label: '浏览器', icon: 'eye-outline', group: '功能',
+    id: 'browser', label: '浏览器', icon: 'eye-outline', group: 'features',
     description: '在编辑区运行网页，调整浏览器会话、视口与 AI 操作偏好。',
     component: BrowserSettingsView
   },
@@ -196,7 +198,7 @@ const SECTIONS: Section[] = [
     id: 'security',
     label: '安全',
     icon: 'shield',
-    group: '高级',
+    group: 'advanced',
     description: '控制当前会话的工具权限与全局安全防护策略。',
     component: SecurityView
   },
@@ -204,7 +206,7 @@ const SECTIONS: Section[] = [
     id: 'knowledge-memory',
     label: '知识与记忆体',
     icon: 'brain',
-    group: '高级',
+    group: 'advanced',
     description: '管理知识库文档、记忆体与项目代码索引。',
     component: KnowledgeMemorySection
   },
@@ -212,7 +214,7 @@ const SECTIONS: Section[] = [
     id: 'extensions',
     label: '扩展服务',
     icon: 'package-variant-closed',
-    group: '高级',
+    group: 'advanced',
     description: '管理外部服务（MCP）与可复用技能。',
     component: ExtensionsServicesSection
   },
@@ -220,18 +222,18 @@ const SECTIONS: Section[] = [
     id: 'environment',
     label: '运行环境',
     icon: 'code',
-    group: '高级',
+    group: 'advanced',
     description: '查看本机 Node、Python、Git、ripgrep 与 FFmpeg 状态，管理托管 FFmpeg。',
     component: RuntimeEnvironmentSettingsView
   }
 ]
 
-const SECTION_GROUPS: { label: Section['group']; items: Section[] }[] = [
-  { label: '基础', items: SECTIONS.filter((item) => item.group === '基础') },
-  { label: '文本编辑器', items: SECTIONS.filter((item) => item.group === '文本编辑器') },
-  { label: '工作区', items: SECTIONS.filter((item) => item.group === '工作区') },
-  { label: '功能', items: SECTIONS.filter((item) => item.group === '功能') },
-  { label: '高级', items: SECTIONS.filter((item) => item.group === '高级') }
+const SECTION_GROUPS: { id: SettingsGroupId; label: string; items: Section[] }[] = [
+  { id: 'general', label: '基础', items: SECTIONS.filter((item) => item.group === 'general') },
+  { id: 'editor', label: '文本编辑器', items: SECTIONS.filter((item) => item.group === 'editor') },
+  { id: 'workspace', label: '工作区', items: SECTIONS.filter((item) => item.group === 'workspace') },
+  { id: 'features', label: '功能', items: SECTIONS.filter((item) => item.group === 'features') },
+  { id: 'advanced', label: '高级', items: SECTIONS.filter((item) => item.group === 'advanced') }
 ]
 
 export function AppSettingsView({ controller }: { controller: SessionController }): JSX.Element {
@@ -254,7 +256,7 @@ const SettingsPanel = memo(function SettingsPanel(): JSX.Element {
         id: extensionId(reg.identity.pluginId, 'settings-schema'),
         label: reg.application?.name ?? reg.identity.pluginId,
         icon: 'puzzle' as const,
-        group: '高级' as const,
+        group: 'advanced' as const,
         description: `来自 ${reg.identity.pluginId} 的插件配置。`,
         component: () => <PluginSettingsForm pluginId={reg.identity.pluginId} pluginName={reg.application?.name} />,
       }))
@@ -264,7 +266,7 @@ const SettingsPanel = memo(function SettingsPanel(): JSX.Element {
         id: item.id,
         label: item.title,
         icon: 'puzzle' as const,
-        group: '高级' as const,
+        group: 'advanced' as const,
         description: `来自 ${item.identity.pluginId} 的插件设置。`,
         component: () => <ExtensionPage contributionId={extensionId(item.identity.pluginId, item.page)} context={extensionContext} />,
       })),
@@ -322,7 +324,7 @@ const SettingsPanel = memo(function SettingsPanel(): JSX.Element {
   }, [modifiedOnly, query, results, sections])
   const visibleGroups = useMemo(
     () => SECTION_GROUPS
-      .map((group) => ({ ...group, items: visibleSections.filter((item) => item.group === group.label) }))
+      .map((group) => ({ ...group, items: visibleSections.filter((item) => item.group === group.id) }))
       .filter((group) => group.items.length > 0),
     [visibleSections]
   )
@@ -389,7 +391,7 @@ const SettingsPanel = memo(function SettingsPanel(): JSX.Element {
         </div>
         <div className="app-settings__nav-list" role="tablist" aria-label="设置分区">
           {visibleGroups.map((group, groupIndex) => (
-            <div className="app-settings__nav-group" key={group.label} role="presentation">
+            <div className="app-settings__nav-group" key={group.id} role="presentation">
               {groupIndex > 0 ? <div className="app-settings__nav-sep" role="separator" /> : null}
               {group.items.map((item) => (
                 <button
@@ -456,6 +458,7 @@ function getModifiedKeys(
   if (settings.graphicsMode !== graphicsDefault) modified.add('aether.graphicsMode')
   if (settings.visualEffects !== DEFAULT_SETTINGS.visualEffects) modified.add('aether.visualEffects')
   if (settings.appearance !== DEFAULT_SETTINGS.appearance) modified.add('aether.appearance.theme')
+  if (settings.language !== DEFAULT_SETTINGS.language) modified.add('aether.language')
   if (settings.accent !== DEFAULT_SETTINGS.accent || settings.customAccentColor !== DEFAULT_SETTINGS.customAccentColor) modified.add('aether.appearance.accent')
   if (settings.showConversationUsage !== DEFAULT_SETTINGS.showConversationUsage) modified.add('aether.conversationUsage')
   if (settings.showNextStepRecommendations !== DEFAULT_SETTINGS.showNextStepRecommendations) modified.add('aether.nextStepRecommendations')

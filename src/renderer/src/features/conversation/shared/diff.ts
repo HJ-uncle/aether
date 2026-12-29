@@ -1,3 +1,5 @@
+import { t } from '@renderer/core/i18n'
+
 /**
  * 行级 diff：所有输入行都保留，采用 Myers O((N+M)D) 算法。
  * 公共前后缀直接跳过；仅当真实编辑距离 D 超过预算时才按整段替换展示并标记估算。
@@ -27,7 +29,10 @@ const MAX_MYERS_D = 1500
 
 /** 渲染上限只影响折叠展示，不能用于统计。 */
 export const MAX_RENDER_ROWS = 400
-export const DIFF_APPROXIMATION_HINT = '中间差异过大，按整段替换估算；增删行数可能高于实际值。'
+export function diffApproximationHint(): string {
+  return t('conversation.s1.diff.approximationHint')
+}
+export const DIFF_APPROXIMATION_HINT = t('conversation.s1.diff.approximationHint')
 
 /** 换行符属于前一行：空文件是零行，末尾换行也不会多造一行。 */
 function splitLines(text: string): string[] {

@@ -7,6 +7,7 @@
  * 输入 promptTokens / 输出 completionTokens / 总 totalTokens。
  */
 import type { ChatMessage } from '@renderer/core/engine/useChat'
+import { t } from '@renderer/core/i18n'
 
 /** 引擎下发的单轮用量帧（对齐 observability/qa-logger.ts 的 usage 结构） */
 export interface UsageFrame {
@@ -46,7 +47,26 @@ export interface UsageDetailBreakdownItem {
   shareOf?: { tokens: number | null; label: string } | null
 }
 
+export type UsageDetailRowKind =
+  | 'prompt_input'
+  | 'system_prompt'
+  | 'messages'
+  | 'tool_results'
+  | 'builtin_tools'
+  | 'mcp_tools'
+  | 'skill_prompt'
+  | 'rag'
+  | 'cache_hit'
+  | 'cache_miss'
+  | 'completion_output'
+  | 'reasoning'
+  | 'parent_subtotal'
+  | 'subagent_summary'
+  | 'subagent_unknown'
+
 export interface UsageDetailRow {
+  /** 稳定语义标识，用于统计与展示筛选，不随显示语言变化。 */
+  kind?: UsageDetailRowKind
   label: string
   /** 输入、输出、子代理是同级主项；缓存命中属于输入下的构成明细，不单独参与加总。 */
   group: 'input' | 'output' | 'cache' | 'subagent'
@@ -65,7 +85,9 @@ export interface UsageDetailRow {
   breakdown?: UsageDetailBreakdownItem[]
 }
 
-export const SUBAGENT_USAGE_NOTE = '子代理总消耗（含子代理输入、缓存与输出），主代理输入与输出不含此项。'
+export function getSubagentUsageNote(): string {
+  return t('conversation.s2.usage.subagentUsageNote')
+}
 
 export interface UsageTotal {
   /** 累计总 token（各轮 totalTokens 之和；引擎缺该字段时按输入+输出兜底） */
@@ -139,22 +161,23 @@ export function latestContextUsage(messages: ChatMessage[]): ContextUsageSnapsho
 /** 明细行的展示顺序与标签（对齐引擎 QA 日志描述，便于两边对照排查） */
 const DETAIL_ROWS: ReadonlyArray<{
   key: keyof UsageFrame
-  label: string
+  kind: UsageDetailRowKind
+  labelKey: string
   group: UsageDetailRow['group']
   child?: boolean
 }> = [
-  { key: 'promptTokens', label: '累计输入 Prompt', group: 'input' },
-  { key: 'systemPromptTokens', label: '系统提示词', group: 'input', child: true },
-  { key: 'messagesTokens', label: '对话历史', group: 'input', child: true },
-  { key: 'toolResultsTokens', label: '工具结果', group: 'input', child: true },
-  { key: 'builtinToolsTokens', label: '内置工具说明', group: 'input', child: true },
-  { key: 'mcpToolsTokens', label: 'MCP 工具说明', group: 'input', child: true },
-  { key: 'skillTokens', label: '技能 Prompt', group: 'input', child: true },
-  { key: 'ragTokens', label: '知识库 RAG', group: 'input', child: true },
-  { key: 'cacheHitTokens', label: '缓存命中', group: 'cache', child: true },
-  { key: 'cacheMissTokens', label: '缓存未命中', group: 'input', child: true },
-  { key: 'completionTokens', label: '输出 Completion', group: 'output' },
-  { key: 'reasoningTokens', label: '其中推理', group: 'output', child: true }
+  { key: 'promptTokens', kind: 'prompt_input', labelKey: 'conversation.s2.usage.promptInput', group: 'input' },
+  { key: 'systemPromptTokens', kind: 'system_prompt', labelKey: 'conversation.s2.usage.systemPrompt', group: 'input', child: true },
+  { key: 'messagesTokens', kind: 'messages', labelKey: 'conversation.s2.usage.messages', group: 'input', child: true },
+  { key: 'toolResultsTokens', kind: 'tool_results', labelKey: 'conversation.s2.usage.toolResults', group: 'input', child: true },
+  { key: 'builtinToolsTokens', kind: 'builtin_tools', labelKey: 'conversation.s2.usage.builtinTools', group: 'input', child: true },
+  { key: 'mcpToolsTokens', kind: 'mcp_tools', labelKey: 'conversation.s2.usage.mcpTools', group: 'input', child: true },
+  { key: 'skillTokens', kind: 'skill_prompt', labelKey: 'conversation.s2.usage.skillPrompt', group: 'input', child: true },
+  { key: 'ragTokens', kind: 'rag', labelKey: 'conversation.s2.usage.rag', group: 'input', child: true },
+  { key: 'cacheHitTokens', kind: 'cache_hit', labelKey: 'conversation.s2.usage.cacheHit', group: 'cache', child: true },
+  { key: 'cacheMissTokens', kind: 'cache_miss', labelKey: 'conversation.s2.usage.cacheMiss', group: 'input', child: true },
+  { key: 'completionTokens', kind: 'completion_output', labelKey: 'conversation.s2.usage.completionOutput', group: 'output' },
+  { key: 'reasoningTokens', kind: 'reasoning', labelKey: 'conversation.s2.usage.reasoning', group: 'output', child: true }
 ]
 
 interface DisplayInputUsage {
@@ -191,7 +214,8 @@ function usageDetails(acc: Record<string, number>, display: DisplayInputUsage): 
 
   return DETAIL_ROWS.map((row): UsageDetailRow => {
     const detail: UsageDetailRow = {
-      label: row.label,
+      kind: row.kind,
+      label: t(row.labelKey),
       group: row.group,
       child: row.child,
       tokens: acc[row.key] ?? 0
@@ -202,20 +226,23 @@ function usageDetails(acc: Record<string, number>, display: DisplayInputUsage): 
         : inputKnown && !inputMissing && !display.inputInvalid
       detail.shareOf = known ? {
         tokens: acc[output ? 'completionTokens' : 'promptTokens'] ?? 0,
-        label: output ? '累计输出' : '累计输入'
+        label: output ? t('conversation.s2.usage.cumulativeOutput') : t('conversation.s2.usage.cumulativeInput')
       } : null
     }
     if (row.key === 'promptTokens') {
       detail.tokens = acc.promptTokens ?? 0
-      if (inputMissing && inputKnown) detail.title = '部分调用未报告输入总量；此处汇总已报告的完整输入，缺失部分未估算。'
-      else if (reportedHit > 0) detail.title = '包含缓存命中；缓存明细作为输入构成展示，不重复计入合计。'
+      if (inputMissing && inputKnown) detail.title = t('conversation.s2.usage.promptPartialMissingNote')
+      else if (reportedHit > 0) detail.title = t('conversation.s2.usage.promptIncludesCacheNote')
     } else if (row.key === 'cacheHitTokens') {
       detail.tokens = display.hit
-      detail.title = !inputKnown ? '输入总量未报告，无法确认缓存占比。'
-        : inputMissing ? `部分调用未报告输入总量；保留已知缓存命中，无法确认全部输入的缓存占比。${capped ? ` 已报告调用的缓存命中已按各次输入上限展示（供应商累计报告 ${reportedHit.toLocaleString('en-US')} tokens）。` : ''}`
-        : capped && frames === 1 ? `供应商报告缓存命中 ${reportedHit.toLocaleString('en-US')} tokens，超过输入总量；按输入上限展示。`
-        : capped ? `部分调用的缓存命中超过其输入总量；按各次输入上限展示（供应商累计报告 ${reportedHit.toLocaleString('en-US')} tokens）。`
-        : '已复用的输入，归入累计输入 Prompt；此处作为输入构成明细展示。'
+      detail.title = !inputKnown ? t('conversation.s2.usage.cacheHitInputUnreported')
+        : inputMissing
+          ? capped
+            ? t('conversation.s2.usage.cacheHitPartialMissingCapped', { reported: reportedHit.toLocaleString('en-US') })
+            : t('conversation.s2.usage.cacheHitPartialMissing')
+        : capped && frames === 1 ? t('conversation.s2.usage.cacheHitSingleCapped', { reported: reportedHit.toLocaleString('en-US') })
+        : capped ? t('conversation.s2.usage.cacheHitMultiCapped', { reported: reportedHit.toLocaleString('en-US') })
+        : t('conversation.s2.usage.cacheHitReusedNote')
     } else if (row.key === 'cacheMissTokens') {
       const promptTokens = acc.promptTokens ?? 0
       if (inputKnown && !inputMissing && !display.inputInvalid && (display.hit > 0 || detail.tokens > 0)) {
@@ -223,16 +250,16 @@ function usageDetails(acc: Record<string, number>, display: DisplayInputUsage): 
         // multi-step turns (e.g. cold first step omitting cache fields, or legacy
         // Anthropic frames whose cacheMissTokens only recorded cache creation).
         detail.tokens = Math.max(0, promptTokens - display.hit)
-        detail.title = '未命中缓存的输入（累计输入减去缓存命中），归入累计输入 Prompt；不重复计入合计。'
+        detail.title = t('conversation.s2.usage.cacheMissDerivedNote')
       } else if (detail.tokens > 0) {
-        detail.title = '部分调用未报告完整输入总量；此处保留供应商已报告的缓存未命中统计，不重复计入总用量。'
+        detail.title = t('conversation.s2.usage.cacheMissPartialInputNote')
       }
     } else if (row.group === 'input' && row.child) {
-      detail.title = '本地估算后分摊，非供应商逐类统计；不重复计入合计。'
+      detail.title = t('conversation.s2.usage.localEstimateNote')
     }
     return detail
   }).filter(row => row.tokens > 0 || (reportedHit > 0 &&
-    (row.label === '缓存命中' || (inputKnown && row.label === '累计输入 Prompt'))))
+    (row.kind === 'cache_hit' || (inputKnown && row.kind === 'prompt_input'))))
 }
 
 /**
@@ -305,17 +332,18 @@ export function sumUsage(messages: ChatMessage[]): UsageTotal {
   if (children.count > 0) {
     if (!completeDetails || acc.promptTokens === undefined || acc.completionTokens === undefined ||
       (acc.promptTokens + acc.completionTokens) !== total) {
-      detail.unshift({ label: '主代理自身', group: 'input', tokens: total, subtotal: true,
-        title: '主代理用量小计，输入明细可能未完整报告，不重复计入总用量。' })
+      detail.unshift({ label: t('conversation.s2.usage.parentSelf'), group: 'input', tokens: total, subtotal: true,
+        title: t('conversation.s2.usage.parentSubtotalTitle') })
     }
     detail.push({
-      label: '子代理（已知用量）',
+      kind: 'subagent_summary',
+      label: t('conversation.s2.usage.subagentKnown'),
       group: 'subagent',
       tokens: children.total,
       title: children.title,
       ...(children.breakdown.length ? { breakdown: children.breakdown } : {})
     })
-    if (children.unknown > 0) detail.push({ label: `子代理用量缺失（${children.unknown} 个）`, group: 'subagent', tokens: 0, unknown: true })
+    if (children.unknown > 0) detail.push({ kind: 'subagent_unknown', label: t('conversation.s2.usage.subagentMissingCount', { count: children.unknown }), group: 'subagent', tokens: 0, unknown: true })
     if (children.finishedAt && (endedAt === undefined || children.finishedAt > endedAt)) endedAt = children.finishedAt
   }
 
@@ -412,18 +440,18 @@ export function summarizeSubagentUsage(
   const inputComplete = effectiveCount > 0 && inputCount === effectiveCount
   const outputComplete = effectiveCount > 0 && outputCount === effectiveCount
   const totalBasis: { tokens: number | null; label: string } = effectiveUnknown === 0
-    ? { tokens: effectiveTotal, label: '子代理用量' }
+    ? { tokens: effectiveTotal, label: t('conversation.s2.usage.subagentUsage') }
     : effectiveTotal > 0
-      ? { tokens: effectiveTotal, label: '子代理已知用量' }
-      : { tokens: null, label: '子代理用量' }
+      ? { tokens: effectiveTotal, label: t('conversation.s2.usage.subagentKnownUsage') }
+      : { tokens: null, label: t('conversation.s2.usage.subagentUsage') }
 
   const breakdown: UsageDetailBreakdownItem[] = []
   if (inputCount > 0 && (inputTokens > 0 || outputTokens > 0 || cacheReadTokens > 0)) {
     const shareOf: { tokens: number | null; label: string } = inputComplete
       ? totalBasis
-      : { tokens: null, label: '子代理用量' }
+      : { tokens: null, label: t('conversation.s2.usage.subagentUsage') }
     breakdown.push({
-      label: '输入 Input',
+      label: t('conversation.s2.usage.inputLabel'),
       group: 'input',
       tokens: inputTokens,
       shareOf
@@ -431,33 +459,33 @@ export function summarizeSubagentUsage(
   }
   if (cacheReadCount > 0 && cacheReadTokens > 0) {
     const shareOf: { tokens: number | null; label: string } = inputComplete
-      ? { tokens: inputTokens, label: '子代理输入' }
-      : { tokens: null, label: '子代理输入' }
+      ? { tokens: inputTokens, label: t('conversation.s2.usage.subagentInput') }
+      : { tokens: null, label: t('conversation.s2.usage.subagentInput') }
     breakdown.push({
-      label: '缓存命中',
+      label: t('conversation.s2.usage.cacheHit'),
       group: 'cache',
       tokens: cacheReadTokens,
       child: inputCount > 0,
       shareOf,
-      ...(cacheCapped ? { title: '按各子代理输入上限展示，不重复计入子代理输入。' } : {})
+      ...(cacheCapped ? { title: t('conversation.s2.usage.subagentCacheCappedNote') } : {})
     })
     if (inputComplete && inputTokens > cacheReadTokens) {
       breakdown.push({
-        label: '缓存未命中',
+        label: t('conversation.s2.usage.cacheMiss'),
         group: 'input',
         tokens: inputTokens - cacheReadTokens,
         child: inputCount > 0,
-        shareOf: { tokens: inputTokens, label: '子代理输入' },
-        title: '未命中缓存的子代理输入（子代理输入减去缓存命中），不重复计入子代理输入。'
+        shareOf: { tokens: inputTokens, label: t('conversation.s2.usage.subagentInput') },
+        title: t('conversation.s2.usage.subagentCacheMissNote')
       })
     }
   }
   if (outputCount > 0 && (outputTokens > 0 || inputTokens > 0)) {
     const shareOf: { tokens: number | null; label: string } = outputComplete
       ? totalBasis
-      : { tokens: null, label: '子代理用量' }
+      : { tokens: null, label: t('conversation.s2.usage.subagentUsage') }
     breakdown.push({
-      label: '输出 Output',
+      label: t('conversation.s2.usage.outputLabel'),
       group: 'output',
       tokens: outputTokens,
       shareOf
@@ -467,9 +495,10 @@ export function summarizeSubagentUsage(
     (inputCount > 0 && inputCount < effectiveCount) ||
     (outputCount > 0 && outputCount < effectiveCount)
   )
+  const baseNote = getSubagentUsageNote()
   const title = partialBreakdown
-    ? `${SUBAGENT_USAGE_NOTE}部分子代理未上报拆分明细，以下仅展示已上报部分。`
-    : SUBAGENT_USAGE_NOTE
+    ? t('conversation.s2.usage.subagentPartialBreakdownNote', { base: baseNote })
+    : baseNote
   return { total, unknown, count, finishedAt, breakdown, partialBreakdown, title }
 }
 
@@ -620,19 +649,19 @@ export function formatVisibleElapsedDuration(ms?: number): string | null {
  */
 export function formatElapsedDuration(ms?: number): string | null {
   if (ms === undefined || !Number.isFinite(ms) || ms < 0) return null
-  if (ms < 1000) return '<1秒'
+  if (ms < 1000) return t('conversation.s2.usage.durationUnderOneSec')
   const totalSeconds = Math.round(ms / 1000)
   const pad = (value: number): string => String(value).padStart(2, '0')
-  if (totalSeconds < 60) return `${totalSeconds}秒`
+  if (totalSeconds < 60) return t('conversation.s2.usage.durationSeconds', { seconds: totalSeconds })
   const seconds = totalSeconds % 60
   const totalMinutes = Math.floor(totalSeconds / 60)
-  if (totalMinutes < 60) return `${pad(totalMinutes)}分${pad(seconds)}秒`
+  if (totalMinutes < 60) return t('conversation.s2.usage.durationMinutesSeconds', { minutes: pad(totalMinutes), seconds: pad(seconds) })
   const minutes = totalMinutes % 60
   const totalHours = Math.floor(totalMinutes / 60)
-  if (totalHours < 24) return `${pad(totalHours)}时${pad(minutes)}分${pad(seconds)}秒`
+  if (totalHours < 24) return t('conversation.s2.usage.durationHoursMinutesSeconds', { hours: pad(totalHours), minutes: pad(minutes), seconds: pad(seconds) })
   const hours = totalHours % 24
   const days = Math.floor(totalHours / 24)
-  return `${days}天${pad(hours)}时${pad(minutes)}分${pad(seconds)}秒`
+  return t('conversation.s2.usage.durationDaysHoursMinutesSeconds', { days, hours: pad(hours), minutes: pad(minutes), seconds: pad(seconds) })
 }
 
 /** 把毫秒格式化成「2026-09-26 14:05:33」这类本地时间戳；无效值返回 null */

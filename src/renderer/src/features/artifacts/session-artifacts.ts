@@ -190,26 +190,51 @@ export function artifactSelectionAvailable(sessionId: string, log: unknown, sele
     (!selection.changeId || change.id === selection.changeId))
 }
 
-function sameArtifactField(previous: unknown, next: unknown): boolean {
-  if (Object.is(previous, next)) return true
-  if (!Array.isArray(previous) || !Array.isArray(next) || previous.length !== next.length) return false
-  const keys = Reflect.ownKeys(previous)
-  if (keys.length !== Reflect.ownKeys(next).length) return false
-  return keys.every(key => {
-    if (!Object.prototype.hasOwnProperty.call(next, key)) return false
-    const before: unknown = Reflect.get(previous, key)
-    const after: unknown = Reflect.get(next, key)
-    // Wire arrays contain scalar IDs. Unknown structured metadata must not be
-    // treated as unchanged just because its shallow shape looks familiar.
-    return (before === null || typeof before !== 'object' && typeof before !== 'function') && Object.is(before, after)
-  })
+function isPlainArtifactObject(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const proto = Object.getPrototypeOf(value)
+  return proto === Object.prototype || proto === null
 }
 
-function sameArtifactChange(previous: EngineFileChange, next: EngineFileChange): boolean {
+function sameArtifactField(previous: unknown, next: unknown, depth = 0): boolean {
+  if (Object.is(previous, next)) return true
+  if (depth > 4) return false
+  if (Array.isArray(previous) && Array.isArray(next)) {
+    if (previous.length !== next.length) return false
+    const keys = Reflect.ownKeys(previous)
+    if (keys.length !== Reflect.ownKeys(next).length) return false
+    return keys.every(key =>
+      Object.prototype.hasOwnProperty.call(next, key) &&
+      sameArtifactField(Reflect.get(previous, key), Reflect.get(next, key), depth + 1))
+  }
+  if (isPlainArtifactObject(previous) && isPlainArtifactObject(next)) {
+    const keys = Reflect.ownKeys(previous)
+    if (keys.length !== Reflect.ownKeys(next).length) return false
+    return keys.every(key =>
+      Object.prototype.hasOwnProperty.call(next, key) &&
+      sameArtifactField(Reflect.get(previous, key), Reflect.get(next, key), depth + 1))
+  }
+  return false
+}
+
+export function sameArtifactChange(previous: EngineFileChange, next: EngineFileChange): boolean {
   if (previous === next) return true
   const keys = Reflect.ownKeys(previous)
   return keys.length === Reflect.ownKeys(next).length && keys.every(key =>
     Object.prototype.hasOwnProperty.call(next, key) && sameArtifactField(Reflect.get(previous, key), Reflect.get(next, key)))
+}
+
+/** Stable identity for an open diff viewport: extending the same continuous turn/net
+ * segment updates in place without resetting scroll, while switching file, scope,
+ * turn, discontinuous segment or explicit operation mounts a fresh viewport. */
+export function artifactDiffViewKey(
+  turnScope: SessionArtifactTurnScope,
+  fileKey: string,
+  view: SessionArtifactView,
+): string {
+  if (view.scope === 'operation') return `operation:${view.change.id}`
+  const firstId = view.change.changeIds?.[0] ?? view.change.id
+  return JSON.stringify([view.scope, artifactTurnScopeKey(turnScope), fileKey, firstId])
 }
 
 /** Polls often return identical JSON with new identities. Preserve the previous

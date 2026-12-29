@@ -1,6 +1,6 @@
 /** Exact Cron claim/root/reader joins with controlled barriers and real SQLite state. No HTTP provider/model calls. */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { CronScheduler } from '../cron-scheduler.js'
+import { CronScheduler, MAX_RETAINED_CRON_FAILURES } from '../cron-scheduler.js'
 import { cronDispatchBody, stopCronOwnedRun } from '../cron-dispatch.js'
 import { cronFixture } from './cron-v2-fixture.js'
 import type { CronAutomationRun } from '../../storage/cron/runs.js'
@@ -73,8 +73,72 @@ describe('owned Cron shutdown', () => {
   it('retains a rejected tick in the shutdown result and cannot silently restart', async () => {
     const value=scheduler({reconcile:async()=>{throw new Error('Synthetic claim source failed')}})
     await expect(value.checkAndRun()).rejects.toThrow('claim source failed')
+    expect(value.hasActivity()).toBe(true)
     await expect(value.stop()).rejects.toThrow('CRON_STOP_CLEANUP_UNKNOWN')
     expect(()=>value.start()).toThrow('cannot restart')
+  })
+
+  it('keeps pure read failures non-sticky so hasActivity, stop and restart recover', async () => {
+    let shouldFail = true
+    const value = scheduler({
+      reconcile: async () => {},
+      store: {
+        listEnabled: async () => {
+          if (shouldFail) throw new Error('SQLITE_BUSY: transient read lock')
+          return []
+        },
+      },
+    })
+    await expect(value.checkAndRun()).rejects.toThrow('transient read lock')
+    expect(value.hasActivity()).toBe(false)
+
+    shouldFail = false
+    await expect(value.checkAndRun()).resolves.toBeUndefined()
+    expect(value.hasActivity()).toBe(false)
+    await expect(value.stop()).resolves.toBeUndefined()
+    expect(() => value.start()).not.toThrow()
+    await expect(value.stop()).resolves.toBeUndefined()
+  })
+
+  it('allows clean shutdown when an in-flight pure read fails during stop', async () => {
+    const entered = barrier(), release = barrier()
+    const value = scheduler({
+      reconcile: async () => {},
+      store: {
+        listEnabled: async () => {
+          entered.release()
+          await release.promise
+          throw new Error('SQLITE_BUSY: read interrupted during stop')
+        },
+      },
+    })
+    const tick = value.checkAndRun()
+    await entered.promise
+    const stopping = value.stop()
+    release.release()
+    await expect(tick).rejects.toThrow('read interrupted during stop')
+    await expect(stopping).resolves.toBeUndefined()
+  })
+
+  it('bounds retained critical failures while preserving sticky shutdown protection', async () => {
+    let count = 0
+    const value = scheduler({
+      reconcile: async () => { throw new Error(`Synthetic critical failure #${++count}`) },
+    })
+    const total = MAX_RETAINED_CRON_FAILURES + 5
+    for (let i = 0; i < total; i++) {
+      await expect(value.checkAndRun()).rejects.toThrow(`Synthetic critical failure #${i + 1}`)
+    }
+    expect(value.hasActivity()).toBe(true)
+    let stopError: unknown
+    try { await value.stop() } catch (error) { stopError = error }
+    expect(stopError).toBeInstanceOf(AggregateError)
+    const agg = stopError as AggregateError
+    expect(agg.message).toBe('CRON_STOP_CLEANUP_UNKNOWN')
+    // 1 omitted-count summary + MAX_RETAINED_CRON_FAILURES latest critical errors.
+    expect(agg.errors).toHaveLength(MAX_RETAINED_CRON_FAILURES + 1)
+    expect(String(agg.errors[0])).toContain('Omitted 5 earlier Cron scheduler failure(s)')
+    expect(String(agg.errors[agg.errors.length - 1])).toContain(`Synthetic critical failure #${total}`)
   })
 
   it('stopping an old terminal automation cannot cancel the later manual root in its reused session', async () => {

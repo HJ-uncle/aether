@@ -214,8 +214,8 @@ test('菜单、Toast、窄屏抽屉全部直接叠加在活 <webview> 上且零�
   await expect(scrim).toBeVisible({ timeout: 5000 })
   await expect(frame).toHaveCSS('visibility', 'visible')
 
-  // 点击“工作台”切离浏览器页，使 <webview> 进入隐藏停靠态
-  await page.locator('.work-navigation__item', { hasText: '工作台' }).first().click()
+  // 点击“新任务”切离浏览器页，使 <webview> 进入隐藏停靠态
+  await page.locator('.work-sidebar').getByRole('button', { name: '新任务', exact: true }).click()
   await expect(frame).toHaveCSS('visibility', 'hidden', { timeout: 5000 })
 
   // 6. 在隐藏停靠态调用截屏接口，验证 paint-lease（opacity: 0.001）正常返回非空真实 PNG

@@ -1,3 +1,4 @@
+import { t } from '@renderer/core/i18n'
 import { isPluginToolkitId, isToolkitNameQuery, type SessionToolkit } from '@shared/toolkits'
 
 export type ResourceKind = 'skill' | 'mcp' | 'toolkit' | 'kb' | 'plugin-command'
@@ -19,11 +20,11 @@ export interface ResourceGroup {
 }
 
 export const RESOURCE_GROUPS: ReadonlyArray<{ kind: ResourceKind; label: string }> = [
-  { kind: 'skill', label: '技能' },
-  { kind: 'mcp', label: '外部服务（MCP）' },
-  { kind: 'toolkit', label: '工具包与插件' },
-  { kind: 'plugin-command', label: '插件命令' },
-  { kind: 'kb', label: '知识库' }
+  { kind: 'skill', get label() { return t('conversation.s2.picker.group.skill') } },
+  { kind: 'mcp', get label() { return t('conversation.s2.picker.group.mcp') } },
+  { kind: 'toolkit', get label() { return t('conversation.s2.picker.group.toolkit') } },
+  { kind: 'plugin-command', get label() { return t('conversation.s2.picker.group.pluginCommand') } },
+  { kind: 'kb', get label() { return t('conversation.s2.picker.group.kb') } }
 ]
 
 const CATEGORY_QUERY_RE = /^(skill|skills|技能|mcp|外部服务|toolkit|toolkits|工具包|plugin|plugins|插件|command|commands|cmd|命令|kb|knowledge|知识库)(?:(?::|\s+)(.*))?$/
@@ -50,10 +51,10 @@ export function buildToolkitResourceItems(toolkits: readonly SessionToolkit[], s
     kind: 'toolkit',
     id: toolkit.id,
     label: toolkit.name,
-    description: selectionReady ? (toolkit.reason || toolkit.description) : '正在读取会话工具包选择…',
+    description: selectionReady ? (toolkit.reason || toolkit.description) : t('conversation.s2.picker.loadingToolkitSelection'),
     toolkitSource,
     available: toolkit.available && selectionReady,
-    reason: selectionReady ? toolkit.reason : '正在读取会话工具包选择…'
+    reason: selectionReady ? toolkit.reason : t('conversation.s2.picker.loadingToolkitSelection')
   })
   const builtin = toolkits.filter(item => !isPluginToolkitId(item.id)).map(item => mapRow(item, 'builtin'))
   const plugins = toolkits.filter(item => isPluginToolkitId(item.id)).map(item => mapRow(item, 'plugin'))
@@ -148,6 +149,6 @@ export function filterExplicitMentionToolkits(
       name: toolkit.name,
       description: toolkit.description,
       available: toolkit.available && selectionReady,
-      reason: selectionReady ? toolkit.reason : '正在读取会话工具包选择…'
+      reason: selectionReady ? toolkit.reason : t('conversation.s2.picker.loadingToolkitSelection')
     }))
 }

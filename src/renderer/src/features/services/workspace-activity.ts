@@ -12,6 +12,7 @@ import { buildServiceItems, getHistoryServiceItems, getSessionServiceItems, type
 import { getActivityHistory, rememberServiceHistory, subscribeActivityHistory } from './activity-history'
 import { useServiceTrayContext } from './tray-context'
 import { useWorkbenchVisible } from '@renderer/core/platform/workbench-visibility'
+import { useT } from '@renderer/core/i18n'
 
 export type WorkspaceActivityKind = 'subagent' | 'terminal' | 'git' | 'service'
 
@@ -99,6 +100,7 @@ export function useWorkspaceActivity(sessionId: string | null): {
   activities: readonly WorkspaceActivityItem[]
   history: readonly WorkspaceActivityItem[]
 } {
+  const t = useT()
   const { ready } = useApp()
   const visible = useWorkbenchVisible()
   const tray = useServiceTrayContext()
@@ -163,8 +165,8 @@ export function useWorkspaceActivity(sessionId: string | null): {
       id: `subagent:${group.key}`,
       kind: 'subagent',
       label: group.label,
-      detail: stats.latestTool ? `正在${toolDisplayName(stats.latestTool.name)}` : '正在执行任务',
-      statusLabel: formatSessionSubagentDuration(stats.durationMs) ?? '进行中',
+      detail: stats.latestTool ? t('services.subagentRunningTool', { tool: toolDisplayName(stats.latestTool.name) }) : t('services.subagentRunningTask'),
+      statusLabel: formatSessionSubagentDuration(stats.durationMs) ?? t('status.inProgress'),
       icon: sessionSubagentIcon(group.latest),
       updatedAt: stats.updatedAt ?? stats.startedAt ?? Date.now(),
       open: tray.onOpenSubagents
@@ -177,7 +179,7 @@ export function useWorkspaceActivity(sessionId: string | null): {
     kind: 'git',
     label: git.label,
     detail: git.detail,
-    statusLabel: git.statusLabel ?? '进行中',
+    statusLabel: git.statusLabel ?? t('status.inProgress'),
     icon: 'git',
     updatedAt: git.updatedAt,
     open: tray.onOpenGit

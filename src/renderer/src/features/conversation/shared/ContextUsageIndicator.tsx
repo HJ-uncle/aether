@@ -9,6 +9,7 @@ import {
   type JSX
 } from 'react'
 import { createPortal } from 'react-dom'
+import { useT } from '@renderer/core/i18n'
 import type { RootRunCompaction } from '@shared/root-run'
 import { getEngineSource, subscribeEngineSource } from '@renderer/core/engine/source'
 import { useMotionPresence, useMotionValue } from '@renderer/ui/MotionPresence'
@@ -42,6 +43,7 @@ export function ContextUsageIndicator({
   compaction?: RootRunCompaction
   streaming: boolean
 }): JSX.Element {
+  const t = useT()
   const source = useSyncExternalStore(subscribeEngineSource, getEngineSource)
   const [hoverAnchor, setHoverAnchor] = useState<ContextRingAnchor | null>(
     null
@@ -116,39 +118,34 @@ export function ContextUsageIndicator({
       ? requestEstimate
       : undefined
   const status = busy
-    ? '正在自动压缩上下文' +
-      (compaction?.beforeTokens !== undefined &&
+    ? compaction?.beforeTokens !== undefined &&
       Number.isFinite(compaction.beforeTokens) &&
       compaction.beforeTokens >= 0
-        ? '（历史估算 ' + formatTokens(compaction.beforeTokens) + '）'
-        : '')
+      ? t('conversation.s1.contextUsage.compactingWithBefore', { before: formatTokens(compaction.beforeTokens) })
+      : t('conversation.s1.contextUsage.compacting')
     : phase === 'succeeded'
-      ? '自动压缩完成' +
-        (compaction?.beforeTokens !== undefined && compaction.afterTokens !== undefined
-          ? '（历史估算 ' +
-            formatTokens(compaction.beforeTokens) +
-            ' → ' +
-            formatTokens(compaction.afterTokens) +
-            '）'
-          : '')
+      ? compaction?.beforeTokens !== undefined && compaction.afterTokens !== undefined
+        ? t('conversation.s1.contextUsage.compactedWithRange', {
+            before: formatTokens(compaction.beforeTokens),
+            after: formatTokens(compaction.afterTokens)
+          })
+        : t('conversation.s1.contextUsage.compacted')
       : phase === 'failed'
-        ? '自动压缩失败' + (compaction?.error ? '：' + compaction.error : '')
+        ? compaction?.error
+          ? t('conversation.s1.contextUsage.compactFailedWithError', { error: compaction.error })
+          : t('conversation.s1.contextUsage.compactFailed')
         : undefined
   const title =
     status ??
     (usageKnown
-      ? '上下文用量 ' +
-        precisePercent +
-        '%（最近一次模型请求 ' +
-        formatTokens(used) +
-        ' / ' +
-        formatTokens(limit) +
-        '；' +
-        used.toLocaleString('en-US') +
-        ' / ' +
-        limit.toLocaleString('en-US') +
-        ' tokens）'
-      : '上下文用量尚未确认')
+      ? t('conversation.s1.contextUsage.usageSummary', {
+          percent: precisePercent,
+          usedFormatted: formatTokens(used),
+          limitFormatted: formatTokens(limit),
+          usedExact: used.toLocaleString('en-US'),
+          limitExact: limit.toLocaleString('en-US')
+        })
+      : t('conversation.s1.contextUsage.usageUnknown'))
   return (
     <>
       <div
@@ -277,6 +274,7 @@ function ContextRingCard({
   active,
   motionProps
 }: ContextRingCardProps): JSX.Element {
+  const t = useT()
   const cardRef = useRef<HTMLDivElement>(null)
   const percent = ((Math.min(used, limit) * 100) / limit).toFixed(1)
 
@@ -352,10 +350,10 @@ function ContextRingCard({
       style={{ pointerEvents: 'none', visibility: 'hidden' }}
     >
       <div className="ctx-card__header">
-        <span>当前上下文</span>
+        <span>{t('conversation.s1.contextUsage.currentContext')}</span>
         <span className="ctx-card__percent">
           {compactionPhase === 'running' ? (
-            '压缩中…'
+            t('conversation.s1.contextUsage.compactingShort')
           ) : usageKnown ? (
             <>
               <RollingContextNumber
@@ -374,22 +372,22 @@ function ContextRingCard({
       <div className="ctx-card__tokens">
         <span className="ctx-card__tokens-value">
           {usageKnown ? <RollingContextNumber value={used} formatted={formatTokens(used)}
-            reduced={reducedMotion} testId="context-used-compact-number" /> : '尚未确认'}
+            reduced={reducedMotion} testId="context-used-compact-number" /> : t('conversation.s1.contextUsage.unconfirmed')}
           <span className="ctx-card__separator"> / </span>{formatTokens(limit)}
         </span>
-        <span className="ctx-card__tokens-label">使用 / 上限</span>
+        <span className="ctx-card__tokens-label">{t('conversation.s1.contextUsage.usedOverLimit')}</span>
       </div>
       <div className="ctx-card__exact-tokens">
         {usageKnown ? <RollingContextNumber value={used} formatted={used.toLocaleString('en-US')}
-          reduced={reducedMotion} testId="context-used-number" /> : '尚未确认'}
+          reduced={reducedMotion} testId="context-used-number" /> : t('conversation.s1.contextUsage.unconfirmed')}
         {' / '}{limit.toLocaleString('en-US')} tokens
       </div>
       {compactionPhase === 'running' ? (
         <div
           className="ctx-card__bar ctx-card__bar--compacting"
           role="progressbar"
-          aria-label="自动压缩上下文"
-          aria-valuetext="正在自动压缩"
+          aria-label={t('conversation.s1.contextUsage.autoCompactAria')}
+          aria-valuetext={t('conversation.s1.contextUsage.autoCompactingValueText')}
           data-reduced-motion={reducedMotion}
         />
       ) : (
@@ -402,18 +400,21 @@ function ContextRingCard({
               {status}
             </span>
           ) : streaming ? (
-            '生成中 · 按需自动压缩'
+            t('conversation.s1.contextUsage.generatingAutoCompact')
           ) : (
-            '按需自动压缩 · 非累计计费用量'
+            t('conversation.s1.contextUsage.autoCompactNonBilling')
           )}
         </div>
         {requestEstimate !== undefined ? (
           <p className="ctx-card__hint ctx-card__estimate-hint" data-testid="context-request-estimate">
-            本轮请求估算 {formatTokens(requestEstimate)}（{requestEstimate.toLocaleString('en-US')} tokens）
+            {t('conversation.s1.contextUsage.requestEstimate', {
+              formatted: formatTokens(requestEstimate),
+              exact: requestEstimate.toLocaleString('en-US')
+            })}
           </p>
         ) : null}
         {status || streaming ? <p className="ctx-card__hint ctx-card__billing-hint">
-          单次请求占用 · 非累计计费用量
+          {t('conversation.s1.contextUsage.singleRequestNonBilling')}
         </p> : null}
       </div>
     </div>,

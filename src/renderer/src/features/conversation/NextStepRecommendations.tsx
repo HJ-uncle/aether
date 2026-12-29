@@ -1,4 +1,5 @@
 import { memo, useMemo, type CSSProperties, type JSX } from 'react'
+import { useT } from '@renderer/core/i18n'
 import { Icon } from '@renderer/ui/icons'
 import { useMotionPresence, useMotionValue } from '@renderer/ui/MotionPresence'
 import { useHoverDetail } from '@renderer/ui/useHoverDetail'
@@ -21,6 +22,7 @@ export const NextStepRecommendationRow = memo(function NextStepRecommendationRow
   onSend: (item: NextStepRecommendation) => void
   onEdit: (item: NextStepRecommendation) => void
 }): JSX.Element {
+  const t = useT()
   const paragraphs = useMemo(() => formatRecommendationDetail(item.userMessage), [item.userMessage])
   const { triggerProps, tooltip } = useHoverDetail<HTMLDivElement>({
     enabled: true,
@@ -30,10 +32,10 @@ export const NextStepRecommendationRow = memo(function NextStepRecommendationRow
     openDelay: 260,
     gap: 12,
     panelClassName: 'next-step-preview-panel',
-    label: '将发送的内容',
+    label: t('conversation.core.nextStep.previewHeading'),
     content: (
       <div className="next-step-preview">
-        <div className="next-step-preview__heading">将发送的内容</div>
+        <div className="next-step-preview__heading">{t('conversation.core.nextStep.previewHeading')}</div>
         <div className="next-step-preview__body">
           {paragraphs.map((paragraph, paragraphIndex) => (
             <p key={paragraphIndex} className="next-step-preview__paragraph">{paragraph}</p>
@@ -57,13 +59,13 @@ export const NextStepRecommendationRow = memo(function NextStepRecommendationRow
           <span className="next-step-row__chevron" aria-hidden="true">
             <Icon name="chevron-right" size={14} />
           </span>
-          <div className="next-step-row__actions" role="group" aria-label="建议操作">
+          <div className="next-step-row__actions" role="group" aria-label={t('conversation.core.nextStep.actionsAria')}>
             <button
               type="button"
               className="next-step-row__action next-step-row__action--edit"
               disabled={disabled}
-              title="填入输入框编辑"
-              aria-label={`编辑后发送：${item.label}`}
+              title={t('conversation.core.nextStep.editTitle')}
+              aria-label={t('conversation.core.nextStep.editAria', { label: item.label })}
               data-next-step-edit={item.id}
               onClick={() => onEdit(item)}
             >
@@ -73,8 +75,8 @@ export const NextStepRecommendationRow = memo(function NextStepRecommendationRow
               type="button"
               className="next-step-row__action next-step-row__action--send"
               disabled={disabled}
-              title="直接发送"
-              aria-label={`直接发送：${item.label}`}
+              title={t('conversation.core.nextStep.sendTitle')}
+              aria-label={t('conversation.core.nextStep.sendAria', { label: item.label })}
               data-next-step-send={item.id}
               onClick={() => onSend(item)}
             >
@@ -103,6 +105,7 @@ export const NextStepRecommendations = memo(function NextStepRecommendations({
   onRetry: () => void
   onGenerateManual?: () => void
 }): JSX.Element | null {
+  const t = useT()
   const activeVisible =
     (snapshot.phase === 'pending' && snapshot.loadingVisible) ||
     snapshot.phase === 'error' ||
@@ -122,7 +125,7 @@ export const NextStepRecommendations = memo(function NextStepRecommendations({
     <section
       {...presence.motionProps}
       className="next-step-recommendations"
-      aria-label="下一步建议"
+      aria-label={t('conversation.core.nextStep.sectionAria')}
       data-next-step-recommendations={activeVisible && isReady ? 'true' : undefined}
       data-next-step-phase={displaySnapshot.phase}
     >
@@ -141,18 +144,18 @@ export const NextStepRecommendations = memo(function NextStepRecommendations({
                   type="button"
                   className="next-step-status__retry"
                   disabled={disabled || !activeVisible}
-                  title="重新生成下一步建议"
-                  aria-label="重新生成下一步建议"
+                  title={t('conversation.core.nextStep.regenerateTitle')}
+                  aria-label={t('conversation.core.nextStep.regenerateTitle')}
                   data-next-step-retry="true"
                   onClick={onRetry}
                 >
-                  <span>重试</span>
+                  <span>{t('conversation.core.nextStep.retry')}</span>
                 </button> : isEmpty && onGenerateManual ? <button
                   type="button"
                   className="next-step-status__suggest"
                   disabled={disabled || !activeVisible}
-                  title="生成 AI 建议"
-                  aria-label="生成 AI 建议"
+                  title={t('conversation.core.nextStep.generateAiSuggestions')}
+                  aria-label={t('conversation.core.nextStep.generateAiSuggestions')}
                   data-next-step-suggest="true"
                   onClick={onGenerateManual}
                 >
@@ -169,9 +172,9 @@ export const NextStepRecommendations = memo(function NextStepRecommendations({
               >
                 <Icon name="sparkles" size={12} />
                 {isLoading ? (
-                  <span key="loading" className="next-step-status__shimmer">整理后续建议…</span>
+                  <span key="loading" className="next-step-status__shimmer">{t('conversation.core.nextStep.loading')}</span>
                 ) : (
-                  <span key="ready" className="next-step-recommendations__label-text">下一步建议（悬停查看完整提示词）</span>
+                  <span key="ready" className="next-step-recommendations__label-text">{t('conversation.core.nextStep.readyHeading')}</span>
                 )}
               </div>
             )}

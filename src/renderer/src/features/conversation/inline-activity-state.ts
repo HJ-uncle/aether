@@ -1,4 +1,5 @@
 import type { ToolActivity } from '@renderer/core/engine/useChat'
+import { t } from '@renderer/core/i18n'
 import { commandToolState } from '@renderer/core/engine/command-job-state'
 import { runToolState, toolStatusLabel } from '@renderer/core/engine/subagent-state'
 import { toolDisplayName } from '@renderer/core/engine/tool-labels'
@@ -25,9 +26,14 @@ export function sessionActivitySummary(tools: readonly ToolActivity[], workspace
   const state = sessionActivityState(current)
   const done = tools.filter(tool => sessionActivityState(tool) === 'done').length
   const action = toolDisplayName(current.name)
+  const statusLabel = sessionToolFeedback(current, state)?.label ?? toolStatusLabel(current)
   const label = done === tools.length
-    ? tools.length === 1 ? `已完成 · ${action}` : `已完成 ${done} 项操作 · ${action}`
-    : `${sessionToolFeedback(current, state)?.label ?? toolStatusLabel(current)} · ${action}${tools.length > 1 ? ` · ${done}/${tools.length} 已完成` : ''}`
+    ? tools.length === 1
+      ? t('conversation.core.inlineActivity.doneSingle', { action })
+      : t('conversation.core.inlineActivity.doneMultiple', { done, action })
+    : tools.length > 1
+      ? t('conversation.core.inlineActivity.progressMultiple', { status: statusLabel, action, done, total: tools.length })
+      : t('conversation.core.inlineActivity.progressSingle', { status: statusLabel, action })
   return { tool: current, state, label, target: sessionToolTarget(current, workspacePath) }
 }
 

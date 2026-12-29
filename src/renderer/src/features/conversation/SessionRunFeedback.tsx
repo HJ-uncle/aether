@@ -1,4 +1,5 @@
 import { createContext, use, useEffect, useState, type JSX, type ReactNode } from 'react'
+import { t, useT } from '@renderer/core/i18n'
 import { commandAwaitingLaunch } from '@renderer/core/engine/command-job-state'
 import { isSupersededRunningTool } from '@renderer/core/engine/chat-timeline'
 import { isVisibleToolActivity } from '@renderer/core/engine/task-plan'
@@ -7,15 +8,15 @@ import type { ToolActivity } from '@renderer/core/engine/useChat'
 import { sessionSubagentName } from '../collaboration/subagents'
 import { sessionDependencyProgress } from '../sessions/dependency-progress'
 import type { SessionController } from '../sessions/session-presentation'
-import { SESSION_THINKING_LABEL, sessionMessageThinking, sessionToolTarget } from './message-timeline'
+import { sessionMessageThinking, sessionThinkingLabel, sessionToolTarget } from './message-timeline'
 import { sessionMessageRunning } from './tool-presentation'
 import { sessionWaitingStatus } from './waiting-status'
 
 export function toolFeedback(tool: ToolActivity, workspacePath?: string | null) {
   const name = tool.name === 'subagent' || tool.subagent || tool.subagentRef ? sessionSubagentName(tool) : undefined
   return {
-    phase: 'tool' as const, toolId: tool.id, label: commandAwaitingLaunch(tool) ? '等待启动…' : `${name ?? toolDisplayName(tool.name)}…`,
-    detail: sessionToolTarget(tool, workspacePath) || '正在执行操作。',
+    phase: 'tool' as const, toolId: tool.id, label: commandAwaitingLaunch(tool) ? t('conversation.core.runFeedback.awaitingLaunch') : `${name ?? toolDisplayName(tool.name)}…`,
+    detail: sessionToolTarget(tool, workspacePath) || t('conversation.core.runFeedback.executingAction'),
     fullTarget: sessionToolTarget(tool, undefined, true), subagent: Boolean(name)
   }
 }
@@ -47,11 +48,11 @@ function runFeedback(controller: SessionController, pendingCount: number) {
   const isSourceWaitOnly = pendingSourceWait > 0 && !pendingAsk && !pendingPermission
 
   function resolveStage(): Stage {
-    if (controller.stopping) return { phase: 'stopping', label: '正在停止任务…' }
-    if (controller.launching) return { phase: 'preparing', label: '正在准备任务…' }
-    if (waiting) return { phase: 'waiting', icon: waitingStatus.icon, label: pendingCount > 1 ? `待处理 ${pendingCount} 项` : waitingStatus.label }
-    if (current?.run?.compaction?.phase === 'running') return { phase: 'compacting', label: '正在整理对话…' }
-    if (current?.capacityRetry) return { phase: 'retrying', label: `模型服务繁忙，正在重试（${current.capacityRetry}/3）` }
+    if (controller.stopping) return { phase: 'stopping', label: t('conversation.core.runFeedback.stopping') }
+    if (controller.launching) return { phase: 'preparing', label: t('conversation.core.runFeedback.preparing') }
+    if (waiting) return { phase: 'waiting', icon: waitingStatus.icon, label: pendingCount > 1 ? t('conversation.core.runFeedback.pendingMultiple', { count: pendingCount }) : waitingStatus.label }
+    if (current?.run?.compaction?.phase === 'running') return { phase: 'compacting', label: t('conversation.core.runFeedback.compacting') }
+    if (current?.capacityRetry) return { phase: 'retrying', label: t('conversation.core.runFeedback.capacityRetry', { attempt: current.capacityRetry }) }
     const dependency = sessionDependencyProgress(current?.run)
     if (dependency) return { phase: 'waiting_children', ...dependency }
     let pendingCommand: ToolActivity | undefined
@@ -65,12 +66,12 @@ function runFeedback(controller: SessionController, pendingCount: number) {
     })
     if (running) return toolFeedback(running, controller.workspacePath)
     if (pendingCommand) return toolFeedback(pendingCommand, controller.workspacePath)
-    if (current && sessionMessageThinking(current)) return { phase: 'thinking', label: SESSION_THINKING_LABEL }
+    if (current && sessionMessageThinking(current)) return { phase: 'thinking', label: sessionThinkingLabel() }
     // An earlier progress note is not fresh output after a tool has finished.
     if (current?.content && (!current.items?.length || current.items.at(-1)?.kind === 'content')) {
-      return { phase: 'generating', label: '正在生成回复…' }
+      return { phase: 'generating', label: t('conversation.core.runFeedback.generating') }
     }
-    return { phase: 'processing', label: '等待 Agent 响应…' }
+    return { phase: 'processing', label: t('conversation.core.runFeedback.waitingAgent') }
   }
 
   return { active, waiting, waitingIcon: waitingStatus.icon, isSourceWaitOnly, startedAt,
@@ -106,6 +107,7 @@ function useStableStage(live: Feedback, scope: string): Stage {
 export function SessionRunFeedbackProvider({ controller, scope, pendingCount, children }: {
   controller: SessionController; scope: string; pendingCount: number; children: ReactNode
 }): JSX.Element {
+  useT()
   const live = runFeedback(controller, pendingCount)
   const stage = useStableStage(live, scope)
   return <FeedbackContext.Provider value={{ ...live, stage }}>{children}</FeedbackContext.Provider>

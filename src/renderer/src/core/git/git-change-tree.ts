@@ -1,4 +1,5 @@
 import type { GitFileChange } from '@shared/git-types'
+import { compareLocaleText } from '../i18n/formatters'
 
 export interface GitChangeTreeNodeData {
   key: string
@@ -15,7 +16,7 @@ export interface GitChangeTreeFlatRow {
   collapsed: boolean
 }
 
-const naturalOrder = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' })
+const NATURAL_ORDER_OPTIONS: Intl.CollatorOptions = { numeric: true, sensitivity: 'base' }
 
 /**
  * 将平铺改动文件组装为目录树，并压缩仅含单一子目录的连续目录链（Compact Folders）。
@@ -78,7 +79,7 @@ export function buildGitChangeTree(files: readonly GitFileChange[]): GitChangeTr
       })
       .sort((a, b) => {
         if (a.isDir !== b.isDir) return a.isDir ? -1 : 1
-        return naturalOrder.compare(a.name, b.name) || a.name.localeCompare(b.name, 'zh-CN')
+        return compareLocaleText(a.name, b.name, NATURAL_ORDER_OPTIONS) || compareLocaleText(a.name, b.name)
       })
 
   return compactAndSort(roots)

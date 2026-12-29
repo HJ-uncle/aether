@@ -24,14 +24,18 @@ export function usePendingCardBodySpace(body: RefObject<HTMLDivElement | null>, 
         limit = Math.floor(viewport.clientHeight - tail - chrome - 16)
       } else if (footer && conversation) {
         if (!conversation.clientHeight) return
-        // During the tray's 0fr -> 1fr entrance transition, footer's clipped height
-        // lags behind trayInner's natural height; add back the clipped delta so
+        // During the tray or dock 0fr -> 1fr entrance transition, footer's clipped height
+        // lags behind the inner natural height; add back the clipped delta so
         // --pending-body-space stays stable instead of ballooning mid-animation.
         const trayInner = card.closest<HTMLElement>('.work-run-status-tray__inner')
+        const dockInner = card.closest<HTMLElement>('.work-pending-dock__inner')
         const trayClip = trayInner
           ? Math.max(0, trayInner.scrollHeight - trayInner.getBoundingClientRect().height)
           : 0
-        const nonBodyFooter = footer.getBoundingClientRect().height + trayClip - bodyBounds.height
+        const dockClip = dockInner
+          ? Math.max(0, dockInner.scrollHeight - dockInner.getBoundingClientRect().height)
+          : 0
+        const nonBodyFooter = footer.getBoundingClientRect().height + trayClip + dockClip - bodyBounds.height
         const readingFloor = Math.min(180, Math.floor(conversation.clientHeight * 0.28))
         limit = Math.floor(conversation.clientHeight - readingFloor - nonBodyFooter - 12)
       } else {

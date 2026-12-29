@@ -388,7 +388,7 @@
   border-color: var(--border);
   border-radius: var(--radius-panel);
   background: color-mix(in srgb, var(--bg-surface) 78%, var(--bg-app));
-  box-shadow: var(--material-shadow), var(--material-highlight);
+  box-shadow: none;
 }
 .input-composer__delivery-menu .select__panel {
   gap: 4px;

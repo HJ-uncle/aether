@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type JSX } from 'react'
+import { useT } from '@renderer/core/i18n'
 import { useApp } from '@renderer/core/app-context'
 import { assertEngineSource, getEngineSource, subscribeEngineSource } from '@renderer/core/engine/source'
 import { readWorkspaceImageFile } from '@renderer/core/workspace/fs-client'
@@ -18,6 +19,7 @@ const THUMBNAIL_EXT_RE = /\.(?:png|jpe?g|webp|gif|bmp)$/i
 export function ChatImage({ href, alt, title, context }: {
   href: string; alt: string; title?: string | null; context?: ChatFileContext
 }): JSX.Element {
+  const t = useT()
   const { engine } = useApp()
   const source = useSyncExternalStore(subscribeEngineSource, getEngineSource)
   const [ownerSource] = useState(getEngineSource)
@@ -33,7 +35,7 @@ export function ChatImage({ href, alt, title, context }: {
   const [fullAttempt, setFullAttempt] = useState(0)
   const [failedSource, setFailedSource] = useState('')
   const [expanded, setExpanded] = useState(false)
-  const label = alt.trim() || title?.trim() || '结果图片'
+  const label = alt.trim() || title?.trim() || t('conversation.s1.chatImage.defaultAlt')
   const current = ownerSource === source
 
   useEffect(() => {
@@ -59,14 +61,14 @@ export function ChatImage({ href, alt, title, context }: {
     void (async () => {
       try {
         assertEngineSource(ownerSource)
-        if (!sessionId) throw new Error('这张图片缺少所属会话信息')
+        if (!sessionId) throw new Error(t('conversation.s1.chatImage.missingSession'))
         const file = await readWorkspaceImageFile(sessionId, target.path, workspaceRoot)
         assertEngineSource(ownerSource)
         if (!active) return
         objectUrl = URL.createObjectURL(chatImageFileBlob(file))
         setOriginalLoaded({ request, src: objectUrl })
       } catch (error) {
-        if (active) setOriginalLoaded({ request, error: error instanceof Error ? error.message : '图片暂时无法加载' })
+        if (active) setOriginalLoaded({ request, error: error instanceof Error ? error.message : t('conversation.s1.chatImage.loadUnavailable') })
       }
     })()
     return () => {
@@ -82,14 +84,14 @@ export function ChatImage({ href, alt, title, context }: {
     void (async () => {
       try {
         assertEngineSource(ownerSource)
-        if (!sessionId) throw new Error('这张图片缺少所属会话信息')
+        if (!sessionId) throw new Error(t('conversation.s1.chatImage.missingSession'))
         const file = await readWorkspaceImageFile(sessionId, target.path, workspaceRoot)
         assertEngineSource(ownerSource)
         if (!active) return
         objectUrl = URL.createObjectURL(chatImageFileBlob(file))
         setFullLoaded({ request, src: objectUrl })
       } catch (error) {
-        if (active) setFullLoaded({ request, error: error instanceof Error ? error.message : '原图加载失败，请重试' })
+        if (active) setFullLoaded({ request, error: error instanceof Error ? error.message : t('conversation.s1.chatImage.originalLoadFailed') })
       }
     })()
     return () => { active = false; if (objectUrl) URL.revokeObjectURL(objectUrl) }
@@ -101,25 +103,25 @@ export function ChatImage({ href, alt, title, context }: {
   const fullResult = expanded && current && fullLoaded?.request === request ? fullLoaded : undefined
   const src = target.kind === 'data' ? target.src : current ? result?.src : undefined
   const error = target.kind === 'unavailable' ? target.message
-    : target.kind === 'file' && !current ? '图片所属连接已变化，请重新打开这条回复'
-      : result?.error ?? (src && failedSource === src ? '图片内容无法解码' : undefined)
+    : target.kind === 'file' && !current ? t('conversation.s1.chatImage.connectionChanged')
+      : result?.error ?? (src && failedSource === src ? t('conversation.s1.chatImage.decodeFailed') : undefined)
   const ready = !!src && !error
   const viewerSrc = useThumbnail ? (fullResult?.src ?? null) : (src ?? null)
   const viewerPlaceholder = useThumbnail ? (src ?? null) : null
   // Portal clicks still bubble through React ancestors. Keep preview controls
   // from activating a Markdown link that also contains surrounding text.
   return <span ref={hostRef} className="md-image" onClick={event => { event.preventDefault(); event.stopPropagation() }}>
-    {ready ? <button type="button" className="md-image__preview" aria-label={`放大查看 ${label}`}
+    {ready ? <button type="button" className="md-image__preview" aria-label={t('conversation.s1.chatImage.zoomTitle', { label })}
       title={title ?? undefined} onClick={event => { event.preventDefault(); event.stopPropagation(); setExpanded(true) }}>
       <img src={src} alt={label} data-image-quality={useThumbnail ? 'thumbnail' : undefined} loading="lazy" decoding="async" onError={() => setFailedSource(src)} />
     </button> : <span className="md-image__status" role="status" aria-label={label}>
       <span>{label}</span>
-      <span className="md-image__hint">{error ?? '正在加载图片…'}</span>
+      <span className="md-image__hint">{error ?? t('conversation.s1.chatImage.loading')}</span>
       {target.kind === 'file' && current && error ? <button type="button" className="md-image__retry" onClick={() => {
         if (useThumbnail) thumbnail.retry()
         else { setOriginalLoaded(undefined); setAttempt(value => value + 1) }
         setFailedSource('')
-      }}>重新加载图片</button> : null}
+      }}>{t('conversation.s1.chatImage.reload')}</button> : null}
     </span>}
     <ImageViewerDialog
       src={viewerSrc}

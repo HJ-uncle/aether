@@ -3,6 +3,7 @@ import type { ImageSourceAttachment } from '@shared/final-result'
 import { INVALID_IMAGE_EDIT_BASE, isImageReferenceMime, requireImageEditBaseAttachment, sameImageEditBase, type ImageEditBase } from '@shared/model-kind'
 import { mentionToken, type Mention } from '../conversation/shared/mention-context'
 import { attachmentIdentity, attachmentReferences, freezeAttachmentReferences, inlineAttachmentLabel, type AttachmentReference } from '../conversation/shared/attachment-references'
+import { t } from '@renderer/core/i18n'
 
 const attachmentKey = (path: string): string => path.replace(/\\/g, '/')
 
@@ -78,11 +79,11 @@ export function historyImageReferences(current: readonly AttachmentReference[], 
   const paths = new Set(current.map(reference => attachmentKey(reference.file.path)))
   const keyword = query.trim().toLowerCase(), matches: AttachmentReference[] = []
   for (const file of mergeSessionAttachments(sources).reverse()) {
-    if (!file.type.startsWith('image/') || !`历史图片 ${file.name}`.toLowerCase().includes(keyword)) continue
+    if (!file.type.startsWith('image/') || !t('composer.attachments.historyImageNamed', { name: file.name }).toLowerCase().includes(keyword)) continue
     const id = attachmentIdentity(file), path = attachmentKey(file.path)
     if (claimed.has(id) || paths.has(path)) continue
     claimed.add(id); paths.add(path)
-    matches.push({ file, id, label: '历史图片' })
+    matches.push({ file, id, label: t('composer.attachments.historyImageLabel') })
     if (matches.length === 12) break
   }
   return matches
@@ -116,7 +117,7 @@ export function freezeDraftAttachmentReferences(pending: readonly ChatAttachment
     if (!needsAttachmentLookup(mention)) return mention
     const file = mentionedAttachment(mention, files)
     if (!file) {
-      if (mention.origin === 'attachment' && mention.attachmentId) throw new Error('这条附件引用已不可用，请在输入框中重新选择。')
+      if (mention.origin === 'attachment' && mention.attachmentId) throw new Error(t('composer.attachments.refUnavailable'))
       return mention
     }
     const reference = references[files.indexOf(file)]
@@ -127,7 +128,7 @@ export function freezeDraftAttachmentReferences(pending: readonly ChatAttachment
 export function restoreImageEditBase(current: ImageEditBase | null | undefined, incoming: ImageEditBase | null | undefined): ImageEditBase | null | undefined {
   if (incoming === undefined) return current
   if (current !== undefined && !sameImageEditBase(current, incoming))
-    throw new Error('当前草稿已有不同的底图。请先解除底图，再把这条消息添加到输入框。')
+    throw new Error(t('composer.attachments.baseImageConflict'))
   return incoming
 }
 

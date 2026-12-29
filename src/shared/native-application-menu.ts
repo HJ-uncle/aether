@@ -136,13 +136,50 @@ export interface NativeApplicationMenuSourceItem {
   children?: NativeApplicationMenuSourceItem[]
   command?: string
 }
-export interface NativeApplicationMenuSource { label: string; items: NativeApplicationMenuSourceItem[] }
+export interface NativeApplicationMenuSource { id?: string; label: string; items: NativeApplicationMenuSourceItem[] }
 
-const editorItems: NativeMenuItem[] = [
-  { label: '撤销', id: 'native:edit:undo' }, { label: '重做', id: 'native:edit:redo' },
-  { label: '剪切', id: 'native:edit:cut', separatorBefore: true }, { label: '拷贝', id: 'native:edit:copy' },
-  { label: '粘贴', id: 'native:edit:paste' }, { label: '全选', id: 'native:edit:selectAll' }
-]
+export interface NativeMacMenuLabels {
+  about: string
+  settings: string
+  services: string
+  hide: string
+  hideOthers: string
+  unhide: string
+  quit: string
+  edit: string
+  undo: string
+  redo: string
+  cut: string
+  copy: string
+  paste: string
+  selectAll: string
+}
+
+const DEFAULT_MAC_MENU_LABELS: NativeMacMenuLabels = {
+  about: '关于 Aether',
+  settings: '设置…',
+  services: '服务',
+  hide: '隐藏 Aether',
+  hideOthers: '隐藏其他',
+  unhide: '全部显示',
+  quit: '退出 Aether',
+  edit: '编辑',
+  undo: '撤销',
+  redo: '重做',
+  cut: '剪切',
+  copy: '拷贝',
+  paste: '粘贴',
+  selectAll: '全选'
+}
+
+function buildEditorItems(labels: NativeMacMenuLabels): NativeMenuItem[] {
+  return [
+    { label: labels.undo, id: 'native:edit:undo' }, { label: labels.redo, id: 'native:edit:redo' },
+    { label: labels.cut, id: 'native:edit:cut', separatorBefore: true }, { label: labels.copy, id: 'native:edit:copy' },
+    { label: labels.paste, id: 'native:edit:paste' }, { label: labels.selectAll, id: 'native:edit:selectAll' }
+  ]
+}
+
 const roleReplacements: Record<string, string> = {
   'aether.app.quit': 'native:file:quit', 'aether.window.minimize': 'native:window:minimize',
   'aether.window.maximize': 'native:window:zoom', 'aether.window.close': 'native:window:close'
@@ -153,8 +190,11 @@ export function nativeMenuActionId(path: number[]): string { return `action:${pa
 /** Converts renderer-owned commands to opaque paths; the main process never receives command IDs. */
 export function buildMacNativeMenuSnapshot(
   menus: NativeApplicationMenuSource[], revision: number,
-  accelerator: (command: string) => string | undefined = () => undefined
+  accelerator: (command: string) => string | undefined = () => undefined,
+  labels: Partial<NativeMacMenuLabels> = {}
 ): NativeMenuSnapshot {
+  const resolvedLabels: NativeMacMenuLabels = { ...DEFAULT_MAC_MENU_LABELS, ...labels }
+  const editorItems = buildEditorItems(resolvedLabels)
   const convert = (items: NativeApplicationMenuSourceItem[], path: number[]): NativeMenuItem[] => items.flatMap((item, index) => {
     const itemPath = [...path, index]
     const roleId = roleReplacements[item.id]
@@ -170,18 +210,26 @@ export function buildMacNativeMenuSnapshot(
   })
   const result: NativeMenuSnapshot = { revision, menus: [
     { label: 'Aether', items: [
-      { label: '关于 Aether', id: nativeMenuActionId([-1, 0]) },
-      { label: '设置…', id: nativeMenuActionId([-1, 1]), accelerator: accelerator('aether.view.appSettings'), separatorBefore: true },
-      { label: '服务', id: 'native:app:services', separatorBefore: true },
-      { label: '隐藏 Aether', id: 'native:app:hide' }, { label: '隐藏其他', id: 'native:app:hideOthers' },
-      { label: '全部显示', id: 'native:app:unhide' }, { label: '退出 Aether', id: 'native:app:quit', separatorBefore: true }
+      { label: resolvedLabels.about, id: nativeMenuActionId([-1, 0]) },
+      { label: resolvedLabels.settings, id: nativeMenuActionId([-1, 1]), accelerator: accelerator('aether.view.appSettings'), separatorBefore: true },
+      { label: resolvedLabels.services, id: 'native:app:services', separatorBefore: true },
+      { label: resolvedLabels.hide, id: 'native:app:hide' }, { label: resolvedLabels.hideOthers, id: 'native:app:hideOthers' },
+      { label: resolvedLabels.unhide, id: 'native:app:unhide' }, { label: resolvedLabels.quit, id: 'native:app:quit', separatorBefore: true }
     ] },
-    ...menus.map((menu, menuIndex) => ({ label: menu.label, items: [
-      ...(menu.label === '编辑' ? editorItems : []),
-      ...convert(menu.items.map((item, index) => menu.label === '编辑' && index === 0 ? { ...item, separatorBefore: true } : item), [menuIndex])
-    ] }))
+    ...menus.map((menu, menuIndex) => {
+      const isEditMenu = menu.id === 'edit' || (!menu.id && menu.label === '编辑')
+      return {
+        label: menu.label,
+        items: [
+          ...(isEditMenu ? editorItems : []),
+          ...convert(menu.items.map((item, index) => isEditMenu && index === 0 ? { ...item, separatorBefore: true } : item), [menuIndex])
+        ]
+      }
+    })
   ] }
   // The macOS App menu must exist even before a workspace or editor is opened.
-  if (!result.menus.some(menu => menu.label === '编辑')) result.menus.splice(2, 0, { label: '编辑', items: editorItems })
+  if (!menus.some(menu => menu.id === 'edit' || (!menu.id && menu.label === '编辑'))) {
+    result.menus.splice(2, 0, { label: resolvedLabels.edit, items: editorItems })
+  }
   return result
 }

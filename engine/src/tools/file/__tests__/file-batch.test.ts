@@ -244,16 +244,86 @@ describe('explicit write_file files batch', () => {
   })
 
   it.each([
-    { files: [write('good.txt'), { path: 'bad.txt' }] },
     { files: [write('same.txt'), write('./same.txt')] },
     { files: [write('parent'), write('parent/child.txt')] },
     { files: [write('good.txt'), write('../outside.txt')] },
-    { files: [write('good.txt'), { path: 'bad.json', data: {}, trailingNewline: 'LF' }] },
     { files: [write('good.txt'), { path: 'copy.txt', copyFrom: { path: 'good.txt', expectedHash: hashFileContent('old') } }] },
-  ])('rejects invalid/dependent batch before any mutation: %j', async args => {
+    { files: [write('good.txt'), { path: '../outside.txt', data: 'x', expectedHash: `sha256:${'a'.repeat(63)}` }] },
+    { files: [write('good.txt'), { path: 'good.txt', expectedHash: `sha256:${'a'.repeat(63)}` }] },
+    { files: [write('good.txt'), { path: 'copy.txt', copyFrom: { path: 'good.txt', expectedHash: `sha256:${'a'.repeat(63)}` } }] },
+  ])('rejects structurally conflicting or escaping batch before any mutation: %j', async args => {
     expect((await writeFileTool.execute(args, ctx)).success).toBe(false)
     expect(await changes.list(ctx.tenantId, ctx.sessionId)).toHaveLength(0)
     expect(fs.readdirSync(root).filter(name => name.endsWith('.txt'))).toHaveLength(0)
+    expect(ctx.tools.preflight).not.toHaveBeenCalled()
+  })
+
+  it('isolates per-file argument errors so valid siblings succeed and reports exact files[i] diagnostics', async () => {
+    const existing = seed('existing-target.txt', 'original')
+    const truncatedHash = existing.expectedHash.slice(0, -1)
+    const result = await writeFileTool.execute({
+      files: [
+        write('good-first.txt', 'hello'),
+        { path: 'missing-data.txt' },
+        { path: 'bad.json', data: {}, trailingNewline: 'LF' },
+        { path: 'existing-target.txt', data: 'should-not-write', expectedHash: truncatedHash },
+        { path: 'extra-arg.txt', data: 'nope', bogus: true },
+        write('good-last.txt', 'world'),
+      ],
+    }, ctx)
+    expect(result.success).toBe(false)
+    const body = decode(result) as { batch: boolean; batchStatus?: string; succeededCount?: number; failedCount?: number; files: Array<{ path: string; success: boolean; error?: string; output: Record<string, any> }> }
+    expect(body).toMatchObject({ batch: true, batchStatus: 'partial_success', succeededCount: 2, failedCount: 4 })
+    expect(body.files[0]).toMatchObject({ success: true, output: { fileMutationApplied: true } })
+    expect(body.files[1]).toMatchObject({ success: false, error: 'WRITE_INVALID_ARGUMENTS', output: { fileMutationApplied: false } })
+    expect(body.files[1].output.message).toContain('files[1]')
+    expect(body.files[1].output.message).toContain('data')
+    expect(body.files[2]).toMatchObject({ success: false, error: 'WRITE_INVALID_ARGUMENTS', output: { fileMutationApplied: false } })
+    expect(body.files[2].output.message).toContain('files[2]')
+    expect(body.files[2].output.message).toContain('trailingNewline')
+    expect(body.files[3]).toMatchObject({ success: false, error: 'WRITE_INVALID_ARGUMENTS', output: { requestedHash: truncatedHash, fileMutationApplied: false } })
+    expect(body.files[3].output.message).toContain('files[3]')
+    expect(body.files[3].output.message).toContain('got 63')
+    expect(body.files[3].output.message).not.toContain(existing.expectedHash)
+    expect(body.files[4]).toMatchObject({ success: false, error: 'WRITE_INVALID_ARGUMENTS', output: { fileMutationApplied: false } })
+    expect(body.files[4].output.message).toContain('files[4]')
+    expect(body.files[4].output.message).toContain('bogus')
+    expect(body.files[5]).toMatchObject({ success: true, output: { fileMutationApplied: true } })
+    expect(fs.readFileSync(path.join(root, 'good-first.txt'), 'utf8')).toBe('hello')
+    expect(fs.readFileSync(path.join(root, 'good-last.txt'), 'utf8')).toBe('world')
+    expect(fs.readFileSync(existing.path, 'utf8')).toBe('original')
+    expect(fs.existsSync(path.join(root, 'missing-data.txt'))).toBe(false)
+    expect(fs.existsSync(path.join(root, 'bad.json'))).toBe(false)
+    expect(fs.existsSync(path.join(root, 'extra-arg.txt'))).toBe(false)
+    expect(result.changes).toHaveLength(2)
+    // preflight runs only for the 2 valid siblings (batch preflight + per-item preflight), never for invalid items
+    expect(ctx.tools.preflight).toHaveBeenCalledTimes(4)
+  })
+
+  it('fails the whole write batch with itemized diagnostics when every item has invalid arguments', async () => {
+    const result = await writeFileTool.execute({
+      files: [
+        { path: 'missing-data.txt' },
+        { path: 'bad.json', data: {}, trailingNewline: 'LF' },
+      ],
+    }, ctx)
+    expect(result).toMatchObject({
+      success: false,
+      error: 'WRITE_INVALID_ARGUMENTS',
+      metadata: {
+        batch: true,
+        batchStatus: 'all_failed',
+        succeededCount: 0,
+        failedCount: 2,
+        fileMutationApplied: false,
+        invalidItems: [{ index: 0 }, { index: 1 }],
+      },
+    })
+    expect(result.output).toContain('files[0]')
+    expect(result.output).toContain('files[1]')
+    expect(result.output).toContain('trailingNewline')
+    expect(ctx.tools.preflight).not.toHaveBeenCalled()
+    expect(await changes.list(ctx.tenantId, ctx.sessionId)).toHaveLength(0)
   })
 
   it('rejects hard-link destination aliases before any write', async () => {

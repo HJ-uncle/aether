@@ -471,6 +471,8 @@ async function start(kind: Scenario, appearance: 'light' | 'dark' = 'light', wid
     if (kind === 'source-change-wait') await expect(card().getByRole('status')).toHaveText('正在等待 其他会话 结束，完成后自动复核并继续。')
     else await expect(card().getByRole('button', { name: kind === 'source-change' ? '重新检查' : '拒绝', exact: true })).toBeEnabled()
   }
+  await expect(footerDock().locator('.work-run-status-tray')).toHaveAttribute('data-motion-state', 'open')
+  await expect(footerDock().locator('.work-pending-dock')).toHaveAttribute('data-motion-state', 'open')
   await footerDock().locator('.work-run-status-tray').evaluate(element => Promise.allSettled(
     element.getAnimations({ subtree: true })
       .filter(animation => Number.isFinite(animation.effect?.getComputedTiming().endTime))

@@ -2,6 +2,7 @@ import type { NextTurnQueueEntry, QueueContinuationTarget } from '@shared/next-t
 import type { RootRun } from '@shared/root-run'
 import type { SessionQueueRead } from '@shared/session-next-turn-api'
 import type { ChatMessage } from '../../core/engine/useChat'
+import { t } from '@renderer/core/i18n'
 
 export interface SessionTaskRestartPresentation {
   status: 'unavailable' | 'pending' | 'unconfirmed' | 'resolved' | 'failed'
@@ -42,14 +43,14 @@ export function sessionTaskRestart(taskId: string, source: RootRun, read: Sessio
     ? entry.startedAt !== undefined || entry.outcome === 'succeeded' || Boolean(run?.startedAt || run?.status === 'waiting' || run?.status === 'succeeded') : false
   if (started) return { ...identity, status: 'resolved', resolved: true, busy: false }
   if (entry.phase === 'pending') return read.dispatchError
-    ? { ...identity, status: 'unconfirmed', resolved: false, busy: false, label: '核对并继续', error: read.dispatchError }
-    : { ...identity, status: 'pending', resolved: false, busy: true, label: '正在继续' }
+    ? { ...identity, status: 'unconfirmed', resolved: false, busy: false, label: t('sessions.restart.verifyAndContinue'), error: read.dispatchError }
+    : { ...identity, status: 'pending', resolved: false, busy: true, label: t('sessions.restart.continuing') }
   if (entry.phase === 'admission-unknown') return { ...identity, status: 'unconfirmed', resolved: false, busy: false,
-    label: '核对并继续', error: read.dispatchError || entry.reason }
-  if (entry.phase === 'dispatching') return { ...identity, status: 'pending', resolved: false, busy: true, label: '正在继续' }
+    label: t('sessions.restart.verifyAndContinue'), error: read.dispatchError || entry.reason }
+  if (entry.phase === 'dispatching') return { ...identity, status: 'pending', resolved: false, busy: true, label: t('sessions.restart.continuing') }
   if (run && ['failed', 'cancelled', 'interrupted'].includes(run.status) || 'outcome' in entry && entry.outcome && entry.outcome !== 'succeeded')
-    return { ...identity, status: 'failed', resolved: false, busy: false, label: '继续任务',
-      error: typeof run?.error === 'string' ? run.error : run?.error?.message || read.dispatchError || '任务未能继续，请重试' }
-  return read.dispatchError ? { ...identity, status: 'unconfirmed', resolved: false, busy: false, label: '核对并继续', error: read.dispatchError }
-    : { ...identity, status: 'pending', resolved: false, busy: true, label: '正在确认启动' }
+    return { ...identity, status: 'failed', resolved: false, busy: false, label: t('sessions.restart.continueTask'),
+      error: typeof run?.error === 'string' ? run.error : run?.error?.message || read.dispatchError || t('sessions.restart.continueFailed') }
+  return read.dispatchError ? { ...identity, status: 'unconfirmed', resolved: false, busy: false, label: t('sessions.restart.verifyAndContinue'), error: read.dispatchError }
+    : { ...identity, status: 'pending', resolved: false, busy: true, label: t('sessions.restart.confirmingStart') }
 }

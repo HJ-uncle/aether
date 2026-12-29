@@ -5,23 +5,24 @@ import { Icon } from '@renderer/ui/icons'
 import { OUTLINE_ICON_STROKE } from './outline-icons'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { hexToHsv, hexToRgb, hsvToHex, rgbToHex, type ColorHsv, type ColorRgb } from './color-picker-model'
+import { useT, type CoreMessageKey } from '@renderer/core/i18n'
 import './color-picker.css'
 
-const PALETTE = [
-  { label: '海洋蓝', color: '#007aff' },
-  { label: '鸢尾紫', color: '#af52de' },
-  { label: '玫瑰粉', color: '#ff2d55' },
-  { label: '珊瑚橙', color: '#ff9500' },
-  { label: '暖阳黄', color: '#eab308' },
-  { label: '叶绿色', color: '#34c759' },
-  { label: '薄荷绿', color: '#30b89a' },
-  { label: '石墨灰', color: '#8e8e93' }
+const PALETTE: ReadonlyArray<{ labelKey: CoreMessageKey; color: string }> = [
+  { labelKey: 'ui.colorPicker.preset.oceanBlue', color: '#007aff' },
+  { labelKey: 'ui.colorPicker.preset.irisPurple', color: '#af52de' },
+  { labelKey: 'ui.colorPicker.preset.rosePink', color: '#ff2d55' },
+  { labelKey: 'ui.colorPicker.preset.coralOrange', color: '#ff9500' },
+  { labelKey: 'ui.colorPicker.preset.sunnyYellow', color: '#eab308' },
+  { labelKey: 'ui.colorPicker.preset.leafGreen', color: '#34c759' },
+  { labelKey: 'ui.colorPicker.preset.mintGreen', color: '#30b89a' },
+  { labelKey: 'ui.colorPicker.preset.graphiteGray', color: '#8e8e93' }
 ]
-const CHANNELS = [
-  { key: 'r', label: '红色通道', caption: 'R' },
-  { key: 'g', label: '绿色通道', caption: 'G' },
-  { key: 'b', label: '蓝色通道', caption: 'B' }
-] as const
+const CHANNELS: ReadonlyArray<{ key: keyof ColorRgb; labelKey: CoreMessageKey; caption: string }> = [
+  { key: 'r', labelKey: 'ui.colorPicker.channel.red', caption: 'R' },
+  { key: 'g', labelKey: 'ui.colorPicker.channel.green', caption: 'G' },
+  { key: 'b', labelKey: 'ui.colorPicker.channel.blue', caption: 'B' }
+]
 const APPLY_IDLE_DELAY = 300
 type RgbDraft = Record<keyof ColorRgb, string>
 type EyeDropperConstructor = new () => { open: (options: { signal: AbortSignal }) => Promise<{ sRGBHex: string }> }
@@ -41,7 +42,10 @@ export interface ColorPickerProps {
 }
 
 /** 设置与内容编辑共用调色面板，避免平台默认控件跳出应用的材质与键盘节奏。 */
-export function ColorPicker({ value, onPreview, onConfirm, onCancel, title = '颜色', hexLabel = 'HEX 色值' }: ColorPickerProps): JSX.Element {
+export function ColorPicker({ value, onPreview, onConfirm, onCancel, title, hexLabel }: ColorPickerProps): JSX.Element {
+  const t = useT()
+  const resolvedTitle = title ?? t('ui.colorPicker.color')
+  const resolvedHexLabel = hexLabel ?? t('ui.colorPicker.hexValue')
   const id = useId()
   const keyboardId = `${id}-keyboard`, errorId = `${id}-error`
   const [color, setColor] = useState(value)
@@ -138,13 +142,13 @@ export function ColorPicker({ value, onPreview, onConfirm, onCancel, title = '�
     if (hex === currentRef.current) return
     const normalized = normalizeAccentHex(hex)
     if (normalized) choose(normalized)
-    else { setInvalid('hex'); setError('请输入有效的 HEX 色值，例如 #4b95f1。') }
+    else { setInvalid('hex'); setError(t('ui.colorPicker.invalidHex')) }
   }
   const applyRgb = (): void => {
     const channels = CHANNELS.map(({ key }) => rgb[key].trim())
     if (channels.some(channel => !/^\d{1,3}$/.test(channel) || Number(channel) > 255)) {
       setInvalid('rgb')
-      setError('RGB 通道需要是 0–255 之间的整数。')
+      setError(t('ui.colorPicker.invalidRgb'))
       return
     }
     const next = rgbToHex({ r: Number(rgb.r), g: Number(rgb.g), b: Number(rgb.b) })
@@ -180,7 +184,7 @@ export function ColorPicker({ value, onPreview, onConfirm, onCancel, title = '�
     try {
       await onConfirm(currentRef.current)
     } catch (reason) {
-      if (mountedRef.current) setError(reason instanceof Error ? reason.message : '颜色保存失败，请重试。')
+      if (mountedRef.current) setError(reason instanceof Error ? reason.message : t('ui.colorPicker.saveFailed'))
     } finally {
       savingRef.current = false
       if (mountedRef.current) setSaving(false)
@@ -197,7 +201,7 @@ export function ColorPicker({ value, onPreview, onConfirm, onCancel, title = '�
       if (mountedRef.current && normalized) choose(normalized)
     } catch (reason) {
       if (mountedRef.current && !(reason instanceof DOMException && reason.name === 'AbortError')) {
-        setError('屏幕取色未完成，请重试。')
+        setError(t('ui.colorPicker.eyedropperIncomplete'))
       }
     } finally {
       if (mountedRef.current) { setSampling(false); spectrumRef.current?.focus() }
@@ -208,15 +212,15 @@ export function ColorPicker({ value, onPreview, onConfirm, onCancel, title = '�
   return (
     <div className="accent-color-picker" ref={panelRef} onKeyDown={panelKey} aria-busy={saving}>
       <header className="accent-color-picker__header">
-        <span className="accent-color-picker__title"><span className="accent-color-picker__wheel" aria-hidden="true" />{title}</span>
+        <span className="accent-color-picker__title"><span className="accent-color-picker__wheel" aria-hidden="true" />{resolvedTitle}</span>
         <button type="button" className="accent-color-picker__reset" disabled={saving || color === initialColor.current}
-          title="恢复打开面板时的颜色，继续编辑"
-          onClick={() => choose(initialColor.current)}>还原</button>
+          title={t('ui.colorPicker.restoreTitle')}
+          onClick={() => choose(initialColor.current)}>{t('action.restore')}</button>
       </header>
       <div className="accent-color-picker__body">
         <div ref={spectrumRef} className="accent-color-picker__spectrum" role="slider" tabIndex={saving ? -1 : 0} aria-disabled={saving}
-          aria-label="饱和度和亮度" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(hsv.s * 100)}
-          aria-valuetext={`饱和度 ${Math.round(hsv.s * 100)}%，亮度 ${Math.round(hsv.v * 100)}%`}
+          aria-label={t('ui.colorPicker.satBright')} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(hsv.s * 100)}
+          aria-valuetext={t('ui.colorPicker.satBrightValue', { s: Math.round(hsv.s * 100), v: Math.round(hsv.v * 100) })}
           aria-describedby={keyboardId} style={spectrumStyle}
           onPointerDown={event => {
             if (event.button !== 0 || savingRef.current) return
@@ -235,14 +239,14 @@ export function ColorPicker({ value, onPreview, onConfirm, onCancel, title = '�
           onLostPointerCapture={flush} onPointerCancel={flush} onKeyDown={spectrumKey}>
           <span className="accent-color-picker__cursor" style={{ left: `${hsv.s * 100}%`, top: `${(1 - hsv.v) * 100}%`, background: color }} />
         </div>
-        <span className="accent-color-picker__sr-only" id={keyboardId}>左右方向键调整饱和度，上下方向键调整亮度。按住 Shift 可加大步幅。</span>
+        <span className="accent-color-picker__sr-only" id={keyboardId}>{t('ui.colorPicker.satBrightHint')}</span>
         <div className="accent-color-picker__hue-row">
-          <span className="accent-color-picker__sample" aria-label={`当前颜色 ${color}`} style={{ background: color }} />
+          <span className="accent-color-picker__sample" aria-label={t('ui.colorPicker.currentColor', { color })} style={{ background: color }} />
           <input className="accent-color-picker__hue" type="range" min={0} max={360} step={1} value={hsv.h} disabled={saving}
-            aria-label="色相" aria-valuetext={`${Math.round(hsv.h)} 度`}
+            aria-label={t('ui.colorPicker.hue')} aria-valuetext={t('ui.colorPicker.hueDegrees', { deg: Math.round(hsv.h) })}
             onChange={event => chooseHsv({ ...hueRef.current, h: Number(event.target.value) }, true)}
             onPointerUp={flush} onKeyUp={flush} onBlur={flush} />
-          {EyeDropper && <button type="button" className="accent-color-picker__eyedropper" aria-label="从屏幕取色" title="从屏幕取色"
+          {EyeDropper && <button type="button" className="accent-color-picker__eyedropper" aria-label={t('ui.colorPicker.eyedropper')} title={t('ui.colorPicker.eyedropper')}
             disabled={sampling || saving} onClick={() => void sampleScreen()}>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={OUTLINE_ICON_STROKE} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
               <path d="m14 5 5 5M13 7l4 4M15 3l6 6-3 3-1-1-9 9H4v-4l9-9-1-1 3-3Z" />
@@ -251,36 +255,39 @@ export function ColorPicker({ value, onPreview, onConfirm, onCancel, title = '�
         </div>
         <label className="accent-color-picker__hex-field ui-input-shell ui-input-shell--compact">
           <span>HEX</span>
-          <input className="ui-input-field" type="text" aria-label={hexLabel} value={hex} spellCheck={false} autoComplete="off" disabled={saving}
+          <input className="ui-input-field" type="text" aria-label={resolvedHexLabel} value={hex} spellCheck={false} autoComplete="off" disabled={saving}
             aria-invalid={invalid === 'hex'} aria-describedby={error ? errorId : undefined}
             onChange={event => { setHex(event.target.value); setInvalid(null); setError('') }} onBlur={applyHex}
             onKeyDown={event => { restoreDraft(event); if (event.key === 'Enter') { event.preventDefault(); applyHex() } }} />
           <span className="accent-color-picker__color-space">sRGB</span>
         </label>
         <div className="accent-color-picker__rgb">
-          {CHANNELS.map(({ key, label, caption }) => <label key={key} className="accent-color-picker__channel ui-input-shell ui-input-shell--compact">
+          {CHANNELS.map(({ key, labelKey, caption }) => <label key={key} className="accent-color-picker__channel ui-input-shell ui-input-shell--compact">
             <span>{caption}</span>
-            <input className="ui-input-field" type="number" min={0} max={255} step={1} inputMode="numeric" aria-label={label} disabled={saving}
+            <input className="ui-input-field" type="number" min={0} max={255} step={1} inputMode="numeric" aria-label={t(labelKey)} disabled={saving}
               aria-invalid={invalid === 'rgb'} aria-describedby={error ? errorId : undefined}
               value={rgb[key]} onChange={event => { setRgb({ ...rgb, [key]: event.target.value }); setInvalid(null); setError('') }}
               onBlur={applyRgb} onKeyDown={event => { restoreDraft(event); if (event.key === 'Enter') { event.preventDefault(); applyRgb() } }} />
           </label>)}
         </div>
         <div className="accent-color-picker__palette">
-          <span className="accent-color-picker__label">常用颜色</span>
+          <span className="accent-color-picker__label">{t('ui.colorPicker.commonColors')}</span>
           <div className="accent-color-picker__swatches">
-            {PALETTE.map(item => <button type="button" key={item.color} className={`accent-color-picker__swatch${item.color === color ? ' is-selected' : ''}`}
-              aria-label={`选择${item.label}`} aria-pressed={item.color === color} title={item.label} disabled={saving}
+            {PALETTE.map(item => {
+              const presetLabel = t(item.labelKey)
+              return <button type="button" key={item.color} className={`accent-color-picker__swatch${item.color === color ? ' is-selected' : ''}`}
+              aria-label={t('ui.colorPicker.selectPreset', { label: presetLabel })} aria-pressed={item.color === color} title={presetLabel} disabled={saving}
               onClick={() => choose(item.color)}>
               <span style={{ background: item.color }}>{item.color === color && <Icon name="check" size={12} />}</span>
-            </button>)}
+            </button>
+            })}
           </div>
         </div>
         {error && <p className="accent-color-picker__error" id={errorId} role="alert"><ErrorText message={error} /></p>}
       </div>
       <footer className="accent-color-picker__footer">
-        <span>{error ? <Icon name="alert-circle" size={12} /> : saving ? <Spinner size={12} /> : <Icon name="info" size={12} />}{error ? '尚未应用' : saving ? '正在应用…' : waitingToApply ? '停顿后预览' : color === initialColor.current ? '未修改' : '预览中，完成后应用'}</span>
-        <button type="button" className="accent-color-picker__done" aria-label="完成颜色选择" disabled={saving || Boolean(invalid)} onClick={() => void confirm()}>完成</button>
+        <span>{error ? <Icon name="alert-circle" size={12} /> : saving ? <Spinner size={12} /> : <Icon name="info" size={12} />}{error ? t('ui.colorPicker.statusNotApplied') : saving ? t('ui.colorPicker.statusApplying') : waitingToApply ? t('ui.colorPicker.statusPreviewSoon') : color === initialColor.current ? t('ui.colorPicker.statusUnchanged') : t('ui.colorPicker.statusPreviewing')}</span>
+        <button type="button" className="accent-color-picker__done" aria-label={t('ui.colorPicker.completeTitle')} disabled={saving || Boolean(invalid)} onClick={() => void confirm()}>{t('action.done')}</button>
       </footer>
     </div>
   )

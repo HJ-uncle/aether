@@ -27,8 +27,7 @@ import { Icon } from '@renderer/ui/icons'
 import { PromptDialog } from '@renderer/ui/PromptDialog'
 import { Select } from '@renderer/ui/Select'
 import { gitFilePath } from '@renderer/core/git/git-target'
-import { publishGitActivity } from '@renderer/core/git/git-activity'
-import { changeCountOf, totalAdditionsOf, totalDeletionsOf } from '@renderer/core/git/git-store'
+import { usePublishGitActivity } from './use-publish-git-activity'
 import type { GitBranchCompareFile, GitBranchCompareResult, GitCommitFileChange } from '@shared/git-types'
 import {
   dispatchComposerQuote,
@@ -100,22 +99,7 @@ function TaskGitPanel({
   )
   const selectedCwd = repositoryPath ? `${cwd || '.'}/${repositoryPath}` : cwd || '.'
   const git = store.useGitStore()
-  useEffect(() => {
-    const repository = git.repositoryOperation?.getSnapshot()
-    const busy = git.loading || git.committing || Boolean(git.operation) || git.incomingLoading || git.logLoading || git.timelineLoading || repository?.phase === 'running'
-    const changes = changeCountOf(git)
-    if (!busy && changes === 0) {
-      publishGitActivity(sessionIdRef.current, null, workspaceCwd)
-      return
-    }
-    const additions = totalAdditionsOf(git)
-    const deletions = totalDeletionsOf(git)
-    const label = changes > 0 ? `Git · ${changes} 个变更` : repository?.label || git.operation || (git.committing ? '提交更改' : '刷新仓库状态')
-    const detail = git.branch ? `当前分支 ${git.branch}` : selectedCwd
-    const statusLabel = changes > 0 ? `+${additions.toLocaleString()}  -${deletions.toLocaleString()}` : '进行中'
-    publishGitActivity(sessionIdRef.current, { label, detail, statusLabel, busy, updatedAt: Date.now() }, workspaceCwd)
-    return () => publishGitActivity(sessionIdRef.current, null, workspaceCwd)
-  }, [workspaceCwd, selectedCwd, git.files, git.loading, git.committing, git.operation, git.incomingLoading, git.logLoading, git.timelineLoading, git.repositoryOperation, git.branch])
+  usePublishGitActivity({ sessionId, workspaceCwd, selectedCwd, git })
   const [comparison, setComparison] = useState<{
     path: string
     staged: boolean

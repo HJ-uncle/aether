@@ -1,3 +1,4 @@
+import { t } from '@renderer/core/i18n'
 import type { PendingInteraction } from '../../core/engine/pending'
 import type { GuardianDecisionMeta, GuardianFallbackCode, GuardianRiskLevel } from '../../core/engine/security'
 import { toolDisplayName } from '../../core/engine/tool-labels'
@@ -59,19 +60,19 @@ export interface PermissionPresentation {
   raw: string
 }
 
-const GUARDIAN_RISK_LABELS: Record<GuardianRiskLevel, string> = {
-  low: '低风险',
-  medium: '中风险',
-  high: '高风险',
-  unknown: '未知风险'
+const GUARDIAN_RISK_LABEL_KEYS: Record<GuardianRiskLevel, string> = {
+  low: 'interactions.guardian.riskLow',
+  medium: 'interactions.guardian.riskMedium',
+  high: 'interactions.guardian.riskHigh',
+  unknown: 'interactions.guardian.riskUnknown'
 }
 
-const GUARDIAN_FALLBACK_LABELS: Record<GuardianFallbackCode, string> = {
-  timeout: '审查超时',
-  no_model: '未配置可用模型',
-  invalid_output: '审查输出异常',
-  provider_error: '模型调用异常',
-  risk_threshold_exceeded: '超出低风险自动放行阈值'
+const GUARDIAN_FALLBACK_LABEL_KEYS: Record<GuardianFallbackCode, string> = {
+  timeout: 'interactions.guardian.fallback.timeout',
+  no_model: 'interactions.guardian.fallback.noModel',
+  invalid_output: 'interactions.guardian.fallback.invalidOutput',
+  provider_error: 'interactions.guardian.fallback.providerError',
+  risk_threshold_exceeded: 'interactions.guardian.fallback.riskThresholdExceeded'
 }
 
 function formatGuardianDuration(durationMs?: number): string | undefined {
@@ -81,14 +82,14 @@ function formatGuardianDuration(durationMs?: number): string | undefined {
 
 export function describeGuardianReview(review?: GuardianDecisionMeta): GuardianNoticePresentation | undefined {
   if (!review) return undefined
-  const riskLabel = GUARDIAN_RISK_LABELS[review.riskLevel] ?? GUARDIAN_RISK_LABELS.unknown
+  const riskLabel = t(GUARDIAN_RISK_LABEL_KEYS[review.riskLevel] ?? GUARDIAN_RISK_LABEL_KEYS.unknown)
   const trimmedReason = review.reason.trim()
   const durationText = formatGuardianDuration(review.durationMs)
   if (review.fallback) {
-    const fallbackLabel = review.fallbackCode ? GUARDIAN_FALLBACK_LABELS[review.fallbackCode] : undefined
+    const fallbackLabel = review.fallbackCode ? t(GUARDIAN_FALLBACK_LABEL_KEYS[review.fallbackCode]) : undefined
     return {
       tone: 'neutral',
-      headline: 'Guardian 审查回退，已转人工确认',
+      headline: t('interactions.guardian.fallbackHeadline'),
       riskLabel,
       reason: trimmedReason || fallbackLabel,
       ...(durationText ? { durationText } : {}),
@@ -97,7 +98,7 @@ export function describeGuardianReview(review?: GuardianDecisionMeta): GuardianN
   }
   return {
     tone: review.riskLevel === 'high' ? 'danger' : 'warn',
-    headline: `Guardian 判定需人工确认 · ${riskLabel}`,
+    headline: t('interactions.guardian.escalatedHeadline', { risk: riskLabel }),
     riskLabel,
     reason: trimmedReason || undefined,
     ...(durationText ? { durationText } : {}),
@@ -112,21 +113,27 @@ interface AgentPreview {
   before?: Record<string, unknown>
 }
 
-const actionLabels: Record<AgentAction, string> = {
+// Engine preview envelopes use fixed Chinese action words for protocol matching.
+const PROTOCOL_AGENT_ACTIONS: Record<AgentAction, string> = {
   create: '创建',
   update: '更新',
   delete: '删除'
 }
-const agentLabels: Record<string, string> = {
-  name: '名称',
-  description: '用途',
-  model: '模型',
-  temperature: '温度',
-  systemPrompt: '工作指令',
-  allowedTools: '工具权限',
-  skills: '技能',
-  mcpServers: 'MCP 服务',
-  knowledgeBases: '知识库'
+const AGENT_ACTION_TITLE_KEYS: Record<AgentAction, string> = {
+  create: 'interactions.permission.agentAction.create',
+  update: 'interactions.permission.agentAction.update',
+  delete: 'interactions.permission.agentAction.delete'
+}
+const AGENT_LABEL_KEYS: Record<string, string> = {
+  name: 'interactions.field.name',
+  description: 'interactions.field.description',
+  model: 'interactions.field.model',
+  temperature: 'interactions.field.temperature',
+  systemPrompt: 'interactions.permission.agentField.systemPrompt',
+  allowedTools: 'interactions.permission.agentField.allowedTools',
+  skills: 'interactions.permission.agentField.skills',
+  mcpServers: 'interactions.permission.agentField.mcpServers',
+  knowledgeBases: 'interactions.permission.agentField.knowledgeBases'
 }
 const listKeys = ['allowedTools', 'skills', 'mcpServers', 'knowledgeBases']
 
@@ -167,7 +174,7 @@ function repeatsArguments(reason: string, args: Record<string, unknown> | undefi
 function preparedAgentPreview(question: string, action: AgentAction): AgentPreview | undefined {
   const text = permissionReason(question)
   const match = new RegExp(
-    `^Agent ${actionLabels[action]}确认\\r?\\n\\r?\\n([\\s\\S]+)\\r?\\n\\r?\\n确认后执行以上配置。$`
+    `^Agent ${PROTOCOL_AGENT_ACTIONS[action]}确认\\r?\\n\\r?\\n([\\s\\S]+)\\r?\\n\\r?\\n确认后执行以上配置。$`
   ).exec(text)
   if (!match) return undefined
   let data: Record<string, unknown> | undefined
@@ -200,24 +207,24 @@ function preparedAgentPreview(question: string, action: AgentAction): AgentPrevi
 }
 
 function valueText(value: unknown): string {
-  if (typeof value === 'string') return value || '（空）'
+  if (typeof value === 'string') return value || t('interactions.common.empty')
   if (value === null) return 'null'
-  return JSON.stringify(value, null, 2) ?? '未提供'
+  return JSON.stringify(value, null, 2) ?? t('interactions.common.notProvided')
 }
 
 function permissionItems(key: string, values: string[]): string[] {
   return key === 'allowedTools'
     ? values.map((id) => {
         const name = toolDisplayName(id)
-        return name === id ? id : `${name}（${id}）`
+        return name === id ? id : t('interactions.permission.toolNameWithId', { name, id })
       })
     : values
 }
 
 function configValue(key: string, value: unknown): string {
-  if (key === 'model' && value === '') return '使用任务模型'
+  if (key === 'model' && value === '') return t('interactions.permission.useTaskModel')
   if (Array.isArray(value) && value.every((item) => typeof item === 'string')) {
-    if (!value.length) return key === 'allowedTools' ? '仅对话' : '无'
+    if (!value.length) return key === 'allowedTools' ? t('interactions.permission.chatOnly') : t('interactions.common.none')
     return permissionItems(key, value).join('\n')
   }
   return valueText(value)
@@ -231,14 +238,14 @@ function appendAgentConfig(
   const extra: Record<string, unknown> = Object.create(null)
   for (const [key, value] of Object.entries(config)) {
     if (key === 'name' && !before && value === presentation.summary) continue
-    const label = Object.hasOwn(agentLabels, key) ? agentLabels[key] : undefined
+    const label = Object.hasOwn(AGENT_LABEL_KEYS, key) ? t(AGENT_LABEL_KEYS[key]) : undefined
     if (!label) {
       // Identity is shown separately; storage metadata stays in the full preview.
       if (!['id', 'tenantId', 'createdAt', 'updatedAt'].includes(key)) extra[key] = value
       continue
     }
     const previous = before
-      ? { previous: Object.hasOwn(before, key) ? configValue(key, before[key]) : '未提供' }
+      ? { previous: Object.hasOwn(before, key) ? configValue(key, before[key]) : t('interactions.common.notProvided') }
       : {}
     if (
       listKeys.includes(key) &&
@@ -246,7 +253,7 @@ function appendAgentConfig(
       value.every((item) => typeof item === 'string')
     ) {
       if (!value.length && key === 'allowedTools' && !before) {
-        presentation.fields.push({ label, value: '仅对话', ...previous })
+        presentation.fields.push({ label, value: t('interactions.permission.chatOnly'), ...previous })
         continue
       }
       if (!value.length && !before) continue
@@ -283,7 +290,7 @@ function appendAgentConfig(
   if (Object.keys(extra).length)
     presentation.sections.push({
       id: 'additional-config',
-      label: '其他配置',
+      label: t('interactions.permission.section.otherConfig'),
       tree: permissionValueTree(extra)
     })
 }
@@ -295,39 +302,52 @@ export function permissionPresentation(pending: PendingInteraction): PermissionP
   const presentation: PermissionPresentation = {
     title: toolDisplayName(pending.toolName),
     confirmLabel: guardianNotice
-      ? (guardianNotice.isFallback ? '允许本次' : '仍然允许')
-      : '允许执行',
+      ? (guardianNotice.isFallback ? t('interactions.permission.allowThisTime') : t('interactions.permission.allowAnyway'))
+      : t('interactions.permission.allowAction'),
     destructive: false,
     fields: [],
     sections: [],
     ...(guardianNotice ? { guardianNotice } : {}),
     raw: args
-      ? `${pending.question}\n\n原始调用参数\n${JSON.stringify(args, null, 2)}`
+      ? `${pending.question}\n\n${t('interactions.permission.rawArgsHeading')}\n${JSON.stringify(args, null, 2)}`
       : pending.question
   }
   const plugin = pluginPermissionPresentation(pending, presentation)
   if (plugin) return plugin
   if (pending.memoryChange) {
     const mc = pending.memoryChange
-    const typeLabels: Record<string, string> = {
-      fact: '事实', preference: '偏好', decision: '决策', lesson: '经验', narrative: '叙事', milestone: '里程碑'
+    const memoryTypeKeys: Record<string, string> = {
+      fact: 'interactions.permission.memoryType.fact',
+      preference: 'interactions.permission.memoryType.preference',
+      decision: 'interactions.permission.memoryType.decision',
+      lesson: 'interactions.permission.memoryType.lesson',
+      narrative: 'interactions.permission.memoryType.narrative',
+      milestone: 'interactions.permission.memoryType.milestone'
     }
     presentation.kind = 'tool'
-    presentation.title = mc.action === 'forget' ? '确认忘记记忆体' : mc.action === 'update' ? '确认更新记忆体' : '确认写入记忆体'
+    presentation.title =
+      mc.action === 'forget'
+        ? t('interactions.permission.memoryTitle.forget')
+        : mc.action === 'update'
+          ? t('interactions.permission.memoryTitle.update')
+          : t('interactions.permission.memoryTitle.write')
     presentation.destructive = mc.action === 'forget'
-    presentation.confirmLabel = mc.action === 'forget' ? '确认删除' : '确认保存'
+    presentation.confirmLabel =
+      mc.action === 'forget'
+        ? t('interactions.common.confirmDelete')
+        : t('interactions.permission.confirmSave')
     const multipleCandidates = mc.action === 'forget' && mc.options.filter(o => o.action === 'forget').length > 1
     if (multipleCandidates) {
-      presentation.summary = '找到多条相关记忆体，请选择要忘记的 1 条'
+      presentation.summary = t('interactions.permission.memoryMultipleCandidates')
     } else if (mc.action === 'update' && mc.previousSummary) {
-      presentation.fields.push({ label: '记忆体内容', value: mc.summary, previous: mc.previousSummary })
+      presentation.fields.push({ label: t('interactions.permission.memoryContent'), value: mc.summary, previous: mc.previousSummary })
     } else {
-      presentation.fields.push({ label: '记忆体内容', value: mc.summary })
+      presentation.fields.push({ label: t('interactions.permission.memoryContent'), value: mc.summary })
     }
-    if (mc.memoryType && typeLabels[mc.memoryType]) {
-      presentation.fields.push({ label: '类型', value: typeLabels[mc.memoryType] })
+    if (mc.memoryType && Object.hasOwn(memoryTypeKeys, mc.memoryType)) {
+      presentation.fields.push({ label: t('interactions.permission.memoryTypeLabel'), value: t(memoryTypeKeys[mc.memoryType]) })
     }
-    presentation.reason = '仅在你点击下方选项后生效，不会自动批准。'
+    presentation.reason = t('interactions.permission.memoryReason')
     return presentation
   }
   const action = /^agent_(?:do_)?(create|update|delete)$/.exec(pending.toolName)?.[1] as
@@ -336,8 +356,8 @@ export function permissionPresentation(pending: PendingInteraction): PermissionP
     const preview = preparedAgentPreview(pending.question, action)
     const config = preview?.config ?? args ?? {}
     const target = action === 'update' ? preview?.before?.name : config.name
-    presentation.title = `${actionLabels[action]} Agent`
-    presentation.confirmLabel = `${actionLabels[action]} Agent`
+    presentation.title = t(AGENT_ACTION_TITLE_KEYS[action])
+    presentation.confirmLabel = t(AGENT_ACTION_TITLE_KEYS[action])
     presentation.destructive = action === 'delete'
     if (nonempty(target)) presentation.summary = target
     const id = preview?.id ?? (nonempty(config.id) ? config.id : undefined)
@@ -353,7 +373,7 @@ export function permissionPresentation(pending: PendingInteraction): PermissionP
   const reason = permissionReason(pending.question)
   if (repeatsArguments(reason, args)) return presentation
   if (reason.length > 280 || /\r?\n\s*\r?\n/.test(reason))
-    presentation.sections.push({ id: 'description', label: '请求说明', text: reason })
+    presentation.sections.push({ id: 'description', label: t('interactions.permission.section.requestReason'), text: reason })
   else if (reason) presentation.reason = reason
   return presentation
 }

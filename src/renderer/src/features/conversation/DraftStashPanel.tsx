@@ -1,4 +1,5 @@
 import { useEffect, useState, type JSX } from 'react'
+import { useT } from '@renderer/core/i18n'
 import { MotionPresence } from '@renderer/ui/MotionPresence'
 import { IconButton } from '@renderer/ui/ui-primitives'
 import { Icon } from '@renderer/ui/icons'
@@ -34,6 +35,7 @@ export function DraftStashPanel({
   canEnqueue: boolean
   inline?: boolean
 }): JSX.Element | null {
+  const t = useT()
   const source = controller.draftSource
   const taskId = controller.activeTask?.id ?? null
   const scopeKey = `${source}:${taskId ?? 'home'}`
@@ -60,7 +62,7 @@ export function DraftStashPanel({
   const restoreEntry = (entry: StashedDraftEntry): void => {
     if (busyId) return
     if (controller.uploading) {
-      toast.info('附件正在上传，完成后再放回草稿。')
+      toast.info(t('conversation.core.draftStash.uploadingWaitRestore'))
       return
     }
     const latestDraft = getSessionDraft(source, taskId)
@@ -95,17 +97,17 @@ export function DraftStashPanel({
     if (!ok) {
       if (swapped) removeStashedDraft(source, taskId, swapped.id)
       insertStashedDraftAt(source, taskId, removed.index, removed.entry)
-      toast.info('当前会话暂不可编辑，草稿已保留。')
+      toast.info(t('conversation.core.draftStash.notEditableDraftKept'))
       return
     }
     if (entries.length <= 1) setExpanded(false)
-    toast.info(shouldSwap ? '已放回，原输入已暂存为草稿' : '已放回输入框')
+    toast.info(shouldSwap ? t('conversation.core.draftStash.restoredAndSwapped') : t('conversation.core.draftStash.restored'))
   }
 
   const enqueueEntry = async (entry: StashedDraftEntry): Promise<void> => {
     if (busyId || !canEnqueue) return
     if (!controller.ready || !controller.historyReady || controller.nextTurnQueue.saving || !controller.nextTurnQueue.ready || controller.restartPending) {
-      toast.info('队列暂未就绪，请稍候再试。')
+      toast.info(t('conversation.core.draftStash.queueNotReady'))
       return
     }
     setBusyId(entry.id)
@@ -119,9 +121,9 @@ export function DraftStashPanel({
       })
       removeStashedDraft(source, taskId, entry.id)
       if (entries.length <= 2) setExpanded(false)
-      toast.success('草稿已排入下一轮队列')
+      toast.success(t('conversation.core.draftStash.enqueued'))
     } catch (cause) {
-      toast.error(cause instanceof Error ? cause.message : '未能排入下一轮队列，草稿已保留。')
+      toast.error(cause instanceof Error ? cause.message : t('conversation.core.draftStash.enqueueFailed'))
     } finally {
       setBusyId(null)
     }
@@ -132,10 +134,10 @@ export function DraftStashPanel({
     const removed = removeStashedDraft(source, taskId, entry.id)
     if (!removed) return
     if (entries.length <= 2) setExpanded(false)
-    toast.info('已删除暂存草稿', {
+    toast.info(t('conversation.core.draftStash.deleted'), {
       durationMs: 5000,
       action: {
-        label: '撤销',
+        label: t('conversation.core.draftStash.undo'),
         onClick: () => {
           insertStashedDraftAt(source, taskId, removed.index, removed.entry)
         }
@@ -146,19 +148,19 @@ export function DraftStashPanel({
   const clearAll = async (): Promise<void> => {
     if (busyId || !entries.length) return
     const confirmed = await confirmDialog({
-      title: '清空暂存草稿',
-      body: `确定清空全部 ${entries.length} 条暂存草稿？`,
-      confirmText: '清空草稿',
+      title: t('conversation.core.draftStash.clearDialogTitle'),
+      body: t('conversation.core.draftStash.clearDialogBody', { count: entries.length }),
+      confirmText: t('conversation.core.draftStash.clearConfirm'),
       danger: true
     })
     if (!confirmed) return
     const removed = clearStashedDrafts(source, taskId)
     if (!removed.length) return
     setExpanded(false)
-    toast.info(`已清空 ${removed.length} 条草稿`, {
+    toast.info(t('conversation.core.draftStash.clearedToast', { count: removed.length }), {
       durationMs: 5000,
       action: {
-        label: '撤销',
+        label: t('conversation.core.draftStash.undo'),
         onClick: () => {
           for (let i = removed.length - 1; i >= 0; i -= 1) {
             insertStashedDraftAt(source, taskId, 0, removed[i]!)
@@ -175,14 +177,14 @@ export function DraftStashPanel({
 
   if (isSingle) {
     return (
-      <section className={rootClass} aria-label="暂存草稿">
+      <section className={rootClass} aria-label={t('conversation.core.draftStash.singleAria')}>
         <div className="work-draft-stash__header">
           <div className="work-draft-stash__summary">
             <span className="work-draft-stash__icon"><Icon name="archive" size={14} /></span>
-            <strong>草稿</strong>
+            <strong>{t('conversation.core.draftStash.label')}</strong>
             <span className="work-draft-stash__preview" title={firstPreview}>{firstPreview}</span>
-            {first.attachments.length > 0 ? <span className="work-draft-stash__badge">{first.attachments.length} 附件</span> : null}
-            {first.fromQueueSnapshot ? <span className="work-draft-stash__badge" title="由队列移回；再次发送将按当前模型与设置">来自队列</span> : null}
+            {first.attachments.length > 0 ? <span className="work-draft-stash__badge">{t('conversation.core.draftStash.attachmentBadge', { count: first.attachments.length })}</span> : null}
+            {first.fromQueueSnapshot ? <span className="work-draft-stash__badge" title={t('conversation.core.draftStash.fromQueueTitle')}>{t('conversation.core.draftStash.fromQueue')}</span> : null}
           </div>
           <div className="work-draft-stash__actions">
             <button
@@ -191,7 +193,7 @@ export function DraftStashPanel({
               disabled={Boolean(busyId)}
               onClick={() => restoreEntry(first)}
             >
-              {hasComposerContent ? '互换放回' : '放回'}
+              {hasComposerContent ? t('conversation.core.draftStash.swapRestore') : t('conversation.core.draftStash.restore')}
             </button>
             {canEnqueue ? (
               <button
@@ -200,10 +202,10 @@ export function DraftStashPanel({
                 disabled={Boolean(busyId) || controller.nextTurnQueue.saving || !controller.ready}
                 onClick={() => { void enqueueEntry(first) }}
               >
-                {busyId === first.id ? '入队中…' : '排入队列'}
+                {busyId === first.id ? t('conversation.core.draftStash.enqueueing') : t('conversation.core.draftStash.enqueue')}
               </button>
             ) : null}
-            <IconButton icon="trash" label="删除暂存草稿" disabled={Boolean(busyId)} onClick={() => deleteEntry(first)} />
+            <IconButton icon="trash" label={t('conversation.core.draftStash.deleteAria')} disabled={Boolean(busyId)} onClick={() => deleteEntry(first)} />
           </div>
         </div>
       </section>
@@ -211,7 +213,7 @@ export function DraftStashPanel({
   }
 
   return (
-    <section className={rootClass} aria-label="暂存草稿列表">
+    <section className={rootClass} aria-label={t('conversation.core.draftStash.listAria')}>
       <div className="work-draft-stash__header">
         <button
           type="button"
@@ -221,7 +223,7 @@ export function DraftStashPanel({
         >
           <Icon name={expanded ? 'chevron-down' : 'chevron-right'} size={14} />
           <span className="work-draft-stash__icon"><Icon name="archive" size={14} /></span>
-          <strong>草稿 {entries.length} 条</strong>
+          <strong>{t('conversation.core.draftStash.countHeader', { count: entries.length })}</strong>
           <span className="work-draft-stash__preview" title={firstPreview}>{firstPreview}</span>
         </button>
         <div className="work-draft-stash__actions">
@@ -231,12 +233,12 @@ export function DraftStashPanel({
             disabled={Boolean(busyId)}
             onClick={() => setExpanded(prev => !prev)}
           >
-            {expanded ? '收起' : '查看全部'}
+            {expanded ? t('conversation.core.draftStash.collapse') : t('conversation.core.draftStash.viewAll')}
           </button>
         </div>
       </div>
       <MotionPresence show={expanded}>
-        <div className="work-draft-stash__details" tabIndex={0} aria-label="草稿条目与操作">
+        <div className="work-draft-stash__details" tabIndex={0} aria-label={t('conversation.core.draftStash.detailsAria')}>
           <ol className="work-draft-stash__list">
             {entries.map(entry => {
               const preview = stashedDraftPreview(entry)
@@ -247,8 +249,8 @@ export function DraftStashPanel({
                       <p className="work-draft-stash__text" title={preview}>{preview}</p>
                       <div className="work-draft-stash__meta">
                         <span>{formatDraftTime(entry.createdAt)}</span>
-                        {entry.attachments.length > 0 ? <span>· {entry.attachments.length} 个附件</span> : null}
-                        {entry.fromQueueSnapshot ? <span className="work-draft-stash__source" title="由队列移回；再次发送将按当前模型与设置">来自队列</span> : null}
+                        {entry.attachments.length > 0 ? <span>· {t('conversation.core.draftStash.attachmentCount', { count: entry.attachments.length })}</span> : null}
+                        {entry.fromQueueSnapshot ? <span className="work-draft-stash__source" title={t('conversation.core.draftStash.fromQueueTitle')}>{t('conversation.core.draftStash.fromQueue')}</span> : null}
                       </div>
                     </div>
                     <div className="work-draft-stash__actions">
@@ -258,7 +260,7 @@ export function DraftStashPanel({
                         disabled={Boolean(busyId)}
                         onClick={() => restoreEntry(entry)}
                       >
-                        {hasComposerContent ? '互换' : '放回'}
+                        {hasComposerContent ? t('conversation.core.draftStash.swap') : t('conversation.core.draftStash.restore')}
                       </button>
                       {canEnqueue ? (
                         <button
@@ -267,10 +269,10 @@ export function DraftStashPanel({
                           disabled={Boolean(busyId) || controller.nextTurnQueue.saving || !controller.ready}
                           onClick={() => { void enqueueEntry(entry) }}
                         >
-                          {busyId === entry.id ? '入队中…' : '排入队列'}
+                          {busyId === entry.id ? t('conversation.core.draftStash.enqueueing') : t('conversation.core.draftStash.enqueue')}
                         </button>
                       ) : null}
-                      <IconButton icon="trash" label="删除暂存草稿" disabled={Boolean(busyId)} onClick={() => deleteEntry(entry)} />
+                      <IconButton icon="trash" label={t('conversation.core.draftStash.deleteAria')} disabled={Boolean(busyId)} onClick={() => deleteEntry(entry)} />
                     </div>
                   </div>
                 </li>
@@ -278,8 +280,8 @@ export function DraftStashPanel({
             })}
           </ol>
           <div className="work-draft-stash__footer">
-            <span>放回时若输入框已有内容，会自动互换不覆盖</span>
-            <button type="button" className="btn btn--xs" disabled={Boolean(busyId)} onClick={() => { void clearAll() }}>清空草稿</button>
+            <span>{t('conversation.core.draftStash.swapHint')}</span>
+            <button type="button" className="btn btn--xs" disabled={Boolean(busyId)} onClick={() => { void clearAll() }}>{t('conversation.core.draftStash.clearConfirm')}</button>
           </div>
         </div>
       </MotionPresence>

@@ -1,4 +1,5 @@
 import { isValidReasoningEffort } from '@shared/reasoning-effort'
+import { t } from '@renderer/core/i18n'
 import type { PendingInteraction } from '../../core/engine/pending'
 import type {
   PermissionField,
@@ -12,7 +13,8 @@ import {
 import { scheduleLabel } from '../automations/automation-draft'
 
 type Data = Record<string, unknown>
-const titles = {
+// Engine preview envelopes use fixed Chinese action headings for protocol matching.
+const PROTOCOL_TITLES = {
   knowledge_create: '创建知识库',
   knowledge_update: '更新知识库',
   knowledge_delete: '删除知识库',
@@ -29,23 +31,40 @@ const titles = {
   plugin_deliver: '生成并交付插件',
   plugin_scaffold: '创建并验证插件'
 } as const
-type ToolName = keyof typeof titles
-const descriptions: Record<ToolName, string> = {
-  knowledge_create: '创建知识库，用于保存和检索资料。',
-  knowledge_update: '更新知识库的名称或用途。',
-  knowledge_delete: '删除此知识库及其中的文档和检索索引。',
-  knowledge_import: '将文档内容导入目标知识库并建立检索索引。',
-  knowledge_document_update: '更新文档内容或所属知识库，并重建检索索引。',
-  knowledge_document_delete: '删除此知识文档及其检索索引。',
-  skill_create: '保存为持久技能，不执行技能脚本。',
-  skill_update: '更新技能主文档，保留现有脚本和附件。',
-  skill_set_enabled: '调整技能的启用状态，不执行技能脚本。',
-  skill_delete: '删除此技能目录及其中的脚本和附件。',
-  cron_create: '保存定时任务，按照执行设置运行任务指令。',
-  cron_update: '更新此定时任务的执行设置或任务指令。',
-  cron_delete: '删除此定时任务并保留运行历史，不会停止已经开始的运行。',
-  plugin_deliver: '先在临时快照运行全部测试用例；全部通过后原子安装或升级插件并输出对话交付卡片。',
-  plugin_scaffold: '从官方模板生成完整插件工程并运行内置测试案例。'
+type ToolName = keyof typeof PROTOCOL_TITLES
+const TITLE_KEYS: Record<ToolName, string> = {
+  knowledge_create: 'interactions.mgmt.title.knowledgeCreate',
+  knowledge_update: 'interactions.mgmt.title.knowledgeUpdate',
+  knowledge_delete: 'interactions.mgmt.title.knowledgeDelete',
+  knowledge_import: 'interactions.mgmt.title.knowledgeImport',
+  knowledge_document_update: 'interactions.mgmt.title.knowledgeDocUpdate',
+  knowledge_document_delete: 'interactions.mgmt.title.knowledgeDocDelete',
+  skill_create: 'interactions.mgmt.title.skillCreate',
+  skill_update: 'interactions.mgmt.title.skillUpdate',
+  skill_set_enabled: 'interactions.mgmt.title.skillSetEnabled',
+  skill_delete: 'interactions.mgmt.title.skillDelete',
+  cron_create: 'interactions.mgmt.title.cronCreate',
+  cron_update: 'interactions.mgmt.title.cronUpdate',
+  cron_delete: 'interactions.mgmt.title.cronDelete',
+  plugin_deliver: 'interactions.mgmt.title.pluginDeliver',
+  plugin_scaffold: 'interactions.mgmt.title.pluginScaffold'
+}
+const DESCRIPTION_KEYS: Record<ToolName, string> = {
+  knowledge_create: 'interactions.mgmt.desc.knowledgeCreate',
+  knowledge_update: 'interactions.mgmt.desc.knowledgeUpdate',
+  knowledge_delete: 'interactions.mgmt.desc.knowledgeDelete',
+  knowledge_import: 'interactions.mgmt.desc.knowledgeImport',
+  knowledge_document_update: 'interactions.mgmt.desc.knowledgeDocUpdate',
+  knowledge_document_delete: 'interactions.mgmt.desc.knowledgeDocDelete',
+  skill_create: 'interactions.mgmt.desc.skillCreate',
+  skill_update: 'interactions.mgmt.desc.skillUpdate',
+  skill_set_enabled: 'interactions.mgmt.desc.skillSetEnabled',
+  skill_delete: 'interactions.mgmt.desc.skillDelete',
+  cron_create: 'interactions.mgmt.desc.cronCreate',
+  cron_update: 'interactions.mgmt.desc.cronUpdate',
+  cron_delete: 'interactions.mgmt.desc.cronDelete',
+  plugin_deliver: 'interactions.mgmt.desc.pluginDeliver',
+  plugin_scaffold: 'interactions.mgmt.desc.pluginScaffold'
 }
 
 function record(value: unknown): Data | undefined {
@@ -68,7 +87,7 @@ const stringFields = (data: Data, keys: string[]): boolean =>
 function prepared(question: string, tool: ToolName): Data | undefined {
   const reason = question.trim().replace(/^安全策略拦截了此操作，是否允许执行？\r?\n原因：/, '')
   const match = new RegExp(
-    `^${titles[tool]}确认\\r?\\n\\r?\\n([\\s\\S]+)\\r?\\n\\r?\\n确认后执行以上操作。$`
+    `^${PROTOCOL_TITLES[tool]}确认\\r?\\n\\r?\\n([\\s\\S]+)\\r?\\n\\r?\\n确认后执行以上操作。$`
   ).exec(reason)
   if (!match) return undefined
   try {
@@ -289,7 +308,7 @@ function validCronPreview(value: Data, tool: ToolName): Data | undefined {
 }
 
 function display(value: unknown): string {
-  return value === null ? '未归属知识库' : value === '' ? '（空）' : String(value)
+  return value === null ? t('interactions.mgmt.unassignedKnowledgeBase') : value === '' ? t('interactions.common.empty') : String(value)
 }
 function field(
   presentation: PermissionPresentation,
@@ -347,59 +366,61 @@ function knowledge(
           : undefined
   field(
     presentation,
-    document ? '文档 ID' : '知识库 ID',
+    document ? t('interactions.mgmt.field.documentId') : t('interactions.mgmt.field.knowledgeBaseId'),
     preview?.id ?? (tool === 'knowledge_import' ? undefined : input.id)
   )
-  if (tool === 'knowledge_create') field(presentation, '用途', input.description)
+  if (tool === 'knowledge_create') field(presentation, t('interactions.field.description'), input.description)
   if (tool === 'knowledge_update') {
-    field(presentation, '名称', input.name, before?.name)
-    field(presentation, '用途', input.description, before?.description)
+    field(presentation, t('interactions.field.name'), input.name, before?.name)
+    field(presentation, t('interactions.field.description'), input.description, before?.description)
   }
   if (tool === 'knowledge_delete') {
-    field(presentation, '用途', before?.description)
-    field(presentation, '文档数量', before?.documentCount)
+    field(presentation, t('interactions.field.description'), before?.description)
+    field(presentation, t('interactions.mgmt.field.documentCount'), before?.documentCount)
   }
   if (document) {
     const updating = tool === 'knowledge_document_update'
-    field(presentation, '文件名', input.filename, updating ? before?.filename : undefined)
+    field(presentation, t('interactions.mgmt.field.filename'), input.filename, updating ? before?.filename : undefined)
     const baseId =
       input.knowledgeBaseId !== undefined ? input.knowledgeBaseId : before?.knowledgeBaseId
     field(
       presentation,
-      '所属知识库',
-      tool === 'knowledge_import' && before ? `${before.name}（${baseId}）` : baseId,
+      t('interactions.mgmt.field.knowledgeBase'),
+      tool === 'knowledge_import' && before
+        ? t('interactions.mgmt.knowledgeBaseWithId', { name: String(before.name), id: String(baseId) })
+        : baseId,
       updating && Object.hasOwn(input, 'knowledgeBaseId') ? before?.knowledgeBaseId : undefined
     )
     field(
       presentation,
-      '内容类型',
+      t('interactions.mgmt.field.contentType'),
       input.contentType ?? before?.contentType,
       updating && Object.hasOwn(input, 'contentType') ? before?.contentType : undefined
     )
   }
   if (typeof input.content === 'string') {
     const facts: PermissionField[] = []
-    if (integer(input.bytes)) facts.push({ label: '内容大小', value: `${input.bytes} 字节` })
+    if (integer(input.bytes)) facts.push({ label: t('interactions.mgmt.field.contentSize'), value: t('interactions.common.bytes', { count: input.bytes }) })
     if (hash(input.sha256)) facts.push({ label: 'SHA-256', value: input.sha256 })
     // The document preview deliberately omits old content; never invent a diff.
-    section(presentation, tool === 'knowledge_document_update' ? '更新内容' : '文档内容', {
+    section(presentation, tool === 'knowledge_document_update' ? t('interactions.mgmt.section.updatedContent') : t('interactions.mgmt.section.documentContent'), {
       text: input.content,
       ...(facts.length ? { facts } : {})
     })
   }
   const source = record(preview?.source)
   if (source)
-    section(presentation, '来源文件', {
+    section(presentation, t('interactions.mgmt.field.sourceFile'), {
       facts: [
-        { label: '文件路径', value: String(source.path) },
+        { label: t('interactions.tool.field.filePath'), value: String(source.path) },
         ...(source.path === source.submittedPath
           ? []
-          : [{ label: '请求路径', value: String(source.submittedPath) }]),
-        { label: '文件校验', value: String(source.hash) }
+          : [{ label: t('interactions.mgmt.field.submittedPath'), value: String(source.submittedPath) }]),
+        { label: t('interactions.mgmt.field.fileHash'), value: String(source.hash) }
       ]
     })
-  else if (text(input.path)) field(presentation, '来源文件', input.path)
-  if (text(preview?.warning)) section(presentation, '导入说明', { text: preview.warning })
+  else if (text(input.path)) field(presentation, t('interactions.mgmt.field.sourceFile'), input.path)
+  if (text(preview?.warning)) section(presentation, t('interactions.mgmt.section.importNotice'), { text: preview.warning })
 }
 
 function skill(
@@ -412,67 +433,99 @@ function skill(
   if (!input) return
   const before = record(preview?.before)
   if (text(input.name)) presentation.summary = input.name
-  field(presentation, '技能 ID', input.id)
+  field(presentation, t('interactions.mgmt.field.skillId'), input.id)
   if (scope(input.scope))
-    field(presentation, '范围', input.scope === 'global' ? '本机全局' : '当前项目')
-  field(presentation, '技能目录', preview?.directory)
+    field(
+      presentation,
+      t('interactions.field.scope'),
+      input.scope === 'global' ? t('interactions.common.scopeGlobal') : t('interactions.common.scopeProject')
+    )
+  field(presentation, t('interactions.mgmt.field.skillDir'), preview?.directory)
   if (tool === 'skill_create') {
     const description =
       preview && typeof input.content === 'string'
         ? input.content.match(/^---\r?\nname: [^\r\n]+\r?\ndescription: ([^\r\n]+)\r?\n---/)?.[1]
         : input.description
-    field(presentation, '用途', description)
+    field(presentation, t('interactions.field.description'), description)
   }
   if (tool === 'skill_set_enabled') {
-    presentation.title = presentation.confirmLabel = input.enabled ? '启用技能' : '停用技能'
+    presentation.title = presentation.confirmLabel = input.enabled
+      ? t('interactions.mgmt.title.skillEnable')
+      : t('interactions.mgmt.title.skillDisable')
     field(
       presentation,
-      '启用状态',
-      input.enabled ? '启用' : '停用',
-      before ? (before.enabled ? '启用' : '停用') : undefined
+      t('interactions.mgmt.field.enabledStatus'),
+      input.enabled ? t('interactions.common.enabled') : t('interactions.common.disabled'),
+      before ? (before.enabled ? t('interactions.common.enabled') : t('interactions.common.disabled')) : undefined
     )
   }
   if (tool === 'skill_delete' || tool === 'skill_set_enabled')
-    field(presentation, '用途', before?.description)
+    field(presentation, t('interactions.field.description'), before?.description)
   if (typeof input.content === 'string')
-    section(presentation, tool === 'skill_update' ? '更新内容' : '技能内容', {
+    section(presentation, tool === 'skill_update' ? t('interactions.mgmt.section.updatedContent') : t('interactions.mgmt.section.skillContent'), {
       text: input.content
     })
   if (before && Array.isArray(before.files) && before.files.length)
-    section(presentation, tool === 'skill_delete' ? '将删除的文件' : '现有文件', {
+    section(presentation, tool === 'skill_delete' ? t('interactions.mgmt.section.filesToDelete') : t('interactions.mgmt.section.existingFiles'), {
       items: before.files.map((file) => {
         const entry = record(file)!
-        return `${entry.path} · ${entry.size} 字节`
+        return t('interactions.mgmt.fileWithSize', { path: String(entry.path), size: String(entry.size) })
       })
     })
 }
 
-function cronSettings(value: unknown): Record<string, string> {
+const CRON_SETTING_LABEL_KEYS = {
+  scheduleRule: 'interactions.mgmt.field.scheduleRule',
+  intervalAnchor: 'interactions.mgmt.field.intervalAnchor',
+  targetLocation: 'interactions.mgmt.field.targetLocation',
+  notification: 'interactions.mgmt.field.notification',
+  toolProfile: 'interactions.mgmt.field.toolProfile'
+} as const
+type CronSettingKey = keyof typeof CRON_SETTING_LABEL_KEYS
+
+function cronSettings(value: unknown): Partial<Record<CronSettingKey, string>> {
   if (!isAutomationConfiguration(value)) return {}
   const target = value.target
   return {
-    执行规则: scheduleLabel({ configuration: value, cronExpr: null }),
+    scheduleRule: scheduleLabel({ configuration: value, cronExpr: null }),
     ...(value.schedule.kind === 'interval'
-      ? { 间隔起点: new Date(value.schedule.anchorAt).toISOString() }
+      ? { intervalAnchor: new Date(value.schedule.anchorAt).toISOString() }
       : {}),
-    执行位置:
+    targetLocation:
       target.kind === 'session'
-        ? `已有会话 · ${target.sessionId}`
+        ? t('interactions.mgmt.cronTarget.session', { sessionId: target.sessionId })
         : target.kind === 'workspace'
-          ? ('workspacePath' in target ? `项目目录 · ${target.workspacePath}` : `项目工作区 · 来源会话 ${target.sourceSessionId}`)
-          : '每次创建独立会话',
-    运行通知: value.notificationPolicy === 'silent' ? '静默' : value.notificationPolicy === 'on_alert' ? '仅异常时提醒（Heartbeat）' : '每次运行',
-    ...(value.toolProfile === 'code' ? { 工具范围: '旧版 · 待确认' } : {})
+          ? ('workspacePath' in target
+              ? t('interactions.mgmt.cronTarget.workspacePath', { path: target.workspacePath })
+              : t('interactions.mgmt.cronTarget.workspaceSession', { sessionId: target.sourceSessionId }))
+          : t('interactions.mgmt.cronTarget.isolated'),
+    notification:
+      value.notificationPolicy === 'silent'
+        ? t('interactions.mgmt.cronNotify.silent')
+        : value.notificationPolicy === 'on_alert'
+          ? t('interactions.mgmt.cronNotify.onAlert')
+          : t('interactions.mgmt.cronNotify.everyRun'),
+    ...(value.toolProfile === 'code' ? { toolProfile: t('interactions.mgmt.cronToolProfile.legacyCode') } : {})
   }
 }
 function thinkingLabel(value: unknown): string | undefined {
   if (value === undefined) return undefined
-  if (value === null) return '使用运行默认设置'
-  if (typeof value === 'boolean') return value ? '开启' : '关闭'
-  return ({ low: '低', medium: '中', high: '高' } as Record<string, string>)[String(value)]
+  if (value === null) return t('interactions.mgmt.thinking.default')
+  if (typeof value === 'boolean') return value ? t('interactions.mgmt.thinking.on') : t('interactions.mgmt.thinking.off')
+  const effortKeys: Record<string, string> = {
+    low: 'interactions.mgmt.thinking.low',
+    medium: 'interactions.mgmt.thinking.medium',
+    high: 'interactions.mgmt.thinking.high'
+  }
+  const key = effortKeys[String(value)]
+  return key ? t(key) : undefined
 }
 function timeoutLabel(value: unknown): string | undefined {
-  return value === undefined ? undefined : value === null || value === 0 ? '不限时' : `${value} 秒`
+  return value === undefined
+    ? undefined
+    : value === null || value === 0
+      ? t('interactions.common.unlimited')
+      : t('interactions.common.seconds', { value: String(value) })
 }
 function cron(
   presentation: PermissionPresentation,
@@ -487,56 +540,58 @@ function cron(
   const previous = updating ? before : undefined
   presentation.summary =
     before && text(before.name) ? before.name : text(input.name) ? input.name : undefined
-  field(presentation, '任务 ID', before?.id ?? (tool === 'cron_create' ? undefined : input.id))
-  if (updating) field(presentation, '名称', input.name, previous?.name)
-  field(presentation, '用途', input.description, previous?.description)
+  field(presentation, t('interactions.mgmt.field.taskId'), before?.id ?? (tool === 'cron_create' ? undefined : input.id))
+  if (updating) field(presentation, t('interactions.field.name'), input.name, previous?.name)
+  field(presentation, t('interactions.field.description'), input.description, previous?.description)
   if (text(input.message))
-    section(presentation, '任务指令', {
+    section(presentation, t('interactions.mgmt.section.taskPrompt'), {
       text: input.message,
       ...(previous && typeof previous.message === 'string' ? { previous: previous.message } : {})
     })
   const settings = cronSettings(input.configuration)
   const priorSettings = cronSettings(previous?.configuration)
-  for (const [label, value] of Object.entries(settings))
-    field(presentation, label, value, priorSettings[label])
+  for (const [settingKey, value] of Object.entries(settings) as Array<[CronSettingKey, string]>)
+    field(presentation, t(CRON_SETTING_LABEL_KEYS[settingKey]), value, priorSettings[settingKey])
   if (!isAutomationConfiguration(input.configuration)) {
-    field(presentation, 'Cron 规则', input.cronExpr, previous?.cronExpr ?? undefined)
-    field(presentation, '目标会话', input.sessionId, previous?.sessionId ?? undefined)
+    field(presentation, t('interactions.mgmt.field.cronExpr'), input.cronExpr, previous?.cronExpr ?? undefined)
+    field(presentation, t('interactions.mgmt.field.targetSession'), input.sessionId, previous?.sessionId ?? undefined)
   }
   const enabled = input.enabled ?? (tool === 'cron_create' ? true : undefined)
   field(
     presentation,
-    '计划状态',
-    typeof enabled === 'boolean' ? (enabled ? '启用' : '暂停') : undefined,
-    previous ? (previous.enabled ? '启用' : '暂停') : undefined
+    t('interactions.mgmt.field.scheduleStatus'),
+    typeof enabled === 'boolean' ? (enabled ? t('interactions.common.enabled') : t('interactions.mgmt.cronStatus.paused')) : undefined,
+    previous ? (previous.enabled ? t('interactions.common.enabled') : t('interactions.mgmt.cronStatus.paused')) : undefined
   )
   if (tool === 'cron_create' && enabled === false)
-    presentation.reason = '保存为暂停的定时任务，启用前不会按计划运行。'
+    presentation.reason = t('interactions.mgmt.cronCreatePausedReason')
   if (
     updating &&
     typeof input.enabled === 'boolean' &&
     Object.keys(input).every((key) => ['id', 'enabled', 'expectedRevision'].includes(key))
   ) {
-    presentation.title = presentation.confirmLabel = input.enabled ? '启用定时任务' : '暂停定时任务'
+    presentation.title = presentation.confirmLabel = input.enabled
+      ? t('interactions.mgmt.title.cronEnable')
+      : t('interactions.mgmt.title.cronPause')
     presentation.reason = input.enabled
-      ? '启用此定时任务，按既定规则运行任务指令。'
-      : '暂停此定时任务，不会停止已经开始的运行。'
+      ? t('interactions.mgmt.cronEnableReason')
+      : t('interactions.mgmt.cronPauseReason')
   }
   field(
     presentation,
     'Agent',
-    input.agentId === null ? '清除 Agent 选择' : input.agentId,
-    previous && Object.hasOwn(input, 'agentId') ? (previous.agentId ?? '未指定') : undefined
+    input.agentId === null ? t('interactions.mgmt.cronClearAgent') : input.agentId,
+    previous && Object.hasOwn(input, 'agentId') ? (previous.agentId ?? t('interactions.mgmt.cronNoAgent')) : undefined
   )
   field(
     presentation,
-    '思考模式',
+    t('interactions.mgmt.field.thinkingMode'),
     thinkingLabel(input.thinkingMode),
     previous ? thinkingLabel(previous.thinkingMode) : undefined
   )
   field(
     presentation,
-    '运行时限',
+    t('interactions.mgmt.field.timeoutSeconds'),
     timeoutLabel(input.timeoutSeconds),
     previous ? timeoutLabel(previous.timeoutSeconds) : undefined
   )
@@ -549,40 +604,46 @@ function pluginDeliver(
 ): void {
   const source = preview ?? args ?? {}
   if (preview?.isUpgrade === true) {
-    presentation.title = presentation.confirmLabel = '升级并交付插件'
+    presentation.title = presentation.confirmLabel = t('interactions.mgmt.title.pluginUpgradeDeliver')
   }
-  field(presentation, '插件名称', text(source.name) ? `${source.name} (${String(source.id ?? '')})` : source.id)
-  field(presentation, '版本号', source.version)
-  field(presentation, '交付模式', source.mode === 'draft' ? '仅保存为草稿' : '验收通过后发布并启用')
+  const sep = t('interactions.common.listSeparator')
+  field(presentation, t('interactions.mgmt.field.pluginName'), text(source.name) ? `${source.name} (${String(source.id ?? '')})` : source.id)
+  field(presentation, t('interactions.mgmt.field.pluginVersion'), source.version)
+  field(
+    presentation,
+    t('interactions.mgmt.field.deliveryMode'),
+    source.mode === 'draft' ? t('interactions.mgmt.deliveryMode.draft') : t('interactions.mgmt.deliveryMode.publish')
+  )
   if (Array.isArray(source.tools) && source.tools.length) {
-    field(presentation, '包含工具', source.tools.map(String).join('、'))
+    field(presentation, t('interactions.mgmt.field.includedTools'), source.tools.map(String).join(sep))
   }
   if (Array.isArray(source.pages) && source.pages.length) {
-    field(presentation, '界面页面', source.pages.map(p => record(p)?.title ?? record(p)?.id ?? '').filter(Boolean).join('、'))
+    field(presentation, t('interactions.mgmt.field.uiPages'), source.pages.map(p => record(p)?.title ?? record(p)?.id ?? '').filter(Boolean).join(sep))
   }
   if (Array.isArray(source.requestedPermissions) && source.requestedPermissions.length) {
-    field(presentation, '声明权限', source.requestedPermissions.map(String).join('、'))
+    field(presentation, t('interactions.mgmt.field.requestedPermissions'), source.requestedPermissions.map(String).join(sep))
   }
   if (Array.isArray(source.tests) && source.tests.length) {
-    field(presentation, '自动验收', `${source.tests.length} 个测试用例`)
+    field(presentation, t('interactions.mgmt.field.autoVerification'), t('interactions.mgmt.testCaseCount', { count: source.tests.length }))
   }
 }
 
 function finishDetails(presentation: PermissionPresentation, tool: ToolName): void {
   // Keep the overview small; identifiers and exact changes belong in the inspector.
+  const descriptionLabel = t('interactions.field.description')
   const facts = presentation.fields.filter(
-    (item) => item.label !== '用途' || item.previous !== undefined
+    (item) => item.label !== descriptionLabel || item.previous !== undefined
   )
   presentation.fields = presentation.fields.filter((item) => !facts.includes(item))
   const label = tool.startsWith('plugin_')
-    ? '插件交付信息'
+    ? t('interactions.mgmt.section.pluginDelivery')
     : tool.startsWith('cron_')
-      ? '执行设置'
+      ? t('interactions.mgmt.section.cronSettings')
       : tool.startsWith('skill_')
-        ? '技能信息'
+        ? t('interactions.mgmt.section.skillDetails')
         : tool === 'knowledge_import' || tool.includes('document_')
-          ? '文档信息'
-          : '知识库信息'
+          ? t('interactions.mgmt.section.documentDetails')
+          : t('interactions.mgmt.section.knowledgeBaseDetails')
   presentation.sections.push({
     id: 'management-operation',
     label,
@@ -597,19 +658,19 @@ export function appendManagementPresentation(
   presentation: PermissionPresentation,
   pending: PendingInteraction
 ): boolean {
-  if (!Object.hasOwn(titles, pending.toolName)) return false
+  if (!Object.hasOwn(PROTOCOL_TITLES, pending.toolName)) return false
   const tool = pending.toolName as ToolName
   presentation.kind = 'management'
-  presentation.title = presentation.confirmLabel = titles[tool]
+  presentation.title = presentation.confirmLabel = t(TITLE_KEYS[tool])
   presentation.destructive = tool.endsWith('_delete')
-  presentation.reason = descriptions[tool]
+  presentation.reason = t(DESCRIPTION_KEYS[tool])
   const preview = prepared(pending.question, tool)
   const args = tool.startsWith('plugin_') ? record(pending.args) : validArguments(record(pending.args), tool)
   if (tool.startsWith('plugin_')) pluginDeliver(presentation, preview, args)
   else if (tool.startsWith('knowledge_')) knowledge(presentation, tool, preview, args)
   else if (tool.startsWith('skill_')) skill(presentation, tool, preview, args)
   else cron(presentation, tool, preview, args)
-  if (!preview && !args) presentation.reason += ' 请展开完整参数核对具体内容。'
+  if (!preview && !args) presentation.reason = t('interactions.mgmt.expandFullArgsHint', { reason: presentation.reason })
   finishDetails(presentation, tool)
   return true
 }

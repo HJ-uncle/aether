@@ -1,4 +1,5 @@
 import { buildMentionMessage, parseMentionContent, textWithoutMentionChips, type Mention } from '../conversation/shared/mention-context'
+import { t } from '@renderer/core/i18n'
 
 const MAX_TITLE_INPUT_LENGTH = 2000
 const MAX_GENERATED_TITLE_LENGTH = 50
@@ -25,5 +26,5 @@ export function sessionTaskTitle(text: string, mentions: readonly Mention[] = []
   let display = '', cursor = 0
   for (const ref of refs) { display += body.slice(cursor, ref.s) + '@' + ref.d; cursor = ref.e }
   display += body.slice(cursor)
-  return display.trim().replace(/\s+/g, ' ').slice(0, 52) || '新任务'
+  return display.trim().replace(/\s+/g, ' ').slice(0, 52) || t('sessions.defaultTitle')
 }

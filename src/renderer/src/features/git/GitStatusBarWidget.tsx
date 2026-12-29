@@ -39,6 +39,7 @@ import { PromptDialog } from '@renderer/ui/PromptDialog'
 import { pickDivergedStrategy } from './DivergedStrategyDialog'
 import { buildGitStatusBarViewModel } from './git-status-bar-model'
 import { sessionMatchesGitWorkspace } from './git-workspace-session'
+import { usePublishGitActivity } from './use-publish-git-activity'
 
 function relativeTime(iso: string): string {
   const t = new Date(iso).getTime()
@@ -138,6 +139,8 @@ function SessionGitStatusBarWidget({
     [source, sessionId, cwd, repositoryPath]
   )
   const state = store.useGitStore()
+  const selectedCwd = repositoryPath ? `${cwd}/${repositoryPath}` : cwd
+  usePublishGitActivity({ sessionId, workspaceCwd: cwd, selectedCwd, git: state })
   const [actionsOpen, setActionsOpen] = useState(false)
   const [branchOpen, setBranchOpen] = useState(false)
   const [keyword, setKeyword] = useState('')

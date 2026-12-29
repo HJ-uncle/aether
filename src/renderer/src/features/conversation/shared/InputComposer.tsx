@@ -5,6 +5,7 @@ import {
   type JSX,
   type ReactNode
 } from 'react'
+import { useT } from '@renderer/core/i18n'
 import { Icon } from '@renderer/ui/icons'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { MentionInput, type MentionInputHandle } from './MentionInput'
@@ -28,12 +29,13 @@ export const InputComposer = forwardRef<HTMLDivElement, HTMLAttributes<HTMLDivEl
 export const ComposerInput = forwardRef<
   MentionInputHandle,
   ComponentPropsWithoutRef<typeof MentionInput>
->(function ComposerInput({ className, ariaLabel = '消息', ...props }, ref) {
+>(function ComposerInput({ className, ariaLabel, ...props }, ref) {
+  const t = useT()
   return (
     <MentionInput
       {...props}
       ref={ref}
-      ariaLabel={ariaLabel}
+      ariaLabel={ariaLabel ?? t('conversation.s2.composer.messageAria')}
       className={`input-composer__input ui-input-field${className ? ` ${className}` : ''}`}
     />
   )
@@ -43,7 +45,7 @@ export function ComposerPolish({
   busy,
   disabled,
   onClick,
-  title = 'AI 润色：让指令更清晰具体',
+  title,
   className,
   hidden = false
 }: {
@@ -54,6 +56,7 @@ export function ComposerPolish({
   className?: string
   hidden?: boolean
 }): JSX.Element {
+  const t = useT()
   return (
     <button
       type="button"
@@ -62,8 +65,8 @@ export function ComposerPolish({
       aria-busy={busy}
       aria-hidden={hidden || undefined}
       tabIndex={hidden ? -1 : undefined}
-      title={title}
-      aria-label="AI 润色输入"
+      title={title ?? t('conversation.s2.composer.polishTitle')}
+      aria-label={t('conversation.s2.composer.polishAria')}
       onClick={onClick}
     >
       {busy ? <Spinner size={14} /> : <Icon name="sparkles" size={16} />}
@@ -89,10 +92,10 @@ export function ComposerToolbar({
 
 export function ComposerSend({
   loading = false,
-  loadingLabel = '正在发送…',
+  loadingLabel,
   disabled,
   onClick,
-  label = '发送',
+  label,
   draftMode = false,
   className = ''
 }: {
@@ -104,7 +107,8 @@ export function ComposerSend({
   draftMode?: boolean
   className?: string
 }): JSX.Element {
-  const action = loading ? loadingLabel : label
+  const t = useT()
+  const action = loading ? (loadingLabel ?? t('conversation.s2.composer.sending')) : (label ?? t('conversation.s2.composer.send'))
   return (
     <button
       type="button"
@@ -113,7 +117,7 @@ export function ComposerSend({
       disabled={disabled || loading}
       aria-label={action}
       aria-busy={loading}
-      title={loading ? action : `${action}（Enter）`}
+      title={loading ? action : t('conversation.s2.composer.sendShortcutTitle', { action })}
       onClick={() => { if (!disabled && !loading) onClick() }}
     >
       {loading ? <Spinner size={14} /> : <Icon name={draftMode ? 'archive' : 'send'} size={draftMode ? 15 : 16} />}
@@ -128,7 +132,8 @@ export function ComposerStop({ loading = false, disabled, onClick }: {
   disabled: boolean
   onClick: () => void
 }): JSX.Element {
-  const action = loading ? '正在停止…' : '停止任务'
+  const t = useT()
+  const action = loading ? t('conversation.s2.composer.stopping') : t('conversation.s2.composer.stopTask')
   return (
     <button
       type="button"
@@ -147,7 +152,10 @@ export function ComposerStop({ loading = false, disabled, onClick }: {
 export function ComposerContinue({ disabled, loading = false, unconfirmed = false, onClick }: {
   disabled: boolean; loading?: boolean; unconfirmed?: boolean; onClick: () => void
 }): JSX.Element {
-  const action = loading ? '正在继续…' : unconfirmed ? '核对并继续' : '继续'
+  const t = useT()
+  const action = loading
+    ? t('conversation.s2.composer.continuing')
+    : unconfirmed ? t('conversation.s2.composer.verifyAndContinue') : t('conversation.s2.composer.continue')
   return <button type="button" className="chat__send input-composer__continue" disabled={disabled || loading}
     aria-label={action} title={action} aria-busy={loading} onClick={onClick}>
     {loading ? <Spinner size={14} /> : <Icon name="play" size={15} />}

@@ -1,4 +1,5 @@
 import { normalizeRelativeDotSegments } from '@shared/path-safety'
+import { useT } from '@renderer/core/i18n'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent, type JSX } from 'react'
 import { readFile, readSessionFile, readWorkspaceImageFile } from '@renderer/core/workspace/fs-client'
 import { readWorkspaceImageThumbnail, cancelWorkspaceImageThumbnail } from '@renderer/core/engine/client'
@@ -82,6 +83,7 @@ export function AttachmentPreviewDialog({ root, preview, onClose, images = [], o
   onApply?: (file: File) => Promise<void>
   sessionId?: string
 }): JSX.Element {
+  const t = useT()
   const { file, src: initialSrc } = preview
   const isImage = isImageAttachment(file)
   const source = useSyncExternalStore(subscribeEngineSource, getEngineSource)
@@ -106,7 +108,7 @@ export function AttachmentPreviewDialog({ root, preview, onClose, images = [], o
       if (!active || source !== getEngineSource()) return
       if (isImage) {
         const buffer = result.bytes
-        if (!buffer?.byteLength) throw new Error('图片内容无法读取')
+        if (!buffer?.byteLength) throw new Error(t('conversation.s1.attachmentChip.imageUnreadable'))
         objectUrl = URL.createObjectURL(new Blob([buffer], { type: file.type || 'image/png' }))
         const keepBytes = Boolean(file.sourceImage || file.sourceAttachment)
         setLoaded({
@@ -120,10 +122,10 @@ export function AttachmentPreviewDialog({ root, preview, onClose, images = [], o
       setLoaded({
         identity,
         src: null,
-        text: result.truncated ? `${result.content}\n\n…（内容过长已截断）` : result.content
+        text: result.truncated ? t('conversation.s1.attachmentChip.truncatedText', { content: result.content }) : result.content
       })
     }).catch(() => {
-      if (active && source === getEngineSource()) setLoaded({ identity, src: null, text: '（读取失败）', error: '原图读取失败，请重试' })
+      if (active && source === getEngineSource()) setLoaded({ identity, src: null, text: t('conversation.s1.attachmentChip.readFailedText'), error: t('conversation.s1.attachmentChip.originalReadFailed') })
     })
     return () => {
       active = false
@@ -144,7 +146,7 @@ export function AttachmentPreviewDialog({ root, preview, onClose, images = [], o
   const { menu } = useDocumentContextMenu(textRef, { identity: file.path, path: file.path, root,
     active: !isImage && result?.text != null, getText: () => result?.text ?? '' })
   const index = images.findIndex(item => item.path === file.path)
-  const title = images.length > 1 && index >= 0 ? `${file.name}（${index + 1} / ${images.length}）` : file.name
+  const title = images.length > 1 && index >= 0 ? t('conversation.s1.attachmentChip.titleWithPosition', { name: file.name, current: index + 1, total: images.length }) : file.name
   const stableAssetKey = isImage && !initialSrc
     ? JSON.stringify(['attachment', source, root ?? '', sessionId ?? '', file.path, attempt])
     : undefined
@@ -157,7 +159,7 @@ export function AttachmentPreviewDialog({ root, preview, onClose, images = [], o
     onNext={images.length > 1 ? () => { if (index >= 0 && index < images.length - 1) onNavigate?.(images[index + 1]) } : undefined}
     canPrevious={index > 0} canNext={index >= 0 && index < images.length - 1} />
   return <Dialog title={title} width={960} onClose={onClose}>
-    <pre ref={textRef} tabIndex={0} className="attachment-text-preview">{result?.text ?? '加载中…'}</pre>{menu}
+    <pre ref={textRef} tabIndex={0} className="attachment-text-preview">{result?.text ?? t('conversation.s1.attachmentChip.loading')}</pre>{menu}
   </Dialog>
 }
 
@@ -181,6 +183,7 @@ export function AttachmentChip({
   disabled?: boolean
   eager?: boolean
 }): JSX.Element {
+  const t = useT()
   const isImage = isImageAttachment(file)
   const isText =
     !isImage &&
@@ -229,15 +232,15 @@ export function AttachmentChip({
       <span
         ref={chipRef}
         className={`attach-chip attach-chip--image${thumbFailed ? ' attach-chip--image-error' : ''}`}
-        title={dragOutPath ? `${file.path}\n可拖出到桌面或其他应用` : file.path}
+        title={dragOutPath ? t('conversation.s1.attachmentChip.dragOutTitle', { path: file.path }) : file.path}
         draggable={Boolean(dragOutPath)}
         onDragStart={handleNativeDragStart}
       >
         <button
           type="button"
           className="attach-chip__image-btn"
-          title={thumbFailed ? `查看原图 ${file.name}` : `点击查看原图 ${file.name}`}
-          aria-label={`查看 ${file.name}`}
+          title={thumbFailed ? t('conversation.s1.attachmentChip.viewOriginal', { name: file.name }) : t('conversation.s1.attachmentChip.clickToViewOriginal', { name: file.name })}
+          aria-label={t('conversation.s1.attachmentChip.viewItem', { name: file.name })}
           onClick={() => onPreview(file, null)}
         >
           {src && !thumbFailed ? (
@@ -276,8 +279,8 @@ export function AttachmentChip({
           <button
             type="button"
             className="attach-chip__retry"
-            title={error || '缩略图加载失败，点击重试'}
-            aria-label={`重新加载缩略图 ${file.name}`}
+            title={error || t('conversation.s1.attachmentChip.thumbLoadFailedRetry')}
+            aria-label={t('conversation.s1.attachmentChip.reloadThumb', { name: file.name })}
             onClick={() => {
               clearAutoRetryTimer()
               autoRetryRef.current = { path: file.path, count: 0 }
@@ -285,7 +288,7 @@ export function AttachmentChip({
               retry()
             }}
           >
-            重试
+            {t('conversation.s1.attachmentChip.retry')}
           </button>
         ) : null}
         {referenceLabel ? <span className="attach-chip__reference attach-chip__reference--image">{referenceLabel}</span> : null}
@@ -293,8 +296,8 @@ export function AttachmentChip({
           <button
             type="button"
             className="attach-chip__remove"
-            title="移除附件"
-            aria-label={`移除附件 ${file.name}`}
+            title={t('conversation.s1.attachmentChip.remove')}
+            aria-label={t('conversation.s1.attachmentChip.removeNamed', { name: file.name })}
             disabled={disabled}
             onClick={onRemove}
           >
@@ -317,7 +320,7 @@ export function AttachmentChip({
   return (
     <span
       className={`attach-chip${isText || isImage ? ' attach-chip--clickable' : ''}`}
-      title={dragOutPath ? `${file.path}\n可拖出到桌面或其他应用` : file.path}
+      title={dragOutPath ? t('conversation.s1.attachmentChip.dragOutTitle', { path: file.path }) : file.path}
       draggable={Boolean(dragOutPath)}
       onDragStart={handleNativeDragStart}
     >
@@ -325,7 +328,7 @@ export function AttachmentChip({
         <button
           type="button"
           className="attach-chip__open"
-          title={pastedLabel ? `${file.name}\n长文本已折叠，点击查看全文` : `查看 ${file.name}`}
+          title={pastedLabel ? t('conversation.s1.attachmentChip.pastedTextCollapsed', { name: file.name }) : t('conversation.s1.attachmentChip.viewItem', { name: file.name })}
           onClick={() => onPreview(file, null)}
         >
           {body}
@@ -337,8 +340,8 @@ export function AttachmentChip({
         <button
           type="button"
           className="attach-chip__remove"
-          title="移除附件"
-          aria-label={`移除附件 ${file.name}`}
+          title={t('conversation.s1.attachmentChip.remove')}
+          aria-label={t('conversation.s1.attachmentChip.removeNamed', { name: file.name })}
           disabled={disabled}
           onClick={onRemove}
         >

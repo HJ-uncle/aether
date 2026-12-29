@@ -1,4 +1,5 @@
 import { createContext, useContext, useMemo, useState, type JSX } from 'react'
+import { t, useT } from '@renderer/core/i18n'
 import { getEngineStorageKey } from '@renderer/core/engine/source'
 import type { PendingInteraction, PendingOption, PendingQuestionGroup } from '@renderer/core/engine/pending'
 import type { ToolActivity } from '@renderer/core/engine/useChat'
@@ -181,11 +182,11 @@ function formatAnswerSummary(groups: PendingQuestionGroup[], values: string[][],
   const parts = groups.map((group, index) => {
     const picked = (values[index] ?? []).map((item) => item.trim()).filter(Boolean)
     const typed = (freeText[index] ?? '').trim()
-    const answer = [...picked, ...(typed ? [typed] : [])].join('、')
+    const answer = [...picked, ...(typed ? [typed] : [])].join(t('conversation.s1.inlineAsk.itemSeparator'))
     if (!answer) return ''
-    return groups.length > 1 ? `${group.tab || group.question}：${answer}` : answer
+    return groups.length > 1 ? t('conversation.s1.inlineAsk.groupAnswer', { label: group.tab || group.question, answer }) : answer
   }).filter(Boolean)
-  return parts.join('；')
+  return parts.join(t('conversation.s1.inlineAsk.groupSeparator'))
 }
 
 export function InlineAskUserCard({
@@ -195,6 +196,7 @@ export function InlineAskUserCard({
   tool: ToolActivity
   sessionId?: string
 }): JSX.Element | null {
+  const translate = useT()
   const handler = useInlineSupplement()
   const pending = useMemo(() => parseNonBlockingAskUser(tool.id, tool.args), [tool.id, tool.args])
   const scopeKey = `${sessionId ?? 'local'}:${tool.id}`
@@ -234,7 +236,7 @@ export function InlineAskUserCard({
   if (saved?.status === 'dismissed') {
     return (
       <div className="logline__detail" style={{ color: 'var(--fg-muted)', fontSize: 12 }}>
-        已忽略补充提问
+        {translate('conversation.s1.inlineAsk.dismissed')}
       </div>
     )
   }
@@ -242,7 +244,7 @@ export function InlineAskUserCard({
   if (saved?.status === 'answered') {
     return (
       <div className="logline__detail" style={{ color: 'var(--fg-muted)', fontSize: 12 }}>
-        已补充：{saved.summary || '已发送'}
+        {translate('conversation.s1.inlineAsk.answeredSummary', { summary: saved.summary || translate('conversation.s1.inlineAsk.sent') })}
       </div>
     )
   }
@@ -257,13 +259,13 @@ export function InlineAskUserCard({
     setError('')
     try {
       const text = pending.groups.length > 1
-        ? `补充确认：${summary}`
-        : `补充确认（${pending.question}）：${summary}`
+        ? translate('conversation.s1.inlineAsk.supplementMulti', { summary })
+        : translate('conversation.s1.inlineAsk.supplementSingle', { question: pending.question, summary })
       await handler.submit(text)
       const next = saveInlineAskUserState(sessionId, tool.id, { status: 'answered', summary })
       setSavedState({ key: scopeKey, value: next })
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '发送补充失败，请稍后重试')
+      setError(cause instanceof Error ? cause.message : translate('conversation.s1.inlineAsk.sendFailed'))
     } finally {
       setSubmitting(false)
     }
@@ -277,13 +279,13 @@ export function InlineAskUserCard({
   return (
     <form
       className="work-pending work-pending--question"
-      aria-label="可选补充提问"
+      aria-label={translate('conversation.s1.inlineAsk.formAria')}
       aria-busy={submitting}
       style={{ marginTop: 6 }}
       onSubmit={(event) => { void handleSubmit(event) }}
     >
       <div style={{ fontSize: 12, color: 'var(--fg-muted)', padding: '6px 12px 0' }}>
-        可选补充 · 不阻塞当前执行
+        {translate('conversation.s1.inlineAsk.nonBlockingBanner')}
       </div>
       <QuestionCard
         pending={pending}
@@ -327,10 +329,10 @@ export function InlineAskUserCard({
         }}
       />
       {error ? <p className="work-pending__error" role="alert">{error}</p> : null}
-      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, padding: '0 12px 10px' }}>
-        <button type="button" className="btn btn--sm" disabled={submitting} onClick={handleDismiss}>忽略</button>
-        <button type="submit" className="btn btn--sm btn--primary" disabled={!canSubmit}>
-          {submitting ? '正在发送…' : '发送补充'}
+      <div className="work-question__inline-actions" style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, padding: '0 12px 10px' }}>
+        <button type="button" className="btn btn--sm" disabled={submitting} onClick={handleDismiss}>{translate('conversation.s1.inlineAsk.dismiss')}</button>
+        <button type="submit" className="btn btn--sm btn--primary" data-pending-action={submitting ? 'true' : undefined} disabled={!canSubmit}>
+          {submitting ? translate('conversation.s1.inlineAsk.sending') : translate('conversation.s1.inlineAsk.send')}
         </button>
       </div>
     </form>

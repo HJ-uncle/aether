@@ -1,6 +1,7 @@
 import type { ChatMessage } from '@renderer/core/engine/useChat'
+import { t } from '@renderer/core/i18n'
 import type { SubagentRun } from '@shared/subagent'
-import { asUsageFrame, hasCompleteUsageDetails, hasUsageDenominatorGap, SUBAGENT_USAGE_NOTE, summarizeSubagentUsage, sumUsage, type SubagentUsageSample, type UsageDetailRow, type UsageTotal } from './usage'
+import { asUsageFrame, getSubagentUsageNote, hasCompleteUsageDetails, hasUsageDenominatorGap, summarizeSubagentUsage, sumUsage, type SubagentUsageSample, type UsageDetailRow, type UsageTotal } from './usage'
 
 export interface SessionSubagentUsage {
   totalTokens: number
@@ -104,17 +105,19 @@ export function sessionUsageTotal(messages: ChatMessage[], anchor?: SessionUsage
     // Flattening the authority into one synthetic frame must not turn missing
     // per-call counters into a verified denominator. This limits the detail's
     // percentage only; it does not invalidate the authoritative billing total.
-    const gap = `已加载明细存在${side === 'input' ? '输入' : '输出'}统计缺口，无法核对此明细与累计统计的占比。`
+    const gap = t('conversation.s2.usage.loadedDenominatorGap', {
+      side: side === 'input' ? t('conversation.s2.usage.sideInput') : t('conversation.s2.usage.sideOutput')
+    })
     return { ...row, shareOf: null, title: row.title ? `${row.title} ${gap}` : gap }
   })
   if (children.count > 0 || children.totalTokens > 0 || children.unknown > 0) {
     if (!hasCompleteUsageDetails(parent) || parentUsage.promptTokens === undefined || parentUsage.completionTokens === undefined ||
       (parentUsage.promptTokens + parentUsage.completionTokens) !== parent.parentTotal) {
-      summary.unshift({ label: '主代理自身', group: 'input', tokens: parent.parentTotal, subtotal: true,
-        title: '主代理用量小计，输入明细可能未完整报告，不重复计入总用量。' })
+      summary.unshift({ kind: 'parent_subtotal', label: t('conversation.s2.usage.parentSelf'), group: 'input', tokens: parent.parentTotal, subtotal: true,
+        title: t('conversation.s2.usage.parentSubtotalTitle') })
     }
     const visibleSubagent = !anchor.publishedChildren && !anchor.children
-      ? visible.summary.find(row => row.label === '子代理（已知用量）')
+      ? visible.summary.find(row => row.kind === 'subagent_summary' || (!row.kind && row.label === t('conversation.s2.usage.subagentKnown')))
       : undefined
     const alignedSubagent = !anchor.publishedChildren && anchor.alignedChildren !== undefined
       ? summarizeSubagentUsage(
@@ -126,21 +129,22 @@ export function sessionUsageTotal(messages: ChatMessage[], anchor?: SessionUsage
         }
       )
       : undefined
-    const subagentTitle = alignedSubagent?.title ?? visibleSubagent?.title ?? SUBAGENT_USAGE_NOTE
+    const subagentTitle = alignedSubagent?.title ?? visibleSubagent?.title ?? getSubagentUsageNote()
     const subagentBreakdown = alignedSubagent?.breakdown.length
       ? alignedSubagent.breakdown
       : visibleSubagent?.breakdown?.length
         ? visibleSubagent.breakdown
         : undefined
     summary.push({
-      label: '子代理（已知用量）',
+      kind: 'subagent_summary',
+      label: t('conversation.s2.usage.subagentKnown'),
       group: 'subagent',
       tokens: children.totalTokens,
       title: subagentTitle,
       ...(subagentBreakdown ? { breakdown: subagentBreakdown } : {})
     })
     if (children.unknown > 0) {
-      summary.push({ label: `子代理用量缺失（${children.unknown} 个）`, group: 'subagent', tokens: 0, unknown: true })
+      summary.push({ kind: 'subagent_unknown', label: t('conversation.s2.usage.subagentMissingCount', { count: children.unknown }), group: 'subagent', tokens: 0, unknown: true })
     }
   }
   const startedAt = earliest(anchor.visible.startedAt, visible.startedAt)

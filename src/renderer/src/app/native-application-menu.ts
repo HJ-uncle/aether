@@ -3,9 +3,11 @@ import type { Menu, MenuItem } from './application-menu-model'
 import {
   buildMacNativeMenuSnapshot,
   parseNativeMenuInvoke,
+  type NativeMacMenuLabels,
   type NativeMenuInvoke,
   type NativeMenuSnapshot
 } from '@shared/native-application-menu'
+import { t } from '@renderer/core/i18n'
 import { executeCommand, isCommandEnabled } from '@renderer/core/platform/commands'
 import { formatNativeAccelerator, getEffectiveKeybinding } from '@renderer/core/platform/keybindings'
 import { setNativeMenuShortcuts, shouldDeferToNativeMenu } from '@renderer/core/platform/native-menu-shortcuts'
@@ -37,6 +39,25 @@ function collectShortcuts(model: Menu[]): Map<string, string> {
   return result
 }
 
+function nativeMacMenuLabels(): NativeMacMenuLabels {
+  return {
+    about: t('macMenu.about'),
+    settings: t('macMenu.settings'),
+    services: t('macMenu.services'),
+    hide: t('macMenu.hide'),
+    hideOthers: t('macMenu.hideOthers'),
+    unhide: t('macMenu.unhide'),
+    quit: t('macMenu.quit'),
+    edit: t('macMenu.edit'),
+    undo: t('macMenu.undo'),
+    redo: t('macMenu.redo'),
+    cut: t('macMenu.cut'),
+    copy: t('macMenu.copy'),
+    paste: t('macMenu.paste'),
+    selectAll: t('macMenu.selectAll')
+  }
+}
+
 function publishNext(): void {
   if (!isMac() || publishing || !pending) return
   publishing = true
@@ -46,7 +67,7 @@ function publishNext(): void {
   const snapshot = buildMacNativeMenuSnapshot(model, nextRevision, command => {
     const key = getEffectiveKeybinding(command)
     return key ? formatNativeAccelerator(key) : undefined
-  })
+  }, nativeMacMenuLabels())
   // Keep the previously confirmed model routable while this sync is in flight.
   // A rejected sync must not leave a visible native menu with no valid actions.
   void window.aether.nativeMenu.sync(snapshot).then(() => {

@@ -1,5 +1,6 @@
 import { formatApplicationDiagnostics, type ApplicationDiagnostics } from '@shared/application-diagnostics'
 import { writeClipboardText } from '@renderer/core/clipboard'
+import { t } from '@renderer/core/i18n'
 
 export type HelpDialogState = {
   kind: 'about'
@@ -29,7 +30,7 @@ export async function openAboutDialog(): Promise<ApplicationDiagnostics> {
     if (request === generation) publish({ kind: 'about', diagnostics, error: null })
     return diagnostics
   } catch (error) {
-    const message = error instanceof Error ? error.message : '无法读取诊断信息。'
+    const message = error instanceof Error ? error.message : t('help.cmd.diagnosticsReadFailed')
     if (request === generation) publish({ kind: 'about', diagnostics: null, error: message })
     throw error
   }
@@ -39,6 +40,6 @@ export async function copyVisibleDiagnostics(): Promise<void> {
   if (current?.kind !== 'about') await openAboutDialog()
   const visible = current
   const diagnostics = visible?.kind === 'about' ? visible.diagnostics : null
-  if (!diagnostics) throw new Error(visible?.kind === 'about' && visible.error ? visible.error : '诊断信息尚未就绪。')
+  if (!diagnostics) throw new Error(visible?.kind === 'about' && visible.error ? visible.error : t('help.cmd.diagnosticsNotReady'))
   await writeClipboardText(formatApplicationDiagnostics(diagnostics))
 }

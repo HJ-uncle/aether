@@ -24,6 +24,7 @@ import {
   type ClipboardEvent,
   type JSX
 } from 'react'
+import { t, useT } from '@renderer/core/i18n'
 import {
   MENTION_META,
   mentionToken,
@@ -168,7 +169,7 @@ function makeChip(mention: Mention, key: string, interactive = false): HTMLEleme
     chip.tabIndex = 0
   } else if (interactive) {
     chip.setAttribute('role', 'button')
-    chip.setAttribute('aria-label', `查看引用：${mention.displayText}`)
+    chip.setAttribute('aria-label', t('conversation.s2.mention.viewRef', { name: mention.displayText }))
     chip.tabIndex = 0
   }
   return chip
@@ -180,9 +181,9 @@ function paintAttachmentChip(chip: HTMLElement, mention: Mention, reference?: At
   chip.dataset.attachmentId = mention.attachmentId ?? reference?.id ?? ''
   chip.tabIndex = 0
   chip.setAttribute('aria-label', chip.getAttribute('role') === 'button'
-    ? `查看引用：${mention.displayText}` : `引用 ${mention.displayText}`)
+    ? t('conversation.s2.mention.viewRef', { name: mention.displayText }) : t('conversation.s2.mention.refLabel', { name: mention.displayText }))
   const pasted = reference && pastedTextLabel(reference.file.name, reference.file.type)
-  chip.title = `${reference?.file.name ?? mention.path ?? mention.displayText}${reference ? ` · ${formatAttachmentBytes(reference.file.size)}` : ''}\n${pasted ? '长文本已折叠，点击查看全文；' : '点击预览；'}拖动调整位置；Delete 删除引用`
+  chip.title = `${reference?.file.name ?? mention.path ?? mention.displayText}${reference ? ` · ${formatAttachmentBytes(reference.file.size)}` : ''}\n${pasted ? t('conversation.s2.mention.chipHintPasted') : t('conversation.s2.mention.chipHintPreview')}`
   const isDocument = reference && !reference.file.type.startsWith('image/')
   chip.classList.toggle('mention-chip--document', Boolean(isDocument))
   let glyph = chip.querySelector<SVGElement>('.mention-chip__file-icon')
@@ -435,6 +436,7 @@ export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
     { value, mentions, disabled, placeholder, ariaLabel, className, baseClassName, includeMentionClass = true, attachmentReferences = [], clipboardAttachmentReferences, attachmentRoot = null, attachmentSessionId, onChange, onSubmit, sendKeyMode = 'enter', onPasteFiles, onPasteText, onPasteClipboard, onOpenMention, onMoveAttachmentToInline, onAttachmentChipDragChange, onMentionQuery, onSlashQuery, onArrowHistory },
     ref
   ): JSX.Element {
+    const t = useT()
     const boxRef = useRef<HTMLDivElement>(null)
     // mention 列表与 DOM 里 chip 的顺序一致；chip 元素上用 data-mention-key 关联
     const mentionsRef = useRef<Map<string, Mention>>(new Map())
@@ -764,7 +766,7 @@ export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
           mentionsRef.current.set(chip.dataset.mentionKey!, updated)
           const label = chip.querySelector<HTMLElement>('.mention-chip__label')
           if (label && label.textContent !== updated.displayText) label.textContent = updated.displayText
-          if (chip.getAttribute('role') === 'button') chip.setAttribute('aria-label', `查看引用：${updated.displayText}`)
+          if (chip.getAttribute('role') === 'button') chip.setAttribute('aria-label', t('conversation.s2.mention.viewRef', { name: updated.displayText }))
         })
         lastSerializedRef.current = text
         acceptedDraftRef.current = { text, mentions: serialize().mentions }
@@ -1474,7 +1476,7 @@ export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
           chip.tabIndex = 0
         } else if (onOpenMention && mention) {
           chip.setAttribute('role', 'button')
-          chip.setAttribute('aria-label', `查看引用：${mention.displayText}`)
+          chip.setAttribute('aria-label', t('conversation.s2.mention.viewRef', { name: mention.displayText }))
           chip.tabIndex = 0
         } else if (mention?.origin !== 'attachment') {
           chip.removeAttribute('role')
@@ -1605,25 +1607,25 @@ export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
         if (mention && chipMenu.scope === draftScopeRef.current && boxRef.current?.contains(chipMenu.chip)) action(mention, chipMenu.chip)
       }
       const copy = (text: string): void => {
-        void navigator.clipboard.writeText(text).catch(() => toast.error('复制失败，请重试'))
+        void navigator.clipboard.writeText(text).catch(() => toast.error(t('conversation.s2.mention.copyFailed')))
       }
       const reference = resolveAttachmentReference(menuMention, attachmentReferences)
       const isImage = reference?.file.type.startsWith('image/') || /\.(png|jpe?g|gif|webp|svg|bmp|avif)$/i.test(menuMention.path ?? '')
-      const openLabel = menuMention.source === 'agent' ? '查看 Agent' : menuMention.source === 'dir' ? '打开文件夹'
-        : menuMention.source === 'conversation' ? '打开会话' : menuMention.source === 'browser' ? '打开网页'
-        : isImage ? '预览图片' : menuMention.source === 'file' || menuMention.source === 'code' ? '打开文件' : '查看引用'
+      const openLabel = menuMention.source === 'agent' ? t('conversation.s2.mention.menuViewAgent') : menuMention.source === 'dir' ? t('conversation.s2.mention.menuOpenFolder')
+        : menuMention.source === 'conversation' ? t('conversation.s2.mention.openConversation') : menuMention.source === 'browser' ? t('conversation.s2.mention.menuOpenWeb')
+        : isImage ? t('conversation.s2.mention.menuPreviewImage') : menuMention.source === 'file' || menuMention.source === 'code' ? t('conversation.s2.mention.menuOpenFile') : t('conversation.s2.mention.menuViewRef')
       const hasOpen = Boolean(onOpenMention && menuMention.source !== 'toolkit' && !isResourceSource(menuMention.source))
       if (hasOpen) menuItems.push({ id: 'open', label: openLabel, icon: <Icon name="open-in-new" size={16} />,
         onSelect: act(mention => onOpenMention!(mention)) })
       if (menuMention.path && menuMention.source !== 'agent' && menuMention.source !== 'toolkit' && !isResourceSource(menuMention.source) &&
         (menuMention.source !== 'browser' || /^https?:\/\//i.test(menuMention.path))) menuItems.push({ id: 'copy-path',
-        label: ['conversation', 'browser'].includes(menuMention.source) ? '复制链接' : '复制路径', icon: <Icon name="copy" size={16} />, separatorBefore: hasOpen,
+        label: ['conversation', 'browser'].includes(menuMention.source) ? t('conversation.s2.mention.menuCopyLink') : t('conversation.s2.mention.menuCopyPath'), icon: <Icon name="copy" size={16} />, separatorBefore: hasOpen,
         onSelect: act(mention => copy(mention.path!)) })
-      else menuItems.push({ id: 'copy-name', label: '复制名称', icon: <Icon name="copy" size={16} />, separatorBefore: hasOpen,
+      else menuItems.push({ id: 'copy-name', label: t('conversation.s2.mention.menuCopyName'), icon: <Icon name="copy" size={16} />, separatorBefore: hasOpen,
         onSelect: act(mention => copy(mention.displayText)) })
-      if (menuMention.content !== undefined) menuItems.push({ id: 'copy-content', label: '复制内容', icon: <Icon name="copy" size={16} />,
+      if (menuMention.content !== undefined) menuItems.push({ id: 'copy-content', label: t('conversation.s2.mention.menuCopyContent'), icon: <Icon name="copy" size={16} />,
         onSelect: act(mention => copy(mention.content ?? '')) })
-      menuItems.push({ id: 'continue', label: '在后面继续输入', separatorBefore: true, disabled,
+      menuItems.push({ id: 'continue', label: t('conversation.s2.mention.menuContinueAfter'), separatorBefore: true, disabled,
         icon: <Icon name="pencil" size={16} />, onSelect: act((_mention, chip) => {
           if (disabledRef.current) return
           const spacer = chip.nextSibling?.nodeType === Node.TEXT_NODE ? chip.nextSibling : spacerAfter(chip)
@@ -1633,7 +1635,7 @@ export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
           const selection = window.getSelection()
           selection?.removeAllRanges(); selection?.addRange(range)
         }) })
-      menuItems.push({ id: 'remove', label: '移除引用', hint: 'Delete', separatorBefore: true, disabled, icon: <Icon name="close" size={16} />,
+      menuItems.push({ id: 'remove', label: t('conversation.s2.mention.menuRemoveRef'), hint: 'Delete', separatorBefore: true, disabled, icon: <Icon name="close" size={16} />,
         onSelect: act((_mention, chip) => { if (!disabledRef.current) removeChip(chip) }) })
     }
 
@@ -1690,13 +1692,13 @@ export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
                   ? rebindAttachmentClipboard(clipboard.draft, clipboardAttachmentReferencesRef.current)
                   : null)
               if (draft) pasteAttachmentDraft(draft)
-              else toast.info('复制的引用已不在当前会话中，请重新添加。')
+              else toast.info(t('conversation.s2.mention.copiedRefMissing'))
               return
             }
             if (clipboard.attachments.length === 0) {
               const draft = rebindAttachmentClipboard(clipboard.draft, [])
               if (draft) pasteAttachmentDraft(draft)
-              else toast.info('复制的引用已不在当前会话中，请重新添加。')
+              else toast.info(t('conversation.s2.mention.copiedRefMissing'))
               return
             }
             if (onPasteClipboard) {
@@ -1709,7 +1711,7 @@ export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
               }
               insertion.cancel()
             }
-            toast.info('复制的引用已不在当前会话中，请重新添加。')
+            toast.info(t('conversation.s2.mention.copiedRefMissing'))
             return
           }
           const files = [...event.clipboardData.files]

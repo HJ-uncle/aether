@@ -1,4 +1,5 @@
 import { memo, useEffect, useId, useMemo, useRef, useState, type JSX } from 'react'
+import { useT } from '@renderer/core/i18n'
 import { ImageViewerDialog } from './ImageViewerDialog'
 import { BrowserSnapshotResult } from './BrowserSnapshotResult'
 import { parseToolResult, type ParsedToolResult, type ToolResultImage } from './tool-result'
@@ -16,6 +17,7 @@ import type { ChatFileContext } from './chat-link'
 import './tool-result.css'
 
 function ResultImage({ image, onOpen }: { image: ToolResultImage; onOpen: () => void }): JSX.Element {
+  const t = useT()
   const [failedSource, setFailedSource] = useState('')
   const figureRef = useRef<HTMLElement>(null)
   const [visible, setVisible] = useState(() => typeof IntersectionObserver === 'undefined')
@@ -43,8 +45,8 @@ function ResultImage({ image, onOpen }: { image: ToolResultImage; onOpen: () => 
 
   return (
     <figure ref={figureRef} className="tool-result__image">
-      {failed ? <div className="tool-result__image-error" role="status">图片无法显示</div> : (
-        <button type="button" className="tool-result__preview" aria-label={`放大查看 ${image.alt}`} onClick={onOpen}>
+      {failed ? <div className="tool-result__image-error" role="status">{t('conversation.s2.toolResult.imageUnavailable')}</div> : (
+        <button type="button" className="tool-result__preview" aria-label={t('conversation.s2.toolResult.zoomImageAria', { alt: image.alt })} onClick={onOpen}>
           {visible ? (
             <img src={image.src} alt={image.alt} loading="lazy" decoding="async" onError={() => setFailedSource(image.src)} />
           ) : (
@@ -82,6 +84,7 @@ export const ToolResult = memo(function ToolResult({
   active?: boolean
   textClassName?: string
 }): JSX.Element {
+  const t = useT()
   const result = useMemo(() => isCommandTool(toolName)
     ? { text: typeof value === 'string' ? boundedToolResultText(value) : value !== undefined ? boundedToolResultJson(value) : parsed?.text ?? '', images: [] }
     : parsed ?? parseToolResult(value), [parsed, value, toolName])
@@ -130,7 +133,7 @@ export const ToolResult = memo(function ToolResult({
         {result.images.map((image, index) => <ResultImage key={`${index}:${image.alt}`} image={image} onOpen={() => openImage(index)} />)}
         {result.browserSnapshots?.map((snapshot, index) => <BrowserSnapshotResult key={`${index}:${snapshot.url}`} snapshot={snapshot} clickResult={toolName === 'browser_click'} />)}
       </div>
-      <ImageViewerDialog src={selected?.image.src ?? null} title={selected?.image.alt ?? '工具输出图片'}
+      <ImageViewerDialog src={selected?.image.src ?? null} title={selected?.image.alt ?? t('conversation.s2.toolResult.outputImageDefaultTitle')}
         imageIdentity={selected?.identity} filePath={selected?.image.documentPage?.path}
         positionLabel={group && group.items.length > 1 ? `${selectedIndex + 1} / ${group.items.length}` : undefined}
         open={Boolean(selection?.open && selection.scope === scope && selected && owner?.active !== false)}

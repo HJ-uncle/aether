@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest'
 import type { EngineFileChange } from '../ipc'
-import { resolveChangeContent, watchChangeContent } from '../../renderer/src/features/artifacts/deferred-change'
+import { deferredChangeContentKey, hydrateDeferredChange, resolveChangeContent, watchChangeContent } from '../../renderer/src/features/artifacts/deferred-change'
+import { artifactDiffViewKey, reconcileArtifactChanges, sameArtifactChange } from '../../renderer/src/features/artifacts/session-artifacts'
 import { sessionFileChangeCode, sessionFileChangeStats } from '../../renderer/src/features/artifacts/file-change-presentation'
 import { turnFileChangeSummaries } from '../../renderer/src/features/artifacts/turn-file-changes'
 import { sessionArtifacts } from '../../renderer/src/features/sessions/state'
@@ -66,4 +67,51 @@ it.each([true, false])('ignores late same-ID responses after switching session (
   release()
   await new Promise(resolve => setTimeout(resolve, 0))
   expect(receive).toHaveBeenCalledTimes(1)
+})
+
+it('reconciles structured createdDirectories metadata without churning poll references', () => {
+  const withDirs: EngineFileChange = {
+    ...row,
+    createdDirectories: [{ path: '/work/.e2e-tmp/run-1', dev: 1, ino: 2, birthtimeMs: 3 }]
+  } as EngineFileChange & { createdDirectories: Array<{ path: string; dev: number; ino: number; birthtimeMs: number }> }
+  const polledClone = structuredClone(withDirs)
+  const previous = [withDirs]
+  expect(reconcileArtifactChanges(previous, [polledClone])).toBe(previous)
+
+  const changedDir = structuredClone(withDirs) as EngineFileChange & { createdDirectories: Array<{ path: string; dev: number; ino: number; birthtimeMs: number }> }
+  changedDir.createdDirectories[0].ino = 99
+  const updated = reconcileArtifactChanges(previous, [changedDir])
+  expect(updated).not.toBe(previous)
+  expect(sameArtifactChange(withDirs, changedDir)).toBe(false)
+})
+
+it('keeps deferred content identity and live diff viewport key stable across polls and same-segment edits', () => {
+  const first = { ...row, id: 'c1', seq: 1, oldHash: 'sha256:aaa', newHash: 'sha256:bbb', turnId: 'turn-1' }
+  const second = { ...row, id: 'c2', seq: 2, oldHash: 'sha256:bbb', newHash: 'sha256:ccc', turnId: 'turn-1' }
+  const [turnSummaryA] = turnFileChangeSummaries('s', 'turn-1', [first])
+  const [turnSummaryB] = turnFileChangeSummaries('s', 'turn-1', [first])
+  // Freshly derived turn summaries must share the same deferred content key so
+  // background polls for unrelated files do not refetch or unmount the diff.
+  expect(turnSummaryA).not.toBe(turnSummaryB)
+  expect(deferredChangeContentKey('s', turnSummaryA)).toBe(deferredChangeContentKey('s', turnSummaryB))
+
+  const hydrated = hydrateDeferredChange(
+    { ...turnSummaryB, status: 'kept' },
+    { ...turnSummaryA, deferredContent: false, oldContent: 'old', newContent: 'new' },
+  )
+  expect(hydrated).toMatchObject({ status: 'kept', deferredContent: false, oldContent: 'old', newContent: 'new' })
+
+  // Extending the same continuous turn segment changes content key (triggers
+  // background hydration) while keeping the viewport key stable (no scroll reset).
+  const [extendedSummary] = turnFileChangeSummaries('s', 'turn-1', [first, second])
+  expect(deferredChangeContentKey('s', extendedSummary)).not.toBe(deferredChangeContentKey('s', turnSummaryA))
+  const scope = { kind: 'turn', turnId: 'turn-1' } as const
+  expect(artifactDiffViewKey(scope, '/work/a.ts', { scope: 'turn', change: turnSummaryA }))
+    .toBe(artifactDiffViewKey(scope, '/work/a.ts', { scope: 'turn', change: extendedSummary }))
+
+  // Switching files, scopes, discontinuous segments or operations changes the key.
+  expect(artifactDiffViewKey(scope, '/work/a.ts', { scope: 'turn', change: turnSummaryA }))
+    .not.toBe(artifactDiffViewKey(scope, '/work/b.ts', { scope: 'turn', change: turnSummaryA }))
+  expect(artifactDiffViewKey(scope, '/work/a.ts', { scope: 'operation', change: first }))
+    .not.toBe(artifactDiffViewKey(scope, '/work/a.ts', { scope: 'operation', change: second }))
 })

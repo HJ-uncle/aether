@@ -7,21 +7,38 @@
  * another hand-maintained search switch statement.
  */
 
+import { onLocaleDidChange, t } from '@renderer/core/i18n'
+
 export type SettingsScope = 'user' | 'workspace' | 'both'
 
 export interface SettingDefinition {
   key: string
   label: string
+  labelKey?: string
   description: string
+  descriptionKey?: string
   section: string
   subTab?: string
   category: string
+  categoryKey?: string
   scope: SettingsScope
   keywords?: string[]
   tags?: string[]
 }
 
 export const SETTINGS_DEFINITIONS: readonly SettingDefinition[] = [
+  {
+    key: 'aether.language',
+    label: '界面语言',
+    labelKey: 'settings.language.label',
+    description: '选择跟随系统、简体中文、繁體中文或 English；与 AI 回复语言分开配置。',
+    descriptionKey: 'settings.language.registryDescription',
+    section: 'appearance',
+    category: '外观 / 语言',
+    categoryKey: 'settings.language.category',
+    scope: 'user',
+    keywords: ['language', 'locale', 'i18n', 'english', 'chinese', 'display language', '语言', '界面语言', '显示语言', '国际化', '多语言', '简体中文', '繁體中文']
+  },
   {
     key: 'aether.updates', label: '应用更新', description: '检查桌面端版本，选择更新通道、自动检查、自动下载和退出时安装。',
     section: 'updates', category: '应用更新', scope: 'user', keywords: ['检查更新', '升级', '稳定版', '测试版', 'beta', 'version']
@@ -354,7 +371,25 @@ export const SETTINGS_DEFINITIONS: readonly SettingDefinition[] = [
 ]
 
 let registeredDefinitions: readonly SettingDefinition[] = SETTINGS_DEFINITIONS
+let localizedSnapshot: readonly SettingDefinition[] | null = null
 const registryListeners = new Set<() => void>()
+
+function localizeDefinition(setting: SettingDefinition): SettingDefinition {
+  if (!setting.labelKey && !setting.descriptionKey && !setting.categoryKey) return setting
+  return {
+    ...setting,
+    ...(setting.labelKey ? { label: t(setting.labelKey) } : {}),
+    ...(setting.descriptionKey ? { description: t(setting.descriptionKey) } : {}),
+    ...(setting.categoryKey ? { category: t(setting.categoryKey) } : {})
+  }
+}
+
+function invalidateRegistrySnapshot(): void {
+  localizedSnapshot = null
+  for (const listener of registryListeners) listener()
+}
+
+onLocaleDidChange(invalidateRegistrySnapshot)
 
 /** 扩展可以注册自己的设置元数据；读写行为仍由扩展页面或适配器负责。 */
 export function registerSettings(definitions: SettingDefinition | readonly SettingDefinition[]): () => void {
@@ -363,16 +398,19 @@ export function registerSettings(definitions: SettingDefinition | readonly Setti
   const accepted = additions.filter((setting) => !keys.has(setting.key))
   if (accepted.length === 0) return () => {}
   registeredDefinitions = [...registeredDefinitions, ...accepted]
-  for (const listener of registryListeners) listener()
+  invalidateRegistrySnapshot()
   return () => {
     const acceptedKeys = new Set(accepted.map((setting) => setting.key))
     registeredDefinitions = registeredDefinitions.filter((setting) => !acceptedKeys.has(setting.key))
-    for (const listener of registryListeners) listener()
+    invalidateRegistrySnapshot()
   }
 }
 
 export function getSettingsDefinitions(): readonly SettingDefinition[] {
-  return registeredDefinitions
+  if (!localizedSnapshot) {
+    localizedSnapshot = registeredDefinitions.map(localizeDefinition)
+  }
+  return localizedSnapshot
 }
 
 export function onSettingsRegistryChanged(listener: () => void): () => void {
@@ -396,12 +434,22 @@ export function searchSettings(query: string, scope?: 'user' | 'workspace', modi
     if (term.startsWith('@tag:')) { tagTerm = term.slice(5); continue }
     textTerms.push(term)
   }
-  return registeredDefinitions.filter((setting) => {
+  return getSettingsDefinitions().filter((setting, index) => {
     if (effectiveScope && setting.scope !== 'both' && setting.scope !== effectiveScope) return false
     if (modifiedOnly && !modifiedKeys?.has(setting.key)) return false
     if (idTerm && !setting.key.toLocaleLowerCase().includes(idTerm)) return false
     if (tagTerm && !(setting.tags ?? setting.keywords ?? []).some((tag) => tag.toLocaleLowerCase().includes(tagTerm!))) return false
-    const haystack = [setting.key, setting.label, setting.description, setting.category, ...(setting.keywords ?? [])]
+    const raw = registeredDefinitions[index]
+    const haystack = [
+      setting.key,
+      setting.label,
+      setting.description,
+      setting.category,
+      raw?.label ?? '',
+      raw?.description ?? '',
+      raw?.category ?? '',
+      ...(setting.keywords ?? [])
+    ]
       .join(' ')
       .toLocaleLowerCase()
     return textTerms.every((term) => haystack.includes(term))

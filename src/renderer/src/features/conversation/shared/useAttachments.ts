@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
+import { t } from '@renderer/core/i18n'
 import { getEngineSource, isRemoteEngine, subscribeEngineSource } from '@renderer/core/engine/source'
 import type { ChatAttachment } from '@renderer/core/engine/useChat'
 import { ipcErrorMessage } from '@renderer/core/ipc-error'
@@ -62,7 +63,7 @@ async function readBytes(file: File): Promise<Uint8Array> {
 /** File reads and local IPC have no abort contract; stop waiting and ignore their late results. */
 function waitForUpload<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
   return new Promise((resolve, reject) => {
-    const abort = (): void => reject(signal.reason instanceof Error ? signal.reason : new Error('附件上传已取消'))
+    const abort = (): void => reject(signal.reason instanceof Error ? signal.reason : new Error(t('conversation.s2.attachments.uploadCancelled')))
     // Attach both handlers even if cancellation already won, so a late IPC
     // rejection is consumed instead of becoming an unhandled rejection.
     operation.then(
@@ -79,7 +80,7 @@ function waitForUpload<T>(operation: Promise<T>, signal: AbortSignal): Promise<T
  * in flight, so attachments cannot land in a newly selected workspace. */
 async function remoteWorkspaceBinding(sessionId: string, root: string | null): Promise<{ workspaceRoot: string; bindingEpoch: string }> {
   const context = await sessionWorkspaceContext(sessionId, root)
-  if (!context.epoch) throw new Error('远端引擎未提供工作区绑定版本，请升级远端引擎后重试')
+  if (!context.epoch) throw new Error(t('conversation.s2.attachments.remoteBindingMissing'))
   return { workspaceRoot: context.root, bindingEpoch: context.epoch }
 }
 
@@ -179,7 +180,7 @@ export function useAttachments(root: string | null, sessionId = '', imageOptions
 
   const abortUploads = useCallback((notify = true) => {
     for (const task of pendingUploadsRef.current.values()) {
-      task.controller.abort(new DOMException('附件上传已取消', 'AbortError'))
+      task.controller.abort(new DOMException(t('conversation.s2.attachments.uploadCancelled'), 'AbortError'))
     }
     pendingUploadsRef.current.clear()
     if (notify) setPendingUploads([])
@@ -225,11 +226,11 @@ export function useAttachments(root: string | null, sessionId = '', imageOptions
       if (files.length === 0 || renderSource !== getEngineSource()) return
       const remote = isRemoteEngine()
       if (remote && !sessionId) {
-        setError('请先建立远端会话，再上传附件')
+        setError(t('conversation.s2.attachments.remoteSessionRequired'))
         return
       }
       if (!remote && !root) {
-        setError('请先打开一个项目目录，附件需要落盘到工作区')
+        setError(t('conversation.s2.attachments.openProjectFirst'))
         return
       }
 
@@ -239,7 +240,7 @@ export function useAttachments(root: string | null, sessionId = '', imageOptions
       setError(null)
       for (const file of files) {
         if (file.size > MAX_FILE_BYTES) {
-          setError(`「${file.name}」超过 20MB，已跳过`)
+          setError(t('conversation.s2.attachments.fileTooLargeSkipped', { name: file.name }))
           continue
         }
         const task: PendingUpload = { id: crypto.randomUUID(), file, controller: new AbortController() }
@@ -263,7 +264,7 @@ export function useAttachments(root: string | null, sessionId = '', imageOptions
           signal.addEventListener('abort', cancelRemote, { once: true })
           try {
             if (!isCurrent() || signal.aborted) continue
-            timer = window.setTimeout(() => controller.abort(new DOMException('附件上传超时，请重试', 'TimeoutError')), UPLOAD_TIMEOUT_MS)
+            timer = window.setTimeout(() => controller.abort(new DOMException(t('conversation.s2.attachments.uploadTimeout'), 'TimeoutError')), UPLOAD_TIMEOUT_MS)
             const binding = remote ? await waitForUpload(remoteWorkspaceBinding(sessionId, root), signal) : undefined
             const data = await waitForUpload(readBytes(file), signal)
             if (!isCurrent() || signal.aborted) continue
@@ -297,7 +298,7 @@ export function useAttachments(root: string | null, sessionId = '', imageOptions
             if (!isCurrent()) continue
             const reason: unknown = signal.aborted ? signal.reason : e
             if (reason instanceof Error && reason.name === 'AbortError') continue
-            setError(`上传「${file.name}」失败：${ipcErrorMessage(reason)}`)
+            setError(t('conversation.s2.attachments.uploadFailed', { name: file.name, error: ipcErrorMessage(reason) }))
           } finally {
             window.clearTimeout(timer)
             signal.removeEventListener('abort', cancelRemote)
@@ -318,15 +319,15 @@ export function useAttachments(root: string | null, sessionId = '', imageOptions
     const generation = generationRef.current
     const isCurrent = (): boolean => scope.active && scope === scopeRef.current &&
       generation === generationRef.current && scope.source === getEngineSource() && imageOwner.active && imageOwner === imageLifetime.current
-    const assertCurrent = (): void => { if (!isCurrent()) throw new Error(imageOnly ? '会话或工作区已变化，请重新打开图片' : '会话或工作区已变化，请重新粘贴文本') }
+    const assertCurrent = (): void => { if (!isCurrent()) throw new Error(imageOnly ? t('conversation.s2.attachments.scopeChangedImage') : t('conversation.s2.attachments.scopeChangedText')) }
     assertCurrent()
     const remote = isRemoteEngine()
-    if (imageOnly && !IMAGE_RE.test(file.type)) throw new Error('仅支持添加图片')
-    if (file.size > MAX_FILE_BYTES) throw new Error(`「${file.name}」超过 20MB，${imageOnly ? '请缩小图片后重试' : '请缩小文件后重试'}`)
-    if (remote && !sessionId) throw new Error('请先建立远端会话，再上传附件')
-    if (!remote && !root) throw new Error('请先打开一个项目目录，附件需要落盘到工作区')
+    if (imageOnly && !IMAGE_RE.test(file.type)) throw new Error(t('conversation.s2.attachments.imagesOnly'))
+    if (file.size > MAX_FILE_BYTES) throw new Error(imageOnly ? t('conversation.s2.attachments.imageTooLargeRetry', { name: file.name }) : t('conversation.s2.attachments.fileTooLargeRetry', { name: file.name }))
+    if (remote && !sessionId) throw new Error(t('conversation.s2.attachments.remoteSessionRequired'))
+    if (!remote && !root) throw new Error(t('conversation.s2.attachments.openProjectFirst'))
     const original = replacePath === undefined ? undefined : attachmentsRef.current.find(item => item.path === replacePath)
-    if (replacePath !== undefined && !original) throw new Error('原附件已不在待发送列表中，请重新打开图片')
+    if (replacePath !== undefined && !original) throw new Error(t('conversation.s2.attachments.originalNotInList'))
 
     const task: PendingUpload = { id: crypto.randomUUID(), file, controller: new AbortController() }
     const { id, controller } = task, { signal } = controller
@@ -339,7 +340,7 @@ export function useAttachments(root: string | null, sessionId = '', imageOptions
     syncPendingUploads()
     setError(null)
     signal.addEventListener('abort', cancelRemote, { once: true })
-    const timer = window.setTimeout(() => controller.abort(new DOMException('附件上传超时，请重试', 'TimeoutError')), UPLOAD_TIMEOUT_MS)
+    const timer = window.setTimeout(() => controller.abort(new DOMException(t('conversation.s2.attachments.uploadTimeout'), 'TimeoutError')), UPLOAD_TIMEOUT_MS)
     try {
       const binding = remote ? await waitForUpload(remoteWorkspaceBinding(sessionId, root), signal) : undefined
       const data = await waitForUpload(readBytes(file), signal)
@@ -362,7 +363,7 @@ export function useAttachments(root: string | null, sessionId = '', imageOptions
       signal.throwIfAborted()
       // Removing or sending the original while editing must not silently turn
       // a replacement into a new attachment, or revive a submitted draft.
-      if (original && !attachmentsRef.current.includes(original)) throw new Error('原附件已被移除或发送，请重新添加编辑后的图片')
+      if (original && !attachmentsRef.current.includes(original)) throw new Error(t('conversation.s2.attachments.originalRemovedOrSent'))
       const attachment: ChatAttachment = {
         attachmentId: original ? attachmentIdentity(original) : id,
         ...(!imageOnly ? { inlineReference: true } : {}),
@@ -376,7 +377,7 @@ export function useAttachments(root: string | null, sessionId = '', imageOptions
     } catch (error) {
       const reason: unknown = signal.aborted ? signal.reason : error
       if (isCurrent() && !(reason instanceof Error && reason.name === 'AbortError')) {
-        setError(`上传「${file.name}」失败：${ipcErrorMessage(reason)}`)
+        setError(t('conversation.s2.attachments.uploadFailed', { name: file.name, error: ipcErrorMessage(reason) }))
       }
       throw reason instanceof Error ? reason : new Error(ipcErrorMessage(reason))
     } finally {
@@ -397,11 +398,11 @@ export function useAttachments(root: string | null, sessionId = '', imageOptions
   const pick = useCallback(() => {
     if (renderSource !== getEngineSource()) return
     if (isRemoteEngine() && !sessionId) {
-      setError('请先建立远端会话，再上传附件')
+      setError(t('conversation.s2.attachments.remoteSessionRequired'))
       return
     }
     if (!isRemoteEngine() && !root) {
-      setError('请先打开一个项目目录，附件需要落盘到工作区')
+      setError(t('conversation.s2.attachments.openProjectFirst'))
       return
     }
     inputRef.current?.click()

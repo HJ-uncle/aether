@@ -8,6 +8,9 @@
 // ==================== IPC 通道 ====================
 
 import type { GraphicsMode, VisualEffects } from './graphics'
+import type { AppLanguage, LocaleSnapshot, SupportedLocale } from './i18n/locales'
+
+export type { AppLanguage, LocaleSnapshot, SupportedLocale }
 
 export interface NextStepCacheItem {
   id: string
@@ -102,6 +105,7 @@ export const IPC = {
     kvFlush: 'storage:kv-flush',
     settingsGet: 'settings:get',
     settingsUpdate: 'settings:update',
+    localeGetSnapshot: 'locale:get-snapshot',
     graphicsGetSnapshot: 'graphics:get-snapshot',
     graphicsResetRecovery: 'graphics:reset-recovery',
     cacheGetStats: 'cache:get-stats',
@@ -287,6 +291,7 @@ export const IPC = {
     engineLog: 'engine:log',
     engineLogs: 'engine:logs',
     graphicsChanged: 'graphics:changed',
+    localeChanged: 'locale:changed',
     engineImportProgress: 'engine:import-progress',
     mediaFfmpegInstallProgress: 'media:ffmpeg-install-progress',
     streamEvent: 'engine:stream:event',
@@ -675,6 +680,8 @@ export interface AppSettings {
   lastFolder: string
   /** 界面明暗外观 */
   appearance: Appearance
+  /** 界面显示语言（'system' 跟随操作系统，与 AI 回复语言分离） */
+  language: AppLanguage
   /** 界面强调色 */
   accent: AccentColor
   /** 自定义强调色；切回预设时仍保留，供下次选择使用。 */
@@ -751,6 +758,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   thinkingMode: 'high',
   lastFolder: '',
   appearance: 'system',
+  language: 'system',
   accent: 'blue',
   customAccentColor: '#4b95f1',
   graphicsMode: 'auto',

@@ -1137,7 +1137,7 @@ test.describe.serial('Work 项目页', () => {
 
   test('侧栏项目入口居中显示对话搜索，再次点击可直接替换关键词', async () => {
     const sidebar = page.locator('.work-sidebar .work-navigation__item')
-    await sidebar.filter({ hasText: '工作台' }).click()
+    await page.locator('.work-sidebar').getByRole('button', { name: '新任务', exact: true }).click()
     const openProjects = sidebar.filter({ hasText: /^项目 \/ 搜索$/ })
     await openProjects.click()
     await expect(search()).toBeFocused()

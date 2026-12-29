@@ -8,6 +8,7 @@ import { Icon } from '@renderer/ui/icons'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { getSessionState } from './state'
 import { collectClientShellMetadata, formatBundleBytes } from './session-portability'
+import { useT } from '@renderer/core/i18n'
 import './session-portability.css'
 
 export function SessionExportDialog({
@@ -17,6 +18,7 @@ export function SessionExportDialog({
   sessionId: string
   onClose: () => void
 }): JSX.Element {
+  const t = useT()
   const source = getEngineStorageKey()
   const task = getSessionState(source).tasks.find(item => item.id === sessionId)
 
@@ -63,7 +65,7 @@ export function SessionExportDialog({
   const handleExport = async (): Promise<void> => {
     if (exporting) return
     if (passphrase && passphrase !== confirmPassphrase) {
-      setError('两次输入的加密口令不一致')
+      setError(t('sessions.export.passphraseMismatch'))
       return
     }
     setExporting(true)
@@ -84,14 +86,14 @@ export function SessionExportDialog({
         clientMetadata
       })
       if (!result.exported) return
-      const sizeText = result.sizeBytes !== undefined ? `（${formatBundleBytes(result.sizeBytes)}）` : ''
+      const sizePart = result.sizeBytes !== undefined ? t('sessions.export.sizePart', { size: formatBundleBytes(result.sizeBytes) }) : ''
       const savedPath = result.filePath
-      toast.success(`已导出会话包${sizeText}`, {
+      toast.success(t('sessions.export.exported', { sizePart }), {
         durationMs: 6000,
         ...(savedPath
           ? {
               action: {
-                label: '打开位置',
+                label: t('sessions.export.revealLocation'),
                 onClick: () => { void window.aether.fs.reveal(savedPath).catch(() => undefined) }
               }
             }
@@ -108,7 +110,7 @@ export function SessionExportDialog({
   return (
     <Dialog
       open
-      title="导出会话包"
+      title={t('sessions.export.title')}
       width={500}
       closeDisabled={exporting}
       onClose={onClose}
@@ -116,13 +118,13 @@ export function SessionExportDialog({
         <>
           <span className="session-portability__footer-meta">
             {loadingEstimate
-              ? '正在估算体积…'
+              ? t('sessions.export.estimating')
               : estimate
-                ? `预计体积 ${formatBundleBytes(estimate.estimatedBundleBytes)}`
+                ? t('sessions.export.estimatedSize', { size: formatBundleBytes(estimate.estimatedBundleBytes) })
                 : ''}
           </span>
           <button type="button" className="btn" disabled={exporting} onClick={onClose}>
-            取消
+            {t('action.cancel')}
           </button>
           <button
             type="button"
@@ -130,7 +132,7 @@ export function SessionExportDialog({
             disabled={exporting || loadingEstimate}
             onClick={() => { void handleExport() }}
           >
-            {exporting ? '正在导出…' : '导出会话包…'}
+            {exporting ? t('sessions.export.exporting') : t('sessions.export.submit')}
           </button>
         </>
       }
@@ -143,15 +145,15 @@ export function SessionExportDialog({
           </div>
           {loadingEstimate && !estimate ? (
             <div className="session-portability__hint" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <Spinner size={13} /> 正在扫描会话上下文与资产…
+              <Spinner size={13} /> {t('sessions.export.scanning')}
             </div>
           ) : estimate ? (
             <div className="session-portability__stats">
-              <span className="session-portability__stat">消息 {estimate.messageCount} 条</span>
-              {estimate.subagentCount > 0 && <span className="session-portability__stat">子代理 {estimate.subagentCount} 个</span>}
-              {estimate.artifactCount > 0 && <span className="session-portability__stat">交付物 {estimate.artifactCount} 项</span>}
-              {estimate.mediaCount > 0 && <span className="session-portability__stat">媒体 {estimate.mediaCount} 项</span>}
-              <span className="session-portability__stat">上下文 {formatBundleBytes(estimate.contextBytes)}</span>
+              <span className="session-portability__stat">{t('sessions.export.statMessages', { count: estimate.messageCount })}</span>
+              {estimate.subagentCount > 0 && <span className="session-portability__stat">{t('sessions.export.statSubagents', { count: estimate.subagentCount })}</span>}
+              {estimate.artifactCount > 0 && <span className="session-portability__stat">{t('sessions.export.statDeliverables', { count: estimate.artifactCount })}</span>}
+              {estimate.mediaCount > 0 && <span className="session-portability__stat">{t('sessions.export.statMedia', { count: estimate.mediaCount })}</span>}
+              <span className="session-portability__stat">{t('sessions.export.statContext', { size: formatBundleBytes(estimate.contextBytes) })}</span>
             </div>
           ) : null}
         </div>
@@ -166,17 +168,17 @@ export function SessionExportDialog({
             />
             <span className="session-portability__option-body">
               <span className="session-portability__option-label">
-                <span>同时打包项目工作区文件</span>
+                <span>{t('sessions.export.includeWorkspace')}</span>
                 {hasProjectWorkspace && estimate ? (
                   <span className="session-portability__hint">
-                    {estimate.workspaceFileCount} 个文件 · {formatBundleBytes(estimate.workspaceBytes)}
+                    {t('sessions.export.workspaceStats', { count: estimate.workspaceFileCount, size: formatBundleBytes(estimate.workspaceBytes) })}
                   </span>
                 ) : null}
               </span>
               <span className="session-portability__hint">
                 {hasProjectWorkspace
-                  ? '本机导入会自动零拷贝直引原目录，无需打包；跨电脑或服务器迁移时可勾选（自动排除 .git、node_modules 与密钥文件）。'
-                  : '当前为独立会话，无绑定的项目工作区目录；私有附件与临时文件将默认随包导出。'}
+                  ? t('sessions.export.workspaceHintProject')
+                  : t('sessions.export.workspaceHintStandalone')}
               </span>
             </span>
           </label>
@@ -190,48 +192,48 @@ export function SessionExportDialog({
 
         <details className="session-portability__details">
           <summary>
-            <span>更多导出内容与加密（可选）</span>
+            <span>{t('sessions.export.moreOptions')}</span>
             <Icon name="chevron-down" size={14} />
           </summary>
           <div className="session-portability__details-body">
             <label className="session-portability__option">
               <input type="checkbox" checked={includeScratch} disabled={exporting} onChange={e => setIncludeScratch(e.target.checked)} />
               <span className="session-portability__option-body">
-                <span className="session-portability__option-label">包含会话私有文件与附件</span>
+                <span className="session-portability__option-label">{t('sessions.export.includeScratch')}</span>
               </span>
             </label>
             <label className="session-portability__option">
               <input type="checkbox" checked={includeSubagents} disabled={exporting} onChange={e => setIncludeSubagents(e.target.checked)} />
               <span className="session-portability__option-body">
-                <span className="session-portability__option-label">包含子代理协作历史与产物</span>
+                <span className="session-portability__option-label">{t('sessions.export.includeSubagents')}</span>
               </span>
             </label>
             <label className="session-portability__option">
               <input type="checkbox" checked={includeDeliverables} disabled={exporting} onChange={e => setIncludeDeliverables(e.target.checked)} />
               <span className="session-portability__option-body">
-                <span className="session-portability__option-label">包含交付物资产</span>
+                <span className="session-portability__option-label">{t('sessions.export.includeDeliverables')}</span>
               </span>
             </label>
             <label className="session-portability__option">
               <input type="checkbox" checked={includeMedia} disabled={exporting} onChange={e => setIncludeMedia(e.target.checked)} />
               <span className="session-portability__option-body">
-                <span className="session-portability__option-label">包含图片与音视频媒体</span>
+                <span className="session-portability__option-label">{t('sessions.export.includeMedia')}</span>
               </span>
             </label>
             <label className="session-portability__option">
               <input type="checkbox" checked={includeSessionMemory} disabled={exporting} onChange={e => setIncludeSessionMemory(e.target.checked)} />
               <span className="session-portability__option-body">
-                <span className="session-portability__option-label">包含本会话记忆体（不包含全局记忆体）</span>
+                <span className="session-portability__option-label">{t('sessions.export.includeMemory')}</span>
               </span>
             </label>
 
             <div className="session-portability__field" style={{ marginTop: 4 }}>
-              <label htmlFor="session-export-passphrase">AES-256-GCM 口令加密（留空则不加密）</label>
+              <label htmlFor="session-export-passphrase">{t('sessions.export.passphraseLabel')}</label>
               <input
                 id="session-export-passphrase"
                 type="password"
                 className="ui-input"
-                placeholder="可选：输入口令保护敏感会话包"
+                placeholder={t('sessions.export.passphrasePlaceholder')}
                 value={passphrase}
                 disabled={exporting}
                 onChange={e => setPassphrase(e.target.value)}
@@ -239,12 +241,12 @@ export function SessionExportDialog({
             </div>
             {passphrase ? (
               <div className="session-portability__field">
-                <label htmlFor="session-export-passphrase-confirm">确认加密口令</label>
+                <label htmlFor="session-export-passphrase-confirm">{t('sessions.export.confirmPassphraseLabel')}</label>
                 <input
                   id="session-export-passphrase-confirm"
                   type="password"
                   className="ui-input"
-                  placeholder="再次输入口令"
+                  placeholder={t('sessions.export.confirmPassphrasePlaceholder')}
                   value={confirmPassphrase}
                   disabled={exporting}
                   onChange={e => setConfirmPassphrase(e.target.value)}

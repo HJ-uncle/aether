@@ -1,0 +1,20 @@
+{
+  "tray.tooltipRunning": "Aether running in background",
+  "tray.tooltipWithSummary": "Aether · {summary}",
+  "tray.listSeparator": ", ",
+  "tray.activeAutomations": "{count} automation(s) running",
+  "tray.enabledAutomations": "{count} automation schedule(s)",
+  "tray.waitingRuns": "{count} awaiting confirmation",
+  "tray.pluginTasks": "{count} background plugin task(s)",
+  "tray.cronSummaryBase": "Automations: {count} enabled",
+  "tray.cronSummaryActive": " · {count} running",
+  "tray.cronSummaryWaiting": " · {count} waiting",
+  "tray.openAether": "Open Aether",
+  "tray.viewAutomationsUnread": "View Automation Notifications ({count} unread)",
+  "tray.viewAutomations": "View Automation Notifications",
+  "tray.refreshStatus": "Refresh Status",
+  "tray.quitAether": "Quit Aether",
+  "tray.minimizedTitle": "Aether minimized to system tray",
+  "tray.minimizedBody": "Automation schedules will keep running in the background. To exit completely, choose \"Quit Aether\" from the tray menu.",
+  "settings.invalidLanguage": "Invalid display language setting"
+}

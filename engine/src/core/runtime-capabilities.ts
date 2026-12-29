@@ -67,8 +67,13 @@ function buildCompactRuntimeSnapshot(ctx: AgentContext, tools: readonly Register
       authorizationNote: '工具注册与客户端能力声明不等于执行授权；以运行时策略和真实回执为准。' },
     ...(client ? { client } : {}),
   }
+  // Offered schemas already travel in the request's `tools` field and `load_tools` receipts.
+  // Exclude `registryVersion`/`toolCount` from mid-turn semantic diff so deferred tool loading
+  // does not force a disposable trailing requestContext message on every subsequent step and
+  // pin breakpoint-based prompt caches to the system+tools floor.
+  const { registryVersion: _registryVersion, toolCount: _toolCount, ...semanticBase } = compact
   const semanticCompact = {
-    ...compact,
+    ...semanticBase,
     clock: { date: snapshot.clock.date, timezone: snapshot.clock.timezone, utcOffsetMinutes: snapshot.clock.utcOffsetMinutes },
   }
   return { compact, memoryPolicy, semanticKey: JSON.stringify({ compact: semanticCompact, memoryPolicy }) }

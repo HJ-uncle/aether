@@ -16,6 +16,7 @@ import { countUnreadSidebarTasks, DEFAULT_SESSION_SORT, projectSidebarStatus, so
 import { buildSessionForkIndex, type MessageRevealTarget } from './conversation-fork'
 import type { SessionTask } from './state'
 import type { SessionTaskActionController } from './useSessionTaskActions'
+import { useT, type CoreMessageKey } from '@renderer/core/i18n'
 import './sidebar-history.css'
 
 const PAGE_SIZE = 6
@@ -25,34 +26,47 @@ type Scope = typeof scopes[number]
 type SidebarProjectGroup = ProjectGroup | { key: '__independent__'; name: string; tasks: SessionTask[]; pinned: false; archived: false }
 const groupKey = (group: SidebarProjectGroup): string => 'path' in group ? group.path : group.key
 
-const sortFields = { activity: '按最近活跃', created: '按创建时间', name: '按名称', color: '按标记颜色' }
-const sortFieldHints = { activity: '最近活跃', created: '创建时间', name: '名称', color: '标记颜色' }
-const sortDirections = { desc: '降序', asc: '升序' }
+const sortFieldKeys: Record<SessionSort['field'], CoreMessageKey> = {
+  activity: 'sessions.sidebar.sort.byActivity',
+  created: 'sessions.sidebar.sort.byCreated',
+  name: 'sessions.sidebar.sort.byName',
+  color: 'sessions.sidebar.sort.byColor'
+}
+const sortFieldHintKeys: Record<SessionSort['field'], CoreMessageKey> = {
+  activity: 'sessions.sidebar.sort.hintActivity',
+  created: 'sessions.sidebar.sort.hintCreated',
+  name: 'sessions.sidebar.sort.hintName',
+  color: 'sessions.sidebar.sort.hintColor'
+}
+const sortDirectionKeys: Record<SessionSort['direction'], CoreMessageKey> = {
+  desc: 'sessions.sidebar.sort.desc',
+  asc: 'sessions.sidebar.sort.asc'
+}
 const sortKey = 'aether.sidebar.session-sort.v1'
 
 function readSort(): SessionSort {
   try {
     const value = JSON.parse(localStorage.getItem(sortKey) ?? 'null')
-    if (typeof value?.field === 'string' && Object.hasOwn(sortFields, value.field) &&
+    if (typeof value?.field === 'string' && Object.hasOwn(sortFieldKeys, value.field) &&
         (value.direction === 'asc' || value.direction === 'desc')) return value
   } catch { /* Storage may be unavailable. */ }
   return DEFAULT_SESSION_SORT
 }
 
 function groupTasksByProject(
-  tasks: readonly SessionTask[], preferences: ProjectPreferences, scope: 'current' | 'archived', sessionSort: SessionSort, ready: boolean
+  tasks: readonly SessionTask[], preferences: ProjectPreferences, scope: 'current' | 'archived', sessionSort: SessionSort, ready: boolean, independentName: string
 ): SidebarProjectGroup[] {
   const groups = buildProjectGroups(tasks, preferences, scope, { includeRegistered: scope === 'current', sessionSort, ready })
   const independent = sortSessionSidebarTasks(tasks.filter(task => !task.workspacePath && Boolean(task.archived) === (scope === 'archived')), sessionSort)
   // Independent sessions stay last in both collections, keeping project work primary.
-  return independent.length ? [...groups, { key: '__independent__', name: '独立会话', tasks: independent, pinned: false, archived: false }] : groups
+  return independent.length ? [...groups, { key: '__independent__', name: independentName, tasks: independent, pinned: false, archived: false }] : groups
 }
 
-function scopeLabel(scope: Scope): string {
-  return scope === 'recent' ? '最近任务' : scope === 'projects' ? '项目会话' : '归档任务'
+function scopeLabelKey(scope: Scope): CoreMessageKey {
+  return scope === 'recent' ? 'sessions.sidebar.scopeRecent' : scope === 'projects' ? 'sessions.sidebar.scopeProjects' : 'sessions.sidebar.scopeArchived'
 }
 
-export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onOpen, onCreateTask, onMoveTask, projectPreferencesKey = PROJECT_PREFERENCES_KEY }: {
+export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onOpen, onCreateTask, onMoveTask, waitingCount = 0, runningCount = 0, projectPreferencesKey = PROJECT_PREFERENCES_KEY }: {
   tasks: readonly SessionTask[]
   controller: SessionTaskActionController
   selectedTaskId: string | null
@@ -62,9 +76,13 @@ export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onO
   onCreateTask: (workspacePath: string | null) => void | Promise<void>
   /** Moves the execution workspace without changing the session identity. null unbinds to an independent session. */
   onMoveTask: (id: string, workspacePath: string | null) => void | Promise<void>
+  /** Active task counts displayed beside the task list toolbar. */
+  waitingCount?: number
+  runningCount?: number
   /** Shares project names, pins, archives and sorting with the project page. */
   projectPreferencesKey?: string
 }): JSX.Element {
+  const t = useT()
   const { ready } = controller
   const forkIndex = useMemo(() => buildSessionForkIndex(tasks), [tasks])
   const [preferences, persistPreferences] = useProjectPreferences(projectPreferencesKey)
@@ -99,9 +117,9 @@ export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onO
   const [sortMenu, setSortMenu] = useState<{ id: number; x: number; y: number; anchor: HTMLButtonElement; closing?: boolean } | null>(null)
   const lists = useMemo(() => ({
     recent: sortSessionSidebarTasks(tasks.filter(task => !isProjectTaskArchived(task, preferences)), sort),
-    projects: groupTasksByProject(tasks, preferences, 'current', sort, ready),
-    archived: groupTasksByProject(tasks, preferences, 'archived', sort, ready)
-  }), [tasks, preferences, sort, ready])
+    projects: groupTasksByProject(tasks, preferences, 'current', sort, ready, t('sessions.sidebar.independent')),
+    archived: groupTasksByProject(tasks, preferences, 'archived', sort, ready, t('sessions.sidebar.independent'))
+  }), [tasks, preferences, sort, ready, t])
   const [scope, setScope] = useState<Scope>('recent')
   const [recentLimit, setRecentLimit] = useState(RECENT_INITIAL_SIZE)
   const [projectLimits, setProjectLimits] = useState<Record<string, number>>({})
@@ -216,8 +234,8 @@ export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onO
 
   const toggleProjectArchive = async (group: SidebarProjectGroup): Promise<void> => {
     const source = getEngineSource()
-    if (!group.archived && !await confirmDialog({ title: '归档项目',
-      body: `归档“${group.name}”后，可在“归档”中查看和恢复。已有任务与磁盘文件会保留，正在进行的任务不受影响。`, confirmText: '归档' })) return
+    if (!group.archived && !await confirmDialog({ title: t('sessions.sidebar.archiveProjectTitle'),
+      body: t('sessions.sidebar.archiveProjectBody', { name: group.name }), confirmText: t('action.archive') })) return
     if (!mounted.current || source !== getEngineSource() || preferencesKeyRef.current !== projectPreferencesKey) return
     persistPreferences(previous => ({ archivedPaths: group.archived ? previous.archivedPaths.filter(path => path !== groupKey(group))
       : [...previous.archivedPaths, groupKey(group)] }))
@@ -238,7 +256,7 @@ export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onO
   })
 
   const createTask = (workspacePath: string | null): void => {
-    void Promise.resolve(onCreateTask(workspacePath)).catch(error => toast.error(error instanceof Error ? error.message : '无法新建会话，请重试。'))
+    void Promise.resolve(onCreateTask(workspacePath)).catch(error => toast.error(error instanceof Error ? error.message : t('sessions.sidebar.createSessionFailed')))
   }
 
   const moveTask = async (id: string, group: SidebarProjectGroup): Promise<void> => {
@@ -258,19 +276,19 @@ export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onO
       const dialog = project
         ? sourceDirectory
           ? {
-              title: '切换主工作区',
-              body: `将“${task.title}”的主工作区从\n${sourceDirectory}\n切换到\n${project.directory}\n\n保留原会话 ID、历史和草稿。只切换后续执行的目录，不搬迁任何文件。`,
-              confirmText: '切换工作区'
+              title: t('sessions.sidebar.switchWorkspaceTitle'),
+              body: t('sessions.sidebar.switchWorkspaceBody', { title: task.title, from: sourceDirectory, to: project.directory }),
+              confirmText: t('sessions.sidebar.switchWorkspaceConfirm')
             }
           : {
-              title: '绑定项目工作区',
-              body: `将独立会话“${task.title}”绑定到项目目录\n${project.directory}\n\n保留原会话 ID、历史和草稿。只设置后续执行的目录，不搬迁任何文件。`,
-              confirmText: '绑定工作区'
+              title: t('sessions.sidebar.bindWorkspaceTitle'),
+              body: t('sessions.sidebar.bindWorkspaceBody', { title: task.title, to: project.directory }),
+              confirmText: t('sessions.sidebar.bindWorkspaceConfirm')
             }
         : {
-            title: '解绑项目工作区',
-            body: `将“${task.title}”从\n${sourceDirectory}\n解绑并移入独立会话\n\n保留原会话 ID、历史和草稿。不删除或搬迁任何文件。`,
-            confirmText: '解绑工作区'
+            title: t('sessions.sidebar.unbindWorkspaceTitle'),
+            body: t('sessions.sidebar.unbindWorkspaceBody', { title: task.title, from: sourceDirectory ?? '' }),
+            confirmText: t('sessions.sidebar.unbindWorkspaceConfirm')
           }
       const confirmed = await confirmDialog(dialog)
       if (!confirmed || !mounted.current) return
@@ -278,7 +296,7 @@ export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onO
       if (!latest || latest.workspacePath !== sourceDirectory || latest.status === 'running' || latest.status === 'waiting') return
       await onMoveTask(id, project ? project.directory : null)
     } catch (error) {
-      if (mounted.current) toast.error(error instanceof Error ? error.message : '无法切换工作区，请重试。')
+      if (mounted.current) toast.error(error instanceof Error ? error.message : t('sessions.sidebar.switchWorkspaceFailed'))
     } finally {
       clearDrag()
       if (mounted.current) setMoving(false)
@@ -292,19 +310,19 @@ export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onO
     const pinned = group.pinned
     const hasMore = group.tasks.length > (projectLimits[viewKey] ?? PAGE_SIZE)
     return [
-      { id: 'new', label: '新建会话', icon: <Icon name="plus" size={14} />, disabled: group.archived,
-        hint: group.archived ? '请先恢复项目' : undefined, onSelect: () => createTask(groupKey(group) === '__independent__' ? null : groupKey(group)) },
+      { id: 'new', label: t('sessions.sidebar.menu.newSession'), icon: <Icon name="plus" size={14} />, disabled: group.archived,
+        hint: group.archived ? t('sessions.sidebar.menu.restoreProjectFirst') : undefined, onSelect: () => createTask(groupKey(group) === '__independent__' ? null : groupKey(group)) },
       ...(groupKey(group) === '__independent__' ? [] : [
-        { id: 'pin', label: pinned ? '取消置顶项目' : '置顶项目', icon: <Icon name={pinned ? 'pin' : 'pin-outline'} size={14} />, separatorBefore: true, onSelect: () => toggleProjectPin(groupKey(group)) },
-        { id: 'rename', label: '修改显示名称', icon: <Icon name="pencil" size={14} />, onSelect: () => setRenaming(group) },
-        ...(preferences.names[groupKey(group)] ? [{ id: 'reset-name', label: '恢复目录名称', icon: <Icon name="undo" size={14} />,
+        { id: 'pin', label: pinned ? t('sessions.sidebar.menu.unpinProject') : t('sessions.sidebar.menu.pinProject'), icon: <Icon name={pinned ? 'pin' : 'pin-outline'} size={14} />, separatorBefore: true, onSelect: () => toggleProjectPin(groupKey(group)) },
+        { id: 'rename', label: t('sessions.sidebar.menu.renameProject'), icon: <Icon name="pencil" size={14} />, onSelect: () => setRenaming(group) },
+        ...(preferences.names[groupKey(group)] ? [{ id: 'reset-name', label: t('sessions.sidebar.menu.resetDirectoryName'), icon: <Icon name="undo" size={14} />,
           onSelect: () => persistPreferences(previous => { const names = { ...previous.names }; delete names[groupKey(group)]; return { names } }) }] : []),
-        { id: 'archive', label: group.archived ? '恢复项目' : '归档项目', icon: <Icon name={group.archived ? 'undo' : 'archive'} size={14} />,
+        { id: 'archive', label: group.archived ? t('sessions.sidebar.menu.restoreProject') : t('sessions.sidebar.menu.archiveProject'), icon: <Icon name={group.archived ? 'undo' : 'archive'} size={14} />,
           onSelect: () => { void toggleProjectArchive(group) } }
       ]),
-      { id: 'collapse', label: collapsed ? '展开项目' : '收起项目', icon: <Icon name={collapsed ? 'chevron-down' : 'chevron-up'} size={14} />, separatorBefore: true, onSelect: () => toggleProject(viewKey) },
-      ...(hasMore ? [{ id: 'more', label: '显示更多会话', hint: '每次 ' + PAGE_SIZE + ' 条', onSelect: () => { showMoreProjectTasks(viewKey, group.tasks.length); setCollapsedProjects(previous => { const next = new Set(previous); next.delete(viewKey); return next }) } }] : []),
-      ...((projectLimits[viewKey] ?? PAGE_SIZE) > PAGE_SIZE ? [{ id: 'less', label: '隐藏更多会话', hint: '保留前 ' + PAGE_SIZE + ' 条', onSelect: () => hideMoreProjectTasks(viewKey) }] : [])
+      { id: 'collapse', label: collapsed ? t('sessions.sidebar.menu.expandProject') : t('sessions.sidebar.menu.collapseProject'), icon: <Icon name={collapsed ? 'chevron-down' : 'chevron-up'} size={14} />, separatorBefore: true, onSelect: () => toggleProject(viewKey) },
+      ...(hasMore ? [{ id: 'more', label: t('sessions.sidebar.menu.showMore'), hint: t('sessions.sidebar.menu.showMoreHint', { count: PAGE_SIZE }), onSelect: () => { showMoreProjectTasks(viewKey, group.tasks.length); setCollapsedProjects(previous => { const next = new Set(previous); next.delete(viewKey); return next }) } }] : []),
+      ...((projectLimits[viewKey] ?? PAGE_SIZE) > PAGE_SIZE ? [{ id: 'less', label: t('sessions.sidebar.menu.hideMore'), hint: t('sessions.sidebar.menu.hideMoreHint', { count: PAGE_SIZE }), onSelect: () => hideMoreProjectTasks(viewKey) }] : [])
     ]
   }
 
@@ -329,12 +347,12 @@ export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onO
     try { localStorage.setItem(sortKey, JSON.stringify(next)) } catch { /* Keep the in-memory choice. */ }
   }
   const sortItems = (): ContextMenuItem[] => [
-    ...(Object.keys(sortFields) as SessionSort['field'][]).map(field => ({
-      id: field, label: sortFields[field], icon: sort.field === field && <Icon name="check" size={14} />,
+    ...(Object.keys(sortFieldKeys) as SessionSort['field'][]).map(field => ({
+      id: field, label: t(sortFieldKeys[field]), icon: sort.field === field && <Icon name="check" size={14} />,
       onSelect: () => applySort({ field, direction: field === sort.field ? sort.direction : field === 'name' || field === 'color' ? 'asc' : 'desc' })
     })),
-    ...(Object.keys(sortDirections) as SessionSort['direction'][]).map(direction => ({
-      id: direction, label: sortDirections[direction], separatorBefore: direction === 'desc',
+    ...(Object.keys(sortDirectionKeys) as SessionSort['direction'][]).map(direction => ({
+      id: direction, label: t(sortDirectionKeys[direction]), separatorBefore: direction === 'desc',
       icon: sort.direction === direction && <Icon name="check" size={14} />,
       onSelect: () => applySort({ ...sort, direction })
     }))
@@ -345,7 +363,7 @@ export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onO
     : [
         {
           id: 'project-sort',
-          label: '项目排序',
+          label: t('sessions.sidebar.sort.projectSort'),
           hint: projectSortLabel(preferences.sort),
           icon: <Icon name="folder-outline" size={14} />,
           children: projectSortItems(),
@@ -353,17 +371,17 @@ export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onO
         },
         {
           id: 'sort',
-          label: '会话排序',
-          hint: `${sortFieldHints[sort.field]} · ${sortDirections[sort.direction]}`,
+          label: t('sessions.sidebar.sort.sessionSort'),
+          hint: `${t(sortFieldHintKeys[sort.field])} · ${t(sortDirectionKeys[sort.direction])}`,
           icon: <Icon name="sort" size={14} />,
           children: sortItems(),
           onSelect: () => undefined
         }
       ]
 
-  return <section className="work-sidebar__history" aria-label="会话历史">
+  return <section className="work-sidebar__history" aria-label={t('sessions.sidebar.historyAria')}>
     <div className="work-sidebar__history-toolbar">
-    <div className="work-sidebar__history-tabs" role="tablist" aria-label="任务列表">
+    <div className="work-sidebar__history-tabs" role="tablist" data-sidebar-tabs="" aria-label={t('sessions.sidebar.taskListAria')}>
       {scopes.map(value => <button key={value} ref={element => { tabs.current[value] = element }} type="button"
         className="work-sidebar__history-tab" role="tab"
         aria-selected={scope === value} aria-controls={panelId} tabIndex={scope === value ? 0 : -1}
@@ -374,17 +392,27 @@ export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onO
           const next = event.key === 'Home' ? scopes[0] : event.key === 'End' ? scopes.at(-1)! : scopes[(index + (event.key === 'ArrowRight' ? 1 : -1) + scopes.length) % scopes.length]
           selectScope(next)
           tabs.current[next]?.focus()
-        }}>{value === 'recent' ? '最近' : value === 'projects' ? '项目' : '归档'}</button>)}
+        }}>{value === 'recent' ? t('sessions.sidebar.tabRecent') : value === 'projects' ? t('sessions.sidebar.tabProjects') : t('sessions.sidebar.tabArchived')}</button>)}
     </div>
-    <button type="button" className="work-sidebar__history-sort" aria-label="排序" aria-haspopup="menu"
+    {(waitingCount > 0 || runningCount > 0) && (
+      <b
+        className="work-count"
+        title={waitingCount ? t('app.nav.tasksWaiting', { count: waitingCount }) : t('app.nav.tasksRunning', { count: runningCount })}
+        aria-label={waitingCount ? t('app.nav.tasksWaiting', { count: waitingCount }) : t('app.nav.tasksRunning', { count: runningCount })}
+        data-waiting={waitingCount > 0 || undefined}
+      >
+        {waitingCount || runningCount}
+      </b>
+    )}
+    <button type="button" className="work-sidebar__history-sort" aria-label={t('sessions.sidebar.sort.button')} aria-haspopup="menu"
       aria-expanded={Boolean(sortMenu && !sortMenu.closing)}
-      title={scope === 'recent' ? `排序（${sortFieldHints[sort.field]} · ${sortDirections[sort.direction]}）` : '排序'}
+      title={scope === 'recent' ? t('sessions.sidebar.sort.titleWithDetail', { field: t(sortFieldHintKeys[sort.field]), direction: t(sortDirectionKeys[sort.direction]) }) : t('sessions.sidebar.sort.button')}
       onClick={event => {
         const anchor = event.currentTarget
         const { right, bottom } = anchor.getBoundingClientRect()
         setSortMenu(previous => previous && !previous.closing ? null : { id: ++menuSequence.current, anchor, x: right - 208, y: bottom + 4 })
       }}><Icon name="sort" size={15} /></button>
-    {sortMenu && <ContextMenu key={sortMenu.id} {...sortMenu} ariaLabel="排序" items={historyMenuItems()}
+    {sortMenu && <ContextMenu key={sortMenu.id} {...sortMenu} ariaLabel={t('sessions.sidebar.sort.button')} items={historyMenuItems()}
       onDismiss={() => {
         const closingId = sortMenu.id
         setSortMenu(previous => previous?.id === closingId ? { ...previous, closing: true } : previous)
@@ -396,7 +424,7 @@ export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onO
       }} />}
     </div>
     <div key={scope} id={panelId} ref={scrollRef} className="work-sidebar__recent" role="tabpanel"
-      aria-label={scopeLabel(scope)} tabIndex={0}
+      aria-label={t(scopeLabelKey(scope))} tabIndex={0}
       onScroll={event => { positions.current[scope] = event.currentTarget.scrollTop }}>
       {scope !== 'recent' ? projectGroups.map(group => {
         const viewKey = scope + ':' + groupKey(group)
@@ -464,8 +492,13 @@ export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onO
           }}>
             <button type="button" ref={element => { projectHeadingRefs.current[groupKey(group)] = element }} id={headingId}
               className="work-sidebar__project-heading" aria-expanded={!collapsed}
-              aria-label={group.name + '，' + group.tasks.length + ' 个会话' + (collapsed ? '，已收起' : '，已展开') + (status ? '，' + status.detail : '')}
-              title={(groupKey(group) === '__independent__' ? '没有绑定项目目录的会话' : groupKey(group)) + (status ? '\n' + status.detail : '')}
+              aria-label={t('sessions.sidebar.projectHeadingAria', {
+                name: group.name,
+                count: group.tasks.length,
+                state: collapsed ? t('sessions.sidebar.projectCollapsed') : t('sessions.sidebar.projectExpanded'),
+                statusPart: status ? t('sessions.sidebar.projectStatusPart', { detail: status.detail }) : ''
+              })}
+              title={(groupKey(group) === '__independent__' ? t('sessions.sidebar.independentTooltip') : groupKey(group)) + (status ? '\n' + status.detail : '')}
               onClick={() => toggleProject(viewKey)}
               onKeyDown={event => {
               if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return
@@ -475,7 +508,7 @@ export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onO
               }}>
               <Icon name={collapsed ? 'folder-outline' : 'folder-open-outline'} size={16} className="work-sidebar__project-icon" aria-hidden="true" />
               <span className="work-sidebar__project-name">{group.name}</span>
-              {group.pinned ? <Icon name="pin" size={12} className="work-sidebar__project-pin" aria-label="已置顶" /> : null}
+              {group.pinned ? <Icon name="pin" size={12} className="work-sidebar__project-pin" aria-label={t('sessions.sidebar.pinned')} /> : null}
               <Icon name={collapsed ? 'chevron-right' : 'chevron-down'} size={13} className="work-sidebar__project-chevron" aria-hidden="true" />
               {headingStatus ? <span className="work-sidebar__project-status" data-project-status={headingStatus.kind}
                 role="img" aria-label={headingStatus.detail} title={headingStatus.detail}>
@@ -485,7 +518,7 @@ export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onO
                 {headingStatus.count > 1 ? <span aria-hidden="true">{headingStatus.count}</span> : null}
               </span> : null}
             </button>
-            {!group.archived && <button type="button" className="work-sidebar__project-create" title="在此项目中新建会话" aria-label={'在' + group.name + '中新建会话'}
+            {!group.archived && <button type="button" className="work-sidebar__project-create" title={t('sessions.sidebar.newInProjectTitle')} aria-label={t('sessions.sidebar.newInProjectAria', { name: group.name })}
               onClick={event => { event.stopPropagation(); createTask(groupKey(group) === '__independent__' ? null : groupKey(group)) }}>
               <Icon name="plus" size={15} />
             </button>}
@@ -498,12 +531,12 @@ export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onO
                   ? startDrag : undefined}
                 onDragEnd={clearDrag} />)}
               {groupHasMore ? <button type="button" className="work-sidebar__project-more"
-                aria-label={hiddenGroupUnread > 0 ? `展开显示，折叠区有 ${hiddenGroupUnread} 个未读会话` : '展开显示'}
-                title={hiddenGroupUnread > 0 ? `折叠区有 ${hiddenGroupUnread} 个未读会话` : undefined}
+                aria-label={hiddenGroupUnread > 0 ? t('sessions.sidebar.showMoreWithUnreadAria', { count: hiddenGroupUnread }) : t('sessions.sidebar.showMoreLabel')}
+                title={hiddenGroupUnread > 0 ? t('sessions.sidebar.collapsedUnreadTitle', { count: hiddenGroupUnread }) : undefined}
                 onClick={() => showMoreProjectTasks(viewKey, group.tasks.length)}>
-                <span>展开显示</span>
+                <span>{t('sessions.sidebar.showMoreLabel')}</span>
                 {hiddenGroupUnread > 0 ? <span className="work-sidebar__more-unread" aria-hidden="true">
-                  <i className="work-sidebar__completion-dot" />{hiddenGroupUnread} 条未读
+                  <i className="work-sidebar__completion-dot" />{t('sessions.sidebar.unreadCountBadge', { count: hiddenGroupUnread })}
                 </span> : null}
               </button> : null}
             </div>
@@ -515,19 +548,19 @@ export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onO
       }) : recentItems.slice(0, recentLimit).map(task => <SidebarTask key={task.id} task={task} controller={taskActions}
         projectName={task.workspacePath ? projectDisplayName(task.workspacePath, preferences) : undefined}
         selected={task.id === selectedTaskId} onOpen={onOpen} forkIndex={forkIndex} />)}
-      {!items.length ? <p>{scope === 'recent' ? '开始后，任务会保存在这里。' : scope === 'projects' ? '暂无项目会话。' : '暂无归档任务。'}</p> : null}
+      {!items.length ? <p>{scope === 'recent' ? t('sessions.sidebar.emptyRecent') : scope === 'projects' ? t('sessions.sidebar.emptyProjects') : t('sessions.sidebar.emptyArchived')}</p> : null}
       {hasMore ? <button type="button" className="work-sidebar__history-more"
-        aria-label={hiddenRecentUnread > 0 ? `展开显示，折叠区有 ${hiddenRecentUnread} 个未读会话` : '展开显示'}
-        title={hiddenRecentUnread > 0 ? `折叠区有 ${hiddenRecentUnread} 个未读会话` : undefined}
+        aria-label={hiddenRecentUnread > 0 ? t('sessions.sidebar.showMoreWithUnreadAria', { count: hiddenRecentUnread }) : t('sessions.sidebar.showMoreLabel')}
+        title={hiddenRecentUnread > 0 ? t('sessions.sidebar.collapsedUnreadTitle', { count: hiddenRecentUnread }) : undefined}
         onClick={() => setRecentLimit(previous => Math.min(recentItems.length, previous + PAGE_SIZE))}>
-        <span>展开显示</span>
+        <span>{t('sessions.sidebar.showMoreLabel')}</span>
         {hiddenRecentUnread > 0 ? <span className="work-sidebar__more-unread" aria-hidden="true">
-          <i className="work-sidebar__completion-dot" />{hiddenRecentUnread} 条未读
+          <i className="work-sidebar__completion-dot" />{t('sessions.sidebar.unreadCountBadge', { count: hiddenRecentUnread })}
         </span> : null}
       </button> : null}
     </div>
-    {renaming && <PromptDialog title="修改项目显示名称" label="项目名称" initialValue={renaming.name} confirmLabel="保存"
-      validate={value => !value ? '项目名称不能为空' : value.length > 80 ? '项目名称不能超过 80 个字符' : null}
+    {renaming && <PromptDialog title={t('sessions.sidebar.renameProjectTitle')} label={t('sessions.sidebar.renameProjectLabel')} initialValue={renaming.name} confirmLabel={t('sessions.sidebar.save')}
+      validate={value => !value ? t('sessions.sidebar.projectNameEmpty') : value.length > 80 ? t('sessions.sidebar.projectNameTooLong') : null}
       onConfirm={value => persistPreferences(previous => ({ names: { ...previous.names, [groupKey(renaming)]: value } }))}
       onClose={() => setRenaming(null)} />}
   </section>

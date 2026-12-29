@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useState, type CSSProperties, type JSX, type ReactNode } from 'react'
 import { Icon } from './icons'
 import { SessionPanelDivider } from './PaneDivider'
+import { useT } from '@renderer/core/i18n'
 import './preview-split.css'
 
 interface Props {
@@ -19,8 +20,10 @@ interface Props {
 
 const preferenceEvent = 'aether:preview-split-preference'
 
-export function PreviewSplit({ storageKey, label, dividerLabel = `调整${label}与预览宽度`, defaultRatio,
+export function PreviewSplit({ storageKey, label, dividerLabel, defaultRatio,
   min = 20, max = 56, enabled = true, listPosition = 'start', className, list, children }: Props): JSX.Element {
+  const t = useT()
+  const resolvedDividerLabel = dividerLabel ?? t('ui.previewSplit.resizeLabel', { label })
   const listId = useId()
   const read = () => {
     try {
@@ -44,7 +47,7 @@ export function PreviewSplit({ storageKey, label, dividerLabel = `调整${label}
     try { window.localStorage.setItem(`${storageKey}-${field}`, String(field === 'ratio' ? nextRatio : nextOpen)) } catch { /* Keep in memory. */ }
     window.dispatchEvent(new CustomEvent(preferenceEvent, { detail: { key: storageKey, ratio: nextRatio, open: nextOpen } }))
   }
-  const toggleLabel = `${open ? '收起' : '展开'}${label}`
+  const toggleLabel = `${open ? t('action.collapse') : t('action.expand')} ${label}`
   const isEnd = listPosition === 'end'
   const listNode = (
     <div id={listId} className="preview-split__list">
@@ -54,7 +57,7 @@ export function PreviewSplit({ storageKey, label, dividerLabel = `调整${label}
   const controlsNode = enabled && (
     <div className="preview-split__controls">
       {open && <SessionPanelDivider ratio={ratio} reverse={isEnd} setRatio={value => commit(Math.min(max, Math.max(min, Math.round(value * 10) / 10)), open, 'ratio')}
-        label={dividerLabel} min={min} max={max} defaultRatio={defaultRatio} />}
+        label={resolvedDividerLabel} min={min} max={max} defaultRatio={defaultRatio} />}
       <button type="button" className="preview-split__toggle" title={toggleLabel} aria-label={toggleLabel}
         aria-expanded={open} aria-controls={listId} onClick={() => commit(ratio, !open, 'open')}>
         <Icon name={isEnd ? (open ? 'chevron-right' : 'chevron-left') : (open ? 'chevron-left' : 'chevron-right')} size={13} />

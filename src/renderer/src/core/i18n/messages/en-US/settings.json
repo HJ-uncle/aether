@@ -1,0 +1,8 @@
+{
+  "settings.language.label": "Display Language",
+  "settings.language.description": "Choose the desktop UI language. AI response language is configured independently.",
+  "settings.language.category": "Appearance / Language",
+  "settings.language.registryDescription": "Choose System, Simplified Chinese, Traditional Chinese, or English; separate from AI reply language.",
+  "settings.language.editorReloadHint": "Loaded code editor menu labels will update after reloading the window.",
+  "settings.language.previewHint": "UI translations are rolling out in phases; unmigrated screens fall back to the default wording."
+}

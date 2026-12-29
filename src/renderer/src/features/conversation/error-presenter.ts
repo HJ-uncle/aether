@@ -1,5 +1,6 @@
 import { sanitizeDiagnostic } from '../../core/errors/issue-diagnostics'
 import { denialSummary } from '../../core/engine/tool-feedback'
+import { t } from '@renderer/core/i18n'
 import type { RootRun } from '@shared/root-run'
 
 export type SessionErrorContext = Pick<RootRun, 'status' | 'runId' | 'error' | 'stopReason'>
@@ -16,13 +17,21 @@ export interface SessionErrorPresentation {
 }
 
 const MAX_DETAIL_LENGTH = 16_000
-const STATUS_LABELS: Record<string, string> = {
-  queued: '排队中', running: '运行中', cancelling: '取消中', succeeded: '已完成',
-  failed: '失败', cancelled: '已取消', blocked: '受阻', interrupted: '已中断', waiting: '等待处理'
+const STATUS_LABEL_KEYS: Record<string, string> = {
+  queued: 'conversation.core.error.status.queued',
+  running: 'conversation.core.error.status.running',
+  cancelling: 'conversation.core.error.status.cancelling',
+  succeeded: 'conversation.core.error.status.succeeded',
+  failed: 'conversation.core.error.status.failed',
+  cancelled: 'conversation.core.error.status.cancelled',
+  blocked: 'conversation.core.error.status.blocked',
+  interrupted: 'conversation.core.error.status.interrupted',
+  waiting: 'conversation.core.error.status.waiting'
 }
 
 export function sessionErrorStatusLabel(status: string): string {
-  return STATUS_LABELS[status] ?? status
+  const key = STATUS_LABEL_KEYS[status]
+  return key ? t(key) : status
 }
 
 function parseState(raw: string): Record<string, unknown> | undefined {
@@ -56,16 +65,16 @@ function responsesGatewayReason(text: string): string | undefined {
   if (!match) return undefined
   const code = match[1]?.trim().toLowerCase() ?? ''
   const message = match[2]?.trim() ?? ''
-  if (code === 'rate_limit_exceeded') return '模型服务达到用量或速率限制，请稍后重试。'
-  if (code === 'gateway_timeout') return '模型网关请求超时，本次执行未完成。请稍后重试。'
+  if (code === 'rate_limit_exceeded') return t('conversation.core.error.rateLimitExceeded')
+  if (code === 'gateway_timeout') return t('conversation.core.error.gatewayTimeout')
   if (code === 'upstream_error' || code === 'upstream_stream_error' || code === 'bad_gateway'
     || /\b(?:upstream[_ ](?:stream[_ ])?error|upstream request failed)\b/i.test(message)) {
-    return '模型服务上游请求失败，本次执行未完成。请稍后重试或切换其他模型。'
+    return t('conversation.core.error.upstreamError')
   }
   if (code === 'service_unavailable' || code === 'overloaded_error' || code === 'server_error' || code === 'internal_error') {
-    return '模型服务暂时异常，本次执行未完成。请稍后重试或切换其他模型。'
+    return t('conversation.core.error.serviceUnavailable')
   }
-  return '模型网关返回错误，本次执行未完成。请查看诊断详情或稍后重试。'
+  return t('conversation.core.error.gatewayError')
 }
 
 function knownReason(raw: string, state: Record<string, unknown> | undefined, original?: string): string | undefined {
@@ -78,7 +87,7 @@ function knownReason(raw: string, state: Record<string, unknown> | undefined, or
     (textField(state?.errorCode)?.toUpperCase() === 'REPEATED_FAILURE'
       || textField(state?.stopReason)?.toLowerCase() === 'repeated_failure'
       || !state && raw === 'Tool failure or repetition limit exceeded')) {
-    return '工具连续失败或重复调用，任务已停止。请补充新的处理方式后继续，避免重复执行。'
+    return t('conversation.core.error.repeatedFailure')
   }
   const isProviderFailure = !state || ((status === 'failed' || status === 'interrupted')
     && (!state.stopReason || state.stopReason === 'provider_error')
@@ -87,33 +96,33 @@ function knownReason(raw: string, state: Record<string, unknown> | undefined, or
     const gateway = responsesGatewayReason(original || raw)
     if (gateway) return gateway
   }
-  if (haystack.includes('engine_restarted') || haystack.includes('engine restarted')) return '引擎已重启，这次任务未能继续。'
-  if (haystack.includes('empty_output') || haystack.includes('no final answer')) return '模型没有返回最终回答。请重试；若持续发生，请检查模型服务配置。'
-  if (haystack.includes('context_limit') || haystack.includes('context limit')) return '任务超过了模型上下文容量。请缩小范围或从当前结果继续。'
-  if (haystack.includes('output_limit') || haystack.includes('output limit')) return '模型本轮输出达到上限，已保留现有内容。可调整思考或输出设置后重试。'
-  if (haystack.includes('incomplete_response') || haystack.includes('incomplete response')) return '模型响应提前结束，未返回完整结果。'
-  if (haystack.includes('timeout') || haystack.includes('timed out')) return '任务执行超时，已停止继续等待。请缩小范围或重新发起任务。'
-  if (haystack.includes('step_limit') || haystack.includes('steps limit') || haystack.includes('max_steps') || haystack.includes('maximum iterations')) return '任务达到单轮最大执行步数，已停止继续运行。请基于当前进度继续或拆分任务。'
-  if (haystack.includes('usage_limit') || haystack.includes('rate limit')) return '模型服务达到用量或速率限制，请稍后重试。'
-  if (haystack.includes('authorization') || haystack.includes('needs approval')) return '任务正在等待授权，完成授权后可继续执行。'
+  if (haystack.includes('engine_restarted') || haystack.includes('engine restarted')) return t('conversation.core.error.engineRestarted')
+  if (haystack.includes('empty_output') || haystack.includes('no final answer')) return t('conversation.core.error.emptyOutput')
+  if (haystack.includes('context_limit') || haystack.includes('context limit')) return t('conversation.core.error.contextLimit')
+  if (haystack.includes('output_limit') || haystack.includes('output limit')) return t('conversation.core.error.outputLimit')
+  if (haystack.includes('incomplete_response') || haystack.includes('incomplete response')) return t('conversation.core.error.incompleteResponse')
+  if (haystack.includes('timeout') || haystack.includes('timed out')) return t('conversation.core.error.timeout')
+  if (haystack.includes('step_limit') || haystack.includes('steps limit') || haystack.includes('max_steps') || haystack.includes('maximum iterations')) return t('conversation.core.error.stepLimit')
+  if (haystack.includes('usage_limit') || haystack.includes('rate limit')) return t('conversation.core.error.rateLimitExceeded')
+  if (haystack.includes('authorization') || haystack.includes('needs approval')) return t('conversation.core.error.authorization')
   // Generic provider failures may carry the specific cause only in the original diagnostic.
   if (!state || status === 'failed' || status === 'interrupted') {
     if (state?.errorCode === 'CAPACITY_RETRIES_EXHAUSTED') {
-      return '当前模型服务容量不足，已自动重试 3 次，请稍后重试或切换模型。'
+      return t('conversation.core.error.capacityRetriesExhausted')
     }
     const capacity = /\b(?:capacity_exceeded|model capacity is unavailable)\b/i
     if (capacity.test(haystack) || (state && (capacity.test(original ?? '') || capacity.test(raw)))) {
-      return '当前模型服务容量不足，请稍后重试或切换其他模型。'
+      return t('conversation.core.error.capacityExceeded')
     }
   }
   if (isProviderFailure && /\bazureai_error_chunk\s+code\s*:\s*server_error\b/i.test(original || raw)) {
-    return '模型服务暂时出错，本次执行未完成。请先核对已有结果，稍后继续。'
+    return t('conversation.core.error.azureServerError')
   }
   // HTTP/SSE envelopes are provider diagnostics, not a user-facing answer.
   // A successful or pending structured state must not be reclassified from a
   // quoted transport error in its text; known structured reasons take priority.
   if ((!state || status === 'failed' || status === 'interrupted') && /^5\d{2}\s+(?:event:\s*error\b|(?:data:\s*)?\{)/i.test(raw)) {
-    return '模型服务暂时异常，本次执行未完成。请稍后重试。'
+    return t('conversation.core.error.serverTemporaryError')
   }
   return undefined
 }
@@ -143,9 +152,9 @@ function validationIssueSummary(raw: string): string | undefined {
   const tooBigArray = parsed.find(item => item.code === 'too_big' && item.type === 'array'
     && typeof item.maximum === 'number' && Number.isFinite(item.maximum))
   if (tooBigArray) {
-    return `内部状态校验失败：单批数量超出上限（最多 ${tooBigArray.maximum} 项）。请缩小单批范围或更新引擎后重试。`
+    return t('conversation.core.error.validationTooBigArray', { maximum: tooBigArray.maximum as number })
   }
-  return '内部参数或状态校验失败，请查看诊断详情。'
+  return t('conversation.core.error.validationFailed')
 }
 
 // Stored runs predate the structured error code. Accept only the old SDK envelope,
@@ -154,9 +163,9 @@ function inspectionNotice(raw: string, code?: string): { summary: string; id?: s
   const bounded = raw.length <= 8192 ? raw.trim() : ''
   const safeId = (v: unknown): string | undefined => typeof v === 'string' &&
     (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v) || /^(?:req|request|msg|resp)_[A-Za-z0-9]{8,64}$/.test(v)) ? v : undefined
-  let direction = '', id: string | undefined
+  let direction: '' | 'input' | 'output' = '', id: string | undefined
   if (code === 'DATA_INSPECTION_FAILED') {
-    direction = bounded.startsWith('模型服务报告本次请求的输入') ? '输入' : bounded.startsWith('模型服务报告本次模型输出') ? '输出' : ''
+    direction = bounded.startsWith('模型服务报告本次请求的输入') ? 'input' : bounded.startsWith('模型服务报告本次模型输出') ? 'output' : ''
     id = safeId(/ 请求 ID：([^\s]+)$/.exec(bounded)?.[1])
   } else {
     const body = bounded.replace(/^\[Error: LLM call failed - ([\s\S]*)\]$/, '$1')
@@ -166,12 +175,17 @@ function inspectionNotice(raw: string, code?: string): { summary: string; id?: s
       const envelope = JSON.parse(match[1]), detail = envelope?.error ?? envelope
       if (detail?.code !== 'DataInspectionFailed') return
       const message = typeof detail.message === 'string' ? detail.message : ''
-      direction = /input or output/i.test(message) ? '' : /\binput data may contain inappropriate content/i.test(message) ? '输入'
-        : /\boutput data may contain inappropriate content/i.test(message) ? '输出' : ''
+      direction = /input or output/i.test(message) ? '' : /\binput data may contain inappropriate content/i.test(message) ? 'input'
+        : /\boutput data may contain inappropriate content/i.test(message) ? 'output' : ''
       id = safeId(envelope.request_id) ?? safeId(detail.request_id)
     } catch { return }
   }
-  return { summary: `模型服务报告本次${direction || '调用'}未通过内容审核，执行已停止。请先检查已有成果和任务内容。`, id }
+  const summaryKey = direction === 'input'
+    ? 'conversation.core.error.inspectionInput'
+    : direction === 'output'
+      ? 'conversation.core.error.inspectionOutput'
+      : 'conversation.core.error.inspectionGeneric'
+  return { summary: t(summaryKey), id }
 }
 
 /** Convert raw engine/subagent error text into a concise, truthful Work notice. */
@@ -197,29 +211,44 @@ export function presentSessionError(rawValue: string, context?: SessionErrorCont
     ? inspectionNotice(original ?? raw, code) ?? inspectionNotice(raw, code) : undefined
   const validation = (!state || status === 'failed' || status === 'interrupted') && (!stopReason || stopReason === 'runtime_error')
     ? validationIssueSummary(original ?? raw) ?? validationIssueSummary(raw) : undefined
-  const reason = denied ?? refusal?.summary ?? (issue === 'output-limit' ? '模型本轮输出达到上限，已保留现有内容。可调整思考或输出设置后重试。'
-    : issue === 'incomplete-response' ? '模型响应提前结束，未返回完整结果。'
+  const reason = denied ?? refusal?.summary ?? (issue === 'output-limit' ? t('conversation.core.error.outputLimit')
+    : issue === 'incomplete-response' ? t('conversation.core.error.incompleteResponse')
       : knownReason(raw, state, original) ?? validation)
   // Allow technical identifiers in Chinese explanations, not raw provider envelopes or paths.
   const candidate = sanitizeDiagnostic(humanSummary(raw) ?? '')
   const explicit = /\p{Script=Han}/u.test(candidate) && /^[\p{Script=Han}\w .,:;!?()`，。、；：！？（）「」“”\-]+$/u.test(candidate)
     ? (candidate.length > 160 ? `${candidate.slice(0, 159)}…` : candidate) : undefined
-  const title = denied ? '工具调用被拒绝' : status === 'cancelled' ? '任务已取消' : status === 'blocked' || status === 'waiting' ? '任务需要处理'
-    : issue === 'output-limit' ? '模型输出达到上限' : issue === 'incomplete-response' ? '模型响应未完成'
-      : status === 'interrupted' ? '任务已中断' : status === 'failed' ? '任务执行失败'
-        : raw.includes('连接已结束') ? '任务连接已结束' : '任务执行出现问题'
+  const title = denied ? t('conversation.core.error.title.denied')
+    : status === 'cancelled' ? t('conversation.core.error.title.cancelled')
+      : status === 'blocked' || status === 'waiting' ? t('conversation.core.error.title.actionNeeded')
+        : issue === 'output-limit' ? t('conversation.core.error.title.outputLimit')
+          : issue === 'incomplete-response' ? t('conversation.core.error.title.incompleteResponse')
+            : status === 'interrupted' ? t('conversation.core.error.title.interrupted')
+              : status === 'failed' ? t('conversation.core.error.title.failed')
+                : raw.includes('连接已结束') ? t('conversation.core.error.title.disconnected')
+                  : t('conversation.core.error.title.generic')
   const summary = reason ?? explicit ?? (status === 'interrupted'
-    ? '任务在执行过程中被中断。请查看诊断详情并重新发起任务。'
+    ? t('conversation.core.error.summary.interrupted')
     : status === 'cancelled'
-      ? '任务已停止，未继续执行。'
+      ? t('conversation.core.error.summary.cancelled')
       : status === 'failed' && (code === 'PROVIDER_ERROR' || stopReason === 'provider_error')
-        ? '模型服务请求失败，本次执行未完成。请查看诊断详情或稍后重试。'
-        : '暂时无法提取错误原因，请查看诊断详情。')
-  const diagnostic = refusal ? ['DataInspectionFailed', refusal.id ? `请求 ID：${refusal.id}` : ''].filter(Boolean).join('\n') : original && original.trim() !== raw ? `${raw}\n\n运行原始错误：\n${original}` : raw
+        ? t('conversation.core.error.summary.providerFailed')
+        : t('conversation.core.error.summary.generic'))
+  const diagnostic = refusal
+    ? ['DataInspectionFailed', refusal.id ? t('conversation.core.error.detail.requestId', { id: refusal.id }) : ''].filter(Boolean).join('\n')
+    : original && original.trim() !== raw
+      ? t('conversation.core.error.detail.withOriginalError', { raw, original })
+      : raw
   const capped = diagnostic.length > MAX_DETAIL_LENGTH
-    ? `${diagnostic.slice(0, MAX_DETAIL_LENGTH)}\n\n…诊断信息过长，已折叠其余 ${diagnostic.length - MAX_DETAIL_LENGTH} 个字符。` : diagnostic
-  const detail = [status ? `状态：${sessionErrorStatusLabel(status)}` : '', runId ? `运行 ID：${runId}` : '',
-    code ? `错误码：${code}` : '', stopReason ? `停止原因：${stopReason}` : '', `原始诊断：\n${capped}`].filter(Boolean).join('\n')
+    ? t('conversation.core.error.detail.truncated', { head: diagnostic.slice(0, MAX_DETAIL_LENGTH), omitted: diagnostic.length - MAX_DETAIL_LENGTH })
+    : diagnostic
+  const detail = [
+    status ? t('conversation.core.error.detail.status', { status: sessionErrorStatusLabel(status) }) : '',
+    runId ? t('conversation.core.error.detail.runId', { runId }) : '',
+    code ? t('conversation.core.error.detail.code', { code }) : '',
+    stopReason ? t('conversation.core.error.detail.stopReason', { stopReason }) : '',
+    t('conversation.core.error.detail.rawDiagnostic', { diagnostic: capped })
+  ].filter(Boolean).join('\n')
   // Waiting/blocked states still have an outstanding interaction or require a
   // user decision. Replaying the original request from an error card would
   // create a second run and can duplicate side effects, so those surfaces only

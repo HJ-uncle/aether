@@ -1,3 +1,5 @@
+import { t } from '@renderer/core/i18n'
+
 /** Batch labels describe a group; they must never become a single-file open target. */
 export function batchFileSummary(args: Record<string, unknown>): string | null {
   const paths: string[] = []
@@ -18,7 +20,9 @@ export function batchFileSummary(args: Record<string, unknown>): string | null {
   } else {
     return null
   }
-  const name = paths[0].replace(/\\/g, '/').split('/').filter(Boolean).at(-1)?.replace(/\s+/g, ' ') ?? '文件'
+  const name = paths[0].replace(/\\/g, '/').split('/').filter(Boolean).at(-1)?.replace(/\s+/g, ' ') ?? t('conversation.s2.toolFile.defaultFile')
   const shortName = name.length > 72 ? `${name.slice(0, 71)}…` : name
-  return paths.length === 1 ? `${shortName}（1 个文件）` : `${shortName} 等 ${paths.length} 个文件`
+  return paths.length === 1
+    ? t('conversation.s2.toolFile.singleFileSummary', { name: shortName })
+    : t('conversation.s2.toolFile.multiFileSummary', { name: shortName, count: paths.length })
 }

@@ -43,6 +43,7 @@ import { documentationServer } from './docs-server'
 import { canvasBoardStore } from './canvas-board-store-instance'
 import { nextStepCacheStore } from './next-step-cache-instance'
 import { registerNativeApplicationMenu } from './native-application-menu'
+import { getLocaleSnapshot } from './i18n'
 import { createShutdownHandler } from './shutdown'
 import { finishUpdateExit, prepareUpdateExit, startUpdates } from './updates/bootstrap'
 import { BUNDLED_BACKGROUND_UTILITY } from 'virtual:aether-background-utility'
@@ -190,7 +191,7 @@ function createWindow(): void {
       // Controlled embedded browser tabs render via `<webview>` gated by main-process
       // `will-attach-webview` one-time tokens while keeping OS sandbox enabled.
       webviewTag: true,
-      additionalArguments: workbenchPreloadArguments(),
+      additionalArguments: workbenchPreloadArguments(getLocaleSnapshot().resolved),
       // The Windows Chromium spell-checker can raise STATUS_BREAKPOINT when
       // its per-user dictionary is missing or blocked by enterprise policy.
       // Monaco and the IDE's own inputs provide their own editing feedback.

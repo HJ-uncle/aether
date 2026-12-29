@@ -1,3 +1,4 @@
+import { t } from '@renderer/core/i18n'
 import type { SubagentRunView, SubagentToolsPage, SubagentToolSummary } from '@shared/subagent'
 
 export const SUBAGENT_TOOL_PAGE_SIZE = 50
@@ -40,7 +41,7 @@ export interface SubagentToolWindow {
   nextCursor?: string
 }
 export class SubagentHistorySupersededError extends Error {
-  constructor() { super('代理或引擎连接已切换') }
+  constructor() { super(t('conversation.s2.subagent.historySuperseded')) }
 }
 export function subagentHistoryScope(run: SubagentRunView, source: number): SubagentHistoryScope {
   return { source, runId: run.runId, tenantId: run.tenantId, rootSessionId: run.rootSessionId,
@@ -68,7 +69,7 @@ export async function loadSubagentToolWindow(
     !Number.isSafeInteger(page.totalCount) || page.totalCount < 0 || !Array.isArray(page.items) ||
     page.items.length > SUBAGENT_TOOL_PAGE_SIZE || (previous && page.totalCount !== previous.totalCount) ||
     typeof page.hasMore !== 'boolean' || (page.hasMore && (!page.nextCursor || page.nextCursor === previous?.nextCursor || !page.items.length)))
-    throw new Error('工具记录分页不一致，请更新记录后重试')
+    throw new Error(t('conversation.s2.subagent.historyPaginationMismatch'))
   const start = previous?.loadedCount ?? 0
   const ids = new Set(previous?.items.map(call => call.id))
   for (const [index, call] of page.items.entries()) {
@@ -76,15 +77,15 @@ export async function loadSubagentToolWindow(
       !['running', 'succeeded', 'failed', 'cancelled'].includes(call.status) || call.ordinal !== start + index + 1 ||
       !Number.isSafeInteger(call.revisionSeq) || call.revisionSeq < 1 || call.revisionSeq > scope.atSeq ||
       typeof call.detailRef !== 'string' || typeof call.detailTruncated !== 'boolean')
-      throw new Error('工具记录顺序或水位不一致，请更新记录后重试')
+      throw new Error(t('conversation.s2.subagent.historyOrderMismatch'))
     ids.add(call.id)
   }
   const loadedCount = start + page.items.length
   if (loadedCount > page.totalCount || page.hasMore !== (loadedCount < page.totalCount))
-    throw new Error('工具记录数量不一致，请更新记录后重试')
+    throw new Error(t('conversation.s2.subagent.historyCountMismatch'))
   const encoder = new TextEncoder()
   const entries = [...(previous?.items ?? []), ...page.items].map(call => ({ call, bytes: encoder.encode(JSON.stringify(call)).byteLength }))
-  if (entries.some(entry => entry.bytes > SUBAGENT_TOOL_WINDOW_BYTES)) throw new Error('单条工具摘要过大，请重试读取')
+  if (entries.some(entry => entry.bytes > SUBAGENT_TOOL_WINDOW_BYTES)) throw new Error(t('conversation.s2.subagent.historyItemTooLarge'))
   let bytes = entries.reduce((sum, entry) => sum + entry.bytes, 0)
   while (entries.length > SUBAGENT_TOOL_WINDOW_COUNT || bytes > SUBAGENT_TOOL_WINDOW_BYTES) bytes -= entries.shift()!.bytes
   return { scope: { ...scope }, items: entries.map(entry => entry.call), totalCount: page.totalCount, loadedCount,

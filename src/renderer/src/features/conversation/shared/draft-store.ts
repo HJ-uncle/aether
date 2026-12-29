@@ -1,4 +1,5 @@
 import { getEngineStorageKey, sessionStorageKey } from '../../../core/engine/source'
+import { t } from '@renderer/core/i18n'
 import { readOffThreadJson, writeOffThreadJson } from '../../../core/platform/off-thread-storage'
 import { isStoredMention, type Mention } from './mention-context'
 import type { ChatAttachment } from '../../../core/engine/useChat'
@@ -57,8 +58,8 @@ function attachmentFields(previous: ChatDraft | undefined, text: string, mention
 }
 
 function writeDraft(sessionId: string, text: string, source: string, mentions: Mention[], revision: number, attachmentState?: ChatDraftAttachmentState): ChatDraft {
-  if (!sessionId) throw new Error('缺少草稿所属会话，未发送消息')
-  if (!Number.isSafeInteger(revision) || revision < 0) throw new Error('草稿修订无效，未发送消息')
+  if (!sessionId) throw new Error(t('conversation.s1.draftStore.missingSession'))
+  if (!Number.isSafeInteger(revision) || revision < 0) throw new Error(t('conversation.s1.draftStore.invalidRevision'))
   const table = readTable(source)
   const saved = { text, mentions, revision, ...attachmentFields(table[sessionId], text, mentions, attachmentState) }
   // Empty drafts keep their revision, so clearing/retyping identical text is a
@@ -85,6 +86,6 @@ export function saveChatDraftForSubmission(sessionId: string, text: string, sour
     const saved = readTable(source)[sessionId]
     if (!saved || JSON.stringify(saved) !== JSON.stringify(expected)) throw new Error('Draft confirmation mismatch')
   } catch {
-    throw new Error('无法保存本次草稿及修订，尚未发送。请释放本地存储空间后重试。')
+    throw new Error(t('conversation.s1.draftStore.saveFailed'))
   }
 }

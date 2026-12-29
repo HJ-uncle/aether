@@ -1,3 +1,5 @@
+import { t } from '@renderer/core/i18n'
+
 export interface AutomationTrigger {
   kind: 'scheduled' | 'manual'
   jobId: string
@@ -18,7 +20,7 @@ export function normalizeAutomationTrigger(value: unknown): AutomationTrigger | 
 }
 
 export function automationTriggerLabel(trigger: AutomationTrigger): string {
-  const prefix = trigger.kind === 'manual' ? '手动试跑' : '定时任务'
+  const prefix = trigger.kind === 'manual' ? t('conversation.s1.automation.manualRun') : t('conversation.s1.automation.scheduledTask')
   return trigger.jobName ? `${prefix} · ${trigger.jobName}` : prefix
 }
 

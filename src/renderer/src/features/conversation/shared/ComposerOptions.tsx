@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type JSX } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type JSX } from 'react'
+import { t, useT } from '@renderer/core/i18n'
 import { useApp } from '@renderer/core/app-context'
 import { useModels } from '@renderer/core/engine/model-store'
 import { changeSecurityMode, useSecurityMode } from '@renderer/core/engine/security-store'
@@ -20,18 +21,18 @@ import type { ComposerThinkingMode } from './session-request-config'
 import { ComposerCodegraphRow, resolveCodegraphAgentAccess } from './ComposerCodegraphRow'
 import './composer-options.css'
 
-const EFFORT_SUMMARY: Record<string, string> = {
-  low: '较低推理强度，速度快、消耗少',
-  high: '平衡推理深度与响应速度',
-  max: '深度推理，适合复杂任务',
+const EFFORT_SUMMARY_KEYS: Record<string, string> = {
+  low: 'conversation.s1.composerOpts.effortSummaryLow',
+  high: 'conversation.s1.composerOpts.effortSummaryHigh',
+  max: 'conversation.s1.composerOpts.effortSummaryMax',
 }
 
-const EFFORT_HINT: Record<string, string> = {
-  off: '不启用推理',
-  low: '快速轻量',
-  medium: '均衡推理',
-  high: '均衡推荐',
-  max: '深度推理',
+const EFFORT_HINT_KEYS: Record<string, string> = {
+  off: 'conversation.s1.composerOpts.effortHintOff',
+  low: 'conversation.s1.composerOpts.effortHintLow',
+  medium: 'conversation.s1.composerOpts.effortHintMedium',
+  high: 'conversation.s1.composerOpts.effortHintHigh',
+  max: 'conversation.s1.composerOpts.effortHintMax',
 }
 
 interface ThinkingMenuItem {
@@ -39,6 +40,7 @@ interface ThinkingMenuItem {
   label: string
   triggerLabel: string
   summary: string
+  isCustom?: boolean
 }
 
 function buildThinkingMenuItems(
@@ -50,7 +52,7 @@ function buildThinkingMenuItems(
   const defaultDisabled = defaultNormalized !== undefined && isDisableReasoningEffort(defaultNormalized)
 
   const items: ThinkingMenuItem[] = [
-    { value: 'off', label: '关闭', triggerLabel: '关闭', summary: '请求关闭模型推理，下一次发送生效' },
+    { value: 'off', label: t('conversation.s1.composerOpts.off'), triggerLabel: t('conversation.s1.composerOpts.off'), summary: t('conversation.s1.composerOpts.effortOffSummary') },
   ]
 
   const tierList: string[] = []
@@ -78,18 +80,23 @@ function buildThinkingMenuItems(
     const lower = tier.toLowerCase()
     const friendly = formatReasoningEffortLabel(tier)
     const label = friendly
-    const summary = EFFORT_SUMMARY[lower]
-      ?? (isExtraCurrent && tier === currentEffort ? '当前自定义档位，将原样传给模型接口' : '模型或配置声明的扩展推理档位')
-    items.push({ value: tier, label, triggerLabel: friendly, summary })
+    const presetKey = EFFORT_SUMMARY_KEYS[lower]
+    const isCustom = !presetKey && isExtraCurrent && tier === currentEffort
+    const summary = presetKey
+      ? t(presetKey)
+      : isCustom
+        ? t('conversation.s1.composerOpts.effortCustomSummary')
+        : t('conversation.s1.composerOpts.effortExtendedSummary')
+    items.push({ value: tier, label, triggerLabel: friendly, summary, ...(isCustom ? { isCustom: true } : {}) })
   }
 
   return items
 }
 
-const SECURITY_MENU: Record<SecurityMode, { icon: IconName; description: string }> = {
-  safe: { icon: 'shield', description: '仅工作区内；拦截高危，询问未知命令。' },
-  standard: { icon: 'terminal', description: '风险命令需确认；可读写工作区外文件。' },
-  'full-access': { icon: 'lock-open', description: '操作免确认，提问仍需回答；可访问工作区外文件。' }
+const SECURITY_MENU_KEYS: Record<SecurityMode, { icon: IconName; descriptionKey: string }> = {
+  safe: { icon: 'shield', descriptionKey: 'conversation.s1.composerOpts.securitySafeDesc' },
+  standard: { icon: 'terminal', descriptionKey: 'conversation.s1.composerOpts.securityStandardDesc' },
+  'full-access': { icon: 'lock-open', descriptionKey: 'conversation.s1.composerOpts.securityFullAccessDesc' }
 }
 
 /** 菜单里的一个选项行：名称 + 说明 + 选中勾 */
@@ -130,20 +137,18 @@ function MenuOption({
 }
 
 function useThinkingOptions(modelId: string, thinkingMode: ComposerThinkingMode) {
+  const translate = useT()
   const { models } = useModels()
   const currentModel = models.find((m) => m.id === modelId || m.modelId === modelId)
   const supportsThinking = Boolean(currentModel?.capabilities?.thinking ?? currentModel?.resolvedCapabilities?.thinking)
   const modelDefaultEffort = currentModel?.capabilities?.defaultReasoningEffort ?? currentModel?.resolvedCapabilities?.defaultReasoningEffort
   const modelSupportedEfforts = currentModel?.capabilities?.supportedReasoningEfforts ?? currentModel?.resolvedCapabilities?.supportedReasoningEfforts
-  const thinkingOptions = useMemo(
-    () => buildThinkingMenuItems(modelSupportedEfforts, modelDefaultEffort, thinkingMode),
-    [modelSupportedEfforts, modelDefaultEffort, thinkingMode]
-  )
+  const thinkingOptions = buildThinkingMenuItems(modelSupportedEfforts, modelDefaultEffort, thinkingMode)
   const sliderIndex = thinkingOptions.findIndex(item => item.value === thinkingMode)
   const thinkDescriptor =
     thinkingOptions[sliderIndex] ??
     (thinkingMode === 'on'
-      ? { value: 'on', label: '开启', triggerLabel: '开启', summary: '本会话已明确请求开启推理' }
+      ? { value: 'on', label: translate('conversation.s1.composerOpts.on'), triggerLabel: translate('conversation.s1.composerOpts.on'), summary: translate('conversation.s1.composerOpts.effortOnSummary') }
       : thinkingOptions[0])
   return { supportsThinking, thinkingOptions, thinkDescriptor, sliderIndex }
 }
@@ -154,6 +159,7 @@ export function ComposerThinkingSlider({ modelId, thinkingMode, onThinkingChange
   onThinkingChange: (mode: SessionThinkingMode) => void
   ready: boolean
 }): JSX.Element {
+  const translate = useT()
   const { thinkingOptions, thinkDescriptor, sliderIndex } = useThinkingOptions(modelId, thinkingMode)
   // Keep the continuous position local. Only the final detent updates the session.
   const [position, setPosition] = useState<number | null>(null)
@@ -174,14 +180,15 @@ export function ComposerThinkingSlider({ modelId, thinkingMode, onThinkingChange
   const ratio = last > 0 ? value / last : 0
   const isOff = current.value === 'off'
   const fillWidth = ratio <= 0 ? '0px' : `calc(${ratio * 100}% + ${8 - ratio * 16}px)`
-  const activeHint = EFFORT_HINT[current.value.toLowerCase()] ?? '自定义档位'
+  const activeHintKey = EFFORT_HINT_KEYS[current.value.toLowerCase()]
+  const activeHint = activeHintKey ? translate(activeHintKey) : translate('conversation.s1.composerOpts.customEffortHint')
   return (
     <div
       className={`composer-thinking${dense ? ' composer-thinking--dense' : ''}${isOff ? ' is-off' : ''}`}
       onKeyDown={event => { if (event.key === 'Escape') cancelDrag() }}
     >
       <div className="composer-thinking__heading">
-        <span>思考档位</span>
+        <span>{translate('conversation.s1.composerOpts.thinkingEffort')}</span>
         {dense ? (
           <div className="composer-thinking__reel" aria-hidden="true">
             <div className="composer-thinking__strip" style={{ transform: `translateX(${-value * 100}%)` }}>
@@ -212,7 +219,7 @@ export function ComposerThinkingSlider({ modelId, thinkingMode, onThinkingChange
           </div>
           <input
             type="range"
-            aria-label="滑动选择思考档位"
+            aria-label={translate('conversation.s1.composerOpts.slideThinkingEffort')}
             aria-valuetext={current.label}
             min={0}
             max={last}
@@ -255,9 +262,9 @@ export function ComposerThinkingSlider({ modelId, thinkingMode, onThinkingChange
         </div>
         {dense && (
           <div className="composer-thinking__legend" aria-hidden="true">
-            <span>{thinkingOptions[0]?.triggerLabel ?? '关闭'}</span>
+            <span>{thinkingOptions[0]?.triggerLabel ?? translate('conversation.s1.composerOpts.off')}</span>
             <small>{index + 1} / {last + 1}</small>
-            <span>{thinkingOptions[last].triggerLabel.length <= 6 ? thinkingOptions[last].triggerLabel : '末档'}</span>
+            <span>{thinkingOptions[last].triggerLabel.length <= 6 ? thinkingOptions[last].triggerLabel : translate('conversation.s1.composerOpts.lastTier')}</span>
           </div>
         )}
       </div>
@@ -268,6 +275,7 @@ export function ComposerThinkingSlider({ modelId, thinkingMode, onThinkingChange
 /** Keep session preferences together; model selection stays in the composer.
  * Nested choices share the overlay stack so Escape dismisses only the active layer. */
 export function ComposerOptions({ sessionId, modelId, thinkingMode, onThinkingChange, workspacePath, agentId, agentAllowedTools, agentLoading }: { sessionId: string; modelId: string; thinkingMode: ComposerThinkingMode; onThinkingChange: (mode: SessionThinkingMode) => void; workspacePath?: string; agentId?: string; agentAllowedTools?: readonly string[]; agentLoading?: boolean }): JSX.Element {
+  const translate = useT()
   const { ready } = useApp()
   const { supportsThinking, thinkingOptions, thinkDescriptor } = useThinkingOptions(modelId, thinkingMode)
   const [thinkingVisible, setThinkingVisible] = useSessionThinkingVisible(sessionId)
@@ -276,7 +284,7 @@ export function ComposerOptions({ sessionId, modelId, thinkingMode, onThinkingCh
   const [customEffortDraft, setCustomEffortDraft] = useState('')
   const [customEffortError, setCustomEffortError] = useState('')
   const [customEffortExpanded, setCustomEffortExpanded] = useState(false)
-  const isCustomEffortActive = !['auto', 'off', 'on'].includes(thinkingMode) && !thinkingOptions.some(option => option.value === thinkingMode && !option.summary.startsWith('当前自定义档位'))
+  const isCustomEffortActive = !['auto', 'off', 'on'].includes(thinkingMode) && !thinkingOptions.some(option => option.value === thinkingMode && !option.isCustom)
   const { mode: storedMode, loaded, loading, error, refresh } = useSecurityMode(sessionId)
   const {
     sessionOverride: memoryOverride,
@@ -307,39 +315,39 @@ export function ComposerOptions({ sessionId, modelId, thinkingMode, onThinkingCh
   const secDescriptor = MODE_DESCRIPTORS.find((item) => item.value === mode)
   const thinkSummary =
     thinkingMode === 'off'
-      ? '下一次发送请求关闭推理；当前运行沿用原设置'
+      ? translate('conversation.s1.composerOpts.thinkOffNextSend')
       : supportsThinking
         ? thinkDescriptor.summary
-        : '当前模型未声明支持推理；手动指定档位可能被模型接口忽略或拒绝'
+        : translate('conversation.s1.composerOpts.thinkUnsupportedWarning')
   const secSummary = loading
-    ? '正在读取安全模式…'
-    : error ?? (mode ? SECURITY_MENU[mode].description : '尚未确认引擎当前权限')
+    ? translate('conversation.s1.composerOpts.loadingSecurityMode')
+    : error ?? (mode ? translate(SECURITY_MENU_KEYS[mode].descriptionKey) : translate('conversation.s1.composerOpts.securityUnconfirmed'))
   const memoryV1 = memoryPolicyVersion === 1
   const memoryModePaused = memoryV1 && (memoryPolicyMode === 'off' || memoryPolicyMode === 'explicit')
-  const memoryRowTitle = memoryV1 ? '本会话自动记忆体' : '本会话记忆体'
+  const memoryRowTitle = memoryV1 ? translate('conversation.s1.composerOpts.memoryRowTitleAuto') : translate('conversation.s1.composerOpts.memoryRowTitle')
   const memoryChoice = !memoryLoaded ? '' : memoryOverride === null ? 'default' : memoryOverride ? 'on' : 'off'
-  const memoryLabel = !ready ? '引擎未连接' : memoryLoading ? '同步中…' : memoryEnabled === false ? '服务端已关闭'
-    : !memoryLoaded ? '尚未确认'
-      : memoryPolicyMode === 'off' ? '已关闭'
-        : memoryPolicyMode === 'explicit' ? '仅用户指定'
-          : memoryOverride === null ? `跟随默认 · ${sessionEnabled ? '开启' : '关闭'}`
-            : `本会话${sessionEnabled ? '开启' : '关闭'}`
+  const memoryLabel = !ready ? translate('conversation.s1.composerOpts.engineDisconnected') : memoryLoading ? translate('conversation.s1.composerOpts.syncing') : memoryEnabled === false ? translate('conversation.s1.composerOpts.serverDisabled')
+    : !memoryLoaded ? translate('conversation.s1.composerOpts.unconfirmed')
+      : memoryPolicyMode === 'off' ? translate('conversation.s1.composerOpts.closed')
+        : memoryPolicyMode === 'explicit' ? translate('conversation.s1.composerOpts.explicitOnly')
+          : memoryOverride === null ? (sessionEnabled ? translate('conversation.s1.composerOpts.memoryFollowDefaultOn') : translate('conversation.s1.composerOpts.memoryFollowDefaultOff'))
+            : (sessionEnabled ? translate('conversation.s1.composerOpts.memorySessionOn') : translate('conversation.s1.composerOpts.memorySessionOff'))
   const memoryOptions = [
-    { value: 'on', label: '本会话开启', summary: '仅本会话开启，覆盖默认设置。' },
-    { value: 'off', label: '本会话关闭', summary: '仅本会话关闭，保留聊天历史。' },
-    { value: 'default', label: '恢复默认', summary: `跟随默认${sessionDefaultEnabled ? '开启' : '关闭'}，可在设置中修改。` }
+    { value: 'on', label: translate('conversation.s1.composerOpts.memorySessionOn'), summary: translate('conversation.s1.composerOpts.memorySessionOnSummary') },
+    { value: 'off', label: translate('conversation.s1.composerOpts.memorySessionOff'), summary: translate('conversation.s1.composerOpts.memorySessionOffSummary') },
+    { value: 'default', label: translate('conversation.s1.composerOpts.memoryRestoreDefault'), summary: sessionDefaultEnabled ? translate('conversation.s1.composerOpts.memoryDefaultOnSummary') : translate('conversation.s1.composerOpts.memoryDefaultOffSummary') }
   ]
   const memorySummary = memoryLoading
-    ? '正在同步本会话记忆体设置…'
+    ? translate('conversation.s1.composerOpts.memorySyncingSummary')
     : memoryError
-      ? memoryEnabled === false ? '服务端已关闭记忆体。聊天历史会继续保留。' : '记忆体设置未能同步，请重新读取后再试。'
+      ? memoryEnabled === false ? translate('conversation.s1.composerOpts.memoryServerDisabledSummary') : translate('conversation.s1.composerOpts.memorySyncFailedSummary')
       : memoryEnabled === false
-        ? '服务端已关闭记忆体。聊天历史会继续保留。'
-        : !memoryLoaded ? '尚未确认本会话的记忆体设置。'
-          : memoryPolicyMode === 'off' ? '当前记忆体模式为「关闭」；可在设置 → 高级 → 知识与记忆体中切换。聊天历史会继续保留。'
-            : memoryPolicyMode === 'explicit' ? '当前为「仅用户指定」模式：不会自动提取，仅参考你确认写入记忆体的内容；对话里主动说记住/忘记会先请你确认。'
-              : memoryOverride === null ? '使用设置中的默认值。聊天历史会继续保留。'
-                : '仅本会话生效，可随时恢复默认。聊天历史会继续保留。'
+        ? translate('conversation.s1.composerOpts.memoryServerDisabledSummary')
+        : !memoryLoaded ? translate('conversation.s1.composerOpts.memoryUnconfirmedSummary')
+          : memoryPolicyMode === 'off' ? translate('conversation.s1.composerOpts.memoryPolicyOffSummary')
+            : memoryPolicyMode === 'explicit' ? translate('conversation.s1.composerOpts.memoryPolicyExplicitSummary')
+              : memoryOverride === null ? translate('conversation.s1.composerOpts.memoryDefaultSummary')
+                : translate('conversation.s1.composerOpts.memoryOverrideSummary')
 
   const pickThinking = (next: string): void => {
     if (!ready) return
@@ -351,12 +359,12 @@ export function ComposerOptions({ sessionId, modelId, thinkingMode, onThinkingCh
     if (!ready) return
     const trimmed = customEffortDraft.trim()
     if (!trimmed) {
-      setCustomEffortError('请输入档位名，如 xhigh、minimal')
+      setCustomEffortError(translate('conversation.s1.composerOpts.customEffortRequired'))
       return
     }
     const normalized = normalizeSessionThinkingMode(trimmed)
     if (!normalized) {
-      setCustomEffortError('须为 1–64 位字母、数字或 . _ : -')
+      setCustomEffortError(translate('conversation.s1.composerOpts.customEffortInvalid'))
       return
     }
     setCustomEffortDraft('')
@@ -383,23 +391,23 @@ export function ComposerOptions({ sessionId, modelId, thinkingMode, onThinkingCh
     <Select
       className={`composer-access-picker${mode === 'full-access' ? ' is-full-access' : ''}`}
       panelClassName="composer-access-menu"
-      ariaLabel={`切换本会话访问权限：${secDescriptor?.label ?? '尚未确认'}`}
+      ariaLabel={translate('conversation.s1.composerOpts.switchAccessAria', { level: secDescriptor?.label ?? translate('conversation.s1.composerOpts.unconfirmed') })}
       title={secSummary}
-      triggerLabel={loading ? '读取权限…' : secDescriptor?.label ?? '访问权限'}
+      triggerLabel={loading ? translate('conversation.s1.composerOpts.loadingAccess') : secDescriptor?.label ?? translate('conversation.s1.composerOpts.accessPermission')}
       value={mode ?? ''}
-      options={MODE_DESCRIPTORS.map(item => ({ value: item.value, label: item.label, ...SECURITY_MENU[item.value], ...(item.value === 'full-access' ? { tone: 'warning' as const } : {}) }))}
+      options={MODE_DESCRIPTORS.map(item => ({ value: item.value, label: item.label, icon: SECURITY_MENU_KEYS[item.value].icon, description: translate(SECURITY_MENU_KEYS[item.value].descriptionKey), ...(item.value === 'full-access' ? { tone: 'warning' as const } : {}) }))}
       onChange={pickSecurity}
       disabled={!ready || loading || !sessionId}
       placement="up"
       width={340}
       hint={error ?? undefined}
-      actions={error ? [{ id: 'retry-security', label: '重新读取访问权限', icon: 'restart',
+      actions={error ? [{ id: 'retry-security', label: translate('conversation.s1.composerOpts.retryAccess'), icon: 'restart',
         onSelect: () => { void refresh(sessionId).catch(() => undefined) } }] : []}
     />
     <Popover
       className="composer-options"
       panelClassName="composer-options-panel"
-      label="对话偏好"
+      label={translate('conversation.s1.composerOpts.preferencesTitle')}
       placement="up"
       align="start"
       width={360}
@@ -410,8 +418,8 @@ export function ComposerOptions({ sessionId, modelId, thinkingMode, onThinkingCh
         <button
           type="button"
           className={`composer-options__trigger${isOpen ? ' is-open' : ''}`}
-          title={`对话偏好：${secDescriptor?.label ?? '访问权限尚未确认'} / 本会话记忆体 / 思考档位 / 显示思考`}
-          aria-label="对话偏好"
+          title={translate('conversation.s1.composerOpts.preferencesTooltip', { access: secDescriptor?.label ?? translate('conversation.s1.composerOpts.accessUnconfirmed') })}
+          aria-label={translate('conversation.s1.composerOpts.preferencesTitle')}
           aria-expanded={isOpen}
           aria-haspopup="dialog"
         >
@@ -421,8 +429,8 @@ export function ComposerOptions({ sessionId, modelId, thinkingMode, onThinkingCh
     >
       <div className="composer-options__popup">
         <header className="composer-options__header">
-          <h3>对话偏好</h3>
-          <button type="button" className="composer-options__close" aria-label="关闭对话偏好" title="关闭"
+          <h3>{translate('conversation.s1.composerOpts.preferencesTitle')}</h3>
+          <button type="button" className="composer-options__close" aria-label={translate('conversation.s1.composerOpts.closePreferences')} title={translate('conversation.s1.composerOpts.close')}
             onClick={() => { setOptionsOpen(false); setOpenMenu(null) }}><Icon name="close" size={16} /></button>
         </header>
         <div className="composer-options__settings">
@@ -433,7 +441,7 @@ export function ComposerOptions({ sessionId, modelId, thinkingMode, onThinkingCh
             <div className="composer-options__summary">
               {memorySummary}
               {memoryEnabled === false && !memoryError ? (
-                <button type="button" disabled={memoryLoading} onClick={() => void refreshMemory(sessionId)}>重新读取记忆体设置</button>
+                <button type="button" disabled={memoryLoading} onClick={() => void refreshMemory(sessionId)}>{translate('conversation.s1.composerOpts.rereadMemorySettings')}</button>
               ) : null}
             </div>
           </div>
@@ -452,15 +460,15 @@ export function ComposerOptions({ sessionId, modelId, thinkingMode, onThinkingCh
                 className={`composer-options__dd-btn${isOpen ? ' is-open' : ''}`}
                 disabled={!ready || !sessionId || memoryLoading || !memoryLoaded || memoryModePaused}
                 title={
-                  !sessionId ? '建立会话后可设置本会话记忆体'
+                  !sessionId ? translate('conversation.s1.composerOpts.memoryNeedSession')
                     : memoryModePaused
                       ? memoryPolicyMode === 'explicit'
-                        ? '当前为「仅用户指定」模式；如需按会话开启自动提取，请在设置 → 高级 → 知识与记忆体中切换到「自动记忆」'
-                        : '当前记忆体模式为「关闭」，请在设置 → 高级 → 知识与记忆体中切换'
-                      : memoryEnabled === false ? '服务端已关闭记忆体，仍可关闭本会话记忆体或恢复默认'
-                        : '选择本会话记忆体，或恢复默认'
+                        ? translate('conversation.s1.composerOpts.memoryExplicitTooltip')
+                        : translate('conversation.s1.composerOpts.memoryOffTooltip')
+                      : memoryEnabled === false ? translate('conversation.s1.composerOpts.memoryServerDisabledTooltip')
+                        : translate('conversation.s1.composerOpts.memorySelectTooltip')
                 }
-                aria-label={`${memoryRowTitle}：${memoryLabel}`}
+                aria-label={translate('conversation.s1.composerOpts.labeledValue', { title: memoryRowTitle, value: memoryLabel })}
                 aria-expanded={isOpen}
                 aria-haspopup="menu"
               >
@@ -488,21 +496,21 @@ export function ComposerOptions({ sessionId, modelId, thinkingMode, onThinkingCh
 
         {memoryError ? (
           <div className="composer-options__error">
-            记忆设置未能同步。
-            <button type="button" onClick={() => void refreshMemory(sessionId)}>重新读取记忆设置</button>
-            <details className="composer-options__diagnostics"><summary>查看诊断信息</summary><div>{memoryError}</div></details>
+            {translate('conversation.s1.composerOpts.memorySyncError')}
+            <button type="button" onClick={() => void refreshMemory(sessionId)}>{translate('conversation.s1.composerOpts.rereadMemory')}</button>
+            <details className="composer-options__diagnostics"><summary>{translate('conversation.s1.composerOpts.viewDiagnostics')}</summary><div>{memoryError}</div></details>
           </div>
         ) : null}
 
         <div className="composer-options__row">
           <Icon name="brain" size={16} />
           <div className="composer-options__text">
-            <div className="composer-options__title">思考档位</div>
+            <div className="composer-options__title">{translate('conversation.s1.composerOpts.thinkingEffort')}</div>
             <div className="composer-options__summary">{thinkSummary}</div>
           </div>
           <Popover
             className="composer-options__dd"
-            label="思考档位"
+            label={translate('conversation.s1.composerOpts.thinkingEffort')}
             placement="up"
             align="end"
             width={320}
@@ -521,8 +529,8 @@ export function ComposerOptions({ sessionId, modelId, thinkingMode, onThinkingCh
                 type="button"
                 className={`composer-options__dd-btn${isOpen ? ' is-open' : ''}`}
                 disabled={!ready}
-                title="选择思考档位"
-                aria-label={`思考档位：${thinkDescriptor.triggerLabel}`}
+                title={translate('conversation.s1.composerOpts.selectThinkingEffort')}
+                aria-label={translate('conversation.s1.composerOpts.thinkingEffortAria', { value: thinkDescriptor.triggerLabel })}
                 aria-expanded={isOpen}
                 aria-haspopup="menu"
               >
@@ -531,7 +539,7 @@ export function ComposerOptions({ sessionId, modelId, thinkingMode, onThinkingCh
               </button>
             )}
           >
-            <div className="composer-options__dd-menu" role="menu" aria-label="思考档位">
+            <div className="composer-options__dd-menu" role="menu" aria-label={translate('conversation.s1.composerOpts.thinkingEffort')}>
               {thinkingOptions.map((item) => (
                 <MenuOption
                   key={item.value}
@@ -551,8 +559,8 @@ export function ComposerOptions({ sessionId, modelId, thinkingMode, onThinkingCh
                       <input
                         type="text"
                         className="composer-options__custom-effort-input"
-                        aria-label="自定义思考档位"
-                        placeholder="自定义档位（如 xhigh / minimal）"
+                        aria-label={translate('conversation.s1.composerOpts.customEffortAria')}
+                        placeholder={translate('conversation.s1.composerOpts.customEffortPlaceholder')}
                         autoFocus={customEffortExpanded}
                         disabled={!ready}
                         value={customEffortDraft}
@@ -573,7 +581,7 @@ export function ComposerOptions({ sessionId, modelId, thinkingMode, onThinkingCh
                         disabled={!ready || !customEffortDraft.trim()}
                         onClick={applyCustomEffort}
                       >
-                        应用
+                        {translate('conversation.s1.composerOpts.apply')}
                       </button>
                     </div>
                     {customEffortError ? (
@@ -589,8 +597,8 @@ export function ComposerOptions({ sessionId, modelId, thinkingMode, onThinkingCh
                   >
                     <Icon name="settings" size={14} />
                     <span className="composer-options__dd-text">
-                      <span className="composer-options__dd-label">自定义…</span>
-                      <span className="composer-options__dd-hint">手动输入模型支持的思考档位名</span>
+                      <span className="composer-options__dd-label">{translate('conversation.s1.composerOpts.customTrigger')}</span>
+                      <span className="composer-options__dd-hint">{translate('conversation.s1.composerOpts.customTriggerHint')}</span>
                     </span>
                   </button>
                 )}
@@ -602,24 +610,24 @@ export function ComposerOptions({ sessionId, modelId, thinkingMode, onThinkingCh
         <div className="composer-options__row composer-options__display-row">
           <Icon name="eye-outline" size={16} />
           <div className="composer-options__text">
-            <div className="composer-options__title">显示思考</div>
-            <div className="composer-options__summary">在过程里显示思考内容</div>
+            <div className="composer-options__title">{translate('conversation.s1.composerOpts.showThinking')}</div>
+            <div className="composer-options__summary">{translate('conversation.s1.composerOpts.showThinkingSummary')}</div>
           </div>
-          <Toggle label="显示思考" checked={thinkingVisible} onChange={setThinkingVisible} />
+          <Toggle label={translate('conversation.s1.composerOpts.showThinking')} checked={thinkingVisible} onChange={setThinkingVisible} />
         </div>
 
         <div className="composer-options__row">
           <Icon name="shield" size={16} />
           <div className="composer-options__text">
-            <div className="composer-options__title">安全模式</div>
+            <div className="composer-options__title">{translate('conversation.s1.composerOpts.securityMode')}</div>
             <div className="composer-options__summary">
               {secSummary}
-              {error ? <button type="button" onClick={() => void refresh(sessionId)}>重新读取安全模式</button> : null}
+              {error ? <button type="button" onClick={() => void refresh(sessionId)}>{translate('conversation.s1.composerOpts.rereadSecurityMode')}</button> : null}
             </div>
           </div>
           <Popover
             className="composer-options__dd"
-            label="安全模式"
+            label={translate('conversation.s1.composerOpts.securityMode')}
             placement="up"
             align="end"
             width={320}
@@ -631,29 +639,29 @@ export function ComposerOptions({ sessionId, modelId, thinkingMode, onThinkingCh
                 type="button"
                 className={`composer-options__dd-btn${isOpen ? ' is-open' : ''}`}
                 disabled={!ready || !sessionId || loading}
-                aria-label={`安全模式：${secDescriptor?.label ?? '尚未确认'}`}
+                aria-label={translate('conversation.s1.composerOpts.securityModeAria', { value: secDescriptor?.label ?? translate('conversation.s1.composerOpts.unconfirmed') })}
                 aria-expanded={isOpen}
                 aria-haspopup="menu"
                 title={
                   !sessionId
-                    ? '先发一条消息建立会话，之后才能设置安全模式'
-                    : '选择安全模式'
+                    ? translate('conversation.s1.composerOpts.securityNeedSession')
+                    : translate('conversation.s1.composerOpts.selectSecurityMode')
                 }
               >
-                <span>{loading ? '读取中…' : (secDescriptor?.label ?? '状态未知')}</span>
+                <span>{loading ? translate('conversation.s1.composerOpts.readingEllipsis') : (secDescriptor?.label ?? translate('conversation.s1.composerOpts.statusUnknown'))}</span>
                 <Icon className="composer-options__dd-caret" name="chevron-down" size={16} />
               </button>
             )}
           >
-            <div className="composer-options__dd-menu" role="menu" aria-label="安全模式">
+            <div className="composer-options__dd-menu" role="menu" aria-label={translate('conversation.s1.composerOpts.securityMode')}>
               {MODE_DESCRIPTORS.map((item) => (
                 <MenuOption
                   key={item.value}
                   value={item.value}
                   current={mode ?? ''}
                   label={item.label}
-                  summary={SECURITY_MENU[item.value].description}
-                  icon={SECURITY_MENU[item.value].icon}
+                  summary={translate(SECURITY_MENU_KEYS[item.value].descriptionKey)}
+                  icon={SECURITY_MENU_KEYS[item.value].icon}
                   disabled={!ready || !sessionId || loading}
                   onSelect={(next) => { pickSecurity(next); setOpenMenu(null) }}
                 />

@@ -1,4 +1,5 @@
 import type { EngineFileChange } from '@shared/ipc'
+import { t } from '@renderer/core/i18n'
 import type { ToolActivity } from '@renderer/core/engine/useChat'
 import { mergeFileChanges } from '@renderer/core/engine/tool-file-changes'
 import { sessionChangePathKey } from '../artifacts/file-changes'
@@ -16,11 +17,16 @@ export function sessionProgressChangeStatus(records: readonly EngineFileChange[]
   const pending = records.filter(change => change.status === 'pending').length
   const kept = records.filter(change => change.status === 'kept').length
   const reverted = records.filter(change => change.status === 'reverted').length
-  const detail = `${records.length} 条记录` + [pending && `${pending} 条待确认`, kept && `${kept} 条已保留`, reverted && `${reverted} 条已撤回`]
-    .filter(Boolean).map(label => ` · ${label}`).join('')
-  const label = pending ? `${pending} / ${records.length} 待确认`
-    : kept && reverted ? `${records.length} 条已处理`
-      : kept ? '已保留' : reverted ? '已撤回' : '暂无记录'
+  const detail = t('conversation.core.progress.recordCount', { count: records.length }) + [
+    pending && t('conversation.core.progress.pendingCount', { count: pending }),
+    kept && t('conversation.core.progress.keptCount', { count: kept }),
+    reverted && t('conversation.core.progress.revertedCount', { count: reverted })
+  ].filter(Boolean).map(label => ` · ${label}`).join('')
+  const label = pending ? t('conversation.core.progress.pendingRatio', { pending, total: records.length })
+    : kept && reverted ? t('conversation.core.progress.handledCount', { count: records.length })
+      : kept ? t('conversation.core.progress.kept')
+        : reverted ? t('conversation.core.progress.reverted')
+          : t('conversation.core.progress.empty')
   return { label, detail, pending }
 }
 

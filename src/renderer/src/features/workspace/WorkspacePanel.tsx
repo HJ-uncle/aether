@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type JSX, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type JSX, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import type { FsEntry } from '@shared/ipc'
+import { compareLocaleText } from '@renderer/core/i18n/formatters'
 import { assertSessionFileTarget, captureSessionFileTarget, copy, createFile, createFolder, invalidateSessionFileTarget, isOutsideWorkspaceError, paths, readDir, rename, stat, trash, type SessionFileTarget } from '@renderer/core/workspace/fs-client'
 import { captureSessionGitTarget } from '@renderer/core/git/git-target'
 import { createGitClient } from '@renderer/core/git/git-client'
@@ -54,8 +55,42 @@ interface WorkspaceMenu { x: number; y: number; entry: FsEntry | null; paths: st
 function sortEntries(entries: FsEntry[]): FsEntry[] {
   return [...entries].sort((a, b) => {
     if (a.isDirectory !== b.isDirectory) return a.isDirectory ? -1 : 1
-    return a.name.localeCompare(b.name, 'zh-CN', { numeric: true, sensitivity: 'base' })
+    return compareLocaleText(a.name, b.name, { numeric: true, sensitivity: 'base' })
   })
+}
+
+function sameFsEntries(left: readonly FsEntry[] | undefined, right: readonly FsEntry[] | undefined): boolean {
+  if (left === right) return true
+  if (!left || !right || left.length !== right.length) return false
+  for (let i = 0; i < left.length; i++) {
+    const a = left[i], b = right[i]
+    if (a.path !== b.path || a.name !== b.name || a.isDirectory !== b.isDirectory || a.size !== b.size) return false
+  }
+  return true
+}
+
+function sameEntriesByDir(previous: Record<string, FsEntry[]>, next: Record<string, FsEntry[]>): boolean {
+  const previousKeys = Object.keys(previous)
+  const nextKeys = Object.keys(next)
+  if (previousKeys.length !== nextKeys.length) return false
+  return previousKeys.every(key => Object.prototype.hasOwnProperty.call(next, key) && sameFsEntries(previous[key], next[key]))
+}
+
+function sameGitDecorations(previous: Record<string, GitDecoration>, next: Record<string, GitDecoration>): boolean {
+  const previousKeys = Object.keys(previous)
+  const nextKeys = Object.keys(next)
+  if (previousKeys.length !== nextKeys.length) return false
+  return previousKeys.every(key => {
+    const a = previous[key], b = next[key]
+    return Boolean(b) && a.code === b.code && a.className === b.className && a.title === b.title &&
+      a.additions === b.additions && a.deletions === b.deletions
+  })
+}
+
+function sameStringSet(previous: ReadonlySet<string>, next: ReadonlySet<string>): boolean {
+  if (previous.size !== next.size) return false
+  for (const item of previous) if (!next.has(item)) return false
+  return true
 }
 
 function directoryEntries(children: Record<string, FsEntry[]>, directory: string): FsEntry[] | undefined {
@@ -101,7 +136,7 @@ function reconcileTreeMemory(scope: FileTreeScope, saved: FileTreeMemory, restor
  * 任务文件树复用交互组件，但只通过会话工作区 API 读取，
  * 不把任务沙箱注册到全局 workspace-store。
  */
-export function WorkspacePanel({ sessionId, workspaceRoot, active = true, revealRequest, onDidReveal, onOpenFile, onRestoreFile, onAddToConversation }: WorkspacePanelProps): JSX.Element {
+export const WorkspacePanel = memo(function WorkspacePanel({ sessionId, workspaceRoot, active = true, revealRequest, onDidReveal, onOpenFile, onRestoreFile, onAddToConversation }: WorkspacePanelProps): JSX.Element {
   const source = useSyncExternalStore(subscribeEngineSource, getEngineSource)
   const mutationRevision = useSyncExternalStore(subscribeSessionPreview, () => sessionPreviewRevision(source, sessionId ?? undefined, undefined))
   const requestKey = JSON.stringify([source, sessionId, workspaceRoot ?? ''])
@@ -242,8 +277,8 @@ export function WorkspacePanel({ sessionId, workspaceRoot, active = true, reveal
       const result = await createGitClient(gitTarget).gitStatus()
       if (requestGeneration !== generation.current || !result.success) return
       if (!result.isRepo) {
-        setGitDecorations({})
-        setGitDirtyDirs(new Set())
+        setGitDecorations(previous => Object.keys(previous).length ? {} : previous)
+        setGitDirtyDirs(previous => previous.size ? new Set() : previous)
         return
       }
       const next: Record<string, GitDecoration> = {}
@@ -266,8 +301,8 @@ export function WorkspacePanel({ sessionId, workspaceRoot, active = true, reveal
           directory = parent
         }
       }
-      setGitDecorations(next)
-      setGitDirtyDirs(dirty)
+      setGitDecorations(previous => sameGitDecorations(previous, next) ? previous : next)
+      setGitDirtyDirs(previous => sameStringSet(previous, dirty) ? previous : dirty)
     } catch {
       // A task may not have a repository yet. The tree remains useful and
       // Git's own tab reports repository errors with the actionable details.
@@ -609,14 +644,17 @@ export function WorkspacePanel({ sessionId, workspaceRoot, active = true, reveal
     }
   }
 
-  const refresh = async (invalidateCached = true): Promise<void> => {
+  const refresh = async (invalidateCached = true, background = false): Promise<void> => {
     if (!sessionId || busyRef.current || requestKeyRef.current !== requestKey) return
     const requestGeneration = ++generation.current
     const restoreRequest = ++restoration.current
     const current = (): boolean => requestKeyRef.current === requestKey && requestGeneration === generation.current && restoreRequest === restoration.current
-    setError('')
-    setReady(false)
-    setLoadingDirs(new Set())
+    if (!background) setError('')
+    const hadLoadedTree = ready && Boolean(target)
+    if (!hadLoadedTree) {
+      setReady(false)
+      setLoadingDirs(new Set())
+    }
     try {
       // A recovered binding may differ from a previously successful target.
       // Resolve it through the read-only endpoint, never the task's saved hint.
@@ -625,12 +663,11 @@ export function WorkspacePanel({ sessionId, workspaceRoot, active = true, reveal
       if (!current()) return
       const nextScope = createFileTreeScope('work', engineStorageKey(nextTarget.expectedEngine ?? getExpectedEngine()), nextTarget.sessionId, nextTarget.root)
       const saved = readFileTreeMemory(nextScope)
-      // Collapsed branches are not reread below. Drop their stale children so
-      // opening one after rollback cannot resurrect deleted file rows.
-      if (invalidateCached || nameFilter) { entriesRef.current = {}; setEntriesByDir({}) }
-      if (target?.key !== nextTarget.key) {
+      const sameBinding = hadLoadedTree && target?.key === nextTarget.key
+      if (!sameBinding) {
         // Rows and operations captured under the old binding cannot be shown
         // as if they belonged to the newly recovered directory.
+        setReady(false)
         entriesRef.current = {}
         setEntriesByDir({})
         setLoadingDirs(new Set())
@@ -640,23 +677,59 @@ export function WorkspacePanel({ sessionId, workspaceRoot, active = true, reveal
         setMenu(null)
         setNameAction(null)
         selectionAnchor.current = null
+        setResolved({ target: nextTarget, requestKey })
+        const rootEntries = await loadDirectory(nextTarget, nextTarget.root, requestGeneration, true)
+        let complete = rootEntries !== null
+        const restored = await restoreFileTreeExpansion({ root: nextTarget.root, expanded: saved.expanded, rootEntries,
+          keepRootExpanded: !workspaceRoot, current,
+          readChildren: async directory => {
+            const entries = await loadDirectory(nextTarget, directory, requestGeneration, true)
+            if (!entries) complete = false
+            return entries
+          } })
+        if (!current()) return
+        if (rootEntries) reconcileTreeMemory(nextScope, saved, restored, entriesRef.current, complete)
+        void loadGitStatus(sessionId, requestGeneration)
+        return
       }
-      setResolved({ target: nextTarget, requestKey })
-      // Preserve rows and viewport for a refresh of the same binding.
-      const rootEntries = await loadDirectory(nextTarget, nextTarget.root, requestGeneration, true)
+      // Stage same-binding refreshes off-screen and commit once so live AI writes
+      // never flash the file tree blank or step its scroll height directory by directory.
+      const staged: Record<string, FsEntry[]> = invalidateCached || nameFilter ? {} : { ...entriesRef.current }
+      const readStaged = async (directory: string): Promise<FsEntry[] | null> => {
+        try {
+          const result = sortEntries(await readDir(directory, nextTarget))
+          if (!current()) return null
+          staged[directory] = result
+          return result
+        } catch (reason: unknown) {
+          if (!current()) return null
+          if (!background) setError(reason instanceof Error ? reason.message : String(reason))
+          const previous = directoryEntries(entriesRef.current, directory)
+          if (previous) staged[directory] = previous
+          return null
+        }
+      }
+      const rootEntries = await readStaged(nextTarget.root)
       let complete = rootEntries !== null
       const restored = await restoreFileTreeExpansion({ root: nextTarget.root, expanded: saved.expanded, rootEntries,
         keepRootExpanded: !workspaceRoot, current,
         readChildren: async directory => {
-          const entries = await loadDirectory(nextTarget, directory, requestGeneration, true)
+          const entries = await readStaged(directory)
           if (!entries) complete = false
           return entries
         } })
       if (!current()) return
-      if (rootEntries) reconcileTreeMemory(nextScope, saved, restored, entriesRef.current, complete)
+      if (rootEntries) {
+        if (!sameEntriesByDir(entriesRef.current, staged)) {
+          completedScan.current = null
+          entriesRef.current = staged
+          setEntriesByDir(staged)
+        }
+        reconcileTreeMemory(nextScope, saved, restored, entriesRef.current, complete)
+      }
       void loadGitStatus(sessionId, requestGeneration)
     } catch (reason) {
-      if (current()) setError(reason instanceof Error ? reason.message : String(reason))
+      if (current() && !background) setError(reason instanceof Error ? reason.message : String(reason))
     } finally {
       if (current()) setReady(true)
     }
@@ -667,8 +740,11 @@ export function WorkspacePanel({ sessionId, workspaceRoot, active = true, reveal
   const refreshedMutation = useRef(0)
   useEffect(() => {
     if (!mutationRevision || refreshedMutation.current === mutationRevision || !ready || busy || !active) return
-    refreshedMutation.current = mutationRevision
-    void refreshRef.current(true)
+    const timer = setTimeout(() => {
+      refreshedMutation.current = mutationRevision
+      void refreshRef.current(true, true)
+    }, 250)
+    return () => clearTimeout(timer)
   }, [mutationRevision, ready, busy, active, requestKey])
 
   const entryFor = (path: string | null): FsEntry | null => path ? rows.find(row => pathKey(row.entry.path) === pathKey(path))?.entry ?? null : null
@@ -964,4 +1040,4 @@ export function WorkspacePanel({ sessionId, workspaceRoot, active = true, reveal
       confirmLabel={nameAction.action.kind === 'rename' ? '重命名' : '创建'} validate={validateSessionEntryName}
       onConfirm={submitName} onClose={() => setNameAction(previous => previous === nameAction ? null : previous)} /> : null}
   </section>
-}
+})

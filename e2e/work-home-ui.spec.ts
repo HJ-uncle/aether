@@ -502,8 +502,8 @@ test.describe.serial('Work 首页', () => {
     await noRunList()
     await expect(sidebarTask(tasks[0].id).getByRole('img', { name: '运行中', exact: true })).toBeVisible()
     await expect(sidebarTask(tasks[1].id).getByRole('img', { name: '待处理', exact: true })).toBeVisible()
-    await expect(page.locator('.work-navigation .work-count')).toHaveText('1')
-    await expect(page.locator('.work-navigation .work-count')).toHaveAttribute('aria-label', '1 个任务等待处理')
+    await expect(page.locator('.work-sidebar__history-toolbar .work-count')).toHaveText('1')
+    await expect(page.locator('.work-sidebar__history-toolbar .work-count')).toHaveAttribute('aria-label', '1 个任务等待处理')
 
     await sidebarTask(tasks[0].id).locator('.work-sidebar__task').click()
     await expectOpened(tasks[0])
@@ -577,7 +577,7 @@ test.describe.serial('Work 首页', () => {
   test('Work 图标：导航语义、跨门户一致性与浅深主题', async ({}, info) => {
     const sidebar = page.getByRole('complementary', { name: '应用导航', exact: true })
     const primaryNavigation = [
-      ['工作台', 'dashboard'], ['项目 / 搜索', 'folder-outline'],
+      ['项目 / 搜索', 'folder-outline'],
     ]
     const moreNavigation = [
       ['Agent', 'account-outline'], ['Skill', 'book-open'], ['MCP', 'plug'],
@@ -596,7 +596,7 @@ test.describe.serial('Work 首页', () => {
     await expect(sidebar.getByRole('button', { name: '新任务', exact: true }).locator('svg[data-icon="plus"]')).toHaveAttribute('width', '16')
     for (const appearance of ['light', 'dark'] as const) {
       await setAppearance(appearance)
-      await expectOutlineIcons(sidebar, 5)
+      await expectOutlineIcons(sidebar, 4)
       await expectOutlineIcons(home(), 6)
       const moreCard = await openSidebarMoreCard(sidebar)
       for (const [label, icon] of moreNavigation) {

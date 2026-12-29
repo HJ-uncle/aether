@@ -1,4 +1,5 @@
 import { isSubagentProtocol } from '@renderer/core/engine/subagent-protocol'
+import { t } from '@renderer/core/i18n'
 import type { ChatMessage, ToolActivity } from '@renderer/core/engine/useChat'
 import { isVisibleToolActivity } from '@renderer/core/engine/task-plan'
 import { commandInvocation } from '@renderer/core/engine/tool-feedback'
@@ -17,7 +18,9 @@ export function sessionMessageThinking(message: ChatMessage): boolean {
   return message.items?.length ? message.items.at(-1)?.kind === 'thinking' : Boolean(message.thinking && !message.content)
 }
 
-export const SESSION_THINKING_LABEL = '正在思考…'
+export function sessionThinkingLabel(): string {
+  return t('conversation.core.timeline.thinking')
+}
 
 export type SessionMessageSegment =
   | { kind: 'followup'; key: string; message: ChatMessage }
@@ -200,10 +203,10 @@ function browserPageTarget(value: string): string {
     // not useful names for an office-facing browser operation.
     if (url.protocol === 'file:' || url.protocol === 'aether-local:' || url.protocol === 'aether-preview:') {
       const name = url.pathname.split('/').filter(Boolean).at(-1)
-      return name ? decodeURIComponent(name) : '本地页面'
+      return name ? decodeURIComponent(name) : t('conversation.core.timeline.localPage')
     }
-    return url.hostname || '浏览器页面'
-  } catch { return '浏览器页面' }
+    return url.hostname || t('conversation.core.timeline.browserPage')
+  } catch { return t('conversation.core.timeline.browserPage') }
 }
 
 /** Shorten only paths owned by this project. Keep external paths and ambiguous

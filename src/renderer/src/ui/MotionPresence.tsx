@@ -14,15 +14,24 @@ function subscribeReducedMotion(listener: () => void): () => void {
   return () => media.removeEventListener('change', listener)
 }
 
-export function useMotionPresence(show: boolean, options: { exitMs?: number; onExited?: () => void } = {}) {
+export function useMotionPresence(show: boolean, options: { exitMs?: number; onExited?: () => void; appear?: boolean } = {}) {
   const reduced = useSyncExternalStore(subscribeReducedMotion, reducedMotion, () => true)
+  const skipAppear = useRef(options.appear === false && show)
   const [mounted, setMounted] = useState(show)
-  const [phase, setPhase] = useState<MotionState>(show && !reduced ? 'entering' : 'open')
+  const [phase, setPhase] = useState<MotionState>(show && !reduced && !skipAppear.current ? 'entering' : 'open')
   const exited = useRef(options.onExited)
   useLayoutEffect(() => { exited.current = options.onExited }, [options.onExited])
   useLayoutEffect(() => {
     if (!show && !mounted) return
-    if (show) setMounted(true)
+    if (show) {
+      setMounted(true)
+      if (skipAppear.current) {
+        skipAppear.current = false
+        setPhase('open')
+        return
+      }
+    }
+    skipAppear.current = false
     return startMotionTransition(show, reduced, {
       // Native Window methods cannot be invoked with the scheduler as their receiver.
       frame: callback => window.requestAnimationFrame(callback),

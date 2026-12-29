@@ -177,22 +177,31 @@
 .work-process-section__toggle[aria-expanded='true'] .work-process-section__chevron { transform: rotate(90deg); transition-duration: var(--motion-enter); }
 .work-process-section__viewport {
   min-width: 0;
-  max-height: min(280px, 36vh);
+  max-height: min(320px, 42vh);
   overflow: auto;
-  overscroll-behavior: contain;
   overflow-anchor: none;
   scrollbar-width: auto;
-  scroll-padding: 12px;
+  scroll-padding: 36px 12px 12px;
+}
+/* Completed history expands naturally instead of trapping the whole tool list in a small box;
+ * individual long outputs still cap their own height. */
+.work-process-section__viewport:not([data-running='true']) {
+  max-height: none;
+  overflow: visible;
 }
 .work-process-section__viewport > .work-message__process-content { padding: 2px 12px 20px 0; }
-/* Pin expanded tool headers at the top of the stage viewport so scrolling a
- * detail pane never pushes the collapse trigger out of reach. */
-.work-process-section__viewport .compact-tool-row > button.logline[aria-expanded='true'],
-.work-process-section__viewport .command-job-card__head:has(> .command-job-card__toggle[aria-expanded='true']) {
+.work-process-section__viewport:not([data-running='true']) > .work-message__process-content { padding: 2px 0 8px; }
+/* Pin expanded tool headers inside live scrollable stage viewports so scrolling a
+ * detail pane never pushes the collapse trigger out of reach. Keep an opaque surface
+ * and subtle bottom border (including on hover) so scrolled output separates cleanly. */
+.work-process-section__viewport[data-running='true'] .compact-tool-row > button.logline[aria-expanded='true'],
+.work-process-section__viewport[data-running='true'] .compact-tool-row--quiet > button.logline[aria-expanded='true']:hover:not(:disabled),
+.work-process-section__viewport[data-running='true'] .command-job-card__head:has(> .command-job-card__toggle[aria-expanded='true']) {
   position: sticky;
   top: 0;
   z-index: 2;
   background-color: var(--bg-surface);
+  border-bottom: 1px solid var(--border);
   border-radius: 0;
 }
 .work-process-section__content { min-width: 0; }

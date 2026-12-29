@@ -1,3 +1,4 @@
+import { t } from '@renderer/core/i18n'
 import { sanitizeSvgMarkup } from './inline-code-preview-utils'
 
 export interface MermaidRenderOutcome {
@@ -49,7 +50,7 @@ function loadMermaid(): Promise<MermaidModule> {
 function formatMermaidError(error: unknown): string {
   const raw = error instanceof Error ? error.message : String(error ?? '')
   const firstLine = raw.split(/\r?\n/).map(line => line.trim()).find(Boolean)
-  return firstLine || 'Mermaid 语法无法解析'
+  return firstLine || t('conversation.s2.mermaid.parseError')
 }
 
 /**
@@ -67,10 +68,10 @@ export function getCachedMermaidSvg(code: string, dark: boolean): string | null 
 export function renderMermaidSvg(code: string, dark: boolean): Promise<MermaidRenderOutcome> {
   const trimmed = code.trim()
   if (!trimmed) {
-    return Promise.resolve({ svg: '', error: 'Mermaid 内容为空' })
+    return Promise.resolve({ svg: '', error: t('conversation.s2.mermaid.empty') })
   }
   if (trimmed.length > MAX_MERMAID_SOURCE_LENGTH) {
-    return Promise.resolve({ svg: '', error: 'Mermaid 源码超过长度上限（64 KB），已跳过自动渲染' })
+    return Promise.resolve({ svg: '', error: t('conversation.s2.mermaid.tooLarge') })
   }
   const key = cacheKey(trimmed, dark)
   const cached = readCache(key)
@@ -96,7 +97,7 @@ export function renderMermaidSvg(code: string, dark: boolean): Promise<MermaidRe
       })
       const sanitized = sanitizeSvgMarkup(result.svg)
       if (!sanitized) {
-        return { svg: '', error: 'Mermaid 生成的 SVG 无法通过安全清洗' }
+        return { svg: '', error: t('conversation.s2.mermaid.sanitizeFailed') }
       }
       writeCache(key, sanitized)
       return { svg: sanitized, error: null }

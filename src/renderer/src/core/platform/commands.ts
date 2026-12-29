@@ -6,11 +6,16 @@
  * 能零成本覆盖全部功能的前提。
  */
 import { evaluateWhen } from './context-keys'
+import { compareLocaleText, onLocaleDidChange, t } from '../i18n'
 
 export interface CommandDefinition {
   id: string
   title: string
+  /** Optional i18n message key; when provided, title resolves dynamically for the active UI locale. */
+  titleKey?: string
   category?: string
+  /** Optional i18n message key for category. */
+  categoryKey?: string
   /** 条件表达式，不满足时命令不可执行（见 context-keys） */
   when?: string
   /** Runtime contributions can depend on a host session without string expressions. */
@@ -36,6 +41,19 @@ function notify(): void {
   for (const listener of listeners) listener()
 }
 
+onLocaleDidChange(() => {
+  if (registry.size > 0) notify()
+})
+
+function localizeEntry(entry: CommandEntry): CommandEntry {
+  if (!entry.titleKey && !entry.categoryKey) return entry
+  return {
+    ...entry,
+    ...(entry.titleKey ? { title: t(entry.titleKey) } : {}),
+    ...(entry.categoryKey ? { category: t(entry.categoryKey) } : {})
+  }
+}
+
 export function registerCommand(definition: CommandDefinition): () => void {
   if (registry.has(definition.id)) {
     console.warn(`[commands] 重复注册命令，后者覆盖前者: ${definition.id}`)
@@ -57,11 +75,14 @@ export function registerCommands(definitions: CommandDefinition[]): () => void {
 }
 
 export function getCommand(id: string): CommandEntry | undefined {
-  return registry.get(id)
+  const entry = registry.get(id)
+  return entry ? localizeEntry(entry) : undefined
 }
 
 export function getAllCommands(): CommandEntry[] {
-  return [...registry.values()].sort((a, b) => a.title.localeCompare(b.title))
+  return [...registry.values()]
+    .map(localizeEntry)
+    .sort((a, b) => compareLocaleText(a.title, b.title))
 }
 
 /** 命令当前是否可执行（when 条件满足） */

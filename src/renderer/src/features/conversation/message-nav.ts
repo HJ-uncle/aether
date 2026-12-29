@@ -1,4 +1,5 @@
 import type { ChatMessage } from '@renderer/core/engine/useChat'
+import { t } from '@renderer/core/i18n'
 import type { DisplayHistoryTurn } from '@renderer/core/engine/display-history'
 import { stripInternalAutomationWrappers } from './shared/automation-trigger'
 import type { NavTurn } from './shared/MessageNavRail'
@@ -29,7 +30,7 @@ export function sessionConversationCatalog<T extends SessionNavigationGroup>(gro
       const text = userMessageText(message.content)
       return (message.automationTrigger ? stripInternalAutomationWrappers(text) : text).trim()
     }).find(Boolean) ??
-      group.messages.flatMap(message => message.attachments ?? [])[0]?.name ?? '附件消息'
+      group.messages.flatMap(message => message.attachments ?? [])[0]?.name ?? t('conversation.core.nav.attachmentMessage')
     return { id: group.id, userMessageId: user?.id ?? '', preview, group }
   }
   if (!visibleIndex?.length) return groups.map(toEntry)
@@ -204,7 +205,7 @@ export function sessionNavigationTurns(groups: readonly SessionNavigationGroup[]
     if (!message) return []
     const cleaned = message.automationTrigger ? stripInternalAutomationWrappers(message.content) : message.content
     const text = userMessageText(cleaned).replace(/\s+/g, ' ').trim()
-    return [{ id: group.id, message, preview: text.slice(0, 60) || message.attachments?.[0]?.name || '附件消息' }]
+    return [{ id: group.id, message, preview: text.slice(0, 60) || message.attachments?.[0]?.name || t('conversation.core.nav.attachmentMessage') }]
   })
   index = sessionGroupedDisplayTurns(groups, index, loadedTurnIds)
   if (!index) return loaded

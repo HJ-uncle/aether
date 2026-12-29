@@ -1,8 +1,16 @@
 import { useEffect, useRef, useState, type JSX, type ReactNode, type PointerEvent } from 'react'
+import { useT, type CoreMessageKey } from '@renderer/core/i18n'
 import './resizable-block.css'
 
 type Size = { width?: number; height?: number }
-const labels = { table: '表格', code: '代码块', svg: 'SVG 图形', html: 'HTML 预览', mermaid: 'Mermaid 图表' }
+type ResizableKind = 'table' | 'code' | 'svg' | 'html' | 'mermaid'
+const labelKeys: Record<ResizableKind, CoreMessageKey> = {
+  table: 'ui.resizable.table',
+  code: 'ui.resizable.code',
+  svg: 'ui.resizable.svg',
+  html: 'ui.resizable.html',
+  mermaid: 'ui.resizable.mermaid'
+}
 // Keep recent adjustments across transcript unmounts, not across app restarts.
 const sizes = new Map<string, Size>()
 
@@ -25,10 +33,11 @@ function adjust(base: Size, start: ReturnType<typeof measure>, dx: number, dy: n
 }
 
 export function ResizableBlock({ kind, cacheKey, children }: {
-  kind: keyof typeof labels
+  kind: ResizableKind
   cacheKey: string
   children: ReactNode
 }): JSX.Element {
+  const t = useT()
   const block = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState<Size>(() => sizes.get(cacheKey) ?? {})
   const [dragging, setDragging] = useState(false)
@@ -100,8 +109,8 @@ export function ResizableBlock({ kind, cacheKey, children }: {
   return <div ref={block} className="resizable-block" data-kind={kind} data-width={size.width} data-height={size.height}
     data-dragging={dragging || undefined} style={size}>
     {children}
-    <button type="button" className="resize-handle" aria-label={`调整${labels[kind]}尺寸，方向键微调，回车恢复自动`}
-      title="拖动调整宽高，双击恢复自动" onPointerDown={begin}
+    <button type="button" className="resize-handle" aria-label={t('ui.resizable.ariaLabel', { kind: t(labelKeys[kind]) })}
+      title={t('ui.resizable.dragHint')} onPointerDown={begin}
       onDoubleClick={e => { e.stopPropagation(); commit({}) }}
       onClick={e => { if (e.detail === 0) commit({}) }}
       onKeyDown={e => {
@@ -116,6 +125,6 @@ export function ResizableBlock({ kind, cacheKey, children }: {
         <path d="M2 12L12 2M6 12L12 6M10 12L12 10" stroke="currentColor" strokeWidth="1.5" />
       </svg>
     </button>
-    {dragging && <span className="resize-size" aria-hidden="true">{size.width ? Math.round(size.width) : '自动'} × {size.height ? Math.round(size.height) : '自动'}</span>}
+    {dragging && <span className="resize-size" aria-hidden="true">{size.width ? Math.round(size.width) : t('status.auto')} × {size.height ? Math.round(size.height) : t('status.auto')}</span>}
   </div>
 }

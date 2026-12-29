@@ -1,4 +1,5 @@
 import type { ChatAttachment } from '../../../core/engine/useChat'
+import { t } from '@renderer/core/i18n'
 import { pastedTextLabel } from '../../../../../shared/pasted-text-label'
 import type { Mention } from './mention-context'
 
@@ -19,7 +20,7 @@ export function attachmentReferences(files: readonly ChatAttachment[]): Attachme
   let image = 0, document = 0
   return files.map(file => ({ id: attachmentIdentity(file), file,
     label: pastedTextLabel(file.name, file.type) ??
-      (file.type.startsWith('image/') ? `图${++image}` : `附件${++document}`) }))
+      (file.type.startsWith('image/') ? t('conversation.s1.attachmentRef.imageLabel', { index: ++image }) : t('conversation.s1.attachmentRef.fileLabel', { index: ++document })) }))
 }
 
 export function attachmentMention(reference: AttachmentReference): Mention {

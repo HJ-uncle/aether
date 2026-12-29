@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { t } from '@renderer/core/i18n'
 import { ThumbnailPriorityQueue, type ThumbnailPriority } from '../../artifacts/thumbnail-priority-queue'
 
 export interface AttachmentThumbnailBytes {
@@ -80,7 +81,7 @@ export class AttachmentThumbnailStore {
     request.signal.throwIfAborted()
     // A cache hit resolves in a microtask too: another consumer may switch the
     // source and evict this entry before its waiter resumes.
-    if (this.source !== request.source) throw new DOMException('工作区连接已变化', 'AbortError')
+    if (this.source !== request.source) throw new DOMException(t('conversation.s1.thumb.workspaceConnectionChanged'), 'AbortError')
     entry.users++
     entry.url ??= URL.createObjectURL(entry.blob)
     this.leases.set(entry.url, entry)
@@ -172,7 +173,7 @@ export class AttachmentThumbnailStore {
       const requestId = `workspace-thumb-${++this.sequence}`
       const cancel = (): void => {
         if (controller.signal.aborted) return
-        controller.abort(new DOMException('工作区缩略图读取已取消', 'AbortError'))
+        controller.abort(new DOMException(t('conversation.s1.thumb.readCancelled'), 'AbortError'))
         void this.options.cancel(requestId).catch(() => undefined)
       }
       const queued = this.queue.run(controller.signal, request.priority, async () => {
@@ -180,11 +181,11 @@ export class AttachmentThumbnailStore {
         if (cached) return cached
         const loaded = await request.read(requestId, controller.signal)
         controller.signal.throwIfAborted()
-        if (this.source !== request.source) throw new DOMException('工作区连接已变化', 'AbortError')
+        if (this.source !== request.source) throw new DOMException(t('conversation.s1.thumb.workspaceConnectionChanged'), 'AbortError')
         const thumbWidth = loaded.thumbWidth || loaded.width
         const thumbHeight = loaded.thumbHeight || loaded.height
         if (!Number.isSafeInteger(thumbWidth) || !Number.isSafeInteger(thumbHeight) || thumbWidth <= 0 || thumbHeight <= 0) {
-          throw new Error('缩略图尺寸无效')
+          throw new Error(t('conversation.s1.thumb.invalidDimensions'))
         }
         const entry: CachedThumbnail = {
           blob: new Blob([loaded.bytes], { type: loaded.mimeType }), users: 0, cached: true,
@@ -236,7 +237,7 @@ export function isRetryableAttachmentThumbnailError(message: string): boolean {
 
 export function attachmentThumbnailErrorMessage(error: unknown): string {
   const raw = error instanceof Error ? error.message : ''
-  return raw.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/i, '').trim() || '缩略图加载失败'
+  return raw.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/i, '').trim() || t('conversation.s1.thumb.loadFailed')
 }
 
 export function isAttachmentThumbnailAbort(error: unknown): boolean {

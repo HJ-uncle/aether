@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react'
-import type { AccentColor, Appearance, ClientCacheStats } from '@shared/ipc'
+import type { AccentColor, AppLanguage, Appearance, ClientCacheStats } from '@shared/ipc'
 import { useApp } from '@renderer/core/app-context'
+import { isMonacoReloadRequired, LANGUAGE_ENDONYMS, useI18n } from '@renderer/core/i18n'
 import { formatSize } from '@renderer/core/editor/preview'
 import { beginAccentPreview, type AccentPreviewSession } from '@renderer/core/useTheme'
 import { useGraphicsSnapshot } from '@renderer/core/useVisualEffects'
@@ -9,6 +10,7 @@ import type { GraphicsMode, VisualEffects } from '@shared/graphics'
 import { Icon } from '@renderer/ui/icons'
 import { InlineNotice } from '@renderer/ui/InlineNotice'
 import { Popover } from '@renderer/ui/Popover'
+import { Select } from '@renderer/ui/Select'
 import { wasDismissedByOverlay } from '@renderer/ui/overlay'
 import { AccentColorPicker } from './AccentColorPicker'
 import {
@@ -62,6 +64,7 @@ const ACCENTS: { value: AccentColor; label: string; swatch: string }[] = [
 ]
 
 export function AppearanceSettingsView(): JSX.Element {
+  const { locale, t } = useI18n()
   const graphics = useGraphicsSnapshot()
   const [graphicsError, setGraphicsError] = useState('')
   const [appearanceError, setAppearanceError] = useState('')
@@ -172,9 +175,58 @@ export function AppearanceSettingsView(): JSX.Element {
     []
   )
 
+  const languageOptions: { value: AppLanguage; label: string }[] = [
+    { value: 'system', label: t('language.system') },
+    { value: 'zh-CN', label: LANGUAGE_ENDONYMS['zh-CN'] },
+    { value: 'zh-TW', label: LANGUAGE_ENDONYMS['zh-TW'] },
+    { value: 'en-US', label: LANGUAGE_ENDONYMS['en-US'] }
+  ]
+  const languageDescription = settings.language === 'system'
+    ? `${t('language.systemResolved', { locale: LANGUAGE_ENDONYMS[locale] })} · ${t('settings.language.description')}`
+    : t('settings.language.description')
+  const monacoNeedsReload = isMonacoReloadRequired(locale)
+
   return (
     <div className="settings-view settings-view--appearance">
       <SettingsGroup title="外观" ariaLabel="外观">
+        <SettingsRow label={t('settings.language.label')} description={languageDescription} ariaLabel={t('settings.language.label')}>
+          <Select
+            className="settings-menu-field appearance-language-select"
+            ariaLabel={t('settings.language.label')}
+            align="end"
+            width={180}
+            options={languageOptions}
+            value={settings.language}
+            onChange={(value) => {
+              const next = languageOptions.find((option) => option.value === value)
+              if (!next || next.value === settings.language) return
+              setAppearanceError('')
+              void updateSettings({ language: next.value }).catch((error) =>
+                setAppearanceError(String(error))
+              )
+            }}
+          />
+        </SettingsRow>
+        {monacoNeedsReload ? (
+          <SettingsContent className="appearance-language-notice-row">
+            <InlineNotice
+              className="sg__row-desc appearance-recovery-notice appearance-language-notice"
+              icon="info"
+              tone="info"
+              actions={
+                <button
+                  type="button"
+                  className="btn btn--sm"
+                  onClick={() => window.location.reload()}
+                >
+                  {t('action.reloadWindow')}
+                </button>
+              }
+            >
+              {t('settings.language.editorReloadHint')}
+            </InlineNotice>
+          </SettingsContent>
+        ) : null}
         <SettingsRow label="主题" ariaLabel="主题">
           <Segmented
             options={APPEARANCES}

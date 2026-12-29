@@ -110,7 +110,7 @@ export const VirtualLog = memo(function VirtualLog({
   tabIndex,
   threshold = VIRTUAL_LOG_LINE_THRESHOLD,
   lineHeight = DEFAULT_LINE_HEIGHT_PX,
-  maxHeight = DEFAULT_MAX_HEIGHT_PX,
+  maxHeight,
   overscanLines = DEFAULT_OVERSCAN_LINES
 }: VirtualLogProps): JSX.Element {
   const lines = useMemo(() => buildVirtualLogLines(text, entries), [text, entries])
@@ -118,7 +118,7 @@ export const VirtualLog = memo(function VirtualLog({
   const viewportRef = useRef<HTMLPreElement>(null)
   const frameRef = useRef(0)
   const [scrollTop, setScrollTop] = useState(0)
-  const [viewportHeight, setViewportHeight] = useState(maxHeight)
+  const [viewportHeight, setViewportHeight] = useState(maxHeight ?? DEFAULT_MAX_HEIGHT_PX)
 
   const handleScroll = useCallback(() => {
     if (frameRef.current) return
@@ -187,16 +187,10 @@ export const VirtualLog = memo(function VirtualLog({
       data-total-lines={lines.length}
       data-rendered-lines={visible.length}
     >
-      <div className="ui-virtual-log__meta" aria-hidden="true">
-        <span>共 {lines.length.toLocaleString()} 行输出</span>
-        <span>
-          显示第 {(start + 1).toLocaleString()}–{Math.max(start + 1, end).toLocaleString()} 行
-        </span>
-      </div>
       <pre
         ref={viewportRef}
         className={`ui-virtual-log__viewport ${className}`.trim()}
-        style={{ maxHeight: `${maxHeight}px`, lineHeight: `${lineHeight}px` }}
+        style={maxHeight !== undefined ? { maxHeight: `${maxHeight}px`, lineHeight: `${lineHeight}px` } : { lineHeight: `${lineHeight}px` }}
         tabIndex={tabIndex ?? 0}
         aria-label={ariaLabel}
         onScroll={handleScroll}

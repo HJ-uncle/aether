@@ -1,4 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react'
+import { t, useT } from '@renderer/core/i18n'
 import type { EngineFileChange } from '@shared/ipc'
 import type { SubagentRun } from '@shared/subagent'
 import type { ChatMessage, ToolActivity } from '@renderer/core/engine/useChat'
@@ -48,7 +49,9 @@ const MEDIA_EXT = {
 }
 
 export function fileMediaKind(line: string): 'image' | 'video' | 'audio' | 'file' {
-  const clean = line.replace(/（已撤回）$/, '').trim()
+  const revertedSuffix = t('conversation.core.goalRecords.revertedSuffix')
+  const stripped = revertedSuffix && line.endsWith(revertedSuffix) ? line.slice(0, -revertedSuffix.length) : line
+  const clean = stripped.replace(/（已撤回）$/, '').trim()
   if (MEDIA_EXT.image.test(clean)) return 'image'
   if (MEDIA_EXT.video.test(clean)) return 'video'
   if (MEDIA_EXT.audio.test(clean)) return 'audio'
@@ -56,9 +59,22 @@ export function fileMediaKind(line: string): 'image' | 'video' | 'audio' | 'file
 }
 
 
-const states: Record<string, string> = {
-  done: '完成', succeeded: '完成', failed: '失败', error: '失败', cancelled: '取消', running: '进行中',
-  waiting: '等待', interrupted: '中断', queued: '排队中', unknown: '未确认'
+const STATE_KEYS: Record<string, string> = {
+  done: 'conversation.core.goalRecords.state.done',
+  succeeded: 'conversation.core.goalRecords.state.done',
+  failed: 'conversation.core.goalRecords.state.failed',
+  error: 'conversation.core.goalRecords.state.failed',
+  cancelled: 'conversation.core.goalRecords.state.cancelled',
+  running: 'conversation.core.goalRecords.state.running',
+  waiting: 'conversation.core.goalRecords.state.waiting',
+  interrupted: 'conversation.core.goalRecords.state.interrupted',
+  queued: 'conversation.core.goalRecords.state.queued',
+  unknown: 'conversation.core.goalRecords.state.unknown'
+}
+
+function goalRecordStateLabel(status: string): string {
+  const key = STATE_KEYS[status]
+  return key ? t(key) : status
 }
 
 export function resetGoalChangesCache(): void {
@@ -106,7 +122,7 @@ export function goalRecords(ids: Set<string>, scope: ActivityScope, live: Subage
   for (const tool of tools) {
     if (tool.subagentDeletion) continue
     if (tool.subagent) addChild(tool.subagent)
-    if (belongs(tool.planStepId)) calls.set(tool.id, `${tool.name} · ${states[tool.state] ?? tool.state}`)
+    if (belongs(tool.planStepId)) calls.set(tool.id, `${tool.name} · ${goalRecordStateLabel(tool.state)}`)
   }
   for (const run of live) addChild(run)
   const agents = [...children.values()].filter(run => belongs(run.planStepId))
@@ -122,12 +138,12 @@ export function goalRecords(ids: Set<string>, scope: ActivityScope, live: Subage
     if (change.producerRunId && change.producerRunId !== runId) {
       if (!childIds.has(change.producerRunId)) return
     } else if (!callId || !direct.has(callId)) return
-    files.set(change.id, `${change.kind === 'delete' ? '删除' : '写入'} · ${change.displayPath || change.path}${change.status === 'reverted' ? '（已撤回）' : ''}`)
+    files.set(change.id, `${change.kind === 'delete' ? t('conversation.core.goalRecords.actionDelete') : t('conversation.core.goalRecords.actionWrite')} · ${change.displayPath || change.path}${change.status === 'reverted' ? t('conversation.core.goalRecords.revertedSuffix') : ''}`)
   }
   for (const tool of tools) for (const change of sessionToolChanges(tool, sessionId)) addFile(change, tool.id)
   for (const change of history) addFile(change)
   return {
-    子代理: agents.map(run => `${run.description || run.agentName || '子代理'} · ${states[run.status] ?? run.status}`),
+    子代理: agents.map(run => `${run.description || run.agentName || t('conversation.core.goalRecords.subagentFallback')} · ${goalRecordStateLabel(run.status)}`),
     协作消息: messages.filter(message => {
       const origin = message.collaborationOrigin
       const id = message.planStepId ?? origin?.planStepId
@@ -187,6 +203,7 @@ function collectStructured(ids: Set<string>, scope: ActivityScope, live: Subagen
 }
 
 export const GoalRecords = memo(function GoalRecords({ scope, ids, running }: { scope: ActivityScope; ids: Set<string>; running: boolean }) {
+  const translate = useT()
   const { sessionId, runId, tools } = scope
   const dispatch = useMemo(() => dispatchIds(tools), [tools])
   const [live, setLive] = useState<SubagentRun[]>(() => relevantSubagents(getSubagentRuns(sessionId), sessionId, dispatch, ids))
@@ -225,35 +242,35 @@ export const GoalRecords = memo(function GoalRecords({ scope, ids, running }: { 
   const structured = useMemo(() => collectStructured(ids, scope, live, history), [ids, scope, live, history])
 
   const [opened, setOpened] = useState<Record<string, boolean>>({})
-  function section<T>(label: string, icon: ComponentProps<typeof Icon>['name'], rows: T[], render: (row: T) => ReactNode) {
+  function section<T>(key: string, label: string, icon: ComponentProps<typeof Icon>['name'], rows: T[], render: (row: T) => ReactNode) {
     if (!rows.length) return null
-    const all = expanded[label]
+    const all = expanded[key]
     const visible = all ? rows : rows.slice(0, DEFAULT_VISIBLE_RECORDS)
     return <details className="work-plan__record-section" onToggle={event => {
       const open = event.currentTarget.open
-      setOpened(prev => ({ ...prev, [label]: open }))
+      setOpened(prev => ({ ...prev, [key]: open }))
     }}>
       <summary className="work-plan__record-summary">
         <Icon name={icon} size={14} /><span>{label} · {rows.length}</span>
         <Icon name="chevron-right" size={12} className="work-plan__arrow" />
       </summary>
-      {opened[label] && <div className="work-plan__record-inner">
+      {opened[key] && <div className="work-plan__record-inner">
         {visible.map(render)}
         {rows.length > DEFAULT_VISIBLE_RECORDS && <button type="button" className="work-plan__records-more" aria-expanded={!!all}
-          onClick={() => setExpanded(prev => ({ ...prev, [label]: !all }))}>
-          {all ? '收起' : '展开其余 ' + (rows.length - visible.length) + ' 条'}
+          onClick={() => setExpanded(prev => ({ ...prev, [key]: !all }))}>
+          {all ? translate('conversation.core.goalRecords.collapse') : translate('conversation.core.goalRecords.expandMore', { count: rows.length - visible.length })}
         </button>}
       </div>}
     </details>
   }
   return <div className="work-plan__records">
-    {section('子代理调度', 'users', structured.agents, run => <GoalActivity key={run.runId} scope={scope} running={running} run={run} tool={structured.dispatchToolById.get(run.parentToolCallId)} />)}
-    {section('协作消息', 'users', structured.peers, message => <div key={message.id}>{scope.renderPeer?.(message) ?? message.content}</div>)}
-    {section('文件变更', 'file', structured.files, change => <div key={change.id} className="work-plan__file-row">
+    {section('agents', translate('conversation.core.goalRecords.sectionAgents'), 'users', structured.agents, run => <GoalActivity key={run.runId} scope={scope} running={running} run={run} tool={structured.dispatchToolById.get(run.parentToolCallId)} />)}
+    {section('peers', translate('conversation.core.goalRecords.sectionPeers'), 'users', structured.peers, message => <div key={message.id}>{scope.renderPeer?.(message) ?? message.content}</div>)}
+    {section('files', translate('conversation.core.goalRecords.sectionFiles'), 'file', structured.files, change => <div key={change.id} className="work-plan__file-row">
       <FileChangeRow change={change} state={(change.toolCallId && structured.toolStateById.get(change.toolCallId)) || 'done'} onOpenChange={scope.onOpenChange} />
-      {change.status === 'reverted' && <small className="work-plan__file-reverted">已撤回</small>}
+      {change.status === 'reverted' && <small className="work-plan__file-reverted">{translate('conversation.core.goalRecords.reverted')}</small>}
     </div>)}
-    {section('工具调用', 'terminal', structured.tools, tool => <GoalActivity key={tool.id} scope={scope} running={running} tool={tool} />)}
-    {error && <button type="button" className="work-plan__records-more" onClick={() => setRetry(n => n + 1)}>重新加载文件变更</button>}
+    {section('tools', translate('conversation.core.goalRecords.sectionTools'), 'terminal', structured.tools, tool => <GoalActivity key={tool.id} scope={scope} running={running} tool={tool} />)}
+    {error && <button type="button" className="work-plan__records-more" onClick={() => setRetry(n => n + 1)}>{translate('conversation.core.goalRecords.reloadFileChanges')}</button>}
   </div>
 })

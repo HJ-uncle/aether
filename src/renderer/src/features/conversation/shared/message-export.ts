@@ -1,4 +1,5 @@
 import type { ChatMessage } from '@renderer/core/engine/useChat'
+import { t } from '@renderer/core/i18n'
 import { exportCommandJob } from '@renderer/core/engine/command-job-state'
 import { exportSubagentDetails, toolStatusLabel } from '@renderer/core/engine/subagent-state'
 import { exportToolDiagnostics } from '@renderer/core/engine/tool-feedback'
@@ -33,15 +34,15 @@ function singleLine(value: string, fallback: string): string {
  */
 export function buildMessageExportDocument(body: string, options: MessageExportDocumentOptions): string {
   if (!body.trim()) return ''
-  const title = singleLine(options.title, '未命名会话')
-  const workspace = singleLine(options.workspace ?? '', '独立任务')
+  const title = singleLine(options.title, t('conversation.s2.export.untitledSession'))
+  const workspace = singleLine(options.workspace ?? '', t('conversation.s2.export.standaloneTask'))
   const turnCount = Math.max(0, Math.floor(options.turnCount))
   const lines = [
     `# ${title}`,
     '',
-    `- 工作目录：${workspace}`,
-    `- 导出时间：${exportDate(options.exportedAt ?? new Date())}`,
-    `- 对话轮次：${turnCount}`,
+    t('conversation.s2.export.metaWorkspace', { workspace }),
+    t('conversation.s2.export.metaExportedAt', { time: exportDate(options.exportedAt ?? new Date()) }),
+    t('conversation.s2.export.metaTurnCount', { count: turnCount }),
     '',
     '---',
     '',
@@ -74,14 +75,14 @@ export function serializeMessages(selected: readonly ChatMessage[], { includeDel
     .map((message) => {
       const peer = message.collaborationOrigin
       const parts: string[] = [peer
-        ? `## ${peer.participantId.startsWith('child:') ? '子代理' : '其他 Agent'} → ${peer.recipientParticipantId?.startsWith('root:') ? '主代理' : 'Agent'}`
-        : message.childSenderId ? '## 子代理 → 主代理'
+        ? `## ${peer.participantId.startsWith('child:') ? t('conversation.s2.export.subagent') : t('conversation.s2.export.otherAgent')} → ${peer.recipientParticipantId?.startsWith('root:') ? t('conversation.s2.export.mainAgent') : 'Agent'}`
+        : message.childSenderId ? t('conversation.s2.export.headingSubagentToMain')
         : message.automationTrigger ? `## ${automationTriggerLabel(message.automationTrigger)}`
-        : message.rootFollowup ? '## 用户补充'
-        : message.role === 'user' ? '## 用户' : '## Agent']
+        : message.rootFollowup ? t('conversation.s2.export.headingUserFollowup')
+        : message.role === 'user' ? t('conversation.s2.export.headingUser') : '## Agent']
 
       if (message.thinking) {
-        parts.push(`<details>\n<summary>思考过程</summary>\n\n${message.thinking}\n\n</details>`)
+        parts.push(`<details>\n<summary>${t('conversation.s2.export.thinkingSummary')}</summary>\n\n${message.thinking}\n\n</details>`)
       }
 
       if (message.role !== 'user') {
@@ -98,7 +99,7 @@ export function serializeMessages(selected: readonly ChatMessage[], { includeDel
                 : exportToolDiagnostics(tool, { includeDeliveryReceipts })
             return `- ${toolDisplayName(tool.name)}${summary ? `：${summary}` : ''}（${state}）${details ? `\n\n${details}\n` : ''}`
           })
-          parts.push(`\n**工具调用**\n\n${toolLines.join('\n')}`)
+          parts.push(`\n**${t('conversation.s2.export.toolCallsHeading')}**\n\n${toolLines.join('\n')}`)
         }
       }
 
@@ -111,7 +112,7 @@ export function serializeMessages(selected: readonly ChatMessage[], { includeDel
         parts.push(`\n${rawText}`)
       }
       if (message.role === 'user' && !peer && message.attachments?.length) {
-        parts.push(`\n**附件**\n\n${message.attachments.map(file =>
+        parts.push(`\n**${t('conversation.s2.export.attachmentsHeading')}**\n\n${message.attachments.map(file =>
           `- ${file.referenceLabel ? `${file.referenceLabel}：` : ''}${file.name}（${file.path}）`).join('\n')}`)
       }
       return parts.join('\n')

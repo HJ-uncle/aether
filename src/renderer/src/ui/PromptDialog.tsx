@@ -2,6 +2,7 @@ import { ErrorText } from '@renderer/ui/ErrorText'
 import { useEffect, useRef, useState, type JSX } from 'react'
 import { Dialog } from './Dialog'
 import { useMotionDismiss } from './MotionPresence'
+import { useT } from '@renderer/core/i18n'
 
 interface PromptDialogProps {
   title: string
@@ -31,7 +32,7 @@ export function PromptDialog({
   title,
   label,
   initialValue = '',
-  confirmLabel = '确定',
+  confirmLabel,
   className,
   width,
   inputType = 'text',
@@ -39,6 +40,8 @@ export function PromptDialog({
   onConfirm,
   onClose: dismiss
 }: PromptDialogProps): JSX.Element {
+  const t = useT()
+  const resolvedConfirmLabel = confirmLabel ?? t('action.confirm')
   const { show, close: onClose } = useMotionDismiss(dismiss)
   const [value, setValue] = useState(initialValue)
   const [error, setError] = useState<string | null>(null)
@@ -54,7 +57,7 @@ export function PromptDialog({
   const submit = async (): Promise<void> => {
     const trimmed = inputType === 'password' ? value : value.trim()
     // A custom validator may deliberately allow an empty optional field.
-    const invalid = validate ? validate(trimmed) : trimmed ? null : '名称不能为空'
+    const invalid = validate ? validate(trimmed) : trimmed ? null : t('ui.promptNameEmpty')
     if (invalid) {
       setError(invalid)
       return
@@ -83,7 +86,7 @@ export function PromptDialog({
       footer={
         <>
           <button type="button" className="btn" disabled={busy} onClick={onClose}>
-            取消
+            {t('action.cancel')}
           </button>
           <button
             type="button"
@@ -91,7 +94,7 @@ export function PromptDialog({
             disabled={busy}
             onClick={() => void submit()}
           >
-            {busy ? '处理中…' : confirmLabel}
+            {busy ? t('status.processing') : resolvedConfirmLabel}
           </button>
         </>
       }

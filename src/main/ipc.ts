@@ -88,6 +88,7 @@ import { recordNativeDiagnostic } from './native-diagnostics'
 import { backgroundUtilitySupervisor } from './utility/supervisor'
 import { getSettings, updateSettings } from './settings-store'
 import { getGraphicsSnapshot, onGraphicsChanged, publishGraphicsSnapshot, resetGraphicsRecovery } from './graphics'
+import { getLocaleSnapshot, onLocaleChanged, publishLocaleSnapshot } from './i18n'
 import type { AppSettings, RemoteAuthCredential, RemoteAuthStatus, RemoteTokenStatus } from '../shared/ipc'
 import type { GitCloneOptions, GitLogQuery, GitResult, GitWorktreeAddOptions, GitWorktreeRemoveOptions } from '../shared/git-types'
 import { addSshKeyToAgent } from './git/ssh-agent'
@@ -189,8 +190,10 @@ export function registerIpcHandlers(quitApplication: () => void): void {
   }, { quit: quitApplication })
   registerSessionNextTurnQueue()
   onGraphicsChanged(snapshot => broadcast(IPC.event.graphicsChanged, snapshot))
+  onLocaleChanged(snapshot => broadcast(IPC.event.localeChanged, snapshot))
   handleTrusted(IPC.invoke.graphicsGetSnapshot, '读取图形状态', () => getGraphicsSnapshot())
   handleTrusted(IPC.invoke.graphicsResetRecovery, '重置图形恢复状态', () => resetGraphicsRecovery())
+  handleTrusted(IPC.invoke.localeGetSnapshot, '读取界面语言状态', () => getLocaleSnapshot())
   const readHttpCacheSize = async (): Promise<number> => {
     try {
       const bytes = await session.defaultSession.getCacheSize()
@@ -1141,6 +1144,7 @@ export function registerIpcHandlers(quitApplication: () => void): void {
       ordinary.appearance !== undefined
     )
       publishGraphicsSnapshot()
+    if (ordinary.language !== undefined) publishLocaleSnapshot()
     return next
   })
   const remoteTokenStatus = (url = getSettings().remoteBaseUrl): RemoteTokenStatus => {

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type JSX, type ReactNode } from 'react'
+import { useT } from '@renderer/core/i18n'
 import type { SubagentResultPage, SubagentRun } from '@shared/subagent'
 import { useApp } from '@renderer/core/app-context'
 import { captureSubagentConnection, getSubagentResultPage } from '@renderer/core/engine/client'
@@ -14,6 +15,7 @@ import './subagent-result-reader.css'
 export function SubagentResultReader({ run, visible, children }: {
   run: SubagentRun; visible: boolean; children: ReactNode
 }): JSX.Element {
+  const t = useT()
   const { ready } = useApp()
   const identity = JSON.stringify([getEngineSource(), run.runId, run.parentSessionId, run.resultRef])
   const [page, setPage] = useState<SubagentResultPage>()
@@ -58,20 +60,20 @@ export function SubagentResultReader({ run, visible, children }: {
       <button type="button" className="subagent-result-reader__read" disabled={!ready || !visible || loading}
         onClick={() => page ? reset() : void read(0)} aria-expanded={Boolean(page)}>
         {loading ? <Spinner size={12} /> : <Icon name={page ? 'chevron-up' : 'file'} size={14} />}
-        {page ? '返回预览' : '读取完整结果'}
+        {page ? t('conversation.s2.subagent.backToPreview') : t('conversation.s2.subagent.readFullResult')}
       </button>
       {page ? <>
-        <span className="subagent-result-reader__range" role="status">{page.offset.toLocaleString()}–{(page.offset + new TextEncoder().encode(page.text).byteLength).toLocaleString()} / {page.totalBytes.toLocaleString()} bytes{page.hasMore || page.offset > 0 ? ' · 分页内容' : ' · 完整内容'}</span>
-        <button type="button" className="subagent-result-reader__page" aria-label="从头读取结果" title="从头读取结果"
+        <span className="subagent-result-reader__range" role="status">{page.offset.toLocaleString()}–{(page.offset + new TextEncoder().encode(page.text).byteLength).toLocaleString()} / {page.totalBytes.toLocaleString()} bytes{page.hasMore || page.offset > 0 ? t('conversation.s2.subagent.pagedContentBadge') : t('conversation.s2.subagent.fullContentBadge')}</span>
+        <button type="button" className="subagent-result-reader__page" aria-label={t('conversation.s2.subagent.readFromStart')} title={t('conversation.s2.subagent.readFromStart')}
           disabled={loading || page.offset === 0} onClick={() => { previous.current = []; void read(0) }}><Icon name="restart" size={16} /></button>
-        <button type="button" className="subagent-result-reader__page" aria-label="上一页结果" title="上一页结果"
+        <button type="button" className="subagent-result-reader__page" aria-label={t('conversation.s2.subagent.prevPageResult')} title={t('conversation.s2.subagent.prevPageResult')}
           disabled={loading || !previous.current.length} onClick={() => void read(previous.current.at(-1)!)}><Icon name="chevron-left" size={16} /></button>
-        <button type="button" className="subagent-result-reader__page" aria-label="下一页结果" title="下一页结果"
+        <button type="button" className="subagent-result-reader__page" aria-label={t('conversation.s2.subagent.nextPageResult')} title={t('conversation.s2.subagent.nextPageResult')}
           disabled={loading || !page.hasMore} onClick={() => { if (page.nextOffset !== undefined) void read(page.nextOffset) }}><Icon name="chevron-right" size={16} /></button>
       </> : null}
     </div> : null}
     {error ? <IssueNotice compact issue={presentClientIssue(error, { operation: 'subagent-result', intent: 'user-read', hasContent: Boolean(page || result.truncated) })}
-      busy={loading} action={{ label: '重新读取', disabled: !ready || !visible, onClick: () => read(retryOffset.current) }} /> : null}
+      busy={loading} action={{ label: t('conversation.s2.subagent.reread'), disabled: !ready || !visible, onClick: () => read(retryOffset.current) }} /> : null}
     {/* A page can start inside Markdown syntax, so preserve its exact text instead of inventing formatting. */}
     {page ? <pre className="subagent-result-reader__text">{page.text}</pre> : children}
   </div>

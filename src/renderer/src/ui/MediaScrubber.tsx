@@ -1,4 +1,5 @@
 import type { JSX } from 'react'
+import { useT } from '@renderer/core/i18n'
 import './media-scrubber.css'
 
 export function formatMediaClock(sec?: number): string {
@@ -12,6 +13,7 @@ export function formatMediaClock(sec?: number): string {
 export function MediaScrubber({ kind, name, visible, currentTime, duration, onSeek }: {
   kind: 'video' | 'audio'; name: string; visible: boolean; currentTime: number; duration: number; onSeek: (ratio: number) => void
 }): JSX.Element {
+  const t = useT()
   const enabled = visible && duration > 0
   const time = Math.max(0, Math.min(currentTime, duration))
   const seekAt = (element: HTMLElement, clientX: number): void => {
@@ -21,7 +23,7 @@ export function MediaScrubber({ kind, name, visible, currentTime, duration, onSe
   return <div
     className={`media-scrubber${kind === 'audio' ? ' media-scrubber--audio' : ''}`}
     data-media-scrubber role="slider" tabIndex={enabled ? 0 : -1}
-    aria-label={`调整${kind === 'video' ? '视频' : '音频'}进度：${name}`}
+    aria-label={t('ui.media.scrubLabel', { kind: kind === 'video' ? t('ui.media.videoKind') : t('ui.media.audioKind'), name })}
     aria-disabled={!enabled} aria-valuemin={0} aria-valuemax={duration} aria-valuenow={time}
     aria-valuetext={`${formatMediaClock(time)} / ${formatMediaClock(duration)}`}
     onPointerDown={event => {

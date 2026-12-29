@@ -1,6 +1,7 @@
 import type { ChatMessage } from '@renderer/core/engine/useChat'
 import type { ConversationSearchHighlightTarget } from '@renderer/core/engine/conversation-search-contract'
 import type { SessionResources, SessionTask, SessionTaskForkOrigin } from './state'
+import { t } from '@renderer/core/i18n'
 
 export interface ConversationForkAnchor {
   anchorMessageId?: string
@@ -80,7 +81,6 @@ export interface MessageRevealTarget {
   highlight?: ConversationSearchHighlightTarget
 }
 
-const FORK_TITLE_SUFFIX = ' (分支)'
 const MAX_TASK_TITLE_LENGTH = 80
 
 function nonEmpty(value: string | null | undefined): string | undefined {
@@ -130,15 +130,16 @@ export function canForkAssistantReply(
   return buildConversationForkAnchor(message) !== null
 }
 
-/** Avoid stacking repeated "(分支)" suffixes when branching from an existing branch. */
+/** Avoid stacking repeated "(分支)" / "(Branch)" suffixes when branching from an existing branch. */
 export function forkedSessionTitle(sourceTitle: string): string {
-  const normalized = sourceTitle.trim().replace(/\s+/g, ' ') || '新任务'
-  if (normalized.endsWith(FORK_TITLE_SUFFIX)) {
+  const suffix = t('sessions.fork.suffix')
+  const normalized = sourceTitle.trim().replace(/\s+/g, ' ') || t('sessions.defaultTitle')
+  if (normalized.endsWith(suffix) || normalized.endsWith(' (分支)') || normalized.endsWith(' (Branch)')) {
     return normalized.slice(0, MAX_TASK_TITLE_LENGTH)
   }
-  const baseLimit = Math.max(1, MAX_TASK_TITLE_LENGTH - FORK_TITLE_SUFFIX.length)
+  const baseLimit = Math.max(1, MAX_TASK_TITLE_LENGTH - suffix.length)
   const base = normalized.slice(0, baseLimit).trimEnd()
-  return `${base}${FORK_TITLE_SUFFIX}`
+  return `${base}${suffix}`
 }
 
 function cloneSessionResources(resources: SessionResources | undefined): SessionResources | undefined {
@@ -176,7 +177,7 @@ export function buildForkedSessionTask(
   const forkedAt = typeof forkResult.forkedAt === 'number' && Number.isFinite(forkResult.forkedAt) ? forkResult.forkedAt : now
   const forkedFrom: SessionTaskForkOrigin = {
     sourceSessionId: nonEmpty(forkResult.sourceSessionId) ?? sourceTask.id,
-    sourceTitle: nonEmpty(sourceTask.title) ?? '原会话',
+    sourceTitle: nonEmpty(sourceTask.title) ?? t('sessions.fork.parentFallback'),
     ...(sourceTurnId ? { sourceTurnId } : {}),
     ...(sourceRunId ? { sourceRunId } : {}),
     ...(sourceAssistantMessageId ? { sourceAssistantMessageId } : {}),
@@ -213,7 +214,7 @@ export function forkOriginFromEngine(
   if (!origin) return undefined
   const sourceSessionId = nonEmpty(origin.sourceSessionId)
   if (!sourceSessionId) return undefined
-  const sourceTitle = nonEmpty(origin.sourceTitle) ?? nonEmpty(fallbackTitle) ?? '原会话'
+  const sourceTitle = nonEmpty(origin.sourceTitle) ?? nonEmpty(fallbackTitle) ?? t('sessions.fork.parentFallback')
   const sourceTurnId = nonEmpty(origin.sourceTurnId)
   const sourceRunId = nonEmpty(origin.sourceRunId)
   const sourceAssistantMessageId = nonEmpty(origin.sourceAssistantMessageId)
@@ -269,7 +270,7 @@ export function resolveForkParent(task: SessionTask, index: SessionForkIndex): R
   const origin = task.forkedFrom
   if (!origin) return null
   const parentTask = index.byId.get(origin.sourceSessionId) ?? null
-  const parentTitle = nonEmpty(parentTask?.title) ?? nonEmpty(origin.sourceTitle) ?? '原会话'
+  const parentTitle = nonEmpty(parentTask?.title) ?? nonEmpty(origin.sourceTitle) ?? t('sessions.fork.parentFallback')
   return { origin, parentTask, parentTitle }
 }
 

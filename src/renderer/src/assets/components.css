@@ -158,7 +158,7 @@
   background: var(--material-bg);
   backdrop-filter: blur(var(--material-blur)) saturate(180%);
   -webkit-backdrop-filter: blur(var(--material-blur)) saturate(180%);
-  box-shadow: var(--material-shadow), var(--material-highlight);
+  box-shadow: none;
   color: var(--fg-strong);
   font-size: 12px;
   text-align: left;
@@ -2136,7 +2136,7 @@
   background: var(--bg-elevated);
   border: 1px solid var(--border);
   color: var(--fg);
-  box-shadow: var(--material-shadow);
+  box-shadow: none;
 }
 
 .chat__back-to-bottom:hover {
@@ -2621,7 +2621,7 @@
 .logline__detail pre {
   margin: 0;
   padding: 6px 8px;
-  background: var(--bg-surface);
+  background: var(--bg-inset);
   border-radius: var(--radius-sm);
   font-family: var(--font-mono);
   font-size: 11px;
@@ -5134,7 +5134,7 @@
   /* 磨砂材质：底色 / 描边 / 顶部高光统一取自 --material-*；blur 在文件末尾统一挂载 */
   background: var(--material-bg);
   border: 1px solid var(--material-border);
-  box-shadow: var(--material-shadow), var(--material-highlight);
+  box-shadow: none;
   /* 定位算完前先隐藏，避免首帧闪在左上角 */
   visibility: hidden;
 }
@@ -9301,7 +9301,7 @@ select.field__input {
   background: var(--material-bg);
   border: 1px solid var(--material-border);
   border-radius: var(--radius);
-  box-shadow: var(--material-shadow), var(--material-highlight);
+  box-shadow: none;
   padding: 8px 10px;
   font-size: 12px;
   color: var(--fg);
@@ -11538,14 +11538,17 @@ select.field__input {
   -webkit-backdrop-filter: blur(var(--material-blur)) saturate(180%);
 }
 
-.popover__panel,
 .modal,
 .file-palette,
 .palette {
   box-shadow: var(--material-shadow), var(--material-highlight);
 }
 
-/* 菜单统一与顶栏菜单对齐：保留边框和材质，不使用外投影。信息详情类 popover 仍保留自己的层次。 */
+.popover__panel {
+  box-shadow: none;
+}
+
+/* 菜单与信息详情类浮层统一保留边框和材质，不使用外投影。 */
 .menu-bar__dropdown,
 .menu-bar__submenu,
 .context-menu,

@@ -12,13 +12,24 @@ document.documentElement.dataset.platform = platform.includes('mac')
 
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import App from './App'
-import { bootstrapRenderer } from './bootstrap'
+import { initI18n, loadMonacoNls } from './core/i18n'
 
-bootstrapRenderer()
+// Seed <html lang> synchronously from preload's --aether-locale before any UI mounts.
+const initialLocale = initI18n()
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <App />
-  </StrictMode>
-)
+async function mountApplication(): Promise<void> {
+  // Monaco evaluates NLS strings at module load time; load the active language pack first.
+  await loadMonacoNls(initialLocale).catch(() => undefined)
+  const [{ bootstrapRenderer }, { default: App }] = await Promise.all([
+    import('./bootstrap'),
+    import('./App')
+  ])
+  bootstrapRenderer()
+  createRoot(document.getElementById('root')!).render(
+    <StrictMode>
+      <App />
+    </StrictMode>
+  )
+}
+
+void mountApplication()

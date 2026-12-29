@@ -3,6 +3,7 @@ import { toast } from '@renderer/core/toast'
 import { ContextMenu, type ContextMenuItem } from './ContextMenu'
 import { Icon } from './icons'
 import { formatMediaClock, MediaScrubber } from './MediaScrubber'
+import { useT } from '@renderer/core/i18n'
 import './video-player.css'
 
 interface VideoPlayerProps {
@@ -36,6 +37,7 @@ function VideoInfo({ name, details, detailsTitle }: Pick<VideoPlayerProps, 'deta
 }
 
 export function VideoPlayer({ className, name, details, detailsTitle, src, showVideo = true, hideControlsOnLeave, viewer, actions, fallback, ...props }: VideoPlayerProps): JSX.Element {
+  const t = useT()
   const surfaceRef = useRef<HTMLDivElement>(null)
   const [muted, setMuted] = useState(false)
   const showingVideo = Boolean(src) && showVideo
@@ -47,7 +49,7 @@ export function VideoPlayer({ className, name, details, detailsTitle, src, showV
       <span className="video-player__viewer-title" title={name}>{name}</span>
       <div className="video-player__actions video-player__actions--viewer">
         {actions}
-        <button type="button" className="video-player__button" aria-label="关闭" title="关闭" onClick={viewer.onClose}>
+        <button type="button" className="video-player__button" aria-label={t('action.close')} title={t('action.close')} onClick={viewer.onClose}>
           <Icon name="close" size={14} />
         </button>
       </div>
@@ -72,6 +74,7 @@ function VideoPlayback({ name, details, detailsTitle, src, durationSec = 0, show
   onVideoRef, onMetadata, onFrameReady, onPositionChange, onTogglePlayback, onError, surfaceRef, muted, setMuted }: VideoPlayerProps & {
   src: string; showVideo: boolean; surfaceRef: RefObject<HTMLDivElement | null>; muted: boolean; setMuted: (muted: boolean) => void
 }): JSX.Element {
+  const t = useT()
   const videoRef = useRef<HTMLVideoElement>(null)
   const [playing, setPlaying] = useState(false)
   const [frameReady, setFrameReady] = useState(false)
@@ -152,7 +155,7 @@ function VideoPlayback({ name, details, detailsTitle, src, durationSec = 0, show
     if (!video.paused && !video.ended) { video.pause(); return }
     void video.play().catch(error => {
       if (videoRef.current === video && !(error instanceof DOMException && error.name === 'AbortError')) {
-        toast.warning('暂时无法播放此视频，请重试。')
+        toast.warning(t('ui.video.playError'))
       }
     })
   }
@@ -168,22 +171,22 @@ function VideoPlayback({ name, details, detailsTitle, src, durationSec = 0, show
     const surface = surfaceRef.current
     if (!surface) return
     const resize = document.fullscreenElement === surface ? document.exitFullscreen() : surface.requestFullscreen()
-    void resize.catch(() => toast.warning('无法切换视频全屏。'))
+    void resize.catch(() => toast.warning(t('ui.video.fullscreenError')))
   }
 
   const options = (): ContextMenuItem[] => {
     const video = videoRef.current
     if (!video) return []
     const items = PLAYBACK_RATES.map(rate => ({
-      id: `speed-${rate}`, label: `播放速度 ${rate}×`,
-      hint: rate === video.playbackRate ? '当前' : undefined,
+      id: `speed-${rate}`, label: t('ui.media.playbackRateValue', { rate }),
+      hint: rate === video.playbackRate ? t('status.current') : undefined,
       onSelect: () => { video.playbackRate = rate }
     }))
     if (document.pictureInPictureEnabled && video.readyState > 0 && video.videoWidth > 0) {
       const inPicture = document.pictureInPictureElement === video
-      return [...items, { id: 'picture-in-picture', label: inPicture ? '退出画中画' : '画中画', separatorBefore: true, onSelect: () => {
+      return [...items, { id: 'picture-in-picture', label: inPicture ? t('ui.video.exitPip') : t('ui.video.pip'), separatorBefore: true, onSelect: () => {
         const action = inPicture ? document.exitPictureInPicture() : video.requestPictureInPicture()
-        void action.catch(() => toast.warning('无法切换画中画。'))
+        void action.catch(() => toast.warning(t('ui.video.pipError')))
       } }]
     }
     return items
@@ -220,29 +223,29 @@ function VideoPlayback({ name, details, detailsTitle, src, durationSec = 0, show
     {showVideo && !playing && <button
       type="button"
       className="video-player__center-play"
-      aria-label="播放"
-      title="播放"
+      aria-label={t('ui.media.play')}
+      title={t('ui.media.play')}
       onClick={togglePlay}
     >
       <Icon name="play" size={22} />
     </button>}
     {showVideo && <div className="video-player__hud">
       <div className="video-player__row">
-        <button type="button" className="video-player__button" aria-label={playing ? `暂停视频：${name}` : `播放视频：${name}`} title={playing ? '暂停' : '播放'} onClick={togglePlay}>
+        <button type="button" className="video-player__button" aria-label={playing ? t('ui.video.pauseNamed', { name }) : t('ui.video.playNamed', { name })} title={playing ? t('ui.media.pause') : t('ui.media.play')} onClick={togglePlay}>
           <Icon name={playing ? 'pause' : 'play'} size={13} />
         </button>
         <VideoInfo name={viewer ? undefined : name} details={details} detailsTitle={detailsTitle} />
         <span className="video-player__time">{formatMediaClock(currentTime)} / {formatMediaClock(duration)}</span>
-        <button type="button" className="video-player__button" aria-label={muted ? `取消静音：${name}` : `静音：${name}`} title={muted ? '取消静音' : '静音'} onClick={() => {
+        <button type="button" className="video-player__button" aria-label={muted ? t('ui.audio.unmuteNamed', { name }) : t('ui.audio.muteNamed', { name })} title={muted ? t('ui.media.unmute') : t('ui.media.mute')} onClick={() => {
           const video = videoRef.current
           if (video) { video.muted = !video.muted; setMuted(video.muted) }
         }}>
           <Icon name={muted ? 'volume-off' : 'volume-high'} size={13} />
         </button>
-        {extendedControls && document.fullscreenEnabled && <button type="button" className="video-player__button" aria-label={fullscreen ? '退出全屏' : '全屏'} title={fullscreen ? '退出全屏' : '全屏'} onClick={toggleFullscreen}>
+        {extendedControls && document.fullscreenEnabled && <button type="button" className="video-player__button" aria-label={fullscreen ? t('ui.video.exitFullscreen') : t('ui.video.fullscreen')} title={fullscreen ? t('ui.video.exitFullscreen') : t('ui.video.fullscreen')} onClick={toggleFullscreen}>
           <Icon name="maximize" size={13} />
         </button>}
-        {extendedControls && <button type="button" className="video-player__button" aria-label="视频播放选项" aria-haspopup="menu" aria-expanded={Boolean(menu)} title="视频播放选项" onClick={event => {
+        {extendedControls && <button type="button" className="video-player__button" aria-label={t('ui.video.options')} aria-haspopup="menu" aria-expanded={Boolean(menu)} title={t('ui.video.options')} onClick={event => {
           const anchor = event.currentTarget
           const { left, bottom } = anchor.getBoundingClientRect()
           setMenu(menu ? null : { anchor, x: left, y: bottom + 3 })
@@ -252,6 +255,6 @@ function VideoPlayback({ name, details, detailsTitle, src, durationSec = 0, show
       </div>
       <MediaScrubber kind="video" name={name} visible duration={duration} currentTime={currentTime} onSeek={seekTo} />
     </div>}
-    {showVideo && menu && <ContextMenu {...menu} inline={fullscreen} ariaLabel="视频播放选项" items={options()} onClose={closeMenu} />}
+    {showVideo && menu && <ContextMenu {...menu} inline={fullscreen} ariaLabel={t('ui.video.options')} items={options()} onClose={closeMenu} />}
   </>
 }

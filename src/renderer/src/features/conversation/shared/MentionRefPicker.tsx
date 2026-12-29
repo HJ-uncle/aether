@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type JSX } from 'react'
+import { useT } from '@renderer/core/i18n'
 import { useAgentCatalogue } from '@renderer/core/engine/use-agent-catalogue'
 import { BUILTIN_AGENTS, builtinAgentReference } from '@shared/builtin-agents'
 import { agentMentionSearch, type AgentReferenceIdentity } from './agent-references'
@@ -55,6 +56,7 @@ export function MentionRefPicker({ root, query, open = true, showSearch = false,
   onSelect: (mention: Mention) => void
   onClose: () => void
 }): JSX.Element {
+  const t = useT()
   const [search, setSearch] = useState('')
   const [activeId, setActiveId] = useState<string | null>(null)
   const id = useId()
@@ -91,8 +93,8 @@ export function MentionRefPicker({ root, query, open = true, showSearch = false,
   const toolkitOptions = useMemo<ReferenceOption[]>(() => !onSelectToolkit ? [] : filterExplicitMentionToolkits(toolkits.items, keyword, toolkitSelectionReady),
     [keyword, onSelectToolkit, toolkits.items, toolkitSelectionReady])
   const toolkitGroups = useMemo(() => [
-    { name: '内置工具包', heading: '平台管理能力 · 内置工具包', items: toolkitOptions.filter(option => option.kind === 'toolkit' && !isPluginToolkitId(option.toolkitId)) },
-    { name: '插件工具包', heading: '已安装插件 · 插件工具包', items: toolkitOptions.filter(option => option.kind === 'toolkit' && isPluginToolkitId(option.toolkitId)) },
+    { key: 'builtin', nameKey: 'conversation.s2.mentionPicker.builtinToolkits', headingKey: 'conversation.s2.mentionPicker.builtinToolkitsHeading', items: toolkitOptions.filter(option => option.kind === 'toolkit' && !isPluginToolkitId(option.toolkitId)) },
+    { key: 'plugin', nameKey: 'conversation.s2.mentionPicker.pluginToolkits', headingKey: 'conversation.s2.mentionPicker.pluginToolkitsHeading', items: toolkitOptions.filter(option => option.kind === 'toolkit' && isPluginToolkitId(option.toolkitId)) },
   ].filter(group => group.items.length), [toolkitOptions])
   // Keyboard traversal must follow the visible groups even if the engine interleaves sources.
   const options = useMemo(() => [...materialOptions, ...attachmentOptions, ...historyOptions, ...fileOptions, ...agentOptions, ...toolkitGroups.flatMap(group => group.items)],
@@ -168,7 +170,7 @@ export function MentionRefPicker({ root, query, open = true, showSearch = false,
       data-reference-kind={option.kind} data-toolkit-id={option.kind === 'toolkit' ? option.toolkitId : undefined}
       data-toolkit-selected={option.kind === 'toolkit' ? enabled : undefined}
       title={`${name}\n${description}`}
-      aria-label={enabled ? `${name}，已添加，${description}` : undefined}
+      aria-label={enabled ? t('conversation.s2.mentionPicker.toolkitAddedAria', { name, description }) : undefined}
       onMouseDown={event => event.preventDefault()} onClick={() => select(option)}
       onPointerEnter={event => { if (pointerSelection.canActivate(event)) setActiveId(option.id) }}
       onPointerMove={event => { if (pointerSelection.canActivate(event)) setActiveId(option.id) }}>
@@ -186,35 +188,35 @@ export function MentionRefPicker({ root, query, open = true, showSearch = false,
   const showToolkitStatus = explicitToolkitQuery !== null
   const loading = (explicitToolkitQuery === null && agents.loading) || (showToolkitStatus && toolkits.loading) || (hasFileScope && files.loading)
   return <div ref={rootRef} className="mention-ref-picker">
-    {showSearch ? <input className="mention-ref-picker__search ui-input ui-input--compact" aria-label="搜索引用" autoFocus value={search}
+    {showSearch ? <input className="mention-ref-picker__search ui-input ui-input--compact" aria-label={t('conversation.s2.mentionPicker.searchAria')} autoFocus value={search}
       aria-controls={`${id}-list`} aria-activedescendant={active ? optionId(active) : undefined}
-      placeholder="搜索素材、文件、附件或 Agent…" onChange={event => setSearch(event.target.value)} /> : null}
-    <div id={`${id}-list`} className="mention-ref-picker__list" role="listbox" aria-label="引用文件与对象" aria-busy={loading}
+      placeholder={t('conversation.s2.mentionPicker.searchPlaceholder')} onChange={event => setSearch(event.target.value)} /> : null}
+    <div id={`${id}-list`} className="mention-ref-picker__list" role="listbox" aria-label={t('conversation.s2.mentionPicker.listboxAria')} aria-busy={loading}
       aria-activedescendant={active ? optionId(active) : undefined}>
       {explicitToolkitQuery === null && materials && <MaterialOptionGroup notice={materials.notice}>{materialOptions.map(renderOption)}</MaterialOptionGroup>}
-      {attachmentOptions.length ? <div role="group" aria-label="当前附件" className="mention-ref-picker__group">
-        <div className="mention-ref-picker__heading" aria-hidden="true">当前附件</div>{attachmentOptions.map(renderOption)}
+      {attachmentOptions.length ? <div role="group" aria-label={t('conversation.s2.mentionPicker.currentAttachments')} className="mention-ref-picker__group">
+        <div className="mention-ref-picker__heading" aria-hidden="true">{t('conversation.s2.mentionPicker.currentAttachments')}</div>{attachmentOptions.map(renderOption)}
       </div> : null}
-      {historyOptions.length ? <div role="group" aria-label="历史图片" className="mention-ref-picker__group">
-        <div className="mention-ref-picker__heading" aria-hidden="true">历史图片</div>{historyOptions.map(renderOption)}
+      {historyOptions.length ? <div role="group" aria-label={t('conversation.s2.mentionPicker.historyImages')} className="mention-ref-picker__group">
+        <div className="mention-ref-picker__heading" aria-hidden="true">{t('conversation.s2.mentionPicker.historyImages')}</div>{historyOptions.map(renderOption)}
       </div> : null}
-      {showFiles ? <div role="group" aria-label="文件与目录" className="mention-ref-picker__group">
-        <div className="mention-ref-picker__heading" aria-hidden="true">文件与目录</div>{fileOptions.map(renderOption)}
-        {!keyword.trim() && files.filtered.length > 3 ? <div className="mention-ref-picker__more">输入名称查找更多文件</div> : null}
-        {files.loading ? <div className="mention-ref-picker__empty" role="status">正在加载文件与目录…</div> : files.error ?
-          <div className="mention-ref-picker__empty" role="alert">{files.error}<button type="button" data-mention-list-control className="mention-ref-picker__retry" onClick={files.retry}>重试</button></div> : null}
+      {showFiles ? <div role="group" aria-label={t('conversation.s2.mentionPicker.filesAndDirs')} className="mention-ref-picker__group">
+        <div className="mention-ref-picker__heading" aria-hidden="true">{t('conversation.s2.mentionPicker.filesAndDirs')}</div>{fileOptions.map(renderOption)}
+        {!keyword.trim() && files.filtered.length > 3 ? <div className="mention-ref-picker__more">{t('conversation.s2.mentionPicker.typeToFindMoreFiles')}</div> : null}
+        {files.loading ? <div className="mention-ref-picker__empty" role="status">{t('conversation.s2.mentionPicker.loadingFiles')}</div> : files.error ?
+          <div className="mention-ref-picker__empty" role="alert">{files.error}<button type="button" data-mention-list-control className="mention-ref-picker__retry" onClick={files.retry}>{t('conversation.s2.mentionPicker.retry')}</button></div> : null}
       </div> : null}
-      {showAgents ? <div role="group" aria-label="协作 Agent" aria-busy={agents.loading} className="mention-ref-picker__group">
-        <div className="mention-ref-picker__heading" aria-hidden="true">协作 Agent</div>{agentOptions.map(renderOption)}
-        {agents.loading ? <div className="mention-ref-picker__empty" role="status">正在加载自定义 Agent…</div> : agents.error ?
-          <div className="mention-ref-picker__empty" role="alert">{agents.error}<button type="button" data-mention-list-control className="mention-ref-picker__retry" onClick={agents.retry}>重试</button></div> : null}
+      {showAgents ? <div role="group" aria-label={t('conversation.s2.mentionPicker.collabAgents')} aria-busy={agents.loading} className="mention-ref-picker__group">
+        <div className="mention-ref-picker__heading" aria-hidden="true">{t('conversation.s2.mentionPicker.collabAgents')}</div>{agentOptions.map(renderOption)}
+        {agents.loading ? <div className="mention-ref-picker__empty" role="status">{t('conversation.s2.mentionPicker.loadingAgents')}</div> : agents.error ?
+          <div className="mention-ref-picker__empty" role="alert">{agents.error}<button type="button" data-mention-list-control className="mention-ref-picker__retry" onClick={agents.retry}>{t('conversation.s2.mentionPicker.retry')}</button></div> : null}
       </div> : null}
-      {toolkitGroups.map(group => <div key={group.name} role="group" aria-label={group.name} className="mention-ref-picker__group">
-        <div className="mention-ref-picker__heading" aria-hidden="true">{group.heading}</div>{group.items.map(renderOption)}
+      {toolkitGroups.map(group => <div key={group.key} role="group" aria-label={t(group.nameKey)} className="mention-ref-picker__group">
+        <div className="mention-ref-picker__heading" aria-hidden="true">{t(group.headingKey)}</div>{group.items.map(renderOption)}
       </div>)}
-      {showToolkitStatus && toolkits.loading ? <div className="mention-ref-picker__empty" role="status">正在加载工具包…</div> : showToolkitStatus && toolkits.error ?
-        <div className="mention-ref-picker__empty" role="alert">{toolkits.error}<button type="button" data-mention-list-control className="mention-ref-picker__retry" onClick={toolkits.retry}>重试</button></div> : null}
-      {!options.length && !loading && !files.error && !agents.error && !(showToolkitStatus && toolkits.error) ? <div className="mention-ref-picker__empty">{explicitToolkitQuery !== null ? '没有匹配的工具包' : '没有匹配的引用'}</div> : null}
+      {showToolkitStatus && toolkits.loading ? <div className="mention-ref-picker__empty" role="status">{t('conversation.s2.mentionPicker.loadingToolkits')}</div> : showToolkitStatus && toolkits.error ?
+        <div className="mention-ref-picker__empty" role="alert">{toolkits.error}<button type="button" data-mention-list-control className="mention-ref-picker__retry" onClick={toolkits.retry}>{t('conversation.s2.mentionPicker.retry')}</button></div> : null}
+      {!options.length && !loading && !files.error && !agents.error && !(showToolkitStatus && toolkits.error) ? <div className="mention-ref-picker__empty">{explicitToolkitQuery !== null ? t('conversation.s2.mentionPicker.noMatchingToolkits') : t('conversation.s2.mentionPicker.noMatchingRefs')}</div> : null}
     </div>
   </div>
 }

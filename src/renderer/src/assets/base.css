@@ -120,9 +120,11 @@ pre {
   box-shadow: var(--focus-ring);
 }
 
-/* 内容型浮层仍把焦点环叠在原有层次之上；菜单本身是扁平材质，
-   焦点只保留一圈环，不能因为聚焦重新长出投影。 */
-.popover__panel:focus-visible,
+/* 浮层（popover）统一保留边框和材质，不使用投影；聚焦时仅保留焦点环。 */
+.popover__panel:focus-visible {
+  box-shadow: var(--focus-ring);
+}
+
 .modal:focus-visible {
   box-shadow: var(--material-shadow), var(--material-highlight), var(--focus-ring);
 }

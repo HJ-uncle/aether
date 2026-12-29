@@ -1,4 +1,5 @@
 import { getEngineSource, getEngineStorageKey } from '@renderer/core/engine/source'
+import { t } from '@renderer/core/i18n'
 import { flushSessionDrafts, getSessionDraft, getSessionState, updateSessionDraft } from '../../sessions/state'
 import { mentionToken, type Mention } from './mention-context'
 
@@ -16,7 +17,7 @@ export function pushPendingMentions(mentions: Mention[], scope?: MentionScope): 
   const state = getSessionState(storage)
   const sessionId = state.activeTaskId ?? state.homeSessionId
   if (scope && (scope.source !== getEngineSource() || scope.sessionId !== sessionId)) {
-    throw new Error('当前会话或连接已切换，请重新添加引用')
+    throw new Error(t('conversation.s2.mention.sessionOrConnectionSwitched'))
   }
   const taskId = state.activeTaskId
   const draft = getSessionDraft(storage, taskId)

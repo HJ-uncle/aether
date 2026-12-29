@@ -139,7 +139,7 @@
   width: 100%;
   justify-content: flex-start !important;
   padding: 8px 10px;
-  margin-bottom: 18px;
+  margin-bottom: 14px;
 }
 .work-navigation {
   display: grid;
@@ -2152,9 +2152,44 @@
   background: var(--bg-hover);
   color: var(--fg-strong);
 }
-.work-pending-dock {
+:root .work-pending-dock[data-motion-state] {
+  --motion-offset-x: 0px;
+  --motion-offset-y: 0px;
+  display: grid;
+  grid-template-rows: 1fr;
+  min-width: 0;
+  overflow: clip;
   border-bottom: 1px solid var(--border);
   background: transparent;
+  opacity: 1;
+  translate: none;
+  transition:
+    grid-template-rows var(--motion-enter) var(--motion-ease),
+    opacity var(--motion-enter) var(--motion-ease),
+    border-bottom-color var(--motion-enter) var(--motion-ease);
+}
+:root .work-pending-dock:is([data-motion-state='entering'], [data-motion-state='closing']) {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  translate: none;
+  border-bottom-color: transparent;
+}
+:root .work-pending-dock[data-motion-state='closing'] {
+  pointer-events: none;
+  transition-duration: var(--motion-enter);
+}
+.work-pending-dock__inner {
+  min-width: 0;
+  min-height: 0;
+  overflow: clip;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root .work-pending-dock[data-motion-state] > .work-pending-dock__inner {
+    transition: translate var(--motion-enter) var(--motion-ease);
+  }
+  :root .work-pending-dock:is([data-motion-state='entering'], [data-motion-state='closing']) > .work-pending-dock__inner {
+    translate: 0 6px;
+  }
 }
 .work-run-status-tray--pending .work-run-status {
   padding-right: 14px;

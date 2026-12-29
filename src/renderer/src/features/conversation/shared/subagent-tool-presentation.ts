@@ -1,4 +1,5 @@
 import type { SubagentRun, SubagentToolCall } from '@shared/subagent'
+import { t } from '@renderer/core/i18n'
 import { isVisibleToolActivity } from '@renderer/core/engine/task-plan'
 
 /** Transport counters cover saved records, including silent plan controls.
@@ -19,8 +20,8 @@ export function subagentToolPresentation(run?: SubagentRun, fallback: SubagentTo
   const historyCount = run?.schemaVersion === 2 ? run.toolCount : records.length
   const activeCalls = calls.filter(call => call.status === 'running').length
   const unseenActiveCount = run?.schemaVersion === 2 ? Math.max(0, run.activeToolCount - residentActive) : 0
-  const countLabel = complete ? `${calls.length.toLocaleString()} 次调用`
-    : `${historyCount.toLocaleString()} 条历史记录 · 当前显示 ${calls.length.toLocaleString()} 次调用`
+  const countLabel = complete ? t('conversation.s2.subagent.callCount', { count: calls.length.toLocaleString() })
+    : t('conversation.s2.subagent.historyAndVisibleCalls', { historyCount: historyCount.toLocaleString(), visibleCount: calls.length.toLocaleString() })
   return { calls, complete, historyCount, activeCalls, unseenActiveCount, countLabel }
 }
 

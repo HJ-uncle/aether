@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState, type JSX, type ReactNode } from 'react'
+import { t, useT } from '@renderer/core/i18n'
 import { sendSteer, type SendSteerResult } from '@renderer/core/engine/steer-queue'
 import type { ChatAttachment } from '@renderer/core/engine/useChat'
 import { Select } from '@renderer/ui/Select'
@@ -45,7 +46,7 @@ export function useRootFollowup(input: {
     attachments?: readonly ChatAttachment[]
   ): Promise<SendSteerResult> => {
     if (!input.sessionId || !input.active || busyRef.current) {
-      const result: SendSteerResult = { outcome: 'not_active', error: '当前任务已结束' }
+      const result: SendSteerResult = { outcome: 'not_active', error: t('conversation.s2.followup.taskEnded') }
       setErrorState({ scope, message: result.error })
       return result
     }
@@ -85,21 +86,22 @@ export function useRootFollowup(input: {
 export function RootFollowupDelivery({ controller, disabled = false, queueOnly = false }: {
   controller: ReturnType<typeof useRootFollowup>; disabled?: boolean; queueOnly?: boolean
 }): JSX.Element {
+  const t = useT()
   const value: RootFollowupDeliveryMode = controller.delivery === 'draft'
     ? 'draft'
     : queueOnly ? 'next' : controller.delivery
   const triggerLabel = value === 'draft'
-    ? '暂存草稿'
-    : queueOnly || value === 'next' ? '排到下一轮' : '立即补充'
+    ? t('conversation.s2.followup.modeDraft')
+    : queueOnly || value === 'next' ? t('conversation.s2.followup.modeNext') : t('conversation.s2.followup.modeCurrent')
   const options: Array<{ value: RootFollowupDeliveryMode; label: string; description: string }> = queueOnly ? [
-    { value: 'draft', label: '暂存草稿', description: '连续收进草稿列表，不会发送给 Agent' },
-    { value: 'next', label: '排到下一轮', description: '当前出图任务结束后发送，可单独选择模型' }
+    { value: 'draft', label: t('conversation.s2.followup.modeDraft'), description: t('conversation.s2.followup.modeDraftDesc') },
+    { value: 'next', label: t('conversation.s2.followup.modeNext'), description: t('conversation.s2.followup.modeNextImageDesc') }
   ] : [
-    { value: 'draft', label: '暂存草稿', description: '连续收进草稿列表，不会发送给 Agent' },
-    { value: 'current', label: '立即补充', description: '补充当前任务，沿用当前模型和设置' },
-    { value: 'next', label: '排到下一轮', description: '当前任务结束后发送，可单独选择模型' }
+    { value: 'draft', label: t('conversation.s2.followup.modeDraft'), description: t('conversation.s2.followup.modeDraftDesc') },
+    { value: 'current', label: t('conversation.s2.followup.modeCurrent'), description: t('conversation.s2.followup.modeCurrentDesc') },
+    { value: 'next', label: t('conversation.s2.followup.modeNext'), description: t('conversation.s2.followup.modeNextDesc') }
   ]
-  return <Select className={`input-composer__delivery${value === 'draft' ? ' input-composer__delivery--draft' : ''}`} ariaLabel="发送方式" title="选择发送去向"
+  return <Select className={`input-composer__delivery${value === 'draft' ? ' input-composer__delivery--draft' : ''}`} ariaLabel={t('conversation.s2.followup.deliveryAria')} title={t('conversation.s2.followup.deliveryTitle')}
     triggerLabel={triggerLabel}
     placement="up" align="end" width={264} panelClassName="input-composer__delivery-menu"
     value={value} disabled={disabled}
@@ -116,13 +118,14 @@ export function RootFollowupFeedback({ controller, active, limitation, currentHi
   footerLeading?: ReactNode
   footerAction?: ReactNode
 }): JSX.Element {
+  const t = useT()
   const isDraftMode = controller.delivery === 'draft'
   const hint = controller.error || (isDraftMode
     ? fallbackHint
     : active && controller.delivery === 'current'
-      ? limitation || currentHint || 'Enter 补充当前任务 · Shift + Enter 换行'
+      ? limitation || currentHint || t('conversation.s2.followup.enterHint')
       : '') || fallbackHint
-  return <div className="input-composer__followup" aria-label="当前任务补充状态">
+  return <div className="input-composer__followup" aria-label={t('conversation.s2.followup.statusAria')}>
     <div className="input-composer__followup-row">
       {footerLeading}
       <p className={`input-composer__followup-hint${controller.error ? ' input-composer__followup-hint--error' : isDraftMode ? ' input-composer__followup-hint--draft' : ''}`} role={controller.error ? 'alert' : 'status'}>

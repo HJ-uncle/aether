@@ -1,3 +1,4 @@
+import { t } from '@renderer/core/i18n'
 import { browserScreenshotOmission, parseBrowserSnapshot, type ToolBrowserSnapshot } from './browser-snapshot'
 import { rasterDataUrl, viewportScreenshot } from './tool-image'
 import { boundedToolResultJson, boundedToolResultText, TOOL_RESULT_IMAGE_CHAR_LIMIT, TOOL_RESULT_TEXT_LIMIT } from '@shared/tool-result-limit'
@@ -57,7 +58,6 @@ export interface ParsedToolResult {
 
 /** 尝试 JSON.parse 的硬上限；超过后仍走正则路径提取内联图片，避免巨型字符串解析撑爆渲染进程。 */
 const MEDIA_JSON_PARSE_LIMIT = 16 * 1024 * 1024
-const INVALID_IMAGE = '[图片数据无效或格式不支持]'
 const IMAGE_DATA_URL = /data:image\/[a-z0-9.+-]+(?:;[a-z0-9=.+-]+)*,[^\s"'<>\\)\]}]*/gi
 const IMAGE_DATA_FIELDS = new Set(['dataurl', 'data_url', 'url', 'image_url'])
 
@@ -77,9 +77,9 @@ export function parseToolResult(value: unknown): ParsedToolResult {
 
   const image = (dataUrl: string, label?: string, document?: ToolImageDocumentPage, fileVersion?: ToolResultImage['documentFileVersion']): string => {
     replacements++
-    if (dataUrl.length > TOOL_RESULT_IMAGE_CHAR_LIMIT) return '[图片超出大小上限，已省略]'
+    if (dataUrl.length > TOOL_RESULT_IMAGE_CHAR_LIMIT) return t('conversation.s2.toolResult.imageTooLarge')
     const src = rasterDataUrl(dataUrl)
-    if (!src) return INVALID_IMAGE
+    if (!src) return t('conversation.s2.toolResult.invalidImage')
     // Identical slide pixels can belong to different pages. Their page identity
     // must survive decoding so navigation and annotation histories stay separate.
     const key = document || fileVersion ? JSON.stringify([document, fileVersion, src]) : src
@@ -87,14 +87,14 @@ export function parseToolResult(value: unknown): ParsedToolResult {
     if (index === undefined) {
       index = images.length
       imageIndexes.set(key, index)
-      images.push({ src, alt: label || `工具输出图片 ${index + 1}`, ...(document ? { documentPage: document } : {}), ...(fileVersion ? { documentFileVersion: fileVersion } : {}) })
+      images.push({ src, alt: label || t('conversation.s2.toolResult.outputImageAlt', { index: index + 1 }), ...(document ? { documentPage: document } : {}), ...(fileVersion ? { documentFileVersion: fileVersion } : {}) })
     }
-    return `[图片 ${index + 1}]`
+    return t('conversation.s2.toolResult.imagePlaceholder', { index: index + 1 })
   }
 
   const visit = (item: unknown, depth: number, label?: string, document?: ToolImageDocumentPage, fileVersion?: ToolResultImage['documentFileVersion']): unknown => {
-    if (++visits > 4096) { replacements++; return '[结果项过多，已省略]' }
-    if (depth > 32) { replacements++; return '[结果嵌套过深，已省略]' }
+    if (++visits > 4096) { replacements++; return t('conversation.s2.toolResult.tooManyItems') }
+    if (depth > 32) { replacements++; return t('conversation.s2.toolResult.nestedTooDeep') }
     if (typeof item === 'string') {
       const trimmed = item.trim()
       // 先解码媒体包装再套散文预算：64 KiB 截断会把 Base64 拦腰切断，
@@ -121,7 +121,7 @@ export function parseToolResult(value: unknown): ParsedToolResult {
       return item.replace(IMAGE_DATA_URL, candidate => image(candidate, label, document, fileVersion))
     }
     if (!item || typeof item !== 'object') return item
-    if (ancestors.has(item)) { replacements++; return '[循环引用]' }
+    if (ancestors.has(item)) { replacements++; return t('conversation.s2.toolResult.circularRef') }
     ancestors.add(item)
     try {
       if (Array.isArray(item)) return item.map(child => visit(child, depth + 1, label, document, fileVersion))
@@ -159,7 +159,7 @@ export function parseToolResult(value: unknown): ParsedToolResult {
           if (browserScreenshotOmission(child)) return [key, visit(child, depth + 1, nextLabel, nextDocument, nextVersion)]
           replacements++
           const background = viewportScreenshot(child)
-          return [key, background ? { ...background, dataUrl: '[页面截图，见位置示意图]' } : INVALID_IMAGE]
+          return [key, background ? { ...background, dataUrl: t('conversation.s2.toolResult.pageScreenshotRef') } : t('conversation.s2.toolResult.invalidImage')]
         }
         // Explicit image URL fields own the entire payload, including malformed wrapped data.
         // Splitting these on whitespace would leak the remaining Base64 into the result text.

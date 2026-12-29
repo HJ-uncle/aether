@@ -1,4 +1,5 @@
-import { useMemo, useState, useSyncExternalStore, type JSX, type ReactNode } from 'react'
+import { memo, useMemo, useState, useSyncExternalStore, type JSX, type ReactNode } from 'react'
+import { useT } from '@renderer/core/i18n'
 import { useApp } from '@renderer/core/app-context'
 import { toast } from '@renderer/core/toast'
 import type { EngineFileChange } from '@shared/ipc'
@@ -20,7 +21,7 @@ import {
   takeFileChangePreviewRows
 } from './file-change-preview'
 import {
-  DIFF_APPROXIMATION_HINT,
+  diffApproximationHint,
   computeLineDiff,
   diffForDeletedFile,
   diffForNewFile,
@@ -34,13 +35,14 @@ import {
  * 数据来自引擎 fileChange 帧（write_file/delete_file 前后的内容快照），
  * 内容过大/二进制时快照为空，退化为只展示元信息。
  */
-export function FileChangeCard({
+export const FileChangeCard = memo(function FileChangeCard({
   change,
   state,
   fileContext,
   onOpenFile,
   defaultOpen,
   memoryKey,
+  diffKey,
   embedded = false
 }: {
   change: EngineFileChange
@@ -49,9 +51,12 @@ export function FileChangeCard({
   onOpenFile?: (path: string) => void
   defaultOpen?: boolean
   memoryKey?: string
+  /** Optional stable viewport key for embedded live diffs. */
+  diffKey?: string
   /** A surrounding inspector already supplies the file title and controls. */
   embedded?: boolean
 }): JSX.Element {
+  const t = useT()
   const { engine } = useApp()
   const remoteReadOnly = engine.snapshot.mode === 'remote'
   /** 分批渲染差异片段，不把省略的未修改内容计入预览。 */
@@ -61,7 +66,7 @@ export function FileChangeCard({
   const collapsed = embedded ? false : manualCollapsed ?? (defaultOpen === undefined ? fileChangeInitiallyCollapsed(change) : !defaultOpen)
   const failed = state === 'error'
   const outcome = useSyncExternalStore(subscribeReverts, () => getRevertOutcome(change.id), () => getRevertOutcome(change.id))
-  const rollbackLabel = outcome ? revertStatusLabel[outcome.status] : change.status === 'reverted' ? '已撤回' : null
+  const rollbackLabel = outcome ? revertStatusLabel[outcome.status] : change.status === 'reverted' ? t('conversation.s1.fileChange.reverted') : null
 
   const isNew = sessionFileIsNew(change)
   const rows = useMemo(() => {
@@ -74,7 +79,7 @@ export function FileChangeCard({
 
   const stats = useMemo(() => rows === null ? null : diffStats(rows), [rows])
   const displayPath = change.displayPath || change.path
-  const title = change.kind === 'delete' ? '删除文件' : isNew ? '新建文件' : '编辑文件'
+  const title = change.kind === 'delete' ? t('conversation.s1.fileChange.deleteFile') : isNew ? t('conversation.s1.fileChange.createFile') : t('conversation.s1.fileChange.editFile')
 
   // 路径太长时只展示尾部两段（与参考样式一致），悬停看全路径
   const shortPath = useMemo(() => {
@@ -116,7 +121,7 @@ export function FileChangeCard({
         <button
           type="button"
           className="diff-card__path diff-card__path--link"
-          title={onOpenFile ? `查看文件 ${displayPath}` : remoteReadOnly ? `远端路径（尚未映射）：${displayPath}` : `在编辑器中打开 ${displayPath}`}
+          title={onOpenFile ? t('conversation.s1.fileChange.viewFile', { path: displayPath }) : remoteReadOnly ? t('conversation.s1.fileChange.remotePathUnmapped', { path: displayPath }) : t('conversation.s1.fileChange.openInEditor', { path: displayPath })}
           disabled={remoteReadOnly && !onOpenFile}
           onClick={(event) => {
             // 阻止冒泡到头部：点路径是打开文件，不是折叠卡片
@@ -126,17 +131,17 @@ export function FileChangeCard({
             if (onOpenFile) { onOpenFile(path); return }
             if (remoteReadOnly) return
             void openFileFromChat(path, fileContext).catch(error => {
-              toast.error(`打开文件失败：${error instanceof Error ? error.message : String(error)}`)
+              toast.error(t('conversation.s1.fileChange.openFailed', { reason: error instanceof Error ? error.message : String(error) }))
             })
           }}
         >
           {shortPath}
         </button>
         {stats === null ? (
-          <span className="diff-card__hint">内容未存档</span>
+          <span className="diff-card__hint">{t('conversation.s1.fileChange.contentNotArchived')}</span>
         ) : stats.added > 0 || stats.removed > 0 ? (
-          <span className="diff-card__stats" title={stats.approximate ? DIFF_APPROXIMATION_HINT : undefined}>
-            {stats.approximate ? <span className="diff-card__hint">估算</span> : null}
+          <span className="diff-card__stats" title={stats.approximate ? diffApproximationHint() : undefined}>
+            {stats.approximate ? <span className="diff-card__hint">{t('conversation.s1.fileChange.estimated')}</span> : null}
             {stats.added > 0 ? <span className="diff-card__add">{stats.approximate ? '≈' : ''}+{stats.added}</span> : null}
             {stats.removed > 0 ? <span className="diff-card__del">{stats.approximate ? '≈' : ''}-{stats.removed}</span> : null}
           </span>
@@ -145,29 +150,29 @@ export function FileChangeCard({
       </div>}
       {remoteReadOnly || rollbackLabel ? (
         <div className="diff-card__metadata">
-          {remoteReadOnly ? <span className="diff-card__hint">远端快照</span> : null}
+          {remoteReadOnly ? <span className="diff-card__hint">{t('conversation.s1.fileChange.remoteSnapshot')}</span> : null}
           {rollbackLabel ? <span className="diff-card__hint" title={outcome?.message}>{rollbackLabel}</span> : null}
         </div>
       ) : null}
 
       <FileChangePresence show={!collapsed} embedded={embedded}>{change.truncated ? (
         <div className="diff-card__body diff-card__body--empty">
-          此文件无法预览改动，也无法自动撤回。
+          {t('conversation.s1.fileChange.truncatedUnavailable')}
         </div>
       ) : rows === null ? (
-        <div className="diff-card__body diff-card__body--empty">文件历史记录不完整，无法查看改动。</div>
+        <div className="diff-card__body diff-card__body--empty">{t('conversation.s1.fileChange.incompleteHistory')}</div>
       ) : previewRows.length === 0 ? (
         <div className="diff-card__body diff-card__body--empty">
-          {change.kind === 'delete' ? '（删除空文件）' : isNew ? '（新建空文件）' : '（无文本差异）'}
+          {change.kind === 'delete' ? t('conversation.s1.fileChange.emptyDeleted') : isNew ? t('conversation.s1.fileChange.emptyCreated') : t('conversation.s1.fileChange.noTextDiff')}
         </div>
       ) : (
         <>
-          {embedded ? <VirtualFileChangeDiff key={change.id} rows={previewRows} language={language} displayPath={displayPath} /> : <>
-          <div className="diff-card__body" tabIndex={0} aria-label={`${displayPath} 文件差异`}>
+          {embedded ? <VirtualFileChangeDiff key={diffKey ?? change.id} rows={previewRows} language={language} displayPath={displayPath} /> : <>
+          <div className="diff-card__body" tabIndex={0} aria-label={t('conversation.s1.fileChange.diffAria', { path: displayPath })}>
             <div className="diff-card__lines">
               {visibleRows.map((row, index) => row.type === 'gap' ? (
                 <div key={index} className="diff-card__gap">
-                  <span>已省略 {row.count} 行未修改内容</span>
+                  <span>{t('conversation.s1.fileChange.omittedLines', { count: row.count })}</span>
                 </div>
               ) : (
                 <div key={index} className={`diff-row diff-row--${row.type}`}>
@@ -180,7 +185,7 @@ export function FileChangeCard({
                   <span className="diff-row__text">
                     {/* highlight.js 对源文本转义后生成着色 span，不注入模型提供的 HTML。 */}
                     <code dangerouslySetInnerHTML={{ __html: highlightedRows[index] }} />
-                    {row.noNewline ? <span className="diff-card__hint">（文件末尾无换行）</span> : null}
+                    {row.noNewline ? <span className="diff-card__hint">{t('conversation.s1.fileChange.noTrailingNewline')}</span> : null}
                   </span>
                 </div>
               ))}
@@ -188,7 +193,7 @@ export function FileChangeCard({
           </div>
           {hasMore ? (
             <button type="button" className="diff-card__more" onClick={() => setVisibleLimit(limit => limit + FILE_CHANGE_PREVIEW_ROWS)}>
-              展开更多差异
+              {t('conversation.s1.fileChange.expandMoreDiff')}
             </button>
           ) : null}
           </>}
@@ -196,7 +201,7 @@ export function FileChangeCard({
       )}</FileChangePresence>
     </div>
   )
-}
+})
 
 /** The embedded virtual diff must keep its direct flex parent and measured size. */
 function FileChangePresence({ show, embedded, children }: { show: boolean; embedded: boolean; children: ReactNode }): JSX.Element {

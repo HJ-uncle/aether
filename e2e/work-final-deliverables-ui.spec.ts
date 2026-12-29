@@ -645,7 +645,7 @@ test.describe.serial('Work 最终交付附件列表', () => {
       await app!.close(); app = undefined
       await launchDesktop()
       const navigation = page.getByRole('complementary', { name: '应用导航' })
-      await navigation.getByRole('button', { name: '工作台', exact: true }).click()
+      await navigation.getByRole('button', { name: '新任务', exact: true }).click()
       await navigation.getByRole('region', { name: '会话历史' }).getByRole('button', { name: title, exact: true }).click()
       const download = row('mp4').getByRole('button', { name: `下载 ${name}`, exact: true })
       await expect(download).toBeEnabled()

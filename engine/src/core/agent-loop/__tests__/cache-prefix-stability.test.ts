@@ -10,7 +10,15 @@ import { clearFoldedTurnContextCacheForTests, ReActStrategy } from '../react.js'
 import { workspaceManager } from '../../../workspace/index.js'
 import { clearSecurityMode, setSecurityMode } from '../../../security/policy-engine.js'
 
-vi.mock('../../../storage/todo/index.js', () => ({ TodoStore: class { async list() { return [] } } }))
+const mockPlanState: { current?: () => Promise<{ revision: number; plan: Array<{ id: string; step: string; status: string }> }> } = {}
+vi.mock('../../../storage/todo/index.js', () => ({
+  TodoStore: class {
+    async list() { return [] }
+    async getPlan() {
+      return mockPlanState.current ? mockPlanState.current() : { revision: 0, plan: [] }
+    }
+  },
+}))
 vi.mock('../../../storage/results/index.js', () => ({
   finalResults: {
     stalePaths: async () => [],
@@ -21,8 +29,11 @@ vi.mock('../../../storage/results/index.js', () => ({
 }))
 
 afterEach(() => {
+  mockPlanState.current = undefined
   clearFoldedTurnContextCacheForTests()
   clearSecurityMode('prefix-stability', 'session-fold-context')
+  clearSecurityMode('prefix-stability', 'session-plan-cache')
+  clearSecurityMode('prefix-stability', 'session-load-tools')
   vi.useRealTimers()
   vi.restoreAllMocks()
   vi.unstubAllEnvs()
@@ -33,7 +44,7 @@ describe('Main Agent cache prefix stability (Plan 1)', () => {
   it('keeps systemPrompt byte-identical when load_tools dynamically loads deferred tools', async () => {
     vi.stubEnv('ENABLE_LONG_TERM_MEMORY', 'false')
     const persisted: Message[] = []
-    const requests: Array<{ systemPrompt?: string; toolNames: string[] }> = []
+    const requests: Array<{ systemPrompt?: string; requestContext?: string; toolNames: string[] }> = []
     const registry = new ToolRegistry()
     const readTool: Tool = trustBuiltinTool({
       name: 'read_file',
@@ -62,9 +73,13 @@ describe('Main Agent cache prefix stability (Plan 1)', () => {
       memoryScopes: [],
       tools: registry,
       history: {
-        append: vi.fn(async (message: Message) => { persisted.push(message); return message.id ?? 'saved' }),
-        getHistory: async () => [...persisted],
-        getFullHistory: async () => [...persisted],
+        append: vi.fn(async (message: Message) => {
+          const id = message.id ?? `msg-${persisted.length + 1}`
+          persisted.push({ ...message, id })
+          return id
+        }),
+        getHistory: async () => persisted.map(m => ({ ...m })),
+        getFullHistory: async () => persisted.map(m => ({ ...m })),
         getRawTokenCount: async () => 0,
       },
       logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
@@ -80,6 +95,7 @@ describe('Main Agent cache prefix stability (Plan 1)', () => {
         step++
         requests.push({
           systemPrompt: options?.systemPrompt,
+          requestContext: options?.requestContext,
           toolNames: (options?.tools ?? []).map(t => t.name),
         })
         if (step === 1) {
@@ -97,6 +113,10 @@ describe('Main Agent cache prefix stability (Plan 1)', () => {
     expect(requests[1].toolNames.slice(0, requests[0].toolNames.length)).toEqual(requests[0].toolNames)
     expect(requests[1].toolNames.at(-1)).toBe('office_document')
     expect(requests[1].systemPrompt).toBe(requests[0].systemPrompt)
+    // Deferred tool loading must not trigger a persistent trailing runtime-context message
+    // (offered schemas already travel in `tools` and the `load_tools` receipt).
+    expect(requests[0].requestContext).toBeUndefined()
+    expect(requests[1].requestContext).toBeUndefined()
   })
 
   it('steps microCompactToolResults through [10, 4, 2] until reaching headroom target', async () => {
@@ -296,5 +316,119 @@ describe('Main Agent cache prefix stability (Plan 1)', () => {
     expect(captured[3].options.requestContext).toContain('/changed-project')
     expect(captured[3].messages.slice(0, captured[2].messages.length)).toEqual(captured[2].messages)
     expect(JSON.stringify(persisted)).not.toContain('[Turn runtime context]')
+  })
+
+  it('omits trailing plan requestContext when latest plan_update receipt is intact, and restores it after compaction or external revision', async () => {
+    vi.stubEnv('ENABLE_LONG_TERM_MEMORY', 'false')
+    vi.spyOn(workspaceManager, 'getPaths').mockReturnValue(['/plan-project'])
+    setSecurityMode('prefix-stability', 'session-plan-cache', 'safe')
+
+    let savedPlan: { revision: number; plan: Array<{ id: string; step: string; status: string }> } = { revision: 0, plan: [] }
+    mockPlanState.current = async () => savedPlan
+
+    const persisted: Message[] = []
+    const captured: Array<{ messages: Message[]; options: LLMAdapterOptions }> = []
+    const registry = new ToolRegistry()
+    registry.register(trustBuiltinTool({
+      name: 'plan_update',
+      description: 'Update session plan.',
+      parameters: { type: 'object' },
+      execute: async () => {
+        savedPlan = {
+          revision: 1,
+          plan: [{ id: 'step-1', step: 'Verify cache stability', status: 'in_progress' }],
+        }
+        return {
+          success: true,
+          output: JSON.stringify(savedPlan),
+          metadata: { internalControl: 'plan', planRevision: savedPlan.revision },
+        }
+      },
+    }, 'readonly'))
+    registry.register(trustBuiltinTool({
+      name: 'read_file',
+      description: 'Read a file.',
+      parameters: { type: 'object' },
+      execute: async (args: any) => {
+        if (args?.mode === 'clear-plan-receipt') {
+          // Simulate microCompactToolResults replacing an older plan_update tool receipt body with placeholder
+          for (const m of persisted) {
+            if (m.role === 'tool' && m.metadata?.internalControl === 'plan') {
+              m.content = '[Old tool result cleared to save context]'
+            }
+          }
+        } else if (args?.mode === 'external-plan-update') {
+          savedPlan = {
+            revision: 2,
+            plan: [{ id: 'step-1', step: 'Verify cache stability', status: 'in_progress' }, { id: 'step-2', step: 'External step', status: 'pending' }],
+          }
+        }
+        return { success: true, output: 'ok' }
+      },
+    }, 'readonly'))
+
+    let msgSeq = 0
+    const ctx = {
+      tenantId: 'prefix-stability',
+      sessionId: 'session-plan-cache',
+      rootRunId: 'run-plan-1',
+      turnId: 'turn-plan-1',
+      toolProfile: 'general',
+      tokenBudget: 200_000,
+      workspaceDir: '/plan-project',
+      memoryScopes: [],
+      tools: registry,
+      history: {
+        append: vi.fn(async (message: Message) => {
+          const id = message.id ?? `msg-${++msgSeq}`
+          persisted.push({ ...message, id })
+          return id
+        }),
+        getHistory: async () => persisted.map(m => ({ ...m })),
+        getFullHistory: async () => persisted.map(m => ({ ...m })),
+        getRawTokenCount: async () => 0,
+      },
+      logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    } as unknown as AgentContext
+
+    let step = 0
+    const llm: LLMAdapter = {
+      model: 'scripted',
+      provider: 'scripted',
+      countTokens: () => 0,
+      complete: vi.fn(),
+      stream: async function* (messages, options) {
+        captured.push({ messages: structuredClone(messages), options: options! })
+        step++
+        if (step === 1) {
+          yield { done: true, toolCalls: [{ index: 0, id: 'tc-plan', name: 'plan_update', args: '{}' }] }
+        } else if (step === 2) {
+          yield { done: true, toolCalls: [{ index: 0, id: 'tc-read-1', name: 'read_file', args: '{}' }] }
+        } else if (step === 3) {
+          yield { done: true, toolCalls: [{ index: 0, id: 'tc-read-2', name: 'read_file', args: '{"mode":"clear-plan-receipt"}' }] }
+        } else if (step === 4) {
+          yield { done: true, toolCalls: [{ index: 0, id: 'tc-read-3', name: 'read_file', args: '{"mode":"external-plan-update"}' }] }
+        } else {
+          yield { done: true, content: 'All checked.' }
+        }
+      },
+    }
+
+    for await (const _frame of new ReActStrategy(llm, { maxIterations: 8, systemPrompt: 'Static system.' }).run('Track and verify.', ctx)) { /* consume */ }
+
+    expect(captured).toHaveLength(5)
+    // Step 1: initial request (no plan yet) -> no trailing requestContext
+    expect(captured[0].options.requestContext).toBeUndefined()
+    // Step 2 & Step 3: plan_update created rev 1 and its intact receipt is in model history -> no trailing requestContext
+    expect(captured[1].options.requestContext).toBeUndefined()
+    expect(captured[2].options.requestContext).toBeUndefined()
+    expect(captured[1].messages.slice(0, captured[0].messages.length)).toEqual(captured[0].messages)
+    expect(captured[2].messages.slice(0, captured[1].messages.length)).toEqual(captured[1].messages)
+    // Step 4: plan_update receipt was cleared by microCompact -> automatically re-injects rev 1 plan in requestContext
+    expect(captured[3].options.requestContext).toContain('Verify cache stability')
+    expect(captured[3].options.requestContext).toContain('"revision":1')
+    // Step 5: external update bumped revision to 2 -> automatically re-injects rev 2 plan in requestContext
+    expect(captured[4].options.requestContext).toContain('External step')
+    expect(captured[4].options.requestContext).toContain('"revision":2')
   })
 })

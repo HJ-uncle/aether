@@ -4,6 +4,7 @@ import { flushSync } from 'react-dom'
 import { Icon } from '@renderer/ui/icons'
 import { IconButton, Spinner } from '@renderer/ui/ui-primitives'
 import { useApp } from '@renderer/core/app-context'
+import { useT } from '@renderer/core/i18n'
 import { isMacPlatform } from '@renderer/core/platform/platform'
 import { resolveAudioTranscriptionDelegate } from '@renderer/core/engine/image-delegate'
 import { transcribeAudioViaMediaJob } from '@renderer/core/engine/media'
@@ -196,6 +197,7 @@ function ComposerView({
   onContinue?: () => Promise<void>
   insertQuoteRef?: MutableRefObject<((quotedMarkdown: string) => void) | null>
 }): JSX.Element {
+  const t = useT()
   const filesRef = useRef<HTMLInputElement>(null)
   const addingFilesRef = useRef(false)
   const addingFilesTokenRef = useRef(0)
@@ -292,7 +294,7 @@ function ComposerView({
   const materialCatalogue = useMaterialCatalogue(materialTarget, mentionQuery !== null || Boolean(activeMaterialPage))
   const [addingMaterial, setAddingMaterial] = useState(false)
   useEffect(() => { if (materialPage && !activeMaterialPage) setMaterialPage(null) }, [materialPage, activeMaterialPage])
-  const materialUnavailable = !controller.ready ? '连接恢复后可打开共享素材库。' : controller.workspaceSelectionBusy || (!home && controller.activeTask && !controller.historyReady) ? '正在确认会话与工作区，请稍后重试。' : NO_PROJECT
+  const materialUnavailable = !controller.ready ? t('composer.material.reconnect') : controller.workspaceSelectionBusy || (!home && controller.activeTask && !controller.historyReady) ? t('composer.material.confirming') : NO_PROJECT
   useEffect(() => {
     if (!materialTarget) return
     const stopCanvas = receiveCanvasMaterial(seed => {
@@ -426,7 +428,7 @@ function ComposerView({
       await recorder.cancel()
       setVoiceState('idle')
       setVoiceSeconds(0)
-      toast.info('未找到可用的音频转写（STT）模型，请先在模型设置中启用。')
+      toast.info(t('composer.voice.noSttModel'))
       return
     }
     setVoiceState('transcribing')
@@ -435,7 +437,7 @@ function ComposerView({
     try {
       const { file: wavFile, silent } = await recorder.stop()
       if (silent && !voiceLatestTextRef.current) {
-        toast.info('未检测到麦克风输入，请检查系统麦克风权限或录音设备。')
+        toast.info(t('composer.voice.noMicInput'))
         return
       }
       const sessionId = controller.activeTask?.id ?? controller.securitySessionId ?? 'voice-dictation-home'
@@ -450,7 +452,7 @@ function ComposerView({
       if (abort.signal.aborted || sessionToken !== voiceSessionIdRef.current) return
       const resolved = finalText || voiceLatestTextRef.current
       if (!resolved) {
-        toast.info('未识别到有效语音内容。')
+        toast.info(t('composer.voice.noSpeechRecognized'))
         return
       }
       voiceLatestTextRef.current = resolved
@@ -459,9 +461,9 @@ function ComposerView({
       if (!abort.signal.aborted) {
         if (voiceLatestTextRef.current && sessionToken === voiceSessionIdRef.current) {
           applyVoiceDraftText(voiceLatestTextRef.current, true)
-          toast.info('最终转写失败，已保留实时识别结果。')
+          toast.info(t('composer.voice.finalFailedKeptLive'))
         } else {
-          toast.error(cause instanceof Error ? cause.message : '语音转写失败，请重试。')
+          toast.error(cause instanceof Error ? cause.message : t('composer.voice.transcribeFailed'))
         }
       }
     } finally {
@@ -470,7 +472,7 @@ function ComposerView({
       setVoiceState('idle')
       setVoiceSeconds(0)
     }
-  }, [applyVoiceDraftText, clearVoiceTimers, controller.activeTask?.id, controller.securitySessionId, voiceSttModel])
+  }, [applyVoiceDraftText, clearVoiceTimers, controller.activeTask?.id, controller.securitySessionId, t, voiceSttModel])
   const toggleVoiceDictation = useCallback(async (): Promise<void> => {
     if (voiceState === 'transcribing') return
     if (voiceState === 'recording') {
@@ -478,7 +480,7 @@ function ComposerView({
       return
     }
     if (!voiceSttModel) {
-      toast.info('请先在模型设置中配置并启用音频转写（STT）模型。')
+      toast.info(t('composer.voice.configureSttFirst'))
       return
     }
     try {
@@ -508,21 +510,21 @@ function ComposerView({
         void pollRealtimeVoice(sessionToken)
       }, VOICE_REALTIME_POLL_INTERVAL_MS)
     } catch (cause) {
-      toast.error(cause instanceof Error ? cause.message : '无法启动麦克风录音，请检查系统麦克风权限。')
+      toast.error(cause instanceof Error ? cause.message : t('composer.voice.startFailed'))
     }
-  }, [clearVoiceTimers, finishVoiceDictation, pollRealtimeVoice, voiceState, voiceSttModel])
+  }, [clearVoiceTimers, finishVoiceDictation, pollRealtimeVoice, t, voiceState, voiceSttModel])
   useEffect(() => {
     if (voiceState !== 'recording') return
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key === 'Escape') {
         event.preventDefault()
         cancelVoiceDictation(true)
-        toast.info('已取消语音录音。')
+        toast.info(t('composer.voice.cancelled'))
       }
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [cancelVoiceDictation, voiceState])
+  }, [cancelVoiceDictation, t, voiceState])
   const cancelVoiceDictationRef = useRef(cancelVoiceDictation)
   cancelVoiceDictationRef.current = cancelVoiceDictation
   useEffect(() => () => { cancelVoiceDictationRef.current(false) }, [historyScopeKey])
@@ -557,9 +559,9 @@ function ComposerView({
   const hasActiveUploads = controller.uploading || pendingUploads.some(item => item.status !== 'failed')
   const uploadBlocksSend = controller.uploading || hasPendingUploads
   const uploadSendBlockHint = hasFailedUploads
-    ? '存在上传失败的附件，请重试或移除后再发送。'
+    ? t('composer.attachments.failedExists')
     : hasActiveUploads
-      ? '附件正在上传，完成后可发送。'
+      ? t('composer.attachments.uploadingWaitSend')
       : ''
   const referencedAttachments = controller.attachmentsForMentions(draftState.mentions)
   const visibleDraftAttachments = suppressInitialDraft ? [] : controller.attachments
@@ -618,7 +620,7 @@ function ComposerView({
   const selectedToolkits = controller.resources.toolkits ?? []
   const toolkitChangePending = Boolean(taskActive && controller.resources.toolkits !== undefined &&
     !sameToolkits(selectedToolkits, controller.currentRun?.requestConfig?.toolkits))
-  const toolkitLimitation = toolkitChangePending ? '工具包变更将在下一轮生效，请选择排到下一轮。' : ''
+  const toolkitLimitation = toolkitChangePending ? t('composer.toolkit.nextTurnRequired') : ''
   const resourceChangePending = taskActive && sessionResourceFollowupChanges({
     skills: sessionResourceSelection(controller.resources, 'skills'),
     mcpServers: sessionResourceSelection(controller.resources, 'mcpServers'),
@@ -682,16 +684,16 @@ function ComposerView({
     return () => { current = false }
   }, [controller.ready, hasMediaModels, Boolean(mediaDraft), materialSource, Boolean(mediaModels.image)])
   const mediaSupported = controller.ready && mediaCapability?.epoch === materialSource && mediaCapability.supported
-  const mediaLimitation = mediaDraft && immediateIntent ? '本轮媒体参数只能用于新一轮，请选择排到下一轮或清空参数。' : ''
+  const mediaLimitation = mediaDraft && immediateIntent ? t('composer.media.paramsOnlyNewTurn') : ''
   const mediaIssue = mediaLimitation || (directMediaMode ? mediaTurnDraftIssue(mediaDraft, mediaModels, true) : mediaDraft ?
     (!mediaSupported ? MEDIA_TURN_UNAVAILABLE : mediaTurnDraftIssue(mediaDraft, mediaModels)) : '')
   const directDraftIssue = directMediaMode ? [
-    draftState.mentions.length ? '直接媒体生成不支持 @ 引用、Agent 或工具包。请先移除这些引用，或切换到对话模型；草稿已保留。' : '',
+    draftState.mentions.length ? t('composer.media.directNoMentions') : '',
     hasPendingUploads || draftAttachments(controller.attachments, controller.sources, draftState.mentions, imageEditBase).length
-      ? '直接媒体生成不支持附件。请先移除附件，或切换到对话模型；草稿已保留。' : '',
-    imageEditBase !== undefined || controller.imageEditBasePending ? '直接媒体生成不支持图像编辑底图。请先解除底图，或切换到对话模型；草稿已保留。' : '',
+      ? t('composer.media.directNoFiles') : '',
+    imageEditBase !== undefined || controller.imageEditBasePending ? t('composer.media.directNoBaseImage') : '',
     selectedToolkits.length || controller.resources.skills.length || controller.resources.mcpServers.length || controller.resources.knowledgeBases.length
-      ? '直接媒体生成不支持工具包、技能、MCP 或知识库。请清除资源选择，或切换到对话模型；草稿已保留。' : ''
+      ? t('composer.media.directNoResources') : ''
   ].find(Boolean) ?? '' : ''
   const draftIssue = directDraftIssue
   const invalidBase = imageEditBase !== undefined && !baseReference
@@ -699,8 +701,8 @@ function ComposerView({
   const imageDraftIssue = invalidBase ? INVALID_IMAGE_EDIT_BASE :
     (imageMode ? imageDraftProblem(referencedAttachments, draftState.mentions.some(mention =>
       !isDraftImageReference(mention, referencedAttachments))) : '') ||
-    ((imageMode && referencedAttachments.length || imageEditBase) && !imageDraftHasPrompt(draft, draftState.mentions) ? '描述希望怎样修改或组合参考图。' : '') ||
-    (materialNeedsPrompt ? '请补充说明本轮希望如何使用所选素材。' : '')
+    ((imageMode && referencedAttachments.length || imageEditBase) && !imageDraftHasPrompt(draft, draftState.mentions) ? t('composer.media.describeRefEdit') : '') ||
+    (materialNeedsPrompt ? t('composer.media.describeMaterialUsage') : '')
   const hasQuote = quotedSnippets.length > 0
   const hasStashableDraft = hasStashableDraftContent({
     text: draftState.text,
@@ -718,25 +720,25 @@ function ComposerView({
       (queueIntent ? queuingDraft : sendingDraft && !taskActive) || (immediateIntent
         ? controller.loading || !controller.historyReady || !rootAccepting || Boolean(toolkitLimitation || rootFollowupLimitation(mentionsRef.current, referencedAttachments, resourceChangePending, rootFollowup.attachmentsSupported))
         : queueIntent ? queueBusy : taskActive || busy) || !controller.ready || (!hasPrompt && !hasQuote && !referencedAttachments.length)
-  const offlineHint = !controller.ready ? '暂时无法发送，草稿会保留。' : ''
+  const offlineHint = !controller.ready ? t('composer.status.cannotSendNow') : ''
   const sendDisabledHint = sendDisabled && (hasPrompt || hasQuote || referencedAttachments.length)
     ? imageDraftIssue
       || mediaIssue
       || draftIssue
-      || (controller.workspaceSelectionBusy ? '正在切换工作区，请稍候。' : '')
+      || (controller.workspaceSelectionBusy ? t('composer.status.switchingWorkspace') : '')
       || offlineHint
-      || (controller.stopping ? '正在停止当前任务，请稍候。' : '')
-      || (resolvingReference ? '正在读取引用内容，请稍候。' : '')
-      || (controller.loading || !controller.historyReady ? '正在读取会话，完成后可发送。' : '')
-      || (immediateIntent && rootFollowup.busy ? '正在发送补充，请稍候。' : '')
-      || (queueIntent && queuingDraft ? '正在加入下一轮队列，请稍候。' : '')
-      || (!queueIntent && sendingDraft && !taskActive ? '正在发送，请稍候。' : '')
-      || (queueIntent && controller.restartPending ? '正在重启任务，请稍候。' : '')
-      || (queueIntent && controller.nextTurnQueue.saving ? '正在保存队列，请稍候。' : '')
-      || (queueIntent && !controller.nextTurnQueue.ready ? '队列正在同步，请稍候。' : '')
-      || (controller.messageActionBusy ? '正在处理上一条操作，请稍候。' : '')
-      || (awaitingAnswer ? '请先处理上方确认，草稿已保留。' : '')
-      || (!immediateIntent && !queueIntent && (taskActive || controller.streaming) ? '当前任务正在运行，请稍候。' : '')
+      || (controller.stopping ? t('composer.status.stoppingTask') : '')
+      || (resolvingReference ? t('composer.status.readingRef') : '')
+      || (controller.loading || !controller.historyReady ? t('composer.status.loadingSession') : '')
+      || (immediateIntent && rootFollowup.busy ? t('composer.status.sendingFollowup') : '')
+      || (queueIntent && queuingDraft ? t('composer.status.queueingNextTurn') : '')
+      || (!queueIntent && sendingDraft && !taskActive ? t('composer.status.sending') : '')
+      || (queueIntent && controller.restartPending ? t('composer.status.restartingTask') : '')
+      || (queueIntent && controller.nextTurnQueue.saving ? t('composer.status.savingQueue') : '')
+      || (queueIntent && !controller.nextTurnQueue.ready ? t('composer.status.syncingQueue') : '')
+      || (controller.messageActionBusy ? t('composer.status.handlingPrevious') : '')
+      || (awaitingAnswer ? t('composer.status.handleConfirmationFirst') : '')
+      || (!immediateIntent && !queueIntent && (taskActive || controller.streaming) ? t('composer.status.taskRunning') : '')
     : ''
   const imageChoices = imageMode && mentionQuery !== null ? [
     ...currentAttachmentReferences.filter(reference => reference.file.type.startsWith('image/')),
@@ -746,11 +748,11 @@ function ComposerView({
     inputRef.current?.closeCompletion()
     setMentionQuery(null); setResourceQuery(null)
   }, [imageMode, directMediaMode])
-  const fileQueueBlockReason = !controller.ready ? '连接恢复后可添加附件，草稿会保留。' : ''
+  const fileQueueBlockReason = !controller.ready ? t('composer.attachments.reconnectToAdd') : ''
   const canQueueFiles = !fileQueueBlockReason && !directMediaMode
   const attachmentBlockReason = fileQueueBlockReason
-    || (!controller.historyReady ? '正在读取会话附件，读取完成后可添加。'
-      : controller.loading || controller.workspaceSelectionBusy ? '正在确认会话与工作区，请稍后添加附件。'
+    || (!controller.historyReady ? t('composer.attachments.loadingSession')
+      : controller.loading || controller.workspaceSelectionBusy ? t('composer.attachments.confirmingWorkspace')
       : '')
   const canAddFiles = !attachmentBlockReason && !directMediaMode
   const attachmentForcesNextTurn = rootFollowupAttachmentRequiresNextTurn([], rootFollowup.attachmentsSupported, isRemoteEngine())
@@ -770,17 +772,17 @@ function ComposerView({
     }
   }, [hasRemoteAttachment, queueIntent, rootFollowup.setDelivery, taskActive])
   const materialProblem = (images: readonly MaterialMedia[]): string => !materialTarget ? materialUnavailable :
-    !canAddFiles ? attachmentBlockReason || '直接媒体生成不支持附件，请切换到对话或图像模型。' :
+    !canAddFiles ? attachmentBlockReason || t('composer.attachments.directMediaUnsupported') :
     imageMode ? imageDraftProblem([...referencedAttachments, ...images.map(image => ({ type: image.mime, size: image.size }))], false) : ''
   const addMaterial = async (scope: MaterialScope, card: MaterialCard, ids: readonly string[], query?: MaterialQuery): Promise<void> => {
     const target = materialTarget
-    if (!target || target !== materialTargetRef.current || scope !== materialCatalogue.libraries?.[scope.library].scope) throw new Error('素材库或当前会话已变化，请重新选择。')
+    if (!target || target !== materialTargetRef.current || scope !== materialCatalogue.libraries?.[scope.library].scope) throw new Error(t('composer.material.changedReselect'))
     const problem = materialProblem(ids.flatMap(id => card.images.find(image => image.id === id) ?? []))
     if (problem) throw new Error(problem)
     const lockToken = beginAddingFiles(); setAddingMaterial(true)
     try {
       await verifyMaterialTarget(target, scope)
-      if (target !== materialTargetRef.current) throw new Error('会话已变化，请重新选择素材。')
+      if (target !== materialTargetRef.current) throw new Error(t('composer.material.sessionChanged'))
       const files = await controller.addProjectMaterial(scope, card.id, card.version, ids)
       assertMaterialTarget(target)
       if (target !== materialTargetRef.current || !files.length) return
@@ -790,15 +792,15 @@ function ComposerView({
         flushSync(() => setMaterialPage(null))
         if (target !== materialTargetRef.current || !sameMaterialTarget(target, currentMaterialTarget(target.source, target.sessionId))) return
         if (query.text !== draftLiveRef.current || query.revision !== draftRevisionRef.current || !completeMaterialQuery(inputRef.current, composerRef.current, query, files[0]))
-          toast.info('参考图已加入；输入位置已变化，保留了当前草稿。')
+          toast.info(t('composer.material.addedCursorMoved'))
       } else setMaterialPage(null)
-      toast.success(`已加入「${card.name}」v${card.version} 的 ${files.length} 张参考图`)
+      toast.success(t('composer.material.addedToast', { name: card.name, version: card.version, count: files.length }))
     } finally { releaseAddingFiles(lockToken); setAddingMaterial(false) }
   }
   const selectMaterial = ({ scope, card }: MaterialChoice): void => {
     if (mentionQuery === null || !materialTarget || card.archived || addingFilesRef.current) return
     const query = captureMaterialQuery(composerRef.current, mentionQuery, draftLiveRef.current, draftRevisionRef.current)
-    if (!query) { toast.info('输入位置已变化，请重新输入 @ 并选择素材。'); return }
+    if (!query) { toast.info(t('composer.material.cursorMovedReopen')); return }
     inputRef.current?.closeCompletion()
     void addMaterial(scope, card, [card.defaultImageId], query).catch(error => {
       if (materialTargetRef.current === materialTarget) toast.error(materialError(error))
@@ -808,14 +810,14 @@ function ComposerView({
   const addFiles = (files: File[]): void => {
     if (!files.length) return
     uploadSend.cancel()
-    if (directMediaMode) { toast.info('直接媒体生成不支持附件，请切换到对话或图像模型。'); return }
+    if (directMediaMode) { toast.info(t('composer.attachments.directMediaUnsupported')); return }
     if (imageMode) {
       const activePendingFiles = pendingUploads.filter(item => item.status !== 'failed').map(item => item.file)
       const problem = imageDraftProblem([...referencedAttachments, ...activePendingFiles, ...files], false)
       if (problem) { toast.info(problem); return }
     }
     if (!canQueueFiles) {
-      toast.info(fileQueueBlockReason || '当前暂不可添加附件，请稍候。')
+      toast.info(fileQueueBlockReason || t('composer.attachments.cannotAddNow'))
       return
     }
     selectAttachmentDelivery()
@@ -861,7 +863,7 @@ function ComposerView({
           : controller.send(original.text, original.mentions)
         ).catch((cause: unknown) => {
           reportError(cause)
-          toast.error('未能确认提交。请检查会话状态及工作区后再试。')
+          toast.error(t('composer.status.submitUnconfirmed'))
         }).finally(() => {
           if (shouldQueue) setQueuingDraft(false)
           else setSendingDraft(false)
@@ -876,16 +878,16 @@ function ComposerView({
       flushSessionDrafts(controller.draftSource)
     })
   }
-  const currentFollowupHint = !hasPrompt && !referencedAttachments.length ? (uploadSendBlockHint || '输入文字后，按 Enter 或发送按钮补充当前任务；切到「排到下一轮」可更换模型。')
-    : controller.pendingInitialStart ? '首条消息正在发送，可继续编辑；发送后再补充。'
-    : controller.stopping ? '正在停止当前任务，请稍候。'
-    : rootFollowup.busy ? '正在发送补充，请稍候。'
+  const currentFollowupHint = !hasPrompt && !referencedAttachments.length ? (uploadSendBlockHint || t('composer.hint.followupGuide'))
+    : controller.pendingInitialStart ? t('composer.hint.firstMessageSending')
+    : controller.stopping ? t('composer.status.stoppingTask')
+    : rootFollowup.busy ? t('composer.status.sendingFollowup')
     : uploadSendBlockHint ? uploadSendBlockHint
-    : controller.loading || !controller.historyReady ? '正在读取会话，完成后可发送。'
-    : !controller.ready ? '连接恢复后可发送，草稿会保留。' : ''
+    : controller.loading || !controller.historyReady ? t('composer.status.loadingSession')
+    : !controller.ready ? t('composer.status.reconnectToSend') : ''
   const stashCurrentDraft = (): void => {
     if (controller.uploading || addingFilesRef.current) {
-      toast.info('附件正在上传，完成后再暂存草稿。')
+      toast.info(t('composer.attachments.uploadingWaitStash'))
       return
     }
     const source = controller.draftSource
@@ -911,7 +913,7 @@ function ComposerView({
     })
     if (!cleared) {
       removeStashedDraft(source, taskId, saved.id)
-      toast.info('当前草稿暂不可暂存，原内容已保留。')
+      toast.info(t('composer.status.cannotStashNow'))
       return
     }
     inputRef.current?.setDraft('', [])
@@ -921,10 +923,10 @@ function ComposerView({
     setScopedQuotes(() => [])
     flushSessionDrafts(source)
     inputRef.current?.focus()
-    toast.info('已收进草稿列表', {
+    toast.info(t('composer.status.stashedToast'), {
       durationMs: 5000,
       action: {
-        label: '撤销',
+        label: t('composer.status.undo'),
         onClick: () => {
           const removed = removeStashedDraft(source, taskId, saved.id)
           if (!removed) return
@@ -973,7 +975,7 @@ function ComposerView({
     }
     if (imageDraftIssue || mediaIssue || draftIssue) { toast.info(imageDraftIssue || mediaIssue || draftIssue); return }
     if (uploadBlocksSend) {
-      toast.info(uploadSendBlockHint || '附件正在上传，完成后可发送。')
+      toast.info(uploadSendBlockHint || t('composer.attachments.uploadingWaitSend'))
       return
     }
     const canInvertDelivery = Boolean(options?.invertDelivery && taskActive && !currentDirectMedia && imageEditBase === undefined && !runningImage)
@@ -989,7 +991,7 @@ function ComposerView({
       if (effectiveImmediate) {
         const limitation = mediaLimitation || toolkitLimitation ||
           rootFollowupLimitation(mentionsRef.current, referencedAttachments, resourceChangePending, rootFollowup.attachmentsSupported) ||
-          (!rootAccepting ? '当前任务暂时不能接收补充，请选择排到下一轮；草稿已保留。' : '')
+          (!rootAccepting ? t('composer.status.cannotFollowupQueueInstead') : '')
         if (limitation) { toast.info(limitation); return }
         if (rootFollowup.busy || controller.loading || !controller.historyReady || controller.stopping || !controller.ready) return
       } else if (effectiveQueue && (queueBusy || controller.stopping || !controller.ready)) {
@@ -1055,10 +1057,10 @@ function ComposerView({
     }).catch((cause: unknown) => {
       if (cause instanceof UnavailableSessionModelError || cause instanceof UnavailableMediaDelegateError || cause instanceof ImageHostCapabilityError) toast.info(cause.message)
       else if (ipcErrorMessage(cause).includes('The private workspace root or its parent cannot be selected')) {
-        toast.info('这个目录用于存放会话，不能用作项目工作区。请选择项目文件夹，或清除工作区选择后再发送。草稿已保留。')
+        toast.info(t('composer.workspace.sessionDirDisallowed'))
       } else {
         reportError(cause)
-        toast.error('未能确认提交。请检查会话状态及工作区后再试。')
+        toast.error(t('composer.status.submitUnconfirmed'))
       }
     }).finally(() => {
       if (effectiveQueue) setQueuingDraft(false)
@@ -1070,14 +1072,14 @@ function ComposerView({
     if (action === 'submit' || action === 'composer.submit') {
       const button = composerRef.current?.querySelector<HTMLButtonElement>('[data-composer-submit]')
       const cannotSubmit = taskActive ? sendDisabled : !button || button.disabled
-      if (cannotSubmit || mentionQuery !== null || resourceQuery !== null || !taskActive && sendingDraft || queuingDraft) throw new Error('当前草稿尚不可发送，请先处理待确认事项或等待任务就绪。')
+      if (cannotSubmit || mentionQuery !== null || resourceQuery !== null || !taskActive && sendingDraft || queuingDraft) throw new Error(t('composer.status.draftNotReadyToSend'))
       submit(); return { dispatched: true }
     }
-    if (!['set', 'insert', 'composer.set', 'composer.insert'].includes(action)) throw new Error('输入框不支持此操作。')
-    if (typeof args.text !== 'string') throw new Error('请提供 text 字符串。')
-    if (controller.workspaceSelectionBusy || (!taskActive && sendingDraft) || queuingDraft) throw new Error('正在提交草稿，请稍后重试。')
+    if (!['set', 'insert', 'composer.set', 'composer.insert'].includes(action)) throw new Error(t('composer.status.inputOpUnsupported'))
+    if (typeof args.text !== 'string') throw new Error(t('composer.status.textRequired'))
+    if (controller.workspaceSelectionBusy || (!taskActive && sendingDraft) || queuingDraft) throw new Error(t('composer.status.submittingWait'))
     const next = preserveMentions(action.endsWith('insert') ? draftLiveRef.current + args.text : args.text, mentionsRef.current)
-    if (!controller.editDraft(next.text, next.mentions)) throw new Error('草稿无法更新，原内容已保留。')
+    if (!controller.editDraft(next.text, next.mentions)) throw new Error(t('composer.status.draftUpdateFailed'))
     inputRef.current?.setDraft(next.text, next.mentions)
     draftRevisionRef.current++; draftLiveRef.current = next.text; mentionsRef.current = next.mentions
     return { text: next.text, mentions: next.mentions }
@@ -1113,13 +1115,13 @@ function ComposerView({
     // sendingDraft stays true while controller.send awaits an active turn, even
     // though the composer remains editable for follow-up/queued messages.
     if (controller.workspaceSelectionBusy || (!taskActive && sendingDraft) || queuingDraft) {
-      return { ok: false, reason: '正在提交草稿或切换工作区，请稍候再插入。' }
+      return { ok: false, reason: t('composer.status.busyWaitInsert') }
     }
 
     if (shouldAttachPastedText(text) && !imageMode) {
-      if (directMediaMode) return { ok: false, reason: '直接媒体生成仅接受文字，不会添加引用或附件。' }
+      if (directMediaMode) return { ok: false, reason: t('composer.media.directTextOnly') }
       if (!canAddFiles || addingFilesRef.current) {
-        return { ok: false, reason: attachmentBlockReason || '附件正在添加，请稍候再插入。' }
+        return { ok: false, reason: attachmentBlockReason || t('composer.attachments.addingWaitInsert') }
       }
       uploadSend.cancel()
       selectAttachmentDelivery()
@@ -1132,11 +1134,11 @@ function ComposerView({
         selectAttachmentDelivery([file])
         const mention = attachmentMention(attachmentReferences([file])[0])
         if (!inputRef.current?.insertMention(mention)) {
-          toast.info('备忘录已保存到任务附件，可从附件中重新引用。')
+          toast.info(t('composer.attachments.noteSaved'))
         }
       }).catch(error => {
         if (source === getEngineSource() && taskLiveRef.current === taskId) {
-          toast.error(`备忘录未能保存：${ipcErrorMessage(error)}。已有草稿已保留，可重新插入或改用复制。`)
+          toast.error(t('composer.attachments.noteFailed', { reason: ipcErrorMessage(error) }))
         }
       }).finally(() => { releaseAddingFiles(lockToken) })
       return { ok: true }
@@ -1146,7 +1148,7 @@ function ComposerView({
     const previous = draftLiveRef.current
     const next = previous && !previous.endsWith('\n') ? `${previous}\n${text}` : previous + text
     const mentions = mentionsRef.current
-    if (!controller.editDraft(next, mentions)) return { ok: false, reason: '当前草稿暂不可编辑，请稍候重试。' }
+    if (!controller.editDraft(next, mentions)) return { ok: false, reason: t('composer.status.draftNotEditable') }
     uploadSend.cancel()
     draftRevisionRef.current++
     draftLiveRef.current = next
@@ -1248,11 +1250,11 @@ function ComposerView({
         controller.setDraft(next.text, next.mentions)
         inputRef.current?.setDraft(next.text, next.mentions)
         inputRef.current?.focus()
-        toast.success('已润色输入内容')
-      } else toast.info('润色结果与原文一致')
+        toast.success(t('composer.polish.done'))
+      } else toast.info(t('composer.polish.unchanged'))
     } catch (error) {
       if (requestSource === getEngineSource() && requestEpoch === polishEpoch.current)
-        toast.error(`AI 润色失败：${error instanceof Error ? error.message : '请稍后重试'}`)
+        toast.error(t('composer.polish.failed', { reason: error instanceof Error ? error.message : t('composer.polish.retryLater') }))
     } finally {
       if (requestEpoch === polishEpoch.current) setPolishing(false)
     }
@@ -1301,14 +1303,14 @@ function ComposerView({
         <div className="work-error" role="alert">
           <Icon name="alert-circle" size={15} />
           <span><ErrorText message={controller.actionError} /></span>
-          <IconButton icon="close" label="关闭错误提示" onClick={controller.clearError} />
+          <IconButton icon="close" label={t('composer.status.dismissError')} onClick={controller.clearError} />
         </div>
       ) : null}
       <ExtensionSlot location="composer.panel" context={extensionContext} />
       {uploadSend.waiting ? (
         <div className="pending-upload-card__status" data-testid="pending-upload-send">
-          <span role="status">附件准备好后将自动发送，编辑草稿会取消发送。</span>
-          <button type="button" className="pending-upload-card__btn" onClick={uploadSend.cancel}>取消发送</button>
+          <span role="status">{t('composer.status.autoSendBanner')}</span>
+          <button type="button" className="pending-upload-card__btn" onClick={uploadSend.cancel}>{t('composer.status.cancelSend')}</button>
         </div>
       ) : null}
       {home ? <DraftStashPanel controller={controller} canEnqueue={false} inline /> : null}
@@ -1354,19 +1356,19 @@ function ComposerView({
         ) : null}
         <div className={`work-composer__input-area${!imageMode && !directMediaMode ? ' work-composer__input-area--with-polish' : ''}`}>
         {quotedSnippets.length > 0 ? (
-          <div className="composer-quote-strip" role="list" aria-label="已引用内容">
+          <div className="composer-quote-strip" role="list" aria-label={t('composer.quote.sectionAria')}>
             {quotedSnippets.map((snippet, index) => (
               <div key={`${index}-${snippet.slice(0, 32)}`} className="composer-quote-chip" role="listitem" title={snippet}>
                 <span className="composer-quote-chip__icon" aria-hidden="true">
                   <Icon name="chat" size={12} />
                 </span>
-                <span className="composer-quote-chip__badge">引用</span>
+                <span className="composer-quote-chip__badge">{t('composer.quote.badge')}</span>
                 <span className="composer-quote-chip__preview">{quotePreviewLine(snippet)}</span>
                 <button
                   type="button"
                   className="composer-quote-chip__remove"
-                  aria-label="移除引用"
-                  title="移除引用"
+                  aria-label={t('composer.quote.remove')}
+                  title={t('composer.quote.remove')}
                   onClick={() => setScopedQuotes((prev) => prev.filter((_, i) => i !== index))}
                 >
                   <Icon name="close" size={12} />
@@ -1376,9 +1378,9 @@ function ComposerView({
           </div>
         ) : null}
         {(imageEditBase !== undefined || controller.imageEditBasePending) && <div className="work-attachments">
-          <span role="status">{controller.imageEditBasePending ? '正在读取所选底图…' :
-            baseReference ? `本轮底图：${baseReference.label} · ${baseReference.file.name}` : INVALID_IMAGE_EDIT_BASE}</span>
-          <button type="button" className="btn btn--xs" disabled={controller.workspaceSelectionBusy || controller.messageActionBusy} onClick={controller.clearImageEditBase}>解除底图</button>
+          <span role="status">{controller.imageEditBasePending ? t('composer.base.loading') :
+            baseReference ? t('composer.base.label', { label: baseReference.label, name: baseReference.file.name }) : INVALID_IMAGE_EDIT_BASE}</span>
+          <button type="button" className="btn btn--xs" disabled={controller.workspaceSelectionBusy || controller.messageActionBusy} onClick={controller.clearImageEditBase}>{t('composer.base.clear')}</button>
         </div>}
         {stripAttachmentReferences.length || pendingUploads.length ? (
           <div className="work-attachments">
@@ -1407,8 +1409,8 @@ function ComposerView({
             ) : null}
           </div>
         ) : null}
-        {materialTarget && currentAttachmentReferences.some(({ file }) => file.material) && <div className="material-receipts" aria-label="本轮素材">
-          {currentAttachmentReferences.map(({ id, label, file }) => file.material && <span key={id}>{file.material.name} · v{file.material.version} · 预计{label}{file.material.view ? ` · ${file.material.view}` : ''}</span>)}
+        {materialTarget && currentAttachmentReferences.some(({ file }) => file.material) && <div className="material-receipts" aria-label={t('composer.material.sectionTitle')}>
+          {currentAttachmentReferences.map(({ id, label, file }) => file.material && <span key={id}>{file.material.name} · v{file.material.version} {t('composer.material.estimatePrefix')}{label}{file.material.view ? ` · ${file.material.view}` : ''}</span>)}
         </div>}
           <ComposerInput
           ref={inputRef}
@@ -1418,15 +1420,15 @@ function ComposerView({
           clipboardAttachmentReferences={clipboardAttachmentReferences}
           attachmentRoot={controller.workspacePath ?? null}
           attachmentSessionId={controller.securitySessionId ?? undefined}
-          ariaLabel={home ? '任务目标' : '继续对话'}
+          ariaLabel={home ? t('composer.input.goalAria') : t('composer.input.continueAria')}
           baseClassName="work-chat__input"
           includeMentionClass={false}
           disabled={controller.workspaceSelectionBusy}
           placeholder={
-            directSlot === 'video' ? '描述想生成的视频…' : directSlot === 'audioTts' ? '输入要配音的文字…' : directSlot === 'audioMusic' ? '描述想生成的音乐…' :
-              imageMode ? referencedAttachments.length ? '想怎样修改这些图片？例如：把鱼换成乌龟，其他保持不变…' : '描述想生成的图片，或添加参考图进行修改…' : home
-                ? '想完成什么？/ 添加能力与知识，@ 引用文件与对象'
-                : '补充要求；/ 添加能力与知识，@ 引用文件与对象…'
+            directSlot === 'video' ? t('composer.placeholder.video') : directSlot === 'audioTts' ? t('composer.placeholder.tts') : directSlot === 'audioMusic' ? t('composer.placeholder.music') :
+              imageMode ? referencedAttachments.length ? t('composer.placeholder.imageEdit') : t('composer.placeholder.image') : home
+                ? t('composer.placeholder.home')
+                : t('composer.placeholder.followup')
           }
           onChange={(text, mentions) => {
             uploadSend.cancel()
@@ -1467,7 +1469,7 @@ function ComposerView({
                     }
                   })
                   .catch((cause) => {
-                    toast.error(`未能拉回排队消息：${ipcErrorMessage(cause)}`)
+                    toast.error(t('composer.status.pullQueuedFailed', { reason: ipcErrorMessage(cause) }))
                   })
                   .finally(() => {
                     pullingQueueRef.current = false
@@ -1495,7 +1497,7 @@ function ComposerView({
           onPasteClipboard={(snapshot, insertion) => {
             uploadSend.cancel()
             if (directMediaMode) {
-              toast.info('直接媒体生成仅接受文字，不会添加引用或附件。')
+              toast.info(t('composer.media.directTextOnly'))
               insertion.cancel()
               return true
             }
@@ -1512,7 +1514,7 @@ function ComposerView({
               }
             }
             if (!canAddFiles || addingFilesRef.current) {
-              toast.info(attachmentBlockReason || '附件正在添加，请稍候再粘贴。')
+              toast.info(attachmentBlockReason || t('composer.attachments.addingWaitPaste'))
               insertion.cancel()
               return true
             }
@@ -1528,13 +1530,13 @@ function ComposerView({
                 selectAttachmentDelivery(importedFiles)
                 const remapped = remapCrossSessionClipboard(snapshot.draft, imported, existingTargetFiles)
                 if (!remapped || !insertion.insertDraft(remapped)) {
-                  toast.info('附件已复制到当前会话，草稿位置已变化，可从附件中重新引用。')
+                  toast.info(t('composer.attachments.copiedDraftMoved'))
                 }
               })
               .catch(error => {
                 insertion.cancel()
                 if (source === getEngineSource() && taskLiveRef.current === taskId) {
-                  toast.error(`复制的附件未能粘贴到当前会话：${ipcErrorMessage(error)}。已有草稿已保留。`)
+                  toast.error(t('composer.attachments.pasteFailed', { reason: ipcErrorMessage(error) }))
                 }
               })
               .finally(() => { releaseAddingFiles(lockToken) })
@@ -1547,7 +1549,7 @@ function ComposerView({
             uploadSend.cancel()
             if (directMediaMode) {
               if (parseConversationLink(text.trim()) || shouldAttachPastedText(text)) {
-                toast.info('直接媒体生成仅接受文字，不会添加引用或附件。')
+                toast.info(t('composer.media.directTextOnly'))
                 insertion.cancel()
                 return true
               }
@@ -1556,7 +1558,7 @@ function ComposerView({
             if (imageMode) return false
             if (parseConversationLink(text.trim())) {
               if (!controller.ready || addingFilesRef.current) {
-                toast.info('请等待连接或附件读取完成后再粘贴会话链接。')
+                toast.info(t('composer.status.waitBeforePasteLink'))
                 insertion.cancel()
                 return true
               }
@@ -1566,7 +1568,7 @@ function ComposerView({
               void Promise.resolve().then(() => resolveConversationReference(text.trim())).then(({ mention, notice }) => {
                 if (source !== getEngineSource() || taskLiveRef.current !== taskId) { insertion.cancel(); return }
                 if (insertion.insertMention(mention)) toast.info(notice)
-                else toast.info('草稿位置已变化，请重新粘贴会话链接。')
+                else toast.info(t('composer.status.cursorMovedPasteLink'))
               }).catch(error => {
                 insertion.cancel()
                 if (source === getEngineSource() && taskLiveRef.current === taskId) toast.error(ipcErrorMessage(error))
@@ -1575,7 +1577,7 @@ function ComposerView({
             }
             if (!shouldAttachPastedText(text)) return false
             if (!canAddFiles || addingFilesRef.current) {
-              toast.info(attachmentBlockReason || '附件正在添加，请稍候再粘贴。')
+              toast.info(attachmentBlockReason || t('composer.attachments.addingWaitPaste'))
               insertion.cancel()
               return true
             }
@@ -1586,12 +1588,12 @@ function ComposerView({
               if (source !== getEngineSource() || taskLiveRef.current !== taskId) { insertion.cancel(); return }
               selectAttachmentDelivery([file])
               if (!insertion.insertMention({ source: 'file', origin: 'attachment', attachmentId: attachmentIdentity(file), path: file.path, displayText: file.name })) {
-                toast.info('原文已保存到任务附件，草稿已变化，可从附件中重新引用。')
+                toast.info(t('composer.attachments.pastedTextSaved'))
               }
             }).catch(error => {
               insertion.cancel()
               if (source === getEngineSource() && taskLiveRef.current === taskId)
-                toast.error(`粘贴的文本未能保存：${ipcErrorMessage(error)}。已有草稿已保留，可重新粘贴。`)
+                toast.error(t('composer.attachments.pastedTextFailed', { reason: ipcErrorMessage(error) }))
             }).finally(() => { releaseAddingFiles(lockToken) })
             return true
           }}
@@ -1610,7 +1612,7 @@ function ComposerView({
               hidden={!hasPrompt && !polishing}
               busy={polishing}
               disabled={!hasPrompt || !controller.ready || controller.workspaceSelectionBusy}
-              title={!controller.ready ? '连接恢复后可润色' : 'AI 润色'}
+              title={!controller.ready ? t('composer.polish.reconnectTitle') : t('composer.polish.label')}
               onClick={() => void polish()}
             />
           ) : null}
@@ -1649,8 +1651,8 @@ function ComposerView({
                   <button
                     type="button"
                     className="chat__icon-btn work-attach-button"
-                    aria-label={imageMode ? '添加参考图' : '添加附件'}
-                    title={imageMode ? '添加参考图（最多 4 张）' : taskActive && attachmentForcesNextTurn ? '添加附件（将排到下一轮）' : '添加附件'}
+                    aria-label={imageMode ? t('composer.attachments.addRefImage') : t('composer.attachments.addFile')}
+                    title={imageMode ? t('composer.attachments.addRefImageTitle') : taskActive && attachmentForcesNextTurn ? t('composer.attachments.addFileNextTurnTitle') : t('composer.attachments.addFile')}
                     onClick={() => filesRef.current?.click()}
                     disabled={!canQueueFiles}
                     aria-busy={controller.uploading}
@@ -1691,10 +1693,10 @@ function ComposerView({
                 <button
                   type="button"
                   className={`chat__toolbar-btn composer-voice-btn${voiceState === 'recording' ? ' composer-voice-btn--recording' : ''}`}
-                  aria-label={voiceState === 'recording' ? '停止录音并转写' : voiceState === 'transcribing' ? '正在转写语音' : '语音输入'}
+                  aria-label={voiceState === 'recording' ? t('composer.voice.stopAndTranscribe') : voiceState === 'transcribing' ? t('composer.voice.transcribing') : t('composer.voice.inputLabel')}
                   aria-pressed={voiceState === 'recording'}
                   aria-busy={voiceState === 'transcribing'}
-                  title={voiceState === 'recording' ? `正在录音 ${formatRecordingDuration(voiceSeconds)}（点击结束并转写，Esc 取消）` : voiceState === 'transcribing' ? '正在转写语音…' : `语音输入（${voiceSttModel.displayName || voiceSttModel.modelId}）`}
+                  title={voiceState === 'recording' ? t('composer.voice.recordingTitle', { duration: formatRecordingDuration(voiceSeconds) }) : voiceState === 'transcribing' ? t('composer.voice.transcribingEllipsis') : t('composer.voice.inputWithModel', { model: voiceSttModel.displayName || voiceSttModel.modelId })}
                   disabled={voiceState === 'transcribing' || !controller.ready}
                   onClick={() => void toggleVoiceDictation()}
                 >
@@ -1723,7 +1725,7 @@ function ComposerView({
               <ModelPicker
                 active={true}
                 scopeKey={controller.mediaScopeKey}
-                ariaLabel="使用的模型"
+                ariaLabel={t('composer.input.modelAria')}
                 thinkingPanel={!imageMode && !directMediaMode && !immediateIntent ? (() => {
                   const targetModelId = (queueIntent ? controller.nextQueueModelId : controller.modelId) || controller.defaultModelId
                   return (
@@ -1747,7 +1749,7 @@ function ComposerView({
                   controller.loading ||
                   (!queueIntent && ['running', 'waiting'].includes(controller.activeTask?.status ?? ''))
                 }
-                disabledReason={immediateIntent ? '立即补充沿用当前模型；切到「排到下一轮」可更换模型' : undefined}
+                disabledReason={immediateIntent ? t('composer.input.followupModelNote') : undefined}
                 onManage={() => openAppSettings('models')}
               />
               {showDeliverySelector ? (
@@ -1760,9 +1762,9 @@ function ComposerView({
               {taskActive ? hasDraft || (draftIntent && hasStashableDraft) ? <ComposerSend
                 className="work-send"
                 draftMode={draftIntent}
-                label={draftIntent ? '暂存草稿' : immediateIntent ? '立即补充' : '排到下一轮'}
+                label={draftIntent ? t('composer.action.stash') : immediateIntent ? t('composer.action.followup') : t('composer.action.nextTurn')}
                 loading={!draftIntent && rootFollowup.busy}
-                loadingLabel="正在补充当前任务…"
+                loadingLabel={t('composer.status.followupRunning')}
                 onClick={() => submit()}
                 disabled={sendDisabled}
               /> : <ComposerStop loading={controller.stopping} disabled={!controller.ready}
@@ -1771,12 +1773,12 @@ function ComposerView({
                 disabled={!controller.ready || !controller.historyReady || controller.messageActionBusy || controller.workspaceSelectionBusy}
                 loading={continuation?.restart?.busy}
                 unconfirmed={continuation?.restart?.status === 'unconfirmed'}
-                onClick={() => { if (onContinue) void onContinue().catch(error => toast.error(error instanceof Error ? error.message : '任务未能继续，请重试。')) }} /> : <ComposerSend
+                onClick={() => { if (onContinue) void onContinue().catch(error => toast.error(error instanceof Error ? error.message : t('composer.status.continueFailed'))) }} /> : <ComposerSend
                 className="work-send"
                 draftMode={draftIntent}
-                label={draftIntent ? '暂存草稿' : immediateIntent ? '立即补充' : queueIntent ? '排到下一轮' : directSlot === 'video' ? '生成视频' : directSlot === 'audioTts' ? '生成配音' : directSlot === 'audioMusic' ? '生成音乐' : imageMode ? referencedAttachments.length ? '按参考图生成' : '生成图片' : home ? '开始任务' : '发送'}
+                label={draftIntent ? t('composer.action.stash') : immediateIntent ? t('composer.action.followup') : queueIntent ? t('composer.action.nextTurn') : directSlot === 'video' ? t('composer.action.generateVideo') : directSlot === 'audioTts' ? t('composer.action.generateTts') : directSlot === 'audioMusic' ? t('composer.action.generateMusic') : imageMode ? referencedAttachments.length ? t('composer.action.generateFromRefs') : t('composer.action.generateImage') : home ? t('composer.action.startTask') : t('composer.action.send')}
                 loading={!draftIntent && (addingMaterial || resolvingReference || rootFollowup.busy || (!taskActive && controller.loading))}
-                loadingLabel={addingMaterial ? '正在加入素材参考图…' : resolvingReference ? '正在读取引用会话…' : '正在发送…'}
+                loadingLabel={addingMaterial ? t('composer.status.addingMaterial') : resolvingReference ? t('composer.status.readingRefSession') : t('composer.status.sendingEllipsis')}
                 onClick={() => submit()}
                 disabled={sendDisabled}
               />}
@@ -1859,13 +1861,13 @@ function ComposerView({
             />
           </CompletionPopover>
       </InputComposer>
-      <RootFollowupFeedback key={JSON.stringify([getEngineSource(), controller.activeTask?.id])} controller={rootFollowup} active={taskActive && !runningImage && !currentDirectMedia} limitation={mediaLimitation || (rootFollowup.waiting ? '请先处理上方确认，任务恢复后可立即补充；草稿已保留。' : !rootAccepting && taskActive ? '当前任务暂时不能接收补充，请选择排到下一轮；草稿已保留。' : toolkitLimitation || rootFollowupLimitation(mentionsRef.current, referencedAttachments, resourceChangePending, rootFollowup.attachmentsSupported))}
+      <RootFollowupFeedback key={JSON.stringify([getEngineSource(), controller.activeTask?.id])} controller={rootFollowup} active={taskActive && !runningImage && !currentDirectMedia} limitation={mediaLimitation || (rootFollowup.waiting ? t('composer.hint.handleConfirmBeforeFollowup') : !rootAccepting && taskActive ? t('composer.status.cannotFollowupQueueInstead') : toolkitLimitation || rootFollowupLimitation(mentionsRef.current, referencedAttachments, resourceChangePending, rootFollowup.attachmentsSupported))}
         currentHint={currentFollowupHint}
         fallbackHint={draftIntent
-          ? `当前去向：暂存草稿 · 按 ${sendKeyLabel} 收进草稿列表（不会发给 Agent）`
-          : uploadSend.waiting ? '' : canWaitForUploads && hasPendingUploads && !hasFailedUploads ? `正在准备附件，按 ${sendKeyLabel} 可在准备好后自动发送。` : uploadSendBlockHint || sendDisabledHint || imageDraftIssue || offlineHint || (toolkitChangePending ? '工具包变更将在下一轮生效' :
-          !imageMode && referencedAttachments.some(file => file.sourceImage) ? '要编辑刚选的画布原图，可在模型菜单选择图像模型，并在指令中使用图号。' :
-          queueIntent ? `${sendKeyLabel} 排到下一轮 · ${modKeyLabel} + Shift + Enter 立即补充 · ${newlineKeyLabel} 换行` : taskActive ? (controller.pendingInitialStart ? '首条消息正在发送，可继续编辑；发送后再补充。' : '消息正在发送，可继续编辑；发送后再补充。') : imageMode ? `${sendKeyLabel} 生成图片 · ${newlineKeyLabel} 换行` : `${sendKeyLabel} 发送 · ${newlineKeyLabel} 换行`)}
+          ? t('composer.hint.stashMode', { sendKey: sendKeyLabel })
+          : uploadSend.waiting ? '' : canWaitForUploads && hasPendingUploads && !hasFailedUploads ? t('composer.hint.preparingAutoSend', { sendKey: sendKeyLabel }) : uploadSendBlockHint || sendDisabledHint || imageDraftIssue || offlineHint || (toolkitChangePending ? t('composer.toolkit.nextTurnHint') :
+          !imageMode && referencedAttachments.some(file => file.sourceImage) ? t('composer.hint.canvasImageEdit') :
+          queueIntent ? t('composer.hint.runningShortcuts', { sendKey: sendKeyLabel, modKey: modKeyLabel, newlineKey: newlineKeyLabel }) : taskActive ? (controller.pendingInitialStart ? t('composer.hint.firstMessageSending') : t('composer.hint.messageSending')) : imageMode ? t('composer.hint.generateImageShortcut', { sendKey: sendKeyLabel, newlineKey: newlineKeyLabel }) : t('composer.hint.sendShortcut', { sendKey: sendKeyLabel, newlineKey: newlineKeyLabel }))}
         footerLeading={<div className="work-composer-leading">
           <NotesButton />
           <ComposerWorkspace key={JSON.stringify([getEngineSource(), controller.securitySessionId, home])}
@@ -1882,8 +1884,8 @@ function ComposerView({
               } : undefined} />
         </div>}
         footerAction={<>
-          {home && controller.sources.length ? <button type="button" className="input-composer__history-button" onClick={references?.openSources}>附件 · {controller.sources.length}</button> : null}
-          {!controller.ready ? <button type="button" className="input-composer__history-button" onClick={() => openAppSettings('general')}>引擎设置</button> : null}
+          {home && controller.sources.length ? <button type="button" className="input-composer__history-button" onClick={references?.openSources}>{t('composer.attachments.prefix')} {controller.sources.length}</button> : null}
+          {!controller.ready ? <button type="button" className="input-composer__history-button" onClick={() => openAppSettings('general')}>{t('composer.action.engineSettings')}</button> : null}
         </>} />
       {activeMaterialPage && materialTarget && <Suspense fallback={null}><MaterialLibrary
         key={JSON.stringify([materialTarget.source, materialTarget.sessionId, materialTarget.root])} target={materialTarget} page={activeMaterialPage.page} catalogue={materialCatalogue} adding={addingMaterial}

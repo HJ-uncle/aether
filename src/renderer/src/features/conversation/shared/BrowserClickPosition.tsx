@@ -1,4 +1,5 @@
 import type { CSSProperties, JSX } from 'react'
+import { useT } from '@renderer/core/i18n'
 import type { ToolBrowserSnapshot } from './browser-snapshot'
 import { BrowserPositionPreview } from './BrowserPositionPreview'
 
@@ -8,6 +9,7 @@ const label = (value: string): string => value.length > 200 ? `${value.slice(0, 
 
 /** Coordinates belong to the viewport captured before dispatch, even if the click navigated away. */
 export function BrowserClickPosition({ click }: { click: Click }): JSX.Element {
+  const t = useT()
   const { width, height } = click.viewport
   const unit = Math.max(width, height) / 100
   const bounds = click.target?.bounds
@@ -20,20 +22,20 @@ export function BrowserClickPosition({ click }: { click: Click }): JSX.Element {
   return (
     <div className="tool-browser-click" style={previewStyle}>
       <div className="tool-browser-click__heading">
-        <strong>点击位置</strong>
+        <strong>{t('conversation.s1.browserClick.heading')}</strong>
         <span className="tool-browser-click__coords">X {coordinate(click.x)} · Y {coordinate(click.y)}</span>
       </div>
       {click.target?.name ? (
         <div className="tool-browser-click__target"><span>{label(click.target.name)}</span></div>
       ) : null}
-      <BrowserPositionPreview screenshot={click.screenshot} viewport={click.viewport} title="点击前页面截图" className="tool-browser-click__map"
-        description={`点击位置示意图，距视口左上角 X ${coordinate(click.x)}、Y ${coordinate(click.y)} 像素`}>
+      <BrowserPositionPreview screenshot={click.screenshot} viewport={click.viewport} title={t('conversation.s1.browserClick.beforeScreenshotTitle')} className="tool-browser-click__map"
+        description={t('conversation.s1.browserClick.diagramDescription', { x: coordinate(click.x), y: coordinate(click.y) })}>
         <path className="tool-browser-click__guides" d={`M 0 ${click.y} H ${width} M ${click.x} 0 V ${height}`} />
         {bounds ? <rect className="tool-browser-click__bounds" x={bounds.x} y={bounds.y} width={bounds.width} height={bounds.height} /> : null}
         <circle className="tool-browser-click__halo" cx={click.x} cy={click.y} r={unit * 3} />
         <circle className="tool-browser-click__point" cx={click.x} cy={click.y} r={unit * 1.2} />
       </BrowserPositionPreview>
-      <div className="tool-browser-click__caption">{click.screenshot ? '点击前画面' : '点击时视口'}</div>
+      <div className="tool-browser-click__caption">{click.screenshot ? t('conversation.s1.browserClick.captionBeforeImage') : t('conversation.s1.browserClick.captionViewport')}</div>
     </div>
   )
 }

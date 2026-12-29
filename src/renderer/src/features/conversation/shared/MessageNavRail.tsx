@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type JSX } from 'react'
+import { useT } from '@renderer/core/i18n'
 import type { ChatMessage } from '@renderer/core/engine/useChat'
 import { horizontalWheelTarget } from '@renderer/core/platform/horizontal-scroll'
 import { ContextMenu, type ContextMenuItem } from '@renderer/ui/ContextMenu'
@@ -8,12 +9,12 @@ import { automationTriggerLabel } from './automation-trigger'
 import './message-nav.css'
 
 /** 可选的标记颜色（存 localStorage 的是色值本身，换主题也不失真） */
-const MARK_COLORS: { color: string; name: string }[] = [
-  { color: '#f5a524', name: '橙色' },
-  { color: '#4caf50', name: '绿色' },
-  { color: '#42a5f5', name: '蓝色' },
-  { color: '#ab47bc', name: '紫色' },
-  { color: '#ef5350', name: '红色' }
+const MARK_COLORS: { color: string; nameKey: string }[] = [
+  { color: '#f5a524', nameKey: 'conversation.s2.nav.colorOrange' },
+  { color: '#4caf50', nameKey: 'conversation.s2.nav.colorGreen' },
+  { color: '#42a5f5', nameKey: 'conversation.s2.nav.colorBlue' },
+  { color: '#ab47bc', nameKey: 'conversation.s2.nav.colorPurple' },
+  { color: '#ef5350', nameKey: 'conversation.s2.nav.colorRed' }
 ]
 
 export interface NavTurn {
@@ -257,53 +258,57 @@ export function MessageNavRail({
     if (container) container.scrollTop = container.scrollHeight
   }, [containerRef, onBottom])
 
+  const t = useT()
   const menuItems = useCallback(
     (turn: NavTurn): ContextMenuItem[] => {
       const marked = marks[turn.id]
       return [
-        { id: 'copy', label: '复制', onSelect: () => onCopy(turn.message) },
+        { id: 'copy', label: t('conversation.s2.nav.copy'), onSelect: () => onCopy(turn.message) },
         ...(onRetry ? [{
           id: 'retry',
-          label: '重新发送',
-          hint: '删除此后的对话并重发',
+          label: t('conversation.s2.nav.resend'),
+          hint: t('conversation.s2.nav.resendHint'),
           separatorBefore: true,
           disabled,
           onSelect: () => onRetry(turn.message)
         }] : []),
         ...(onRevert ? [{
           id: 'revert',
-          label: '回退到此处',
-          hint: '撤销后续修改并回填原文',
+          label: t('conversation.s2.nav.revertHere'),
+          hint: t('conversation.s2.nav.revertHereHint'),
           separatorBefore: !onRetry,
           disabled,
           onSelect: () => onRevert(turn.message)
         }] : []),
         {
           id: 'mark',
-          label: marked ? '更改标记' : '添加标记',
+          label: marked ? t('conversation.s2.nav.changeMark') : t('conversation.s2.nav.addMark'),
           separatorBefore: true,
           submenuLayout: 'swatches',
           onSelect: () => {},
           children: [
             {
               id: 'mark-clear',
-              label: '清除标记',
+              label: t('conversation.s2.nav.clearMark'),
               icon: <Icon name="close" size={12} />,
               disabled: !marked,
               onSelect: () => setMark(turn.id, null)
             },
-            ...MARK_COLORS.map(({ color, name }) => ({
-              id: `mark-${color}`,
-              label: marked === color ? `${name}（当前）` : name,
-              swatch: color,
-              checked: marked === color,
-              onSelect: () => setMark(turn.id, color)
-            }))
+            ...MARK_COLORS.map(({ color, nameKey }) => {
+              const name = t(nameKey)
+              return {
+                id: `mark-${color}`,
+                label: marked === color ? t('conversation.s2.nav.currentColor', { color: name }) : name,
+                swatch: color,
+                checked: marked === color,
+                onSelect: () => setMark(turn.id, color)
+              }
+            })
           ]
         },
         ...(onDelete ? [{
           id: 'delete',
-          label: '删除本轮',
+          label: t('conversation.s2.nav.deleteTurn'),
           danger: true,
           separatorBefore: true,
           disabled,
@@ -311,7 +316,7 @@ export function MessageNavRail({
         }] : [])
       ]
     },
-    [marks, disabled, onCopy, onRetry, onRevert, onDelete, setMark]
+    [marks, disabled, onCopy, onRetry, onRevert, onDelete, setMark, t]
   )
 
   const openMenu = useCallback((turn: NavTurn, event: React.MouseEvent) => {
@@ -557,7 +562,7 @@ export function MessageNavRail({
     <nav
       ref={navRef}
       className={`chat__nav chat__nav--adaptive chat__nav--waves${scrubbing ? ' is-scrubbing' : ''}${className ? ` ${className}` : ''}`}
-      aria-label="消息导航"
+      aria-label={t('conversation.s2.nav.ariaLabel')}
       data-variant="waves"
       onMouseEnter={() => { pointerInside.current = true; keyboardFocus.current = false; cancelClose() }}
       onMouseLeave={() => { pointerInside.current = false; scheduleClose() }}
@@ -566,10 +571,10 @@ export function MessageNavRail({
       onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget)) scheduleClose() }}
       onKeyDown={onKeyDown}
     >
-      <button type="button" className="chat__nav-btn chat__nav-edge" title="回到顶部" aria-label="回到顶部" onMouseEnter={() => setPreview(null)} onClick={scrollToTop}>
+      <button type="button" className="chat__nav-btn chat__nav-edge" title={t('conversation.s2.nav.scrollToTop')} aria-label={t('conversation.s2.nav.scrollToTop')} onMouseEnter={() => setPreview(null)} onClick={scrollToTop}>
         <Icon name="chevron-double-up" size={16} />
       </button>
-      <button type="button" className="chat__nav-btn chat__nav-step" title="上一条" aria-label="上一条"
+      <button type="button" className="chat__nav-btn chat__nav-step" title={t('conversation.s2.nav.prevTurn')} aria-label={t('conversation.s2.nav.prevTurn')}
         disabled={activeIndex === 0} onMouseEnter={() => setPreview(null)} onClick={() => stepTurn(-1)}>
         <Icon name="chevron-up" size={16} />
       </button>
@@ -589,16 +594,16 @@ export function MessageNavRail({
           {range.after > 0 && <div aria-hidden="true" style={{ flex: '0 0 ' + range.after + 'px' }} />}
         </div>
       </div>
-      <button type="button" className="chat__nav-btn chat__nav-step" title="下一条" aria-label="下一条"
+      <button type="button" className="chat__nav-btn chat__nav-step" title={t('conversation.s2.nav.nextTurn')} aria-label={t('conversation.s2.nav.nextTurn')}
         disabled={activeIndex === turns.length - 1} onMouseEnter={() => setPreview(null)} onClick={() => stepTurn(1)}>
         <Icon name="chevron-down" size={16} />
       </button>
-      <button type="button" className="chat__nav-btn chat__nav-edge" title="回到底部" aria-label="回到底部" onMouseEnter={() => setPreview(null)} onClick={scrollToBottom}>
+      <button type="button" className="chat__nav-btn chat__nav-edge" title={t('conversation.s2.nav.scrollToBottom')} aria-label={t('conversation.s2.nav.scrollToBottom')} onMouseEnter={() => setPreview(null)} onClick={scrollToBottom}>
         <Icon name="chevron-double-down" size={16} />
       </button>
       {preview && turns[previewIndex] ? <div ref={previewRef} id={previewId} role="tooltip" className="chat__nav-preview"
         style={{ left: preview.left, top: preview.top, width: preview.width }}>
-        <small>第 {previewIndex + 1} 条{turns[previewIndex].message.automationTrigger ? ` · ${automationTriggerLabel(turns[previewIndex].message.automationTrigger!)}` : ''}</small><span>{turns[previewIndex].preview}</span>
+        <small>{t('conversation.s2.nav.turnIndex', { index: previewIndex + 1 })}{turns[previewIndex].message.automationTrigger ? ` · ${automationTriggerLabel(turns[previewIndex].message.automationTrigger!)}` : ''}</small><span>{turns[previewIndex].preview}</span>
       </div> : null}
 
       {menu ? (
@@ -631,11 +636,14 @@ const MessageNavWave = memo(function MessageNavWave({
   onJump: (turn: NavTurn) => void
   onMenu: (turn: NavTurn, event: React.MouseEvent<HTMLButtonElement>) => void
 }): JSX.Element {
+  const t = useT()
   return <button type="button"
     className={`chat__nav-wave${active ? ' is-active' : ''}${previewing ? ' is-preview' : ''}${near ? ' is-near' : ''}`}
     data-nav-index={index} data-turn-id={turn.id}
     tabIndex={tabIndex}
-    aria-label={`跳转到：${turn.message.automationTrigger ? `${automationTriggerLabel(turn.message.automationTrigger)}，` : ''}${turn.preview}`} aria-current={active ? 'true' : undefined}
+    aria-label={turn.message.automationTrigger
+      ? t('conversation.s2.nav.jumpToTriggered', { trigger: automationTriggerLabel(turn.message.automationTrigger), preview: turn.preview })
+      : t('conversation.s2.nav.jumpTo', { preview: turn.preview })} aria-current={active ? 'true' : undefined}
     aria-describedby={previewing ? previewId : undefined}
     onMouseEnter={event => onPreview(turn, event.currentTarget)}
     onFocus={event => { onFocusIndex(index); onPreview(turn, event.currentTarget) }}

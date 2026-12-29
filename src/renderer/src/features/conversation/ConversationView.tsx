@@ -1,4 +1,5 @@
 import { type MouseEvent, type KeyboardEvent, type MutableRefObject, type JSX, type ReactNode, useRef, useState, useCallback, useMemo, useEffect, useLayoutEffect, memo } from 'react'
+import { t, useT } from '@renderer/core/i18n'
 import type { ChatMessage, ToolActivity } from '@renderer/core/engine/useChat'
 import type { EngineFileChange, EngineTodo } from '@shared/ipc'
 import { pendingKindLabel, type PendingInteraction } from '@renderer/core/engine/pending'
@@ -213,7 +214,7 @@ function openSessionFileLink(
     void openFileFromChat(artifact?.path ?? path, {
       sessionId: controller.activeTask.id,
       workspaceRoot: controller.activeTask.workspacePath ?? undefined
-    }, 'preview').catch(error => toast.error(`打开文件失败：${error instanceof Error ? error.message : String(error)}`))
+    }, 'preview').catch(error => toast.error(t('conversation.core.view.openFileFailed', { reason: error instanceof Error ? error.message : String(error) })))
     return
   }
   // Clicking a file link in conversation prose is meant for reading the rendered
@@ -225,7 +226,7 @@ function openSessionFileLink(
 function sessionConversationSummary(messages: ChatMessage[]): string {
   const user = messages.find((message) => message.role === 'user')
   const value = user?.content.replace(/\s+/g, ' ').trim()
-  if (!value) return '未命名对话'
+  if (!value) return t('conversation.core.view.untitledConversation')
   return value.length > 72 ? `${value.slice(0, 72)}…` : value
 }
 
@@ -319,6 +320,7 @@ export function Conversation({
   /** Keep the last ready transcript visible while the requested session loads. */
   switching?: boolean
 }): JSX.Element {
+  const t = useT()
   const { engine, settings } = useApp()
   const task = controller.activeTask!
   const taskModeEnabled = useEffectiveTaskMode(settings, task.agentId)
@@ -749,11 +751,11 @@ export function Conversation({
         if (result.outcome === 'failed') throw new Error(result.error)
       }
       if (controllerRef.current.activeTask?.id !== targetSessionId) {
-        throw new Error('已切换会话，本次补充未发送，请切回原会话后重试')
+        throw new Error(t('conversation.core.view.switchedSessionFollowupNotSent'))
       }
       await controllerRef.current.sendInlineSupplement(text)
     }
-  }), [task.id])
+  }), [task.id, t])
   const editRecommendation = useCallback((item: NextStepRecommendation): void => {
     controllerRef.current.fillRecommendationDraft(item.userMessage)
   }, [])
@@ -766,15 +768,15 @@ export function Conversation({
     if (!latestRecommendationMessageId) return
     const params = buildNextStepParams(latestRecommendationMessageId)
     if (!params) {
-      toast.error('当前轮次正文尚未完整加载，暂无法生成建议')
+      toast.error(t('conversation.core.view.turnNotFullyLoadedNoSuggest'))
       return
     }
     void requestNextStepRecommendations(nextStepScope, params, { forceRetry: true, manual: true })
-  }, [nextStepScope, latestRecommendationMessageId, buildNextStepParams])
+  }, [nextStepScope, latestRecommendationMessageId, buildNextStepParams, t])
   const requestAiSuggestForMessage = useCallback((messageId: string): void => {
     const params = buildNextStepParams(messageId)
     if (!params) {
-      toast.error('当前轮次正文尚未完整加载，暂无法生成建议')
+      toast.error(t('conversation.core.view.turnNotFullyLoadedNoSuggest'))
       return
     }
     if (messageId === latestRecommendationMessageId) {
@@ -783,20 +785,20 @@ export function Conversation({
       return
     }
     const anchor = scrollRef.current?.querySelector<HTMLElement>(
-      `.work-message[data-message-id="${CSS.escape(messageId)}"] .message__action[aria-label="更多回复操作"]`
+      `.work-message[data-message-id="${CSS.escape(messageId)}"] .message__action[aria-label="${CSS.escape(t('conversation.core.message.moreReplyActions'))}"]`
     ) ?? null
     setHistorySuggestTarget({ messageId, anchor })
     void requestManualNextStepRecommendations(nextStepScope, params)
-  }, [buildNextStepParams, latestRecommendationMessageId, nextStepScope])
+  }, [buildNextStepParams, latestRecommendationMessageId, nextStepScope, t])
   const regenerateHistorySuggest = useCallback((): void => {
     if (!historySuggestTarget) return
     const params = buildNextStepParams(historySuggestTarget.messageId)
     if (!params) {
-      toast.error('当前轮次正文尚未完整加载，暂无法生成建议')
+      toast.error(t('conversation.core.view.turnNotFullyLoadedNoSuggest'))
       return
     }
     void requestManualNextStepRecommendations(nextStepScope, params, { force: true })
-  }, [historySuggestTarget, buildNextStepParams, nextStepScope])
+  }, [historySuggestTarget, buildNextStepParams, nextStepScope, t])
   const canRequestAiSuggest = !task.archived && controller.ready && controller.historyReady
   const selectableGroups = conversationGroups
   const selectableGroupIds = useMemo(() => new Set(selectableGroups.map(group => group.id)), [selectableGroups])
@@ -1008,7 +1010,7 @@ export function Conversation({
         return
       }
     }
-    toast.info('目标回复已不存在，已为你定位到会话。')
+    toast.info(t('conversation.core.view.targetReplyMissing'))
     onMessageRevealed(messageReveal)
   }, [
     messageReveal, active, controller.loading, controller.historyReady,
@@ -1182,11 +1184,11 @@ export function Conversation({
   const forkFromReply = useCallback(async (sourceTaskId: string, anchor: ConversationForkAnchor): Promise<void> => {
     try {
       await controllerRef.current.forkSessionFromReply(sourceTaskId, anchor)
-      toast.success('已分支到新会话')
+      toast.success(t('conversation.core.view.forkedSuccess'))
     } catch (cause) {
-      toast.error(`创建分支失败：${presentClientIssue(cause, { operation: 'session-history', intent: 'mutation', hasContent: true }).message}`)
+      toast.error(t('conversation.core.view.forkFailed', { reason: presentClientIssue(cause, { operation: 'session-history', intent: 'mutation', hasContent: true }).message }))
     }
-  }, [])
+  }, [t])
   const toggleSelectMode = useCallback(() => {
     setSelectMode(!selectMode)
     setSelection({ all: !selectMode, ids: new Set() })
@@ -1219,7 +1221,7 @@ export function Conversation({
     if (!selectedSnapshot.size || exportPreparingRef.current) return null
     exportPreparingRef.current = true
     setExportPreparing(true)
-    setSelectionNotice('正在准备所选对话的完整正文…')
+    setSelectionNotice(t('conversation.core.view.preparingFullText'))
     try {
       const current = controllerRef.current
       let messages = current.messages
@@ -1240,10 +1242,10 @@ export function Conversation({
             messages = rows
             complete = sessionMissingDisplayTurns(turns, loaded)
           } })
-        if (!ok) throw new Error('完整正文加载失败')
+        if (!ok) throw new Error(t('conversation.core.view.fullTextLoadFailed'))
       }
       const latest = controllerRef.current
-      if (latest.activeTask?.id !== task.id) throw new Error('已切换会话，请重新选择')
+      if (latest.activeTask?.id !== task.id) throw new Error(t('conversation.core.view.sessionSwitchedReselect'))
       const groups = sessionConversationGroups(messages)
       // An older catalog may still list a now-merged supplement as its own turn.
       const unresolved = new Set(selectedSnapshot)
@@ -1256,30 +1258,30 @@ export function Conversation({
       })
       if (unresolved.size || selected.some(group => !sessionConversationComplete(group, complete) ||
         group.messages.some(message => message.processWindow || message.deferredContent || message.deferredReasoning || message.tools.some(tool => tool.deferredBody)))) {
-        throw new Error('部分所选轮次尚未取得完整正文')
+        throw new Error(t('conversation.core.view.partialTurnsIncomplete'))
       }
       const body = serializeMessages(selected.flatMap(group => group.messages), { includeDeliveryReceipts: target === 'download' })
       const text = buildMessageExportDocument(body, { title: task.title, workspace: task.workspacePath, turnCount: selected.length })
       return { text, count: selected.length }
     } catch (cause) {
       const issue = presentClientIssue(cause, { operation: 'session-history', intent: 'user-read', hasContent: true })
-      setSelectionNotice(`${issue.message} 未复制或导出残缺内容。`)
+      setSelectionNotice(t('conversation.core.view.incompleteExportAborted', { message: issue.message }))
       return null
     } finally {
       exportPreparingRef.current = false
       setExportPreparing(false)
     }
-  }, [selectedIds, task.id, task.title, task.workspacePath])
+  }, [selectedIds, task.id, task.title, task.workspacePath, t])
   const copySelected = useCallback(() => {
     void prepareExportText('copy').then(result => {
       if (!result) return
       return writeClipboardText(result.text).then(() => {
-        setSelectionNotice(`已复制 ${result.count} 轮对话`)
+        setSelectionNotice(t('conversation.core.view.copiedTurns', { count: result.count }))
         setSelectMode(false)
         setSelection({ all: false, ids: new Set() })
-      }, () => setSelectionNotice('复制失败'))
+      }, () => setSelectionNotice(t('conversation.core.view.copyFailedShort')))
     })
-  }, [prepareExportText])
+  }, [prepareExportText, t])
   const exportSelected = useCallback(() => {
     void prepareExportText('download').then(result => {
       if (!result) return
@@ -1287,7 +1289,7 @@ export function Conversation({
       const url = URL.createObjectURL(blob)
       const anchor = document.createElement('a')
       anchor.href = url
-      anchor.download = `aether-Work导出-${new Date().toISOString().slice(0, 16).replace(/[T:]/g, '-')}.md`
+      anchor.download = t('conversation.core.view.exportFilename', { timestamp: new Date().toISOString().slice(0, 16).replace(/[T:]/g, '-') })
       // Keep the anchor attached for Chromium/Electron, where a detached click
       // can be ignored before the download has been scheduled.
       anchor.style.display = 'none'
@@ -1295,9 +1297,9 @@ export function Conversation({
       anchor.click()
       anchor.remove()
       URL.revokeObjectURL(url)
-      setSelectionNotice(`已导出 ${result.count} 轮对话`)
+      setSelectionNotice(t('conversation.core.view.exportedTurns', { count: result.count }))
     })
-  }, [prepareExportText])
+  }, [prepareExportText, t])
   useEffect(() => {
     if (!selectionNotice) return
     const timer = window.setTimeout(() => setSelectionNotice(null), 1800)
@@ -1451,7 +1453,7 @@ export function Conversation({
   const selectionPluginItems = useExtensionMenuItems('selection.actions', selectionExtensionContext)
   return (
     <SessionRunFeedbackProvider controller={controller} scope={positionKey} pendingCount={pendingEntries.length}>
-    <section className={`work-conversation${switching ? ' is-switching' : ''}`} aria-label="协作对话"
+    <section className={`work-conversation${switching ? ' is-switching' : ''}`} aria-label={t('conversation.core.view.sectionAria')}
       inert={switching || undefined} aria-busy={switching || undefined} data-direct-media-active={directMediaActive || undefined} onKeyDown={event => {
       if (selectMode && event.key === 'Escape' && !event.nativeEvent.isComposing && !event.defaultPrevented && !getTopOverlayId()) {
         event.preventDefault()
@@ -1463,21 +1465,21 @@ export function Conversation({
       {directMediaActive ? <style>{'[data-direct-media-active="true"] .input-composer__delivery { display: none; }'}</style> : null}
       <PublishedRecoveryNotice state={controller.publishedRecovery} onCancel={controller.cancelPublishedRecovery} onLoadBody={controller.loadPublishedBody} onRetry={controller.retryPublishedRecovery} />
       <MotionPresence show={selectMode}>
-        <div className="work-conversation__select-bar" role="toolbar" aria-label="对话选择工具栏">
+        <div className="work-conversation__select-bar" role="toolbar" aria-label={t('conversation.core.view.selectToolbarAria')}>
           <div className="work-conversation__selection-controls">
             <div className="work-conversation__selection-leading">
-              <label className="work-conversation__select-all" title="选择或取消全部对话，复制和导出时会准备缺失正文">
+              <label className="work-conversation__select-all" title={t('conversation.core.view.selectAllTitle')}>
                 <SelectionCheckbox checked={allSelected} mixed={!allSelected && selectedIds.size > 0}
-                  disabled={!conversationCatalog.length} label="全选对话" onChange={toggleAll} />
-                <span>全选</span>
+                  disabled={!conversationCatalog.length} label={t('conversation.core.view.selectAllAria')} onChange={toggleAll} />
+                <span>{t('conversation.core.view.selectAll')}</span>
               </label>
-              <span className={`work-conversation__selection-count${selectedIds.size > 0 ? ' is-active' : ''}`} role="status" aria-live="polite">已选 {selectedIds.size} 轮</span>
+              <span className={`work-conversation__selection-count${selectedIds.size > 0 ? ' is-active' : ''}`} role="status" aria-live="polite">{t('conversation.core.view.selectedCount', { count: selectedIds.size })}</span>
             </div>
             <div className="work-conversation__selection-actions">
-              <button type="button" className="work-conversation__selection-button" disabled={selectedIds.size === 0 || exportPreparing} onClick={copySelected}><Icon name="copy" size={14} />复制</button>
-              <button type="button" className="work-conversation__selection-button" disabled={selectedIds.size === 0 || exportPreparing} onClick={exportSelected}><Icon name="download" size={14} />导出</button>
+              <button type="button" className="work-conversation__selection-button" disabled={selectedIds.size === 0 || exportPreparing} onClick={copySelected}><Icon name="copy" size={14} />{t('conversation.core.view.copy')}</button>
+              <button type="button" className="work-conversation__selection-button" disabled={selectedIds.size === 0 || exportPreparing} onClick={exportSelected}><Icon name="download" size={14} />{t('conversation.core.view.export')}</button>
               <span className="work-conversation__selection-separator" aria-hidden="true" />
-              <button type="button" className="work-conversation__selection-button work-conversation__selection-button--done" title="退出选择（Esc）" onClick={toggleSelectMode}>完成</button>
+              <button type="button" className="work-conversation__selection-button work-conversation__selection-button--done" title={t('conversation.core.view.exitSelectTitle')} onClick={toggleSelectMode}>{t('conversation.core.view.done')}</button>
             </div>
           </div>
         </div>
@@ -1485,13 +1487,13 @@ export function Conversation({
       {controller.recoveryNotice && controller.recoveryNotice !== SYNCING_MESSAGES && controller.recoveryNotice !== RECONNECTING_MESSAGES ? (
         <div className="chat__notice chat__notice--info" role="status" aria-live="polite">
           <span>{controller.recoveryNotice}</span>
-          <button type="button" className="chat__toolbar-btn" onClick={controller.dismissRecoveryNotice}>知道了</button>
+          <button type="button" className="chat__toolbar-btn" onClick={controller.dismissRecoveryNotice}>{t('conversation.core.view.gotIt')}</button>
         </div>
       ) : null}
       <div className="work-conversation__body">
         <div className="work-conversation__top-overlay">
-          {switching ? <div className="work-conversation__switching" role="status" aria-live="polite">正在打开会话…</div>
-            : controller.reconciling ? <div className="work-conversation__switching" role="status" aria-live="polite">正在同步最新内容…</div>
+          {switching ? <div className="work-conversation__switching" role="status" aria-live="polite">{t('conversation.core.view.openingSession')}</div>
+            : controller.reconciling ? <div className="work-conversation__switching" role="status" aria-live="polite">{t('conversation.core.view.syncingLatest')}</div>
             : controller.ready && controller.recoveryNotice === SYNCING_MESSAGES ? <DelayedMessageSync key={`${controller.draftSource}:${task.id}`} />
             : null}
           <SessionConnectionNotice key={`connection:${controller.draftSource}:${task.id}`} ready={controller.ready} sessionId={task.id}
@@ -1548,11 +1550,11 @@ export function Conversation({
               hasContent: controller.messages.length > 0 || Boolean(controller.displayTurns?.length)
             })}
             busy={controller.displayHistoryLoading}
-            action={{ label: '重新加载完整记录', onClick: loadDisplayHistory }}
+            action={{ label: t('conversation.core.view.reloadFullHistory'), onClick: loadDisplayHistory }}
             onDismiss={displayHistoryErrorNotice.dismiss} /> : null}
-          {controller.displayHistoryLoading && !controller.messages.length ? <p className="work-history-status" role="status">正在加载完整对话…</p> : null}
-          {controller.displayHistoryCompleteness === 'sqlite_compacted' ? <p className="work-history-notice" role="status">此会话的部分早期记录已被旧版存储清理，以下仅显示仍保留的原始对话。</p> : null}
-          {historyCompactedNotice.visible ? <div className="work-history-notice" role="status"><span>当前记录经过压缩，正在显示的内容可能不完整。</span><button type="button" className="btn btn--sm" onClick={() => loadDisplayHistory()}>加载完整对话</button><DismissButton disabled={controller.displayHistoryLoading} onDismiss={historyCompactedNotice.dismiss} /></div> : null}
+          {controller.displayHistoryLoading && !controller.messages.length ? <p className="work-history-status" role="status">{t('conversation.core.view.loadingFullConversation')}</p> : null}
+          {controller.displayHistoryCompleteness === 'sqlite_compacted' ? <p className="work-history-notice" role="status">{t('conversation.core.view.sqliteCompactedNotice')}</p> : null}
+          {historyCompactedNotice.visible ? <div className="work-history-notice" role="status"><span>{t('conversation.core.view.historyCompactedNotice')}</span><button type="button" className="btn btn--sm" onClick={() => loadDisplayHistory()}>{t('conversation.core.view.loadFullConversation')}</button><DismissButton disabled={controller.displayHistoryLoading} onDismiss={historyCompactedNotice.dismiss} /></div> : null}
           {shouldShowInitialTaskLoading({
             loading: controller.loading,
             launching: controller.launching,
@@ -1562,15 +1564,15 @@ export function Conversation({
           }) && (
             <div className="work-loading">
               <Spinner />
-              正在读取任务…
+              {t('conversation.core.view.loadingTask')}
             </div>
           )}
           {!controller.loading && !controller.streaming && !controller.launching && !controller.messages.length &&
             !controller.historyError && !displayHistoryErrorNotice.visible && !controller.displayHistoryLoading && (
             <EmptyState
               icon="chat"
-              title={task.archived ? '此会话已归档' : '一起完成这项工作'}
-              description={task.archived ? '暂无对话记录。恢复会话后可继续输入。' : '在下方描述目标。执行过程、需要补充的问题和最终结果都会出现在这里。'}
+              title={task.archived ? t('conversation.core.view.archivedEmptyTitle') : t('conversation.core.view.activeEmptyTitle')}
+              description={task.archived ? t('conversation.core.view.archivedEmptyDesc') : t('conversation.core.view.activeEmptyDesc')}
             />
           )}
           <InlineSupplementContext.Provider value={inlineSupplement}>
@@ -1603,8 +1605,8 @@ export function Conversation({
         onQuote={(quoted) => insertQuoteRef.current?.(quoted)}
         onCopy={(text) => {
           void writeClipboardText(text).then(
-            () => toast.success('已复制'),
-            () => toast.error('复制失败，请重试')
+            () => toast.success(t('conversation.core.nav.copied')),
+            () => toast.error(t('conversation.core.nav.copyFailed'))
           )
         }}
         onAsk={(quoted, prompt) => {
@@ -1613,8 +1615,8 @@ export function Conversation({
         }}
         onFind={(query) => conversationFind.openFindWithQuery(query)}
         onSaveNote={(text) => {
-          if (createQuickNote(text)) toast.success('已保存为备忘录')
-          else toast.error('保存备忘录失败，请重试')
+          if (createQuickNote(text)) toast.success(t('conversation.core.view.savedNote'))
+          else toast.error(t('conversation.core.view.saveNoteFailed'))
         }}
       />
       <NextStepSuggestionsPopover
@@ -1636,7 +1638,7 @@ export function Conversation({
           <MotionPresence show={showLatest} asChild>
             <button className="work-follow-latest" type="button" disabled={controller.archiveLoading} onClick={latest}>
               <Icon name="chevron-down" size={14} />
-              回到最新
+              {t('conversation.core.view.backToLatest')}
             </button>
           </MotionPresence>
         </div>
@@ -1663,8 +1665,8 @@ export function Conversation({
           <>
             <SessionRunStatus controller={controller} />
             <div className="work-history-notice" role="status">
-              <span>此会话已归档，恢复后可继续对话。</span>
-              <button type="button" className="btn btn--sm" onClick={() => controller.archiveTask(task.id, false)}>恢复会话</button>
+              <span>{t('conversation.core.view.archivedFooterNotice')}</span>
+              <button type="button" className="btn btn--sm" onClick={() => controller.archiveTask(task.id, false)}>{t('conversation.core.view.restoreSession')}</button>
             </div>
           </>
         ) : (
@@ -1701,7 +1703,7 @@ export function Conversation({
                     pendingEntries.length > 0 ? (
                       <>
                         {pendingEntries.length > 1 ? (
-                          <div className="work-run-status__pager" role="group" aria-label="切换待处理请求">
+                          <div className="work-run-status__pager" role="group" aria-label={t('conversation.core.view.switchPendingAria')}>
                             {pendingEntries.map((entry, index) => {
                               const selected = index === activePendingIndex
                               const kindLabel = pendingKindLabel(entry.item)
@@ -1728,8 +1730,8 @@ export function Conversation({
                           type="button"
                           className="work-run-status__toggle"
                           aria-expanded={!pendingCollapsed}
-                          aria-label={pendingCollapsed ? '展开确认面板' : '收起确认面板'}
-                          title={pendingCollapsed ? '展开确认面板' : '收起确认面板以查看对话'}
+                          aria-label={pendingCollapsed ? t('conversation.core.view.expandPendingAria') : t('conversation.core.view.collapsePendingAria')}
+                          title={pendingCollapsed ? t('conversation.core.view.expandPendingAria') : t('conversation.core.view.collapsePendingTitle')}
                           onClick={() => setPendingCollapsed(value => !value)}
                         >
                           {/* 这一行已经压着标题、原因、分段与停止，文字标签会把右侧再撑宽一截，
@@ -1787,15 +1789,16 @@ const ConversationGap = memo(function ConversationGap({ failed, retrying, onRetr
   retrying: boolean
   onRetryTurn: (userMessageId: string) => Promise<boolean>
 }): JSX.Element {
+  const t = useT()
   // A gap is neither a selectable turn nor a stable reading/navigation anchor.
   return <div className={`conversation-turn-placeholder${failed ? ' conversation-turn-placeholder--failed' : ''}`}>
     {failed ? <div className="conversation-turn-placeholder__error" role="status">
-      <span>部分历史消息加载失败</span>
+      <span>{t('conversation.core.view.partialHistoryLoadFailed')}</span>
       <button type="button" className="conversation-turn-placeholder__retry" disabled={retrying}
-        aria-label="重试加载此轮历史消息" onClick={() => void onRetryTurn(failed)}>
-        {retrying ? '正在重试…' : '重试'}
+        aria-label={t('conversation.core.view.retryTurnHistoryAria')} onClick={() => void onRetryTurn(failed)}>
+        {retrying ? t('conversation.core.view.retrying') : t('conversation.core.view.retry')}
       </button>
-    </div> : <span>正在读取历史消息…</span>}
+    </div> : <span>{t('conversation.core.view.loadingHistoryMessages')}</span>}
   </div>
 })
 
@@ -1928,6 +1931,7 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
   forkParent: NonNullable<ReturnType<typeof resolveForkParent>> | null
   loadDisplayTurn: SessionController['loadDisplayTurn']
 }): JSX.Element {
+  const t = useT()
   const finalMessage = group.messages.findLast(message => message.role === 'assistant')
   // Results belong to the settled turn, including when a later turn is running.
   const turnRunning = Boolean(finalMessage && sessionMessageRunning(finalMessage))
@@ -1980,14 +1984,14 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
         {time ? <div className="work-conversation-turn__timestamp"><time dateTime={time.dateTime} title={time.title}>{time.label}</time></div> : null}
         <MotionPresence show={selectMode}>
           <header className="work-conversation-turn__header">
-            <label className="work-conversation-turn__pick" title={complete ? `选择完整一轮对话（${group.messages.length} 条消息）` : '请先加载完整对话'}>
+            <label className="work-conversation-turn__pick" title={complete ? t('conversation.core.view.pickTurnTitle', { count: group.messages.length }) : t('conversation.core.view.loadFullConversationFirst')}>
               <SelectionCheckbox
                 checked={selected}
                 disabled={!complete}
                 onChange={() => onToggleConversation(group.id)}
-                label={`选择第 ${index + 1} 轮对话`}
+                label={t('conversation.core.view.pickTurnAria', { index: index + 1 })}
               />
-              <span className="work-conversation-turn__label">第 {index + 1} 轮</span>
+              <span className="work-conversation-turn__label">{t('conversation.core.view.turnNumberLabel', { index: index + 1 })}</span>
               <span className="work-conversation-turn__summary" title={sessionConversationSummary(group.messages)}>{sessionConversationSummary(group.messages)}</span>
             </label>
           </header>
@@ -2129,18 +2133,18 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
         ) : null}
       </section>
       {forkParent ? (
-        <div className="work-fork-divider" role="separator" aria-label={`以上继承自「${forkParent.parentTitle}」，以下为本分支对话`}>
+        <div className="work-fork-divider" role="separator" aria-label={t('conversation.core.view.forkDividerAria', { title: forkParent.parentTitle })}>
           <span className="work-fork-divider__line" aria-hidden="true" />
           <span className="work-fork-divider__content">
             <Icon name="source-branch" size={13} />
-            <span>以上继承自「{forkParent.parentTitle}」{forkParent.parentTask ? '' : '（已删除）'}，以下为本分支对话</span>
+            <span>{forkParent.parentTask ? t('conversation.core.view.forkDividerText', { title: forkParent.parentTitle }) : t('conversation.core.view.forkDividerDeletedText', { title: forkParent.parentTitle })}</span>
             {forkParent.parentTask ? (
               <button
                 type="button"
                 className="work-fork-divider__link"
                 onClick={() => openBranch(forkParent.parentTask!.id, revealTargetForParent(forkParent.origin))}
               >
-                查看原会话
+                {t('conversation.core.view.viewOriginalSession')}
               </button>
             ) : null}
           </span>
@@ -2234,23 +2238,24 @@ const SessionMessage = memo(function SessionMessage({
   onLoadProcess?: (page?: number) => Promise<boolean>
   children?: ReactNode
 }): JSX.Element {
+  const t = useT()
   const branches = branchCandidates ? matchForkChildrenForMessage(branchCandidates, message) : []
   const footer = branches.length ? <ReplyBranchBadge branches={branches} onOpenTask={onOpenBranch} /> : undefined
   const forkAnchor = useMemo(() => offerFork ? buildConversationForkAnchor(message) : null, [offerFork, message])
   const isAssistant = message.role === 'assistant'
   const imageTurn = isAssistant && message.run?.requestConfig?.modelKind === 'image'
   const notice = imageTurn && message.run?.status === 'cancelled'
-    ? '已停止生成图片。'
+    ? t('conversation.core.view.imageGenerationStopped')
     : message.error
-      || (imageTurn && message.run?.status === 'interrupted' ? '图片生成已中断。' : undefined)
-      || (isAssistant && (message.run?.status === 'cancelled' || message.status === 'aborted') ? '任务已停止' : undefined)
+      || (imageTurn && message.run?.status === 'interrupted' ? t('conversation.core.view.imageGenerationInterrupted') : undefined)
+      || (isAssistant && (message.run?.status === 'cancelled' || message.status === 'aborted') ? t('conversation.core.view.taskStopped') : undefined)
   const replyMenuItems = useMemo<ContextMenuItem[] | undefined>(() => {
     const items: ContextMenuItem[] = []
     if (forkAnchor) {
       items.push({
         id: 'fork-session',
-        label: '分支到新会话',
-        title: '从此处创建独立的新会话，继承截至本条回复的对话历史',
+        label: t('conversation.core.view.forkToNewSession'),
+        title: t('conversation.core.view.forkToNewSessionTitle'),
         icon: <Icon name="source-branch" size={14} />,
         disabled: !canFork,
         onSelect: () => { void onForkReply(taskId, forkAnchor) }
@@ -2259,15 +2264,15 @@ const SessionMessage = memo(function SessionMessage({
     if (offerAiSuggest) {
       items.push({
         id: 'ai-suggest',
-        label: 'AI 建议',
-        title: '基于本轮回复生成后续提问建议',
+        label: t('conversation.core.nextStep.popoverTitle'),
+        title: t('conversation.core.view.aiSuggestTitle'),
         icon: <Icon name="sparkles" size={14} />,
         disabled: !canAiSuggest,
         onSelect: () => { onRequestAiSuggest(message.id) }
       })
     }
     return items.length ? items : undefined
-  }, [forkAnchor, canFork, onForkReply, taskId, offerAiSuggest, canAiSuggest, onRequestAiSuggest, message.id])
+  }, [forkAnchor, canFork, onForkReply, taskId, offerAiSuggest, canAiSuggest, onRequestAiSuggest, message.id, t])
   return (
     <MessageContent
       resizeBlocks={message.role === 'assistant'}
@@ -2299,14 +2304,14 @@ const SessionMessage = memo(function SessionMessage({
         readOnly={readOnly} canMutate={canMutateMessage} busy={messageActionBusy} onAction={userMessageAction} /> : null}
     >
       {children}
-      {notice || canRestart || restart?.busy ? <ErrorNotice error={notice || '任务已停止'} context={message.run} compact retryInMenu
-        editLabel={imageTurn ? '编辑原描述' : undefined}
+      {notice || canRestart || restart?.busy ? <ErrorNotice error={notice || t('conversation.core.view.taskStopped')} context={message.run} compact retryInMenu
+        editLabel={imageTurn ? t('conversation.core.view.editOriginalPrompt') : undefined}
         resolved={restart?.resolved} busy={restart?.busy} busyLabel={restart?.label}
         recoveryError={restart?.error}
         onRetry={canRetry && (canRestart || restart?.status === 'unconfirmed') ? () => restartFailedTask(taskId, message.id) : undefined}
-        retryLabel={restart?.status === 'unconfirmed' ? '核对并继续' : '继续'}
+        retryLabel={restart?.status === 'unconfirmed' ? t('conversation.core.view.verifyAndContinue') : t('conversation.core.view.continue')}
         onEdit={canRecover ? () => editSettledTurn(taskId, message.id) : undefined} /> : null}
-      {message.answered && <p className="work-note">已回复：{message.answered}</p>}
+      {message.answered && <p className="work-note">{t('conversation.core.view.answeredLabel', { answer: message.answered })}</p>}
     </MessageContent>
   )
 })
@@ -2318,38 +2323,39 @@ function ReplyBranchBadge({
   branches: readonly SessionTask[]
   onOpenTask: (id: string, reveal?: MessageRevealTarget) => void
 }): JSX.Element {
+  const t = useT()
   const [menu, setMenu] = useState<{ x: number; y: number; anchor: HTMLElement } | null>(null)
   const items = useMemo<ContextMenuItem[]>(() => branches.map(branch => ({
     id: `reply-branch:${branch.id}`,
     label: branch.title,
-    hint: branch.archived ? '已归档' : undefined,
+    hint: branch.archived ? t('conversation.core.view.archived') : undefined,
     icon: <Icon name="source-branch" size={14} />,
     onSelect: () => onOpenTask(branch.id, branch.forkedFrom ? revealTargetForBranch(branch.forkedFrom) : undefined)
-  })), [branches, onOpenTask])
+  })), [branches, onOpenTask, t])
   if (branches.length === 1) {
     const branch = branches[0]
     return (
-      <div className="work-message__branch-badges" role="group" aria-label="从此回复创建的分支">
+      <div className="work-message__branch-badges" role="group" aria-label={t('conversation.core.view.branchesFromReplyAria')}>
         <button
           type="button"
           className="work-message__branch-chip"
-          title={`前往分支会话「${branch.title}」`}
+          title={t('conversation.core.view.goToBranchTitle', { title: branch.title })}
           onClick={() => onOpenTask(branch.id, branch.forkedFrom ? revealTargetForBranch(branch.forkedFrom) : undefined)}
         >
           <Icon name="source-branch" size={12} />
-          <span>分支：{branch.title}</span>
+          <span>{t('conversation.core.view.branchChipLabel', { title: branch.title })}</span>
         </button>
       </div>
     )
   }
   return (
-    <div className="work-message__branch-badges" role="group" aria-label="从此回复创建的分支">
+    <div className="work-message__branch-badges" role="group" aria-label={t('conversation.core.view.branchesFromReplyAria')}>
       <button
         type="button"
         className="work-message__branch-chip"
         aria-haspopup="menu"
         aria-expanded={Boolean(menu)}
-        title={`从此回复创建了 ${branches.length} 个分支，点击选择跳转`}
+        title={t('conversation.core.view.multipleBranchesTitle', { count: branches.length })}
         onClick={event => {
           if (menu) { setMenu(null); return }
           const anchor = event.currentTarget, rect = anchor.getBoundingClientRect()
@@ -2357,7 +2363,7 @@ function ReplyBranchBadge({
         }}
       >
         <Icon name="source-branch" size={12} />
-        <span>已分支出 {branches.length} 个会话</span>
+        <span>{t('conversation.core.view.multipleBranchesChip', { count: branches.length })}</span>
         <Icon name="chevron-down" size={11} />
       </button>
       {menu ? (
@@ -2366,7 +2372,7 @@ function ReplyBranchBadge({
           y={menu.y}
           anchor={menu.anchor}
           items={items}
-          ariaLabel="此回复的分支会话"
+          ariaLabel={t('conversation.core.view.replyBranchesMenuAria')}
           onClose={() => setMenu(null)}
         />
       ) : null}
@@ -2451,6 +2457,7 @@ function SessionPending({
   onCancel?: () => void
   docked?: boolean
 }): JSX.Element {
+  const t = useT()
   const source = getEngineSource()
   const key = pendingKey(source, sessionId, pending)
   const isPermission = pending.kind === 'permission'
@@ -2482,7 +2489,7 @@ function SessionPending({
     rememberPendingDraft(key, { values, freeText })
   }, [key, values, freeText])
   const answers = pending.groups.map((_, index) =>
-    [...(values[index] ?? []), freeText[index]?.trim()].filter(Boolean).join('、')
+    [...(values[index] ?? []), freeText[index]?.trim()].filter(Boolean).join(t('conversation.core.view.answerSeparator'))
   )
   const { blocked, blockedNotice } = actionState
   const reply = async (replyValues: string[], fullAccess = false): Promise<void> => {
@@ -2494,7 +2501,7 @@ function SessionPending({
     // full-access switch; only the engine-provided conflict choices may resume.
     if (pendingReplies.has(key) || !isCurrent() || !requestId || !runId || (fullAccess && (!isPermission || pending.sourceChange))) return
     const assertCurrent = (): void => {
-      if (!isCurrent()) throw new Error('当前确认请求已结束或变化')
+      if (!isCurrent()) throw new Error(t('conversation.core.view.pendingRequestChanged'))
       assertPendingResponse(requestId, runId)
     }
     pendingReplies.add(key)
@@ -2518,9 +2525,9 @@ function SessionPending({
       if (isCurrent() && !pending.sourceChange?.wait) {
         const issue = presentClientIssue(reason, { operation: 'session-run', intent: 'mutation', hasContent: true })
         const status = fullAccess
-          ? modeChanged ? '完全访问已开启，但本次操作未能放行' : '切换完全访问失败，尚未提交放行'
-          : '回复未提交'
-        setError({ ...issue, message: `${status}：${issue.message}` })
+          ? modeChanged ? t('conversation.core.view.fullAccessEnabledNotApproved') : t('conversation.core.view.fullAccessSwitchFailed')
+          : t('conversation.core.view.replyNotSubmitted')
+        setError({ ...issue, message: t('conversation.core.view.pendingErrorPrefix', { status, message: issue.message }) })
       }
     } finally {
       pendingReplies.delete(key)
@@ -2533,12 +2540,12 @@ function SessionPending({
   }
   const decline = (): void => {
     if (isPermission) return
-    void reply(pending.groups.map(() => '用户拒绝回答'))
+    void reply(pending.groups.map(() => t('conversation.core.view.userDeclinedAnswer')))
   }
   return (
     <form
       className={`work-pending${isPermission ? ' work-pending--permission' : ' work-pending--question'}${docked ? ' work-pending--docked' : ''}`}
-      aria-label={isPermission ? '操作确认' : '补充信息'}
+      aria-label={isPermission ? t('conversation.core.view.permissionFormAria') : t('conversation.core.view.questionFormAria')}
       aria-busy={submitting !== null}
       onSubmit={(event) => {
         event.preventDefault()
@@ -2559,8 +2566,8 @@ function SessionPending({
             groupIndex === index ? text : value))} />
       )}
       <IssueNotice issue={error} className="work-pending__error" compact busy={submitting !== null} onDismiss={() => setError(null)} />
-      {submitting
-        ? <span className="work-pending__status" role="status">{submitting === 'full-access' ? '正在切换权限并放行当前操作…' : '正在提交回复…'}</span>
+      {submitting && !(docked && submitting === 'reply')
+        ? <span className="work-pending__status" role="status">{submitting === 'full-access' ? t('conversation.core.view.switchingFullAccess') : t('conversation.core.view.submittingReply')}</span>
         : blockedNotice
           ? <span className="work-pending__status" role="status">{blockedNotice}</span>
           : null}

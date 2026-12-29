@@ -331,7 +331,7 @@ test('监控页真实渲染趋势、进程排序折叠与独立存储刷新', as
     const path = info.outputPath(`monitor-compact-${appearance}.png`)
     await page.screenshot({ path, animations: 'disabled' }); await info.attach(`monitor-compact-${appearance}`, { path, contentType: 'image/png' })
   }
-  await page.getByRole('complementary', { name: '应用导航', exact: true }).getByRole('button', { name: '工作台', exact: true }).click()
+  await page.getByRole('complementary', { name: '应用导航', exact: true }).getByRole('button', { name: '新任务', exact: true }).click()
   await expect(monitor).toHaveCount(0)
   await app!.evaluate(({ ipcMain }, { requestChannel }) => {
     const state = globalThis as MainFixture

@@ -1,4 +1,5 @@
 import type { GuardianDecisionMeta } from '@renderer/core/engine/security'
+import { t } from '@renderer/core/i18n'
 
 /**
  * 会话级 Guardian 连续回退 / 连续转人工熔断追踪器（连续拒绝熔断体验闭环）。
@@ -80,8 +81,8 @@ function evaluateWarning(state: SessionGuardianStreak): GuardianStreakWarning | 
     return {
       kind: 'fallback-breaker',
       count: state.fallbackStreak,
-      headline: `Guardian 已连续 ${state.fallbackStreak} 次审查回退`,
-      detail: '可能因审查模型不可用或频繁超时导致等待。建议暂时关闭 Guardian 自动审查，改为直接人工确认。',
+      headline: t('interactions.guardian.fallbackBreakerHeadline', { count: state.fallbackStreak }),
+      detail: t('interactions.guardian.fallbackBreakerDetail'),
       canDisableGuardian: true
     }
   }
@@ -89,8 +90,8 @@ function evaluateWarning(state: SessionGuardianStreak): GuardianStreakWarning | 
     return {
       kind: 'escalation-breaker',
       count: state.escalationStreak,
-      headline: `Guardian 已连续 ${state.escalationStreak} 次转人工确认`,
-      detail: '当前任务包含较多敏感操作，可继续逐条「仍然允许」、切至完全访问，或暂时关闭 Guardian 自动审查。',
+      headline: t('interactions.guardian.escalationBreakerHeadline', { count: state.escalationStreak }),
+      detail: t('interactions.guardian.escalationBreakerDetail'),
       canDisableGuardian: true
     }
   }

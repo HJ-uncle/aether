@@ -1,11 +1,15 @@
 import { memo, useId, useState, type JSX } from 'react'
+import { useT } from '@renderer/core/i18n'
 import type { EngineTodo } from '../../../../shared/ipc'
 import { Icon } from '../../ui/icons'
 import { Spinner } from '../../ui/ui-primitives'
 import './legacy-progress-panel.css'
 
-const TODO_LABELS: Record<EngineTodo['status'], string> = {
-  pending: '待开始', in_progress: '进行中', done: '已完成', cancelled: '已取消'
+const TODO_LABEL_KEYS: Record<EngineTodo['status'], string> = {
+  pending: 'conversation.core.todo.status.pending',
+  in_progress: 'conversation.core.todo.status.inProgress',
+  done: 'conversation.core.todo.status.done',
+  cancelled: 'conversation.core.todo.status.cancelled'
 }
 
 /** A finished root cannot keep executing a stale plan. Preserve the server's
@@ -14,25 +18,26 @@ export const LegacyTodoProgress = memo(function LegacyTodoProgress({ todos, runn
   todos: EngineTodo[]
   running: boolean
 }): JSX.Element | null {
+  const t = useT()
   const [expanded, setExpanded] = useState(false)
   const listId = useId()
   const done = todos.filter(todo => todo.status === 'done').length
   const cancelled = todos.filter(todo => todo.status === 'cancelled').length
   const current = todos.find(todo => todo.status === 'in_progress')
   const label = (todo: EngineTodo): string => !running && ['pending', 'in_progress'].includes(todo.status)
-    ? '未确认完成' : TODO_LABELS[todo.status]
+    ? t('conversation.core.todo.status.unconfirmed') : t(TODO_LABEL_KEYS[todo.status])
   if (!todos.length) return null
-  return <section className="work-legacy-progress" aria-label="执行反馈">
-    <section className="work-legacy-progress__section work-legacy-progress__section--todos" aria-label="任务清单">
+  return <section className="work-legacy-progress" aria-label={t('conversation.core.todo.executionFeedback')}>
+    <section className="work-legacy-progress__section work-legacy-progress__section--todos" aria-label={t('conversation.core.todo.taskList')}>
       <button type="button" className="work-legacy-progress__todo-toggle" aria-expanded={expanded} aria-controls={listId} onClick={() => setExpanded(value => !value)}>
-        <span className="work-legacy-progress__title"><Icon name="check-all" size={15} /><span>任务清单</span></span>
-        {!expanded && current ? <span className="work-legacy-progress__current-todo" aria-label={running ? '当前步骤' : '未确认完成的步骤'}>
+        <span className="work-legacy-progress__title"><Icon name="check-all" size={15} /><span>{t('conversation.core.todo.taskList')}</span></span>
+        {!expanded && current ? <span className="work-legacy-progress__current-todo" aria-label={running ? t('conversation.core.todo.currentStep') : t('conversation.core.todo.unconfirmedStep')}>
           <span className={`work-legacy-progress__todo-icon work-legacy-progress__todo-icon--${running ? 'in_progress' : 'pending'}`} aria-hidden="true">
             {running ? <Spinner size={15} variant="pulse" /> : <Icon name="circle" size={15} />}
           </span>
-          <span className="work-legacy-progress__current-todo-text" title={current.title}>{current.title}{running ? '' : ' · 未确认完成'}</span>
+          <span className="work-legacy-progress__current-todo-text" title={current.title}>{running ? current.title : t('conversation.core.todo.currentUnconfirmed', { title: current.title })}</span>
         </span> : null}
-        <span className="work-legacy-progress__count" aria-live="polite">{done} / {todos.length} 已完成{cancelled ? ` · ${cancelled} 已取消` : ''}</span>
+        <span className="work-legacy-progress__count" aria-live="polite">{cancelled ? t('conversation.core.todo.legacyCountCancelled', { done, total: todos.length, cancelled }) : t('conversation.core.todo.legacyCount', { done, total: todos.length })}</span>
         <Icon name="chevron-right" size={13} className="work-legacy-progress__changes-chevron" />
       </button>
       <ol id={listId} className="work-legacy-progress__todos" hidden={!expanded}>

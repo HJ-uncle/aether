@@ -6,11 +6,12 @@ import {
   reconcileDismissedNotice,
   type DismissedNoticeEntry
 } from './dismissed-value'
+import { useT } from '@renderer/core/i18n'
 import './inline-notice.css'
 
 export function DismissButton({
   onDismiss,
-  label = '关闭提示',
+  label,
   disabled = false,
   size = 13,
   className = ''
@@ -21,12 +22,14 @@ export function DismissButton({
   size?: number
   className?: string
 }): JSX.Element {
+  const t = useT()
+  const resolvedLabel = label ?? t('ui.dismissNotice')
   return (
     <button
       type="button"
       className={['ui-notice-close', className].filter(Boolean).join(' ')}
-      aria-label={label}
-      title={label}
+      aria-label={resolvedLabel}
+      title={resolvedLabel}
       disabled={disabled}
       onClick={(event) => {
         event.stopPropagation()
@@ -59,7 +62,7 @@ export function InlineNotice({
   icon,
   actions,
   onDismiss,
-  dismissLabel = '关闭提示',
+  dismissLabel,
   dismissDisabled = false,
   className = '',
   role,

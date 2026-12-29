@@ -3,13 +3,18 @@ import { Dialog } from '@renderer/ui/Dialog'
 import { useMotionDismiss } from '@renderer/ui/MotionPresence'
 import { Select } from '@renderer/ui/Select'
 import { validSessionWorkspacePath } from './workspace-history'
+import { useT } from '@renderer/core/i18n'
 
-export function WorkspacePathDialog({ action, history, onConfirm, onClose }: {
-  action: '打开新工作区' | '添加工作区'
+export function WorkspacePathDialog({ action, title, history, onConfirm, onClose }: {
+  action: 'open' | 'add' | '打开新工作区' | '添加工作区'
+  title?: string
   history: readonly { path: string }[]
   onConfirm: (path: string) => void | Promise<void>
   onClose: () => void
 }): JSX.Element {
+  const t = useT()
+  const isAdd = action === 'add' || action === '添加工作区'
+  const resolvedTitle = title ?? (isAdd ? '添加工作区' : t('app.view.openNewWorkspace'))
   const { show, close } = useMotionDismiss(onClose)
   const formId = useId()
   const submitting = useRef(false)
@@ -41,10 +46,10 @@ export function WorkspacePathDialog({ action, history, onConfirm, onClose }: {
       setBusy(false)
     }
   }
-  return <Dialog title={action} open={show} closeDisabled={busy} onClose={close} footer={<>
+  return <Dialog title={resolvedTitle} open={show} closeDisabled={busy} onClose={close} footer={<>
     <button type="button" className="btn" disabled={busy} onClick={close}>取消</button>
     <button type="submit" form={formId} className="btn btn--primary" disabled={busy || !value.trim()}>
-      {busy ? '处理中…' : action === '添加工作区' ? '添加' : '打开'}
+      {busy ? '处理中…' : isAdd ? '添加' : '打开'}
     </button>
   </>}>
     <form id={formId} onSubmit={event => { event.preventDefault(); void submit() }}>
@@ -67,7 +72,7 @@ export function WorkspacePathDialog({ action, history, onConfirm, onClose }: {
           onChange={changePath}
         />
       </div>}
-      <p className="field__hint">{action === '添加工作区'
+      <p className="field__hint">{isAdd
         ? '只保存目录，不创建会话。新建会话时会检查远端是否允许访问。'
         : '选中的目录将用于一个新会话，原会话不变。'}</p>
       {error && <div className="notice notice--error" role="alert">{error}</div>}

@@ -1,6 +1,7 @@
 import { useMemo, type HTMLAttributes, type JSX, type MouseEvent as ReactMouseEvent, type ReactNode, type Ref } from 'react'
 import type { FsEntry } from '@shared/ipc'
 import { paths } from '@renderer/core/workspace/fs-client'
+import { compareLocaleText } from '@renderer/core/i18n/formatters'
 import { fileTreePathKey } from '@renderer/core/workspace/file-tree-memory'
 import { compileExclude, isExcluded } from '@renderer/core/workspace/exclude'
 import { FileTreeRow, FILE_TREE_ROW_HEIGHT } from './FileTreeRow'
@@ -81,7 +82,7 @@ export function buildFileTreeRows({ snapshot, filter = '', filterExpanded, files
   }
   const childrenOf = (directory: string): FsEntry[] => {
     const entries = childrenByKey.get(fileTreePathKey(directory)) ?? []
-    return sortMode === 'default' ? entries : [...entries].sort((a, b) => a.name.localeCompare(b.name, 'zh-Hans-CN'))
+    return sortMode === 'default' ? entries : [...entries].sort((a, b) => compareLocaleText(a.name, b.name))
   }
   const hidden = (entry: FsEntry, parentHidden: boolean): boolean => {
     if (!excludeRules.length) return false

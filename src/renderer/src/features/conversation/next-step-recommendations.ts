@@ -1,4 +1,5 @@
 import type { ChatMessage } from '@renderer/core/engine/useChat'
+import { t } from '@renderer/core/i18n'
 import { getMessageFinalResult } from '@renderer/core/engine/final-result'
 import { splitAssistantReasoning } from '@renderer/core/engine/assistant-reasoning'
 import { sessionConversationGroups } from './conversation-turns'
@@ -224,7 +225,7 @@ export function parseNextStepRecommendationsStrict(content: string): NextStepRec
 
   try {
     const parsed: unknown = JSON.parse(text)
-    if (!Array.isArray(parsed)) throw new Error('下一步建议响应不是 JSON 数组')
+    if (!Array.isArray(parsed)) throw new Error(t('conversation.core.nextStep.notJsonArray'))
 
     const result: NextStepRecommendation[] = []
     const seenMessages = new Set<string>()
@@ -249,11 +250,11 @@ export function parseNextStepRecommendationsStrict(content: string): NextStepRec
       if (result.length === MAX_RECOMMENDATIONS) break
     }
     if (parsed.length > 0 && result.length === 0) {
-      throw new Error('下一步建议响应没有合法建议项')
+      throw new Error(t('conversation.core.nextStep.noValidItems'))
     }
     return result
   } catch (error) {
-    throw new Error(`下一步建议响应格式错误: ${error instanceof Error ? error.message : String(error)}`)
+    throw new Error(t('conversation.core.nextStep.formatError', { reason: error instanceof Error ? error.message : String(error) }))
   }
 }
 

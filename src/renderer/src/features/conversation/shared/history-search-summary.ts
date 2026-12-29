@@ -1,4 +1,5 @@
 import { toolDisplayName } from '../../../core/engine/tool-labels'
+import { t } from '@renderer/core/i18n'
 
 interface HistorySearchArgs {
   query?: string
@@ -106,22 +107,22 @@ function parseResult(resultJson?: string): HistorySearchResultPayload | null {
 
 function roleLabel(role?: string): string {
   switch (role) {
-    case 'user': return '用户消息'
-    case 'assistant': return '助手回复'
-    case 'tool': return '工具结果'
-    case 'system': return '系统消息'
-    default: return '历史消息'
+    case 'user': return t('conversation.s1.historySearch.roleUser')
+    case 'assistant': return t('conversation.s1.historySearch.roleAssistant')
+    case 'tool': return t('conversation.s1.historySearch.roleTool')
+    case 'system': return t('conversation.s1.historySearch.roleSystem')
+    default: return t('conversation.s1.historySearch.roleHistory')
   }
 }
 
 function sourceLabel(message: HistorySearchResultMessage): string {
   const toolName = typeof message.toolName === 'string' && message.toolName.trim() ? message.toolName.trim() : undefined
   if (message.contentSource === 'tool_arguments') {
-    return toolName ? `${toolDisplayName(toolName)}原始参数` : '工具原始参数'
+    return toolName ? t('conversation.s1.historySearch.toolRawArgsNamed', { tool: toolDisplayName(toolName) }) : t('conversation.s1.historySearch.toolRawArgs')
   }
   if (toolName) {
     const label = toolDisplayName(toolName)
-    return message.role === 'tool' ? `${label}结果` : label
+    return message.role === 'tool' ? t('conversation.s1.historySearch.toolResultNamed', { tool: label }) : label
   }
   return roleLabel(message.role)
 }
@@ -132,20 +133,20 @@ function charRangeLabel(message: HistorySearchResultMessage): string {
   const length = typeof message.content === 'string' ? message.content.length : undefined
   const hasNext = typeof message.nextContentOffset === 'number'
   if (offset !== undefined && total !== undefined && length !== undefined) {
-    if (total === 0) return '0 字'
+    if (total === 0) return t('conversation.s1.historySearch.zeroChars')
     const end = Math.min(total, offset + length)
-    if (offset === 0 && !hasNext && end >= total) return `共 ${formatNumber(total)} 字`
-    if (!hasNext && end >= total) return `${formatNumber(offset)}–${formatNumber(end)} / ${formatNumber(total)} 字（尾页）`
-    return `${formatNumber(offset)}–${formatNumber(end)} / ${formatNumber(total)} 字`
+    if (offset === 0 && !hasNext && end >= total) return t('conversation.s1.historySearch.totalChars', { total: formatNumber(total) })
+    if (!hasNext && end >= total) return t('conversation.s1.historySearch.charRangeLastPage', { start: formatNumber(offset), end: formatNumber(end), total: formatNumber(total) })
+    return t('conversation.s1.historySearch.charRange', { start: formatNumber(offset), end: formatNumber(end), total: formatNumber(total) })
   }
-  if (offset !== undefined && offset > 0) return `从 ${formatNumber(offset)} 字起`
+  if (offset !== undefined && offset > 0) return t('conversation.s1.historySearch.fromCharOffset', { offset: formatNumber(offset) })
   return ''
 }
 
 function formatMessageDetailLine(message: HistorySearchResultMessage): string {
-  const id = typeof message.messageId === 'string' && message.messageId.trim() ? message.messageId.trim() : '未知 ID'
+  const id = typeof message.messageId === 'string' && message.messageId.trim() ? message.messageId.trim() : t('conversation.s1.historySearch.unknownId')
   const range = charRangeLabel(message)
-  const next = typeof message.nextContentOffset === 'number' ? `（下一页 ${formatNumber(message.nextContentOffset)}）` : ''
+  const next = typeof message.nextContentOffset === 'number' ? t('conversation.s1.historySearch.nextPageSuffix', { offset: formatNumber(message.nextContentOffset) }) : ''
   return `- ${sourceLabel(message)} [${id}]${range ? ` · ${range}` : ''}${next}`
 }
 
@@ -154,23 +155,23 @@ export function historySearchArgsSummary(argsJson: string, full = false): string
   const args = parseArgs(argsJson)
   if (!args) return ''
   if (args.query) {
-    const offsetPart = args.offset && args.offset > 0 ? ` · 第 ${formatNumber(args.offset + 1)} 条起` : ''
+    const offsetPart = args.offset && args.offset > 0 ? t('conversation.s1.historySearch.fromItemOffsetDot', { index: formatNumber(args.offset + 1) }) : ''
     const text = `"${args.query}"${offsetPart}`
     return full ? text : clampCompact(text)
   }
   if (args.messageIds && args.messageIds.length > 0) {
-    const header = `${args.messageIds.length} 条历史消息`
+    const header = t('conversation.s1.historySearch.messageCount', { count: args.messageIds.length })
     if (!full) return header
     return `${header}\n${args.messageIds.map(id => `- ${id}`).join('\n')}`
   }
   if (args.messageId) {
     const prefix = args.toolArguments
-      ? '原始参数'
+      ? t('conversation.s1.historySearch.rawArgs')
       : args.imageIndex !== undefined
-        ? `原图 #${args.imageIndex}`
-        : '历史消息'
+        ? t('conversation.s1.historySearch.originalImage', { index: args.imageIndex })
+        : t('conversation.s1.historySearch.roleHistory')
     const idPart = full ? args.messageId : shortMessageId(args.messageId)
-    const offsetPart = args.contentOffset && args.contentOffset > 0 ? `从 ${formatNumber(args.contentOffset)} 字起` : ''
+    const offsetPart = args.contentOffset && args.contentOffset > 0 ? t('conversation.s1.historySearch.fromCharOffset', { offset: formatNumber(args.contentOffset) }) : ''
     const text = [prefix, idPart, offsetPart].filter(Boolean).join(' · ')
     return full ? text : clampCompact(text)
   }
@@ -189,23 +190,23 @@ export function historySearchSummary(tool: HistorySearchToolLike, full = false):
 
   if (args?.query) {
     const total = result.totalMatches ?? result.messages.length
-    const offsetPart = args.offset && args.offset > 0 ? `（第 ${formatNumber(args.offset + 1)} 条起）` : ''
-    const header = `"${args.query}" · 命中 ${formatNumber(total)} 条${offsetPart}`
+    const offsetPart = args.offset && args.offset > 0 ? t('conversation.s1.historySearch.fromItemOffsetParen', { index: formatNumber(args.offset + 1) }) : ''
+    const header = t('conversation.s1.historySearch.queryMatchHeader', { query: args.query, total: formatNumber(total), offsetPart })
     if (!full || result.messages.length === 0) return full ? header : clampCompact(header)
     return `${header}\n${result.messages.map(formatMessageDetailLine).join('\n')}`
   }
 
   if (args?.imageIndex !== undefined) {
     const message = result.messages[0]
-    const label = message ? `${sourceLabel(message)}原图 #${args.imageIndex}` : `原图 #${args.imageIndex}`
+    const label = message ? t('conversation.s1.historySearch.sourceOriginalImage', { source: sourceLabel(message), index: args.imageIndex }) : t('conversation.s1.historySearch.originalImage', { index: args.imageIndex })
     const id = message?.messageId ?? args.messageId
     if (!full) {
       return clampCompact([label, id ? shortMessageId(id) : ''].filter(Boolean).join(' · '))
     }
     return [
       label,
-      id ? `消息 ID：${id}` : '',
-      result.filename ? `图片：${result.filename}` : '',
+      id ? t('conversation.s1.historySearch.messageIdLine', { id }) : '',
+      result.filename ? t('conversation.s1.historySearch.imageLine', { filename: result.filename }) : '',
     ].filter(Boolean).join('\n')
   }
 
@@ -213,37 +214,40 @@ export function historySearchSummary(tool: HistorySearchToolLike, full = false):
   const isBatch = Boolean(args?.messageIds && args.messageIds.length > 0) || result.messages.length > 1 || missing.length > 0
   if (isBatch) {
     if (result.messages.length === 0 && missing.length > 0) {
-      const header = `未命中 ${missing.length} 条历史`
-      return full ? `${header}\n未命中：${missing.join(', ')}` : header
+      const header = t('conversation.s1.historySearch.missedHistoryCount', { count: missing.length })
+      return full ? `${header}\n${t('conversation.s1.historySearch.missedLine', { ids: missing.join(', ') })}` : header
     }
     const uniqueSources = [...new Set(result.messages.map(sourceLabel))]
+    const sep = t('conversation.s1.historySearch.listSeparator')
     const sourcePreview = uniqueSources.length <= 2
-      ? uniqueSources.join('、')
-      : `${uniqueSources.slice(0, 2).join('、')}等`
+      ? uniqueSources.join(sep)
+      : t('conversation.s1.historySearch.sourcePreviewMore', { items: uniqueSources.slice(0, 2).join(sep) })
     const returnedChars = result.messages.reduce(
       (sum, item) => sum + (typeof item.content === 'string' ? item.content.length : 0),
       0,
     )
     const hasPending = result.messages.some(item => typeof item.nextContentOffset === 'number')
-    const base = `${result.messages.length} 条历史${sourcePreview ? `（${sourcePreview}）` : ''}`
+    const base = sourcePreview
+      ? t('conversation.s1.historySearch.batchHistoryWithSources', { count: result.messages.length, sources: sourcePreview })
+      : t('conversation.s1.historySearch.batchHistory', { count: result.messages.length })
     const header = [
       base,
-      returnedChars > 0 ? `共 ${formatNumber(returnedChars)} 字` : '',
-      hasPending ? '含待续页' : '',
-      missing.length > 0 ? `缺失 ${missing.length} 条` : '',
+      returnedChars > 0 ? t('conversation.s1.historySearch.totalChars', { total: formatNumber(returnedChars) }) : '',
+      hasPending ? t('conversation.s1.historySearch.hasMorePages') : '',
+      missing.length > 0 ? t('conversation.s1.historySearch.missingCount', { count: missing.length }) : '',
     ].filter(Boolean).join(' · ')
     if (!full) return clampCompact(header)
     return [
       header,
       ...result.messages.map(formatMessageDetailLine),
-      missing.length > 0 ? `未命中：${missing.join(', ')}` : '',
+      missing.length > 0 ? t('conversation.s1.historySearch.missedLine', { ids: missing.join(', ') }) : '',
     ].filter(Boolean).join('\n')
   }
 
   const message = result.messages[0]
   if (!message) {
     if (args?.messageId) {
-      const text = `未找到历史消息 · ${full ? args.messageId : shortMessageId(args.messageId)}`
+      const text = t('conversation.s1.historySearch.notFoundWithId', { id: full ? args.messageId : shortMessageId(args.messageId) })
       return full ? text : clampCompact(text)
     }
     return historySearchArgsSummary(tool.args, full)
@@ -257,7 +261,7 @@ export function historySearchSummary(tool: HistorySearchToolLike, full = false):
   }
   return [
     [label, range].filter(Boolean).join(' · '),
-    id ? `消息 ID：${id}` : '',
-    typeof message.nextContentOffset === 'number' ? `下一页字符起点：${formatNumber(message.nextContentOffset)}` : '',
+    id ? t('conversation.s1.historySearch.messageIdLine', { id }) : '',
+    typeof message.nextContentOffset === 'number' ? t('conversation.s1.historySearch.nextOffsetLine', { offset: formatNumber(message.nextContentOffset) }) : '',
   ].filter(Boolean).join('\n')
 }

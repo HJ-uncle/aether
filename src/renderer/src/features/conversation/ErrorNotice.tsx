@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState, type JSX } from 'react'
+import { useT } from '@renderer/core/i18n'
 import { ActionMenu, type ActionMenuItem } from '@renderer/ui/ActionMenu'
 import { Dialog } from '@renderer/ui/Dialog'
 import { Icon } from '@renderer/ui/icons'
@@ -31,9 +32,12 @@ type ErrorNoticeProps = {
 }
 
 export function ErrorNotice({
-  error, context, className = '', onRetry, retryLabel, retryInMenu = false, compact = false, onEdit, editLabel = '编辑后重试',
-  busy = false, busyLabel = '正在继续…', recoveryError = '', resolved = false
+  error, context, className = '', onRetry, retryLabel, retryInMenu = false, compact = false, onEdit, editLabel,
+  busy = false, busyLabel, recoveryError = '', resolved = false
 }: ErrorNoticeProps): JSX.Element | null {
+  const t = useT()
+  const resolvedEditLabel = editLabel ?? t('conversation.core.errorNotice.editAndRetry')
+  const resolvedBusyLabel = busyLabel ?? t('conversation.core.errorNotice.continuing')
   const presentation = useMemo(() => presentSessionError(error, context), [error, context])
   const [open, setOpen] = useState(false)
   const presence = useMotionPresence(open)
@@ -45,8 +49,8 @@ export function ErrorNotice({
   if (!error.trim()) return null
   const recovering = busy || retrying
   const actionBusy = recovering || editing
-  const feedback = actionError || (recoveryError ? '恢复结果暂未确认，请先核对任务状态。' : '')
-  const diagnosticDetail = recoveryError ? sanitizeDiagnostic(`${presentation.detail}\n\n恢复操作：\n${recoveryError}`) : presentation.detail
+  const feedback = actionError || (recoveryError ? t('conversation.core.errorNotice.recoveryUnconfirmed') : '')
+  const diagnosticDetail = recoveryError ? sanitizeDiagnostic(t('conversation.core.errorNotice.detailWithRecovery', { detail: presentation.detail, recoveryError })) : presentation.detail
   const retry = async (): Promise<void> => {
     if (!onRetry || actionPending.current || actionBusy || resolved || !presentation.retryable) return
     actionPending.current = true
@@ -55,7 +59,7 @@ export function ErrorNotice({
     try {
       await onRetry()
     } catch {
-      setActionError('恢复结果暂未确认，请先核对任务状态。')
+      setActionError(t('conversation.core.errorNotice.recoveryUnconfirmed'))
     } finally {
       actionPending.current = false
       setRetrying(false)
@@ -69,7 +73,7 @@ export function ErrorNotice({
     try {
       await onEdit()
     } catch {
-      setActionError('暂时无法打开原消息，请稍后再试。')
+      setActionError(t('conversation.core.errorNotice.cannotOpenOriginal'))
     } finally {
       actionPending.current = false
       setEditing(false)
@@ -77,7 +81,7 @@ export function ErrorNotice({
   }
   const copyDetail = async (): Promise<void> => {
     if (!navigator.clipboard?.writeText) {
-      setActionError('当前环境不支持复制诊断，请展开详情后手动复制。')
+      setActionError(t('conversation.core.errorNotice.copyUnsupported'))
       return
     }
     try {
@@ -85,47 +89,47 @@ export function ErrorNotice({
       setCopied(true)
       window.setTimeout(() => setCopied(false), 1800)
     } catch {
-      setActionError('复制诊断失败，请展开详情后手动复制。')
+      setActionError(t('conversation.core.errorNotice.copyFailed'))
     }
   }
   if (compact) {
     const showRetry = presentation.retryable && Boolean(onRetry || recovering)
-    const retryText = retryLabel ?? '重启任务'
+    const retryText = retryLabel ?? t('conversation.core.errorNotice.restartTask')
     const retryDisabled = actionBusy || !onRetry || resolved
     const menuItems: ActionMenuItem[] = [
-      { id: 'details', label: '查看诊断详情', icon: 'info', separatorBefore: retryInMenu && showRetry, onSelect: () => setOpen(true) },
-      { id: 'copy', label: copied ? '已复制诊断' : '复制诊断', icon: copied ? 'check' : 'copy', disabled: copied, onSelect: copyDetail }
+      { id: 'details', label: t('conversation.core.errorNotice.viewDetails'), icon: 'info', separatorBefore: retryInMenu && showRetry, onSelect: () => setOpen(true) },
+      { id: 'copy', label: copied ? t('conversation.core.errorNotice.copiedDiagnostics') : t('conversation.core.errorNotice.copyDiagnostics'), icon: copied ? 'check' : 'copy', disabled: copied, onSelect: copyDetail }
     ]
     if (retryInMenu && showRetry) menuItems.unshift({ id: 'retry', label: retryText, icon: 'play', disabled: retryDisabled, onSelect: retry })
-    if (onEdit) menuItems.push({ id: 'edit', label: editLabel, icon: 'pencil', separatorBefore: true, disabled: actionBusy, onSelect: edit })
+    if (onEdit) menuItems.push({ id: 'edit', label: resolvedEditLabel, icon: 'pencil', separatorBefore: true, disabled: actionBusy, onSelect: edit })
     return <>
       <MotionPresence show={!resolved}>
         <section className={`work-error-notice work-error-notice--compact${className ? ` ${className}` : ''}`} role="status">
           <div className="work-error-notice__recovery-row">
             <p className="work-error-notice__reason">{compactSummary(presentation.summary)}</p>
-            <div className="work-error-notice__recovery-actions" role="group" aria-label="任务恢复操作">
+            <div className="work-error-notice__recovery-actions" role="group" aria-label={t('conversation.core.errorNotice.recoveryActionsAria')}>
               {showRetry && (!retryInMenu || recovering) ? (
                 <button type="button" className="btn btn--sm btn--primary" disabled={retryDisabled} onClick={() => void retry()}>
                   {recovering ? <Spinner size={12} /> : null}
-                  {recovering ? busyLabel : retryText}
+                  {recovering ? resolvedBusyLabel : retryText}
                 </button>
               ) : null}
-              <ActionMenu label="任务恢复更多操作" items={menuItems} />
+              <ActionMenu label={t('conversation.core.errorNotice.moreRecoveryActionsAria')} items={menuItems} />
             </div>
           </div>
           {feedback ? <p className="work-error-notice__action-error">{compactSummary(feedback)}</p> : null}
         </section>
       </MotionPresence>
       <Dialog
-        title="诊断详情"
+        title={t('conversation.core.errorNotice.diagnosticsDialogTitle')}
         className="work-error-diagnostics"
         open={open && !resolved}
         onClose={() => setOpen(false)}
         footer={<>
           <button type="button" className="btn btn--sm" disabled={copied} onClick={() => void copyDetail()}>
-            {copied ? '已复制诊断' : '复制诊断'}
+            {copied ? t('conversation.core.errorNotice.copiedDiagnostics') : t('conversation.core.errorNotice.copyDiagnostics')}
           </button>
-          <button type="button" className="btn btn--sm btn--primary" onClick={() => setOpen(false)}>完成</button>
+          <button type="button" className="btn btn--sm btn--primary" onClick={() => setOpen(false)}>{t('conversation.core.errorNotice.done')}</button>
         </>}
       >
         <pre className="work-error-diagnostics__detail">{diagnosticDetail}</pre>
@@ -143,22 +147,22 @@ export function ErrorNotice({
         </div>
       </div>
       {presentation.status ? (
-        <div className="work-error-notice__meta" aria-label="错误上下文">
+        <div className="work-error-notice__meta" aria-label={t('conversation.core.errorNotice.errorContextAria')}>
           {presentation.status ? <span>{sessionErrorStatusLabel(presentation.status)}</span> : null}
         </div>
       ) : null}
       <details open={open} onToggle={event => setOpen(event.currentTarget.open)}>
-        <summary>{open ? '收起诊断详情' : '查看诊断详情'}</summary>
+        <summary>{open ? t('conversation.core.errorNotice.collapseDetails') : t('conversation.core.errorNotice.viewDetails')}</summary>
         {presence.present ? <pre {...presence.motionProps}>{diagnosticDetail}</pre> : null}
       </details>
-      <div className="work-error-notice__actions" role="group" aria-label="错误操作">
+      <div className="work-error-notice__actions" role="group" aria-label={t('conversation.core.errorNotice.errorActionsAria')}>
         {onRetry && presentation.retryable ? (
           <button type="button" className="btn btn--sm btn--primary" disabled={actionBusy} onClick={() => void retry()}>
-            {recovering ? '正在重试…' : retryLabel ?? '重试任务'}
+            {recovering ? t('conversation.core.errorNotice.retrying') : retryLabel ?? t('conversation.core.errorNotice.retryTask')}
           </button>
         ) : null}
         <button type="button" className="btn btn--sm" disabled={copied} onClick={() => void copyDetail()}>
-          {copied ? '已复制诊断' : '复制诊断'}
+          {copied ? t('conversation.core.errorNotice.copiedDiagnostics') : t('conversation.core.errorNotice.copyDiagnostics')}
         </button>
       </div>
       {actionError ? <p className="work-error-notice__action-error" role="status">{actionError}</p> : null}

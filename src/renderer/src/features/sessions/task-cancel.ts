@@ -1,5 +1,6 @@
 import { sessionTaskStatusFromRun, type SessionRunStatus } from './status-poller'
 import type { TaskStatus } from './state'
+import { t } from '@renderer/core/i18n'
 
 type CancelStatus = SessionRunStatus & { run?: { sessionId: string; runId: string; status: string } }
 
@@ -11,14 +12,14 @@ export async function cancelSessionTask(options: {
   isCurrent: () => boolean
 }): Promise<TaskStatus> {
   const assertCurrent = (): void => {
-    if (!options.isCurrent()) throw new Error('任务或引擎连接已变化，请在当前任务中重试')
+    if (!options.isCurrent()) throw new Error(t('sessions.cancel.connectionChanged'))
   }
   const read = async (): Promise<CancelStatus> => {
     const status = await options.readStatus()
     assertCurrent()
     if (!status.run?.runId || status.run.sessionId !== options.sessionId ||
       !['running', 'waiting', 'succeeded', 'failed', 'cancelled', 'interrupted'].includes(status.run.status)) {
-      throw new Error('尚未确认此任务的运行状态，请恢复连接后重试停止')
+      throw new Error(t('sessions.cancel.statusUnconfirmed'))
     }
     return status
   }
@@ -33,7 +34,7 @@ export async function cancelSessionTask(options: {
   }
   const after = await read()
   if (after.run!.runId === before.run!.runId && ['running', 'waiting'].includes(after.run!.status)) {
-    throw new Error('任务尚未确认停止，可以稍后重试；当前运行状态已保留')
+    throw new Error(t('sessions.cancel.stopUnconfirmed'))
   }
   return sessionTaskStatusFromRun(after, 'interrupted')
 }

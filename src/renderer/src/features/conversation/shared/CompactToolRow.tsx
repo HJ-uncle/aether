@@ -1,4 +1,5 @@
 import { memo, useId, useLayoutEffect, useMemo, useRef, type JSX, type ReactNode } from 'react'
+import { t, useT } from '@renderer/core/i18n'
 import { cleanTerminalOutput } from '@shared/ansi'
 import { isCommandTool } from '@shared/command-receipt'
 import { commandAwaitingLaunch } from '@renderer/core/engine/command-job-state'
@@ -35,11 +36,11 @@ import { InlineAskUserCard } from './InlineAskUserCard'
 import './command-receipt.css'
 
 const LIVE_OUTPUT_PIN_THRESHOLD_PX = 24
-const GUARDIAN_RISK_TEXT: Record<GuardianDecisionMeta['riskLevel'], string> = {
-  low: '低风险',
-  medium: '中风险',
-  high: '高风险',
-  unknown: '未知风险'
+const GUARDIAN_RISK_KEYS: Record<GuardianDecisionMeta['riskLevel'], string> = {
+  low: 'conversation.s1.guardian.riskLow',
+  medium: 'conversation.s1.guardian.riskMedium',
+  high: 'conversation.s1.guardian.riskHigh',
+  unknown: 'conversation.s1.guardian.riskUnknown'
 }
 const GUARDIAN_BADGE_STYLE = {
   flex: 'none',
@@ -63,13 +64,13 @@ export interface ToolGuardianBadge {
 }
 
 function guardianApprovalTitle(approval: GuardianDecisionMeta): string {
-  const risk = GUARDIAN_RISK_TEXT[approval.riskLevel] ?? GUARDIAN_RISK_TEXT.unknown
+  const risk = t(GUARDIAN_RISK_KEYS[approval.riskLevel] ?? GUARDIAN_RISK_KEYS.unknown)
   const duration = approval.durationMs > 0
     ? ` · ${approval.durationMs >= 1000 ? `${(approval.durationMs / 1000).toFixed(1)}s` : `${approval.durationMs}ms`}`
     : ''
   return approval.reason
-    ? `Guardian 自动放行 · ${risk}${duration}：${approval.reason}`
-    : `Guardian 自动放行 · ${risk}${duration}`
+    ? t('conversation.s1.guardian.autoApprovedWithReason', { risk, duration, reason: approval.reason })
+    : t('conversation.s1.guardian.autoApproved', { risk, duration })
 }
 
 export function resolveToolGuardianBadge(tool: {
@@ -79,8 +80,8 @@ export function resolveToolGuardianBadge(tool: {
   if (tool.guardianReview?.phase === 'started') {
     return {
       kind: 'reviewing',
-      label: 'Guardian 正在安全评估…',
-      title: 'Guardian 正在对该操作进行实时安全评估…'
+      label: t('conversation.s1.guardian.reviewingLabel'),
+      title: t('conversation.s1.guardian.reviewingTitle')
     }
   }
   if (
@@ -92,7 +93,7 @@ export function resolveToolGuardianBadge(tool: {
     if (meta) {
       return {
         kind: 'approved',
-        label: 'Guardian 已放行',
+        label: t('conversation.s1.guardian.approvedLabel'),
         title: guardianApprovalTitle(meta)
       }
     }
@@ -101,7 +102,7 @@ export function resolveToolGuardianBadge(tool: {
   if (approval) {
     return {
       kind: 'approved',
-      label: 'Guardian 已放行',
+      label: t('conversation.s1.guardian.approvedLabel'),
       title: guardianApprovalTitle(approval)
     }
   }
@@ -162,17 +163,18 @@ function RunningCommandPreview({
   liveOutputTruncated?: boolean
   liveOutputDroppedBytes?: number
 }): JSX.Element {
+  const translate = useT()
   const details = useMemo(() => parseRunningCommandDetails(args), [args])
   const commandText = details.invocation || fallbackCommand?.trim() || ''
   const metaParts: string[] = []
-  if (details.cwd) metaParts.push(`工作目录：${details.cwd}`)
-  if (details.timeoutMs) metaParts.push(`超时 ${formatTimeoutLabel(details.timeoutMs)}`)
+  if (details.cwd) metaParts.push(translate('conversation.s1.commandJob.cwdMeta', { cwd: details.cwd }))
+  if (details.timeoutMs) metaParts.push(translate('conversation.s1.compactTool.timeoutMeta', { duration: formatTimeoutLabel(details.timeoutMs) }))
   if (details.pty) metaParts.push('PTY')
   const emptyMessage = guardianReview?.phase === 'started'
-    ? 'Guardian 正在进行安全评估，完成后自动执行…'
+    ? translate('conversation.s1.compactTool.guardianReviewingExec')
     : state === 'waiting'
-      ? '等待确认后开始执行…'
-      : awaitingLaunch ? '等待启动，同一批命令会按顺序执行…' : '命令正在运行，暂未收到输出…'
+      ? translate('conversation.s1.compactTool.awaitingConfirmation')
+      : awaitingLaunch ? translate('conversation.s1.compactTool.awaitingLaunch') : translate('conversation.s1.commandJob.runningNoOutput')
 
   return (
     <div className="command-live-preview" data-running-command-preview="true">
@@ -200,6 +202,7 @@ function LiveCommandOutputPreview({
   truncated?: boolean
   droppedBytes?: number
 }): JSX.Element {
+  const translate = useT()
   const preRef = useRef<HTMLPreElement | null>(null)
   const pinnedRef = useRef(true)
   const cleaned = useMemo(() => cleanTerminalOutput(output), [output])
@@ -218,8 +221,8 @@ function LiveCommandOutputPreview({
 
   const droppedKb = droppedBytes && droppedBytes > 0 ? Math.max(1, Math.round(droppedBytes / 1024)) : 0
   const notices: string[] = []
-  if (truncated) notices.push('仅展示最近 64KB 实时输出')
-  if (droppedKb > 0) notices.push(`已省略 ${droppedKb} KB 高频中间输出，完整日志已落盘`)
+  if (truncated) notices.push(translate('conversation.s1.commandJob.liveOutputTruncated'))
+  if (droppedKb > 0) notices.push(translate('conversation.s1.commandJob.liveOutputDropped', { kb: droppedKb }))
 
   return (
     <div className="command-live-output" data-live-output="true">
@@ -228,7 +231,7 @@ function LiveCommandOutputPreview({
         ref={preRef}
         className="command-live-output__log"
         tabIndex={0}
-        aria-label="命令实时输出"
+        aria-label={translate('conversation.s1.compactTool.liveOutputAria')}
         onScroll={handleScroll}
       >
         {cleaned}
@@ -259,18 +262,16 @@ export const CompactToolRow = memo(function CompactToolRow({
   readFiles?: ReadActivityFileSummary[]
   active?: boolean
 }): JSX.Element {
+  const translate = useT()
   const [memory, setMemory] = useCollapseMemory(memoryKey ?? `tool:${tool.id}`)
   const detailId = useId()
   // Collaboration receipts can include entire child replies, even on errors. Do not
   // feed them to the generic media, diagnostic, hover or copy renderers.
   const collaboration = tool.name === 'subagent' || tool.name.startsWith('subagent_') || Boolean(tool.subagent || tool.subagentRef)
-  const guardianBadge = useMemo(
-    () => resolveToolGuardianBadge({ metadata: tool.metadata, guardianReview: tool.guardianReview }),
-    [tool.metadata, tool.guardianReview]
-  )
+  const guardianBadge = resolveToolGuardianBadge({ metadata: tool.metadata, guardianReview: tool.guardianReview })
   const baseOutcome = isTaskPlanControl(tool.name) || isNotExecutedTool(tool) || state === 'cancelled' || state === 'error' || !collaboration ? sessionToolFeedback(tool, state) : directoryListingFeedback(tool, state)
   const outcome = recovered && baseOutcome && isInvalidArgumentFailure(tool, state)
-    ? { ...baseOutcome, label: '已重试', detail: '参数校验未通过，模型已自动调整并重新执行。', routine: true, summaryOnly: true }
+    ? { ...baseOutcome, label: translate('conversation.s1.compactTool.retriedLabel'), detail: translate('conversation.s1.compactTool.retriedDetail'), routine: true, summaryOnly: true }
     : baseOutcome
   const summaryOnly = outcome?.kind === 'not-executed' || outcome?.summaryOnly
   const feedback = collaboration && outcome?.kind !== 'denied' && !summaryOnly ? null : outcome
@@ -322,7 +323,7 @@ export const CompactToolRow = memo(function CompactToolRow({
   )
   const label = toolDisplayName(tool.name)
   const visibleFiles = !summaryOnly && readFiles?.length ? readFiles : undefined
-  const fileStateLabel = (file: ReadActivityFileSummary): string => file.state === 'error' ? '失败' : file.state === 'cancelled' ? '已取消' : file.state === 'pending' ? '未读取' : ''
+  const fileStateLabel = (file: ReadActivityFileSummary): string => file.state === 'error' ? translate('conversation.s1.compactTool.fileStateError') : file.state === 'cancelled' ? translate('conversation.s1.compactTool.fileStateCancelled') : file.state === 'pending' ? translate('conversation.s1.compactTool.fileStatePending') : ''
   const summary = feedback?.summaryOnly || feedback?.kind === 'denied' ? '' : collaboration ? (tool.name === 'subagent_wait' || tool.name === 'subagent_cancel' ? subagentWaitSummary(tool.args) : '')
     : visibleFiles ? visibleFiles.map(file => [file.label, file.range, fileStateLabel(file)].filter(Boolean).join(' ')).join(' · ')
     : pluginSummary ?? summaryOverride ?? toolParamSummary(tool.args, tool.name)
@@ -343,7 +344,7 @@ export const CompactToolRow = memo(function CompactToolRow({
   const { triggerProps, tooltip } = useHoverDetail({
     enabled: !delivery && !feedback?.summaryOnly && feedback?.kind !== 'denied' && !collaboration && Boolean(visibleFiles || summaryDetail || summary), label, preferredSide: 'above',
     content: <>
-      <div className="logline-hover__heading"><strong>{label}</strong>{visibleFiles ? <span>{visibleFiles.length} 个文件</span> : null}</div>
+      <div className="logline-hover__heading"><strong>{label}</strong>{visibleFiles ? <span>{translate('conversation.s1.compactTool.fileCount', { count: visibleFiles.length })}</span> : null}</div>
       {visibleFiles ? <ul className="logline-hover__files">{visibleFiles.map((file, index) => <li key={`${index}:${file.path}`}>
         <FileGlyph name={file.path} size={16} />
         <div><strong>{file.label}</strong><span className="logline-hover__path">{file.path}</span>
@@ -359,7 +360,7 @@ export const CompactToolRow = memo(function CompactToolRow({
         {...triggerProps}
         type="button"
         className={`logline${hasDetail ? '' : ' logline--static'}`}
-        aria-label={`${hasDetail ? `${open ? '收起' : '展开'} ${label}${summary ? ` · ${summary}` : ''}${includeStatus ? ` · ${statusLabel}` : ''}` : `${label}${summary ? ` · ${summary}` : ''} · ${toolStatusLabel(tool)}`}${visibleReadRange ? ` · ${visibleReadRange.label}` : ''}`}
+        aria-label={`${hasDetail ? `${open ? translate('conversation.s1.commandJob.collapse') : translate('conversation.s1.commandJob.expand')} ${label}${summary ? ` · ${summary}` : ''}${includeStatus ? ` · ${statusLabel}` : ''}` : `${label}${summary ? ` · ${summary}` : ''} · ${toolStatusLabel(tool)}`}${visibleReadRange ? ` · ${visibleReadRange.label}` : ''}`}
         aria-expanded={open}
         aria-controls={hasDetail ? detailId : undefined}
         disabled={!hasDetail}
@@ -403,8 +404,8 @@ export const CompactToolRow = memo(function CompactToolRow({
         <div id={detailId} className="logline__detail"><ToolOutcome tool={tool} feedback={feedback} /></div>
       ) : open && hasDetail && collaboration && !feedback ? (
         <div id={detailId} className="logline__detail">
-          {label} · {statusLabel}{typeof tool.durationMs === 'number' ? ` · 用时 ${tool.durationMs} ms` : ''}
-          <p>具体过程请在子代理对话中查看。</p>
+          {label} · {statusLabel}{typeof tool.durationMs === 'number' ? translate('conversation.s1.compactTool.durationMs', { ms: tool.durationMs }) : ''}
+          <p>{translate('conversation.s1.compactTool.subagentDetailHint')}</p>
         </div>
       ) : open && hasDetail ? (
         <div id={detailId} className="logline__detail">

@@ -17,6 +17,7 @@
  * 能可靠往返的只有正文这段字符串。
  */
 
+import { t } from '../../../core/i18n'
 import { toolkitName } from '@shared/toolkits'
 import { formatMaterialBindingsForDisplay, stripTrailingMaterialBindings } from '@shared/project-material-contract'
 import { stripOriginalDeliveryGuidance } from '@shared/delivery-fallback-contract'
@@ -27,17 +28,17 @@ export type MentionOrigin = 'workspace' | 'attachment' | 'artifact'
 
 /** 每种引用标签的配色与悬停提示：输入框 chip 与气泡 chip 共用这一份 */
 export const MENTION_META: Record<MentionSource, { color: string; hint: string }> = {
-  file: { color: '#3b82f6', hint: '文件' },
-  dir: { color: '#d97706', hint: '目录' },
-  code: { color: '#8b5cf6', hint: '源码位置' },
-  terminal: { color: '#0ea5e9', hint: '终端输出' },
-  agent: { color: '#10b981', hint: '协作 Agent' },
-  toolkit: { color: 'var(--accent)', hint: '工具包' },
-  skill: { color: 'var(--accent)', hint: '技能' },
-  mcp: { color: 'var(--accent)', hint: 'MCP 服务' },
-  kb: { color: 'var(--accent)', hint: '知识库' },
-  browser: { color: 'var(--accent)', hint: '浏览器网页' },
-  conversation: { color: 'var(--accent)', hint: '会话' }
+  file: { color: '#3b82f6', get hint() { return t('conversation.s2.mention.kind.file') } },
+  dir: { color: '#d97706', get hint() { return t('conversation.s2.mention.kind.dir') } },
+  code: { color: '#8b5cf6', get hint() { return t('conversation.s2.mention.kind.code') } },
+  terminal: { color: '#0ea5e9', get hint() { return t('conversation.s2.mention.kind.terminal') } },
+  agent: { color: '#10b981', get hint() { return t('conversation.s2.mention.kind.agent') } },
+  toolkit: { color: 'var(--accent)', get hint() { return t('conversation.s2.mention.kind.toolkit') } },
+  skill: { color: 'var(--accent)', get hint() { return t('conversation.s2.mention.kind.skill') } },
+  mcp: { color: 'var(--accent)', get hint() { return t('conversation.s2.mention.kind.mcp') } },
+  kb: { color: 'var(--accent)', get hint() { return t('conversation.s2.mention.kind.kb') } },
+  browser: { color: 'var(--accent)', get hint() { return t('conversation.s2.mention.kind.browser') } },
+  conversation: { color: 'var(--accent)', get hint() { return t('conversation.s2.mention.kind.conversation') } }
 }
 
 export interface Mention {
@@ -139,15 +140,15 @@ export function formatPathDisplay(path: string): string {
 
 /** 引用 chip 的悬停提示：给出类型、真实路径与行号区间 */
 export function mentionTitle(mention: Pick<Mention, 'source' | 'path' | 'startLine' | 'endLine' | 'content' | 'displayText'>): string {
-  if (mention.source === 'conversation') return '打开会话'
-  if (mention.source === 'toolkit') return `工具包：${toolkitName(mention.path ?? '', mention.displayText)}`
-  if (isResourceSource(mention.source)) return `${MENTION_META[mention.source].hint}：${mention.displayText}`
+  if (mention.source === 'conversation') return t('conversation.s2.mention.openConversation')
+  if (mention.source === 'toolkit') return t('conversation.s2.mention.toolkitTitle', { name: toolkitName(mention.path ?? '', mention.displayText) })
+  if (isResourceSource(mention.source)) return t('conversation.s2.mention.labeledTitle', { hint: MENTION_META[mention.source].hint, value: mention.displayText })
   const hint = MENTION_META[mention.source].hint
-  const head = mention.path ? `${hint}：${mention.path}` : hint
+  const head = mention.path ? t('conversation.s2.mention.labeledTitle', { hint, value: mention.path }) : hint
   const lines = mention.startLine
-    ? `\n第 ${mention.startLine}${mention.endLine && mention.endLine !== mention.startLine ? `-${mention.endLine}` : ''} 行`
+    ? `\n${t('conversation.s2.mention.lineRange', { range: `${mention.startLine}${mention.endLine && mention.endLine !== mention.startLine ? `-${mention.endLine}` : ''}` })}`
     : ''
-  return `${head}${lines}${mention.content !== undefined ? '\n包含添加时的内容快照' : ''}`
+  return `${head}${lines}${mention.content !== undefined ? `\n${t('conversation.s2.mention.includesSnapshot')}` : ''}`
 }
 
 export function sameMention(a: Mention, b: Mention): boolean {
@@ -186,12 +187,12 @@ function escapeAttr(value: string): string {
 /** The model needs the same visible label as the user, beside its real file path. */
 function attachmentReferenceText(mention: Mention): string | undefined {
   return mention.source === 'file' && mention.attachmentId && mention.path && mention.content === undefined
-    ? `${mention.displayText}（文件：${mention.path}）` : undefined
+    ? t('conversation.s2.mention.attachmentReference', { label: mention.displayText, path: mention.path }) : undefined
 }
 
 /** Bindings travel in structured request fields; prose carries only their display names. */
 function resourceReferenceText(mention: Mention): string | undefined {
-  return isResourceSource(mention.source) ? `${MENTION_META[mention.source].hint}：${mention.displayText}` : undefined
+  return isResourceSource(mention.source) ? t('conversation.s2.mention.labeledTitle', { hint: MENTION_META[mention.source].hint, value: mention.displayText }) : undefined
 }
 
 function fenceFor(content: string): string {
@@ -380,7 +381,7 @@ export function recoverRefsFromReferenceBlocks(body: string): PromptRef[] {
     const endColumn = match[6] ? Number(match[6]) : undefined
     const display = type === 'code'
       ? `@${formatPathDisplay(path)}${startLine ? `:${startLine}${endLine && endLine !== startLine ? `-${endLine}` : ''}` : ''}`
-      : type === 'conversation' ? '引用会话' : `@${formatPathDisplay(path)}`
+      : type === 'conversation' ? t('conversation.s2.mention.quotedConversation') : `@${formatPathDisplay(path)}`
     out.push({
       t: type,
       p: path,

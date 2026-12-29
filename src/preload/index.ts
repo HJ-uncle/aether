@@ -117,6 +117,7 @@ import { OFFICE_RENDER_IPC, type OfficePageRenderInput, type OfficePageRenderRes
 import type { ConversationLink } from '../shared/conversation-link'
 import { SESSION_QUEUE_IPC, type SessionNextTurnApi, type SessionQueueInvokeResult } from '../shared/session-next-turn-api'
 import type { GraphicsSnapshot } from '../shared/graphics'
+import type { LocaleSnapshot } from '../shared/i18n'
 import { PLUGIN_UI_IPC, type PluginUiApi } from '../shared/plugin-ui'
 import { INLINE_PREVIEW_IPC, type InlinePreviewApi } from '../shared/inline-preview'
 import { PLUGIN_HOST_IPC, type PluginHostApi } from '../shared/plugin-host'
@@ -568,6 +569,16 @@ const api = {
         }
       },
       isUtilityConnected: (): boolean => utilityStreamPort !== null
+    }
+  },
+
+  i18n: {
+    initialLocale: preloadArgs.initialLocale,
+    getSnapshot: (): Promise<LocaleSnapshot> => ipcRenderer.invoke(IPC.invoke.localeGetSnapshot),
+    onChanged: (listener: (snapshot: LocaleSnapshot) => void): (() => void) => {
+      const handler = (_event: unknown, snapshot: LocaleSnapshot): void => listener(snapshot)
+      ipcRenderer.on(IPC.event.localeChanged, handler)
+      return () => ipcRenderer.removeListener(IPC.event.localeChanged, handler)
     }
   },
 

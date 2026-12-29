@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import { t } from '@renderer/core/i18n'
 import { getEngineStorageKey, sessionStorageKey } from '../../../core/engine/source'
 import { readOffThreadJson, writeOffThreadJson } from '../../../core/platform/off-thread-storage'
 import type { ChatAttachment } from '../../../core/engine/useChat'
@@ -150,8 +151,8 @@ export function stashedDraftPreview(entry: Pick<StashedDraftEntry, 'text' | 'men
   parts.push(entry.text.slice(cursor))
   const flattened = parts.join('').replace(/\s+/g, ' ').trim()
   if (flattened) return flattened
-  if (entry.attachments.length) return entry.attachments.length === 1 ? entry.attachments[0].name : `${entry.attachments.length} 个附件`
-  return '空草稿'
+  if (entry.attachments.length) return entry.attachments.length === 1 ? entry.attachments[0].name : t('conversation.s1.draftStash.attachmentCount', { count: entry.attachments.length })
+  return t('conversation.s1.draftStash.emptyDraft')
 }
 
 export function listStashedDrafts(source = getEngineStorageKey(), taskId: string | null = null): StashedDraftEntry[] {

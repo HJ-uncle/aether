@@ -1,4 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type JSX } from 'react'
+import { t, useT } from '@renderer/core/i18n'
 import { cleanTerminalOutput } from '@shared/ansi'
 import { useApp } from '@renderer/core/app-context'
 import { presentClientIssue, type ClientIssue } from '@renderer/core/errors/client-issue'
@@ -30,11 +31,11 @@ import { ToolOutcome } from '../ToolOutcome'
 import { sessionToolFeedback } from '../tool-feedback'
 import './command-receipt.css'
 
-const GUARDIAN_RISK_TEXT: Record<GuardianDecisionMeta['riskLevel'], string> = {
-  low: '低风险',
-  medium: '中风险',
-  high: '高风险',
-  unknown: '未知风险'
+const GUARDIAN_RISK_KEYS: Record<GuardianDecisionMeta['riskLevel'], string> = {
+  low: 'conversation.s1.guardian.riskLow',
+  medium: 'conversation.s1.guardian.riskMedium',
+  high: 'conversation.s1.guardian.riskHigh',
+  unknown: 'conversation.s1.guardian.riskUnknown'
 }
 const GUARDIAN_BADGE_STYLE = {
   flex: 'none',
@@ -52,13 +53,13 @@ const GUARDIAN_BADGE_STYLE = {
 }
 
 function guardianApprovalTitle(approval: GuardianDecisionMeta): string {
-  const risk = GUARDIAN_RISK_TEXT[approval.riskLevel] ?? GUARDIAN_RISK_TEXT.unknown
+  const risk = t(GUARDIAN_RISK_KEYS[approval.riskLevel] ?? GUARDIAN_RISK_KEYS.unknown)
   const duration = approval.durationMs > 0
     ? ` · ${approval.durationMs >= 1000 ? `${(approval.durationMs / 1000).toFixed(1)}s` : `${approval.durationMs}ms`}`
     : ''
   return approval.reason
-    ? `Guardian 自动放行 · ${risk}${duration}：${approval.reason}`
-    : `Guardian 自动放行 · ${risk}${duration}`
+    ? t('conversation.s1.guardian.autoApprovedWithReason', { risk, duration, reason: approval.reason })
+    : t('conversation.s1.guardian.autoApproved', { risk, duration })
 }
 
 function resolveJobGuardianApproval(job: CommandJobSnapshot, explicit?: GuardianDecisionMeta): GuardianDecisionMeta | undefined {
@@ -72,6 +73,7 @@ function resolveJobGuardianApproval(job: CommandJobSnapshot, explicit?: Guardian
 }
 
 export function CommandJobCard({ job: initial, sessionId, active: surfaceActive = true, preserveHistory = false, presentation = 'card', readOnly = false, guardianApproval: explicitGuardianApproval, guardianReview, memoryKey, liveOutput, liveOutputTruncated, liveOutputDroppedBytes }: { job: CommandJobSnapshot; sessionId: string; active?: boolean; preserveHistory?: boolean; presentation?: 'card' | 'service'; readOnly?: boolean; guardianApproval?: GuardianDecisionMeta; guardianReview?: ToolGuardianReviewState; memoryKey?: string; liveOutput?: string; liveOutputTruncated?: boolean; liveOutputDroppedBytes?: number }): JSX.Element {
+  const translate = useT()
   const { engine, ready } = useApp()
   const visible = useWorkbenchVisible()
   const remoteReadOnly = engine.snapshot.mode === 'remote'
@@ -130,7 +132,7 @@ export function CommandJobCard({ job: initial, sessionId, active: surfaceActive 
   const commandSummary = commandPreview.length > 180 ? `${commandPreview.slice(0, 177)}…` : commandPreview
   const cancelledByStop = job.status === 'cancelled'
   const stopMessage = commandJobStopMessage(job)
-  const label = job.background ? '后台命令' : '执行命令'
+  const label = job.background ? translate('conversation.s1.commandJob.backgroundCommand') : translate('conversation.s1.commandJob.executeCommand')
   const state = commandToolState(job)
   const guardianReviewing = guardianReview?.phase === 'started'
   const guardianApprovalFromReview =
@@ -257,26 +259,26 @@ export function CommandJobCard({ job: initial, sessionId, active: surfaceActive 
     const scope = historyScope.current
     setHistoryAction('restart'); setActionError(null)
     try { await restartCommandJob(sessionId, job.jobId) }
-    catch (cause) { if (scope?.current && sourceEpoch === getEngineSource()) setActionError(historyIssue(cause, '重启')) }
+    catch (cause) { if (scope?.current && sourceEpoch === getEngineSource()) setActionError(historyIssue(cause, translate('conversation.s1.commandJob.actionRestart'))) }
     finally { if (scope?.current && sourceEpoch === getEngineSource()) setHistoryAction(null) }
   }
   const remove = async (): Promise<void> => {
     if (readOnly || !ready || sourceEpoch !== getEngineSource() || !belongs || active || historyAction) return
     const scope = historyScope.current
     const current = (): boolean => Boolean(scope?.current && sourceEpoch === getEngineSource())
-    if (!await confirmDialog({ title: '删除服务历史', body: '删除这条服务历史及其日志？此操作无法撤销。', confirmText: '删除', danger: true })) return
+    if (!await confirmDialog({ title: translate('conversation.s1.commandJob.deleteHistoryTitle'), body: translate('conversation.s1.commandJob.deleteHistoryBody'), confirmText: translate('conversation.s1.commandJob.actionDelete'), danger: true })) return
     const latest = historyState.current
     // Unlike a native blocking dialog, this confirmation allows the target
     // session or job to change while the user reviews it.
     if (!current() || latest.readOnly || !latest.ready || !latest.belongs || latest.active || latest.historyAction) return
     setHistoryAction('delete'); setActionError(null)
     try { await deleteCommandJob(sessionId, job.jobId); if (current()) setDeleted(true) }
-    catch (error) { if (current()) setActionError(historyIssue(error, '删除')) }
+    catch (error) { if (current()) setActionError(historyIssue(error, translate('conversation.s1.commandJob.actionDelete'))) }
     finally { if (current()) setHistoryAction(null) }
   }
   const historyIssue = (cause: unknown, action: string): ClientIssue => {
     const issue = presentClientIssue(cause, { operation: 'command-run', intent: 'mutation', hasContent: true })
-    return issue.recovery === 'reconcile' ? { ...issue, message: `${action}结果暂未确认，请先核对服务状态` } : issue
+    return issue.recovery === 'reconcile' ? { ...issue, message: translate('conversation.s1.commandJob.actionUnconfirmed', { action }) } : issue
   }
   const reconcile = async (): Promise<void> => {
     const scope = historyScope.current
@@ -289,7 +291,7 @@ export function CommandJobCard({ job: initial, sessionId, active: surfaceActive 
     } catch (cause) {
       if (!current()) return
       const issue = presentClientIssue(cause, { operation: 'command-output', intent: 'user-read', hasContent: false })
-      const failed = { ...issue, message: '暂时无法核对命令状态，请稍后再试', recovery: 'reconcile' as const }
+      const failed = { ...issue, message: translate('conversation.s1.commandJob.reconcileFailed'), recovery: 'reconcile' as const }
       if (cancelError) setCancelError(failed)
       else setActionError(failed)
     } finally { if (current()) setChecking(false) }
@@ -297,36 +299,37 @@ export function CommandJobCard({ job: initial, sessionId, active: surfaceActive 
   const actionIssue = cancelError ?? actionError
   const awaitingCheck = checking || actionIssue?.recovery === 'reconcile'
   const actionNotice = <IssueNotice compact issue={actionIssue} busy={checking} action={actionIssue?.recovery === 'reconcile'
-    ? { label: '核对状态', onClick: reconcile, disabled: !ready || !belongs } : undefined} />
+    ? { label: translate('conversation.s1.commandJob.checkStatus'), onClick: reconcile, disabled: !ready || !belongs } : undefined} />
   const outputNotice = <IssueNotice compact issue={outputError} busy={retrying} action={outputError?.recovery === 'read'
-    ? { label: '重新读取输出', onClick: () => retryOutput.current?.(), disabled: !readOutput } : undefined} />
+    ? { label: translate('conversation.s1.commandJob.rereadOutput'), onClick: () => retryOutput.current?.(), disabled: !readOutput } : undefined} />
   if (servicePresentation) {
     // The row identifies a process; its exact invocation belongs in the disclosure.
     const executable = job.command.trim().match(/^(?:"([^"]+)"|'([^']+)'|(\S+))/)
-    const executableName = (executable?.[1] ?? executable?.[2] ?? executable?.[3] ?? '命令').split(/[\\/]/).pop()?.replace(/\.(exe|cmd|bat)$/i, '') ?? '命令'
+    const fallbackCommandName = translate('conversation.s1.commandJob.commandLabel')
+    const executableName = (executable?.[1] ?? executable?.[2] ?? executable?.[3] ?? fallbackCommandName).split(/[\\/]/).pop()?.replace(/\.(exe|cmd|bat)$/i, '') ?? fallbackCommandName
     const shortArgs = job.args.slice(0, 2).filter((arg, index) => !arg.startsWith('-') && arg.length < 48 && (index === 0 || job.args[0] === 'run'))
     const name = [executableName, ...shortArgs.map(arg => arg.split(/[\\/]/).pop())].join(' ')
     const copy = async (): Promise<void> => {
       try { await navigator.clipboard.writeText(sanitizeDiagnostic(exportToolDiagnostics(outcomeTool))); setCopied(true) }
-      catch { toast.error('复制诊断失败，请重试') }
+      catch { toast.error(translate('conversation.s1.commandJob.copyDiagFailed')) }
     }
     return <MotionPresence show={!dismissed} className="command-job-card-presence" data-command-presence={job.jobId}>
-      <section ref={cardRef} className="work-service-card" data-surface="work" data-job-id={job.jobId} data-status={job.status} aria-label="后台服务任务">
+      <section ref={cardRef} className="work-service-card" data-surface="work" data-job-id={job.jobId} data-status={job.status} aria-label={translate('conversation.s1.commandJob.backgroundServiceAria')}>
         <div className="work-service-card__head">
-          <button type="button" className="work-service-card__toggle" aria-label={`${open ? '收起' : '查看'}服务详情：${name}`} aria-expanded={open} aria-controls={detailsId} onClick={() => setOpen(value => !value)}>
+          <button type="button" className="work-service-card__toggle" aria-label={open ? translate('conversation.s1.commandJob.collapseServiceDetails', { name }) : translate('conversation.s1.commandJob.viewServiceDetails', { name })} aria-expanded={open} aria-controls={detailsId} onClick={() => setOpen(value => !value)}>
             <Icon name={open ? 'chevron-down' : 'chevron-right'} size={12} />
             <strong>{name}</strong>
-            <span className="work-service-card__status" role="status" aria-label="命令状态">{commandJobDisplayLabel(job)}</span>
+            <span className="work-service-card__status" role="status" aria-label={translate('conversation.s1.commandJob.commandStatusAria')}>{commandJobDisplayLabel(job)}</span>
             {sandboxBadge}
             {guardianReviewing ? (
               <span
                 className="command-job-card__guardian-badge command-job-card__guardian-badge--reviewing"
-                title="Guardian 正在对该操作进行实时安全评估…"
+                title={translate('conversation.s1.guardian.reviewingTitle')}
                 role="status"
                 aria-live="polite"
               >
                 <span className="logline__guardian-dot" aria-hidden="true" />
-                Guardian 正在安全评估…
+                {translate('conversation.s1.guardian.reviewingLabel')}
               </span>
             ) : guardianApproval ? (
               <span
@@ -334,59 +337,59 @@ export function CommandJobCard({ job: initial, sessionId, active: surfaceActive 
                 title={guardianApprovalTitle(guardianApproval)}
                 style={GUARDIAN_BADGE_STYLE}
               >
-                Guardian 已放行
+                {translate('conversation.s1.guardian.approvedLabel')}
               </span>
             ) : null}
           </button>
-          {active && belongs && !readOnly ? <button type="button" className="work-service-card__action" aria-label="停止命令" title="停止命令" disabled={awaitingCheck || !ready || stopping || job.status === 'cancelling'} onClick={() => void stop()}><Icon name="stop" size={12} /></button> : null}
+          {active && belongs && !readOnly ? <button type="button" className="work-service-card__action" aria-label={translate('conversation.s1.commandJob.stopCommand')} title={translate('conversation.s1.commandJob.stopCommand')} disabled={awaitingCheck || !ready || stopping || job.status === 'cancelling'} onClick={() => void stop()}><Icon name="stop" size={12} /></button> : null}
           {!active && belongs && !readOnly ? <>
-            <button type="button" className="work-service-card__action" aria-label={historyAction === 'restart' ? '正在重启服务' : '重启服务'} title="按原命令重新启动" aria-busy={historyAction === 'restart'} disabled={awaitingCheck || !ready || historyAction !== null} onClick={() => void restart()}><Icon name="restart" size={13} /></button>
-            <button type="button" className="work-service-card__action work-service-card__action--danger" aria-label={historyAction === 'delete' ? '正在删除服务历史' : '删除服务历史'} title="删除历史及日志" aria-busy={historyAction === 'delete'} disabled={awaitingCheck || !ready || historyAction !== null} onClick={() => void remove()}><Icon name="trash" size={13} /></button>
+            <button type="button" className="work-service-card__action" aria-label={historyAction === 'restart' ? translate('conversation.s1.commandJob.restartingService') : translate('conversation.s1.commandJob.restartService')} title={translate('conversation.s1.commandJob.restartServiceTitle')} aria-busy={historyAction === 'restart'} disabled={awaitingCheck || !ready || historyAction !== null} onClick={() => void restart()}><Icon name="restart" size={13} /></button>
+            <button type="button" className="work-service-card__action work-service-card__action--danger" aria-label={historyAction === 'delete' ? translate('conversation.s1.commandJob.deletingServiceHistory') : translate('conversation.s1.commandJob.deleteHistoryTitle')} title={translate('conversation.s1.commandJob.deleteHistoryTooltip')} aria-busy={historyAction === 'delete'} disabled={awaitingCheck || !ready || historyAction !== null} onClick={() => void remove()}><Icon name="trash" size={13} /></button>
           </> : null}
         </div>
-        {!belongs ? <div className="work-service-card__error" role="alert">命令任务不属于当前会话</div> : actionNotice}
+        {!belongs ? <div className="work-service-card__error" role="alert">{translate('conversation.s1.commandJob.notInCurrentSession')}</div> : actionNotice}
         <MotionPresence show={open} id={detailsId}>
           <div className="work-service-card__details">
-            <div className="work-service-card__detail-head"><span>命令</span><button type="button" className="work-service-card__action" aria-label={copied ? '已复制诊断' : '复制诊断'} title={copied ? '已复制' : '复制命令、错误与输出'} onClick={() => void copy()}><Icon name={copied ? 'check' : 'copy'} size={13} /></button></div>
+            <div className="work-service-card__detail-head"><span>{translate('conversation.s1.commandJob.commandLabel')}</span><button type="button" className="work-service-card__action" aria-label={copied ? translate('conversation.s1.commandJob.diagCopied') : translate('conversation.s1.commandJob.copyDiag')} title={copied ? translate('conversation.s1.commandJob.copied') : translate('conversation.s1.commandJob.copyDiagTitle')} onClick={() => void copy()}><Icon name={copied ? 'check' : 'copy'} size={13} /></button></div>
             <code className="work-service-card__command">{commandText}</code>
             <dl className="work-service-card__metadata">
-              <div><dt>工作目录</dt><dd>{job.cwd}</dd></div>
-              {remoteReadOnly ? <div><dt>位置</dt><dd>远端命令任务</dd></div> : null}
-              {job.ownerSessionId !== sessionId ? <div><dt>子代理</dt><dd>{job.ownerRunId ?? job.ownerSessionId}</dd></div> : null}
-              {job.exitCode !== null ? <div><dt>退出码</dt><dd>{job.exitCode}</dd></div> : null}
-              {sandbox ? <div><dt>OS 沙箱</dt><dd>{sandbox.title}</dd></div> : null}
-              {job.signal ? <div><dt>信号</dt><dd>{job.signal}</dd></div> : null}
+              <div><dt>{translate('conversation.s1.commandJob.metaCwd')}</dt><dd>{job.cwd}</dd></div>
+              {remoteReadOnly ? <div><dt>{translate('conversation.s1.commandJob.metaLocation')}</dt><dd>{translate('conversation.s1.commandJob.remoteJob')}</dd></div> : null}
+              {job.ownerSessionId !== sessionId ? <div><dt>{translate('conversation.s1.commandJob.metaSubagent')}</dt><dd>{job.ownerRunId ?? job.ownerSessionId}</dd></div> : null}
+              {job.exitCode !== null ? <div><dt>{translate('conversation.s1.commandJob.metaExitCode')}</dt><dd>{job.exitCode}</dd></div> : null}
+              {sandbox ? <div><dt>{translate('conversation.s1.commandJob.metaOsSandbox')}</dt><dd>{sandbox.title}</dd></div> : null}
+              {job.signal ? <div><dt>{translate('conversation.s1.commandJob.metaSignal')}</dt><dd>{job.signal}</dd></div> : null}
             </dl>
             {stopMessage ? <p className="work-service-card__note" role="note">{stopMessage}</p> : job.error ? <IssueNotice compact issue={presentClientIssue(job.error.message || job.error.code, {
               operation: 'command-run', intent: 'execution', hasContent: hasOutput.current, code: job.error.code
             })} /> : null}
             {outputNotice}
-            <div className="work-service-card__detail-head"><span>日志</span>{cached?.output.truncated || hasOmittedEarlierLogs ? <span>仅显示最近输出</span> : null}</div>
-            <pre className="work-service-card__output" aria-label="命令输出">{cached?.output.entries.length ? cached.output.entries.map(entry => <span key={entry.seq} data-stream={entry.stream}>{cleanTerminalOutput(entry.text)}</span>) : '暂无输出'}</pre>
+            <div className="work-service-card__detail-head"><span>{translate('conversation.s1.commandJob.logHeading')}</span>{cached?.output.truncated || hasOmittedEarlierLogs ? <span>{translate('conversation.s1.commandJob.recentOutputOnly')}</span> : null}</div>
+            <pre className="work-service-card__output" aria-label={translate('conversation.s1.commandJob.commandOutputAria')}>{cached?.output.entries.length ? cached.output.entries.map(entry => <span key={entry.seq} data-stream={entry.stream}>{cleanTerminalOutput(entry.text)}</span>) : translate('conversation.s1.commandJob.noOutput')}</pre>
           </div>
         </MotionPresence>
       </section>
     </MotionPresence>
   }
-  const card = <section ref={cardRef} className="logline-wrap compact-tool-row compact-tool-row--quiet command-job-card" data-surface="work" data-job-id={job.jobId} data-status={job.status} data-tool-state={state} aria-label="命令任务">
+  const card = <section ref={cardRef} className="logline-wrap compact-tool-row compact-tool-row--quiet command-job-card" data-surface="work" data-job-id={job.jobId} data-status={job.status} data-tool-state={state} aria-label={translate('conversation.s1.commandJob.commandTaskAria')}>
     <div className="command-job-card__head">
-      <button {...triggerProps} type="button" className="logline command-job-card__toggle" aria-label={`${open ? '收起' : '展开'} ${label}${commandSummary ? ` · ${commandSummary}` : ''} · ${statusLabel}`} aria-expanded={open} aria-controls={detailsId} onClick={() => setOpen(value => !value)}>
+      <button {...triggerProps} type="button" className="logline command-job-card__toggle" aria-label={`${open ? translate('conversation.s1.commandJob.collapse') : translate('conversation.s1.commandJob.expand')} ${label}${commandSummary ? ` · ${commandSummary}` : ''} · ${statusLabel}`} aria-expanded={open} aria-controls={detailsId} onClick={() => setOpen(value => !value)}>
         <span className={`logline__icon logline__icon--${state}`} aria-hidden="true">
           {state === 'waiting' ? <Icon size={13} name="clock-outline" /> : state === 'cancelled' ? <Icon size={13} name="stop" /> : state === 'unknown' ? <Icon size={13} name="info" /> : <ToolIcon name="execute_cmd" size={13} />}
         </span>
         <span className="logline__name">{label}</span>
         <span className="logline__summary">{commandSummary}</span>
-        {includeStatus && !feedback?.routine ? <span className={`logline__status command-job-card__status${cancelledByStop ? ' command-job-card__status--stopped' : ''}`} role="status" aria-label="命令状态">{statusLabel}</span> : null}
+        {includeStatus && !feedback?.routine ? <span className={`logline__status command-job-card__status${cancelledByStop ? ' command-job-card__status--stopped' : ''}`} role="status" aria-label={translate('conversation.s1.commandJob.commandStatusAria')}>{statusLabel}</span> : null}
         {sandboxBadge}
         {guardianReviewing ? (
           <span
             className="command-job-card__guardian-badge command-job-card__guardian-badge--reviewing"
-            title="Guardian 正在对该操作进行实时安全评估…"
+            title={translate('conversation.s1.guardian.reviewingTitle')}
             role="status"
             aria-live="polite"
           >
             <span className="logline__guardian-dot" aria-hidden="true" />
-            Guardian 正在安全评估…
+            {translate('conversation.s1.guardian.reviewingLabel')}
           </span>
         ) : guardianApproval ? (
           <span
@@ -394,46 +397,46 @@ export function CommandJobCard({ job: initial, sessionId, active: surfaceActive 
             title={guardianApprovalTitle(guardianApproval)}
             style={GUARDIAN_BADGE_STYLE}
           >
-            Guardian 已放行
+            {translate('conversation.s1.guardian.approvedLabel')}
           </span>
         ) : null}
         <Icon name="chevron-right" size={12} className="logline__chevron" />
       </button>
-      {active && belongs && !readOnly ? <button className="command-job-card__stop" disabled={awaitingCheck || !ready || stopping || job.status === 'cancelling'} aria-label={stopping || job.status === 'cancelling' ? '正在停止命令' : '停止命令'} title={stopping || job.status === 'cancelling' ? '正在停止…' : '停止命令'} onClick={() => { void stop() }}><Icon name="stop" size={12} /></button> : null}
+      {active && belongs && !readOnly ? <button className="command-job-card__stop" disabled={awaitingCheck || !ready || stopping || job.status === 'cancelling'} aria-label={stopping || job.status === 'cancelling' ? translate('conversation.s1.commandJob.stoppingCommand') : translate('conversation.s1.commandJob.stopCommand')} title={stopping || job.status === 'cancelling' ? translate('conversation.s1.commandJob.stoppingEllipsis') : translate('conversation.s1.commandJob.stopCommand')} onClick={() => { void stop() }}><Icon name="stop" size={12} /></button> : null}
     </div>
     {tooltip}
     {actionNotice}
     <MotionPresence show={open} id={detailsId}><div className="logline__detail command-job-card__body">
       <div className="command-job-card__command"><code>{commandText}</code></div>
-      {remoteReadOnly ? <div className="command-job-card__meta">远端命令任务</div> : null}
-      <div className="command-job-card__meta">工作目录：{job.cwd}{cancelledByStop || job.exitCode === null ? '' : ` · 退出码 ${job.exitCode}`}{!cancelledByStop && job.signal ? ` · ${job.signal}` : ''}{sandbox ? ` · ${sandbox.title}` : ''}</div>
-      {job.ownerSessionId !== sessionId ? <div className="command-job-card__meta">子代理任务：{job.ownerRunId ?? job.ownerSessionId}</div> : null}
+      {remoteReadOnly ? <div className="command-job-card__meta">{translate('conversation.s1.commandJob.remoteJob')}</div> : null}
+      <div className="command-job-card__meta">{translate('conversation.s1.commandJob.cwdMeta', { cwd: job.cwd })}{cancelledByStop || job.exitCode === null ? '' : translate('conversation.s1.commandJob.exitCodeMeta', { code: job.exitCode })}{!cancelledByStop && job.signal ? ` · ${job.signal}` : ''}{sandbox ? ` · ${sandbox.title}` : ''}</div>
+      {job.ownerSessionId !== sessionId ? <div className="command-job-card__meta">{translate('conversation.s1.commandJob.subagentTaskMeta', { id: job.ownerRunId ?? job.ownerSessionId })}</div> : null}
       {showChangeTracking && job.changeTracking ? <div className="command-job-card__meta" role="note" title={job.changeTracking.note}>
-        {job.changeTracking.status === 'observing' ? '正在记录工作区文件变化' : `已记录 ${job.changeTracking.recordedCount ?? 0} 项文件变化`}
-        {job.changeTracking.status === 'partial' ? ' · 部分文件未纳入记录' : job.changeTracking.status === 'unavailable' ? ' · 记录不可用' : ''}
-        {(job.changeTracking.recordedCount ?? 0) > 0 ? ' · 请在改动中逐项确认回退' : ''}
+        {job.changeTracking.status === 'observing' ? translate('conversation.s1.commandJob.observingChanges') : translate('conversation.s1.commandJob.recordedChanges', { count: job.changeTracking.recordedCount ?? 0 })}
+        {job.changeTracking.status === 'partial' ? translate('conversation.s1.commandJob.partialChanges') : job.changeTracking.status === 'unavailable' ? translate('conversation.s1.commandJob.changesUnavailable') : ''}
+        {(job.changeTracking.recordedCount ?? 0) > 0 ? translate('conversation.s1.commandJob.confirmRevertHint') : ''}
       </div> : null}
       {stopMessage ? <div className="command-job-card__stop-reason" role="note">{stopMessage}</div> : null}
       {cancelledByStop ? <details className="command-job-card__diagnostics">
-        <summary>停止详情</summary>
-        <div>退出码：{job.exitCode ?? '未提供'}{job.signal ? ` · 信号：${job.signal}` : ''}</div>
-        {job.error ? <div>{sanitizeDiagnostic(`${job.error.message ?? ''}（${job.error.code}）`)}</div> : null}
+        <summary>{translate('conversation.s1.commandJob.stopDetails')}</summary>
+        <div>{translate('conversation.s1.commandJob.stopExitCode', { code: job.exitCode ?? translate('conversation.s1.commandJob.notProvided') })}{job.signal ? translate('conversation.s1.commandJob.stopSignal', { signal: job.signal }) : ''}</div>
+        {job.error ? <div>{sanitizeDiagnostic(translate('conversation.s1.commandJob.errorWithCode', { message: job.error.message ?? '', code: job.error.code }))}</div> : null}
       </details> : null}
-      {job.status === 'interrupted' ? <div className="command-job-card__meta">任务已中断，未自动重新执行。</div> : null}
-      {!belongs ? <div className="message__error" role="alert">命令任务不属于当前会话</div> : null}
+      {job.status === 'interrupted' ? <div className="command-job-card__meta">{translate('conversation.s1.commandJob.interruptedNotice')}</div> : null}
+      {!belongs ? <div className="message__error" role="alert">{translate('conversation.s1.commandJob.notInCurrentSession')}</div> : null}
       {outputNotice}
       {!isRedundantExitOutcome ? <ToolOutcome tool={outcomeTool} /> : null}
-      {cached?.output.truncated ? <div className="command-job-card__meta">较早输出已截断，仅显示最近保留的内容。</div> : null}
-      {hasOmittedEarlierLogs ? <div className="command-job-card__meta">仅显示最近输出，较早日志仍保留在磁盘。</div> : null}
+      {cached?.output.truncated ? <div className="command-job-card__meta">{translate('conversation.s1.commandJob.truncatedNotice')}</div> : null}
+      {hasOmittedEarlierLogs ? <div className="command-job-card__meta">{translate('conversation.s1.commandJob.omittedLogsNotice')}</div> : null}
       {!cached?.output.entries.length && active && liveOutput && (liveOutputTruncated || (liveOutputDroppedBytes && liveOutputDroppedBytes > 0)) ? (
         <div className="command-job-card__meta">
           {[
-            liveOutputTruncated ? '仅展示最近 64KB 实时输出' : '',
-            liveOutputDroppedBytes && liveOutputDroppedBytes > 0 ? `已省略 ${Math.max(1, Math.round(liveOutputDroppedBytes / 1024))} KB 高频中间输出，完整日志已落盘` : ''
+            liveOutputTruncated ? translate('conversation.s1.commandJob.liveOutputTruncated') : '',
+            liveOutputDroppedBytes && liveOutputDroppedBytes > 0 ? translate('conversation.s1.commandJob.liveOutputDropped', { kb: Math.max(1, Math.round(liveOutputDroppedBytes / 1024)) }) : ''
           ].filter(Boolean).join(' · ')}
         </div>
       ) : null}
-      <pre className="command-job-card__output" aria-label="命令输出">{cached?.output.entries.length ? cached.output.entries.map(entry => <span key={entry.seq} data-stream={entry.stream} className={entry.stream === 'stderr' ? 'command-job-card__stderr' : undefined}>{cleanTerminalOutput(entry.text)}</span>) : active && liveOutput ? cleanTerminalOutput(liveOutput) : active ? '命令正在运行，暂未收到输出…' : '暂无输出'}</pre>
+      <pre className="command-job-card__output" aria-label={translate('conversation.s1.commandJob.commandOutputAria')}>{cached?.output.entries.length ? cached.output.entries.map(entry => <span key={entry.seq} data-stream={entry.stream} className={entry.stream === 'stderr' ? 'command-job-card__stderr' : undefined}>{cleanTerminalOutput(entry.text)}</span>) : active && liveOutput ? cleanTerminalOutput(liveOutput) : active ? translate('conversation.s1.commandJob.runningNoOutput') : translate('conversation.s1.commandJob.noOutput')}</pre>
     </div></MotionPresence>
   </section>
   return <MotionPresence show={!dismissed} className="command-job-card-presence" data-command-presence={job.jobId}>{card}</MotionPresence>

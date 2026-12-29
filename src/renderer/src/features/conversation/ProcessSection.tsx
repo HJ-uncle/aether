@@ -1,4 +1,5 @@
 import { useCallback, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useT } from '@renderer/core/i18n'
 import { Icon } from '@renderer/ui/icons'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { MotionPresence } from '@renderer/ui/MotionPresence'
@@ -7,7 +8,6 @@ import { ProcessPanel } from './ProcessPanel'
 import { stageText, toolFeedback, type Stage } from './SessionRunFeedback'
 import type { ProcessSection as Section } from './process-sections'
 import { sessionActivityState } from './inline-activity-state'
-import { SESSION_THINKING_LABEL } from './message-timeline'
 
 export function ProcessSection({
   section, memoryKey, running, stage, thinking, showThinking, isLatest = false, workspacePath, revealTool,
@@ -19,6 +19,7 @@ export function ProcessSection({
   standalone?: boolean; open?: boolean; onOpenChange?: (open: boolean) => void
   fileSummary?: ReactNode; outcome?: string; quietRunning?: boolean; children: ReactNode
 }) {
+  const t = useT()
   const root = useRef<HTMLDivElement>(null)
   const headerBar = useRef<HTMLDivElement>(null)
   const collapseAnchor = useRef<number | null>(null)
@@ -38,7 +39,7 @@ export function ProcessSection({
   const sectionRunning = running && (Boolean(activeTool) || isLatest)
   const showRunningIndicator = sectionRunning && !(quietRunning && (!activeTool || activeTool.name === 'generate_image'))
   const runningText = shared ? stageText(shared) : activeTool ? stageText(toolFeedback(activeTool, workspacePath))
-    : thinking ? SESSION_THINKING_LABEL : '处理中…'
+    : thinking ? t('conversation.core.timeline.thinking') : t('conversation.core.processSection.processing')
   const visible = collapsible || showThinking && section.thinkingCount > 0
   const consumedReveal = useRef<number | undefined>(undefined)
   const pendingJump = useRef<'first' | 'latest' | null>(null)
@@ -107,11 +108,16 @@ export function ProcessSection({
     if (!open) setOpen(true)
   }
   if (!visible) return null
+  const idleAriaParts = [
+    t('conversation.core.processSection.toolCallsPart', { count: section.toolCount }),
+    ...(section.fileChangeCount ? [t('conversation.core.processSection.fileChangesPart', { count: section.fileChangeCount })] : []),
+    ...(standalone && !open && outcome ? [outcome] : [])
+  ].join(t('conversation.core.processSection.ariaSeparator'))
   const toggleButton = collapsible ? <button type="button" className="work-process-section__toggle" aria-expanded={open} aria-controls={id}
       data-running={showRunningIndicator ? 'true' : undefined}
       aria-label={showRunningIndicator
-        ? `${open ? '收起' : '展开'}阶段过程，正在运行：${runningText}`
-        : `${open ? '收起' : '展开'}阶段过程，${section.toolCount} 次工具调用${section.fileChangeCount ? `，${section.fileChangeCount} 个文件变更` : ''}${standalone && !open && outcome ? `，${outcome}` : ''}`}
+        ? t(open ? 'conversation.core.processSection.collapseRunningAria' : 'conversation.core.processSection.expandRunningAria', { text: runningText })
+        : t(open ? 'conversation.core.processSection.collapseIdleAria' : 'conversation.core.processSection.expandIdleAria', { details: idleAriaParts })}
       onClick={toggleSection}>
       {showRunningIndicator ? (
         <>
@@ -122,9 +128,9 @@ export function ProcessSection({
         <>
           <Icon name="chevron-right" size={12} className="work-process-section__chevron" />
           {/* The parent bar already says “过程”; the stage row starts with its counts. */}
-          <span className="work-process-section__count">工具调用 {section.toolCount}</span>
-          {section.fileChangeCount ? <span className="work-process-section__count">文件变更 {section.fileChangeCount}</span> : null}
-          {showThinking && section.thinkingCount ? <span className="work-process-section__count">思考 {section.thinkingCount} 段</span> : null}
+          <span className="work-process-section__count">{t('conversation.core.processSection.toolCallsCount', { count: section.toolCount })}</span>
+          {section.fileChangeCount ? <span className="work-process-section__count">{t('conversation.core.processSection.fileChangesCount', { count: section.fileChangeCount })}</span> : null}
+          {showThinking && section.thinkingCount ? <span className="work-process-section__count">{t('conversation.core.processSection.thinkingCount', { count: section.thinkingCount })}</span> : null}
           {standalone && !open && outcome ? <span className="work-process-section__count">{outcome}</span> : null}
         </>
       )}
@@ -136,9 +142,9 @@ export function ProcessSection({
         {fileSummary}
         {toggleButton}
         {open ? (
-          <div className="work-message__process-navigation" role="group" aria-label="过程导航">
+          <div className="work-message__process-navigation" role="group" aria-label={t('conversation.core.processSection.navAria')}>
             {(['first', 'latest'] as const).map(direction => <button key={direction} type="button" className="work-message__process-jump"
-              aria-label={direction === 'first' ? '查看最早步骤' : '查看最新步骤'} title={direction === 'first' ? '查看最早步骤' : '查看最新步骤'}
+              aria-label={direction === 'first' ? t('conversation.core.processSection.jumpFirst') : t('conversation.core.processSection.jumpLatest')} title={direction === 'first' ? t('conversation.core.processSection.jumpFirst') : t('conversation.core.processSection.jumpLatest')}
               onClick={() => triggerJump(direction)}><Icon name={direction === 'first' ? 'chevron-double-up' : 'chevron-double-down'} size={15} /></button>)}
           </div>
         ) : null}

@@ -1,3 +1,5 @@
+import { t } from '@renderer/core/i18n'
+
 export interface PendingUpload {
   id: string
   file: File
@@ -13,15 +15,18 @@ export interface PendingUpload {
 
 export function uploadFailure(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error)
-  if (/WORKSPACE_RECOVERY_REQUIRED|无法安全恢复/.test(message)) return '工作区暂时无法恢复，附件已保留，请稍后重试。'
-  if (/WORKSPACE_LEASE_BUSY|Resource is busy|工作区.*繁忙/i.test(message)) return '工作区暂时繁忙，附件已保留，请稍后重试。'
-  if (/WORKSPACE_BINDING_CHANGED|binding changed|工作区.*变化/i.test(message)) return '工作区已变化，请确认位置后重新添加附件。'
-  if (/SESSION_SCRATCH_BUSY/.test(message)) return '会话正在变更，请稍后重试。'
-  if (/EACCES|EPERM|权限不足/.test(message)) return '无法写入附件，请检查工作区权限。'
-  if (/ENOSPC|空间不足/.test(message)) return '存储空间不足，请清理后重试。'
-  if (/超时|timeout/i.test(message)) return '附件上传超时，请重试。'
-  if (/^(?:「.*」超过 20 MB，请缩小文件后重试|远端引擎未提供工作区绑定版本，请升级远端引擎后重试)$/.test(message)) return message
-  return '附件上传失败，请重试或移除。'
+  if (/WORKSPACE_RECOVERY_REQUIRED|无法安全恢复/.test(message)) return t('sessions.upload.recoveryRequired')
+  if (/WORKSPACE_LEASE_BUSY|Resource is busy|工作区.*繁忙/i.test(message)) return t('sessions.upload.busy')
+  if (/WORKSPACE_BINDING_CHANGED|binding changed|工作区.*变化/i.test(message)) return t('sessions.upload.bindingChanged')
+  if (/SESSION_SCRATCH_BUSY/.test(message)) return t('sessions.upload.scratchBusy')
+  if (/EACCES|EPERM|权限不足/.test(message)) return t('sessions.upload.permissionDenied')
+  if (/ENOSPC|空间不足/.test(message)) return t('sessions.upload.noSpace')
+  if (/超时|timeout|timed out/i.test(message)) return t('sessions.upload.timeout')
+  if (
+    message === t('sessions.runtime.remoteMissingBindingVersion') ||
+    /^(?:「.*」超过 20 MB，请缩小文件后重试|".*" exceeds 20 MB; reduce its size and retry|远端引擎未提供工作区绑定版本，请升级远端引擎后重试)$/.test(message)
+  ) return message
+  return t('sessions.upload.failed')
 }
 
 type Run = (item: PendingUpload, uploading: () => void) => Promise<unknown>

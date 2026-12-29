@@ -4,7 +4,7 @@ export { registerTerminalMenuCommands } from '@renderer/features/terminal/termin
 
 export function registerBrowserLocalCommands(): () => void {
   return registerCommands([
-    { id: 'aether.browser.localFile', title: '在浏览器中打开本机文件', category: '浏览器', run: () => openLocalBrowserFile() },
-    { id: 'aether.browser.localDirectory', title: '在浏览器中打开本机目录', category: '浏览器', run: () => openLocalBrowserDirectory() }
+    { id: 'aether.browser.localFile', title: '在浏览器中打开本机文件', titleKey: 'cmd.browser.localFile', category: '浏览器', categoryKey: 'cmd.category.browser', run: () => openLocalBrowserFile() },
+    { id: 'aether.browser.localDirectory', title: '在浏览器中打开本机目录', titleKey: 'cmd.browser.localDirectory', category: '浏览器', categoryKey: 'cmd.category.browser', run: () => openLocalBrowserDirectory() }
   ])
 }
