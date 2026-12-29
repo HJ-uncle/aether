@@ -32,6 +32,80 @@ async function action(op: string, message?: unknown) {
     sessionId: 'session', expectedRoot: scope.root, bindingEpoch: 'commit-message', op, message
   } })).json()
 }
+it('suggests only the staged snapshot, including a partially staged path', async () => {
+  write('tracked.txt', 'index-only\n'); git(['add', 'tracked.txt'])
+  write('tracked.txt', 'worktree-only\n'); write('extra.txt', 'not included\n')
+  const index = fs.readFileSync(path.join(scope.root, '.git', 'index'))
+  const result = await action('suggest-message')
+  expect(result).toMatchObject({ code: 200, data: { success: true, message: '更新暂存区 1 个文件' } })
+  expect(result.data.aiContext).toContain('【暂存区文件状态】\nM\ttracked.txt\n\n【逐文件行数】\n1\t1\ttracked.txt')
+  expect(result.data.aiContext).toContain('+index-only')
+  expect(result.data.aiContext).not.toMatch(/worktree-only|extra.txt|not included/)
+  expect(fs.readFileSync(path.join(scope.root, '.git', 'index'))).toEqual(index)
+  expect(scope.admissions).toBe(1)
+})
+
+it('rejects a clean tree; includes bounded new-file previews, deletion and binary metadata only', async () => {
+  expect((await action('suggest-message')).data).toMatchObject({ success: false, error: expect.stringContaining('没有可总结') })
+  fs.unlinkSync(path.join(scope.root, 'tracked.txt'))
+  write('新增 [1].ts', 'export const added = 1\n' + 'x'.repeat(8192) + 'NEVER_INCLUDE_TAIL')
+  write('data.bin', 'binary\0NEVER_INCLUDE_BINARY')
+  write('.gitignore', 'ignore.txt\n'); write('ignore.txt', 'NEVER_INCLUDE_IGNORED')
+  const result = await action('suggest-message')
+  expect(result.data.message).toBe('更新工作区 4 个文件')
+  const context = result.data.aiContext
+  expect(context).toContain('D\ttracked.txt')
+  expect(context).toContain('-baseline')
+  expect(context).toContain('新增 [1].ts')
+  expect(context).toContain('+export const added = 1')
+  expect(context).toContain('data.bin')
+  expect(context).not.toContain('NEVER_INCLUDE')
+})
+
+it('uses literal paths and represents late directories in a large change without including lockfile noise', async () => {
+  for (const dir of ['src', 'ui']) fs.mkdirSync(path.join(scope.root, dir))
+  for (let i = 0; i < 84; i++) write(`src/item-${i}.ts`, `export const item${i} = '${'x'.repeat(1400)}'\n`)
+  write('ui/按钮 [1].ts', 'export const showButton = true\n')
+  write('package-lock.json', 'NOISY_LOCK_CONTENT\n')
+  git(['add', '-A'])
+  const result = await action('suggest-message')
+  expect(result.data.message).toBe('更新暂存区 86 个文件')
+  const context = result.data.aiContext
+  expect(context.length).toBeLessThanOrEqual(12000)
+  expect(context).toContain('共 86 个文件')
+  expect(context).toContain('已跟踪文本 +86 -0')
+  expect(context).toContain('+export const showButton = true')
+  expect(context).toContain('package-lock.json')
+  expect(context).not.toContain('NOISY_LOCK_CONTENT')
+})
+
+it('refuses an untracked link outside the workspace and recovers on the next request', async () => {
+  const external = path.join(fixture, 'external')
+  fs.mkdirSync(external)
+  fs.writeFileSync(path.join(external, 'sample.ts'), 'OUTSIDE_WORKSPACE')
+  const link = path.join(scope.root, 'linked')
+  fs.symlinkSync(external, link, process.platform === 'win32' ? 'junction' : 'dir')
+  const response = await action('suggest-message')
+  expect(response.code).not.toBe(200)
+  expect(response.data?.aiContext).toBeUndefined()
+  expect(JSON.stringify(response)).not.toContain('OUTSIDE_WORKSPACE')
+  fs.unlinkSync(link)
+  write('tracked.txt', 'safe edit\n')
+  expect((await action('suggest-message')).data.aiContext).toContain('+safe edit')
+})
+
+it('supports an unborn index and redacts non-text and duplicate patches', async () => {
+  git(['checkout', '--orphan', 'empty'])
+  write('a.ts', 'identical content\n'); write('b.ts', 'identical content\n')
+  write('data.bin', 'binary\0NEVER_INCLUDE_BINARY')
+  git(['add', '-A'])
+  const { data } = await action('suggest-message')
+  expect(data.success).toBe(true)
+  expect(data.aiContext).toContain('-\t-\tdata.bin')
+  expect(data.aiContext).not.toContain('NEVER_INCLUDE_BINARY')
+  expect(data.aiContext.match(/identical content/g)).toHaveLength(1)
+})
+
 function storedMessage(): string {
   const object = git(['cat-file', 'commit', 'HEAD'])
   return object.slice(object.indexOf('\n\n') + 2)

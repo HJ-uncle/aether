@@ -74,7 +74,7 @@ export function captureSessionCollaborationMembership(presentation: readonly Ses
  * Only a published result or the legacy tail is presented as the answer;
  * ordinary text-only replies stay readable while they stream. */
 export function sessionMessagePresentation(segments: SessionMessageSegment[], membership?: SessionCollaborationMembership,
-  finalAnswer?: { text: string } | false, turnRunning = true): SessionPresentationSegment[] {
+  finalAnswer?: { text: string } | false, turnRunning = true, streamTaskBody = false): SessionPresentationSegment[] {
   // Filter after stream chunks have joined; trimming individual chunks would
   // remove the real separator in responses such as "hello" + " " + "world".
   segments = segments.filter(segment => segment.kind !== 'content' && segment.kind !== 'thinking' || segment.text.trim())
@@ -88,6 +88,12 @@ export function sessionMessagePresentation(segments: SessionMessageSegment[], me
     !segments.slice(segments.indexOf(lastContent) + 1).some(segment => segment.kind === 'tools') ? lastContent : undefined
   const processProse = Boolean(finalAnswer) || segments.some(segment =>
     segment.kind === 'tools' && segment.tools.length > 0 || segment.kind === 'followup')
+  // Goal cards can hide the entire process. Show only the current prose tail
+  // outside it, without promoting it to a copyable answer. A later tool or
+  // follow-up puts it back in chronological order on the next render.
+  const liveBody = streamTaskBody && turnRunning && finalAnswer === false && processProse &&
+    !segments.some(segment => segment.kind === 'tools' && segment.tools.some(tool => tool.state === 'running' || tool.state === 'waiting'))
+    ? segments.at(-1) : undefined
   const result: SessionPresentationSegment[] = []
   const appendProcess = (segment: SessionMessageSegment): void => {
     const previous = result.at(-1)
@@ -101,7 +107,9 @@ export function sessionMessagePresentation(segments: SessionMessageSegment[], me
     } else if (segment.kind === 'content' && segment === final) {
       result.push({ kind: 'answer', key: segment.key, text: segment.text })
     } else if (segment.kind === 'content') {
-      if (processProse) appendProcess(segment)
+      // Keep the Markdown subtree mounted when the published answer takes over.
+      if (segment === liveBody) result.push({ ...segment, key: 'final-result' })
+      else if (processProse) appendProcess(segment)
       else result.push(segment)
     } else if (segment.kind === 'tools') {
       for (const tool of segment.tools) {

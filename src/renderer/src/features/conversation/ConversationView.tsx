@@ -2157,6 +2157,7 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
               turnSegments={segments}
               turnFileChanges={fileChanges}
               processKey={processKey}
+              taskModeEnabled={final && taskModeEnabled}
               todos={final && taskModeEnabled ? todos : undefined}
               deliveryResult={message.id === finalResult?.assistantMessageId ? finalResult : undefined}
               usage={final ? usageForTurn(group, finalMessage) : undefined}
@@ -2274,6 +2275,7 @@ const SessionMessage = memo(function SessionMessage({
   turnSegments,
   turnFileChanges,
   processKey,
+  taskModeEnabled,
   todos,
   deliveryResult,
   usage,
@@ -2315,6 +2317,7 @@ const SessionMessage = memo(function SessionMessage({
   turnSegments?: import('./message-timeline').SessionMessageSegment[]
   turnFileChanges?: EngineFileChange[]
   processKey?: string
+  taskModeEnabled: boolean
   todos?: EngineTodo[]
   deliveryResult?: FinalResult
   usage?: TurnUsageInfo
@@ -2404,6 +2407,7 @@ const SessionMessage = memo(function SessionMessage({
       turnSegments={turnSegments}
       turnFileChanges={turnFileChanges}
       processKey={processKey}
+      taskModeEnabled={taskModeEnabled}
       todos={todos}
       onLoadProcess={onLoadProcess}
       deliveryResult={deliveryResult}

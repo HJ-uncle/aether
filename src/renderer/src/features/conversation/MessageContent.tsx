@@ -171,6 +171,7 @@ export interface MessageContentProps {
   turnSegments?: SessionMessageSegment[]
   turnFileChanges?: EngineFileChange[]
   processKey?: string
+  taskModeEnabled?: boolean
   todos?: EngineTodo[]
   defaultProcessOpen?: boolean
   /** Hydrate deferred reasoning when a user opens the execution process. */
@@ -235,7 +236,7 @@ function ProcessPager({ window: slice, active, load }: {
 /** Message presentation is shared; the owning conversation supplies its actions and approvals. */
 export const MessageContent = memo(function MessageContent({
   message: sourceMessage, sessionId, fileContext, active, onFileLink, onFileContextMenu, onFileKeyDown, onOpenChange, onOpenArtifacts,
-  revealTool = null, reveal, turnSegments, turnFileChanges: turnFileChangesProp, processKey, todos, defaultProcessOpen, onLoadProcess, showAllContent = false, finalAnswer, deliveryResult, readOnly = false, showProcessing = false,
+  revealTool = null, reveal, turnSegments, turnFileChanges: turnFileChangesProp, processKey, taskModeEnabled, todos, defaultProcessOpen, onLoadProcess, showAllContent = false, finalAnswer, deliveryResult, readOnly = false, showProcessing = false,
   userActions, replyActions, replyMenuItems, usage, footer, children, resizeBlocks
 }: MessageContentProps): JSX.Element {
   const t = useT()
@@ -329,8 +330,9 @@ export const MessageContent = memo(function MessageContent({
   const turnRunning = sessionMessageRunning(message)
   const stage = useMessageStage(turnRunning && !showAllContent && message.role === 'assistant', sessionId, message.id)
   const thinking = !stage && turnRunning && sessionMessageThinking(message)
+  const streamTaskBody = taskModeEnabled && message.status === 'streaming' && message.run?.status !== 'waiting'
   const presentation = useMemo(() => showAllContent ? sessionTranscriptPresentation(segments) : sessionMessagePresentation(segments, collaborationMembership.current,
-    finalAnswer === undefined ? finalAnswerForMessage(message, sessionId) : finalAnswer, turnRunning), [segments, message, sessionId, finalAnswer, turnRunning, showAllContent])
+    finalAnswer === undefined ? finalAnswerForMessage(message, sessionId) : finalAnswer, turnRunning, streamTaskBody), [segments, message, sessionId, finalAnswer, turnRunning, showAllContent, streamTaskBody])
   const answerText = presentation.flatMap(segment => segment.kind === 'answer' ? [segment.text] : []).join('\n\n')
   const canCopy = Boolean(answerText) && !['streaming', 'waiting'].includes(message.status)
   const preserveCollaborationLayout = (): void => {
@@ -507,7 +509,9 @@ export const MessageContent = memo(function MessageContent({
     && message.run?.assistantMessageId === message.id
     && message.run.imageBatch?.frames.some(frame => frame.state === 'running' || frame.state === 'queued')
   )
-  const hasRunningProcessIndicator = !showAllContent
+  // Once prose follows a tool, generation belongs to the reply, not the last tool header.
+  const writingReply = streamTaskBody && presentation.at(-1)?.kind === 'content'
+  const hasRunningProcessIndicator = !showAllContent && !writingReply
     && hasProcess
     && (Boolean(singleSection) || (processOpen && !processWindow && showDirectProcessPanel))
     && hasRunningProcessSection(processSections, thinkingOpen)
@@ -569,7 +573,7 @@ export const MessageContent = memo(function MessageContent({
       fileContext={fileContext} active={active && itemActive} readOnly={readOnly} />
   ) : (
     <div key={item.key} className={showAllContent ? undefined : 'work-message__process-note'}>
-      <SessionAssistantContent text={item.text} streaming={message.status === 'streaming'} fileContext={fileContext} renderImages={showAllContent} />
+      <SessionAssistantContent text={item.text} streaming={message.status === 'streaming' && (!taskModeEnabled || item.key === segments.at(-1)?.key)} fileContext={fileContext} renderImages={showAllContent} />
     </div>
   )
   const latestItemKeyForSection = (section?: { segments: ProcessItem[] }): string | undefined => section?.segments.findLast(item => {
@@ -580,7 +584,7 @@ export const MessageContent = memo(function MessageContent({
     // The page is already an explicitly opened tool group; don't require a second disclosure.
     if (processWindow) return segment.segments.map(item => renderProcessItem(item))
     const sections = precomputed ?? sessionProcessSections(segment.segments, fileContext.sessionId, fileContext.receiptParentSessionId, extraChangesByToolId)
-    const latestSection = latestProcessSection(sections, thinkingOpen)
+    const latestSection = writingReply ? undefined : latestProcessSection(sections, thinkingOpen)
     const latestSectionKey = latestSection?.key
     const latestItemKey = latestItemKeyForSection(latestSection)
     return sections.map(item => item.kind === 'section' ? (

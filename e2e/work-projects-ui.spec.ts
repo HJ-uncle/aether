@@ -55,6 +55,7 @@ const deletionRequests: Array<{ sessionId: string; keepWorkspace: string | null 
 const failNextDeletion = new Set<string>()
 const deletionFailureMessage = '删除服务暂时不可用，请重试'
 const workspaceBindings = new Map<string, string>()
+const gitHistorySessions = new Set<string>()
 const workspaceBindRequests: Array<{ sessionId: string; workspaceRoot: string }> = []
 const contentSearchRequests: Array<{
   query: string
@@ -110,6 +111,26 @@ const server = createServer((request, response) => { void (async () => {
     }
     response.end(envelope({ workspaceRoot: body && typeof body === 'object' && 'workspaceRoot' in body && typeof body.workspaceRoot === 'string'
       ? body.workspaceRoot : findTask(id)?.workspacePath ?? alphaPath, bindingEpoch: 'one' })); return
+  }
+  const gitRoot = workspaceBindings.get(id) ?? findTask(id)?.workspacePath
+  if (request.method === 'GET' && path === '/api/v1/git/binding' && id.startsWith('work-')) {
+    response.end(envelope({ root: gitRoot ?? `/scratch/${id}`, epoch: 'one', contractVersion: 2, mutationRequiresBinding: true }))
+    return
+  }
+  if (request.method === 'GET' && path.startsWith('/api/v1/git/') && gitRoot === betaPath) {
+    const op = path.slice('/api/v1/git/'.length)
+    if (op === 'log') {
+      if (url.searchParams.get('expectedRoot') !== betaPath) throw new Error('Wrong Git history root')
+      gitHistorySessions.add(id)
+    }
+    const data = op === 'status' ? { success: true, isRepo: true, files: [] }
+      : op === 'branch-info' ? { success: true, isRepo: true, info: { branch: 'dev', ahead: 0, behind: 0 } }
+      : op === 'list-remotes' ? { success: true, remotes: [] }
+      : op === 'list-stashes' ? { success: true, stashes: [] }
+      : op === 'log' ? { success: true, commits: [{ hash: 'a'.repeat(40), shortHash: 'aaaaaaa', author: 'Fixture',
+        date: new Date(now).toISOString(), subject: '项目提交记录', parents: [], refs: [], fileChanges: [] }] }
+      : op === 'incoming' ? { success: true, commits: [] } : []
+    response.end(envelope(data)); return
   }
   const deletion = /^\/api\/v1\/sessions\/([^/]+)$/.exec(path)
   if (request.method === 'DELETE' && deletion) {
@@ -278,14 +299,17 @@ const sidebarTask = (id: string): Locator => page.locator(`.work-sidebar__task-r
 const taskMenu = (): Locator => page.locator('.context-menu').filter({ has: page.getByRole('menuitem', { name: '删除任务', exact: true }) })
 const taskAction = (name: string): Locator => taskMenu().getByRole('menuitem', { name, exact: true })
 const deleteConfirmation = (): Locator => page.getByRole('dialog', { name: '删除任务', exact: true })
-const state = (): Promise<SessionState> => page.evaluate(key => {
-  return JSON.parse(localStorage.getItem(key) ?? '{}') as SessionState
+const state = (): Promise<SessionState> => page.evaluate(async key => {
+  const snapshot = await window.aether?.storage?.loadAll()
+  return (snapshot?.entries[key] ?? JSON.parse(localStorage.getItem(key) ?? '{}')) as SessionState
 }, storageKey)
 async function seed(seedTasks = tasks, home: Partial<Pick<SessionState, 'homeDraft' | 'homeWorkspacePath' | 'homeAttachments' | 'homeSources' | 'homeSessionId'>> = {}): Promise<void> {
   seededTasks = seedTasks
   failNextDeletion.clear()
   await page.evaluate(({ storageKey, preferencesKey, tasks, home }) => {
-    localStorage.setItem(storageKey, JSON.stringify({ tasks, activeTaskId: null, homeDraft: '', ...home }))
+    const initial = { tasks, activeTaskId: null, homeDraft: '', ...home }
+    localStorage.setItem(storageKey, JSON.stringify(initial))
+    if (window.aether?.storage?.set(storageKey, initial)) window.aether.storage.flush()
     localStorage.removeItem(preferencesKey)
     localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'projects', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 50 }))
   }, { storageKey, preferencesKey, tasks: seedTasks, home })
@@ -1058,17 +1082,38 @@ test.describe.serial('Work 项目页', () => {
     await seed(tasks, home)
     await option(betaPath).click({ button: 'right' }); await menuAction('在此项目中新建任务').click()
     await expect(projects()).toHaveCount(0)
-    await expect.poll(() => page.evaluate(key => JSON.parse(localStorage.getItem(key) ?? '{}').tasks.length, storageKey)).toBe(tasks.length + 1)
-    const state = await page.evaluate(key => JSON.parse(localStorage.getItem(key) ?? '{}'), storageKey) as SessionState
-    const created = state.tasks.find(task => task.id === state.activeTaskId)
+    await expect.poll(async () => (await state()).tasks.length).toBe(tasks.length + 1)
+    const saved = await state()
+    const created = saved.tasks.find(task => task.id === saved.activeTaskId)
     expect(created?.id).not.toBe(home.homeSessionId)
+    expect(workspaceBindings.get(saved.activeTaskId!)).toBe(betaPath)
     expect(created).toMatchObject({ status: 'draft', workspacePath: betaPath, draft: '', attachments: [], sources: [] })
     expect(tasks.some(task => task.id === created?.id)).toBe(false)
-    expect({ homeDraft: state.homeDraft, homeWorkspacePath: state.homeWorkspacePath, homeAttachments: state.homeAttachments,
-      homeSources: state.homeSources, homeSessionId: state.homeSessionId }).toEqual(home)
+    expect({ homeDraft: saved.homeDraft, homeWorkspacePath: saved.homeWorkspacePath, homeAttachments: saved.homeAttachments,
+      homeSources: saved.homeSources, homeSessionId: saved.homeSessionId }).toEqual(home)
     await expect(page.locator('.work-conversation')).toBeVisible()
     await expect(page.locator('.work-conversation')).not.toContainText(home.homeDraft)
     expect(forbidden).toEqual([])
+  })
+
+  test('同一项目新建会话后，不发消息就能查看 Git 提交历史', async () => {
+    const git = page.getByTestId('status-bar-git-actions')
+    await sidebarTask('work-project-beta-1').locator('.work-sidebar__task').click()
+    await expect(git).toBeVisible()
+    await page.locator('.work-sidebar').getByRole('button', { name: '项目 / 搜索', exact: true }).click()
+    await option(betaPath).click({ button: 'right' })
+    await menuAction('在此项目中新建任务').click()
+    await expect(projects()).toHaveCount(0)
+    await git.click()
+    await page.getByRole('dialog', { name: 'Git 快捷操作' }).getByRole('button', { name: '打开 Git 标签页' }).click()
+    const panel = page.getByRole('region', { name: '任务 Git', exact: true })
+    const history = panel.getByRole('button', { name: '提交历史', exact: true })
+    if (await history.getAttribute('aria-expanded') === 'false') await history.click()
+    await expect(panel.locator('.git-panel__commit-subject')).toHaveText('项目提交记录')
+    await expect(panel).not.toContainText('与项目目录不一致')
+    const { activeTaskId } = await state()
+    expect(activeTaskId).not.toBe('work-project-beta-1')
+    expect(gitHistorySessions.has(activeTaskId!)).toBe(true)
   })
 
   test('可先保存没有任务的工作区，重新加载后再从项目新建会话', async () => {

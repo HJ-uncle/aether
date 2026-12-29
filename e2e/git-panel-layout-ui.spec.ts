@@ -19,6 +19,8 @@ let app: ElectronApplication | undefined, page: Page, fixture = '', storageKey =
 let statusOverride: GitStatusResult | undefined
 let commitShowOverride: Record<string, GitLogEntry> | undefined
 const initAction = { sessionId, cwd: '.', expectedRoot: workspace, bindingEpoch: epoch, op: 'init' }
+let suggestionStarted: (() => void) | undefined
+const suggestionDiffs: URLSearchParams[] = []
 let suggestion: Promise<{ success: boolean; aiContext?: string; error?: string }> | undefined
 let expectInit = false, allowStage = false, statusGate: Promise<void> | undefined, releaseStatus: (() => void) | undefined
 let failPullError = '', leaseGate: Promise<void> | undefined, releaseLease: (() => void) | undefined
@@ -67,6 +69,10 @@ const server = createServer((request, response) => { void (async () => {
   }
   if (path === '/api/v1/git/action') {
     if (suggestion && request.method === 'POST' && input.op === 'suggest-message') {
+      if (input.expectedRoot !== workspace || input.bindingEpoch !== epoch || input.sessionId !== sessionId) {
+        throw new Error('Missing Git suggestion binding')
+      }
+      suggestionStarted?.()
       response.end(envelope(await suggestion)); return
     }
     actions.push(input)
@@ -97,6 +103,7 @@ const server = createServer((request, response) => { void (async () => {
       if (empty === undefined) throw new Error(`Unexpected background workspace Git read: ${op}`)
       response.end(envelope(empty)); return
     }
+    if (suggestion && op === 'diff') suggestionDiffs.push(url.searchParams)
     if (op === 'status' && statusGate) await statusGate
     if (op === 'lease' && leaseGate) await leaseGate
     if (op === 'log' && Number(url.searchParams.get('skip') ?? 0) > 0 && paginationGate) await paginationGate
@@ -512,6 +519,49 @@ test.describe.serial('Git 面板紧凑布局', () => {
     await group('存储').focus(); await page.keyboard.press('Space')
     await expect(group('存储')).toHaveAttribute('aria-expanded', 'false')
     await expect(panel().locator('.git-panel__stash-row')).toHaveCount(0)
+  })
+
+  test('新引擎直接使用批量摘要，旧引擎仅补读已暂存的差异片段', async () => {
+    const input = panel().getByRole('textbox', { name: '提交信息', exact: true })
+    const button = panel().locator('.git-commitbar__ai')
+    for (const batched of [true, false]) {
+      await input.fill('')
+      suggestionDiffs.length = 0
+      suggestion = Promise.resolve({ success: true, ...(batched ? { aiContext: '【暂存区文件状态】\\nM\\tfile.ts' } : {}) })
+      await button.click()
+      await expect(input).toHaveValue('测试提交摘要')
+      await expect(button).toBeEnabled()
+      expect(suggestionDiffs).toHaveLength(batched ? 0 : 1)
+      if (!batched) expect(Object.fromEntries(suggestionDiffs[0])).toMatchObject({
+        path: files[0].path, staged: 'true', includeContent: 'false', expectedRoot: workspace, bindingEpoch: epoch
+      })
+    }
+  })
+
+  test('生成提交信息尚未返回时可以查看和刷新工作区差异', async () => {
+    const started = new Promise<void>(resolve => { suggestionStarted = resolve })
+    let release!: () => void
+    suggestion = new Promise(resolve => { release = () => resolve({ success: true, aiContext: '测试改动' }) })
+    const button = panel().locator('.git-commitbar__ai')
+    const diff = panel().getByRole('region', { name: '任务文件差异', exact: true })
+    try {
+      await button.click()
+      await started
+      await panel().locator(`[data-path="${files[1].path}"], .git-row[title="${files[1].path}"]`).click()
+      await expect(diff.locator('.view-lines').getByText('after', { exact: false }).first()).toBeVisible()
+      const diffReads = () => reads.filter(read => read === `${sessionId}:diff`).length
+      const before = diffReads()
+      await diff.getByRole('button', { name: '刷新差异' }).click()
+      await expect.poll(diffReads).toBeGreaterThan(before)
+      await expect(diff.getByText('正在加载差异…')).toHaveCount(0)
+      await expect(button.locator('.ui-spinner--grid')).toBeVisible()
+    } finally {
+      suggestionStarted = undefined
+      release()
+      await expect(button).toBeEnabled()
+    }
+    await expect(panel().getByRole('textbox', { name: '提交信息', exact: true })).toHaveValue('测试提交摘要')
+    await diff.getByRole('button', { name: '关闭差异' }).click()
   })
 
   test('AI 提交信息生成中四格可见，成功和失败后恢复星光图标', async () => {

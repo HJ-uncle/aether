@@ -14,6 +14,7 @@ import { readDiff, selectedPatch, mergeState, blame, userName, listAuthors, conf
 import { expectedBinding, withGitBinding, gitLeaseStatus, recoverGitLease } from './git-binding.js'
 import { resolveGitPath, resolveGitCloneSource, gitArguments, gitEnvironment, type GitWorkspace } from './git-workspace.js'
 import { parseGitRemotes } from './git-remotes.js'
+import { suggestCommitMessage } from './git-commit-context.js'
 import { listBranchInfos } from './git-branches.js'
 import { fillStatusStats } from './git-status-stats.js'
 import {
@@ -392,7 +393,7 @@ async function runAction(cwd: GitWorkspace, body: ActionBody): Promise<Record<st
     case 'create-tag': return result(['tag', ...(body.message ? ['-a', name(), '-m', body.message] : [name()])])
     case 'delete-tag': return result(['tag', '-d', name()])
     case 'append-gitignore': { const entry = relative(body.path, 'path'); const target = await resolveGitPath(cwd, '.gitignore'); const existing = await fs.readFile(target, 'utf8').catch(() => ''); cwd.assertBinding?.(); if (!existing.split(/\r?\n/).some((line) => line.trim() === entry || line.trim() === `/${entry}`)) await fs.writeFile(target, `${existing}${existing && !existing.endsWith('\n') ? '\n' : ''}${entry}\n`, 'utf8'); return { success: true } }
-    case 'suggest-message': { const stat = await run(cwd, ['diff', '--stat', 'HEAD']).catch(() => ''); return { success: true, message: stat.trim() ? `更新 ${stat.trim().split(/\r?\n/).length} 个文件` : '更新项目文件' } }
+    case 'suggest-message': return suggestCommitMessage(run, cwd)
     default: throw new Error(`不支持的 Git 操作: ${op}`)
   }
 }

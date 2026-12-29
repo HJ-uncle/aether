@@ -49,7 +49,8 @@ import {
 } from './git-target'
 const REMOTE_COMMIT_CONTEXT_LIMIT = 12_000
 const REMOTE_COMMIT_FILE_DIFF_LIMIT = 2_000
-const REMOTE_COMMIT_MAX_FILES = 80
+const COMMIT_NOISE = /(?:^|\/)(?:dist|build|coverage|generated|vendor|node_modules|__snapshots__)\/|(?:^|\/)(?:package-lock\.json|pnpm-lock\.yaml|npm-shrinkwrap\.json|go\.sum)$|\.(?:lock|snap|map)$|\.(?:generated|min|gen|pb)\./i
+const COMMIT_SECONDARY = /(?:^|\/)(?:tests?|__tests__|docs?|fixtures|e2e)\/|\.(?:spec|test)\.|\.(?:md|txt|json|ya?ml)$/i
 
 /** Older engines included the record separator's newline in commit hashes.
  * Normalize identity fields only; subjects and bodies are user-authored text. */
@@ -63,81 +64,126 @@ function normalizeLogIdentities(result: GitLogResult): GitLogResult {
 }
 
 function changeLabel(change: GitFileChange): string {
-  if (change.stagedChange) return change.stagedChange
-  return change.unstagedChange ?? change.changeType
+  return change.stagedChange ?? change.unstagedChange ?? change.changeType
 }
 
-function formatRemoteDiff(change: GitFileChange, diff: GitFileDiff | undefined): string {
-  if (!diff) return ''
-  if (diff.binary || change.binary) return `diff --binary ${change.path}`
+// MM 文件的总行数包含工作区，缺少分侧统计时宁可标为未知，待暂存 diff 补齐。
+function scopeLines(file: GitFileChange, staged: boolean): { additions?: number; deletions?: number } {
+  const mixed = staged && (file.stagedChange || file.staged) && file.unstagedChange
+  return {
+    additions: (staged ? file.stagedAdditions : file.unstagedAdditions) ?? (mixed ? undefined : file.additions),
+    deletions: (staged ? file.stagedDeletions : file.unstagedDeletions) ?? (mixed ? undefined : file.deletions)
+  }
+}
 
-  const lines: string[] = [`diff --git a/${change.path} b/${change.path}`]
-  for (const hunk of diff.hunks) {
-    const heading = hunk.heading ? ` ${hunk.heading}` : ''
-    lines.push(
-      `@@ -${hunk.oldStart},${hunk.oldLines} +${hunk.newStart},${hunk.newLines} @@${heading}`
-    )
-    for (const line of hunk.lines) {
-      const prefix = line.type === 'add' ? '+' : line.type === 'delete' ? '-' : ' '
-      lines.push(`${prefix}${line.content}`)
+function sampleCommitFiles(files: GitFileChange[], staged: boolean): GitFileChange[] {
+  const limit = files.length <= 30 ? 5 : files.length <= 100 ? 7 : 8
+  const candidates = files.filter(file => !file.binary).map(file => {
+    const slash = file.path.lastIndexOf('/')
+    const { additions, deletions } = scopeLines(file, staged)
+    const weight = COMMIT_NOISE.test(file.path) ? -40 : COMMIT_SECONDARY.test(file.path) ? -20 : 0
+    // 限制行数权重，避免一次大规模机械改动挤掉其他目录的实现。
+    const score = weight + Math.min(8, Math.log2(1 + (additions ?? 0) + (deletions ?? 0)))
+    return { file, dir: file.path.slice(0, slash + 1), name: file.path.slice(slash + 1), score }
+  })
+  const selected: GitFileChange[] = []
+  const dirs = new Set<string>()
+  const names = new Set<string>()
+  while (selected.length < limit && candidates.length) {
+    let best = 0
+    let highest = -Infinity
+    candidates.forEach(({ dir, name, score }, index) => {
+      const rank = score - (dirs.has(dir) ? 10 : 0) - (names.has(name) ? 12 : 0)
+      if (rank > highest) {
+        highest = rank
+        best = index
+      }
+    })
+    const [pick] = candidates.splice(best, 1)
+    dirs.add(pick.dir)
+    names.add(pick.name)
+    selected.push(pick.file)
+  }
+  return selected
+}
+
+// 立即压缩单次响应；忽略 includeContent 的旧引擎可能仍返回两份全文。
+function summarizeDiff(change: GitFileChange, diff: GitFileDiff): CommitPreview {
+  let additions = 0, deletions = 0
+  let added = '', removed = '', text = ''
+  const limit = REMOTE_COMMIT_FILE_DIFF_LIMIT
+  if (!diff.binary) {
+    for (const hunk of diff.hunks) {
+      if (text.length < limit) text += `@@ -${hunk.oldStart},${hunk.oldLines} +${hunk.newStart},${hunk.newLines} @@ ${hunk.heading ?? ''}\n`
+      for (const { type, content } of hunk.lines) {
+        if (type === 'add') {
+          additions++
+          if (added.length < limit) added += content.slice(0, limit)
+        } else if (type === 'delete') {
+          deletions++
+          if (removed.length < limit) removed += content.slice(0, limit)
+        }
+        if (text.length < limit) text += `${type === 'add' ? '+' : type === 'delete' ? '-' : ' '}${content.slice(0, limit)}\n`
+      }
+    }
+    if (!diff.hunks.length && changeLabel(change) === 'untracked' && diff.newContent) {
+      text = '+' + diff.newContent.slice(0, limit).split(/\r?\n/, 120).join('\n+')
     }
   }
-
-  // An untracked file has no git hunk yet, but the remote endpoint still returns its
-  // current contents. Include a short addition preview so a single new file does not
-  // produce an empty-looking AI context.
-  if (diff.hunks.length === 0 && changeLabel(change) === 'untracked' && diff.newContent) {
-    lines.push(
-      ...diff.newContent
-        .split(/\r?\n/)
-        .slice(0, 120)
-        .map((line) => `+${line}`)
-    )
+  const formatting = additions && deletions && added.length < limit && removed.length < limit &&
+    added.replace(/\s/g, '') === removed.replace(/\s/g, '')
+  return {
+    ...(diff.hunks.length ? { additions, deletions } : {}),
+    binary: diff.binary,
+    text: text.slice(0, formatting || COMMIT_NOISE.test(change.path) ? 240 : limit)
   }
-  return lines.join('\n').slice(0, REMOTE_COMMIT_FILE_DIFF_LIMIT)
 }
 
-/** Build a bounded, deterministic context for the commit-message utility model. */
-export function buildRemoteCommitAiContext(
-  files: GitFileChange[],
-  diffs: Array<{ change: GitFileChange; diff?: GitFileDiff }>,
-  staged: boolean
-): string {
-  const visibleFiles = files.slice(0, REMOTE_COMMIT_MAX_FILES)
-  // 没有任何文件时不能产出只有「【文件状态】」标题的空上下文，
-  // 否则轻任务模型会对着空清单回复一段「请补充改动」的解释文本。
-  if (visibleFiles.length === 0) return ''
-  const status = visibleFiles.map((file) => `${changeLabel(file)}\t${file.path}`).join('\n')
-  const stats = diffs
-    .map(({ change, diff }) => {
-      const additions =
-        diff?.hunks.reduce(
-          (total, hunk) => total + hunk.lines.filter((line) => line.type === 'add').length,
-          0
-        ) ?? change.additions
-      const deletions =
-        diff?.hunks.reduce(
-          (total, hunk) => total + hunk.lines.filter((line) => line.type === 'delete').length,
-          0
-        ) ?? change.deletions
-      return `${additions}\t${deletions}\t${change.path}`
-    })
-    .join('\n')
-  const diffText = diffs
-    .map(({ change, diff }) => formatRemoteDiff(change, diff))
-    .filter(Boolean)
-    .join('\n\n')
+type CommitPreview = { additions?: number; deletions?: number; text: string; binary: boolean }
+type CommitSample = { change: GitFileChange; diff?: GitFileDiff | CommitPreview }
 
-  const sections = [`${staged ? '【暂存区文件状态】' : '【文件状态】'}\n${status}`]
-  if (stats) sections.push(`【逐文件行数】\n${stats}`)
-  if (diffText) sections.push(`【diff 片段】\n${diffText}`)
-  const context = sections.join('\n\n')
-  if (context.length <= REMOTE_COMMIT_CONTEXT_LIMIT) return context
-  const marker = '\n...（diff 中间片段已省略，完整范围见文件清单）...\n'
-  const available = Math.max(0, REMOTE_COMMIT_CONTEXT_LIMIT - marker.length)
-  const headLength = Math.ceil(available / 2)
-  const tailLength = Math.floor(available / 2)
-  return `${context.slice(0, headLength)}${marker}${context.slice(-tailLength)}`
+export function buildRemoteCommitAiContext(files: GitFileChange[], diffs: CommitSample[], staged: boolean): string {
+  if (!files.length) return ''
+  const samples = new Map(diffs.map(({ change, diff }) => [
+    change.path, diff && 'hunks' in diff ? summarizeDiff(change, diff) : diff
+  ]))
+  const snippets = new Map<string, string>()
+  let additions = 0, deletions = 0, binary = 0, unknown = 0, untracked = 0
+  let status = '', stats = '', visible = 0
+  // 优先保留样本的路径，其余文件只省略明细，范围和行数仍按全集统计。
+  const ordered = [...diffs.map(item => item.change), ...files.filter(file => !samples.has(file.path))]
+  for (const file of ordered) {
+    const sample = samples.get(file.path)
+    const { additions: add, deletions: del } = { ...scopeLines(file, staged), ...sample }
+    const isBinary = file.binary || sample?.binary
+    if (changeLabel(file) === 'untracked') untracked++
+    if (isBinary) binary++
+    else if (add == null || del == null) unknown++
+    else {
+      additions += add
+      deletions += del
+    }
+    if (sample?.text) {
+      const key = sample.text.replace(/^@@ .*$/gm, '')
+      if (!snippets.has(key)) snippets.set(key, `diff --git a/${file.path} b/${file.path}\n${sample.text}`)
+    }
+    if (status.length + stats.length + 2 * file.path.length > 4_000) continue
+    status += `\n${changeLabel(file)}\t${file.path}`
+    stats += `\n${isBinary ? '-\t-' : `${add ?? '?'}\t${del ?? '?'}`}\t${file.path}`
+    visible++
+  }
+  const scope = staged ? '暂存区' : '工作区'
+  let context = `【变更统计】\n${scope}共 ${files.length} 个文件，+${additions} -${deletions}，二进制 ${binary} 个`
+  if (unknown) context += `，另有 ${unknown} 个行数未知`
+  if (visible < files.length) status += `\n... 省略 ${files.length - visible} 个文件的明细`
+  context += `\n\n【${staged ? '暂存区' : ''}文件状态】${status}\n\n【逐文件行数】${stats}`
+  if (!staged && untracked) context += `\n\n【未跟踪文件】\n共 ${untracked} 个`
+  if (snippets.size) {
+    context += '\n\n【diff 片段】'
+    const budget = Math.floor((REMOTE_COMMIT_CONTEXT_LIMIT - context.length) / snippets.size) - 2
+    for (const snippet of snippets.values()) context += '\n\n' + snippet.slice(0, budget)
+  }
+  return context.slice(0, REMOTE_COMMIT_CONTEXT_LIMIT)
 }
 
 export function createGitClient(target: GitTarget) {
@@ -150,26 +196,27 @@ export function createGitClient(target: GitTarget) {
     // including source/root changes, must remain errors rather than a fallback.
     const status = await client.gitStatus()
     if (!status.success) throw new Error(status.error || '读取提交上下文失败')
-    const stagedFiles = (status.files ?? []).filter((file) => Boolean(file.stagedChange))
+    if (!status.files || status.isRepo === false || status.truncated || status.truncatedReason ||
+        status.transientTruncation || status.phase === 'tracked' ||
+        (status.untrackedMode && status.untrackedMode !== 'all')) {
+      return { success: false, error: 'Git 状态不完整，无法确定提交范围，请刷新后重试。' }
+    }
+    const stagedFiles = status.files.filter(file => file.stagedChange || file.staged)
     const staged = stagedFiles.length > 0
-    const candidates = (staged ? stagedFiles : (status.files ?? [])).slice(
-      0,
-      REMOTE_COMMIT_MAX_FILES
-    )
+    const candidates = staged ? stagedFiles : status.files
     // 旧引擎对干净工作区也返回 success + 兜底文案；这里与本地路径保持一致，
     // 没有改动就明确失败，不让 AI 或兜底文案假装能总结。
     if (candidates.length === 0)
       return { success: false, error: '暂存区与工作区都没有可总结的改动。' }
-    const diffs: Array<{ change: GitFileChange; diff?: GitFileDiff }> = []
-    // The server holds the task binding and physical index through each read;
-    // bounded serial collection avoids launching dozens of queued leases.
-    for (const change of candidates) {
-        const diff = await client.gitDiff(change.path, staged)
-        if (!diff.success) throw new Error(diff.error || '读取提交差异失败')
-        diffs.push({ change, diff: diff.diff })
+    const diffs: CommitSample[] = []
+    // 每次请求都会校验绑定并获取索引租约，串行限量读取，不提前排队。
+    for (const change of sampleCommitFiles(candidates, staged)) {
+      const preview = !staged && changeLabel(change) === 'untracked'
+      const diff = await client.gitDiff(change.path, staged, undefined, preview)
+      if (!diff.success || !diff.diff) throw new Error(diff.error || '读取提交差异失败')
+      diffs.push({ change, diff: summarizeDiff(change, diff.diff) })
     }
-    const aiContext = buildRemoteCommitAiContext(candidates, diffs, staged)
-    return aiContext ? { ...result, aiContext } : result
+    return { ...result, aiContext: buildRemoteCommitAiContext(candidates, diffs, staged) }
   }
 
   const client = {

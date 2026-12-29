@@ -217,12 +217,16 @@ export function createGitStore(options: GitStoreOptions = {}) {
     return createGitClient(await captureTarget())
   }
   const lane = createGitQueryLane()
-  function read<T>(run: (client: ScopedGitClient) => Promise<T>): Promise<T> {
+  function read<T>(
+    run: (client: ScopedGitClient, target: TransportTarget) => Promise<T>,
+    options?: { background?: boolean }
+  ): Promise<T> {
     const selection = captureGitTarget()
     return lane.schedule(async () => {
       assertGitTarget(selection)
-      return run(await getClient())
-    })
+      const target = await captureTarget()
+      return run(createGitClient(target), target)
+    }, options?.background)
   }
   function query<T>(name: string, cwd: string, args: unknown[], run: (client: ScopedGitClient) => Promise<T>,
     background = false, captured?: ScopedGitClient): Promise<T> {

@@ -168,7 +168,11 @@ export function GitCommitBar({ onMenuActionsChange }: GitCommitBarProps = {}): J
     const cwd = s.cwd
     setSuggesting(true)
     try {
-      const target = await store.captureTarget()
+      // 收集改动与调用模型须使用同一个已校验的工作区，后台读取不阻塞查看差异。
+      const { target, res } = await store.readClient(
+        async (client, target) => ({ target, res: await client.gitSuggestCommitMessage() }),
+        { background: true }
+      )
       const apply = (value: string): boolean => {
         assertGitTarget(target)
         if (getGitState().cwd !== cwd) return false
@@ -180,7 +184,6 @@ export function GitCommitBar({ onMenuActionsChange }: GitCommitBarProps = {}): J
         store.setCommitProposal('')
         return true
       }
-      const res = await store.readClient((client) => client.gitSuggestCommitMessage())
       if (!res.success) {
         toast.error(res.error ?? '生成失败，请稍后重试')
         return

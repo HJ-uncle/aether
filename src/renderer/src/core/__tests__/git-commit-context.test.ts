@@ -106,3 +106,122 @@ it('读取状态失败时保持错误而不是退回兜底文案', async () => {
   transport.gitRead.mockResolvedValue({ success: false, error: '状态读取失败' })
   await expect(createGitClient(target).gitSuggestCommitMessage()).rejects.toThrow('状态读取失败')
 })
+
+function legacy(files: GitFileChange[], diffFor = (path: string): unknown => ({
+  path, binary: false, hunks: [], oldContent: '旧引擎返回的原文', newContent: '旧引擎返回的全文'
+})): Promise<GitSuggestMessageResult> {
+  transport.gitAction.mockResolvedValue({ success: true, aiContext: '  ', message: '兜底文案' })
+  transport.gitRead.mockImplementation(async (scope, op, query) => {
+    expect(scope).toBe(target)
+    if (op === 'status') return { success: true, files }
+    expect(op).toBe('diff')
+    return { success: true, diff: diffFor(query.path) }
+  })
+  return createGitClient(target).gitSuggestCommitMessage()
+}
+
+const queries = (): Array<Record<string, string>> => transport.gitRead.mock.calls.slice(1).map(call => call[2])
+const hunk = (added: string, removed?: string): unknown => ({
+  oldStart: 1, oldLines: removed ? 1 : 0, newStart: 1, newLines: 1,
+  lines: [...(removed ? [{ type: 'delete', content: removed }] : []), { type: 'add', content: added }]
+})
+
+it.each([
+  { success: true, message: '建议', aiContext: '引擎已返回上下文' },
+  { success: false, error: '引擎拒绝请求' }
+])('引擎已有上下文或明确失败时不另读状态：$success', async result => {
+  transport.gitAction.mockResolvedValue(result)
+  expect(await createGitClient(target).gitSuggestCommitMessage()).toBe(result)
+  expect(transport.gitAction).toHaveBeenCalledWith(target, 'suggest-message')
+  expect(transport.gitRead).not.toHaveBeenCalled()
+})
+
+it.each([
+  { truncated: true }, { phase: 'tracked' }, { untrackedMode: 'normal' },
+  { untrackedMode: 'no' }, { transientTruncation: true }, { files: undefined }
+])('状态不完整时不把局部范围当作本次提交：%j', async partial => {
+  transport.gitAction.mockResolvedValue({ success: true, message: '兜底文案' })
+  transport.gitRead.mockResolvedValue({ success: true, files: [file('a.ts')], ...partial })
+  const result = await createGitClient(target).gitSuggestCommitMessage()
+  expect(result).toMatchObject({ success: false, error: expect.stringContaining('不完整') })
+  expect(transport.gitRead).toHaveBeenCalledTimes(1)
+})
+
+it('读取样本时绑定切换或服务失败立即终止，不启动后续请求', async () => {
+  const files = [file('a.ts'), file('b.ts')]
+  const rebound = new Error('任务 Git 工作区已重新绑定')
+  transport.gitRead.mockResolvedValueOnce({ success: true, files }).mockRejectedValueOnce(rebound)
+  await expect(legacy(files)).rejects.toBe(rebound)
+  expect(transport.gitRead).toHaveBeenCalledTimes(2)
+  transport.gitRead.mockResolvedValueOnce({ success: true, files }).mockResolvedValueOnce({ success: false, error: '差异失败' })
+  await expect(legacy(files)).rejects.toThrow('差异失败')
+  expect(transport.gitRead).toHaveBeenCalledTimes(4)
+})
+
+it.each([[1, 1], [5, 5], [6, 5], [30, 5], [31, 7], [100, 7], [101, 8], [1000, 8]])(
+  '%i 个改动只采样 %i 个，范围与行数不随采样截断', async (count, limit) => {
+    const files = Array.from({ length: count }, (_, i) => file(`src/foo/${i}.ts`))
+    files[count - 1] = file('src/bar/last.ts')
+    const { aiContext } = await legacy(files, path => ({ hunks: [hunk(path + 'x'.repeat(20_000))] }))
+    expect(queries()).toHaveLength(limit)
+    expect(queries()).toContainEqual({ path: 'src/bar/last.ts', staged: 'false', includeContent: 'false' })
+    expect(aiContext).toContain(`工作区共 ${count} 个文件，+${count} -0`)
+    expect(aiContext).toContain('+src/bar/last.ts')
+    expect(aiContext?.length).toBeLessThanOrEqual(12_000)
+    expect(prepareCommitSuggestion(aiContext!).clean(verbose)).toBe(count === 1 ? title : verbose)
+  }
+)
+
+it('核心实现优先于锁文件、生成物、测试、二进制和同名文件', async () => {
+  const paths = ['package-lock.json', 'dist/bundle.js', 'i18n.generated.ts', 'src/util.test.ts',
+    'src/a/index.ts', 'src/b/index.ts', 'src/c/index.ts', 'src/a/store.ts', 'src/d/router.ts',
+    'src/e/model.ts', 'src/f/client.ts']
+  const { aiContext } = await legacy([
+    file('image.png', { binary: true }),
+    ...paths.map((path, i) => file(path, { additions: i < 4 ? 5000 : 1 }))
+  ])
+  const sampled = queries().map(query => query.path)
+  expect(sampled).toHaveLength(5)
+  expect(sampled).toEqual(expect.arrayContaining(paths.slice(-4)))
+  expect(sampled.filter(path => path.endsWith('index.ts'))).toHaveLength(1)
+  expect(aiContext).toContain('二进制 1 个')
+  expect(aiContext).not.toContain('旧引擎返回')
+})
+
+it('暂存文件优先，MM 只计暂存侧，老引擎忽略 includeContent 也不拼接全文', async () => {
+  const { aiContext } = await legacy([
+    file('other.ts'), file('pending.ts', { unstagedChange: 'untracked' }),
+    file('mixed.ts', { stagedChange: 'modified', additions: 99, stagedAdditions: 1, stagedDeletions: 1 })
+  ])
+  expect(queries()).toEqual([{ path: 'mixed.ts', staged: 'true', includeContent: 'false' }])
+  expect(aiContext).toContain('暂存区共 1 个文件，+1 -1')
+  expect(aiContext).not.toMatch(/other|pending|旧引擎返回/)
+  expect(prepareCommitSuggestion(aiContext!).clean(verbose)).toBe(title)
+})
+
+it('暂存新增已跟踪，按真实 hunk 统计，不将工作区全文混入暂存样本', async () => {
+  const change = file('new.ts', { stagedChange: 'added', additions: 100 })
+  const { aiContext } = await legacy([change], () => ({ hunks: [hunk('已暂存')], newContent: '未暂存' }))
+  expect(queries()).toEqual([{ path: 'new.ts', staged: 'true', includeContent: 'false' }])
+  expect(aiContext).toContain('+已暂存')
+  expect(aiContext).not.toContain('未暂存')
+  expect(prepareCommitSuggestion(aiContext!).clean(verbose)).toBe(title)
+})
+
+it('未跟踪文件只取有限预览，不因缺乏可靠统计误判单行', async () => {
+  const change = file('new.ts', { unstagedChange: 'untracked' })
+  const { aiContext } = await legacy([change], () => ({ hunks: [], newContent: '开头\n'.repeat(120) + '尾部' }))
+  expect(queries()).toEqual([{ path: 'new.ts', staged: 'false' }])
+  expect(aiContext).toContain('+开头')
+  expect(aiContext).not.toContain('尾部')
+  expect(prepareCommitSuggestion(aiContext!).clean(verbose)).toBe(verbose)
+})
+
+it('重复片段只出现一次，纯空白调整缩短预览，文件仍计入范围', async () => {
+  const { aiContext } = await legacy([file('a.ts'), file('b.ts'), file('c.ts')], path => ({
+    hunks: [path === 'c.ts' ? hunk(' '.repeat(300) + 'foo()', 'foo()') : hunk('共同改动')]
+  }))
+  expect(aiContext).toContain('工作区共 3 个文件，+3 -1')
+  expect(aiContext?.match(/共同改动/g)).toHaveLength(1)
+  expect(aiContext).not.toContain(' '.repeat(300))
+})

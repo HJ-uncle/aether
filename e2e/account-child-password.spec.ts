@@ -7,7 +7,7 @@ import { basename, dirname, join, relative, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { AccountState, ChildPasswordScope, FamilyIdentity } from '../src/shared/account'
 import { registerFixtureAccount } from './fixtures/account-enrollment'
-import { app, b, launch, live, page, profile, registerConnectionHarness, root, settings } from './fixtures/engine-connection-harness'
+import { app, b, launch, live, open, page, profile, registerConnectionHarness, root, settings } from './fixtures/engine-connection-harness'
 import { credentialTest as test } from './fixtures/private-credential-test'
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off' })
@@ -33,7 +33,7 @@ async function launchPaired(): Promise<string> {
   return database
 }
 async function openAccount(): Promise<void> {
-  await page.locator('.menu-bar').getByRole('button', { name: /^(登录账号|个人账号)$/ }).click()
+  await open()
   await settings().getByRole('tab', { name: '个人账号', exact: true }).click()
   await expect(account()).toBeVisible()
 }

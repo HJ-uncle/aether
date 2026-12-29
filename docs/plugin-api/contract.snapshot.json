@@ -297,9 +297,9 @@
     "frontend/src/renderer/src/features/browser/BrowserView.tsx": "1fc67eabe4390a62bfcb568317d050b6668a258ea551063b81f68c166ac0dbef",
     "frontend/src/renderer/src/features/browser/PluginBrowserSurface.tsx": "4d433e5b759f51545420c692ea00d454f88daf3e08e45f453b298ab186df4b2c",
     "frontend/src/renderer/src/features/composer/Composer.tsx": "beacc728294c5d38f5605d9adbaf0f4f50b2e20a37086f6f13a1b1114be4df39",
-    "frontend/src/renderer/src/features/conversation/ConversationView.tsx": "bad6603df7bcc83ac1269b01c6d9f70cc2823657a7382ef8c414d2a789c0b1dd",
+    "frontend/src/renderer/src/features/conversation/ConversationView.tsx": "72e448318d7de73f028cda77b4c422ef18f89224a4d36036dbfce1c19935d01d",
     "frontend/src/renderer/src/features/conversation/extension-message-events.ts": "a754a84edc34589d35f9e2ca2b276d2c0ea135c4af98a6d1ae62d2f91a219306",
-    "frontend/src/renderer/src/features/conversation/MessageContent.tsx": "a1b954f9f4dbb3ebe3eef9554bd925ce5eb9e445d458e99376730b8930389b67",
+    "frontend/src/renderer/src/features/conversation/MessageContent.tsx": "119a05a9b31fe0b3ba7f4c522d3a25d04e6ce678ce83cf42379e01058bfeb4e2",
     "frontend/src/renderer/src/features/conversation/shared/CompactToolRow.tsx": "c4dc4c7b626879e70d0a7f2df9dc0a1ee33b6441665e8c3b6d75784dfd2843b6",
     "frontend/src/renderer/src/features/conversation/shared/Markdown.tsx": "c68c90dac7615ec8be57953604dc4927b4cebf01958acd41838881eb665a8d2c",
     "frontend/src/renderer/src/features/conversation/shared/ResourcePicker.tsx": "7d272f8498d984fba7680be13b3a8e1e846691b578098a1bfbe089410ed08df4",
@@ -535,7 +535,7 @@
     "content/config-hierarchy.html": "4efbdac7db999d452dc8642f2cb77c93eb9ba267c488f0d03a01956475977084",
     "content/config-security.html": "e329e72be088fa16ffbfb3a8007467c92c3d2054ddc1f90b9ec9a009ec5aed07",
     "content/config-settings.html": "7dea4c30c7fd7450827cf2173687c4bb362975edc93e05b3a267d460bcb8e33d",
-    "content/config-workbench.html": "b3f02db7dcdd5f05d1d8a02b3d3b2934941c3c95a879cf708b6c40aa92d91bcb",
+    "content/config-workbench.html": "4a82fabe39156e24e9afdf734598a42303df93aa41537143e4439fe0ed8bd9ca",
     "content/config-workspace.html": "0e594e25780b1bbfe9480cf477ef9ae9156575a4e40fb357cec3adb5c9980c7e",
     "content/contributions.html": "99b3c8dc0b3929544dc006b38d987f9580a84bf7f186b3d9c3388ecdca85502f",
     "content/dev-workspace.html": "acf80d64cc4c85df119ec74bfefb7039b231bb98830b25b337209e0a4f1d5f3b",
@@ -548,7 +548,7 @@
     "content/learn.html": "4d913a67ddf680eebc965d7d579c19d7e4827f33b2ba21b3a53685aecbc7dbae",
     "content/manifest.html": "3fb5dbdabe822444a70e765bfceb541025c8127614f115e8803002ac88e75ad3",
     "content/models-gateway.html": "fd96a563db959a43a6dbf90b5aefa51f3bd1ad0e97a7190b33760182d1d765e6",
-    "content/models-overview.html": "710c1408cc53753e6b778e3ab6e9617d98300315ef4f0c73fcc8474483d48635",
+    "content/models-overview.html": "d26b6c2ef0090948be4e5282a39be722e47468de248c6f7b93c95eb1aca82ca4",
     "content/models-providers.html": "bc3b621b0216bfe642bc8a42e868bc942eaa6df7d50df68a65d5a2be773a41de",
     "content/models-runtime.html": "42a44723d74aae41868040160d3b9106d356e4f0e407545441048427632b1018",
     "content/multimedia.html": "c98a5b05aacbabf63127d5ed42db52ded230e33a254cd6f84d7438bf30b892a7",
@@ -574,5 +574,5 @@
     "scripts/serve.mjs": "e38c0a3107b45231f4f9a3b8bf46a64e0f9533069af55b7283ec8421e97df286",
     "template.html": "a8ca7cdd55810a97b1bdcd9e67bddf0907a200315820f84e002961a398f491e1"
   },
-  "reviewedAt": "2026-12-29T09:29:57.856Z"
+  "reviewedAt": "2026-12-29T10:07:10.439Z"
 }

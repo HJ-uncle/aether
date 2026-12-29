@@ -2485,11 +2485,10 @@ export function useSessionController(options?: SessionControllerOptions) {
       normalizeProjectPath(task.workspacePath) === key)
     if (!project || !project.workspacePath)
       throw new Error(t('sessions.runtime.projectNotInList'))
-    setError(null)
-    // An explicit project starts a fresh unsent draft. Reusing or temporarily
-    // rewriting Home would consume its session, attachments, or unsent text.
-    return createTask(undefined, [], project.workspacePath)
-  }, [createTask, createWorkspaceTask, epoch, source])
+    // Git can open before the first message. Bind history-derived projects
+    // before exposing the draft, just like explicitly registered projects.
+    return createWorkspaceTask(project.workspacePath, isCurrentView)
+  }, [createWorkspaceTask, epoch, source])
 
   const forkSessionFromReply = useCallback(
     async (taskId: string, anchor: ConversationForkAnchor): Promise<string> => {

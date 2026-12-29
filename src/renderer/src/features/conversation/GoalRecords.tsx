@@ -263,6 +263,14 @@ export const GoalRecords = memo(function GoalRecords({ scope, ids, running }: { 
       </div>}
     </details>
   }
+  const hasRecords = Boolean(
+    structured.agents.length ||
+    structured.peers.length ||
+    structured.files.length ||
+    structured.tools.length ||
+    error
+  )
+  if (!hasRecords) return null
   return <div className="work-plan__records">
     {section('agents', translate('conversation.core.goalRecords.sectionAgents'), 'users', structured.agents, run => <GoalActivity key={run.runId} scope={scope} running={running} run={run} tool={structured.dispatchToolById.get(run.parentToolCallId)} />)}
     {section('peers', translate('conversation.core.goalRecords.sectionPeers'), 'users', structured.peers, message => <div key={message.id}>{scope.renderPeer?.(message) ?? message.content}</div>)}

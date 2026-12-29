@@ -227,6 +227,38 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
     }
   })
 
+  test('V1 折叠目标下的正文随流显示，发布后原位保留且只显示一次', async () => {
+    await work().getByRole('textbox', { name: '继续对话', exact: true }).fill('核对结果并汇总')
+    await work().getByRole('button', { name: '发送', exact: true }).click()
+    await expect.poll(() => current.seq).toBe(2)
+    const run = { ...current }
+    const list = taskList(run)
+    await expect(list).toBeVisible()
+    const goal: EngineTodo = { id: 'verify', kind: 'goal', title: '核对结果', priority: 'medium', status: 'in_progress' }
+    publish({ todo: { todos: [goal], runId: run.runId, turnId: run.turnId } })
+    const tool = { id: `${run.runId}-verify`, name: 'read_file', planStepId: goal.id }
+    publish({ toolCall: { ...tool, args: { path: 'report.md' } } })
+    publish({ toolResult: { ...tool, success: true, output: '已核对' } })
+    await expect(list.locator('[data-todo-id="verify"] > details')).not.toHaveAttribute('open')
+    const body = turn(run).locator('.work-message__body')
+    const answer = turn(run).locator('.work-message__answer')
+    publish({ content: '结果已准备，' })
+    await expect(body).toBeVisible()
+    await expect(body).toHaveText('结果已准备，')
+    const markdown = await body.locator('.md').elementHandle()
+    publish({ content: '仍在收尾。' })
+    await expect(body).toHaveText('结果已准备，仍在收尾。')
+    await expect(answer).toHaveCount(0)
+    const result = publishDelivery()
+    await expect(body).toHaveText(result.text)
+    transition('succeeded')
+    await expect(answer).toHaveText(result.text)
+    await expect(body).toHaveCount(0)
+    expect(await answer.locator('.md').evaluate((element, original) => element === original, markdown)).toBe(true)
+    await expect(turn(run).getByText(result.text, { exact: true })).toHaveCount(1)
+    await expect(turn(run).locator('.work-message__process-toggle')).toHaveAttribute('aria-expanded', 'false')
+  })
+
   test('V1 一级目标统计与二级步骤进展、结果回看', async () => {
     await work().getByRole('textbox', { name: '继续对话', exact: true }).fill('核对工作区和附件')
     await work().getByRole('button', { name: '发送', exact: true }).click()
