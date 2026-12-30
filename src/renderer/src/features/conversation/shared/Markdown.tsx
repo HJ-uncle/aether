@@ -191,6 +191,7 @@ function ReplyImage({ token }: { token: Tokens.Image }): JSX.Element | null {
       href={href} alt={token.text} title={token.title} context={context} />
   }
   if (target.kind === 'file') {
+    if (context?.isGalleryImage?.(target.path)) return null
     const displayName = inlineFileLabel(target.path) || token.text.trim() || token.title?.trim() || t('conversation.s2.markdown.viewImage')
     if (readOnly) {
       return <span className="md-image-link" title={target.path}>
@@ -677,7 +678,7 @@ export const Markdown = memo(function Markdown({ text, fileContext, streaming = 
       ? tokenSources(tokens.slice(stableCount).map(token => token.raw), { start: stableCut, end: text.length }, reveal)
       : tokenSources(tokens.map(token => token.raw), { start: 0, end: text.length }, reveal)
     : null
-  return <ReadOnly.Provider value={readOnly}><FileContext.Provider value={fileContext}><RenderImages.Provider value={renderImages}><div ref={containerRef} className="md">{tokens.map((token, index) => {
+  return <ReadOnly.Provider value={readOnly}><FileContext.Provider value={fileContext}><RenderImages.Provider value={renderImages}><div ref={containerRef} className="md" data-image-gallery={fileContext?.isGalleryImage ? true : undefined}>{tokens.map((token, index) => {
     if (token.type === 'space') return null
     const blockKey = `md-${index}`
     const source = tailOnlySources

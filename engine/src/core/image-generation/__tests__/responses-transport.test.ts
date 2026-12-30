@@ -24,7 +24,7 @@ describe('Responses image tool', () => {
     expect(request).toHaveBeenCalledTimes(1)
     const [url, init] = (request.mock.calls as unknown as [string,RequestInit][])[0]
     expect(url).toBe(connection.baseUrl + '/responses'); expect(init.method).toBe('POST'); expect(init.redirect).toBe('error')
-    const body = JSON.parse(String(init.body)); expect(body).toMatchObject({ model: 'fixture-host', input: [{ role: 'user', content: [{ type: 'input_text', text: '一个蓝色灯塔' }] }], tools: [{ type: 'image_generation', model: connection.model }], tool_choice: { type: 'image_generation' }, store: false, stream: true })
+    const body = JSON.parse(String(init.body)); expect(body).toMatchObject({ model: 'fixture-host', input: [{ role: 'user', content: [{ type: 'input_text', text: '一个蓝色灯塔' }] }], tools: [{ type: 'image_generation', model: connection.model, size: '1536x1024' }], tool_choice: { type: 'image_generation' }, store: false, stream: true })
     expect(new Headers(init.headers).get('authorization')).toBe('Bearer image-account'); expect(new Headers(init.headers).get('x-account')).toBe('studio')
   })
   it.each([

@@ -22,7 +22,7 @@ function runningLabel(stage: Stage | undefined, current?: string): string {
 }
 
 /** One disclosure per turn. A finished run isn't evidence that every goal succeeded. */
-export function TaskProgressLabel({ state, plan, stage, open, steps, collaboration, showPlanSummary }: {
+export function TaskProgressLabel({ state, plan, stage, open, steps, collaboration, showPlanSummary, innerActivity }: {
   state: TaskProgressState
   plan?: EngineTodo[]
   stage?: Stage
@@ -30,6 +30,7 @@ export function TaskProgressLabel({ state, plan, stage, open, steps, collaborati
   steps: number
   collaboration?: string
   showPlanSummary: boolean
+  innerActivity?: boolean
 }): JSX.Element {
   const translate = useT()
   const current = useMemo(() => state === 'running' && plan ? currentPlanProgress(plan) : undefined,
@@ -37,7 +38,12 @@ export function TaskProgressLabel({ state, plan, stage, open, steps, collaborati
   const completed = state === 'completed'
   const waiting = state === 'waiting'
   const running = state === 'running'
-  const label = running ? runningLabel(stage, current)
+  // When expanded, let the active item inside the plan or records own the spinner
+  // so the outer row stays calm instead of duplicating motion and text.
+  const quietExpandedRunning = running && open && (Boolean(plan) || Boolean(innerActivity))
+  const urgentStage = stage?.phase === 'retrying' || stage?.phase === 'stopping' || stage?.phase === 'compacting' || stage?.phase === 'waiting_children'
+  const label = running
+    ? quietExpandedRunning && plan && !urgentStage ? translate('conversation.core.todo.progress') : runningLabel(stage, current)
     : waiting ? stage?.phase === 'waiting' ? stage.label : translate('conversation.core.todo.waiting')
     : completed ? translate('conversation.core.todo.finishedRecords')
     : plan && showPlanSummary ? todoSummary(plan) : translate('conversation.core.todo.records')
@@ -45,7 +51,7 @@ export function TaskProgressLabel({ state, plan, stage, open, steps, collaborati
     ? plan.some(item => item.kind === 'step') ? todoSummary(plan) : translate('conversation.core.todo.finishedGroup', { count: plan.length })
     : open && !plan && steps > 0 ? translate('conversation.core.message.stepsCount', { count: steps }) : undefined
   return <>
-    {state !== 'settled' && <StatusIcon status={running ? 'in_progress' : waiting ? 'waiting' : 'done'} />}
+    {state !== 'settled' && !quietExpandedRunning && <StatusIcon status={running ? 'in_progress' : waiting ? 'waiting' : 'done'} />}
     <span className="work-plan__headline" aria-live={running || waiting ? 'polite' : undefined} title={label}>{label}</span>
     {(running || waiting) && <small>{translate(open ? 'conversation.core.todo.hideDetails' : 'conversation.core.todo.viewProgress')}</small>}
     {detail && <small>{detail}</small>}

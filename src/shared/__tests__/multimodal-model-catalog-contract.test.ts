@@ -67,6 +67,7 @@ test('像素预设按画幅生成 1K–4K 档，尺寸与档位标签分离', ()
   ]))
   expect(mediaPixelPresets('9:16')).toContainEqual({ value: '1152x2048', label: '1152x2048', note: '2K' })
   expect(mediaPixelPresets('9:16').map(preset => preset.value)).not.toContain('2048x1152')
+  expect(mediaPixelPresets('')).toContainEqual({ value: '1024x768', label: '1024x768', note: '1K' })
   expect(mediaPixelPresets('')).toContainEqual({ value: '1024x1024', label: '1024x1024', note: '1K' })
   for (const aspect of ['1:1', '16:9', '9:16', '21:9', '9:21', '5:4', '14:10', '11：13']) {
     const presets = mediaPixelPresets(aspect)

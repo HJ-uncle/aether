@@ -2589,6 +2589,43 @@ test.describe.serial('Work 最终交付附件列表', () => {
     }
   })
 
+  test('正文不重复展示图库中的生成图，保留说明、链接和其他配图', async () => {
+    await closeWorkspace()
+    const before = result
+    const first = before.items.find(item => item.id === 'landscape')!
+    const second = before.items.find(item => item.id === 'portrait')!
+    const download = (path: string): string => `/api/v1/workspace/file/download?${new URLSearchParams({ sessionId, path })}`
+    const reference = `data:image/png;base64,${png(64, 36, [90, 132, 156, 255]).toString('base64')}`
+    const images = [`![横图](./${first.path})`, `[![竖图](${download(second.path)})](${download(second.path)})`]
+    const text = `两张图已生成。\n\n${images.join('\n\n')}\n\n参考图：![参考](${reference})，可[打开横图](${download(first.path)})。`
+    try {
+      result = { ...before, presentation: 'generated-image', text, items: [first, second] }
+      await page.reload()
+      const answer = page.locator('.work-view .work-message__answer')
+      const gallery = deliveries()
+      const main = gallery.locator('figure[data-final-result-kind="image"]')
+      const thumbs = gallery.getByRole('group', { name: '批量图片缩略图', exact: true }).getByRole('button')
+      await expect(thumbs).toHaveCount(2)
+      await expect(main).toHaveAttribute('data-final-result-item', second.id)
+      await expect(answer).toContainText('两张图已生成。')
+      await expect(answer.getByRole('link', { name: '打开横图' })).toBeVisible()
+      await expect(answer.locator('.md-image, .md-image-link')).toHaveCount(1)
+      await expect(answer.locator('img[alt="参考"]')).toBeVisible()
+      await thumbs.first().click()
+      await expect(main).toHaveAttribute('data-final-result-item', first.id)
+      await expect(answer.locator('.md-image, .md-image-link')).toHaveCount(1)
+
+      result = { ...result, text: `- ${images[0]}\n- ${images[1]}\n\n说明：\n\n1. ${images[0]}\n\n2. 保留这条说明。` }
+      await page.reload()
+      await expect(thumbs).toHaveCount(2)
+      await expect(answer.locator('.md-image, .md-image-link')).toHaveCount(0)
+      await expect(answer.getByRole('listitem')).toHaveText(['保留这条说明。'])
+    } finally {
+      result = before
+      await page.reload()
+    }
+  })
+
   test('对话交付组从第 9 张原图连续翻到第 11 张，有无画布均按清单导航', async () => {
     await closeWorkspace()
     const originalResult = result

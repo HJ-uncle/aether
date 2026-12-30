@@ -4,7 +4,8 @@ import { classifyChatImage } from '../../renderer/src/features/conversation/shar
 import { buildToolImageGallery } from '../../renderer/src/features/conversation/shared/tool-image-gallery'
 import { workspaceReferencePath, workspaceTransferRelativePath } from '../../renderer/src/features/workspace/workspace-transfer'
 import { findSessionArtifact } from '../../renderer/src/features/artifacts/artifact-utils'
-import { sessionDeliveryProse } from '../../renderer/src/features/conversation/delivery-prose'
+import { sessionDeliveryProse, withGalleryImages } from '../../renderer/src/features/conversation/delivery-prose'
+import type { FinalResult } from '../final-result'
 import { resolveFileTreeReveal } from '../../renderer/src/core/workspace/file-tree-reveal'
 import { deliveryFallbackCandidates } from '../delivery-fallback-contract'
 import { gitFilePath } from '../../renderer/src/core/git/git-target'
@@ -119,6 +120,26 @@ describe('relative dot segment callers', () => {
       { sessionId: 'task-1', workspaceRoot: 'D:/repo' }
     )
     expect(preserved).toContain('查看报告')
+  })
+
+  it('only matches the owning gallery’s generated outputs by full workspace path', () => {
+    const context = { sessionId: 'task-1', workspaceRoot: 'D:/repo' }
+    const image = { id: 'img', assetId: 'asset', kind: 'image' as const, name: 'a.png', path: 'D:\\Repo\\out\\a.png',
+      mimeType: 'image/png', size: 10, sha256: 'a'.repeat(64) }
+    const result: FinalResult = { schemaVersion: 1, sessionId: context.sessionId, turnId: 'turn', runId: 'run',
+      assistantMessageId: 'answer', publishedAt: 1, presentation: 'generated-image', text: '', items: [image] }
+    expect(withGalleryImages(context, result).isGalleryImage?.('./out/./a.png')).toBe(true)
+    const mixed = withGalleryImages(context, { ...result, items: [
+      { ...image, imageFrame: { index: 1, prompt: '画图', inputAssetIds: [] } },
+      { ...image, id: 'other', assetId: 'other', path: 'refs/a.png' }
+    ] })
+    expect(mixed.isGalleryImage?.('out/a.png')).toBe(true)
+    expect(mixed.isGalleryImage?.('refs/a.png')).toBe(false)
+    expect(mixed.isGalleryImage?.('D:/repo-copy/out/a.png')).toBe(false)
+    expect(withGalleryImages(context, undefined)).toBe(context)
+    expect(withGalleryImages(context, { ...result, sessionId: 'other' })).toBe(context)
+    expect(withGalleryImages(context, { ...result, presentation: undefined })).toBe(context)
+    expect(withGalleryImages(context, { ...result, items: [] })).toBe(context)
   })
 
   it('resolveFileTreeReveal locates files for relative ././ and /./ requests and rejects traversal', async () => {

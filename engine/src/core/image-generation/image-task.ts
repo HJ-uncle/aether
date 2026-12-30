@@ -4,7 +4,7 @@ import type { Message } from '../agent-context/types.js'
 import type { RequestDispatchDiagnostic } from '../llm-adapter/types.js'
 import { explicitCount } from './batch-plan.js'
 
-export const IMAGE_TOOL_GUIDANCE = '本轮已挂载 generate_image。用户明确要实际生成、绘制、合成或修改图片时，直接调用，不要只给提示词或教程。未指定的参数遵循所选连接的能力和默认值；多张独立图用 frames 每张一项，不拼图。只讨论、写提示词、明确不要出图时不调用。以已登记的原图为准，部分完成或失败要如实说明，已提交或状态不明不得重复购买。'
+export const IMAGE_TOOL_GUIDANCE = '本轮已挂载 generate_image。用户明确要实际生成、绘制、合成或修改图片时，直接调用，不要只给提示词或教程。用户指定画幅或清晰度（如 4:3、2K/2048x1536、4K/4096x3072）时直接通过 aspectRatio / size / quality 参数请求原生出图；未指定时文生图默认 4:3（按所选连接能力自动适配）。除非用户明确要求本地后期处理，否则不要用本地脚本裁切或插值放大来冒充原生比例/高分辨率；若网关不支持某规格，如实说明并改用支持的规格。多张独立图用 frames 每张一项，不拼图。只讨论、写提示词、明确不要出图时不调用。以已登记的原图为准，部分完成或失败要如实说明，已提交或状态不明不得重复购买。'
 
 const unavailable: Record<NonNullable<ImageDelegationDiagnostic['reason']>, string> = {
   off: '本轮已关闭图像委派。请在输入框的模型菜单中启用图像模型。',

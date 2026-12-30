@@ -125,7 +125,7 @@ for(const backend of ['sqlite','file']) describe(backend+' delegated image',()=>
  it('advertises the capability and actually delegates exactly once to the selected connection, preserving the text model and decoded original',async()=>{
    expect((await app.inject('/api/v1/model-gateways/capabilities')).json().data).toMatchObject({delegatedImageGeneration:true,imageReferenceEditing:true,imageEditBase:true}); const {chat,image}=await catalog();scenario='duplicate'
    const {raw,data}=await conversation('delegated-draw', chat,image)
-   expect(calls[0].tools).toContain('generate_image'); expect(calls.filter(v=>v.url!=='/chat/chat/completions')).toEqual([{url:'/image/images/generations',model:'shared-responses-turn',auth:'Bearer fixture-image-key',extra:'images',tools:[],args:'小猫坐在池塘边钓鱼',body:{model:'shared-responses-turn',n:1,prompt:'小猫坐在池塘边钓鱼'}}]); expect(calls.filter(v=>v.url==='/image/images/generations')[0].body).toMatchObject({prompt:'小猫坐在池塘边钓鱼',n:1});expect(calls.filter(v=>v.url==='/chat/chat/completions').every(v=>v.model==='regular-text'&&v.auth==='Bearer fixture-ordinary-key')).toBe(true)
+   expect(calls[0].tools).toContain('generate_image'); expect(calls.filter(v=>v.url!=='/chat/chat/completions')).toEqual([{url:'/image/images/generations',model:'shared-responses-turn',auth:'Bearer fixture-image-key',extra:'images',tools:[],args:'小猫坐在池塘边钓鱼',body:{model:'shared-responses-turn',n:1,prompt:'小猫坐在池塘边钓鱼',aspect_ratio:'4:3'}}]); expect(calls.filter(v=>v.url==='/image/images/generations')[0].body).toMatchObject({prompt:'小猫坐在池塘边钓鱼',n:1,aspect_ratio:'4:3'});expect(calls.filter(v=>v.url==='/chat/chat/completions').every(v=>v.model==='regular-text'&&v.auth==='Bearer fixture-ordinary-key')).toBe(true)
    expect(data.run).toMatchObject({status:'succeeded',actualModelId:'regular-text'});expect(raw).toContain('generated-image');expect(raw).not.toContain('fixture-image-key')
    const dir=path.join(project,'生成图片'),files=fs.readdirSync(dir);expect(files).toHaveLength(1);expect(fs.readFileSync(path.join(dir,files[0]))).toEqual(png);await assertPublishedOriginal('delegated-draw',data.history)
  },60000)
@@ -149,14 +149,21 @@ for(const backend of ['sqlite','file']) describe(backend+' delegated image',()=>
    if (mode === 'correct') expect(JSON.stringify(text[1].body?.messages)).toContain('上次仅返回了文字')
    expect(raw).not.toContain('虚假的成功草稿')
    const images = calls.filter(c => c.url === '/image/images/generations')
-   const wireParams = mode === 'two' ? { size: '1536x1024', quality: 'medium' } : {}
+   const wireParams = mode === 'two' ? { size: '1536x1024', quality: 'medium' } : { aspect_ratio: '4:3' }
    expect(images.map(c => c.body)).toEqual([{ model: modelId, n: 1, prompt: '中国人飞过长城', ...wireParams }, { model: modelId, n: 1, prompt: '中国人飞过雪山', ...wireParams }])
    const offeredTool = (text[0].body?.tools as Array<{ function?: { name?: string; parameters?: { properties?: Record<string, unknown> } } }>)
      ?.find(t => t.function?.name === 'generate_image')
    expect(offeredTool?.function?.parameters?.properties).toMatchObject({
-     size: { enum: ['auto', '1024x1024', '1536x1024', '1024x1536'] },
+     aspectRatio: { type: 'string' },
+     size: { type: 'string' },
      quality: { enum: ['auto', 'low', 'medium', 'high'] },
    })
+   expect((offeredTool?.function?.parameters?.properties?.size as { enum?: unknown })?.enum).toBeUndefined()
+   const toolMsgs = ((text.at(-1)?.body?.messages as Array<{ role?: string; content?: string }>) ?? []).filter(m => m.role === 'tool')
+   expect(toolMsgs.length).toBeGreaterThan(0)
+   const toolPayload = JSON.parse(String(toolMsgs.at(-1)?.content))
+   expect(toolPayload.dimensions).toHaveLength(2)
+   expect(toolPayload.dimensions.map((d: { width: number; height: number }) => [d.width, d.height])).toEqual([[13, 7], [32, 20]])
    expect(images.every(c => c.auth === 'Bearer fixture-image-key')).toBe(true)
    expect(run).toMatchObject({ status: 'succeeded', actualModelId: 'gemini-helium', boundAgentId: mode === 'two' ? null : 'builtin:developer',
      requestConfig: { imageGenerationModelRef: image, imageDelegation: selection },
@@ -462,11 +469,39 @@ for(const backend of ['sqlite','file']) describe(backend+' delegated image',()=>
    }
    const images=calls.filter(call=>call.url==='/image/images/generations')
    expect(images[1].body).toMatchObject({size:'1024x1024',quality:'low'})
-   expect((calls.filter(call=>call.url==='/image/responses').at(-1)?.body?.tools as Record<string, unknown>[] | undefined)?.[0]).toEqual({type:'image_generation',model:'shared-responses-turn'})
+   expect((calls.filter(call=>call.url==='/image/responses').at(-1)?.body?.tools as Record<string, unknown>[] | undefined)?.[0]).toEqual({type:'image_generation',model:'shared-responses-turn',size:'1536x1024'})
    const before=calls.length
    const invalid=await app.inject({method:'POST',url:'/chat',payload:{sessionId:'invalid-image-turn',message:'draw',model:manual,requiredModelKind:'image',mediaTurnOverrides:{version:1,image:{connectionId:manual,aspectRatio:'9:16',size:'1024x1024'}}}})
    expect(invalid.statusCode).toBe(400);expect(calls.length).toBe(before)
  },60000)
+ it('allows a new image batch after a completed batch on a resumed attempt, while still blocking duplicate replays and failed prior frames', async () => {
+   const { rootRunStore } = await import('../../../../storage/root-runs/index.js')
+   const { getExecutionOwners } = await import('../../../../core/collaboration/execution-owner.js')
+   const owners = getExecutionOwners()
+   const run = await rootRunStore.create('default', 'resume-image-batch', 'gemini-helium', [project], { message: '画图' })
+   const owner1 = await owners.admitRoot({ tenantId: 'default', rootRunId: run.runId, rootAttemptId: run.attemptId!, controller: new AbortController() })
+   await rootRunStore.reserveImageFrames(owner1, 'call-1', [{ prompt: '长城飞翔' }], 1, [], JSON.stringify(['4:3', '', '']))
+   await rootRunStore.setImageFrame(owner1, 1, 'succeeded', 'asset-1', undefined, undefined, true)
+   await owners.settle(owner1, 'finish', async () => undefined)
+   // Simulate attemptId advancing after tool escalation approval or continuation.
+   const nextAttempt = 'attempt-resumed-' + Date.now()
+   await rootRunStore.update('default', run.runId, { attemptId: nextAttempt })
+   const owner2 = await owners.admitRoot({ tenantId: 'default', rootRunId: run.runId, rootAttemptId: nextAttempt, controller: new AbortController() })
+   try {
+     // Identical prompt + identical options replay across attempts MUST still be blocked.
+     await expect(rootRunStore.reserveImageFrames(owner2, 'call-replay', [{ prompt: '长城飞翔' }], 2, [], JSON.stringify(['4:3', '', '']))).rejects.toThrow('DUPLICATE_IMAGE_PLAN')
+     // Brand-new scene (or upgraded 2K 4:3 parameters) after a fully succeeded prior batch MUST be allowed.
+     const reserved = await rootRunStore.reserveImageFrames(owner2, 'call-2', [{ prompt: '张家界日出飞翔' }], 2, [], JSON.stringify(['4:3', '2048x1536', 'high']))
+     expect(reserved.imageBatch?.frames).toHaveLength(2)
+     // While frame 2 is still running / unknown, another reservation MUST be blocked.
+     await expect(rootRunStore.reserveImageFrames(owner2, 'call-3', [{ prompt: '故宫雪景飞翔' }], 3, [])).rejects.toThrow('IMAGE_PLAN_IN_FLIGHT')
+     // After a failed frame, further automatic reservations remain closed.
+     await rootRunStore.setImageFrame(owner2, 2, 'failed', undefined, 'upstream 503', undefined, false)
+     await expect(rootRunStore.reserveImageFrames(owner2, 'call-4', [{ prompt: '西湖飞翔' }], 3, [])).rejects.toThrow('IMAGE_PLAN_CLOSED')
+   } finally {
+     await owners.settle(owner2, 'finish', async () => undefined)
+   }
+ })
  it('does not automatically repeat an ambiguous failed image request, including a model retry with a new call ID',async()=>{
    const {chat,image}=await catalog();scenario='failure';const res=await conversation('image-failure',chat,image);expect(calls.filter(call=>call.url==='/image/images/generations')).toHaveLength(1);expect(res.raw).toContain('503');expect(res.raw).not.toContain('generated-image');expect(fs.existsSync(path.join(project,'生成图片'))).toBe(false)
  },60000)

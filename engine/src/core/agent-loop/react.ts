@@ -501,9 +501,19 @@ export function projectModelMessage(message: Message, searchHistoryAvailable = f
   return { ...projected, metadata }
 }
 
+interface RuntimeDeltaBaseline {
+  envSemanticKey: string
+  codegraphSemanticKey: string
+  baseDelegation: string
+  delegation: string
+  plan: string
+}
+
 interface FoldedTurnContextEntry {
   contentDigest: string
   turnContext: string
+  compactionEpoch?: string
+  baseline?: RuntimeDeltaBaseline
 }
 
 const MAX_FOLDED_TURN_CONTEXT_ENTRIES = 512
@@ -520,14 +530,36 @@ function messageContentDigest(content: Message['content']): string {
     .slice(0, 24)
 }
 
-function setFoldedTurnContext(ctx: AgentContext, messageId: string, contentDigest: string, turnContext: string): void {
+function compactionEpochDigest(messages: readonly Message[]): string {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]
+    if (m.metadata?.isCompactSummary === true) {
+      return `${m.id ?? ''}:${messageContentDigest(modelMessageContent(m))}`
+    }
+  }
+  return ''
+}
+
+function setFoldedTurnContext(
+  ctx: AgentContext,
+  messageId: string,
+  contentDigest: string,
+  turnContext: string,
+  compactionEpoch?: string,
+  baseline?: RuntimeDeltaBaseline,
+): void {
   const key = foldedTurnContextKey(ctx, messageId)
   if (foldedTurnContextCache.has(key)) foldedTurnContextCache.delete(key)
   else if (foldedTurnContextCache.size >= MAX_FOLDED_TURN_CONTEXT_ENTRIES) {
     const oldest = foldedTurnContextCache.keys().next().value
     if (oldest !== undefined) foldedTurnContextCache.delete(oldest)
   }
-  foldedTurnContextCache.set(key, { contentDigest, turnContext })
+  foldedTurnContextCache.set(key, {
+    contentDigest,
+    turnContext,
+    ...(compactionEpoch !== undefined ? { compactionEpoch } : {}),
+    ...(baseline ? { baseline: { ...baseline } } : {}),
+  })
 }
 
 const COMPACT_SUMMARY_ANCHOR_KEY = '__compact_summary__'
@@ -538,7 +570,11 @@ function foldAnchorKey(message: Message): string | undefined {
   return undefined
 }
 
-function getFoldedTurnContext(ctx: AgentContext, message: Message, key = foldAnchorKey(message)): string | undefined {
+function getFoldedTurnContextEntry(
+  ctx: AgentContext,
+  message: Message,
+  key = foldAnchorKey(message),
+): FoldedTurnContextEntry | undefined {
   if (!key || (message.role !== 'user' && message.metadata?.isCompactSummary !== true)) return undefined
   const cacheKey = foldedTurnContextKey(ctx, key)
   const entry = foldedTurnContextCache.get(cacheKey)
@@ -546,7 +582,11 @@ function getFoldedTurnContext(ctx: AgentContext, message: Message, key = foldAnc
   if (entry.contentDigest !== messageContentDigest(modelMessageContent(message))) return undefined
   foldedTurnContextCache.delete(cacheKey)
   foldedTurnContextCache.set(cacheKey, entry)
-  return entry.turnContext
+  return entry
+}
+
+function getFoldedTurnContext(ctx: AgentContext, message: Message, key = foldAnchorKey(message)): string | undefined {
+  return getFoldedTurnContextEntry(ctx, message, key)?.turnContext
 }
 
 /** Normalize volatile codegraph index stats (stale flag / file-node-edge counts /
@@ -1643,21 +1683,17 @@ export class ReActStrategy implements LoopStrategy {
     let calibrationInitialized = false
     let streamInterruptRecoveryAttempts = 0
     let pendingStreamContinuationNotice: string | undefined
-    interface FoldedTurnBaseline {
+    interface FoldedTurnBaseline extends RuntimeDeltaBaseline {
       userMessageId: string
       contentDigest: string
       turnContext: string
-      envSemanticKey: string
-      codegraphSemanticKey: string
-      baseDelegation: string
-      delegation: string
-      plan: string
+      compactionEpoch: string
     }
     let foldedTurnBaseline: FoldedTurnBaseline | undefined
     let foldedTurnBaselineLocked = false
-    type RuntimeDeltaBaseline = Pick<FoldedTurnBaseline, 'envSemanticKey' | 'codegraphSemanticKey' | 'baseDelegation' | 'delegation' | 'plan'>
     let continuationBaseline: RuntimeDeltaBaseline | undefined
     let pendingContinuationBaseline: RuntimeDeltaBaseline | undefined
+    let pendingBaselineAdvance: Partial<Pick<RuntimeDeltaBaseline, 'envSemanticKey' | 'codegraphSemanticKey'>> | undefined
     let continuationPromptDelivered = false
     let lastNotifiedReadonlyCollapsedPairs = 0
 
@@ -1833,18 +1869,43 @@ export class ReActStrategy implements LoopStrategy {
         // Fold turn-initial runtime state into the turn's projected anchor message
         // (never persisted) so multi-step tool loops and follow-up turns stay
         // strictly append-only for KV prefix caching. If mid-turn compaction or
-        // image unloading replaces/changes the anchor, re-anchor once on the new
-        // post-compaction anchor so later steps do not fall back to a disposable tail.
-        const foldAnchor = selectTurnFoldAnchor(current, currentTurnUserMessageId)
+        // image unloading replaces/changes the anchor (or replaces an earlier
+        // compaction summary while keeping the same retained user anchor id),
+        // re-anchor once on the new post-compaction epoch so later steps do not
+        // fall back to a disposable tail.
+        const isToolResume = input === null && Boolean(ctx.resumeToolCall || ctx.resumeToolCalls?.length)
+        const continuationLike = Boolean(ctx.executionContinuation || isToolResume)
+        const currentCompactionEpoch = compactionEpochDigest(current)
+        const anchorUserMessageId = currentTurnUserMessageId ?? (isToolResume ? ctx.userMessageId : undefined)
+        const foldAnchor = selectTurnFoldAnchor(current, anchorUserMessageId)
         const foldAnchorDigest = foldAnchor ? messageContentDigest(modelMessageContent(foldAnchor.message)) : undefined
         const currentCodegraphKey = codegraphSemanticKey(requestCodegraphContext)
+        // Approval resumes continue the same turn in-process: restore the already-folded
+        // baseline from the turn's cached anchor without rewriting the cached user prefix.
+        if (isToolResume && !foldedTurnBaseline && foldAnchor && foldAnchorDigest) {
+          const cached = getFoldedTurnContextEntry(ctx, foldAnchor.message, foldAnchor.key)
+          if (cached?.baseline && cached.compactionEpoch === currentCompactionEpoch) {
+            foldedTurnBaseline = {
+              userMessageId: foldAnchor.key,
+              contentDigest: foldAnchorDigest,
+              turnContext: cached.turnContext,
+              compactionEpoch: currentCompactionEpoch,
+              ...cached.baseline,
+            }
+            foldedTurnBaselineLocked = true
+          }
+        }
         const anchorMatchesBaseline = Boolean(
           foldedTurnBaseline
           && foldAnchor
           && foldAnchor.key === foldedTurnBaseline.userMessageId
-          && foldAnchorDigest === foldedTurnBaseline.contentDigest,
+          && foldAnchorDigest === foldedTurnBaseline.contentDigest
+          && foldedTurnBaseline.compactionEpoch === currentCompactionEpoch,
         )
-        if (foldAnchor && (!foldedTurnBaselineLocked || !anchorMatchesBaseline)) {
+        // Never mutate an already-sent user anchor on a cold-restarted tool resume (cache miss);
+        // only fold on fresh turns, or whenever compaction produced a new summary epoch.
+        const canCreateFoldedBaseline = !isToolResume || Boolean(currentCompactionEpoch)
+        if (foldAnchor && canCreateFoldedBaseline && (!foldedTurnBaselineLocked || !anchorMatchesBaseline)) {
           foldedTurnBaselineLocked = false
           const turnContext = [requestEnvironment, this.options.requestContext, requestCodegraphContext, requestDelegationContext, planContext]
             .filter(Boolean)
@@ -1853,6 +1914,7 @@ export class ReActStrategy implements LoopStrategy {
             userMessageId: foldAnchor.key,
             contentDigest: foldAnchorDigest!,
             turnContext,
+            compactionEpoch: currentCompactionEpoch,
             envSemanticKey: runtimeEnvState.semanticKey,
             codegraphSemanticKey: currentCodegraphKey,
             baseDelegation: baseDelegationContext,
@@ -1864,12 +1926,13 @@ export class ReActStrategy implements LoopStrategy {
           foldedTurnBaseline
           && foldAnchor
           && foldAnchor.key === foldedTurnBaseline.userMessageId
-          && foldAnchorDigest === foldedTurnBaseline.contentDigest,
+          && foldAnchorDigest === foldedTurnBaseline.contentDigest
+          && foldedTurnBaseline.compactionEpoch === currentCompactionEpoch,
         )
         const deltaBaseline: RuntimeDeltaBaseline | undefined = currentTurnFoldedInMessages && foldedTurnBaseline
           ? foldedTurnBaseline
-          : (ctx.executionContinuation ? continuationBaseline : undefined)
-        pendingContinuationBaseline = ctx.executionContinuation && !currentTurnFoldedInMessages && !continuationBaseline
+          : (continuationLike ? continuationBaseline : undefined)
+        pendingContinuationBaseline = continuationLike && !currentTurnFoldedInMessages && !continuationBaseline
           ? {
             envSemanticKey: runtimeEnvState.semanticKey,
             codegraphSemanticKey: currentCodegraphKey,
@@ -1878,6 +1941,7 @@ export class ReActStrategy implements LoopStrategy {
             plan: planContext,
           }
           : undefined
+        pendingBaselineAdvance = undefined
         if (deltaBaseline) {
           const envChanged = runtimeEnvState.semanticKey !== deltaBaseline.envSemanticKey
           const codegraphChanged = currentCodegraphKey !== deltaBaseline.codegraphSemanticKey
@@ -1886,6 +1950,12 @@ export class ReActStrategy implements LoopStrategy {
               && !hasOwnedSubagentReceipts(current, ownedRuns, deltaBaseline.delegation))
           const planChanged = planContext !== deltaBaseline.plan
             && !hasCurrentPlanReceipt(current, requestPlanRevision, planSnapshotJson)
+          if (envChanged || codegraphChanged) {
+            pendingBaselineAdvance = {
+              ...(envChanged ? { envSemanticKey: runtimeEnvState.semanticKey } : {}),
+              ...(codegraphChanged ? { codegraphSemanticKey: currentCodegraphKey } : {}),
+            }
+          }
           injectedExtras = [
             envChanged ? requestEnvironment : undefined,
             codegraphChanged
@@ -2450,6 +2520,24 @@ export class ReActStrategy implements LoopStrategy {
         if (pendingContinuationBaseline && !continuationBaseline) {
           continuationBaseline = pendingContinuationBaseline
         }
+        if (pendingBaselineAdvance) {
+          const activeBaseline = currentTurnFoldedInMessages && foldedTurnBaseline ? foldedTurnBaseline : continuationBaseline
+          if (activeBaseline) {
+            if (pendingBaselineAdvance.envSemanticKey !== undefined) activeBaseline.envSemanticKey = pendingBaselineAdvance.envSemanticKey
+            if (pendingBaselineAdvance.codegraphSemanticKey !== undefined) activeBaseline.codegraphSemanticKey = pendingBaselineAdvance.codegraphSemanticKey
+            if (activeBaseline === foldedTurnBaseline && foldedTurnBaselineLocked) {
+              setFoldedTurnContext(
+                ctx,
+                foldedTurnBaseline.userMessageId,
+                foldedTurnBaseline.contentDigest,
+                foldedTurnBaseline.turnContext,
+                foldedTurnBaseline.compactionEpoch,
+                foldedTurnBaseline,
+              )
+            }
+          }
+          pendingBaselineAdvance = undefined
+        }
         if (readonlyHistoryPairs > lastNotifiedReadonlyCollapsedPairs) {
           lastNotifiedReadonlyCollapsedPairs = readonlyHistoryPairs
         }
@@ -2461,7 +2549,14 @@ export class ReActStrategy implements LoopStrategy {
         childReview.recordRequest(messages)
         if (foldedTurnBaseline && !foldedTurnBaselineLocked) {
           foldedTurnBaselineLocked = true
-          setFoldedTurnContext(ctx, foldedTurnBaseline.userMessageId, foldedTurnBaseline.contentDigest, foldedTurnBaseline.turnContext)
+          setFoldedTurnContext(
+            ctx,
+            foldedTurnBaseline.userMessageId,
+            foldedTurnBaseline.contentDigest,
+            foldedTurnBaseline.turnContext,
+            foldedTurnBaseline.compactionEpoch,
+            foldedTurnBaseline,
+          )
         }
       }
       const observeDispatch: LLMAdapterOptions['onRequestAttempt'] = !imageDecision || finalizationReason ? ctx.onRequestAttempt : event => {

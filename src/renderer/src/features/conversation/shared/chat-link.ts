@@ -9,6 +9,8 @@ export interface ChatFileContext {
   receiptParentSessionId?: string
   /** Work can resolve code-formatted filenames using this conversation's receipts. */
   resolveInlineFile?: (text: string) => string | undefined
+  /** Only the reply that owns the gallery should omit these inline previews. */
+  isGalleryImage?: (path: string) => boolean
 }
 
 export type ChatLinkTarget =

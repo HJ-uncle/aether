@@ -1,3 +1,9 @@
+/* Skipping a gallery image can leave an empty bullet in a tight or loose Markdown list. */
+.md[data-image-gallery] li:empty,
+.md[data-image-gallery] li:has(> p:only-child:empty) {
+  display: none;
+}
+
 .md-image-link,
 .md a.md-image-link {
   display: inline-flex;

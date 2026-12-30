@@ -1,4 +1,5 @@
 import { ImageGenerationError, MAX_IMAGE_REFERENCES } from './client.js'
+import { MAX_IMAGE_EDGE, MAX_IMAGE_PIXELS } from './verified-output.js'
 import type { imageParameterPresets } from '../media-models.js'
 
 export interface ImageFramePlan {
@@ -55,20 +56,68 @@ function frameReferencePaths(value: unknown): string[] | undefined {
   }
   return normalized.length ? normalized : undefined
 }
+function parseAspectPair(value: string): [number, number] | null {
+  const m = /^(\d{1,3}):(\d{1,3})$/.exec(value)
+  if (!m) return null
+  const a = Number(m[1]), b = Number(m[2])
+  return a > 0 && b > 0 ? [a, b] : null
+}
+
+function parsePixelPair(value: string): [number, number] | null {
+  const m = /^(\d{2,5})x(\d{2,5})$/i.exec(value)
+  if (!m) return null
+  const w = Number(m[1]), h = Number(m[2])
+  if (w < 64 || h < 64 || w > MAX_IMAGE_EDGE || h > MAX_IMAGE_EDGE || w * h > MAX_IMAGE_PIXELS) return null
+  return [w, h]
+}
+
 export function delegatedPlan(input: unknown, presets: ReturnType<typeof imageParameterPresets> = {}): {
-  frames: ImageFramePlan[]; only: boolean; size?: string; quality?: string
+  frames: ImageFramePlan[]; only: boolean; aspectRatio?: string; size?: string; quality?: string
 } {
   if (
     !record(input) ||
-    Object.keys(input).some((key) => !['prompt', 'frames', 'useLastImage', 'referencePaths', 'onlyRequestedDeliverable', 'size', 'quality'].includes(key)) ||
+    Object.keys(input).some((key) => !['prompt', 'frames', 'useLastImage', 'referencePaths', 'onlyRequestedDeliverable', 'aspectRatio', 'size', 'quality'].includes(key)) ||
     (input.onlyRequestedDeliverable !== undefined && typeof input.onlyRequestedDeliverable !== 'boolean')
   )
     return fail('请提供一张图的 prompt，或按顺序提供至少一个 frames。')
   if ('frames' in input && ('prompt' in input || 'useLastImage' in input || 'referencePaths' in input))
     return fail('批次请在每一帧内指定 prompt、useLastImage 和 referencePaths，不要与单图参数混用。')
-  const { size, quality } = input
-  if (size !== undefined && (typeof size !== 'string' || !presets.imageSizes?.includes(size)))
-    return fail('当前连接未声明该尺寸。请省略 size 或使用工具列出的值，未发送出图请求。')
+  const { aspectRatio: rawAspect, size: rawSize, quality } = input
+  let aspectRatio: string | undefined
+  if (rawAspect !== undefined) {
+    if (typeof rawAspect !== 'string') return fail('aspectRatio 必须是画幅字符串（如 4:3、16:9 或 auto），未发送出图请求。')
+    const trimmed = rawAspect.trim().replaceAll('：', ':')
+    if (trimmed !== 'auto') {
+      if (presets.imageSizes) {
+        if (!presets.imageAspectRatios?.includes(trimmed)) {
+          return fail('当前连接未声明该画幅。请省略 aspectRatio 或使用工具列出的值，未发送出图请求。')
+        }
+      } else if (!parseAspectPair(trimmed)) {
+        return fail('aspectRatio 须为正整数比例（例如 4:3、16:9）或 auto，未发送出图请求。')
+      }
+    }
+    aspectRatio = trimmed
+  }
+  let size: string | undefined
+  if (rawSize !== undefined) {
+    if (typeof rawSize !== 'string') return fail('size 必须是像素宽×高字符串（如 2048x1536）或 auto，未发送出图请求。')
+    const trimmed = rawSize.trim().toLowerCase().replace(/\s*[×x]\s*/g, 'x')
+    if (presets.imageSizes) {
+      if (!presets.imageSizes.includes(trimmed)) {
+        return fail('当前连接未声明该尺寸。请省略 size 或使用工具列出的值，未发送出图请求。')
+      }
+    } else if (trimmed !== 'auto' && !parsePixelPair(trimmed)) {
+      return fail('size 须为合法的像素宽×高（单边 64–16384 且总像素不超过 4K/1677 万，如 1024x768、2048x1536、4096x3072）或 auto，未发送出图请求。')
+    }
+    size = trimmed
+  }
+  if (aspectRatio && aspectRatio !== 'auto' && size && size !== 'auto') {
+    const ratio = parseAspectPair(aspectRatio)
+    const pixels = parsePixelPair(size)
+    if (ratio && pixels && pixels[0] * ratio[1] !== pixels[1] * ratio[0] && !presets.imageSizes) {
+      return fail(`画幅 ${aspectRatio} 与像素尺寸 ${size} 比例不一致。请只传其中一个，或使用比例匹配的尺寸（如 4:3 用 1024x768、2048x1536、4096x3072），未发送出图请求。`)
+    }
+  }
   if (quality !== undefined && (typeof quality !== 'string' || !presets.imageQualities?.includes(quality)))
     return fail('当前连接未声明该画质。请省略 quality 或使用工具列出的值，未发送出图请求。')
   const source = 'frames' in input
@@ -91,8 +140,9 @@ export function delegatedPlan(input: unknown, presets: ReturnType<typeof imagePa
     }
   })
   return { frames, only: input.onlyRequestedDeliverable === true,
-    ...(size && size !== 'auto' ? { size } : {}), ...(quality && quality !== 'auto' ? { quality } : {}) }
-
+    ...(aspectRatio && aspectRatio !== 'auto' ? { aspectRatio } : {}),
+    ...(size && size !== 'auto' ? { size } : {}),
+    ...(quality && quality !== 'auto' ? { quality } : {}) }
 }
 // A direct image connection has no text planner. Count requested output units rather than people,
 // reference attachments, layout panels, resolutions or quantities mentioned inside the scene.

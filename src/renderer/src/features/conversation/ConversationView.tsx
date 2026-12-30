@@ -60,6 +60,7 @@ import { forgetInlineAskUserState, InlineSupplementContext } from './shared/Inli
 import { sendSteer } from '@renderer/core/engine/steer-queue'
 import { sessionMessageRunning } from './tool-presentation'
 import { buildTurnInlineFileContexts } from './inline-file-references'
+import { withGalleryImages } from './delivery-prose'
 import { MessageContent, isHumanFollowup, type MessageReveal } from './MessageContent'
 import { useExtensionMessageEvents } from './useExtensionMessageEvents'
 import { serializeMessages, buildMessageExportDocument } from './shared/message-export'
@@ -2104,6 +2105,7 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
     busy: messageActionBusy, onAction: userMessageAction })
   const finalResult = finalMessage ? getMessageFinalResult(finalMessage, taskId) : undefined
   const visibleResult = finalResult ?? (finalMessage && getPublishedImageFrames(finalMessage, taskId))
+  const replyFileContext = useMemo(() => withGalleryImages(fileContext, visibleResult), [fileContext, visibleResult])
   const imageBatch = finalMessage?.run?.sessionId === taskId && finalMessage?.run?.assistantMessageId === finalMessage.id ? finalMessage.run.imageBatch : undefined
   const referenceImageAspect = latestImageAspectFromResult(visibleResult) ?? (imageBatch?.frames.some(frame => frame.useLastImage) ? previousImageAspect : undefined)
   const completedImageCount = visibleResult?.items.filter(item => item.kind === 'image').length ?? 0
@@ -2249,7 +2251,7 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
               deliveryResult={message.id === finalResult?.assistantMessageId ? finalResult : undefined}
               usage={final ? usageForTurn(group, finalMessage) : undefined}
               active={active}
-              fileContext={fileContext}
+              fileContext={final ? replyFileContext : fileContext}
               onFileLink={onFileLink}
               onFileContextMenu={onFileContextMenu}
               onFileKeyDown={onFileKeyDown}

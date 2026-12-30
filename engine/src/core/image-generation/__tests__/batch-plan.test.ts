@@ -117,19 +117,27 @@ describe('direct image model: count intended deliverables, not inputs or subject
     expect(() => delegatedPlan({ frames: [{ prompt: '猫' }], referencePaths: ['1.png'] })).toThrow('不要与单图参数混用')
   })
 
-  it('validates delegated size and quality strictly against the connection declared presets', () => {
-    const flare = imageParameterPresets('gpt-image-2.6-flare')
-    expect(delegatedPlan({ prompt: '猫', size: '1536x1024', quality: 'medium' }, flare)).toEqual({
+  it('enforces fixed size enums for official OpenAI models and supports native aspectRatio and 1K–4K sizes for modern/proxy models', () => {
+    const strict = imageParameterPresets('gpt-image-1')
+    expect(delegatedPlan({ prompt: '猫', size: '1536x1024', quality: 'medium' }, strict)).toEqual({
       frames: [{ prompt: '猫' }], only: false, size: '1536x1024', quality: 'medium',
     })
-    expect(delegatedPlan({ prompt: '猫', size: 'auto', quality: 'auto' }, flare)).toEqual({
-      frames: [{ prompt: '猫' }], only: false,
+    expect(delegatedPlan({ prompt: '猫', aspectRatio: '4:3', size: 'auto', quality: 'auto' }, strict)).toEqual({
+      frames: [{ prompt: '猫' }], only: false, aspectRatio: '4:3',
     })
-    expect(() => delegatedPlan({ prompt: '猫', size: '2048x2048' }, flare)).toThrow('未声明该尺寸')
+    expect(() => delegatedPlan({ prompt: '猫', size: '2048x2048' }, strict)).toThrow('未声明该尺寸')
+    expect(() => delegatedPlan({ prompt: '猫', quality: 'ultra' }, strict)).toThrow('未声明该画质')
+
+    const flare = imageParameterPresets('gpt-image-2.6-flare')
+    expect(flare.imageSizes).toBeUndefined()
+    expect(delegatedPlan({ prompt: '猫', aspectRatio: '4:3', size: '2048x1536', quality: 'high' }, flare)).toEqual({
+      frames: [{ prompt: '猫' }], only: false, aspectRatio: '4:3', size: '2048x1536', quality: 'high',
+    })
+    expect(delegatedPlan({ prompt: '猫', size: '4096x3072' }, flare)).toEqual({
+      frames: [{ prompt: '猫' }], only: false, size: '4096x3072',
+    })
+    expect(() => delegatedPlan({ prompt: '猫', aspectRatio: '4:3', size: '1920x1080' }, flare)).toThrow('比例不一致')
+    expect(() => delegatedPlan({ prompt: '猫', size: '7680x4320' }, flare)).toThrow('不超过 4K')
     expect(() => delegatedPlan({ prompt: '猫', quality: 'ultra' }, flare)).toThrow('未声明该画质')
-    const unknown = imageParameterPresets('custom-studio-alias')
-    expect(unknown).toEqual({})
-    expect(() => delegatedPlan({ prompt: '猫', size: '1024x1024' }, unknown)).toThrow('未声明该尺寸')
-    expect(() => delegatedPlan({ prompt: '猫', quality: 'high' }, unknown)).toThrow('未声明该画质')
   })
 })

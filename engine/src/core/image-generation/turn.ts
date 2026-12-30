@@ -63,7 +63,7 @@ export async function generateWorkspaceImage(ctx: AgentContext, prompt: string, 
       }
     })
   })
-  return { guard, change, receipt }
+  return { guard, change, receipt, width: image.width, height: image.height }
 }
 
 const guardMessages: Record<string, string> = {
@@ -78,6 +78,7 @@ function summarizeErrors(errors: readonly string[]): string {
 interface ImageBatchExecution {
   result?: FinalResult
   changes: Record<string, unknown>[]
+  dimensions: Array<{ path: string; width: number; height: number }>
   errors: string[]
   completed: number
   first: number
@@ -149,7 +150,7 @@ export async function executeImageBatch(
     const updated = await rootRunStore.setImageFrame(owner, index, state, asset, error, undefined, receivedResponse)
     await ctx.emitRootActivity?.(updated)
   }
-  const confirmInputs = async (index: number, inputs: readonly ImageReference[]): Promise<void> => {
+  const confirmInputs = async (index: number, inputs: readonly ImageReference[], optionsKey?: string): Promise<void> => {
     check()
     const confirmedInputs: ConfirmedImageInput[] = []
     for (const input of inputs) {
@@ -158,7 +159,7 @@ export async function executeImageBatch(
     }
     try {
       const updated = index === first
-        ? await rootRunStore.reserveImageFrames(owner, callId, plan, first, confirmedInputs)
+        ? await rootRunStore.reserveImageFrames(owner, callId, plan, first, confirmedInputs, optionsKey)
         : await rootRunStore.setImageFrame(owner, index, 'running', undefined, undefined, confirmedInputs)
       reserved = true
       await ctx.emitRootActivity?.(updated)
@@ -170,6 +171,7 @@ export async function executeImageBatch(
     completed = 0,
     previousFailed = false
   const changes: Record<string, unknown>[] = [],
+    dimensions: Array<{ path: string; width: number; height: number }> = [],
     errors: string[] = []
   for (const [offset, frame] of plan.entries()) {
     const index = first + offset
@@ -182,15 +184,19 @@ export async function executeImageBatch(
       continue
     }
     if (offset) await update(index, 'running')
-    let next: FinalResult, change: Record<string, unknown>
+    let next: FinalResult, change: Record<string, unknown>, width: number | undefined, height: number | undefined, savedPath: string
     try {
       const inputs = !offset || shareOriginal ? firstInputs : await resolveInputs(frame, index)
       if (!shareOriginal) firstInputs = []
       const verifiedConnection = checkConnection ? await checkConnection() : connection
       check()
+      const cfg = verifiedConnection.mediaConfig
+      const optionsKey = cfg && (cfg.aspectRatio || cfg.size || cfg.quality)
+        ? JSON.stringify([cfg.aspectRatio ?? '', cfg.size ?? '', cfg.quality ?? ''])
+        : undefined
       const currentConnection = {
         ...verifiedConnection, frameIndex: index, onFrameDuration,
-        beforeSubmit: () => confirmInputs(index, inputs),
+        beforeSubmit: () => confirmInputs(index, inputs, optionsKey),
         onResponse: () => { receivedResponse = true }
       }
       const generated = await generateWorkspaceImage(ctx, frame.prompt, currentConnection, binding, inputs)
@@ -214,6 +220,9 @@ export async function executeImageBatch(
         imageModel
       )
       change = generated.change
+      width = generated.width
+      height = generated.height
+      savedPath = generated.receipt.path
     } catch (error) {
       check()
       const reason =
@@ -229,12 +238,13 @@ export async function executeImageBatch(
     if (!asset) throw new Error('已保存的图片缺少帧凭据。')
     result = next
     changes.push(change)
+    if (typeof width === 'number' && typeof height === 'number') dimensions.push({ path: savedPath, width, height })
     completed++
     previousFailed = false
     await update(index, 'succeeded', asset.assetId)
     await ctx.emitImageResult?.(next)
   }
-  return { result, changes, errors, completed, first }
+  return { result, changes, dimensions, errors, completed, first }
 }
 
 export async function* runImageTurn(

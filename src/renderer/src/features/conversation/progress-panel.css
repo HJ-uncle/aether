@@ -35,6 +35,22 @@
 .work-conversation[data-task-mode='true'] .work-message__reply-actions {
   margin-top: 2px;
 }
+/* Keep the compact footer usage icon paired with reply controls instead of floating alone. */
+.work-conversation[data-task-mode='true'] .work-message__reply-actions > .turn-usage--compact {
+  opacity: 0;
+  pointer-events: none;
+}
+.work-conversation[data-task-mode='true'] .work-message--assistant:is(:hover, :focus-within) .work-message__reply-actions > .turn-usage--compact,
+.work-conversation[data-task-mode='true'] .work-message__reply-actions > .turn-usage--compact:has(.turn-usage__trigger.is-open) {
+  opacity: 1;
+  pointer-events: auto;
+}
+@media (hover: none) {
+  .work-conversation[data-task-mode='true'] .work-message__reply-actions > .turn-usage--compact {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
 .work-conversation[data-task-mode='true'] .work-message.work-root-followup-receipt {
   padding-bottom: 6px;
 }
@@ -337,7 +353,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.work-message[data-task-plan] [data-task-state='running'] .work-plan__headline,
+.work-message[data-task-plan] [data-task-state='running']:not([data-expanded]) .work-plan__headline,
 .work-message[data-task-plan] [data-task-state='waiting'] .work-plan__headline {
   color: var(--plan-text);
   font-weight: 550;
@@ -347,7 +363,7 @@
 .work-message[data-task-plan] .work-message__process-toggle small,
 .work-plan__raw-summary .work-plan__collaboration { font-size: 12px; }
 @media (prefers-reduced-motion: no-preference) {
-  [data-task-state='running']:not([data-expanded]) .work-plan__active { animation: plan-working 1.8s linear infinite; }
+  [data-task-state='running'] .work-plan__active { animation: plan-working 1.8s linear infinite; }
 }
 .work-plan__result {
   margin: 4px 0;

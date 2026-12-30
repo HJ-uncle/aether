@@ -33,7 +33,7 @@ export interface ImageReference {
   /** The exact admitted attachment this snapshot captured, independent of its filename or pixels. */
   sourceAttachment?: { messageId: string; attachmentId: string }
 }
-export interface GeneratedImage { bytes: Buffer; extension: 'png' | 'jpg' | 'webp' }
+export interface GeneratedImage { bytes: Buffer; extension: 'png' | 'jpg' | 'webp'; width?: number; height?: number }
 
 export type ImageFailureCode = 'IMAGE_GENERATION_FAILED' | 'IMAGE_PREFLIGHT_FAILED' | 'IMAGE_REFERENCE_LIMIT'
   | 'IMAGE_REFERENCE_FORMAT' | 'IMAGE_REFERENCE_DIMENSIONS' | 'IMAGE_REFERENCE_UNAVAILABLE'
@@ -174,25 +174,58 @@ function upstreamFailure(status: number, responses = false, editing = false, con
     ? '网关没有提供这个 Responses 出图工具或模型，请核对调用模型、图像模型、网关地址和工具权限。'
     : '网关未提供该图像模型或 /images/generations 接口。若仅支持 Responses，请在模型设置或再次导入时选择「Responses 出图工具」并填写调用模型。')
   if (status === 429) return fail('出图服务的额度已用完或请求过多，请稍后再试。')
-  if (responses && status >= 400 && status < 500) return fail(`Responses 出图请求未被接受（HTTP ${status}），请核对调用模型、图像模型和网关的出图工具权限。`)
-  if (status >= 400 && status < 500) return fail(`出图请求被网关拒绝（HTTP ${status}），请检查描述和该网关支持的图像模型。`)
+  if (responses && status >= 400 && status < 500) return fail(`Responses 出图请求未被接受（HTTP ${status}），请核对调用模型、图像模型、画幅/尺寸上限和网关的出图工具权限。`)
+  if (status >= 400 && status < 500) return fail(`出图请求被网关拒绝（HTTP ${status}），请检查描述、画幅/像素尺寸上限或该网关支持的图像模型。`)
   return fail(`出图服务暂时不可用（HTTP ${status}）。`)
 }
 
-function resolveImageSize(cfg?: ImageMediaConfig | null): string | undefined {
-  if (!cfg) return undefined
-  if (cfg.size && cfg.size !== 'auto') return cfg.size
-  if (!cfg.aspectRatio) return undefined
-  switch (cfg.aspectRatio) {
-    case '1:1': return '1024x1024'
-    case '16:9':
-    case '3:2':
-    case '4:3': return '1536x1024'
-    case '9:16':
-    case '2:3':
-    case '3:4': return '1024x1536'
-    default: return undefined
+export const DEFAULT_IMAGE_ASPECT_RATIO = '4:3'
+
+function hasExtraField(extraParams: Record<string, unknown> | undefined, field: string): boolean {
+  if (!extraParams) return false
+  return Object.keys(extraParams).some(key => key.trim().toLowerCase() === field)
+}
+
+function resolveImageDimensions(
+  modelId: string,
+  cfg: ImageMediaConfig | null | undefined,
+  editing: boolean,
+  responsesHost: boolean,
+  rawExtra: Record<string, unknown> | undefined,
+): { size?: string; aspectRatio?: string } {
+  if (cfg?.size) return cfg.size === 'auto' ? {} : { size: cfg.size }
+  const explicitAspect = cfg?.aspectRatio?.trim()
+  if (explicitAspect === 'auto') return {}
+  // Default fresh text-to-image to 4:3 unless the model/turn already sets a size or ratio.
+  // Keep reference edits unconstrained by default so uploaded/base images retain their proportion.
+  const targetAspect = explicitAspect || (!editing && !hasExtraField(rawExtra, 'size') && !hasExtraField(rawExtra, 'aspect_ratio')
+    ? DEFAULT_IMAGE_ASPECT_RATIO
+    : undefined)
+  if (!targetAspect) return {}
+  if (/^dall-e-2$/i.test(modelId)) return { size: '1024x1024' }
+  if (/^dall-e-3$/i.test(modelId)) {
+    switch (targetAspect) {
+      case '1:1': return { size: '1024x1024' }
+      case '9:16':
+      case '2:3':
+      case '3:4':
+      case '4:7': return { size: '1024x1792' }
+      default: return { size: '1792x1024' }
+    }
   }
+  if (/^(?:gpt-image-1(?:\.5|-mini)?|chatgpt-image-latest)$/i.test(modelId) || responsesHost) {
+    switch (targetAspect) {
+      case '1:1': return { size: '1024x1024' }
+      case '16:9':
+      case '3:2':
+      case '4:3': return { size: '1536x1024' }
+      case '9:16':
+      case '2:3':
+      case '3:4': return { size: '1024x1536' }
+      default: return { aspectRatio: targetAspect }
+    }
+  }
+  return { aspectRatio: targetAspect }
 }
 
 /** One model-bound request. A retry after an ambiguous upstream result may bill twice. */
@@ -205,15 +238,17 @@ export async function generateImage(connection: ImageConnection, prompt: string,
   const totalReferenceBytes = references.reduce((n, ref) => n + ref.bytes.length, 0)
   if (references.length > MAX_IMAGE_REFERENCES || totalReferenceBytes > MAX_IMAGE_REFERENCE_BYTES) return fail('最多使用 4 张参考图，合计不能超过 32 MiB。')
   const target = prefix(connection) + (host ? '/responses' : editing ? '/images/edits' : '/images/generations')
-  const size = resolveImageSize(connection.mediaConfig)
+  const rawExtra = connection.mediaConfig?.extraParams
+  const rawExtraObj = rawExtra && typeof rawExtra === 'object' && !Array.isArray(rawExtra)
+    ? rawExtra as Record<string, unknown>
+    : undefined
+  const { size, aspectRatio: customAspectRatio } = resolveImageDimensions(connection.model, connection.mediaConfig, editing, Boolean(host), rawExtraObj)
   const quality = connection.mediaConfig?.quality && connection.mediaConfig.quality !== 'auto' ? connection.mediaConfig.quality : undefined
   const seed = typeof connection.mediaConfig?.seed === 'number' && Number.isInteger(connection.mediaConfig.seed) ? connection.mediaConfig.seed : undefined
-  const customAspectRatio = !size && connection.mediaConfig?.aspectRatio ? connection.mediaConfig.aspectRatio : undefined
   // One charge and one original per reserved frame. A legacy extra parameter must not
   // override that count or undo explicit options when encoded as multipart fields.
-  const rawExtra = connection.mediaConfig?.extraParams
-  const extraParams = rawExtra && typeof rawExtra === 'object' && !Array.isArray(rawExtra)
-    ? Object.fromEntries(Object.entries(rawExtra).filter(([key]) => {
+  const extraParams = rawExtraObj
+    ? Object.fromEntries(Object.entries(rawExtraObj).filter(([key]) => {
       const field = key.trim().toLowerCase()
       return field !== 'n' && field !== 'n[]' && !((size || customAspectRatio) && (field === 'size' || field === 'aspect_ratio'))
         && !(quality && field === 'quality') && !(seed !== undefined && field === 'seed')
@@ -308,10 +343,10 @@ export async function generateImage(connection: ImageConnection, prompt: string,
     }
     const extension = imageExtension(bytes)
     if (!extension) return fail('出图服务返回的文件不是受支持的 PNG、JPEG 或 WebP 图片。')
-    await verifyGeneratedImage(bytes, extension)
+    const { width, height } = await verifyGeneratedImage(bytes, extension)
     deadline.throwIfAborted()
     if (connection.frameIndex !== undefined) connection.onFrameDuration?.(connection.frameIndex, Math.max(1, Date.now() - requestStartedAt))
-    return { bytes, extension }
+    return { bytes, extension, width, height }
   } catch (error) {
     if (signal?.aborted) throw signal.reason
     if (error instanceof ImageGenerationError) throw error

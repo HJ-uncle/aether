@@ -13,7 +13,7 @@ export interface ImageBatchProgressProps {
   startedAt?: number
 }
 
-const DEFAULT_PLACEHOLDER_ASPECT = 16 / 9
+const DEFAULT_PLACEHOLDER_ASPECT = 4 / 3
 
 function clampAspect(value?: number): number | undefined {
   if (!value || !Number.isFinite(value) || value <= 0) return undefined

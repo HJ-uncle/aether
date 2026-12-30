@@ -228,20 +228,32 @@ export function inferVideoOperationFromEndpoint(modelId: string): VideoOperation
   return null
 }
 
-/** Conservative protocol presets, not a claim about the maximum resolution of a proxy.
- * A custom image alias alone gives us no evidence for adding optional paid parameters. */
+const STRICT_OPENAI_GPT_IMAGE_RE = /^(?:gpt-image-1(?:\.5|-mini)?|chatgpt-image-latest)$/i
+
+export function isStrictFixedSizeImageModel(modelId: string): boolean {
+  const id = modelId.trim()
+  return /^dall-e-[23]$/i.test(id) || STRICT_OPENAI_GPT_IMAGE_RE.test(id)
+}
+
+/** Official fixed-size OpenAI models advertise their exact size enums so requests never 400.
+ * Modern / proxy image models (including gpt-image-2.x, Flux, Imagen, Seedream, custom aliases)
+ * leave imageSizes open so AI/users can pass native aspectRatio (default 4:3) and 1K–4K WxH sizes. */
 export function imageParameterPresets(modelId: string): Pick<DeclaredMediaOperationProfile, 'imageSizes' | 'imageQualities' | 'imageAspectRatios'> {
-  if (/^dall-e-2$/i.test(modelId)) return {
+  const id = modelId.trim()
+  if (/^dall-e-2$/i.test(id)) return {
     imageSizes: ['256x256', '512x512', '1024x1024'], imageAspectRatios: ['1:1'],
   }
-  if (/^dall-e-3$/i.test(modelId)) return {
-    imageSizes: ['1024x1024', '1792x1024', '1024x1792'], imageQualities: ['standard', 'hd'], imageAspectRatios: ['1:1', '7:4', '4:7'],
+  if (/^dall-e-3$/i.test(id)) return {
+    imageSizes: ['1792x1024', '1024x1024', '1024x1792'], imageQualities: ['standard', 'hd'], imageAspectRatios: ['4:3', '1:1', '7:4', '4:7'],
   }
-  if (/^(?:gpt-image(?:-|$)|chatgpt-image-latest$)/i.test(modelId)) return {
-    imageSizes: ['auto', '1024x1024', '1536x1024', '1024x1536'], imageQualities: ['auto', 'low', 'medium', 'high'],
-    imageAspectRatios: ['1:1', '3:2', '2:3'],
+  if (STRICT_OPENAI_GPT_IMAGE_RE.test(id)) return {
+    imageSizes: ['auto', '1536x1024', '1024x1024', '1024x1536'], imageQualities: ['auto', 'low', 'medium', 'high'],
+    imageAspectRatios: ['4:3', '1:1', '3:2', '2:3'],
   }
-  return {}
+  return {
+    imageAspectRatios: ['4:3', '1:1', '16:9', '9:16', '3:4', '3:2', '2:3', '21:9'],
+    imageQualities: ['auto', 'low', 'medium', 'high'],
+  }
 }
 
 export function getDeclaredMediaCapabilities(model: {

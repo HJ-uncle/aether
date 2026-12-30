@@ -502,8 +502,11 @@ export const MessageContent = memo(function MessageContent({
     ? { ...rawSingleSection, fileChangeCount: turnFileChanges.totalFiles }
     : rawSingleSection
   const panelKey = processWindow ? `${processScope}:${processPhase}:${processWindow.start}` : `${processScope}:${processPhase}`
-  // A plan can arrive after the first tool. Only a decision temporarily switches the disclosure.
-  const disclosure = taskView ? waitingForInput ? 'plan-waiting' : 'task-process' : hasImageStep ? 'image-process' : processPhase
+  // A plan can arrive after the first tool. Keep its disclosure separate from
+  // raw records so a new running plan opens automatically even if records were folded.
+  const disclosure = taskView
+    ? waitingForInput ? 'plan-waiting' : plan ? 'plan-process' : 'task-process'
+    : hasImageStep ? 'image-process' : processPhase
   const [processMemory, setProcessOpen] = useCollapseMemory(`work-message:${processScope}:${disclosure}`)
   // Hydrating deferred reasoning can prepend a thinking row. Its key must
   // not reset the disclosure just opened by the user or its scroll position.
@@ -511,12 +514,15 @@ export const MessageContent = memo(function MessageContent({
   const [singleSectionManual, setSingleSectionOpen] = useCollapseMemory(standaloneKey ? `work-process-section:${processScope}:${standaloneKey}` : undefined)
   const singleSectionOpen = singleSectionManual ?? false
   const [revealedProcess, setRevealedProcess] = useRevealOpen(followupTarget)
-  const processOpen = inlineProcess || revealedProcess || (processMemory ?? defaultProcessOpen ?? false)
+  const defaultOpen = defaultProcessOpen ?? Boolean(taskView && plan && turnRunning && !waitingForInput)
+  const processOpen = inlineProcess || revealedProcess || (processMemory ?? defaultOpen)
   const effectiveProcessOpen = singleSection ? singleSectionOpen : processOpen
   const usageInProcess = taskView && !plan && hasProcess
   const collaboration = taskState && processOpen && (hasSubagentTool || collaborationMessages.length)
     ? collaborationSummary(sessionId, subagentTools, collaborationMessages.length) : undefined
-  const footerUsage = !plan && !usageInProcess && usage
+  // In task mode wait for the turn to settle before showing standalone footer
+  // usage; a running turn has no finished reply and may still gain a plan or records.
+  const footerUsage = !plan && !usageInProcess && (!taskView || !turnRunning) && usage
   const handleSingleSectionOpenChange = (next: boolean): void => {
     if (next && !singleSectionOpen && message.deferredReasoning?.messageIds.length) {
       void Promise.resolve(onLoadProcess?.()).catch((err) => {
@@ -680,7 +686,8 @@ export const MessageContent = memo(function MessageContent({
       onClick={toggleProcess}
     >
       {taskState ? <TaskProgressLabel state={taskState} open={processOpen} stage={stage} plan={plan}
-        steps={stepCount} collaboration={collaboration} showPlanSummary={taskCompleted} />
+        steps={stepCount} collaboration={collaboration} showPlanSummary={taskCompleted}
+        innerActivity={hasRunningProcessIndicator} />
         : turnFileChanges.totalFiles > 0 && stepCount > 0 ? (
           <span className="work-message__process-stat">{t('conversation.core.message.totalSteps', { count: stepCount })}</span>
         ) : <>

@@ -546,6 +546,7 @@
   "conversation.core.todo.upNext": "Up next",
   "conversation.core.todo.doing": "In progress: {title}",
   "conversation.core.todo.viewProgress": "View progress",
+  "conversation.core.todo.progress": "Task progress",
   "conversation.core.todo.showDetails": "View details",
   "conversation.core.todo.hideDetails": "Hide details",
   "conversation.core.todo.working": "Working on your request…",

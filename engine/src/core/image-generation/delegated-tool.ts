@@ -128,10 +128,20 @@ export function createDelegatedImageTool(
             }
           }
         },
+        ...(presets.imageAspectRatios ? { aspectRatio: {
+          type: 'string',
+          ...(presets.imageSizes ? { enum: ['auto', ...presets.imageAspectRatios] } : {}),
+          description: presets.imageSizes
+            ? '画面比例（如 4:3、1:1）。当前模型仅支持固定尺寸，省略时默认按 4:3 适配最接近的横屏尺寸。'
+            : '本次全部画面的比例（例如 4:3、16:9、9:16、1:1、3:4、3:2、2:3、21:9 或 auto）。文生图省略时默认 4:3；请直接通过参数生成目标比例，不要用本地脚本裁切冒充原生比例。'
+        } } : {}),
         ...(presets.imageSizes ? { size: {
           type: 'string', enum: presets.imageSizes,
-          description: '本次全部画面的像素宽×高。按构图选合适的尺寸；不支持精确比例时勿承诺该比例。省略沿用连接默认。'
-        } } : {}),
+          description: '本次全部画面的像素宽×高（固定枚举）。省略时默认按 4:3 适配该模型最接近的横屏尺寸；不支持更高分辨率或精确比例时勿承诺，也不要用本地插值放大冒充原生清晰度。'
+        } } : { size: {
+          type: 'string',
+          description: '本次全部画面的像素宽×高（例如 4:3 1K 用 1024x768、2K 用 2048x1536、3K 用 3072x2304、4K 用 4096x3072；16:9 2K 用 2048x1152；或 auto）。省略时默认 4:3 并沿用连接默认；实际支持上限以网关为准，若网关拒收请如实告知并回退到支持的尺寸，不要用本地脚本插值放大冒充原生高分辨率。'
+        } }),
         ...(presets.imageQualities ? { quality: {
           type: 'string', enum: presets.imageQualities,
           description: '本次全部画面的画质。按用户需要选择；未要求时沿用默认，不擅自提高成本。'
@@ -173,12 +183,16 @@ export function createDelegatedImageTool(
             latest.apiFormat !== connection.apiFormat
           )
             throw new ImageGenerationError('当前出图连接已停用或发生变更，未发送出图请求。')
-          if (!parsed.size && !parsed.quality) return latest
+          if (!parsed.aspectRatio && !parsed.size && !parsed.quality) return latest
           // Apply only to this plan, after rechecking identity. Never mutate the saved defaults.
           const mediaConfig = { ...latest.mediaConfig }
           if (parsed.size) {
             mediaConfig.size = parsed.size
-            delete mediaConfig.aspectRatio
+            if (parsed.aspectRatio) mediaConfig.aspectRatio = parsed.aspectRatio
+            else delete mediaConfig.aspectRatio
+          } else if (parsed.aspectRatio) {
+            mediaConfig.aspectRatio = parsed.aspectRatio
+            delete mediaConfig.size
           }
           if (parsed.quality) mediaConfig.quality = parsed.quality
           return { ...latest, mediaConfig }
@@ -210,6 +224,7 @@ export function createDelegatedImageTool(
             ...(paths.length > MAX_INLINE_PATHS ? { firstFrame: out.first, lastFrame: out.first + parsed.frames.length - 1 } : {}),
             message,
             ...summarizeBatchPaths(paths),
+            ...(out.dimensions.length && out.dimensions.length <= MAX_INLINE_PATHS ? { dimensions: out.dimensions } : {}),
             ...summarizeBatchErrors(out.errors)
           }),
           ...(out.changes.length === 1 ? { change: out.changes[0] } : { changes: out.changes }),

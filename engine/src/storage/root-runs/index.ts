@@ -668,22 +668,27 @@ export class RootRunStore {
     callId: string,
     plan: readonly ImageFramePlan[],
     first: number,
-    confirmedInputs: ConfirmedImageInput[]
+    confirmedInputs: ConfirmedImageInput[],
+    optionsKey?: string
   ): Promise<RootRun> {
     if (!callId || plan.length < 1) throw new Error('INVALID_IMAGE_PLAN')
     const digest = (value: string) => createHash('sha256').update(value).digest('hex'),
       call = digest(callId),
-      fingerprint = digest(JSON.stringify(plan.map((f) => [f.prompt, !!f.useLastImage, ...(f.referencePaths?.length ? [f.referencePaths] : [])])))
+      fingerprint = digest(JSON.stringify([
+        plan.map((f) => [f.prompt, !!f.useLastImage, ...(f.referencePaths?.length ? [f.referencePaths] : [])]),
+        ...(optionsKey ? [optionsKey] : [])
+      ]))
     return this.imageTransaction(owner, (r) => {
+      const frames = r.imageBatch?.frames ?? []
       if (
         r.delegatedImageClaimed ||
-        r.imageClaims?.some((c) => c.call === call || c.plan === fingerprint || c.attempt !== r.attemptId)
+        r.imageClaims?.some((c) => c.call === call || c.plan === fingerprint || (!frames.length && c.attempt !== r.attemptId))
       )
         throw new Error('DUPLICATE_IMAGE_PLAN')
-      const frames = r.imageBatch?.frames ?? []
       if (frames.some((f) => f.state === 'failed' || f.state === 'cancelled' || f.state === 'skipped'))
         throw new Error('IMAGE_PLAN_CLOSED')
-      if (first !== frames.length + 1 || frames.some((f) => f.state !== 'succeeded')) throw new Error('IMAGE_PLAN_IN_FLIGHT')
+      if (first !== frames.length + 1 || frames.some((f) => f.state !== 'succeeded' || !f.assetId || f.submission === 'unknown'))
+        throw new Error('IMAGE_PLAN_IN_FLIGHT')
       r.imageClaims = [...(r.imageClaims ?? []), { call, plan: fingerprint, attempt: r.attemptId }]
       r.imageBatch = {
         frames: [...frames, ...plan.map((f, i) => ({ ...f, index: first + i, state: 'queued' as const, submission: 'not_submitted' as const }))]

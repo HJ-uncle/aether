@@ -12,6 +12,7 @@ import { CLEARED_TOOL_RESULT } from '../../utils/tool-evidence.js'
 import * as codegraphPrompt from '../../codegraph-prompt.js'
 import { buildSkillsSystemPrompt, compareExternalSkills, type ExternalSkill } from '../../../skills/external-loader.js'
 import { registerMCPTools } from '../../../tools/mcp/loader.js'
+import { TodoStore } from '../../../storage/todo/index.js'
 
 const mockExecutionOwner = {} as any
 vi.mock('../../collaboration/execution-owner.js', async importOriginal => {
@@ -1185,5 +1186,346 @@ describe('Main Agent cache prefix stability (Plan 1)', () => {
     const legacyRegistry = buildScopedRegistry(true)
     expect(legacyRegistry.listForRequest(legacyHistory).map(t => t.name).slice(2)).toEqual(['search_history', 'delete_file'])
     expect(compactedPrefix.length).toBe(2)
+  })
+
+  it('keeps zero trailing requestContext across tool-approval resume (both warm cache and cold restart)', async () => {
+    vi.stubEnv('ENABLE_LONG_TERM_MEMORY', 'false')
+    vi.spyOn(workspaceManager, 'getPaths').mockReturnValue(['/resume-project'])
+    setSecurityMode('prefix-stability', 'session-tool-resume-cache', 'standard')
+
+    const persisted: Message[] = []
+    let msgSeq = 0
+    const registry = new ToolRegistry()
+    registry.register(trustBuiltinTool({
+      name: 'execute_cmd',
+      description: 'Run command.',
+      parameters: { type: 'object' },
+      execute: async () => ({ success: true, output: 'cmd ok' }),
+    }, 'readonly'))
+    registry.register(trustBuiltinTool({
+      name: 'read_file',
+      description: 'Read file.',
+      parameters: { type: 'object' },
+      execute: async () => ({ success: true, output: 'file ok' }),
+    }, 'readonly'))
+
+    const makeCtx = (extra?: Partial<AgentContext>): AgentContext => ({
+      tenantId: 'prefix-stability',
+      sessionId: 'session-tool-resume-cache',
+      rootRunId: 'run-resume-1',
+      turnId: 'turn-resume-1',
+      userMessageId: 'u-resume-1',
+      toolProfile: 'general',
+      tokenBudget: 200_000,
+      workspaceDir: '/resume-project',
+      memoryScopes: [],
+      tools: registry,
+      history: {
+        append: vi.fn(async (message: Message) => {
+          const id = message.id ?? `msg-${++msgSeq}`
+          persisted.push({ ...message, id })
+          return id
+        }),
+        getHistory: async () => persisted.map(m => ({ ...m })),
+        getFullHistory: async () => persisted.map(m => ({ ...m })),
+        getRawTokenCount: async () => 0,
+      },
+      logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+      ...extra,
+    } as unknown as AgentContext)
+
+    // Attempt 1: initial turn folds runtime context into u-resume-1 and stops after execute_cmd call
+    const attempt1Captured: Array<{ messages: Message[]; options: LLMAdapterOptions }> = []
+    const llm1: LLMAdapter = {
+      model: 'scripted',
+      provider: 'scripted',
+      countTokens: () => 0,
+      complete: vi.fn(),
+      stream: async function* (messages, options) {
+        attempt1Captured.push({ messages: structuredClone(messages), options: options! })
+        if (attempt1Captured.length === 1) {
+          yield { done: true, toolCalls: [{ index: 0, id: 'tc-cmd-1', name: 'execute_cmd', args: '{}' }] }
+        } else {
+          yield { done: true, content: 'attempt1 done' }
+        }
+      },
+    }
+    for await (const _frame of new ReActStrategy(llm1, { maxIterations: 5, systemPrompt: 'Static.' }).run('Inspect repo.', makeCtx())) { /* drain */ }
+    // Simulate approval parking right before execute_cmd executes (keep assistant tool call, drop tool result)
+    while (persisted.length && persisted[persisted.length - 1].role !== 'assistant') persisted.pop()
+    if (persisted[persisted.length - 1]?.toolCall?.id !== 'tc-cmd-1') {
+      persisted.pop()
+      persisted.pop()
+    }
+    const parkedCall = persisted[persisted.length - 1].toolCall!
+    expect(parkedCall.id).toBe('tc-cmd-1')
+
+    // Attempt 2 (warm process): resumeToolCall restores cached anchor baseline -> even step 1 has zero trailing tail!
+    const warmCaptured: Array<{ messages: Message[]; options: LLMAdapterOptions }> = []
+    const llmWarm: LLMAdapter = {
+      model: 'scripted',
+      provider: 'scripted',
+      countTokens: () => 0,
+      complete: vi.fn(),
+      stream: async function* (messages, options) {
+        warmCaptured.push({ messages: structuredClone(messages), options: options! })
+        if (warmCaptured.length <= 2) {
+          yield { done: true, toolCalls: [{ index: 0, id: `tc-warm-${warmCaptured.length}`, name: 'read_file', args: JSON.stringify({ path: `warm-${warmCaptured.length}.ts` }) }] }
+        } else {
+          yield { done: true, content: 'warm resumed done' }
+        }
+      },
+    }
+    const warmCtx = makeCtx({
+      resumeToolCall: { toolCall: parkedCall, decision: 'approved', messageId: 'pending-1' },
+    })
+    for await (const _frame of new ReActStrategy(llmWarm, { maxIterations: 10, systemPrompt: 'Static.' }).run(null, warmCtx)) { /* drain */ }
+    expect(warmCaptured).toHaveLength(3)
+    expect(warmCaptured[0].options.requestContext).toBeUndefined()
+    expect(warmCaptured[1].options.requestContext).toBeUndefined()
+    expect(warmCaptured[2].options.requestContext).toBeUndefined()
+    // Original user anchor bytes stayed 100% identical to Attempt 1
+    expect(warmCaptured[0].messages[0]).toEqual(attempt1Captured[0].messages[0])
+    expect(warmCaptured[2].messages.slice(0, warmCaptured[1].messages.length)).toEqual(warmCaptured[1].messages)
+
+    // Attempt 3 (cold restart): folded cache cleared -> step 1 sends snapshot once & locks continuationBaseline, step 2+ has zero tail!
+    clearFoldedTurnContextCacheForTests()
+    const coldPersisted = persisted.slice(0, 2).map(m => ({ ...m }))
+    const coldCaptured: Array<{ messages: Message[]; options: LLMAdapterOptions }> = []
+    const llmCold: LLMAdapter = {
+      model: 'scripted',
+      provider: 'scripted',
+      countTokens: () => 0,
+      complete: vi.fn(),
+      stream: async function* (messages, options) {
+        coldCaptured.push({ messages: structuredClone(messages), options: options! })
+        if (coldCaptured.length <= 2) {
+          yield { done: true, toolCalls: [{ index: 0, id: `tc-cold-${coldCaptured.length}`, name: 'read_file', args: JSON.stringify({ path: `cold-${coldCaptured.length}.ts` }) }] }
+        } else {
+          yield { done: true, content: 'cold resumed done' }
+        }
+      },
+    }
+    const coldCtx = makeCtx({
+      resumeToolCall: { toolCall: parkedCall, decision: 'approved', messageId: 'pending-2' },
+      history: {
+        append: vi.fn(async (message: Message) => {
+          const id = message.id ?? `cold-${++msgSeq}`
+          coldPersisted.push({ ...message, id })
+          return id
+        }),
+        getHistory: async () => coldPersisted.map(m => ({ ...m })),
+        getFullHistory: async () => coldPersisted.map(m => ({ ...m })),
+        getRawTokenCount: async () => 0,
+      } as unknown as AgentContext['history'],
+    })
+    for await (const _frame of new ReActStrategy(llmCold, { maxIterations: 10, systemPrompt: 'Static.' }).run(null, coldCtx)) { /* drain */ }
+    expect(coldCaptured).toHaveLength(3)
+    expect(coldCaptured[0].options.requestContext).toContain('本次模型请求环境')
+    expect(coldCaptured[1].options.requestContext).toBeUndefined()
+    expect(coldCaptured[2].options.requestContext).toBeUndefined()
+    expect(coldCaptured[2].messages.slice(0, coldCaptured[1].messages.length)).toEqual(coldCaptured[1].messages)
+  })
+
+  it('re-anchors foldedTurnBaseline with latest plan after a second compaction keeps the same retained user anchor id', async () => {
+    vi.stubEnv('ENABLE_LONG_TERM_MEMORY', 'false')
+    vi.spyOn(workspaceManager, 'getPaths').mockReturnValue(['/multi-compact-project'])
+    setSecurityMode('prefix-stability', 'session-multi-compact-plan', 'safe')
+
+    let currentPlan: {
+      revision: number
+      updatedAt: number
+      plan: Array<{ id: string; step: string; status: 'pending' | 'in_progress' | 'completed'; kind: 'goal' }>
+    } = {
+      revision: 1,
+      updatedAt: 1,
+      plan: [{ id: 'p-1', step: 'Initial goal', status: 'in_progress', kind: 'goal' }],
+    }
+    vi.spyOn(TodoStore.prototype, 'getPlan').mockImplementation(async () => structuredClone(currentPlan))
+
+    let persisted: Message[] = []
+    let msgSeq = 0
+    const captured: Array<{ messages: Message[]; options: LLMAdapterOptions }> = []
+    const registry = new ToolRegistry()
+    registry.register(trustBuiltinTool({
+      name: 'plan_update',
+      description: 'Update plan.',
+      parameters: { type: 'object' },
+      execute: async () => {
+        currentPlan = {
+          revision: 2,
+          updatedAt: 2,
+          plan: [
+            { id: 'p-1', step: 'Initial goal', status: 'completed' as const, kind: 'goal' as const },
+            { id: 'p-2', step: 'Second goal after summary #1', status: 'in_progress' as const, kind: 'goal' as const },
+          ],
+        }
+        return {
+          success: true,
+          output: JSON.stringify(currentPlan),
+          metadata: { internalControl: 'plan', planRevision: 2 },
+        }
+      },
+    }, 'readonly'))
+    registry.register(trustBuiltinTool({
+      name: 'read_file',
+      description: 'Read file.',
+      parameters: { type: 'object' },
+      execute: async (args: any) => {
+        if (args?.mode === 'compact-1' || args?.mode === 'compact-2') {
+          const summaryId = args.mode === 'compact-1' ? 'sum-epoch-1' : 'sum-epoch-2'
+          const summaryText = args.mode === 'compact-1' ? 'Summary #1 text.' : 'Summary #2 archived plan_update rev=2.'
+          persisted = [
+            {
+              id: summaryId,
+              role: 'system',
+              content: summaryText,
+              metadata: {
+                isCompactSummary: true,
+                retainedContext: {
+                  version: 1,
+                  userMessages: [{ id: 'u-orig-1', content: 'Long multi-compaction task.' }],
+                  confirmations: [],
+                },
+              },
+            },
+          ]
+        }
+        return { success: true, output: 'ok' }
+      },
+    }, 'readonly'))
+
+    const ctx = {
+      tenantId: 'prefix-stability',
+      sessionId: 'session-multi-compact-plan',
+      rootRunId: 'run-mc-1',
+      turnId: 'turn-mc-1',
+      userMessageId: 'u-orig-1',
+      toolProfile: 'general',
+      tokenBudget: 200_000,
+      workspaceDir: '/multi-compact-project',
+      memoryScopes: [],
+      tools: registry,
+      history: {
+        append: vi.fn(async (message: Message) => {
+          const id = message.id ?? `mc-${++msgSeq}`
+          persisted.push({ ...message, id })
+          return id
+        }),
+        getHistory: async () => persisted.map(m => ({ ...m })),
+        getFullHistory: async () => persisted.map(m => ({ ...m })),
+        getRawTokenCount: async () => 0,
+      },
+      logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    } as unknown as AgentContext
+
+    let step = 0
+    const llm: LLMAdapter = {
+      model: 'scripted',
+      provider: 'scripted',
+      countTokens: () => 0,
+      complete: vi.fn(),
+      stream: async function* (messages, options) {
+        captured.push({ messages: structuredClone(messages), options: options! })
+        step++
+        if (step === 1) yield { done: true, toolCalls: [{ index: 0, id: 'c1', name: 'read_file', args: '{"mode":"compact-1"}' }] }
+        else if (step === 2) yield { done: true, toolCalls: [{ index: 0, id: 'c2', name: 'plan_update', args: '{}' }] }
+        else if (step === 3) yield { done: true, toolCalls: [{ index: 0, id: 'c3', name: 'read_file', args: '{"mode":"compact-2"}' }] }
+        else if (step === 4) yield { done: true, toolCalls: [{ index: 0, id: 'c4', name: 'read_file', args: '{"path":"after-compact-1.ts"}' }] }
+        else if (step === 5) yield { done: true, toolCalls: [{ index: 0, id: 'c5', name: 'read_file', args: '{"path":"after-compact-2.ts"}' }] }
+        else yield { done: true, content: 'All done.' }
+      },
+    }
+
+    for await (const _frame of new ReActStrategy(llm, { maxIterations: 15, systemPrompt: 'Static.' }).run('Long multi-compaction task.', ctx)) { /* drain */ }
+
+    expect(captured).toHaveLength(6)
+    // After compaction #2 (step 4..6), the retained user anchor has the SAME id, yet re-anchors with rev=2 plan
+    // so steps 4, 5, 6 emit ZERO trailing requestContext and stay strictly append-only!
+    expect(captured[3].options.requestContext).toBeUndefined()
+    expect(captured[4].options.requestContext).toBeUndefined()
+    expect(captured[5].options.requestContext).toBeUndefined()
+    const retainedUserAtStep4 = captured[3].messages.find(m => m.role === 'user' && m.metadata?.retainedFromCompaction)
+    expect(String(retainedUserAtStep4?.content ?? '')).toContain('Second goal after summary #1')
+    expect(captured[4].messages.slice(0, captured[3].messages.length)).toEqual(captured[3].messages)
+    expect(captured[5].messages.slice(0, captured[4].messages.length)).toEqual(captured[4].messages)
+  })
+
+  it('delivers mid-turn securityMode env change once and advances baseline so later steps have zero trailing tail', async () => {
+    vi.stubEnv('ENABLE_LONG_TERM_MEMORY', 'false')
+    vi.spyOn(workspaceManager, 'getPaths').mockReturnValue(['/env-advance-project'])
+    setSecurityMode('prefix-stability', 'session-env-advance', 'standard')
+
+    const persisted: Message[] = []
+    let msgSeq = 0
+    const captured: Array<{ messages: Message[]; options: LLMAdapterOptions }> = []
+    const registry = new ToolRegistry()
+    registry.register(trustBuiltinTool({
+      name: 'read_file',
+      description: 'Read file.',
+      parameters: { type: 'object' },
+      execute: async (args: any) => {
+        if (args?.mode === 'switch-full') setSecurityMode('prefix-stability', 'session-env-advance', 'full-access')
+        else if (args?.mode === 'switch-safe') setSecurityMode('prefix-stability', 'session-env-advance', 'safe')
+        return { success: true, output: 'ok' }
+      },
+    }, 'readonly'))
+
+    const ctx = {
+      tenantId: 'prefix-stability',
+      sessionId: 'session-env-advance',
+      rootRunId: 'run-env-1',
+      turnId: 'turn-env-1',
+      toolProfile: 'general',
+      tokenBudget: 200_000,
+      workspaceDir: '/env-advance-project',
+      memoryScopes: [],
+      tools: registry,
+      history: {
+        append: vi.fn(async (message: Message) => {
+          const id = message.id ?? `env-${++msgSeq}`
+          persisted.push({ ...message, id })
+          return id
+        }),
+        getHistory: async () => persisted.map(m => ({ ...m })),
+        getFullHistory: async () => persisted.map(m => ({ ...m })),
+        getRawTokenCount: async () => 0,
+      },
+      logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    } as unknown as AgentContext
+
+    let step = 0
+    const llm: LLMAdapter = {
+      model: 'scripted',
+      provider: 'scripted',
+      countTokens: () => 0,
+      complete: vi.fn(),
+      stream: async function* (messages, options) {
+        captured.push({ messages: structuredClone(messages), options: options! })
+        step++
+        if (step === 1) yield { done: true, toolCalls: [{ index: 0, id: 'e1', name: 'read_file', args: '{"mode":"switch-full"}' }] }
+        else if (step === 2) yield { done: true, toolCalls: [{ index: 0, id: 'e2', name: 'read_file', args: '{"path":"s2.ts"}' }] }
+        else if (step === 3) yield { done: true, toolCalls: [{ index: 0, id: 'e3', name: 'read_file', args: '{"path":"s3.ts"}' }] }
+        else if (step === 4) yield { done: true, toolCalls: [{ index: 0, id: 'e4', name: 'read_file', args: '{"mode":"switch-safe"}' }] }
+        else if (step === 5) yield { done: true, toolCalls: [{ index: 0, id: 'e5', name: 'read_file', args: '{"path":"s5.ts"}' }] }
+        else yield { done: true, content: 'Done.' }
+      },
+    }
+
+    for await (const _frame of new ReActStrategy(llm, { maxIterations: 15, systemPrompt: 'Static.' }).run('Check files.', ctx)) { /* drain */ }
+
+    expect(captured).toHaveLength(6)
+    // Step 1: folded into user anchor -> no tail
+    expect(captured[0].options.requestContext).toBeUndefined()
+    // Step 2: mode changed standard -> full-access -> delivered ONCE in tail
+    expect(captured[1].options.requestContext).toContain('"securityMode":"full-access"')
+    // Step 3 & Step 4: baseline advanced -> zero trailing tail and strictly append-only prefix
+    expect(captured[2].options.requestContext).toBeUndefined()
+    expect(captured[3].options.requestContext).toBeUndefined()
+    expect(captured[3].messages.slice(0, captured[2].messages.length)).toEqual(captured[2].messages)
+    // Step 5: mode changed again full-access -> safe -> delivered ONCE again
+    expect(captured[4].options.requestContext).toContain('"securityMode":"safe"')
+    // Step 6: baseline advanced again -> zero trailing tail
+    expect(captured[5].options.requestContext).toBeUndefined()
   })
 })

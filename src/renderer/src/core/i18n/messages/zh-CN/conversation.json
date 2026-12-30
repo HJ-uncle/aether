@@ -546,6 +546,7 @@
   "conversation.core.todo.upNext": "接下来",
   "conversation.core.todo.doing": "正在{title}",
   "conversation.core.todo.viewProgress": "查看进度",
+  "conversation.core.todo.progress": "任务进度",
   "conversation.core.todo.showDetails": "查看详情",
   "conversation.core.todo.hideDetails": "收起详情",
   "conversation.core.todo.working": "正在处理任务…",

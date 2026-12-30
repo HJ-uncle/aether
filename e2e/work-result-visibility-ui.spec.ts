@@ -195,16 +195,31 @@ async function expectTaskProcess(run: RootRun, state: 'running' | 'waiting' | 'c
   }
   if (state === 'completed' && !expanded) await expect(toggle).toHaveText('已完成 · 查看记录')
 }
+async function expectHeaderSpinning(run: RootRun): Promise<void> {
+  const header = turn(run).locator('.work-message__process-bar[data-task-state="running"]')
+  const icon = header.locator('.work-plan__active')
+  await expect(header.locator('.ui-spinner--bars')).toHaveCount(0)
+  await expect(icon).toBeVisible()
+  await expect.poll(() => icon.evaluate(el => {
+    const style = getComputedStyle(el)
+    return { name: style.animationName, state: style.animationPlayState }
+  })).toEqual({ name: 'plan-working', state: 'running' })
+}
+async function expectHeaderQuiet(run: RootRun): Promise<void> {
+  const header = turn(run).locator('.work-message__process-bar[data-task-state="running"]')
+  await expect(header.locator('.work-plan__active')).toHaveCount(0)
+  await expect(header.locator('.ui-spinner--bars')).toHaveCount(0)
+}
 async function openRunningPlan(run: RootRun): Promise<void> {
-  await expectTaskProcess(run, 'running', false)
-  await processToggle(run).click()
   await expectTaskProcess(run, 'running', true)
   await expect(taskList(run)).toBeVisible()
+  await expectHeaderQuiet(run)
 }
 async function collapseRunningPlan(run: RootRun): Promise<void> {
   await expect(processToggle(run)).toHaveAttribute('aria-expanded', 'true')
   await processToggle(run).click()
   await expectTaskProcess(run, 'running', false)
+  await expectHeaderSpinning(run)
 }
 async function begin(prompt: string): Promise<RootRun> {
   const before = chats.length
@@ -333,7 +348,7 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
     await expect.poll(() => current.seq).toBe(2)
     const run = { ...current }
     const list = taskList(run)
-    await expectTaskProcess(run, 'running', false)
+    await expectTaskProcess(run, 'running', true)
     const frame: EngineTodo[] = [
       { id: 'preview', kind: 'step', parentId: 'files', title: '图片预览', priority: 'medium', status: 'done', progressText: '核对原图', resultText: '刷新后仍可读' },
       { id: 'space', kind: 'goal', title: '工作区', priority: 'medium', status: 'done', resultText: '已合并重复请求' },
@@ -342,10 +357,17 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
     ]
     const update = () => publish({ todo: { todos: [...frame], runId: run.runId, turnId: run.turnId } })
     update()
+    await expect(processToggle(run)).toContainText('任务进度')
+    await expect(processToggle(run)).not.toContainText('正在验证发送')
+    await expectHeaderQuiet(run)
+    await page.mouse.move(10, 10)
+    await page.screenshot({ path: info.outputPath('running.png'), animations: 'disabled' })
+    await collapseRunningPlan(run)
     await expect(processToggle(run)).toContainText('正在验证发送')
     await expect(processToggle(run)).not.toContainText('2 项进行中')
     await page.mouse.move(10, 10)
-    await page.screenshot({ path: info.outputPath('running.png'), animations: 'disabled' })
+    await page.screenshot({ path: info.outputPath('running-collapsed.png'), animations: 'disabled' })
+    await processToggle(run).click()
     await openRunningPlan(run)
     const previewTool = { id: `${run.runId}-preview`, name: 'read_file', planStepId: 'preview' }
     publish({ toolCall: { ...previewTool, args: { path: 'preview.png' } } })
@@ -944,8 +966,10 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
     await expect(list.locator('[data-spin]')).toHaveCount(2)
     await expect(turn(run).locator('.work-message__reply-actions .turn-usage')).toHaveCount(0)
     transition('succeeded')
-    await expectTaskProcess(run, 'settled', true)
+    await expectTaskProcess(run, 'settled', false)
     await expect(processToggle(run)).toContainText('1 / 6 项目标完成 · 1 已取消')
+    await processToggle(run).click()
+    await expectTaskProcess(run, 'settled', true)
     await expect(rows).toHaveCount(6)
     await processToggle(run).click()
     await expectTaskProcess(run, 'settled', false)
