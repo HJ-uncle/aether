@@ -2,10 +2,6 @@ import { GoalRecords, type ActivityScope } from './GoalRecords'
 import { memo, useState, useMemo, type JSX } from 'react'
 import { t, useT } from '@renderer/core/i18n'
 import type { EngineTodo } from '@shared/ipc'
-import { Icon } from '@renderer/ui/icons'
-import { useSecondClock } from '@renderer/core/shared-second-clock'
-import { formatElapsedDuration } from './shared/usage'
-import { sessionActivityState, sessionActivitySummary } from './inline-activity-state'
 import './progress-panel.css'
 
 const LABEL_KEYS = {
@@ -16,7 +12,7 @@ const LABEL_KEYS = {
   unconfirmed: 'conversation.core.todo.status.unconfirmed'
 } as const
 
-function groupPlan(todos: EngineTodo[]) {
+function groupPlan(todos: EngineTodo[]): { roots: EngineTodo[]; children: Map<string, EngineTodo[]> } {
   // Resolve against this turn only. Missing parents stay visible as flat entries.
   const children = new Map<string, EngineTodo[]>()
   for (const todo of todos) if (todo.kind === 'goal') children.set(todo.id, [])
@@ -44,29 +40,45 @@ export function todoSummary(todos: EngineTodo[]): string {
     : t('conversation.core.todo.summary', { done, total: items.length })
 }
 
-function displayStatus({ status }: EngineTodo, running: boolean) {
+function displayStatus({ status }: EngineTodo, running: boolean): Status {
   return !running && (status === 'pending' || status === 'in_progress') ? 'unconfirmed' : status
 }
 
-function StatusIcon({ status, number }: { status: keyof typeof LABEL_KEYS; number?: number }) {
-  const icon = status === 'done' ? 'check' : status === 'cancelled' ? 'close' : undefined
-  return <span className="work-plan__icon" aria-hidden="true">
-    {icon ? <Icon name={icon} size={number ? 16 : 13} /> : number ?? <Icon name={status === 'in_progress' ? 'activity' : 'circle'} size={14} />}
+type Status = keyof typeof LABEL_KEYS
+
+export function StatusIcon({ status }: { status: Status }): JSX.Element {
+  return <span className="work-plan__icon" aria-hidden="true" data-kind={status}>
+    <svg viewBox="0 0 24 24" className={`work-plan__glyph${status === 'in_progress' ? ' work-plan__active' : ''}`}
+      fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+      {status === 'done' ? <><circle cx="12" cy="12" r="9" /><path d="m8 12 3 3 5-6" /></>
+        : status === 'in_progress' ? <><circle cx="12" cy="12" r="8.7" opacity=".26" /><path d="M12 3.3a8.7 8.7 0 0 1 8.1 11.8" strokeWidth="2.4" /></>
+        : status === 'cancelled' ? <path d="M6 6l12 12m0-12L6 18" />
+        : <circle cx="12" cy="12" r="7.9" strokeWidth="1.5" opacity=".83" />}
+    </svg>
   </span>
 }
 
-// Mount only for the active interval. Keep its origin across plan edits and
-// isolate the shared clock tick from the record tree and all other rows.
-function TaskElapsed({ updatedAt, active }: { updatedAt?: number; active: boolean }) {
-  const [start] = useState(() => {
-    const now = Date.now()
-    return updatedAt && updatedAt > 0 && updatedAt <= now ? updatedAt : now
-  })
-  const now = useSecondClock(active)
-  return <span className="work-plan__elapsed"> · {formatElapsedDuration(Math.max(0, now - start))}</span>
+function Arrow({ size }: { size: number }): JSX.Element {
+  return <svg className="work-plan__arrow" aria-hidden="true" viewBox="0 0 24 24" width={size} height={size}
+    fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="m9 5 7 7-7 7" /></svg>
 }
 
-function Notes({ todo }: { todo: EngineTodo }) {
+// Prefer the author's human-readable update. Don't turn a raw tool invocation,
+// a request to wait or a noun into a made-up progress report.
+function rowText(todo: EngineTodo, status: Status): string {
+  const title = todo.title.trim()
+  const note = (status === 'done' ? todo.resultText : status === 'in_progress' ? todo.progressText : '')?.trim()
+  const technical = /\b(?:wait_commands?|command_output|execute_cmd|read_file|write_file|plan_update|subagent_\w+)\b/i
+  if (note && !technical.test(note) && note.length <= 90 && !note.includes('\n')) return note
+  if (status !== 'in_progress') return technical.test(title) ? t(LABEL_KEYS[status]) : title
+  if (technical.test(title)) return t('conversation.core.todo.working')
+  if (/^(?:制作|生成|整理|挑选|检查|核对|处理|准备|汇总|分析|查找|调整|设计|绘制|编写|保存|导出|给.+配|为.+制作)/u.test(title)) {
+    return t('conversation.core.todo.doing', { title })
+  }
+  return title
+}
+
+function Notes({ todo }: { todo: EngineTodo }): JSX.Element {
   const translate = useT()
   const description = todo.description?.trim()
   return <>
@@ -76,10 +88,11 @@ function Notes({ todo }: { todo: EngineTodo }) {
   </>
 }
 
-const PlanRow = memo(function PlanRow({ todo, number, steps, running, scope }: {
+const PlanRow = memo(function PlanRow({ todo, layout, spin, steps, running, scope }: {
   scope?: ActivityScope
   todo: EngineTodo
-  number: number
+  layout: 'single' | 'track' | 'collect'
+  spin: boolean
   steps?: EngineTodo[]
   running: boolean
 }) {
@@ -87,49 +100,23 @@ const PlanRow = memo(function PlanRow({ todo, number, steps, running, scope }: {
   const [open, setOpen] = useState(false)
   const status = displayStatus(todo, running)
   const goalIds = useMemo(() => new Set([todo.id, ...(steps ?? []).map(step => step.id)]), [todo.id, steps])
-  const live = status === 'in_progress'
-  const activity = useMemo(() => {
-    if (!live || !scope) return null
-    const tools = scope.tools.filter(tool => {
-      if (tool.preparingArgs || tool.subagentDeletion || !tool.planStepId || !goalIds.has(tool.planStepId)) return false
-      const state = sessionActivityState(tool)
-      return state === 'running' || state === 'waiting'
-    })
-    return sessionActivitySummary(tools, scope.fileContext?.workspaceRoot)
-  }, [live, scope, goalIds])
-  const step = live ? steps?.find(item => item.status === 'in_progress') : undefined
-  const preview = activity ? [activity.label, activity.target].filter(Boolean).join(' · ')
-    : (status === 'done' ? todo.resultText : todo.progressText)?.trim()
-      || step?.progressText?.trim() || step?.title || todo.description?.trim()
-  return <li data-todo-id={todo.id} data-status={status}>
-    <details
-      open={open}
-      onToggle={event => {
-        const next = event.currentTarget.open
-        setOpen(prev => (prev === next ? prev : next))
-      }}
-    >
-      <summary
-        onClick={event => {
-          event.preventDefault()
-          setOpen(prev => !prev)
-        }}
-      >
-        <StatusIcon status={status} number={number} />
-        <span className="work-plan__copy">
-          <span>{todo.title}</span>
-          {preview && preview !== todo.title ? <small className="work-plan__preview" data-activity={activity ? true : undefined} aria-hidden={open && !activity || undefined}>
-            {live && <Icon name="activity" size={14} />}
-            <span>{preview}</span>
-          </small> : null}
-        </span>
-        <span className="work-plan__state">
-          {translate(LABEL_KEYS[status])}
-          {live && <TaskElapsed updatedAt={todo.updatedAt} active={scope?.active !== false} />}
-        </span>
-        <Icon name="chevron-right" size={13} className="work-plan__arrow" />
+  const title = rowText(todo, status)
+  const state = translate(LABEL_KEYS[status])
+  const Row = layout === 'single' ? 'div' : 'li'
+  const next = layout === 'track' && status === 'pending'
+  const singleAction = layout === 'single' ? translate(open ? 'conversation.core.todo.hideDetails' : 'conversation.core.todo.showDetails') : undefined
+  return <Row className="work-plan__row" data-todo-id={todo.id} data-status={status} data-spin={spin || undefined}>
+    <details open={open} onToggle={event => setOpen(event.currentTarget.open)}>
+      <summary aria-label={[title !== todo.title && todo.title, title, state, singleAction].filter(Boolean).join(' · ')}>
+        <StatusIcon status={status} />
+        {next && <span className="work-plan__next">{translate('conversation.core.todo.upNext')}</span>}
+        <span className={title !== todo.title ? 'work-plan__copy work-plan__preview' : 'work-plan__copy'}>{title}</span>
+        {(status === 'unconfirmed' || status === 'cancelled') && <span className="work-plan__state">{state}</span>}
+        {singleAction ? <span className="work-plan__more">{singleAction}<Arrow size={14} /></span>
+          : <Arrow size={layout === 'collect' || status === 'done' ? 13 : 14} />}
       </summary>
       <div className="work-plan__detail">
+        {title !== todo.title && <div>{todo.title}</div>}
         <Notes todo={todo} />
         {steps?.length ? <ol className="work-plan__steps" aria-label={translate('conversation.core.todo.stepsAria', { title: todo.title })}>
           {steps.map(step => {
@@ -141,23 +128,61 @@ const PlanRow = memo(function PlanRow({ todo, number, steps, running, scope }: {
             </li>
           })}
         </ol> : null}
-        {scope && <GoalRecords key={scope.sessionId + ':' + scope.runId} open={open} running={running} scope={scope} ids={goalIds} />}
+        {open && scope && <GoalRecords key={scope.sessionId + ':' + scope.runId} open={open} running={running} scope={scope} ids={goalIds} />}
+        <div className="work-plan__empty">{state}</div>
       </div>
     </details>
-  </li>
+  </Row>
 })
 
-export const TodoProgress = memo(function TodoProgress({ todos, running, scope }: {
+export const TodoProgress = memo(function TodoProgress({ todos, running, scope, paused = false }: {
+  paused?: boolean
   scope?: ActivityScope
   todos: EngineTodo[]
   running: boolean
 }): JSX.Element | null {
   const translate = useT()
   const { roots, children } = useMemo(() => groupPlan(todos), [todos])
+  const [showDone, setShowDone] = useState(false)
+  const [showNext, setShowNext] = useState(false)
   if (!roots.length) return null
-  return <section className="work-progress-panel" aria-label={translate('conversation.core.todo.taskList')}>
-    <ol className="work-progress-panel__todos">
-      {roots.map((todo, index) => <PlanRow scope={scope} key={todo.id} number={index + 1} todo={todo} steps={children.get(todo.id)} running={running} />)}
-    </ol>
+
+  const firstActive = running && !paused ? roots.find(todo => todo.status === 'in_progress') : undefined
+  const layout = roots.length === 1 ? 'single' : running && roots.length >= 5 ? 'collect' : 'track'
+  const row = (todo: EngineTodo): JSX.Element => <PlanRow key={todo.id} todo={todo} layout={layout} spin={todo === firstActive}
+    steps={children.get(todo.id)} running={running} scope={scope} />
+  let content: JSX.Element
+  if (layout === 'single') {
+    content = row(roots[0])
+  } else if (layout === 'track') {
+    content = <ol className="work-progress-panel__todos">{roots.map(row)}</ol>
+  } else {
+    // Keep simultaneous tasks visible. Never bury a cancelled item or active
+    // child in a collapsed group, even during a partial plan update.
+    const done: EngineTodo[] = [], current: EngineTodo[] = [], next: EngineTodo[] = []
+    for (const todo of roots) {
+      const activeChild = children.get(todo.id)?.some(step => step.status === 'in_progress')
+      if (!activeChild && todo.status === 'done') done.push(todo)
+      else if (!activeChild && todo.status === 'pending') next.push(todo)
+      else current.push(todo)
+    }
+    const group = (status: 'done' | 'pending', items: EngineTodo[], expanded: boolean, toggle: () => void): JSX.Element => (
+      <div className="work-plan__group" data-group={status}>
+        <button type="button" aria-expanded={expanded} onClick={toggle}>
+          <StatusIcon status={status} />
+          {translate(status === 'done' ? 'conversation.core.todo.finishedGroup' : 'conversation.core.todo.nextGroup', { count: items.length })}
+          <Arrow size={13} />
+        </button>
+        {expanded && <ol className="work-progress-panel__todos">{items.map(row)}</ol>}
+      </div>
+    )
+    content = <>
+      {done.length > 0 && group('done', done, showDone, () => setShowDone(value => !value))}
+      {current.length > 0 && <ul className="work-progress-panel__todos work-plan__bundle">{current.map(row)}</ul>}
+      {next.length > 0 && group('pending', next, showNext, () => setShowNext(value => !value))}
+    </>
+  }
+  return <section className={`work-progress-panel work-plan--${layout}`} aria-label={translate('conversation.core.todo.taskList')}>
+    {content}
   </section>
 })

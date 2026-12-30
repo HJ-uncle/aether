@@ -53,6 +53,10 @@ flowchart TD
 
 本机文件服务、原生浏览器、PTY、系统打开方式和 Office 解析仍属于桌面主进程。会话文件由 `core/workspace/fs-client.ts` 根据绑定目标路由；远端目录绝不当作同名本地路径访问。普通资源读取不能用过期 UI 路径提示隐式重新绑定会话。
 
+## UI 一致性
+
+新增或调整界面，先按 [UI 标准参考卡](../design-system/aether/UI-CARD.md) 选择现有组件，再查 [样式与令牌来源](../design-system/aether/MASTER.md)。同一种交互在不同页面应当有相同的样式和反馈；有差异时先检查共享组件和实际生效的 CSS，避免逐页覆盖。
+
 ## 主题令牌与 Monaco / xterm 取色
 
 界面配色以 `src/renderer/src/assets/tokens.css` 为准。`components.css`、`app.css` 用 `var(--令牌名)` 引用颜色，不写死色值。新增颜色先在令牌表中定义深色和浅色取值，再引用。改完检查两种外观下的引用是否有定义；没有回退值的未定义变量会使声明失效，选中高亮可能消失，类型检查和构建也未必报错。

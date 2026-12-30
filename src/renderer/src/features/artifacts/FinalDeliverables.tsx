@@ -28,6 +28,7 @@ import { useDocumentContextMenu, type DocumentMenuOptions } from '@renderer/core
 
 export interface FinalDeliverablesProps {
   result: FinalResult
+  taskResult?: boolean
   active?: boolean
   live?: boolean
   onOpenItem?: (result: FinalResult, item: FinalResultItem) => void
@@ -278,6 +279,7 @@ function UnifiedMediaGallery({ result, items, active, positions }: { result: Fin
 
 export function FinalDeliverables({
   result,
+  taskResult = false,
   active = true,
   live = false,
   onOpenItem,
@@ -309,12 +311,12 @@ export function FinalDeliverables({
           videoToolItems={videoToolItems} pendingVideoItems={pendingVideoItems} videoReferenceAspect={videoReferenceAspect} /> : null}
       </>}
       {files.map(item => <FinalDeliverable key={JSON.stringify([result.sessionId, result.runId, item.id, item.assetId])}
-        result={result} item={item} active={active} onOpenItem={onOpenItem} />)}
+        result={result} item={item} active={active} taskResult={taskResult} onOpenItem={onOpenItem} />)}
     </div>
   </section>
 }
 
-function FinalDeliverable({ result, item, active, onOpenItem }: { result: FinalResult; item: FinalResultItem; active: boolean; onOpenItem?: FinalDeliverablesProps['onOpenItem'] }): JSX.Element {
+function FinalDeliverable({ result, item, active, taskResult, onOpenItem }: { result: FinalResult; item: FinalResultItem; active: boolean; taskResult: boolean; onOpenItem?: FinalDeliverablesProps['onOpenItem'] }): JSX.Element {
   const t = useT()
   const image = item.kind === 'image'
   const canvas = useSessionCanvas()
@@ -373,7 +375,9 @@ function FinalDeliverable({ result, item, active, onOpenItem }: { result: FinalR
             onError={() => setFailedSource(src)} />
             : image && loading ? <Spinner size={18} /> : image ? <Icon name="image" size={24} /> : <FileGlyph name={finalResultPreviewFormat(item)} size={26} />}
         </span>
-        <div className="work-final-deliverable__name"><strong title={item.name}>{item.name}</strong>
+        <div className="work-final-deliverable__name">
+          {taskResult && !failure && <span className="work-plan__result-status">{t('conversation.core.todo.status.done')}</span>}
+          <strong title={item.name}>{item.name}</strong>
           {failure ? <div id={metadataId} className="work-final-deliverable__error" role="alert">
             <ErrorText message={failure} fallback={actionError ? t('artifacts.delivery.downloadFailed') : image ? t('artifacts.delivery.thumbnailUnavailable') : t('artifacts.delivery.fileUnavailable')} />
             {image && !actionError && current ? <button type="button" className="work-final-deliverable__retry" disabled={!active}

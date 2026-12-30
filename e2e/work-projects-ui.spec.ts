@@ -183,6 +183,21 @@ const server = createServer((request, response) => { void (async () => {
     const needle = caseSensitive ? queryText : queryText.toLowerCase()
     const allowUser = !roles || roles.includes('user')
     response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache' })
+    if (queryText === '姐' || queryText === '断点停滞' || queryText === '中途停止') {
+      const send = (name: string, data: unknown) => response.write(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`)
+      send('start', { totalSessions: 233 })
+      send('progress', { scannedSessions: 56, totalSessions: 233 })
+      if (queryText === '中途停止') return
+      if (!cursor || queryText === '断点停滞') {
+        send('done', { timedOut: true, truncated: true, hasMore: true, nextCursor: 'after-56' })
+      } else {
+        send('progress', { scannedSessions: 233, totalSessions: 233 })
+        send('hit', { sessionId: scope.at(-1)!.id, snippets: [{ text: '姐姐', matchRanges: [[0, 1]] }] })
+        send('done', { hasMore: false, timedOut: false, truncated: false })
+      }
+      response.end()
+      return
+    }
     response.write(`event: start\ndata: ${JSON.stringify({ searchId: 'fixture-search', totalSessions: scope.length })}\n\n`)
     let matchedSessions = 0
     for (let index = 0; index < scope.length; index++) {
@@ -1200,6 +1215,31 @@ test.describe.serial('Work 项目页', () => {
     await page.keyboard.insertText('特殊验收关键词')
     await expect(search()).toHaveValue('特殊验收关键词')
     await expect(projects().getByRole('region', { name: '对话内容搜索结果' })).toBeVisible()
+  })
+
+  test('对话内容搜索超时后自动续扫，停滞和手动停止不误报无结果', async () => {
+    contentSearchRequests.length = 0
+    const results = projects().getByRole('region', { name: '对话内容搜索结果', exact: true })
+    await search().fill('姐')
+    await expect(results.locator('.work-content-search__mark')).toHaveText('姐')
+    await expect(results).toContainText('233/233')
+    expect(contentSearchRequests.map(item => item.cursor)).toEqual([undefined, 'after-56'])
+    await search().fill('断点停滞')
+    await expect(results).toContainText('搜索超时')
+    await expect(results).not.toContainText('未找到匹配的对话内容')
+    await expect(results).not.toContainText('本页上限')
+    expect(contentSearchRequests.filter(item => item.query === '断点停滞')).toHaveLength(2)
+    await results.getByRole('button', { name: '继续扫描更多会话' }).click()
+    await expect.poll(() => contentSearchRequests.length).toBe(5)
+    await search().fill('中途停止')
+    await expect(results).toContainText('56/233')
+    await expect.poll(() => contentSearchRequests.at(-1)?.query).toBe('中途停止')
+    await results.getByRole('button', { name: '停止扫描' }).click()
+    await expect(results).toContainText('已停止搜索')
+    await expect(results).not.toContainText('未找到匹配的对话内容')
+    await expect(results.getByRole('button', { name: '重新搜索' })).toBeVisible()
+    await search().fill('确认无匹配项')
+    await expect(results).toContainText('未找到匹配的对话内容')
   })
 
   test('对话内容搜索通过主进程鉴权流式返回命中、随项目切换重搜并可直达会话', async () => {

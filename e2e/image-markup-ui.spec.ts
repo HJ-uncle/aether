@@ -3,7 +3,7 @@
  * and native attachment/reference dragging with persisted identities and offsets,
  * including distinct builtin Agent glyphs shared by the picker and inline chips,
  * and the shared color panel's preview/cancel ownership without changing the app theme.
- * Build first, then run with --config e2e/config/playwright.work-local-attachment-preview.config.ts (one window only). */
+ * Build first, then run with --config e2e/config/playwright.config.ts (one window only). */
 import { _electron as electron, expect, test, type ElectronApplication, type Locator, type Page, type TestInfo } from '@playwright/test'
 import { createServer } from 'node:http'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -20,6 +20,13 @@ const sessionId = 'work-image-markup', title = '图片标注真实像素验证',
 const workspaceRoot = '/remote/image-markup', userImagePath = `${ATTACHMENTS_DIRECTORY}/original-user-image.png`
 const duplicateImagePath = `${ATTACHMENTS_DIRECTORY}/duplicate-user-image.png`
 const markdownPath = 'images/markdown-original.png'
+const missingPath = 'images/not-found.png'
+const markdownReply = [
+  `![正文样图](${markdownPath})`,
+  `![缺失图片](${missingPath})`,
+  `[普通图片链接](${markdownPath})`,
+  '![外部图片](https://example.invalid/external.png)'
+].join('\n\n')
 const downloads: string[] = [], contentReads: string[] = []
 let downloadMode: 'binary' | 'missing-route' | 'denied' | 'missing-file' | 'stale-binding' = 'binary', showMarkdown = false
 const now = Date.now() - 10_000, imageWidth = 800, imageHeight = 600
@@ -60,7 +67,7 @@ function history(id: string): EngineHistoryRow[] {
           fileVersion: { path: render.path, expectedHash: `sha256:${'a'.repeat(64)}`,
             encoding: 'binary-or-non-utf8', lineEnding: 'none', utf8Bom: false } }), metadata: { ...metadata, success: true } }
     ]),
-    { id: run.assistantMessageId, role: 'assistant', content: showMarkdown ? `![正文样图](${markdownPath})` : '图片已准备好，可继续标注。', createdAt: now + 20, conversationId: run.turnId, metadata }
+    { id: run.assistantMessageId, role: 'assistant', content: showMarkdown ? markdownReply : '图片已准备好，可继续标注。', createdAt: now + 20, conversationId: run.turnId, metadata }
   ]
 }
 
@@ -68,6 +75,7 @@ const server = createServer((request, response) => { void (async () => {
   const url = new URL(request.url ?? '/', 'http://127.0.0.1'), path = url.pathname, owner = url.searchParams.get('sessionId') ?? ''
   response.setHeader('content-type', 'application/json')
   if (path.startsWith('/api/') && request.headers['x-aether-instance-token'] !== token) throw new Error(`Unauthenticated ${path}`)
+  if (path === '/api/v1/codegraph/activate' && request.method === 'POST') { response.end(envelope({ leaseRequired: false })); return }
   if (path === '/api/v1/workspace/upload' && request.method === 'POST') {
     const chunks: Buffer[] = []; for await (const chunk of request) chunks.push(Buffer.from(chunk))
     const form = await new Request('http://fixture/upload', { method: 'POST', headers: { 'content-type': String(request.headers['content-type']) },
@@ -89,6 +97,9 @@ const server = createServer((request, response) => { void (async () => {
   }
   if (path === '/api/v1/workspace/file/info' || path === '/api/v1/workspace/file/content') {
     const relative = (url.searchParams.get('path') ?? '').replace(`${workspaceRoot}/`, ''), file = files.get(relative)
+    if (relative === missingPath && owner === sessionId) {
+      response.writeHead(404).end(JSON.stringify({ code: 40400, message: 'File not found' })); return
+    }
     if (!file || owner !== sessionId) throw new Error(`Unexpected image read ${owner}/${relative}`)
     if (path.endsWith('/content')) {
       contentReads.push(relative)
@@ -137,12 +148,15 @@ const server = createServer((request, response) => { void (async () => {
 const editor = (): Locator => page.locator('.image-editor')
 const canvas = (): Locator => editor().locator('.image-editor__canvas')
 const work = (): Locator => page.locator('.work-view')
-const taskSeedKey = 'aether.e2e.image-markup.task-seed'
 
 async function seedTask(seed?: { text: string; mentions: Mention[]; attachments: ChatAttachment[]; sources?: ChatAttachment[] }): Promise<void> {
-  const state = JSON.stringify({ tasks: [{ id: sessionId, title, status: 'done', draft: seed?.text ?? '', mentions: seed?.mentions ?? [], createdAt: now,
-    updatedAt: now, workspacePath: workspaceRoot, modelId, attachments: seed?.attachments ?? [], sources: seed?.sources ?? [] }], activeTaskId: sessionId })
-  await page.evaluate(({ key, state }) => sessionStorage.setItem(key, state), { key: taskSeedKey, state })
+  const state = { tasks: [{ id: sessionId, title, status: 'done', draft: seed?.text ?? '', mentions: seed?.mentions ?? [], createdAt: now,
+    updatedAt: now, workspacePath: workspaceRoot, modelId, attachments: seed?.attachments ?? [], sources: seed?.sources ?? [] }], activeTaskId: sessionId }
+  await page.evaluate(({ key, state }) => {
+    localStorage.setItem(key, JSON.stringify(state))
+    if (window.aether?.storage?.set(key, state)) window.aether.storage.flush()
+    localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 50 }))
+  }, { key: storageKey, state })
   await page.reload(); await expect(work().getByRole('heading', { name: title, exact: true })).toBeVisible()
 }
 
@@ -378,14 +392,6 @@ test.describe.serial('图片标注与真实导出', () => {
     clipboardSnapshot = await app.evaluate(({ clipboard }) => ({ text: clipboard.readText(), html: clipboard.readHTML(), rtf: clipboard.readRTF(),
       image: clipboard.readImage().isEmpty() ? null : clipboard.readImage().toDataURL() }))
     await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
-    await page.addInitScript(({ seedKey, stateKey }) => {
-      if (window !== window.top) return
-      const state = sessionStorage.getItem(seedKey)
-      if (state === null) return
-      localStorage.setItem(stateKey, state)
-      localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 50 }))
-      sessionStorage.removeItem(seedKey)
-    }, { seedKey: taskSeedKey, stateKey: storageKey })
     const sources = await page.evaluate(({ width, height, tallWidth, tallHeight }) => {
       const makeImage = (corner: string, w = width, h = height): string => {
         const canvas = document.createElement('canvas'); canvas.width = w; canvas.height = h
@@ -794,11 +800,20 @@ test.describe.serial('图片标注与真实导出', () => {
 
   test('正文工作区图片只在放大时下载原图，只有缺少下载路由才兼容旧引擎', async () => {
     showMarkdown = true
+    const externalRequests: string[] = []
+    const externalUrl = 'https://example.invalid/external.png'
+    await page.route(externalUrl, route => { externalRequests.push(route.request().url()); return route.abort() })
     try {
       await seedTask()
       const button = work().getByRole('button', { name: '放大查看 正文样图', exact: true })
       const thumb = button.locator('img[data-image-quality="thumbnail"]')
       await expect(thumb).toHaveJSProperty('naturalWidth', 512)
+      const body = work().locator('.work-assistant-content .md').filter({ hasText: '外部图片' })
+      await expect(body.locator('a.md-image-link')).toHaveText('not-found.png')
+      await expect(body.locator('a.md-image-link')).toHaveAttribute('data-work-file-path', missingPath)
+      await expect(body.getByText('普通图片链接', { exact: true })).toBeVisible()
+      await expect(body.locator('.md-image-link--unavailable')).toHaveText('外部图片')
+      await expect(body.locator('img')).toHaveCount(1)
       expect(downloads.filter(path => path === markdownPath)).toHaveLength(0)
       for (const mode of ['binary', 'denied', 'missing-file', 'stale-binding', 'missing-route'] as const) {
         downloadMode = mode
@@ -819,7 +834,11 @@ test.describe.serial('图片标注与真实导出', () => {
         expect(contentReads.filter(path => path === markdownPath)).toHaveLength(beforeContent + (mode === 'missing-route' ? 1 : 0))
         await closeEditor()
       }
-    } finally { showMarkdown = false; downloadMode = 'binary' }
+      expect(externalRequests).toEqual([])
+    } finally {
+      showMarkdown = false; downloadMode = 'binary'
+      await page.unroute(externalUrl)
+    }
   })
 
   test('标注新版与同身份历史原图可同时引用，附件栏只保留新版且缩略图拖拽可撤销', async ({}, info) => {

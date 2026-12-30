@@ -73,6 +73,19 @@
   border: 0;
   border-radius: var(--radius-round);
 }
+.input-composer__stop-label { display: none; }
+@container input-composer (min-width: 420px) {
+  .work-conversation__footer[data-question-open] .input-composer__stop {
+    width: auto;
+    min-width: 82px;
+    padding-inline: 6px;
+    gap: 4px;
+    border-radius: var(--radius-pill);
+    font: 500 12px/1.5 var(--font-ui);
+    white-space: nowrap;
+  }
+  .work-conversation__footer[data-question-open] .input-composer__stop-label { display: inline; }
+}
 .input-composer__trailing > .input-composer__continue:hover:not(:disabled),
 .input-composer__trailing > .input-composer__stop:hover:not(:disabled),
 .input-composer__active-action > .input-composer__stop:hover:not(:disabled) { color: var(--bg-elevated); background: var(--fg-strong); }

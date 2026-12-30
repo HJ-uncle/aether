@@ -86,10 +86,13 @@ const TOOL_OUTPUT_RECOVERY_PROMPT = 'The previous model response reached its sin
 
 const EMPTY_OUTPUT_RECOVERY_PROMPT = 'The previous model response ended normally without a public answer or any tool call. Continue the same user task from the retained history and completed tool evidence. Provide the next necessary complete tool call or a concise public answer. Do not repeat completed work or replay tools that already executed. Task scope, permissions, model configuration and budgets remain unchanged.'
 
+const DROPPED_TOOL_CALL_RECOVERY_PROMPT = 'The previous model response ended with finishReason=tool_calls, but the provider delivered no tool call payload (typically because a single write/edit payload was too large or malformed and was dropped upstream). None of those tool calls executed. Continue the original user task by splitting large writes or edits into smaller single-file or chunked tool calls with compact self-contained arguments. Do not repeat already completed work. Task scope, tool permissions, workspace boundaries and budgets remain unchanged.'
+
 const STREAM_CONTINUATION_PROMPT = 'The previous model response stream was interrupted by a transient network error. Your partial text before the interruption has already been saved and shown to the user. Continue directly from the exact point where the response stopped without repeating already emitted text, or proceed with the next tool call if the explanation was complete.'
 
 const MAX_CONTEXT_RECOVERY_ATTEMPTS = 2
 const MAX_STREAM_INTERRUPT_RECOVERY_ATTEMPTS = 2
+const MAX_DROPPED_TOOL_CALL_RECOVERY_ATTEMPTS = 2
 
 const EXECUTION_CONTINUATION_PROMPT = 'The user explicitly resumed this same task after its previous execution ended. Continue from the retained conversation, partial output, task plan and confirmed tool results; do not restart the task or repeat text already emitted. This is execution control, not a new user request. Tools with confirmed successful receipts already ran: reuse their results. A tool with an interrupted or missing receipt may have performed some work; verify its actual file, command or external operation state before deciding whether to retry. Never execute an unfinished tool-argument fragment. Discover and reuse existing child sessions and completed results instead of recreating the team; resume only the children needed for the remaining work, and respect individually stopped children. Pending questions, approval decisions, workspace restrictions and current permissions remain in force. Finish and deliver the remaining work under the original requirements and any later user supplements.'
 
@@ -352,6 +355,14 @@ function isEmptyRecoverySegment(message: Message): boolean {
     && typeof content === 'string' && !content
 }
 
+function isDroppedToolCallRecoverySegment(message: Message): boolean {
+  const content = modelMessageContent(message)
+  return message.role === 'assistant' && message.metadata?.droppedToolCallRecovery === true
+    && message.metadata.partial === true && message.metadata.status === 'failed' && message.metadata.stopReason === 'empty_output'
+    && !message.toolCall && !message.toolCallId
+    && typeof content === 'string' && !content.trim()
+}
+
 function isPayloadTooLargeError(err: unknown): boolean {
   if (!err || typeof err !== 'object') return false
   if (err instanceof AnthropicStreamError) {
@@ -427,7 +438,7 @@ async function requestHistory(ctx: VisualRun, recoveryToolInRequest: boolean, pr
   // Expand compacted verbatim user messages & verified ask_user confirmations into
   // role-separated `user` messages for model visibility without mutating stored history.
   const expanded = expandRetainedContextMessages(
-    selected.filter(message => !isReasoningRecoverySegment(message) && !isEmptyRecoverySegment(message) && !isPayloadTooLargeImageMarker(message)),
+    selected.filter(message => !isReasoningRecoverySegment(message) && !isEmptyRecoverySegment(message) && !isDroppedToolCallRecoverySegment(message) && !isPayloadTooLargeImageMarker(message)),
   )
   const projected = projectReadonlyHistory(
     expanded,
@@ -1416,6 +1427,8 @@ export class ReActStrategy implements LoopStrategy {
     let reasoningOutputRecoveryIndex = 0
     let emptyOutputRecoveryUsed = false
     let pendingEmptyOutputRecovery = false
+    let droppedToolCallRecoveryAttempts = 0
+    let pendingDroppedToolCallRecovery = false
     let recoveryCallIdentity = false
     let emittedOutput = ''
     let readonlyHistoryPairs = 0
@@ -1791,6 +1804,7 @@ export class ReActStrategy implements LoopStrategy {
           outputToolRecovery ? TOOL_OUTPUT_RECOVERY_PROMPT : undefined,
           outputReasoningRecovery ? REASONING_OUTPUT_RECOVERY_PROMPT : undefined,
           pendingEmptyOutputRecovery ? EMPTY_OUTPUT_RECOVERY_PROMPT : undefined,
+          pendingDroppedToolCallRecovery ? DROPPED_TOOL_CALL_RECOVERY_PROMPT : undefined,
           pendingStreamContinuationNotice,
           pendingWindowHandoffNotice,
           iterationBudgetReminder,
@@ -2159,7 +2173,7 @@ export class ReActStrategy implements LoopStrategy {
             ctx.logger.warn({ err: err?.message }, 'Summarize model unavailable, falling back to main model')
           }
         }
-        const visible = (await childReview.projectForCompaction(ctx, source)).filter(m => !isReasoningRecoverySegment(m))
+        const visible = (await childReview.projectForCompaction(ctx, source)).filter(m => !isReasoningRecoverySegment(m) && !isDroppedToolCallRecoverySegment(m))
         const contextWindow = Math.min(effectiveBudget, summarizeWindow ?? Infinity)
         const outputLimit = unboundedRunBudget ? undefined : Math.min(4096, maxOutputTokens ?? 4096)
         const archiveAvailable = ctx.history.retainsArchive === true
@@ -2421,6 +2435,7 @@ export class ReActStrategy implements LoopStrategy {
           lastNotifiedReadonlyCollapsedPairs = readonlyHistoryPairs
         }
         pendingEmptyOutputRecovery = false
+        pendingDroppedToolCallRecovery = false
         pendingStreamContinuationNotice = undefined
         pendingWindowHandoffNotice = undefined
         childReview.recordRequest(messages)
@@ -2520,7 +2535,7 @@ export class ReActStrategy implements LoopStrategy {
       let reserveImageAnswerId = false
       const persistPartial = async (status: 'failed' | 'cancelled', stopReason: string,
         responseDiagnostics?: Record<string, unknown>, recoveryIndex?: number,
-        recoveryKind: 'tool' | 'reasoning' | 'empty' = 'tool', preserveAssistantId = false) => {
+        recoveryKind: 'tool' | 'reasoning' | 'empty' | 'dropped_tool_calls' = 'tool', preserveAssistantId = false) => {
         if (partialSaved || (!response.content && !response.reasoningContent && !responseDiagnostics
           && !promptUsageReported && !completionUsageReported && !toolCallsMap.size)) return
         // Recoverable segments need independent IDs; the final reply still owns
@@ -2543,6 +2558,7 @@ export class ReActStrategy implements LoopStrategy {
             ...(recoveryIndex !== undefined ? { recoveryIndex } : {}),
             ...(recoveryKind === 'reasoning' ? { outputReasoningRecovery: true }
               : recoveryKind === 'empty' ? { emptyOutputRecovery: true }
+              : recoveryKind === 'dropped_tool_calls' ? { droppedToolCallRecovery: true }
               : recoveryIndex !== undefined ? { outputToolRecovery: true } : {}),
             contextUsageEstimated: !promptUsageReported,
             contextUsageProvisional: promptUsageReported && !receivedTerminalChunk, requestInputTokenEstimate, rawRequestInputTokenEstimate,
@@ -3557,11 +3573,36 @@ export class ReActStrategy implements LoopStrategy {
             continue
           }
         }
+        const recoverDroppedToolCalls = streamCompleted && receivedTerminalChunk && response.finishReason === 'tool_calls'
+          && !receivedOutputLimitTerminal && !ctx.signal?.aborted && !finalizationReason
+          && iteration + 1 < maxIterations && droppedToolCallRecoveryAttempts < MAX_DROPPED_TOOL_CALL_RECOVERY_ATTEMPTS
+          && toolCallsMap.size === 0 && !String(response.content).trim()
+        if (recoverDroppedToolCalls) {
+          droppedToolCallRecoveryAttempts++
+          try {
+            await persistPartial('failed', 'empty_output', responseDiagnostics, droppedToolCallRecoveryAttempts, 'dropped_tool_calls')
+          } catch (error) {
+            ctx.logger.error({ err: error }, 'Failed to persist dropped tool-call recovery evidence')
+            await ctx.runObserver?.onOutcome?.({ status: 'failed', stopReason: 'runtime_error', partialOutput: emittedOutput || undefined,
+              error: { code: 'PERSISTENCE_ERROR', message: 'Dropped tool-call response could not be persisted; no recovery request was sent', retryable: false } })
+            return
+          }
+          pendingDroppedToolCallRecovery = true
+          recoveryCallIdentity = true
+          finalTextPrefix = ''
+          deferredTextPrefix = ''
+          yield `\x00__usage__${JSON.stringify({ ...cumulativeUsage, ...contextSnapshot() })}`
+          ctx.logger.warn({ rootRunId: ctx.rootRunId, iteration, attempt: droppedToolCallRecoveryAttempts, completionTokens },
+            'Provider ended with finishReason=tool_calls but delivered zero tool calls; regenerating with smaller-batch guidance')
+          continue
+        }
         await persistPartial('failed', 'empty_output', responseDiagnostics)
         yield `\x00__usage__${JSON.stringify({ ...cumulativeUsage, ...contextSnapshot() })}`
-        const message = response.reasoningContent?.trim()
-          ? '模型仅返回了思考内容，未收到最终回答（EMPTY_OUTPUT）。请检查模型服务后重试。'
-          : '未收到模型的最终回答或工具调用（EMPTY_OUTPUT）。模型服务可能返回了空内容，或响应未被正确解析；请检查模型服务后重试。'
+        const message = response.finishReason === 'tool_calls'
+          ? '模型声明了工具调用但未下发任何工具参数（EMPTY_OUTPUT），通常因单次写入或编辑内容过大被模型服务丢弃。请将修改拆分为更小批次后重试。'
+          : response.reasoningContent?.trim()
+            ? '模型仅返回了思考内容，未收到最终回答（EMPTY_OUTPUT）。请检查模型服务后重试。'
+            : '未收到模型的最终回答或工具调用（EMPTY_OUTPUT）。模型服务可能返回了空内容，或响应未被正确解析；请检查模型服务后重试。'
         await ctx.runObserver?.onOutcome?.({ status: 'failed', stopReason: 'empty_output', partialOutput: emittedOutput || undefined,
           error: { code: 'EMPTY_OUTPUT', message, retryable: false } })
         return

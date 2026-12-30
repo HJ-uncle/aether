@@ -23,7 +23,7 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import { assertCompressionContext, tryEnterCompressionCommit, withSessionHistoryLock, withSessionHistoryCompression, awaitCompressionSummary } from './serialization.js'
 import { createInterface } from 'node:readline'
-import type { AgentContext, CompactionArchiveEvidence, ConversationArchive, ConversationConditionalAppend, ConversationHistory, ConversationToolCallAnchor, HistorySearchOptions, HistorySearchResult, ConversationHistoryReadOptions, Message } from '../../core/agent-context/types.js'
+import type { AgentContext, CompactionArchiveEvidence, ConversationArchive, ConversationArchivePage, ConversationConditionalAppend, ConversationHistory, ConversationToolCallAnchor, HistorySearchOptions, HistorySearchResult, ConversationHistoryReadOptions, Message } from '../../core/agent-context/types.js'
 import { estimateTokens } from '../../core/utils/tokens.js'
 import { estimateModelHistoryTokens, estimateModelMessageTokens } from '../../core/utils/model-context.js'
 import { toolResultTextLength } from '../../core/utils/multimodal-context.js'
@@ -41,6 +41,7 @@ import { registerJSONLHistory, canonicalJSONLMessage, jsonlHistoryEpoch, type JS
 import { readJSONLBytes } from './jsonl-byte-reader.js'
 import { normalizeProviderReasoning } from './model-input-content.js'
 import { HistoryBlobStore } from './history-blobs.js'
+import { hydrateSearchRow } from './search-document.js'
 import type { VisualReceipt } from '../../core/agent-loop/visual-receipt.js'
 import { advanceVisualStatements, assertLive, visualEpoch, visualGeneration, visualStale, withVisualGuard, type VisualGuard } from './visual-epoch.js'
 import { VISUAL_LIMIT, type VisualWrite, joinVisualWrite, appendJSONLVisual, clearJSONLVisual, readJSONLVisual, visualKey, visualLine, visualScope } from './visual-log.js'
@@ -259,11 +260,14 @@ function truncateFilter(cuts: Array<{ ordinal: number; afterSeq: number }>): (se
   }
 }
 
-function scopedJsonlRow(line: string, ctx: Ctx): JsonlRow | undefined {
+function scopedJsonlRow(line: string, ctx: Ctx, strict = false): JsonlRow | undefined {
   try {
     const row = JSON.parse(line) as JsonlRow | null
     return row && row.tenantId === ctx.tenantId && row.sessionId === ctx.sessionId ? row : undefined
-  } catch { return undefined }
+  } catch (error) {
+    if (strict) throw error
+    return undefined
+  }
 }
 
 async function* forwardScopedRows(handle: Awaited<ReturnType<typeof fs.promises.open>>, size: number, ctx: Ctx, startOffset = 0) {
@@ -1303,7 +1307,7 @@ export class JSONLConversationHistory implements ConversationHistory {
    * rows so they never consume the model context; this method is for an
    * explicit user archive view only.
    */
-  async getArchive(ctx: Ctx, page?: { offset: number; limit: number }): Promise<ConversationArchive> {
+  async getArchive(ctx: Ctx, page?: ConversationArchivePage): Promise<ConversationArchive> {
     if (page) return this.getArchivePage(ctx, page)
     // Trigger lazy migration and use the same cache/clear semantics as the
     // normal read path before opening the transcript directly.
@@ -1394,7 +1398,7 @@ export class JSONLConversationHistory implements ConversationHistory {
   }
 
   /** Materialize only the requested page, including on a cold/restarted reader. */
-  private async getArchivePage(ctx: Ctx, page: { offset: number; limit: number }): Promise<ConversationArchive> {
+  private async getArchivePage(ctx: Ctx, page: ConversationArchivePage): Promise<ConversationArchive> {
     if (!Number.isSafeInteger(page.offset) || page.offset < 0 || !Number.isSafeInteger(page.limit) || page.limit < 1) throw new Error('Invalid archive page')
     const file = this.filePath(ctx)
     let archiveHandle: Awaited<ReturnType<typeof fs.promises.open>> | undefined
@@ -1422,7 +1426,8 @@ export class JSONLConversationHistory implements ConversationHistory {
         try {
           for await (const line of lines) {
             if (!line.trim()) continue
-            const row = scopedJsonlRow(line, ctx)
+            // An incomplete read must never become a trusted search snapshot.
+            const row = scopedJsonlRow(line, ctx, page.searchTextOnly)
             if (!row) continue
             yield { row, ordinal: ordinal++ }
           }
@@ -1430,22 +1435,32 @@ export class JSONLConversationHistory implements ConversationHistory {
       }
       const updates = new Map<string, JsonlRow>(), deleted = new Set<string>(), deletedTurns = new Set<string>()
       const originalSequences = new Map<string, number>()
+      // Content search needs neither tool bodies nor edits to excluded messages.
+      const selectedIds = page.roles ? new Set<string>() : undefined
+      // Search consumes the entire projection. Reuse its first pass for ordinary files;
+      // keep bounded two-pass paging for large transcripts and display requests.
+      const retained: Array<{ row: JsonlRow; ordinal: number }> | undefined =
+        page.searchTextOnly && size <= 32 * 1024 * 1024 ? [] : undefined
       const truncations: Array<{ ordinal: number; afterSeq: number }> = []
       const summaries: Array<{ ordinal: number; dbSeq: number; floor: number; hasSummary: boolean; retainedUuids?: string[] }> = []
       let clearAfter = -1, latestSummary: JsonlRow | undefined, previousMessageSeq = -1
       for await (const { row, ordinal } of rows()) {
         if (row.payload && ['user', 'assistant', 'tool', 'system'].includes(row.type)) {
           originalSequences.set(row.uuid, row.dbSeq)
+          if (page.roles?.some(role => role === row.type)) selectedIds?.add(row.uuid)
+          retained?.push({ row, ordinal })
           previousMessageSeq = Math.max(previousMessageSeq, row.dbSeq)
         }
-        if (row.type === 'update' && row.targetUuid) collectUpdate(updates, this.blobs.hydrate(row))
-        else if (row.type === 'tombstone') {
+        if (row.type === 'update' && row.targetUuid && (!selectedIds || selectedIds.has(row.targetUuid))) {
+          collectUpdate(updates, page.searchTextOnly ? hydrateSearchRow(this.blobs, row, ctx.tenantId) : this.blobs.hydrate(row))
+        } else if (row.type === 'tombstone') {
           previousMessageSeq = Math.max(previousMessageSeq, row.dbSeq ?? -1)
           if (row.scope === 'clear') { clearAfter = Math.max(clearAfter, ordinal); summaries.length = 0 }
           if (row.scope === 'truncate' && typeof row.afterSeq === 'number') truncations.push({ ordinal, afterSeq: row.afterSeq })
           if (row.scope === 'message' && row.targetUuid) deleted.add(row.targetUuid)
           if (row.scope === 'conversation' && row.conversationId) deletedTurns.add(row.conversationId)
         } else if (row.type === 'summary' && ordinal > clearAfter) {
+          retained?.push({ row, ordinal })
           summaries.push({ ordinal, dbSeq: row.dbSeq, hasSummary: Boolean(row.summary), retainedUuids: row.retainedUuids, floor: typeof row.leafSeq === 'number' ? row.leafSeq
             : row.leafUuid && originalSequences.has(row.leafUuid) ? originalSequences.get(row.leafUuid)! : previousMessageSeq })
         }
@@ -1458,13 +1473,15 @@ export class JSONLConversationHistory implements ConversationHistory {
       const summaryFloor = selectedSummary?.floor ?? -1
       const messages: Message[] = []
       let totalMessageCount = 0, currentMessageCount = selectedSummary?.hasSummary ? 1 : 0
-      for await (const { row, ordinal } of rows()) {
+      for await (const { row, ordinal } of retained ?? rows()) {
         if (ordinal === selectedSummary?.ordinal && row.type === 'summary') latestSummary = row
         if (!row.payload || !['user', 'assistant', 'tool', 'system'].includes(row.type)) continue
         if (ordinal <= clearAfter || isTruncated(row.dbSeq, ordinal) || deleted.has(row.uuid) || row.conversationId && deletedTurns.has(row.conversationId)) continue
         if (row.dbSeq > summaryFloor || selectedSummary?.retainedUuids?.includes(row.uuid)) currentMessageCount++
+        if (selectedIds && !selectedIds.has(row.uuid)) continue
         if (totalMessageCount >= page.offset && messages.length < page.limit) {
-          const message = this.rowToMessage(row), update = updates.get(row.uuid)
+          const message = this.rowToMessage(page.searchTextOnly ? hydrateSearchRow(this.blobs, row, ctx.tenantId) : row)
+          const update = updates.get(row.uuid)
           if (update) applyUpdate(message, update, true)
           messages.push(message)
         }

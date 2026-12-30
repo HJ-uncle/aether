@@ -348,6 +348,21 @@
   font-weight: 500;
   line-height: 1.45;
 }
+.work-image-notice {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-block: 8px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--fg-strong);
+  overflow-wrap: anywhere;
+}
+.work-image-notice details { color: var(--fg-muted); }
+.work-image-notice summary { cursor: pointer; }
+.work-image-notice details[open] { flex-basis: 100%; }
+.work-image-notice details[open] > div { max-height: 12em; overflow: auto; white-space: pre-wrap; }
 .work-image-batch__status {
   color: inherit;
   user-select: none;

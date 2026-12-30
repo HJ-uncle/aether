@@ -69,6 +69,7 @@ function twoSecondWav(): Buffer {
     file.writeInt16LE(Math.round(5000 * Math.sin(2 * Math.PI * 440 * i / sampleRate)), 44 + 2 * i)
   return file
 }
+let imageHistory: EngineFileChange | undefined
 const server = createServer((request, response) => { void (async () => {
   const url = new URL(request.url ?? '/', 'http://127.0.0.1'), path = url.pathname, id = url.searchParams.get('sessionId') ?? '', owned = id === sessionId
   response.setHeader('content-type', 'application/json')
@@ -79,6 +80,10 @@ const server = createServer((request, response) => { void (async () => {
   if (request.method === 'POST' && path === '/api/v1/codegraph/activate') { response.end(envelope({})); return }
   if (request.method !== 'GET' && !['/api/v1/workspace/bind', '/api/v1/chat/admission/receipt'].includes(path)) {
     mutations.push(`${request.method} ${path}`); throw new Error(`Unexpected mutation ${path}`)
+  }
+  if (imageHistory && path === `/api/v1/changes/${imageHistory.id}`) {
+    if (!owned || url.searchParams.get('preview') !== 'both') throw new Error(`Unexpected preview ${url}`)
+    response.end(envelope(imageHistory)); return
   }
   if (path === `/api/v1/changes/${commandHtml.id}`) {
     if (!owned || !changes.includes(commandHtml)) throw new Error(`Unexpected change read ${path}`)
@@ -195,8 +200,10 @@ test.beforeAll(async () => {
   await app.evaluate(({ BrowserWindow }) => { const window = BrowserWindow.getAllWindows()[0]; window.setContentSize(1600, 1000); window.show(); window.focus() })
   await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
   await page.evaluate(({ key, sessionId, title, modelId, now }) => {
-    localStorage.setItem(key, JSON.stringify({ tasks: [{ id: sessionId, title, status: 'done', draft: '', createdAt: now, updatedAt: now,
-      workspacePath: null, modelId, attachments: [], sources: [] }], activeTaskId: sessionId }))
+    const state = { tasks: [{ id: sessionId, title, status: 'done', draft: '', createdAt: now, updatedAt: now,
+      workspacePath: null, modelId, attachments: [], sources: [] }], activeTaskId: sessionId }
+    if (!window.aether.storage.set(key, state)) throw new Error('Could not seed the isolated preview session')
+    window.aether.storage.flush()
     localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 35 }))
   }, { key: 'aether.work.state.v1:' + encodeURIComponent(engineStorageKey({ mode: 'remote', baseUrl: origin })), sessionId, title, modelId, now })
   await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
@@ -694,6 +701,38 @@ test('已删除的文档显示删除状态，历史页不提供无效预览入�
     await expect(detail().getByRole('button', { name: '预览当前文件', exact: true })).toHaveCount(0)
     expect(reads).toHaveLength(count)
   } finally { changes.splice(changes.findIndex(change => change.id === 'deleted-document'), 1) }
+})
+
+test('成果图片修改记录只展示真实前后版本，不以当前文件替代', async () => {
+  const name = '版本.png'
+  const pngs = await page.evaluate(() => [64, 96, 128].map(width => {
+    const canvas = document.createElement('canvas')
+    canvas.width = width; canvas.height = 64
+    canvas.getContext('2d')!.fillRect(0, 0, width, 64)
+    return canvas.toDataURL('image/png').split(',')[1]
+  }))
+  const [before, after, current] = pngs.map(base64 => ({ base64, size: Buffer.from(base64, 'base64').length }))
+  const hash = (value: string) => `sha256:${createHash('sha256').update(Buffer.from(value, 'base64')).digest('hex')}`
+  const record: EngineFileChange = { id: 'image-versions', sessionId, runId: run.runId, turnId: run.turnId,
+    path: `${workspace}/${name}`, kind: 'write', oldContent: null, newContent: null, isNew: false,
+    oldHash: hash(before.base64), newHash: hash(after.base64), truncated: true, status: 'pending', createdAt: now + 900 }
+  imageHistory = { ...record, snapshotPreview: { before, after } }
+  changes.push(record)
+  formatFiles.set(name, Buffer.from(current.base64, 'base64'))
+  try {
+    await artifacts().getByRole('button', { name: '刷新', exact: true }).click()
+    await selectFile(name)
+    await expect(detail().locator('.preview__image')).toHaveJSProperty('naturalWidth', 128)
+    const count = reads.length
+    await chooseScope('修改记录')
+    await expect(detail().locator('[data-side="before"] img')).toHaveJSProperty('naturalWidth', 64)
+    await expect(detail().locator('[data-side="after"] img')).toHaveJSProperty('naturalWidth', 96)
+    expect(reads).toHaveLength(count)
+    await chooseScope('当前内容')
+    await expect(detail().locator('.preview__image')).toHaveJSProperty('naturalWidth', 128)
+  } finally {
+    changes.splice(changes.indexOf(record), 1); formatFiles.delete(name); imageHistory = undefined
+  }
 })
 
 test('成果图片首帧即适配，切换和重开不跳变，仍可手动缩放', async () => {

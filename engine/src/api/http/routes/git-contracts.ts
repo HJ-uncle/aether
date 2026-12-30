@@ -1,3 +1,4 @@
+import { isUtf8 } from 'node:buffer'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
@@ -48,17 +49,42 @@ async function version(run: GitRun, workspace: GitWorkspace, spec: string): Prom
   try { return { exists: true, content: await run(workspace, ['show', spec]) } }
   catch (error) { if (missingObject(error)) return { exists: false, content: '' }; throw error }
 }
-async function readWorktreeFile(absolute: string): Promise<{ exists: boolean; content: string }> {
-  try { return { exists: true, content: await fs.readFile(absolute, 'utf8') } }
-  catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; return { exists: false, content: '' } }
+type GitStream = (cwd: GitWorkspace, args: string[], consume: (chunk: Buffer) => void) => Promise<void>
+
+// Never convert a blob to UTF-8 before deciding whether it is a text file.
+async function readBlob(stream: GitStream, repo: GitWorkspace, spec: string): Promise<Buffer> {
+  const chunks: Buffer[] = []
+  await stream(repo, ['cat-file', 'blob', spec], chunk => { chunks.push(chunk) })
+  return Buffer.concat(chunks)
+}
+function isBinary(bytes: Buffer): boolean {
+  return bytes.includes(0) || !isUtf8(bytes) || bytes.subarray(0, 5).toString() === '%PDF-'
+}
+function snapshot(bytes: Buffer) {
+  return { size: bytes.length, base64: bytes.toString('base64') }
+}
+export async function readCommitSnapshot(stream: GitStream, workspace: GitWorkspace, hash: string, file: string) {
+  const scoped = await rootFile(workspace, file)
+  const bytes = await readBlob(stream, scoped.repo, `${hash}:${scoped.file}`)
+  return isBinary(bytes) ? { success: true, content: '', snapshot: snapshot(bytes) } : { success: true, content: bytes.toString() }
+}
+async function blobVersion(stream: GitStream, repo: GitWorkspace, spec: string): Promise<Buffer | null> {
+  try { return await readBlob(stream, repo, spec) }
+  catch (error) { if (missingObject(error)) return null; throw error }
+}
+async function readWorktreeFile(absolute: string): Promise<Buffer | null> {
+  try {
+    if ((await fs.stat(absolute)).size > 16 * 1024 * 1024) throw new Error('文件超过 Git 差异预览上限（16 MiB），请在文件中打开')
+    return await fs.readFile(absolute)
+  } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; return null }
 }
 async function indexVersionOrFallback(
-  run: GitRun,
+  stream: GitStream,
   workspace: GitWorkspace,
   file: string,
-  fallback: () => Promise<{ exists: boolean; content: string }>,
-): Promise<{ exists: boolean; content: string }> {
-  try { return await version(run, workspace, `:0:${file}`) }
+  fallback: () => Promise<Buffer | null>,
+): Promise<Buffer | null> {
+  try { return await blobVersion(stream, workspace, `:0:${file}`) }
   catch (error) { if (isUnmergedStageZeroError(error)) return fallback(); throw error }
 }
 async function rootFile(workspace: GitWorkspace, file: string): Promise<{ repo: GitWorkspace; file: string; absolute: string }> {
@@ -76,30 +102,32 @@ export async function diffPatch(run: GitRun, workspace: GitWorkspace, file: stri
   const raw = await run(scoped.repo, args)
   return { raw, parsed: parsePatch(raw), repo: scoped.repo }
 }
-export async function readDiff(run: GitRun, workspace: GitWorkspace, file: string, staged: boolean, base?: string, includeContent = true) {
+export async function readDiff(run: GitRun, workspace: GitWorkspace, file: string, staged: boolean, base: string | undefined, includeContent: boolean, stream: GitStream) {
   const scoped = await rootFile(workspace, file)
   const patch = await diffPatch(run, workspace, file, staged, base)
   const old = includeContent
     ? staged || base === 'head'
-      ? await version(run, scoped.repo, `HEAD:${scoped.file}`)
-      : await indexVersionOrFallback(run, scoped.repo, scoped.file, async () => {
-        const head = await version(run, scoped.repo, `HEAD:${scoped.file}`)
-        return head.exists ? head : version(run, scoped.repo, `:2:${scoped.file}`)
+      ? await blobVersion(stream, scoped.repo, `HEAD:${scoped.file}`)
+      : await indexVersionOrFallback(stream, scoped.repo, scoped.file, async () => {
+        const head = await blobVersion(stream, scoped.repo, `HEAD:${scoped.file}`)
+        return head ?? blobVersion(stream, scoped.repo, `:2:${scoped.file}`)
       })
-    : { exists: true, content: '' }
+    : Buffer.alloc(0)
   const next = staged
-    ? await indexVersionOrFallback(run, scoped.repo, scoped.file, () => readWorktreeFile(scoped.absolute))
+    ? await indexVersionOrFallback(stream, scoped.repo, scoped.file, () => readWorktreeFile(scoped.absolute))
     : await readWorktreeFile(scoped.absolute)
-  const binary = patch.raw.includes('Binary files ') || old.content.includes('\0') || next.content.includes('\0')
-  const newContentHash = next.exists && !binary ? `sha256:${createHash('sha256').update(next.content, 'utf8').digest('hex')}` : undefined
+  const binary = /^Binary files /m.test(patch.raw) || !!old && isBinary(old) || !!next && isBinary(next)
+  const newContentHash = next && !binary ? `sha256:${createHash('sha256').update(next).digest('hex')}` : undefined
   return {
     success: true,
     diff: {
       path: file,
-      changeType: !old.exists ? 'added' : !next.exists ? 'deleted' : 'modified',
+      changeType: !old ? 'added' : !next ? 'deleted' : 'modified',
       binary,
-      oldContent: includeContent ? old.content : '',
-      newContent: includeContent ? next.content : '',
+      oldContent: includeContent && !binary && old ? old.toString() : '',
+      newContent: includeContent && !binary && next ? next.toString() : '',
+      before: includeContent && binary && old ? snapshot(old) : undefined,
+      after: includeContent && binary && next ? snapshot(next) : undefined,
       newContentHash,
       hunks: binary ? [] : patch.parsed.hunks.map(item => item.hunk),
     },

@@ -2,6 +2,7 @@ import type { ChatMessage } from '@renderer/core/engine/useChat'
 import type { TurnUsageInfo } from './ConversationUsage'
 import { sessionMessageRunning } from '../tool-presentation'
 import { sumUsage } from './usage'
+import { sessionExecutionTiming } from './session-duration'
 
 /** Work groups durable turns by conversation identity, so aggregate the whole
  * group once instead of summing smaller groups and charging a child twice. */
@@ -9,10 +10,14 @@ export function summarizeTurnUsage(messages: ChatMessage[], finalAssistant?: Cha
   const assistants = messages.filter(message => message.role === 'assistant')
   if (!assistants.length) return undefined
   const total = sumUsage(messages)
+  // A resumed answer can span several attempts separated by long idle gaps.
+  const timing = assistants.some(message => message.run?.previousExecutionIntervals?.length)
+    ? sessionExecutionTiming(messages) : undefined
   const askedAt = messages.find(message => message.role === 'user' && !message.collaborationOrigin && !message.rootFollowup)?.createdAt
     ?? messages.find(message => message.rootFollowup)?.createdAt ?? assistants[0].createdAt
   if (total.total <= 0 && total.unknownSubagents === 0) {
     return finalAssistant ? {
+      timing,
       tokens: 0,
       summary: total.summary,
       askedAt,
@@ -31,6 +36,7 @@ export function summarizeTurnUsage(messages: ChatMessage[], finalAssistant?: Cha
   const endedAt = ends.length ? Math.max(...ends) : undefined
   const streaming = assistants.some(message => message.status === 'streaming' || message.status === 'waiting')
   return {
+    timing,
     tokens: total.total,
     summary: total.summary,
     askedAt,

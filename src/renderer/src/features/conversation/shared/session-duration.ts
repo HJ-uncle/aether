@@ -41,7 +41,12 @@ export function sessionExecutionTiming(messages: readonly ChatMessage[]): Sessio
     }
     timing.intervals.push({ start, ...(active ? {} : { end }) })
   }
-  for (const run of roots.values()) add(run.startedAt, run.finishedAt, activeRoot(run))
+  for (const run of roots.values()) {
+    if (Array.isArray(run.previousExecutionIntervals)) {
+      for (const span of run.previousExecutionIntervals) add(span?.startedAt, span?.finishedAt, false)
+    }
+    add(run.startedAt, run.finishedAt, activeRoot(run))
+  }
   const rootIds = new Set([...roots.values()].map(run => run.runId))
   for (const message of messages) {
     if (message.role !== 'assistant' || message.run || message.runId && rootIds.has(message.runId)) continue

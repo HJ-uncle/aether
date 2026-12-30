@@ -1,6 +1,8 @@
 # Aether 当前设计实现
 
-源码核对日期：2026-11-17。本文记录当前默认界面的设计令牌与组件接线，不另建一套覆盖产品的样式规则。实现的唯一令牌来源是 [tokens.css](../../src/renderer/src/assets/tokens.css)，工程约定见 [AGENTS.md](../../AGENTS.md)。修改视觉实现后，应同步本说明；不能用旧模板中的色值、字体或页面规则覆盖源码。
+**先看 [UI 标准参考卡 · 实机样例与验收](UI-CARD.md)**，查底层实现再看本页。设置分组与行内提示统一从 [SettingsGroup.tsx](../../src/renderer/src/features/settings/SettingsGroup.tsx) 引入；导航与正文布局见 [settings-pages.css](../../src/renderer/src/features/settings/settings-pages.css)。
+
+基础快照核对日期：2026-11-17。本文记录当前默认界面的设计令牌与组件接线，不另建一套覆盖产品的样式规则。实现的唯一令牌来源是 [tokens.css](../../src/renderer/src/assets/tokens.css)，工程约定见 [AGENTS.md](../../AGENTS.md)。修改视觉实现后，应同步本说明；不能用旧模板中的色值、字体或页面规则覆盖源码。
 
 ## 界面方向与层级
 
@@ -65,7 +67,7 @@
 
 刷新等明确动作可只显示图标，但必须保留可访问名称及必要提示。加载状态由独立 Spinner 表达，不能把按钮整体旋转当作唯一反馈。按钮禁用、运行中和操作成功／失败由真实状态驱动。
 
-焦点使用 `--focus-ring`：当前为 3px、由强调色混合派生；通过 `:focus-visible` 提供键盘反馈。复合输入由一层外壳绘制焦点环，避免框中框；Monaco 和 xterm 使用自身焦点反馈，不再叠加通用表单环。
+焦点使用 `--focus-ring`：宽度取 `--focus-ring-w`（当前 1px），颜色由强调色混合派生；通过 `:focus-visible` 提供键盘反馈。复合输入由一层外壳绘制焦点环，避免框中框；Monaco 和 xterm 使用自身焦点反馈，不再叠加通用表单环。
 
 菜单、弹窗、选择器和命令面板复用 [ui](../../src/renderer/src/ui/) 的 overlay 与 portal 机制。按当前上下文管理焦点、关闭与层级，避免动画关闭期间仍拦截下一次输入。
 

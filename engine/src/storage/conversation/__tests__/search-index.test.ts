@@ -326,6 +326,32 @@ describe('hybrid search', () => {
     expect(hits[0].snippets[1].matchRanges).toEqual([[7, 13], [18, 24]])
   })
 
+  it('reuses only searchable text across queries and refreshes changed or deleted sessions', async () => {
+    const sessionId = 'hybrid-text-revision'
+    const file = trackedSession(sessionId)
+    const history = new JSONLConversationHistory()
+    const archive = vi.spyOn(history, 'getArchive')
+    const search = (query: string, roles: Message['role'][] = ['user', 'assistant']) => runHybrid(history, input(query, { sessionIds: [sessionId], roles }))
+    await append(history, sessionId, { id: 'a', role: 'user', content: '姐姐', modelInputContent: 'hidden phrase' })
+    await append(history, sessionId, { id: 'b', role: 'assistant', content: 'answer', metadata: { turnId: 't1', rootRunId: 'r1' } })
+    await append(history, sessionId, { id: 'c', role: 'tool', content: 'tool phrase', toolCallId: 'tool' })
+    expect((await search('姐', ['user'])).hits[0].snippets[0].messageId).toBe('a')
+    expect((await search('answer', ['assistant'])).hits[0].snippets[0]).toMatchObject({ messageId: 'b', turnId: 't1', runId: 'r1' })
+    expect((await search('phrase')).hits).toEqual([])
+    expect(archive).toHaveBeenCalledTimes(1)
+    expect((await search('tool phrase', ['tool'])).hits[0].snippets[0].messageId).toBe('c')
+    await append(history, sessionId, { id: 'd', role: 'user', content: 'new phrase' })
+    expect((await search('new phrase')).hits[0].snippets[0].messageId).toBe('d')
+    const before = fs.readFileSync(file, 'utf8')
+    fs.writeFileSync(file, before.replace('姐姐', '妹妹'))
+    const changed = new Date(Date.now() + 2000)
+    fs.utimesSync(file, changed, changed)
+    expect((await search('姐')).hits).toEqual([])
+    expect((await search('妹')).hits).toHaveLength(1)
+    await history.clear({ tenantId, sessionId })
+    expect((await search('妹')).hits).toEqual([])
+  })
+
   it('flags partial_read and reports incompleteSessions when archive read fails', async () => {
     const sessionId = 'hybrid-partial'
     const history = new JSONLConversationHistory()

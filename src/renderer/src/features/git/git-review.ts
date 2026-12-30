@@ -103,16 +103,16 @@ export async function loadGitBranchCompareDiff(
   const code = file.code.toUpperCase().charAt(0)
   const added = code === 'A'
   const deleted = code === 'D'
-  const read = async (revision: string, targetPath: string): Promise<string> => {
+  const read = async (revision: string, targetPath: string) => {
     const result = await client.gitShowCommitFile(revision, targetPath)
     if (!result.success) {
       throw new Error(result.error || t('git.review.readRevisionFailed', { revision: revision.slice(0, 8) }))
     }
     if (typeof result.content !== 'string') throw new Error(t('git.review.compareContentMissing'))
-    return result.content
+    return { content: result.content, snapshot: result.snapshot }
   }
-  const oldContent = added ? '' : await read(mergeBase, file.oldPath || file.path)
-  const newContent = deleted ? '' : await read('HEAD', file.path)
+  const { content: oldContent, snapshot: before } = added ? { content: '' } : await read(mergeBase, file.oldPath || file.path)
+  const { content: newContent, snapshot: after } = deleted ? { content: '' } : await read('HEAD', file.path)
   return {
     path: file.path,
     oldPath: file.oldPath,
@@ -125,7 +125,9 @@ export async function loadGitBranchCompareDiff(
           : code === 'C'
             ? 'copied'
             : 'modified',
-    binary: file.binary || oldContent.includes('\0') || newContent.includes('\0'),
+    before,
+    after,
+    binary: Boolean(before || after) || file.binary || oldContent.includes('\0') || newContent.includes('\0'),
     oldContent,
     newContent,
     hunks: []

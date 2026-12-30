@@ -9,6 +9,7 @@ import * as database from '../../../../storage/sqlite/db.js'
 import { ChangeStore, type FileChange, type NetFileChange } from '../../../../storage/changes/index.js'
 import { hashFileContent, readFileVersionSync, withFileLocks } from '../../../../shared/file-version.js'
 import { changeRoutes } from '../changes.js'
+import { snapshotFromBytes } from '../../../../tools/file/change-recorder.js'
 
 let db: Client
 let app: FastifyInstance
@@ -33,6 +34,7 @@ afterEach(async () => {
   await app.close()
   db.close()
   vi.restoreAllMocks()
+  vi.unstubAllEnvs()
   if (path.dirname(fixture) !== path.resolve('.e2e-tmp') || !path.basename(fixture).startsWith('changes-net-')) throw new Error('Unsafe fixture cleanup')
   fs.rmSync(fixture, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
 })
@@ -59,6 +61,51 @@ async function net(query = ''): Promise<NetFileChange[]> {
 async function keep(ids: string[], sessionId: string | undefined = session) {
   return (await app.inject({ method: 'POST', url: '/changes/keep-many', payload: { sessionId, ids } })).json()
 }
+
+describe('on-demand change previews', () => {
+  it('reads only requested verified snapshots in the owning session, never the current file', async () => {
+    vi.stubEnv('DATA_DIR', path.join(fixture, 'data'))
+    const file = path.join(fixture, 'image.png')
+    const before = Buffer.from([137, 80, 78, 71, 0, 1]), after = Buffer.from([137, 80, 78, 71, 0, 2])
+    const old = snapshotFromBytes(file, before), next = snapshotFromBytes(file, after)
+    const input = { sessionId: session, path: file, kind: 'write' as const, oldContent: null, newContent: null,
+      oldHash: old.oldHash, newHash: next.oldHash, oldSnapshotRef: old.snapshotRef, newSnapshotRef: next.snapshotRef, truncated: true }
+    const change = await store.record(tenant, input)
+    fs.writeFileSync(file, 'newer content')
+    const url = `/changes/${change.id}?sessionId=${session}`
+    expect((await app.inject(url)).json().data).not.toHaveProperty('snapshotPreview')
+    expect((await app.inject(`/changes?sessionId=${session}&initialDisplay=1`)).json().data[0]).not.toHaveProperty('snapshotPreview')
+    expect((await app.inject(`${url}&preview=other`)).statusCode).toBe(400)
+    expect((await app.inject(`${url}-other&preview=both`)).statusCode).toBe(404)
+    const foreign = await store.record('other', input)
+    expect((await app.inject(`/changes/${foreign.id}?sessionId=${session}&preview=both`)).statusCode).toBe(404)
+    const read = async (side: string) => (await app.inject(`${url}&preview=${side}`)).json().data.snapshotPreview
+    const expected = { before: { base64: before.toString('base64'), size: before.length }, after: { base64: after.toString('base64'), size: after.length } }
+    expect(await read('both')).toEqual(expected)
+    expect(await read('before')).toEqual({ before: expected.before })
+    expect(await read('after')).toEqual({ after: expected.after })
+    const root = path.join(fixture, 'change-snapshots')
+    fs.writeFileSync(path.join(root, old.snapshotRef!), after)
+    expect(await read('both')).toEqual({ after: expected.after })
+    fs.unlinkSync(path.join(root, next.snapshotRef!))
+    expect(await read('both')).toEqual({})
+  })
+
+  it('previews the existing side of a create/delete and rejects snapshots above 16 MiB', async () => {
+    vi.stubEnv('DATA_DIR', path.join(fixture, 'data'))
+    const file = path.join(fixture, 'image.svg')
+    const svg = '<svg>历史</svg>'
+    const created = await mutate(file, svg), removed = await mutate(file, null)
+    const preview = async (id: string) => (await app.inject(`/changes/${id}?sessionId=${session}&preview=both`)).json().data.snapshotPreview
+    const bytes = { base64: Buffer.from(svg).toString('base64'), size: Buffer.byteLength(svg) }
+    expect(await preview(created.id)).toEqual({ after: bytes })
+    expect(await preview(removed.id)).toEqual({ before: bytes })
+    const large = snapshotFromBytes(file, Buffer.alloc(16 * 1024 * 1024 + 1))
+    const change = await store.record(tenant, { sessionId: session, path: file, kind: 'write', oldContent: null, newContent: null,
+      oldHash: 'missing', newHash: large.oldHash, newSnapshotRef: large.snapshotRef, truncated: true })
+    expect(await preview(change.id)).toEqual({})
+  })
+})
 
 describe('pending changes represent final byte differences', () => {
   it('does not assign a multi-turn net change to only its last turn or root run', async () => {

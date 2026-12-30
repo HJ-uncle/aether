@@ -192,6 +192,8 @@
   "canvas.detail.tokenTitleMedia": "Session usage may include estimates and does not represent a single media asset.",
   "canvas.detail.partialTokens": " (partial)",
   "canvas.detail.references": "References",
+  "canvas.detail.locateReference": "Locate on canvas: {name}",
+  "canvas.detail.placeReference": "Add to canvas: {name}",
   "canvas.detail.referenceSessionOriginal": "{name} · Session original",
   "canvas.detail.unused": "None",
   "canvas.detail.operation": "Operation",

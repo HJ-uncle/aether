@@ -1277,23 +1277,32 @@ export class OpenAIAdapter implements LLMAdapter {
           : undefined
         if (backfilledCalls) signatureBackfill.clear()
 
-        if (text.content || reasoningContent || delta.tool_calls || backfilledCalls) {
-          yield {
-            content: text.content,
-            reasoningContent,
-            toolCalls: backfilledCalls ?? (preserveThoughtSignatures && delta.tool_calls ? delta.tool_calls.map((tc: any) => ({
+        const currentCalls = delta.tool_calls
+          ? (preserveThoughtSignatures
+            ? delta.tool_calls.map((tc: any) => ({
               id: tc.id,
               // 某些第三方 GPT 兼容 API 返回不完整 chunk，tc.function 可能是 undefined
               name: tc.function?.name,
               args: tc.function?.arguments, // string delta（流式增量字符串）
               index: tc.index ?? 0,
               thoughtSignature: readThoughtSignature(tc) ?? turnThoughtSignature,
-            })).filter((tc: any) => tc.name !== undefined || tc.id !== undefined || tc.args !== undefined || tc.thoughtSignature !== undefined) : delta.tool_calls?.map((tc: any) => ({
+            })).filter((tc: any) => tc.name !== undefined || tc.id !== undefined || tc.args !== undefined || tc.thoughtSignature !== undefined)
+            : delta.tool_calls.map((tc: any) => ({
               id: tc.id,
               name: tc.function?.name,
               args: tc.function?.arguments,
               index: tc.index ?? 0,
-            })).filter((tc: any) => tc.name !== undefined || tc.id !== undefined || tc.args !== undefined)),
+            })).filter((tc: any) => tc.name !== undefined || tc.id !== undefined || tc.args !== undefined))
+          : undefined
+        const mergedCalls = backfilledCalls && currentCalls?.length
+          ? [...backfilledCalls, ...currentCalls]
+          : (backfilledCalls ?? currentCalls)
+
+        if (text.content || reasoningContent || delta.tool_calls || backfilledCalls) {
+          yield {
+            content: text.content,
+            reasoningContent,
+            toolCalls: mergedCalls,
             done: false,
             model: manualModel ?? String(params.model),
           }

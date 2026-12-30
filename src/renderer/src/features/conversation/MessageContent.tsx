@@ -2,9 +2,10 @@ import { getSubagentRuns, subscribeSubagents } from '@renderer/core/engine/subag
 import { useT } from '@renderer/core/i18n'
 import { requestSessionSubagent } from '../collaboration/subagent-navigation'
 import { memo, useSyncExternalStore, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type MouseEvent, type KeyboardEvent, type ReactNode } from 'react'
-import { TodoProgress, todoSummary } from './TodoProgress'
+import { StatusIcon, TodoProgress, todoSummary } from './TodoProgress'
 import type { EngineFileChange, EngineTodo } from '@shared/ipc'
 import type { FinalResult } from '@shared/final-result'
+import { isOfficeDocument } from '../artifacts/final-result-preview-format'
 import { deliveryFallbackCandidates } from '@shared/delivery-fallback-contract'
 import type { ChatAttachment, ChatMessage } from '@renderer/core/engine/useChat'
 import { getMessageBody } from '@renderer/core/engine/client'
@@ -357,22 +358,19 @@ export const MessageContent = memo(function MessageContent({
   }
   const hasRecords = executionSegments.some(item => item.kind !== 'thinking' || thinkingOpen)
   const plan = !showAllContent && todos?.length ? todos : undefined
-  const planToolStats = useMemo(() => {
-    if (!plan || !processTools.length) return { assigned: 0, unassigned: processTools.length }
-    const ids = new Set(plan.map(item => item.id))
-    let assigned = 0
-    for (const tool of processTools) {
-      if (tool.planStepId && ids.has(tool.planStepId)) assigned += 1
-    }
-    return { assigned, unassigned: processTools.length - assigned }
-  }, [plan, processTools])
-  const showDirectProcessPanel = hasRecords && (!plan || planToolStats.assigned === 0)
-  const showFallbackProcessPanel = hasRecords && Boolean(plan) && planToolStats.assigned > 0 && (planToolStats.unassigned > 0 || Boolean(revealTool))
+  const showDirectProcessPanel = hasRecords && !plan
+  const [showRecords, setRecordsOpen] = useRevealOpen(revealTool
+    ? { messageId: message.id, key: `${revealTool.toolId}:${revealTool.revision}`, temporary: false }
+    : followupTarget)
+  const waitingForInput = Boolean(plan && turnRunning && (stage?.phase === 'waiting' || message.run?.status === 'waiting'))
+  const allDone = !turnRunning && plan?.every(item => item.status === 'done')
+  const resultCard = plan && message.run?.status === 'succeeded' && deliveryResult?.items.length === 1 &&
+    isOfficeDocument(deliveryResult.items[0])
   const processWindow = onLoadProcess ? message.processWindow : undefined
   const stepCount = processWindow?.total ?? processTools.length
   const hasProcess = hasRecords || Boolean(plan) || Boolean(processWindow)
   // Live turns show activity inline. The separate transcript keeps its own disclosure.
-  const inlineProcess = turnRunning && !showAllContent
+  const inlineProcess = turnRunning && !showAllContent && !waitingForInput
   const showProcessToggle = hasProcess && !inlineProcess
   const [fileSummaryOpen, setFileSummaryOpen] = useState(false)
   const subagentTools = useMemo(
@@ -458,7 +456,12 @@ export const MessageContent = memo(function MessageContent({
     }),
     [effectiveFileChanges, processTools, sessionId, fileContext.receiptParentSessionId]
   )
-  const hasReplyContent = presentation.some(segment => segment.kind === 'answer' || segment.kind === 'content')
+  // Insert the result above a short answer without reparenting the streaming
+  // Markdown node. Longer replies and interleaved tools keep their reading order.
+  const reply = presentation.filter(segment => showAllContent || segment.kind !== 'process')
+  const resultNote = resultCard && reply.length === 1 && reply[0].kind === 'answer' &&
+    reply[0].text.length <= 160 && !reply[0].text.includes('\n') ? reply[0] : undefined
+  const hasReplyContent = !resultNote && reply.some(segment => segment.kind === 'answer' || segment.kind === 'content')
   // Image and plan inspections keep the same manual choice across run phases.
   const hasImageStep = processTools.some(tool =>
     tool.name === 'generate_image' || tool.name === 'generate_video' || tool.name === 'generate_audio' || tool.name === 'generate_music' || tool.name === 'transcribe_audio'
@@ -466,7 +469,7 @@ export const MessageContent = memo(function MessageContent({
   const imageOutcome = hasImageStep ? imageProcessOutcome(processTools, message.run?.assistantMessageId === message.id ? message.run.imageBatch : undefined) : undefined
   const processScope = `${getEngineSource()}:${sessionId}:${processKey ?? message.id}`
   const processPhase = turnRunning ? 'running' : 'settled'
-  const processSections = !showAllContent && hasRecords
+  const processSections = !showAllContent && hasRecords && (!plan || showRecords)
     ? sessionProcessSections(executionSegments, fileContext.sessionId, fileContext.receiptParentSessionId, extraChangesByToolId)
     : []
   const visibleProcessSections = processSections.filter(item =>
@@ -484,7 +487,7 @@ export const MessageContent = memo(function MessageContent({
     ? { ...rawSingleSection, fileChangeCount: turnFileChanges.totalFiles }
     : rawSingleSection
   const panelKey = processWindow ? `${processScope}:${processPhase}:${processWindow.start}` : `${processScope}:${processPhase}`
-  const [processMemory, setProcessOpen] = useCollapseMemory(`work-message:${processScope}:${hasImageStep ? 'image-process' : plan ? 'plan-process' : processPhase}`)
+  const [processMemory, setProcessOpen] = useCollapseMemory(`work-message:${processScope}:${waitingForInput ? 'plan-waiting' : hasImageStep ? 'image-process' : plan ? 'plan-process' : processPhase}`)
   // Hydrating deferred reasoning can prepend a thinking row. Its key must
   // not reset the disclosure just opened by the user or its scroll position.
   const standaloneKey = singleSection?.segments.find(item => item.kind === 'tool' || item.kind === 'tools' || item.kind === 'collaboration')?.key ?? singleSection?.key
@@ -515,7 +518,9 @@ export const MessageContent = memo(function MessageContent({
     && hasProcess
     && (Boolean(singleSection) || (processOpen && !processWindow && showDirectProcessPanel))
     && hasRunningProcessSection(processSections, thinkingOpen)
+  const hasCurrentTask = plan?.some(item => item.status === 'in_progress')
   const showTailProcessing = showProcessing && turnRunning && !message.error && !hasActiveImageBatch && !hasRunningProcessIndicator
+    && (!hasCurrentTask || stage?.phase === 'retrying' || stage?.phase === 'stopping')
   const processId = `work-process-${useId().replace(/:/g, '')}`
   const article = useRef<HTMLElement>(null)
   const processBar = useRef<HTMLDivElement>(null)
@@ -618,6 +623,43 @@ export const MessageContent = memo(function MessageContent({
   ) : null
   const showOuterProcessBar = !singleSection && (showProcessToggle || turnFileChanges.totalFiles > 0)
   const singleSectionLatestItemKey = latestItemKeyForSection(singleSection)
+  const processHeader = showOuterProcessBar ? <div ref={processBar} className="work-message__process-bar" data-expanded={showProcessToggle && processOpen ? 'true' : undefined}>
+    {fileSummaryPopover}
+    {showProcessToggle ? <button
+      type="button"
+      className="work-message__process-toggle"
+      aria-expanded={processOpen}
+      aria-controls={processId}
+      aria-label={processOpen ? t('conversation.core.message.collapseProcessAria') : t('conversation.core.message.expandProcessAria')}
+      onClick={toggleProcess}
+    >
+      {turnFileChanges.totalFiles > 0 && !plan && stepCount > 0 ? (
+        <span className="work-message__process-stat">{t('conversation.core.message.totalSteps', { count: stepCount })}</span>
+      ) : <>
+        {plan && (waitingForInput || message.run?.status === 'failed') ? <span>{t('conversation.core.todo.viewProgress')}</span> : plan ? <>
+          {allDone && <StatusIcon status="done" />}
+          <span aria-live="polite">{allDone && !plan.some(item => item.kind === 'step')
+            ? t('conversation.core.todo.finishedGroup', { count: plan.length }) : todoSummary(plan)}</span>
+        </> : <>
+          <span>{t('conversation.core.message.processLabel')}</span>
+          {stepCount ? <small>{t('conversation.core.message.stepsCount', { count: stepCount })}</small> : null}
+        </>}
+      </>}
+      {!processOpen && imageOutcome ? <small>{imageOutcome}</small> : null}
+      <Icon className="work-message__process-chevron" name="chevron-right" size={12} />
+    </button> : null}
+    {processWindow && onLoadProcess && processOpen && !showAllContent ? (
+      <ProcessPager key={processScope} window={processWindow} active={active} load={onLoadProcess} />
+    ) : null}
+    {!processWindow && showProcessToggle && processOpen && showDirectProcessPanel && !showAllContent ? <div className="work-message__process-navigation" role="group" aria-label={t('conversation.core.processSection.navAria')}>
+      {(['first', 'latest'] as const).map(direction => <button key={direction} type="button" className="work-message__process-jump"
+        aria-label={direction === 'first' ? t('conversation.core.processSection.jumpFirst') : t('conversation.core.processSection.jumpLatest')} title={direction === 'first' ? t('conversation.core.processSection.jumpFirst') : t('conversation.core.processSection.jumpLatest')}
+        onClick={() => {
+          const viewport = article.current?.querySelector<HTMLElement>('.work-message__process-viewport')
+          if (viewport) { viewport.dispatchEvent(new Event(`work-process-${direction}`)); viewport.focus({ preventScroll: true }) }
+        }}><Icon name={direction === 'first' ? 'chevron-double-up' : 'chevron-double-down'} size={15} /></button>)}
+    </div> : null}
+  </div> : null
   return (
     <article
       ref={article}
@@ -625,6 +667,7 @@ export const MessageContent = memo(function MessageContent({
       tabIndex={message.role === 'assistant' ? -1 : undefined}
       aria-label={peer ? t('conversation.core.message.peerHandoffAria') : message.role === 'user' ? t('conversation.core.message.userMessageAria') : t('conversation.core.message.aiReplyAria')}
       data-message-id={message.id}
+      data-task-plan={plan ? turnRunning ? 'running' : 'settled' : undefined}
       data-process-expanded={hasProcess && effectiveProcessOpen ? 'true' : undefined}
       data-process-view={message.role === 'assistant' && !showAllContent ? 'focused' : undefined}
       onClickCapture={onFileLink}
@@ -641,37 +684,7 @@ export const MessageContent = memo(function MessageContent({
         </SessionUserMessageBody>
       ) : (
         <>
-          {showOuterProcessBar ? <div ref={processBar} className="work-message__process-bar" data-expanded={showProcessToggle && processOpen ? 'true' : undefined}>
-            {fileSummaryPopover}
-            {showProcessToggle ? <button
-              type="button"
-              className="work-message__process-toggle"
-              aria-expanded={processOpen}
-              aria-controls={processId}
-              aria-label={processOpen ? t('conversation.core.message.collapseProcessAria') : t('conversation.core.message.expandProcessAria')}
-              onClick={toggleProcess}
-            >
-              {turnFileChanges.totalFiles > 0 && !plan && stepCount > 0 ? (
-                <span className="work-message__process-stat">{t('conversation.core.message.totalSteps', { count: stepCount })}</span>
-              ) : <>
-                <span>{t('conversation.core.message.processLabel')}</span>
-                {plan ? <small aria-live="polite">{todoSummary(plan)}</small> : stepCount ? <small>{t('conversation.core.message.stepsCount', { count: stepCount })}</small> : null}
-              </>}
-              {!processOpen && imageOutcome ? <small>{imageOutcome}</small> : null}
-              <Icon className="work-message__process-chevron" name="chevron-right" size={12} />
-            </button> : null}
-            {processWindow && onLoadProcess && processOpen && !showAllContent ? (
-              <ProcessPager key={processScope} window={processWindow} active={active} load={onLoadProcess} />
-            ) : null}
-            {!processWindow && showProcessToggle && processOpen && showDirectProcessPanel && !showAllContent ? <div className="work-message__process-navigation" role="group" aria-label={t('conversation.core.processSection.navAria')}>
-              {(['first', 'latest'] as const).map(direction => <button key={direction} type="button" className="work-message__process-jump"
-                aria-label={direction === 'first' ? t('conversation.core.processSection.jumpFirst') : t('conversation.core.processSection.jumpLatest')} title={direction === 'first' ? t('conversation.core.processSection.jumpFirst') : t('conversation.core.processSection.jumpLatest')}
-                onClick={() => {
-                  const viewport = article.current?.querySelector<HTMLElement>('.work-message__process-viewport')
-                  if (viewport) { viewport.dispatchEvent(new Event(`work-process-${direction}`)); viewport.focus({ preventScroll: true }) }
-                }}><Icon name={direction === 'first' ? 'chevron-double-up' : 'chevron-double-down'} size={15} /></button>)}
-            </div> : null}
-          </div> : null}
+          {!plan && processHeader}
           <div id={processId} className="work-message__timeline" onPointerDownCapture={preserveCollaborationLayout}
             onFocusCapture={preserveCollaborationLayout} onKeyDownCapture={preserveCollaborationLayout}>
             {/* Search measures the range in this commit. A zero-height entrance
@@ -704,30 +717,33 @@ export const MessageContent = memo(function MessageContent({
                 <MotionPresence className="work-message__process" show={processOpen}
                   style={revealedProcess ? { gridTemplateRows: '1fr', transition: 'none' } : undefined}>
                   <div className="work-process-stack">
+                    {plan ? <TodoProgress key={processScope} todos={plan} running={turnRunning} scope={goalScope} paused={waitingForInput} /> : null}
                     {showDirectProcessPanel ? (
                       <ProcessPanel running={turnRunning} memoryKey={panelKey}>
                         {renderProcess({ kind: 'process', key: processScope, segments: executionSegments }, processSections)}
                       </ProcessPanel>
-                    ) : showFallbackProcessPanel ? (
-                      <details className="work-plan__raw-records" open={Boolean(revealTool) || undefined}>
+                    ) : plan && (hasRecords || usage) ? (
+                      <details className="work-plan__raw-records" open={showRecords}
+                        onToggle={event => setRecordsOpen(event.currentTarget.open)}>
                         <summary className="work-plan__raw-summary">
                           <Icon name="chevron-right" size={12} className="work-plan__arrow" />
-                          <span>{t('conversation.core.message.otherExecutionRecords')}</span>
-                          {planToolStats.unassigned ? <small>{t('conversation.core.message.stepsCount', { count: planToolStats.unassigned })}</small> : null}
+                          <span>{t('conversation.core.todo.records')}</span>
                         </summary>
-                        <ProcessPanel running={turnRunning} memoryKey={panelKey}>
+                        {showRecords && usage}
+                        {showRecords && hasRecords && <ProcessPanel running={turnRunning} memoryKey={panelKey}>
                           {renderProcess({ kind: 'process', key: processScope, segments: executionSegments }, processSections)}
-                        </ProcessPanel>
+                        </ProcessPanel>}
                       </details>
                     ) : null}
-                    {plan ? <TodoProgress todos={plan} running={turnRunning} scope={goalScope} /> : null}
                   </div>
                 </MotionPresence>
               )
             ) : null}
-            {!showAllContent && hasProcess && hasReplyContent ? <hr className="work-message__process-divider" /> : null}
+            {!showAllContent && hasProcess && hasReplyContent && (!plan || processOpen) ? <hr className="work-message__process-divider" /> : null}
             {active && onFileLink && deliveryCandidates.length > 0 ? <DeliveryOriginalFiles sessionId={sessionId} workspaceRoot={originalRoot} candidates={deliveryCandidates} /> : null}
-            {presentation.filter(segment => showAllContent || segment.kind !== 'process').map(segment => segment.kind === 'tool' ? (
+            <div className={resultNote ? 'work-plan__result' : 'work-message__segments'}>
+            {resultNote && <>{children}{processHeader}</>}
+            {reply.map(segment => segment.kind === 'tool' ? (
               <ToolActivity key={segment.key} tool={segment.tool} fileContext={fileContext} onOpenChange={onOpenChange}
                 revealRevision={revealTool?.toolId === segment.tool.id ? revealTool.revision : undefined} turnRunning={turnRunning} active={active} readOnly={readOnly} />
             ) : segment.kind === 'collaboration' ? (
@@ -741,10 +757,12 @@ export const MessageContent = memo(function MessageContent({
                 {renderProcess(segment)}
               </MotionPresence>
             ))}
+            </div>
           </div>
           {showTailProcessing ? (() => {
-            const text = stage ? stageText(stage) : thinking ? t('conversation.core.timeline.thinking') : t('conversation.core.processSection.processing')
-            const title = stage?.phase === 'tool' && stage.fullTarget ? `${stage.label} · ${stage.fullTarget}` : text
+            const simple = plan && (stage?.phase === 'tool' || stage?.phase === 'waiting_children' || stage?.phase === 'processing')
+            const text = simple ? t('conversation.core.todo.working') : stage ? stageText(stage) : thinking ? t('conversation.core.timeline.thinking') : t('conversation.core.processSection.processing')
+            const title = !simple && stage?.phase === 'tool' && stage.fullTarget ? `${stage.label} · ${stage.fullTarget}` : text
             return (
               <div className="work-message__processing" role="status">
                 <Spinner size={13} variant="bars" />
@@ -754,10 +772,10 @@ export const MessageContent = memo(function MessageContent({
           })() : null}
         </>
       )}
-      {children}
+      {!resultNote && (resultCard ? <div className="work-plan__result">{children}{processHeader}</div> : <>{children}{plan && processHeader}</>)}
       {active ? <ExtensionSlot location="message.inline" context={extensionContext} /> : null}
-      {message.role === 'assistant' && (usage || canCopy || (!readOnly && replyActions) || assistantMenuButton) ? <div className="work-message__reply-actions">
-        {usage}
+      {message.role === 'assistant' && ((!plan && usage) || canCopy || (!readOnly && replyActions) || assistantMenuButton) ? <div className="work-message__reply-actions">
+        {!plan && usage}
         {canCopy || (!readOnly && replyActions) || assistantMenuButton ? <div className="work-message__reply-controls" data-menu-open={pluginMenu ? 'true' : undefined} role="group" aria-label={t('conversation.core.message.replyActionsAria')}>
           {canCopy ? <button type="button" className="message__action" aria-label={copied ? t('conversation.core.message.copiedReplyAria') : t('conversation.core.message.copyReply')} title={copied ? t('conversation.core.message.copied') : t('conversation.core.message.copyReply')}
             onClick={() => { void writeClipboardText(answerText).then(() => setCopied(true), error => toast.error(error instanceof Error ? error.message : String(error))) }}>

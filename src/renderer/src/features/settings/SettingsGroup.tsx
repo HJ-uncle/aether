@@ -1,5 +1,7 @@
 import { useEffect, useRef, type JSX, type ReactNode } from 'react'
+import { InlineNotice, type InlineNoticeProps } from '@renderer/ui/InlineNotice'
 import { GlassSurface } from '@renderer/ui/ui-primitives'
+import './settings-notice.css'
 
 /**
  * 设置页 UI 原语（macOS HIG 分组列表）
@@ -96,6 +98,25 @@ export function SettingsContent({
 }): JSX.Element {
   return (
     <div className={`sg__row sg__row--content${className ? ` ${className}` : ''}`}>{children}</div>
+  )
+}
+
+/** 紧接所属设置行，提示不是另一个可配置项。 */
+export function SettingsNotice({
+  heading,
+  children,
+  ...props
+}: Pick<InlineNoticeProps, 'children' | 'actions' | 'onDismiss' | 'role' | 'aria-label'> & {
+  tone?: 'info' | 'success'
+  heading?: string
+}): JSX.Element {
+  return (
+    <SettingsContent className="sg__notice-row">
+      <InlineNotice className="sg__notice" icon="info" {...props}>
+        {heading && <strong className="sg__notice-heading">{heading}</strong>}
+        {children}
+      </InlineNotice>
+    </SettingsContent>
   )
 }
 

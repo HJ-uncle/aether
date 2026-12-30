@@ -61,6 +61,24 @@ describe('Gemini OpenAI-compatible tool thought signatures', () => {
     expect(chunks.flatMap(chunk => chunk.toolCalls ?? [])).toContainEqual(expect.objectContaining({ index: 0, thoughtSignature: 'opaque-signature' }))
   })
 
+  it('preserves both backfilled thoughtSignature and new delta.tool_calls arriving in the same streaming chunk', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(
+      frame({ tool_calls: [{ index: 0, id: 'call-1', function: { name: 'read_file', arguments: '{"path":"a.txt"}' } }] })
+      + frame({
+        extra_content: { google: { thought_signature: 'turn-sig' } },
+        tool_calls: [{ index: 1, id: 'call-2', function: { name: 'read_file', arguments: '{"path":"b.txt"}' } }],
+      })
+      + 'data: ' + JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] }) + '\n\ndata: [DONE]\n\n',
+      { headers: { 'content-type': 'text/event-stream' } },
+    )))
+    const adapter = new OpenAIAdapter('gemini-4-neon', 'test-key', gateway)
+    const chunks = []
+    for await (const chunk of adapter.stream([{ role: 'user', content: 'Read both' }], { model: 'gemini-4-neon' })) chunks.push(chunk)
+    const allCalls = chunks.flatMap(chunk => chunk.toolCalls ?? [])
+    expect(allCalls).toContainEqual(expect.objectContaining({ index: 0, thoughtSignature: 'turn-sig' }))
+    expect(allCalls).toContainEqual(expect.objectContaining({ index: 1, id: 'call-2', name: 'read_file', args: '{"path":"b.txt"}', thoughtSignature: 'turn-sig' }))
+  })
+
   it('does not emit a signature for a different model', async () => {
     let request: any
     vi.stubGlobal('fetch', vi.fn(async (_url: unknown, init?: RequestInit) => {

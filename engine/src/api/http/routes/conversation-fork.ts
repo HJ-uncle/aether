@@ -314,20 +314,41 @@ async function saveForkReceipt(
   })
 }
 
+interface ForkImageMaps {
+  runIdMap: Map<string, string>
+  messageIdMap: Map<string, string>
+  assetsByRun: Map<string, Map<string, string>>
+}
+
+// Only rewrite complete locators for inherited assets, never a run or asset in isolation.
+function remapImageSources(target: Pick<FinalResultItem, 'sourceImage' | 'sourceAttachment'>, maps: ForkImageMaps) {
+  const image = target.sourceImage
+  if (image) {
+    const runId = maps.runIdMap.get(image.runId)
+    const assetId = maps.assetsByRun.get(image.runId)?.get(image.assetId)
+    if (runId && assetId) target.sourceImage = { ...image, runId, assetId }
+  }
+  const attachment = target.sourceAttachment
+  if (attachment) {
+    const messageId = maps.messageIdMap.get(attachment.messageId)
+    if (messageId) target.sourceAttachment = { ...attachment, messageId }
+  }
+}
+
+interface ForkResultOptions extends ForkImageMaps {
+  tenantId: string
+  sourceSessionId: string
+  targetSessionId: string
+  turnIdMap: Map<string, string>
+  mediaAssetIdMap: Map<string, string>
+}
+
 async function remapFinalResultItem(
   item: FinalResultItem,
-  opts: {
-    tenantId: string
-    sourceSessionId: string
-    targetSessionId: string
-    runIdMap: Map<string, string>
-    messageIdMap: Map<string, string>
-    resultAssetIdMap: Map<string, string>
-    mediaAssetIdMap: Map<string, string>
-  },
+  resultAssetIdMap: Map<string, string>,
+  opts: ForkResultOptions,
 ): Promise<FinalResultItem> {
-  const mappedAssetId = opts.resultAssetIdMap.get(item.assetId) ?? randomUUID()
-  opts.resultAssetIdMap.set(item.assetId, mappedAssetId)
+  const mappedAssetId = resultAssetIdMap.get(item.assetId)!
 
   let mappedMediaAssetId = item.mediaAssetId
   if (item.mediaAssetId) {
@@ -360,48 +381,25 @@ async function remapFinalResultItem(
     assetId: mappedAssetId,
     ...(mappedMediaAssetId ? { mediaAssetId: mappedMediaAssetId } : {}),
   }
-  if (next.sourceImage) {
-    next.sourceImage = {
-      runId: opts.runIdMap.get(next.sourceImage.runId) ?? next.sourceImage.runId,
-      assetId: opts.resultAssetIdMap.get(next.sourceImage.assetId) ?? next.sourceImage.assetId,
-    }
-  }
-  if (next.sourceAttachment) {
-    next.sourceAttachment = {
-      ...next.sourceAttachment,
-      messageId: opts.messageIdMap.get(next.sourceAttachment.messageId) ?? next.sourceAttachment.messageId,
-    }
+  remapImageSources(next, opts)
+  if (next.imageFrame) {
+    next.imageFrame.inputAssetIds = next.imageFrame.inputAssetIds.map(id => resultAssetIdMap.get(id) ?? id)
   }
   return next
 }
 
 async function remapFinalResult(
   source: FinalResult,
-  opts: {
-    tenantId: string
-    sourceSessionId: string
-    targetSessionId: string
-    runIdMap: Map<string, string>
-    turnIdMap: Map<string, string>
-    messageIdMap: Map<string, string>
-    resultAssetIdMap: Map<string, string>
-    mediaAssetIdMap: Map<string, string>
-  },
+  opts: ForkResultOptions,
 ): Promise<FinalResult> {
+  const resultAssetIdMap = opts.assetsByRun.get(source.runId)!
   const remappedInputs: FinalResultItem[] | undefined = source.imageInputs
-    ? await Promise.all(source.imageInputs.map(input => remapFinalResultItem(input, opts)))
+    ? await Promise.all(source.imageInputs.map(input => remapFinalResultItem(input, resultAssetIdMap, opts)))
     : undefined
 
   const remappedItems: FinalResultItem[] = []
   for (const item of source.items) {
-    const mapped = await remapFinalResultItem(item, opts)
-    if (mapped.imageFrame) {
-      mapped.imageFrame = {
-        ...mapped.imageFrame,
-        inputAssetIds: mapped.imageFrame.inputAssetIds.map(id => opts.resultAssetIdMap.get(id) ?? id),
-      }
-    }
-    remappedItems.push(mapped)
+    remappedItems.push(await remapFinalResultItem(item, resultAssetIdMap, opts))
   }
 
   return {
@@ -714,7 +712,8 @@ export async function registerConversationForkRoute(
         const attemptIdMap = new Map<string, string>()
         const messageIdMap = new Map<string, string>()
         const toolCallIdMap = new Map<string, string>()
-        const resultAssetIdMap = new Map<string, string>()
+        const assetsByRun = new Map<string, Map<string, string>>()
+        const imageMaps = { runIdMap, messageIdMap, assetsByRun }
         const mediaAssetIdMap = new Map<string, string>()
 
         const mapTurnId = (id: string): string => {
@@ -774,6 +773,22 @@ export async function registerConversationForkRoute(
           sourceSessionId,
           selectedRuns.map(r => r.runId),
         )
+
+        // A later frame's input may point to an output in the same manifest. Reserve all
+        // IDs from the effective copied results (not from references) before cloning anything.
+        const inheritedResults = new Map<HistoryMessage, FinalResult>()
+        for (const msg of prefixMessages) {
+          if (isCompactSummaryMessage(msg)) continue
+          const raw = msg.metadata?.finalResult as FinalResult | undefined
+          if (raw?.schemaVersion !== 1 || !Array.isArray(raw.items)) continue
+          const result = publishedResults.get(raw.runId) ?? raw
+          inheritedResults.set(msg, result)
+          const assets = assetsByRun.get(result.runId) ?? new Map<string, string>()
+          for (const item of [...result.items, ...(result.imageInputs ?? [])]) {
+            if (!assets.has(item.assetId)) assets.set(item.assetId, randomUUID())
+          }
+          assetsByRun.set(result.runId, assets)
+        }
 
         // Track side effects so any failure rolls back completely.
         let historyWritten = false
@@ -881,37 +896,20 @@ export async function registerConversationForkRoute(
                       }
                     }
                   }
-                  if (rec.sourceAttachment && typeof rec.sourceAttachment === 'object') {
-                    const sa = rec.sourceAttachment as Record<string, unknown>
-                    if (typeof sa.messageId === 'string' && messageIdMap.has(sa.messageId)) {
-                      sa.messageId = messageIdMap.get(sa.messageId)
-                    }
-                  }
-                  if (rec.sourceImage && typeof rec.sourceImage === 'object') {
-                    const si = rec.sourceImage as Record<string, unknown>
-                    if (typeof si.runId === 'string' && runIdMap.has(si.runId)) {
-                      si.runId = runIdMap.get(si.runId)
-                    }
-                    if (typeof si.assetId === 'string' && resultAssetIdMap.has(si.assetId)) {
-                      si.assetId = resultAssetIdMap.get(si.assetId)
-                    }
-                  }
+                  remapImageSources(rec, imageMaps)
                 }
               }
 
               // Remap finalResult metadata and schedule matching final_result_manifests insert.
-              const rawFinal = meta.finalResult as FinalResult | undefined
-              if (rawFinal && rawFinal.schemaVersion === 1 && Array.isArray(rawFinal.items)) {
-                const sourceFinal = publishedResults.get(rawFinal.runId) ?? rawFinal
+              const sourceFinal = inheritedResults.get(msg)
+              if (sourceFinal) {
                 const prevMediaCount = mediaAssetIdMap.size
                 const remappedFinal = await remapFinalResult(sourceFinal, {
                   tenantId,
                   sourceSessionId,
                   targetSessionId,
-                  runIdMap,
+                  ...imageMaps,
                   turnIdMap,
-                  messageIdMap,
-                  resultAssetIdMap,
                   mediaAssetIdMap,
                 })
                 if (mediaAssetIdMap.size > prevMediaCount) mediaWritten = true
@@ -957,6 +955,11 @@ export async function registerConversationForkRoute(
               ...(run.imageBatch ? { imageBatch: structuredClone(run.imageBatch) } : {}),
               pending: [],
               request: structuredClone(run.request ?? {}),
+            }
+            const assets = assetsByRun.get(run.runId)
+            for (const frame of nextRun.imageBatch?.frames ?? []) {
+              if (frame.assetId) frame.assetId = assets?.get(frame.assetId) ?? frame.assetId
+              for (const input of frame.confirmedInputs ?? []) remapImageSources(input, imageMaps)
             }
             return nextRun
           })

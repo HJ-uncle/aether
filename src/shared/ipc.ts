@@ -1029,6 +1029,8 @@ export interface EngineRequestResult<T = unknown> {
  */
 export interface EngineTodo {
   id: string
+  /** Engine row timestamp; older task snapshots may omit it. */
+  updatedAt?: number
   kind?: 'goal' | 'step'
   parentId?: string
   progressText?: string
@@ -1147,7 +1149,12 @@ export interface EngineFileChange {
   oldContent: string | null
   /** null = 文件被删除或内容未存档 */
   newContent: string | null
-  /** 任一侧内容超限未入库，此时无法自动撤回 */
+  /** Only requested on selected history details; each side is a verified byte snapshot. */
+  snapshotPreview?: {
+    before?: { base64: string; size: number }
+    after?: { base64: string; size: number }
+  }
+  /** 至少一侧未保存为文本，仍可能有可供撤回或预览的原始字节快照。 */
   truncated: boolean
   status: 'pending' | 'kept' | 'reverted'
   createdAt: number

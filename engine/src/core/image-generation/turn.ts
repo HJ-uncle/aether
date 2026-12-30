@@ -13,7 +13,7 @@ import { directPlan, type ConfirmedImageInput, type DirectImageBatch, type Image
 import { rootRunStore } from '../../storage/root-runs/index.js'
 import { withFileLocks } from '../../shared/file-version.js'
 import { readOldSnapshot, commitWriteChangeWithReceipt } from '../../tools/file/change-recorder.js'
-import { generateImage, type ImageConnection, type ImageReference, ImageGenerationError } from './client.js'
+import { generateImage, type ImageConnection, type ImageReference, ImageGenerationError, MAX_IMAGE_REFERENCES, MAX_IMAGE_REFERENCE_BYTES } from './client.js'
 import { resolveImageInputs } from './references.js'
 import type { ChatAttachmentInput } from '../attachment-input.js'
 import type { ImageEditBase } from '../model-kind.js'
@@ -33,7 +33,10 @@ export async function generateWorkspaceImage(ctx: AgentContext, prompt: string, 
   const check = () => { throwIfAborted(ctx.signal); assertOwnedDispatch(ctx.executionOwner) }
   const guard = workspaceManager.bindingReadGuard(ctx, binding)
   imageDirectory(ctx, guard.snapshot); check()
-  const image = await generateImage(connection, prompt, ctx.signal, references)
+  const image = await generateImage({ ...connection, beforeSubmit: async () => {
+    await connection.beforeSubmit?.()
+    check(); guard.assertCurrent()
+  } }, prompt, ctx.signal, references)
   check(); guard.assertCurrent()
   const { change, receipt } = await workspaceManager.withBindingLease(ctx, guard.snapshot, async lease => {
     lease.assertCurrent(); check()
@@ -91,30 +94,59 @@ export async function executeImageBatch(
   imageEditBase?: ImageEditBase
 ): Promise<ImageBatchExecution> {
   const frameDurations: Record<number, number> = {}
-  const provider = { ...connection, onFrameDuration: (index: number, durationMs: number) => { frameDurations[index] = durationMs } }
+  const onFrameDuration = (index: number, durationMs: number) => { frameDurations[index] = durationMs }
   const owner = ctx.executionOwner
-  if (!owner || !ctx.assistantMessageId) throw new ImageGenerationError('没有可交付图片的主会话。')
+  if (!owner || !ctx.assistantMessageId || !ctx.rootRunId) throw new ImageGenerationError('没有可交付图片的主会话。')
   const check = () => {
     throwIfAborted(ctx.signal)
     assertOwnedDispatch(owner)
   }
   check()
-  let reservation
-  try {
-    reservation = await rootRunStore.reserveImageFrames(owner, callId, plan)
-  } catch (error) {
-    throw new ImageGenerationError(
-      guardMessages[error instanceof Error ? error.message : ''] ?? '本轮出图状态无法确认，没有重新提交。'
-    )
+  const prior = (await rootRunStore.get(ctx.tenantId, ctx.rootRunId))?.imageBatch?.frames ?? []
+  if (prior.some(frame => frame.state === 'running' || frame.state === 'queued')) throw new ImageGenerationError(guardMessages.IMAGE_PLAN_IN_FLIGHT)
+  if (prior.some(frame => frame.state !== 'succeeded')) throw new ImageGenerationError(guardMessages.IMAGE_PLAN_CLOSED)
+  const first = prior.length + 1
+  const resolveInputs = (frame: ImageFramePlan, index: number, preflight = false) => {
+    const chained = index > 1 && frame.useLastImage === true
+    const base = chained ? undefined : imageEditBase
+    const previous = !base && (frame.useLastImage === true || shareOriginal)
+    return resolveImageInputs(ctx, binding, chained ? [] : attachments, previous && !preflight, base, frame.referencePaths)
   }
-  await ctx.emitRootActivity?.(reservation.run)
+  // Check all distinct fixed inputs before buying frame one. Keep only the first frame's bytes:
+  // subsequent frames must revalidate mutable sources and resolve the actual preceding output.
+  let firstInputs: ImageReference[] = []
+  const checked = new Set<string>()
+  let offsetToCheck = 0
+  try {
+    for (const [offset, frame] of plan.entries()) {
+      const deferred = offset > 0 && !!frame.useLastImage
+      if (deferred && !frame.referencePaths?.length) continue
+      const key = JSON.stringify([deferred, !!frame.useLastImage || shareOriginal, frame.referencePaths])
+      if (checked.has(key)) continue
+      checked.add(key)
+      offsetToCheck = offset
+      check()
+      const inputs = await resolveInputs(frame, first + offset, deferred)
+      if (!offset) firstInputs = inputs
+      const bytes = inputs.reduce((n, input) => n + input.bytes.length, 0)
+      if (bytes > MAX_IMAGE_REFERENCE_BYTES || (deferred && (inputs.length >= MAX_IMAGE_REFERENCES || bytes === MAX_IMAGE_REFERENCE_BYTES)))
+        throw new ImageGenerationError('包括上一张图在内，最多使用 4 张参考图，合计不能超过 32 MiB。', 'IMAGE_REFERENCE_LIMIT')
+    }
+  } catch (error) {
+    check()
+    const reason = error instanceof ImageGenerationError ? error.message : '无法准备参考图。'
+    const code = error instanceof ImageGenerationError && error.code !== 'IMAGE_GENERATION_FAILED' ? error.code : 'IMAGE_PREFLIGHT_FAILED'
+    throw new ImageGenerationError(`第${first + offsetToCheck}帧：${reason} 本次调用未提交出图，修正后可在本轮继续。`, code)
+  }
+  let reserved = false
+  let receivedResponse = false
   const update = async (
     index: number,
     state: 'running' | 'succeeded' | 'failed' | 'skipped',
     asset?: string,
     error?: string
   ) => {
-    const updated = await rootRunStore.setImageFrame(owner, index, state, asset, error)
+    const updated = await rootRunStore.setImageFrame(owner, index, state, asset, error, undefined, receivedResponse)
     await ctx.emitRootActivity?.(updated)
   }
   const confirmInputs = async (index: number, inputs: readonly ImageReference[]): Promise<void> => {
@@ -124,18 +156,24 @@ export async function executeImageBatch(
       if (input.sourceImage) confirmedInputs.push({ sourceImage: { ...input.sourceImage } })
       else if (input.sourceAttachment) confirmedInputs.push({ sourceAttachment: { ...input.sourceAttachment } })
     }
-    const updated = await rootRunStore.setImageFrame(owner, index, 'running', undefined, undefined, confirmedInputs)
-    // Versioned publication also carries this signal to clients that reconnect after this frame.
-    await ctx.emitRootActivity?.(updated)
+    try {
+      const updated = index === first
+        ? await rootRunStore.reserveImageFrames(owner, callId, plan, first, confirmedInputs)
+        : await rootRunStore.setImageFrame(owner, index, 'running', undefined, undefined, confirmedInputs)
+      reserved = true
+      await ctx.emitRootActivity?.(updated)
+    } catch (error) {
+      throw new ImageGenerationError(guardMessages[error instanceof Error ? error.message : ''] ?? '本轮出图状态无法确认，没有重新提交。')
+    }
   }
   let result: FinalResult | undefined,
     completed = 0,
-    previousFailed = false,
-    originalInputs: ImageReference[] | undefined
+    previousFailed = false
   const changes: Record<string, unknown>[] = [],
     errors: string[] = []
   for (const [offset, frame] of plan.entries()) {
-    const index = reservation.first + offset
+    const index = first + offset
+    receivedResponse = false
     check()
     if (previousFailed && frame.useLastImage) {
       const reason = '前一帧未生成，已跳过，未提交出图。'
@@ -143,25 +181,18 @@ export async function executeImageBatch(
       errors.push('第' + index + '帧：' + reason)
       continue
     }
-    await update(index, 'running')
+    if (offset) await update(index, 'running')
     let next: FinalResult, change: Record<string, unknown>
     try {
+      const inputs = !offset || shareOriginal ? firstInputs : await resolveInputs(frame, index)
+      if (!shareOriginal) firstInputs = []
       const verifiedConnection = checkConnection ? await checkConnection() : connection
-      const currentConnection = { ...verifiedConnection, frameIndex: index, onFrameDuration: provider.onFrameDuration }
       check()
-      // After frame 1 a sequence sends just the real preceding output, which already incorporates the originals.
-      // Reuploading all four originals here would exceed the provider input limit and obscure the real lineage.
-      const chainedFollowup = index > 1 && frame.useLastImage === true
-      const files = chainedFollowup ? [] : attachments
-      const frameEditBase = chainedFollowup ? undefined : imageEditBase
-      const frameUseLastImage = frameEditBase ? false : frame.useLastImage === true || shareOriginal
-      const frameReferencePaths = frame.referencePaths
-      const inputs =
-        shareOriginal && originalInputs && !frameReferencePaths?.length
-          ? originalInputs
-          : await resolveImageInputs(ctx, binding, files, frameUseLastImage, frameEditBase, frameReferencePaths)
-      if (shareOriginal && !frameReferencePaths?.length) originalInputs = inputs
-      await confirmInputs(index, inputs)
+      const currentConnection = {
+        ...verifiedConnection, frameIndex: index, onFrameDuration,
+        beforeSubmit: () => confirmInputs(index, inputs),
+        onResponse: () => { receivedResponse = true }
+      }
       const generated = await generateWorkspaceImage(ctx, frame.prompt, currentConnection, binding, inputs)
       generated.guard.assertCurrent()
       check()
@@ -187,6 +218,7 @@ export async function executeImageBatch(
       check()
       const reason =
         error instanceof ImageGenerationError ? error.message : '未能完成出图或保存到工作区。没有自动重试。'
+      if (!reserved) throw error
       await update(index, 'failed', undefined, reason)
       errors.push('第' + index + '帧：' + reason)
       previousFailed = true
@@ -202,7 +234,7 @@ export async function executeImageBatch(
     await update(index, 'succeeded', asset.assetId)
     await ctx.emitImageResult?.(next)
   }
-  return { result, changes, errors, completed, first: reservation.first }
+  return { result, changes, errors, completed, first }
 }
 
 export async function* runImageTurn(
@@ -252,7 +284,7 @@ export async function* runImageTurn(
   for (const change of output.changes) yield '\x00__file_change__' + JSON.stringify(change)
   if (!output.result) throw new ImageGenerationError(summarizeErrors(output.errors) || '没有生成图片。')
   const text = output.errors.length
-    ? '本批已生成 ' + output.completed + ' / ' + frames.length + ' 张。' + summarizeErrors(output.errors)
+    ? '本批已生成 ' + output.completed + ' / ' + frames.length + ' 张，已完成的原图已保存到工作区。'
     : frames.length === 1
       ? '图片已生成，原图已保存到工作区。'
       : '本批 ' + frames.length + ' 张图片已生成，原图已保存到工作区。'

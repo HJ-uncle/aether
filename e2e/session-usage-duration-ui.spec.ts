@@ -462,6 +462,26 @@ test.describe.serial('会话累计执行用时', () => {
     await page.keyboard.press('Escape')
   })
 
+  test('同一轮停止后继续，单轮和会话保留已执行时间，排除暂停并在重载后保持', async () => {
+    const run = latestRun(live)!
+    run.createdAt = now - 120_000
+    run.previousExecutionIntervals = [{ startedAt: run.createdAt, finishedAt: run.createdAt + 12_000 }]
+    await selectTask(live)
+    await expect.poll(() => Boolean(activeStream)).toBe(true)
+    const turnTime = work().locator('.turn-usage__time').last()
+    await expect(turnTime).toHaveText('17秒')
+    await expect(time()).toHaveText('47秒')
+    await page.clock.setFixedTime(now + 10_000)
+    await expect(turnTime).toHaveText('27秒')
+    await expect(time()).toHaveText('57秒')
+    finishLive()
+    await expect(work().getByRole('button', { name: '发送', exact: true })).toBeVisible()
+    await page.clock.setFixedTime(now + 3600_000)
+    await page.reload()
+    await expect(turnTime).toHaveText('27秒')
+    await expect(time()).toHaveText('57秒')
+  })
+
   test('新一轮仅增加本轮执行时间，终态后时钟前进不再增加', async () => {
     await selectTask(live)
     await expect.poll(() => Boolean(activeStream)).toBe(true)

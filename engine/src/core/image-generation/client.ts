@@ -18,6 +18,9 @@ export interface ImageConnection {
   /** Internal frame index; excludes reference preparation and workspace persistence. */
   frameIndex?: number
   onFrameDuration?: (index: number, durationMs: number) => void
+  /** Persist the cost guard only after local validation and encoding, before any billable POST. */
+  beforeSubmit?: () => Promise<void>
+  onResponse?: () => void
 }
 export const MAX_IMAGE_REFERENCES = 4
 export const MAX_IMAGE_REFERENCE_BYTES = 32 * 1024 * 1024
@@ -32,7 +35,11 @@ export interface ImageReference {
 }
 export interface GeneratedImage { bytes: Buffer; extension: 'png' | 'jpg' | 'webp' }
 
-export class ImageGenerationError extends Error { readonly code = 'IMAGE_GENERATION_FAILED' }
+export type ImageFailureCode = 'IMAGE_GENERATION_FAILED' | 'IMAGE_PREFLIGHT_FAILED' | 'IMAGE_REFERENCE_LIMIT'
+  | 'IMAGE_REFERENCE_FORMAT' | 'IMAGE_REFERENCE_DIMENSIONS' | 'IMAGE_REFERENCE_UNAVAILABLE'
+export class ImageGenerationError extends Error {
+  constructor(message: string, readonly code: ImageFailureCode = 'IMAGE_GENERATION_FAILED') { super(message) }
+}
 export class ImageMetadataUnavailableError extends Error {}
 const fail = (message: string): never => { throw new ImageGenerationError(message) }
 const MAX_BASE64 = 4 * Math.ceil(MAX_RESULT_ASSET_BYTES / 3)
@@ -261,8 +268,12 @@ export async function generateImage(connection: ImageConnection, prompt: string,
       ...(seed !== undefined ? { seed } : {}),
       ...(/^dall-e-(2|3)$/i.test(connection.model) ? { response_format: 'b64_json' } : {}),
     })
+    deadline.throwIfAborted()
+    if (connection.beforeSubmit) await connection.beforeSubmit()
+    deadline.throwIfAborted()
     const requestStartedAt = Date.now()
     const response = await fetch(target, { method: 'POST', headers: requestHeaders, redirect: 'error', signal: deadline, body })
+    connection.onResponse?.()
     if (!response.ok) {
       if (response.status === 413) {
         const detail = await boundedErrorText(response, connection.apiKey)

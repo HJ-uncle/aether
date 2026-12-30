@@ -65,6 +65,22 @@ describe('explicit same-turn continuation admission', () => {
     await roots.finishOwned(owner, { status: 'succeeded' }); getExecutionOwners().releaseRoot(owner)
   })
 
+  it('keeps measured execution spans across repeated stops, receipt replay and history reload', async () => {
+    const { run } = await initial('cancelled')
+    const first = { startedAt: run.finishedAt! - 12_000, finishedAt: run.finishedAt! }
+    await roots.update(tenantId, run.runId, { startedAt: first.startedAt })
+    const request = await input()
+    const resumed = await roots.continue(tenantId, request, actor())
+    expect(resumed.run.previousExecutionIntervals).toEqual([first])
+    expect((await roots.continue(tenantId, request, actor())).run.previousExecutionIntervals).toEqual([first])
+    const startedAt = Date.now()
+    const stopped = await roots.update(tenantId, run.runId, { startedAt, status: 'cancelled' }, resumed.attemptId)
+    await roots.continue(tenantId, await input('continue-again'), actor())
+    const [reloaded] = await new RootRunStore().list(tenantId, sessionId)
+    expect(reloaded.previousExecutionIntervals).toEqual([first, { startedAt, finishedAt: stopped!.finishedAt }])
+    expect(reloaded.startedAt).toBeUndefined()
+  })
+
   it('deduplicates concurrent clicks and reads the exact older attempt after a later continuation', async () => {
     await initial(); const request = await input()
     const results = await Promise.all([roots.continue(tenantId, request, actor()), roots.continue(tenantId, request, actor())])
@@ -127,6 +143,8 @@ describe('explicit same-turn continuation admission', () => {
 
   it.each(['approved', 'rejected', 'question-answer'])('resumes a cancelled pending interaction only through its explicit %s response', async decision => {
     const { run } = await initial('cancelled')
+    const startedAt = run.finishedAt! - 15_000
+    await roots.update(tenantId, run.runId, { startedAt })
     const kind = decision === 'question-answer' ? 'ask' as const : 'permission' as const
     await roots.update(tenantId, run.runId, { pending: [{ requestId: 'pending', toolCallId: 'tool', toolName: kind === 'ask' ? 'ask_user' : 'write_file', args: {}, kind, status: 'pending' }] })
     const current = (await roots.get(tenantId, run.runId))!
@@ -137,6 +155,7 @@ describe('explicit same-turn continuation admission', () => {
     expect(accepted.run.attemptId).not.toBe(current.attemptId); expect(accepted.run.finishedAt).toBeUndefined()
     expect(accepted.run.assistantMessageId).not.toBe(current.assistantMessageId)
     expect(accepted.pending.output).toBe(decision)
+    expect(accepted.run.previousExecutionIntervals).toEqual([{ startedAt, finishedAt: run.finishedAt }])
   })
 
   it('rejects a cancelled pending answer from another controller or after a newer logical turn', async () => {

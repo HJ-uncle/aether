@@ -20,19 +20,19 @@ export async function loadGitCommitDiff(
   const code = file.code.toUpperCase().charAt(0)
   const added = code === 'A' || !parent
   const deleted = code === 'D'
-  const read = async (revision: string, path: string): Promise<string> => {
+  const read = async (revision: string, path: string) => {
     const result = await client.gitShowCommitFile(revision, path)
     if (!result.success)
       throw new Error(result.error || t('core.gitCommitDiff.readFileFailed', { rev: revision.slice(0, 8) }))
     if (typeof result.content !== 'string') throw new Error(t('core.gitCommitDiff.missingHistoryContent'))
-    return result.content
+    return { content: result.content, snapshot: result.snapshot }
   }
 
   // Reads remain serial because a task engine can hold an exclusive Git lease.
   // Renames compare the parent-side name; older engines without oldPath retain
   // their supplied path instead of guessing one from a display string.
-  const oldContent = added ? '' : await read(parent, file.oldPath || file.path)
-  const newContent = deleted ? '' : await read(hash, file.path)
+  const { content: oldContent, snapshot: before } = added ? { content: '' } : await read(parent, file.oldPath || file.path)
+  const { content: newContent, snapshot: after } = deleted ? { content: '' } : await read(hash, file.path)
   return {
     path: file.path,
     oldPath: file.oldPath,
@@ -45,7 +45,9 @@ export async function loadGitCommitDiff(
           : code === 'C'
             ? 'copied'
             : 'modified',
-    binary: oldContent.includes('\0') || newContent.includes('\0'),
+    before,
+    after,
+    binary: Boolean(before || after) || oldContent.includes('\0') || newContent.includes('\0'),
     oldContent,
     newContent,
     // Monaco computes the historical presentation; these are not actionable

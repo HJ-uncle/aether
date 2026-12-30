@@ -59,6 +59,7 @@ export interface SpawnSupervisedWindowsCommandOptions {
   cwd: string
   env: NodeJS.ProcessEnv
   interactive: boolean
+  onLeaderExit?: () => void
 }
 
 export interface WindowsSupervisedCommandHandle {
@@ -298,6 +299,8 @@ export async function spawnSupervisedWindowsCommand(
     if (parsed.event === 'started') {
       if (typeof parsed.pid === 'number') targetPid = parsed.pid
       settleStart(true)
+    } else if (parsed.event === 'leader_exited' && targetPid && !disposed) {
+      options.onLeaderExit?.()
     } else if (parsed.event === 'spawn_error') {
       spawnError = mapWin32SpawnError(
         options.originalCommand,

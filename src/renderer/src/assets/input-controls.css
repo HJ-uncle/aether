@@ -157,10 +157,10 @@
   border-radius: var(--input-radius) !important;
 }
 
-/* Palettes are edge-to-edge editors with their own inset focus ring. Their
-   flat shape and bottom separator are intentional, rather than a second box. */
+/* Palettes inset the search field to align with menu rows so its border and
+   focus ring stay comfortably inside the popup surface. */
 :root .palette__input {
-  background: transparent;
+  background-color: var(--input-bg);
   color: var(--input-fg);
   font-size: var(--input-font-size);
 }

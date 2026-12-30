@@ -8,7 +8,7 @@ import { formatDuration, formatVisibleDuration, formatElapsedDuration, formatVis
 import { overallCacheHitRate, usagePercentage, type OverallCacheHitRate } from './usage-percentage'
 import type { ChatMessage } from '@renderer/core/engine/useChat'
 import { useApp } from '@renderer/core/app-context'
-import { sessionExecutionDuration, sessionExecutionTiming } from './session-duration'
+import { sessionExecutionDuration, sessionExecutionTiming, type SessionExecutionTiming } from './session-duration'
 import './conversation-usage.css'
 
 /** 一轮问答的累计用量（并入最后一条 AI 消息底部的过程行） */
@@ -16,6 +16,7 @@ export type TurnUsageInfo = {
   tokens: number
   summary: UsageDetailRow[]
   askedAt: number
+  timing?: SessionExecutionTiming
   startedAt?: number
   endedAt?: number
   model?: string
@@ -169,31 +170,20 @@ export function TurnUsage({
   tokens,
   summary,
   askedAt,
+  timing,
   startedAt,
   endedAt,
   model,
   streaming
-}: {
-  tokens: number
-  summary: UsageDetailRow[]
-  /** 用户提问时刻（epoch ms） */
-  askedAt: number
-  /** 本轮开始时刻；缺失表示尚未开始 */
-  startedAt?: number
-  /** 本轮结束时刻；缺失表示仍在进行中 */
-  endedAt?: number
-  /** 本轮使用的模型 id */
-  model?: string
-  /** 是否仍在输出：进行中用「当前时刻」估算已用时长 */
-  streaming: boolean
-}): JSX.Element | null {
+}: TurnUsageInfo): JSX.Element | null {
   const t = useT()
   const { settings } = useApp()
   const now = useSecondClock(streaming)
 
   const end = streaming ? now : endedAt
+  const elapsed = timing && sessionExecutionDuration(timing, now)
   if (!settings.showConversationUsage) {
-    const duration = formatVisibleDuration(startedAt, end)
+    const duration = timing ? formatVisibleElapsedDuration(elapsed) : formatVisibleDuration(startedAt, end)
     if (!duration) return null
     return (
       <div className="turn-usage turn-usage--duration-only" aria-label={t('conversation.s1.usage.turnDurationAria', { duration })} title={t('conversation.s1.usage.turnDurationTitle')}>
@@ -203,7 +193,7 @@ export function TurnUsage({
     )
   }
 
-  const duration = formatDuration(startedAt, end)
+  const duration = timing ? formatElapsedDuration(elapsed) : formatDuration(startedAt, end)
   const stamp = formatTimestamp(askedAt)
   const hasTotal = tokens > 0
   const hasFooterValue = hasTotal || duration !== null

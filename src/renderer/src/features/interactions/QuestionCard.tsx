@@ -1,7 +1,9 @@
-import { useId, useLayoutEffect, useRef, useState, type JSX } from 'react'
+import { useId, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react'
 import type { PendingInteraction } from '@renderer/core/engine/pending'
 import { useT } from '@renderer/core/i18n'
 import { Icon } from '@renderer/ui/icons'
+import type { ChatFileContext } from '../conversation/shared/chat-link'
+import { QuestionPicture, questionOption, type QuestionOption } from './QuestionPicture'
 import { usePendingCardBodySpace } from './usePendingCardBodySpace'
 import './question-card.css'
 
@@ -19,6 +21,8 @@ interface Props {
   allowIncomplete?: boolean
   docked?: boolean
   hideFooter?: boolean
+  taskMode?: boolean
+  imageContext?: ChatFileContext
 }
 
 /** The request keeps its answers in WorkPending so navigating questions never submits or loses a draft. */
@@ -35,7 +39,9 @@ export function QuestionCard({
   onSkip,
   allowIncomplete = false,
   docked = false,
-  hideFooter = false
+  hideFooter = false,
+  taskMode = false,
+  imageContext
 }: Props): JSX.Element {
   const t = useT()
   const [active, setActive] = useState(0)
@@ -84,8 +90,13 @@ export function QuestionCard({
   }, [active])
   const id = useId()
   const group = pending.groups[active]
+  const options = useMemo<QuestionOption[]>(() => taskMode
+    ? group?.options.map(option => questionOption(option, imageContext?.sessionId)) ?? []
+    : group?.options ?? [], [taskMode, group, imageContext?.sessionId])
+  const hasPictures = options.some(option => option.picture)
+  const subtitleAt = taskMode ? group?.question.indexOf('\n') ?? -1 : -1
   const compactPills =
-    docked
+    docked && !hasPictures
     && Boolean(group?.options.length)
     && group.options.length <= 6
     && group.options.every((option) => option.label.length <= 24 && (option.description?.length ?? 0) <= 36)
@@ -99,7 +110,7 @@ export function QuestionCard({
     if (body.current) body.current.scrollTop = 0
   }
   return (
-    <div className={`work-question${docked ? ' work-question--docked' : ''}`}>
+    <div className={`work-question${docked ? ' work-question--docked' : ''}${taskMode ? ' work-question--task' : ''}`}>
       {!docked ? (
         <header className="work-question__header">
           <Icon name="chat-outline" size={16} />
@@ -129,11 +140,14 @@ export function QuestionCard({
       {group ? (
         <fieldset id={`${id}-question`} disabled={blocked} className="work-question__fieldset">
           <legend ref={question} tabIndex={-1}>
-            {group.question}
+            {subtitleAt > 0 ? <>
+              {group.question.slice(0, subtitleAt).trimEnd()}
+              <span className="work-question__subtitle">{group.question.slice(subtitleAt + 1).trim()}</span>
+            </> : group.question}
           </legend>
-          {group.options.length && (!docked || group.multiSelect) ? (
+          {group.options.length && (!docked || group.multiSelect || hasPictures && subtitleAt < 1) ? (
             <p className="work-question__hint">
-              {docked
+              {docked && group.multiSelect
                 ? t('interactions.question.hintMulti')
                 : group.multiSelect
                   ? group.allowInput
@@ -146,12 +160,13 @@ export function QuestionCard({
           ) : null}
           <div className="work-question__body" ref={body}>
             {group.options.length ? (
-              <div className={`work-question__options${compactPills ? ' work-question__options--pills' : ''}`}>
-                {group.options.map((option) => (
+              <div className={`work-question__options${compactPills ? ' work-question__options--pills' : ''}${hasPictures ? ' work-question__options--pictures' : ''}`}>
+                {options.map((option) => (
                   <label
                     className={`work-question__option${values[active]?.includes(option.value) ? ' is-selected' : ''}`}
                     key={option.value}
                   >
+                    {option.picture ? <QuestionPicture picture={option.picture} context={imageContext} /> : null}
                     <input
                       type={group.multiSelect ? 'checkbox' : 'radio'}
                       name={`${pending.toolCallId}-${active}`}
@@ -159,7 +174,12 @@ export function QuestionCard({
                       onChange={(event) => onSelect(active, option.value, event.target.checked)}
                     />
                     <span className="work-question__option-copy">
-                      <strong>{option.label}</strong>
+                      <strong>
+                        {option.label}
+                        {option.picture && !group.multiSelect ? (
+                          <Icon name={values[active]?.includes(option.value) ? 'check' : 'chevron-right'} size={15} />
+                        ) : null}
+                      </strong>
                       {option.description ? <small>{option.description}</small> : null}
                     </span>
                   </label>

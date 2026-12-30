@@ -22,6 +22,7 @@ import {
   resolveArtifactTreeKeyAction
 } from './artifact-tree-virtual'
 import { FileGlyph } from '../explorer/FileGlyph'
+import { SnapshotPreview } from '../editor/SnapshotPreview'
 import { FileChangeCard } from '../conversation/shared/FileChangeCard'
 import { diffApproximationHint } from '../conversation/shared/diff'
 import { getLocale, t, useT } from '@renderer/core/i18n'
@@ -467,7 +468,12 @@ function ScopedSessionArtifacts({ sessionId, workspacePath: workspaceHint, ready
   // Scope details to the visible selection, never to all rows in the tree. Key
   // hydration by immutable content endpoints instead of object identity so
   // background polls and unrelated file writes never unmount or jump the diff.
-  const deferred = enabled && !missingRequested && !prefersPreview && selectedView?.change.deferredContent ? selectedView.change : null
+  // Binary records aren't deferred text. Only the selected history view may
+  // request verified preview bytes; legacy records have no byte versions.
+  const selectedChange = enabled && !missingRequested ? selectedView?.change : null
+  const deferred = selectedChange && (prefersPreview
+    ? [selectedChange.oldHash, selectedChange.newHash].some(hash => hash?.startsWith('sha256:'))
+    : selectedChange.deferredContent) ? selectedChange : null
   const deferredKey = deferred ? deferredChangeContentKey(sessionId, deferred) : null
   const deferredRef = useRef(deferred)
   deferredRef.current = deferred
@@ -480,14 +486,19 @@ function ScopedSessionArtifacts({ sessionId, workspacePath: workspaceHint, ready
     const request = deferredRef.current
     if (!deferredKey || !request || source !== getEngineSource()) return
     const targetDiffKey = selectedDiffKey
-    return watchChangeContent(sessionId, request, getChange, value => {
+    const ids = request.changeIds ?? [request.id]
+    const read = prefersPreview ? (sessionId: string, id: string) => requestOrThrow<EngineFileChange>({
+      method: 'GET', path: `/changes/${encodeURIComponent(id)}`,
+      query: { sessionId, preview: ids.length === 1 ? 'both' : id === ids[0] ? 'before' : 'after' }
+    }) : getChange
+    return watchChangeContent(sessionId, { ...request, deferredContent: true }, read, value => {
       if (source === getEngineSource()) setDetail({ key: deferredKey, diffKey: targetDiffKey, value })
     })
-  }, [deferredKey, retry, sessionId, source, selectedDiffKey])
+  }, [deferredKey, retry, sessionId, source, selectedDiffKey, prefersPreview])
   const result = deferredKey && detail?.key === deferredKey ? detail : null
   // While the same continuous turn/net diff extends in the background, retain
   // the last hydrated snapshot so the viewport updates in place without flashing.
-  const carriedDetail = !result && deferredKey && selectedDiffKey && detail?.value && detail.diffKey === selectedDiffKey ? detail : null
+  const carriedDetail = !prefersPreview && !result && deferredKey && selectedDiffKey && detail?.value && detail.diffKey === selectedDiffKey ? detail : null
   const stableDisplayViewRef = useRef<SessionArtifactView | null>(null)
   const displayView = useMemo<SessionArtifactView | null>(() => {
     if (!selectedView) {
@@ -520,7 +531,8 @@ function ScopedSessionArtifacts({ sessionId, workspacePath: workspaceHint, ready
     (sessionFileChangeCode(snapshot) !== 'U' && snapshot.oldContent == null)
   )
   const detailFailed = Boolean(deferred && result && !result.value)
-  const fallback = !currentDeleted && (missingSnapshot || detailFailed)
+  const preview = result?.value?.snapshotPreview
+  const fallback = !prefersPreview && !currentDeleted && (missingSnapshot || detailFailed)
   const requestNotice = requestWaiting || !loaded ? t('artifacts.session.syncingRequested') : t('artifacts.session.requestedNotFound')
   const batchLabel = `${turnScope.kind === 'session' ? t('artifacts.session.scopeSession') : turnScope.kind === 'turn' ? t('artifacts.session.scopeCurrentTurn') : t('artifacts.session.scopeUnassociated')}${query.trim() ? t('artifacts.session.filteredSuffix') : ''}`
   const uncombinedCount = selectedFile?.operations.filter(change => uncombinedIds.has(change.id)).length ?? 0
@@ -707,8 +719,12 @@ function ScopedSessionArtifacts({ sessionId, workspacePath: workspaceHint, ready
             </div>
           </> : <>
           {selectedView?.change.projectionIssue ? <p className="work-session-artifacts__notice" role="note">{ARTIFACT_PROJECTION_NOTICES[selectedView.change.projectionIssue]}</p> : null}
-          {prefersPreview ? <div className="work-session-artifacts__notice work-session-artifacts__history-preview" role="note">
-            <span>{t('artifacts.session.noPreviewableDiff')}</span>
+          {prefersPreview && (preview?.before || preview?.after) ? <div className="work-session-artifacts__preview" data-artifact-view="history" data-change-id={selectedView?.change.id}>
+            <SnapshotPreview key={deferredKey} path={selectedFile.path} before={preview.before} after={preview.after} active={active} />
+          </div> : prefersPreview && deferred && !result ? <p className="work-session-artifacts__empty" role="status">{t('artifacts.session.loadingHistory')}</p>
+          : prefersPreview ? <div className="work-session-artifacts__notice work-session-artifacts__history-preview" role="note">
+            <span>{detailFailed ? t('artifacts.session.cannotReadHistory') : t('artifacts.session.noPreviewableDiff')}</span>
+            {detailFailed && <button type="button" className="work-quiet-button" onClick={retryDeferredDetail}>{t('artifacts.common.retry')}</button>}
             {!currentDeleted ? <button type="button" className="work-quiet-button" disabled={!enabled} onClick={() => setScope('current')}>{t('artifacts.session.previewCurrentFile')}</button> : null}
           </div>
           : displayView?.change.deferredContent ? result ? <div className="work-session-artifacts__notice" role="alert">

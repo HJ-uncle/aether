@@ -13,6 +13,8 @@ export interface ConfirmedImageInput {
 export interface ImageBatchFrame extends ImageFramePlan {
   index: number
   state: ImageFrameState
+  /** Absent on legacy frames; never infer that a missing receipt is safe to retry. */
+  submission?: 'not_submitted' | 'unknown' | 'submitted'
   /** Set only after this frame's validated inputs are resolved; unknown files are not lineage claims. */
   confirmedInputs?: ConfirmedImageInput[]
   assetId?: string

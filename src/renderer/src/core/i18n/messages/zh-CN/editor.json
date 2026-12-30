@@ -1,4 +1,8 @@
 {
+  "editor.snapshot.before": "修改前",
+  "editor.snapshot.after": "修改后",
+  "editor.snapshot.both": "对比",
+  "editor.snapshot.view": "选择预览版本",
   "editor.settings.ariaLabel": "编辑器显示设置",
   "editor.settings.title": "编辑器设置",
   "editor.settings.reset": "恢复默认",

@@ -145,6 +145,7 @@ export function ComposerStop({ loading = false, disabled, onClick }: {
       onClick={() => { if (!disabled && !loading) onClick() }}
     >
       {loading ? <Spinner size={14} /> : <Icon name="stop" size={14} />}
+      <span className="input-composer__stop-label">{action}</span>
     </button>
   )
 }

@@ -22,6 +22,7 @@ import { toast } from '@renderer/core/toast'
 import { useExtensionContext, useExtensionDiffAnnotations } from '@renderer/features/extensions'
 import { useDiffAnnotationsController, type DiffAnnotationLine } from '@renderer/features/extensions/workbench-slots'
 import { useT } from '@renderer/core/i18n'
+import { SnapshotPreview } from '../editor/SnapshotPreview'
 
 /** Snapshot models stay outside the shared editor registry and workspace resolver. */
 export function GitDiff({
@@ -102,7 +103,7 @@ export function GitDiff({
     }
   }, [store, path, staged, commit, branchCompare, revision])
   useEffect(() => {
-    if (!container.current) return
+    if (!container.current || !diff || diff.binary) return
     setupMonacoEnvironment()
     refreshEditorTheme()
     const view = monaco.editor.createDiffEditor(container.current, {
@@ -136,7 +137,7 @@ export function GitDiff({
       view.dispose()
       editor.current = null
     }
-  }, [])
+  }, [Boolean(diff && !diff.binary)])
   useEffect(() => {
     const view = editor.current
     if (!view) return
@@ -318,7 +319,7 @@ export function GitDiff({
               </button>
             </>
           ) : null}
-          <button
+          {!diff?.binary ? <><button
             type="button"
             aria-pressed={sideBySide}
             onClick={() => setSideBySide((value) => !value)}
@@ -340,7 +341,7 @@ export function GitDiff({
             onClick={() => editor.current?.goToDiff('next')}
           >
             <Icon name="chevron-down" size={14} />
-          </button>
+          </button></> : null}
           <button
             type="button"
             title={t('git.diff.refreshDiff')}
@@ -451,8 +452,11 @@ export function GitDiff({
           {error}
         </p>
       ) : null}
-      {diff?.binary ? <p className="work-git-diff__notice">{t('git.diff.binaryNotice')}</p> : null}
-      <div ref={container} className="work-git-diff__editor" />
+      {diff?.binary ? diff.before || diff.after ? (
+        <SnapshotPreview key={path} path={diff.path} oldPath={diff.oldPath} before={diff.before} after={diff.after} />
+      ) : <p className="work-git-diff__notice">{t('git.diff.binaryNotice')}</p> : (
+        <div ref={container} className="work-git-diff__editor" />
+      )}
     </section>
   )
 }

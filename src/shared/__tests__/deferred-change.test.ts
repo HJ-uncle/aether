@@ -41,6 +41,19 @@ it('uses only ordered operation endpoints and preserves aggregate metadata', asy
   expect(restored).toEqual({ ...projection, oldContent: 'before', newContent: 'after', deferredContent: false })
 })
 
+it('previews only verified outer endpoints of a binary segment, never intermediate versions', async () => {
+  const projection = { ...row, path: '/work/a.png', truncated: true, changeIds: ['create', 'middle', 'update'] }
+  const before = { base64: 'AQ==', size: 1 }, middle = { base64: 'Ag==', size: 1 }, after = { base64: 'Aw==', size: 1 }
+  const read = async (_session: string, id: string) => ({ ...projection, id, deferredContent: false,
+    snapshotPreview: id === 'create' ? { before, after: middle } : { before: middle, after } })
+  const detail = await resolveChangeContent('s', projection, read)
+  expect(detail.snapshotPreview).toEqual({ before, after })
+  expect(hydrateDeferredChange(projection, detail).snapshotPreview).toEqual({ before, after })
+  const partial = await resolveChangeContent('s', projection, async (s, id) => id === 'create'
+    ? { ...projection, id, deferredContent: false } : read(s, id))
+  expect(partial.snapshotPreview).toEqual({ after })
+})
+
 it('rejects foreign, incomplete or mismatched details and allows retry after failure', async () => {
   const read = vi.fn(async () => detail)
   await expect(resolveChangeContent('other', row, read)).rejects.toThrow()

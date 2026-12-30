@@ -257,7 +257,7 @@ export interface ConversationHistory {
    * getFullHistory(): archive data must never be fed back into the model
    * context automatically.
    */
-  getArchive?(ctx: Pick<AgentContext, 'tenantId' | 'sessionId'>, page?: { offset: number; limit: number }): Promise<ConversationArchive>
+  getArchive?(ctx: Pick<AgentContext, 'tenantId' | 'sessionId'>, page?: ConversationArchivePage): Promise<ConversationArchive>
   /** Complete user-turn navigation and selected display bodies, independent of model compaction. */
   getDisplayHistory?(ctx: Pick<AgentContext, 'tenantId' | 'sessionId'>, options?: ConversationDisplayOptions): Promise<ConversationDisplayHistory>
   /** Lock-free metadata-only display revision (matches getDisplayHistory().revision without scanning bodies). */
@@ -436,6 +436,14 @@ export interface ConversationDisplayHistory {
   pageTruncated?: boolean
   /** Root-run metadata for the materialized turns; older clients may omit it. */
   rootRuns?: RootRun[]
+}
+
+export interface ConversationArchivePage {
+  offset: number
+  limit: number
+  roles?: readonly MessageRole[]
+  /** Internal text projection only. Never use for display, export or model input. */
+  searchTextOnly?: boolean
 }
 
 export interface ConversationArchive {

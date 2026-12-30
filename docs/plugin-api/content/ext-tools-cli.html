@@ -25,6 +25,7 @@
 <p>在有相应权限的会话中，AI 也可以用 <code>execute_cmd</code> 的 <code>background: true</code>、<code>interactive: true</code> 或 <code>pty: true</code>（可选 <code>cols</code> / <code>rows</code>，Windows 使用系统 ConPTY）启动交互或依赖 TTY 的命令。</p>
 <ul>
   <li><strong>一次性测试</strong>：非交互前台直接运行 <code>npm test</code>、<code>npm run test</code>、<code>vitest</code> 或 <code>jest</code> 等常见测试命令时，未设置 <code>CI</code> 就为子进程补上 <code>CI=true</code>，避免默认监听。测试默认限时 10 分钟，长测试可指定 <code>timeoutMs</code>，如 <code>1800000</code>（30 分钟）。持续监听请用 <code>background: true</code>。</li>
+  <li><strong>Windows 前台命令收尾</strong>：由 Windows Job Object 监管的非交互前台命令如果未指定 <code>timeoutMs</code>，主进程退出后，仍留在该任务中的子孙进程连续 60 秒没有新输出时会被停止，命令记为超时，已有输出保留。主进程仍运行时不会因静默触发此规则。若启动器退出后还需要长时间静默计算，可显式指定 <code>timeoutMs: 1800000</code>（从启动起 30 分钟）；常驻服务请用 <code>background: true</code>。</li>
   <li><strong>沙箱时限</strong>：Windows AppContainer 中的前台命令沿用沙箱默认时限（10 分钟），可通过 <code class="code-wrap">AETHER_WIN_APPCONTAINER_DEFAULT_TIMEOUT_MS</code> 调整或设为非正数关闭。显式指定的正数 <code>timeoutMs</code> 优先。</li>
   <li><strong>提交输入与调整窗口</strong>：使用启动时返回的 <code>jobId</code>，调用 <code>write_command_stdin</code> 向同一命令写入 UTF-8 文本（单次最多 64 KiB），也可在 PTY 模式下传入 <code>cols</code> / <code>rows</code> 动态调整终端尺寸。管道模式下输入结束后可传 <code>closeStdin: true</code> 发送 EOF；PTY 模式下建议发送程序退出指令或控制字符。</li>
   <li><strong>跟进任务</strong>：<code>command_output</code> 读取状态与新输出，<code>cancel_command</code> 停止任务。<code>wait_command</code> 和 <code>wait_commands</code> 默认等待 30 秒，最长 5 分钟；等待超时不会取消命令或重新执行。</li>

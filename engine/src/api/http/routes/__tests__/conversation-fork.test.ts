@@ -9,6 +9,12 @@ import { rootRunStore } from '../../../../storage/root-runs/index.js'
 import { createConversationHistory } from '../../../../storage/conversation/factory.js'
 import { conversationRoutes } from '../conversation.js'
 import type { Message } from '../../../../core/agent-context/types.js'
+import { pino } from 'pino'
+import { createAgentContext } from '../../../../core/agent-context/factory.js'
+import { ToolRegistry } from '../../../../core/tool-registry/index.js'
+import { ExecutionOwners } from '../../../../core/collaboration/execution-owner.js'
+import { CollaborationRuntime } from '../../../../core/collaboration/runtime.js'
+import { CollaborationStore } from '../../../../core/collaboration/store.js'
 import { SessionStore } from '../../../../storage/session/index.js'
 import { forkLineageStore } from '../../../../storage/session/fork-lineage.js'
 import { ensureSessionToolkitsSchema, getSessionToolkits, persistSessionToolkits } from '../../../../storage/session/toolkits.js'
@@ -584,6 +590,106 @@ describe.each(['jsonl', 'sqlite'] as const)('POST /conversation/fork (%s backend
 
     const readBack = await finalResults.readAsset(tenantId, targetSessionId, clonedFinal.runId, clonedFinal.items[0].assetId, history)
     expect(Buffer.from(readBack.content, 'base64').equals(pngBytes)).toBe(true)
+  })
+
+  it('keeps a published storyboard and its confirmed sources local through two successive forks', async () => {
+    const workspace = path.join(fixture, 'storyboard')
+    fs.mkdirSync(workspace)
+    workspaceManager.bind({ tenantId, sessionId: sourceSessionId }, workspace)
+    const run = await rootRunStore.create(tenantId, sourceSessionId, 'image', [workspace], {})
+    const { SubagentStore } = await vi.importActual<typeof import('../../../../core/subagent/store.js')>('../../../../core/subagent/store.js')
+    const owners = new ExecutionOwners(db, new CollaborationRuntime(new CollaborationStore(db), new SubagentStore(db)))
+    const controller = new AbortController()
+    const stored = (await rootRunStore.get(tenantId, run.runId))!
+    const owner = await owners.admitRoot({ tenantId, rootRunId: run.runId, rootAttemptId: stored.attemptId, controller })
+    const ctx = createAgentContext({
+      tenantId, sessionId: sourceSessionId, workspacePaths: [workspace], projectRoot: workspace,
+      scratchDir: scratchFile(sourceSessionId, ''), tools: new ToolRegistry(), history, logger: pino({ level: 'silent' }),
+      executionOwner: owner, signal: controller.signal, rootRunId: run.runId, turnId: run.turnId,
+      conversationId: run.turnId, assistantMessageId: run.assistantMessageId,
+    })
+    // Identical bytes are intentional: only explicit locators can distinguish the three images.
+    const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Z9Y8AAAAASUVORK5CYII=', 'base64')
+    const attachmentId = randomUUID()
+    const sourceAttachment = { messageId: run.userMessageId, attachmentId }
+    const original = { name: '.ae/attachments/ref.png', type: 'image/png', attachmentId }
+    writeScratchFile(sourceSessionId, original.name, bytes)
+    await appendMsg({
+      id: run.userMessageId, role: 'user', content: 'draw two frames', conversationId: run.turnId,
+      metadata: { rootRunId: run.runId, turnId: run.turnId, attachments: [original] },
+    })
+    const plan = [{ prompt: 'opening' }, { prompt: 'continuation', useLastImage: true }]
+    const firstPath = path.join(workspace, 'first.png')
+    const secondPath = path.join(workspace, 'second.png')
+    fs.writeFileSync(firstPath, bytes)
+    fs.writeFileSync(secondPath, bytes)
+    await rootRunStore.reserveImageFrames(owner, 'draw', plan, 1, [{ sourceAttachment }])
+    const first = await finalResults.appendGeneratedImage(ctx, { path: firstPath }, { index: 1, prompt: plan[0].prompt }, [
+      { name: 'ref.png', bytes, mimeType: 'image/png', sourceAttachment },
+    ])
+    const sourceImage = { runId: run.runId, assetId: first.items[0].assetId }
+    await rootRunStore.setImageFrame(owner, 1, 'succeeded', sourceImage.assetId)
+    await rootRunStore.setImageFrame(owner, 2, 'running', undefined, undefined, [{ sourceImage }])
+    const second = await finalResults.appendGeneratedImage(ctx, { path: secondPath }, { index: 2, prompt: plan[1].prompt }, [
+      { name: 'first.png', bytes, mimeType: 'image/png', sourceImage },
+    ])
+    await rootRunStore.setImageFrame(owner, 2, 'succeeded', second.items[1].assetId)
+    const published = (await finalResults.prepare(ctx, 'done', run.assistantMessageId, 'generated-image'))!
+    await appendMsg({
+      id: run.assistantMessageId, role: 'assistant', content: 'done', conversationId: run.turnId,
+      metadata: { rootRunId: run.runId, turnId: run.turnId, attemptId: stored.attemptId, finalResult: published },
+    })
+    await rootRunStore.finishOwned(owner, { status: 'succeeded', stopReason: 'completed' })
+    const foreign = { runId: randomUUID(), assetId: sourceImage.assetId }
+    const missing = { runId: run.runId, assetId: randomUUID() }
+    const userAttachments = [
+      { name: 'first.png', sourceImage }, { name: 'ref.png', sourceAttachment },
+      { name: 'foreign.png', sourceImage: foreign }, { name: 'missing.png', sourceImage: missing },
+    ]
+    const followup = await seedCompletedTurn({ userText: 'review', assistantText: 'reviewed', userAttachments })
+    let anchorMessageId = followup.run.assistantMessageId
+    let from = sourceSessionId
+    const seen = new Set([run.runId, run.userMessageId, ...published.items.map(i => i.assetId), ...published.imageInputs!.map(i => i.assetId)])
+    for (let i = 0; i < 2; i++) {
+      const sessionId = `work-${randomUUID()}`
+      boundSessions.push(sessionId)
+      const response = await app.inject({ method: 'POST', url: '/conversation/fork', payload: { sourceSessionId: from, targetSessionId: sessionId, anchorMessageId } })
+      expect(response.statusCode).toBe(201)
+      const [user, answer, review, last] = await history.getFullHistory({ tenantId, sessionId })
+      const result = answer.metadata?.finalResult as FinalResult
+      const [opening, continuation] = result.items
+      const [reference, previous] = result.imageInputs!
+      const mappedImage = { runId: result.runId, assetId: opening.assetId }
+      const mappedAttachment = { messageId: user.id, attachmentId }
+      for (const id of [result.runId, user.id!, opening.assetId, continuation.assetId, reference.assetId, previous.assetId]) {
+        expect(id).toBeTruthy()
+        expect(seen.has(id)).toBe(false)
+        seen.add(id)
+      }
+      expect(reference.sourceAttachment).toEqual(mappedAttachment)
+      expect(previous.sourceImage).toEqual(mappedImage)
+      expect(opening.imageFrame?.inputAssetIds).toEqual([reference.assetId])
+      expect(continuation.imageFrame?.inputAssetIds).toEqual([previous.assetId])
+      expect(review.metadata?.attachments).toEqual([
+        { name: 'first.png', sourceImage: mappedImage }, { name: 'ref.png', sourceAttachment: mappedAttachment },
+        { name: 'foreign.png', sourceImage: foreign }, { name: 'missing.png', sourceImage: missing },
+      ])
+      const cloned = await rootRunStore.get(tenantId, result.runId)
+      expect(cloned?.imageBatch?.frames).toEqual([
+        { ...plan[0], index: 1, state: 'succeeded', submission: 'submitted', assetId: opening.assetId, confirmedInputs: [{ sourceAttachment: mappedAttachment }] },
+        { ...plan[1], index: 2, state: 'succeeded', submission: 'submitted', assetId: continuation.assetId, confirmedInputs: [{ sourceImage: mappedImage }] },
+      ])
+      for (const item of [opening, continuation, reference, previous]) {
+        const asset = await finalResults.readAsset(tenantId, sessionId, result.runId, item.assetId, history)
+        expect(asset.content).toBe(bytes.toString('base64'))
+      }
+      await expect(finalResults.readAsset(tenantId, sessionId, result.runId, sourceImage.assetId, history)).rejects.toThrow('no longer in this conversation')
+      await expect(finalResults.readAsset(tenantId, sessionId, sourceImage.runId, sourceImage.assetId, history)).rejects.toThrow('not available')
+      from = sessionId
+      anchorMessageId = last.id!
+    }
+    expect((await rootRunStore.get(tenantId, run.runId))?.imageBatch?.frames[1].confirmedInputs).toEqual([{ sourceImage }])
+    expect((await history.getMessageById(run.assistantMessageId, tenantId, sourceSessionId))?.metadata?.finalResult).toEqual(published)
   })
 
   it('supports idempotent requestKey replay and rejects mismatched reuse', async () => {

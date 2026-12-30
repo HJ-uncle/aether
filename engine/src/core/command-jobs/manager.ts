@@ -31,6 +31,7 @@ const PTY_KILL_GRACE_MS = 1_200
 const DEFAULT_WIN_APPCONTAINER_FG_TIMEOUT_MS = 10 * 60 * 1000
 const DEFAULT_WIN_APPCONTAINER_CPU_SPIN_SILENT_MS = 60_000
 const DEFAULT_FOREGROUND_TEST_TIMEOUT_MS = 10 * 60 * 1000
+const FOREGROUND_DESCENDANT_IDLE_MS = 60_000
 
 // Match entry points, not arbitrary shell text or paths containing “test”.
 function isForegroundTest(input: CommandJobLaunch): boolean {
@@ -146,6 +147,7 @@ interface LiveJob extends StoredJob {
   stopError?: Error
   closed: boolean
   timer?: ReturnType<typeof setTimeout>
+  descendantTimer?: ReturnType<typeof setTimeout>
   flushTimer?: ReturnType<typeof setTimeout>
   cleanupSignal: () => void
   writes: Promise<void>
@@ -179,6 +181,7 @@ export interface CommandJobManagerOptions {
   isolatedOutputRoot?: string
   /** Optional override for Windows command supervisor binary resolution/integrity checks (primarily for tests). */
   windowsSupervisor?: WindowsSupervisorResolveOptions
+  foregroundDescendantIdleMs?: number
   windowsSandbox?: WindowsSandboxResolveOptions
 }
 
@@ -603,6 +606,25 @@ export class CommandJobManager {
       })
     }
     return live.flushing
+  }
+
+  // A GUI probe can leave a detached helper in the Windows Job long after its
+  // launcher exits. Never infer completion from silence or stop a live launcher.
+  private watchRemainingDescendants(live: LiveJob): void {
+    if (live.descendantTimer || live.closed || live.termination) return
+    const exitedAt = Date.now()
+    const idleMs = this.options.foregroundDescendantIdleMs ?? FOREGROUND_DESCENDANT_IDLE_MS
+    const check = () => {
+      if (live.closed || live.termination) return
+      const remaining = idleMs - (Date.now() - Math.max(exitedAt, live.lastOutputAt))
+      if (remaining <= 0) {
+        void this.stop(live, 'timed_out', `Foreground launcher exited but descendants remained silent for ${idleMs}ms. Use an explicit timeoutMs for long tasks or background=true for services.`).catch(() => undefined)
+        return
+      }
+      live.descendantTimer = setTimeout(check, remaining)
+      live.descendantTimer.unref()
+    }
+    check()
   }
 
   /** Node timers are 32-bit. Slice very long explicit deadlines so they never overflow. */
@@ -1079,6 +1101,8 @@ export class CommandJobManager {
           cwd: input.cwd,
           env: input.env,
           interactive,
+          onLeaderExit: !input.background && !interactive && input.timeoutMs === undefined
+            ? () => this.watchRemainingDescendants(live) : undefined,
         })
         live.supervisor = supervised
         child = supervised.child
@@ -1141,6 +1165,7 @@ export class CommandJobManager {
 
   private async finish(live: LiveJob, code: number | null, signal: string | null, error?: Error): Promise<void> {
     if (live.timer) clearTimeout(live.timer)
+    if (live.descendantTimer) clearTimeout(live.descendantTimer)
     live.cleanupSignal()
     await live.termination
     // The child has emitted `close`; do not keep its stdio handles alive while

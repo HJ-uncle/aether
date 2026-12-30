@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState, type JSX } from 'react'
-import { useT } from '@renderer/core/i18n'
+import { useI18n } from '@renderer/core/i18n'
 import { ActionMenu, type ActionMenuItem } from '@renderer/ui/ActionMenu'
 import { Dialog } from '@renderer/ui/Dialog'
 import { Icon } from '@renderer/ui/icons'
@@ -20,6 +20,7 @@ type ErrorNoticeProps = {
   onRetry?: () => void | Promise<void>
   retryLabel?: string
   retryInMenu?: boolean
+  taskMode?: boolean
   /** Root replies use a quiet recovery row; tool diagnostics retain their layout. */
   compact?: boolean
   onEdit?: () => void | Promise<void>
@@ -32,13 +33,13 @@ type ErrorNoticeProps = {
 }
 
 export function ErrorNotice({
-  error, context, className = '', onRetry, retryLabel, retryInMenu = false, compact = false, onEdit, editLabel,
+  error, context, className = '', onRetry, retryLabel, retryInMenu = false, compact = false, taskMode = false, onEdit, editLabel,
   busy = false, busyLabel, recoveryError = '', resolved = false
 }: ErrorNoticeProps): JSX.Element | null {
-  const t = useT()
+  const { t, locale } = useI18n()
   const resolvedEditLabel = editLabel ?? t('conversation.core.errorNotice.editAndRetry')
   const resolvedBusyLabel = busyLabel ?? t('conversation.core.errorNotice.continuing')
-  const presentation = useMemo(() => presentSessionError(error, context), [error, context])
+  const presentation = useMemo(() => presentSessionError(error, context, taskMode), [error, context, taskMode, locale])
   const [open, setOpen] = useState(false)
   const [retrying, setRetrying] = useState(false)
   const [editing, setEditing] = useState(false)
@@ -91,16 +92,63 @@ export function ErrorNotice({
       setActionError(t('conversation.core.errorNotice.copyFailed'))
     }
   }
+  const showRetry = presentation.retryable && Boolean(onRetry || recovering)
+  const retryText = retryLabel ?? t('conversation.core.errorNotice.restartTask')
+  const retryDisabled = actionBusy || !onRetry || resolved
+  if (taskMode) {
+    // After the loop guard stops a run, encourage a different approach. A
+    // pending or uncertain continuation still needs its original receipt check.
+    const editFirst = onEdit && (!showRetry || (presentation.preferEdit && !recovering && !recoveryError))
+    const editButton = onEdit ? (
+      <button type="button" className={editFirst ? 'btn btn--primary' : 'btn'} disabled={actionBusy || resolved} onClick={() => void edit()}>
+        {editing ? <Spinner size={14} /> : null}
+        {resolvedEditLabel}
+      </button>
+    ) : null
+    return <MotionPresence show={!resolved} className="work-plan__failure">
+      <section className={`work-error-notice work-error-notice--task${className ? ` ${className}` : ''}`}>
+        <div className="work-error-notice__heading" role="status">
+          <Icon name="alert-circle" size={18} aria-hidden="true" />
+          <div>
+            <strong>{presentation.title}</strong>
+            <p className="work-error-notice__reason">{compactSummary(presentation.summary)}</p>
+          </div>
+        </div>
+        {showRetry || onEdit ? (
+          <div className="work-error-notice__actions" role="group" aria-label={t('conversation.core.errorNotice.recoveryActionsAria')}>
+            {editFirst ? editButton : null}
+            {showRetry ? (
+              <button type="button" className={editFirst ? 'btn' : 'btn btn--primary'} disabled={retryDisabled} onClick={() => void retry()}>
+                {recovering ? <Spinner size={14} /> : null}
+                {recovering ? resolvedBusyLabel : retryText}
+              </button>
+            ) : null}
+            {!editFirst ? editButton : null}
+          </div>
+        ) : null}
+        {feedback ? <p className="work-error-notice__action-error" role="status">{compactSummary(feedback)}</p> : null}
+        <details onToggle={event => setOpen(event.currentTarget.open)}>
+          <summary>
+            <Icon name="chevron-right" size={13} aria-hidden="true" />
+            {open ? t('conversation.core.errorNotice.collapseDetails') : t('conversation.core.errorNotice.viewDetails')}
+          </summary>
+          {open ? <>
+            <pre>{diagnosticDetail}</pre>
+            <button type="button" className="btn btn--sm" disabled={copied} onClick={() => void copyDetail()}>
+              {copied ? t('conversation.core.errorNotice.copiedDiagnostics') : t('conversation.core.errorNotice.copyDiagnostics')}
+            </button>
+          </> : null}
+        </details>
+      </section>
+    </MotionPresence>
+  }
   if (compact) {
-    const showRetry = presentation.retryable && Boolean(onRetry || recovering)
-    const retryText = retryLabel ?? t('conversation.core.errorNotice.restartTask')
-    const retryDisabled = actionBusy || !onRetry || resolved
     const menuItems: ActionMenuItem[] = [
+      ...(retryInMenu && showRetry ? [{ id: 'retry', label: retryText, icon: 'play' as const, disabled: retryDisabled, onSelect: retry }] : []),
       { id: 'details', label: t('conversation.core.errorNotice.viewDetails'), icon: 'info', separatorBefore: retryInMenu && showRetry, onSelect: () => setOpen(true) },
-      { id: 'copy', label: copied ? t('conversation.core.errorNotice.copiedDiagnostics') : t('conversation.core.errorNotice.copyDiagnostics'), icon: copied ? 'check' : 'copy', disabled: copied, onSelect: copyDetail }
+      { id: 'copy', label: copied ? t('conversation.core.errorNotice.copiedDiagnostics') : t('conversation.core.errorNotice.copyDiagnostics'), icon: copied ? 'check' : 'copy', disabled: copied, onSelect: copyDetail },
+      ...(onEdit ? [{ id: 'edit', label: resolvedEditLabel, icon: 'pencil' as const, separatorBefore: true, disabled: actionBusy, onSelect: edit }] : [])
     ]
-    if (retryInMenu && showRetry) menuItems.unshift({ id: 'retry', label: retryText, icon: 'play', disabled: retryDisabled, onSelect: retry })
-    if (onEdit) menuItems.push({ id: 'edit', label: resolvedEditLabel, icon: 'pencil', separatorBefore: true, disabled: actionBusy, onSelect: edit })
     return <>
       <MotionPresence show={!resolved}>
         <section className={`work-error-notice work-error-notice--compact${className ? ` ${className}` : ''}`} role="status">

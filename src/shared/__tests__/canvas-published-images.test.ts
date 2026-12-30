@@ -7,6 +7,7 @@ import {
   CanvasBoard,
   CanvasPublicationHistory,
   canvasImageLinks,
+  canvasPublishedImageLinks,
   MAX_CANVAS_NODES,
   type CanvasImage,
   type CanvasMedia
@@ -51,6 +52,9 @@ function asset(name: string, digest: string, from?: FinalResult): FinalResultIte
     ...(from ? { sourceImage: { runId: from.runId, assetId: from.items[0].assetId } } : {})
   }
 }
+function uploadedAsset(name: string, digest: string): FinalResultItem {
+  return { ...asset(name, digest), sourceAttachment: { messageId: 'user-message', attachmentId: `upload-${name}` } }
+}
 function image(id: string, time: number, digest: string, refs?: FinalResultItem[]): FinalResult {
   return {
     schemaVersion: 1,
@@ -67,7 +71,7 @@ function image(id: string, time: number, digest: string, refs?: FinalResultItem[
 }
 const draw = image('cat', 1, 'a'),
   edit = image('turtle', 2, 'b', [asset('cat-snapshot', 'a', draw)]),
-  mix = image('mix', 3, 'c', [asset('turtle-snapshot', 'b', edit), asset('bottle', 'd')])
+  mix = image('mix', 3, 'c', [asset('turtle-snapshot', 'b', edit), uploadedAsset('bottle', 'd')])
 type PublicationMessage = { id: string; finalResult?: FinalResult; run?: Pick<RootRun, 'sessionId' | 'runId' | 'turnId' | 'seq'> }
 const message = (finalResult: FinalResult): PublicationMessage => ({ id: finalResult.assistantMessageId, finalResult })
 const orderedMessage = (finalResult: FinalResult, seq: number): PublicationMessage => ({
@@ -77,6 +81,10 @@ const images = (board: CanvasBoard): CanvasImage[] =>
   board.snapshot().nodes.filter((n): n is CanvasImage => n.kind === 'image')
 const edges = (board: CanvasBoard): string[] =>
   canvasImageLinks(board.snapshot().nodes)
+    .map(({ from, to }) => from.result.items[0].id + '>' + to.result.items[0].id)
+    .sort()
+const previewEdges = (board: CanvasBoard): string[] =>
+  canvasPublishedImageLinks(board.previewImages())
     .map(({ from, to }) => from.result.items[0].id + '>' + to.result.items[0].id)
     .sort()
 const find = (board: CanvasBoard, id: string): CanvasImage =>
@@ -191,7 +199,7 @@ test('第一张图和后续改图自动进入会话画布，混图引用真实�
   expect(board.snapshot().selection).toBeNull()
 })
 
-test('批次补发刷新发布时间，补到运行顺序后原卡接管已有快照，后续引用不再落快照', () => {
+test('批次补发刷新发布时间，顺序未核实前仅后台保留输入，补到运行顺序后直连原图', () => {
   const { board, history, disk } = create()
   const first = { ...draw.items[0], imageFrame: { index: 1, prompt: '角色设定原图', inputAssetIds: [] } }
   const initial = { ...draw, items: [first] }
@@ -201,16 +209,20 @@ test('批次补发刷新发布时间，补到运行顺序后原卡接管已有�
   const original = find(board, 'cat')
   board.move(original.id, { x: 91, y: -20 })
   show(board, history, message(extended), message(edit))
-  expect(edges(board)).toEqual(['cat-snapshot>turtle'])
-  expect(find(board, 'cat-snapshot')).toBeDefined()
+  expect(edges(board)).toEqual([])
+  expect(find(board, 'cat-snapshot')).toBeUndefined()
+  expect(previewEdges(board)).toEqual(['cat-snapshot>turtle'])
+  const turtle = find(board, 'turtle')
 
   expect(show(board, history, orderedMessage(extended, 10), orderedMessage(edit, 11))).toBe(true)
   expect(edges(board)).toEqual(['cat>turtle'])
   expect(find(board, 'cat-snapshot')).toBeUndefined()
+  expect(previewEdges(board)).toEqual(['cat>turtle'])
+  expect(find(board, 'turtle')).toMatchObject({ id: turtle.id, x: turtle.x, y: turtle.y })
   expect(find(board, 'cat')).toMatchObject({ id: original.id, x: 91, y: -20, result: { items: [first] } })
   expect(board.snapshot().hiddenImages).toEqual([])
 
-  const repeated = image('second-edit', 3, 'e', [asset('cat-second-snapshot', 'a', draw), asset('separate-upload', 'a')])
+  const repeated = image('second-edit', 3, 'e', [asset('cat-second-snapshot', 'a', draw), uploadedAsset('separate-upload', 'a')])
   show(board, history, orderedMessage(repeated, 12))
   expect(images(board).filter(n => n.input).map(n => n.result.items[0].assetId)).toEqual(['separate-upload'])
   expect(edges(board)).toEqual(['cat>second-edit', 'cat>turtle', 'separate-upload>second-edit'])
@@ -218,20 +230,38 @@ test('批次补发刷新发布时间，补到运行顺序后原卡接管已有�
   expect(edges(new CanvasBoard(disk, 'owner', room))).toEqual(edges(board))
 })
 
-test('原图与快照同在画布时，仅收起实际可以接回原图的卡，仍被明确选用的旧快照保留', () => {
+test('无来源快照与间接输入均不自动建卡，后台保留本轮输入及其指向旧快照的来源', () => {
   const { board, history } = create()
   const initial = { ...edit, imageInputs: [asset('cat-snapshot', 'a')] }
   const other = image('other-edit', 3, 'f', [asset('second-snapshot', 'a')])
   show(board, history, message(draw), message(initial), message(other))
-  const original = find(board, 'cat'), proxy = find(board, 'cat-snapshot')
+  const original = find(board, 'cat')
+  expect(images(board)).toHaveLength(3)
+  expect(edges(board)).toEqual([])
+  expect(previewEdges(board)).toEqual(['cat-snapshot>turtle', 'second-snapshot>other-edit'])
   const continued = image('continued-edit', 4, 'e', [{ ...asset('explicit-choice', 'a'),
-    sourceImage: { runId: initial.runId, assetId: proxy.result.items[0].assetId } }])
+    sourceImage: { runId: initial.runId, assetId: initial.imageInputs[0].assetId } }])
   show(board, history, message(edit), message({ ...other, imageInputs: [asset('second-snapshot', 'a', draw)] }), message(continued))
   expect(find(board, 'cat')).toBe(original)
-  expect(find(board, 'cat-snapshot')?.id).toBe(proxy.id)
-  expect(find(board, 'second-snapshot')).toBeUndefined()
-  expect(edges(board)).toEqual(['cat-snapshot>continued-edit', 'cat>other-edit', 'cat>turtle'])
-  expect(board.previewImages().filter(n => n.input).map(n => n.result.items[0].assetId)).toEqual(['cat-snapshot'])
+  expect(images(board)).toHaveLength(4)
+  expect(images(board).filter(n => n.input)).toEqual([])
+  expect(edges(board)).toEqual(['cat>other-edit', 'cat>turtle'])
+  expect(previewEdges(board)).toEqual(['cat>other-edit', 'cat>turtle', 'explicit-choice>continued-edit'])
+  expect(board.previewImages().filter(n => n.input)).toMatchObject([{
+    upstream: { runId: initial.runId, assetId: 'cat-snapshot' },
+    result: { runId: continued.runId, items: [{ assetId: 'explicit-choice' }] }
+  }])
+})
+
+test('同一成品的两项输入共用一个附件身份时，不能自动认定上传，两份快照都可预览', () => {
+  const { board, history } = create()
+  const first = uploadedAsset('first-input', 'a')
+  const second = { ...asset('second-input', 'a'), sourceAttachment: first.sourceAttachment }
+  const result = image('ambiguous', 1, 'b', [first, second])
+  show(board, history, message(result))
+  expect(images(board)).toHaveLength(1)
+  expect(edges(board)).toEqual([])
+  expect(previewEdges(board)).toEqual(['first-input>ambiguous', 'second-input>ambiguous'])
 })
 
 test('拖动原图和手调视角后，新成品保留便签、位置、选择和镜头；重开仍显示同一批原图', () => {
@@ -283,18 +313,24 @@ test('手动移除的结果和上传图在流更新、后续编辑和重开后�
   expect(edges(reopen.board)).toContain('cat>turtle')
 })
 
-test('新会话回看历史可先投影合成图；来源翻页补入原位，撤回已知来源只使用仍有效的实际快照', () => {
+test('先投影合成图，来源翻页补齐不移动成品；撤回来源后仅后台使用仍有效的实际快照', () => {
   const { board, history } = create()
   show(board, history, message(mix))
-  const proxy = find(board, 'turtle-snapshot')
-  expect(edges(board)).toEqual(['bottle>mix', 'turtle-snapshot>mix'])
-  board.move(proxy.id, { x: 123, y: 35 })
+  const mixed = find(board, 'mix')
+  expect(images(board)).toHaveLength(2)
+  expect(edges(board)).toEqual(['bottle>mix'])
+  expect(previewEdges(board)).toEqual(['bottle>mix', 'turtle-snapshot>mix'])
+  board.move(mixed.id, { x: 123, y: 35 })
   show(board, history, message(draw), message(edit))
-  expect(find(board, 'turtle')).toMatchObject({ id: proxy.id, x: 123, y: 35 })
+  expect(find(board, 'mix')).toMatchObject({ id: mixed.id, x: 123, y: 35 })
+  expect(find(board, 'turtle-snapshot')).toBeUndefined()
+  expect(previewEdges(board)).toEqual(['bottle>mix', 'cat>turtle', 'turtle>mix'])
   expect(edges(board)).toEqual(['bottle>mix', 'cat>turtle', 'turtle>mix'])
   show(board, history, { id: edit.assistantMessageId })
   expect(find(board, 'turtle')).toBeUndefined()
-  expect(edges(board)).toEqual(['bottle>mix', 'turtle-snapshot>mix'])
+  expect(find(board, 'turtle-snapshot')).toBeUndefined()
+  expect(edges(board)).toEqual(['bottle>mix'])
+  expect(previewEdges(board)).toEqual(['bottle>mix', 'turtle-snapshot>mix'])
   show(board, history, message({ ...mix, items: [] }))
   expect(images(board).map((n) => n.result.items[0].id)).toEqual(['cat'])
   show(
@@ -322,18 +358,26 @@ test('空间不足时不覆盖便签或留下半成品，重新打开仍能从�
   expect(images(board)).toHaveLength(0)
   expect(board.snapshot().omittedImages).toBe(1)
   expect(board.snapshot().nodes).toEqual(before.nodes)
+  const previews = board.previewImages()
+  expect(previews).toHaveLength(3)
+  expect(new Set(previews.map(n => n.id)).size).toBe(3)
+  expect(previewEdges(board)).toEqual(['bottle>mix', 'turtle-snapshot>mix'])
   expect(disk.writes).toBe(writes)
   show(board, history, message({ ...mix }))
   expect(disk.writes).toBe(writes)
   board.remove(board.snapshot().nodes[0].id)
-  board.remove(board.snapshot().nodes[0].id)
   board.retryProjection()
   expect(board.snapshot().omittedImages).toBe(0)
-  expect(edges(board)).toEqual(['bottle>mix', 'turtle-snapshot>mix'])
+  expect(board.snapshot().nodes).toHaveLength(MAX_CANVAS_NODES)
+  expect(images(board)).toHaveLength(2)
+  expect(edges(board)).toEqual(['bottle>mix'])
+  expect(previewEdges(board)).toEqual(['bottle>mix', 'turtle-snapshot>mix'])
   const reopened = create(disk)
   show(reopened.board, reopened.history, message(mix))
   expect(reopened.board.snapshot().omittedImages).toBe(0)
-  expect(edges(reopened.board)).toEqual(['bottle>mix', 'turtle-snapshot>mix'])
+  expect(images(reopened.board)).toHaveLength(2)
+  expect(edges(reopened.board)).toEqual(['bottle>mix'])
+  expect(previewEdges(reopened.board)).toEqual(['bottle>mix', 'turtle-snapshot>mix'])
 })
 
 test('已撤回的图不能被撤销移除复活；存储读取失败时保留原数据，重试成功后自动补图', () => {
@@ -387,15 +431,17 @@ test('独立出图和无来源旧历史不串线；从中间原图改两版时�
   show(board, history, message(fork))
   expect(edges(board)).toEqual(['middle>fork'])
   // The exact same PNG is now both the explicit old canvas source and a separate file upload.
-  const upload = pixels(asset('upload', 'a'), Buffer.from(png))
+  const upload = pixels(uploadedAsset('upload', 'a'), Buffer.from(png))
   const blend = image('blend', 5, 'c', [pixels(asset('selected-again', 'a', middle)), upload])
   show(board, history, message(blend))
   const expected = ['middle>blend', 'middle>fork', 'upload>blend']
   expect(images(board)).toHaveLength(6)
   expect(edges(board)).toEqual(expected)
+  const { sourceAttachment, ...storedUpload } = upload
   expect(find(board, 'upload')).toMatchObject({
     input: true,
-    result: { runId: blend.runId, items: [upload] }
+    sourceAttachment,
+    result: { runId: blend.runId, items: [storedUpload] }
   })
   expect(find(board, 'middle').id).not.toBe(find(board, 'upload').id)
 

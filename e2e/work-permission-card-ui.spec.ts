@@ -5,7 +5,7 @@
 import { _electron as electron, expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test'
 import { createServer, type ServerResponse } from 'node:http'
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import type { RootPending, RootRun } from '../src/shared/root-run'
 import type { ChatSsePayload } from '../src/shared/ipc'
@@ -39,6 +39,13 @@ const questionGroups = [
   { question: '还有哪些必须保留的要求？', options: [], allowInput: true },
 ]
 const singleQuestion = '请补充需要保留的交付要求。'
+function coverDescription(name: 'day' | 'sunset'): string {
+  const directory = process.env.AETHER_E2E_QUESTION_COVERS
+  if (directory) return `![](data:image/png;base64,${readFileSync(join(directory, `${name}.png`)).toString('base64')})`
+  const sky = name === 'day' ? 'skyblue' : 'coral'
+  const preview = `<svg xmlns="http://www.w3.org/2000/svg" width="420" height="216"><rect width="420" height="216" fill="${sky}"/><circle cx="290" cy="85" r="30" fill="ivory"/><path d="M0 116h420v100H0z" fill="teal"/></svg>`
+  return `![](data:image/svg+xml;base64,${Buffer.from(preview).toString('base64')})`
+}
 const longMultiQuestion = { question: '这次项目交付需要重点检查哪些方面？可以选择多项，并补充需要保留的要求。', multiSelect: true, allowInput: true,
   options: [
     { label: '功能范围与交付完整性', description: '逐项核对本次计划中的功能、实际完成的内容与尚未处理的事项，说明每一项交付的对应文件、适用场景和检查方式。对于暂时不能验证的部分，保留原因与后续处理建议，方便继续跟进。' },
@@ -82,7 +89,7 @@ const commandScript = 'const reports = [];\n' + Array.from({ length: 60 }, (_, i
   '\nconsole.log(JSON.stringify({ reports, note: "原样保留分号 ; 和空格" }));\n// COMMAND_ARGV_END_完整脚本末尾'
 const commandArgvArgs = { command: 'node', args: ['-e', commandScript], cwd: 'mcp-test-server', timeoutMs: 120000,
   options: { keepOriginal: true, limits: { retries: 0, label: null }, destinations: ['第一处', '第二处'] } }
-type Scenario = 'approval-replay' | 'create' | 'update' | 'delete' | 'batch-delete' | 'batch-edit' | 'command' | 'command-argv' | 'command-host' | 'source-change' | 'source-change-wait' | 'questions' | 'single-question' | 'long-multi-question' | 'multi-pending' | 'plugin-create' | 'plugin-update' | 'plugin-compact-update' | 'plugin-delete' | 'knowledge-create' | 'knowledge-import' | 'skill-create' | 'cron-create' | 'mcp-create'
+type Scenario = 'approval-replay' | 'create' | 'update' | 'delete' | 'batch-delete' | 'batch-edit' | 'command' | 'command-argv' | 'command-host' | 'source-change' | 'source-change-wait' | 'questions' | 'single-question' | 'picture-question' | 'blocked-picture-question' | 'long-multi-question' | 'multi-pending' | 'plugin-create' | 'plugin-update' | 'plugin-compact-update' | 'plugin-delete' | 'knowledge-create' | 'knowledge-import' | 'skill-create' | 'cron-create' | 'mcp-create'
 type Decision = 'approved' | 'rejected'
 const errors: string[] = [], forbidden: string[] = [], history: EngineHistoryRow[] = [], projection: ChatSsePayload[] = []
 const chats: Record<string, unknown>[] = [], decisions: Array<{ sessionId: string; runId: string; toolResponse: Record<string, unknown> }> = []
@@ -146,6 +153,19 @@ function pendingFor(kind: Scenario, sequence: number): RootPending {
     return { ...common, toolName: 'plugin_update', args: { id: pluginManifest.id, expectedRevision: 3 },
       description: `编辑插件确认\n\n${JSON.stringify(preview, null, 2)}\n\n确认后执行以上操作。` }
   }
+  if (kind === 'picture-question') return { ...common, kind: 'ask', toolName: 'ask_user', args: { questions: [{
+    question: '想用哪张照片做封面？\n选一张，我会用它做封面，再检查并保存相册。', allowInput: false,
+    options: [{ label: '蓝天帆船', description: coverDescription('day') }, { label: '落日晚霞', description: coverDescription('sunset') },
+      { label: '帮我选一张', description: '原照片不会被修改' }]
+  }] } }
+  if (kind === 'blocked-picture-question') return { ...common, kind: 'ask', toolName: 'ask_user', args: { questions: [{
+    question: '请选择封面', allowInput: false,
+    options: [
+      { label: '远程图片', description: '![封面](https://example.invalid/cover.png)' },
+      { label: '本地图片', description: '![封面](file:///C:/private.png)' },
+      { label: '非本会话', description: '![封面](/api/v1/workspace/file/download?sessionId=other&path=cover.png)' }
+    ]
+  }] } }
   if (kind === 'questions') return { ...common, kind: 'ask', toolName: 'ask_user', args: { questions: questionGroups } }
   if (kind === 'single-question') return { ...common, kind: 'ask', toolName: 'ask_user', args: { question: singleQuestion, options: [] }, question: singleQuestion }
   if (kind === 'long-multi-question') return { ...common, kind: 'ask', toolName: 'ask_user', args: { questions: [longMultiQuestion] } }
@@ -460,7 +480,7 @@ async function start(kind: Scenario, appearance: 'light' | 'dark' = 'light', wid
   await work().getByRole('button', { name: '开始任务', exact: true }).click()
   await expect(conversation()).toContainText(`PERMISSION_ACTIVE_${next}`)
   requestPermission()
-  if (kind === 'questions' || kind === 'single-question' || kind === 'long-multi-question') {
+  if (kind === 'questions' || kind === 'single-question' || kind === 'long-multi-question' || kind === 'picture-question' || kind === 'blocked-picture-question') {
     await expect(questionCard()).toHaveCount(1)
     await expect(conversation().locator('.work-conversation__scroll .work-pending')).toHaveCount(0)
     const submit = questionCard().getByRole('button', { name: '提交回复', exact: true })
@@ -1259,6 +1279,47 @@ for (const appearance of ['light', 'dark'] as const) for (const width of [1440, 
     expect(audit).toEqual(['decision'])
   })
 }
+
+for (const [appearance, width] of [['light', 1440], ['dark', 760]] as const) {
+  test(`${appearance} / ${width}：图文提问可点选封面，仅提交原选项文字`, async () => {
+    const pending = await start('picture-question', appearance, width)
+    const question = questionCard(), submit = question.getByRole('button', { name: '提交回复', exact: true })
+    const pictures = question.locator('.work-question__picture img')
+    await expect(pictures).toHaveCount(2)
+    await expect.poll(() => pictures.evaluateAll(items => items.every(item => (item as HTMLImageElement).naturalWidth > 0))).toBe(true)
+    const [day, sunset] = await Promise.all([pictures.first().boundingBox(), pictures.last().boundingBox()])
+    expect(Math.abs(day!.y - sunset!.y)).toBeLessThan(1)
+    expect(day!.x + day!.width).toBeLessThan(sunset!.x)
+    await expect(question.locator('.work-question__subtitle')).toHaveText('选一张，我会用它做封面，再检查并保存相册。')
+    await expect(question).not.toContainText('base64')
+    expect(await footerDock().evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1)
+    await shot(`question-cover-${appearance}-${width}`)
+    const automatic = question.getByRole('radio', { name: /帮我选一张/ })
+    await automatic.click()
+    await expect(automatic).toBeChecked()
+    expectUntouched()
+    await pictures.first().click()
+    await expect(automatic).not.toBeChecked()
+    const first = question.getByRole('radio', { name: '蓝天帆船', exact: true })
+    await expect(first).toBeChecked()
+    await first.press('ArrowRight')
+    await expect(first).not.toBeChecked()
+    await expect(question.getByRole('radio', { name: '落日晚霞', exact: true })).toBeChecked()
+    await expect(submit).toBeEnabled()
+    expectUntouched()
+    await decide(pending, '落日晚霞', submit)
+  })
+}
+
+test('图文提问不加载外部、本地绝对路径和其他会话资源', async () => {
+  const pending = await start('blocked-picture-question', 'light', 760)
+  const question = questionCard()
+  await expect(question.locator('img, .work-question__picture')).toHaveCount(0)
+  await expect(question.getByRole('radio')).toHaveCount(3)
+  await question.getByRole('radio', { name: /^远程图片/ }).check()
+  expectUntouched()
+  await decide(pending, '远程图片', question.getByRole('button', { name: '提交回复', exact: true }))
+})
 
 test('单组自由提问无需导航，换行保留且仅提交按钮发送回答', async () => {
   const pending = await start('single-question', 'light', 760)

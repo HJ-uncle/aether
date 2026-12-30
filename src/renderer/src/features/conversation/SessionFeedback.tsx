@@ -39,7 +39,7 @@ export function SessionRootStop({ controller, compact = false }: { controller: S
 
 /** Keep the docked card mounted briefly on close/collapse so accepting a permission
  * tucks away smoothly instead of snapping out of the composer tray in one frame. */
-function DockedPendingPanel({
+export function DockedPendingPanel({
   show,
   panel,
   appear = true
@@ -66,6 +66,7 @@ function DockedPendingPanel({
 export function SessionRunStatus({
   controller,
   docked = false,
+  simple = false,
   visible = true,
   pendingPanel,
   pendingControls,
@@ -75,6 +76,7 @@ export function SessionRunStatus({
 }: {
   controller: SessionController
   docked?: boolean
+  simple?: boolean
   visible?: boolean
   pendingPanel?: JSX.Element | null
   pendingControls?: JSX.Element | null
@@ -86,19 +88,20 @@ export function SessionRunStatus({
   const live = useSessionRunFeedback()
   const dockedPending = docked && hasPending
   const showTray = (live.active && visible) || dockedPending
-  const now = useSecondClock(live.active && showTray)
+  const now = useSecondClock(!simple && live.active && showTray)
   const presence = useMotionPresence(showTray)
   const feedback = useMotionValue(showTray ? live : null)
   if (!presence.present || !feedback) return null
 
   const { waiting, waitingIcon, isSourceWaitOnly, startedAt, stage } = feedback
   const { phase, label } = stage
+  const showTaskLabel = simple && (phase === 'tool' || phase === 'waiting_children' || phase === 'processing')
   const seconds = Math.max(0, Math.floor((now - (startedAt ?? now)) / 1000))
   const elapsed = formatSessionElapsed(seconds * 1000)
   const runningTool = stage.phase === 'tool' ? stage : undefined
   const dependency = stage.phase === 'waiting_children' ? stage : undefined
-  const namePrefix = !runningTool?.subagent && controller.agentId && controller.agentIdentity.name
-  const sweep = feedback.active && !waiting && phase !== 'stopping'
+  const namePrefix = !simple && !runningTool?.subagent && controller.agentId && controller.agentIdentity.name
+  const sweep = !simple && feedback.active && !waiting && phase !== 'stopping'
     ? (runningTool || dependency ? 'activity' : 'status') : undefined
   const detail = phase === 'stopping'
     ? t('conversation.core.sessionFeedback.detail.stopping')
@@ -131,7 +134,7 @@ export function SessionRunStatus({
   const controls = (
     <>
       {dockedPending ? pendingControls : null}
-      {live.active ? (
+      {live.active && !simple ? (
         <span className="work-run-status__elapsed" title={t('conversation.core.sessionFeedback.elapsedTitle')}>
           {elapsed}
         </span>
@@ -139,8 +142,8 @@ export function SessionRunStatus({
       {cancellation ? <SessionRootStop controller={controller} compact /> : null}
     </>
   )
-  const stageTitle = dependency?.detail ?? (!runningTool ? detail : undefined)
-  const stageAriaLabel = dependency?.accessibleLabel ?? t('conversation.core.sessionFeedback.stageAria')
+  const stageTitle = showTaskLabel ? undefined : dependency?.detail ?? (!runningTool ? detail : undefined)
+  const stageAriaLabel = !showTaskLabel && dependency ? dependency.accessibleLabel : t('conversation.core.sessionFeedback.stageAria')
   const showPendingPanel = dockedPending && !pendingCollapsed && Boolean(pendingPanel)
 
   const tray = (
@@ -150,7 +153,7 @@ export function SessionRunStatus({
       data-state={waiting || dockedPending ? 'waiting' : 'running'}
       data-phase={phase}
       aria-label={t('conversation.core.sessionFeedback.trayAria')}
-      title={!runningTool ? detail : undefined}
+      title={stageTitle}
     >
       <span className="work-run-status__indicator" aria-hidden="true">
         {waiting || dockedPending ? <Icon name={waitingIcon} size={14} /> : <Spinner size={13} variant="bars" />}
@@ -165,9 +168,9 @@ export function SessionRunStatus({
           aria-label={stageAriaLabel}
           title={stageTitle}
         >
-          {label}
+          {showTaskLabel ? t('conversation.core.todo.working') : label}
         </span>
-        {runningTool || dependency ? (
+        {!showTaskLabel && (runningTool || dependency) ? (
           <>
             <span className="work-run-status__sep" aria-hidden="true">·</span>
             <span className="work-run-status__detail" title={runningTool ? runningTool.fullTarget : dependency!.detail}>{detail}</span>

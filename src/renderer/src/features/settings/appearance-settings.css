@@ -23,16 +23,6 @@
 
 .appearance-render-status { display: inline-flex; align-items: baseline; gap: 8px; color: var(--fg-muted); font-size: 11px; font-weight: 400; line-height: 1.5; user-select: none; }
 .appearance-render-status strong { color: var(--fg); font-weight: 500; }
-.appearance-recovery { display: flex; align-items: center; gap: 10px; min-width: 0; width: 100%; }
-.appearance-recovery > svg { flex: none; color: var(--fg-muted); }
-.appearance-recovery > div { flex: 1; min-width: 0; }
-.appearance-recovery strong { color: var(--fg); font-size: 12px; font-weight: 500; line-height: 1.5; }
-.appearance-recovery p { margin: 3px 0 0; color: var(--fg-muted); font-size: 11px; line-height: 1.55; }
-.appearance-recovery .btn { flex: none; }
-.appearance-recovery-notice { width: 100%; max-width: none; align-items: center; }
-.settings-view--appearance .sg__row.appearance-language-notice-row { padding-block: 11px; }
-.appearance-language-notice { gap: 10px; }
-.appearance-language-notice > svg { margin-top: 0; color: var(--fg-muted); }
 .appearance-explanation dl { display: grid; gap: 12px; margin: 6px 0 2px; }
 .appearance-explanation dl > div { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 12px; font-size: 12px; line-height: 1.6; }
 .appearance-explanation dt { color: var(--fg); }
@@ -48,12 +38,6 @@
   .settings-view--appearance .sg__row-control .segmented { margin-left: 0; }
   .appearance-accent-control { align-items: flex-start; }
   .settings-view--appearance .accent-grid { justify-content: flex-start; }
-  .appearance-recovery { align-items: flex-start; flex-wrap: wrap; }
-  .appearance-recovery > div { flex-basis: calc(100% - 30px); }
-  .appearance-recovery .btn { margin-left: 26px; }
-  .appearance-language-notice { flex-wrap: wrap; }
-  .appearance-language-notice .ui-inline-notice__body { flex-basis: calc(100% - 24px); }
-  .appearance-language-notice .ui-inline-notice__actions { margin-left: 24px; }
 }
 @container settings-body (max-width: 340px) {
   .settings-view--appearance .segmented { width: 100%; box-sizing: border-box; }

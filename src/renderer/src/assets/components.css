@@ -440,18 +440,25 @@
 
 .palette__input {
   flex: 0 0 auto;
-  padding: var(--space-3) var(--space-4);
-  border: none;
-  border-bottom: 1px solid var(--border);
-  background: transparent;
+  min-height: var(--input-height);
+  margin: var(--menu-padding) var(--menu-padding) 0;
+  padding: var(--space-2) var(--input-pad-x);
+  border: 1px solid var(--input-border);
+  border-radius: var(--input-radius);
+  background: var(--input-bg);
   color: var(--fg-strong);
-  font-size: 13px;
+  font-size: var(--input-font-size);
   outline: none;
 }
 
-/* 输入贴着浮层边缘，内描焦点环才能避免被圆角容器裁掉。 */
+.palette__input:hover:not(:focus-visible) {
+  border-color: var(--input-border-hover);
+}
+
+/* 留出与列表一致的外边距，聚焦环完整落在浮层内，不再贴边或被圆角裁掉。 */
 .palette__input:focus-visible {
-  box-shadow: inset var(--focus-ring);
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring);
 }
 
 .palette__list {

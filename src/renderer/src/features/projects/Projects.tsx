@@ -234,6 +234,8 @@ export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, sour
   const contentSearch = useConversationSearch(search, {
     enabled: ready && searchMode === 'content' && Boolean(query),
     sessionIds: contentSearchSessionIds,
+    // Literal searches reuse the engine's text projection, including short CJK queries.
+    debounceMs: contentRegex ? undefined : 120,
     matchMode: contentMatchMode,
     caseMode: contentCaseMode,
     roles: contentRoles,

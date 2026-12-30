@@ -12,7 +12,12 @@ import {
 } from '../projects/project-preferences'
 import { useProjectPreferences } from '../projects/useProjectPreferences'
 import { SidebarTask } from './SidebarTask'
-import { countUnreadSidebarTasks, DEFAULT_SESSION_SORT, projectSidebarStatus, sortSessionSidebarTasks, type SessionSort } from './sidebar-task'
+import {
+  countUnreadSidebarTasks, DEFAULT_SESSION_SORT, EMPTY_GROUP_VISIBILITY_STATE,
+  hideMoreGroupVisibilityState, isSidebarTaskActive, projectSidebarStatus,
+  reconcileGroupVisibilityState, resolveVisibleGroupTasks, sortSessionSidebarTasks,
+  type GroupVisibilityState, type SessionSort
+} from './sidebar-task'
 import { buildSessionForkIndex, type MessageRevealTarget } from './conversation-fork'
 import type { SessionTask } from './state'
 import type { SessionTaskActionController } from './useSessionTaskActions'
@@ -123,6 +128,7 @@ export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onO
   const [scope, setScope] = useState<Scope>('recent')
   const [recentLimit, setRecentLimit] = useState(RECENT_INITIAL_SIZE)
   const [projectLimits, setProjectLimits] = useState<Record<string, number>>({})
+  const [groupVisibility, setGroupVisibility] = useState<GroupVisibilityState>(EMPTY_GROUP_VISIBILITY_STATE)
   const [collapsedProjects, setCollapsedProjects] = useState<Set<string>>(() => new Set())
   const [projectMenu, setProjectMenu] = useState<{ key: string; x: number; y: number; id: number; anchor: HTMLElement | null } | null>(null)
   const menuSequence = useRef(0)
@@ -140,6 +146,14 @@ export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onO
   const hasMore = scope === 'recent' && recentItems.length > recentLimit
   const hiddenRecentUnread = hasMore ? countUnreadSidebarTasks(recentItems.slice(recentLimit)) : 0
   const projectGroups = scope === 'archived' ? archivedItems : lists.projects
+
+  useEffect(() => {
+    const groups = [
+      ...lists.projects.map(group => ({ key: 'projects:' + groupKey(group), tasks: group.tasks })),
+      ...lists.archived.map(group => ({ key: 'archived:' + groupKey(group), tasks: group.tasks }))
+    ]
+    setGroupVisibility(previous => reconcileGroupVisibilityState(groups, previous))
+  }, [lists.projects, lists.archived])
 
   useLayoutEffect(() => {
     if (!selectedTaskId) { selection.current = null; projectSelection.current = null; reveal.current = null; return }
@@ -242,18 +256,21 @@ export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onO
     setProjectMenu(null)
   }
 
-  const showMoreProjectTasks = (key: string, total: number): void => setProjectLimits(previous => ({
-    ...previous,
-    [key]: Math.min(total, (previous[key] ?? PAGE_SIZE) + PAGE_SIZE)
-  }))
-
-  // 收起多显示的会话：恢复默认条数。选中会话在后面的页时，上方 effect 会自动扩到能看见它。
-  const hideMoreProjectTasks = (key: string): void => setProjectLimits(previous => {
-    if (!(key in previous)) return previous
-    const next = { ...previous }
-    delete next[key]
-    return next
+  const showMoreProjectTasks = (key: string, total: number, firstHiddenIndex = -1): void => setProjectLimits(previous => {
+    const base = Math.max(previous[key] ?? PAGE_SIZE, firstHiddenIndex)
+    return { ...previous, [key]: Math.min(total, base + PAGE_SIZE) }
   })
+
+  // 收起多显示的会话：恢复默认条数并清空运行态留显记录。选中会话在后面的页时，上方 effect 会自动扩到能看见它。
+  const hideMoreProjectTasks = (key: string, groupTasks: readonly SessionTask[]): void => {
+    setProjectLimits(previous => {
+      if (!(key in previous)) return previous
+      const next = { ...previous }
+      delete next[key]
+      return next
+    })
+    setGroupVisibility(previous => hideMoreGroupVisibilityState(key, groupTasks, PAGE_SIZE, previous))
+  }
 
   const createTask = (workspacePath: string | null): void => {
     void Promise.resolve(onCreateTask(workspacePath)).catch(error => toast.error(error instanceof Error ? error.message : t('sessions.sidebar.createSessionFailed')))
@@ -308,7 +325,10 @@ export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onO
     const viewKey = scope + ':' + groupKey(group)
     const collapsed = collapsedProjects.has(viewKey)
     const pinned = group.pinned
-    const hasMore = group.tasks.length > (projectLimits[viewKey] ?? PAGE_SIZE)
+    const groupLimit = projectLimits[viewKey] ?? PAGE_SIZE
+    const groupView = resolveVisibleGroupTasks(group.tasks, groupLimit, groupVisibility.revealed[viewKey], groupVisibility.suppressed[viewKey])
+    const hasMore = groupView.hidden.length > 0
+    const canHideMore = groupView.shown.length > PAGE_SIZE
     return [
       { id: 'new', label: t('sessions.sidebar.menu.newSession'), icon: <Icon name="plus" size={14} />, disabled: group.archived,
         hint: group.archived ? t('sessions.sidebar.menu.restoreProjectFirst') : undefined, onSelect: () => createTask(groupKey(group) === '__independent__' ? null : groupKey(group)) },
@@ -321,8 +341,8 @@ export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onO
           onSelect: () => { void toggleProjectArchive(group) } }
       ]),
       { id: 'collapse', label: collapsed ? t('sessions.sidebar.menu.expandProject') : t('sessions.sidebar.menu.collapseProject'), icon: <Icon name={collapsed ? 'chevron-down' : 'chevron-up'} size={14} />, separatorBefore: true, onSelect: () => toggleProject(viewKey) },
-      ...(hasMore ? [{ id: 'more', label: t('sessions.sidebar.menu.showMore'), hint: t('sessions.sidebar.menu.showMoreHint', { count: PAGE_SIZE }), onSelect: () => { showMoreProjectTasks(viewKey, group.tasks.length); setCollapsedProjects(previous => { const next = new Set(previous); next.delete(viewKey); return next }) } }] : []),
-      ...((projectLimits[viewKey] ?? PAGE_SIZE) > PAGE_SIZE ? [{ id: 'less', label: t('sessions.sidebar.menu.hideMore'), hint: t('sessions.sidebar.menu.hideMoreHint', { count: PAGE_SIZE }), onSelect: () => hideMoreProjectTasks(viewKey) }] : [])
+      ...(hasMore ? [{ id: 'more', label: t('sessions.sidebar.menu.showMore'), hint: t('sessions.sidebar.menu.showMoreHint', { count: PAGE_SIZE }), onSelect: () => { showMoreProjectTasks(viewKey, group.tasks.length, groupView.firstHiddenIndex); setCollapsedProjects(previous => { const next = new Set(previous); next.delete(viewKey); return next }) } }] : []),
+      ...(canHideMore ? [{ id: 'less', label: t('sessions.sidebar.menu.hideMore'), hint: t('sessions.sidebar.menu.hideMoreHint', { count: PAGE_SIZE }), onSelect: () => hideMoreProjectTasks(viewKey, group.tasks) }] : [])
     ]
   }
 
@@ -451,13 +471,15 @@ export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onO
         }
         const collapsed = collapsedProjects.has(viewKey)
         const groupLimit = projectLimits[viewKey] ?? PAGE_SIZE
-        const shownTasks = group.tasks.slice(0, groupLimit)
-        const groupHasMore = group.tasks.length > groupLimit
-        const hiddenGroupUnread = groupHasMore ? countUnreadSidebarTasks(group.tasks.slice(groupLimit)) : 0
+        const groupView = resolveVisibleGroupTasks(group.tasks, groupLimit, groupVisibility.revealed[viewKey], groupVisibility.suppressed[viewKey])
+        const shownTasks = groupView.shown
+        const groupHasMore = groupView.hidden.length > 0
+        const hiddenGroupUnread = groupHasMore ? countUnreadSidebarTasks(groupView.hidden) : 0
+        const hasHiddenActive = groupHasMore && groupView.hidden.some(isSidebarTaskActive)
         const status = projectSidebarStatus(group.tasks, ready, { includeArchived: scope === 'archived' })
         // 展开时运行中的会话行自己就在转圈，项目标题再转一份是重复噪声；
-        // 只有收起后才用标题转圈汇总运行态。待授权/未读等需要行动的状态不受影响。
-        const headingStatus = status && !status.active ? status : collapsed ? status : undefined
+        // 只有收起后或折叠区仍有运行中会话时，才用标题汇总运行态。待授权/未读等需要行动的状态不受影响。
+        const headingStatus = status && !status.active ? status : collapsed || hasHiddenActive ? status : undefined
         const headingId = panelId + '-' + groupKey(group).replace(/[^a-zA-Z0-9_-]/g, '-')
         const isDropTarget = dropTarget === targetKey || undefined
         return <section key={targetKey} className="work-sidebar__project-group" data-project-key={targetKey}
@@ -533,7 +555,7 @@ export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onO
               {groupHasMore ? <button type="button" className="work-sidebar__project-more"
                 aria-label={hiddenGroupUnread > 0 ? t('sessions.sidebar.showMoreWithUnreadAria', { count: hiddenGroupUnread }) : t('sessions.sidebar.showMoreLabel')}
                 title={hiddenGroupUnread > 0 ? t('sessions.sidebar.collapsedUnreadTitle', { count: hiddenGroupUnread }) : undefined}
-                onClick={() => showMoreProjectTasks(viewKey, group.tasks.length)}>
+                onClick={() => showMoreProjectTasks(viewKey, group.tasks.length, groupView.firstHiddenIndex)}>
                 <span>{t('sessions.sidebar.showMoreLabel')}</span>
                 {hiddenGroupUnread > 0 ? <span className="work-sidebar__more-unread" aria-hidden="true">
                   <i className="work-sidebar__completion-dot" />{t('sessions.sidebar.unreadCountBadge', { count: hiddenGroupUnread })}

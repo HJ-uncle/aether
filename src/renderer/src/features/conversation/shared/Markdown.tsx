@@ -11,7 +11,7 @@ import { toast } from '@renderer/core/toast'
 import { classifyChatLink, type ChatFileContext } from './chat-link'
 import { IDLE_STREAM_REVEAL, revealText, tokenSources, useStreamReveal, type SourceRange, type StreamReveal } from './stream-reveal'
 import { ChatImage } from './ChatImage'
-import { classifyChatImage } from './chat-image-source'
+import { chatImageFileMime, classifyChatImage } from './chat-image-source'
 import { openBrowser } from '@renderer/features/browser/browser-store'
 import { ResizableBlock } from '../../../ui/ResizableBlock'
 import { detectInlinePreviewKind, type InlinePreviewKind } from './inline-code-preview-utils'
@@ -198,7 +198,7 @@ function ReplyImage({ token }: { token: Tokens.Image }): JSX.Element | null {
         <span className="md-image-link__name">{displayName}</span>
       </span>
     }
-    return <a
+    const fileLink = <a
       className="md-image-link"
       href={target.path}
       data-work-file-path={target.path}
@@ -214,6 +214,9 @@ function ReplyImage({ token }: { token: Tokens.Image }): JSX.Element | null {
       <Icon name="image" size={14} className="md-image-link__icon" />
       <span className="md-image-link__name">{displayName}</span>
     </a>
+    if (!context?.sessionId || !chatImageFileMime(target.path)) return fileLink
+    return <ChatImage key={`${context.sessionId}:${context.workspaceRoot ?? ''}:${target.path}`}
+      href={href} alt={token.text} title={token.title} context={context} fallback={fileLink} />
   }
   const fallbackLabel = token.text.trim() || token.title?.trim() || t('conversation.s2.markdown.image')
   return <span className="md-image-link md-image-link--unavailable" title={target.message}>

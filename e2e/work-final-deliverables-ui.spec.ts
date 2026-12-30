@@ -1577,7 +1577,8 @@ test.describe.serial('Work 最终交付附件列表', () => {
   test('画布普通浏览与放大只加载缩略图，仅点击查看原图读取原件；缩略图失败可单独重试，未编辑另存保留原始字节', async () => {
     await closeWorkspace()
     const before = result
-    const input = before.items.find(item => item.id === 'portrait')!
+    const input = { ...before.items.find(item => item.id === 'portrait')!,
+      sourceAttachment: { messageId: run.userMessageId, attachmentId: 'portrait-upload' } }
     const output = { ...before.items.find(item => item.id === 'landscape')!, imageFrame: { index: 1, prompt: '使用竖图作参考', inputAssetIds: [input.assetId] } }
     const invalid = { ...before.items.find(item => item.id === 'broken')!, imageFrame: { index: 2, prompt: '输出无法解码的完整资产', inputAssetIds: [] } }
     try {
@@ -1636,7 +1637,11 @@ test.describe.serial('Work 最终交付附件列表', () => {
       expect(reads.slice(readsBefore)).toEqual([output.assetId])
 
       // 只有点击「查看原图」才读取这一张的原件，且另存字节与原件 SHA-256 一致
+      // Start with a cold viewer: the previous zoom already cached the original in this renderer.
+      await page.reload(); await showCanvas(page)
       await fit.click(); await zoomTo(main, 230)
+      await imageSize(main, 'thumbnail', 512, 288)
+      expect(reads.slice(readsBefore)).toEqual([output.assetId])
       await main.getByRole('button', { name: `查看原图：${output.name}`, exact: true }).click()
       const dialog = page.getByRole('dialog', { name: output.name, exact: true })
       await expect(dialog.locator('.image-editor__surface > img')).toBeVisible()
@@ -1718,13 +1723,18 @@ test.describe.serial('Work 最终交付附件列表', () => {
       const savedLayout = await canvasLayout(page, [outputId, inputId])
       await page.reload(); await showCanvas(page)
       await compareLayout(page, [outputId, inputId], savedLayout)
+      await expect.poll(() => page.evaluate(async key => {
+        const snapshot = await window.aether.canvasBoard.read(key, localStorage.getItem(key))
+        return snapshot.serialized !== null &&
+          (JSON.parse(snapshot.serialized) as { nodes?: unknown[] }).nodes?.length === 3
+      }, canvasKey)).toBe(true)
     } finally {
       result = before
       temporarilyUnavailableThumbnails.delete(output.assetId)
     }
   })
 
-  test('画布：已核实来源直连原卡，未核实仅留参考快照', async () => {
+  test('画布：已核实来源直连原卡，后台快照可以查看、主动添加并在重开后保留', async () => {
     await closeWorkspace()
     const before = result, beforeRuns = canvasRuns, beforeHistory = canvasHistory
     const original = before.items.find(item => item.id === 'portrait')!
@@ -1776,11 +1786,6 @@ test.describe.serial('Work 最终交付附件列表', () => {
       await expect(canvas.getByRole('region', { name: '出图提示词', exact: true })).toContainText('角色设定原图')
       await page.keyboard.press('Escape')
     }
-    await expect.poll(() => page.evaluate(async key => {
-      const snapshot = await window.aether.canvasBoard.read(key, localStorage.getItem(key))
-      return snapshot.serialized !== null &&
-        (JSON.parse(snapshot.serialized) as { nodes?: unknown[] }).nodes?.length === 3
-    }, canvasKey)).toBe(true)
     const savedCanvasStorage = await page.evaluate(key => localStorage.getItem(key), canvasKey)
     const savedCanvasBoard = await page.evaluate(key => window.aether.canvasBoard.read(key, localStorage.getItem(key)), canvasKey)
     try {
@@ -1792,6 +1797,28 @@ test.describe.serial('Work 最终交付附件列表', () => {
       canvasRuns = runs; canvasHistory = rows
       for (const item of [original, verifiedInput, independentInput, output]) canvasAssetOwners.set(item.assetId, item.assetId === original.assetId ? source.runId : edited.runId)
       await page.reload(); await showCanvas(page)
+      await expect(canvas.locator('[data-canvas-node="image"]')).toHaveCount(2)
+      await expect(canvasViewport(page).locator('[data-canvas-edge]')).toHaveCount(1)
+      await expect(card(independentInput)).toHaveCount(0)
+      expect(thumbnailReads).not.toContain(independentInput.assetId)
+      await card(output).focus()
+      const details = canvas.getByRole('region', { name: '出图提示词', exact: true })
+      const view = details.getByRole('button', { name: `查看原图：${independentInput.name}`, exact: true })
+      await expect(view.locator('img')).toBeVisible()
+      await expect(canvasViewport(page).locator('[data-related="true"]')).toHaveCount(1)
+      await details.getByRole('button', { name: `在画布中定位：${verifiedInput.name}` }).click()
+      await expect(details).toContainText('角色设定原图')
+      await canvas.getByRole('button', { name: '适应全部', exact: true }).click()
+      await card(output).focus()
+      await expect(details).toContainText('保留原图的生成提示词')
+      await view.click()
+      const preview = page.getByRole('dialog', { name: independentInput.name, exact: true })
+      await expect(preview).toBeVisible()
+      await expect.poll(() => reads.includes(independentInput.assetId)).toBe(true)
+      await page.keyboard.press('Escape')
+      await expect(preview).toHaveCount(0)
+      await card(output).focus()
+      await details.getByRole('button', { name: `添加到画布：${independentInput.name}` }).click()
       await expectGraph()
       await page.reload(); await showCanvas(page)
       await expectGraph()
@@ -2464,9 +2491,12 @@ test.describe.serial('Work 最终交付附件列表', () => {
       await expect(main).toHaveAttribute('data-final-result-item', item.id)
       const caption = main.locator('figcaption')
       await expect(caption.getByText(`${item.size} B`, { exact: true })).toBeVisible()
-      const timing = caption.getByText(/^本帧请求耗时/)
+      const timing = caption.getByText(/^耗时 /)
       if (elapsed === undefined) await expect(timing).toHaveCount(0)
-      else await expect(timing).toHaveText(`本帧请求耗时 ${elapsed}`)
+      else {
+        await expect(timing).toHaveText(`耗时 ${elapsed}`)
+        await expect(timing).toHaveAttribute('title', /本帧出图请求/)
+      }
     }
     await expectCaption(last, '25秒')
     await selected.press('ArrowUp')

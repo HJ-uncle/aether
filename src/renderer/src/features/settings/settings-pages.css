@@ -1303,6 +1303,23 @@
     border-right: 0;
     border-bottom: 0.5px solid var(--border);
   }
+  /* The navigation moves above the page. Keep search full-width, but never
+     let a vertical stack of tabs push the settings body out of view. */
+  .app-settings__nav-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(36px, 1fr));
+    gap: var(--space-1);
+    max-height: 22vh;
+    overflow-y: auto;
+    padding: 2px;
+  }
+  .app-settings__nav-group { display: contents; }
+  .app-settings__nav-sep,
+  .app-settings__nav-item span { display: none; }
+  .app-settings__nav-item {
+    justify-content: center;
+    padding: 0;
+  }
   .app-settings__search-results {
     width: 100%;
   }
@@ -1796,7 +1813,8 @@
 .models-delegate-group .sg__card {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
-  gap: 0;
+  gap: 16px 20px;
+  padding: 16px 18px;
 }
 
 .models-delegate-group .sg__row {
@@ -1805,13 +1823,12 @@
   justify-content: flex-start;
   gap: 8px;
   min-height: 0;
-  padding: 14px 16px;
-  border-top: 0;
+  padding: 0;
+  border: 0;
 }
 
 .models-delegate-group .sg__row + .sg__row {
-  border-top: 0;
-  border-left: 0.5px solid var(--border);
+  border: 0;
 }
 
 .models-delegate-group .sg__row-control {
@@ -1830,21 +1847,11 @@
   .models-delegate-group .sg__card {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .models-delegate-group .sg__row:nth-child(odd) {
-    border-left: 0;
-  }
-  .models-delegate-group .sg__row:nth-child(n + 3) {
-    border-top: 0.5px solid var(--border);
-  }
 }
 
 @container settings-body (max-width: 520px) {
   .models-delegate-group .sg__card {
     grid-template-columns: 1fr;
-  }
-  .models-delegate-group .sg__row + .sg__row {
-    border-left: 0;
-    border-top: 0.5px solid var(--border);
   }
 }
 

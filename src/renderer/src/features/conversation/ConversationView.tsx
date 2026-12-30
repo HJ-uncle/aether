@@ -39,10 +39,11 @@ import { sessionGroupedDisplayTurns, sessionConversationCatalog, selectedConvers
 import { useSessionConversationDate, formatSessionConversationTime, sessionConversationStartedAt } from './conversation-time'
 import { FinalDeliverables } from '../artifacts/FinalDeliverables'
 import type { FinalResult, FinalResultItem } from '@shared/final-result'
-import { streamMediaDeliverableKind } from '../artifacts/final-result-preview-format'
+import { isOfficeDocument, streamMediaDeliverableKind } from '../artifacts/final-result-preview-format'
 import { OpenTurnDeliverables } from './shared/DeliveryReceipt'
 import { getMessageFinalResult, getPublishedImageFrames } from '@renderer/core/engine/final-result'
 import { ImageBatchProgress } from '../artifacts/ImageBatchProgress'
+import { ImageGenerationNotice, imageGenerationNotice } from '../artifacts/ImageGenerationNotice'
 import { AudioGenerationProgress, VideoBatchProgress } from '../artifacts/MediaBatchProgress'
 import { extractMediaToolProgress, selectPendingMediaItems } from '../artifacts/media-tool-progress'
 import { TurnUsage, type TurnUsageInfo } from './shared/ConversationUsage'
@@ -69,7 +70,7 @@ import { IssueNotice } from '@renderer/ui/IssueNotice'
 import { recoverSessionTurn } from './turn-recovery'
 import { useConversationHistoryPrefetch } from './useConversationHistoryPrefetch'
 import { sessionTaskRestart, continuationTarget, type SessionTaskRestartPresentation } from '../sessions/task-restart'
-import { SessionRegenerateReplyButton, UserMessageActions } from '../sessions/UserMessageActions'
+import { RestorePromptButton, SessionRegenerateReplyButton, UserMessageActions } from '../sessions/UserMessageActions'
 import {
   buildConversationForkAnchor,
   findForkOriginAnchorIndex,
@@ -85,7 +86,8 @@ import {
 import { getSessionState, type SessionTask } from '../sessions/state'
 import { findSessionArtifact } from '../artifacts/artifact-utils'
 import { type SessionController, type ActivitySelection, type ArtifactNavigation, type ConversationRevealRequest, EmptyState } from '../sessions/session-presentation'
-import { SessionRunStatus } from './SessionFeedback'
+import { DockedPendingPanel, SessionRunStatus } from './SessionFeedback'
+import { questionOption } from '../interactions/QuestionPicture'
 import { SessionRunFeedbackProvider } from './SessionRunFeedback'
 import { RootFollowupReceipt, useRootFollowupReceipts } from './RootFollowupReceipts'
 import type { RootFollowupDisplay } from '@renderer/core/engine/root-followup-display'
@@ -626,8 +628,11 @@ export function Conversation({
     !controller.pending.length && !['running', 'waiting'].includes(task.status)
     ? latestAssistantId : undefined
   const continuationMessage = restartableMessageId ? controller.messages.find(message => message.id === restartableMessageId) : undefined
+  // The task failure card owns recovery, including refusal and inspection checks.
+  // Never leave a second, unguarded Continue action in the composer.
+  const cardOwnsRecovery = taskModeEnabled && continuationMessage?.run?.status === 'failed'
   const continuation = {
-    messageId: continuationMessage?.run && continuationTarget(continuationMessage.run) &&
+    messageId: !cardOwnsRecovery && continuationMessage?.run && continuationTarget(continuationMessage.run) &&
       controller.activeTask?.status !== 'draft' ? restartableMessageId : undefined,
     restart: restartableMessageId ? restartPresentations?.get(restartableMessageId) : undefined
   }
@@ -692,6 +697,7 @@ export function Conversation({
     id: group.id, identity: group.identity,
     owners: group.messages.flatMap(message => [message.conversationId ? `conversation:${message.conversationId}` : '', message.runId ? `run:${message.runId}` : '']).filter(Boolean)
   }))), [controller.assignTodos, conversationGroups, controller.todos])
+  const latestPlan = taskModeEnabled && taskRunning ? turnTodos.get(conversationGroups.at(-1)?.id ?? '') : undefined
   // Published deliveries list selected assets; every turn still needs its full
   // file-change ledger for the result summary and review after completion.
   const receiptGroups = useMemo(() => conversationGroups.filter(group =>
@@ -1472,6 +1478,38 @@ export function Conversation({
   const canRetry = !task.archived && controller.ready && controller.historyReady && !controller.uploading && (!controller.messageActionBusy || controller.restartPending)
   const recommendationDisabled = !controller.ready || !controller.historyReady || controller.uploading || controller.messageActionBusy
   const visibleBranchCandidates = !selectMode && forkChildren.length ? forkChildren : undefined
+  // A picture choice needs all four corners of its own surface. Text questions
+  // and approvals keep the compact status tray and its existing controls.
+  const pictureQuestion = useMemo(() => taskModeEnabled && activePendingEntry?.item.kind === 'ask' &&
+    activePendingEntry.item.groups.some(group => group.options.some(option => questionOption(option, task.id).picture)),
+  [activePendingEntry, taskModeEnabled, task.id])
+  const pendingPanel = activePendingEntry ? (
+    <SessionPending
+      key={activePendingEntry.id}
+      pending={activePendingEntry.item}
+      taskMode={taskModeEnabled}
+      imageContext={baseFileContext}
+      sessionId={task.id}
+      active={active}
+      archived={Boolean(task.archived)}
+      ready={controller.ready}
+      historyReady={controller.historyReady}
+      streaming={controller.streaming}
+      stopping={controller.stopping}
+      respond={respond}
+      assertPendingResponse={assertPendingResponse}
+      onCancel={canCancelPending ? () => {
+        pendingDrafts.delete(activePendingEntry.id)
+        setDismissedPendingIds(previous => {
+          if (previous.has(activePendingEntry.id)) return previous
+          const next = new Set(previous)
+          next.add(activePendingEntry.id)
+          return next
+        })
+      } : undefined}
+      docked
+    />
+  ) : null
   const renderWindowTurn = (item: ConversationLayoutEntry<SessionConversationGroup>): JSX.Element => {
     const { entry, catalogIndex: index } = item
     if (!entry.group) {
@@ -1567,7 +1605,7 @@ export function Conversation({
   const selectionPluginItems = useExtensionMenuItems('selection.actions', selectionExtensionContext)
   return (
     <SessionRunFeedbackProvider controller={controller} scope={positionKey} pendingCount={pendingEntries.length}>
-    <section className={`work-conversation${switching ? ' is-switching' : ''}`} aria-label={t('conversation.core.view.sectionAria')}
+    <section data-task-mode={taskModeEnabled || undefined} className={`work-conversation${switching ? ' is-switching' : ''}`} aria-label={t('conversation.core.view.sectionAria')}
       inert={switching || undefined} aria-busy={switching || undefined} data-direct-media-active={directMediaActive || undefined} onKeyDown={event => {
       if (selectMode && event.key === 'Escape' && !event.nativeEvent.isComposing && !event.defaultPrevented && !getTopOverlayId()) {
         event.preventDefault()
@@ -1744,7 +1782,7 @@ export function Conversation({
         onEdit={editRecommendation}
       />
       </div>
-      <div className="work-conversation__footer">
+      <div className="work-conversation__footer" data-question-open={activePendingEntry?.item.kind === 'ask' && !pendingCollapsed || undefined}>
         <div className="work-conversation__floating">
           <MotionPresence show={Boolean(selectionNotice)} asChild>
             <div className="chat__toast" role="status">{selectionNoticeShown}</div>
@@ -1798,6 +1836,9 @@ export function Conversation({
                   assertPendingResponse={assertPendingResponse}
                 />
               ))}
+            {pictureQuestion && <div className="work-plan__question">
+              <DockedPendingPanel show={!pendingCollapsed} panel={pendingPanel} />
+            </div>}
             <ComposerV2
               controller={controller}
               rootFollowup={rootFollowup}
@@ -1809,6 +1850,7 @@ export function Conversation({
                 <SessionRunStatus
                   controller={controller}
                   docked
+                  simple={Boolean(latestPlan?.length)}
                   visible={showRunTray || showStop}
                   cancellation={showStop}
                   hasPending={pendingEntries.length > 0}
@@ -1855,33 +1897,7 @@ export function Conversation({
                       </>
                     ) : null
                   }
-                  pendingPanel={
-                    activePendingEntry ? (
-                      <SessionPending
-                        key={activePendingEntry.id}
-                        pending={activePendingEntry.item}
-                        sessionId={task.id}
-                        active={active}
-                        archived={Boolean(task.archived)}
-                        ready={controller.ready}
-                        historyReady={controller.historyReady}
-                        streaming={controller.streaming}
-                        stopping={controller.stopping}
-                        respond={respond}
-                        assertPendingResponse={assertPendingResponse}
-                        onCancel={canCancelPending ? () => {
-                          pendingDrafts.delete(activePendingEntry.id)
-                          setDismissedPendingIds(previous => {
-                            if (previous.has(activePendingEntry.id)) return previous
-                            const next = new Set(previous)
-                            next.add(activePendingEntry.id)
-                            return next
-                          })
-                        } : undefined}
-                        docked
-                      />
-                    ) : null
-                  }
+                  pendingPanel={pictureQuestion ? null : pendingPanel}
                 />
               }
               onPreserveReading={() => {
@@ -2063,6 +2079,9 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
   const hasStreamMedia = completedVideoCount > 0 || completedAudioCount > 0
   const galleryHostsImageBatch = Boolean(imageBatch && completedImageCount > 0 && !hasStreamMedia)
   const turnTools = entries.flatMap(entry => entry.message.role === 'assistant' ? entry.message.tools : [])
+  const imageNotice = !turnRunning && finalMessage && imageGenerationNotice(imageBatch, finalMessage.run,
+    group.messages.flatMap(message => message.role === 'assistant' ? message.tools : []))
+  const directNotice = Boolean(imageNotice && finalMessage?.run?.requestConfig?.modelKind === 'image')
   const { videos: videoToolItems, audios: audioToolItems } = extractMediaToolProgress(turnTools)
   const pendingVideoItems = selectPendingMediaItems(videoToolItems, turnRunning)
   const pendingAudioItems = selectPendingMediaItems(audioToolItems, turnRunning)
@@ -2113,11 +2132,13 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
         <OpenTurnDeliverables.Provider value={openTurnDeliverables}>
         {entries.map(({ key, message, segments, fileChanges, processKey }) => {
           const final = message === finalMessage
-          const deliverables = final && (imageBatch || visibleResult?.items.length || showStandaloneVideoProgress || pendingAudioItems.length > 0) ? (
+          const deliverables = final && (imageNotice || imageBatch || visibleResult?.items.length || showStandaloneVideoProgress || pendingAudioItems.length > 0) ? (
             <>
               {visibleResult?.items.length ? (
                 <FinalDeliverables
                   result={visibleResult}
+                  taskResult={Boolean(taskModeEnabled && todos?.length && message.run?.status === 'succeeded' &&
+                    finalResult?.assistantMessageId === message.id && visibleResult.items.length === 1 && isOfficeDocument(visibleResult.items[0]))}
                   active={active}
                   live={turnRunning}
                   onOpenItem={onOpenFinalItem}
@@ -2136,6 +2157,12 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
                   startedAt={finalMessage?.run?.startedAt}
                 />
               ) : null}
+              {imageNotice ? <ImageGenerationNotice notice={imageNotice}>
+                {!readOnly && !selectMode && originalMessage && !originalMessage.childSenderId && !completedImageCount ? (
+                  <RestorePromptButton taskId={taskId} messageId={originalMessage.id} canMutate={canMutateMessage}
+                    busy={messageActionBusy} onAction={userMessageAction} />
+                ) : null}
+              </ImageGenerationNotice> : null}
               {showStandaloneVideoProgress ? (
                 <VideoBatchProgress
                   items={completedVideoCount > 0 ? pendingVideoItems : videoToolItems}
@@ -2154,7 +2181,9 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
             <SessionMessage
               key={key}
               message={message}
-              turnSegments={segments}
+              turnSegments={final && directNotice && message.run?.status === 'failed'
+                ? segments?.filter(segment => segment.kind !== 'content' || segment.text.trim() !== message.error?.trim()) : segments}
+              hasDirectImageNotice={final && directNotice}
               turnFileChanges={fileChanges}
               processKey={processKey}
               taskModeEnabled={final && taskModeEnabled}
@@ -2171,7 +2200,7 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
               canRestart={message.id === restartableMessageId && Boolean(message.run && continuationTarget(message.run))}
               editSettledTurn={editSettledTurn}
               userMessageAction={userMessageAction}
-              regenerateMessageId={final && !turnRunning ? originalMessage?.id : undefined}
+              regenerateMessageId={final && !turnRunning && !(imageNotice && imageNotice.hideRegenerate) ? originalMessage?.id : undefined}
               offerFork={!selectMode && final && !turnRunning}
               canFork={canFork}
               onForkReply={onForkReply}
@@ -2302,6 +2331,7 @@ const SessionMessage = memo(function SessionMessage({
   messageActionBusy,
   canMutateMessage,
   taskId,
+  hasDirectImageNotice,
   canRecover,
   canRetry,
   openChange,
@@ -2344,6 +2374,7 @@ const SessionMessage = memo(function SessionMessage({
   messageActionBusy: boolean
   canMutateMessage: boolean
   taskId: string
+  hasDirectImageNotice: boolean
   canRecover: boolean
   canRetry: boolean
   openChange: (change: EngineFileChange) => void
@@ -2361,7 +2392,8 @@ const SessionMessage = memo(function SessionMessage({
   const forkAnchor = useMemo(() => offerFork ? buildConversationForkAnchor(message) : null, [offerFork, message])
   const isAssistant = message.role === 'assistant'
   const imageTurn = isAssistant && message.run?.requestConfig?.modelKind === 'image'
-  const notice = imageTurn && message.run?.status === 'cancelled'
+  const taskFailure = taskModeEnabled && message.run?.status === 'failed' && !imageTurn
+  const notice = hasDirectImageNotice ? undefined : imageTurn && message.run?.status === 'cancelled'
     ? t('conversation.core.view.imageGenerationStopped')
     : message.error
       || (imageTurn && message.run?.status === 'interrupted' ? t('conversation.core.view.imageGenerationInterrupted') : undefined)
@@ -2422,7 +2454,7 @@ const SessionMessage = memo(function SessionMessage({
         readOnly={readOnly} canMutate={canMutateMessage} busy={messageActionBusy} onAction={userMessageAction} /> : null}
     >
       {children}
-      {notice || canRestart || restart?.busy ? <ErrorNotice error={notice || t('conversation.core.view.taskStopped')} context={message.run} compact retryInMenu
+      {notice || canRestart || restart?.busy ? <ErrorNotice error={notice || t('conversation.core.view.taskStopped')} context={message.run} compact taskMode={taskFailure} retryInMenu={!taskFailure}
         editLabel={imageTurn ? t('conversation.core.view.editOriginalPrompt') : undefined}
         resolved={restart?.resolved} busy={restart?.busy} busyLabel={restart?.label}
         recoveryError={restart?.error}
@@ -2550,6 +2582,8 @@ function SessionSourceChangeWaitPoller({
 
 function SessionPending({
   pending,
+  taskMode,
+  imageContext,
   sessionId,
   active,
   archived,
@@ -2563,6 +2597,8 @@ function SessionPending({
   docked = false
 }: {
   pending: PendingInteraction
+  taskMode: boolean
+  imageContext: ChatFileContext
   sessionId: string
   active: boolean
   archived: boolean
@@ -2672,7 +2708,7 @@ function SessionPending({
     >
       {isPermission ? <PermissionCard pending={pending} blocked={blocked} submitting={submitting} docked={docked} sessionId={sessionId}
         onReply={(values, fullAccess) => { void reply(values, fullAccess) }} /> : (
-        <QuestionCard pending={pending} values={values} freeText={freeText} blocked={blocked}
+        <QuestionCard pending={pending} taskMode={taskMode} imageContext={imageContext} values={values} freeText={freeText} blocked={blocked}
           submitting={submitting !== null} docked={docked}
           onDecline={decline}
           onCancel={onCancel}

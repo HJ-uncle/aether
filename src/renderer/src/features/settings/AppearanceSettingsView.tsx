@@ -17,6 +17,7 @@ import {
   SettingsGroup,
   SettingsRow,
   SettingsContent,
+  SettingsNotice,
   SettingsDisclosure,
   Segmented,
   Toggle
@@ -235,24 +236,15 @@ export function AppearanceSettingsView(): JSX.Element {
           />
         </SettingsRow>
         {monacoNeedsReload ? (
-          <SettingsContent className="appearance-language-notice-row">
-            <InlineNotice
-              className="sg__row-desc appearance-recovery-notice appearance-language-notice"
-              icon="info"
-              tone="info"
-              actions={
-                <button
-                  type="button"
-                  className="btn btn--sm"
-                  onClick={() => window.location.reload()}
-                >
-                  {t('action.reloadWindow')}
-                </button>
-              }
-            >
-              {t('settings.language.editorReloadHint')}
-            </InlineNotice>
-          </SettingsContent>
+          <SettingsNotice
+            actions={
+              <button type="button" className="btn btn--sm" onClick={() => window.location.reload()}>
+                {t('action.reloadWindow')}
+              </button>
+            }
+          >
+            {t('settings.language.editorReloadHint')}
+          </SettingsNotice>
         ) : null}
         <SettingsRow label={t('settings.appearance.theme.label')} ariaLabel={t('settings.appearance.theme.label')}>
           <Segmented
@@ -408,6 +400,33 @@ export function AppearanceSettingsView(): JSX.Element {
             }}
           />
         </SettingsRow>
+        {graphics?.recovery && (
+          <SettingsNotice
+            role="group"
+            aria-label={t('settings.appearance.recovery.groupAria')}
+            heading={t('settings.appearance.recovery.title')}
+            actions={
+              <button
+                type="button"
+                className="btn btn--sm"
+                aria-label={t('settings.appearance.recovery.clearButton')}
+                disabled={resettingRecovery}
+                onClick={() => void resetRecovery()}
+              >
+                {resettingRecovery ? t('settings.appearance.recovery.clearing') : t('settings.appearance.recovery.clearButton')}
+              </button>
+            }
+          >
+            {graphics.recovery.reason === 'gpu-process-failed'
+              ? t('settings.appearance.recovery.gpuFailed')
+              : t('settings.appearance.recovery.incompleteStart')}
+          </SettingsNotice>
+        )}
+        {recoveryNotice ? (
+          <SettingsNotice tone="success" onDismiss={() => setRecoveryNotice(false)}>
+            {t('settings.appearance.recovery.clearedNotice')}
+          </SettingsNotice>
+        ) : null}
         <SettingsRow label={t('settings.appearance.effects.label')} description={t('settings.appearance.effects.immediate')} ariaLabel={t('settings.appearance.effects.label')}>
           <Segmented
             options={effectsOptions}
@@ -420,41 +439,6 @@ export function AppearanceSettingsView(): JSX.Element {
             }}
           />
         </SettingsRow>
-        {graphics?.recovery && (
-          <SettingsContent>
-            <div className="appearance-recovery" role="group" aria-label={t('settings.appearance.recovery.groupAria')}>
-              <Icon name="info" size={16} />
-              <div>
-                <strong>{t('settings.appearance.recovery.title')}</strong>
-                <p>
-                  {graphics.recovery.reason === 'gpu-process-failed'
-                    ? t('settings.appearance.recovery.gpuFailed')
-                    : t('settings.appearance.recovery.incompleteStart')}
-                </p>
-              </div>
-              <button
-                type="button"
-                className="btn btn--sm"
-                aria-label={t('settings.appearance.recovery.clearButton')}
-                disabled={resettingRecovery}
-                onClick={() => void resetRecovery()}
-              >
-                {resettingRecovery ? t('settings.appearance.recovery.clearing') : t('settings.appearance.recovery.clearButton')}
-              </button>
-            </div>
-          </SettingsContent>
-        )}
-        {recoveryNotice ? (
-          <SettingsContent>
-            <InlineNotice
-              className="sg__row-desc appearance-recovery-notice"
-              tone="success"
-              onDismiss={() => setRecoveryNotice(false)}
-            >
-              {t('settings.appearance.recovery.clearedNotice')}
-            </InlineNotice>
-          </SettingsContent>
-        ) : null}
         {graphicsError ? (
           <InlineNotice
             className="settings-view__error"
@@ -526,15 +510,9 @@ export function AppearanceSettingsView(): JSX.Element {
           ariaLabel={t('settings.appearance.cache.renderLabel')}
         />
         {cacheNotice ? (
-          <SettingsContent>
-            <InlineNotice
-              className="sg__row-desc appearance-recovery-notice"
-              tone="success"
-              onDismiss={() => setCacheNotice(null)}
-            >
-              {formatCacheNotice(cacheNotice)}
-            </InlineNotice>
-          </SettingsContent>
+          <SettingsNotice tone="success" onDismiss={() => setCacheNotice(null)}>
+            {formatCacheNotice(cacheNotice)}
+          </SettingsNotice>
         ) : null}
         {cacheError ? (
           <InlineNotice

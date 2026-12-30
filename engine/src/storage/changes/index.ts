@@ -139,6 +139,38 @@ function readSnapshot(ref: string): Buffer {
   return fs.readFileSync(path.join(snapshotRoot(), ref))
 }
 
+const MAX_PREVIEW_BYTES = 16 * 1024 * 1024
+type PreviewBytes = { base64: string; size: number }
+
+/** A discarded, oversized or corrupt snapshot only disables its own side. Never
+ * read the workspace path: even an unchanged name may now point elsewhere. */
+async function previewBytes(hash: string | null, content: string | null, ref?: string): Promise<PreviewBytes | undefined> {
+  if (!hash || hash === 'missing') return
+  let bytes: Buffer
+  if (content !== null) {
+    if (Buffer.byteLength(content) > MAX_PREVIEW_BYTES) return
+    bytes = Buffer.from(content)
+  } else {
+    if (!ref || !/^[a-zA-Z0-9_-]+\.bin$/.test(ref)) return
+    try {
+      const handle = await fs.promises.open(path.join(snapshotRoot(), ref), 'r')
+      try {
+        const stat = await handle.stat()
+        if (!stat.isFile() || !stat.size || stat.size > MAX_PREVIEW_BYTES) return
+        bytes = Buffer.allocUnsafe(stat.size)
+        let offset = 0
+        while (offset < bytes.length) {
+          const { bytesRead } = await handle.read(bytes, offset, bytes.length - offset)
+          if (!bytesRead) return
+          offset += bytesRead
+        }
+      } finally { await handle.close() }
+    } catch { return }
+  }
+  if (!bytes.length || hashFileContent(bytes) !== hash) return
+  return { base64: bytes.toString('base64'), size: bytes.length }
+}
+
 function writeTextSnapshot(content: string, hash: string): string {
   const root = snapshotRoot()
   fs.mkdirSync(root, { recursive: true })
@@ -478,6 +510,24 @@ export class ChangeStore {
     await this.ensureTable()
     const result = await this.db.execute({ sql: 'SELECT * FROM file_changes WHERE id=? AND tenant_id=?', args: [id, tenantId] })
     return result.rows[0] ? hydrateExternalizedText(rowToChange(result.rows[0])) : null
+  }
+
+  /** Only the selected history endpoints need bytes. Scope the lookup before
+   * opening any snapshot, and don't duplicate text in the preview response. */
+  async getPreviewById(id: string, tenantId: string, sessionId: string, side: 'before' | 'after' | 'both') {
+    await this.ensureTable()
+    const result = await this.db.execute({
+      sql: `SELECT ${METADATA_COLUMNS},
+        CASE WHEN length(CAST(old_content AS BLOB)) <= ? THEN old_content END AS old_content,
+        CASE WHEN length(CAST(new_content AS BLOB)) <= ? THEN new_content END AS new_content
+        FROM file_changes WHERE id=? AND tenant_id=? AND session_id=?`,
+      args: [side === 'after' ? 0 : MAX_PREVIEW_BYTES, side === 'before' ? 0 : MAX_PREVIEW_BYTES, id, tenantId, sessionId],
+    })
+    if (!result.rows[0]) return null
+    const change = rowToChange(result.rows[0])
+    const before = side === 'after' ? undefined : await previewBytes(change.oldHash, change.oldContent, change.oldSnapshotRef)
+    const after = side === 'before' || change.kind === 'delete' ? undefined : await previewBytes(change.newHash, change.newContent, change.newSnapshotRef)
+    return { ...change, oldContent: null, newContent: null, snapshotPreview: { before, after } }
   }
 
   /** A watermark does not disclose another session's changes; it only prevents

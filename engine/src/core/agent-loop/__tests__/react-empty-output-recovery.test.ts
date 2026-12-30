@@ -202,4 +202,72 @@ describe('one empty terminal response recovery', () => {
     })
     expect(f.outcomes.at(-1)).toMatchObject({ status: 'succeeded', output: 'Recovered answer.' })
   })
+
+  it('recovers when provider ends with finishReason=tool_calls but drops all tool_calls, keeping prefix cache-stable afterwards', async () => {
+    const f = fixture()
+    const captured: Array<{ messages: Message[]; requestContext?: string }> = []
+    let calls = 0
+    f.llm.stream = vi.fn(async function* (messages: Message[], options) {
+      captured.push({ messages: structuredClone(messages), requestContext: options?.requestContext })
+      calls++
+      if (calls === 1) {
+        // Provider finishes with tool_calls + reasoning + large completionTokens, but zero delta.tool_calls
+        yield {
+          done: true,
+          finishReason: 'tool_calls' as const,
+          reasoningContent: 'Preparing a large dictionary write...',
+          promptTokens: 120_000,
+          completionTokens: 17_432,
+          reasoningTokens: 3_823,
+        }
+      } else if (calls === 2) {
+        yield tool()
+      } else {
+        yield answer()
+      }
+    })
+
+    await f.run()
+
+    expect(calls).toBe(3)
+    expect(f.ctx.tools.execute).toHaveBeenCalledTimes(1)
+    expect(f.outcomes.at(-1)).toMatchObject({ status: 'succeeded', output: 'Verified remaining work.' })
+    // Recovery guidance is one-shot on retry step (step 2) and immediately cleared on step 3 so KV cache stays append-only
+    expect(captured[0].requestContext).toBeUndefined()
+    expect(captured[1].requestContext).toContain('finishReason=tool_calls')
+    expect(captured[1].requestContext).toContain('smaller')
+    expect(captured[2].requestContext).toBeUndefined()
+    // Failed dropped-tool segment is persisted for billing/diagnostics, but excluded from model history prefix
+    expect(f.history.some(m => m.metadata?.droppedToolCallRecovery === true && m.usage?.completionTokens === 17_432)).toBe(true)
+    expect(captured[1].messages).toEqual(captured[0].messages)
+    expect(captured[2].messages.slice(0, captured[1].messages.length)).toEqual(captured[1].messages)
+  })
+
+  it('bounds dropped tool_calls recovery to 2 retries and surfaces an accurate diagnostic error', async () => {
+    const f = fixture()
+    f.llm.stream = vi.fn(async function* () {
+      yield {
+        done: true,
+        finishReason: 'tool_calls' as const,
+        reasoningContent: 'Still trying to emit a giant tool call...',
+        promptTokens: 80_000,
+        completionTokens: 19_000,
+        reasoningTokens: 1_200,
+      }
+    })
+
+    await f.run({ maxIterations: 10 })
+
+    // 1 initial attempt + 2 bounded recovery retries = 3 total dispatches
+    expect(f.llm.stream).toHaveBeenCalledTimes(3)
+    expect(f.history.filter(m => m.metadata?.droppedToolCallRecovery === true)).toHaveLength(2)
+    expect(f.outcomes.at(-1)).toMatchObject({
+      status: 'failed',
+      stopReason: 'empty_output',
+      error: {
+        code: 'EMPTY_OUTPUT',
+        message: expect.stringContaining('未下发任何工具参数'),
+      },
+    })
+  })
 })

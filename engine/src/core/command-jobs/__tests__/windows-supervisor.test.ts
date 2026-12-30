@@ -77,7 +77,7 @@ beforeEach(async () => {
   fs.mkdirSync(fixtureRoot, { recursive: true })
   fixture = fs.mkdtempSync(path.join(fixtureRoot, 'sup-'))
   db = createClient({ url: `file:${path.join(fixture, 'jobs.db').replace(/\\/g, '/')}` })
-  manager = new CommandJobManager({ db })
+  manager = new CommandJobManager({ db, foregroundDescendantIdleMs: 800 })
   managers.push(manager)
   await manager.initialize()
 })
@@ -180,6 +180,39 @@ describe.skipIf(process.platform !== 'win32')('Windows Job Object command superv
       expect(alive(grandchildPid)).toBe(false)
     },
     20_000,
+  )
+
+  it.each(['foreground', 'background', 'explicit', 'interactive', 'output'] as const)(
+    'bounds silent descendants only after foreground launcher exit (%s)', async mode => {
+      const child = [
+        "require('node:fs').writeFileSync('remaining.pid', String(process.pid))",
+        mode === 'output' ? "setInterval(() => console.log('progress'), 100)" : 'setInterval(() => {}, 1000)',
+      ].join(';')
+      const leader = [
+        "require('node:fs').writeFileSync('leader.pid', String(process.pid))",
+        `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(child)}], {`,
+        `detached: true, windowsHide: true, stdio: '${mode === 'output' ? 'inherit' : 'ignore'}' }).unref()`,
+        "console.log('result-ready')",
+      ].join('\n')
+      const job = await manager.start(launch(process.execPath, ['-e', leader], {
+        background: mode === 'background', interactive: mode === 'interactive',
+        timeoutMs: mode === 'explicit' ? 15_000 : undefined,
+      }))
+      const pid = await waitForPidFile('remaining.pid')
+      const leaderPid = await waitForPidFile('leader.pid')
+      await expect.poll(() => alive(leaderPid)).toBe(false)
+      if (mode !== 'foreground') {
+        await new Promise(resolve => setTimeout(resolve, 1_500))
+        expect(alive(pid)).toBe(true)
+        expect((await manager.cancel(exactScope, job.jobId, 'test_complete'))?.status).toBe('cancelled')
+      } else {
+        expect(await manager.wait(scope, job.jobId)).toMatchObject({ status: 'timed_out', error: { code: 'COMMAND_TIMEOUT' } })
+      }
+      expect(alive(pid)).toBe(false)
+      const text = outputText(await manager.output(scope, job.jobId))
+      expect(text).toContain('result-ready')
+      if (mode === 'output') expect(text).toContain('progress')
+    }, 10_000,
   )
 
   it('supports interactive stdin/stdout streaming, closeStdin EOF, and scrubs supervisor spec env', async () => {

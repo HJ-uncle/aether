@@ -192,6 +192,8 @@
   "canvas.detail.tokenTitleMedia": "会话用量可能包含估算，不代表单个媒体资产的用量。",
   "canvas.detail.partialTokens": "（部分用量）",
   "canvas.detail.references": "参考图",
+  "canvas.detail.locateReference": "在画布中定位：{name}",
+  "canvas.detail.placeReference": "添加到画布：{name}",
   "canvas.detail.referenceSessionOriginal": "{name} · 会话原图",
   "canvas.detail.unused": "未使用",
   "canvas.detail.operation": "任务类型",

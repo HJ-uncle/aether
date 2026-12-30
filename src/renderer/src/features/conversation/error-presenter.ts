@@ -11,6 +11,7 @@ export interface SessionErrorPresentation {
   detail: string
   /** A terminal Work error can be safely offered as a user initiated retry. */
   retryable: boolean
+  preferEdit?: boolean
   status?: string
   runId?: string
   code?: string
@@ -83,12 +84,6 @@ function knownReason(raw: string, state: Record<string, unknown> | undefined, or
   const structured = `${textField(state?.errorCode) ?? ''} ${textField(state?.stopReason) ?? ''}`.trim()
   const haystack = (state ? structured : raw).toLowerCase()
   const status = textField(state?.status)
-  if ((!state || status === 'failed' || status === 'interrupted') &&
-    (textField(state?.errorCode)?.toUpperCase() === 'REPEATED_FAILURE'
-      || textField(state?.stopReason)?.toLowerCase() === 'repeated_failure'
-      || !state && raw === 'Tool failure or repetition limit exceeded')) {
-    return t('conversation.core.error.repeatedFailure')
-  }
   const isProviderFailure = !state || ((status === 'failed' || status === 'interrupted')
     && (!state.stopReason || state.stopReason === 'provider_error')
     && (!state.errorCode || state.errorCode === 'PROVIDER_ERROR'))
@@ -189,7 +184,7 @@ function inspectionNotice(raw: string, code?: string): { summary: string; id?: s
 }
 
 /** Convert raw engine/subagent error text into a concise, truthful Work notice. */
-export function presentSessionError(rawValue: string, context?: SessionErrorContext): SessionErrorPresentation {
+export function presentSessionError(rawValue: string, context?: SessionErrorContext, taskMode = false): SessionErrorPresentation {
   const raw = rawValue.trim()
   // The durable root run takes precedence over protocol-like text quoted in
   // a diagnostic. Its original message remains available in the details.
@@ -211,12 +206,16 @@ export function presentSessionError(rawValue: string, context?: SessionErrorCont
     ? inspectionNotice(original ?? raw, code) ?? inspectionNotice(raw, code) : undefined
   const validation = (!state || status === 'failed' || status === 'interrupted') && (!stopReason || stopReason === 'runtime_error')
     ? validationIssueSummary(original ?? raw) ?? validationIssueSummary(raw) : undefined
+  const repeated = (!state || status === 'failed' || status === 'interrupted') &&
+    (code?.toUpperCase() === 'REPEATED_FAILURE' || stopReason?.toLowerCase() === 'repeated_failure'
+      || !state && raw === 'Tool failure or repetition limit exceeded')
   const reason = denied ?? refusal?.summary ?? (issue === 'output-limit' ? t('conversation.core.error.outputLimit')
     : issue === 'incomplete-response' ? t('conversation.core.error.incompleteResponse')
-      : knownReason(raw, state, original) ?? validation)
+      : repeated ? t('conversation.core.error.repeatedFailure')
+        : knownReason(raw, state, original) ?? validation)
   // Allow technical identifiers in Chinese explanations, not raw provider envelopes or paths.
   const candidate = sanitizeDiagnostic(humanSummary(raw) ?? '')
-  const explicit = /\p{Script=Han}/u.test(candidate) && /^[\p{Script=Han}\w .,:;!?()`，。、；：！？（）「」“”\-]+$/u.test(candidate)
+  const explicit = /\p{Script=Han}/u.test(candidate) && /^[\p{Script=Han}\w .,:;!?()`，。、；：！？（）「」“”-]+$/u.test(candidate)
     ? (candidate.length > 160 ? `${candidate.slice(0, 159)}…` : candidate) : undefined
   const title = denied ? t('conversation.core.error.title.denied')
     : status === 'cancelled' ? t('conversation.core.error.title.cancelled')
@@ -224,7 +223,7 @@ export function presentSessionError(rawValue: string, context?: SessionErrorCont
         : issue === 'output-limit' ? t('conversation.core.error.title.outputLimit')
           : issue === 'incomplete-response' ? t('conversation.core.error.title.incompleteResponse')
             : status === 'interrupted' ? t('conversation.core.error.title.interrupted')
-              : status === 'failed' ? t('conversation.core.error.title.failed')
+              : status === 'failed' ? t(taskMode ? 'conversation.core.error.title.taskIncomplete' : 'conversation.core.error.title.failed')
                 : raw.includes('连接已结束') ? t('conversation.core.error.title.disconnected')
                   : t('conversation.core.error.title.generic')
   const summary = reason ?? explicit ?? (status === 'interrupted'
@@ -254,5 +253,6 @@ export function presentSessionError(rawValue: string, context?: SessionErrorCont
   // create a second run and can duplicate side effects, so those surfaces only
   // expose diagnostics (the pending card owns its real response action).
   const retryable = !denied && !refusal && status !== 'waiting' && status !== 'blocked'
-  return { title, summary, detail: sanitizeDiagnostic(detail), retryable, status, runId, code }
+  return { title, summary, detail: sanitizeDiagnostic(detail), retryable, status, runId, code,
+    ...(taskMode && repeated ? { preferEdit: true } : {}) }
 }

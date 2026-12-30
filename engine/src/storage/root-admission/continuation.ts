@@ -159,6 +159,16 @@ export async function validateContinuationTarget(tx: Query, tenantId: string, in
   if (active.length) admissionError('CONTINUATION_SESSION_BUSY')
   return { previous, seed }
 }
+// Keep measured spans, not a wall-clock offset: child work can overlap them.
+export function resetExecutionTiming(run: RootRun): void {
+  const { startedAt, finishedAt } = run
+  if (startedAt !== undefined && finishedAt !== undefined && startedAt > 0 && finishedAt >= startedAt && Number.isFinite(finishedAt)) {
+    run.previousExecutionIntervals = [...(run.previousExecutionIntervals ?? []), { startedAt, finishedAt }]
+  }
+  delete run.startedAt
+  delete run.finishedAt
+}
+
 export async function prepareContinuationAttempt(tx: Transaction, tenantId: string, input: PreparedRootContinuation,
   actor: ControllerSubject | undefined, project: (run: StoredRoot) => RootRun, gatewayModelId?: string): Promise<{ run: StoredRoot; receipt: RootContinuationReceipt }> {
   const { previous, seed } = await validateContinuationTarget(tx, tenantId, input, actor)
@@ -171,7 +181,8 @@ export async function prepareContinuationAttempt(tx: Transaction, tenantId: stri
     run.request = switchedModelRequest(previous.request, input.model, gatewayModelId)
     delete run.actualModelId
   }
-  delete run.startedAt; delete run.finishedAt; delete run.error; delete run.stopReason; delete run.activity; delete run.compaction
+  resetExecutionTiming(run)
+  delete run.error; delete run.stopReason; delete run.activity; delete run.compaction
   const { sessionId: _sessionId, ...selector } = input
   const receipt: RootContinuationReceipt = { ...selector, sessionId: input.sessionId, rootRunId: run.runId, userMessageId: run.userMessageId,
     assistantMessageId: run.assistantMessageId, assistantAnchorId: seed.anchor.assistantAnchorId, assistantIdentityKind: 'continuation-segment',

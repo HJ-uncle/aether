@@ -1,4 +1,8 @@
 {
+  "editor.snapshot.before": "Before",
+  "editor.snapshot.after": "After",
+  "editor.snapshot.both": "Compare",
+  "editor.snapshot.view": "Choose preview version",
   "editor.settings.ariaLabel": "Editor display settings",
   "editor.settings.title": "Editor Settings",
   "editor.settings.reset": "Reset to Defaults",

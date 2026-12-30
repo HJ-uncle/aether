@@ -31,6 +31,8 @@ const files: GitFileChange[] = [
   { path: 'docs/需要完整显示的界面验收说明.md', changeType: 'modified', staged: false, stagedChange: null, unstagedChange: 'modified',
     binary: false, additions: 5, deletions: 2, unstagedAdditions: 5, unstagedDeletions: 2 }
 ]
+const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+const image = { base64: png, size: Buffer.from(png, 'base64').length }
 const longChanges: GitFileChange[] = Array.from({ length: 48 }, (_, index) => ({ ...files[1], path: `docs/布局说明-${String(index + 1).padStart(2, '0')}.md` }))
 const commits: GitLogEntry[] = Array.from({ length: 50 }, (_, index) => ({
   hash: (index + 1).toString(16).padStart(40, 'a'), shortHash: (index + 1).toString(16).padStart(7, 'a'),
@@ -125,6 +127,9 @@ const server = createServer((request, response) => { void (async () => {
       : op === 'stash-show-files' ? { success: true, content: `${files[0].path}\n${files[1].path}` }
       : op === 'stash-show' ? { success: true, content: 'diff --git a/layout.ts b/layout.ts\n+fixture layout' }
       : op === 'commit-show' ? { success: true, commit: commitShowOverride?.[url.searchParams.get('hash') ?? ''] ?? history.find(commit => commit.hash === url.searchParams.get('hash')) }
+      : op === 'diff' && url.searchParams.get('path')?.endsWith('.png') ? { success: true, diff: {
+        path: url.searchParams.get('path'), binary: true, oldContent: '', newContent: '', hunks: [], after: image,
+        ...(url.searchParams.get('path') === '04.png' ? { changeType: 'added' } : { changeType: 'modified', before: image }) } }
       : op === 'diff' ? { success: true, diff: { path: url.searchParams.get('path'), changeType: 'modified', binary: false,
         oldContent: 'export const layout = "before"\n', newContent: 'export const layout = "after"\n', hunks: [] } }
       : undefined
@@ -439,6 +444,28 @@ test.describe.serial('Git 面板紧凑布局', () => {
     await expect(init).toHaveCount(0)
   })
 
+  test('Git 图片差异：新增只显示修改后，修改可切换版本与对比，再返回文本', async () => {
+    statusOverride = { success: true, isRepo: true, files: [files[1],
+      { ...files[1], path: '04.png', changeType: 'untracked', unstagedChange: 'untracked', binary: true },
+      { ...files[1], path: '05.png', binary: true }] }
+    await panel().locator('.git-panel__toolbar').getByRole('button', { name: '刷新', exact: true }).click()
+    const open = (path: string) => panel().locator(`[data-path="${path}"], .git-row[title="${path}"]`).click()
+    await open('04.png')
+    const preview = panel().locator('.snapshot-preview')
+    await expect(preview.locator('[data-side="after"] img')).toHaveJSProperty('naturalWidth', 1)
+    await expect(preview.locator('[data-side="before"]')).toHaveCount(0)
+    await open('05.png')
+    await expect(preview.locator('img')).toHaveCount(2)
+    await preview.getByRole('button', { name: '修改前', exact: true }).click()
+    await expect(preview.locator('[data-side="before"] img')).toBeVisible()
+    await expect(preview.locator('[data-side="after"]')).toHaveCount(0)
+    await preview.getByRole('button', { name: '对比', exact: true }).click()
+    await expect(preview.locator('img')).toHaveCount(2)
+    await open(files[1].path)
+    await expect(panel().locator('.monaco-diff-editor')).toBeVisible()
+    await expect(preview).toHaveCount(0)
+  })
+
   test('文件差异宽栏左右并排、窄栏上下分区，比较操作与关闭始终可达', async ({}, info) => {
     const diff = panel().getByRole('region', { name: '任务文件差异', exact: true })
     const changedFile = panel().locator(`[data-path="${files[1].path}"], .git-row[title="${files[1].path}"]`)
@@ -693,8 +720,13 @@ test.describe.serial('Git 面板紧凑布局', () => {
       await expect(filter).toBeFocused()
       await filter.fill('命令面板'); await expect(filter).toHaveValue('命令面板')
       await settle(palette)
-      await expect(filter).toHaveCSS('outline-style', 'none')
-      await expect(filter).toHaveCSS('box-shadow', /inset/)
+      await expectFieldRing(filter)
+      const [paletteBox, filterBox] = await Promise.all([palette.boundingBox(), filter.boundingBox()])
+      expect(paletteBox).not.toBeNull()
+      expect(filterBox).not.toBeNull()
+      expect(filterBox!.x - paletteBox!.x).toBeGreaterThanOrEqual(6)
+      expect(filterBox!.y - paletteBox!.y).toBeGreaterThanOrEqual(6)
+      expect((paletteBox!.x + paletteBox!.width) - (filterBox!.x + filterBox!.width)).toBeGreaterThanOrEqual(6)
       await screenshot(info, `input-focus-palette-${appearance}`)
       await page.keyboard.press('Escape'); await expect(palette).toHaveCount(0)
     }

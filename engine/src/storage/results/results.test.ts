@@ -749,7 +749,11 @@ async function startImageCase(attachments?: readonly ChatAttachmentInput[]) {
   const { runImageTurn } = await import('../../core/image-generation/turn.js')
   ctx.userMessageId = root.userMessageId
   ctx.executionAttemptId = (await roots.get(tenant, root.runId))!.attemptId
-  const provider = vi.spyOn(image, 'generateImage').mockResolvedValue({ bytes: PNG, extension: 'png' })
+  const provider = vi.spyOn(image, 'generateImage').mockImplementation(async connection => {
+    await connection.beforeSubmit!()
+    connection.onResponse!()
+    return { bytes: PNG, extension: 'png' }
+  })
   // Use the per-case workspace manager: the production singleton captured its allowed roots before this fixture existed.
   vi.spyOn(workspaceManager, 'getBindingSnapshot').mockImplementation(context => manager.getBindingSnapshot(context))
   vi.spyOn(workspaceManager, 'withBindingLease').mockImplementation(manager.withBindingLease.bind(manager))
@@ -776,6 +780,7 @@ it('独立出图：无项目时把原图交付到会话自己的工作区，历�
   for await (const frame of stream) frames.push(frame)
   const result = (await history.getFullHistory(ctx)).find(message => message.role === 'assistant')?.metadata?.finalResult as FinalResult
   expect(result.presentation).toBe('generated-image')
+  expect((await roots.get(tenant, root.runId))?.imageBatch?.frames).toMatchObject([{ state: 'succeeded', submission: 'submitted' }])
   expect(result.items).toHaveLength(1)
   const [item] = result.items
   expect(path.dirname(item.path)).toBe(path.join(ctx.scratchDir!, '生成图片'))

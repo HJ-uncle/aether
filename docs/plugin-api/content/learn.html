@@ -3,7 +3,7 @@
   <ul>
     <li>Aether 的统一默认界面结构，以及从帮助菜单打开文档的入口</li>
     <li>文档中心五大分栏的组织方式与阅读路线</li>
-    <li>下载安装包后核对 SHA-256 校验值、构建来源证明或数字签名，以及处理安全提示的方法</li>
+    <li>下载安装包后核对 SHA-256 校验值与构建来源证明的方法</li>
     <li>完成引擎核对、模型配置、目录绑定与权限选择的 5 分钟上手路径</li>
     <li>三档访问权限的区别与支撑日常协作的四项核心设计原则</li>
   </ul>
@@ -58,12 +58,11 @@
   </a>
 </div>
 
-<h2 id="windows-install-signature">安装包校验与数字签名</h2>
-<p>请仅从 Aether 官方 GitHub Releases 获取安装包，不要使用来源不明的转发文件。当前公开自动构建的 Windows（<code>.exe</code>）与 macOS（<code>.dmg</code>）安装包尚未附加商业代码签名，安装时可能出现系统安全提示，下载后建议先完成校验。</p>
+<h2 id="windows-install-signature">安装包校验</h2>
+<p>请仅从 Aether 官方 GitHub Releases 获取安装包，不要使用来源不明的转发文件。下载后建议先核对文件完整性和官方构建来源。</p>
 <ol>
   <li><strong>核对 SHA-256 校验值</strong>：在同版本发布页一并下载 <code>SHA256SUMS.txt</code>，用系统命令计算安装包摘要并与清单逐字比对，不一致请立即停止安装。</li>
   <li><strong>核对 GitHub 构建来源证明</strong>：已安装 GitHub CLI（<code>gh</code>）时，可运行下方来源证明命令，确认安装包确由官方仓库的自动构建流程产出。</li>
-  <li><strong>核对 Windows 数字签名（仅限标注已签名版本）</strong>：若某次发布说明明确标明已签名，右键安装包打开「属性 → 数字签名 → 详细信息」，确认显示「该数字签名正常」且签名者与发布说明一致。</li>
 </ol>
 <pre><code class="language-bash"># Windows PowerShell：计算安装包 SHA-256 并与 SHA256SUMS.txt 比对
 Get-FileHash .\aether-&lt;版本号&gt;-setup.exe -Algorithm SHA256
@@ -74,8 +73,8 @@ shasum -a 256 ./aether-&lt;版本号&gt;.dmg
 # Windows / macOS（需安装 GitHub CLI）：核对 GitHub 构建来源证明
 gh attestation verify ./aether-&lt;版本号&gt;-setup.exe --repo HJ-uncle/aether</code></pre>
 <div class="callout callout--pitfall">
-  <p class="callout__title">Windows 安装与数字签名提示</p>
-  <p>SHA-256 与构建来源证明用于确认文件完整和官方构建来源，不能替代系统代码签名，也不会自动消除 SmartScreen、macOS 隔离提示或安全软件告警。覆盖安装会先运行旧版卸载器；若安全软件拦截或签名状态与发布说明不符，请保留告警截图和版本号联系发布方核对，不要关闭防护或信任临时目录。</p>
+  <p class="callout__title">安装提示</p>
+  <p>SHA-256 与构建来源证明用于确认文件完整和官方构建来源；安装时仍可能出现系统安全提示。覆盖安装会先运行旧版卸载器；若校验不一致或安全软件拦截，请保留告警截图和版本号联系发布方核对，不要关闭防护或信任临时目录。</p>
 </div>
 
 <h2 id="five-minute-quickstart">5 分钟上手路径</h2>

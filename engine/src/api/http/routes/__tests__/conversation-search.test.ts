@@ -251,6 +251,36 @@ it('reads sqlite backend with correct backend label', async () => {
   expect(done?.matchedSessions).toBe(1)
 })
 
+it('resumes a timed out empty scan at session 57 and finds a late single-character match', async () => {
+  const sessionIds = Array.from({ length: 233 }, (_, i) => `scan-${i}`)
+  const history = new JSONLConversationHistory()
+  const archive = vi.spyOn(history, 'getArchive').mockImplementation(async ({ sessionId }) => ({
+    messages: [{ id: sessionId, role: 'user', content: sessionId === 'scan-232' ? '姐姐' : '其他' }],
+    backend: 'jsonl', compressed: false, currentMessageCount: 1,
+  }))
+  let now = 1000
+  vi.spyOn(Date, 'now').mockImplementation(() => now)
+  const request = { query: '姐', sessionIds, timeoutMs: 1000 }
+  const search = async (cursor?: string) => {
+    const parsed = validateConversationSearchInput({ ...request, cursor })
+    if (!parsed.ok) throw new Error(parsed.message)
+    const events: ConversationSearchEvent[] = []
+    const done = await searchConversationSessions(history, tenantA, parsed.value, event => {
+      events.push(event)
+      if (event.type === 'progress' && event.data.scannedSessions === 56) now += 1000
+    }, new AbortController().signal)
+    return { done, events }
+  }
+  const first = await search()
+  expect(first.done).toMatchObject({ scannedSessions: 56, timedOut: true, truncated: false, hasMore: true, matchedSessions: 0 })
+  expect(first.done?.nextCursor).toBeTruthy()
+  const second = await search(first.done!.nextCursor!)
+  expect(second.events[1]).toMatchObject({ type: 'progress', data: { scannedSessions: 57 } })
+  expect(second.events.find(event => event.type === 'hit')).toMatchObject({ data: { sessionId: 'scan-232' } })
+  expect(second.done).toMatchObject({ scannedSessions: 233, timedOut: false, hasMore: false })
+  expect(archive.mock.calls.map(([ctx]) => ctx.sessionId)).toEqual(sessionIds)
+})
+
 it('aborts immediately when the signal is aborted mid-scan and stops emitting', async () => {
   tenantId = tenantA
   const sessions = Array.from({ length: 3 }, () => `abort-${++serial}`)

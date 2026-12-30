@@ -22,8 +22,11 @@ export function countUnreadSidebarTasks(tasks: readonly Pick<SessionTask, 'statu
 }
 
 export interface SessionSidebarStatus { kind: string; label: string; icon?: IconName; active?: boolean }
+export function isSidebarTaskActive(task: Pick<SessionTask, 'status'>): boolean {
+  return task.status === 'running' || task.status === 'waiting'
+}
 export function sessionSidebarStatus(task: SessionTask, ready: boolean, stopping = false): SessionSidebarStatus {
-  const active = task.status === 'running' || task.status === 'waiting'
+  const active = isSidebarTaskActive(task)
   if (stopping) return { kind: 'stopping', label: t('sessions.status.stopping'), active: true }
   if (!ready && active) return { kind: 'disconnected', label: t('sessions.status.disconnectedTitle'), icon: 'alert-circle' }
   if (task.status === 'waiting') return sessionTaskWaitingStatus(task)
@@ -127,4 +130,157 @@ export function sortSessionSidebarTasks(tasks: readonly SessionTask[], sort = DE
     }
     return sign * order || activityTime(b) - activityTime(a) || b.createdAt - a.createdAt
   })
+}
+
+export interface GroupVisibilityState {
+  revealed: Record<string, ReadonlySet<string>>
+  suppressed: Record<string, ReadonlySet<string>>
+}
+
+export const EMPTY_GROUP_VISIBILITY_STATE: GroupVisibilityState = {
+  revealed: {},
+  suppressed: {}
+}
+
+export interface VisibleGroupTasks<T> {
+  shown: T[]
+  hidden: T[]
+  revealedBeyondLimit: number
+  firstHiddenIndex: number
+}
+
+/** Keep sessions that are active (unless explicitly hidden for the current run)
+ * or were previously revealed beyond the default page cap, preserving list order. */
+export function resolveVisibleGroupTasks<T extends Pick<SessionTask, 'id' | 'status'>>(
+  tasks: readonly T[],
+  limit: number,
+  revealedIds?: ReadonlySet<string>,
+  suppressedIds?: ReadonlySet<string>
+): VisibleGroupTasks<T> {
+  const shown: T[] = []
+  const hidden: T[] = []
+  let revealedBeyondLimit = 0
+  let firstHiddenIndex = -1
+  for (let index = 0; index < tasks.length; index++) {
+    const task = tasks[index]
+    const activeUnsuppressed = isSidebarTaskActive(task) && !suppressedIds?.has(task.id)
+    const keepVisible = index < limit || Boolean(revealedIds?.has(task.id)) || activeUnsuppressed
+    if (keepVisible) {
+      shown.push(task)
+      if (index >= limit) revealedBeyondLimit++
+    } else {
+      if (firstHiddenIndex < 0) firstHiddenIndex = index
+      hidden.push(task)
+    }
+  }
+  return { shown, hidden, revealedBeyondLimit, firstHiddenIndex }
+}
+
+/** Record active sessions so they remain visible after completion, and clear
+ * deleted or finished suppression markers without changing object identity when idle. */
+export function reconcileGroupVisibilityState(
+  groups: ReadonlyArray<{ key: string; tasks: ReadonlyArray<Pick<SessionTask, 'id' | 'status'>> }>,
+  previous: GroupVisibilityState
+): GroupVisibilityState {
+  let nextRevealed: Record<string, ReadonlySet<string>> | null = null
+  let nextSuppressed: Record<string, ReadonlySet<string>> | null = null
+  const seenKeys = new Set<string>()
+
+  for (const group of groups) {
+    seenKeys.add(group.key)
+    const taskIds = new Set<string>()
+    const prevRev = previous.revealed[group.key]
+    const prevSup = previous.suppressed[group.key]
+    let rev: Set<string> | null = null
+    let sup: Set<string> | null = null
+
+    for (const task of group.tasks) {
+      taskIds.add(task.id)
+      const active = isSidebarTaskActive(task)
+      const isSuppressed = Boolean(prevSup?.has(task.id))
+      if (isSuppressed && !active) {
+        if (!sup) sup = new Set(prevSup)
+        sup.delete(task.id)
+      }
+      if (active && !isSuppressed && !prevRev?.has(task.id)) {
+        if (!rev) rev = new Set(prevRev)
+        rev.add(task.id)
+      }
+    }
+
+    if (prevRev) {
+      for (const id of prevRev) {
+        if (!taskIds.has(id)) {
+          if (!rev) rev = new Set(prevRev)
+          rev.delete(id)
+        }
+      }
+    }
+    if (prevSup) {
+      for (const id of prevSup) {
+        if (!taskIds.has(id)) {
+          if (!sup) sup = new Set(prevSup)
+          sup.delete(id)
+        }
+      }
+    }
+
+    if (rev) {
+      if (!nextRevealed) nextRevealed = { ...previous.revealed }
+      if (rev.size) nextRevealed[group.key] = rev
+      else delete nextRevealed[group.key]
+    }
+    if (sup) {
+      if (!nextSuppressed) nextSuppressed = { ...previous.suppressed }
+      if (sup.size) nextSuppressed[group.key] = sup
+      else delete nextSuppressed[group.key]
+    }
+  }
+
+  for (const key of Object.keys(previous.revealed)) {
+    if (!seenKeys.has(key)) {
+      if (!nextRevealed) nextRevealed = { ...previous.revealed }
+      delete nextRevealed[key]
+    }
+  }
+  for (const key of Object.keys(previous.suppressed)) {
+    if (!seenKeys.has(key)) {
+      if (!nextSuppressed) nextSuppressed = { ...previous.suppressed }
+      delete nextSuppressed[key]
+    }
+  }
+
+  if (!nextRevealed && !nextSuppressed) return previous
+  return {
+    revealed: nextRevealed ?? previous.revealed,
+    suppressed: nextSuppressed ?? previous.suppressed
+  }
+}
+
+/** Explicit hide-more clears sticky rows for this group and suppresses only
+ * currently hidden active rows until their next run so the collapse takes effect immediately. */
+export function hideMoreGroupVisibilityState(
+  key: string,
+  tasks: ReadonlyArray<Pick<SessionTask, 'id' | 'status'>>,
+  limit: number,
+  previous: GroupVisibilityState
+): GroupVisibilityState {
+  const activeIds = new Set<string>()
+  for (let index = limit; index < tasks.length; index++) {
+    const task = tasks[index]
+    if (isSidebarTaskActive(task)) activeIds.add(task.id)
+  }
+  const hasRevealed = key in previous.revealed
+  const prevSup = previous.suppressed[key]
+  const sameSup = activeIds.size === (prevSup?.size ?? 0) &&
+    [...activeIds].every(id => prevSup?.has(id))
+  if (!hasRevealed && sameSup) return previous
+  const nextRevealed = hasRevealed ? { ...previous.revealed } : previous.revealed
+  if (hasRevealed) delete nextRevealed[key]
+  const nextSuppressed = sameSup ? previous.suppressed : { ...previous.suppressed }
+  if (!sameSup) {
+    if (activeIds.size) nextSuppressed[key] = activeIds
+    else delete nextSuppressed[key]
+  }
+  return { revealed: nextRevealed, suppressed: nextSuppressed }
 }

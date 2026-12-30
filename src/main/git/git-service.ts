@@ -12,7 +12,9 @@
  *   不经 shell 拼接，无注入面
  */
 import { createHash } from 'node:crypto'
-import { readFile, appendFile, mkdir, rm, realpath } from 'node:fs/promises'
+import { readFile, appendFile, mkdir, rm, realpath, stat } from 'node:fs/promises'
+import { isUtf8 } from 'node:buffer'
+import { hasBinaryFileSignature } from '../../shared/file-signature'
 import { existsSync, statSync } from 'node:fs'
 import path from 'node:path'
 import type {
@@ -712,36 +714,49 @@ async function buildDiffArgs(cwd: string, filePath: string, staged: boolean, bas
   return args
 }
 
-/** 旧内容：未暂存视角优先取 index（:0:），冲突或无 stage 0 时回退 HEAD / :2:；staged/head 基准优先 HEAD */
-async function readOldContent(cwd: string, filePath: string, staged: boolean, base?: 'index' | 'head'): Promise<string> {
-  const tryShow = async (ref: string): Promise<string | null> => {
-    try {
-      return await runGit(cwd, ['show', `${ref}:${filePath}`])
-    } catch {
-      return null
-    }
+async function readGitBlob(cwd: string, spec: string): Promise<Buffer> {
+  const chunks: Buffer[] = []
+  await runGitStreaming(cwd, ['cat-file', 'blob', spec], chunk => { chunks.push(chunk) })
+  return Buffer.concat(chunks)
+}
+function binaryBlob(bytes: Buffer): boolean {
+  return hasBinaryFileSignature(bytes) || !isUtf8(bytes)
+}
+function blobSnapshot(bytes: Buffer) {
+  return { size: bytes.length, base64: bytes.toString('base64') }
+}
+async function optionalBlob(cwd: string, spec: string): Promise<Buffer | null> {
+  try { return await readGitBlob(cwd, spec) }
+  catch (error) {
+    if (/does not exist in|exists on disk, but not in|path .* does not exist|not a valid object name|invalid object name 'HEAD'/i.test(toMessage(error))) return null
+    throw error
   }
-  if (!staged && base !== 'head') {
-    return (await tryShow(':0')) ?? (await tryShow('HEAD')) ?? (await tryShow(':2')) ?? ''
+}
+// Missing HEAD is a real addition; never substitute the staged version for it.
+async function readOldContent(cwd: string, filePath: string, staged: boolean, base?: 'index' | 'head'): Promise<Buffer | null> {
+  if (staged || base === 'head') return optionalBlob(cwd, `HEAD:${filePath}`)
+  try { return await optionalBlob(cwd, `:0:${filePath}`) }
+  catch (error) {
+    if (!/is in the index, but not at stage 0/i.test(toMessage(error))) throw error
+    return (await optionalBlob(cwd, `HEAD:${filePath}`)) ?? optionalBlob(cwd, `:2:${filePath}`)
   }
-  return (await tryShow('HEAD')) ?? (await tryShow(':0')) ?? (await tryShow(':2')) ?? ''
 }
 
 /** 新内容：staged 取 index（冲突条目无 stage 0 时回退工作区），否则读磁盘工作区文件 */
-async function readNewContent(cwd: string, filePath: string, staged: boolean): Promise<string> {
+async function readNewContent(cwd: string, filePath: string, staged: boolean): Promise<Buffer | null> {
   if (staged) {
-    try {
-      return await runGit(cwd, ['show', `:0:${filePath}`])
-    } catch (error) {
-      if (!/is in the index, but not at stage 0/i.test(toMessage(error))) {
-        return ''
-      }
+    try { return await optionalBlob(cwd, `:0:${filePath}`) }
+    catch (error) {
+      if (!/is in the index, but not at stage 0/i.test(toMessage(error))) throw error
     }
   }
   try {
-    return await readFile(path.join(cwd, filePath), 'utf8')
-  } catch {
-    return ''
+    const absolute = path.join(cwd, filePath)
+    if ((await stat(absolute)).size > GIT_MAX_BUFFER) throw new Error('文件过大，无法预览 Git 差异，请在文件中打开')
+    return await readFile(absolute)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw error
   }
 }
 
@@ -750,23 +765,24 @@ export async function diff(cwd: string, filePath: string, staged: boolean, base?
   const root = resolveCwd(cwd)
   try {
     const raw = await runGit(root, await buildDiffArgs(root, filePath, staged, base))
-    const binary = raw.includes('Binary files')
     const [oldContent, newContent] = await Promise.all([
-      includeContent ? readOldContent(root, filePath, staged, base) : Promise.resolve(''),
+      includeContent ? readOldContent(root, filePath, staged, base) : Promise.resolve(null),
       readNewContent(root, filePath, staged)
     ])
-    const isBinary = binary || oldContent.includes('\0') || newContent.includes('\0')
-    const newContentHash = !isBinary
-      ? `sha256:${createHash('sha256').update(newContent, 'utf8').digest('hex')}`
+    const isBinary = /^Binary files /m.test(raw) || !!oldContent && binaryBlob(oldContent) || !!newContent && binaryBlob(newContent)
+    const newContentHash = !isBinary && newContent
+      ? `sha256:${createHash('sha256').update(newContent).digest('hex')}`
       : undefined
     return {
       success: true,
       diff: {
         path: filePath,
-        changeType: includeContent && oldContent === '' ? 'added' : newContent === '' ? 'deleted' : 'modified',
+        changeType: includeContent && !oldContent ? 'added' : !newContent ? 'deleted' : 'modified',
         binary: isBinary,
-        oldContent: includeContent ? oldContent : '',
-        newContent: includeContent ? newContent : '',
+        before: includeContent && isBinary && oldContent ? blobSnapshot(oldContent) : undefined,
+        after: includeContent && isBinary && newContent ? blobSnapshot(newContent) : undefined,
+        oldContent: includeContent && !isBinary && oldContent ? oldContent.toString() : '',
+        newContent: includeContent && !isBinary && newContent ? newContent.toString() : '',
         newContentHash,
         hunks: isBinary ? [] : parseHunks(raw)
       }
@@ -2281,8 +2297,8 @@ export async function showCommitFile(cwd: string, hash: string, filePath: string
   return withMainGitOperation(cwd, async () => {
   const root = resolveCwd(cwd)
   try {
-    const content = await runGit(root, ['show', `${hash}:${filePath}`])
-    return { success: true, content }
+    const bytes = await readGitBlob(root, `${hash}:${filePath}`)
+    return binaryBlob(bytes) ? { success: true, content: '', snapshot: blobSnapshot(bytes) } : { success: true, content: bytes.toString() }
   } catch (error) {
     if (/does not exist in|exists on disk, but not in/i.test(toMessage(error))) {
       return { success: true, content: '' }

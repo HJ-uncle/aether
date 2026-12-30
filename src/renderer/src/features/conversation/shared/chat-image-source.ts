@@ -119,13 +119,18 @@ export function classifyChatImage(href: string, sessionId?: string, engineBaseUr
   }
 }
 
+export function chatImageFileMime(path: string): string | null {
+  const name = path.replace(/\\/g, '/').split('/').pop() ?? ''
+  const mime = /\.svg$/i.test(name) ? SVG_MIME : mimeFor(name)
+  return mime?.startsWith('image/') ? mime : null
+}
+
 /** Keep SVG in an img document and validate raster signatures before exposing the binary Blob. */
 export function chatImageFileBlob(file: { path: string; bytes: ArrayBuffer }): Blob {
   assertByteLimit(file.bytes.byteLength)
-  const name = file.path.replace(/\\/g, '/').split('/').pop() ?? ''
-  const mime = /\.svg$/i.test(name) ? SVG_MIME : mimeFor(name)
+  const mime = chatImageFileMime(file.path)
   const type = mime === 'image/apng' ? 'image/png' : mime
-  if (!type?.startsWith('image/')) throw new Error(invalidImageError())
+  if (!type) throw new Error(invalidImageError())
   const bytes = new Uint8Array(file.bytes)
   if (type === SVG_MIME) {
     let text: string

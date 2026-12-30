@@ -184,7 +184,15 @@ export function ProjectContentSearchResults({
   const scanned = state.progress?.scannedSessions ?? state.progress?.scanned ?? 0
   const total = state.progress?.totalSessions ?? state.progress?.total ?? 0
   const progressPercent = total > 0 ? Math.min(100, Math.round((scanned / total) * 100)) : 0
-  const showScanningEmpty = state.status === 'scanning' && state.hits.length === 0 && fastLaneMatches.length === 0
+  const showScanningEmpty = state.status === 'scanning' && !hasHits
+  const canContinue = state.hasMore && Boolean(state.nextCursor)
+  const interrupted = state.status === 'stopped' || (state.status === 'done' && (
+    state.timedOut || (!canContinue && (state.hasMore || state.truncated || scanned < total))
+  ))
+  const complete = state.status === 'done' && !interrupted && !canContinue && state.incompleteSessions === 0
+  const showRecovery = interrupted || (state.status === 'done' && !hasHits && !complete)
+  const interruption = state.status === 'stopped' ? t('projects.search.notice.stopped')
+    : state.timedOut ? t('projects.search.notice.timedOut') : t('projects.search.notice.unfinished')
   const showScanningBanner = state.status === 'scanning' && state.hits.length === 0 && fastLaneMatches.length > 0
   const effectiveCaseSensitive = resolveConversationSearchCaseSensitive(query, matchMode, caseMode)
   const hasActiveFilter = Boolean(selectedSessionId) || timePreset !== 'all' || roleFilter !== 'all'
@@ -333,13 +341,12 @@ export function ProjectContentSearchResults({
       )}
     </div>}
 
-    {(state.truncated || state.timedOut || state.incompleteSessions > 0) && <div className="work-content-search__notice" role="status">
+    {((canContinue && !showRecovery) || state.incompleteSessions > 0) && <div className="work-content-search__notice" role="status">
       <Icon name="info" size={14} />
       <span>
         {t('projects.search.notice.summary', {
           details: [
-            state.timedOut && t('projects.search.notice.timedOut'),
-            state.truncated && t('projects.search.notice.truncated'),
+            canContinue && !showRecovery && t('projects.search.notice.truncated'),
             state.incompleteSessions > 0 && t('projects.search.notice.incomplete', { count: state.incompleteSessions })
           ].filter(Boolean).join(t('projects.search.notice.separator'))
         })}
@@ -350,6 +357,7 @@ export function ProjectContentSearchResults({
       <Icon name="warning" size={28} />
       <strong>{state.validationError ? t('projects.search.error.invalidRegex') : t('projects.search.error.failed')}</strong>
       <p><ErrorText message={state.error} /></p>
+      {!state.validationError && <button type="button" className="btn btn--ghost" onClick={state.retry}>{t('projects.search.retry')}</button>}
     </div>}
 
     {showScanningEmpty && <div className="work-content-search__scanning" role="status">
@@ -364,7 +372,15 @@ export function ProjectContentSearchResults({
       </span>
     </div>}
 
-    {state.status === 'done' && state.hits.length === 0 && fastLaneMatches.length === 0 && <div className="work-content-search__empty" role="status">
+    {showRecovery && <div className={hasHits ? 'work-content-search__notice' : 'work-content-search__empty'} role="status">
+      <Icon name="info" size={hasHits ? 14 : 28} />
+      <strong>{interruption}</strong>
+      <button type="button" className="btn btn--ghost" onClick={canContinue ? state.loadMore : state.retry}>
+        {canContinue ? t('projects.search.loadMore') : t('projects.search.retry')}
+      </button>
+    </div>}
+
+    {complete && !hasHits && <div className="work-content-search__empty" role="status">
       <Icon name="search" size={28} />
       <strong>{t('projects.search.emptyTitle')}</strong>
       <p>
@@ -420,7 +436,7 @@ export function ProjectContentSearchResults({
           ))}
         </ul>
       </div>}
-      {state.status === 'done' && state.hits.length === 0 && fastLaneMatches.length > 0 && (
+      {complete && state.hits.length === 0 && fastLaneMatches.length > 0 && (
         <p className="work-content-search__fast-lane-note" role="status">
           {t('projects.search.fastLane.onlyNote', { query })}
         </p>
@@ -463,7 +479,7 @@ export function ProjectContentSearchResults({
           </li>
         })}
       </ul>}
-      {state.hasMore && <button type="button" className="work-project-detail__more"
+      {canContinue && !showRecovery && <button type="button" className="work-project-detail__more"
         disabled={state.status === 'scanning'} onClick={state.loadMore}>
         {state.status === 'scanning' ? t('projects.search.loadingMore') : t('projects.search.loadMore')}
       </button>}

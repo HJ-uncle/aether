@@ -269,7 +269,7 @@ test('搜索支持跨分栏、分栏筛选、中文需求、键盘选择、空�
     await expect(dialog.locator('a[href="multimedia.html#canvas-playback-and-shortcuts"]').first()).toBeVisible()
     await input.fill('音频播放选项')
     await expect(dialog.locator('a[href="multimedia.html#canvas-playback-and-shortcuts"]').first()).toBeVisible()
-    await input.fill('Windows 安装与数字签名')
+    await input.fill('安装包校验')
     await expect(dialog.locator('a[href="index.html#windows-install-signature"]')).toBeVisible()
     await input.fill('SHA256SUMS.txt')
     await expect(dialog.locator('a[href="index.html#windows-install-signature"]')).toBeVisible()

@@ -2,7 +2,7 @@ import { errorSummary } from '@renderer/core/errors/localized-error'
 import { formatInteger, t, useI18n, useT } from '@renderer/core/i18n'
 import { ErrorText } from '@renderer/ui/ErrorText'
 import { memo, useCallback, useEffect, useLayoutEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type JSX, type KeyboardEvent, type PointerEvent } from 'react'
-import { isGeneratedImageOutput, type FinalResult } from '@shared/final-result'
+import { isGeneratedImageOutput, type FinalResult, type FinalResultItem } from '@shared/final-result'
 import { isImageReferenceMime } from '@shared/model-kind'
 import { formatSize } from '@renderer/core/editor/preview'
 import type { ChatMessage } from '@renderer/core/engine/useChat'
@@ -24,7 +24,7 @@ import { MAX_INLINE_ORIGINAL_BYTES, useFinalAssetUrl, useFinalResultAsset, useFi
 import { getEngineSource, subscribeEngineSource } from '@renderer/core/engine/source'
 import { Dialog } from '@renderer/ui/Dialog'
 import { FinalResult as FinalResultPreview } from '../artifacts/FinalResult'
-import { canvasImageLinks, canvasLinksAfterMove, centerCamera, fitCamera, isRemovableImageFrame, isRemovableMediaFrame, isRemovableNode, MAX_CANVAS_NODES, MAX_NOTE_LENGTH, MAX_ZOOM, MIN_ZOOM, zoomCamera, type CanvasBoard, type CanvasCamera, type CanvasImage, type CanvasImageFrame, type CanvasMedia, type CanvasMediaFrame, type CanvasNode, type CanvasNote, type CanvasPoint } from './canvas-board'
+import { canvasImageLinks, canvasLinksAfterMove, canvasReferenceTargets, imagePreviewReference, centerCamera, fitCamera, isRemovableImageFrame, isRemovableMediaFrame, isRemovableNode, MAX_CANVAS_NODES, MAX_NOTE_LENGTH, MAX_ZOOM, MIN_ZOOM, zoomCamera, type CanvasBoard, type CanvasCamera, type CanvasImage, type CanvasImageFrame, type CanvasMedia, type CanvasMediaFrame, type CanvasNode, type CanvasNote, type CanvasPoint } from './canvas-board'
 import { canvasEdgePath } from './canvas-edge'
 import { canvasCardViews, canvasVisibleLinks, type CanvasLod, type CardView } from './canvas-viewport'
 import { CanvasNodeIndex, CanvasSpatialIndex, windowCanvasNodes } from './canvas-spatial-index'
@@ -255,11 +255,37 @@ const NodeImage = memo(function NodeImage({ node, visible, lod, moving, fetchMis
 
 const frameLabel = (state: CanvasImageFrame['state']): string => t(`canvas.frameState.${state}`)
 
+function ReferenceEntry({ owner, input, target, board, open }: {
+  owner: CanvasImage; input: FinalResultItem; target?: CanvasImage; board: CanvasBoard; open: (id: string) => void
+}): JSX.Element {
+  const t = useT()
+  const thumbnail = useFinalResultThumbnail(target?.result ?? owner.result, target?.result.items[0] ?? input, true, false, 'visible')
+  const label = input.sourceImage ? t('canvas.detail.referenceSessionOriginal', { name: input.name }) : input.name
+  const action = target ? t('canvas.detail.locateReference', { name: input.name }) : t('canvas.detail.placeReference', { name: input.name })
+  return <li>
+    <button type="button" title={label} aria-label={t('canvas.card.viewOriginalAria', { name: input.name })} onClick={() => {
+      const image = imagePreviewReference(board.previewImages(), { runId: owner.result.runId, assetId: input.assetId })
+      if (image) open(image.id)
+      else toast.info(t('canvas.board.error.sourceUnknown'))
+    }}>
+      {thumbnail.url ? <img src={thumbnail.url} alt="" /> : <Icon name="image" size={16} />}
+      <span>{label}</span>
+    </button>
+    <button type="button" title={action} aria-label={action} onClick={() => {
+      try { board.revealReference(owner.id, input.assetId) }
+      catch (error) { toast.info(error instanceof Error ? error.message : t('canvas.board.error.sourceUnknown')) }
+    }}><Icon name={target ? 'locate' : 'plus'} size={15} /></button>
+  </li>
+}
+
 function imageDetails(
   node: CanvasImage | CanvasImageFrame,
   size: Size | undefined,
   messages: readonly ChatMessage[],
-  models: readonly CanvasModelCatalogEntry[]
+  models: readonly CanvasModelCatalogEntry[],
+  board: CanvasBoard,
+  open: (id: string) => void,
+  targets?: Map<string, CanvasImage>
 ): ImageDetailRow[] {
   if (node.kind === 'image-frame') return [
     { label: t('canvas.detail.frameIndex'), value: t('canvas.caption.frameIndex', { index: node.index }) },
@@ -296,8 +322,8 @@ function imageDetails(
   if (turn.tokens !== undefined) rows.push({ label: 'Token',
     value: <span title={t('canvas.detail.tokenTitleImage')}>{formatInteger(turn.tokens)}{turn.partialTokens ? t('canvas.detail.partialTokens') : ''}</span> })
   const inputs = result.imageInputs ?? []
-  if (inputs.length) rows.push({ label: t('canvas.detail.references'), value: <ol>{inputs.map(input =>
-    <li key={input.assetId}>{input.sourceImage ? t('canvas.detail.referenceSessionOriginal', { name: input.name }) : input.name}</li>)}</ol> })
+  if (inputs.length) rows.push({ label: t('canvas.detail.references'), value: <ol className="session-canvas__references">{inputs.map(input =>
+    <ReferenceEntry key={input.assetId} board={board} owner={node} input={input} target={targets?.get(input.assetId)} open={open} />)}</ol> })
   else if (frame) rows.push({ label: t('canvas.detail.references'), value: t('canvas.detail.unused') })
   return rows
 }
@@ -617,7 +643,8 @@ function NoteContents({ board, node, visible, selected, onRemove, onPrepare }: {
 const EMPTY_CARD_VIEW: CardView = { lod: 1, visibility: 0 }
 const edgeKey = (from: string, to: string): string => JSON.stringify([from, to])
 
-const CanvasLinks = memo(function CanvasLinks({ links, marker, register }: {
+const CanvasLinks = memo(function CanvasLinks({ links, marker, register, selected }: {
+  selected?: string
   links: ReturnType<typeof canvasImageLinks>; marker: string; register: (id: string, element: SVGPathElement | null) => void
 }): JSX.Element | null {
   if (!links.length) return null
@@ -626,6 +653,7 @@ const CanvasLinks = memo(function CanvasLinks({ links, marker, register }: {
     {links.map(({ from, to }) => {
       const id = edgeKey(from.id, to.id)
       return <path key={id} ref={element => register(id, element)} data-canvas-edge="" data-from={from.id} data-to={to.id}
+        data-related={selected ? from.id === selected || to.id === selected : undefined}
         markerEnd={`url(#${marker})`} d={canvasEdgePath(from, to)} />
     })}
   </svg>
@@ -1384,8 +1412,11 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
         (message.runId ?? message.run?.runId) === inspectResult.runId)
     )
   }, [inspectResult, getMessages, detailsVersion])
+  const targets = useMemo(() => inspect?.kind === 'image' && inspect.result.imageInputs?.length
+    ? canvasReferenceTargets(state.nodes, inspect) : undefined, [inspect, state.nodes])
   const imageDetailsList = useMemo(() => inspect && (inspect.kind === 'image' || inspect.kind === 'image-frame')
-    ? imageDetails(inspect, inspectSize, inspectMessages, models) : [], [inspect, inspectSize, inspectMessages, models, locale])
+    ? imageDetails(inspect, inspectSize, inspectMessages, models, board, openImage, targets) : [],
+    [inspect, inspectSize, inspectMessages, models, locale, board, openImage, targets])
   const mediaFrameDetailsList = useMemo(() => inspect?.kind === 'media-frame' ? mediaFrameDetails(inspect) : [], [inspect, locale])
   const mediaInspectInfo = useMemo(() => inspect?.kind === 'media'
     ? mediaDetails(inspect, mediaMeta[mediaItemKey(inspect)], inspectJobEntry?.job, inspectMessages, models)
@@ -1533,7 +1564,7 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
       }}>
       <div ref={grid} className="session-canvas__grid" aria-hidden="true" />
       <div ref={world} className="session-canvas__world">
-        <CanvasLinks links={visibleLinks} marker={marker} register={registerEdge} />
+        <CanvasLinks links={visibleLinks} marker={marker} register={registerEdge} selected={selectedInspect?.id} />
         {renderedNodes.map(node => <CanvasNodeCard key={node.id} board={board} node={node} view={cardViews.get(node.id) ?? EMPTY_CARD_VIEW}
           frameZoom={node.kind === 'image-frame' || node.kind === 'media-frame' ? state.camera.zoom : undefined} selected={selectedSet.has(node.id)}
           multiSelected={multiSelected && selectedSet.has(node.id)} mediaReady={mediaReady} playback={playback} register={registerNode}

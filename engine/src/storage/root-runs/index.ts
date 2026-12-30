@@ -21,7 +21,7 @@ import { SOURCE_CHANGE_CHOICES, SOURCE_WRITE_CHANGE_CHOICES } from '../../runtim
 import { isMemoryChangePendingAction, resolveMemoryChangeChoice } from '../../middleware/memory/explicit-service.js'
 import { APPROVE_NPM_BUILD, offersNpmBuildApproval } from '../../runtime/npm-build-approval.js'
 import { markedPluginRootProvenance } from '../root-admission/plugin-owner.js'
-import { ensureRootContinuationSchema, bindRootAdmissionSubject, assertRootContinuationSubject, lookupRootContinuation, prepareContinuationAttempt, validateContinuationTarget,
+import { ensureRootContinuationSchema, bindRootAdmissionSubject, assertRootContinuationSubject, lookupRootContinuation, prepareContinuationAttempt, resetExecutionTiming, validateContinuationTarget,
   type PreparedRootContinuation, type RootContinuationReceipt, type RootContinuationSelector } from '../root-admission/continuation.js'
 import { attachmentHistoryMetadata, type ChatAttachmentInput } from '../../core/attachment-input.js'
 import { storedImageEditBase } from '../../core/model-kind.js'
@@ -118,6 +118,8 @@ export interface RootRun {
   requestConfig?: RootRunRequestConfig
   workspacePaths: string[]
   createdAt: number
+  /** Closed spans before explicit restarts of this logical turn. */
+  previousExecutionIntervals?: Array<{ startedAt: number; finishedAt: number }>
   /** First execution boundary; admission alone does not mean work has started. */
   startedAt?: number
   updatedAt: number
@@ -617,13 +619,15 @@ export class RootRunStore {
   async reserveImageFrames(
     owner: ExecutionOwner,
     callId: string,
-    plan: readonly ImageFramePlan[]
-  ): Promise<{ run: RootRun; first: number }> {
+    plan: readonly ImageFramePlan[],
+    first: number,
+    confirmedInputs: ConfirmedImageInput[]
+  ): Promise<RootRun> {
     if (!callId || plan.length < 1) throw new Error('INVALID_IMAGE_PLAN')
     const digest = (value: string) => createHash('sha256').update(value).digest('hex'),
       call = digest(callId),
       fingerprint = digest(JSON.stringify(plan.map((f) => [f.prompt, !!f.useLastImage, ...(f.referencePaths?.length ? [f.referencePaths] : [])])))
-    const run = await this.imageTransaction(owner, (r) => {
+    return this.imageTransaction(owner, (r) => {
       if (
         r.delegatedImageClaimed ||
         r.imageClaims?.some((c) => c.call === call || c.plan === fingerprint || c.attempt !== r.attemptId)
@@ -632,13 +636,20 @@ export class RootRunStore {
       const frames = r.imageBatch?.frames ?? []
       if (frames.some((f) => f.state === 'failed' || f.state === 'cancelled' || f.state === 'skipped'))
         throw new Error('IMAGE_PLAN_CLOSED')
-      if (frames.some((f) => f.state !== 'succeeded')) throw new Error('IMAGE_PLAN_IN_FLIGHT')
+      if (first !== frames.length + 1 || frames.some((f) => f.state !== 'succeeded')) throw new Error('IMAGE_PLAN_IN_FLIGHT')
       r.imageClaims = [...(r.imageClaims ?? []), { call, plan: fingerprint, attempt: r.attemptId }]
       r.imageBatch = {
-        frames: [...frames, ...plan.map((f, i) => ({ ...f, index: frames.length + i + 1, state: 'queued' as const }))]
+        frames: [...frames, ...plan.map((f, i) => ({ ...f, index: first + i, state: 'queued' as const, submission: 'not_submitted' as const }))]
       }
+      this.markImageDispatch(r.imageBatch.frames[first - 1], confirmedInputs)
     })
-    return { run, first: run.imageBatch!.frames.length - plan.length + 1 }
+  }
+  private markImageDispatch(frame: ImageBatchProgress['frames'][number], inputs: ConfirmedImageInput[]): void {
+    if (frame.submission !== 'not_submitted' || inputs.length > 4 || inputs.some(input => !!input.sourceImage === !!input.sourceAttachment))
+      throw new Error('INVALID_IMAGE_FRAME_INPUTS')
+    frame.state = 'running'
+    frame.submission = 'unknown'
+    frame.confirmedInputs = inputs
   }
   async setImageFrame(
     owner: ExecutionOwner,
@@ -646,7 +657,8 @@ export class RootRunStore {
     state: Exclude<ImageFrameState, 'queued'>,
     assetId?: string,
     error?: string,
-    confirmedInputs?: ConfirmedImageInput[]
+    confirmedInputs?: ConfirmedImageInput[],
+    receivedResponse = false
   ): Promise<RootRun> {
     return this.imageTransaction(owner, (r) => {
       const frames = r.imageBatch?.frames
@@ -662,13 +674,10 @@ export class RootRunStore {
         throw new Error('INVALID_IMAGE_FRAME_TRANSITION')
       if (state === 'succeeded' && !assetId) throw new Error('MISSING_IMAGE_FRAME_ASSET')
       if (confirmedInputs) {
-        if (state !== 'running' || confirmedInputs.length > 4 || confirmedInputs.some(input => !input.sourceImage && !input.sourceAttachment || input.sourceImage && input.sourceAttachment))
-          throw new Error('INVALID_IMAGE_FRAME_INPUTS')
-        frame.confirmedInputs = confirmedInputs.map(input => ({
-          ...(input.sourceImage ? { sourceImage: { ...input.sourceImage } } : {}),
-          ...(input.sourceAttachment ? { sourceAttachment: { ...input.sourceAttachment } } : {})
-        }))
+        if (state !== 'running') throw new Error('INVALID_IMAGE_FRAME_INPUTS')
+        this.markImageDispatch(frame, confirmedInputs)
       }
+      if (receivedResponse || state === 'succeeded') frame.submission = 'submitted'
       frame.state = state
       if (assetId) frame.assetId = assetId
       if (error) frame.error = error.slice(0, 480)
@@ -1055,7 +1064,7 @@ export class RootRunStore {
         updatedAt: Date.now(), version: stored.version + 1 })
       resumedDeferredBatch(stored, pending.parkedAttemptId ?? '')
       delete stored.activity
-      if (cancelledPending) { delete stored.finishedAt; delete stored.startedAt; stored.assistantMessageId = randomUUID() }
+      if (cancelledPending) { resetExecutionTiming(stored); stored.assistantMessageId = randomUUID() }
       onPrepared?.(stored.runId, stored.attemptId)
       const db = await this.ready()
       await withCronWrite(db, async tx => {

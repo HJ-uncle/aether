@@ -139,7 +139,7 @@ npx playwright test --config e2e/config/playwright.config.ts -g "资源管理器
 
 ## Windows 打包
 
-客户端和引擎依赖已安装时，可在客户端仓库一键构建 Windows x64 本地测试安装包。此命令不做正式发行验签：
+客户端和引擎依赖已安装时，可在客户端仓库一键构建 Windows x64 本地安装包：
 
 ```powershell
 npm run build:win:full
@@ -147,7 +147,7 @@ npm run build:win:full
 
 默认从仓库内的 `engine/` 源码构建（也可用 `AETHER_ENGINE_SOURCE` 指定源码目录），生成一份新的 bundle `.tgz`，再用它打包客户端。流程校验归档摘要与包内引擎构建标识，成功后打印安装包和 `.tgz` 的路径。只生成本地产物，不上传。
 
-Windows 完整构建需要 .NET Framework 4.x 的 64 位 C# 编译器（`Framework64\v4.0.30319\csc.exe`）及 WPF/UI Automation 程序集。构建时从 C# 源码编译 `chrome-cookie-host.exe`、`command-supervisor.exe`、`aether-sandbox-runner.exe` 和 `aether-desktop-cua.exe`。产品名统一为 `Aether`，产品版本取自根 `package.json`，不使用独立的引擎版本号。编译失败会中止，不会改用仓库中的旧 EXE。受控签名构建在签名和验签后重新计算引擎助手的摘要。
+Windows 完整构建需要 .NET Framework 4.x 的 64 位 C# 编译器（`Framework64\v4.0.30319\csc.exe`）及 WPF/UI Automation 程序集。构建时从 C# 源码编译 `chrome-cookie-host.exe`、`command-supervisor.exe`、`aether-sandbox-runner.exe` 和 `aether-desktop-cua.exe`。产品名统一为 `Aether`，产品版本取自根 `package.json`，不使用独立的引擎版本号。编译失败会中止，不会改用仓库中的旧 EXE。
 
 也可单独打包客户端：
 
@@ -169,36 +169,6 @@ $env:AETHER_E2E_PACKAGED_EXE = (Resolve-Path '.\dist\win-unpacked\aether.exe').P
 npx --no-install playwright test --config e2e/config/playwright.config.ts e2e/windows-bundled-toolchains.spec.ts --output .e2e-tmp/windows-toolchain-qa/e2e
 ```
 
-### Windows 正式签名与装机验收
-
-在获批的 Windows x64 发行机、发行账户下运行。把公信 CA 签发的组织代码签名证书注册在 `Cert:\CurrentUser\My`，私钥留在可供 Windows SignTool 使用的 HSM 中。通过发行机配置提供以下非秘密值（不要提交证书私钥、PIN 或令牌）：
-
-| 环境变量 | 值 |
-|---|---|
-| `AETHER_WIN_SIGNTOOL` | 锁定版本的 Windows SDK `signtool.exe` 完整路径 |
-| `AETHER_WIN_SIGN_THUMBPRINT` | 本次获批证书的 40 位十六进制指纹；文件摘要仍是 SHA-256 |
-| `AETHER_WIN_SIGN_SUBJECT` | 获批证书的完整 Windows `Subject`，不是简称 |
-| `AETHER_WIN_SIGN_TIMESTAMP_URL` | 批准的 HTTPS RFC 3161 SHA-256 时间戳地址；不可含凭据 |
-
-```powershell
-npm run release:win:x64
-```
-
-该命令复用完整打包，验证引擎归档，在 `dist/win-release-*/` 中签名并生成本轮候选包。只有三个目标都已签名且构建端验签通过，才写出 `windows-release-manifest.json`。命令不会上传；没有通过验签的目录不能分发，不能用 `build:win` 或 `build:win:full` 的产物代替。若缺证书、签名权限或可用的时间戳服务，先由发行负责人恢复这些条件，不使用 PFX 环境变量或关闭时间戳。签名机应只运行获批的构建，并串行打包。
-
-发行机和无私钥的 Windows 验收 VM 必须按现行组织策略运行本地验签脚本。若要求脚本签名，由发行管理员签署同一份验签脚本；若机器禁止运行脚本，使用已获批准的发行或验收主机，不放宽策略。验收 VM 配置 SignTool，并从发行审批记录独立取得发布者、证书指纹、最终安装包和签名清单的 SHA-256。先验最终安装包，再安装；用实际安装目录验主程序和卸载器。`$candidate` 指包含这份安装包与原样签名清单的目录。
-
-```powershell
-.\scripts\verify-windows-release.ps1 -Mode File -Artifact $setup -ExpectedInstallerSha256 $approvedSha256
-.\scripts\verify-windows-release.ps1 -Mode Installed -Manifest "$candidate\windows-release-manifest.json" `
-  -InstallDirectory $installedAppDirectory -ExpectedInstallerSha256 $approvedSha256 `
-  -ExpectedManifestSha256 $approvedManifestSha256
-```
-
-`$setup` 是实际下载的安装包；两个获批摘要均采用 `sha256:<小写十六进制>`。第二条命令输出同时绑定包和清单摘要的已装产物验签回执；将回执、安装结果和脱敏证据保存到 `.e2e-tmp/windows-release/`。验签成功后还要完成真实窗口及 360 验收：保持默认防护，使用可还原 VM 串行测试干净安装、原样历史包覆盖升级、签名版覆盖升级到下一签名版、卸载及重装。确认首启、工具链以及升级与重装后测试用户数据仍可读取；分别记录 360 和 SmartScreen 的版本、触发阶段、进程、目标和结果。可将上面的打包用例指向实际安装后的主程序（`AETHER_E2E_PACKAGED_EXE`）再运行。
-
-若出现拦截、隔离、数据丢失、安装异常或验签失败，停止分发。旧版卸载器的非阻断提示须单独记录，由发行负责人评估是否仅做限量灰度；干净安装、签名版升级或正常卸载仍有同类提示时，不扩大分发。用 360 官方误报渠道提交脱敏证据；若要提交产物样本须先获外发授权。灰度和正式渠道使用同一份已验收文件，上传后复核 SHA-256，不重新打包或补签已验收产物。
-
 ## macOS 打包
 
 在 macOS 构建机上可一键完成文档检查、类型检查、客户端构建和 macOS 安装包生成：
@@ -211,7 +181,7 @@ npm run build:mac:full
 
 ## GitHub Releases 发布与安装包校验
 
-推送 `v*` 标签后会触发 [`.github/workflows/release.yml`](.github/workflows/release.yml)：先并行构建未签名的 Windows x64 安装包（`.exe`、`.blockmap`）与 macOS 安装包（`.dmg`），随后在 `publish` 任务中汇总产物（校验下载摘要）、生成并自检 `SHA256SUMS.txt`、检查标签冲突，再通过 `actions/attest@v4`（需要 `id-token: write` 与 `attestations: write`）为所有发布文件（含 `SHA256SUMS.txt`）签发 GitHub 构建来源证明，最后发布到 GitHub Releases 并核对已发布的资产与证明记录。
+推送 `v*` 标签后会触发 [`.github/workflows/release.yml`](.github/workflows/release.yml)：先并行构建 Windows x64 安装包（`.exe`、`.blockmap`）与 macOS 安装包（`.dmg`），随后在 `publish` 任务中汇总产物（校验下载摘要）、生成并自检 `SHA256SUMS.txt`、检查标签冲突，再通过 `actions/attest@v4`（需要 `id-token: write` 与 `attestations: write`）为所有发布文件（含 `SHA256SUMS.txt`）签发 GitHub 构建来源证明，最后发布到 GitHub Releases 并核对已发布的资产与证明记录。
 
 从 GitHub Releases 下载安装包后，可按以下方式核对完整性与官方构建来源：
 
@@ -230,7 +200,7 @@ gh attestation verify ./aether-<版本号>-setup.exe --repo HJ-uncle/aether
 # gh attestation verify ./aether-<版本号>-setup.exe --repo HJ-uncle/aether --signer-workflow HJ-uncle/aether/.github/workflows/release.yml
 ```
 
-- **能力边界**：`SHA256SUMS.txt` 与构建来源证明用于确认文件未被篡改且来自官方 GitHub Actions 构建，不能替代 Windows Authenticode 或 Apple Developer 代码签名，也不能自动消除 SmartScreen、macOS 隔离提示或杀毒软件告警。
+- **说明**：`SHA256SUMS.txt` 与构建来源证明用于确认文件未被篡改且来自官方 GitHub Actions 构建；Windows 或 macOS 安装时仍可能出现系统安全提示。
 - **仓库可见性**：GitHub Artifact Attestations 对所有公开仓库免费可用；若在私有或内部 Fork 中运行 `publish`，需要 GitHub Enterprise Cloud 计划。
 
 开发前阅读 [AGENTS.md](AGENTS.md)。当前说明依据 2026-11-17 源码核对；历史调查和验证报告用于追溯，不覆盖现行指南。

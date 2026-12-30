@@ -36,6 +36,7 @@ async function windowSize(width = 1320, height = 900): Promise<void> {
 async function openSettings(section: '安全' | '外观', theme: 'light' | 'dark' = 'light', width = 1320): Promise<void> {
   await windowSize()
   await page.locator('.menu-bar').getByRole('button', { name: '设置', exact: true }).click()
+  await page.getByRole('menuitem', { name: /^打开设置/ }).click()
   await expect(settings()).toBeVisible()
   await settings().getByRole('tab', { name: '外观', exact: true }).click()
   await appearance().getByRole('group', { name: '主题', exact: true }).getByRole('radio', { name: theme === 'light' ? '浅色' : '深色', exact: true }).click()
@@ -46,6 +47,8 @@ async function openSettings(section: '安全' | '外观', theme: 'light' | 'dark
 async function selectSection(section: '安全' | '外观'): Promise<void> {
   await settings().getByRole('tab', { name: section, exact: true }).click()
   if (section === '安全') {
+    const policySummary = security().locator('details:not([open]) > summary').filter({ hasText: '命令策略规则' })
+    if (await policySummary.isVisible()) await policySummary.click()
     await expect(rules().getByRole('listitem')).toHaveCount(fixture.policies.length)
     await expect(mode('安全模式')).toBeEnabled()
   } else await expect(appearance().getByRole('region', { name: '控件预览', exact: true })).toBeVisible()
@@ -112,8 +115,10 @@ test.beforeEach(async () => {
     window.dispatchEvent(new Event('blur'))
     await window.aether.settings.update(appearance)
     for (const entry of Object.keys(localStorage)) if (entry.startsWith('aether:security-mode')) localStorage.removeItem(entry)
-    localStorage.setItem(key, JSON.stringify({ tasks: tasks.map(task => ({ ...task, status: 'done', draft: '', mentions: [],
-      createdAt: Date.now(), updatedAt: Date.now(), modelId: model, attachments: [], sources: [] })), activeTaskId: tasks[0].id, homeDraft: '', homeWorkspacePath: workspace }))
+    const state = { tasks: tasks.map(task => ({ ...task, status: 'done', draft: '', mentions: [],
+      createdAt: Date.now(), updatedAt: Date.now(), modelId: model, attachments: [], sources: [] })), activeTaskId: tasks[0].id, homeDraft: '', homeWorkspacePath: workspace }
+    localStorage.setItem(key, JSON.stringify(state))
+    if (window.aether.storage.set(key, state)) window.aether.storage.flush()
     localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 60 }))
   }, { key, tasks: resourceTasks, model: resourceModel, workspace: resourceWorkspace, appearance: baseAppearance })
   await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
@@ -139,13 +144,37 @@ test.afterAll(async () => {
 })
 
 for (const theme of ['light', 'dark'] as const) for (const width of [1320, 760, 520]) {
-  test(`${theme} / ${width}：安全与外观布局清晰，长规则和控件不横向溢出`, async () => {
+  test(`${theme} / ${width}：外观布局清晰，图形提示与控件不横向溢出`, async () => {
     await openSettings('外观', theme, width)
     for (const name of ['主题', '图形加速', '视觉效果']) await expect(appearance().getByRole('group', { name, exact: true })).toBeVisible()
     await expect(appearance().getByRole('radiogroup', { name: '强调色', exact: true }).getByRole('radio')).toHaveCount(7)
     await expect(appearance().locator('.appearance-render-status')).toContainText('软件渲染')
+    const body = settings().locator('.app-settings__body')
+    expect((await body.boundingBox())!.height).toBeGreaterThan((await settings().boundingBox())!.height / 2)
     await noOverflow(appearance()); await shot(`appearance-${theme}-${width}`)
-    await selectSection('安全')
+    const notice = appearance().getByRole('group', { name: '图形回退', exact: true })
+    await expect(appearance().getByRole('group', { name: '图形加速', exact: true })
+      .locator('+ .sg__notice-row')).toContainText('检测到图形启动异常')
+    const icon = (await notice.locator('svg').first().boundingBox())!
+    const heading = (await notice.getByText('检测到图形启动异常', { exact: true }).boundingBox())!
+    expect(Math.abs(icon.y + icon.height / 2 - heading.y - heading.height / 2)).toBeLessThanOrEqual(1)
+    const action = (await notice.getByRole('button').boundingBox())!
+    if (width === 520) {
+      expect(action.y).toBeGreaterThan(heading.y + heading.height)
+      expect(Math.abs(action.x - heading.x)).toBeLessThanOrEqual(1)
+    } else if (width === 1320) {
+      expect(action.x).toBeGreaterThanOrEqual(heading.x + heading.width)
+    }
+    const graphics = appearance().getByRole('region', { name: '图形与视觉效果', exact: true })
+    await graphics.scrollIntoViewIfNeeded()
+    await expect(graphics).toBeInViewport({ ratio: 0.99 })
+    await graphics.screenshot({
+      path: test.info().outputPath(`graphics-${theme}-${width}.png`), animations: 'disabled'
+    })
+    expect(writes()).toEqual([])
+  })
+  test(`${theme} / ${width}：安全布局清晰，长规则和控件不横向溢出`, async () => {
+    await openSettings('安全', theme, width)
     await expect(mode('安全模式')).toBeChecked()
     expect(await rules().getByRole('listitem').evaluateAll(items => items.map(item => item.getAttribute('aria-label')))).toEqual(['只读检查', '限制外部脚本', '删除构建产物'])
     await expect(rule('限制外部脚本').getByRole('switch', { name: '限制外部脚本 启用', exact: true })).not.toBeChecked()
@@ -170,6 +199,7 @@ test('安全模式点击与键盘切换写入当前会话，另一会话保持�
   // Reopening during the exit animation must cancel dismissal instead of
   // dropping the user's request while the old dialog is still mounted.
   await page.locator('.menu-bar').getByRole('button', { name: '设置', exact: true }).click()
+  await page.getByRole('menuitem', { name: /^打开设置/ }).click()
   await expect(settings()).toBeVisible()
   await selectSection('安全'); await expect(mode('标准模式')).toBeChecked()
   await escape(settings())
@@ -373,7 +403,7 @@ test('清除图形回退经真实 IPC 落盘，提示成功且不改变已保存
   await expect(group).toContainText('检测到图形启动异常')
   expect((await page.evaluate(() => window.aether.graphics.getSnapshot())).recovery).toEqual(recovery)
   const before = savedAppearance()
-  await group.getByRole('button', { name: '清除图形回退记录', exact: true }).click()
+  await group.getByRole('button', { name: '清除回退记录', exact: true }).click()
   await expect(group).toHaveCount(0)
   await expect(appearance().getByRole('status').filter({ hasText: '已清除回退记录' })).toContainText('图形加速设置将在下次启动时应用')
   await expect.poll(() => JSON.parse(readFileSync(join(profile, 'graphics-recovery.json'), 'utf8'))).toEqual({ version: 1 })

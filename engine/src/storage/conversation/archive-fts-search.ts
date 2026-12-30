@@ -2,7 +2,9 @@ import fs from 'node:fs'
 import type { Client } from '@libsql/client'
 import type { HistorySearchOptions, HistorySearchResult, Message } from '../../core/agent-context/types.js'
 import * as searchIndexRepo from './search-index-repo.js'
-import { isSearchIndexAvailable } from './search-index-sync.js'
+import { createHash } from 'node:crypto'
+import { isSearchIndexAvailable, jsonlIndexMatches } from './search-index-sync.js'
+import { selectIndexPrefilter } from './search-text.js'
 
 const CHUNK_SIZE = 1024 * 1024
 const MAX_TAIL_BYTES = 4 * 1024 * 1024
@@ -111,6 +113,7 @@ export async function trySearchArchiveWithFts<TRow extends ArchiveJsonlRow>(
     wm.backend !== 'jsonl' ||
     wm.status !== 'ok' ||
     wm.completeness !== 'complete' ||
+    !wm.sourceRevision ||
     wm.byteOffset <= 0 ||
     wm.byteOffset !== wm.fileSize
   ) {
@@ -122,16 +125,15 @@ export async function trySearchArchiveWithFts<TRow extends ArchiveJsonlRow>(
     handle = await fs.promises.open(file, 'r')
     const stat = await handle.stat()
     if (stat.size < wm.byteOffset) return null
-    if (stat.size === wm.byteOffset && Math.abs(stat.mtimeMs - wm.mtimeMs) > 2) {
-      // Same size with changed mtime may indicate in-place rewrite rather than append-only growth.
-      return null
-    }
+    if (stat.size === wm.byteOffset && !jsonlIndexMatches(wm, stat)) return null
     const tailBytes = stat.size - wm.byteOffset
     if (tailBytes > MAX_TAIL_BYTES) return null
 
     const tokenizer = await searchIndexRepo.getFtsTokenizer(db)
     const roles = options.role ? [options.role] : undefined
-    const ftsHits = tokenizer === 'trigram' && rawQuery.length >= 3
+    const prefilter = selectIndexPrefilter(rawQuery, tokenizer)
+    if (prefilter === 'scan' || rawQuery.toLocaleLowerCase() !== rawQuery.toLowerCase() || 'I'.toLocaleLowerCase() !== 'i') return null
+    const ftsHits = prefilter === 'fts'
       ? await searchIndexRepo.queryFts(db, ctx.tenantId, rawQuery, {
           sessionIds: [ctx.sessionId],
           roles,
@@ -145,6 +147,9 @@ export async function trySearchArchiveWithFts<TRow extends ArchiveJsonlRow>(
     if (ftsHits.length >= MAX_FTS_CANDIDATES) return null
 
     const candidateIds = new Set<string>(ftsHits.map(hit => hit.messageId))
+
+    // The byte prefilter below assumes unescaped ASCII identifiers.
+    if ([...candidateIds].some(id => /[^\x20-\x7e]|["\\]/.test(id))) return null
 
     // 1. Scan the unindexed incremental tail [wm.byteOffset, stat.size) first so newly appended
     //    messages, updates, deletes, and clears are guaranteed 100% visible with zero missed hits.
@@ -160,7 +165,8 @@ export async function trySearchArchiveWithFts<TRow extends ArchiveJsonlRow>(
         if (bytesRead <= 0) break
         readTotal += bytesRead
       }
-      const tailText = tailBuf.subarray(0, readTotal).toString('utf8')
+      if (readTotal !== tailBytes) return null
+      const tailText = tailBuf.toString('utf8')
       const lines = tailText.split(/\r?\n/)
       for (const line of lines) {
         if (!line.trim()) continue
@@ -190,6 +196,9 @@ export async function trySearchArchiveWithFts<TRow extends ArchiveJsonlRow>(
     let ordinal = 0
 
     if (tailClearIdx === -1) {
+      // Growth alone is not proof of an append. Validate the indexed prefix
+      // during the existing scan before trusting the candidates.
+      const prefix = tailBytes ? createHash('sha256') : undefined
       const remainingCandidateBufs = candidateIds.size > 0 && candidateIds.size <= MAX_CHUNK_UUID_SCAN
         ? new Map<string, Buffer>(Array.from(candidateIds, id => [id, Buffer.from(id, 'ascii')]))
         : null
@@ -281,6 +290,7 @@ export async function trySearchArchiveWithFts<TRow extends ArchiveJsonlRow>(
         const toRead = Math.min(CHUNK_SIZE, wm.byteOffset - pos)
         const { bytesRead } = await handle.read(readBuf, 0, toRead, pos)
         if (bytesRead <= 0) break
+        prefix?.update(readBuf.subarray(0, bytesRead))
         pos += bytesRead
         const chunk = carry.length > 0
           ? Buffer.concat([carry, readBuf.subarray(0, bytesRead)])
@@ -293,6 +303,7 @@ export async function trySearchArchiveWithFts<TRow extends ArchiveJsonlRow>(
           carry = lastNl + 1 < chunk.length ? Buffer.from(chunk.subarray(lastNl + 1)) : Buffer.alloc(0)
         }
       }
+      if (pos !== wm.byteOffset || (prefix && !wm.sourceRevision.endsWith(':' + prefix.digest('hex')))) return null
       if (carry.length > 0) processChunkBuffer(carry)
     }
 
@@ -339,6 +350,10 @@ export async function trySearchArchiveWithFts<TRow extends ArchiveJsonlRow>(
       totalMatches++
     }
 
+    const current = await searchIndexRepo.getWatermark(db, ctx.tenantId, ctx.sessionId)
+    if (current?.sourceRevision !== wm.sourceRevision || current.indexedAt !== wm.indexedAt) return null
+    const after = await fs.promises.stat(file)
+    if (after.size !== stat.size || after.ctimeMs !== stat.ctimeMs || after.mtimeMs !== stat.mtimeMs || after.ino !== stat.ino) return null
     return {
       messages,
       totalMatches,

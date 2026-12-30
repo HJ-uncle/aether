@@ -136,7 +136,7 @@ export interface ConfirmedImageInput {
   sourceImage?: { runId: string; assetId: string }
   sourceAttachment?: { messageId: string; attachmentId: string }
 }
-export interface ImageBatchFrame { index: number; prompt: string; state: ImageFrameState; useLastImage?: boolean; confirmedInputs?: ConfirmedImageInput[]; assetId?: string; error?: string }
+export interface ImageBatchFrame { index: number; prompt: string; state: ImageFrameState; submission?: 'not_submitted' | 'unknown' | 'submitted'; useLastImage?: boolean; confirmedInputs?: ConfirmedImageInput[]; assetId?: string; error?: string }
 export interface ImageBatch { frames: ImageBatchFrame[] }
 export function normalizeImageBatch(raw: unknown, status: RootRunStatus): ImageBatch | undefined {
   if (!raw || typeof raw !== 'object' || !('frames' in raw) || !Array.isArray(raw.frames) || !raw.frames.length) return undefined
@@ -148,6 +148,7 @@ export function normalizeImageBatch(raw: unknown, status: RootRunStatus): ImageB
     const state: ImageFrameState = ended && f.state === 'queued' ? 'skipped' : ended && f.state === 'running' ? (status === 'cancelled' ? 'cancelled' : 'failed') : f.state
     const confirmedInputs = normalizeConfirmedInputs(f.confirmedInputs)
     frames.push({ index: f.index, prompt: f.prompt, state, ...(f.useLastImage === true ? { useLastImage: true } : {}),
+      ...(f.submission === 'not_submitted' || f.submission === 'unknown' || f.submission === 'submitted' ? { submission: f.submission } : {}),
       ...(confirmedInputs ? { confirmedInputs } : {}),
       ...(typeof f.assetId === 'string' && f.assetId.length <= 512 ? { assetId: f.assetId } : {}),
       ...(typeof f.error === 'string' ? { error: f.error.slice(0,1000) } : ended && f.state === 'running' ? { error: '任务已结束，未收到原图。' } : {}) })
@@ -200,6 +201,8 @@ export interface RootRun {
   workspacePaths?: string[]
   createdAt: number
   updatedAt: number
+  /** Closed spans before explicit restarts of this logical turn. */
+  previousExecutionIntervals?: Array<{ startedAt: number; finishedAt: number }>
   startedAt?: number
   finishedAt?: number
   error?: string | { message: string; code?: string }

@@ -175,6 +175,94 @@
   overflow: hidden;
   margin: 0;
 }
+.work-plan__failure { container: plan-failure / inline-size; }
+.work-error-notice--task {
+  min-width: 0;
+  gap: 10px;
+  padding: 23px 27px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--plan-bg);
+  color: var(--plan-text);
+  font-size: 15px;
+}
+.work-error-notice--task .work-error-notice__heading { gap: 10px; }
+.work-error-notice--task .work-error-notice__heading > svg {
+  margin-top: 3px;
+  color: var(--plan-warn);
+}
+.work-error-notice--task strong { color: var(--plan-text); font-size: 15px; line-height: 1.6; }
+.work-error-notice--task .work-error-notice__heading p {
+  display: block;
+  margin-top: 4px;
+  color: var(--plan-dim);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.work-error-notice--task .work-error-notice__actions {
+  gap: 10px;
+  margin: 4px 0 0;
+}
+.work-error-notice--task .work-error-notice__actions .btn {
+  height: auto;
+  min-height: 37px;
+  padding: 6px 14px;
+  border-radius: 8px;
+  border-color: var(--plan-edge);
+  background: transparent;
+  color: var(--plan-soft);
+  font-size: 14px;
+  white-space: normal;
+}
+.work-error-notice--task .work-error-notice__actions .btn:hover:not(:disabled),
+.work-error-notice--task summary:hover {
+  border-color: var(--plan-edge);
+  background: var(--plan-over);
+  color: var(--plan-text);
+}
+.work-error-notice--task .work-error-notice__actions .btn--primary {
+  min-width: 84px;
+  background: var(--plan-text);
+  color: var(--plan-page);
+  border-color: transparent;
+  font-weight: 550;
+}
+.work-error-notice--task .work-error-notice__actions .btn--primary:hover:not(:disabled) {
+  background: var(--plan-soft);
+  color: var(--plan-bg);
+  border-color: transparent;
+}
+.work-error-notice--task .work-error-notice__action-error {
+  margin: 0;
+  color: var(--plan-warn);
+  font-size: 13px;
+}
+.work-error-notice--task details { margin-inline-start: 0; display: grid; justify-items: start; grid-template-columns: minmax(0, 1fr); }
+.work-error-notice--task details pre { width: 100%; }
+.work-error-notice--task summary svg { order: 1; }
+.work-error-notice--task summary {
+  gap: 7px;
+  min-height: 32px;
+  padding: 3px 5px 3px 0;
+  border-radius: 7px;
+  color: var(--plan-dim);
+  font-size: 13px;
+}
+.work-error-notice--task details[open] > summary svg { transform: rotate(90deg); }
+.work-error-notice--task pre {
+  margin: 5px 0 8px;
+  background: var(--plan-over);
+  border-color: var(--plan-edge);
+  color: var(--plan-soft);
+  font-size: 12px;
+  user-select: text;
+}
+@container plan-failure (max-width: 500px) {
+  .work-error-notice--task { padding: 21px 16px; }
+  .work-error-notice--task .work-error-notice__actions .btn { flex: 1 1 100px; }
+  .work-error-notice--task summary { min-height: 38px; }
+}
+
 .work-error-diagnostics__detail {
   max-height: min(50vh, 400px);
   margin: 0;

@@ -10,6 +10,8 @@ import {
   type SearchTimeRange,
 } from '../../../storage/conversation/search-text.js'
 
+import { searchDocument } from '../../../storage/conversation/search-document.js'
+
 export type { SearchCaseMode, SearchMatchMode, SearchSortMode, SearchTimeRange }
 
 // ── Public protocol types ─────────────────────────────────────────────────────
@@ -399,13 +401,72 @@ function inferBackend(history: ConversationHistory): SearchBackend {
   return (history as { retainsArchive?: boolean }).retainsArchive === true ? 'jsonl' : 'sqlite'
 }
 
-async function readSessionMessages(history: ConversationHistory, tenantId: string, sessionId: string, includeArchive: boolean): Promise<SessionReadResult> {
+// Retain only visible text and reveal anchors, not tool results, attachments, or model input.
+const MAX_SEARCH_BYTES = 24 * 1024 * 1024
+interface SearchCacheEntry { revision: string; bytes: number; result: SessionReadResult }
+const searchCaches = new WeakMap<ConversationHistory, { entries: Map<string, SearchCacheEntry>; bytes: number }>()
+
+function projectSearchText(messages: Message[]): { messages: Message[]; bytes: number } {
+  const projected: Message[] = []
+  let bytes = 0
+  for (const [index, message] of messages.entries()) {
+    const document = searchDocument(message, `row-${index}`)
+    if (!document) continue
+    const { messageId: id, role, content, createdAt, ...metadata } = document
+    bytes += 256 + 2 * (content.length + id.length + (metadata.turnId?.length ?? 0) + (metadata.runId?.length ?? 0))
+    projected.push({ id, role, content, createdAt, metadata })
+  }
+  return { messages: projected, bytes }
+}
+
+export async function readSessionMessages(history: ConversationHistory, tenantId: string, sessionId: string, input: ConversationSearchInput): Promise<SessionReadResult> {
+  if (!input.includeArchive || !history.getArchive || !history.getDisplayRevision || inferBackend(history) !== 'jsonl'
+    || input.roles.some(role => role !== 'user' && role !== 'assistant')) {
+    return readUncachedSession(history, tenantId, sessionId, input, false)
+  }
+  const key = `${tenantId}\0${sessionId}`
+  const revision = await history.getDisplayRevision({ tenantId, sessionId })
+  let cache = searchCaches.get(history)
+  if (!cache) {
+    cache = { entries: new Map(), bytes: 0 }
+    searchCaches.set(history, cache)
+  }
+  const previous = cache.entries.get(key)
+  if (previous) {
+    cache.entries.delete(key)
+    if (previous.revision === revision) {
+      cache.entries.set(key, previous)
+      return previous.result
+    }
+    cache.bytes -= previous.bytes
+  }
+  const read = await readUncachedSession(history, tenantId, sessionId, input, true)
+  if (!revision || revision === 'empty' || read.partial) return read
+  const { messages, bytes } = projectSearchText(read.messages)
+  const result = { ...read, messages }
+  if (bytes <= MAX_SEARCH_BYTES && revision === await history.getDisplayRevision({ tenantId, sessionId }) && !cache.entries.has(key)) {
+    cache.bytes += bytes
+    cache.entries.set(key, { revision, bytes, result })
+    while (cache.bytes > MAX_SEARCH_BYTES || cache.entries.size > 1024) {
+      const oldest = cache.entries.keys().next().value!
+      cache.bytes -= cache.entries.get(oldest)!.bytes
+      cache.entries.delete(oldest)
+    }
+  }
+  return result
+}
+
+async function readUncachedSession(history: ConversationHistory, tenantId: string, sessionId: string, input: ConversationSearchInput, searchTextOnly: boolean): Promise<SessionReadResult> {
   let messages: Message[] | undefined
   let backend: SearchBackend | undefined
   let partial = false
-  if (includeArchive && typeof history.getArchive === 'function') {
+  if (input.includeArchive && typeof history.getArchive === 'function') {
     try {
-      const archive = await history.getArchive({ tenantId, sessionId })
+      // Keep system markers for completeness checks, but avoid loading unrelated tool blobs.
+      const archive = await history.getArchive({ tenantId, sessionId }, {
+        offset: 0, limit: Number.MAX_SAFE_INTEGER, searchTextOnly,
+        roles: searchTextOnly ? ['user', 'assistant', 'system'] : [...input.roles, 'system'],
+      })
       messages = archive.messages
       backend = archive.backend
     } catch {
@@ -469,7 +530,8 @@ export async function searchConversationSessions(
   const cursor = input.start ?? { sessionIndex: 0, messageOffset: 0 }
   const shouldCollectAndSort = sort !== 'recent' || sessions.length <= PURE_SCAN_SORT_STREAM_THRESHOLD
 
-  let scannedSessions = 0
+  // Streaming cursors index the original scope. Ranked cursors index sorted hits instead.
+  let scannedSessions = shouldCollectAndSort ? 0 : Math.min(cursor.sessionIndex, sessions.length)
   let matchedSessions = 0
   let emittedSnippets = 0
   let timedOut = false
@@ -487,7 +549,7 @@ export async function searchConversationSessions(
         break
       }
       const sessionId = sessions[index]
-      const read = await readSessionMessages(history, tenantId, sessionId, input.includeArchive)
+      const read = await readSessionMessages(history, tenantId, sessionId, input)
       if (signal.aborted) return null
       if (read.failed) {
         scannedSessions++
@@ -575,7 +637,7 @@ export async function searchConversationSessions(
       }
       const sessionId = sessions[index]
       const startMatch = index === cursor.sessionIndex ? cursor.messageOffset : 0
-      const read = await readSessionMessages(history, tenantId, sessionId, input.includeArchive)
+      const read = await readSessionMessages(history, tenantId, sessionId, input)
       if (signal.aborted) return null
       if (read.failed) {
         scannedSessions++
@@ -636,8 +698,9 @@ export async function searchConversationSessions(
     totalSessions: sessions.length,
     matchedSessions,
     hasMore,
-    nextCursor,
-    truncated: hasMore || timedOut,
+    // A partial ranking cannot be resumed by its position in the sorted results.
+    nextCursor: timedOut && shouldCollectAndSort ? null : nextCursor,
+    truncated: hasMore && !timedOut,
     timedOut,
     incompleteSessions,
     elapsedMs: Date.now() - startedAt,

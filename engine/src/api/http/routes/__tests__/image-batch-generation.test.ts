@@ -340,6 +340,8 @@ describe('one-turn image batches with actual providers and durable history', () 
       expect(data.run.imageBatch.frames.map((f: { state: string }) => f.state)).toEqual(
         mode === 'fail-second' ? ['succeeded', 'failed', 'skipped'] : Array(expectedTotal).fill('succeeded')
       )
+      if (mode === 'fail-second') expect(data.run.imageBatch.frames.map((f: { submission: string }) => f.submission))
+        .toEqual(['submitted', 'submitted', 'not_submitted'])
       if (mode === 'plan') expect(receivedReferences).toEqual([[cat], [merged]])
       if (mode === 'four' || mode === 'plan-four') expect(receivedReferences).toEqual([[cat], [merged], [bottle]])
     },

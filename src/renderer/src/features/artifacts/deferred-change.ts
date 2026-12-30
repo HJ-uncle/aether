@@ -27,6 +27,7 @@ export function hydrateDeferredChange(change: EngineFileChange, hydrated: Engine
   return {
     ...change,
     deferredContent: false,
+    ...(hydrated.snapshotPreview && { snapshotPreview: hydrated.snapshotPreview }),
     oldContent: hydrated.oldContent,
     newContent: hydrated.newContent,
     oldHash: change.oldHash ?? hydrated.oldHash,
@@ -56,7 +57,9 @@ export async function resolveChangeContent(sessionId: string, change: EngineFile
   if (last.kind !== change.kind || change.oldHash && change.oldHash !== first.oldHash || change.newHash && change.newHash !== last.newHash) {
     throw new Error(t('artifacts.deferred.versionMismatch'))
   }
+  const before = first.snapshotPreview?.before, after = last.snapshotPreview?.after
   return { ...change, deferredContent: false, oldContent: first.oldContent, newContent: last.newContent,
+    ...(before || after ? { snapshotPreview: { before, after } } : {}),
     oldHash: change.oldHash ?? first.oldHash, isNew: change.isNew ?? first.isNew,
     truncated: change.truncated || first.truncated || last.truncated }
 }

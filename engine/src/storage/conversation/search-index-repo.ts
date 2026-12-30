@@ -1,4 +1,4 @@
-import type { Client, InStatement } from '@libsql/client'
+import type { Client, InStatement, Transaction } from '@libsql/client'
 import type { MessageRole } from '../../core/agent-context/types.js'
 
 export type SearchIndexBackend = 'jsonl' | 'sqlite'
@@ -24,10 +24,12 @@ export interface ConversationSearchWatermark {
   completeness: SearchIndexCompleteness
   indexedAt: number
   status: string
+  sourceRevision?: string
 }
 
 export interface IndexQueryRow extends IndexedMessage {
   sessionId: string
+  rowId?: number
   /** Positive relevance score derived from FTS5 -bm25() when available. */
   bm25Score?: number
 }
@@ -39,9 +41,11 @@ export interface QueryScope {
   untilMs?: number
   includeBm25?: boolean
   limit?: number
+  /** null starts a keyset scan. Rank all pages together, never truncate by score per page. */
+  afterRowId?: number | null
 }
 
-const FTS_COLUMNS = 'message_id, session_id, turn_id, run_id, role, created_at, content'
+const FTS_COLUMNS = 'rowid, message_id, session_id, turn_id, run_id, role, created_at, content'
 const FTS_COLUMNS_WITH_BM25 = `${FTS_COLUMNS}, bm25(conversation_messages_fts) AS bm25_score`
 const MAX_QUERY_ROWS = 100000
 const INSERT_CHUNK = 200
@@ -61,6 +65,7 @@ function rowToIndexQueryRow(row: Record<string, unknown>): IndexQueryRow {
   // SQLite FTS5 bm25() returns lower (typically negative) values for better matches.
   const bm25Score = rawBm25 !== undefined ? -rawBm25 : undefined
   return {
+    ...(row.rowid !== undefined ? { rowId: Number(row.rowid) } : {}),
     sessionId: String(row.session_id),
     messageId: String(row.message_id),
     role: row.role === 'assistant' ? 'assistant' : 'user',
@@ -73,6 +78,10 @@ function rowToIndexQueryRow(row: Record<string, unknown>): IndexQueryRow {
 }
 
 function appendScopeClauses(clauses: string[], args: Array<string | number>, options: QueryScope): boolean {
+  if (options.afterRowId != null) {
+    clauses.push('rowid > ?')
+    args.push(options.afterRowId)
+  }
   if (options.sessionIds) {
     if (!options.sessionIds.length) return false
     clauses.push(`session_id IN (${options.sessionIds.map(() => '?').join(', ')})`)
@@ -98,21 +107,22 @@ function appendScopeClauses(clauses: string[], args: Array<string | number>, opt
  * Replace a session's indexed rows. Used by full rebuilds so removed messages
  * (tombstones, compaction, clear) disappear from the index too.
  */
-export async function deleteSessionIndex(db: Client, tenantId: string, sessionId: string): Promise<void> {
+export async function deleteSessionIndex(db: Pick<Client, 'execute'>, tenantId: string, sessionId: string): Promise<void> {
   await db.execute({ sql: 'DELETE FROM conversation_messages_fts WHERE tenant_id = ? AND session_id = ?', args: [tenantId, sessionId] })
 }
 
 /** Insert or refresh individual messages, keeping unrelated rows untouched. */
 export async function upsertSessionMessages(
-  db: Client,
+  db: Client | Transaction,
   tenantId: string,
   sessionId: string,
   messages: IndexedMessage[],
+  replaceSession = false,
 ): Promise<number> {
   if (!messages.length) return 0
   const statements: InStatement[] = []
   for (const message of messages) {
-    statements.push({
+    if (!replaceSession) statements.push({
       sql: 'DELETE FROM conversation_messages_fts WHERE tenant_id = ? AND session_id = ? AND message_id = ?',
       args: [tenantId, sessionId, message.messageId],
     })
@@ -132,8 +142,11 @@ export async function upsertSessionMessages(
       ],
     })
   }
-  for (let offset = 0; offset < statements.length; offset += INSERT_CHUNK * 2) {
-    await db.batch(statements.slice(offset, offset + INSERT_CHUNK * 2), 'write')
+  const chunk = replaceSession ? INSERT_CHUNK : INSERT_CHUNK * 2
+  for (let offset = 0; offset < statements.length; offset += chunk) {
+    const batch = statements.slice(offset, offset + chunk)
+    if ('transaction' in db) await db.batch(batch, 'write')
+    else await db.batch(batch)
   }
   return messages.length
 }
@@ -151,7 +164,7 @@ export async function queryFts(
   if (!appendScopeClauses(clauses, args, options)) return []
   const limit = Math.min(Math.max(1, options.limit ?? MAX_QUERY_ROWS), MAX_QUERY_ROWS)
   const columns = options.includeBm25 ? FTS_COLUMNS_WITH_BM25 : FTS_COLUMNS
-  const orderBy = options.includeBm25 ? 'bm25_score ASC, rowid ASC' : 'rowid'
+  const orderBy = options.includeBm25 && options.afterRowId === undefined ? 'bm25_score ASC, rowid ASC' : 'rowid'
   const result = await db.execute({
     sql: `SELECT ${columns} FROM conversation_messages_fts WHERE ${clauses.join(' AND ')} ORDER BY ${orderBy} LIMIT ?`,
     args: [...args, limit],
@@ -214,6 +227,7 @@ function rowToWatermark(row: Record<string, unknown>): ConversationSearchWaterma
       : 'complete',
     indexedAt: Number(row.indexed_at ?? 0),
     status: String(row.status ?? 'ok'),
+    ...(typeof row.source_revision === 'string' ? { sourceRevision: row.source_revision } : {}),
   }
 }
 
@@ -230,8 +244,7 @@ export async function getWatermarks(
     args.push(...sessionIds)
   }
   const result = await db.execute({
-    sql: `SELECT tenant_id, session_id, backend, file_size, byte_offset, mtime_ms, last_seq, completeness, indexed_at, status
-      FROM conversation_search_watermark WHERE ${clauses.join(' AND ')}`,
+    sql: `SELECT * FROM conversation_search_watermark WHERE ${clauses.join(' AND ')}`,
     args,
   })
   const out = new Map<string, ConversationSearchWatermark>()
@@ -251,20 +264,13 @@ export async function getWatermark(
   return map.get(sessionId) ?? null
 }
 
-export async function upsertWatermark(db: Client, watermark: ConversationSearchWatermark): Promise<void> {
+export async function upsertWatermark(db: Pick<Client, 'execute'>, watermark: ConversationSearchWatermark): Promise<void> {
+  // REPLACE clears an old revision even when the writer uses the legacy column set.
+  const revision = watermark.sourceRevision
   await db.execute({
-    sql: `INSERT INTO conversation_search_watermark
-      (tenant_id, session_id, backend, file_size, byte_offset, mtime_ms, last_seq, completeness, indexed_at, status)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(tenant_id, session_id) DO UPDATE SET
-        backend = excluded.backend,
-        file_size = excluded.file_size,
-        byte_offset = excluded.byte_offset,
-        mtime_ms = excluded.mtime_ms,
-        last_seq = excluded.last_seq,
-        completeness = excluded.completeness,
-        indexed_at = excluded.indexed_at,
-        status = excluded.status`,
+    sql: `INSERT OR REPLACE INTO conversation_search_watermark
+      (tenant_id, session_id, backend, file_size, byte_offset, mtime_ms, last_seq, completeness, indexed_at, status${revision === undefined ? '' : ', source_revision'})
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?${revision === undefined ? '' : ', ?'})`,
     args: [
       watermark.tenantId,
       watermark.sessionId,
@@ -276,20 +282,25 @@ export async function upsertWatermark(db: Client, watermark: ConversationSearchW
       watermark.completeness,
       watermark.indexedAt,
       watermark.status,
+      ...(revision === undefined ? [] : [revision]),
     ],
   })
 }
 
-export async function deleteWatermark(db: Client, tenantId: string, sessionId: string): Promise<void> {
+export async function deleteWatermark(db: Pick<Client, 'execute'>, tenantId: string, sessionId: string): Promise<void> {
   await db.execute({ sql: 'DELETE FROM conversation_search_watermark WHERE tenant_id = ? AND session_id = ?', args: [tenantId, sessionId] })
 }
 
 export async function getFtsTokenizer(db: Client): Promise<'trigram' | 'unicode61' | null> {
   try {
-    const result = await db.execute({ sql: 'SELECT value FROM conversation_search_meta WHERE key = ?', args: ['fts_tokenizer'] })
-    const value = result.rows[0]?.value
-    if (value === 'trigram' || value === 'unicode61') return value
-    return null
+    // The migration can encounter a pre-existing table with stale tokenizer metadata.
+    const result = await db.execute("SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'conversation_messages_fts'")
+    const sql = result.rows[0]?.sql
+    if (typeof sql !== 'string' || !/\bUSING\s+fts5\s*\(/i.test(sql)) return null
+    const option = /\btokenize\s*=\s*(?:'([^']*)'|"([^"]*)"|(\w+))/i.exec(sql)
+    if (!option) return 'unicode61'
+    const name = (option[1] ?? option[2] ?? option[3]).trim().toLowerCase()
+    return name === 'trigram' || name === 'unicode61' ? name : null
   } catch {
     return null
   }
