@@ -1,4 +1,5 @@
 import type { FilesExclude, ReplaceOutcome, ReplacePreviewOutcome, SearchOptions, SearchOutcome } from '@shared/ipc'
+import { t } from '@renderer/core/i18n'
 
 export interface RemoteWorkspaceItem {
   name: string
@@ -70,7 +71,7 @@ function selected(path: string, options: SearchOptions, excludes: FilesExclude):
 export function flattenRemoteFiles(tree: RemoteWorkspaceItem): string[] {
   const files: string[] = []
   const visit = (node: RemoteWorkspaceItem, parent: string): void => {
-    if (!node.name || node.name === '.' || node.name === '..' || /[/\\\u0000]/.test(node.name)) throw new Error('远端目录包含无效文件名')
+    if (!node.name || node.name === '.' || node.name === '..' || /[/\\\u0000]/.test(node.name)) throw new Error(t('search.remote.invalidFileName'))
     const path = parent ? `${parent}/${node.name}` : node.name
     if (node.type === 'file') files.push(path)
     else for (const child of node.children ?? []) visit(child, path)
@@ -88,7 +89,7 @@ function incomplete(content: RemoteContent): boolean {
 
 function message(error: unknown): string { return error instanceof Error ? error.message : String(error) }
 function issueSummary(issues: string[]): string | undefined {
-  return issues.length ? `有 ${issues.length} 个文件未处理：${issues.slice(0, 3).join('；')}${issues.length > 3 ? '…' : ''}` : undefined
+  return issues.length ? `${t('search.remote.unprocessedFiles', { count: issues.length, detail: issues.slice(0, 3).join(t('search.remote.issueSeparator')) })}${issues.length > 3 ? '…' : ''}` : undefined
 }
 
 async function readSelected(transport: RemoteSearchTransport, path: string, issues: string[]): Promise<string | null> {
@@ -97,12 +98,12 @@ async function readSelected(transport: RemoteSearchTransport, path: string, issu
     const file = await transport.readFile(path)
     transport.assertCurrent()
     if (file.isBinary || file.content.includes('\0')) return null
-    if (incomplete(file)) { issues.push(`${path}（内容被服务端截断）`); return null }
+    if (incomplete(file)) { issues.push(t('search.remote.truncatedByServer', { path })); return null }
     return file.content
   } catch (error) {
     // A connection change must stop the scan, not become a recoverable file error.
     transport.assertCurrent()
-    issues.push(`${path}（${message(error)}）`)
+    issues.push(t('search.remote.fileError', { path, error: message(error) }))
     return null
   }
 }
@@ -116,7 +117,7 @@ async function filesFor(transport: RemoteSearchTransport, options: SearchOptions
 
 export async function searchRemoteWorkspace(transport: RemoteSearchTransport, query: string, options: SearchOptions, excludes: FilesExclude): Promise<SearchOutcome> {
   const regex = remoteSearchRegExp(query, options)
-  if (!regex) return { hits: [], truncated: false, strategy: 'scan', error: '正则表达式无效' }
+  if (!regex) return { hits: [], truncated: false, strategy: 'scan', error: t('search.remote.invalidRegex') }
   const hits: SearchOutcome['hits'] = []
   const issues: string[] = []
   for (const path of await filesFor(transport, options, excludes)) {
@@ -175,7 +176,7 @@ function hasCrossLineMatch(content: string, regex: RegExp): boolean {
 
 export async function previewRemoteReplace(transport: RemoteSearchTransport, query: string, options: SearchOptions, replacement: string, excludes: FilesExclude): Promise<ReplacePreviewOutcome> {
   const regex = remoteSearchRegExp(query, options, true)
-  if (!regex) return { files: [], total: 0, truncated: false, error: '正则表达式无效' }
+  if (!regex) return { files: [], total: 0, truncated: false, error: t('search.remote.invalidRegex') }
   const result: ReplacePreviewOutcome = { files: [], total: 0, truncated: false }
   const issues: string[] = []
   let rows = 0
@@ -183,7 +184,7 @@ export async function previewRemoteReplace(transport: RemoteSearchTransport, que
     const content = await readSelected(transport, path, issues)
     if (content === null) continue
     if (hasCrossLineMatch(content, regex)) {
-      issues.push(`${path}（跨行正则替换需要在编辑器中确认）`)
+      issues.push(t('search.remote.multilineRegex', { path }))
       continue
     }
     const changed = replaceSourceLines(content, regex, replacement, !options.useRegex)
@@ -204,7 +205,7 @@ export async function previewRemoteReplace(transport: RemoteSearchTransport, que
 
 export async function replaceRemoteWorkspace(transport: RemoteSearchTransport, query: string, options: SearchOptions, replacement: string, excludes: FilesExclude): Promise<ReplaceOutcome> {
   const regex = remoteSearchRegExp(query, options, true)
-  if (!regex) return { files: [], replacements: 0, error: '正则表达式无效' }
+  if (!regex) return { files: [], replacements: 0, error: t('search.remote.invalidRegex') }
   const result: ReplaceOutcome = { files: [], replacements: 0 }
   const issues: string[] = []
   try {
@@ -212,7 +213,7 @@ export async function replaceRemoteWorkspace(transport: RemoteSearchTransport, q
       const content = await readSelected(transport, path, issues)
       if (content === null) continue
       if (hasCrossLineMatch(content, regex)) {
-        issues.push(`${path}（跨行正则替换需要在编辑器中确认）`)
+        issues.push(t('search.remote.multilineRegex', { path }))
         continue
       }
       const updated = replaceSourceLines(content, regex, replacement, !options.useRegex)
@@ -224,7 +225,7 @@ export async function replaceRemoteWorkspace(transport: RemoteSearchTransport, q
         result.replacements += updated.changes.reduce((count, row) => count + row.count, 0)
         transport.assertCurrent()
       } catch (error) {
-        issues.push(`${path}（${message(error)}）`)
+        issues.push(t('search.remote.fileError', { path, error: message(error) }))
         transport.assertCurrent()
       }
     }
@@ -232,6 +233,6 @@ export async function replaceRemoteWorkspace(transport: RemoteSearchTransport, q
     issues.push(message(error))
   }
   const detail = issueSummary(issues)
-  if (detail) result.error = `已替换 ${result.replacements} 处（${result.files.length} 个文件）；${detail}`
+  if (detail) result.error = t('search.replace.summaryWithDetail', { summary: t('search.replace.summary', { count: result.replacements, files: result.files.length }), detail })
   return result
 }

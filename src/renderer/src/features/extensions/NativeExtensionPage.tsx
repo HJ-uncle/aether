@@ -1,5 +1,6 @@
 import { ErrorText } from '@renderer/ui/ErrorText'
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { useT } from '@renderer/core/i18n'
 import { Select } from '@renderer/ui/Select'
 import { Markdown } from '../conversation/shared/Markdown'
 import { getPluginUiDocument, invokePluginCapability, invokePluginDevelopment, respondPluginAgent, streamPluginCapability, type PluginCapabilityStreamEvent, type PluginDevelopmentSession } from '@renderer/core/engine/plugins'
@@ -43,6 +44,7 @@ function unwrapInvocationResult(payload: unknown): unknown {
 }
 
 export function NativeExtensionPage({ page, context, development, onNavigate }: { page: ExtensionPage; context: ExtensionContext; development?: PluginDevelopmentSession; onNavigate: (id: string) => void }): JSX.Element {
+  const t = useT()
   const inlineSource = page.application?.uiDocuments?.[page.localId]
   const [loadedSource, setLoadedSource] = useState<string | undefined>(inlineSource)
   const [docLoading, setDocLoading] = useState(() => inlineSource === undefined && !development)
@@ -153,7 +155,7 @@ export function NativeExtensionPage({ page, context, development, onNavigate }: 
     updateStreamStatus(action.statusTarget, lastStatus)
 
     const dispatch = async (event: PluginCapabilityStreamEvent): Promise<void> => {
-      if (!valid()) throw new Error('插件会话或页面已变化。')
+      if (!valid()) throw new Error(t('extensions.native.sessionOrPageChanged'))
       if (event.type === 'started') {
         if (event.runId) streamHandle.runId = event.runId
         parked = undefined
@@ -171,7 +173,7 @@ export function NativeExtensionPage({ page, context, development, onNavigate }: 
         if (truncated) return
         const remaining = MAX_NATIVE_STREAM_CHARS - buffer.length
         if (event.text.length >= remaining) {
-          buffer += event.text.slice(0, Math.max(0, remaining)) + '\n\n> [输出已达到单次流式上限，已停止接收后续内容]'
+          buffer += event.text.slice(0, Math.max(0, remaining)) + '\n\n> ' + t('extensions.native.streamTruncated')
           truncated = true
           flushNow()
           controller.abort()
@@ -200,7 +202,7 @@ export function NativeExtensionPage({ page, context, development, onNavigate }: 
         setStreamDecision({
           event,
           ready: false,
-          respond: async () => { throw new Error('正在准备确认请求。') },
+          respond: async () => { throw new Error(t('extensions.stream.preparingConfirmation')) },
           cancel: () => controller.abort(),
         })
         return
@@ -228,14 +230,14 @@ export function NativeExtensionPage({ page, context, development, onNavigate }: 
       )
 
       while (isRecord(finalOutput) && finalOutput.status === 'blocked') {
-        if (!parked) throw new Error('插件任务已暂停，但未提供可确认的请求。')
+        if (!parked) throw new Error(t('extensions.stream.pausedWithoutRequest'))
         const request = parked
         controller.signal.throwIfAborted()
         finalOutput = await new Promise<unknown>((resolve, reject) => {
           let responding = false
           const onCancel = (): void => {
             controller.signal.removeEventListener('abort', onCancel)
-            reject(controller.signal.reason ?? new Error('插件任务已取消。'))
+            reject(controller.signal.reason ?? new Error(t('extensions.stream.taskCancelled')))
           }
           controller.signal.addEventListener('abort', onCancel, { once: true })
           setStreamDecision({
@@ -243,7 +245,7 @@ export function NativeExtensionPage({ page, context, development, onNavigate }: 
             ready: true,
             cancel: () => controller.abort(),
             respond: async output => {
-              if (!valid() || responding || parked !== request) throw new Error('当前确认请求已结束或变化。')
+              if (!valid() || responding || parked !== request) throw new Error(t('extensions.stream.confirmationChanged'))
               responding = true
               let resumed = false
               try {
@@ -320,7 +322,7 @@ export function NativeExtensionPage({ page, context, development, onNavigate }: 
     const registration = development
       ? { identity: page.identity, application: page.application, contributes: page.application?.manifest.contributes ?? {} }
       : extensionRegistry.getRegistration(page.identity.pluginId)
-    if (!registration) throw new Error('插件已关闭。')
+    if (!registration) throw new Error(t('extensions.native.pluginClosed'))
     const args = resolveNativeArgs(action.args ?? {}, valuesRef.current, stateRef.current, item)
     if (action.stream) {
       await executeStreamAction(action, args, seqGuard ?? mountSeq.current)
@@ -331,7 +333,7 @@ export function NativeExtensionPage({ page, context, development, onNavigate }: 
       output = await executeExtensionCommand(registration, action.command, context, args, development, onNavigate)
     } else {
       if (page.declaration?.kind !== 'native' || !page.declaration.tools.includes(action.tool!)) {
-        throw new Error('此原生页面未声明该工具权限。')
+        throw new Error(t('extensions.native.toolNotDeclared'))
       }
       output = development
         ? await invokePluginDevelopment(development, action.tool!, args, context.sessionId, extensionHostContext(context))
@@ -388,7 +390,7 @@ export function NativeExtensionPage({ page, context, development, onNavigate }: 
     const dynamicText = node.textFrom ? readSafeStatePath(pageState, node.textFrom) : undefined
     const resolvedText = dynamicText !== undefined && dynamicText !== null ? String(dynamicText) : (node.text ?? '')
     const value = node.bind ? values[node.bind] : (node.valueFrom ? readSafeStatePath(pageState, node.valueFrom) : node.value)
-    const label = node.label ?? resolvedText ?? node.bind ?? node.id ?? '字段'
+    const label = node.label ?? resolvedText ?? node.bind ?? node.id ?? t('extensions.native.defaultFieldLabel')
     const update = (next: string | boolean): void => { if (node.bind) setValues(previous => ({ ...previous, [node.bind!]: next })) }
     const children = node.children?.map((child, index) => render(child, `${key}.${index}`))
 
@@ -402,7 +404,7 @@ export function NativeExtensionPage({ page, context, development, onNavigate }: 
       const max = node.max ?? 100
       const numeric = typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.min(max, value)) : undefined
       return (
-        <div key={key} className="extension-native__progress" role="progressbar" aria-label={node.label ?? '进度'} aria-valuemin={0} aria-valuemax={max} aria-valuenow={numeric}>
+        <div key={key} className="extension-native__progress" role="progressbar" aria-label={node.label ?? t('extensions.native.defaultProgressLabel')} aria-valuemin={0} aria-valuemax={max} aria-valuenow={numeric}>
           {node.label ? <div className="extension-native__progress-label"><span>{node.label}</span>{numeric !== undefined ? <span>{Math.round((numeric / max) * 100)}%</span> : null}</div> : null}
           <div className="extension-native__progress-track">
             <div className={`extension-native__progress-fill${numeric === undefined ? ' is-indeterminate' : ''}`} style={numeric !== undefined ? { width: `${(numeric / max) * 100}%` } : undefined} />
@@ -443,12 +445,12 @@ export function NativeExtensionPage({ page, context, development, onNavigate }: 
             <div className="extension-native__list-header">
               {node.label ? <strong>{node.label}</strong> : null}
               {node.searchable ? (
-                <input className="ui-input extension-native__list-search" placeholder="筛选…" value={listFilters[key] ?? ''} onChange={e => setListFilters(prev => ({ ...prev, [key]: e.target.value }))} />
+                <input className="ui-input extension-native__list-search" placeholder={t('extensions.native.filterPlaceholder')} value={listFilters[key] ?? ''} onChange={e => setListFilters(prev => ({ ...prev, [key]: e.target.value }))} />
               ) : null}
             </div>
           ) : null}
           {visible.length === 0 ? (
-            <p className="extension-native__empty">{node.emptyText ?? '暂无数据'}</p>
+            <p className="extension-native__empty">{node.emptyText ?? t('extensions.native.emptyData')}</p>
           ) : (
             <ul className="extension-native__list">
               {visible.map((entry, idx) => {
@@ -469,7 +471,7 @@ export function NativeExtensionPage({ page, context, development, onNavigate }: 
               })}
             </ul>
           )}
-          {filtered.length > MAX_LIST_VISIBLE ? <p className="extension-native__empty">仅显示前 {MAX_LIST_VISIBLE} 条（共 {filtered.length} 条）</p> : null}
+          {filtered.length > MAX_LIST_VISIBLE ? <p className="extension-native__empty">{t('extensions.native.listTruncated', { max: MAX_LIST_VISIBLE, total: filtered.length })}</p> : null}
         </div>
       )
     }
@@ -480,7 +482,7 @@ export function NativeExtensionPage({ page, context, development, onNavigate }: 
       return (
         <div key={key} className="extension-native__table-wrap">
           {node.label ? <strong className="extension-native__section-title">{node.label}</strong> : null}
-          {rows.length === 0 ? <p className="extension-native__empty">{node.emptyText ?? '暂无数据'}</p> : (
+          {rows.length === 0 ? <p className="extension-native__empty">{node.emptyText ?? t('extensions.native.emptyData')}</p> : (
             <table className="extension-native__table">
               <thead><tr>{columns.map(col => <th key={col.key} style={col.width ? { width: col.width } : undefined}>{col.title}</th>)}</tr></thead>
               <tbody>
@@ -531,15 +533,15 @@ export function NativeExtensionPage({ page, context, development, onNavigate }: 
       const status = node.statusFrom ? readStreamStatus(readSafeStatePath(pageState, node.statusFrom)) : null
       const isStreamingHere = (node.textFrom && activeStreamTarget === node.textFrom) || status?.phase === 'streaming' || status?.phase === 'waiting'
       const statusLabel = status?.phase === 'waiting'
-        ? '等待确认…'
+        ? t('extensions.native.statusWaiting')
         : status?.phase === 'streaming'
-          ? (status.activeTool ? `正在调用工具：${status.activeTool}` : '正在生成…')
+          ? (status.activeTool ? t('extensions.native.statusCallingTool', { tool: status.activeTool }) : t('extensions.native.statusGenerating'))
           : status?.phase === 'cancelled'
-            ? '已停止生成'
+            ? t('extensions.native.statusStopped')
             : status?.phase === 'error'
-              ? (status.error ?? '流式生成失败')
+              ? (status.error ?? t('extensions.native.statusStreamFailed'))
               : isStreamingHere
-                ? '正在生成…'
+                ? t('extensions.native.statusGenerating')
                 : ''
       return (
         <div key={key} className={`extension-native__stream${isStreamingHere ? ' is-streaming' : ''}`} aria-live="polite">
@@ -547,7 +549,7 @@ export function NativeExtensionPage({ page, context, development, onNavigate }: 
             <div className="extension-native__stream-bar">
               <span className={`extension-native__stream-status${status?.phase === 'error' ? ' is-error' : ''}`}>{statusLabel}</span>
               {isStreamingHere && node.cancellable !== false ? (
-                <button type="button" className="btn btn--sm btn--ghost" onClick={cancelActiveStream}>停止生成</button>
+                <button type="button" className="btn btn--sm btn--ghost" onClick={cancelActiveStream}>{t('extensions.native.stopGeneration')}</button>
               ) : null}
             </div>
           ) : null}
@@ -560,13 +562,13 @@ export function NativeExtensionPage({ page, context, development, onNavigate }: 
     if (['stack', 'row', 'card'].includes(node.type)) return <div key={key} className={`extension-native__${node.type}`}>{node.label ? <strong>{node.label}</strong> : null}{children}</div>
     return <p key={key} className="extension-native__text">{resolvedText}</p>
   }
-  if (docLoading) return <div className="extension-native" aria-busy="true"><div className="extension-page__loading" role="status">正在打开插件…</div></div>
+  if (docLoading) return <div className="extension-native" aria-busy="true"><div className="extension-page__loading" role="status">{t('extensions.page.opening')}</div></div>
   if (docError) return <div className="extension-native"><p role="alert"><ErrorText message={docError} /></p></div>
-  if (!document) return <p className="extension-page__notice" role="alert">插件页面文件不可用。</p>
+  if (!document) return <p className="extension-page__notice" role="alert">{t('extensions.native.fileUnavailable')}</p>
   return <div className="extension-native" aria-busy={busy}>
     {streamDecision ? <div className="extension-native__interaction"><PluginRunInteraction decision={streamDecision} pluginName={page.title} /></div> : null}
     {render(document.root, 'root')}
     {error ? <p role="alert"><ErrorText message={error} /></p> : null}
-    {result !== undefined ? <pre className="extension-native__result" aria-label="插件操作结果">{JSON.stringify(result, null, 2)}</pre> : null}
+    {result !== undefined ? <pre className="extension-native__result" aria-label={t('extensions.native.resultAria')}>{JSON.stringify(result, null, 2)}</pre> : null}
   </div>
 }

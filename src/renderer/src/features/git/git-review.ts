@@ -1,5 +1,6 @@
 import type { GitBranchCompareFile, GitFileDiff } from '@shared/git-types'
 import type { ScopedGitClient } from '@renderer/core/git/git-client'
+import { t } from '@renderer/core/i18n'
 
 /** 行内审阅评论（不绑定远端 PR 平台，纯本地 Review -> 发送给当前 AI 会话） */
 export interface GitReviewComment {
@@ -98,16 +99,16 @@ export async function loadGitBranchCompareDiff(
   mergeBase: string,
   file: GitBranchCompareFile
 ): Promise<GitFileDiff> {
-  if (!mergeBase.trim() || !file.path.trim()) throw new Error('基准版本或文件路径无效')
+  if (!mergeBase.trim() || !file.path.trim()) throw new Error(t('git.review.invalidBaseOrPath'))
   const code = file.code.toUpperCase().charAt(0)
   const added = code === 'A'
   const deleted = code === 'D'
   const read = async (revision: string, targetPath: string): Promise<string> => {
     const result = await client.gitShowCommitFile(revision, targetPath)
     if (!result.success) {
-      throw new Error(result.error || `读取 ${revision.slice(0, 8)} 的文件失败`)
+      throw new Error(result.error || t('git.review.readRevisionFailed', { revision: revision.slice(0, 8) }))
     }
-    if (typeof result.content !== 'string') throw new Error('对比文件内容缺失，请刷新重试')
+    if (typeof result.content !== 'string') throw new Error(t('git.review.compareContentMissing'))
     return result.content
   }
   const oldContent = added ? '' : await read(mergeBase, file.oldPath || file.path)

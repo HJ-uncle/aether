@@ -19,6 +19,7 @@ import { PluginRunInteraction, type PluginRunDecision, type PluginRunPending } f
 import { authorizeExtensionHost, executeExtensionCommand, extensionHostContext, invokeExtensionHostAction, subscribeExtensionEvents } from './interactions'
 import { getActiveJitConsent, subscribeJitConsent, withPluginJitConsent } from './jit-consent'
 import { evictPooledWebview, getWebviewPoolSnapshot, subscribeWebviewPool, touchPooledWebview, webviewPoolKey } from './webview-pool'
+import { t, useT } from '@renderer/core/i18n'
 import './extensions.css'
 
 export const STREAM_CREDIT_WINDOW = 16
@@ -41,11 +42,12 @@ class ExtensionBoundary extends Component<{ children: ReactNode; onRetry: () => 
   state = { failed: false }
   static getDerivedStateFromError(): { failed: boolean } { return { failed: true } }
   componentDidCatch(error: Error, info: ErrorInfo): void { console.error('[extensions] 插件页面渲染失败', error, info.componentStack) }
-  render(): ReactNode { return this.state.failed ? <div className="extension-page__notice" role="alert"><p>插件页面暂时无法显示。</p><button type="button" className="btn" onClick={this.props.onRetry}>重新打开</button></div> : this.props.children }
+  render(): ReactNode { return this.state.failed ? <div className="extension-page__notice" role="alert"><p>{t('extensions.page.renderFailed')}</p><button type="button" className="btn" onClick={this.props.onRetry}>{t('extensions.page.reopen')}</button></div> : this.props.children }
 }
 const object = (value: unknown): value is Record<string, unknown> => Boolean(value && typeof value === 'object' && !Array.isArray(value))
 
 export function ExtensionWebview({ page, context, onNavigate, development, visible = true }: { page: ExtensionPageEntry; context: ExtensionContext; onNavigate: (id: string) => void; development?: PluginDevelopmentSession; visible?: boolean }): JSX.Element {
+  const translate = useT()
   const frame = useRef<HTMLIFrameElement>(null), current = useRef(true), pending = useRef(new Set<string>())
   const [error, setError] = useState('')
   const [source, setSource] = useState('')
@@ -217,12 +219,12 @@ export function ExtensionWebview({ page, context, onNavigate, development, visib
       pending.current.add(id)
       try {
         const registered = registration ?? extensionRegistry.getRegistration(page.identity.pluginId)
-        if (!registered || !active()) throw new Error('插件已关闭或引擎连接已变化。')
+        if (!registered || !active()) throw new Error(translate('extensions.page.closedOrSourceChanged'))
         let result: unknown
         if (method === 'context') result = { ...extensionHostContext(scopedContext.current), sessionId: scopedContext.current.sessionId ?? null, workspacePath: scopedContext.current.workspacePath ?? null, engineReady: Boolean(scopedContext.current.engineReady), pluginId: page.identity.pluginId, revision: page.identity.revision }
         else if (method === 'invoke') {
           const declaration = page.declaration
-          if (declaration?.kind !== 'webview' || typeof params.tool !== 'string' || !declaration.tools.includes(params.tool) || !object(params.args)) throw new Error('此页面未声明该工具权限。')
+          if (declaration?.kind !== 'webview' || typeof params.tool !== 'string' || !declaration.tools.includes(params.tool) || !object(params.args)) throw new Error(translate('extensions.page.toolNotDeclared'))
           result = development
             ? await invokePluginDevelopment(development, params.tool, params.args, scopedContext.current.sessionId, extensionHostContext(scopedContext.current))
             : await withPluginJitConsent(
@@ -230,12 +232,12 @@ export function ExtensionWebview({ page, context, onNavigate, development, visib
               { pluginId: page.identity.pluginId, pluginName: page.title, revision: page.identity.revision, sessionId: scopedContext.current.sessionId, reexecutesTool: true },
             )
         } else if (method === 'commands.execute') {
-          if (typeof params.command !== 'string' || !object(params.args)) throw new Error('插件命令参数无效。')
+          if (typeof params.command !== 'string' || !object(params.args)) throw new Error(translate('extensions.page.invalidCommandArgs'))
           result = await executeExtensionCommand(registered, params.command, { ...scopedContext.current }, params.args, development, onNavigate)
         } else if (method.startsWith('ui.')) {
           result = await invokeExtensionHostAction(registered, { ...scopedContext.current }, method.slice(3), params, development)
         } else if (method === 'events.subscribe') {
-          if (typeof params.event !== 'string' || !params.event) throw new Error('事件订阅无效。')
+          if (typeof params.event !== 'string' || !params.event) throw new Error(translate('extensions.page.invalidEventSubscription'))
           await withPluginJitConsent(
             () => authorizeExtensionHost(registered, scopedContext.current, 'events.subscribe', development),
             { pluginId: page.identity.pluginId, pluginName: page.title, revision: page.identity.revision, sessionId: scopedContext.current.sessionId, disabled: Boolean(development) },
@@ -244,10 +246,10 @@ export function ExtensionWebview({ page, context, onNavigate, development, visib
           const subscription = crypto.randomUUID(); subscriptions.set(subscription, params.event); result = { subscription }
           ensureEventTransport()
         } else if (method === 'events.unsubscribe') {
-          if (typeof params.subscription !== 'string') throw new Error('事件订阅标识无效。')
+          if (typeof params.subscription !== 'string') throw new Error(translate('extensions.page.invalidSubscriptionId'))
           subscriptions.delete(params.subscription); if (!subscriptions.size) { clearTimeout(pollTimer); sseOff?.(); sseOff = undefined; interestOff?.(); interestOff = undefined }; result = null
         } else if (method === 'capability.stream') {
-          if (!['ai.run', 'agents.manage'].includes(String(params.capability)) || params.method !== 'stream' || !object(params.args)) throw new Error('此能力不支持流式调用。')
+          if (!['ai.run', 'agents.manage'].includes(String(params.capability)) || params.method !== 'stream' || !object(params.args)) throw new Error(translate('extensions.page.streamUnsupported'))
           const bound = { ...scopedContext.current }, stream: Stream = { controller: new AbortController(), sequence: 0, acked: 0 }
           const source = getEngineSource(), identity = { pluginId: page.identity.pluginId, revision: page.identity.revision, hash: page.identity.hash, devSessionId: development?.devSessionId, sessionId: bound.sessionId }
           let parked: PluginRunPending | undefined, terminal = false
@@ -265,7 +267,7 @@ export function ExtensionWebview({ page, context, onNavigate, development, visib
               }
               const cancelled = (): void => {
                 cleanup()
-                reject(stream.controller.signal.reason ?? new Error('插件任务已取消。'))
+                reject(stream.controller.signal.reason ?? new Error(translate('extensions.stream.taskCancelled')))
               }
               const cleanup = (): void => {
                 stream.notifyAck = undefined
@@ -277,11 +279,11 @@ export function ExtensionWebview({ page, context, onNavigate, development, visib
             })
           }
           const dispatch = async (value: PluginCapabilityStreamEvent): Promise<void> => {
-            if (!valid()) throw new Error('插件会话或工作区已变化。')
+            if (!valid()) throw new Error(translate('extensions.page.sessionOrWorkspaceChanged'))
             if (value.type === 'started' && value.runId) { stream.runId = value.runId; parked = undefined; clearDecision() }
             if (value.type === 'pending') {
               stream.runId = value.runId; parked = value
-              setDecisions(previous => ({ ...previous, [id]: { event: value, ready: false, respond: async () => { throw new Error('正在准备确认请求。') }, cancel: () => stream.controller.abort() } }))
+              setDecisions(previous => ({ ...previous, [id]: { event: value, ready: false, respond: async () => { throw new Error(translate('extensions.stream.preparingConfirmation')) }, cancel: () => stream.controller.abort() } }))
             }
             // A parked durable segment is not the plugin's final completion.
             if (value.type === 'complete' && object(value.result) && value.result.status === 'blocked') return
@@ -289,7 +291,7 @@ export function ExtensionWebview({ page, context, onNavigate, development, visib
             await waitForWindow(STREAM_CREDIT_WINDOW)
             const sequence = ++stream.sequence
             const target = frame.current?.contentWindow
-            if (!target) throw new Error('插件页面已关闭。')
+            if (!target) throw new Error(translate('extensions.stream.pageClosed'))
             target.postMessage({ aetherPlugin: 1, channel, id, event: 'stream', sequence, value }, '*')
             // Control/terminal frames still synchronize with iframe consumption before proceeding.
             if (value.type === 'pending' || value.type === 'complete' || value.type === 'error') {
@@ -302,15 +304,15 @@ export function ExtensionWebview({ page, context, onNavigate, development, visib
               { pluginId: page.identity.pluginId, pluginName: page.title, revision: page.identity.revision, sessionId: bound.sessionId, disabled: Boolean(development) },
             )
             while (object(result) && result.status === 'blocked') {
-              if (!parked) throw new Error('插件任务已暂停，但未提供可确认的请求。')
+              if (!parked) throw new Error(translate('extensions.stream.pausedWithoutRequest'))
               const request = parked
               stream.controller.signal.throwIfAborted()
               result = await new Promise<unknown>((resolve, reject) => {
                 let responding = false
-                const cancelled = (): void => { stream.controller.signal.removeEventListener('abort', cancelled); reject(stream.controller.signal.reason ?? new Error('插件任务已取消。')) }
+                const cancelled = (): void => { stream.controller.signal.removeEventListener('abort', cancelled); reject(stream.controller.signal.reason ?? new Error(translate('extensions.stream.taskCancelled'))) }
                 stream.controller.signal.addEventListener('abort', cancelled, { once: true })
                 setDecisions(previous => ({ ...previous, [id]: { event: request, ready: true, cancel: () => stream.controller.abort(), respond: async output => {
-                  if (!valid() || responding || parked !== request) throw new Error('当前确认请求已结束或变化。')
+                  if (!valid() || responding || parked !== request) throw new Error(translate('extensions.stream.confirmationChanged'))
                   responding = true; let resumed = false
                   try {
                     const next = await respondPluginAgent({ ...identity, runId: request.runId, requestId: request.pending.requestId, toolCallId: request.pending.toolCallId, output }, {
@@ -337,7 +339,7 @@ export function ExtensionWebview({ page, context, onNavigate, development, visib
             stream.controller.abort(); streams.delete(id); clearDecision()
           }
         } else if (method === 'capability') {
-          if (typeof params.capability !== 'string' || typeof params.method !== 'string' || !object(params.args)) throw new Error('平台能力参数无效。')
+          if (typeof params.capability !== 'string' || typeof params.method !== 'string' || !object(params.args)) throw new Error(translate('extensions.page.invalidCapabilityArgs'))
           const capabilityName = params.capability
           const capabilityMethod = params.method
           const capabilityArgs = params.args
@@ -346,22 +348,22 @@ export function ExtensionWebview({ page, context, onNavigate, development, visib
             { pluginId: page.identity.pluginId, pluginName: page.title, revision: page.identity.revision, sessionId: scopedContext.current.sessionId, disabled: Boolean(development) },
           )
         } else if (method === 'download') {
-          if (!source) throw new Error('插件页面尚未就绪。')
+          if (!source) throw new Error(translate('extensions.page.notReady'))
           const { fileName, content, encoding } = params
           if (typeof fileName !== 'string' || fileName.length > 240 || typeof content !== 'string' ||
-              (encoding !== undefined && encoding !== 'utf8' && encoding !== 'base64')) throw new Error('插件保存参数无效。')
+              (encoding !== undefined && encoding !== 'utf8' && encoding !== 'base64')) throw new Error(translate('extensions.page.invalidSaveArgs'))
           result = await window.aether.pluginUi.download(source, { fileName, content, encoding })
         } else if (method === 'navigate') {
           const target = typeof params.page === 'string' ? extensionId(page.identity.pluginId, params.page) : ''
-          if (development ? !registered.contributes.pages?.some(item => item.id === params.page) : !extensionRegistry.getPage(target)) throw new Error('插件页面不存在。')
+          if (development ? !registered.contributes.pages?.some(item => item.id === params.page) : !extensionRegistry.getPage(target)) throw new Error(translate('extensions.page.pageNotFound'))
           onNavigate(target); result = null
         } else if (method === 'service.get') result = snapshots()
         else if (method === 'service.start' || method === 'service.stop' || method === 'service.status') {
-          if (typeof params.id !== 'string' || !registered.contributes.services?.some(item => item.id === params.id)) throw new Error('插件服务不存在。')
-          if (params.args !== undefined && !object(params.args)) throw new Error('服务参数需要 JSON 对象。')
+          if (typeof params.id !== 'string' || !registered.contributes.services?.some(item => item.id === params.id)) throw new Error(translate('extensions.page.serviceNotFound'))
+          if (params.args !== undefined && !object(params.args)) throw new Error(translate('extensions.page.serviceArgsObjectRequired'))
           await serviceHost.action(extensionId(page.identity.pluginId, params.id), scopedContext.current, method === 'service.start' ? 'start' : method === 'service.stop' ? 'stop' : 'status', params.args as Record<string, unknown> | undefined)
           result = snapshots()
-        } else throw new Error('插件请求的方法不受支持。')
+        } else throw new Error(translate('extensions.page.unsupportedMethod'))
         respond(result)
       } catch (cause) { respond(undefined, cause instanceof Error ? cause.message : String(cause)) }
       finally { pending.current.delete(id) }
@@ -382,7 +384,7 @@ export function ExtensionWebview({ page, context, onNavigate, development, visib
       if (!['permissions', 'disable', 'delete', 'set_enabled', 'publish'].includes(change.action ?? '')) return
       const registered = registration ?? extensionRegistry.getRegistration(page.identity.pluginId)
       if (!registered) {
-        teardownEvents('插件权限已变更或已停用，事件订阅已停止。')
+        teardownEvents(translate('extensions.page.eventsStoppedPermissionsChanged'))
         return
       }
       void authorizeExtensionHost(registered, scopedContext.current, 'events.subscribe', development).catch(cause => {
@@ -394,12 +396,13 @@ export function ExtensionWebview({ page, context, onNavigate, development, visib
     window.addEventListener('message', listener)
     return () => { scope.active = false; stopped = true; catalogueOff(); for (const stream of streams.values()) stream.controller.abort(); streams.clear(); setDecisions({}); teardownEvents(); current.current = false; pending.current.clear(); window.removeEventListener('message', listener) }
   }, [channel, page, onNavigate, source, development, registration, serviceHost, active, context.sessionId, context.workspacePath])
-  if (docLoading && !error) return <div className="extension-page__webview" aria-busy="true"><div className="extension-page__loading" role="status">正在打开插件…</div></div>
-  if (!html && !error) return <p className="extension-page__notice" role="alert">{development ? '插件页面文件不可用，请检查源码后刷新本地工程。' : '插件页面文件不可用，请重新发布插件。'}</p>
-  return <div className="extension-page__webview" aria-busy={!ready && !error}>{error ? <p role="alert"><ErrorText message={error} /></p> : null}{source ? <iframe ref={frame} title={page.title} sandbox="allow-scripts allow-forms" referrerPolicy="no-referrer" src={source} inert={!visible || jitActive || Object.keys(decisions).length > 0} tabIndex={ready && visible ? 0 : -1} aria-hidden={!ready || !visible} data-ready={ready} onLoad={sendTheme} onError={() => setError('插件页面加载失败。')} /> : null}{!ready && !error ? <div className="extension-page__loading" role="status">正在打开插件…</div> : null}{Object.keys(decisions).length ? <div className="extension-page__interactions">{Object.entries(decisions).map(([id, decision]) => <PluginRunInteraction key={`${id}:${decision.event.runId}:${decision.event.pending.requestId}`} decision={decision} pluginName={page.title} />)}</div> : null}</div>
+  if (docLoading && !error) return <div className="extension-page__webview" aria-busy="true"><div className="extension-page__loading" role="status">{translate('extensions.page.opening')}</div></div>
+  if (!html && !error) return <p className="extension-page__notice" role="alert">{development ? translate('extensions.page.fileUnavailableDev') : translate('extensions.page.fileUnavailableProd')}</p>
+  return <div className="extension-page__webview" aria-busy={!ready && !error}>{error ? <p role="alert"><ErrorText message={error} /></p> : null}{source ? <iframe ref={frame} title={page.title} sandbox="allow-scripts allow-forms" referrerPolicy="no-referrer" src={source} inert={!visible || jitActive || Object.keys(decisions).length > 0} tabIndex={ready && visible ? 0 : -1} aria-hidden={!ready || !visible} data-ready={ready} onLoad={sendTheme} onError={() => setError(translate('extensions.page.loadFailed'))} /> : null}{!ready && !error ? <div className="extension-page__loading" role="status">{translate('extensions.page.opening')}</div> : null}{Object.keys(decisions).length ? <div className="extension-page__interactions">{Object.entries(decisions).map(([id, decision]) => <PluginRunInteraction key={`${id}:${decision.event.runId}:${decision.event.pending.requestId}`} decision={decision} pluginName={page.title} />)}</div> : null}</div>
 }
 
 export function ExtensionPage({ contributionId, context, onNavigate }: { contributionId: string; context: ExtensionContext; onNavigate?: (id: string) => void }): JSX.Element {
+  const translate = useT()
   useSyncExternalStore(extensionRegistry.subscribe, extensionRegistry.getSnapshot)
   const pooled = useSyncExternalStore(subscribeWebviewPool, getWebviewPoolSnapshot)
   const page = extensionRegistry.getPage(contributionId), [attempt, setAttempt] = useState(0)
@@ -410,7 +413,7 @@ export function ExtensionPage({ contributionId, context, onNavigate }: { contrib
   useEffect(() => {
     if (isWebviewPage && page) touchPooledWebview(page, context)
   }, [isWebviewPage, page, context.sessionId, context.workspacePath, context.engineReady, context.filePath, context.messageId, context.targetId])
-  if (!page || !isVisiblePage) return <p className="extension-page__notice" role="status">此插件页面当前不可用。</p>
+  if (!page || !isVisiblePage) return <p className="extension-page__notice" role="status">{translate('extensions.page.unavailable')}</p>
   if (isWebviewPage && activePoolKey) {
     const entries = pooled.some(entry => entry.poolKey === activePoolKey)
       ? pooled
@@ -426,7 +429,7 @@ export function ExtensionPage({ contributionId, context, onNavigate }: { contrib
         >
           <ExtensionBoundary onRetry={() => { evictPooledWebview(entry.poolKey); setAttempt(value => value + 1) }}>
             <section className="extension-page" data-extension-id={entry.page.identity.pluginId} data-extension-page={entry.page.localId} data-extension-session={(isActive ? context.sessionId : entry.context.sessionId) ?? undefined}>
-              <div className="extension-page__toolbar"><button type="button" className="btn btn--icon btn--ghost" aria-label="在浏览器中打开插件" title="在浏览器中打开" onClick={() => browserAction(() => openPluginBrowserPage(isActive ? page : entry.page, isActive ? context : entry.context))}><Icon name="globe" size={16} /></button></div>
+              <div className="extension-page__toolbar"><button type="button" className="btn btn--icon btn--ghost" aria-label={translate('extensions.page.openInBrowserAria')} title={translate('extensions.page.openInBrowserTitle')} onClick={() => browserAction(() => openPluginBrowserPage(isActive ? page : entry.page, isActive ? context : entry.context))}><Icon name="globe" size={16} /></button></div>
               <ExtensionWebview page={isActive ? page : entry.page} context={isActive ? context : entry.context} onNavigate={navigate} visible={isActive} />
             </section>
           </ExtensionBoundary>
@@ -438,10 +441,10 @@ export function ExtensionPage({ contributionId, context, onNavigate }: { contrib
   const sessionKey = page.scope === 'session' ? (context.sessionId ?? '') : 'global'
   return <ExtensionBoundary key={`${page.identity.instanceId}:${page.id}:${sessionKey}:${attempt}`} onRetry={() => setAttempt(value => value + 1)}>
     <section className="extension-page" data-extension-id={page.identity.pluginId} data-extension-page={page.localId} data-extension-session={context.sessionId ?? undefined}>
-      {page.declaration?.kind === 'webview' ? <div className="extension-page__toolbar"><button type="button" className="btn btn--icon btn--ghost" aria-label="在浏览器中打开插件" title="在浏览器中打开" onClick={() => browserAction(() => openPluginBrowserPage(page, context))}><Icon name="globe" size={16} /></button></div> : null}
+      {page.declaration?.kind === 'webview' ? <div className="extension-page__toolbar"><button type="button" className="btn btn--icon btn--ghost" aria-label={translate('extensions.page.openInBrowserAria')} title={translate('extensions.page.openInBrowserTitle')} onClick={() => browserAction(() => openPluginBrowserPage(page, context))}><Icon name="globe" size={16} /></button></div> : null}
       {Custom ? <Custom context={context} onNavigate={navigate} /> : page.declaration?.kind === 'webview' ? <ExtensionWebview page={page} context={context} onNavigate={navigate} />
         : page.declaration?.kind === 'native' ? <NativeExtensionPage page={page} context={context} onNavigate={navigate} />
-        : page.application ? <PluginRunner id={page.identity.pluginId} name={page.title} revision={page.identity.revision} sessionId={context.sessionId} initialTool={page.declaration?.kind === 'tool' ? page.declaration.tool : undefined} onBack={() => navigate('plugins')} onEdit={() => navigate('plugins')} /> : <p role="alert">插件没有可用的页面实现。</p>}
+        : page.application ? <PluginRunner id={page.identity.pluginId} name={page.title} revision={page.identity.revision} sessionId={context.sessionId} initialTool={page.declaration?.kind === 'tool' ? page.declaration.tool : undefined} onBack={() => navigate('plugins')} onEdit={() => navigate('plugins')} /> : <p role="alert">{translate('extensions.page.noImplementation')}</p>}
     </section>
   </ExtensionBoundary>
 }

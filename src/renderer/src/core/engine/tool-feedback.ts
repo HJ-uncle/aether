@@ -1,6 +1,7 @@
 import type { ToolActivity } from './useChat'
 import { sanitizeDiagnostic } from '../errors/issue-diagnostics'
 import { commandLogText, isCommandTool, parseCommandReceipts } from '@shared/command-receipt'
+import { t } from '../i18n'
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined
@@ -39,11 +40,11 @@ function commandOutcome(tool: ToolActivity): { code?: string; exitCode?: number;
 export function commandFailureLabel(tool: ToolActivity): string | undefined {
   if (tool.name !== 'execute_cmd' || tool.state !== 'error') return undefined
   const outcome = commandOutcome(tool)
-  if (outcome.code === 'COMMAND_SPAWN_FAILED') return '命令未启动'
-  if (outcome.code === 'COMMAND_TIMEOUT') return '命令已超时'
+  if (outcome.code === 'COMMAND_SPAWN_FAILED') return t('core.toolFeedback.spawnFailed')
+  if (outcome.code === 'COMMAND_TIMEOUT') return t('core.toolFeedback.timeout')
   if (outcome.code === 'COMMAND_EXIT_FAILED' || (!outcome.code && outcome.exitCode !== undefined && outcome.exitCode !== 0)) {
-    if (outcome.signal) return `命令被信号 ${outcome.signal} 终止`
-    return outcome.exitCode === undefined ? '命令退出非零' : `命令退出码 ${outcome.exitCode}`
+    if (outcome.signal) return t('core.toolFeedback.terminatedBySignal', { signal: outcome.signal })
+    return outcome.exitCode === undefined ? t('core.toolFeedback.nonZeroExit') : t('core.toolFeedback.exitCodeLabel', { exitCode: outcome.exitCode })
   }
   return undefined
 }
@@ -58,7 +59,7 @@ export function toolFailureMessage(tool: ToolActivity): string | undefined {
 /** Retain both the first failure context and the final compiler/assertion summary. */
 export function boundToolOutput(text: string, maxChars = 12000): string {
   if (text.length <= maxChars) return text
-  const marker = '\n…（输出过长，中间内容已省略；完整输出请在工具详情或命令输出中查看）…\n'
+  const marker = t('core.toolFeedback.outputOmitted')
   const head = Math.floor((maxChars - marker.length) / 2)
   return text.slice(0, head) + marker + text.slice(-(maxChars - marker.length - head))
 }
@@ -75,10 +76,10 @@ export function denialSummary(code: string | undefined, message: string): string
   const legacy = raw === 'Tool execution was blocked' || raw === 'TOOL_NOT_ALLOWED'
   if (code !== 'TOOL_NOT_ALLOWED' && (code || !legacy)) return undefined
   const reason = sanitizeDiagnostic(raw).split(/\r?\n/, 1)[0]
-  if (!legacy && /\p{Script=Han}/u.test(reason.replaceAll('[已隐藏]', ''))) {
-    return `工具调用被拒绝：${reason.length > 140 ? reason.slice(0, 137) + '…' : reason}`
+  if (!legacy && /\p{Script=Han}/u.test(reason.replaceAll('[已隐藏]', '').replaceAll(t('core.diagnostics.redacted'), ''))) {
+    return t('core.toolFeedback.deniedWithReason', { reason: reason.length > 140 ? reason.slice(0, 137) + '…' : reason })
   }
-  return '工具调用被拒绝，未执行。请检查工具权限或调整操作。'
+  return t('core.toolFeedback.deniedGeneric')
 }
 
 export function toolDenial(tool: ToolActivity): { summary: string; diagnostic: string } | undefined {
@@ -91,7 +92,7 @@ export function toolDenial(tool: ToolActivity): { summary: string; diagnostic: s
   if (!summary) return undefined
   // A collaboration receipt may contain a child reply. Only the dispatch error is safe to show.
   const output = collaboration || message?.endsWith(tool.result) ? '' : tool.result
-  const diagnostic = sanitizeDiagnostic(['错误码：TOOL_NOT_ALLOWED', message, output].filter(Boolean).join('\n'))
+  const diagnostic = sanitizeDiagnostic([t('core.toolFeedback.errorCodeToolNotAllowed'), message, output].filter(Boolean).join('\n'))
   return { summary, diagnostic }
 }
 
@@ -103,31 +104,31 @@ export function exportToolDiagnostics(tool: ToolActivity, { includeDeliveryRecei
   if (tool.name === 'execute_cmd') {
     const invocation = commandInvocation(tool.args)
     const cwd = argumentsRecord(tool.args)?.cwd ?? record(tool.metadata?.commandJob)?.cwd
-    if (invocation) sections.push(`命令：${boundToolOutput(invocation, 4000)}`)
-    if (typeof cwd === 'string' && cwd) sections.push(`工作目录：${cwd}`)
+    if (invocation) sections.push(t('core.toolFeedback.exportCommand', { command: boundToolOutput(invocation, 4000) }))
+    if (typeof cwd === 'string' && cwd) sections.push(t('core.toolFeedback.exportCwd', { cwd }))
     const outcome = commandOutcome(tool)
-    if (outcome.exitCode !== undefined) sections.push(`退出码：${outcome.exitCode}`)
-    if (outcome.signal) sections.push(`信号：${outcome.signal}`)
+    if (outcome.exitCode !== undefined) sections.push(t('core.toolFeedback.exportExitCode', { exitCode: outcome.exitCode }))
+    if (outcome.signal) sections.push(t('core.toolFeedback.exportSignal', { signal: outcome.signal }))
   }
   const error = toolFailureMessage(tool)
-  if (error) sections.push(`原因：${error}`)
+  if (error) sections.push(t('core.toolFeedback.exportReason', { reason: error }))
   if (includeDeliveryReceipts && tool.name === 'deliver_files' && tool.state === 'done' && tool.result) {
-    sections.push(`交付回执：\n${outputBlock(tool.result)}`)
+    sections.push(t('core.toolFeedback.exportDeliveryReceipt', { output: outputBlock(tool.result) }))
   }
   // Successful source reads can be huge; failed tools and command evidence matter in a report.
   if (tool.result && (isCommandTool(tool.name) || tool.state === 'error' || tool.state === 'cancelled' || tool.state === 'interrupted')) {
     const receipts = parseCommandReceipts(tool.result, tool.name)
     const output = receipts ? receipts.map((item, index) => {
-      if (!('type' in item)) return `命令 ${index + 1} 读取失败：${item.error}`
-      return [receipts.length > 1 ? `命令 ${index + 1}` : '',
-        item.exitCode !== null ? `退出码：${item.exitCode}` : `状态：${item.status}`,
-        item.signal ? `信号：${item.signal}` : '', item.notice ?? '',
+      if (!('type' in item)) return t('core.toolFeedback.exportCommandReadFailed', { index: index + 1, error: item.error })
+      return [receipts.length > 1 ? t('core.toolFeedback.exportCommandIndex', { index: index + 1 }) : '',
+        item.exitCode !== null ? t('core.toolFeedback.exportExitCode', { exitCode: item.exitCode }) : t('core.toolFeedback.exportStatus', { status: item.status }),
+        item.signal ? t('core.toolFeedback.exportSignal', { signal: item.signal }) : '', item.notice ?? '',
         item.error ? item.error.message || item.error.code : '',
-        item.truncated ? '较早的日志已超出保留范围。' : '',
+        item.truncated ? t('core.toolFeedback.exportTruncated') : '',
         item.entries.map(entry => entry.text).join(''),
-        item.hasMore ? '后续输出尚未读取，可在命令结果中继续读取。' : ''].filter(Boolean).join('\n')
+        item.hasMore ? t('core.toolFeedback.exportHasMore') : ''].filter(Boolean).join('\n')
     }).join('\n\n') : commandLogText(tool.result, tool.name, tool.metadata)
-    sections.push(`输出：\n${outputBlock(boundToolOutput(output))}`)
+    sections.push(t('core.toolFeedback.exportOutput', { output: outputBlock(boundToolOutput(output)) }))
   }
   return sections.join('\n\n')
 }

@@ -13,33 +13,20 @@ import {
   type ConversationSearchTimePreset
 } from '@renderer/core/engine/conversation-search-contract'
 import type { ConversationSearchState } from '@renderer/core/engine/useConversationSearch'
+import { formatDateTime, getLocale, useT } from '@renderer/core/i18n'
 import { Icon } from '@renderer/ui/icons'
 import { Select, type SelectOption } from '@renderer/ui/Select'
 import type { MessageRevealTarget } from '../sessions/conversation-fork'
 import type { SessionTask } from '../sessions/state'
 import { matchTitleFastLane } from './title-fast-lane'
 
-const dateFormatter = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+const SHORT_DATE_TIME_OPTIONS: Intl.DateTimeFormatOptions = {
+  month: 'numeric',
+  day: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit'
+}
 const MAX_SESSION_FILTER_OPTIONS = 100
-
-const TIME_PRESET_OPTIONS: SelectOption[] = [
-  { value: 'all', label: '全部时间' },
-  { value: '24h', label: '近 24 小时' },
-  { value: '7d', label: '近 7 天' },
-  { value: '30d', label: '近 30 天' }
-]
-
-const SORT_OPTIONS: SelectOption[] = [
-  { value: 'recent', label: '最近命中', description: '按会话内最近一次命中的消息时间排序' },
-  { value: 'matches', label: '命中最多', description: '优先显示命中次数最多的会话' },
-  { value: 'relevance', label: '相关性', description: '结合全文索引相关性与命中密度排序' }
-]
-
-const ROLE_OPTIONS: ReadonlyArray<{ value: ConversationSearchRoleFilter; label: string }> = [
-  { value: 'all', label: '全部' },
-  { value: 'user', label: '用户' },
-  { value: 'assistant', label: '助手' }
-]
 
 function isTimePreset(value: string): value is ConversationSearchTimePreset {
   return value === 'all' || value === '24h' || value === '7d' || value === '30d'
@@ -79,9 +66,12 @@ function buildRevealTarget(
   }
 }
 
-function completenessLabel(completeness: ConversationSearchHit['completeness']): string | null {
-  if (completeness === 'sqlite_compacted') return '已压缩投影'
-  if (completeness === 'partial_read') return '部分读取'
+function completenessLabel(
+  completeness: ConversationSearchHit['completeness'],
+  t: ReturnType<typeof useT>
+): string | null {
+  if (completeness === 'sqlite_compacted') return t('projects.search.completeness.compacted')
+  if (completeness === 'partial_read') return t('projects.search.completeness.partial')
   return null
 }
 
@@ -158,6 +148,8 @@ export function ProjectContentSearchResults({
   onScrollTopChange?: (scrollTop: number) => void
   onOpenTask: (id: string, reveal?: MessageRevealTarget) => void
 }): JSX.Element {
+  const t = useT()
+  const locale = getLocale()
   const scrollRef = useRef<HTMLDivElement>(null)
   const initialScrollAppliedRef = useRef(false)
   const prevResetKeyRef = useRef(scrollResetKey)
@@ -198,8 +190,27 @@ export function ProjectContentSearchResults({
   const hasActiveFilter = Boolean(selectedSessionId) || timePreset !== 'all' || roleFilter !== 'all'
   const showControls = Boolean(onSelectSession || onTimePresetChange || onRoleFilterChange || onSortChange)
 
+  const timePresetOptions: SelectOption[] = [
+    { value: 'all', label: t('projects.search.time.all') },
+    { value: '24h', label: t('projects.search.time.24h') },
+    { value: '7d', label: t('projects.search.time.7d') },
+    { value: '30d', label: t('projects.search.time.30d') }
+  ]
+
+  const sortOptions: SelectOption[] = [
+    { value: 'recent', label: t('projects.search.sort.recent'), description: t('projects.search.sort.recentDesc') },
+    { value: 'matches', label: t('projects.search.sort.matches'), description: t('projects.search.sort.matchesDesc') },
+    { value: 'relevance', label: t('projects.search.sort.relevance'), description: t('projects.search.sort.relevanceDesc') }
+  ]
+
+  const roleOptions: ReadonlyArray<{ value: ConversationSearchRoleFilter; label: string }> = [
+    { value: 'all', label: t('projects.search.role.all') },
+    { value: 'user', label: t('projects.search.role.user') },
+    { value: 'assistant', label: t('projects.search.role.assistant') }
+  ]
+
   const sessionOptions = useMemo<SelectOption[]>(() => {
-    const items: SelectOption[] = [{ value: '', label: `全部会话 (${scopeTasks.length})` }]
+    const items: SelectOption[] = [{ value: '', label: t('projects.search.allSessionsCount', { count: scopeTasks.length }) }]
     const capped = scopeTasks.slice(0, MAX_SESSION_FILTER_OPTIONS)
     let includesSelected = !selectedSessionId
     for (const task of capped) {
@@ -207,7 +218,7 @@ export function ProjectContentSearchResults({
       items.push({
         value: task.id,
         label: task.title || task.id,
-        ...(task.updatedAt ? { description: dateFormatter.format(task.updatedAt) } : {})
+        ...(task.updatedAt ? { description: formatDateTime(task.updatedAt, SHORT_DATE_TIME_OPTIONS, locale) } : {})
       })
     }
     if (!includesSelected && selectedSessionId) {
@@ -215,60 +226,60 @@ export function ProjectContentSearchResults({
       items.push({
         value: selectedSessionId,
         label: selectedTask?.title || selectedSessionId,
-        ...(selectedTask?.updatedAt ? { description: dateFormatter.format(selectedTask.updatedAt) } : {})
+        ...(selectedTask?.updatedAt ? { description: formatDateTime(selectedTask.updatedAt, SHORT_DATE_TIME_OPTIONS, locale) } : {})
       })
     }
     return items
-  }, [scopeTasks, selectedSessionId, tasksById])
+  }, [scopeTasks, selectedSessionId, tasksById, t, locale])
 
   const selectedSessionLabel = selectedSessionId
     ? (tasksById.get(selectedSessionId)?.title || selectedSessionId)
-    : '全部会话'
+    : t('projects.search.allSessions')
 
   const modeTags = [
-    matchMode === 'regex' ? '正则' : null,
+    matchMode === 'regex' ? t('projects.search.mode.regex') : null,
     caseMode === 'sensitive'
-      ? '区分大小写'
+      ? t('projects.search.mode.caseSensitive')
       : caseMode === 'smart'
-        ? (effectiveCaseSensitive ? '智能大小写（区分）' : '智能大小写')
+        ? (effectiveCaseSensitive ? t('projects.search.mode.smartCaseSensitive') : t('projects.search.mode.smartCase'))
         : null
   ].filter(Boolean)
 
   if (!ready) {
-    return <section className="work-content-search" aria-label="对话内容搜索结果">
+    return <section className="work-content-search" aria-label={t('projects.search.resultsAria')}>
       <div className="work-content-search__empty" role="status">
         <Icon name="search" size={28} />
-        <strong>等待引擎连接</strong>
-        <p>引擎就绪后即可检索「{scopeLabel}」中的历史对话内容。</p>
+        <strong>{t('projects.search.waitingEngine')}</strong>
+        <p>{t('projects.search.waitingEngineDesc', { scope: scopeLabel })}</p>
       </div>
     </section>
   }
 
-  return <section className="work-content-search" aria-label="对话内容搜索结果">
+  return <section className="work-content-search" aria-label={t('projects.search.resultsAria')}>
     <header className="work-content-search__header">
       <div className="work-content-search__heading">
-        <h2>对话内容搜索</h2>
+        <h2>{t('projects.search.heading')}</h2>
         <p className="work-content-search__meta">
-          <span>范围：{scopeLabel}</span>
+          <span>{t('projects.search.meta.scope', { scope: scopeLabel })}</span>
           <span>·</span>
-          <span>关键词：“{query}”</span>
+          <span>{t('projects.search.meta.query', { query })}</span>
           {modeTags.length > 0 && <><span>·</span><span>{modeTags.join(' / ')}</span></>}
-          {state.hits.length > 0 && <><span>·</span><span>命中 {state.hits.length} 个会话</span></>}
-          {fastLaneMatches.length > 0 && <><span>·</span><span>标题即时命中 {fastLaneMatches.length} 个</span></>}
-          {total > 0 && <><span>·</span><span>已扫描 {scanned}/{total}</span></>}
+          {state.hits.length > 0 && <><span>·</span><span>{t('projects.search.meta.hitSessions', { count: state.hits.length })}</span></>}
+          {fastLaneMatches.length > 0 && <><span>·</span><span>{t('projects.search.meta.titleFastHits', { count: fastLaneMatches.length })}</span></>}
+          {total > 0 && <><span>·</span><span>{t('projects.search.meta.scanned', { scanned, total })}</span></>}
         </p>
       </div>
       {state.status === 'scanning' && <button type="button" className="btn btn--ghost" onClick={state.cancel}>
-        停止扫描
+        {t('projects.search.stopScanning')}
       </button>}
     </header>
 
-    {showControls && <div className="work-content-search__toolbar" role="toolbar" aria-label="搜索筛选与排序">
+    {showControls && <div className="work-content-search__toolbar" role="toolbar" aria-label={t('projects.search.toolbarAria')}>
       <div className="work-content-search__filters">
         {onSelectSession && scopeTasks.length > 0 && (
           <Select
-            ariaLabel="按会话筛选"
-            title="按会话筛选"
+            ariaLabel={t('projects.search.filterBySession')}
+            title={t('projects.search.filterBySession')}
             value={selectedSessionId}
             triggerLabel={selectedSessionLabel}
             options={sessionOptions}
@@ -279,18 +290,18 @@ export function ProjectContentSearchResults({
         )}
         {onTimePresetChange && (
           <Select
-            ariaLabel="按时间范围筛选"
-            title="按时间范围筛选"
+            ariaLabel={t('projects.search.filterByTime')}
+            title={t('projects.search.filterByTime')}
             value={timePreset}
-            options={TIME_PRESET_OPTIONS}
+            options={timePresetOptions}
             onChange={value => { if (isTimePreset(value)) onTimePresetChange(value) }}
             width={140}
             className="work-content-search__select"
           />
         )}
         {onRoleFilterChange && (
-          <div className="work-content-search__role-group" role="group" aria-label="按角色筛选">
-            {ROLE_OPTIONS.map(option => (
+          <div className="work-content-search__role-group" role="group" aria-label={t('projects.search.filterByRole')}>
+            {roleOptions.map(option => (
               <button
                 key={option.value}
                 type="button"
@@ -304,16 +315,16 @@ export function ProjectContentSearchResults({
         )}
         {hasActiveFilter && onResetFilters && (
           <button type="button" className="work-content-search__reset" onClick={onResetFilters}>
-            重置筛选
+            {t('projects.search.resetFilters')}
           </button>
         )}
       </div>
       {onSortChange && (
         <Select
-          ariaLabel="结果排序"
-          title="结果排序"
+          ariaLabel={t('projects.search.sortResults')}
+          title={t('projects.search.sortResults')}
           value={sort}
-          options={SORT_OPTIONS}
+          options={sortOptions}
           onChange={value => { if (isSortMode(value)) onSortChange(value) }}
           width={210}
           align="end"
@@ -325,42 +336,44 @@ export function ProjectContentSearchResults({
     {(state.truncated || state.timedOut || state.incompleteSessions > 0) && <div className="work-content-search__notice" role="status">
       <Icon name="info" size={14} />
       <span>
-        {[
-          state.timedOut && '扫描已达单次时限，仅展示已扫描到的结果',
-          state.truncated && '结果已达本页上限',
-          state.incompleteSessions > 0 && `有 ${state.incompleteSessions} 个会话为压缩投影或部分读取，早期内容可能未完整覆盖`
-        ].filter(Boolean).join('；')}。
+        {t('projects.search.notice.summary', {
+          details: [
+            state.timedOut && t('projects.search.notice.timedOut'),
+            state.truncated && t('projects.search.notice.truncated'),
+            state.incompleteSessions > 0 && t('projects.search.notice.incomplete', { count: state.incompleteSessions })
+          ].filter(Boolean).join(t('projects.search.notice.separator'))
+        })}
       </span>
     </div>}
 
     {state.status === 'error' && state.error && <div className="work-content-search__empty" role="alert">
       <Icon name="warning" size={28} />
-      <strong>{state.validationError ? '正则表达式无效' : '搜索失败'}</strong>
+      <strong>{state.validationError ? t('projects.search.error.invalidRegex') : t('projects.search.error.failed')}</strong>
       <p><ErrorText message={state.error} /></p>
     </div>}
 
     {showScanningEmpty && <div className="work-content-search__scanning" role="status">
       <Icon name="search" size={28} />
-      <strong>搜索中…</strong>
-      <p>正在扫描「{scopeLabel}」的会话内容</p>
+      <strong>{t('projects.search.scanning')}</strong>
+      <p>{t('projects.search.scanningScope', { scope: scopeLabel })}</p>
       <div className="work-content-search__progress-bar" aria-hidden="true">
         <div className="work-content-search__progress-fill" style={{ width: `${progressPercent}%` }} />
       </div>
       <span className="work-content-search__progress-text">
-        {total > 0 ? `已扫描 ${scanned}/${total} 个会话` : '正在准备会话列表…'}
+        {total > 0 ? t('projects.search.scannedSessions', { scanned, total }) : t('projects.search.preparingSessions')}
       </span>
     </div>}
 
     {state.status === 'done' && state.hits.length === 0 && fastLaneMatches.length === 0 && <div className="work-content-search__empty" role="status">
       <Icon name="search" size={28} />
-      <strong>未找到匹配的对话内容</strong>
+      <strong>{t('projects.search.emptyTitle')}</strong>
       <p>
         {hasActiveFilter
-          ? `当前筛选条件下在「${scopeLabel}」中没有找到包含“${query}”的历史消息，可放宽筛选条件或更换关键词。`
-          : `在「${scopeLabel}」中没有找到包含“${query}”的历史消息，试试其他关键词或切换项目范围。`}
+          ? t('projects.search.emptyFiltered', { scope: scopeLabel, query })
+          : t('projects.search.emptyUnfiltered', { scope: scopeLabel, query })}
       </p>
       {hasActiveFilter && onResetFilters && (
-        <button type="button" className="btn btn--ghost" onClick={onResetFilters}>重置筛选</button>
+        <button type="button" className="btn btn--ghost" onClick={onResetFilters}>{t('projects.search.resetFilters')}</button>
       )}
     </div>}
 
@@ -368,12 +381,16 @@ export function ProjectContentSearchResults({
       onScroll={onScrollTopChange ? event => onScrollTopChange(event.currentTarget.scrollTop) : undefined}>
       {showScanningBanner && <div className="work-content-search__fast-status" role="status">
         <Icon name="search" size={14} />
-        <span>正在继续扫描历史对话正文{total > 0 ? `（已扫描 ${scanned}/${total}）` : '…'}</span>
+        <span>
+          {total > 0
+            ? t('projects.search.continuingScanProgress', { scanned, total })
+            : t('projects.search.continuingScan')}
+        </span>
       </div>}
-      {fastLaneMatches.length > 0 && <div className="work-content-search__fast-lane" aria-label="标题即时匹配">
+      {fastLaneMatches.length > 0 && <div className="work-content-search__fast-lane" aria-label={t('projects.search.fastLane.aria')}>
         <div className="work-content-search__fast-lane-head">
-          <span>标题 / 路径即时匹配</span>
-          <span>{fastLaneMatches.length} 个会话</span>
+          <span>{t('projects.search.fastLane.heading')}</span>
+          <span>{t('projects.search.fastLane.sessionCount', { count: fastLaneMatches.length })}</span>
         </div>
         <ul className="work-content-search__fast-lane-list">
           {fastLaneMatches.map(item => (
@@ -394,8 +411,10 @@ export function ProjectContentSearchResults({
                     <HighlightedInlineText text={item.task.workspacePath} ranges={item.matchRanges} />
                   </span>
                 )}
-                <span className="work-content-search__badge">{item.matchedField === 'title' ? '标题命中' : '路径命中'}</span>
-                {item.task.updatedAt ? <time dateTime={new Date(item.task.updatedAt).toISOString()}>{dateFormatter.format(item.task.updatedAt)}</time> : null}
+                <span className="work-content-search__badge">
+                  {item.matchedField === 'title' ? t('projects.search.fastLane.titleHit') : t('projects.search.fastLane.pathHit')}
+                </span>
+                {item.task.updatedAt ? <time dateTime={new Date(item.task.updatedAt).toISOString()}>{formatDateTime(item.task.updatedAt, SHORT_DATE_TIME_OPTIONS, locale)}</time> : null}
               </button>
             </li>
           ))}
@@ -403,7 +422,7 @@ export function ProjectContentSearchResults({
       </div>}
       {state.status === 'done' && state.hits.length === 0 && fastLaneMatches.length > 0 && (
         <p className="work-content-search__fast-lane-note" role="status">
-          历史消息正文中没有找到“{query}”，以上为当前范围内标题或路径匹配的会话。
+          {t('projects.search.fastLane.onlyNote', { query })}
         </p>
       )}
       {state.hits.length > 0 && <ul className="work-content-search__list">
@@ -411,7 +430,7 @@ export function ProjectContentSearchResults({
           const task = tasksById.get(hit.sessionId)
           const title = task?.title || hit.sessionTitle || hit.sessionId
           const matchCount = hit.totalMatches ?? hit.snippets.length
-          const badge = completenessLabel(hit.completeness)
+          const badge = completenessLabel(hit.completeness, t)
           const firstSnippet = hit.snippets[0]
           const matchedAt = hit.latestMatchedAt ?? firstSnippet?.createdAt ?? task?.updatedAt ?? hit.timestamp
           return <li key={`${hit.sessionId}:${hitIndex}`} className="work-content-search__group">
@@ -420,8 +439,12 @@ export function ProjectContentSearchResults({
               <Icon name="chat" size={15} />
               <span className="work-content-search__group-title">{title}</span>
               {badge && <span className="work-content-search__badge">{badge}</span>}
-              <span className="work-content-search__count">{matchCount} 处{hit.moreHitsInSession ? '+' : ''}</span>
-              {matchedAt ? <time dateTime={new Date(matchedAt).toISOString()}>{dateFormatter.format(matchedAt)}</time> : null}
+              <span className="work-content-search__count">
+                {hit.moreHitsInSession
+                  ? t('projects.search.matchCountMore', { count: matchCount })
+                  : t('projects.search.matchCount', { count: matchCount })}
+              </span>
+              {matchedAt ? <time dateTime={new Date(matchedAt).toISOString()}>{formatDateTime(matchedAt, SHORT_DATE_TIME_OPTIONS, locale)}</time> : null}
             </button>
             <ul className="work-content-search__snippets">
               {hit.snippets.map((snippet, snippetIndex) => {
@@ -430,7 +453,7 @@ export function ProjectContentSearchResults({
                   <button type="button" className="work-content-search__snippet"
                     onClick={() => onOpenTask(hit.sessionId, buildRevealTarget(hit, snippet, { query, matchMode, caseMode }))}>
                     <span className="work-content-search__role" data-role={role}>
-                      {role === 'user' ? '用户' : '助手'}
+                      {role === 'user' ? t('projects.search.role.user') : t('projects.search.role.assistant')}
                     </span>
                     <HighlightedSnippet snippet={snippet} />
                   </button>
@@ -442,7 +465,7 @@ export function ProjectContentSearchResults({
       </ul>}
       {state.hasMore && <button type="button" className="work-project-detail__more"
         disabled={state.status === 'scanning'} onClick={state.loadMore}>
-        {state.status === 'scanning' ? '正在继续扫描…' : '继续扫描更多会话'}
+        {state.status === 'scanning' ? t('projects.search.loadingMore') : t('projects.search.loadMore')}
       </button>}
     </div>}
   </section>

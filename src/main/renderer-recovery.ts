@@ -67,6 +67,14 @@ type UnresponsiveRecoveryDialogOptions = {
   noLink: boolean
 }
 
+export interface UnresponsiveRecoveryDialogCopy {
+  title: string
+  message: string
+  detail: string
+  keepWaiting: string
+  reload: string
+}
+
 /**
  * Keep the unresponsive prompt independent from the hung BrowserWindow. The
  * native dialog must be able to receive a click even while its former owner is
@@ -74,14 +82,15 @@ type UnresponsiveRecoveryDialogOptions = {
  */
 export async function showUnresponsiveRecoveryDialog(
   showMessageBox: (options: UnresponsiveRecoveryDialogOptions) => Promise<{ response: number }>,
-  onReload: () => void
+  onReload: () => void,
+  copy?: UnresponsiveRecoveryDialogCopy
 ): Promise<void> {
   const { response } = await showMessageBox({
     type: 'warning',
-    title: 'Aether 页面暂时无响应',
-    message: '界面长时间未响应，可能正在处理高分辨率大图或繁重渲染。',
-    detail: '可以选择继续等待，或立即重新加载界面恢复操作（后台任务会继续运行）。',
-    buttons: ['继续等待', '重新加载界面'],
+    title: copy?.title ?? 'Aether 页面暂时无响应',
+    message: copy?.message ?? '界面长时间未响应，可能正在处理高分辨率大图或繁重渲染。',
+    detail: copy?.detail ?? '可以选择继续等待，或立即重新加载界面恢复操作（后台任务会继续运行）。',
+    buttons: [copy?.keepWaiting ?? '继续等待', copy?.reload ?? '重新加载界面'],
     defaultId: 0,
     cancelId: 0,
     noLink: true

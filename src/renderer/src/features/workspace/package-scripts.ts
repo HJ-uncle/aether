@@ -1,3 +1,5 @@
+import { t } from '@renderer/core/i18n'
+
 export type PackageManager = 'pnpm' | 'yarn' | 'bun' | 'npm'
 
 export interface PackageScriptRange {
@@ -277,7 +279,7 @@ export function buildPackageScriptHoverMarkdown(
 ): { value: string; isTrusted: { enabledCommands: string[] } } {
   const encodedArgs = encodeURIComponent(JSON.stringify([entry.name]))
   return {
-    value: `[运行脚本](command:${commandId}?${encodedArgs})`,
+    value: `[${t('workspace.packageScripts.runScript')}](command:${commandId}?${encodedArgs})`,
     isTrusted: { enabledCommands: [commandId] }
   }
 }

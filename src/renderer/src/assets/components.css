@@ -8820,10 +8820,11 @@ select.field__input {
   color: var(--fg-faint);
   pointer-events: none;
 }
+:root .git-panel__history-filter .git-panel__history-search > input.ui-input.ui-input--compact,
 .git-panel__history-search input {
   width: 100%;
   min-width: 0;
-  padding: 3px 22px 3px 22px;
+  padding: 3px 22px 3px 28px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--bg-input);

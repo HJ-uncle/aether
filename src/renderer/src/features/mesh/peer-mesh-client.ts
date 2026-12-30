@@ -1,5 +1,6 @@
 import { abortStream, onStreamEvent, requestOrThrow, startStream } from '@renderer/core/engine/client'
 import { getEngineStorageKey } from '@renderer/core/engine/source'
+import { t } from '@renderer/core/i18n'
 import { toast } from '@renderer/core/toast'
 import type {
   CatalogDiffSummary,
@@ -65,7 +66,7 @@ async function meshApi<T>(
     timeoutMs
   })
   if (data === null || data === undefined) {
-    throw new Error('引擎未返回设备协同数据，请确认已重启加载新版引擎')
+    throw new Error(t('mesh.client.emptyResponse'))
   }
   return data
 }
@@ -276,7 +277,7 @@ export async function syncSessionsWithPeer(
           overwroteExisting: Boolean(item.overwroteExisting),
           workspacePlan: {
             kind: item.workspaceMode === 'none' ? 'skip' : 'materialize',
-            reason: item.workspaceMode === 'none' ? '仅同步会话上下文' : '已按所选模式同步工作区',
+            reason: item.workspaceMode === 'none' ? t('mesh.client.syncReasonContextOnly') : t('mesh.client.syncReasonWorkspace'),
             targetPath: item.workspacePath ?? null,
             willOverwriteFiles: item.workspaceMode !== 'none',
             fileCount: item.restoredWorkspaceFiles ?? 0,
@@ -302,15 +303,15 @@ export async function syncSessionsWithPeer(
       const item = okItems[0]
       const snap = snapshots.get(item.sessionId)
       if (snap) {
-        toast.success(`已拉取会话（${formatBundleBytes(item.transferredBytes)}）`, {
+        toast.success(t('mesh.client.pulledSession', { size: formatBundleBytes(item.transferredBytes) }), {
           action: {
-            label: '撤回',
+            label: t('mesh.client.undo'),
             onClick: () => {
               void rollbackImportedSessionInClient(source, item.txId!, snap, {
                 onOpen: options.onOpenSession
               }).then(
-                () => toast.info('已撤回本次同步覆盖'),
-                (err) => toast.error(`撤回失败：${err instanceof Error ? err.message : String(err)}`)
+                () => toast.info(t('mesh.client.undoSuccess')),
+                (err) => toast.error(t('mesh.client.undoFailed', { error: err instanceof Error ? err.message : String(err) }))
               )
             }
           }

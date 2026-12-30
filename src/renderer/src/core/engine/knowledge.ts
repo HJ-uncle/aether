@@ -1,13 +1,16 @@
 import { requestOrThrow, upload } from './client'
 import { getEngineStorageKey } from './source'
+import { t } from '../i18n'
 
 export const MAX_KNOWLEDGE_DOCUMENT_BYTES = 1024 * 1024
 export const MAX_KNOWLEDGE_UPLOAD_BYTES = 2 * 1024 * 1024
+/** @deprecated Prefer getKnowledgeSupportedFormats() for reactive locale updates. Retained for KnowledgeSettingsView.tsx outside core/. */
 export const KNOWLEDGE_SUPPORTED_FORMATS = '文本/代码：.txt .md .markdown .json .html .htm .xml .svg .csv .ts .tsx .js .jsx .py .go .java .c .cpp .h .hpp .rs .css .scss .less .sh .yaml .yml .toml .ini .lock .log；表格：.xlsx .xls；文档：.docx .doc；PDF：.pdf（扫描件按 OCR 处理）；图片 OCR：.png .jpg .jpeg .gif .webp .bmp .tiff。'
+export function getKnowledgeSupportedFormats(): string { return t('core.knowledge.supportedFormats') }
 export function knowledgeDocumentByteLength(value: string): number { return new Blob([value]).size }
 export function validateKnowledgeDocumentText(value: string): void {
-  if (!value.trim()) throw new Error('文档正文不能为空')
-  if (knowledgeDocumentByteLength(value) > MAX_KNOWLEDGE_DOCUMENT_BYTES) throw new Error('文档正文不能超过 1 MiB')
+  if (!value.trim()) throw new Error(t('core.knowledge.emptyBody'))
+  if (knowledgeDocumentByteLength(value) > MAX_KNOWLEDGE_DOCUMENT_BYTES) throw new Error(t('core.knowledge.bodyTooLarge'))
 }
 export function isKnowledgeSourceCurrent(requestSource: number, currentSource: number): boolean { return requestSource === currentSource }
 
@@ -86,7 +89,7 @@ export async function uploadKnowledgeFile(file: File, knowledgeBaseId?: string):
     path: '/knowledge/documents', fileName: file.name, type: file.type || 'application/octet-stream',
     data: new Uint8Array(await file.arrayBuffer()), fields: knowledgeBaseId ? { knowledgeBaseId } : undefined
   })
-  if (!result.ok) throw new Error(result.message || `请求失败（code ${result.code}）`)
+  if (!result.ok) throw new Error(result.message || t('core.common.requestFailedCode', { code: result.code }))
   return result.data as KnowledgeDocument
 }
 export function listKnowledgeFormats(): Promise<{ extensions: string[]; description: string }> {

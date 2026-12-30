@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { requestOrThrow } from '@renderer/core/engine/client'
 import { getEngineSource, getExpectedEngine } from '@renderer/core/engine/source'
+import { t } from '@renderer/core/i18n'
 import { toast } from '@renderer/core/toast'
 
 interface ExecutionSettings {
@@ -63,19 +64,19 @@ function useExecutionField(source: number, ready: boolean, initial: { settings?:
       if (update) {
         const result = await requestOrThrow<{ updated: boolean }>({ method: 'PUT', path: '/settings', expectedEngine, body: update })
         if (!current()) return false
-        if ('GOVERNANCE_MODE' in update && result?.updated !== true) throw new Error('引擎未确认保存，请重新读取设置。')
+        if ('GOVERNANCE_MODE' in update && result?.updated !== true) throw new Error(t('models.execution.error.notConfirmed'))
       }
       const value = await read(expectedEngine)
       if (!current()) return false
       setConfirmed(value)
       if (!update) return true
       if ('GOVERNANCE_MODE' in update) {
-        if (value.GOVERNANCE_MODE !== update.GOVERNANCE_MODE) throw new Error('引擎返回的循环保护模式与选择不一致，请重新读取设置。')
-        toast.success('智能循环保护已保存，将从下一次任务生效')
+        if (value.GOVERNANCE_MODE !== update.GOVERNANCE_MODE) throw new Error(t('models.execution.error.governanceMismatch'))
+        toast.success(t('models.execution.toast.governanceSaved'))
       } else {
         const limit = update.SUBAGENT_CONCURRENCY_LIMIT
-        if (value.subagentConcurrency?.effectiveLimit !== limit) throw new Error('引擎尚未应用此数量，请刷新后重试。')
-        toast.success(`已生效 · 每个主会话最多同时运行 ${limit} 个子代理`)
+        if (value.subagentConcurrency?.effectiveLimit !== limit) throw new Error(t('models.execution.error.concurrencyMismatch'))
+        toast.success(t('models.execution.toast.concurrencySaved', { limit }))
       }
       return true
     } catch (reason) {

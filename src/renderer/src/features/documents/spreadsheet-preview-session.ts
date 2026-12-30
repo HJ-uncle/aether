@@ -1,3 +1,4 @@
+import { t } from '@renderer/core/i18n'
 import { DOCUMENT_LIMITS, previewErrorMessage } from './document-kind'
 import type { SheetChart } from './spreadsheet-charts'
 import { SHEET_RANGE_CELL_LIMIT, type SheetLayout, type SheetPage, type SheetSearchResult, type SheetSummary, type SpreadsheetRequest, type SpreadsheetResponse } from './spreadsheet-preview-contract'
@@ -61,7 +62,7 @@ export class SpreadsheetPreviewSession {
   private pendingSearches = new Map<number, { request: SearchRequest; resolve: (result: SheetSearchResult) => void; reject: (error: Error) => void }>()
 
   constructor(private target: PreviewWorker, data: ArrayBuffer) {
-    this.timer = setTimeout(() => this.fail('工作簿解析超时，原文件已保留。'), DOCUMENT_LIMITS.parseTimeoutMs)
+    this.timer = setTimeout(() => this.fail(t('documents.sheet.timeout')), DOCUMENT_LIMITS.parseTimeoutMs)
     this.target.onmessage = (event: MessageEvent<SpreadsheetResponse>) => {
       if (this.closed || this.failed) return
       if (event.data.kind === 'loaded') {
@@ -70,7 +71,7 @@ export class SpreadsheetPreviewSession {
         this.sheets = event.data.sheets
         this.layouts = event.data.layouts || []
         this.charts = event.data.charts || this.sheets.map(() => [])
-        if (!this.sheets.length) { this.fail('工作簿中没有可预览的工作表。'); return }
+        if (!this.sheets.length) { this.fail(t('documents.sheet.noSheets')); return }
         if (this.request) this.target.postMessage(this.request)
         for (const request of this.pendingPages.values()) this.target.postMessage(request)
         for (const pending of this.pendingSearches.values()) this.target.postMessage(pending.request)
@@ -138,7 +139,7 @@ export class SpreadsheetPreviewSession {
       }
       this.notify()
     }
-    this.target.onerror = () => this.fail('工作簿解析失败，请重试。')
+    this.target.onerror = () => this.fail(t('documents.sheet.parseFailed'))
     this.target.postMessage({ kind: 'load', data } satisfies SpreadsheetRequest, [data])
   }
 

@@ -14,6 +14,7 @@ import { generateMainImageThumbnail, MAX_THUMBNAIL_OUTPUT_BYTES } from '../image
 import { MAX_FINAL_RESULT_ASSET_BYTES } from '../../shared/final-result'
 import { RESULT_IMAGE_UNAVAILABLE_MESSAGE } from '../../shared/ipc'
 import type { EngineRequestInput, EngineRequestResult, EngineResultImageInput, EngineUploadInput, ImageThumbnailResult } from '../../shared/ipc'
+import { tMain } from '../i18n'
 
 async function untilAborted<T>(pending: Promise<T>, signal: AbortSignal): Promise<T> {
   if (signal.aborted) throw signal.reason
@@ -138,7 +139,7 @@ export async function executeEngineRequest<T = unknown>(
   const invalidPath = remoteWorkspacePathError(snapshot.mode, input.method, input.path, input.body)
   if (invalidPath) return { ok: false, code: 409, message: invalidPath, data: null, localFailure: 'invalid_path' }
   const baseUrl = host.baseUrl
-  if (!baseUrl) return { ok: false, code: -1, message: '引擎未就绪', data: null }
+  if (!baseUrl) return { ok: false, code: -1, message: tMain('engine.notReady'), data: null }
   const path = normalizeEnginePath(input.path)
   const url = `${baseUrl}${path}${buildQuery(input.query)}`
   const managementSignal = managementRequestSignal(input, host.requestSignal)
@@ -456,7 +457,7 @@ export async function engineUpload<T = unknown>(input: EngineUploadInput, cancel
   const unsupported = engineTargetError(snapshot, expectedEngine) ?? remoteRequestError(snapshot.mode, 'POST', input.path)
   if (unsupported) return { ok: false, code: 409, message: unsupported, data: null }
   const baseUrl = engineHost.baseUrl
-  if (!baseUrl) return { ok: false, code: -1, message: '引擎未就绪', data: null }
+  if (!baseUrl) return { ok: false, code: -1, message: tMain('engine.notReady'), data: null }
   if (!(input.data instanceof Uint8Array) || (!input.data.byteLength && input.path !== '/attachments')) return { ok: false, code: 400, message: '上传文件为空', data: null }
   if (!input.fileName.trim() || input.fileName.includes('\\') || input.fileName.includes('/')) return { ok: false, code: 400, message: '文件名无效', data: null }
   const path = normalizeEnginePath(input.path)

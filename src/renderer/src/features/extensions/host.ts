@@ -7,12 +7,13 @@ import { ExtensionServices } from './services'
 import type { ExtensionContext, ExtensionRegistration } from './types'
 import { extensionHostContext, publishExtensionEvent, registerExtensionCommands } from './interactions'
 import { subscribeFileMutations } from '@renderer/core/workspace/file-mutation-events'
+import { t } from '@renderer/core/i18n'
 
 export async function invokeExtensionTool(registration: ExtensionRegistration, tool: string, args: Record<string, unknown>, context?: ExtensionContext): Promise<PluginInvocation> {
-  if (!extensionRegistry.has(registration.identity) || registration.identity.source !== getEngineSource() || !isEngineReady()) throw new Error('插件已卸载或引擎连接已变化。')
-  if (!registration.application?.manifest.tools.some(item => item.name === tool)) throw new Error('插件工具不存在。')
+  if (!extensionRegistry.has(registration.identity) || registration.identity.source !== getEngineSource() || !isEngineReady()) throw new Error(t('extensions.host.unloadedOrSourceChanged'))
+  if (!registration.application?.manifest.tools.some(item => item.name === tool)) throw new Error(t('extensions.host.toolNotFound'))
   const output = await invokePluginApplication(registration.application, tool, args, context?.sessionId, context ? extensionHostContext(context) : undefined)
-  if (!extensionRegistry.has(registration.identity) || registration.identity.source !== getEngineSource()) throw new Error('插件版本已变化，此结果已失效。')
+  if (!extensionRegistry.has(registration.identity) || registration.identity.source !== getEngineSource()) throw new Error(t('extensions.host.versionChangedResultStale'))
   return output
 }
 export const extensionServices = new ExtensionServices(invokeExtensionTool)

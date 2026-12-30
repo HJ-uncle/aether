@@ -1,5 +1,6 @@
 import { useEffect, useRef, useSyncExternalStore, type JSX } from 'react'
 import { Icon } from '@renderer/ui/icons'
+import { useT } from '@renderer/core/i18n'
 import { useMotionPresence, useMotionValue } from '@renderer/ui/MotionPresence'
 import { OverlayScope, useOverlay } from '@renderer/ui/overlay'
 import { getActiveJitConsent, resolveActiveJitConsent, subscribeJitConsent } from './jit-consent'
@@ -10,6 +11,7 @@ import { getActiveJitConsent, resolveActiveJitConsent, subscribeJitConsent } fro
  * never forge, obscure, or clickjack consent prompts.
  */
 export function JitConsentHost(): JSX.Element | null {
+  const t = useT()
   const activeRequest = useSyncExternalStore(subscribeJitConsent, getActiveJitConsent)
   const request = useMotionValue(activeRequest)
   const motion = useMotionPresence(Boolean(activeRequest))
@@ -60,8 +62,8 @@ export function JitConsentHost(): JSX.Element | null {
             <Icon name="shield" size={18} />
           </span>
           <div>
-            <h2 id="jit-consent-title">「{request.pluginName}」请求权限</h2>
-            <p className="jit-consent__subtitle">插件在运行当前操作时需要使用以下平台能力</p>
+            <h2 id="jit-consent-title">{t('extensions.jit.title', { name: request.pluginName })}</h2>
+            <p className="jit-consent__subtitle">{t('extensions.jit.subtitle')}</p>
           </div>
         </header>
 
@@ -73,11 +75,11 @@ export function JitConsentHost(): JSX.Element | null {
           <p>{request.capabilitySummary}</p>
           {highRisk ? (
             <p className="jit-consent__warning">
-              此权限涉及数据写入、外部调用或模型费用，请确认你信任此插件并预期执行该操作。
+              {t('extensions.jit.highRiskWarning')}
             </p>
           ) : null}
           {request.reexecutesTool ? (
-            <p className="jit-consent__note">授权后将重新运行刚才中断的插件工具。</p>
+            <p className="jit-consent__note">{t('extensions.jit.reexecuteNote')}</p>
           ) : null}
         </div>
 
@@ -87,7 +89,7 @@ export function JitConsentHost(): JSX.Element | null {
             className="btn btn--ghost"
             onClick={() => resolveActiveJitConsent(request.id, 'deny')}
           >
-            拒绝
+            {t('extensions.jit.deny')}
           </button>
           <div className="jit-consent__allow-group">
             <button
@@ -95,7 +97,7 @@ export function JitConsentHost(): JSX.Element | null {
               className="btn"
               onClick={() => resolveActiveJitConsent(request.id, 'always')}
             >
-              {request.reexecutesTool ? '始终允许并重跑' : '始终允许'}
+              {request.reexecutesTool ? t('extensions.jit.alwaysAllowAndRerun') : t('extensions.jit.alwaysAllow')}
             </button>
             {canSessionGrant ? (
               <button
@@ -104,7 +106,7 @@ export function JitConsentHost(): JSX.Element | null {
                 className="btn btn--primary"
                 onClick={() => resolveActiveJitConsent(request.id, 'session')}
               >
-                {request.reexecutesTool ? '本次会话允许并重跑' : '仅本次会话允许'}
+                {request.reexecutesTool ? t('extensions.jit.sessionAllowAndRerun') : t('extensions.jit.sessionAllowOnly')}
               </button>
             ) : (
               <button
@@ -113,7 +115,7 @@ export function JitConsentHost(): JSX.Element | null {
                 className="btn btn--primary"
                 onClick={() => resolveActiveJitConsent(request.id, 'always')}
               >
-                允许并继续
+                {t('extensions.jit.allowAndContinue')}
               </button>
             )}
           </div>

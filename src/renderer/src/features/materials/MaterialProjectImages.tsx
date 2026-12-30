@@ -1,8 +1,9 @@
 import { ErrorText } from '@renderer/ui/ErrorText'
+import { t, useT } from '@renderer/core/i18n'
 import { useEffect, useMemo, useState, useSyncExternalStore, type JSX } from 'react'
 import type { FinalResult, FinalResultItem } from '@shared/final-result'
 import { isImageReferenceMime } from '@shared/model-kind'
-import { MATERIAL_KINDS, MATERIAL_MAX_FILE_BYTES, type MaterialCard, type MaterialMedia, type MaterialOrigin } from '@shared/project-material-contract'
+import { MATERIAL_MAX_FILE_BYTES, type MaterialCard, type MaterialMedia, type MaterialOrigin } from '@shared/project-material-contract'
 import { captureSessionFileTarget, listSessionReferenceFiles, readFile } from '@renderer/core/workspace/fs-client'
 import { Dialog } from '@renderer/ui/Dialog'
 import { Icon } from '@renderer/ui/icons'
@@ -11,7 +12,7 @@ import type { CanvasImage, CanvasNode } from '../canvas/canvas-board'
 import { useSessionCanvas } from '../canvas/CanvasSessionProvider'
 import { sessionWorkspacePathKey } from '../workspace/workspace-history'
 import { MaterialThumbnail } from './MaterialPreview'
-import { materialError, verifyMaterialTarget, type MaterialTarget } from './material-ui-scope'
+import { materialError, materialKindLabel, verifyMaterialTarget, type MaterialTarget } from './material-ui-scope'
 import type { MaterialScope } from './material-store'
 
 const EMPTY_NODES: readonly CanvasNode[] = []
@@ -23,19 +24,19 @@ const imageMime = (path: string): string | undefined => /\.png$/i.test(path) ? '
 async function readProjectImage(scope: MaterialScope, target: MaterialTarget, path: string): Promise<File> {
   await verifyMaterialTarget(target, scope)
   const mime = imageMime(path), fileTarget = await captureSessionFileTarget(scope.sessionId)
-  if (!mime || fileTarget.source !== target.source || fileTarget.bindingEpoch !== scope.bindingEpoch || sessionWorkspacePathKey(fileTarget.root) !== sessionWorkspacePathKey(scope.root)) throw new Error('所选图片不在当前项目绑定中。')
+  if (!mime || fileTarget.source !== target.source || fileTarget.bindingEpoch !== scope.bindingEpoch || sessionWorkspacePathKey(fileTarget.root) !== sessionWorkspacePathKey(scope.root)) throw new Error(t('materials.picker.notInProjectBinding'))
   const file = await readFile(path, fileTarget)
   await verifyMaterialTarget(target, scope)
-  if (!file.isBinary || file.truncated || file.tooLarge || !Number.isSafeInteger(file.size) || file.size <= 0 || file.size > MATERIAL_MAX_FILE_BYTES) throw new Error('图片为空、超出读取上限或内容不完整。请从本地选择完整原件。')
+  if (!file.isBinary || file.truncated || file.tooLarge || !Number.isSafeInteger(file.size) || file.size <= 0 || file.size > MATERIAL_MAX_FILE_BYTES) throw new Error(t('materials.picker.fileUnreadable'))
   let bytes = file.bytes
   if (!bytes && file.base64 && file.base64.length === Math.ceil(file.size / 3) * 4) bytes = Uint8Array.from(atob(file.base64), char => char.charCodeAt(0)).buffer
-  if (!bytes || bytes.byteLength !== file.size) throw new Error('项目图片内容不完整。')
-  return new File([bytes], path.split(/[\\/]/).at(-1) || '参考图', { type: mime })
+  if (!bytes || bytes.byteLength !== file.size) throw new Error(t('materials.picker.fileIncomplete'))
+  return new File([bytes], path.split(/[\\/]/).at(-1) || t('materials.common.referenceImage'), { type: mime })
 }
 
 async function readCanvasImage(scope: MaterialScope, target: MaterialTarget, result: FinalResult, item: FinalResultItem, prompt?: string): Promise<{ file: File; origin: MaterialOrigin }> {
-  if (result.sessionId !== scope.sessionId || !result.items.includes(item) || item.kind !== 'image') throw new Error('这张图片不属于当前会话的输出。')
-  if (!isImageReferenceMime(item.mimeType) || item.size > MATERIAL_MAX_FILE_BYTES) throw new Error('素材仅支持不超过 20 MiB 的 PNG、JPEG 或 WebP 原图。')
+  if (result.sessionId !== scope.sessionId || !result.items.includes(item) || item.kind !== 'image') throw new Error(t('materials.common.notCurrentSessionOutput'))
+  if (!isImageReferenceMime(item.mimeType) || item.size > MATERIAL_MAX_FILE_BYTES) throw new Error(t('materials.common.unsupportedImageFormat'))
   await verifyMaterialTarget(target, scope)
   const asset = await readFinalResultAsset(result, item, target.source)
   await verifyMaterialTarget(target, scope)
@@ -58,6 +59,7 @@ function CanvasAssetTile({ candidate, disabled, onPick }: {
   disabled: boolean
   onPick: () => void
 }): JSX.Element {
+  const t = useT()
   const thumb = useFinalResultThumbnail(candidate.result, candidate.item, true)
   return (
     <button type="button" className="material-asset-card" disabled={disabled} onClick={onPick} title={candidate.title}>
@@ -66,7 +68,7 @@ function CanvasAssetTile({ candidate, disabled, onPick }: {
       </span>
       <span className="material-asset-card__meta">
         <strong>{candidate.title}</strong>
-        <small>{candidate.prompt ? candidate.prompt.slice(0, 36) : '画布输出图'}</small>
+        <small>{candidate.prompt ? candidate.prompt.slice(0, 36) : t('materials.picker.canvasOutputFallback')}</small>
       </span>
     </button>
   )
@@ -85,6 +87,7 @@ export function MaterialAssetPickerDialog({ open, scope, target, cards, existing
   onReuse: (media: MaterialMedia) => void
   onFile: (getFile: () => Promise<{ file: File; origin?: MaterialOrigin }>) => void
 }): JSX.Element | null {
+  const t = useT()
   const canvas = useSessionCanvas(open)
   const board = canvas?.board ?? null
   const nodes = useSyncExternalStore(
@@ -153,7 +156,7 @@ export function MaterialAssetPickerDialog({ open, scope, target, cards, existing
     .flatMap(card => card.images.map(image => ({
       key: `${card.id}/${image.id}`,
       cardName: card.name,
-      kindLabel: MATERIAL_KINDS[card.kind],
+      kindLabel: materialKindLabel(card.kind),
       caption: image.label || image.name,
       alreadyAdded: existingSha256s.has(image.sha256),
       image
@@ -165,25 +168,25 @@ export function MaterialAssetPickerDialog({ open, scope, target, cards, existing
   const loadingFiles = tab === 'files' && !paths && !error
 
   return (
-    <Dialog title="从资产添加" width={640} open onClose={onClose} className="material-asset-dialog">
+    <Dialog title={t('materials.common.addFromAssets')} width={640} open onClose={onClose} className="material-asset-dialog">
       <div className="material-asset-picker">
-        <div className="material-asset-tabs" role="tablist" aria-label="资产来源">
+        <div className="material-asset-tabs" role="tablist" aria-label={t('materials.picker.sourceTabsAria')}>
           <button type="button" role="tab" aria-selected={tab === 'canvas'} className={`material-kind-tab${tab === 'canvas' ? ' is-active' : ''}`} onClick={() => { setTab('canvas'); setError('') }}>
-            当前画布 <span>{canvasItems.length}</span>
+            {t('materials.picker.tabCanvas')} <span>{canvasItems.length}</span>
           </button>
           <button type="button" role="tab" aria-selected={tab === 'library'} className={`material-kind-tab${tab === 'library' ? ' is-active' : ''}`} onClick={() => { setTab('library'); setError('') }}>
-            素材库图片 <span>{cards.filter(c => !c.archived).reduce((sum, c) => sum + c.images.length, 0)}</span>
+            {t('materials.picker.tabLibrary')} <span>{cards.filter(c => !c.archived).reduce((sum, c) => sum + c.images.length, 0)}</span>
           </button>
           <button type="button" role="tab" aria-selected={tab === 'files'} className={`material-kind-tab${tab === 'files' ? ' is-active' : ''}`} onClick={() => { setTab('files'); setError('') }}>
-            {scope.isDefault ? '工作区图片' : '项目图片'}
+            {scope.isDefault ? t('materials.picker.tabWorkspaceFiles') : t('materials.picker.tabProjectFiles')}
           </button>
         </div>
 
         <input
           type="search"
           className="material-input"
-          aria-label="筛选资产图片"
-          placeholder={tab === 'canvas' ? '按文件名或提示词筛选画布输出图' : tab === 'library' ? '按素材名称或类型筛选' : '按路径筛选工作区图片'}
+          aria-label={t('materials.picker.filterAria')}
+          placeholder={tab === 'canvas' ? t('materials.picker.filterCanvasPlaceholder') : tab === 'library' ? t('materials.picker.filterLibraryPlaceholder') : t('materials.picker.filterFilesPlaceholder')}
           value={query}
           onChange={e => setQuery(e.target.value)}
         />
@@ -208,8 +211,8 @@ export function MaterialAssetPickerDialog({ open, scope, target, cards, existing
               </div>
             ) : (
               <div className="material-empty-card">
-                <strong>当前画布暂无可选输出图</strong>
-                <span>在当前会话的 AI 画布生成图片后，可在这里一键添加为素材参考图。</span>
+                <strong>{t('materials.picker.canvasEmptyTitle')}</strong>
+                <span>{t('materials.picker.canvasEmptyDesc')}</span>
               </div>
             )
           )}
@@ -223,7 +226,7 @@ export function MaterialAssetPickerDialog({ open, scope, target, cards, existing
                     type="button"
                     className="material-asset-card"
                     disabled={disabled || item.alreadyAdded}
-                    title={item.alreadyAdded ? '这张图已经在当前素材卡中' : `${item.cardName} · ${item.caption}`}
+                    title={item.alreadyAdded ? t('materials.picker.alreadyAddedTitle') : `${item.cardName} · ${item.caption}`}
                     onClick={() => {
                       onReuse(item.image)
                       onClose()
@@ -232,22 +235,22 @@ export function MaterialAssetPickerDialog({ open, scope, target, cards, existing
                     <MaterialThumbnail scope={scope} target={target} media={item.image} className="material-asset-card__thumb" />
                     <span className="material-asset-card__meta">
                       <strong>{item.cardName}</strong>
-                      <small>{item.alreadyAdded ? '已在当前卡中' : `${item.kindLabel} · ${item.caption}`}</small>
+                      <small>{item.alreadyAdded ? t('materials.picker.alreadyAddedBadge') : `${item.kindLabel} · ${item.caption}`}</small>
                     </span>
                   </button>
                 ))}
               </div>
             ) : (
               <div className="material-empty-card">
-                <strong>素材库暂无可复用的图片</strong>
-                <span>可以先从本地或当前画布添加图片。</span>
+                <strong>{t('materials.picker.libraryEmptyTitle')}</strong>
+                <span>{t('materials.picker.libraryEmptyDesc')}</span>
               </div>
             )
           )}
 
           {tab === 'files' && (
             loadingFiles ? (
-              <div className="material-empty-card" role="status">正在读取工作区图片列表…</div>
+              <div className="material-empty-card" role="status">{t('materials.picker.loadingFiles')}</div>
             ) : filteredFiles.length ? (
               <div className="material-asset-file-list">
                 {filteredFiles.map(path => (
@@ -268,8 +271,8 @@ export function MaterialAssetPickerDialog({ open, scope, target, cards, existing
               </div>
             ) : (
               <div className="material-empty-card">
-                <strong>没有匹配的工作区图片</strong>
-                <span>仅展示当前工作区内的 PNG、JPEG 或 WebP 图片。</span>
+                <strong>{t('materials.picker.filesEmptyTitle')}</strong>
+                <span>{t('materials.picker.filesEmptyDesc')}</span>
               </div>
             )
           )}

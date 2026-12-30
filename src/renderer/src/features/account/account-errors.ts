@@ -1,5 +1,7 @@
+import { t } from '@renderer/core/i18n'
+
 /** Electron's IPC wrapper is transport detail, not an instruction the user can act on. */
-export function accountErrorMessage(cause: unknown, fallback = '操作失败，请重试。'): string {
+export function accountErrorMessage(cause: unknown, fallback = t('account.error.defaultFallback')): string {
   let message = cause instanceof Error ? cause.message : typeof cause === 'string' ? cause : ''
   let previous: string
   do {

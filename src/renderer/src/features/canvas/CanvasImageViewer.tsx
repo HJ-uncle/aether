@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type J
 import type { FinalResult, FinalResultItem, ImageAssetLocator } from '@shared/final-result'
 import { ActionMenu, type ActionMenuItem } from '@renderer/ui/ActionMenu'
 import { Icon } from '@renderer/ui/icons'
+import { useT } from '@renderer/core/i18n'
 import { useFinalAssetUrl, useFinalResultAsset, useFinalResultThumbnail } from '../artifacts/useFinalResultAsset'
 import { ImageViewerDialog } from '../conversation/shared/ImageViewerDialog'
 import {
@@ -98,6 +99,7 @@ function Original({
   onBranch?: (id: string) => void
   onClose: () => void
 }): JSX.Element {
+  const t = useT()
   const node = trail[index],
     item = node.item
   const { asset, error, current, retry } = useFinalResultAsset(node.result, item, true),
@@ -106,7 +108,7 @@ function Original({
   const items: ActionMenuItem[] = []
   for (const direction of ['previous', 'next'] as const) {
     if (!neighbors || neighbors[direction].length < 2) continue
-    const prefix = direction === 'previous' ? '来源' : '派生'
+    const prefix = direction === 'previous' ? t('canvas.viewer.source') : t('canvas.viewer.derived')
     for (const [offset, neighbor] of neighbors[direction].entries()) {
       const original = neighbor.result.items[0],
         prompt = (original.imageFrame?.prompt ?? neighbor.legacyPrompt)
@@ -166,13 +168,13 @@ function Original({
         items.length ? (
           <span className="canvas-viewer-related">
             <ActionMenu
-              label="关联图片"
+              label={t('canvas.viewer.relatedImages')}
               items={items}
               panelClassName="canvas-viewer-related__menu"
               icon={
                 <>
                   <Icon name="source-branch" size={14} />
-                  <span>关联图片</span>
+                  <span>{t('canvas.viewer.relatedImages')}</span>
                   <Icon name="chevron-down" size={11} />
                 </>
               }

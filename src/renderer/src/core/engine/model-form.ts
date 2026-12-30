@@ -30,6 +30,7 @@ import {
 } from '../../../../shared/model-kind'
 import { imageHeaderLimit, requestHeaderName, requestHeaderValue } from './model-request-headers'
 import { readMediaResolutionDraft, type MediaResolutionDraft } from './media-resolution-contract'
+import { t } from '../i18n'
 
 export interface ModelHeaderDraft { id: number; name: string; value: string; saved?: true }
 
@@ -53,27 +54,27 @@ export function parseMediaExtraParams(raw: string): Record<string, unknown> | un
   try {
     parsed = JSON.parse(trimmed)
   } catch {
-    throw new Error('自定义额外参数须为合法的 JSON 对象（例如 {"cfg_scale": 0.7}）。')
+    throw new Error(t('core.modelForm.mediaExtraJson'))
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new Error('自定义额外参数必须是 JSON 对象（以 { } 包裹）。')
+    throw new Error(t('core.modelForm.mediaExtraObject'))
   }
   const obj = parsed as Record<string, unknown>
   const entries = Object.entries(obj)
   if (!entries.length) return undefined
   if (entries.length > 32) {
-    throw new Error('自定义额外参数字段数量不能超过 32 个。')
+    throw new Error(t('core.modelForm.mediaExtraMaxFields'))
   }
   for (const [key] of entries) {
     if (!key || key.length > 128 || /[\u0000-\u001f\u007f]/u.test(key)) {
-      throw new Error('自定义额外参数包含无效键名。')
+      throw new Error(t('core.modelForm.mediaExtraInvalidKey'))
     }
     if (FORBIDDEN_EXTRA_PARAM_KEYS.has(key.toLowerCase())) {
-      throw new Error(`自定义额外参数不允许覆盖保留字段：${key}`)
+      throw new Error(t('core.modelForm.mediaExtraReservedKey', { key }))
     }
   }
   if (new TextEncoder().encode(JSON.stringify(obj)).byteLength > 16 * 1024) {
-    throw new Error('自定义额外参数体积不能超过 16 KiB。')
+    throw new Error(t('core.modelForm.mediaExtraTooLarge'))
   }
   return obj
 }
@@ -102,27 +103,27 @@ export function parseChatExtraParams(raw: string): Record<string, unknown> | nul
   try {
     parsed = JSON.parse(trimmed)
   } catch {
-    throw new Error('附加请求参数须为合法的 JSON 对象（例如 {"top_p": 0.9}）。')
+    throw new Error(t('core.modelForm.chatExtraJson'))
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new Error('附加请求参数必须是 JSON 对象（以 { } 包裹）。')
+    throw new Error(t('core.modelForm.chatExtraObject'))
   }
   const obj = parsed as Record<string, unknown>
   const entries = Object.entries(obj)
   if (!entries.length) return null
   if (entries.length > 32) {
-    throw new Error('附加请求参数字段数量不能超过 32 个。')
+    throw new Error(t('core.modelForm.chatExtraMaxFields'))
   }
   for (const [key] of entries) {
     if (!key || key.length > 128 || /[\u0000-\u001f\u007f]/u.test(key)) {
-      throw new Error('附加请求参数包含无效键名。')
+      throw new Error(t('core.modelForm.chatExtraInvalidKey'))
     }
     if (FORBIDDEN_CHAT_EXTRA_PARAM_KEYS.has(key.toLowerCase())) {
-      throw new Error(`附加请求参数不允许覆盖保留字段：${key}`)
+      throw new Error(t('core.modelForm.chatExtraReservedKey', { key }))
     }
   }
   if (new TextEncoder().encode(JSON.stringify(obj)).byteLength > 16 * 1024) {
-    throw new Error('附加请求参数体积不能超过 16 KiB。')
+    throw new Error(t('core.modelForm.chatExtraTooLarge'))
   }
   return obj
 }
@@ -130,7 +131,7 @@ export function parseChatExtraParams(raw: string): Record<string, unknown> | nul
 export function parseMaxOutputTokens(text: string): number | null {
   const trimmed = text.trim()
   if (!trimmed) return null
-  const message = '单次最大输出须为正整数 token 数（如 8192、64000、128000）'
+  const message = t('core.modelForm.maxOutputTokens')
   if (!/^\d+$/.test(trimmed)) throw new Error(message)
   const value = Number(trimmed)
   if (!Number.isSafeInteger(value) || value <= 0 || value > 10_000_000) throw new Error(message)
@@ -140,7 +141,7 @@ export function parseMaxOutputTokens(text: string): number | null {
 export function parseDefaultTemperature(text: string): number | null {
   const trimmed = text.trim()
   if (!trimmed) return null
-  const message = '默认温度须为 0 至 2 之间的数字（如 0、0.3、0.7、1）'
+  const message = t('core.modelForm.defaultTemperature')
   if (!/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(trimmed)) throw new Error(message)
   const value = Number(trimmed)
   if (!Number.isFinite(value) || value < 0 || value > 2) throw new Error(message)
@@ -276,7 +277,7 @@ export function chatCapabilitySwitchValue(
 export function parseContextWindow(text: string): number | null {
   const trimmed = text.trim()
   if (!trimmed) return null
-  const message = '上下文窗口须为正数，单位 K，最多三位小数（如 128 或 123.456）'
+  const message = t('core.modelForm.contextWindow')
   if (!/^\d+(?:\.\d{1,3})?$/.test(trimmed)) throw new Error(message)
   const [whole, fraction = ''] = trimmed.split('.')
   const tokens = BigInt(whole) * 1000n + BigInt(fraction.padEnd(3, '0'))
@@ -377,7 +378,7 @@ function parseOptionalSeed(raw: string, label: string): number | undefined {
   if (!trimmed) return undefined
   const seed = Number(trimmed)
   if (!Number.isInteger(seed) || seed < 0 || seed > 2147483647) {
-    throw new Error(`${label}须为 0 至 2147483647 之间的整数。`)
+    throw new Error(t('core.modelForm.seedRange', { label }))
   }
   return seed
 }
@@ -392,7 +393,7 @@ function falPresetOperation(provider: string, modelId: string): VideoOperation |
 export function videoEndpointProblem(form: ModelFormState): string | undefined {
   const presetOperation = falPresetOperation(form.provider, form.modelId)
   if (presetOperation && presetOperation !== form.videoOperation) {
-    return `视频端点与所选任务不匹配。请使用 ${VIDEO_ENDPOINT_BY_OPERATION[form.videoOperation]}，或为该任务添加新模型。`
+    return t('core.modelForm.videoEndpointMismatch', { endpoint: VIDEO_ENDPOINT_BY_OPERATION[form.videoOperation] })
   }
   return undefined
 }
@@ -430,7 +431,7 @@ export function buildMediaConfigFromForm(form: ModelFormState, model?: EngineMod
     if (dimensions?.aspectRatio) cfg.aspectRatio = dimensions.aspectRatio
     if (dimensions?.resolution) cfg.resolution = dimensions.resolution
     if (typeof form.videoGenerateAudio === 'boolean') cfg.generateAudio = form.videoGenerateAudio
-    const seed = parseOptionalSeed(form.videoSeed, '视频随机种子')
+    const seed = parseOptionalSeed(form.videoSeed, t('core.modelForm.videoSeed'))
     if (seed !== undefined) cfg.seed = seed
     if (extraParams) cfg.extraParams = extraParams
     return cfg
@@ -447,7 +448,7 @@ export function buildMediaConfigFromForm(form: ModelFormState, model?: EngineMod
       if (form.audioSpeed.trim()) {
         const speed = Number(form.audioSpeed.trim())
         if (!Number.isFinite(speed) || speed < 0.1 || speed > 4) {
-          throw new Error('语速须在 0.1 至 4.0 之间（如 1.0）。')
+          throw new Error(t('core.modelForm.speechSpeed'))
         }
         cfg.speed = Math.round(speed * 100) / 100
       }
@@ -461,7 +462,7 @@ export function buildMediaConfigFromForm(form: ModelFormState, model?: EngineMod
       }
       if (form.audioDuration.trim()) cfg.duration = form.audioDuration.trim()
       if (form.audioOutputFormat.trim()) cfg.outputFormat = form.audioOutputFormat.trim()
-      const seed = parseOptionalSeed(form.audioSeed, '音乐随机种子')
+      const seed = parseOptionalSeed(form.audioSeed, t('core.modelForm.musicSeed'))
       if (seed !== undefined) cfg.seed = seed
       if (extraParams) cfg.extraParams = extraParams
       return cfg
@@ -481,7 +482,7 @@ export function buildMediaConfigFromForm(form: ModelFormState, model?: EngineMod
   if (dimensions?.aspectRatio) cfg.aspectRatio = dimensions.aspectRatio
   if (dimensions?.resolution) cfg.size = dimensions.resolution
   if (form.imageQuality.trim()) cfg.quality = form.imageQuality.trim()
-  const seed = parseOptionalSeed(form.imageSeed, '图像随机种子')
+  const seed = parseOptionalSeed(form.imageSeed, t('core.modelForm.imageSeed'))
   if (seed !== undefined) cfg.seed = seed
   if (extraParams) cfg.extraParams = extraParams
   return Object.keys(cfg).length ? cfg : undefined
@@ -490,19 +491,19 @@ export function buildMediaConfigFromForm(form: ModelFormState, model?: EngineMod
 export function draftModelCredentials(form: ModelFormState, model?: EngineModel): Pick<UpdateModelInput, 'apiKey' | 'extraHeaders'> {
   const patch = new Map<string, string | null>()
   const names = new Set<string>()
-  if (form.requestHeaders.length > imageHeaderLimit) throw new Error('最多配置 16 个自定义请求头。')
+  if (form.requestHeaders.length > imageHeaderLimit) throw new Error(t('core.modelForm.maxHeaders'))
   const allowsHeaders = isChatModel(form) || (isImageModel(form) && form.imageHostModel === null)
   if (form.requestHeaders.length && !allowsHeaders) {
-    throw new Error('请先移除自定义请求头，再切换出图方式或模型类型。')
+    throw new Error(t('core.modelForm.removeHeadersFirst'))
   }
   const endpoint = (url: string): string => url.trim().replace(/\/+$/, '')
   const changed = model && endpoint(form.baseUrl) !== endpoint(model.baseUrl)
   for (const row of form.requestHeaders) {
     const name = requestHeaderName(row.name.trim())
-    if (names.has(name)) throw new Error('请求头名称不能重复（不区分大小写）。')
+    if (names.has(name)) throw new Error(t('core.modelForm.duplicateHeader'))
     names.add(name)
     if (row.saved && row.value === '') {
-      if (changed) throw new Error('接口地址已变更，请重新填写或移除原有请求头。')
+      if (changed) throw new Error(t('core.modelForm.endpointChangedHeaders'))
     } else patch.set(name, requestHeaderValue(row.value))
   }
   for (const name of model?.extraHeaderNames ?? []) {
@@ -512,18 +513,18 @@ export function draftModelCredentials(form: ModelFormState, model?: EngineModel)
     const url = new URL(form.baseUrl.trim())
     if (url.search || url.hash || url.username || url.password || !(url.protocol === 'https:' ||
       url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))) {
-      throw new Error('自定义请求头需要不含凭据或查询参数的 HTTPS 地址，或本机回环 HTTP 地址。')
+      throw new Error(t('core.modelForm.headersHttpsRequired'))
     }
   }
   const key = form.apiKey.trim()
   if (changed && model?.apiKey && (names.size || model.extraHeaderNames?.length) && !key && !form.headersOnly) {
-    throw new Error('接口地址已变更，请重新填写 API Key，或改为仅使用自定义请求头。')
+    throw new Error(t('core.modelForm.endpointChangedKey'))
   }
-  if (form.headersOnly && !names.size) throw new Error('仅使用自定义请求头时，至少要配置一个请求头。')
+  if (form.headersOnly && !names.size) throw new Error(t('core.modelForm.headersOnlyEmpty'))
   if (!form.headersOnly && !key && (!model || model.credentialStatus === 'unavailable' || model.extraHeaderNames?.length && !model.apiKey)) {
-    throw new Error('请填写 API Key')
+    throw new Error(t('core.modelForm.apiKeyRequired'))
   }
-  if (!form.headersOnly && key && key.length < 16) throw new Error('API Key 至少 16 个字符')
+  if (!form.headersOnly && key && key.length < 16) throw new Error(t('core.modelForm.apiKeyMinLength'))
   const apiKey = form.headersOnly ? (model && (model.apiKey || model.credentialStatus === 'unavailable') ? null : undefined) : key || undefined
   return { ...(apiKey !== undefined ? { apiKey } : {}), ...(patch.size ? { extraHeaders: Object.fromEntries(patch) } : {}) }
 }
@@ -540,7 +541,7 @@ export function parseDefaultReasoningEffort(text: string): ModelReasoningEffort 
   if (!trimmed) return null
   const normalized = normalizeReasoningEffort(trimmed)
   if (!normalized) {
-    throw new Error('默认思考强度须为 1–64 位字母、数字或 . _ : - 组成的标识')
+    throw new Error(t('core.modelForm.defaultEffortFormat'))
   }
   return normalized
 }
@@ -550,7 +551,7 @@ export function parseUltraReasoningEffort(text: string): ModelReasoningEffort | 
   const normalized = parseDefaultReasoningEffort(text)
   if (normalized === null) return null
   if (normalized === 'ultra' || isDisableReasoningEffort(normalized)) {
-    throw new Error('ultra 对应的推理档位不能是 ultra、none 或 disabled')
+    throw new Error(t('core.modelForm.ultraInvalidTarget'))
   }
   return normalized
 }
@@ -560,10 +561,10 @@ export function parseSupportedReasoningEfforts(text: string): string[] | null {
   if (!trimmed) return null
   const { efforts, invalid, tooMany } = parseReasoningEffortListInput(trimmed)
   if (invalid.length > 0) {
-    throw new Error(`可选思考档位包含无效项「${invalid[0]}」：须为 1–64 位字母、数字或 . _ : -，且不包含 none/disabled`)
+    throw new Error(t('core.modelForm.supportedEffortInvalidItem', { item: invalid[0] }))
   }
   if (tooMany) {
-    throw new Error(`可选思考档位最多设置 ${SUPPORTED_REASONING_EFFORTS_MAX_ITEMS} 项`)
+    throw new Error(t('core.modelForm.supportedEffortTooMany', { max: SUPPORTED_REASONING_EFFORTS_MAX_ITEMS }))
   }
   return efforts.length > 0 ? efforts : null
 }

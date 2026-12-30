@@ -11,6 +11,7 @@ import { probeRemoteConnection } from './remote-probe'
 import { assertRemoteTokenTargetChange, withRemoteInstanceTokenChange } from './remote-token'
 import { assertLocalRuntimeAvailable } from './runtime'
 import { sameRemoteService } from '../../shared/remote-service-url'
+import { tMain } from '../i18n'
 
 export const connectionKeys = ['engineMode', 'preferredPort', 'remoteBaseUrl', 'remoteWorkspaceRoot', 'autoStartEngine'] as const
 type ConnectionPreferences = Pick<AppSettings, typeof connectionKeys[number]>
@@ -106,7 +107,7 @@ async function startLocal(saved: AppSettings, snapshot: EngineSnapshot, signal: 
     signal.throwIfAborted()
     const next = await engineHost.start('embedded', '', '', false, undefined, signal)
     signal.throwIfAborted()
-    if (previous && next.phase !== 'ready') throw new Error(next.error || '本机引擎未就绪')
+    if (previous && next.phase !== 'ready') throw new Error(next.error || tMain('engine.localNotReady'))
   } catch (cause) {
     signal.throwIfAborted() // An explicit stop owns the final state, even during recovery.
     if (!previous) throw cause

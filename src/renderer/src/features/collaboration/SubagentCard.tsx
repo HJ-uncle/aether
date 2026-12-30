@@ -1,8 +1,9 @@
 import { createContext, useContext, useMemo, type JSX } from 'react'
+import { useT } from '@renderer/core/i18n'
 import { useSecondClock } from '@renderer/core/shared-second-clock'
 import type { ToolActivity } from '@renderer/core/engine/useChat'
 import { getEngineSource } from '@renderer/core/engine/source'
-import { isSubagentActive, mergeSubagentRun, toolStatusLabel } from '@renderer/core/engine/subagent-state'
+import { isSubagentActive, isSubagentNeedsUser, isSubagentWaitingForRoot, mergeSubagentRun, toolStatusLabel } from '@renderer/core/engine/subagent-state'
 import { useSubagentRun } from '@renderer/core/engine/subagent-store'
 import { Icon } from '@renderer/ui/icons'
 import { Spinner } from '@renderer/ui/ui-primitives'
@@ -24,6 +25,7 @@ export function SubagentCard({ tool, fileContext, active = true }: {
   fileContext: ChatFileContext
   active?: boolean
 }): JSX.Element {
+  const t = useT()
   const compact = useContext(SessionSubagentCompactContext)
   const reference = tool.subagentRef
   const cached = useSubagentRun(reference ? undefined : tool.subagent?.runId, active && !reference)
@@ -39,9 +41,15 @@ export function SubagentCard({ tool, fileContext, active = true }: {
   }, [run?.continuation?.builtinRole, tool.args])
   const running = !reference && (run ? isSubagentActive(run.status) : tool.state === 'running')
   const rawStatus = toolStatusLabel(current)
-  const status = reference && !run ? '已发布' : reference && run && isSubagentActive(run.status) ? '记录时运行中'
-    : rawStatus === '成功' ? '已完成' : rawStatus === '运行中' ? '正在运行' : rawStatus
-  const failed = !reference && ['失败', '受阻', '已中断'].includes(status)
+  const status = reference && !run ? t('collaboration.card.statusPublished')
+    : reference && run && isSubagentActive(run.status) ? t('collaboration.card.statusRunningAtRecord')
+      : rawStatus === t('core.toolStatus.succeeded') ? t('collaboration.card.statusCompleted')
+        : rawStatus === t('core.toolStatus.running') ? t('collaboration.card.statusRunning') : rawStatus
+  const failed = !reference && (
+    run
+      ? !isSubagentNeedsUser(run) && !isSubagentWaitingForRoot(run) && ['failed', 'blocked', 'interrupted'].includes(run.status)
+      : ['error', 'interrupted'].includes(tool.state)
+  )
   const now = useSecondClock(active && running)
   const timing = sessionSubagentTiming(current, now)
   const identity = run ?? reference?.identity
@@ -55,7 +63,7 @@ export function SubagentCard({ tool, fileContext, active = true }: {
   const duration = compact && timing.durationMs !== undefined ? formatSubagentElapsed(timing.durationMs) : timing.durationText
   const heading = <>{compact ? <>
     <span className="work-subagent-card__icon" aria-hidden="true"><Icon name={sessionSubagentIcon(current)} size={13} /></span>
-    <span className="work-subagent-card__action">{role ? `${role}任务` : '协作任务'}</span>
+    <span className="work-subagent-card__action">{role ? t('collaboration.card.roleTask', { role }) : t('collaboration.card.collaborationTask')}</span>
   </> : null}<span className="work-subagent-card__identity">
     <span className="work-subagent-card__name">{name}</span>
     {role && !compact ? <span className="work-subagent-card__role">{role}</span> : null}
@@ -65,7 +73,7 @@ export function SubagentCard({ tool, fileContext, active = true }: {
       {running && !compact ? <Spinner size={12} /> : null}{status}{canNavigate ? <Icon name="chevron-right" size={12} /> : null}
     </span></>
   return <section className={`work-subagent-card${compact ? ' work-subagent-card--compact' : ''}`} data-run-id={run?.runId ?? reference?.identity.runId} data-status={run?.status ?? tool.state} data-running={running ? 'true' : undefined}>
-    {canNavigate ? <button {...(compact ? triggerProps : {})} type="button" className="work-subagent-card__open" aria-label={`${name}，${role ? `${role}，` : ''}${status}，查看子代理详情`}
+    {canNavigate ? <button {...(compact ? triggerProps : {})} type="button" className="work-subagent-card__open" aria-label={role ? t('collaboration.card.openWithRoleAria', { name, role, status }) : t('collaboration.card.openAria', { name, status })}
       aria-description={timing.summary}
       onClick={() => requestSessionSubagent({ source: getEngineSource(), sessionId: fileContext.sessionId,
         childSessionId: identity?.childSessionId, toolCallId: identity?.parentToolCallId || tool.id,

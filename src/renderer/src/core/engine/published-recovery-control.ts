@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 export interface PublishedRecoveryProgress {
   source: number
   sessionId: string
@@ -12,7 +13,7 @@ export interface PublishedRecoveryProgress {
 }
 
 export class PublishedRecoveryCancelledError extends Error {
-  constructor() { super('已暂停记录恢复，后台任务继续运行'); this.name = 'PublishedRecoveryCancelledError' }
+  constructor() { super(t('core.published.recoveryPaused')); this.name = 'PublishedRecoveryCancelledError' }
 }
 
 /** Reading a stored body is a client choice, separate from cancelling execution. */

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type JSX } from 'react'
+import { useT } from '@renderer/core/i18n'
 import type { ChromeCookieSyncStatus } from '@shared/browser'
 import { Icon } from '@renderer/ui/icons'
 import { Dialog } from '@renderer/ui/Dialog'
@@ -76,6 +77,7 @@ export function ChromeImportDialog({
   onClose: () => void
   onImported?: () => void
 }): JSX.Element {
+  const t = useT()
   const [status, setStatus] = useState<ChromeCookieSyncStatus | null>(null)
   const [loading, setLoading] = useState(false)
   const [openingSetup, setOpeningSetup] = useState(false)
@@ -126,9 +128,9 @@ export function ChromeImportDialog({
         browser: status?.detectedBrowser
       })
       if (res.openedChrome) {
-        toast.info(`正在启动 ${bName}，启动后将自动连接`)
+        toast.info(t('browser.chromeImport.launching', { browser: bName }))
       } else {
-        setError(`未能自动启动 ${bName}，请手动打开后等待 1～2 秒。`)
+        setError(t('browser.chromeImport.launchFailed', { browser: bName }))
       }
       void refreshStatus(true)
     } catch (reason: unknown) {
@@ -149,7 +151,7 @@ export function ChromeImportDialog({
       })
       const targetUrl = res.extensionsUrl || extUrl
       await writeClipboardText(targetUrl).catch(() => undefined)
-      toast.info(`已复制 ${targetUrl}：在 ${bName} 地址栏按 Ctrl+V 回车，重新开启「Aether 登录态同步」开关`)
+      toast.info(t('browser.chromeImport.enableGuideCopied', { url: targetUrl, browser: bName }))
       void refreshStatus(true)
     } catch (reason: unknown) {
       setError(reason instanceof Error ? reason.message : String(reason))
@@ -170,9 +172,9 @@ export function ChromeImportDialog({
       const targetUrl = res.extensionsUrl || extUrl
       await writeClipboardText(targetUrl).catch(() => undefined)
       if (res.openedChrome) {
-        toast.info(`已复制 ${targetUrl}：在 ${bName} 地址栏按 Ctrl+V 回车，再拖入高亮文件夹`)
+        toast.info(t('browser.chromeImport.installGuideOpened', { url: targetUrl, browser: bName }))
       } else {
-        toast.info(`已高亮文件夹并复制 ${targetUrl}，请在 ${bName} 地址栏粘贴打开后拖入文件夹`)
+        toast.info(t('browser.chromeImport.installGuideFallback', { url: targetUrl, browser: bName }))
       }
       void refreshStatus(true)
     } catch (reason: unknown) {
@@ -185,7 +187,7 @@ export function ChromeImportDialog({
   const handleCopyExtensionsUrl = async (): Promise<void> => {
     try {
       await writeClipboardText(extUrl)
-      toast.success(`已复制 ${extUrl}`)
+      toast.success(t('browser.chromeImport.copiedUrl', { url: extUrl }))
     } catch {
       /* ignore */
     }
@@ -195,7 +197,7 @@ export function ChromeImportDialog({
     if (!status?.extensionDir) return
     try {
       await writeClipboardText(status.extensionDir)
-      toast.success('已复制文件夹路径')
+      toast.success(t('browser.chromeImport.copiedPath'))
     } catch {
       /* ignore */
     }
@@ -212,19 +214,19 @@ export function ChromeImportDialog({
       if (res.status === 'success' || res.status === 'partial-success') {
         toast.success(
           scope === 'current' && currentHost
-            ? `已同步 ${currentHost} 登录态（${res.imported} 条）`
-            : `已同步 ${res.domainsImported} 个站点的登录态`
+            ? t('browser.view.syncedHost', { host: currentHost, count: res.imported })
+            : t('browser.view.syncedDomains', { count: res.domainsImported })
         )
         onClose()
         onImported?.()
       } else if (res.status === 'no-data') {
         setError(
           scope === 'current' && currentHost
-            ? `${bName} 里暂未登录 ${currentHost}，请先在 ${bName} 登录或切换「全部站点」。`
-            : `${bName} 中暂未找到可同步的登录状态。`
+            ? t('browser.chromeImport.noDataHost', { browser: bName, host: currentHost })
+            : t('browser.chromeImport.noDataAll', { browser: bName })
         )
       } else {
-        setError(res.error || `同步未成功，请确认 ${bName} 已打开后重试。`)
+        setError(res.error || t('browser.chromeImport.syncFailed', { browser: bName }))
         void refreshStatus(true)
       }
     } catch (reason: unknown) {
@@ -238,21 +240,21 @@ export function ChromeImportDialog({
 
   const dialogTitle =
     connected
-      ? `同步 ${bName} 登录态`
+      ? t('browser.chromeImport.titleConnected', { browser: bName })
       : diagnosis === 'chrome_not_running'
-        ? `启动 ${bName} 以连接`
+        ? t('browser.chromeImport.titleNotRunning', { browser: bName })
         : diagnosis === 'extension_disabled'
-          ? `重新开启 ${bName} 扩展`
+          ? t('browser.chromeImport.titleDisabled', { browser: bName })
           : diagnosis === 'extension_sleeping'
-            ? `等待 ${bName} 扩展重连`
-            : '连接 Chrome（仅需一次）'
+            ? t('browser.chromeImport.titleSleeping', { browser: bName })
+            : t('browser.chromeImport.titleInstall')
 
   const renderFooter = (): JSX.Element => {
     if (connected) {
       return (
         <>
           <button type="button" className="btn" disabled={busy} onClick={onClose}>
-            取消
+            {t('browser.common.cancel')}
           </button>
           <button
             type="button"
@@ -260,7 +262,7 @@ export function ChromeImportDialog({
             disabled={busy || loading}
             onClick={() => void runSync()}
           >
-            {busy ? '同步中…' : error ? '重试' : '立即同步'}
+            {busy ? t('browser.chromeImport.syncing') : error ? t('browser.common.retry') : t('browser.chromeImport.syncNow')}
           </button>
         </>
       )
@@ -269,7 +271,7 @@ export function ChromeImportDialog({
       return (
         <>
           <button type="button" className="btn" onClick={onClose}>
-            稍后再说
+            {t('browser.chromeImport.later')}
           </button>
           <button
             type="button"
@@ -277,7 +279,7 @@ export function ChromeImportDialog({
             disabled={openingSetup || loading}
             onClick={() => void handleLaunchBrowserOnly()}
           >
-            {openingSetup ? '正在启动…' : `启动 ${bName}`}
+            {openingSetup ? t('browser.chromeImport.starting') : t('browser.chromeImport.startBrowser', { browser: bName })}
           </button>
         </>
       )
@@ -286,7 +288,7 @@ export function ChromeImportDialog({
       return (
         <>
           <button type="button" className="btn" onClick={onClose}>
-            稍后再说
+            {t('browser.chromeImport.later')}
           </button>
           <button
             type="button"
@@ -294,7 +296,7 @@ export function ChromeImportDialog({
             disabled={openingSetup || loading}
             onClick={() => void handleOpenEnableGuide()}
           >
-            {openingSetup ? '正在打开…' : `打开 ${bName} 去开启`}
+            {openingSetup ? t('browser.settings.openingWindow') : t('browser.chromeImport.openToEnable', { browser: bName })}
           </button>
         </>
       )
@@ -303,7 +305,7 @@ export function ChromeImportDialog({
       return (
         <>
           <button type="button" className="btn" onClick={onClose}>
-            关闭
+            {t('browser.common.close')}
           </button>
           <button
             type="button"
@@ -311,7 +313,7 @@ export function ChromeImportDialog({
             disabled={loading}
             onClick={() => void refreshStatus(false)}
           >
-            {loading ? '检查中…' : '立即检查连接'}
+            {loading ? t('browser.chromeImport.checking') : t('browser.chromeImport.checkNow')}
           </button>
         </>
       )
@@ -319,7 +321,7 @@ export function ChromeImportDialog({
     return (
       <>
         <button type="button" className="btn" onClick={onClose}>
-          稍后再说
+          {t('browser.chromeImport.later')}
         </button>
         <button
           type="button"
@@ -327,7 +329,7 @@ export function ChromeImportDialog({
           disabled={openingSetup || loading || !status?.supported}
           onClick={() => void handleOneClickInstallSetup()}
         >
-          {openingSetup ? '正在打开…' : '打开 Chrome 与文件夹'}
+          {openingSetup ? t('browser.settings.openingWindow') : t('browser.chromeImport.openChromeAndFolder')}
         </button>
       </>
     )
@@ -344,9 +346,9 @@ export function ChromeImportDialog({
     >
       <div className="chrome-import-dialog">
         {loading && !status ? (
-          <p className="chrome-import-dialog__note">正在检查连接状态…</p>
+          <p className="chrome-import-dialog__note">{t('browser.chromeImport.checkingStatus')}</p>
         ) : status && !status.supported ? (
-          <p className="chrome-import-dialog__note">当前版本仅支持在 Windows 上连接 Chrome。</p>
+          <p className="chrome-import-dialog__note">{t('browser.chromeImport.windowsOnly')}</p>
         ) : connected ? (
           <>
             <div className="chrome-import-dialog__source">
@@ -354,14 +356,14 @@ export function ChromeImportDialog({
               <div className="chrome-import-dialog__source-text">
                 <strong className="chrome-import-dialog__status-title">
                   <span className="chrome-import-dialog__dot is-connected" aria-hidden="true" />
-                  已连接 {bName}
+                  {t('browser.chromeImport.connectedHeading', { browser: bName })}
                 </strong>
-                <span>不用关浏览器，点一下即可把登录态带入内置浏览器</span>
+                <span>{t('browser.chromeImport.connectedSub')}</span>
               </div>
             </div>
 
             {currentHost ? (
-              <div className="chrome-import-dialog__scope" role="radiogroup" aria-label="同步范围">
+              <div className="chrome-import-dialog__scope" role="radiogroup" aria-label={t('browser.chromeImport.scopeAria')}>
                 <button
                   type="button"
                   role="radio"
@@ -373,7 +375,7 @@ export function ChromeImportDialog({
                     setError('')
                   }}
                 >
-                  仅 {currentHost}
+                  {t('browser.chromeImport.scopeHost', { host: currentHost })}
                 </button>
                 <button
                   type="button"
@@ -386,13 +388,13 @@ export function ChromeImportDialog({
                     setError('')
                   }}
                 >
-                  全部站点
+                  {t('browser.chromeImport.scopeAll')}
                 </button>
               </div>
             ) : null}
 
             <p className="chrome-import-dialog__note">
-              同步完成后会自动刷新当前网页；在 {bName} 点击 Aether 插件图标也可随时推送。
+              {t('browser.chromeImport.connectedNote', { browser: bName })}
             </p>
           </>
         ) : diagnosis === 'chrome_not_running' ? (
@@ -402,13 +404,13 @@ export function ChromeImportDialog({
               <div className="chrome-import-dialog__source-text">
                 <strong className="chrome-import-dialog__status-title">
                   <span className="chrome-import-dialog__dot" aria-hidden="true" />
-                  {bName} 未运行
+                  {t('browser.chromeImport.notRunningHeading', { browser: bName })}
                 </strong>
-                <span>已检测到扩展安装正常（{status?.detectedProfile ?? 'Default'}），启动 {bName} 后会自动连上</span>
+                <span>{t('browser.chromeImport.notRunningSub', { profile: status?.detectedProfile ?? 'Default', browser: bName })}</span>
               </div>
             </div>
             <p className="chrome-import-dialog__note">
-              无需重新安装扩展，点击右下角「启动 {bName}」后等待 1～2 秒即可直接同步。
+              {t('browser.chromeImport.notRunningNote', { browser: bName })}
             </p>
           </>
         ) : diagnosis === 'extension_disabled' ? (
@@ -418,13 +420,13 @@ export function ChromeImportDialog({
               <div className="chrome-import-dialog__source-text">
                 <strong className="chrome-import-dialog__status-title">
                   <span className="chrome-import-dialog__dot" aria-hidden="true" />
-                  扩展已被禁用
+                  {t('browser.chromeImport.disabledHeading')}
                 </strong>
-                <span>已检测到扩展（{status?.detectedProfile ?? 'Default'}），但开关目前处于关闭状态</span>
+                <span>{t('browser.chromeImport.disabledSub', { profile: status?.detectedProfile ?? 'Default' })}</span>
               </div>
             </div>
             <p className="chrome-import-dialog__note">
-              点右下角「打开 {bName} 去开启」，在地址栏按 <code>Ctrl+V</code> 回车打开 <code>{extUrl}</code>，重新打开「Aether 登录态同步」开关即可自动连上。
+              {t('browser.chromeImport.disabledNotePrefix', { browser: bName })}<code>Ctrl+V</code>{t('browser.chromeImport.disabledNoteMid')}<code>{extUrl}</code>{t('browser.chromeImport.disabledNoteSuffix')}
             </p>
           </>
         ) : diagnosis === 'extension_sleeping' ? (
@@ -434,13 +436,13 @@ export function ChromeImportDialog({
               <div className="chrome-import-dialog__source-text">
                 <strong className="chrome-import-dialog__status-title">
                   <span className="chrome-import-dialog__dot" aria-hidden="true" />
-                  正在等待扩展重连…
+                  {t('browser.chromeImport.sleepingHeading')}
                 </strong>
-                <span>扩展已启用且 {bName} 正在运行，通常几秒内会自动恢复连接</span>
+                <span>{t('browser.chromeImport.sleepingSub', { browser: bName })}</span>
               </div>
             </div>
             <p className="chrome-import-dialog__note">
-              若长时间未自动变绿，可在 {bName} 右上角点一下 Aether 插件图标（或点「重连」）立即唤醒。
+              {t('browser.chromeImport.sleepingNote', { browser: bName })}
             </p>
           </>
         ) : (
@@ -450,18 +452,18 @@ export function ChromeImportDialog({
               <div className="chrome-import-dialog__source-text">
                 <strong className="chrome-import-dialog__status-title">
                   <span className="chrome-import-dialog__dot" aria-hidden="true" />
-                  未安装 Chrome 扩展
+                  {t('browser.chromeImport.notInstalledHeading')}
                 </strong>
-                <span>装好后这里会自动变绿，以后一键同步不用再配</span>
+                <span>{t('browser.chromeImport.notInstalledSub')}</span>
               </div>
             </div>
 
             <ol className="chrome-import-dialog__steps">
               <li>
-                点右下角 <strong>「打开 Chrome 与文件夹」</strong>，在 Chrome 地址栏按 <code>Ctrl+V</code> 回车（已自动复制 <code>{extUrl}</code>），并开启右上角 <strong>开发者模式</strong>。
+                {t('browser.chromeImport.step1Prefix')}<strong>{t('browser.chromeImport.step1Button')}</strong>{t('browser.chromeImport.step1Mid1')}<code>Ctrl+V</code>{t('browser.chromeImport.step1Mid2')}<code>{extUrl}</code>{t('browser.chromeImport.step1Mid3')}<strong>{t('browser.chromeImport.step1DevMode')}</strong>{t('browser.chromeImport.step1Suffix')}
               </li>
               <li>
-                把已高亮的 <code>chrome-cookie-sync</code> <strong>整个文件夹</strong>直接拖进 Chrome 页面即可（不用点开里面的文件）。
+                {t('browser.chromeImport.step2Prefix')}<code>chrome-cookie-sync</code> <strong>{t('browser.chromeImport.step2Bold')}</strong>{t('browser.chromeImport.step2Suffix')}
               </li>
             </ol>
 
@@ -471,14 +473,14 @@ export function ChromeImportDialog({
                 className="btn btn--sm"
                 onClick={() => void handleCopyExtensionsUrl()}
               >
-                复制 {extUrl}
+                {t('browser.chromeImport.copyUrl', { url: extUrl })}
               </button>
               <button
                 type="button"
                 className="btn btn--sm"
                 onClick={() => void handleCopyPath()}
               >
-                复制文件夹路径
+                {t('browser.chromeImport.copyFolderPath')}
               </button>
             </div>
           </>
@@ -505,6 +507,7 @@ export function ChromeImportBanner({
   onPanelOpenChange: (open: boolean) => void
   onImported: () => void
 }): JSX.Element | null {
+  const t = useT()
   const [status, setStatus] = useState<ChromeCookieSyncStatus | null>(null)
   const [loaded, setLoaded] = useState(false)
   const [dismissed, setDismissed] = useState(readDismissed)
@@ -545,7 +548,7 @@ export function ChromeImportBanner({
           copyUrl: false,
           browser: status.detectedBrowser
         })
-        toast.info(`正在启动 ${browserLabel(status.detectedBrowser)}，启动后将自动连接`)
+        toast.info(t('browser.chromeImport.launching', { browser: browserLabel(status.detectedBrowser) }))
         onPanelOpenChange(true)
       } finally {
         setQuickSyncing(false)
@@ -564,8 +567,8 @@ export function ChromeImportBanner({
       if (res.status === 'success' || res.status === 'partial-success') {
         toast.success(
           currentHost
-            ? `已同步 ${currentHost} 登录态（${res.imported} 条）`
-            : `已同步 ${res.domainsImported} 个站点的登录态`
+            ? t('browser.view.syncedHost', { host: currentHost, count: res.imported })
+            : t('browser.view.syncedDomains', { count: res.domainsImported })
         )
         dismissBanner()
         onImported()
@@ -585,49 +588,49 @@ export function ChromeImportBanner({
 
   const bannerTitle =
     diagnosis === 'connected'
-      ? `同步 ${bName} 登录态`
+      ? t('browser.chromeImport.titleConnected', { browser: bName })
       : diagnosis === 'chrome_not_running'
-        ? `${bName} 未运行`
+        ? t('browser.chromeImport.notRunningHeading', { browser: bName })
         : diagnosis === 'extension_disabled'
-          ? `${bName} 扩展已关闭`
+          ? t('browser.chromeImport.bannerTitleDisabled', { browser: bName })
           : diagnosis === 'extension_sleeping'
-            ? `等待 ${bName} 扩展重连`
-            : '免登录打开常用网站'
+            ? t('browser.chromeImport.titleSleeping', { browser: bName })
+            : t('browser.chromeImport.bannerTitleInstall')
 
   const bannerDesc =
     diagnosis === 'connected'
       ? currentHost
-        ? `一键把 ${bName} 的 ${currentHost} 登录状态带入当前页面`
-        : `一键把 ${bName} 的登录状态带入内置浏览器`
+        ? t('browser.chromeImport.bannerDescConnectedHost', { browser: bName, host: currentHost })
+        : t('browser.chromeImport.bannerDescConnectedAll', { browser: bName })
       : diagnosis === 'chrome_not_running'
-        ? `已检测到扩展安装正常，打开 ${bName} 即可同步登录态`
+        ? t('browser.chromeImport.bannerDescNotRunning', { browser: bName })
         : diagnosis === 'extension_disabled'
-          ? `检测到扩展开关已关闭，在 ${bName} 扩展页开启即可恢复同步`
+          ? t('browser.chromeImport.bannerDescDisabled', { browser: bName })
           : diagnosis === 'extension_sleeping'
-            ? `扩展已启用，稍候或点击 ${bName} 扩展图标即可唤醒`
-            : '连接一次 Chrome，内置浏览器即可直接免登录'
+            ? t('browser.chromeImport.bannerDescSleeping', { browser: bName })
+            : t('browser.chromeImport.bannerDescInstall')
 
   const bannerActionLabel =
     quickSyncing
       ? diagnosis === 'chrome_not_running'
-        ? '启动中…'
-        : '同步中…'
+        ? t('browser.chromeImport.bannerStarting')
+        : t('browser.chromeImport.syncing')
       : diagnosis === 'connected'
         ? currentHost
-          ? `同步 ${currentHost}`
-          : '一键同步'
+          ? t('browser.chromeImport.bannerSyncHost', { host: currentHost })
+          : t('browser.chromeImport.bannerSyncAll')
         : diagnosis === 'chrome_not_running'
-          ? `启动 ${bName}`
+          ? t('browser.chromeImport.startBrowser', { browser: bName })
           : diagnosis === 'extension_disabled'
-            ? '去开启'
+            ? t('browser.chromeImport.bannerEnable')
             : diagnosis === 'extension_sleeping'
-              ? '查看状态'
-              : '去连接'
+              ? t('browser.chromeImport.bannerCheck')
+              : t('browser.chromeImport.bannerConnect')
 
   return (
     <>
       {showBanner ? (
-        <div className="browser-chrome-import-banner" role="region" aria-label="Chrome 登录态同步">
+        <div className="browser-chrome-import-banner" role="region" aria-label={t('browser.chromeImport.bannerRegionAria')}>
           <ChromeMark size={16} />
           <div className="browser-chrome-import-banner__text">
             <strong>{bannerTitle}</strong>
@@ -644,8 +647,8 @@ export function ChromeImportBanner({
           <button
             type="button"
             className="browser-tool browser-chrome-import-banner__close"
-            aria-label="关闭提示"
-            title="关闭"
+            aria-label={t('browser.chromeImport.bannerCloseAria')}
+            title={t('browser.common.close')}
             onClick={dismissBanner}
           >
             <Icon name="close" size={14} />

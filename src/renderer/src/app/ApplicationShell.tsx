@@ -5,7 +5,7 @@ import { Dialog } from '../ui/Dialog'
 import { Spinner } from '../ui/ui-primitives'
 import { IconProvider } from '../ui/icons'
 import { useApp } from '@renderer/core/app-context'
-import { useT } from '@renderer/core/i18n'
+import { t, useT } from '@renderer/core/i18n'
 import { useTheme } from '@renderer/core/useTheme'
 import { useVisualEffects } from '@renderer/core/useVisualEffects'
 import { executeCommand, registerCommand } from '@renderer/core/platform/commands'
@@ -48,9 +48,9 @@ function CommandPaletteHost(): JSX.Element | null {
     if (mounted) return
     const disposeCommand = registerCommand({
       id: COMMAND_PALETTE_TOGGLE_ID,
-      title: '命令面板',
+      title: t('ui.commandPalette.title'),
       titleKey: 'ui.commandPalette.title',
-      category: '视图',
+      category: t('ui.commandPalette.category'),
       categoryKey: 'ui.commandPalette.category',
       run: () => { setMounted(true) }
     })

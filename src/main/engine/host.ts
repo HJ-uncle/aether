@@ -23,6 +23,7 @@ import { remoteAuthHeaders } from './remote-auth-contract'
 import { remoteAuthTarget } from './remote-auth-contract'
 import { readAccountCredential } from '../account/credential-store'
 import { ensureAccountSession, type AccountTarget } from '../account/service'
+import { tMain } from '../i18n'
 import { assertTrustedCredentialTransport, CredentialTransportError } from '../account/transport-trust'
 import { prepareRemoteChatBody, validateRemoteWorkspaceRoot } from './remote-workspace'
 import { clearRemoteAttachments } from './remote-attachments'
@@ -1026,7 +1027,7 @@ export class EngineHost extends EventEmitter {
     if (!baseUrl) {
       return {
         ok: false,
-        errorEvent: { streamId, type: 'error', message: '引擎未就绪', requestRejected: true }
+        errorEvent: { streamId, type: 'error', message: tMain('engine.notReady'), requestRejected: true }
       }
     }
     try {
@@ -1144,7 +1145,7 @@ export class EngineHost extends EventEmitter {
     const baseUrl = this.baseUrl
     const requestSignal = AbortSignal.any([signal, this.requestSignal])
     if (!baseUrl) {
-      this.emit('stream', { streamId, type: 'error', message: '引擎未就绪', requestRejected: true } satisfies StreamEvent)
+      this.emit('stream', { streamId, type: 'error', message: tMain('engine.notReady'), requestRejected: true } satisfies StreamEvent)
       return
     }
 

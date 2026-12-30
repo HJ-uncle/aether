@@ -9,6 +9,7 @@ import {
 } from '@renderer/core/engine/conversation-search-contract'
 import { useConversationSearch, type ConversationSearchCacheEntry } from '@renderer/core/engine/useConversationSearch'
 import { pickFolder, stat } from '@renderer/core/workspace/fs-client'
+import { formatDateTime, getLocale, useT } from '@renderer/core/i18n'
 import { toast } from '@renderer/core/toast'
 import { Icon } from '@renderer/ui/icons'
 import { Select } from '@renderer/ui/Select'
@@ -36,8 +37,16 @@ import { useProjectPreferences } from './useProjectPreferences'
 import { createDefaultProjectViewState, patchProjectViewState, readProjectViewState } from './project-view-state'
 import './projects.css'
 
-const dateFormatter = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
-const fullDateFormatter = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'long', timeStyle: 'short' })
+const SHORT_DATE_TIME_OPTIONS: Intl.DateTimeFormatOptions = {
+  month: 'numeric',
+  day: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit'
+}
+const FULL_DATE_TIME_OPTIONS: Intl.DateTimeFormatOptions = {
+  dateStyle: 'long',
+  timeStyle: 'short'
+}
 interface ProjectGroup extends SharedProjectGroup { matches: SessionTask[] }
 interface ProjectMenu { id: number; path: string; anchor: HTMLButtonElement; x: number; y: number }
 
@@ -46,6 +55,8 @@ export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, sour
   source: string; remote: boolean; uploading: boolean; controller: SessionTaskActionController; workspaceHistory: readonly { path: string }[]
   searchFocusRequest?: number; onSearchFocused?: () => void; projectOpenRequest?: number; onProjectOpened?: () => void
 }): JSX.Element {
+  const t = useT()
+  const locale = getLocale()
   const storageKey = sessionStorageKey(PROJECT_PREFERENCES_KEY, source)
   const initialViewRef = useRef(readProjectViewState(source) ?? createDefaultProjectViewState())
   const initialView = initialViewRef.current
@@ -158,8 +169,11 @@ export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, sour
   const independentRunning = currentIndependent.filter(task => task.status === 'running').length
   const independentWaiting = currentIndependent.filter(task => task.status === 'waiting').length
   const independentActivity = !ready && independentRunning + independentWaiting
-    ? `${independentRunning + independentWaiting} 个连接中断`
-    : [independentRunning && `${independentRunning} 个进行中`, independentWaiting && `${independentWaiting} 个待处理`].filter(Boolean).join(' · ')
+    ? t('projects.page.standalone.disconnected', { count: independentRunning + independentWaiting })
+    : [
+        independentRunning && t('projects.page.standalone.running', { count: independentRunning }),
+        independentWaiting && t('projects.page.standalone.waiting', { count: independentWaiting })
+      ].filter(Boolean).join(' · ')
   // Searching can temporarily select a match without overwriting the user's remembered project.
   const selected = filtered.find(group => group.path === preferences.selectedPath) ?? filtered[0]
   const onlyIndependent = filter !== 'archived' && !currentGroups.length && independentTasks.length > 0
@@ -173,17 +187,17 @@ export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, sour
   const tasksById = useMemo(() => new Map(tasks.map(task => [task.id, task])), [tasks])
   const contentSearchScope = useMemo(() => {
     if (showIndependent) {
-      return { label: '独立会话', tasks: scopedIndependent }
+      return { label: t('projects.page.standalone.title'), tasks: scopedIndependent }
     }
     if (showAllProjects) {
-      // Follow the visible list so 置顶/归档 filters and title queries narrow content search too.
-      return { label: '全部项目', tasks: filtered.flatMap(group => group.matches) }
+      // Follow the visible list so pinned/archived filters and title queries narrow content search too.
+      return { label: t('projects.page.allProjects'), tasks: filtered.flatMap(group => group.matches) }
     }
     if (selected) {
       return { label: selected.name, tasks: selected.tasks }
     }
-    return { label: '全部项目', tasks }
-  }, [showIndependent, scopedIndependent, showAllProjects, filtered, selected, tasks])
+    return { label: t('projects.page.allProjects'), tasks }
+  }, [showIndependent, scopedIndependent, showAllProjects, filtered, selected, tasks, t, locale])
   const effectiveContentSessionId = useMemo(
     () => (contentSessionId && contentSearchScope.tasks.some(task => task.id === contentSessionId) ? contentSessionId : ''),
     [contentSessionId, contentSearchScope.tasks]
@@ -297,18 +311,18 @@ export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, sour
     if (busy.current) return
     const epoch = getEngineSource()
     const assertCurrent = (): void => {
-      if (!mounted.current || source !== getEngineStorageKey() || epoch !== getEngineSource()) throw new Error('项目连接已变化，请重新打开菜单。')
+      if (!mounted.current || source !== getEngineStorageKey() || epoch !== getEngineSource()) throw new Error(t('projects.page.error.connectionChangedMenu'))
     }
     busy.current = true
     void (async () => { assertCurrent(); await operation(assertCurrent) })()
-      .catch((error: unknown) => toast.error(error instanceof Error ? error.message : '操作失败，请重试。'))
+      .catch((error: unknown) => toast.error(error instanceof Error ? error.message : t('projects.page.error.actionFailed')))
       .finally(() => { busy.current = false })
   }
   const isCurrent = (epoch: number): boolean => mounted.current && isEngineReady() &&
     source === getEngineStorageKey() && epoch === getEngineSource()
   const registerWorkspace = (path: string, epoch: number): void => {
     if (!isCurrent(epoch)) return
-    if (!validSessionWorkspacePath(path)) throw new Error('请选择有效的工作区目录。')
+    if (!validSessionWorkspacePath(path)) throw new Error(t('projects.page.error.invalidWorkspace'))
     const key = normalizeProjectPath(path)
     const archived = readProjectPreferences(storageKey).archivedPaths.includes(key)
     persist(current => ({ registeredPaths: [...current.registeredPaths, path], selectedPath: key, selectedCollection: 'projects' }))
@@ -325,69 +339,69 @@ export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, sour
     void (async () => {
       const path = await pickFolder()
       if (!path || !isCurrent(epoch)) return
-      if (!(await stat(path)).isDirectory) throw new Error('工作区必须是可访问的目录。')
+      if (!(await stat(path)).isDirectory) throw new Error(t('projects.page.error.notDirectory'))
       registerWorkspace(path, epoch)
     })().catch((cause: unknown) => {
-      if (isCurrent(epoch)) toast.error(cause instanceof Error ? cause.message : '未能添加工作区，请重试。')
+      if (isCurrent(epoch)) toast.error(cause instanceof Error ? cause.message : t('projects.page.error.addWorkspaceFailed'))
     }).finally(() => { if (mounted.current) setAddingLocal(false) })
   }
   const newTaskBlocked = (group: SharedProjectGroup): string | undefined =>
-    group.archived ? '请先恢复项目' : uploading ? '附件上传中' : !ready ? '等待连接' : undefined
+    group.archived ? t('projects.page.blocked.archived') : uploading ? t('projects.page.blocked.uploading') : !ready ? t('projects.page.blocked.disconnected') : undefined
   const menuProject = menu && groups.find(project => project.path === menu.path)
   const menuItems: ContextMenuItem[] = menuProject ? [
-    { id: 'view', label: '查看项目', icon: <Icon name="folder-outline" size={16} />, onSelect: () => { selectProject(menuProject.path); setMobileDetail(true) } },
-    { id: 'new', label: '在此项目中新建任务', icon: <Icon name="plus" size={16} />, disabled: Boolean(newTaskBlocked(menuProject)),
+    { id: 'view', label: t('projects.menu.view'), icon: <Icon name="folder-outline" size={16} />, onSelect: () => { selectProject(menuProject.path); setMobileDetail(true) } },
+    { id: 'new', label: t('projects.menu.newTask'), icon: <Icon name="plus" size={16} />, disabled: Boolean(newTaskBlocked(menuProject)),
       hint: newTaskBlocked(menuProject), onSelect: () => perform(async () => onNewTask(menuProject.path)) },
-    { id: 'pin', label: menuProject.pinned ? '取消置顶项目' : '置顶项目', icon: <Icon name="pin" size={16} />, separatorBefore: true,
+    { id: 'pin', label: menuProject.pinned ? t('projects.menu.unpin') : t('projects.menu.pin'), icon: <Icon name="pin" size={16} />, separatorBefore: true,
       onSelect: () => togglePin(menuProject) },
-    { id: 'rename', label: '修改显示名称', icon: <Icon name="pencil" size={16} />, onSelect: () => setRenaming({ ...menuProject, matches: menuProject.tasks }) },
-    ...(preferences.names[menuProject.path] ? [{ id: 'reset-name', label: '恢复目录名称', icon: <Icon name="undo" size={16} />,
+    { id: 'rename', label: t('projects.menu.rename'), icon: <Icon name="pencil" size={16} />, onSelect: () => setRenaming({ ...menuProject, matches: menuProject.tasks }) },
+    ...(preferences.names[menuProject.path] ? [{ id: 'reset-name', label: t('projects.menu.resetName'), icon: <Icon name="undo" size={16} />,
       onSelect: () => persist(current => { const names = { ...current.names }; delete names[menuProject.path]; return { names } }) }] : []),
-    { id: 'copy-name', label: '复制项目名称', icon: <Icon name="copy" size={16} />, separatorBefore: true,
-      onSelect: () => perform(async () => { await navigator.clipboard.writeText(menuProject.name); toast.success('已复制项目名称') }) },
-    { id: 'copy-path', label: '复制项目路径', icon: <Icon name="copy" size={16} />,
-      onSelect: () => perform(async () => { await navigator.clipboard.writeText(menuProject.directory); toast.success('已复制项目路径') }) },
-    { id: 'folder', label: '在文件夹中打开', icon: <Icon name="folder-outline" size={16} />, separatorBefore: true, disabled: remote,
-      hint: remote ? '远端目录' : undefined, title: remote ? '远端项目不能通过本机文件管理器打开' : undefined,
+    { id: 'copy-name', label: t('projects.menu.copyName'), icon: <Icon name="copy" size={16} />, separatorBefore: true,
+      onSelect: () => perform(async () => { await navigator.clipboard.writeText(menuProject.name); toast.success(t('projects.toast.copiedName')) }) },
+    { id: 'copy-path', label: t('projects.menu.copyPath'), icon: <Icon name="copy" size={16} />,
+      onSelect: () => perform(async () => { await navigator.clipboard.writeText(menuProject.directory); toast.success(t('projects.toast.copiedPath')) }) },
+    { id: 'folder', label: t('projects.menu.openFolder'), icon: <Icon name="folder-outline" size={16} />, separatorBefore: true, disabled: remote,
+      hint: remote ? t('projects.menu.remoteDirectory') : undefined, title: remote ? t('projects.menu.remoteFolderUnavailable') : undefined,
       onSelect: () => perform(async () => {
-        if (remote) throw new Error('远端项目不能通过本机文件管理器打开')
+        if (remote) throw new Error(t('projects.menu.remoteFolderUnavailable'))
         await window.aether.system.openWith(menuProject.directory, 'file-explorer')
       }) },
-    { id: 'archive', label: menuProject.archived ? '恢复项目' : '归档项目', icon: <Icon name={menuProject.archived ? 'undo' : 'archive'} size={16} />, separatorBefore: true,
+    { id: 'archive', label: menuProject.archived ? t('projects.menu.restore') : t('projects.menu.archive'), icon: <Icon name={menuProject.archived ? 'undo' : 'archive'} size={16} />, separatorBefore: true,
       onSelect: () => perform(async assertCurrent => {
-        if (!menuProject.archived && !await confirmDialog({ title: '归档项目',
-          body: `归档“${menuProject.name}”后，可在“已归档”中查看和恢复。已有任务与磁盘文件会保留，正在进行的任务不受影响。`, confirmText: '归档' })) return
+        if (!menuProject.archived && !await confirmDialog({ title: t('projects.menu.archive'),
+          body: t('projects.dialog.archiveBody', { name: menuProject.name }), confirmText: t('projects.dialog.archiveConfirm') })) return
         assertCurrent()
         persist(current => ({ archivedPaths: menuProject.archived ? current.archivedPaths.filter(path => path !== menuProject.path)
           : [...new Set([...current.archivedPaths, menuProject.path])] }))
         setMobileDetail(false)
         setRecoverFocus(true)
-        toast.success(menuProject.archived ? '已恢复项目' : '已归档项目')
+        toast.success(menuProject.archived ? t('projects.toast.restored') : t('projects.toast.archived'))
       }) }
   ] : []
 
-  return <section className="work-projects" aria-label="项目 / 搜索" data-detail={showContentSearchResults || (mobileDetail && (Boolean(selected) || showIndependent || showAllProjects)) || undefined} onKeyDown={event => {
+  return <section className="work-projects" aria-label={t('projects.page.title')} data-detail={showContentSearchResults || (mobileDetail && (Boolean(selected) || showIndependent || showAllProjects)) || undefined} onKeyDown={event => {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f' && searchRef.current) {
       event.preventDefault(); event.stopPropagation(); searchRef.current.focus(); searchRef.current.select()
     }
   }}>
     <header className="work-projects__header">
       <div className="work-projects__heading">
-        <h1>项目 / 搜索</h1>
-        <p className="work-projects__summary">{groups.length} 个项目<span>·</span>{total} 项任务
-          {independentTasks.length > 0 && <><span>·</span>{currentIndependent.length} 个独立会话</>}</p>
+        <h1>{t('projects.page.title')}</h1>
+        <p className="work-projects__summary">{t('projects.page.summary.projects', { count: groups.length })}<span>·</span>{t('projects.page.summary.tasks', { count: total })}
+          {independentTasks.length > 0 && <><span>·</span>{t('projects.page.summary.standalone', { count: currentIndependent.length })}</>}</p>
       </div>
       <div className="work-projects__header-actions">
         {(groups.length > 0 || independentTasks.length > 0) && <div className="work-projects__search-group">
-          <div className="work-projects__search-modes" role="group" aria-label="搜索范围">
-            <button type="button" aria-pressed={searchMode === 'title'} onClick={() => { setSearchMode('title'); searchRef.current?.focus() }}>标题</button>
-            <button type="button" aria-pressed={searchMode === 'content'} onClick={() => { setSearchMode('content'); searchRef.current?.focus() }}>对话内容</button>
+          <div className="work-projects__search-modes" role="group" aria-label={t('projects.page.search.modeAria')}>
+            <button type="button" aria-pressed={searchMode === 'title'} onClick={() => { setSearchMode('title'); searchRef.current?.focus() }}>{t('projects.page.search.modeTitle')}</button>
+            <button type="button" aria-pressed={searchMode === 'content'} onClick={() => { setSearchMode('content'); searchRef.current?.focus() }}>{t('projects.page.search.modeContent')}</button>
           </div>
           <label className="work-projects__search ui-input-shell" data-invalid={contentValidationInvalid || undefined}>
             <Icon name="search" size={16} />
-            <input ref={searchRef} className="ui-input-field" type="search" aria-label={searchMode === 'content' ? '搜索对话内容' : '搜索项目或任务'}
+            <input ref={searchRef} className="ui-input-field" type="search" aria-label={searchMode === 'content' ? t('projects.page.search.contentAria') : t('projects.page.search.titlePlaceholder')}
               aria-invalid={contentValidationInvalid || undefined}
-              placeholder={searchMode === 'content' ? `搜索「${contentSearchScope.label}」对话内容` : '搜索项目或任务'} value={search}
+              placeholder={searchMode === 'content' ? t('projects.page.search.contentPlaceholder', { scope: contentSearchScope.label }) : t('projects.page.search.titlePlaceholder')} value={search}
               onCompositionStart={() => setSearchComposing(true)}
               onCompositionEnd={() => setSearchComposing(false)}
               onChange={event => { setSearch(event.target.value); setSearchCollection(null); setMobileDetail(previous => onlyIndependent && previous) }}
@@ -397,64 +411,64 @@ export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, sour
             {showContentSearchResults && contentSearch.status === 'scanning' && contentTotal > 0 && (
               <span className="work-projects__search-progress" aria-live="polite">{contentScanned}/{contentTotal}</span>
             )}
-            {searchMode === 'content' && <div className="work-projects__search-options" role="group" aria-label="匹配选项">
-              <button type="button" className="work-projects__search-option" aria-label="区分大小写"
+            {searchMode === 'content' && <div className="work-projects__search-options" role="group" aria-label={t('projects.page.search.optionsAria')}>
+              <button type="button" className="work-projects__search-option" aria-label={t('projects.page.search.caseSensitiveAria')}
                 aria-pressed={contentCaseSensitive}
-                title={contentCaseSensitive ? '区分大小写（已开启）' : '智能大小写（含大写时自动区分，点击强制区分）'}
+                title={contentCaseSensitive ? t('projects.page.search.caseSensitiveOn') : t('projects.page.search.smartCaseHint')}
                 onMouseDown={event => event.preventDefault()}
                 onClick={() => { setContentCaseSensitive(value => !value); searchRef.current?.focus() }}>
                 Aa
               </button>
-              <button type="button" className="work-projects__search-option" aria-label="使用正则表达式"
+              <button type="button" className="work-projects__search-option" aria-label={t('projects.page.search.regexAria')}
                 aria-pressed={contentRegex}
-                title={contentRegex ? '正则表达式（已开启）' : '使用正则表达式'}
+                title={contentRegex ? t('projects.page.search.regexOn') : t('projects.page.search.regexAria')}
                 onMouseDown={event => event.preventDefault()}
                 onClick={() => { setContentRegex(value => !value); searchRef.current?.focus() }}>
                 .*
               </button>
             </div>}
-            {search && <button type="button" className="work-projects__clear" aria-label="清除搜索" onClick={clearSearch}>
+            {search && <button type="button" className="work-projects__clear" aria-label={t('projects.page.search.clearAria')} onClick={clearSearch}>
               <Icon name="close" size={14} />
             </button>}
           </label>
         </div>}
-        <button type="button" className="btn btn--primary" disabled={!ready || addingLocal} title={!ready ? '等待引擎连接' : undefined}
+        <button type="button" className="btn btn--primary" disabled={!ready || addingLocal} title={!ready ? t('projects.page.waitingEngine') : undefined}
           onClick={addWorkspace}>
-          <Icon name="plus" size={16} aria-hidden="true" />{addingLocal ? '正在添加…' : '添加工作区'}
+          <Icon name="plus" size={16} aria-hidden="true" />{addingLocal ? t('projects.page.addingWorkspace') : t('projects.page.addWorkspace')}
         </button>
       </div>
     </header>
     {groups.length > 0 || independentTasks.length > 0 ? <PreviewSplit
-      className="work-projects__body" storageKey="aether:projects-list" label="项目列表" defaultRatio={32}
-      list={<nav className="work-projects__navigation" aria-label="浏览项目">
+      className="work-projects__body" storageKey="aether:projects-list" label={t('projects.nav.listAria')} defaultRatio={32}
+      list={<nav className="work-projects__navigation" aria-label={t('projects.page.browseAria')}>
         <div className="work-projects__navigation-toolbar">
-          <div className="work-projects__filters" role="group" aria-label="项目筛选">
-            <button ref={allProjectsRef} type="button" aria-label="全部项目" aria-pressed={filter === 'all'} onClick={() => setFilter('all')}>全部</button>
-            <button type="button" aria-label="仅看置顶" title="只显示置顶项目" aria-pressed={filter === 'pinned'} onClick={() => setFilter('pinned')}>仅看置顶</button>
-            <button type="button" aria-label="已归档" aria-pressed={filter === 'archived'} onClick={() => setFilter('archived')}>已归档</button>
+          <div className="work-projects__filters" role="group" aria-label={t('projects.page.filter.aria')}>
+            <button ref={allProjectsRef} type="button" aria-label={t('projects.page.allProjects')} aria-pressed={filter === 'all'} onClick={() => setFilter('all')}>{t('projects.page.filter.all')}</button>
+            <button type="button" aria-label={t('projects.page.filter.pinned')} title={t('projects.page.filter.pinnedTitle')} aria-pressed={filter === 'pinned'} onClick={() => setFilter('pinned')}>{t('projects.page.filter.pinned')}</button>
+            <button type="button" data-projects-archived-tab="" aria-label={t('projects.page.filter.archived')} aria-pressed={filter === 'archived'} onClick={() => setFilter('archived')}>{t('projects.page.filter.archived')}</button>
           </div>
-          <Select ariaLabel="项目排序" title="项目排序" value={preferences.sort}
+          <Select ariaLabel={t('projects.page.sortAria')} title={t('projects.page.sortAria')} value={preferences.sort}
             options={PROJECT_SORT_OPTIONS.map(option => ({ value: option.value, label: option.label }))}
             onChange={value => persist({ sort: isProjectSort(value) ? value : DEFAULT_PROJECT_SORT })} width={160}
             className="work-projects__sort" align="end" />
         </div>
         {filtered.length ? <ProjectNavigator items={navigation} selectedPath={showIndependent || showAllProjects ? null : selected?.path ?? null}
-          aggregate={{ name: '全部项目', taskCount: navigation.reduce((count, item) => count + item.taskCount, 0), selected: showAllProjects,
+          aggregate={{ name: t('projects.page.allProjects'), taskCount: navigation.reduce((count, item) => count + item.taskCount, 0), selected: showAllProjects,
             onSelect: () => { selectAllProjects(); setMobileDetail(false) } }}
           onSelect={selectProject} onOpen={path => { selectProject(path); setMobileDetail(true) }} onMenu={openMenu} focusRequest={focusRequest} />
           : <div className="work-projects__navigation-empty" role="status">
             <Icon name={titleQuery ? 'search' : 'pin'} size={24} />
-            <strong>{titleQuery ? '没有匹配的项目或任务' : filter === 'archived' ? '没有已归档项目' : filter === 'pinned' ? '还没有置顶项目' : '暂无活动项目'}</strong>
-            <p>{titleQuery ? '试试其他名称、路径或关键词。' : filter === 'archived' ? '归档的项目会保留在这里，随时可以恢复。'
-              : filter === 'pinned' ? '返回“全部”，右键项目并选择“置顶项目”。' : '可在“已归档”中查看和恢复项目。'}</p>
+            <strong>{titleQuery ? t('projects.page.empty.searchTitle') : filter === 'archived' ? t('projects.page.empty.archivedTitle') : filter === 'pinned' ? t('projects.page.empty.pinnedTitle') : t('projects.page.empty.activeTitle')}</strong>
+            <p>{titleQuery ? t('projects.page.empty.searchDesc') : filter === 'archived' ? t('projects.page.empty.archivedDesc')
+              : filter === 'pinned' ? t('projects.page.empty.pinnedDesc') : t('projects.page.empty.activeDesc')}</p>
           </div>}
-        <div className="work-projects__navigation-footer" role="status">{titleQuery ? `找到 ${filtered.length} 个项目` : `${filtered.length} 个项目`}</div>
+        <div className="work-projects__navigation-footer" role="status">{titleQuery ? t('projects.page.footer.found', { count: filtered.length }) : t('projects.page.summary.projects', { count: filtered.length })}</div>
         {independentTasks.length > 0 && <div className="work-projects__standalone-section">
-          <button ref={independentRef} type="button" className="work-projects__standalone" aria-label="独立会话"
+          <button ref={independentRef} type="button" className="work-projects__standalone" aria-label={t('projects.page.standalone.title')}
             aria-pressed={showIndependent} onClick={() => { setSearchCollection('independent'); persist({ selectedCollection: 'independent' }); setMobileDetail(true) }}>
             <Icon name="chat" size={20} />
-            <span className="work-projects__standalone-copy"><strong>独立会话</strong>
-              <span>{titleQuery ? `${independentMatches.length} 个匹配会话` : independentActivity || '未归属项目的会话'}</span>
+            <span className="work-projects__standalone-copy"><strong>{t('projects.page.standalone.title')}</strong>
+              <span>{titleQuery ? t('projects.page.standalone.matchedSessions', { count: independentMatches.length }) : independentActivity || t('projects.page.standalone.subtitle')}</span>
             </span>
             <span className="work-projects__standalone-count">{currentIndependent.length}</span>
           </button>
@@ -487,22 +501,22 @@ export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, sour
           const rect = anchor.getBoundingClientRect(); openMenu(selected.path, anchor, { x: rect.right, y: rect.bottom + 4 })
         }} onBack={() => { setMobileDetail(false); setFocusRequest(value => value + 1) }} />
         : <div className="work-projects__detail-empty">
-          <Icon name="folder-outline" size={32} /><p>{query ? '没有找到匹配的内容' : '选择一个项目，查看相关任务'}</p>
+          <Icon name="folder-outline" size={32} /><p>{query ? t('projects.page.detailEmpty.search') : t('projects.page.detailEmpty.select')}</p>
         </div>}
     </PreviewSplit> : <div className="work-projects__empty">
-      <Icon name="folder-outline" size={32} /><h2>将相关工作放在一起</h2>
-      <p>先添加一个工作区，或在新建任务时选择目录。同一目录的任务会归集到这里。</p>
+      <Icon name="folder-outline" size={32} /><h2>{t('projects.page.onboarding.title')}</h2>
+      <p>{t('projects.page.onboarding.desc')}</p>
     </div>}
     {remote && ready && addingRemote?.epoch === getEngineSource() && <WorkspacePathDialog
-      key={addingRemote.id} action="添加工作区" history={workspaceHistory}
+      key={addingRemote.id} action="add" history={workspaceHistory}
       onConfirm={path => registerWorkspace(path, addingRemote.epoch)}
       onClose={() => setAddingRemote(previous => previous === addingRemote ? null : previous)} />}
     {menu && menuProject && <ContextMenu key={menu.id} x={menu.x} y={menu.y} anchor={menu.anchor} items={menuItems}
       onClose={() => setMenu(current => current?.id === menu.id ? null : current)} />}
-    {renaming && <PromptDialog title="修改项目显示名称" label="项目名称" initialValue={renaming.name} confirmLabel="保存"
-      validate={value => !value ? '项目名称不能为空' : value.length > 80 ? '项目名称不能超过 80 个字符' : null}
+    {renaming && <PromptDialog title={t('projects.dialog.renameTitle')} label={t('projects.dialog.renameLabel')} initialValue={renaming.name} confirmLabel={t('projects.dialog.save')}
+      validate={value => !value ? t('projects.dialog.renameEmpty') : value.length > 80 ? t('projects.dialog.renameTooLong') : null}
       onConfirm={value => {
-        if (!mounted.current || source !== getEngineStorageKey()) throw new Error('项目连接已变化，请重新操作。')
+        if (!mounted.current || source !== getEngineStorageKey()) throw new Error(t('projects.page.error.connectionChangedAction'))
         persist(current => ({ names: { ...current.names, [renaming.path]: value } }))
       }} onClose={() => setRenaming(null)} />}
   </section>
@@ -513,34 +527,35 @@ function ProjectDetail({ group, ready, controller, forkIndex, query, showDetail,
   onNewTask: () => void; newTaskBlocked?: string; onMenu: (anchor: HTMLButtonElement) => void; onBack: () => void
   controller: SessionTaskActionController; forkIndex: SessionForkIndex
 }): JSX.Element {
+  const t = useT()
   const backRef = useRef<HTMLButtonElement>(null)
   useLayoutEffect(() => {
     // In a narrow window the navigator becomes hidden; move keyboard focus into the visible pane.
     if (showDetail && backRef.current?.getClientRects().length) backRef.current.focus()
   }, [showDetail])
-  return <section className="work-project-detail" data-project-path={group.path} aria-label={`${group.name}的任务`}>
+  return <section className="work-project-detail" data-project-path={group.path} aria-label={t('projects.detail.aria', { name: group.name })}>
     <header className="work-project-detail__header">
-      <button ref={backRef} type="button" className="work-project-detail__back" onClick={onBack}><Icon name="chevron-left" size={16} />返回项目</button>
+      <button ref={backRef} type="button" className="work-project-detail__back" onClick={onBack}><Icon name="chevron-left" size={16} />{t('projects.detail.back')}</button>
       <div className="work-project-detail__identity">
         <span className="work-project-detail__icon"><Icon name="folder-outline" size={24} /></span>
         <div><h2>{group.name}</h2><p title={group.directory}>{group.directory}</p></div>
-        <button type="button" className="work-project-detail__pin" aria-label={group.pinned ? '取消置顶项目' : '置顶项目'}
-          title={group.pinned ? '取消置顶项目' : '置顶项目'} aria-pressed={group.pinned} onClick={onPin}>
+        <button type="button" className="work-project-detail__pin" aria-label={group.pinned ? t('projects.menu.unpin') : t('projects.menu.pin')}
+          title={group.pinned ? t('projects.menu.unpin') : t('projects.menu.pin')} aria-pressed={group.pinned} onClick={onPin}>
           <Icon name="pin" size={16} />
         </button>
-        <button type="button" className="work-project-detail__pin" aria-label="项目操作" title="项目操作" aria-haspopup="menu"
+        <button type="button" className="work-project-detail__pin" aria-label={t('projects.detail.actionsAria')} title={t('projects.detail.actionsAria')} aria-haspopup="menu"
           onClick={event => onMenu(event.currentTarget)}><Icon name="dots-horizontal" size={16} /></button>
       </div>
       <div className="work-project-detail__metadata">
-        <span>{query ? `${group.matches.length} 项匹配任务` : `${group.tasks.length} 项任务`}</span>
-        {group.archived && <span>已归档</span>}
-        {group.updatedAt > 0 && <span>最近更新 {dateFormatter.format(group.updatedAt)}</span>}
+        <span>{query ? t('projects.detail.matchedTasks', { count: group.matches.length }) : t('projects.page.summary.tasks', { count: group.tasks.length })}</span>
+        {group.archived && <span>{t('projects.page.filter.archived')}</span>}
+        {group.updatedAt > 0 && <span>{t('projects.detail.lastUpdated', { time: formatDateTime(group.updatedAt, SHORT_DATE_TIME_OPTIONS) })}</span>}
         <button type="button" className="btn work-project-detail__new" disabled={Boolean(newTaskBlocked)} title={newTaskBlocked} onClick={onNewTask}>
-          <Icon name="plus" size={14} aria-hidden="true" />新建会话
+          <Icon name="plus" size={14} aria-hidden="true" />{t('projects.detail.newSession')}
         </button>
       </div>
     </header>
-    <TaskCollectionRows tasks={group.matches} ready={ready} controller={controller} forkIndex={forkIndex} onOpenTask={onOpenTask} empty="暂无会话" />
+    <TaskCollectionRows tasks={group.matches} ready={ready} controller={controller} forkIndex={forkIndex} onOpenTask={onOpenTask} empty={t('projects.detail.emptySessions')} />
   </section>
 }
 
@@ -549,26 +564,27 @@ function AllProjectsDetail({ groups, ready, controller, forkIndex, query, showDe
   groups: ProjectGroup[]; ready: boolean; controller: SessionTaskActionController; forkIndex: SessionForkIndex
   query: string; showDetail: boolean; onOpenTask: (id: string, reveal?: MessageRevealTarget) => void; onBack: () => void
 }): JSX.Element {
+  const t = useT()
   const backRef = useRef<HTMLButtonElement>(null)
   useLayoutEffect(() => {
     if (showDetail && backRef.current?.getClientRects().length) backRef.current.focus()
   }, [showDetail])
   // Sidebar task ordering already prioritizes pins and recency within a project.
   const tasks = useMemo(() => sortSessionSidebarTasks(groups.flatMap(group => group.matches)), [groups])
-  return <section className="work-project-detail" data-all-projects="true" aria-label="全部项目的任务">
+  return <section className="work-project-detail" data-all-projects="true" aria-label={t('projects.allDetail.aria')}>
     <header className="work-project-detail__header">
-      <button ref={backRef} type="button" className="work-project-detail__back" onClick={onBack}><Icon name="chevron-left" size={16} />返回项目</button>
+      <button ref={backRef} type="button" className="work-project-detail__back" onClick={onBack}><Icon name="chevron-left" size={16} />{t('projects.detail.back')}</button>
       <div className="work-project-detail__identity">
         <span className="work-project-detail__icon"><Icon name="library" size={24} /></span>
-        <div><h2>全部项目</h2><p>汇总当前列表内所有项目的任务</p></div>
+        <div><h2>{t('projects.page.allProjects')}</h2><p>{t('projects.allDetail.subtitle')}</p></div>
       </div>
       <div className="work-project-detail__metadata">
-        <span>{groups.length} 个项目</span>
-        <span>{query ? `${tasks.length} 项匹配任务` : `${tasks.length} 项任务`}</span>
+        <span>{t('projects.page.summary.projects', { count: groups.length })}</span>
+        <span>{query ? t('projects.detail.matchedTasks', { count: tasks.length }) : t('projects.page.summary.tasks', { count: tasks.length })}</span>
       </div>
     </header>
     <TaskCollectionRows key={query} tasks={tasks} ready={ready} controller={controller} forkIndex={forkIndex} onOpenTask={onOpenTask}
-      empty={query ? '没有匹配的任务' : '当前筛选下没有任务'} />
+      empty={query ? t('projects.allDetail.emptySearch') : t('projects.allDetail.emptyFilter')} />
   </section>
 }
 
@@ -577,35 +593,37 @@ function IndependentDetail({ tasks, total, archivedCount, ready, controller, for
   scope: 'current' | 'archived'; onScope: (scope: 'current' | 'archived') => void; showDetail: boolean
   onBack: () => void; onOpenTask: (id: string, reveal?: MessageRevealTarget) => void
 }): JSX.Element {
+  const t = useT()
   const backRef = useRef<HTMLButtonElement>(null)
   useLayoutEffect(() => {
     if (showDetail && backRef.current?.getClientRects().length) backRef.current.focus()
   }, [showDetail])
-  return <section className="work-project-detail work-independent-detail" data-independent-sessions="true" aria-label="独立会话">
+  return <section className="work-project-detail work-independent-detail" data-independent-sessions="true" aria-label={t('projects.page.standalone.title')}>
     <header className="work-project-detail__header">
       <button ref={backRef} type="button" className="work-project-detail__back" onClick={onBack}>
-        <Icon name="chevron-left" size={16} />返回项目
+        <Icon name="chevron-left" size={16} />{t('projects.detail.back')}
       </button>
       <div className="work-project-detail__identity">
         <span className="work-project-detail__icon"><Icon name="chat" size={24} /></span>
-        <div><h2>独立会话</h2><p>未归属项目的会话</p></div>
-        <Select ariaLabel="独立会话范围" value={scope} options={[{ value: 'current', label: '当前会话' }, { value: 'archived', label: '已归档会话' }]}
+        <div><h2>{t('projects.page.standalone.title')}</h2><p>{t('projects.page.standalone.subtitle')}</p></div>
+        <Select ariaLabel={t('projects.standaloneDetail.scopeAria')} value={scope} options={[{ value: 'current', label: t('projects.standaloneDetail.scopeCurrent') }, { value: 'archived', label: t('projects.standaloneDetail.scopeArchived') }]}
           onChange={value => onScope(value === 'archived' ? 'archived' : 'current')} width={160} align="end" className="work-independent-detail__scope" />
       </div>
       <div className="work-project-detail__metadata">
-        <span>{query ? `${tasks.length} 个匹配会话` : `${total} 个会话`}</span>
-        <span>{scope === 'archived' ? '已归档' : '活动会话优先'}</span>
+        <span>{query ? t('projects.page.standalone.matchedSessions', { count: tasks.length }) : t('projects.standaloneDetail.sessionCount', { count: total })}</span>
+        <span>{scope === 'archived' ? t('projects.page.filter.archived') : t('projects.standaloneDetail.activeFirst')}</span>
       </div>
     </header>
     <TaskCollectionRows key={`${scope}:${query}`} tasks={tasks} ready={ready} controller={controller} forkIndex={forkIndex} onOpenTask={onOpenTask}
-      empty={query ? '没有匹配的独立会话' : scope === 'archived' ? '没有已归档会话'
-        : archivedCount ? '当前没有会话，可切换到“已归档会话”查看。' : '暂无独立会话'} />
+      empty={query ? t('projects.standaloneDetail.emptySearch') : scope === 'archived' ? t('projects.standaloneDetail.emptyArchived')
+        : archivedCount ? t('projects.standaloneDetail.emptyCurrentWithArchived') : t('projects.standaloneDetail.empty')} />
   </section>
 }
 
 function TaskCollectionRows({ tasks, ready, controller, forkIndex, onOpenTask, empty }: {
   tasks: SessionTask[]; ready: boolean; controller: SessionTaskActionController; forkIndex: SessionForkIndex; onOpenTask: (id: string, reveal?: MessageRevealTarget) => void; empty?: string
 }): JSX.Element {
+  const t = useT()
   const [count, setCount] = useState(SESSION_TASK_PAGE_SIZE)
   const listRef = useRef<HTMLUListElement>(null)
   const pendingFocus = useRef<number | null>(null)
@@ -615,7 +633,7 @@ function TaskCollectionRows({ tasks, ready, controller, forkIndex, onOpenTask, e
     pendingFocus.current = null
   }, [count])
   return <>
-    <div className="work-project-detail__columns" aria-hidden="true"><span>会话</span><span>状态</span><span>更新时间</span></div>
+    <div className="work-project-detail__columns" aria-hidden="true"><span>{t('projects.columns.session')}</span><span>{t('projects.columns.status')}</span><span>{t('projects.columns.updatedAt')}</span></div>
     <div className="work-projects__task-scroll">
       <ul ref={listRef} className="work-project-detail__tasks">
         {tasks.slice(0, count).map(task => <li key={task.id}><ProjectTask task={task} ready={ready} controller={controller} forkIndex={forkIndex} onOpen={onOpenTask} /></li>)}
@@ -623,7 +641,7 @@ function TaskCollectionRows({ tasks, ready, controller, forkIndex, onOpenTask, e
       {!tasks.length && empty && <p className="work-independent-detail__empty" role="status">{empty}</p>}
       {tasks.length > count && <button type="button" className="work-project-detail__more"
         onClick={event => { if (event.detail === 0) pendingFocus.current = count; setCount(value => value + SESSION_TASK_PAGE_SIZE) }}>
-        显示更多任务（{count} / {tasks.length}）<Icon name="chevron-down" size={14} />
+        {t('projects.taskList.showMore', { shown: count, total: tasks.length })}<Icon name="chevron-down" size={14} />
       </button>}
     </div>
   </>
@@ -632,17 +650,20 @@ function TaskCollectionRows({ tasks, ready, controller, forkIndex, onOpenTask, e
 function ProjectTask({ task, ready, controller, forkIndex, onOpen }: {
   task: SessionTask; ready: boolean; controller: SessionTaskActionController; forkIndex: SessionForkIndex; onOpen: (id: string, reveal?: MessageRevealTarget) => void
 }): JSX.Element {
+  const t = useT()
   const date = new Date(task.updatedAt)
   const { items, dialogs } = useSessionTaskActions(task, controller, { forkIndex, onOpenTask: onOpen })
   const forkParent = resolveForkParent(task, forkIndex)
   const forkChildren = getForkChildren(task.id, forkIndex)
   const [menu, setMenu] = useState<{ id: number; x: number; y: number; anchor: HTMLElement; closing?: boolean; fromButton?: boolean } | null>(null)
   const menuSequence = useRef(0)
-  const detail = useHoverDetail({ enabled: !menu, label: '任务详情', content: <div className="work-project-task-detail">
+  const detail = useHoverDetail({ enabled: !menu, label: t('projects.task.detailAria'), content: <div className="work-project-task-detail">
     <strong>{task.title}</strong>
-    {forkParent ? <p className="work-project-task-detail__fork">分支自：{forkParent.parentTitle}{forkParent.parentTask ? '' : '（已删除）'}</p> : null}
-    {forkChildren.length > 0 ? <p className="work-project-task-detail__fork">包含 {forkChildren.length} 个分支会话</p> : null}
-    <div><TaskStatus task={task} ready={ready} /><span>更新于 {fullDateFormatter.format(date)}</span></div>
+    {forkParent ? <p className="work-project-task-detail__fork">{forkParent.parentTask
+      ? t('projects.task.forkedFrom', { title: forkParent.parentTitle })
+      : t('projects.task.forkedFromDeleted', { title: forkParent.parentTitle })}</p> : null}
+    {forkChildren.length > 0 ? <p className="work-project-task-detail__fork">{t('projects.task.forkChildren', { count: forkChildren.length })}</p> : null}
+    <div><TaskStatus task={task} ready={ready} /><span>{t('projects.task.updatedAt', { time: formatDateTime(date, FULL_DATE_TIME_OPTIONS) })}</span></div>
   </div> })
   return <>
     <div className="work-project-task-row" data-menu-open={Boolean(menu) || undefined}
@@ -664,7 +685,7 @@ function ProjectTask({ task, ready, controller, forkIndex, onOpen }: {
         setMenu({ id: ++menuSequence.current, x: rect.left, y: rect.bottom + 4, anchor })
       }}>
       <button {...detail.triggerProps} type="button" className="work-project-task" data-task-id={task.id}
-        aria-label={`打开任务：${task.title}`} aria-haspopup="menu" aria-expanded={Boolean(menu && !menu.closing)} aria-keyshortcuts="Shift+F10"
+        aria-label={t('projects.task.openAria', { title: task.title })} aria-haspopup="menu" aria-expanded={Boolean(menu && !menu.closing)} aria-keyshortcuts="Shift+F10"
         onClick={() => onOpen(task.id)}>
         <span className="work-project-task__title">
           {forkParent ? <Icon name="source-branch" size={13} className="work-project-task__fork-icon" aria-hidden="true" /> : null}
@@ -674,9 +695,9 @@ function ProjectTask({ task, ready, controller, forkIndex, onOpen }: {
             <span>{forkChildren.length}</span>
           </span> : null}
         </span><TaskStatus task={task} ready={ready} />
-        <time dateTime={date.toISOString()}>{dateFormatter.format(date)}</time>
+        <time dateTime={date.toISOString()}>{formatDateTime(date, SHORT_DATE_TIME_OPTIONS)}</time>
       </button>
-      <button type="button" className="work-project-task__menu" title="会话菜单" aria-label={`${task.title}的会话菜单`}
+      <button type="button" className="work-project-task__menu" title={t('projects.task.menuTitle')} aria-label={t('projects.task.menuAria', { title: task.title })}
         aria-haspopup="menu" aria-expanded={Boolean(menu && !menu.closing)} onClick={event => {
           if (menu && !menu.closing && menu.fromButton) { setMenu(null); return }
           const anchor = event.currentTarget, rect = anchor.getBoundingClientRect()

@@ -8,6 +8,7 @@ import {
   normalizeGitWorkspaceKey,
   workGitDraftKey
 } from './work-repository-selection'
+import { t } from '../i18n'
 
 interface Entry {
   store: GitStore
@@ -84,7 +85,7 @@ export function sessionGitStoreFor(
       : undefined,
     identity: () => JSON.stringify([getEngineSource(), repoKey]),
     captureTarget: async () => {
-      if (source !== getEngineSource()) throw new Error('Git 连接已变化，请在当前任务重试')
+      if (source !== getEngineSource()) throw new Error(t('core.sessionGit.connChanged'))
       const activeSessionId = entry.sessionId
       // The authenticated binding is authoritative; the saved directory is a
       // recovery hint and can differ from the engine's scratch workspace.
@@ -96,7 +97,7 @@ export function sessionGitStoreFor(
         activeSessionId !== entry.boundSessionId &&
         normalizedRoot !== entry.boundRoot
       ) {
-        throw new Error('当前会话绑定的 Git 工作区与项目目录不一致，请重新打开面板')
+        throw new Error(t('core.sessionGit.workspaceMismatch'))
       }
       entry.boundRoot = normalizedRoot
       entry.boundSessionId = activeSessionId

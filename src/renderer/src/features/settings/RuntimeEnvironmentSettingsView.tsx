@@ -6,6 +6,7 @@ import type {
   LocalToolchainsSnapshot
 } from '@shared/ipc'
 import { isRemoteEngine, subscribeEngineSource } from '@renderer/core/engine/source'
+import { t as tr, useT } from '@renderer/core/i18n'
 import { toast } from '@renderer/core/toast'
 import { confirmDialog } from '@renderer/ui/ConfirmDialog'
 import { ErrorText } from '@renderer/ui/ErrorText'
@@ -15,13 +16,13 @@ import { SettingsContent, SettingsDisclosure, SettingsGroup, SettingsRow } from 
 import './settings-pages.css'
 import './runtime-environment-settings.css'
 
-const SOURCE_LABELS: Record<LocalToolchainSource, string> = {
-  env: '环境变量',
-  system: '系统全局',
-  configured: '指定目录',
-  managed: '按需托管',
-  bundled: '应用内置',
-  missing: '未安装'
+const SOURCE_LABEL_KEYS: Record<LocalToolchainSource, string> = {
+  env: 'settings.env.source.env',
+  system: 'settings.env.source.system',
+  configured: 'settings.env.source.configured',
+  managed: 'settings.env.source.managed',
+  bundled: 'settings.env.source.bundled',
+  missing: 'settings.env.source.missing'
 }
 
 interface SystemInstallGuide {
@@ -30,38 +31,38 @@ interface SystemInstallGuide {
   steps: string
 }
 
-function getFfmpegSystemGuide(platform: string): SystemInstallGuide {
+function getFfmpegSystemGuide(platform: string, t: typeof tr): SystemInstallGuide {
   const name = platform.toLowerCase()
   if (name.startsWith('win')) {
     return {
       platformLabel: 'Windows',
       command: 'winget install Gyan.FFmpeg',
-      steps: '也可由管理员将 FFmpeg 与 FFprobe 安装到所有用户可用的目录（例如 C:\\Program Files\\FFmpeg），并在「编辑系统环境变量 → 系统变量 → Path」中添加其 bin 目录。修改系统 Path 后若未识别，请重启 Aether。'
+      steps: t('settings.env.ffmpeg.guide.windows')
     }
   }
   if (name.startsWith('darwin') || name.startsWith('mac')) {
     return {
       platformLabel: 'macOS',
       command: 'brew install ffmpeg',
-      steps: '或将对应芯片架构（Apple Silicon / Intel）的 ffmpeg 与 ffprobe 放到 /usr/local/bin（或 /opt/homebrew/bin）等系统 PATH 目录。'
+      steps: t('settings.env.ffmpeg.guide.macos')
     }
   }
   if (name.startsWith('linux')) {
     return {
       platformLabel: 'Linux',
       command: 'sudo apt install ffmpeg',
-      steps: '也可使用当前发行版的包管理器（dnf / pacman / apk 等）安装包含 H.264 与 AAC 编码器的 FFmpeg。'
+      steps: t('settings.env.ffmpeg.guide.linux')
     }
   }
   return {
-    platformLabel: '当前系统',
-    steps: '请为本机安装包含 ffmpeg 与 ffprobe 的版本并加入系统 PATH，或使用「选择已有目录」指定其所在文件夹。'
+    platformLabel: t('settings.env.ffmpeg.guide.otherPlatform'),
+    steps: t('settings.env.ffmpeg.guide.other')
   }
 }
 
-function toolchainDescription(tool: LocalToolchainStatus): JSX.Element {
+function toolchainDescription(tool: LocalToolchainStatus, t: typeof tr): JSX.Element {
   if (!tool.available) {
-    return <span>{tool.detail || '未检测到可执行文件'}</span>
+    return <span>{tool.detail || t('settings.env.toolchain.notDetected')}</span>
   }
   const summary = [tool.version, tool.detail].filter(Boolean).join(' · ')
   return (
@@ -77,6 +78,7 @@ function toolchainDescription(tool: LocalToolchainStatus): JSX.Element {
 }
 
 export function RuntimeEnvironmentSettingsView(): JSX.Element {
+  const t = useT()
   const remote = useSyncExternalStore(subscribeEngineSource, () => isRemoteEngine())
   const [snapshot, setSnapshot] = useState<LocalToolchainsSnapshot | null>(null)
   const [loading, setLoading] = useState(true)
@@ -97,21 +99,21 @@ export function RuntimeEnvironmentSettingsView(): JSX.Element {
     try {
       const inspectFn = window.aether?.engine?.inspectLocalToolchains
       if (typeof inspectFn !== 'function') {
-        setLoadError('暂时无法检测运行环境，请重启 Aether 后重试。')
+        setLoadError(tr('settings.env.error.inspectUnavailable'))
         return
       }
       const next = await inspectFn()
       setSnapshot(next)
       if (showFeedback) {
-        const readyCount = next.tools.filter(t => t.available).length
-        toast.info(`已重新检测本机运行环境（${readyCount}/${next.tools.length} 项就绪）`)
+        const readyCount = next.tools.filter(tool => tool.available).length
+        toast.info(tr('settings.env.toast.rechecked', { ready: readyCount, total: next.tools.length }))
       }
     } catch (err) {
       const raw = err instanceof Error ? err.message : ''
       if (/No handler registered|not a function/i.test(raw)) {
-        setLoadError('暂时无法检测运行环境，请重启 Aether 后重试。')
+        setLoadError(tr('settings.env.error.inspectUnavailable'))
       } else {
-        setLoadError(raw || '无法检测本机运行环境。')
+        setLoadError(raw || tr('settings.env.error.inspectFailed'))
       }
     } finally {
       setLoading(false)
@@ -145,20 +147,20 @@ export function RuntimeEnvironmentSettingsView(): JSX.Element {
     setActionError('')
     setInstalling(true)
     setCancelling(false)
-    setProgress({ stage: 'starting', message: '准备下载 FFmpeg（含 H.264 / AAC 编码器）…', percent: 0 })
+    setProgress({ stage: 'starting', message: tr('settings.env.ffmpeg.progressPreparing'), percent: 0 })
     try {
       const res = await window.aether.engine.installFfmpeg()
       if (res.ok) {
-        toast.success(res.message || 'FFmpeg 安装完成')
+        toast.success(res.message || tr('settings.env.ffmpeg.toastInstalled'))
         setRestartHint(true)
         await inspect(false)
       } else if (res.cancelled) {
-        toast.info(res.message || '已取消 FFmpeg 安装')
+        toast.info(res.message || tr('settings.env.ffmpeg.toastCancelled'))
       } else {
-        setActionError(res.message || '安装 FFmpeg 失败。')
+        setActionError(res.message || tr('settings.env.ffmpeg.errorInstall'))
       }
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : '安装 FFmpeg 失败。')
+      setActionError(err instanceof Error ? err.message : tr('settings.env.ffmpeg.errorInstall'))
     } finally {
       setInstalling(false)
       setCancelling(false)
@@ -171,7 +173,7 @@ export function RuntimeEnvironmentSettingsView(): JSX.Element {
       await window.aether.engine.cancelFfmpegInstall()
     } catch (err) {
       setCancelling(false)
-      setActionError(err instanceof Error ? err.message : '取消安装失败。')
+      setActionError(err instanceof Error ? err.message : tr('settings.env.ffmpeg.errorCancel'))
     }
   }, [])
 
@@ -182,14 +184,14 @@ export function RuntimeEnvironmentSettingsView(): JSX.Element {
       const res = await window.aether.engine.pickFfmpegDirectory()
       if (res.cancelled) return
       if (res.configured) {
-        toast.success(res.message || '已配置本机 FFmpeg 目录')
+        toast.success(res.message || tr('settings.env.ffmpeg.toastConfigured'))
         setRestartHint(true)
         await inspect(false)
       } else {
-        setActionError(res.message || '未能配置所选目录中的 FFmpeg。')
+        setActionError(res.message || tr('settings.env.ffmpeg.errorPickConfig'))
       }
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : '选择 FFmpeg 目录失败。')
+      setActionError(err instanceof Error ? err.message : tr('settings.env.ffmpeg.errorPick'))
     } finally {
       setPicking(false)
     }
@@ -197,9 +199,9 @@ export function RuntimeEnvironmentSettingsView(): JSX.Element {
 
   const handleClearManaged = useCallback(async (): Promise<void> => {
     const confirmed = await confirmDialog({
-      title: '移除托管 FFmpeg 配置',
-      body: '将删除 Aether 托管目录中的 FFmpeg 文件与自定义路径配置。这不会影响操作系统中已全局安装的 FFmpeg。',
-      confirmText: '确认移除',
+      title: tr('settings.env.ffmpeg.confirmClearTitle'),
+      body: tr('settings.env.ffmpeg.confirmClearBody'),
+      confirmText: tr('settings.env.ffmpeg.confirmClearButton'),
       danger: true
     })
     if (!confirmed) return
@@ -215,61 +217,62 @@ export function RuntimeEnvironmentSettingsView(): JSX.Element {
         toast.info(res.message)
       }
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : '移除托管 FFmpeg 配置失败。')
+      setActionError(err instanceof Error ? err.message : tr('settings.env.ffmpeg.errorClear'))
     } finally {
       setClearing(false)
     }
   }, [inspect])
 
-  const guide = getFfmpegSystemGuide(snapshot?.platform || navigator.platform)
+  const guide = getFfmpegSystemGuide(snapshot?.platform || navigator.platform, t)
   const oneClickSupported = snapshot ? snapshot.ffmpegOneClickSupported : true
 
+  const ffmpegVersionLabel = ffmpeg?.version ?? t('settings.env.ffmpeg.available')
   const ffmpegSummary = loading && !snapshot
-    ? '正在检测 FFmpeg…'
+    ? t('settings.env.ffmpeg.summary.loading')
     : loadError && !snapshot
-      ? '尚未获取 FFmpeg 状态，请先解决上方检测失败并点击「重试」。'
+      ? t('settings.env.ffmpeg.summary.loadError')
       : !ffmpeg
-        ? '未获取到 FFmpeg 检测结果，请点击上方「重新检测」。'
+        ? t('settings.env.ffmpeg.summary.missingResult')
         : ffmpeg.available
           ? ffmpeg.source === 'system'
-            ? `当前优先使用系统全局版本（${ffmpeg.version ?? '可用'}）`
+            ? t('settings.env.ffmpeg.summary.system', { version: ffmpegVersionLabel })
             : ffmpeg.source === 'env'
-              ? `当前使用环境变量指定版本（${ffmpeg.version ?? '可用'}）`
+              ? t('settings.env.ffmpeg.summary.env', { version: ffmpegVersionLabel })
               : ffmpeg.source === 'configured'
-                ? `当前使用指定目录版本（${ffmpeg.version ?? '可用'}）`
-                : `当前使用 Aether 托管版本（${ffmpeg.version ?? '可用'}）`
+                ? t('settings.env.ffmpeg.summary.configured', { version: ffmpegVersionLabel })
+                : t('settings.env.ffmpeg.summary.managed', { version: ffmpegVersionLabel })
           : oneClickSupported
-            ? '尚未检测到 FFmpeg，可一键安装到 Aether 托管目录或指定本机已有目录。'
+            ? t('settings.env.ffmpeg.summary.missingOneClick')
             : guide.platformLabel === 'macOS'
-              ? '尚未检测到 FFmpeg；macOS 推荐使用 Homebrew（brew install ffmpeg）安装到系统全局后点击「重新检测」，或点击「选择已有目录」指定已有文件夹。'
-              : '尚未检测到 FFmpeg；请按下方指引安装到系统全局后点击「重新检测」，或点击「选择已有目录」指定已有文件夹。'
+              ? t('settings.env.ffmpeg.summary.missingMacos')
+              : t('settings.env.ffmpeg.summary.missingOther')
 
   return (
     <div className="settings-view settings-view--environment" data-testid="runtime-env-view">
       {remote && (
-        <SettingsGroup title="连接范围">
+        <SettingsGroup title={t('settings.env.remote.groupTitle')}>
           <SettingsContent>
             <div className="rt-env__notice rt-env__notice--info" role="status">
-              <span>当前连接的是远端引擎；下方展示的是本机桌面端的工具链与集成终端环境，不会修改远端主机上的依赖。</span>
+              <span>{t('settings.env.remote.notice')}</span>
             </div>
           </SettingsContent>
         </SettingsGroup>
       )}
 
       <SettingsGroup
-        title="本地工具链"
-        footer="启动集成终端与本机引擎时，按「用户系统 PATH 优先 → Aether 内置或按需托管兜底」的顺序装配子进程 PATH，不会修改操作系统全局 PATH。"
+        title={t('settings.env.toolchains.groupTitle')}
+        footer={t('settings.env.toolchains.footer')}
       >
         {loading && !snapshot ? (
           <SettingsContent>
             <span className="rt-env__progress-label" role="status">
-              <Spinner size={14} /> 正在检测本机运行环境…
+              <Spinner size={14} /> {t('settings.env.toolchains.loading')}
             </span>
           </SettingsContent>
         ) : loadError && !snapshot ? (
-          <SettingsRow label="环境检测失败" description={<ErrorText message={loadError} />}>
+          <SettingsRow label={t('settings.env.toolchains.errorLabel')} description={<ErrorText message={loadError} />}>
             <button type="button" className="btn" disabled={busy} onClick={() => void inspect(false)}>
-              重试
+              {t('settings.env.toolchains.retry')}
             </button>
           </SettingsRow>
         ) : (
@@ -281,21 +284,21 @@ export function RuntimeEnvironmentSettingsView(): JSX.Element {
                   <span className="rt-env__label" data-testid={`toolchain-row-${tool.id}`}>
                     <span>{tool.name}</span>
                     <span className={`rt-env__badge rt-env__badge--${tool.source}`}>
-                      {SOURCE_LABELS[tool.source]}
+                      {t(SOURCE_LABEL_KEYS[tool.source])}
                     </span>
                   </span>
                 )}
-                description={toolchainDescription(tool)}
+                description={toolchainDescription(tool, t)}
               >
                 <span className={`rt-env__status ${tool.available ? 'rt-env__status--ok' : 'rt-env__status--missing'}`}>
                   <span className="rt-env__dot" aria-hidden="true" />
-                  {tool.available ? '已就绪' : '未安装'}
+                  {tool.available ? t('settings.env.toolchain.ready') : t('settings.env.source.missing')}
                 </span>
               </SettingsRow>
             ))}
             <SettingsRow
-              label="重新检测环境"
-              description={snapshot ? `本机平台：${snapshot.platform}-${snapshot.arch}` : undefined}
+              label={t('settings.env.toolchains.recheckLabel')}
+              description={snapshot ? t('settings.env.toolchains.platformDesc', { platform: snapshot.platform, arch: snapshot.arch }) : undefined}
             >
               <button
                 type="button"
@@ -305,7 +308,7 @@ export function RuntimeEnvironmentSettingsView(): JSX.Element {
                 data-testid="env-recheck-all"
               >
                 {checking ? <Spinner size={12} /> : null}
-                {checking ? '检测中…' : '重新检测'}
+                {checking ? t('settings.env.toolchains.rechecking') : t('settings.env.toolchains.recheckButton')}
               </button>
             </SettingsRow>
           </>
@@ -313,10 +316,10 @@ export function RuntimeEnvironmentSettingsView(): JSX.Element {
       </SettingsGroup>
 
       <SettingsGroup
-        title="FFmpeg 管理"
+        title={t('settings.env.ffmpeg.groupTitle')}
         footer={snapshot
-          ? `托管目录：${snapshot.managedFfmpegRoot}。安装或变更目录后，新开集成终端立即生效；已运行的本机引擎需重启后，AI 命令方可直接通过 PATH 调用 ffmpeg。`
-          : '安装或变更目录后，新开集成终端立即生效；已运行的本机引擎需重启后，AI 命令方可直接通过 PATH 调用 ffmpeg。'}
+          ? t('settings.env.ffmpeg.footerWithRoot', { root: snapshot.managedFfmpegRoot })
+          : t('settings.env.ffmpeg.footer')}
       >
         {installing ? (
           <SettingsContent>
@@ -324,7 +327,7 @@ export function RuntimeEnvironmentSettingsView(): JSX.Element {
               <div className="rt-env__progress-head">
                 <span className="rt-env__progress-label" role="status">
                   <Spinner size={13} />
-                  <span>{progress?.message || '正在安装 FFmpeg…'}</span>
+                  <span>{progress?.message || t('settings.env.ffmpeg.installing')}</span>
                 </span>
                 <div className="rt-env__actions">
                   {typeof progress?.percent === 'number' && <span>{progress.percent}%</span>}
@@ -335,7 +338,7 @@ export function RuntimeEnvironmentSettingsView(): JSX.Element {
                     onClick={() => void handleCancelInstall()}
                     data-testid="env-ffmpeg-cancel"
                   >
-                    {cancelling ? '正在取消…' : '取消安装'}
+                    {cancelling ? t('settings.env.ffmpeg.cancelling') : t('settings.env.ffmpeg.cancelButton')}
                   </button>
                 </div>
               </div>
@@ -355,7 +358,7 @@ export function RuntimeEnvironmentSettingsView(): JSX.Element {
           </SettingsContent>
         ) : (
           <SettingsRow
-            label="FFmpeg 与 FFprobe"
+            label="FFmpeg & FFprobe"
             description={ffmpegSummary}
           >
             <div className="rt-env__actions">
@@ -367,7 +370,7 @@ export function RuntimeEnvironmentSettingsView(): JSX.Element {
                   onClick={() => void handleInstallFfmpeg()}
                   data-testid="env-ffmpeg-install"
                 >
-                  {ffmpeg?.available ? '安装托管版' : '一键安装 FFmpeg'}
+                  {ffmpeg?.available ? t('settings.env.ffmpeg.installManaged') : t('settings.env.ffmpeg.installOneClick')}
                 </button>
               )}
               <button
@@ -377,7 +380,7 @@ export function RuntimeEnvironmentSettingsView(): JSX.Element {
                 onClick={() => void handlePickDirectory()}
                 data-testid="env-ffmpeg-pick"
               >
-                {picking ? '校验中…' : '选择已有目录'}
+                {picking ? t('settings.env.ffmpeg.verifyingDir') : t('settings.env.ffmpeg.pickDir')}
               </button>
               {ffmpeg?.hasManagedConfig && (
                 <button
@@ -387,7 +390,7 @@ export function RuntimeEnvironmentSettingsView(): JSX.Element {
                   onClick={() => void handleClearManaged()}
                   data-testid="env-ffmpeg-clear"
                 >
-                  {clearing ? '移除中…' : '移除托管配置'}
+                  {clearing ? t('settings.env.ffmpeg.clearingManaged') : t('settings.env.ffmpeg.clearManaged')}
                 </button>
               )}
             </div>
@@ -397,7 +400,7 @@ export function RuntimeEnvironmentSettingsView(): JSX.Element {
         {restartHint && (
           <SettingsContent>
             <div className="rt-env__notice rt-env__notice--info" role="status">
-              <span>FFmpeg 配置已更新：新开的集成终端将立即识别；若需在对话中直接让 AI 执行 <code>ffmpeg</code> 命令，请在「设置 → 引擎管理」重启本机引擎。</span>
+              <span>{t('settings.env.ffmpeg.restartHintPart1')}<code>ffmpeg</code>{t('settings.env.ffmpeg.restartHintPart2')}</span>
               <DismissButton onDismiss={() => setRestartHint(false)} />
             </div>
           </SettingsContent>
@@ -406,7 +409,7 @@ export function RuntimeEnvironmentSettingsView(): JSX.Element {
         {actionError && (
           <SettingsContent>
             <div className="rt-env__notice rt-env__notice--error" role="alert" data-testid="env-ffmpeg-error">
-              <span><ErrorText message={actionError} fallback="FFmpeg 操作失败。" /></span>
+              <span><ErrorText message={actionError} fallback={t('settings.env.ffmpeg.errorFallback')} /></span>
               <DismissButton onDismiss={() => setActionError('')} />
             </div>
           </SettingsContent>
@@ -415,17 +418,17 @@ export function RuntimeEnvironmentSettingsView(): JSX.Element {
         <SettingsDisclosure
           key={`${snapshot ? 'loaded' : 'loading'}:${!oneClickSupported && Boolean(ffmpeg && !ffmpeg.available)}`}
           defaultOpen={!oneClickSupported && Boolean(ffmpeg && !ffmpeg.available)}
-          title={`${guide.platformLabel} 系统全局安装指引`}
-          description="如需让操作系统中所有应用共享 FFmpeg，可自行安装到系统全局，Aether 会自动优先使用。"
+          title={t('settings.env.ffmpeg.guide.title', { platform: guide.platformLabel })}
+          description={t('settings.env.ffmpeg.guide.description')}
         >
           <div className="rt-env__guide" data-testid="env-ffmpeg-system-guide">
             {guide.command && (
               <p>
-                推荐命令：<code>{guide.command}</code>
+                {t('settings.env.ffmpeg.guide.recommendedCommand')}<code>{guide.command}</code>
               </p>
             )}
             <p>{guide.steps}</p>
-            <p>安装完成后点击上方「重新检测」；若仍未识别，可使用「选择已有目录」选中同时包含 ffmpeg 与 ffprobe 的文件夹。</p>
+            <p>{t('settings.env.ffmpeg.guide.afterInstall')}</p>
           </div>
         </SettingsDisclosure>
       </SettingsGroup>

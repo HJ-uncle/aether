@@ -1,6 +1,7 @@
 import { toolProfileHeaders } from './tool-profile'
 import type { EngineSnapshot } from '../../shared/ipc'
 import { hasEncodedPathTraversal } from '../../shared/path-safety'
+import { tMain } from '../i18n'
 
 export type EngineIdentity = Pick<EngineSnapshot, 'mode' | 'baseUrl' | 'instanceId' | 'accountId'>
 
@@ -16,7 +17,7 @@ export function engineIdentityOf(snapshot: EngineSnapshot): EngineIdentity {
 
 export function engineTargetError(snapshot: EngineSnapshot, expected?: EngineIdentity): string | null {
   return expected && (snapshot.mode !== expected.mode || snapshot.baseUrl !== expected.baseUrl || snapshot.instanceId !== expected.instanceId || (snapshot.accountId ?? null) !== (expected.accountId ?? null))
-    ? '引擎连接已经切换，请在当前会话重新操作。'
+    ? tMain('engine.targetSwitched')
     : null
 }
 
@@ -51,7 +52,7 @@ export interface EngineLaunchContractSummary {
 
 function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw new Error('引擎返回了无效协议数据')
+    throw new Error(tMain('engine.invalidProtocol'))
   }
   return value as Record<string, unknown>
 }

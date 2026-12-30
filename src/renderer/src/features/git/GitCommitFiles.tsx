@@ -8,6 +8,7 @@ import {
 } from '@renderer/core/git/git-commit-file-tree'
 import { FileTreeRow } from '@renderer/features/explorer/FileTreeRow'
 import { GitVirtualList } from './GitVirtualList'
+import { useT } from '@renderer/core/i18n'
 
 const COMMIT_FILE_ROW_HEIGHT = 24
 const treeRowKey = (row: GitCommitFileTreeFlatRow): string => row.key
@@ -34,12 +35,13 @@ function CommitFileRow({ file, depth, list, historicalDiff, onOpen }: {
   historicalDiff: boolean
   onOpen: (file: GitCommitFileChange) => void
 }): JSX.Element {
+  const t = useT()
   const slash = file.path.lastIndexOf('/')
   return (
     <FileTreeRow
       name={file.path.slice(slash + 1)}
       path={file.path}
-      title={historicalDiff ? `查看 ${file.path} 在此提交中的变更` : `打开当前工作区的 ${file.path}`}
+      title={historicalDiff ? t('git.commitFiles.viewInCommit', { path: file.path }) : t('git.commitFiles.openWorkspaceFile', { path: file.path })}
       depth={depth}
       rowHeight={COMMIT_FILE_ROW_HEIGHT}
       isDirectory={false}
@@ -95,6 +97,7 @@ function CommitTreeFlatRow({ row, historicalDiff, onToggleDir, onOpen }: {
  * 与内层 GitVirtualList，在大提交下避免 DOM 膨胀且滚动出视口时不丢失目录折叠态。
  */
 export function GitCommitFiles({ files, viewMode, historicalDiff, onOpen }: GitCommitFilesProps): JSX.Element {
+  const t = useT()
   const [collapsedDirs, setCollapsedDirs] = useState<ReadonlySet<string>>(() => new Set())
   const tree = useMemo(() => buildCommitFileTree(files), [files])
   const aliveDirKeys = useMemo(() => collectCommitFileTreeDirKeys(tree), [tree])
@@ -134,7 +137,7 @@ export function GitCommitFiles({ files, viewMode, historicalDiff, onOpen }: GitC
   }, [aliveDirKeys])
 
   return (
-    <div role="tree" aria-label="提交文件" className="git-panel__commit-file-tree">
+    <div role="tree" aria-label={t('git.commitFiles.treeAria')} className="git-panel__commit-file-tree">
       {viewMode === 'tree' ? (
         <GitVirtualList
           items={treeRows}

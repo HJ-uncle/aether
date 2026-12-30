@@ -1,4 +1,5 @@
 import type { JSX } from 'react'
+import { useT } from '@renderer/core/i18n'
 import type { ToolActivity } from '@renderer/core/engine/useChat'
 import type { ChatFileContext } from '../conversation/shared/chat-link'
 import { InlineActivity } from '../conversation/InlineActivity'
@@ -15,7 +16,8 @@ export function CollaborationSummary({ tools, fileContext, revealTool, turnRunni
   active: boolean
   readOnly?: boolean
 }): JSX.Element {
-  return <section className="work-collaboration-summary" aria-label="协作" data-collaboration-count={tools.length}>
+  const t = useT()
+  return <section className="work-collaboration-summary" aria-label={t('collaboration.summary.ariaLabel')} data-collaboration-count={tools.length}>
     <SessionSubagentCompactContext.Provider value={true}>
       <InlineActivity tools={tools} fileContext={fileContext} revealTool={revealTool}
         expanded turnRunning={turnRunning} active={active} readOnly={readOnly} />

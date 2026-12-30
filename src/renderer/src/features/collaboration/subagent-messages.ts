@@ -1,3 +1,4 @@
+import { t } from '@renderer/core/i18n'
 import { extractText, replayMessages, type EngineHistoryRow } from '@renderer/core/engine/chat-history'
 import { taskPlanTranscriptRows } from '@renderer/core/engine/task-plan'
 import type { ChatMessage } from '@renderer/core/engine/useChat'
@@ -98,7 +99,7 @@ export function reuseSessionSubagentMessages(
 
 /** Keep raw cancellation diagnostics for copying while the notice is readable. */
 export function sessionSubagentErrorText(message: ChatMessage): string | undefined {
-  return message.status === 'aborted' && message.error === 'cancelled' ? '任务已取消。' : message.error
+  return message.status === 'aborted' && message.error === 'cancelled' ? t('collaboration.message.cancelled') : message.error
 }
 
 /** Child completion comes from its own archive chronology, never a parent run

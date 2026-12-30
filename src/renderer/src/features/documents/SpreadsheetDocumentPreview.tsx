@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type JSX, type UIEvent } from 'react'
+import { formatInteger, useT } from '@renderer/core/i18n'
 import { spreadsheetColumn } from './document-kind'
 import { PreviewMessage, PreviewToolbar } from './preview-controls'
 import type { SheetLayout, SheetSearchMatch } from './spreadsheet-preview-contract'
@@ -22,6 +23,7 @@ function dimensions(rows: number, columns: number, layout?: SheetLayout): SheetL
 }
 
 export default function SpreadsheetDocumentPreview({ data, sessionKey, active = true, onRetry }: { data: ArrayBuffer; sessionKey: string; active?: boolean; onRetry?: () => void }): JSX.Element {
+  const t = useT()
   const panelId = useId()
   const [selection, setSelection] = useState({ key: '', sheet: 0 })
   const [chartSelection, setChartSelection] = useState({ key: '', sheet: 0, id: '' })
@@ -236,15 +238,15 @@ export default function SpreadsheetDocumentPreview({ data, sessionKey, active = 
   const rangeError = session.getRangeError(sheet, requestRow, requestColumn, requestEndRow, requestEndColumn)
   return <>
     <PreviewToolbar>
-      <button type="button" className="document-preview__search-trigger" aria-pressed={searchOpen} title="搜索表格内容 (Ctrl+F)" onClick={toggleSearch}>
+      <button type="button" className="document-preview__search-trigger" aria-pressed={searchOpen} title={t('documents.search.sheetTriggerTitle')} onClick={toggleSearch}>
         <Icon name="search" size={14} />
-        <span>搜索</span>
+        <span>{t('documents.search.trigger')}</span>
       </button>
     </PreviewToolbar>
-    {searchOpen ? <div className="document-preview__search-bar" role="search" aria-label="表格搜索">
+    {searchOpen ? <div className="document-preview__search-bar" role="search" aria-label={t('documents.search.sheetAria')}>
       <label className="document-preview__search-field">
         <Icon name="search" size={14} />
-        <input ref={searchInputRef} type="search" value={searchQuery} placeholder="搜索单元格内容…" aria-label="搜索单元格内容"
+        <input ref={searchInputRef} type="search" value={searchQuery} placeholder={t('documents.search.sheetPlaceholder')} aria-label={t('documents.search.sheetInputAria')}
           onChange={event => setSearchQuery(event.target.value)}
           onKeyDown={event => {
             if (event.key === 'Enter') { event.preventDefault(); stepSearch(event.shiftKey ? -1 : 1) }
@@ -252,21 +254,21 @@ export default function SpreadsheetDocumentPreview({ data, sessionKey, active = 
           }} />
       </label>
       {sheets.length > 1 ? <button type="button" className="document-preview__search-scope" aria-pressed={searchScope === 'workbook'}
-        title={searchScope === 'workbook' ? '当前搜索范围：全部工作表' : '当前搜索范围：当前工作表'}
+        title={searchScope === 'workbook' ? t('documents.search.sheetScopeWorkbookTitle') : t('documents.search.sheetScopeSheetTitle')}
         onClick={() => setSearchScope(previous => previous === 'sheet' ? 'workbook' : 'sheet')}>
-        {searchScope === 'workbook' ? '全部表' : '当前表'}
+        {searchScope === 'workbook' ? t('documents.search.sheetScopeWorkbook') : t('documents.search.sheetScopeSheet')}
       </button> : null}
       <span className="document-preview__search-count" aria-live="polite">
-        {!searchQuery.trim() ? '' : searchResult.searching ? '搜索中…' : searchResult.matches.length ? `${activeMatchIndex + 1} / ${searchResult.matches.length}${searchResult.truncated ? '+' : ''}` : '无结果'}
+        {!searchQuery.trim() ? '' : searchResult.searching ? t('documents.search.searching') : searchResult.matches.length ? `${activeMatchIndex + 1} / ${searchResult.matches.length}${searchResult.truncated ? '+' : ''}` : t('documents.search.noResults')}
       </span>
       <div className="document-preview__search-nav">
-        <button type="button" className="document-preview__search-btn" aria-label="上一个匹配项" title="上一个 (Shift+Enter)" disabled={!searchResult.matches.length} onClick={() => stepSearch(-1)}>
+        <button type="button" className="document-preview__search-btn" aria-label={t('documents.search.prevAria')} title={t('documents.search.prevTitle')} disabled={!searchResult.matches.length} onClick={() => stepSearch(-1)}>
           <Icon name="chevron-up" size={14} />
         </button>
-        <button type="button" className="document-preview__search-btn" aria-label="下一个匹配项" title="下一个 (Enter)" disabled={!searchResult.matches.length} onClick={() => stepSearch(1)}>
+        <button type="button" className="document-preview__search-btn" aria-label={t('documents.search.nextAria')} title={t('documents.search.nextTitle')} disabled={!searchResult.matches.length} onClick={() => stepSearch(1)}>
           <Icon name="chevron-down" size={14} />
         </button>
-        <button type="button" className="document-preview__search-btn" aria-label="关闭搜索" title="关闭 (Esc)" onClick={() => setSearchOpen(false)}>
+        <button type="button" className="document-preview__search-btn" aria-label={t('documents.search.closeAria')} title={t('documents.search.closeTitle')} onClick={() => setSearchOpen(false)}>
           <Icon name="close" size={14} />
         </button>
       </div>
@@ -274,12 +276,12 @@ export default function SpreadsheetDocumentPreview({ data, sessionKey, active = 
     <div className={`document-preview__body document-preview__body--sheet${focusedChart ? ' document-preview__body--chart' : ''}`} ref={body} onScroll={onScroll}
       id={panelId} role="tabpanel" aria-labelledby={`${panelId}-tab-${sheet}`} data-document-sheet={sheet} data-document-row-start={visibleRow + 1} data-document-row-count={selected.rows}>
       {focusedChart ? <div className="document-preview__chart-focus" data-focused-chart={focusedChart.id}>
-        <button type="button" className="document-preview__chart-back" onClick={() => selectChart('')}>返回工作表</button>
+        <button type="button" className="document-preview__chart-back" onClick={() => selectChart('')}>{t('documents.sheet.backToSheet')}</button>
         <SpreadsheetChart key={focusedChart.id} chart={focusedChart} width={Math.max(280, viewport.width - 24)} height={Math.max(300, Math.min(640, viewport.height - 64, (viewport.width - 24) * 0.62 + 110))} />
       </div> : <div className="document-preview__sheet-viewport" style={{ position: 'relative', width: Math.max(contentWidth, viewport.width), height: Math.max(contentHeight, viewport.height) }}>
         <table className="document-preview__table" aria-label={selected.name} style={{ width: ROW_HEADER_WIDTH + columnAxis.total }}>
           <colgroup><col style={{ width: ROW_HEADER_WIDTH, minWidth: ROW_HEADER_WIDTH }} />{layout.columns.map((width, index) => <col key={index} style={{ width, minWidth: width }} />)}</colgroup>
-          <thead><tr style={{ height: HEADER_HEIGHT }}><th aria-label="行号" />{firstColumn ? <th aria-hidden="true" colSpan={firstColumn} /> : null}{Array.from({ length: endColumn - firstColumn }, (_, index) => <th key={firstColumn + index} scope="col">{spreadsheetColumn(firstColumn + index + 1)}</th>)}{endColumn < columnCount ? <th aria-hidden="true" colSpan={columnCount - endColumn} /> : null}</tr></thead>
+          <thead><tr style={{ height: HEADER_HEIGHT }}><th aria-label={t('documents.sheet.rowHeaderAria')} />{firstColumn ? <th aria-hidden="true" colSpan={firstColumn} /> : null}{Array.from({ length: endColumn - firstColumn }, (_, index) => <th key={firstColumn + index} scope="col">{spreadsheetColumn(firstColumn + index + 1)}</th>)}{endColumn < columnCount ? <th aria-hidden="true" colSpan={columnCount - endColumn} /> : null}</tr></thead>
           <tbody>
             {firstRow ? <tr aria-hidden="true" style={{ height: rowAxis.offsets[firstRow] }}><td colSpan={columnCount + 1} style={{ height: rowAxis.offsets[firstRow], padding: 0, border: 0 }} /></tr> : null}
             {Array.from({ length: endRow - firstRow }, (_, index) => firstRow + index).map(row => <tr key={row} style={{ height: layout.rows[row] }}><th scope="row" style={{ height: layout.rows[row] }}>{row + 1}</th>
@@ -303,7 +305,7 @@ export default function SpreadsheetDocumentPreview({ data, sessionKey, active = 
       {rangeError ? <PreviewMessage error={rangeError} onRetry={onRetry} /> : session.pageError ? <PreviewMessage error={session.pageError} onRetry={onRetry} /> : null}
     </div>
     <div className="document-preview__toolbar document-preview__toolbar--sheets">
-      <div className="document-preview__sheet-tabs" data-scroll-axis="x" role="tablist" aria-label="工作表">
+      <div className="document-preview__sheet-tabs" data-scroll-axis="x" role="tablist" aria-label={t('documents.sheet.tabsAria')}>
         {sheets.map((item, index) => <button key={index} id={`${panelId}-tab-${index}`} type="button" role="tab" aria-selected={sheet === index} aria-controls={panelId} tabIndex={sheet === index ? 0 : -1}
           onClick={() => { setSelection({ key: sessionKey, sheet: index }); if (body.current) { body.current.scrollTop = 0; body.current.scrollLeft = 0 } }}
           onKeyDown={event => {
@@ -318,10 +320,10 @@ export default function SpreadsheetDocumentPreview({ data, sessionKey, active = 
             event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus()
           }}>{item.name}</button>)}
       </div>
-      {charts.length ? <Select className="document-preview__chart-select" ariaLabel="图表" title="查看当前工作表中的图表" placement="up" width={260}
-        value={focusedChart?.id || ''} triggerLabel={focusedChart ? `图表 · ${focusedChart.title}` : `图表 ${charts.length}`}
-        onChange={selectChart} options={[{ value: '', label: '工作表' }, ...charts.map((chart, index) => ({ value: chart.id, label: chart.title || `图表 ${index + 1}` }))]} />
-        : <span>{selected.rows.toLocaleString()} 行 · {selected.columns} 列</span>}
+      {charts.length ? <Select className="document-preview__chart-select" ariaLabel={t('documents.sheet.chartSelectAria')} title={t('documents.sheet.chartSelectTitle')} placement="up" width={260}
+        value={focusedChart?.id || ''} triggerLabel={focusedChart ? t('documents.sheet.chartTriggerActive', { title: focusedChart.title }) : t('documents.sheet.chartTriggerCount', { count: charts.length })}
+        onChange={selectChart} options={[{ value: '', label: t('documents.sheet.chartOptionSheet') }, ...charts.map((chart, index) => ({ value: chart.id, label: chart.title || t('documents.sheet.chartOptionFallback', { index: index + 1 }) }))]} />
+        : <span>{t('documents.sheet.dimensions', { rows: formatInteger(selected.rows), columns: selected.columns })}</span>}
     </div>
   </>
 }

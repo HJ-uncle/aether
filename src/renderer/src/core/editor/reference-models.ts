@@ -4,6 +4,7 @@ import { languageForPath, monaco, peekModel } from './monaco-setup'
 import { ensureWorkspaceModel } from './monaco-workspace'
 import { assertSessionFileTarget, readFile, type SessionFileTarget } from '../workspace/fs-client'
 import { toast } from '../toast'
+import { t } from '../i18n'
 
 interface PreviewModel {
   model: monaco.editor.ITextModel
@@ -123,7 +124,7 @@ export async function prepareReferenceLocations(
   collectUnused()
   if (!current()) return []
   const missing = resources.length - loaded.size
-  if (missing) toast.warning(`${missing} 个目标文件无法完整预览，已显示其余可读取的位置`)
+  if (missing) toast.warning(t('core.referenceModels.partialPreview', { count: missing }))
   return locations.flatMap((location) => {
     const model = loaded.get(fileIdentity(location.uri.fsPath))
     return model && !model.isDisposed() ? [{ ...location, uri: model.uri }] : []

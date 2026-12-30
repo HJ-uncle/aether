@@ -1,4 +1,5 @@
 import { ErrorText } from '@renderer/ui/ErrorText'
+import { useT } from '@renderer/core/i18n'
 import { useId, useState, type KeyboardEvent, type JSX } from 'react'
 import { Icon } from '@renderer/ui/icons'
 import { MATERIAL_MAX_TAGS_PER_CARD, MATERIAL_TAG_MAX_LENGTH, materialTagKey, normalizeMaterialTags } from './material-tags-contract'
@@ -6,13 +7,14 @@ import { MATERIAL_MAX_TAGS_PER_CARD, MATERIAL_TAG_MAX_LENGTH, materialTagKey, no
 export function MaterialTagEditor({ labels, suggestions, disabled, onChange }: {
   labels: readonly string[]; suggestions: readonly string[]; disabled: boolean; onChange: (labels: readonly string[]) => void
 }): JSX.Element {
+  const t = useT()
   const id = useId(), [draft, setDraft] = useState(''), [error, setError] = useState('')
   const add = (label = draft): void => {
     try {
       if (!label.trim()) return
       onChange(normalizeMaterialTags([...labels, label]).labels)
       setDraft(''); setError('')
-    } catch (cause) { setError(cause instanceof Error ? cause.message : '标签无效。') }
+    } catch (cause) { setError(cause instanceof Error ? cause.message : t('materials.tags.invalid')) }
   }
   const keyDown = (event: KeyboardEvent<HTMLInputElement>): void => {
     if (event.key === 'Enter' || event.key === ',') { event.preventDefault(); add() }
@@ -23,23 +25,23 @@ export function MaterialTagEditor({ labels, suggestions, disabled, onChange }: {
     .filter(label => !keys.has(materialTagKey(label)) && materialTagKey(label).includes(materialTagKey(draft)))
     .slice(0, 8)
   return <div className="material-field">
-    <label htmlFor={id}>自定义标签 <span className="material-hint">（可选，最多 {MATERIAL_MAX_TAGS_PER_CARD} 个）</span></label>
-    {!!labels.length && <div className="material-tags" role="group" aria-label="已选标签">
+    <label htmlFor={id}>{t('materials.tags.customLabel')} <span className="material-hint">{t('materials.tags.optionalLimit', { max: MATERIAL_MAX_TAGS_PER_CARD })}</span></label>
+    {!!labels.length && <div className="material-tags" role="group" aria-label={t('materials.tags.selectedAria')}>
       {labels.map(label => <span className="material-tag" key={materialTagKey(label)}>{label}
-        <button type="button" disabled={disabled} aria-label={`移除标签 ${label}`} onClick={() => onChange(labels.filter(item => item !== label))}><Icon name="close" size={11} /></button>
+        <button type="button" disabled={disabled} aria-label={t('materials.tags.removeAria', { label })} onClick={() => onChange(labels.filter(item => item !== label))}><Icon name="close" size={11} /></button>
       </span>)}
     </div>}
     <div className="material-tag-input">
       <input id={id} className="material-input" value={draft} disabled={disabled} maxLength={MATERIAL_TAG_MAX_LENGTH * 2}
-        placeholder="输入新标签，或选择已有标签" autoComplete="off" onChange={event => { setDraft(event.target.value); setError('') }} onKeyDown={keyDown} />
-      <button type="button" className="btn btn--sm" disabled={disabled || !draft.trim()} onClick={() => add()}>添加标签</button>
+        placeholder={t('materials.tags.inputPlaceholder')} autoComplete="off" onChange={event => { setDraft(event.target.value); setError('') }} onKeyDown={keyDown} />
+      <button type="button" className="btn btn--sm" disabled={disabled || !draft.trim()} onClick={() => add()}>{t('materials.tags.add')}</button>
     </div>
     {/* Electron 的 datalist 原生自动填充弹窗会在调整位置时崩溃；候选由界面自身呈现。 */}
-    {!!suggested.length && <div className="material-tag-suggestions" role="group" aria-label="已有标签建议">
+    {!!suggested.length && <div className="material-tag-suggestions" role="group" aria-label={t('materials.tags.suggestionsAria')}>
       {suggested.map(label => <button key={materialTagKey(label)} type="button" className="material-kind-tab"
         disabled={disabled} onClick={() => add(label)}>{label}</button>)}
     </div>}
-    <span className="material-hint">按 Enter 添加，或点选已有标签；同一张卡可同时用多个标签查找。</span>
+    <span className="material-hint">{t('materials.tags.editorHint')}</span>
     {error && <span className="material-error" role="alert"><ErrorText message={error} /></span>}
   </div>
 }

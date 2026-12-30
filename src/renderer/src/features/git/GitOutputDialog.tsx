@@ -5,13 +5,8 @@ import { Icon } from '@renderer/ui/icons'
 import { writeClipboardText } from '@renderer/core/clipboard'
 import { toast } from '@renderer/core/toast'
 import { clearRendererGitOutput, listRendererGitOutput } from '@renderer/core/git/git-output-store'
+import { formatTime, useT } from '@renderer/core/i18n'
 import './git-output-dialog.css'
-
-function formatTime(ts: number): string {
-  const d = new Date(ts)
-  const pad = (n: number): string => String(n).padStart(2, '0')
-  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
-}
 
 export function GitOutputDialog({
   open,
@@ -22,6 +17,7 @@ export function GitOutputDialog({
   cwd?: string
   onClose: () => void
 }): JSX.Element | null {
+  const t = useT()
   const [entries, setEntries] = useState<GitOutputEntry[]>([])
   const [loading, setLoading] = useState(false)
   const [copied, setCopied] = useState(false)
@@ -68,14 +64,14 @@ export function GitOutputDialog({
       setCopied(true)
       setTimeout(() => setCopied(false), 1500)
     } catch {
-      toast.error('复制失败，请重试')
+      toast.error(t('git.common.copyFailed'))
     }
   }
 
   return (
     <Dialog
       open={open}
-      title="Git 命令日志"
+      title={t('git.output.title')}
       hideHeader
       width="min(760px, 92vw)"
       className="git-output-dialog-modal"
@@ -85,27 +81,27 @@ export function GitOutputDialog({
         <header className="git-output-dialog__header">
           <div className="git-output-dialog__title">
             <Icon name="terminal" size={15} />
-            <strong>Git 命令日志</strong>
-            <span className="git-output-dialog__count">{entries.length} 条</span>
+            <strong>{t('git.output.title')}</strong>
+            <span className="git-output-dialog__count">{t('git.output.count', { count: entries.length })}</span>
           </div>
           <div className="git-output-dialog__actions">
             <button type="button" className="btn" onClick={() => void load()} disabled={loading}>
-              刷新
+              {t('git.output.refresh')}
             </button>
             <button type="button" className="btn" onClick={() => void handleCopy()} disabled={entries.length === 0}>
-              {copied ? '已复制' : '复制'}
+              {copied ? t('git.output.copied') : t('git.output.copy')}
             </button>
             <button type="button" className="btn" onClick={() => void handleClear()} disabled={entries.length === 0}>
-              清空
+              {t('git.output.clear')}
             </button>
-            <button type="button" className="git-output-dialog__close" aria-label="关闭" onClick={onClose}>
+            <button type="button" className="git-output-dialog__close" aria-label={t('git.common.close')} onClick={onClose}>
               <Icon name="close" size={14} />
             </button>
           </div>
         </header>
         <div className="git-output-dialog__body">
           {entries.length === 0 ? (
-            <div className="git-output-dialog__empty">暂无 Git 命令执行记录。</div>
+            <div className="git-output-dialog__empty">{t('git.output.empty')}</div>
           ) : (
             entries.map((item) => (
               <div

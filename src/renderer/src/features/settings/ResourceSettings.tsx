@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type JSX, type ReactNode } from 'react'
+import { useT } from '@renderer/core/i18n'
 import { Icon, type IconName } from '@renderer/ui/icons'
 import { Popover } from '@renderer/ui/Popover'
 import { Spinner } from '@renderer/ui/ui-primitives'
@@ -37,6 +38,7 @@ export interface ResourceSettingsAction {
 export function ResourceSettingsMenu({ label, disabled, actions }: {
   label: string; disabled?: boolean; actions: ResourceSettingsAction[]
 }): JSX.Element {
+  const t = useT()
   const [open, setOpen] = useState(false)
   const trigger = useRef<HTMLButtonElement>(null), menu = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -56,9 +58,9 @@ export function ResourceSettingsMenu({ label, disabled, actions }: {
     return () => cancelAnimationFrame(frame)
   }, [open, disabled])
   return <Popover open={open} onOpenChange={setOpen} disabled={disabled} align="end" width={220}
-    label={label + ' 的操作'} panelClassName="resource-menu" flush
+    label={t('settings.resource.menuActionsAria', { label })} panelClassName="resource-menu" flush
     trigger={({ open: expanded }) => <button ref={trigger} type="button" className="resource-icon-button"
-      aria-label={label + ' 的更多操作'} aria-expanded={expanded} title="更多操作" disabled={disabled}><Icon name="dots-horizontal" size={18} /></button>}>
+      aria-label={t('settings.resource.moreActionsAria', { label })} aria-expanded={expanded} title={t('settings.resource.moreActions')} disabled={disabled}><Icon name="dots-horizontal" size={18} /></button>}>
     <div ref={menu} className="resource-menu__items" onKeyDown={event => {
       if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
       const items = [...(menu.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [])]

@@ -1,5 +1,6 @@
 import { DOMParser } from '@xmldom/xmldom'
 import type { Cell, Workbook, Worksheet } from 'exceljs'
+import { t } from '@renderer/core/i18n'
 import type { SheetLayout } from './spreadsheet-preview-contract'
 import { expandOfficeEntry, inspectOfficeArchive } from './office-archive'
 import { DOCUMENT_LIMITS } from './document-kind'
@@ -27,16 +28,16 @@ const relationshipId = (node: Element): string => Array.from(node.attributes).fi
 const problem = (message: string): never => { throw new Error(message) }
 const warn = (warnings: string[], message: string): void => { if (!warnings.includes(message)) warnings.push(message) }
 const label = (text: string, warnings: string[]): string => {
-  if (text.length > LIMITS.label) warn(warnings, '较长的图表标签仅显示前 512 个字符。')
+  if (text.length > LIMITS.label) warn(warnings, t('documents.chart.warn.labelTruncated'))
   return text.slice(0, LIMITS.label)
 }
 
 function partPath(owner: string, target: string): string {
-  if (!target || /[\\\u0000-\u001f?#]/.test(target) || /^(?:[a-z][\w+.-]*:|\/\/)/i.test(target)) return problem('图表引用不是可读取的本地文档部件。')
+  if (!target || /[\\\u0000-\u001f?#]/.test(target) || /^(?:[a-z][\w+.-]*:|\/\/)/i.test(target)) return problem(t('documents.chart.err.notLocalPart'))
   const parts = target.startsWith('/') ? [] : owner.split('/').slice(0, -1)
   for (const part of target.split('/')) {
     if (!part || part === '.') continue
-    if (part === '..') { if (!parts.length) return problem('图表引用超出文档范围。'); parts.pop() }
+    if (part === '..') { if (!parts.length) return problem(t('documents.chart.err.refOutOfBounds')); parts.pop() }
     else parts.push(part)
   }
   return parts.join('/')
@@ -47,10 +48,10 @@ const relationshipPath = (owner: string): string => {
 }
 
 function parseXml(text: string): Document {
-  if (text.length > LIMITS.xmlBytes || /<!DOCTYPE|<!ENTITY/i.test(text)) return problem('图表 XML 超出预览范围。')
+  if (text.length > LIMITS.xmlBytes || /<!DOCTYPE|<!ENTITY/i.test(text)) return problem(t('documents.chart.err.xmlOutOfRange'))
   let malformed = false
   const xml = new DOMParser({ errorHandler: { warning: () => { malformed = true }, error: () => { malformed = true }, fatalError: () => { malformed = true } } }).parseFromString(text, 'application/xml')
-  if (malformed || !xml.documentElement || xml.getElementsByTagName('*').length > LIMITS.xmlElements) return problem('图表 XML 无法完整解析。')
+  if (malformed || !xml.documentElement || xml.getElementsByTagName('*').length > LIMITS.xmlElements) return problem(t('documents.chart.err.xmlParseFailed'))
   return xml
 }
 
@@ -58,7 +59,7 @@ function parseXml(text: string): Document {
  * already validates their XML; scan only direct drawing references here instead
  * of retaining a second DOM for hundreds of thousands of cells in this worker. */
 function worksheetDrawingIds(text: string): string[] {
-  if (text.length > DOCUMENT_LIMITS.xmlBytes || /<!DOCTYPE|<!ENTITY/i.test(text)) return problem('工作表 XML 超出图表读取范围。')
+  if (text.length > DOCUMENT_LIMITS.xmlBytes || /<!DOCTYPE|<!ENTITY/i.test(text)) return problem(t('documents.chart.err.sheetXmlOutOfRange'))
   const result: string[] = [], stack: string[] = []
   const tags = /<(?:!--[\s\S]*?--|!\[CDATA\[[\s\S]*?\]\]|\?[\s\S]*?\?|\/?[A-Za-z_][\w:.-]*(?:[^"'<>]|"[^"]*"|'[^']*')*)>/g
   for (const match of text.matchAll(tags)) {
@@ -66,29 +67,29 @@ function worksheetDrawingIds(text: string): string[] {
     if (/^<[!?]/.test(token)) continue
     const name = /^<\/?([\w:.-]+)/.exec(token)?.[1]
     if (!name) continue
-    if (token.startsWith('</')) { if (stack.pop() !== name) return problem('工作表 XML 层级无效。'); continue }
+    if (token.startsWith('</')) { if (stack.pop() !== name) return problem(t('documents.chart.err.sheetXmlInvalidNesting')); continue }
     if (stack.length === 1 && name.split(':').at(-1) === 'drawing') {
       const id = /\s(?:[A-Za-z_][\w.-]*:)?id\s*=\s*("[^"]*"|'[^']*')/.exec(token)?.[1]
-      if (!id) return problem('工作表图表关系标识缺失。')
+      if (!id) return problem(t('documents.chart.err.sheetDrawingIdMissing'))
       result.push(parseXml(`<drawing id=${id}/>`).documentElement.getAttribute('id') || '')
     }
     if (!/\/\s*>$/.test(token)) stack.push(name)
   }
-  if (stack.length) return problem('工作表 XML 层级不完整。')
+  if (stack.length) return problem(t('documents.chart.err.sheetXmlIncomplete'))
   return result
 }
 
 function coordinate(marker: Element | undefined, dimension: 'column' | 'row', layout: SheetLayout): number {
-  if (!marker) return problem('图表缺少工作表定位信息。')
+  if (!marker) return problem(t('documents.chart.err.anchorMissing'))
   const name = dimension === 'column' ? 'col' : 'row'
   const indexNode = child(marker, name)
-  if (!indexNode) return problem('图表缺少工作表定位信息。')
+  if (!indexNode) return problem(t('documents.chart.err.anchorMissing'))
   const index = Number(value(indexNode)), offset = Number(value(child(marker, name + 'Off')) || 0) / EMU_PER_PIXEL
-  if (!Number.isInteger(index) || index < 0 || index >= (dimension === 'column' ? 16384 : 1048576) || !Number.isFinite(offset) || offset < 0) return problem('图表定位信息无效。')
+  if (!Number.isInteger(index) || index < 0 || index >= (dimension === 'column' ? 16384 : 1048576) || !Number.isFinite(offset) || offset < 0) return problem(t('documents.chart.err.anchorInvalid'))
   const sizes = dimension === 'column' ? layout.columns : layout.rows, fallback = dimension === 'column' ? 110 : 30
   let total = Math.max(0, index - sizes.length) * fallback + offset
   for (let cursor = 0; cursor < Math.min(index, sizes.length); cursor++) total += sizes[cursor]
-  if (total > LIMITS.position) return problem('图表距离工作表内容过远，超出预览范围。')
+  if (total > LIMITS.position) return problem(t('documents.chart.err.anchorTooFar'))
   return total
 }
 
@@ -106,7 +107,7 @@ function geometry(anchor: Element, layout: SheetLayout): Geometry {
     const extent = child(anchor, 'ext')
     width = Number(attr(extent, 'cx')) / EMU_PER_PIXEL; height = Number(attr(extent, 'cy')) / EMU_PER_PIXEL
   }
-  if (![x, y, width, height].every(Number.isFinite) || x < 0 || y < 0 || x > LIMITS.position || y > LIMITS.position || width < 24 || height < 24 || width > 2400 || height > 1800) return problem('图表尺寸或位置超出预览范围。')
+  if (![x, y, width, height].every(Number.isFinite) || x < 0 || y < 0 || x > LIMITS.position || y > LIMITS.position || width < 24 || height < 24 || width > 2400 || height > 1800) return problem(t('documents.chart.err.geometryOutOfRange'))
   return { x, y, width, height }
 }
 
@@ -118,7 +119,7 @@ function cellCoordinate(address: string): { row: number; column: number } | null
 }
 
 function referenceCells(formula: string, workbook: Workbook, current: Worksheet): Cell[] | null {
-  if (formula.includes('[') || formula.includes(']')) return problem('外部工作簿图表数据不读取，也不以旧缓存替代。')
+  if (formula.includes('[') || formula.includes(']')) return problem(t('documents.chart.err.externalWorkbook'))
   const text = formula.replace(/^=/, '')
   const qualified = /^(?:'((?:[^']|'')+)'|([^!']+))!(.+)$/.exec(text)
   const sheetName = qualified && (qualified[1]?.replace(/''/g, "'") ?? qualified[2]).toLowerCase()
@@ -128,13 +129,13 @@ function referenceCells(formula: string, workbook: Workbook, current: Worksheet)
   if (pieces.length > 2) return null
   const first = cellCoordinate(pieces[0]), last = cellCoordinate(pieces[1] ?? pieces[0])
   if (!first || !last) {
-    if (pieces.every(piece => /^\$?[A-Z]{1,3}\$?[1-9]\d*$/i.test(piece))) return problem('图表引用超出工作表预览范围。')
+    if (pieces.every(piece => /^\$?[A-Z]{1,3}\$?[1-9]\d*$/i.test(piece))) return problem(t('documents.chart.err.cellRefOutOfRange'))
     return null
   }
-  if (!sheet) return problem('图表引用的本地工作表不存在。')
-  if (last.row < first.row || last.column < first.column || first.row !== last.row && first.column !== last.column) return problem('图表引用必须是单行或单列区域。')
+  if (!sheet) return problem(t('documents.chart.err.localSheetMissing'))
+  if (last.row < first.row || last.column < first.column || first.row !== last.row && first.column !== last.column) return problem(t('documents.chart.err.refMustBe1D'))
   const length = Math.max(last.row - first.row, last.column - first.column) + 1
-  if (length > LIMITS.points) return problem('图表单个系列超过 1000 个数据点，未省略数据作图。')
+  if (length > LIMITS.points) return problem(t('documents.chart.err.tooManyPoints'))
   return Array.from({ length }, (_, index) => sheet.getCell(first.row + (first.row === last.row ? 0 : index), first.column + (first.column === last.column ? 0 : index)))
 }
 
@@ -142,7 +143,7 @@ function savedValue(cell: Cell, warnings: string[]): unknown {
   const source = cell.value
   if (source && typeof source === 'object' && ('formula' in source || 'sharedFormula' in source)) {
     const saved = 'result' in source ? source.result : cell.model.result
-    if (saved === undefined || saved === null) warn(warnings, '部分公式未保存计算结果，图表对应位置留空；请先重算工作簿。')
+    if (saved === undefined || saved === null) warn(warnings, t('documents.chart.warn.formulaMissingCache'))
     return saved
   }
   return source
@@ -155,7 +156,7 @@ function numeric(input: unknown, warnings: string[], date1904 = false): number |
   // conversion as ExcelJS, including its treatment of early 1900 dates.
   if (input instanceof Date && Number.isFinite(input.getTime())) return input.getTime() / 86400000 + 25569 - (date1904 ? 1462 : 0)
   if (typeof input === 'number' && Number.isFinite(input)) return input
-  warn(warnings, '部分数据不是有效数值，图表对应位置留空。')
+  warn(warnings, t('documents.chart.warn.nonNumericValue'))
   return null
 }
 
@@ -163,12 +164,12 @@ function cacheValues(container: Element | undefined, numericValues: boolean, war
   if (!container) return []
   const countNode = child(container, 'ptCount'), points = children(container, 'pt')
   const count = countNode ? Number(attr(countNode)) : points.reduce((maximum, point) => Math.max(maximum, Number(attr(point, 'idx')) + 1), 0)
-  if (!Number.isInteger(count) || count < 0 || count > LIMITS.points || points.length > LIMITS.points) return problem('图表单个系列超过 1000 个数据点或索引无效。')
+  if (!Number.isInteger(count) || count < 0 || count > LIMITS.points || points.length > LIMITS.points) return problem(t('documents.chart.err.tooManyPointsOrBadIndex'))
   const result: (string | number | null)[] = Array.from({ length: count }, () => numericValues ? null : '')
   const seen = new Set<number>()
   for (const point of points) {
     const index = Number(attr(point, 'idx')), text = value(child(point, 'v'))
-    if (!Number.isInteger(index) || index < 0 || index >= count || seen.has(index)) return problem('图表缓存数据索引无效。')
+    if (!Number.isInteger(index) || index < 0 || index >= count || seen.has(index)) return problem(t('documents.chart.err.badCacheIndex'))
     seen.add(index)
     const format = value(child(container, 'formatCode'))
     const formatted = !numericValues && container.localName.startsWith('num') && text !== '' && Number.isFinite(Number(text))
@@ -180,7 +181,7 @@ function cacheValues(container: Element | undefined, numericValues: boolean, war
 
 function vector(container: Element | undefined, numbers: boolean, workbook: Workbook, current: Worksheet, warnings: string[]): (string | number | null)[] {
   if (!container) return []
-  if (child(container, 'multiLvlStrRef')) return problem('多级分类轴暂不支持预览。')
+  if (child(container, 'multiLvlStrRef')) return problem(t('documents.chart.err.multiLevelCategory'))
   const ref = child(container, 'numRef') || child(container, 'strRef')
   const formula = value(child(ref, 'f'))
   if (formula) {
@@ -192,10 +193,10 @@ function vector(container: Element | undefined, numbers: boolean, workbook: Work
       const formatted = spreadsheetDisplayValue(cell.value, cell.text, cell.numFmt, workbook.properties.date1904 === true, cell.model)
       return label(formatted.text, warnings)
     })
-    warn(warnings, '此图表使用命名区域或复杂引用，仅显示文件保存的图表缓存。')
+    warn(warnings, t('documents.chart.warn.namedRangeCacheOnly'))
   }
   const cache = child(ref, numbers ? 'numCache' : 'strCache') || child(ref, 'numCache') || child(container, numbers ? 'numLit' : 'strLit') || child(container, 'numLit')
-  if (!cache && ref) return problem('图表数据引用无法读取，且没有可用缓存。')
+  if (!cache && ref) return problem(t('documents.chart.err.refUnreadableNoCache'))
   return cacheValues(cache, numbers, warnings, workbook.properties.date1904 === true)
 }
 
@@ -211,11 +212,11 @@ function seriesColor(series: Element, theme: string[]): string | undefined {
 function pointColors(series: Element, count: number, theme: string[]): (string | undefined)[] | undefined {
   const points = children(series, 'dPt')
   if (!points.length) return undefined
-  if (points.length > LIMITS.points) return problem('图表逐点样式超过预览范围。')
+  if (points.length > LIMITS.points) return problem(t('documents.chart.err.pointStylesOutOfRange'))
   const colors: (string | undefined)[] = Array.from({ length: count })
   for (const point of points) {
     const index = Number(attr(child(point, 'idx')))
-    if (!Number.isInteger(index) || index < 0 || index >= count) return problem('图表逐点样式索引无效。')
+    if (!Number.isInteger(index) || index < 0 || index >= count) return problem(t('documents.chart.err.pointStyleIndexInvalid'))
     colors[index] = seriesColor(point, theme)
   }
   return colors
@@ -223,48 +224,48 @@ function pointColors(series: Element, count: number, theme: string[]): (string |
 
 function parseChart(xml: Document, id: string, rect: Geometry, workbook: Workbook, sheet: Worksheet, theme: string[]): SheetChart {
   const warnings: string[] = [], chart = descendants(xml, 'chart')[0], plot = child(chart, 'plotArea')
-  const titleNode = child(chart, 'title'), title = label(descendants(titleNode, 't').map(node => node.textContent || '').join('') || '图表', warnings)
+  const titleNode = child(chart, 'title'), title = label(descendants(titleNode, 't').map(node => node.textContent || '').join('') || t('documents.chart.defaultTitle'), warnings)
   const base: SheetChart = { id, type: 'unsupported', title, categories: [], series: [], legend: Boolean(child(chart, 'legend')), ...rect, warnings }
   try {
-    if (!plot) return problem('图表缺少绘图区。')
+    if (!plot) return problem(t('documents.chart.err.missingPlotArea'))
     const groups = children(plot).filter(node => /Chart$/.test(node.localName))
-    if (groups.length !== 1) return problem('组合图表暂不支持预览，原图表仍保留在文件中。')
+    if (groups.length !== 1) return problem(t('documents.chart.err.comboUnsupported'))
     const group = groups[0]
     const types: Record<string, SheetChartType> = { barChart: attr(child(group, 'barDir')) === 'bar' ? 'bar' : 'column', lineChart: 'line', areaChart: 'area', pieChart: 'pie', doughnutChart: 'doughnut', scatterChart: 'scatter' }
     const type = types[group.localName]
-    if (!type) return problem('此图表类型暂不支持预览，原图表仍保留在文件中。')
+    if (!type) return problem(t('documents.chart.err.typeUnsupported'))
     const grouping = attr(child(group, 'grouping'))
-    if (grouping && !['standard', 'clustered'].includes(grouping)) return problem('堆积或百分比堆积图暂不支持预览。')
-    if (descendants(plot, 'logBase').length) return problem('对数坐标轴图表暂不支持预览。')
-    if (descendants(plot, 'scaling').some(node => attr(child(node, 'orientation')) === 'maxMin')) return problem('反向坐标轴图表暂不支持预览。')
-    if (descendants(plot, 'scaling').some(node => child(node, 'min') || child(node, 'max'))) warn(warnings, '预览按实际数据自动缩放坐标轴，不复刻文件中的固定刻度范围。')
-    if (descendants(group, 'trendline').length || descendants(group, 'errBars').length) warn(warnings, '趋势线和误差线暂不显示。')
+    if (grouping && !['standard', 'clustered'].includes(grouping)) return problem(t('documents.chart.err.stackedUnsupported'))
+    if (descendants(plot, 'logBase').length) return problem(t('documents.chart.err.logAxisUnsupported'))
+    if (descendants(plot, 'scaling').some(node => attr(child(node, 'orientation')) === 'maxMin')) return problem(t('documents.chart.err.reversedAxisUnsupported'))
+    if (descendants(plot, 'scaling').some(node => child(node, 'min') || child(node, 'max'))) warn(warnings, t('documents.chart.warn.autoScaledAxis'))
+    if (descendants(group, 'trendline').length || descendants(group, 'errBars').length) warn(warnings, t('documents.chart.warn.trendOrErrorBarsHidden'))
     const series = children(group, 'ser')
-    if (!series.length || series.length > LIMITS.series) return problem('图表需要 1–8 个数据系列，未省略系列作图。')
-    if (['pie', 'doughnut'].includes(type) && series.length !== 1) return problem('多系列饼图或环形图暂不支持预览。')
+    if (!series.length || series.length > LIMITS.series) return problem(t('documents.chart.err.seriesCountInvalid'))
+    if (['pie', 'doughnut'].includes(type) && series.length !== 1) return problem(t('documents.chart.err.multiSeriesPieUnsupported'))
     base.type = type
     for (const [index, item] of series.entries()) {
-      const name = value(child(child(item, 'tx'), 'v')) || String(vector(child(item, 'tx'), false, workbook, sheet, warnings)[0] || '') || `系列 ${index + 1}`
+      const name = value(child(child(item, 'tx'), 'v')) || String(vector(child(item, 'tx'), false, workbook, sheet, warnings)[0] || '') || t('documents.chart.seriesFallback', { index: index + 1 })
       const values = vector(child(item, type === 'scatter' ? 'yVal' : 'val'), true, workbook, sheet, warnings) as (number | null)[]
-      if (!values.length) return problem('图表系列没有可读取的数据。')
+      if (!values.length) return problem(t('documents.chart.err.seriesNoData'))
       if (type === 'scatter') {
         const xValues = vector(child(item, 'xVal'), true, workbook, sheet, warnings) as (number | null)[]
-        if (xValues.length !== values.length) return problem('散点图的 X、Y 数据长度不一致。')
+        if (xValues.length !== values.length) return problem(t('documents.chart.err.scatterLengthMismatch'))
         base.series.push({ name: label(name, warnings), values, xValues, color: seriesColor(item, theme) })
       } else {
         const labels = vector(child(item, 'cat'), false, workbook, sheet, warnings).map(entry => entry === null ? '' : String(entry))
         const categories = labels.length ? labels : values.map((_, point) => String(point + 1))
-        if (categories.length !== values.length || index > 0 && (categories.length !== base.categories.length || categories.some((entry, point) => entry !== base.categories[point]))) return problem('图表各系列的分类范围不一致。')
-        if (['pie', 'doughnut'].includes(type) && values.some(entry => entry !== null && entry < 0)) return problem('含负数的饼图或环形图暂不支持预览。')
+        if (categories.length !== values.length || index > 0 && (categories.length !== base.categories.length || categories.some((entry, point) => entry !== base.categories[point]))) return problem(t('documents.chart.err.categoryMismatch'))
+        if (['pie', 'doughnut'].includes(type) && values.some(entry => entry !== null && entry < 0)) return problem(t('documents.chart.err.negativePieUnsupported'))
         base.categories = categories
         base.series.push({ name: label(name, warnings), values, color: seriesColor(item, theme), pointColors: pointColors(item, values.length, theme) })
       }
     }
-    if (!base.series.some(item => item.values.some(entry => entry !== null))) warn(warnings, '图表没有已保存的有效数值。')
+    if (!base.series.some(item => item.values.some(entry => entry !== null))) warn(warnings, t('documents.chart.warn.noSavedNumbers'))
     return base
   } catch (error) {
     base.type = 'unsupported'; base.series = []; base.categories = []
-    warn(warnings, error instanceof Error ? error.message : '此图表暂时无法预览。')
+    warn(warnings, error instanceof Error ? error.message : t('documents.chart.err.chartPreviewFailed'))
     return base
   }
 }
@@ -278,8 +279,8 @@ export async function readSpreadsheetCharts(buffer: ArrayBuffer, workbook: Workb
   const xmlCache = new Map<string, Promise<Document | undefined>>(), signal = new AbortController().signal
   const readText = async (name: string, maximum: number): Promise<string> => {
     const entry = entries.get(name)
-    if (!entry) return problem('图表引用的文档部件不存在。')
-    if (entry.unpacked > maximum) return problem('图表 XML 超出预览范围。')
+    if (!entry) return problem(t('documents.chart.err.partMissing'))
+    if (entry.unpacked > maximum) return problem(t('documents.chart.err.xmlOutOfRange'))
     return new TextDecoder('utf-8', { fatal: true }).decode(await expandOfficeEntry(buffer, entry, signal))
   }
   const readXml = (name: string, optional = false): Promise<Document | undefined> => {
@@ -287,7 +288,7 @@ export async function readSpreadsheetCharts(buffer: ArrayBuffer, workbook: Workb
     if (!found) {
       found = (async () => {
         const entry = entries.get(name)
-        if (!entry) { if (optional) return undefined; return problem('图表引用的文档部件不存在。') }
+        if (!entry) { if (optional) return undefined; return problem(t('documents.chart.err.partMissing')) }
         return parseXml(await readText(name, LIMITS.xmlBytes))
       })()
       xmlCache.set(name, found)
@@ -298,17 +299,17 @@ export async function readSpreadsheetCharts(buffer: ArrayBuffer, workbook: Workb
     const xml = await readXml(relationshipPath(owner), true), output = new Map<string, Relationship>()
     for (const relation of descendants(xml, 'Relationship')) {
       const id = attr(relation, 'Id'), target = attr(relation, 'Target'), type = attr(relation, 'Type')
-      if (!id || output.has(id)) return problem('图表部件关系存在重复标识。')
+      if (!id || output.has(id)) return problem(t('documents.chart.err.relDuplicateId'))
       output.set(id, { target, type, external: attr(relation, 'TargetMode').toLowerCase() === 'external' })
     }
     return output
   }
   const resolve = (owner: string, relation: Relationship | undefined, kind: string): string => {
-    if (!relation || !relation.type.endsWith('/' + kind)) return problem('图表部件关系缺失或不匹配。')
-    if (relation.external) return problem('外部图表部件不读取。')
+    if (!relation || !relation.type.endsWith('/' + kind)) return problem(t('documents.chart.err.relMissingOrMismatch'))
+    if (relation.external) return problem(t('documents.chart.err.externalPart'))
     return partPath(owner, relation.target)
   }
-  const placeholder = (id: string, index: number, message: string, rect?: Geometry): SheetChart => ({ id, type: 'unsupported', title: '图表暂不可预览', categories: [], series: [], legend: false,
+  const placeholder = (id: string, index: number, message: string, rect?: Geometry): SheetChart => ({ id, type: 'unsupported', title: t('documents.chart.placeholderTitle'), categories: [], series: [], legend: false,
     ...(rect || { x: 0, y: index * 380, width: 640, height: 360 }), warnings: [message] })
   try {
     const roots = await relations(''), root = [...roots.values()].find(item => item.type.endsWith('/officeDocument'))
@@ -327,27 +328,27 @@ export async function readSpreadsheetCharts(buffer: ArrayBuffer, workbook: Workb
             const chartReferences = descendants(anchor, 'chart')
             for (const reference of chartReferences) {
               if (result[index].length >= LIMITS.chartsPerSheet || count >= LIMITS.charts) {
-                result[index].push(placeholder(`${sheet.name}-limit`, result[index].length, '图表超过预览数量上限（每表 24 个、工作簿 96 个），其余图表仍保留在文件中。'))
+                result[index].push(placeholder(`${sheet.name}-limit`, result[index].length, t('documents.chart.err.countLimit')))
                 break
               }
               count++
               const id = `${sheet.name}:${drawingPath}:${relationshipId(reference)}:${result[index].length}`
               let rect: Geometry | undefined
               try {
-                if (!['oneCellAnchor', 'twoCellAnchor', 'absoluteAnchor'].includes(anchor.localName)) return problem('此图表定位方式暂不支持预览。')
+                if (!['oneCellAnchor', 'twoCellAnchor', 'absoluteAnchor'].includes(anchor.localName)) return problem(t('documents.chart.err.anchorTypeUnsupported'))
                 rect = geometry(anchor, layout)
                 const chartPath = resolve(drawingPath, drawingRels.get(relationshipId(reference)), 'chart'), chartXml = await readXml(chartPath)
                 result[index].push(parseChart(chartXml!, id, rect, workbook, sheet, theme))
-              } catch (error) { result[index].push(placeholder(id, result[index].length, error instanceof Error ? error.message : '图表暂时无法预览。', rect)) }
+              } catch (error) { result[index].push(placeholder(id, result[index].length, error instanceof Error ? error.message : t('documents.chart.err.chartGenericFailed'), rect)) }
             }
             if (result[index].length > LIMITS.chartsPerSheet || result[index].at(-1)?.id === `${sheet.name}-limit`) break
           }
           if (result[index].length > LIMITS.chartsPerSheet || result[index].at(-1)?.id === `${sheet.name}-limit`) break
         }
-      } catch (error) { result[index].push(placeholder(`${sheet.name}-error`, result[index].length, error instanceof Error ? error.message : '图表暂时无法预览。')) }
+      } catch (error) { result[index].push(placeholder(`${sheet.name}-error`, result[index].length, error instanceof Error ? error.message : t('documents.chart.err.chartGenericFailed'))) }
     }
   } catch (error) {
-    if (admitted.some(entry => /(?:^|\/)charts\//.test(entry.name)) && result.length) result[0].push(placeholder('workbook-chart-error', 0, error instanceof Error ? error.message : '工作簿图表暂时无法预览。'))
+    if (admitted.some(entry => /(?:^|\/)charts\//.test(entry.name)) && result.length) result[0].push(placeholder('workbook-chart-error', 0, error instanceof Error ? error.message : t('documents.chart.err.workbookChartsFailed')))
   }
   return result
 }

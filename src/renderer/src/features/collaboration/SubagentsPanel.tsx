@@ -1,4 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type JSX } from 'react'
+import { t, useT } from '@renderer/core/i18n'
 import type { SubagentRun } from '@shared/subagent'
 import { builtinAgentName } from '@shared/builtin-agents'
 import type { PublishedChildReference } from '@shared/published-child'
@@ -78,26 +79,25 @@ export function forgetSubagentPanelMemory(sessionId: string): void {
   }
 }
 
-const QUEUED_HINT = '等待执行名额，可在设置 → 模型调整并发数量'
-
 function currentAction(group: SessionSubagentGroup): string {
-  if (group.latest.subagentRef) return '已发布记录，点击查看过程与产出'
+  if (group.latest.subagentRef) return t('collaboration.panel.publishedAction')
   const run = group.tools.find(tool => tool.subagent && isSubagentActive(tool.subagent.status))?.subagent ?? group.latest.subagent
-  if (run?.status === 'queued') return QUEUED_HINT
+  if (run?.status === 'queued') return t('collaboration.panel.queuedHint')
   const presentation = subagentToolPresentation(run)
   const latest = run?.schemaVersion === 2 && run.latestActivity && isVisibleToolActivity(run.latestActivity) ? run.latestActivity : undefined
   const call = latest?.status === 'running' ? latest : [...presentation.calls].sort((a, b) =>
     ('revisionSeq' in b && typeof b.revisionSeq === 'number' ? b.revisionSeq : b.startedAt ?? 0) -
     ('revisionSeq' in a && typeof a.revisionSeq === 'number' ? a.revisionSeq : a.startedAt ?? 0)).find(item => item.status === 'running')
-  if (call) return `正在${toolDisplayName(call.name)}`
-  if (run?.status === 'cancelling') return '正在停止本轮工作'
-  if (run && isSubagentActive(run.status) && presentation.unseenActiveCount > 0) return '正在执行任务'
-  if (latest) return `最近${toolDisplayName(latest.name)}`
-  return group.active ? '正在执行任务' : group.latest.subagent?.description || '点击查看过程与产出'
+  if (call) return t('collaboration.panel.runningTool', { tool: toolDisplayName(call.name) })
+  if (run?.status === 'cancelling') return t('collaboration.panel.stoppingRound')
+  if (run && isSubagentActive(run.status) && presentation.unseenActiveCount > 0) return t('collaboration.panel.runningTask')
+  if (latest) return t('collaboration.panel.latestTool', { tool: toolDisplayName(latest.name) })
+  return group.active ? t('collaboration.panel.runningTask') : group.latest.subagent?.description || t('collaboration.panel.viewDetailsHint')
 }
 
 /** The list represents durable child contexts; run cards belong only in their own detail view. */
 export function SubagentsPanel({ sessionId, tools, busy = false, active: panelActive = true, publishedFixedChildren = false, onContinue, attachments = [], reveal }: SubagentsPanelProps): JSX.Element {
+  const t = useT()
   const { ready, settings } = useApp()
   const followupId = useId()
   const [revision, setRevision] = useState(0)
@@ -301,7 +301,7 @@ export function SubagentsPanel({ sessionId, tools, busy = false, active: panelAc
     const selection = selected.key
     const verify = (): void => {
       assertSubagentConnection(connection)
-      if (!alive || source !== getEngineSource()) throw new Error('子代理选择已变化')
+      if (!alive || source !== getEngineSource()) throw new Error(t('collaboration.panel.selectionChanged'))
     }
     const loadControl = async (): Promise<void> => {
       try {
@@ -316,7 +316,7 @@ export function SubagentsPanel({ sessionId, tools, busy = false, active: panelAc
           parentSessionId: sessionId, rootSessionId: reference.identity.rootSessionId })
         verify()
         if (run.tenantId !== reference.identity.tenantId || run.parentSessionId !== sessionId ||
-          run.rootSessionId !== reference.identity.rootSessionId || run.childSessionId !== reference.identity.childSessionId) throw new Error('子代理归属不一致，无法继续')
+          run.rootSessionId !== reference.identity.rootSessionId || run.childSessionId !== reference.identity.childSessionId) throw new Error(t('collaboration.panel.ownershipMismatch'))
         setConversationControl({ scope, key: selection, run })
         setActionFailure(null)
         memory.errors.delete(selection); redraw()
@@ -513,7 +513,7 @@ export function SubagentsPanel({ sessionId, tools, busy = false, active: panelAc
       return
     }
     if (!group.childSessionId || !activeRun?.runId) {
-      memory.errors.set(group.key, '子代理会话尚未就绪，请稍后重试')
+      memory.errors.set(group.key, t('collaboration.panel.sessionNotReady'))
       redraw()
       return
     }
@@ -571,10 +571,10 @@ export function SubagentsPanel({ sessionId, tools, busy = false, active: panelAc
   }
   // 每行自带状态且标题已有计数徽标；再汇总一行“N 个进行中”既重复，
   // 又会在发现计数滞后时与行内“已完成”矛盾（如子代理刚结束的瞬间）。
-  const listStatus = publishedFixedChildren ? '已发布记录'
-    : groups.length || syncIssue ? '' : discovery.loading ? '正在发现协作代理…' : '暂无协作代理'
+  const listStatus = publishedFixedChildren ? t('collaboration.panel.publishedRecords')
+    : groups.length || syncIssue ? '' : discovery.loading ? t('collaboration.panel.discovering') : t('collaboration.panel.emptyListStatus')
 
-  return <section className={`work-subagents${selected ? ' work-subagents--detail' : ''}`} aria-label="协作代理" onKeyDown={event => {
+  return <section className={`work-subagents${selected ? ' work-subagents--detail' : ''}`} aria-label={t('collaboration.panel.title')} onKeyDown={event => {
     if (!selected && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f' && searchRef.current) { event.preventDefault(); event.stopPropagation(); searchRef.current.focus() }
     // Popover handles Escape at document level. Let it close the information
     // surface before a later Escape navigates away from the agent detail.
@@ -583,100 +583,100 @@ export function SubagentsPanel({ sessionId, tools, busy = false, active: panelAc
   }}>
     <header className="work-subagents__header">
       {selected ? <>
-        <button type="button" className="work-subagents__back" ref={backRef} onClick={backToList} aria-label="返回子代理列表" title="返回子代理列表 (Esc)"><Icon name="chevron-right" size={18} /></button>
+        <button type="button" className="work-subagents__back" ref={backRef} onClick={backToList} aria-label={t('collaboration.panel.backAria')} title={t('collaboration.panel.backTitle')}><Icon name="chevron-right" size={18} /></button>
         <div className="work-subagents__heading"><h3 title={selected.label}>{selected.label}</h3><p>
-          <span role="status" className={`work-subagents__status${fixedConversation ? '' : ` work-subagents__status--${selected.latest.state}`}`}>{fixedConversation ? '会话历史' : toolStatusLabel(selected.latest)}</span>
+          <span role="status" className={`work-subagents__status${fixedConversation ? '' : ` work-subagents__status--${selected.latest.state}`}`}>{fixedConversation ? t('collaboration.panel.conversationHistory') : toolStatusLabel(selected.latest)}</span>
           <span className="work-subagents__detail-duration">{selectedTiming?.durationText}</span>
           {selectedTiming?.timestamp ? <time className="work-subagents__detail-time" dateTime={selectedTiming.timestamp.dateTime} title={selectedTiming.timestamp.full}>{selectedTiming.timestamp.text}</time> : null}
         </p></div>
-        {activeRun ? <button type="button" className="work-subagents__stop" aria-label="停止本轮" title="停止本轮" disabled={!ready || cancellingKey !== null || activeRun.status === 'cancelling'} onClick={() => void cancelRun(selected)}>{cancellingKey === selected.key || activeRun.status === 'cancelling' ? <Spinner size={14} /> : <Icon name="stop" size={14} />}</button> : null}
+        {activeRun ? <button type="button" className="work-subagents__stop" aria-label={t('collaboration.panel.stopRound')} title={t('collaboration.panel.stopRound')} disabled={!ready || cancellingKey !== null || activeRun.status === 'cancelling'} onClick={() => void cancelRun(selected)}>{cancellingKey === selected.key || activeRun.status === 'cancelling' ? <Spinner size={14} /> : <Icon name="stop" size={14} />}</button> : null}
         {!activeRun && continuationRun?.continuation && ['cancelled', 'failed', 'interrupted'].includes(continuationRun.status) && onContinue ?
-          <button type="button" className="work-subagents__stop" aria-label="继续子代理任务" title="继续原任务" disabled={!ready || busy || fixedBusy || sendingKey !== null}
+          <button type="button" className="work-subagents__stop" aria-label={t('collaboration.panel.resumeAria')} title={t('collaboration.panel.resumeTitle')} disabled={!ready || busy || fixedBusy || sendingKey !== null}
             onClick={() => void continueRun(selected, '', true)}>{sendingKey === selected.key ? <Spinner size={14} /> : <Icon name="play" size={14} />}</button> : null}
         {usage ? <UsageMeter key={`usage:${scope}:${selected.key}`} subagent {...usage} /> : null}
-        <Popover key={`${scope}:${selected.key}`} align="end" width={280} label="代理信息" className="work-subagents__info" panelClassName="work-subagents__info-panel"
-          trigger={({ open }) => <button type="button" className="work-subagents__info-trigger" aria-label="代理信息" aria-expanded={open} title="代理信息"><Icon name="info" size={16} /></button>}>
+        <Popover key={`${scope}:${selected.key}`} align="end" width={280} label={t('collaboration.panel.agentInfo')} className="work-subagents__info" panelClassName="work-subagents__info-panel"
+          trigger={({ open }) => <button type="button" className="work-subagents__info-trigger" aria-label={t('collaboration.panel.agentInfo')} aria-expanded={open} title={t('collaboration.panel.agentInfo')}><Icon name="info" size={16} /></button>}>
           <dl className="work-subagents__facts">
-            {fixedConversation ? <div><dt>内容</dt><dd>此代理的独立会话，包含后续消息。主会话的发布摘要保持原样。</dd></div> : null}
-            {builtinAgentName(selected.latest.subagent?.continuation?.builtinRole) ? <div><dt>角色</dt><dd>{builtinAgentName(selected.latest.subagent?.continuation?.builtinRole)}</dd></div> : null}
-            {selectedStats?.modelId ? <div><dt>模型</dt><dd>{selectedStats.modelId}</dd></div> : null}
-            <div><dt>工作轮次</dt><dd>{selected.tools.length} 轮</dd></div>
-            <div><dt>工具调用</dt><dd>{selectedStats?.toolCount ?? 0} 次{selectedStats?.activeToolCount ? ` · ${selectedStats.activeToolCount} 执行中` : ''}</dd></div>
-            {formatSessionSubagentDuration(selectedStats?.durationMs) ? <div><dt>本轮耗时</dt><dd>{formatSessionSubagentDuration(selectedStats?.durationMs)}</dd></div> : null}
+            {fixedConversation ? <div><dt>{t('collaboration.panel.factContentLabel')}</dt><dd>{t('collaboration.panel.factContentValue')}</dd></div> : null}
+            {builtinAgentName(selected.latest.subagent?.continuation?.builtinRole) ? <div><dt>{t('collaboration.panel.factRoleLabel')}</dt><dd>{builtinAgentName(selected.latest.subagent?.continuation?.builtinRole)}</dd></div> : null}
+            {selectedStats?.modelId ? <div><dt>{t('collaboration.panel.factModelLabel')}</dt><dd>{selectedStats.modelId}</dd></div> : null}
+            <div><dt>{t('collaboration.panel.factRoundsLabel')}</dt><dd>{t('collaboration.panel.factRoundsValue', { count: selected.tools.length })}</dd></div>
+            <div><dt>{t('collaboration.panel.factToolsLabel')}</dt><dd>{selectedStats?.activeToolCount ? t('collaboration.panel.factToolsValueActive', { count: selectedStats.toolCount, active: selectedStats.activeToolCount }) : t('collaboration.panel.factToolsValue', { count: selectedStats?.toolCount ?? 0 })}</dd></div>
+            {formatSessionSubagentDuration(selectedStats?.durationMs) ? <div><dt>{t('collaboration.panel.factDurationLabel')}</dt><dd>{formatSessionSubagentDuration(selectedStats?.durationMs)}</dd></div> : null}
           </dl>
         </Popover>
-      </> : <div className="work-subagents__heading"><h3>协作代理 {groups.length ? <span className="work-subagents__count" title={`已载入 ${groups.length} 个代理`} aria-label={`已载入 ${groups.length} 个代理`}>{groups.length}</span> : null}</h3>{listStatus ? <p>{listStatus}</p> : null}</div>}
-      {!publishedFixedChildren || selected && transcriptIdentity?.childSessionId ? <button type="button" className="work-subagents__refresh" disabled={!sessionId || !ready} onClick={refreshStatus} aria-label={selected ? "刷新子代理对话" : "刷新子代理状态"} title={selected ? "刷新对话" : "刷新状态"}><Icon name="refresh" size={16} /></button> : null}
+      </> : <div className="work-subagents__heading"><h3>{t('collaboration.panel.title')} {groups.length ? <span className="work-subagents__count" title={t('collaboration.panel.loadedCountAria', { count: groups.length })} aria-label={t('collaboration.panel.loadedCountAria', { count: groups.length })}>{groups.length}</span> : null}</h3>{listStatus ? <p>{listStatus}</p> : null}</div>}
+      {!publishedFixedChildren || selected && transcriptIdentity?.childSessionId ? <button type="button" className="work-subagents__refresh" disabled={!sessionId || !ready} onClick={refreshStatus} aria-label={selected ? t('collaboration.panel.refreshTranscriptAria') : t('collaboration.panel.refreshStatusAria')} title={selected ? t('collaboration.panel.refreshTranscriptTitle') : t('collaboration.panel.refreshStatusTitle')}><Icon name="refresh" size={16} /></button> : null}
     </header>
     {!selected && (groups.length >= 12 || memory.query) ? <div className="work-subagents__searchbar">
-      <label className="work-subagents__search"><Icon name="search" size={14} /><input className="ui-input ui-input--compact" ref={searchRef} type="search" aria-label="搜索已载入代理" placeholder="搜索已载入代理" value={memory.query}
+      <label className="work-subagents__search"><Icon name="search" size={14} /><input className="ui-input ui-input--compact" ref={searchRef} type="search" aria-label={t('collaboration.panel.searchLoaded')} placeholder={t('collaboration.panel.searchLoaded')} value={memory.query}
         onChange={event => searchGroups(event.currentTarget.value)} onKeyDown={event => { if (event.key === 'Escape' && memory.query) { event.preventDefault(); event.stopPropagation(); searchGroups('') } }} /></label>
-      {memory.query.trim() ? <span className="work-subagents__search-count" role="status">{filteredGroups.length} 个匹配 · 已载入 {groups.length} 个</span> : null}
+      {memory.query.trim() ? <span className="work-subagents__search-count" role="status">{t('collaboration.panel.searchCount', { matched: filteredGroups.length, total: groups.length })}</span> : null}
     </div> : null}
     <IssueNotice compact issue={syncIssue} busy={discovery.loading} action={syncIssue?.recovery === 'read' ? {
-      label: '重试', disabled: !sessionId || !ready || discovery.loading, onClick: async () => {
+      label: t('collaboration.panel.retry'), disabled: !sessionId || !ready || discovery.loading, onClick: async () => {
         if (sessionId) await refreshSubagentRuns(sessionId, { selectedRunId: selectedRunIdRef.current, force: true }).catch(() => {})
       }
     } : undefined} />
     {!selected && directoryFailure ? <IssueNotice compact issue={directoryFailure.issue} busy={directory.loading}
       onDismiss={() => setDirectoryFailure(null)} action={directoryFailure.issue.recovery === 'read' ? {
-        label: '重新读取', disabled: !ready || directory.loading, onClick: () => readDirectory(directoryFailure.restart)
+        label: t('collaboration.panel.reload'), disabled: !ready || directory.loading, onClick: () => readDirectory(directoryFailure.restart)
       } : undefined} /> : null}
     {selected ? <>
       {transcriptRun?.compaction && transcriptRun.compaction.phase !== 'succeeded' ? <p className="work-subagents__compaction" role="status" title={transcriptRun.compaction.phase === 'failed' ? transcriptRun.compaction.error : undefined}>
         {transcriptRun.compaction.phase === 'running' ? <Spinner size={12} /> : <Icon name="info" size={12} />}
-        {transcriptRun.compaction.phase === 'running' ? '正在自动压缩上下文…' : '本次上下文压缩未完成'}
+        {transcriptRun.compaction.phase === 'running' ? t('collaboration.panel.compacting') : t('collaboration.panel.compactionIncomplete')}
       </p> : null}
-      {transcriptIdentity?.childSessionId ? <SubagentTranscript source={source} parentSessionId={sessionId!} childSessionId={transcriptIdentity.childSessionId} runId={transcriptIdentity.runId} name={selected.label} memory={memory.transcripts.get(selected.key)!} active={panelActive} running={!fixedConversation && selected.active} lastSeq={transcriptRun?.lastSeq} status={transcriptRun?.status} refreshKey={refreshKey} statusNote={!fixedConversation ? transcriptRun?.error?.message : undefined} liveRun={!fixedConversation ? activeRun : undefined} onHistoryLoaded={() => { trimTranscriptWindows(); if (settings.showConversationUsage) redraw() }} /> : <div className="work-subagents__detail" ref={detailRef} onScroll={event => memory.detailTop.set(selected.key, event.currentTarget.scrollTop)} aria-label={`${selected.label} 的工作记录`}>
-        <p className="work-subagents__snapshot-note">{selected.latest.subagentRef || publishedFixedChildren ? '发布时的记录' : '代理开始后可查看独立对话'}</p>
+      {transcriptIdentity?.childSessionId ? <SubagentTranscript source={source} parentSessionId={sessionId!} childSessionId={transcriptIdentity.childSessionId} runId={transcriptIdentity.runId} name={selected.label} memory={memory.transcripts.get(selected.key)!} active={panelActive} running={!fixedConversation && selected.active} lastSeq={transcriptRun?.lastSeq} status={transcriptRun?.status} refreshKey={refreshKey} statusNote={!fixedConversation ? transcriptRun?.error?.message : undefined} liveRun={!fixedConversation ? activeRun : undefined} onHistoryLoaded={() => { trimTranscriptWindows(); if (settings.showConversationUsage) redraw() }} /> : <div className="work-subagents__detail" ref={detailRef} onScroll={event => memory.detailTop.set(selected.key, event.currentTarget.scrollTop)} aria-label={t('collaboration.panel.workRecordAria', { name: selected.label })}>
+        <p className="work-subagents__snapshot-note">{selected.latest.subagentRef || publishedFixedChildren ? t('collaboration.panel.publishedSnapshotNote') : t('collaboration.panel.pendingTranscriptNote')}</p>
         {[...roundWindow.items].reverse().map((tool, index) => <article className="work-subagents__round" key={tool.subagent?.runId || tool.id} data-run-id={tool.subagent?.runId}>
           <SubagentCard tool={tool} sessionId={sessionId!} defaultOpen={index === roundWindow.items.length - 1} visible={panelActive} onPublishedLoaded={rememberFixedDetail} round={{ number: selected.tools.length - roundWindow.end + index + 1, createdAt: tool.subagent?.createdAt }} />
         </article>)}
-        {selected.tools.length > 64 ? <div className="work-subagents__pagination"><span>轮次 {roundWindow.start + 1}–{roundWindow.end} / {selected.tools.length}</span>
-          {roundWindow.start > 0 ? <button type="button" className="btn btn--sm" onClick={() => setRoundCount(count => Math.max(64, count - 64))}>较新轮次</button> : null}
-          {roundWindow.end < selected.tools.length ? <button type="button" className="btn btn--sm" onClick={() => setRoundCount(count => count + 64)}>较早轮次</button> : null}</div> : null}
+        {selected.tools.length > 64 ? <div className="work-subagents__pagination"><span>{t('collaboration.panel.roundPagination', { start: roundWindow.start + 1, end: roundWindow.end, total: selected.tools.length })}</span>
+          {roundWindow.start > 0 ? <button type="button" className="btn btn--sm" onClick={() => setRoundCount(count => Math.max(64, count - 64))}>{t('collaboration.panel.newerRounds')}</button> : null}
+          {roundWindow.end < selected.tools.length ? <button type="button" className="btn btn--sm" onClick={() => setRoundCount(count => count + 64)}>{t('collaboration.panel.olderRounds')}</button> : null}</div> : null}
       </div>}
       {activeRun && !selected.latest.subagentRef || continuationRun?.continuation && onContinue ? <div className="work-subagents__followup">
         <form id={`${followupId}-form`} className="work-subagents__composer" onSubmit={event => { event.preventDefault(); void submitFollowup(selected) }}>
-        <span id={`${followupId}-label`} className="work-subagents__input-label">{selected.active ? '补充要求给' : '继续交给'} {selected.label}</span>
+        <span id={`${followupId}-label`} className="work-subagents__input-label">{selected.active ? t('collaboration.panel.followupLabelActive', { name: selected.label }) : t('collaboration.panel.followupLabelContinue', { name: selected.label })}</span>
         <div className="work-subagents__composer-editor ui-input-shell ui-input-shell--multiline">
-        <SubagentFollowupInput className="ui-input-field" id={`${followupId}-input`} value={selectedDraft} readOnly={false} onChange={value => { memory.drafts.set(selected.key, value); memory.errors.delete(selected.key); redraw() }} placeholder={selected.active ? '补充要求…' : isSubagentNeedsUser(selected.latest.subagent) ? '回答问题…' : isSubagentWaitingForRoot(selected.latest.subagent) ? '待主代理处理，可补充信息…' : '继续安排任务…'} labelledBy={`${followupId}-label`} describedBy={`${followupId}-hint${memory.errors.has(selected.key) ? ` ${followupId}-error` : ''}`}
+        <SubagentFollowupInput className="ui-input-field" id={`${followupId}-input`} value={selectedDraft} readOnly={false} onChange={value => { memory.drafts.set(selected.key, value); memory.errors.delete(selected.key); redraw() }} placeholder={selected.active ? t('collaboration.panel.placeholderActive') : isSubagentNeedsUser(selected.latest.subagent) ? t('collaboration.panel.placeholderNeedsUser') : isSubagentWaitingForRoot(selected.latest.subagent) ? t('collaboration.panel.placeholderWaitingRoot') : t('collaboration.panel.placeholderContinue')} labelledBy={`${followupId}-label`} describedBy={`${followupId}-hint${memory.errors.has(selected.key) ? ` ${followupId}-error` : ''}`}
           onDismiss={() => backRef.current?.focus()} onSubmit={() => void submitFollowup(selected)} />
         <div className="work-subagents__composer-actions">
-          {availableAttachments.length ? <Popover align="start" width={280} label="引用任务附件" panelClassName="work-subagents__attachment-menu"
-            trigger={({ open }) => <button type="button" className="work-subagents__attachment-trigger" aria-label="引用任务附件" title="引用任务附件" aria-expanded={open} disabled={steerBusy || sendingKey !== null}><Icon name="paperclip" size={15} />{referencedFiles(selected.key).length ? <span>{referencedFiles(selected.key).length}</span> : null}</button>}>
-            <div role="group" aria-label="可引用的任务附件">{availableAttachments.map(file => <label key={file.path}><input type="checkbox" checked={memory.attachments.get(selected.key)?.has(file.path) ?? false} disabled={steerBusy || sendingKey !== null}
+          {availableAttachments.length ? <Popover align="start" width={280} label={t('collaboration.panel.attachReference')} panelClassName="work-subagents__attachment-menu"
+            trigger={({ open }) => <button type="button" className="work-subagents__attachment-trigger" aria-label={t('collaboration.panel.attachReference')} title={t('collaboration.panel.attachReference')} aria-expanded={open} disabled={steerBusy || sendingKey !== null}><Icon name="paperclip" size={15} />{referencedFiles(selected.key).length ? <span>{referencedFiles(selected.key).length}</span> : null}</button>}>
+            <div role="group" aria-label={t('collaboration.panel.availableAttachmentsAria')}>{availableAttachments.map(file => <label key={file.path}><input type="checkbox" checked={memory.attachments.get(selected.key)?.has(file.path) ?? false} disabled={steerBusy || sendingKey !== null}
               onChange={event => { const next = new Set(memory.attachments.get(selected.key)); if (event.target.checked) next.add(file.path); else next.delete(file.path); memory.attachments.set(selected.key, next); redraw() }} /><FileGlyph name={file.name} size={16} /><span title={file.path}>{file.name}</span></label>)}</div>
           </Popover> : null}
-          <button type="submit" aria-label={selected.active ? '发送补充要求' : '继续执行'} title="Ctrl / ⌘ Enter" disabled={steerBusy || sendingKey !== null || !ready || !selectedDraft.trim() || (!selected.active && (busy || fixedBusy))}>{sendingKey === selected.key || steerBusy ? <Spinner size={14} /> : <Icon name="send" size={15} />}</button>
+          <button type="submit" aria-label={selected.active ? t('collaboration.panel.sendFollowupAria') : t('collaboration.panel.sendContinueAria')} title="Ctrl / ⌘ Enter" disabled={steerBusy || sendingKey !== null || !ready || !selectedDraft.trim() || (!selected.active && (busy || fixedBusy))}>{sendingKey === selected.key || steerBusy ? <Spinner size={14} /> : <Icon name="send" size={15} />}</button>
         </div>
         </div>
-        {referencedFiles(selected.key).length ? <div className="work-subagents__attachment-chips">{referencedFiles(selected.key).map(file => <span key={file.path} title={file.path}><FileGlyph name={file.name} size={12} />{file.name}<button type="button" aria-label={`移除引用 ${file.name}`} disabled={steerBusy || sendingKey !== null} onClick={() => { const next = new Set(memory.attachments.get(selected.key)); next.delete(file.path); memory.attachments.set(selected.key, next); redraw() }}><Icon name="close" size={12} /></button></span>)}</div> : null}
-        <p id={`${followupId}-hint`} className={`work-subagents__composer-hint${(selected.active ? !pendingSteers.length : !busy && !fixedBusy) ? " work-subagents__composer-hint--quiet" : ""}`}>{pendingSteers.length ? '排队中，将在本步后加入' : selected.active ? '保留代理上下文 · Ctrl / ⌘ Enter 发送' : fixedBusy ? '此代理仍在执行，完成后可继续' : busy ? '请等待主任务结束后发送' : '保留代理上下文 · Ctrl / ⌘ Enter 继续'}</p>
+        {referencedFiles(selected.key).length ? <div className="work-subagents__attachment-chips">{referencedFiles(selected.key).map(file => <span key={file.path} title={file.path}><FileGlyph name={file.name} size={12} />{file.name}<button type="button" aria-label={t('collaboration.panel.removeAttachmentAria', { name: file.name })} disabled={steerBusy || sendingKey !== null} onClick={() => { const next = new Set(memory.attachments.get(selected.key)); next.delete(file.path); memory.attachments.set(selected.key, next); redraw() }}><Icon name="close" size={12} /></button></span>)}</div> : null}
+        <p id={`${followupId}-hint`} className={`work-subagents__composer-hint${(selected.active ? !pendingSteers.length : !busy && !fixedBusy) ? " work-subagents__composer-hint--quiet" : ""}`}>{pendingSteers.length ? t('collaboration.panel.hintQueued') : selected.active ? t('collaboration.panel.hintActive') : fixedBusy ? t('collaboration.panel.hintFixedBusy') : busy ? t('collaboration.panel.hintMainBusy') : t('collaboration.panel.hintContinue')}</p>
         </form>
         {selectedMemoryError ? <div id={`${followupId}-error`} className="work-subagents__error" role="alert"><span>{selectedMemoryError}</span><DismissButton onDismiss={() => { memory.errors.delete(selected.key); redraw() }} /></div> : null}
       </div> : selectedMemoryError ? <div className="work-subagents__error" role="alert"><span>{selectedMemoryError}</span><DismissButton onDismiss={() => { memory.errors.delete(selected.key); redraw() }} /></div> : null}
       <IssueNotice compact issue={actionIssue} onDismiss={() => setActionFailure(null)}
         action={actionIssue?.recovery === 'read' || actionIssue?.recovery === 'reconcile'
-          ? { label: '刷新状态', disabled: !ready || discovery.loading, onClick: refreshStatus } : undefined} />
+          ? { label: t('collaboration.panel.refreshStatusTitle'), disabled: !ready || discovery.loading, onClick: refreshStatus } : undefined} />
     </> : <div className="work-subagents__list" ref={listRef} onScroll={event => { memory.listTop = event.currentTarget.scrollTop }}>
       {groups.length ? <>
-        {visibleAwaitingRoot.length ? <section className="work-subagents__group" aria-label="等待主代理处理的子代理"><h4>待主代理处理 <span>{awaitingRoot.length}</span></h4><VirtualList items={visibleAwaitingRoot} itemKey={group => group.key} itemHeight={64} threshold={30} scrollParentSelector=".work-subagents__list" renderItem={renderRow} /></section> : null}
-        {visibleAwaitingAnswer.length ? <section className="work-subagents__group" aria-label="等待回答的子代理"><h4>待回答 <span>{awaitingAnswer.length}</span></h4><VirtualList items={visibleAwaitingAnswer} itemKey={group => group.key} itemHeight={64} threshold={30} scrollParentSelector=".work-subagents__list" renderItem={renderRow} /></section> : null}
-        {visibleRunning.length ? <section className="work-subagents__group" aria-label="正在运行的子代理"><h4>进行中 <span>{filteredRunning.length}</span></h4><VirtualList items={visibleRunning} itemKey={group => group.key} itemHeight={64} threshold={30} scrollParentSelector=".work-subagents__list" renderItem={renderRow} /></section> : null}
-        {visibleCompleted.length ? <section className="work-subagents__group" aria-label="已结束的子代理"><h4>{publishedFixedChildren ? '已发布记录' : '已结束'} <span>{completed.length}</span></h4><VirtualList items={visibleCompleted} itemKey={group => group.key} itemHeight={64} threshold={30} scrollParentSelector=".work-subagents__list" renderItem={renderRow} /></section> : null}
-        {!filteredGroups.length ? <p className="work-subagents__search-empty">已载入的代理中没有匹配结果。</p> : null}
-      </> : syncIssue ? null : <div className="work-subagents__empty"><Icon name="users" size={28} /><h4>让 Agent 协作完成任务</h4><p>使用 @ 选择调研、执行或通用角色。同一角色可以添加多个，完成后也能继续安排下一步。</p></div>}
-      {filteredGroups.length > 64 ? <div className="work-subagents__pagination"><span>代理 {groupWindow.start + 1}–{groupWindow.end} / {filteredGroups.length}{memory.query.trim() ? ' 个匹配' : ''}</span>
-        {groupWindow.start > 0 ? <button type="button" className="btn btn--sm" onClick={() => setVisibleCount(count => Math.max(64, count - 64))}>上一页</button> : null}
-        {groupWindow.end < filteredGroups.length ? <button type="button" className="btn btn--sm" onClick={() => setVisibleCount(count => count + 64)}>下一页</button> : null}</div> : null}
+        {visibleAwaitingRoot.length ? <section className="work-subagents__group" aria-label={t('collaboration.panel.groupWaitingRootAria')}><h4>{t('collaboration.panel.groupWaitingRoot')} <span>{awaitingRoot.length}</span></h4><VirtualList items={visibleAwaitingRoot} itemKey={group => group.key} itemHeight={64} threshold={30} scrollParentSelector=".work-subagents__list" renderItem={renderRow} /></section> : null}
+        {visibleAwaitingAnswer.length ? <section className="work-subagents__group" aria-label={t('collaboration.panel.groupWaitingAnswerAria')}><h4>{t('collaboration.panel.groupWaitingAnswer')} <span>{awaitingAnswer.length}</span></h4><VirtualList items={visibleAwaitingAnswer} itemKey={group => group.key} itemHeight={64} threshold={30} scrollParentSelector=".work-subagents__list" renderItem={renderRow} /></section> : null}
+        {visibleRunning.length ? <section className="work-subagents__group" aria-label={t('collaboration.panel.groupRunningAria')}><h4>{t('collaboration.panel.groupRunning')} <span>{filteredRunning.length}</span></h4><VirtualList items={visibleRunning} itemKey={group => group.key} itemHeight={64} threshold={30} scrollParentSelector=".work-subagents__list" renderItem={renderRow} /></section> : null}
+        {visibleCompleted.length ? <section className="work-subagents__group" aria-label={t('collaboration.panel.groupCompletedAria')}><h4>{publishedFixedChildren ? t('collaboration.panel.publishedRecords') : t('collaboration.panel.groupCompleted')} <span>{completed.length}</span></h4><VirtualList items={visibleCompleted} itemKey={group => group.key} itemHeight={64} threshold={30} scrollParentSelector=".work-subagents__list" renderItem={renderRow} /></section> : null}
+        {!filteredGroups.length ? <p className="work-subagents__search-empty">{t('collaboration.panel.searchEmpty')}</p> : null}
+      </> : syncIssue ? null : <div className="work-subagents__empty"><Icon name="users" size={28} /><h4>{t('collaboration.panel.emptyTitle')}</h4><p>{t('collaboration.panel.emptyDescription')}</p></div>}
+      {filteredGroups.length > 64 ? <div className="work-subagents__pagination"><span>{memory.query.trim() ? t('collaboration.panel.pageRangeFiltered', { start: groupWindow.start + 1, end: groupWindow.end, total: filteredGroups.length }) : t('collaboration.panel.pageRange', { start: groupWindow.start + 1, end: groupWindow.end, total: filteredGroups.length })}</span>
+        {groupWindow.start > 0 ? <button type="button" className="btn btn--sm" onClick={() => setVisibleCount(count => Math.max(64, count - 64))}>{t('collaboration.panel.prevPage')}</button> : null}
+        {groupWindow.end < filteredGroups.length ? <button type="button" className="btn btn--sm" onClick={() => setVisibleCount(count => count + 64)}>{t('collaboration.panel.nextPage')}</button> : null}</div> : null}
       {!publishedFixedChildren && directory.directory ? <div className="work-subagents__pagination" aria-busy={directory.loading}>
-        <p>{directory.directory.schemaVersion === 1 ? '此引擎提供旧版列表，暂不支持分页。' : directory.directory.partial
-          ? '这里显示已读取的代理记录，更多运行状态可继续加载查看。' : '当前代理列表已完整读取。'}</p>
+        <p>{directory.directory.schemaVersion === 1 ? t('collaboration.panel.dirLegacy') : directory.directory.partial
+          ? t('collaboration.panel.dirPartial') : t('collaboration.panel.dirComplete')}</p>
         <div>
-          {directory.directory.hasMore ? <button type="button" disabled={!ready || directory.loading} onClick={() => void readDirectory(false)}>{directory.loadingMore ? <><Spinner size={14} />正在读取…</> : '加载更多记录'}</button> : null}
+          {directory.directory.hasMore ? <button type="button" disabled={!ready || directory.loading} onClick={() => void readDirectory(false)}>{directory.loadingMore ? <><Spinner size={14} />{t('collaboration.panel.loadingMore')}</> : t('collaboration.panel.loadMore')}</button> : null}
           {directory.directory.schemaVersion === 2 && (directory.directory.pages.length > 1 || directory.directory.budgetTrimmed || directory.directory.recentCursors.length > 0)
-            ? <button type="button" disabled={!ready || directory.loading} onClick={() => void readDirectory(true)}>返回第一页</button> : null}
+            ? <button type="button" disabled={!ready || directory.loading} onClick={() => void readDirectory(true)}>{t('collaboration.panel.firstPage')}</button> : null}
         </div>
       </div> : null}
     </div>}

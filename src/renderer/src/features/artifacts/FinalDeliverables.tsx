@@ -3,6 +3,7 @@ import { ErrorText } from '@renderer/ui/ErrorText'
 import { isGeneratedImageOutput, type FinalResult, type FinalResultItem } from '@shared/final-result'
 import type { ImageBatch } from '@shared/root-run'
 import { extensionOf, formatSize } from '@renderer/core/editor/preview'
+import { useT } from '@renderer/core/i18n'
 import { Dialog } from '@renderer/ui/Dialog'
 import { ActionMenu } from '@renderer/ui/ActionMenu'
 import { Icon } from '@renderer/ui/icons'
@@ -83,6 +84,7 @@ function StreamMediaGallery({
   pendingVideoItems?: readonly MediaToolProgressItem[]
   videoReferenceAspect?: number
 }): JSX.Element | null {
+  const t = useT()
   const canvas = useSessionCanvas()
   const source = useSyncExternalStore(subscribeEngineSource, getEngineSource)
   const localPositions = useRef(new Map<string, number>()).current
@@ -118,25 +120,26 @@ function StreamMediaGallery({
   }
   const activeVideoSummaryItems = videoToolItems?.length ? videoToolItems : pending
   return <>
-    <DeliveryGallery count={totalCount} selectedIndex={index} active={active} label="批量音视频缩略图" onSelect={select}
+    <DeliveryGallery count={totalCount} selectedIndex={index} active={active} label={t('artifacts.delivery.streamMediaThumbnailsAria')} onSelect={select}
       thumbnails={totalCount > 1 && slots.map((slot, offset) => {
         if (slot.kind === 'done') {
           const candidate = slot.item
           const frame = frames.get(candidate.assetId)
-          return <DeliveryThumbnail key={slot.key} index={slot.index} label={`查看第 ${slot.index} 项：${candidate.name}`}
+          return <DeliveryThumbnail key={slot.key} index={slot.index} label={t('artifacts.delivery.viewItemThumbAria', { index: slot.index, name: candidate.name })}
             name={candidate.name} selected={index === offset} disabled={!active} onSelect={() => select(offset)}>
             {frame ? <img src={frame} alt="" decoding="async" draggable={false} />
               : streamMediaDeliverableKind(candidate) === 'audio' ? <Icon name="music" size={20} />
                 : <VideoThumbnail source={source} sessionId={result.sessionId} item={candidate} active={active && index !== offset} remember={remember} />}
           </DeliveryThumbnail>
         }
+        const stateLabel = mediaToolStateLabel(slot.pending.state)
         return <DeliveryThumbnail key={slot.key} index={slot.index}
-          label={`查看第 ${slot.index} 段视频（${mediaToolStateLabel(slot.pending.state)}）`}
-          name={`第 ${slot.index} 段 · ${mediaToolStateLabel(slot.pending.state)}`}
+          label={t('artifacts.media.viewVideoSegmentAria', { index: slot.index, state: stateLabel })}
+          name={t('artifacts.media.videoSegmentTitle', { index: slot.index, state: stateLabel })}
           selected={index === offset} disabled={!active} onSelect={() => select(offset)}>
           {slot.pending.state === 'running'
             ? <QuietRingSpinner size={15} />
-            : <span className="work-image-batch__slot-label">{mediaToolStateLabel(slot.pending.state)}</span>}
+            : <span className="work-image-batch__slot-label">{stateLabel}</span>}
         </DeliveryThumbnail>
       })}>
       {selected.kind === 'done' ? (() => {
@@ -149,12 +152,12 @@ function StreamMediaGallery({
               onVideoFrame={active && items.length > 1 && kind === 'video' && !frames.has(item.assetId) ? capture : undefined} />
           </DeliveryStage>
           <DeliveryCaption title={item.path} canvasAction={canvas?.sessionId === result.sessionId ? {
-            label: `在画布中查看 ${item.name}`, title: '在当前会话的 AI 画布中定位这项媒体',
+            label: t('artifacts.delivery.viewInCanvasNamed', { name: item.name }), title: t('artifacts.delivery.locateMediaInCanvasTitle'),
             disabled: !active, onClick: () => canvas.revealMedia(result, item)
           } : undefined}>
-            <span>{extensionOf(finalResultPreviewFormat(item)).toUpperCase()} 原件</span>
-            {totalCount > 1 && <span aria-label={`第 ${selected.index} 项，共 ${totalCount} 项`}>{selected.index} / {totalCount}</span>}
-            <span title={`原件文件大小：${item.size.toLocaleString()} 字节`}>{formatSize(item.size)}</span>
+            <span>{t('artifacts.delivery.originalFileTag', { format: extensionOf(finalResultPreviewFormat(item)).toUpperCase() })}</span>
+            {totalCount > 1 && <span aria-label={t('artifacts.delivery.itemPositionAria', { index: selected.index, total: totalCount })}>{selected.index} / {totalCount}</span>}
+            <span title={t('artifacts.delivery.originalFileSizeTitle', { bytes: item.size.toLocaleString() })}>{formatSize(item.size)}</span>
           </DeliveryCaption>
         </figure>
       })() : (
@@ -168,17 +171,17 @@ function StreamMediaGallery({
             />
           </DeliveryStage>
           <DeliveryCaption title={selected.pending.prompt}>
-            <span>{selected.pending.state === 'running' ? '正在生成' : mediaToolStateLabel(selected.pending.state)}</span>
-            {totalCount > 1 && <span aria-label={`第 ${selected.index} 段，共 ${totalCount} 段`}>{selected.index} / {totalCount}</span>}
+            <span>{selected.pending.state === 'running' ? t('artifacts.media.generating') : mediaToolStateLabel(selected.pending.state)}</span>
+            {totalCount > 1 && <span aria-label={t('artifacts.media.videoSegmentPositionAria', { index: selected.index, total: totalCount })}>{selected.index} / {totalCount}</span>}
           </DeliveryCaption>
         </figure>
       )}
     </DeliveryGallery>
     {pending.length > 0 ? (
-      <span className="sr-only" role="status" aria-live="polite" aria-label="视频生成进度">
+      <span className="sr-only" role="status" aria-live="polite" aria-label={t('artifacts.media.videoProgressAria')}>
         {pending.some(entry => entry.state === 'running')
-          ? `正在生成第 ${pending.find(entry => entry.state === 'running')!.index} 段视频 · 已完成 ${items.length} / ${totalCount}`
-          : `视频生成未全部完成 · 已完成 ${items.length} / ${totalCount}`}
+          ? t('artifacts.media.videoProgressRunning', { index: pending.find(entry => entry.state === 'running')!.index, done: items.length, total: totalCount })
+          : t('artifacts.media.videoProgressIncomplete', { done: items.length, total: totalCount })}
       </span>
     ) : null}
   </>
@@ -197,13 +200,15 @@ function UnifiedImageThumb({ result, item, active }: { result: FinalResult; item
 }
 
 function UnifiedImageStage({ result, item, active }: { result: FinalResult; item: FinalResultItem; active: boolean }): JSX.Element {
+  const t = useT()
   const { url, loading, error, retry } = useFinalResultThumbnail(result, item, active)
   if (url) return <img className="work-delivery-gallery__image" src={url} alt={item.name} decoding="async" draggable={false} />
-  if (error) return <div className="work-final-deliverable__placeholder"><span>图片加载失败</span><button type="button" onClick={retry}>重试</button></div>
+  if (error) return <div className="work-final-deliverable__placeholder"><span>{t('artifacts.delivery.imageLoadFailed')}</span><button type="button" onClick={retry}>{t('artifacts.common.retry')}</button></div>
   return <div className="work-final-deliverable__placeholder">{loading ? <Spinner size={16} /> : <Icon name="image" size={24} />}</div>
 }
 
 function UnifiedMediaGallery({ result, items, active, positions }: { result: FinalResult; items: FinalResultItem[]; active: boolean; positions?: Map<string, number> }): JSX.Element | null {
+  const t = useT()
   const canvas = useSessionCanvas()
   const source = useSyncExternalStore(subscribeEngineSource, getEngineSource)
   const localPositions = useRef(new Map<string, number>()).current
@@ -224,13 +229,13 @@ function UnifiedMediaGallery({ result, items, active, positions }: { result: Fin
   const kind = deliverableMediaKind(result, item)!
   const select = (next: number): void => setSelectedId(next === visible.length - 1 ? undefined : visible[next].assetId)
   const filters: Array<{ id: MediaFilterKind; label: string }> = [
-    { id: 'all', label: `全部 (${items.length})` },
-    ...(counts.image > 0 ? [{ id: 'image' as const, label: `图片 (${counts.image})` }] : []),
-    ...(counts.video > 0 ? [{ id: 'video' as const, label: `视频 (${counts.video})` }] : []),
-    ...(counts.audio > 0 ? [{ id: 'audio' as const, label: `音频 (${counts.audio})` }] : [])
+    { id: 'all', label: t('artifacts.delivery.filterAll', { count: items.length }) },
+    ...(counts.image > 0 ? [{ id: 'image' as const, label: t('artifacts.delivery.filterImage', { count: counts.image }) }] : []),
+    ...(counts.video > 0 ? [{ id: 'video' as const, label: t('artifacts.delivery.filterVideo', { count: counts.video }) }] : []),
+    ...(counts.audio > 0 ? [{ id: 'audio' as const, label: t('artifacts.delivery.filterAudio', { count: counts.audio }) }] : [])
   ]
   return <div className="work-media-unified">
-    <div className="work-media-filter" role="tablist" aria-label="媒体类型筛选">
+    <div className="work-media-filter" role="tablist" aria-label={t('artifacts.delivery.mediaFilterAria')}>
       {filters.map(entry => (
         <button key={entry.id} type="button" role="tab" aria-selected={filter === entry.id}
           className={`work-media-filter__btn${filter === entry.id ? ' work-media-filter__btn--active' : ''}`}
@@ -239,11 +244,11 @@ function UnifiedMediaGallery({ result, items, active, positions }: { result: Fin
         </button>
       ))}
     </div>
-    <DeliveryGallery count={visible.length} selectedIndex={index} active={active} label="融合媒体缩略图" onSelect={select}
+    <DeliveryGallery count={visible.length} selectedIndex={index} active={active} label={t('artifacts.delivery.unifiedMediaThumbnailsAria')} onSelect={select}
       thumbnails={visible.length > 1 && visible.map((candidate, offset) => {
         const candidateKind = deliverableMediaKind(result, candidate)
         const frame = frames.get(candidate.assetId)
-        return <DeliveryThumbnail key={candidate.assetId} index={offset + 1} label={`查看第 ${offset + 1} 项：${candidate.name}`}
+        return <DeliveryThumbnail key={candidate.assetId} index={offset + 1} label={t('artifacts.delivery.viewItemThumbAria', { index: offset + 1, name: candidate.name })}
           name={candidate.name} selected={index === offset} disabled={!active} onSelect={() => select(offset)}>
           {candidateKind === 'image' ? <UnifiedImageThumb result={result} item={candidate} active={active} />
             : frame ? <img src={frame} alt="" decoding="async" draggable={false} />
@@ -259,12 +264,12 @@ function UnifiedMediaGallery({ result, items, active, positions }: { result: Fin
               onVideoFrame={active && visible.length > 1 && kind === 'video' && !frames.has(item.assetId) ? capture : undefined} />}
         </DeliveryStage>
         <DeliveryCaption title={item.path} canvasAction={canvas?.sessionId === result.sessionId ? {
-          label: `在画布中查看 ${item.name}`, title: '在当前会话的 AI 画布中定位这项媒体',
+          label: t('artifacts.delivery.viewInCanvasNamed', { name: item.name }), title: t('artifacts.delivery.locateMediaInCanvasTitle'),
           disabled: !active, onClick: () => canvas.revealMedia(result, item)
         } : undefined}>
-          <span>{extensionOf(finalResultPreviewFormat(item)).toUpperCase()} {kind === 'image' ? '原图' : '原件'}</span>
-          {visible.length > 1 && <span aria-label={`第 ${index + 1} 项，共 ${visible.length} 项`}>{index + 1} / {visible.length}</span>}
-          <span title={`原件文件大小：${item.size.toLocaleString()} 字节`}>{formatSize(item.size)}</span>
+          <span>{t(kind === 'image' ? 'artifacts.delivery.originalImageTag' : 'artifacts.delivery.originalFileTag', { format: extensionOf(finalResultPreviewFormat(item)).toUpperCase() })}</span>
+          {visible.length > 1 && <span aria-label={t('artifacts.delivery.itemPositionAria', { index: index + 1, total: visible.length })}>{index + 1} / {visible.length}</span>}
+          <span title={t('artifacts.delivery.originalFileSizeTitle', { bytes: item.size.toLocaleString() })}>{formatSize(item.size)}</span>
         </DeliveryCaption>
       </figure>
     </DeliveryGallery>
@@ -284,6 +289,7 @@ export function FinalDeliverables({
   pendingVideoItems,
   videoReferenceAspect
 }: FinalDeliverablesProps): JSX.Element | null {
+  const t = useT()
   const images = result.items.filter(item => isGeneratedImageOutput(result, item))
   const streamMedia = result.items.filter(item => !isGeneratedImageOutput(result, item) && Boolean(streamMediaDeliverableKind(item)))
   const files = result.items.filter(item => !isGeneratedImageOutput(result, item) && !streamMediaDeliverableKind(item) && isDeliverableCardFile(item))
@@ -291,7 +297,7 @@ export function FinalDeliverables({
   const mediaItems = result.items.filter(item => Boolean(deliverableMediaKind(result, item)))
   const mediaKinds = new Set(mediaItems.map(item => deliverableMediaKind(result, item)))
   const useUnifiedMedia = mediaKinds.size >= 2
-  return <section className="work-final-deliverables" aria-label="最终交付物" data-final-result-session={result.sessionId} data-final-result-run={result.runId} data-live-media={live && (images.length > 0 || streamMedia.length > 0) ? [...images, ...streamMedia].map(item => item.assetId).join(' ') : undefined}>
+  return <section className="work-final-deliverables" aria-label={t('artifacts.delivery.sectionAria')} data-final-result-session={result.sessionId} data-final-result-run={result.runId} data-live-media={live && (images.length > 0 || streamMedia.length > 0) ? [...images, ...streamMedia].map(item => item.assetId).join(' ') : undefined}>
     <div className="work-final-deliverables__grid">
       {useUnifiedMedia ? <UnifiedMediaGallery key={JSON.stringify([result.sessionId, result.runId, 'unified'])}
         result={result} items={mediaItems} active={active} positions={positions} /> : <>
@@ -309,6 +315,7 @@ export function FinalDeliverables({
 }
 
 function FinalDeliverable({ result, item, active, onOpenItem }: { result: FinalResult; item: FinalResultItem; active: boolean; onOpenItem?: FinalDeliverablesProps['onOpenItem'] }): JSX.Element {
+  const t = useT()
   const image = item.kind === 'image'
   const canvas = useSessionCanvas()
   const cardRef = useRef<HTMLElement>(null)
@@ -328,13 +335,13 @@ function FinalDeliverable({ result, item, active, onOpenItem }: { result: FinalR
   const metadataId = useId()
   const format = extensionOf(finalResultPreviewFormat(item)).toUpperCase()
   const dimensions = width && height && failedSource !== src ? `${width} × ${height}` : ''
-  const failure = (image ? error : '') || actionError || (src && failedSource === src ? '图片内容无法解码' : '')
-  const metadata = `${format === 'BIN' ? '文件' : format} · ${formatSize(item.size)}${dimensions ? ` · ${dimensions}` : ''}${item.producerChildSessionId ? ' · 子代理提交，已采用' : ''}`
+  const failure = (image ? error : '') || actionError || (src && failedSource === src ? t('artifacts.delivery.imageDecodeFailed') : '')
+  const metadata = `${format === 'BIN' ? t('artifacts.delivery.fileKind') : format} · ${formatSize(item.size)}${dimensions ? ` · ${dimensions}` : ''}${item.producerChildSessionId ? t('artifacts.delivery.childSubmittedSuffix') : ''}`
   const download = async (): Promise<void> => {
     if (!active || !current || downloading) return
     setDownloading(true); setActionError('')
     try { downloadFinalResultAsset(item, await readFinalResultAsset(result, item, source), source) }
-    catch (reason) { setActionError(reason instanceof Error ? reason.message : '下载失败，请重试') }
+    catch (reason) { setActionError(reason instanceof Error ? reason.message : t('artifacts.delivery.downloadFailed')) }
     finally { setDownloading(false) }
   }
   const open = (): void => { if (onOpenItem) onOpenItem(result, item); else setExpanded(true) }
@@ -349,7 +356,7 @@ function FinalDeliverable({ result, item, active, onOpenItem }: { result: FinalR
   const documentMenu: DocumentMenuOptions = {
     identity: `${source}:${result.sessionId}:${result.runId}:${item.assetId}`, path: item.path,
     active: active && current, hasContent: false,
-    getExtraItems: () => [{ id: 'download', label: '下载', disabled: downloading, onSelect: () => void download() }]
+    getExtraItems: () => [{ id: 'download', label: t('artifacts.delivery.download'), disabled: downloading, onSelect: () => void download() }]
   }
   const { menu } = useDocumentContextMenu(infoRef, documentMenu)
   const dragOutPath = /^(?:[A-Za-z]:[\\/]|\/)/.test(item.path) ? item.path : null
@@ -368,23 +375,23 @@ function FinalDeliverable({ result, item, active, onOpenItem }: { result: FinalR
         </span>
         <div className="work-final-deliverable__name"><strong title={item.name}>{item.name}</strong>
           {failure ? <div id={metadataId} className="work-final-deliverable__error" role="alert">
-            <ErrorText message={failure} fallback={actionError ? '下载失败，请重试' : image ? '缩略图暂不可用' : '文件暂不可用'} />
+            <ErrorText message={failure} fallback={actionError ? t('artifacts.delivery.downloadFailed') : image ? t('artifacts.delivery.thumbnailUnavailable') : t('artifacts.delivery.fileUnavailable')} />
             {image && !actionError && current ? <button type="button" className="work-final-deliverable__retry" disabled={!active}
-              aria-label={`重新加载 ${item.name}`} onClick={() => { setFailedSource(''); retry() }}>重试</button> : null}
+              aria-label={t('artifacts.delivery.reloadNamedAria', { name: item.name })} onClick={() => { setFailedSource(''); retry() }}>{t('artifacts.common.retry')}</button> : null}
           </div> : <span id={metadataId} title={metadata}>{metadata}</span>}
         </div>
     </div>
     <div className="work-final-deliverable__actions">
-      <button type="button" className="work-final-deliverable__action" aria-label={`预览 ${item.name}`} aria-describedby={metadataId}
-        disabled={!active || !current} onClick={open}>预览</button>
-      <button type="button" className="work-final-deliverable__action work-final-deliverable__download" aria-label={`下载 ${item.name}`}
+      <button type="button" className="work-final-deliverable__action" aria-label={t('artifacts.delivery.previewNamedAria', { name: item.name })} aria-describedby={metadataId}
+        disabled={!active || !current} onClick={open}>{t('artifacts.delivery.preview')}</button>
+      <button type="button" className="work-final-deliverable__action work-final-deliverable__download" aria-label={t('artifacts.delivery.downloadNamedAria', { name: item.name })}
         aria-busy={downloading} disabled={!active || !current || downloading} onClick={() => void download()}>
-        {downloading ? <Spinner size={12} /> : null}下载
+        {downloading ? <Spinner size={12} /> : null}{t('artifacts.delivery.download')}
       </button>
       {publishedMediaFormat(item) && canvas?.sessionId === result.sessionId ? <button type="button"
-        className="work-final-deliverable__action" aria-label={`在画布中查看 ${item.name}`} title="在画布中查看"
-        disabled={!active || !current} onClick={() => canvas.revealMedia(result, item)}>画布</button> : null}
-      {pluginArtifactItems.length ? <ActionMenu label={`${item.name} 插件操作`} disabled={!active || !current}
+        className="work-final-deliverable__action" aria-label={t('artifacts.delivery.viewInCanvasNamed', { name: item.name })} title={t('artifacts.delivery.viewInCanvas')}
+        disabled={!active || !current} onClick={() => canvas.revealMedia(result, item)}>{t('artifacts.delivery.canvasShort')}</button> : null}
+      {pluginArtifactItems.length ? <ActionMenu label={t('artifacts.delivery.pluginActionsAria', { name: item.name })} disabled={!active || !current}
         items={pluginArtifactItems.map(entry => ({ id: entry.id, label: entry.label, icon: 'puzzle' as const, disabled: entry.disabled, onSelect: entry.onSelect }))} /> : null}
     </div>
     <Dialog title={item.name} width={960} className="modal--final-result-file"

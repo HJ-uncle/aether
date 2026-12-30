@@ -6,6 +6,7 @@ import { getEngineSource } from './source'
 import { requireDirectMedia } from './model-settings-request'
 import { clientCapabilities } from '../workbench/capabilities'
 import { MEMORY_POLICY_VERSION } from './memory'
+import { t } from '../i18n'
 
 export async function attachmentSha256(bytes: ArrayBuffer): Promise<string> {
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
@@ -38,13 +39,13 @@ export async function dispatchChatRequest(
   options: SendOptions,
   remote: boolean
 ): Promise<void> {
-  if (options.directMedia && options.mediaTurnOverrides !== undefined) throw new Error('直接媒体不能混用本轮媒体参数。')
+  if (options.directMedia && options.mediaTurnOverrides !== undefined) throw new Error(t('core.chatSend.directMediaNoMixParams'))
   if (options.directMedia && (options.attachments?.length || options.agentId || options.collaborators?.length ||
     options.skills !== undefined || options.mcpServers !== undefined || options.knowledgeBases !== undefined ||
     options.toolkits !== undefined || options.thinkingMode !== undefined || options.subagentModel !== undefined ||
     options.utilityModel !== undefined || options.imageGenerationModelRef || options.videoGenerationModelRef ||
     options.audioTtsModelRef || options.audioTranscriptionModelRef || options.audioMusicModelRef ||
-    options.imageEditBase !== undefined)) throw new Error('直接媒体不能混用委派、附件或对话工具。')
+    options.imageEditBase !== undefined)) throw new Error(t('core.chatSend.directMediaNoMixTools'))
   const mediaTurnOverrides = readMediaTurnOverrides(options.mediaTurnOverrides, options)
   if (options.directMedia) await requireDirectMedia(getEngineSource())
   const attachments = options.attachments ?? []

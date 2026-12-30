@@ -12,6 +12,7 @@ import {
   normalizeGuardianReviewEvent,
   toToolGuardianReviewState
 } from './security'
+import { t } from '../i18n'
 function newId(): string { return globalThis.crypto.randomUUID() }
 
 function appendTimeline(items: TimelineItem[], kind: 'thinking' | 'content', text: string): void {
@@ -166,7 +167,7 @@ export function reducePayload(message: ChatMessage, payload: ChatSsePayload,
       const items = [...message.items, { kind: 'tool' as const, id: guardianReview.toolCallId }]
       tools.push({
         id: guardianReview.toolCallId,
-        name: guardianReview.toolName || '未命名工具',
+        name: guardianReview.toolName || t('core.tool.unnamed'),
         args: '',
         result: '',
         state: 'waiting',
@@ -302,7 +303,7 @@ export function reducePayload(message: ChatMessage, payload: ChatSsePayload,
         const id = normalized.id || (receipt?.fallbackId ?? newId())
         tools.push({
           id,
-          name: normalized.name || '未命名工具',
+          name: normalized.name || t('core.tool.unnamed'),
           args: normalized.args || '',
           result: '',
           state: 'running',
@@ -334,7 +335,7 @@ export function reducePayload(message: ChatMessage, payload: ChatSsePayload,
       const id = normalized.id || (receipt?.fallbackId ?? newId())
       tools.push({
         id,
-        name: normalized.name || '未命名工具',
+        name: normalized.name || t('core.tool.unnamed'),
         args: normalized.args || '',
         result: '',
         state: 'running',
@@ -354,7 +355,7 @@ export function reducePayload(message: ChatMessage, payload: ChatSsePayload,
     const id = normalized.id || (receipt?.fallbackId ?? newId())
     tools.push(finishTool({
       id,
-      name: normalized.name || '未命名工具',
+      name: normalized.name || t('core.tool.unnamed'),
       args: normalized.args || '',
       result: normalized.result || '',
       state: 'unknown'

@@ -1,5 +1,6 @@
 import type { JSX } from 'react'
 import { useApp } from '@renderer/core/app-context'
+import { useT } from '@renderer/core/i18n'
 import { AgentExecutionSettings } from '../models/AgentExecutionSettings'
 import { SettingsGroup, SettingsRow, Toggle } from './SettingsGroup'
 import './settings-pages.css'
@@ -11,50 +12,51 @@ import './settings-pages.css'
  * Agent 执行策略，让「引擎管理」回归连接管理、「模型」回归模型与密钥管理。
  */
 export function ConversationSettingsView(): JSX.Element {
+  const t = useT()
   const { userSettings: settings, updateSettings } = useApp()
 
   return (
     <div className="settings-view settings-view--conversation">
-      <SettingsGroup title="会话显示与交互" ariaLabel="会话显示">
+      <SettingsGroup title={t('settings.conversation.groupTitle')} ariaLabel={t('settings.conversation.groupAria')}>
         <SettingsRow
-          label="显示会话用量"
-          description="展示 Token、模型用量与详情；关闭后仅保留超过 30 分钟的耗时。"
-          ariaLabel="显示会话用量"
+          label={t('settings.conversation.usage.label')}
+          description={t('settings.conversation.usage.description')}
+          ariaLabel={t('settings.conversation.usage.label')}
         >
           <Toggle
             checked={settings.showConversationUsage}
-            label="显示会话用量"
+            label={t('settings.conversation.usage.label')}
             onChange={(checked) => void updateSettings({ showConversationUsage: checked })}
           />
         </SettingsRow>
         <SettingsRow
-          label="下一步建议"
-          description="回答结束后生成下一步建议。生成建议会额外调用轻任务模型。"
-          ariaLabel="下一步建议"
+          label={t('settings.conversation.nextSteps.label')}
+          description={t('settings.conversation.nextSteps.description')}
+          ariaLabel={t('settings.conversation.nextSteps.label')}
         >
           <Toggle
             checked={settings.showNextStepRecommendations}
-            label="下一步建议"
+            label={t('settings.conversation.nextSteps.label')}
             onChange={(checked) => void updateSettings({ showNextStepRecommendations: checked })}
           />
         </SettingsRow>
         <SettingsRow
-          label="任务模式"
-          description="按目标收拢工具调用、子代理协作和文件变更。关闭后按时间顺序展示。自定义 Agent 的单独设置优先。"
-          ariaLabel="任务模式"
+          label={t('settings.conversation.taskMode.label')}
+          description={t('settings.conversation.taskMode.description')}
+          ariaLabel={t('settings.conversation.taskMode.label')}
         >
           <Toggle
             checked={settings.taskModeWork}
-            label="任务模式"
+            label={t('settings.conversation.taskMode.label')}
             onChange={(checked) => void updateSettings({ taskModeWork: checked })}
           />
         </SettingsRow>
         <SettingsRow
-          label="发送快捷键"
-          description="选择输入框发送消息的按键方式。任务运行中按 Ctrl+Shift+Enter（macOS 为 ⌘+Shift+Enter）可单次反转排队与立即补充。"
-          ariaLabel="发送快捷键"
+          label={t('settings.conversation.sendKey.label')}
+          description={t('settings.conversation.sendKey.description')}
+          ariaLabel={t('settings.conversation.sendKey.label')}
         >
-          <div className="segmented" role="radiogroup" aria-label="发送快捷键">
+          <div className="segmented" role="radiogroup" aria-label={t('settings.conversation.sendKey.label')}>
             <button
               type="button"
               role="radio"
@@ -62,7 +64,7 @@ export function ConversationSettingsView(): JSX.Element {
               className={`segmented__item${settings.sendKeyMode !== 'mod-enter' ? ' is-active' : ''}`}
               onClick={() => void updateSettings({ sendKeyMode: 'enter' })}
             >
-              Enter 发送
+              {t('settings.conversation.sendKey.enter')}
             </button>
             <button
               type="button"
@@ -71,22 +73,22 @@ export function ConversationSettingsView(): JSX.Element {
               className={`segmented__item${settings.sendKeyMode === 'mod-enter' ? ' is-active' : ''}`}
               onClick={() => void updateSettings({ sendKeyMode: 'mod-enter' })}
             >
-              Ctrl+Enter 发送
+              {t('settings.conversation.sendKey.modEnter')}
             </button>
           </div>
         </SettingsRow>
         <SettingsRow
-          label="自动归档不活跃会话"
-          description="启动或切换引擎时自动归档超过指定天数未活跃的会话。已置顶、运行中、有未读提醒、有草稿或正在查看的会话不会被自动归档，归档后可一键撤销。"
-          ariaLabel="自动归档不活跃会话"
+          label={t('settings.conversation.autoArchive.label')}
+          description={t('settings.conversation.autoArchive.description')}
+          ariaLabel={t('settings.conversation.autoArchive.label')}
         >
-          <div className="segmented" role="radiogroup" aria-label="自动归档不活跃会话">
+          <div className="segmented" role="radiogroup" aria-label={t('settings.conversation.autoArchive.label')}>
             {([
-              [0, '关闭'],
-              [7, '7 天'],
-              [14, '14 天'],
-              [30, '30 天'],
-              [90, '90 天']
+              [0, t('settings.conversation.autoArchive.off')],
+              [7, t('settings.conversation.autoArchive.days7')],
+              [14, t('settings.conversation.autoArchive.days14')],
+              [30, t('settings.conversation.autoArchive.days30')],
+              [90, t('settings.conversation.autoArchive.days90')]
             ] as const).map(([days, label]) => (
               <button
                 key={days}

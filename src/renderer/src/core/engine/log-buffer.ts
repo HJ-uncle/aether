@@ -1,4 +1,5 @@
 import type { EngineLogEntry } from '@shared/ipc'
+import { t } from '../i18n'
 
 export interface EngineLogLine extends EngineLogEntry {
   readonly id: number
@@ -34,7 +35,7 @@ export interface EngineLogBuffer {
 }
 
 function positiveInteger(value: number): number {
-  if (!Number.isSafeInteger(value) || value < 1) throw new RangeError('日志缓冲上限必须是正整数')
+  if (!Number.isSafeInteger(value) || value < 1) throw new RangeError(t('core.logBuffer.positiveInteger'))
   return value
 }
 

@@ -1,4 +1,5 @@
 import type { JSX } from 'react'
+import { useT } from '@renderer/core/i18n'
 import { SettingsGroup, SettingsRow, Toggle } from './SettingsGroup'
 import {
   DEFAULT_TERMINAL_PREFERENCES,
@@ -10,62 +11,63 @@ import './settings-pages.css'
 import './terminal-settings.css'
 
 export function TerminalSettingsView(): JSX.Element {
+  const t = useT()
   const preferences = useTerminalPreferences()
   return (
     <div className="settings-view settings-view--terminal">
-      <SettingsGroup title="集成终端" footer="设置会实时应用到已打开的终端，并用于新建终端会话。">
-        <SettingsRow label="字体" description="终端使用的等宽字体族。">
+      <SettingsGroup title={t('settings.terminal.groupTitle')} footer={t('settings.terminal.footer')}>
+        <SettingsRow label={t('settings.terminal.fontFamily.label')} description={t('settings.terminal.fontFamily.description')}>
           <input
             className="field__input terminal-settings__font"
-            aria-label="终端字体"
+            aria-label={t('settings.terminal.fontFamily.aria')}
             value={preferences.fontFamily}
             onChange={(event) => setTerminalPreferences({ fontFamily: event.target.value })}
           />
         </SettingsRow>
-        <SettingsRow label="字号" description="终端文字的显示字号。">
+        <SettingsRow label={t('settings.terminal.fontSize.label')} description={t('settings.terminal.fontSize.description')}>
           <input
             className="field__input terminal-settings__number"
             type="number"
             min={8}
             max={32}
-            aria-label="终端字号"
+            aria-label={t('settings.terminal.fontSize.aria')}
             value={preferences.fontSize}
             onChange={(event) => setTerminalPreferences({ fontSize: Number(event.target.value) })}
           />
         </SettingsRow>
-        <SettingsRow label="行高" description="终端行高倍率，范围为 1 到 2.5。">
+        <SettingsRow label={t('settings.terminal.lineHeight.label')} description={t('settings.terminal.lineHeight.description')}>
           <input
             className="field__input terminal-settings__number"
             type="number"
             min={1}
             max={2.5}
             step={0.05}
-            aria-label="终端行高"
+            aria-label={t('settings.terminal.lineHeight.aria')}
             value={preferences.lineHeight}
             onChange={(event) => setTerminalPreferences({ lineHeight: Number(event.target.value) })}
           />
         </SettingsRow>
-        <SettingsRow label="光标闪烁" description="终端获得焦点时显示闪烁光标。">
-          <Toggle checked={preferences.cursorBlink} label="光标闪烁" onChange={(cursorBlink) => setTerminalPreferences({ cursorBlink })} />
+        <SettingsRow label={t('settings.terminal.cursorBlink.label')} description={t('settings.terminal.cursorBlink.description')}>
+          <Toggle checked={preferences.cursorBlink} label={t('settings.terminal.cursorBlink.label')} onChange={(cursorBlink) => setTerminalPreferences({ cursorBlink })} />
         </SettingsRow>
-        <SettingsRow label="滚动缓冲行数" description="保留在终端滚动区域中的历史行数。">
+        <SettingsRow label={t('settings.terminal.scrollback.label')} description={t('settings.terminal.scrollback.description')}>
           <input
             className="field__input terminal-settings__number"
             type="number"
             min={500}
             max={50000}
             step={500}
-            aria-label="滚动缓冲行数"
+            aria-label={t('settings.terminal.scrollback.label')}
             value={preferences.scrollback}
             onChange={(event) => setTerminalPreferences({ scrollback: Number(event.target.value) })}
           />
         </SettingsRow>
       </SettingsGroup>
-      <SettingsGroup title="实时预览" ariaLabel="实时终端预览">
+      <SettingsGroup title={t('settings.terminal.preview.title')} ariaLabel={t('settings.terminal.preview.groupAria')}>
         <div className="terminal-settings__preview-wrap">
           <pre
             className="terminal-settings__preview"
-            aria-label="终端字体与行高预览"
+            aria-label={t('settings.terminal.preview.aria')}
             style={{
               fontFamily: preferences.fontFamily,
               fontSize: preferences.fontSize,
@@ -79,7 +81,7 @@ export function TerminalSettingsView(): JSX.Element {
       </SettingsGroup>
       <div className="settings-view__actions">
         <button type="button" className="btn" onClick={resetTerminalPreferences}>
-          恢复默认（{DEFAULT_TERMINAL_PREFERENCES.fontSize}px）
+          {t('settings.terminal.reset', { fontSize: DEFAULT_TERMINAL_PREFERENCES.fontSize })}
         </button>
       </div>
     </div>

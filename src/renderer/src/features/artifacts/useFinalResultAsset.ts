@@ -4,6 +4,7 @@ import { RESULT_IMAGE_UNAVAILABLE_MESSAGE } from '@shared/ipc'
 import { cancelResultImageThumbnail, readResultImage, readResultImageThumbnail, requestOrThrow } from '@renderer/core/engine/client'
 import { assertEngineSource, getEngineSource, getExpectedEngine, subscribeEngineSource } from '@renderer/core/engine/source'
 import { subscribeSessionPreview, sessionPreviewRevision } from '@renderer/core/workbench/preview-request'
+import { t, useT } from '@renderer/core/i18n'
 import { decodeFinalResultAsset, MAX_FINAL_RESULT_ASSET_BYTES, type FinalResultAsset } from './final-result-asset'
 import { supportsResultImageThumbnail, type ResultImageThumbnail } from './result-image-thumbnail'
 import { ThumbnailPriorityQueue, type ThumbnailPriority } from './thumbnail-priority-queue'
@@ -22,9 +23,9 @@ function assetKey(result: FinalResult, item: FinalResultItem, source: number): s
 
 function assertPublishedAsset(result: FinalResult, item: FinalResultItem, source: number): void {
   assertEngineSource(source)
-  if (!Number.isSafeInteger(item.size) || item.size < 0 || item.size > MAX_FINAL_RESULT_ASSET_BYTES) throw new Error('交付物大小无效或超过 32 MiB 读取上限')
+  if (!Number.isSafeInteger(item.size) || item.size < 0 || item.size > MAX_FINAL_RESULT_ASSET_BYTES) throw new Error(t('artifacts.asset.invalidOrExceedsLimit'))
   if (![...result.items, ...(result.imageInputs ?? [])].some(candidate => candidate.id === item.id && candidate.assetId === item.assetId &&
-    candidate.sha256 === item.sha256 && candidate.size === item.size && candidate.mimeType === item.mimeType)) throw new Error('交付物不属于本轮结果')
+    candidate.sha256 === item.sha256 && candidate.size === item.size && candidate.mimeType === item.mimeType)) throw new Error(t('artifacts.asset.notInTurnResult'))
 }
 
 export async function readFinalResultAsset(result: FinalResult, item: FinalResultItem, source = getEngineSource()): Promise<FinalResultAsset> {
@@ -33,7 +34,7 @@ export async function readFinalResultAsset(result: FinalResult, item: FinalResul
   const key = assetKey(result, item, source)
   const assertFresh = (): void => {
     assertEngineSource(source)
-    if (key !== assetKey(result, item, source)) throw new Error('成果状态已变化，请重新打开')
+    if (key !== assetKey(result, item, source)) throw new Error(t('artifacts.asset.stateChanged'))
   }
   const cached = cache.get(key)
   if (cached) {
@@ -73,6 +74,7 @@ export async function readFinalResultAsset(result: FinalResult, item: FinalResul
 interface AssetRead { asset?: FinalResultAsset; error?: string; loading: boolean; current: boolean; retry: () => void; source: number }
 
 export function useFinalResultAsset(result: FinalResult, item: FinalResultItem, enabled: boolean): AssetRead {
+  const translate = useT()
   const source = useSyncExternalStore(subscribeEngineSource, getEngineSource)
   useSyncExternalStore(subscribeSessionPreview, () => sessionPreviewRevision(source, result.sessionId, item.path))
   const [ownerSource] = useState(getEngineSource)
@@ -88,7 +90,7 @@ export function useFinalResultAsset(result: FinalResult, item: FinalResultItem, 
     void readFinalResultAsset(result, item, ownerSource).then(asset => {
       if (live) setLoaded({ key, attempt, asset })
     }, error => {
-      if (live) setLoaded({ key, attempt, error: error instanceof Error ? error.message : '交付物暂时无法加载' })
+      if (live) setLoaded({ key, attempt, error: error instanceof Error ? error.message : t('artifacts.asset.loadFailed') })
     })
     return () => { live = false }
   }, [key, attempt, enabled, current, ownerSource])
@@ -97,7 +99,7 @@ export function useFinalResultAsset(result: FinalResult, item: FinalResultItem, 
     cache.delete(key)
     setAttempt(previous => previous + 1)
   }, [key])
-  return { asset: value?.asset, error: !current ? '交付物所属连接已变化，请重新打开本轮结果' : value?.error,
+  return { asset: value?.asset, error: !current ? translate('artifacts.asset.connectionChanged') : value?.error,
     loading: enabled && current && !value, current, retry, source: ownerSource }
 }
 
@@ -174,7 +176,7 @@ async function loadThumbnail(result: FinalResult, item: FinalResultItem, source:
     const queued = thumbnailQueue.run(taskController.signal, priority, async () => {
       const assertFresh = (): void => {
         assertEngineSource(source)
-        if (key !== assetKey(result, item, source)) throw new Error('成果状态已变化，请重新打开')
+        if (key !== assetKey(result, item, source)) throw new Error(t('artifacts.asset.stateChanged'))
       }
       assertFresh()
       const previous = authorizedThumbnails.get(key)
@@ -263,7 +265,7 @@ async function loadThumbnail(result: FinalResult, item: FinalResultItem, source:
 function formatThumbnailError(error: unknown): string {
   const raw = error instanceof Error ? error.message : ''
   const stripped = raw.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/i, '').trim()
-  if (!stripped || /无法解码|无法生成缩略图|缩略图格式无效/.test(stripped)) return '图片暂时无法显示'
+  if (!stripped || stripped === t('artifacts.thumbnail.contextFailed') || /无法解码|无法生成缩略图|缩略图格式无效/.test(stripped)) return t('artifacts.asset.imageUnavailable')
   return stripped
 }
 
@@ -320,6 +322,7 @@ export function acquireCachedThumbnail(
 export function useFinalResultThumbnail(result: FinalResult, item: FinalResultItem, fetchMissing: boolean, retainWhenHidden = false, priority: ThumbnailPriority = 'near'): {
   url?: string; width?: number; height?: number; loading: boolean; error?: string; current: boolean; source: number; retry: () => void
 } {
+  const translate = useT()
   const source = useSyncExternalStore(subscribeEngineSource, getEngineSource)
   useSyncExternalStore(subscribeSessionPreview, () => sessionPreviewRevision(source, result.sessionId, item.path))
   const [ownerSource] = useState(getEngineSource), [attempt, setAttempt] = useState(0)
@@ -347,7 +350,7 @@ export function useFinalResultThumbnail(result: FinalResult, item: FinalResultIt
     }
     if (held.current) return
     if (!supportsResultImageThumbnail(item.mimeType)) {
-      if (fetchMissing) setLoaded({ key, attempt, error: '图片暂时无法显示' })
+      if (fetchMissing) setLoaded({ key, attempt, error: t('artifacts.asset.imageUnavailable') })
       return
     }
     const hit = acquireCachedThumbnail(result, item, source, key)
@@ -379,7 +382,7 @@ export function useFinalResultThumbnail(result: FinalResult, item: FinalResultIt
     url: activeUrl,
     width: settled?.width,
     height: settled?.height,
-    error: !current ? '交付物所属连接已变化，请重新打开本轮结果' : settled?.error,
+    error: !current ? translate('artifacts.asset.connectionChanged') : settled?.error,
     loading: fetchMissing && current && !activeUrl && !settled?.error,
     current,
     source: ownerSource,

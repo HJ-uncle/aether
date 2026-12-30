@@ -1,12 +1,13 @@
 import { getEngineSource } from './source'
+import { t } from '../i18n'
 
 const AGENTS_CHANGED = 'aether:work-agents-changed'
 
 // These are main Agent identities, not collaboration roles or tool profiles.
 export const DEVELOPER_AGENT_ID = 'builtin:developer'
 export const BUILTIN_MAIN_AGENTS = [
-  { id: '', name: 'Aether Work', description: '创建、学习和探索' },
-  { id: DEVELOPER_AGENT_ID, name: 'Aether Code', description: '构建、调试和发布' }
+  { id: '', name: 'Aether Work', get description() { return t('core.agentCatalogue.workDesc') } },
+  { id: DEVELOPER_AGENT_ID, name: 'Aether Code', get description() { return t('core.agentCatalogue.codeDesc') } }
 ] as const
 
 export function isCustomAgent(item: { id: string; name: string; builtIn?: boolean }): boolean {

@@ -3,7 +3,9 @@ import { memo, useState, useMemo, type JSX } from 'react'
 import { t, useT } from '@renderer/core/i18n'
 import type { EngineTodo } from '@shared/ipc'
 import { Icon } from '@renderer/ui/icons'
-import { Spinner } from '../../ui/ui-primitives'
+import { useSecondClock } from '@renderer/core/shared-second-clock'
+import { formatElapsedDuration } from './shared/usage'
+import { sessionActivityState, sessionActivitySummary } from './inline-activity-state'
 import './progress-panel.css'
 
 const LABEL_KEYS = {
@@ -46,11 +48,22 @@ function displayStatus({ status }: EngineTodo, running: boolean) {
   return !running && (status === 'pending' || status === 'in_progress') ? 'unconfirmed' : status
 }
 
-function StatusIcon({ status }: { status: keyof typeof LABEL_KEYS }) {
-  const icon = status === 'done' ? 'check' : status === 'cancelled' ? 'close' : 'circle'
+function StatusIcon({ status, number }: { status: keyof typeof LABEL_KEYS; number?: number }) {
+  const icon = status === 'done' ? 'check' : status === 'cancelled' ? 'close' : undefined
   return <span className="work-plan__icon" aria-hidden="true">
-    {status === 'in_progress' ? <Spinner size={15} variant="pulse" /> : <Icon name={icon} size={16} />}
+    {icon ? <Icon name={icon} size={number ? 16 : 13} /> : number ?? <Icon name={status === 'in_progress' ? 'activity' : 'circle'} size={14} />}
   </span>
+}
+
+// Mount only for the active interval. Keep its origin across plan edits and
+// isolate the shared clock tick from the record tree and all other rows.
+function TaskElapsed({ updatedAt, active }: { updatedAt?: number; active: boolean }) {
+  const [start] = useState(() => {
+    const now = Date.now()
+    return updatedAt && updatedAt > 0 && updatedAt <= now ? updatedAt : now
+  })
+  const now = useSecondClock(active)
+  return <span className="work-plan__elapsed"> · {formatElapsedDuration(Math.max(0, now - start))}</span>
 }
 
 function Notes({ todo }: { todo: EngineTodo }) {
@@ -63,12 +76,31 @@ function Notes({ todo }: { todo: EngineTodo }) {
   </>
 }
 
-const PlanRow = memo(function PlanRow({ todo, steps, running, scope }: { scope?: ActivityScope; todo: EngineTodo; steps?: EngineTodo[]; running: boolean }) {
+const PlanRow = memo(function PlanRow({ todo, number, steps, running, scope }: {
+  scope?: ActivityScope
+  todo: EngineTodo
+  number: number
+  steps?: EngineTodo[]
+  running: boolean
+}) {
   const translate = useT()
   const [open, setOpen] = useState(false)
   const status = displayStatus(todo, running)
   const goalIds = useMemo(() => new Set([todo.id, ...(steps ?? []).map(step => step.id)]), [todo.id, steps])
-  const preview = (status === 'done' ? todo.resultText : todo.progressText)?.trim() || todo.description?.trim()
+  const live = status === 'in_progress'
+  const activity = useMemo(() => {
+    if (!live || !scope) return null
+    const tools = scope.tools.filter(tool => {
+      if (tool.preparingArgs || tool.subagentDeletion || !tool.planStepId || !goalIds.has(tool.planStepId)) return false
+      const state = sessionActivityState(tool)
+      return state === 'running' || state === 'waiting'
+    })
+    return sessionActivitySummary(tools, scope.fileContext?.workspaceRoot)
+  }, [live, scope, goalIds])
+  const step = live ? steps?.find(item => item.status === 'in_progress') : undefined
+  const preview = activity ? [activity.label, activity.target].filter(Boolean).join(' · ')
+    : (status === 'done' ? todo.resultText : todo.progressText)?.trim()
+      || step?.progressText?.trim() || step?.title || todo.description?.trim()
   return <li data-todo-id={todo.id} data-status={status}>
     <details
       open={open}
@@ -83,12 +115,18 @@ const PlanRow = memo(function PlanRow({ todo, steps, running, scope }: { scope?:
           setOpen(prev => !prev)
         }}
       >
-        <StatusIcon status={status} />
+        <StatusIcon status={status} number={number} />
         <span className="work-plan__copy">
           <span>{todo.title}</span>
-          {preview && preview !== todo.title ? <small className="work-plan__preview" aria-hidden={open || undefined}>{preview}</small> : null}
+          {preview && preview !== todo.title ? <small className="work-plan__preview" data-activity={activity ? true : undefined} aria-hidden={open && !activity || undefined}>
+            {live && <Icon name="activity" size={14} />}
+            <span>{preview}</span>
+          </small> : null}
         </span>
-        <span className="work-plan__state">{translate(LABEL_KEYS[status])}</span>
+        <span className="work-plan__state">
+          {translate(LABEL_KEYS[status])}
+          {live && <TaskElapsed updatedAt={todo.updatedAt} active={scope?.active !== false} />}
+        </span>
         <Icon name="chevron-right" size={13} className="work-plan__arrow" />
       </summary>
       <div className="work-plan__detail">
@@ -119,7 +157,7 @@ export const TodoProgress = memo(function TodoProgress({ todos, running, scope }
   if (!roots.length) return null
   return <section className="work-progress-panel" aria-label={translate('conversation.core.todo.taskList')}>
     <ol className="work-progress-panel__todos">
-      {roots.map(todo => <PlanRow scope={scope} key={todo.id} todo={todo} steps={children.get(todo.id)} running={running} />)}
+      {roots.map((todo, index) => <PlanRow scope={scope} key={todo.id} number={index + 1} todo={todo} steps={children.get(todo.id)} running={running} />)}
     </ol>
   </section>
 })

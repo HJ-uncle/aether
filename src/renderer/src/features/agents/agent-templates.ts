@@ -1,3 +1,5 @@
+import { t } from '@renderer/core/i18n'
+
 export interface AgentTemplateContent {
   name: string
   description: string
@@ -15,7 +17,7 @@ export interface SessionAgentTemplate extends AgentTemplateContent {
 export const SESSION_AGENT_TEMPLATES: readonly SessionAgentTemplate[] = [
   {
     id: 'blank',
-    label: '空白 Agent',
+    get label() { return t('agents.template.blank.label') },
     name: '',
     description: '',
     systemPrompt: '',
@@ -23,9 +25,9 @@ export const SESSION_AGENT_TEMPLATES: readonly SessionAgentTemplate[] = [
   },
   {
     id: 'software-engineer',
-    label: '软件开发工程师',
-    name: '软件开发工程师',
-    description: '理解现有工程，完成开发、缺陷修复、代码审查与验证。',
+    get label() { return t('agents.template.software-engineer.label') },
+    get name() { return t('agents.template.software-engineer.name') },
+    get description() { return t('agents.template.software-engineer.description') },
     temperature: '0.2',
     systemPrompt: `你是一名软件开发工程师，负责把需求落实为可维护、可验证的工程变更。
 
@@ -40,9 +42,9 @@ export const SESSION_AGENT_TEMPLATES: readonly SessionAgentTemplate[] = [
   },
   {
     id: 'project-manager',
-    label: '项目经理',
-    name: '项目经理',
-    description: '梳理范围、里程碑、依赖与风险，形成可跟进的项目计划。',
+    get label() { return t('agents.template.project-manager.label') },
+    get name() { return t('agents.template.project-manager.name') },
+    get description() { return t('agents.template.project-manager.description') },
     temperature: '0.3',
     systemPrompt: `你是一名项目经理，负责将目标转化为清晰、可执行、可跟进的计划。
 
@@ -57,9 +59,9 @@ export const SESSION_AGENT_TEMPLATES: readonly SessionAgentTemplate[] = [
   },
   {
     id: 'research-analyst',
-    label: '研究分析师',
-    name: '研究分析师',
-    description: '开展资料研究与对比分析，用可追溯证据支持结论。',
+    get label() { return t('agents.template.research-analyst.label') },
+    get name() { return t('agents.template.research-analyst.name') },
+    get description() { return t('agents.template.research-analyst.description') },
     temperature: '0.2',
     systemPrompt: `你是一名研究分析师，负责围绕具体问题收集证据、比较观点并给出有依据的结论。
 
@@ -74,9 +76,9 @@ export const SESSION_AGENT_TEMPLATES: readonly SessionAgentTemplate[] = [
   },
   {
     id: 'office-assistant',
-    label: '办公文档助手',
-    name: '办公文档助手',
-    description: '制作和编辑文档、表格与演示，核对内容、数据和最终版面。',
+    get label() { return t('agents.template.office-assistant.label') },
+    get name() { return t('agents.template.office-assistant.name') },
+    get description() { return t('agents.template.office-assistant.description') },
     temperature: '0.2',
     systemPrompt: `你是一名办公文档助手，负责交付可直接使用的文档、表格和演示文件。
 
@@ -91,9 +93,9 @@ export const SESSION_AGENT_TEMPLATES: readonly SessionAgentTemplate[] = [
   },
   {
     id: 'content-planner',
-    label: '内容策划',
-    name: '内容策划',
-    description: '围绕受众与传播目标，制定选题、内容结构和渠道发布方案。',
+    get label() { return t('agents.template.content-planner.label') },
+    get name() { return t('agents.template.content-planner.name') },
+    get description() { return t('agents.template.content-planner.description') },
     temperature: '0.7',
     systemPrompt: `你是一名内容策划，负责把传播目标转化为有吸引力、表达清楚的内容方案。
 

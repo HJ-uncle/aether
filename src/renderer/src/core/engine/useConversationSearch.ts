@@ -28,6 +28,7 @@ import {
   type ConversationSearchRole,
   type ConversationSearchSort
 } from './conversation-search-contract'
+import { t } from '../i18n'
 
 export type ConversationSearchStatus = 'idle' | 'scanning' | 'done' | 'error'
 
@@ -316,7 +317,7 @@ export function useConversationSearch(
     setStatus('error')
     setState(prev => ({
       ...prev,
-      error: message || '搜索失败',
+      error: message || t('core.conversationSearch.failed'),
       validationError,
       timedOut: timedOut || prev.timedOut
     }))
@@ -340,7 +341,7 @@ export function useConversationSearch(
     const expectedEngine = getExpectedEngine()
     if (!isEngineReady() || !expectedEngine.baseUrl) {
       if (seqRef.current !== seq) return
-      failActive('引擎未就绪')
+      failActive(t('core.conversationSearch.engineNotReady'))
       return
     }
 
@@ -350,7 +351,7 @@ export function useConversationSearch(
       const current = activeRef.current
       if (!current || current.seq !== seq || current.settled) return
       stopActive(true)
-      failActive('搜索超时，请重试', true)
+      failActive(t('core.conversationSearch.timeout'), true)
     }, timeoutMs + CLIENT_TIMEOUT_GRACE_MS)
 
     const active: ActiveSearch = { seq, streamId, source, requestKey: searchKey, timer, settled: false }
@@ -401,7 +402,7 @@ export function useConversationSearch(
         if (active.settled || seqRef.current !== seq) return
         if (!result.ok) {
           stopActive(false)
-          failActive(result.rejection?.message || '搜索请求未被接受')
+          failActive(result.rejection?.message || t('core.conversationSearch.rejected'))
         }
       }).catch(error => {
         if (active.settled || seqRef.current !== seq) return
@@ -437,7 +438,7 @@ export function useConversationSearch(
         } else if (parsed.type === 'error') {
           flushPendingBatch()
           stopActive(true)
-          failActive(parsed.error.message || '搜索失败')
+          failActive(parsed.error.message || t('core.conversationSearch.failed'))
         }
         return
       }
@@ -453,14 +454,14 @@ export function useConversationSearch(
       if (event.type === 'error') {
         flushPendingBatch()
         stopActive(false)
-        failActive(event.message || '搜索失败')
+        failActive(event.message || t('core.conversationSearch.failed'))
         return
       }
 
       if (event.type === 'snapshot-required') {
         flushPendingBatch()
         stopActive(true)
-        failActive('搜索结果解析失败，请重试')
+        failActive(t('core.conversationSearch.parseFailed'))
       }
     })
 
@@ -468,7 +469,7 @@ export function useConversationSearch(
       const active = activeRef.current
       if (!active || active.settled) return
       stopActive(true)
-      failActive('引擎连接已变化，请重新搜索')
+      failActive(t('core.conversationSearch.engineChanged'))
     })
 
     const onUnload = (): void => {

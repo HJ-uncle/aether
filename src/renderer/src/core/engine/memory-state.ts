@@ -1,6 +1,7 @@
 import type { MemoryScope, MemorySettings, MemoryReadScope, MemoryPreferences, MemoryPreferencesPatch, MemoryPolicyMode } from './memory'
 import { MemoryDisabledError } from './memory'
 import { getEngineSource } from './source'
+import { t } from '../i18n'
 
 export interface MemoryScopeState {
   sessionId: string
@@ -68,7 +69,7 @@ export function createMemoryScopeStore(transport: MemoryScopeTransport) {
   const queueWrite = (sessionId: string, source: number, write: () => Promise<MemorySettings>): Promise<MemorySettings> => {
     const key = JSON.stringify([source, sessionId]), previous = pendingWrites.get(key)
     const request = (previous ? previous.catch(() => undefined) : Promise.resolve()).then(() => {
-      if (getEngineSource() !== source) throw new Error('引擎连接已变化，请在当前会话重试')
+      if (getEngineSource() !== source) throw new Error(t('core.common.engineChanged'))
       return write()
     }).finally(() => { if (pendingWrites.get(key) === request) pendingWrites.delete(key) })
     pendingWrites.set(key, request)
@@ -101,10 +102,10 @@ export function createMemoryScopeStore(transport: MemoryScopeTransport) {
         let pending = pendingWrites.get(key)
         while (pending) {
           await pending.catch(() => undefined)
-          if (getEngineSource() !== source) throw new Error('引擎连接已变化，请在当前会话重试')
+          if (getEngineSource() !== source) throw new Error(t('core.common.engineChanged'))
           pending = pendingWrites.get(key)
         }
-        if (getEngineSource() !== source) throw new Error('引擎连接已变化，请在当前会话重试')
+        if (getEngineSource() !== source) throw new Error(t('core.common.engineChanged'))
         return transport.read(sessionId)
       })
       .then((settings) => {
@@ -125,7 +126,7 @@ export function createMemoryScopeStore(transport: MemoryScopeTransport) {
   }
 
   const writeSetting = (sessionId: string, enablesMemory: boolean, write: () => Promise<MemorySettings>): Promise<void> => {
-    if (!sessionId) return Promise.reject(new Error('缺少会话 ID，无法切换记忆范围'))
+    if (!sessionId) return Promise.reject(new Error(t('core.memory.missingSessionSwitch')))
     if (state.sessionId === sessionId && state.enabled === false && enablesMemory) {
       const error = new MemoryDisabledError()
       publish({ ...state, error: error.message })
@@ -182,7 +183,7 @@ export function createMemoryScopeStore(transport: MemoryScopeTransport) {
       writeSetting(sessionId, scope !== 'off', () => transport.write(sessionId, scope)),
     changeSession: (sessionId: string, sessionEnabled: boolean | null): Promise<void> =>
       writeSetting(sessionId, sessionEnabled === true, () => transport.writeSession
-        ? transport.writeSession(sessionId, sessionEnabled) : Promise.reject(new Error('当前引擎不支持独立会话记忆开关，请升级后重试'))),
+        ? transport.writeSession(sessionId, sessionEnabled) : Promise.reject(new Error(t('core.memoryState.unsupportedToggle')))),
     reset
   }
 }
@@ -208,7 +209,7 @@ export function createMemoryPreferencesStore(transport: {
     const previous = state, epoch = ++generation, source = getEngineSource()
     publish({ ...state, loading: true, error: null })
     const promise = Promise.resolve().then(() => {
-      if (getEngineSource() !== source) throw new Error('引擎连接已变化，请在当前会话重试')
+      if (getEngineSource() !== source) throw new Error(t('core.common.engineChanged'))
       return operation()
     }).then(preferences => {
       if (generation === epoch && getEngineSource() === source) publish({ preferences, loaded: true, loading: false, error: null })

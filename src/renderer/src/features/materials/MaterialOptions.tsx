@@ -1,7 +1,8 @@
 import { useMemo, type JSX, type PointerEvent } from 'react'
-import { MATERIAL_KINDS, materialNameKey, type MaterialCard } from '@shared/project-material-contract'
+import { materialNameKey, type MaterialCard } from '@shared/project-material-contract'
+import { useT } from '@renderer/core/i18n'
 import { Icon } from '@renderer/ui/icons'
-import type { MaterialChoice } from './material-ui-scope'
+import { materialKindLabel, type MaterialChoice } from './material-ui-scope'
 import './material-library.css'
 
 export interface MaterialPickerProps {
@@ -30,20 +31,22 @@ export function MaterialOption({ choice: { scope, card }, active, id, onActivate
   choice: MaterialChoice; active: boolean; id?: string
   onActivate: (event: PointerEvent<HTMLButtonElement>) => void; onSelect: () => void
 }): JSX.Element {
+  const t = useT()
   const alternates = Math.max(0, card.images.length - 1)
-  const source = scope.library === 'shared' ? '共享素材' : '旧工作区素材'
-  const description = `${source} · ${MATERIAL_KINDS[card.kind]} · v${card.version} · ${alternates > 0 ? `主图 + ${alternates} 备用` : '主图'}`
+  const source = scope.library === 'shared' ? t('materials.options.sourceShared') : t('materials.options.sourceLegacy')
+  const description = `${source} · ${materialKindLabel(card.kind)} · v${card.version} · ${alternates > 0 ? t('materials.common.primaryWithAlternates', { count: alternates }) : t('materials.common.primaryImage')}`
   return <button type="button" role="option" tabIndex={-1} id={id} aria-selected={active} data-reference-kind="material" data-material-id={card.id} data-material-library={scope.library}
-    className={`mention-ref-picker__item${active ? ' is-active' : ''}`} title={[card.name, description, card.aliases.join('、'), card.description].filter(Boolean).join('\n')}
+    className={`mention-ref-picker__item${active ? ' is-active' : ''}`} title={[card.name, description, card.aliases.join(t('materials.common.listSeparator')), card.description].filter(Boolean).join('\n')}
     onMouseDown={event => event.preventDefault()} onPointerEnter={onActivate} onPointerMove={onActivate} onClick={onSelect}>
     <span className="mention-ref-picker__icon" aria-hidden="true"><Icon name="library" size={16} /></span>
     <span className="mention-ref-picker__copy"><strong>{card.name}</strong><small>{description}</small></span>
   </button>
 }
 export function MaterialOptionGroup({ children, notice }: { children: JSX.Element[]; notice?: string }): JSX.Element | null {
+  const t = useT()
   if (!children.length && !notice) return null
-  return <div role="group" aria-label="素材库" className="mention-ref-picker__group">
-    <div className="mention-ref-picker__heading" aria-hidden="true">素材库</div>{children}
+  return <div role="group" aria-label={t('materials.options.groupLabel')} className="mention-ref-picker__group">
+    <div className="mention-ref-picker__heading" aria-hidden="true">{t('materials.options.groupLabel')}</div>{children}
     {!children.length && notice ? <div className="mention-ref-picker__more" role="status">{notice}</div> : null}
   </div>
 }

@@ -3,6 +3,7 @@ import { ContextMenu, type ContextMenuItem } from '@renderer/ui/ContextMenu'
 import { toast } from '@renderer/core/toast'
 import { DOCUMENT_CONTEXT_EVENT } from './document-menu-events'
 import { relativeFilePath } from './file-context-actions'
+import { t } from '../i18n'
 
 export interface DocumentMenuOptions {
   identity?: string
@@ -184,20 +185,20 @@ export function useDocumentContextMenu(rootRef: RefObject<HTMLElement | null>, o
   useEffect(() => { allText.current = null; setSnapshot(null) }, [merged.identity, merged.path, merged.active])
 
   const write = (text: string): void => {
-    void navigator.clipboard.writeText(text).catch(() => toast.error('复制失败，请重试。'))
+    void navigator.clipboard.writeText(text).catch(() => toast.error(t('core.docMenu.copyFailed')))
   }
   const items: ContextMenuItem[] = snapshot ? [
-    ...(snapshot.addSelection && snapshot.text ? [{ id: 'add-selection', label: '添加选区到对话',
+    ...(snapshot.addSelection && snapshot.text ? [{ id: 'add-selection', label: t('core.docMenu.addSelectionToChat'),
       onSelect: () => { if (latest.current.active !== false && snapshot.text) snapshot.addSelection?.(snapshot.text) } }] : []),
-    ...(snapshot.annotateSelection && snapshot.text ? [{ id: 'annotate-selection', label: '添加批注并发给 AI…',
+    ...(snapshot.annotateSelection && snapshot.text ? [{ id: 'annotate-selection', label: t('core.docMenu.annotateForAi'),
       onSelect: () => { if (latest.current.active !== false && snapshot.text) snapshot.annotateSelection?.(snapshot.text) } }] : []),
-    ...(snapshot.addFile ? [{ id: 'add-file', label: '添加到对话',
+    ...(snapshot.addFile ? [{ id: 'add-file', label: t('core.docMenu.addToChat'),
       onSelect: () => { if (latest.current.active !== false) snapshot.addFile?.() } }] : []),
     ...(snapshot.extraItems ?? []).map((item, index) => ({ ...item, separatorBefore: index === 0 || item.separatorBefore })),
-    { id: 'copy-selection', label: '复制', hint: 'Ctrl+C', separatorBefore: true, disabled: !snapshot.text, onSelect: () => write(snapshot.text) },
-    { id: 'select-all', label: '全选', hint: 'Ctrl+A', disabled: !snapshot.hasContent, onSelect: () => snapshot.selectAll?.() },
-    ...(snapshot.path ? [{ id: 'copy-path', label: /^(?:[A-Za-z]:[\\/]|[\\/])/.test(snapshot.path) ? '复制绝对路径' : '复制文件路径', separatorBefore: true, onSelect: () => write(snapshot.path!) },
-      ...(snapshot.root ? [{ id: 'copy-relative-path', label: '复制相对路径', onSelect: () => write(relativeFilePath(snapshot.root!, snapshot.path!)) }] : [])] : [])
+    { id: 'copy-selection', label: t('core.docMenu.copy'), hint: 'Ctrl+C', separatorBefore: true, disabled: !snapshot.text, onSelect: () => write(snapshot.text) },
+    { id: 'select-all', label: t('core.docMenu.selectAll'), hint: 'Ctrl+A', disabled: !snapshot.hasContent, onSelect: () => snapshot.selectAll?.() },
+    ...(snapshot.path ? [{ id: 'copy-path', label: /^(?:[A-Za-z]:[\\/]|[\\/])/.test(snapshot.path) ? t('core.docMenu.copyAbsolutePath') : t('core.docMenu.copyFilePath'), separatorBefore: true, onSelect: () => write(snapshot.path!) },
+      ...(snapshot.root ? [{ id: 'copy-relative-path', label: t('core.docMenu.copyRelativePath'), onSelect: () => write(relativeFilePath(snapshot.root!, snapshot.path!)) }] : [])] : [])
   ] : []
   // Coordinates do not identify an opening: Escape followed by a right-click
   // at the same point must replace the exiting menu and cancel its old timer.

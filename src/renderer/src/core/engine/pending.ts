@@ -19,6 +19,7 @@ import type { ChatSsePayload } from '@shared/ipc'
 import type { RootPending } from '@shared/root-run'
 import { normalizeGuardianDecisionMeta, type GuardianDecisionMeta } from './security'
 import { toolDisplayName } from './tool-labels'
+import { t } from '../i18n'
 
 export interface PendingOption {
   /** 选项标题（选项卡第一行） */
@@ -33,10 +34,10 @@ export interface PendingOption {
 export const SOURCE_CHANGE_CHOICES = ['pause', 'recheck', 'rebuild', 'skip'] as const
 export type SourceChangeChoice = typeof SOURCE_CHANGE_CHOICES[number]
 const sourceChangeLabels: Record<SourceChangeChoice, { label: string; description: string }> = {
-  pause: { label: '暂停', description: '保留当前状态，等待你确认后再继续。' },
-  recheck: { label: '重新检查', description: '写入时中止本次写入并促使重新读取最新版本；构建时以最新源码重新执行命令。' },
-  rebuild: { label: '重新构建', description: '以当前源码版本重新生成候选结果或重新执行构建。' },
-  skip: { label: '跳过', description: '更新快照基线并继续本次写入或构建（写入落盘前仍会做终态校验）。' }
+  pause: { get label() { return t('core.pending.pauseLabel') }, get description() { return t('core.pending.pauseDesc') } },
+  recheck: { get label() { return t('core.pending.recheckLabel') }, get description() { return t('core.pending.recheckDesc') } },
+  rebuild: { get label() { return t('core.pending.rebuildLabel') }, get description() { return t('core.pending.rebuildDesc') } },
+  skip: { get label() { return t('core.pending.skipLabel') }, get description() { return t('core.pending.skipDesc') } }
 }
 
 /** Public, bounded status for a source guard that is waiting for another
@@ -137,17 +138,17 @@ export const APPROVE_NPM_BUILD = 'approved_npm_build'
 
 /** 授权场景的固定选项：值必须与引擎严格匹配 */
 export const PERMISSION_OPTIONS: PendingOption[] = [
-  { label: '允许执行', value: 'approved' },
-  { label: '拒绝', value: 'rejected' }
+  { get label() { return t('core.pending.allowExec') }, value: 'approved' },
+  { get label() { return t('core.pending.denyExec') }, value: 'rejected' }
 ]
 
 /** 分段切换胶囊上的类型标签。
  *  授权与源码冲突按请求性质区分；提问按是否允许多选区分，否则同一批里的多项提问
  *  在胶囊上看起来完全一样，切换前无法分辨。混合分组只要有一组可多选就标「多选」。 */
 export function pendingKindLabel(pending: PendingInteraction): string {
-  if (pending.kind === 'ask') return pending.groups.some(group => group.multiSelect) ? '多选' : '单选'
-  if (pending.memoryChange) return '记忆体'
-  return pending.sourceChange ? '源码' : '授权'
+  if (pending.kind === 'ask') return pending.groups.some(group => group.multiSelect) ? t('core.pending.kindMulti') : t('core.pending.kindSingle')
+  if (pending.memoryChange) return t('core.pending.kindMemory')
+  return pending.sourceChange ? t('core.pending.kindSource') : t('core.pending.kindPermission')
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -304,14 +305,14 @@ export function normalizePendingPermission(raw: unknown): PendingInteraction | n
   }
 
   const description = readString(permission, 'description', 'question', 'message')
-  const question = description || `安全策略拦截了 ${toolDisplayName(toolName)}，是否允许执行？`
+  const question = description || t('core.pending.policyBlocked', { tool: toolDisplayName(toolName) })
   const args = Array.isArray(permission.args) ? null : asRecord(permission.args)
   const memoryChange = normalizeMemoryChange(permission.memoryChange)
   const memoryOptions = memoryChange
     ? memoryChange.options.map(option => ({
         label: option.label,
         value: option.id,
-        ...(option.scope ? { description: option.scope === 'global' ? '对所有会话生效' : '仅对当前会话生效' } : {})
+        ...(option.scope ? { description: option.scope === 'global' ? t('core.pending.scopeAllSessions') : t('core.pending.scopeCurrentSession') } : {})
       }))
     : null
   const sourceOptions = memoryOptions ? null : sourceChangeOptions(permission.options)
@@ -360,8 +361,8 @@ function askInteraction(toolCallId: string, source: Record<string, unknown>): Pe
   const first = groups[0]
   return {
     kind: 'ask',
-    question: first?.question || '需要你的确认',
-    options: first?.options ?? [{ label: '继续', value: '继续' }],
+    question: first?.question || t('core.pending.confirmNeeded'),
+    options: first?.options ?? [{ label: t('core.pending.continueLabel'), value: '继续' }],
     toolCallId,
     toolName: 'ask_user',
     multiSelect: first?.multiSelect ?? false,
@@ -395,7 +396,7 @@ function normalizeQuestionGroups(source: Record<string, unknown>): PendingQuesti
   }
   if (groups.length > 0) return groups
 
-  const question = readString(source, 'question', 'message') || '需要你的确认'
+  const question = readString(source, 'question', 'message') || t('core.pending.confirmNeeded')
   return [
     {
       tab: '',

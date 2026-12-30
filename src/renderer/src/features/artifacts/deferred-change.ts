@@ -1,4 +1,5 @@
 import type { EngineFileChange } from '@shared/ipc'
+import { t } from '@renderer/core/i18n'
 import { sessionChangePathKey } from './file-changes'
 
 type ReadChange = (sessionId: string, id: string) => Promise<EngineFileChange>
@@ -38,22 +39,22 @@ export function hydrateDeferredChange(change: EngineFileChange, hydrated: Engine
  * hydrate only the immutable endpoints, in the order supplied by the ledger. */
 export async function resolveChangeContent(sessionId: string, change: EngineFileChange, read: ReadChange): Promise<EngineFileChange> {
   if (!change.deferredContent) return change
-  if (!sessionId || change.sessionId && change.sessionId !== sessionId) throw new Error('修改记录不属于当前会话。')
+  if (!sessionId || change.sessionId && change.sessionId !== sessionId) throw new Error(t('artifacts.deferred.wrongSession'))
   const ids = change.changeIds ?? [change.id]
   const firstId = ids[0], lastId = ids.at(-1)
-  if (!firstId || !lastId) throw new Error('缺少原始修改记录。')
+  if (!firstId || !lastId) throw new Error(t('artifacts.deferred.missingSource'))
   const load = async (id: string): Promise<EngineFileChange> => {
     const result = await read(sessionId, id)
     if (result.sessionId && result.sessionId !== sessionId || result.id !== id || result.deferredContent ||
       sessionChangePathKey(result.path) !== sessionChangePathKey(change.path) ||
       !(result.oldContent === null || typeof result.oldContent === 'string') ||
-      !(result.newContent === null || typeof result.newContent === 'string')) throw new Error('返回的修改记录不完整或与当前文件不符。')
+      !(result.newContent === null || typeof result.newContent === 'string')) throw new Error(t('artifacts.deferred.invalidRecord'))
     return result
   }
   const start = load(firstId)
   const [first, last] = await Promise.all([start, firstId === lastId ? start : load(lastId)])
   if (last.kind !== change.kind || change.oldHash && change.oldHash !== first.oldHash || change.newHash && change.newHash !== last.newHash) {
-    throw new Error('修改版本不一致，请刷新记录。')
+    throw new Error(t('artifacts.deferred.versionMismatch'))
   }
   return { ...change, deferredContent: false, oldContent: first.oldContent, newContent: last.newContent,
     oldHash: change.oldHash ?? first.oldHash, isNew: change.isNew ?? first.isNew,

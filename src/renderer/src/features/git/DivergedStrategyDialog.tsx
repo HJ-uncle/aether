@@ -14,6 +14,7 @@
 import { useSyncExternalStore, type JSX } from 'react'
 import { Dialog } from '../../ui/Dialog'
 import { useMotionPresence, useMotionValue } from '@renderer/ui/MotionPresence'
+import { useT } from '@renderer/core/i18n'
 
 /** 用户的选择：合并 / 变基 / 取消（null） */
 export type DivergedStrategy = 'merge' | 'rebase' | null
@@ -65,6 +66,7 @@ function settle(v: DivergedStrategy, expected: DivergedRequest): void {
 
 /** 挂在应用根部：有 pending 请求时渲染弹窗 */
 export function DivergedStrategyDialogHost(): JSX.Element | null {
+  const t = useT()
   const currentRequest = useSyncExternalStore(subscribe, getSnapshot)
   const motion = useMotionPresence(Boolean(currentRequest))
   const req = useMotionValue(currentRequest)
@@ -73,20 +75,20 @@ export function DivergedStrategyDialogHost(): JSX.Element | null {
     <Dialog
       key={req.id}
       open={Boolean(currentRequest)}
-      title="本地与远端已分叉"
+      title={t('git.diverged.title')}
       className="git-dialog git-diverged-dialog"
       width={480}
       onClose={() => settle(null, req)}
       footer={
         <>
           <button type="button" className="btn" onClick={() => settle(null, req)}>
-            取消
+            {t('git.common.cancel')}
           </button>
           <button type="button" className="btn" onClick={() => settle('rebase', req)}>
-            变基（rebase）
+            {t('git.diverged.rebase')}
           </button>
           <button type="button" className="btn btn--primary" onClick={() => settle('merge', req)}>
-            合并（merge）
+            {t('git.diverged.merge')}
           </button>
         </>
       }
@@ -94,15 +96,15 @@ export function DivergedStrategyDialogHost(): JSX.Element | null {
       <div className="git-diverged-dialog__detail">{req.detail}</div>
       <dl className="git-diverged-dialog__options">
         <div>
-          <dt>合并（merge）</dt>
-          <dd>保留双方的提交历史，并生成一次合并提交。</dd>
+          <dt>{t('git.diverged.merge')}</dt>
+          <dd>{t('git.diverged.mergeDesc')}</dd>
         </div>
         <div>
-          <dt>变基（rebase）</dt>
-          <dd>把本地提交接到远端提交之后，历史更直观，但会改写本地提交。</dd>
+          <dt>{t('git.diverged.rebase')}</dt>
+          <dd>{t('git.diverged.rebaseDesc')}</dd>
         </div>
       </dl>
-      <p className="git-diverged-dialog__hint">选择会保存到当前仓库，下次分叉时沿用；取消则保持现状。</p>
+      <p className="git-diverged-dialog__hint">{t('git.diverged.hint')}</p>
     </Dialog>
   )
 }

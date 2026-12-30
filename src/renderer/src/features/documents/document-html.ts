@@ -1,17 +1,18 @@
+import { t } from '@renderer/core/i18n'
 import { DOCUMENT_LIMITS } from './document-kind'
 
 const blocked = new Set(['script', 'iframe', 'frame', 'frameset', 'object', 'embed', 'base', 'link', 'meta', 'form', 'input', 'button', 'textarea', 'select', 'audio', 'video', 'source', 'track', 'foreignobject', 'animate', 'animatetransform', 'set'])
 const passiveImage = /^data:image\/(?:png|jpeg|gif|webp|bmp);base64,[a-z\d+/=\s]+$/i
 
 export function passiveDocumentHtml(html: string): string {
-  if (html.length > DOCUMENT_LIMITS.htmlBytes) throw new Error('文档版面过于复杂，超出预览范围。')
+  if (html.length > DOCUMENT_LIMITS.htmlBytes) throw new Error(t('documents.html.tooComplex'))
   // Template content is inert, including image loads. It is never inserted into
   // the application document; the only destination is a scriptless sandbox.
   const template = document.createElement('template')
   template.innerHTML = html
   const walker = document.createTreeWalker(template.content, NodeFilter.SHOW_ALL)
   let count = 0
-  while (walker.nextNode()) if (++count > DOCUMENT_LIMITS.domNodes) throw new Error('文档版面过于复杂，超出预览范围。')
+  while (walker.nextNode()) if (++count > DOCUMENT_LIMITS.domNodes) throw new Error(t('documents.html.tooComplex'))
   for (const element of Array.from(template.content.querySelectorAll('*'))) {
     if (blocked.has(element.localName.toLowerCase())) { element.remove(); continue }
     for (const attribute of Array.from(element.attributes)) {

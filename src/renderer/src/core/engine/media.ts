@@ -8,6 +8,7 @@ import type {
 import type { AudioOperation, VideoOperation } from '@shared/model-kind'
 import { request, upload } from './client'
 import { getEngineSource, getExpectedEngine } from './source'
+import { t } from '../i18n'
 
 export type MediaAssetKind = 'image' | 'video' | 'audio'
 export type MediaAssetRole = 'generated' | 'uploaded' | 'export' | 'imported'
@@ -147,7 +148,7 @@ export async function listMediaAssets(sessionId: string): Promise<MediaAssetReco
     method: 'GET',
     path: `/media/assets?sessionId=${encodeURIComponent(sessionId)}`,
   })
-  return unwrap(res, '未能读取会话媒体资产')
+  return unwrap(res, t('core.media.listAssetsFailed'))
 }
 
 export async function importResultAssetToMedia(
@@ -160,7 +161,7 @@ export async function importResultAssetToMedia(
     path: '/media/assets/import-result',
     body: { sessionId, runId, assetId },
   })
-  return unwrap(res, '未能导入会话原图到媒体库')
+  return unwrap(res, t('core.media.importAssetFailed'))
 }
 
 export async function uploadMediaAsset(
@@ -177,7 +178,7 @@ export async function uploadMediaAsset(
     data: bytes,
     fields: { sessionId, kind, role },
   })
-  return unwrap(res, '未能上传媒体文件')
+  return unwrap(res, t('core.media.uploadFailed'))
 }
 
 export async function submitMediaJob(input: {
@@ -194,7 +195,7 @@ export async function submitMediaJob(input: {
     path: '/media/jobs',
     body: input
   })
-  return unwrap(res, '未能提交媒体作业')
+  return unwrap(res, t('core.media.submitJobFailed'))
 }
 
 /**
@@ -210,7 +211,7 @@ export async function transcribeAudioViaMediaJob(input: {
   timeoutMs?: number
 }): Promise<string> {
   const asset = await uploadMediaAsset(input.sessionId, 'audio', input.file, 'uploaded')
-  if (input.signal?.aborted) throw new Error('语音转写已取消')
+  if (input.signal?.aborted) throw new Error(t('core.media.transcribeCancelled'))
   let job = await submitMediaJob({
     sessionId: input.sessionId,
     modelRecordId: input.modelRecordId,
@@ -224,10 +225,10 @@ export async function transcribeAudioViaMediaJob(input: {
   while (job.status === 'queued' || job.status === 'submitting' || job.status === 'polling' || job.status === 'downloading') {
     if (input.signal?.aborted) {
       void cancelMediaJob(input.sessionId, job.jobId).catch(() => {})
-      throw new Error('语音转写已取消')
+      throw new Error(t('core.media.transcribeCancelled'))
     }
     if (Date.now() >= deadline) {
-      throw new Error('语音转写超时，请稍后重试。')
+      throw new Error(t('core.media.transcribeTimeout'))
     }
     await new Promise<void>((resolve) => {
       const timer = setTimeout(resolve, interval)
@@ -239,14 +240,14 @@ export async function transcribeAudioViaMediaJob(input: {
     })
     if (input.signal?.aborted) {
       void cancelMediaJob(input.sessionId, job.jobId).catch(() => {})
-      throw new Error('语音转写已取消')
+      throw new Error(t('core.media.transcribeCancelled'))
     }
     job = await getMediaJob(input.sessionId, job.jobId)
   }
   if (job.status === 'succeeded') {
     return (job.outputText ?? '').trim()
   }
-  throw new Error(job.errorMessage || '语音转写失败，请检查音频转写模型配置。')
+  throw new Error(job.errorMessage || t('core.media.transcribeFailed'))
 }
 
 export async function listMediaJobs(sessionId: string): Promise<MediaJobRecord[]> {
@@ -254,7 +255,7 @@ export async function listMediaJobs(sessionId: string): Promise<MediaJobRecord[]
     method: 'GET',
     path: `/media/jobs?sessionId=${encodeURIComponent(sessionId)}`,
   })
-  return unwrap(res, '未能读取媒体作业列表')
+  return unwrap(res, t('core.media.listJobsFailed'))
 }
 
 export async function getMediaJob(sessionId: string, jobId: string): Promise<MediaJobRecord> {
@@ -262,7 +263,7 @@ export async function getMediaJob(sessionId: string, jobId: string): Promise<Med
     method: 'GET',
     path: `/media/jobs/${encodeURIComponent(jobId)}?sessionId=${encodeURIComponent(sessionId)}`,
   })
-  return unwrap(res, '未能读取媒体作业详情')
+  return unwrap(res, t('core.media.getJobFailed'))
 }
 
 export async function cancelMediaJob(sessionId: string, jobId: string): Promise<MediaJobRecord> {
@@ -271,7 +272,7 @@ export async function cancelMediaJob(sessionId: string, jobId: string): Promise<
     path: `/media/jobs/${encodeURIComponent(jobId)}/cancel`,
     body: { sessionId },
   })
-  return unwrap(res, '未能取消媒体作业')
+  return unwrap(res, t('core.media.cancelJobFailed'))
 }
 
 export async function reconcileMediaJob(
@@ -288,7 +289,7 @@ export async function reconcileMediaJob(
     path: `/media/jobs/${encodeURIComponent(jobId)}/reconcile`,
     body: { sessionId, ...input },
   })
-  return unwrap(res, '未能核对媒体作业状态')
+  return unwrap(res, t('core.media.verifyJobFailed'))
 }
 
 /** Obtain a window- and engine-bound aether-media:// URL for HTTP Range streaming playback. */
@@ -296,7 +297,7 @@ export async function authorizeMediaStreamUrl(sessionId: string, assetId: string
   const expectedEngine = getExpectedEngine()
   const source = getEngineSource()
   const { url } = await window.aether.engine.authorizeMediaAsset({ expectedEngine, sessionId, assetId })
-  if (source !== getEngineSource()) throw new Error('引擎连接已切换，请重新加载媒体')
+  if (source !== getEngineSource()) throw new Error(t('core.media.connSwitched'))
   return url
 }
 

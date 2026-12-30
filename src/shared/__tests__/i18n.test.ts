@@ -28,6 +28,9 @@ import { uploadFailure } from '../../renderer/src/features/sessions/attachment-u
 import { sessionWaitingStatus } from '../../renderer/src/features/conversation/waiting-status'
 import { usagePercentage } from '../../renderer/src/features/conversation/shared/usage-percentage'
 import { observeGuardianPendingReview, resetGuardianStreak } from '../../renderer/src/features/interactions/guardian-streak'
+import { WORKSPACE_MENU_TITLES } from '../../renderer/src/features/workspace/workspace-menu-contract'
+import { ARTIFACT_PROJECTION_NOTICES } from '../../renderer/src/features/artifacts/session-artifacts'
+import { PROJECT_SORT_OPTIONS, projectSortLabel } from '../../renderer/src/features/projects/project-preferences'
 import type { SessionTask } from '../../renderer/src/features/sessions/state'
 
 afterEach(() => {
@@ -52,7 +55,8 @@ describe('shared i18n locale resolution', () => {
     expect(normalizeAppLanguage('system')).toBe('system')
     expect(normalizeAppLanguage('auto')).toBe('system')
     expect(normalizeAppLanguage('en-GB')).toBe('en-US')
-    expect(normalizeAppLanguage('zh-HK')).toBe('zh-TW')
+    expect(normalizeAppLanguage('zh-TW')).toBe('zh-CN')
+    expect(normalizeAppLanguage('zh-HK')).toBe('zh-CN')
     expect(normalizeAppLanguage('unknown-value')).toBe('system')
     expect(normalizeAppLanguage(undefined)).toBe('system')
     expect(normalizeAppLanguage(123)).toBe('system')
@@ -60,8 +64,8 @@ describe('shared i18n locale resolution', () => {
 
   test('resolves explicit preference, system preference list, and international fallback', () => {
     expect(resolveLocale('en-US', ['zh-CN'])).toBe('en-US')
-    expect(resolveLocale('zh-TW', ['en-US'])).toBe('zh-TW')
-    expect(resolveLocale('system', ['fr-FR', 'zh-HK', 'en-US'])).toBe('zh-TW')
+    expect(resolveLocale('zh-TW', ['en-US'])).toBe('zh-CN')
+    expect(resolveLocale('system', ['fr-FR', 'zh-HK', 'en-US'])).toBe('zh-CN')
     expect(resolveLocale('system', ['ja-JP', 'en-GB'])).toBe('en-US')
     expect(resolveLocale('system', ['fr-FR', 'de-DE'])).toBe('en-US')
     expect(resolveLocale('system', [])).toBe('zh-CN')
@@ -275,5 +279,21 @@ describe('renderer i18n store, settings registry and formatters', () => {
     expect(streak!.headline).not.toMatch(/[\u4e00-\u9fff]/)
     expect(streak!.detail).not.toMatch(/[\u4e00-\u9fff]/)
     resetGuardianStreak('i18n-test-session')
+  })
+
+  test('Phase 2 Batch 4 localizes workspace, artifacts, and projects namespaces in en-US', () => {
+    applyLocaleSnapshot({ preference: 'en-US', resolved: 'en-US', systemLocales: ['en-US'] })
+
+    expect(WORKSPACE_MENU_TITLES['aether.workspace.preview.refresh']).toBeTruthy()
+    expect(WORKSPACE_MENU_TITLES['aether.workspace.preview.refresh']).not.toMatch(/[\u4e00-\u9fff]/)
+    expect(WORKSPACE_MENU_TITLES['aether.workspace.preview.toggleMarkdown']).toBeTruthy()
+    expect(WORKSPACE_MENU_TITLES['aether.workspace.preview.toggleMarkdown']).not.toMatch(/[\u4e00-\u9fff]/)
+    expect(ARTIFACT_PROJECTION_NOTICES['discontinuous-history']).not.toMatch(/[\u4e00-\u9fff]/)
+    expect(ARTIFACT_PROJECTION_NOTICES.unreadable).not.toMatch(/[\u4e00-\u9fff]/)
+    expect(PROJECT_SORT_OPTIONS.length).toBeGreaterThan(0)
+    for (const option of PROJECT_SORT_OPTIONS) {
+      expect(option.label).not.toMatch(/[\u4e00-\u9fff]/)
+    }
+    expect(projectSortLabel('recent')).not.toMatch(/[\u4e00-\u9fff]/)
   })
 })

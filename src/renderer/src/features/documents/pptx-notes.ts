@@ -1,3 +1,4 @@
+import { t } from '@renderer/core/i18n'
 import { DOCUMENT_LIMITS } from './document-kind'
 
 export interface PptxSlideNotes { text: string; truncated: boolean }
@@ -7,7 +8,7 @@ const presentationNamespaces = new Set(['http://schemas.openxmlformats.org/prese
 const drawingNamespaces = new Set(['http://schemas.openxmlformats.org/drawingml/2006/main', 'http://purl.oclc.org/ooxml/drawingml/main'])
 const relationshipNamespaces = new Set(['http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'http://purl.oclc.org/ooxml/officeDocument/relationships'])
 const packageNamespace = 'http://schemas.openxmlformats.org/package/2006/relationships'
-function invalid(): never { throw new Error('此文档的备注结构无法读取，请重新打开文档后重试。') }
+function invalid(): never { throw new Error(t('documents.notes.invalid')) }
 const children = (element: Element): Element[] => Array.from(element.childNodes).filter((node): node is Element => node.nodeType === 1)
 const isPresentation = (element: Element, name: string): boolean => element.localName === name && presentationNamespaces.has(element.namespaceURI || '')
 
@@ -129,11 +130,11 @@ export async function readPptxNotes(preparedArchive: ArrayBuffer, signal: AbortS
 export async function readPptxNotesForPreview(preparedArchive: ArrayBuffer, pageCount: number, signal: AbortSignal): Promise<PptxNotesPreview> {
   try {
     const notes = await readPptxNotes(preparedArchive, signal)
-    if (notes.length !== pageCount) return { notesError: '此文档的备注页序无法对应，暂不显示备注；幻灯片仍可查看。' }
+    if (notes.length !== pageCount) return { notesError: t('documents.notes.orderMismatch') }
     return { notes }
   } catch (reason: unknown) {
     signal.throwIfAborted()
     if (reason instanceof Error && reason.name === 'AbortError') throw reason
-    return { notesError: '此文档的备注无法读取，请重新打开文档后重试；幻灯片仍可查看。' }
+    return { notesError: t('documents.notes.readFailed') }
   }
 }

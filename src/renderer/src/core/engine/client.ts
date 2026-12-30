@@ -33,11 +33,12 @@ import { parseSubagentDiscoveryPage } from './subagent-discovery'
 import { withSubagentReadPermit, type SubagentReadPriority } from './subagent-refresh'
 import { registerStreamOwner } from './stream-owner'
 import { parseSubagentResultPage } from './subagent-result'
+import { t } from '../i18n'
 
 function bridge(): Window['aether'] {
   const api = window.aether
   if (!api) {
-    throw new Error('IPC 桥未就绪：preload 未加载')
+    throw new Error(t('core.common.ipcNotReady'))
   }
   return api
 }
@@ -84,14 +85,14 @@ export function onEngineLog(
  */
 export async function getChange(sessionId: string, id: string): Promise<EngineFileChange> {
   const change = await requestOrThrow<EngineFileChange>({ method: 'GET', path: `/changes/${encodeURIComponent(id)}`, query: { sessionId } })
-  if (!change || change.id !== id || change.deferredContent || (change.sessionId && change.sessionId !== sessionId)) throw new Error('文件变更与当前会话不匹配')
+  if (!change || change.id !== id || change.deferredContent || (change.sessionId && change.sessionId !== sessionId)) throw new Error(t('core.engineClient.fileChangeMismatch'))
   return change
 }
 
 export async function getMessageBody(sessionId: string, messageId: string): Promise<import('./chat-history').EngineHistoryRow> {
   const row = await requestOrThrow<import('./chat-history').EngineHistoryRow>({ method: 'GET', path: '/conversation/message-body', query: { sessionId, messageId } })
   if (!row || row.id !== messageId || !['user', 'assistant', 'tool'].includes(row.role ?? '') || row.deferredBody || row.deferredContent || row.content == null) {
-    throw new Error('未能取得完整历史正文')
+    throw new Error(t('core.engineClient.incompleteHistoryBody'))
   }
   return row
 }
@@ -108,7 +109,7 @@ export function request<T = unknown>(input: EngineRequestInput, options?: { sign
     })
   }
   if (signal.aborted) {
-    return Promise.resolve({ ok: false, code: -1, message: '请求已取消', data: null })
+    return Promise.resolve({ ok: false, code: -1, message: t('core.engineClient.requestCancelled'), data: null })
   }
   const requestId = input.requestId ?? (globalThis.crypto?.randomUUID?.() ?? `req-${Date.now()}-${Math.random().toString(16).slice(2)}`)
   const onAbort = (): void => {
@@ -168,7 +169,7 @@ export class EngineRequestError extends Error {
   readonly details?: Record<string, unknown>
   readonly data: unknown
   constructor(result: Pick<EngineRequestResult<unknown>, 'code' | 'message' | 'data'>) {
-    super(result.message || `请求失败（code ${result.code}）`)
+    super(result.message || t('core.common.requestFailedCode', { code: result.code }))
     this.name = 'EngineRequestError'
     this.code = result.code
     this.data = result.data
@@ -212,7 +213,7 @@ export function captureSubagentConnection(): SubagentConnection {
 }
 export function assertSubagentConnection(connection: SubagentConnection): void {
   if (connection.source !== getEngineSource() || JSON.stringify(connection.expectedEngine) !== JSON.stringify(getExpectedEngine()))
-    throw new Error('引擎连接已变化，请在当前会话重试')
+    throw new Error(t('core.common.engineChanged'))
 }
 
 /** Recovery distinguishes an expired login from a transient connection failure. */
@@ -252,20 +253,20 @@ export function getSubagentCapabilities(
     assertSubagentConnection(connection)
     if (!response.ok) {
       if ([404, 40400, 501, 50100].includes(response.code)) return { protocol: 1, discovery: false }
-      throw new SubagentCapabilityError(response.message || `子代理协议协商失败（code ${response.code}）`, response.code)
+      throw new SubagentCapabilityError(response.message || t('core.engineClient.subagentNegotiationFailed', { code: response.code }), response.code)
     }
     const value = response.data
     if (!record(value) || value.schemaVersion !== 2 || !Array.isArray(value.eventVersions)
       || !value.eventVersions.includes(2) || !Array.isArray(value.views) || !value.views.includes('summary')
       || value.toolPagination !== true || value.eventPagination !== true || value.detailChunks !== true || value.exactWatermarks !== true) {
-      throw new Error('子代理能力协议无效')
+      throw new Error(t('core.engineClient.subagentCapInvalid'))
     }
     const discovery = value.activeDiscovery === true && value.lifecycleChanges === true && value.discoveryProtocol === 1
     if (['activeDiscovery', 'lifecycleChanges'].some(field => value[field] !== undefined && typeof value[field] !== 'boolean') ||
       value.discoveryProtocol !== undefined && (!Number.isSafeInteger(value.discoveryProtocol) || (value.discoveryProtocol as number) < 1))
-      throw new Error('子代理发现能力协议无效')
+      throw new Error(t('core.engineClient.subagentDiscoveryCapInvalid'))
     const fields = ['boundedSnapshotChildren', 'publishedChildRecovery', 'authoritativeChildUsage'] as const
-    if (fields.some(field => value[field] !== undefined && value[field] !== false && value[field] !== 0 && value[field] !== 1)) throw new Error('子代理恢复能力协议无效')
+    if (fields.some(field => value[field] !== undefined && value[field] !== false && value[field] !== 0 && value[field] !== 1)) throw new Error(t('core.engineClient.subagentRecoveryCapInvalid'))
     return { protocol: 2, discovery, childRecovery: fields.every(field => value[field] === 1) }
   })().catch((error: unknown) => {
     if (subagentCapabilitiesCache.get(key) === promise) subagentCapabilitiesCache.delete(key)
@@ -298,9 +299,9 @@ export async function listSubagentDiscovery(scope: { parentSessionId: string; ro
   connection = captureSubagentConnection()): Promise<SubagentDiscoveryPage> {
   const { priority = 'foreground', ...queryOptions } = options
   const limit = queryOptions.limit ?? 64
-  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200) throw new Error('子代理发现分页预算无效')
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200) throw new Error(t('core.engineClient.subagentDiscoveryBudgetInvalid'))
   assertSubagentConnection(connection)
-  if (!(await getSubagentCapabilities(connection, priority)).discovery) throw new Error('当前引擎不支持活跃子代理发现')
+  if (!(await getSubagentCapabilities(connection, priority)).discovery) throw new Error(t('core.engineClient.subagentDiscoveryUnsupported'))
   assertSubagentConnection(connection)
   const response = await withSubagentReadPermit(() => {
     assertSubagentConnection(connection)
@@ -310,19 +311,19 @@ export async function listSubagentDiscovery(scope: { parentSessionId: string; ro
   assertSubagentConnection(connection)
   if (!response.ok) {
     const recovery = record(response.data) ? response.data : undefined
-    throw new SubagentDiscoveryError(response.message || '子代理发现失败', response.code,
+    throw new SubagentDiscoveryError(response.message || t('core.engineClient.subagentDiscoveryFailed'), response.code,
       recovery?.discoveryRequired === true, typeof recovery?.reason === 'string' ? recovery.reason : undefined)
   }
   const page = parseSubagentDiscoveryPage(response.data)
-  if (page.includedCount > limit || page.scannedCount > limit) throw new Error('子代理发现响应超过请求分页预算')
+  if (page.includedCount > limit || page.scannedCount > limit) throw new Error(t('core.engineClient.subagentDiscoveryExceeded'))
   if (page.mode !== options.mode || page.scope.parentSessionId !== scope.parentSessionId ||
     page.scope.rootSessionId !== scope.rootSessionId || page.scope.parentConversationId !== scope.parentConversationId)
-    throw new Error('子代理发现响应归属不一致')
+    throw new Error(t('core.engineClient.subagentDiscoveryOwnerMismatch'))
   return page
 }
 
 async function subagentV2Request() {
-  if (await getSubagentProtocol() !== 2) throw new Error('当前引擎不支持子代理分页协议')
+  if (await getSubagentProtocol() !== 2) throw new Error(t('core.engineClient.subagentPagingUnsupported'))
   return { subagentProtocol: 2 as const }
 }
 
@@ -339,7 +340,7 @@ function wireRun(value: unknown): value is SubagentRun {
 /** A legacy array really is the old complete collection; a v2 page never inherits that claim. */
 export function parseSubagentRunsPage(value: unknown): SubagentRunsPage {
   if (Array.isArray(value)) {
-    if (!value.every((run) => wireRun(run) && run.schemaVersion === 1)) throw new Error('旧版子代理列表协议无效')
+    if (!value.every((run) => wireRun(run) && run.schemaVersion === 1)) throw new Error(t('core.engineClient.subagentLegacyListInvalid'))
     return { schemaVersion: 1, runs: value, listComplete: true, hasMore: false }
   }
   if (!record(value) || value.schemaVersion !== 2 || !Array.isArray(value.runs)
@@ -349,7 +350,7 @@ export function parseSubagentRunsPage(value: unknown): SubagentRunsPage {
     || (value.hasMore && (typeof value.nextCursor !== 'string' || !value.nextCursor.length || typeof value.revision !== 'string'))
     || (value.nextCursor !== undefined && typeof value.nextCursor !== 'string')
     || (value.revision !== undefined && typeof value.revision !== 'string')) {
-    throw new Error('子代理分页协议无效')
+    throw new Error(t('core.engineClient.subagentPagingInvalid'))
   }
   return value as unknown as SubagentRunsPage
 }
@@ -359,7 +360,7 @@ export async function listSubagentRuns(parentSessionId: string, options: Subagen
   const connection = captureSubagentConnection()
   const protocol = (await getSubagentCapabilities(connection, priority)).protocol
   assertSubagentConnection(connection)
-  if (protocol === 1 && (pageOptions.cursor !== undefined || pageOptions.limit !== undefined)) throw new Error('当前引擎不支持子代理分页协议')
+  if (protocol === 1 && (pageOptions.cursor !== undefined || pageOptions.limit !== undefined)) throw new Error(t('core.engineClient.subagentPagingUnsupported'))
   const page = parseSubagentRunsPage(await withSubagentReadPermit(() => {
     assertSubagentConnection(connection)
     return requestOrThrow<unknown>({
@@ -369,7 +370,7 @@ export async function listSubagentRuns(parentSessionId: string, options: Subagen
   })
   }, priority))
   assertSubagentConnection(connection)
-  if (page.schemaVersion !== protocol) throw new Error('子代理响应与协商协议不一致')
+  if (page.schemaVersion !== protocol) throw new Error(t('core.engineClient.subagentResponseMismatch'))
   return page
 }
 
@@ -382,7 +383,7 @@ export async function getSubagentResultPage(run: SubagentRun, options: {
   const { connection = captureSubagentConnection(), offset = 0, limitBytes = 16 * 1024, priority = 'foreground' } = options
   if (!run.parentSessionId || !run.resultRef || !run.resultHash || !Number.isSafeInteger(run.resultBytes)
     || !Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limitBytes) || limitBytes < 4 || limitBytes > 65536)
-    throw new Error('此记录未保存完整结果引用，或读取范围无效')
+    throw new Error(t('core.engineClient.subagentResultRefInvalid'))
   assertSubagentConnection(connection)
   const data = await withSubagentReadPermit(() => {
     assertSubagentConnection(connection)
@@ -401,7 +402,7 @@ export async function getSubagentRun(runId: string, options: SubagentScope & { a
   const protocol = (await getSubagentCapabilities(connection, priority)).protocol
   assertSubagentConnection(connection)
   verify?.()
-  if (protocol === 1 && options.atSeq !== undefined) throw new Error('当前引擎不支持子代理准确水位协议')
+  if (protocol === 1 && options.atSeq !== undefined) throw new Error(t('core.engineClient.subagentWatermarkUnsupported'))
   const run = await withSubagentReadPermit(() => {
     assertSubagentConnection(connection)
     verify?.()
@@ -413,7 +414,7 @@ export async function getSubagentRun(runId: string, options: SubagentScope & { a
   if (!wireRun(run) || run.schemaVersion !== protocol || run.runId !== runId || (options.atSeq !== undefined && run.lastSeq !== options.atSeq)
     || (options.parentSessionId && run.parentSessionId !== options.parentSessionId)
     || (options.rootSessionId && run.rootSessionId !== options.rootSessionId)
-    || (options.parentConversationId && run.parentConversationId !== options.parentConversationId)) throw new Error('子代理摘要协议无效')
+    || (options.parentConversationId && run.parentConversationId !== options.parentConversationId)) throw new Error(t('core.engineClient.subagentSummaryInvalid'))
   return run
 }
 
@@ -430,7 +431,7 @@ export async function cancelSubagentRun(runId: string, options: SubagentScope & 
   assertSubagentConnection(connection)
   if (!wireRun(run) || run.schemaVersion !== protocol || run.runId !== runId || (options.parentSessionId && run.parentSessionId !== options.parentSessionId)
     || (options.rootSessionId && run.rootSessionId !== options.rootSessionId)
-    || (options.parentConversationId && run.parentConversationId !== options.parentConversationId)) throw new Error('子代理取消响应协议无效')
+    || (options.parentConversationId && run.parentConversationId !== options.parentConversationId)) throw new Error(t('core.engineClient.subagentCancelInvalid'))
   return run
 }
 
@@ -442,7 +443,7 @@ export async function listSubagentToolCalls(runId: string, options: SubagentScop
   })
   if (!page || page.schemaVersion !== 2 || page.runId !== runId || page.asOfSeq !== options.atSeq
     || !Array.isArray(page.items) || !Number.isSafeInteger(page.totalCount) || page.totalCount < page.items.length
-    || typeof page.hasMore !== 'boolean' || (page.hasMore && !page.nextCursor)) throw new Error('子代理工具分页协议无效')
+    || typeof page.hasMore !== 'boolean' || (page.hasMore && !page.nextCursor)) throw new Error(t('core.engineClient.subagentToolsPagingInvalid'))
   return page
 }
 
@@ -462,7 +463,7 @@ export async function getSubagentToolDetail(runId: string, toolCallId: string,
     || typeof detail.hasMore !== 'boolean'
     || (detail.hasMore && (!Number.isSafeInteger(detail.nextOffset) || chunkBytes === 0 || detail.nextOffset !== detail.offset + chunkBytes))
     || (!detail.hasMore && detail.offset + chunkBytes !== detail.totalBytes)) {
-    throw new Error('子代理工具详情分页协议无效')
+    throw new Error(t('core.engineClient.subagentToolDetailPagingInvalid'))
   }
   return page
 }
@@ -476,7 +477,7 @@ export async function listSubagentEvents(runId: string, options: SubagentScope &
     || !Number.isSafeInteger(page.nextSeq) || page.nextSeq < (options.afterSeq ?? 0)
     || typeof page.hasMore !== 'boolean' || typeof page.checkpointRequired !== 'boolean'
     || page.events.some((event) => (event.schemaVersion !== 1 && event.schemaVersion !== 2) || event.runId !== runId)) {
-    throw new Error('子代理增量分页协议无效')
+    throw new Error(t('core.engineClient.subagentDeltaPagingInvalid'))
   }
   return page
 }

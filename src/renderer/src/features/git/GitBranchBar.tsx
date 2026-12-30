@@ -30,6 +30,7 @@ import { rememberSessionWorkspace } from '@renderer/features/workspace/workspace
 import { Popover } from '../../ui/Popover'
 import { PromptDialog } from '../../ui/PromptDialog'
 import { Icon } from '../../ui/icons'
+import { t, useI18n } from '@renderer/core/i18n'
 
 function basenameOf(filePath: string): string {
   const cleaned = filePath.replace(/\\/g, '/').replace(/\/+$/, '')
@@ -39,18 +40,18 @@ function basenameOf(filePath: string): string {
 
 /** 相对时间（就地实现） */
 function relativeTime(iso: string): string {
-  const t = new Date(iso).getTime()
-  if (Number.isNaN(t)) return iso
-  const diff = Date.now() - t
+  const ts = new Date(iso).getTime()
+  if (Number.isNaN(ts)) return iso
+  const diff = Date.now() - ts
   const min = 60_000
   const hour = 60 * min
   const day = 24 * hour
-  if (diff < min) return '刚刚'
-  if (diff < hour) return `${Math.floor(diff / min)} 分钟前`
-  if (diff < day) return `${Math.floor(diff / hour)} 小时前`
-  if (diff < 30 * day) return `${Math.floor(diff / day)} 天前`
-  if (diff < 365 * day) return `${Math.max(1, Math.floor(diff / (30 * day)))} 个月前`
-  const d = new Date(t)
+  if (diff < min) return t('git.time.justNow')
+  if (diff < hour) return t('git.time.minutesAgo', { count: Math.floor(diff / min) })
+  if (diff < day) return t('git.time.hoursAgo', { count: Math.floor(diff / hour) })
+  if (diff < 30 * day) return t('git.time.daysAgo', { count: Math.floor(diff / day) })
+  if (diff < 365 * day) return t('git.time.monthsAgo', { count: Math.max(1, Math.floor(diff / (30 * day))) })
+  const d = new Date(ts)
   const pad = (n: number): string => String(n).padStart(2, '0')
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 }
@@ -95,6 +96,7 @@ interface GitBranchBarProps {
 }
 
 export function GitBranchBar({ position = 'bottom' }: GitBranchBarProps): JSX.Element {
+  const { locale, t } = useI18n()
   const {
     loadBranches,
     loadRemoteBranches,
@@ -135,7 +137,7 @@ export function GitBranchBar({ position = 'bottom' }: GitBranchBarProps): JSX.El
 
   const hasPrunableWorktrees = useMemo(() => worktrees.some((wt) => wt.prunable), [worktrees])
 
-  const { local, remote } = useMemo(() => buildRows(s), [s])
+  const { local, remote } = useMemo(() => buildRows(s), [s, locale])
   const kw = keyword.trim().toLowerCase()
   const match = (r: BranchRow): boolean =>
     !kw || r.name.toLowerCase().includes(kw) || r.detail.toLowerCase().includes(kw)
@@ -149,7 +151,7 @@ export function GitBranchBar({ position = 'bottom' }: GitBranchBarProps): JSX.El
     ok: string
   ): Promise<void> => {
     const res = await action()
-    setFeedback(res.success ? ok : { error: res.error || '分支操作失败。' })
+    setFeedback(res.success ? ok : { error: res.error || t('git.branch.opFailed') })
   }
 
   // 操作结果提示只是瞬时反馈，常驻会让人误以为还有事情没完成：几秒后自动消失
@@ -163,7 +165,7 @@ export function GitBranchBar({ position = 'bottom' }: GitBranchBarProps): JSX.El
     if (wt.isCurrent || wt.prunable) return
     rememberSessionWorkspace(getEngineStorageKey(), wt.path)
     await openFolderAt(wt.path)
-    setFeedback(`已切换到工作树 ${wt.branch || basenameOf(wt.path)}`)
+    setFeedback(t('git.branch.switchedWorktree', { target: wt.branch || basenameOf(wt.path) }))
   }
 
   const handleRemoveWorktree = async (wt: GitWorktreeInfo): Promise<void> => {
@@ -173,10 +175,10 @@ export function GitBranchBar({ position = 'bottom' }: GitBranchBarProps): JSX.El
     try {
       const res = await gitWorktreeRemove(s.cwd, wt.path)
       if (!res.success) {
-        setFeedback({ error: res.error || '移除工作树失败。' })
+        setFeedback({ error: res.error || t('git.branch.removeWorktreeFailed') })
         return
       }
-      setFeedback(`已移除工作树 ${wt.branch || basenameOf(wt.path)}`)
+      setFeedback(t('git.branch.removedWorktree', { target: wt.branch || basenameOf(wt.path) }))
       await loadWorktrees()
     } finally {
       setWorktreeBusy(false)
@@ -189,10 +191,10 @@ export function GitBranchBar({ position = 'bottom' }: GitBranchBarProps): JSX.El
     try {
       const res = await gitWorktreePrune(s.cwd)
       if (!res.success) {
-        setFeedback({ error: res.error || '清理失效工作树失败。' })
+        setFeedback({ error: res.error || t('git.branch.pruneWorktreesFailed') })
         return
       }
-      setFeedback('已清理失效工作树记录')
+      setFeedback(t('git.branch.prunedWorktrees'))
       await loadWorktrees()
     } finally {
       setWorktreeBusy(false)
@@ -210,7 +212,7 @@ export function GitBranchBar({ position = 'bottom' }: GitBranchBarProps): JSX.El
     }
     void run(
       () => checkout(row.name),
-      row.remote ? `已检出远程分支 ${row.name}` : `已切换到 ${row.name}`
+      row.remote ? t('git.branch.checkedOutRemote', { name: row.name }) : t('git.branch.switchedTo', { name: row.name })
     )
   }
 
@@ -221,13 +223,13 @@ export function GitBranchBar({ position = 'bottom' }: GitBranchBarProps): JSX.El
         key={`${row.remote ? 'r' : 'l'}:${row.name}`}
         type="button"
         className={`git-branchbar__option${row.current ? ' is-current' : ''}`}
-        title={linkedWt ? `分支已在并行工作树检出：${linkedWt.path}（点击直接切换）` : undefined}
+        title={linkedWt ? t('git.branch.linkedWorktreeTitle', { path: linkedWt.path }) : undefined}
         onClick={() => switchTo(row)}
       >
         <span className="git-branchbar__option-row">
           <Icon name={row.current ? 'check' : 'git'} size={16} />
           <span className="git-branchbar__option-name">{row.name}</span>
-          {linkedWt ? <span className="git-branchbar__option-tag">工作树</span> : null}
+          {linkedWt ? <span className="git-branchbar__option-tag">{t('git.branch.worktreeTag')}</span> : null}
           {row.when ? <span className="git-branchbar__option-time">{row.when}</span> : null}
         </span>
         {row.detail ? <span className="git-branchbar__option-detail">{row.detail}</span> : null}
@@ -238,7 +240,7 @@ export function GitBranchBar({ position = 'bottom' }: GitBranchBarProps): JSX.El
   return (
     <div
       className={`git-branchbar git-branchbar--${position}`}
-      title={s.upstream ? `上游：${s.upstream}` : '切换 / 新建分支'}
+      title={s.upstream ? t('git.branch.upstreamTitle', { upstream: s.upstream }) : t('git.branch.switchOrCreate')}
     >
       <Popover
         className="git-branchbar__selector"
@@ -246,7 +248,7 @@ export function GitBranchBar({ position = 'bottom' }: GitBranchBarProps): JSX.El
         align="start"
         width={320}
         flush
-        label="切换或新建分支"
+        label={t('git.branch.switchOrCreateLabel')}
         disabled={busy}
         trigger={({ open }) => {
           if (open !== prevOpenRef.current) {
@@ -263,9 +265,9 @@ export function GitBranchBar({ position = 'bottom' }: GitBranchBarProps): JSX.El
             }
           }
           return (
-            <button type="button" className="git-branchbar__trigger" disabled={busy} aria-haspopup="dialog" aria-expanded={open} aria-label={`切换或新建分支：${s.branch || '未选择分支'}`}>
+            <button type="button" className="git-branchbar__trigger" disabled={busy} aria-haspopup="dialog" aria-expanded={open} aria-label={t('git.branch.triggerAria', { branch: s.branch || t('git.branch.unselected') })}>
               <span className="git-branchbar__icon"><Icon name="git" size={16} /></span>
-              <span className="git-branchbar__name">{s.branch || '选择分支'}</span>
+              <span className="git-branchbar__name">{s.branch || t('git.branch.selectBranch')}</span>
               {s.upstream && ((s.ahead ?? 0) > 0 || (s.behind ?? 0) > 0) ? (
                 <span className="git-branchbar__badge">
                   {s.behind ? `${s.behind}↓` : ''}
@@ -281,15 +283,15 @@ export function GitBranchBar({ position = 'bottom' }: GitBranchBarProps): JSX.El
           <input
             className="git-branchbar__search ui-input ui-input--compact"
             value={keyword}
-            placeholder="筛选分支，或输入新分支名"
+            placeholder={t('git.branch.filterPlaceholder')}
             onChange={(event) => setKeyword(event.target.value)}
           />
           <div className="git-branchbar__list">
             {localRows.map(renderOption)}
-            {remoteRows.length > 0 ? <div className="git-branchbar__group">远程分支</div> : null}
+            {remoteRows.length > 0 ? <div className="git-branchbar__group">{t('git.branch.remoteBranchesGroup')}</div> : null}
             {remoteRows.map(renderOption)}
             {localRows.length === 0 && remoteRows.length === 0 && !canCreate ? (
-              <div className="git-branchbar__empty">无匹配分支</div>
+              <div className="git-branchbar__empty">{t('git.branch.noMatch')}</div>
             ) : null}
             {canCreate ? (
               <button
@@ -299,14 +301,14 @@ export function GitBranchBar({ position = 'bottom' }: GitBranchBarProps): JSX.El
               >
                 <span className="git-branchbar__option-row">
                   <Icon name="plus" size={16} />
-                  <span className="git-branchbar__option-name">创建新分支「{keyword.trim()}」</span>
+                  <span className="git-branchbar__option-name">{t('git.branch.createNewBranch', { name: keyword.trim() })}</span>
                 </span>
               </button>
             ) : null}
             {canManageWorktrees ? (
               <>
                 <div className="git-branchbar__group git-branchbar__group--row">
-                  <span>并行工作树</span>
+                  <span>{t('git.branch.worktreesGroup')}</span>
                   <span className="git-branchbar__group-actions">
                     {hasPrunableWorktrees ? (
                       <button
@@ -315,7 +317,7 @@ export function GitBranchBar({ position = 'bottom' }: GitBranchBarProps): JSX.El
                         disabled={busy || worktreeBusy}
                         onClick={() => void handlePruneWorktrees()}
                       >
-                        清理失效
+                        {t('git.branch.pruneWorktrees')}
                       </button>
                     ) : null}
                     <button
@@ -324,12 +326,12 @@ export function GitBranchBar({ position = 'bottom' }: GitBranchBarProps): JSX.El
                       disabled={busy || worktreeBusy}
                       onClick={() => setCreatingWorktree(true)}
                     >
-                      + 新建
+                      {t('git.branch.newWorktreeShort')}
                     </button>
                   </span>
                 </div>
                 {worktrees.map((wt) => {
-                  const title = wt.branch || (wt.detached ? `分离头指针 ${wt.head.slice(0, 7)}` : basenameOf(wt.path))
+                  const title = wt.branch || (wt.detached ? t('git.branch.detachedHead', { hash: wt.head.slice(0, 7) }) : basenameOf(wt.path))
                   const canRemove = !wt.isMain && !wt.isCurrent && !wt.locked
                   return (
                     <div
@@ -346,22 +348,22 @@ export function GitBranchBar({ position = 'bottom' }: GitBranchBarProps): JSX.El
                         <span className="git-branchbar__option-row">
                           <Icon name={wt.isCurrent ? 'check' : 'git'} size={15} />
                           <span className="git-branchbar__option-name">{title}</span>
-                          {wt.isMain ? <span className="git-branchbar__option-tag">主仓</span> : null}
-                          {wt.locked ? <span className="git-branchbar__option-tag">锁定</span> : null}
-                          {wt.prunable ? <span className="git-branchbar__option-tag">失效</span> : null}
+                          {wt.isMain ? <span className="git-branchbar__option-tag">{t('git.branch.worktreeMain')}</span> : null}
+                          {wt.locked ? <span className="git-branchbar__option-tag">{t('git.branch.worktreeLocked')}</span> : null}
+                          {wt.prunable ? <span className="git-branchbar__option-tag">{t('git.branch.worktreePrunable')}</span> : null}
                         </span>
                         <span className="git-branchbar__option-detail">{basenameOf(wt.path)}</span>
                       </button>
                       {canRemove ? (
                         confirmingWorktree === wt.path ? (
-                          <span className="git-branchbar__worktree-confirm" role="group" aria-label="确认移除工作树">
+                          <span className="git-branchbar__worktree-confirm" role="group" aria-label={t('git.branch.confirmRemoveWorktreeAria')}>
                             <button
                               type="button"
                               className="git-branchbar__worktree-remove"
                               disabled={busy || worktreeBusy}
                               onClick={() => setConfirmingWorktree(null)}
                             >
-                              取消
+                              {t('git.common.cancel')}
                             </button>
                             <button
                               type="button"
@@ -369,7 +371,7 @@ export function GitBranchBar({ position = 'bottom' }: GitBranchBarProps): JSX.El
                               disabled={busy || worktreeBusy}
                               onClick={() => void handleRemoveWorktree(wt)}
                             >
-                              确认
+                              {t('git.common.confirm')}
                             </button>
                           </span>
                         ) : (
@@ -377,10 +379,10 @@ export function GitBranchBar({ position = 'bottom' }: GitBranchBarProps): JSX.El
                             type="button"
                             className="git-branchbar__worktree-remove"
                             disabled={busy || worktreeBusy}
-                            title={`移除工作树 ${wt.path}`}
+                            title={t('git.branch.removeWorktreeTitle', { path: wt.path })}
                             onClick={() => setConfirmingWorktree(wt.path)}
                           >
-                            移除
+                            {t('git.branch.removeWorktree')}
                           </button>
                         )
                       ) : null}
@@ -394,21 +396,21 @@ export function GitBranchBar({ position = 'bottom' }: GitBranchBarProps): JSX.El
       </Popover>
 
       {feedback ? <div className="git-branchbar__feedback">
-        {typeof feedback === 'string' ? feedback : <ErrorText message={feedback.error} fallback="分支操作失败。" />}
+        {typeof feedback === 'string' ? feedback : <ErrorText message={feedback.error} fallback={t('git.branch.opFailed')} />}
       </div> : null}
 
       {creating ? (
         <PromptDialog
-          title="新建分支"
+          title={t('git.branch.createDialogTitle')}
           className="git-dialog"
           width={480}
-          label="分支名"
+          label={t('git.branch.branchNameLabel')}
           initialValue={keyword.trim()}
-          confirmLabel="创建并切换"
+          confirmLabel={t('git.branch.createAndCheckout')}
           onConfirm={async (name) => {
             const res = await createBranch(name)
-            if (!res.success) throw new Error(res.error ?? '创建分支失败')
-            setFeedback(`已创建并切换到 ${name}`)
+            if (!res.success) throw new Error(res.error ?? t('git.branch.createFailed'))
+            setFeedback(t('git.branch.createdAndSwitched', { name }))
           }}
           onClose={() => setCreating(false)}
         />
@@ -416,20 +418,20 @@ export function GitBranchBar({ position = 'bottom' }: GitBranchBarProps): JSX.El
 
       {creatingWorktree ? (
         <PromptDialog
-          title="新建并行工作树"
+          title={t('git.branch.createWorktreeDialogTitle')}
           className="git-dialog"
           width={480}
-          label="新分支名（将在兄弟 .worktrees/ 目录创建独立工作树并自动切换）"
+          label={t('git.branch.createWorktreeLabel')}
           initialValue={keyword.trim()}
-          confirmLabel="创建并切换"
+          confirmLabel={t('git.branch.createAndCheckout')}
           onConfirm={async (name) => {
             const trimmed = name.trim()
-            if (!trimmed) throw new Error('请输入新分支名称')
+            if (!trimmed) throw new Error(t('git.branch.enterBranchName'))
             const res = await gitWorktreeAdd(s.cwd, { branch: trimmed, createBranch: true })
-            if (!res.success || !res.path) throw new Error(res.error ?? '创建并行工作树失败')
+            if (!res.success || !res.path) throw new Error(res.error ?? t('git.branch.createWorktreeFailed'))
             rememberSessionWorkspace(getEngineStorageKey(), res.path)
             await openFolderAt(res.path)
-            setFeedback(`已创建并切换到工作树 ${trimmed}`)
+            setFeedback(t('git.branch.createdWorktree', { name: trimmed }))
           }}
           onClose={() => setCreatingWorktree(false)}
         />

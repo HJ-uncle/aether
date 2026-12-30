@@ -19,6 +19,7 @@ import { getWorkspaceState } from '../workspace/workspace-store'
 import { activateDocument } from './editor-activation'
 import { fileIdentity } from './file-identity'
 import { workspaceConnectionKey } from '../workspace/connection'
+import { t } from '../i18n'
 
 export interface OpenDocument {
   path: string
@@ -243,7 +244,7 @@ export function getDocument(filePath: string): OpenDocument | undefined {
 
 export function assertDocumentConnection(doc: OpenDocument): void {
   if (doc.sessionFileTarget) assertSessionFileTarget(doc.sessionFileTarget)
-  else if (doc.workspaceKey !== workspaceConnectionKey()) throw new Error('工作区连接或会话已经切换，请关闭旧文档后重新打开。')
+  else if (doc.workspaceKey !== workspaceConnectionKey()) throw new Error(t('core.editorStore.workspaceSwitched'))
 }
 
 export function isDocumentConnectionCurrent(doc: OpenDocument): boolean {
@@ -275,7 +276,7 @@ export async function openFile(
   const existingDoc = state.docs.get(filePath)
   if (existingDoc) {
     assertDocumentConnection(existingDoc)
-    if ((sessionFileTarget?.key ?? workspaceConnectionKey()) !== existingDoc.workspaceKey) throw new Error('此文件已由其他工作区会话打开，请关闭旧文档后重试。')
+    if ((sessionFileTarget?.key ?? workspaceConnectionKey()) !== existingDoc.workspaceKey) throw new Error(t('core.editorStore.openedByOtherSession'))
     requestReveal(filePath, line, column, length)
     return
   }
@@ -378,7 +379,7 @@ export async function reopenLastClosedFile(): Promise<boolean> {
       const filePath = closed.path
       await openFile(filePath, undefined, undefined, undefined, closed.target)
       const reopened = getDocument(filePath)
-      if (!reopened || reopened.error) throw new Error(reopened?.error ?? '文件已关闭')
+      if (!reopened || reopened.error) throw new Error(reopened?.error ?? t('core.editorStore.fileClosed'))
       assertDocumentConnection(reopened)
       // 重开的文件要切到前台并激活（Ctrl+Shift+T）。
       // 只打开不激活的话它只是后台标签，文档槽不会渲染 Monaco，
@@ -420,11 +421,11 @@ export function saveDocument(filePath: string): Promise<void> {
 }
 
 async function saveDocumentNow(filePath: string, identity: DocumentIdentity | undefined): Promise<void> {
-  if (identity && !sameDocument(filePath, identity, false)) throw new Error('文件已关闭或路径已更改，本次保存已取消。')
+  if (identity && !sameDocument(filePath, identity, false)) throw new Error(t('core.editorStore.saveCancelled'))
   const doc = state.docs.get(filePath)
   if (!doc || doc.isBinary || doc.loading) return
   assertDocumentConnection(doc)
-  if (doc.truncated) throw new Error('当前只载入文件的部分内容，已阻止覆盖保存。请使用完整文件编辑器处理。')
+  if (doc.truncated) throw new Error(t('core.editorStore.partialContentBlocked'))
 
   setState({ saving: new Set(state.saving).add(filePath) })
 
@@ -432,10 +433,10 @@ async function saveDocumentNow(filePath: string, identity: DocumentIdentity | un
     // Another workbench or the AI may have edited this file since it was opened.
     // Preserve the user's buffer instead of silently overwriting newer disk contents.
     const disk = await readFile(filePath, doc.sessionFileTarget)
-    if (!sameDocument(filePath, identity, false)) throw new Error('文件已关闭或路径已更改，本次保存已取消。')
+    if (!sameDocument(filePath, identity, false)) throw new Error(t('core.editorStore.saveCancelled'))
     assertDocumentConnection(doc)
     if (disk.truncated || disk.isBinary || (disk.content !== doc.savedContent && disk.content !== doc.content)) {
-      throw new Error('文件已在其他编辑器或工具中修改，未覆盖磁盘内容。请先保留当前修改并重新加载文件。')
+      throw new Error(t('core.editorStore.externalConflict'))
     }
     await writeFile(filePath, doc.content, doc.sessionFileTarget)
     assertDocumentConnection(doc)
@@ -536,11 +537,11 @@ export async function reloadDocumentFromDisk(filePath: string): Promise<void> {
   if (!doc) return
   assertDocumentConnection(doc)
   const identity = getDocumentIdentity(doc.path)
-  if (state.saving.has(doc.path)) throw new Error('文件正在保存，请保存完成后重试。')
+  if (state.saving.has(doc.path)) throw new Error(t('core.editorStore.fileSaving'))
   const file = await readFile(doc.path, doc.sessionFileTarget)
   assertDocumentConnection(doc)
   const latest = getDocument(doc.path)
-  if (!latest || !sameDocument(doc.path, identity) || latest.content !== doc.content || latest.savedContent !== doc.savedContent || state.saving.has(doc.path)) throw new Error('读取期间文档已修改或重新打开，请重新选择要保留的版本。')
+  if (!latest || !sameDocument(doc.path, identity) || latest.content !== doc.content || latest.savedContent !== doc.savedContent || state.saving.has(doc.path)) throw new Error(t('core.editorStore.changedDuringRead'))
   const docs = new Map(state.docs)
   docs.set(doc.path, { ...latest, content: file.content, savedContent: file.content,
     isBinary: file.isBinary, base64: file.base64 ?? null,

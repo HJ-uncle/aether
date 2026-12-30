@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 export interface WorkbenchOwner {
   source: number
   sessionId: string | null
@@ -13,5 +14,5 @@ export function isWorkbenchOwnerCurrent(owner: WorkbenchOwner, latest: Workbench
 
 export function deferredSessionPreview(path: string): Record<string, unknown> {
   return { path, opened: true, foreground: false, readStatus: 'not-confirmed', renderStatus: 'deferred-until-visible', visualVerification: false,
-    message: '已在所属任务保留预览入口；该任务在后台，切回后才读取并显示文件，尚未确认内容或版式。' }
+    message: t('core.workbench.backgroundPreviewQueued') }
 }

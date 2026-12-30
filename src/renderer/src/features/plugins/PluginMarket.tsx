@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type JSX } from 'react'
+import { useT } from '@renderer/core/i18n'
 import {
   listPluginMarketCatalogue,
   previewMarketPlugin,
@@ -25,6 +26,7 @@ export function PluginMarket({
   onBusyChange: (busy: boolean) => void
   onPreviewReady: (job: PluginImport) => void
 }): JSX.Element {
+  const t = useT()
   const [catalogue, setCatalogue] = useState<PluginMarketCatalogue | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -74,15 +76,15 @@ export function PluginMarket({
     const name = newSourceName.trim()
     const url = newSourceUrl.trim()
     if (!id || !name || !url) {
-      setError('请完整填写插件源 ID、名称与 index.json 地址。')
+      setError(t('plugins.market.error.sourceFieldsRequired'))
       return
     }
     if (!/^[a-z0-9][a-z0-9-]{0,47}$/.test(id)) {
-      setError('插件源 ID 只能包含小写字母、数字与连字符。')
+      setError(t('plugins.market.error.invalidSourceId'))
       return
     }
     if (sourceDrafts.some(s => s.id === id)) {
-      setError('插件源 ID 已存在。')
+      setError(t('plugins.market.error.duplicateSourceId'))
       return
     }
     setError('')
@@ -117,29 +119,29 @@ export function PluginMarket({
       <div className="work-plugins__toolbar">
         <input
           className="ui-input work-plugins__search"
-          placeholder="搜索发现市场中的插件、标签…"
+          placeholder={t('plugins.market.searchPlaceholder')}
           value={query}
           onChange={e => setQuery(e.target.value)}
         />
         <button type="button" className="btn btn--ghost" disabled={busy || loading} onClick={() => { void load(true) }}>
-          <Icon name="refresh" size={15} />刷新索引
+          <Icon name="refresh" size={15} />{t('plugins.market.refreshIndex')}
         </button>
         <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => setManagingSources(v => !v)}>
-          {managingSources ? '收起插件源' : '管理插件源'}
+          {t(managingSources ? 'plugins.market.hideSources' : 'plugins.market.manageSources')}
         </button>
       </div>
 
       {error ? <InlineNotice className="work-plugins__feedback is-error" tone="error" onDismiss={() => setError('')}>{error}</InlineNotice> : null}
       {(catalogue?.errors ?? []).map(err => (
         <InlineNotice key={err.sourceId} className="work-plugins__feedback is-error" tone="error">
-          插件源「{err.sourceName}」拉取失败：{err.message}
+          {t('plugins.market.sourceFetchFailed', { name: err.sourceName, message: err.message })}
         </InlineNotice>
       ))}
 
       {managingSources ? (
         <div className="work-plugins__surface work-plugins__market-sources">
-          <h3>静态插件源配置（index.json）</h3>
-          <p className="work-plugins__note">支持官方或企业内网静态托管的 HTTPS <code>index.json</code> 地址（或本机离线索引路径）；安装仍会执行完整的权限审查与同源/异源校验。</p>
+          <h3>{t('plugins.market.sourcesTitle')}</h3>
+          <p className="work-plugins__note">{t('plugins.market.sourcesNoteBefore')}<code>index.json</code>{t('plugins.market.sourcesNoteAfter')}</p>
           {sourceDrafts.length ? (
             <ul className="work-plugins__source-list">
               {sourceDrafts.map(src => (
@@ -154,32 +156,32 @@ export function PluginMarket({
                     <code>{src.id}</code>
                   </label>
                   <span className="work-plugins__source-url" title={src.url}>{src.url}</span>
-                  <button type="button" className="btn btn--ghost" onClick={() => setSourceDrafts(prev => prev.filter(item => item.id !== src.id))}>移除</button>
+                  <button type="button" className="btn btn--ghost" onClick={() => setSourceDrafts(prev => prev.filter(item => item.id !== src.id))}>{t('plugins.market.removeSource')}</button>
                 </li>
               ))}
             </ul>
-          ) : <p className="work-plugins__note">尚未添加插件源。</p>}
+          ) : <p className="work-plugins__note">{t('plugins.market.noSources')}</p>}
 
           <div className="work-plugins__source-add">
-            <input className="ui-input" placeholder="源 ID（如 corp-hub）" value={newSourceId} onChange={e => setNewSourceId(e.target.value)} />
-            <input className="ui-input" placeholder="显示名称" value={newSourceName} onChange={e => setNewSourceName(e.target.value)} />
+            <input className="ui-input" placeholder={t('plugins.market.sourceIdPlaceholder')} value={newSourceId} onChange={e => setNewSourceId(e.target.value)} />
+            <input className="ui-input" placeholder={t('plugins.market.sourceNamePlaceholder')} value={newSourceName} onChange={e => setNewSourceName(e.target.value)} />
             <input className="ui-input" placeholder="https://example.com/plugins/index.json" value={newSourceUrl} onChange={e => setNewSourceUrl(e.target.value)} />
-            <button type="button" className="btn" onClick={handleAddSource}>添加</button>
+            <button type="button" className="btn" onClick={handleAddSource}>{t('plugins.market.addSource')}</button>
           </div>
           <div className="work-plugins__actions">
-            <button type="button" className="btn btn--primary" disabled={busy} onClick={() => { void handleSaveSources() }}>保存并刷新</button>
+            <button type="button" className="btn btn--primary" disabled={busy} onClick={() => { void handleSaveSources() }}>{t('plugins.market.saveAndRefresh')}</button>
           </div>
         </div>
       ) : null}
 
       {loading && !catalogue ? (
-        <p className="work-plugins__empty" role="status">正在加载插件发现目录…</p>
+        <p className="work-plugins__empty" role="status">{t('plugins.market.loading')}</p>
       ) : !catalogue?.sources.length ? (
         <div className="work-plugins__surface work-plugins__market-empty">
-          <p>尚未配置插件源。点击上方「管理插件源」添加官方或团队内网的静态 <code>index.json</code> 地址即可一键发现与更新插件。</p>
+          <p>{t('plugins.market.emptySourcesBefore')}<code>index.json</code>{t('plugins.market.emptySourcesAfter')}</p>
         </div>
       ) : !items.length ? (
-        <p className="work-plugins__empty">没有匹配的发现市场插件。</p>
+        <p className="work-plugins__empty">{t('plugins.market.emptyResults')}</p>
       ) : (
         <div className="work-plugins__grid">
           {items.map(item => (
@@ -187,11 +189,11 @@ export function PluginMarket({
               <div className="work-plugins__card-head">
                 <div>
                   <h3>{item.name}</h3>
-                  <span className="work-plugins__meta">v{item.version} · {item.sourceName}{item.uiKind === 'native' ? ' · 原生界面' : ''}</span>
+                  <span className="work-plugins__meta">v{item.version} · {item.sourceName}{item.uiKind === 'native' ? t('plugins.market.nativeUiSuffix') : ''}</span>
                 </div>
-                {item.status === 'update_available' ? <span className="work-plugins__badge is-warn">可更新 (v{item.installedVersion})</span> : null}
-                {item.status === 'installed' ? <span className="work-plugins__badge">已安装</span> : null}
-                {item.status === 'incompatible' ? <span className="work-plugins__badge is-error">版本不兼容</span> : null}
+                {item.status === 'update_available' ? <span className="work-plugins__badge is-warn">{t('plugins.market.badge.updateAvailable', { version: String(item.installedVersion ?? '') })}</span> : null}
+                {item.status === 'installed' ? <span className="work-plugins__badge">{t('plugins.market.badge.installed')}</span> : null}
+                {item.status === 'incompatible' ? <span className="work-plugins__badge is-error">{t('plugins.market.badge.incompatible')}</span> : null}
               </div>
               <p className="work-plugins__desc">{item.description}</p>
               {item.incompatibilityReason ? <p className="work-plugins__note is-error">{item.incompatibilityReason}</p> : null}
@@ -204,13 +206,13 @@ export function PluginMarket({
               ) : null}
               <div className="work-plugins__card-actions">
                 {item.status === 'incompatible' ? (
-                  <button type="button" className="btn" disabled>需升级 Aether</button>
+                  <button type="button" className="btn" disabled>{t('plugins.market.action.upgradeRequired')}</button>
                 ) : item.status === 'update_available' ? (
-                  <button type="button" className="btn btn--primary" disabled={busy} onClick={() => { void handleInstallOrUpdate(item) }}>一键更新</button>
+                  <button type="button" className="btn btn--primary" disabled={busy} onClick={() => { void handleInstallOrUpdate(item) }}>{t('plugins.market.action.update')}</button>
                 ) : item.status === 'installed' ? (
-                  <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => { void handleInstallOrUpdate(item) }}>重新安装</button>
+                  <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => { void handleInstallOrUpdate(item) }}>{t('plugins.market.action.reinstall')}</button>
                 ) : (
-                  <button type="button" className="btn btn--primary" disabled={busy} onClick={() => { void handleInstallOrUpdate(item) }}>安装</button>
+                  <button type="button" className="btn btn--primary" disabled={busy} onClick={() => { void handleInstallOrUpdate(item) }}>{t('plugins.market.action.install')}</button>
                 )}
               </div>
             </article>

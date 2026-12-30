@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
+import { useT } from '@renderer/core/i18n'
 import { getEngineSource } from '@renderer/core/engine/source'
 import { listPluginCapabilities, type PluginCapability } from '@renderer/core/engine/plugin-permissions'
 import { grantedDevelopmentPermissions, requestedDevelopmentPermissions, setDevelopmentPermission, type PluginDevelopmentPermissionSession } from '@renderer/core/engine/plugin-development-permissions'
@@ -16,6 +17,7 @@ export function PluginDevelopmentPermissions({ session, onChanged, ready = true,
   ready?: boolean
   onBusyChange?: (busy: boolean) => void
 }): JSX.Element {
+  const t = useT()
   const source = getEngineSource(), identity = `${source}:${session.devSessionId}:${session.revision}:${session.hash}`
   const mounted = useRef(true), active = useRef(identity), operation = useRef(0), running = useRef(false)
   active.current = identity
@@ -42,17 +44,17 @@ export function PluginDevelopmentPermissions({ session, onChanged, ready = true,
     const valid = (): boolean => current() && active.current === expectedIdentity && operation.current === ticket
     void setDevelopmentPermission(session, capability, enabled).then(value => {
       if (!valid()) return
-      onChanged(value); toast.success('开发权限已更新。')
+      onChanged(value); toast.success(t('plugins.devPermissions.toast.updated'))
     }).catch(cause => { if (valid()) setError(cause instanceof Error ? cause.message : String(cause)) })
       .finally(() => { if (valid()) { running.current = false; setBusy(false); onBusyChange?.(false) } })
   }
-  return <section className="plugin-permissions" aria-label="开发模式权限" aria-busy={loading || busy || agentToolsBusy}>
-    <header className="plugin-permissions__heading"><div><h2>开发权限</h2><p>同一工程刷新后保留已有授权，新申请的能力默认关闭。</p></div><button type="button" className="btn btn--icon btn--ghost" aria-label="刷新开发权限目录" title="刷新开发权限目录" disabled={loading || busy || agentToolsBusy || !ready} onClick={() => { void load() }}><Icon name="refresh" size={16} /></button></header>
+  return <section className="plugin-permissions" aria-label={t('plugins.devPermissions.aria')} aria-busy={loading || busy || agentToolsBusy}>
+    <header className="plugin-permissions__heading"><div><h2>{t('plugins.devPermissions.title')}</h2><p>{t('plugins.devPermissions.subtitle')}</p></div><button type="button" className="btn btn--icon btn--ghost" aria-label={t('plugins.devPermissions.refreshAria')} title={t('plugins.devPermissions.refreshAria')} disabled={loading || busy || agentToolsBusy || !ready} onClick={() => { void load() }}><Icon name="refresh" size={16} /></button></header>
     {error ? <InlineNotice className="plugin-permissions__feedback is-error" tone="error" onDismiss={() => setError('')}>{error}</InlineNotice> : null}
-    {!ready ? <p className="plugin-permissions__empty" role="status">连接引擎后可调整开发权限。</p> : loading ? <p className="plugin-permissions__empty" role="status">正在读取权限…</p> : !loaded ? null : !requested.length ? <p className="plugin-permissions__empty">此工程未申请平台权限。</p> : <ul className="plugin-permissions__list">
+    {!ready ? <p className="plugin-permissions__empty" role="status">{t('plugins.devPermissions.needEngine')}</p> : loading ? <p className="plugin-permissions__empty" role="status">{t('plugins.common.loadingPermissions')}</p> : !loaded ? null : !requested.length ? <p className="plugin-permissions__empty">{t('plugins.devPermissions.empty')}</p> : <ul className="plugin-permissions__list">
       {requested.map(id => {
         const capability = capabilities.find(item => item.id === id)
-        return <li key={id}><div className="plugin-permissions__copy"><strong>{capability?.title ?? id}</strong><span>{capability?.description ?? '当前引擎不支持此权限。'}</span>{capability?.available === false ? <small>当前引擎尚未开放此接口。</small> : null}</div>{capability ? <Toggle label={`开发模式允许${capability.title}`} checked={grants.has(id)} disabled={busy || agentToolsBusy || !ready || capability.available === false && !grants.has(id)} onChange={enabled => change(id, enabled)} /> : null}</li>
+        return <li key={id}><div className="plugin-permissions__copy"><strong>{capability?.title ?? id}</strong><span>{capability?.description ?? t('plugins.common.capabilityUnsupported')}</span>{capability?.available === false ? <small>{t('plugins.common.capabilityUnavailable')}</small> : null}</div>{capability ? <Toggle label={t('plugins.devPermissions.toggleAria', { title: capability.title })} checked={grants.has(id)} disabled={busy || agentToolsBusy || !ready || capability.available === false && !grants.has(id)} onChange={enabled => change(id, enabled)} /> : null}</li>
       })}
     </ul>}
     <PluginAgentTools key={session.devSessionId} development={session} disabled={loading || busy || !loaded || !ready} onUpdated={onChanged} onBusyChange={value => { setAgentToolsBusy(value); onBusyChange?.(value) }} />

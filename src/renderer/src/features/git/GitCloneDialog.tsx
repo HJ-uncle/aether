@@ -14,6 +14,7 @@ import {
   runCloneFlow,
   useGitCloneFlow
 } from '@renderer/core/git/git-clone-flow'
+import { useT } from '@renderer/core/i18n'
 
 /** 容忍直接粘贴整条 `git clone <url>` 命令并自动清洗前缀 */
 function cleanUrl(raw: string): string {
@@ -25,6 +26,7 @@ const URL_SHAPE =
   /^(?:(?:https?|ssh|git|file):\/\/|git@)[^\s]+$|^[A-Za-z]:[\\/][^\s]+$|^[\\/][^\s]+$/
 
 export function GitCloneDialog(): JSX.Element | null {
+  const t = useT()
   const { dialogVisible, stage } = useGitCloneFlow()
   const [url, setUrl] = useState('')
   const [validationError, setValidationError] = useState('')
@@ -45,11 +47,11 @@ export function GitCloneDialog(): JSX.Element | null {
   const handleConfirm = async (): Promise<void> => {
     if (busy || stage !== 'idle') return
     if (!cleaned) {
-      setValidationError('请输入仓库地址')
+      setValidationError(t('git.clone.urlRequired'))
       return
     }
     if (!URL_SHAPE.test(cleaned)) {
-      setValidationError('请输入有效的仓库地址，例如 https://github.com/user/repo.git')
+      setValidationError(t('git.clone.urlInvalid'))
       return
     }
     setBusy(true)
@@ -66,14 +68,14 @@ export function GitCloneDialog(): JSX.Element | null {
     <Dialog
       open={dialogVisible}
       closeDisabled={busy || stage !== 'idle'}
-      title="克隆仓库"
+      title={t('git.clone.title')}
       className="git-dialog git-clone-dialog"
       width={440}
       onClose={close}
       footer={
         <>
           <button type="button" className="btn" disabled={busy || stage !== 'idle'} onClick={close}>
-            取消
+            {t('git.common.cancel')}
           </button>
           <button
             type="button"
@@ -81,16 +83,16 @@ export function GitCloneDialog(): JSX.Element | null {
             disabled={!canSubmit}
             onClick={() => void handleConfirm()}
           >
-            克隆
+            {t('git.clone.action')}
           </button>
         </>
       }
     >
       <div id={hintId} className="git-clone__hint">
-        粘贴仓库地址，或整条 <code>git clone &lt;url&gt;</code> 命令，克隆完成后可选择打开该仓库。
+        {t('git.clone.hintBefore')} <code>git clone &lt;url&gt;</code> {t('git.clone.hintAfter')}
       </div>
       <label className="field">
-        <span className="field__label">仓库地址</span>
+        <span className="field__label">{t('git.clone.urlLabel')}</span>
         <input
           type="text"
           autoComplete="off"

@@ -2,6 +2,7 @@ import { Component, useCallback, useEffect, useMemo, useRef, useState, type Erro
 import { createPortal } from 'react-dom'
 import { useApp } from '@renderer/core/app-context'
 import { writeClipboardText } from '@renderer/core/clipboard'
+import { t, useT } from '@renderer/core/i18n'
 import { toast } from '@renderer/core/toast'
 import { pickFolder } from '@renderer/core/workspace/fs-client'
 import { Icon } from '@renderer/ui/icons'
@@ -40,39 +41,41 @@ import {
 } from './peer-mesh-client'
 import './peer-mesh-drawer.css'
 
-const TRUST_LEVEL_OPTIONS: SelectOption[] = [
-  {
-    value: 'dispatch',
-    label: '同步会话 + 允许接管引擎',
-    description: '允许拉取/推送会话与项目文件，并支持一键接管本机引擎。'
-  },
-  {
-    value: 'sync',
-    label: '仅同步会话',
-    description: '仅允许拉取或推送对话与项目文件，不可接管本机引擎。'
-  }
-]
-
-const TRUST_SHORT_LABEL: Record<PeerTrustLevel, string> = {
-  view: '仅查看',
-  sync: '仅同步会话',
-  dispatch: '可同步并接管'
+function getTrustLevelOptions(translate: typeof t): SelectOption[] {
+  return [
+    {
+      value: 'dispatch',
+      label: translate('mesh.trust.dispatch.label'),
+      description: translate('mesh.trust.dispatch.description')
+    },
+    {
+      value: 'sync',
+      label: translate('mesh.trust.sync.label'),
+      description: translate('mesh.trust.sync.description')
+    }
+  ]
 }
 
-const DIFF_STATUS_LABEL: Record<CatalogDiffEntry['status'], string> = {
-  'remote-only': '仅对端',
-  'local-only': '仅本机',
-  'in-sync': '已同步',
-  'remote-ahead': '对端较新',
-  'local-ahead': '本机较新',
-  diverged: '存在分叉'
+const TRUST_SHORT_LABEL_KEY: Record<PeerTrustLevel, string> = {
+  view: 'mesh.trust.short.view',
+  sync: 'mesh.trust.short.sync',
+  dispatch: 'mesh.trust.short.dispatch'
 }
 
-const AFFINITY_LABEL: Record<CatalogDiffEntry['workspaceAffinity'], string> = {
-  'local-direct-ref': '本机目录命中',
-  'same-git-remote': '同 Git 仓库可增量',
-  'needs-copy': '需同步工作区',
-  'scratch-only': '仅对话区'
+const DIFF_STATUS_LABEL_KEY: Record<CatalogDiffEntry['status'], string> = {
+  'remote-only': 'mesh.diff.status.remoteOnly',
+  'local-only': 'mesh.diff.status.localOnly',
+  'in-sync': 'mesh.diff.status.inSync',
+  'remote-ahead': 'mesh.diff.status.remoteAhead',
+  'local-ahead': 'mesh.diff.status.localAhead',
+  diverged: 'mesh.diff.status.diverged'
+}
+
+const AFFINITY_LABEL_KEY: Record<CatalogDiffEntry['workspaceAffinity'], string> = {
+  'local-direct-ref': 'mesh.affinity.localDirectRef',
+  'same-git-remote': 'mesh.affinity.sameGitRemote',
+  'needs-copy': 'mesh.affinity.needsCopy',
+  'scratch-only': 'mesh.affinity.scratchOnly'
 }
 
 function resolveActivePairingTicket(s: PeerMeshStatus | null | undefined): PairingTicket | null {
@@ -91,14 +94,16 @@ function resolveActivePairingTicket(s: PeerMeshStatus | null | undefined): Pairi
   return null
 }
 
-function formatPeerDiffError(diff: CatalogDiffSummary): string {
+function formatPeerDiffError(diff: CatalogDiffSummary, translate: typeof t): string {
   if (diff.peerErrorCode === 'UNAUTHORIZED') {
-    return `身份验证未通过：对方可能已解除配对，或两台设备系统时间相差超过 2 分钟。${diff.peerError ? `（${diff.peerError}）` : ''}`
+    return diff.peerError
+      ? translate('mesh.error.unauthorizedDetail', { detail: diff.peerError })
+      : translate('mesh.error.unauthorized')
   }
   if (diff.peerErrorCode === 'FORBIDDEN_TRUST_LEVEL') {
-    return diff.peerError || '权限不足：对方未授予查看会话目录的权限。'
+    return diff.peerError || translate('mesh.error.forbidden')
   }
-  return diff.peerError || '设备当前离线或无法连接，点击右上角刷新重试。'
+  return diff.peerError || translate('mesh.error.offline')
 }
 
 class PeerMeshErrorBoundary extends Component<
@@ -119,20 +124,20 @@ class PeerMeshErrorBoundary extends Component<
     if (this.state.error) {
       return (
         <div className="peer-mesh-backdrop" onClick={this.props.onClose}>
-          <div className="peer-mesh-drawer" role="dialog" aria-label="局域网设备协同" onClick={e => e.stopPropagation()}>
+          <div className="peer-mesh-drawer" role="dialog" aria-label={t('mesh.common.dialogAria')} onClick={e => e.stopPropagation()}>
             <div className="peer-mesh-header">
               <div className="peer-mesh-header__title">
                 <Icon name="globe" size={16} />
-                <span>设备协同</span>
+                <span>{t('mesh.common.title')}</span>
               </div>
-              <button type="button" className="peer-mesh-btn peer-mesh-btn--ghost" aria-label="关闭" onClick={this.props.onClose}>
+              <button type="button" className="peer-mesh-btn peer-mesh-btn--ghost" aria-label={t('mesh.common.close')} onClick={this.props.onClose}>
                 <Icon name="close" size={15} />
               </button>
             </div>
             <div className="peer-mesh-off">
-              <div style={{ fontSize: 15, fontWeight: 600 }}>设备协同面板加载遇到异常</div>
+              <div style={{ fontSize: 15, fontWeight: 600 }}>{t('mesh.error.boundaryTitle')}</div>
               <div style={{ maxWidth: 460, fontSize: 13, color: 'var(--fg-muted)', lineHeight: 1.6 }}>
-                {this.state.error.message || '请确认已重启应用加载最新内嵌引擎后重试。'}
+                {this.state.error.message || t('mesh.error.boundaryFallback')}
               </div>
               <div style={{ display: 'flex', gap: 8 }}>
                 <button
@@ -140,10 +145,10 @@ class PeerMeshErrorBoundary extends Component<
                   className="peer-mesh-btn peer-mesh-btn--primary"
                   onClick={() => this.setState({ error: null })}
                 >
-                  重试
+                  {t('mesh.common.retry')}
                 </button>
                 <button type="button" className="peer-mesh-btn" onClick={this.props.onClose}>
-                  关闭
+                  {t('mesh.common.close')}
                 </button>
               </div>
             </div>
@@ -160,6 +165,7 @@ export function PeerMeshDrawer({
 }: {
   onOpenSession: (sessionId: string) => void
 }): JSX.Element | null {
+  const tr = useT()
   const { engine, userSettings, refreshSettings } = useApp()
   const activeMeshPeer = engine.snapshot.mode === 'remote' ? (engine.snapshot.meshPeer ?? null) : null
 
@@ -208,7 +214,7 @@ export function PeerMeshDrawer({
     try {
       const [s, peers] = await Promise.all([getPeerMeshStatus(), listMeshPeers()])
       if (!s || typeof s !== 'object') {
-        throw new Error('引擎未返回有效的设备协同状态')
+        throw new Error(tr('mesh.error.invalidStatus'))
       }
       const nextTrusted = Array.isArray(peers?.trusted) ? peers.trusted : []
       const nextDiscovered = Array.isArray(peers?.discovered) ? peers.discovered : []
@@ -223,7 +229,7 @@ export function PeerMeshDrawer({
         return nextTrusted[0]?.nodeId ?? null
       })
     } catch (error) {
-      toast.error(`读取设备协同状态失败：${error instanceof Error ? error.message : String(error)}`)
+      toast.error(tr('mesh.error.loadStatusFailed', { error: error instanceof Error ? error.message : String(error) }))
     } finally {
       setLoading(false)
     }
@@ -249,7 +255,7 @@ export function PeerMeshDrawer({
       } else {
         setDiff(null)
         const err = diffSettled.reason
-        toast.error(`拉取设备会话目录失败：${err instanceof Error ? err.message : String(err)}`)
+        toast.error(tr('mesh.error.loadDiffFailed', { error: err instanceof Error ? err.message : String(err) }))
       }
     } finally {
       setDiffLoading(false)
@@ -296,17 +302,17 @@ export function PeerMeshDrawer({
         setDiscovered(event.discovered)
       }
       if (event.kind === 'peer_paired' && event.role === 'responder') {
-        const label = event.peerDisplayName || event.peer?.displayName || '新设备'
-        toast.success(`「${label}」已连接到本机`)
+        const label = event.peerDisplayName || event.peer?.displayName || tr('mesh.common.defaultNewPeer')
+        toast.success(tr('mesh.toast.peerConnected', { name: label }))
         if (event.peerNodeId && selectedPeerIdRef.current === event.peerNodeId) {
           void loadPeerDiff(event.peerNodeId)
         }
       } else if (event.kind === 'peer_removed' && event.reason === 'removed_by_peer') {
-        const label = event.peerDisplayName || '对端设备'
-        toast.info(`「${label}」已断开与本机的连接`)
+        const label = event.peerDisplayName || tr('mesh.common.defaultPeer')
+        toast.info(tr('mesh.toast.peerDisconnected', { name: label }))
       } else if (event.kind === 'session_synced' && event.direction === 'push') {
-        const label = event.peerDisplayName || '对端设备'
-        toast.info(`收到来自「${label}」的会话同步`)
+        const label = event.peerDisplayName || tr('mesh.common.defaultPeer')
+        toast.info(tr('mesh.toast.sessionSyncReceived', { name: label }))
         if (event.peerNodeId && selectedPeerIdRef.current === event.peerNodeId) {
           void loadPeerDiff(event.peerNodeId)
         }
@@ -386,14 +392,14 @@ export function PeerMeshDrawer({
         const nextTicket = await openPeerPairing('dispatch')
         setTicket(nextTicket)
         setNowTick(Date.now())
-        toast.success(`已开启本机共享，一次性配对码：${nextTicket.code}`)
+        toast.success(tr('mesh.toast.hostEnabled', { code: nextTicket.code }))
       } else {
         setTicket(null)
-        toast.success('已开启连接模式，正在搜索同一局域网内的共享主机')
+        toast.success(tr('mesh.toast.clientEnabled'))
       }
       await refreshState()
     } catch (error) {
-      toast.error(`开启设备协同失败：${error instanceof Error ? error.message : String(error)}`)
+      toast.error(tr('mesh.toast.enableFailed', { error: error instanceof Error ? error.message : String(error) }))
     } finally {
       setSavingConfig(false)
     }
@@ -408,13 +414,13 @@ export function PeerMeshDrawer({
       setDraftRole(role)
       if (role === 'client') {
         setTicket(null)
-        toast.info('已切换为「连接主机」模式（不再对外开放配对）')
+        toast.info(tr('mesh.toast.switchedToClient'))
       } else {
-        toast.info('已切换为「共享本机（主机）」模式')
+        toast.info(tr('mesh.toast.switchedToHost'))
       }
       await refreshState()
     } catch (error) {
-      toast.error(`切换角色失败：${error instanceof Error ? error.message : String(error)}`)
+      toast.error(tr('mesh.toast.switchRoleFailed', { error: error instanceof Error ? error.message : String(error) }))
     } finally {
       setSavingConfig(false)
     }
@@ -426,10 +432,10 @@ export function PeerMeshDrawer({
       const next = await configurePeerMesh({ enabled: false })
       setStatus(next)
       setTicket(null)
-      toast.success('已关闭设备协同（零后台监听）')
+      toast.success(tr('mesh.toast.disabled'))
       await refreshState()
     } catch (error) {
-      toast.error(`关闭设备协同失败：${error instanceof Error ? error.message : String(error)}`)
+      toast.error(tr('mesh.toast.disableFailed', { error: error instanceof Error ? error.message : String(error) }))
     } finally {
       setSavingConfig(false)
     }
@@ -440,9 +446,9 @@ export function PeerMeshDrawer({
       const next = await openPeerPairing('dispatch')
       setTicket(next)
       setNowTick(Date.now())
-      toast.success(`一次性配对码已生成：${next.code}（120 秒有效）`)
+      toast.success(tr('mesh.toast.pairingCodeGenerated', { code: next.code }))
     } catch (error) {
-      toast.error(`生成配对码失败：${error instanceof Error ? error.message : String(error)}`)
+      toast.error(tr('mesh.toast.pairingCodeFailed', { error: error instanceof Error ? error.message : String(error) }))
     }
   }
 
@@ -454,7 +460,7 @@ export function PeerMeshDrawer({
   const handlePairSubmit = async () => {
     const raw = pairEndpoint.trim()
     if (!raw) {
-      toast.info('请先点击上方发现的主机，或粘贴 aether://pair?... 配对链接')
+      toast.info(tr('mesh.toast.pairInputRequired'))
       return
     }
     setPairingBusy(true)
@@ -462,13 +468,13 @@ export function PeerMeshDrawer({
       const peer = raw.toLowerCase().startsWith('aether://pair')
         ? await pairWithPeer({ pairUrl: raw, trustLevel: 'dispatch' })
         : await pairWithPeer({ endpoint: raw, code: pairCode.trim(), trustLevel: 'dispatch' })
-      toast.success(`已连接到主机「${peer.displayName}」`)
+      toast.success(tr('mesh.toast.pairedWithHost', { name: peer.displayName }))
       setPairEndpoint('')
       setPairCode('')
       await refreshState()
       setSelectedPeerId(peer.nodeId)
     } catch (error) {
-      toast.error(`连接失败：${error instanceof Error ? error.message : String(error)}`)
+      toast.error(tr('mesh.toast.pairFailed', { error: error instanceof Error ? error.message : String(error) }))
     } finally {
       setPairingBusy(false)
     }
@@ -477,7 +483,7 @@ export function PeerMeshDrawer({
   const handleTakeoverEngine = async (peer: TrustedPeerRecord) => {
     if (switchingPeerId) return
     if (!peer.endpoints || peer.endpoints.length === 0) {
-      toast.error('该主机暂无可用网络地址，请先刷新设备状态。')
+      toast.error(tr('mesh.toast.noHostEndpoint'))
       return
     }
     setSwitchingPeerId(peer.nodeId)
@@ -488,12 +494,12 @@ export function PeerMeshDrawer({
         endpoints: peer.endpoints
       })
       if (result.phase === 'error') {
-        throw new Error(result.error || '无法通过协同桥接接管主机引擎')
+        throw new Error(result.error || tr('mesh.toast.takeoverBridgeFailed'))
       }
-      toast.success(`已一键切换为「${peer.displayName}」的引擎`)
+      toast.success(tr('mesh.toast.takeoverSuccess', { name: peer.displayName }))
       setOpen(false)
     } catch (err) {
-      toast.error(`接管主机引擎失败：${err instanceof Error ? err.message : String(err)}`)
+      toast.error(tr('mesh.toast.takeoverFailed', { error: err instanceof Error ? err.message : String(err) }))
     } finally {
       setSwitchingPeerId(null)
     }
@@ -511,12 +517,12 @@ export function PeerMeshDrawer({
       })
       await refreshSettings()
       if (result.phase === 'error') {
-        throw new Error(result.error || '切回本机引擎失败')
+        throw new Error(result.error || tr('mesh.toast.switchLocalFailedFallback'))
       }
-      toast.success('已切回本机引擎')
+      toast.success(tr('mesh.toast.switchLocalSuccess'))
       setOpen(false)
     } catch (err) {
-      toast.error(`切回本机引擎失败：${err instanceof Error ? err.message : String(err)}`)
+      toast.error(tr('mesh.toast.switchLocalFailed', { error: err instanceof Error ? err.message : String(err) }))
     } finally {
       setSwitchingPeerId(null)
     }
@@ -525,21 +531,21 @@ export function PeerMeshDrawer({
   const handleChangeTrust = async (peer: TrustedPeerRecord, trustLevel: PeerTrustLevel) => {
     try {
       await updatePeerTrust(peer.nodeId, trustLevel)
-      toast.success(`已更新「${peer.displayName}」权限为「${TRUST_SHORT_LABEL[trustLevel]}」`)
+      toast.success(tr('mesh.toast.trustUpdated', { name: peer.displayName, trust: tr(TRUST_SHORT_LABEL_KEY[trustLevel]) }))
       await refreshState()
     } catch (error) {
-      toast.error(`更新权限失败：${error instanceof Error ? error.message : String(error)}`)
+      toast.error(tr('mesh.toast.trustUpdateFailed', { error: error instanceof Error ? error.message : String(error) }))
     }
   }
 
   const handleRemovePeer = async (peer: TrustedPeerRecord) => {
     try {
       await removeMeshPeer(peer.nodeId)
-      toast.info(`已断开与「${peer.displayName}」的连接`)
+      toast.info(tr('mesh.toast.peerRemoved', { name: peer.displayName }))
       if (selectedPeerId === peer.nodeId) setSelectedPeerId(null)
       await refreshState()
     } catch (error) {
-      toast.error(`断开连接失败：${error instanceof Error ? error.message : String(error)}`)
+      toast.error(tr('mesh.toast.removePeerFailed', { error: error instanceof Error ? error.message : String(error) }))
     }
   }
 
@@ -588,16 +594,19 @@ export function PeerMeshDrawer({
       if (result.failed === 0) {
         if (!(result.direction === 'pull' && result.succeeded === 1)) {
           toast.success(
-            `${direction === 'pull' ? '拉取' : '推送'}完成：${result.succeeded} 个会话（${formatBundleBytes(result.totalTransferredBytes)}）`
+            tr(direction === 'pull' ? 'mesh.toast.pullDone' : 'mesh.toast.pushDone', {
+              count: result.succeeded,
+              size: formatBundleBytes(result.totalTransferredBytes)
+            })
           )
         }
       } else {
-        const firstErr = result.results.find(r => !r.ok)?.error ?? '部分失败'
-        toast.error(`同步完成：成功 ${result.succeeded} / 失败 ${result.failed}（${firstErr}）`)
+        const firstErr = result.results.find(r => !r.ok)?.error ?? tr('mesh.toast.syncPartialFailure')
+        toast.error(tr('mesh.toast.syncPartial', { succeeded: result.succeeded, failed: result.failed, error: firstErr }))
       }
       await loadPeerDiff(selectedPeer.nodeId)
     } catch (error) {
-      toast.error(`同步失败：${error instanceof Error ? error.message : String(error)}`)
+      toast.error(tr('mesh.toast.syncFailed', { error: error instanceof Error ? error.message : String(error) }))
     } finally {
       setSyncing(false)
     }
@@ -619,24 +628,24 @@ export function PeerMeshDrawer({
       data-motion-axis="y"
       onClick={() => setOpen(false)}
     >
-      <div ref={drawerRef} className="peer-mesh-drawer" role="dialog" aria-modal="true" aria-label="局域网设备协同" tabIndex={-1} onClick={e => e.stopPropagation()}>
+      <div ref={drawerRef} className="peer-mesh-drawer" role="dialog" aria-modal="true" aria-label={tr('mesh.common.dialogAria')} tabIndex={-1} onClick={e => e.stopPropagation()}>
         <div className="peer-mesh-header">
           <div className="peer-mesh-header__lead">
             <div className="peer-mesh-header__icon" aria-hidden="true">
               <Icon name="globe" size={16} />
             </div>
             <div className="peer-mesh-header__title-group">
-              <div className="peer-mesh-header__title">设备协同</div>
+              <div className="peer-mesh-header__title">{tr('mesh.common.title')}</div>
               {activeMeshPeer ? (
                 <div className="peer-mesh-header__meta">
-                  正在通过加密桥接使用「{activeMeshPeer.displayName}」的引擎
+                  {tr('mesh.header.bridgedMeta', { name: activeMeshPeer.displayName })}
                 </div>
               ) : status?.running ? (
                 <div
                   className="peer-mesh-header__meta"
-                  title={status.publicKeyFingerprint ? `设备指纹：${status.publicKeyFingerprint}` : undefined}
+                  title={status.publicKeyFingerprint ? tr('mesh.header.fingerprint', { fingerprint: status.publicKeyFingerprint }) : undefined}
                 >
-                  {status.displayName} · {isHostMode ? '主机（共享本机）' : '连接端'} · {(status.endpoints ?? [])[0] ?? `端口 ${status.listenPort}`}
+                  {status.displayName} · {tr(isHostMode ? 'mesh.role.hostFull' : 'mesh.role.client')} · {(status.endpoints ?? [])[0] ?? tr('mesh.header.port', { port: status.listenPort })}
                 </div>
               ) : null}
             </div>
@@ -644,14 +653,14 @@ export function PeerMeshDrawer({
           <div className="peer-mesh-header__actions">
             {!activeMeshPeer && status?.enabled && (
               <>
-                <div className="peer-mesh-segmented" role="tablist" aria-label="设备角色">
+                <div className="peer-mesh-segmented" role="tablist" aria-label={tr('mesh.role.switchAria')}>
                   <button
                     type="button"
                     className={isHostMode ? 'active' : ''}
                     disabled={savingConfig}
                     onClick={() => void handleSwitchRole('host')}
                   >
-                    主机共享
+                    {tr('mesh.role.hostTab')}
                   </button>
                   <button
                     type="button"
@@ -659,21 +668,21 @@ export function PeerMeshDrawer({
                     disabled={savingConfig}
                     onClick={() => void handleSwitchRole('client')}
                   >
-                    连接主机
+                    {tr('mesh.role.clientTab')}
                   </button>
                 </div>
                 {isHostMode && (
                   <button type="button" className="peer-mesh-btn peer-mesh-btn--primary" onClick={handleOpenPairing}>
                     <Icon name="shield" size={13} />
-                    <span>生成配对码</span>
+                    <span>{tr('mesh.header.generatePairingCode')}</span>
                   </button>
                 )}
                 <button
                   type="button"
                   className="peer-mesh-btn peer-mesh-btn--icon"
                   disabled={loading}
-                  title="刷新设备状态"
-                  aria-label="刷新设备状态"
+                  title={tr('mesh.header.refreshStatus')}
+                  aria-label={tr('mesh.header.refreshStatus')}
                   onClick={() => void refreshState()}
                 >
                   <Icon name="refresh" size={13} />
@@ -684,11 +693,11 @@ export function PeerMeshDrawer({
                   disabled={savingConfig}
                   onClick={() => void handleDisable()}
                 >
-                  关闭协同
+                  {tr('mesh.header.disable')}
                 </button>
               </>
             )}
-            <button type="button" className="peer-mesh-btn peer-mesh-btn--ghost" aria-label="关闭" onClick={() => setOpen(false)}>
+            <button type="button" className="peer-mesh-btn peer-mesh-btn--ghost" aria-label={tr('mesh.common.close')} onClick={() => setOpen(false)}>
               <Icon name="close" size={14} />
             </button>
           </div>
@@ -699,10 +708,9 @@ export function PeerMeshDrawer({
             <div className="peer-mesh-off__icon">
               <Icon name="engine" size={28} />
             </div>
-            <div className="peer-mesh-off__title">正在使用主机「{activeMeshPeer.displayName}」的引擎</div>
+            <div className="peer-mesh-off__title">{tr('mesh.bridge.activeTitle', { name: activeMeshPeer.displayName })}</div>
             <div className="peer-mesh-off__desc">
-              当前所有对话、文件读写、Git 与终端均通过 Ed25519 加密协同通道运行在对方主机上。
-              你可以随时切回本机引擎，或直接点击窗口左下角状态栏的「切回本机」。
+              {tr('mesh.bridge.activeDesc')}
             </div>
             <button
               type="button"
@@ -711,7 +719,7 @@ export function PeerMeshDrawer({
               onClick={() => void handleSwitchBackLocal()}
             >
               <Icon name="engine" size={14} />
-              <span>{switchingPeerId ? '正在切回本机…' : '切回本机引擎'}</span>
+              <span>{tr(switchingPeerId ? 'mesh.bridge.switchingLocal' : 'mesh.bridge.switchLocal')}</span>
             </button>
           </div>
         ) : (
@@ -719,7 +727,7 @@ export function PeerMeshDrawer({
             {ticket && isHostMode && (
               <div className="peer-mesh-banner">
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                  <span>一次性配对码（{remainingSec}s 后失效）：</span>
+                  <span>{tr('mesh.pairing.expiresIn', { seconds: remainingSec })}</span>
                   <span className="peer-mesh-code">{ticket.code}</span>
                   <span style={{ color: 'var(--fg-muted)' }}>{ticket.endpoint}</span>
                 </div>
@@ -729,16 +737,16 @@ export function PeerMeshDrawer({
                     className="peer-mesh-btn"
                     onClick={() => {
                       void writeClipboardText(ticket.pairUrl).then(
-                        () => toast.success('已复制配对链接，可在另一台设备直接粘贴连接'),
-                        () => toast.error('复制失败，请重试')
+                        () => toast.success(tr('mesh.toast.pairLinkCopied')),
+                        () => toast.error(tr('mesh.toast.copyFailed'))
                       )
                     }}
                   >
                     <Icon name="copy" size={13} />
-                    <span>复制配对链接</span>
+                    <span>{tr('mesh.pairing.copyLink')}</span>
                   </button>
                   <button type="button" className="peer-mesh-btn peer-mesh-btn--ghost" onClick={handleClosePairing}>
-                    取消
+                    {tr('mesh.common.cancel')}
                   </button>
                 </div>
               </div>
@@ -749,18 +757,18 @@ export function PeerMeshDrawer({
                 <div className="peer-mesh-off__icon">
                   <Icon name="globe" size={28} />
                 </div>
-                <div className="peer-mesh-off__title">局域网设备协同（默认关闭，不占后台资源）</div>
+                <div className="peer-mesh-off__title">{tr('mesh.setup.title')}</div>
                 <div className="peer-mesh-off__desc">
-                  选择这台设备在协同中的角色：一台作为「主机」共享会话与引擎，其他设备作为「连接端」配对后即可同步会话或一键接管主机引擎。
+                  {tr('mesh.setup.desc')}
                 </div>
                 <div className="peer-mesh-off__card">
                   <label className="peer-mesh-field" htmlFor="peer-mesh-device-name">
-                    <span>这台设备的名称</span>
+                    <span>{tr('mesh.setup.deviceNameLabel')}</span>
                     <input
                       id="peer-mesh-device-name"
                       className="peer-mesh-input"
                       value={draftName}
-                      placeholder="例如：办公室台式机 / 随身笔记本"
+                      placeholder={tr('mesh.setup.deviceNamePlaceholder')}
                       onChange={e => setDraftName(e.target.value)}
                     />
                   </label>
@@ -773,10 +781,10 @@ export function PeerMeshDrawer({
                     >
                       <div className="peer-mesh-role-card__head">
                         <Icon name="engine" size={16} />
-                        <strong>共享本机（作为主机）</strong>
+                        <strong>{tr('mesh.setup.hostCardTitle')}</strong>
                       </div>
                       <span className="peer-mesh-role-card__desc">
-                        开启后直接生成 6 位配对码，允许其他设备同步会话或一键接管本机引擎。
+                        {tr('mesh.setup.hostCardDesc')}
                       </span>
                     </button>
                     <button
@@ -787,10 +795,10 @@ export function PeerMeshDrawer({
                     >
                       <div className="peer-mesh-role-card__head">
                         <Icon name="plug" size={16} />
-                        <strong>连接其他主机（作为连接端）</strong>
+                        <strong>{tr('mesh.setup.clientCardTitle')}</strong>
                       </div>
                       <span className="peer-mesh-role-card__desc">
-                        自动发现局域网内开放共享的主机，输入配对码即可同步会话或接管对方引擎。
+                        {tr('mesh.setup.clientCardDesc')}
                       </span>
                     </button>
                   </div>
@@ -801,15 +809,13 @@ export function PeerMeshDrawer({
                 <aside className="peer-mesh-sidebar">
                   <div className="peer-mesh-sidebar-section">
                     <div className="peer-mesh-section-title">
-                      <span>{isHostMode ? '已接入的设备' : '已连接的主机'}</span>
+                      <span>{tr(isHostMode ? 'mesh.sidebar.hostSection' : 'mesh.sidebar.clientSection')}</span>
                       <span className="peer-mesh-section-count">{trusted.length}</span>
                     </div>
                     <div className="peer-mesh-peer-list">
                       {trusted.length === 0 && (
                         <div className="peer-mesh-inset-note">
-                          {isHostMode
-                            ? '还没有设备连入。点击右上角「生成配对码」，在另一台设备的连接端输入即可。'
-                            : '还没有连接主机。点击下方附近主机或粘贴配对链接即可连接。'}
+                          {tr(isHostMode ? 'mesh.sidebar.hostEmpty' : 'mesh.sidebar.clientEmpty')}
                         </div>
                       )}
                       {trusted.map(peer => {
@@ -830,18 +836,18 @@ export function PeerMeshDrawer({
                                 <span className={`peer-mesh-dot ${probe?.online ? 'peer-mesh-dot--online' : ''}`} />
                                 <span className="peer-mesh-peer-name">{peer.displayName}</span>
                               </div>
-                              <span className="peer-mesh-tag">{peer.relation === 'client' ? '连接端' : '主机'}</span>
+                              <span className="peer-mesh-tag">{tr(peer.relation === 'client' ? 'mesh.role.client' : 'mesh.role.host')}</span>
                             </div>
                             <div className="peer-mesh-peer-meta">
-                              <span>{probe?.online && probe.latencyMs !== undefined ? `在线 · ${probe.latencyMs}ms` : (peer.endpoints ?? [])[0] ?? '未知地址'}</span>
-                              <span>{TRUST_SHORT_LABEL[peer.trustLevel] ?? peer.trustLevel}</span>
+                              <span>{probe?.online && probe.latencyMs !== undefined ? tr('mesh.peer.onlineLatency', { ms: probe.latencyMs }) : (peer.endpoints ?? [])[0] ?? tr('mesh.peer.unknownAddress')}</span>
+                              <span>{TRUST_SHORT_LABEL_KEY[peer.trustLevel] ? tr(TRUST_SHORT_LABEL_KEY[peer.trustLevel]) : peer.trustLevel}</span>
                             </div>
                             {allowTakeover && (
                               <div className="peer-mesh-peer-actions">
                                 <button
                                   type="button"
                                   className="peer-mesh-btn peer-mesh-btn--xs peer-mesh-btn--primary"
-                                  title="通过加密协同桥接一键切换为这台主机的引擎，无需手填地址或令牌"
+                                  title={tr('mesh.peer.takeoverTitleLong')}
                                   disabled={Boolean(switchingPeerId)}
                                   onClick={e => {
                                     e.stopPropagation()
@@ -849,7 +855,7 @@ export function PeerMeshDrawer({
                                   }}
                                 >
                                   <Icon name="plug" size={11} />
-                                  <span>{switchingPeerId === peer.nodeId ? '正在接管…' : '接管主机引擎'}</span>
+                                  <span>{tr(switchingPeerId === peer.nodeId ? 'mesh.peer.takingOver' : 'mesh.peer.takeover')}</span>
                                 </button>
                               </div>
                             )}
@@ -863,23 +869,23 @@ export function PeerMeshDrawer({
                     <>
                       <div className="peer-mesh-sidebar-section">
                         <div className="peer-mesh-section-title">
-                          <span>附近共享主机</span>
+                          <span>{tr('mesh.nearby.title')}</span>
                           <span className="peer-mesh-section-count">{nearbyHosts.length}</span>
                         </div>
                         <div className="peer-mesh-peer-list">
                           {nearbyHosts.length === 0 && (
                             <div className="peer-mesh-inset-note">
-                              正在安静搜索同一局域网内开启共享的主机…
+                              {tr('mesh.nearby.searching')}
                             </div>
                           )}
                           {nearbyHosts.map(d => (
                             <div key={d.nodeId} className="peer-mesh-peer-card" onClick={() => setPairEndpoint(d.endpoint)}>
                               <div className="peer-mesh-peer-row">
                                 <span className="peer-mesh-peer-name">{d.displayName}</span>
-                                <span className="peer-mesh-tag">{d.pairingOpen ? '等待配对' : '主机'}</span>
+                                <span className="peer-mesh-tag">{tr(d.pairingOpen ? 'mesh.nearby.waitingPair' : 'mesh.role.host')}</span>
                               </div>
                               <div className="peer-mesh-peer-meta">
-                                <span>{d.endpoint} · 点击填入地址</span>
+                                <span>{tr('mesh.nearby.clickToFill', { endpoint: d.endpoint })}</span>
                               </div>
                             </div>
                           ))}
@@ -888,20 +894,20 @@ export function PeerMeshDrawer({
 
                       <div className="peer-mesh-sidebar-section peer-mesh-pair-box">
                         <div className="peer-mesh-section-title">
-                          <span>连接主机</span>
+                          <span>{tr('mesh.pair.title')}</span>
                         </div>
                         <div className="peer-mesh-input-group">
                           <input
                             className="peer-mesh-input"
-                            placeholder="主机地址或配对链接"
-                            title="支持 http://192.168.x.x:端口 或粘贴 aether://pair?... 配对链接"
+                            placeholder={tr('mesh.pair.endpointPlaceholder')}
+                            title={tr('mesh.pair.endpointTitle')}
                             value={pairEndpoint}
                             onChange={e => setPairEndpoint(e.target.value)}
                           />
                           {!pairEndpoint.trim().toLowerCase().startsWith('aether://pair') && (
                             <input
                               className="peer-mesh-input"
-                              placeholder="6 位配对码"
+                              placeholder={tr('mesh.pair.codePlaceholder')}
                               value={pairCode}
                               maxLength={8}
                               onChange={e => setPairCode(e.target.value)}
@@ -915,7 +921,7 @@ export function PeerMeshDrawer({
                           onClick={() => void handlePairSubmit()}
                         >
                           <Icon name="plus" size={13} />
-                          <span>{pairingBusy ? '正在连接…' : '立即连接'}</span>
+                          <span>{tr(pairingBusy ? 'mesh.pair.connecting' : 'mesh.pair.connectNow')}</span>
                         </button>
                       </div>
                     </>
@@ -929,17 +935,15 @@ export function PeerMeshDrawer({
                         <Icon name="source-merge" size={22} />
                       </div>
                       <div className="peer-mesh-empty__title">
-                        {isHostMode ? '等待其他设备连接本机' : '选择或连接一台主机'}
+                        {tr(isHostMode ? 'mesh.empty.hostTitle' : 'mesh.empty.clientTitle')}
                       </div>
                       <div className="peer-mesh-empty__desc">
-                        {isHostMode
-                          ? '本机已开启主机共享。生成 6 位配对码交给连接端输入后，即可在这里实时看到接入状态与权限管理。'
-                          : '从左侧点击局域网发现的主机或粘贴配对链接，连接后即可拉取/推送会话，或一键接管主机引擎。'}
+                        {tr(isHostMode ? 'mesh.empty.hostDesc' : 'mesh.empty.clientDesc')}
                       </div>
                       {isHostMode && (
                         <button type="button" className="peer-mesh-btn peer-mesh-btn--primary" onClick={handleOpenPairing}>
                           <Icon name="shield" size={13} />
-                          <span>生成配对码</span>
+                          <span>{tr('mesh.header.generatePairingCode')}</span>
                         </button>
                       )}
                     </div>
@@ -954,19 +958,21 @@ export function PeerMeshDrawer({
                               className={direction === 'pull' ? 'active' : ''}
                               onClick={() => { setDirection('pull'); setSelectedIds(new Set()) }}
                             >
-                              拉取到本机
+                              {tr('mesh.toolbar.pullToLocal')}
                             </button>
                             <button
                               type="button"
                               className={direction === 'push' ? 'active' : ''}
                               onClick={() => { setDirection('push'); setSelectedIds(new Set()) }}
                             >
-                              推送到对端
+                              {tr('mesh.toolbar.pushToPeer')}
                             </button>
                           </div>
                           {filteredEntries.length > 0 && (
                             <button type="button" className="peer-mesh-btn" onClick={handleSelectAll}>
-                              {selectedIds.size === filteredEntries.length ? '取消全选' : `全选 (${filteredEntries.length})`}
+                              {selectedIds.size === filteredEntries.length
+                                ? tr('mesh.toolbar.deselectAll')
+                                : tr('mesh.toolbar.selectAllCount', { count: filteredEntries.length })}
                             </button>
                           )}
                         </div>
@@ -976,19 +982,19 @@ export function PeerMeshDrawer({
                               type="button"
                               className="peer-mesh-btn peer-mesh-btn--primary"
                               style={{ height: 28, fontSize: 12 }}
-                              title="通过加密协同桥接一键切换为这台主机的引擎"
+                              title={tr('mesh.peer.takeoverTitleShort')}
                               disabled={Boolean(switchingPeerId)}
                               onClick={() => void handleTakeoverEngine(selectedPeer)}
                             >
                               <Icon name="plug" size={12} />
-                              <span>{switchingPeerId === selectedPeer.nodeId ? '正在接管…' : '接管主机引擎'}</span>
+                              <span>{tr(switchingPeerId === selectedPeer.nodeId ? 'mesh.peer.takingOver' : 'mesh.peer.takeover')}</span>
                             </button>
                           )}
                           {isHostMode && (
                             <Select
-                              ariaLabel="设备授权"
+                              ariaLabel={tr('mesh.toolbar.trustAria')}
                               value={selectedPeer.trustLevel === 'sync' ? 'sync' : 'dispatch'}
-                              options={TRUST_LEVEL_OPTIONS}
+                              options={getTrustLevelOptions(tr)}
                               onChange={value => void handleChangeTrust(selectedPeer, value as PeerTrustLevel)}
                               className="peer-mesh-trust-select"
                               panelClassName="peer-mesh-select-panel"
@@ -1000,8 +1006,8 @@ export function PeerMeshDrawer({
                             type="button"
                             className="peer-mesh-btn"
                             disabled={diffLoading}
-                            title="刷新会话目录"
-                            aria-label="刷新会话目录"
+                            title={tr('mesh.toolbar.refreshDiff')}
+                            aria-label={tr('mesh.toolbar.refreshDiff')}
                             onClick={() => void loadPeerDiff(selectedPeer.nodeId)}
                           >
                             <Icon name="refresh" size={13} />
@@ -1009,8 +1015,8 @@ export function PeerMeshDrawer({
                           <button
                             type="button"
                             className="peer-mesh-btn peer-mesh-btn--danger"
-                            title="断开并解除配对"
-                            aria-label="断开并解除配对"
+                            title={tr('mesh.toolbar.disconnect')}
+                            aria-label={tr('mesh.toolbar.disconnect')}
                             onClick={() => void handleRemovePeer(selectedPeer)}
                           >
                             <Icon name="trash" size={13} />
@@ -1020,20 +1026,20 @@ export function PeerMeshDrawer({
 
                       <div className="peer-mesh-sessions">
                         {diffLoading ? (
-                          <div className="peer-mesh-empty">正在比对两端会话目录…</div>
+                          <div className="peer-mesh-empty">{tr('mesh.sessions.comparing')}</div>
                         ) : !diff ? (
-                          <div className="peer-mesh-empty">设备当前离线或无法连接，点击右上角刷新重试。</div>
+                          <div className="peer-mesh-empty">{tr('mesh.error.offline')}</div>
                         ) : direction === 'pull' && !diff.peerOnline ? (
-                          <div className="peer-mesh-empty">{formatPeerDiffError(diff)}</div>
+                          <div className="peer-mesh-empty">{formatPeerDiffError(diff, tr)}</div>
                         ) : filteredEntries.length === 0 ? (
                           <div className="peer-mesh-empty">
-                            {direction === 'pull' ? '对端设备暂无可拉取的会话。' : '本机暂无可推送的会话。'}
+                            {tr(direction === 'pull' ? 'mesh.sessions.emptyPull' : 'mesh.sessions.emptyPush')}
                           </div>
                         ) : (
                           <>
                             {direction === 'push' && !diff.peerOnline && (
                               <div className="peer-mesh-inset-note" style={{ marginBottom: 8 }}>
-                                {formatPeerDiffError(diff)}
+                                {formatPeerDiffError(diff, tr)}
                               </div>
                             )}
                             {filteredEntries.map(entry => {
@@ -1053,8 +1059,8 @@ export function PeerMeshDrawer({
                                     <div style={{ minWidth: 0 }}>
                                       <div className="peer-mesh-session-title">{entry.title}</div>
                                       <div className="peer-mesh-session-sub">
-                                        <span>{meta?.messageCount ?? 0} 条消息</span>
-                                        <span>· {AFFINITY_LABEL[entry.workspaceAffinity]}</span>
+                                        <span>{tr('mesh.session.messageCount', { count: meta?.messageCount ?? 0 })}</span>
+                                        <span>· {tr(AFFINITY_LABEL_KEY[entry.workspaceAffinity])}</span>
                                         {meta?.workspace?.normalizedName && <span>· {meta.workspace.normalizedName}</span>}
                                         {meta?.workspace && meta.workspace.totalBytes > 0 && (
                                           <span>· {formatBundleBytes(meta.workspace.totalBytes)}</span>
@@ -1064,7 +1070,7 @@ export function PeerMeshDrawer({
                                   </label>
                                   <div className="peer-mesh-session-actions">
                                     <span className={`peer-mesh-badge peer-mesh-badge--${entry.status}`}>
-                                      {DIFF_STATUS_LABEL[entry.status]}
+                                      {tr(DIFF_STATUS_LABEL_KEY[entry.status])}
                                     </span>
                                   </div>
                                 </div>
@@ -1077,34 +1083,34 @@ export function PeerMeshDrawer({
                       <div className="peer-mesh-footer">
                         <div className="peer-mesh-footer-row">
                           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                            <span className="peer-mesh-footer-hint">工作区：</span>
+                            <span className="peer-mesh-footer-hint">{tr('mesh.footer.workspaceLabel')}</span>
                             <div className="peer-mesh-segmented">
                               <button
                                 type="button"
                                 className={workspaceMode === 'none' ? 'active' : ''}
                                 onClick={() => setWorkspaceMode('none')}
                               >
-                                仅对话（秒传）
+                                {tr('mesh.footer.modeNone')}
                               </button>
                               <button
                                 type="button"
                                 className={workspaceMode === 'delta' ? 'active' : ''}
                                 onClick={() => setWorkspaceMode('delta')}
                               >
-                                含代码差异
+                                {tr('mesh.footer.modeDelta')}
                               </button>
                               <button
                                 type="button"
                                 className={workspaceMode === 'full' ? 'active' : ''}
                                 onClick={() => setWorkspaceMode('full')}
                               >
-                                含完整项目
+                                {tr('mesh.footer.modeFull')}
                               </button>
                             </div>
                           </div>
                           <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, cursor: 'pointer' }}>
                             <input type="checkbox" checked={asCopy} onChange={e => setAsCopy(e.target.checked)} />
-                            <span>作为新副本导入</span>
+                            <span>{tr('mesh.footer.asCopy')}</span>
                           </label>
                         </div>
 
@@ -1113,7 +1119,7 @@ export function PeerMeshDrawer({
                             <input
                               className="peer-mesh-input"
                               style={{ flex: 1, minWidth: 220 }}
-                              placeholder="可选：指定目标工作区目录（留空则自动匹配本机同 Git 仓库）"
+                              placeholder={tr('mesh.footer.targetDirPlaceholder')}
                               value={targetWorkspaceDir}
                               onChange={e => setTargetWorkspaceDir(e.target.value)}
                             />
@@ -1127,7 +1133,7 @@ export function PeerMeshDrawer({
                                 }}
                               >
                                 <Icon name="folder-open-outline" size={14} />
-                                <span>选择目录</span>
+                                <span>{tr('mesh.footer.pickDir')}</span>
                               </button>
                             )}
                           </div>
@@ -1135,7 +1141,7 @@ export function PeerMeshDrawer({
 
                         <div className="peer-mesh-footer-row">
                           <span className="peer-mesh-footer-hint">
-                            已选 {selectedIds.size} 个会话 · 自动排除 .git / node_modules / .env
+                            {tr('mesh.footer.selectedSummary', { count: selectedIds.size })}
                           </span>
                           <button
                             type="button"
@@ -1146,8 +1152,8 @@ export function PeerMeshDrawer({
                             <Icon name="source-pull" size={14} />
                             <span>
                               {syncing
-                                ? '正在安全同步…'
-                                : `${direction === 'pull' ? '拉取' : '推送'}所选会话 (${selectedIds.size})`}
+                                ? tr('mesh.footer.syncing')
+                                : tr(direction === 'pull' ? 'mesh.footer.pullSelected' : 'mesh.footer.pushSelected', { count: selectedIds.size })}
                             </span>
                           </button>
                         </div>

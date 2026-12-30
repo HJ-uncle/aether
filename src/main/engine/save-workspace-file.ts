@@ -4,6 +4,7 @@ import type { EngineFileSaveInput, EngineFileSaveResult } from '../../shared/ipc
 import { engineHost } from './host'
 import { engineTargetError } from './protocol'
 import { downloadWorkspaceToFile } from './workspace-download'
+import { tMain } from '../i18n'
 
 const saves = new Set<number>()
 
@@ -45,8 +46,8 @@ export async function saveWorkspaceFile(input: EngineFileSaveInput, owner: Brows
   owner.once('closed', abort)
   try {
     const name = basename(input.path.replace(/\\/g, '/'))
-    const result = await dialog.showSaveDialog(owner, { title: '保存原文件', defaultPath: name,
-      buttonLabel: '保存', properties: ['showOverwriteConfirmation', 'createDirectory'] })
+    const result = await dialog.showSaveDialog(owner, { title: tMain('saveFile.title'), defaultPath: name,
+      buttonLabel: tMain('saveFile.button'), properties: ['showOverwriteConfirmation', 'createDirectory'] })
     if (result.canceled || !result.filePath) return { saved: false }
     assertCurrent()
     const signal = AbortSignal.any([controller.signal, transportSignal, AbortSignal.timeout(120_000)])

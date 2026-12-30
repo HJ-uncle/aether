@@ -14,17 +14,18 @@ import { spreadsheetThemeColors } from '@renderer/features/documents/spreadsheet
 import { readSpreadsheetCharts } from '@renderer/features/documents/spreadsheet-charts'
 import type { SheetLayout, SheetPage } from '@renderer/features/documents/spreadsheet-preview-contract'
 import type { XlsxPreviewRegion, XlsxPreviewSheet, XlsxRenderedDocument } from '../../../../shared/office-render'
+import { t } from '../i18n'
 
 const WIDTH = 960, HEIGHT = 540, PADDING = 16, ROW_HEADER = 52, TITLE_HEIGHT = 28
 const CONTENT_WIDTH = WIDTH - PADDING * 2, TABLE_HEIGHT = HEIGHT - PADDING * 2 - TITLE_HEIGHT
 const MAX_PAGES = 100, MAX_HTML_BYTES = 32 * 1024 * 1024
 interface Merge { startRow: number; endRow: number; startColumn: number; endColumn: number; ref: string }
-const fail = (message: string): never => { throw new Error(`XLSX 画面检查：${message}`) }
+const fail = (message: string): never => { throw new Error(t('core.xlsxRender.prefix', { message })) }
 function columnIndex(letters: string): number { return [...letters].reduce((value, letter) => value * 26 + letter.charCodeAt(0) - 64, 0) - 1 }
 function mergesOf(refs: string[]): Merge[] {
   return refs.map(ref => {
     const match = /^([A-Z]+)(\d+):([A-Z]+)(\d+)$/.exec(ref)
-    if (!match) return fail(`合并区域 ${ref} 无法定位，未生成截断画面。`)
+    if (!match) return fail(t('core.xlsxRender.invalidMerge', { ref }))
     return { startColumn: columnIndex(match[1]), startRow: Number(match[2]) - 1, endColumn: columnIndex(match[3]) + 1, endRow: Number(match[4]), ref }
   })
 }
@@ -33,14 +34,14 @@ function columnBands(widths: number[], merges: Merge[]): Array<{ start: number; 
   for (let start = 0; start < widths.length;) {
     let end = start, width = ROW_HEADER
     while (end < widths.length && width + widths[end] <= CONTENT_WIDTH) width += widths[end++]
-    if (end === start) fail(`第 ${spreadsheetColumn(start + 1)} 列宽度超过可用画面，请缩窄列宽。`)
+    if (end === start) fail(t('core.xlsxRender.colTooWide', { col: spreadsheetColumn(start + 1) }))
     // Never turn one merge into two unrelated cells on separate column bands.
     let boundary: number
     do {
       boundary = end
       for (const merge of merges) if (merge.startColumn < end && merge.endColumn > end) end = Math.min(end, merge.startColumn)
     } while (end !== boundary && end > start)
-    if (end <= start) fail(`合并区域 ${merges.find(merge => merge.startColumn <= start && merge.endColumn > boundary)?.ref || ''} 宽于单个预览区域，请拆分合并区域或调整列宽。`)
+    if (end <= start) fail(t('core.xlsxRender.mergeTooWide', { ref: merges.find(merge => merge.startColumn <= start && merge.endColumn > boundary)?.ref || '' }))
     result.push({ start, end }); start = end
   }
   return result
@@ -48,7 +49,7 @@ function columnBands(widths: number[], merges: Merge[]): Array<{ start: number; 
 function Table({ page, widths, name }: { page: SheetPage; widths: number[]; name: string }) {
   return <table className="document-preview__table" aria-label={name} style={{ width: ROW_HEADER + widths.reduce((sum, value) => sum + value, 0) }}>
     <colgroup><col style={{ width: ROW_HEADER, minWidth: ROW_HEADER }} />{widths.map((width, index) => <col key={index} style={{ width, minWidth: width }} />)}</colgroup>
-    <thead><tr style={{ height: 30 }}><th aria-label="行号" />{widths.map((_width, index) => <th key={index} scope="col">{spreadsheetColumn(page.column + index + 1)}</th>)}</tr></thead>
+    <thead><tr style={{ height: 30 }}><th aria-label={t('core.xlsxRender.rowHeaderAria')} />{widths.map((_width, index) => <th key={index} scope="col">{spreadsheetColumn(page.column + index + 1)}</th>)}</tr></thead>
     <tbody>{page.cells.map((row, index) => <tr key={index} style={{ height: page.layout.rows[index] }} data-sheet-row={page.row + index + 1}>
       <th scope="row" style={{ height: page.layout.rows[index] }}>{page.row + index + 1}</th>
       {row.map((cell, column) => <SpreadsheetCell key={column} cell={cell} />)}
@@ -71,12 +72,12 @@ export async function renderXlsxDocument(data: ArrayBuffer, signal: AbortSignal)
   const workbook = new ExcelJS.Workbook()
   await workbook.xlsx.load(prepared, { ignoreNodes: ['drawing', 'picture', 'extLst', 'conditionalFormatting', 'dataValidations'] })
   signal.throwIfAborted()
-  if (!workbook.worksheets.length) fail('没有可检查的工作表。')
+  if (!workbook.worksheets.length) fail(t('core.xlsxRender.noSheets'))
   let cells = 0
   workbook.eachSheet(sheet => sheet.eachRow(row => { cells += row.actualCellCount }))
-  if (workbook.worksheets.length > DOCUMENT_LIMITS.sheets || cells > DOCUMENT_LIMITS.cells) fail('工作簿超出当前预览范围。')
+  if (workbook.worksheets.length > DOCUMENT_LIMITS.sheets || cells > DOCUMENT_LIMITS.cells) fail(t('core.xlsxRender.workbookTooLarge'))
   const sources = workbook.worksheets.map(prepareSpreadsheetPageSource)
-  if (sources.some(source => source.rowCount > DOCUMENT_LIMITS.rows || source.columnCount > DOCUMENT_LIMITS.columns)) fail('工作表行列数超出当前预览范围。')
+  if (sources.some(source => source.rowCount > DOCUMENT_LIMITS.rows || source.columnCount > DOCUMENT_LIMITS.columns)) fail(t('core.xlsxRender.sheetTooLarge'))
   const layouts: SheetLayout[] = sources.map(buildSpreadsheetLayout)
   const themes = spreadsheetThemeColors((workbook as ExcelJS.Workbook & { _themes?: { theme1?: unknown } })._themes?.theme1)
   const charts = await readSpreadsheetCharts(data, workbook, layouts)
@@ -101,17 +102,17 @@ export async function renderXlsxDocument(data: ArrayBuffer, signal: AbortSignal)
     }
     const capture = (region: XlsxPreviewRegion) => {
       signal.throwIfAborted()
-      if (pages.length >= MAX_PAGES) fail(`超过 ${MAX_PAGES} 个预览区域，请缩小工作簿范围。`)
+      if (pages.length >= MAX_PAGES) fail(t('core.xlsxRender.tooManyRegions', { max: MAX_PAGES }))
       const content = target.querySelector<HTMLElement>('.aether-xlsx-region__content')!
       const bounds = content.getBoundingClientRect(), pageBounds = target.firstElementChild!.getBoundingClientRect()
-      if (bounds.bottom > pageBounds.bottom - PADDING + .5 || content.scrollWidth > CONTENT_WIDTH + 1) fail('当前区域超过画面边界，未生成截断画面。')
+      if (bounds.bottom > pageBounds.bottom - PADDING + .5 || content.scrollWidth > CONTENT_WIDTH + 1) fail(t('core.xlsxRender.regionOverflow'))
       const wrapper = document.createElement('div')
       // Chart series also reference palette tokens in SVG attributes and inline
       // legend styles; a scriptless frame cannot inherit those from the app.
       wrapper.style.cssText = currentTokens(host, target.innerHTML); wrapper.innerHTML = target.innerHTML
       const html = passiveDocumentHtml(`<style>${gridCss}\n${chartCss}\n${pageCss}</style>${wrapper.outerHTML}`)
       htmlBytes += html.length * 2
-      if (htmlBytes > MAX_HTML_BYTES) fail('预览页面总量超过 32 MiB，请缩小工作簿范围。')
+      if (htmlBytes > MAX_HTML_BYTES) fail(t('core.xlsxRender.htmlTooLarge'))
       pages.push(html)
       regions.push(region)
     }
@@ -121,7 +122,7 @@ export async function renderXlsxDocument(data: ArrayBuffer, signal: AbortSignal)
       const bands = columnBands(layout.columns, merges)
       const rowCount = Math.max(1, source.rowCount)
       // Even the minimum-height product cells cannot fit beyond this bound.
-      if (bands.length * Math.ceil(rowCount / 15) + pages.length > MAX_PAGES) fail(`工作表“${name}”超过 ${MAX_PAGES} 个预览区域，请缩小工作簿范围。`)
+      if (bands.length * Math.ceil(rowCount / 15) + pages.length > MAX_PAGES) fail(t('core.xlsxRender.sheetTooManyRegions', { name, max: MAX_PAGES }))
       for (const band of bands) {
         const widths = layout.columns.slice(band.start, band.end)
         const relevantMerges = merges.filter(merge => merge.startColumn >= band.start && merge.endColumn <= band.end)
@@ -133,9 +134,9 @@ export async function renderXlsxDocument(data: ArrayBuffer, signal: AbortSignal)
             previous = end
             for (const merge of relevantMerges) if (merge.startRow < end && merge.endRow > end) end = Math.min(end, merge.startRow)
           } while (end !== previous && end > row)
-          if (end <= row) fail(`工作表“${name}”合并区域跨越过多行，单个画面无法完整显示，请拆分合并区域。`)
+          if (end <= row) fail(t('core.xlsxRender.mergeTooTall', { name }))
           let page = buildSpreadsheetPage(source, sheetIndex, row, band.start, themes, workbook.properties.date1904 === true, end, band.end)
-          const title = () => `${name} · 第 ${row + 1}–${end} 行 · ${spreadsheetColumn(band.start + 1)}–${spreadsheetColumn(band.end)} 列`
+          const title = () => t('core.xlsxRender.bandTitle', { name, startRow: row + 1, endRow: end, startCol: spreadsheetColumn(band.start + 1), endCol: spreadsheetColumn(band.end) })
           render(title(), <Table page={page} widths={widths} name={name} />)
           await document.fonts.ready
           signal.throwIfAborted()
@@ -150,22 +151,22 @@ export async function renderXlsxDocument(data: ArrayBuffer, signal: AbortSignal)
             previous = fit
             for (const merge of relevantMerges) if (merge.startRow < fit && merge.endRow > fit) fit = Math.min(fit, merge.startRow)
           } while (fit !== previous && fit > row)
-          if (fit <= row) fail(`工作表“${name}”第 ${row + 1} 行或合并单元格高于单个画面，请调整行高或拆分内容。`)
+          if (fit <= row) fail(t('core.xlsxRender.rowTooTall', { name, row: row + 1 }))
           if (fit < end) {
             end = fit
             page = buildSpreadsheetPage(source, sheetIndex, row, band.start, themes, workbook.properties.date1904 === true, end, band.end)
             render(title(), <Table page={page} widths={widths} name={name} />)
           }
           const clipped = [...target.querySelectorAll<HTMLTableCellElement>('tbody td')].find(cell => cell.scrollWidth > cell.clientWidth + 2 || cell.scrollHeight > cell.clientHeight + 2)
-          if (clipped) fail(`工作表“${name}”第 ${clipped.parentElement?.getAttribute('data-sheet-row')} 行单元格文字超出原列宽，请加宽列或启用换行，未生成截断画面。`)
+          if (clipped) fail(t('core.xlsxRender.cellClipped', { name, row: clipped.parentElement?.getAttribute('data-sheet-row') ?? '' }))
           capture({ sheet: sheet.sheet, name, kind: 'cells', range: `${spreadsheetColumn(band.start + 1)}${row + 1}:${spreadsheetColumn(band.end)}${end}` }); row = end
           await new Promise(resolve => setTimeout(resolve, 0))
         }
       }
       for (const chart of charts[sheetIndex]) {
-        if (chart.type === 'unsupported') fail(`工作表“${name}”的图表“${chart.title}”类型暂不支持完整预览。`)
-        if (chart.width > CONTENT_WIDTH || chart.height > TABLE_HEIGHT) fail(`工作表“${name}”的图表“${chart.title}”大于单个画面，请调整图表尺寸。`)
-        render(`${name} · 图表：${chart.title || chart.type}`, <SpreadsheetChart chart={chart} />)
+        if (chart.type === 'unsupported') fail(t('core.xlsxRender.chartUnsupported', { name, title: chart.title }))
+        if (chart.width > CONTENT_WIDTH || chart.height > TABLE_HEIGHT) fail(t('core.xlsxRender.chartTooLarge', { name, title: chart.title }))
+        render(t('core.xlsxRender.chartTitle', { name, title: chart.title || chart.type }), <SpreadsheetChart chart={chart} />)
         capture({ sheet: sheet.sheet, name, kind: 'chart', title: chart.title || chart.type })
         sheet.chartPages.push(pages.length)
       }

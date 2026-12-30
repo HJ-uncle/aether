@@ -1,5 +1,6 @@
 import type { BrowserPickedElement } from '@shared/browser-api'
 import { dispatchComposerQuote } from '@renderer/features/git/git-review'
+import { t } from '@renderer/core/i18n'
 import type { Mention } from '../conversation/shared/mention-context'
 
 export interface BrowserElementMentionInput {
@@ -28,7 +29,7 @@ function compactElementLabel(element: BrowserPickedElement): string {
  */
 export function buildBrowserElementMention(input: BrowserElementMentionInput): Mention {
   const { element } = input
-  const url = input.pageUrl.trim() || '当前网页'
+  const url = input.pageUrl.trim() || t('browser.annotation.currentPage')
   const title = input.pageTitle?.trim()
   const lines: string[] = [`url: ${url}`]
   if (title) lines.push(`title: ${title}`)
@@ -69,9 +70,11 @@ export function formatBrowserAnnotationForAi(input: BrowserAnnotationInput): str
   const comment = input.comment.trim()
   if (!comment) return ''
   const title = input.pageTitle?.trim()
-  const url = input.pageUrl.trim() || '当前网页'
+  const url = input.pageUrl.trim() || t('browser.annotation.currentPage')
   const lines: string[] = [
-    title ? `网页批注：${title}（\`${url}\`）` : `网页批注：\`${url}\``
+    title
+      ? t('browser.annotation.headerWithTitle', { title, url })
+      : t('browser.annotation.header', { url })
   ]
   if (input.element) {
     const el = input.element
@@ -92,7 +95,7 @@ export function formatBrowserAnnotationForAi(input: BrowserAnnotationInput): str
     lines.push(...meta)
     lines.push('```')
   }
-  lines.push(`修改意见：${comment}`)
+  lines.push(t('browser.annotation.comment', { comment }))
   return lines.join('\n')
 }
 

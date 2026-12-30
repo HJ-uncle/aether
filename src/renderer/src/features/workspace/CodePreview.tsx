@@ -1,4 +1,5 @@
 import { memo, useContext, useEffect, useId, useMemo, useRef, useState, type JSX } from 'react'
+import { useT } from '@renderer/core/i18n'
 import { ErrorText } from '@renderer/ui/ErrorText'
 import { createPortal } from 'react-dom'
 import type { editor } from 'monaco-editor'
@@ -163,6 +164,7 @@ export const CodePreview = memo(function CodePreview({ content, name, path, sess
   onAddToConversation?: (reference?: Mention) => void
   onSelectionChange?: (references: Mention[]) => void
 }): JSX.Element {
+  const t = useT()
   const containerRef = useRef<HTMLDivElement>(null)
   const instanceRef = useRef<editor.IStandaloneCodeEditor | null>(null)
   const modelCacheRef = useRef<PreviewModelCache<editor.ITextModel, editor.ICodeEditorViewState> | null>(null)
@@ -275,7 +277,7 @@ export const CodePreview = memo(function CodePreview({ content, name, path, sess
 
     const command = formatPackageScriptCommand(pm, scriptName)
     if (!command) {
-      toast.error(`无法运行脚本「${scriptName}」：脚本名包含不支持的控制字符`)
+      toast.error(t('workspace.code.scriptInvalidName', { name: scriptName }))
       return
     }
     const taskKey = `${(packageDir ?? '').replace(/\\/g, '/').toLowerCase()}::${scriptName}`
@@ -290,7 +292,7 @@ export const CodePreview = memo(function CodePreview({ content, name, path, sess
     requestSessionTerminal('reveal')
     const started = await runPromise
     if (!started) {
-      toast.error(`未能启动脚本「${scriptName}」，请稍后重试`)
+      toast.error(t('workspace.code.scriptStartFailed', { name: scriptName }))
     }
   }
 
@@ -438,14 +440,14 @@ export const CodePreview = memo(function CodePreview({ content, name, path, sess
         if (activeKey && modelCacheRef.current?.get(activeKey)?.dirty) return
       }
       const target = await captureSessionGitTarget(currentSession, currentWorkspace)
-      if (!paths.contains(target.root, currentPath)) throw new Error('文件不在当前仓库内，无法暂存')
+      if (!paths.contains(target.root, currentPath)) throw new Error(t('workspace.code.stageOutsideRepo'))
       const result = await createGitClient(target).gitStage(paths.relative(target.root, currentPath))
-      if (!result.success) throw new Error(result.error || '标记为已解决（暂存）失败')
+      if (!result.success) throw new Error(result.error || t('workspace.code.stageConflictFailed'))
       setStagedConflictDone(true)
       diffCacheRef.current?.clear()
       setDiffRefreshVersion(version => version + 1)
     } catch (reason) {
-      setSaveError(reason instanceof Error ? reason.message : '标记为已解决（暂存）失败')
+      setSaveError(reason instanceof Error ? reason.message : t('workspace.code.stageConflictFailed'))
     } finally {
       setStagingConflict(false)
     }
@@ -470,7 +472,7 @@ export const CodePreview = memo(function CodePreview({ content, name, path, sess
       setDiffRefreshVersion(version => version + 1)
       latest.current.onDirtyChange?.(false, modelCache?.dirtyEntries().length ?? 0)
     } catch (reason) {
-      setSaveError(reason instanceof Error ? reason.message : '保存失败')
+      setSaveError(reason instanceof Error ? reason.message : t('workspace.code.saveFailed'))
     } finally {
       setSaving(false)
     }
@@ -507,7 +509,7 @@ export const CodePreview = memo(function CodePreview({ content, name, path, sess
     const instance = monaco.editor.create(container, {
       ...previewEditorOptions(current.content.length, initialModel.getLineCount()), model: initialModel, theme: currentEditorThemeName(),
       readOnly: !current.editable, domReadOnly: !current.editable, automaticLayout: true, contextmenu: true,
-      ariaLabel: `${current.name} 代码预览`,
+      ariaLabel: t('workspace.code.previewAriaLabel', { name: current.name }),
       scrollBeyondLastLine: false, fixedOverflowWidgets: true,
       renderWhitespace: 'selection', padding: { top: 8, bottom: 8 }
     })
@@ -547,16 +549,16 @@ export const CodePreview = memo(function CodePreview({ content, name, path, sess
         if (conflicts.length === 0) return { lenses: [], dispose: () => {} }
         const lenses: monaco.languages.CodeLens[] = []
         const authors = mergeConflictAuthorsRef.current
-        const currentTitle = formatConflictActionLabel('采用当前更改', authors.current)
-        const incomingTitle = formatConflictActionLabel('采用传入更改', authors.incoming)
-        const currentTooltip = formatConflictSideTooltip('采用当前更改', authors.current)
-        const incomingTooltip = formatConflictSideTooltip('采用传入更改', authors.incoming)
+        const currentTitle = formatConflictActionLabel(t('workspace.code.acceptCurrent'), authors.current)
+        const incomingTitle = formatConflictActionLabel(t('workspace.code.acceptIncoming'), authors.incoming)
+        const currentTooltip = formatConflictSideTooltip(t('workspace.code.acceptCurrent'), authors.current)
+        const incomingTooltip = formatConflictSideTooltip(t('workspace.code.acceptIncoming'), authors.incoming)
         for (const item of conflicts) {
           const range = new monaco.Range(item.rangeStart, 1, item.rangeStart, 1)
           lenses.push(
             { range, command: { id: resolveConflictCommandId, title: currentTitle, tooltip: currentTooltip, arguments: [item.rangeStart, 'current'] } },
             { range, command: { id: resolveConflictCommandId, title: incomingTitle, tooltip: incomingTooltip, arguments: [item.rangeStart, 'incoming'] } },
-            { range, command: { id: resolveConflictCommandId, title: '保留双方更改', arguments: [item.rangeStart, 'both'] } }
+            { range, command: { id: resolveConflictCommandId, title: t('workspace.code.acceptBoth'), arguments: [item.rangeStart, 'both'] } }
           )
         }
         return { lenses, dispose: () => {} }
@@ -687,12 +689,12 @@ export const CodePreview = memo(function CodePreview({ content, name, path, sess
     })
     const actions = [
       instance.addAction({
-        id: 'aether.work.gotoDefinition', label: '跳转到定义',
+        id: 'aether.work.gotoDefinition', label: t('workspace.code.actionGotoDefinition'),
         keybindings: [monaco.KeyCode.F12],
         run: target => { if (latest.current.active) void gotoDefinitionAt.current(target.getPosition()) }
       }),
       instance.addAction({
-        id: 'aether.work.addSelectionToChat', label: '添加选区到对话',
+        id: 'aether.work.addSelectionToChat', label: t('workspace.code.actionAddSelectionToChat'),
         precondition: 'aetherWorkCanReference && editorHasSelection',
         keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyL],
         contextMenuGroupId: 'navigation', contextMenuOrder: 1,
@@ -702,16 +704,16 @@ export const CodePreview = memo(function CodePreview({ content, name, path, sess
         }
       }),
       instance.addAction({
-        id: 'aether.work.addFileToChat', label: '添加到对话',
+        id: 'aether.work.addFileToChat', label: t('workspace.code.actionAddFileToChat'),
         precondition: 'aetherWorkCanReference', contextMenuGroupId: 'navigation', contextMenuOrder: 1.1,
         run: () => { if (latest.current.active) latest.current.onAddToConversation?.() }
       }),
       instance.addAction({
-        id: 'aether.work.find', label: '查找', contextMenuGroupId: '9_cutcopypaste', contextMenuOrder: 4,
+        id: 'aether.work.find', label: t('workspace.code.actionFind'), contextMenuGroupId: '9_cutcopypaste', contextMenuOrder: 4,
         run: target => target.getAction('actions.find')?.run()
       }),
       instance.addAction({
-        id: 'aether.work.nextGitChange', label: '下一处 Git 变更',
+        id: 'aether.work.nextGitChange', label: t('workspace.code.actionNextGitChange'),
         keybindings: [monaco.KeyMod.Alt | monaco.KeyCode.F5],
         run: target => {
           const line = nextPreviewChangeLine(gitRangesRef.current, target.getPosition()?.lineNumber ?? 1, 'next')
@@ -721,7 +723,7 @@ export const CodePreview = memo(function CodePreview({ content, name, path, sess
         }
       }),
       instance.addAction({
-        id: 'aether.work.previousGitChange', label: '上一处 Git 变更',
+        id: 'aether.work.previousGitChange', label: t('workspace.code.actionPreviousGitChange'),
         keybindings: [monaco.KeyMod.Shift | monaco.KeyMod.Alt | monaco.KeyCode.F5],
         run: target => {
           const line = nextPreviewChangeLine(gitRangesRef.current, target.getPosition()?.lineNumber ?? 1, 'previous')
@@ -731,12 +733,12 @@ export const CodePreview = memo(function CodePreview({ content, name, path, sess
         }
       }),
       instance.addAction({
-        id: 'aether.work.saveFile', label: '保存文件',
+        id: 'aether.work.saveFile', label: t('workspace.code.actionSaveFile'),
         keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS],
         run: () => { if (latest.current.active && latest.current.editable) void saveCurrentModel.current(false) }
       }),
       instance.addAction({
-        id: 'aether.work.selectAll', label: '全选', contextMenuGroupId: '9_cutcopypaste', contextMenuOrder: 5,
+        id: 'aether.work.selectAll', label: t('workspace.code.actionSelectAll'), contextMenuGroupId: '9_cutcopypaste', contextMenuOrder: 5,
         run: target => {
           const activeModel = target.getModel()
           if (!activeModel) return
@@ -770,7 +772,7 @@ export const CodePreview = memo(function CodePreview({ content, name, path, sess
       })),
       saveAll: async targetPaths => {
         const save = latest.current.onSave
-        if (!save) return { ok: false, error: '当前视图不支持保存' }
+        if (!save) return { ok: false, error: t('workspace.code.saveUnsupported') }
         const entries = modelCache.dirtyEntries().filter(entry => matchesPaths(entry.path, targetPaths))
         for (const entry of entries) {
           if (entry.conflict === 'modified') {
@@ -781,7 +783,7 @@ export const CodePreview = memo(function CodePreview({ content, name, path, sess
             await save(nextContent, entry.path)
             modelCache.markSaved(entry.key, nextContent)
           } catch (reason) {
-            return { ok: false, error: reason instanceof Error ? reason.message : '保存失败' }
+            return { ok: false, error: reason instanceof Error ? reason.message : t('workspace.code.saveFailed') }
           }
         }
         if (entries.length > 0) {
@@ -837,12 +839,12 @@ export const CodePreview = memo(function CodePreview({ content, name, path, sess
     if (!instance || !active || !extensionAccess) return
     return registerExtensionTarget('editor', extensionContext, (action, args) => {
       const model = instance.getModel(), selection = instance.getSelection()
-      if (!model) throw new Error('编辑器已关闭。')
+      if (!model) throw new Error(t('workspace.code.editorClosed'))
       if (action === 'get' || action === 'editor.get') return { path, content: model.getValue(), selectionText: selection ? model.getValueInRange(selection) : '', range: selection, readOnly: true }
-      if (action === 'replaceSelection' || action === 'editor.replaceSelection') throw new Error('当前是只读文件预览，不能替换选区；请使用工作区文件接口修改文件。')
-      if (action !== 'reveal' && action !== 'editor.reveal') throw new Error('编辑器不支持此操作。')
+      if (action === 'replaceSelection' || action === 'editor.replaceSelection') throw new Error(t('workspace.code.readOnlyReplaceDenied'))
+      if (action !== 'reveal' && action !== 'editor.reveal') throw new Error(t('workspace.code.unsupportedAction'))
       const line = Number(args.line ?? args.startLineNumber), column = Number(args.column ?? args.startColumn ?? 1)
-      if (!Number.isFinite(line) || line < 1 || !Number.isFinite(column) || column < 1) throw new Error('请提供有效的行号和列号。')
+      if (!Number.isFinite(line) || line < 1 || !Number.isFinite(column) || column < 1) throw new Error(t('workspace.code.invalidLineColumn'))
       const position = model.validatePosition({ lineNumber: Math.floor(line), column: Math.floor(column) })
       instance.setPosition(position); instance.revealPositionInCenter(position); instance.focus()
       return { revealed: true, ...position }
@@ -1104,63 +1106,63 @@ export const CodePreview = memo(function CodePreview({ content, name, path, sess
   }
   const headerTargets = useContext(PreviewHeaderTargets)
   const toolbarContent = active && (dirty || gitChangeCount > 0 || pluginToolbar.length > 0) ? <>
-    {editable && dirty ? <button type="button" className="btn btn--ghost" disabled={saving} title="保存 (Ctrl+S)" onClick={() => void saveCurrentModel.current(false)}>
-      <span className="work-code-preview__dirty-dot" aria-hidden="true" />{saving ? '保存中…' : '保存'}
+    {editable && dirty ? <button type="button" className="btn btn--ghost" disabled={saving} title={t('workspace.code.saveShortcutTitle')} onClick={() => void saveCurrentModel.current(false)}>
+      <span className="work-code-preview__dirty-dot" aria-hidden="true" />{saving ? t('workspace.code.saving') : t('workspace.code.save')}
     </button> : null}
-    {gitChangeCount > 0 ? <div className="work-code-preview__change-nav" role="group" aria-label="Git 变更导航">
-      <button type="button" className="btn btn--icon btn--ghost" aria-label="上一处变更" aria-keyshortcuts="Shift+Alt+F5" title="上一处变更 (Shift+Alt+F5)" onClick={() => jumpToGitChange('previous')}>
+    {gitChangeCount > 0 ? <div className="work-code-preview__change-nav" role="group" aria-label={t('workspace.code.gitChangeNavAria')}>
+      <button type="button" className="btn btn--icon btn--ghost" aria-label={t('workspace.code.previousChange')} aria-keyshortcuts="Shift+Alt+F5" title={t('workspace.code.previousChangeShortcut')} onClick={() => jumpToGitChange('previous')}>
         <Icon name="chevron-up" size={15} />
       </button>
-      <button type="button" className="btn btn--icon btn--ghost" aria-label="下一处变更" aria-keyshortcuts="Alt+F5" title="下一处变更 (Alt+F5)" onClick={() => jumpToGitChange('next')}>
+      <button type="button" className="btn btn--icon btn--ghost" aria-label={t('workspace.code.nextChange')} aria-keyshortcuts="Alt+F5" title={t('workspace.code.nextChangeShortcut')} onClick={() => jumpToGitChange('next')}>
         <Icon name="chevron-down" size={15} />
       </button>
     </div> : null}
     {pluginToolbar.map(item => <button key={item.id} type="button" className="btn btn--icon btn--ghost" aria-label={item.label} title={item.label} disabled={item.disabled} onClick={item.onSelect}><Icon name={extensionIcon(item.icon ?? 'puzzle')} size={15} /></button>)}
   </> : null
 
-  return <div className="work-code-preview" role="region" aria-label={`${name} 代码预览`}>
+  return <div className="work-code-preview" role="region" aria-label={t('workspace.code.previewAriaLabel', { name })}>
     {active && conflict ? <div className="work-code-preview__conflict" role="alert">
-      <span>{conflict === 'deleted' ? '原文件已被外部删除，当前保留你的未保存内容。' : '文件已被外部（如 AI）修改，未覆盖你的更改。'}</span>
+      <span>{conflict === 'deleted' ? t('workspace.code.conflictDeleted') : t('workspace.code.conflictModified')}</span>
       <div className="work-code-preview__conflict-actions">
-        {conflict === 'modified' ? <button type="button" className="btn btn--ghost" onClick={acceptDiskVersion}>采用磁盘版本</button> : null}
-        <button type="button" className="btn btn--ghost" disabled={saving} onClick={() => void saveCurrentModel.current(true)}>保留我的并保存</button>
+        {conflict === 'modified' ? <button type="button" className="btn btn--ghost" onClick={acceptDiskVersion}>{t('workspace.code.acceptDiskVersion')}</button> : null}
+        <button type="button" className="btn btn--ghost" disabled={saving} onClick={() => void saveCurrentModel.current(true)}>{t('workspace.code.keepMineAndSave')}</button>
       </div>
     </div> : null}
-    {active && (mergeConflictCount > 0 || hadMergeConflicts) ? <div className="work-code-preview__merge-bar" role="region" aria-label="合并冲突操作">
+    {active && (mergeConflictCount > 0 || hadMergeConflicts) ? <div className="work-code-preview__merge-bar" role="region" aria-label={t('workspace.code.mergeConflictActionsAria')}>
       {mergeConflictCount > 0 ? <>
-        <span className="work-code-preview__merge-summary">剩余 {mergeConflictCount} 处冲突</span>
+        <span className="work-code-preview__merge-summary">{t('workspace.code.conflictsRemaining', { count: mergeConflictCount })}</span>
         <div className="work-code-preview__merge-actions">
-          <button type="button" className="btn btn--ghost" title="上一处冲突" onClick={() => jumpToMergeConflict(false)}>上一处</button>
-          <button type="button" className="btn btn--ghost" title="下一处冲突" onClick={() => jumpToMergeConflict(true)}>下一处</button>
+          <button type="button" className="btn btn--ghost" title={t('workspace.code.previousConflictTitle')} onClick={() => jumpToMergeConflict(false)}>{t('workspace.code.previousShort')}</button>
+          <button type="button" className="btn btn--ghost" title={t('workspace.code.nextConflictTitle')} onClick={() => jumpToMergeConflict(true)}>{t('workspace.code.nextShort')}</button>
           {editable ? <>
-            <button type="button" className="btn btn--ghost" title={formatConflictSideTooltip('全部采用当前更改', mergeConflictAuthors.current)} onClick={() => resolveMergeConflict.current('all', 'current')}>
-              {formatConflictActionLabel('全部采用当前', mergeConflictAuthors.current)}
+            <button type="button" className="btn btn--ghost" title={formatConflictSideTooltip(t('workspace.code.acceptAllCurrentTooltip'), mergeConflictAuthors.current)} onClick={() => resolveMergeConflict.current('all', 'current')}>
+              {formatConflictActionLabel(t('workspace.code.acceptAllCurrent'), mergeConflictAuthors.current)}
             </button>
-            <button type="button" className="btn btn--ghost" title={formatConflictSideTooltip('全部采用传入更改', mergeConflictAuthors.incoming)} onClick={() => resolveMergeConflict.current('all', 'incoming')}>
-              {formatConflictActionLabel('全部采用传入', mergeConflictAuthors.incoming)}
+            <button type="button" className="btn btn--ghost" title={formatConflictSideTooltip(t('workspace.code.acceptAllIncomingTooltip'), mergeConflictAuthors.incoming)} onClick={() => resolveMergeConflict.current('all', 'incoming')}>
+              {formatConflictActionLabel(t('workspace.code.acceptAllIncoming'), mergeConflictAuthors.incoming)}
             </button>
           </> : null}
-          {onAddToConversation ? <button type="button" className="btn btn--ghost" title="把当前冲突文件添加到对话，让 AI 协助合并" onClick={() => onAddToConversation()}>交给 AI 解决</button> : null}
+          {onAddToConversation ? <button type="button" className="btn btn--ghost" title={t('workspace.code.askAiResolveTitle')} onClick={() => onAddToConversation()}>{t('workspace.code.askAiResolve')}</button> : null}
         </div>
       </> : <>
         <span className="work-code-preview__merge-summary work-code-preview__merge-summary--done">
-          {stagedConflictDone ? '冲突已解决并已暂存' : '本文件冲突标记已全部清除'}
+          {stagedConflictDone ? t('workspace.code.conflictsResolvedStaged') : t('workspace.code.conflictsCleared')}
         </span>
         {editable && !stagedConflictDone && sessionId && workspacePath ? <div className="work-code-preview__merge-actions">
           <button type="button" className="btn btn--primary" disabled={stagingConflict || saving} onClick={() => void stageResolvedConflict()}>
-            {stagingConflict ? '处理中…' : dirty ? '保存并标记为已解决' : '标记为已解决（暂存）'}
+            {stagingConflict ? t('workspace.code.staging') : dirty ? t('workspace.code.saveAndMarkResolved') : t('workspace.code.markResolvedStage')}
           </button>
         </div> : null}
       </>}
     </div> : null}
     {active && saveError ? <div className="work-code-preview__conflict" role="alert">
-      <ErrorText message={saveError} fallback="保存失败，请核对文件状态后重试。" />
-      <button type="button" className="btn btn--ghost" onClick={() => setSaveError('')}>关闭</button>
+      <ErrorText message={saveError} fallback={t('workspace.code.saveFailedFallback')} />
+      <button type="button" className="btn btn--ghost" onClick={() => setSaveError('')}>{t('workspace.code.close')}</button>
     </div> : null}
-    {active && definitions ? <div className="work-code-preview__definitions" role="region" aria-label={`${definitions.symbol} 定义候选`}>
+    {active && definitions ? <div className="work-code-preview__definitions" role="region" aria-label={t('workspace.code.definitionsAria', { symbol: definitions.symbol })}>
       <div className="work-code-preview__definitions-head">
-        <span>「{definitions.symbol}」找到 {definitions.items.length} 处定义</span>
-        <button type="button" className="btn btn--ghost" onClick={() => setDefinitions(null)}>关闭</button>
+        <span>{t('workspace.code.definitionsFound', { symbol: definitions.symbol, count: definitions.items.length })}</span>
+        <button type="button" className="btn btn--ghost" onClick={() => setDefinitions(null)}>{t('workspace.code.close')}</button>
       </div>
       <ul className="work-code-preview__definitions-list">
         {definitions.items.map(item => <li key={`${item.path}:${item.line}`}>
@@ -1173,9 +1175,9 @@ export const CodePreview = memo(function CodePreview({ content, name, path, sess
       </ul>
     </div> : null}
     {toolbarContent ? (headerTargets
-      ? (headerTargets.toolbar ? createPortal(<div className="work-code-preview__header-toolbar" role="toolbar" aria-label="编辑器操作">{toolbarContent}</div>, headerTargets.toolbar) : null)
-      : <div className="work-code-preview__plugin-toolbar" role="toolbar" aria-label="编辑器操作">{toolbarContent}</div>) : null}
+      ? (headerTargets.toolbar ? createPortal(<div className="work-code-preview__header-toolbar" role="toolbar" aria-label={t('workspace.code.editorActionsAria')}>{toolbarContent}</div>, headerTargets.toolbar) : null)
+      : <div className="work-code-preview__plugin-toolbar" role="toolbar" aria-label={t('workspace.code.editorActionsAria')}>{toolbarContent}</div>) : null}
     <div ref={containerRef} className="work-code-preview__editor" />
-    {active && decorations.length ? <div className="work-code-preview__plugin-status" aria-label="编辑器插件提示">{decorations.map(item => <span key={item.id} title={item.tooltip} data-severity={item.severity}>{item.text}</span>)}</div> : null}
+    {active && decorations.length ? <div className="work-code-preview__plugin-status" aria-label={t('workspace.code.pluginStatusAria')}>{decorations.map(item => <span key={item.id} title={item.tooltip} data-severity={item.severity}>{item.text}</span>)}</div> : null}
   </div>
 })

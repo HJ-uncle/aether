@@ -6,6 +6,7 @@
  */
 import { request } from './client'
 import { assertEngineSource, getEngineSource } from './source'
+import { t } from '../i18n'
 
 export type MemoryScope = 'off' | 'global' | 'session'
 export type MemoryReadScope = 'global' | 'session'
@@ -40,19 +41,21 @@ export interface MemorySettings {
 }
 
 export const MEMORY_DISABLED_REASON = 'MEMORY_DISABLED_BY_SERVER'
+/** @deprecated Prefer getMemoryDisabledMessage() for reactive locale updates. */
 export const MEMORY_DISABLED_MESSAGE = '服务端已关闭长期记忆，请在服务端启用后重试。'
+export function getMemoryDisabledMessage(): string { return t('core.memory.disabled') }
 export const MEMORY_MODE_NOT_AUTO_REASON = 'MEMORY_MODE_NOT_AUTO'
 
 function parseMemoryMode(value: unknown): MemoryPolicyMode | undefined {
   if (value === undefined) return undefined
   if (value === null || value === 'off' || value === 'explicit' || value === 'auto') return value
-  throw new Error('引擎返回了未知的记忆模式，请重新读取')
+  throw new Error(t('core.memory.unknownMode'))
 }
 
 /** A rejected capability change confirms that the requested scope was not saved. */
 export class MemoryDisabledError extends Error {
   constructor(readonly settings?: MemorySettings, readonly preferences?: MemoryPreferences) {
-    super(MEMORY_DISABLED_MESSAGE)
+    super(getMemoryDisabledMessage())
     this.name = 'MemoryDisabledError'
   }
 }
@@ -66,9 +69,9 @@ export interface MemoryScopeDescriptor {
 }
 
 export const MEMORY_SCOPE_DESCRIPTORS: readonly MemoryScopeDescriptor[] = [
-  { value: 'off', label: '关闭记忆', summary: '不读取或写入长期记忆' },
-  { value: 'global', label: '全局记忆', summary: '可供其他会话使用的共享记忆' },
-  { value: 'session', label: '仅本会话', summary: '只在当前会话中读取和写入' }
+  { value: 'off', get label() { return t('core.memory.scopeOffLabel') }, get summary() { return t('core.memory.scopeOffSummary') } },
+  { value: 'global', get label() { return t('core.memory.scopeGlobalLabel') }, get summary() { return t('core.memory.scopeGlobalSummary') } },
+  { value: 'session', get label() { return t('core.memory.scopeSessionLabel') }, get summary() { return t('core.memory.scopeSessionSummary') } }
 ]
 
 export function isMemoryScope(value: unknown): value is MemoryScope {
@@ -77,23 +80,23 @@ export function isMemoryScope(value: unknown): value is MemoryScope {
 
 /** 兼容服务端将 scope 命名为 memoryScope 的两种响应包装。 */
 export function parseMemorySettings(data: unknown, expectedSessionId: string): MemorySettings {
-  if (!data || typeof data !== 'object') throw new Error('引擎返回了无效的记忆设置')
+  if (!data || typeof data !== 'object') throw new Error(t('core.memory.invalidSettings'))
   const value = data as Record<string, unknown>
   const sessionId = typeof value.sessionId === 'string' ? value.sessionId : expectedSessionId
-  if (sessionId !== expectedSessionId) throw new Error('记忆设置响应的会话不匹配，请重新读取')
+  if (sessionId !== expectedSessionId) throw new Error(t('core.memory.sessionMismatch'))
   const memoryScope = value.memoryScope ?? value.scope
-  if (!isMemoryScope(memoryScope)) throw new Error('引擎返回了未知的记忆范围，请重新读取')
+  if (!isMemoryScope(memoryScope)) throw new Error(t('core.memory.unknownScopeResponse'))
   const enabled = value.enabled !== false
   const effectiveScope = !enabled ? 'off' : isMemoryScope(value.effectiveScope) ? value.effectiveScope : memoryScope
   for (const field of ['globalEnabled', 'sessionDefaultEnabled', 'sessionEnabled'] as const) {
-    if (value[field] !== undefined && typeof value[field] !== 'boolean') throw new Error('引擎返回了无效的记忆开关')
+    if (value[field] !== undefined && typeof value[field] !== 'boolean') throw new Error(t('core.memory.invalidToggle'))
   }
   if (value.sessionOverride !== undefined && value.sessionOverride !== null && typeof value.sessionOverride !== 'boolean') {
-    throw new Error('引擎返回了无效的会话记忆覆盖值')
+    throw new Error(t('core.memory.invalidOverride'))
   }
   if (value.effectiveScopes !== undefined && (!Array.isArray(value.effectiveScopes) ||
     value.effectiveScopes.some(scope => scope !== 'global' && scope !== 'session') || new Set(value.effectiveScopes).size !== value.effectiveScopes.length)) {
-    throw new Error('引擎返回了未知的有效记忆范围')
+    throw new Error(t('core.memory.unknownEffectiveScope'))
   }
   const mode = parseMemoryMode(value.mode)
   const memoryPolicyVersion = typeof value.memoryPolicyVersion === 'number' && Number.isInteger(value.memoryPolicyVersion)
@@ -115,17 +118,17 @@ export function parseMemorySettings(data: unknown, expectedSessionId: string): M
 }
 
 export async function getMemorySettings(sessionId: string): Promise<MemorySettings> {
-  if (!sessionId) throw new Error('缺少会话 ID，无法读取记忆设置')
+  if (!sessionId) throw new Error(t('core.memory.missingSessionRead'))
   const source = getEngineSource()
   const result = await request({ method: 'GET', path: '/memory/settings', query: { sessionId } })
   assertEngineSource(source)
-  if (!result.ok) throw new Error(result.message || '读取记忆设置失败')
+  if (!result.ok) throw new Error(result.message || t('core.memory.readFailed'))
   return parseMemorySettings(result.data, sessionId)
 }
 
 export async function setMemoryScope(sessionId: string, memoryScope: MemoryScope): Promise<MemorySettings> {
-  if (!sessionId) throw new Error('缺少会话 ID，无法切换记忆范围')
-  if (!isMemoryScope(memoryScope)) throw new Error(`未知的记忆范围：${String(memoryScope)}`)
+  if (!sessionId) throw new Error(t('core.memory.missingSessionSwitch'))
+  if (!isMemoryScope(memoryScope)) throw new Error(t('core.memory.unknownScopeArg', { scope: String(memoryScope) }))
   const source = getEngineSource()
   const result = await request({
     method: 'PUT',
@@ -133,7 +136,7 @@ export async function setMemoryScope(sessionId: string, memoryScope: MemoryScope
     body: { sessionId, memoryScope }
   })
   assertEngineSource(source)
-  if (!result.ok) throw memoryRequestError(result, '切换记忆范围失败', sessionId)
+  if (!result.ok) throw memoryRequestError(result, t('core.memory.switchFailed'), sessionId)
   // Older compatible engines may acknowledge a successful PUT with no body.
   // The requested scope is still the confirmed value in that case.
   if (result.data === undefined || result.data === null) {
@@ -162,10 +165,10 @@ function memoryRequestError(result: { code: number; message: string; data: unkno
 }
 
 export function parseMemoryPreferences(data: unknown): MemoryPreferences {
-  if (!data || typeof data !== 'object') throw new Error('引擎返回了无效的记忆默认设置')
+  if (!data || typeof data !== 'object') throw new Error(t('core.memory.invalidDefaults'))
   const value = data as Record<string, unknown>
   if (typeof value.globalEnabled !== 'boolean' || typeof value.sessionDefaultEnabled !== 'boolean' || typeof value.enabled !== 'boolean') {
-    throw new Error('引擎未提供有效的独立记忆开关，请升级引擎后重试')
+    throw new Error(t('core.memory.unsupportedToggle'))
   }
   const mode = parseMemoryMode(value.mode)
   const memoryPolicyVersion = typeof value.memoryPolicyVersion === 'number' && Number.isInteger(value.memoryPolicyVersion)
@@ -184,7 +187,7 @@ export async function getMemoryPreferences(): Promise<MemoryPreferences> {
   const source = getEngineSource()
   const result = await request({ method: 'GET', path: '/memory/preferences' })
   assertEngineSource(source)
-  if (!result.ok) throw memoryRequestError(result, '读取记忆默认设置失败')
+  if (!result.ok) throw memoryRequestError(result, t('core.memory.readDefaultsFailed'))
   return parseMemoryPreferences(result.data)
 }
 
@@ -195,7 +198,7 @@ export async function setMemoryPreferences(patch: MemoryPreferencesPatch, option
     (patch.globalEnabled !== undefined && typeof patch.globalEnabled !== 'boolean') ||
     (patch.sessionDefaultEnabled !== undefined && typeof patch.sessionDefaultEnabled !== 'boolean') ||
     (patch.mode !== undefined && patch.mode !== 'off' && patch.mode !== 'explicit' && patch.mode !== 'auto')) {
-    throw new Error('记忆默认设置参数无效')
+    throw new Error(t('core.memory.invalidDefaultsInput'))
   }
   const source = getEngineSource()
   const result = await request({
@@ -204,7 +207,7 @@ export async function setMemoryPreferences(patch: MemoryPreferencesPatch, option
     body: useV1 ? { ...patch, memoryPolicyVersion: MEMORY_POLICY_VERSION } : patch
   })
   assertEngineSource(source)
-  if (!result.ok) throw memoryRequestError(result, '保存记忆默认设置失败')
+  if (!result.ok) throw memoryRequestError(result, t('core.memory.saveDefaultsFailed'))
   return parseMemoryPreferences(result.data)
 }
 
@@ -213,8 +216,8 @@ export async function setSessionMemoryEnabled(
   sessionEnabled: boolean | null,
   options?: { v1?: boolean }
 ): Promise<MemorySettings> {
-  if (!sessionId) throw new Error('缺少会话 ID，无法切换会话记忆')
-  if (sessionEnabled !== null && typeof sessionEnabled !== 'boolean') throw new Error('会话记忆开关必须为布尔值或 null')
+  if (!sessionId) throw new Error(t('core.memory.missingSessionToggle'))
+  if (sessionEnabled !== null && typeof sessionEnabled !== 'boolean') throw new Error(t('core.memory.invalidBoolOrNull'))
   const useV1 = options?.v1 === true
   const source = getEngineSource()
   const result = await request({
@@ -223,6 +226,6 @@ export async function setSessionMemoryEnabled(
     body: useV1 ? { sessionId, sessionEnabled, memoryPolicyVersion: MEMORY_POLICY_VERSION } : { sessionId, sessionEnabled }
   })
   assertEngineSource(source)
-  if (!result.ok) throw memoryRequestError(result, '切换会话记忆失败', sessionId)
+  if (!result.ok) throw memoryRequestError(result, t('core.memory.toggleFailed'), sessionId)
   return parseMemorySettings(result.data, sessionId)
 }

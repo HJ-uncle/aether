@@ -8,6 +8,7 @@ import { directMediaSlotOf, isMediaConnectionRef, isImageModel } from '@shared/m
 import { composerMediaSelectionOf, resolveExplicitMediaDelegate, type ComposerMediaSelections } from './image-delegate'
 import { resolveCatalogModel } from './model-selection'
 import type { EngineModel } from './models'
+import { t } from '../i18n'
 
 interface DraftSlot {
   connectionId: string
@@ -112,7 +113,7 @@ export function mediaTurnOverridesFromDraft(draft: MediaTurnDraft | undefined): 
     const fields = MEDIA_TURN_FIELDS[slot].flatMap(field => {
       const value = raw[field]?.trim()
       if (!value) return []
-      if (field === 'speed' && !/^\d+(?:\.\d{1,2})?$/.test(value)) throw new Error('语速须为 0.1 到 4 之间的倍率，最多两位小数。')
+      if (field === 'speed' && !/^\d+(?:\.\d{1,2})?$/.test(value)) throw new Error(t('core.media.speechSpeedRange'))
       return [[field, field === 'speed' ? Number(value) : value]]
     })
     overrides[slot] = { connectionId: item.connectionId, ...Object.fromEntries(fields) }

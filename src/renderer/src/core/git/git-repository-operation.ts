@@ -1,6 +1,7 @@
 import type { GitResult } from '@shared/git-types'
 import { createGitClient, type ScopedGitClient } from './git-client'
 import { assertGitTarget, gitFailure, type GitTarget } from './git-target'
+import { t } from '../i18n'
 
 export interface GitRepositorySnapshot {
   readonly label: string
@@ -44,13 +45,13 @@ export function createRepositoryOperation(input: {
     try {
       current(); result = await run(client); current()
       if (!result || typeof result !== 'object' || typeof result.success !== 'boolean')
-        throw new Error('Git 返回了无效结果，请刷新仓库状态')
+        throw new Error(t('core.gitOp.invalidResult'))
     }
     catch (error) { result = gitFailure(error) }
     if (result.success) {
       update({ phase: 'succeeded', failure: undefined })
       try { current(); await onSuccess?.() }
-      catch (error) { update({ actionError: '操作已完成，刷新失败：' + (gitFailure(error).error || '') }) }
+      catch (error) { update({ actionError: t('core.gitOp.completedRefreshFailed') + (gitFailure(error).error || '') }) }
     } else update({ phase: 'failed', failure: Object.freeze(gitFailure(result)) })
     update({ pending: null })
     return result
@@ -59,11 +60,11 @@ export function createRepositoryOperation(input: {
     target, getSnapshot: () => state,
     subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener) } },
     start: async () => {
-      if (started) return gitFailure(undefined, '这项操作已经执行过，请刷新查看结果')
+      if (started) return gitFailure(undefined, t('core.gitOp.alreadyRan'))
       started = true; return execute('run')
     },
     retry: async () => {
-      if (!state.retryAllowed) return gitFailure(undefined, '尚未确认操作未开始，不能重复执行')
+      if (!state.retryAllowed) return gitFailure(undefined, t('core.gitOp.unconfirmedStart'))
       return execute('retry')
     }
   }

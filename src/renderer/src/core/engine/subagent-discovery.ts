@@ -1,6 +1,7 @@
 import { planStepId } from './task-plan'
 import type { EngineRequestInput } from '@shared/ipc'
 import type { SubagentDiscoveryPage, SubagentDiscoveryRef } from '@shared/subagent'
+import { t } from '../i18n'
 
 export const DISCOVERY_MAX_BYTES = 256 * 1024
 export const DISCOVERY_MAX_REFS = 192
@@ -27,11 +28,11 @@ export function parseSubagentDiscoveryPage(raw: unknown): SubagentDiscoveryPage 
     typeof raw.hasMore !== 'boolean' || raw.membershipCompleteness !== (raw.hasMore ? 'partial' : 'complete') ||
     (raw.hasMore ? typeof raw.nextCursor !== 'string' || !raw.nextCursor : raw.nextCursor !== null) ||
     (raw.mode === 'changes' ? !integer(raw.nextRevision) || (raw.nextRevision as number) > (raw.asOfRevision as number)
-      : raw.nextRevision !== undefined)) throw new Error('子代理发现页协议无效')
+      : raw.nextRevision !== undefined)) throw new Error(t('core.subagentDiscovery.invalidPage'))
   const scope = raw.scope
   if (!['tenantId', 'parentSessionId'].every(key => typeof scope[key] === 'string' && !!scope[key]) ||
     ['rootSessionId', 'parentConversationId'].some(key => scope[key] !== undefined && (typeof scope[key] !== 'string' || !scope[key])))
-    throw new Error('子代理发现归属无效')
+    throw new Error(t('core.subagentDiscovery.invalidScope'))
   const items: SubagentDiscoveryRef[] = []
   let previous = -1
   for (const value of raw.items) {
@@ -46,13 +47,13 @@ export function parseSubagentDiscoveryPage(raw: unknown): SubagentDiscoveryPage 
       value.tenantId !== scope.tenantId || value.parentSessionId !== scope.parentSessionId ||
       scope.rootSessionId !== undefined && value.rootSessionId !== scope.rootSessionId ||
       scope.parentConversationId !== undefined && value.parentConversationId !== scope.parentConversationId ||
-      raw.mode === 'active' && (value.deleted || !active(String(value.status)))) throw new Error('子代理发现身份或版本无效')
+      raw.mode === 'active' && (value.deleted || !active(String(value.status)))) throw new Error(t('core.subagentDiscovery.invalidIdentity'))
     // The existing exact-summary reducer cannot hydrate these identities. A
     // visible admission error is safer than advancing past an unusable run.
     if ((value.runId as string).length > 1024 || identityKeys.some(key =>
-      typeof value[key] === 'string' && (value[key] as string).length > 4096)) throw new Error('子代理发现身份超出摘要支持范围')
+      typeof value[key] === 'string' && (value[key] as string).length > 4096)) throw new Error(t('core.subagentDiscovery.identityTooLong'))
     const key = raw.mode === 'active' ? value.createdRevision as number : value.revision as number
-    if (key <= previous) throw new Error('子代理发现页未严格推进')
+    if (key <= previous) throw new Error(t('core.subagentDiscovery.notAdvancing'))
     previous = key
     const picked = Object.fromEntries([...identityKeys, 'revision', 'createdRevision', 'runSeq', 'status', 'deleted']
       .filter(key => value[key] !== undefined).map(key => [key, value[key]]))
@@ -62,7 +63,7 @@ export function parseSubagentDiscoveryPage(raw: unknown): SubagentDiscoveryPage 
     ...(scope.rootSessionId !== undefined ? { rootSessionId: scope.rootSessionId } : {}),
     ...(scope.parentConversationId !== undefined ? { parentConversationId: scope.parentConversationId } : {}) }, items } as unknown as SubagentDiscoveryPage
   if (bytes({ code: 200, message: '操作成功', data: raw, timestamp: Number.MAX_SAFE_INTEGER }) > DISCOVERY_MAX_BYTES)
-    throw new Error('子代理发现页超出响应预算')
+    throw new Error(t('core.subagentDiscovery.exceededBudget'))
   return page
 }
 
@@ -112,7 +113,7 @@ export interface SubagentDiscoveryRead {
 }
 export function createSubagentDiscovery(scope: SubagentDiscoveryClientScope): SubagentDiscoveryState {
   const state: SubagentDiscoveryState = { scope, epoch: 0, refs: new Map(), latestRevision: 0, residentPartial: true, stale: false, nextMode: 'active' }
-  if (subagentDiscoveryBytes(state) > DISCOVERY_MAX_BYTES) throw new Error('子代理发现归属超出预算')
+  if (subagentDiscoveryBytes(state) > DISCOVERY_MAX_BYTES) throw new Error(t('core.subagentDiscovery.scopeExceededBudget'))
   return state
 }
 export function subagentDiscoveryBytes(state: SubagentDiscoveryState): number {
@@ -162,7 +163,7 @@ export function reduceSubagentDiscovery(state: SubagentDiscoveryState, input: Su
     page.scope.rootSessionId !== state.scope.rootSessionId || page.scope.parentConversationId !== state.scope.parentConversationId ||
     state.tenantId !== undefined && page.scope.tenantId !== state.tenantId) return reject('scope-mismatch')
   if (state.generation && page.generation !== state.generation) return {
-    status: 'recovery', state: { ...restartSubagentDiscovery(state, '子代理历史已变化，正在重新发现'),
+    status: 'recovery', state: { ...restartSubagentDiscovery(state, t('core.subagentDiscovery.historyChangedRediscover')),
       generation: page.generation, tenantId: page.scope.tenantId, refs: new Map(), latestRevision: 0,
       activeCount: undefined, countRevision: undefined }, reason: 'generation-changed'
   }
@@ -207,9 +208,9 @@ export function reduceSubagentDiscovery(state: SubagentDiscoveryState, input: Su
     nextMode: input.mode === 'active' ? 'changes' : state.baseline?.complete ? 'changes' : 'active' }
   if (refs.size > DISCOVERY_MAX_REFS || subagentDiscoveryBytes(next) > DISCOVERY_MAX_BYTES) {
     if ([...state.refs.values()].some(entry => entry.hydrated)) return {
-      status: 'recovery', state: restartSubagentDiscovery(state, '发现引用达到预算，重新同步活跃任务'), reason: 'fence-budget'
+      status: 'recovery', state: restartSubagentDiscovery(state, t('core.subagentDiscovery.refsBudgetResync')), reason: 'fence-budget'
     }
-    return reject('发现引用达到预算，请先同步待加载任务')
+    return reject(t('core.subagentDiscovery.refsBudgetPending'))
   }
   return { status: 'applied', state: next }
 }

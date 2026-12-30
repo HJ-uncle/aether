@@ -6,6 +6,7 @@ import {
   type LspCodeAction,
   type LspCommand
 } from './workspace-edit'
+import { t } from '../i18n'
 
 type PreparedEdit = monaco.languages.WorkspaceEdit & monaco.languages.Rejection
 interface ActionContext {
@@ -59,11 +60,11 @@ export function registerWorkspaceActions(options: BridgeOptions): WorkspaceActio
   })
   const assertCurrent = (context: ActionContext): void => {
     if (disposed || context.generation !== options.generation())
-      throw new Error('语言服务已切换，请重新执行操作')
+      throw new Error(t('core.lsp.serviceSwitched'))
     if (context.sourceUri) {
       const model = monaco.editor.getModel(monaco.Uri.parse(context.sourceUri))
       if (!model || model.getVersionId() !== context.versions.get(context.sourceUri))
-        throw new Error('文件在操作期间发生变化，请重试')
+        throw new Error(t('core.lsp.fileChanged'))
     }
   }
 
@@ -80,13 +81,13 @@ export function registerWorkspaceActions(options: BridgeOptions): WorkspaceActio
     const groups = new Map<monaco.editor.ITextModel, monaco.languages.TextEdit[]>()
     // Validate every target before the first mutation, including models loaded during preparation.
     for (const edit of prepared.edits) {
-      if (!('textEdit' in edit)) throw new Error('暂不支持此类工作区资源操作')
+      if (!('textEdit' in edit)) throw new Error(t('core.lsp.unsupportedResourceOp'))
       const model = monaco.editor.getModel(edit.resource)
       if (!model || model.isDisposed() || model.getVersionId() !== edit.versionId)
-        throw new Error('目标文件已变化，没有应用编辑')
+        throw new Error(t('core.lsp.targetChangedNoEdit'))
       const range = model.validateRange(edit.textEdit.range)
       if (!monaco.Range.equalsRange(range, edit.textEdit.range))
-        throw new Error('语言服务返回的编辑范围超出文档，没有应用编辑')
+        throw new Error(t('core.lsp.editOutOfRange'))
       const edits = groups.get(model) ?? []
       edits.push(edit.textEdit)
       groups.set(model, edits)
@@ -106,7 +107,7 @@ export function registerWorkspaceActions(options: BridgeOptions): WorkspaceActio
         .sort((left, right) => left.start - right.start || left.end - right.end)
       for (let index = 1; index < offsets.length; index++)
         if (offsets[index].start < offsets[index - 1].end)
-          throw new Error('语言服务返回了重叠编辑，没有应用编辑')
+          throw new Error(t('core.lsp.overlappingEdits'))
     }
     for (const [model, edits] of groups) {
       model.pushStackElement()
@@ -124,7 +125,7 @@ export function registerWorkspaceActions(options: BridgeOptions): WorkspaceActio
       !options.supportedCommands.has(command.command) &&
       command.command !== '_typescript.applyCompletionCodeAction'
     )
-      throw new Error('当前语言服务未提供此代码操作：' + command.command)
+      throw new Error(t('core.lsp.codeActionNotProvided') + command.command)
     executing = context
     try {
       await options.request('workspace/executeCommand', {
@@ -141,7 +142,7 @@ export function registerWorkspaceActions(options: BridgeOptions): WorkspaceActio
     actionQueue = next.catch(() => undefined)
     return next.catch((error: unknown) => {
       if (!disposed)
-        toast.error(`代码操作失败：${error instanceof Error ? error.message : String(error)}`)
+        toast.error(t('core.lsp.codeActionFailed', { error: error instanceof Error ? error.message : String(error) }))
     })
   }
   const asCommand = (raw: unknown): LspCommand | undefined => {
@@ -172,22 +173,22 @@ export function registerWorkspaceActions(options: BridgeOptions): WorkspaceActio
       options.supportedCommands &&
       !options.supportedCommands.has(raw.command.command)
     )
-      disabled = '此操作需要尚未接入的语言服务命令'
+      disabled = t('core.lsp.needsUnsupportedCommand')
     // Some TS commands create files before asking the client to apply text edits.
     // Until resource transactions exist, block these actions before executing them.
     if (
       raw.kind?.startsWith('refactor.move') ||
       raw.command?.command === '_typescript.applyRenameFile'
     )
-      disabled = '创建、移动或重命名文件的重构尚未接入；请使用文件管理操作'
+      disabled = t('core.lsp.resourceRefactorUnsupported')
     if (!raw.edit && !raw.command && (raw.data === undefined || !options.resolveSupported))
-      disabled = '语言服务未提供可执行的编辑'
+      disabled = t('core.lsp.noExecutableEdits')
     const title =
       (
         {
-          'Organize Imports': '整理导入',
-          'Sort Imports': '对导入排序',
-          'Remove Unused Imports': '删除未使用的导入'
+          'Organize Imports': t('core.lsp.organizeImports'),
+          'Sort Imports': t('core.lsp.sortImports'),
+          'Remove Unused Imports': t('core.lsp.removeUnusedImports')
         } as Record<string, string>
       )[raw.title] ?? raw.title
     const action: monaco.languages.CodeAction = {
@@ -288,7 +289,7 @@ export function registerWorkspaceActions(options: BridgeOptions): WorkspaceActio
               context.trigger === monaco.languages.CodeActionTriggerType.Invoke
             )
               toast.error(
-                `无法获取代码操作：${error instanceof Error ? error.message : String(error)}`
+                t('core.lsp.getCodeActionsFailed', { error: error instanceof Error ? error.message : String(error) })
               )
             return { actions: [], dispose() {} }
           }
@@ -306,14 +307,14 @@ export function registerWorkspaceActions(options: BridgeOptions): WorkspaceActio
             )
             assertCurrent(data.context)
             const raw = parseLspCodeAction({ ...data.raw, ...resolved })
-            if (!raw) throw new Error('语言服务返回了无效的代码操作')
+            if (!raw) throw new Error(t('core.lsp.invalidCodeAction'))
             // Monaco 0.56 copies only `edit` from the returned value. Update the same
             // action so a lazily resolved command also reaches its actual executor.
             Object.assign(action, convertAction(raw, data.context))
             actionData.set(action, { raw, context: data.context, resolved: true })
             return action
           } catch (error) {
-            const reason = `无法准备代码操作：${error instanceof Error ? error.message : String(error)}`
+            const reason = t('core.lsp.prepareCodeActionFailed', { error: error instanceof Error ? error.message : String(error) })
             Object.assign(
               action,
               convertAction({ ...data.raw, disabled: { reason } }, data.context)
@@ -330,14 +331,14 @@ export function registerWorkspaceActions(options: BridgeOptions): WorkspaceActio
     applyServerEdit(edit) {
       const context = executing
       if (!context)
-        return Promise.resolve({ applied: false, failureReason: '没有正在执行的用户代码操作' })
+        return Promise.resolve({ applied: false, failureReason: t('core.lsp.noActiveCodeAction') })
       const pending = serverEditQueue.then(async () => {
         try {
           await applyEdit(edit, context)
           return { applied: true }
         } catch (error) {
           const failureReason = error instanceof Error ? error.message : String(error)
-          if (!disposed) toast.error(`无法应用工作区编辑：${failureReason}`)
+          if (!disposed) toast.error(t('core.lsp.applyEditFailed', { error: failureReason }))
           return { applied: false, failureReason }
         }
       })

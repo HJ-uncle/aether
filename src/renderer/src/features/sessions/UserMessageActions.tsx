@@ -67,6 +67,15 @@ function useMessageAction({ taskId, messageId, canMutate, busy, onAction }: Mess
   return { working, run }
 }
 
+export function RestorePromptButton(props: MessageActionProps): JSX.Element {
+  const t = useT()
+  const { working, run } = useMessageAction(props)
+  return <button type="button" className="btn btn--xs" title={t('sessions.message.addDetail')}
+    disabled={working || props.busy || !props.canMutate} onClick={() => void run('add')}>
+    {t('artifacts.image.restorePrompt')}
+  </button>
+}
+
 export function SessionRegenerateReplyButton(props: MessageActionProps): JSX.Element {
   const t = useT()
   const { working, run } = useMessageAction(props, true)

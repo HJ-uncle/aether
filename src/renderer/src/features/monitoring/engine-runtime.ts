@@ -1,3 +1,5 @@
+import { t } from '@renderer/core/i18n'
+
 /** Mirrors the authenticated engine /performance/runtime v1 contract. Values
  * describe that Node process; Chromium's heap is a separate measurement. */
 export interface EngineRuntimeDiagnostics {
@@ -15,7 +17,7 @@ const record = (value: unknown): Record<string, unknown> | null => value !== nul
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0
 const bytes = (value: unknown): value is number => finite(value) && Number.isSafeInteger(value)
 const positive = (value: unknown): value is number => finite(value) && value > 0
-function fail(): never { throw new Error('引擎未提供可验证的运行时指标。') }
+function fail(): never { throw new Error(t('monitoring.runtime.unverifiable')) }
 
 /** Rebuild a finite DTO rather than trusting JSON assertions or replacing
  * unknown measurements with zero. The first remote PID is pinned by its reader. */
@@ -78,7 +80,7 @@ export function createEngineRuntimeSampler(options: {
       if (!result.ok) {
         terminal = [404, 40400, 501, 50100, 401, 40100, 403, 40300].includes(result.code)
         publish({ phase: [404, 40400, 501, 50100].includes(result.code) ? 'unsupported' : 'error', sample: null,
-          message: [404, 40400, 501, 50100].includes(result.code) ? '此引擎未提供运行时指标接口。' : result.message || '无法读取引擎运行时指标。' })
+          message: [404, 40400, 501, 50100].includes(result.code) ? t('monitoring.runtime.unsupported') : result.message || t('monitoring.runtime.loadError') })
         sample = null
         return
       }
@@ -88,7 +90,7 @@ export function createEngineRuntimeSampler(options: {
       pinnedPid = parsed.pid; sample = parsed
       publish({ phase: 'sample', sample, cached })
     } catch (cause) {
-      if (live() && epoch === generation) { sample = null; publish({ phase: 'error', sample: null, message: cause instanceof Error ? cause.message : '无法读取引擎运行时指标。' }) }
+      if (live() && epoch === generation) { sample = null; publish({ phase: 'error', sample: null, message: cause instanceof Error ? cause.message : t('monitoring.runtime.loadError') }) }
     } finally {
       pending = undefined
       if (!disposed) options.busy?.(false)

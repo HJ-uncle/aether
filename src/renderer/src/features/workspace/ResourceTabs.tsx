@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type JSX, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { useT } from '@renderer/core/i18n'
 import { Icon, type IconName } from '@renderer/ui/icons'
 import { Popover } from '@renderer/ui/Popover'
 import { browserAction, initializeBrowser, selectBrowserTab } from '../browser/browser-store'
@@ -46,6 +47,7 @@ export function ResourceTabs({ sessionId, onSelect, onNewTab, onExpand, items, a
   /** Increment only for an explicit pane collapse, not ordinary visibility changes. */
   focusRequest?: number
 }): JSX.Element {
+  const t = useT()
   const fileInput = useRef<HTMLInputElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const consumedFocusRequest = useRef(focusRequest)
@@ -97,10 +99,10 @@ export function ResourceTabs({ sessionId, onSelect, onNewTab, onExpand, items, a
   }
 
   const activityLabels: Record<WorkspaceActivityKind, { label: string; icon: IconName }> = {
-    subagent: { label: '子代理', icon: 'users' },
-    terminal: { label: '终端', icon: 'terminal' },
+    subagent: { label: t('workspace.tabs.subagents'), icon: 'users' },
+    terminal: { label: t('workspace.tabs.terminal'), icon: 'terminal' },
     git: { label: 'Git', icon: 'git' },
-    service: { label: '插件', icon: 'plug' }
+    service: { label: t('workspace.resourceTabs.service'), icon: 'plug' }
   }
   // The card is a status index, not a second activity feed. Keep one stable
   // row per kind and let the destination show the full list when opened.
@@ -135,7 +137,7 @@ export function ResourceTabs({ sessionId, onSelect, onNewTab, onExpand, items, a
   const activityCopy = (section: ActivitySection): JSX.Element => <>
     <span className="work-workspace-card__row-icon" data-tone={section.entry.tone ?? 'active'}><Icon name={section.icon} size={16} /></span>
     <span className="work-workspace-card__row-copy"><strong title={section.entry.detail || section.entry.label}>{section.id === 'git' ? section.entry.label : section.label}</strong></span>
-    <span className="work-workspace-card__status" data-tone={section.entry.tone ?? 'active'}>{section.id === 'git' ? section.entry.statusLabel : section.id === 'subagent' ? formatSubagentCountSummary({ running: section.count, completed: subagentCounts?.completed ?? 0 }) : `${section.count} 项${section.count > 1 ? '进行中' : ` ${section.entry.statusLabel}`}`}</span>
+    <span className="work-workspace-card__status" data-tone={section.entry.tone ?? 'active'}>{section.id === 'git' ? section.entry.statusLabel : section.id === 'subagent' ? formatSubagentCountSummary({ running: section.count, completed: subagentCounts?.completed ?? 0 }) : section.count > 1 ? t('workspace.resourceTabs.activityCountInProgress', { count: section.count }) : t('workspace.resourceTabs.activityCountStatus', { count: section.count, status: section.entry.statusLabel })}</span>
   </>
   const activityRow = (section: ActivitySection): JSX.Element => section.entry.open
     ? <button key={section.id} type="button" className="work-workspace-card__row work-workspace-card__row--activity" role="menuitem" onClick={() => {
@@ -185,31 +187,31 @@ export function ResourceTabs({ sessionId, onSelect, onNewTab, onExpand, items, a
     <Popover
       className="work-workspace__more"
       panelClassName="work-workspace-menu"
-      label="更多工作区"
+      label={t('workspace.resourceTabs.moreWorkspaces')}
       placement="down"
       align="end"
       width={320}
       flush
       open={open}
       onOpenChange={setOpen}
-      trigger={({ open }) => <button ref={triggerRef} type="button" className={`work-workspace-card__trigger${open ? ' is-open' : ''}`} aria-label="更多工作区" aria-haspopup="dialog" aria-expanded={open} title="工作区与进行中内容" onKeyDown={event => {
+      trigger={({ open }) => <button ref={triggerRef} type="button" className={`work-workspace-card__trigger${open ? ' is-open' : ''}`} aria-label={t('workspace.resourceTabs.moreWorkspaces')} aria-haspopup="dialog" aria-expanded={open} title={t('workspace.resourceTabs.triggerTitle')} onKeyDown={event => {
         if (event.key === 'ArrowDown' && !open) { event.preventDefault(); setOpen(true) }
       }}>
         <Icon name="panels" size={16} />
-        {hasActivity ? <span className="work-workspace-card__badge" aria-label={`${displayedActivitySections.reduce((count, section) => count + section.count, 0)} 项进行中`}>{displayedActivitySections.reduce((count, section) => count + section.count, 0)}</span> : null}
+        {hasActivity ? <span className="work-workspace-card__badge" aria-label={t('workspace.resourceTabs.activityCountInProgress', { count: displayedActivitySections.reduce((count, section) => count + section.count, 0) })}>{displayedActivitySections.reduce((count, section) => count + section.count, 0)}</span> : null}
       </button>}
     >
-      <section ref={menuRef} className="work-workspace-card" role="menu" aria-label="更多工作区" onKeyDown={moveMenuFocus}>
+      <section ref={menuRef} className="work-workspace-card" role="menu" aria-label={t('workspace.resourceTabs.moreWorkspaces')} onKeyDown={moveMenuFocus}>
         <header className="work-workspace-card__header">
-          <div className="work-workspace-card__title"><strong>{hasActivity ? '正在进行' : '工作区'}</strong><span>{hasActivity ? '实时活动' : '选择要打开的区域'}</span></div>
+          <div className="work-workspace-card__title"><strong>{hasActivity ? t('workspace.resourceTabs.headerActiveTitle') : t('workspace.resourceTabs.headerDefaultTitle')}</strong><span>{hasActivity ? t('workspace.resourceTabs.headerActiveSubtitle') : t('workspace.resourceTabs.headerDefaultSubtitle')}</span></div>
           <div className="work-workspace-card__actions">
-            {activeTab !== 'home' ? <button type="button" className="work-workspace-card__new-tab" role="menuitem" aria-label="新建首页标签" title="新建首页标签" onClick={() => { close(); onNewTab() }}><Icon name="plus" size={15} /></button> : null}
-            {activeTab === undefined && onExpand ? <button type="button" className="work-workspace-card__expand" role="menuitem" aria-label="展开工作区" title="展开工作区" onClick={() => { close(); onExpand() }}><Icon name="layout-panel" size={15} /></button> : null}
+            {activeTab !== 'home' ? <button type="button" className="work-workspace-card__new-tab" role="menuitem" aria-label={t('workspace.resourceTabs.newHomeTab')} title={t('workspace.resourceTabs.newHomeTab')} onClick={() => { close(); onNewTab() }}><Icon name="plus" size={15} /></button> : null}
+            {activeTab === undefined && onExpand ? <button type="button" className="work-workspace-card__expand" role="menuitem" aria-label={t('workspace.resourceTabs.expandWorkspace')} title={t('workspace.resourceTabs.expandWorkspace')} onClick={() => { close(); onExpand() }}><Icon name="layout-panel" size={15} /></button> : null}
           </div>
         </header>
         <div className="work-workspace-card__scroll">
           <>
-            {hasActivity ? <div className="work-workspace-card__activity" aria-label="正在进行的内容">{displayedActivitySections.map(section => {
+            {hasActivity ? <div className="work-workspace-card__activity" aria-label={t('workspace.resourceTabs.activeContentAria')}>{displayedActivitySections.map(section => {
               const collapsed = collapsedKinds.has(section.id)
               return <section className="work-workspace-card__section" key={section.id} aria-label={section.label}>
                 <button type="button" role="menuitem" className="work-workspace-card__section-toggle" aria-expanded={!collapsed} onClick={() => setCollapsedKinds(previous => {
@@ -220,12 +222,12 @@ export function ResourceTabs({ sessionId, onSelect, onNewTab, onExpand, items, a
                 {!collapsed ? activityRow(section) : null}
               </section>
             })}</div> : null}
-            {runningSections.length ? <div className="work-workspace-card__workspaces" aria-label="运行区域">{hasActivity ? <div className="work-workspace-card__divider" /> : null}<div className="work-workspace-card__section-title"><span><Icon name="activity" size={13} />运行区域</span><small>{runningSections.length}</small></div>{runningSections.map(workspaceRow)}</div> : null}
-            {navigationSections.length ? <div className="work-workspace-card__workspaces" aria-label="工作区导航">{hasActivity || runningSections.length ? <div className="work-workspace-card__divider" /> : null}{navigationSections.map(workspaceRow)}</div> : null}
-            {pluginSections.length ? <div className="work-workspace-card__workspaces work-workspace-card__plugins" aria-label="插件">{hasActivity || runningSections.length || navigationSections.length ? <div className="work-workspace-card__divider" /> : null}<div className="work-workspace-card__section-title"><span><Icon name="plug" size={13} />插件</span><small>{pluginSections.length}</small></div>{pluginSections.map(workspaceRow)}</div> : null}
+            {runningSections.length ? <div className="work-workspace-card__workspaces" aria-label={t('workspace.resourceTabs.runningSection')}>{hasActivity ? <div className="work-workspace-card__divider" /> : null}<div className="work-workspace-card__section-title"><span><Icon name="activity" size={13} />{t('workspace.resourceTabs.runningSection')}</span><small>{runningSections.length}</small></div>{runningSections.map(workspaceRow)}</div> : null}
+            {navigationSections.length ? <div className="work-workspace-card__workspaces" aria-label={t('workspace.resourceTabs.navigationSection')}>{hasActivity || runningSections.length ? <div className="work-workspace-card__divider" /> : null}{navigationSections.map(workspaceRow)}</div> : null}
+            {pluginSections.length ? <div className="work-workspace-card__workspaces work-workspace-card__plugins" aria-label={t('workspace.resourceTabs.service')}>{hasActivity || runningSections.length || navigationSections.length ? <div className="work-workspace-card__divider" /> : null}<div className="work-workspace-card__section-title"><span><Icon name="plug" size={13} />{t('workspace.resourceTabs.service')}</span><small>{pluginSections.length}</small></div>{pluginSections.map(workspaceRow)}</div> : null}
           </>
         </div>
-        <footer className="work-workspace-card__footer"><button type="button" role="menuitem" onClick={() => { close(); fileInput.current?.click() }}><Icon name="file" size={15} />打开文件…</button><button type="button" role="menuitem" onClick={() => { close(); openBrowser() }}><Icon name="plus" size={15} />新建网页</button></footer>
+        <footer className="work-workspace-card__footer"><button type="button" role="menuitem" onClick={() => { close(); fileInput.current?.click() }}><Icon name="file" size={15} />{t('workspace.resourceTabs.openFile')}</button><button type="button" role="menuitem" onClick={() => { close(); openBrowser() }}><Icon name="plus" size={15} />{t('workspace.resourceTabs.newWebpage')}</button></footer>
       </section>
     </Popover>
     <input ref={fileInput} type="file" className="work-resource-tabs__file-input" aria-hidden="true" tabIndex={-1} onChange={onPick} />

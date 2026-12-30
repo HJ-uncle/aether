@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type JS
 import type { CronAutomationRun, CronCapabilities, CronThinkingMode } from '@shared/automation'
 import { getEngineSource, subscribeEngineSource } from '@renderer/core/engine/source'
 import { subscribeResourceCatalogueChanges } from '@renderer/core/engine/resource-catalogue'
+import { formatDateTime, t as translate, useT } from '@renderer/core/i18n'
 import { Dialog } from '@renderer/ui/Dialog'
 import { useMotionPresence, useMotionValue } from '@renderer/ui/MotionPresence'
 import { ActionMenu } from '@renderer/ui/ActionMenu'
@@ -32,6 +33,7 @@ export function AutomationsView(props: {
   onUnreadCountChange?: (count: number) => void
   newRequest?: number
 }): JSX.Element {
+  const t = useT()
   const { ready, sessions, currentSessionId, currentWorkspacePath, currentAgentId, thinkingMode, openRequest, openInboxRequest, onOpenRun, onManageAgent, onUnreadCountChange } = props
   const source = useSyncExternalStore(subscribeEngineSource, getEngineSource)
   const [jobs, setJobs] = useState<AutomationJob[]>([]), [capabilities, setCapabilities] = useState<CronCapabilities | null>(null)
@@ -63,7 +65,7 @@ export function AutomationsView(props: {
           onUnreadCountChange?.(feed.unreadCount)
         }
       }
-    } catch (cause) { if (owned.current && id === generation.current && stamp === getEngineSource()) setError(cause instanceof Error ? cause.message : '无法读取自动化') }
+    } catch (cause) { if (owned.current && id === generation.current && stamp === getEngineSource()) setError(cause instanceof Error ? cause.message : translate('automations.view.loadError')) }
     finally { if (owned.current && id === generation.current && stamp === getEngineSource()) setLoading(false) }
   }, [ready])
   useEffect(() => subscribeResourceCatalogueChanges(['automation'], () => { void refresh(true) }), [refresh, source])
@@ -94,7 +96,7 @@ export function AutomationsView(props: {
     if (known) { setEditor({ job: known, tab: 'settings', key: ++editorKey.current }); return }
     void getAutomation(openRequest.jobId).then(job => {
       if (alive && stamp === getEngineSource()) { updateJob(job); setEditor({ job, tab: 'settings', key: ++editorKey.current }) }
-    }).catch(cause => { if (alive && stamp === getEngineSource()) setError(cause instanceof Error ? cause.message : '无法打开自动化') })
+    }).catch(cause => { if (alive && stamp === getEngineSource()) setError(cause instanceof Error ? cause.message : t('automations.view.openError')) })
     return () => { alive = false }
     // Requests are explicit navigation events; list refreshes must not reopen a closed draft.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -110,7 +112,7 @@ export function AutomationsView(props: {
       .catch(cause => {
         if (owned.current && stamp === getEngineSource()) {
           updateJob(job)
-          setError(cause instanceof Error ? cause.message : '切换状态失败')
+          setError(cause instanceof Error ? cause.message : t('automations.view.toggleError'))
         }
       })
       .finally(() => { togglingIds.current.delete(job.id) })
@@ -130,7 +132,7 @@ export function AutomationsView(props: {
         if (owned.current && stamp === getEngineSource()) updateJob(updated)
       }
       if (owned.current && stamp === getEngineSource()) setError('')
-    } catch (cause) { if (owned.current && stamp === getEngineSource()) setError(cause instanceof Error ? cause.message : '操作失败') }
+    } catch (cause) { if (owned.current && stamp === getEngineSource()) setError(cause instanceof Error ? cause.message : t('automations.error.operationFailed')) }
     finally { if (mutationPending.current === operation) mutationPending.current = null; if (owned.current && stamp === getEngineSource()) setBusy(null) }
   }
   const runNow = async (job: AutomationJob): Promise<void> => {
@@ -140,10 +142,10 @@ export function AutomationsView(props: {
     try {
       await runAutomationNow(job.id)
       if (!owned.current || stamp !== getEngineSource()) return
-      setNotice({ text: `已开始试跑“${job.name}”`, job })
+      setNotice({ text: t('automations.view.runNowStarted', { name: job.name }), job })
       void refresh(true)
     } catch (cause) {
-      if (owned.current && stamp === getEngineSource()) setError(cause instanceof Error ? cause.message : '立即运行失败')
+      if (owned.current && stamp === getEngineSource()) setError(cause instanceof Error ? cause.message : t('automations.view.runNowError'))
     } finally {
       if (owned.current && stamp === getEngineSource()) setRunningNowId(null)
     }
@@ -174,10 +176,10 @@ export function AutomationsView(props: {
         if (!owned.current || stamp !== getEngineSource()) return
       }
       setJobs(previous => previous.filter(item => !removed.has(item.id)))
-      setNotice({ text: `已清理 ${removed.size} 个已完成的一次性任务（运行记录保留）` })
+      setNotice({ text: t('automations.view.completedCleaned', { count: removed.size }) })
     } catch (cause) {
       if (owned.current && stamp === getEngineSource()) {
-        setError(cause instanceof Error ? cause.message : '清理已完成任务失败')
+        setError(cause instanceof Error ? cause.message : t('automations.view.clearCompletedError'))
         void refresh(true)
       }
     } finally {
@@ -188,55 +190,55 @@ export function AutomationsView(props: {
   useEffect(() => {
     if (props.newRequest && ready && currentScope && !loading && (capabilities || currentSessionId)) open()
   }, [props.newRequest, ready, currentScope, loading, capabilities, currentSessionId])
-  return <section className="automations-view" aria-label="自动化管理">
-    <header className="automations-toolbar"><div><p>让重复工作按计划完成，运行与结果随时可查看。</p></div><div>
-      {capabilities?.persistentNotifications ? <button className="btn" type="button" aria-pressed={inbox} onClick={() => setInbox(value => !value)}>通知{unreadCount ? <span className="automation-unread">{unreadCount}</span> : null}</button> : null}
-      <button className="btn" type="button" disabled={!ready || loading} onClick={() => void refresh()} aria-label="刷新自动化"><Icon name="refresh" size={14} /></button>
-      <button className="btn btn--primary" type="button" disabled={!ready || loading || !currentScope || (!capabilities && !currentSessionId)} title={!capabilities && !currentSessionId ? '旧版引擎需要已有聊天，新版引擎支持独立新建' : undefined} onClick={() => open()}><Icon name="plus" size={15} />新建自动化</button>
+  return <section className="automations-view" aria-label={t('automations.view.ariaLabel')}>
+    <header className="automations-toolbar"><div><p>{t('automations.view.subtitle')}</p></div><div>
+      {capabilities?.persistentNotifications ? <button className="btn" type="button" aria-pressed={inbox} onClick={() => setInbox(value => !value)}>{t('automations.inbox.title')}{unreadCount ? <span className="automation-unread">{unreadCount}</span> : null}</button> : null}
+      <button className="btn" type="button" disabled={!ready || loading} onClick={() => void refresh()} aria-label={t('automations.view.refreshAria')}><Icon name="refresh" size={14} /></button>
+      <button className="btn btn--primary" type="button" disabled={!ready || loading || !currentScope || (!capabilities && !currentSessionId)} title={!capabilities && !currentSessionId ? t('automations.view.legacyEngineCreateHint') : undefined} onClick={() => open()}><Icon name="plus" size={15} />{t('automations.view.create')}</button>
     </div></header>
-    {error ? <div className="automation-error" role="alert"><span><ErrorText message={error} /></span><button className="btn btn--sm" type="button" disabled={loading} onClick={() => void refresh()}>重试</button><DismissButton onDismiss={() => setError('')} /></div> : null}
-    {notice ? <div className="automation-notice" role="status"><span>{notice.text}</span>{notice.job && capabilities?.runHistory ? <button className="btn btn--sm" type="button" onClick={() => { const targetJob = notice.job!; setNotice(null); open(targetJob, 'runs') }}>查看运行记录</button> : null}<DismissButton onDismiss={() => setNotice(null)} /></div> : null}
-    {!ready ? <div className="automation-empty"><Icon name="engine" size={26} /><h3>引擎尚未就绪</h3><p>连接引擎后即可创建、查看与管理计划。</p></div> : inbox && capabilities?.persistentNotifications ? <AutomationInbox key={source} onUnreadCount={count => { setUnreadCount(count); onUnreadCountChange?.(count) }} onOpenRun={onOpenRun} /> : loading && !jobs.length ? <p className="automation-loading" role="status"><Spinner size={18} />正在读取自动化…</p> : <>
+    {error ? <div className="automation-error" role="alert"><span><ErrorText message={error} /></span><button className="btn btn--sm" type="button" disabled={loading} onClick={() => void refresh()}>{t('automations.common.retry')}</button><DismissButton onDismiss={() => setError('')} /></div> : null}
+    {notice ? <div className="automation-notice" role="status"><span>{notice.text}</span>{notice.job && capabilities?.runHistory ? <button className="btn btn--sm" type="button" onClick={() => { const targetJob = notice.job!; setNotice(null); open(targetJob, 'runs') }}>{t('automations.view.viewRuns')}</button> : null}<DismissButton onDismiss={() => setNotice(null)} /></div> : null}
+    {!ready ? <div className="automation-empty"><Icon name="engine" size={26} /><h3>{t('automations.view.engineNotReadyTitle')}</h3><p>{t('automations.view.engineNotReadyDesc')}</p></div> : inbox && capabilities?.persistentNotifications ? <AutomationInbox key={source} onUnreadCount={count => { setUnreadCount(count); onUnreadCountChange?.(count) }} onOpenRun={onOpenRun} /> : loading && !jobs.length ? <p className="automation-loading" role="status"><Spinner size={18} />{t('automations.view.loading')}</p> : <>
       {jobs.length ? <div className="automations-toolbar__filters" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
-        <div role="tablist" aria-label="自动化状态筛选" style={{ display: 'flex', gap: 6 }}>
-          <button type="button" role="tab" aria-selected={filter === 'active'} className={`btn btn--sm${filter === 'active' ? ' btn--primary' : ''}`} onClick={() => setFilter('active')}>启用中 {activeJobs.length}</button>
-          <button type="button" role="tab" aria-selected={filter === 'paused'} className={`btn btn--sm${filter === 'paused' ? ' btn--primary' : ''}`} onClick={() => setFilter('paused')}>已暂停 {pausedJobs.length}</button>
-          <button type="button" role="tab" aria-selected={filter === 'completed'} className={`btn btn--sm${filter === 'completed' ? ' btn--primary' : ''}`} onClick={() => setFilter('completed')}>已完成 {completedJobs.length}</button>
-          <button type="button" role="tab" aria-selected={filter === 'all'} className={`btn btn--sm${filter === 'all' ? ' btn--primary' : ''}`} onClick={() => setFilter('all')}>全部 {jobs.length}</button>
+        <div role="tablist" aria-label={t('automations.view.filterAria')} style={{ display: 'flex', gap: 6 }}>
+          <button type="button" role="tab" aria-selected={filter === 'active'} className={`btn btn--sm${filter === 'active' ? ' btn--primary' : ''}`} onClick={() => setFilter('active')}>{t('automations.view.filterActive')} {activeJobs.length}</button>
+          <button type="button" role="tab" aria-selected={filter === 'paused'} className={`btn btn--sm${filter === 'paused' ? ' btn--primary' : ''}`} onClick={() => setFilter('paused')}>{t('automations.status.paused')} {pausedJobs.length}</button>
+          <button type="button" role="tab" aria-selected={filter === 'completed'} className={`btn btn--sm${filter === 'completed' ? ' btn--primary' : ''}`} onClick={() => setFilter('completed')}>{t('automations.status.completed')} {completedJobs.length}</button>
+          <button type="button" role="tab" aria-selected={filter === 'all'} className={`btn btn--sm${filter === 'all' ? ' btn--primary' : ''}`} onClick={() => setFilter('all')}>{t('automations.view.filterAll')} {jobs.length}</button>
         </div>
-        {completedJobs.length > 0 ? <button type="button" className="btn btn--sm" disabled={cleaningCompleted} onClick={() => void clearCompleted()}>{cleaningCompleted ? <Spinner size={13} /> : <Icon name="trash" size={13} />}清理已完成</button> : null}
-        <label className="automations-search ui-input-shell ui-input-shell--compact" style={{ flex: 1, minWidth: 200 }}><Icon name="search" size={15} /><input className="ui-input-field" aria-label="搜索自动化" value={query} placeholder="搜索名称或任务内容" onChange={event => setQuery(event.target.value)} /></label>
+        {completedJobs.length > 0 ? <button type="button" className="btn btn--sm" disabled={cleaningCompleted} onClick={() => void clearCompleted()}>{cleaningCompleted ? <Spinner size={13} /> : <Icon name="trash" size={13} />}{t('automations.view.clearCompleted')}</button> : null}
+        <label className="automations-search ui-input-shell ui-input-shell--compact" style={{ flex: 1, minWidth: 200 }}><Icon name="search" size={15} /><input className="ui-input-field" aria-label={t('automations.view.searchAria')} value={query} placeholder={t('automations.view.searchPlaceholder')} onChange={event => setQuery(event.target.value)} /></label>
       </div> : null}
       {visibleJobs.length ? <div className="automation-list">{visibleJobs.map(job => {
         const needsToolConfirm = job.configuration?.toolProfile === 'code'
         const completedOnce = isCompletedOnceJob(job)
         const nextLabel = needsToolConfirm
-          ? '请编辑计划并确认执行 Agent'
+          ? t('automations.view.nextPendingToolConfirm')
           : job.enabled
-            ? job.nextRunAt ? `下次 ${new Date(job.nextRunAt).toLocaleString()}` : '下次时间待确认'
-            : completedOnce ? '已执行完成' : '已暂停'
-        const lastLabel = job.lastRunAt ? ` · 最近 ${new Date(job.lastRunAt).toLocaleString()}` : ''
+            ? job.nextRunAt ? t('automations.view.nextAt', { time: formatDateTime(job.nextRunAt) }) : t('automations.view.nextPending')
+            : completedOnce ? t('automations.card.completedOnce') : t('automations.status.paused')
+        const lastLabel = job.lastRunAt ? t('automations.view.lastAt', { time: formatDateTime(job.lastRunAt) }) : ''
         const toggleDisabled = !job.enabled && (needsToolConfirm || capabilities?.executionSupported === false)
         const canRunNow = Boolean(capabilities?.manualRun && capabilities.executionSupported && !needsToolConfirm)
         return <article className="automation-list-row" data-job-id={job.id} key={job.id}>
           <span className="automation-list-row__icon"><Icon name="clock-outline" size={20} /></span>
-          <button className="automation-list-row__main" type="button" onClick={() => open(job)} aria-label={`编辑自动化 ${job.name}`}>
-            <span className="automation-list-row__name"><strong>{job.name}</strong><span className="automation-state" data-enabled={job.enabled}>{needsToolConfirm ? '待确认' : job.enabled ? '已启用' : completedOnce ? '已完成' : '已暂停'}</span></span>
+          <button className="automation-list-row__main" type="button" onClick={() => open(job)} aria-label={t('automations.view.editAria', { name: job.name })}>
+            <span className="automation-list-row__name"><strong>{job.name}</strong><span className="automation-state" data-enabled={job.enabled}>{needsToolConfirm ? t('automations.view.statePendingConfirm') : job.enabled ? t('automations.status.enabled') : completedOnce ? t('automations.status.completed') : t('automations.status.paused')}</span></span>
             <span className="automation-list-row__description">{job.description || job.message}</span>
-            <span className="automation-list-row__schedule">{scheduleLabel(job)} · 最长 {automationTimeoutLabel(job.timeoutSeconds)} · {nextLabel}{lastLabel}</span>
+            <span className="automation-list-row__schedule">{t('automations.view.scheduleMeta', { schedule: scheduleLabel(job), duration: automationTimeoutLabel(job.timeoutSeconds), next: nextLabel, last: lastLabel })}</span>
           </button>
           <div className="automation-list-row__actions">
-            {canRunNow ? <button className="btn btn--sm" type="button" disabled={Boolean(runningNowId) || busy === job.id} title="立即试跑（不影响原定时计划）" aria-label={`立即试跑 ${job.name}`} onClick={() => void runNow(job)}>{runningNowId === job.id ? <Spinner size={13} /> : <Icon name="play" size={13} />}试跑</button> : null}
-            <Toggle label={`${job.name} 启用`} checked={job.enabled} disabled={toggleDisabled} onChange={enabled => toggleJob(job, enabled)} />
-            <ActionMenu label={`自动化 ${job.name} 更多操作`} disabled={busy === job.id} items={[
-              ...(canRunNow ? [{ id: 'run-now', label: '立即试跑', icon: 'play' as const, onSelect: () => void runNow(job) }] : []),
-              { id: 'edit', label: '编辑计划', icon: 'pencil', onSelect: () => open(job) },
-              ...(capabilities?.runHistory ? [{ id: 'runs', label: '运行记录', icon: 'output' as const, onSelect: () => open(job, 'runs') }] : []),
-              { id: 'delete', label: '删除计划', icon: 'trash', danger: true, separatorBefore: true, onSelect: () => setRemoving(job) }
+            {canRunNow ? <button className="btn btn--sm" type="button" disabled={Boolean(runningNowId) || busy === job.id} title={t('automations.view.runNowTitle')} aria-label={t('automations.view.runNowAria', { name: job.name })} onClick={() => void runNow(job)}>{runningNowId === job.id ? <Spinner size={13} /> : <Icon name="play" size={13} />}{t('automations.view.runNowShort')}</button> : null}
+            <Toggle label={t('automations.view.toggleEnabledAria', { name: job.name })} checked={job.enabled} disabled={toggleDisabled} onChange={enabled => toggleJob(job, enabled)} />
+            <ActionMenu label={t('automations.view.moreActionsAria', { name: job.name })} disabled={busy === job.id} items={[
+              ...(canRunNow ? [{ id: 'run-now', label: t('automations.view.runNow'), icon: 'play' as const, onSelect: () => void runNow(job) }] : []),
+              { id: 'edit', label: t('automations.view.editPlan'), icon: 'pencil', onSelect: () => open(job) },
+              ...(capabilities?.runHistory ? [{ id: 'runs', label: t('automations.runs.title'), icon: 'output' as const, onSelect: () => open(job, 'runs') }] : []),
+              { id: 'delete', label: t('automations.view.deletePlan'), icon: 'trash', danger: true, separatorBefore: true, onSelect: () => setRemoving(job) }
             ]} />
           </div>
         </article>
-      })}</div> : <div className="automation-empty"><Icon name="clock-outline" size={28} /><h3>{jobs.length ? '没有匹配的自动化' : '还没有自动化'}</h3><p>{jobs.length ? '换一个名称或关键词试试。' : capabilities?.targets.includes('standalone') ? '写下重复任务，选择时间即可开始，无需先打开项目。' : '从已有聊天创建定时计划。'}</p></div>}
+      })}</div> : <div className="automation-empty"><Icon name="clock-outline" size={28} /><h3>{jobs.length ? t('automations.view.emptySearchTitle') : t('automations.view.emptyTitle')}</h3><p>{jobs.length ? t('automations.view.emptySearchDesc') : capabilities?.targets.includes('standalone') ? t('automations.view.emptyStandaloneDesc') : t('automations.view.emptySessionDesc')}</p></div>}
     </>}
     {editor && currentScope ? <AutomationEditor key={`${source}:${editor.key}`} job={editor.job} capabilities={capabilities} sessions={sessions} currentSessionId={currentSessionId} currentWorkspacePath={currentWorkspacePath} currentAgentId={currentAgentId} thinkingMode={thinkingMode} initialTab={editor.tab} onClose={() => setEditor(null)} onSaved={updateJob} onOpenRun={onOpenRun} onManageAgent={() => { setEditor(null); onManageAgent() }} /> : null}
     {currentScope ? <AutomationRemovalDialog key={source} job={removing} busy={Boolean(busy)} onClose={() => setRemoving(null)} onRemove={job => mutate(job, true)} /> : null}
@@ -246,11 +248,12 @@ export function AutomationsView(props: {
 function AutomationRemovalDialog({ job, busy, onClose, onRemove }: {
   job: AutomationJob | null; busy: boolean; onClose: () => void; onRemove: (job: AutomationJob) => Promise<void>
 }): JSX.Element | null {
+  const t = useT()
   const retained = useMotionValue(job)
   const motion = useMotionPresence(Boolean(job))
   if (!motion.present || !retained) return null
-  return <Dialog open={Boolean(job)} title="删除自动化" closeDisabled={busy} onClose={() => { if (!busy) onClose() }} footer={<>
-    <button className="btn" type="button" disabled={busy} onClick={onClose}>取消</button>
-    <button className="btn btn--danger" type="button" disabled={busy} onClick={() => void onRemove(retained)}>{busy ? <Spinner size={14} /> : null}删除计划</button>
-  </>}><p>删除“{retained.name}”后不再按计划触发。已有运行与记录保留，停止当前运行请在运行记录中操作。</p></Dialog>
+  return <Dialog open={Boolean(job)} title={t('automations.deleteDialog.title')} closeDisabled={busy} onClose={() => { if (!busy) onClose() }} footer={<>
+    <button className="btn" type="button" disabled={busy} onClick={onClose}>{t('automations.common.cancel')}</button>
+    <button className="btn btn--danger" type="button" disabled={busy} onClick={() => void onRemove(retained)}>{busy ? <Spinner size={14} /> : null}{t('automations.view.deletePlan')}</button>
+  </>}><p>{t('automations.deleteDialog.message', { name: retained.name })}</p></Dialog>
 }

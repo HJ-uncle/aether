@@ -23,7 +23,8 @@ import {
 } from './artifact-tree-virtual'
 import { FileGlyph } from '../explorer/FileGlyph'
 import { FileChangeCard } from '../conversation/shared/FileChangeCard'
-import { DIFF_APPROXIMATION_HINT } from '../conversation/shared/diff'
+import { diffApproximationHint } from '../conversation/shared/diff'
+import { getLocale, t, useT } from '@renderer/core/i18n'
 import { ChangeReviewActions } from './ChangeReviewActions'
 import { ArtifactPanel, type ArtifactPanelProps } from './ArtifactPanel'
 import { PreviewHeaderTargets } from '../documents/preview-controls'
@@ -81,20 +82,22 @@ function sameUserTurnMessages(previous: readonly ChatMessage[], next: readonly C
 }
 
 function ChangeCount({ view }: { view: SessionArtifactView | null }): JSX.Element {
+  const t = useT()
   if (!view) return <></>
   const stats = view.change.kind === 'delete' ? null : artifactChangeStats(view.change)
-  const scopeLabel = view.scope === 'turn' ? '本轮改动' : view.scope === 'net' ? '待确认改动的当前片段' : '该次修改'
+  const scopeLabel = view.scope === 'turn' ? t('artifacts.session.scopeLabelTurn') : view.scope === 'net' ? t('artifacts.session.scopeLabelNet') : t('artifacts.session.scopeLabelOperation')
   const code = sessionFileChangeCode(view.change)
-  const statusLabel = code === 'U' ? '新增' : code === 'D' ? '删除' : '修改'
-  return stats && (stats.added > 0 || stats.removed > 0) ? <span className="work-session-artifacts__count" title={`${scopeLabel}${stats.approximate ? ` · ${DIFF_APPROXIMATION_HINT}` : ''}`} aria-label={`${scopeLabel}：${stats.approximate ? '估算' : ''}增加 ${stats.added} 行，删除 ${stats.removed} 行`}>
+  const statusLabel = code === 'U' ? t('artifacts.session.changeKind.added') : code === 'D' ? t('artifacts.session.changeKind.deleted') : t('artifacts.session.changeKind.modified')
+  return stats && (stats.added > 0 || stats.removed > 0) ? <span className="work-session-artifacts__count" title={`${scopeLabel}${stats.approximate ? ` · ${diffApproximationHint()}` : ''}`} aria-label={t(stats.approximate ? 'artifacts.session.changeCountAriaApprox' : 'artifacts.session.changeCountAria', { scope: scopeLabel, added: stats.added, removed: stats.removed })}>
     {stats.added > 0 ? <b>{stats.approximate ? '≈' : ''}+{stats.added}</b> : null}
     {stats.removed > 0 ? <i>{stats.approximate ? '≈' : ''}-{stats.removed}</i> : null}
-  </span> : <span className="work-session-artifacts__file-status" data-file-status={code} title={`${scopeLabel}：${statusLabel}`} aria-label={`${scopeLabel}：${statusLabel}`}>{code}</span>
+  </span> : <span className="work-session-artifacts__file-status" data-file-status={code} title={t('artifacts.session.changeStatusLabel', { scope: scopeLabel, status: statusLabel })} aria-label={t('artifacts.session.changeStatusLabel', { scope: scopeLabel, status: statusLabel })}>{code}</span>
 }
 
 function DeletedArtifact({ path }: { path: string }): JSX.Element {
+  const t = useT()
   return <div className="work-session-artifacts__deleted" role="status">
-    <FileGlyph name={path} size={24} /><strong>已删除</strong><span>文件已删除，修改记录仍可查看。</span>
+    <FileGlyph name={path} size={24} /><strong>{t('artifacts.session.deletedTitle')}</strong><span>{t('artifacts.session.deletedDescription')}</span>
   </div>
 }
 
@@ -104,7 +107,10 @@ function choiceFor(file: SessionArtifactFile, view = defaultArtifactView(file)):
 
 function turnOptionLabel(option: SessionArtifactTurnOption): string {
   const time = option.createdAt ? new Date(option.createdAt).toLocaleString() : ''
-  return `${option.summary}${time ? ` · ${option.timeSource === 'change' ? '首次修改 ' : ''}${time}` : ''}`
+  if (!time) return option.summary
+  return option.timeSource === 'change'
+    ? t('artifacts.session.turnOptionWithFirstChange', { summary: option.summary, time })
+    : t('artifacts.session.turnOptionWithTime', { summary: option.summary, time })
 }
 
 function findRenderedTreeItem(container: HTMLElement, rowKey: string): HTMLElement | null {
@@ -126,6 +132,8 @@ const ArtifactTree = memo(function ArtifactTree({ rows, collapsed, selectedFile,
   onSelect: (file: SessionArtifactFile) => void
   onToggle: (node: SessionArtifactTreeNode, expand?: boolean) => void
 }): JSX.Element {
+  const t = useT()
+  const locale = getLocale()
   const treeRef = useRef<HTMLDivElement>(null)
   const lastRevealed = useRef('')
   const pendingFocusKey = useRef<string | null>(null)
@@ -183,10 +191,10 @@ const ArtifactTree = memo(function ArtifactTree({ rows, collapsed, selectedFile,
     return visibleRows.map(node => <FileTreeRow key={node.key} dataRowKey={node.key} name={node.name} path={node.file?.path ?? node.name} depth={node.depth}
       isDirectory={!node.file} isExpanded={!collapsed.has(node.key)} isSelected={Boolean(node.file && selectedFile?.key === node.file.key)}
       indentGuides
-      title={node.file ? `${node.file.displayPath} · ${node.file.operations.length} 次操作` : node.name}
+      title={node.file ? t('artifacts.session.treeFileTitle', { path: node.file.displayPath, count: node.file.operations.length }) : node.name}
       onClick={() => activate(node)} onActivate={() => activate(node)}
       trailing={node.file ? <ChangeCount view={selectedFile?.key === node.file.key ? selectedView : defaultArtifactView(node.file)} /> : null} />)
-  }, [visibleRows, collapsed, selectedFile, selectedView, onSelect, onToggle])
+  }, [visibleRows, collapsed, selectedFile, selectedView, onSelect, onToggle, locale, t])
 
   const treeKeys = (event: KeyboardEvent<HTMLDivElement>): void => {
     if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
@@ -255,7 +263,7 @@ const ArtifactTree = memo(function ArtifactTree({ rows, collapsed, selectedFile,
     }
   }, [active, rows, selectedFile?.key, selectionRevision, viewportHeight])
 
-  return <div ref={treeRef} className="work-session-artifacts__tree" role="tree" aria-label="本会话文件树"
+  return <div ref={treeRef} className="work-session-artifacts__tree" role="tree" aria-label={t('artifacts.session.fileTreeAria')}
     data-virtualized={treeWindow.virtual ? 'true' : 'false'} onScroll={handleScroll} onKeyDown={treeKeys}>
     {treeWindow.topSpacer > 0 ? <div aria-hidden="true" style={{ height: treeWindow.topSpacer }} /> : null}
     {content}
@@ -264,6 +272,8 @@ const ArtifactTree = memo(function ArtifactTree({ rows, collapsed, selectedFile,
 })
 
 function ScopedSessionArtifacts({ sessionId, workspacePath: workspaceHint, ready, streaming, active = true, tools, messages, selection, onBackToResults, onOpenCurrentFile, onAddToConversation, source }: SessionArtifactsProps & { source: number }): JSX.Element {
+  const t = useT()
+  const locale = getLocale()
   const visible = useWorkbenchVisible()
   const enabled = Boolean(sessionId && ready && active && visible)
   const [records, setRecords] = useState<EngineFileChange[]>([])
@@ -383,7 +393,7 @@ function ScopedSessionArtifacts({ sessionId, workspacePath: workspaceHint, ready
           requestOrThrow<unknown>({ method: 'GET', path: '/changes', query: { sessionId, initialDisplay: '1', status: 'pending', view: 'net' }, expectedEngine })
         ])
         if (!current(seq)) return
-        if (!Array.isArray(history) || !Array.isArray(pending)) throw new Error('文件改动响应格式无效，请重试')
+        if (!Array.isArray(history) || !Array.isArray(pending)) throw new Error(t('artifacts.session.invalidResponse'))
         const log = ownedArtifactChanges(sessionId, history)
         setRecords(previous => reconcileArtifactChanges(previous, log))
         const nextNet = ownedArtifactChanges(sessionId, pending).filter(change => change.status === 'pending')
@@ -408,7 +418,7 @@ function ScopedSessionArtifacts({ sessionId, workspacePath: workspaceHint, ready
     return () => { alive = false; if (timer) clearTimeout(timer) }
   }, [enabled, source, sessionId, streaming, revision, report, refreshRevision, requestKey])
 
-  const turnOptions = useMemo(() => buildArtifactTurnOptions(sessionId, userMessages, records, net, workspacePath), [sessionId, userMessages, records, net, workspacePath])
+  const turnOptions = useMemo(() => buildArtifactTurnOptions(sessionId, userMessages, records, net, workspacePath), [sessionId, userMessages, records, net, workspacePath, locale])
   const scopedChanges = useMemo(() => scopeArtifactChanges(sessionId, records, net, turnScope), [sessionId, records, net, turnScope])
   const scopedFiles = useMemo(() => {
     if (!workspacePath) return []
@@ -511,17 +521,17 @@ function ScopedSessionArtifacts({ sessionId, workspacePath: workspaceHint, ready
   )
   const detailFailed = Boolean(deferred && result && !result.value)
   const fallback = !currentDeleted && (missingSnapshot || detailFailed)
-  const requestNotice = requestWaiting || !loaded ? '正在同步请求的文件与修改记录…' : '未找到请求的文件或修改记录。可刷新重试，或从文件列表选择其他记录。'
-  const batchLabel = `${turnScope.kind === 'session' ? '整个会话' : turnScope.kind === 'turn' ? '当前轮次' : '未关联轮次'}${query.trim() ? ' · 当前筛选' : ''}`
+  const requestNotice = requestWaiting || !loaded ? t('artifacts.session.syncingRequested') : t('artifacts.session.requestedNotFound')
+  const batchLabel = `${turnScope.kind === 'session' ? t('artifacts.session.scopeSession') : turnScope.kind === 'turn' ? t('artifacts.session.scopeCurrentTurn') : t('artifacts.session.scopeUnassociated')}${query.trim() ? t('artifacts.session.filteredSuffix') : ''}`
   const uncombinedCount = selectedFile?.operations.filter(change => uncombinedIds.has(change.id)).length ?? 0
   const selectedTurn = turnOptions.find(option => option.key === artifactTurnScopeKey(turnScope))
   const selectedVersions = selectedFile && selectedView ? artifactViews(selectedFile, selectedView.scope) : []
   const selectedVersionIndex = selectedView ? selectedVersions.findIndex(change => change.id === selectedView.change.id) : -1
-  const viewDescription = displayedView === 'current' ? '显示当前文件内容；轮次范围仅筛选涉及文件。'
-    : displayedView === 'turn' ? '比较本轮第一次修改前与最后一次修改后的快照；后续轮次不会覆盖这里。'
-    : uncombinedCount ? '跨轮次的净变化仅在“整个会话”查看。'
-      : !selectedFile?.net.length ? '当前范围暂无待确认净变化，可查看修改记录。'
-        : displayedView === 'net' ? '仅显示待确认的连续修改，不代表整个会话的累计差异。' : '查看所选修改发生时的前后内容。'
+  const viewDescription = displayedView === 'current' ? t('artifacts.session.viewDescCurrent')
+    : displayedView === 'turn' ? t('artifacts.session.viewDescTurn')
+    : uncombinedCount ? t('artifacts.session.viewDescUncombined')
+      : !selectedFile?.net.length ? t('artifacts.session.viewDescNoPendingNet')
+        : displayedView === 'net' ? t('artifacts.session.viewDescNet') : t('artifacts.session.viewDescOperation')
   const currentArtifact = useMemo(() => selectedFile ? currentArtifactForFile(selectedFile) : null, [selectedFile])
   const reviewContext = JSON.stringify([selectedFile?.key, displayedView, selectedView?.scope, selectedView?.change.id, artifactTurnScopeKey(turnScope), query])
   const currentReviewContext = useRef(reviewContext)
@@ -580,44 +590,44 @@ function ScopedSessionArtifacts({ sessionId, workspacePath: workspaceHint, ready
     setChoice(change && scope !== 'current' ? choiceFor(selectedFile, { scope, change }) : choiceFor(selectedFile))
   }
 
-  return <section className="work-session-artifacts" aria-label="本会话成果与改动" data-session-id={sessionId} aria-busy={syncing || workspacePending}>
-    <div className="work-session-artifacts__toolbar" aria-label="文件改动范围与搜索">
+  return <section className="work-session-artifacts" aria-label={t('artifacts.session.sectionAria')} data-session-id={sessionId} aria-busy={syncing || workspacePending}>
+    <div className="work-session-artifacts__toolbar" aria-label={t('artifacts.session.toolbarAria')}>
       <div className="work-session-artifacts__controls">
-        {onBackToResults ? <button type="button" className="work-session-artifacts__back" aria-label="返回成果" title="返回成果" onClick={onBackToResults}><Icon name="chevron-left" size={16} /></button> : null}
+        {onBackToResults ? <button type="button" className="work-session-artifacts__back" aria-label={t('artifacts.session.backToResults')} title={t('artifacts.session.backToResults')} onClick={onBackToResults}><Icon name="chevron-left" size={16} /></button> : null}
         <div className="work-session-artifacts__turn" data-turn-scope={artifactTurnScopeKey(turnScope)}>
-          <Select ariaLabel="文件改动轮次" value={artifactTurnScopeKey(turnScope)} title={selectedTurn ? turnOptionLabel(selectedTurn) : '查看文件范围'}
+          <Select ariaLabel={t('artifacts.session.turnSelectAria')} value={artifactTurnScopeKey(turnScope)} title={selectedTurn ? turnOptionLabel(selectedTurn) : t('artifacts.session.viewFileScopeTitle')}
             triggerLabel={selectedTurn?.summary} width={360} panelClassName="work-artifact-picker work-session-artifacts__popover"
             options={turnOptions.map(option => ({ value: option.key, label: option.summary,
-              description: option.createdAt ? `${option.timeSource === 'change' ? '首次修改' : '请求时间'} · ${new Date(option.createdAt).toLocaleString()}` : undefined }))}
+              description: option.createdAt ? `${option.timeSource === 'change' ? t('artifacts.session.timeSourceChange') : t('artifacts.session.timeSourceRequest')} · ${new Date(option.createdAt).toLocaleString()}` : undefined }))}
             onChange={changeTurnScope} />
         </div>
-        <header className="work-session-artifacts__header" title={`${batchLabel}${selectedTurn?.createdAt ? ` · ${turnOptionLabel(selectedTurn)}` : ''}${turnScope.kind === 'unassociated' ? ' · 这些记录未携带可靠的轮次标识，已单独列出。' : ''}`}>
-          <span className="work-session-artifacts__mode">文件改动</span>
-          <span aria-label={`${query.trim() ? `${files.length} / ${scopedFiles.length}` : files.length} 个涉及文件`}>{query.trim() ? `${files.length} / ${scopedFiles.length}` : files.length} 个文件</span>
-          {streaming && batchRecords.length ? <span className="work-session-artifacts__activity" role="status" title="任务正在运行，请结束后重新确认文件改动">运行中</span> : null}
+        <header className="work-session-artifacts__header" title={`${batchLabel}${selectedTurn?.createdAt ? ` · ${turnOptionLabel(selectedTurn)}` : ''}${turnScope.kind === 'unassociated' ? ` · ${t('artifacts.session.unassociatedNote')}` : ''}`}>
+          <span className="work-session-artifacts__mode">{t('artifacts.workspace.tabChanges')}</span>
+          <span aria-label={t('artifacts.session.affectedFilesAria', { count: query.trim() ? `${files.length} / ${scopedFiles.length}` : files.length })}>{t('artifacts.session.fileCount', { count: query.trim() ? `${files.length} / ${scopedFiles.length}` : files.length })}</span>
+          {streaming && batchRecords.length ? <span className="work-session-artifacts__activity" role="status" title={t('artifacts.review.blockedStreaming')}>{t('artifacts.session.runningBadge')}</span> : null}
         </header>
       </div>
-      <div className="work-session-artifacts__batch" aria-label={`${batchLabel}的文件改动操作`}>
+      <div className="work-session-artifacts__batch" aria-label={t('artifacts.session.batchActionsAria', { scope: batchLabel })}>
         <ChangeReviewActions sessionId={sessionId} workspacePath={workspacePath} changes={batchRecords} streaming={streaming} disabled={actionsDisabled}
           refreshing={syncing} onChanged={refreshReview} presentation="menu" compact showBlockedHint={false} />
       </div>
-      <button type="button" className="work-session-artifacts__refresh" aria-label="刷新" title="刷新文件记录与当前内容" disabled={!enabled || syncing} onClick={refreshSelectedFile}>
+      <button type="button" className="work-session-artifacts__refresh" aria-label={t('artifacts.session.refreshAria')} title={t('artifacts.session.refreshTitle')} disabled={!enabled || syncing} onClick={refreshSelectedFile}>
         {syncing ? <Spinner size={13} /> : <Icon name="refresh" size={14} />}
       </button>
       {turnScope.kind === 'turn' ? <ChangeReviewActions key={turnScope.turnId} mode="turn" sessionId={sessionId} workspacePath={workspacePath}
         changes={turnRecords} streaming={streaming} disabled={actionsDisabled} refreshing={syncing} onChanged={refreshReview} /> : null}
     </div>
-    {errorNotice.visible ? <div className="work-session-artifacts__error" role="alert"><span>改动同步失败，已保留上次记录。</span>
-      <button type="button" disabled={!enabled || syncing} onClick={refreshSelectedFile}>重试</button>
+    {errorNotice.visible ? <div className="work-session-artifacts__error" role="alert"><span>{t('artifacts.session.syncFailedNotice')}</span>
+      <button type="button" disabled={!enabled || syncing} onClick={refreshSelectedFile}>{t('artifacts.common.retry')}</button>
       <DismissButton disabled={syncing} onDismiss={errorNotice.dismiss} />
-      <details><summary>查看原因</summary>{errorNotice.value}</details>
+      <details><summary>{t('artifacts.session.viewReason')}</summary>{errorNotice.value}</details>
     </div> : null}
-    {scopedFiles.length ? <PreviewSplit storageKey="aether:work-artifacts-nav" label="成果列表"
-      dividerLabel="调整文件改动列表与预览宽度" defaultRatio={30} min={20} max={52} listPosition="end" className="work-session-artifacts__split"
-      list={<aside className="work-session-artifacts__navigation" aria-label="成果文件导航">
+    {scopedFiles.length ? <PreviewSplit storageKey="aether:work-artifacts-nav" label={t('artifacts.workspace.resultsListLabel')}
+      dividerLabel={t('artifacts.session.dividerLabel')} defaultRatio={30} min={20} max={52} listPosition="end" className="work-session-artifacts__split"
+      list={<aside className="work-session-artifacts__navigation" aria-label={t('artifacts.session.fileNavAria')}>
         <div className="work-session-artifacts__navigation-head">
-          <label className="work-session-artifacts__search" title="搜索当前范围的全部文件"><span className="work-session-artifacts__control-label">搜索文件</span><Icon name="search" size={14} />
-            <input className="ui-input ui-input--compact" type="search" aria-label="搜索当前范围文件" placeholder="筛选文件…" value={query} onChange={event => {
+          <label className="work-session-artifacts__search" title={t('artifacts.session.searchTitle')}><span className="work-session-artifacts__control-label">{t('artifacts.session.searchLabel')}</span><Icon name="search" size={14} />
+            <input className="ui-input ui-input--compact" type="search" aria-label={t('artifacts.session.searchInputAria')} placeholder={t('artifacts.session.searchPlaceholder')} value={query} onChange={event => {
               const value = event.currentTarget.value
               const matching = searchArtifactFiles(scopedFiles, value)
               const next = resolveArtifactChoice(matching, sessionId, choice, workspacePath)?.file ?? matching[0]
@@ -643,37 +653,37 @@ function ScopedSessionArtifacts({ sessionId, workspacePath: workspaceHint, ready
             <span ref={setPreviewTitle} className="file-preview-page-count" />
             <ChangeCount view={displayView ?? defaultArtifactView(selectedFile)} />
           </div>
-          {!missingRequested ? <Select className="work-session-artifacts__view-select" ariaLabel="差异范围" title={viewDescription} triggerIcon={displayedView === 'current' ? 'file' : displayedView === 'operation' ? 'clock-outline' : 'git'} value={displayedView} width={240} panelClassName="work-session-artifacts__popover"
+          {!missingRequested ? <Select className="work-session-artifacts__view-select" ariaLabel={t('artifacts.session.diffScopeAria')} title={viewDescription} triggerIcon={displayedView === 'current' ? 'file' : displayedView === 'operation' ? 'clock-outline' : 'git'} value={displayedView} width={240} panelClassName="work-session-artifacts__popover"
             options={[
-              ...(turnScope.kind === 'turn' ? [{ value: 'turn', label: '本轮改动', description: '本轮开始至结束的历史差异' }] : []),
-              { value: 'current', label: '当前内容', description: '读取当前文件，可预览、引用和保存' },
-              { value: 'net', label: '待确认改动', description: '当前范围内仍待确认的连续修改' },
-              { value: 'operation', label: '修改记录', description: '查看每次写入前后的历史内容' }
+              ...(turnScope.kind === 'turn' ? [{ value: 'turn', label: t('artifacts.session.scopeLabelTurn'), description: t('artifacts.session.viewOptTurnDesc') }] : []),
+              { value: 'current', label: t('artifacts.session.viewOptCurrent'), description: t('artifacts.session.viewOptCurrentDesc') },
+              { value: 'net', label: t('artifacts.session.viewOptNet'), description: t('artifacts.session.viewOptNetDesc') },
+              { value: 'operation', label: t('artifacts.session.viewOptOperation'), description: t('artifacts.session.viewOptOperationDesc') }
             ]} onChange={value => { if (value === 'current' || value === 'turn' || value === 'net' || value === 'operation') setScope(value) }} /> : null}
           <div ref={setPreviewToolbar} className="file-preview-tools" />
-          <Popover key={reviewContext} label="文件改动信息" className="work-session-artifacts__info" panelClassName="work-session-artifacts__popover work-session-artifacts__info-panel" align="end" width={320}
-            trigger={({ open }) => <button type="button" className="work-session-artifacts__info-trigger" aria-label="文件改动信息" aria-expanded={open} title="文件路径、修改时间与范围说明"><Icon name="info" size={14} /></button>}>
+          <Popover key={reviewContext} label={t('artifacts.session.infoLabel')} className="work-session-artifacts__info" panelClassName="work-session-artifacts__popover work-session-artifacts__info-panel" align="end" width={320}
+            trigger={({ open }) => <button type="button" className="work-session-artifacts__info-trigger" aria-label={t('artifacts.session.infoLabel')} aria-expanded={open} title={t('artifacts.session.infoTitle')}><Icon name="info" size={14} /></button>}>
             <dl>
-              <div><dt>文件路径</dt><dd>{selectedFile.path}</dd></div>
-              <div><dt>文件范围</dt><dd>{selectedTurn?.summary || batchLabel}</dd></div>
-              {selectedTurn?.createdAt ? <div><dt>{selectedTurn.timeSource === 'change' ? '首次修改' : '请求时间'}</dt><dd><time>{new Date(selectedTurn.createdAt).toLocaleString()}</time></dd></div> : null}
-              {selectedView ? <div><dt>当前记录</dt><dd>{artifactChangeStatus(selectedView.change.status)} · <time>{new Date(selectedView.change.createdAt).toLocaleString()}</time></dd></div> : null}
+              <div><dt>{t('artifacts.session.infoPath')}</dt><dd>{selectedFile.path}</dd></div>
+              <div><dt>{t('artifacts.session.infoScope')}</dt><dd>{selectedTurn?.summary || batchLabel}</dd></div>
+              {selectedTurn?.createdAt ? <div><dt>{selectedTurn.timeSource === 'change' ? t('artifacts.session.timeSourceChange') : t('artifacts.session.timeSourceRequest')}</dt><dd><time>{new Date(selectedTurn.createdAt).toLocaleString()}</time></dd></div> : null}
+              {selectedView ? <div><dt>{t('artifacts.session.infoCurrentRecord')}</dt><dd>{artifactChangeStatus(selectedView.change.status)} · <time>{new Date(selectedView.change.createdAt).toLocaleString()}</time></dd></div> : null}
             </dl>
             <p>{viewDescription}</p>
-            {turnScope.kind === 'unassociated' ? <p>这些记录未携带可靠的轮次标识，已单独列出。</p> : null}
-            {!currentDeleted ? <button type="button" className="work-quiet-button work-session-artifacts__open-in-info" disabled={!enabled} onClick={() => onOpenCurrentFile(selectedFile.path)}><Icon name="file" size={15} />在工作区打开当前文件</button> : null}
+            {turnScope.kind === 'unassociated' ? <p>{t('artifacts.session.unassociatedNote')}</p> : null}
+            {!currentDeleted ? <button type="button" className="work-quiet-button work-session-artifacts__open-in-info" disabled={!enabled} onClick={() => onOpenCurrentFile(selectedFile.path)}><Icon name="file" size={15} />{t('artifacts.session.openCurrentInWorkspace')}</button> : null}
           </Popover>
-          {!currentDeleted && displayedView !== 'current' ? <button type="button" className="work-session-artifacts__open-file" aria-label="打开当前文件" title="打开当前文件" disabled={!enabled} onClick={() => onOpenCurrentFile(selectedFile.path)}><Icon name="file" size={15} /></button> : null}
+          {!currentDeleted && displayedView !== 'current' ? <button type="button" className="work-session-artifacts__open-file" aria-label={t('artifacts.session.openCurrentFile')} title={t('artifacts.session.openCurrentFile')} disabled={!enabled} onClick={() => onOpenCurrentFile(selectedFile.path)}><Icon name="file" size={15} /></button> : null}
           <div ref={setPreviewActions} className="file-preview-actions" />
         </header>
           {!missingRequested && selectedView ? <div className="work-session-artifacts__scope">
             {selectedView && selectedVersions.length > 1 ? <Select className="work-session-artifacts__versions"
-              ariaLabel={selectedView.scope !== 'operation' ? '选择净变化片段' : '选择单次修改'} value={selectedView.change.id} width={280}
+              ariaLabel={selectedView.scope !== 'operation' ? t('artifacts.session.selectNetSegmentAria') : t('artifacts.session.selectOperationAria')} value={selectedView.change.id} width={280}
               panelClassName="work-session-artifacts__popover" title={`${new Date(selectedView.change.createdAt).toLocaleString()} · ${artifactChangeStatus(selectedView.change.status)}`}
-              triggerLabel={selectedView.scope !== 'operation' ? `片段 ${selectedVersionIndex + 1} / ${selectedVersions.length}` : `记录 ${selectedVersions.length - selectedVersionIndex} / ${selectedVersions.length}`}
+              triggerLabel={selectedView.scope !== 'operation' ? t('artifacts.session.segmentTrigger', { index: selectedVersionIndex + 1, total: selectedVersions.length }) : t('artifacts.session.recordTrigger', { index: selectedVersions.length - selectedVersionIndex, total: selectedVersions.length })}
               compactTriggerLabel={`${selectedView.scope !== 'operation' ? selectedVersionIndex + 1 : selectedVersions.length - selectedVersionIndex}/${selectedVersions.length}`}
               options={selectedVersions.map((change, index) => ({ value: change.id,
-                label: selectedView.scope !== 'operation' ? `片段 ${index + 1} · ${change.changeIds?.length ?? 1} 次修改` : new Date(change.createdAt).toLocaleString(),
+                label: selectedView.scope !== 'operation' ? t('artifacts.session.segmentOption', { index: index + 1, count: change.changeIds?.length ?? 1 }) : new Date(change.createdAt).toLocaleString(),
                 description: artifactChangeStatus(change.status) }))}
               onChange={value => {
                 const change = selectedVersions.find(item => item.id === value)
@@ -688,33 +698,33 @@ function ScopedSessionArtifacts({ sessionId, workspacePath: workspaceHint, ready
         {missingRequested ? <p className="work-session-artifacts__empty" role="status">{requestNotice}</p> : selectedFile ? <>
           {displayedView === 'current' || fallback ? currentDeleted ? <DeletedArtifact path={selectedFile.path} /> : <>
             {fallback ? <div className="work-session-artifacts__notice" role="status">
-              {detailFailed ? '历史记录读取失败' : '历史快照不完整'}，下方为当前文件，不是历史差异。
-              {detailFailed && <button type="button" className="work-quiet-button" onClick={retryDeferredDetail}>重试</button>}
+              {detailFailed ? t('artifacts.session.fallbackReadFailed') : t('artifacts.session.fallbackIncomplete')}
+              {detailFailed && <button type="button" className="work-quiet-button" onClick={retryDeferredDetail}>{t('artifacts.common.retry')}</button>}
             </div> : null}
             <div className="work-session-artifacts__preview" data-artifact-view="current">
               <ArtifactPanel artifact={currentArtifact} sessionId={sessionId} workspaceRoot={workspacePath} active={active}
-                inResourceTab onAddToConversation={onAddToConversation} openFileLabel="在工作区打开" onOpenFile={item => onOpenCurrentFile(item.path)} />
+                inResourceTab onAddToConversation={onAddToConversation} openFileLabel={t('artifacts.session.openInWorkspace')} onOpenFile={item => onOpenCurrentFile(item.path)} />
             </div>
           </> : <>
           {selectedView?.change.projectionIssue ? <p className="work-session-artifacts__notice" role="note">{ARTIFACT_PROJECTION_NOTICES[selectedView.change.projectionIssue]}</p> : null}
           {prefersPreview ? <div className="work-session-artifacts__notice work-session-artifacts__history-preview" role="note">
-            <span>此修改记录不含可预览的文件内容。</span>
-            {!currentDeleted ? <button type="button" className="work-quiet-button" disabled={!enabled} onClick={() => setScope('current')}>预览当前文件</button> : null}
+            <span>{t('artifacts.session.noPreviewableDiff')}</span>
+            {!currentDeleted ? <button type="button" className="work-quiet-button" disabled={!enabled} onClick={() => setScope('current')}>{t('artifacts.session.previewCurrentFile')}</button> : null}
           </div>
           : displayView?.change.deferredContent ? result ? <div className="work-session-artifacts__notice" role="alert">
-            无法读取历史修改记录。<button type="button" className="work-quiet-button" onClick={retryDeferredDetail}>重试</button>
-          </div> : <p className="work-session-artifacts__empty" role="status">正在加载历史修改记录…</p>
+            {t('artifacts.session.cannotReadHistory')}<button type="button" className="work-quiet-button" onClick={retryDeferredDetail}>{t('artifacts.common.retry')}</button>
+          </div> : <p className="work-session-artifacts__empty" role="status">{t('artifacts.session.loadingHistory')}</p>
           : selectedView && displayView ? <div className="work-session-artifacts__diff" data-change-id={selectedView.change.id} data-diff-scope={selectedView.scope}>
             <FileChangeCard key={selectedDiffKey ?? `${selectedView.scope}:${selectedView.change.id}`} diffKey={selectedDiffKey ?? selectedView.change.id} change={displayView.change} state="done" defaultOpen embedded
               memoryKey={`work-artifacts:${source}:${sessionId}:${selectedView.scope}:${selectedView.change.id}`}
               fileContext={diffFileContext} onOpenFile={onOpenCurrentFile} />
-          </div> : <p className="work-session-artifacts__empty" role="status">{displayedView === 'net' ? '此文件在当前范围没有待确认改动。' : '此文件在当前范围没有修改记录。'}</p>}
+          </div> : <p className="work-session-artifacts__empty" role="status">{displayedView === 'net' ? t('artifacts.session.noPendingForFile') : t('artifacts.session.noHistoryForFile')}</p>}
           </>}
-        </> : <p className="work-session-artifacts__empty" role="status">当前范围没有匹配的文件。</p>}
+        </> : <p className="work-session-artifacts__empty" role="status">{t('artifacts.session.noMatchingFiles')}</p>}
       </div>
       </PreviewHeaderTargets.Provider>
-    </PreviewSplit> : <p className="work-session-artifacts__empty" role="status">{!ready ? '连接引擎后查看本会话的文件改动。' : workspacePending || syncing && !loaded ? '正在读取本会话的文件记录…' : error ? '文件记录暂未同步，请重试。'
+    </PreviewSplit> : <p className="work-session-artifacts__empty" role="status">{!ready ? t('artifacts.session.emptyNotReady') : workspacePending || syncing && !loaded ? t('artifacts.session.emptyLoading') : error ? t('artifacts.session.emptyError')
       : missingRequested ? requestNotice
-        : query.trim() ? '当前范围没有匹配的文件。' : turnScope.kind === 'session' ? records.length ? '本会话没有净文件变化。' : '本会话还没有文件改动。' : '当前轮次没有文件改动。'}</p>}
+        : query.trim() ? t('artifacts.session.noMatchingFiles') : turnScope.kind === 'session' ? records.length ? t('artifacts.session.emptyNoNetChanges') : t('artifacts.session.emptyNoChanges') : t('artifacts.session.emptyNoTurnChanges')}</p>}
   </section>
 }

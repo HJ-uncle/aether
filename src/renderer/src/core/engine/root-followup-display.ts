@@ -1,5 +1,6 @@
 import type { ChatMessage } from './useChat'
 import type { PendingSteer } from './steer-queue'
+import { t } from '../i18n'
 
 export interface RootFollowupDisplay {
   requestKey: string
@@ -44,7 +45,7 @@ export function projectRootFollowupDisplay(input: {
       requestKey: item.clientMessageId,
       rootRunId,
       state: 'pending',
-      label: '排队中，将在本步后加入',
+      label: t('core.rootFollowup.queued'),
       message: {
         id: `steer-pending:${item.clientMessageId}`,
         clientMessageId: item.clientMessageId,

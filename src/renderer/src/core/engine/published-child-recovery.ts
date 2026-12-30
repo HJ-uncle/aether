@@ -4,6 +4,7 @@ import type { SubagentRun } from '@shared/subagent'
 import type { ChatMessage } from './useChat'
 
 import { planStepId } from './task-plan'
+import { t } from '../i18n'
 
 const IDENTITY_KEYS = ['tenantId', 'runId', 'rootSessionId', 'parentSessionId', 'parentConversationId',
   'parentMessageId', 'parentToolCallId', 'childSessionId', 'modelId'] as const
@@ -20,7 +21,7 @@ const utf8Bytes = (value: unknown): number => new TextEncoder().encode(JSON.stri
 const text = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= 8192
 
 export class PublishedChildRecoveryError extends Error {
-  constructor(readonly reason: string) { super(`协作记录需要重新同步（${reason}）`); this.name = 'PublishedChildRecoveryError' }
+  constructor(readonly reason: string) { super(t('core.published.childResync', { reason })); this.name = 'PublishedChildRecoveryError' }
 }
 function fail(reason: string): never { throw new PublishedChildRecoveryError(reason) }
 

@@ -22,6 +22,7 @@ import {
   runToolState,
   toolResultState
 } from './subagent-state'
+import { t } from '../i18n'
 
 function newId(): string {
   return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`
@@ -199,7 +200,7 @@ export function extractText(content: unknown): string {
           : 'unknown'
       )
       .filter((kind) => kind !== 'text')
-    return kinds.length > 0 ? `[${kinds.join('、')}内容]` : ''
+    return kinds.length > 0 ? t('core.chatHistory.attachmentSummary', { kinds: kinds.join(', ') }) : ''
   }
   // 单条消息结构（{role, content}）：提取其 content 文本
   if (content && typeof content === 'object' && 'content' in (content as Record<string, unknown>)) {
@@ -571,7 +572,7 @@ export function normalizeTool(raw: unknown): Partial<ToolActivity> {
   // Context compaction changes what the model reads, not the user's evidence.
   // Older SQLite records may have lost the original bytes; disclose that loss.
   const result = output.trim() === '[tool result cleared]'
-    ? preview && preview.trim() !== '[tool result cleared]' ? preview : '原工具输出已被旧版上下文压缩清除，当前记录无法恢复。'
+    ? preview && preview.trim() !== '[tool result cleared]' ? preview : t('core.chatHistory.compactedToolOutput')
     : output || preview
   const baseMetadata = (record.error as { code?: unknown } | undefined)?.code === 'TOOL_NOT_ALLOWED'
     ? { ...metadata, error: record.error }

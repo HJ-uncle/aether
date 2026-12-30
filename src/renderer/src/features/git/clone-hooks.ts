@@ -13,6 +13,7 @@ import { pickFolder } from '@renderer/core/workspace/fs-client'
 import { openFolderAt } from '@renderer/core/workspace/workspace-store'
 import { confirmDialog } from '@renderer/ui/ConfirmDialog'
 import { toast } from '@renderer/core/toast'
+import { t } from '@renderer/core/i18n'
 
 let configured = false
 
@@ -25,10 +26,10 @@ export function configureGitCloneFlow(): void {
     pickParentDir: () => pickFolder(),
     confirmOpen: (finalPath: string) =>
       confirmDialog({
-        title: '克隆完成',
+        title: t('git.clone.doneTitle'),
         className: 'git-dialog',
-        body: `克隆完成：\n${finalPath}\n\n是否打开该仓库？`,
-        confirmText: '打开'
+        body: t('git.clone.doneBody', { path: finalPath }),
+        confirmText: t('git.clone.openAction')
       }),
     toastError: (message: string) => {
       toast.error(message)

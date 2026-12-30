@@ -5,6 +5,7 @@ import { PLUGIN_UI_CSP, PLUGIN_UI_IPC, PLUGIN_UI_SCHEME } from '../shared/plugin
 import { assertTrustedRenderer } from './ipc-security'
 import { PluginUiDocuments } from './plugin-ui-documents'
 import { decodePluginDownload } from './plugin-download'
+import { tMain } from './i18n'
 
 // A network-style document has its own policy container; srcdoc/blob would inherit the workbench's script CSP.
 const documents = new PluginUiDocuments(), owners = new Map<number, WebContents>()
@@ -42,8 +43,8 @@ export function registerPluginUi(): void {
     const { fileName, bytes } = decodePluginDownload(input)
     saving.add(owner.id)
     try {
-      const result = await dialog.showSaveDialog(owner, { title: '保存插件文件', defaultPath: fileName,
-        buttonLabel: '保存', properties: ['showOverwriteConfirmation', 'createDirectory'] })
+      const result = await dialog.showSaveDialog(owner, { title: tMain('pluginFile.title'), defaultPath: fileName,
+        buttonLabel: tMain('pluginFile.button'), properties: ['showOverwriteConfirmation', 'createDirectory'] })
       if (result.canceled || !result.filePath) return { saved: false }
       assertCurrent()
       await writeFile(result.filePath, bytes)

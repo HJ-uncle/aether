@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type JSX } from 'react'
 import { useApp } from '@renderer/core/app-context'
+import { t as tr, useT } from '@renderer/core/i18n'
 import {
   EngineConfigFileError,
   collectEngineConfigFields,
@@ -34,6 +35,7 @@ import './settings-pages.css'
 const sameAddress = (left: string, right: string): boolean => left.trim() === right.trim() || sameRemoteService(left, right)
 
 export function EngineSettingsView(): JSX.Element {
+  const t = useT()
   const { engine, settings: workspaceSettings, userSettings: settings, settingsLoaded, refreshSettings, updateSettings } = useApp()
   const { account } = useAccount()
   const { snapshot } = engine
@@ -55,8 +57,8 @@ export function EngineSettingsView(): JSX.Element {
     if (openingAdmin) return
     const targetKey = engineTargetKey
     setOpeningAdmin(true); setAdminErrorState({ target: targetKey, message: '' })
-    try { const result = await window.aether.engine.openAdmin(); if (!result.ok && mounted.current) setAdminErrorState({ target: targetKey, message: result.message || '无法打开管理后台。' }) }
-    catch { if (mounted.current) setAdminErrorState({ target: targetKey, message: '无法打开管理后台。请重新启动桌面以加载新版引擎。' }) }
+    try { const result = await window.aether.engine.openAdmin(); if (!result.ok && mounted.current) setAdminErrorState({ target: targetKey, message: result.message || tr('settings.engine.admin.errorOpen') }) }
+    catch { if (mounted.current) setAdminErrorState({ target: targetKey, message: tr('settings.engine.admin.errorOpenRestart') }) }
     finally { if (mounted.current) setOpeningAdmin(false) }
   }
   // A remote probe clears snapshot.baseUrl when the service asks for a user
@@ -80,7 +82,7 @@ export function EngineSettingsView(): JSX.Element {
       requestAccountOnboarding(next)
       openAppSettings('account')
     } catch (cause) {
-      if (mounted.current) setOnboardingError(accountErrorMessage(cause, '首次入住未完成，请重试。'))
+      if (mounted.current) setOnboardingError(accountErrorMessage(cause, tr('settings.engine.firstRun.error')))
     } finally { if (mounted.current) setOnboardingBusy(false) }
   }
   const [credentialRevision, setCredentialRevision] = useState(0)
@@ -101,7 +103,7 @@ export function EngineSettingsView(): JSX.Element {
     void getEngineConfig({ sessionId: workspaceSettings.lastSessionId.trim() || undefined }).then(value => {
       if (active) setConfigState({ key: configRequestKey, summary: value })
     }).catch(cause => {
-      if (active) setConfigState({ key: configRequestKey, error: cause instanceof Error ? cause.message : '无法读取配置摘要。' })
+      if (active) setConfigState({ key: configRequestKey, error: cause instanceof Error ? cause.message : tr('settings.engine.config.errorReadSummary') })
     })
     return () => { active = false }
   }, [configReady, workspaceSettings.lastSessionId, configRequestKey])
@@ -125,11 +127,15 @@ export function EngineSettingsView(): JSX.Element {
   const action = connecting ? 'cancel' : accountNeeded && !dirty ? 'account' : disconnect ? 'stop' : 'apply'
   const installProgress = installProgressSummary(snapshot)
   const chooseVersionFirst = mode === 'embedded' && versionPending && !onlyStartupChanged && action === 'apply'
-  const buttonText = savingPreference ? '正在保存…' : closing ? (isExternal ? '正在断开…' : '正在停止…') : action === 'cancel' ? (snapshot.phase === 'installing' ? '取消初始化' : '取消连接')
-    : action === 'account' ? snapshot.connectionIssue === 'http-trust-required' ? '确认内网连接' : '前往登录'
-    : action === 'stop' ? isExternal ? '断开连接' : '停止引擎'
-    : chooseVersionFirst && !advanced ? '选用本机版本…' : onlyStartupChanged ? '应用设置' : switching ? (mode === 'embedded' ? '应用并启动' : '应用并连接')
-    : mode === 'remote' ? '连接引擎' : '启动引擎'
+  const buttonText = savingPreference ? t('settings.engine.button.saving')
+    : closing ? (isExternal ? t('settings.engine.button.disconnecting') : t('settings.engine.button.stopping'))
+    : action === 'cancel' ? (snapshot.phase === 'installing' ? t('settings.engine.button.cancelInit') : t('settings.engine.button.cancelConnect'))
+    : action === 'account' ? snapshot.connectionIssue === 'http-trust-required' ? t('settings.engine.button.confirmHttpTrust') : t('settings.engine.button.goToLogin')
+    : action === 'stop' ? isExternal ? t('settings.engine.button.disconnect') : t('settings.engine.button.stop')
+    : chooseVersionFirst && !advanced ? t('settings.engine.button.chooseLocalVersion')
+    : onlyStartupChanged ? t('settings.engine.button.apply')
+    : switching ? (mode === 'embedded' ? t('settings.engine.button.applyAndStart') : t('settings.engine.button.applyAndConnect'))
+    : mode === 'remote' ? t('settings.engine.button.connect') : t('settings.engine.button.start')
   const changeSecrets = (patch: Partial<Omit<SecretDraft, 'address'>>): void => {
     setSecretInput(old => ({ ...(old?.address === address ? old : { address }), ...patch }))
     if (error) connectionEditor.edit({})
@@ -153,8 +159,8 @@ export function EngineSettingsView(): JSX.Element {
         return
       }
       const parsed = mode === 'embedded' ? Number(port) : settings.preferredPort
-      if (!Number.isInteger(parsed) || parsed < 1 || parsed > 65535) throw new Error('端口必须是 1 至 65535 的整数。')
-      if (mode === 'remote' && !address.trim()) throw new Error('请输入服务地址，例如 https://aether.example.com。')
+      if (!Number.isInteger(parsed) || parsed < 1 || parsed > 65535) throw new Error(tr('settings.engine.error.invalidPort'))
+      if (mode === 'remote' && !address.trim()) throw new Error(tr('settings.engine.error.missingAddress'))
       const result = await window.aether.engine.applyConnection({ engineMode: mode, preferredPort: parsed,
         remoteBaseUrl: mode === 'remote' ? address.trim() : settings.remoteBaseUrl,
         autoStartEngine: autoStart,
@@ -162,7 +168,7 @@ export function EngineSettingsView(): JSX.Element {
       if (!connectionEditor.current(id)) return
       await refreshSettings()
       if (!connectionEditor.current(id)) return
-      if (result.phase === 'error' && !accountConnectionIssue(result)) throw new Error(result.error || '引擎未就绪，请检查连接设置。')
+      if (result.phase === 'error' && !accountConnectionIssue(result)) throw new Error(result.error || tr('settings.engine.error.notReady'))
       connectionEditor.clearDraft()
       if (mounted.current) {
         setSecretInput(null); setCredentialRevision(value => value + 1)
@@ -171,7 +177,7 @@ export function EngineSettingsView(): JSX.Element {
     } catch (cause) {
       if (!connectionEditor.current(id)) return
       if (mounted.current && mode === 'embedded' && !onlyStartupChanged) setAdvanced(true)
-      connectionEditor.finish(id, accountErrorMessage(cause, onlyStartupChanged ? '无法保存启动偏好，请重试。' : '无法应用连接设置，请重试。'))
+      connectionEditor.finish(id, accountErrorMessage(cause, onlyStartupChanged ? tr('settings.engine.error.saveStartupPref') : tr('settings.engine.error.applyConnection')))
     }
   }
   const lifecycle = async (kind: 'stop' | 'restart'): Promise<void> => {
@@ -179,19 +185,19 @@ export function EngineSettingsView(): JSX.Element {
     if (id === null) return
     try {
       const next = kind === 'stop' ? await window.aether.engine.stop() : await window.aether.engine.restart()
-      if (next.phase === 'error' && !accountConnectionIssue(next)) throw new Error(next.error || '操作未完成，请重试。')
+      if (next.phase === 'error' && !accountConnectionIssue(next)) throw new Error(next.error || tr('settings.engine.error.operationIncomplete'))
       await refreshSettings()
       connectionEditor.finish(id)
     } catch (cause) { connectionEditor.finish(id, accountErrorMessage(cause)) }
   }
   return <div className="settings-view settings-view--engine">
     <div className="engine-top-grid">
-      <SettingsGroup title="当前连接" ariaLabel="当前引擎连接">
+      <SettingsGroup title={t('settings.engine.connection.groupTitle')} ariaLabel={t('settings.engine.connection.groupAria')}>
       <SettingsContent className="engine-status__content">
         <div className="engine-status__hero" aria-live="polite">
           <span className={`engine-status__dot is-${snapshot.phase}`} aria-hidden="true" />
-          <div className="engine-status__hero-copy"><strong>{snapshot.phase === 'ready' ? '已连接' : connectionLabel(snapshot)}</strong>
-            <span title={currentTarget || undefined}>{snapshot.phase === 'idle' ? '当前没有活动连接' : `${snapshot.mode === 'embedded' ? '本机引擎' : '其他引擎'}${currentTarget ? ` · ${currentTarget}` : ''}`}</span>
+          <div className="engine-status__hero-copy"><strong>{snapshot.phase === 'ready' ? t('settings.engine.connection.connected') : connectionLabel(snapshot)}</strong>
+            <span title={currentTarget || undefined}>{snapshot.phase === 'idle' ? t('settings.engine.connection.noActive') : `${snapshot.mode === 'embedded' ? t('settings.engine.connection.localEngine') : t('settings.engine.connection.otherEngine')}${currentTarget ? ` · ${currentTarget}` : ''}`}</span>
           </div>
         </div>
         {installProgress && <div className="engine-status__install" role="status" aria-live="polite" data-testid="engine-install-progress">
@@ -202,7 +208,7 @@ export function EngineSettingsView(): JSX.Element {
           <div
             className="engine-status__install-track"
             role="progressbar"
-            aria-label="引擎初始化进度"
+            aria-label={t('settings.engine.install.progressAria')}
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={installProgress.percent ?? undefined}
@@ -212,67 +218,67 @@ export function EngineSettingsView(): JSX.Element {
               style={installProgress.percent !== null ? { width: `${installProgress.percent}%` } : undefined}
             />
           </div>
-          <p className="engine-status__install-hint">首次启动正在本地解压内置引擎，仅需执行一次，完成后将自动启动。</p>
+          <p className="engine-status__install-hint">{t('settings.engine.install.hint')}</p>
         </div>}
         {snapshot.phase === 'error' && (snapshot.mode === 'embedded'
-          ? snapshot.error && <p className="engine-connection__error" role="alert"><ErrorText message={snapshot.error} fallback="本地引擎连接失败，请重试。" /></p>
+          ? snapshot.error && <p className="engine-connection__error" role="alert"><ErrorText message={snapshot.error} fallback={t('settings.engine.error.localConnectFailed')} /></p>
           : accountConnectionIssue(snapshot)
-            ? <p className="engine-connection__note">{snapshot.connectionIssue === 'http-trust-required' ? '此服务使用 HTTP。请在「个人账号」确认是否信任这个地址。' : '已找到这个服务，需要登录后才能开始工作。'}</p>
-            : snapshot.error && <p className="engine-connection__error" role="alert"><ErrorText message={snapshot.error} fallback="无法连接远程服务，请检查服务地址。" /></p>)}
+            ? <p className="engine-connection__note">{snapshot.connectionIssue === 'http-trust-required' ? t('settings.engine.note.httpTrustRequired') : t('settings.engine.note.loginRequired')}</p>
+            : snapshot.error && <p className="engine-connection__error" role="alert"><ErrorText message={snapshot.error} fallback={t('settings.engine.error.remoteConnectFailed')} /></p>)}
         {connectionDescription(snapshot) && <p className="sg__note" role="status">{connectionDescription(snapshot)}</p>}
-        {snapshot.phase === 'ready' && <SettingsRow label="管理后台" description={isExternal ? '使用当前服务的身份打开，权限由服务管理员分配。' : '直接打开这台电脑的管理后台。'}>
-          <button className="btn" type="button" data-testid="engine-open-admin" disabled={openingAdmin || busy || dirty || switching} onClick={() => void openAdmin()}>{openingAdmin ? '正在打开…' : '打开管理后台'}</button>
+        {snapshot.phase === 'ready' && <SettingsRow label={t('settings.engine.admin.label')} description={isExternal ? t('settings.engine.admin.descExternal') : t('settings.engine.admin.descLocal')}>
+          <button className="btn" type="button" data-testid="engine-open-admin" disabled={openingAdmin || busy || dirty || switching} onClick={() => void openAdmin()}>{openingAdmin ? t('settings.engine.admin.opening') : t('settings.engine.admin.openButton')}</button>
         </SettingsRow>}
-        {firstRunAvailable && <SettingsRow label="首次入住" description="服务器刚部署完成，使用当前实例令牌创建并登录首个主账号。">
-          <button className="btn btn--primary" type="button" data-testid="engine-first-run" disabled={onboardingBusy || busy || dirty || switching} onClick={() => void bootstrap()}>{onboardingBusy ? '正在入住…' : '一键完成首次入住'}</button>
+        {firstRunAvailable && <SettingsRow label={t('settings.engine.firstRun.label')} description={t('settings.engine.firstRun.descAvailable')}>
+          <button className="btn btn--primary" type="button" data-testid="engine-first-run" disabled={onboardingBusy || busy || dirty || switching} onClick={() => void bootstrap()}>{onboardingBusy ? t('settings.engine.firstRun.busy') : t('settings.engine.firstRun.button')}</button>
         </SettingsRow>}
-        {firstRunNeedsToken && <SettingsRow label="首次入住" description="服务还没有可用的部署令牌，请先填写实例令牌后再入住。">
-          <button className="btn" type="button" disabled={busy || dirty || switching} onClick={() => { setAdvanced(true); setOnboardingError('') }}>去配置实例令牌</button>
+        {firstRunNeedsToken && <SettingsRow label={t('settings.engine.firstRun.label')} description={t('settings.engine.firstRun.descNeedsToken')}>
+          <button className="btn" type="button" disabled={busy || dirty || switching} onClick={() => { setAdvanced(true); setOnboardingError('') }}>{t('settings.engine.firstRun.configureToken')}</button>
         </SettingsRow>}
         {onboardingError && <InlineNotice className="engine-connection__error" tone="error" onDismiss={() => setOnboardingError('')}>{onboardingError}</InlineNotice>}
         {adminError && <InlineNotice className="engine-connection__error" tone="error" onDismiss={() => setAdminErrorState({ target: engineTargetKey, message: '' })}>{adminError}</InlineNotice>}
-        {snapshot.phase === 'ready' && <SettingsDisclosure title="连接详情"><dl className="kv engine-connection__kv">
-          <dt>服务地址</dt><dd>{snapshot.baseUrl}</dd><dt>版本</dt><dd>{snapshot.version || '—'}</dd>
-          <dt>构建</dt><dd>{snapshot.buildId || '—'}</dd>
-          <dt>运行时来源</dt><dd>{runtimeSourceLabel(snapshot)}</dd>
-          {snapshot.mode === 'embedded' && <><dt>进程 PID</dt><dd>{snapshot.pid ?? '未提供'}</dd>
-            {snapshot.entryPath && <><dt>引擎入口</dt><dd>{snapshot.entryPath}</dd></>}
-            {snapshot.dataDir && <><dt>数据库文件</dt><dd>{snapshot.dataDir}</dd></>}
+        {snapshot.phase === 'ready' && <SettingsDisclosure title={t('settings.engine.details.title')}><dl className="kv engine-connection__kv">
+          <dt>{t('settings.engine.details.address')}</dt><dd>{snapshot.baseUrl}</dd><dt>{t('settings.engine.details.version')}</dt><dd>{snapshot.version || '—'}</dd>
+          <dt>{t('settings.engine.details.build')}</dt><dd>{snapshot.buildId || '—'}</dd>
+          <dt>{t('settings.engine.details.runtimeSource')}</dt><dd>{runtimeSourceLabel(snapshot)}</dd>
+          {snapshot.mode === 'embedded' && <><dt>{t('settings.engine.details.pid')}</dt><dd>{snapshot.pid ?? t('settings.engine.details.notProvided')}</dd>
+            {snapshot.entryPath && <><dt>{t('settings.engine.details.entryPath')}</dt><dd>{snapshot.entryPath}</dd></>}
+            {snapshot.dataDir && <><dt>{t('settings.engine.details.dataDir')}</dt><dd>{snapshot.dataDir}</dd></>}
           </>}
-        </dl><button type="button" className="btn" disabled={busy || dirty || switching} onClick={() => void lifecycle('restart')}>{isExternal ? '重新连接' : '重启引擎'}</button></SettingsDisclosure>}
-        {snapshot.phase === 'error' && snapshot.mode === 'embedded' && (snapshot.buildId || snapshot.attemptedPort) && <SettingsDisclosure title="启动诊断"><dl className="kv engine-connection__kv">
-          <dt>首选端口</dt><dd>{snapshot.preferredPort ?? '—'}</dd>
-          <dt>尝试端口</dt><dd>{snapshot.attemptedPort ?? '—'}</dd>
-          <dt>构建</dt><dd>{snapshot.buildId || '—'}</dd>
-          <dt>运行时来源</dt><dd>{runtimeSourceLabel(snapshot)}</dd>
+        </dl><button type="button" className="btn" disabled={busy || dirty || switching} onClick={() => void lifecycle('restart')}>{isExternal ? t('settings.engine.button.reconnect') : t('settings.engine.button.restart')}</button></SettingsDisclosure>}
+        {snapshot.phase === 'error' && snapshot.mode === 'embedded' && (snapshot.buildId || snapshot.attemptedPort) && <SettingsDisclosure title={t('settings.engine.diagnostics.title')}><dl className="kv engine-connection__kv">
+          <dt>{t('settings.engine.diagnostics.preferredPort')}</dt><dd>{snapshot.preferredPort ?? '—'}</dd>
+          <dt>{t('settings.engine.diagnostics.attemptedPort')}</dt><dd>{snapshot.attemptedPort ?? '—'}</dd>
+          <dt>{t('settings.engine.details.build')}</dt><dd>{snapshot.buildId || '—'}</dd>
+          <dt>{t('settings.engine.details.runtimeSource')}</dt><dd>{runtimeSourceLabel(snapshot)}</dd>
         </dl></SettingsDisclosure>}
       </SettingsContent>
     </SettingsGroup>
-    <SettingsGroup title="配置摘要" ariaLabel="引擎配置摘要">
+    <SettingsGroup title={t('settings.engine.summary.groupTitle')} ariaLabel={t('settings.engine.summary.groupAria')}>
       <SettingsContent className="engine-config__content">
         <div className="engine-config__toolbar">
-          <p className="sg__note">由当前引擎返回，不在 Desktop 侧重新推导配置优先级。</p>
+          <p className="sg__note">{t('settings.engine.summary.note')}</p>
           <button type="button" className="btn btn--sm" disabled={configLoading || snapshot.phase !== 'ready'} onClick={() => setConfigRefresh(value => value + 1)}>
-            {configLoading ? '正在读取…' : '刷新'}
+            {configLoading ? t('settings.engine.summary.loading') : t('settings.engine.summary.refresh')}
           </button>
         </div>
         {configErrorNotice.visible && <InlineNotice className="engine-connection__error" tone="error" onDismiss={configErrorNotice.dismiss}>{configErrorNotice.value}</InlineNotice>}
-        {configLoading && !configSummary ? <p className="sg__note">正在读取当前 workspace 的配置摘要…</p> : null}
-        {configSummary ? <SettingsDisclosure title="查看配置与来源" description="workspace、字段值与 rules / agents / instructions 来源">
+        {configLoading && !configSummary ? <p className="sg__note">{t('settings.engine.summary.readingWorkspace')}</p> : null}
+        {configSummary ? <SettingsDisclosure title={t('settings.engine.summary.disclosureTitle')} description={t('settings.engine.summary.disclosureDesc')}>
           <div className="engine-config__body">
-            {configContractWarning && <p className="sg__note" role="status">配置合同警告：{configContractWarning}</p>}
+            {configContractWarning && <p className="sg__note" role="status">{t('settings.engine.summary.contractWarning', { warning: configContractWarning })}</p>}
             <dl className="kv engine-connection__kv">
               <dt>workspace scope</dt><dd>{configSummary.workspace?.scope || '—'}</dd>
               <dt>sessionId</dt><dd>{configSummary.workspace?.sessionId || (configSummary.workspace?.scope === 'session' ? workspaceSettings.lastSessionId : '—')}</dd>
               <dt>workspace root</dt><dd>{configSummary.workspace?.workspaceRoot || configSummary.launchContract?.workspaceRoot || '—'}</dd>
               <dt>binding epoch</dt><dd>{configSummary.workspace?.bindingEpoch || '—'}</dd>
-              <dt>绑定状态</dt><dd>{configSummary.workspace?.bound === undefined ? '—' : configSummary.workspace.bound ? '已绑定' : '未绑定'}</dd>
+              <dt>{t('settings.engine.summary.bindingStatus')}</dt><dd>{configSummary.workspace?.bound === undefined ? '—' : configSummary.workspace.bound ? t('settings.engine.summary.bound') : t('settings.engine.summary.unbound')}</dd>
             </dl>
             <ConfigFieldsTable summary={configSummary} />
             <ConfigProvenance summary={configSummary} />
             <ConfigDiagnostics summary={configSummary} />
           </div>
-        </SettingsDisclosure> : (!configLoading && !configError ? <p className="sg__note">引擎尚未就绪，暂无配置摘要。</p> : null)}
+        </SettingsDisclosure> : (!configLoading && !configError ? <p className="sg__note">{t('settings.engine.summary.notReady')}</p> : null)}
       </SettingsContent>
     </SettingsGroup>
     </div>
@@ -285,11 +291,11 @@ export function EngineSettingsView(): JSX.Element {
       onSaved={() => setConfigRefresh(value => value + 1)}
       onRestart={() => void lifecycle('restart')}
     />
-    <form data-testid="engine-connection-draft" aria-label="连接设置" noValidate onSubmit={event => { event.preventDefault(); if (action === 'apply' && !closing) void apply() }}>
-      <SettingsGroup title="连接设置">
-        <div role="radiogroup" aria-label="引擎来源" className="engine-connection__choices">
-          {([{ value: 'embedded', label: '本机引擎（推荐）', hint: '由 Aether 在这台电脑上启动。' },
-            { value: 'remote', label: '连接其他引擎', hint: '使用已有的服务地址，也可以是 localhost。' }] as const).map(option =>
+    <form data-testid="engine-connection-draft" aria-label={t('settings.engine.form.groupTitle')} noValidate onSubmit={event => { event.preventDefault(); if (action === 'apply' && !closing) void apply() }}>
+      <SettingsGroup title={t('settings.engine.form.groupTitle')}>
+        <div role="radiogroup" aria-label={t('settings.engine.form.sourceAria')} className="engine-connection__choices">
+          {([{ value: 'embedded', label: t('settings.engine.form.embeddedLabel'), hint: t('settings.engine.form.embeddedHint') },
+            { value: 'remote', label: t('settings.engine.form.remoteLabel'), hint: t('settings.engine.form.remoteHint') }] as const).map(option =>
             <label className="engine-connection__option" key={option.value}>
               <input type="radio" name="engine-source" aria-label={option.label} checked={mode === option.value} disabled={busy}
                 onChange={() => { setSecretInput(null); connectionEditor.edit({ mode: option.value }) }} />
@@ -297,16 +303,16 @@ export function EngineSettingsView(): JSX.Element {
             </label>)}
         </div>
         {mode === 'remote' && <>
-          <SettingsRow label="服务地址"><input className="field__input sg__input sg__input--wide" aria-label="服务地址" placeholder="https://aether.example.com"
+          <SettingsRow label={t('settings.engine.details.address')}><input className="field__input sg__input sg__input--wide" aria-label={t('settings.engine.details.address')} placeholder="https://aether.example.com"
             inputMode="url" autoCapitalize="none" autoComplete="off" spellCheck={false} value={address} disabled={busy}
             onChange={event => { setSecretInput(null); connectionEditor.edit({ address: event.target.value }) }} /></SettingsRow>
         </>}
         <details className="sg__disclosure engine-connection__advanced" open={advanced} onToggle={event => setAdvanced(event.currentTarget.open)}>
-          <summary className="sg__disclosure-summary"><span className="sg__disclosure-title">高级设置</span><span className="sg__disclosure-chevron" aria-hidden="true" /></summary>
+          <summary className="sg__disclosure-summary"><span className="sg__disclosure-title">{t('settings.engine.form.advancedTitle')}</span><span className="sg__disclosure-chevron" aria-hidden="true" /></summary>
           {(advanced || runtimeBusy || versionPending) && <div className="engine-connection__advanced-body">
-            <SettingsRow label="启动应用时自动连接"><Toggle checked={autoStart} disabled={busy} onChange={value => connectionEditor.edit({ autoStart: value })} label="启动应用时自动连接引擎" /></SettingsRow>
+            <SettingsRow label={t('settings.engine.form.autoStartLabel')}><Toggle checked={autoStart} disabled={busy} onChange={value => connectionEditor.edit({ autoStart: value })} label={t('settings.engine.form.autoStartAria')} /></SettingsRow>
             {mode === 'embedded' ? <>
-              <SettingsRow label="首选端口" description="端口已被占用时，自动选择可用端口。"><input className="field__input sg__input sg__input--port" type="number" aria-label="首选端口" value={port} min={1} max={65535} disabled={busy} onChange={event => connectionEditor.edit({ port: event.target.value })} /></SettingsRow>
+              <SettingsRow label={t('settings.engine.diagnostics.preferredPort')} description={t('settings.engine.form.preferredPortDesc')}><input className="field__input sg__input sg__input--port" type="number" aria-label={t('settings.engine.diagnostics.preferredPort')} value={port} min={1} max={65535} disabled={busy} onChange={event => connectionEditor.edit({ port: event.target.value })} /></SettingsRow>
               <EngineLocalRuntimeSettings snapshot={snapshot} embeddedApplied={settings.engineMode === 'embedded'} locked={connecting || closing || savingPreference || !settingsLoaded} configChanged={configChanged} busy={runtimeBusy} setBusy={setRuntimeBusy} onPendingChange={setVersionPending} />
             </> : <EngineCredentialFields address={address} secrets={secrets} onChange={changeSecrets} disabled={busy} revision={credentialRevision} />}
           </div>}
@@ -314,11 +320,11 @@ export function EngineSettingsView(): JSX.Element {
       </SettingsGroup>
       <div className="engine-connection__actions engine-status__actions">
         {error && <InlineNotice className="engine-connection__error" tone="error" onDismiss={() => connectionEditor.clearError()}>{error}</InlineNotice>}
-        {checking && <span role="status" className="engine-connection__progress"><Spinner size={12} />正在检查连接…</span>}
-        {chooseVersionFirst && advanced && <span className="engine-connection__hint" id="engine-version-choice">请先选用上方的本机版本。</span>}
-        {disconnect && isExternal && !connecting && !closing && <span className="engine-connection__hint">断开只影响当前应用，服务仍会运行。</span>}
+        {checking && <span role="status" className="engine-connection__progress"><Spinner size={12} />{t('settings.engine.form.checking')}</span>}
+        {chooseVersionFirst && advanced && <span className="engine-connection__hint" id="engine-version-choice">{t('settings.engine.form.chooseVersionFirst')}</span>}
+        {disconnect && isExternal && !connecting && !closing && <span className="engine-connection__hint">{t('settings.engine.form.disconnectHint')}</span>}
         {disconnect && !connecting && !closing && <button data-testid="engine-connection-restart" type="button" className="btn"
-          disabled={busy} onClick={() => void lifecycle('restart')}>{isExternal ? '重新连接' : '重启引擎'}</button>}
+          disabled={busy} onClick={() => void lifecycle('restart')}>{isExternal ? t('settings.engine.button.reconnect') : t('settings.engine.button.restart')}</button>}
         <button data-testid="engine-connection-primary" type={action === 'apply' ? 'submit' : 'button'}
           className={`btn${action === 'account' || action === 'apply' ? ' btn--primary' : ''}`}
           aria-describedby={chooseVersionFirst && advanced ? 'engine-version-choice' : undefined}
@@ -330,33 +336,36 @@ export function EngineSettingsView(): JSX.Element {
 }
 
 function ConfigFieldsTable({ summary }: { summary: EngineConfigSummary }): JSX.Element {
+  const t = useT()
   const fields = collectEngineConfigFields(summary)
-  if (fields.length === 0) return <p className="sg__note">引擎未返回可展示的配置字段。</p>
-  return <div className="engine-config__table-wrap"><table className="engine-config__table"><thead><tr><th>字段</th><th>value</th><th>source</th><th>locked</th><th>lockedBy</th><th>phase</th><th>mergePolicy</th><th>requirement</th></tr></thead><tbody>
-    {fields.map(([name, field]) => <tr key={name}><th scope="row">{name}</th><td>{engineConfigValueLabel(field.value)}</td><td>{field.source || '—'}</td><td>{field.locked === undefined ? '—' : field.locked ? '是' : '否'}</td><td>{field.lockedBy || '—'}</td><td>{field.phase || '—'}</td><td>{field.mergePolicy || '—'}</td><td>{field.requirementKind || '—'}</td></tr>)}
+  if (fields.length === 0) return <p className="sg__note">{t('settings.engine.config.noFields')}</p>
+  return <div className="engine-config__table-wrap"><table className="engine-config__table"><thead><tr><th>{t('settings.engine.config.colField')}</th><th>value</th><th>source</th><th>locked</th><th>lockedBy</th><th>phase</th><th>mergePolicy</th><th>requirement</th></tr></thead><tbody>
+    {fields.map(([name, field]) => <tr key={name}><th scope="row">{name}</th><td>{engineConfigValueLabel(field.value)}</td><td>{field.source || '—'}</td><td>{field.locked === undefined ? '—' : field.locked ? t('settings.engine.common.yes') : t('settings.engine.common.no')}</td><td>{field.lockedBy || '—'}</td><td>{field.phase || '—'}</td><td>{field.mergePolicy || '—'}</td><td>{field.requirementKind || '—'}</td></tr>)}
   </tbody></table></div>
 }
 
-function formatConfigSourceLabel(source: { file?: string; directory?: string; warning?: string; truncated?: boolean; [key: string]: unknown }): string {
-  const base = source.file || source.directory || '未命名来源'
+function formatConfigSourceLabel(source: { file?: string; directory?: string; warning?: string; truncated?: boolean; [key: string]: unknown }, t: typeof tr): string {
+  const base = source.file || source.directory || t('settings.engine.config.unnamedSource')
   const notes: string[] = []
-  if (typeof source.ruleCount === 'number') notes.push(`${source.ruleCount} 条规则`)
-  if (source.ignored === true) notes.push('已忽略')
-  if (source.truncated === true) notes.push('已截断')
-  if (source.warning) notes.push(`告警：${source.warning}`)
-  return notes.length ? `${base}（${notes.join('，')}）` : base
+  if (typeof source.ruleCount === 'number') notes.push(t('settings.engine.config.ruleCount', { count: source.ruleCount }))
+  if (source.ignored === true) notes.push(t('settings.engine.config.ignored'))
+  if (source.truncated === true) notes.push(t('settings.engine.config.truncated'))
+  if (source.warning) notes.push(t('settings.engine.config.warningItem', { warning: source.warning }))
+  return notes.length ? t('settings.engine.config.sourceWrap', { base, notes: notes.join(t('settings.engine.common.comma')) }) : base
 }
 
 function ConfigProvenance({ summary }: { summary: EngineConfigSummary }): JSX.Element {
+  const t = useT()
   const groups = [
     ['rules', summary.policy?.sources],
     ['agents', summary.agents?.sources],
     ['instructions', summary.instructions?.sources]
   ] as const
-  return <div className="engine-config__provenance">{groups.map(([label, sources]) => <div key={label}><strong>{label}</strong><span>{engineConfigSourceFiles(sources).map(formatConfigSourceLabel).join('、') || '无来源摘要'}</span></div>)}</div>
+  return <div className="engine-config__provenance">{groups.map(([label, sources]) => <div key={label}><strong>{label}</strong><span>{engineConfigSourceFiles(sources).map((s) => formatConfigSourceLabel(s, t)).join(t('settings.engine.common.listSep')) || t('settings.engine.config.noSources')}</span></div>)}</div>
 }
 
 function ConfigDiagnostics({ summary }: { summary: EngineConfigSummary }): JSX.Element | null {
+  const t = useT()
   const envDiagnostics = Array.isArray(summary.effective?.environment?.diagnostics)
     ? summary.effective.environment.diagnostics
     : []
@@ -374,14 +383,14 @@ function ConfigDiagnostics({ summary }: { summary: EngineConfigSummary }): JSX.E
         scope,
         kind: source.warning ? 'source-warning' : 'source-truncated',
         message: source.warning
-          ? `${scope}: ${source.file || source.directory || '未命名来源'} — ${source.warning}`
-          : `${scope}: ${source.file || source.directory || '未命名来源'} 已按上限截断`
+          ? `${scope}: ${source.file || source.directory || t('settings.engine.config.unnamedSource')} — ${source.warning}`
+          : t('settings.engine.config.sourceTruncatedMsg', { scope, target: source.file || source.directory || t('settings.engine.config.unnamedSource') })
       }))
   )
   const diagnostics = [...envDiagnostics, ...sourceWarnings]
   if (diagnostics.length === 0) return null
   return <div className="engine-config__diagnostics" role="status">
-    <strong>配置诊断</strong>
+    <strong>{t('settings.engine.config.diagnosticsTitle')}</strong>
     <ul>{diagnostics.map((diagnostic: EngineConfigDiagnostic, index) => <li key={`${diagnostic.file || 'config'}:${diagnostic.key || index}`}>
       {diagnostic.message || `${diagnostic.kind || 'diagnostic'}: ${diagnostic.key || 'unknown'}`}
     </li>)}</ul>
@@ -411,6 +420,7 @@ function AetherConfigFileEditor({
   onSaved,
   onRestart
 }: AetherConfigFileEditorProps): JSX.Element {
+  const t = useT()
   const [scope, setScope] = useState<EditableAetherConfigScope>('user')
   const [reloadVersion, setReloadVersion] = useState(0)
   const [loadState, setLoadState] = useState<{
@@ -424,7 +434,7 @@ function AetherConfigFileEditor({
   const [saveError, setSaveError] = useState<string | null>(null)
   const [saveIssues, setSaveIssues] = useState<AetherConfigValidationIssue[]>([])
   const [saveSuccess, setSaveSuccess] = useState<{
-    message: string
+    changed: boolean
     requiresRestart: boolean
     restartKeys: string[]
   } | null>(null)
@@ -453,7 +463,7 @@ function AetherConfigFileEditor({
         if (!active) return
         setLoadState({
           key: requestKey,
-          error: cause instanceof Error ? cause.message : '无法读取 aether.json 配置文件。'
+          error: cause instanceof Error ? cause.message : tr('settings.engine.editor.errorRead')
         })
       })
     return () => {
@@ -471,12 +481,12 @@ function AetherConfigFileEditor({
       const trimmed = draft.trim()
       const parsed = trimmed ? JSON.parse(trimmed) : {}
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        setSaveError('aether.json 顶层必须是 JSON 对象（以 { } 包裹）。')
+        setSaveError(tr('settings.engine.editor.errorTopLevelObject'))
         return
       }
       setDraft(JSON.stringify(parsed, null, 2))
     } catch {
-      setSaveError('JSON 语法无效，请检查括号、引号和逗号后再格式化。')
+      setSaveError(tr('settings.engine.editor.errorJsonFormat'))
     }
   }
 
@@ -489,11 +499,11 @@ function AetherConfigFileEditor({
       const trimmed = draft.trim()
       const parsed = trimmed ? JSON.parse(trimmed) : {}
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        setSaveError('aether.json 顶层必须是 JSON 对象（以 { } 包裹）。')
+        setSaveError(tr('settings.engine.editor.errorTopLevelObject'))
         return
       }
     } catch {
-      setSaveError('JSON 语法无效，请修正后再保存。')
+      setSaveError(tr('settings.engine.editor.errorJsonSave'))
       return
     }
     setSaving(true)
@@ -520,7 +530,7 @@ function AetherConfigFileEditor({
           : previous
       )
       setSaveSuccess({
-        message: result.changed ? 'aether.json 已保存。' : '配置内容无变化，已保持原文件。',
+        changed: result.changed,
         requiresRestart: result.requiresRestart,
         restartKeys: result.restartKeys
       })
@@ -530,7 +540,7 @@ function AetherConfigFileEditor({
         setSaveError(cause.message)
         setSaveIssues(cause.issues)
       } else {
-        setSaveError(cause instanceof Error ? cause.message : '保存 aether.json 失败。')
+        setSaveError(cause instanceof Error ? cause.message : tr('settings.engine.editor.errorSave'))
       }
     } finally {
       setSaving(false)
@@ -540,19 +550,19 @@ function AetherConfigFileEditor({
   return (
     <SettingsGroup
       title={null}
-      ariaLabel="配置文件（aether.json）"
-      footer="管理员托管策略（settings.json）保持只读。模型的上下文、输出上限、默认温度与能力参数请在「模型」设置中逐个配置。"
+      ariaLabel={t('settings.engine.editor.title')}
+      footer={t('settings.engine.editor.footer')}
     >
-      <SettingsDisclosure title="配置文件（aether.json）">
+      <SettingsDisclosure title={t('settings.engine.editor.title')}>
       <SettingsContent className="engine-config__content">
         <div className="engine-config-editor__header">
-          <div role="group" aria-label="配置文件作用域">
+          <div role="group" aria-label={t('settings.engine.editor.scopeAria')}>
             <Segmented<EditableAetherConfigScope>
               disabled={!ready || saving}
               value={scope}
               options={[
-                { value: 'user', label: '用户级（全局）' },
-                { value: 'project', label: '项目级（工作区）' }
+                { value: 'user', label: t('settings.engine.editor.scopeUser') },
+                { value: 'project', label: t('settings.engine.editor.scopeProject') }
               ]}
               onChange={(nextScope) => setScope(nextScope)}
             />
@@ -563,7 +573,7 @@ function AetherConfigFileEditor({
               className="btn btn--sm"
               onClick={() => openAppSettings('models')}
             >
-              前往模型配置
+              {t('settings.engine.editor.openModels')}
             </button>
             <button
               type="button"
@@ -571,13 +581,13 @@ function AetherConfigFileEditor({
               disabled={!ready || loading || saving}
               onClick={() => setReloadVersion((value) => value + 1)}
             >
-              {loading ? '读取中…' : '重新读取'}
+              {loading ? t('settings.engine.editor.reloading') : t('settings.engine.editor.reload')}
             </button>
           </div>
         </div>
 
         {!ready ? (
-          <p className="sg__note">引擎尚未就绪，暂无法编辑 aether.json。</p>
+          <p className="sg__note">{t('settings.engine.editor.notReady')}</p>
         ) : loadError ? (
           loadErrorNotice.visible ? (
             <InlineNotice
@@ -593,37 +603,37 @@ function AetherConfigFileEditor({
             <div className="engine-config-editor__meta">
               <code className="engine-config-editor__path" title={fileInfo.file}>{fileInfo.file}</code>
               <span className="engine-config-editor__badge">
-                {fileInfo.exists ? '已存在' : '尚未创建，保存后自动生成'}
+                {fileInfo.exists ? t('settings.engine.editor.exists') : t('settings.engine.editor.notCreated')}
               </span>
             </div>
 
             {scope === 'project' && !fileInfo.effective ? (
               <div className="notice" role="status">
-                当前项目配置模式为「{fileInfo.projectConfigMode}」，项目级 aether.json 保存后不会自动生效。
+                {t('settings.engine.editor.projectIneffective', { mode: fileInfo.projectConfigMode })}
               </div>
             ) : null}
 
             {!fileInfo.canEdit ? (
               <div className="notice" role="status">
-                当前账户权限为只读，无法保存 aether.json 修改。
+                {t('settings.engine.editor.readOnly')}
               </div>
             ) : null}
 
             {fileInfo.parseError ? (
               <div className="notice notice--error" role="alert">
-                <ErrorText message={fileInfo.parseError} fallback="原文件解析失败，请检查配置格式。" />
+                <ErrorText message={fileInfo.parseError} fallback={t('settings.engine.editor.parseFallback')} />
               </div>
             ) : null}
 
             {fileInfo.redactedEnvKeys.length > 0 ? (
               <div className="notice" role="status">
-                已隐藏不允许写入配置文件的环境变量键：{fileInfo.redactedEnvKeys.join('、')}。保存后这些键不会被保留。
+                {t('settings.engine.editor.redactedEnvKeys', { keys: fileInfo.redactedEnvKeys.join(t('settings.engine.common.listSep')) })}
               </div>
             ) : null}
 
             <JsonCodeEditor
               className="engine-config-editor__editor"
-              ariaLabel="aether.json 编辑器"
+              ariaLabel={t('settings.engine.editor.editorAria')}
               testId="aether-config-editor"
               disabled={readOnly || saving}
               value={draft}
@@ -642,7 +652,7 @@ function AetherConfigFileEditor({
                 disabled={readOnly || saving}
                 onClick={formatDraft}
               >
-                格式化 JSON
+                {t('settings.engine.editor.formatJson')}
               </button>
               <button
                 type="button"
@@ -654,7 +664,7 @@ function AetherConfigFileEditor({
                   setSaveIssues([])
                 }}
               >
-                还原修改
+                {t('settings.engine.editor.revert')}
               </button>
               <button
                 type="button"
@@ -663,7 +673,7 @@ function AetherConfigFileEditor({
                 disabled={readOnly || saving || (!dirty && fileInfo.exists && !fileInfo.parseError)}
                 onClick={() => void handleSave()}
               >
-                {saving ? '保存中…' : '保存配置'}
+                {saving ? t('settings.engine.editor.saving') : t('settings.engine.editor.save')}
               </button>
             </div>
 
@@ -676,14 +686,14 @@ function AetherConfigFileEditor({
                   setSaveIssues([])
                 }}
               >
-                <div><ErrorText message={saveError} fallback="无法保存引擎配置。" /></div>
+                <div><ErrorText message={saveError} fallback={t('settings.engine.editor.saveFallback')} /></div>
                 {saveIssues.length > 0 ? (
                   <ul className="engine-config-editor__issues">
                     {saveIssues.map((issue, index) => (
                       <li key={`${issue.path}:${issue.code}:${index}`}>
                         {issue.path ? <code>{issue.path}</code> : null}
-                        {issue.path ? '：' : ''}
-                        <ErrorText message={issue.message} fallback="此配置项未通过校验。" />
+                        {issue.path ? t('settings.engine.common.colon') : ''}
+                        <ErrorText message={issue.message} fallback={t('settings.engine.editor.validationFallback')} />
                       </li>
                     ))}
                   </ul>
@@ -704,36 +714,36 @@ function AetherConfigFileEditor({
                       disabled={restartDisabled}
                       onClick={onRestart}
                     >
-                      {isExternal ? '重新连接' : '重启引擎'}
+                      {isExternal ? t('settings.engine.button.reconnect') : t('settings.engine.button.restart')}
                     </button>
                   ) : undefined
                 }
               >
                 <span>
-                  {saveSuccess.message}
+                  {saveSuccess.changed ? t('settings.engine.editor.savedChanged') : t('settings.engine.editor.savedUnchanged')}
                   {saveSuccess.requiresRestart
                     ? saveSuccess.restartKeys.length > 0
-                      ? ` 涉及启动期字段（${saveSuccess.restartKeys.join('、')}），需重启引擎生效。`
-                      : ' 重启引擎后可确保全部配置生效。'
+                      ? t('settings.engine.editor.restartKeys', { keys: saveSuccess.restartKeys.join(t('settings.engine.common.listSep')) })
+                      : t('settings.engine.editor.restartGeneric')
                     : ''}
                 </span>
               </InlineNotice>
             ) : null}
 
             <SettingsDisclosure
-              title="允许配置的字段说明"
-              description={scope === 'project' ? '项目级允许的顶层与 agent 字段（不含 env 与 agents）' : '用户级允许的顶层、agent、agents 与安全 env 字段'}
+              title={t('settings.engine.editor.schemaTitle')}
+              description={scope === 'project' ? t('settings.engine.editor.schemaDescProject') : t('settings.engine.editor.schemaDescUser')}
             >
               <dl className="kv engine-connection__kv engine-config-editor__schema">
-                <dt>顶层字段</dt>
+                <dt>{t('settings.engine.editor.schemaTopKeys')}</dt>
                 <dd>{fileInfo.allowedKeys.join(', ') || '—'}</dd>
-                <dt>agent 字段</dt>
+                <dt>{t('settings.engine.editor.schemaAgentKeys')}</dt>
                 <dd>{fileInfo.allowedAgentKeys.join(', ') || '—'}</dd>
                 {scope === 'user' ? (
                   <>
-                    <dt>agents 字段</dt>
+                    <dt>{t('settings.engine.editor.schemaAgentsKeys')}</dt>
                     <dd>{fileInfo.allowedAgentsKeys.join(', ') || '—'}</dd>
-                    <dt>允许的 env 键</dt>
+                    <dt>{t('settings.engine.editor.schemaEnvKeys')}</dt>
                     <dd>{fileInfo.allowedEnvKeys.join(', ') || '—'}</dd>
                   </>
                 ) : null}
@@ -741,7 +751,7 @@ function AetherConfigFileEditor({
             </SettingsDisclosure>
           </div>
         ) : (
-          <p className="sg__note">正在读取配置文件…</p>
+          <p className="sg__note">{t('settings.engine.editor.loading')}</p>
         )}
       </SettingsContent>
       </SettingsDisclosure>

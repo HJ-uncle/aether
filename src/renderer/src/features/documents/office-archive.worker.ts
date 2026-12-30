@@ -1,3 +1,4 @@
+import { t } from '@renderer/core/i18n'
 import { prepareOfficeArchive, prepareOfficeImage } from './office-archive'
 import type { DocumentKind } from './document-kind'
 
@@ -9,6 +10,6 @@ onmessage = (event: MessageEvent<PrepareRequest>): void => {
     const response: PrepareResponse = { ok: true, data }
     globalThis.postMessage(response, { transfer: [data] })
   }, (reason: unknown) => {
-    postMessage({ ok: false, message: reason instanceof Error ? reason.message : '文档准备失败。' } satisfies PrepareResponse)
+    postMessage({ ok: false, message: reason instanceof Error ? reason.message : t('documents.archive.prepareFailed') } satisfies PrepareResponse)
   })
 }

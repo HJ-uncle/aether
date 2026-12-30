@@ -16,6 +16,7 @@ import {
 } from '@shared/model-kind'
 import { getModelState, useModels } from '@renderer/core/engine/model-store'
 import { getEngineSource, subscribeEngineSource } from '@renderer/core/engine/source'
+import { useI18n } from '@renderer/core/i18n'
 import { compactProviderName, displayName, ModelDetails, providerName } from './ModelOptionDetails'
 import { Select, type SelectAction, type SelectOption } from '@renderer/ui/Select'
 import { ModelFormDialog } from './ModelFormDialog'
@@ -49,13 +50,15 @@ export function ModelPicker({
   disabledReason,
   onChange,
   onManage,
-  ariaLabel = '选择模型',
+  ariaLabel,
   active = true,
   scopeKey = '',
   defaultModelId,
   thinkingPanel,
   continuing = false
 }: ModelPickerProps): JSX.Element {
+  const { locale, t } = useI18n()
+  const resolvedAriaLabel = ariaLabel ?? t('models.picker.ariaLabel')
   const { models, loading, error, loaded, refresh } = useModels()
   const source = useSyncExternalStore(subscribeEngineSource, getEngineSource)
   const [adding, setAdding] = useState(false)
@@ -103,16 +106,16 @@ export function ModelPicker({
       const provider = providerName(model)
       const directSlot = directMediaSlotOf(model)
       const direct = directMediaAvailable === true && directSlot !== null
-      const directDescription = directSlot === 'video' ? '文生视频' : directSlot === 'audioTts' ? '文本配音' : directSlot === 'audioMusic' ? '文生音乐' : ''
+      const directDescription = directSlot === 'video' ? t('models.picker.direct.video') : directSlot === 'audioTts' ? t('models.picker.direct.audioTts') : directSlot === 'audioMusic' ? t('models.picker.direct.audioMusic') : ''
       return {
-        group: direct ? `${group.label} · 直接生成` : group.label,
-        groupHint: direct ? '主模型，直接发送当前输入' : undefined,
+        group: direct ? t('models.picker.direct.group', { label: group.label }) : group.label,
+        groupHint: direct ? t('models.picker.direct.groupHint') : undefined,
         value: optionValue,
         label: optionLabel,
         description: direct ? `${directDescription} · ${compactProviderName(model)}` : compactProviderName(model),
         accessibleLabel: `${group.label} ${optionLabel} ${directDescription} ${provider}`,
         detail: <ModelDetails model={model} direct={direct} />,
-        detailLabel: `${optionLabel}详情`
+        detailLabel: t('models.picker.detailAria', { label: optionLabel })
       }
     }))
 
@@ -123,7 +126,9 @@ export function ModelPicker({
       needsRepairCount: unavailableCount,
       directMediaCandidateCount: models.filter(model => isSelectableModel(model) && directMediaSlotOf(model) !== null).length
     }
-  }, [models, directMediaAvailable, continuing])
+    // locale keeps translated option groups/descriptions in sync after language switches.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [models, directMediaAvailable, continuing, locale])
 
   const handleOpen = useCallback(
     (open: boolean): void => {
@@ -136,7 +141,7 @@ export function ModelPicker({
       ? [
           {
             id: 'reload',
-            label: '重新加载模型',
+            label: t('models.picker.action.reload'),
             icon: 'restart' as const,
             onSelect: () => {
               void refresh()
@@ -144,8 +149,8 @@ export function ModelPicker({
           }
         ]
       : []),
-    { id: 'add', label: '添加模型…', icon: 'plus', onSelect: () => setAdding(true) },
-    { id: 'manage', label: '管理模型…', icon: 'settings', onSelect: onManage }
+    { id: 'add', label: t('models.picker.action.add'), icon: 'plus', onSelect: () => setAdding(true) },
+    { id: 'manage', label: t('models.picker.action.manage'), icon: 'settings', onSelect: onManage }
   ]
   const trigger = modelPickerTrigger(isImageMainModel || isDirectMediaMainModel ? displayedModel : undefined)
   const hint = modelPickerHint({ loading, loaded, error, missingSelection, modelCount: selectableCount, needsCredential, needsSelection, needsRepairCount, directMediaAvailable, directMediaCandidateCount })
@@ -159,13 +164,13 @@ export function ModelPicker({
         presentation="picker"
         value={selectedValue}
         options={options}
-        triggerLabel={error && !displayedModel ? '模型列表未就绪' : label}
+        triggerLabel={error && !displayedModel ? t('models.picker.triggerNotReady') : label}
         triggerIcon={trigger.icon}
         compactTriggerLabel={trigger.compactLabel}
-        title={disabled && disabledReason ? disabledReason : error && !displayedModel ? '暂时无法读取模型列表' : selectedDescription}
+        title={disabled && disabledReason ? disabledReason : error && !displayedModel ? t('models.picker.titleLoadFailed') : selectedDescription}
         hoverPanel={thinkingPanel && displayedModel && modelKindOf(displayedModel) === 'chat'
-          ? { label: '思考档位', content: thinkingPanel, width: 276 } : undefined}
-        ariaLabel={ariaLabel}
+          ? { label: t('models.picker.thinkingPanelLabel'), content: thinkingPanel, width: 276 } : undefined}
+        ariaLabel={resolvedAriaLabel}
         placement="up"
         align="end"
         width={320}

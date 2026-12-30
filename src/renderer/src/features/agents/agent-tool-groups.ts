@@ -1,3 +1,5 @@
+import { t } from '@renderer/core/i18n'
+
 export interface AgentToolIdentity {
   id: string
   source?: string
@@ -5,20 +7,20 @@ export interface AgentToolIdentity {
 }
 
 export const AGENT_TOOL_CATEGORIES = [
-  { id: 'files', label: '文件与搜索' },
-  { id: 'office', label: '办公与预览' },
-  { id: 'terminal', label: '终端命令' },
-  { id: 'web', label: '网页与网络' },
-  { id: 'code', label: '代码分析' },
-  { id: 'collaboration', label: '协作' },
-  { id: 'agent-management', label: 'Agent 管理' },
-  { id: 'mcp-management', label: 'MCP 管理' },
-  { id: 'memory', label: '记忆与历史' },
-  { id: 'automation', label: '定时任务' },
-  { id: 'tasks', label: '任务与待办' },
-  { id: 'skills', label: '技能工具' },
-  { id: 'mcp', label: 'MCP 工具' },
-  { id: 'other', label: '其它工具' }
+  { id: 'files', get label() { return t('agents.toolCategory.files') } },
+  { id: 'office', get label() { return t('agents.toolCategory.office') } },
+  { id: 'terminal', get label() { return t('agents.toolCategory.terminal') } },
+  { id: 'web', get label() { return t('agents.toolCategory.web') } },
+  { id: 'code', get label() { return t('agents.toolCategory.code') } },
+  { id: 'collaboration', get label() { return t('agents.toolCategory.collaboration') } },
+  { id: 'agent-management', get label() { return t('agents.toolCategory.agent-management') } },
+  { id: 'mcp-management', get label() { return t('agents.toolCategory.mcp-management') } },
+  { id: 'memory', get label() { return t('agents.toolCategory.memory') } },
+  { id: 'automation', get label() { return t('agents.toolCategory.automation') } },
+  { id: 'tasks', get label() { return t('agents.toolCategory.tasks') } },
+  { id: 'skills', get label() { return t('agents.toolCategory.skills') } },
+  { id: 'mcp', get label() { return t('agents.toolCategory.mcp') } },
+  { id: 'other', get label() { return t('agents.toolCategory.other') } }
 ] as const
 
 export type AgentToolCategory = (typeof AGENT_TOOL_CATEGORIES)[number]['id']

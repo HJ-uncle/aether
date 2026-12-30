@@ -1,9 +1,11 @@
+import { t } from '@renderer/core/i18n'
 import type { PendingInteraction } from '../../core/engine/pending'
 import type { PermissionField, PermissionPresentation } from '../interactions/permission-presentation'
 import { permissionValueNode } from '../interactions/permission-value-tree'
 import { compactPluginPermission } from './plugin-compact-permission'
 
-const pluginActions = {
+// Protocol literals emitted by the engine approval message; kept verbatim for regex parsing.
+const PROTOCOL_PLUGIN_ACTIONS = {
   plugin_create: '创建插件',
   plugin_update: '编辑插件',
   plugin_publish: '发布插件',
@@ -12,7 +14,19 @@ const pluginActions = {
   plugin_test: '测试插件',
   plugin_import_install: '安装插件'
 } as const
-type PluginAction = keyof typeof pluginActions
+type PluginAction = keyof typeof PROTOCOL_PLUGIN_ACTIONS
+
+function pluginActionLabel(action: PluginAction): string {
+  switch (action) {
+    case 'plugin_create': return t('plugins.compactPermission.action.create')
+    case 'plugin_update': return t('plugins.compactPermission.action.update')
+    case 'plugin_publish': return t('plugins.compactPermission.action.publish')
+    case 'plugin_set_enabled': return t('plugins.compactPermission.action.setEnabled')
+    case 'plugin_delete': return t('plugins.common.deletePlugin')
+    case 'plugin_test': return t('plugins.permissionPresentation.action.test')
+    case 'plugin_import_install': return t('plugins.permissionPresentation.action.importInstall')
+  }
+}
 interface PluginTool {
   name: string
   description: string
@@ -108,7 +122,7 @@ function preparedOperation(
 ): PreparedPluginOperation | undefined {
   const text = question.trim().replace(/^安全策略拦截了此操作，是否允许执行？\r?\n原因：/, '')
   const match = new RegExp(
-    `^${pluginActions[action]}确认\\r?\\n\\r?\\n([\\s\\S]+)\\r?\\n\\r?\\n确认后执行以上操作。$`
+    `^${PROTOCOL_PLUGIN_ACTIONS[action]}确认\\r?\\n\\r?\\n([\\s\\S]+)\\r?\\n\\r?\\n确认后执行以上操作。$`
   ).exec(text)
   if (!match) return undefined
   try {
@@ -155,21 +169,21 @@ function importSections(
   const source = record(operation.source)
   if (source) {
     const labels: Record<string, string> = {
-      type: '来源类型',
-      path: '路径',
-      repository: '仓库',
-      url: '网址',
-      requestedRef: '请求引用',
-      subdirectory: '子目录',
-      format: '格式',
-      adapter: '适配器',
-      resolvedCommit: '提交',
-      archiveSha256: '压缩包 SHA-256',
-      importJobId: '导入作业 ID'
+      type: t('plugins.permissionPresentation.source.type'),
+      path: t('plugins.permissionPresentation.source.path'),
+      repository: t('plugins.permissionPresentation.source.repository'),
+      url: t('plugins.permissionPresentation.source.url'),
+      requestedRef: t('plugins.permissionPresentation.source.requestedRef'),
+      subdirectory: t('plugins.permissionPresentation.source.subdirectory'),
+      format: t('plugins.permissionPresentation.source.format'),
+      adapter: t('plugins.permissionPresentation.source.adapter'),
+      resolvedCommit: t('plugins.permissionPresentation.source.resolvedCommit'),
+      archiveSha256: t('plugins.permissionPresentation.source.archiveSha256'),
+      importJobId: t('plugins.permissionPresentation.source.importJobId')
     }
     const sourceTypes: Record<string, string> = {
-      local: '本地目录',
-      zip: '压缩包',
+      local: t('plugins.permissionPresentation.sourceType.local'),
+      zip: t('plugins.permissionPresentation.sourceType.zip'),
       github: 'GitHub'
     }
     const facts: PermissionField[] = []
@@ -181,22 +195,22 @@ function importSections(
           key === 'type' && typeof value === 'string' ? (sourceTypes[value] ?? value) : value
         )
     }
-    if (facts.length) presentation.sections.push({ id: 'plugin-source', label: '安装来源', facts })
+    if (facts.length) presentation.sections.push({ id: 'plugin-source', label: t('plugins.permissionPresentation.source.sectionLabel'), facts })
   }
   if (Array.isArray(operation.requirements)) {
     const facts: PermissionField[] = []
     for (const entry of operation.requirements) {
       const requirement = record(entry)
       if (!requirement) continue
-      fact(facts, '依赖管理器', requirement.type)
+      fact(facts, t('plugins.permissionPresentation.deps.manager'), requirement.type)
       const packages = record(requirement.packages)
       if (packages)
         for (const [name, version] of Object.entries(packages)) fact(facts, name, version)
-      if (requirement.scripts === 'disabled') fact(facts, '生命周期脚本', '禁用')
-      else fact(facts, '生命周期脚本', requirement.scripts)
+      if (requirement.scripts === 'disabled') fact(facts, t('plugins.permissionPresentation.deps.scripts'), t('plugins.permissionPresentation.deps.scriptsDisabled'))
+      else fact(facts, t('plugins.permissionPresentation.deps.scripts'), requirement.scripts)
     }
     if (facts.length)
-      presentation.sections.push({ id: 'plugin-dependencies', label: '依赖', facts })
+      presentation.sections.push({ id: 'plugin-dependencies', label: t('plugins.permissionPresentation.deps.sectionLabel'), facts })
   }
 }
 
@@ -205,14 +219,14 @@ export function pluginPermissionPresentation(
   pending: PendingInteraction,
   base: PermissionPresentation
 ): PermissionPresentation | undefined {
-  if (!Object.hasOwn(pluginActions, pending.toolName)) return undefined
+  if (!Object.hasOwn(PROTOCOL_PLUGIN_ACTIONS, pending.toolName)) return undefined
   const compact = compactPluginPermission(pending, base)
   if (compact) return compact
   const action = pending.toolName as PluginAction
   const operation = preparedOperation(pending.question, action)
   const args = record(pending.args)
   const input = operation?.input ?? (args && validInput(action, args, false) ? args : undefined)
-  const title = pluginActions[action]
+  const title = pluginActionLabel(action)
   const result: PermissionPresentation = {
     ...base,
     kind: 'plugin',
@@ -229,64 +243,64 @@ export function pluginPermissionPresentation(
     if (!manifest(config)) return result
     result.summary = config.name
     result.fields.push(
-      { label: '用途', value: config.description },
-      { label: '版本', value: config.version },
-      { label: '运行环境', value: config.runtime === 'node' ? 'Node.js' : config.runtime }
+      { label: t('plugins.common.purpose'), value: config.description },
+      { label: t('plugins.common.version'), value: config.version },
+      { label: t('plugins.permissionPresentation.field.runtime'), value: config.runtime === 'node' ? 'Node.js' : config.runtime }
     )
-    fact(details, '插件 ID', config.id)
-    fact(details, 'API 版本', config.apiVersion)
-    fact(details, '当前修订', operation?.expectedRevision ?? input.expectedRevision)
+    fact(details, t('plugins.compactPermission.field.pluginId'), config.id)
+    fact(details, t('plugins.permissionPresentation.field.apiVersion'), config.apiVersion)
+    fact(details, t('plugins.compactPermission.field.currentRevision'), operation?.expectedRevision ?? input.expectedRevision)
     result.sections.push({
       id: 'plugin-tools',
-      label: '功能',
+      label: t('plugins.common.tool'),
       pluginTools: config.tools.map((tool) => ({
         name: tool.name,
         description: tool.description,
         entry: tool.entry,
         inputSchema: JSON.stringify(tool.inputSchema, null, 2)
       })),
-      ...(!config.tools.length ? { text: '无工具' } : {})
+      ...(!config.tools.length ? { text: t('plugins.permissionPresentation.section.noTools') } : {})
     })
     const files = Object.entries(record(input.files) ?? {}).flatMap(([path, content]) =>
       typeof content === 'string' ? [{ path, content }] : []
     )
     result.sections.push({
       id: 'plugin-files',
-      label: '文件',
+      label: t('plugins.permissionPresentation.section.files'),
       files,
-      ...(!files.length ? { text: '无文件' } : {})
+      ...(!files.length ? { text: t('plugins.permissionPresentation.section.noFiles') } : {})
     })
   } else {
     if (nonempty(input.id)) result.summary = input.id
-    fact(details, '插件 ID', input.id)
-    fact(details, '当前修订', operation?.expectedRevision ?? input.expectedRevision)
+    fact(details, t('plugins.compactPermission.field.pluginId'), input.id)
+    fact(details, t('plugins.compactPermission.field.currentRevision'), operation?.expectedRevision ?? input.expectedRevision)
     let description = ''
-    if (action === 'plugin_publish') description = '发布当前草稿并启用插件。'
-    if (action === 'plugin_delete') description = '删除插件及其版本。'
+    if (action === 'plugin_publish') description = t('plugins.compactPermission.reason.publish')
+    if (action === 'plugin_delete') description = t('plugins.permissionPresentation.desc.delete')
     if (action === 'plugin_set_enabled') {
-      result.title = result.confirmLabel = input.enabled ? '启用插件' : '停用插件'
-      description = input.enabled ? '启用已发布的插件。' : '停用插件，停止后续调用。'
+      result.title = result.confirmLabel = input.enabled ? t('plugins.compactPermission.action.enable') : t('plugins.compactPermission.action.disable')
+      description = input.enabled ? t('plugins.compactPermission.reason.enable') : t('plugins.compactPermission.reason.disable')
     }
     if (action === 'plugin_test') {
       const cases = Array.isArray(input.cases) ? input.cases : undefined
-      description = cases ? `顺序运行 ${cases.length} 个测试用例，并核对预期结果。` : '运行指定插件功能，查看测试结果。'
-      if (cases) fact(details, '测试用例', cases.length)
-      else fact(details, '测试功能', input.tool)
-      fact(details, '测试修订', input.revision)
+      description = cases ? t('plugins.permissionPresentation.desc.testCases', { count: cases.length }) : t('plugins.permissionPresentation.desc.testSingle')
+      if (cases) fact(details, t('plugins.permissionPresentation.field.testCases'), cases.length)
+      else fact(details, t('plugins.permissionPresentation.field.testTool'), input.tool)
+      fact(details, t('plugins.permissionPresentation.field.testRevision'), input.revision)
       result.sections.push({
         id: 'plugin-test-args',
-        label: cases ? '测试用例与预期结果' : '测试参数',
-        tree: [permissionValueNode(cases ? '用例' : '参数', cases ?? input.args)]
+        label: cases ? t('plugins.permissionPresentation.section.testCases') : t('plugins.permissionPresentation.section.testArgs'),
+        tree: [permissionValueNode(cases ? t('plugins.permissionPresentation.tree.cases') : t('plugins.permissionPresentation.tree.args'), cases ?? input.args)]
       })
     }
     if (action === 'plugin_import_install') {
-      description = '安装已预览的导入作业，生成插件草稿。'
-      fact(details, '导入作业 ID', input.jobId)
+      description = t('plugins.permissionPresentation.desc.importInstall')
+      fact(details, t('plugins.permissionPresentation.source.importJobId'), input.jobId)
       if (operation) importSections(result, operation)
     }
-    result.sections.unshift({ id: 'plugin-operation', label: '操作说明', text: description })
+    result.sections.unshift({ id: 'plugin-operation', label: t('plugins.permissionPresentation.section.operation'), text: description })
   }
   if (details.length)
-    result.sections.push({ id: 'plugin-details', label: '插件信息', facts: details })
+    result.sections.push({ id: 'plugin-details', label: t('plugins.compactPermission.section.details'), facts: details })
   return result
 }

@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type JSX } from 'react'
 import type { RemoteAuthCredential } from '@shared/ipc'
+import { useT } from '@renderer/core/i18n'
 import { IconButton } from '@renderer/ui/ui-primitives'
 import './engine-credentials.css'
 
@@ -29,8 +30,8 @@ export function CredentialInput({
   readError,
   edit
 }: CredentialInputProps): JSX.Element {
-  const instance = kind === 'instance',
-    subject = instance ? '实例令牌' : ' API Key'
+  const t = useT()
+  const instance = kind === 'instance'
   const [feedback, setFeedback] = useState<Feedback>('idle')
   const input = useRef<HTMLInputElement>(null),
     attempt = useRef(0),
@@ -97,30 +98,43 @@ export function CredentialInput({
       if (id === attempt.current) setFeedback('manual')
     }
   }
-  const generateLabel = '生成随机' + subject,
-    copyLabel = '复制' + subject,
-    revealLabel = '显示并选中' + subject
-  const clearLabel = instance ? '清除令牌' : '清除凭据'
+  const generateLabel = instance
+      ? t('settings.credential.generateInstance')
+      : t('settings.credential.generateApiKey'),
+    copyLabel = instance
+      ? t('settings.credential.copyInstance')
+      : t('settings.credential.copyApiKey'),
+    revealLabel = instance
+      ? t('settings.credential.revealInstance')
+      : t('settings.credential.revealApiKey')
+  const clearLabel = instance
+    ? t('settings.credential.clearInstance')
+    : t('settings.credential.clearCredential')
+  const clearTitle = instance
+    ? t('settings.credential.clearInstanceTitle')
+    : t('settings.credential.clearCredentialTitle')
   const setupHint = instance
-    ? '在自建服务端将 AETHER_INSTANCE_TOKEN 设为此值，重启服务后再连接。'
-    : '请交由服务管理员登记后再连接；此处不会自动登记。'
+    ? t('settings.credential.setupHintInstance')
+    : t('settings.credential.setupHintApiKey')
   const note =
     feedback === 'unavailable'
-      ? '无法生成安全随机值，请使用服务管理员提供的凭据。'
+      ? t('settings.credential.note.unavailable')
       : feedback === 'copied'
-        ? '已复制。' + (generated ? setupHint : '')
+        ? generated
+          ? t('settings.credential.note.copiedWithSetup', { setupHint })
+          : t('settings.credential.note.copied')
         : revealed
-          ? '已选中，可手动复制。离开输入框或按 Esc 即可隐藏。'
+          ? t('settings.credential.note.revealed')
           : feedback === 'manual'
             ? generated
-              ? '剪贴板不可用。可点显示图标，手动复制本次生成的值。'
-              : '剪贴板不可用，请从凭据的原处复制。'
+              ? t('settings.credential.note.manualGenerated')
+              : t('settings.credential.note.manual')
             : generated && value
-              ? '已生成，请复制。' + setupHint
+              ? t('settings.credential.note.generated', { setupHint })
               : value === ''
-                ? '应用后移除本机保存的值。若启动配置提供了凭据，它仍然保留。'
+                ? t('settings.credential.note.removed')
                 : readError
-                  ? '未能读取此项的凭据状态，可重新输入或移除本机记录。'
+                  ? t('settings.credential.note.readError')
                   : ''
   return (
     <div className="engine-credential">
@@ -132,7 +146,7 @@ export function CredentialInput({
           autoComplete="new-password"
           autoCapitalize="none"
           spellCheck={false}
-          aria-label={instance ? '实例令牌' : '远端用户认证凭据'}
+          aria-label={instance ? t('settings.credential.ariaInstance') : t('settings.credential.ariaRemote')}
           aria-describedby={note ? hintId : undefined}
           maxLength={instance ? 4096 : 16384}
           placeholder={placeholder}
@@ -177,7 +191,7 @@ export function CredentialInput({
           <IconButton
             icon="trash"
             label={clearLabel}
-            title={clearLabel + '（仅移除本机保存的值）'}
+            title={clearTitle}
             disabled={disabled || value === ''}
             onClick={() => change('')}
           />

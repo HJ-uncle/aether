@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
+import { useT } from '@renderer/core/i18n'
 import { getEngineSource } from '@renderer/core/engine/source'
 import { listPluginAgentTools, setPluginAgentTools, type PluginAgentTool } from '@renderer/core/engine/plugin-permissions'
 import { listDevelopmentAgentTools, setDevelopmentAgentTools } from '@renderer/core/engine/plugin-development-permissions'
@@ -19,6 +20,7 @@ function compactToolDescription(description: string): string {
 }
 
 export function PluginAgentTools(props: Props): JSX.Element {
+  const t = useT()
   const { disabled, onBusyChange } = props, target = props.development ?? props.plugin
   const targetId = props.development ? `${props.development.devSessionId}:${props.development.hash}` : props.plugin.id
   const source = getEngineSource(), identity = `${source}:${targetId}:${target.revision}`, current = useRef(identity), mounted = useRef(true), saving = useRef(false)
@@ -50,22 +52,22 @@ export function PluginAgentTools(props: Props): JSX.Element {
         const updated = await setPluginAgentTools(props.plugin, [...next])
         if (source === getEngineSource()) props.onUpdated(updated)
       }
-      if (active()) { setTools(previous => previous.map(item => item.name === tool.name ? { ...item, enabled } : item)); setNotice(`已${enabled ? '允许' : '禁用'} ${tool.name}`) }
+      if (active()) { setTools(previous => previous.map(item => item.name === tool.name ? { ...item, enabled } : item)); setNotice(t(enabled ? 'plugins.agentTools.noticeEnabled' : 'plugins.agentTools.noticeDisabled', { name: tool.name })) }
     } catch (cause) { if (active()) setError(cause instanceof Error ? cause.message : String(cause)) }
     finally { saving.current = false; if (active()) { setBusy(false); onBusyChange?.(false) } }
   }
   const filtered = tools.filter(tool => `${tool.name} ${tool.description}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
   return <details className="plugin-agent-tools" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary>Agent 工具</summary>
-    {open ? <div role="region" aria-label="Agent 工具" aria-busy={loading || busy}>
-      <p className="plugin-permissions__empty">选择此插件的 Agent 可以使用的工具。修改立即保存，并在下一次工具执行前生效。</p>
-      <div className="plugin-agent-tools__toolbar"><label className="plugin-agent-tools__search"><Icon name="search" size={14} /><input type="search" aria-label="搜索 Agent 工具" placeholder="搜索工具" value={query} onChange={event => setQuery(event.target.value)} /></label><button type="button" className="btn btn--icon btn--ghost" aria-label="刷新 Agent 工具" title="刷新" disabled={loading || busy || disabled} onClick={() => { void load() }}><Icon name="refresh" size={16} /></button></div>
+    <summary>{t('plugins.agentTools.title')}</summary>
+    {open ? <div role="region" aria-label={t('plugins.agentTools.title')} aria-busy={loading || busy}>
+      <p className="plugin-permissions__empty">{t('plugins.agentTools.description')}</p>
+      <div className="plugin-agent-tools__toolbar"><label className="plugin-agent-tools__search"><Icon name="search" size={14} /><input type="search" aria-label={t('plugins.agentTools.searchAria')} placeholder={t('plugins.agentTools.searchPlaceholder')} value={query} onChange={event => setQuery(event.target.value)} /></label><button type="button" className="btn btn--icon btn--ghost" aria-label={t('plugins.agentTools.refreshAria')} title={t('plugins.common.refresh')} disabled={loading || busy || disabled} onClick={() => { void load() }}><Icon name="refresh" size={16} /></button></div>
       {error ? <InlineNotice className="plugin-permissions__feedback is-error" tone="error" onDismiss={() => setError('')}>{error}</InlineNotice> : null}
       {notice ? <InlineNotice className="plugin-permissions__feedback" onDismiss={() => setNotice('')}>{notice}</InlineNotice> : null}
-      {loading ? <p className="plugin-permissions__empty" role="status">正在读取工具…</p> : <ul className="plugin-permissions__list">
-        {filtered.map(tool => <li key={tool.name}><div className="plugin-permissions__copy"><strong>{tool.name}</strong><span title={tool.description}>{compactToolDescription(tool.description)}</span>{tool.reason ? <div><ErrorText message={tool.reason} fallback="此工具暂不可用。" /></div> : null}</div><Toggle label={`允许 Agent 工具 ${tool.name}`} checked={tool.enabled} disabled={disabled || busy || !tool.available && !tool.enabled} onChange={enabled => { void change(tool, enabled) }} /></li>)}
+      {loading ? <p className="plugin-permissions__empty" role="status">{t('plugins.agentTools.loading')}</p> : <ul className="plugin-permissions__list">
+        {filtered.map(tool => <li key={tool.name}><div className="plugin-permissions__copy"><strong>{tool.name}</strong><span title={tool.description}>{compactToolDescription(tool.description)}</span>{tool.reason ? <div><ErrorText message={tool.reason} fallback={t('plugins.agentTools.unavailableFallback')} /></div> : null}</div><Toggle label={t('plugins.agentTools.toggleAria', { name: tool.name })} checked={tool.enabled} disabled={disabled || busy || !tool.available && !tool.enabled} onChange={enabled => { void change(tool, enabled) }} /></li>)}
       </ul>}
-      {!loading && !error && !filtered.length ? <p className="plugin-permissions__empty">{query ? '没有匹配的工具。' : '暂无可用工具。'}</p> : null}
+      {!loading && !error && !filtered.length ? <p className="plugin-permissions__empty">{query ? t('plugins.agentTools.emptyFiltered') : t('plugins.agentTools.empty')}</p> : null}
     </div> : null}
   </details>
 }

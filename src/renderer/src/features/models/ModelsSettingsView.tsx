@@ -18,6 +18,7 @@ import {
 } from '@renderer/core/engine/image-delegate'
 import { requireImageFeature } from '@renderer/core/engine/model-settings-request'
 import { assertEngineSource, getEngineSource, getEngineStorageKey, subscribeEngineSource } from '@renderer/core/engine/source'
+import { useT } from '@renderer/core/i18n'
 import { audioModelRole, groupModelsByKind, isChatModel, isImageModel, modelKindOf, type AudioMediaConfig, type ImageEngineFeature, type ImageMediaConfig, type ModelKind, type ModelVerificationLevel, type VideoMediaConfig } from '@shared/model-kind'
 import { Icon } from '@renderer/ui/icons'
 import { Spinner } from '@renderer/ui/ui-primitives'
@@ -33,25 +34,31 @@ import { ModelGatewayImportDialog } from './ModelGatewayImportDialog'
 import { readGatewayImportFile, readPickedModelCatalog, type ModelGatewayImportFile } from './model-gateway-import-file'
 import '../settings/settings-pages.css'
 
-function imageRouteLabel(model: EngineModel): string {
-  const base = model.imageHostModel ? `Responses · 调用 ${model.imageHostModel}` : 'Images API'
+type TranslateFn = ReturnType<typeof useT>
+
+function imageRouteLabel(t: TranslateFn, model: EngineModel): string {
+  const base = model.imageHostModel ? t('models.settings.route.responsesHost', { host: model.imageHostModel }) : 'Images API'
   const cfg = model.mediaConfig as ImageMediaConfig | null | undefined
-  return [base, cfg?.size || cfg?.aspectRatio, cfg?.quality ? `画质 ${cfg.quality}` : ''].filter(Boolean).join(' · ')
+  return [base, cfg?.size || cfg?.aspectRatio, cfg?.quality ? t('models.settings.route.quality', { quality: cfg.quality }) : ''].filter(Boolean).join(' · ')
 }
 
-function verificationBadgeText(level: ModelVerificationLevel | undefined, kind: ReturnType<typeof modelKindOf>): { text: string; title: string } {
+function verificationBadgeText(t: TranslateFn, level: ModelVerificationLevel | undefined, kind: ReturnType<typeof modelKindOf>): { text: string; title: string } {
   if (level === 'live_tested') {
-    const noun = kind === 'image' ? '出图' : kind === 'video' ? '视频' : kind === 'audio' ? '音频' : '调用'
-    return { text: `已实测${noun}`, title: '该连接已成功完成真实生成或任务调用' }
+    const nounKey = kind === 'image' ? 'models.settings.verify.noun.image'
+      : kind === 'video' ? 'models.settings.verify.noun.video'
+        : kind === 'audio' ? 'models.settings.verify.noun.audio'
+          : 'models.settings.verify.noun.chat'
+    return { text: t('models.settings.verify.liveTested', { noun: t(nounKey) }), title: t('models.settings.verify.liveTestedTitle') }
   }
   if (level === 'connection_verified') {
-    return { text: '连接已核验', title: '已通过只读连接探测，尚未实测付费生成' }
+    return { text: t('models.settings.verify.connected'), title: t('models.settings.verify.connectedTitle') }
   }
-  return { text: '推断', title: '当前能力来自目录与协议规则推断，尚未核验连接' }
+  return { text: t('models.settings.verify.inferred'), title: t('models.settings.verify.inferredTitle') }
 }
 
 function ModelRowLabel({ model }: { model: EngineModel }): JSX.Element {
-  const badge = verificationBadgeText(model.verificationLevel, modelKindOf(model))
+  const t = useT()
+  const badge = verificationBadgeText(t, model.verificationLevel, modelKindOf(model))
   return (
     <>
       {model.displayName?.trim() || model.modelId}
@@ -67,63 +74,22 @@ function ModelRowLabel({ model }: { model: EngineModel }): JSX.Element {
   )
 }
 
-function mediaUnavailableReason(model: EngineModel, slot: MediaDelegateSlot): string | undefined {
-  if (model.isEnabled === false) return '已停用'
-  if (model.credentialStatus === 'unavailable') return '密钥需更新'
-  if (!canDelegateMediaSlot(model, slot)) return '请更新配套引擎'
+function mediaUnavailableReason(t: TranslateFn, model: EngineModel, slot: MediaDelegateSlot): string | undefined {
+  if (model.isEnabled === false) return t('models.settings.media.disabled')
+  if (model.credentialStatus === 'unavailable') return t('models.settings.media.credential')
+  if (!canDelegateMediaSlot(model, slot)) return t('models.settings.media.updateEngine')
   return undefined
 }
 
-const MEDIA_DELEGATE_COPY: Record<
-  MediaDelegateSlot,
-  {
-    currentTitle: string
-    chooseTitle: string
-    currentAria: string
-    chooseAria: string
-    unavailableError: string
-    saveError: string
-  }
-> = {
-  image: {
-    currentTitle: '对话出图时默认使用此连接',
-    chooseTitle: '将此连接设为默认出图模型',
-    currentAria: '默认出图模型',
-    chooseAria: '设为默认出图模型',
-    unavailableError: '此出图连接已不可用，请刷新后重新选择。',
-    saveError: '未能保存默认出图模型，请重试。'
-  },
-  video: {
-    currentTitle: '画布新建视频节点时默认使用此连接',
-    chooseTitle: '将此连接设为默认视频模型',
-    currentAria: '默认视频模型',
-    chooseAria: '设为默认视频模型',
-    unavailableError: '此视频连接已不可用，请刷新后重新选择。',
-    saveError: '未能保存默认视频模型，请重试。'
-  },
-  'audio-tts': {
-    currentTitle: '画布新建旁白配音节点时默认使用此连接',
-    chooseTitle: '将此连接设为默认配音模型',
-    currentAria: '默认配音模型',
-    chooseAria: '设为默认配音模型',
-    unavailableError: '此配音连接已不可用，请刷新后重新选择。',
-    saveError: '未能保存默认配音模型，请重试。'
-  },
-  'audio-transcription': {
-    currentTitle: '画布新建音频转写节点时默认使用此连接',
-    chooseTitle: '将此连接设为默认转写模型',
-    currentAria: '默认转写模型',
-    chooseAria: '设为默认转写模型',
-    unavailableError: '此转写连接已不可用，请刷新后重新选择。',
-    saveError: '未能保存默认转写模型，请重试。'
-  },
-  'audio-music': {
-    currentTitle: '对话生成音乐时默认使用此连接',
-    chooseTitle: '将此连接设为默认音乐模型',
-    currentAria: '默认音乐模型',
-    chooseAria: '设为默认音乐模型',
-    unavailableError: '此音乐连接已不可用，请刷新后重新选择。',
-    saveError: '未能保存默认音乐模型，请重试。'
+function mediaDelegateCopy(t: TranslateFn, slot: MediaDelegateSlot) {
+  const key = slot === 'audio-tts' ? 'audioTts' : slot === 'audio-transcription' ? 'audioTranscription' : slot === 'audio-music' ? 'audioMusic' : slot
+  return {
+    currentTitle: t(`models.settings.delegate.${key}.currentTitle`),
+    chooseTitle: t(`models.settings.delegate.${key}.chooseTitle`),
+    currentAria: t(`models.settings.delegate.${key}.currentAria`),
+    chooseAria: t(`models.settings.delegate.${key}.chooseAria`),
+    unavailableError: t(`models.settings.delegate.${key}.unavailableError`),
+    saveError: t(`models.settings.delegate.${key}.saveError`)
   }
 }
 
@@ -148,10 +114,23 @@ function MediaDelegateSwitch({
   waiting: boolean
   onChoose: () => void
 }): JSX.Element {
+  const t = useT()
   const name = model.displayName?.trim() || model.modelId
-  const reason = mediaUnavailableReason(model, slot)
-  const copy = MEDIA_DELEGATE_COPY[slot]
+  const reason = mediaUnavailableReason(t, model, slot)
+  const copy = mediaDelegateCopy(t, slot)
   const title = reason || (current ? copy.currentTitle : copy.chooseTitle)
+  const ariaLabel = reason
+    ? t('models.settings.delegate.radioAriaWithReason', {
+      action: current ? copy.currentAria : copy.chooseAria,
+      name,
+      provider: model.provider.replace(/^gateway:/, ''),
+      reason
+    })
+    : t('models.settings.delegate.radioAria', {
+      action: current ? copy.currentAria : copy.chooseAria,
+      name,
+      provider: model.provider.replace(/^gateway:/, '')
+    })
   return (
     <span className="model-row__switch" title={title}>
       <input
@@ -161,32 +140,34 @@ function MediaDelegateSwitch({
         checked={current}
         disabled={disabled || !!reason}
         aria-busy={waiting || undefined}
-        aria-label={`${current ? copy.currentAria : copy.chooseAria}：${name}（${model.provider.replace(/^gateway:/, '')}）${reason ? `，${reason}` : ''}`}
+        aria-label={ariaLabel}
         onChange={onChoose}
       />
-      <span className="model-row__switch-label" aria-hidden="true">默认</span>
+      <span className="model-row__switch-label" aria-hidden="true">{t('models.settings.defaultBadge')}</span>
     </span>
   )
 }
 
-function mediaRouteLabel(model: EngineModel): string {
+function mediaRouteLabel(t: TranslateFn, model: EngineModel): string {
   const kind = modelKindOf(model)
-  if (kind === 'image') return imageRouteLabel(model)
+  if (kind === 'image') return imageRouteLabel(t, model)
   if (kind === 'video') {
     const cfg = model.mediaConfig as VideoMediaConfig | null | undefined
-    const op = cfg?.operation === 'first-last-frame-to-video' ? '首尾帧生视频' : cfg?.operation === 'text-to-video' ? '文生视频' : '图生视频'
-    return ['fal 队列', op, cfg?.aspectRatio, cfg?.resolution, cfg?.duration].filter(Boolean).join(' · ')
+    const op = cfg?.operation === 'first-last-frame-to-video' ? t('models.settings.route.videoFirstLast')
+      : cfg?.operation === 'text-to-video' ? t('models.settings.route.videoText')
+        : t('models.settings.route.videoImage')
+    return [t('models.settings.route.falQueue'), op, cfg?.aspectRatio, cfg?.resolution, cfg?.duration].filter(Boolean).join(' · ')
   }
   if (kind === 'audio') {
     const cfg = model.mediaConfig as AudioMediaConfig | null | undefined
     const role = audioModelRole(model)
     if (role === 'music') {
-      return ['fal 队列 · 音乐生成', cfg?.duration, cfg?.outputFormat].filter(Boolean).join(' · ')
+      return [t('models.settings.route.falMusic'), cfg?.duration, cfg?.outputFormat].filter(Boolean).join(' · ')
     }
     if (role === 'transcription') {
-      return ['OpenAI 音频转写', cfg?.responseFormat, cfg?.timestamps ? '含时间戳' : ''].filter(Boolean).join(' · ')
+      return [t('models.settings.route.openaiTranscription'), cfg?.responseFormat, cfg?.timestamps ? t('models.settings.route.timestamps') : ''].filter(Boolean).join(' · ')
     }
-    return ['ElevenLabs 配音', cfg?.outputFormat, cfg?.voiceId ? `音色 ${cfg.voiceId.slice(0, 8)}` : ''].filter(Boolean).join(' · ')
+    return [t('models.settings.route.elevenlabsTts'), cfg?.outputFormat, cfg?.voiceId ? t('models.settings.route.voicePrefix', { id: cfg.voiceId.slice(0, 8) }) : ''].filter(Boolean).join(' · ')
   }
   return ''
 }
@@ -197,20 +178,21 @@ function GatewayModelRow({ model, children, onEdit, onDelete, batchTesting, stat
   state: { kind: 'idle' | 'testing' } | ModelConnectionFeedback
   onTest: () => void
 }): JSX.Element {
+  const t = useT()
   const name = model.displayName?.trim() || model.modelId
   const kind = modelKindOf(model)
   const resultId = useId()
   const result = 'message' in state ? state : null
   const slot = mediaDelegateSlotOf(model)
-  const unavailable = slot ? mediaUnavailableReason(model, slot) : undefined
+  const unavailable = slot ? mediaUnavailableReason(t, model, slot) : undefined
   return (
     <SettingsRow
       testing={state.kind === 'testing'}
-      ariaLabel={`网关模型 ${name}（${model.provider.slice('gateway:'.length)}）`}
+      ariaLabel={t('models.settings.gateway.rowAria', { name, provider: model.provider.slice('gateway:'.length) })}
       label={<>
         <ModelRowLabel model={model} />
         <span className="model-row__details">
-          <span className="sg__row-desc">{kind !== 'chat' ? mediaRouteLabel(model) : '网关'} · {model.baseUrl}{unavailable ? ' · ' + unavailable : ''}</span>
+          <span className="sg__row-desc">{kind !== 'chat' ? mediaRouteLabel(t, model) : t('models.settings.gateway.badge')} · {model.baseUrl}{unavailable ? ' · ' + unavailable : ''}</span>
           {result ? <span id={resultId} role={result.kind === 'error' ? 'alert' : 'status'} className={`model-row__test-result model-row__test-result--${result.kind}`}>
             <Icon name={result.kind === 'info' ? 'info' : result.kind === 'ok' ? 'check' : 'alert-circle'} size={13} />
             <span>{result.kind === 'error' ? <ErrorText message={result.message} /> : result.message}</span>
@@ -219,13 +201,13 @@ function GatewayModelRow({ model, children, onEdit, onDelete, batchTesting, stat
       </>}
     >
       {children}
-      {onEdit ? <button type="button" className="btn btn--sm model-row__action" aria-label={`编辑网关模型 ${name}`}
-        disabled={batchTesting} title={kind === 'chat' ? '编辑此模型的显示名称、能力与运行参数，不改变所属网关的地址和凭据' : '编辑此模型的显示名称与默认参数，不改变所属网关的地址和凭据'} onClick={onEdit}><Icon name="pencil" size={14} /></button> : null}
-      <button type="button" className="btn btn--sm model-row__action" aria-label={`测试网关模型 ${name}`} aria-describedby={result ? resultId : undefined}
-        aria-busy={state.kind === 'testing'} disabled={state.kind === 'testing' || batchTesting} title={kind !== 'chat' ? '仅做只读连接探测，不发起付费生成' : '会向供应商发送一条测试消息，可能产生费用'} onClick={onTest}>
+      {onEdit ? <button type="button" className="btn btn--sm model-row__action" aria-label={t('models.settings.gateway.editAria', { name })}
+        disabled={batchTesting} title={t(kind === 'chat' ? 'models.settings.gateway.editChatTitle' : 'models.settings.gateway.editMediaTitle')} onClick={onEdit}><Icon name="pencil" size={14} /></button> : null}
+      <button type="button" className="btn btn--sm model-row__action" aria-label={t('models.settings.gateway.testAria', { name })} aria-describedby={result ? resultId : undefined}
+        aria-busy={state.kind === 'testing'} disabled={state.kind === 'testing' || batchTesting} title={t(kind !== 'chat' ? 'models.settings.testTitleReadonly' : 'models.settings.testTitleChat')} onClick={onTest}>
         {state.kind === 'testing' ? <Spinner size={14} /> : <Icon name="plug" size={14} />}
       </button>
-      <button type="button" className="btn btn--sm model-row__action" aria-label={`删除网关模型 ${name}`} title="从此客户端移除该模型"
+      <button type="button" className="btn btn--sm model-row__action" aria-label={t('models.settings.gateway.deleteAria', { name })} title={t('models.settings.gateway.deleteTitle')}
         disabled={batchTesting} onClick={onDelete}><Icon name="trash" size={14} /></button>
     </SettingsRow>
   )
@@ -238,6 +220,7 @@ function GatewayModelRow({ model, children, onEdit, onDelete, batchTesting, stat
  * 出图委托按连接记录区分同名模型；设置它不会改变输入框中的主模型。
  */
 export function ModelsSettingsView({ controller }: { controller?: SessionController } = {}): JSX.Element {
+  const t = useT()
   const { ready, settings, updateSettings } = useApp()
   const engineSource = useSyncExternalStore(subscribeEngineSource, getEngineSource)
   const { models, removedGatewayModels, loading, error, loaded, refresh } = useModels()
@@ -274,11 +257,11 @@ export function ModelsSettingsView({ controller }: { controller?: SessionControl
     'audio-music': defaultAudioMusic?.id
   }
   const activeDelegationChecks: Array<{ feature: ImageEngineFeature; id: string; label: string }> = [
-    ...(defaultImage && canDelegateImages(defaultImage) ? [{ feature: 'delegatedImageGeneration' as const, id: defaultImage.id, label: '出图' }] : []),
-    ...(defaultVideo && canDelegateMediaSlot(defaultVideo, 'video') ? [{ feature: 'delegatedVideoGeneration' as const, id: defaultVideo.id, label: '视频生成' }] : []),
-    ...(defaultAudioTts && canDelegateMediaSlot(defaultAudioTts, 'audio-tts') ? [{ feature: 'delegatedAudioGeneration' as const, id: defaultAudioTts.id, label: '配音生成' }] : []),
-    ...(defaultAudioTranscription && canDelegateMediaSlot(defaultAudioTranscription, 'audio-transcription') ? [{ feature: 'delegatedAudioTranscription' as const, id: defaultAudioTranscription.id, label: '音频转写' }] : []),
-    ...(defaultAudioMusic && canDelegateMediaSlot(defaultAudioMusic, 'audio-music') ? [{ feature: 'delegatedAudioMusicGeneration' as const, id: defaultAudioMusic.id, label: '音乐生成' }] : [])
+    ...(defaultImage && canDelegateImages(defaultImage) ? [{ feature: 'delegatedImageGeneration' as const, id: defaultImage.id, label: t('models.settings.delegation.label.image') }] : []),
+    ...(defaultVideo && canDelegateMediaSlot(defaultVideo, 'video') ? [{ feature: 'delegatedVideoGeneration' as const, id: defaultVideo.id, label: t('models.settings.delegation.label.video') }] : []),
+    ...(defaultAudioTts && canDelegateMediaSlot(defaultAudioTts, 'audio-tts') ? [{ feature: 'delegatedAudioGeneration' as const, id: defaultAudioTts.id, label: t('models.settings.delegation.label.audioTts') }] : []),
+    ...(defaultAudioTranscription && canDelegateMediaSlot(defaultAudioTranscription, 'audio-transcription') ? [{ feature: 'delegatedAudioTranscription' as const, id: defaultAudioTranscription.id, label: t('models.settings.delegation.label.audioTranscription') }] : []),
+    ...(defaultAudioMusic && canDelegateMediaSlot(defaultAudioMusic, 'audio-music') ? [{ feature: 'delegatedAudioMusicGeneration' as const, id: defaultAudioMusic.id, label: t('models.settings.delegation.label.audioMusic') }] : [])
   ]
   const verificationKey = activeDelegationChecks.map(item => `${item.feature}:${item.id}`).join('|')
   const canVerify = Boolean(ready && loaded && !error && activeDelegationChecks.length > 0)
@@ -295,7 +278,7 @@ export function ModelsSettingsView({ controller }: { controller?: SessionControl
           (cause: unknown) => ({
             ok: false as const,
             item,
-            message: cause instanceof Error ? cause.message : `无法确认对话${item.label}能力。`
+            message: cause instanceof Error ? cause.message : t('models.settings.delegation.confirmError', { label: item.label })
           })
         )
       )
@@ -310,7 +293,7 @@ export function ModelsSettingsView({ controller }: { controller?: SessionControl
       const errorMessage = uniqueMessages.length === 1
         ? uniqueMessages[0]
         : failures.every(entry => entry.message.startsWith('当前引擎不支持在对话中调用'))
-          ? `当前引擎不支持在对话中调用${failures.map(entry => entry.item.label).join('、')}工具。普通对话仍可使用；如需此功能，请更新配套引擎。`
+          ? t('models.settings.delegation.unsupportedMany', { labels: failures.map(entry => entry.item.label).join(t('models.settings.listComma')) })
           : uniqueMessages.join(' ')
       setVerified({ source: engineSource, key: verificationKey, error: errorMessage })
     })
@@ -321,7 +304,7 @@ export function ModelsSettingsView({ controller }: { controller?: SessionControl
 
   const chooseDelegate = async (slot: MediaDelegateSlot, id: string): Promise<void> => {
     if (delegateLock.current || id === defaultIdBySlot[slot]) return
-    const copy = MEDIA_DELEGATE_COPY[slot]
+    const copy = mediaDelegateCopy(t, slot)
     delegateLock.current = true; setPendingChoice({ slot, id }); setDelegateError(null)
     try {
       assertEngineSource(engineSource)
@@ -392,7 +375,7 @@ export function ModelsSettingsView({ controller }: { controller?: SessionControl
     try {
       assertEngineSource(source)
       const model = getModelState().models.find(row => row.id === id)
-      if (!model) throw new Error('此模型已移除，请刷新后重试。')
+      if (!model) throw new Error(t('models.settings.test.modelRemoved'))
       const result = modelConnectionFeedback(await testModel(model), modelKindOf(model))
       if (source === getEngineSource()) setGatewayTests(previous => ({ ...previous, [id]: result }))
       return result
@@ -427,7 +410,12 @@ export function ModelsSettingsView({ controller }: { controller?: SessionControl
       const succeeded = results.filter(result => result.kind === 'ok').length
       const failed = results.filter(result => result.kind === 'error').length
       const unverified = results.length - succeeded - failed
-      setBatchSummary(`已测试 ${results.length} 个对话模型：${succeeded} 个连接正常，${failed} 个失败${unverified ? `，${unverified} 个未完成核验` : ''}。详细结果见对应模型。`)
+      setBatchSummary(t('models.settings.batchTest.summary', {
+        total: results.length,
+        succeeded,
+        failed,
+        unverified: unverified ? t('models.settings.batchTest.unverified', { count: unverified }) : ''
+      }))
     } finally {
       if (batchSource.current === source) {
         batchLock.current = false
@@ -487,10 +475,10 @@ export function ModelsSettingsView({ controller }: { controller?: SessionControl
   }
 
   const loadNotice = !error ? null
-    : isLegacyCatalogCredentialError(error) ? '引擎读取旧模型密钥时中断。请使用配套新版引擎；已保存的模型无需再次导入。'
-    : importNotice ? '模型列表暂时无法刷新。请点击「刷新」重新读取，无需再次导入。'
-    : models.length ? '模型列表刷新失败，当前仍显示上次读取的配置。'
-    : '暂时无法读取模型配置。请检查引擎连接后重试。'
+    : isLegacyCatalogCredentialError(error) ? t('models.settings.loadNotice.legacyCredential')
+      : importNotice ? t('models.settings.loadNotice.afterImport')
+        : models.length ? t('models.settings.loadNotice.refreshFailed')
+          : t('models.settings.loadNotice.loadFailed')
   const loadNoticeState = useDismissedValue(loadNotice, engineSource)
 
   const guard = async (id: string, action: () => Promise<void> | void): Promise<void> => {
@@ -509,9 +497,9 @@ export function ModelsSettingsView({ controller }: { controller?: SessionControl
     const name = model.displayName?.trim() || model.modelId
     const key = model.provider.slice('gateway:'.length)
     const confirmed = await confirmDialog({
-      title: '删除网关模型',
-      body: `从此客户端移除「${name}」（${key}）？引擎记录和密钥不会删除。再次导入并勾选这个模型即可恢复。`,
-      confirmText: '删除',
+      title: t('models.settings.gateway.deleteConfirmTitle'),
+      body: t('models.settings.gateway.deleteConfirmBody', { name, key }),
+      confirmText: t('models.settings.deleteConfirm'),
       danger: true
     })
     if (!confirmed) return
@@ -523,7 +511,7 @@ export function ModelsSettingsView({ controller }: { controller?: SessionControl
 
   return (
     <div className="settings-view settings-view--models">
-      {!ready ? <div className="notice">引擎未就绪，无法读取模型配置。</div> : null}
+      {!ready ? <div className="notice">{t('models.settings.engineNotReady')}</div> : null}
 
       <div className="settings-view__actions">
         <button
@@ -533,10 +521,10 @@ export function ModelsSettingsView({ controller }: { controller?: SessionControl
           onClick={() => { setImportNotice(null); setAdding(true) }}
         >
           <Icon name="plus" size={16} />
-          添加模型
+          {t('models.settings.action.add')}
         </button>
         <button type="button" className="btn" disabled={!ready} onClick={() => { setImportNotice(null); chooseImportFile() }}>
-          导入网关
+          {t('models.settings.action.importGateway')}
         </button>
         <input
           ref={importFileInput}
@@ -544,17 +532,17 @@ export function ModelsSettingsView({ controller }: { controller?: SessionControl
           type="file"
           hidden
           accept=".toml,.json,application/toml,application/json"
-          aria-label="选择网关配置文件"
+          aria-label={t('models.settings.action.chooseGatewayFileAria')}
           onChange={event => { void handleImportFile(event) }}
         />
         <input ref={catalogFileInput} className="model-gateway-import__input" type="file" hidden
-          accept=".json,application/json" aria-label="选择 Codex 模型清单文件" onChange={event => { void handleCatalogFile(event) }} />
-        <button type="button" className="btn" aria-label="一键测试连接" disabled={!ready || loading || batchTesting || !chatModelsToTest.length}
-          title={`最多同时测试 ${GATEWAY_BATCH_TEST_CONCURRENCY} 个对话模型，完成一个立即补测下一个；会向供应商发送测试消息，可能产生费用`} onClick={() => void testAllGateways()}>
-          {batchTesting ? '正在测试…' : '一键测试连接'}
+          accept=".json,application/json" aria-label={t('models.settings.action.chooseCatalogFileAria')} onChange={event => { void handleCatalogFile(event) }} />
+        <button type="button" className="btn" aria-label={t('models.settings.action.batchTest')} disabled={!ready || loading || batchTesting || !chatModelsToTest.length}
+          title={t('models.settings.action.batchTestTitle', { count: GATEWAY_BATCH_TEST_CONCURRENCY })} onClick={() => void testAllGateways()}>
+          {batchTesting ? t('models.settings.action.batchTesting') : t('models.settings.action.batchTest')}
         </button>
         <button type="button" className="btn" disabled={!ready || loading || batchTesting} onClick={() => { setVerificationAttempt(attempt => attempt + 1); loadNoticeState.reset(); delegationNoticeState.reset(); void refresh() }}>
-          刷新
+          {t('models.settings.action.refresh')}
         </button>
       </div>
 
@@ -568,9 +556,9 @@ export function ModelsSettingsView({ controller }: { controller?: SessionControl
       {controller ? <SessionMediaDelegateSettings key={controller.mediaScopeKey} controller={controller} /> : null}
 
       {loading && (!loaded || !models.length) ? (
-        <div className="settings-view__saved">加载中…</div>
+        <div className="settings-view__saved">{t('models.settings.loading')}</div>
       ) : models.length === 0 && ready && !error ? (
-        <div className="notice">尚未配置模型，请先添加模型。</div>
+        <div className="notice">{t('models.settings.empty')}</div>
       ) : models.length > 0 ? (() => {
         const modelGroups = groupModelsByKind(models)
         const activeGroup = modelGroups.find(group => group.kind === selectedKind) ?? modelGroups[0]
@@ -602,18 +590,18 @@ export function ModelsSettingsView({ controller }: { controller?: SessionControl
           clearDrag()
         }
         const footer = activeGroup.kind === 'image' ? defaultImage && canDelegateImages(defaultImage)
-          ? '对话出图时使用默认模型。默认连接不可用时会自动选用其他可用连接。'
-          : '暂无可用的出图连接。默认设置已保留，请先处理连接状态。'
+          ? t('models.settings.footer.imageOk')
+          : t('models.settings.footer.imageEmpty')
           : activeGroup.kind === 'video' ? defaultVideo && canDelegateMediaSlot(defaultVideo, 'video')
-            ? '对话生成视频与画布新建视频节点时使用默认模型，不混入普通对话默认模型。默认连接不可用时会自动选用其他可用连接。'
-            : '暂无可用的视频连接。默认设置已保留，请先处理连接状态。'
-          : activeGroup.kind === 'audio' ? hasUsableAudio
-            ? '对话配音、音乐生成、转写与画布新建音频节点时分别使用对应默认模型，不混入普通对话默认模型。默认连接不可用时会自动选用其他可用连接。'
-            : '暂无可用的音频连接。默认设置已保留，请先处理连接状态。'
-          : undefined
+            ? t('models.settings.footer.videoOk')
+            : t('models.settings.footer.videoEmpty')
+            : activeGroup.kind === 'audio' ? hasUsableAudio
+              ? t('models.settings.footer.audioOk')
+              : t('models.settings.footer.audioEmpty')
+              : undefined
         return (
           <div className="model-kind-tabs-wrap">
-            <div className="model-kind-tabs" role="tablist" aria-label="模型分类">
+            <div className="model-kind-tabs" role="tablist" aria-label={t('models.settings.tabsAria')}>
               {modelGroups.map((group, index) => {
                 const isActive = group.kind === activeGroup.kind
                 return (
@@ -662,29 +650,29 @@ export function ModelsSettingsView({ controller }: { controller?: SessionControl
                       {mediaChoice(model)}
                     </GatewayModelRow>
                   ) : (
-                    <SettingsRow ariaLabel={`模型 ${model.displayName?.trim() || model.modelId}`} testing={gatewayTests[model.id]?.kind === 'testing'} label={<>
+                    <SettingsRow ariaLabel={t('models.settings.row.aria', { name: model.displayName?.trim() || model.modelId })} testing={gatewayTests[model.id]?.kind === 'testing'} label={<>
                       <ModelRowLabel model={model} />
                       {(() => {
                         const result = gatewayTests[model.id]
                         return result && 'message' in result ? <span role={result.kind === 'error' ? 'alert' : 'status'} className={`model-row__test-result model-row__test-result--${result.kind}`}>{result.kind === 'error' ? <ErrorText message={result.message} /> : result.message}</span> : null
                       })()}
                     </>} description={(() => {
-                      if (model.credentialStatus === 'unavailable') return `${model.baseUrl} · 密钥需更新`
+                      if (model.credentialStatus === 'unavailable') return `${model.baseUrl} · ${t('models.settings.media.credential')}`
                       const slot = mediaDelegateSlotOf(model)
-                      const reason = slot ? mediaUnavailableReason(model, slot) : undefined
-                      if (isImageModel(model)) return [imageRouteLabel(model), model.baseUrl, reason].filter(Boolean).join(' · ')
-                      if (!isChatModel(model)) return [mediaRouteLabel(model), model.baseUrl, `key ${model.apiKey || '未设置'}`, reason].filter(Boolean).join(' · ')
-                      return `${model.baseUrl} · key ${model.apiKey || '未设置'}`
+                      const reason = slot ? mediaUnavailableReason(t, model, slot) : undefined
+                      if (isImageModel(model)) return [imageRouteLabel(t, model), model.baseUrl, reason].filter(Boolean).join(' · ')
+                      if (!isChatModel(model)) return [mediaRouteLabel(t, model), model.baseUrl, `key ${model.apiKey || t('models.settings.keyUnset')}`, reason].filter(Boolean).join(' · ')
+                      return `${model.baseUrl} · key ${model.apiKey || t('models.settings.keyUnset')}`
                     })()}>
                       {mediaChoice(model)}
                       <button
                         type="button"
                         className="btn btn--sm model-row__action"
                         disabled={busyId === model.id || model.credentialStatus === 'unavailable'}
-                        title={model.credentialStatus === 'unavailable'
-                          ? '密钥已无法读取，请先更新密钥再复制'
-                          : '复制为新模型：沿用已保存的密钥与请求头，可修改后再保存'}
-                        aria-label={`复制模型 ${model.displayName?.trim() || model.modelId}`}
+                        title={t(model.credentialStatus === 'unavailable'
+                          ? 'models.settings.row.copyUnavailableTitle'
+                          : 'models.settings.row.copyTitle')}
+                        aria-label={t('models.settings.row.copyAria', { name: model.displayName?.trim() || model.modelId })}
                         onClick={() => setCopying(model.id)}
                       >
                         <Icon name="content-copy" size={14} />
@@ -693,8 +681,8 @@ export function ModelsSettingsView({ controller }: { controller?: SessionControl
                         type="button"
                         className="btn btn--sm model-row__action"
                         disabled={busyId === model.id}
-                        title={model.credentialStatus === 'unavailable' ? '更新密钥' : '编辑模型'}
-                        aria-label={model.credentialStatus === 'unavailable' ? '更新密钥' : '编辑'}
+                        title={t(model.credentialStatus === 'unavailable' ? 'models.settings.row.updateKey' : 'models.settings.row.editTitle')}
+                        aria-label={t(model.credentialStatus === 'unavailable' ? 'models.settings.row.updateKey' : 'models.settings.row.editAria')}
                         onClick={() => setEditing(model.id)}
                       >
                         <Icon name={model.credentialStatus === 'unavailable' ? 'lock-open' : 'pencil'} size={14} />
@@ -702,14 +690,14 @@ export function ModelsSettingsView({ controller }: { controller?: SessionControl
                       <button
                         type="button"
                         className="btn btn--sm model-row__action"
-                        aria-label={`删除模型 ${model.modelId}`}
-                        title="删除该模型"
+                        aria-label={t('models.settings.row.deleteAria', { modelId: model.modelId })}
+                        title={t('models.settings.row.deleteTitle')}
                         disabled={busyId === model.id}
                         onClick={() => {
                           void confirmDialog({
-                            title: '删除模型',
-                            body: `确定删除模型「${model.modelId}」吗？此操作不可撤销。`,
-                            confirmText: '删除',
+                            title: t('models.settings.row.deleteConfirmTitle'),
+                            body: t('models.settings.row.deleteConfirmBody', { modelId: model.modelId }),
+                            confirmText: t('models.settings.deleteConfirm'),
                             danger: true
                           }).then((confirmed) => {
                             if (!confirmed) return
@@ -757,7 +745,7 @@ export function ModelsSettingsView({ controller }: { controller?: SessionControl
                       onDragEnd={clearDrag}
                     >
                       {canReorder ? (
-                        <span className="model-row__drag-handle" aria-hidden="true" title="拖拽调整顺序">
+                        <span className="model-row__drag-handle" aria-hidden="true" title={t('models.settings.row.dragTitle')}>
                           <Icon name="grip-vertical" size={14} />
                         </span>
                       ) : null}
@@ -773,46 +761,44 @@ export function ModelsSettingsView({ controller }: { controller?: SessionControl
 
       <div className="models-bottom-grid">
         <SettingsGroup
-          title="按用途指派"
-          footer="已保存的密钥只显示尾号。标有「密钥需更新」的模型可以在原记录上重新填写密钥，其他模型可继续使用。"
+          title={t('models.settings.assign.title')}
+          footer={t('models.settings.assign.footer')}
         >
           <SettingsContent>
             <p className="sg__note">
-              默认所有场景都用输入框旁选的主对话模型。这里可以把子代理、轻任务单独指派给
-              更便宜的模型省 token——子代理跑的是范围明确的子任务；轻任务是图片理解、
-              提交信息生成、输入润色这类「拿结果即走」的旁路调用，都不需要最强推理。
+              {t('models.settings.assign.note')}
             </p>
           </SettingsContent>
           <SettingsRow
-            label="子代理"
-            description="派发的子 Agent（调研/并行任务）使用的模型"
+            label={t('models.settings.assign.subagent.label')}
+            description={t('models.settings.assign.subagent.desc')}
           >
             <Select
               className="sg__select-field"
-              title="子代理使用的模型"
+              title={t('models.settings.assign.subagent.title')}
               width={240}
               disabled={!ready || (!assignableModels.length && !settings.subagentModelId)}
               value={assignedSubagentModel}
               onChange={(value) => void updateSettings({ subagentModelId: value })}
               options={[
-                { value: '', label: '跟随主对话模型' },
+                { value: '', label: t('models.settings.assign.followPrimary') },
                 ...assignableOptions
               ]}
             />
           </SettingsRow>
           <SettingsRow
-            label="轻任务"
-            description="图片理解、提交信息生成、输入润色等旁路调用使用的模型"
+            label={t('models.settings.assign.utility.label')}
+            description={t('models.settings.assign.utility.desc')}
           >
             <Select
               className="sg__select-field"
-              title="轻任务使用的模型"
+              title={t('models.settings.assign.utility.title')}
               width={240}
               disabled={!ready || (!assignableModels.length && !settings.utilityModelId)}
               value={assignedUtilityModel}
               onChange={(value) => void updateSettings({ utilityModelId: value })}
               options={[
-                { value: '', label: '跟随主对话模型' },
+                { value: '', label: t('models.settings.assign.followPrimary') },
                 ...assignableOptions
               ]}
             />

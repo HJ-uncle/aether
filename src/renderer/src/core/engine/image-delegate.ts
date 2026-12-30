@@ -8,6 +8,7 @@ import {
   type ImageEngineFeature
 } from '../../../../shared/model-kind'
 import type { EngineModel } from './models'
+import { t } from '../i18n'
 
 export type MediaDelegateSlot = 'image' | 'video' | 'audio-tts' | 'audio-transcription' | 'audio-music'
 export type ComposerMediaDelegateSlot = 'image' | 'video' | 'audio-tts' | 'audio-music'
@@ -21,10 +22,10 @@ export type ComposerMediaSlotSelection =
 export type ComposerMediaSelections = Partial<Record<ComposerMediaDelegateSlot, ComposerMediaSlotSelection>>
 
 export const COMPOSER_MEDIA_SLOT_LABELS: Record<ComposerMediaDelegateSlot, string> = {
-  image: '图像',
-  video: '视频',
-  'audio-tts': '配音',
-  'audio-music': '音乐'
+  get image() { return t('core.mediaDelegate.slotImage') },
+  get video() { return t('core.mediaDelegate.slotVideo') },
+  get 'audio-tts'() { return t('core.mediaDelegate.slotAudioTts') },
+  get 'audio-music'() { return t('core.mediaDelegate.slotAudioMusic') }
 }
 
 export const MEDIA_DELEGATE_ENGINE_FEATURE: Record<MediaDelegateSlot, ImageEngineFeature> = {
@@ -48,19 +49,19 @@ export function mediaDelegateErrorMessage(slot: ComposerMediaDelegateSlot, reaso
   const label = COMPOSER_MEDIA_SLOT_LABELS[slot]
   switch (reason) {
     case 'loading':
-      return `模型列表尚未就绪，暂时无法确认当前${label}模型连接，请稍后重试。草稿已保留。`
+      return t('core.mediaDelegate.errLoading', { label })
     case 'missing':
-      return `当前会话选择的${label}模型已不可用。请在「管理模型 → 当前会话 · 对话委派」中重新选择，或切回「跟随设置默认」/「本轮不使用」。草稿已保留。`
+      return t('core.mediaDelegate.errMissing', { label })
     case 'disabled':
-      return `当前会话选择的${label}模型已停用。请在模型设置中启用，或在输入栏模型菜单中切换其他连接。草稿已保留。`
+      return t('core.mediaDelegate.errDisabled', { label })
     case 'credential':
-      return `当前会话选择的${label}模型密钥需要更新。请在模型设置中修复，或在输入栏模型菜单中切换其他连接。草稿已保留。`
+      return t('core.mediaDelegate.errCredential', { label })
     case 'wrong-slot':
-      return `当前会话选择的连接已不再属于${label}模型。请在「管理模型 → 当前会话 · 对话委派」中重新选择，或切回「跟随设置默认」。草稿已保留。`
+      return t('core.mediaDelegate.errWrongSlot', { label })
     case 'tool-calling-unsupported':
-      return `当前对话模型不支持工具调用，无法使用本会话指定的${label}模型。请切换支持工具调用的对话模型，或在「管理模型 → 当前会话 · 对话委派」中改回「跟随设置默认」/「本轮不使用」。草稿已保留。`
+      return t('core.mediaDelegate.errToolCalling', { label })
     case 'engine-unsupported':
-      return `当前引擎不支持在对话中调用${label}生成工具。请更新配套引擎，或在「管理模型 → 当前会话 · 对话委派」中改回「跟随设置默认」/「本轮不使用」。草稿已保留。`
+      return t('core.mediaDelegate.errEngineUnsupported', { label })
   }
 }
 

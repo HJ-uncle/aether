@@ -1,6 +1,7 @@
 import { useEffect, useState, type JSX, type ReactNode, type Ref } from 'react'
 import { Icon } from '@renderer/ui/icons'
 import { toast } from '@renderer/core/toast'
+import { useT } from '@renderer/core/i18n'
 
 export interface ImageDetailRow {
   label: string
@@ -61,8 +62,8 @@ export function CanvasPromptInspector({
   showPrompt = true,
   wideImage = false,
   title,
-  detailsLabel = '图片详情',
-  emptyPromptText = '这张历史图片没有保存可核对的提示词。',
+  detailsLabel,
+  emptyPromptText,
   loading = false,
   details,
   panelRef,
@@ -84,7 +85,10 @@ export function CanvasPromptInspector({
   onPointerEnter?: () => void
   onPointerLeave?: () => void
 }): JSX.Element {
+  const t = useT()
   const [copied, setCopied] = useState('')
+  const resolvedDetailsLabel = detailsLabel ?? t('canvas.inspector.imageDetails')
+  const resolvedEmptyPromptText = emptyPromptText ?? t('canvas.inspector.emptyImagePrompt')
 
   useEffect(() => {
     if (!copied) return
@@ -92,7 +96,7 @@ export function CanvasPromptInspector({
     return () => window.clearTimeout(timer)
   }, [copied])
 
-  const heading = title ?? (!showPrompt ? detailsLabel : planned ? '计划提示词' : '出图提示词')
+  const heading = title ?? (!showPrompt ? resolvedDetailsLabel : planned ? t('canvas.inspector.plannedPrompt') : t('canvas.inspector.imagePrompt'))
   return (
     <section
       ref={panelRef}
@@ -113,18 +117,18 @@ export function CanvasPromptInspector({
       <header>
         <strong>{heading}</strong>
         <div className="session-canvas__prompt-actions">
-          {loading && <span className="session-canvas__prompt-loading" role="status">读取详情…</span>}
+          {loading && <span className="session-canvas__prompt-loading" role="status">{t('canvas.inspector.loading')}</span>}
           {showPrompt && text && (
             <button
               type="button"
-              aria-label="复制提示词"
-              title={copied === text ? '已复制' : '复制提示词'}
+              aria-label={t('canvas.inspector.copyPrompt')}
+              title={copied === text ? t('canvas.inspector.copied') : t('canvas.inspector.copyPrompt')}
               onClick={async () => {
                 try {
                   await navigator.clipboard.writeText(text)
                   setCopied(text)
                 } catch {
-                  toast.warning('没有复制成功，可直接选择提示词复制。')
+                  toast.warning(t('canvas.inspector.copyFailed'))
                 }
               }}
             >
@@ -133,8 +137,8 @@ export function CanvasPromptInspector({
           )}
           <button
             type="button"
-            aria-label="关闭详情"
-            title="关闭详情（Esc）"
+            aria-label={t('canvas.inspector.close')}
+            title={t('canvas.inspector.closeTitle')}
             onClick={onClose}
           >
             <Icon name="close" size={14} />
@@ -144,11 +148,11 @@ export function CanvasPromptInspector({
       <div className={`session-canvas__prompt-body${wideImage && showPrompt && details.length ? ' session-canvas__prompt-body--image' : ''}`} tabIndex={0}>
         {showPrompt ? (
           <div className="session-canvas__prompt-text">
-            {text || (loading ? '正在读取提示词与生成详情…' : emptyPromptText)}
+            {text || (loading ? t('canvas.inspector.loadingPromptAndDetails') : resolvedEmptyPromptText)}
           </div>
         ) : null}
         {details.length ? (
-          <dl className="session-canvas__prompt-data" aria-label={detailsLabel}>
+          <dl className="session-canvas__prompt-data" aria-label={resolvedDetailsLabel}>
             {details.map(({ label, value }) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
           </dl>
         ) : null}

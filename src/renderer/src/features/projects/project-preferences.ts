@@ -1,3 +1,4 @@
+import { compareLocaleText, t } from '@renderer/core/i18n'
 import type { SessionTask } from '../sessions/state'
 import { projectSidebarStatusRank, sortSessionSidebarTasks, type SessionSort } from '../sessions/sidebar-task'
 import { validSessionWorkspacePath } from '../workspace/workspace-history'
@@ -8,22 +9,26 @@ const preferencesEvent = 'aether:project-preferences'
 export type ProjectSort = 'name' | 'status' | 'recent' | 'count'
 export const DEFAULT_PROJECT_SORT: ProjectSort = 'name'
 export const PROJECT_SORT_VERSION = 2
+const PROJECT_SORT_KEYS: Record<ProjectSort, string> = {
+  name: 'projects.sort.name',
+  status: 'projects.sort.status',
+  recent: 'projects.sort.recent',
+  count: 'projects.sort.count'
+}
 export const PROJECT_SORT_OPTIONS: ReadonlyArray<{ value: ProjectSort; label: string }> = [
-  { value: 'name', label: '按名称' },
-  { value: 'status', label: '按运行状态' },
-  { value: 'recent', label: '按最近活跃' },
-  { value: 'count', label: '按会话数量' }
+  { value: 'name', get label() { return t('projects.sort.name') } },
+  { value: 'status', get label() { return t('projects.sort.status') } },
+  { value: 'recent', get label() { return t('projects.sort.recent') } },
+  { value: 'count', get label() { return t('projects.sort.count') } }
 ]
 const projectSortSet = new Set<string>(PROJECT_SORT_OPTIONS.map(option => option.value))
-const projectSortLabels = new Map<ProjectSort, string>(PROJECT_SORT_OPTIONS.map(option => [option.value, option.label]))
-const projectNameOrder = new Intl.Collator('zh-CN', { numeric: true })
 
 export function isProjectSort(value: unknown): value is ProjectSort {
   return typeof value === 'string' && projectSortSet.has(value)
 }
 
 export function projectSortLabel(sort: ProjectSort): string {
-  return projectSortLabels.get(sort) ?? projectSortLabels.get(DEFAULT_PROJECT_SORT)!
+  return t(PROJECT_SORT_KEYS[sort] ?? PROJECT_SORT_KEYS[DEFAULT_PROJECT_SORT])
 }
 
 export interface ProjectPreferences {
@@ -188,15 +193,15 @@ export function buildProjectGroups(
     if (pinnedDiff) return pinnedDiff
     switch (preferences.sort) {
       case 'name':
-        return projectNameOrder.compare(a.name, b.name) || b.updatedAt - a.updatedAt || a.path.localeCompare(b.path)
+        return compareLocaleText(a.name, b.name, { numeric: true }) || b.updatedAt - a.updatedAt || a.path.localeCompare(b.path)
       case 'status':
         return (statusRanks?.get(a.path) ?? 0) - (statusRanks?.get(b.path) ?? 0) ||
-          b.updatedAt - a.updatedAt || projectNameOrder.compare(a.name, b.name) || a.path.localeCompare(b.path)
+          b.updatedAt - a.updatedAt || compareLocaleText(a.name, b.name, { numeric: true }) || a.path.localeCompare(b.path)
       case 'count':
         return b.tasks.length - a.tasks.length ||
-          b.updatedAt - a.updatedAt || projectNameOrder.compare(a.name, b.name) || a.path.localeCompare(b.path)
+          b.updatedAt - a.updatedAt || compareLocaleText(a.name, b.name, { numeric: true }) || a.path.localeCompare(b.path)
       case 'recent':
-        return b.updatedAt - a.updatedAt || projectNameOrder.compare(a.name, b.name) || a.path.localeCompare(b.path)
+        return b.updatedAt - a.updatedAt || compareLocaleText(a.name, b.name, { numeric: true }) || a.path.localeCompare(b.path)
     }
   })
 }

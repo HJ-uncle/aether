@@ -1,6 +1,8 @@
 import type { JSX } from 'react'
+import { useT } from '@renderer/core/i18n'
 import { ColorPicker, type ColorPickerProps } from '@renderer/ui/ColorPicker'
 
 export function AccentColorPicker(props: Omit<ColorPickerProps, 'title' | 'hexLabel'>): JSX.Element {
-  return <ColorPicker {...props} hexLabel="自定义强调色色值" />
+  const t = useT()
+  return <ColorPicker {...props} hexLabel={t('settings.appearance.accent.hexLabel')} />
 }

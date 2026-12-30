@@ -1,4 +1,5 @@
 import { ErrorText } from '@renderer/ui/ErrorText'
+import { useT } from '@renderer/core/i18n'
 import {
   useEffect,
   useLayoutEffect,
@@ -88,6 +89,7 @@ export function BrowserSurface({
   /** The app mode that owns embedded `<webview>` surface presentation. */
   surfaceMode?: ClientSurfaceScope
 }): JSX.Element {
+  const t = useT()
   const host = useRef<HTMLDivElement>(null)
   const revealRequestIdRef = useRef(revealRequestId)
   revealRequestIdRef.current = revealRequestId
@@ -199,15 +201,15 @@ export function BrowserSurface({
     if (revealRequestId) sendBoundsRef.current?.()
   }, [revealRequestId])
   return (
-    <div ref={host} className="browser-surface" aria-label="网页内容区域">
+    <div ref={host} className="browser-surface" aria-label={t('browser.view.surfaceAria')}>
       <div className="browser-surface__placeholder">
         <Icon name="globe" size={28} />
         <span>
           {tab.loading
-            ? '正在加载网页…'
+            ? t('browser.view.surfaceLoading')
             : tab.url === 'about:blank'
-              ? '在地址栏输入网址，或打开项目的开发服务。'
-              : '网页将在这里显示'}
+              ? t('browser.view.surfaceBlankHint')
+              : t('browser.view.surfacePlaceholder')}
         </span>
       </div>
     </div>
@@ -223,6 +225,7 @@ function InspectorDrawer({
   kind: Exclude<Inspector, null>
   onClose: () => void
 }): JSX.Element {
+  const t = useT()
   const [output, setOutput] = useState<unknown>(null)
   const [error, setError] = useState('')
   const [revision, setRevision] = useState(0)
@@ -241,7 +244,7 @@ function InspectorDrawer({
         .then((result) => {
           if (!alive) return
           if (!result.success) {
-            setError(result.error ?? '无法读取页面记录')
+            setError(result.error ?? t('browser.view.inspectorReadError'))
             return
           }
           setOutput(result.output)
@@ -266,33 +269,33 @@ function InspectorDrawer({
   return (
     <section
       className="browser-inspector"
-      aria-label={kind === 'console' ? '浏览器控制台' : '浏览器网络请求'}
+      aria-label={kind === 'console' ? t('browser.view.consoleAria') : t('browser.common.networkPanelAria')}
     >
       <header>
-        <strong>{kind === 'console' ? '控制台' : '网络请求'}</strong>
-        <span>{rows ? `${rows.length} 条记录` : '当前网页'}</span>
+        <strong>{kind === 'console' ? t('browser.common.consoleTitle') : t('browser.common.networkTitle')}</strong>
+        <span>{rows ? t('browser.view.recordCount', { count: rows.length }) : t('browser.annotation.currentPage')}</span>
         <div className="browser-spacer" />
         <ToolButton
-          label="刷新记录"
+          label={t('browser.view.refreshRecords')}
           icon="refresh"
           onClick={() => setRevision((value) => value + 1)}
         />
-        <ToolButton label="关闭调试面板" icon="close" onClick={onClose} />
+        <ToolButton label={t('browser.common.closeInspector')} icon="close" onClick={onClose} />
       </header>
       <div className="browser-inspector__body">
         {error ? (
           <p role="alert"><ErrorText message={error} /></p>
         ) : rows?.length === 0 ? (
           <div className="browser-empty-copy">
-            <p>暂无{kind === 'console' ? '控制台消息' : '网络请求'}</p>
+            <p>{kind === 'console' ? t('browser.view.emptyConsole') : t('browser.view.emptyNetwork')}</p>
             {kind === 'console' ? (
-              <p className="browser-empty-hint">仅记录当前页面的 console 输出与 JS 报错，刷新或跳转后会清空。</p>
+              <p className="browser-empty-hint">{t('browser.view.emptyConsoleHint')}</p>
             ) : null}
           </div>
         ) : rows ? (
           rows.map((entry, index) => <LogRow key={index} entry={entry} kind={kind} />)
         ) : (
-          <pre>{output === null ? '正在读取…' : JSON.stringify(output, null, 2)}</pre>
+          <pre>{output === null ? t('browser.common.loadingEllipsis') : JSON.stringify(output, null, 2)}</pre>
         )}
       </div>
     </section>
@@ -300,6 +303,7 @@ function InspectorDrawer({
 }
 
 function LogRow({ entry, kind }: { entry: unknown; kind: Exclude<Inspector, null> }): JSX.Element {
+  const t = useT()
   const record = entry && typeof entry === 'object' ? (entry as Record<string, unknown>) : {}
   const failure =
     Boolean(record.error) ||
@@ -316,7 +320,7 @@ function LogRow({ entry, kind }: { entry: unknown; kind: Exclude<Inspector, null
     <div className={`browser-log${failure ? ' is-error' : ''}`}>
       <span className="browser-log__kind">
         {String(
-          kind === 'console' ? (record.level ?? '日志') : (record.status ?? record.method ?? '请求')
+          kind === 'console' ? (record.level ?? t('browser.view.logFallback')) : (record.status ?? record.method ?? t('browser.view.requestFallback'))
         )}
       </span>
       <span className="browser-log__message" title={displayTitle}>
@@ -339,6 +343,7 @@ function LogRow({ entry, kind }: { entry: unknown; kind: Exclude<Inspector, null
 }
 
 export function BrowserView({ surfaceMode = 'work', hideTabStrip = false, tabId }: { surfaceMode?: ClientSurfaceScope; hideTabStrip?: boolean; tabId?: string } = {}): JSX.Element {
+  const t = useT()
   const state = useBrowserState(surfaceMode)
   const tab = tabId !== undefined ? state.tabs.find(item => item.tabId === tabId) : state.tabs.find((item) => item.tabId === state.activeTabId) ?? state.tabs[0]
   const localPreview = !!tab?.localFile && tab.localFile.kind !== 'html'
@@ -373,8 +378,8 @@ export function BrowserView({ surfaceMode = 'work', hideTabStrip = false, tabId 
       if (res.status === 'success' || res.status === 'partial-success') {
         toast.success(
           currentSyncHost
-            ? `已同步 ${currentSyncHost} 登录态（${res.imported} 条）`
-            : `已同步 ${res.domainsImported} 个站点的登录态`
+            ? t('browser.view.syncedHost', { host: currentSyncHost, count: res.imported })
+            : t('browser.view.syncedDomains', { count: res.domainsImported })
         )
         run('reload')
       } else {
@@ -443,7 +448,7 @@ export function BrowserView({ surfaceMode = 'work', hideTabStrip = false, tabId 
     else if (!tab.pluginPage) browserAction(async () => {
       await window.aether.browser.action({ tabId: tab.tabId, action })
       if (action === 'devtools') {
-        toast.info('已切换开发者工具；打开期间 AI 网页操作与新的网络捕获将暂停')
+        toast.info(t('browser.view.devtoolsToggled'))
       }
     })
   }
@@ -482,7 +487,7 @@ export function BrowserView({ surfaceMode = 'work', hideTabStrip = false, tabId 
           ? [result.reason instanceof Error ? result.reason.message : String(result.reason)]
           : []
       )
-      if (failures.length) throw new Error(`有 ${failures.length} 个标签页未能关闭：${failures[0]}`)
+      if (failures.length) throw new Error(t('browser.view.closeTabsFailed', { count: failures.length, reason: failures[0] }))
     })
   }
   const duplicateTab = (item: BrowserTabState): void => {
@@ -546,11 +551,11 @@ export function BrowserView({ surfaceMode = 'work', hideTabStrip = false, tabId 
           element: picked
         })
         pushPendingMention(mention, sessionId ? { sessionId, source } : undefined)
-        toast.success(`已添加元素「${mention.displayText}」到对话输入框`)
+        toast.success(t('browser.view.elementAdded', { label: mention.displayText }))
       })
       .catch((error) => {
         setPickingElement(false)
-        toast.error(error instanceof Error ? error.message : '无法选择页面元素')
+        toast.error(error instanceof Error ? error.message : t('browser.view.pickElementFailed'))
       })
   }
   const aiReady =
@@ -564,7 +569,7 @@ export function BrowserView({ surfaceMode = 'work', hideTabStrip = false, tabId 
     <section
       className="browser-view"
       data-browser-surface-mode={surfaceMode}
-      aria-label="内置浏览器"
+      aria-label={t('browser.view.ariaLabel')}
       onKeyDown={(event) => {
         if (!(event.ctrlKey || event.metaKey)) return
         if (event.key.toLowerCase() === 'l') {
@@ -587,7 +592,7 @@ export function BrowserView({ surfaceMode = 'work', hideTabStrip = false, tabId 
         }
       }}
     >
-      {!hideTabStrip && <div className="browser-tabs" data-scroll-axis="x" role="tablist" aria-label="网页标签">
+      {!hideTabStrip && <div className="browser-tabs" data-scroll-axis="x" role="tablist" aria-label={t('browser.view.tabsAria')}>
         {state.tabs.map((item, index) => (
           <div
             key={item.tabId}
@@ -608,7 +613,7 @@ export function BrowserView({ surfaceMode = 'work', hideTabStrip = false, tabId 
               aria-expanded={menu?.tabId === item.tabId}
               aria-selected={item.tabId === tab?.tabId}
               tabIndex={item.tabId === tab?.tabId ? 0 : -1}
-              title={`${item.localFile?.path ?? item.previewFile?.path ?? item.url} · 右键查看更多操作`}
+              title={t('browser.view.tabTooltip', { target: item.localFile?.path ?? item.previewFile?.path ?? item.url })}
               onClick={() => selectBrowserTab(item.tabId)}
               onKeyDown={(event) => {
                 if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
@@ -638,12 +643,12 @@ export function BrowserView({ surfaceMode = 'work', hideTabStrip = false, tabId 
                 ? item.localFile.kind === 'directory' ? <Icon name="explorer" size={14} /> : <FileGlyph name={item.localFile.path} size={14} />
                 : item.previewFile ? <FileGlyph name={item.previewFile.path} size={14} />
                 : <Icon name="globe" size={14} />}
-              <span>{item.title || item.previewFile?.name || (item.url === 'about:blank' ? '新标签页' : item.url)}</span>
+              <span>{item.title || item.previewFile?.name || (item.url === 'about:blank' ? t('browser.view.newTabTitle') : item.url)}</span>
             </button>
             <button
               type="button"
               className="browser-tab__close"
-              aria-label={`关闭网页 ${item.title || item.url}`}
+              aria-label={t('browser.view.closeTabAria', { target: item.title || item.url })}
               onClick={() => browserAction(() => closeBrowserTab(item.tabId))}
             >
               <Icon name="close" size={12} />
@@ -651,7 +656,7 @@ export function BrowserView({ surfaceMode = 'work', hideTabStrip = false, tabId 
           </div>
         ))}
         <ToolButton
-          label="新建网页标签（Ctrl+T）"
+          label={t('browser.view.newTabShortcut')}
           icon="plus"
           onClick={() => browserAction(() => createBrowserTab())}
         />
@@ -688,7 +693,7 @@ export function BrowserView({ surfaceMode = 'work', hideTabStrip = false, tabId 
           onCopyAddress={() =>
             browserAction(async () => {
               await navigator.clipboard.writeText(menuTab.localFile?.path ?? menuTab.previewFile?.path ?? menuTab.url)
-              toast.success(menuTab.localFile || menuTab.previewFile ? '文件路径已复制' : '网页地址已复制')
+              toast.success(menuTab.localFile || menuTab.previewFile ? t('browser.common.filePathCopied') : t('browser.common.urlCopied'))
             })
           }
           onAddToChat={() => addToChat(menuTab)}
@@ -697,14 +702,14 @@ export function BrowserView({ surfaceMode = 'work', hideTabStrip = false, tabId 
           }
           addToChatHint={
             menuTab.localFile
-              ? '本地文件仅供本机预览'
+              ? t('browser.view.addHintLocal')
               : addingToChat
-                ? '正在添加…'
+                ? t('browser.common.adding')
                 : !state.settings.aiEnabled
-                  ? '请先启用 AI 浏览器'
+                  ? t('browser.view.addHintAiDisabled')
                   : connection.status !== 'connected'
-                    ? '请先连接引擎并选择会话'
-                    : '引用此标签页，允许 AI 读取和操作'
+                    ? t('browser.view.addHintDisconnected')
+                    : t('browser.view.addHintReady')
           }
           onCloseTab={() => closeTabs([menuTab.tabId])}
           onCloseOthers={() =>
@@ -732,19 +737,27 @@ export function BrowserView({ surfaceMode = 'work', hideTabStrip = false, tabId 
         }}
       >
         <ToolButton
-          label="后退"
+          label={t('browser.view.back')}
           icon="chevron-left"
           disabled={!tab?.canGoBack}
           onClick={() => run('back')}
         />
         <ToolButton
-          label="前进"
+          label={t('browser.view.forward')}
           icon="chevron-right"
           disabled={!tab?.canGoForward}
           onClick={() => run('forward')}
         />
         <ToolButton
-          label={tab?.loading ? '停止加载' : `刷新网页（${isMacPlatform() ? '⌘+R，硬刷新 ⌘+Shift+R' : 'Ctrl+R，硬刷新 Ctrl+Shift+R'}）`}
+          label={
+            tab?.loading
+              ? t('browser.common.stopLoading')
+              : t('browser.view.reloadWithShortcut', {
+                  shortcut: isMacPlatform()
+                    ? t('browser.view.reloadShortcutMac')
+                    : t('browser.view.reloadShortcutOther')
+                })
+          }
           icon={tab?.loading ? 'stop' : 'refresh'}
           disabled={!tab}
           onClick={() => run(tab?.loading ? 'stop' : 'reload')}
@@ -752,8 +765,8 @@ export function BrowserView({ surfaceMode = 'work', hideTabStrip = false, tabId 
         <input
           ref={addressRef}
           className="browser-address field__input ui-input--compact"
-          aria-label="网页地址"
-          placeholder="输入网址、localhost:端口或本地路径"
+          aria-label={t('browser.view.addressAria')}
+          placeholder={t('browser.view.addressPlaceholder')}
           value={address}
           spellCheck={false}
           onChange={(event) => setAddress(event.target.value)}
@@ -761,7 +774,7 @@ export function BrowserView({ surfaceMode = 'work', hideTabStrip = false, tabId 
         />
         {tab && !localPreview && !pluginPreview ? (
           <ToolButton
-            label={pickingElement ? '正在选择页面元素（点击取消或按 Esc）' : '选择页面元素添加到对话'}
+            label={pickingElement ? t('browser.view.pickElementCancel') : t('browser.view.pickElementStart')}
             icon="cursor-select"
             className={pickingElement ? 'is-active' : ''}
             onClick={startPickElement}
@@ -771,23 +784,25 @@ export function BrowserView({ surfaceMode = 'work', hideTabStrip = false, tabId 
           onViewport={viewport} onInspector={setInspector}
           onZoom={zoomFactor => browserAction(() => window.aether.browser.action({ tabId: tab.tabId, action: 'zoom', zoomFactor }))} /> : null}
         <ActionMenu
-          label="浏览器更多操作"
+          label={t('browser.view.moreActions')}
           items={[
             {
               id: 'open-file',
-              label: '打开本地文件',
+              label: t('browser.view.openLocalFile'),
               icon: 'file',
               onSelect: () => browserAction(() => openLocalBrowserFile())
             },
             {
               id: 'open-directory',
-              label: '打开本地目录',
+              label: t('browser.view.openLocalDirectory'),
               icon: 'explorer',
               onSelect: () => browserAction(() => openLocalBrowserDirectory())
             },
             {
               id: 'sync-chrome-current',
-              label: currentSyncHost ? `一键同步 ${currentSyncHost} 登录态` : '一键同步 Chrome 登录态',
+              label: currentSyncHost
+                ? t('browser.view.quickSyncHost', { host: currentSyncHost })
+                : t('browser.view.quickSyncAll'),
               icon: 'globe',
               separatorBefore: true,
               disabled: localPreview || pluginPreview,
@@ -797,15 +812,15 @@ export function BrowserView({ surfaceMode = 'work', hideTabStrip = false, tabId 
             },
             {
               id: 'import-chrome-cookies',
-              label: 'Chrome 登录态同步选项…',
+              label: t('browser.view.chromeSyncOptions'),
               icon: 'sync',
               disabled: localPreview || pluginPreview,
               onSelect: () => setChromeImportOpen(true)
             },
             {
               id: 'devtools',
-              label: '开发者工具',
-              description: '打开时会暂停 AI 操作与网络捕获',
+              label: t('browser.common.devtools'),
+              description: t('browser.common.devtoolsPauseHint'),
               icon: 'code',
               separatorBefore: true,
               disabled: !tab || localPreview || pluginPreview,
@@ -813,7 +828,7 @@ export function BrowserView({ surfaceMode = 'work', hideTabStrip = false, tabId 
             },
             {
               id: 'settings',
-              label: '浏览器设置',
+              label: t('browser.common.browserSettings'),
               icon: 'settings',
               separatorBefore: true,
               onSelect: () => openAppSettings('browser')
@@ -831,7 +846,7 @@ export function BrowserView({ surfaceMode = 'work', hideTabStrip = false, tabId 
       ) : null}
       {pickingElement ? (
         <div className="browser-annotation-status" role="status">
-          <span>请在下方网页中点击要引用的元素（按 Esc 取消）</span>
+          <span>{t('browser.view.pickingStatus')}</span>
           <button
             type="button"
             onClick={() => {
@@ -839,7 +854,7 @@ export function BrowserView({ surfaceMode = 'work', hideTabStrip = false, tabId 
               if (tab) void window.aether.browser.cancelPickElement(tab.tabId).catch(() => undefined)
             }}
           >
-            取消
+            {t('browser.common.cancel')}
           </button>
         </div>
       ) : null}
@@ -847,11 +862,11 @@ export function BrowserView({ surfaceMode = 'work', hideTabStrip = false, tabId 
         <div className="browser-error" role="alert">
           <Icon name="alert-circle" size={16} />
           <div className="browser-error__body">
-            <span>页面未能打开</span>
-            <ErrorText message={bannerError.value ?? ''} fallback="请查看诊断详情。" />
+            <span>{t('browser.view.openFailedTitle')}</span>
+            <ErrorText message={bannerError.value ?? ''} fallback={t('browser.view.openFailedFallback')} />
           </div>
           <button type="button" className="btn" onClick={() => run('reload')}>
-            重试
+            {t('browser.common.retry')}
           </button>
           <DismissButton onDismiss={bannerError.dismiss} />
         </div>
@@ -860,7 +875,7 @@ export function BrowserView({ surfaceMode = 'work', hideTabStrip = false, tabId 
       {tab?.error ? (
         <div className="browser-empty" role="status">
           <Icon name="alert-circle" size={28} />
-          <p>当前页面加载失败。</p>
+          <p>{t('browser.view.loadFailed')}</p>
         </div>
       ) : tab && pluginPreview ? (
         <PluginBrowserSurface key={`plugin:${tab.tabId}:${tab.navigationId}`} tabId={tab.tabId} />
@@ -878,8 +893,8 @@ export function BrowserView({ surfaceMode = 'work', hideTabStrip = false, tabId 
       ) : (
         <div className="browser-empty">
           <Icon name="globe" size={36} />
-          <h2>打开网页、文件或目录</h2>
-          <p>输入开发服务地址、文件或目录路径，即可在这里查看。</p>
+          <h2>{t('browser.view.emptyHeading')}</h2>
+          <p>{t('browser.view.emptyDescription')}</p>
           <button
             type="button"
             className="btn btn--primary"
@@ -887,10 +902,10 @@ export function BrowserView({ surfaceMode = 'work', hideTabStrip = false, tabId 
               browserAction(() => openBrowser(undefined, { reveal: false }))
             }
           >
-            {state.ready ? '打开新标签页' : '正在准备…'}
+            {state.ready ? t('browser.view.openNewTab') : t('browser.view.preparing')}
           </button>
-          <button type="button" className="btn" onClick={() => browserAction(() => openLocalBrowserFile())}>选择本地文件</button>
-          <button type="button" className="btn" onClick={() => browserAction(() => openLocalBrowserDirectory())}>选择本地目录</button>
+          <button type="button" className="btn" onClick={() => browserAction(() => openLocalBrowserFile())}>{t('browser.view.chooseLocalFile')}</button>
+          <button type="button" className="btn" onClick={() => browserAction(() => openLocalBrowserDirectory())}>{t('browser.view.chooseLocalDirectory')}</button>
         </div>
       )}
       {tab && !localPreview && !pluginPreview && inspector === 'network' ? (
@@ -909,30 +924,32 @@ export function BrowserView({ surfaceMode = 'work', hideTabStrip = false, tabId 
       ) : null}
       <footer className="browser-status">
         <span className={`browser-status__dot${aiReady ? ' is-ready' : ''}`} />
-        <span title={tab?.localFile ? '文件仅在本机预览' : connection.message}>
-          {tab?.pluginPage ? '插件页面 · 使用已授权的平台能力' : tab?.localFile
-            ? '本地文件预览'
+        <span title={tab?.localFile ? t('browser.view.localPreviewTooltip') : connection.message}>
+          {tab?.pluginPage ? t('browser.view.statusPlugin') : tab?.localFile
+            ? t('browser.common.localPreviewTitle')
             : !state.settings.aiEnabled
-              ? 'AI 浏览器已关闭'
+              ? t('browser.view.statusAiDisabled')
               : aiReady
-                ? 'AI 可操作当前网页'
+                ? t('browser.view.statusAiReady')
                 : connection.status === 'connecting'
-                  ? '正在连接 AI…'
+                  ? t('browser.view.statusAiConnecting')
                   : connection.status === 'error'
-                    ? `AI 连接失败${connection.message ? `：${connection.message}` : ''}`
+                    ? connection.message
+                      ? t('browser.view.statusAiErrorWithMsg', { message: connection.message })
+                      : t('browser.view.statusAiError')
                     : connection.status === 'connected'
-                      ? '网页尚未交给当前对话'
-                      : '打开对话并连接引擎后，AI 可操作网页'}
+                      ? t('browser.view.statusNotShared')
+                      : t('browser.view.statusConnectHint')}
         </span>
         {tab && !tab.localFile && !tab.pluginPage && state.settings.aiEnabled && connection.status === 'connected' ? (
           <button
             type="button"
             className="browser-text-tool"
-            title="引用当前网页到会话，允许 AI 读取和操作"
+            title={t('browser.view.addToSessionTitle')}
             disabled={addingToChat}
             onClick={() => addToChat(tab)}
           >
-            {addingToChat ? '正在添加…' : '添加到当前会话'}
+            {addingToChat ? t('browser.common.adding') : t('browser.common.addToSession')}
           </button>
         ) : null}
         <div className="browser-spacer" />
@@ -941,7 +958,7 @@ export function BrowserView({ surfaceMode = 'work', hideTabStrip = false, tabId 
             {tab.viewport.width} × {tab.viewport.height}
           </span>
         ) : (
-          <span>自适应</span>
+          <span>{t('browser.view.viewportAdaptive')}</span>
         )}
       </footer>
     </section>

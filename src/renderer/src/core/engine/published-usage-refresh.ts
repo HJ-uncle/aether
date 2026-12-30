@@ -1,5 +1,6 @@
 import type { PublishedChildUsage } from '@shared/published-child'
 import { PublishedChildRecoveryError, replacePublishedUsage } from './published-child-recovery'
+import { t } from '../i18n'
 
 export interface PublishedUsageScope {
   source: number
@@ -54,7 +55,7 @@ export function createPublishedUsageRefresh(options: {
       if (!valid()) return
       failures = Math.min(failures + 1, 4)
       due = now() + Math.min(30_000, 5000 * 2 ** (failures - 1))
-      options.pending(scope, '用量统计待同步；当前显示上次确认的数值')
+      options.pending(scope, t('core.published.usagePending'))
       if (error instanceof PublishedChildRecoveryError && error.reason === 'owner_changed') options.ownerChanged(scope)
     }).finally(() => {
       if (flight !== operation) return

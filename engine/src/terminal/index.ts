@@ -69,15 +69,15 @@ class TerminalManager {
   private killErrors = new Map<string, unknown>()
   private receipts = new Map<string, { tenantId: string; userId?: string; expires: number }>()
 
-  create(id: string, cwd: string, cols = 120, rows = 30, workspaceRoots?: string[], owner?: TerminalOwner): Promise<TerminalSession> {
+  create(id: string, cwd: string, cols = 120, rows = 30, workspaceRoots?: string[], owner?: TerminalOwner, locale?: string): Promise<TerminalSession> {
     if (this.pending.has(id)) return Promise.reject(new Error('Terminal id already exists'))
-    const creation = this.createSession(id, cwd, cols, rows, workspaceRoots, owner, this.generation)
+    const creation = this.createSession(id, cwd, cols, rows, workspaceRoots, owner, this.generation, locale)
     this.pending.set(id, creation)
     void creation.finally(() => this.pending.delete(id)).catch(() => {})
     return creation
   }
 
-  private async createSession(id: string, cwd: string, cols: number, rows: number, workspaceRoots: string[] | undefined, owner: TerminalOwner | undefined, generation: number): Promise<TerminalSession> {
+  private async createSession(id: string, cwd: string, cols: number, rows: number, workspaceRoots: string[] | undefined, owner: TerminalOwner | undefined, generation: number, locale?: string): Promise<TerminalSession> {
     const tenantId = owner?.tenantId ?? 'default'
     const ownerKey = `${tenantId}\u0000${owner?.userId ?? ''}`
     if (this.sessions.has(id) || this.starting.has(id)) throw new Error('Terminal id already exists')
@@ -99,10 +99,12 @@ class TerminalManager {
       if (generation !== this.generation || this.cancelled.has(id)) throw new Error('Terminal creation cancelled')
       const shellScript = resolveDistPath(import.meta.url, 'terminal/workspace-shell.mjs')
       verifyTerminalDependencyPatch()
+      const safeLocale = typeof locale === 'string' && /^[A-Za-z0-9_-]{2,32}$/.test(locale.trim()) ? locale.trim() : undefined
       const spawnOptions: pty.IPtyForkOptions = {
         name: 'xterm-256color', cols, rows, cwd: plan?.cwd ?? cwd,
         env: plan?.env ?? { ...executionEnvironment(), TERM: 'xterm-256color', COLORTERM: 'truecolor',
-          WORKSPACE_ROOT: roots[0], WORKSPACE_ROOTS: JSON.stringify(roots) },
+          WORKSPACE_ROOT: roots[0], WORKSPACE_ROOTS: JSON.stringify(roots),
+          ...(safeLocale ? { AETHER_UI_LOCALE: safeLocale } : {}) },
       }
       if (globalThis.process.platform === 'win32') Object.assign(spawnOptions, { useConpty: true, useConptyDll: false })
       let process: pty.IPty | undefined

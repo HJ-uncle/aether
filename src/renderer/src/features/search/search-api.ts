@@ -2,6 +2,7 @@ import type { EngineRequestInput, EngineRequestResult, FilesExclude, SearchHit, 
 import { hasEncodedPathTraversal } from '@shared/path-safety'
 import { request } from '../../core/engine/client'
 import { assertSessionFileTarget, type SessionFileTarget } from '../../core/workspace/fs-client'
+import { t } from '@renderer/core/i18n'
 
 export interface SessionSearchApiDependencies {
   assertTarget(target: SessionFileTarget): void
@@ -17,18 +18,18 @@ function sameRoot(left: string, right: string): boolean {
 }
 
 function decodeResult(raw: unknown, target: SessionFileTarget): SearchOutcome {
-  if (!raw || typeof raw !== 'object') throw new Error('工作区搜索响应无效，请更新引擎后重试')
+  if (!raw || typeof raw !== 'object') throw new Error(t('search.api.invalidResponse'))
   const result = raw as Record<string, unknown>
   if (typeof result.root !== 'string' || !sameRoot(result.root, target.root) ||
       target.bindingEpoch !== undefined && result.bindingEpoch !== target.bindingEpoch) {
-    throw new Error('任务工作区已变化，请重新打开工作区搜索')
+    throw new Error(t('search.api.workspaceChanged'))
   }
   if (!Array.isArray(result.hits) || result.hits.length > 2000 || typeof result.truncated !== 'boolean' ||
       typeof result.strategy !== 'string' || !['rg', 'git', 'scan'].includes(result.strategy) || result.error !== undefined && typeof result.error !== 'string') {
-    throw new Error('工作区搜索响应无效，请更新引擎后重试')
+    throw new Error(t('search.api.invalidResponse'))
   }
   const hits: SearchHit[] = result.hits.map((value: unknown) => {
-    if (!value || typeof value !== 'object') throw new Error('工作区搜索结果无效')
+    if (!value || typeof value !== 'object') throw new Error(t('search.api.invalidResult'))
     const hit = value as Record<string, unknown>
     if (typeof hit.path !== 'string' || hasEncodedPathTraversal(hit.path) || /[\\\u0000-\u001f\u007f:]/.test(hit.path) ||
         hit.path.split('/').some(part => !part || part === '.' || part === '..') ||
@@ -36,7 +37,7 @@ function decodeResult(raw: unknown, target: SessionFileTarget): SearchOutcome {
         typeof hit.line !== 'number' || !Number.isSafeInteger(hit.line) || hit.line < 1 ||
         typeof hit.column !== 'number' || !Number.isSafeInteger(hit.column) || hit.column < 1 ||
         typeof hit.length !== 'number' || !Number.isSafeInteger(hit.length) || hit.length < 0) {
-      throw new Error('工作区搜索结果包含无效路径或位置')
+      throw new Error(t('search.api.invalidHitLocation'))
     }
     return { path: hit.path, line: hit.line, text: hit.text, column: hit.column, length: hit.length }
   })
@@ -52,7 +53,7 @@ export function startSessionSearch(target: SessionFileTarget, current: () => boo
   const requestId = deps.newId()
   let cancelled = false, settled = false, started = false
   const assertCurrent = (): void => {
-    if (cancelled || !current()) throw new Error('工作区搜索已取消')
+    if (cancelled || !current()) throw new Error(t('search.api.cancelled'))
     deps.assertTarget(target)
   }
   const promise = (async (): Promise<SearchOutcome> => {
@@ -63,8 +64,8 @@ export function startSessionSearch(target: SessionFileTarget, current: () => boo
         requestId, query, options, excludes, useIgnoreFiles } })
     assertCurrent()
     if (!result.ok) {
-      if (result.code === 404 || result.code === 40400) throw new Error('当前引擎尚不支持项目全文搜索，请重新构建并重启引擎')
-      throw new Error(result.message || '项目搜索失败，请重试')
+      if (result.code === 404 || result.code === 40400) throw new Error(t('search.api.unsupportedEngine'))
+      throw new Error(result.message || t('search.api.failed'))
     }
     return decodeResult(result.data, target)
   })().finally(() => { settled = true })

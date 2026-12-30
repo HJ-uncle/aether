@@ -24,6 +24,7 @@ import {
   SUBAGENT_CACHE_MAX_BYTES,
   type SubagentReduceResult
 } from './subagent-state'
+import { t } from '../i18n'
 
 const runs = new Map<string, SubagentRun>()
 const listeners = new Set<() => void>()
@@ -429,14 +430,14 @@ function assertRunScope(scope: SubagentRunObservationScope, reading = false): vo
   assertSubagentConnection(scope.connection)
   const state = discovery.get(scope.identity.parentSessionId)?.state
   if (scope.localEpoch !== cacheGeneration || scope.serverGeneration !== undefined && state?.generation !== scope.serverGeneration)
-    throw new Error('子代理归属已变化，请刷新后重试')
-  if (!reading && state?.recoveryRequired) throw new Error('子代理归属尚未恢复，请刷新后再停止该运行')
+    throw new Error(t('core.subagentStore.ownerChanged'))
+  if (!reading && state?.recoveryRequired) throw new Error(t('core.subagentStore.ownerUnrecovered'))
   const current = runs.get(scope.identity.runId)
-  if (!reading && !current) throw new Error('子代理缺少当前准确摘要，请刷新后再停止该运行')
+  if (!reading && !current) throw new Error(t('core.subagentStore.missingExactSummary'))
   const quarantined = reading && runGenerations.has(scope.identity.runId) && runGenerations.get(scope.identity.runId) !== state?.generation
   if (current && !quarantined && Object.entries(scope.identity).some(([key, value]) => current[key as keyof SubagentRun] !== value))
-    throw new Error('子代理运行身份已变化，请刷新后重试')
-  if (state?.refs.get(scope.identity.runId)?.ref.deleted) throw new Error('该子代理运行已删除')
+    throw new Error(t('core.subagentStore.identityChanged'))
+  if (state?.refs.get(scope.identity.runId)?.ref.deleted) throw new Error(t('core.subagentStore.deleted'))
 }
 function matchesRef(run: SubagentRun, ref: SubagentDiscoveryRef): boolean {
   return sameSubagentDiscoveryIdentity({ ...ref, ...run }, ref) && run.lastSeq >= ref.runSeq &&
@@ -501,7 +502,7 @@ async function readSubagentDirectory(parentSessionId: string, kind: 'head' | 'mo
     const result = await listSubagentRuns(parentSessionId, { ...(inputCursor ? { cursor: inputCursor } : {}), priority })
     if (source !== getEngineSource() || generation !== cacheGeneration) return
     if (lifecycleVersion !== discoveryVersions.get(parentSessionId))
-      throw new Error('子代理生命周期已更新，请重试目录页')
+      throw new Error(t('core.subagentStore.lifecycleUpdated'))
     const page = result as SubagentRunsPage
     const incoming = page.runs.map(normalizeSubagentRun)
     const anchor = before.values().next().value
@@ -514,9 +515,9 @@ async function readSubagentDirectory(parentSessionId: string, kind: 'head' | 'mo
             (run.tenantId !== anchor.tenantId || run.rootSessionId !== anchor.rootSessionId))
       )
     )
-      throw new Error('子代理列表协议或会话归属不一致')
+      throw new Error(t('core.subagentStore.listOwnerMismatch'))
     const currentIds = new Set(incoming.map((run) => run!.runId))
-    if (currentIds.size !== incoming.length) throw new Error('子代理列表包含重复身份')
+    if (currentIds.size !== incoming.length) throw new Error(t('core.subagentStore.listDuplicate'))
     const scope = { source, generation, parentSessionId, expectedEngine: getExpectedEngine() }
     let directory = previous.directory ?? createSubagentDirectory(scope, page.schemaVersion, anchor ? {
       tenantId: anchor.tenantId, rootSessionId: anchor.rootSessionId
@@ -528,7 +529,7 @@ async function readSubagentDirectory(parentSessionId: string, kind: 'head' | 'mo
       directory.residentBytes = subagentDirectoryResidentBytes(directory)
     }
     const reduced = reduceSubagentDirectory(directory, { scope, inputCursor, page, updatedAt: Date.now(), restart })
-    if (reduced.status === 'rejected') throw new Error(`子代理目录更新失败：${reduced.reason}`)
+    if (reduced.status === 'rejected') throw new Error(t('core.subagentStore.directoryUpdateFailed', { reason: reduced.reason }))
     // Reject the entire response before committing either the cursor or views.
     const updates = incoming.map(run => {
       const previous = runs.get(run!.runId)
@@ -544,7 +545,7 @@ async function readSubagentDirectory(parentSessionId: string, kind: 'head' | 'mo
           : update
     })
     if (updates.some(update => update.status === 'invalid' || update.status === 'gap'))
-      throw new Error('子代理列表状态或序列冲突，请更新列表后重试')
+      throw new Error(t('core.subagentStore.listSeqConflict'))
     let removed = false
     notificationDepth++
     try {
@@ -619,7 +620,7 @@ export async function refreshSubagentRuns(parentSessionId: string, options: { se
     return pending.promise
   }
   if (!options.force && Date.now() < (cycleNextAt.get(parentSessionId) ?? 0)) return
-  if (cycles.size >= 32) throw new Error('子代理观察会话达到预算，请稍后重试')
+  if (cycles.size >= 32) throw new Error(t('core.subagentStore.observerBudget'))
   const source = getEngineSource()
   const generation = cacheGeneration
   const connection = captureSubagentConnection()
@@ -654,7 +655,7 @@ export async function refreshSubagentRuns(parentSessionId: string, options: { se
     if (state.scope.localEpoch !== generation) state = { ...state, epoch: state.epoch + 1,
       scope: { ...state.scope, localEpoch: generation } }
     if (state.baseline?.complete && Date.now() - (state.baselineAt ?? 0) > 60000)
-      state = restartSubagentDiscovery(state, '正在重新核对活跃任务')
+      state = restartSubagentDiscovery(state, t('core.subagentStore.recheckingActive'))
     publishDiscovery(parentSessionId, { state, supported: true, loading: true, stale: state.stale, error: state.error })
     const previousAnchor = activeRefresh.get(parentSessionId)?.afterRunId
     const known = subagentRefreshBatch(getSubagentRuns(parentSessionId), undefined, previousAnchor, 7).ids
@@ -699,7 +700,7 @@ export async function refreshSubagentRuns(parentSessionId: string, options: { se
               publishDiscovery(parentSessionId, { ...getSubagentDiscovery(parentSessionId), stale: true,
                 state: { ...latest, epoch: latest.epoch + 1, nextMode: input.mode, stale: true, recoveryRequired: true } })
             }
-            throw new Error(result.reason ?? '子代理发现状态冲突')
+            throw new Error(result.reason ?? t('core.subagentStore.discoveryConflict'))
           }
           publishDiscovery(parentSessionId, { state: result.state, supported: true, loading: true,
             stale: result.state.stale, error: result.state.error })
@@ -804,9 +805,9 @@ export async function refreshSubagentRun(runId: string, expectedScope?: Subagent
   const parentState = cached ? discovery.get(cached.parentSessionId)?.state : found?.state
   const quarantined = cached && runGenerations.has(runId) && runGenerations.get(runId) !== parentState?.generation
   const hint = quarantined ? discoveredRef : cached ?? discoveredRef
-  if (!hint && !expectedScope) throw new Error('子代理缺少准确会话归属，请刷新列表后重试')
+  if (!hint && !expectedScope) throw new Error(t('core.subagentStore.missingExactOwner'))
   const scope = expectedScope ?? captureSubagentRunScope(hint!)
-  if (scope.identity.runId !== runId) throw new Error('子代理运行身份不一致')
+  if (scope.identity.runId !== runId) throw new Error(t('core.subagentStore.identityMismatch'))
   assertRunScope(scope, true)
   const requestKey = JSON.stringify([scope.connection.source, scope.localEpoch, scope.identity, scope.serverGeneration])
   const pending = runRequests.get(requestKey)
@@ -830,7 +831,7 @@ export async function refreshSubagentRun(runId: string, expectedScope?: Subagent
         !ref && versionAtStart !== discoveryVersions.get(scope.identity.parentSessionId))) return
       if (ref && run.lastSeq < ref.runSeq) return
       if (Object.entries(scope.identity).some(([key, value]) => run[key as keyof SubagentRun] !== value) ||
-        ref && !matchesRef(run, ref)) throw new Error('子代理准确摘要与发现身份或状态不一致')
+        ref && !matchesRef(run, ref)) throw new Error(t('core.subagentStore.summaryMismatch'))
       if (runGenerations.has(runId) && latest?.generation !== runGenerations.get(runId)) removeCachedRun(runId)
       const previous = runs.get(runId)
       let result = ingestSubagentRunResult(run)
@@ -840,7 +841,7 @@ export async function refreshSubagentRun(runId: string, expectedScope?: Subagent
           result = commit(reduceSubagentRun(undefined, run))
         }
         if (result.status === 'invalid' || result.status === 'gap')
-          throw new Error('子代理状态或序列冲突，请更新列表后重试')
+          throw new Error(t('core.subagentStore.seqConflict'))
       }
       if (runs.has(runId)) runGenerations.set(runId, latest?.generation)
       if (ref && latest) publishDiscovery(scope.identity.parentSessionId, { ...getSubagentDiscovery(scope.identity.parentSessionId),
@@ -854,9 +855,9 @@ export async function refreshSubagentRun(runId: string, expectedScope?: Subagent
 
 export async function requestSubagentCancellation(runId: string, expectedScope?: SubagentRunObservationScope): Promise<void> {
   const cached = runs.get(runId)
-  if (!cached) throw new Error('子代理缺少准确会话归属，请刷新列表后重试')
+  if (!cached) throw new Error(t('core.subagentStore.missingExactOwner'))
   const scope = expectedScope ?? captureSubagentRunScope(cached!)
-  if (scope.identity.runId !== runId) throw new Error('子代理运行身份不一致')
+  if (scope.identity.runId !== runId) throw new Error(t('core.subagentStore.identityMismatch'))
   assertRunScope(scope)
   const source = getEngineSource()
   const generation = cacheGeneration
@@ -866,7 +867,7 @@ export async function requestSubagentCancellation(runId: string, expectedScope?:
   if (source === getEngineSource() && generation === cacheGeneration) {
     assertRunScope(scope)
     if (Object.entries(scope.identity).some(([key, value]) => run[key as keyof SubagentRun] !== value))
-      throw new Error('子代理取消确认归属不一致')
+      throw new Error(t('core.subagentStore.cancelOwnerMismatch'))
     ingestSubagentRun(run)
   }
 }

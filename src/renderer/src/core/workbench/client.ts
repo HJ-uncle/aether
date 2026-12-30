@@ -5,6 +5,7 @@ import type { ClientSurfaceScope } from '../platform/surface-scope'
 import { getTerminalState, getSessionStatus, isProjectTerminalWorkspace, matchesTerminalScope } from '../../features/terminal/terminal-store'
 import { PREVIEW_FORMATS, WORKBENCH_ACTIONS, setWorkbenchConnected } from './capabilities'
 import { isWorkbenchOwnerCurrent } from './connection-scope'
+import { t } from '../i18n'
 
 export interface WorkbenchCommand {
   requestId: string; sessionId: string; action: typeof WORKBENCH_ACTIONS[number]; args: { path?: string; line?: number; terminalId?: string; maxLines?: number; page?: number; expectedHash?: string }
@@ -73,8 +74,8 @@ export function terminalSnapshot(sessionId: string, terminalId?: string, maxLine
   }
   const session = sessions.find(item => item.id === terminalId)
   if (!session) throw new Error(options.pluginDelegated
-    ? '终端不存在或不属于当前委托会话。请先查询工作台终端列表。'
-    : '终端不存在或不属于当前会话/当前项目。请先查询工作台终端列表。')
+    ? t('core.workbench.terminalMissingDelegated')
+    : t('core.workbench.terminalMissing'))
   const buffer = session.term.buffer.active
   const count = Math.max(1, Math.min(200, maxLines))
   const start = Math.max(0, buffer.length - count)
@@ -94,17 +95,17 @@ export function waitForSessionPreview(sessionId: string, path: string, current: 
       if (error) reject(error); else resolve(value!)
     }
     const check = () => {
-      if (!current()) return finish(undefined, new Error('会话或引擎已切换，请重新查询工作台。'))
+      if (!current()) return finish(undefined, new Error(t('core.workbench.sessionSwitched')))
       const panel = [...document.querySelectorAll<HTMLElement>('[data-document-path][data-file-read-status]')]
         .find(item => item.dataset.documentSession === sessionId && item.dataset.documentPath === path && item.getClientRects().length > 0 && item.dataset.documentActive !== 'false'
           && (revision === undefined || item.dataset.workbenchRequest === String(revision)))
       if (!panel || panel.dataset.fileReadStatus === 'loading') return
       const readStatus = panel.dataset.fileReadStatus
-      if (readStatus === 'unavailable' || readStatus === 'receipt') return finish(undefined, new Error('已打开预览位置，但无法读取当前文件。请检查文件路径或文件是否已变化。'))
+      if (readStatus === 'unavailable' || readStatus === 'receipt') return finish(undefined, new Error(t('core.workbench.previewReadFailed')))
       finish({ path, opened: true, foreground: true, readStatus, renderStatus: 'preview-requested', visualVerification: false })
     }
     const observer = new MutationObserver(check)
-    const timer = setTimeout(() => finish(undefined, new Error('预览未及时确认。请查询工作台状态，不要把请求发出当作内容已显示。')), 10_000)
+    const timer = setTimeout(() => finish(undefined, new Error(t('core.workbench.previewTimeout'))), 10_000)
     observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-file-read-status', 'data-document-path', 'data-document-active', 'data-workbench-request', 'style', 'class'] })
     check()
   })
@@ -130,7 +131,7 @@ export function useWorkbenchClient(sessionId: string | null, enabled: boolean, m
       const result = await request<T>({ method: 'POST', path, body, expectedEngine, toolProfile: 'general' })
       if (!result.ok) {
         if (path === '/workbench/clients' && (result.code === 404 || result.code === 40400)) unsupported = true
-        throw new WorkbenchRequestError(result.message || '工作台连接失败。', result.code)
+        throw new WorkbenchRequestError(result.message || t('core.workbench.connectFailed'), result.code)
       }
       return result.data as T
     }
@@ -147,12 +148,12 @@ export function useWorkbenchClient(sessionId: string | null, enabled: boolean, m
           actions = WORKBENCH_ACTIONS.filter(action => action !== 'artifact.render')
           client = await send<Registration>('/workbench/clients', { sessionId, actions })
         }
-        if (!client || typeof client.clientId !== 'string' || typeof client.clientToken !== 'string') throw new Error('工作台连接响应无效。')
+        if (!client || typeof client.clientId !== 'string' || typeof client.clientToken !== 'string') throw new Error(t('core.workbench.invalidConnectResp'))
         if (!current()) { await disconnect(client); return }
         registration = client; retryDelay = 3000; markConnected(true)
         while (current()) {
           const batch = await send<{ commands: WorkbenchCommand[] }>(`/workbench/clients/${client.clientId}/poll`, { clientToken: client.clientToken })
-          if (!Array.isArray(batch?.commands)) throw new Error('工作台操作响应无效。')
+          if (!Array.isArray(batch?.commands)) throw new Error(t('core.workbench.invalidOpResp'))
           for (const command of batch.commands) {
             if (!current()) break
             const prefix = `/workbench/clients/${client.clientId}`
@@ -180,9 +181,9 @@ export function useWorkbenchClient(sessionId: string | null, enabled: boolean, m
                   : command.action === 'artifact.render' ? await (await import('./render')).renderWorkbenchPage(sessionId, command.args, commandCurrent)
                   : command.action === 'artifact.open' && typeof command.args.path === 'string'
                     ? await latest.current.adapter.open(command.args.path, command.args.line, commandCurrent)
-                    : (() => { throw new Error('工作台不支持此操作。') })()
+                    : (() => { throw new Error(t('core.workbench.unsupportedOp')) })()
               const output = JSON.stringify(data)
-              if (output.length > (command.action === 'artifact.render' ? 6 * 1024 * 1024 : 64000)) throw new Error('工作台状态超过单次返回范围，请缩小查询范围。')
+              if (output.length > (command.action === 'artifact.render' ? 6 * 1024 * 1024 : 64000)) throw new Error(t('core.workbench.stateTooLarge'))
               result = { success: true, output, metadata: { code: 'WORKBENCH_COMPLETED', operationPerformed: true } }
             } catch (error) {
               result = { success: false, output: message(error), metadata: { code: 'WORKBENCH_OPERATION_FAILED', operationPerformed: command.action === 'artifact.open' ? 'unknown' : false } }

@@ -11,6 +11,7 @@ import {
 import { STATUS_COLOR, STATUS_LETTER, visualKeyOf } from '@renderer/core/git/git-status-visuals'
 import { FileTreeRow } from '@renderer/features/explorer/FileTreeRow'
 import { Icon, type IconName } from '@renderer/ui/icons'
+import { useT } from '@renderer/core/i18n'
 
 export type { GitChangeTreeNodeData } from '@renderer/core/git/git-change-tree'
 
@@ -61,6 +62,7 @@ export function GitChangeTreeRow({
   onToggleStage,
   onContextMenuFile
 }: GitChangeTreeRowProps): JSX.Element | null {
+  const t = useT()
   if (node.isDir) {
     const toggle = (): void => onToggleDir?.(node.key)
     const dirFiles = collectGitChangeTreeFiles(node)
@@ -96,8 +98,8 @@ export function GitChangeTreeRow({
                 <button
                   type="button"
                   className="git-row__btn"
-                  title={`标记文件夹内 ${dirCount} 个冲突文件为已解决（暂存）`}
-                  aria-label={`标记 ${node.key} 为已解决`}
+                  title={t('git.changeTree.markDirResolvedTitle', { count: dirCount })}
+                  aria-label={t('git.changeTree.markDirResolvedAria', { path: node.key })}
                   disabled={writeBusy}
                   onClick={(event) => {
                     event.stopPropagation()
@@ -113,8 +115,8 @@ export function GitChangeTreeRow({
                   <button
                     type="button"
                     className="git-row__btn"
-                    title={isStagedDir ? `取消暂存此文件夹更改（${dirCount}）` : `暂存此文件夹更改（${dirCount}）`}
-                    aria-label={isStagedDir ? `取消暂存 ${node.key}` : `暂存 ${node.key}`}
+                    title={isStagedDir ? t('git.changeTree.unstageDirTitle', { count: dirCount }) : t('git.changeTree.stageDirTitle', { count: dirCount })}
+                    aria-label={isStagedDir ? t('git.changeTree.unstageDirAria', { path: node.key }) : t('git.changeTree.stageDirAria', { path: node.key })}
                     disabled={writeBusy}
                     onClick={(event) => {
                       event.stopPropagation()
@@ -128,8 +130,8 @@ export function GitChangeTreeRow({
                   <button
                     type="button"
                     className="git-row__btn"
-                    title={isStagedDir ? `取消暂存此文件夹更改（${dirCount}）` : `放弃此文件夹更改（${dirCount}）`}
-                    aria-label={`放弃 ${node.key} 的更改`}
+                    title={isStagedDir ? t('git.changeTree.unstageDirTitle', { count: dirCount }) : t('git.changeTree.discardDirTitle', { count: dirCount })}
+                    aria-label={t('git.changeTree.discardDirAria', { path: node.key })}
                     disabled={writeBusy}
                     onClick={(event) => {
                       event.stopPropagation()
@@ -159,7 +161,7 @@ export function GitChangeTreeRow({
     <FileTreeRow
       name={node.name}
       path={file.path}
-      title={file.conflict ? `${file.path}（合并冲突，需手动解决）` : file.path}
+      title={file.conflict ? t('git.changeRow.conflictTitle', { name: file.path }) : file.path}
       depth={depth}
       isDirectory={false}
       isSelected={selected}
@@ -187,7 +189,7 @@ export function GitChangeTreeRow({
             <button
               type="button"
               className="git-row__btn"
-              title="标记为已解决（暂存该文件）"
+              title={t('git.changeRow.markResolved')}
               disabled={writeBusy}
               onClick={(event) => {
                 event.stopPropagation()
@@ -201,7 +203,7 @@ export function GitChangeTreeRow({
               <button
                 type="button"
                 className="git-row__btn"
-                title={file.staged ? '取消暂存' : '暂存'}
+                title={file.staged ? t('git.changeRow.unstage') : t('git.changeRow.stage')}
                 disabled={writeBusy}
                 onClick={(event) => {
                   event.stopPropagation()
@@ -213,7 +215,7 @@ export function GitChangeTreeRow({
               <button
                 type="button"
                 className="git-row__btn"
-                title="放弃更改"
+                title={t('git.changeRow.discard')}
                 disabled={writeBusy}
                 onClick={(event) => {
                   event.stopPropagation()

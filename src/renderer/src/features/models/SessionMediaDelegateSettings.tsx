@@ -1,5 +1,6 @@
 import type { JSX } from 'react'
 import { useApp } from '@renderer/core/app-context'
+import { useT } from '@renderer/core/i18n'
 import {
   COMPOSER_MEDIA_DELEGATE_SLOTS, canDelegateMediaSlot, composerMediaSelectionOf,
   resolveExplicitMediaDelegate, resolveMediaDelegate, type ComposerMediaDelegateSlot
@@ -13,29 +14,35 @@ import type { SessionController } from '../sessions/session-presentation'
 import { useSessionDraft } from '../sessions/state'
 import { compactProviderName, displayName, ModelDetails, videoOperationSummary } from './ModelOptionDetails'
 
-const labels: Record<ComposerMediaDelegateSlot, string> = {
-  image: '图像模型', video: '视频模型', 'audio-tts': '音频模型 · 配音', 'audio-music': '音频模型 · 音乐'
+const slotLabelKeys: Record<ComposerMediaDelegateSlot, string> = {
+  image: 'models.mediaDelegate.slot.image',
+  video: 'models.mediaDelegate.slot.video',
+  'audio-tts': 'models.mediaDelegate.slot.audioTts',
+  'audio-music': 'models.mediaDelegate.slot.audioMusic'
 }
 
 export function SessionMediaDelegateSettings({ controller }: { controller: SessionController }): JSX.Element | null {
+  const t = useT()
   const { settings } = useApp()
   const { models, loaded, loading, error } = useModels()
   const { mediaTurnDraft } = useSessionDraft(controller.draftSource, controller.activeTask?.id ?? null)
   const selections = restoreMediaTurnDelegates(controller.mediaDelegates, mediaTurnDraft)
   const rows = COMPOSER_MEDIA_DELEGATE_SLOTS.flatMap(slot => {
-    const label = labels[slot]
+    const label = t(slotLabelKeys[slot])
     const candidates = models.filter(model => canDelegateMediaSlot(model, slot))
     const selection = composerMediaSelectionOf(selections, slot)
     if (!candidates.length && selection.kind === 'default') return []
     const fallback = resolveMediaDelegate(slot, settings, controller.draftSource, models)
-    const options: SelectOption[] = [{ value: 'default', label: '跟随设置默认', description: displayName(fallback, '未配置可用默认') }]
+    const options: SelectOption[] = [{ value: 'default', label: t('models.mediaDelegate.followDefault'), description: displayName(fallback, t('models.mediaDelegate.noDefault')) }]
     if (selection.kind === 'explicit') {
       const lookup = resolveExplicitMediaDelegate(slot, selection.connectionId, { models, loaded })
       if (!lookup.model) {
-        const reason = lookup.reason === 'disabled' ? '已停用' : lookup.reason === 'credential' ? '密钥需更新'
-          : lookup.reason === 'wrong-slot' ? '用途已变更' : '已不可用'
-        const name = displayName(lookup.matched, '原已选连接')
-        options.push({ value: `connection:${selection.connectionId}`, label: `${name}（${reason}）`, disabled: true, tone: 'danger' })
+        const reason = lookup.reason === 'disabled' ? t('models.mediaDelegate.reason.disabled')
+          : lookup.reason === 'credential' ? t('models.mediaDelegate.reason.credential')
+            : lookup.reason === 'wrong-slot' ? t('models.mediaDelegate.reason.wrongSlot')
+              : t('models.mediaDelegate.reason.unavailable')
+        const name = displayName(lookup.matched, t('models.mediaDelegate.originalSelection'))
+        options.push({ value: `connection:${selection.connectionId}`, label: t('models.mediaDelegate.unavailableLabel', { name, reason }), disabled: true, tone: 'danger' })
       }
     }
     for (const model of candidates) {
@@ -43,11 +50,11 @@ export function SessionMediaDelegateSettings({ controller }: { controller: Sessi
       const description = slot === 'video'
         ? videoOperationSummary((model.mediaConfig as VideoMediaConfig | undefined)?.operation).short
         : compactProviderName(model)
-      options.push({ value: `connection:${model.id}`, label: name, description, detail: <ModelDetails model={model} />, detailLabel: `${name}详情` })
+      options.push({ value: `connection:${model.id}`, label: name, description, detail: <ModelDetails model={model} />, detailLabel: t('models.mediaDelegate.detailAria', { name }) })
     }
-    options.push({ value: 'off', label: '本轮不使用' })
+    options.push({ value: 'off', label: t('models.mediaDelegate.off') })
     return [<SettingsRow key={slot} label={label}>
-      <Select className="sg__select-field" ariaLabel={`${label} · 对话委派`} width={280}
+      <Select className="sg__select-field" ariaLabel={t('models.mediaDelegate.selectAria', { label })} width={280}
         disabled={!controller.ready || loading || Boolean(error)}
         value={selection.kind === 'explicit' ? `connection:${selection.connectionId}` : selection.kind}
         options={options} onChange={value => {
@@ -60,8 +67,8 @@ export function SessionMediaDelegateSettings({ controller }: { controller: Sessi
     </SettingsRow>]
   })
   if (!rows.length) return null
-  return <SettingsGroup className="models-delegate-group" title="当前会话 · 对话委派" ariaLabel="当前会话 · 对话委派"
-    footer="仅影响当前会话通过对话调用的媒体生成，不改变主模型、直接生成或全局默认。">
+  return <SettingsGroup className="models-delegate-group" title={t('models.mediaDelegate.groupTitle')} ariaLabel={t('models.mediaDelegate.groupTitle')}
+    footer={t('models.mediaDelegate.groupFooter')}>
     {rows}
   </SettingsGroup>
 }

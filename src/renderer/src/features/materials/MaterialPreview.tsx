@@ -1,4 +1,5 @@
 import { errorSummary } from '@renderer/core/errors/localized-error'
+import { useT } from '@renderer/core/i18n'
 import { ErrorText } from '@renderer/ui/ErrorText'
 import { useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
 import type { MaterialMedia } from '@shared/project-material-contract'
@@ -51,6 +52,7 @@ function usePreviewUrl({ scope, target, media, blob }: PreviewProps, enabled: bo
   return state?.request === request ? state : undefined
 }
 export function MaterialThumbnail({ alt = '', className = 'material-thumb', ...props }: PreviewProps & { alt?: string; className?: string }): JSX.Element {
+  const t = useT()
   const ref = useRef<HTMLSpanElement>(null), [visible, setVisible] = useState(false)
   useEffect(() => {
     if (!ref.current) return
@@ -59,43 +61,48 @@ export function MaterialThumbnail({ alt = '', className = 'material-thumb', ...p
     return () => observer.disconnect()
   }, [])
   const preview = usePreviewUrl(props, visible, true)
-  return <span ref={ref} className={className} title={preview?.error ? errorSummary(preview.error, '缩略图加载失败') : undefined}>
+  return <span ref={ref} className={className} title={preview?.error ? errorSummary(preview.error, t('materials.preview.thumbnailFailed')) : undefined}>
     {preview?.url ? <img src={preview.url} alt={alt} draggable={false} /> : <Icon name="image" size={18} aria-hidden="true" />}
   </span>
 }
 export function MaterialStageImage({ alt, className = 'material-stage__img', miniature = false, ...props }: PreviewProps & { alt?: string; className?: string; miniature?: boolean }): JSX.Element {
+  const t = useT()
   const preview = usePreviewUrl(props, true, miniature)
   if (preview?.url) return <img className={className} src={preview.url} alt={alt ?? (props.media.label || props.media.name)} draggable={false} />
   return <span className="material-stage__placeholder" role={preview?.error ? 'alert' : 'status'}>
     <Icon name="image" size={24} aria-hidden="true" />
-    <span>{preview?.error ? <ErrorText message={preview.error} /> : '正在加载图片…'}</span>
+    <span>{preview?.error ? <ErrorText message={preview.error} /> : t('materials.preview.loadingImage')}</span>
   </span>
 }
 export function MaterialVoice(props: PreviewProps): JSX.Element {
+  const t = useT()
   const [play, setPlay] = useState(false)
   const preview = usePreviewUrl(props, play, false)
   return <div className="material-voice"><span>{props.media.name}</span>
-    {preview?.url ? <audio controls preload="metadata" src={preview.url} aria-label="参考音频试听" /> : <button type="button" className="btn btn--sm" disabled={play && !preview?.error} onClick={() => setPlay(value => !value)}>{!play ? '试听音频' : preview?.error ? '关闭试听' : '正在读取音频…'}</button>}
+    {preview?.url ? <audio controls preload="metadata" src={preview.url} aria-label={t('materials.preview.voiceAria')} /> : <button type="button" className="btn btn--sm" disabled={play && !preview?.error} onClick={() => setPlay(value => !value)}>{!play ? t('materials.preview.playAudio') : preview?.error ? t('materials.preview.closeAudio') : t('materials.preview.loadingAudio')}</button>}
     {preview?.error && <p className="material-error" role="alert"><ErrorText message={preview.error} /></p>}
   </div>
 }
 export function MaterialImagePreview(props: PreviewProps): JSX.Element {
+  const t = useT()
   const preview = usePreviewUrl(props, true, false)
   return preview?.url ? <img className="material-full-image" src={preview.url} alt={props.media.label || props.media.name} /> :
-    <p role={preview?.error ? 'alert' : 'status'}>{preview?.error ? <ErrorText message={preview.error} /> : '正在读取所选参考图…'}</p>
+    <p role={preview?.error ? 'alert' : 'status'}>{preview?.error ? <ErrorText message={preview.error} /> : t('materials.preview.loadingReference')}</p>
 }
 export function OriginPrompt({ media }: { media: MaterialMedia }): JSX.Element | null {
-  return media.origin ? <details className="material-origin"><summary>查看生成提示词</summary>
-    <p>{media.origin.prompt || '这张图没有保存可核对的生成提示词。'}</p></details> : null
+  const t = useT()
+  return media.origin ? <details className="material-origin"><summary>{t('materials.preview.viewPrompt')}</summary>
+    <p>{media.origin.prompt || t('materials.preview.noPrompt')}</p></details> : null
 }
 
 function AlternateImageTile({ scope, target, media, blob, index, editable, disabled, onPromote, onRemove }: PreviewProps & {
   index: number; editable?: boolean; disabled?: boolean; onPromote: () => void; onRemove?: () => void
 }): JSX.Element {
+  const t = useT()
   const caption = media.label || media.name
   const { triggerProps, tooltip } = useHoverDetail<HTMLDivElement>({
     enabled: !disabled,
-    label: `备用图 ${index + 1} 预览`,
+    label: t('materials.preview.altPreviewLabel', { index: index + 1 }),
     placement: 'side',
     sideAnchor: '.material-subject-stage',
     openDelay: 180,
@@ -107,7 +114,7 @@ function AlternateImageTile({ scope, target, media, blob, index, editable, disab
         </div>
         <div className="material-alt-hover__foot">
           <span className="material-alt-hover__name" title={caption}>{caption}</span>
-          <button type="button" className="btn btn--sm btn--primary" disabled={disabled} onClick={onPromote}>设为主图</button>
+          <button type="button" className="btn btn--sm btn--primary" disabled={disabled} onClick={onPromote}>{t('materials.preview.setAsPrimary')}</button>
         </div>
       </div>
     )
@@ -118,8 +125,8 @@ function AlternateImageTile({ scope, target, media, blob, index, editable, disab
         type="button"
         className="material-alt-tile__btn"
         disabled={disabled}
-        aria-label={`将备用图 ${index + 1} 设为主图：${caption}`}
-        title={`点击设为主图：${caption}`}
+        aria-label={t('materials.preview.promoteAltAria', { index: index + 1, name: caption })}
+        title={t('materials.preview.promoteAltTitle', { name: caption })}
         onClick={onPromote}
       >
         <MaterialThumbnail scope={scope} target={target} media={media} blob={blob} className="material-alt-tile__thumb" />
@@ -129,8 +136,8 @@ function AlternateImageTile({ scope, target, media, blob, index, editable, disab
           type="button"
           className="material-tile-remove"
           disabled={disabled}
-          aria-label={`移除备用图 ${index + 1}`}
-          title="移除此备用图"
+          aria-label={t('materials.preview.removeAltAria', { index: index + 1 })}
+          title={t('materials.preview.removeAltTitle')}
           onClick={event => { event.stopPropagation(); onRemove() }}
         >
           <Icon name="close" size={11} />
@@ -154,6 +161,7 @@ export function MaterialSubjectGallery({ scope, target, images, primaryId, pendi
   onRemove?: (id: string) => void
   onPreview?: (media: MaterialMedia) => void
 }): JSX.Element | null {
+  const t = useT()
   const primary = images.find(image => image.id === primaryId) ?? images[0]
   if (!primary) return null
   const alternates = images.filter(image => image.id !== primary.id)
@@ -165,7 +173,7 @@ export function MaterialSubjectGallery({ scope, target, images, primaryId, pendi
           <button
             type="button"
             className="material-primary-box__preview"
-            aria-label={`查看主图：${primary.label || primary.name}`}
+            aria-label={t('materials.preview.viewPrimaryAria', { name: primary.label || primary.name })}
             onClick={() => onPreview(primary)}
           >
             <MaterialStageImage scope={scope} target={target} media={primary} blob={pendingBlobs?.get(primary.id)} />
@@ -175,14 +183,14 @@ export function MaterialSubjectGallery({ scope, target, images, primaryId, pendi
             <MaterialStageImage scope={scope} target={target} media={primary} blob={pendingBlobs?.get(primary.id)} />
           </div>
         )}
-        <span className="material-primary-badge">主图</span>
+        <span className="material-primary-badge">{t('materials.common.primaryImage')}</span>
         {editable && onRemove && (
           <button
             type="button"
             className="material-tile-remove material-tile-remove--primary"
             disabled={disabled}
-            aria-label="移除主图"
-            title="移除主图"
+            aria-label={t('materials.preview.removePrimary')}
+            title={t('materials.preview.removePrimary')}
             onClick={() => onRemove(primary.id)}
           >
             <Icon name="close" size={12} />
@@ -190,7 +198,7 @@ export function MaterialSubjectGallery({ scope, target, images, primaryId, pendi
         )}
       </div>
       {showRail && (
-        <div className="material-alt-rail" aria-label="备用参考图">
+        <div className="material-alt-rail" aria-label={t('materials.preview.altRailAria')}>
           {alternates.map((image, index) => (
             <AlternateImageTile
               key={image.id}

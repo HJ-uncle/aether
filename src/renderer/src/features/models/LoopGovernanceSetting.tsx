@@ -1,17 +1,20 @@
 import type { JSX } from 'react'
+import { useT } from '@renderer/core/i18n'
 import { InlineNotice } from '@renderer/ui/InlineNotice'
 import { Select } from '@renderer/ui/Select'
 import { SettingsContent, SettingsGroup, SettingsRow } from '../settings/SettingsGroup'
 import type { ExecutionField } from './useAgentExecutionSettings'
 
-const modes = [
-  { value: 'observe', label: '不干预', description: '仅检测重复操作，不额外提醒或干预。' },
-  { value: 'advisory', label: '自动提醒换思路（默认）', description: '反复尝试没有进展时，提醒 AI 换一种方法。' },
-  { value: 'enforce', label: '自动限制重复操作', description: '提醒后仍无进展时，限制重复操作，必要时停止探索。' }
-]
 const defaultMode = 'advisory'
+const MODE_VALUES = ['observe', 'advisory', 'enforce'] as const
 
 export function LoopGovernanceSetting({ field, remote, embedded = false }: { field: ExecutionField; remote: boolean; embedded?: boolean }): JSX.Element {
+  const t = useT()
+  const modes = MODE_VALUES.map(value => ({
+    value,
+    label: t(`models.loop.mode.${value}.label`),
+    description: t(`models.loop.mode.${value}.desc`)
+  }))
   const { settings, ready, loading, error, canManage, refresh } = field
   const mode = modes.find(option => option.value === settings?.GOVERNANCE_MODE)
   const managed = remote || settings?.managedKeys?.includes('GOVERNANCE_MODE') || !canManage
@@ -20,28 +23,30 @@ export function LoopGovernanceSetting({ field, remote, embedded = false }: { fie
     if (disabled || mode?.value === value || !modes.some(option => option.value === value)) return
     void refresh({ GOVERNANCE_MODE: value })
   }
-  const description = !ready ? '引擎就绪后可调整。' : !settings ? (error ? '无法确认当前设置。' : '正在读取当前引擎设置…')
-    : !mode ? '当前引擎尚不支持调整，请先更新引擎。'
-      : mode.description + (remote ? ' 远端设置仅支持读取。' : managed ? ' 此设置由服务管理员管理。' : '')
+  const description = !ready ? t('models.loop.desc.notReady') : !settings ? (error ? t('models.loop.desc.error') : t('models.loop.desc.loading'))
+    : !mode ? t('models.loop.desc.unsupported')
+      : remote ? t('models.loop.desc.remoteReadOnly', { desc: mode.description })
+        : managed ? t('models.loop.desc.managed', { desc: mode.description })
+          : mode.description
   const rows = (
     <>
-      <SettingsRow label="防死循环保护" description={description}>
-        <Select title="防死循环保护" className="sg__select-field" width={210}
+      <SettingsRow label={t('models.loop.label')} description={description}>
+        <Select title={t('models.loop.label')} className="sg__select-field" width={210}
           disabled={disabled} value={mode?.value ?? ''} onChange={save}
-          options={mode ? modes : [{ value: '', label: loading ? '读取中…' : '暂不可用' }]} />
+          options={mode ? modes : [{ value: '', label: loading ? t('models.loop.loadingOption') : t('models.loop.unavailableOption') }]} />
         <button type="button" className="btn btn--sm" disabled={disabled || mode?.value === defaultMode}
-          onClick={() => save(defaultMode)}>恢复默认</button>
+          onClick={() => save(defaultMode)}>{t('models.loop.resetDefault')}</button>
       </SettingsRow>
       {error && <SettingsContent>
         <InlineNotice tone="error" onDismiss={settings ? field.dismiss : undefined} actions={
-          <button type="button" className="btn btn--sm" disabled={!ready || loading} onClick={() => void refresh()}>重新读取执行设置</button>
+          <button type="button" className="btn btn--sm" disabled={!ready || loading} onClick={() => void refresh()}>{t('models.loop.retry')}</button>
         }>{error}</InlineNotice>
       </SettingsContent>}
     </>
   )
   if (embedded) return rows
   return (
-    <SettingsGroup title="Agent 执行" footer={mode ? '适用于当前引擎的所有会话。从下一次任务生效，不影响正在运行的任务或基础保护。' : undefined}>
+    <SettingsGroup title={t('models.loop.groupTitle')} footer={mode ? t('models.loop.groupFooter') : undefined}>
       {rows}
     </SettingsGroup>
   )

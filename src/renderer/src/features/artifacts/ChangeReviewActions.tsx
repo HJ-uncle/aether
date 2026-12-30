@@ -3,6 +3,7 @@ import { ErrorText } from '@renderer/ui/ErrorText'
 import type { EngineFileChange, EngineRequestInput } from '@shared/ipc'
 import { useApp } from '@renderer/core/app-context'
 import { toast } from '@renderer/core/toast'
+import { useT } from '@renderer/core/i18n'
 import { requestOrThrow } from '@renderer/core/engine/client'
 import { changeIdsOf, keepChanges } from '@renderer/core/engine/change-actions'
 import { revertChanges } from '@renderer/core/engine/change-revert'
@@ -46,6 +47,7 @@ export function ChangeReviewActions(props: ChangeReviewActionsProps): JSX.Elemen
 }
 
 function ScopedSessionChangeReviewActions({ sessionId, workspacePath, changes, streaming, disabled = false, refreshing = false, onChanged, mode = 'batch', presentation = 'buttons', compact = false, iconOnly = false, showBlockedHint = true, revertActionLabel, source }: ChangeReviewActionsProps & { source: number }): JSX.Element | null {
+  const t = useT()
   const { ready } = useApp()
   const scope = `${source}:${sessionId}`
   const locked = useSyncExternalStore(subscribeLocks, () => locks.has(scope))
@@ -60,11 +62,11 @@ function ScopedSessionChangeReviewActions({ sessionId, workspacePath, changes, s
   const pendingCount = changeIdsOf(keepTargets).length
   const canAct = ready && !streaming && !disabled && !refreshing && !locked
   const refreshingOnly = refreshing && ready && !streaming && !disabled && !locked
-  const blockedReason = !ready ? '引擎尚未就绪，请连接后重新确认文件改动'
-    : streaming ? '任务正在运行，请结束后重新确认文件改动'
-      : locked ? '正在确认或处理文件改动'
-        : disabled ? '文件改动暂不可确认，请等待数据就绪或处理错误后重试'
-          : refreshing ? '文件改动正在刷新，请刷新完成后重新确认' : undefined
+  const blockedReason = !ready ? t('artifacts.review.blockedNotReady')
+    : streaming ? t('artifacts.review.blockedStreaming')
+      : locked ? t('artifacts.review.blockedLocked')
+        : disabled ? t('artifacts.review.blockedDisabled')
+          : refreshing ? t('artifacts.review.blockedRefreshing') : undefined
   const isCurrent = (): boolean => mounted.current && current.current.sessionId === sessionId && source === getEngineSource()
   const act = async (action: SessionChangeReviewAction): Promise<void> => {
     if (!isCurrent() || !current.current.ready || current.current.streaming || current.current.disabled || current.current.refreshing || locks.has(scope)) return
@@ -81,25 +83,25 @@ function ScopedSessionChangeReviewActions({ sessionId, workspacePath, changes, s
     let attempted = false
     const assertCurrent = (): void => {
       assertEngineSource(source)
-      if (!isCurrent()) throw new Error('当前任务已变化，未继续操作原任务改动')
-      if (!current.current.ready) throw new Error('引擎尚未就绪，请连接后重新确认文件改动')
-      if (current.current.streaming) throw new Error('任务正在运行，请结束后重新确认文件改动')
-      if (current.current.disabled) throw new Error('文件改动暂不可确认，请等待数据就绪或处理错误后重试')
-      if (current.current.refreshing) throw new Error('文件改动正在刷新，请刷新完成后重新确认')
+      if (!isCurrent()) throw new Error(t('artifacts.review.taskChanged'))
+      if (!current.current.ready) throw new Error(t('artifacts.review.blockedNotReady'))
+      if (current.current.streaming) throw new Error(t('artifacts.review.blockedStreaming'))
+      if (current.current.disabled) throw new Error(t('artifacts.review.blockedDisabled'))
+      if (current.current.refreshing) throw new Error(t('artifacts.review.blockedRefreshing'))
       const latest = sessionChangeReviewTargets(sessionId, current.current.changes, action, mode)
-      if (sessionChangeReviewIdentity(latest) !== identity) throw new Error('文件改动列表已更新，请重新检查后确认')
+      if (sessionChangeReviewIdentity(latest) !== identity) throw new Error(t('artifacts.review.listUpdated'))
     }
     try {
       const paths = [...new Set(targets.map(change => change.displayPath || change.path))]
-      const describedPaths = paths.slice(0, 12).join('\n') + (paths.length > 12 ? `\n另有 ${paths.length - 12} 个文件，详见当前改动列表。` : '')
+      const describedPaths = paths.slice(0, 12).join('\n') + (paths.length > 12 ? t('artifacts.review.moreFilesSuffix', { count: paths.length - 12 }) : '')
       const pathDetails = mode === 'turn' ? '' : `${describedPaths}\n\n`
       const explicit = targets.some(change => change.requiresExplicitRevert)
       const confirmed = await confirmDialog({
-        title: mode === 'turn' ? '撤回本轮成果' : action === 'keep' ? mode === 'single' ? '保留文件改动' : '保留待确认改动' : mode === 'single' ? '撤回文件改动' : '撤回待确认改动',
-        body: `${mode === 'turn' ? '仅撤回本轮生成的文件改动（含已保留的改动）。\n' : ''}${action === 'keep' ? '保留' : '撤回'}以下 ${paths.length} 个文件的 ${ids.length} 处改动？\n\n${pathDetails}${action === 'keep'
-          ? '文件内容不变，这些记录将从待确认列表移除。'
-          : `${mode === 'turn' ? '本轮新增的文件将删除，修改或删除的文件将恢复到本轮之前。' : '文件将恢复到修改前的状态，新增的文件将删除。'}后来又被修改或无法恢复的文件将保持不变，并列出原因。对话历史保持不变。`}${action === 'revert' && explicit ? '\n这些记录包含命令运行前后的文件比较，可能包含同期手动编辑，请确认也需要撤回。' : ''}`,
-        confirmText: mode === 'turn' ? '确认撤回' : action === 'keep' ? '保留' : '撤回',
+        title: mode === 'turn' ? t('artifacts.review.revertTurnTitle') : action === 'keep' ? mode === 'single' ? t('artifacts.review.keepSingleTitle') : t('artifacts.review.keepPendingTitle') : mode === 'single' ? t('artifacts.review.revertSingleTitle') : t('artifacts.review.revertPendingTitle'),
+        body: `${mode === 'turn' ? t('artifacts.review.confirmTurnPrefix') : ''}${action === 'keep' ? t('artifacts.review.confirmKeepQuestion', { fileCount: paths.length, changeCount: ids.length }) : t('artifacts.review.confirmRevertQuestion', { fileCount: paths.length, changeCount: ids.length })}\n\n${pathDetails}${action === 'keep'
+          ? t('artifacts.review.confirmKeepDetail')
+          : mode === 'turn' ? t('artifacts.review.confirmRevertTurnDetail') : t('artifacts.review.confirmRevertDetail')}${action === 'revert' && explicit ? t('artifacts.review.confirmExplicitRevertWarning') : ''}`,
+        confirmText: mode === 'turn' ? t('artifacts.review.confirmRevertTurn') : action === 'keep' ? t('artifacts.review.keepShort') : t('artifacts.review.revertShort'),
         danger: action === 'revert'
       })
       if (!confirmed) return
@@ -117,7 +119,7 @@ function ScopedSessionChangeReviewActions({ sessionId, workspacePath, changes, s
       }
       if (action === 'keep') {
         await keepChanges(request, sessionId, targets)
-        if (isCurrent()) toast.success(`已保留 ${ids.length} 处改动`)
+        if (isCurrent()) toast.success(t('artifacts.review.keptToast', { count: ids.length }))
       } else {
         await revertChanges(request, { sessionId, ids, scope: mode === 'batch' ? 'pending' : 'all' })
       }
@@ -136,27 +138,27 @@ function ScopedSessionChangeReviewActions({ sessionId, workspacePath, changes, s
     }
   }
   if (!keepTargets.length && !revertTargets.length && !error) return null
-  const keepLabel = mode === 'single' ? '保留此改动' : '保留待确认改动'
-  const revertLabel = revertActionLabel ?? (mode === 'turn' ? '撤回本轮成果' : mode === 'single' ? '撤回此改动' : '撤回待确认改动')
+  const keepLabel = mode === 'single' ? t('artifacts.review.keepThis') : t('artifacts.review.keepPendingTitle')
+  const revertLabel = revertActionLabel ?? (mode === 'turn' ? t('artifacts.review.revertTurnTitle') : mode === 'single' ? t('artifacts.review.revertThis') : t('artifacts.review.revertPendingTitle'))
   return <div className={`work-change-review work-change-review--${mode}`}>
-    <div className={`work-change-review__actions${refreshingOnly ? ' is-refreshing' : ''}`} role="group" aria-label={mode === 'turn' ? '本轮成果操作' : mode === 'single' ? '此文件改动操作' : '待确认改动操作'} aria-busy={working !== null || refreshing} aria-description={blockedReason} title={blockedReason}>
-      {mode === 'batch' && pendingCount > 0 ? <span className="work-change-review__count" title={`${pendingCount} 条修改待确认`} aria-label={`${pendingCount} 条修改待确认`}>{compact ? `${pendingCount} 待确认` : `${pendingCount} 条修改待确认`}</span> : null}
-      {presentation === 'menu' ? (keepTargets.length || revertTargets.length ? <ActionMenu label="批量改动操作" disabled={!canAct} className="work-change-review__menu"
+    <div className={`work-change-review__actions${refreshingOnly ? ' is-refreshing' : ''}`} role="group" aria-label={mode === 'turn' ? t('artifacts.review.turnActionsAria') : mode === 'single' ? t('artifacts.review.singleActionsAria') : t('artifacts.review.pendingActionsAria')} aria-busy={working !== null || refreshing} aria-description={blockedReason} title={blockedReason}>
+      {mode === 'batch' && pendingCount > 0 ? <span className="work-change-review__count" title={t('artifacts.review.pendingCountFull', { count: pendingCount })} aria-label={t('artifacts.review.pendingCountFull', { count: pendingCount })}>{compact ? t('artifacts.review.pendingCountCompact', { count: pendingCount }) : t('artifacts.review.pendingCountFull', { count: pendingCount })}</span> : null}
+      {presentation === 'menu' ? (keepTargets.length || revertTargets.length ? <ActionMenu label={t('artifacts.review.batchMenuAria')} disabled={!canAct} className="work-change-review__menu"
         panelClassName="work-change-review__menu-panel"
-        icon={<><span>批量操作</span><Icon name="chevron" size={13} /></>}
+        icon={<><span>{t('artifacts.review.batchActions')}</span><Icon name="chevron" size={13} /></>}
         items={[
           ...(keepTargets.length ? [{ id: 'keep', label: keepLabel, icon: 'check' as const, onSelect: () => void act('keep') }] : []),
           ...(revertTargets.length ? [{ id: 'revert', label: revertLabel, icon: 'undo' as const, danger: true, onSelect: () => void act('revert') }] : [])
         ]} /> : null) : <>
       {keepTargets.length ? <button type="button" className={iconOnly ? 'work-change-review__icon work-change-review__icon--keep' : undefined} aria-label={keepLabel} title={blockedReason ?? keepLabel} disabled={!canAct} onClick={() => void act('keep')}>
-        {working === 'keep' ? <Spinner size={iconOnly ? 15 : 13} /> : <Icon name="check" size={iconOnly ? 15 : 13} />}{iconOnly ? null : compact ? '保留' : keepLabel}
+        {working === 'keep' ? <Spinner size={iconOnly ? 15 : 13} /> : <Icon name="check" size={iconOnly ? 15 : 13} />}{iconOnly ? null : compact ? t('artifacts.review.keepShort') : keepLabel}
       </button> : null}
       {revertTargets.length ? <button type="button" className={iconOnly ? 'work-change-review__icon work-change-review__icon--revert' : undefined} aria-label={revertLabel} title={blockedReason ?? revertLabel} disabled={!canAct} onClick={() => void act('revert')}>
-        {working === 'revert' ? <Spinner size={iconOnly ? 15 : 13} /> : <Icon name="undo" size={iconOnly ? 15 : 13} />}{iconOnly ? null : mode === 'turn' && working === 'revert' ? '处理中' : compact ? '撤回' : revertLabel}
+        {working === 'revert' ? <Spinner size={iconOnly ? 15 : 13} /> : <Icon name="undo" size={iconOnly ? 15 : 13} />}{iconOnly ? null : mode === 'turn' && working === 'revert' ? t('artifacts.review.working') : compact ? t('artifacts.review.revertShort') : revertLabel}
       </button> : null}
       </>}
-      {showBlockedHint && mode !== 'turn' && streaming && (keepTargets.length || revertTargets.length) ? <span className="work-change-review__hint">任务结束后可确认</span> : null}
+      {showBlockedHint && mode !== 'turn' && streaming && (keepTargets.length || revertTargets.length) ? <span className="work-change-review__hint">{t('artifacts.review.streamingHint')}</span> : null}
     </div>
-    {error ? <div className="work-change-review__error" role="alert"><ErrorText message={error} fallback="未能处理文件改动，请核对后重试。" /><DismissButton onDismiss={() => setError('')} /></div> : null}
+    {error ? <div className="work-change-review__error" role="alert"><ErrorText message={error} fallback={t('artifacts.review.errorFallback')} /><DismissButton onDismiss={() => setError('')} /></div> : null}
   </div>
 }

@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import { publishGitActivity, type GitActivitySnapshot } from '@renderer/core/git/git-activity'
 import { changeCountOf, totalAdditionsOf, totalDeletionsOf, type GitStoreState } from '@renderer/core/git/git-store'
 import { isSharedGitWorkspace, normalizeGitWorkspaceKey } from '@renderer/core/git/work-repository-selection'
+import { formatInteger, t, useI18n } from '@renderer/core/i18n'
 
 const activeOwners = new Map<string, Set<symbol>>()
 
@@ -38,12 +39,12 @@ export function buildGitActivitySnapshot(
   const additions = totalAdditionsOf(git as GitStoreState)
   const deletions = totalDeletionsOf(git as GitStoreState)
   const label = changes > 0
-    ? `Git · ${changes} 个变更`
-    : repository?.label || git.operation || (git.committing ? '提交更改' : '刷新仓库状态')
-  const detail = git.branch ? `当前分支 ${git.branch}` : selectedCwd
+    ? t('git.activity.changesLabel', { count: changes })
+    : repository?.label || git.operation || (git.committing ? t('git.activity.committing') : t('git.activity.refreshing'))
+  const detail = git.branch ? t('git.activity.currentBranch', { branch: git.branch }) : selectedCwd
   const statusLabel = changes > 0
-    ? `+${additions.toLocaleString()}  -${deletions.toLocaleString()}`
-    : '进行中'
+    ? `+${formatInteger(additions)}  -${formatInteger(deletions)}`
+    : t('git.activity.inProgress')
   return { label, detail, statusLabel, busy }
 }
 
@@ -63,6 +64,7 @@ export function usePublishGitActivity({
   selectedCwd: string
   git: Pick<GitStoreState, 'files' | 'loading' | 'committing' | 'operation' | 'incomingLoading' | 'logLoading' | 'timelineLoading' | 'repositoryOperation' | 'branch'>
 }): void {
+  const { locale } = useI18n()
   const ownerRef = useRef<symbol | null>(null)
   if (!ownerRef.current) ownerRef.current = Symbol('git-activity-owner')
   const sessionIdRef = useRef(sessionId)
@@ -107,6 +109,7 @@ export function usePublishGitActivity({
     git.logLoading,
     git.timelineLoading,
     git.repositoryOperation,
-    git.branch
+    git.branch,
+    locale
   ])
 }

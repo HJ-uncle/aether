@@ -1,5 +1,6 @@
 import type { SubagentResultPage, SubagentRun } from '@shared/subagent'
 
+import { t } from '../i18n'
 const encoder = new TextEncoder()
 const hashPattern = /^[a-f0-9]{64}$/
 
@@ -13,9 +14,9 @@ export function subagentResultPresentation(run: SubagentRun, text = run.resultSu
   const partial = run.resultKind === 'partial' || (!run.resultSummary && Boolean(run.partialOutput))
   const complete = referenced && run.resultTruncated === false && !truncated
   return { bytes, referenced, truncated, partial, complete,
-    label: partial ? '部分结果' : truncated ? '结果预览' : '返回结果',
-    notice: truncated ? referenced ? '当前仅显示结果预览，完整内容已单独保存。' : '当前仅显示结果预览，此记录未提供完整结果引用。'
-      : !complete && text ? '此记录未保存结果完整性信息。' : '' }
+    label: partial ? t('core.subagentResult.partial') : truncated ? t('core.subagentResult.preview') : t('core.subagentResult.final'),
+    notice: truncated ? referenced ? t('core.subagentResult.noticeTruncatedReferenced') : t('core.subagentResult.noticeTruncatedUnreferenced')
+      : !complete && text ? t('core.subagentResult.noticeUnverified') : '' }
 }
 
 /** Reject changed identity, malformed byte cursors and unbounded server pages. */
@@ -33,7 +34,7 @@ export function parseSubagentResultPage(value: unknown, expected: {
     || bytes > expected.limitBytes || expected.offset + bytes > expected.totalBytes || typeof page.hasMore !== 'boolean'
     || (page.hasMore && (bytes === 0 || page.nextOffset !== expected.offset + bytes || page.nextOffset === page.totalBytes))
     || (!page.hasMore && (expected.offset + bytes !== expected.totalBytes || page.nextOffset !== undefined))) {
-    throw new Error('子代理结果分页协议无效，未使用不完整或不属于此任务的内容')
+    throw new Error(t('core.subagentResult.invalidPage'))
   }
   return page as unknown as SubagentResultPage
 }

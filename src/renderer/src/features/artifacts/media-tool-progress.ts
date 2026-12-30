@@ -1,4 +1,5 @@
 import type { ToolActivity } from '@renderer/core/engine/useChat'
+import { t } from '@renderer/core/i18n'
 
 export type MediaToolKind = 'video' | 'audio'
 export type MediaToolSubtype = 'video' | 'tts' | 'music'
@@ -55,17 +56,17 @@ function mapToolState(state: ToolActivity['state']): MediaToolProgressState {
 export function mediaToolStateLabel(state: MediaToolProgressState): string {
   switch (state) {
     case 'succeeded':
-      return '已完成'
+      return t('artifacts.media.state.succeeded')
     case 'running':
-      return '生成中'
+      return t('artifacts.media.state.running')
     case 'failed':
-      return '失败'
+      return t('artifacts.media.state.failed')
     case 'cancelled':
-      return '已取消'
+      return t('artifacts.media.state.cancelled')
     case 'interrupted':
-      return '已中断'
+      return t('artifacts.media.state.interrupted')
     case 'unknown':
-      return '待确认'
+      return t('artifacts.media.state.unknown')
   }
 }
 
@@ -166,7 +167,7 @@ export function extractMediaToolProgress(tools: readonly ToolActivity[]): {
         kind: 'video',
         subtype: 'video',
         state,
-        prompt: readString(args, 'prompt') ?? (usesReferenceImage ? '基于参考图生成视频' : '正在准备视频画面描述…'),
+        prompt: readString(args, 'prompt') ?? (usesReferenceImage ? t('artifacts.media.defaultVideoRefPrompt') : t('artifacts.media.preparingVideoPrompt')),
         duration,
         aspectRatio: parsedAspect?.ratio,
         aspectLabel: parsedAspect?.label,
@@ -187,7 +188,7 @@ export function extractMediaToolProgress(tools: readonly ToolActivity[]): {
         kind: 'audio',
         subtype: 'tts',
         state,
-        prompt: readString(args, 'text') ?? '正在准备配音文本…',
+        prompt: readString(args, 'text') ?? t('artifacts.media.preparingTtsPrompt'),
         voiceId: readString(args, 'voiceId', 'voice_id'),
         languageCode: readString(args, 'languageCode', 'language_code'),
         speed: readNumber(args, 'speed'),
@@ -205,7 +206,7 @@ export function extractMediaToolProgress(tools: readonly ToolActivity[]): {
       kind: 'audio',
       subtype: 'music',
       state,
-      prompt: readString(args, 'prompt') ?? '正在准备音乐描述…',
+      prompt: readString(args, 'prompt') ?? t('artifacts.media.preparingMusicPrompt'),
       duration: normalizeDurationLabel(readString(args, 'duration')),
       outputFormat: readString(args, 'outputFormat', 'output_format')?.toUpperCase(),
       startedAt: tool.startedAt,
@@ -238,5 +239,5 @@ export function formatAudioMetaTag(item: MediaToolProgressItem): string {
   }
   const speedText = item.speed && item.speed !== 1 ? `${item.speed}×` : undefined
   const lang = item.languageCode ? item.languageCode.toUpperCase() : undefined
-  return [item.voiceId ? `音色 ${item.voiceId}` : '默认音色', lang, speedText].filter(Boolean).join(' · ')
+  return [item.voiceId ? t('artifacts.media.voiceNamed', { voiceId: item.voiceId }) : t('artifacts.media.defaultVoice'), lang, speedText].filter(Boolean).join(' · ')
 }

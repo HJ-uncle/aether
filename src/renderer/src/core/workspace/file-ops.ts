@@ -32,12 +32,13 @@ import {
  * 刻意不允许带路径分隔符：允许 "a/b" 会悄悄多建一层目录，
  * 用户输入出错时很难意识到自己建在了哪里。要分层就分两次建。
  */
+import { t } from '../i18n'
 export function validateEntryName(name: string): string | null {
-  if (!name) return '名称不能为空'
-  if (/[\\/]/.test(name)) return '名称不能包含路径分隔符（/ 或 \\）'
-  if (name === '.' || name === '..') return '名称不合法'
+  if (!name) return t('core.fileOps.emptyName')
+  if (/[\\/]/.test(name)) return t('core.fileOps.separatorInName')
+  if (name === '.' || name === '..') return t('core.fileOps.invalidName')
   // Windows 保留字符：这些名字在 Windows 上根本无法创建
-  if (/[<>:"|?*]/.test(name)) return '名称不能包含 < > : " | ? * 这些字符'
+  if (/[<>:"|?*]/.test(name)) return t('core.fileOps.illegalChars')
   return null
 }
 
@@ -215,14 +216,14 @@ export async function createFileIn(dirPath: string, name: string): Promise<void>
 
   // 撤销"新建"用回收站而不是直接 unlink：新建的文件可能已经被写了内容并保存，
   // 永久删除会真的丢数据
-  pushUndo({ label: `新建 ${name}`, revert: () => removeEntry(target, dirPath) })
+  pushUndo({ label: t('core.fileOps.undoCreate', { name }), revert: () => removeEntry(target, dirPath) })
 }
 
 export async function createFolderIn(dirPath: string, name: string): Promise<void> {
   const target = paths.join(dirPath, name)
   await createFolder(target)
   await refreshDirectory(dirPath)
-  pushUndo({ label: `新建 ${name}`, revert: () => removeEntry(target, dirPath) })
+  pushUndo({ label: t('core.fileOps.undoCreate', { name }), revert: () => removeEntry(target, dirPath) })
 }
 
 /**
@@ -243,7 +244,7 @@ export async function renameEntry(targetPath: string, nextName: string): Promise
   syncDocumentsAfterRename(targetPath, actualDest)
 
   pushUndo({
-    label: `重命名 ${paths.basename(targetPath)}`,
+    label: t('core.fileOps.undoRename', { name: paths.basename(targetPath) }),
     revert: async () => {
       await rename(actualDest, targetPath)
       await refreshDirectory(parentKey)
@@ -275,7 +276,7 @@ export async function moveEntries(sourcePaths: string[], targetDir: string): Pro
   await refreshAfterMove(moves, targetDir)
 
   pushUndo({
-    label: `移动 ${moves.length} 项`,
+    label: t('core.fileOps.undoMove', { count: moves.length }),
     revert: async () => {
       for (const move of moves) {
         await rename(move.to, move.from)
@@ -373,7 +374,7 @@ export async function copyEntries(sourcePaths: string[], targetDir: string): Pro
   await refreshDirectory(targetKey)
 
   pushUndo({
-    label: `复制 ${created.length} 项`,
+    label: t('core.fileOps.undoCopy', { count: created.length }),
     revert: async () => {
       for (const target of created) {
         await trash(target)

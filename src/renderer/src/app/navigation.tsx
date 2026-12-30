@@ -38,14 +38,14 @@ export interface NavigationItem {
 }
 
 export const NAVIGATION: NavigationItem[] = [
-  { id: 'projects', label: '项目 / 搜索', labelKey: 'app.nav.projects', icon: 'folder-outline', group: 'work' },
+  { id: 'projects', label: t('app.nav.projects'), labelKey: 'app.nav.projects', icon: 'folder-outline', group: 'work' },
   // capabilities 与 system 组不再常驻主导航，统一与“设置”收纳在侧栏底部「更多」上滑卡片中。
   { id: 'agents', label: 'Agent', labelKey: 'app.nav.agents', icon: 'account-outline', group: 'capabilities' },
   { id: 'skills', label: 'Skill', labelKey: 'app.nav.skills', icon: 'book-open', group: 'capabilities' },
   { id: 'mcp', label: 'MCP', labelKey: 'app.nav.mcp', icon: 'plug', group: 'capabilities' },
-  { id: 'plugins', label: '插件', labelKey: 'app.nav.plugins', icon: 'puzzle', group: 'capabilities' },
-  { id: 'automations', label: '自动化', labelKey: 'app.nav.automations', icon: 'clock-outline', group: 'capabilities' },
-  { id: 'monitor', label: '引擎监控', labelKey: 'app.nav.monitor', icon: 'engine', group: 'system' }
+  { id: 'plugins', label: t('app.nav.plugins'), labelKey: 'app.nav.plugins', icon: 'puzzle', group: 'capabilities' },
+  { id: 'automations', label: t('app.nav.automations'), labelKey: 'app.nav.automations', icon: 'clock-outline', group: 'capabilities' },
+  { id: 'monitor', label: t('app.nav.monitor'), labelKey: 'app.nav.monitor', icon: 'engine', group: 'system' }
 ]
 
 export function navigationLabel(item: Pick<NavigationItem, 'labelKey'>): string {

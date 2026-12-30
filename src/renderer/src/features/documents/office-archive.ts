@@ -1,10 +1,11 @@
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom'
 import JSZip from 'jszip'
+import { t } from '@renderer/core/i18n'
 import { DOCUMENT_LIMITS, type DocumentKind } from './document-kind'
 
 interface ZipEntry { name: string; method: number; packed: number; unpacked: number; offset: number }
-const invalid = (): never => { throw new Error('文件结构无法安全预览，原文件已保留。') }
-const overLimit = (detail: string): never => { throw new Error(`此文档超出预览预算（${detail}），原文件已保留。`) }
+const invalid = (): never => { throw new Error(t('documents.archive.invalid')) }
+const overLimit = (detail: string): never => { throw new Error(t('documents.archive.overLimit', { detail })) }
 
 /** Admit sizes before a general-purpose ZIP parser can allocate expanded data. */
 export function inspectOfficeArchive(buffer: ArrayBuffer): ZipEntry[] {
@@ -109,7 +110,7 @@ export function officeImageDimensions(bytes: Uint8Array): { width: number; heigh
   } else if (bytes.length >= 26 && ascii(0, 2) === 'BM') {
     width = Math.abs(view.getInt32(18, true)); height = Math.abs(view.getInt32(22, true))
   }
-  if (width < 1 || height < 1 || width > 16384 || height > 16384 || width * height > DOCUMENT_LIMITS.imagePixels) return overLimit('单张图片像素过大')
+  if (width < 1 || height < 1 || width > 16384 || height > 16384 || width * height > DOCUMENT_LIMITS.imagePixels) return overLimit(t('documents.archive.imagePixelsTooLarge'))
   return { width, height }
 }
 
@@ -131,10 +132,10 @@ export async function prepareOfficeImage(bytes: Uint8Array, name: string, signal
     signal.throwIfAborted()
     const canvas = new OffscreenCanvas(targetWidth, targetHeight)
     const context = canvas.getContext('2d', { alpha: true })
-    if (!context) throw new Error('文档图片无法准备预览。')
+    if (!context) throw new Error(t('documents.archive.imagePrepareFailed'))
     context.drawImage(source, 0, 0, targetWidth, targetHeight)
     const result = new Uint8Array(await (await canvas.convertToBlob({ type: mime, quality: mime === 'image/jpeg' ? 0.88 : undefined })).arrayBuffer())
-    if (result.byteLength > DOCUMENT_LIMITS.previewImageBytes * 4) return overLimit('预览图片编码过大')
+    if (result.byteLength > DOCUMENT_LIMITS.previewImageBytes * 4) return overLimit(t('documents.archive.imageEncodedTooLarge'))
     return result
   } finally { source.close() }
 }
@@ -210,7 +211,7 @@ function cleanXml(text: string, name: string): string {
   }
   if (/^xl\/worksheets\/[^/]+\.xml$/i.test(name)) {
     const rows = xml.getElementsByTagNameNS('*', 'row'), cells = xml.getElementsByTagNameNS('*', 'c')
-    if (rows.length > DOCUMENT_LIMITS.rows || cells.length > DOCUMENT_LIMITS.cells) return overLimit('工作表行列或单元格过多')
+    if (rows.length > DOCUMENT_LIMITS.rows || cells.length > DOCUMENT_LIMITS.cells) return overLimit(t('documents.archive.worksheetTooLarge'))
     for (const row of Array.from(rows)) if (Number(row.getAttribute('r')) > DOCUMENT_LIMITS.rows) return invalid()
     for (const cell of Array.from(cells)) {
       const match = /^([A-Z]+)([1-9]\d*)$/.exec(cell.getAttribute('r') || '')
@@ -295,20 +296,20 @@ export async function prepareOfficeArchive(buffer: ArrayBuffer, kind: Exclude<Do
     // Fonts, HTML altChunks, linked workbooks, OLE and unsupported vector media
     // are not needed for a passive preview and never enter the renderer.
     if (!xml && !/\.(?:png|jpe?g|webp|bmp)$/i.test(entry.name)) continue
-    if (xml && entry.unpacked > DOCUMENT_LIMITS.xmlBytes) return overLimit('单个 XML 部件过大')
+    if (xml && entry.unpacked > DOCUMENT_LIMITS.xmlBytes) return overLimit(t('documents.archive.xmlPartTooLarge'))
     const bytes = await expandOfficeEntry(buffer, entry, signal)
     if (xml) {
       const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
       elements += (text.match(/<[A-Za-z_]/g) || []).length
       if (/^xl\/worksheets\/[^/]+\.xml$/i.test(entry.name)) {
         totalCells += (text.match(/<(?:[A-Za-z_][\w.-]*:)?c(?:\s|\/?>)/g) || []).length
-        if (totalCells > DOCUMENT_LIMITS.cells) return overLimit('工作簿单元格过多')
+        if (totalCells > DOCUMENT_LIMITS.cells) return overLimit(t('documents.archive.workbookCellsTooMany'))
       }
-      if (elements > DOCUMENT_LIMITS.xmlElements + totalCells * DOCUMENT_LIMITS.xmlElementsPerCell) return overLimit('XML 元素过多')
+      if (elements > DOCUMENT_LIMITS.xmlElements + totalCells * DOCUMENT_LIMITS.xmlElementsPerCell) return overLimit(t('documents.archive.xmlElementsTooMany'))
       zip.file(entry.name, cleanXml(text, entry.name))
     } else {
       imagePixels += officeImagePixels(bytes)
-      if (imagePixels > DOCUMENT_LIMITS.totalImagePixels) return overLimit('图片总像素过大')
+      if (imagePixels > DOCUMENT_LIMITS.totalImagePixels) return overLimit(t('documents.archive.totalImagePixelsTooLarge'))
       // A 6K source is decoded and downsampled here in the Worker, not as a
       // multi-megabyte data URL and image decode on the renderer main thread.
       // XLSX cell previews do not render drawings and retain the original part.

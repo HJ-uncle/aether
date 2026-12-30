@@ -53,7 +53,10 @@ export function getSystemLocales(): string[] {
 }
 
 export function getLocaleSnapshot(): LocaleSnapshot {
-  const preference = getSettings().language
+  let preference: ReturnType<typeof getSettings>['language'] = 'system'
+  try {
+    preference = getSettings().language
+  } catch { /* app/settings-store may not be ready in early bootstrap or headless unit tests */ }
   const systemLocales = getSystemLocales()
   const resolved = resolveLocale(preference, systemLocales)
   return { preference, resolved, systemLocales }

@@ -106,6 +106,7 @@ import { GitMultiPickDialog } from './GitMultiPickDialog'
 import { branchPickOptions, commitPickOptions, remoteBranchPickOptions, remotePickOptions, stashPickOptions, tagPickOptions, type GitPickOption } from './git-pick-options'
 import { GitStashHoverCard } from './GitStashHoverCard'
 import { setGitMenuTarget } from './git-menu'
+import { compareLocaleText, t, useI18n } from '@renderer/core/i18n'
 
 
 /** 历史每页大小，对齐源组件 LOG_PAGE_SIZE */
@@ -128,11 +129,11 @@ const STATUS_ORDER: Record<string, number> = {
 function sortFiles(files: GitFileChange[], sortBy: SortBy): GitFileChange[] {
   const arr = [...files]
   if (sortBy === 'path') {
-    arr.sort((a, b) => a.path.localeCompare(b.path, 'zh-CN'))
+    arr.sort((a, b) => compareLocaleText(a.path, b.path))
   } else {
     arr.sort((a, b) => {
       const diff = (STATUS_ORDER[a.changeType] ?? 9) - (STATUS_ORDER[b.changeType] ?? 9)
-      return diff !== 0 ? diff : a.path.localeCompare(b.path, 'zh-CN')
+      return diff !== 0 ? diff : compareLocaleText(a.path, b.path)
     })
   }
   return arr
@@ -182,10 +183,10 @@ function formatStashDate(iso?: string): string {
   const ts = new Date(iso).getTime()
   if (Number.isNaN(ts)) return iso
   const diff = Date.now() - ts
-  if (diff < 60_000) return '刚刚'
-  if (diff < 3600_000) return `${Math.floor(diff / 60_000)} 分钟前`
-  if (diff < 86400_000) return `${Math.floor(diff / 3600_000)} 小时前`
-  if (diff < 604800_000) return `${Math.floor(diff / 86400_000)} 天前`
+  if (diff < 60_000) return t('git.time.justNow')
+  if (diff < 3600_000) return t('git.time.minutesAgo', { count: Math.floor(diff / 60_000) })
+  if (diff < 86400_000) return t('git.time.hoursAgo', { count: Math.floor(diff / 3600_000) })
+  if (diff < 604800_000) return t('git.time.daysAgo', { count: Math.floor(diff / 86400_000) })
   const d = new Date(ts)
   const pad = (n: number): string => String(n).padStart(2, '0')
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
@@ -196,7 +197,7 @@ const STASH_DEFAULT_RE = /^On ([^:]+):\s*/
 function stashDisplayMessage(message: string): string {
   const m = STASH_DEFAULT_RE.exec(message)
   const rest = m ? message.slice(m[0].length).trim() : message.trim()
-  return rest || '（无说明）'
+  return rest || t('git.stash.noMessage')
 }
 function stashBranchLabel(message: string): string {
   return STASH_DEFAULT_RE.exec(message)?.[1] ?? ''
@@ -217,7 +218,7 @@ interface HistoryVM {
 function confirmAction(
   message: string,
   title: string,
-  confirmLabel = '确定',
+  confirmLabel = t('git.common.confirm'),
   danger = false
 ): Promise<boolean> {
   return confirmDialog({ title, body: message, confirmText: confirmLabel, danger, className: 'git-dialog' })
@@ -272,6 +273,7 @@ interface CommitDetailState {
 }
 
 export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.Element {
+  const { locale, t } = useI18n()
   const quick = Boolean(onOpenGit)
   const {
     createBranch,
@@ -691,7 +693,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
   const handleAppendGitignore = useCallback(
     async (file: GitFileChange): Promise<void> => {
       const res = await store.appendGitignore(file.path)
-      if (!res.success) setNotice(res.error ?? '写入 .gitignore 失败')
+      if (!res.success) setNotice(res.error ?? t('git.changes.appendGitignoreFailed'))
     },
     [store]
   )
@@ -805,22 +807,22 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
       : file.staged
         ? await unstage(file.path)
         : await stage(file.path)
-    if (!res.success) setNotice(res.error ?? '操作失败')
+    if (!res.success) setNotice(res.error ?? t('git.common.operationFailed'))
   }, [])
 
   const handleDiscard = useCallback(
     async (file: GitFileChange): Promise<void> => {
       const ok = await confirmAction(
         file.staged
-          ? `确定取消 ${file.path} 的暂存更改？暂存区将还原到 HEAD，工作区的改动会保留。`
-          : `确定放弃 ${file.path} 的工作区更改？将还原到暂存区版本，已暂存的内容会保留。此操作不可撤销。`,
-        '放弃更改',
-        '放弃更改',
+          ? t('git.changes.confirmUnstageFile', { path: file.path })
+          : t('git.changes.confirmDiscardFile', { path: file.path }),
+        t('git.changes.discardTitle'),
+        t('git.changes.discardConfirm'),
         true
       )
       if (!ok) return
       const res = file.staged ? await unstage(file.path) : await discardWorktree(file.path)
-      if (!res.success) setNotice(res.error ?? '操作失败')
+      if (!res.success) setNotice(res.error ?? t('git.common.operationFailed'))
     },
     [confirmAction]
   )
@@ -831,7 +833,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
     try {
       const res = await stageFiles(selectedWorktreePaths)
       if (res.success) clearSelection()
-      else setNotice(res.error ?? '暂存失败')
+      else setNotice(res.error ?? t('git.changes.stageFailed'))
     } finally {
       setBatchBusy(false)
     }
@@ -843,7 +845,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
     try {
       const res = await unstageFiles(selectedStagedPaths)
       if (res.success) clearSelection()
-      else setNotice(res.error ?? '取消暂存失败')
+      else setNotice(res.error ?? t('git.changes.unstageFailed'))
     } finally {
       setBatchBusy(false)
     }
@@ -852,9 +854,9 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
   const handleBatchDiscard = useCallback(async (): Promise<void> => {
     if (selectedDiscardablePaths.length === 0 || batchBusy) return
     const ok = await confirmAction(
-      `确定放弃所选 ${selectedDiscardablePaths.length} 个文件的更改？暂存组只取消暂存，更改组只还原工作区到暂存区版本。此操作不可撤销。`,
-      '批量放弃更改',
-      '放弃更改',
+      t('git.changes.confirmBatchDiscard', { count: selectedDiscardablePaths.length }),
+      t('git.changes.batchDiscardTitle'),
+      t('git.changes.discardConfirm'),
       true
     )
     if (!ok) return
@@ -865,14 +867,14 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
       if (selectedUnstagedPaths.length > 0) {
         const res = await discardWorktreeFiles(selectedUnstagedPaths)
         if (!res.success) {
-          setNotice(res.error ?? '放弃工作区更改失败')
+          setNotice(res.error ?? t('git.changes.discardWorktreeFailed'))
           return
         }
       }
       if (selectedStagedPaths.length > 0) {
         const res = await unstageFiles(selectedStagedPaths)
         if (!res.success) {
-          setNotice(res.error ?? '取消暂存失败')
+          setNotice(res.error ?? t('git.changes.unstageFailed'))
           return
         }
       }
@@ -893,28 +895,28 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
     const paths = unstaged.map((f) => f.path)
     if (paths.length === 0) return
     const res = await stageFiles(paths)
-    if (!res.success) setNotice(res.error ?? '操作失败')
+    if (!res.success) setNotice(res.error ?? t('git.common.operationFailed'))
   }, [unstaged])
 
   const handleUnstageAll = useCallback(async (): Promise<void> => {
     const paths = staged.map((f) => f.path)
     if (paths.length === 0) return
     const res = await unstageFiles(paths)
-    if (!res.success) setNotice(res.error ?? '操作失败')
+    if (!res.success) setNotice(res.error ?? t('git.common.operationFailed'))
   }, [staged])
 
   const handleDiscardAll = useCallback(async (): Promise<void> => {
     const paths = [...new Set(unstaged.map((f) => f.path))]
     if (paths.length === 0) return
     const ok = await confirmAction(
-      `确定放弃 ${paths.length} 个文件的工作区更改？已暂存的内容会保留。此操作不可撤销。`,
-      '全部放弃更改',
-      '放弃更改',
+      t('git.changes.confirmDiscardAll', { count: paths.length }),
+      t('git.changes.discardAllTitle'),
+      t('git.changes.discardConfirm'),
       true
     )
     if (!ok) return
     const res = await discardWorktreeFiles(paths)
-    if (!res.success) setNotice(res.error ?? '操作失败')
+    if (!res.success) setNotice(res.error ?? t('git.common.operationFailed'))
   }, [unstaged, confirmAction])
 
   const handleDirToggleStage = useCallback(
@@ -925,7 +927,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
       try {
         // 合并冲突目录点“标记为已解决”始终执行 stage（git add）。
         const res = group === 'staged' ? await unstageFiles(paths) : await stageFiles(paths)
-        if (!res.success) setNotice(res.error ?? '操作失败')
+        if (!res.success) setNotice(res.error ?? t('git.common.operationFailed'))
       } finally {
         setBatchBusy(false)
       }
@@ -940,10 +942,10 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
       if (paths.length === 0 || gitBusy || batchBusy) return
       const ok = await confirmAction(
         group === 'staged'
-          ? `确定取消 ${dirNode.key} 下 ${paths.length} 个文件的暂存更改？暂存区将还原到 HEAD，工作区的改动会保留。`
-          : `确定放弃 ${dirNode.key} 下 ${paths.length} 个文件的工作区更改？将还原到暂存区版本，已暂存的内容会保留。此操作不可撤销。`,
-        '放弃文件夹更改',
-        '放弃更改',
+          ? t('git.changes.confirmUnstageDir', { path: dirNode.key, count: paths.length })
+          : t('git.changes.confirmDiscardDir', { path: dirNode.key, count: paths.length }),
+        t('git.changes.discardDirTitle'),
+        t('git.changes.discardConfirm'),
         true
       )
       if (!ok) return
@@ -952,7 +954,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
       setBatchBusy(true)
       try {
         const res = group === 'staged' ? await unstageFiles(paths) : await discardWorktreeFiles(paths)
-        if (!res.success) setNotice(res.error ?? '操作失败')
+        if (!res.success) setNotice(res.error ?? t('git.common.operationFailed'))
       } finally {
         setBatchBusy(false)
       }
@@ -969,7 +971,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
       try {
         const res =
           action === 'pull' ? await pull() : action === 'push' ? await push() : await fetchRemote()
-        if (!res.success && res.errorCode !== 'merge-conflict') setNotice(res.error ?? '操作失败')
+        if (!res.success && res.errorCode !== 'merge-conflict') setNotice(res.error ?? t('git.common.operationFailed'))
       } finally {
         setRemoteBusy('')
       }
@@ -983,7 +985,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
     setInitializing(true)
     try {
       const res = await gitInitRepo()
-      if (!res.success) setNotice(res.error ?? '初始化失败')
+      if (!res.success) setNotice(res.error ?? t('git.changes.initFailed'))
     } finally {
       setInitializing(false)
     }
@@ -1099,7 +1101,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
         // can distinguish an empty commit from an unloaded summary.
         const info = await store.loadCommitShow(cwd, hash)
         assertGitTarget(target)
-        if (!info) throw new Error('读取提交文件失败，请重试')
+        if (!info) throw new Error(t('git.changes.readCommitFilesFailed'))
         publish({ loading: false, info })
       } catch (error) {
         publish({ loading: false, error: error instanceof Error ? error.message : String(error) })
@@ -1146,9 +1148,9 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
   const handleCopyHash = useCallback(async (hash: string): Promise<void> => {
     try {
       await navigator.clipboard.writeText(hash)
-      setNotice('已复制提交哈希')
+      setNotice(t('git.changes.copiedCommitHash'))
     } catch {
-      setNotice('复制失败')
+      setNotice(t('git.changes.copyFailedShort'))
     }
   }, [])
 
@@ -1164,13 +1166,13 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
           return
         case 'create-branch': {
           const name = await promptInput(
-            `基于提交 ${commit.shortHash} 创建并切换到新分支`,
-            '分支名'
+            t('git.changes.createBranchFromCommitPrompt', { hash: commit.shortHash }),
+            t('git.branch.branchNameLabel')
           )
           if (!name || !canWriteHistory()) return
           const res = await createBranch(name, commit.hash)
           if (res.success) await loadLog()
-          else setNotice(res.error ?? '创建失败')
+          else setNotice(res.error ?? t('git.changes.createFailedShort'))
           return
         }
         case 'copy-hash':
@@ -1180,31 +1182,31 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
           const full = commit.body ? `${commit.subject}\n\n${commit.body}` : commit.subject
           try {
             await navigator.clipboard.writeText(full)
-            setNotice('已复制提交信息')
+            setNotice(t('git.changes.copiedCommitMessage'))
           } catch {
-            setNotice('复制失败')
+            setNotice(t('git.changes.copyFailedShort'))
           }
           return
         }
         case 'cherry-pick': {
           const res = await cherryPick(commit.hash)
           if (!res.success) {
-            setNotice(res.error ?? '拣选失败')
+            setNotice(res.error ?? t('git.changes.cherryPickFailed'))
             if (res.errorCode !== 'merge-conflict') await refreshGit(git.cwd)
           }
           return
         }
         case 'revert': {
           const ok = await confirmAction(
-            `确定反转提交 ${commit.shortHash}（${commit.subject}）？将生成一个反向提交。`,
-            '反转提交',
-            '反转',
+            t('git.changes.confirmRevertCommit', { hash: commit.shortHash, subject: commit.subject }),
+            t('git.changes.revertCommitTitle'),
+            t('git.changes.revertConfirm'),
             true
           )
           if (!ok || !canWriteHistory()) return
           const res = await revertCommit(commit.hash)
           if (res.success) await loadLog()
-          else setNotice(res.error ?? '反转失败')
+          else setNotice(res.error ?? t('git.changes.revertFailed'))
           return
         }
       }
@@ -1216,25 +1218,25 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
   const handleStashApply = useCallback(async (index?: number): Promise<void> => {
     if (!canWriteStash()) return
     const res = await stashApply(index)
-    if (!res.success) setNotice(res.error ?? '恢复失败')
+    if (!res.success) setNotice(res.error ?? t('git.stash.applyFailed'))
   }, [canWriteStash, stashApply])
   const handleStashPop = useCallback(async (index?: number): Promise<void> => {
     if (!canWriteStash()) return
     const res = await stashPop(index)
-    if (!res.success) setNotice(res.error ?? '恢复失败')
+    if (!res.success) setNotice(res.error ?? t('git.stash.applyFailed'))
   }, [canWriteStash, stashPop])
   const handleStashDrop = useCallback(
     async (index: number): Promise<void> => {
       if (!canWriteStash()) return
       const ok = await confirmAction(
-        `确定删除存储 ${index}？其中保存的改动将不可恢复。`,
-        '删除存储',
-        '删除',
+        t('git.stash.confirmDrop', { index }),
+        t('git.stash.dropTitle'),
+        t('git.common.delete'),
         true
       )
       if (!ok || !canWriteStash()) return
       const res = await stashDrop(index)
-      if (!res.success) setNotice(res.error ?? '删除失败')
+      if (!res.success) setNotice(res.error ?? t('git.stash.dropFailed'))
     },
     [confirmAction, canWriteStash, stashDrop]
   )
@@ -1255,7 +1257,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
       void store
         .readClient((client) => client.gitStashShowFiles(index))
         .then((result) => {
-          if (!result.success) throw new Error(result.error ?? 'git stash show 执行失败')
+          if (!result.success) throw new Error(result.error ?? t('git.stash.showFailed'))
           const files = (result.content ?? '')
             .split('\n')
             .map((line) => line.trim())
@@ -1263,7 +1265,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
           setStashDetail((prev) => (prev && prev.index === index ? { ...prev, files } : prev))
         })
         .catch((err: unknown) => {
-          console.error('[git] 读取存储文件清单失败', err)
+          console.error('[git] Failed to read stash file list', err)
           setStashDetail((prev) => (prev && prev.index === index ? { ...prev, files: [] } : prev))
         })
     },
@@ -1273,18 +1275,18 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
   /** stash 行右键菜单：查看详情 / 恢复 / 恢复并删除 / 删除（源 hover 操作 + 右键同一套动作） */
   const stashContextItems = useCallback(
     (stash: GitStashEntry): ContextMenuItem[] => [
-      { id: 'stash-view', label: '查看详情', onSelect: () => handleStashView(stash.index) },
+      { id: 'stash-view', label: t('git.stash.viewDetails'), onSelect: () => handleStashView(stash.index) },
       {
         id: 'stash-apply',
-        label: '恢复（保留记录）',
+        label: t('git.stash.applyKeep'),
         separatorBefore: true,
         disabled: stashWriteBusy,
         onSelect: () => void handleStashApply(stash.index)
       },
-      { id: 'stash-pop', label: '恢复并删除', disabled: stashWriteBusy, onSelect: () => void handleStashPop(stash.index) },
+      { id: 'stash-pop', label: t('git.stash.pop'), disabled: stashWriteBusy, onSelect: () => void handleStashPop(stash.index) },
       {
         id: 'stash-drop',
-        label: '删除存储',
+        label: t('git.stash.dropTitle'),
         danger: true,
         separatorBefore: true,
         disabled: stashWriteBusy,
@@ -1331,9 +1333,9 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
     const indexes = [...stashSelected].sort((a, b) => a - b)
     if (indexes.length === 0 || !canWriteStash()) return
     const ok = await confirmAction(
-      `确定删除所选 ${indexes.length} 条存储？删除后无法恢复。`,
-      '批量删除存储',
-      '删除',
+      t('git.stash.confirmBatchDrop', { count: indexes.length }),
+      t('git.stash.batchDropTitle'),
+      t('git.common.delete'),
       true
     )
     if (!ok || !canWriteStash()) return
@@ -1341,7 +1343,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
     try {
       const result = await stashDropBatch(indexes)
       if (!result.success) {
-        setNotice(result.error ?? '批量删除失败')
+        setNotice(result.error ?? t('git.stash.batchDropFailed'))
         return
       }
       setStashSelectionMode(false)
@@ -1354,48 +1356,48 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
 
   // ---------- tag ----------
   const handleCreateTag = useCallback(async (): Promise<void> => {
-    const name = await promptInput('创建标签', '标签名')
+    const name = await promptInput(t('git.tag.createTitle'), t('git.tag.nameLabel'))
     if (!name) return
-    const message = await promptInput('标签说明（可选，留空即轻量标签）', '说明', {
+    const message = await promptInput(t('git.tag.messagePrompt'), t('git.tag.messageLabel'), {
       allowEmpty: true
     })
     if (message === null) return
     const res = await createTag(name, message || undefined)
-    if (!res.success) setNotice(res.error ?? '创建失败')
+    if (!res.success) setNotice(res.error ?? t('git.changes.createFailedShort'))
   }, [promptInput])
 
   const handleDeleteTag = useCallback(async (): Promise<void> => {
     await loadTags()
     if (store.getGitState().tags.length === 0) {
-      setNotice('当前没有标签')
+      setNotice(t('git.tag.none'))
       return
     }
     const picked = await pickOption(
-      '删除标签…',
-      '选择要删除的本地标签',
+      t('git.tag.deletePickTitle'),
+      t('git.tag.deletePickDesc'),
       tagPickOptions(store.getGitState().tags)
     )
     if (!picked) return
-    const ok = await confirmAction(`确定删除标签 ${picked}？`, '删除标签', '删除', true)
+    const ok = await confirmAction(t('git.tag.confirmDelete', { name: picked }), t('git.tag.deleteTitle'), t('git.common.delete'), true)
     if (!ok) return
     const res = await deleteTag(picked)
-    if (!res.success) setNotice(res.error ?? '删除失败')
+    if (!res.success) setNotice(res.error ?? t('git.stash.dropFailed'))
   }, [store, pickOption, confirmAction])
 
   const handlePushTag = useCallback(async (): Promise<void> => {
     await loadTags()
     if (store.getGitState().tags.length === 0) {
-      setNotice('当前没有标签')
+      setNotice(t('git.tag.none'))
       return
     }
     const picked = await pickOption(
-      '推送标签…',
-      '选择要推送到 origin 的标签',
+      t('git.tag.pushPickTitle'),
+      t('git.tag.pushPickDesc'),
       tagPickOptions(store.getGitState().tags)
     )
     if (!picked) return
     const res = await pushTag(picked)
-    if (!res.success) setNotice(res.error ?? '推送失败')
+    if (!res.success) setNotice(res.error ?? t('git.commitBar.pushFailed'))
   }, [store, pickOption])
 
   // ---------- 「更多操作」二级菜单 ----------
@@ -1409,111 +1411,111 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
     () => [
       {
         key: 'sync',
-        label: '拉取，推送',
+        label: t('git.moreMenu.groupSync'),
         icon: 'git',
         items: [
-          { action: 'sync', label: '同步' },
-          { action: 'pull', label: '拉取', separatorBefore: true },
-          { action: 'pullRebase', label: '拉取（变基）' },
-          { action: 'pullFrom', label: '拉取自…' },
-          { action: 'push', label: '推送', separatorBefore: true },
-          { action: 'pushTo', label: '推送到…' },
-          { action: 'pushToBranch', label: '推送到其他分支…' },
-          { action: 'pushToMany', label: '推送到多个远程…' },
-          { action: 'pushForce', label: '强制推送（force-with-lease）' }
+          { action: 'sync', label: t('git.moreMenu.sync') },
+          { action: 'pull', label: t('git.moreMenu.pull'), separatorBefore: true },
+          { action: 'pullRebase', label: t('git.moreMenu.pullRebase') },
+          { action: 'pullFrom', label: t('git.moreMenu.pullFrom') },
+          { action: 'push', label: t('git.moreMenu.push'), separatorBefore: true },
+          { action: 'pushTo', label: t('git.moreMenu.pushTo') },
+          { action: 'pushToBranch', label: t('git.moreMenu.pushToBranch') },
+          { action: 'pushToMany', label: t('git.moreMenu.pushToMany') },
+          { action: 'pushForce', label: t('git.moreMenu.pushForce') }
         ]
       },
       {
         key: 'commit',
-        label: '提交',
+        label: t('git.moreMenu.groupCommit'),
         icon: 'check',
         items: [
-          { action: 'commitAmend', label: '修补上一次提交（amend）' },
-          { action: 'undoCommit', label: '撤销上一次提交' },
-          { action: 'commitEmpty', label: '空提交…', separatorBefore: true }
+          { action: 'commitAmend', label: t('git.moreMenu.commitAmend') },
+          { action: 'undoCommit', label: t('git.moreMenu.undoCommit') },
+          { action: 'commitEmpty', label: t('git.moreMenu.commitEmpty'), separatorBefore: true }
         ]
       },
       {
         key: 'branch',
-        label: '分支',
+        label: t('git.moreMenu.groupBranch'),
         icon: 'git',
         items: [
-          { action: 'createBranch', label: '新建分支…' },
-          { action: 'createBranchFrom', label: '基于其他分支/提交新建…' },
-          { action: 'merge', label: '合并分支…', separatorBefore: true },
-          { action: 'mergeAbort', label: '中止合并', disabled: !git.merging },
-          { action: 'rebase', label: '变基到分支…' },
-          { action: 'rebaseAbort', label: '中止变基' },
-          { action: 'cherryPick', label: '拣选提交（cherry-pick）…' },
-          { action: 'cherryPickAbort', label: '中止拣选' },
-          { action: 'renameBranch', label: '重命名当前分支…', separatorBefore: true },
-          { action: 'deleteBranch', label: '删除分支…' },
-          { action: 'deleteRemoteBranch', label: '删除远程分支…' },
-          { action: 'publishBranch', label: '发布分支到 origin', disabled: Boolean(git.upstream), separatorBefore: true }
+          { action: 'createBranch', label: t('git.moreMenu.createBranch') },
+          { action: 'createBranchFrom', label: t('git.moreMenu.createBranchFrom') },
+          { action: 'merge', label: t('git.moreMenu.merge'), separatorBefore: true },
+          { action: 'mergeAbort', label: t('git.moreMenu.mergeAbort'), disabled: !git.merging },
+          { action: 'rebase', label: t('git.moreMenu.rebase') },
+          { action: 'rebaseAbort', label: t('git.moreMenu.rebaseAbort') },
+          { action: 'cherryPick', label: t('git.moreMenu.cherryPick') },
+          { action: 'cherryPickAbort', label: t('git.moreMenu.cherryPickAbort') },
+          { action: 'renameBranch', label: t('git.moreMenu.renameBranch'), separatorBefore: true },
+          { action: 'deleteBranch', label: t('git.moreMenu.deleteBranch') },
+          { action: 'deleteRemoteBranch', label: t('git.moreMenu.deleteRemoteBranch') },
+          { action: 'publishBranch', label: t('git.moreMenu.publishBranch'), disabled: Boolean(git.upstream), separatorBefore: true }
         ]
       },
       {
         key: 'remote',
-        label: '远程',
+        label: t('git.moreMenu.groupRemote'),
         icon: 'git',
         items: [
-          { action: 'addRemote', label: '添加远程仓库…' },
-          { action: 'removeRemote', label: '删除远程仓库…' }
+          { action: 'addRemote', label: t('git.moreMenu.addRemote') },
+          { action: 'removeRemote', label: t('git.moreMenu.removeRemote') }
         ]
       },
       {
         key: 'stash',
-        label: '存储',
+        label: t('git.moreMenu.groupStash'),
         icon: 'git',
         items: [
-          { action: 'stashPush', label: '存储当前更改…' },
-          { action: 'stashPushUntracked', label: '存储当前更改（含未跟踪文件）…' },
+          { action: 'stashPush', label: t('git.moreMenu.stashPush') },
+          { action: 'stashPushUntracked', label: t('git.moreMenu.stashPushUntracked') },
           {
             action: 'stashPushStaged',
-            label: '只存储已暂存的更改…',
+            label: t('git.moreMenu.stashPushStaged'),
             disabled: staged.length === 0
           },
           {
             action: 'stashApply',
-            label: '恢复最新一次存储的改动',
+            label: t('git.moreMenu.stashApply'),
             disabled: git.stashes.length === 0,
             separatorBefore: true
           },
           {
             action: 'stashApplyPick',
-            label: '恢复某次存储的改动…',
+            label: t('git.moreMenu.stashApplyPick'),
             disabled: git.stashes.length === 0
           },
           {
             action: 'stashPop',
-            label: '恢复最新一次并删除该存储',
+            label: t('git.moreMenu.stashPop'),
             disabled: git.stashes.length === 0
           },
-          { action: 'stashPopPick', label: '恢复某次并删除…', disabled: git.stashes.length === 0 },
+          { action: 'stashPopPick', label: t('git.moreMenu.stashPopPick'), disabled: git.stashes.length === 0 },
           {
             action: 'stashDropPick',
-            label: '删除某次存储…',
+            label: t('git.moreMenu.stashDropPick'),
             disabled: git.stashes.length === 0,
             separatorBefore: true
           },
-          { action: 'stashView', label: '查看存储详情…', disabled: git.stashes.length === 0 },
-          { action: 'stashClear', label: '清空全部存储', disabled: git.stashes.length === 0 }
+          { action: 'stashView', label: t('git.moreMenu.stashView'), disabled: git.stashes.length === 0 },
+          { action: 'stashClear', label: t('git.moreMenu.stashClear'), disabled: git.stashes.length === 0 }
         ]
       },
       {
         key: 'tag',
-        label: '标记',
+        label: t('git.moreMenu.groupTag'),
         icon: 'git',
         items: [
-          { action: 'createTag', label: '创建标签…' },
-          { action: 'deleteTag', label: '删除标签…' },
-          { action: 'pushTag', label: '推送标签…', separatorBefore: true },
-          { action: 'pushTags', label: '推送所有标签' },
-          { action: 'deleteRemoteTag', label: '删除远程标签…' }
+          { action: 'createTag', label: t('git.moreMenu.createTag') },
+          { action: 'deleteTag', label: t('git.moreMenu.deleteTag') },
+          { action: 'pushTag', label: t('git.moreMenu.pushTag'), separatorBefore: true },
+          { action: 'pushTags', label: t('git.moreMenu.pushTags') },
+          { action: 'deleteRemoteTag', label: t('git.moreMenu.deleteRemoteTag') }
         ]
       }
     ],
-    [git.merging, git.upstream, git.stashes.length, staged.length]
+    [git.merging, git.upstream, git.stashes.length, staged.length, locale]
   )
   const handleMenuAction = useCallback(
     async (action: string): Promise<void> => {
@@ -1526,7 +1528,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
       switch (action) {
         case 'sync': {
           const result = await sync()
-          if (!result.success && result.errorCode !== 'merge-conflict') setNotice(result.error ?? '同步失败')
+          if (!result.success && result.errorCode !== 'merge-conflict') setNotice(result.error ?? t('git.moreMenu.syncFailed'))
           return
         }
         case 'pull':
@@ -1537,45 +1539,45 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
           return
         case 'pullRebase': {
           const res = await pullRebase()
-          if (!res.success && res.errorCode !== 'merge-conflict') setNotice(res.error ?? '拉取（变基）失败')
+          if (!res.success && res.errorCode !== 'merge-conflict') setNotice(res.error ?? t('git.moreMenu.pullRebaseFailed'))
           return
         }
         case 'pullFrom': {
           await loadRemoteBranches()
           const picked = await pickOption(
-            '拉取自…',
-            '选择要拉取的远程分支',
+            t('git.moreMenu.pullFrom'),
+            t('git.moreMenu.pullFromDesc'),
             remoteBranchPickOptions(store.getGitState().remoteBranches, store.getGitState().remoteBranchInfos)
           )
           if (!picked) return
           const sep = picked.indexOf('/')
           if (sep < 0) return
           const res = await pullFrom(picked.slice(0, sep), picked.slice(sep + 1))
-          if (!res.success && res.errorCode !== 'merge-conflict') setNotice(res.error ?? '拉取失败')
+          if (!res.success && res.errorCode !== 'merge-conflict') setNotice(res.error ?? t('git.moreMenu.pullFailed'))
           return
         }
         case 'pushTo': {
           await loadRemotes()
           const picked = await pickOption(
-            '推送到…',
-            '选择远程仓库',
+            t('git.moreMenu.pushTo'),
+            t('git.moreMenu.pushToDesc'),
             remotePickOptions(store.getGitState().remotes)
           )
           if (!picked) return
           const res = await pushTo(picked)
-          if (!res.success) setNotice(res.error ?? '推送失败')
+          if (!res.success) setNotice(res.error ?? t('git.commitBar.pushFailed'))
           return
         }
         case 'pushToBranch': {
           await loadRemoteBranches()
           const branches = store.getGitState().remoteBranches
           if (branches.length === 0) {
-            setNotice('当前没有远程分支，请先获取远程更新')
+            setNotice(t('git.moreMenu.noRemoteBranches'))
             return
           }
           const picked = await pickOption(
-            '推送到其他分支…',
-            `将当前分支「${git.branch}」的提交推送到选中的远程分支；远程无法快进时会拒绝推送。`,
+            t('git.moreMenu.pushToBranch'),
+            t('git.moreMenu.pushToBranchDesc', { branch: git.branch }),
             remoteBranchPickOptions(branches, store.getGitState().remoteBranchInfos)
           )
           if (!picked) return
@@ -1583,28 +1585,28 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
           if (separator < 1) return
           if (
             !(await confirmAction(
-              `确定把当前分支「${git.branch}」推送到 ${picked}？`,
-              '推送到其他分支',
-              '推送'
+              t('git.moreMenu.confirmPushToBranch', { branch: git.branch, target: picked }),
+              t('git.moreMenu.pushToBranchTitle'),
+              t('git.moreMenu.push')
             ))
           )
             return
           const result = await pushToBranch(picked.slice(0, separator), picked.slice(separator + 1))
-          if (!result.success) setNotice(result.error ?? '推送失败')
+          if (!result.success) setNotice(result.error ?? t('git.commitBar.pushFailed'))
           return
         }
         case 'pushToMany': {
           await loadRemotes()
           const remotes = store.getGitState().remotes
           if (remotes.length === 0) {
-            setNotice('当前没有配置远程仓库')
+            setNotice(t('git.moreMenu.noRemotesConfigured'))
             return
           }
           const selected = await new Promise<string[] | null>((resolve) =>
             setMultiPickState({
               id: ++promptSequence.current,
-              title: '推送到多个远程…',
-              description: '将当前分支推送到所选远程仓库，每个远程的结果独立显示。',
+              title: t('git.moreMenu.pushToMany'),
+              description: t('git.moreMenu.pushToManyDesc'),
               options: remotePickOptions(remotes),
               resolve
             })
@@ -1612,224 +1614,224 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
           if (!selected?.length) return
           const result = await pushToMany(selected)
           setPushResult({
-            title: result.success ? '多远程推送完成' : '多远程推送结果',
+            title: result.success ? t('git.moreMenu.pushManyDoneTitle') : t('git.moreMenu.pushManyResultTitle'),
             success: result.success,
-            detail: result.error || (result.success ? `已成功推送到：${selected.join('、')}` : '推送未全部完成，请核对各远程仓库。')
+            detail: result.error || (result.success ? t('git.moreMenu.pushManySuccessDetail', { remotes: selected.join(t('git.common.listSeparator')) }) : t('git.moreMenu.pushManyPartialDetail'))
           })
           return
         }
         case 'pushForce': {
           const ok = await confirmAction(
-            '强制推送会覆盖远程历史（force-with-lease），仅在确认远程没有被他人更新时使用。继续？',
-            '强制推送',
-            '强制推送',
+            t('git.moreMenu.confirmPushForce'),
+            t('git.moreMenu.pushForceTitle'),
+            t('git.moreMenu.pushForceTitle'),
             true
           )
           if (!ok) return
           const res = await pushForce()
-          if (!res.success) setNotice(res.error ?? '强制推送失败')
+          if (!res.success) setNotice(res.error ?? t('git.moreMenu.pushForceFailed'))
           return
         }
         case 'commitAmend': {
-          if (!(await confirmAction('将把暂存区改动并入上一次提交，沿用原提交信息。这会改写最近一次提交。', '修补上一次提交（amend）', '修补提交'))) return
+          if (!(await confirmAction(t('git.moreMenu.confirmAmend'), t('git.moreMenu.commitAmend'), t('git.moreMenu.amendConfirm')))) return
           const res = await commitAmend()
-          if (!res.success) setNotice(res.error ?? '修补提交失败')
+          if (!res.success) setNotice(res.error ?? t('git.moreMenu.amendFailed'))
           return
         }
         case 'undoCommit': {
-          if (!(await confirmAction('确定撤销上一次提交？提交内容会回到暂存区，不会丢失。', '撤销上一次提交', '撤销提交'))) return
+          if (!(await confirmAction(t('git.moreMenu.confirmUndoCommit'), t('git.moreMenu.undoCommit'), t('git.moreMenu.undoCommitConfirm')))) return
           const res = await undoCommit()
-          if (!res.success) setNotice(res.error ?? '撤销提交失败')
+          if (!res.success) setNotice(res.error ?? t('git.moreMenu.undoCommitFailed'))
           return
         }
         case 'createBranch': {
           const name = await promptInput(
-            '新建分支',
-            `基于当前分支「${git.branch || 'HEAD'}」创建并切换到新分支`
+            t('git.branch.createDialogTitle'),
+            t('git.moreMenu.createBranchFromCurrent', { branch: git.branch || 'HEAD' })
           )
           if (!name) return
           const result = await createBranch(name)
-          if (!result.success) setNotice(result.error ?? '创建分支失败')
+          if (!result.success) setNotice(result.error ?? t('git.branch.createFailed'))
           return
         }
         case 'createBranchFrom': {
           const startPoint = await promptInput(
-            '基于其他起点新建分支',
-            '起点（分支名、标签或提交哈希；留空使用 HEAD）',
+            t('git.moreMenu.createBranchFromTitle'),
+            t('git.moreMenu.createBranchFromStartPoint'),
             { allowEmpty: true }
           )
           if (startPoint === null) return
           const name = await promptInput(
-            '新建分支',
-            `基于「${startPoint || 'HEAD'}」创建并切换到新分支`
+            t('git.branch.createDialogTitle'),
+            t('git.moreMenu.createBranchFromNamed', { startPoint: startPoint || 'HEAD' })
           )
           if (!name) return
           const result = await createBranch(name, startPoint || undefined)
-          if (!result.success) setNotice(result.error ?? '创建分支失败')
+          if (!result.success) setNotice(result.error ?? t('git.branch.createFailed'))
           return
         }
         case 'merge': {
           await loadBranches()
           const picked = await pickOption(
-            '合并分支…',
-            '选择要合并进当前分支的分支',
+            t('git.moreMenu.merge'),
+            t('git.moreMenu.mergeDesc'),
             branchPickOptions(store.getGitState().branches, store.getGitState().branchInfos, git.branch)
           )
           if (!picked) return
           const res = await merge(picked)
-          if (!res.success && res.errorCode !== 'merge-conflict') setNotice(res.error ?? '合并失败')
+          if (!res.success && res.errorCode !== 'merge-conflict') setNotice(res.error ?? t('git.moreMenu.mergeFailed'))
           return
         }
         case 'rebase': {
           await loadBranches()
           const picked = await pickOption(
-            '变基到分支…',
-            '选择目标分支（当前分支将变基到其上）',
+            t('git.moreMenu.rebase'),
+            t('git.moreMenu.rebaseDesc'),
             branchPickOptions(store.getGitState().branches, store.getGitState().branchInfos, git.branch)
           )
           if (!picked) return
           const res = await rebase(picked)
-          if (!res.success) setNotice(res.error ?? '变基失败')
+          if (!res.success) setNotice(res.error ?? t('git.moreMenu.rebaseFailed'))
           return
         }
         case 'rebaseAbort': {
           const res = await rebaseAbort()
-          if (!res.success) setNotice(res.error ?? '中止变基失败')
+          if (!res.success) setNotice(res.error ?? t('git.moreMenu.rebaseAbortFailed'))
           return
         }
         case 'cherryPick': {
           await loadLog(LOG_PAGE_SIZE)
           const picked = await pickOption(
-            '拣选提交（cherry-pick）…',
-            '选择要拣选的提交',
+            t('git.moreMenu.cherryPick'),
+            t('git.moreMenu.cherryPickDesc'),
             commitPickOptions(store.getGitState().commits)
           )
           if (!picked) return
           const res = await cherryPick(picked)
-          if (!res.success) setNotice(res.error ?? '拣选失败')
+          if (!res.success) setNotice(res.error ?? t('git.changes.cherryPickFailed'))
           return
         }
         case 'cherryPickAbort': {
           const res = await cherryPickAbort()
-          if (!res.success) setNotice(res.error ?? '中止拣选失败')
+          if (!res.success) setNotice(res.error ?? t('git.moreMenu.cherryPickAbortFailed'))
           return
         }
         case 'renameBranch': {
-          const next = await promptInput(`重命名分支 ${git.branch}`, '新分支名', {
+          const next = await promptInput(t('git.moreMenu.renameBranchPrompt', { branch: git.branch }), t('git.moreMenu.newBranchNameLabel'), {
             initialValue: git.branch
           })
           if (!next || next === git.branch) return
           const res = await renameBranch(git.branch, next)
-          if (!res.success) setNotice(res.error ?? '重命名失败')
+          if (!res.success) setNotice(res.error ?? t('git.moreMenu.renameFailed'))
           return
         }
         case 'deleteBranch': {
           await loadBranches()
           const picked = await pickOption(
-            '删除分支…',
-            '选择要删除的本地分支',
+            t('git.moreMenu.deleteBranch'),
+            t('git.moreMenu.deleteBranchDesc'),
             branchPickOptions(store.getGitState().branches, store.getGitState().branchInfos, git.branch)
           )
           if (!picked) return
-          const ok = await confirmAction(`确定删除分支 ${picked}？`, '删除分支', '删除', true)
+          const ok = await confirmAction(t('git.moreMenu.confirmDeleteBranch', { name: picked }), t('git.moreMenu.deleteBranchTitle'), t('git.common.delete'), true)
           if (!ok) return
           const res = await deleteBranch(picked)
-          if (!res.success) setNotice(res.error ?? '删除分支失败')
+          if (!res.success) setNotice(res.error ?? t('git.moreMenu.deleteBranchFailed'))
           return
         }
         case 'deleteRemoteBranch': {
           await loadRemoteBranches()
           const picked = await pickOption(
-            '删除远程分支…',
-            '选择要删除的远程分支',
+            t('git.moreMenu.deleteRemoteBranch'),
+            t('git.moreMenu.deleteRemoteBranchDesc'),
             remoteBranchPickOptions(store.getGitState().remoteBranches, store.getGitState().remoteBranchInfos)
           )
           if (!picked) return
           const sep = picked.indexOf('/')
           if (sep < 0) return
           const ok = await confirmAction(
-            `确定删除远程分支 ${picked}？`,
-            '删除远程分支',
-            '删除',
+            t('git.moreMenu.confirmDeleteRemoteBranch', { name: picked }),
+            t('git.moreMenu.deleteRemoteBranchTitle'),
+            t('git.common.delete'),
             true
           )
           if (!ok) return
           const res = await deleteRemoteBranch(picked.slice(0, sep), picked.slice(sep + 1))
-          if (!res.success) setNotice(res.error ?? '删除远程分支失败')
+          if (!res.success) setNotice(res.error ?? t('git.moreMenu.deleteRemoteBranchFailed'))
           return
         }
         case 'publishBranch': {
           const res = await publishBranch()
-          if (!res.success) setNotice(res.error ?? '发布分支失败')
+          if (!res.success) setNotice(res.error ?? t('git.statusBar.publishFailed'))
           return
         }
         case 'addRemote': {
-          const name = await promptInput('添加远程仓库', '远程名称（如 origin）')
+          const name = await promptInput(t('git.moreMenu.addRemoteTitle'), t('git.moreMenu.remoteNameLabel'))
           if (!name) return
-          const url = await promptInput('添加远程仓库', '仓库 URL')
+          const url = await promptInput(t('git.moreMenu.addRemoteTitle'), t('git.moreMenu.repoUrlLabel'))
           if (!url) return
           const res = await addRemote(name, url)
-          if (!res.success) setNotice(res.error ?? '添加远程失败')
+          if (!res.success) setNotice(res.error ?? t('git.moreMenu.addRemoteFailed'))
           else await loadRemotes()
           return
         }
         case 'removeRemote': {
           await loadRemotes()
           const picked = await pickOption(
-            '删除远程仓库…',
-            '选择要删除的远程',
+            t('git.moreMenu.removeRemote'),
+            t('git.moreMenu.removeRemoteDesc'),
             remotePickOptions(store.getGitState().remotes)
           )
           if (!picked) return
-          const ok = await confirmAction(`确定删除远程 ${picked}？`, '删除远程仓库', '删除', true)
+          const ok = await confirmAction(t('git.moreMenu.confirmRemoveRemote', { name: picked }), t('git.moreMenu.removeRemoteTitle'), t('git.common.delete'), true)
           if (!ok) return
           const res = await removeRemote(picked)
-          if (!res.success) setNotice(res.error ?? '删除远程失败')
+          if (!res.success) setNotice(res.error ?? t('git.moreMenu.removeRemoteFailed'))
           else await loadRemotes()
           return
         }
         case 'pushTags': {
           const res = await pushTags()
-          if (!res.success) setNotice(res.error ?? '推送标签失败')
+          if (!res.success) setNotice(res.error ?? t('git.moreMenu.pushTagsFailed'))
           return
         }
         case 'commitEmpty': {
-          const msg = await promptInput('空提交不需要任何改动，请输入提交信息', '提交信息')
+          const msg = await promptInput(t('git.moreMenu.emptyCommitPrompt'), t('git.commitBar.messagePlaceholder'))
           if (!msg) return
           const res = await commitEmpty(msg)
-          if (!res.success) setNotice(res.error ?? '空提交失败')
+          if (!res.success) setNotice(res.error ?? t('git.commitBar.emptyCommitFailed'))
           return
         }
         case 'mergeAbort': {
           const res = await mergeAbort()
-          if (!res.success) setNotice(res.error ?? '中止合并失败')
+          if (!res.success) setNotice(res.error ?? t('git.moreMenu.mergeAbortFailed'))
           return
         }
         case 'stashPush': {
-          const msg = await promptInput('存储说明（可选，留空回车即存）', '说明', {
+          const msg = await promptInput(t('git.moreMenu.stashPushPrompt'), t('git.tag.messageLabel'), {
             allowEmpty: true
           })
           if (msg === null || !canWriteStash()) return
           const res = await stashPush(msg || undefined)
-          if (!res.success) setNotice(res.error ?? '存储失败')
+          if (!res.success) setNotice(res.error ?? t('git.moreMenu.stashFailed'))
           return
         }
         case 'stashPushUntracked': {
-          const msg = await promptInput('存储说明（可选，含未跟踪文件）', '说明', {
+          const msg = await promptInput(t('git.moreMenu.stashPushUntrackedPrompt'), t('git.tag.messageLabel'), {
             allowEmpty: true
           })
           if (msg === null || !canWriteStash()) return
           const res = await stashPush(msg || undefined, true)
-          if (!res.success) setNotice(res.error ?? '存储失败')
+          if (!res.success) setNotice(res.error ?? t('git.moreMenu.stashFailed'))
           return
         }
         case 'stashPushStaged': {
-          const msg = await promptInput('存储说明（只存储已暂存的更改）', '说明', {
+          const msg = await promptInput(t('git.moreMenu.stashPushStagedPrompt'), t('git.tag.messageLabel'), {
             allowEmpty: true
           })
           if (msg === null || !canWriteStash()) return
           const res = await stashPushStaged(msg || undefined)
-          if (!res.success) setNotice(res.error ?? '存储失败')
+          if (!res.success) setNotice(res.error ?? t('git.moreMenu.stashFailed'))
           return
         }
         case 'stashApply':
@@ -1841,8 +1843,8 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
         case 'stashPopPick': {
           await loadStashes()
           const picked = await pickOption(
-            '恢复某次并删除',
-            '选择要恢复并删除的存储',
+            t('git.moreMenu.stashPopPickTitle'),
+            t('git.moreMenu.stashPopPickDesc'),
             stashPickOptions(store.getGitState().stashes)
           )
           if (picked === null) return
@@ -1852,8 +1854,8 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
         case 'stashView': {
           await loadStashes()
           const picked = await pickOption(
-            '查看存储详情…',
-            '选择要查看的存储',
+            t('git.moreMenu.stashView'),
+            t('git.moreMenu.stashViewDesc'),
             stashPickOptions(store.getGitState().stashes)
           )
           if (picked === null) return
@@ -1862,40 +1864,40 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
         }
         case 'stashClear': {
           const ok = await confirmAction(
-            '确定清空全部存储？其中保存的改动将不可恢复。',
-            '清空存储',
-            '清空',
+            t('git.moreMenu.confirmStashClear'),
+            t('git.moreMenu.stashClearTitle'),
+            t('git.common.clear'),
             true
           )
           if (!ok || !canWriteStash()) return
           const res = await stashClear()
-          if (!res.success) setNotice(res.error ?? '清空失败')
+          if (!res.success) setNotice(res.error ?? t('git.moreMenu.stashClearFailed'))
           return
         }
         case 'deleteRemoteTag': {
           await loadTags()
           const picked = await pickOption(
-            '删除远程标签…',
-            '选择要删除的远程标签',
+            t('git.moreMenu.deleteRemoteTag'),
+            t('git.moreMenu.deleteRemoteTagDesc'),
             tagPickOptions(store.getGitState().tags)
           )
           if (!picked) return
           const ok = await confirmAction(
-            `确定删除远程标签 ${picked}？`,
-            '删除远程标签',
-            '删除',
+            t('git.moreMenu.confirmDeleteRemoteTag', { name: picked }),
+            t('git.moreMenu.deleteRemoteTagTitle'),
+            t('git.common.delete'),
             true
           )
           if (!ok) return
           const res = await deleteRemoteTag(picked)
-          if (!res.success) setNotice(res.error ?? '删除远程标签失败')
+          if (!res.success) setNotice(res.error ?? t('git.moreMenu.deleteRemoteTagFailed'))
           return
         }
         case 'stashApplyPick': {
           await loadStashes()
           const picked = await pickOption(
-            '恢复某次存储的改动',
-            '选择要恢复的存储（恢复后保留记录）',
+            t('git.moreMenu.stashApplyPickTitle'),
+            t('git.moreMenu.stashApplyPickDesc'),
             stashPickOptions(store.getGitState().stashes)
           )
           if (picked === null) return
@@ -1905,8 +1907,8 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
         case 'stashDropPick': {
           await loadStashes()
           const picked = await pickOption(
-            '删除某次存储',
-            '选择要删除的存储',
+            t('git.moreMenu.stashDropPickTitle'),
+            t('git.moreMenu.stashDropPickDesc'),
             stashPickOptions(store.getGitState().stashes)
           )
           if (picked === null) return
@@ -1956,8 +1958,8 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
   const fileContextItems = useCallback(
     (file: GitFileChange): ContextMenuItem[] => {
       const items: ContextMenuItem[] = [
-        { id: 'open-diff', label: '打开更改', onSelect: () => void handleSelectFile(file) },
-        { id: 'open-file', label: '打开文件', onSelect: () => openSourceFile(file.path) }
+        { id: 'open-diff', label: t('git.context.openChanges'), onSelect: () => void handleSelectFile(file) },
+        { id: 'open-file', label: t('git.diff.openFile'), onSelect: () => openSourceFile(file.path) }
       ]
       if (file.conflict) {
         // 冲突文件：源提供「采用当前/传入更改」两步解决（resolveConflictText 已有纯函数，
@@ -1966,19 +1968,19 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
       items.push(
         {
           id: 'discard',
-          label: '放弃更改',
+          label: t('git.changes.discardTitle'),
           danger: true,
           separatorBefore: true,
           onSelect: () => void handleDiscard(file)
         },
         {
           id: 'toggle-stage',
-          label: file.staged ? '取消暂存更改' : '暂存更改',
+          label: file.staged ? t('git.context.unstageChanges') : t('git.context.stageChanges'),
           onSelect: () => void handleToggleStage(file)
         },
         {
           id: 'append-gitignore',
-          label: '添加到 .gitignore',
+          label: t('git.context.appendGitignore'),
           separatorBefore: true,
           onSelect: () => void handleAppendGitignore(file)
         }
@@ -1996,7 +1998,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
         return [
           {
             id: 'dir-resolve',
-            label: `标记为已解决（${count} 个文件）`,
+            label: t('git.context.markResolvedCount', { count }),
             disabled: busy,
             onSelect: () => void handleDirToggleStage(group, dirNode)
           }
@@ -2005,13 +2007,13 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
       return [
         {
           id: 'dir-toggle-stage',
-          label: group === 'staged' ? `取消暂存更改（${count} 个文件）` : `暂存更改（${count} 个文件）`,
+          label: group === 'staged' ? t('git.context.unstageCount', { count }) : t('git.context.stageCount', { count }),
           disabled: busy,
           onSelect: () => void handleDirToggleStage(group, dirNode)
         },
         {
           id: 'dir-discard',
-          label: `放弃更改（${count} 个文件）`,
+          label: t('git.context.discardCount', { count }),
           danger: true,
           separatorBefore: true,
           disabled: busy,
@@ -2078,10 +2080,10 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
       role="tree"
       aria-label={
         group === 'staged'
-          ? '暂存的更改目录树'
+          ? t('git.changes.stagedTreeAria')
           : group === 'unstaged'
-            ? '更改目录树'
-            : '合并更改目录树'
+            ? t('git.changes.changesTreeAria')
+            : t('git.changes.mergeTreeAria')
       }
     >
       <GitVirtualList
@@ -2174,40 +2176,40 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
   let summary: string
   let summaryHint: string | undefined
   if (cloneStage !== 'idle') {
-    summary = cloneStage === 'picking' ? '请选择克隆目标目录…' : '正在克隆仓库'
+    summary = cloneStage === 'picking' ? t('git.empty.pickingCloneDir') : t('git.clone.runningTitle')
     content = (
       <div className="git-panel__empty">
         <Icon name="git" size={32} />
         <div className="git-panel__empty-title">{summary}</div>
         {cloneStage === 'running' ? (
-          <div className="git-panel__empty-desc">{cloneFlow.message || '准备克隆…'}</div>
+          <div className="git-panel__empty-desc">{cloneFlow.message || t('git.clone.preparing')}</div>
         ) : null}
       </div>
     )
   } else if (host.task && !workspace.root) {
-    summary = '任务工作区尚未就绪'
+    summary = t('git.panel.workspaceNotReady')
     content = (
       <div className="git-panel__empty">
         <Icon name="git" size={32} />
-        <div className="git-panel__empty-title">任务工作区尚未就绪</div>
+        <div className="git-panel__empty-title">{t('git.panel.workspaceNotReady')}</div>
       </div>
     )
   } else if (!workspace.root) {
-    summary = '未打开目录'
+    summary = t('git.empty.noFolder')
     // 没打开任何目录：空态不能再说「不是 Git 仓库」——用户还没选目录，无从谈起。
     // 这里给的是真正的第一步（打开目录 / 克隆已有仓库）+ 最近打开列表。
     content = (
       <div className="git-panel__empty">
         <Icon name="git" size={32} />
-        <div className="git-panel__empty-title">未打开工作目录</div>
-        <div className="git-panel__empty-desc">打开一个目录后即可查看 Git 变更</div>
+        <div className="git-panel__empty-title">{t('git.empty.noWorkspaceTitle')}</div>
+        <div className="git-panel__empty-desc">{t('git.empty.noWorkspaceDesc')}</div>
         <div className="git-panel__empty-actions">
           <button
             type="button"
             className="btn btn--primary"
             onClick={() => void executeCommand('aether.workspace.openFolder')}
           >
-            打开目录
+            {t('git.empty.openFolder')}
           </button>
           {!host.task || host.onClone ? (
             <button
@@ -2215,14 +2217,14 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
               className="btn"
               onClick={() => (host.onClone ? host.onClone() : startCloneFlow())}
             >
-              克隆仓库
+              {t('git.clone.title')}
             </button>
           ) : null}
         </div>
 
         {recentProjects.length > 0 ? (
           <div className="git-panel__recent">
-            <div className="git-panel__recent-title">最近打开</div>
+            <div className="git-panel__recent-title">{t('git.empty.recentFolders')}</div>
             <div className="git-panel__recent-list">
               {recentProjects.map((project) => (
                 <div key={project.path} className="git-panel__recent-row">
@@ -2238,8 +2240,8 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
                   <button
                     type="button"
                     className="git-panel__recent-del"
-                    title="从最近打开中移除"
-                    aria-label={`从最近打开中移除 ${project.name}`}
+                    title={t('git.empty.removeRecent')}
+                    aria-label={t('git.empty.removeRecentAria', { name: project.name })}
                     onClick={() => forgetRecentFolder(project.path)}
                   >
                     <Icon name="close" size={16} />
@@ -2252,7 +2254,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
       </div>
     )
   } else if (host.unavailableReason && !gitRepoAvailable) {
-    summary = '等待引擎就绪'
+    summary = t('git.empty.waitingEngine')
     content = (
       <div className="git-panel__empty" role="status">
         <Icon name="git" size={24} />
@@ -2260,77 +2262,77 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
       </div>
     )
   } else if (!git.loaded && !git.errorMessage) {
-    summary = '正在扫描 Git 仓库…'
+    summary = t('git.empty.scanningRepo')
     content = (
       <div className="git-panel__empty" role="status">
         <Spinner size={24} />
         <span>{summary}</span>
-        {slowInitialRead ? <span className="git-panel__empty-desc">读取耗时较长，正在等待工作区或 Git 请求结束。</span> : null}
+        {slowInitialRead ? <span className="git-panel__empty-desc">{t('git.empty.slowInitialRead')}</span> : null}
       </div>
     )
   } else if (workspaceUnavailable) {
-    summary = '工作区不可用'
+    summary = t('git.empty.workspaceUnavailable')
     content = (
       <div className="git-panel__empty" role="status">
         <Icon name="git" size={32} />
-        <div className="git-panel__empty-title">工作区目录不可用</div>
+        <div className="git-panel__empty-title">{t('git.empty.workspaceDirUnavailable')}</div>
         <div className="git-panel__empty-desc">
-          当前工作区目录不存在或已被移除，暂时无法读取 Git。请重新选择一个工作区目录。
+          {t('git.empty.workspaceDirUnavailableDesc')}
         </div>
         <div className="git-panel__empty-actions">
           {!host.task ? (
             <button type="button" className="btn btn--primary" onClick={() => void executeCommand('aether.workspace.openFolder')}>
-              重新选择工作区
+              {t('git.empty.reselectWorkspace')}
             </button>
           ) : null}
           <button type="button" className="btn" onClick={() => void refreshGit(git.cwd)}>
-            重试
+            {t('git.common.retry')}
           </button>
         </div>
       </div>
     )
   } else if (gitNotInstalled) {
-    summary = 'Git 不可用'
+    summary = t('git.empty.gitUnavailable')
     content = (
       <div className="git-panel__empty" role="status">
         <Icon name="git" size={32} />
-        <div className="git-panel__empty-title">Git 不可用</div>
-        <div className="git-panel__empty-desc">当前环境未找到 Git。请安装 Git 并加入 PATH 后重试。</div>
+        <div className="git-panel__empty-title">{t('git.empty.gitUnavailable')}</div>
+        <div className="git-panel__empty-desc">{t('git.empty.gitUnavailableDesc')}</div>
         <button type="button" className="btn" onClick={() => void refreshGit(git.cwd)}>
-          重试
+          {t('git.common.retry')}
         </button>
       </div>
     )
   } else if (git.errorMessage && !gitRepoAvailable) {
-    summary = 'Git 状态读取失败'
+    summary = t('git.empty.statusReadFailed')
     const errorTitle =
       git.errorCode === 'status-limit-exceeded'
-        ? 'Git 仓库变更数量超出上限'
+        ? t('git.empty.statusLimitExceeded')
         : git.errorCode === 'git-timeout'
-          ? 'Git 状态读取超时'
+          ? t('git.empty.statusTimeout')
           : git.errorCode === 'dubious-ownership'
-            ? 'Git 安全目录校验未通过'
-            : '暂时无法读取 Git 仓库'
+            ? t('git.empty.dubiousOwnership')
+            : t('git.empty.cannotReadRepo')
     content = (
       <div className="git-panel__empty">
         <Icon name="git" size={32} />
         <div className="git-panel__empty-title">{errorTitle}</div>
         {/Resource is busy: workspace session/i.test(git.errorMessage) ? (
           <>
-            <div className="git-panel__empty-desc">任务工作区仍被上次操作占用，暂时无法读取 Git。</div>
-            <details className="git-panel__empty-desc"><summary>技术详情</summary>{git.errorMessage}</details>
+            <div className="git-panel__empty-desc">{t('git.empty.workspaceSessionBusy')}</div>
+            <details className="git-panel__empty-desc"><summary>{t('git.empty.technicalDetails')}</summary>{git.errorMessage}</details>
           </>
-        ) : <div className="git-panel__empty-desc"><ErrorText message={git.errorMessage} fallback="无法读取 Git 仓库状态。" /></div>}
+        ) : <div className="git-panel__empty-desc"><ErrorText message={git.errorMessage} fallback={t('git.empty.statusReadFallback')} /></div>}
         <button type="button" className="btn" onClick={() => void refreshGit(git.cwd)}>
-          重试
+          {t('git.common.retry')}
         </button>
       </div>
     )
   } else if (!git.isRepo) {
-    summary = '未初始化 Git 仓库'
+    summary = t('git.empty.notRepoTitle')
     content = (
       <div className="git-panel__empty git-panel__init">
-        <p>此文件夹没有 Git 仓库。初始化后即可查看和提交更改。</p>
+        <p>{t('git.empty.notRepoDesc')}</p>
         <button
           type="button"
           className="btn btn--primary"
@@ -2338,19 +2340,19 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
           aria-busy={initializing}
           onClick={() => void handleInit()}
         >
-          {initializing ? '正在初始化…' : '初始化仓库'}
+          {initializing ? t('git.empty.initializing') : t('git.empty.initRepo')}
         </button>
       </div>
     )
   } else {
-    summary = changeCount > 0 ? `${changeCount} 个变更` : '工作空间干净'
+    summary = changeCount > 0 ? t('git.changes.changeCountSummary', { count: changeCount }) : t('git.changes.cleanWorkspace')
     if (git.statusTruncated && !git.transientTruncation) {
       // 按目录重扫也会标记 truncated，只有重扫后仍达上限才需要提示列表可能不完整。
       const atLimit = git.statusTruncatedLimit != null && git.files.length >= git.statusTruncatedLimit
       if (git.statusUntrackedMode === 'normal' && !atLimit) {
-        summaryHint = '新文件按目录汇总，点击刷新可查看最新变更'
+        summaryHint = t('git.changes.untrackedSummaryHint')
       } else {
-        summary = `仅显示前 ${git.files.length} 项变更`
+        summary = t('git.changes.truncatedSummary', { count: git.files.length })
         summaryHint = summary
       }
     }
@@ -2362,7 +2364,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
             <div className="git-panel__merge-banner">
               <div className="git-panel__merge-banner-title">
                 <Icon name="git" size={16} />
-                <span>合并存在 {conflicts.length} 个冲突文件，请逐个解决后提交</span>
+                <span>{t('git.changes.mergeConflictsBanner', { count: conflicts.length })}</span>
               </div>
               {git.mergeMessage ? (
                 <div className="git-panel__merge-banner-msg">{git.mergeMessage}</div>
@@ -2378,7 +2380,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
                     openSourceFile(first.path)
                   }}
                 >
-                  去解决冲突
+                  {t('git.changes.resolveConflicts')}
                 </button>
                 <button
                   type="button"
@@ -2386,7 +2388,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
                   disabled={gitBusy}
                   onClick={() => void mergeAbort()}
                 >
-                  中止合并
+                  {t('git.moreMenu.mergeAbort')}
                 </button>
               </div>
             </div>
@@ -2396,7 +2398,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
           {conflicts.length > 0 ? (
             <section className="git-panel__section">
               {renderGroupHeader(
-                '合并更改',
+                t('git.changes.groupMerge'),
                 conflicts.length,
                 conflictExpanded,
                 () => setConflictExpanded((v) => !v),
@@ -2417,14 +2419,14 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
           {staged.length > 0 ? (
             <section className="git-panel__section">
               {renderGroupHeader(
-                '暂存的更改',
+                t('git.changes.groupStaged'),
                 staged.length,
                 stagedExpanded,
                 () => setStagedExpanded((v) => !v),
                 <button
                   type="button"
                   className="git-panel__group-btn"
-                  title="全部取消暂存"
+                  title={t('git.changes.unstageAll')}
                   onClick={(e) => {
                     e.stopPropagation()
                     void handleUnstageAll()
@@ -2447,7 +2449,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
           {unstaged.length > 0 ? (
             <section className="git-panel__section">
               {renderGroupHeader(
-                '更改',
+                t('git.changes.groupChanges'),
                 unstaged.length,
                 unstagedExpanded,
                 () => setUnstagedExpanded((v) => !v),
@@ -2455,7 +2457,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
                   <button
                     type="button"
                     className="git-panel__group-btn"
-                    title="全部暂存"
+                    title={t('git.changes.stageAll')}
                     onClick={(e) => {
                       e.stopPropagation()
                       void handleStageAll()
@@ -2466,7 +2468,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
                   <button
                     type="button"
                     className="git-panel__group-btn"
-                    title="放弃全部更改（仅工作区，暂存区保留）"
+                    title={t('git.changes.discardAllTitleHint')}
                     onClick={(e) => {
                       e.stopPropagation()
                       void handleDiscardAll()
@@ -2490,16 +2492,16 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
           <section className="git-panel__section git-panel__section--history" data-history-expanded={historyExpanded}>
             <div className="git-panel__history-header">
             {renderGroupHeader(
-              '提交历史',
+              t('git.history.title'),
               git.logLoaded ? historyVMs.length : git.logLoading
-                ? <span role="status" aria-label="正在加载提交历史"><Spinner size={12} /></span>
+                ? <span role="status" aria-label={t('git.history.loadingAria')}><Spinner size={12} /></span>
                 : git.logError ? '!' : '…',
               historyExpanded,
               () => setHistoryExpanded((v) => !v),
               <button
                 type="button"
                 className="git-panel__group-btn"
-                title="刷新历史"
+                title={t('git.history.refresh')}
                 disabled={git.logLoading}
                 onClick={(e) => {
                   e.stopPropagation()
@@ -2516,14 +2518,14 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
                     <input
                       className="ui-input ui-input--compact"
                       type="text"
-                      placeholder="搜索提交信息…"
+                      placeholder={t('git.history.searchPlaceholder')}
                       value={git.historySearch}
                       onChange={(e) => handleHistoryFilterInput(e.target.value)}
                     />
                     {git.historySearch ? (
                       <button
                         type="button"
-                        title="清空搜索"
+                        title={t('git.pick.clearSearch')}
                         onClick={() => {
                           void setHistoryFilter({ search: '' })
                           handleHistoryFilterChange()
@@ -2536,37 +2538,37 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
                   <Select
                     value={git.historyAuthor}
                     options={[
-                      { value: '', label: '作者' },
+                      { value: '', label: t('git.history.author') },
                       ...git.historyAuthors.map((a) => ({ value: a, label: a }))
                     ]}
                     onChange={(v) => {
                       void setHistoryFilter({ author: v })
                       handleHistoryFilterChange()
                     }}
-                    title="作者"
+                    title={t('git.history.author')}
                     width={180}
                     className="git-panel__filter-select"
                   />
                   <Select
                     value={git.historyRef}
                     options={[
-                      { value: '', label: '当前分支' },
-                      { value: 'all', label: '全部分支' },
+                      { value: '', label: t('git.history.currentBranch') },
+                      { value: 'all', label: t('git.history.allBranches') },
                       ...git.branches.map((b) => ({ value: b, label: b }))
                     ]}
                     onChange={(v) => {
                       void setHistoryFilter({ ref: v })
                       handleHistoryFilterChange()
                     }}
-                    title="分支"
+                    title={t('git.history.branch')}
                     width={180}
                     className="git-panel__filter-select"
                   />
                   <button
                     type="button"
                     className="git-panel__group-btn git-panel__graph-toggle"
-                    title="完整图谱"
-                    aria-label="完整图谱"
+                    title={t('git.history.fullGraph')}
+                    aria-label={t('git.history.fullGraph')}
                     aria-pressed={fullHistoryGraph}
                     onClick={() => { hideCommitHover(); setFullHistoryGraph((value) => !value) }}
                   >
@@ -2575,7 +2577,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
                   <button
                     type="button"
                     className="git-panel__group-btn"
-                    title="清除过滤"
+                    title={t('git.history.clearFilters')}
                     onClick={clearAllHistoryFilter}
                   >
                     <Icon name="filter-remove" size={16} />
@@ -2585,9 +2587,9 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
             </div>
             {git.logError ? (
               <div className="git-panel__history-empty" role="alert">
-                <ErrorText message={git.logError} fallback="无法读取提交历史。" />
+                <ErrorText message={git.logError} fallback={t('git.history.loadFailedFallback')} />
                 <button type="button" className="btn" disabled={git.logLoading} onClick={() => void reloadLog(LOG_PAGE_SIZE)}>
-                  重试加载提交历史
+                  {t('git.history.retryLoad')}
                 </button>
               </div>
             ) : null}
@@ -2595,13 +2597,13 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
               <div className="git-panel__history">
                 {historyVMs.length === 0 ? (
                   <div className="git-panel__history-empty" role={git.logLoading ? 'status' : undefined}>
-                    {git.logLoading || !git.logLoaded && !git.logError ? '正在加载提交历史…'
-                      : git.logError ? '提交历史暂不可用'
-                      : historyFilterActive ? '没有符合条件的提交' : '暂无提交记录'}
+                    {git.logLoading || !git.logLoaded && !git.logError ? t('git.history.loading')
+                      : git.logError ? t('git.history.unavailable')
+                      : historyFilterActive ? t('git.history.noMatches') : t('git.history.empty')}
                   </div>
                 ) : (
                   <div className="git-panel__history-viewport" data-graph-mode={fullHistoryGraph ? 'full' : 'compact'}
-                    tabIndex={fullHistoryGraph ? 0 : undefined} aria-label={fullHistoryGraph ? '完整提交图谱，可横向滚动' : undefined}>
+                    tabIndex={fullHistoryGraph ? 0 : undefined} aria-label={fullHistoryGraph ? t('git.history.fullGraphAria') : undefined}>
                     <div className="git-panel__history-canvas" style={fullHistoryGraph ? { minWidth: fullHistoryGraphWidth + 320 } : undefined}>
                   <GitVirtualList
                     items={historyVMs}
@@ -2657,21 +2659,21 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
                             <GitHistoryGraphContinuation item={vm.graph} width={gitHistoryGraphWidth(vm.graph, fullHistoryGraph)} />
                             {!commitDetails.has(vm.hash) || commitDetails.get(vm.hash)?.loading ? (
                               <div className="git-panel__history-empty" role="status">
-                                <Spinner size={14} /> 正在读取提交文件…
+                                <Spinner size={14} /> {t('git.changes.loadingCommitFiles')}
                               </div>
                             ) : commitDetails.get(vm.hash)?.error ? (
                               <div className="git-panel__history-empty" role="alert">
-                                <ErrorText message={commitDetails.get(vm.hash)?.error ?? ''} fallback="无法读取提交文件。" />
+                                <ErrorText message={commitDetails.get(vm.hash)?.error ?? ''} fallback={t('git.changes.commitFilesLoadFallback')} />
                                 <button
                                   type="button"
                                   className="btn"
                                   onClick={() => void loadCommitDetails(vm.hash)}
                                 >
-                                  重试读取提交文件
+                                  {t('git.changes.retryCommitFiles')}
                                 </button>
                               </div>
                             ) : (vm.commit.fileChanges ?? []).length === 0 ? (
-                              <div className="git-panel__history-empty">该提交没有文件变更</div>
+                              <div className="git-panel__history-empty">{t('git.changes.noCommitFileChanges')}</div>
                             ) : (
                               <GitCommitFiles
                                 files={vm.commit.fileChanges ?? []}
@@ -2700,7 +2702,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
                   >
                     {git.logLoadingMore ? (
                       <span className="git-panel__loading-status" role="status">
-                        <Spinner size={13} /><span>加载提交记录…</span>
+                        <Spinner size={13} /><span>{t('git.history.loadingMore')}</span>
                       </span>
                     ) : (
                       <button
@@ -2710,7 +2712,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
                         onClick={() => void loadLog(LOG_PAGE_SIZE, true)}
                       >
                         <Icon name={git.logError ? 'restart' : 'chevron-down'} size={13} />
-                        {git.logError ? '重试加载更早的提交' : '加载更早的提交'}
+                        {git.logError ? t('git.history.retryLoadOlder') : t('git.history.loadOlder')}
                       </button>
                     )}
                   </div>
@@ -2723,7 +2725,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
           {git.stashes.length > 0 || stashExpanded ? (
             <section className="git-panel__section">
               {renderGroupHeader(
-                '存储',
+                t('git.moreMenu.groupStash'),
                 git.stashes.length,
                 stashExpanded,
                 () => setStashExpanded((v) => !v),
@@ -2732,7 +2734,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
                     <button
                       type="button"
                       className="git-panel__group-btn"
-                      title="退出批量管理"
+                      title={t('git.stash.exitBatchMode')}
                       onClick={(e) => {
                         e.stopPropagation()
                         setStashSelectionMode(false)
@@ -2745,7 +2747,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
                     <button
                       type="button"
                       className="git-panel__group-btn"
-                      title="批量删除"
+                      title={t('git.stash.batchDelete')}
                       onClick={(e) => {
                         e.stopPropagation()
                         setStashSelectionMode(true)
@@ -2758,7 +2760,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
                   <button
                     type="button"
                     className="git-panel__group-btn"
-                    title="刷新存储列表"
+                    title={t('git.stash.refreshList')}
                     onClick={(e) => {
                       e.stopPropagation()
                       void loadStashes()
@@ -2771,21 +2773,21 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
               <MotionPresence show={stashExpanded && stashSelectionMode && git.stashes.length > 0}>{stashExpanded && stashSelectionMode && git.stashes.length > 0 ? (
                 <div className="git-panel__stash-batch">
                   <span className="git-panel__spacer" />
-                  <span>已选 {stashSelected.size} 条</span>
+                  <span>{t('git.stash.selectedCount', { count: stashSelected.size })}</span>
                   <button
                     type="button"
                     className="btn"
                     disabled={stashSelected.size === 0 || stashWriteBusy}
                     onClick={() => void handleStashDropBatch()}
                   >
-                    删除所选
+                    {t('git.stash.deleteSelected')}
                   </button>
                 </div>
               ) : null}</MotionPresence>
               <MotionPresence show={stashExpanded}>{stashExpanded ? (
                 <div className="git-panel__list">
                   {git.stashes.length === 0 ? (
-                    <div className="git-panel__history-empty">暂无存储记录</div>
+                    <div className="git-panel__history-empty">{t('git.stash.empty')}</div>
                   ) : (
                     git.stashes.map((stash) => (
                       <div
@@ -2794,7 +2796,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
                           stashSelectionMode && stashSelected.has(stash.index) ? ' is-active' : ''
                         }`}
                         role="group"
-                        aria-label={`存储 ${stash.index}`}
+                        aria-label={t('git.stash.optionLabel', { index: stash.index })}
                         onMouseEnter={(e) => handleStashHover(stash, e)}
                         onMouseLeave={handleStashHoverLeave}
                         onContextMenu={(e) => {
@@ -2806,7 +2808,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
                         {stashSelectionMode ? (
                           <input
                             type="checkbox"
-                            aria-label={`选择存储 ${stash.index}`}
+                            aria-label={t('git.stash.selectAria', { index: stash.index })}
                             checked={stashSelected.has(stash.index)}
                             onChange={() => toggleStashSelect(stash.index)}
                             onClick={(e) => e.stopPropagation()}
@@ -2815,7 +2817,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
                         <button
                           type="button"
                           className="git-panel__stash-open"
-                          aria-label={`${stashSelectionMode ? '选择存储' : '查看存储'} ${stash.index}：${stashDisplayMessage(stash.message)}`}
+                          aria-label={stashSelectionMode ? t('git.stash.selectItemAria', { index: stash.index, message: stashDisplayMessage(stash.message) }) : t('git.stash.viewItemAria', { index: stash.index, message: stashDisplayMessage(stash.message) })}
                           aria-pressed={stashSelectionMode ? stashSelected.has(stash.index) : undefined}
                           onClick={() => stashSelectionMode ? toggleStashSelect(stash.index) : handleStashView(stash.index)}
                         >
@@ -2839,7 +2841,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
                             <button
                               type="button"
                               className="git-row__btn"
-                              title="查看详情"
+                              title={t('git.stash.viewDetails')}
                               onClick={(e) => {
                                 e.stopPropagation()
                                 handleStashView(stash.index)
@@ -2850,7 +2852,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
                             <button
                               type="button"
                               className="git-row__btn"
-                              title="恢复改动（保留此存储）"
+                              title={t('git.stash.applyKeepTitle')}
                               disabled={stashWriteBusy}
                               onClick={(e) => {
                                 e.stopPropagation()
@@ -2862,7 +2864,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
                             <button
                               type="button"
                               className="git-row__btn"
-                              title="恢复改动并删除此存储"
+                              title={t('git.stash.popTitle')}
                               disabled={stashWriteBusy}
                               onClick={(e) => {
                                 e.stopPropagation()
@@ -2874,7 +2876,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
                             <button
                               type="button"
                               className="git-row__btn"
-                              title="删除该存储"
+                              title={t('git.stash.dropRowTitle')}
                               disabled={stashWriteBusy}
                               onClick={(e) => {
                                 e.stopPropagation()
@@ -2911,7 +2913,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
               ref={viewMenuTriggerRef}
               type="button"
               className="git-panel__tool-btn"
-              title="查看与排序"
+              title={t('git.toolbar.viewAndSort')}
               onClick={(e) => {
                 e.stopPropagation()
                 const rect = e.currentTarget.getBoundingClientRect()
@@ -2925,8 +2927,8 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
             <button
               type="button"
               className="git-panel__tool-btn"
-              title="拉取 (git pull)"
-              aria-label="拉取 (git pull)"
+              title={t('git.toolbar.pullTitle')}
+              aria-label={t('git.toolbar.pullTitle')}
               aria-busy={remoteBusy === 'pull'}
               disabled={gitBusy || remoteBusy !== ''}
               onClick={() => void handleRemote('pull')}
@@ -2943,8 +2945,8 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
             <button
               type="button"
               className="git-panel__tool-btn"
-              title="推送 (git push)"
-              aria-label="推送 (git push)"
+              title={t('git.toolbar.pushTitle')}
+              aria-label={t('git.toolbar.pushTitle')}
               aria-busy={remoteBusy === 'push'}
               disabled={gitBusy || remoteBusy !== ''}
               onClick={() => void handleRemote('push')}
@@ -2961,7 +2963,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
             <button
               type="button"
               className="git-panel__tool-btn"
-              title="获取 (git fetch --all)"
+              title={t('git.toolbar.fetchTitle')}
               aria-busy={remoteBusy === 'fetch'}
               disabled={gitBusy || remoteBusy !== ''}
               onClick={() => void handleRemote('fetch')}
@@ -2977,7 +2979,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
         <button
           type="button"
           className="git-panel__tool-btn"
-          title="命令日志"
+          title={t('git.toolbar.commandLog')}
           onClick={() => setOutputOpen(true)}
         >
           <Icon name="terminal" size={16} />
@@ -2985,8 +2987,8 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
         <button
           type="button"
           className="git-panel__tool-btn"
-          title="刷新"
-          aria-label="刷新"
+          title={t('git.output.refresh')}
+          aria-label={t('git.output.refresh')}
           disabled={git.loading || Boolean(host.unavailableReason)}
           aria-busy={git.loading}
           onClick={() => void refreshGit(git.cwd)}
@@ -2998,7 +3000,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
             ref={moreMenuTriggerRef}
             type="button"
             className="git-panel__tool-btn"
-            title="更多操作"
+            title={t('git.toolbar.moreActions')}
             onClick={(e) => {
               e.stopPropagation()
               const rect = e.currentTarget.getBoundingClientRect()
@@ -3028,14 +3030,14 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
       {/* 多选批量操作条 */}
       {selection.size >= 2 ? (
         <div className="git-panel__batch-bar">
-          <span className="git-panel__spacer">已选 {selection.size} 个文件</span>
+          <span className="git-panel__spacer">{t('git.batch.selectedFiles', { count: selection.size })}</span>
           <button
             type="button"
             className="btn"
             disabled={batchBusy || selectedWorktreePaths.length === 0}
             onClick={() => void handleBatchStage()}
           >
-            暂存
+            {t('git.changeRow.stage')}
           </button>
           <button
             type="button"
@@ -3043,7 +3045,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
             disabled={batchBusy || selectedStagedPaths.length === 0}
             onClick={() => void handleBatchUnstage()}
           >
-            取消暂存
+            {t('git.changeRow.unstage')}
           </button>
           <button
             type="button"
@@ -3051,12 +3053,12 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
             disabled={batchBusy || selectedDiscardablePaths.length === 0}
             onClick={() => void handleBatchDiscard()}
           >
-            放弃更改
+            {t('git.changes.discardTitle')}
           </button>
           <button
             type="button"
             className="git-panel__group-btn"
-            title="取消选择（Esc）"
+            title={t('git.batch.clearSelection')}
             onClick={clearSelection}
           >
             <Icon name="close" size={16} />
@@ -3109,13 +3111,13 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
         <div className="git-panel__footer git-quick__footer">
           {changeCount > 0 ? (
             <>
-              <span className="git-panel__stat git-panel__stat--add" title="新增行数">+{totalAdditions}</span>
-              <span className="git-panel__stat git-panel__stat--del" title="删除行数">-{totalDeletions}</span>
+              <span className="git-panel__stat git-panel__stat--add" title={t('git.footer.additionsTitle')}>+{totalAdditions}</span>
+              <span className="git-panel__stat git-panel__stat--del" title={t('git.footer.deletionsTitle')}>-{totalDeletions}</span>
             </>
           ) : null}
-          {conflicts.length > 0 && <span className="git-quick__conflicts">{conflicts.length} 个冲突</span>}
+          {conflicts.length > 0 && <span className="git-quick__conflicts">{t('git.footer.conflictsCount', { count: conflicts.length })}</span>}
           <button type="button" className="git-quick__open" onClick={onOpenGit}>
-            打开 Git 标签页 <Icon name="open-in-new" size={14} />
+            {t('git.footer.openGitTab')} <Icon name="open-in-new" size={14} />
           </button>
         </div>
       ) : <div className="git-panel__content">{content}</div>}
@@ -3138,26 +3140,26 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
           items={[
             {
               id: 'view-list',
-              label: '以列表形式查看',
+              label: t('git.viewMenu.list'),
               checked: viewMode === 'list',
               onSelect: () => setViewMode('list')
             },
             {
               id: 'view-tree',
-              label: '以树形式查看',
+              label: t('git.viewMenu.tree'),
               checked: viewMode === 'tree',
               onSelect: () => setViewMode('tree')
             },
             {
               id: 'sort-path',
-              label: '按路径排序',
+              label: t('git.viewMenu.sortByPath'),
               checked: sortBy === 'path',
               separatorBefore: true,
               onSelect: () => setSortBy('path')
             },
             {
               id: 'sort-status',
-              label: '按状态排序',
+              label: t('git.viewMenu.sortByStatus'),
               checked: sortBy === 'status',
               onSelect: () => setSortBy('status')
             }
@@ -3230,34 +3232,34 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
           items={[
             {
               id: 'detail',
-              label: '查看提交详情',
+              label: t('git.commitMenu.detail'),
               onSelect: () => void commitMenuAction('detail')
             },
             {
               id: 'create-branch',
-              label: '在此提交上新建分支…',
+              label: t('git.commitMenu.createBranch'),
               disabled: historyWriteBusy,
               onSelect: () => void commitMenuAction('create-branch')
             },
             {
               id: 'copy-hash',
-              label: '复制提交哈希',
+              label: t('git.commitMenu.copyHash'),
               onSelect: () => void commitMenuAction('copy-hash')
             },
             {
               id: 'copy-message',
-              label: '复制提交信息',
+              label: t('git.commitMenu.copyMessage'),
               onSelect: () => void commitMenuAction('copy-message')
             },
             {
               id: 'cherry-pick',
-              label: '拣选此提交（cherry-pick）',
+              label: t('git.commitMenu.cherryPick'),
               disabled: historyWriteBusy,
               onSelect: () => void commitMenuAction('cherry-pick')
             },
             {
               id: 'revert',
-              label: '反转此提交（revert）',
+              label: t('git.commitMenu.revert'),
               danger: true,
               disabled: historyWriteBusy,
               onSelect: () => void commitMenuAction('revert')
@@ -3274,7 +3276,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
           title={promptState.title}
           label={promptState.label}
           initialValue={promptState.initialValue}
-          validate={(v) => (promptState.allowEmpty || v ? null : '内容不能为空')}
+          validate={(v) => (promptState.allowEmpty || v ? null : t('git.common.required'))}
           onConfirm={(value) => {
             promptState.resolve(value)
           }}
@@ -3301,7 +3303,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
             description: o.description,
             icon: o.icon
           }))}
-          searchPlaceholder="搜索…"
+          searchPlaceholder={t('git.pick.searchPlaceholder')}
           onPick={(id) => {
             shownPick.resolve(id)
             setPickState(current => current === shownPick ? null : current)
@@ -3320,8 +3322,8 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
           open={Boolean(multiPickState)}
           title={shownMultiPick.title}
           description={shownMultiPick.description}
-          searchLabel="筛选远程仓库"
-          searchPlaceholder="搜索远程仓库…"
+          searchLabel={t('git.moreMenu.filterRemotesAria')}
+          searchPlaceholder={t('git.moreMenu.searchRemotesPlaceholder')}
           items={shownMultiPick.options.map((option) => ({
             id: option.value,
             label: option.label,
@@ -3347,12 +3349,12 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
           onClose={() => setPushResult(null)}
           footer={
             <button type="button" className="btn btn--primary" onClick={() => setPushResult(null)}>
-              关闭
+              {t('git.common.close')}
             </button>
           }
         >
           {shownPushResult.success ? <pre className="git-push-result">{shownPushResult.detail}</pre>
-            : <ErrorText message={shownPushResult.detail} fallback="推送未全部完成，请核对各远程仓库。" />}
+            : <ErrorText message={shownPushResult.detail} fallback={t('git.moreMenu.pushManyPartialDetail')} />}
         </Dialog>
       ) : null}
 
@@ -3400,12 +3402,12 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
         <Dialog
           open={Boolean(stashDetail)}
           className="git-dialog"
-          title={`存储 ${shownStashDetail.index} 详情`}
+          title={t('git.stash.detailTitle', { index: shownStashDetail.index })}
           onClose={() => setStashDetail(null)}
           footer={
             <>
               <button type="button" className="btn" onClick={() => setStashDetail(null)}>
-                关闭
+                {t('git.common.close')}
               </button>
               <button
                 type="button"
@@ -3417,7 +3419,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
                   void handleStashApply(idx)
                 }}
               >
-                恢复改动（保留存储）
+                {t('git.stash.applyKeepButton')}
               </button>
               <button
                 type="button"
@@ -3429,36 +3431,36 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
                   void handleStashPop(idx)
                 }}
               >
-                恢复改动并删除存储
+                {t('git.stash.popButton')}
               </button>
             </>
           }
         >
           <div className="git-panel__stash-detail">
             <div className="git-panel__stash-detail-row">
-              <span>当时分支</span>
+              <span>{t('git.stash.detailBranch')}</span>
               <span>{shownStashDetail.branch || '—'}</span>
             </div>
             <div className="git-panel__stash-detail-row">
-              <span>说明</span>
+              <span>{t('git.tag.messageLabel')}</span>
               <span>{shownStashDetail.message || '—'}</span>
             </div>
             <div className="git-panel__stash-detail-row">
-              <span>存储时间</span>
+              <span>{t('git.stash.detailDate')}</span>
               <span>{formatStashDate(shownStashDetail.date) || '—'}</span>
             </div>
             <div className="git-panel__stash-detail-row">
-              <span>版本哈希</span>
+              <span>{t('git.stash.detailHash')}</span>
               <span className="git-panel__stash-hash">{shownStashDetail.hash || '—'}</span>
             </div>
             <div className="git-panel__stash-detail-files">
               <span className="git-panel__stash-detail-files-label">
-                涉及文件{shownStashDetail.files ? `（${shownStashDetail.files.length}）` : ''}
+                {shownStashDetail.files ? t('git.stash.detailFilesCount', { count: shownStashDetail.files.length }) : t('git.stash.detailFiles')}
               </span>
               {shownStashDetail.files === null ? (
-                <span className="git-panel__stash-detail-files-empty">加载中…</span>
+                <span className="git-panel__stash-detail-files-empty">{t('git.commitDetail.loading')}</span>
               ) : shownStashDetail.files.length === 0 ? (
-                <span className="git-panel__stash-detail-files-empty">无文件信息</span>
+                <span className="git-panel__stash-detail-files-empty">{t('git.stash.detailNoFiles')}</span>
               ) : (
                 <ul className="git-panel__stash-detail-files-list">
                   {shownStashDetail.files.map((file) => (

@@ -1,5 +1,6 @@
 import { isValidReasoningEffort } from '@shared/reasoning-effort'
 import type { CronAutomationRun, CronCapabilities, CronConfigurationV2, CronNotification, CronNotificationPage, CronNotificationsReadAllResult, CronPage, CronPreviewResponse, CronSchedule } from '@shared/automation'
+import { t } from '../../core/i18n'
 import type { AutomationAgent, AutomationJob, AutomationSessionBinding } from './automation-client'
 
 type RecordValue = Record<string, unknown>
@@ -12,7 +13,7 @@ const maybeTime = (value: unknown): boolean => value === undefined || time(value
 const thinking = (value: unknown): boolean => value == null || typeof value === 'boolean' || isValidReasoningEffort(value)
 const timeout = (value: unknown): boolean => value == null || typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 const status = (value: unknown): boolean => typeof value === 'string' && ['claimed', 'running', 'waiting', 'succeeded', 'failed', 'cancelled', 'interrupted', 'skipped'].includes(value)
-function invalid(name: string): never { throw new Error(`自动化${name}协议无效，请刷新或检查引擎版本。`) }
+function invalid(nameKey: string): never { throw new Error(t('automations.protocol.invalid', { name: t(nameKey) })) }
 
 /** Validate transport shape without rewriting saved values or reparsing legacy cron syntax. */
 export function isAutomationSchedule(value: unknown): value is CronSchedule {
@@ -56,31 +57,31 @@ export function validateAutomationCapabilities(value: unknown): CronCapabilities
     || ['workspacePathTarget', 'jobMemory', 'worktreeIsolation', 'autoArchive'].some(key => value[key] !== undefined && typeof value[key] !== 'boolean')
     || (value.maxConcurrency !== undefined && !positive(value.maxConcurrency))
     || (value.minIntervalSeconds !== undefined && !positive(value.minIntervalSeconds))
-    || (value.currentTimeMs !== undefined && !time(value.currentTimeMs))) invalid('能力')
+    || (value.currentTimeMs !== undefined && !time(value.currentTimeMs))) invalid('automations.protocol.part.capabilities')
   return value as unknown as CronCapabilities
 }
 export function validateAutomationJob(value: unknown, expectedId?: string): AutomationJob {
   if (!record(value) || !text(value.id) || expectedId !== undefined && value.id !== expectedId || typeof value.name !== 'string' || typeof value.message !== 'string'
     || typeof value.enabled !== 'boolean' || !time(value.createdAt) || !maybeText(value.description) || !maybeText(value.agentId)
-    || !thinking(value.thinkingMode) || !timeout(value.timeoutSeconds) || !maybeTime(value.lastRunAt) || !maybeTime(value.nextRunAt)) invalid('计划')
+    || !thinking(value.thinkingMode) || !timeout(value.timeoutSeconds) || !maybeTime(value.lastRunAt) || !maybeTime(value.nextRunAt)) invalid('automations.protocol.part.job')
   if (value.configuration !== undefined) {
     if (!isAutomationConfiguration(value.configuration) || !positive(value.revision) || !positive(value.scheduleRevision)
-      || !time(value.updatedAt) || !text(value.tenantId)) invalid('计划')
+      || !time(value.updatedAt) || !text(value.tenantId)) invalid('automations.protocol.part.job')
     const { schedule, target } = value.configuration
     if (value.cronExpr !== (schedule.kind === 'legacy' ? schedule.expression : null)
-      || value.sessionId !== (target.kind === 'session' ? target.sessionId : null)) invalid('计划目标')
-  } else if (!text(value.cronExpr) || !text(value.sessionId)) invalid('旧版计划')
+      || value.sessionId !== (target.kind === 'session' ? target.sessionId : null)) invalid('automations.protocol.part.jobTarget')
+  } else if (!text(value.cronExpr) || !text(value.sessionId)) invalid('automations.protocol.part.legacyJob')
   return value as unknown as AutomationJob
 }
 export function validateAutomationList(value: unknown): AutomationJob[] {
-  if (!Array.isArray(value)) invalid('列表')
+  if (!Array.isArray(value)) invalid('automations.protocol.part.list')
   const jobs = value.map(item => validateAutomationJob(item))
-  if (new Set(jobs.map(job => job.id)).size !== jobs.length) invalid('列表')
+  if (new Set(jobs.map(job => job.id)).size !== jobs.length) invalid('automations.protocol.part.list')
   return jobs
 }
 export function validateAutomationPreview(value: unknown, expected: CronSchedule): CronPreviewResponse {
   if (!record(value) || !isAutomationSchedule(value.schedule) || typeof value.summary !== 'string'
-    || value.nextRunAt !== null && !time(value.nextRunAt) || !Array.isArray(value.occurrences) || !value.occurrences.every(time)) invalid('预览')
+    || value.nextRunAt !== null && !time(value.nextRunAt) || !Array.isArray(value.occurrences) || !value.occurrences.every(time)) invalid('automations.protocol.part.preview')
   // A preview belongs to the submitted rule; a stale or unrelated response cannot become its next run.
   const received = value.schedule
   const equal = received.kind === 'once' && expected.kind === 'once' ? received.runAt === expected.runAt && received.timeZone === expected.timeZone
@@ -92,7 +93,7 @@ export function validateAutomationPreview(value: unknown, expected: CronSchedule
     : received.kind === 'legacy' && expected.kind === 'legacy' ? received.expression === expected.expression && received.timeZone === expected.timeZone
       : received.kind === 'calendar' && expected.kind === 'calendar' && received.localTime === expected.localTime && received.timeZone === expected.timeZone
         && [...new Set(received.daysOfWeek ?? [])].sort().join(',') === [...new Set(expected.daysOfWeek ?? [])].sort().join(',')
-  if (!equal) invalid('预览规则')
+  if (!equal) invalid('automations.protocol.part.previewRule')
   return value as unknown as CronPreviewResponse
 }
 export function validateAutomationRun(value: unknown, expectedId?: string, expectedJobId?: string): CronAutomationRun {
@@ -104,39 +105,39 @@ export function validateAutomationRun(value: unknown, expectedId?: string, expec
     || (value.worktreeState !== undefined && !['active', 'retained_dirty', 'cleaned', 'cleanup_failed'].includes(String(value.worktreeState)))
     || !maybeTime(value.archivedAt) || !maybeText(value.archivedReason)
     || (value.reviewState !== undefined && !['none', 'pending_review', 'accepted', 'archived'].includes(String(value.reviewState)))
-    || value.jobDeleted !== undefined && typeof value.jobDeleted !== 'boolean') invalid('运行记录')
+    || value.jobDeleted !== undefined && typeof value.jobDeleted !== 'boolean') invalid('automations.protocol.part.run')
   const snapshot = value.snapshot
   if (!record(snapshot) || typeof snapshot.name !== 'string' || typeof snapshot.message !== 'string'
     || !isAutomationConfiguration(snapshot.configuration) || !thinking(snapshot.thinkingMode) || !timeout(snapshot.timeoutSeconds)
-    || ['agentId', 'effectiveAgentId', 'effectiveAgentName', 'effectiveModelId'].some(key => !maybeText(snapshot[key]))) invalid('运行配置')
+    || ['agentId', 'effectiveAgentId', 'effectiveAgentName', 'effectiveModelId'].some(key => !maybeText(snapshot[key]))) invalid('automations.protocol.part.runConfig')
   return value as unknown as CronAutomationRun
 }
 function page<T>(value: unknown, validate: (item: unknown) => T): CronPage<T> {
-  if (!record(value) || !Array.isArray(value.items) || value.nextCursor !== null && !text(value.nextCursor)) invalid('分页')
+  if (!record(value) || !Array.isArray(value.items) || value.nextCursor !== null && !text(value.nextCursor)) invalid('automations.protocol.part.page')
   return { items: value.items.map(validate), nextCursor: value.nextCursor as string | null }
 }
 export const validateAutomationRunPage = (value: unknown, jobId: string): CronPage<CronAutomationRun> => page(value, item => validateAutomationRun(item, undefined, jobId))
 export function validateAutomationNotification(value: unknown, expectedId?: string): CronNotification {
   if (!record(value) || !text(value.id) || expectedId !== undefined && value.id !== expectedId || !text(value.tenantId) || !text(value.runId) || !text(value.eventKey)
     || !time(value.createdAt) || !maybeTime(value.readAt) || !record(value.payload) || !text(value.payload.jobId) || typeof value.payload.jobName !== 'string'
-    || !status(value.payload.status) || !text(value.payload.sessionId) || !maybeText(value.payload.rootRunId) || !maybeText(value.payload.requestId)) invalid('通知')
+    || !status(value.payload.status) || !text(value.payload.sessionId) || !maybeText(value.payload.rootRunId) || !maybeText(value.payload.requestId)) invalid('automations.protocol.part.notification')
   return value as unknown as CronNotification
 }
 export function validateAutomationNotificationPage(value: unknown): CronNotificationPage {
-  if (!record(value) || !time(value.unreadCount)) invalid('未读数量')
+  if (!record(value) || !time(value.unreadCount)) invalid('automations.protocol.part.unreadCount')
   return { ...page(value, item => validateAutomationNotification(item)), unreadCount: value.unreadCount }
 }
 export function validateAutomationNotificationsReadAll(value: unknown): CronNotificationsReadAllResult {
-  if (!record(value) || !time(value.updatedCount) || !time(value.unreadCount) || !time(value.readAt)) invalid('批量已读结果')
+  if (!record(value) || !time(value.updatedCount) || !time(value.unreadCount) || !time(value.readAt)) invalid('automations.protocol.part.readAllResult')
   return { updatedCount: value.updatedCount, unreadCount: value.unreadCount, readAt: value.readAt }
 }
 export function validateAutomationBinding(value: unknown): AutomationSessionBinding {
   if (!record(value) || typeof value.started !== 'boolean' || value.agentId !== null && !text(value.agentId)
-    || value.agent !== null && (!record(value.agent) || !text(value.agent.id) || !text(value.agent.name) || value.agent.id !== value.agentId)) invalid('聊天绑定')
+    || value.agent !== null && (!record(value.agent) || !text(value.agent.id) || !text(value.agent.name) || value.agent.id !== value.agentId)) invalid('automations.protocol.part.binding')
   return value as unknown as AutomationSessionBinding
 }
 export function validateAutomationAgents(value: unknown): AutomationAgent[] {
   const items = Array.isArray(value) ? value : record(value) ? value.list : undefined
-  if (!Array.isArray(items) || items.some(item => !record(item) || !text(item.id) || !text(item.name) || !maybeText(item.model))) invalid('Agent 列表')
+  if (!Array.isArray(items) || items.some(item => !record(item) || !text(item.id) || !text(item.name) || !maybeText(item.model))) invalid('automations.protocol.part.agents')
   return items as AutomationAgent[]
 }

@@ -1,6 +1,7 @@
 import { useEffect, useState, type JSX } from 'react'
 import type { EngineSnapshot } from '@shared/ipc'
 import type { EngineImportProgress, EngineRuntimeCatalog } from '@shared/engine-import'
+import { formatDateTime, t as tr, useT } from '@renderer/core/i18n'
 import { Select } from '@renderer/ui/Select'
 import { confirmDialog } from '@renderer/ui/ConfirmDialog'
 import { InlineNotice } from '@renderer/ui/InlineNotice'
@@ -12,6 +13,7 @@ export function EngineLocalRuntimeSettings({ snapshot, embeddedApplied, locked, 
   snapshot: EngineSnapshot; embeddedApplied: boolean; locked: boolean; configChanged: boolean; busy: boolean
   setBusy: (busy: boolean) => void; onPendingChange: (pending: boolean) => void
 }): JSX.Element {
+  const t = useT()
   const [catalog, setCatalog] = useState<EngineRuntimeCatalog | null>(null)
   const [selected, setSelected] = useState('')
   const [progress, setProgress] = useState<EngineImportProgress | null>(null)
@@ -20,12 +22,12 @@ export function EngineLocalRuntimeSettings({ snapshot, embeddedApplied, locked, 
     let live = true
     void window.aether.engine.getLocalRuntimes().then(result => {
       if (live) { setCatalog(result); setSelected(result.activeId ?? '') }
-    }).catch(() => { if (live) setError('无法读取已安装版本，请重新打开高级设置。') })
+    }).catch(() => { if (live) setError(tr('settings.engine.runtime.error.loadFailed')) })
     const off = window.aether.engine.onImportProgress(value => {
       if (!live) return
       if (value.phase === 'ready') {
         setProgress(null)
-        toast.success('引擎包已导入。')
+        toast.success(tr('settings.engine.runtime.imported'))
         return
       }
       setProgress(value)
@@ -44,17 +46,26 @@ export function EngineLocalRuntimeSettings({ snapshot, embeddedApplied, locked, 
     onPendingChange(pending && !willRestart)
     return () => onPendingChange(false)
   }, [pending, willRestart, onPendingChange])
-  const versionHint = pending ? blocked ? '请先应用连接设置，再切换正在运行的版本。'
-    : willRestart ? '选用此版本将重启本机引擎。' : '请先选用这个版本，再启动本机引擎。'
-    : usingSelected ? '此版本正在运行。' : willRestart ? '已选用。当前运行的版本见「连接详情」。'
-    : '已选用，下次启动本机引擎时生效。'
+  const versionHint = pending ? blocked ? t('settings.engine.runtime.hint.applyFirst')
+    : willRestart ? t('settings.engine.runtime.hint.willRestart') : t('settings.engine.runtime.hint.selectFirst')
+    : usingSelected ? t('settings.engine.runtime.hint.running') : willRestart ? t('settings.engine.runtime.hint.selectedCheckDetails')
+    : t('settings.engine.runtime.hint.selectedNextStart')
   const change = async (action: 'import' | 'activate' | 'delete'): Promise<void> => {
     if (locked || busy || (action === 'import' && !canImport) || (action === 'activate' && (!pending || blocked))) return
     setBusy(true)
     setError('')
     try {
-      if (action === 'activate' && willRestart && !(await confirmDialog({ title: '切换本机引擎并重启？', body: '正在运行的任务会中断。已有会话和模型配置会保留。', confirmText: '切换并重启' }))) return
-      if (action === 'delete' && (!runtime || !(await confirmDialog({ title: '删除本地引擎包？', body: `将移除“${runtime.name} ${runtime.version}”，之后仍可重新导入。`, confirmText: '删除引擎包', danger: true })))) return
+      if (action === 'activate' && willRestart && !(await confirmDialog({
+        title: t('settings.engine.runtime.confirmActivate.title'),
+        body: t('settings.engine.runtime.confirmActivate.body'),
+        confirmText: t('settings.engine.runtime.confirmActivate.confirm')
+      }))) return
+      if (action === 'delete' && (!runtime || !(await confirmDialog({
+        title: t('settings.engine.runtime.confirmDelete.title'),
+        body: t('settings.engine.runtime.confirmDelete.body', { name: runtime.name, version: runtime.version }),
+        confirmText: t('settings.engine.runtime.confirmDelete.confirm'),
+        danger: true
+      })))) return
       setProgress(null)
       let nextSelection: string | undefined
       if (action === 'import') {
@@ -66,27 +77,31 @@ export function EngineLocalRuntimeSettings({ snapshot, embeddedApplied, locked, 
       const result = await window.aether.engine.getLocalRuntimes()
       setCatalog(result); setSelected(nextSelection ?? result.activeId ?? '')
     } catch (cause) {
-      setError(accountErrorMessage(cause, '无法更新本机版本，请重试。'))
+      setError(accountErrorMessage(cause, t('settings.engine.runtime.error.updateFailed')))
     } finally { setBusy(false) }
   }
   return <>
-    {catalog && (canImport ? <SettingsRow label="本地引擎包" description="可导入配套的 .tgz 文件。导入不会改变当前连接。">
-      <button className="btn" type="button" disabled={locked || busy} onClick={() => void change('import')}>导入引擎…</button>
-    </SettingsRow> : <SettingsRow label="本机引擎安装" description="请使用适用于此电脑的完整 Aether 客户端，或在上方选择「连接其他引擎」。" />)}
+    {catalog && (canImport ? <SettingsRow label={t('settings.engine.runtime.package.label')} description={t('settings.engine.runtime.package.description')}>
+      <button className="btn" type="button" disabled={locked || busy} onClick={() => void change('import')}>{t('settings.engine.runtime.package.importButton')}</button>
+    </SettingsRow> : <SettingsRow label={t('settings.engine.runtime.install.label')} description={t('settings.engine.runtime.install.description')} />)}
     {progress && progress.phase !== 'idle' && progress.phase !== 'error' && progress.phase !== 'ready' && <div className={`engine-runtime__progress is-${progress.phase}`} role="status">
-      <span>{progress.message}</span><small>{progress.files} 个文件</small>
+      <span>{progress.message}</span><small>{t('settings.engine.runtime.filesCount', { count: progress.files })}</small>
     </div>}
     {catalog && catalog.runtimes.length > 0 && <>
-      <SettingsRow label="本机版本" description={versionHint}>
-        <Select value={selected} options={[{ value: '', label: '默认引擎' }, ...catalog.runtimes.map(item => ({ value: item.id, label: `${item.name === item.fileName ? item.version : `${item.version} · ${item.name}`} · ${item.buildId.slice(7, 15)}` }))]}
-          onChange={value => { setSelected(value); setProgress(null); setError('') }} disabled={locked || busy} ariaLabel="选择已导入的本地引擎" className="engine-runtime__select" width={320} />
+      <SettingsRow label={t('settings.engine.runtime.version.label')} description={versionHint}>
+        <Select value={selected} options={[{ value: '', label: t('settings.engine.runtime.version.default') }, ...catalog.runtimes.map(item => ({ value: item.id, label: `${item.name === item.fileName ? item.version : `${item.version} · ${item.name}`} · ${item.buildId.slice(7, 15)}` }))]}
+          onChange={value => { setSelected(value); setProgress(null); setError('') }} disabled={locked || busy} ariaLabel={t('settings.engine.runtime.version.selectAria')} className="engine-runtime__select" width={320} />
       </SettingsRow>
-      {runtime && <SettingsDisclosure title="版本信息"><dl className="kv engine-connection__kv">
-        <dt>构建</dt><dd>{runtime.buildId}</dd><dt>文件</dt><dd>{runtime.fileName}</dd><dt>导入时间</dt><dd>{new Date(runtime.importedAt).toLocaleString()}</dd>
+      {runtime && <SettingsDisclosure title={t('settings.engine.runtime.info.title')}><dl className="kv engine-connection__kv">
+        <dt>{t('settings.engine.runtime.info.build')}</dt><dd>{runtime.buildId}</dd><dt>{t('settings.engine.runtime.info.file')}</dt><dd>{runtime.fileName}</dd><dt>{t('settings.engine.runtime.info.importedAt')}</dt><dd>{formatDateTime(runtime.importedAt)}</dd>
       </dl></SettingsDisclosure>}
       {pending && <div className="engine-runtime__actions">
-        <button className="btn" type="button" disabled={locked || busy || blocked} onClick={() => void change('activate')}>{willRestart ? selected ? '使用此引擎并重启' : '恢复默认并重启' : selected ? '选用此版本' : '选用默认版本'}</button>
-        {runtime && <button className="btn btn--danger-ghost" type="button" disabled={locked || busy} onClick={() => void change('delete')}>删除此版本</button>}
+        <button className="btn" type="button" disabled={locked || busy || blocked} onClick={() => void change('activate')}>
+          {willRestart
+            ? selected ? t('settings.engine.runtime.action.useAndRestart') : t('settings.engine.runtime.action.restoreDefaultAndRestart')
+            : selected ? t('settings.engine.runtime.action.use') : t('settings.engine.runtime.action.useDefault')}
+        </button>
+        {runtime && <button className="btn btn--danger-ghost" type="button" disabled={locked || busy} onClick={() => void change('delete')}>{t('settings.engine.runtime.action.delete')}</button>}
       </div>}
     </>}
     {error && <InlineNotice className="engine-connection__error" tone="error" onDismiss={() => setError('')}>{error}</InlineNotice>}

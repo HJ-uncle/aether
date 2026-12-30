@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { useT } from '@renderer/core/i18n'
 import { ErrorText } from '@renderer/ui/ErrorText'
 import { Icon } from '@renderer/ui/icons'
 import { InlineNotice } from '@renderer/ui/InlineNotice'
@@ -22,6 +23,7 @@ function resultText(value: unknown): string {
 
 /** Source-directory sessions never enter the installed registry or replace a published plugin. */
 export function PluginDevelopmentMode({ ready, onBack }: { ready: boolean; onBack: () => void }): JSX.Element {
+  const t = useT()
   const source = getEngineSource(), mounted = useRef(true), operation = useRef(false)
   const activeSession = useRef<PluginDevelopmentSession | null>(null)
   const [path, setPath] = useState(''), [opened, setOpened] = useState<PluginDevelopmentOpenResult | null>(null)
@@ -61,7 +63,7 @@ export function PluginDevelopmentMode({ ready, onBack }: { ready: boolean; onBac
       onReloaded: value => {
         if (!current()) return
         accept(value, true)
-        toast.info(`已自动热重载到 r${value.session.revision}`)
+        toast.info(t('plugins.devMode.toast.reloaded', { revision: value.session.revision }))
       },
       onSettingsChanged: event => {
         if (!current() || !activeSession.current) return
@@ -119,7 +121,7 @@ export function PluginDevelopmentMode({ ready, onBack }: { ready: boolean; onBac
   const refresh = (): void => { if (!session) return; void operate(async () => {
     setOutput(null)
     const value = await refreshPluginDevelopment(session)
-    if (current()) { accept(value); toast.success('已读取本地最新内容。') }
+    if (current()) { accept(value); toast.success(t('plugins.devMode.toast.refreshed')) }
   }) }
   const close = (): void => { if (!session) return; void operate(async () => {
     await closePluginDevelopment(session)
@@ -130,39 +132,39 @@ export function PluginDevelopmentMode({ ready, onBack }: { ready: boolean; onBac
     void operate(async () => {
       setOutput(null)
       const parsed: unknown = JSON.parse(args)
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('参数必须是 JSON 对象。')
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error(t('plugins.common.mustBeJsonObjectSentence'))
       const result = await invokePluginDevelopment(session, currentTool.name, parsed as Record<string, unknown>, context.sessionId)
       if (current()) setOutput(result)
     })
   }
-  return <section className="work-plugins work-plugins--development" aria-label="插件开发模式" aria-busy={busy || permissionsBusy}>
+  return <section className="work-plugins work-plugins--development" aria-label={t('plugins.devMode.aria')} aria-busy={busy || permissionsBusy}>
     <header className="work-plugins__heading work-plugins__heading--detail">
-      <div className="work-plugins__title"><button type="button" className="btn btn--icon btn--ghost" aria-label="返回插件列表" title="返回插件列表" onClick={onBack}><Icon name="chevron-left" size={18} /></button><div><h1>开发模式</h1><p>打开源码工程，修改后刷新即可运行。</p></div></div>
-      {session ? <div className="work-plugins__actions">{preview?.declaration?.kind === 'webview' ? <button type="button" className="btn btn--icon btn--ghost" aria-label="在浏览器中打开插件" title="在浏览器中打开" disabled={busy || permissionsBusy} onClick={() => { void operate(() => openPluginBrowserPage(preview, context, session)) }}><Icon name="globe" size={16} /></button> : null}<button type="button" className="btn btn--ghost" disabled={busy || permissionsBusy} onClick={close}>切换工程</button><button type="button" className="btn btn--icon btn--ghost" aria-label="重新读取本地插件" title="重新读取本地插件" disabled={busy || permissionsBusy} onClick={refresh}><Icon name="refresh" size={16} /></button></div> : null}
+      <div className="work-plugins__title"><button type="button" className="btn btn--icon btn--ghost" aria-label={t('plugins.common.backToList')} title={t('plugins.common.backToList')} onClick={onBack}><Icon name="chevron-left" size={18} /></button><div><h1>{t('plugins.devMode.title')}</h1><p>{t('plugins.devMode.subtitle')}</p></div></div>
+      {session ? <div className="work-plugins__actions">{preview?.declaration?.kind === 'webview' ? <button type="button" className="btn btn--icon btn--ghost" aria-label={t('plugins.devMode.openInBrowserAria')} title={t('plugins.devMode.openInBrowserTitle')} disabled={busy || permissionsBusy} onClick={() => { void operate(() => openPluginBrowserPage(preview, context, session)) }}><Icon name="globe" size={16} /></button> : null}<button type="button" className="btn btn--ghost" disabled={busy || permissionsBusy} onClick={close}>{t('plugins.devMode.switchProject')}</button><button type="button" className="btn btn--icon btn--ghost" aria-label={t('plugins.devMode.reloadAria')} title={t('plugins.devMode.reloadAria')} disabled={busy || permissionsBusy} onClick={refresh}><Icon name="refresh" size={16} /></button></div> : null}
     </header>
     {error ? <InlineNotice className="work-plugins__feedback is-error" tone="error" onDismiss={() => setError('')}>{error}</InlineNotice> : null}
-    {watchError ? <InlineNotice className="work-plugins__feedback is-error" tone="error" onDismiss={() => setWatchError('')}>自动热重载失败：{watchError}</InlineNotice> : null}
-    {busy ? <span className="sr-only" role="status">正在处理本地工程…</span> : null}
-    {!ready ? <p className="work-plugins__empty" role="status">连接引擎后才能运行本地工程。</p> : !session ? <form className="work-plugins__surface work-plugins__development-source" onSubmit={event => { event.preventDefault(); open() }}>
-      <label className="work-plugins__field"><span>引擎所在电脑的工程目录</span><div className="work-plugins__actions"><input className="ui-input" aria-label="本地插件工程目录" value={path} disabled={busy} placeholder="D:\plugins\my-plugin" onChange={event => setPath(event.target.value)} /><button type="button" className="btn" disabled={busy} onClick={pickDirectory}><Icon name="folder-outline" size={15} />选择目录</button></div></label>
-      <p className="work-plugins__note">选择包含 aether-plugin.json 的目录。开启后自动监听源码保存并热重载，不会安装或修改已发布版本。</p>
-      <button type="submit" className="btn btn--primary" disabled={busy || !path.trim()}><Icon name="play" size={15} />打开开发工程</button>
+    {watchError ? <InlineNotice className="work-plugins__feedback is-error" tone="error" onDismiss={() => setWatchError('')}>{t('plugins.devMode.watchError', { message: watchError })}</InlineNotice> : null}
+    {busy ? <span className="sr-only" role="status">{t('plugins.devMode.busy')}</span> : null}
+    {!ready ? <p className="work-plugins__empty" role="status">{t('plugins.devMode.needEngine')}</p> : !session ? <form className="work-plugins__surface work-plugins__development-source" onSubmit={event => { event.preventDefault(); open() }}>
+      <label className="work-plugins__field"><span>{t('plugins.devMode.dirLabel')}</span><div className="work-plugins__actions"><input className="ui-input" aria-label={t('plugins.devMode.dirAria')} value={path} disabled={busy} placeholder="D:\plugins\my-plugin" onChange={event => setPath(event.target.value)} /><button type="button" className="btn" disabled={busy} onClick={pickDirectory}><Icon name="folder-outline" size={15} />{t('plugins.common.chooseDirectory')}</button></div></label>
+      <p className="work-plugins__note">{t('plugins.devMode.dirNote')}</p>
+      <button type="submit" className="btn btn--primary" disabled={busy || !path.trim()}><Icon name="play" size={15} />{t('plugins.devMode.openProject')}</button>
     </form> : <div className="work-plugins__surface work-plugins__development-workbench">
-      <div className="work-plugins__development-bar"><div className="work-plugins__development-identity"><strong>{session.manifest.name}</strong><span title={session.path}>{session.path}</span></div><span className="work-plugins__development-revision" title={session.hash}>r{session.revision} · 自动监听</span></div>
-      <div className="work-plugins__development-context"><Select ariaLabel="开发模式绑定会话" disabled={busy || permissionsBusy} value={sessionId} options={[{ value: '', label: '未绑定会话' }, ...sessions.map(item => ({ value: item.sessionId, label: item.title?.trim() || item.sessionId }))]} onChange={setSessionId} /><button className="btn btn--icon btn--ghost" type="button" aria-label="刷新可绑定会话" title="刷新可绑定会话" onClick={() => { void loadSessions() }} disabled={busy || permissionsBusy}><Icon name="refresh" size={14} /></button>{sessionsError ? <span role="alert"><ErrorText message={sessionsError} fallback="暂时无法加载可绑定的会话，请刷新重试。" /></span> : null}</div>
-      <div className="work-plugins__segments" role="tablist" aria-label="开发模式视图">{pages.length ? <button type="button" role="tab" disabled={permissionsBusy} aria-selected={tab === 'preview'} onClick={() => setTab('preview')}>界面预览</button> : null}<button type="button" role="tab" disabled={permissionsBusy} aria-selected={tab === 'tools'} onClick={() => setTab('tools')}>工具测试</button><button type="button" role="tab" disabled={busy || permissionsBusy} aria-selected={tab === 'permissions'} onClick={() => setTab('permissions')}>权限</button></div>
-      {tab === 'permissions' ? <div className="work-plugins__development-run" role="tabpanel" aria-label="权限">{session.manifest.settingsSchema ? <PluginSettingsForm key={`dev-settings:${session.devSessionId}:${session.revision}`} pluginId={session.manifest.id} pluginName={session.manifest.name} devSessionId={session.devSessionId} /> : null}<PluginDevelopmentPermissions session={session} ready={ready} onBusyChange={setPermissionsBusy} onChanged={value => { activeSession.current = value; setOpened(previous => previous ? { ...previous, session: value } : null) }} /></div> : tab === 'preview' && preview && page ? <div className="work-plugins__development-preview" role="tabpanel" aria-label="界面预览">
-        {pages.length > 1 ? <Select ariaLabel="预览页面" value={page.id} options={pages.map(item => ({ value: item.id, label: item.title }))} onChange={setPageId} /> : null}
-        {page.kind === 'webview' ? <ExtensionWebview key={`${session.devSessionId}:${session.hash}:${page.id}:${sessionId}`} page={preview} context={context} onNavigate={navigate} development={session} /> : page.kind === 'native' ? <NativeExtensionPage key={`${session.devSessionId}:${session.hash}:${page.id}:${sessionId}`} page={preview} context={context} onNavigate={navigate} development={session} /> : <p className="work-plugins__note">此页面使用工具表单，可在“工具测试”中运行。</p>}
-      </div> : <div className="work-plugins__development-run" role="tabpanel" aria-label="工具测试">
-        <label className="work-plugins__field"><span>功能</span><Select ariaLabel="开发模式工具" value={currentTool?.name ?? ''} disabled={busy} options={tools.map(item => ({ value: item.name, label: item.name, description: item.description }))} onChange={value => { setTool(value); const example = opened?.examples?.find(item => item.tool === value); setArgs(example ? JSON.stringify(example.args, null, 2) : '{}'); setOutput(null) }} /></label>
-        <label className="work-plugins__field"><span>参数 JSON</span><textarea className="ui-input work-plugins__args" aria-label="开发模式参数 JSON" value={args} disabled={busy} onChange={event => setArgs(event.target.value)} /></label>
-        <button type="button" className="btn btn--primary" disabled={busy || !currentTool} onClick={invoke}><Icon name="play" size={15} />运行本地代码</button>
-        {output ? <div className="work-plugins__diagnostics" aria-label="开发模式运行诊断">
-          <div className="work-plugins__note">耗时：{output.durationMs} ms{output.artifacts.length ? ` · 产物 ${output.artifacts.length} 个` : ''}{output.capabilityTrace?.length ? ` · $AE 调用 ${output.capabilityTrace.length} 次` : ''}</div>
-          <pre className="work-plugins__result" aria-label="开发模式运行结果">{resultText(output.result)}{output.artifacts.length ? `\n\n产物：${output.artifacts.map(item => item.path).join('、')}` : ''}</pre>
-          {output.stderr ? <details open><summary>标准错误输出（stderr{output.stderrTruncated ? '，已截断' : ''}）</summary><pre className="work-plugins__result" aria-label="开发模式标准错误输出">{output.stderr}</pre></details> : null}
-          {output.capabilityTrace?.length ? <details open><summary>$AE 能力调用追踪（{output.capabilityTrace.length}）</summary><pre className="work-plugins__result" aria-label="能力调用追踪">{output.capabilityTrace.map(item => `${item.ok ? '✓' : '✗'} ${item.capability}.${item.method} (${item.durationMs}ms)${item.error ? ` — ${item.error}` : ''}`).join('\n')}</pre></details> : null}
+      <div className="work-plugins__development-bar"><div className="work-plugins__development-identity"><strong>{session.manifest.name}</strong><span title={session.path}>{session.path}</span></div><span className="work-plugins__development-revision" title={session.hash}>{t('plugins.devMode.revisionAutoWatch', { revision: session.revision })}</span></div>
+      <div className="work-plugins__development-context"><Select ariaLabel={t('plugins.devMode.sessionSelectAria')} disabled={busy || permissionsBusy} value={sessionId} options={[{ value: '', label: t('plugins.devMode.unboundSession') }, ...sessions.map(item => ({ value: item.sessionId, label: item.title?.trim() || item.sessionId }))]} onChange={setSessionId} /><button className="btn btn--icon btn--ghost" type="button" aria-label={t('plugins.devMode.refreshSessionsAria')} title={t('plugins.devMode.refreshSessionsAria')} onClick={() => { void loadSessions() }} disabled={busy || permissionsBusy}><Icon name="refresh" size={14} /></button>{sessionsError ? <span role="alert"><ErrorText message={sessionsError} fallback={t('plugins.devMode.sessionsErrorFallback')} /></span> : null}</div>
+      <div className="work-plugins__segments" role="tablist" aria-label={t('plugins.devMode.tabsAria')}>{pages.length ? <button type="button" role="tab" disabled={permissionsBusy} aria-selected={tab === 'preview'} onClick={() => setTab('preview')}>{t('plugins.devMode.tab.preview')}</button> : null}<button type="button" role="tab" disabled={permissionsBusy} aria-selected={tab === 'tools'} onClick={() => setTab('tools')}>{t('plugins.devMode.tab.tools')}</button><button type="button" role="tab" disabled={busy || permissionsBusy} aria-selected={tab === 'permissions'} onClick={() => setTab('permissions')}>{t('plugins.devMode.tab.permissions')}</button></div>
+      {tab === 'permissions' ? <div className="work-plugins__development-run" role="tabpanel" aria-label={t('plugins.devMode.tab.permissions')}>{session.manifest.settingsSchema ? <PluginSettingsForm key={`dev-settings:${session.devSessionId}:${session.revision}`} pluginId={session.manifest.id} pluginName={session.manifest.name} devSessionId={session.devSessionId} /> : null}<PluginDevelopmentPermissions session={session} ready={ready} onBusyChange={setPermissionsBusy} onChanged={value => { activeSession.current = value; setOpened(previous => previous ? { ...previous, session: value } : null) }} /></div> : tab === 'preview' && preview && page ? <div className="work-plugins__development-preview" role="tabpanel" aria-label={t('plugins.devMode.tab.preview')}>
+        {pages.length > 1 ? <Select ariaLabel={t('plugins.devMode.previewPageAria')} value={page.id} options={pages.map(item => ({ value: item.id, label: item.title }))} onChange={setPageId} /> : null}
+        {page.kind === 'webview' ? <ExtensionWebview key={`${session.devSessionId}:${session.hash}:${page.id}:${sessionId}`} page={preview} context={context} onNavigate={navigate} development={session} /> : page.kind === 'native' ? <NativeExtensionPage key={`${session.devSessionId}:${session.hash}:${page.id}:${sessionId}`} page={preview} context={context} onNavigate={navigate} development={session} /> : <p className="work-plugins__note">{t('plugins.devMode.formPageNote')}</p>}
+      </div> : <div className="work-plugins__development-run" role="tabpanel" aria-label={t('plugins.devMode.tab.tools')}>
+        <label className="work-plugins__field"><span>{t('plugins.common.tool')}</span><Select ariaLabel={t('plugins.devMode.toolSelectAria')} value={currentTool?.name ?? ''} disabled={busy} options={tools.map(item => ({ value: item.name, label: item.name, description: item.description }))} onChange={value => { setTool(value); const example = opened?.examples?.find(item => item.tool === value); setArgs(example ? JSON.stringify(example.args, null, 2) : '{}'); setOutput(null) }} /></label>
+        <label className="work-plugins__field"><span>{t('plugins.common.argsJson')}</span><textarea className="ui-input work-plugins__args" aria-label={t('plugins.devMode.argsAria')} value={args} disabled={busy} onChange={event => setArgs(event.target.value)} /></label>
+        <button type="button" className="btn btn--primary" disabled={busy || !currentTool} onClick={invoke}><Icon name="play" size={15} />{t('plugins.devMode.runLocal')}</button>
+        {output ? <div className="work-plugins__diagnostics" aria-label={t('plugins.devMode.diagnosticsAria')}>
+          <div className="work-plugins__note">{t('plugins.devMode.duration', { duration: output.durationMs })}{output.artifacts.length ? t('plugins.devMode.artifactsCount', { count: output.artifacts.length }) : ''}{output.capabilityTrace?.length ? t('plugins.devMode.traceCount', { count: output.capabilityTrace.length }) : ''}</div>
+          <pre className="work-plugins__result" aria-label={t('plugins.devMode.resultAria')}>{resultText(output.result)}{output.artifacts.length ? `\n\n${t('plugins.devMode.artifactsPrefix', { paths: output.artifacts.map(item => item.path).join(t('plugins.common.listSep')) })}` : ''}</pre>
+          {output.stderr ? <details open><summary>{t(output.stderrTruncated ? 'plugins.devMode.stderrSummaryTruncated' : 'plugins.devMode.stderrSummary')}</summary><pre className="work-plugins__result" aria-label={t('plugins.devMode.stderrAria')}>{output.stderr}</pre></details> : null}
+          {output.capabilityTrace?.length ? <details open><summary>{t('plugins.devMode.traceSummary', { count: output.capabilityTrace.length })}</summary><pre className="work-plugins__result" aria-label={t('plugins.devMode.traceAria')}>{output.capabilityTrace.map(item => `${item.ok ? '✓' : '✗'} ${item.capability}.${item.method} (${item.durationMs}ms)${item.error ? ` — ${item.error}` : ''}`).join('\n')}</pre></details> : null}
         </div> : null}
       </div>}
     </div>}

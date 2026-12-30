@@ -7,6 +7,7 @@ import { requestSessionPreviews } from '@renderer/core/workbench/preview-request
 import type { TextPreviewReveal } from '@renderer/core/editor/TextPreview'
 import { createSessionSearchTransport, sessionSearchFileTree } from './search-transport'
 import { startSessionSearch } from './search-api'
+import { t } from '@renderer/core/i18n'
 
 const emptyState = (): SearchState => ({ query: '', replaceQuery: '', caseSensitive: false, wholeWord: false, useRegex: false,
   include: '', exclude: '', useExcludeSettings: true, replaceVisible: false, filtersVisible: false, hits: [], truncated: false,
@@ -85,7 +86,7 @@ export function createSessionSearchController(target: SessionFileTarget, current
         previewSearch = undefined
         if (found.truncated || found.error) {
           publish({ previewBusy: false, previewOutcome: { files: [], total: 0, truncated: found.truncated,
-            error: found.error ?? '搜索结果未完整返回，暂不能全部替换。请缩小关键词范围后重试。' } })
+            error: found.error ?? t('search.controller.incompletePreview') } })
           return
         }
         // The expensive scan is performed once beside the workspace. Only
@@ -118,14 +119,14 @@ export function createSessionSearchController(target: SessionFileTarget, current
           async listFiles() { return sessionSearchFileTree([...approved.paths]) },
           async readFile(path) {
             const file = await transport.readFile(path)
-            if (file.content !== approved.originals.get(path)?.content) throw new Error('文件在预览后已变化，请重新搜索并预览')
+            if (file.content !== approved.originals.get(path)?.content) throw new Error(t('search.controller.fileChangedAfterPreview'))
             return file
           }
         }, approved.query, { ...approved.options, include: '', exclude: '' }, approved.replacement, {})
         const changed = result.files.map(path => paths.join(target.root, path))
         if (changed.length) requestSessionPreviews(target.source, target.sessionId, changed, target.root)
         if (!owns()) return
-        publish({ replaceBusy: false, replaceMessage: result.error ?? `已替换 ${result.replacements} 处（${result.files.length} 个文件）` })
+        publish({ replaceBusy: false, replaceMessage: result.error ?? t('search.replace.summary', { count: result.replacements, files: result.files.length }) })
         await search()
       } catch (reason) { if (owns()) publish({ replaceBusy: false, replaceMessage: errorMessage(reason) }) }
       finally { replacing = false; if (owns()) plan = undefined; publish({ replaceBusy: false }) }

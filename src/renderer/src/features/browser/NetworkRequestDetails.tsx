@@ -1,5 +1,6 @@
 import { ErrorText } from '@renderer/ui/ErrorText'
 import { useEffect, useId, useMemo, useRef, useState, type JSX } from 'react'
+import { formatDateTime, formatInteger, t as translate, useT } from '@renderer/core/i18n'
 import type { BrowserNetworkEntry } from '@shared/browser'
 import type {
   BrowserNetworkBody,
@@ -12,27 +13,29 @@ import { networkDuration, networkSize, networkStatus } from './network-format'
 type DetailTab =
   'overview' | 'headers' | 'payload' | 'response' | 'initiator' | 'timing' | 'cookies'
 type BodyTarget = 'request' | 'response'
-const TABS: Array<{ id: DetailTab; label: string }> = [
-  { id: 'overview', label: '概览' },
-  { id: 'headers', label: '标头' },
-  { id: 'payload', label: '参数与载荷' },
-  { id: 'response', label: '响应' },
-  { id: 'initiator', label: '发起者' },
-  { id: 'timing', label: '计时' },
+const TABS: Array<{ id: DetailTab; labelKey?: string; label?: string }> = [
+  { id: 'overview', labelKey: 'browser.network.detail.tabOverview' },
+  { id: 'headers', labelKey: 'browser.network.detail.tabHeaders' },
+  { id: 'payload', labelKey: 'browser.network.detail.tabPayload' },
+  { id: 'response', labelKey: 'browser.network.detail.tabResponse' },
+  { id: 'initiator', labelKey: 'browser.network.detail.tabInitiator' },
+  { id: 'timing', labelKey: 'browser.network.detail.tabTiming' },
   { id: 'cookies', label: 'Cookie' }
 ]
 const BODY_LIMIT = 12000
-const BODY_MESSAGES: Record<string, string> = {
+// Keys match raw engine diagnostic strings verbatim; only displayed values are localized.
+const BODY_MESSAGE_KEYS: Record<string, string> = {
   '另一方向正文仅预览 2048 字符；使用 bodyTarget=request 继续读取':
-    '请求正文仅显示部分内容，可在「参数与载荷」中加载更多。',
+    'browser.network.detail.bodyMsgRequestPreview',
   '另一方向正文仅预览 2048 字符；使用 bodyTarget=response 继续读取':
-    '响应正文仅显示部分内容，可在「响应」中加载更多。',
-  '正文尚未读取；指定 bodyTarget=request 读取': '点击下方按钮读取请求正文。',
-  '正文尚未读取；指定 bodyTarget=response 读取': '点击下方按钮读取响应正文。'
+    'browser.network.detail.bodyMsgResponsePreview',
+  '正文尚未读取；指定 bodyTarget=request 读取': 'browser.network.detail.bodyMsgRequestUnread',
+  '正文尚未读取；指定 bodyTarget=response 读取': 'browser.network.detail.bodyMsgResponseUnread'
 }
 
 function bodyMessage(message: string): string {
-  return BODY_MESSAGES[message] ?? message
+  const key = BODY_MESSAGE_KEYS[message]
+  return key ? translate(key) : message
 }
 
 function preserveBody(
@@ -54,12 +57,14 @@ function preserveBody(
 function HeaderTable({
   title,
   rows,
-  empty = '无'
+  empty
 }: {
   title: string
   rows: BrowserNetworkHeader[]
   empty?: string
 }): JSX.Element {
+  const t = useT()
+  const resolvedEmpty = empty ?? t('browser.network.detail.emptyValue')
   return (
     <section className="network-detail-section">
       <h4>
@@ -74,14 +79,14 @@ function HeaderTable({
                 <th scope="row">{row.name}</th>
                 <td>
                   {row.value}
-                  {row.redacted ? <span className="network-badge">已脱敏</span> : null}
+                  {row.redacted ? <span className="network-badge">{t('browser.network.detail.redacted')}</span> : null}
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
       ) : (
-        <p className="network-muted">{empty}</p>
+        <p className="network-muted">{resolvedEmpty}</p>
       )}
     </section>
   )
@@ -100,6 +105,7 @@ function BodyView({
   onLoadMore: () => void
   onRetry: () => void
 }): JSX.Element {
+  const t = useT()
   const [formatted, setFormatted] = useState(true)
   const pretty = useMemo(() => {
     if (body.state !== 'available' || !body.text || body.hasMore || body.truncated) return null
@@ -109,20 +115,20 @@ function BodyView({
       return null
     }
   }, [body])
-  const name = target === 'response' ? '响应正文' : '请求正文'
+  const name = target === 'response' ? t('browser.network.detail.responseBody') : t('browser.network.detail.requestBody')
   const states: Record<BrowserNetworkBody['state'], string> = {
     available: '',
-    pending: '响应尚未完成',
-    unavailable: '正文不可用',
-    binary: '二进制正文',
-    'too-large': '正文超出捕获范围',
-    empty: '无正文'
+    pending: t('browser.network.detail.bodyStatePending'),
+    unavailable: t('browser.network.detail.bodyStateUnavailable'),
+    binary: t('browser.network.detail.bodyStateBinary'),
+    'too-large': t('browser.network.detail.bodyStateTooLarge'),
+    empty: t('browser.network.detail.bodyStateEmpty')
   }
   return (
-    <section className="network-body" aria-label={name + '内容'} aria-busy={loading}>
+    <section className="network-body" aria-label={t('browser.network.detail.bodyContentAria', { name })} aria-busy={loading}>
       <div className="network-body__toolbar">
         <span>{body.mimeType || name}</span>
-        {body.redacted ? <span className="network-badge">敏感信息已脱敏</span> : null}
+        {body.redacted ? <span className="network-badge">{t('browser.network.detail.sensitiveRedacted')}</span> : null}
         <div className="browser-spacer" />
         {pretty !== null ? (
           <button
@@ -131,7 +137,7 @@ function BodyView({
             aria-pressed={formatted}
             onClick={() => setFormatted((value) => !value)}
           >
-            {formatted ? '查看原文' : '格式化 JSON'}
+            {formatted ? t('browser.network.detail.viewRaw') : t('browser.network.detail.formatJson')}
           </button>
         ) : null}
       </div>
@@ -141,20 +147,20 @@ function BodyView({
         </pre>
       ) : (
         <div className="network-body__state">
-          <strong>{loading ? '正在读取正文…' : states[body.state]}</strong>
+          <strong>{loading ? t('browser.network.detail.loadingBody') : states[body.state]}</strong>
           <p>
             {(body.reason ? bodyMessage(body.reason) : '') ||
               (body.state === 'binary'
-                ? '当前面板仅显示文本内容。'
+                ? t('browser.network.detail.bodyHintBinary')
                 : body.state === 'pending'
-                  ? '请求完成后可重新读取。'
+                  ? t('browser.network.detail.bodyHintPending')
                   : body.state === 'empty'
-                    ? '此请求未携带可显示的正文。'
-                    : '浏览器未能保留这段正文。')}
+                    ? t('browser.network.detail.bodyHintEmpty')
+                    : t('browser.network.detail.bodyHintUnavailable'))}
           </p>
           {body.state === 'pending' || body.state === 'unavailable' ? (
             <button type="button" className="btn" disabled={loading} onClick={onRetry}>
-              重新读取{name}
+              {t('browser.network.detail.retryBody', { name })}
             </button>
           ) : null}
         </div>
@@ -163,19 +169,22 @@ function BodyView({
         <div className="network-body__continuation">
           <span>
             {body.hasMore
-              ? `已读取 ${body.returnedChars.toLocaleString()}${body.totalChars === undefined ? '' : ` / ${body.totalChars.toLocaleString()}`} 字符`
-              : '正文未完整捕获'}
-            {body.truncated ? ' · 捕获内容已截断' : ''}
+              ? t('browser.network.detail.readChars', {
+                  returned: formatInteger(body.returnedChars),
+                  total: body.totalChars === undefined ? '' : ` / ${formatInteger(body.totalChars)}`
+                })
+              : t('browser.network.detail.bodyIncomplete')}
+            {body.truncated ? t('browser.network.detail.bodyTruncated') : ''}
           </span>
           {body.hasMore ? (
             <button
               type="button"
               className="btn"
-              aria-label={`加载更多${name}`}
+              aria-label={t('browser.network.detail.loadMoreAria', { name })}
               disabled={loading}
               onClick={onLoadMore}
             >
-              {loading ? '正在读取…' : '加载更多'}
+              {loading ? t('browser.common.loadingEllipsis') : t('browser.network.detail.loadMore')}
             </button>
           ) : null}
         </div>
@@ -185,14 +194,15 @@ function BodyView({
 }
 
 function Timing({ detail }: { detail: BrowserNetworkDetail }): JSX.Element {
+  const t = useT()
   const phases: Array<[string, string, string]> = [
-    ['代理协商', 'proxyStart', 'proxyEnd'],
-    ['DNS 查询', 'dnsStart', 'dnsEnd'],
-    ['建立连接', 'connectStart', 'connectEnd'],
-    ['TLS 握手', 'sslStart', 'sslEnd'],
-    ['发送请求', 'sendStart', 'sendEnd'],
-    ['等待响应', 'sendEnd', 'receiveHeadersStart'],
-    ['接收响应头', 'receiveHeadersStart', 'receiveHeadersEnd']
+    [t('browser.network.detail.timingProxy'), 'proxyStart', 'proxyEnd'],
+    [t('browser.network.detail.timingDns'), 'dnsStart', 'dnsEnd'],
+    [t('browser.network.detail.timingConnect'), 'connectStart', 'connectEnd'],
+    [t('browser.network.detail.timingTls'), 'sslStart', 'sslEnd'],
+    [t('browser.network.detail.timingSend'), 'sendStart', 'sendEnd'],
+    [t('browser.network.detail.timingWait'), 'sendEnd', 'receiveHeadersStart'],
+    [t('browser.network.detail.timingReceiveHeaders'), 'receiveHeadersStart', 'receiveHeadersEnd']
   ]
   const rows = phases.flatMap(([name, start, end]) => {
     const from = detail.timing[start]
@@ -209,7 +219,7 @@ function Timing({ detail }: { detail: BrowserNetworkDetail }): JSX.Element {
   return (
     <section className="network-detail-section">
       <h4>
-        请求计时<span>{networkDuration(detail.entry.durationMs)}</span>
+        {t('browser.network.detail.timingHeading')}<span>{networkDuration(detail.entry.durationMs)}</span>
       </h4>
       {rows.length ? (
         <div className="network-timing">
@@ -229,9 +239,9 @@ function Timing({ detail }: { detail: BrowserNetworkDetail }): JSX.Element {
           ))}
         </div>
       ) : (
-        <p className="network-muted">浏览器未提供分阶段计时。</p>
+        <p className="network-muted">{t('browser.network.detail.timingUnavailable')}</p>
       )}
-      <p className="network-muted">各阶段由浏览器记录，TLS 握手可能包含在连接时间内。</p>
+      <p className="network-muted">{t('browser.network.detail.timingFootnote')}</p>
     </section>
   )
 }
@@ -251,6 +261,7 @@ export function NetworkRequestDetails({
   onSelect: (id: string) => void
   onClose: () => void
 }): JSX.Element {
+  const t = useT()
   const [detail, setDetail] = useState<BrowserNetworkDetail | null>(null)
   const [active, setActive] = useState<DetailTab>('overview')
   const [error, setError] = useState('')
@@ -367,8 +378,8 @@ export function NetworkRequestDetails({
       void readBody('request')
   }
   return (
-    <section className="network-detail" aria-label="网络请求详情">
-      <div className="network-detail__tabs" data-scroll-axis="x" role="tablist" aria-label="请求详情">
+    <section className="network-detail" aria-label={t('browser.network.detail.panelAria')}>
+      <div className="network-detail__tabs" data-scroll-axis="x" role="tablist" aria-label={t('browser.network.detail.tablistAria')}>
         {TABS.map((item, index) => (
           <button
             key={item.id}
@@ -397,15 +408,15 @@ export function NetworkRequestDetails({
               document.getElementById(`${prefix}-${TABS[target].id}`)?.focus()
             }}
           >
-            {item.label}
+            {item.labelKey ? t(item.labelKey) : item.label}
           </button>
         ))}
         <div className="browser-spacer" />
         <button
           type="button"
           className="browser-tool"
-          aria-label="关闭请求详情"
-          title="关闭请求详情"
+          aria-label={t('browser.network.detail.close')}
+          title={t('browser.network.detail.close')}
           onClick={onClose}
         >
           <Icon name="close" size={14} />
@@ -424,7 +435,7 @@ export function NetworkRequestDetails({
           </p>
         ) : null}
         {!detail ? (
-          <p className="network-empty">{error ? '无法读取请求详情。' : '正在读取请求详情…'}</p>
+          <p className="network-empty">{error ? t('browser.network.detail.loadFailed') : t('browser.network.detail.loading')}</p>
         ) : (
           <>
             {detail.entry.error ? (
@@ -439,42 +450,42 @@ export function NetworkRequestDetails({
             ) : null}
             {active === 'overview' ? (
               <section className="network-detail-section">
-                <h4>请求信息</h4>
+                <h4>{t('browser.network.detail.infoHeading')}</h4>
                 <dl className="network-overview">
-                  <dt>完整 URL</dt>
+                  <dt>{t('browser.network.detail.fullUrl')}</dt>
                   <dd>{detail.entry.url}</dd>
-                  <dt>请求方法</dt>
+                  <dt>{t('browser.network.detail.method')}</dt>
                   <dd>{detail.entry.method}</dd>
-                  <dt>状态</dt>
+                  <dt>{t('browser.network.detail.status')}</dt>
                   <dd>
                     {networkStatus(detail.entry)} {detail.response.statusText}
                   </dd>
-                  <dt>资源类型</dt>
+                  <dt>{t('browser.network.detail.resourceType')}</dt>
                   <dd>{detail.entry.resourceType ?? '—'}</dd>
-                  <dt>内容类型</dt>
+                  <dt>{t('browser.network.detail.contentType')}</dt>
                   <dd>{detail.response.mimeType || detail.entry.mimeType || '—'}</dd>
-                  <dt>协议</dt>
+                  <dt>{t('browser.network.detail.protocol')}</dt>
                   <dd>{detail.response.protocol || '—'}</dd>
-                  <dt>远程地址</dt>
+                  <dt>{t('browser.network.detail.remoteAddress')}</dt>
                   <dd>
                     {detail.response.remoteIPAddress
                       ? `${detail.response.remoteIPAddress}${detail.response.remotePort ? `:${detail.response.remotePort}` : ''}`
                       : '—'}
                   </dd>
-                  <dt>传输大小</dt>
+                  <dt>{t('browser.network.detail.transferredSize')}</dt>
                   <dd>{networkSize(detail.entry.transferredBytes)}</dd>
-                  <dt>总耗时</dt>
+                  <dt>{t('browser.network.detail.totalDuration')}</dt>
                   <dd>{networkDuration(detail.entry.durationMs)}</dd>
-                  <dt>来源</dt>
+                  <dt>{t('browser.network.detail.source')}</dt>
                   <dd>
                     {detail.response.fromServiceWorker
                       ? 'Service Worker'
                       : detail.response.fromDiskCache
-                        ? '磁盘缓存'
-                        : '网络'}
+                        ? t('browser.network.detail.sourceDiskCache')
+                        : t('browser.network.detail.sourceNetwork')}
                   </dd>
-                  <dt>请求时间</dt>
-                  <dd>{new Date(detail.entry.timestamp).toLocaleString()}</dd>
+                  <dt>{t('browser.network.detail.requestTime')}</dt>
+                  <dd>{formatDateTime(detail.entry.timestamp)}</dd>
                 </dl>
                 {detail.previousRequestId || detail.nextRequestId ? (
                   <div className="network-redirects">
@@ -484,7 +495,7 @@ export function NetworkRequestDetails({
                         className="btn"
                         onClick={() => onSelect(detail.previousRequestId!)}
                       >
-                        上一个重定向请求
+                        {t('browser.network.detail.prevRedirect')}
                       </button>
                     ) : null}
                     {detail.nextRequestId ? (
@@ -493,7 +504,7 @@ export function NetworkRequestDetails({
                         className="btn"
                         onClick={() => onSelect(detail.nextRequestId!)}
                       >
-                        下一个重定向请求
+                        {t('browser.network.detail.nextRedirect')}
                       </button>
                     ) : null}
                   </div>
@@ -503,7 +514,7 @@ export function NetworkRequestDetails({
             {active === 'headers' ? (
               <>
                 <HeaderTable
-                  title="常规信息"
+                  title={t('browser.network.detail.generalInfo')}
                   rows={[
                     { name: 'Request URL', value: detail.entry.url },
                     { name: 'Request Method', value: detail.entry.method },
@@ -514,26 +525,26 @@ export function NetworkRequestDetails({
                   ]}
                 />
                 <HeaderTable
-                  title="响应标头"
+                  title={t('browser.network.detail.responseHeaders')}
                   rows={detail.response.headers}
-                  empty="浏览器未提供响应标头。"
+                  empty={t('browser.network.detail.emptyResponseHeaders')}
                 />
                 <HeaderTable
-                  title="请求标头"
+                  title={t('browser.network.detail.requestHeaders')}
                   rows={detail.request.headers}
-                  empty="浏览器未提供请求标头。"
+                  empty={t('browser.network.detail.emptyRequestHeaders')}
                 />
               </>
             ) : null}
             {active === 'payload' ? (
               <>
                 <HeaderTable
-                  title="查询参数"
+                  title={t('browser.network.detail.queryParams')}
                   rows={detail.request.query}
-                  empty="此 URL 没有查询参数。"
+                  empty={t('browser.network.detail.emptyQueryParams')}
                 />
                 <section className="network-detail-section">
-                  <h4>请求载荷</h4>
+                  <h4>{t('browser.network.detail.requestPayload')}</h4>
                   <BodyView
                     body={detail.request.body}
                     target="request"
@@ -555,15 +566,15 @@ export function NetworkRequestDetails({
             ) : null}
             {active === 'initiator' ? (
               <section className="network-detail-section">
-                <h4>请求发起者</h4>
+                <h4>{t('browser.network.detail.initiatorHeading')}</h4>
                 {detail.initiator ? (
                   <>
                     <dl className="network-overview">
-                      <dt>类型</dt>
+                      <dt>{t('browser.network.detail.initiatorType')}</dt>
                       <dd>{detail.initiator.type}</dd>
                       {detail.initiator.url ? (
                         <>
-                          <dt>来源</dt>
+                          <dt>{t('browser.network.detail.initiatorSource')}</dt>
                           <dd>
                             {detail.initiator.url}
                             {detail.initiator.lineNumber !== undefined
@@ -577,7 +588,7 @@ export function NetworkRequestDetails({
                       <ol className="network-stack">
                         {detail.initiator.stack.map((frame, index) => (
                           <li key={index}>
-                            <strong>{frame.functionName || '(匿名函数)'}</strong>
+                            <strong>{frame.functionName || t('browser.network.detail.anonymousFn')}</strong>
                             <span>
                               {frame.url}:{frame.lineNumber + 1}:{frame.columnNumber + 1}
                             </span>
@@ -585,27 +596,27 @@ export function NetworkRequestDetails({
                         ))}
                       </ol>
                     ) : (
-                      <p className="network-muted">浏览器未提供调用栈。</p>
+                      <p className="network-muted">{t('browser.network.detail.emptyStack')}</p>
                     )}
                   </>
                 ) : (
-                  <p className="network-muted">浏览器未提供发起者信息。</p>
+                  <p className="network-muted">{t('browser.network.detail.emptyInitiator')}</p>
                 )}
               </section>
             ) : null}
             {active === 'timing' ? <Timing detail={detail} /> : null}
             {active === 'cookies' ? (
               <>
-                <p className="network-muted">Cookie 值中的敏感信息会自动脱敏。</p>
+                <p className="network-muted">{t('browser.network.detail.cookiesNote')}</p>
                 <HeaderTable
-                  title="请求 Cookie"
+                  title={t('browser.network.detail.requestCookies')}
                   rows={detail.request.cookies}
-                  empty="此请求没有可显示的 Cookie。"
+                  empty={t('browser.network.detail.emptyRequestCookies')}
                 />
                 <HeaderTable
-                  title="响应 Cookie"
+                  title={t('browser.network.detail.responseCookies')}
                   rows={detail.response.cookies}
-                  empty="此响应没有设置 Cookie。"
+                  empty={t('browser.network.detail.emptyResponseCookies')}
                 />
               </>
             ) : null}

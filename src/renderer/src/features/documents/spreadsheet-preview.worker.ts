@@ -1,4 +1,5 @@
 import ExcelJS, { type Workbook } from 'exceljs'
+import { t } from '@renderer/core/i18n'
 import { DOCUMENT_LIMITS } from './document-kind'
 import { prepareOfficeArchive } from './office-archive'
 import { type SpreadsheetRequest, type SpreadsheetResponse } from './spreadsheet-preview-contract'
@@ -24,7 +25,7 @@ onmessage = (event: MessageEvent<SpreadsheetRequest>): void => {
       let cells = 0
       next.eachSheet(sheet => sheet.eachRow(row => { cells += row.actualCellCount }))
       if (sheets.length > DOCUMENT_LIMITS.sheets || sheets.some(sheet => sheet.rows > DOCUMENT_LIMITS.rows || sheet.columns > DOCUMENT_LIMITS.columns) || cells > DOCUMENT_LIMITS.cells) {
-        workbook = null; throw new Error('工作簿超出 Aether 当前预览范围，原文件已保留。')
+        workbook = null; throw new Error(t('documents.sheet.overLimit'))
       }
       // Offsets are computed from the real dimensions for the whole sheet once;
       // scrolling never has to guess positions from the currently loaded cells.
@@ -36,7 +37,7 @@ onmessage = (event: MessageEvent<SpreadsheetRequest>): void => {
     } else if (message.kind === 'page' && workbook) {
       const { sheet: index, row, column, endRow, endColumn, requestId } = message
       const sheet = sources[index]
-      if (!sheet || !spreadsheetRequestValid(index, row, column, sheet, endRow, endColumn)) throw new Error('所选表格区域无效。')
+      if (!sheet || !spreadsheetRequestValid(index, row, column, sheet, endRow, endColumn)) throw new Error(t('documents.sheet.invalidRange'))
       const page = buildSpreadsheetPage(sheet, index, row, column, themeColors, workbook.properties.date1904 === true, endRow, endColumn)
       reply({ kind: 'page', requestId, page })
     } else if (message.kind === 'search' && workbook) {
@@ -44,5 +45,5 @@ onmessage = (event: MessageEvent<SpreadsheetRequest>): void => {
       const result = searchSpreadsheetSources(sources, query, scope, sheet, workbook.properties.date1904 === true)
       reply({ kind: 'search', requestId, result })
     }
-  })().catch((error: unknown) => reply({ kind: 'error', message: error instanceof Error ? error.message : '工作簿暂时无法预览。', ...(message.kind === 'page' || message.kind === 'search' ? { requestId: message.requestId } : {}) }))
+  })().catch((error: unknown) => reply({ kind: 'error', message: error instanceof Error ? error.message : t('documents.sheet.previewFailed'), ...(message.kind === 'page' || message.kind === 'search' ? { requestId: message.requestId } : {}) }))
 }

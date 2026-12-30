@@ -1,3 +1,4 @@
+import { t } from '@renderer/core/i18n'
 import type { SubagentRun, SubagentRunStatus, SubagentToolCall, SubagentToolSummary } from '@shared/subagent'
 import type { ToolActivity } from '@renderer/core/engine/useChat'
 import { mergeSubagentRun, runToolState } from '@renderer/core/engine/subagent-state'
@@ -205,7 +206,7 @@ export function sessionSubagentCounts(sessionId: string, tools: ToolActivity[], 
 }
 
 export function formatSubagentCountSummary(counts: Pick<SessionSubagentCounts, 'running' | 'completed'>): string {
-  return `${counts.running} 运行中 · ${counts.completed} 已完成`
+  return t('collaboration.counts.summary', { running: counts.running, completed: counts.completed })
 }
 
 /**
@@ -290,7 +291,7 @@ export function sessionSubagentName(tool: ToolActivity): string {
   const builtinRole = builtinAgentName(run?.continuation?.builtinRole ?? args.builtinRole)
   if (builtinRole) return cardLabel(run?.description) || builtinRole
   const role = run?.continuation?.role ? sessionSubagentRole(JSON.stringify({ role: run.continuation.role })) : sessionSubagentRole(tool.args)
-  return (role !== '子代理' && cardLabel(role)) || cardLabel(run?.description) || cardLabel(args.description) || '协作代理'
+  return (role !== t('collaboration.role.default') && cardLabel(role)) || cardLabel(run?.description) || cardLabel(args.description) || t('collaboration.subagent.defaultName')
 }
 
 export function buildSessionSubagentContinuation(run: SubagentRun, prompt: string): string {
@@ -298,18 +299,19 @@ export function buildSessionSubagentContinuation(run: SubagentRun, prompt: strin
 }
 
 export function sessionSubagentRole(args: string): string {
+  const defaultRole = t('collaboration.role.default')
   try {
     const value: unknown = JSON.parse(args)
-    if (!value || typeof value !== 'object') return '子代理'
+    if (!value || typeof value !== 'object') return defaultRole
     if ('builtinRole' in value) {
       const label = builtinAgentName(value.builtinRole)
       if (label) return label
     }
-    if (!('role' in value)) return '子代理'
+    if (!('role' in value)) return defaultRole
     const role = value.role
-    if (role === 'implementer') return '开发实现'
-    if (role === 'spec-reviewer') return '需求审查'
-    if (role === 'code-quality-reviewer') return '代码审查'
-    return typeof role === 'string' && role.trim() ? role : '子代理'
-  } catch { return '子代理' }
+    if (role === 'implementer') return t('collaboration.role.implementer')
+    if (role === 'spec-reviewer') return t('collaboration.role.specReviewer')
+    if (role === 'code-quality-reviewer') return t('collaboration.role.codeQualityReviewer')
+    return typeof role === 'string' && role.trim() ? role : defaultRole
+  } catch { return defaultRole }
 }

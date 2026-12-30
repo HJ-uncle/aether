@@ -1,4 +1,5 @@
 import { useEffect, useState, type JSX } from 'react'
+import { useT } from '@renderer/core/i18n'
 import type {
   BrowserConnectionMode,
   BrowserExternalChannel,
@@ -30,6 +31,7 @@ import {
 import { ChromeImportDialog } from './ChromeImportBanner'
 
 export function BrowserSettingsView(): JSX.Element {
+  const t = useT()
   const { settings, ready, error } = useBrowserState()
   const [homeUrl, setHomeUrl] = useState(settings.homeUrl)
   const [cdpUrl, setCdpUrl] = useState(settings.cdpUrl)
@@ -84,7 +86,7 @@ export function BrowserSettingsView(): JSX.Element {
       await updateBrowserSettings({ cdpUrl: cdpUrl.trim() })
       const status = await window.aether.browser.externalStatus()
       setExternalStatus(status)
-      toast.success('外部 CDP 地址已保存')
+      toast.success(t('browser.settings.cdpSaved'))
     } catch (reason: unknown) {
       setSaveError(reason instanceof Error ? reason.message : String(reason))
     } finally {
@@ -119,7 +121,7 @@ export function BrowserSettingsView(): JSX.Element {
         channel: settings.externalChannel
       })
       setExternalStatus(status)
-      toast.success('已打开外部浏览器独立登录窗口，登录后即可在对话中直接复用登录态')
+      toast.success(t('browser.settings.loginWindowOpened'))
     } catch (reason: unknown) {
       setSaveError(reason instanceof Error ? reason.message : String(reason))
     } finally {
@@ -137,7 +139,11 @@ export function BrowserSettingsView(): JSX.Element {
       })
       setExternalStatus(status)
       if (status.connected) {
-        toast.success(`外部浏览器连接成功：${status.browserProduct || status.cdpEndpoint || '已就绪'}`)
+        toast.success(
+          t('browser.settings.externalConnected', {
+            target: status.browserProduct || status.cdpEndpoint || t('browser.settings.externalReadyFallback')
+          })
+        )
       } else if (status.errorMessage) {
         setSaveError(status.errorMessage)
       }
@@ -153,7 +159,7 @@ export function BrowserSettingsView(): JSX.Element {
     try {
       const status = await window.aether.browser.externalDisconnect()
       setExternalStatus(status)
-      toast.success('已断开调试连接（不会关闭外部浏览器窗口，也不会清理登录态）')
+      toast.success(t('browser.settings.externalDisconnected'))
     } catch (reason: unknown) {
       setSaveError(reason instanceof Error ? reason.message : String(reason))
     } finally {
@@ -170,7 +176,7 @@ export function BrowserSettingsView(): JSX.Element {
       })
       setLaunchInfo(info)
       await writeClipboardText(info.command)
-      toast.success('已复制 Chrome 136+ 兼容启动命令')
+      toast.success(t('browser.settings.launchCommandCopied'))
     } catch (reason: unknown) {
       setSaveError(reason instanceof Error ? reason.message : String(reason))
     } finally {
@@ -179,29 +185,33 @@ export function BrowserSettingsView(): JSX.Element {
   }
   const detectedLabel =
     externalStatus && externalStatus.installedBrowsers.length > 0
-      ? `已检测到：${externalStatus.installedBrowsers.map((item) => item.displayName).join('、')}`
-      : '尚未检测到本机 Chrome 或 Edge，可安装后刷新或使用外部 CDP 地址'
+      ? t('browser.settings.detectedPrefix', {
+          browsers: externalStatus.installedBrowsers
+            .map((item) => item.displayName)
+            .join(t('browser.settings.detectedSeparator'))
+        })
+      : t('browser.settings.detectedNone')
   const effectiveLaunchCommand = externalStatus?.launchCommand || launchInfo?.command || ''
   const clear = async (): Promise<void> => {
     const confirmed = await confirmDialog({
-      title: '清除浏览器数据？',
-      body: '将清除内置浏览器中的登录状态、Cookie、缓存和站点存储。代码、对话和引擎配置不受影响。',
-      confirmText: '清除数据',
+      title: t('browser.settings.clearConfirmTitle'),
+      body: t('browser.settings.clearConfirmBody'),
+      confirmText: t('browser.settings.clearConfirmButton'),
       danger: true
     })
     if (!confirmed) return
     await window.aether.browser.clearData()
-    toast.success('浏览器数据已清除')
+    toast.success(t('browser.settings.dataCleared'))
   }
   return (
     <div className="settings-view browser-settings">
       <SettingsGroup
-        title="打开网页"
-        footer="这些偏好用于新建网页标签；已有标签可在浏览器工具栏中单独调整。"
+        title={t('browser.settings.groupOpen')}
+        footer={t('browser.settings.groupOpenFooter')}
       >
         <SettingsRow
-          label="默认地址"
-          description="可以是项目开发服务地址；about:blank 表示空白页。"
+          label={t('browser.settings.homeUrlLabel')}
+          description={t('browser.settings.homeUrlDescription')}
         >
           <form
             className="browser-settings__address"
@@ -212,7 +222,7 @@ export function BrowserSettingsView(): JSX.Element {
           >
             <input
               className="field__input"
-              aria-label="浏览器默认地址"
+              aria-label={t('browser.settings.registry.homeUrl.label')}
               value={homeUrl}
               onChange={(event) => setHomeUrl(event.target.value)}
               placeholder="http://localhost:5173"
@@ -222,14 +232,14 @@ export function BrowserSettingsView(): JSX.Element {
               className="btn"
               disabled={!ready || saving || homeUrl === settings.homeUrl}
             >
-              {saving ? '保存中…' : '保存'}
+              {saving ? t('browser.common.saving') : t('browser.common.save')}
             </button>
           </form>
         </SettingsRow>
-        <SettingsRow label="默认网页缩放" description="只调整网页内容，不改变 IDE 的文字和布局。">
+        <SettingsRow label={t('browser.settings.registry.zoomFactor.label')} description={t('browser.settings.zoomDescription')}>
           <Select
             value={String(settings.zoomFactor)}
-            title="默认网页缩放"
+            title={t('browser.settings.registry.zoomFactor.label')}
             options={[...new Set([0.5, 0.75, 1, 1.25, 1.5, 2, settings.zoomFactor])]
               .sort((a, b) => a - b)
               .map((value) => ({ value: String(value), label: `${Math.round(value * 100)}%` }))}
@@ -240,16 +250,16 @@ export function BrowserSettingsView(): JSX.Element {
           />
         </SettingsRow>
         <SettingsRow
-          label="默认视口"
-          description="手机视口使用触摸模拟，桌面视口用于固定尺寸检查。"
+          label={t('browser.settings.defaultViewportLabel')}
+          description={t('browser.settings.defaultViewportDescription')}
         >
           <Select
             value={viewportPreset(settings.defaultViewport)}
-            title="默认浏览器视口"
+            title={t('browser.settings.registry.defaultViewport.label')}
             options={[
-              { value: 'fit', label: '适应编辑区域' },
-              { value: 'desktop', label: '桌面 · 1280 × 800' },
-              { value: 'phone', label: '手机 · 390 × 844' },
+              { value: 'fit', label: t('browser.viewport.fitEditor') },
+              { value: 'desktop', label: t('browser.viewport.desktop') },
+              { value: 'phone', label: t('browser.viewport.phone') },
               ...(viewportPreset(settings.defaultViewport) === 'custom'
                 ? [{ value: 'custom', label: customViewportLabel(settings.defaultViewport) }]
                 : [])
@@ -267,14 +277,14 @@ export function BrowserSettingsView(): JSX.Element {
           />
         </SettingsRow>
       </SettingsGroup>
-      <SettingsGroup title="会话与 AI">
+      <SettingsGroup title={t('browser.settings.groupSessionAi')}>
         <SettingsRow
-          label="保存网页登录状态"
-          description="开启后保留站点登录和本地存储；切换后新建标签生效。"
+          label={t('browser.settings.registry.persistSession.label')}
+          description={t('browser.settings.persistSessionDescription')}
         >
           <Toggle
             checked={settings.persistSession}
-            label="保存网页登录状态"
+            label={t('browser.settings.registry.persistSession.label')}
             disabled={!ready}
             onChange={(persistSession) =>
               browserAction(() => updateBrowserSettings({ persistSession }))
@@ -282,43 +292,43 @@ export function BrowserSettingsView(): JSX.Element {
           />
         </SettingsRow>
         <SettingsRow
-          label="允许 AI 使用内置浏览器"
-          description="当前对话中的 AI 可以读取和操作分配给它的网页，操作过程在编辑器中可见。"
+          label={t('browser.settings.registry.aiEnabled.label')}
+          description={t('browser.settings.aiEnabledDescription')}
         >
           <Toggle
             checked={settings.aiEnabled}
-            label="允许 AI 使用内置浏览器"
+            label={t('browser.settings.registry.aiEnabled.label')}
             disabled={!ready}
             onChange={(aiEnabled) => browserAction(() => updateBrowserSettings({ aiEnabled }))}
           />
         </SettingsRow>
-        <SettingsRow label="从 Chrome 同步登录态" description="通过极简 Chrome 扩展将登录状态同步到内置浏览器，无需关闭 Chrome。">
+        <SettingsRow label={t('browser.settings.chromeSyncLabel')} description={t('browser.settings.chromeSyncDescription')}>
           <button type="button" className="btn" onClick={() => setChromeImportOpen(true)}>
-            同步…
+            {t('browser.settings.chromeSyncButton')}
           </button>
         </SettingsRow>
-        <SettingsRow label="站点数据" description="仅清除内置浏览器的 Cookie、缓存和登录状态，绝不影响外部 Chrome/Edge。">
+        <SettingsRow label={t('browser.settings.siteDataLabel')} description={t('browser.settings.siteDataDescription')}>
           <button type="button" className="btn" onClick={() => browserAction(clear)}>
-            清除浏览器数据…
+            {t('browser.settings.clearDataButton')}
           </button>
         </SettingsRow>
       </SettingsGroup>
       <ChromeImportDialog open={chromeImportOpen} onClose={() => setChromeImportOpen(false)} />
       <SettingsGroup
-        title="连接模式与外部登录态"
-        footer="本地 HTML 预览与插件页始终运行在内置浏览器中；Aether 绝不读取系统默认 Chrome 的 Cookie 数据库，也绝不关闭或终止外部浏览器进程。"
+        title={t('browser.settings.registry.connectionMode.label')}
+        footer={t('browser.settings.groupConnectionFooter')}
       >
         <SettingsRow
-          label="连接模式"
-          description="推荐使用独立浏览器环境，登录一次即可复用，不影响日常使用。"
+          label={t('browser.settings.connectionModeLabel')}
+          description={t('browser.settings.connectionModeDescription')}
         >
           <Select
             value={settings.connectionMode}
-            title="浏览器连接模式"
+            title={t('browser.settings.connectionModeTitle')}
             options={[
-              { value: 'builtin', label: '内置浏览器（默认）' },
-              { value: 'persistent-profile', label: '外部 Chrome/Edge（独立登录目录，推荐）' },
-              { value: 'external-cdp', label: '外部 CDP 回环地址（高级）' }
+              { value: 'builtin', label: t('browser.settings.modeBuiltin') },
+              { value: 'persistent-profile', label: t('browser.settings.modePersistent') },
+              { value: 'external-cdp', label: t('browser.settings.modeExternalCdp') }
             ]}
             disabled={!ready}
             onChange={(value) => {
@@ -328,12 +338,12 @@ export function BrowserSettingsView(): JSX.Element {
         </SettingsRow>
         {settings.connectionMode !== 'builtin' ? (
           <>
-            <SettingsRow label="浏览器通道" description={detectedLabel}>
+            <SettingsRow label={t('browser.settings.channelLabel')} description={detectedLabel}>
               <Select
                 value={settings.externalChannel}
-                title="外部浏览器通道"
+                title={t('browser.settings.registry.externalChannel.label')}
                 options={[
-                  { value: 'auto', label: '自动探测（优先 Chrome，其次 Edge）' },
+                  { value: 'auto', label: t('browser.settings.channelAuto') },
                   { value: 'chrome', label: 'Google Chrome' },
                   { value: 'msedge', label: 'Microsoft Edge' }
                 ]}
@@ -345,8 +355,8 @@ export function BrowserSettingsView(): JSX.Element {
             </SettingsRow>
             {settings.connectionMode === 'external-cdp' ? (
               <SettingsRow
-                label="CDP 回环地址"
-                description="仅允许 127.0.0.1 / localhost / [::1] 且端口在 1024–65535 范围内，禁止凭据与重定向。"
+                label={t('browser.settings.cdpLabel')}
+                description={t('browser.settings.cdpDescription')}
               >
                 <form
                   className="browser-settings__address"
@@ -357,7 +367,7 @@ export function BrowserSettingsView(): JSX.Element {
                 >
                   <input
                     className="field__input"
-                    aria-label="外部 CDP 回环地址"
+                    aria-label={t('browser.settings.registry.cdpUrl.label')}
                     value={cdpUrl}
                     onChange={(event) => setCdpUrl(event.target.value)}
                     placeholder="http://127.0.0.1:9222"
@@ -367,18 +377,18 @@ export function BrowserSettingsView(): JSX.Element {
                     className="btn"
                     disabled={!ready || savingCdp || cdpUrl.trim() === settings.cdpUrl}
                   >
-                    {savingCdp ? '保存中…' : '保存'}
+                    {savingCdp ? t('browser.common.saving') : t('browser.common.save')}
                   </button>
                 </form>
               </SettingsRow>
             ) : null}
             <SettingsRow
-              label="允许接管已有网页标签"
-              description="默认关闭，仅操作 Aether 新建的标签页以保护隐私；开启后可访问已打开的普通 HTTP/HTTPS 网页（自动屏蔽 chrome://、file:// 等敏感页）。"
+              label={t('browser.settings.autoAttachLabel')}
+              description={t('browser.settings.autoAttachDescription')}
             >
               <Toggle
                 checked={settings.externalAutoAttachExistingTabs}
-                label="允许接管已有网页标签"
+                label={t('browser.settings.autoAttachLabel')}
                 disabled={!ready}
                 onChange={(externalAutoAttachExistingTabs) =>
                   browserAction(() => updateBrowserSettings({ externalAutoAttachExistingTabs }))
@@ -386,11 +396,11 @@ export function BrowserSettingsView(): JSX.Element {
               />
             </SettingsRow>
             <SettingsRow
-              label="连接管理"
+              label={t('browser.settings.connectionManageLabel')}
               description={
                 externalStatus?.connected
-                  ? `已连接${externalStatus.browserProduct ? ` · ${externalStatus.browserProduct}` : ''}${externalStatus.cdpEndpoint ? ` (${externalStatus.cdpEndpoint})` : ''} · 可见标签 ${externalStatus.visibleTabCount}（Aether 新建 ${externalStatus.ownedTabCount}）`
-                  : '未连接外部浏览器调试会话；断开操作仅解除附加，不会关闭浏览器窗口。'
+                  ? `${t('browser.settings.statusConnected')}${externalStatus.browserProduct ? ` · ${externalStatus.browserProduct}` : ''}${externalStatus.cdpEndpoint ? ` (${externalStatus.cdpEndpoint})` : ''} · ${t('browser.settings.statusVisibleTabs', { visible: externalStatus.visibleTabCount, owned: externalStatus.ownedTabCount })}`
+                  : t('browser.settings.statusDisconnected')
               }
             >
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', justifyContent: 'flex-end' }}>
@@ -400,7 +410,7 @@ export function BrowserSettingsView(): JSX.Element {
                   disabled={!ready || externalBusy !== ''}
                   onClick={() => void handleLaunchLoginWindow()}
                 >
-                  {externalBusy === 'launch' ? '正在打开…' : '打开登录窗口'}
+                  {externalBusy === 'launch' ? t('browser.settings.openingWindow') : t('browser.settings.openLoginWindow')}
                 </button>
                 <button
                   type="button"
@@ -408,7 +418,7 @@ export function BrowserSettingsView(): JSX.Element {
                   disabled={!ready || externalBusy !== ''}
                   onClick={() => void handleTestConnection()}
                 >
-                  {externalBusy === 'test' ? '测试中…' : '测试连接'}
+                  {externalBusy === 'test' ? t('browser.settings.testing') : t('browser.settings.testConnection')}
                 </button>
                 <button
                   type="button"
@@ -416,7 +426,7 @@ export function BrowserSettingsView(): JSX.Element {
                   disabled={!ready || externalBusy !== '' || !externalStatus?.connected}
                   onClick={() => void handleDisconnectExternal()}
                 >
-                  {externalBusy === 'disconnect' ? '断开中…' : '仅断开连接'}
+                  {externalBusy === 'disconnect' ? t('browser.settings.disconnecting') : t('browser.settings.disconnectOnly')}
                 </button>
                 <button
                   type="button"
@@ -424,15 +434,15 @@ export function BrowserSettingsView(): JSX.Element {
                   disabled={!ready || externalBusy !== ''}
                   onClick={() => void handleCopyLaunchCommand()}
                 >
-                  {externalBusy === 'copy' ? '复制中…' : '复制 Chrome 136+ 兼容启动命令'}
+                  {externalBusy === 'copy' ? t('browser.settings.copying') : t('browser.settings.copyLaunchCommand')}
                 </button>
               </div>
             </SettingsRow>
             {(settings.connectionMode === 'external-cdp' || externalStatus?.chrome136HintNeeded) &&
             effectiveLaunchCommand ? (
               <SettingsRow
-                label="Chrome 136+ 启动命令"
-                description="Chrome 136+ 禁止在默认 User Data 目录开启远程调试，请使用带独立 --user-data-dir 的命令启动。"
+                label={t('browser.settings.chrome136Label')}
+                description={t('browser.settings.chrome136Description')}
               >
                 <code
                   style={{
@@ -471,7 +481,7 @@ export function BrowserSettingsView(): JSX.Element {
           className="btn btn--primary"
           onClick={() => browserAction(() => openBrowser())}
         >
-          打开浏览器
+          {t('browser.settings.openBrowser')}
         </button>
       </div>
     </div>

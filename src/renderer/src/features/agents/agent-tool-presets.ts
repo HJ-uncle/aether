@@ -1,3 +1,5 @@
+import { t } from '@renderer/core/i18n'
+
 export interface AgentToolPreset {
   readonly id: string
   readonly label: string
@@ -85,9 +87,8 @@ const FULL_SKILLS_AND_CONTEXT = [...READONLY_SKILLS_AND_CONTEXT, 'run_skill_scri
 export const AGENT_TOOL_PRESETS: readonly AgentToolPreset[] = [
   {
     id: 'software-engineering',
-    label: '软件开发',
-    description:
-      '源码读写删、代码图谱与静态诊断、终端构建测试（含交互式 PTY）、网页与浏览器联调、子代理协作与产物预览交付；排除办公文档写、定时任务与系统管理。',
+    get label() { return t('agents.toolPreset.software-engineering.label') },
+    get description() { return t('agents.toolPreset.software-engineering.description') },
     tools: [
       ...READONLY_FILES,
       ...SAFE_WRITE_FILES,
@@ -102,9 +103,8 @@ export const AGENT_TOOL_PRESETS: readonly AgentToolPreset[] = [
   },
   {
     id: 'code-review',
-    label: '代码审查',
-    description:
-      '只读源码检索、代码图谱调用链与影响面分析、静态诊断、终端查看 git diff/运行测试校验、网页查文档与并行子代理审查；排除文件改删、办公写入、定时任务与系统管理。',
+    get label() { return t('agents.toolPreset.code-review.label') },
+    get description() { return t('agents.toolPreset.code-review.description') },
     tools: [
       ...READONLY_FILES,
       ...CODE_ANALYSIS,
@@ -117,9 +117,8 @@ export const AGENT_TOOL_PRESETS: readonly AgentToolPreset[] = [
   },
   {
     id: 'office-documents',
-    label: '办公文档',
-    description:
-      'Word / Excel / PPT / PDF 全套制作、公式重算与版面渲染检查交付，含网页与浏览器查资料截素材、文件读写管理、子代理素材整理与技能脚本；排除终端命令、代码分析、定时任务与系统管理。',
+    get label() { return t('agents.toolPreset.office-documents.label') },
+    get description() { return t('agents.toolPreset.office-documents.description') },
     tools: [
       ...READONLY_FILES,
       ...SAFE_WRITE_FILES,
@@ -132,9 +131,8 @@ export const AGENT_TOOL_PRESETS: readonly AgentToolPreset[] = [
   },
   {
     id: 'research-analysis',
-    label: '深度调研',
-    description:
-      '网页与浏览器多源查证、多子代理并行调研、终端数据分析与图表脚本、办公研究报告制作与交付；排除代码分析、定时任务与系统管理。',
+    get label() { return t('agents.toolPreset.research-analysis.label') },
+    get description() { return t('agents.toolPreset.research-analysis.description') },
     tools: [
       ...READONLY_FILES,
       ...SAFE_WRITE_FILES,
@@ -148,9 +146,8 @@ export const AGENT_TOOL_PRESETS: readonly AgentToolPreset[] = [
   },
   {
     id: 'automation-ops',
-    label: '自动化运维',
-    description:
-      '定时任务编排与巡检、终端脚本与日志排查、HTTP/浏览器拨测、文件与交付物归档及子代理协同；排除办公文档写、代码分析与系统管理。',
+    get label() { return t('agents.toolPreset.automation-ops.label') },
+    get description() { return t('agents.toolPreset.automation-ops.description') },
     tools: [
       ...READONLY_FILES,
       ...SAFE_WRITE_FILES,
@@ -165,9 +162,8 @@ export const AGENT_TOOL_PRESETS: readonly AgentToolPreset[] = [
   },
   {
     id: 'local-read-only',
-    label: '本地只读',
-    description:
-      '仅审阅本地文件、办公文档与会话历史并提供咨询建议；零写入、零删除、零命令执行、零网络访问。',
+    get label() { return t('agents.toolPreset.local-read-only.label') },
+    get description() { return t('agents.toolPreset.local-read-only.description') },
     tools: [...READONLY_FILES, 'office_inspect', 'workbench_context', ...READONLY_SKILLS_AND_CONTEXT]
   }
 ]

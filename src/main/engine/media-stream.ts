@@ -13,6 +13,7 @@ import type {
 } from '../../shared/ipc'
 import { engineHost } from './host'
 import { engineTargetError, type EngineIdentity } from './protocol'
+import { tMain } from '../i18n'
 
 export const MEDIA_STREAM_SCHEME = 'aether-media'
 const MAX_MEDIA_SAVE_BYTES = 512 * 1024 * 1024
@@ -88,7 +89,7 @@ export function authorizeMediaAsset(input: EngineMediaAuthorizeInput, owner: Bro
   }
   const snapshot = engineHost.getSnapshot()
   const changed = engineTargetError(snapshot, input.expectedEngine)
-  if (changed || snapshot.phase !== 'ready') throw new Error(changed || '引擎未就绪，无法播放媒体')
+  if (changed || snapshot.phase !== 'ready') throw new Error(changed || tMain('engine.notReadyMedia'))
 
   const wc = owner.webContents
   trackOwner(wc)

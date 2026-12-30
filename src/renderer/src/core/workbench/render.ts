@@ -4,6 +4,7 @@ import { passiveDocumentHtml } from '../../features/documents/document-html'
 import { prepareOfficeArchiveOffThread } from '../../features/documents/office-archive-client'
 import type { WorkbenchCommand } from './client'
 import type { XlsxPreviewNavigation, XlsxPreviewRegion } from '../../../../shared/office-render'
+import { t } from '../i18n'
 
 type OfficeRenderFormat = 'pptx' | 'docx' | 'xlsx' | 'pdf'
 
@@ -17,7 +18,7 @@ const MAX_PAGES = 100
 const formatForPath = (path: string): OfficeRenderFormat => {
   const match = /\.([^.]+)$/i.exec(path)?.[1]?.toLowerCase()
   if (match === 'pptx' || match === 'docx' || match === 'xlsx' || match === 'pdf') return match
-  throw new Error('当前画面检查仅支持 DOCX、XLSX、PPTX 和 PDF。')
+  throw new Error(t('core.officeRender.unsupportedFormat'))
 }
 
 async function renderPdfPages(data: ArrayBuffer, signal: AbortSignal): Promise<string[]> {
@@ -32,7 +33,7 @@ async function renderPdfPages(data: ArrayBuffer, signal: AbortSignal): Promise<s
     isOffscreenCanvasSupported: false, useSystemFonts: true, useWasm: false, stopAtErrors: true })
   try {
     const pdf = await loading.promise
-    if (pdf.numPages < 1 || pdf.numPages > MAX_PAGES) throw new Error(`PDF 页数超出 Aether 画面检查范围（最多 ${MAX_PAGES} 页）。`)
+    if (pdf.numPages < 1 || pdf.numPages > MAX_PAGES) throw new Error(t('core.officeRender.pdfPageLimit', { max: MAX_PAGES }))
     const pages: string[] = []
     for (let index = 1; index <= pdf.numPages; index++) {
       signal.throwIfAborted()
@@ -44,10 +45,10 @@ async function renderPdfPages(data: ArrayBuffer, signal: AbortSignal): Promise<s
       canvas.width = Math.max(1, Math.ceil(viewport.width))
       canvas.height = Math.max(1, Math.ceil(viewport.height))
       const context = canvas.getContext('2d')
-      if (!context) throw new Error('无法准备 PDF 画面画布。')
+      if (!context) throw new Error(t('core.officeRender.pdfCanvasFailed'))
       await page.render({ canvas, canvasContext: context, viewport }).promise
       const dataUrl = canvas.toDataURL('image/png')
-      pages.push(`<div class="aether-pdf-page"><img alt="PDF 第 ${index} 页" src="${dataUrl}" /></div>`)
+      pages.push(`<div class="aether-pdf-page"><img alt="${t('core.officeRender.pdfPageAlt', { page: index })}" src="${dataUrl}" /></div>`)
     }
     return pages
   } finally {
@@ -63,7 +64,7 @@ async function renderPages(format: OfficeRenderFormat, data: ArrayBuffer, signal
       prepareOfficeArchiveOffThread(data, 'pptx', signal), import('@jvmr/pptx-to-html'),
     ])
     const pages = await pptxToHtml(prepared, { width: 960, height: 540, scaleToFit: true, letterbox: false })
-    if (!pages.length || pages.length > MAX_PAGES) throw new Error(`PPTX 页数超出 Aether 画面检查范围（最多 ${MAX_PAGES} 页）。`)
+    if (!pages.length || pages.length > MAX_PAGES) throw new Error(t('core.officeRender.pptxSlideLimit', { max: MAX_PAGES }))
     return { pages: pages.map(passiveDocumentHtml) }
   }
   if (format === 'docx') {
@@ -79,21 +80,21 @@ async function renderPages(format: OfficeRenderFormat, data: ArrayBuffer, signal
 
 export async function renderWorkbenchPage(sessionId: string, args: WorkbenchCommand['args'], current: () => boolean): Promise<Record<string, unknown>> {
   if (typeof args.path !== 'string' || !Number.isInteger(args.page) || !args.page || args.page < 1 || args.page > MAX_PAGES ||
-    typeof args.expectedHash !== 'string' || !/^[a-f0-9]{64}$/.test(args.expectedHash)) throw new Error('办公文件画面请求缺少文件版本或页码。')
+    typeof args.expectedHash !== 'string' || !/^[a-f0-9]{64}$/.test(args.expectedHash)) throw new Error(t('core.officeRender.missingVersionOrPage'))
   const format = formatForPath(args.path)
   const regionPreview = format === 'docx' || format === 'xlsx'
-  const unit = regionPreview ? '预览区域' : '页'
-  const assertCurrent = (): void => { if (!current()) throw new Error('会话已切换或请求已过期，本次画面作废。') }
+  const unit = regionPreview ? t('core.officeRender.unitRegion') : t('core.officeRender.unitPage')
+  const assertCurrent = (): void => { if (!current()) throw new Error(t('core.officeRender.sessionExpired')) }
   assertCurrent()
   const target = await captureSessionFileTarget(sessionId)
   assertCurrent()
   const file = await readFile(args.path, target)
   assertCurrent()
-  if (file.truncated || file.tooLarge || !file.base64) throw new Error(`未能完整读取原始 ${format.toUpperCase()}，不能生成视觉验收画面。`)
+  if (file.truncated || file.tooLarge || !file.base64) throw new Error(t('core.officeRender.readIncomplete', { format: format.toUpperCase() }))
   const data = documentBytes(file.base64, file.size)
   const digest = await crypto.subtle.digest('SHA-256', data)
   const sha256 = Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, '0')).join('')
-  if (sha256 !== args.expectedHash) throw new Error('客户端读到的文件版本已变化，请重新渲染。')
+  if (sha256 !== args.expectedHash) throw new Error(t('core.officeRender.hashChanged'))
   const key = JSON.stringify([target.key, args.path, sha256, format])
   if (pageCache && (pageCache.key !== key || pageCache.expiresAt < Date.now())) pageCache = undefined
   const controller = new AbortController()
@@ -109,9 +110,9 @@ export async function renderWorkbenchPage(sessionId: string, args: WorkbenchComm
       }
     }
     const { pages } = rendered
-    if (!pages.length || args.page > pages.length) throw new Error(`编号超出范围，此文件有 ${pages.length}${regionPreview ? ' 个预览区域' : ' 页'}。`)
+    if (!pages.length || args.page > pages.length) throw new Error(regionPreview ? t('core.officeRender.outOfRangeRegion', { count: pages.length }) : t('core.officeRender.outOfRangePage', { count: pages.length }))
     const html = passiveDocumentHtml(pages[args.page - 1])
-    if (!target.expectedEngine) throw new Error('引擎身份未就绪。')
+    if (!target.expectedEngine) throw new Error(t('core.officeRender.engineNotReady'))
     const image = await window.aether.office.renderPage({ html, format, sessionId, path: args.path, sha256, page: args.page,
       pageCount: pages.length, expectedEngine: target.expectedEngine })
     assertCurrent()
@@ -119,13 +120,13 @@ export async function renderWorkbenchPage(sessionId: string, args: WorkbenchComm
       renderer: `aether-${format}-preview-${regionPreview ? '2.0.0' : '1.0.0'}`, mimeType: 'image/png', hasDataUrl: true,
       visualVerification: false,
       ...(rendered.navigation ? { currentRegion: rendered.regions![args.page - 1], navigation: rendered.navigation } : {}),
-      description: `原始 ${format.toUpperCase()} 第 ${args.page}/${pages.length} ${unit}画面。${regionPreview ? '按原内容顺序分区，编号不是原生打印页码。' : ''}请检查布局、文字重叠、裁切与可读性，再决定验收结果。`,
+      description: t('core.officeRender.description', { format: format.toUpperCase(), page: args.page, total: pages.length, unit, regionNote: regionPreview ? t('core.officeRender.regionNote') : '' }),
       boundary: format === 'pdf'
-        ? 'Aether PDF.js 画面预览，非外部 PDF 阅读器原生渲染；截图成功仅证明该版本该页已渲染。'
+        ? t('core.officeRender.boundaryPdf')
         : format === 'xlsx'
-          ? 'Aether 表格预览，复用客户端的单元格、数字格式和图表；按内容分区，非 Excel 打印分页。复杂对象、条件格式和部分高级特性可能未显示；截图成功不代表验收通过。'
+          ? t('core.officeRender.boundaryXlsx')
           : format === 'docx'
-            ? 'Aether docx-preview 连续内容预览，分页和字体可能与 Word 不同；截图成功仅证明该版本该区段已渲染。'
-            : 'Aether HTML 预览，非 PowerPoint 原生渲染；截图成功仅证明该版本该页已渲染。' }
+            ? t('core.officeRender.boundaryDocx')
+            : t('core.officeRender.boundaryPptx') }
   } finally { clearTimeout(timer); controller.abort() }
 }

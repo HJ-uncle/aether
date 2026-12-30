@@ -2,6 +2,7 @@ import type { CronCapabilities, CronConfigurationV2, CronJobV2, CronNotification
 import type { EngineRequestInput } from '@shared/ipc'
 import { request, requestOrThrow } from '@renderer/core/engine/client'
 import { assertEngineSource, getEngineSource } from '@renderer/core/engine/source'
+import { t } from '@renderer/core/i18n'
 import { validateAutomationAgents, validateAutomationBinding, validateAutomationCapabilities, validateAutomationJob, validateAutomationList,
   validateAutomationNotification, validateAutomationNotificationPage, validateAutomationNotificationsReadAll, validateAutomationPreview, validateAutomationRun, validateAutomationRunPage } from './automation-response'
 
@@ -36,7 +37,7 @@ export async function automationCapabilities(): Promise<CronCapabilities | null>
   assertEngineSource(source)
   if (!response.ok) {
     if ([404, 40400, 501, 50100].includes(response.code)) return null
-    throw new Error(response.message || '无法读取自动化能力')
+    throw new Error(response.message || t('automations.error.loadCapabilities'))
   }
   return validateAutomationCapabilities(response.data)
 }
@@ -122,7 +123,7 @@ export async function markAllAutomationNotificationsRead(): Promise<CronNotifica
   assertEngineSource(source)
   if (response.ok) return validateAutomationNotificationsReadAll(response.data)
   if (![404, 40400, 501, 50100].includes(response.code)) {
-    throw new Error(response.message || '全部标为已读失败')
+    throw new Error(response.message || t('automations.error.markAllReadFailed'))
   }
   // Fallback for older engines that do not expose POST /cron/notifications/read-all yet.
   const seen = new Set<string>()

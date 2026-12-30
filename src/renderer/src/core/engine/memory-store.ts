@@ -3,6 +3,7 @@ import { getMemorySettings, setMemoryScope, setSessionMemoryEnabled, getMemoryPr
   MEMORY_POLICY_VERSION, type MemoryScope, type MemoryPreferencesPatch } from './memory'
 import { createMemoryScopeStore, createMemoryPreferencesStore, type MemoryScopeState, type MemoryPreferencesState } from './memory-state'
 import { getEngineSource, subscribeEngineSource } from './source'
+import { t } from '../i18n'
 
 export type { MemoryScopeState, MemoryPreferencesState } from './memory-state'
 
@@ -38,11 +39,11 @@ export const resetMemoryPreferencesStore = preferencesStore.reset
 export async function changeMemoryPreferences(patch: MemoryPreferencesPatch): Promise<void> {
   const source = getEngineSource()
   await preferencesStore.change(patch)
-  if (getEngineSource() !== source) throw new Error('引擎连接已变化，请在当前会话重试')
+  if (getEngineSource() !== source) throw new Error(t('core.common.engineChanged'))
   const { sessionId, loading } = store.getSnapshot()
   if (sessionId) {
     await store.refresh(sessionId)
-    if (getEngineSource() !== source) throw new Error('引擎连接已变化，请在当前会话重试')
+    if (getEngineSource() !== source) throw new Error(t('core.common.engineChanged'))
     // A pre-existing GET/PUT may have resolved against the previous defaults.
     if (loading && store.getSnapshot().sessionId === sessionId) await store.refresh(sessionId)
   }

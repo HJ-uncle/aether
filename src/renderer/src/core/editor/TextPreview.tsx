@@ -3,6 +3,7 @@ import { sourceLanguage } from './source-highlight-language'
 import type { SourceHighlightLines } from './source-highlight'
 import { useDocumentContextMenu } from './useDocumentContextMenu'
 import './text-preview.css'
+import { t } from '../i18n'
 
 export interface TextPreviewReveal {
   line: number
@@ -117,7 +118,7 @@ export function TextPreview({ content, name, reveal, active = true }: {
     })
   }
   return <><div ref={viewport} className="work-artifact-panel-v2__source work-text-preview text-preview" onScroll={onScroll}
-    role="grid" aria-label={`${name} 文本预览`} aria-rowcount={lines.length} tabIndex={0}>
+    role="grid" aria-label={t('core.textPreview.ariaLabel', { name })} aria-rowcount={lines.length} tabIndex={0}>
     <div className="work-text-preview__spacer text-preview__spacer" style={{ height: lines.length * LINE_HEIGHT }}>
       <div className="work-text-preview__window text-preview__window" style={{ transform: `translateY(${start * LINE_HEIGHT}px)` }}>
         {visibleLines.slice(start, end).map((line, index) => <div className={`work-text-preview__line text-preview__line${targetLine === start + index + 1 ? ' is-revealed' : ''}`} role="row" aria-rowindex={start + index + 1} aria-selected={targetLine === start + index + 1} key={start + index}>

@@ -4,6 +4,7 @@ import { commandInvocation } from './tool-feedback'
 import { mergeFileChanges } from './tool-file-changes'
 
 /** One session's background jobs, merged by engine version before partitioning. */
+import { t } from '../i18n'
 export function partitionCommandJobs(jobs: readonly CommandJobSnapshot[], sessionId: string): { running: CommandJobSnapshot[]; history: CommandJobSnapshot[] } {
   const byId = new Map<string, CommandJobSnapshot>()
   for (const job of jobs) {
@@ -16,17 +17,23 @@ export function partitionCommandJobs(jobs: readonly CommandJobSnapshot[], sessio
 
 const statuses: CommandJobStatus[] = ['running', 'cancelling', 'succeeded', 'failed', 'cancelled', 'timed_out', 'interrupted']
 export const commandStatusLabels: Record<CommandJobStatus, string> = {
-  running: '运行中', cancelling: '正在停止', succeeded: '已完成', failed: '失败', cancelled: '已取消', timed_out: '已超时', interrupted: '已中断'
+  get running() { return t('core.commandJob.statusRunning') },
+  get cancelling() { return t('core.commandJob.statusCancelling') },
+  get succeeded() { return t('core.commandJob.statusSucceeded') },
+  get failed() { return t('core.commandJob.statusFailed') },
+  get cancelled() { return t('core.commandJob.statusCancelled') },
+  get timed_out() { return t('core.commandJob.statusTimedOut') },
+  get interrupted() { return t('core.commandJob.statusInterrupted') }
 }
 /** A deliberate stop is a normal control action in the transcript, not an error. */
 export function commandJobDisplayLabel(job: CommandJobSnapshot): string {
-  return job.status === 'cancelled' ? '已停止' : commandStatusLabels[job.status]
+  return job.status === 'cancelled' ? t('core.commandJob.statusStopped') : commandStatusLabels[job.status]
 }
 export function commandJobStopMessage(job: CommandJobSnapshot): string | undefined {
   if (job.status !== 'cancelled' || (job.error && job.error.code !== 'COMMAND_CANCELLED')) return undefined
-  if (job.error?.message === 'Stopped by cancel_command') return 'Agent 已停止此命令。'
-  if (job.error?.message === 'Cancelled by user') return '已按你的请求停止命令。'
-  return '命令已按请求停止。'
+  if (job.error?.message === 'Stopped by cancel_command') return t('core.commandJob.stoppedByAgent')
+  if (job.error?.message === 'Cancelled by user') return t('core.commandJob.stoppedByUser')
+  return t('core.commandJob.stoppedGeneric')
 }
 export function commandJobInvocation(job: CommandJobSnapshot): string {
   return commandInvocation(JSON.stringify({ command: job.command, args: job.args })) ?? job.command
@@ -103,9 +110,9 @@ export function mergeCommandOutput(previous: CommandOutputState, page: CommandJo
     page.nextCursor === previous.cursor && offset < previous.cursorOffset ||
     !Array.isArray(page.entries) || page.entries.some((entry, index) => !Number.isSafeInteger(entry.seq) || entry.seq <= 0 ||
       (entry.seq > page.nextCursor && !(index === page.entries.length - 1 && offset > 0)) ||
-      !['stdout', 'stderr'].includes(entry.stream) || typeof entry.text !== 'string')) throw new Error('命令输出响应无效')
+      !['stdout', 'stderr'].includes(entry.stream) || typeof entry.text !== 'string')) throw new Error(t('core.commandJob.invalidOutput'))
   const fresh = page.entries.filter(entry => entry.seq > previous.cursor)
-  if (fresh.some((entry, index) => index > 0 && entry.seq <= fresh[index - 1].seq)) throw new Error('命令输出顺序无效')
+  if (fresh.some((entry, index) => index > 0 && entry.seq <= fresh[index - 1].seq)) throw new Error(t('core.commandJob.invalidOrder'))
   // Idle services often have nothing new. Preserve the snapshot so readers do
   // not rebuild their log DOM or restore scroll position on every poll.
   const advances = page.nextCursor > previous.cursor || offset > previous.cursorOffset
@@ -116,7 +123,7 @@ export function mergeCommandOutput(previous: CommandOutputState, page: CommandJo
   if (advances) for (const entry of fresh) {
     const last = entries.at(-1)
     if (last?.seq === entry.seq) {
-      if (!previous.cursorOffset || last.stream !== entry.stream) throw new Error('命令输出片段不一致')
+      if (!previous.cursorOffset || last.stream !== entry.stream) throw new Error(t('core.commandJob.chunkMismatch'))
       entries[entries.length - 1] = { ...entry, text: last.text + entry.text }
     } else entries.push(entry)
     bytes += new TextEncoder().encode(entry.text).byteLength
@@ -138,7 +145,7 @@ export function mergeCommandOutput(previous: CommandOutputState, page: CommandJo
     hasMore: page.hasMore, tail: previous.tail || page.tail === true || dropped > 0, truncated: previous.truncated || page.truncated }
 }
 export function exportCommandJob(job: CommandJobSnapshot): string {
-  return [`状态：${commandJobDisplayLabel(job)}`, commandJobStopMessage(job) ?? '', `工作目录：${job.cwd}`, `命令：${commandJobInvocation(job)}`,
-    job.exitCode === null ? '' : `退出码：${job.exitCode}`, job.signal ? `信号：${job.signal}` : '',
-    job.error ? `原因：${job.error.code} ${job.error.message}` : '', `任务：${job.jobId}`].filter(Boolean).join('\n')
+  return [t('core.commandJob.summaryStatus', { status: commandJobDisplayLabel(job) }), commandJobStopMessage(job) ?? '', t('core.commandJob.summaryCwd', { cwd: job.cwd }), t('core.commandJob.summaryCommand', { command: commandJobInvocation(job) }),
+    job.exitCode === null ? '' : t('core.commandJob.summaryExitCode', { exitCode: job.exitCode }), job.signal ? t('core.commandJob.summarySignal', { signal: job.signal }) : '',
+    job.error ? t('core.commandJob.summaryReason', { code: job.error.code, message: job.error.message }) : '', t('core.commandJob.summaryJob', { jobId: job.jobId })].filter(Boolean).join('\n')
 }

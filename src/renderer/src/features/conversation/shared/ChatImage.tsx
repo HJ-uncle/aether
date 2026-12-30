@@ -16,8 +16,8 @@ const THUMBNAIL_EXT_RE = /\.(?:png|jpe?g|webp|gif|bmp)$/i
 /** A reply image keeps the same session and engine as the text around it.
  * Only the session file API may resolve model-supplied paths; never fall back
  * to the active editor or the unrestricted external-file picker. */
-export function ChatImage({ href, alt, title, context }: {
-  href: string; alt: string; title?: string | null; context?: ChatFileContext
+export function ChatImage({ href, alt, title, context, fallback }: {
+  href: string; alt: string; title?: string | null; context?: ChatFileContext; fallback?: JSX.Element
 }): JSX.Element {
   const t = useT()
   const { engine } = useApp()
@@ -111,7 +111,7 @@ export function ChatImage({ href, alt, title, context }: {
   // Portal clicks still bubble through React ancestors. Keep preview controls
   // from activating a Markdown link that also contains surrounding text.
   return <span ref={hostRef} className="md-image" onClick={event => { event.preventDefault(); event.stopPropagation() }}>
-    {ready ? <button type="button" className="md-image__preview" aria-label={t('conversation.s1.chatImage.zoomTitle', { label })}
+    {error && fallback ? fallback : ready ? <button type="button" className="md-image__preview" aria-label={t('conversation.s1.chatImage.zoomTitle', { label })}
       title={title ?? undefined} onClick={event => { event.preventDefault(); event.stopPropagation(); setExpanded(true) }}>
       <img src={src} alt={label} data-image-quality={useThumbnail ? 'thumbnail' : undefined} loading="lazy" decoding="async" onError={() => setFailedSource(src)} />
     </button> : <span className="md-image__status" role="status" aria-label={label}>

@@ -5,6 +5,7 @@ import { requireImageFeature } from '@renderer/core/engine/model-settings-reques
 import { getEngineSource, getEngineStorageKey } from '@renderer/core/engine/source'
 import { useModels } from '@renderer/core/engine/model-store'
 import { useApp } from '@renderer/core/app-context'
+import { useT } from '@renderer/core/i18n'
 import { canDelegateImages, resolveImageDelegate } from '@renderer/core/engine/image-delegate'
 import { prewarmFinalResultThumbnail, readFinalResultAsset } from '../artifacts/useFinalResultAsset'
 import { toast } from '@renderer/core/toast'
@@ -77,6 +78,7 @@ export function useSessionCanvasSummary(): CanvasContentSummary {
 export function CanvasSessionProvider({ controller, onOpen, onDraftReady, children }: {
   controller: SessionController; onOpen: () => void; onDraftReady: () => void; children: ReactNode
 }): JSX.Element {
+  const t = useT()
   const { settings } = useApp()
   const source = getEngineSource(), storage = getEngineStorageKey(), sessionId = controller.activeTask?.id
   const board = useMemo(() => sessionId && controller.ready ? sessionCanvasBoard(localStorage, storage, sessionId, window.aether.canvasBoard) : null,
@@ -200,8 +202,8 @@ export function CanvasSessionProvider({ controller, onOpen, onDraftReady, childr
     lastClearedBoardRef.current = null
     let active = true
     const videoKey = syncDigest.videoReferenceKey
-    const jobs = listMediaJobs(sessionId).catch((error: unknown): MediaJobRecord[] => { console.warn('画布未能读取媒体作业，使用同轮落位。', error); return [] })
-    const assets = listMediaAssets(sessionId).catch((error: unknown): MediaAssetRecord[] => { console.warn('画布未能读取媒体资产，使用同轮落位。', error); return [] })
+    const jobs = listMediaJobs(sessionId).catch((error: unknown): MediaJobRecord[] => { console.warn('[canvas] Failed to load media jobs, falling back to turn placement.', error); return [] })
+    const assets = listMediaAssets(sessionId).catch((error: unknown): MediaAssetRecord[] => { console.warn('[canvas] Failed to load media assets, falling back to turn placement.', error); return [] })
     void Promise.all([jobs, assets]).then(([jobRecords, assetRecords]) => {
       if (!active || !current()) return
       board.syncMediaReferences(canvasMediaTools(messagesRef.current, sessionId), jobRecords, assetRecords)
@@ -288,7 +290,7 @@ export function CanvasSessionProvider({ controller, onOpen, onDraftReady, childr
         // Every locator is still authorized independently by loadThumbnail.
         for (const node of referenceThumbnailsToPrewarm(board.snapshot().nodes)) {
           void prewarmFinalResultThumbnail(node.result, node.result.items[0], controllerForWarmup.signal, source)
-            .catch(error => { if (!controllerForWarmup.signal.aborted) console.debug('画布参考快照预热未完成。', error) })
+            .catch(error => { if (!controllerForWarmup.signal.aborted) console.debug('[canvas] Reference thumbnail prewarm did not complete.', error) })
         }
       }
       const browserWindow = window as Window & { requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number }
@@ -321,18 +323,18 @@ export function CanvasSessionProvider({ controller, onOpen, onDraftReady, childr
     try {
       prepareDraft(text, modelId)
       setPrompt(null); onDraftReady()
-      toast.info('描述已放入对话输入框，确认后即可生成。')
-    } catch (error) { toast.info(error instanceof Error ? error.message : '无法准备出图，请稍后重试。') }
-  }, [current, prepareDraft, onDraftReady])
+      toast.info(t('canvas.provider.draftReady'))
+    } catch (error) { toast.info(error instanceof Error ? error.message : t('canvas.provider.prepareFailed')) }
+  }, [current, prepareDraft, onDraftReady, t])
   const actions = useMemo<CanvasActions | null>(() => board && sessionId ? { board, ready: boardReady, sessionId,
     acquirePublications, publications: () => publicationHistory?.values() ?? [], version: publicationRecovery, positions,
     pin(result, item, size) {
       if (!current() || result.sessionId !== sessionId) return
-      try { board.addImage(result, item, size, publicationHistory?.values()); onOpen() } catch (error) { toast.info(error instanceof Error ? error.message : '无法在画布中查看这张图。') }
+      try { board.addImage(result, item, size, publicationHistory?.values()); onOpen() } catch (error) { toast.info(error instanceof Error ? error.message : t('canvas.provider.pinFailed')) }
     },
     revealMedia(result, item) {
       if (!current() || result.sessionId !== sessionId) return
-      try { board.revealMedia(result, item); onOpen() } catch (error) { toast.info(error instanceof Error ? error.message : '无法在画布中查看这份媒体。') }
+      try { board.revealMedia(result, item); onOpen() } catch (error) { toast.info(error instanceof Error ? error.message : t('canvas.provider.revealMediaFailed')) }
     },
     imageEditBaseStatus,
     async attach(result, role) {
@@ -344,7 +346,7 @@ export function CanvasSessionProvider({ controller, onOpen, onDraftReady, childr
       const locator = { runId: result.runId, assetId: item.assetId }
       const load = async (): Promise<File> => {
         const asset = await readFinalResultAsset(result, item, source)
-        if (!current()) throw new Error('会话已切换，原图未加入草稿。')
+        if (!current()) throw new Error(t('canvas.provider.sessionSwitched'))
         return new File([asset.bytes], item.name, { type: asset.mimeType })
       }
       try {
@@ -352,8 +354,8 @@ export function CanvasSessionProvider({ controller, onOpen, onDraftReady, childr
           if (imageEditBaseStatus !== 'supported' || !isImageReferenceMime(item.mimeType)) return
           if (!await controller.setCanvasImageEditBase(load, locator)) return
         } else await controller.addImage(await load(), undefined, locator)
-        if (current()) { onDraftReady(); toast.info(role === 'base' ? '原图已设为本轮底图，尚未发送。' : '原图已加入当前会话的输入框。') }
-      } catch (error) { if (current()) toast.warning(error instanceof Error ? error.message : '未能把原图加入会话，请重试。') }
+        if (current()) { onDraftReady(); toast.info(role === 'base' ? t('canvas.provider.baseSet') : t('canvas.provider.imageAttached')) }
+      } catch (error) { if (current()) toast.warning(error instanceof Error ? error.message : t('canvas.provider.attachFailed')) }
       finally { attachingRef.current.delete(attachKey) }
     },
     prepare(input) {
@@ -367,15 +369,15 @@ export function CanvasSessionProvider({ controller, onOpen, onDraftReady, childr
       }
     }
   } : null, [board, boardReady, sessionId, current, onOpen, selected, delegate, choices, apply, loaded, loading, refresh, source,
-    controller.addImage, controller.setCanvasImageEditBase, onDraftReady, publicationHistory, imageEditBaseStatus, publicationRecovery, acquirePublications, positions])
+    controller.addImage, controller.setCanvasImageEditBase, onDraftReady, publicationHistory, imageEditBaseStatus, publicationRecovery, acquirePublications, positions, t])
   return <CanvasContext.Provider value={actions}>{children}
-    {pending ? <Dialog title="选择出图模型" width={380} onClose={() => setPrompt(null)}
-      footer={choices.length ? <button type="button" className="btn btn--primary" disabled={!choices.some(m => m.id === pending.modelId)} onClick={() => apply(pending.text, pending.modelId)}>放入输入框</button>
-        : loading || !loaded || catalogError ? <button type="button" className="btn" disabled={loading} onClick={() => void refresh()}>重新读取模型</button>
-        : <button type="button" className="btn btn--primary" onClick={() => { setPrompt(null); openAppSettings('models') }}>打开模型设置</button>}>
-      {choices.length ? <Select ariaLabel="画布出图模型" value={pending.modelId} triggerLabel={pending.modelId ? undefined : '选择图像模型'}
+    {pending ? <Dialog title={t('canvas.provider.selectModelTitle')} width={380} onClose={() => setPrompt(null)}
+      footer={choices.length ? <button type="button" className="btn btn--primary" disabled={!choices.some(m => m.id === pending.modelId)} onClick={() => apply(pending.text, pending.modelId)}>{t('canvas.provider.insertToComposer')}</button>
+        : loading || !loaded || catalogError ? <button type="button" className="btn" disabled={loading} onClick={() => void refresh()}>{t('canvas.provider.reloadModels')}</button>
+        : <button type="button" className="btn btn--primary" onClick={() => { setPrompt(null); openAppSettings('models') }}>{t('canvas.provider.openModelSettings')}</button>}>
+      {choices.length ? <Select ariaLabel={t('canvas.provider.modelSelectAria')} value={pending.modelId} triggerLabel={pending.modelId ? undefined : t('canvas.provider.modelSelectPlaceholder')}
         options={choices.map(m => ({ value: m.id, label: m.displayName?.trim() || m.modelId, description: `${m.provider.replace(/^gateway:/, '')} · ${m.modelId}` }))}
-        onChange={modelId => setPrompt({ ...pending, modelId })} /> : <p role="status">{loading || !loaded ? '正在读取模型列表…' : catalogError ? '暂时无法读取模型列表，便签已保留。' : '还没有可用的图像模型。请在模型设置里添加或启用一个，便签会保留在这里。'}</p>}
+        onChange={modelId => setPrompt({ ...pending, modelId })} /> : <p role="status">{loading || !loaded ? t('canvas.provider.loadingModels') : catalogError ? t('canvas.provider.loadModelsError') : t('canvas.provider.noImageModel')}</p>}
     </Dialog> : null}
   </CanvasContext.Provider>
 }

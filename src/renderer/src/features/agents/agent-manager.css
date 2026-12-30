@@ -323,8 +323,10 @@
 .work-agent-manager__binding-search { max-width: 420px; }
 .work-agent-manager__search > svg,
 .work-agent-manager__binding-search > svg { position: absolute; left: 10px; color: var(--fg-muted); pointer-events: none; }
-.work-agent-manager__content .work-agent-manager__search > input,
-.work-agent-manager__content .work-agent-manager__binding-search > input { padding-left: 32px; }
+:root .work-agent-manager .work-agent-manager__search > input.ui-input.ui-input--compact,
+:root .work-agent-manager .work-agent-manager__binding-search > input.ui-input.ui-input--compact,
+.work-agent-manager__search > input,
+.work-agent-manager__binding-search > input { padding-left: 32px; }
 .work-agent-manager__selected-filter {
   display: inline-flex;
   flex: none;

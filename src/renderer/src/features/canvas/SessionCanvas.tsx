@@ -1,4 +1,5 @@
 import { errorSummary } from '@renderer/core/errors/localized-error'
+import { formatInteger, t, useI18n, useT } from '@renderer/core/i18n'
 import { ErrorText } from '@renderer/ui/ErrorText'
 import { memo, useCallback, useEffect, useLayoutEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type JSX, type KeyboardEvent, type PointerEvent } from 'react'
 import { isGeneratedImageOutput, type FinalResult } from '@shared/final-result'
@@ -87,49 +88,49 @@ const interactive = 'button, textarea, input, select, a[href], [contenteditable=
 
 const generatedImageName = /^图片-\d{4}-\d{2}-\d{2}-[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}\.(?:png|jpg|webp)$/i
 
-const OPERATION_LABELS: Record<string, string> = {
-  'image-to-video': '图生视频',
-  'text-to-video': '文生视频',
-  'first-last-frame-to-video': '首尾帧生视频',
-  'text-to-speech': '文本配音',
-  'audio-transcription': '音频转写',
-  'text-to-music': '音乐生成',
-  'video.image_to_video': '图生视频',
-  'video.text_to_video': '文生视频',
-  'video.first_last_frame_to_video': '首尾帧生视频',
-  'audio.tts': '文本配音',
-  'audio.transcription': '音频转写',
-  'audio.music': '音乐生成',
+const OPERATION_LABEL_KEYS: Record<string, string> = {
+  'image-to-video': 'canvas.operation.imageToVideo',
+  'text-to-video': 'canvas.operation.textToVideo',
+  'first-last-frame-to-video': 'canvas.operation.firstLastFrameToVideo',
+  'text-to-speech': 'canvas.operation.textToSpeech',
+  'audio-transcription': 'canvas.operation.audioTranscription',
+  'text-to-music': 'canvas.operation.textToMusic',
+  'video.image_to_video': 'canvas.operation.imageToVideo',
+  'video.text_to_video': 'canvas.operation.textToVideo',
+  'video.first_last_frame_to_video': 'canvas.operation.firstLastFrameToVideo',
+  'audio.tts': 'canvas.operation.textToSpeech',
+  'audio.transcription': 'canvas.operation.audioTranscription',
+  'audio.music': 'canvas.operation.textToMusic',
 }
 
-const INPUT_PORT_LABELS: Record<string, string> = {
-  first_frame: '首帧',
-  last_frame: '尾帧',
-  audio_source: '音频输入',
+const INPUT_PORT_LABEL_KEYS: Record<string, string> = {
+  first_frame: 'canvas.port.firstFrame',
+  last_frame: 'canvas.port.lastFrame',
+  audio_source: 'canvas.port.audioSource',
 }
 
-const PARAM_LABELS: Record<string, string> = {
-  duration: '时长',
-  durationSec: '时长(秒)',
-  aspect_ratio: '画幅',
-  aspectRatio: '画幅',
-  resolution: '清晰度',
-  voice_id: '音色',
-  voiceId: '音色',
-  output_format: '输出格式',
-  language_code: '语言',
-  speed: '语速',
-  generate_audio: '生成原声',
-  seed: '种子',
+const PARAM_LABEL_KEYS: Record<string, string> = {
+  duration: 'canvas.param.duration',
+  durationSec: 'canvas.param.durationSec',
+  aspect_ratio: 'canvas.param.aspectRatio',
+  aspectRatio: 'canvas.param.aspectRatio',
+  resolution: 'canvas.param.resolution',
+  voice_id: 'canvas.param.voiceId',
+  voiceId: 'canvas.param.voiceId',
+  output_format: 'canvas.param.outputFormat',
+  language_code: 'canvas.param.languageCode',
+  speed: 'canvas.param.speed',
+  generate_audio: 'canvas.param.generateAudio',
+  seed: 'canvas.param.seed',
 }
 
 function formatMediaDurationLabel(ms?: number): string | undefined {
   if (!ms || !Number.isFinite(ms) || ms <= 0) return undefined
   const sec = ms / 1000
-  if (sec < 60) return `${sec.toFixed(1)} 秒`
+  if (sec < 60) return t('canvas.duration.seconds', { sec: sec.toFixed(1) })
   const m = Math.floor(sec / 60)
   const s = Math.round(sec % 60)
-  return `${m} 分 ${String(s).padStart(2, '0')} 秒`
+  return t('canvas.duration.minutesSeconds', { min: m, sec: String(s).padStart(2, '0') })
 }
 
 function useCanvasMediaSource(node: CanvasMedia, visible: boolean, mediaReady: boolean): {
@@ -164,7 +165,7 @@ function useCanvasMediaSource(node: CanvasMedia, visible: boolean, mediaReady: b
       })
       .catch(err => {
         if (active && source === getEngineSource()) {
-          setStreamState({ key: streamKey, error: err instanceof Error ? err.message : '无法加载媒体流' })
+          setStreamState({ key: streamKey, error: err instanceof Error ? err.message : t('canvas.media.error.loadStream') })
         }
       })
     return () => { active = false }
@@ -196,19 +197,22 @@ function imageCaption(node: CanvasImage): string {
   const { name } = node.result.items[0]
   // A user may upload a file with any name, including a copy of an older generation.
   if (!generatedImageName.test(name) || (node.input ? !node.upstream : node.result.presentation !== 'generated-image')) return name
-  if (node.input) return '参考原图'
+  if (node.input) return t('canvas.caption.referenceOriginal')
   const frame = node.result.items[0].imageFrame
-  if (frame && frame.index > 1) return `第 ${frame.index} 帧`
+  if (frame && frame.index > 1) return t('canvas.caption.frameIndex', { index: frame.index })
   const count = node.result.imageInputs?.length ?? 0
-  return count > 1 ? '合成结果' : count === 1 ? '编辑结果' : '生成原图'
+  return count > 1 ? t('canvas.caption.compositeResult') : count === 1 ? t('canvas.caption.editResult') : t('canvas.caption.generatedOriginal')
 }
 
 function imageSourceDescription(node: CanvasImage): string | undefined {
-  if (node.input) return node.upstream ? '来自当前会话的参考原图。' : '作为参考使用的上传图片。'
+  if (node.input) return node.upstream ? t('canvas.source.sessionRef') : t('canvas.source.uploadedRef')
   const inputs = node.result.imageInputs
   if (!inputs?.length) return undefined
-  const names = inputs.map(item => item.sourceImage && generatedImageName.test(item.name) ? '会话原图' : item.name)
-  return `由 ${inputs.length} 张参考图${inputs.length > 1 ? '合成' : '编辑'}：${names.join('、')}。`
+  const names = inputs.map(item => item.sourceImage && generatedImageName.test(item.name) ? t('canvas.source.sessionOriginal') : item.name)
+  return t(inputs.length > 1 ? 'canvas.source.compositeFrom' : 'canvas.source.editedFrom', {
+    count: inputs.length,
+    names: names.join(t('canvas.common.listSep'))
+  })
 }
 
 type ImageDecoded = (node: CanvasImage, size: Size) => void
@@ -216,6 +220,7 @@ type ImageDecoded = (node: CanvasImage, size: Size) => void
 const NodeImage = memo(function NodeImage({ node, visible, lod, moving, fetchMissing, onDecode, onOpen }: {
   node: CanvasImage; visible: boolean; lod: CanvasLod; moving: boolean; fetchMissing: boolean; onDecode: ImageDecoded; onOpen: () => void
 }): JSX.Element {
+  const t = useT()
   const item = node.result.items[0]
   const thumbnail = useFinalResultThumbnail(node.result, item, fetchMissing, false, visible ? 'visible' : 'near')
   const [failedThumbnail, setFailedThumbnail] = useState<string>()
@@ -234,21 +239,21 @@ const NodeImage = memo(function NodeImage({ node, visible, lod, moving, fetchMis
     const timer = window.setTimeout(() => setSlow(true), 6000)
     return () => window.clearTimeout(timer)
   }, [src, thumbnail.error, visible, thumbnail.source])
-  const failure = !src && (thumbnail.error || (thumbnailFailed && '图片暂时无法显示'))
+  const failure = !src && (thumbnail.error || (thumbnailFailed && t('canvas.imageState.failedToDisplay')))
   return <div className="session-canvas__image-area">
     {failure ? <div className="session-canvas__image-state" role="status"><span>{failure}</span>
       {visible && thumbnail.current && <span className="session-canvas__image-actions"><button type="button" onClick={event => {
         retainCanvasCardFocus(event.currentTarget)
         setFailedThumbnail(undefined)
         thumbnail.retry()
-      }}>重新加载图片</button><button type="button" onClick={event => { retainCanvasCardFocus(event.currentTarget); onOpen() }}>查看原图</button></span>}</div>
+      }}>{t('canvas.imageState.reload')}</button><button type="button" onClick={event => { retainCanvasCardFocus(event.currentTarget); onOpen() }}>{t('canvas.imageState.viewOriginal')}</button></span>}</div>
       : displaySrc ? <img alt={item.name} src={displaySrc} data-canvas-image-quality={showingOriginal ? 'original' : 'thumbnail'} draggable={false}
         decoding="async" onError={() => { if (!showingOriginal && src) setFailedThumbnail(src) }} />
-      : <div className="session-canvas__image-state" role="status">{visible && <><Spinner size={16} /><span>{slow ? '正在加载图片（队列较忙）…' : '正在加载图片…'}</span>{slow && thumbnail.current && <button type="button" onClick={event => { retainCanvasCardFocus(event.currentTarget); onOpen() }}>查看原图</button>}</>}</div>}
+      : <div className="session-canvas__image-state" role="status">{visible && <><Spinner size={16} /><span>{slow ? t('canvas.imageState.loadingBusy') : t('canvas.imageState.loading')}</span>{slow && thumbnail.current && <button type="button" onClick={event => { retainCanvasCardFocus(event.currentTarget); onOpen() }}>{t('canvas.imageState.viewOriginal')}</button>}</>}</div>}
   </div>
 })
 
-const frameLabel = { queued: '等待生成', running: '正在生成', succeeded: '正在载入原图', failed: '未能生成', cancelled: '已取消', skipped: '未执行' } as const
+const frameLabel = (state: CanvasImageFrame['state']): string => t(`canvas.frameState.${state}`)
 
 function imageDetails(
   node: CanvasImage | CanvasImageFrame,
@@ -257,43 +262,43 @@ function imageDetails(
   models: readonly CanvasModelCatalogEntry[]
 ): ImageDetailRow[] {
   if (node.kind === 'image-frame') return [
-    { label: '帧号', value: `第 ${node.index} 帧` },
-    { label: '状态', value: frameLabel[node.state] },
-    ...(node.error ? [{ label: '原因', value: <ErrorText message={node.error} fallback="图片生成失败" /> }] : [])
+    { label: t('canvas.detail.frameIndex'), value: t('canvas.caption.frameIndex', { index: node.index }) },
+    { label: t('canvas.detail.status'), value: frameLabel(node.state) },
+    ...(node.error ? [{ label: t('canvas.detail.reason'), value: <ErrorText message={node.error} fallback={t('canvas.detail.imageGenFailed')} /> }] : [])
   ]
   const { result } = node
   const item = result.items[0], frame = item.imageFrame
   const format = item.mimeType === 'image/webp' ? 'WebP' : item.mimeType.slice('image/'.length).toUpperCase()
   const rows: ImageDetailRow[] = [
-    { label: '文件名', value: item.name },
-    { label: '格式', value: <span title={item.mimeType}>{format}</span> },
-    { label: '文件大小', value: <span title={`${item.size.toLocaleString()} 字节`}>{formatSize(item.size)}</span> }
+    { label: t('canvas.detail.fileName'), value: item.name },
+    { label: t('canvas.detail.format'), value: <span title={item.mimeType}>{format}</span> },
+    { label: t('canvas.detail.fileSize'), value: <span title={t('canvas.detail.bytesTitle', { bytes: formatInteger(item.size) })}>{formatSize(item.size)}</span> }
   ]
-  if (size) rows.push({ label: '像素尺寸', value: `${size.width} × ${size.height}` })
+  if (size) rows.push({ label: t('canvas.detail.pixelSize'), value: `${size.width} × ${size.height}` })
   if (node.input) {
-    rows.push({ label: '来源', value: node.upstream ? '会话原图的参考快照' : '参考图快照' })
+    rows.push({ label: t('canvas.detail.source'), value: node.upstream ? t('canvas.detail.sessionRefSnapshot') : t('canvas.detail.refSnapshot') })
     return rows
   }
   if (!isGeneratedImageOutput(result, item)) return rows
   const usedModel = imageUsedModel(result, messages, models)
-  if (usedModel) rows.push({ label: '使用模型', value: usedModel.title ? <span title={usedModel.title}>{usedModel.label}</span> : usedModel.label })
-  if (frame) rows.push({ label: '帧号', value: `第 ${frame.index} 帧` }, { label: '状态', value: '已生成' })
+  if (usedModel) rows.push({ label: t('canvas.detail.modelUsed'), value: usedModel.title ? <span title={usedModel.title}>{usedModel.label}</span> : usedModel.label })
+  if (frame) rows.push({ label: t('canvas.detail.frameIndex'), value: t('canvas.caption.frameIndex', { index: frame.index }) }, { label: t('canvas.detail.status'), value: t('canvas.detail.generated') })
   const published = formatTimestamp(result.publishedAt)
-  if (published) rows.push({ label: '更新时间', value: <span title="成果清单更新时间">{published}</span> })
+  if (published) rows.push({ label: t('canvas.detail.updatedAt'), value: <span title={t('canvas.detail.updatedAtTitle')}>{published}</span> })
   const answer = messages.find(message => message.id === result.assistantMessageId && message.finalResult?.sessionId === result.sessionId)
   const tool = answer && imageToolTiming(answer, item)
   const toolDuration = formatElapsedDuration(tool?.durationMs)
-  if (toolDuration) rows.push({ label: tool?.batch ? '整批耗时' : '出图耗时', value: toolDuration })
+  if (toolDuration) rows.push({ label: tool?.batch ? t('canvas.detail.batchDuration') : t('canvas.detail.imageDuration'), value: toolDuration })
   const frameDuration = formatElapsedDuration(item.imageFrame?.durationMs)
-  if (frameDuration) rows.push({ label: '本帧请求耗时', value: <span title="从发起本帧出图请求到收齐原图并完成格式校验，不含参考图准备与写盘。">{frameDuration}</span> })
+  if (frameDuration) rows.push({ label: t('canvas.detail.frameDuration'), value: <span title={t('canvas.detail.frameDurationTitle')}>{frameDuration}</span> })
   const turn = imageTurnDetails(messages, result), duration = formatElapsedDuration(turn.durationMs)
-  if (duration) rows.push({ label: '本轮耗时', value: duration })
+  if (duration) rows.push({ label: t('canvas.detail.turnDuration'), value: duration })
   if (turn.tokens !== undefined) rows.push({ label: 'Token',
-    value: <span title="会话用量可能包含估算，不代表单张图片的用量。">{turn.tokens.toLocaleString()}{turn.partialTokens ? '（部分用量）' : ''}</span> })
+    value: <span title={t('canvas.detail.tokenTitleImage')}>{formatInteger(turn.tokens)}{turn.partialTokens ? t('canvas.detail.partialTokens') : ''}</span> })
   const inputs = result.imageInputs ?? []
-  if (inputs.length) rows.push({ label: `参考图`, value: <ol>{inputs.map(input =>
-    <li key={input.assetId}>{input.name}{input.sourceImage ? ' · 会话原图' : ''}</li>)}</ol> })
-  else if (frame) rows.push({ label: '参考图', value: '未使用' })
+  if (inputs.length) rows.push({ label: t('canvas.detail.references'), value: <ol>{inputs.map(input =>
+    <li key={input.assetId}>{input.sourceImage ? t('canvas.detail.referenceSessionOriginal', { name: input.name }) : input.name}</li>)}</ol> })
+  else if (frame) rows.push({ label: t('canvas.detail.references'), value: t('canvas.detail.unused') })
   return rows
 }
 
@@ -312,109 +317,116 @@ function mediaDetails(
   const generated = Boolean(item.mediaJobId || job || receipt.prompt || receipt.model || receipt.operation)
 
   const rows: ImageDetailRow[] = [
-    { label: '文件名', value: item.name },
-    { label: '格式', value: <span title={item.mimeType}>{node.format.toUpperCase()}</span> },
-    { label: '文件大小', value: <span title={`${item.size.toLocaleString()} 字节`}>{formatSize(item.size)}</span> }
+    { label: t('canvas.detail.fileName'), value: item.name },
+    { label: t('canvas.detail.format'), value: <span title={item.mimeType}>{node.format.toUpperCase()}</span> },
+    { label: t('canvas.detail.fileSize'), value: <span title={t('canvas.detail.bytesTitle', { bytes: formatInteger(item.size) })}>{formatSize(item.size)}</span> }
   ]
 
   const width = meta?.width ?? item.width ?? job?.outputAsset?.width
   const height = meta?.height ?? item.height ?? job?.outputAsset?.height
   if (node.mediaKind === 'video' && width && height) {
-    rows.push({ label: '分辨率', value: `${width} × ${height}` })
+    rows.push({ label: t('canvas.detail.resolution'), value: `${width} × ${height}` })
   }
 
   const durationMs = meta?.durationSec !== undefined && Number.isFinite(meta.durationSec) && meta.durationSec > 0
     ? Math.round(meta.durationSec * 1000)
     : (item.durationMs ?? job?.outputAsset?.durationMs)
   const durationLabel = formatMediaDurationLabel(durationMs)
-  if (durationLabel) rows.push({ label: '时长', value: durationLabel })
+  if (durationLabel) rows.push({ label: t('canvas.detail.duration'), value: durationLabel })
 
   if (snap?.modelId) {
     const matched = models.find(m => m.id === snap.modelRecordId)
     const label = matched?.displayName?.trim() || snap.modelId
-    const title = label !== snap.modelId ? `模型 ID：${snap.modelId}` : undefined
-    rows.push({ label: '使用模型', value: title ? <span title={title}>{label}</span> : label })
+    const title = label !== snap.modelId ? t('canvas.model.id', { id: snap.modelId }) : undefined
+    rows.push({ label: t('canvas.detail.modelUsed'), value: title ? <span title={title}>{label}</span> : label })
   } else if (receipt.model) {
-    rows.push({ label: '使用模型', value: receipt.model.title ? <span title={receipt.model.title}>{receipt.model.label}</span> : receipt.model.label })
+    rows.push({ label: t('canvas.detail.modelUsed'), value: receipt.model.title ? <span title={receipt.model.title}>{receipt.model.label}</span> : receipt.model.label })
   }
 
   const op = snap?.operation ?? job?.operation ?? receipt.operation
-  if (op) rows.push({ label: '任务类型', value: OPERATION_LABELS[op] ?? op })
+  if (op) rows.push({ label: t('canvas.detail.operation'), value: OPERATION_LABEL_KEYS[op] ? t(OPERATION_LABEL_KEYS[op]) : op })
 
   const paramsSource = snap?.params && Object.keys(snap.params).length ? snap.params : receipt.params
   if (paramsSource) {
     const pairs = Object.entries(paramsSource)
       .filter(([k, v]) => k !== 'extraParams' && v !== undefined && v !== null && v !== '')
       .slice(0, 8)
-      .map(([k, v]) => `${PARAM_LABELS[k] ?? k}：${typeof v === 'boolean' ? (v ? '是' : '否') : String(v)}`)
-    if (pairs.length) rows.push({ label: '生成参数', value: pairs.join(' · ') })
+      .map(([k, v]) => t('canvas.detail.paramPair', {
+        label: PARAM_LABEL_KEYS[k] ? t(PARAM_LABEL_KEYS[k]) : k,
+        value: typeof v === 'boolean' ? (v ? t('canvas.common.yes') : t('canvas.common.no')) : String(v)
+      }))
+    if (pairs.length) rows.push({ label: t('canvas.detail.params'), value: pairs.join(' · ') })
   }
 
   if (snap?.inputs?.length) {
     rows.push({
-      label: `输入素材（${snap.inputs.length}）`,
-      value: <ol>{snap.inputs.map(input => <li key={`${input.port}:${input.assetId}`}>{INPUT_PORT_LABELS[input.port] ?? input.port} · {input.name}</li>)}</ol>
+      label: t('canvas.detail.inputAssets', { count: snap.inputs.length }),
+      value: <ol>{snap.inputs.map(input => <li key={`${input.port}:${input.assetId}`}>{INPUT_PORT_LABEL_KEYS[input.port] ? t(INPUT_PORT_LABEL_KEYS[input.port]) : input.port} · {input.name}</li>)}</ol>
     })
   }
 
   const published = formatTimestamp(result.publishedAt)
-  if (published) rows.push({ label: '成果发布时间', value: published })
+  if (published) rows.push({ label: t('canvas.detail.publishedAt'), value: published })
 
   const jobDurationMs = job?.finishedAt && job.createdAt && job.finishedAt >= job.createdAt
     ? job.finishedAt - job.createdAt
     : receipt.toolDurationMs
   const jobDuration = formatElapsedDuration(jobDurationMs)
-  if (jobDuration) rows.push({ label: node.mediaKind === 'video' ? '视频生成耗时' : '音频生成耗时', value: jobDuration })
+  if (jobDuration) rows.push({ label: node.mediaKind === 'video' ? t('canvas.detail.videoDuration') : t('canvas.detail.audioDuration'), value: jobDuration })
 
   const turn = imageTurnDetails(messages, result)
   const turnDuration = formatElapsedDuration(turn.durationMs)
-  if (turnDuration) rows.push({ label: '本轮耗时', value: turnDuration })
+  if (turnDuration) rows.push({ label: t('canvas.detail.turnDuration'), value: turnDuration })
   if (turn.tokens !== undefined) {
     rows.push({
-      label: '本轮 Token',
-      value: <span title="会话用量可能包含估算，不代表单个媒体资产的用量。">{turn.tokens.toLocaleString()}{turn.partialTokens ? '（部分用量）' : ''}</span>
+      label: t('canvas.detail.turnTokens'),
+      value: <span title={t('canvas.detail.tokenTitleMedia')}>{formatInteger(turn.tokens)}{turn.partialTokens ? t('canvas.detail.partialTokens') : ''}</span>
     })
   }
 
   return { rows, prompt, generated }
 }
 
-const mediaFrameLabel = { running: '正在生成', succeeded: '正在载入媒体', failed: '未能生成', cancelled: '已停止', interrupted: '生成已中断' } as const
-const mediaKindLabel = (kind: CanvasMediaFrame['mediaKind']): string => kind === 'video' ? '视频' : '音频'
+const mediaFrameLabel = (state: CanvasMediaFrame['state']): string => t(`canvas.mediaFrameState.${state}`)
+const mediaKindLabel = (kind: CanvasMediaFrame['mediaKind']): string => kind === 'video' ? t('canvas.kind.video') : t('canvas.kind.audio')
 
 function mediaFrameDetails(node: CanvasMediaFrame): ImageDetailRow[] {
   return [
-    { label: '类型', value: mediaKindLabel(node.mediaKind) },
-    { label: '状态', value: mediaFrameLabel[node.state] },
-    ...(node.error ? [{ label: '原因', value: <ErrorText message={node.error} fallback="媒体生成失败" /> }] : [])
+    { label: t('canvas.detail.type'), value: mediaKindLabel(node.mediaKind) },
+    { label: t('canvas.detail.status'), value: mediaFrameLabel(node.state) },
+    ...(node.error ? [{ label: t('canvas.detail.reason'), value: <ErrorText message={node.error} fallback={t('canvas.detail.mediaGenFailed')} /> }] : [])
   ]
 }
 
 function FrameContents({ node, visible, selected, onRemove }: { node: CanvasImageFrame; visible: boolean; selected: boolean; onRemove?: () => void }): JSX.Element {
-  return <><div className="session-canvas__frame-body" title={node.error ? errorSummary(node.error, '图片生成失败') : undefined}>
+  const t = useT()
+  return <><div className="session-canvas__frame-body" title={node.error ? errorSummary(node.error, t('canvas.detail.imageGenFailed')) : undefined}>
     {node.state === 'running' || node.state === 'succeeded' ? <Spinner size={21}/> : <Icon name="image" size={22}/>}
-    <span>{frameLabel[node.state]}</span>
-  </div><div className="session-canvas__caption"><Icon name="image" size={14}/><span>第 {node.index} 帧</span>
+    <span>{frameLabel(node.state)}</span>
+  </div><div className="session-canvas__caption"><Icon name="image" size={14}/><span>{t('canvas.caption.frameIndex', { index: node.index })}</span>
     {visible && onRemove && <RemoveButton className={selected ? undefined : 'session-canvas__more'} onRemove={onRemove} />}</div></>
 }
 
 function MediaFrameContents({ node, visible, selected, onRemove }: { node: CanvasMediaFrame; visible: boolean; selected: boolean; onRemove?: () => void }): JSX.Element {
+  const t = useT()
   const kind = mediaKindLabel(node.mediaKind), icon = node.mediaKind === 'video' ? 'video' : 'music'
-  return <><div className="session-canvas__frame-body" title={node.error ? errorSummary(node.error, '媒体生成失败') : undefined}>
+  return <><div className="session-canvas__frame-body" title={node.error ? errorSummary(node.error, t('canvas.detail.mediaGenFailed')) : undefined}>
     {node.state === 'running' || node.state === 'succeeded' ? <Spinner size={21}/> : <Icon name={icon} size={22}/>}
-    <span>{mediaFrameLabel[node.state]}</span>
-  </div><div className="session-canvas__caption"><Icon name={icon} size={14}/><span>{kind} · {mediaFrameLabel[node.state]}</span>
+    <span>{mediaFrameLabel(node.state)}</span>
+  </div><div className="session-canvas__caption"><Icon name={icon} size={14}/><span>{kind} · {mediaFrameLabel(node.state)}</span>
     {visible && onRemove && <RemoveButton className={selected ? undefined : 'session-canvas__more'} onRemove={onRemove} />}</div></>
 }
 
 function RemoveButton({ onRemove, className }: { onRemove: () => void; className?: string }): JSX.Element {
-  return <button type="button" className={className ? `session-canvas__node-action ${className}` : 'session-canvas__node-action'} aria-label="从画布移除" title="从画布移除，可撤销" onClick={onRemove}><Icon name="close" size={14} /></button>
+  const t = useT()
+  return <button type="button" className={className ? `session-canvas__node-action ${className}` : 'session-canvas__node-action'} aria-label={t('canvas.card.removeAria')} title={t('canvas.card.removeTitle')} onClick={onRemove}><Icon name="close" size={14} /></button>
 }
 
 function ImageContents({ node, visible, lod, prewarm, moving, onOpen, onDecode, onRemove, onMenu }: {
   node: CanvasImage; visible: boolean; lod: CanvasLod; prewarm: boolean; moving: boolean; onOpen: () => void;
   onDecode: ImageDecoded; onRemove: () => void; onMenu: (el: HTMLElement) => void
 }): JSX.Element {
+  const t = useT()
   const item = node.result.items[0]
   const [warmWhenIdle, setWarmWhenIdle] = useState(false)
   useEffect(() => {
@@ -426,11 +438,11 @@ function ImageContents({ node, visible, lod, prewarm, moving, onOpen, onDecode, 
   const fetchMissing = visible || (!moving && warmWhenIdle)
   return <>
     {prewarm ? <NodeImage key={imageKey(node)} node={node} visible={visible} lod={lod} moving={moving} fetchMissing={fetchMissing} onDecode={onDecode} onOpen={onOpen} /> : null}
-    {visible && node.input && <span className="session-canvas__reference-badge">参考快照</span>}
+    {visible && node.input && <span className="session-canvas__reference-badge">{t('canvas.card.referenceBadge')}</span>}
     {visible && <div className="session-canvas__floating-actions">
-      <button type="button" className="session-canvas__glass-btn session-canvas__original" data-open-original aria-label={`查看原图：${item.name}`} title="查看原图" onClick={onOpen}><Icon name="magnify" size={14} /></button>
-      <button type="button" className="session-canvas__glass-btn session-canvas__more" aria-haspopup="menu" aria-label={`图片操作：${item.name}`} title="图片操作" onClick={e => onMenu(e.currentTarget)}><Icon name="dots-horizontal" size={15} /></button>
-      <button type="button" className="session-canvas__glass-btn" aria-label="从画布移除" title="从画布移除，可撤销" onClick={onRemove}><Icon name="close" size={14} /></button>
+      <button type="button" className="session-canvas__glass-btn session-canvas__original" data-open-original aria-label={t('canvas.card.viewOriginalAria', { name: item.name })} title={t('canvas.imageState.viewOriginal')} onClick={onOpen}><Icon name="magnify" size={14} /></button>
+      <button type="button" className="session-canvas__glass-btn session-canvas__more" aria-haspopup="menu" aria-label={t('canvas.card.imageActionsAria', { name: item.name })} title={t('canvas.card.imageActions')} onClick={e => onMenu(e.currentTarget)}><Icon name="dots-horizontal" size={15} /></button>
+      <button type="button" className="session-canvas__glass-btn" aria-label={t('canvas.card.removeAria')} title={t('canvas.card.removeTitle')} onClick={onRemove}><Icon name="close" size={14} /></button>
     </div>}
     <div className="session-canvas__hover-caption" title={item.name}>
       <span className="session-canvas__hover-title">{imageCaption(node)}</span>
@@ -452,12 +464,13 @@ function retainCanvasCardFocus(button: HTMLButtonElement): void {
 }
 
 function VideoContents({ node, visible, mediaReady, positions, onMeta, playback, onPreview, onRemove, onMenu }: CanvasMediaContentsProps): JSX.Element {
+  const t = useT()
   const item = node.result.items[0]
   const { src, loading, error, current, retry } = useCanvasMediaSource(node, visible, mediaReady)
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const positionKey = mediaItemKey(node)
   const [decodeFailed, setDecodeFailed] = useState('')
-  const failure = error || (src && decodeFailed === src ? '视频暂时无法播放' : '')
+  const failure = error || (src && decodeFailed === src ? t('canvas.card.videoPlayFailed') : '')
 
   const attachVideo = useCallback((element: HTMLVideoElement | null): void => {
     const previous = videoRef.current
@@ -475,7 +488,7 @@ function VideoContents({ node, visible, mediaReady, positions, onMeta, playback,
     details={`${node.format.toUpperCase()} · ${formatSize(item.size)}`}
     src={visible && !failure ? src : undefined}
     durationSec={item.durationMs === undefined ? undefined : item.durationMs / 1000}
-    videoLabel={`画布视频：${item.name}`}
+    videoLabel={t('canvas.card.videoLabel', { name: item.name })}
     onVideoRef={attachVideo}
     onMetadata={video => {
       const duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : undefined
@@ -488,7 +501,7 @@ function VideoContents({ node, visible, mediaReady, positions, onMeta, playback,
     }}
     onTogglePlayback={video => {
       const ticket = playback.request()
-      if (video.paused || video.ended) playback.play(video, ticket, '暂时无法直接播放此视频，可打开预览重试。')
+      if (video.paused || video.ended) playback.play(video, ticket, t('canvas.card.videoDirectPlayFailed'))
       else video.pause()
     }}
     onError={() => setDecodeFailed(src ?? '')}
@@ -499,20 +512,19 @@ function VideoContents({ node, visible, mediaReady, positions, onMeta, playback,
           retainCanvasCardFocus(event.currentTarget)
           setDecodeFailed('')
           retry()
-        }}>重新加载</button>}
-      </> : loading ? <><Spinner size={16} /><span>正在加载视频…</span></> : <><Icon name="video" size={22} /><span>{node.format.toUpperCase()}</span></>}
+        }}>{t('canvas.card.reload')}</button>}
+      </> : loading ? <><Spinner size={16} /><span>{t('canvas.card.loadingVideo')}</span></> : <><Icon name="video" size={22} /><span>{node.format.toUpperCase()}</span></>}
     </div>}
     actions={visible && <div className="session-canvas__floating-actions">
-      <button type="button" className="session-canvas__glass-btn" aria-haspopup="dialog" aria-label={`预览 ${item.name}`} title="打开预览与下载" disabled={!onPreview} onClick={onPreview}><Icon name="magnify" size={14} /></button>
-      <button type="button" className="session-canvas__glass-btn session-canvas__more" aria-haspopup="menu" aria-label={`视频操作：${item.name}`} title="视频操作" onClick={e => onMenu(e.currentTarget)}><Icon name="dots-horizontal" size={15} /></button>
-      <button type="button" className="session-canvas__glass-btn" aria-label="从画布移除" title="从画布移除，可撤销" onClick={onRemove}><Icon name="close" size={14} /></button>
+      <button type="button" className="session-canvas__glass-btn" aria-haspopup="dialog" aria-label={t('canvas.card.previewAria', { name: item.name })} title={t('canvas.card.openPreviewDownload')} disabled={!onPreview} onClick={onPreview}><Icon name="magnify" size={14} /></button>
+      <button type="button" className="session-canvas__glass-btn session-canvas__more" aria-haspopup="menu" aria-label={t('canvas.card.videoActionsAria', { name: item.name })} title={t('canvas.card.videoActions')} onClick={e => onMenu(e.currentTarget)}><Icon name="dots-horizontal" size={15} /></button>
+      <button type="button" className="session-canvas__glass-btn" aria-label={t('canvas.card.removeAria')} title={t('canvas.card.removeTitle')} onClick={onRemove}><Icon name="close" size={14} /></button>
     </div>}
   />
 }
 
-const audioPlayFailure = '暂时无法直接播放此音频，可打开预览重试。'
-
 function AudioContents({ node, visible, mediaReady, positions, onMeta, playback, onPreview, onRemove, onMenu }: CanvasMediaContentsProps): JSX.Element {
+  const t = useT()
   const item = node.result.items[0]
   const { src, loading, error, current, retry } = useCanvasMediaSource(node, visible, mediaReady)
   const audioRef = useRef<HTMLAudioElement>(null)
@@ -540,17 +552,17 @@ function AudioContents({ node, visible, mediaReady, positions, onMeta, playback,
     const ticket = pendingPlay.current, el = audioRef.current
     if (ticket !== null && src && el) {
       pendingPlay.current = null
-      playback.play(el, ticket, audioPlayFailure)
+      playback.play(el, ticket, t('canvas.card.audioDirectPlayFailed'))
     }
-  }, [src, playback])
+  }, [src, playback, t])
 
-  const failure = error || (src && decodeFailed === src ? '音频暂时无法播放' : '')
+  const failure = error || (src && decodeFailed === src ? t('canvas.card.audioPlayFailed') : '')
 
   return (
     <div className="session-canvas__audio-card">
       <AudioPlayer name={item.name} details={`${node.format.toUpperCase()} · ${formatSize(item.size)}`} compact visible={visible}
         src={failure ? undefined : src} loading={!failure && loading} durationSec={item.durationMs === undefined ? undefined : item.durationMs / 1000}
-        audioLabel={`画布音频：${item.name}`} onAudioRef={setAudioRef}
+        audioLabel={t('canvas.card.audioLabel', { name: item.name })} onAudioRef={setAudioRef}
         onMetadata={audio => {
           const duration = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : undefined
           const position = positions.get(positionKey) ?? 0
@@ -565,7 +577,7 @@ function AudioContents({ node, visible, mediaReady, positions, onMeta, playback,
           const ticket = playback.request()
           if (!audio) {
             if (loading) pendingPlay.current = ticket
-          } else if (audio.paused || audio.ended) playback.play(audio, ticket, audioPlayFailure)
+          } else if (audio.paused || audio.ended) playback.play(audio, ticket, t('canvas.card.audioDirectPlayFailed'))
           else audio.pause()
         }}
         onError={() => { pendingPlay.current = null; if (src) setDecodeFailed(src) }}
@@ -576,12 +588,12 @@ function AudioContents({ node, visible, mediaReady, positions, onMeta, playback,
             pendingPlay.current = null
             setDecodeFailed('')
             retry()
-          }}>重试</button>}
+          }}>{t('canvas.common.retry')}</button>}
         </div> : null} />
       {visible && (
         <div className="session-canvas__audio-actions">
-          <button type="button" className="session-canvas__node-action" aria-haspopup="dialog" aria-label={`预览 ${item.name}`} title="打开预览与下载" disabled={!onPreview} onClick={onPreview}><Icon name="magnify" size={14} /></button>
-          <button type="button" className="session-canvas__node-action session-canvas__more" aria-haspopup="menu" aria-label={`音频操作：${item.name}`} title="音频操作" onClick={e => onMenu(e.currentTarget)}><Icon name="dots-horizontal" size={14} /></button>
+          <button type="button" className="session-canvas__node-action" aria-haspopup="dialog" aria-label={t('canvas.card.previewAria', { name: item.name })} title={t('canvas.card.openPreviewDownload')} disabled={!onPreview} onClick={onPreview}><Icon name="magnify" size={14} /></button>
+          <button type="button" className="session-canvas__node-action session-canvas__more" aria-haspopup="menu" aria-label={t('canvas.card.audioActionsAria', { name: item.name })} title={t('canvas.card.audioActions')} onClick={e => onMenu(e.currentTarget)}><Icon name="dots-horizontal" size={14} /></button>
           <RemoveButton onRemove={onRemove} />
         </div>
       )}
@@ -594,10 +606,11 @@ function MediaContents(props: CanvasMediaContentsProps): JSX.Element {
 }
 
 function NoteContents({ board, node, visible, selected, onRemove, onPrepare }: { board: CanvasBoard; node: CanvasNote; visible: boolean; selected: boolean; onRemove: () => void; onPrepare: (text: string) => void }): JSX.Element {
+  const t = useT()
   return <>
-    <div className="session-canvas__note-title" data-note-handle title="拖动便签"><Icon name="pencil" size={14} /><span>便签</span>{selected && <RemoveButton onRemove={onRemove} />}</div>
-    <textarea aria-label="便签内容" tabIndex={visible ? 0 : -1} placeholder="写下画面、风格或待修改的地方…" value={node.text} maxLength={MAX_NOTE_LENGTH} onChange={event => board.typeNote(node.id, event.currentTarget.value)} onBlur={() => board.flush()} />
-    {selected && <button type="button" aria-label="用便签准备出图" className="session-canvas__prepare" title="把便签文字放入对话输入框" disabled={!node.text.trim()} onClick={() => onPrepare(node.text.trim())}><Icon name="sparkles" size={13} /><span>准备出图</span><Icon name="chevron-right" size={12} /></button>}
+    <div className="session-canvas__note-title" data-note-handle title={t('canvas.card.noteDragTitle')}><Icon name="pencil" size={14} /><span>{t('canvas.kind.note')}</span>{selected && <RemoveButton onRemove={onRemove} />}</div>
+    <textarea aria-label={t('canvas.card.noteContentAria')} tabIndex={visible ? 0 : -1} placeholder={t('canvas.card.notePlaceholder')} value={node.text} maxLength={MAX_NOTE_LENGTH} onChange={event => board.typeNote(node.id, event.currentTarget.value)} onBlur={() => board.flush()} />
+    {selected && <button type="button" aria-label={t('canvas.card.notePrepareAria')} className="session-canvas__prepare" title={t('canvas.card.notePrepareTitle')} disabled={!node.text.trim()} onClick={() => onPrepare(node.text.trim())}><Icon name="sparkles" size={13} /><span>{t('canvas.card.notePrepare')}</span><Icon name="chevron-right" size={12} /></button>}
   </>
 }
 
@@ -640,6 +653,7 @@ const CanvasNodeCard = memo(function CanvasNodeCard({ board, node, view, frameZo
   dragging: boolean
   wheelMoving: boolean
 }): JSX.Element {
+  const t = useT()
   const [editingNote, setEditingNote] = useState(false)
   const [activatedMedia, setActivatedMedia] = useState(false)
   const visible = view.visibility === 2, lod = editingNote && view.lod === 0 ? 1 : view.lod
@@ -660,9 +674,9 @@ const CanvasNodeCard = memo(function CanvasNodeCard({ board, node, view, frameZo
     left: node.x, top: node.y, width: node.width, height: node.height, '--canvas-zoom': frameZoom
   }
   return <article ref={saveElement} className={`session-canvas__node${selected ? ' is-selected' : ''}`} style={style} role="group" tabIndex={visible ? 0 : -1}
-    aria-label={node.kind === 'image' ? `图片：${node.result.items[0].name}` : node.kind === 'image-frame' ? `第 ${node.index} 帧：${frameLabel[node.state]}`
-      : node.kind === 'media-frame' ? `${mediaKindLabel(node.mediaKind)}：${mediaFrameLabel[node.state]}`
-        : node.kind === 'media' ? `${node.mediaKind === 'video' ? '视频' : '音频'}：${node.result.items[0].name}` : '便签'}
+    aria-label={node.kind === 'image' ? t('canvas.card.imageNodeAria', { name: node.result.items[0].name }) : node.kind === 'image-frame' ? t('canvas.card.frameNodeAria', { index: node.index, state: frameLabel(node.state) })
+      : node.kind === 'media-frame' ? t('canvas.card.mediaFrameNodeAria', { kind: mediaKindLabel(node.mediaKind), state: mediaFrameLabel(node.state) })
+        : node.kind === 'media' ? t('canvas.card.mediaNodeAria', { kind: mediaKindLabel(node.mediaKind), name: node.result.items[0].name }) : t('canvas.kind.note')}
     aria-description={node.kind === 'image' ? imageSourceDescription(node) : undefined} data-canvas-node={node.kind} data-node-id={node.id} data-canvas-lod={lod}
     data-media-kind={node.kind === 'media' || node.kind === 'media-frame' ? node.mediaKind : undefined}
     data-media-tool-id={node.kind === 'media-frame' ? node.toolCallId : undefined}
@@ -702,6 +716,7 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
   onAttach: (result: FinalResult, role?: 'base') => Promise<void>; imageEditBaseStatus: 'checking' | 'supported' | 'unavailable'; mediaReady: boolean
   positions: Map<string, number>
 }): JSX.Element {
+  const { t, locale } = useI18n()
   const state = useSyncExternalStore(board.subscribe, board.snapshot)
   const nodeIndex = useMemo(() => new CanvasNodeIndex<CanvasNode>().setNodes(state.nodes), [state.nodes])
   const spatial = useMemo(() => {
@@ -810,7 +825,7 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
     return previousLinks.current
   }, [state.nodes])
   useLayoutEffect(() => () => { previousNodes.current = []; previousLinks.current = [] }, [board])
-  const shortcutTitles = useMemo(() => canvasShortcutTitles(isMacPlatform()), [])
+  const shortcutTitles = useMemo(() => canvasShortcutTitles(isMacPlatform()), [locale])
   const [menu, setMenu] = useState<CanvasMenu | null>(null)
   const menuSeq = useRef(0)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
@@ -925,7 +940,7 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
   }, [board, source, mediaReady, pauseCanvasMedia])
   const closeMedia = (): void => {
     if (document.fullscreenElement?.classList.contains('video-player--viewer')) {
-      void document.exitFullscreen().catch(() => toast.warning('无法退出视频全屏。'))
+      void document.exitFullscreen().catch(() => toast.warning(t('canvas.toast.exitFullscreenFailed')))
     } else setOpenedMedia(null)
   }
   const center = (): CanvasPoint => ({ x: size.width / 2, y: size.height / 2 })
@@ -1097,7 +1112,7 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
   const fit = (): void => { settle(true); board.setCamera(fitCamera(board.snapshot().nodes, size)) }
   const addNote = (): void => {
     settle(true); focusNewNote.current = true
-    try { board.addNote() } catch (error) { focusNewNote.current = false; toast.warning(error instanceof Error ? error.message : '无法添加便签。') }
+    try { board.addNote() } catch (error) { focusNewNote.current = false; toast.warning(error instanceof Error ? error.message : t('canvas.toast.addNoteFailed')) }
   }
   const removeIds = useCallback((ids: readonly string[]): void => {
     if (!ids.length) return
@@ -1106,11 +1121,11 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
     if (removed > 0) {
       setUndoBoard(board)
       viewport.current?.focus({ preventScroll: true })
-      if (skipped > 0) toast.info(`已移除 ${removed} 项，保留 ${skipped} 项生成中。`)
+      if (skipped > 0) toast.info(t('canvas.toast.removedWithSkipped', { removed, skipped }))
     } else if (skipped > 0) {
-      toast.info('生成中的帧无法移除。')
+      toast.info(t('canvas.toast.cannotRemoveGenerating'))
     }
-  }, [board, settle])
+  }, [board, settle, t])
   const remove = useCallback((id: string): void => removeIds([id]), [removeIds])
   const focusNode = useCallback((id: string): void => {
     setFocusedNode(id)
@@ -1132,7 +1147,7 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
     setMenu(previous => anchor && previous?.board === board && previous.kind === 'single' && previous.node.id === node.id && previous.anchor === anchor
       ? null : { board, kind: 'single', node, x, y, anchor, seq, materialTarget: currentMaterialTarget(source, sessionId) })
   }, [board, settle, source, sessionId])
-  const undo = (): void => { try { board.undoRemove(); setUndoBoard(null) } catch (error) { toast.warning(error instanceof Error ? error.message : '无法恢复这项内容。') } }
+  const undo = (): void => { try { board.undoRemove(); setUndoBoard(null) } catch (error) { toast.warning(error instanceof Error ? error.message : t('canvas.toast.undoFailed')) } }
   const arrangeSelected = (): void => {
     const ids = board.snapshot().selectedIds
     if (ids.length < 2) return
@@ -1370,17 +1385,17 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
     )
   }, [inspectResult, getMessages, detailsVersion])
   const imageDetailsList = useMemo(() => inspect && (inspect.kind === 'image' || inspect.kind === 'image-frame')
-    ? imageDetails(inspect, inspectSize, inspectMessages, models) : [], [inspect, inspectSize, inspectMessages, models])
-  const mediaFrameDetailsList = useMemo(() => inspect?.kind === 'media-frame' ? mediaFrameDetails(inspect) : [], [inspect])
+    ? imageDetails(inspect, inspectSize, inspectMessages, models) : [], [inspect, inspectSize, inspectMessages, models, locale])
+  const mediaFrameDetailsList = useMemo(() => inspect?.kind === 'media-frame' ? mediaFrameDetails(inspect) : [], [inspect, locale])
   const mediaInspectInfo = useMemo(() => inspect?.kind === 'media'
     ? mediaDetails(inspect, mediaMeta[mediaItemKey(inspect)], inspectJobEntry?.job, inspectMessages, models)
-    : undefined, [inspect, mediaMeta, inspectJobEntry?.job, inspectMessages, models])
+    : undefined, [inspect, mediaMeta, inspectJobEntry?.job, inspectMessages, models, locale])
   const removableSelectedCount = useMemo(() => {
     if (!multiSelected) return 0
     return state.nodes.reduce((count, node) => count + (selectedSet.has(node.id) && isRemovableNode(node) ? 1 : 0), 0)
   }, [multiSelected, state.nodes, selectedSet])
   const skippedSelectedCount = multiSelected ? selectedIds.length - removableSelectedCount : 0
-  const omitted = [state.omittedImages ? `${state.omittedImages} 张图` : '', state.omittedMedia ? `${state.omittedMedia} 份媒体` : ''].filter(Boolean).join('、')
+  const omitted = [state.omittedImages ? t('canvas.omitted.images', { count: state.omittedImages }) : '', state.omittedMedia ? t('canvas.omitted.media', { count: state.omittedMedia }) : ''].filter(Boolean).join(t('canvas.common.listSep'))
   const omittedNotice = useDismissedValue(omitted || null, sessionId)
   const visibleLinks = useMemo(() => {
     if (links.length <= 24 || size.width <= 0 || size.height <= 0) return links
@@ -1502,8 +1517,8 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
     focused: focusedNode === node.id,
     expanded: expandedId === node.id
   }))
-  return <section ref={canvasRoot} className="session-canvas" aria-label="AI 画布" onKeyDown={keys} onKeyUp={event => { if (event.code === 'Space' || event.key === ' ') setSpaceHeld(false) }}>
-    <div ref={viewport} className={`session-canvas__viewport${dragging ? ' is-dragging' : ''}${cameraMoving || wheelMoving ? ' is-camera-moving' : ''}${selectModeActive ? ' is-select-mode' : ''}`} data-testid="ai-canvas-viewport" tabIndex={0} aria-label="画布工作区"
+  return <section ref={canvasRoot} className="session-canvas" aria-label={t('canvas.aria.root')} onKeyDown={keys} onKeyUp={event => { if (event.code === 'Space' || event.key === ' ') setSpaceHeld(false) }}>
+    <div ref={viewport} className={`session-canvas__viewport${dragging ? ' is-dragging' : ''}${cameraMoving || wheelMoving ? ' is-camera-moving' : ''}${selectModeActive ? ' is-select-mode' : ''}`} data-testid="ai-canvas-viewport" tabIndex={0} aria-label={t('canvas.aria.workspace')}
       onPointerDown={start} onPointerMove={move} onPointerUp={e => end(e, false)} onPointerCancel={e => end(e, true)} onLostPointerCapture={e => end(e, true)}
       onDoubleClick={event => {
         const target = event.target
@@ -1528,18 +1543,18 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
       <canvas ref={overviewCanvas} hidden className="session-canvas__drag-lod0-overview" data-testid="canvas-drag-lod0-overview" aria-hidden="true" />
       <div ref={marqueeRect} hidden className="session-canvas__marquee" data-testid="canvas-marquee" aria-hidden="true" />
       {!state.nodes.length && <div className="session-canvas__empty"><div className="session-canvas__empty-art" aria-hidden="true"><i><Icon name="image" size={25} /></i><i><Icon name="pencil" size={20} /></i></div>
-        <strong>这张画布还是空的</strong><span>生成的图片、视频和音频会显示在这里。也可以添加便签记下想法。</span></div>}
+        <strong>{t('canvas.empty.title')}</strong><span>{t('canvas.empty.description')}</span></div>}
     </div>
     {inspectorMounted && inspect && (inspect.kind === 'media' ? (
         <CanvasPromptInspector
           key={inspect.id}
           title={inspect.mediaKind === 'video'
-            ? (mediaInspectInfo?.generated ? '视频提示词与详情' : '视频详情')
-            : (mediaInspectInfo?.generated ? '音频提示词与详情' : '音频详情')}
-          detailsLabel={inspect.mediaKind === 'video' ? '视频详情' : '音频详情'}
+            ? (mediaInspectInfo?.generated ? t('canvas.inspector.videoTitleWithPrompt') : t('canvas.inspector.videoDetails'))
+            : (mediaInspectInfo?.generated ? t('canvas.inspector.audioTitleWithPrompt') : t('canvas.inspector.audioDetails'))}
+          detailsLabel={inspect.mediaKind === 'video' ? t('canvas.inspector.videoDetails') : t('canvas.inspector.audioDetails')}
           showPrompt={Boolean(mediaInspectInfo?.generated || mediaInspectInfo?.prompt)}
-          emptyPromptText={inspectJobEntry?.status === 'error' ? '未能读取生成详情，重新选择此卡片可重试。'
-            : inspect.mediaKind === 'video' ? '这段视频没有保存可核对的提示词。' : '这段音频没有保存可核对的提示词。'}
+          emptyPromptText={inspectJobEntry?.status === 'error' ? t('canvas.inspector.loadDetailError')
+            : inspect.mediaKind === 'video' ? t('canvas.inspector.emptyVideoPrompt') : t('canvas.inspector.emptyAudioPrompt')}
           loading={inspectJobEntry?.status === 'loading'}
           details={mediaInspectInfo?.rows ?? []}
           text={mediaInspectInfo?.prompt}
@@ -1550,11 +1565,11 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
       ) : inspect.kind === 'media-frame' ? (
         <CanvasPromptInspector
           key={inspect.id}
-          title={`${mediaKindLabel(inspect.mediaKind)}提示词与详情`}
-          detailsLabel={`${mediaKindLabel(inspect.mediaKind)}详情`}
+          title={t('canvas.inspector.mediaFrameTitle', { kind: mediaKindLabel(inspect.mediaKind) })}
+          detailsLabel={t('canvas.inspector.mediaFrameDetails', { kind: mediaKindLabel(inspect.mediaKind) })}
           details={mediaFrameDetailsList}
           text={inspect.prompt}
-          emptyPromptText={`这个${mediaKindLabel(inspect.mediaKind)}生成任务没有保存可核对的提示词。`}
+          emptyPromptText={t('canvas.inspector.emptyMediaFramePrompt', { kind: mediaKindLabel(inspect.mediaKind) })}
           panelRef={inspector}
           onPointerEnter={enterInspector}
           onPointerLeave={leaveInspector}
@@ -1572,25 +1587,25 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
           onPointerLeave={leaveInspector}
           onClose={closeInspector} />
       ))}
-    <div className="session-canvas__tools" role="group" aria-label="画布工具">
-      <button type="button" className={toolMode === 'pan' ? 'is-active' : undefined} aria-label="平移模式" aria-pressed={toolMode === 'pan'} title={shortcutTitles.pan} data-testid="canvas-mode-pan" onClick={() => { setToolMode('pan'); viewport.current?.focus({ preventScroll: true }) }}><Icon name="hand" size={15} /></button>
-      <button type="button" className={toolMode === 'select' ? 'is-active' : undefined} aria-label="框选模式" aria-pressed={toolMode === 'select'} title={shortcutTitles.select} data-testid="canvas-mode-select" onClick={() => { setToolMode('select'); viewport.current?.focus({ preventScroll: true }) }}><Icon name="cursor-select" size={15} /></button>
+    <div className="session-canvas__tools" role="group" aria-label={t('canvas.aria.tools')}>
+      <button type="button" className={toolMode === 'pan' ? 'is-active' : undefined} aria-label={t('canvas.toolbar.pan')} aria-pressed={toolMode === 'pan'} title={shortcutTitles.pan} data-testid="canvas-mode-pan" onClick={() => { setToolMode('pan'); viewport.current?.focus({ preventScroll: true }) }}><Icon name="hand" size={15} /></button>
+      <button type="button" className={toolMode === 'select' ? 'is-active' : undefined} aria-label={t('canvas.toolbar.select')} aria-pressed={toolMode === 'select'} title={shortcutTitles.select} data-testid="canvas-mode-select" onClick={() => { setToolMode('select'); viewport.current?.focus({ preventScroll: true }) }}><Icon name="cursor-select" size={15} /></button>
       <span className="session-canvas__tools-sep" aria-hidden="true" />
-      <button type="button" className="session-canvas__add" onClick={addNote} aria-label="添加便签" title="添加便签"><Icon name="file-plus-outline" size={16} /><span>添加便签</span></button>
-      <button type="button" className="session-canvas__add" aria-label="共享素材库" aria-haspopup="dialog" title="共享素材库" data-testid="open-canvas-materials" onClick={() => {
+      <button type="button" className="session-canvas__add" onClick={addNote} aria-label={t('canvas.toolbar.addNote')} title={t('canvas.toolbar.addNote')}><Icon name="file-plus-outline" size={16} /><span>{t('canvas.toolbar.addNote')}</span></button>
+      <button type="button" className="session-canvas__add" aria-label={t('canvas.toolbar.materialLibrary')} aria-haspopup="dialog" title={t('canvas.toolbar.materialLibrary')} data-testid="open-canvas-materials" onClick={() => {
         const owner = mediaReady ? currentMaterialTarget(source, sessionId) : null
-        if (!owner) { toast.info(mediaReady ? NO_PROJECT : '正在确认会话与工作区，请稍后重试。'); return }
-        if (!requestOpenMaterialLibrary(owner)) toast.info('请回到当前活动会话后再打开共享素材库。')
-      }}><Icon name="library" size={15} /><span>素材库</span></button>
-      {state.nodes.length > 1 && <button type="button" aria-label="整理排列" title="自动排列画布上的全部内容" onClick={() => { board.arrange(); fit(); viewport.current?.focus({ preventScroll: true }) }}><Icon name="sort" size={16} /></button>}
-      {undoBoard === board && <button type="button" aria-label="撤销移除" title={shortcutTitles.undo} onClick={() => { undo(); viewport.current?.focus({ preventScroll: true }) }}><Icon name="undo" size={16} /></button>}
+        if (!owner) { toast.info(mediaReady ? NO_PROJECT : t('canvas.toast.confirmingSession')); return }
+        if (!requestOpenMaterialLibrary(owner)) toast.info(t('canvas.toast.returnToActiveForLibrary'))
+      }}><Icon name="library" size={15} /><span>{t('canvas.toolbar.libraryShort')}</span></button>
+      {state.nodes.length > 1 && <button type="button" aria-label={t('canvas.toolbar.arrange')} title={t('canvas.toolbar.arrangeTitle')} onClick={() => { board.arrange(); fit(); viewport.current?.focus({ preventScroll: true }) }}><Icon name="sort" size={16} /></button>}
+      {undoBoard === board && <button type="button" aria-label={t('canvas.toolbar.undoRemove')} title={shortcutTitles.undo} onClick={() => { undo(); viewport.current?.focus({ preventScroll: true }) }}><Icon name="undo" size={16} /></button>}
     </div>
-    {multiSelected && <div className="session-canvas__selection-bar" role="group" aria-label="多选批量操作" data-testid="canvas-selection-bar">
-      <span className="session-canvas__selection-count" data-testid="canvas-selection-count">已选 {selectedIds.length} 项</span>
+    {multiSelected && <div className="session-canvas__selection-bar" role="group" aria-label={t('canvas.selection.barAria')} data-testid="canvas-selection-bar">
+      <span className="session-canvas__selection-count" data-testid="canvas-selection-count">{t('canvas.selection.count', { count: selectedIds.length })}</span>
       <span className="session-canvas__tools-sep" aria-hidden="true" />
-      <button type="button" className="session-canvas__selection-action" aria-label="整理所选" title="按连线上下文局部整理所选卡片" data-testid="canvas-arrange-selected" onClick={arrangeSelected}><Icon name="sort" size={15} /><span>整理所选</span></button>
-      <button type="button" className="session-canvas__selection-action" aria-label="移除所选" title={removableSelectedCount ? `从画布移除所选的 ${removableSelectedCount} 项，可撤销` : '所选均为生成中的帧，无法移除'} data-testid="canvas-remove-selected" disabled={removableSelectedCount === 0} onClick={() => removeIds(selectedIds)}><Icon name="trash" size={14} /><span>移除所选</span></button>
-      <button type="button" aria-label="取消选择" title={shortcutTitles.clearSelection} onClick={() => { board.select(null); viewport.current?.focus({ preventScroll: true }) }}><Icon name="close" size={14} /></button>
+      <button type="button" className="session-canvas__selection-action" aria-label={t('canvas.selection.arrange')} title={t('canvas.selection.arrangeTitle')} data-testid="canvas-arrange-selected" onClick={arrangeSelected}><Icon name="sort" size={15} /><span>{t('canvas.selection.arrange')}</span></button>
+      <button type="button" className="session-canvas__selection-action" aria-label={t('canvas.selection.remove')} title={removableSelectedCount ? t('canvas.selection.removeTitle', { count: removableSelectedCount }) : t('canvas.selection.removeAllGenerating')} data-testid="canvas-remove-selected" disabled={removableSelectedCount === 0} onClick={() => removeIds(selectedIds)}><Icon name="trash" size={14} /><span>{t('canvas.selection.remove')}</span></button>
+      <button type="button" aria-label={t('canvas.selection.clear')} title={shortcutTitles.clearSelection} onClick={() => { board.select(null); viewport.current?.focus({ preventScroll: true }) }}><Icon name="close" size={14} /></button>
     </div>}
     {expandedId && <CanvasImageViewer key={expandedId} board={board} initialId={expandedId} onClose={() => setExpandedId(null)} />}
     {activeMedia && <Dialog title={activeMedia.result.items[0].name}
@@ -1603,56 +1618,56 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
       if (!menu || menu.board !== board) return null
       if (menu.kind === 'multi') {
         if (!multiSelected) return null
-        return <ContextMenu key={menu.seq} x={menu.x} y={menu.y} ariaLabel="画布多选操作" onClose={() => setMenu(null)}
+        return <ContextMenu key={menu.seq} x={menu.x} y={menu.y} ariaLabel={t('canvas.menu.multiAria')} onClose={() => setMenu(null)}
           items={[
-            { id: 'arrange-selected', label: `整理所选（${selectedIds.length} 项）`, icon: <Icon name="sort" size={15} />, onSelect: arrangeSelected },
-            { id: 'remove-selected', label: removableSelectedCount ? `从画布移除所选（${removableSelectedCount} 项）` : '从画布移除所选', icon: <Icon name="trash" size={15} />, separatorBefore: true,
+            { id: 'arrange-selected', label: t('canvas.menu.arrangeCount', { count: selectedIds.length }), icon: <Icon name="sort" size={15} />, onSelect: arrangeSelected },
+            { id: 'remove-selected', label: removableSelectedCount ? t('canvas.menu.removeCount', { count: removableSelectedCount }) : t('canvas.menu.removeAll'), icon: <Icon name="trash" size={15} />, separatorBefore: true,
               disabled: removableSelectedCount === 0,
-              hint: skippedSelectedCount > 0 ? `跳过 ${skippedSelectedCount} 项生成中` : undefined,
+              hint: skippedSelectedCount > 0 ? t('canvas.menu.skippedGenerating', { count: skippedSelectedCount }) : undefined,
               onSelect: () => removeIds(selectedIds) },
-            { id: 'clear-selection', label: '取消选择', icon: <Icon name="close" size={15} />, onSelect: () => { board.select(null); viewport.current?.focus({ preventScroll: true }) } }
+            { id: 'clear-selection', label: t('canvas.selection.clear'), icon: <Icon name="close" size={15} />, onSelect: () => { board.select(null); viewport.current?.focus({ preventScroll: true }) } }
           ]} />
       }
       const target = menuTarget
       if (!target) return null
       return <ContextMenu key={menu.seq} x={menu.x} y={menu.y} anchor={menu.anchor ?? null}
-        ariaLabel={target.kind === 'image' ? '画布图片操作' : target.kind === 'media' || target.kind === 'media-frame'
-          ? (target.mediaKind === 'video' ? '画布视频操作' : '画布音频操作') : '画布帧操作'}
+        ariaLabel={target.kind === 'image' ? t('canvas.menu.imageAria') : target.kind === 'media' || target.kind === 'media-frame'
+          ? (target.mediaKind === 'video' ? t('canvas.menu.videoAria') : t('canvas.menu.audioAria')) : t('canvas.menu.frameAria')}
         onClose={() => setMenu(null)}
         items={target.kind === 'image' ? [
-          { id: 'attach', label: '加入会话', icon: <Icon name="plus" size={15} />, onSelect: () => { void onAttach(target.result) } },
-          { id: 'image-edit-base', label: '设为本轮底图',
+          { id: 'attach', label: t('canvas.menu.attachToSession'), icon: <Icon name="plus" size={15} />, onSelect: () => { void onAttach(target.result) } },
+          { id: 'image-edit-base', label: t('canvas.menu.setAsBase'),
             disabled: imageEditBaseStatus !== 'supported' || !isImageReferenceMime(target.result.items[0].mimeType),
-            hint: imageEditBaseStatus === 'checking' ? '正在确认' : imageEditBaseStatus === 'unavailable' ? '当前引擎未确认支持' : undefined,
+            hint: imageEditBaseStatus === 'checking' ? t('canvas.menu.checking') : imageEditBaseStatus === 'unavailable' ? t('canvas.menu.unsupported') : undefined,
             onSelect: () => { void onAttach(target.result, 'base') } },
-          ...(!target.input && target.result.sessionId === sessionId ? [{ id: 'project-material', label: '存入共享素材库', icon: <Icon name="library" size={15} />,
-            disabled: !mediaReady || !menu.materialTarget, hint: !mediaReady ? '正在读取会话' : !menu.materialTarget ? '请先回到活动会话' : undefined,
+          ...(!target.input && target.result.sessionId === sessionId ? [{ id: 'project-material', label: t('canvas.menu.saveMaterial'), icon: <Icon name="library" size={15} />,
+            disabled: !mediaReady || !menu.materialTarget, hint: !mediaReady ? t('canvas.menu.loadingSession') : !menu.materialTarget ? t('canvas.menu.returnToActiveSession') : undefined,
             onSelect: () => {
               const owner = menu.materialTarget, item = target.result.items[0]
               const live = board.snapshot().nodes.find(node => node.id === target.id)
               if (!owner || !sameMaterialTarget(owner, currentMaterialTarget(source, sessionId))) { toast.info(NO_PROJECT); return }
-              if (!mediaReady || live?.kind !== 'image' || live.input || live.result !== target.result || item.kind !== 'image') { toast.info('画布原卡已变化，请重新打开。'); return }
-              if (!requestCanvasMaterial({ target: owner, result: target.result, item, prompt: item.imageFrame?.prompt ?? target.legacyPrompt })) toast.info('请回到当前活动会话后再保存素材。')
+              if (!mediaReady || live?.kind !== 'image' || live.input || live.result !== target.result || item.kind !== 'image') { toast.info(t('canvas.toast.cardChanged')); return }
+              if (!requestCanvasMaterial({ target: owner, result: target.result, item, prompt: item.imageFrame?.prompt ?? target.legacyPrompt })) toast.info(t('canvas.toast.returnToActiveForSave'))
             } }] : []),
-          { id: 'view', label: '查看原图', icon: <Icon name="magnify" size={15} />, separatorBefore: true, onSelect: () => openImage(target.id) },
-          { id: 'remove', label: '从画布移除', icon: <Icon name="close" size={15} />, separatorBefore: true, onSelect: () => remove(target.id) }
+          { id: 'view', label: t('canvas.imageState.viewOriginal'), icon: <Icon name="magnify" size={15} />, separatorBefore: true, onSelect: () => openImage(target.id) },
+          { id: 'remove', label: t('canvas.card.removeAria'), icon: <Icon name="close" size={15} />, separatorBefore: true, onSelect: () => remove(target.id) }
         ] : target.kind === 'media' ? [
-          { id: 'preview', label: '打开预览与下载', icon: <Icon name="magnify" size={15} />, disabled: !mediaReady, onSelect: () => openMedia(target) },
-          { id: 'remove', label: '从画布移除', icon: <Icon name="close" size={15} />, separatorBefore: true, onSelect: () => remove(target.id) }
+          { id: 'preview', label: t('canvas.card.openPreviewDownload'), icon: <Icon name="magnify" size={15} />, disabled: !mediaReady, onSelect: () => openMedia(target) },
+          { id: 'remove', label: t('canvas.card.removeAria'), icon: <Icon name="close" size={15} />, separatorBefore: true, onSelect: () => remove(target.id) }
         ] : [
-          { id: 'remove', label: '从画布移除', icon: <Icon name="close" size={15} />, onSelect: () => remove(target.id) }
+          { id: 'remove', label: t('canvas.card.removeAria'), icon: <Icon name="close" size={15} />, onSelect: () => remove(target.id) }
         ]} />
     })()}
-    {omittedNotice.visible && !state.saveError && <div className="session-canvas__save-error"><span role="status">还有 {omittedNotice.value} 暂未放入画布，可在会话中查看。</span>
-      <button type="button" className="btn btn--sm" disabled={state.nodes.length >= MAX_CANVAS_NODES} onClick={() => board.retryProjection()}>重新放入</button>
+    {omittedNotice.visible && !state.saveError && <div className="session-canvas__save-error"><span role="status">{t('canvas.omitted.notice', { items: omittedNotice.value })}</span>
+      <button type="button" className="btn btn--sm" disabled={state.nodes.length >= MAX_CANVAS_NODES} onClick={() => board.retryProjection()}>{t('canvas.omitted.retry')}</button>
       <DismissButton onDismiss={omittedNotice.dismiss} /></div>}
     {state.saveError && <div className="session-canvas__save-error"><Icon name="warning" size={14} /><span role="status"><ErrorText message={state.saveError} /></span>
-      <button type="button" className="btn btn--sm" style={{ flexShrink: 0, whiteSpace: 'nowrap' }} onClick={() => board.flush()}>{board.unsaved ? '重试保存' : '重新读取'}</button></div>}
-    <div className="session-canvas__zoom" role="group" aria-label="画布视图">
-      <button ref={zoomOut} type="button" aria-label="缩小" title={shortcutTitles.zoomOut} onClick={() => zoom(0.8)}><Icon name="minus" size={15} /></button>
-      <output ref={zoomLabel} aria-label="缩放比例" />
-      <button ref={zoomIn} type="button" aria-label="放大" title={shortcutTitles.zoomIn} onClick={() => zoom(1.25)}><Icon name="plus" size={15} /></button>
-      <button type="button" aria-label="适应全部" title={shortcutTitles.fit} disabled={!state.nodes.length} onClick={fit}><Icon name="fit-screen" size={16} /></button>
+      <button type="button" className="btn btn--sm" style={{ flexShrink: 0, whiteSpace: 'nowrap' }} onClick={() => board.flush()}>{board.unsaved ? t('canvas.saveError.retry') : t('canvas.saveError.reload')}</button></div>}
+    <div className="session-canvas__zoom" role="group" aria-label={t('canvas.aria.zoom')}>
+      <button ref={zoomOut} type="button" aria-label={t('canvas.toolbar.zoomOut')} title={shortcutTitles.zoomOut} onClick={() => zoom(0.8)}><Icon name="minus" size={15} /></button>
+      <output ref={zoomLabel} aria-label={t('canvas.aria.zoomRatio')} />
+      <button ref={zoomIn} type="button" aria-label={t('canvas.toolbar.zoomIn')} title={shortcutTitles.zoomIn} onClick={() => zoom(1.25)}><Icon name="plus" size={15} /></button>
+      <button type="button" aria-label={t('canvas.toolbar.fit')} title={shortcutTitles.fit} disabled={!state.nodes.length} onClick={fit}><Icon name="fit-screen" size={16} /></button>
       <span className="session-canvas__tools-sep" aria-hidden="true" />
       <CanvasShortcutsPopover
         open={shortcutsOpen}

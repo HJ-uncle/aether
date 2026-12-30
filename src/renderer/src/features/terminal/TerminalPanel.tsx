@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type JSX } from 'react'
 import type { CommandJobSnapshot } from '@shared/command-job'
 import { useApp } from '@renderer/core/app-context'
+import { formatDateTime, useT } from '@renderer/core/i18n'
 import { getEngineSource, subscribeEngineSource } from '@renderer/core/engine/source'
 import { commandJobActive, commandJobDisplayLabel, commandJobInvocation, commandJobStopMessage, mergeCommandJob } from '@renderer/core/engine/command-job-state'
 import { activateCommandSession, cancelCommandJob, commandJobMissing, deactivateCommandSession, deleteCommandJob, getCommandJobs, ingestCommandJob, isCommandJobDeleted, refreshCommandOutput, restartCommandJob, subscribeCommandJobs, useCommandJob } from '@renderer/core/engine/command-job-store'
@@ -71,6 +72,7 @@ export function TerminalPanel(props: TerminalPanelProps): JSX.Element {
 }
 
 function ScopedSessionTerminalPanel({ sessionId, cwd, jobs, active, reveal, onClosePane, source }: TerminalPanelProps & { source: number }): JSX.Element {
+  const t = useT()
   const { ready } = useApp()
   const visible = useWorkbenchVisible()
   const enabled = active && visible
@@ -136,33 +138,33 @@ function ScopedSessionTerminalPanel({ sessionId, cwd, jobs, active, reveal, onCl
   const panelId = `work-terminal-${useId().replace(/:/g, '')}`
   const row = (job: CommandJobSnapshot): JSX.Element => <button type="button" key={job.jobId}
     className="work-terminal-panel__job" data-job-id={job.jobId} data-status={job.status}
-    aria-current={selectedId === job.jobId ? 'true' : undefined} aria-label={`查看后台运行：${commandJobInvocation(job)}`}
+    aria-current={selectedId === job.jobId ? 'true' : undefined} aria-label={t('terminal.panel.viewJobAria', { command: commandJobInvocation(job) })}
     title={`${commandJobInvocation(job)}\n${job.cwd}\n${commandJobDisplayLabel(job)}`} onClick={() => setSelectedId(job.jobId)}>
     <Icon name={job.status === 'succeeded' ? 'check' : job.status === 'cancelled' ? 'stop' : 'terminal'} size={13} />
     <span><strong>{commandJobInvocation(job)}</strong><small>{commandJobDisplayLabel(job)}</small></span>
   </button>
-  return <section className="work-terminal-panel" aria-label="任务终端" data-session-id={sessionId}>
-    <div className="work-terminal-panel__tabs" role="tablist" aria-label="终端视图" onKeyDown={event => {
+  return <section className="work-terminal-panel" aria-label={t('terminal.panel.panelAria')} data-session-id={sessionId}>
+    <div className="work-terminal-panel__tabs" role="tablist" aria-label={t('terminal.panel.tabsAria')} onKeyDown={event => {
       if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
       event.preventDefault()
       const next = event.key === 'Home' ? 'jobs' : event.key === 'End' ? 'terminal' : view === 'jobs' ? 'terminal' : 'jobs'
       setView(next)
       event.currentTarget.querySelector<HTMLButtonElement>(`[data-view="${next}"]`)?.focus()
     }}>
-      <button type="button" role="tab" data-view="jobs" id={`${panelId}-jobs-tab`} tabIndex={view === 'jobs' ? 0 : -1} aria-selected={view === 'jobs'} aria-controls={`${panelId}-jobs`} onClick={() => setView('jobs')}>后台运行{services.running.length ? <span>{services.running.length}</span> : null}</button>
-      <button type="button" role="tab" data-view="terminal" id={`${panelId}-terminal-tab`} tabIndex={view === 'terminal' ? 0 : -1} aria-selected={view === 'terminal'} aria-controls={`${panelId}-terminal`} onClick={() => setView('terminal')}>终端</button>
+      <button type="button" role="tab" data-view="jobs" id={`${panelId}-jobs-tab`} tabIndex={view === 'jobs' ? 0 : -1} aria-selected={view === 'jobs'} aria-controls={`${panelId}-jobs`} onClick={() => setView('jobs')}>{t('terminal.panel.tabJobs')}{services.running.length ? <span>{services.running.length}</span> : null}</button>
+      <button type="button" role="tab" data-view="terminal" id={`${panelId}-terminal-tab`} tabIndex={view === 'terminal' ? 0 : -1} aria-selected={view === 'terminal'} aria-controls={`${panelId}-terminal`} onClick={() => setView('terminal')}>{t('terminal.panel.tabTerminal')}</button>
     </div>
     <div className="work-terminal-panel__jobs" id={`${panelId}-jobs`} role="tabpanel" aria-labelledby={`${panelId}-jobs-tab`} hidden={view !== 'jobs'}>
       {available.length ? <PreviewSplit className="work-terminal-panel__split" storageKey="aether:work-terminal-jobs-list"
-        label="后台运行列表" dividerLabel="调整后台运行列表与日志宽度" defaultRatio={28} listPosition="end"
-        list={<nav className="work-terminal-panel__list" aria-label="后台运行列表">
-        {services.running.length ? <><h4>运行中</h4>{services.running.map(row)}</> : null}
-        {services.history.length ? <><h4>历史记录</h4>{services.history.map(row)}</> : null}
+        label={t('terminal.panel.jobsListAria')} dividerLabel={t('terminal.panel.jobsDividerAria')} defaultRatio={28} listPosition="end"
+        list={<nav className="work-terminal-panel__list" aria-label={t('terminal.panel.jobsListAria')}>
+        {services.running.length ? <><h4>{t('terminal.panel.running')}</h4>{services.running.map(row)}</> : null}
+        {services.history.length ? <><h4>{t('terminal.panel.history')}</h4>{services.history.map(row)}</> : null}
       </nav>}>
       {selected ? <JobOutput key={selected.jobId} initial={selected} sessionId={sessionId} source={source}
         enabled={enabled && view === 'jobs'} ready={ready} position={positionFor(selected.jobId)} onRestart={restarted} onDelete={removed} />
-        : <div className="work-terminal-panel__empty" role="status"><Icon name="terminal" size={24} /><p>{selectedId ? '此后台运行记录暂不可用，请选择其他记录。' : '此任务还没有后台运行记录。'}</p></div>}
-      </PreviewSplit> : <div className="work-terminal-panel__empty" role="status"><Icon name="terminal" size={24} /><p>{selectedId ? '此后台运行记录暂不可用，请选择其他记录。' : '此任务还没有后台运行记录。'}</p></div>}
+        : <div className="work-terminal-panel__empty" role="status"><Icon name="terminal" size={24} /><p>{t(selectedId ? 'terminal.panel.jobUnavailable' : 'terminal.panel.noJobs')}</p></div>}
+      </PreviewSplit> : <div className="work-terminal-panel__empty" role="status"><Icon name="terminal" size={24} /><p>{t(selectedId ? 'terminal.panel.jobUnavailable' : 'terminal.panel.noJobs')}</p></div>}
     </div>
     <div className="work-terminal-panel__terminal" id={`${panelId}-terminal`} role="tabpanel" aria-labelledby={`${panelId}-terminal-tab`} hidden={view !== 'terminal'}>
       <TerminalView sessionId={sessionId} cwd={cwd} active={enabled && view === 'terminal'} onClosePane={onClosePane} />
@@ -174,6 +176,7 @@ function JobOutput({ initial, sessionId, source, enabled, ready, position, onRes
   initial: CommandJobSnapshot; sessionId: string; source: number; enabled: boolean; ready: boolean; position: LogPosition
   onRestart: (job: CommandJobSnapshot, originalId: string) => void; onDelete: (id: string) => void
 }): JSX.Element {
+  const t = useT()
   const cached = useCommandJob(sessionId, initial.jobId, enabled && ready)
   const job = cached ? mergeCommandJob(initial, cached.job) : initial
   const output = cached?.output
@@ -213,7 +216,7 @@ function JobOutput({ initial, sessionId, source, enabled, ready, position, onRes
       } catch (cause) {
         failures++
         again = !commandJobMissing(cause)
-        if (alive && current()) setOutputError(`日志读取失败：${cause instanceof Error ? cause.message : String(cause)}`)
+        if (alive && current()) setOutputError(t('terminal.panel.logReadFailed', { error: cause instanceof Error ? cause.message : String(cause) }))
       } finally { if (alive && current()) { setLoading(false); setLoaded(true) } }
       if (alive && current() && again) timer = setTimeout(() => { void refresh() }, Math.min(1000 * 2 ** failures, 10000))
     }
@@ -278,18 +281,18 @@ function JobOutput({ initial, sessionId, source, enabled, ready, position, onRes
     busy.current = true
     setWorking(kind); setError('')
     try {
-      if (kind === 'delete' && !await confirmDialog({ title: '删除后台运行记录', body: '删除这条服务历史及其日志？此操作无法撤销。', confirmText: '删除', danger: true })) return
+      if (kind === 'delete' && !await confirmDialog({ title: t('terminal.panel.deleteJobTitle'), body: t('terminal.panel.deleteJobBody'), confirmText: t('terminal.panel.deleteConfirm'), danger: true })) return
       if (!current() || !live.current.enabled || !live.current.ready || (kind === 'stop') !== commandJobActive(live.current.job)) return
       if (kind === 'stop') { await cancelCommandJob(sessionId, job.jobId); if (current()) setRetry(value => value + 1) }
       else if (kind === 'restart') { const next = await restartCommandJob(sessionId, job.jobId); if (source === getEngineSource()) onRestart(next, job.jobId) }
       else { await deleteCommandJob(sessionId, job.jobId); if (source === getEngineSource()) onDelete(job.jobId) }
     } catch (cause) {
-      if (current()) setError(`${kind === 'stop' ? '停止' : kind === 'restart' ? '重启' : '删除'}失败：${cause instanceof Error ? cause.message : String(cause)}`)
+      if (current()) setError(t(kind === 'stop' ? 'terminal.panel.error.stopFailed' : kind === 'restart' ? 'terminal.panel.error.restartFailed' : 'terminal.panel.error.deleteFailed', { error: cause instanceof Error ? cause.message : String(cause) }))
     } finally { busy.current = false; if (current()) setWorking(null) }
   }
   const copy = async (): Promise<void> => {
     try { await navigator.clipboard.writeText(output?.entries.map(entry => entry.text).join('') ?? ''); if (current()) setCopied(true) }
-    catch (cause) { if (current()) setError(`复制失败：${cause instanceof Error ? cause.message : String(cause)}`) }
+    catch (cause) { if (current()) setError(t('terminal.panel.copyFailed', { error: cause instanceof Error ? cause.message : String(cause) })) }
   }
   const stopMessage = commandJobStopMessage(job)
   const stamp = new Date(job.createdAt)
@@ -297,34 +300,34 @@ function JobOutput({ initial, sessionId, source, enabled, ready, position, onRes
     <header className="work-terminal-panel__job-header">
       <code title={commandJobInvocation(job)}>{commandJobInvocation(job)}</code>
       <span className="work-terminal-panel__status" role="status">{commandJobDisplayLabel(job)}</span>
-      <Popover label="后台运行信息" align="end" width={320} open={enabled && infoOpen} onOpenChange={setInfoOpen} disabled={!enabled} panelClassName="work-terminal-panel__info" trigger={({ open }) =>
-        <button type="button" aria-label="后台运行信息" aria-expanded={open} title="命令与工作目录"><Icon name="info" size={14} /></button>}>
-        <dl><div><dt>命令</dt><dd><code>{commandJobInvocation(job)}</code></dd></div><div><dt>工作目录</dt><dd>{job.cwd}</dd></div>
-          {Number.isFinite(stamp.getTime()) ? <div><dt>开始时间</dt><dd>{stamp.toLocaleString()}</dd></div> : null}
-          {job.ownerSessionId !== sessionId ? <div><dt>执行代理</dt><dd>{job.ownerRunId ?? job.ownerSessionId}</dd></div> : null}
-          {job.exitCode !== null ? <div><dt>退出码</dt><dd>{job.exitCode}</dd></div> : null}{job.signal ? <div><dt>信号</dt><dd>{job.signal}</dd></div> : null}
+      <Popover label={t('terminal.panel.infoAria')} align="end" width={320} open={enabled && infoOpen} onOpenChange={setInfoOpen} disabled={!enabled} panelClassName="work-terminal-panel__info" trigger={({ open }) =>
+        <button type="button" aria-label={t('terminal.panel.infoAria')} aria-expanded={open} title={t('terminal.panel.infoTitle')}><Icon name="info" size={14} /></button>}>
+        <dl><div><dt>{t('terminal.panel.infoCommand')}</dt><dd><code>{commandJobInvocation(job)}</code></dd></div><div><dt>{t('terminal.panel.infoCwd')}</dt><dd>{job.cwd}</dd></div>
+          {Number.isFinite(stamp.getTime()) ? <div><dt>{t('terminal.panel.infoStartedAt')}</dt><dd>{formatDateTime(stamp)}</dd></div> : null}
+          {job.ownerSessionId !== sessionId ? <div><dt>{t('terminal.panel.infoOwner')}</dt><dd>{job.ownerRunId ?? job.ownerSessionId}</dd></div> : null}
+          {job.exitCode !== null ? <div><dt>{t('terminal.panel.infoExitCode')}</dt><dd>{job.exitCode}</dd></div> : null}{job.signal ? <div><dt>{t('terminal.panel.infoSignal')}</dt><dd>{job.signal}</dd></div> : null}
         </dl>
       </Popover>
-      <button type="button" aria-label={copied ? '已复制日志' : '复制日志'} title={copied ? '已复制' : '复制当前保留的完整日志'} disabled={!output?.entries.length} onClick={() => void copy()}><Icon name={copied ? 'check' : 'copy'} size={14} /></button>
-      <button type="button" aria-label="刷新命令日志" title="刷新日志" disabled={!enabled || !ready || loading} onClick={() => setRetry(value => value + 1)}>{loading ? <Spinner size={14} /> : <Icon name="refresh" size={14} />}</button>
-      {running ? <button type="button" aria-label="停止命令" title="停止后台运行" disabled={!enabled || !ready || working !== null || job.status === 'cancelling'} onClick={() => void action('stop')}>{working === 'stop' ? <Spinner size={14} /> : <Icon name="stop" size={14} />}</button> : <>
-        <button type="button" aria-label="重启服务" title="按原命令重新启动" disabled={!enabled || !ready || working !== null} onClick={() => void action('restart')}>{working === 'restart' ? <Spinner size={14} /> : <Icon name="restart" size={14} />}</button>
-        <button type="button" aria-label="删除服务历史" title="删除历史及日志" disabled={!enabled || !ready || working !== null} onClick={() => void action('delete')}>{working === 'delete' ? <Spinner size={14} /> : <Icon name="trash" size={14} />}</button>
+      <button type="button" aria-label={t(copied ? 'terminal.panel.copiedLogAria' : 'terminal.panel.copyLogAria')} title={t(copied ? 'terminal.panel.copiedTitle' : 'terminal.panel.copyLogTitle')} disabled={!output?.entries.length} onClick={() => void copy()}><Icon name={copied ? 'check' : 'copy'} size={14} /></button>
+      <button type="button" aria-label={t('terminal.panel.refreshLogAria')} title={t('terminal.panel.refreshLogTitle')} disabled={!enabled || !ready || loading} onClick={() => setRetry(value => value + 1)}>{loading ? <Spinner size={14} /> : <Icon name="refresh" size={14} />}</button>
+      {running ? <button type="button" aria-label={t('terminal.panel.stopAria')} title={t('terminal.panel.stopTitle')} disabled={!enabled || !ready || working !== null || job.status === 'cancelling'} onClick={() => void action('stop')}>{working === 'stop' ? <Spinner size={14} /> : <Icon name="stop" size={14} />}</button> : <>
+        <button type="button" aria-label={t('terminal.panel.restartAria')} title={t('terminal.panel.restartTitle')} disabled={!enabled || !ready || working !== null} onClick={() => void action('restart')}>{working === 'restart' ? <Spinner size={14} /> : <Icon name="restart" size={14} />}</button>
+        <button type="button" aria-label={t('terminal.panel.deleteAria')} title={t('terminal.panel.deleteTitle')} disabled={!enabled || !ready || working !== null} onClick={() => void action('delete')}>{working === 'delete' ? <Spinner size={14} /> : <Icon name="trash" size={14} />}</button>
       </>}
     </header>
-    {error ? <div className="work-terminal-panel__error" role="alert"><ErrorText message={error} fallback="未能完成终端操作，请检查当前状态。" /><DismissButton onDismiss={() => setError('')} /></div> : null}
-    {outputError ? <div className="work-terminal-panel__error" role="alert"><ErrorText message={outputError} fallback="暂时无法读取命令日志。" /><button type="button" aria-label="重试读取日志" title="重试" disabled={!enabled || !ready || loading} onClick={() => setRetry(value => value + 1)}><Icon name="refresh" size={14} /></button><DismissButton onDismiss={() => setOutputError('')} disabled={loading} /></div> : null}
-    {job.error && !stopMessage ? <div className="work-terminal-panel__error" role="alert"><ErrorText message={job.error.message || job.error.code} fallback="命令执行失败。" /></div> : stopMessage ? <p className="work-terminal-panel__notice">{stopMessage}</p> : null}
-    {output?.truncated ? <p className="work-terminal-panel__notice">仅显示最近保留的日志，较早内容已截断。</p> : null}
-    {output?.tail && !output.truncated && ((output.entries[0]?.seq ?? 1) > 1 || job.earliestCursor > 0) ? <p className="work-terminal-panel__notice">仅显示最近输出，较早日志仍保留在磁盘。</p> : null}
-    <pre ref={scroller} className="work-terminal-panel__output" aria-label="命令输出" tabIndex={0} onScroll={() => {
+    {error ? <div className="work-terminal-panel__error" role="alert"><ErrorText message={error} fallback={t('terminal.panel.actionFallback')} /><DismissButton onDismiss={() => setError('')} /></div> : null}
+    {outputError ? <div className="work-terminal-panel__error" role="alert"><ErrorText message={outputError} fallback={t('terminal.panel.outputFallback')} /><button type="button" aria-label={t('terminal.panel.retryLogAria')} title={t('terminal.panel.retry')} disabled={!enabled || !ready || loading} onClick={() => setRetry(value => value + 1)}><Icon name="refresh" size={14} /></button><DismissButton onDismiss={() => setOutputError('')} disabled={loading} /></div> : null}
+    {job.error && !stopMessage ? <div className="work-terminal-panel__error" role="alert"><ErrorText message={job.error.message || job.error.code} fallback={t('terminal.panel.commandFailed')} /></div> : stopMessage ? <p className="work-terminal-panel__notice">{stopMessage}</p> : null}
+    {output?.truncated ? <p className="work-terminal-panel__notice">{t('terminal.panel.truncatedNotice')}</p> : null}
+    {output?.tail && !output.truncated && ((output.entries[0]?.seq ?? 1) > 1 || job.earliestCursor > 0) ? <p className="work-terminal-panel__notice">{t('terminal.panel.tailNotice')}</p> : null}
+    <pre ref={scroller} className="work-terminal-panel__output" aria-label={t('terminal.panel.outputAria')} tabIndex={0} onScroll={() => {
       if (!enabled || scrollFrame.current !== null) return
       scrollFrame.current = requestAnimationFrame(() => { scrollFrame.current = null; sampleScroll() })
-    }}>{output?.entries.length ? output.entries.map(entry => <span key={entry.seq} data-output-seq={entry.seq} data-stream={entry.stream}>{entry.text}</span>) : loading && !loaded ? '正在读取日志…' : '暂无输出'}</pre>
+    }}>{output?.entries.length ? output.entries.map(entry => <span key={entry.seq} data-output-seq={entry.seq} data-stream={entry.stream}>{entry.text}</span>) : loading && !loaded ? t('terminal.panel.loadingOutput') : t('terminal.panel.noOutput')}</pre>
     {!following ? <button type="button" className="work-terminal-panel__latest" onClick={() => {
       position.follow = true; setFollowing(true)
       if (scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight
       remember()
-    }}><Icon name="chevron-down" size={13} />回到最新</button> : null}
+    }}><Icon name="chevron-down" size={13} />{t('terminal.panel.scrollLatest')}</button> : null}
   </div>
 }

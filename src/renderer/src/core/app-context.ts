@@ -9,6 +9,7 @@
 import { createContext, useContext } from 'react'
 import type { AppSettings, RemoteAuthCredential } from '@shared/ipc'
 import type { useEngine } from './engine/useEngine'
+import { t } from './i18n'
 
 export interface AppContextValue {
   engine: ReturnType<typeof useEngine>
@@ -32,7 +33,7 @@ export const AppContext = createContext<AppContextValue | null>(null)
 
 export function useApp(): AppContextValue {
   const value = useContext(AppContext)
-  if (!value) throw new Error('useApp 必须在 AppProvider 内使用')
+  if (!value) throw new Error(t('core.appContext.outsideProvider'))
   return value
 }
 

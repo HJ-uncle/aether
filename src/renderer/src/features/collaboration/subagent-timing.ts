@@ -1,3 +1,4 @@
+import { t } from '@renderer/core/i18n'
 import type { ToolActivity } from '@renderer/core/engine/useChat'
 import { formatSessionElapsed } from '../conversation/elapsed'
 
@@ -17,11 +18,11 @@ function validDuration(value: number | undefined): value is number {
 }
 
 export function formatSubagentElapsed(durationMs: number): string {
-  if (durationMs < 1000) return '不足 1 秒'
+  if (durationMs < 1000) return t('collaboration.timing.underOneSecond')
   return formatSessionElapsed(durationMs, true)
 }
 
-function timestamp(value: number | undefined, label: '开始' | '创建', now: number): SessionSubagentTiming['timestamp'] {
+function timestamp(value: number | undefined, kind: 'started' | 'created', now: number): SessionSubagentTiming['timestamp'] {
   if (!validTimestamp(value)) return undefined
   const date = new Date(value), today = new Date(now)
   const pad = (part: number): string => String(part).padStart(2, '0')
@@ -29,8 +30,10 @@ function timestamp(value: number | undefined, label: '开始' | '创建', now: n
   const clock = `${pad(date.getHours())}:${pad(date.getMinutes())}`
   const sameDay = date.toDateString() === today.toDateString()
   const prefix = sameDay ? '' : `${date.getFullYear() === today.getFullYear() ? '' : `${date.getFullYear()}/`}${day} `
-  return { value, dateTime: date.toISOString(), text: `${prefix}${clock} ${label}`,
-    full: `${label}时间 ${date.getFullYear()}/${day} ${clock}:${pad(date.getSeconds())}` }
+  const label = t(kind === 'started' ? 'collaboration.timing.startedLabel' : 'collaboration.timing.createdLabel')
+  const fullDate = `${date.getFullYear()}/${day} ${clock}:${pad(date.getSeconds())}`
+  return { value, dateTime: date.toISOString(), text: t('collaboration.timing.timestamp', { time: `${prefix}${clock}`, label }),
+    full: t(kind === 'started' ? 'collaboration.timing.startedFull' : 'collaboration.timing.createdFull', { date: fullDate }) }
 }
 
 /** Timing belongs to this invocation. Never borrow an older round or count
@@ -43,25 +46,26 @@ export function sessionSubagentTiming(tool: ToolActivity, now = Date.now()): Ses
   const finishedAt = run ? run.finishedAt : reference ? undefined : tool.finishedAt
   const active = !reference && (run ? ['queued', 'running', 'cancelling'].includes(run.status) : ['running', 'waiting'].includes(tool.state))
   let durationMs: number | undefined
-  let durationText = '用时未记录'
+  let durationText = t('collaboration.timing.unrecorded')
   if (run?.status === 'queued' && !validTimestamp(run.startedAt)) {
     durationText = !reference && validTimestamp(createdAt) && validTimestamp(now)
-      ? `排队 ${formatSubagentElapsed(Math.max(0, now - createdAt))}` : '等待开始'
+      ? t('collaboration.timing.queued', { duration: formatSubagentElapsed(Math.max(0, now - createdAt)) })
+      : t('collaboration.timing.waitingToStart')
   } else if (active && !run) {
-    durationText = '准备中'
+    durationText = t('collaboration.timing.preparing')
   } else if (active) {
     if (validTimestamp(startedAt) && validTimestamp(now)) durationMs = Math.max(0, now - startedAt)
-    else durationText = '等待开始'
+    else durationText = t('collaboration.timing.waitingToStart')
   } else if (validDuration(run?.durationMs) && (validTimestamp(startedAt) || run.durationMs > 0)) {
     durationMs = run.durationMs
   } else if (validTimestamp(startedAt) && validTimestamp(finishedAt) && finishedAt >= startedAt) {
     durationMs = finishedAt - startedAt
   } else if (run && !validTimestamp(startedAt) && run.durationMs === 0) {
-    durationText = '未开始'
+    durationText = t('collaboration.timing.notStarted')
   }
-  if (durationMs !== undefined) durationText = `本轮用时 ${formatSubagentElapsed(durationMs)}`
+  if (durationMs !== undefined) durationText = t('collaboration.timing.roundDuration', { duration: formatSubagentElapsed(durationMs) })
   // A parent tool's admission timestamp cannot prove the child began work.
-  const stamp = timestamp(run ? run.startedAt : !reference && !active ? startedAt : undefined, '开始', now)
-    ?? timestamp(createdAt ?? (!reference ? tool.startedAt : undefined), '创建', now)
+  const stamp = timestamp(run ? run.startedAt : !reference && !active ? startedAt : undefined, 'started', now)
+    ?? timestamp(createdAt ?? (!reference ? tool.startedAt : undefined), 'created', now)
   return { durationText, durationMs, timestamp: stamp, summary: [durationText, stamp?.text].filter(Boolean).join(' · ') }
 }

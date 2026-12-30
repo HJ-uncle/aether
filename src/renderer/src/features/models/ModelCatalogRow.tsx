@@ -3,17 +3,24 @@ import { draftModelCredentials, type ModelFormState } from '@renderer/core/engin
 import { refreshCatalogCapabilities, type CapabilityDiscovery, type CatalogCapabilities, type EngineModel } from '@renderer/core/engine/models'
 import { refreshModels } from '@renderer/core/engine/model-store'
 import { assertEngineSource } from '@renderer/core/engine/source'
+import { formatInteger, useT } from '@renderer/core/i18n'
 import { SettingsRow } from '../settings/SettingsGroup'
 
-function describeCatalog(facts?: CatalogCapabilities): string {
-  if (!facts) return '暂无上游声明，自动项按内置规则判断。'
+const CATALOG_CAPS = ['vision', 'thinking', 'toolCalling'] as const
+
+function describeCatalog(t: ReturnType<typeof useT>, facts?: CatalogCapabilities): string {
+  if (!facts) return t('models.catalog.none')
   const items: string[] = []
-  for (const [key, name] of [['vision', '图片'], ['thinking', '思考'], ['toolCalling', '工具']] as const) {
-    if (typeof facts[key] === 'boolean') items.push(`${name}${facts[key] ? '支持' : '不支持'}`)
+  for (const key of CATALOG_CAPS) {
+    if (typeof facts[key] === 'boolean') {
+      items.push(t(facts[key] ? 'models.catalog.capSupported' : 'models.catalog.capUnsupported', {
+        name: t(`models.catalog.cap.${key}`)
+      }))
+    }
   }
-  if (facts.contextWindow) items.push(`上下文 ${facts.contextWindow.toLocaleString('zh-CN')}`)
-  if (facts.maxOutputTokens) items.push(`输出上限 ${facts.maxOutputTokens.toLocaleString('zh-CN')}`)
-  return `上游声明：${items.join(' · ')}。自动项优先采用声明，手动开关不变。`
+  if (facts.contextWindow) items.push(t('models.catalog.contextWindow', { value: formatInteger(facts.contextWindow) }))
+  if (facts.maxOutputTokens) items.push(t('models.catalog.maxOutputTokens', { value: formatInteger(facts.maxOutputTokens) }))
+  return t('models.catalog.summary', { items: items.join(t('models.catalog.listSeparator')) })
 }
 
 function connectionChanged(form: ModelFormState, model: EngineModel): boolean {
@@ -26,10 +33,11 @@ function connectionChanged(form: ModelFormState, model: EngineModel): boolean {
 export function ModelCatalogRow({ model, form, draftSource, saving }: {
   model?: EngineModel; form: ModelFormState; draftSource: number; saving: boolean
 }): JSX.Element {
+  const t = useT()
   const [result, setResult] = useState<CapabilityDiscovery>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  if (!model) return <SettingsRow label="模型能力发现" description="保存时读取当前服务的模型目录，不发送对话。自动项优先使用上游声明；未声明时按内置规则判断。" />
+  if (!model) return <SettingsRow label={t('models.catalog.label')} description={t('models.catalog.newModelDesc')} />
 
   const changed = connectionChanged(form, model)
   const refresh = async (): Promise<void> => {
@@ -42,19 +50,20 @@ export function ModelCatalogRow({ model, form, draftSource, saving }: {
       setResult(next)
       await refreshModels(true)
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '刷新失败，请重试。')
+      setError(cause instanceof Error ? cause.message : t('models.catalog.refreshError'))
     } finally { setBusy(false) }
   }
-  const message = result?.status === 'unavailable' ? '读取失败，保留原有能力。'
-    : result?.status === 'unsupported' ? '当前连接无法读取目录。' : result?.status === 'updated' ? '已刷新。' : ''
+  const message = result?.status === 'unavailable' ? t('models.catalog.status.unavailable')
+    : result?.status === 'unsupported' ? t('models.catalog.status.unsupported')
+      : result?.status === 'updated' ? t('models.catalog.status.updated') : ''
   return (
-    <SettingsRow label="模型能力发现" description={
-      <span role="status">{changed ? '连接信息已变更，请先保存，再重新打开刷新。'
-        : error || message + describeCatalog(result ? result.discoveredCapabilities : model.discoveredCapabilities)}</span>
+    <SettingsRow label={t('models.catalog.label')} description={
+      <span role="status">{changed ? t('models.catalog.connectionChanged')
+        : error || message + describeCatalog(t, result ? result.discoveredCapabilities : model.discoveredCapabilities)}</span>
     }>
       <button type="button" className="btn btn--sm" disabled={saving || busy || changed} onClick={() => void refresh()}
-        title="使用已保存的连接读取模型目录并更新自动项，不发送对话">
-        {busy ? '刷新中…' : '刷新上游能力'}
+        title={t('models.catalog.refreshTitle')}>
+        {busy ? t('models.catalog.refreshing') : t('models.catalog.refreshAction')}
       </button>
     </SettingsRow>
   )

@@ -28,17 +28,17 @@ export function registerContributions(): () => void {
   const disposeGit = registerGitMenuCommands()
   const disposeHelp = registerHelpCommands()
   const disposeCommands = registerCommands([
-    { id: 'aether.engine.start', title: '启动引擎', titleKey: 'cmd.engine.start', category: '引擎', categoryKey: 'cmd.category.engine', when: '!engineBusy',
+    { id: 'aether.engine.start', title: t('cmd.engine.start'), titleKey: 'cmd.engine.start', category: t('cmd.category.engine'), categoryKey: 'cmd.category.engine', when: '!engineBusy',
       run: () => startEngine().then(() => undefined) },
-    { id: 'aether.engine.stop', title: '停止引擎', titleKey: 'cmd.engine.stop', category: '引擎', categoryKey: 'cmd.category.engine', when: 'engineReady',
+    { id: 'aether.engine.stop', title: t('cmd.engine.stop'), titleKey: 'cmd.engine.stop', category: t('cmd.category.engine'), categoryKey: 'cmd.category.engine', when: 'engineReady',
       run: () => stopEngine().then(() => undefined) },
-    { id: 'aether.engine.restart', title: '重启引擎', titleKey: 'cmd.engine.restart', category: '引擎', categoryKey: 'cmd.category.engine', when: '!engineBusy',
+    { id: 'aether.engine.restart', title: t('cmd.engine.restart'), titleKey: 'cmd.engine.restart', category: t('cmd.category.engine'), categoryKey: 'cmd.category.engine', when: '!engineBusy',
       run: () => restartEngine().then(() => undefined) },
-    { id: 'aether.session.importBundle', title: '导入会话包…', titleKey: 'cmd.session.importBundle', category: '会话', categoryKey: 'cmd.category.session', when: 'engineReady',
+    { id: 'aether.session.importBundle', title: t('cmd.session.importBundle'), titleKey: 'cmd.session.importBundle', category: t('cmd.category.session'), categoryKey: 'cmd.category.session', when: 'engineReady',
       run: () => { requestSessionImportDialog() } },
-    { id: 'aether.mesh.open', title: '设备协同与局域网同步…', titleKey: 'cmd.session.meshOpen', category: '会话', categoryKey: 'cmd.category.session', when: 'engineReady',
+    { id: 'aether.mesh.open', title: t('cmd.session.meshOpen'), titleKey: 'cmd.session.meshOpen', category: t('cmd.category.session'), categoryKey: 'cmd.category.session', when: 'engineReady',
       run: () => { requestPeerMeshDrawer() } },
-    { id: 'aether.session.exportBundle', title: '导出当前会话包…', titleKey: 'cmd.session.exportBundle', category: '会话', categoryKey: 'cmd.category.session', when: 'engineReady',
+    { id: 'aether.session.exportBundle', title: t('cmd.session.exportBundle'), titleKey: 'cmd.session.exportBundle', category: t('cmd.category.session'), categoryKey: 'cmd.category.session', when: 'engineReady',
       run: () => {
         const activeId = getSessionState(getEngineStorageKey()).activeTaskId
         if (!activeId) {
@@ -47,17 +47,17 @@ export function registerContributions(): () => void {
         }
         requestSessionExportDialog(activeId)
       } },
-    { id: 'aether.terminal.newLocal', title: '新建终端', titleKey: 'cmd.terminal.newLocal', category: '终端', categoryKey: 'cmd.category.terminal', run: () => requestSessionTerminal('new') },
-    { id: 'aether.panel.terminal', title: '切换终端面板', titleKey: 'cmd.terminal.togglePanel', category: '视图', categoryKey: 'cmd.category.view', run: () => requestSessionTerminal('toggle') },
-    { id: 'aether.view.models', title: '管理模型', titleKey: 'cmd.view.models', category: '视图', categoryKey: 'cmd.category.view', run: () => openAppSettings('models') },
-    { id: 'aether.view.security', title: '安全策略', titleKey: 'cmd.view.security', category: '视图', categoryKey: 'cmd.category.view', run: () => openAppSettings('security') },
-    { id: 'aether.view.appSettings', title: '打开设置', titleKey: 'cmd.view.appSettings', category: '视图', categoryKey: 'cmd.category.view', run: () => openAppSettings() },
-    { id: 'aether.view.codegraph', title: '代码索引', titleKey: 'cmd.view.codegraph', category: '视图', categoryKey: 'cmd.category.view', run: () => openAppSettings('codegraph') },
-    { id: 'aether.preferences.openKeybindings', title: '打开键盘快捷方式', titleKey: 'cmd.preferences.keybindings', category: '首选项', categoryKey: 'cmd.category.preferences',
+    { id: 'aether.terminal.newLocal', title: t('cmd.terminal.newLocal'), titleKey: 'cmd.terminal.newLocal', category: t('cmd.category.terminal'), categoryKey: 'cmd.category.terminal', run: () => requestSessionTerminal('new') },
+    { id: 'aether.panel.terminal', title: t('cmd.terminal.togglePanel'), titleKey: 'cmd.terminal.togglePanel', category: t('cmd.category.view'), categoryKey: 'cmd.category.view', run: () => requestSessionTerminal('toggle') },
+    { id: 'aether.view.models', title: t('cmd.view.models'), titleKey: 'cmd.view.models', category: t('cmd.category.view'), categoryKey: 'cmd.category.view', run: () => openAppSettings('models') },
+    { id: 'aether.view.security', title: t('cmd.view.security'), titleKey: 'cmd.view.security', category: t('cmd.category.view'), categoryKey: 'cmd.category.view', run: () => openAppSettings('security') },
+    { id: 'aether.view.appSettings', title: t('cmd.view.appSettings'), titleKey: 'cmd.view.appSettings', category: t('cmd.category.view'), categoryKey: 'cmd.category.view', run: () => openAppSettings() },
+    { id: 'aether.view.codegraph', title: t('cmd.view.codegraph'), titleKey: 'cmd.view.codegraph', category: t('cmd.category.view'), categoryKey: 'cmd.category.view', run: () => openAppSettings('codegraph') },
+    { id: 'aether.preferences.openKeybindings', title: t('cmd.preferences.keybindings'), titleKey: 'cmd.preferences.keybindings', category: t('cmd.category.preferences'), categoryKey: 'cmd.category.preferences',
       run: () => openAppSettings('keybindings') },
-    { id: 'aether.services.activity', title: '活动与消息', titleKey: 'cmd.services.activity', category: '视图', categoryKey: 'cmd.category.view',
+    { id: 'aether.services.activity', title: t('cmd.services.activity'), titleKey: 'cmd.services.activity', category: t('cmd.category.view'), categoryKey: 'cmd.category.view',
       run: () => { window.dispatchEvent(new CustomEvent('aether:open-service-tray', { detail: { variant: 'activity' } })) } },
-    { id: 'aether.services.history', title: '消息历史', titleKey: 'cmd.services.history', category: '视图', categoryKey: 'cmd.category.view',
+    { id: 'aether.services.history', title: t('cmd.services.history'), titleKey: 'cmd.services.history', category: t('cmd.category.view'), categoryKey: 'cmd.category.view',
       run: () => { window.dispatchEvent(new CustomEvent('aether:open-service-tray', { detail: { variant: 'history' } })) } }
   ])
   const disposeKeybindings = registerKeybindings([

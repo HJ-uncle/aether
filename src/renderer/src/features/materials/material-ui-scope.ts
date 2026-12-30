@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { FinalResult, FinalResultItem } from '@shared/final-result'
-import type { MaterialCard } from '@shared/project-material-contract'
+import { MATERIAL_KINDS, type MaterialCard, type MaterialKind } from '@shared/project-material-contract'
+import { t } from '@renderer/core/i18n'
 import { getEngineSource, getEngineStorageKey, isEngineReady } from '@renderer/core/engine/source'
 import { getSessionState } from '../sessions/state'
 import { isSessionScratchPath, sessionWorkspacePathKey, validSessionWorkspacePath } from '../workspace/workspace-history'
@@ -9,8 +10,19 @@ import { readMaterialTagCatalogue } from './material-tags'
 import type { MaterialTags } from './material-tags-contract'
 
 export interface MaterialTarget { readonly source: number; readonly sessionId: string; readonly root: string | null }
-export const NO_PROJECT = '请先进入活动会话后再打开共享素材库。'
-export const materialError = (error: unknown): string => error instanceof Error ? error.message : '素材暂时不可用，请检查工作区与连接后重试。'
+export const NO_PROJECT = t('materials.scope.noProject')
+export const materialError = (error: unknown): string => error instanceof Error ? error.message : t('materials.scope.unavailable')
+export const MATERIAL_KIND_KEYS = Object.keys(MATERIAL_KINDS) as MaterialKind[]
+export function materialKindLabel(kind: MaterialKind): string {
+  switch (kind) {
+    case 'character': return t('materials.kind.character')
+    case 'scene': return t('materials.kind.scene')
+    case 'object': return t('materials.kind.object')
+    case 'product': return t('materials.kind.product')
+    case 'style': return t('materials.kind.style')
+    case 'other': return t('materials.kind.other')
+  }
+}
 
 /** A home selection or a restored path is not a binding. The store verifies the engine's actual root before we show any cards. */
 export function currentMaterialTarget(source: number, sessionId: string | null | undefined): MaterialTarget | null {
@@ -26,13 +38,13 @@ export const sameMaterialTarget = (a: MaterialTarget | null, b: MaterialTarget |
   a.source === b.source && a.sessionId === b.sessionId &&
   (a.root === null || b.root === null ? a.root === b.root : sessionWorkspacePathKey(a.root) === sessionWorkspacePathKey(b.root)))
 export function assertMaterialTarget(target: MaterialTarget): void {
-  if (!sameMaterialTarget(target, currentMaterialTarget(target.source, target.sessionId))) throw new Error('工作区、会话或连接已变化。请在当前会话重新打开素材库。')
+  if (!sameMaterialTarget(target, currentMaterialTarget(target.source, target.sessionId))) throw new Error(t('materials.scope.contextChanged'))
 }
 export async function verifyMaterialTarget(target: MaterialTarget, scope: MaterialScope): Promise<void> {
   assertMaterialTarget(target)
   if (target.source !== scope.source || target.sessionId !== scope.sessionId ||
     (target.root === null ? !scope.isDefault : scope.isDefault || sessionWorkspacePathKey(scope.root) !== sessionWorkspacePathKey(target.root)))
-    throw new Error('请重新确认当前工作区。')
+    throw new Error(t('materials.scope.reconfirmWorkspace'))
   await assertMaterialScope(scope)
   assertMaterialTarget(target)
 }
@@ -86,7 +98,7 @@ export function useMaterialCatalogue(target: MaterialTarget | null, visible: boo
       const legacy = forMaterialLibrary(shared, 'legacy')
       const [sharedCards, legacyCards] = await Promise.all([listMaterialCards(shared), listMaterialCards(legacy)])
       const sharedTags = await readMaterialTagCatalogue(shared, sharedCards).catch((error: unknown) => {
-        if (active && live.current === target) setLoaded({ target, attempt, tagError: `标签读取失败，不影响素材选图。${materialError(error)}` })
+        if (active && live.current === target) setLoaded({ target, attempt, tagError: t('materials.scope.tagReadFailed', { error: materialError(error) }) })
         return undefined
       })
       assertMaterialTarget(target)

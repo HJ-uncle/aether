@@ -1,3 +1,4 @@
+import { formatInteger, useT } from '@renderer/core/i18n'
 import { ErrorText } from '@renderer/ui/ErrorText'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { DOCUMENT_LIMITS, previewErrorMessage } from './document-kind'
@@ -19,6 +20,7 @@ function ContinuousPage({ html, name, kind, index, scale, height, retained, acti
   searchQuery: string; activeMatchInPage: number
   onSize: (index: number, intrinsicHeight: number) => void
 }): JSX.Element {
+  const t = useT()
   const frame = useRef<HTMLIFrameElement>(null)
   const latest = useRef({ scale, onSize })
   latest.current = { scale, onSize }
@@ -82,11 +84,12 @@ function ContinuousPage({ html, name, kind, index, scale, height, retained, acti
   }, [retained, active, srcDoc, searchQuery, activeMatchInPage])
   return <div className={`document-preview__continuous-page${kind === 'pptx' ? ' document-preview__continuous-page--pptx' : ''}`} data-document-page={index + 1} style={{ height }}>
     {retained ? <iframe ref={frame} className="document-preview__frame" sandbox="allow-same-origin" referrerPolicy="no-referrer" data-document-selection-frame="true"
-      title={`${name} · ${kind === 'docx' ? '预览区段' : '第'} ${index + 1}${kind === 'docx' ? '' : ' 页'}`} srcDoc={srcDoc} /> : null}
+      title={kind === 'docx' ? t('documents.office.docxPageTitle', { name, index: index + 1 }) : t('documents.office.pptxPageTitle', { name, index: index + 1 })} srcDoc={srcDoc} /> : null}
   </div>
 }
 
 export default function OfficeDocumentPreview({ data, kind, name, sessionKey, active = true, onRetry }: { data: ArrayBuffer; kind: 'docx' | 'pptx'; name: string; sessionKey: string; active?: boolean; onRetry?: () => void }): JSX.Element {
+  const t = useT()
   const cacheKey = JSON.stringify([sessionKey, kind])
   const cachedPreview = useMemo(() => getOfficePreview(cacheKey, data), [cacheKey, data])
   const [state, setState] = useState<Partial<CachedOfficePreview> & { error?: string }>(() => cachedPreview ?? {})
@@ -114,7 +117,7 @@ export default function OfficeDocumentPreview({ data, kind, name, sessionKey, ac
   useEffect(() => {
     if (cachedPreview) return
     const controller = new AbortController()
-    const timer = setTimeout(() => { setState({ error: '此文档预览准备超时，请重试预览；若仍失败，请让 Aether 检查文件完整性。' }); controller.abort() }, DOCUMENT_LIMITS.parseTimeoutMs)
+    const timer = setTimeout(() => { setState({ error: t('documents.office.timeout') }); controller.abort() }, DOCUMENT_LIMITS.parseTimeoutMs)
     void (async () => {
       let buffer: ArrayBuffer
       let pages: string[]
@@ -139,7 +142,7 @@ export default function OfficeDocumentPreview({ data, kind, name, sessionKey, ac
       }
       controller.signal.throwIfAborted()
       if (!pages.length || pages.length > DOCUMENT_LIMITS.pages || pages.reduce((sum, html) => sum + html.length, 0) > DOCUMENT_LIMITS.htmlBytes) {
-        throw new Error(`此文档超出预览预算（最多 100 ${kind === 'docx' ? '个预览区段' : '页'}、32 MB HTML）。`)
+        throw new Error(t('documents.office.budgetExceeded', { unit: kind === 'docx' ? t('documents.office.budgetUnitSection') : t('documents.office.budgetUnitPage') }))
       }
       clearTimeout(timer)
       let htmlBytes = 0
@@ -149,7 +152,7 @@ export default function OfficeDocumentPreview({ data, kind, name, sessionKey, ac
         controller.signal.throwIfAborted()
         const safe = passiveDocumentHtml(html)
         htmlBytes += safe.length
-        if (htmlBytes > DOCUMENT_LIMITS.htmlBytes) throw new Error('文档版面过于复杂，超出预览范围。')
+        if (htmlBytes > DOCUMENT_LIMITS.htmlBytes) throw new Error(t('documents.html.tooComplex'))
         sanitized.push(safe)
         if (index === 0) {
           setState(previous => ({ ...previous, pages: [safe] }))
@@ -285,8 +288,8 @@ export default function OfficeDocumentPreview({ data, kind, name, sessionKey, ac
       <PreviewZoom zoom={zoom} onZoom={setZoom} />
     </PreviewToolbar>
     {searchOpen ? <DocumentSearchBar inputRef={searchInputRef} query={searchQuery}
-      placeholder={kind === 'pptx' ? '搜索演示文稿内容…' : '搜索 Word 文档内容…'}
-      ariaLabel={kind === 'pptx' ? '演示文稿搜索' : 'Word 文档搜索'}
+      placeholder={kind === 'pptx' ? t('documents.search.pptxPlaceholder') : t('documents.search.docxPlaceholder')}
+      ariaLabel={kind === 'pptx' ? t('documents.search.pptxAria') : t('documents.search.docxAria')}
       searching={searchResult.searching} matchCount={searchResult.matches.length} activeIndex={safeActiveMatchIndex} truncated={searchResult.truncated}
       onChange={setSearchQuery} onStep={stepSearch} onClose={() => setSearchOpen(false)} /> : null}
     <div className="document-preview__body document-preview__body--continuous" ref={body}
@@ -300,11 +303,11 @@ export default function OfficeDocumentPreview({ data, kind, name, sessionKey, ac
     </div>
     {hasNotes ? <details className="document-preview__notes" open={notesOpen}
       onToggle={event => setNotesOpen(event.currentTarget.open)}>
-      <summary>备注 · 第 {visiblePage} 页</summary>
-      <div key={visiblePage} className="document-preview__notes-content" data-presentation-notes={visiblePage} aria-label={`第 ${visiblePage} 页备注`}>
+      <summary>{t('documents.office.notesSummary', { page: visiblePage })}</summary>
+      <div key={visiblePage} className="document-preview__notes-content" data-presentation-notes={visiblePage} aria-label={t('documents.office.notesAria', { page: visiblePage })}>
         {state.notesError ? <p className="document-preview__notes-limit" role="status"><ErrorText message={state.notesError} /></p>
-          : note?.text || <span className="document-preview__notes-empty">本页暂无备注</span>}
-        {note?.truncated ? <p className="document-preview__notes-limit">备注较长，当前显示前 {note.text.length.toLocaleString()} 个字符。</p> : null}
+          : note?.text || <span className="document-preview__notes-empty">{t('documents.office.notesEmpty')}</span>}
+        {note?.truncated ? <p className="document-preview__notes-limit">{t('documents.office.notesTruncated', { count: formatInteger(note.text.length) })}</p> : null}
       </div>
     </details> : null}
   </>

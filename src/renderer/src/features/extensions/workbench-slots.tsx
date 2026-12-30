@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type JSX, type React
 import { Icon } from '@renderer/ui/icons'
 import { useHoverDetail } from '@renderer/ui/useHoverDetail'
 import { toast } from '@renderer/core/toast'
+import { t, useT } from '@renderer/core/i18n'
 import { getPluginUiDocument } from '@renderer/core/engine/plugins'
 import {
   PLUGIN_FENCE_DOCUMENT_PREFIX,
@@ -48,7 +49,7 @@ function fastHash(text: string): string {
 function withTimeout<T>(promise: Promise<T>, ms: number, signal?: AbortSignal): Promise<T> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) { reject(new DOMException('Aborted', 'AbortError')); return }
-    const timer = window.setTimeout(() => reject(new Error('插件渲染超时')), ms)
+    const timer = window.setTimeout(() => reject(new Error(t('extensions.slots.renderTimeout'))), ms)
     const onAbort = (): void => { window.clearTimeout(timer); reject(new DOMException('Aborted', 'AbortError')) }
     signal?.addEventListener('abort', onAbort, { once: true })
     promise.then(
@@ -135,6 +136,7 @@ export function PluginFenceBlock({
   context,
   renderSource,
 }: PluginFenceBlockProps): JSX.Element {
+  const translate = useT()
   const normalizedLang = lang.trim().toLowerCase()
   const primary = fences[0]
   const candidates = useMemo(() => fences.slice(0, 2), [fences])
@@ -207,7 +209,7 @@ export function PluginFenceBlock({
         const payload = output.result && typeof output.result === 'object' && !Array.isArray(output.result)
           ? output.result as Record<string, unknown>
           : null
-        if (!payload || !payload.fragment) throw new Error('无效围栏片段')
+        if (!payload || !payload.fragment) throw new Error(translate('extensions.slots.invalidFenceFragment'))
         const fragment = parseNativeFragment(payload.fragment)
         const summary = typeof payload.summary === 'string' ? payload.summary.slice(0, 120) : undefined
         const entry: FenceToolCacheEntry = { fragment, summary }
@@ -249,14 +251,14 @@ export function PluginFenceBlock({
   return (
     <div ref={hostRef} className="plugin-fence-slot" data-plugin-fence={activeFence?.identity.pluginId ?? ''}>
       <div className="plugin-fence-slot__bar">
-        <div className="plugin-fence-slot__tabs" role="tablist" aria-label="代码块视图切换">
+        <div className="plugin-fence-slot__tabs" role="tablist" aria-label={translate('extensions.slots.fenceTabsAria')}>
           <button
             type="button"
             role="tab"
             aria-selected={selectedId === '__source__'}
             className={`plugin-fence-slot__tab${selectedId === '__source__' ? ' is-active' : ''}`}
             onClick={() => setSelectedId('__source__')}
-          >源码</button>
+          >{translate('extensions.slots.fenceSource')}</button>
           {candidates.map(item => (
             <button
               key={item.id}
@@ -275,7 +277,7 @@ export function PluginFenceBlock({
       {selectedId === '__source__' || streaming || oversized || failed ? (
         renderSource()
       ) : loading ? (
-        <div className="plugin-fence-slot__loading">正在渲染插件视图…</div>
+        <div className="plugin-fence-slot__loading">{translate('extensions.slots.fenceRendering')}</div>
       ) : canRenderFragment && activeFence ? (
         <NativeFragment
           document={activeFence.renderer === 'native-template' ? templateDoc! : toolResult!.fragment}
@@ -364,6 +366,7 @@ export function PluginToolResultCard({
   context: ExtensionContext
   fallback: ReactNode
 }): JSX.Element {
+  const translate = useT()
   const [showRaw, setShowRaw] = useState(false)
   const [document, setDocument] = useState<NativeFragmentDocument | null>(null)
   const [failed, setFailed] = useState(false)
@@ -394,7 +397,7 @@ export function PluginToolResultCard({
           onClick={() => setShowRaw(prev => !prev)}
         >
           <Icon name={showRaw ? 'puzzle' : 'code'} size={12} />
-          <span>{showRaw ? '插件卡片' : '查看原始 JSON'}</span>
+          <span>{showRaw ? translate('extensions.slots.toolPluginCard') : translate('extensions.slots.toolViewRawJson')}</span>
         </button>
       </div>
       {showRaw || !document ? (
@@ -515,6 +518,7 @@ export function useDiffAnnotationsController({
   lines: readonly DiffAnnotationLine[]
   context: ExtensionContext
 }) {
+  const translate = useT()
   const matchingToolProviders = useMemo(
     () => contributions.filter(item => Boolean(item.tool) && matchDiffFilePatterns(filePath, item.filePatterns)),
     [contributions, filePath],
@@ -575,7 +579,7 @@ export function useDiffAnnotationsController({
         } catch (error) {
           // on-open silently skips unauthorized/failed checks so Diff browsing is never interrupted.
           if (mode === 'manual' && !controller.signal.aborted) {
-            toast.error(`插件「${item.title}」检查失败：${error instanceof Error ? error.message : String(error)}`)
+            toast.error(translate('extensions.slots.diffCheckFailed', { title: item.title, message: error instanceof Error ? error.message : String(error) }))
           }
         }
       }))
@@ -628,6 +632,7 @@ export function DiffLineAnnotationPill({
   items: readonly DiffAnnotationItem[]
   context: ExtensionContext
 }): JSX.Element | null {
+  const translate = useT()
   const highest = useMemo(() => {
     let best = items[0]
     for (const item of items) if (SEVERITY_RANK[item.severity] > SEVERITY_RANK[best.severity]) best = item
@@ -659,7 +664,7 @@ export function DiffLineAnnotationPill({
             <p>{item.message}</p>
             {item.command ? (
               <button type="button" className="btn btn--sm btn--ghost" onClick={() => triggerCommand(item)}>
-                执行快捷修复
+                {translate('extensions.slots.diffQuickFix')}
               </button>
             ) : null}
           </div>

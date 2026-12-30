@@ -1,3 +1,4 @@
+import { t } from '@renderer/core/i18n'
 import { registerCommands } from '@renderer/core/platform/commands'
 import { registerKeybindings } from '@renderer/core/platform/keybindings'
 import { registerSettings } from '../settings/settings-registry'
@@ -11,28 +12,36 @@ export function registerBrowserContribution(): () => void {
   const commands = registerCommands([
     {
       id: 'aether.browser.open',
-      title: '打开内置浏览器',
-      category: '浏览器',
+      title: t('browser.commands.open'),
+      titleKey: 'browser.commands.open',
+      category: t('browser.common.category'),
+      categoryKey: 'browser.common.category',
       run: () => openBrowser()
     },
     {
       id: 'aether.browser.openToSide',
-      title: '在右侧打开浏览器',
-      category: '浏览器',
+      title: t('browser.commands.openToSide'),
+      titleKey: 'browser.commands.openToSide',
+      category: t('browser.common.category'),
+      categoryKey: 'browser.common.category',
       run: async () => {
         await openBrowser()
       }
     },
     {
       id: 'aether.browser.settings',
-      title: '打开浏览器设置',
-      category: '浏览器',
+      title: t('browser.commands.settings'),
+      titleKey: 'browser.commands.settings',
+      category: t('browser.common.category'),
+      categoryKey: 'browser.common.category',
       run: () => openAppSettings('browser')
     },
     {
       id: 'aether.browser.newTab',
-      title: '新建网页标签',
-      category: '浏览器',
+      title: t('browser.commands.newTab'),
+      titleKey: 'browser.commands.newTab',
+      category: t('browser.common.category'),
+      categoryKey: 'browser.common.category',
       run: () => {
         browserAction(() => createBrowserTab())
       }
@@ -42,82 +51,109 @@ export function registerBrowserContribution(): () => void {
   const settings = registerSettings([
     {
       key: 'browser.homeUrl',
-      label: '浏览器默认地址',
-      description: '新建网页标签的默认地址，可填写项目开发服务地址。',
+      get label() { return t('browser.settings.registry.homeUrl.label') },
+      labelKey: 'browser.settings.registry.homeUrl.label',
+      get description() { return t('browser.settings.registry.homeUrl.description') },
+      descriptionKey: 'browser.settings.registry.homeUrl.description',
       section: 'browser',
-      category: '功能 / 浏览器',
+      get category() { return t('browser.settings.registry.category') },
+      categoryKey: 'browser.settings.registry.category',
       scope: 'user',
       keywords: ['browser', '网页', '网址', 'localhost', '浏览器']
     },
     {
       key: 'browser.zoomFactor',
-      label: '默认网页缩放',
-      description: '设置新建网页的显示缩放比例。',
+      get label() { return t('browser.settings.registry.zoomFactor.label') },
+      labelKey: 'browser.settings.registry.zoomFactor.label',
+      get description() { return t('browser.settings.registry.zoomFactor.description') },
+      descriptionKey: 'browser.settings.registry.zoomFactor.description',
       section: 'browser',
-      category: '功能 / 浏览器',
+      get category() { return t('browser.settings.registry.category') },
+      categoryKey: 'browser.settings.registry.category',
       scope: 'user',
       keywords: ['browser', 'zoom', '网页', '缩放']
     },
     {
       key: 'browser.defaultViewport',
-      label: '默认浏览器视口',
-      description: '选择桌面、手机或自适应网页视口。',
+      get label() { return t('browser.settings.registry.defaultViewport.label') },
+      labelKey: 'browser.settings.registry.defaultViewport.label',
+      get description() { return t('browser.settings.registry.defaultViewport.description') },
+      descriptionKey: 'browser.settings.registry.defaultViewport.description',
       section: 'browser',
-      category: '功能 / 浏览器',
+      get category() { return t('browser.settings.registry.category') },
+      categoryKey: 'browser.settings.registry.category',
       scope: 'user',
       keywords: ['browser', 'viewport', '手机', '桌面', '响应式']
     },
     {
       key: 'browser.persistSession',
-      label: '保存网页登录状态',
-      description: '保留浏览器的 Cookie、登录和站点存储。',
+      get label() { return t('browser.settings.registry.persistSession.label') },
+      labelKey: 'browser.settings.registry.persistSession.label',
+      get description() { return t('browser.settings.registry.persistSession.description') },
+      descriptionKey: 'browser.settings.registry.persistSession.description',
       section: 'browser',
-      category: '功能 / 浏览器',
+      get category() { return t('browser.settings.registry.category') },
+      categoryKey: 'browser.settings.registry.category',
       scope: 'user',
       keywords: ['cookie', '登录', '会话', '缓存']
     },
     {
       key: 'browser.aiEnabled',
-      label: '允许 AI 使用内置浏览器',
-      description: '让当前对话的 AI 读取与操作内置网页。',
+      get label() { return t('browser.settings.registry.aiEnabled.label') },
+      labelKey: 'browser.settings.registry.aiEnabled.label',
+      get description() { return t('browser.settings.registry.aiEnabled.description') },
+      descriptionKey: 'browser.settings.registry.aiEnabled.description',
       section: 'browser',
-      category: '功能 / 浏览器',
+      get category() { return t('browser.settings.registry.category') },
+      categoryKey: 'browser.settings.registry.category',
       scope: 'user',
       keywords: ['ai', '测试', 'browser', '浏览器']
     },
     {
       key: 'browser.connectionMode',
-      label: '连接模式与外部登录态',
-      description: '选择内置浏览器、独立持久化外部 Chrome/Edge 登录目录或外部 CDP 回环地址。',
+      get label() { return t('browser.settings.registry.connectionMode.label') },
+      labelKey: 'browser.settings.registry.connectionMode.label',
+      get description() { return t('browser.settings.registry.connectionMode.description') },
+      descriptionKey: 'browser.settings.registry.connectionMode.description',
       section: 'browser',
-      category: '功能 / 浏览器',
+      get category() { return t('browser.settings.registry.category') },
+      categoryKey: 'browser.settings.registry.category',
       scope: 'user',
       keywords: ['chrome', 'edge', 'cdp', '外部浏览器', '登录态', '连接模式', 'persistent-profile', 'external']
     },
     {
       key: 'browser.externalChannel',
-      label: '外部浏览器通道',
-      description: '选择自动探测、Google Chrome 或 Microsoft Edge。',
+      get label() { return t('browser.settings.registry.externalChannel.label') },
+      labelKey: 'browser.settings.registry.externalChannel.label',
+      get description() { return t('browser.settings.registry.externalChannel.description') },
+      descriptionKey: 'browser.settings.registry.externalChannel.description',
       section: 'browser',
-      category: '功能 / 浏览器',
+      get category() { return t('browser.settings.registry.category') },
+      categoryKey: 'browser.settings.registry.category',
       scope: 'user',
       keywords: ['chrome', 'edge', 'msedge', '浏览器通道', '外部浏览器']
     },
     {
       key: 'browser.cdpUrl',
-      label: '外部 CDP 回环地址',
-      description: '高级模式下连接本机回环远程调试端口（仅允许 127.0.0.1 / localhost / [::1]）。',
+      get label() { return t('browser.settings.registry.cdpUrl.label') },
+      labelKey: 'browser.settings.registry.cdpUrl.label',
+      get description() { return t('browser.settings.registry.cdpUrl.description') },
+      descriptionKey: 'browser.settings.registry.cdpUrl.description',
       section: 'browser',
-      category: '功能 / 浏览器',
+      get category() { return t('browser.settings.registry.category') },
+      categoryKey: 'browser.settings.registry.category',
       scope: 'user',
       keywords: ['cdp', '9222', '127.0.0.1', 'chrome 136', '远程调试', '启动命令']
     },
     {
       key: 'browser.externalAutoAttachExistingTabs',
-      label: '允许接管外部已有网页标签',
-      description: '默认关闭，仅操作 Aether 新建的标签页；开启后允许访问外部浏览器中已打开的 HTTP/HTTPS 网页。',
+      get label() { return t('browser.settings.registry.externalAutoAttachExistingTabs.label') },
+      labelKey: 'browser.settings.registry.externalAutoAttachExistingTabs.label',
+      get description() { return t('browser.settings.registry.externalAutoAttachExistingTabs.description') },
+      descriptionKey: 'browser.settings.registry.externalAutoAttachExistingTabs.description',
       section: 'browser',
-      category: '功能 / 浏览器',
+      get category() { return t('browser.settings.registry.category') },
+      categoryKey: 'browser.settings.registry.category',
       scope: 'user',
       keywords: ['标签', '隐私', '接管', '已有标签', '外部浏览器']
     }

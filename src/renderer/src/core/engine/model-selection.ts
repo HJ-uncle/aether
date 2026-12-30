@@ -3,6 +3,7 @@ import { IMAGE_ENGINE_UPDATE_REQUIRED, directMediaSlotOf, modelKindOf, requiresI
 import { matchCatalogConnection, selectionValue } from '../../../../shared/model-catalog-identity'
 import type { QueueModelSelection } from '../../../../shared/next-turn-queue'
 import type { EngineModel } from './models'
+import { t } from '../i18n'
 
 export interface ModelCatalog {
   models: readonly EngineModel[]
@@ -74,16 +75,16 @@ export function queueModelSelection({ model, modelRef, requiredModelKind, requir
 }
 
 const modelSelectionErrors = {
-  missing: '当前模型不可用。请在输入框旁重新选择模型，草稿已保留。',
-  loading: '模型列表尚未就绪，请稍后重试。草稿已保留。',
-  selection: '仅凭模型名称无法确认使用哪个连接，请在输入框旁重新选择模型。草稿已保留。',
-  credential: '此模型的密钥需要更新。请在模型设置中更新密钥，或选择其他模型。草稿已保留。',
+  get missing() { return t('core.modelSelection.missing') },
+  get loading() { return t('core.modelSelection.loading') },
+  get selection() { return t('core.modelSelection.selection') },
+  get credential() { return t('core.modelSelection.credential') },
   'image-engine': IMAGE_ENGINE_UPDATE_REQUIRED,
-  'image-changed': '原先选择的连接已不再用于出图，请重新选择图像模型。草稿已保留。',
-  'host-changed': '出图接口或调用模型已变更，请重新选择图像模型。草稿已保留。',
-  'media-not-chat': '视频或音频生成模型不能用于普通对话，请在画布媒体节点中使用或切换对话模型。草稿已保留。',
+  get 'image-changed'() { return t('core.modelSelection.imageChanged') },
+  get 'host-changed'() { return t('core.modelSelection.hostChanged') },
+  get 'media-not-chat'() { return t('core.modelSelection.mediaNotChat') },
   'direct-media-engine': DIRECT_MEDIA_UNAVAILABLE,
-  'direct-media-operation': '此连接不支持直接媒体生成。文生视频、文本配音和文生音乐以外的模型仍只能通过对话委派使用。草稿已保留。'
+  get 'direct-media-operation'() { return t('core.modelSelection.directMediaOperation') }
 }
 
 export class UnavailableSessionModelError extends Error {

@@ -34,6 +34,52 @@ import zhCNInteractions from './messages/zh-CN/interactions.json'
 import enUSInteractions from './messages/en-US/interactions.json'
 import zhCNConversation from './messages/zh-CN/conversation.json'
 import enUSConversation from './messages/en-US/conversation.json'
+import zhCNWorkspace from './messages/zh-CN/workspace.json'
+import enUSWorkspace from './messages/en-US/workspace.json'
+import zhCNArtifacts from './messages/zh-CN/artifacts.json'
+import enUSArtifacts from './messages/en-US/artifacts.json'
+import zhCNProjects from './messages/zh-CN/projects.json'
+import enUSProjects from './messages/en-US/projects.json'
+import zhCNGit from './messages/zh-CN/git.json'
+import enUSGit from './messages/en-US/git.json'
+import zhCNModels from './messages/zh-CN/models.json'
+import enUSModels from './messages/en-US/models.json'
+import zhCNPlugins from './messages/zh-CN/plugins.json'
+import enUSPlugins from './messages/en-US/plugins.json'
+import zhCNBrowser from './messages/zh-CN/browser.json'
+import enUSBrowser from './messages/en-US/browser.json'
+import zhCNAutomations from './messages/zh-CN/automations.json'
+import enUSAutomations from './messages/en-US/automations.json'
+import zhCNCanvas from './messages/zh-CN/canvas.json'
+import enUSCanvas from './messages/en-US/canvas.json'
+import zhCNAccount from './messages/zh-CN/account.json'
+import enUSAccount from './messages/en-US/account.json'
+import zhCNMonitoring from './messages/zh-CN/monitoring.json'
+import enUSMonitoring from './messages/en-US/monitoring.json'
+import zhCNDocuments from './messages/zh-CN/documents.json'
+import enUSDocuments from './messages/en-US/documents.json'
+import zhCNMaterials from './messages/zh-CN/materials.json'
+import enUSMaterials from './messages/en-US/materials.json'
+import zhCNAgents from './messages/zh-CN/agents.json'
+import enUSAgents from './messages/en-US/agents.json'
+import zhCNCollaboration from './messages/zh-CN/collaboration.json'
+import enUSCollaboration from './messages/en-US/collaboration.json'
+import zhCNExtensions from './messages/zh-CN/extensions.json'
+import enUSExtensions from './messages/en-US/extensions.json'
+import zhCNMesh from './messages/zh-CN/mesh.json'
+import enUSMesh from './messages/en-US/mesh.json'
+import zhCNTerminal from './messages/zh-CN/terminal.json'
+import enUSTerminal from './messages/en-US/terminal.json'
+import zhCNSecurity from './messages/zh-CN/security.json'
+import enUSSecurity from './messages/en-US/security.json'
+import zhCNSearch from './messages/zh-CN/search.json'
+import enUSSearch from './messages/en-US/search.json'
+import zhCNNotes from './messages/zh-CN/notes.json'
+import enUSNotes from './messages/en-US/notes.json'
+import zhCNEditor from './messages/zh-CN/editor.json'
+import enUSEditor from './messages/en-US/editor.json'
+import zhCNCore from './messages/zh-CN/core.json'
+import enUSCore from './messages/en-US/core.json'
 
 export type CoreMessages =
   typeof zhCNCommon &
@@ -42,7 +88,30 @@ export type CoreMessages =
   typeof zhCNSessions &
   typeof zhCNComposer &
   typeof zhCNInteractions &
-  typeof zhCNConversation
+  typeof zhCNConversation &
+  typeof zhCNWorkspace &
+  typeof zhCNArtifacts &
+  typeof zhCNProjects &
+  typeof zhCNGit &
+  typeof zhCNModels &
+  typeof zhCNPlugins &
+  typeof zhCNBrowser &
+  typeof zhCNAutomations &
+  typeof zhCNCanvas &
+  typeof zhCNAccount &
+  typeof zhCNMonitoring &
+  typeof zhCNDocuments &
+  typeof zhCNMaterials &
+  typeof zhCNAgents &
+  typeof zhCNCollaboration &
+  typeof zhCNExtensions &
+  typeof zhCNMesh &
+  typeof zhCNTerminal &
+  typeof zhCNSecurity &
+  typeof zhCNSearch &
+  typeof zhCNNotes &
+  typeof zhCNEditor &
+  typeof zhCNCore
 export type CoreMessageKey = keyof CoreMessages & string
 
 const PSEUDO_STORAGE_KEY = 'aether.dev.pseudoLocale'
@@ -55,7 +124,30 @@ const mutableCatalogs: Record<SupportedLocale, Record<string, string>> = {
     ...zhCNSessions,
     ...zhCNComposer,
     ...zhCNInteractions,
-    ...zhCNConversation
+    ...zhCNConversation,
+    ...zhCNWorkspace,
+    ...zhCNArtifacts,
+    ...zhCNProjects,
+    ...zhCNGit,
+    ...zhCNModels,
+    ...zhCNPlugins,
+    ...zhCNBrowser,
+    ...zhCNAutomations,
+    ...zhCNCanvas,
+    ...zhCNAccount,
+    ...zhCNMonitoring,
+    ...zhCNDocuments,
+    ...zhCNMaterials,
+    ...zhCNAgents,
+    ...zhCNCollaboration,
+    ...zhCNExtensions,
+    ...zhCNMesh,
+    ...zhCNTerminal,
+    ...zhCNSecurity,
+    ...zhCNSearch,
+    ...zhCNNotes,
+    ...zhCNEditor,
+    ...zhCNCore
   },
   'zh-TW': { ...zhTWCommon, ...zhTWSettings },
   'en-US': {
@@ -65,7 +157,30 @@ const mutableCatalogs: Record<SupportedLocale, Record<string, string>> = {
     ...enUSSessions,
     ...enUSComposer,
     ...enUSInteractions,
-    ...enUSConversation
+    ...enUSConversation,
+    ...enUSWorkspace,
+    ...enUSArtifacts,
+    ...enUSProjects,
+    ...enUSGit,
+    ...enUSModels,
+    ...enUSPlugins,
+    ...enUSBrowser,
+    ...enUSAutomations,
+    ...enUSCanvas,
+    ...enUSAccount,
+    ...enUSMonitoring,
+    ...enUSDocuments,
+    ...enUSMaterials,
+    ...enUSAgents,
+    ...enUSCollaboration,
+    ...enUSExtensions,
+    ...enUSMesh,
+    ...enUSTerminal,
+    ...enUSSecurity,
+    ...enUSSearch,
+    ...enUSNotes,
+    ...enUSEditor,
+    ...enUSCore
   }
 }
 
@@ -76,7 +191,30 @@ const loadedNamespaces = new Set<string>([
   'sessions',
   'composer',
   'interactions',
-  'conversation'
+  'conversation',
+  'workspace',
+  'artifacts',
+  'projects',
+  'git',
+  'models',
+  'plugins',
+  'browser',
+  'automations',
+  'canvas',
+  'account',
+  'monitoring',
+  'documents',
+  'materials',
+  'agents',
+  'collaboration',
+  'extensions',
+  'mesh',
+  'terminal',
+  'security',
+  'search',
+  'notes',
+  'editor',
+  'core'
 ])
 const namespaceLoaders = new Map<string, (locale: SupportedLocale) => Promise<MessageDictionary>>()
 const listeners = new Set<() => void>()

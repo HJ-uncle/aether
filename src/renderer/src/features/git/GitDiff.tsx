@@ -21,6 +21,7 @@ import { Spinner } from '@renderer/ui/ui-primitives'
 import { toast } from '@renderer/core/toast'
 import { useExtensionContext, useExtensionDiffAnnotations } from '@renderer/features/extensions'
 import { useDiffAnnotationsController, type DiffAnnotationLine } from '@renderer/features/extensions/workbench-slots'
+import { useT } from '@renderer/core/i18n'
 
 /** Snapshot models stay outside the shared editor registry and workspace resolver. */
 export function GitDiff({
@@ -46,6 +47,7 @@ export function GitDiff({
   onClose: () => void
   onOpenFile?: (path: string) => void
 }): JSX.Element {
+  const t = useT()
   const container = useRef<HTMLDivElement>(null)
   const editor = useRef<monaco.editor.IStandaloneDiffEditor | null>(null)
   const models = useRef<{ original: monaco.editor.ITextModel; modified: monaco.editor.ITextModel } | null>(null)
@@ -83,7 +85,7 @@ export function GitDiff({
         }
         if (commit) return loadGitCommitDiff(client, commit.hash, commit.file)
         const result = await client.gitDiff(path, staged)
-        if (!result.success || !result.diff) throw new Error(result.error || '无法读取文件差异')
+        if (!result.success || !result.diff) throw new Error(result.error || t('git.diff.loadFailed'))
         return result.diff
       })
       .then((result) => {
@@ -262,10 +264,10 @@ export function GitDiff({
     }
     if (sendNow) {
       const formatted = formatReviewCommentsForAi([item], { baseRef: branchCompare?.baseRef })
-      if (dispatchComposerQuote(formatted)) toast.success('已发送到对话输入框')
+      if (dispatchComposerQuote(formatted)) toast.success(t('git.diff.sentToComposer'))
     } else {
       onAddComment?.(item)
-      toast.success('已加入审阅清单')
+      toast.success(t('git.diff.addedToReview'))
     }
     setDraftComment(null)
   }
@@ -277,7 +279,7 @@ export function GitDiff({
     target?.focus()
   }
   return (
-    <section className="work-git-diff" aria-label="任务文件差异">
+    <section className="work-git-diff" aria-label={t('git.diff.regionAria')}>
       <header className="work-git-diff__header">
         <div className="work-git-diff__identity">
           <strong title={path}>{path}</strong>
@@ -285,10 +287,10 @@ export function GitDiff({
             {branchCompare
               ? `${branchCompare.baseRef} ↔ HEAD`
               : commit
-                ? `父提交 ↔ ${commit.hash.slice(0, 8)}`
+                ? t('git.diff.parentToCommit', { hash: commit.hash.slice(0, 8) })
                 : staged
-                  ? 'HEAD ↔ 暂存区'
-                  : '暂存区 ↔ 工作区'}
+                  ? t('git.diff.headToStaged')
+                  : t('git.diff.stagedToWorktree')}
           </span>
         </div>
         <div className="work-git-diff__actions">
@@ -297,22 +299,22 @@ export function GitDiff({
               {hasPluginDiffTools ? (
                 <button
                   type="button"
-                  title="运行已安装插件对当前文件差异进行行级检查"
+                  title={t('git.diff.pluginCheckTitle')}
                   disabled={pluginDiffRunning}
                   onClick={runPluginDiffCheck}
                 >
                   <Icon name="puzzle" size={13} />
-                  {pluginDiffRunning ? '检查中…' : '插件检查'}
+                  {pluginDiffRunning ? t('git.diff.pluginChecking') : t('git.diff.pluginCheck')}
                 </button>
               ) : null}
               <button
                 type="button"
                 className="work-git-diff__comment-btn"
-                title="对当前选中行或光标所在行添加审阅意见"
+                title={t('git.diff.commentCurrentLineTitle')}
                 onClick={openInlineComment}
               >
                 <Icon name="chat" size={13} />
-                评论当前行
+                {t('git.diff.commentCurrentLine')}
               </button>
             </>
           ) : null}
@@ -321,60 +323,60 @@ export function GitDiff({
             aria-pressed={sideBySide}
             onClick={() => setSideBySide((value) => !value)}
           >
-            {sideBySide ? '行内比较' : '并排比较'}
+            {sideBySide ? t('git.diff.inlineView') : t('git.diff.sideBySideView')}
           </button>
           <button
             type="button"
-            title="上一处差异"
-            aria-label="上一处差异"
+            title={t('git.diff.prevDiff')}
+            aria-label={t('git.diff.prevDiff')}
             onClick={() => editor.current?.goToDiff('previous')}
           >
             <Icon name="chevron-up" size={14} />
           </button>
           <button
             type="button"
-            title="下一处差异"
-            aria-label="下一处差异"
+            title={t('git.diff.nextDiff')}
+            aria-label={t('git.diff.nextDiff')}
             onClick={() => editor.current?.goToDiff('next')}
           >
             <Icon name="chevron-down" size={14} />
           </button>
           <button
             type="button"
-            title="刷新差异"
-            aria-label="刷新差异"
+            title={t('git.diff.refreshDiff')}
+            aria-label={t('git.diff.refreshDiff')}
             onClick={() => setRevision((value) => value + 1)}
           >
             <Icon name="refresh" size={14} />
           </button>
           {onOpenFile && diff?.changeType !== 'deleted' ? (
             <button type="button" onClick={() => onOpenFile(path)}>
-              打开文件
+              {t('git.diff.openFile')}
             </button>
           ) : null}
-          <button type="button" title="关闭差异" aria-label="关闭差异" onClick={onClose}>
+          <button type="button" title={t('git.diff.closeDiff')} aria-label={t('git.diff.closeDiff')} onClick={onClose}>
             <Icon name="close" size={14} />
           </button>
         </div>
       </header>
       {draftComment ? (
-        <div className="work-git-diff__review-composer" aria-label="添加行内审阅意见">
+        <div className="work-git-diff__review-composer" aria-label={t('git.diff.addInlineCommentAria')}>
           <div className="work-git-diff__review-meta">
             <span>
               {draftComment.endLine > draftComment.startLine
                 ? `L${draftComment.startLine}-L${draftComment.endLine}`
                 : `L${draftComment.startLine}`}
-              {draftComment.side === 'original' ? ' · 变更前' : ''}
+              {draftComment.side === 'original' ? t('git.diff.originalSideSuffix') : ''}
             </span>
             <button type="button" onClick={() => setDraftComment(null)}>
-              取消
+              {t('git.common.cancel')}
             </button>
           </div>
           <textarea
             className="work-git-diff__review-input"
             rows={2}
             autoFocus
-            placeholder="写下这条代码审阅意见（Ctrl+Enter 立即发给 AI）…"
+            placeholder={t('git.diff.commentPlaceholder')}
             value={draftComment.body}
             onChange={(event) =>
               setDraftComment((prev) => (prev ? { ...prev, body: event.target.value } : null))
@@ -395,7 +397,7 @@ export function GitDiff({
                 disabled={!draftComment.body.trim()}
                 onClick={() => commitDraftComment(false)}
               >
-                加入审阅清单
+                {t('git.diff.addToReview')}
               </button>
             ) : null}
             <button
@@ -404,13 +406,13 @@ export function GitDiff({
               disabled={!draftComment.body.trim()}
               onClick={() => commitDraftComment(true)}
             >
-              发给 AI
+              {t('git.diff.sendToAi')}
             </button>
           </div>
         </div>
       ) : null}
       {fileComments.length > 0 ? (
-        <div className="work-git-diff__comments" aria-label="本文件已记审阅意见">
+        <div className="work-git-diff__comments" aria-label={t('git.diff.fileCommentsAria')}>
           {fileComments.map((item) => (
             <div key={item.id} className="work-git-diff__comment-item">
               <button
@@ -428,7 +430,7 @@ export function GitDiff({
               {onRemoveComment ? (
                 <button
                   type="button"
-                  aria-label="删除此条审阅意见"
+                  aria-label={t('git.diff.deleteCommentAria')}
                   onClick={() => onRemoveComment(item.id)}
                 >
                   <Icon name="close" size={12} />
@@ -441,7 +443,7 @@ export function GitDiff({
       {loading ? (
         <p className="work-git-diff__notice">
           <Spinner size={14} />
-          正在加载差异…
+          {t('git.diff.loading')}
         </p>
       ) : null}
       {error ? (
@@ -449,7 +451,7 @@ export function GitDiff({
           {error}
         </p>
       ) : null}
-      {diff?.binary ? <p className="work-git-diff__notice">二进制文件无法显示文本差异。</p> : null}
+      {diff?.binary ? <p className="work-git-diff__notice">{t('git.diff.binaryNotice')}</p> : null}
       <div ref={container} className="work-git-diff__editor" />
     </section>
   )

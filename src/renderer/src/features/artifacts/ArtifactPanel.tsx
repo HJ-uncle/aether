@@ -10,6 +10,7 @@ import { Spinner } from '@renderer/ui/ui-primitives'
 import { ActionMenu, type ActionMenuItem } from '@renderer/ui/ActionMenu'
 import { useExtensionMenuItems } from '../extensions'
 import { toast } from '@renderer/core/toast'
+import { useT } from '@renderer/core/i18n'
 import { getEngineSource, isEngineReady, isRemoteEngine, subscribeEngineSource } from '@renderer/core/engine/source'
 import { getChange } from '@renderer/core/engine/client'
 import { resolveChangeContent } from './deferred-change'
@@ -151,7 +152,7 @@ function ArtifactContent({
   pickedFileToken,
   onAddToConversation,
   onOpenFile,
-  openFileLabel = '在新标签页打开',
+  openFileLabel,
   onShowHistory,
   inResourceTab = false,
   showGitChanges = inResourceTab,
@@ -161,6 +162,8 @@ function ArtifactContent({
   externalPath,
   epoch
 }: ArtifactPanelProps & { epoch: number }): JSX.Element {
+  const t = useT()
+  const resolvedOpenFileLabel = openFileLabel ?? t('artifacts.panel.openInNewTab')
   const [fallbackPickedToken, setFallbackPickedToken] = useState<string | null>(null)
   const fallbackPickedTokenRef = useRef<string | null>(null)
   const [boundaryActionError, setBoundaryActionError] = useState('')
@@ -178,7 +181,7 @@ function ArtifactContent({
   // or refreshes update CodePreview in place without destroying Monaco or jumping.
   const canRetainPreview = Boolean(read.value && read.value.coverage !== 'unavailable')
   const value = artifact && !artifact.path
-    ? { content: null, coverage: 'unavailable' as const, notice: '该成果没有有效的文件路径，无法读取。' }
+    ? { content: null, coverage: 'unavailable' as const, notice: t('artifacts.panel.invalidPath') }
     : read.receipt === readKey || canRetainPreview ? read.value : null
   const content = value?.content ?? null
   const loading = Boolean(artifact && !value)
@@ -252,7 +255,7 @@ function ArtifactContent({
           if (!active) throw reason
         }
       }
-      throw last ?? new Error('读取文件失败')
+      throw last ?? new Error(t('artifacts.panel.readFailed'))
     }
     const cacheKey = fileTarget ? JSON.stringify(['workspace-file', fileTarget.key, artifact.path])
       : JSON.stringify([epoch, sessionId, workspaceRoot, externalPath, externalFile?.name, externalFile?.size, externalFile?.lastModified, artifact.id, artifact.path, artifact.content])
@@ -272,7 +275,7 @@ function ArtifactContent({
           return await readArtifactFile(candidate, sessionId, workspaceRoot)
         } catch (error) { last = error }
       }
-      throw last ?? new Error('文件不在当前工作区。请使用“打开文件”或将文件拖到资源栏。')
+      throw last ?? new Error(t('artifacts.panel.outsideWorkspaceHint'))
     }
     const reading = effectivePickedToken ? load() : readSessionFileCached(cacheKey, fileTarget ? load : () => readWithRetry(load), refresh)
     void reading.then((result) => {
@@ -286,7 +289,7 @@ function ArtifactContent({
             const detail = await resolveChangeContent(sessionId, artifact.deferredReceipt, getChange)
             receipt = detail.newContent
           } catch {
-            reason = new Error('当前文件与历史写入回执均读取失败，请刷新重试。')
+            reason = new Error(t('artifacts.panel.readAndReceiptFailed'))
           }
         }
         if (active && epoch === getEngineSource()) setRead({ receipt: readKey, value: sessionArtifactReadFailure(receipt, reason) })
@@ -335,7 +338,7 @@ function ArtifactContent({
   const addCodeReference = useCallback((reference?: Mention): void => {
     const current = codeCallbacksRef.current
     if (!current.active || !current.artifact || current.epoch !== getEngineSource()) return
-    const suffix = current.coverage === 'receipt' ? '（历史回执）' : current.coverage === 'partial' ? '（预览片段）' : ''
+    const suffix = current.coverage === 'receipt' ? t('artifacts.panel.receiptSuffix') : current.coverage === 'partial' ? t('artifacts.panel.partialSuffix') : ''
     const quoted = reference && suffix ? { ...reference, displayText: `${reference.displayText}${suffix}` } : reference
     current.onAddToConversation?.({ ...current.artifact, content: null }, reference?.content, reference ? current.coverage : undefined, quoted)
   }, [])
@@ -346,7 +349,7 @@ function ArtifactContent({
     if (current.sessionId && current.workspaceRoot && paths.contains(current.workspaceRoot, targetPath)) {
       const target = current.fileTarget ?? await captureSessionFileTarget(current.sessionId, current.workspaceRoot)
       if (!paths.contains(target.root, targetPath)) {
-        if (isRemoteEngine() || target.expectedEngine?.mode === 'remote') throw new Error('文件不在当前工作区内，无法保存')
+        if (isRemoteEngine() || target.expectedEngine?.mode === 'remote') throw new Error(t('artifacts.panel.saveOutsideWorkspace'))
         await writeExternalFile(targetPath, nextContent)
       } else {
         await writeFile(targetPath, nextContent, target)
@@ -354,38 +357,38 @@ function ArtifactContent({
     } else if (!isRemoteEngine() && current.fileTarget?.expectedEngine?.mode !== 'remote' && isCleanAbsolutePath(targetPath)) {
       await writeExternalFile(targetPath, nextContent)
     } else {
-      throw new Error('文件不在当前工作区内，无法保存')
+      throw new Error(t('artifacts.panel.saveOutsideWorkspace'))
     }
     invalidateSessionFileReadCachePaths([targetPath], current.workspaceRoot)
     if (targetPath === (current.readPath ?? current.artifact?.path)) {
       setRead(previous => previous.value ? { ...previous, value: { ...previous.value, content: nextContent } } : previous)
     }
-    toast.success('已保存')
+    toast.success(t('artifacts.panel.saved'))
   }, [])
 
   if (!artifact)
     return (
       <div className="work-artifact-panel-v2 work-artifact-panel-v2--empty">
         <Icon name="file" size={22} />
-        <strong>成果会出现在这里</strong>
-        <span>AI 创建或修改文件后，可在此预览、复制或继续引用。</span>
+        <strong>{t('artifacts.panel.emptyTitle')}</strong>
+        <span>{t('artifacts.panel.emptyDescription')}</span>
       </div>
     )
 
   if (artifact.status === 'deleted') return (
-    <section className="work-artifact-panel-v2 work-artifact-panel-v2--empty" aria-label="已删除的成果" data-document-session={sessionId} data-document-path={artifact.path}>
+    <section className="work-artifact-panel-v2 work-artifact-panel-v2--empty" aria-label={t('artifacts.panel.deletedAria')} data-document-session={sessionId} data-document-path={artifact.path}>
       <FileGlyph name={artifact.path || artifact.name} size={22} />
-      <strong>{artifact.name} 已删除</strong>
-      <span>保留生成记录，当前文件已删除。</span>
+      <strong>{t('artifacts.panel.deletedTitle', { name: artifact.name })}</strong>
+      <span>{t('artifacts.panel.deletedDescription')}</span>
     </section>
   )
 
   const copy = async (): Promise<void> => {
     if (content === null || epoch !== getEngineSource()) return
     try {
-      if (!navigator.clipboard) throw new Error('当前环境不支持复制')
+      if (!navigator.clipboard) throw new Error(t('artifacts.panel.clipboardUnsupported'))
       await navigator.clipboard.writeText(content)
-      if (epoch === getEngineSource()) toast.success(value?.coverage === 'partial' ? '已复制预览片段' : value?.coverage === 'receipt' ? '已复制历史回执内容' : '已复制当前文件内容')
+      if (epoch === getEngineSource()) toast.success(value?.coverage === 'partial' ? t('artifacts.panel.copiedPartial') : value?.coverage === 'receipt' ? t('artifacts.panel.copiedReceipt') : t('artifacts.panel.copiedCurrent'))
     } catch (reason: unknown) {
       toast.error(reason instanceof Error ? reason.message : String(reason))
     }
@@ -401,7 +404,7 @@ function ArtifactContent({
       }, 150)
       try {
         const saved = await saveSessionFile(sessionId, artifact.path, workspaceRoot, fileTarget)
-        if (mounted.current && epoch === getEngineSource() && saved.saved) toast.success('原文件已保存')
+        if (mounted.current && epoch === getEngineSource() && saved.saved) toast.success(t('artifacts.panel.originalSaved'))
       } catch (reason: unknown) {
         if (mounted.current && epoch === getEngineSource()) toast.error(reason instanceof Error ? reason.message : String(reason))
       } finally {
@@ -450,11 +453,11 @@ function ArtifactContent({
   const runRoot = runPath && workspaceRoot && paths.contains(workspaceRoot, runPath)
     ? workspaceRoot : runPath ? paths.dirname(runPath) : undefined
   const canRun = /\.html?$/i.test(artifact.name) && !externalFile && !effectivePickedToken && !isRemoteEngine()
-  const referenceLabel = '添加到对话'
-  const copyLabel = value?.coverage === 'partial' ? '复制片段' : value?.coverage === 'receipt' ? '复制回执' : '复制'
-  const saveLabel = saving ? '正在保存…' : value?.isBinary ? '保存原文件' : value?.coverage === 'partial' ? '保存预览片段' : value?.coverage === 'receipt' ? '保存历史回执' : '保存副本'
+  const referenceLabel = t('artifacts.panel.addToConversation')
+  const copyLabel = value?.coverage === 'partial' ? t('artifacts.panel.copyPartial') : value?.coverage === 'receipt' ? t('artifacts.panel.copyReceipt') : t('artifacts.panel.copy')
+  const saveLabel = saving ? t('artifacts.panel.saving') : value?.isBinary ? t('artifacts.panel.saveOriginal') : value?.coverage === 'partial' ? t('artifacts.panel.savePartial') : value?.coverage === 'receipt' ? t('artifacts.panel.saveReceipt') : t('artifacts.panel.saveCopy')
   const markdownFile = isMarkdown(artifact.name)
-  const markdownModeLabel = mode === 'preview' ? '查看 Markdown 源码' : '预览 Markdown'
+  const markdownModeLabel = mode === 'preview' ? t('artifacts.panel.viewMarkdownSource') : t('artifacts.panel.previewMarkdown')
   const pluginArtifactItems = useExtensionMenuItems('artifact.actions', {
     sessionId: sessionId ?? null,
     workspacePath: workspaceRoot ?? null,
@@ -463,15 +466,15 @@ function ArtifactContent({
     artifactName: artifact.name,
   })
   const fileActions: ActionMenuItem[] = [
-    ...(!inResourceTab || onOpenFile ? [{ id: 'open', label: openFileLabel, icon: 'file' as const, disabled: !artifact.path,
+    ...(!inResourceTab || onOpenFile ? [{ id: 'open', label: resolvedOpenFileLabel, icon: 'file' as const, disabled: !artifact.path,
       onSelect: () => {
         if (epoch !== getEngineSource()) return
         if (onOpenFile) onOpenFile(artifact)
         else void openFileFromChat(artifact.path, sessionId ? { sessionId, workspaceRoot: workspaceRoot ?? undefined } : undefined)
           .catch((reason: unknown) => toast.error(reason instanceof Error ? reason.message : String(reason)))
       } }] : []),
-    ...(onShowHistory ? [{ id: 'history', label: '在成果中查看改动', icon: 'clock-outline' as const, onSelect: onShowHistory }] : []),
-    { id: 'refresh', label: '刷新成果预览', icon: 'refresh', disabled: loading || refreshing || !artifact.path,
+    ...(onShowHistory ? [{ id: 'history', label: t('artifacts.panel.viewChangesInArtifacts'), icon: 'clock-outline' as const, onSelect: onShowHistory }] : []),
+    { id: 'refresh', label: t('artifacts.panel.refreshPreview'), icon: 'refresh', disabled: loading || refreshing || !artifact.path,
       onSelect: () => { if (epoch === getEngineSource()) setReadVersion(version => version + 1) } },
     ...(content !== null ? [{ id: 'copy', label: copyLabel, icon: 'copy' as const, separatorBefore: true, onSelect: copy }] : []),
     { id: 'save', label: saveLabel, icon: 'download', separatorBefore: content === null, onSelect: download,
@@ -486,10 +489,10 @@ function ArtifactContent({
     })),
   ]
   return (
-    <section className="work-artifact-panel-v2" aria-label="成果预览" data-document-session={sessionId} data-document-path={artifact.path} data-document-active={active ? 'true' : 'false'} data-workbench-request={requestRevision} data-file-read-status={loading || refreshing ? 'loading' : value?.coverage ?? 'unavailable'} data-resource-tab={inResourceTab ? 'true' : 'false'} data-producer-child-session={artifact.producerChildSessionId} data-producer-run={artifact.producerRunId}>
-      <PreviewActions><div className="work-artifact-panel-v2__actions" role="group" aria-label="文件预览操作">
+    <section className="work-artifact-panel-v2" data-artifact-preview="true" aria-label={t('artifacts.panel.previewAria')} data-document-session={sessionId} data-document-path={artifact.path} data-document-active={active ? 'true' : 'false'} data-workbench-request={requestRevision} data-file-read-status={loading || refreshing ? 'loading' : value?.coverage ?? 'unavailable'} data-resource-tab={inResourceTab ? 'true' : 'false'} data-producer-child-session={artifact.producerChildSessionId} data-producer-run={artifact.producerRunId}>
+      <PreviewActions><div className="work-artifact-panel-v2__actions" role="group" aria-label={t('artifacts.panel.previewActionsAria')}>
         {canRun ? <button type="button" className="work-artifact-panel-v2__action work-artifact-panel-v2__action--primary"
-          aria-label="在浏览器中运行" title="在当前任务浏览器中运行 HTML"
+          aria-label={t('artifacts.panel.runInBrowserAria')} title={t('artifacts.panel.runInBrowserTitle')}
           disabled={!active || loading || running || !runPath || !runRoot || value?.coverage !== 'current'}
           onClick={() => browserAction(async () => {
             if (runningRef.current || !runPath || !runRoot || epoch !== getEngineSource()) return
@@ -512,13 +515,13 @@ function ArtifactContent({
           onClick={addReference} disabled={!active || !onAddToConversation || !artifact.path}>
           <Icon name="chat-plus" size={15} />
         </button>
-        <ActionMenu label="文件操作" disabled={!active} items={fileActions} />
+        <ActionMenu label={t('artifacts.panel.fileActions')} disabled={!active} items={fileActions} />
       </div></PreviewActions>
       {degradeNotice.visible ? (
         <div className="work-artifact-panel-v2__notice" role="status">
           <Icon name="warning" size={14} />
           <span>{degradeNotice.value}</span>
-          <button type="button" className="work-quiet-button" onClick={() => setReadVersion(version => version + 1)}>重试读取</button>
+          <button type="button" className="work-quiet-button" onClick={() => setReadVersion(version => version + 1)}>{t('artifacts.panel.retryRead')}</button>
           <DismissButton onDismiss={degradeNotice.dismiss} />
         </div>
       ) : null}
@@ -526,13 +529,13 @@ function ArtifactContent({
         {loading ? (
           <div className="work-artifact-panel-v2__loading" role="status">
             <Spinner size={16} />
-            正在读取工作区文件…
+            {t('artifacts.panel.loadingFile')}
           </div>
         ) : error && outsideWorkspace ? (
           <div className="work-artifact-panel-v2__error work-artifact-panel-v2__error--boundary" role="alert">
-            <strong>文件不在当前任务工作区</strong>
+            <strong>{t('artifacts.panel.outsideWorkspaceTitle')}</strong>
             <p className="work-artifact-panel-v2__error-detail">
-              无法在当前任务中直接编辑。你可以选择只读预览或在系统中打开。
+              {t('artifacts.panel.outsideWorkspaceDetail')}
             </p>
             <div className="work-artifact-panel-v2__error-actions">
               <button
@@ -552,12 +555,12 @@ function ArtifactContent({
                     setFallbackPickedToken(picked.token)
                   }).catch(reason => {
                     if (mounted.current) {
-                      setBoundaryActionError(reason instanceof Error ? reason.message : '无法打开只读预览')
+                      setBoundaryActionError(reason instanceof Error ? reason.message : t('artifacts.panel.readOnlyPreviewError'))
                     }
                   })
                 }}
               >
-                只读预览
+                {t('artifacts.panel.readOnlyPreview')}
               </button>
               <button
                 type="button"
@@ -568,39 +571,39 @@ function ArtifactContent({
                   setOpeningInSystem(true)
                   void openInSystem(artifact.path).catch(reason => {
                     if (mounted.current) {
-                      setBoundaryActionError(reason instanceof Error ? reason.message : '无法在系统中打开该文件')
+                      setBoundaryActionError(reason instanceof Error ? reason.message : t('artifacts.panel.openInSystemError'))
                     }
                   }).finally(() => {
                     if (mounted.current) setOpeningInSystem(false)
                   })
                 }}
               >
-                在系统中打开
+                {t('artifacts.panel.openInSystem')}
               </button>
             </div>
             {boundaryActionError ? <span className="work-artifact-panel-v2__error-feedback">{boundaryActionError}</span> : null}
           </div>
         ) : error ? (
           <div className="work-artifact-panel-v2__error" role="alert">
-            <ErrorText message={error} fallback="无法读取工作区文件。" />
+            <ErrorText message={error} fallback={t('artifacts.panel.readErrorFallback')} />
             <button
               type="button"
               onClick={() => {
                 setReadVersion((value) => value + 1)
               }}
             >
-              重试
+              {t('artifacts.common.retry')}
             </button>
           </div>
         ) : value?.isBinary && (value.base64 || value.bytes) ? (
           <FilePreview name={artifact.name} path={read.path ?? artifact.path} base64={value.base64} bytes={value.bytes} size={value.size ?? 0} active={active} />
         ) : value?.isBinary ? (
           <div className="work-artifact-panel-v2__empty" role="status">
-            {language} 文件 · {value.notice}
+            {t('artifacts.panel.binaryFileNotice', { language, notice: value.notice })}
           </div>
         ) : content === null ? (
           <div className="work-artifact-panel-v2__empty">
-            文件已生成，当前没有可读回执。可以添加到对话，让 AI 继续处理。
+            {t('artifacts.panel.noReceiptAvailable')}
           </div>
         ) : !isLargeSessionText(content) && mode === 'preview' && isMarkdown(artifact.name) ? (
           <div className="work-artifact-panel-v2__markdown">

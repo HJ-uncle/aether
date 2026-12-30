@@ -3,6 +3,7 @@ import { ErrorText } from '@renderer/ui/ErrorText'
 import type { FinalResult, FinalResultItem } from '@shared/final-result'
 import type { ImageBatch, ImageBatchFrame } from '@shared/root-run'
 import { formatSize } from '@renderer/core/editor/preview'
+import { useT } from '@renderer/core/i18n'
 import { CanvasImageViewer } from '../canvas/CanvasImageViewer'
 import { useSessionCanvas } from '../canvas/CanvasSessionProvider'
 import { Icon } from '@renderer/ui/icons'
@@ -46,10 +47,11 @@ export function GeneratedImageGallery({
   startedAt?: number
   referenceAspect?: number
 }): JSX.Element | null {
+  const t = useT()
   const [selectedKey, setSelectedKey] = useState<string>()
   const pendingFrames = imageBatch
     ? imageBatch.frames.filter(frame => {
-        if (frame.state === 'succeeded') return false
+        if (frame.state !== 'running' && frame.state !== 'queued') return false
         return !items.some(item => item.imageFrame?.index === frame.index)
       })
     : []
@@ -80,17 +82,17 @@ export function GeneratedImageGallery({
   }
   const hasPending = pendingFrames.length > 0 && Boolean(imageBatch)
   const batchSummary = hasPending && imageBatch ? summarizeImageBatch(imageBatch) : undefined
-  const totalCount = slots.length
+  const totalCount = Math.max(slots.length, imageBatch?.frames.length ?? 0)
   return (
     <>
       <DeliveryGallery
-        count={totalCount}
+        count={slots.length}
         selectedIndex={slotIndex}
         active={active}
-        label="批量图片缩略图"
+        label={t('artifacts.image.batchThumbnailsAria')}
         onSelect={select}
         thumbnails={
-          totalCount > 1 &&
+          slots.length > 1 &&
           slots.map((slot, offset) =>
             slot.kind === 'done' ? (
               <GalleryThumbnail
@@ -106,8 +108,8 @@ export function GeneratedImageGallery({
               <DeliveryThumbnail
                 key={slot.key}
                 index={slot.index}
-                label={`查看第 ${slot.index} 帧（${imageFrameStateLabel(slot.frame.state)}）`}
-                name={`第 ${slot.index} 帧 · ${imageFrameStateLabel(slot.frame.state)}`}
+                label={t('artifacts.image.viewFrameAria', { index: slot.index, state: imageFrameStateLabel(slot.frame.state) })}
+                name={t('artifacts.image.frameTitle', { index: slot.index, state: imageFrameStateLabel(slot.frame.state) })}
                 selected={offset === slotIndex}
                 onSelect={() => select(offset)}
               >
@@ -142,14 +144,14 @@ export function GeneratedImageGallery({
               />
             </DeliveryStage>
             <DeliveryCaption title={selected.frame.prompt}>
-              <span>{selected.frame.state === 'running' ? '正在生成' : imageFrameStateLabel(selected.frame.state)}</span>
-              {totalCount > 1 ? <span aria-label={`第 ${selected.index} 帧，共 ${totalCount} 帧`}>{selected.index} / {totalCount}</span> : null}
+              <span>{selected.frame.state === 'running' ? t('artifacts.media.generating') : imageFrameStateLabel(selected.frame.state)}</span>
+              {totalCount > 1 ? <span aria-label={t('artifacts.image.framePositionAria', { index: selected.index, total: totalCount })}>{selected.index} / {totalCount}</span> : null}
             </DeliveryCaption>
           </figure>
         )}
       </DeliveryGallery>
       {batchSummary ? (
-        <span className="sr-only" role="status" aria-live="polite" aria-label="图片生成进度">
+        <span className="sr-only" role="status" aria-live="polite" aria-label={t('artifacts.image.progressAria')}>
           {batchSummary.statusText}
         </span>
       ) : null}
@@ -158,11 +160,12 @@ export function GeneratedImageGallery({
 }
 
 function GalleryThumbnail({ result, item, active, index, selected, onSelect }: Props & { index: number; selected: boolean; onSelect: () => void }): JSX.Element {
+  const t = useT()
   const button = useRef<HTMLButtonElement>(null)
   const visible = useImageInView(button, active)
   const { url: src, current } = useFinalResultThumbnail(result, item, visible)
   const [failed, setFailed] = useState('')
-  return <DeliveryThumbnail buttonRef={button} index={index} label={`查看第 ${index} 张：${item.name}`}
+  return <DeliveryThumbnail buttonRef={button} index={index} label={t('artifacts.image.viewThumbAria', { index, name: item.name })}
     name={item.name} selected={selected} disabled={!active || !current} onSelect={onSelect}>
     {src && src !== failed ? <img src={src} draggable={false} alt="" decoding="async" onError={() => setFailed(src)} /> : <Icon name="image" size={20} />}
   </DeliveryThumbnail>
@@ -200,6 +203,7 @@ function StandaloneOriginalViewer({ result, item, deliveryItems = [item], select
 }
 
 function GeneratedImage({ result, item, active, deliveryItems, selectedIndex = 0, position }: Props & { selectedIndex?: number; position?: string }): JSX.Element {
+  const t = useT()
   const canvas = useSessionCanvas()
   const frame = useRef<HTMLElement>(null)
   const near = useImageInView(frame, active, '320px')
@@ -220,7 +224,7 @@ function GeneratedImage({ result, item, active, deliveryItems, selectedIndex = 0
   const showingOriginal = Boolean(originalSrc)
   const isSingle = !deliveryItems || deliveryItems.length <= 1
   const frameDuration = formatElapsedDuration(item.imageFrame?.durationMs)
-  const failure = error || (src && failed === src ? '缩略图暂时无法显示' : '')
+  const failure = error || (src && failed === src ? t('artifacts.image.thumbnailError') : '')
   useLayoutEffect(() => {
     if (!active || !current || !src) return
     const next = acquireCachedThumbnail(result, item, source)
@@ -245,20 +249,22 @@ function GeneratedImage({ result, item, active, deliveryItems, selectedIndex = 0
     setFailedState(undefined)
     retry()
   }
+  const positionParts = position?.split(' / ')
+  const format = item.mimeType === 'image/jpeg' ? 'JPEG' : item.mimeType === 'image/webp' ? 'WebP' : item.mimeType.slice('image/'.length).toUpperCase()
   return <figure ref={frame} className="work-delivery-gallery__figure work-generated-image" data-final-result-item={item.id} data-final-result-kind="image" data-frame-index={item.imageFrame?.index}>
     <DeliveryStage>
       {active ? (failure ? <div className="work-generated-image__open work-generated-image__open--failed" role="status">
         <div className="work-generated-image__state">
-          <ErrorText message={failure} fallback="缩略图暂时无法显示。" />
+          <ErrorText message={failure} fallback={t('artifacts.image.thumbnailErrorFallback')} />
           {current ? <span className="work-generated-image__actions">
-            <button type="button" className="work-generated-image__retry" onClick={retryThumbnail}>重新加载图片</button>
-            <button type="button" className="work-generated-image__retry" onClick={openOriginal}>查看原图</button>
+            <button type="button" className="work-generated-image__retry" onClick={retryThumbnail}>{t('artifacts.image.reloadImage')}</button>
+            <button type="button" className="work-generated-image__retry" onClick={openOriginal}>{t('artifacts.image.viewOriginal')}</button>
           </span> : null}
         </div>
-      </div> : <button type="button" className="work-generated-image__open" disabled={!current} title="查看原图"
-        aria-label={`查看原图：${item.name}`}
+      </div> : <button type="button" className="work-generated-image__open" disabled={!current} title={t('artifacts.image.viewOriginal')}
+        aria-label={t('artifacts.image.viewOriginalNamedAria', { name: item.name })}
         onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} onClick={openOriginal}>
-        {renderSrc ? <img src={renderSrc} alt={`生成的图片：${item.name}`} data-image-quality={showingOriginal ? 'original' : 'thumbnail'} decoding={isSingle ? 'async' : 'sync'}
+        {renderSrc ? <img src={renderSrc} alt={t('artifacts.image.generatedImageAlt', { name: item.name })} data-image-quality={showingOriginal ? 'original' : 'thumbnail'} decoding={isSingle ? 'async' : 'sync'}
           style={isSingle && size ? {
             width: `min(${size.width}px, 100cqw, ${480 * size.width / size.height}px, ${60 * size.width / size.height}vh)`,
             aspectRatio: `${size.width} / ${size.height}`
@@ -268,13 +274,13 @@ function GeneratedImage({ result, item, active, deliveryItems, selectedIndex = 0
       </button>) : <ImageSpace size={size} />}
     </DeliveryStage>
     <DeliveryCaption title={item.path} canvasAction={active && current && canvas?.sessionId === result.sessionId ? {
-      title: '在当前会话的 AI 画布中定位这张图', onClick: () => canvas.pin(result, item, size)
+      title: t('artifacts.image.locateInCanvasTitle'), onClick: () => canvas.pin(result, item, size)
     } : undefined}>
-      <span>{item.mimeType === 'image/jpeg' ? 'JPEG' : item.mimeType === 'image/webp' ? 'WebP' : item.mimeType.slice('image/'.length).toUpperCase()} 原图</span>
+      <span>{t('artifacts.delivery.originalImageTag', { format })}</span>
       {size ? <span>{size.width} × {size.height}</span> : null}
-      {position ? <span aria-label={`第 ${position.replace(' / ', ' 张，共 ')} 张`}>{position}</span> : null}
-      <span title={`原图文件大小：${item.size.toLocaleString()} 字节`}>{formatSize(item.size)}</span>
-      {frameDuration ? <span title="从发起本帧出图请求到收齐原图并完成格式校验，不含参考图准备与写盘。">耗时 {frameDuration}</span> : null}
+      {position ? <span aria-label={positionParts?.length === 2 ? t('artifacts.image.imagePositionAria', { index: positionParts[0], total: positionParts[1] }) : position}>{position}</span> : null}
+      <span title={t('artifacts.image.originalSizeTitle', { bytes: item.size.toLocaleString() })}>{formatSize(item.size)}</span>
+      {frameDuration ? <span title={t('artifacts.image.durationTitle')}>{t('artifacts.image.durationLabel', { duration: frameDuration })}</span> : null}
     </DeliveryCaption>
     {expanded && active && current && canvas?.sessionId === result.sessionId ? <CanvasImageViewer board={canvas.board} sessionId={result.sessionId}
       initialRef={{ runId: result.runId, assetId: item.assetId }}
@@ -286,8 +292,9 @@ function GeneratedImage({ result, item, active, deliveryItems, selectedIndex = 0
 }
 
 function ImageSpace({ size, loading }: { size?: Size; loading?: boolean }): JSX.Element {
+  const t = useT()
   return <span className="work-generated-image__state" style={size ? {
     width: `min(${size.width}px, 100cqw, ${480 * size.width / size.height}px, ${60 * size.width / size.height}vh)`,
     aspectRatio: `${size.width}/${size.height}`, minHeight: 0
-  } : undefined}>{loading ? <><Spinner size={16} />正在加载图片…</> : null}</span>
+  } : undefined}>{loading ? <><Spinner size={16} />{t('artifacts.result.loadingImage')}</> : null}</span>
 }

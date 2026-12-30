@@ -1,5 +1,6 @@
 import type { GitCommitFileChange, GitFileDiff } from '@shared/git-types'
 import type { ScopedGitClient } from './git-client'
+import { t } from '../i18n'
 
 type CommitDiffClient = Pick<ScopedGitClient, 'gitCommitShow' | 'gitShowCommitFile'>
 
@@ -9,11 +10,11 @@ export async function loadGitCommitDiff(
   hash: string,
   file: GitCommitFileChange
 ): Promise<GitFileDiff> {
-  if (!hash.trim() || !file.path.trim()) throw new Error('提交或文件路径无效')
+  if (!hash.trim() || !file.path.trim()) throw new Error(t('core.gitCommitDiff.invalidArg'))
   const detail = await client.gitCommitShow(hash)
-  if (!detail.success) throw new Error(detail.error || '读取提交详情失败')
+  if (!detail.success) throw new Error(detail.error || t('core.gitCommitDiff.readDetailFailed'))
   if (!detail.commit || !Array.isArray(detail.commit.parents))
-    throw new Error('提交详情缺少父提交信息')
+    throw new Error(t('core.gitCommitDiff.missingParent'))
 
   const parent = detail.commit.parents[0]
   const code = file.code.toUpperCase().charAt(0)
@@ -22,8 +23,8 @@ export async function loadGitCommitDiff(
   const read = async (revision: string, path: string): Promise<string> => {
     const result = await client.gitShowCommitFile(revision, path)
     if (!result.success)
-      throw new Error(result.error || `读取提交 ${revision.slice(0, 8)} 的文件失败`)
-    if (typeof result.content !== 'string') throw new Error('历史文件内容缺失，请重新加载')
+      throw new Error(result.error || t('core.gitCommitDiff.readFileFailed', { rev: revision.slice(0, 8) }))
+    if (typeof result.content !== 'string') throw new Error(t('core.gitCommitDiff.missingHistoryContent'))
     return result.content
   }
 

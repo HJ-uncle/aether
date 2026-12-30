@@ -9,9 +9,10 @@ import { requestOrThrow } from '../engine/client'
 import { assertEngineSource, getEngineSource, getExpectedEngine, isRemoteEngine } from '../engine/source'
 import { assertWorkspaceTarget, captureWorkspaceTarget, type WorkspaceTarget } from './connection'
 import { publishFileMutation } from './file-mutation-events'
+import { t } from '../i18n'
 
 function bridge(): Window['aether'] {
-  if (!window.aether) throw new Error('IPC 桥未就绪：preload 未加载')
+  if (!window.aether) throw new Error(t('core.common.ipcNotReady'))
   return window.aether
 }
 
@@ -111,15 +112,15 @@ export async function bindSessionWorkspace(sessionId: string, workspaceRoot: str
   const target = { source: getEngineSource(), expectedEngine: getExpectedEngine() }
   const id = sessionId.trim()
   const root = workspaceRoot.trim()
-  if (!id) throw new Error('工作区会话无效')
-  if (!root || !/^(?:[A-Za-z]:[\\/]|\\\\|\/)/.test(root)) throw new Error('工作区目录无效')
+  if (!id) throw new Error(t('core.fs.invalidSession'))
+  if (!root || !/^(?:[A-Za-z]:[\\/]|\\\\|\/)/.test(root)) throw new Error(t('core.fs.invalidDir'))
   return changeSessionBinding(id, target, root, rebind, verifyReceipt)
 }
 
 export async function unbindSessionWorkspace(sessionId: string, { verifyReceipt = false } = {}): Promise<SessionWorkspaceContext> {
   const target = { source: getEngineSource(), expectedEngine: getExpectedEngine() }
   const id = sessionId.trim()
-  if (!id) throw new Error('工作区会话无效')
+  if (!id) throw new Error(t('core.fs.invalidSession'))
   return changeSessionBinding(id, target, null, true, verifyReceipt)
 }
 
@@ -142,7 +143,7 @@ async function changeSessionBinding(id: string, target: SessionRequestTarget, ro
     const context = await readSessionWorkspaceContext(id, target, root)
     if (verifyReceipt && (receipt?.workspaceRoot !== context.root || (root === null && receipt.bound !== false) ||
       receipt.bindingEpoch !== undefined && receipt.bindingEpoch !== context.epoch))
-      throw new Error(root === null ? '引擎未确认解绑工作区，请重试。' : '引擎未确认所选工作区，请重新选择目录。')
+      throw new Error(root === null ? t('core.fs.unbindUnconfirmed') : t('core.fs.bindUnconfirmed'))
     return context
   })()
   sessionBindingRequests.set(key, { root, rebind, verifyReceipt, operation })
@@ -168,7 +169,7 @@ export interface SessionFileTarget extends SessionRequestTarget {
 
 export function assertSessionFileTarget(target: SessionFileTarget): void {
   assertEngineSource(target.source)
-  if (JSON.stringify(target.expectedEngine) !== JSON.stringify(getExpectedEngine())) throw new Error('引擎连接已变化，请在当前会话重试')
+  if (JSON.stringify(target.expectedEngine) !== JSON.stringify(getExpectedEngine())) throw new Error(t('core.common.engineChanged'))
 }
 
 async function sessionRequest<T>(target: SessionRequestTarget, input: EngineRequestInput): Promise<T> {
@@ -186,7 +187,7 @@ const sessionDirectoryRequests = new Map<string, Promise<DirectoryResponse>>()
 async function readSessionWorkspaceContextWithEntries(sessionId: string, target: SessionRequestTarget, workspaceRoot?: string | null): Promise<SessionWorkspaceContext & { entries: FsEntry[]; bindingEpoch?: string }> {
   assertEngineSource(target.source)
   const id = sessionId.trim()
-  if (!id) throw new Error('工作区会话无效')
+  if (!id) throw new Error(t('core.fs.invalidSession'))
   // `workspaceRoot` is intentionally not sent to /workspace/bind here. It is
   // a desktop task hint and may be stale after a restart; binding while merely
   // previewing would silently move a session to the wrong root.
@@ -209,9 +210,9 @@ async function readSessionWorkspaceContextWithEntries(sessionId: string, target:
     (root.startsWith('/') || root.startsWith('\\\\') ||
       (/^[A-Za-z]:/.test(root) && (root[2] === '/' || root[2] === '\\')))
   if (!root || !isAbsoluteRoot || /[\u0000-\u001f\u007f]/.test(root) || root.replace(/\\/g, '/').split('/').some(part => part === '.' || part === '..')) {
-    throw new Error('引擎未提供任务工作区，请重试')
+    throw new Error(t('core.fs.noTaskWorkspace'))
   }
-  if (!Array.isArray(result.entries)) throw new Error('任务目录响应无效，请升级引擎')
+  if (!Array.isArray(result.entries)) throw new Error(t('core.fs.invalidTaskDirResp'))
   return { sessionId: id, root, entries: result.entries, bindingEpoch: typeof result.bindingEpoch === 'string' ? result.bindingEpoch : undefined }
 }
 
@@ -235,7 +236,7 @@ function canUseLocalExternalFile(target?: SessionFileTarget): boolean {
 }
 
 function sessionRelativePath(root: string, candidate: string, allowDirectoryRoot = false): string {
-  if (hasEncodedPathTraversal(candidate)) throw new Error('任务文件路径无效')
+  if (hasEncodedPathTraversal(candidate)) throw new Error(t('core.fs.invalidTaskPath'))
   const normalizedRoot = root.replace(/\\/g, '/').replace(/\/+$/, '')
   const normalized = candidate.replace(/\\/g, '/')
   const windows = /^(?:[A-Za-z]:(?:\/|$)|\/\/)/.test(normalizedRoot)
@@ -244,10 +245,10 @@ function sessionRelativePath(root: string, candidate: string, allowDirectoryRoot
   let relative = normalized
   if (candidateForCompare === rootForCompare || candidateForCompare.startsWith(`${rootForCompare}/`)) {
     relative = normalized.slice(normalizedRoot.length).replace(/^\/+/, '')
-  } else if (/^(?:[A-Za-z]:|\/)/.test(normalized)) throw new Error('文件不在当前任务工作区')
+  } else if (/^(?:[A-Za-z]:|\/)/.test(normalized)) throw new Error(t('core.fs.outsideTaskWorkspace'))
   if (!relative && allowDirectoryRoot) return ''
   if (!relative || relative.split('/').some(part => !part || part === '.' || part === '..' || /[\u0000-\u001f\u007f:]/.test(part))) {
-    throw new Error('任务文件路径无效')
+    throw new Error(t('core.fs.invalidTaskPath'))
   }
   return relative
 }
@@ -258,7 +259,7 @@ function sessionRelativePathsForHint(root: string, candidate: string, workspaceR
   const seen = new Set<string>()
   const add = (value: string): void => {
     try {
-      if (hasEncodedPathTraversal(value)) throw new Error('任务文件路径无效')
+      if (hasEncodedPathTraversal(value)) throw new Error(t('core.fs.invalidTaskPath'))
       const next = sessionRelativePath(root, normalizeRelativeDotSegments(value))
       const key = /^(?:[A-Za-z]:(?:\/|$)|\/\/)/.test(root.replace(/\\/g, '/')) ? next.toLowerCase() : next
       if (!seen.has(key)) {
@@ -277,7 +278,7 @@ function sessionRelativePathsForHint(root: string, candidate: string, workspaceR
   if (workspaceRoot) {
     for (const recovered of workspaceRecoveryCandidates(candidate, workspaceRoot)) add(recovered)
   }
-  if (relative.length === 0) throw firstError instanceof Error ? firstError : new Error('任务文件路径无效')
+  if (relative.length === 0) throw firstError instanceof Error ? firstError : new Error(t('core.fs.invalidTaskPath'))
   return relative
 }
 
@@ -300,7 +301,7 @@ export async function statSessionDeliveryOriginal(target: SessionFileTarget, can
     const normalized = value.replace(/\\/g, '/').replace(/\/+$/, '')
     return /^(?:[A-Za-z]:|\/\/)/.test(normalized) ? normalized.toLowerCase() : normalized
   }
-  if (originalRoot && rootKey(originalRoot) !== rootKey(target.root)) throw new Error('交付时的工作区已变化')
+  if (originalRoot && rootKey(originalRoot) !== rootKey(target.root)) throw new Error(t('core.fs.deliveryWorkspaceChanged'))
   await verifySessionBinding(target)
   const info = await sessionRequest<{ isDirectory: boolean; isFile?: boolean; size: number; mtime?: number; mtimeMs?: number; root?: string; bindingEpoch?: string }>(target, {
     method: 'GET', path: '/workspace/file/info', query: { ...readQuery(target, path), expectedRoot: target.root }
@@ -309,7 +310,7 @@ export async function statSessionDeliveryOriginal(target: SessionFileTarget, can
   if (info?.isDirectory !== false || info.isFile === false || !Number.isSafeInteger(info.size) || info.size < 0 ||
       info.root !== undefined && rootKey(info.root) !== rootKey(target.root) ||
       info.bindingEpoch !== undefined && info.bindingEpoch !== target.bindingEpoch) {
-    throw new Error('原件不存在、工作区已变化或没有访问权限')
+    throw new Error(t('core.fs.artifactUnavailable'))
   }
   return { path: sessionAbsolutePath(target.root, path), isDirectory: false, size: info.size, mtimeMs: info.mtimeMs ?? info.mtime ?? 0 }
 }
@@ -338,8 +339,8 @@ export async function resolveExistingSessionFilePath(sessionId: string, candidat
         method: 'GET', path: '/workspace/file/info', query: readQuery(target, relative)
       })
       assertSessionFileTarget(target)
-      if (info?.root && info.root !== target.root) throw new Error('任务工作区已变化，请关闭旧文档后重新打开')
-      if (info?.bindingEpoch && target.bindingEpoch && info.bindingEpoch !== target.bindingEpoch) throw new Error('任务工作区已变化，请关闭旧文档后重新打开')
+      if (info?.root && info.root !== target.root) throw new Error(t('core.fs.workspaceChangedReopen'))
+      if (info?.bindingEpoch && target.bindingEpoch && info.bindingEpoch !== target.bindingEpoch) throw new Error(t('core.fs.workspaceChangedReopen'))
       const resolvedPath = typeof info?.workspacePath === 'string' && info.workspacePath.trim()
         ? info.workspacePath
         : sessionAbsolutePath(target.root, relative)
@@ -349,7 +350,7 @@ export async function resolveExistingSessionFilePath(sessionId: string, candidat
       if (!isMissingSessionFileError(error) || index === relatives.length - 1) throw error
     }
   }
-  throw lastError ?? new Error('任务文件路径解析失败')
+  throw lastError ?? new Error(t('core.fs.resolvePathFailed'))
 }
 
 /**
@@ -375,7 +376,7 @@ export function invalidateSessionFileTarget(sessionId: string): void {
 async function verifySessionBinding(target: SessionFileTarget): Promise<void> {
   assertSessionFileTarget(target)
   const context = await readSessionWorkspaceContext(target.sessionId, target)
-  if (context.root !== target.root || (context.epoch && target.bindingEpoch && context.epoch !== target.bindingEpoch)) throw new Error('任务工作区已变化，请关闭旧文档后重新打开')
+  if (context.root !== target.root || (context.epoch && target.bindingEpoch && context.epoch !== target.bindingEpoch)) throw new Error(t('core.fs.workspaceChangedReopen'))
 }
 
 
@@ -398,8 +399,8 @@ function asSessionFileTarget(target: SessionRequestTarget, { sessionId, root, ep
 
 function checkedSessionEntries(target: SessionFileTarget, result: DirectoryResponse): FsEntry[] {
   assertSessionFileTarget(target)
-  if (result.root !== target.root || (target.bindingEpoch && result.bindingEpoch && result.bindingEpoch !== target.bindingEpoch)) throw new Error('任务工作区已变化，请关闭旧文档后重新打开')
-  if (!Array.isArray(result.entries)) throw new Error('任务目录响应无效，请升级引擎')
+  if (result.root !== target.root || (target.bindingEpoch && result.bindingEpoch && result.bindingEpoch !== target.bindingEpoch)) throw new Error(t('core.fs.workspaceChangedReopen'))
+  if (!Array.isArray(result.entries)) throw new Error(t('core.fs.invalidTaskDirResp'))
   return result.entries.map(entry => ({ ...entry, path: sessionAbsolutePath(target.root, sessionRelativePath(target.root, entry.path)) }))
 }
 
@@ -416,8 +417,8 @@ function readQuery(target: SessionFileTarget, path: string): EngineRequestInput[
 
 function assertSessionContentTarget(target: SessionFileTarget, result: SessionContentResponse): void {
   assertSessionFileTarget(target)
-  if (result.root && result.root !== target.root) throw new Error('任务工作区已变化，请关闭旧文档后重新打开')
-  if (result.bindingEpoch && target.bindingEpoch && result.bindingEpoch !== target.bindingEpoch) throw new Error('任务工作区已变化，请关闭旧文档后重新打开')
+  if (result.root && result.root !== target.root) throw new Error(t('core.fs.workspaceChangedReopen'))
+  if (result.bindingEpoch && target.bindingEpoch && result.bindingEpoch !== target.bindingEpoch) throw new Error(t('core.fs.workspaceChangedReopen'))
 }
 
 
@@ -435,8 +436,8 @@ export async function readWorkspaceImageFile(sessionId: string | undefined, cand
   const session = sessionId === undefined ? undefined : await readSessionWorkspaceContext(sessionId, { source, expectedEngine }, workspaceRoot)
   const target = session && asSessionFileTarget({ source, expectedEngine }, session)
   const root = target?.root ?? workspaceRoot
-  if (!root || (!target && expectedEngine.mode !== 'embedded')) throw new Error('图片没有关联工作区')
-  if (!target && hasEncodedPathTraversal(candidate)) throw new Error('任务文件路径无效')
+  if (!root || (!target && expectedEngine.mode !== 'embedded')) throw new Error(t('core.fs.imageNoWorkspace'))
+  if (!target && hasEncodedPathTraversal(candidate)) throw new Error(t('core.fs.invalidTaskPath'))
   const relatives = target ? sessionRelativePathsForHint(root, candidate, workspaceRoot) : [sessionRelativePath(root, normalizeRelativeDotSegments(candidate))]
   for (const [index, relative] of relatives.entries()) {
     if (target) assertSessionFileTarget(target)
@@ -445,7 +446,7 @@ export async function readWorkspaceImageFile(sessionId: string | undefined, cand
         path: relative, workspaceRoot: root, bindingEpoch: target?.bindingEpoch,
         localWorkspaceHint: target && allowLegacyProjectCopy && expectedEngine.mode === 'embedded' ? workspaceRoot ?? undefined : undefined, expectedEngine })
       if (target) assertSessionFileTarget(target)
-      else if (source !== getEngineSource()) throw new Error('图片所属连接已变化，请重新打开')
+      else if (source !== getEngineSource()) throw new Error(t('core.fs.imageConnChanged'))
       const bytes = raw.buffer instanceof ArrayBuffer && raw.byteOffset === 0 && raw.byteLength === raw.buffer.byteLength
         ? raw.buffer : raw.slice().buffer
       return { path: sessionAbsolutePath(root, relative), bytes, size: bytes.byteLength, isBinary: true, content: '', truncated: false }
@@ -454,7 +455,7 @@ export async function readWorkspaceImageFile(sessionId: string | undefined, cand
       if (index + 1 >= relatives.length || !(error instanceof Error) || !error.message.endsWith('工作区图片文件不存在')) throw error
     }
   }
-  throw new Error('任务图片读取失败')
+  throw new Error(t('core.fs.imageReadFailed'))
 }
 
 export async function readSessionFile(sessionId: string, candidate: string, workspaceRoot?: string | null): Promise<FsFileContent> {
@@ -479,15 +480,15 @@ export async function readSessionFile(sessionId: string, candidate: string, work
       if (!isMissingSessionFileError(error) || index === relatives.length - 1) throw error
     }
   }
-  throw lastError ?? new Error('任务文件读取失败')
+  throw lastError ?? new Error(t('core.fs.fileReadFailed'))
 }
 
 /** Original binary bytes bypass renderer text previews and retain this session's
  * binding across the save dialog and the complete authenticated transfer. */
 export async function saveSessionFile(sessionId: string, candidate: string, workspaceRoot?: string | null, previewTarget?: SessionFileTarget): Promise<import('@shared/ipc').EngineFileSaveResult> {
-  if (previewTarget && previewTarget.sessionId !== sessionId) throw new Error('文件不属于当前任务工作区')
+  if (previewTarget && previewTarget.sessionId !== sessionId) throw new Error(t('core.fs.fileNotInWorkspace'))
   const target = previewTarget ?? await sessionFileTarget(sessionId, { source: getEngineSource(), expectedEngine: getExpectedEngine() }, workspaceRoot)
-  if (previewTarget && hasEncodedPathTraversal(candidate)) throw new Error('任务文件路径无效')
+  if (previewTarget && hasEncodedPathTraversal(candidate)) throw new Error(t('core.fs.invalidTaskPath'))
   const relatives = previewTarget ? [sessionRelativePath(target.root, normalizeRelativeDotSegments(candidate))] : sessionRelativePathsForHint(target.root, candidate, workspaceRoot)
   let lastError: unknown
   for (let index = 0; index < relatives.length; index += 1) {
@@ -503,7 +504,7 @@ export async function saveSessionFile(sessionId: string, candidate: string, work
       if (!isMissingSessionFileError(error) || index === relatives.length - 1) throw error
     }
   }
-  throw lastError ?? new Error('任务文件保存失败')
+  throw lastError ?? new Error(t('core.fs.fileSaveFailed'))
 }
 
 interface DirectoryResponse { root: string; bindingEpoch?: string; entries: FsEntry[] }
@@ -526,7 +527,7 @@ async function remoteRequest<T>(target: WorkspaceTarget, input: EngineRequestInp
 }
 
 export async function remoteWorkspaceContext(): Promise<RemoteWorkspaceContext> {
-  if (!isRemoteEngine()) throw new Error('当前不是远端引擎')
+  if (!isRemoteEngine()) throw new Error(t('core.fs.notRemoteEngine'))
   const target = captureWorkspaceTarget()
   const key = JSON.stringify([target.key, target.generation])
   if (remoteContextCache?.key === key) return remoteContextCache.promise
@@ -541,7 +542,7 @@ export async function remoteWorkspaceContext(): Promise<RemoteWorkspaceContext> 
     })
     if (!result || !Array.isArray(result.entries) || typeof result.root !== 'string' ||
         !/^(?:\/|[A-Za-z]:[\\/])/.test(result.root)) {
-      throw new Error('远端引擎未提供工作区目录协议，请升级远端引擎')
+      throw new Error(t('core.fs.remoteNoDirProtocol'))
     }
     // The connection target is captured before the first directory request,
     // so the server binding epoch is not known yet. Carry the returned epoch
@@ -565,35 +566,35 @@ export async function remoteWorkspaceContext(): Promise<RemoteWorkspaceContext> 
 }
 
 export function remoteWorkspaceRelativePath(context: Pick<RemoteWorkspaceContext, 'root'>, path: string): string {
-  if (hasEncodedPathTraversal(path)) throw new Error('远程路径无效')
+  if (hasEncodedPathTraversal(path)) throw new Error(t('core.fs.invalidRemotePath'))
   if (!path || path === '.') return ''
   const from = context.root.replace(/\\/g, '/').replace(/\/+$/, '')
   const to = path.replace(/\\/g, '/').replace(/\/+$/, '')
   const windows = /^(?:[A-Za-z]:(?:\/|$)|\/\/)/.test(from)
   const a = windows ? from.toLowerCase() : from
   const b = windows ? to.toLowerCase() : to
-  if (b !== a && !b.startsWith(a + '/')) throw new Error('远程路径超出当前工作区')
+  if (b !== a && !b.startsWith(a + '/')) throw new Error(t('core.fs.remotePathOutside'))
   const relative = to.slice(from.length).replace(/^\/+/, '')
   if (relative.split('/').some(part => part === '..' || part === '.') || /[\u0000-\u001f\u007f:]/.test(relative)) {
-    throw new Error('远程路径无效')
+    throw new Error(t('core.fs.invalidRemotePath'))
   }
   return relative
 }
 
 function remoteEntryPath(context: RemoteWorkspaceContext, relative: string): string {
   if (hasEncodedPathTraversal(relative) || /^(?:\/|\\|[A-Za-z]:)/.test(relative) || relative.replace(/\\/g, '/').split('/').some(part => part === '..' || part === '.')) {
-    throw new Error('远端引擎返回了工作区外路径')
+    throw new Error(t('core.fs.remoteReturnedOutside'))
   }
   return relative ? paths.join(context.root, relative) : context.root
 }
 
 /** Local-only operations reject remote mode before reaching the local bridge. */
 export function allowRoot(root: string): Promise<void> {
-  if (isRemoteEngine()) return Promise.reject(new Error('远端工作区不能授权本机目录'))
+  if (isRemoteEngine()) return Promise.reject(new Error(t('core.fs.remoteNoLocalGrant')))
   return bridge().fs.allowRoot(root)
 }
 export function pickFolder(): Promise<string | null> {
-  if (isRemoteEngine()) return Promise.reject(new Error('请在引擎设置中配置远端工作目录'))
+  if (isRemoteEngine()) return Promise.reject(new Error(t('core.fs.remoteConfigureRoot')))
   return bridge().fs.pickFolder()
 }
 
@@ -613,7 +614,7 @@ export async function readDir(dir: string, target?: SessionFileTarget): Promise<
     method: 'GET', path: '/workspace/directory',
     query: { ...scope(context.target), path: remoteWorkspaceRelativePath(context, dir) || '.' }
   })
-  if (!Array.isArray(result?.entries)) throw new Error('远端目录响应无效，请升级远端引擎')
+  if (!Array.isArray(result?.entries)) throw new Error(t('core.fs.invalidRemoteDirResp'))
   return result.entries.map(entry => ({
     ...entry,
     name: entry.name,
@@ -648,7 +649,7 @@ export async function listAllFiles(root: string, signal?: AbortSignal): Promise<
   const context = await remoteWorkspaceContext()
   // The context is captured once so every directory request and relative path
   // conversion belongs to the same endpoint/session snapshot.
-  if (remoteWorkspaceRelativePath(context, root) !== '') throw new Error('远端工作区根目录已变化')
+  if (remoteWorkspaceRelativePath(context, root) !== '') throw new Error(t('core.fs.remoteRootChanged'))
   return walkReferenceFiles(root, async dir => {
     assertWorkspaceTarget(context.target)
     const entries = await readDir(dir)
@@ -724,12 +725,12 @@ export async function readFile(path: string, target?: SessionFileTarget): Promis
  * Remote engines keep strict workspace isolation and reject these calls.
  */
 export function readExternalFile(path: string): Promise<FsFileContent> {
-  if (isRemoteEngine()) return Promise.reject(new Error('远端引擎不能读取本机外部文件，请先下载后打开'))
+  if (isRemoteEngine()) return Promise.reject(new Error(t('core.fs.remoteNoLocalExternalRead')))
   return bridge().fs.readExternalFile(path)
 }
 
 export function writeExternalFile(path: string, content: string): Promise<FsStat> {
-  if (isRemoteEngine()) return Promise.reject(new Error('远端引擎不能编辑本机外部文件'))
+  if (isRemoteEngine()) return Promise.reject(new Error(t('core.fs.remoteNoLocalExternalEdit')))
   return bridge().fs.writeExternalFile(path, content)
 }
 
@@ -745,7 +746,7 @@ export function openInSystem(path: string): Promise<void> {
  * channel only for a fresh window or a root outside the current grant.
  */
 export async function readLocalRecoveryFile(path: string): Promise<FsFileContent> {
-  if (isRemoteEngine()) throw new Error('远端引擎不能读取本机恢复文件')
+  if (isRemoteEngine()) throw new Error(t('core.fs.remoteNoLocalRecovery'))
   try {
     return await bridge().fs.readFile(path)
   } catch (workspaceError) {
@@ -910,7 +911,7 @@ async function remoteStat(context: RemoteWorkspaceContext, path: string): Promis
     method: 'GET', path: '/workspace/file/info',
     query: { ...scope(context.target), path: remoteWorkspaceRelativePath(context, path) || '.' }
   })
-  if (typeof result.isDirectory !== 'boolean') throw new Error('远端文件元数据协议不兼容，请升级远端引擎')
+  if (typeof result.isDirectory !== 'boolean') throw new Error(t('core.fs.remoteMetaIncompatible'))
   return { path, isDirectory: result.isDirectory, size: result.size, mtimeMs: result.mtimeMs ?? result.mtime ?? 0 }
 }
 
@@ -921,7 +922,7 @@ export async function stat(path: string, target?: SessionFileTarget): Promise<Fs
     const result = await sessionRequest<{ isDirectory: boolean; size: number; mtime?: number; mtimeMs?: number }>(target, {
       method: 'GET', path: '/workspace/file/info', query: { ...sessionScope(target), path: relative }, expectedEngine: target.expectedEngine })
     assertSessionFileTarget(target)
-    if (typeof result.isDirectory !== 'boolean') throw new Error('任务文件元数据协议不兼容，请升级引擎')
+    if (typeof result.isDirectory !== 'boolean') throw new Error(t('core.fs.taskMetaIncompatible'))
     return { path, isDirectory: result.isDirectory, size: result.size, mtimeMs: result.mtimeMs ?? result.mtime ?? 0 }
   }
   if (!isRemoteEngine()) return bridge().fs.stat(path)
@@ -946,7 +947,7 @@ export async function writeFile(path: string, content: string, target?: SessionF
     const result = await sessionRequest<{ isDirectory: boolean; size: number; mtime?: number; mtimeMs?: number }>(target, {
       method: 'GET', path: '/workspace/file/info', query: { ...sessionScope(target), path: relative }, expectedEngine: target.expectedEngine })
     assertSessionFileTarget(target)
-    if (typeof result.isDirectory !== 'boolean') throw new Error('任务文件元数据协议不兼容，请升级引擎')
+    if (typeof result.isDirectory !== 'boolean') throw new Error(t('core.fs.taskMetaIncompatible'))
     return { path, isDirectory: result.isDirectory, size: result.size, mtimeMs: result.mtimeMs ?? result.mtime ?? 0 }
   }
   if (!isRemoteEngine()) {

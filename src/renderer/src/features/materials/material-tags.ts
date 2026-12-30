@@ -1,4 +1,5 @@
 import type { MaterialCard } from '@shared/project-material-contract'
+import { t } from '@renderer/core/i18n'
 import { subscribeEngineSource } from '@renderer/core/engine/source'
 import { assertMaterialScope, getMaterialCard, type MaterialScope } from './material-store'
 import { normalizeMaterialTags, type MaterialTags, type MaterialTagKey, type MaterialTagCatalogue } from './material-tags-contract'
@@ -38,11 +39,11 @@ function abort(tx: IDBTransaction): void {
   try { tx.abort() } catch { /* An implicit abort may already have happened. */ }
 }
 function checkSharedScope(scope: MaterialScope): void {
-  if (scope.library !== 'shared') throw new Error('自定义标签仅用于共享素材库。')
+  if (scope.library !== 'shared') throw new Error(t('materials.tags.sharedOnly'))
 }
 function value(row: TagRow | undefined): MaterialTags {
   if (!row) return EMPTY_MATERIAL_TAGS
-  if (!Number.isSafeInteger(row.revision) || row.revision < 1 || !Array.isArray(row.labels)) throw new Error('素材标签记录无效，请重试。')
+  if (!Number.isSafeInteger(row.revision) || row.revision < 1 || !Array.isArray(row.labels)) throw new Error(t('materials.tags.invalidRecord'))
   return Object.freeze({ revision: row.revision, ...normalizeMaterialTags(row.labels) })
 }
 async function transaction<T>(scope: MaterialScope, mode: IDBTransactionMode, run: (tx: IDBTransaction) => Promise<T>): Promise<T> {
@@ -52,7 +53,7 @@ async function transaction<T>(scope: MaterialScope, mode: IDBTransactionMode, ru
   const tx = db.transaction(CARDS, mode)
   const done = new Promise<void>((resolve, reject) => {
     tx.oncomplete = () => resolve()
-    tx.onabort = () => reject(tx.error ?? new Error('标签事务已中断，未保存更改。'))
+    tx.onabort = () => reject(tx.error ?? new Error(t('materials.tags.transactionAborted')))
   })
   const unsubscribe = subscribeEngineSource(() => abort(tx))
   try {
@@ -80,7 +81,7 @@ export async function readMaterialTagCatalogue(scope: MaterialScope, cards: read
 
 export async function saveMaterialTags(scope: MaterialScope, cardId: string, expectedRevision: number, labels: readonly string[]): Promise<MaterialTags> {
   checkSharedScope(scope)
-  if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) throw new Error('标签版本无效，请重新打开。')
+  if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) throw new Error(t('materials.tags.invalidRevision'))
   // A stale tag key or copied card ID is not a grant to the shared partition.
   await getMaterialCard(scope, cardId)
   const next = normalizeMaterialTags(labels)
@@ -88,7 +89,7 @@ export async function saveMaterialTags(scope: MaterialScope, cardId: string, exp
     const store = tx.objectStore(CARDS)
     const previous: TagRow | undefined = await result(store.get([scope.key, cardId]))
     const current = value(previous)
-    if (current.revision !== expectedRevision) throw new Error('标签已被其他会话修改，请重新打开素材库后再编辑。')
+    if (current.revision !== expectedRevision) throw new Error(t('materials.tags.revisionConflict'))
     if (previous && next.keys.every((key: MaterialTagKey, index: number) => key === current.keys[index]) && next.keys.length === current.keys.length) return current
     const revision = current.revision + 1
     await result(store.put({ project: scope.key, id: cardId, revision, labels: next.labels } satisfies TagRow))
@@ -100,7 +101,7 @@ export async function saveSharedMaterialTags(scope: MaterialScope, card: Materia
   try {
     return await saveMaterialTags(scope, card.id, expectedRevision, labels)
   } catch (error) {
-    const reason = error instanceof Error ? error.message : '未知错误'
-    throw new Error(`素材卡已保存，但标签未保存成功：${reason} 可重试标签保存，不会重复建卡。`, { cause: error })
+    const reason = error instanceof Error ? error.message : t('materials.tags.unknownError')
+    throw new Error(t('materials.tags.savePartialFailure', { reason }), { cause: error })
   }
 }

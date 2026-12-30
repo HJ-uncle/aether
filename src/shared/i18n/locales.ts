@@ -63,15 +63,25 @@ export function matchSupportedLocale(tag: string | null | undefined): SupportedL
   return null
 }
 
+/**
+ * Locales exposed to users today. `zh-TW` remains a partial overlay and is
+ * temporarily hidden/mapped to `zh-CN` until its translation coverage is complete.
+ */
+export const SELECTABLE_LOCALES = ['zh-CN', 'en-US'] as const
+export type SelectableLocale = (typeof SELECTABLE_LOCALES)[number]
+
+const toSelectableLocale = (locale: SupportedLocale): SupportedLocale =>
+  locale === 'zh-TW' ? DEFAULT_LOCALE : locale
+
 /** Normalize persisted or external language preferences without throwing on legacy/unknown values. */
 export function normalizeAppLanguage(value: unknown): AppLanguage {
   if (value === 'system') return 'system'
-  if (isSupportedLocale(value)) return value
+  if (isSupportedLocale(value)) return toSelectableLocale(value)
   if (typeof value === 'string') {
     const trimmed = value.trim().toLowerCase()
     if (trimmed === 'system' || trimmed === 'auto') return 'system'
     const matched = matchSupportedLocale(trimmed)
-    if (matched) return matched
+    if (matched) return toSelectableLocale(matched)
   }
   return 'system'
 }
@@ -79,7 +89,7 @@ export function normalizeAppLanguage(value: unknown): AppLanguage {
 /**
  * Resolve the effective UI locale from user preference and OS language list.
  *
- * - Explicit user selection always wins.
+ * - Explicit user selection always wins (incomplete `zh-TW` falls back to `zh-CN`).
  * - `'system'` walks `systemLanguages` in preference order; the first match wins.
  * - When the OS reports languages none of which are supported (e.g. `fr-FR`),
  *   fall back to `en-US` (international default).
@@ -89,12 +99,12 @@ export function resolveLocale(
   preference: AppLanguage,
   systemLanguages: readonly string[] = []
 ): SupportedLocale {
-  if (preference !== 'system') return preference
+  if (preference !== 'system') return toSelectableLocale(preference)
   const candidates = systemLanguages.filter((item) => typeof item === 'string' && item.trim().length > 0)
   if (candidates.length === 0) return DEFAULT_LOCALE
   for (const tag of candidates) {
     const matched = matchSupportedLocale(tag)
-    if (matched) return matched
+    if (matched) return toSelectableLocale(matched)
   }
   return FALLBACK_LOCALE
 }

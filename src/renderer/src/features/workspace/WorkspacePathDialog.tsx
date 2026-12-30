@@ -14,7 +14,7 @@ export function WorkspacePathDialog({ action, title, history, onConfirm, onClose
 }): JSX.Element {
   const t = useT()
   const isAdd = action === 'add' || action === '添加工作区'
-  const resolvedTitle = title ?? (isAdd ? '添加工作区' : t('app.view.openNewWorkspace'))
+  const resolvedTitle = title ?? (isAdd ? t('workspace.pathDialog.titleAdd') : t('app.view.openNewWorkspace'))
   const { show, close } = useMotionDismiss(onClose)
   const formId = useId()
   const submitting = useRef(false)
@@ -30,7 +30,7 @@ export function WorkspacePathDialog({ action, title, history, onConfirm, onClose
     if (submitting.current) return
     const root = value.trim()
     if (!validSessionWorkspacePath(root)) {
-      setError('请输入有效的远端绝对目录路径。')
+      setError(t('workspace.pathDialog.invalidPath'))
       return
     }
     submitting.current = true
@@ -40,32 +40,32 @@ export function WorkspacePathDialog({ action, title, history, onConfirm, onClose
       await onConfirm(root)
       close()
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '未能使用此工作区，请重试。')
+      setError(cause instanceof Error ? cause.message : t('workspace.pathDialog.useFailed'))
     } finally {
       submitting.current = false
       setBusy(false)
     }
   }
   return <Dialog title={resolvedTitle} open={show} closeDisabled={busy} onClose={close} footer={<>
-    <button type="button" className="btn" disabled={busy} onClick={close}>取消</button>
+    <button type="button" className="btn" disabled={busy} onClick={close}>{t('workspace.pathDialog.cancel')}</button>
     <button type="submit" form={formId} className="btn btn--primary" disabled={busy || !value.trim()}>
-      {busy ? '处理中…' : isAdd ? '添加' : '打开'}
+      {busy ? t('workspace.pathDialog.busy') : isAdd ? t('workspace.pathDialog.confirmAdd') : t('workspace.pathDialog.confirmOpen')}
     </button>
   </>}>
     <form id={formId} onSubmit={event => { event.preventDefault(); void submit() }}>
       <label className="field">
-        <span className="field__label">远端工作区路径</span>
-        <input className="field__input" type="text" dir="ltr" value={value} placeholder="远端绝对路径"
+        <span className="field__label">{t('workspace.pathDialog.remotePathLabel')}</span>
+        <input className="field__input" type="text" dir="ltr" value={value} placeholder={t('workspace.pathDialog.remotePathPlaceholder')}
           disabled={busy} onChange={event => changePath(event.target.value)} />
       </label>
       {history.length > 0 && <div className="field">
-        <span className="field__label">最近使用的工作区</span>
+        <span className="field__label">{t('workspace.pathDialog.recentLabel')}</span>
         <Select
           className="field__select field__select--ltr"
-          ariaLabel="最近使用的工作区"
-          title={matchedHistory || '选择最近使用的目录'}
+          ariaLabel={t('workspace.pathDialog.recentLabel')}
+          title={matchedHistory || t('workspace.pathDialog.recentPlaceholder')}
           value={matchedHistory}
-          triggerLabel={matchedHistory ? undefined : '选择最近使用的目录'}
+          triggerLabel={matchedHistory ? undefined : t('workspace.pathDialog.recentPlaceholder')}
           disabled={busy}
           width={360}
           options={history.map(({ path }) => ({ value: path, label: path }))}
@@ -73,8 +73,8 @@ export function WorkspacePathDialog({ action, title, history, onConfirm, onClose
         />
       </div>}
       <p className="field__hint">{isAdd
-        ? '只保存目录，不创建会话。新建会话时会检查远端是否允许访问。'
-        : '选中的目录将用于一个新会话，原会话不变。'}</p>
+        ? t('workspace.pathDialog.hintAdd')
+        : t('workspace.pathDialog.hintOpen')}</p>
       {error && <div className="notice notice--error" role="alert">{error}</div>}
     </form>
   </Dialog>

@@ -1,6 +1,7 @@
 import { request } from './client'
 import { MEMORY_POLICY_VERSION } from './memory'
 import { assertEngineSource, getEngineSource } from './source'
+import { t } from '../i18n'
 
 export type MemoryRecordScope = 'global' | 'session'
 export type MemoryRecordType = 'fact' | 'preference' | 'decision' | 'lesson' | 'narrative' | 'milestone'
@@ -45,13 +46,13 @@ function v1Query(v1?: boolean): Record<string, string> {
 }
 
 function scopeQuery(scope: MemoryRecordScope, sessionId?: string): Record<string, string> {
-  if (scope === 'session' && !sessionId?.trim()) throw new Error('选择会话记忆前需要提供会话 ID')
+  if (scope === 'session' && !sessionId?.trim()) throw new Error(t('core.memoryRecords.missingSession'))
   return { scope, ...(scope === 'session' ? { sessionId: sessionId!.trim() } : {}) }
 }
 
 function check<T>(source: number, result: { ok: boolean; message: string; data: T | null }): T {
   assertEngineSource(source)
-  if (!result.ok) throw new Error(result.message || '记忆请求失败')
+  if (!result.ok) throw new Error(result.message || t('core.memoryRecords.requestFailed'))
   return result.data as T
 }
 

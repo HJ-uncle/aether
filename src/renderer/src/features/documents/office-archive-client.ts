@@ -1,3 +1,4 @@
+import { t } from '@renderer/core/i18n'
 import type { DocumentKind } from './document-kind'
 
 type PrepareResponse = { ok: true; data: ArrayBuffer } | { ok: false; message: string }
@@ -13,14 +14,14 @@ export function prepareOfficeArchiveOffThread(data: ArrayBuffer, kind: Exclude<D
       worker.onmessage = null; worker.onerror = null
       worker.terminate()
     }
-    const abort = (): void => { cleanup(); reject(signal.reason || new DOMException('预览已取消', 'AbortError')) }
+    const abort = (): void => { cleanup(); reject(signal.reason || new DOMException(t('documents.archive.cancelled'), 'AbortError')) }
     signal.addEventListener('abort', abort, { once: true })
     worker.onmessage = (event: MessageEvent<PrepareResponse>): void => {
       cleanup()
       if (event.data.ok) resolve(event.data.data)
       else reject(new Error(event.data.message))
     }
-    worker.onerror = (): void => { cleanup(); reject(new Error('文档后台准备失败，请重试。')) }
+    worker.onerror = (): void => { cleanup(); reject(new Error(t('documents.archive.workerFailed'))) }
     // Do not detach the prop buffer: React StrictMode replays the effect and
     // retry also needs the original immutable bytes.
     const copy = data.slice(0)

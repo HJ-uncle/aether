@@ -21,6 +21,7 @@ import type {
 } from '../../shared/session-portability'
 import { engineHost } from './host'
 import { engineTargetError } from './protocol'
+import { tMain } from '../i18n'
 
 const SESSION_ID_RE = /^[a-zA-Z0-9_-]{1,160}$/
 const TX_ID_RE = /^[a-zA-Z0-9_-]{1,160}$/
@@ -98,7 +99,7 @@ function assertEngineReady(expectedEngine: ExpectedEngineTarget | undefined, own
   const snapshot = engineHost.getSnapshot()
   const changed = expectedEngine ? engineTargetError(snapshot, expectedEngine) : null
   if (changed || snapshot.phase !== 'ready' || engineHost.requestSignal.aborted) {
-    throw new Error(changed || '引擎未就绪或连接已变化，请重试')
+    throw new Error(changed || tMain('engine.notReadyRetry'))
   }
   return snapshot
 }

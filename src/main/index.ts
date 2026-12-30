@@ -14,6 +14,7 @@ import { flushSettingsStore, getSettings } from './settings-store'
 import { registerBrowserIpc } from './browser-ipc'
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { initializeNativeDiagnostics } from './native-diagnostics'
+import { tMain } from './i18n'
 import {
   attachGraphicsWindow,
   configureGraphics,
@@ -348,6 +349,13 @@ function createWindow(): void {
             if (!mainWindow.isDestroyed()) loadMainWindowEntry(mainWindow)
           })
           if (!crashed) intentionalRendererRecoveryPending = false
+        },
+        {
+          title: tMain('unresponsive.title'),
+          message: tMain('unresponsive.message'),
+          detail: tMain('unresponsive.detail'),
+          keepWaiting: tMain('unresponsive.keepWaiting'),
+          reload: tMain('unresponsive.reload')
         }
       ).catch(error => {
         console.error('[aether] failed to present unresponsive dialog:', error)

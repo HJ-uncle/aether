@@ -9,6 +9,7 @@ import { applyHistoryFinalResult } from './final-result'
 import { isRootFollowupFor, normalizeRootFollowupMessage } from './root-followup-message'
 import { peerDeliveryOrigin } from './peer-delivery-origin'
 import type { ChatMessage, ToolActivity } from './useChat'
+import { t } from '../i18n'
 
 export type DisplayHistoryTurnOrigin = 'human' | 'peer' | 'system'
 
@@ -119,7 +120,7 @@ function rowIdentity(row: EngineHistoryRow): DisplayAdmission {
 export function checkDisplayHistory(raw: unknown, anchorMessageId?: string, limit = 2, inherited?: DisplayHistoryPage): DisplayHistoryPage {
   const invalid = (
     code: DisplayHistoryErrorCode = 'display.response_invalid',
-    message = '完整对话记录格式不正确，请重新加载',
+    message = t('core.displayHistory.invalidFormat'),
     context: DisplayHistoryErrorContext = {}
   ): never => {
     throw new DisplayHistoryError(code, message, {
@@ -138,7 +139,7 @@ export function checkDisplayHistory(raw: unknown, anchorMessageId?: string, limi
     if (raw.turns !== undefined || raw.turnsOmitted !== true || !inherited ||
       raw.revision !== inherited.revision || raw.mutationRevision !== inherited.mutationRevision || raw.grouping !== inherited.grouping ||
       raw.backend !== inherited.backend || raw.completeness !== inherited.completeness) {
-      return invalid('display.turns_omitted_invalid', '历史目录版本不一致，请重新加载', {
+      return invalid('display.turns_omitted_invalid', t('core.displayHistory.catalogVersionMismatch'), {
         expectedRevision: inherited?.revision,
         actualRevision: typeof raw.revision === 'string' ? raw.revision : undefined
       })
@@ -146,14 +147,14 @@ export function checkDisplayHistory(raw: unknown, anchorMessageId?: string, limi
   }
   let rootRuns: RootRun[] | undefined
   if (raw.rootRuns !== undefined) {
-    if (!Array.isArray(raw.rootRuns)) return invalid('display.root_run_invalid', '历史运行记录格式不正确，请重新加载')
+    if (!Array.isArray(raw.rootRuns)) return invalid('display.root_run_invalid', t('core.displayHistory.invalidRunFormat'))
     let normalized: Array<RootRun | undefined>
     try {
       normalized = raw.rootRuns.map(normalizeRootRun)
     } catch {
-      return invalid('display.root_run_invalid', '历史运行记录格式不正确，请重新加载')
+      return invalid('display.root_run_invalid', t('core.displayHistory.invalidRunFormat'))
     }
-    if (normalized.some(run => !run)) return invalid('display.root_run_invalid', '历史运行记录格式不正确，请重新加载')
+    if (normalized.some(run => !run)) return invalid('display.root_run_invalid', t('core.displayHistory.invalidRunFormat'))
     rootRuns = normalized as RootRun[]
   }
   const turns: DisplayHistoryTurn[] = hasTurns ? [] : inherited!.turns
@@ -175,7 +176,7 @@ export function checkDisplayHistory(raw: unknown, anchorMessageId?: string, limi
       ...(automationTrigger ? { automationTrigger } : {}) })
   }
   const start = anchorMessageId ? turns.findIndex(turn => turn.userMessageId === anchorMessageId) : Math.max(0, turns.length - limit)
-  if (start < 0) return invalid('display.anchor_not_found', '请求的历史锚点不存在，请刷新会话')
+  if (start < 0) return invalid('display.anchor_not_found', t('core.displayHistory.anchorMissing'))
   const expected = turns.slice(start, start + limit).map(turn => turn.userMessageId)
   const pageTruncated = raw.pageTruncated === true
   const loadedTurnIds = raw.loadedTurnIds as unknown[]
@@ -189,7 +190,7 @@ export function checkDisplayHistory(raw: unknown, anchorMessageId?: string, limi
     ? loadedTurnIds.length > 0 && loadedTurnIds.length <= expected.length
     : loadedTurnIds.length === expected.length
   if (!(idsMatchPrefix || idsMatchSuffix) || !validLength) {
-    return invalid('display.loaded_ids_mismatch', '完整对话记录格式不正确：历史分页返回的回合不完整，请重试', {
+    return invalid('display.loaded_ids_mismatch', t('core.displayHistory.incompleteTurn'), {
       expectedCount: expected.length,
       actualCount: raw.loadedTurnIds.length
     })
@@ -199,7 +200,7 @@ export function checkDisplayHistory(raw: unknown, anchorMessageId?: string, limi
   for (const row of raw.messages) {
     if (!isHistoryDisplayRow(row)) return invalid()
     if (row.processWindow !== undefined && (row.role !== 'assistant' || !validProcessWindow(row.processWindow))) return invalid()
-    if (rowIds.has(row.id!)) return invalid('display.duplicate_message_id', '历史消息存在重复标识，请重新加载')
+    if (rowIds.has(row.id!)) return invalid('display.duplicate_message_id', t('core.displayHistory.duplicateId'))
     rowIds.add(row.id!)
     if (row.role === 'user') {
       const current = rowIdentity(row)
@@ -212,12 +213,12 @@ export function checkDisplayHistory(raw: unknown, anchorMessageId?: string, limi
       }
     }
     // A leading assistant/tool is precisely the split-turn failure this protocol removes.
-    if (!userIds.length) return invalid('display.leading_non_user_row', '历史回合缺少用户消息，请重试')
+    if (!userIds.length) return invalid('display.leading_non_user_row', t('core.displayHistory.missingUserMessage'))
     if (row.role === 'system' && row.metadata?.isCompactSummary) return invalid()
   }
   const admittedTurnIds = pageTruncated ? raw.loadedTurnIds as string[] : expected
   if (userIds.length !== admittedTurnIds.length || userIds.some((id, index) => id !== admittedTurnIds[index])) {
-    return invalid('display.user_turn_count_mismatch', '完整对话记录格式不正确：历史分页返回的回合数量不一致，请重试', {
+    return invalid('display.user_turn_count_mismatch', t('core.displayHistory.turnCountMismatch'), {
       expectedCount: admittedTurnIds.length,
       actualCount: userIds.length
     })
@@ -259,7 +260,7 @@ export function initialDisplayCache(sessionId: string, raw: unknown, history: En
       originals ??= new Map(history.map(item => [item.id, item]))
       const { historyContentRef: ref, ...rest } = row
       const original = identity(ref) && ref === row.id ? originals.get(ref) : undefined
-      if (!original || original.role !== row.role || original.role === 'tool' || original.content == null || row.content !== '') throw new Error('无效的历史正文引用')
+      if (!original || original.role !== row.role || original.role === 'tool' || original.content == null || row.content !== '') throw new Error(t('core.displayHistory.invalidBodyRef'))
       return { ...rest, content: original.content }
     })
     return cacheDisplayHistory(sessionId, checkDisplayHistory({ ...raw, messages }, undefined, 10), previous)

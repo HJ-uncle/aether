@@ -1,3 +1,4 @@
+import { t } from '@renderer/core/i18n'
 import type { EngineRequestInput, EngineRequestResult } from '@shared/ipc'
 import type { EngineHistoryRow } from '@renderer/core/engine/chat-history'
 import { normalizeSubagentRun } from '@renderer/core/engine/subagent-state'
@@ -30,14 +31,14 @@ export interface SessionTranscriptWindow {
 }
 export type SessionTranscriptRequest = (input: EngineRequestInput) => Promise<EngineRequestResult<unknown>>
 export class SessionTranscriptSupersededError extends Error {
-  constructor() { super('子代理或引擎连接已切换') }
+  constructor() { super(t('collaboration.transcript.superseded')) }
 }
 
 function sameChild(a: SessionTranscriptIdentity, b: SessionTranscriptIdentity): boolean {
   return a.source === b.source && a.parentSessionId === b.parentSessionId && a.childSessionId === b.childSessionId
 }
 function checkedPage(result: EngineRequestResult<unknown>, current: number, pageSize: number): { rows: EngineHistoryRow[]; total: number; revision?: string } {
-  return checkHistoryPage(result, current, pageSize, '子代理对话')
+  return checkHistoryPage(result, current, pageSize, t('collaboration.transcript.pageLabel'))
 }
 
 /** A full read uses one response, so an appending archive cannot shift offset
@@ -56,10 +57,10 @@ export async function loadFullSessionSubagentTranscript(
   }
   const ownership = await checkedRequest({ method: 'GET', path: `/subagent/runs/${encodeURIComponent(identity.runId)}`,
     ...(identity.subagentProtocol === 2 ? { subagentProtocol: 2, query: { view: 'summary', parentSessionId: identity.parentSessionId } } : {}) })
-  if (!ownership.ok) throw new Error(ownership.message || '无法验证子代理对话，请重试')
+  if (!ownership.ok) throw new Error(ownership.message || t('collaboration.transcript.verifyFailed'))
   const run = normalizeSubagentRun(ownership.data)
   if (!run || run.runId !== identity.runId || run.parentSessionId !== identity.parentSessionId ||
-    !run.childSessionId || run.childSessionId !== identity.childSessionId) throw new Error('子代理不属于当前任务，无法读取对话')
+    !run.childSessionId || run.childSessionId !== identity.childSessionId) throw new Error(t('collaboration.transcript.wrongParent'))
 
   let endpoint: SessionTranscriptWindow['endpoint'] = '/conversation/archive'
   const read = (): Promise<EngineRequestResult<unknown>> => checkedRequest({ method: 'GET', path: endpoint, query: { sessionId: run.childSessionId } })
@@ -68,26 +69,26 @@ export async function loadFullSessionSubagentTranscript(
     endpoint = '/conversation/history'
     result = await read()
   }
-  if (!result.ok || !Array.isArray(result.data)) throw new Error(result.message || '读取子代理完整对话失败，请重试')
+  if (!result.ok || !Array.isArray(result.data)) throw new Error(result.message || t('collaboration.transcript.readFullFailed'))
   const rows = result.data
   const total = rows.length
   const metadata = result.metadata
-  if (metadata?.archiveMessageCount !== undefined && metadata.archiveMessageCount !== total) throw new Error('子代理完整对话数量不一致，请重试')
+  if (metadata?.archiveMessageCount !== undefined && metadata.archiveMessageCount !== total) throw new Error(t('collaboration.transcript.countMismatch'))
   // Some compatible engines attach pagination even without requested offsets.
   // Accept only a complete first page; never mistake a default page for all rows.
   const pagination = result.pagination
   if (pagination && (pagination.current !== 1 || pagination.total !== total || !Number.isSafeInteger(pagination.pageSize) ||
     pagination.pageSize < 1 || pagination.pageSize < total || pagination.totalPages !== Math.ceil(total / pagination.pageSize))) {
-    throw new Error('子代理完整对话返回了不完整的分页，请重试')
+    throw new Error(t('collaboration.transcript.incompletePagination'))
   }
   const revision = metadata?.archiveRevision
   if (revision !== undefined && (typeof revision !== 'string' || !revision || revision.length > 1024) ||
     metadata?.backend !== undefined && typeof metadata.backend !== 'string' ||
-    metadata?.compressed !== undefined && typeof metadata.compressed !== 'boolean') throw new Error('子代理完整对话信息无效，请重试')
+    metadata?.compressed !== undefined && typeof metadata.compressed !== 'boolean') throw new Error(t('collaboration.transcript.invalidMetadata'))
   const ids = new Set<string>()
   for (const row of rows) {
-    if (!isHistoryDisplayRow(row)) throw new Error('子代理完整对话内容格式无效，请重试')
-    if (ids.has(row.id!)) throw new Error('子代理完整对话出现重复的消息 ID，请重试')
+    if (!isHistoryDisplayRow(row)) throw new Error(t('collaboration.transcript.invalidContent'))
+    if (ids.has(row.id!)) throw new Error(t('collaboration.transcript.duplicateMessageId'))
     ids.add(row.id!)
   }
   const residentBytes = new TextEncoder().encode(JSON.stringify(rows)).byteLength
@@ -114,9 +115,9 @@ export async function loadSessionSubagentTranscript(
   }
   const ownership = await checkedRequest({ method: 'GET', path: `/subagent/runs/${encodeURIComponent(identity.runId)}`,
     ...(identity.subagentProtocol === 2 ? { subagentProtocol: 2, query: { view: 'summary', parentSessionId: identity.parentSessionId } } : {}) })
-  if (!ownership.ok) throw new Error(ownership.message || '无法验证子代理对话，请重试')
+  if (!ownership.ok) throw new Error(ownership.message || t('collaboration.transcript.verifyFailed'))
   const run = normalizeSubagentRun(ownership.data)
-  if (!run || run.runId !== identity.runId || run.parentSessionId !== identity.parentSessionId || !run.childSessionId || run.childSessionId !== identity.childSessionId) throw new Error('子代理不属于当前任务，无法读取对话')
+  if (!run || run.runId !== identity.runId || run.parentSessionId !== identity.parentSessionId || !run.childSessionId || run.childSessionId !== identity.childSessionId) throw new Error(t('collaboration.transcript.wrongParent'))
 
   let endpoint: SessionTranscriptWindow['endpoint'] = '/conversation/archive'
   const pageRequest = (current: number, pageSize: number): Promise<EngineRequestResult<unknown>> => checkedRequest({ method: 'GET', path: endpoint, query: { sessionId: run.childSessionId, current: String(current), pageSize: String(pageSize) } })
@@ -141,9 +142,9 @@ export async function loadSessionSubagentTranscript(
       result = await pageRequest(current, SUBAGENT_TRANSCRIPT_PAGE_SIZE)
       page = checkedPage(result, current, SUBAGENT_TRANSCRIPT_PAGE_SIZE)
     }
-    if (!page.rows.length && page.total > 0) throw new Error('子代理对话在读取期间有更新，请重试')
+    if (!page.rows.length && page.total > 0) throw new Error(t('collaboration.transcript.updatedDuringRead'))
     const residentBytes = new TextEncoder().encode(JSON.stringify(page.rows)).byteLength
-    if (residentBytes > SUBAGENT_TRANSCRIPT_WINDOW_BYTES) throw new Error('此对话页正文较大，请在工具记录中按段读取原始详情')
+    if (residentBytes > SUBAGENT_TRANSCRIPT_WINDOW_BYTES) throw new Error(t('collaboration.transcript.pageTooLarge'))
     return {
       identity: { ...identity }, endpoint, rows: page.rows, firstPage: current, lastPage: current, total: page.total,
       ...(page.revision !== undefined ? { revision: page.revision } : {}),
@@ -164,9 +165,9 @@ export async function loadSessionSubagentTranscript(
       result = await pageRequest(current, SUBAGENT_TRANSCRIPT_PAGE_SIZE)
       selected = checkedPage(result, current, SUBAGENT_TRANSCRIPT_PAGE_SIZE)
     }
-    if (!selected.rows.length && selected.total > 0) throw new Error('子代理对话在读取期间有更新，请重试')
+    if (!selected.rows.length && selected.total > 0) throw new Error(t('collaboration.transcript.updatedDuringRead'))
     const residentBytes = new TextEncoder().encode(JSON.stringify(selected.rows)).byteLength
-    if (residentBytes > SUBAGENT_TRANSCRIPT_WINDOW_BYTES) throw new Error('此对话页正文较大，请在工具记录中按段读取原始详情')
+    if (residentBytes > SUBAGENT_TRANSCRIPT_WINDOW_BYTES) throw new Error(t('collaboration.transcript.pageTooLarge'))
     return { identity: { ...identity }, endpoint, rows: selected.rows, firstPage: current, lastPage: current, total: selected.total,
       ...(selected.revision !== undefined ? { revision: selected.revision } : {}),
       ...(typeof result.metadata?.backend === 'string' ? { backend: result.metadata.backend } : {}),
@@ -188,10 +189,10 @@ export async function loadSessionSubagentTranscript(
       const page = checkedPage(result, current, SUBAGENT_TRANSCRIPT_PAGE_SIZE)
       if (page.total !== header.total || page.revision !== header.revision) {
         if (action === 'refresh') return livePageWindow(result, current)
-        throw new Error('子代理对话在读取期间有更新，请重试')
+        throw new Error(t('collaboration.transcript.updatedDuringRead'))
       }
       const bytes = encoder.encode(JSON.stringify(page.rows)).byteLength
-      if (bytes > SUBAGENT_TRANSCRIPT_WINDOW_BYTES) throw new Error('此对话页正文较大，请在工具记录中按段读取原始详情')
+      if (bytes > SUBAGENT_TRANSCRIPT_WINDOW_BYTES) throw new Error(t('collaboration.transcript.pageTooLarge'))
       pages.push({ current, rows: page.rows, bytes })
     }
     if (unchanged) {
@@ -215,7 +216,7 @@ export async function loadSessionSubagentTranscript(
   }
   const ids = new Set<string>()
   for (const row of rows) {
-    if (!row.id || ids.has(row.id)) throw new Error('子代理对话跨页消息 ID 重复，请重试')
+    if (!row.id || ids.has(row.id)) throw new Error(t('collaboration.transcript.crossPageDuplicateId'))
     ids.add(row.id)
   }
   return {

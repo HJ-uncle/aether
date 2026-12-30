@@ -15,7 +15,7 @@ import { buildCommandItems } from './command-filter'
 import { FuzzyText } from './FuzzyText'
 import { useMotionPresence } from './MotionPresence'
 import { OverlayScope, useOverlay } from './overlay'
-import { useI18n } from '@renderer/core/i18n'
+import { t, useI18n } from '@renderer/core/i18n'
 
 const TOGGLE_COMMAND = 'aether.commandPalette.toggle'
 
@@ -39,9 +39,9 @@ export function CommandPalette(): JSX.Element | null {
   useEffect(() => {
     const disposeCommand = registerCommand({
       id: TOGGLE_COMMAND,
-      title: '命令面板',
+      title: t('ui.commandPalette.title'),
       titleKey: 'ui.commandPalette.title',
-      category: '视图',
+      category: t('ui.commandPalette.category'),
       categoryKey: 'ui.commandPalette.category',
       run: () => {
         const next = !openRef.current

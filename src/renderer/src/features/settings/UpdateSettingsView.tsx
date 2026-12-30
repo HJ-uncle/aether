@@ -1,35 +1,55 @@
 import { useEffect, useState, type JSX } from 'react'
+import { t as tr, useT } from '@renderer/core/i18n'
 import type { UpdateSnapshot } from '@shared/updates'
 import { Segmented, SettingsGroup, SettingsRow, Toggle } from './SettingsGroup'
 
-function updateStatus({ phase, targetVersion, receivedBytes, totalBytes, error, preferences, mode, checkedAt }: UpdateSnapshot): string {
+type UpdateActionKey =
+  | 'readStatus'
+  | 'check'
+  | 'openDownload'
+  | 'download'
+  | 'cancelDownload'
+  | 'scheduleInstall'
+  | 'restartInstall'
+  | 'switchChannel'
+  | 'savePrefs'
+
+function updateStatus(
+  { phase, targetVersion, receivedBytes, totalBytes, error, preferences, mode, checkedAt }: UpdateSnapshot,
+  t: typeof tr
+): string {
   const version = targetVersion ?? ''
   switch (phase) {
-    case 'disabled': return error || '当前版本未启用在线更新。'
+    case 'disabled': return error || t('settings.updates.status.disabled')
     case 'idle':
-      if (mode === 'github-releases') return checkedAt ? '已是最新版本。' : '暂未检查更新。'
-      return '暂无可用更新信息。'
-    case 'checking': return '正在检查更新…'
-    case 'available': return `发现新版本 ${version}`
+      if (mode === 'github-releases') return checkedAt ? t('settings.updates.status.upToDate') : t('settings.updates.status.notChecked')
+      return t('settings.updates.status.noInfo')
+    case 'checking': return t('settings.updates.status.checking')
+    case 'available': return t('settings.updates.status.available', { version })
     case 'downloading': {
       const progress = totalBytes && totalBytes > 0
         ? `${Math.min(100, Math.floor(receivedBytes / totalBytes * 100))}%`
-        : `已下载 ${(receivedBytes / 1048576).toFixed(1)} MiB`
-      return `正在下载 ${version} · ${progress}`
+        : t('settings.updates.status.downloadedSize', { size: (receivedBytes / 1048576).toFixed(1) })
+      return t('settings.updates.status.downloading', { version, progress })
     }
-    case 'verifying': return `正在验证 ${version}…`
-    case 'ready': return `${version} 已就绪。${preferences.installOnExit ? '已启用退出时自动安装。' : ''}重启前请保存工作。${error ?? ''}`
-    case 'deferred': return `${version} 暂缓安装。${error ?? '请稍后重试。'}`
-    case 'preparing': return `正在准备安装 ${version}…`
-    case 'failed': return error || '更新失败，请重新检查。'
+    case 'verifying': return t('settings.updates.status.verifying', { version })
+    case 'ready': return t('settings.updates.status.ready', {
+      version,
+      installOnExitNote: preferences.installOnExit ? t('settings.updates.status.installOnExitNote') : '',
+      error: error ?? ''
+    })
+    case 'deferred': return t('settings.updates.status.deferred', { version, detail: error ?? t('settings.updates.status.retryLater') })
+    case 'preparing': return t('settings.updates.status.preparing', { version })
+    case 'failed': return error || t('settings.updates.status.failed')
   }
 }
 
 export function UpdateSettingsView(): JSX.Element {
+  const t = useT()
   const api = window.aether.updates
   const [snapshot, setSnapshot] = useState<UpdateSnapshot>()
-  const [pending, setPending] = useState<string>()
-  const [failure, setFailure] = useState<string>()
+  const [pending, setPending] = useState<UpdateActionKey>()
+  const [failure, setFailure] = useState<{ kind: 'read' } | { kind: 'action'; action: UpdateActionKey }>()
 
   // Initial reads and long-running commands can resolve after a newer broadcast.
   function accept(next: UpdateSnapshot): void {
@@ -42,34 +62,38 @@ export function UpdateSettingsView(): JSX.Element {
     void api.getSnapshot().then(next => {
       if (active) accept(next)
     }, () => {
-      if (active) setFailure('无法读取更新状态。')
+      if (active) setFailure({ kind: 'read' })
     })
     return () => { active = false; unsubscribe() }
   }, [api])
 
-  async function run(action: string, request: () => Promise<UpdateSnapshot>): Promise<void> {
+  async function run(action: UpdateActionKey, request: () => Promise<UpdateSnapshot>): Promise<void> {
     setPending(action)
     setFailure(undefined)
     try {
       accept(await request())
     } catch {
-      setFailure(`${action}失败，请重试。`)
+      setFailure({ kind: 'action', action })
     } finally {
       setPending(current => current === action ? undefined : current)
     }
   }
 
   async function openDownload(): Promise<void> {
-    setPending('打开下载页')
+    setPending('openDownload')
     setFailure(undefined)
     try {
       await api.openDownload()
     } catch {
-      setFailure('打开下载页失败，请重试。')
+      setFailure({ kind: 'action', action: 'openDownload' })
     } finally {
-      setPending(current => current === '打开下载页' ? undefined : current)
+      setPending(current => current === 'openDownload' ? undefined : current)
     }
   }
+
+  const failureText = !failure ? undefined
+    : failure.kind === 'read' ? t('settings.updates.error.readFailed')
+    : t('settings.updates.error.actionFailed', { action: t(`settings.updates.action.${failure.action}`) })
 
   const phase = snapshot?.phase
   const isGithubReleases = snapshot?.mode === 'github-releases'
@@ -78,57 +102,57 @@ export function UpdateSettingsView(): JSX.Element {
   const locked = !!pending || phase === 'disabled' || phase === 'checking' || phase === 'downloading'
     || phase === 'verifying' || phase === 'preparing'
   const options: ReadonlyArray<readonly ['autoCheck' | 'autoDownload' | 'installOnExit', string]> = isGithubReleases
-    ? [['autoCheck', '自动检查更新']]
+    ? [['autoCheck', t('settings.updates.pref.autoCheck')]]
     : [
-        ['autoCheck', '自动检查更新'],
-        ['autoDownload', '自动下载更新'],
-        ['installOnExit', '退出时自动安装']
+        ['autoCheck', t('settings.updates.pref.autoCheck')],
+        ['autoDownload', t('settings.updates.pref.autoDownload')],
+        ['installOnExit', t('settings.updates.pref.installOnExit')]
       ]
 
   return (
     <div className="settings-view settings-view--updates">
-      <SettingsGroup title="桌面端">
+      <SettingsGroup title={t('settings.updates.group.desktop')}>
         <SettingsRow
-          label={snapshot ? `当前版本 ${snapshot.currentVersion}` : '应用版本'}
-          description={<span role="status">{snapshot ? updateStatus(snapshot) : failure ? null : '正在读取版本…'}</span>}
+          label={snapshot ? t('settings.updates.currentVersion', { version: snapshot.currentVersion }) : t('settings.updates.appVersion')}
+          description={<span role="status">{snapshot ? updateStatus(snapshot, t) : failure ? null : t('settings.updates.loadingVersion')}</span>}
         >
-          {!snapshot && failure && <button type="button" className="btn" disabled={!!pending} onClick={() => run('读取状态', api.getSnapshot)}>重试</button>}
+          {!snapshot && failure && <button type="button" className="btn" disabled={!!pending} onClick={() => run('readStatus', api.getSnapshot)}>{t('settings.updates.retry')}</button>}
           {(phase === 'disabled' || phase === 'idle' || phase === 'failed' || phase === 'checking' || (isGithubReleases && phase === 'available')) && (
-            <button type="button" className="btn" disabled={locked} onClick={() => run('检查更新', api.check)}>检查更新</button>
+            <button type="button" className="btn" disabled={locked} onClick={() => run('check', api.check)}>{t('settings.updates.button.check')}</button>
           )}
           {isGithubReleases && phase === 'available' && snapshot?.releaseUrl && (
-            <button type="button" className="btn btn--primary" disabled={locked} onClick={() => void openDownload()}>前往下载页</button>
+            <button type="button" className="btn btn--primary" disabled={locked} onClick={() => void openDownload()}>{t('settings.updates.button.openDownload')}</button>
           )}
-          {!isGithubReleases && phase === 'available' && <button type="button" className="btn" disabled={locked} onClick={() => run('下载更新', api.download)}>下载更新</button>}
+          {!isGithubReleases && phase === 'available' && <button type="button" className="btn" disabled={locked} onClick={() => run('download', api.download)}>{t('settings.updates.button.download')}</button>}
           {(phase === 'downloading' || phase === 'verifying') && (
-            <button type="button" className="btn" disabled={pending === '取消下载'} onClick={() => run('取消下载', api.cancelDownload)}>取消下载</button>
+            <button type="button" className="btn" disabled={pending === 'cancelDownload'} onClick={() => run('cancelDownload', api.cancelDownload)}>{t('settings.updates.button.cancelDownload')}</button>
           )}
           {(phase === 'ready' || phase === 'deferred') && version && !preferences?.installOnExit && (
-            <button type="button" className="btn" disabled={locked} onClick={() => run('安排安装', () => api.install({ mode: 'on-exit', expectedVersion: version }))}>退出时安装</button>
+            <button type="button" className="btn" disabled={locked} onClick={() => run('scheduleInstall', () => api.install({ mode: 'on-exit', expectedVersion: version }))}>{t('settings.updates.button.installOnExit')}</button>
           )}
           {(phase === 'ready' || phase === 'deferred') && version && (
-            <button type="button" className="btn" disabled={locked} onClick={() => run('重启安装', () => api.install({ mode: 'restart', expectedVersion: version }))}>重启并安装</button>
+            <button type="button" className="btn" disabled={locked} onClick={() => run('restartInstall', () => api.install({ mode: 'restart', expectedVersion: version }))}>{t('settings.updates.button.restartAndInstall')}</button>
           )}
         </SettingsRow>
-        {failure && <SettingsRow label={<span role="alert">{failure}</span>} />}
+        {failureText && <SettingsRow label={<span role="alert">{failureText}</span>} />}
       </SettingsGroup>
       {preferences && phase !== 'disabled' && (
-        <SettingsGroup title="更新偏好">
+        <SettingsGroup title={t('settings.updates.group.preferences')}>
           {!isGithubReleases && (
-            <SettingsRow label="更新通道" description="测试版可能不稳定。">
+            <SettingsRow label={t('settings.updates.channel.label')} description={t('settings.updates.channel.description')}>
               <Segmented
-                ariaLabel="更新通道"
+                ariaLabel={t('settings.updates.channel.label')}
                 value={preferences.channel}
-                options={[{ label: '稳定版', value: 'stable' }, { label: '测试版', value: 'beta' }]}
+                options={[{ label: t('settings.updates.channel.stable'), value: 'stable' }, { label: t('settings.updates.channel.beta'), value: 'beta' }]}
                 disabled={locked}
-                onChange={channel => run('切换通道', () => api.configure({ channel }))}
+                onChange={channel => run('switchChannel', () => api.configure({ channel }))}
               />
             </SettingsRow>
           )}
           {options.map(([key, label]) => (
-            <SettingsRow key={key} label={label} description={isGithubReleases ? '启动后及每 24 小时静默检查 GitHub Releases。' : undefined}>
+            <SettingsRow key={key} label={label} description={isGithubReleases ? t('settings.updates.githubCheckDesc') : undefined}>
               <Toggle label={label} checked={preferences[key]} disabled={locked}
-                onChange={value => run('保存偏好', () => api.configure({ [key]: value }))} />
+                onChange={value => run('savePrefs', () => api.configure({ [key]: value }))} />
             </SettingsRow>
           ))}
         </SettingsGroup>

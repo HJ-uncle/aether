@@ -1,5 +1,6 @@
 import type { EngineSnapshot } from '@shared/ipc'
 import type { EngineDiagnostics, EngineHealthDiagnostics, EngineStorageSnapshot } from '@shared/engine-diagnostics'
+import { formatTime, t } from '@renderer/core/i18n'
 
 const BINARY_UNITS = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'] as const
 
@@ -9,7 +10,7 @@ export function usableResourceNumber(value: unknown): value is number {
 
 /** Unsupported counters stay distinct from a genuine idle sample. */
 export function formatResourceBytes(value: number | null | undefined): string {
-  if (!usableResourceNumber(value)) return '不可用'
+  if (!usableResourceNumber(value)) return t('monitoring.common.unavailable')
   const unit =
     value === 0
       ? 0
@@ -20,11 +21,11 @@ export function formatResourceBytes(value: number | null | undefined): string {
 }
 
 export function formatResourceRate(value: number | null | undefined): string {
-  return usableResourceNumber(value) ? `${formatResourceBytes(value)}/s` : '不可用'
+  return usableResourceNumber(value) ? `${formatResourceBytes(value)}/s` : t('monitoring.common.unavailable')
 }
 
 export function formatResourcePercent(value: number | null | undefined): string {
-  return usableResourceNumber(value) ? `${value.toFixed(1)}%` : '不可用'
+  return usableResourceNumber(value) ? `${value.toFixed(1)}%` : t('monitoring.common.unavailable')
 }
 
 export function resourceFraction(
@@ -36,8 +37,8 @@ export function resourceFraction(
 }
 
 export function formatResourceTimestamp(value: number | null | undefined): string {
-  if (!usableResourceNumber(value) || value === 0) return '尚未采样'
-  return new Date(value).toLocaleTimeString('zh-CN', { hour12: false })
+  if (!usableResourceNumber(value) || value === 0) return t('monitoring.common.notSampled')
+  return formatTime(value)
 }
 
 export function resourceSampleIsStale(
@@ -76,14 +77,14 @@ export function healthProbeFreshness(
   now: number
 ): { state: 'fresh' | 'stale' | 'unknown'; label: string; ageMs: number | null } {
   if (!health || !usableResourceNumber(health.lastSuccessAt) || health.lastSuccessAt === 0 ||
-    !usableResourceNumber(now)) return { state: 'unknown', label: '尚无成功检查', ageMs: null }
+    !usableResourceNumber(now)) return { state: 'unknown', label: t('monitoring.health.noSuccessCheck'), ageMs: null }
   const ageMs = Math.max(0, now - health.lastSuccessAt)
   const budget = usableResourceNumber(health.checkIntervalMs) && usableResourceNumber(health.failureThreshold)
     ? health.checkIntervalMs * health.failureThreshold : 0
   const stale = ageMs > Math.max(20_000, budget)
   const seconds = Math.floor(ageMs / 1000)
-  const age = seconds < 60 ? `${seconds} 秒前` : `${Math.floor(seconds / 60)} 分钟前`
-  return { state: stale ? 'stale' : 'fresh', label: stale ? `${age} · 已过期` : age, ageMs }
+  const age = seconds < 60 ? t('monitoring.health.secondsAgo', { count: seconds }) : t('monitoring.health.minutesAgo', { count: Math.floor(seconds / 60) })
+  return { state: stale ? 'stale' : 'fresh', label: stale ? t('monitoring.health.staleAge', { age }) : age, ageMs }
 }
 
 export function presentResourceHealth(
@@ -96,65 +97,66 @@ export function presentResourceHealth(
   now: number,
   failed: boolean
 ): { label: string; state: 'ok' | 'warning' | 'error' | 'unknown' } {
-  if (snapshot.phase === 'error') return { label: '连接异常', state: 'error' }
+  if (snapshot.phase === 'error') return { label: t('monitoring.health.status.connectionError'), state: 'error' }
   if (snapshot.phase !== 'ready')
     return {
-      label: snapshot.phase === 'installing' ? '正在初始化' : snapshot.phase === 'starting' ? '正在启动' : '引擎未就绪',
+      label: snapshot.phase === 'installing' ? t('monitoring.health.status.initializing') : snapshot.phase === 'starting' ? t('monitoring.health.status.starting') : t('monitoring.health.status.notReady'),
       state: 'unknown'
     }
   if (!diagnostics)
-    return { label: failed ? '采样失败' : '正在采样', state: failed ? 'warning' : 'unknown' }
+    return { label: failed ? t('monitoring.health.status.sampleFailed') : t('monitoring.health.status.sampling'), state: failed ? 'warning' : 'unknown' }
   const health = diagnostics.health
   if (health.consecutiveFailures >= health.failureThreshold && health.failureThreshold > 0)
-    return { label: '健康检查失败', state: 'error' }
-  if (health.consecutiveFailures > 0) return { label: '健康检查异常', state: 'warning' }
+    return { label: t('monitoring.health.status.checkFailed'), state: 'error' }
+  if (health.consecutiveFailures > 0) return { label: t('monitoring.health.status.checkAbnormal'), state: 'warning' }
   if (failed || healthProbeFreshness(health, now).state !== 'fresh')
-    return { label: '健康数据过期', state: 'warning' }
+    return { label: t('monitoring.health.status.stale'), state: 'warning' }
   // A remote engine cannot expose this machine's OS process counters. That
   // boundary does not imply a failed connection heartbeat.
   if (diagnostics.resources?.state === 'unavailable' && snapshot.mode !== 'remote')
-    return { label: '资源遥测不可用', state: 'warning' }
-  return { label: '响应正常', state: 'ok' }
+    return { label: t('monitoring.health.status.telemetryUnavailable'), state: 'warning' }
+  return { label: t('monitoring.health.status.ok'), state: 'ok' }
 }
 
-const STORAGE_LABELS: Readonly<Record<string, string>> = {
-  database: '数据库',
-  'database-wal': '数据库写入日志（WAL）',
-  'database-shm': '数据库共享索引（SHM）',
-  'history-jsonl': '会话正文（JSONL）',
-  'history-backups': '历史备份（.bak）',
-  'history-markers': '历史迁移与清空标记',
-  'history-other': '其他历史文件',
-  'audit-archive': '审计冷档',
-  'history-cold': '已清空历史冷档',
-  blobs: '共享正文与附件（磁盘）',
-  'command-logs': '命令日志（磁盘）',
-  snapshots: '文件变更快照',
-  backups: '备份文件',
-  databases: '数据库',
-  sqlite: '数据库',
-  logs: '日志',
-  log: '日志',
-  history: '会话历史',
-  sessions: '会话历史',
-  conversations: '会话历史',
-  artifacts: '产物与附件',
-  attachments: '附件',
-  uploads: '上传附件',
-  workspaces: '任务工作区',
-  workspace: '任务工作区',
-  cache: '缓存',
-  caches: '缓存',
-  runtime: '引擎运行时',
-  runtimes: '引擎运行时',
-  memory: '记忆体（磁盘）',
-  config: '配置',
-  other: '其他文件',
-  unknown: '未分类文件'
+const STORAGE_LABEL_KEYS: Readonly<Record<string, string>> = {
+  database: 'monitoring.storage.category.database',
+  'database-wal': 'monitoring.storage.category.databaseWal',
+  'database-shm': 'monitoring.storage.category.databaseShm',
+  'history-jsonl': 'monitoring.storage.category.historyJsonl',
+  'history-backups': 'monitoring.storage.category.historyBackups',
+  'history-markers': 'monitoring.storage.category.historyMarkers',
+  'history-other': 'monitoring.storage.category.historyOther',
+  'audit-archive': 'monitoring.storage.category.auditArchive',
+  'history-cold': 'monitoring.storage.category.historyCold',
+  blobs: 'monitoring.storage.category.blobs',
+  'command-logs': 'monitoring.storage.category.commandLogs',
+  snapshots: 'monitoring.storage.category.snapshots',
+  backups: 'monitoring.storage.category.backups',
+  databases: 'monitoring.storage.category.database',
+  sqlite: 'monitoring.storage.category.database',
+  logs: 'monitoring.storage.category.logs',
+  log: 'monitoring.storage.category.logs',
+  history: 'monitoring.storage.category.history',
+  sessions: 'monitoring.storage.category.history',
+  conversations: 'monitoring.storage.category.history',
+  artifacts: 'monitoring.storage.category.artifacts',
+  attachments: 'monitoring.storage.category.attachments',
+  uploads: 'monitoring.storage.category.uploads',
+  workspaces: 'monitoring.storage.category.workspaces',
+  workspace: 'monitoring.storage.category.workspaces',
+  cache: 'monitoring.storage.category.cache',
+  caches: 'monitoring.storage.category.cache',
+  runtime: 'monitoring.storage.category.runtime',
+  runtimes: 'monitoring.storage.category.runtime',
+  memory: 'monitoring.storage.category.memory',
+  config: 'monitoring.storage.category.config',
+  other: 'monitoring.storage.category.other',
+  unknown: 'monitoring.storage.category.unknown'
 }
 
 export function storageCategoryLabel(value: string): string {
-  return STORAGE_LABELS[value.toLowerCase()] || value
+  const key = STORAGE_LABEL_KEYS[value.toLowerCase()]
+  return key ? t(key) : value
 }
 
 /** The bar uses physical bytes only; mixed SQLite records are never split by guesswork. */

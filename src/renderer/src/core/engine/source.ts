@@ -1,4 +1,5 @@
 import type { EngineSnapshot } from '@shared/ipc'
+import { t } from '../i18n'
 
 type SourceSnapshot = Pick<EngineSnapshot, 'mode' | 'baseUrl' | 'instanceId' | 'phase' | 'accountId' | 'meshPeer'>
 let snapshot: SourceSnapshot = { mode: 'embedded', baseUrl: '', phase: 'idle', meshPeer: null }
@@ -27,7 +28,7 @@ export function getExpectedEngine(): Pick<EngineSnapshot, 'mode' | 'baseUrl' | '
 export function isRemoteEngine(): boolean { return snapshot.mode === 'remote' }
 export function isEngineReady(): boolean { return snapshot.phase === 'ready' }
 export function assertEngineSource(source: number): void {
-  if (source !== generation || !isEngineReady()) throw new Error('引擎连接已变化，请在当前会话重试')
+  if (source !== generation || !isEngineReady()) throw new Error(t('core.common.engineChanged'))
 }
 export function publishEngineSource(next: SourceSnapshot): void {
   const readinessChanged = (next.phase === 'ready') !== isEngineReady()

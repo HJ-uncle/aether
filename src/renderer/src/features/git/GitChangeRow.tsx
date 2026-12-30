@@ -17,6 +17,7 @@ import type { GitFileChange, GitHunk } from '@shared/git-types'
 import { STATUS_COLOR, STATUS_LETTER, visualKeyOf } from '@renderer/core/git/git-status-visuals'
 import { useGitActions } from '@renderer/core/git/git-context'
 import { Icon, type IconName } from '@renderer/ui/icons'
+import { useT } from '@renderer/core/i18n'
 
 export interface GitChangeRowProps {
   file: GitFileChange
@@ -60,6 +61,7 @@ export function GitChangeRow({
   onDiscardHunk,
   onHunksOpenChange
 }: GitChangeRowProps): JSX.Element {
+  const t = useT()
   const { discardHunk, readClient } = useGitActions()
   const [hunksOpen, setHunksOpen] = useState(false)
   const [externalHunks, setExternalHunks] = useState<GitHunk[]>([])
@@ -97,7 +99,7 @@ export function GitChangeRow({
         ? await onLoadHunks(file)
         : await readClient(async (client) => {
             const result = await client.gitDiff(file.path, file.staged)
-            if (!result.success) throw new Error(result.error ?? '读取变更块失败')
+            if (!result.success) throw new Error(result.error ?? t('git.changeRow.loadHunksFailed'))
             return result.diff?.hunks ?? []
           })
       if (request === generation.current) setExternalHunks(next)
@@ -120,7 +122,7 @@ export function GitChangeRow({
         title={file.path}
         role="button"
         tabIndex={0}
-        aria-label={`${file.path} ${file.staged ? '已暂存' : '未暂存'}`}
+        aria-label={file.staged ? t('git.changeRow.fileStagedAria', { path: file.path }) : t('git.changeRow.fileUnstagedAria', { path: file.path })}
         onClick={(e) => onSelect?.(file, e)}
         onKeyDown={(event) => {
           if (
@@ -141,7 +143,7 @@ export function GitChangeRow({
         <span
           className={`git-row__name${file.changeType === 'deleted' ? ' is-deleted' : ''}`}
           style={{ color: statusColor }}
-          title={file.conflict ? `${fileName}（合并冲突，需手动解决）` : undefined}
+          title={file.conflict ? t('git.changeRow.conflictTitle', { name: fileName }) : undefined}
         >
           {fileName}
         </span>
@@ -157,7 +159,7 @@ export function GitChangeRow({
             <button
               type="button"
               className="git-row__btn"
-              title="标记为已解决（暂存该文件）"
+              title={t('git.changeRow.markResolved')}
               disabled={writeBusy}
               onClick={(e) => {
                 e.stopPropagation()
@@ -171,7 +173,7 @@ export function GitChangeRow({
               <button
                 type="button"
                 className="git-row__btn"
-                title={file.staged ? '取消暂存' : '暂存'}
+                title={file.staged ? t('git.changeRow.unstage') : t('git.changeRow.stage')}
                 disabled={writeBusy}
                 onClick={(e) => {
                   e.stopPropagation()
@@ -183,7 +185,7 @@ export function GitChangeRow({
               <button
                 type="button"
                 className="git-row__btn"
-                title="放弃更改"
+                title={t('git.changeRow.discard')}
                 disabled={writeBusy}
                 onClick={(e) => {
                   e.stopPropagation()
@@ -195,7 +197,7 @@ export function GitChangeRow({
               <button
                 type="button"
                 className="git-row__btn"
-                title={hunksOpen ? '收起变更块' : '展开变更块（可逐块放弃）'}
+                title={hunksOpen ? t('git.changeRow.collapseHunks') : t('git.changeRow.expandHunks')}
                 onClick={(e) => {
                   e.stopPropagation()
                   const next = !hunksOpen
@@ -221,10 +223,10 @@ export function GitChangeRow({
             </div>
           ) : hunkLoading ? (
             <div className="git-row__hunk git-row__hunk--empty" role="status">
-              正在读取变更块…
+              {t('git.changeRow.loadingHunks')}
             </div>
           ) : hunks.length === 0 ? (
-            <div className="git-row__hunk git-row__hunk--empty">无变更块（或尚未加载）</div>
+            <div className="git-row__hunk git-row__hunk--empty">{t('git.changeRow.noHunks')}</div>
           ) : (
             hunks.map((h) => (
               <div key={h.id} className="git-row__hunk">
@@ -236,7 +238,7 @@ export function GitChangeRow({
                   <button
                     type="button"
                     className="git-row__btn"
-                    title="放弃此变更块"
+                    title={t('git.changeRow.discardHunk')}
                     disabled={writeBusy}
                     onClick={(e) => {
                       e.stopPropagation()
@@ -244,7 +246,7 @@ export function GitChangeRow({
                       else
                         void discardHunk(file.path, h.id).then((result) => {
                           if (result.success) void loadHunks()
-                          else setHunkError(result.error ?? '放弃变更块失败')
+                          else setHunkError(result.error ?? t('git.changeRow.discardHunkFailed'))
                         })
                     }}
                   >

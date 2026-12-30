@@ -18,6 +18,7 @@ import {
 import { gatewayModelKey } from './image-model-routing'
 import type { ModelGatewayModelSelection } from './model-gateway-import'
 import { assertEngineSource, getEngineSource, sessionStorageKey } from './source'
+import { t } from '../i18n'
 
 export interface ModelStoreState {
   models: EngineModel[]
@@ -124,10 +125,10 @@ function updateRemovedGatewayIds(remove: readonly string[], restore: ReadonlySet
 export function removeGatewayModel(id: string, source: number): void {
   assertEngineSource(source)
   if (catalogSource !== source || !state.models.some(model => model.id === id && isGatewayModel(model))) {
-    throw new Error('该网关模型已不在当前列表中。请刷新后重试。')
+    throw new Error(t('core.modelStore.removedMissing'))
   }
   try { updateRemovedGatewayIds([id], new Set()) }
-  catch { throw new Error('无法保存模型移除记录，列表未更改。请检查本客户端存储后重试。') }
+  catch { throw new Error(t('core.modelStore.saveRemoveFailed')) }
 }
 
 export function applyGatewayImportSelection(
@@ -197,7 +198,7 @@ function mutationScope(): MutationScope {
 
 function assertMutationScope(scope: MutationScope): void {
   if (scope.source !== getEngineSource() || scope.reset !== resetGeneration) {
-    throw new Error('引擎连接已变化，请在当前会话重试')
+    throw new Error(t('core.common.engineChanged'))
   }
 }
 

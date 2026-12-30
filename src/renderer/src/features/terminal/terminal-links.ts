@@ -1,5 +1,6 @@
 import type { IBufferLine, IBufferRange, IDisposable, ILink, Terminal } from '@xterm/xterm'
 import { toast } from '@renderer/core/toast'
+import { t } from '@renderer/core/i18n'
 import { ipcErrorMessage } from '@renderer/core/ipc-error'
 import { isRemoteEngine } from '@renderer/core/engine/source'
 import { captureSessionFileTarget, openInSystem, stat } from '@renderer/core/workspace/fs-client'
@@ -376,7 +377,6 @@ export function registerTerminalLinks(
   getContext: () => TerminalLinkContext
 ): IDisposable {
   const isMac = typeof navigator !== 'undefined' && navigator.platform.toLowerCase().includes('mac')
-  const modifierHint = isMac ? '按住 ⌘ 并单击打开' : '按住 Ctrl 并单击打开'
   let tooltipEl: HTMLDivElement | null = null
 
   const hideTooltip = (): void => {
@@ -394,7 +394,7 @@ export function registerTerminalLinks(
     el.className = 'xterm-hover terminal-link-tooltip'
     const primary = document.createElement('div')
     primary.className = 'terminal-link-tooltip__hint'
-    primary.textContent = modifierHint
+    primary.textContent = t(isMac ? 'terminal.links.hoverMac' : 'terminal.links.hoverOther')
     const detail = document.createElement('div')
     detail.className = 'terminal-link-tooltip__target'
     detail.textContent = label
@@ -418,11 +418,11 @@ export function registerTerminalLinks(
     if (link.kind === 'url') {
       try {
         if (!window.aether?.browser?.openInSystemBrowser) {
-          throw new Error('当前环境不支持在系统浏览器中打开链接')
+          throw new Error(t('terminal.links.browserUnsupported'))
         }
         await window.aether.browser.openInSystemBrowser(link.url)
       } catch (error) {
-        toast.error(`打开网页失败：${ipcErrorMessage(error)}`)
+        toast.error(t('terminal.links.openUrlFailed', { error: ipcErrorMessage(error) }))
       }
       return
     }
@@ -450,7 +450,7 @@ export function registerTerminalLinks(
     const remote = isRemoteEngine()
     const openDirectory = async (dirPath: string): Promise<void> => {
       if (remote) {
-        toast.info('远端工作区文件夹暂不支持在本机文件管理器中打开')
+        toast.info(t('terminal.links.remoteDirUnsupported'))
         return
       }
       await openInSystem(dirPath)
@@ -469,7 +469,7 @@ export function registerTerminalLinks(
             await openDirectory(candidate)
             return
           } catch (error) {
-            toast.error(`无法打开文件夹「${link.path}」：${ipcErrorMessage(error)}`)
+            toast.error(t('terminal.links.openFolderFailed', { path: link.path, error: ipcErrorMessage(error) }))
             return
           }
         }
@@ -481,7 +481,7 @@ export function registerTerminalLinks(
             await openDirectory(candidate)
             return
           } catch (error) {
-            toast.error(`无法打开文件夹「${link.path}」：${ipcErrorMessage(error)}`)
+            toast.error(t('terminal.links.openFolderFailed', { path: link.path, error: ipcErrorMessage(error) }))
             return
           }
         }
@@ -508,7 +508,7 @@ export function registerTerminalLinks(
         }
       }
     }
-    toast.error(`无法打开「${link.path}」：${ipcErrorMessage(lastError)}`)
+    toast.error(t('terminal.links.openPathFailed', { path: link.path, error: ipcErrorMessage(lastError) }))
   }
 
   const providerDisposable = term.registerLinkProvider({

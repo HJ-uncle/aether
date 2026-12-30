@@ -1,5 +1,6 @@
 import type { EngineRequestResult } from '@shared/ipc'
 import type { EngineHistoryRow } from './chat-history'
+import { t } from '../i18n'
 
 export interface CheckedHistoryPage {
   rows: EngineHistoryRow[]
@@ -30,18 +31,18 @@ export function isHistoryDisplayRow(value: unknown): value is EngineHistoryRow {
 
 /** Offset pages cannot claim a stable revision merely because counts match. */
 export function checkHistoryPage(result: EngineRequestResult<unknown>, current: number, pageSize: number, label: string): CheckedHistoryPage {
-  if (!Number.isSafeInteger(current) || current < 1 || !Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > 200) throw new Error(`${label}分页请求无效，请重试`)
-  if (!result.ok || !Array.isArray(result.data)) throw new Error(result.message || `读取${label}失败，请重试`)
+  if (!Number.isSafeInteger(current) || current < 1 || !Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > 200) throw new Error(t('core.historyPage.invalidRequest', { label }))
+  if (!result.ok || !Array.isArray(result.data)) throw new Error(result.message || t('core.historyPage.readFailed', { label }))
   const pagination = result.pagination
-  if (!pagination || pagination.current !== current || pagination.pageSize !== pageSize || !Number.isSafeInteger(pagination.total) || pagination.total < 0 || pagination.totalPages !== Math.ceil(pagination.total / pageSize)) throw new Error(`${label}分页信息无效，请重试`)
-  if (result.metadata?.archiveMessageCount !== undefined && result.metadata.archiveMessageCount !== pagination.total) throw new Error(`${label}数量不一致，请重试`)
-  if (result.data.length !== Math.max(0, Math.min(pageSize, pagination.total - (current - 1) * pageSize))) throw new Error(`${label}页不完整，请重试`)
+  if (!pagination || pagination.current !== current || pagination.pageSize !== pageSize || !Number.isSafeInteger(pagination.total) || pagination.total < 0 || pagination.totalPages !== Math.ceil(pagination.total / pageSize)) throw new Error(t('core.historyPage.invalidInfo', { label }))
+  if (result.metadata?.archiveMessageCount !== undefined && result.metadata.archiveMessageCount !== pagination.total) throw new Error(t('core.historyPage.countMismatch', { label }))
+  if (result.data.length !== Math.max(0, Math.min(pageSize, pagination.total - (current - 1) * pageSize))) throw new Error(t('core.historyPage.incomplete', { label }))
   const revision = result.metadata?.archiveRevision
-  if (revision !== undefined && (typeof revision !== 'string' || !revision || revision.length > 1024)) throw new Error(`${label}版本信息无效，请重试`)
+  if (revision !== undefined && (typeof revision !== 'string' || !revision || revision.length > 1024)) throw new Error(t('core.historyPage.invalidVersion', { label }))
   const ids = new Set<string>()
   for (const row of result.data) {
-    if (!isHistoryDisplayRow(row)) throw new Error(`${label}内容格式无效，请重试`)
-    if (ids.has(row.id!)) throw new Error(`${label}出现重复的消息 ID，请重试`)
+    if (!isHistoryDisplayRow(row)) throw new Error(t('core.historyPage.invalidFormat', { label }))
+    if (ids.has(row.id!)) throw new Error(t('core.historyPage.duplicateId', { label }))
     ids.add(row.id!)
   }
   return { rows: result.data, total: pagination.total, ...(typeof revision === 'string' ? { revision } : {}) }
@@ -53,7 +54,7 @@ export function checkCursorPage<T>(raw: unknown, options: {
   limit: number; label: string; parse: (item: unknown) => T; key: (item: T) => string; sequence: (item: T) => number
   cursor?: string; revision?: number; after?: number
 }): CheckedCursorPage<T> {
-  const invalid = (): never => { throw new Error(`${options.label}分页信息无效，请重新读取`) }
+  const invalid = (): never => { throw new Error(t('core.historyPage.invalidInfoReload', { label: options.label })) }
   if (!Number.isSafeInteger(options.limit) || options.limit < 1 || options.limit > 64 || !record(raw) || !Array.isArray(raw.entries)
     || raw.entries.length > options.limit || !Number.isSafeInteger(raw.revision) || (raw.revision as number) < 0 || typeof raw.hasMore !== 'boolean') return invalid()
   if (options.revision !== undefined && raw.revision !== options.revision) return invalid()

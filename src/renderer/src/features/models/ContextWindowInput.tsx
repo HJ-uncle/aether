@@ -1,4 +1,5 @@
 import { useId, useRef, useState, type JSX, type KeyboardEvent } from 'react'
+import { useT } from '@renderer/core/i18n'
 import { Icon } from '@renderer/ui/icons'
 import { Popover } from '@renderer/ui/Popover'
 
@@ -15,10 +16,12 @@ interface ContextWindowInputProps {
 export function ContextWindowInput({
   value,
   disabled,
-  ariaLabel = '上下文窗口',
+  ariaLabel,
   onChange,
   onSubmit
 }: ContextWindowInputProps): JSX.Element {
+  const t = useT()
+  const resolvedAriaLabel = ariaLabel ?? t('models.contextWindow.label')
   const inputRef = useRef<HTMLInputElement>(null)
   const listId = useId()
   const [open, setOpen] = useState(false)
@@ -65,7 +68,7 @@ export function ContextWindowInput({
     <Popover
       className="context-window-input"
       panelClassName="model-form__popover"
-      label="上下文窗口选项"
+      label={t('models.contextWindow.popoverLabel')}
       placement="up"
       width={260}
       flush
@@ -78,15 +81,15 @@ export function ContextWindowInput({
             ref={inputRef}
             className="field__input context-window-input__value ui-input--compact"
             role="combobox"
-            aria-label={ariaLabel}
-            aria-description="单位 K，1 K = 1000 token。可自由输入或用方向键选择预设，留空自动识别"
+            aria-label={resolvedAriaLabel}
+            aria-description={t('models.contextWindow.ariaDesc')}
             aria-autocomplete="none"
             aria-expanded={expanded}
             aria-controls={expanded ? listId : undefined}
             aria-activedescendant={expanded ? `${listId}-${activeIndex}` : undefined}
             value={value}
             disabled={disabled}
-            placeholder="自动识别"
+            placeholder={t('models.contextWindow.placeholder')}
             inputMode="decimal"
             onClick={(event) => event.stopPropagation()}
             onChange={(event) => {
@@ -102,7 +105,7 @@ export function ContextWindowInput({
           <button
             type="button"
             className="context-window-input__toggle"
-            aria-label="选择上下文窗口预设"
+            aria-label={t('models.contextWindow.toggleAria')}
             aria-haspopup="listbox"
             aria-expanded={expanded}
             aria-controls={expanded ? listId : undefined}
@@ -120,7 +123,7 @@ export function ContextWindowInput({
         </div>
       )}
     >
-      <div id={listId} className="select__panel" role="listbox" aria-label="上下文窗口预设">
+      <div id={listId} className="select__panel" role="listbox" aria-label={t('models.contextWindow.listboxAria')}>
         {PRESETS.map((preset, index) => (
           <button
             key={preset}

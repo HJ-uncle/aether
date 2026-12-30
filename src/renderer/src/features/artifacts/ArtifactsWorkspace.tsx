@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type JSX } from 'react'
 import { getEngineSource, subscribeEngineSource } from '@renderer/core/engine/source'
 import { listMediaAssets, type MediaAssetRecord } from '@renderer/core/engine/media'
+import { useT } from '@renderer/core/i18n'
 import { Icon } from '@renderer/ui/icons'
 import { PreviewSplit } from '@renderer/ui/PreviewSplit'
 import { Select } from '@renderer/ui/Select'
@@ -26,6 +27,7 @@ export function ArtifactsWorkspace(props: ArtifactsWorkspaceProps): JSX.Element 
 }
 
 function ScopedArtifactsWorkspace({ finalSelection, ...props }: ArtifactsWorkspaceProps): JSX.Element {
+  const t = useT()
   const { sessionId, messages, selection, active = true } = props
   const localPositions = useRef(new Map<string, number>()).current
   const positions = localPositions
@@ -98,7 +100,7 @@ function ScopedArtifactsWorkspace({ finalSelection, ...props }: ArtifactsWorkspa
   // without an empty final-delivery screen or a dead-end back button.
   if (!hasAnyFinalOutput) {
     return <section className="work-artifacts-workspace work-artifacts-workspace--changes-fallback"
-      aria-label="本会话成果" data-final-result-session={sessionId} data-final-result-fallback="changes">
+      aria-label={t('artifacts.workspace.ariaLabel')} data-final-result-session={sessionId} data-final-result-fallback="changes">
       <RevertNotice sessionId={sessionId} />
       <SessionArtifacts {...props} />
     </section>
@@ -107,18 +109,18 @@ function ScopedArtifactsWorkspace({ finalSelection, ...props }: ArtifactsWorkspa
   const defaultView: 'deliverables' | 'changes' = !requested && selection?.sessionId === sessionId ? 'changes' : 'deliverables'
   const activeView = manualView?.scopeKey === viewScopeKey ? manualView.view : defaultView
   const switchView = (view: 'deliverables' | 'changes'): void => setManualView({ scopeKey: viewScopeKey, view })
-  const viewTabs = <div className="work-artifacts-workspace__tabs" role="group" aria-label="成果视图切换">
+  const viewTabs = <div className="work-artifacts-workspace__tabs" role="group" aria-label={t('artifacts.workspace.viewSwitchAria')}>
     <button type="button" className="work-artifacts-workspace__tab" aria-pressed={activeView === 'deliverables'} onClick={() => switchView('deliverables')}>
-      成果
+      {t('artifacts.workspace.tabDeliverables')}
     </button>
     <button type="button" className="work-artifacts-workspace__tab" aria-pressed={activeView === 'changes'} onClick={() => switchView('changes')}>
-      文件改动
+      {t('artifacts.workspace.tabChanges')}
     </button>
   </div>
 
   if (activeView === 'changes') {
     return <section className="work-artifacts-workspace work-artifacts-workspace--review"
-      aria-label="本会话成果" data-final-result-session={sessionId}>
+      aria-label={t('artifacts.workspace.ariaLabel')} data-final-result-session={sessionId}>
       <header className="work-artifacts-workspace__toolbar">
         {viewTabs}
       </header>
@@ -128,10 +130,10 @@ function ScopedArtifactsWorkspace({ finalSelection, ...props }: ArtifactsWorkspa
   }
 
   if (!hasDeliverables && hasMedia && !requested) {
-    return <section className="work-artifacts-workspace" aria-label="本会话成果" data-final-result-session={sessionId} data-media-deliverables="true">
+    return <section className="work-artifacts-workspace" aria-label={t('artifacts.workspace.ariaLabel')} data-final-result-session={sessionId} data-media-deliverables="true">
       <header className="work-artifacts-workspace__toolbar">
         {viewTabs}
-        <span>{mediaAssets.length} 项音视频成果</span>
+        <span>{t('artifacts.workspace.mediaCount', { count: mediaAssets.length })}</span>
       </header>
       <RevertNotice sessionId={sessionId} />
       <div className="work-artifacts-workspace__media-list">
@@ -145,19 +147,19 @@ function ScopedArtifactsWorkspace({ finalSelection, ...props }: ArtifactsWorkspa
   }
 
   const options = defaultResult ? [
-    { value: '', label: defaultResult.runId === catalog.current?.runId ? '本轮成果' : '最近成果', description: `${defaultResult.items.length} 个交付物` },
+    { value: '', label: defaultResult.runId === catalog.current?.runId ? t('artifacts.workspace.currentTurnResults') : t('artifacts.workspace.latestResults'), description: t('artifacts.workspace.deliverableCount', { count: defaultResult.items.length }) },
     ...deliverableResults.filter(entry => entry.runId !== defaultResult.runId).map(entry => ({ value: entry.runId,
       label: new Date(entry.publishedAt).toLocaleString(),
-      description: entry.items.map(file => file.name).join('、') })),
+      description: entry.items.map(file => file.name).join(t('artifacts.common.listSeparator')) })),
   ] : []
   const selectRun = (runId: string): void => { setViewMediaDeliverables(false); setChoice({ requestKey, deliveryKey: catalog.deliveryKey, runId: runId || defaultResult?.runId || '' }) }
-  return <section className="work-artifacts-workspace" aria-label="本会话成果" data-final-result-session={sessionId}>
+  return <section className="work-artifacts-workspace" aria-label={t('artifacts.workspace.ariaLabel')} data-final-result-session={sessionId}>
     <header className="work-artifacts-workspace__toolbar">
       {viewTabs}
       {options.length > 0 && (
-        <Select ariaLabel="选择交付轮次" value={result?.runId === defaultResult?.runId ? '' : result?.runId ?? ''} options={options} onChange={selectRun} disabled={!active} />
+        <Select ariaLabel={t('artifacts.workspace.selectRunAria')} value={result?.runId === defaultResult?.runId ? '' : result?.runId ?? ''} options={options} onChange={selectRun} disabled={!active} />
       )}
-      <span>{result?.items.length ?? 0} 个交付物</span>
+      <span>{t('artifacts.workspace.deliverableCount', { count: result?.items.length ?? 0 })}</span>
       {hasMedia && (
         <button
           type="button"
@@ -165,7 +167,7 @@ function ScopedArtifactsWorkspace({ finalSelection, ...props }: ArtifactsWorkspa
           onClick={() => setViewMediaDeliverables(v => !v)}
           data-testid="toggle-media-deliverables"
         >
-          音视频成果 ({mediaAssets.length})
+          {t('artifacts.workspace.mediaDeliverablesButton', { count: mediaAssets.length })}
         </button>
       )}
     </header>
@@ -178,10 +180,10 @@ function ScopedArtifactsWorkspace({ finalSelection, ...props }: ArtifactsWorkspa
             : <MediaAssetPlayer key={asset.assetId} sessionId={sessionId} asset={asset} positions={positions} />
         })}
       </div>
-    ) : result?.items.length ? <PreviewSplit storageKey="aether:work-artifacts-nav" label="成果列表"
-      dividerLabel="调整交付物列表与预览宽度" defaultRatio={30} min={20} max={52} listPosition="end" className="work-artifacts-workspace__split"
+    ) : result?.items.length ? <PreviewSplit storageKey="aether:work-artifacts-nav" label={t('artifacts.workspace.resultsListLabel')}
+      dividerLabel={t('artifacts.workspace.dividerLabel')} defaultRatio={30} min={20} max={52} listPosition="end" className="work-artifacts-workspace__split"
       list={
-        <nav className="work-artifacts-workspace__files" data-scroll-axis="x" aria-label="本轮交付物">
+        <nav className="work-artifacts-workspace__files" data-scroll-axis="x" aria-label={t('artifacts.workspace.turnDeliverablesAria')}>
           {result.items.map(entry => <button key={entry.id} type="button" data-final-result-item={entry.id} aria-current={entry.id === item?.id ? 'true' : undefined}
             title={entry.path} disabled={!active} onClick={() => setChoice({ requestKey, deliveryKey: catalog.deliveryKey, runId: result.runId, itemId: entry.id })}>
             <FileGlyph name={finalResultPreviewFormat(entry)} size={16} /><span>{entry.name}</span>
@@ -189,11 +191,11 @@ function ScopedArtifactsWorkspace({ finalSelection, ...props }: ArtifactsWorkspa
         </nav>
       }>
       {item ? <FinalResult result={result} itemId={item.id} active={active && props.ready} /> : <div className="work-final-result__status" role="status">
-        {invalidRequest ? '所选交付物不在本轮发布清单中。' : '选择交付物以预览。'}
+        {invalidRequest ? t('artifacts.workspace.itemNotInRun') : t('artifacts.workspace.selectToPreview')}
       </div>}
     </PreviewSplit> : <div className="work-artifacts-workspace__empty" role="status"><Icon name="file-check" size={28} />
-      <strong>{result ? '本轮没有文件交付物' : '本轮尚无成果'}</strong>
-      <span>{result ? '本轮结果已在对话中回复。' : props.streaming ? '完成后，最终交付的文件和图片会显示在这里。' : '明确交付的文件和图片会显示在这里。'}</span>
+      <strong>{result ? t('artifacts.workspace.noFileDeliverablesTitle') : t('artifacts.workspace.noResultsTitle')}</strong>
+      <span>{result ? t('artifacts.workspace.repliedInChat') : props.streaming ? t('artifacts.workspace.streamingEmptyHint') : t('artifacts.workspace.idleEmptyHint')}</span>
     </div>}
   </section>
 }

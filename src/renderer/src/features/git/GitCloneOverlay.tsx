@@ -16,8 +16,10 @@ import {
   useGitCloneFlow
 } from '@renderer/core/git/git-clone-flow'
 import { Icon } from '@renderer/ui/icons'
+import { useT } from '@renderer/core/i18n'
 
 export function GitCloneOverlay(): JSX.Element {
+  const t = useT()
   const { stage, percentage, message } = useGitCloneFlow()
 
   // 进度订阅全局只挂一次：主进程按 cloneId 推送，flow 内部保证百分比只前进
@@ -31,11 +33,11 @@ export function GitCloneOverlay(): JSX.Element {
             <div className="git-clone__float">
               <div className="git-clone__float-head">
                 <Icon name="git" size={16} className="git-clone__float-icon" />
-                <span className="git-clone__float-title">正在克隆仓库</span>
+                <span className="git-clone__float-title">{t('git.clone.runningTitle')}</span>
                 <button
                   type="button"
                   className="git-clone__float-cancel"
-                  title="取消克隆"
+                  title={t('git.clone.cancelTitle')}
                   onClick={() => void cancelCloneFlow()}
                 >
                   <Icon name="close" size={16} />
@@ -44,7 +46,7 @@ export function GitCloneOverlay(): JSX.Element {
               <div className="git-clone__progress">
                 <div className="git-clone__progress-bar" style={{ width: `${percentage}%` }} />
               </div>
-              <div className="git-clone__float-message">{message || '准备克隆…'}</div>
+              <div className="git-clone__float-message">{message || t('git.clone.preparing')}</div>
             </div>,
             document.body
           )

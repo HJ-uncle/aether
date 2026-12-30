@@ -47,6 +47,7 @@ import {
   gitFilePath,
   type GitTarget
 } from './git-target'
+import { t } from '../i18n'
 const REMOTE_COMMIT_CONTEXT_LIMIT = 12_000
 const REMOTE_COMMIT_FILE_DIFF_LIMIT = 2_000
 const COMMIT_NOISE = /(?:^|\/)(?:dist|build|coverage|generated|vendor|node_modules|__snapshots__)\/|(?:^|\/)(?:package-lock\.json|pnpm-lock\.yaml|npm-shrinkwrap\.json|go\.sum)$|\.(?:lock|snap|map)$|\.(?:generated|min|gen|pb)\./i
@@ -195,11 +196,11 @@ export function createGitClient(target: GitTarget) {
     // Every enrichment read belongs to this original target. Transport errors,
     // including source/root changes, must remain errors rather than a fallback.
     const status = await client.gitStatus()
-    if (!status.success) throw new Error(status.error || '读取提交上下文失败')
+    if (!status.success) throw new Error(status.error || t('core.gitClient.readCommitContextFailed'))
     if (!status.files || status.isRepo === false || status.truncated || status.truncatedReason ||
         status.transientTruncation || status.phase === 'tracked' ||
         (status.untrackedMode && status.untrackedMode !== 'all')) {
-      return { success: false, error: 'Git 状态不完整，无法确定提交范围，请刷新后重试。' }
+      return { success: false, error: t('core.gitClient.incompleteStatusForCommit') }
     }
     const stagedFiles = status.files.filter(file => file.stagedChange || file.staged)
     const staged = stagedFiles.length > 0
@@ -207,13 +208,13 @@ export function createGitClient(target: GitTarget) {
     // 旧引擎对干净工作区也返回 success + 兜底文案；这里与本地路径保持一致，
     // 没有改动就明确失败，不让 AI 或兜底文案假装能总结。
     if (candidates.length === 0)
-      return { success: false, error: '暂存区与工作区都没有可总结的改动。' }
+      return { success: false, error: t('core.gitClient.noChangesToSummarize') }
     const diffs: CommitSample[] = []
     // 每次请求都会校验绑定并获取索引租约，串行限量读取，不提前排队。
     for (const change of sampleCommitFiles(candidates, staged)) {
       const preview = !staged && changeLabel(change) === 'untracked'
       const diff = await client.gitDiff(change.path, staged, undefined, preview)
-      if (!diff.success || !diff.diff) throw new Error(diff.error || '读取提交差异失败')
+      if (!diff.success || !diff.diff) throw new Error(diff.error || t('core.gitClient.readCommitDiffFailed'))
       diffs.push({ change, diff: summarizeDiff(change, diff.diff) })
     }
     return { ...result, aiContext: buildRemoteCommitAiContext(candidates, diffs, staged) }
@@ -223,7 +224,7 @@ export function createGitClient(target: GitTarget) {
     gitCloneRepository: (url: string): Promise<GitCloneResult> =>
       target.route === 'session'
         ? gitAction<GitCloneResult>(target, 'clone', { url })
-        : Promise.resolve({ success: false, error: '请在克隆对话框中选择目标目录' }),
+        : Promise.resolve({ success: false, error: t('core.gitClient.selectCloneDir') }),
     gitLeaseStatus: (): Promise<GitLeaseResult> =>
       target.route === 'session'
         ? gitRead<GitLeaseResult>(target, 'lease')
@@ -261,7 +262,7 @@ export function createGitClient(target: GitTarget) {
           } : undefined)
         }
         if (signal.aborted) {
-          return Promise.reject(Object.assign(new Error('Git 请求已取消'), { name: 'AbortError', code: 'ABORT_ERR' }))
+          return Promise.reject(Object.assign(new Error(t('core.gitClient.requestCancelled')), { name: 'AbortError', code: 'ABORT_ERR' }))
         }
         const onAbort = (): void => {
           void api.cancelStatus?.(target.cwd).catch(() => undefined)
@@ -384,7 +385,7 @@ export function createGitClient(target: GitTarget) {
       if (!current.success) return current
       const branch = current.info?.branch.trim()
       if (!branch || branch === 'HEAD' || branch === '(detached)')
-        return { success: false, executionDisposition: 'not_started', error: '当前不在任何分支上，无法推送。' }
+        return { success: false, executionDisposition: 'not_started', error: t('core.gitClient.notOnBranchPush') }
       return gitAction(target, 'publish-branch')
     },
     gitDivergence: (): Promise<GitDivergenceResult> =>
@@ -431,19 +432,19 @@ export function createGitClient(target: GitTarget) {
         if (!current.success) return current
         selected = current.info?.branch.trim()
         if (!selected || selected === 'HEAD' || selected === '(detached)')
-          return { success: false, executionDisposition: 'not_started', error: '当前不在任何分支上，无法推送。' }
+          return { success: false, executionDisposition: 'not_started', error: t('core.gitClient.notOnBranchPush') }
       }
       return gitAction(target, 'push-to', { remote, branch: selected })
     },
     gitPushToBranch: async (remote: string, dstBranch: string): Promise<GitResult> => {
       const destination = dstBranch.trim()
       if (!remote.trim() || !destination)
-        return { success: false, executionDisposition: 'not_started', error: '远程和目标分支不能为空' }
+        return { success: false, executionDisposition: 'not_started', error: t('core.gitClient.remoteOrBranchEmpty') }
       const current = await client.gitBranchInfo()
       if (!current.success) return current
       const branch = current.info?.branch.trim()
       if (!branch || branch === 'HEAD' || branch === '(detached)')
-        return { success: false, executionDisposition: 'not_started', error: '当前处于分离 HEAD 状态，没有可推送的分支' }
+        return { success: false, executionDisposition: 'not_started', error: t('core.gitClient.detachedHeadPush') }
       return target.route === 'session'
         ? gitAction(target, 'push-to-branch', { remote: remote.trim(), branch: destination })
         : gitLocal(target, api => api.pushTo(target.cwd, remote.trim(), `HEAD:refs/heads/${destination}`))
@@ -493,10 +494,10 @@ export function createGitClient(target: GitTarget) {
         if (remote.branches?.includes(branch)) {
           const localName = branch.split('/').slice(1).join('/')
           if (!localName || localName === 'HEAD')
-            return { success: false, executionDisposition: 'not_started', error: '请选择具体的远程分支' }
+            return { success: false, executionDisposition: 'not_started', error: t('core.gitClient.selectRemoteBranch') }
           const local = await gitRead<GitBranchListResult>(target, 'list-branches')
           if (!local.success) return local
-          if (!Array.isArray(local.branches)) return { success: false, error: '未获得本地分支列表，请刷新后重试' }
+          if (!Array.isArray(local.branches)) return { success: false, error: t('core.gitClient.missingLocalBranches') }
           // Checking out a remote ref directly detaches HEAD. Use a local tracking branch.
           if (!local.branches.includes(localName)) return client.gitCreateBranch(localName, branch)
           return gitAction(target, 'checkout', { branch: localName })
@@ -524,7 +525,7 @@ export function createGitClient(target: GitTarget) {
         ...failure,
         success: false,
         executionDisposition: 'may_have_effects',
-        error: `分支“${name}”已创建，但切换失败：${failure.error || '请核对当前分支后重试切换'}`
+        error: t('core.gitClient.branchCreatedSwitchFailed', { name, error: failure.error || t('core.gitClient.verifyBranchFallback') })
       }
     },
     gitDeleteBranch: (name: string, force?: boolean): Promise<GitResult> =>
@@ -686,7 +687,7 @@ export function createGitClient(target: GitTarget) {
         }
         return {
           success: false,
-          error: '当前远程引擎版本暂不支持分支对比 Review，请升级引擎后重试。'
+          error: t('core.gitClient.compareBranchUnsupported')
         }
       }
     },
@@ -922,7 +923,7 @@ export const gitListAuthors = (cwd: string): Promise<GitUserListResult> =>
 export const gitSuggestCommitMessage = (cwd: string): Promise<GitSuggestMessageResult> =>
   withCode(cwd, (client) => client.gitSuggestCommitMessage())
 function bridge(): Window['aether'] {
-  if (!window.aether) throw new Error('IPC 桥未就绪：preload 未加载')
+  if (!window.aether) throw new Error(t('core.common.ipcNotReady'))
   return window.aether
 }
 export const gitAddSshKey = (passphrase: string): Promise<GitResult> =>
@@ -935,7 +936,7 @@ export const gitClone = async (options: GitCloneOptions): Promise<GitCloneResult
 }
 export const gitCancelClone = (cloneId: string): Promise<GitResult> =>
   isRemoteEngine()
-    ? Promise.resolve({ success: false, error: '远程克隆已通过单次请求执行，当前不支持中途取消。' })
+    ? Promise.resolve({ success: false, error: t('core.gitClient.remoteCloneCancelUnsupported') })
     : bridge().git.cancelClone(cloneId)
 export const onGitCloneProgress = (
   listener: (payload: GitCloneProgressPayload) => void
@@ -943,7 +944,7 @@ export const onGitCloneProgress = (
 
 const REMOTE_WORKTREE_UNSUPPORTED: GitResult = {
   success: false,
-  error: '远程引擎模式下暂不支持并行工作树管理，请在本地工作区使用。'
+  get error() { return t('core.gitClient.remoteWorktreeUnsupported') }
 }
 
 export const gitWorktreeList = (cwd: string): Promise<GitWorktreeListResult> =>

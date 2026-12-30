@@ -88,7 +88,7 @@ import { pickFolder } from '@renderer/core/workspace/fs-client'
 import { WorkspacePathDialog } from '../features/workspace/WorkspacePathDialog'
 import { readProjectPreferences, patchProjectPreferences, subscribeProjectPreferences, normalizeProjectPath, projectDisplayName, buildProjectGroups } from '../features/projects/project-preferences'
 import { confirmDialog } from '../ui/ConfirmDialog'
-import { useT, type CoreMessageKey } from '@renderer/core/i18n'
+import { t as translate, useT, type CoreMessageKey } from '@renderer/core/i18n'
 
 const EMPTY_MENU_TASK: SessionTask = {
   id: '', title: '', status: 'draft', createdAt: 0, updatedAt: 0, draft: '',
@@ -1090,31 +1090,31 @@ export function ApplicationView({ renderSettings }: {
   }
   useEffect(() => {
     const commandMeta: Record<string, { title: string; titleKey: CoreMessageKey }> = {
-      'aether.workspace.openLocal': { title: '打开本机文件（只读预览）…', titleKey: 'menu.file.openLocalPreview' },
-      'aether.workspace.reveal': { title: '显示工作区', titleKey: 'cmd.workspace.show' },
-      'aether.workspace.home': { title: '首页', titleKey: 'menu.view.home' },
-      'aether.workspace.toggle': { title: '显示 / 收起当前任务工作区', titleKey: 'menu.view.toggleWorkspace' },
-      'aether.workspace.conversation': { title: '协作对话', titleKey: 'menu.view.conversation' },
-      'aether.workspace.files': { title: '文件', titleKey: 'menu.view.files' },
-      'aether.workspace.canvas': { title: 'AI 画布', titleKey: 'menu.view.canvas' },
-      'aether.workspace.deliverables': { title: '成果', titleKey: 'menu.view.deliverables' },
-      'aether.workspace.changes': { title: '文件改动', titleKey: 'menu.view.changes' },
-      'aether.workspace.sources': { title: '附件', titleKey: 'menu.view.sources' },
-      'aether.workspace.subagents': { title: '子代理', titleKey: 'menu.view.subagents' },
-      'aether.git.open': { title: '打开源代码管理', titleKey: 'menu.git.open' },
-      'aether.agents.new': { title: '新建 Agent…', titleKey: 'cmd.agents.new' },
-      'aether.automations.new': { title: '新建自动化…', titleKey: 'cmd.automations.new' },
-      'aether.plugins.new': { title: '新建插件…', titleKey: 'cmd.plugins.new' },
-      'aether.plugins.import': { title: '导入插件…', titleKey: 'cmd.plugins.import' },
-      'aether.plugins.development': { title: '插件开发', titleKey: 'cmd.plugins.development' },
-      'aether.task.openLink': { title: '从会话链接打开…', titleKey: 'menu.file.openLink' },
-      'aether.task.export': { title: '导出当前任务（JSON）…', titleKey: 'menu.file.exportTaskJson' }
+      'aether.workspace.openLocal': { title: translate('menu.file.openLocalPreview'), titleKey: 'menu.file.openLocalPreview' },
+      'aether.workspace.reveal': { title: translate('cmd.workspace.show'), titleKey: 'cmd.workspace.show' },
+      'aether.workspace.home': { title: translate('menu.view.home'), titleKey: 'menu.view.home' },
+      'aether.workspace.toggle': { title: translate('menu.view.toggleWorkspace'), titleKey: 'menu.view.toggleWorkspace' },
+      'aether.workspace.conversation': { title: translate('menu.view.conversation'), titleKey: 'menu.view.conversation' },
+      'aether.workspace.files': { title: translate('menu.view.files'), titleKey: 'menu.view.files' },
+      'aether.workspace.canvas': { title: translate('menu.view.canvas'), titleKey: 'menu.view.canvas' },
+      'aether.workspace.deliverables': { title: translate('menu.view.deliverables'), titleKey: 'menu.view.deliverables' },
+      'aether.workspace.changes': { title: translate('menu.view.changes'), titleKey: 'menu.view.changes' },
+      'aether.workspace.sources': { title: translate('menu.view.sources'), titleKey: 'menu.view.sources' },
+      'aether.workspace.subagents': { title: translate('menu.view.subagents'), titleKey: 'menu.view.subagents' },
+      'aether.git.open': { title: translate('menu.git.open'), titleKey: 'menu.git.open' },
+      'aether.agents.new': { title: translate('cmd.agents.new'), titleKey: 'cmd.agents.new' },
+      'aether.automations.new': { title: translate('cmd.automations.new'), titleKey: 'cmd.automations.new' },
+      'aether.plugins.new': { title: translate('cmd.plugins.new'), titleKey: 'cmd.plugins.new' },
+      'aether.plugins.import': { title: translate('cmd.plugins.import'), titleKey: 'cmd.plugins.import' },
+      'aether.plugins.development': { title: translate('cmd.plugins.development'), titleKey: 'cmd.plugins.development' },
+      'aether.task.openLink': { title: translate('menu.file.openLink'), titleKey: 'menu.file.openLink' },
+      'aether.task.export': { title: translate('menu.file.exportTaskJson'), titleKey: 'menu.file.exportTaskJson' }
     }
     return registerCommands(Object.keys(commandMeta).map(id => ({
       id,
       title: commandMeta[id]!.title,
       titleKey: commandMeta[id]!.titleKey,
-      category: '工作区',
+      category: translate('cmd.category.workspace'),
       categoryKey: 'cmd.category.workspace',
       enabled: () => id.startsWith('aether.workspace.') ? Boolean(task) && (id !== 'aether.workspace.conversation' || view.page === 'home') &&
         (id !== 'aether.workspace.sources' || Boolean(task?.sources.length)) &&
@@ -1247,7 +1247,7 @@ export function ApplicationView({ renderSettings }: {
     },
     onShowArchivedProjects: () => {
       menuHandlersLiveRef.current.navigate('projects')
-      requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('[aria-label="已归档"]')?.click())
+      requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('[data-projects-archived-tab]')?.click())
     },
     onProjectPreference: (change: { pinned?: boolean; archived?: boolean }) => menuHandlersLiveRef.current.updateProjectPreference(change),
     onOpenLocalFile: () => menuCommandsRef.current['aether.workspace.openLocal']()
@@ -1383,9 +1383,9 @@ export function ApplicationView({ renderSettings }: {
     () =>
       registerCommand({
         id: 'aether.work.new',
-        title: '新建任务',
+        title: translate('cmd.work.new'),
         titleKey: 'cmd.work.new',
-        category: '会话',
+        category: translate('cmd.category.session'),
         categoryKey: 'cmd.category.session',
         run: () => {
           newTaskRef.current()

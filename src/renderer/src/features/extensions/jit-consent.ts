@@ -4,6 +4,7 @@ import { grantedPluginPermissions } from '@renderer/core/engine/plugin-permissio
 import { getEngineSource, subscribeEngineSource } from '@renderer/core/engine/source'
 import { notifyResourceCatalogueChanged } from '@renderer/core/engine/resource-catalogue'
 import { permissionBucketOf, permissionLabelOf } from '../plugins/plugin-permission-groups'
+import { t } from '@renderer/core/i18n'
 
 export type JitConsentDecision = 'session' | 'always' | 'deny'
 
@@ -169,7 +170,7 @@ export async function withPluginJitConsent<T>(action: () => Promise<T>, ctx: Jit
 
     if (decision === 'deny') {
       const label = permissionLabelOf(missing.capability)
-      throw new Error(`已拒绝「${ctx.pluginName}」使用「${label.title}」权限。如需开启，请前往「插件管理 → 权限」。`)
+      throw new Error(t('extensions.jit.deniedError', { pluginName: ctx.pluginName, permissionTitle: label.title }))
     }
 
     if (decision === 'session' && ctx.sessionId) {
@@ -177,7 +178,7 @@ export async function withPluginJitConsent<T>(action: () => Promise<T>, ctx: Jit
         await grantPluginSessionPermission(ctx.pluginId, missing.revision, ctx.sessionId, missing.capability)
       } catch (grantError) {
         if (grantError instanceof EngineRequestError && (grantError.code === 404 || grantError.code === 405)) {
-          throw new Error('当前引擎版本不支持「仅本次会话允许」，请改选「始终允许」或在插件管理中手动授权。')
+          throw new Error(t('extensions.jit.sessionUnsupportedError'))
         }
         throw grantError
       }

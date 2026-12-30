@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useMemo, useRef, type JSX, type KeyboardEvent, type RefObject } from 'react'
 import { Icon } from '@renderer/ui/icons'
 import { Popover } from '@renderer/ui/Popover'
+import { useI18n } from '@renderer/core/i18n'
 import { canvasShortcutGroups, isMacPlatform } from './canvas-shortcuts'
 
 export type CanvasShortcutsCloseReason = 'escape' | 'keyboard' | 'close-button' | 'toggle-button' | 'outside'
@@ -20,7 +21,8 @@ export function CanvasShortcutsPopover({
   onOpen,
   onClose
 }: CanvasShortcutsPopoverProps): JSX.Element {
-  const groups = useMemo(() => canvasShortcutGroups(isMacPlatform()), [])
+  const { t, locale } = useI18n()
+  const groups = useMemo(() => canvasShortcutGroups(isMacPlatform()), [locale])
   const closeButtonRef = useRef<HTMLButtonElement>(null)
   const pendingReasonRef = useRef<CanvasShortcutsCloseReason | null>(null)
 
@@ -89,7 +91,7 @@ export function CanvasShortcutsPopover({
       align="end"
       flush
       restoreFocus={false}
-      label="画布快捷键"
+      label={t('canvas.shortcuts.title')}
       className="session-canvas__shortcuts-anchor"
       panelClassName="session-canvas__shortcuts-panel"
       trigger={({ open: active }) => (
@@ -97,7 +99,7 @@ export function CanvasShortcutsPopover({
           ref={triggerButtonRef}
           type="button"
           className={active ? 'is-active' : undefined}
-          aria-label="画布快捷键"
+          aria-label={t('canvas.shortcuts.title')}
           aria-haspopup="dialog"
           aria-expanded={active}
           title={title}
@@ -117,12 +119,12 @@ export function CanvasShortcutsPopover({
           onKeyDown={handlePanelKeyDown}
         >
           <header className="session-canvas__shortcuts-head">
-            <strong>画布快捷键</strong>
+            <strong>{t('canvas.shortcuts.title')}</strong>
             <button
               ref={closeButtonRef}
               type="button"
               className="session-canvas__shortcuts-close"
-              aria-label="关闭画布快捷键"
+              aria-label={t('canvas.shortcuts.closeAria')}
               onClick={() => {
                 pendingReasonRef.current = null
                 onClose('close-button')
