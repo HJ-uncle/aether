@@ -292,7 +292,9 @@ export function observeAttachmentThumbnailPriority(element: Element, rootMargin:
     }
   }
   const viewport = new IntersectionObserver(makeHandler(value => { visible = value }))
-  const proximity = new IntersectionObserver(makeHandler(value => { near = value }), { rootMargin })
+  // A viewport margin cannot extend through the conversation's overflow clip.
+  const root = element.closest?.('.work-conversation__scroll') ?? null
+  const proximity = new IntersectionObserver(makeHandler(value => { near = value }), { root, rootMargin })
   viewport.observe(element)
   proximity.observe(element)
   return () => { disconnected = true; viewport.disconnect(); proximity.disconnect(); update(null) }
@@ -301,10 +303,10 @@ export function observeAttachmentThumbnailPriority(element: Element, rootMargin:
 export function useSharedAttachmentThumbnail(store: AttachmentThumbnailStore, request: {
   key: string; source: number; read: (requestId: string, signal: AbortSignal) => Promise<AttachmentThumbnailBytes>
 } | null, priority: ThumbnailPriority | null): {
-  src: string | null; error?: string; loading: boolean; retry: () => void
+  src: string | null; originalSize?: { width: number; height: number }; error?: string; loading: boolean; retry: () => void
 } {
   const [attempt, setAttempt] = useState(0)
-  const [loaded, setLoaded] = useState<{ key: string; attempt: number; src?: string; error?: string }>()
+  const [loaded, setLoaded] = useState<{ key: string; attempt: number; lease?: AttachmentThumbnailLease; error?: string }>()
   const held = useRef<{ store: AttachmentThumbnailStore; lease: AttachmentThumbnailLease } | undefined>(undefined)
   const priorityRef = useRef<ThumbnailPriority | null>(priority)
   const key = request?.key, source = request?.source
@@ -330,7 +332,7 @@ export function useSharedAttachmentThumbnail(store: AttachmentThumbnailStore, re
         if (controller.signal.aborted) { store.release(lease); return }
         release()
         held.current = { store, lease }
-        setLoaded({ key: requestKey, attempt, src: lease.url })
+        setLoaded({ key: requestKey, attempt, lease })
       }, error => {
         if (controller.signal.aborted) return
         setLoaded({ key: requestKey, attempt, error: attachmentThumbnailErrorMessage(error) })
@@ -347,6 +349,6 @@ export function useSharedAttachmentThumbnail(store: AttachmentThumbnailStore, re
   }, [store, key, source, read, active, attempt, release])
   const retry = useCallback(() => { if (key) store.invalidate(key); setAttempt(value => value + 1) }, [store, key])
   const settled = key && loaded?.key === key && loaded.attempt === attempt ? loaded : undefined
-  return { src: priority ? settled?.src ?? null : null, error: priority ? settled?.error : undefined,
+  return { src: priority ? settled?.lease?.url ?? null : null, originalSize: priority ? settled?.lease : undefined, error: priority ? settled?.error : undefined,
     loading: Boolean(request && priority && !settled), retry }
 }

@@ -179,6 +179,7 @@ const server = createServer((request, response) => { void (async () => {
     }
     response.end(envelope(data)); return
   }
+  if (path === '/api/v1/codegraph/activate' && request.method === 'POST') { response.end(envelope({})); return }
   if (path === '/api/v1/workspace/bind') { response.end(envelope({ workspaceRoot: input.workspaceRoot })); return }
   if (path === '/api/v1/chat/admission/receipt') { response.end(envelope({ protocolVersion: 1, status: 'absent', namespace: input.namespace, sessionId: input.sessionId, requestKey: input.requestKey })); return }
   if (['/api/v1/cron/capabilities', '/api/v1/workbench/clients', '/api/v1/browser/clients', '/api/v1/terminal/create', '/api/v1/lsp/request'].includes(path)) {
@@ -194,6 +195,7 @@ const server = createServer((request, response) => { void (async () => {
     : path === '/api/v1/chat/runs' ? { runs: [] }
     : path === '/api/v1/conversation/display' ? { schemaVersion: 1, grouping: 'root', turns: [], messages: [], loadedTurnIds: [], revision: 'empty', mutationRevision: 'stable', backend: 'jsonl', completeness: 'complete' }
     : path === '/api/v1/conversation/sessions' ? [{ sessionId, title, lastAt: now, messageCount: 0 }]
+    : path === '/api/v1/codegraph/status' ? { initialized: false, indexing: false }
     : path === '/api/v1/workspace/directory' ? { root: workspace, bindingEpoch: epoch, entries: [] }
     : path === '/api/v1/subagent/capabilities' ? { schemaVersion: 2, eventVersions: [1, 2], views: ['legacy', 'summary'], toolPagination: true, eventPagination: true, detailChunks: true, exactWatermarks: true }
     : path === '/api/v1/subagent/runs' ? { schemaVersion: 2, runs: [], listComplete: true, hasMore: false, revision: 'empty' }
@@ -292,12 +294,17 @@ test.describe.serial('统一 Git 操作弹窗', () => {
     namesOnly = false; metadataReads.length = 0
     currentEpoch = epoch; changeBindingOnMetadata = false
     await page.evaluate(({ key, sessionId, title, workspace, model, now }) => {
-      localStorage.setItem(key, JSON.stringify({ tasks: [{ id: sessionId, title, status: 'done', draft: '', mentions: [], createdAt: now, updatedAt: now,
-        workspacePath: workspace, modelId: model, attachments: [], sources: [] }], activeTaskId: sessionId, homeSources: [] }))
+      const state = { tasks: [{ id: sessionId, title, status: 'done', draft: '', mentions: [], createdAt: now, updatedAt: now,
+        workspacePath: workspace, modelId: model, attachments: [], sources: [] }], activeTaskId: sessionId, homeSources: [] }
+      if (!window.aether.storage.set(key, state)) throw new Error('Could not seed the isolated Git session')
+      window.aether.storage.flush()
       localStorage.setItem('aether:git:autoFetch:enabled', '0')
       localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: true, workspace: true, tab: 'git', pane: 'workspace', ratio: 35 }))
     }, { key: storageKey, sessionId, title, workspace, model, now })
-    await page.reload(); await focusWindow(); await setWindow(1440)
+    await page.reload(); await focusWindow()
+    await page.getByTestId('status-bar-git-actions').click()
+    await dialog('Git 快捷操作').getByRole('button', { name: '打开 Git 标签页' }).click()
+    await setWindow(1440)
     await expect(panel()).toContainText('dialog-fixture.tsx')
     await expect(panel().getByRole('button', { name: '存储', exact: true }).locator('.git-panel__count')).toHaveText('1')
   })
@@ -317,6 +324,100 @@ test.describe.serial('统一 Git 操作弹窗', () => {
         if (dirname(target) !== fixtureRoot || !basename(target).startsWith('git-dialogs-profile-')) throw new Error(`Unsafe fixture cleanup: ${target}`)
         rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
       }
+    }
+  })
+
+  test('Git 命令日志：过期响应、部分失败、重试、清空确认和失败恢复', async () => {
+    // Keep the real renderer store and preload bridge. Only control the two main-process responses.
+    const probe = await app!.evaluateHandle(({ ipcMain }) => {
+      const list = 'git:output-list', clear = 'git:output-clear'
+      type Handler = (event: Electron.IpcMainInvokeEvent, cwd?: string) => unknown
+      const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, Handler> })._invokeHandlers
+      const read = handlers.get(list), remove = handlers.get(clear)
+      if (!read || !remove) throw new Error('Missing Git output handlers')
+      const entry = (command: string) => ({ success: true, entries: [
+        { id: 42, timestamp: Date.now(), command, ok: false, durationMs: 16, stderr: 'fixture error' }
+      ] })
+      let releaseRead!: () => void, releaseClear!: () => void
+      const firstRead = new Promise<void>(resolve => { releaseRead = resolve })
+      const firstClear = new Promise<void>(resolve => { releaseClear = resolve })
+      let reads = 0, clears = 0
+      ipcMain.removeHandler(list); ipcMain.removeHandler(clear)
+      ipcMain.handle(list, async (event, cwd) => {
+        switch (++reads) {
+          case 1: await firstRead; return entry('git stale-output')
+          case 2: return { success: false, error: 'output unavailable' }
+          case 3: case 5: case 6: return entry('git fixture-output')
+          case 4: case 7: throw new Error('output unavailable')
+          default: return read(event, cwd)
+        }
+      })
+      ipcMain.handle(clear, async (event, cwd) => {
+        if (++clears === 1) { await firstClear; return { success: false, error: 'clear refused' } }
+        return remove(event, cwd)
+      })
+      return { releaseRead, releaseClear, counts: () => ({ reads, clears }), restore() {
+        releaseRead(); releaseClear()
+        ipcMain.removeHandler(list); ipcMain.removeHandler(clear)
+        ipcMain.handle(list, read); ipcMain.handle(clear, remove)
+      } }
+    })
+    try {
+      const open = panel().getByTitle('命令日志', { exact: true })
+      const output = dialog('Git 命令日志'), confirmation = dialog('清空 Git 命令日志？')
+      const button = (name: string) => output.getByRole('button', { name, exact: true })
+      const confirm = confirmation.getByRole('button', { name: '清空', exact: true })
+      const empty = '暂无 Git 命令执行记录。'
+      await open.click()
+      await expect(output).toContainText('正在读取 Git 命令日志')
+      await expect(output).not.toContainText(empty)
+      await expect(button('刷新')).toBeDisabled(); await expect(button('清空')).toBeDisabled()
+      await expect.poll(() => probe.evaluate(p => p.counts().reads)).toBe(1)
+      await closeDialog(output)
+      // The tooltip host suppresses the native title while the pointer stays on the opener.
+      await panel().getByRole('button', { name: '更多操作', exact: true }).hover()
+      await open.click()
+      await expect(output).toContainText('部分日志未能读取')
+      await expect(output).toContainText('git status')
+      await expect(button('复制')).toBeEnabled(); await expect(button('清空')).toBeDisabled()
+      await button('重试').click()
+      await expect(output).toContainText('git fixture-output')
+      await button('刷新').click()
+      await expect(output).toContainText('部分日志未能读取')
+      await expect(output).toContainText('git fixture-output')
+      await button('重试').click()
+      await expect(output.getByText('git fixture-output', { exact: true })).toHaveCount(1)
+      await button('清空').click()
+      await expect(confirm).toHaveClass(/btn--danger/)
+      await expect(confirmation).toContainText('无法撤销')
+      await closeDialog(confirmation)
+      expect(await probe.evaluate(p => p.counts().clears)).toBe(0)
+      await button('清空').click(); await confirm.click()
+      await expect(output).toContainText('正在清空日志')
+      await expect(button('刷新')).toBeDisabled(); await expect(button('清空')).toBeDisabled()
+      await probe.evaluate(p => p.releaseClear())
+      await expect(output).toContainText('未能确认日志已清空')
+      await expect(output).toContainText('git fixture-output')
+      await button('刷新').click()
+      await expect(output).toContainText('git status')
+      await expect(button('清空')).toBeEnabled()
+      await expect(output).not.toContainText('未能确认日志已清空')
+      await button('清空').click(); await confirm.click()
+      await expect(output).toContainText(empty)
+      await probe.evaluate(p => p.releaseRead())
+      await settle(output)
+      await expect(output).not.toContainText('git stale-output')
+      await button('刷新').click()
+      await expect(output).toContainText('无法读取 Git 命令日志')
+      await expect(output).not.toContainText(empty)
+      await expect(button('复制')).toBeDisabled(); await expect(button('清空')).toBeDisabled()
+      await button('重试').click()
+      await expect(output).toContainText(empty)
+      expect(await probe.evaluate(p => p.counts())).toEqual({ reads: 8, clears: 2 })
+      await closeDialog(output)
+    } finally {
+      await probe.evaluate(p => p.restore())
+      await probe.dispose()
     }
   })
 

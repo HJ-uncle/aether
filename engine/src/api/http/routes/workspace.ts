@@ -443,7 +443,7 @@ export async function workspaceRoutes(fastify: FastifyInstance) {
   })
 
   // GET /workspace/file/thumbnail - 返回有界 WebP 缩略图，避免普通浏览拉取整张原图
-  fastify.get<{ Querystring: { sessionId?: string; path?: string; expectedRoot?: string; bindingEpoch?: string } }>('/workspace/file/thumbnail', async (request, reply) => {
+  fastify.get<{ Querystring: { sessionId?: string; path?: string; expectedRoot?: string; bindingEpoch?: string; preview?: string } }>('/workspace/file/thumbnail', async (request, reply) => {
     const tenantId = getTenantId(request)
     const sessionId = request.query.sessionId || 'default'
     const reqPath = request.query.path
@@ -472,7 +472,7 @@ export async function workspaceRoutes(fastify: FastifyInstance) {
           throw new Error('File changed or unavailable')
         }
         return await fsp.readFile(safePath)
-      })
+      }, request.query.preview === 'inline' ? 1280 : undefined)
       binding.assertCurrent()
       return reply
         .code(200)

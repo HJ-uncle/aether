@@ -21,7 +21,11 @@ export function summarizeTurnUsage(messages: ChatMessage[], finalAssistant?: Cha
       tokens: 0,
       summary: total.summary,
       askedAt,
-      startedAt: finalAssistant.startedAt ?? finalAssistant.run?.startedAt,
+      // A supplement splits the stream, not the execution clock. The newest
+      // segment may be newer than the last clock tick, hiding the timer row.
+      startedAt: (finalAssistant.runId && assistants.length > 1 && messages.some(message => message.rootFollowup)
+        ? assistants.find(message => message.runId === finalAssistant.runId && message.startedAt)?.startedAt : undefined)
+        ?? finalAssistant.startedAt ?? finalAssistant.run?.startedAt,
       endedAt: finalAssistant.endedAt ?? finalAssistant.run?.finishedAt,
       model: finalAssistant.modelId ?? finalAssistant.run?.modelId,
       streaming: sessionMessageRunning(finalAssistant)

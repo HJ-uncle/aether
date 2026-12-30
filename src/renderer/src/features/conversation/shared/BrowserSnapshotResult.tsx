@@ -51,7 +51,7 @@ function SessionScreenshot({ screenshot, title }: { screenshot: NonNullable<Tool
         )}
       </button>
     )}
-    <ImageViewerDialog src={source} title={resolvedTitle} open={expanded && failedSource !== source} onClose={() => setExpanded(false)} />
+    <ImageViewerDialog src={source} placeholderSrc={source} originalSize={screenshot} title={resolvedTitle} open={expanded && failedSource !== source} onClose={() => setExpanded(false)} />
   </figure>
 }
 

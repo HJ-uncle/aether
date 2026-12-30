@@ -1,4 +1,4 @@
-import { type MouseEvent, type KeyboardEvent, type MutableRefObject, type JSX, type ReactNode, useRef, useState, useCallback, useMemo, useEffect, useLayoutEffect, memo } from 'react'
+import { Fragment, type MouseEvent, type KeyboardEvent, type MutableRefObject, type JSX, type ReactNode, useRef, useState, useCallback, useMemo, useEffect, useLayoutEffect, memo } from 'react'
 import { t, useT } from '@renderer/core/i18n'
 import type { ChatMessage, ToolActivity } from '@renderer/core/engine/useChat'
 import type { EngineFileChange, EngineTodo } from '@shared/ipc'
@@ -59,7 +59,7 @@ import { forgetInlineAskUserState, InlineSupplementContext } from './shared/Inli
 import { sendSteer } from '@renderer/core/engine/steer-queue'
 import { sessionMessageRunning } from './tool-presentation'
 import { buildTurnInlineFileContexts } from './inline-file-references'
-import { MessageContent, type MessageReveal } from './MessageContent'
+import { MessageContent, isHumanFollowup, type MessageReveal } from './MessageContent'
 import { useExtensionMessageEvents } from './useExtensionMessageEvents'
 import { serializeMessages, buildMessageExportDocument } from './shared/message-export'
 import { sessionConversationAwayFromBottom } from './conversation-scroll'
@@ -353,6 +353,8 @@ export function Conversation({
   }, [controller.messages])
   const scrollRef = useRef<HTMLDivElement>(null)
   const insertQuoteRef = useRef<((quotedMarkdown: string) => void) | null>(null)
+  const retryFollowupRef = useRef<((message: ChatMessage) => void) | null>(null)
+  const retryFollowup = useCallback((message: ChatMessage) => retryFollowupRef.current?.(message), [])
   const turnWindowRef = useRef<ConversationTurnWindowHandle>(null)
   const readingAnchor = useRef<{ messageId?: string; turnId?: string; turnOffset?: number; offset: number; scrollTop: number; navigation?: boolean; top?: boolean } | null>(null)
   const previousFirstMessageId = useRef<string | undefined>(controller.messages[0]?.id)
@@ -687,12 +689,21 @@ export function Conversation({
   const followupReceiptsByGroup = useMemo(() => {
     if (!followupReceipts.length) return null
     const grouped = new Map<string, RootFollowupDisplay[]>()
-    for (const group of conversationGroups) {
-      const matched = followupReceipts.filter(item => group.messages.some(message => message.runId === item.rootRunId))
-      if (matched.length) grouped.set(group.id, matched)
+    for (const item of followupReceipts) {
+      const owner = conversationGroups.findLast(group => group.messages.some(message =>
+        message.role === 'assistant' && (message.runId ?? message.run?.runId) === item.rootRunId))
+      if (!owner) continue
+      const rows = grouped.get(owner.id) ?? []
+      rows.push(item)
+      grouped.set(owner.id, rows)
     }
     return grouped.size ? grouped : null
   }, [followupReceipts, conversationGroups])
+  // A draft puts Stop in the run tray. Keep it there for the rest of this
+  // run once supplemented: clearing the draft must not resize a following viewport.
+  const liveGroup = taskRunning ? conversationGroups.at(-1) : undefined
+  const keepRunTray = Boolean(liveGroup && (followupReceiptsByGroup?.has(liveGroup.id) ||
+    liveGroup.messages.some(row => row.rootFollowup && !row.childSenderId && !row.collaborationOrigin)))
   const turnTodos = useMemo(() => controller.assignTodos(conversationGroups.map(group => ({
     id: group.id, identity: group.identity,
     owners: group.messages.flatMap(message => [message.conversationId ? `conversation:${message.conversationId}` : '', message.runId ? `run:${message.runId}` : '']).filter(Boolean)
@@ -807,7 +818,7 @@ export function Conversation({
       if (controllerRef.current.streaming) {
         const runId = controllerRef.current.workspaceRunId
         if (!runId) throw new Error(t('conversation.s2.followup.unavailable'))
-        const result = await sendSteer({ sessionId: targetSessionId, runId, message: text })
+        const result = await sendSteer({ sessionId: targetSessionId, runId, message: text, origin: 'inline' })
         if (result.outcome !== 'queued') throw new Error(result.error)
         return
       }
@@ -1227,11 +1238,13 @@ export function Conversation({
       rememberReadingAnchor()
     }
   }, [controller.messages, rememberReadingAnchor, applyScrollTop, atScrollbarStart])
+  // A new receipt arrives via the queue, before controller.messages changes.
+  // Align it before paint rather than showing one frame at the previous height.
   useLayoutEffect(() => {
     const element = scrollRef.current
     if (!element || !active) return
     if (!followBottom()) measureScrollPosition()
-  }, [controller.messages, controller.todos, controller.loading, controller.streaming, controller.launching, bottomRequest, active, followBottom, measureScrollPosition])
+  }, [controller.messages, followupReceipts.length, controller.todos, controller.loading, controller.streaming, controller.launching, bottomRequest, active, followBottom, measureScrollPosition])
   useEffect(() => {
     const element = scrollRef.current
     if (!element || !active) return
@@ -1590,6 +1603,8 @@ export function Conversation({
         onGenerateManualRecommendation={hasRecommendation ? generateLatestManualRecommendation : undefined}
         activitySelection={turnActivitySelection}
         followupReceipts={followupReceiptsByGroup?.get(group.id)}
+        onRetryFollowup={turnRunning && rootFollowup.active && !rootFollowup.busy && rootFollowup.delivery === 'current' &&
+          controller.ready && controller.historyReady && !controller.loading && !selectMode ? retryFollowup : undefined}
         todos={turnTodos.get(group.id)}
         previousImageAspect={previousImageAspect}
         forkParent={forkParent && forkDividerGroupId === group.id ? forkParent : null}
@@ -1604,7 +1619,7 @@ export function Conversation({
   }), [task.id, controller.workspacePath, task.workspacePath, controller.ready])
   const selectionPluginItems = useExtensionMenuItems('selection.actions', selectionExtensionContext)
   return (
-    <SessionRunFeedbackProvider controller={controller} scope={positionKey} pendingCount={pendingEntries.length}>
+    <SessionRunFeedbackProvider controller={controller} scope={positionKey} pendingCount={pendingEntries.length} taskMode={taskModeEnabled}>
     <section data-task-mode={taskModeEnabled || undefined} className={`work-conversation${switching ? ' is-switching' : ''}`} aria-label={t('conversation.core.view.sectionAria')}
       inert={switching || undefined} aria-busy={switching || undefined} data-direct-media-active={directMediaActive || undefined} onKeyDown={event => {
       if (selectMode && event.key === 'Escape' && !event.nativeEvent.isComposing && !event.defaultPrevented && !getTopOverlayId()) {
@@ -1846,6 +1861,8 @@ export function Conversation({
               continuation={continuation}
               onContinue={continueTask}
               insertQuoteRef={insertQuoteRef}
+              retryFollowupRef={retryFollowupRef}
+              keepRunTray={keepRunTray}
               statusTray={showStop =>
                 <SessionRunStatus
                   controller={controller}
@@ -2006,6 +2023,7 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
   taskModeEnabled,
   activitySelection,
   followupReceipts,
+  onRetryFollowup,
   todos,
   previousImageAspect,
   forkParent,
@@ -2056,6 +2074,7 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
   onGenerateManualRecommendation?: () => void
   activitySelection: ActivitySelection | null
   followupReceipts?: readonly RootFollowupDisplay[]
+  onRetryFollowup?: (message: ChatMessage) => void
   todos?: EngineTodo[]
   previousImageAspect?: number
   forkParent: NonNullable<ReturnType<typeof resolveForkParent>> | null
@@ -2177,9 +2196,29 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
               ) : null}
             </>
           ) : undefined
+          const supplements: RootFollowupDisplay[] = []
+          if (final) {
+            for (const segment of segments ?? []) {
+              if (!isHumanFollowup(segment)) continue
+              const row = segment.message
+              supplements.push({
+                requestKey: row.clientMessageId ?? row.rootFollowup?.messageId ?? row.id,
+                rootRunId: row.runId ?? '', message: row,
+                state: turnRunning ? 'added' : 'completed',
+                label: t(turnRunning ? 'conversation.core.followup.added' : 'conversation.core.followup.completed')
+              })
+            }
+            if (followupReceipts) {
+              // An earlier unresolved request must not move below a later confirmation.
+              supplements.push(...followupReceipts)
+              supplements.sort((a, b) => a.message.createdAt - b.message.createdAt)
+            }
+          }
           return (
+            <Fragment key={key}>
+            {supplements.map(item => <RootFollowupReceipt key={item.requestKey} item={item} sessionId={taskId}
+              active={active} readOnly={readOnly} fileContext={fileContext} onFileLink={onFileLink} onRetry={onRetryFollowup} />)}
             <SessionMessage
-              key={key}
               message={message}
               turnSegments={final && directNotice && message.run?.status === 'failed'
                 ? segments?.filter(segment => segment.kind !== 'content' || segment.text.trim() !== message.error?.trim()) : segments}
@@ -2227,11 +2266,10 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
             >
               {deliverables}
             </SessionMessage>
+            </Fragment>
           )
         })}
         </OpenTurnDeliverables.Provider>
-        {followupReceipts?.map(item =>
-          <RootFollowupReceipt key={item.requestKey} item={item} fileContext={fileContext} onFileLink={onFileLink} />)}
         {!finalMessage && visibleResult?.items.length ? (
           <FinalDeliverables
             result={visibleResult}

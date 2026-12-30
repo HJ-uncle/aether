@@ -39,7 +39,7 @@ export function stageText(stage: Stage): string {
   return stage.detail ? `${stage.label} · ${stage.detail}` : stage.label
 }
 
-function runFeedback(controller: SessionController, pendingCount: number) {
+function runFeedback(controller: SessionController, pendingCount: number, taskMode: boolean) {
   const waiting = controller.pending.length > 0
   const recovering = !controller.ready || Boolean(controller.historyRecovery &&
     (controller.historyRecovery.phase === 'blocked' || controller.historyRecovery.failures > 0 &&
@@ -80,6 +80,10 @@ function runFeedback(controller: SessionController, pendingCount: number) {
     if (current?.content && (!current.items?.length || current.items.at(-1)?.kind === 'content')) {
       return { phase: 'generating', label: t('conversation.core.runFeedback.generating') }
     }
+    if (taskMode) {
+      return { phase: 'processing', label: current?.tools.length || current?.content
+        ? t('conversation.core.todo.working') : t('conversation.core.runFeedback.preparing') }
+    }
     return { phase: 'processing', label: t('conversation.core.runFeedback.waitingAgent') }
   }
 
@@ -118,11 +122,11 @@ function useStableStage(live: Feedback, scope: string): Stage {
   return stage
 }
 
-export function SessionRunFeedbackProvider({ controller, scope, pendingCount, children }: {
-  controller: SessionController; scope: string; pendingCount: number; children: ReactNode
+export function SessionRunFeedbackProvider({ controller, scope, pendingCount, taskMode = false, children }: {
+  controller: SessionController; scope: string; pendingCount: number; taskMode?: boolean; children: ReactNode
 }): JSX.Element {
   useT()
-  const live = runFeedback(controller, pendingCount)
+  const live = runFeedback(controller, pendingCount, taskMode)
   const stage = useStableStage(live, scope)
   return <FeedbackContext.Provider value={{ ...live, stage }}>{children}</FeedbackContext.Provider>
 }

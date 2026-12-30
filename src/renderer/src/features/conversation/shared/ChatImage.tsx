@@ -34,6 +34,7 @@ export function ChatImage({ href, alt, title, context, fallback }: {
   const [attempt, setAttempt] = useState(0)
   const [fullAttempt, setFullAttempt] = useState(0)
   const [failedSource, setFailedSource] = useState('')
+  const [dimensions, setDimensions] = useState<{ request: typeof request; width: number; height: number }>()
   const [expanded, setExpanded] = useState(false)
   const label = alt.trim() || title?.trim() || t('conversation.s1.chatImage.defaultAlt')
   const current = ownerSource === source
@@ -50,12 +51,13 @@ export function ChatImage({ href, alt, title, context, fallback }: {
     size: 0
   }), [target, href, label])
   const thumbnail = useAttachmentImageThumbnail(workspaceRoot ?? null, thumbnailFile, sessionId,
-    useThumbnail && current ? (expanded ? 'visible' : priority) : null, { allowLegacyProjectCopy: false })
+    useThumbnail && current ? (expanded ? 'visible' : priority) : null, { allowLegacyProjectCopy: false, inline: true })
 
   // Non-thumbnail formats retain their original-only path; scrolling away drops
   // the URL and its element reference just like the shared thumbnail store.
+  const loadOriginal = !useThumbnail && current && (expanded || priority !== null)
   useEffect(() => {
-    if (target.kind !== 'file' || !priority || useThumbnail || !current) return
+    if (target.kind !== 'file' || !loadOriginal) return
     let active = true
     let objectUrl: string | null = null
     void (async () => {
@@ -74,8 +76,9 @@ export function ChatImage({ href, alt, title, context, fallback }: {
     return () => {
       active = false
       if (objectUrl) URL.revokeObjectURL(objectUrl)
+      setOriginalLoaded(undefined)
     }
-  }, [request, target, sessionId, workspaceRoot, ownerSource, attempt, priority, useThumbnail, current])
+  }, [request, target, sessionId, workspaceRoot, ownerSource, attempt, loadOriginal])
 
   // Load full-resolution bytes on demand only while the lightbox is open, and drop them on close.
   useEffect(() => {
@@ -99,22 +102,38 @@ export function ChatImage({ href, alt, title, context, fallback }: {
 
   const result = useThumbnail
     ? { src: thumbnail.src ?? undefined, error: thumbnail.error }
-    : priority && originalLoaded?.request === request ? originalLoaded : undefined
+    : loadOriginal && originalLoaded?.request === request ? originalLoaded : undefined
   const fullResult = expanded && current && fullLoaded?.request === request ? fullLoaded : undefined
   const src = target.kind === 'data' ? target.src : current ? result?.src : undefined
   const error = target.kind === 'unavailable' ? target.message
     : target.kind === 'file' && !current ? t('conversation.s1.chatImage.connectionChanged')
       : result?.error ?? (src && failedSource === src ? t('conversation.s1.chatImage.decodeFailed') : undefined)
   const ready = !!src && !error
+  // Keep the observed box stable when its thumbnail lease is released. On first
+  // decode the loading label must not collapse to a single line of alt text either.
+  const size = dimensions?.request === request ? dimensions : undefined
+  const measuring = target.kind === 'file' && ready && !size
+  const previewSize = size && !error ? {
+    width: Math.min(size.width, 720, 540 * size.width / size.height),
+    aspectRatio: `${size.width} / ${size.height}`
+  } : undefined
   const viewerSrc = useThumbnail ? (fullResult?.src ?? null) : (src ?? null)
   const viewerPlaceholder = useThumbnail ? (src ?? null) : null
   // Portal clicks still bubble through React ancestors. Keep preview controls
   // from activating a Markdown link that also contains surrounding text.
-  return <span ref={hostRef} className="md-image" onClick={event => { event.preventDefault(); event.stopPropagation() }}>
-    {error && fallback ? fallback : ready ? <button type="button" className="md-image__preview" aria-label={t('conversation.s1.chatImage.zoomTitle', { label })}
+  return <span ref={hostRef} className="md-image" style={previewSize} onClick={event => { event.preventDefault(); event.stopPropagation() }}>
+    {ready && <button type="button" className="md-image__preview" aria-label={t('conversation.s1.chatImage.zoomTitle', { label })}
+      disabled={measuring} aria-hidden={measuring} data-measuring={measuring || undefined} data-sized={!!size || undefined}
       title={title ?? undefined} onClick={event => { event.preventDefault(); event.stopPropagation(); setExpanded(true) }}>
-      <img src={src} alt={label} data-image-quality={useThumbnail ? 'thumbnail' : undefined} loading="lazy" decoding="async" onError={() => setFailedSource(src)} />
-    </button> : <span className="md-image__status" role="status" aria-label={label}>
+      <img src={src} alt={label} data-image-quality={useThumbnail ? 'thumbnail' : undefined}
+        loading={target.kind === 'file' ? 'eager' : 'lazy'} decoding="async" onError={() => setFailedSource(src)}
+        onLoad={event => {
+          if (target.kind !== 'file') return
+          const { naturalWidth: width, naturalHeight: height } = event.currentTarget
+          if (width && height && (width !== size?.width || height !== size.height)) setDimensions({ request, width, height })
+        }} />
+    </button>}
+    {error && fallback ? fallback : (error || measuring || (!ready && !size)) && <span className="md-image__status" role="status" aria-label={label}>
       <span>{label}</span>
       <span className="md-image__hint">{error ?? t('conversation.s1.chatImage.loading')}</span>
       {target.kind === 'file' && current && error ? <button type="button" className="md-image__retry" onClick={() => {
@@ -126,6 +145,7 @@ export function ChatImage({ href, alt, title, context, fallback }: {
     <ImageViewerDialog
       src={viewerSrc}
       placeholderSrc={viewerPlaceholder}
+      originalSize={thumbnail.originalSize}
       title={label}
       loadError={useThumbnail ? fullResult?.error : undefined}
       onRetry={useThumbnail && fullResult?.error ? () => { setFullLoaded(undefined); setFullAttempt(v => v + 1) } : undefined}

@@ -453,7 +453,7 @@ export function BrowserSettingsView(): JSX.Element {
                     lineHeight: 1.4,
                     wordBreak: 'break-all',
                     borderRadius: '6px',
-                    background: 'var(--bg-subtle, rgba(128,128,128,0.1))'
+                    background: 'var(--bg-hover)'
                   }}
                 >
                   {effectiveLaunchCommand}

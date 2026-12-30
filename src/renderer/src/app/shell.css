@@ -44,7 +44,8 @@
 .browser-webview-host__frame {
   position: fixed;
   overflow: hidden;
-  background: var(--bg-editor);
+  /* 透明网页需要白底衬托默认黑字，网页自身的背景仍由浏览器绘制。 */
+  background: var(--document-paper);
 }
 .browser-webview-host__frame > webview {
   display: inline-flex;

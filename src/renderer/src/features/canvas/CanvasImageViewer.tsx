@@ -104,7 +104,7 @@ function Original({
     item = node.item
   const { asset, error, current, retry } = useFinalResultAsset(node.result, item, true),
     src = useFinalAssetUrl(asset)
-  const { url: thumbnailSrc } = useFinalResultThumbnail(node.result, item, false, true)
+  const { url: thumbnailSrc, width, height } = useFinalResultThumbnail(node.result, item, false, true)
   const items: ActionMenuItem[] = []
   for (const direction of ['previous', 'next'] as const) {
     if (!neighbors || neighbors[direction].length < 2) continue
@@ -143,6 +143,7 @@ function Original({
     <ImageViewerDialog
       src={src ?? null}
       placeholderSrc={thumbnailSrc ?? null}
+      originalSize={width && height ? { width, height } : undefined}
       title={item.name}
       immutableAssetKey={JSON.stringify([
         node.result.sessionId,

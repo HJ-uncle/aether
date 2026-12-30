@@ -3075,7 +3075,7 @@
   border-radius: 999px;
   border: 1px solid var(--border-strong, var(--border));
   background: var(--bg-elevated, var(--bg-surface));
-  box-shadow: var(--shadow-md, 0 6px 20px rgba(0, 0, 0, 0.22));
+  box-shadow: var(--shadow-card);
   transform: translate(-50%, -100%);
   pointer-events: auto;
   user-select: none;
@@ -5725,7 +5725,7 @@
   width: 18px;
   height: 18px;
   border-radius: var(--radius-round);
-  background: var(--accent-fg);
+  background: var(--toggle-knob);
   box-shadow: var(--shadow-control);
   transition: transform 0.2s ease;
 }
@@ -5858,8 +5858,8 @@ textarea.field__input {
 }
 
 .field__hint {
-  color: var(--fg-faint);
-  font-size: 11px;
+  color: var(--fg-muted);
+  font-size: var(--font-size-help);
 }
 
 .settings-view__actions {
@@ -11199,13 +11199,14 @@ select.field__input {
 
 .sg__row-label {
   color: var(--fg-strong);
-  font-size: 13px;
+  font-size: var(--font-size-body);
   font-weight: 500;
 }
 
 .sg__row-desc,
 .sg__footer {
   color: var(--fg-muted);
+  font-size: var(--font-size-help);
 }
 
 .sg__footer {

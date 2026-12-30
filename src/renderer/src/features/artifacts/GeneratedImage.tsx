@@ -183,9 +183,11 @@ function StandaloneOriginalViewer({ result, item, deliveryItems = [item], select
   item = deliveryItems[index] ?? item
   const { asset, error, retry, current } = useFinalResultAsset(result, item, true)
   const src = useFinalAssetUrl(asset)
+  const cached = useFinalResultThumbnail(result, item, false, true)
   return <ImageViewerDialog
     src={src ?? null}
-    placeholderSrc={placeholderSrc ?? null}
+    placeholderSrc={cached.url ?? (index === selectedIndex ? placeholderSrc : null)}
+    originalSize={cached.width && cached.height ? { width: cached.width, height: cached.height } : undefined}
     title={item.name}
     filePath={item.path}
     immutableAssetKey={JSON.stringify([result.sessionId, result.runId, item.assetId, item.sha256])}

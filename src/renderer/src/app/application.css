@@ -2970,7 +2970,7 @@ body[data-resizing="col"] webview {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: var(--bg-base, transparent);
+  background: var(--bg-surface);
 }
 .work-sources__preview-empty {
   display: flex;

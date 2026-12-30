@@ -51,8 +51,9 @@ function pngName(title: string): string {
 
 /** All preview entrances export the same full-resolution pixels. Zoom and pan
  * stay outside edit history; annotations and rotation are reversible edits. */
-export function ImageViewerDialog({ src, placeholderSrc, title, onClose, open = true, className = '', onPrevious, onNext,
+export function ImageViewerDialog({ src, placeholderSrc, originalSize, title, onClose, open = true, className = '', onPrevious, onNext,
   canPrevious = false, canNext = false, onApply, root = null, filePath, loadError, onRetry, imageIdentity, immutableAssetKey, positionLabel, relatedControl, originalReference }: {
+  originalSize?: { width: number; height: number }
   src: string | null; placeholderSrc?: string | null; title: string; onClose: () => void; open?: boolean; className?: string
   onPrevious?: () => void; onNext?: () => void; canPrevious?: boolean; canNext?: boolean
   onApply?: (file: File) => Promise<void>; root?: string | null; filePath?: string; loadError?: string; onRetry?: () => void
@@ -73,7 +74,8 @@ export function ImageViewerDialog({ src, placeholderSrc, title, onClose, open = 
   const history = identity ? histories.get(identity) ?? INITIAL : INITIAL
   const edit = history.snapshots[history.index]
   const [image, setImage] = useState<{ src: string; element: HTMLImageElement } | null>(null)
-  const [failure, setFailure] = useState('')
+  const [failedSrc, setFailedSrc] = useState<string>()
+  const failure = src && failedSrc === src ? translate('conversation.s1.imageViewer.loadFailed') : ''
   const [tool, setTool] = useState<Tool>('move')
   const [color, setColor] = useState(() => cssColor('--danger').slice(0, 7))
   const [width, setWidth] = useState(4)
@@ -109,8 +111,8 @@ export function ImageViewerDialog({ src, placeholderSrc, title, onClose, open = 
   const fitMode = useRef<FitMode | null>('automatic')
   const gesture = useRef<{ pointerId: number; start: Point; origin: Point; annotations: readonly ImageAnnotation[]; item?: ImageAnnotation } | null>(null)
   const blankPress = useRef<{ pointerId: number; start: Point; moved: boolean; released: boolean } | null>(null)
-  const natural = image?.src === src ? image.element : null
-  const ready = Boolean(natural && !failure && !loadError)
+  const natural = image?.src === src && !loadError && !failure ? image.element : null
+  const ready = open && !!natural
   const dirty = hasUnexportedEdits(history)
 
   const cancelPendingMove = useCallback((): void => {
@@ -144,14 +146,12 @@ export function ImageViewerDialog({ src, placeholderSrc, title, onClose, open = 
   useLayoutEffect(() => {
     if (!open) return
     fitMode.current = 'automatic'
-    setScale(1)
-    setOffset({ x: 0, y: 0 })
   }, [identity, open])
 
   useEffect(() => {
     cancelPendingMove()
     if (!open) {
-      setFailure(''); setImage(null); setDraft(null); setTextEdit(null); setConfirmClose(false)
+      setFailedSrc(undefined); setDraft(null); setTextEdit(null); setConfirmClose(false)
       setDragging(false); gesture.current = null; blankPress.current = null
       setHistories(previous => previous.size ? new Map() : previous)
       const element = canvas.current
@@ -159,21 +159,35 @@ export function ImageViewerDialog({ src, placeholderSrc, title, onClose, open = 
       canvasDrawn.current = false
       return
     }
-    setFailure(''); setImage(null); setDraft(null); setTextEdit(null)
+    setFailedSrc(undefined); setDraft(null); setTextEdit(null)
     gesture.current = null; blankPress.current = null; setDragging(false); canvasDrawn.current = false
-    if (!src) return
+  }, [src, identity, open, cancelPendingMove])
+
+  const hasNavigation = Boolean(onPrevious || onNext)
+  const direct = src === placeholderSrc || (!placeholderSrc && !hasNavigation)
+  useLayoutEffect(() => {
+    if (!open || loadError) { setImage(null); return }
+    if (!src) {
+      if (!hasNavigation) setImage(null)
+      return
+    }
     let current = true
     const element = new Image()
     element.decoding = 'async'
-    element.onload = () => { if (current) setImage({ src, element }) }
-    element.onerror = () => { if (current) setFailure(translate('conversation.s1.imageViewer.loadFailed')) }
     element.src = src
-    return () => {
-      current = false
-      element.onload = null
-      element.onerror = null
+    // Already displayed local images can be used on the very first dialog paint.
+    if (direct && element.complete && element.naturalWidth) {
+      setImage({ src, element })
+      return
     }
-  }, [src, identity, open, cancelPendingMove])
+    // Keep the painted frame until the replacement is decoded, not merely downloaded.
+    void element.decode().then(() => {
+      if (current) setImage({ src, element })
+    }, () => {
+      if (current) { setFailedSrc(src); setImage(null) }
+    })
+    return () => { current = false }
+  }, [src, open, loadError, direct, hasNavigation])
 
   useEffect(() => () => {
     cancelPendingMove()
@@ -189,13 +203,23 @@ export function ImageViewerDialog({ src, placeholderSrc, title, onClose, open = 
     return () => { clearPress(); window.removeEventListener('blur', clearPress) }
   }, [open])
 
-  const hasNavigation = Boolean(onPrevious || onNext)
+  // Keep the same DOM image during navigation, even after its URL is revoked.
+  // Only a matching original gets an editable canvas and export controls.
+  const holding = !natural && !failure && !loadError && hasNavigation && !!image
+  const preview = open && !natural && !holding && !failure && !loadError ? placeholderSrc : null
+  const frameSrc = natural ? src : holding ? image.src : preview
+  const frame = holding ? image.element : natural
+  const frameWidth = frame?.naturalWidth ?? (preview ? originalSize?.width : undefined)
+  const frameHeight = frame?.naturalHeight ?? (preview ? originalSize?.height : undefined)
+  const lastRotation = useRef(0)
+  useLayoutEffect(() => { if (natural) lastRotation.current = edit.rotation }, [natural, edit.rotation])
+  const rotation = holding ? lastRotation.current : edit.rotation
   const fit = useCallback((mode = fitMode.current): void => {
     const element = stage.current
-    if (!mode || !natural || !element?.clientWidth || !element.clientHeight) return
-    const sideways = edit.rotation % 180 !== 0
-    const w = sideways ? natural.naturalHeight : natural.naturalWidth
-    const h = sideways ? natural.naturalWidth : natural.naturalHeight
+    if (!mode || holding || !frameWidth || !frameHeight || !element?.clientWidth || !element.clientHeight) return
+    const sideways = rotation % 180 !== 0
+    const w = sideways ? frameHeight : frameWidth
+    const h = sideways ? frameWidth : frameHeight
     const gutter = hasNavigation ? 112 : 32
     const stageHeight = element.clientHeight
     // The canvas extends behind the floating toolbar, but a fitted image needs to clear it.
@@ -207,7 +231,7 @@ export function ImageViewerDialog({ src, placeholderSrc, title, onClose, open = 
     fitMode.current = mode
     setScale(nextScale)
     setOffset(previous => previous.x === 0 && previous.y === y ? previous : { x: 0, y })
-  }, [natural, edit.rotation, hasNavigation])
+  }, [frameWidth, frameHeight, rotation, holding, hasNavigation])
   const fitWindow = (): void => fit('window')
   useLayoutEffect(() => { if (open) fit() }, [fit, identity, open])
   useEffect(() => {
@@ -481,16 +505,16 @@ export function ImageViewerDialog({ src, placeholderSrc, title, onClose, open = 
         onPointerDown={blankPointerDown} onPointerMove={blankPointerMove} onPointerUp={blankPointerUp} onClick={blankClick}
         onPointerLeave={() => { blankPress.current = null }} onPointerCancel={() => { blankPress.current = null }}
         onLostPointerCapture={() => { if (!blankPress.current?.released) blankPress.current = null }}>
-        {natural ? <div className="image-editor__surface" style={{ width: natural.naturalWidth, height: natural.naturalHeight,
-          transform: `translate(${offset.x}px, ${offset.y}px) rotate(${edit.rotation}deg) scale(${scale})` }}>
-          <img src={src!} alt={title} draggable={false} decoding="async" />
-          <canvas key={identity ?? src ?? 'canvas'} ref={canvas} className="image-editor__canvas" width={natural.naturalWidth} height={natural.naturalHeight}
+        {frameSrc && frameWidth && frameHeight ? <div className={natural ? 'image-editor__surface' : 'image-editor__surface image-editor__surface--pending'} aria-busy={!natural} style={{ width: frameWidth, height: frameHeight,
+          transform: `translate(${offset.x}px, ${offset.y}px) rotate(${rotation}deg) scale(${scale})` }}>
+          <img src={frameSrc} alt={holding ? '' : title} draggable={false} decoding="sync" />
+          {natural && <canvas key={identity ?? src ?? 'canvas'} ref={canvas} className="image-editor__canvas" width={natural.naturalWidth} height={natural.naturalHeight}
             aria-label={translate('conversation.s1.imageViewer.canvasAria')} style={{ cursor: tool === 'move' ? dragging ? 'grabbing' : 'grab' : tool === 'text' ? 'text' : 'crosshair' }}
-            onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={event => pointerEnd(event)} onPointerCancel={event => pointerEnd(event, true)} onLostPointerCapture={event => pointerEnd(event, true)} />
-        </div> : !failure && !loadError && placeholderSrc ? <div className="image-editor__placeholder" aria-busy="true">
-          <img src={placeholderSrc} alt={title} draggable={false} decoding="async" />
-          <span className="image-editor__placeholder-badge" role="status">{translate('conversation.s1.imageViewer.loadingOriginal')}</span>
+            onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={event => pointerEnd(event)} onPointerCancel={event => pointerEnd(event, true)} onLostPointerCapture={event => pointerEnd(event, true)} />}
+        </div> : preview ? <div className="image-editor__placeholder" aria-busy="true">
+          <img src={preview} alt={title} draggable={false} decoding="sync" />
         </div> : <div className="image-editor__status" role={failure || loadError ? 'alert' : 'status'}>{failure || loadError || translate('conversation.s1.imageViewer.loadingImage')}{loadError && onRetry && <button type="button" className="btn" onClick={onRetry}>{translate('conversation.s1.imageViewer.reloadOriginal')}</button>}</div>}
+        {!natural && frameSrc && <span className="image-editor__placeholder-badge" role="status">{translate('conversation.s1.imageViewer.loadingOriginal')}</span>}
           {textEdit ? <textarea ref={textInput} className="image-editor__text" aria-label={translate('conversation.s1.imageViewer.annotationTextAria')} placeholder={translate('conversation.s1.imageViewer.annotationTextPlaceholder')} value={textEdit.text} wrap="off"
             style={textPlacement()}
             onChange={event => setTextEdit({ ...textEdit, text: event.target.value })} onBlur={finishText}

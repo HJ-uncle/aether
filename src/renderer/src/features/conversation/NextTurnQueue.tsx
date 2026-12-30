@@ -147,7 +147,7 @@ export function NextTurnQueuePanel({ queue, scopeKey, draftSource, rootFollowup 
       const chatAttachments = queuedChatAttachments(entry)
       const message = rootFollowupMessage(entry.envelope.draft.text, entry.envelope.draft.mentions, chatAttachments, false, rootFollowup.attachmentsSupported)
       const scope = confirmationScope.current, queueScope = queue.state?.scope
-      const result = await rootFollowup.submit(message, chatAttachments)
+      const result = await rootFollowup.submit(message, chatAttachments, 'queue')
       if (result.outcome !== 'queued') {
         setError(mutationIssue(result.error, t('conversation.core.nextTurnQueue.followupFailed', { message: result.error })))
         requestAnimationFrame(() => errorRef.current?.focus())

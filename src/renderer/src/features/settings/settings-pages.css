@@ -20,13 +20,13 @@
 }
 
 .settings-view .sg {
-  margin-bottom: 18px;
+  margin-bottom: var(--space-5);
 }
 
 .settings-view .sg__title {
-  margin: 0 0 7px 4px;
+  margin: 0 0 var(--space-2) var(--space-1);
   color: var(--fg-muted);
-  font-size: 11.5px;
+  font-size: var(--font-size-help);
   font-weight: 600;
   letter-spacing: 0.015em;
   user-select: none;
@@ -55,7 +55,7 @@
 
 .settings-view .sg__row-label {
   color: var(--fg-strong);
-  font-size: 13px;
+  font-size: var(--font-size-body);
   font-weight: 500;
   user-select: none;
 }
@@ -63,21 +63,21 @@
 .settings-view .sg__row-desc {
   max-width: 54ch;
   color: var(--fg-muted);
-  font-size: 11px;
-  line-height: 1.45;
+  font-size: var(--font-size-help);
+  line-height: 1.5;
 }
 
 .settings-view .sg__scope-note {
-  padding: 9px 18px 0;
-  color: var(--fg-faint);
-  font-size: 11px;
+  padding: var(--space-2) 18px 0;
+  color: var(--fg-muted);
+  font-size: var(--font-size-help);
 }
 
 .settings-view .sg__footer {
   max-width: 72ch;
-  margin: 8px 6px 0;
-  color: var(--fg-faint);
-  font-size: 11px;
+  margin: var(--space-2) var(--space-1) 0;
+  color: var(--fg-muted);
+  font-size: var(--font-size-help);
   line-height: 1.5;
 }
 

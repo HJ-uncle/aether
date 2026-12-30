@@ -16,7 +16,7 @@ export function useRootFollowup(input: {
   busy: boolean
   error: string
   clearError: () => void
-  submit: (message: string, attachments?: readonly ChatAttachment[]) => Promise<SendSteerResult>
+  submit: (message: string, attachments?: readonly ChatAttachment[], origin?: 'composer' | 'queue', retryId?: string) => Promise<SendSteerResult>
   delivery: RootFollowupDeliveryMode
   setDelivery: (value: RootFollowupDeliveryMode) => void
   immediate: boolean
@@ -44,7 +44,9 @@ export function useRootFollowup(input: {
 
   const submit = useCallback(async (
     message: string,
-    attachments?: readonly ChatAttachment[]
+    attachments?: readonly ChatAttachment[],
+    origin: 'composer' | 'queue' = 'composer',
+    retryId?: string
   ): Promise<SendSteerResult> => {
     if (busyRef.current) return { outcome: 'failed', error: t('conversation.core.nextTurnQueue.followupBusy') }
     if (!input.sessionId || !input.active || !input.rootRunId) {
@@ -59,6 +61,7 @@ export function useRootFollowup(input: {
       const result = await sendSteer({
         sessionId: input.sessionId,
         runId: input.rootRunId,
+        origin, retryId,
         message,
         attachments: attachments?.length ? [...attachments] : undefined
       })

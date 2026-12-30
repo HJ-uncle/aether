@@ -4,6 +4,11 @@
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
+/* Full-screen images fade with the backdrop; never slide the image plane. */
+:root .modal-overlay[data-motion-state] > .modal.modal--image-editor {
+  translate: none;
+  transition: none;
+}
 .modal.modal--image-editor {
   width: 100% !important;
   max-width: none;
@@ -42,8 +47,12 @@
 .image-editor__status { color: var(--image-viewer-muted); font-size: 13px; user-select: none; }
 .image-editor__status[role="alert"] { user-select: text; }
 .image-editor__placeholder { position: relative; display: flex; align-items: center; justify-content: center; max-width: calc(100% - 64px); max-height: calc(100% - 140px); pointer-events: none; user-select: none; }
-.image-editor__placeholder > img { display: block; max-width: 100%; max-height: calc(100dvh - 140px); object-fit: contain; opacity: 0.72; }
-.image-editor__placeholder-badge { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); padding: 6px 12px; border: 1px solid var(--image-viewer-border); border-radius: var(--radius); background: var(--image-viewer-chrome); color: var(--image-viewer-fg); font-size: 12px; white-space: nowrap; box-shadow: var(--image-viewer-shadow); user-select: none; }
+.image-editor__placeholder > img { display: block; max-width: 100%; max-height: calc(100dvh - 140px); object-fit: contain; }
+.image-editor__surface--pending { pointer-events: none; }
+/* Avoid a one-frame loading label on cache hits. Errors are always immediate. */
+.image-editor__status[role="status"], .image-editor__placeholder-badge { animation: image-viewer-wait 240ms step-end; }
+@keyframes image-viewer-wait { from { opacity: 0; } to { opacity: 1; } }
+.image-editor__placeholder-badge { position: absolute; left: 50%; top: 16px; transform: translateX(-50%); padding: 6px 12px; border: 1px solid var(--image-viewer-border); border-radius: var(--radius); background: var(--image-viewer-chrome); color: var(--image-viewer-fg); font-size: 12px; white-space: nowrap; box-shadow: var(--image-viewer-shadow); user-select: none; }
 .image-editor__nav { position: absolute; top: 50%; transform: translateY(-50%); display: grid; place-items: center; width: 40px; height: 48px; border: 1px solid var(--image-viewer-border); border-radius: var(--radius); background: var(--image-viewer-chrome); color: var(--image-viewer-fg); cursor: pointer; box-shadow: var(--image-viewer-shadow); transition: background 120ms ease, opacity 120ms ease; }
 .image-editor__nav:hover:not(:disabled) { background: color-mix(in srgb, var(--image-viewer-chrome), var(--image-viewer-fg) 8%); }
 .image-editor__nav--previous { left: 20px; }

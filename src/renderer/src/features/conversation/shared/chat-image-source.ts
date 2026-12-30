@@ -79,6 +79,17 @@ function imageDataSource(value: string): string {
   return source
 }
 
+// Resolve before classification so the preview, lightbox and fallback link use the same path.
+// Do not rebase URLs (including engine downloads), absolute paths or chat messages.
+export function markdownImageHref(href: string, documentPath?: string): string {
+  if (!documentPath) return href
+  const value = href.trim()
+  if (!value || /^(?:[/\\#]|[a-z][a-z0-9+.-]*:)/i.test(value)) return href
+  const path = normalizeRelativeDotSegments(documentPath)
+  const directory = path.slice(0, path.lastIndexOf('/') + 1)
+  return directory + normalizeRelativeDotSegments(value)
+}
+
 function filePath(value: string): string {
   const path = normalizeRelativeDotSegments(value.replace(/^\/(?=[A-Za-z]:[\\/])/, ''))
   if (!path || path.startsWith('#') || path.startsWith('//') || /[\u0000-\u001f\u007f]/.test(path) ||

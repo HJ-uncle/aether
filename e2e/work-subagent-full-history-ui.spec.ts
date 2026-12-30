@@ -182,10 +182,12 @@ async function openChildren(): Promise<void> {
   const tab = workspace().getByRole('tab', { name: '子代理', exact: true })
   if (await tab.isVisible()) await tab.click()
   else {
-    await work().locator('.work-task-heading').getByRole('button', { name: '更多工作区', exact: true }).click()
-    // The activity menu varies with the running count; the home keeps one child destination.
-    await page.getByRole('menu', { name: '更多工作区', exact: true }).getByRole('menuitem', { name: '新建首页标签', exact: true }).click()
-    await work().getByRole('tabpanel', { name: '首页', exact: true }).getByRole('button', { name: /^子代理 / }).click()
+    const children = work().getByRole('tabpanel', { name: '首页', exact: true }).getByRole('button', { name: /^子代理 / })
+    if (await children.isVisible()) await children.click()
+    else {
+      await work().locator('.work-task-heading').getByRole('button', { name: '更多工作区', exact: true }).click()
+      await page.getByRole('menuitem', { name: /^子代理 .*运行中/ }).click()
+    }
   }
   await expect(panel()).toBeVisible()
 }
@@ -221,13 +223,14 @@ test.describe.serial('Work 子代理自动完整历史', () => {
     await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
     const key = 'aether.work.state.v1:' + encodeURIComponent(engineStorageKey({ mode: 'remote', baseUrl: origin }))
     await page.evaluate(({ key, sessionId, title, modelId, now }) => {
-      localStorage.setItem(key, JSON.stringify({ tasks: [{ id: sessionId, title, status: 'done', draft: '', createdAt: now, updatedAt: now,
-        workspacePath: null, modelId, attachments: [], sources: [] }], activeTaskId: sessionId }))
+      const state = { tasks: [{ id: sessionId, title, status: 'done', draft: '', createdAt: now, updatedAt: now,
+        workspacePath: null, modelId, attachments: [], sources: [] }], activeTaskId: sessionId }
+      localStorage.setItem(key, JSON.stringify(state))
+      if (window.aether?.storage?.set(key, state)) window.aether.storage.flush()
       localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: true, tab: 'subagents', pane: 'workspace', ratio: 56 }))
     }, { key, sessionId, title, modelId, now })
     await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
-    await expect(work().getByRole('heading', { name: title, exact: true })).toBeVisible()
-    await openChildren(); await selectChild('A')
+    await expect(work().getByRole('heading', { level: 1, name: title, exact: true })).toBeVisible()
   })
   test.afterEach(async ({}, info) => {
     releaseArchive()
@@ -250,6 +253,7 @@ test.describe.serial('Work 子代理自动完整历史', () => {
   })
 
   test('一次自动读取超过旧窗口的全部正文，工具和思考只在主动展开后挂载', async ({}, info) => {
+    await openChildren(); await selectChild('A')
     expect(archiveA.length).toBeGreaterThan(220)
     expect(Buffer.byteLength(JSON.stringify(archiveA))).toBeGreaterThan(512 * 1024)
     expect(archiveReads.filter(read => read.sessionId === childA)).toHaveLength(1)
@@ -484,18 +488,18 @@ test.describe.serial('Work 子代理自动完整历史', () => {
     await checkPeerNavigation()
   })
 
-  test('主会话历史中的真人补充和子代理消息随过程收起，长协作消息展开后可跳转', async () => {
+  test('主会话历史中的真人补充始终可见，子代理消息随过程收起，长协作消息展开后可跳转', async () => {
     activeRows = groupedRows
     try {
       await page.reload()
       await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
       await openChildren()
-      await selectChild('A')
       const turn = work().locator('.work-conversation__content .work-conversation-turn')
       await expect(turn).toHaveCount(1)
       await expect(turn.locator('.work-message--user').filter({ hasText: title })).toBeVisible()
       const human = turn.getByText(supplement, { exact: true })
-      await expect(human).toHaveCount(0)
+      await expect(human).toBeVisible()
+      await expect(turn.locator('.work-root-followup-receipt[data-delivery-state="completed"]')).toContainText(supplement)
       await expect(turn.getByText('子代理的独立对话已准备好。', { exact: true })).toBeVisible()
       await expect(turn.locator('.work-message__peer-group')).toHaveCount(0)
       const toggle = turn.locator('.work-message__process-toggle')
@@ -518,15 +522,16 @@ test.describe.serial('Work 子代理自动完整历史', () => {
       await checkPeerNavigation()
       await toggle.click()
       await expect(peer).toHaveCount(0)
-      await expect(human).toHaveCount(0)
+      await expect(human).toBeVisible()
       await expect(turn.getByText('子代理的独立对话已准备好。', { exact: true })).toBeVisible()
       await toggle.press('ControlOrMeta+f')
       const find = page.getByRole('searchbox', { name: '在当前会话查找' })
       await find.fill(supplement)
       await expect(human).toBeInViewport()
-      await expect(turn.locator('.work-message__process .work-message__followup')).toHaveCount(1)
+      await expect(turn.locator('.work-message__process .work-message__followup')).toHaveCount(0)
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false')
       await find.press('Escape')
-      await expect(human).toHaveCount(0)
+      await expect(human).toBeVisible()
       await toggle.press('ControlOrMeta+f')
       await find.fill('历史定位标记')
       await expect(body.locator('strong')).toBeInViewport()

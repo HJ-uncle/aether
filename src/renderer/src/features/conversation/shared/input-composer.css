@@ -177,28 +177,28 @@
 .input-composer__delivery .select__trigger:is(:hover, [aria-expanded="true"]):not(:disabled) { background: var(--bg-hover); }
 .input-composer__delivery .select__trigger:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 :root .input-composer.work-composer.chat__surface .input-composer__delivery--draft .select__trigger:not([aria-invalid='true']):not(.is-invalid) {
-  border-color: color-mix(in srgb, var(--warning, #d97706) 42%, var(--border));
-  background: color-mix(in srgb, var(--warning, #d97706) 11%, var(--bg-elevated));
-  color: color-mix(in srgb, var(--warning, #d97706) 88%, var(--fg-strong));
+  border-color: color-mix(in srgb, var(--warn) 42%, var(--border));
+  background: color-mix(in srgb, var(--warn) 11%, var(--bg-elevated));
+  color: var(--warn-fg);
   font-weight: 500;
 }
 :root .input-composer.work-composer.chat__surface .input-composer__delivery--draft .select__trigger:is(:hover, [aria-expanded='true']):not(:disabled) {
-  border-color: color-mix(in srgb, var(--warning, #d97706) 56%, var(--border));
-  background: color-mix(in srgb, var(--warning, #d97706) 16%, var(--bg-elevated));
+  border-color: color-mix(in srgb, var(--warn) 56%, var(--border));
+  background: color-mix(in srgb, var(--warn) 16%, var(--bg-elevated));
 }
 .input-composer.is-draft-mode.chat__surface {
-  border-color: color-mix(in srgb, var(--warning, #d97706) 40%, var(--border));
+  border-color: color-mix(in srgb, var(--warn) 40%, var(--border));
 }
 .input-composer__followup-hint--draft {
-  color: color-mix(in srgb, var(--warning, #d97706) 88%, var(--fg-strong));
+  color: var(--warn-fg);
   font-weight: 500;
 }
 .chat__send.chat__send--draft:not(:disabled) {
-  background: color-mix(in srgb, var(--warning, #d97706) 88%, #92400e);
-  color: #fff;
+  background: var(--warn-action-bg);
+  color: var(--warn-action-fg);
 }
 .chat__send.chat__send--draft:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--warning, #d97706) 96%, #78350f);
+  background: color-mix(in srgb, var(--warn-action-bg) 92%, var(--warn-action-fg));
 }
 :root :is(.input-composer__delivery-menu, .root-followup-details, .root-followup-history)[data-motion-state] {
   opacity: 1;

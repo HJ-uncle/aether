@@ -24,9 +24,10 @@ const USER_COLLAPSED_LINES = 8
 
 /** User-facing refs are restored by their persisted ranges, never by matching
  * display names. Snapshots and protocol metadata stay hidden. */
-export const UserMessageContent = memo(function UserMessageContent({ content, collapsible = true, onOpenMention, imageAttachment, documentAttachment, attachmentRoot, attachmentSessionId }: {
+export const UserMessageContent = memo(function UserMessageContent({ content, collapsible = true, collapsedLines = USER_COLLAPSED_LINES, onOpenMention, imageAttachment, documentAttachment, attachmentRoot, attachmentSessionId }: {
   content: string
   collapsible?: boolean
+  collapsedLines?: number
   onOpenMention?: (mention: Mention) => void
   imageAttachment?: (mention: Mention) => ChatAttachment | undefined
   documentAttachment?: (mention: Mention) => ChatAttachment | undefined
@@ -69,20 +70,22 @@ export const UserMessageContent = memo(function UserMessageContent({ content, co
     const measure = (): void => {
       const style = getComputedStyle(element)
       const lineHeight = Number.parseFloat(style.lineHeight)
-      const maxHeight = Number.isFinite(lineHeight) ? lineHeight * USER_COLLAPSED_LINES : element.clientHeight
+      const maxHeight = Number.isFinite(lineHeight) ? lineHeight * collapsedLines : element.clientHeight
       setOverflowing(element.scrollHeight > maxHeight + 1)
     }
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(element)
     return () => observer.disconnect()
-  }, [content, collapsible])
+  }, [content, collapsible, collapsedLines])
 
   return (
     <>
       <div
         id={contentId}
         ref={contentRef}
+        style={collapsedLines !== USER_COLLAPSED_LINES && collapsible && overflowing && !expanded
+          ? { height: `${collapsedLines}lh`, maxHeight: `${collapsedLines}lh` } : undefined}
         className={`message__bubble-content${collapsible && overflowing && !expanded ? ' is-collapsed' : ''}`}
       >
         {segments.map((segment, index) => {

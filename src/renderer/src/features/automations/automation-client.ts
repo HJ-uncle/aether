@@ -3,6 +3,7 @@ import type { EngineRequestInput } from '@shared/ipc'
 import { request, requestOrThrow } from '@renderer/core/engine/client'
 import { assertEngineSource, getEngineSource } from '@renderer/core/engine/source'
 import { t } from '@renderer/core/i18n'
+import { isCompletedOnceJob } from './session-automations'
 import { validateAutomationAgents, validateAutomationBinding, validateAutomationCapabilities, validateAutomationJob, validateAutomationList,
   validateAutomationNotification, validateAutomationNotificationPage, validateAutomationNotificationsReadAll, validateAutomationPreview, validateAutomationRun, validateAutomationRunPage } from './automation-response'
 
@@ -100,6 +101,30 @@ export const saveAutomation = async (id: string | undefined, body: object): Prom
 export const setAutomationEnabled = async (id: string, enabled: boolean): Promise<AutomationJob> => validateAutomationJob(await ownedRequest({ method: 'POST', path: `/cron/${encodeURIComponent(id)}/${enabled ? 'enable' : 'disable'}`, body: {} }), id)
 export const runAutomationNow = async (id: string) => validateAutomationRun(await ownedRequest({ method: 'POST', path: `/cron/${encodeURIComponent(id)}/run`, body: {} }), undefined, id)
 export const deleteAutomation = (id: string): Promise<{ deleted: boolean }> => ownedRequest({ method: 'DELETE', path: `/cron/${encodeURIComponent(id)}` })
+
+export async function deleteCompletedAutomations(confirmed: readonly AutomationJob[], isCurrent: () => boolean): Promise<{ removed: Set<string>; error?: string } | null> {
+  const removed = new Set<string>()
+  if (!isCurrent() || !confirmed.length) return null
+  try {
+    // Recheck the snapshot, never expand it to include jobs completed while the dialog was open.
+    const latest = new Map((await listAutomations()).filter(isCompletedOnceJob).map(job => [job.id, job]))
+    for (const job of confirmed) {
+      const current = latest.get(job.id)
+      if (!current || current.revision !== job.revision || !isCompletedOnceJob(job)) {
+        throw new Error(t('automations.view.clearCompletedChanged'))
+      }
+    }
+    for (const job of confirmed) {
+      if (!isCurrent()) return null
+      if ((await deleteAutomation(job.id))?.deleted !== true) throw new Error(t('automations.view.clearCompletedError'))
+      removed.add(job.id)
+    }
+    return isCurrent() ? { removed } : null
+  } catch (cause) {
+    if (!isCurrent()) return null
+    return { removed, error: cause instanceof Error && cause.message ? cause.message : t('automations.view.clearCompletedError') }
+  }
+}
 export const previewAutomation = async (body: CronPreviewRequest) => validateAutomationPreview(await ownedRequest({ method: 'POST', path: '/cron/preview', body }), body.schedule)
 export const getAutomationRuns = async (id: string, cursor?: string, includeArchived = true) => validateAutomationRunPage(await ownedRequest({ method: 'GET', path: `/cron/${encodeURIComponent(id)}/runs`, query: { limit: 24, ...(cursor ? { cursor } : {}), ...(!includeArchived ? { includeArchived: 'false' } : {}) } }), id)
 export const getAutomationRun = async (id: string) => validateAutomationRun(await ownedRequest({ method: 'GET', path: `/cron/runs/${encodeURIComponent(id)}` }), id)

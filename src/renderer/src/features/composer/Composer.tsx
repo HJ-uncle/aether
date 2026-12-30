@@ -66,7 +66,7 @@ import {
   AttachmentPreviewDialog,
   type AttachmentPreview
 } from '../conversation/shared/AttachmentChip'
-import type { ChatAttachment } from '@renderer/core/engine/useChat'
+import type { ChatAttachment, ChatMessage } from '@renderer/core/engine/useChat'
 import { shouldAttachPastedText } from '../conversation/shared/useAttachments'
 import { useSessionReferenceNavigation } from '../conversation/ReferenceNavigation'
 import { parseConversationLink } from '@shared/conversation-link'
@@ -172,6 +172,8 @@ export function ConversationComposer({ rootFollowup, ...props }: {
   continuation?: { messageId?: string; restart?: SessionTaskRestartPresentation }
   onContinue?: () => Promise<void>
   insertQuoteRef?: MutableRefObject<((quotedMarkdown: string) => void) | null>
+  retryFollowupRef?: MutableRefObject<((message: ChatMessage) => void) | null>
+  keepRunTray?: boolean
 }): JSX.Element {
   return <ComposerView {...props} rootFollowup={rootFollowup} />
 }
@@ -185,7 +187,9 @@ function ComposerView({
   statusTray,
   continuation,
   onContinue,
-  insertQuoteRef
+  insertQuoteRef,
+  retryFollowupRef,
+  keepRunTray
 }: {
   controller: SessionController
   rootFollowup: ReturnType<typeof useSessionRootFollowup>
@@ -196,6 +200,8 @@ function ComposerView({
   continuation?: { messageId?: string; restart?: SessionTaskRestartPresentation }
   onContinue?: () => Promise<void>
   insertQuoteRef?: MutableRefObject<((quotedMarkdown: string) => void) | null>
+  retryFollowupRef?: MutableRefObject<((message: ChatMessage) => void) | null>
+  keepRunTray?: boolean
 }): JSX.Element {
   const t = useT()
   const filesRef = useRef<HTMLInputElement>(null)
@@ -835,7 +841,7 @@ function ComposerView({
     DEFAULT_CONTEXT_WINDOW_BUDGET
   )
   const attachmentSignature = (files: readonly ChatAttachment[]): string => files.map(file => `${file.path}\u0000${file.attachmentId ?? ''}`).join('\n')
-  const resolveRootFollowup = (sentMessage: string, sentAttachments: readonly ChatAttachment[]): void => {
+  const resolveRootFollowup = (sentMessage: string, sentAttachments: readonly ChatAttachment[], retryId?: string): void => {
     const sentQuotes = quotedSnippetsRef.current
     const sessionId = controller.activeTask?.id
     if (!sessionId) return
@@ -848,7 +854,7 @@ function ComposerView({
         rootFollowupMessage(composePromptWithQuotes(sentQuotes, original.text), original.mentions, originalAttachments, resourceChangePending, rootFollowup.attachmentsSupported) === sentMessage
     } catch { /* Keep later attachment edits. */ }
     flushSessionDrafts(controller.draftSource)
-    void rootFollowup.submit(sentMessage, sentAttachments).then(result => {
+    void rootFollowup.submit(sentMessage, sentAttachments, 'composer', retryId).then(result => {
       if (!sameDraft || source !== getEngineSource() || taskLiveRef.current !== sessionId || draftRevisionRef.current !== revision
         || getSessionDraft(controller.draftSource, sessionId) !== original) return
       // An immediate follow-up never authorizes starting or queuing a different turn.
@@ -951,7 +957,7 @@ function ComposerView({
       }
     })
   }
-  const submit = (options?: { invertDelivery?: boolean }): void => {
+  const submit = (options?: { invertDelivery?: boolean; retryId?: string }): void => {
     onPreserveReading?.()
     if (draftIntent && !options?.invertDelivery) {
       stashCurrentDraft()
@@ -991,7 +997,7 @@ function ComposerView({
       catch (cause) { reportError(cause); return }
       recordPromptHistory(historyScopeKey, draft || outgoing)
       historyNavRef.current = INITIAL_PROMPT_HISTORY_NAV
-      resolveRootFollowup(message, sendingAttachments)
+      resolveRootFollowup(message, sendingAttachments, options?.retryId)
       return
     }
     if (mentionQuery !== null || resourceQuery !== null || (!hasPrompt && !hasQuote && !referencedAttachments.length) || !controller.ready) return
@@ -1149,6 +1155,26 @@ function ComposerView({
     !imageDraftIssue && !draftIssue && !mediaIssue && !resolvingReference && !controller.stopping &&
     !controller.loading && controller.historyReady && !controller.workspaceSelectionBusy && !controller.messageActionBusy &&
     !sendingDraft && !queuingDraft && !addingFilesRef.current && mentionQuery === null && resourceQuery === null
+  // A receipt never sends a stale snapshot, consumes a newer draft or starts another turn.
+  useLayoutEffect(() => {
+    if (!retryFollowupRef) return
+    retryFollowupRef.current = failed => {
+      const files = controller.attachmentsForMentions(mentionsRef.current)
+      if (!sendDisabled && immediateIntent && rootAccepting && failed.runId === rootFollowup.run?.runId &&
+        attachmentSignature(files) === attachmentSignature(failed.attachments ?? [])) {
+        const outgoing = composePromptWithQuotes(quotedSnippetsRef.current, draft)
+        try {
+          if (rootFollowupMessage(outgoing, mentionsRef.current, files, resourceChangePending, rootFollowup.attachmentsSupported) === failed.content) {
+            submit({ retryId: failed.clientMessageId })
+            return
+          }
+        } catch (cause) { reportError(cause); return }
+      }
+      toast.info(t('conversation.core.followup.changed'))
+      inputRef.current?.focus()
+    }
+    return () => { retryFollowupRef.current = null }
+  })
   const uploadSend = useUploadSend(canWaitForUploads, pendingUploads, referencedAttachments, () => JSON.stringify([
     extensionContext.targetId, getEngineSource(), controller.workspacePath, currentSelection, draftRevisionRef.current,
     draftLiveRef.current, mentionsRef.current, controller.resources
@@ -1330,7 +1356,7 @@ function ComposerView({
           }
         }}
       >
-        {!home ? typeof statusTray === 'function' ? statusTray(taskActive && hasDraft) : statusTray : null}
+        {!home ? typeof statusTray === 'function' ? statusTray(taskActive && (hasDraft || Boolean(keepRunTray))) : statusTray : null}
         {!stripAttachmentReferences.length && draggingInlineAttachmentId ? (
           <AttachmentStripDock
             acceptingInlineAttachmentId={draggingInlineAttachmentId}
@@ -1743,7 +1769,7 @@ function ComposerView({
                   queueOnly={currentDirectMedia}
                 />
               ) : null}
-              {taskActive ? hasDraft || (draftIntent && hasStashableDraft) ? <ComposerSend
+              {taskActive ? hasDraft || keepRunTray || (draftIntent && hasStashableDraft) ? <ComposerSend
                 className="work-send"
                 draftMode={draftIntent}
                 label={draftIntent ? t('composer.action.stash') : immediateIntent ? t('composer.action.followup') : t('composer.action.nextTurn')}

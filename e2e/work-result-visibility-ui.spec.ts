@@ -79,6 +79,10 @@ function publishDelivery(): FinalResult {
   publish({ finalResult: result })
   return result
 }
+// Only the follow-up tests hold POSTs open: the HTTP acknowledgement and the
+// authoritative SSE row must be observable as separate renderer commits.
+type SteerRequest = { message: string; clientMessageId: string; response: ServerResponse }
+let pendingSteers: SteerRequest[] | undefined
 let failNextChanges = false
 function reset(): void {
   failNextChanges = false
@@ -107,6 +111,12 @@ const server = createServer((request, response) => { void (async () => {
         user: { messageId: accepted.run.userMessageId, state: 'projected' }, assistant: { anchorMessageId: accepted.run.assistantMessageId, state: 'persisted', messageId: accepted.run.assistantMessageId } } }
       : { protocolVersion: 1, status: 'absent', namespace: input.namespace, sessionId: input.sessionId, requestKey: input.requestKey })); return
   }
+  if (pendingSteers && path === `/api/v1/sessions/${sessionId}/steer` && request.method === 'POST') {
+    if (!active() || input.expectedRunId !== current.runId || typeof input.message !== 'string' ||
+      typeof input.clientMessageId !== 'string' || !input.clientMessageId) throw new Error(`Unexpected steer: ${raw}`)
+    pendingSteers.push({ message: input.message, clientMessageId: input.clientMessageId, response })
+    return
+  }
   if (path === '/api/v1/chat' && request.method === 'POST') {
     if (input.sessionId !== sessionId || typeof input.message !== 'string' || active()) throw new Error('Unexpected result fixture send')
     chats.push(input); current = appendRun('running', input.message); projection.length = 0
@@ -131,7 +141,7 @@ const server = createServer((request, response) => { void (async () => {
   if (path === '/api/v1/workspace/bind') { response.end(envelope({ workspaceRoot })); return }
   const matching = id === sessionId, rows = matching ? history : []
   if (path === '/api/v1/conversation/display') {
-    const users = rows.filter(row => row.role === 'user')
+    const users = rows.filter(row => row.role === 'user' && !row.metadata?.steer)
     response.end(envelope({ schemaVersion: 1, grouping: 'root', turns: users.map(row => ({ userMessageId: row.id,
       conversationId: row.conversationId, preview: row.content, createdAt: row.createdAt })), messages: rows, loadedTurnIds: users.map(row => row.id),
       revision: `visibility-${generation}-${rows.length}-${current.version}`, mutationRevision: `visibility-${generation}`, backend: 'jsonl', completeness: 'complete' })); return
@@ -188,7 +198,7 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
     const origin = `http://127.0.0.1:${address.port}`
     storageKey = 'aether.work.state.v1:' + encodeURIComponent(engineStorageKey({ mode: 'remote', baseUrl: origin }))
     writeFileSync(join(fixture, 'settings.json'), JSON.stringify({ engineMode: 'remote', remoteBaseUrl: origin, remoteWorkspaceRoot: workspaceRoot,
-      autoStartEngine: true, lastSessionId: '', lastFolder: '', lastModelId: modelId, appearance: 'light', thinkingMode: 'off' }))
+      autoStartEngine: true, lastSessionId: '', lastFolder: '', lastModelId: modelId, appearance: 'light', thinkingMode: 'off', showConversationUsage: true }))
     const env = Object.fromEntries(Object.entries(process.env).flatMap(([key, value]) => value === undefined ? [] : [[key, value]]))
     for (const key of Object.keys(env)) if (['ELECTRON_RUN_AS_NODE', 'ELECTRON_RENDERER_URL', 'AETHER_IDE_REMOTE_API_KEY', 'AETHER_IDE_REMOTE_BEARER_TOKEN', 'AETHER_IDE_REMOTE_AUTH_URL'].includes(key.toUpperCase())) delete env[key]
     env.AETHER_IDE_REMOTE_INSTANCE_TOKEN = token; env.AETHER_GLOBAL_DIR = join(fixture, 'global')
@@ -372,17 +382,148 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
     expect(changeReads.length).toBe(readsAfterRetry)
   })
 
+  async function toggleMode(): Promise<void> {
+    await page.getByRole('complementary', { name: '应用导航' }).getByRole('button', { name: '更多', exact: true }).click()
+    await page.getByRole('region', { name: '更多功能' }).getByRole('button', { name: '设置', exact: true }).click()
+    const settings = page.getByRole('dialog', { name: '设置', exact: true })
+    await settings.getByRole('tab', { name: '对话与执行', exact: true }).click()
+    await expect(settings.getByRole('switch', { name: /任务模式/ })).toHaveCount(1)
+    await settings.getByRole('switch', { name: '任务模式', exact: true }).click()
+    await page.keyboard.press('Escape')
+    await expect(settings).toBeHidden()
+  }
+
+  for (const taskMode of [true, false]) {
+    test(`V1 补充消息 · 任务模式${taskMode ? '开启' : '关闭'}：拒绝后原位重发、确认、超时与折叠回看`, async () => {
+      const requests: SteerRequest[] = []
+      pendingSteers = requests
+      if (!taskMode) await toggleMode()
+      try {
+        const composer = work().getByRole('textbox', { name: '继续对话', exact: true })
+        await composer.fill('核对报告并归档')
+        await work().getByRole('button', { name: '发送', exact: true }).click()
+        await expect.poll(() => current.seq).toBe(2)
+        const run = { ...current }, group = turn(run), list = taskList(run)
+        await expect(group).toContainText(`RESULT_CONTENT_${run.seq}`)
+        await expect(list).toBeVisible()
+        const progress = group.locator(taskMode ? '.work-progress-panel' : '.work-legacy-progress__todo-toggle')
+        await expect(progress).toBeVisible()
+        // A finished tool gives both views real process content to collapse. Keep
+        // the answer and plan fixed while the three delivery states render.
+        const tool = { id: `${run.runId}-check`, name: 'read_file' }
+        publish({ toolCall: { ...tool, args: { path: 'report.md' } } })
+        publish({ toolResult: { ...tool, success: true, output: '核对完成' } })
+        publish({ content: '已核对报告正文。' })
+        await expect(group).toContainText('已核对报告正文。')
+
+        const submit = async (text: string): Promise<void> => {
+          await composer.fill(text)
+          // Finish the draft tray's entrance before measuring the send itself.
+          await work().locator('.work-run-status-tray').evaluate(async tray => {
+            await new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done())))
+            await Promise.allSettled(tray.getAnimations().map(animation => animation.finished))
+          })
+          await work().getByRole('button', { name: '立即补充', exact: true }).click()
+        }
+        const text = '归档时保留原始文件', uncertain = '附上核对日期。'.repeat(36)
+        const receipt = group.locator('.work-root-followup-receipt').filter({ hasText: text })
+        const bubble = receipt.locator('.message__bubble')
+        const retry = receipt.getByRole('button', { name: '重新发送', exact: true })
+        await submit(text)
+        await expect.poll(() => requests.length).toBe(1)
+        expect(requests[0].message).toBe(text)
+        await expect(receipt).toHaveAttribute('data-delivery-state', 'sending')
+        await expect(bubble).toBeVisible()
+        const original = await receipt.elementHandle()
+        const firstBox = (await bubble.boundingBox())!
+        requests[0].response.writeHead(429).end(JSON.stringify({ code: 429, message: 'Too many requests' }))
+        await expect(receipt).toHaveAttribute('data-delivery-state', 'failed')
+        await expect(retry).toBeEnabled()
+        expect(Math.abs((await bubble.boundingBox())!.y - firstBox.y)).toBeLessThanOrEqual(1)
+        await retry.click()
+        await expect.poll(() => requests.length).toBe(2)
+        const { message, clientMessageId, response } = requests[1]
+        expect(message).toBe(text)
+
+        const layout = async (state: 'sending' | 'queued' | 'added') => {
+          await expect(receipt).toHaveAttribute('data-delivery-state', state)
+          await expect(receipt.getByRole('status')).toBeVisible()
+          await expect(bubble).toBeVisible()
+          await expect(progress).toBeVisible()
+          await expect(group.locator(`[data-message-id="${run.userMessageId}"] ~ .work-root-followup-receipt ~ .work-message--assistant`)).toBeVisible()
+          await expect(group.getByText(text, { exact: true })).toHaveCount(1)
+          // Compare after paint, not the previous frame or a newly mounted copy.
+          await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+          expect(await receipt.evaluate((node, first) => node === first, original)).toBe(true)
+          const b = (await bubble.boundingBox())!, p = (await progress.boundingBox())!, c = (await composer.boundingBox())!
+          return { bubbleX: b.x, bubbleY: b.y, progressX: p.x, progressY: p.y, composerY: c.y }
+        }
+        const sending = await layout('sending')
+        expect(Math.abs(sending.bubbleY - firstBox.y)).toBeLessThanOrEqual(1)
+        await expect(group.getByRole('button', { name: '重新发送', exact: true })).toHaveCount(0)
+        const checkPosition = async (state: 'queued' | 'added'): Promise<void> => {
+          const position = await layout(state)
+          for (const key of Object.keys(sending) as (keyof typeof sending)[]) {
+            expect(Math.abs(position[key] - sending[key]), `${state}: ${key}`).toBeLessThanOrEqual(1)
+          }
+        }
+        response.end(envelope({ queued: true, clientMessageId, runId: run.runId }))
+        await checkPosition('queued')
+        const id = `${run.runId}-supplement`
+        await expect(receipt).toHaveAttribute('data-message-id', /.+/)
+        await expect(receipt).not.toHaveAttribute('data-message-id', id)
+        const userMessage: EngineHistoryRow = { id, role: 'user', content: message, conversationId: run.turnId, createdAt: Date.now(),
+          metadata: { rootRunId: run.runId, turnId: run.turnId, rootUserMessageId: run.userMessageId, steer: true, steerSource: 'user', clientMessageId } }
+        history.splice(history.findIndex(row => row.id === run.assistantMessageId), 0, userMessage)
+        publish({ userMessage })
+        await checkPosition('added')
+        await expect(receipt).toHaveAttribute('data-message-id', id)
+        await expect(retry).toHaveCount(0)
+
+        await submit(uncertain)
+        await expect.poll(() => requests.length).toBe(3)
+        expect(requests[2].message).toBe(uncertain)
+        const unknown = group.locator('.work-root-followup-receipt').filter({ hasText: uncertain })
+        await expect(unknown).toHaveAttribute('data-delivery-state', 'sending')
+        requests[2].response.writeHead(408).end(JSON.stringify({ code: 408, message: 'Request timeout' }))
+        await expect(unknown).toHaveAttribute('data-delivery-state', 'unconfirmed')
+        await expect(unknown.getByRole('button', { name: '重新发送', exact: true })).toHaveCount(0)
+        const more = unknown.locator('.message__collapse-toggle')
+        await expect(more).toHaveAttribute('aria-expanded', 'false')
+        await more.click()
+        await expect(more).toHaveAttribute('aria-expanded', 'true')
+        await more.click()
+        await expect(more).toHaveAttribute('aria-expanded', 'false')
+        await expect(receipt).toHaveAttribute('data-delivery-state', 'added')
+
+        transition('succeeded')
+        await expect(list).toHaveCount(0)
+        await expect(receipt).toHaveAttribute('data-delivery-state', 'completed')
+        const toggle = group.locator('.work-message__process-toggle, .work-process-section--standalone .work-process-section__toggle')
+        await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+        await expect(bubble).toBeVisible()
+        for (const expanded of ['true', 'false']) {
+          await toggle.click()
+          await expect(toggle).toHaveAttribute('aria-expanded', expanded)
+          await expect(bubble).toBeVisible()
+          await expect(group.getByText(text, { exact: true })).toHaveCount(1)
+          await expect(receipt).toHaveAttribute('data-message-id', id)
+        }
+        await page.reload()
+        await expect(receipt).toHaveAttribute('data-delivery-state', 'completed')
+        await expect(group.getByText(text, { exact: true })).toHaveCount(1)
+        await expect(bubble).toBeVisible()
+        expect(requests).toHaveLength(3)
+        expect(runs).toHaveLength(2)
+      } finally {
+        pendingSteers = undefined
+        for (const { response } of requests) if (!response.writableEnded) response.destroy()
+        if (!taskMode) await toggleMode()
+      }
+    })
+  }
+
   test('V1 关闭任务模式后运行清单独立显示在轮次底部', async () => {
-    const toggleMode = async () => {
-      await page.getByRole('complementary', { name: '应用导航' }).getByRole('button', { name: '更多', exact: true }).click()
-      await page.getByRole('region', { name: '更多功能' }).getByRole('button', { name: '设置', exact: true }).click()
-      const settings = page.getByRole('dialog', { name: '设置', exact: true })
-      await settings.getByRole('tab', { name: '对话与执行', exact: true }).click()
-      await expect(settings.getByRole('switch', { name: /任务模式/ })).toHaveCount(1)
-      await settings.getByRole('switch', { name: '任务模式', exact: true }).click()
-      await page.keyboard.press('Escape')
-      await expect(settings).toBeHidden()
-    }
     await toggleMode()
     try {
       await work().getByRole('textbox', { name: '继续对话', exact: true }).fill('核对底部清单')
@@ -554,6 +695,41 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
     await turn(run).locator('.work-message__process-toggle').click()
     await expect(rows).toHaveCount(6)
     await expect(list.locator('[data-status="unconfirmed"]')).toHaveCount(4)
+  })
+
+  test('V1 查看记录只显示工具自身状态，用量与耗时在记录末尾', async () => {
+    await work().getByRole('textbox', { name: '继续对话', exact: true }).fill('核对模板字段')
+    await work().getByRole('button', { name: '发送', exact: true }).click()
+    await expect.poll(() => current.seq).toBe(2)
+    const run = { ...current }, row = turn(run)
+    const records = row.locator('.work-plan__raw-records')
+    const usage = records.locator('.turn-usage')
+    const toggle = records.locator('.work-plan__raw-summary')
+    await expect(taskList(run).locator('[data-spin]')).toHaveCount(1)
+    const tool = { id: `${run.runId}-check`, name: 'read_file' }
+    publish({ usage: { promptTokens: 7000, completionTokens: 300, totalTokens: 7300 } })
+    publish({ toolCall: { ...tool, args: { path: 'template.md' } } })
+    await expect(records).not.toHaveAttribute('open')
+    await expect(usage).toHaveCount(0)
+    await toggle.click()
+    const section = records.locator('.work-process-section__toggle').last()
+    await expect(section).toHaveAttribute('data-running', 'true')
+    publish({ toolResult: { ...tool, success: true, output: '已核对' } })
+    await expect(section).toBeVisible()
+    await expect(section).not.toHaveAttribute('data-running')
+    await expect(records).not.toContainText('等待 Agent 响应')
+    await expect(row.locator('.work-message__processing')).toHaveCount(0)
+    await expect(records.locator('.work-message__process-viewport + .turn-usage:last-child')).toBeVisible()
+    await expect(usage.locator('.turn-usage__tokens')).toContainText('tokens')
+    await expect(usage.locator('.turn-usage__time')).toBeVisible()
+    await usage.getByRole('button').click()
+    await expect(page.locator('.usage-popover__total-value')).toHaveText('7.3k')
+    await expect(page.locator('.usage-popover__total-value')).toHaveAttribute('data-tooltip', '7,300 tokens')
+    await page.keyboard.press('Escape')
+    await toggle.click()
+    await expect(usage).toHaveCount(0)
+    await expect(taskList(run).locator('[data-spin]')).toHaveCount(1)
+    transition('succeeded')
   })
 
   test('V1 并行清单归属、折叠与终态回看', async () => {

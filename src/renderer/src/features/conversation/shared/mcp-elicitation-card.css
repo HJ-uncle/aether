@@ -236,7 +236,7 @@
 .mcp-elicit-card__btn--primary {
   border-color: var(--accent);
   background: var(--accent);
-  color: var(--accent-contrast, var(--fg-strong));
+  color: var(--accent-fg);
 }
 
 .mcp-elicit-card__btn--primary:hover:not(:disabled) {

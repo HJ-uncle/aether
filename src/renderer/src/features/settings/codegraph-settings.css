@@ -21,7 +21,7 @@
 .cg-page footer { margin-top:18px; padding-top:14px; border-top:0.5px solid var(--border); justify-content:flex-end; gap:8px; flex-wrap:wrap }
 .cg-page footer span { margin-right:auto }
 .cg-page button { background:transparent; color:var(--fg-muted); border:0.5px solid transparent; min-height:30px; padding:0 12px; border-radius:8px; font-size:12px; font-weight:500; cursor:pointer; flex:none }
-.cg-page button.cg-outline { color:var(--fg-strong); border-color:var(--border-strong); background:var(--bg-card) }
+.cg-page button.cg-outline { color:var(--fg-strong); border-color:var(--border-strong); background:var(--bg-elevated) }
 .cg-page button:enabled:hover { background:var(--bg-hover); color:var(--fg) }
 .cg-page button:disabled { opacity:.55; cursor:default }
 .cg-page button:focus-visible { outline:2px solid var(--accent); outline-offset:2px }

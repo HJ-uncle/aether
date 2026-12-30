@@ -6,12 +6,13 @@ export interface RootFollowupDisplay {
   requestKey: string
   rootRunId: string
   message: ChatMessage
-  state: 'pending'
+  state: NonNullable<PendingSteer['state']> | 'pending' | 'added' | 'completed'
   label: string
+  error?: string
+  retryable?: boolean
 }
 
-/** In-memory pending steer items are shown as queued bubbles until the
- * authoritative userMessage arrives with the matching clientMessageId. */
+/** Only unresolved local receipts. Persisted rows come from the owning turn. */
 export function projectRootFollowupDisplay(input: {
   sessionId: string
   messages: readonly ChatMessage[]
@@ -23,8 +24,10 @@ export function projectRootFollowupDisplay(input: {
   let latestRunId = ''
   let latestTurnId: string | undefined
   for (const message of input.messages) {
-    if (message.role === 'user' && !message.childSenderId && !message.collaborationOrigin && message.clientMessageId) {
-      deliveredClientIds.add(JSON.stringify([message.runId ?? message.run?.runId, message.clientMessageId]))
+    const requestKey = message.clientMessageId ?? message.rootFollowup?.messageId
+    if (message.role === 'user' && !message.childSenderId && !message.collaborationOrigin && requestKey &&
+      (!message.run || message.run.sessionId === input.sessionId)) {
+      deliveredClientIds.add(JSON.stringify([message.runId ?? message.run?.runId, requestKey]))
     }
     if (message.run?.sessionId === input.sessionId) {
       latestRunId = message.run.runId
@@ -40,12 +43,16 @@ export function projectRootFollowupDisplay(input: {
     if (item.sessionId !== input.sessionId) continue
     const rootRunId = item.runId || latestRunId
     if (deliveredClientIds.has(JSON.stringify([rootRunId, item.clientMessageId])) ||
-      deliveredClientIds.has(JSON.stringify([undefined, item.clientMessageId]))) continue
+      !item.runId && deliveredClientIds.has(JSON.stringify([undefined, item.clientMessageId]))) continue
     result.push({
       requestKey: item.clientMessageId,
       rootRunId,
-      state: 'pending',
-      label: t('core.rootFollowup.queued'),
+      state: item.state ?? 'pending',
+      label: item.state === 'sending' ? t('conversation.s2.composer.sending')
+        : item.state === 'failed' ? t('conversation.core.followup.failed')
+          : item.state === 'unconfirmed' ? t('conversation.core.followup.unconfirmed') : t('core.rootFollowup.queued'),
+      error: item.error,
+      retryable: item.origin === 'composer' && item.retryable,
       message: {
         id: `steer-pending:${item.clientMessageId}`,
         clientMessageId: item.clientMessageId,

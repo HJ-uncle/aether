@@ -21,6 +21,10 @@ const workspaceRoot = '/remote/image-markup', userImagePath = `${ATTACHMENTS_DIR
 const duplicateImagePath = `${ATTACHMENTS_DIRECTORY}/duplicate-user-image.png`
 const markdownPath = 'images/markdown-original.png'
 const missingPath = 'images/not-found.png'
+const scrollReply = [
+  `![上一张图](${markdownPath})`, '### 当前阅读位置', `![下一张图](${markdownPath})`,
+  ...Array.from({ length: 40 }, (_, i) => `校验结果 ${i}`)
+].join('\n\n')
 const markdownReply = [
   `![正文样图](${markdownPath})`,
   `![缺失图片](${missingPath})`,
@@ -29,6 +33,7 @@ const markdownReply = [
 ].join('\n\n')
 const downloads: string[] = [], contentReads: string[] = []
 let downloadMode: 'binary' | 'missing-route' | 'denied' | 'missing-file' | 'stale-binding' = 'binary', showMarkdown = false
+let scrollImages = false
 const now = Date.now() - 10_000, imageWidth = 800, imageHeight = 600
 const tallImageWidth = 1200, tallImageHeight = 1800
 const run: RootRun = { schemaVersion: 1, runId: 'markup-root', sessionId, turnId: 'markup-turn', userMessageId: 'markup-user',
@@ -67,7 +72,7 @@ function history(id: string): EngineHistoryRow[] {
           fileVersion: { path: render.path, expectedHash: `sha256:${'a'.repeat(64)}`,
             encoding: 'binary-or-non-utf8', lineEnding: 'none', utf8Bom: false } }), metadata: { ...metadata, success: true } }
     ]),
-    { id: run.assistantMessageId, role: 'assistant', content: showMarkdown ? markdownReply : '图片已准备好，可继续标注。', createdAt: now + 20, conversationId: run.turnId, metadata }
+    { id: run.assistantMessageId, role: 'assistant', content: scrollImages ? scrollReply : showMarkdown ? markdownReply : '图片已准备好，可继续标注。', createdAt: now + 20, conversationId: run.turnId, metadata }
   ]
 }
 
@@ -89,6 +94,7 @@ const server = createServer((request, response) => { void (async () => {
     const relative = url.searchParams.get('path') ?? '', file = files.get(relative)
     if (!file || owner !== sessionId || request.method !== 'GET' || url.searchParams.get('expectedRoot') !== workspaceRoot || url.searchParams.get('bindingEpoch') !== 'markup-binding') throw new Error('Unpinned image download')
     downloads.push(relative)
+    if (relative === markdownPath && downloadMode === 'binary') await new Promise(resolve => setTimeout(resolve, 350))
     if (downloadMode === 'missing-route') { response.writeHead(404).end(JSON.stringify({ statusCode: 404, error: 'Not Found', message: `Route GET:${url.pathname}${url.search} not found` })); return }
     if (downloadMode === 'denied') { response.writeHead(403).end(envelope(null)); return }
     if (downloadMode === 'missing-file') { response.writeHead(404).end(JSON.stringify({ code: 40400, message: 'File not found' })); return }
@@ -213,7 +219,7 @@ async function expectInlineImage(reference: Locator): Promise<void> {
 }
 
 async function openToolImage(toolId = 'markup-render', width = imageWidth, height = imageHeight): Promise<void> {
-  const process = work().locator('.work-message__process-toggle')
+  const process = work().locator('.work-message__process-toggle, .work-process-section__toggle').first()
   if (await process.getAttribute('aria-expanded') !== 'true') await process.click()
   const row = work().locator(`[data-work-tool-id="${toolId}"]`), disclosure = row.locator('button.logline')
   if (await disclosure.getAttribute('aria-expanded') !== 'true') await disclosure.click()
@@ -798,6 +804,44 @@ test.describe.serial('图片标注与真实导出', () => {
     expect(files.get(userImagePath)!.bytes.equals(originalBytes)).toBe(true)
   })
 
+  test('正文图片滚过上沿并返回时，下一段阅读位置保持稳定', async () => {
+    scrollImages = true
+    try {
+      await seedTask()
+      const heading = work().getByRole('heading', { name: '当前阅读位置' })
+      await expect(heading).toBeAttached()
+      const scroller = work().locator('.work-conversation__scroll')
+      await scroller.hover()
+      await page.mouse.wheel(0, -4000)
+      await expect(scroller).toHaveJSProperty('scrollTop', 0)
+      const images = work().locator('.work-assistant-content .md-image')
+      const first = images.first()
+      await expect(first.locator('img')).toHaveJSProperty('naturalWidth', imageWidth)
+      await heading.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
+      await expect(images.last().locator('img')).toHaveJSProperty('naturalWidth', imageWidth)
+      const height = await first.evaluate(el => el.getBoundingClientRect().height)
+      expect(height).toBeGreaterThan(400)
+      for (const bottom of [30, -360, 30]) {
+        const movement = await first.evaluate(async (el, bottom) => {
+          const scroll = el.closest('.work-conversation__scroll')!
+          const heading = el.closest('.md')!.querySelector('h3')!
+          const delta = el.getBoundingClientRect().bottom - scroll.getBoundingClientRect().top - bottom
+          scroll.scrollBy({ top: delta, behavior: 'instant' })
+          const positions = [heading.getBoundingClientRect().top]
+          for (let frame = 0; frame < 30; frame++) {
+            await new Promise(requestAnimationFrame)
+            positions.push(heading.getBoundingClientRect().top)
+          }
+          return Math.max(...positions) - Math.min(...positions)
+        }, bottom)
+        expect(movement).toBeLessThanOrEqual(1)
+        expect(await first.evaluate(el => el.getBoundingClientRect().height)).toBeCloseTo(height, 0)
+        if (bottom < 0) await expect(first.locator('img')).toHaveCount(0)
+        else await expect(first.locator('img')).toHaveJSProperty('naturalWidth', imageWidth)
+      }
+    } finally { scrollImages = false }
+  })
+
   test('正文工作区图片只在放大时下载原图，只有缺少下载路由才兼容旧引擎', async () => {
     showMarkdown = true
     const externalRequests: string[] = []
@@ -807,7 +851,8 @@ test.describe.serial('图片标注与真实导出', () => {
       await seedTask()
       const button = work().getByRole('button', { name: '放大查看 正文样图', exact: true })
       const thumb = button.locator('img[data-image-quality="thumbnail"]')
-      await expect(thumb).toHaveJSProperty('naturalWidth', 512)
+      await expect(thumb).toHaveJSProperty('naturalWidth', imageWidth)
+      await expect(thumb).toHaveJSProperty('naturalHeight', imageHeight)
       const body = work().locator('.work-assistant-content .md').filter({ hasText: '外部图片' })
       await expect(body.locator('a.md-image-link')).toHaveText('not-found.png')
       await expect(body.locator('a.md-image-link')).toHaveAttribute('data-work-file-path', missingPath)
@@ -819,6 +864,25 @@ test.describe.serial('图片标注与真实导出', () => {
         downloadMode = mode
         const before = downloads.length, beforeContent = contentReads.filter(path => path === markdownPath).length
         await button.click()
+        if (mode === 'binary') {
+          const preview = editor().locator('.image-editor__surface--pending > img')
+          await expect(preview).toBeVisible()
+          await expect(preview).toHaveCSS('opacity', '1')
+          await expect(editor().getByRole('button', { name: '复制图片', exact: true })).toBeDisabled()
+          const frames = await preview.evaluate(async el => {
+            const first = el.getBoundingClientRect()
+            let maxShift = 0
+            for (let i = 0; i < 120; i++) {
+              await new Promise(requestAnimationFrame)
+              const box = el.getBoundingClientRect()
+              if (!el.isConnected || !(el as HTMLImageElement).naturalWidth) throw new Error('预览交接出现空帧')
+              maxShift = Math.max(maxShift, Math.abs(box.x - first.x), Math.abs(box.y - first.y), Math.abs(box.width - first.width), Math.abs(box.height - first.height))
+              if (!el.closest('.image-editor__surface--pending')) return maxShift
+            }
+            throw new Error('原图未就绪')
+          })
+          expect(frames).toBeLessThanOrEqual(1)
+        }
         if (mode === 'binary' || mode === 'missing-route') {
           await readyEditor()
           const original = editor().locator('.image-editor__surface > img')
@@ -832,6 +896,12 @@ test.describe.serial('图片标注与真实导出', () => {
         }
         expect(downloads.slice(before)).toEqual([markdownPath])
         expect(contentReads.filter(path => path === markdownPath)).toHaveLength(beforeContent + (mode === 'missing-route' ? 1 : 0))
+        if (mode === 'denied') {
+          downloadMode = 'binary'
+          await editor().getByRole('alert').getByRole('button').click()
+          await readyEditor()
+          expect(downloads.slice(before)).toEqual([markdownPath, markdownPath])
+        }
         await closeEditor()
       }
       expect(externalRequests).toEqual([])
@@ -952,6 +1022,25 @@ test.describe.serial('图片标注与真实导出', () => {
     await expect(editor()).toHaveCount(0)
     expect(files.get(userImagePath)!.bytes.equals(originalBytes)).toBe(true)
     expect(files.get(duplicateImagePath)!.bytes.equals(originalBytes)).toBe(true)
+  })
+
+  test('快速往返翻图不清空已显示的画面，最后一次选择生效', async () => {
+    await openToolImage('markup-render-second')
+    const surface = editor().locator('.image-editor__surface > img')
+    const blanks = await surface.evaluate(async el => {
+      const stage = el.closest('.image-editor__stage')!
+      let empty = 0
+      for (const direction of ['next', 'previous', 'previous', 'next', 'next']) {
+        stage.querySelector<HTMLButtonElement>(`.image-editor__nav--${direction}`)!.click()
+        await new Promise(requestAnimationFrame)
+        if (!el.isConnected || !(el as HTMLImageElement).naturalWidth || !el.getBoundingClientRect().width) empty++
+      }
+      return empty
+    })
+    expect(blanks).toBe(0)
+    await readyEditor(tallImageWidth, tallImageHeight)
+    await expect(surface).toHaveAttribute('src', thirdPageDataUrl)
+    await closeEditor()
   })
 
   test('同一PPT跨渲染步骤组成三页图库，鼠标键盘翻页有边界且各页标注独立', async ({}, info) => {

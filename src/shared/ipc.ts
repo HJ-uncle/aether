@@ -855,6 +855,7 @@ export interface EngineResultImageInput {
 }
 
 export interface EngineWorkspaceImageThumbnailInput {
+  preview?: 'inline'
   requestId?: string
   sessionId?: string
   path: string

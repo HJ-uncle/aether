@@ -3,6 +3,8 @@ import { t } from '@renderer/core/i18n'
 export interface ChatFileContext {
   sessionId: string
   workspaceRoot?: string | null
+  /** Markdown file previews resolve embedded images next to the document; chat has no document. */
+  documentPath?: string
   /** Only verified child history may display its parent-aggregated receipts. */
   receiptParentSessionId?: string
   /** Work can resolve code-formatted filenames using this conversation's receipts. */

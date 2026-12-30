@@ -25,6 +25,12 @@ The desktop packaging pipeline downloads and verifies the following pinned compo
 - `VS Code` `scmHistory` algorithm & lane palette (**MIT**, `Copyright (c) Microsoft Corporation`) — the commit history swimlane layout model and rendering sequence in `src/renderer/src/core/git/git-history-graph.ts` and `src/renderer/src/features/git/GitHistoryGraph.tsx` are aligned with Visual Studio Code's `scmHistory.ts`.
 - `VS Code` / `Monaco` `Dark+` & `Light+` syntax token palettes (**MIT**, `Copyright (c) Microsoft Corporation`) — token color definitions in `src/renderer/src/core/editor/editor-theme.ts` preserve the classic Dark+/Light+ palette because Monaco 0.56 standalone themes omit these token rules.
 
+## Agent Template Credits
+
+The Request Refiner, Plan Simplifier, Progress Brief and Deliverable Reviewer presets adapt methods from [poteto's pstack](https://github.com/cursor/plugins/tree/main/pstack/skills): `in-your-own-words` and `sharpen`, `principle-subtract-before-you-add` and `principle-redesign-from-first-principles`, `ketchup`, and `principle-prove-it-works`, respectively. The plugin itself is not bundled.
+
+[pstack MIT License](https://github.com/cursor/plugins/blob/main/pstack/LICENSE) — Copyright (c) 2026 Lauren Tan. The permission notice and disclaimer are identical to those in the included [MIT license](./LICENSE).
+
 ## macOS Bundled Engine Runtime
 
 macOS full builds (`scripts/build-macos-full.mjs` / `scripts/macos-engine-runtime.mjs`) bundle the build host's Node.js binary as `runtime/node` and include the accompanying `LICENSE` file in `runtime/LICENSE` (falling back to `build/node-LICENSE` if the host Node installation does not expose an upstream `LICENSE` file).

@@ -50,18 +50,13 @@ const EFFECTS: { value: VisualEffects; labelKey: string }[] = [
   { value: 'solid', labelKey: 'settings.appearance.effects.solid' }
 ]
 
-/**
- * 强调色色板。
- * 这里的色号只用于「预览圆点」本身，实际配色由 tokens.css 的
- * [data-accent='*'] 覆盖块决定 —— 两处必须保持同步，故放在一起便于对照。
- */
-const ACCENTS: { value: AccentColor; labelKey: string; swatch: string }[] = [
-  { value: 'blue', labelKey: 'settings.appearance.accent.blue', swatch: '#0a84ff' },
-  { value: 'purple', labelKey: 'settings.appearance.accent.purple', swatch: '#bf5af2' },
-  { value: 'pink', labelKey: 'settings.appearance.accent.pink', swatch: '#ff375f' },
-  { value: 'orange', labelKey: 'settings.appearance.accent.orange', swatch: '#ff9f0a' },
-  { value: 'green', labelKey: 'settings.appearance.accent.green', swatch: '#32d74b' },
-  { value: 'graphite', labelKey: 'settings.appearance.accent.graphite', swatch: '#8e8e93' }
+const ACCENTS: { value: AccentColor; labelKey: string }[] = [
+  { value: 'blue', labelKey: 'settings.appearance.accent.blue' },
+  { value: 'purple', labelKey: 'settings.appearance.accent.purple' },
+  { value: 'pink', labelKey: 'settings.appearance.accent.pink' },
+  { value: 'orange', labelKey: 'settings.appearance.accent.orange' },
+  { value: 'green', labelKey: 'settings.appearance.accent.green' },
+  { value: 'graphite', labelKey: 'settings.appearance.accent.graphite' }
 ]
 
 type PreviewStatusKey = 'idle' | 'selected' | 'unselected' | 'reset' | 'switchOn' | 'switchOff'
@@ -196,7 +191,7 @@ export function AppearanceSettingsView(): JSX.Element {
   const appearanceOptions = APPEARANCES.map((item) => ({ value: item.value, label: t(item.labelKey) }))
   const graphicsOptions = GRAPHICS.map((item) => ({ value: item.value, label: t(item.labelKey) }))
   const effectsOptions = EFFECTS.map((item) => ({ value: item.value, label: t(item.labelKey) }))
-  const accentOptions = ACCENTS.map((item) => ({ value: item.value, label: t(item.labelKey), swatch: item.swatch }))
+  const accentOptions = ACCENTS.map((item) => ({ value: item.value, label: t(item.labelKey) }))
 
   const formatCacheNotice = (notice: CacheClearNotice): string => {
     const parts: string[] = []
@@ -279,7 +274,7 @@ export function AppearanceSettingsView(): JSX.Element {
                     )
                   }}
                 >
-                  <span className="accent-swatch__dot" style={{ background: item.swatch }} />
+                  <span className="accent-swatch__dot" data-accent={item.value} style={{ background: 'var(--accent)' }} />
                 </button>
               ))}
               <Popover

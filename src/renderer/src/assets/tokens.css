@@ -36,6 +36,9 @@
   --font-ui:
     -apple-system, BlinkMacSystemFont, 'Inter Variable', system-ui, 'Segoe UI', 'PingFang SC',
     'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif;
+  --font-size-body: 13px;
+  --font-size-help: 12px;
+  --font-size-meta: 11px;
   --font-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', 'Cascadia Mono', Consolas, monospace;
 
   /* The composer is the shared curvature reference for rectangular surfaces.
@@ -74,7 +77,7 @@
      compact toolbars and multiline editors keep their own layout dimensions. */
   --input-radius: var(--radius);
   --input-height: 32px;
-  --input-font-size: 13px;
+  --input-font-size: var(--font-size-body);
   /* 文字与框的统一内边距：单行只用水平值，多行加垂直值；
      为图标/按钮预留的不对称 padding 保留预留侧，其余侧用同一令牌。 */
   --input-pad-x: 10px;
@@ -87,6 +90,8 @@
   --input-border-hover: var(--border-strong);
   --input-disabled-bg: var(--bg-surface);
   --input-disabled-fg: var(--fg-muted);
+  /* 开关滑块保持纯白（与 macOS 开关及表单弹窗覆写一致），不跟随 --accent-fg 反转为深色文字。 */
+  --toggle-knob: #ffffff;
   /* macOS window chrome reserves a quiet 48px drag zone.  The extra breathing
      room keeps menus and window actions from reading as a cramped web toolbar. */
   --titlebar-h: 46px;
@@ -230,14 +235,15 @@
   /* 文字四级灰阶（macOS label 体系） */
   --fg: #e5e5e7;
   --fg-strong: #ffffff;
-  --fg-muted: #9a9a9e;
-  --fg-faint: #85858a;
+  --fg-muted: #b1b1b6;
+  --fg-faint: #a4a4aa;
 
   /* 语义色（macOS Dark） */
   --danger: #ff453a;
   --danger-hover: #e83c32;
-  --danger-active: #ce3128;
+  --danger-active: #df3b30;
   --warn: #ffd60a;
+  --warn-fg: #ffe16b;
   --ok: #32d74b;
   /* 语义色的浅色文字版：深色底上直接用 --danger 当文字会偏暗，
      单独给一个提亮版本，避免每个组件各自 rgba() 调 */
@@ -284,8 +290,8 @@
   /* 系统黄实底搭配中性深色文字，避免浅底上的黄色文字失去对比。 */
   --warn-action-fg: #1c1c1e;
   --warn-action-bg: #ffd60a;
-  /* 压在 --danger 实底上的文字色：危险是安全色，不随强调色变 */
-  --danger-contrast: #ffffff;
+  /* 深色主题的亮红底需要深色文字，包括按下态。 */
+  --danger-contrast: #000000;
   /* 今日提交高亮色 */
   --today-commit-color: #7e9dbf;
 
@@ -467,17 +473,18 @@
 
   --fg: #2b2b2e;
   --fg-strong: #000000;
-  --fg-muted: #6e6e73;
-  --fg-faint: #85858a;
+  --fg-muted: #606066;
+  --fg-faint: #68686d;
 
   /* 语义色（macOS Light）：比 Dark 版更深，浅底上才有足够对比 */
   --danger: #d70015;
   --danger-hover: #c20013;
   --danger-active: #ab0011;
   --warn: #b25000;
+  --warn-fg: #8f3e00;
   --ok: #1a7f37;
   --danger-fg: #b3261e;
-  --ok-fg: #1a7f37;
+  --ok-fg: #146b31;
   --task-label-red: #c6333b;
   --task-label-orange: #b85c00;
   --task-label-yellow: #8c7000;
@@ -673,21 +680,21 @@
 [data-accent='blue'] {
   --accent: #4b95f1;
   --accent-hover: #6ba8f5;
-  --accent-fg: #ffffff;
+  --accent-fg: #101012;
   --accent-soft: rgba(75, 149, 241, 0.18);
 }
 
 [data-accent='purple'] {
   --accent: #bf5af2;
   --accent-hover: #cd7bf6;
-  --accent-fg: #ffffff;
+  --accent-fg: #101012;
   --accent-soft: rgba(191, 90, 242, 0.18);
 }
 
 [data-accent='pink'] {
   --accent: #ff375f;
   --accent-hover: #ff5c7c;
-  --accent-fg: #ffffff;
+  --accent-fg: #101012;
   --accent-soft: rgba(255, 55, 95, 0.16);
 }
 
@@ -709,46 +716,56 @@
 [data-accent='graphite'] {
   --accent: #8e8e93;
   --accent-hover: #a5a5a9;
-  --accent-fg: #ffffff;
+  --accent-fg: #101012;
   --accent-soft: rgba(142, 142, 147, 0.2);
 }
 
 /* 浅色外观下的强调色：蓝/紫/粉/橙 统一压深，保证白字或黑字的对比都达标 */
-[data-appearance='light'][data-accent='blue'] {
+[data-appearance='light'][data-accent='blue'],
+[data-appearance='light'] [data-accent='blue'] {
   --accent: #0071e3;
-  --accent-hover: #1a82f0;
+  --accent-hover: #0064cc;
+  --accent-fg: #ffffff;
   --accent-soft: rgba(0, 113, 227, 0.12);
 }
 
-[data-appearance='light'][data-accent='purple'] {
+[data-appearance='light'][data-accent='purple'],
+[data-appearance='light'] [data-accent='purple'] {
   --accent: #8944ab;
-  --accent-hover: #9c56bd;
+  --accent-hover: #79399a;
+  --accent-fg: #ffffff;
   --accent-soft: rgba(137, 68, 171, 0.12);
 }
 
-[data-appearance='light'][data-accent='pink'] {
+[data-appearance='light'][data-accent='pink'],
+[data-appearance='light'] [data-accent='pink'] {
   --accent: #d70041;
-  --accent-hover: #e81a56;
+  --accent-hover: #be003a;
+  --accent-fg: #ffffff;
   --accent-soft: rgba(215, 0, 65, 0.12);
 }
 
-[data-appearance='light'][data-accent='orange'] {
-  --accent: #c76a00;
-  --accent-hover: #db7a0a;
+[data-appearance='light'][data-accent='orange'],
+[data-appearance='light'] [data-accent='orange'] {
+  --accent: #b55b00;
+  --accent-hover: #9e5000;
   --accent-fg: #ffffff;
-  --accent-soft: rgba(199, 106, 0, 0.12);
+  --accent-soft: rgba(181, 91, 0, 0.12);
 }
 
-[data-appearance='light'][data-accent='green'] {
+[data-appearance='light'][data-accent='green'],
+[data-appearance='light'] [data-accent='green'] {
   --accent: #1a7f37;
-  --accent-hover: #22964a;
+  --accent-hover: #166e30;
   --accent-fg: #ffffff;
   --accent-soft: rgba(26, 127, 55, 0.12);
 }
 
-[data-appearance='light'][data-accent='graphite'] {
+[data-appearance='light'][data-accent='graphite'],
+[data-appearance='light'] [data-accent='graphite'] {
   --accent: #6e6e73;
-  --accent-hover: #838388;
+  --accent-hover: #5e5e64;
+  --accent-fg: #ffffff;
   --accent-soft: rgba(110, 110, 115, 0.14);
 }
 

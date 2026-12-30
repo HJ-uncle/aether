@@ -256,7 +256,8 @@ export async function readWorkspaceImageThumbnail(
   const legacyPreview = snapshot.mode === 'embedded' && isManagedAttachmentPath(input.path)
   try {
     const { result } = await withBoundAttachment(boundInput, context, assertLive, async (query, binding) => {
-      const response = await fetch(`${baseUrl}${routePath}?${query}`, {
+      const inline = input.preview === 'inline'
+      const response = await fetch(`${baseUrl}${routePath}?${query}${inline ? '&preview=inline' : ''}`, {
         headers: { ...headers, Accept: 'image/webp, image/png, image/jpeg, application/json' },
         signal,
         redirect: 'error'
@@ -283,7 +284,7 @@ export async function readWorkspaceImageThumbnail(
           headers: { ...headers, Accept: 'application/json' }, signal, redirect: 'error'
         })
         const bytes = await readLegacyImageContent(legacy, path, binding, assertLive)
-        return generateMainImageThumbnail(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), mimeType, signal)
+        return generateMainImageThumbnail(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), mimeType, signal, inline ? 1280 : undefined)
       }
       throw new Error(typeof detail?.message === 'string' && detail.message.trim() ||
         (response.status === 404 ? '图片附件不可用' : `缩略图加载失败（HTTP ${response.status}）`))

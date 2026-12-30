@@ -530,7 +530,7 @@ test('Work process folds on completion while conversation thinking visibility su
     await expect.poll(() => roots.length).toBe(1)
     const processing = conversation().locator('.work-message--assistant .work-message__processing')
     await expect(processing).toHaveCount(1)
-    await expect(processing).toHaveText('等待 Agent 响应…')
+    await expect(processing).toHaveText('正在准备任务…')
     await expect(conversation().locator('.work-run-status-tray')).toHaveCount(0)
     await expect(processing.locator('.ui-spinner')).toBeVisible()
     await expect(conversation().getByRole('button', { name: '停止任务', exact: true })).toBeEnabled()

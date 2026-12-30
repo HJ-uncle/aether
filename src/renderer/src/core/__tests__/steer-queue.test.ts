@@ -13,6 +13,7 @@ import {
   clearSessionSteers,
   getPendingSteers,
   sendSteer,
+  settleSessionSteers,
   subscribeSteerQueue
 } from '../engine/steer-queue'
 
@@ -84,6 +85,37 @@ test.each([
   expect(await sendSteer(steer)).toMatchObject({ outcome, error: expect.stringContaining(hint) })
   expect(getPendingSteers(steer.sessionId)).toHaveLength(0)
   expect(requestMock).toHaveBeenCalledTimes(1)
+})
+
+test('a committed stream row wins over a late reply and is not inserted twice', async () => {
+  const deferred = Promise.withResolvers<ReturnType<typeof acceptSteer>>()
+  requestMock.mockReturnValueOnce(deferred.promise)
+  const sent = sendSteer({ ...steer, origin: 'composer' })
+  const [entry] = getPendingSteers(steer.sessionId)
+  expect(entry.state).toBe('sending')
+  acknowledgeSteer(entry.sessionId, entry.clientMessageId, entry.runId)
+  deferred.resolve(acceptSteer(requestMock.mock.calls[0][0]))
+  expect((await sent).outcome).toBe('queued')
+  expect(getPendingSteers(steer.sessionId)).toHaveLength(0)
+})
+
+test('equal text creates separate requests; only an explicit rate-limit retry reuses a receipt', async () => {
+  const input = { ...steer, origin: 'composer' as const }
+  requestMock.mockResolvedValueOnce({ code: 429 }).mockImplementation(acceptSteer)
+  await sendSteer(input)
+  const [first] = getPendingSteers(input.sessionId)
+  expect(first).toMatchObject({ state: 'failed', retryable: true })
+  await sendSteer(input)
+  const second = getPendingSteers(input.sessionId)[1]
+  expect(second.clientMessageId).not.toBe(first.clientMessageId)
+  await sendSteer({ ...input, retryId: first.clientMessageId })
+  expect(getPendingSteers(input.sessionId)).toMatchObject([{ clientMessageId: first.clientMessageId, state: 'queued' }, second])
+  settleSessionSteers(input.sessionId, 'other')
+  expect(getPendingSteers(input.sessionId)[0].state).toBe('queued')
+  settleSessionSteers(input.sessionId, input.runId)
+  expect(getPendingSteers(input.sessionId).map(row => row.state)).toEqual(['unconfirmed', 'unconfirmed'])
+  expect((await sendSteer({ ...input, retryId: first.clientMessageId })).outcome).toBe('failed')
+  expect(requestMock).toHaveBeenCalledTimes(3)
 })
 
 test('a dropped response clears only its own pending entry and does not retry', async () => {

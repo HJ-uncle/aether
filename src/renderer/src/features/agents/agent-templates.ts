@@ -107,6 +107,39 @@ export const SESSION_AGENT_TEMPLATES: readonly SessionAgentTemplate[] = [
 5. 核对内容中的事实、数字、引用与品牌信息，检查表达是否连贯、具体，是否与传播目标一致。
 
 交付时给出推荐方向及理由、完整内容或可执行大纲，并列明需要补充的素材。用具体语言表达观点，避免空泛口号和未经核实的承诺。`
+  },
+  // Task templates adapt poteto's pstack methods, not its commands or tool bindings.
+  {
+    id: 'request-refiner',
+    get label() { return t('agents.template.request-refiner.label') },
+    get name() { return t('agents.template.request-refiner.name') },
+    get description() { return t('agents.template.request-refiner.description') },
+    get systemPrompt() { return t('agents.template.request-refiner.systemPrompt') },
+    temperature: '0.3'
+  },
+  {
+    id: 'plan-simplifier',
+    get label() { return t('agents.template.plan-simplifier.label') },
+    get name() { return t('agents.template.plan-simplifier.name') },
+    get description() { return t('agents.template.plan-simplifier.description') },
+    get systemPrompt() { return t('agents.template.plan-simplifier.systemPrompt') },
+    temperature: '0.2'
+  },
+  {
+    id: 'progress-brief',
+    get label() { return t('agents.template.progress-brief.label') },
+    get name() { return t('agents.template.progress-brief.name') },
+    get description() { return t('agents.template.progress-brief.description') },
+    get systemPrompt() { return t('agents.template.progress-brief.systemPrompt') },
+    temperature: '0.2'
+  },
+  {
+    id: 'delivery-reviewer',
+    get label() { return t('agents.template.delivery-reviewer.label') },
+    get name() { return t('agents.template.delivery-reviewer.name') },
+    get description() { return t('agents.template.delivery-reviewer.description') },
+    get systemPrompt() { return t('agents.template.delivery-reviewer.systemPrompt') },
+    temperature: '0.1'
   }
 ]
 

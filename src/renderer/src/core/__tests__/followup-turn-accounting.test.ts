@@ -34,6 +34,13 @@ test('one admission owns human and child deliveries and all distinct assistant f
   ])
 })
 
+test('a split live reply keeps the original duration before token counts arrive', () => {
+  const first = row('before', { role: 'assistant', startedAt: 11, endedAt: 20 })
+  const next = row('after', { role: 'assistant', status: 'streaming', startedAt: 21 })
+  expect(summarizeTurnUsage([row('user'), first, supplement, next], next))
+    .toMatchObject({ startedAt: 11, askedAt: 10, streaming: true, tokens: 0 })
+})
+
 test('orphan deliveries never disappear or attach by conversation ID alone', () => {
   for (const orphan of [supplement, handoff]) {
     const messages = [row('foreign', { runId: 'another' }), orphan, reply]

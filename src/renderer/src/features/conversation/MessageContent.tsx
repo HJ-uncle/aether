@@ -292,13 +292,14 @@ export const MessageContent = memo(function MessageContent({
   const assistantMenuButton = active && assistantMenuItems.length ? <button type="button" className="message__action" aria-label={hasBuiltInReplyMenu ? t('conversation.core.message.moreReplyActions') : t('conversation.core.message.pluginActionsAria')} title={hasBuiltInReplyMenu ? t('conversation.core.message.moreActions') : t('conversation.core.message.pluginActionsTitle')} aria-haspopup="menu" aria-expanded={Boolean(pluginMenu)} onClick={event => { const anchor = event.currentTarget, rect = anchor.getBoundingClientRect(); setPluginMenu({ x: rect.right, y: rect.bottom, anchor }) }}><Icon name="dots-horizontal" size={14} /></button> : null
   const activeMenuItems = message.role === 'assistant' ? assistantMenuItems : pluginMenuItems
   const segments = useMemo(() => {
-    if (deferred && deferredState.key === deferredKey && deferredState.status === 'loaded') {
-      return turnSegments
-        ? replaceLastAssistantSegments(turnSegments, message, fileContext)
-        : sessionMessageTimeline(message, fileContext)
-    }
-    return turnSegments ?? sessionMessageTimeline(message, fileContext)
-  }, [deferred, deferredKey, deferredState.status, fileContext, message, turnSegments])
+    const timeline = deferred && deferredState.key === deferredKey && deferredState.status === 'loaded' && turnSegments
+      ? replaceLastAssistantSegments(turnSegments, message, fileContext)
+      : turnSegments ?? sessionMessageTimeline(message, fileContext)
+    // Keep the raw timeline intact for export and hydration. Only the main
+    // conversation renders human supplements alongside the original request.
+    return processKey && !showAllContent && timeline.some(isHumanFollowup)
+      ? timeline.filter(item => !isHumanFollowup(item)) : timeline
+  }, [deferred, deferredKey, deferredState.status, fileContext, message, turnSegments, processKey, showAllContent])
   const processTools = useMemo(() => segments.flatMap(segment => segment.kind === 'tools' ? segment.tools : []), [segments])
   const collaborationMessages = useMemo(
     () => segments.flatMap(item => item.kind === 'followup' && (item.message.childSenderId || item.message.collaborationOrigin) ? [item.message] : []),
@@ -589,7 +590,8 @@ export const MessageContent = memo(function MessageContent({
     // The page is already an explicitly opened tool group; don't require a second disclosure.
     if (processWindow) return segment.segments.map(item => renderProcessItem(item))
     const sections = precomputed ?? sessionProcessSections(segment.segments, fileContext.sessionId, fileContext.receiptParentSessionId, extraChangesByToolId)
-    const latestSection = writingReply ? undefined : latestProcessSection(sections, thinkingOpen)
+    // Plan records describe their own tools, not the run's next model response.
+    const latestSection = plan || writingReply ? undefined : latestProcessSection(sections, thinkingOpen)
     const latestSectionKey = latestSection?.key
     const latestItemKey = latestItemKeyForSection(latestSection)
     return sections.map(item => item.kind === 'section' ? (
@@ -621,10 +623,9 @@ export const MessageContent = memo(function MessageContent({
         } : undefined} />
     </Popover>
   ) : null
-  const showOuterProcessBar = !singleSection && (showProcessToggle || turnFileChanges.totalFiles > 0)
+  const showOuterProcessBar = !singleSection && (showProcessToggle || Boolean(fileSummaryPopover))
   const singleSectionLatestItemKey = latestItemKeyForSection(singleSection)
   const processHeader = showOuterProcessBar ? <div ref={processBar} className="work-message__process-bar" data-expanded={showProcessToggle && processOpen ? 'true' : undefined}>
-    {fileSummaryPopover}
     {showProcessToggle ? <button
       type="button"
       className="work-message__process-toggle"
@@ -648,6 +649,7 @@ export const MessageContent = memo(function MessageContent({
       {!processOpen && imageOutcome ? <small>{imageOutcome}</small> : null}
       <Icon className="work-message__process-chevron" name="chevron-right" size={12} />
     </button> : null}
+    {fileSummaryPopover}
     {processWindow && onLoadProcess && processOpen && !showAllContent ? (
       <ProcessPager key={processScope} window={processWindow} active={active} load={onLoadProcess} />
     ) : null}
@@ -684,7 +686,7 @@ export const MessageContent = memo(function MessageContent({
         </SessionUserMessageBody>
       ) : (
         <>
-          {!plan && processHeader}
+          {processHeader}
           <div id={processId} className="work-message__timeline" onPointerDownCapture={preserveCollaborationLayout}
             onFocusCapture={preserveCollaborationLayout} onKeyDownCapture={preserveCollaborationLayout}>
             {/* Search measures the range in this commit. A zero-height entrance
@@ -729,10 +731,10 @@ export const MessageContent = memo(function MessageContent({
                           <Icon name="chevron-right" size={12} className="work-plan__arrow" />
                           <span>{t('conversation.core.todo.records')}</span>
                         </summary>
-                        {showRecords && usage}
                         {showRecords && hasRecords && <ProcessPanel running={turnRunning} memoryKey={panelKey}>
                           {renderProcess({ kind: 'process', key: processScope, segments: executionSegments }, processSections)}
                         </ProcessPanel>}
+                        {showRecords && usage}
                       </details>
                     ) : null}
                   </div>
@@ -742,7 +744,7 @@ export const MessageContent = memo(function MessageContent({
             {!showAllContent && hasProcess && hasReplyContent && (!plan || processOpen) ? <hr className="work-message__process-divider" /> : null}
             {active && onFileLink && deliveryCandidates.length > 0 ? <DeliveryOriginalFiles sessionId={sessionId} workspaceRoot={originalRoot} candidates={deliveryCandidates} /> : null}
             <div className={resultNote ? 'work-plan__result' : 'work-message__segments'}>
-            {resultNote && <>{children}{processHeader}</>}
+            {resultNote && children}
             {reply.map(segment => segment.kind === 'tool' ? (
               <ToolActivity key={segment.key} tool={segment.tool} fileContext={fileContext} onOpenChange={onOpenChange}
                 revealRevision={revealTool?.toolId === segment.tool.id ? revealTool.revision : undefined} turnRunning={turnRunning} active={active} readOnly={readOnly} />
@@ -758,6 +760,7 @@ export const MessageContent = memo(function MessageContent({
               </MotionPresence>
             ))}
             </div>
+            {showAllContent && fileSummaryPopover}
           </div>
           {showTailProcessing ? (() => {
             const simple = plan && (stage?.phase === 'tool' || stage?.phase === 'waiting_children' || stage?.phase === 'processing')
@@ -772,7 +775,7 @@ export const MessageContent = memo(function MessageContent({
           })() : null}
         </>
       )}
-      {!resultNote && (resultCard ? <div className="work-plan__result">{children}{processHeader}</div> : <>{children}{plan && processHeader}</>)}
+      {!resultNote && (resultCard ? <div className="work-plan__result">{children}</div> : children)}
       {active ? <ExtensionSlot location="message.inline" context={extensionContext} /> : null}
       {message.role === 'assistant' && ((!plan && usage) || canCopy || (!readOnly && replyActions) || assistantMenuButton) ? <div className="work-message__reply-actions">
         {!plan && usage}
@@ -823,16 +826,27 @@ function PeerDeliveryMessage({ message, fileContext, reveal, compact }: Pick<Mes
   </section>
 }
 
-function FollowupMessage({ message, sessionId, fileContext, active, readOnly }: Pick<MessageContentProps, 'message' | 'sessionId' | 'fileContext' | 'active' | 'readOnly'>): JSX.Element {
+export function isHumanFollowup(segment: SessionMessageSegment): segment is Extract<SessionMessageSegment, { kind: 'followup' }> {
+  return segment.kind === 'followup' && !segment.message.childSenderId && !segment.message.collaborationOrigin
+}
+
+export function FollowupMessage({ message, sessionId, fileContext, active, readOnly, receipt }: Pick<MessageContentProps, 'message' | 'sessionId' | 'fileContext' | 'active' | 'readOnly'> & {
+  receipt?: { key: string; state: string; feedback: ReactNode; onFileLink?: MessageContentProps['onFileLink'] }
+}): JSX.Element {
   const t = useT()
   const context = { sessionId, workspacePath: fileContext.workspaceRoot, engineReady: active && isEngineReady(), messageId: message.id, messageRole: message.role }
   const actions = useExtensionMenuItems('message.actions', context)
   const [menu, setMenu] = useState<{ x: number; y: number; anchor: HTMLElement } | null>(null)
   useEffect(() => { setMenu(null) }, [active, sessionId, message.id])
-  return <div className="work-message--user work-message__followup" role="group" aria-label={t('conversation.core.message.userMessageAria')} data-message-id={message.id}>
-    <SessionUserMessageBody message={message} root={fileContext.workspaceRoot ?? null} fileContext={fileContext}>
+  return <div className={`work-message--user work-message__followup${receipt ? ' work-message work-root-followup-receipt' : ''}`}
+    role="group" aria-label={t(receipt ? 'conversation.core.followup.ariaLabel' : 'conversation.core.message.userMessageAria')}
+    data-message-id={message.id} data-request-key={receipt?.key} data-delivery-state={receipt?.state} onClickCapture={receipt?.onFileLink}>
+    <SessionUserMessageBody message={message} root={fileContext.workspaceRoot ?? null} fileContext={fileContext} collapsedLines={receipt ? 2 : undefined}>
+      <div className="work-message__user-controls">
+      {receipt?.feedback}
       {active && !readOnly && actions.length ? <div className="work-message__actions"><button type="button" className="message__action" aria-label={t('conversation.core.message.pluginActionsAria')} title={t('conversation.core.message.pluginActionsTitle')} aria-haspopup="menu" aria-expanded={Boolean(menu)}
         onClick={event => { const anchor = event.currentTarget, rect = anchor.getBoundingClientRect(); setMenu({ x: rect.right, y: rect.bottom, anchor }) }}><Icon name="dots-horizontal" size={14} /></button></div> : null}
+      </div>
     </SessionUserMessageBody>
     {active ? <ExtensionSlot location="message.inline" context={context} /> : null}
     {active && menu ? <ContextMenu {...menu} items={actions.map(item => ({ ...item, icon: item.icon ? <Icon name={extensionIcon(item.icon)} size={14} /> : undefined }))} onClose={() => setMenu(null)} /> : null}
@@ -844,12 +858,14 @@ export function SessionUserMessageBody({
   root,
   fileContext,
   children,
+  collapsedLines,
   collapsible = true
 }: {
   message: ChatMessage
   root: string | null
   fileContext?: ChatFileContext
   children?: ReactNode
+  collapsedLines?: number
   collapsible?: boolean
 }): JSX.Element {
   const t = useT()
@@ -938,6 +954,7 @@ export function SessionUserMessageBody({
             attachmentRoot={root}
             attachmentSessionId={fileContext?.sessionId}
             collapsible={collapsible}
+            collapsedLines={collapsedLines}
             onOpenMention={
               references || images.length
                 ? (mention) => {

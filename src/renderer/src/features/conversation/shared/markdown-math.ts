@@ -63,7 +63,7 @@ function renderWithKatex(katex: KatexModule, tex: string, displayMode: boolean):
       trust: false,
       maxExpand: 1000,
       maxSize: 500,
-      errorColor: 'var(--err)',
+      errorColor: 'var(--danger-fg)',
     })
     if (!isSafeKatexHtml(rendered)) return null
     writeCache(key, rendered)

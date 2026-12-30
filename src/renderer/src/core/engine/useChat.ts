@@ -110,7 +110,7 @@ import { ChatRequestRejectedError, dispatchChatRequest } from './chat-send-reque
 import { requireImageProtocol, requireImageFeature, requireMediaTurnOverrides } from './model-settings-request'
 import { imageEditBaseForChat, type ImageEditBase } from '@shared/model-kind'
 import { createStreamBatchScheduler, STREAM_BATCH_MAX_WAIT_MS, type StreamBatchScheduler } from './stream-batch-scheduler'
-import { acknowledgeSteer, clearSessionSteers } from './steer-queue'
+import { clearSessionSteers, settleSessionSteers } from './steer-queue'
 // ==================== 模型 ====================
 
 export interface ToolActivity {
@@ -1491,7 +1491,7 @@ export function useChat(): {
         reconcile()
         if (run && run.status !== 'running') recoveryLoop.cancel()
         if ((!run || (run.status !== 'running' && run.status !== 'waiting')) && activeSessionRef.current) {
-          clearSessionSteers(activeSessionRef.current)
+          settleSessionSteers(activeSessionRef.current, run?.runId)
         }
         if (!run && event.type === 'done' && activeSessionRef.current === viewSessionRef.current) {
           // A remote proxy may close the SSE stream just after the payloads and
@@ -1526,7 +1526,7 @@ export function useChat(): {
         setSessionModel({ source: sourceRef.current, sessionId: merged.sessionId, runId: merged.runId, modelId: merged.modelId, requestConfig: merged.requestConfig, compaction: merged.compaction })
         const optimistic = { ...optimisticIdsRef.current }
         setMessages((prev) => scopeIsCurrent(eventScope) ? applyRootRun(prev, merged, optimistic) : prev, { merged, optimistic, eventScope })
-        if (merged.status !== 'running' && merged.status !== 'waiting') clearSessionSteers(merged.sessionId)
+        if (merged.status !== 'running' && merged.status !== 'waiting') settleSessionSteers(merged.sessionId, merged.runId)
         const waitingTransition = transitionWaitingStream({
           streamId: event.streamId,
           activeStreamId: activeStreamRef.current,
@@ -1556,16 +1556,7 @@ export function useChat(): {
         const currentRun = activeRunIdRef.current ? rootRunsRef.current.get(activeRunIdRef.current) : undefined
         if (currentRun) {
           flushStreamPatches()
-          const row = event.payload.userMessage as EngineHistoryRow & { clientMessageId?: unknown }
-          const clientMessageId = typeof row.clientMessageId === 'string' && row.clientMessageId
-            ? row.clientMessageId
-            : typeof row.metadata?.clientMessageId === 'string' && row.metadata.clientMessageId
-              ? row.metadata.clientMessageId
-              : undefined
-          if (clientMessageId && !row.metadata?.senderParticipantId && (!row.metadata?.steerSource || row.metadata.steerSource === 'user') &&
-            (!row.metadata?.rootRunId || row.metadata.rootRunId === currentRun.runId) && (!row.conversationId || row.conversationId === currentRun.turnId)) {
-            acknowledgeSteer(currentRun.sessionId, clientMessageId, currentRun.runId)
-          }
+          const row = event.payload.userMessage as EngineHistoryRow
           const followup = normalizeRootFollowupMessage(row)
           if (row.id) displayLiveTurnIdsRef.current.add(followup?.rootRunId === currentRun.runId && followup.turnId === currentRun.turnId
             ? currentRun.userMessageId : row.id)
@@ -2770,7 +2761,7 @@ export function useChat(): {
           if (cachedRun && ['running', 'waiting'].includes(cachedRun.status)) {
             rootRunsRef.current.set(body.runId, { ...cachedRun, status: 'cancelled' })
           }
-          clearSessionSteers(sessionId)
+          settleSessionSteers(sessionId, body.runId)
           return { backgroundCleanup: true, runId: body.runId }
         }
         // An accepted cancellation is not a renderer terminal state. A false
@@ -2786,7 +2777,7 @@ export function useChat(): {
             ? t('core.useChat.stopSyncPending')
             : t('core.useChat.stopUnconfirmed'))
         }
-        clearSessionSteers(sessionId)
+        settleSessionSteers(sessionId, body.runId)
       } catch (error) {
         if (!scopeIsCurrent(scope)) return
         setStopError(error instanceof Error ? error.message : String(error))

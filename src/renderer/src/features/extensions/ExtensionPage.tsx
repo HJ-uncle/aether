@@ -24,6 +24,14 @@ import './extensions.css'
 
 export const STREAM_CREDIT_WINDOW = 16
 
+// Public plugin names predate the renderer's semantic tokens.
+const hostTokenNames: Readonly<Record<string, string>> = {
+  '--success': '--ok-fg',
+  '--warning': '--warn-fg',
+  '--radius-md': '--radius',
+  '--font-sans': '--font-ui'
+}
+
 function sampleHostTheme(): ExtensionWebviewTheme {
   const appearance = currentAppearance()
   if (typeof document === 'undefined' || typeof getComputedStyle !== 'function') {
@@ -32,7 +40,7 @@ function sampleHostTheme(): ExtensionWebviewTheme {
   const style = getComputedStyle(document.documentElement)
   const tokens: Record<string, string> = {}
   for (const name of PLUGIN_UI_THEME_TOKENS) {
-    const value = style.getPropertyValue(name).trim()
+    const value = style.getPropertyValue(hostTokenNames[name] ?? name).trim()
     if (value) tokens[name] = value
   }
   return { appearance, tokens }

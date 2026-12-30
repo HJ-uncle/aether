@@ -36,21 +36,21 @@ export function peekAttachmentImageThumbnail(root: string | null, file: Pick<Cha
 export { isRetryableAttachmentThumbnailError }
 
 export function useAttachmentImageThumbnail(root: string | null, file: ChatAttachment, sessionId?: string,
-  priority: ThumbnailPriority | boolean | null = 'near', { allowLegacyProjectCopy = true } = {}): { src: string | null; error?: string; loading: boolean; retry: () => void } {
+  priority: ThumbnailPriority | boolean | null = 'near', { allowLegacyProjectCopy = true, inline = false } = {}): ReturnType<typeof useSharedAttachmentThumbnail> {
   const source = useSyncExternalStore(subscribeEngineSource, getEngineSource)
   const ready = useSyncExternalStore(subscribeEngineReadiness, isEngineReady)
   const enabled = isImageAttachment(file) && Boolean(root || sessionId) && (!sessionId || ready)
   const path = file.path
   const sessionKey = attachmentThumbnailKey(source, root, file, sessionId)
-  const key = sessionId && !allowLegacyProjectCopy ? `${sessionKey}:session-only` : sessionKey
+  const key = sessionKey + (sessionId && !allowLegacyProjectCopy ? ':session-only' : '') + (inline ? ':inline' : '')
   const request = useMemo(() => enabled ? {
     key, source,
-    read: (requestId: string) => readWorkspaceImageThumbnail({ requestId, sessionId,
+    read: (requestId: string) => readWorkspaceImageThumbnail({ requestId, sessionId, preview: inline ? 'inline' : undefined,
       path: normalizeRelativeDotSegments(sessionId ? path : (resolveChatPath(path, root)?.filePath ?? path)),
       ...(sessionId && allowLegacyProjectCopy
         ? { localWorkspaceHint: isManagedAttachmentPath(path) ? root ?? undefined : undefined }
         : { workspaceRoot: root ?? undefined }) })
-  } : null, [enabled, key, source, sessionId, path, root, allowLegacyProjectCopy])
+  } : null, [enabled, key, source, sessionId, path, root, allowLegacyProjectCopy, inline])
   return useSharedAttachmentThumbnail(attachmentThumbnailStore, request,
     enabled ? (typeof priority === 'boolean' ? (priority ? 'near' : null) : priority) : null)
 }
@@ -150,7 +150,7 @@ export function AttachmentPreviewDialog({ root, preview, onClose, images = [], o
   const stableAssetKey = isImage && !initialSrc
     ? JSON.stringify(['attachment', source, root ?? '', sessionId ?? '', file.path, attempt])
     : undefined
-  if (isImage) return <ImageViewerDialog src={initialSrc ?? result?.src ?? null} placeholderSrc={placeholderSrc} title={file.name} onClose={onClose}
+  if (isImage) return <ImageViewerDialog src={initialSrc ?? result?.src ?? null} placeholderSrc={placeholderSrc} originalSize={placeholder.originalSize} title={file.name} onClose={onClose}
     positionLabel={images.length > 1 && index >= 0 ? `${index + 1} / ${images.length}` : undefined}
     root={root} filePath={file.path} immutableAssetKey={stableAssetKey} onApply={onApply} loadError={initialSrc ? undefined : result?.error}
     originalReference={originalReference}

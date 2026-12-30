@@ -1,9 +1,4 @@
-.modal.git-output-dialog-modal {
-  padding: 0;
-  overflow: hidden;
-  border-radius: 10px;
-}
-
+/* GitAskpassDialog also uses the shell, header and legacy close button. */
 .modal.git-output-dialog-modal .modal__body {
   padding: 0;
   overflow: hidden;
@@ -13,7 +8,6 @@
 .git-output-dialog {
   width: 100%;
   height: min(560px, 78vh);
-  max-height: 78vh;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -21,11 +15,12 @@
 
 .git-output-dialog__header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   padding: 10px 14px;
-  border-bottom: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border);
   user-select: none;
 }
 
@@ -34,16 +29,18 @@
   align-items: center;
   gap: 8px;
   font-size: 13px;
-  color: var(--text-primary);
+  color: var(--fg-strong);
 }
 
 .git-output-dialog__count {
-  font-size: 11px;
-  color: var(--text-muted);
+  font-size: 12px;
+  color: var(--fg-muted);
 }
 
 .git-output-dialog__actions {
   display: flex;
+  flex-wrap: wrap;
+  margin-inline-start: auto;
   align-items: center;
   gap: 6px;
 }
@@ -55,15 +52,15 @@
   width: 26px;
   height: 26px;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--radius);
   background: transparent;
-  color: var(--text-secondary);
+  color: var(--fg-muted);
   cursor: pointer;
 }
 
 .git-output-dialog__close:hover {
   background: var(--bg-hover);
-  color: var(--text-primary);
+  color: var(--fg-strong);
 }
 
 .git-output-dialog__body {
@@ -73,26 +70,29 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  font-family: var(--font-mono, monospace);
   font-size: 12px;
 }
 
-.git-output-dialog__empty {
-  padding: 32px 12px;
-  text-align: center;
-  color: var(--text-muted);
-  font-family: inherit;
+.git-output-dialog__status {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px;
+  color: var(--fg-muted);
+  font-size: 12px;
 }
 
 .git-output-dialog__row {
   padding: 6px 8px;
-  border-radius: 6px;
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-surface, transparent);
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  font-family: var(--font-mono);
 }
 
 .git-output-dialog__row--error {
-  border-color: var(--color-danger, #e5534b);
+  border-color: var(--danger-fg);
 }
 
 .git-output-dialog__meta {
@@ -104,43 +104,41 @@
 
 .git-output-dialog__time,
 .git-output-dialog__duration {
-  color: var(--text-muted);
-  font-size: 11px;
+  color: var(--fg-muted);
   flex-shrink: 0;
 }
 
 .git-output-dialog__badge {
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   padding: 1px 5px;
-  border-radius: 4px;
+  border-radius: var(--radius-check);
   flex-shrink: 0;
   user-select: none;
 }
 
 .git-output-dialog__badge.is-ok {
-  color: var(--color-success, #3fb950);
-  background: color-mix(in srgb, var(--color-success, #3fb950) 14%, transparent);
+  color: var(--ok-fg);
+  background: var(--ok-soft);
 }
 
 .git-output-dialog__badge.is-err {
-  color: var(--color-danger, #e5534b);
-  background: color-mix(in srgb, var(--color-danger, #e5534b) 14%, transparent);
+  color: var(--danger-fg);
+  background: var(--danger-soft);
 }
 
 .git-output-dialog__cmd {
-  color: var(--text-primary);
-  word-break: break-all;
+  color: var(--fg);
+  overflow-wrap: anywhere;
 }
 
 .git-output-dialog__stderr {
   margin: 6px 0 0;
   padding: 6px 8px;
-  border-radius: 4px;
-  background: var(--bg-subtle, rgba(127, 127, 127, 0.08));
-  color: var(--text-secondary);
+  border-radius: var(--radius-check);
+  background: var(--bg-inset);
+  color: var(--fg);
   white-space: pre-wrap;
-  word-break: break-word;
-  font-size: 11px;
-  line-height: 1.45;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
 }

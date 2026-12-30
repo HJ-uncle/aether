@@ -93,6 +93,15 @@ const server = createServer((request, response) => { void (async () => {
       newContent: '<h1>ENGINE_OPS_AFTER</h1>\n' + '文档内容\n'.repeat(40000) }))
     return
   }
+  if (path === '/api/v1/workspace/file/thumbnail') {
+    const target = url.searchParams.get('path') ?? ''
+    const png = formatFiles.get(target)
+    if (!owned || !png || !target.endsWith('.png') || url.searchParams.get('expectedRoot') !== workspace ||
+      url.searchParams.get('bindingEpoch') !== 'preview') throw new Error(`Unexpected image read ${url}`)
+    response.writeHead(200, { 'content-type': 'image/png', 'content-length': png.length,
+      'x-image-width': png.readUInt32BE(16), 'x-image-height': png.readUInt32BE(20) }).end(png)
+    return
+  }
   if (path === '/api/v1/workspace/file/content' || path === '/api/v1/workspace/file/download') {
     const target = url.searchParams.get('path') ?? ''
     const name = target.startsWith(`${workspace}/`) ? target.slice(workspace.length + 1) : target
@@ -194,7 +203,7 @@ test.beforeAll(async () => {
   const env: Record<string, string> = Object.fromEntries(Object.entries(process.env).flatMap(([key, value]) => value === undefined ? [] : [[key, value]]))
   for (const key of Object.keys(env)) if (['ELECTRON_RUN_AS_NODE', 'ELECTRON_RENDERER_URL', 'AETHER_IDE_REMOTE_API_KEY', 'AETHER_IDE_REMOTE_BEARER_TOKEN', 'AETHER_IDE_REMOTE_AUTH_URL', 'AETHER_IDE_ENGINE_ENTRY'].includes(key.toUpperCase())) delete env[key]
   env.AETHER_IDE_REMOTE_INSTANCE_TOKEN = token; env.AETHER_IDE_REMOTE_INSTANCE_TOKEN_URL = origin; env.AETHER_GLOBAL_DIR = join(profile, 'global')
-  app = await electron.launch({ args: [join(root, 'out/main/index.js'), `--user-data-dir=${profile}`], cwd: root, env })
+  app = await electron.launch({ args: [process.env.AETHER_E2E_APP_ENTRY || join(root, 'out/main/index.js'), `--user-data-dir=${profile}`], cwd: root, env })
   page = await app.firstWindow(); page.on('pageerror', error => errors.push(error.message)); page.on('crash', () => errors.push('Renderer crashed'))
   page.on('download', download => { errors.push('Unexpected download'); void download.cancel() })
   await app.evaluate(({ BrowserWindow }) => { const window = BrowserWindow.getAllWindows()[0]; window.setContentSize(1600, 1000); window.show(); window.focus() })
@@ -945,6 +954,39 @@ test('WAV 在成果中实际播放，损坏和截断可区分，另存保持完�
     changes.splice(start)
     for (const name of [sound, damaged, incomplete]) formatFiles.delete(name)
     truncatedFiles.delete(incomplete)
+  }
+})
+
+test('Markdown 子目录参考卡直接显示两张相对路径图片，放大读取同目录原图', async ({}, info) => {
+  const base = 'design-system/aether', card = `${base}/UI-CARD.md`
+  const images = ['graphics-dark.png', 'graphics-narrow.png'].map(name => `${base}/examples/${name}`)
+  const content = readFileSync(join(root, card), 'utf8')
+  textFiles.set(card, content)
+  for (const path of images) formatFiles.set(path, readFileSync(join(root, path)))
+  const start = changes.length, saveStart = saves.length
+  changes.push({ id: 'preview-markdown-images', sessionId, runId: run.runId, turnId: run.turnId, path: `${workspace}/${card}`, kind: 'write',
+    oldContent: null, newContent: content, isNew: true, oldHash: 'missing', newHash: '8'.repeat(64), truncated: false, status: 'pending', createdAt: now + 900 })
+  try {
+    await artifacts().getByRole('button', { name: '刷新', exact: true }).click()
+    await selectFile('UI-CARD.md')
+    await chooseScope('当前内容')
+    const md = detail().locator('.work-artifact-panel-v2__markdown')
+    await expect(md.locator('h1')).toContainText('Aether UI')
+    for (const [i, path] of images.entries()) {
+      const image = md.locator('.md-image').nth(i)
+      await image.scrollIntoViewIfNeeded()
+      const img = image.locator('img')
+      await expect(img).toBeVisible()
+      await expect.poll(() => img.evaluate(el => (el as HTMLImageElement).naturalWidth)).toBe(formatFiles.get(path)!.readUInt32BE(16))
+      await image.screenshot({ path: info.outputPath(basename(path)) })
+      await image.getByRole('button').click()
+      await expect.poll(() => saves.at(-1)?.name).toBe(path)
+      await page.keyboard.press('Escape')
+    }
+    await expect(md.locator('.md-image-link')).toHaveCount(0)
+  } finally {
+    changes.splice(start); saves.splice(saveStart); textFiles.delete(card)
+    for (const path of images) formatFiles.delete(path)
   }
 })
 

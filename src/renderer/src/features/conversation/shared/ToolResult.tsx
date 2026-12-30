@@ -16,7 +16,9 @@ import { VirtualLog } from '@renderer/ui/VirtualLog'
 import type { ChatFileContext } from './chat-link'
 import './tool-result.css'
 
-function ResultImage({ image, onOpen }: { image: ToolResultImage; onOpen: () => void }): JSX.Element {
+type PreviewSize = { width: number; height: number }
+
+function ResultImage({ image, onOpen }: { image: ToolResultImage; onOpen: (size?: PreviewSize) => void }): JSX.Element {
   const t = useT()
   const [failedSource, setFailedSource] = useState('')
   const figureRef = useRef<HTMLElement>(null)
@@ -46,7 +48,10 @@ function ResultImage({ image, onOpen }: { image: ToolResultImage; onOpen: () => 
   return (
     <figure ref={figureRef} className="tool-result__image">
       {failed ? <div className="tool-result__image-error" role="status">{t('conversation.s2.toolResult.imageUnavailable')}</div> : (
-        <button type="button" className="tool-result__preview" aria-label={t('conversation.s2.toolResult.zoomImageAria', { alt: image.alt })} onClick={onOpen}>
+        <button type="button" className="tool-result__preview" aria-label={t('conversation.s2.toolResult.zoomImageAria', { alt: image.alt })} onClick={event => {
+          const img = event.currentTarget.querySelector('img')
+          onOpen(img?.naturalWidth && img.naturalHeight ? { width: img.naturalWidth, height: img.naturalHeight } : undefined)
+        }}>
           {visible ? (
             <img src={image.src} alt={image.alt} loading="lazy" decoding="async" onError={() => setFailedSource(image.src)} />
           ) : (
@@ -95,11 +100,11 @@ export const ToolResult = memo(function ToolResult({
   // Freeze the opened receipts while annotating. A new render can enrich a
   // legacy group or replace the same page, but must not discard an active edit.
   const scope = owner?.index.scope ?? fallbackId
-  const [selection, setSelection] = useState<{ group: ToolImageGalleryGroup; identity: string; open: boolean; scope: string } | null>(null)
+  const [selection, setSelection] = useState<{ group: ToolImageGalleryGroup; identity: string; open: boolean; scope: string; size?: PreviewSize } | null>(null)
   const group = selection?.group
   const selectedIndex = group?.items.findIndex(item => item.identity === selection?.identity) ?? -1
   const selected = selectedIndex >= 0 ? group?.items[selectedIndex] : undefined
-  const openImage = (index: number): void => {
+  const openImage = (index: number, size?: PreviewSize): void => {
     const reference = toolImageReference(localId, index)
     const shared = owner?.index.images.get(reference)
     const sharedImage = shared && owner?.index.groups.get(shared.groupId)?.items.find(item => item.identity === shared.identity)
@@ -107,7 +112,7 @@ export const ToolResult = memo(function ToolResult({
     // Never substitute different pixels for the thumbnail the user selected.
     const target = sharedImage?.image.src === result.images[index].src ? shared : local.images.get(reference)
     const targetGroup = target && (owner?.index.groups.get(target.groupId) ?? local.groups.get(target.groupId))
-    if (target && targetGroup) setSelection({ group: targetGroup, identity: target.identity, open: true, scope })
+    if (target && targetGroup) setSelection({ group: targetGroup, identity: target.identity, open: true, scope, size })
   }
   const navigate = (delta: number): void => {
     const next = group?.items[selectedIndex + delta]
@@ -130,10 +135,11 @@ export const ToolResult = memo(function ToolResult({
   return (
     <div className="tool-result">
       <div className="tool-result__images">
-        {result.images.map((image, index) => <ResultImage key={`${index}:${image.alt}`} image={image} onOpen={() => openImage(index)} />)}
+        {result.images.map((image, index) => <ResultImage key={`${index}:${image.alt}`} image={image} onOpen={size => openImage(index, size)} />)}
         {result.browserSnapshots?.map((snapshot, index) => <BrowserSnapshotResult key={`${index}:${snapshot.url}`} snapshot={snapshot} clickResult={toolName === 'browser_click'} />)}
       </div>
       <ImageViewerDialog src={selected?.image.src ?? null} title={selected?.image.alt ?? t('conversation.s2.toolResult.outputImageDefaultTitle')}
+        placeholderSrc={selection?.size ? selected?.image.src : undefined} originalSize={selection?.size}
         imageIdentity={selected?.identity} filePath={selected?.image.documentPage?.path}
         positionLabel={group && group.items.length > 1 ? `${selectedIndex + 1} / ${group.items.length}` : undefined}
         open={Boolean(selection?.open && selection.scope === scope && selected && owner?.active !== false)}

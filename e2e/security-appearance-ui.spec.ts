@@ -143,6 +143,47 @@ test.afterAll(async () => {
   }
 })
 
+async function textContrast(locator: Locator): Promise<number> {
+  return locator.evaluate(element => {
+    const luminance = (rgb: string) => {
+      if (!rgb.startsWith('rgb(')) throw Error(`Expected opaque sRGB, got ${rgb}`)
+      const [r, g, b] = rgb.match(/\d+/g)!.map(value => {
+        const x = Number(value) / 255
+        return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4
+      })
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+    let surface = element
+    while (surface.parentElement && getComputedStyle(surface).backgroundColor === 'rgba(0, 0, 0, 0)') surface = surface.parentElement
+    const a = luminance(getComputedStyle(element).color), b = luminance(getComputedStyle(surface).backgroundColor)
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
+  })
+}
+
+for (const theme of ['light', 'dark'] as const) {
+  test(`${theme}：设置说明、六种预设强调色和悬停文字对比度`, async () => {
+    await openSettings('外观', theme)
+    const help = appearance().locator('.sg__row-desc').first()
+    await expect(help).toHaveCSS('font-size', '12px')
+    expect(await textContrast(help)).toBeGreaterThanOrEqual(4.5)
+    const preview = appearance().getByRole('button', { name: '体验主要按钮', exact: true })
+    const swatches = appearance().locator('.accent-swatch__dot[data-accent]')
+    await expect(swatches).toHaveCount(6)
+    for (const swatch of await swatches.all()) {
+      const accent = await swatch.getAttribute('data-accent')
+      await swatch.locator('..').click()
+      await expect(page.locator('html')).toHaveAttribute('data-accent', accent!)
+      const color = await swatch.evaluate(dot => getComputedStyle(dot).backgroundColor)
+      await expect(preview).toHaveCSS('background-color', color)
+      expect(await textContrast(preview), `${theme} ${accent}`).toBeGreaterThanOrEqual(4.5)
+      await preview.hover()
+      await preview.evaluate(button => Promise.all(button.getAnimations().map(animation => animation.finished)))
+      await expect(preview).not.toHaveCSS('background-color', color)
+      expect(await textContrast(preview), `${theme} ${accent} hover`).toBeGreaterThanOrEqual(4.5)
+    }
+  })
+}
+
 for (const theme of ['light', 'dark'] as const) for (const width of [1320, 760, 520]) {
   test(`${theme} / ${width}：外观布局清晰，图形提示与控件不横向溢出`, async () => {
     await openSettings('外观', theme, width)

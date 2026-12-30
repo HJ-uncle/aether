@@ -56,11 +56,20 @@
   <li>自动化新建独立会话或项目会话时可选 Aether Code；在已有会话中运行时，沿用会话绑定。</li>
 </ul>
 
-<p><strong>界面创建与维护步骤</strong>：进入左侧主导航<strong>「Agent」</strong>（或点击对话输入框中的<strong>「Aether Work」</strong>/Agent 按钮）→ 点击<strong>「新建 Agent」</strong>（可直接选择<strong>「从模板开始」</strong>预设，工具权限还提供「Aether Work」「全选工具」「仅对话」快捷预设），按三个页签配置后点击<strong>「保存 Agent」</strong>立即生效：</p>
+<h3 id="agent-task-templates">从模板开始</h3>
+<p>在<strong>「Agent」</strong>管理页点击<strong>「新建 Agent」</strong>，可以从空白开始，也可以在<strong>「从模板开始」</strong>里选择软件开发工程师、项目经理、研究分析师、办公文档助手或内容策划。想按具体任务选模板，可以参考下面的例子。</p>
+<ul>
+  <li><strong>需求打磨助手</strong>：“我想弄清这个月为什么少赚钱。先别分析数据，帮我写一条能直接发给分析师的请求。”</li>
+  <li><strong>方案精简助手</strong>：“报销要填两次相同信息。哪些步骤能合并，又能保留审批记录？只给建议。”</li>
+  <li><strong>进度简报助手</strong>：“从我上次确认方案到现在，什么变了？哪些事还要我决定？”</li>
+  <li><strong>交付验收助手</strong>：“对照订单和退款明细，核查月报里的实收金额。标出差额和无法核实的部分，不改原表。”</li>
+</ul>
+<p>模板只填入名称、用途、工作指令和温度。切换模板会保留模型、资源绑定和工具权限；如果你改过模板内容，替换前会请你确认。工作指令里的“只给建议”不会自动限制工具权限。</p>
+<p>按需调整以下配置，点击<strong>「保存 Agent」</strong>后即可选用：</p>
 <ul>
   <li><strong>「基础配置」</strong>：填写名称、用途、工作指令、首选模型与温度（<code>0–2</code>）。</li>
   <li><strong>「资源绑定」</strong>：勾选关联的技能、MCP 服务与知识库。</li>
-  <li><strong>「工具权限」</strong>：按工具分组勾选允许调用的最小权限集。</li>
+  <li><strong>「工具权限」</strong>：按需勾选工具，也可以使用「Aether Work」「全选工具」「仅对话」等预设。只需查看本地资料时，可选「本地只读」。</li>
 </ul>
 
 <div class="callout">
@@ -205,7 +214,13 @@
 
 <h2 id="automation-cron">自动化（Cron v2）</h2>
 <p>自动化用于按计划周期性执行任务（如每日巡检、定时汇总变更）。定时调度受环境变量 <code>AETHER_CRON_ENABLED</code> 控制：<code>cli-lite</code> 与 <code>full</code> 运行档案默认均已开启（仅在本地默认无鉴权租户下派发），如需关闭可显式设置 <code>AETHER_CRON_ENABLED=false</code> 并<strong>重启引擎</strong>后生效。</p>
-<p>进入左侧主导航<strong>「自动化」</strong>，点击顶部<strong>「新建自动化」</strong>创建任务，或点<strong>「通知」</strong>查看运行提醒；对已有计划可执行<strong>「立即试跑」「编辑计划」「运行记录」「暂停未来触发」「恢复计划」「删除计划」</strong>。绑定当前会话的定时任务也会直接显示在会话输入框上方的紧凑任务条中，点击可就地展开详情卡（查看规则、最近运行、暂停/恢复与试跑），点击<strong>「编辑」</strong>即可在当前会话打开编辑弹窗。</p>
+<p>从左侧导航的<strong>「更多」→「自动化」</strong>进入，点击顶部<strong>「新建自动化」</strong>创建任务，或点<strong>「通知」</strong>查看运行提醒；对已有计划可执行<strong>「立即试跑」「编辑计划」「运行记录」「暂停未来触发」「恢复计划」「删除计划」</strong>。绑定当前会话的定时任务也会直接显示在会话输入框上方的紧凑任务条中，点击可就地展开详情卡（查看规则、最近运行、暂停/恢复与试跑），点击<strong>「编辑」</strong>即可在当前会话打开编辑弹窗。</p>
+
+<div class="callout callout--pitfall">
+  <p class="callout__title">清理已完成的一次性任务</p>
+  <p>点击<strong>「清理已完成」</strong>后，先核对弹窗中的数量。例如，搜索只显示 1 个已完成任务，弹窗显示 3 个，确认后会删除当前引擎中这 3 个计划，包括筛选或搜索结果之外的任务。运行记录保留，计划删除后无法恢复。选择<strong>「取消」</strong>不会删除任何任务。</p>
+  <p>清理遇到错误时会停止，已删除的计划不会回滚。核对刷新后的列表，再次点击<strong>「清理已完成」</strong>并确认即可处理剩余任务。</p>
+</div>
 
 <h3 id="schedule-modes">四种执行计划</h3>
 <table>

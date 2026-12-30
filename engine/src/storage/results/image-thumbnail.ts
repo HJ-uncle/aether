@@ -288,7 +288,10 @@ export class ImageThumbnailCache {
     hash: string,
     mimeType: string,
     loadSource: () => Promise<Buffer>,
+    maxEdge = RESULT_THUMBNAIL_EDGE,
   ): Promise<StoredImageThumbnail> {
+    // Keep the prewarmed chip cache and its in-flight jobs separate from larger previews.
+    if (maxEdge !== RESULT_THUMBNAIL_EDGE) hash = digest(`${hash}:${maxEdge}`)
     const cached = await this.read(tenantId, hash)
     if (cached) return cached
     const key = `${tenantId}:${hash}`
@@ -298,7 +301,7 @@ export class ImageThumbnailCache {
       const again = await this.read(tenantId, hash)
       if (again) return again
       const source = await loadSource()
-      const generated = await generateImageThumbnail(source, mimeType)
+      const generated = await generateImageThumbnail(source, mimeType, maxEdge)
       await this.write(tenantId, hash, generated).catch(() => {})
       return generated
     })()

@@ -26,14 +26,14 @@
 | 保存、取消、重试 | 同一区域只突出一个主要动作。其余用普通按钮，避免并列多个强调色 | `.btn` 的已有变体；纯图标动作使用 `IconButton` |
 | 输入或筛选 | 标签不可只靠占位文字。输入失败保留内容，错误放到相应字段附近 | `.field__input`、`ErrorText`、共享输入样式 |
 | 浏览列表与工具栏 | 常用操作位置稳定；悬停、选中、键盘焦点要能分清。行内更多操作归入同一菜单 | `Icon`、`IconButton`、`ActionMenu`；长列表按需用 `VirtualList` |
-| 确认高代价操作 | 写清对象与后果。按钮写「删除项目」而非「确定」，取消后返回原位置 | `ConfirmDialog` / `Dialog` |
-| 等待或出错 | 处理中防止重复提交；失败保留输入和可用的恢复操作；空列表与加载失败分开表达 | `Spinner`、`InlineNotice`、`IssueNotice` |
+| 确认高代价操作 | 写清对象、不可撤销的后果和保留的内容。批量清理写明数量及是否含筛选外的项目；取消不修改数据，部分失败显示已完成数量 | `ConfirmDialog` / `Dialog` |
+| 等待或出错 | 加载中不显示空列表。搜索无结果可清除条件；读取失败可重试，部分失败保留可用内容。重试读取不重复执行删除 | `Spinner`、`InlineNotice`、`IssueNotice` |
 
 ## 03 · 外观基准
 
 | 项目 | 规则 |
 | --- | --- |
-| 排版 | 界面正文基线 13px，行高 1.5。优先沿用标题、行名和辅助说明样式，不给每个标题单独定字号。图形提示文字 12px、图标 14px。 |
+| 排版 | 界面正文 13px，行高 1.5。说明 12px；时间、计数等元数据 11px。优先沿用标题、行名和辅助说明样式，不给每个标题单独定字号。图形提示文字 12px、图标 14px。 |
 | 间距 | 优先使用 `--space-1…7`：4 / 8 / 12 / 16 / 20 / 24 / 32px。图标和文字 8px；同组比跨组近。 |
 | 控件 | 紧凑 / 常规 / 大控件基线 24 / 28 / 34px，输入 32px。以共享控件实际命中区域为准，不强制截断多行内容。 |
 | 颜色 | 应用底、表面、抬高层用 `--bg-app` / `--bg-surface` / `--bg-elevated`。标题、正文、说明用 `--fg-strong` / `--fg` / `--fg-muted`。普通文字与实际背景对比度目标至少 4.5:1。状态除颜色外还要有文字或图标。 |
@@ -49,6 +49,8 @@
 - [ ] 空、忙、禁用、成功、失败与重试分别是什么样？重复点击是否安全？
 
 **维护方式**：先查 [页面归属](PAGE-COVERAGE.md) → 找 [共享 UI](../../src/renderer/src/ui/) 或 [设置组件](../../src/renderer/src/features/settings/SettingsGroup.tsx) → 查 [实现基线](MASTER.md) 和 [主题变量](../../src/renderer/src/assets/tokens.css)。缺能力时优先在对应共享组件中补齐，不要复制一份 CSS 给新页面。例图是结果，不是另一套样式来源。
+
+**基础检查**：`npm test -- theme-contract features/automations git-output-log` 检查变量引用、常用文字对比度及清理逻辑。桌面回归覆盖自动化确认、Git 日志恢复、插件明暗切换和设置预设色：[自动化](../../e2e/automation-cleanup-ui.spec.ts) · [Git](../../e2e/git-dialogs-ui.spec.ts) · [插件](../../e2e/plugin-extension-surfaces-ui.spec.ts) · [设置](../../e2e/security-appearance-ui.spec.ts)。
 
 **参考图更新**：运行 `npm run test:e2e -- e2e/security-appearance-ui.spec.ts --grep 外观布局清晰 --output=.e2e-tmp/ui-card`。核查 1320、760、520 三档的明暗截图，人工确认无误再用 `graphics-dark-1320.png`、`graphics-light-520.png` 更新上方两图。测试还会检查提示归属、图标位置、按钮换行、正文高度与可见性。
 

@@ -609,7 +609,10 @@ function ArtifactContent({
           <div className="work-artifact-panel-v2__markdown">
             <Markdown
               text={content}
-              fileContext={sessionId && !effectivePickedToken ? { sessionId, workspaceRoot: workspaceRoot ?? undefined } : undefined}
+              fileContext={sessionId && !effectivePickedToken ? {
+                sessionId, workspaceRoot: workspaceRoot ?? undefined,
+                documentPath: localResource ? undefined : read.path ?? artifact.path
+              } : undefined}
               readOnly={Boolean(effectivePickedToken)} renderImages={!effectivePickedToken}
             />
           </div>

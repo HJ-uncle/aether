@@ -79,7 +79,7 @@ export function GitAskpassDialog(): JSX.Element | null {
             </button>
           </header>
           <div className="git-output-dialog__body" style={{ fontFamily: 'inherit', padding: '14px' }}>
-            <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 10, wordBreak: 'break-word' }}>
+            <div style={{ fontSize: 12, color: 'var(--fg-muted)', marginBottom: 10, wordBreak: 'break-word' }}>
               {current.prompt || t('git.askpass.promptFallback')}
             </div>
             <input
@@ -92,9 +92,9 @@ export function GitAskpassDialog(): JSX.Element | null {
                 width: '100%',
                 padding: '7px 10px',
                 borderRadius: 6,
-                border: '1px solid var(--border-subtle)',
+                border: '1px solid var(--border)',
                 background: 'var(--bg-input, var(--bg-surface))',
-                color: 'var(--text-primary)',
+                color: 'var(--fg)',
                 fontSize: 13,
                 boxSizing: 'border-box'
               }}

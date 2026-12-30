@@ -245,6 +245,9 @@ const stopCfg = $AE.settings.onChange(({ values, changedKeys, settingsVersion })
 <pre><code class="language-css">/* 示例：继承平台配色 */
 main { background: var(--bg-surface); color: var(--fg); font-family: var(--font-sans); }
 button { background: var(--accent); color: var(--accent-fg); border-radius: var(--radius-sm); }
+.notice { background: var(--bg-elevated); border-radius: var(--radius-md); }
+.notice.warning { color: var(--warning); }
+.notice.success { color: var(--success); }
 </code></pre>
 <ul>
   <li><strong>背景</strong>：<code>--bg-app</code>、<code>--bg-surface</code>、<code>--bg-elevated</code>、<code>--bg-input</code>、<code>--bg-hover</code>、<code>--bg-active</code></li>

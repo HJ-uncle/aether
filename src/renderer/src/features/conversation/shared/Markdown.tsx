@@ -11,7 +11,7 @@ import { toast } from '@renderer/core/toast'
 import { classifyChatLink, type ChatFileContext } from './chat-link'
 import { IDLE_STREAM_REVEAL, revealText, tokenSources, useStreamReveal, type SourceRange, type StreamReveal } from './stream-reveal'
 import { ChatImage } from './ChatImage'
-import { chatImageFileMime, classifyChatImage } from './chat-image-source'
+import { chatImageFileMime, classifyChatImage, markdownImageHref } from './chat-image-source'
 import { openBrowser } from '@renderer/features/browser/browser-store'
 import { ResizableBlock } from '../../../ui/ResizableBlock'
 import { detectInlinePreviewKind, type InlinePreviewKind } from './inline-code-preview-utils'
@@ -184,7 +184,7 @@ function ReplyImage({ token }: { token: Tokens.Image }): JSX.Element | null {
   const context = useContext(FileContext)
   const renderImages = useContext(RenderImages)
   if (!renderImages) return null
-  const href = token.href ?? ''
+  const href = markdownImageHref(token.href ?? '', context?.documentPath)
   const target = classifyChatImage(href, context?.sessionId, engine.snapshot.baseUrl)
   if (target.kind === 'data') {
     return <ChatImage key={`${context?.sessionId ?? ''}:${context?.workspaceRoot ?? ''}`}

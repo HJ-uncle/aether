@@ -109,9 +109,10 @@ export function ProcessSection({
     if (!open) setOpen(true)
   }
   if (!visible) return null
+  const hasInlineFileSummary = standalone && Boolean(fileSummary)
   const idleAriaParts = [
     t('conversation.core.processSection.toolCallsPart', { count: section.toolCount }),
-    ...(section.fileChangeCount ? [t('conversation.core.processSection.fileChangesPart', { count: section.fileChangeCount })] : []),
+    ...(!hasInlineFileSummary && section.fileChangeCount ? [t('conversation.core.processSection.fileChangesPart', { count: section.fileChangeCount })] : []),
     ...(standalone && !open && outcome ? [outcome] : [])
   ].join(t('conversation.core.processSection.ariaSeparator'))
   const toggleButton = collapsible ? <button type="button" className="work-process-section__toggle" aria-expanded={open} aria-controls={id}
@@ -130,7 +131,7 @@ export function ProcessSection({
           <Icon name="chevron-right" size={12} className="work-process-section__chevron" />
           {/* The parent bar already says “过程”; the stage row starts with its counts. */}
           <span className="work-process-section__count">{t('conversation.core.processSection.toolCallsCount', { count: section.toolCount })}</span>
-          {section.fileChangeCount ? <span className="work-process-section__count">{t('conversation.core.processSection.fileChangesCount', { count: section.fileChangeCount })}</span> : null}
+          {!hasInlineFileSummary && section.fileChangeCount ? <span className="work-process-section__count">{t('conversation.core.processSection.fileChangesCount', { count: section.fileChangeCount })}</span> : null}
           {showThinking && section.thinkingCount ? <span className="work-process-section__count">{t('conversation.core.processSection.thinkingCount', { count: section.thinkingCount })}</span> : null}
           {standalone && !open && outcome ? <span className="work-process-section__count">{outcome}</span> : null}
         </>
@@ -140,8 +141,8 @@ export function ProcessSection({
     data-tool-count={section.toolCount} data-file-change-count={section.fileChangeCount} data-thinking-count={section.thinkingCount}>
     {standalone && collapsible ? (
       <div ref={headerBar} className="work-process-section__bar" data-expanded={open ? 'true' : undefined}>
-        {fileSummary}
         {toggleButton}
+        {fileSummary}
         {open ? (
           <div className="work-message__process-navigation" role="group" aria-label={t('conversation.core.processSection.navAria')}>
             {(['first', 'latest'] as const).map(direction => <button key={direction} type="button" className="work-message__process-jump"

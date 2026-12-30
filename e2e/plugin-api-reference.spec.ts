@@ -226,6 +226,8 @@ test('搜索支持跨分栏、分栏筛选、中文需求、键盘选择、空�
     await expect(dialog.locator('a[href="ext-tools-cli.html#command-jobs"]')).toBeVisible()
     await input.fill('Aether Code')
     await expect(dialog.locator('a[href="ext-agents-automation.html#agent-sources"]')).toBeVisible()
+    await input.fill('交付验收助手')
+    await expect(dialog.locator('a[href="ext-agents-automation.html#agent-task-templates"]')).toBeVisible()
     await input.fill('待确认工具范围')
     await expect(dialog.locator('a[href="ext-agents-automation.html#execution-targets"]')).toBeVisible()
     await input.fill('仅策略代理')

@@ -2,7 +2,7 @@ import type { EngineRequestResult } from '@shared/ipc'
 import { t } from '../i18n'
 import { request } from './client'
 import { serializeChatAttachments } from './chat-send-request'
-import { isRemoteEngine } from './source'
+import { getEngineSource, isRemoteEngine, subscribeEngineSource } from './source'
 import type { ChatAttachment } from './useChat'
 
 export interface PendingSteer {
@@ -12,16 +12,26 @@ export interface PendingSteer {
   message: string
   attachments?: ChatAttachment[]
   createdAt: number
+  origin?: 'composer' | 'queue' | 'inline'
+  state?: 'sending' | 'queued' | 'failed' | 'unconfirmed'
+  retryable?: boolean
+  error?: string
 }
 
 export type SendSteerResult =
   | { outcome: 'queued'; clientMessageId: string }
   | { outcome: 'not_active'; error: string }
-  | { outcome: 'failed'; error: string }
+  | { outcome: 'failed'; error: string; unconfirmed?: boolean; retryable?: boolean }
 
 const EMPTY_STEERS: readonly PendingSteer[] = []
 const queueBySession = new Map<string, PendingSteer[]>()
 const listeners = new Set<() => void>()
+
+subscribeEngineSource(() => {
+  if (!queueBySession.size) return
+  queueBySession.clear()
+  notify()
+})
 
 function notify(): void {
   for (const listener of listeners) {
@@ -61,6 +71,19 @@ export function clearSessionSteers(sessionId: string): void {
   notify()
 }
 
+/** Completion alone isn't proof that an outstanding supplement was included. */
+export function settleSessionSteers(sessionId: string, runId?: string): void {
+  const existing = queueBySession.get(sessionId)
+  if (!existing) return
+  const next = existing.map(item => {
+    if (!item.origin || (runId && item.runId !== runId) || item.state === 'failed' || item.state === 'unconfirmed') return item
+    return { ...item, state: 'unconfirmed' as const }
+  })
+  if (next.every((item, i) => item === existing[i])) return
+  queueBySession.set(sessionId, next)
+  notify()
+}
+
 interface SteerReply {
   code?: string
   queued?: boolean
@@ -83,9 +106,9 @@ function steerFailure(response: EngineRequestResult<SteerReply>): SendSteerResul
   if (response.code === 409 && reason === 'RUN_MISMATCH') return failed(t('conversation.s2.followup.runChanged'))
   if (response.code === 404) return failed(t('conversation.s2.followup.unavailable'))
   if (response.code >= 400 && response.code < 500 && ![408, 499].includes(response.code)) {
-    return failed(t('conversation.s2.followup.rejected'))
+    return { outcome: 'failed', error: t('conversation.s2.followup.rejected'), retryable: response.code === 429 }
   }
-  return failed(t('conversation.s2.followup.unconfirmed'))
+  return { outcome: 'failed', error: t('conversation.s2.followup.unconfirmed'), unconfirmed: true }
 }
 
 export async function sendSteer(input: {
@@ -93,21 +116,29 @@ export async function sendSteer(input: {
   runId?: string
   message: string
   attachments?: ChatAttachment[]
+  origin?: PendingSteer['origin']
+  retryId?: string
 }): Promise<SendSteerResult> {
-  const clientMessageId = crypto.randomUUID()
+  const source = getEngineSource()
+  const existing = getPendingSteers(input.sessionId)
+  const retry = input.retryId ? existing.find(item => item.clientMessageId === input.retryId && item.origin === input.origin &&
+    item.runId === input.runId && item.state === 'failed' && item.retryable) : undefined
+  if (input.retryId && !retry) return { outcome: 'failed', error: t('conversation.core.followup.changed') }
+  const clientMessageId = retry?.clientMessageId ?? crypto.randomUUID()
   const entry: PendingSteer = {
     clientMessageId,
     sessionId: input.sessionId,
     ...(input.runId ? { runId: input.runId } : {}),
     message: input.message,
     ...(input.attachments?.length ? { attachments: input.attachments } : {}),
-    createdAt: Date.now()
+    createdAt: retry?.createdAt ?? Date.now(),
+    ...(input.origin ? { origin: input.origin, state: 'sending' as const } : {})
   }
 
-  const existing = queueBySession.get(input.sessionId) ?? []
-  queueBySession.set(input.sessionId, [...existing, entry])
+  queueBySession.set(input.sessionId, retry ? existing.map(item => item === retry ? entry : item) : [...existing, entry])
   notify()
 
+  let result: SendSteerResult
   try {
     const response = await request<SteerReply>({
       method: 'POST',
@@ -122,13 +153,25 @@ export async function sendSteer(input: {
 
     if (response.ok && response.data?.queued === true && response.data.clientMessageId === clientMessageId &&
       (!input.runId || response.data.runId === input.runId)) {
-      return { outcome: 'queued', clientMessageId }
-    }
-
-    acknowledgeSteer(input.sessionId, clientMessageId)
-    return steerFailure(response)
+      result = { outcome: 'queued', clientMessageId }
+    } else result = steerFailure(response)
   } catch {
-    acknowledgeSteer(input.sessionId, clientMessageId)
-    return { outcome: 'failed', error: t('conversation.s2.followup.unconfirmed') }
+    result = { outcome: 'failed', error: t('conversation.s2.followup.unconfirmed'), unconfirmed: true }
   }
+  if (source !== getEngineSource()) return { outcome: 'failed', error: t('conversation.s2.followup.targetChanged') }
+  if (!input.origin) {
+    if (result.outcome !== 'queued') acknowledgeSteer(input.sessionId, clientMessageId)
+    return result
+  }
+  // The stream may have committed the real row before this HTTP response.
+  const current = getPendingSteers(input.sessionId)
+  if (!current.includes(entry)) return result
+  const updated: PendingSteer = result.outcome === 'queued' ? { ...entry, state: 'queued' } : {
+    ...entry, error: result.error,
+    state: result.outcome === 'failed' && result.unconfirmed ? 'unconfirmed' : 'failed',
+    retryable: result.outcome === 'failed' && result.retryable
+  }
+  queueBySession.set(input.sessionId, current.map(item => item === entry ? updated : item))
+  notify()
+  return result
 }
