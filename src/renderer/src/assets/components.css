@@ -5697,7 +5697,7 @@
   position: absolute;
   inset: 3.5px;
   border-radius: var(--radius-round);
-  background: var(--accent-fg);
+  background: var(--radio-dot);
 }
 
 /* ── macOS 开关（Toggle）── */

@@ -90,8 +90,9 @@
   --input-border-hover: var(--border-strong);
   --input-disabled-bg: var(--bg-surface);
   --input-disabled-fg: var(--fg-muted);
-  /* 开关滑块保持纯白（与 macOS 开关及表单弹窗覆写一致），不跟随 --accent-fg 反转为深色文字。 */
+  /* 开关滑块与单选内点保持纯白，不跟随 --accent-fg 反转为深色文字。 */
   --toggle-knob: #ffffff;
+  --radio-dot: #ffffff;
   /* macOS window chrome reserves a quiet 48px drag zone.  The extra breathing
      room keeps menus and window actions from reading as a cramped web toolbar. */
   --titlebar-h: 46px;
@@ -241,7 +242,7 @@
   /* 语义色（macOS Dark） */
   --danger: #ff453a;
   --danger-hover: #e83c32;
-  --danger-active: #df3b30;
+  --danger-active: #ce3128;
   --warn: #ffd60a;
   --warn-fg: #ffe16b;
   --ok: #32d74b;
@@ -290,8 +291,8 @@
   /* 系统黄实底搭配中性深色文字，避免浅底上的黄色文字失去对比。 */
   --warn-action-fg: #1c1c1e;
   --warn-action-bg: #ffd60a;
-  /* 深色主题的亮红底需要深色文字，包括按下态。 */
-  --danger-contrast: #000000;
+  /* 压在 --danger 实底上的文字色：危险是安全色，不随强调色变 */
+  --danger-contrast: #ffffff;
   /* 今日提交高亮色 */
   --today-commit-color: #7e9dbf;
 
@@ -680,21 +681,21 @@
 [data-accent='blue'] {
   --accent: #4b95f1;
   --accent-hover: #6ba8f5;
-  --accent-fg: #101012;
+  --accent-fg: #ffffff;
   --accent-soft: rgba(75, 149, 241, 0.18);
 }
 
 [data-accent='purple'] {
   --accent: #bf5af2;
   --accent-hover: #cd7bf6;
-  --accent-fg: #101012;
+  --accent-fg: #ffffff;
   --accent-soft: rgba(191, 90, 242, 0.18);
 }
 
 [data-accent='pink'] {
   --accent: #ff375f;
   --accent-hover: #ff5c7c;
-  --accent-fg: #101012;
+  --accent-fg: #ffffff;
   --accent-soft: rgba(255, 55, 95, 0.16);
 }
 
@@ -716,7 +717,7 @@
 [data-accent='graphite'] {
   --accent: #8e8e93;
   --accent-hover: #a5a5a9;
-  --accent-fg: #101012;
+  --accent-fg: #ffffff;
   --accent-soft: rgba(142, 142, 147, 0.2);
 }
 
