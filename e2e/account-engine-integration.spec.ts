@@ -62,7 +62,7 @@ test.describe('真实账号集成', () => {
     app = await electron.launch({ args: [join(root, 'out/main/index.js'), '--user-data-dir=' + profile], cwd: root,
       env: { ...cleanEnv(), AETHER_IDE_REMOTE_INSTANCE_TOKEN: instanceToken, AETHER_GLOBAL_DIR: join(directory, 'desktop-global') } })
     page = await app.firstWindow(); page.on('pageerror', error => errors.push(error.message))
-    await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90000 })
+    await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90000 })
     await app.evaluate(({ dialog }, file) => {
       dialog.showSaveDialog = async () => ({ canceled: false, filePath: file })
     }, join(directory, 'recovery.json'))

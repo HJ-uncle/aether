@@ -232,7 +232,7 @@ async function seed(activeTaskId: string | null = taskA, homeWorkspacePath: stri
       tab: 'files', pane: 'conversation', ratio: 56 }))
   }, { key: storageKey, tasks, activeTaskId, homeWorkspacePath })
   await page.reload()
-  await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
+  await expect(page.locator('.status-bar')).toContainText('引擎就绪')
 }
 
 test.describe.serial('Work 输入区上下文', () => {
@@ -252,7 +252,7 @@ test.describe.serial('Work 输入区上下文', () => {
     app = await electron.launch({ args: [process.env.AETHER_E2E_APP_ENTRY || join(root, 'out/main/index.js'), `--user-data-dir=${fixture}`], cwd: root, env })
     page = await app.firstWindow(); page.on('pageerror', error => errors.push(error.message)); page.on('crash', () => errors.push('Renderer crashed'))
     await setWindow(1440, 900)
-    await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+    await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
     await seed()
   })
   test.afterEach(async ({}, info) => {

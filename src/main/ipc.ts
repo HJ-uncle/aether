@@ -210,17 +210,22 @@ export function registerIpcHandlers(quitApplication: () => void): void {
       httpCacheBytes
     }
   })
-  handleTrusted(IPC.invoke.cacheClear, '清理缓存', async () => {
-    const beforeHttp = await readHttpCacheSize()
+  handleTrusted(IPC.invoke.cacheClear, '清理缓存', async (_event, scope?: unknown) => {
+    if (scope !== undefined && scope !== 'all' && scope !== 'thumbnails' && scope !== 'http') {
+      throw new Error('无效的缓存清理范围')
+    }
+    const clearThumbnails = scope === undefined || scope === 'all' || scope === 'thumbnails'
+    const clearHttp = scope === undefined || scope === 'all' || scope === 'http'
+    const beforeHttp = clearHttp ? await readHttpCacheSize() : 0
     const [thumb] = await Promise.all([
-      clearLocalThumbnailCache(),
-      session.defaultSession.clearCache().catch(() => {})
+      clearThumbnails ? clearLocalThumbnailCache() : Promise.resolve({ removedFiles: 0, freedBytes: 0 }),
+      clearHttp ? session.defaultSession.clearCache() : Promise.resolve()
     ])
     const [afterThumb, afterHttp] = await Promise.all([getLocalThumbnailCacheStats(), readHttpCacheSize()])
     return {
       removedThumbnailFiles: thumb.removedFiles,
       freedThumbnailBytes: thumb.freedBytes,
-      freedHttpCacheBytes: Math.max(0, beforeHttp - afterHttp),
+      freedHttpCacheBytes: clearHttp ? Math.max(0, beforeHttp - afterHttp) : 0,
       after: {
         thumbnailFiles: afterThumb.files,
         thumbnailBytes: afterThumb.bytes,

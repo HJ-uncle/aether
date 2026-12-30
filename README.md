@@ -4,6 +4,8 @@ Aether 是一款 AI 桌面工作台。你可以在同一个会话里让多个 Ag
 
 [下载安装包](https://github.com/HJ-uncle/aether/releases) · [首次使用](docs/user-guide.md#第一次使用) · [从源码运行](#开发启动) · [GitHub 仓库](https://github.com/HJ-uncle/aether) · [反馈问题](https://github.com/HJ-uncle/aether/issues) · [MIT 许可](LICENSE)
 
+![Aether 工作台首页：左侧选择任务，中间输入目标并添加附件](./docs/product-images/workbench.png)
+
 ## 文档入口
 
 | 需要了解什么 | 文档 |

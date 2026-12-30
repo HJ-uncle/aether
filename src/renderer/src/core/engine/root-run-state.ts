@@ -1,4 +1,5 @@
 import { normalizeImageBatch, normalizeRootRunActivity, normalizeRootRunCompaction, normalizeRootRunRequestConfig, type RootRun, type RootRunStatus } from '@shared/root-run'
+import { normalizeImageDelegationDiagnostic } from '@shared/image-delegation'
 import type { ChatMessage } from './useChat'
 import { normalizeRunPending } from './pending'
 import { commandJobActive } from './command-job-state'
@@ -23,8 +24,11 @@ export function normalizeRootRun(raw: unknown): RootRun | undefined {
   if (run.schemaVersion !== 1 || !run.runId || !run.sessionId || !run.turnId || !run.userMessageId ||
     !statuses.includes(run.status) || !Number.isInteger(run.version) || !Array.isArray(run.pending)) return undefined
   // Older engines may still return the retired output-measurement field; never let it back into live state.
-  const { outputMetrics: _retiredOutputMetrics, ...current } = run
-  return { ...current, pending: uniqueRequests(run.pending), imageBatch: normalizeImageBatch(run.imageBatch, run.status), requestConfig: normalizeRootRunRequestConfig(run.requestConfig), compaction: normalizeRootRunCompaction(run.compaction),
+  const { outputMetrics: _retiredOutputMetrics, boundAgentId, ...current } = run
+  return { ...current,
+    ...(boundAgentId === null || typeof boundAgentId === 'string' && boundAgentId.trim() ? { boundAgentId } : {}),
+    imageDelegation: normalizeImageDelegationDiagnostic(run.imageDelegation, run.attemptId),
+    pending: uniqueRequests(run.pending), imageBatch: normalizeImageBatch(run.imageBatch, run.status), requestConfig: normalizeRootRunRequestConfig(run.requestConfig), compaction: normalizeRootRunCompaction(run.compaction),
     deferredToolCallIds: Array.isArray(run.deferredToolCallIds) && run.deferredToolCallIds.every(id => typeof id === 'string') ? [...run.deferredToolCallIds] : undefined,
     activity: run.status === 'running' ? normalizeRootRunActivity(run.activity) : undefined }
 }

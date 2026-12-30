@@ -2,6 +2,7 @@ import { posix, win32 } from 'node:path'
 import { imageEditBaseForChat, INVALID_IMAGE_EDIT_BASE, isImageHostId, isImageConnectionRef, isImageReferenceMime, requireImageEditBaseAttachment } from '../../shared/model-kind'
 import { mediaTurnOverridesForChat } from '../../shared/media-turn-overrides-contract'
 import { directMediaForChat } from '../../shared/direct-media-contract'
+import { normalizeImageDelegation } from '../../shared/image-delegation'
 import type { EngineSnapshot } from '../../shared/ipc'
 import { remoteAttachmentsForRequest } from './remote-attachments'
 import type { AgentCollaborator } from '../../shared/subagent'
@@ -75,6 +76,13 @@ export async function prepareRemoteChatBody(body: unknown, context: RemoteChatCo
   if (input.requiredImageHostModel !== undefined) {
     if (clean.requiredModelKind !== 'image' || !isImageHostId(input.requiredImageHostModel)) throw new Error('出图调用模型无效，请重新选择图像模型。')
     clean.requiredImageHostModel = input.requiredImageHostModel
+  }
+  if (!directMedia && !clean.requiredModelKind && input.imageDelegation !== undefined) {
+    const delegation = normalizeImageDelegation(input.imageDelegation)
+    if (!delegation || (delegation.state === 'ready') !== (input.imageGenerationModelRef !== undefined)) {
+      throw new Error('对话出图配置不一致，未发送。请重新选择出图连接。')
+    }
+    clean.imageDelegation = delegation
   }
   if (input.imageGenerationModelRef !== undefined) {
     if (clean.requiredModelKind === 'image' || !isImageConnectionRef(input.imageGenerationModelRef)) throw new Error('当前出图模型连接无效，请在设置中重新选择。')

@@ -2,11 +2,13 @@ import { getSubagentRuns, subscribeSubagents } from '@renderer/core/engine/subag
 import { useT } from '@renderer/core/i18n'
 import { requestSessionSubagent } from '../collaboration/subagent-navigation'
 import { memo, useSyncExternalStore, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type MouseEvent, type KeyboardEvent, type ReactNode } from 'react'
-import { StatusIcon, TodoProgress, todoSummary } from './TodoProgress'
+import { TodoProgress } from './TodoProgress'
+import { TaskProgressLabel, type TaskProgressState } from './TaskProgressLabel'
 import type { EngineFileChange, EngineTodo } from '@shared/ipc'
 import type { FinalResult } from '@shared/final-result'
 import { isOfficeDocument } from '../artifacts/final-result-preview-format'
 import { deliveryFallbackCandidates } from '@shared/delivery-fallback-contract'
+import { isCollaborationMessage } from '@renderer/core/engine/root-followup-message'
 import type { ChatAttachment, ChatMessage } from '@renderer/core/engine/useChat'
 import { getMessageBody } from '@renderer/core/engine/client'
 import { extractText } from '@renderer/core/engine/chat-history'
@@ -33,7 +35,7 @@ import { ThinkingRow } from './shared/ThinkingRow'
 import { UserMessageContent } from './shared/UserMessageContent'
 import { useCollapseMemory } from './shared/useCollapseMemory'
 import { useSessionThinkingVisible } from './shared/session-display-store'
-import { CollaborationSummary } from '../collaboration/CollaborationSummary'
+import { CollaborationSummary, collaborationSummary } from '../collaboration/CollaborationSummary'
 import { InlineActivity } from './InlineActivity'
 import { DeliveryOriginalFiles } from './DeliveryOriginalFiles'
 import { ProcessPanel } from './ProcessPanel'
@@ -267,7 +269,7 @@ export const MessageContent = memo(function MessageContent({
     ? { ...sourceMessage, content: deferredState.content, thinking: deferredState.thinking, deferredContent: undefined }
     : sourceMessage, [deferred, deferredKey, deferredState, sourceMessage])
   const deferredPending = Boolean(deferred && !(deferredState.key === deferredKey && deferredState.status === 'loaded'))
-  const peer = message.collaborationOrigin || message.childSenderId
+  const peer = isCollaborationMessage(message)
   const resizeScope = (key: string) => resizeBlocks ? JSON.stringify([getEngineSource(), sessionId, message.id, key]) : undefined
   const extensionContext = { sessionId, workspacePath: fileContext.workspaceRoot, engineReady: active && isEngineReady(), messageId: message.id, messageRole: message.role }
   const pluginActions = useExtensionMenuItems('message.actions', extensionContext)
@@ -302,7 +304,7 @@ export const MessageContent = memo(function MessageContent({
   }, [deferred, deferredKey, deferredState.status, fileContext, message, turnSegments, processKey, showAllContent])
   const processTools = useMemo(() => segments.flatMap(segment => segment.kind === 'tools' ? segment.tools : []), [segments])
   const collaborationMessages = useMemo(
-    () => segments.flatMap(item => item.kind === 'followup' && (item.message.childSenderId || item.message.collaborationOrigin) ? [item.message] : []),
+    () => segments.flatMap(item => item.kind === 'followup' && isCollaborationMessage(item.message) ? [item.message] : []),
     [segments]
   )
   const goalScope = useMemo(
@@ -363,15 +365,19 @@ export const MessageContent = memo(function MessageContent({
   const [showRecords, setRecordsOpen] = useRevealOpen(revealTool
     ? { messageId: message.id, key: `${revealTool.toolId}:${revealTool.revision}`, temporary: false }
     : followupTarget)
-  const waitingForInput = Boolean(plan && turnRunning && (stage?.phase === 'waiting' || message.run?.status === 'waiting'))
-  const allDone = !turnRunning && plan?.every(item => item.status === 'done')
+  const waitingForInput = turnRunning && (stage?.phase === 'waiting' || message.run?.status === 'waiting' || (!message.run && message.status === 'waiting'))
   const resultCard = plan && message.run?.status === 'succeeded' && deliveryResult?.items.length === 1 &&
     isOfficeDocument(deliveryResult.items[0])
   const processWindow = onLoadProcess ? message.processWindow : undefined
   const stepCount = processWindow?.total ?? processTools.length
-  const hasProcess = hasRecords || Boolean(plan) || Boolean(processWindow)
-  // Live turns show activity inline. The separate transcript keeps its own disclosure.
-  const inlineProcess = turnRunning && !showAllContent && !waitingForInput
+  const taskView = taskModeEnabled && !showAllContent && message.role === 'assistant'
+  const hasProcess = hasRecords || Boolean(plan || processWindow)
+  const taskCompleted = !turnRunning && !message.error && message.status === 'done' &&
+    (message.run ? message.run.status === 'succeeded' : Boolean(answerText.trim()))
+  const taskState: TaskProgressState | undefined = !taskView || !hasProcess ? undefined
+    : waitingForInput ? 'waiting' : turnRunning ? 'running'
+    : taskCompleted && (!plan || plan.every(item => item.status === 'done')) ? 'completed' : 'settled'
+  const inlineProcess = turnRunning && !showAllContent && !taskView
   const showProcessToggle = hasProcess && !inlineProcess
   const [fileSummaryOpen, setFileSummaryOpen] = useState(false)
   const subagentTools = useMemo(
@@ -470,15 +476,23 @@ export const MessageContent = memo(function MessageContent({
   const imageOutcome = hasImageStep ? imageProcessOutcome(processTools, message.run?.assistantMessageId === message.id ? message.run.imageBatch : undefined) : undefined
   const processScope = `${getEngineSource()}:${sessionId}:${processKey ?? message.id}`
   const processPhase = turnRunning ? 'running' : 'settled'
-  const processSections = !showAllContent && hasRecords && (!plan || showRecords)
+  const processSegmentCount = showAllContent
+    ? presentation.reduce((count, segment) => (
+      segment.kind === 'process' && segment.segments.some(item => item.kind !== 'thinking' || thinkingOpen)
+        ? count + 1
+        : count
+    ), 0)
+    : 0
+  const processSections = (!showAllContent && hasRecords && (!plan || showRecords)) || (showAllContent && hasRecords && processSegmentCount === 1)
     ? sessionProcessSections(executionSegments, fileContext.sessionId, fileContext.receiptParentSessionId, extraChangesByToolId)
     : []
   const visibleProcessSections = processSections.filter(item =>
     item.kind !== 'section' || item.toolCount > 0 || (thinkingOpen && item.thinkingCount > 0)
   )
-  // A single settled tool stage already has its own disclosure row; skip the
+  // A single tool stage already has its own disclosure row; skip the
   // redundant outer “过程” bar and host file summary / jump buttons on it.
-  const rawSingleSection = !processWindow && !showAllContent && !inlineProcess && showDirectProcessPanel && !plan
+  const rawSingleSection = !processWindow && !inlineProcess && showDirectProcessPanel && !taskView
+    && (!showAllContent || processSegmentCount === 1)
     && visibleProcessSections.length === 1
     && visibleProcessSections[0].kind === 'section'
     && visibleProcessSections[0].toolCount > 0
@@ -488,7 +502,9 @@ export const MessageContent = memo(function MessageContent({
     ? { ...rawSingleSection, fileChangeCount: turnFileChanges.totalFiles }
     : rawSingleSection
   const panelKey = processWindow ? `${processScope}:${processPhase}:${processWindow.start}` : `${processScope}:${processPhase}`
-  const [processMemory, setProcessOpen] = useCollapseMemory(`work-message:${processScope}:${waitingForInput ? 'plan-waiting' : hasImageStep ? 'image-process' : plan ? 'plan-process' : processPhase}`)
+  // A plan can arrive after the first tool. Only a decision temporarily switches the disclosure.
+  const disclosure = taskView ? waitingForInput ? 'plan-waiting' : 'task-process' : hasImageStep ? 'image-process' : processPhase
+  const [processMemory, setProcessOpen] = useCollapseMemory(`work-message:${processScope}:${disclosure}`)
   // Hydrating deferred reasoning can prepend a thinking row. Its key must
   // not reset the disclosure just opened by the user or its scroll position.
   const standaloneKey = singleSection?.segments.find(item => item.kind === 'tool' || item.kind === 'tools' || item.kind === 'collaboration')?.key ?? singleSection?.key
@@ -497,6 +513,10 @@ export const MessageContent = memo(function MessageContent({
   const [revealedProcess, setRevealedProcess] = useRevealOpen(followupTarget)
   const processOpen = inlineProcess || revealedProcess || (processMemory ?? defaultProcessOpen ?? false)
   const effectiveProcessOpen = singleSection ? singleSectionOpen : processOpen
+  const usageInProcess = taskView && !plan && hasProcess
+  const collaboration = taskState && processOpen && (hasSubagentTool || collaborationMessages.length)
+    ? collaborationSummary(sessionId, subagentTools, collaborationMessages.length) : undefined
+  const footerUsage = !plan && !usageInProcess && usage
   const handleSingleSectionOpenChange = (next: boolean): void => {
     if (next && !singleSectionOpen && message.deferredReasoning?.messageIds.length) {
       void Promise.resolve(onLoadProcess?.()).catch((err) => {
@@ -519,9 +539,7 @@ export const MessageContent = memo(function MessageContent({
     && hasProcess
     && (Boolean(singleSection) || (processOpen && !processWindow && showDirectProcessPanel))
     && hasRunningProcessSection(processSections, thinkingOpen)
-  const hasCurrentTask = plan?.some(item => item.status === 'in_progress')
-  const showTailProcessing = showProcessing && turnRunning && !message.error && !hasActiveImageBatch && !hasRunningProcessIndicator
-    && (!hasCurrentTask || stage?.phase === 'retrying' || stage?.phase === 'stopping')
+  const showTailProcessing = !taskState && showProcessing && turnRunning && !message.error && !hasActiveImageBatch && !hasRunningProcessIndicator
   const processId = `work-process-${useId().replace(/:/g, '')}`
   const article = useRef<HTMLElement>(null)
   const processBar = useRef<HTMLDivElement>(null)
@@ -573,8 +591,8 @@ export const MessageContent = memo(function MessageContent({
       <ThinkingRow text={item.text} autoOpen={latestSection && latestItemKey === item.key} memoryKey={`work-thinking:${getEngineSource()}:${sessionId}:${processKey ?? message.id}:${item.key}`} />
     </MotionPresence>
   ) : item.kind === 'followup' ? (
-    item.message.childSenderId || item.message.collaborationOrigin ? <div className="work-message work-message--peer" key={item.message.id} data-message-id={item.message.id}>
-      <PeerDeliveryMessage message={item.message} fileContext={fileContext} reveal={followupTarget?.messageId === item.message.id ? followupTarget : undefined} />
+    isCollaborationMessage(item.message) ? <div className="work-message work-message--peer" key={item.message.id} data-message-id={item.message.id}>
+      <PeerDeliveryMessage compact={taskModeEnabled} message={item.message} fileContext={fileContext} reveal={followupTarget?.messageId === item.message.id ? followupTarget : undefined} />
     </div> : <FollowupMessage key={item.message.id} message={item.message} sessionId={sessionId}
       fileContext={fileContext} active={active && itemActive} readOnly={readOnly} />
   ) : (
@@ -625,34 +643,56 @@ export const MessageContent = memo(function MessageContent({
   ) : null
   const showOuterProcessBar = !singleSection && (showProcessToggle || Boolean(fileSummaryPopover))
   const singleSectionLatestItemKey = latestItemKeyForSection(singleSection)
-  const processHeader = showOuterProcessBar ? <div ref={processBar} className="work-message__process-bar" data-expanded={showProcessToggle && processOpen ? 'true' : undefined}>
+  const renderStandaloneSection = (key?: string): ReactNode => singleSection ? (
+    <div key={key} className="work-message__process work-message__process--standalone">
+      <ProcessSection
+        key={standaloneKey}
+        section={singleSection}
+        memoryKey={`${processScope}:${standaloneKey}`}
+        running={turnRunning}
+        isLatest={true}
+        stage={stage}
+        thinking={thinking}
+        workspacePath={fileContext.workspaceRoot}
+        showThinking={thinkingOpen}
+        revealTool={revealTool}
+        standalone
+        open={singleSectionOpen}
+        onOpenChange={handleSingleSectionOpenChange}
+        fileSummary={fileSummaryPopover}
+        outcome={imageOutcome}
+        quietRunning={hasActiveImageBatch}
+      >
+        {singleSection.segments.map(child => renderProcessItem(child, true, singleSectionLatestItemKey, singleSectionOpen))}
+      </ProcessSection>
+    </div>
+  ) : null
+  const pager = processWindow && onLoadProcess && processOpen && !showAllContent ? (
+    <ProcessPager key={processScope} window={processWindow} active={active} load={onLoadProcess} />
+  ) : null
+  const processHeader = showOuterProcessBar ? <div ref={processBar} className="work-message__process-bar" data-task-state={taskState} data-expanded={showProcessToggle && processOpen ? 'true' : undefined}>
     {showProcessToggle ? <button
       type="button"
       className="work-message__process-toggle"
       aria-expanded={processOpen}
       aria-controls={processId}
-      aria-label={processOpen ? t('conversation.core.message.collapseProcessAria') : t('conversation.core.message.expandProcessAria')}
+      aria-label={taskState ? undefined : processOpen ? t('conversation.core.message.collapseProcessAria') : t('conversation.core.message.expandProcessAria')}
       onClick={toggleProcess}
     >
-      {turnFileChanges.totalFiles > 0 && !plan && stepCount > 0 ? (
-        <span className="work-message__process-stat">{t('conversation.core.message.totalSteps', { count: stepCount })}</span>
-      ) : <>
-        {plan && (waitingForInput || message.run?.status === 'failed') ? <span>{t('conversation.core.todo.viewProgress')}</span> : plan ? <>
-          {allDone && <StatusIcon status="done" />}
-          <span aria-live="polite">{allDone && !plan.some(item => item.kind === 'step')
-            ? t('conversation.core.todo.finishedGroup', { count: plan.length }) : todoSummary(plan)}</span>
-        </> : <>
+      {taskState ? <TaskProgressLabel state={taskState} open={processOpen} stage={stage} plan={plan}
+        steps={stepCount} collaboration={collaboration} showPlanSummary={taskCompleted} />
+        : turnFileChanges.totalFiles > 0 && stepCount > 0 ? (
+          <span className="work-message__process-stat">{t('conversation.core.message.totalSteps', { count: stepCount })}</span>
+        ) : <>
           <span>{t('conversation.core.message.processLabel')}</span>
           {stepCount ? <small>{t('conversation.core.message.stepsCount', { count: stepCount })}</small> : null}
         </>}
-      </>}
       {!processOpen && imageOutcome ? <small>{imageOutcome}</small> : null}
       <Icon className="work-message__process-chevron" name="chevron-right" size={12} />
     </button> : null}
     {fileSummaryPopover}
-    {processWindow && onLoadProcess && processOpen && !showAllContent ? (
-      <ProcessPager key={processScope} window={processWindow} active={active} load={onLoadProcess} />
-    ) : null}
+    {usageInProcess && processOpen && usage}
+    {!plan && pager}
     {!processWindow && showProcessToggle && processOpen && showDirectProcessPanel && !showAllContent ? <div className="work-message__process-navigation" role="group" aria-label={t('conversation.core.processSection.navAria')}>
       {(['first', 'latest'] as const).map(direction => <button key={direction} type="button" className="work-message__process-jump"
         aria-label={direction === 'first' ? t('conversation.core.processSection.jumpFirst') : t('conversation.core.processSection.jumpLatest')} title={direction === 'first' ? t('conversation.core.processSection.jumpFirst') : t('conversation.core.processSection.jumpLatest')}
@@ -665,11 +705,11 @@ export const MessageContent = memo(function MessageContent({
   return (
     <article
       ref={article}
-      className={`work-message work-message--${message.role}${peer ? ' work-message--peer' : ''}`}
+      className={peer && taskModeEnabled ? 'work-message work-message--peer' : `work-message work-message--${message.role}${peer ? ' work-message--peer' : ''}`}
       tabIndex={message.role === 'assistant' ? -1 : undefined}
       aria-label={peer ? t('conversation.core.message.peerHandoffAria') : message.role === 'user' ? t('conversation.core.message.userMessageAria') : t('conversation.core.message.aiReplyAria')}
       data-message-id={message.id}
-      data-task-plan={plan ? turnRunning ? 'running' : 'settled' : undefined}
+      data-task-plan={plan || (taskView && hasProcess) ? processPhase : undefined}
       data-process-expanded={hasProcess && effectiveProcessOpen ? 'true' : undefined}
       data-process-view={message.role === 'assistant' && !showAllContent ? 'focused' : undefined}
       onClickCapture={onFileLink}
@@ -680,7 +720,7 @@ export const MessageContent = memo(function MessageContent({
         {deferredState.status === 'failed' ? <>{t('conversation.core.message.historyBodyLoadFailed')}<button type="button" className="btn btn--xs" onClick={() => setDeferredAttempt(value => value + 1)}>{t('conversation.core.message.retry')}</button></> : t('conversation.core.message.loadingHistoryBody')}
       </div> : null}
       {message.role === 'user' ? (
-        peer ? <PeerDeliveryMessage reveal={reveal?.messageId === message.id ? reveal : undefined} message={message} fileContext={fileContext} /> :
+        peer ? <PeerDeliveryMessage compact={taskModeEnabled} reveal={reveal?.messageId === message.id ? reveal : undefined} message={message} fileContext={fileContext} /> :
         <SessionUserMessageBody message={message} root={fileContext.workspaceRoot ?? null} fileContext={fileContext}>
           {readOnly || !userActions && !pluginButton ? null : <div className="work-message__user-controls">{userActions}{pluginButton ? <div className="work-message__actions">{pluginButton}</div> : null}</div>}
         </SessionUserMessageBody>
@@ -692,30 +732,7 @@ export const MessageContent = memo(function MessageContent({
             {/* Search measures the range in this commit. A zero-height entrance
                 would clamp outer scrolling before a long message is visible. */}
             {!showAllContent && hasProcess ? (
-              singleSection ? (
-                <div className="work-message__process work-message__process--standalone">
-                  <ProcessSection
-                    key={standaloneKey}
-                    section={singleSection}
-                    memoryKey={`${processScope}:${standaloneKey}`}
-                    running={turnRunning}
-                    isLatest={true}
-                    stage={stage}
-                    thinking={thinking}
-                    workspacePath={fileContext.workspaceRoot}
-                    showThinking={thinkingOpen}
-                    revealTool={revealTool}
-                    standalone
-                    open={singleSectionOpen}
-                    onOpenChange={handleSingleSectionOpenChange}
-                    fileSummary={fileSummaryPopover}
-                    outcome={imageOutcome}
-                    quietRunning={hasActiveImageBatch}
-                  >
-                    {singleSection.segments.map(child => renderProcessItem(child, true, singleSectionLatestItemKey, singleSectionOpen))}
-                  </ProcessSection>
-                </div>
-              ) : (
+              singleSection ? renderStandaloneSection() : (
                 <MotionPresence className="work-message__process" show={processOpen}
                   style={revealedProcess ? { gridTemplateRows: '1fr', transition: 'none' } : undefined}>
                   <div className="work-process-stack">
@@ -724,13 +741,15 @@ export const MessageContent = memo(function MessageContent({
                       <ProcessPanel running={turnRunning} memoryKey={panelKey}>
                         {renderProcess({ kind: 'process', key: processScope, segments: executionSegments }, processSections)}
                       </ProcessPanel>
-                    ) : plan && (hasRecords || usage) ? (
+                    ) : plan && (hasRecords || processWindow || usage) ? (
                       <details className="work-plan__raw-records" open={showRecords}
                         onToggle={event => setRecordsOpen(event.currentTarget.open)}>
                         <summary className="work-plan__raw-summary">
                           <Icon name="chevron-right" size={12} className="work-plan__arrow" />
                           <span>{t('conversation.core.todo.records')}</span>
+                          {collaboration && <small className="work-plan__collaboration">{collaboration}</small>}
                         </summary>
+                        {showRecords && pager}
                         {showRecords && hasRecords && <ProcessPanel running={turnRunning} memoryKey={panelKey}>
                           {renderProcess({ kind: 'process', key: processScope, segments: executionSegments }, processSections)}
                         </ProcessPanel>}
@@ -741,7 +760,7 @@ export const MessageContent = memo(function MessageContent({
                 </MotionPresence>
               )
             ) : null}
-            {!showAllContent && hasProcess && hasReplyContent && (!plan || processOpen) ? <hr className="work-message__process-divider" /> : null}
+            {!showAllContent && hasProcess && hasReplyContent && (taskModeEnabled ? effectiveProcessOpen : !plan || processOpen) ? <hr className="work-message__process-divider" /> : null}
             {active && onFileLink && deliveryCandidates.length > 0 ? <DeliveryOriginalFiles sessionId={sessionId} workspaceRoot={originalRoot} candidates={deliveryCandidates} /> : null}
             <div className={resultNote ? 'work-plan__result' : 'work-message__segments'}>
             {resultNote && children}
@@ -754,16 +773,17 @@ export const MessageContent = memo(function MessageContent({
               <div key={segment.key} className="work-message__answer"><SessionAssistantContent resizeScope={resizeScope(segment.key)} text={segment.text} streaming={message.status === 'streaming'} fileContext={fileContext} renderImages={true} deliveryResult={deliveryResult} /></div>
             ) : segment.kind === 'content' ? (
               <div key={segment.key} className="work-message__body"><SessionAssistantContent resizeScope={resizeScope(segment.key)} text={segment.text} streaming={message.status === 'streaming'} fileContext={fileContext} /></div>
+            ) : singleSection ? (
+              segment.segments.some(item => item.kind !== 'thinking' || thinkingOpen) ? renderStandaloneSection(segment.key) : null
             ) : (
               <MotionPresence key={segment.key} className="work-message__process" show={processOpen}>
                 {renderProcess(segment)}
               </MotionPresence>
             ))}
             </div>
-            {showAllContent && fileSummaryPopover}
           </div>
           {showTailProcessing ? (() => {
-            const simple = plan && (stage?.phase === 'tool' || stage?.phase === 'waiting_children' || stage?.phase === 'processing')
+            const simple = taskView && (stage?.phase === 'tool' || stage?.phase === 'waiting_children' || stage?.phase === 'processing')
             const text = simple ? t('conversation.core.todo.working') : stage ? stageText(stage) : thinking ? t('conversation.core.timeline.thinking') : t('conversation.core.processSection.processing')
             const title = !simple && stage?.phase === 'tool' && stage.fullTarget ? `${stage.label} · ${stage.fullTarget}` : text
             return (
@@ -777,8 +797,8 @@ export const MessageContent = memo(function MessageContent({
       )}
       {!resultNote && (resultCard ? <div className="work-plan__result">{children}</div> : children)}
       {active ? <ExtensionSlot location="message.inline" context={extensionContext} /> : null}
-      {message.role === 'assistant' && ((!plan && usage) || canCopy || (!readOnly && replyActions) || assistantMenuButton) ? <div className="work-message__reply-actions">
-        {!plan && usage}
+      {message.role === 'assistant' && (footerUsage || canCopy || (!readOnly && replyActions) || assistantMenuButton) ? <div className="work-message__reply-actions">
+        {footerUsage}
         {canCopy || (!readOnly && replyActions) || assistantMenuButton ? <div className="work-message__reply-controls" data-menu-open={pluginMenu ? 'true' : undefined} role="group" aria-label={t('conversation.core.message.replyActionsAria')}>
           {canCopy ? <button type="button" className="message__action" aria-label={copied ? t('conversation.core.message.copiedReplyAria') : t('conversation.core.message.copyReply')} title={copied ? t('conversation.core.message.copied') : t('conversation.core.message.copyReply')}
             onClick={() => { void writeClipboardText(answerText).then(() => setCopied(true), error => toast.error(error instanceof Error ? error.message : String(error))) }}>
@@ -812,7 +832,7 @@ function PeerDeliveryMessage({ message, fileContext, reveal, compact }: Pick<Mes
   const meta = <div className="work-message__peer-meta"><Icon name="users" size={13} />
       {run ? <button type="button" className="work-message__peer-sender" title={t('conversation.core.message.viewPeerConversationTitle', { sender })} onClick={() => requestSessionSubagent({
         source: getEngineSource(), sessionId, childSessionId, toolCallId: run.parentToolCallId
-      })}><span>{name || sender}</span><Icon name="chevron-right" size={12} /></button> : <span>{sender}</span>}
+      })}><span>{name || sender}</span></button> : <span title={sender}>{sender}</span>}
     </div>
   const toggle = collapsible && <button type="button" className={compact || open ? 'work-message__peer-preview' : 'work-message__peer-preview message__bubble'}
       aria-expanded={open} aria-controls={open ? id : undefined}
@@ -822,12 +842,12 @@ function PeerDeliveryMessage({ message, fileContext, reveal, compact }: Pick<Mes
     </button>
   return <section className={compact ? 'work-plan__peer' : 'work-message__peer work-message__user'} aria-label={`${sender} → ${recipient}`}>
     {compact ? <div className="work-plan__peer-head">{meta}{toggle}</div> : <>{meta}{toggle}</>}
-    {(!collapsible || open) && <div id={id} className={compact ? 'work-plan__peer-body' : 'message__bubble work-message__peer-body'}><Markdown text={message.content} fileContext={fileContext} renderImages={false} /></div>}
+    {(!collapsible || open) && <div id={id} className={compact ? 'work-plan__peer-body work-message__peer-body' : 'message__bubble work-message__peer-body'}><Markdown text={message.content} fileContext={fileContext} renderImages={false} /></div>}
   </section>
 }
 
 export function isHumanFollowup(segment: SessionMessageSegment): segment is Extract<SessionMessageSegment, { kind: 'followup' }> {
-  return segment.kind === 'followup' && !segment.message.childSenderId && !segment.message.collaborationOrigin
+  return segment.kind === 'followup' && !isCollaborationMessage(segment.message)
 }
 
 export function FollowupMessage({ message, sessionId, fileContext, active, readOnly, receipt }: Pick<MessageContentProps, 'message' | 'sessionId' | 'fileContext' | 'active' | 'readOnly'> & {

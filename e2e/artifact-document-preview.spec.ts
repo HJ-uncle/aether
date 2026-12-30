@@ -207,7 +207,7 @@ test.beforeAll(async () => {
   page = await app.firstWindow(); page.on('pageerror', error => errors.push(error.message)); page.on('crash', () => errors.push('Renderer crashed'))
   page.on('download', download => { errors.push('Unexpected download'); void download.cancel() })
   await app.evaluate(({ BrowserWindow }) => { const window = BrowserWindow.getAllWindows()[0]; window.setContentSize(1600, 1000); window.show(); window.focus() })
-  await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+  await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
   await page.evaluate(({ key, sessionId, title, modelId, now }) => {
     const state = { tasks: [{ id: sessionId, title, status: 'done', draft: '', createdAt: now, updatedAt: now,
       workspacePath: null, modelId, attachments: [], sources: [] }], activeTaskId: sessionId }
@@ -215,7 +215,7 @@ test.beforeAll(async () => {
     window.aether.storage.flush()
     localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 35 }))
   }, { key: 'aether.work.state.v1:' + encodeURIComponent(engineStorageKey({ mode: 'remote', baseUrl: origin })), sessionId, title, modelId, now })
-  await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
+  await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎就绪')
 })
 test.beforeEach(async () => {
   await page.keyboard.press('Control+Shift+P')
@@ -1013,10 +1013,60 @@ test('Markdown 源码与预览切换直接放在标题栏外层，菜单中不�
     const toPreview = header().getByRole('button', { name: '预览 Markdown', exact: true })
     await expect(toPreview).toBeVisible()
     await expect(toPreview).toHaveAttribute('aria-pressed', 'true')
-    await expect(detail().locator('.work-artifact-panel-v2__source-markdown')).toContainText('# 标题验收')
+    await expect(detail().locator('.work-code-preview')).toContainText('# 标题验收')
     await toPreview.click()
     await expect(toSource).toBeVisible()
     await expect(detail().locator('.work-artifact-panel-v2__markdown h1')).toHaveText('标题验收')
+    const toggleFromMenu = async (): Promise<void> => {
+      await page.locator('.menu-bar__menus').getByRole('button', { name: '查看', exact: true }).click()
+      await page.getByRole('menu', { name: '查看', exact: true }).getByRole('menuitem', { name: '预览', exact: true }).hover()
+      const toggleItem = page.getByRole('menu', { name: '预览', exact: true }).getByRole('menuitem', { name: '切换 Markdown 源码 / 渲染', exact: true })
+      await expect(toggleItem).toBeEnabled()
+      await toggleItem.click()
+    }
+    await toggleFromMenu()
+    await expect(detail().locator('.work-code-preview')).toContainText('# 标题验收')
+    await expect(toPreview).toHaveAttribute('aria-pressed', 'true')
+    await toggleFromMenu()
+    await expect(detail().locator('.work-artifact-panel-v2__markdown h1')).toHaveText('标题验收')
+    await expect(toSource).toHaveAttribute('aria-pressed', 'false')
+    const beforeRefresh = reads.filter(path => path.endsWith(mdName)).length
+    textFiles.set(mdName, '# 标题验收已刷新\n\n正文 **加粗** 内容')
+    await page.locator('.menu-bar__menus').getByRole('button', { name: '查看', exact: true }).click()
+    await page.getByRole('menu', { name: '查看', exact: true }).getByRole('menuitem', { name: '预览', exact: true }).hover()
+    const refreshItem = page.getByRole('menu', { name: '预览', exact: true }).getByRole('menuitem', { name: '刷新预览', exact: true })
+    await expect(refreshItem).toBeEnabled()
+    await refreshItem.click()
+    await expect.poll(() => reads.filter(path => path.endsWith(mdName)).length).toBeGreaterThan(beforeRefresh)
+    await expect(detail().locator('.work-artifact-panel-v2__markdown h1')).toHaveText('标题验收已刷新')
+    await expect(fileMenu()).toHaveAttribute('aria-expanded', 'false')
+    await expect(page.locator('.action-menu__panel')).toHaveCount(0)
+  } finally {
+    changes.splice(start)
+    textFiles.delete(mdName)
+  }
+})
+
+test('大 Markdown 报告不再因体量降级为源码，默认渲染并可切换', async () => {
+  const mdName = '大报告渲染验收.md'
+  const rows = Array.from({ length: 700 }, (_, i) => `| model-${i} | 输入 $0.00 / 输出 $0.00 · 上下文窗口与缓存计费说明 ${i} |`).join('\n')
+  const mdBody = `# 大文件渲染验收\n\n| 模型 | 说明 |\n| --- | --- |\n${rows}\n`
+  textFiles.set(mdName, mdBody)
+  const start = changes.length
+  changes.push({ id: 'preview-markdown-large', sessionId, runId: run.runId, turnId: run.turnId, path: `${workspace}/${mdName}`, kind: 'write',
+    oldContent: null, newContent: mdBody, isNew: true, oldHash: 'missing', newHash: '6'.repeat(64), truncated: false, status: 'pending', createdAt: now + 900 })
+  try {
+    await artifacts().getByRole('button', { name: '刷新', exact: true }).click()
+    await selectFile(mdName)
+    await chooseScope('当前内容')
+    await expect(detail().locator('.work-artifact-panel-v2')).toHaveAttribute('data-file-read-status', 'current')
+    const md = detail().locator('.work-artifact-panel-v2__markdown')
+    await expect(md.locator('h1')).toHaveText('大文件渲染验收')
+    await expect(md.locator('table tbody tr')).toHaveCount(700)
+    await header().getByRole('button', { name: '查看 Markdown 源码', exact: true }).click()
+    await expect(detail().locator('.work-code-preview')).toBeVisible()
+    await header().getByRole('button', { name: '预览 Markdown', exact: true }).click()
+    await expect(md.locator('h1')).toHaveText('大文件渲染验收')
   } finally {
     changes.splice(start)
     textFiles.delete(mdName)

@@ -35,12 +35,13 @@ describe('model capacity recovery', () => {
     await expect(run(new RetryingAdapter(adapter(stream)), [])).rejects.toBe(error)
     expect(stream).toHaveBeenCalledTimes(1)
   })
-  afterEach(() => { vi.useRealTimers() })
+  afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers() })
 
   it.each([
     [detail, 'capacity_exceeded'],
     [noCapacity, 'no_capacity'],
-  ])('retries the identical request after 2/5/10 seconds, clearing progress before output: %s', async (message, code) => {
+  ])('retries the identical request after 2/5/10/20/30 seconds, clearing progress before output: %s', async (message, code) => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.5)
     const times: number[] = []
     const start = Date.now()
     const stream = vi.fn(async function* () {
@@ -48,18 +49,52 @@ describe('model capacity recovery', () => {
       if (times.length === 1) throw new Error(message)
       if (times.length === 2) throw Object.assign(new Error('busy'), { providerErrorCode: code })
       if (times.length === 3) throw new Error('Model capacity is unavailable.')
+      if (times.length === 4) throw new Error(message)
+      if (times.length === 5) throw Object.assign(new Error('busy'), { providerErrorCode: code })
       yield { done: true, content: 'once' }
     })
     const chunks: LLMStreamChunk[] = []
     const pending = run(new RetryingAdapter(adapter(stream)), chunks)
     await vi.runAllTimersAsync()
     await pending
-    expect(times).toEqual([0, 2000, 7000, 17000])
+    expect(times).toEqual([0, 2000, 7000, 17_000, 37_000, 67_000])
     for (const args of stream.mock.calls) expect(args).toEqual([request, { model: 'primary', signal: undefined }])
     expect(chunks).toEqual([
-      ...[1, 2, 3, 0].map(capacityRetry => ({ done: false, capacityRetry })),
+      ...[1, 2, 3, 4, 5].map(capacityRetry => ({ done: false, capacityRetry, capacityRetryMax: 5 })),
+      { done: false, capacityRetry: 0 },
       { done: true, content: 'once' },
     ])
+  })
+
+  it('applies bounded jitter while respecting Retry-After floor', async () => {
+    const randomSpy = vi.spyOn(Math, 'random').mockReturnValue(0)
+    const times: number[] = []
+    const start = Date.now()
+    const stream = vi.fn(async function* () {
+      times.push(Date.now() - start)
+      if (times.length === 1) throw failure()
+      if (times.length === 2) throw Object.assign(failure(), { retryAfterMs: 7000 })
+      yield { done: true, content: 'ok' }
+    })
+    const pending = run(new RetryingAdapter(adapter(stream)), [])
+    await vi.runAllTimersAsync()
+    await pending
+    // Minimum jitter factor 0.8: 2000 * 0.8 = 1600ms; Retry-After 7000ms overrides 5000 * 0.8 = 4000ms.
+    expect(times).toEqual([0, 1600, 8600])
+
+    randomSpy.mockReturnValue(1)
+    const highTimes: number[] = []
+    const highStart = Date.now()
+    const highStream = vi.fn(async function* () {
+      highTimes.push(Date.now() - highStart)
+      if (highTimes.length === 1) throw failure()
+      yield { done: true, content: 'ok' }
+    })
+    const highPending = run(new RetryingAdapter(adapter(highStream)), [])
+    await vi.runAllTimersAsync()
+    await highPending
+    // Maximum jitter factor 1.2: 2000 * 1.2 = 2400ms.
+    expect(highTimes).toEqual([0, 2400])
   })
 
   it.each(['complete', 'stream'] as const)('stops nested %s retries and fallback when exhausted', async mode => {
@@ -73,10 +108,12 @@ describe('model capacity recovery', () => {
     const pending = (mode === 'complete' ? client.complete(request) : run(client, chunks)).catch((err: unknown) => err)
     await vi.runAllTimersAsync()
     const observed = await pending
-    expect(observed).toMatchObject({ code: 'CAPACITY_RETRIES_EXHAUSTED', retryable: false, message: detail, cause: error })
+    expect(observed).toMatchObject({ code: 'CAPACITY_RETRIES_EXHAUSTED', retryable: false, retryAttempts: 5, maxRetries: 5, message: detail, cause: error })
     expect(isRetryable(observed)).toBe(false)
-    expect(mode === 'stream' ? stream : complete).toHaveBeenCalledTimes(4)
-    if (mode === 'stream') expect(chunks.map(chunk => chunk.capacityRetry)).toEqual([1, 2, 3])
+    expect(mode === 'stream' ? stream : complete).toHaveBeenCalledTimes(6)
+    if (mode === 'stream') {
+      expect(chunks.map(chunk => [chunk.capacityRetry, chunk.capacityRetryMax])).toEqual([1, 2, 3, 4, 5].map(attempt => [attempt, 5]))
+    }
     expect(fallback[mode]).not.toHaveBeenCalled()
   })
 
@@ -98,14 +135,15 @@ describe('model capacity recovery', () => {
       throw failure()
     })
     const chunks: LLMStreamChunk[] = []
-    const pending = expect(run(new RetryingAdapter(adapter(stream)), chunks)).rejects.toMatchObject({ code: 'CAPACITY_RETRIES_EXHAUSTED' })
+    const pending = expect(run(new RetryingAdapter(adapter(stream)), chunks)).rejects.toMatchObject({ code: 'CAPACITY_RETRIES_EXHAUSTED', retryAttempts: 5, maxRetries: 5 })
     await vi.runAllTimersAsync()
     await pending
-    expect(stream).toHaveBeenCalledTimes(4)
-    expect(chunks.map(chunk => chunk.capacityRetry)).toEqual([2, 3])
+    expect(stream).toHaveBeenCalledTimes(6)
+    expect(chunks.map(chunk => [chunk.capacityRetry, chunk.capacityRetryMax])).toEqual([2, 3, 4, 5].map(attempt => [attempt, 5]))
   })
 
   it.each([detail, noCapacity])('cancels the active backoff immediately: %s', async message => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.5)
     const stream = vi.fn(async function* (): AsyncGenerator<LLMStreamChunk> { throw failure(message) })
     const controller = new AbortController()
     const chunks: LLMStreamChunk[] = []

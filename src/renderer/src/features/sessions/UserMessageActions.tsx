@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react'
 import { Icon, type IconName } from '@renderer/ui/icons'
 import { confirmDialog } from '@renderer/ui/ConfirmDialog'
 import { toast } from '@renderer/core/toast'
@@ -24,19 +24,19 @@ const confirmationKeys: Record<Exclude<SessionUserMessageAction, 'add'>, { title
   delete: { titleKey: 'sessions.message.deleteTurn', bodyKey: 'sessions.message.deleteTurnConfirmBody', confirmKey: 'sessions.actions.delete' }
 }
 
-type MessageActionProps = {
-  taskId: string; messageId: string; canMutate: boolean; busy: boolean
+type MessageActionProps<T extends string | undefined = string> = {
+  taskId: string; messageId: T; canMutate: boolean; busy: boolean
   onAction: SessionController['userMessageAction']
 }
 
-function useMessageAction({ taskId, messageId, canMutate, busy, onAction }: MessageActionProps, regenerate = false) {
+function useMessageAction({ taskId, messageId, canMutate, busy, onAction }: MessageActionProps<string | undefined>, regenerate = false) {
   const t = useT()
   const [working, setWorking] = useState(false)
   const flight = useRef(false)
   const viewRevision = useRef(0)
   useLayoutEffect(() => () => { viewRevision.current++ }, [taskId, messageId])
-  const run = async (action: SessionUserMessageAction): Promise<void> => {
-    if (flight.current || busy || (action !== 'add' && !canMutate)) return
+  const run = useCallback(async (action: SessionUserMessageAction): Promise<void> => {
+    if (!messageId || flight.current || busy || (action !== 'add' && !canMutate)) return
     const source = getEngineSource(), revision = viewRevision.current
     flight.current = true
     setWorking(true)
@@ -63,7 +63,7 @@ function useMessageAction({ taskId, messageId, canMutate, busy, onAction }: Mess
       }
     } catch (error) { toast.error(error instanceof Error ? error.message : String(error)) }
     finally { flight.current = false; setWorking(false) }
-  }
+  }, [busy, canMutate, messageId, onAction, regenerate, t, taskId])
   return { working, run }
 }
 
@@ -76,14 +76,8 @@ export function RestorePromptButton(props: MessageActionProps): JSX.Element {
   </button>
 }
 
-export function SessionRegenerateReplyButton(props: MessageActionProps): JSX.Element {
-  const t = useT()
-  const { working, run } = useMessageAction(props, true)
-  return <button type="button" className="message__action" aria-label={t('sessions.message.regenerate')} aria-busy={working || props.busy}
-    title={t('sessions.message.regenerateDetail')}
-    disabled={working || props.busy || !props.canMutate} onClick={() => void run('retry')}>
-    <Icon name="restart" size={15} aria-hidden="true" />
-  </button>
+export function useReplyMessageAction(props: MessageActionProps<string | undefined>) {
+  return useMessageAction(props, true)
 }
 
 export function UserMessageActions({

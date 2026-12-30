@@ -3,10 +3,9 @@ import { t, useT } from '@renderer/core/i18n'
 import { useEffect, useId, useMemo, useRef, useState, type JSX } from 'react'
 import { requestOrThrow } from '@renderer/core/engine/client'
 import { getEngineSource } from '@renderer/core/engine/source'
-import { isTaskPlanControl } from '@renderer/core/engine/task-plan'
-import { toolDisplayName } from '@renderer/core/engine/tool-labels'
 import { isChatModel } from '@shared/model-kind'
 import { isSelectableModel } from '@renderer/core/engine/model-selection'
+import { useApp } from '@renderer/core/app-context'
 import { useModels } from '@renderer/core/engine/model-store'
 import { listKnowledgeBases, type KnowledgeBase } from '@renderer/core/engine/knowledge'
 import { sessionWorkspaceQuery } from '@renderer/core/workspace/fs-client'
@@ -21,12 +20,8 @@ import { Spinner } from '@renderer/ui/ui-primitives'
 import type { AgentReferenceIdentity as AgentDefinition } from '../conversation/shared/agent-references'
 import { loadAgentTaskMode, saveAgentTaskMode } from '../conversation/shared/task-mode-store'
 import { notifySessionAgentsChanged } from './agent-identity'
-import {
-  canonicalAgentToolName,
-  isCustomAgent,
-  subscribeAgentCatalogueChanges,
-  visibleAgentToolCatalogue
-} from '@renderer/core/engine/agent-catalogue'
+import { isCustomAgent, subscribeAgentCatalogueChanges } from '@renderer/core/engine/agent-catalogue'
+import { agentToolChoices, defaultAgentTools, savedAgentTools, type AgentToolEntry } from './agent-tool-options'
 import { groupAgentTools, selectAgentToolGroup } from './agent-tool-groups'
 import {
   AGENT_TOOL_PRESETS,
@@ -82,13 +77,13 @@ const resourceState = (): Record<ResourceKey, ResourceState> => ({
   knowledgeBases: emptyResource(),
   allowedTools: emptyResource()
 })
-const newDraft = (): AgentDraft => ({
+const newDraft = (taskMode = true): AgentDraft => ({
   name: '',
   description: '',
   systemPrompt: '',
   model: '',
   temperature: '',
-  taskMode: false,
+  taskMode,
   skills: [],
   mcpServers: [],
   knowledgeBases: [],
@@ -100,9 +95,6 @@ function listResult<T>(value: T[] | { list?: T[] }): T[] {
 }
 function toggle(values: string[], value: string): string[] {
   return values.includes(value) ? values.filter((item) => item !== value) : [...values, value]
-}
-function defaultAgentTools(options: readonly ResourceChoice[]): string[] {
-  return options.filter((option) => option.defaultEnabled !== false).map((option) => option.id)
 }
 function hasDraftChanges(draft: AgentDraft, initial: AgentDraft): boolean {
   return (
@@ -117,17 +109,6 @@ function hasDraftChanges(draft: AgentDraft, initial: AgentDraft): boolean {
     )
   )
 }
-const TOOL_SUMMARY_KEYS = new Set([
-  'read_file',
-  'write_file',
-  'edit_file',
-  'list_files',
-  'search_files',
-  'run_command',
-  'exec_command'
-])
-const toolSummary = (name: string): string | undefined =>
-  TOOL_SUMMARY_KEYS.has(name) ? t(`agents.toolSummary.${name}`) : undefined
 
 function resourceSummary(option: ResourceChoice): string {
   const text =
@@ -228,6 +209,7 @@ function BindingGroup({
   // changing permissions or losing the category chosen before the search.
   const activeGroup = visibleGroups.find((group) => group.id === category) ?? visibleGroups[0]
   const panelId = `${groupId}-tools`
+  const mediaHintId = activeGroup?.id === 'media' ? `${panelId}-media-hint` : undefined
   const renderOption = (option: ResourceChoice): JSX.Element => (
     <div
       key={option.id}
@@ -443,6 +425,7 @@ function BindingGroup({
               <section
                 className="work-agent-manager__tool-panel"
                 id={panelId}
+                aria-describedby={mediaHintId}
                 aria-label={activeGroup
                   ? t('agents.tools.listAria', { label: activeGroup.label })
                   : t('agents.tools.listAriaDefault')}
@@ -458,6 +441,11 @@ function BindingGroup({
                       </span>
                     </div>
                     <div key={activeGroup.id} className="work-agent-manager__binding-list">
+                      {mediaHintId && (
+                        <p className="work-agent-manager__hint" id={mediaHintId}>
+                          {t('settings.agentMedia.hint')}
+                        </p>
+                      )}
                       {activeGroup.matches.map(renderOption)}
                     </div>
                   </>
@@ -512,6 +500,8 @@ export function AgentManager({
   newRequest = 0
 }: Props & { newRequest?: number }): JSX.Element {
   const t = useT()
+  const { userSettings } = useApp()
+  const defaultTaskMode = userSettings.taskModeWork !== false
   const { models } = useModels()
   const [agents, setAgents] = useState<AgentDefinition[]>([])
   const [loading, setLoading] = useState(true)
@@ -566,7 +556,7 @@ export function AgentManager({
   const close = (): void => dismissEditor('close')
   const returnToList = (): void => dismissEditor('list')
   const beginDraft = (): void => {
-    const next = newDraft()
+    const next = newDraft(defaultTaskMode)
     editorGeneration.current++
     setTemplateId('blank')
     templateBaseline.current = SESSION_AGENT_TEMPLATES[0]
@@ -752,41 +742,12 @@ export function AgentManager({
     )
     load(
       'allowedTools',
-      workspaceQuery.then(query => requestOrThrow<
-        | Array<{
-            name: string
-            displayName?: string
-            description?: string
-            source?: string
-            defaultEnabled?: boolean
-          }>
-        | {
-            list?: Array<{
-              name: string
-              displayName?: string
-              description?: string
-              source?: string
-              defaultEnabled?: boolean
-            }>
-          }
-      >({
+      workspaceQuery.then(query => requestOrThrow<AgentToolEntry[] | { list?: AgentToolEntry[] }>({
         method: 'GET',
         path: '/tools',
         toolProfile: 'general',
         query
-      })).then((result) =>
-        visibleAgentToolCatalogue(listResult(result))
-          .filter((item) => !isTaskPlanControl(item.name))
-          .map((item) => ({
-            id: item.name,
-            label: item.displayName || toolDisplayName(item.name),
-            description: item.description,
-            summary: toolSummary(item.name),
-            source: item.source,
-            category: `${item.name.startsWith('mcp_') ? t('agents.tools.sourceMcp') : item.source === 'skill' ? t('agents.tools.sourceSkill') : t('agents.tools.sourceBuiltin')}${item.defaultEnabled === false ? t('agents.tools.onDemandSuffix') : ''}`,
-            defaultEnabled: item.defaultEnabled
-          }))
-      )
+      })).then((result) => agentToolChoices(listResult(result)))
     )
     return () => {
       cancelled = true
@@ -810,13 +771,11 @@ export function AgentManager({
           systemPrompt: result.systemPrompt ?? '',
           model: result.model ?? '',
           temperature: result.temperature == null ? '' : String(result.temperature),
-          taskMode: loadAgentTaskMode(result.id),
+          taskMode: loadAgentTaskMode(result.id, defaultTaskMode),
           skills: result.skills ?? [],
           mcpServers: result.mcpServers ?? [],
           knowledgeBases: result.knowledgeBases ?? [],
-          allowedTools: [
-            ...new Set((result.allowedTools ?? []).map(canonicalAgentToolName))
-          ].filter((name) => !isTaskPlanControl(name)),
+          allowedTools: savedAgentTools(result.allowedTools ?? []),
           toolsInitialized: true
         }
         initialDraft.current = next
@@ -873,7 +832,9 @@ export function AgentManager({
         }
       })
       if (!current()) return
-      saveAgentTaskMode(result.id, draft.taskMode)
+      if (initialDraft.current?.taskMode !== draft.taskMode) {
+        saveAgentTaskMode(result.id, draft.taskMode)
+      }
       setAgents((previous) => [...previous.filter((item) => item.id !== result.id), result])
       editorGeneration.current++
       setDraft(null)

@@ -4,6 +4,7 @@ import { RESULT_IMAGE_UNAVAILABLE_MESSAGE } from '@shared/ipc'
 import { cancelResultImageThumbnail, readResultImage, readResultImageThumbnail, requestOrThrow } from '@renderer/core/engine/client'
 import { assertEngineSource, getEngineSource, getExpectedEngine, subscribeEngineSource } from '@renderer/core/engine/source'
 import { subscribeSessionPreview, sessionPreviewRevision } from '@renderer/core/workbench/preview-request'
+import { imageMiniatures } from '@renderer/core/workbench/image-miniature'
 import { t, useT } from '@renderer/core/i18n'
 import { decodeFinalResultAsset, MAX_FINAL_RESULT_ASSET_BYTES, type FinalResultAsset } from './final-result-asset'
 import { supportsResultImageThumbnail, type ResultImageThumbnail } from './result-image-thumbnail'
@@ -175,6 +176,7 @@ async function loadThumbnail(result: FinalResult, item: FinalResultItem, source:
     }
     const queued = thumbnailQueue.run(taskController.signal, priority, async () => {
       const assertFresh = (): void => {
+        taskController.signal.throwIfAborted()
         assertEngineSource(source)
         if (key !== assetKey(result, item, source)) throw new Error(t('artifacts.asset.stateChanged'))
       }
@@ -192,7 +194,12 @@ async function loadThumbnail(result: FinalResult, item: FinalResultItem, source:
         sha256: item.sha256,
         size: item.size
       }).catch(error => {
-        if (error instanceof Error && error.message === RESULT_IMAGE_UNAVAILABLE_MESSAGE) unavailableThumbnails.add(key)
+        assertFresh()
+        if (error instanceof Error && error.message === RESULT_IMAGE_UNAVAILABLE_MESSAGE) {
+          unavailableThumbnails.add(key)
+          if (unavailableThumbnails.size > 600) unavailableThumbnails.delete(unavailableThumbnails.keys().next().value!)
+          imageMiniatures.delete(key)
+        }
         throw error
       })
       assertFresh()
@@ -321,13 +328,14 @@ export function acquireCachedThumbnail(
 
 export function useFinalResultThumbnail(result: FinalResult, item: FinalResultItem, fetchMissing: boolean, retainWhenHidden = false, priority: ThumbnailPriority = 'near'): {
   url?: string; width?: number; height?: number; loading: boolean; error?: string; current: boolean; source: number; retry: () => void
+  previewKey?: string; instant: boolean
 } {
   const translate = useT()
   const source = useSyncExternalStore(subscribeEngineSource, getEngineSource)
   useSyncExternalStore(subscribeSessionPreview, () => sessionPreviewRevision(source, result.sessionId, item.path))
   const [ownerSource] = useState(getEngineSource), [attempt, setAttempt] = useState(0)
   const key = assetKey(result, item, ownerSource)
-  const [loaded, setLoaded] = useState<{ key: string; attempt: number; url?: string; width?: number; height?: number; error?: string }>()
+  const [loaded, setLoaded] = useState<{ key: string; attempt: number; url?: string; width?: number; height?: number; instant?: boolean; error?: string }>()
   const held = useRef<CachedThumbnail | undefined>(undefined)
   const current = source === ownerSource
   const releaseHeld = useCallback((): void => {
@@ -356,7 +364,7 @@ export function useFinalResultThumbnail(result: FinalResult, item: FinalResultIt
     const hit = acquireCachedThumbnail(result, item, source, key)
     if (hit) {
       held.current = hit.entry
-      setLoaded({ key, attempt, url: hit.url, width: hit.width, height: hit.height })
+      setLoaded({ key, attempt, url: hit.url, width: hit.width, height: hit.height, instant: true })
       return
     }
     const controller = new AbortController()
@@ -374,12 +382,16 @@ export function useFinalResultThumbnail(result: FinalResult, item: FinalResultIt
   const retry = useCallback(() => {
     authorizedThumbnails.delete(key)
     unavailableThumbnails.delete(key)
+    imageMiniatures.delete(key)
     setAttempt(n => n + 1)
   }, [key])
   const settled = current && loaded?.key === key && loaded.attempt === attempt ? loaded : undefined
   const activeUrl = (fetchMissing || retainWhenHidden) ? settled?.url : undefined
   return {
     url: activeUrl,
+    // Content hashes alone never authorize a preview for another locator, even on a cache hit.
+    previewKey: current && authorizedThumbnails.has(key) && !unavailableThumbnails.has(key) ? key : undefined,
+    instant: !!activeUrl && !!settled?.instant,
     width: settled?.width,
     height: settled?.height,
     error: !current ? translate('artifacts.asset.connectionChanged') : settled?.error,
@@ -415,6 +427,7 @@ export function clearFinalResultMemoryCache(): {
   for (const [k, entry] of [...thumbnails.entries()]) evictThumbnail(k, entry)
   authorizedThumbnails.clear()
   unavailableThumbnails.clear()
+  imageMiniatures.clear()
   cache.clear()
   return { clearedThumbnails, clearedOriginals }
 }

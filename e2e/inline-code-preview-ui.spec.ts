@@ -204,7 +204,7 @@ test.beforeAll(async () => {
     win.show()
     win.focus()
   })
-  await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+  await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
 
   const tasks = [{
     id: taskId,
@@ -228,7 +228,7 @@ test.beforeAll(async () => {
   })
 
   await page.reload()
-  await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 60_000 })
+  await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 60_000 })
 })
 
 test.afterAll(async () => {

@@ -1,0 +1,49 @@
+.image-placeholder {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: inherit;
+  background: var(--image-dawn-sky);
+  color: var(--image-dawn-ink);
+  pointer-events: none;
+  user-select: none;
+}
+.image-placeholder[data-placeholder='static'] { background: var(--bg-elevated); }
+.image-placeholder[data-revealing] { opacity: 0; }
+.image-placeholder__landscape { width: min(100%, 384px); height: 100%; }
+.image-placeholder__sun { fill: var(--image-dawn-glow); transform-origin: 182px 71px; }
+.image-placeholder[data-placeholder='mist'] { background: var(--bg-surface); color: var(--image-mist-focus); }
+.image-placeholder > canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.image-placeholder__focus { position: relative; width: min(14%, 56px); max-height: 60%; filter: drop-shadow(0 1px 3px var(--image-mist-shadow)); }
+.image-placeholder[data-placeholder='orbit'] {
+  position: relative;
+  inset: auto;
+  width: 100%;
+  height: clamp(52px, 28cqh, 132px);
+  background: transparent;
+  color: var(--image-orbit-track);
+}
+.image-placeholder__sky { position: absolute; width: 100%; height: 100%; }
+.image-placeholder__star { transform-origin: 140px 66px; fill: var(--image-orbit-star); }
+.image-placeholder__satellite { fill: var(--image-orbit-star); }
+
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .image-placeholder[data-revealing] { transition: opacity var(--image-reveal) var(--ease-out); }
+  .image-placeholder[data-in-view] .image-placeholder__sun,
+  .image-placeholder[data-in-view] .image-placeholder__star {
+    animation: image-wait-breathe var(--image-breathe) ease-in-out var(--image-wait) infinite;
+  }
+  .image-placeholder[data-in-view] .image-placeholder__focus {
+    animation: image-wait-focus var(--image-breathe) ease-in-out var(--image-wait) infinite;
+  }
+  .image-placeholder[data-in-view] .image-placeholder__orbit {
+    animation: image-wait-orbit var(--image-orbit) linear var(--image-wait) infinite;
+  }
+  .image-placeholder[data-in-view] .image-placeholder__satellite { animation-direction: reverse; }
+  .image-placeholder[data-in-view][data-revealing] * { animation-play-state: paused; }
+}
+@keyframes image-wait-breathe { 50% { opacity: .72; transform: scale(.84); } }
+@keyframes image-wait-focus { 50% { opacity: .65; transform: scale(.82); } }
+@keyframes image-wait-orbit { to { transform: rotate(1turn); } }

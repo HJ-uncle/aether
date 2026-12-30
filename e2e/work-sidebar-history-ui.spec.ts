@@ -139,7 +139,7 @@ async function seed(activeTaskId: string | null = null, seededTasks = tasks): Pr
     const state = (await window.aether.storage.loadAll()).entries[key] as SessionState | undefined
     return [state?.tasks.length, state?.activeTaskId]
   }, storageKey)).toEqual([seededTasks.length, activeTaskId])
-  await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
+  await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎就绪')
   await expect(tab('最近')).toHaveAttribute('aria-selected', 'true')
 }
 async function loadNext(expected: number): Promise<void> {
@@ -172,7 +172,7 @@ test.beforeAll(async () => {
   app = await electron.launch({ args: [process.env.AETHER_E2E_APP_ENTRY || join(root, 'out/main/index.js'), `--user-data-dir=${profile}`, '--force-device-scale-factor=1'], cwd: root, env })
   page = await app.firstWindow(); page.on('pageerror', error => errors.push(error.message)); page.on('crash', () => errors.push('Renderer crashed'))
   await app.evaluate(({ BrowserWindow }) => { const win = BrowserWindow.getAllWindows()[0]; win.show(); win.focus() })
-  await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+  await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
 })
 test.beforeEach(async () => { await windowSize(1440); await seed() })
 test.afterEach(async ({}, info) => {
@@ -442,7 +442,7 @@ test('归档历史在打开与重载后不显示输入，恢复及再次归档�
   await expect.poll(async () => (await storedTask())?.draft).toBe(draft)
 
   await page.reload()
-  await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
+  await expect(page.locator('.status-bar')).toContainText('引擎就绪')
   await expect(tab('归档')).toHaveAttribute('aria-selected', 'true')
   await expectArchivedHistory()
   await expect(row(id)).toHaveAttribute('data-selected', 'true')

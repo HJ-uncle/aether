@@ -324,12 +324,13 @@ export async function executeToolBatch(items: RegisteredToolCall[], ctx: AgentCo
     }
     if (offeredTools && !offeredTools.has(item.call.name)) {
       const recoverable = ctx.tools.has(item.call.name) && offeredTools.has('load_tools')
-      results[index] = statusResult('failed', JSON.stringify({
+      const output = JSON.stringify({
         code: 'TOOL_NOT_LOADED', toolName: item.call.name, retryable: recoverable,
         message: recoverable
           ? 'Tool not executed: its definition was not offered in this request. Call load_tools with this exact name, then use the complete schema in the next request.'
           : 'Tool not executed: this tool was not offered in the current request. Use the available definitions.',
-      }))
+      })
+      results[index] = { ...statusResult('failed', output), metadata: { code: 'TOOL_NOT_LOADED', notExecuted: true } }
       continue
     }
     if (item.call._parseError) {
@@ -345,7 +346,7 @@ export async function executeToolBatch(items: RegisteredToolCall[], ctx: AgentCo
         parseError: item.call._parseError,
         rawArgsCharacters: item.call._rawArgs?.length ?? 0,
       })
-      results[index] = statusResult('failed', output, item.call._parseError)
+      results[index] = { ...statusResult('failed', output, item.call._parseError), metadata: { code: 'TOOL_ARGUMENTS_INVALID', notExecuted: true } }
       continue
     }
     try {

@@ -31,10 +31,10 @@ async function loadQueueTools(info: TestInfo) {
   // Bundle only the desktop defaults that require Electron out of the pure gateway test. Inject the real catalog transport below.
   const file = info.outputPath('queue-test.cjs'); mkdirSync(dirname(file), { recursive: true })
   await build({ stdin: { contents: "export { EngineQueueGateway } from './src/main/next-turn-engine-gateway'; export { NextTurnDispatcher } from './src/main/next-turn-dispatcher'; export { queueSubmission } from './src/renderer/src/core/engine/session-queue-entry'", resolveDir: root, loader: 'ts' },
-    outfile: file, bundle: true, platform: 'node', format: 'cjs', external: ['react'], alias: { '@shared': resolve(root, 'src/shared'), '@renderer': resolve(root, 'src/renderer/src') },
+    outfile: file, bundle: true, platform: 'node', format: 'cjs', external: ['electron', 'react', '@napi-rs/canvas'], alias: { '@shared': resolve(root, 'src/shared'), '@renderer': resolve(root, 'src/renderer/src') },
     plugins: [{ name: 'isolate-desktop-host', setup(builder) {
       builder.onLoad({ filter: /[/\\]engine[/\\]host\.ts$/ }, () => ({ contents: 'export const engineHost = {}' }))
-      builder.onLoad({ filter: /[/\\]fs[/\\]file-service\.ts$/ }, () => ({ contents: 'export function assertAllowed() { throw new Error("unexpected filesystem access") }' }))
+      builder.onLoad({ filter: /[/\\]fs[/\\]file-service\.ts$/ }, () => ({ contents: 'export const MAX_BINARY_BYTES = 32 * 1024 * 1024; export function assertAllowed() { throw new Error("unexpected filesystem access") }' }))
     } }] })
   return createRequire(__filename)(file) as {
     EngineQueueGateway: new (fixture: unknown) => Queue

@@ -206,7 +206,7 @@ test.describe('Work dependency feedback DOM', () => {
     await draw('done', { pending: [{kind:'permission'}] }); await check('待授权')
     await page.getByRole('button', { name: '确认授权' }).press('Enter')
     expect(await page.evaluate(() => Reflect.get(window, 'approved'))).toBe(true)
-    await draw('done', {}, { capacityRetry: 1 }); await check('模型服务繁忙，正在重试（1/3）')
+    await draw('done', {}, { capacityRetry: 1, capacityRetryMax: 5 }); await check('模型服务繁忙，正在重试（1/5）')
     await draw('done', {}, { items: [{kind:'content',text:'新回复'}] }); await check('正在生成回复…')
     await expect(upper).toHaveAttribute('aria-expanded', 'true')
     await expect(page.locator('.work-run-status__elapsed')).toBeVisible()

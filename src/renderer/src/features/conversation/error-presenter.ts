@@ -103,7 +103,12 @@ function knownReason(raw: string, state: Record<string, unknown> | undefined, or
   // Generic provider failures may carry the specific cause only in the original diagnostic.
   if (!state || status === 'failed' || status === 'interrupted') {
     if (state?.errorCode === 'CAPACITY_RETRIES_EXHAUSTED') {
-      return t('conversation.core.error.capacityRetriesExhausted')
+      const attempts = typeof state.retryAttempts === 'number' && Number.isFinite(state.retryAttempts) && state.retryAttempts >= 0
+        ? Math.floor(state.retryAttempts) : undefined
+      if (attempts !== undefined) {
+        return t('conversation.core.error.capacityRetriesExhausted', { count: attempts })
+      }
+      return t('conversation.core.error.capacityRetriesExhaustedGeneric')
     }
     const capacity = /\b(?:capacity_exceeded|model capacity is unavailable)\b/i
     if (capacity.test(haystack) || (state && (capacity.test(original ?? '') || capacity.test(raw)))) {
@@ -192,6 +197,8 @@ export function presentSessionError(rawValue: string, context?: SessionErrorCont
     status: context.status,
     runId: context.runId,
     errorCode: typeof context.error === 'object' ? context.error?.code : undefined,
+    retryAttempts: typeof context.error === 'object' ? context.error?.retryAttempts : undefined,
+    maxRetries: typeof context.error === 'object' ? context.error?.maxRetries : undefined,
     stopReason: context.stopReason
   } : parseState(raw)
   const status = textField(state?.status)

@@ -47,7 +47,10 @@ export interface ImageMediaConfig {
 }
 
 export interface DeclaredMediaOperationCapability {
-  operation: VideoOperation | AudioOperation | 'image-generation' | 'image-edit'
+  operation: VideoOperation | AudioOperation | 'text-to-image' | 'image-generation' | 'image-edit'
+  imageSizes?: ImageSizeOption[]
+  imageQualities?: string[]
+  imageAspectRatios?: string[]
   durations?: VideoDuration[]
   aspectRatios?: VideoAspectRatio[]
   resolutions?: VideoResolution[]

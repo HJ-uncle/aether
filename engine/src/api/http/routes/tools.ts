@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { getRequestToolProfile } from '../tool-profile.js'
 import { createToolRegistry } from '../../../tools/registry-factory.js'
+import { AGENT_MEDIA_PERMISSIONS, isAgentMediaToolName } from '../../../tools/agent-media-permissions.js'
 import { paginateArray, success } from '../response.js'
 import { skillsRegistry } from '../../../skills/index.js'
 import { SQLiteAgentStore } from '../../../storage/agent/index.js'
@@ -60,55 +61,14 @@ export async function toolRoutes(fastify: FastifyInstance) {
     return reply.send(success({ toolkits: [...builtin, ...plugins.map(plugin => agentId && !agent ? { ...plugin, available: false, reason: '绑定的 Agent 已不可用，请重新选择' } : plugin)] }))
   })
 
-  // 获取所有工具列表（包括系统工具和技能工具）
-  fastify.get<{ Querystring: ToolQuery }>('/tools', async (request, reply) => {
+  // Configuration catalogues, not the set of executable tools in any given turn.
+  const listTools = async (request: FastifyRequest<{ Querystring: ToolQuery }>, includeSkills: boolean) => {
     const toolProfile = getRequestToolProfile(request)
     const { current, pageSize, agentId } = request.query
     const tenantId = (request as any).authContext?.tenantId ?? 'default'
     const workspace = captureWorkspaceRouteBinding(request)
     const workspaceRoot = workspace.projectRoot
 
-    let allowedTools: string[] | null = null
-    let allowedSkills: string[] | null = null
-    let allowedMcpServers: string[] | null = null
-    let agentAvailable = !agentId
-    if (agentId) {
-      const agent = await resolveMainAgent(agentId, tenantId, () => recommendedAgentTools(toolProfile), agentStore)
-      if (agent) {
-        agentAvailable = true
-        allowedTools = agent.allowedTools
-        allowedSkills = agent.skills
-        allowedMcpServers = agent.mcpServers
-      }
-    }
-
-    const defaultTools = new Set(await recommendedAgentTools(toolProfile))
-    const { registry } = await createToolRegistry({ toolProfile, allowedTools, allowedSkills, allowedMcpServers, workspaceRoot,
-      ...(!agentId ? { toolExposure: 'catalogue' as const } : {}) })
-    const pluginDefinitions = agentAvailable ? await pluginToolDefinitions(tenantId, allowedTools) : []
-    const toolsList = [...registry.list(), ...pluginDefinitions].map(t => ({
-      name: t.name,
-      displayName: t.displayName,
-      description: t.description,
-      parameters: t.parameters,
-      source: toolSource(t),
-      defaultEnabled: defaultTools.has(t.name),
-      ...(t.outputSchema ? { outputSchema: t.outputSchema } : {}),
-    }))
-    assertWorkspaceRouteBinding(workspace)
-    return reply.code(200).send(paginateArray(toolsList, current, pageSize))
-  })
-
-  // 获取系统工具列表（排除技能工具）
-  fastify.get<{ Querystring: ToolQuery }>('/system-tools', async (request, reply) => {
-    const toolProfile = getRequestToolProfile(request)
-    const { current, pageSize, agentId } = request.query
-    const tenantId = (request as any).authContext?.tenantId ?? 'default'
-    const workspace = captureWorkspaceRouteBinding(request)
-    const workspaceRoot = workspace.projectRoot
-
-    // 不传 agentId 时：不做任何过滤，返回全量系统工具（用于展示可选工具列表）
-    // 传 agentId 时：按 Agent 配置过滤，返回该 Agent 实际可用的工具
     let allowedTools: string[] | null = null
     let allowedSkills: string[] | null = null
     let allowedMcpServers: string[] | null = null
@@ -128,7 +88,7 @@ export async function toolRoutes(fastify: FastifyInstance) {
       ...(!agentId ? { toolExposure: 'catalogue' as const } : {}) })
     const pluginDefinitions = agentAvailable ? await pluginToolDefinitions(tenantId, allowedTools) : []
     const toolsList = [...registry.list(), ...pluginDefinitions]
-      .filter(t => toolSource(t) !== 'skill')
+      .filter(t => !isAgentMediaToolName(t.name) && (includeSkills || toolSource(t) !== 'skill'))
       .map(t => ({
         name: t.name,
         displayName: t.displayName,
@@ -138,9 +98,19 @@ export async function toolRoutes(fastify: FastifyInstance) {
         defaultEnabled: defaultTools.has(t.name),
         ...(t.outputSchema ? { outputSchema: t.outputSchema } : {}),
       }))
+    // No placeholder tools or call schemas: the chat registry accepts only connection-bound instances.
+    const mediaPermissions = AGENT_MEDIA_PERMISSIONS
+      .filter(item => agentAvailable && (!agentId || allowedTools?.includes(item.name)))
+      .map(item => ({
+        ...item, source: 'builtin', permissionOnly: true, defaultEnabled: defaultTools.has(item.name),
+        description: `允许主 Agent ${item.displayName}。仅在本轮允许调用且对应的媒体模型可用时生效。`,
+      }))
     assertWorkspaceRouteBinding(workspace)
-    return reply.code(200).send(paginateArray(toolsList, current, pageSize))
-  })
+    return paginateArray([...toolsList, ...mediaPermissions], current, pageSize)
+  }
+
+  fastify.get<{ Querystring: ToolQuery }>('/tools', request => listTools(request, true))
+  fastify.get<{ Querystring: ToolQuery }>('/system-tools', request => listTools(request, false))
 
   // 获取自定义技能列表（SKILLs 目录中的技能）
   fastify.get<{ Querystring: { current?: number; pageSize?: number; path?: string } }>('/external-skills', async (request, reply) => {

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type JSX, type RefObject } from 'react'
+import { useEffect, useRef, useState, type JSX, type RefObject } from 'react'
 import { ErrorText } from '@renderer/ui/ErrorText'
 import type { FinalResult, FinalResultItem } from '@shared/final-result'
 import type { ImageBatch, ImageBatchFrame } from '@shared/root-run'
@@ -7,18 +7,19 @@ import { useT } from '@renderer/core/i18n'
 import { CanvasImageViewer } from '../canvas/CanvasImageViewer'
 import { useSessionCanvas } from '../canvas/CanvasSessionProvider'
 import { Icon } from '@renderer/ui/icons'
-import { Spinner } from '@renderer/ui/ui-primitives'
+import { PreviewImage } from '@renderer/ui/ImagePlaceholder'
+import { imageMiniatures } from '@renderer/core/workbench/image-miniature'
 import { ImageViewerDialog } from '../conversation/shared/ImageViewerDialog'
 import { formatElapsedDuration } from '../conversation/shared/usage'
 import { DeliveryCaption, DeliveryGallery, DeliveryStage, DeliveryThumbnail } from './DeliveryGallery'
-import { ImageBatchFrameStage, QuietRingSpinner, imageFrameStateLabel, summarizeImageBatch } from './ImageBatchProgress'
-import { MAX_INLINE_ORIGINAL_BYTES, acquireCachedThumbnail, useFinalAssetUrl, useFinalResultAsset, useFinalResultThumbnail, useProgressiveOriginalUrl } from './useFinalResultAsset'
+import { ImageBatchFrameStage, imageFrameStateLabel, summarizeImageBatch } from './ImageBatchProgress'
+import { MAX_INLINE_ORIGINAL_BYTES, useFinalAssetUrl, useFinalResultAsset, useFinalResultThumbnail, useProgressiveOriginalUrl } from './useFinalResultAsset'
 
 type Size = { width: number; height: number }
 interface Props { result: FinalResult; item: FinalResultItem; active: boolean; deliveryItems?: FinalResultItem[] }
 
-function useImageInView(target: RefObject<HTMLElement | null>, active: boolean, rootMargin = '0px'): boolean {
-  const [visible, setVisible] = useState(false)
+function useImageInView(target: RefObject<HTMLElement | null>, active: boolean, rootMargin = '0px'): boolean | undefined {
+  const [visible, setVisible] = useState<boolean>()
   useEffect(() => {
     if (!active || !target.current) return
     const observer = new IntersectionObserver(([entry]) => setVisible(entry.isIntersecting), { rootMargin })
@@ -37,6 +38,7 @@ export function GeneratedImageGallery({
   items,
   active,
   imageBatch,
+  live,
   startedAt,
   referenceAspect
 }: {
@@ -44,6 +46,7 @@ export function GeneratedImageGallery({
   items: FinalResultItem[]
   active: boolean
   imageBatch?: ImageBatch
+  live: boolean
   startedAt?: number
   referenceAspect?: number
 }): JSX.Element | null {
@@ -114,7 +117,7 @@ export function GeneratedImageGallery({
                 onSelect={() => select(offset)}
               >
                 {slot.frame.state === 'running' ? (
-                  <QuietRingSpinner size={15} />
+                  <Icon name="sparkles" size={15} />
                 ) : (
                   <span className="work-image-batch__slot-label">{imageFrameStateLabel(slot.frame.state)}</span>
                 )}
@@ -129,6 +132,8 @@ export function GeneratedImageGallery({
             item={selected.item}
             active={active}
             deliveryItems={items}
+            batch={slots.length > 1}
+            live={live}
             selectedIndex={selected.doneOffset}
             position={totalCount > 1 ? `${selected.index} / ${totalCount}` : undefined}
           />
@@ -163,7 +168,7 @@ function GalleryThumbnail({ result, item, active, index, selected, onSelect }: P
   const t = useT()
   const button = useRef<HTMLButtonElement>(null)
   const visible = useImageInView(button, active)
-  const { url: src, current } = useFinalResultThumbnail(result, item, visible)
+  const { url: src, current } = useFinalResultThumbnail(result, item, !!visible)
   const [failed, setFailed] = useState('')
   return <DeliveryThumbnail buttonRef={button} index={index} label={t('artifacts.image.viewThumbAria', { index, name: item.name })}
     name={item.name} selected={selected} disabled={!active || !current} onSelect={onSelect}>
@@ -204,44 +209,35 @@ function StandaloneOriginalViewer({ result, item, deliveryItems = [item], select
   />
 }
 
-function GeneratedImage({ result, item, active, deliveryItems, selectedIndex = 0, position }: Props & { selectedIndex?: number; position?: string }): JSX.Element {
+function GeneratedImage({ result, item, active, deliveryItems, selectedIndex = 0, position, batch, live }: Props & {
+  selectedIndex?: number; position?: string; batch: boolean; live: boolean
+}): JSX.Element {
   const t = useT()
   const canvas = useSessionCanvas()
   const frame = useRef<HTMLElement>(null)
   const near = useImageInView(frame, active, '320px')
   const [focused, setFocused] = useState(false)
-  const scopeKey = JSON.stringify([result.sessionId, result.runId])
   const itemKey = JSON.stringify([result.sessionId, result.runId, item.assetId, item.sha256])
   const [expandedKey, setExpandedKey] = useState('')
   const [failedState, setFailedState] = useState<{ key: string; url: string }>()
-  const lastHold = useRef<{ scopeKey: string; url: string; release: () => void } | null>(null)
   const expanded = expandedKey === itemKey
   const failed = failedState?.key === itemKey ? failedState.url : ''
   const visible = active && (near || focused)
-  const { url: src, width, height, current, error, retry, source } = useFinalResultThumbnail(result, item, visible)
-  const size: Size | undefined = width && height ? { width, height } : undefined
+  // Lease authorized hits before the first observation, but never fetch an offscreen original.
+  const { url: src, width, height, current, error, retry, instant, previewKey } = useFinalResultThumbnail(result, item, visible, near === undefined)
+  const miniature = previewKey && !src ? imageMiniatures.peek(previewKey) : undefined
+  const knownWidth = width ?? item.width ?? miniature?.width, knownHeight = height ?? item.height ?? miniature?.height
+  const size: Size | undefined = knownWidth && knownHeight ? { width: knownWidth, height: knownHeight } : undefined
   const eligibleOriginal = visible && current && Boolean(src) && item.size > 0 && item.size <= MAX_INLINE_ORIGINAL_BYTES
   const originalSrc = useProgressiveOriginalUrl(result, item, eligibleOriginal)
   const displaySrc = originalSrc ?? src
   const showingOriginal = Boolean(originalSrc)
-  const isSingle = !deliveryItems || deliveryItems.length <= 1
+  const box = !batch && size ? {
+    width: `min(${size.width}px, 100cqw, ${480 * size.width / size.height}px, ${60 * size.width / size.height}vh)`,
+    aspectRatio: `${size.width} / ${size.height}`, minHeight: 0
+  } : undefined
   const frameDuration = formatElapsedDuration(item.imageFrame?.durationMs)
   const failure = error || (src && failed === src ? t('artifacts.image.thumbnailError') : '')
-  useLayoutEffect(() => {
-    if (!active || !current || !src) return
-    const next = acquireCachedThumbnail(result, item, source)
-    if (!next) return
-    const previous = lastHold.current
-    lastHold.current = { scopeKey, url: next.url, release: next.release }
-    previous?.release()
-  }, [active, current, src, result, item, source, scopeKey])
-  useEffect(() => () => {
-    lastHold.current?.release()
-    lastHold.current = null
-  }, [scopeKey, active, current])
-  const heldUrl = !displaySrc && !failure && active && current && lastHold.current?.scopeKey === scopeKey ? lastHold.current.url : undefined
-  const renderSrc = displaySrc ?? heldUrl
-  const isHoldingPrevious = !displaySrc && Boolean(heldUrl)
   const openOriginal = (): void => {
     if (!current) return
     setExpandedKey(itemKey)
@@ -255,7 +251,7 @@ function GeneratedImage({ result, item, active, deliveryItems, selectedIndex = 0
   const format = item.mimeType === 'image/jpeg' ? 'JPEG' : item.mimeType === 'image/webp' ? 'WebP' : item.mimeType.slice('image/'.length).toUpperCase()
   return <figure ref={frame} className="work-delivery-gallery__figure work-generated-image" data-final-result-item={item.id} data-final-result-kind="image" data-frame-index={item.imageFrame?.index}>
     <DeliveryStage>
-      {active ? (failure ? <div className="work-generated-image__open work-generated-image__open--failed" role="status">
+      {active ? (failure ? <div className="work-generated-image__open work-generated-image__open--failed" style={box} role="status">
         <div className="work-generated-image__state">
           <ErrorText message={failure} fallback={t('artifacts.image.thumbnailErrorFallback')} />
           {current ? <span className="work-generated-image__actions">
@@ -263,17 +259,16 @@ function GeneratedImage({ result, item, active, deliveryItems, selectedIndex = 0
             <button type="button" className="work-generated-image__retry" onClick={openOriginal}>{t('artifacts.image.viewOriginal')}</button>
           </span> : null}
         </div>
-      </div> : <button type="button" className="work-generated-image__open" disabled={!current} title={t('artifacts.image.viewOriginal')}
+      </div> : <button type="button" className="work-generated-image__open" style={box} data-sized={!!box || undefined}
+        disabled={!current} aria-busy={!displaySrc} title={t('artifacts.image.viewOriginal')}
         aria-label={t('artifacts.image.viewOriginalNamedAria', { name: item.name })}
         onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} onClick={openOriginal}>
-        {renderSrc ? <img src={renderSrc} alt={t('artifacts.image.generatedImageAlt', { name: item.name })} data-image-quality={showingOriginal ? 'original' : 'thumbnail'} decoding={isSingle ? 'async' : 'sync'}
-          style={isSingle && size ? {
-            width: `min(${size.width}px, 100cqw, ${480 * size.width / size.height}px, ${60 * size.width / size.height}vh)`,
-            aspectRatio: `${size.width} / ${size.height}`
-          } : undefined}
-          onError={() => { if (!isHoldingPrevious && !showingOriginal && src) setFailedState({ key: itemKey, url: src }) }} />
-          : <ImageSpace size={size} loading={visible} />}
-      </button>) : <ImageSpace size={size} />}
+        {!displaySrc && !box && !batch && <span className="work-generated-image__space" />}
+        <PreviewImage key={itemKey} src={displaySrc} cacheKey={previewKey} size={size}
+          publishing={live} quiet={near === false && !focused} instant={instant || showingOriginal}
+          alt={t('artifacts.image.generatedImageAlt', { name: item.name })} data-image-quality={showingOriginal ? 'original' : 'thumbnail'}
+          onError={() => { if (!showingOriginal && src) setFailedState({ key: itemKey, url: src }) }} />
+      </button>) : <span className="work-generated-image__space" style={box} />}
     </DeliveryStage>
     <DeliveryCaption title={item.path} canvasAction={active && current && canvas?.sessionId === result.sessionId ? {
       title: t('artifacts.image.locateInCanvasTitle'), onClick: () => canvas.pin(result, item, size)
@@ -293,10 +288,3 @@ function GeneratedImage({ result, item, active, deliveryItems, selectedIndex = 0
   </figure>
 }
 
-function ImageSpace({ size, loading }: { size?: Size; loading?: boolean }): JSX.Element {
-  const t = useT()
-  return <span className="work-generated-image__state" style={size ? {
-    width: `min(${size.width}px, 100cqw, ${480 * size.width / size.height}px, ${60 * size.width / size.height}vh)`,
-    aspectRatio: `${size.width}/${size.height}`, minHeight: 0
-  } : undefined}>{loading ? <><Spinner size={16} />{t('artifacts.result.loadingImage')}</> : null}</span>
-}

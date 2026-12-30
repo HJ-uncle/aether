@@ -312,13 +312,15 @@ test.beforeAll(async () => {
   page = await app.firstWindow(); page.on('pageerror', error => errors.push(error.message)); page.on('crash', () => errors.push('Renderer crashed'))
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   await app.evaluate(({ BrowserWindow }) => { const window = BrowserWindow.getAllWindows()[0]; window.setContentSize(1440, 1000); window.show(); window.focus() })
-  await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+  await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
   await page.evaluate(({ key, sessionId, title, now, modelId }) => {
-    localStorage.setItem(key, JSON.stringify({ tasks: [{ id: sessionId, title, status: 'done', draft: '', createdAt: now,
-      updatedAt: now, workspacePath: null, modelId, attachments: [], sources: [] }], activeTaskId: sessionId }))
+    const state = { tasks: [{ id: sessionId, title, status: 'done', draft: '', createdAt: now,
+      updatedAt: now, workspacePath: null, modelId, attachments: [], sources: [] }], activeTaskId: sessionId }
+    localStorage.setItem(key, JSON.stringify(state))
+    if (window.aether?.storage?.set(key, state)) window.aether.storage.flush()
     localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 50 }))
   }, { key: 'aether.work.state.v1:' + encodeURIComponent(engineStorageKey({ mode: 'remote', baseUrl: origin })), sessionId, title, now, modelId })
-  await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
+  await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎就绪')
   await expect(page.locator('.work-view').getByRole('heading', { name: title, exact: true })).toBeVisible()
   expect(await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches)).toBe(false)
 })
@@ -345,8 +347,11 @@ test.afterAll(async () => {
 })
 
 test('首次展开 67 步过程：每个动画帧的可见回执和过程文本均不覆盖正文', async ({}, info) => {
-  await expect(toggle()).toHaveAttribute('aria-expanded', 'false'); await expect(toggle()).toContainText('67 步')
+  await expect(toggle()).toHaveAttribute('aria-expanded', 'false')
+  await expect(toggle()).toContainText('查看记录')
+  await expect(toggle()).not.toContainText('67 步')
   await pauseOuterFollowing(); await startProbe(); await toggle().click(); await stableOpen(0)
+  await expect(toggle()).toContainText('67 步')
   const sections = page.locator('.work-conversation .work-process-section')
   await expect(sections).toHaveCount(8)
   expect(await sections.evaluateAll(elements => elements.map(element => Number(element.getAttribute('data-tool-count')))))
@@ -462,7 +467,7 @@ test('历史成果展开：真实向上阅读后保持标题和视口位置，�
   // A later turn makes this a genuine historical card, with content below it.
   includeLaterTurn = true
   await page.reload()
-  await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
+  await expect(page.locator('.status-bar')).toContainText('引擎就绪')
   await expect(page.locator('.work-conversation').getByRole('heading', { name: laterTitle, exact: true })).toBeVisible()
   const panel = page.locator('.work-conversation .work-progress-panel[data-result-turn-id]')
   const button = panel.locator('.work-progress-panel__changes-toggle'), heading = panel.locator('.work-progress-panel__heading')

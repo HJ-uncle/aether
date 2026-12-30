@@ -47,4 +47,20 @@ describe('image provider transport', () => {
     await probeImageConnection(connection); await expect(probeImageConnection(connection)).rejects.toThrow(/无法通过连接测试验证/)
     expect(request.mock.calls.map(([url, opts]) => [url, opts?.method ?? 'GET'])).toEqual(Array(2).fill([connection.baseUrl + '/models/' + model, 'GET']))
   })
+  it('prevents extraParams from overriding single-frame billing count or explicit size/quality on generations and edits', async () => {
+    const requests: RequestInit[] = []
+    vi.stubGlobal('fetch', async (_url: string | URL, init: RequestInit) => {
+      requests.push(init)
+      return result({ b64_json: image().toString('base64') })
+    })
+    const mediaConfig = { size: '1536x1024', quality: 'medium', extraParams: { n: 4, N: 3, size: '256x256', quality: 'high', style: 'vivid' } }
+    await generateImage({ ...connection, mediaConfig }, 'a tree')
+    expect(JSON.parse(String(requests[0].body))).toEqual({ model, prompt: 'a tree', n: 1, size: '1536x1024', quality: 'medium', style: 'vivid' })
+    await generateImage({ ...connection, mediaConfig }, 'edit tree', undefined, [{ name: 'base.png', bytes: image(), mimeType: 'image/png' }])
+    const form = requests[1].body as FormData
+    expect(form.get('n')).toBe('1')
+    expect(form.get('size')).toBe('1536x1024')
+    expect(form.get('quality')).toBe('medium')
+    expect(form.get('style')).toBe('vivid')
+  })
 })

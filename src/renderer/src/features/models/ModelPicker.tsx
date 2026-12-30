@@ -15,15 +15,16 @@ import {
   modelKindOf
 } from '@shared/model-kind'
 import { getModelState, useModels } from '@renderer/core/engine/model-store'
-import { getEngineSource, subscribeEngineSource } from '@renderer/core/engine/source'
+import { getEngineSource, isEngineReady, subscribeEngineReadiness, subscribeEngineSource } from '@renderer/core/engine/source'
 import { useI18n } from '@renderer/core/i18n'
 import { compactProviderName, displayName, ModelDetails, providerName } from './ModelOptionDetails'
 import { Select, type SelectAction, type SelectOption } from '@renderer/ui/Select'
 import { ModelFormDialog } from './ModelFormDialog'
 import './model-picker.css'
 import { isSelectableModel, selectionValue } from '@renderer/core/engine/model-selection'
-import { canOfferDirectMedia } from '@renderer/core/engine/model-settings-request'
-import { modelPickerHint, modelPickerPresentation, modelPickerTrigger } from './model-picker-state'
+import { DIRECT_MEDIA_CAPABILITY } from '@shared/direct-media-contract'
+import { getMediaCapabilities, probeMediaCapabilities, subscribeMediaCapabilities } from '@renderer/core/engine/model-settings-request'
+import { chatImagePickerHint, modelPickerHint, modelPickerPresentation, modelPickerTrigger, type ImagePickerContext } from './model-picker-state'
 
 export interface ModelPickerProps {
   /** Empty selects the mode controller's default; unavailable historical IDs remain visibly unavailable. */
@@ -41,6 +42,7 @@ export interface ModelPickerProps {
   /** Only a model confirmed by the request controller belongs here, never models[0]. */
   defaultModelId?: string
   continuing?: boolean
+  imageContext?: ImagePickerContext
   thinkingPanel?: JSX.Element | null
 }
 
@@ -55,6 +57,7 @@ export function ModelPicker({
   scopeKey = '',
   defaultModelId,
   thinkingPanel,
+  imageContext,
   continuing = false
 }: ModelPickerProps): JSX.Element {
   const { locale, t } = useI18n()
@@ -62,17 +65,13 @@ export function ModelPicker({
   const { models, loading, error, loaded, refresh } = useModels()
   const source = useSyncExternalStore(subscribeEngineSource, getEngineSource)
   const [adding, setAdding] = useState(false)
-  const [directMediaProbe, setDirectMediaProbe] = useState<{ source: number; available: boolean }>()
-  const directMediaAvailable = directMediaProbe?.source === source ? directMediaProbe.available : undefined
+  const ready = useSyncExternalStore(subscribeEngineReadiness, isEngineReady)
+  const features = useSyncExternalStore(subscribeMediaCapabilities, getMediaCapabilities)
+  const directMediaAvailable = features?.has(DIRECT_MEDIA_CAPABILITY)
   useEffect(() => {
-    let cancelled = false
-    void canOfferDirectMedia(source).then(available => {
-      if (!cancelled) setDirectMediaProbe({ source, available })
-    }, () => {
-      // Engine handoff invalidates an optional probe; the next source starts a fresh one.
-    })
-    return () => { cancelled = true }
-  }, [source])
+    // A handoff invalidates an optional probe. The next source gets a fresh one.
+    if (ready && active) void probeMediaCapabilities(source).catch(() => undefined)
+  }, [source, active, ready])
   const scope = `${source}:${active}:${scopeKey}`
   const [scopeGeneration, setScopeGeneration] = useState(0)
   const liveScope = useRef(scopeGeneration)
@@ -132,9 +131,10 @@ export function ModelPicker({
 
   const handleOpen = useCallback(
     (open: boolean): void => {
-      if (open && !loaded && !loading) void refresh()
+      if (open && (!loaded || error) && !loading) void refresh()
+      if (open && !getMediaCapabilities()) void probeMediaCapabilities(source).catch(() => undefined)
     },
-    [loaded, loading, refresh]
+    [loaded, loading, error, refresh, source]
   )
   const actions: SelectAction[] = [
     ...(error
@@ -154,6 +154,9 @@ export function ModelPicker({
   ]
   const trigger = modelPickerTrigger(isImageMainModel || isDirectMediaMainModel ? displayedModel : undefined)
   const hint = modelPickerHint({ loading, loaded, error, missingSelection, modelCount: selectableCount, needsCredential, needsSelection, needsRepairCount, directMediaAvailable, directMediaCandidateCount })
+  const imageHint = useMemo(() => !continuing && !error && !missingSelection && imageContext
+    ? chatImagePickerHint(imageContext, { models, loaded }, displayedModel, features) : undefined,
+    [continuing, error, missingSelection, imageContext, models, loaded, displayedModel, features, locale])
 
   return (
     <>
@@ -178,7 +181,7 @@ export function ModelPicker({
         onChange={onChange}
         onOpenChange={handleOpen}
         actions={actions}
-        hint={hint}
+        hint={[hint, imageHint].filter(Boolean).join(' ')}
       />
       {adding && active ? (
         <ModelFormDialog

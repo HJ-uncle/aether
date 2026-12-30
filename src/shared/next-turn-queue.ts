@@ -61,7 +61,10 @@ export interface NextTurnQueueEnvelope {
   model: QueueModelSelection
   workspace: { kind: 'local-workspace' | 'local-scratch' | 'remote-session'; identity: string }
   agent: {
+    /** Observed session binding, never provided by the renderer. null is Work. */
     primaryAgentId: string | null
+    /** null inherits, '' explicitly selects Work, a string selects an Agent. Absent in old journals. */
+    requestedAgentId?: string | null
     collaborators: import('./subagent').AgentCollaborator[]
   }
   resources: {
@@ -77,6 +80,7 @@ export interface NextTurnQueueEnvelope {
   subagentModel?: string
   utilityModel?: string
   imageGenerationModelRef?: string
+  imageDelegation?: import('./image-delegation').ImageDelegation
   videoGenerationModelRef?: string
   audioTtsModelRef?: string
   audioTranscriptionModelRef?: string
@@ -87,6 +91,18 @@ export interface NextTurnQueueEnvelope {
   imageEditBase?: ImageEditBase
   attachments: QueueAttachmentReceipt[]
 }
+/** Preserve legacy journals' non-empty agent on the wire. Never infer a new Work selection. */
+export function queueWireAgentId({ agent }: NextTurnQueueEnvelope): string | undefined {
+  return agent.requestedAgentId === undefined ? agent.primaryAgentId ?? undefined : agent.requestedAgentId ?? undefined
+}
+
+/** Only a verified pre-transport failure may release an already claimed message. */
+export function hasQueueSubmissionGuard(envelope: NextTurnQueueEnvelope): boolean {
+  return Boolean(envelope.imageEditBase || envelope.mediaTurnOverrides || envelope.directMedia || envelope.imageGenerationModelRef ||
+    typeof envelope.agent.requestedAgentId === 'string' || envelope.recovery?.mediaTurnOverridesVersion ||
+    envelope.recovery?.directMediaVersion || envelope.attachments.some(file => file.material))
+}
+
 export interface FrozenQueueSubmission {
   requestKey: string
   bodyDigest: string

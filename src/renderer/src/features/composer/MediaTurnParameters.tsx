@@ -168,11 +168,12 @@ function modelFields(slot: MediaTurnSlot, model: EngineModel, aspect: string, im
   const operations = model.declaredMediaCapabilities?.operations
   if (slot === 'image') {
     const config = model.mediaConfig as ImageMediaConfig | null | undefined
-    const declared = operations?.find(item => item.operation === (imageEdit ? 'image-edit' : 'image-generation'))
+    const declared = operations?.find(item => item.operation === (imageEdit ? 'image-edit' : 'text-to-image'))
+      ?? (!imageEdit ? operations?.find(item => item.operation === 'image-generation') : undefined)
     return { defaults: config ?? {}, presets: {
-      aspectRatio: mediaAspectPresets([...new Set(['auto', ...(declared?.aspectRatios ?? []), ...MEDIA_ASPECT_RATIOS])]),
-      size: dimensionOptions(declared?.resolutions, aspect, aspect ? [] : ['auto']),
-      quality: mediaQualityPresets(['auto', 'low', 'medium', 'high', 'hd', 'standard'])
+      aspectRatio: mediaAspectPresets([...new Set(['auto', ...(declared?.imageAspectRatios ?? declared?.aspectRatios ?? []), ...MEDIA_ASPECT_RATIOS])]),
+      size: dimensionOptions(declared?.imageSizes ?? declared?.resolutions, aspect, aspect ? [] : ['auto']),
+      quality: mediaQualityPresets(declared?.imageQualities ?? ['auto', 'low', 'medium', 'high', 'hd', 'standard'])
     } }
   }
   if (slot === 'video') {

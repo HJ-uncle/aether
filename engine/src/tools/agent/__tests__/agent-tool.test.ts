@@ -13,6 +13,7 @@ import { up as migrateTools } from '../../../storage/sqlite/migrations/008_add_a
 import { RootRunStore } from '../../../storage/root-runs/index.js'
 import { agentRoutes } from '../../../api/http/routes/agents.js'
 import { createAgentTools, executePendingAgentAction } from '../agent-tool.js'
+import { AGENT_MEDIA_TOOL_NAMES } from '../../agent-media-permissions.js'
 import { clearSecurityMode, setSecurityMode } from '../../../security/policy-engine.js'
 
 const mocks = vi.hoisted(() => ({ getDb: vi.fn(), factory: vi.fn() }))
@@ -23,6 +24,8 @@ let root: string
 let app: FastifyInstance
 const fixtureParent = path.resolve('.e2e-tmp', 'agent-management')
 const manager = new AgentManagementService()
+const recommended = ['read_file', 'write_file', ...AGENT_MEDIA_TOOL_NAMES]
+const storedDefaults = [...recommended].sort() // agent_allowed_tools primary key order
 const tools = createAgentTools([{ id: 'client-only', name: 'Client', allowedTools: [] }])
 const byName = (name: string) => tools.find(tool => tool.name === name)!
 const ctx = () => ({ tenantId: 'test-tenant', sessionId: 'test-session', currentToolCallId: 'call-1' }) as AgentContext
@@ -122,7 +125,7 @@ describe('Agent management session full access', () => {
     setSecurityMode('test-tenant', 'test-session', 'full-access')
     mocks.factory.mockResolvedValue({ registry: { list: () => [{ name: 'execute_cmd' }] } })
     const result = await byName('agent_create').execute(args, approved('agent_create', args, waiting))
-    expect(result).toMatchObject({ success: true, metadata: { agentChange: { agent: { allowedTools: ['read_file', 'write_file'] } } } })
+    expect(result).toMatchObject({ success: true, metadata: { agentChange: { agent: { allowedTools: storedDefaults } } } })
     expect(mocks.factory).toHaveBeenCalledTimes(1)
   })
 
@@ -144,7 +147,7 @@ describe('Agent management session full access', () => {
 describe('Agent management permissions and durable approval', () => {
   it('creates with recommended defaults when omitted and preserves an explicit empty list', async () => {
     const a = await confirmed('agent_create', { name: 'Default' })
-    expect(a).toMatchObject({ success: true, metadata: { agentChange: { action: 'create', agent: { allowedTools: ['read_file', 'write_file'] } } } })
+    expect(a).toMatchObject({ success: true, metadata: { agentChange: { action: 'create', agent: { allowedTools: storedDefaults } } } })
     expect(JSON.parse(a.output).agentChange.id).toBe((a.metadata!.agentChange as any).id)
     expect(mocks.factory).toHaveBeenCalledWith(expect.objectContaining({ allowedMcpServers: [], allowedSkills: [], strictSkillBindings: true }))
     const b = await confirmed('agent_create', { name: 'Disabled', allowedTools: [] })
@@ -163,7 +166,7 @@ describe('Agent management permissions and durable approval', () => {
     expect(resumed.resumeToolCall!.pendingAction!.reason).toBe(expectedReason)
     mocks.factory.mockResolvedValue({ registry: { list: () => [{ name: 'execute_cmd' }] } })
     const result = await byName('agent_create').execute(args, resumed)
-    expect(result).toMatchObject({ success: true, metadata: { agentChange: { agent: { allowedTools: ['read_file', 'write_file'] } } } })
+    expect(result).toMatchObject({ success: true, metadata: { agentChange: { agent: { allowedTools: storedDefaults } } } })
     expect(mocks.factory).toHaveBeenCalledTimes(1)
   })
 
@@ -223,7 +226,7 @@ describe('Agent management permissions and durable approval', () => {
     const result = await freshTool.execute(accepted.pending.args, { ...ctx(), approvedToolCallId: 'call-1',
       resumeToolCall: { toolCall: { id: 'call-1', name: 'agent_create', args: accepted.pending.args }, decision: 'approved',
         pendingAction: accepted.pending.pendingAction as NonNullable<ToolResult['pendingAction']> } })
-    expect(result).toMatchObject({ success: true, metadata: { agentChange: { action: 'create', agent: { allowedTools: ['read_file', 'write_file'] } } } })
+    expect(result).toMatchObject({ success: true, metadata: { agentChange: { action: 'create', agent: { allowedTools: storedDefaults } } } })
     expect((await runs.answer('test-tenant', 'test-session', run.runId, 'call-1', 'call-1', 'agent_create', 'approved')).duplicate).toBe(true)
     expect(await storedAgents('test-tenant')).toHaveLength(1)
   })
@@ -340,7 +343,7 @@ describe('Agent REST contract', () => {
     const listed = (await app.inject({ method: 'GET', url: '/agents' })).json()
     expect(listed.data).toEqual([expect.objectContaining({ id: 'builtin:developer', name: 'Aether Code', readOnly: true, builtIn: true })])
     const detail = (await app.inject({ method: 'GET', url: '/agents/builtin%3Adeveloper' })).json()
-    expect(detail.data.allowedTools).toEqual(['read_file', 'write_file'])
+    expect(detail.data.allowedTools).toEqual(recommended)
     for (const method of ['PUT', 'DELETE'] as const) {
       const response = (await app.inject({ method, url: '/agents/builtin%3Adeveloper', payload: method === 'PUT' ? { description: 'Override' } : undefined })).json()
       expect(response).toMatchObject({ code: 40301 })
@@ -361,11 +364,24 @@ describe('Agent REST contract', () => {
 
   it('uses recommended defaults, preserves explicit empty selections and retains response shape', async () => {
     const omitted = (await app.inject({ method: 'POST', url: '/agents', payload: { name: 'Rest default' } })).json()
-    expect(omitted).toMatchObject({ code: 200, data: { name: 'Rest default', allowedTools: ['read_file', 'write_file'] } })
+    expect(omitted).toMatchObject({ code: 200, data: { name: 'Rest default', allowedTools: storedDefaults } })
     const empty = (await app.inject({ method: 'POST', url: '/agents', payload: { name: 'Rest empty', allowedTools: [] } })).json()
     expect(empty).toMatchObject({ code: 200, data: { allowedTools: [] } })
     const update = (await app.inject({ method: 'PUT', url: `/agents/${omitted.data.id}`, payload: { description: 'Keep' } })).json()
-    expect(update).toMatchObject({ code: 200, data: { description: 'Keep', allowedTools: ['read_file', 'write_file'] } })
+    expect(update).toMatchObject({ code: 200, data: { description: 'Keep', allowedTools: storedDefaults } })
+  })
+
+  it('saves explicit media selections without merging recommendations or accepting tool definitions', async () => {
+    const selected = ['generate_image', 'transcribe_audio']
+    const saved = (await app.inject({ method: 'POST', url: '/agents', payload: { name: 'Media', allowedTools: selected } })).json()
+    expect(saved).toMatchObject({ code: 200, data: { allowedTools: selected } })
+    const url = `/agents/${saved.data.id}`
+    const invalid = await app.inject({ method: 'PUT', url, payload: { allowedTools: [{ name: 'generate_video', source: 'builtin' }] } })
+    expect(invalid.json().code).toBe(40001)
+    expect((await app.inject(url)).json().data.allowedTools).toEqual(selected)
+    const clear = await app.inject({ method: 'PUT', url, payload: { allowedTools: [] } })
+    expect(clear.json()).toMatchObject({ code: 200, data: { allowedTools: [] } })
+    expect((await app.inject(url)).json().data.allowedTools).toEqual([])
   })
 
   it('rejects wrong tenants, missing deletions and renaming into an existing Agent', async () => {

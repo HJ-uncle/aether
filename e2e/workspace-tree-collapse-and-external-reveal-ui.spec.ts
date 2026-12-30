@@ -228,7 +228,7 @@ test('工作区左侧目录默认展开、点击展开收起并全局记住状�
   }, { storageKey, task: seededTask, workspaceRoot })
 
   await page.reload()
-  await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
+  await expect(page.locator('.status-bar')).toContainText('引擎就绪')
 
   // 无历史偏好时默认展开。
   const expandBtn = page.getByRole('button', { name: '展开工作区目录', exact: true })
@@ -245,7 +245,7 @@ test('工作区左侧目录默认展开、点击展开收起并全局记住状�
 
   // 3. 刷新重载后仍保持展开（验证全局记忆）
   await page.reload()
-  await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
+  await expect(page.locator('.status-bar')).toContainText('引擎就绪')
   await expect(page.locator('.work-files-workspace__tree')).toBeVisible()
   await expect(collapseBtn).toBeVisible()
 
@@ -262,7 +262,7 @@ test('工作区左侧目录默认展开、点击展开收起并全局记住状�
   await expect.poll(() => page.evaluate(() => localStorage.getItem('aether:work-files-tree-open'))).toBe('false')
 
   await page.reload()
-  await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
+  await expect(page.locator('.status-bar')).toContainText('引擎就绪')
   await expect(page.locator('.work-files-workspace__tree')).toBeHidden()
   await expect(expandBtn).toBeVisible()
 

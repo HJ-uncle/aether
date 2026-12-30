@@ -9,6 +9,7 @@ import { requestOrThrow } from '../engine/client'
 import { assertEngineSource, getEngineSource, getExpectedEngine, isRemoteEngine } from '../engine/source'
 import { assertWorkspaceTarget, captureWorkspaceTarget, type WorkspaceTarget } from './connection'
 import { publishFileMutation } from './file-mutation-events'
+import { observePreviewBinding } from '../workbench/preview-request'
 import { t } from '../i18n'
 
 function bridge(): Window['aether'] {
@@ -202,8 +203,11 @@ async function readSessionWorkspaceContextWithEntries(sessionId: string, target:
     })
     sessionDirectoryRequests.set(key, request)
   }
-  let result: DirectoryResponse
-  try { result = await request } finally { if (sessionDirectoryRequests.get(key) === request) sessionDirectoryRequests.delete(key) }
+  let result: DirectoryResponse, current: boolean
+  try {
+    result = await request
+    current = sessionDirectoryRequests.get(key) === request
+  } finally { if (sessionDirectoryRequests.get(key) === request) sessionDirectoryRequests.delete(key) }
   assertEngineSource(target.source)
   const root = result?.root
   const isAbsoluteRoot = typeof root === 'string' &&
@@ -213,7 +217,9 @@ async function readSessionWorkspaceContextWithEntries(sessionId: string, target:
     throw new Error(t('core.fs.noTaskWorkspace'))
   }
   if (!Array.isArray(result.entries)) throw new Error(t('core.fs.invalidTaskDirResp'))
-  return { sessionId: id, root, entries: result.entries, bindingEpoch: typeof result.bindingEpoch === 'string' ? result.bindingEpoch : undefined }
+  const bindingEpoch = typeof result.bindingEpoch === 'string' ? result.bindingEpoch : undefined
+  if (current) observePreviewBinding(target.source, id, { root, epoch: bindingEpoch })
+  return { sessionId: id, root, entries: result.entries, bindingEpoch }
 }
 
 const OUTSIDE_WORKSPACE_ERROR_RE = /文件不(?:属于|在)当前任务工作区|拒绝访问工作区之外的路径|outside\s+(?:the\s+)?(?:bound\s+)?workspace|workspace\s+boundary|PATH_OUTSIDE_WORKSPACE/i

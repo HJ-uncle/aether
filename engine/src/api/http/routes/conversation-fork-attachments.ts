@@ -1,10 +1,17 @@
-import { constants } from 'node:fs'
+import { constants, createReadStream } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { copyFile, lstat, mkdir, unlink } from 'node:fs/promises'
 import path from 'node:path'
 import { checkedScratch, enterScratch } from '../../../workspace/attachment-store.js'
 import { withFileLocks } from '../../../shared/file-version.js'
 
 type Session = { tenantId: string; sessionId: string }
+
+async function digest(file: string) {
+  const hash = createHash('sha256')
+  for await (const chunk of createReadStream(file)) hash.update(chunk)
+  return hash.digest('hex')
+}
 
 function attachmentPath(value: unknown): string | undefined {
   if (typeof value !== 'string') return
@@ -17,7 +24,7 @@ function attachmentPath(value: unknown): string | undefined {
 /** Only persisted attachment entries in the retained history can authorize a
  * copy. Text in a model reply is not authority to copy files out of scratch. */
 export async function copyForkAttachments(
-  messages: readonly { metadata?: unknown }[], source: Session, target: Session, written: string[],
+  messages: readonly { metadata?: unknown }[], source: Session, target: Session, written: string[], reuseIdentical = false,
 ): Promise<Set<string>> {
   const names = new Set<string>()
   for (const { metadata } of messages) {
@@ -45,8 +52,16 @@ export async function copyForkAttachments(
         await mkdir(path.dirname(to), { recursive: true, mode: 0o700 })
         await checkedScratch(source, name)
         await checkedScratch(target, name)
-        await copyFile(from, to, constants.COPYFILE_EXCL)
-        written.push(to)
+        try {
+          await copyFile(from, to, constants.COPYFILE_EXCL)
+          written.push(to)
+        } catch (error) {
+          // An attachment can occur on both sides of the old summary boundary.
+          // Never overwrite or roll back a file that already belonged to the branch.
+          if (!reuseIdentical || (error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+          const existing = await lstat(to)
+          if (!existing.isFile() || existing.size !== stat.size || await digest(from) !== await digest(to)) throw error
+        }
         copied.add(name)
       })
     }

@@ -219,7 +219,7 @@ test.beforeAll(async () => {
   app = await electron.launch({ args: [process.env.AETHER_E2E_APP_ENTRY || join(root, 'out/main/index.js'), `--user-data-dir=${fixture}`], cwd: root, env })
   page = await app.firstWindow(); page.on('pageerror', error => errors.push(error.message))
   await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].setContentSize(1440, 900) })
-  await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 45_000 })
+  await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 45_000 })
 })
 test.afterAll(async () => {
   try { await app?.close() }
@@ -488,7 +488,7 @@ test('builtin instances, resume and live followup keep their exact child identit
     history.splice(originalFinal, 0, publishedCall, publishedReceipt)
     const savedProjection = JSON.stringify(projection)
     await page.reload()
-    await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
+    await expect(page.locator('.status-bar')).toContainText('引擎就绪')
     await expect(work).toBeVisible()
     const restoredWorkspace = work.getByRole('region', { name: '任务工作区', exact: true })
     const restoredTab = restoredWorkspace.getByRole('tab', { name: '子代理', exact: true })

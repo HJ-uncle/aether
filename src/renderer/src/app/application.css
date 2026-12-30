@@ -734,7 +734,7 @@
   min-width: 0;
   margin-left: -10px;
 }
-.work-view[data-collapsed='true'] .work-sidebar__agent-picker {
+.work-view .work-sidebar__brand-short {
   display: none;
 }
 .work-view .work-sidebar__brand-trigger {
@@ -3385,26 +3385,68 @@ body[data-resizing="col"] webview {
   border: 0;
 }
 
-.work-view[data-collapsed='true'] .work-sidebar {
+.work-view[data-collapsed='true']:not([data-nav-open='true']) .work-sidebar {
   --work-sidebar-inset: 10px;
   width: 64px;
   min-width: 64px;
 }
-.work-view[data-collapsed='true'] .work-sidebar__top {
+/* Keep the compact Agent picker in the 36px/48px header band and stack the toggle button beneath it. */
+.work-view[data-collapsed='true']:not([data-nav-open='true']) .work-sidebar__top {
+  position: relative;
   padding: 0;
   justify-content: center;
+  margin-bottom: calc(var(--control-h-lg) + 14px);
 }
-.work-view[data-collapsed='true'] .work-sidebar__brand,
-.work-view[data-collapsed='true'] .work-navigation__item > span,
-.work-view[data-collapsed='true'] .work-sidebar__more-active,
-.work-view[data-collapsed='true'] .work-sidebar__more-chevron,
-.work-view[data-collapsed='true'] .work-new-task > span,
-.work-view[data-collapsed='true'] .work-sidebar__history,
-.work-view[data-collapsed='true'] .work-count {
+.work-view[data-collapsed='true']:not([data-nav-open='true']) .work-sidebar__agent-picker {
+  position: relative;
+  max-width: 100%;
+  margin-left: 0;
+  padding-inline: 2px;
+  display: flex;
+  justify-content: center;
+}
+.work-view[data-collapsed='true']:not([data-nav-open='true']) .work-sidebar__top > .ui-icon-button {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 50%;
+  transform: translateX(-50%);
+}
+.work-view[data-collapsed='true']:not([data-nav-open='true']) .work-sidebar__brand-trigger {
+  justify-content: center;
+  gap: 2px;
+  max-width: 100%;
+  height: 26px;
+  padding: 0 7px;
+}
+.work-view[data-collapsed='true']:not([data-nav-open='true']) .work-sidebar__brand-short {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+.work-view[data-collapsed='true']:not([data-nav-open='true']) .work-sidebar__brand-chevron {
+  width: 10px;
+  height: 10px;
+}
+.work-view[data-collapsed='true']:not([data-nav-open='true']) .work-sidebar__agent-menu {
+  left: 0;
+}
+.work-view[data-collapsed='true']:not([data-nav-open='true']) .work-sidebar__brand,
+.work-view[data-collapsed='true']:not([data-nav-open='true']) .work-navigation__item > span,
+.work-view[data-collapsed='true']:not([data-nav-open='true']) .work-sidebar__more-active,
+.work-view[data-collapsed='true']:not([data-nav-open='true']) .work-sidebar__more-chevron,
+.work-view[data-collapsed='true']:not([data-nav-open='true']) .work-new-task > span,
+.work-view[data-collapsed='true']:not([data-nav-open='true']) .work-sidebar__history,
+.work-view[data-collapsed='true']:not([data-nav-open='true']) .work-count {
   display: none;
 }
-.work-view[data-collapsed='true'] .work-navigation__item,
-.work-view[data-collapsed='true'] .work-new-task {
+.work-view[data-collapsed='true']:not([data-nav-open='true']) .work-navigation__item,
+.work-view[data-collapsed='true']:not([data-nav-open='true']) .work-new-task {
   justify-content: center !important;
   padding-left: 0;
   padding-right: 0;
@@ -3416,8 +3458,49 @@ body[data-resizing="col"] webview {
     min-width: 64px;
   }
   .work-sidebar__top {
+    position: relative;
     padding: 0;
     justify-content: center;
+    margin-bottom: calc(var(--control-h-lg) + 14px);
+  }
+  .work-view .work-sidebar__agent-picker {
+    position: relative;
+    max-width: 100%;
+    margin-left: 0;
+    padding-inline: 2px;
+    display: flex;
+    justify-content: center;
+  }
+  .work-view .work-sidebar__top > .ui-icon-button {
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 50%;
+    transform: translateX(-50%);
+  }
+  .work-view .work-sidebar__brand-trigger {
+    justify-content: center;
+    gap: 2px;
+    max-width: 100%;
+    height: 26px;
+    padding: 0 7px;
+  }
+  .work-view .work-sidebar__brand-short {
+    display: block;
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.2;
+  }
+  .work-view .work-sidebar__brand-chevron {
+    width: 10px;
+    height: 10px;
+  }
+  .work-view .work-sidebar__agent-menu {
+    left: 0;
   }
   .work-sidebar__brand,
   .work-navigation__item > span,
@@ -3456,6 +3539,38 @@ body[data-resizing="col"] webview {
 .work-view[data-nav-open='true'] .work-sidebar__top {
   justify-content: space-between;
   padding: 0 var(--work-sidebar-inset) 0 calc(var(--work-sidebar-inset) + 10px);
+  margin-bottom: 14px;
+}
+.work-view[data-nav-open='true'] .work-sidebar__top > .ui-icon-button {
+  position: static;
+  top: auto;
+  left: auto;
+  transform: none;
+}
+.work-view[data-nav-open='true'] .work-sidebar__agent-picker {
+  position: relative;
+  top: auto;
+  left: auto;
+  right: auto;
+  margin-left: -10px;
+  padding-inline: 0;
+  display: block;
+}
+.work-view[data-nav-open='true'] .work-sidebar__brand-trigger {
+  justify-content: flex-start;
+  gap: 6px;
+  height: 32px;
+  padding: 0 8px 0 10px;
+}
+.work-view[data-nav-open='true'] .work-sidebar__brand-short {
+  display: none;
+}
+.work-view[data-nav-open='true'] .work-sidebar__brand-chevron {
+  width: auto;
+  height: auto;
+}
+.work-view[data-nav-open='true'] .work-sidebar__agent-menu {
+  left: 0;
 }
 .work-view[data-nav-open='true'] .work-sidebar__brand,
 .work-view[data-nav-open='true'] .work-navigation__item > span,

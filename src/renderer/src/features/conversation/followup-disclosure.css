@@ -34,7 +34,31 @@
 .work-message__peer-preview span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .work-message__peer-meta svg,
 .work-message__peer-preview svg { flex: none; }
-.work-message__peer-body { max-width: 85%; min-width: 0; overflow-wrap: anywhere; white-space: normal; }
+.work-message__peer-body.message__bubble { max-width: 85%; min-width: 0; overflow-wrap: anywhere; white-space: normal; }
+
+/* Task records use the same left-aligned disclosure as goal details, even
+ * when the original question is missing from an older archive. */
+.work-conversation[data-task-mode='true'] .work-message--peer {
+  padding-bottom: 0;
+  width: 100%;
+}
+.work-conversation[data-task-mode='true'] .work-message--peer .work-plan__peer-head {
+  padding-inline: 0;
+  flex-wrap: nowrap;
+}
+.work-conversation[data-task-mode='true'] .work-message--peer .work-message__peer-meta {
+  max-width: 40%;
+  flex-shrink: 0;
+}
+.work-conversation[data-task-mode='true'] .work-message--peer .work-message__peer-meta span {
+  white-space: nowrap;
+}
+.work-conversation[data-task-mode='true'] .work-message--peer .work-message__peer-preview {
+  font-size: 12px;
+}
+.work-conversation[data-task-mode='true'] .work-conversation-turn:not(.is-selectable):has(+ [data-collaboration='true']) {
+  margin-bottom: var(--space-1);
+}
 .work-message__peer:has(.work-message__peer-preview[aria-expanded=true]) .work-message__peer-meta { padding-right: var(--control-h); }
 .work-message__peer-preview[aria-expanded=true] {
   position: absolute;

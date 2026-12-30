@@ -172,7 +172,8 @@ export function selectedMediaTurnModels(
   if (primaryChoice && (!primary || primary.isEnabled === false) ||
     (primary?.resolvedCapabilities?.toolCalling ?? primary?.capabilities?.toolCalling) === false) return {}
   const result: MediaTurnModels = {}
-  for (const slot of ['image', 'video', 'audio-tts', 'audio-music'] as const) {
+  // V1 accepts image parameters only for a directly selected image model.
+  for (const slot of ['video', 'audio-tts', 'audio-music'] as const) {
     const selection = composerMediaSelectionOf(delegates, slot)
     if (selection.kind !== 'explicit') continue
     const { model } = resolveExplicitMediaDelegate(slot, selection.connectionId, catalog)
@@ -183,6 +184,7 @@ export function selectedMediaTurnModels(
 
 export function mediaTurnDraftIssue(draft: MediaTurnDraft | undefined, models: MediaTurnModels, directMedia = false): string {
   const direct = directMedia ? Object.entries(models).find(([, model]) => directMediaSlotOf(model)) as [MediaTurnSlot, EngineModel] | undefined : undefined
+  if (draft?.image && !models.image && !directMedia) return t('conversation.imageDelegation.directParams')
   if (draft && MEDIA_TURN_SLOTS.some(slot => draft[slot] && draft[slot].connectionId !== models[slot]?.id)) return MEDIA_TURN_CONNECTION_CHANGED
   try {
     if (direct) {

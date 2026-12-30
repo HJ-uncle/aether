@@ -60,11 +60,18 @@ const ACCENTS: { value: AccentColor; labelKey: string }[] = [
 ]
 
 type PreviewStatusKey = 'idle' | 'selected' | 'unselected' | 'reset' | 'switchOn' | 'switchOff'
-interface CacheClearNotice {
-  removedThumbnailFiles: number
-  clearedMemory: number
-  freedBytes: number
-}
+type CacheClearTarget = 'thumbnails' | 'render'
+type CacheClearNotice =
+  | {
+      kind: 'thumbnails'
+      removedThumbnailFiles: number
+      freedBytes: number
+    }
+  | {
+      kind: 'render'
+      freedHttpCacheBytes: number
+      clearedMemory: number
+    }
 
 export function AppearanceSettingsView(): JSX.Element {
   const { locale, t } = useI18n()
@@ -76,7 +83,7 @@ export function AppearanceSettingsView(): JSX.Element {
   const [cacheStats, setCacheStats] = useState<ClientCacheStats | null>(null)
   const [memStats, setMemStats] = useState(() => getFinalResultMemoryCacheStats())
   const [cacheLoading, setCacheLoading] = useState(true)
-  const [clearingCache, setClearingCache] = useState(false)
+  const [clearingCacheTarget, setClearingCacheTarget] = useState<CacheClearTarget | null>(null)
   const [cacheNotice, setCacheNotice] = useState<CacheClearNotice | null>(null)
   const [cacheError, setCacheError] = useState('')
   const [previewSelected, setPreviewSelected] = useState(false)
@@ -103,26 +110,45 @@ export function AppearanceSettingsView(): JSX.Element {
     return () => { active = false }
   }, [])
 
-  const clearCache = async (): Promise<void> => {
-    if (clearingCache) return
-    setClearingCache(true)
+  const clearThumbnailCache = async (): Promise<void> => {
+    if (clearingCacheTarget) return
+    setClearingCacheTarget('thumbnails')
     setCacheError('')
     setCacheNotice(null)
     try {
-      const mem = clearFinalResultMemoryCache()
-      const result = await window.aether.cache.clear()
+      const result = await window.aether.cache.clear('thumbnails')
       setCacheStats(result.after)
-      setMemStats(getFinalResultMemoryCacheStats())
-      const freedDisk = result.freedThumbnailBytes + result.freedHttpCacheBytes
       setCacheNotice({
+        kind: 'thumbnails',
         removedThumbnailFiles: result.removedThumbnailFiles,
-        clearedMemory: mem.clearedThumbnails + mem.clearedOriginals,
-        freedBytes: freedDisk
+        freedBytes: result.freedThumbnailBytes
       })
     } catch (error) {
       setCacheError(error instanceof Error ? error.message : String(error))
     } finally {
-      setClearingCache(false)
+      setClearingCacheTarget(null)
+    }
+  }
+
+  const clearRenderCache = async (): Promise<void> => {
+    if (clearingCacheTarget) return
+    setClearingCacheTarget('render')
+    setCacheError('')
+    setCacheNotice(null)
+    try {
+      const result = await window.aether.cache.clear('http')
+      const mem = clearFinalResultMemoryCache()
+      setCacheStats(result.after)
+      setMemStats(getFinalResultMemoryCacheStats())
+      setCacheNotice({
+        kind: 'render',
+        freedHttpCacheBytes: result.freedHttpCacheBytes,
+        clearedMemory: mem.clearedThumbnails + mem.clearedOriginals
+      })
+    } catch (error) {
+      setCacheError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setClearingCacheTarget(null)
     }
   }
 
@@ -194,17 +220,30 @@ export function AppearanceSettingsView(): JSX.Element {
   const accentOptions = ACCENTS.map((item) => ({ value: item.value, label: t(item.labelKey) }))
 
   const formatCacheNotice = (notice: CacheClearNotice): string => {
+    if (notice.kind === 'thumbnails') {
+      const detail = notice.removedThumbnailFiles > 0
+        ? t('settings.appearance.cache.clearedDetailWrap', {
+            detail: t('settings.appearance.cache.clearedThumbnails', {
+              count: formatInteger(notice.removedThumbnailFiles)
+            })
+          })
+        : ''
+      return t('settings.appearance.cache.clearedThumbnailsNotice', {
+        detail,
+        size: formatSize(notice.freedBytes)
+      })
+    }
     const parts: string[] = []
-    if (notice.removedThumbnailFiles > 0) {
-      parts.push(t('settings.appearance.cache.clearedThumbnails', { count: notice.removedThumbnailFiles }))
+    if (notice.freedHttpCacheBytes > 0) {
+      parts.push(t('settings.appearance.cache.clearedHttp', { size: formatSize(notice.freedHttpCacheBytes) }))
     }
     if (notice.clearedMemory > 0) {
-      parts.push(t('settings.appearance.cache.clearedMemory', { count: notice.clearedMemory }))
+      parts.push(t('settings.appearance.cache.clearedMemory', { count: formatInteger(notice.clearedMemory) }))
     }
     const detail = parts.length
       ? t('settings.appearance.cache.clearedDetailWrap', { detail: parts.join(t('settings.appearance.cache.listSeparator')) })
       : ''
-    return t('settings.appearance.cache.clearedNotice', { detail, size: formatSize(notice.freedBytes) })
+    return t('settings.appearance.cache.clearedRenderNotice', { detail })
   }
 
   const previewStatusLabel = t(`settings.appearance.preview.status.${previewStatus}`)
@@ -485,11 +524,11 @@ export function AppearanceSettingsView(): JSX.Element {
           <button
             type="button"
             className="btn btn--sm"
-            aria-label={t('settings.appearance.cache.clearButton')}
-            disabled={clearingCache || cacheLoading}
-            onClick={() => void clearCache()}
+            aria-label={t('settings.appearance.cache.clearThumbnailsAria')}
+            disabled={clearingCacheTarget !== null || cacheLoading}
+            onClick={() => void clearThumbnailCache()}
           >
-            {clearingCache ? t('settings.appearance.cache.clearing') : t('settings.appearance.cache.clearButton')}
+            {clearingCacheTarget === 'thumbnails' ? t('settings.appearance.cache.clearing') : t('settings.appearance.cache.clearButton')}
           </button>
         </SettingsRow>
         <SettingsRow
@@ -499,11 +538,21 @@ export function AppearanceSettingsView(): JSX.Element {
               ? t('settings.appearance.cache.renderLoading')
               : t('settings.appearance.cache.renderSummary', {
                   httpSize: formatSize(cacheStats?.httpCacheBytes ?? 0),
-                  memCount: memStats.thumbnailCount + memStats.originalCount
+                  memCount: formatInteger(memStats.thumbnailCount + memStats.originalCount)
                 })
           }
           ariaLabel={t('settings.appearance.cache.renderLabel')}
-        />
+        >
+          <button
+            type="button"
+            className="btn btn--sm"
+            aria-label={t('settings.appearance.cache.clearRenderAria')}
+            disabled={clearingCacheTarget !== null || cacheLoading}
+            onClick={() => void clearRenderCache()}
+          >
+            {clearingCacheTarget === 'render' ? t('settings.appearance.cache.clearing') : t('settings.appearance.cache.clearButton')}
+          </button>
+        </SettingsRow>
         {cacheNotice ? (
           <SettingsNotice tone="success" onDismiss={() => setCacheNotice(null)}>
             {formatCacheNotice(cacheNotice)}

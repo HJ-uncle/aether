@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import type { ConversationDisplayHistory, ConversationHistory, Message } from '../../core/agent-context/types.js'
 import type { DisplayOptions } from '../../storage/conversation/display-history.js'
+import { isPlanReceiptCandidate } from '../../storage/conversation/process-window.js'
 import type { StreamSnapshot } from '../../core/stream-pipeline/stream-bus.js'
 import { commandJobs } from '../../core/command-jobs/index.js'
 import { getSubagentStore } from '../../core/subagent/store.js'
@@ -9,6 +10,7 @@ import type { RootRun } from '../../storage/root-runs/index.js'
 import { publicSessionHistoryMessages } from './history-projection.js'
 
 export const DISPLAY_INLINE_BYTES = 8 * 1024
+const PLAN_RECEIPT_BYTES = 64 * 1024
 // Foreground restoration and background suggestions need the same completed turns.
 export const INITIAL_WINDOW_TURNS = 3
 export const INITIAL_WINDOW_BYTES = 384 * 1024
@@ -117,8 +119,32 @@ function lightweightMetadata(metadata: unknown): unknown {
   return copy
 }
 
+// Select before checking size or parsing: a cleared, archived or oversized newer
+// revision must never cause an older page's plan to reappear. Grouped follow-ups
+// are part of their loaded root turn, not additional snapshots.
+function latestPlanReceipts(messages: Message[], loadedTurnIds?: string[]): Set<Message> {
+  const roots = loadedTurnIds && new Set(loadedTurnIds)
+  const calls = new Set<string>(), receipts = new Set<Message>()
+  let latest: Message | undefined
+  for (const row of messages) {
+    if (row.role === 'user' && (!roots || roots.has(row.id!))) {
+      if (latest) receipts.add(latest)
+      latest = undefined
+      calls.clear()
+    } else if (row.role === 'assistant' && row.toolCall?.id) {
+      if (row.toolCall.name === 'plan_update') calls.add(row.toolCall.id)
+      else calls.delete(row.toolCall.id)
+    } else if (row.role === 'tool' && row.toolCallId && calls.delete(row.toolCallId) && isPlanReceiptCandidate(row)) {
+      latest = row
+    }
+  }
+  if (latest) receipts.add(latest)
+  return receipts
+}
+
 // These are response-only fields; never mutate backend messages or the shared route cache.
-export function lightweightMessages(messages: Message[], sessionId: string, history?: Message[]) {
+export function lightweightMessages(messages: Message[], sessionId: string, history?: Message[], loadedTurnIds?: string[]) {
+  const planReceipts = latestPlanReceipts(messages, loadedTurnIds)
   const known = history && new Map(history.map(message => [message.id, message]))
   return messages.map(message => {
     if (!message.id) return message
@@ -130,6 +156,11 @@ export function lightweightMessages(messages: Message[], sessionId: string, hist
     // compact tool row still renders from its metadata and fetches the result
     // only when the disclosure is opened.
     if (message.role === 'tool' && bytes > 0) {
+      if (planReceipts.has(message) && bytes <= PLAN_RECEIPT_BYTES && typeof content === 'string' && !message.deferredBody) {
+        try {
+          if (Array.isArray(JSON.parse(content)?.plan)) return message
+        } catch { /* Compacted or truncated output remains a lazy detail. */ }
+      }
       return { ...message, content: '', deferredBody: { sessionId, messageId: message.id, bytes } }
     }
     if (bytes <= DISPLAY_INLINE_BYTES) return message
@@ -164,7 +195,7 @@ export async function publicDisplayPage(tenantId: string, sessionId: string, dis
   const messages = await publicSessionHistoryMessages(tenantId, enriched, sessionId)
   const responseMessages = lightweight ? messages.map(message => message.metadata === undefined ? message
     : { ...message, metadata: lightweightMetadata(message.metadata) }) : messages
-  return { ...display, messages: lightweight ? lightweightMessages(responseMessages, sessionId, history) : responseMessages }
+  return { ...display, messages: lightweight ? lightweightMessages(responseMessages, sessionId, history, display.loadedTurnIds) : responseMessages }
 }
 
 /**

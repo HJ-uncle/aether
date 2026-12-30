@@ -7,6 +7,7 @@
  * 输入 promptTokens / 输出 completionTokens / 总 totalTokens。
  */
 import type { ChatMessage } from '@renderer/core/engine/useChat'
+import { isRootFollowupFor } from '@renderer/core/engine/root-followup-message'
 import { t } from '@renderer/core/i18n'
 
 /** 引擎下发的单轮用量帧（对齐 observability/qa-logger.ts 的 usage 结构） */
@@ -97,7 +98,13 @@ export function getSubagentUsageNote(): string {
   return t('conversation.s2.usage.subagentUsageNote')
 }
 
+export interface UsageComposition {
+  input: number
+  hit: number
+}
+
 export interface UsageTotal {
+  composition?: UsageComposition
   /** 累计总 token（各轮 totalTokens 之和；引擎缺该字段时按输入+输出兜底） */
   total: number
   input: number
@@ -284,6 +291,7 @@ export function sumUsage(messages: ChatMessage[]): UsageTotal {
     capped: false, frames: 0
   }
   let completeDetails = true
+  let completeCache = true
   let total = 0
   let rounds = 0
   let admission: ChatMessage | undefined
@@ -309,6 +317,8 @@ export function sumUsage(messages: ChatMessage[]): UsageTotal {
     if (!frame || !BILLING_KEYS.some(key => frame[key] !== undefined)) continue
 
     display.frames += 1
+    // 明细会过滤零值；在这里区分明确的零命中和未报告缓存的调用。
+    if (frame.promptTokens) completeCache &&= frame.cacheHitTokens !== undefined && frame.cacheHitTokens >= 0
     const reportedHit = Math.max(0, frame.cacheHitTokens ?? 0)
     display.reportedHit += reportedHit
     if (frame.promptTokens !== undefined) {
@@ -369,6 +379,12 @@ export function sumUsage(messages: ChatMessage[]): UsageTotal {
     ...(startedAt !== undefined ? { startedAt } : {}),
     ...(endedAt !== undefined ? { endedAt } : {})
   }
+  if (completeDetails && completeCache && !display.inputInvalid && !display.outputInvalid &&
+    result.input + result.output === total && (!children.count || children.composition)) {
+    const input = result.input + (children.composition?.input ?? 0)
+    const hit = display.hit + (children.composition?.hit ?? 0)
+    if (input > 0 && Number.isFinite(result.total)) result.composition = { input, hit }
+  }
   detailCompleteness.set(result, display.frames > 0 && completeDetails)
   denominatorGaps.set(result, {
     input: display.inputMissing || display.inputInvalid,
@@ -389,6 +405,7 @@ export interface SubagentUsageSample {
 }
 
 export interface SubagentUsageSummary {
+  composition?: UsageComposition
   total: number
   unknown: number
   count: number
@@ -414,6 +431,7 @@ export function summarizeSubagentUsage(
   let outputCount = 0
   let cacheReadCount = 0
   let cacheCapped = false
+  let completeCache = true
   for (const sample of samples) {
     count++
     const usage = sample.usage
@@ -427,13 +445,16 @@ export function summarizeSubagentUsage(
       inputTokens += usage.inputTokens!
       inputCount++
     }
-    if (typeof usage.cacheReadTokens === 'number' && Number.isFinite(usage.cacheReadTokens) && usage.cacheReadTokens >= 0) {
+    const cached = usage.cacheReadTokens
+    const cacheReported = typeof cached === 'number' && Number.isFinite(cached) && cached >= 0
+    if (usage.inputTokens && !cacheReported) completeCache = false
+    if (cacheReported) {
       if (hasInput) {
-        const capped = Math.min(usage.inputTokens!, usage.cacheReadTokens)
+        const capped = Math.min(usage.inputTokens!, cached)
         cacheReadTokens += capped
-        if (usage.cacheReadTokens > usage.inputTokens!) cacheCapped = true
+        if (cached > usage.inputTokens!) cacheCapped = true
       } else {
-        cacheReadTokens += usage.cacheReadTokens
+        cacheReadTokens += cached
       }
       cacheReadCount++
     }
@@ -508,7 +529,11 @@ export function summarizeSubagentUsage(
   const title = partialBreakdown
     ? t('conversation.s2.usage.subagentPartialBreakdownNote', { base: baseNote })
     : baseNote
-  return { total, unknown, count, finishedAt, breakdown, partialBreakdown, title }
+  const result: SubagentUsageSummary = { total, unknown, count, finishedAt, breakdown, partialBreakdown, title }
+  if (!unknown && inputComplete && outputComplete && completeCache && inputTokens + outputTokens === total) {
+    result.composition = { input: inputTokens, hit: cacheReadTokens }
+  }
+  return result
 }
 
 /** Snapshots can appear in both replay and live data; count each run only once, never as context occupancy. */
@@ -545,14 +570,8 @@ export interface ChatTurn {
   modelId?: string
 }
 
-// Keep this standalone billing reducer aligned with isRootFollowupFor: an
-// unmatched supplement remains a turn, but cannot own later supplements.
 function startsUserTurn(message: ChatMessage, admission?: ChatMessage): boolean {
-  if (message.role !== 'user' || message.collaborationOrigin) return false
-  const followup = message.rootFollowup
-  return !followup || !admission || admission.role !== 'user' || Boolean(admission.rootFollowup || admission.collaborationOrigin) ||
-    message.runId !== followup.rootRunId || message.conversationId !== followup.turnId ||
-    admission.runId !== followup.rootRunId || admission.conversationId !== followup.turnId
+  return message.role === 'user' && !message.collaborationOrigin && !isRootFollowupFor(message, admission)
 }
 
 export function groupIntoTurns(messages: ChatMessage[]): ChatTurn[] {

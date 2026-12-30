@@ -15,9 +15,19 @@ export interface ProcessWindow {
 
 type ProcessRow = { messageId: string; turn?: string } & (
   | { kind: 'user' }
-  | { kind: 'result'; call: string }
-  | { kind: 'assistant'; call?: string; owner: string; id: string; createdAt?: number; usage?: Message['usage'] }
+  | { kind: 'result'; call: string; planCandidate: boolean }
+  | { kind: 'assistant'; call?: string; plan: boolean; owner: string; id: string; createdAt?: number; usage?: Message['usage'] }
 )
+
+/** A result still has to match a plan_update call in this turn. Legacy results
+ * can omit their tool name, but a conflicting name or a failed write never qualifies. */
+export function isPlanReceiptCandidate(row: Message): boolean {
+  const meta = row.metadata
+  return row.role === 'tool' && !!row.toolCallId && !meta?.error && !meta?.notExecuted && !meta?.interrupted &&
+    (!row.toolName || row.toolName === 'plan_update') && (!meta?.toolName || meta.toolName === 'plan_update') &&
+    (meta?.success === true || meta?.status === 'succeeded') && meta.success !== false &&
+    (meta.status == null || meta.status === 'succeeded')
+}
 
 /** Only the identifiers and counters used to prove a safe cut. Never retain tool payloads. */
 export function processRow(row: Message & { conversationId?: string }): ProcessRow | undefined {
@@ -25,7 +35,7 @@ export function processRow(row: Message & { conversationId?: string }): ProcessR
   const identity = { messageId: row.id, turn: row.conversationId ?? row.metadata?.turnId }
   if (row.role === 'user') return { kind: 'user', ...identity }
   if (row.role === 'tool' && typeof row.toolCallId === 'string' && row.toolCallId && !row.metadata?.subagent)
-    return { kind: 'result', ...identity, call: row.toolCallId }
+    return { kind: 'result', ...identity, call: row.toolCallId, planCandidate: isPlanReceiptCandidate(row) }
   if (row.role !== 'assistant') return
   const { metadata, toolCall } = row
   if (metadata?.executionContinuation || metadata?.outputContinuation ||
@@ -34,7 +44,7 @@ export function processRow(row: Message & { conversationId?: string }): ProcessR
   // Never hide intermediate text, standalone agent cards, media or interactive requests.
   if (toolCall && (typeof toolCall.id !== 'string' || !toolCall.id || typeof toolCall.name !== 'string' || !toolCall.name || row.content !== '' || metadata?.finalResult ||
     /^(?:subagent|ask_user|generate_|transcribe_)/.test(toolCall.name))) return
-  return { kind: 'assistant', ...identity, id: metadata?.assistantSegmentId || row.id, call: toolCall?.id,
+  return { kind: 'assistant', ...identity, id: metadata?.assistantSegmentId || row.id, call: toolCall?.id, plan: toolCall?.name === 'plan_update',
     owner: JSON.stringify([row.conversationId ?? metadata?.turnId, metadata?.runId ?? metadata?.rootRunId,
       metadata?.attemptId ?? metadata?.rootAttemptId, metadata?.assistantSegmentId]),
     createdAt: row.createdAt, usage: row.usage }
@@ -54,6 +64,7 @@ export function indexProcess(rows: readonly (ProcessRow | undefined)[]): Process
   const first = rows[1], answer = rows.at(-1)
   if (first?.kind !== 'assistant' || answer?.kind !== 'assistant' || answer.call) return
   const calls = new Map<string, number>(), finished = new Set<string>()
+  let planCall = -1, planResult = -1
   const identities = new Set([rows[0].messageId])
   const steps = new Int32Array(rows.length).fill(-1)
   let usage: Record<string, number> | undefined
@@ -62,9 +73,14 @@ export function indexProcess(rows: readonly (ProcessRow | undefined)[]): Process
     if (!row || identities.has(row.messageId) || row.turn && answer.turn && row.turn !== answer.turn) return
     identities.add(row.messageId)
     if (row.kind === 'result') {
-      const step = calls.get(row.call)
-      if (step === undefined || finished.has(row.call)) return
-      steps[index] = step
+      const callIndex = calls.get(row.call)
+      if (callIndex === undefined || finished.has(row.call)) return
+      steps[index] = steps[callIndex]
+      const call = rows[callIndex]
+      if (row.planCandidate && call?.kind === 'assistant' && call.plan) {
+        planCall = callIndex
+        planResult = index
+      }
       finished.add(row.call)
       continue
     }
@@ -72,7 +88,7 @@ export function indexProcess(rows: readonly (ProcessRow | undefined)[]): Process
     if (row !== answer) {
       if (!row.call || calls.has(row.call)) return
       steps[index] = calls.size
-      calls.set(row.call, calls.size)
+      calls.set(row.call, index)
     }
     // History stores per-iteration deltas. Only the final row on a windowed page
     // owns the aggregate, otherwise changing the visible steps changes billing.
@@ -89,6 +105,9 @@ export function indexProcess(rows: readonly (ProcessRow | undefined)[]): Process
     }
   }
   if (calls.size !== finished.size || calls.size <= PROCESS_PAGE_SIZE) return
+  // Pin just the last successful pair on every page, including summary. Keep its
+  // original ordinal in the counts so navigation and aggregate usage are unchanged.
+  if (planResult >= 0) steps[planCall] = steps[planResult] = -1
   return { steps, total: calls.size, usage, assistantId: first.id, startedAt: first.createdAt }
 }
 

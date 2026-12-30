@@ -41,7 +41,9 @@ export interface LLMStreamDiagnostics {
 
 export interface LLMStreamChunk {
   /** Standalone control frame, never model output. Zero clears the pending retry. */
-  capacityRetry?: 1 | 2 | 3 | 0
+  capacityRetry?: number
+  /** Upper bound paired with a non-zero capacityRetry attempt. */
+  capacityRetryMax?: number
   content?: string
   reasoningContent?: string
   /** Provider-scoped opaque reasoning items captured from terminal frames; never exposed to UI/logs. */
@@ -115,8 +117,15 @@ export interface RawUsageObservation {
   reasoning: RawCounterObservation
 }
 
+export type RequestDispatchAdapter = 'openai' | 'openai-responses' | 'google' | 'anthropic' | 'ollama'
+export type RequestDispatchToolChoice = 'auto' | 'none' | 'required' | 'named' | 'other' | 'implicit'
+
 interface RequestDispatchDiagnosticFields {
   availability: 'captured' | 'unavailable'
+  /** Actual final generate_image declaration, not permission or a provider receipt. Absence means unknown. */
+  wireIncluded?: boolean
+  adapter?: RequestDispatchAdapter
+  toolChoice?: RequestDispatchToolChoice
   requestStage: RequestDispatchStage
   wireMessageCount: number
   systemPromptSha256?: string

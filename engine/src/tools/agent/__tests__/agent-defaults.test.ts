@@ -4,6 +4,7 @@ import { AgentManagementService, recommendedAgentTools } from '../../../core/age
 import { createToolRegistry } from '../../registry-factory.js'
 import { skillsRegistry } from '../../../skills/index.js'
 import { isDefaultTool } from '../../tool-exposure.js'
+import { AGENT_MEDIA_TOOL_NAMES } from '../../agent-media-permissions.js'
 import type { AgentManagementStore } from '../../../core/agent-management.js'
 import { BUILTIN_DEVELOPER_AGENT_ID, BUILTIN_DEVELOPER_AGENT_NAME } from '../../../core/builtin-agents.js'
 
@@ -17,17 +18,19 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs() })
 
 describe('recommended Agent permissions from the real registry', () => {
-  it('matches selectable defaults and reconstructs an executable Agent without widening its permissions', async () => {
+  it('recommends media permissions separately from the executable defaults', async () => {
     const defaults = await recommendedAgentTools()
     expect(defaults).toEqual(expect.arrayContaining(['read_file', 'write_file', 'edit_file', 'execute_cmd', 'grep', 'office_document', 'codegraph']))
     expect(defaults).not.toEqual(expect.arrayContaining(['agent_create']))
     expect(defaults.every(name => isDefaultTool(name) && name !== 'plan_update' && name !== 'load_tools')).toBe(true)
     const catalogue = await createToolRegistry({ toolProfile: 'general', toolExposure: 'catalogue',
       allowedMcpServers: [], allowedSkills: [], strictSkillBindings: true })
-    expect(defaults).toEqual(catalogue.registry.list().map(tool => tool.name)
-      .filter(name => isDefaultTool(name) && name !== 'plan_update' && name !== 'load_tools'))
+    const executable = catalogue.registry.list().map(tool => tool.name)
+      .filter(name => isDefaultTool(name) && name !== 'plan_update' && name !== 'load_tools')
+    expect(defaults).toEqual([...executable, ...AGENT_MEDIA_TOOL_NAMES])
+    expect(executable.filter(name => AGENT_MEDIA_TOOL_NAMES.includes(name))).toEqual([])
     const execution = await createToolRegistry({ allowedTools: defaults, allowedMcpServers: [], allowedSkills: [], strictSkillBindings: true })
-    expect(execution.registry.list().map(tool => tool.name).filter(name => name !== 'plan_update' && name !== 'load_tools')).toEqual(defaults)
+    expect(execution.registry.list().map(tool => tool.name).filter(name => name !== 'plan_update' && name !== 'load_tools')).toEqual(executable)
     expect(execution.registry.has('agent_do_delete')).toBe(false)
   })
 
@@ -37,6 +40,9 @@ describe('recommended Agent permissions from the real registry', () => {
     const created = await service.create('test', { name: 'Default fixture' })
     expect(created.allowedTools).toEqual(await recommendedAgentTools())
     expect(created.allowedTools).toContain('write_file')
+    expect(created.allowedTools).toEqual(expect.arrayContaining([...AGENT_MEDIA_TOOL_NAMES]))
+    const limited = await service.create('test', { name: 'Explicit fixture', allowedTools: ['read_file'] })
+    expect(limited.allowedTools).toEqual(['read_file'])
     const disabled = await service.create('test', { name: 'Empty fixture', allowedTools: [] })
     expect(disabled.allowedTools).toEqual([])
   })

@@ -866,6 +866,8 @@ export interface EngineWorkspaceImageThumbnailInput {
 }
 
 export interface ImageThumbnailResult {
+  /** Only for session workspace reads; never inferred from the task's saved hint. */
+  workspaceBinding?: { root: string; epoch?: string }
   bytes: Uint8Array<ArrayBuffer>
   mimeType: string
   width: number
@@ -1070,8 +1072,8 @@ export interface ChatSsePayload {
   /** 会话待办清单快照（\x00__todo__ 控制帧） */
   todo?: { todos?: EngineTodo[]; runId?: string; turnId?: string }
   /** 文件改动记录（\x00__file_change__ 控制帧，write_file/delete_file 后下发） */
-  /** Independent model backoff frame; 0 clears the live indicator. */
-  capacityRetry?: 0 | 1 | 2 | 3
+  /** Independent model backoff frame; 0 clears the live indicator. Accepts legacy numeric attempts or { attempt, maxAttempts }. */
+  capacityRetry?: number | { attempt: number; maxAttempts: number }
   fileChange?: EngineFileChange
   /** Absolute count of resolved batch items; the terminal tool receipt owns success/failure. */
   fileBatchProgress?: { toolCallId: string; processed: number; total: number }
@@ -1317,6 +1319,8 @@ export interface CopyIntoWorkspaceResult {
   relativePath: string
   size: number
 }
+
+export type ClientCacheClearScope = 'all' | 'thumbnails' | 'http'
 
 export interface ClientCacheStats {
   thumbnailFiles: number

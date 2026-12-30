@@ -6,7 +6,7 @@ import { estimateMessageBytes } from './message-bytes'
 import { isHistoryDisplayRow } from './history-page'
 import { applyRootRuns, mergeRootRun, normalizeRootRun } from './root-run-state'
 import { applyHistoryFinalResult } from './final-result'
-import { isRootFollowupFor, normalizeRootFollowupMessage } from './root-followup-message'
+import { childSteerSender, isRootFollowupFor, normalizeRootFollowupMessage } from './root-followup-message'
 import { peerDeliveryOrigin } from './peer-delivery-origin'
 import type { ChatMessage, ToolActivity } from './useChat'
 import { t } from '../i18n'
@@ -107,11 +107,12 @@ function identity(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0 && value.length <= 8192
 }
 
-type DisplayAdmission = Pick<ChatMessage, 'id' | 'role' | 'runId' | 'conversationId' | 'rootFollowup' | 'collaborationOrigin'>
+type DisplayAdmission = Pick<ChatMessage, 'id' | 'role' | 'runId' | 'conversationId' | 'rootFollowup' | 'collaborationOrigin' | 'childSenderId'>
 function rowIdentity(row: EngineHistoryRow): DisplayAdmission {
   return { id: row.id!, role: row.role === 'user' ? 'user' : 'assistant',
     runId: row.metadata?.runId ?? row.metadata?.rootRunId,
     conversationId: row.conversationId ?? row.metadata?.turnId,
+    childSenderId: childSteerSender(row.metadata),
     rootFollowup: normalizeRootFollowupMessage(row),
     collaborationOrigin: peerDeliveryOrigin(row) }
 }

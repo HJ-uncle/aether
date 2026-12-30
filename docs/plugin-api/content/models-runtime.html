@@ -155,6 +155,13 @@ AETHER_PRECOMPACT_RATIO=0.80  # 触发比例（0–1 小数，0.68 为旧默认�
 <h3 id="consecutive-failure-limit">连续失败保护上限</h3>
 <p>多步工具调用或自动化执行场景中，可通过 <code>MAX_CONSECUTIVE_FAILURES</code> 设定连续失败次数上限，达到阈值即中止循环。默认不限制（<code>Infinity</code>），仅建议用于自动化测试或限流排查；该变量同样<strong>不能写入 <code>aether.json</code></strong>，仅支持在 <code>.env</code> 或进程环境变量配置并重启引擎生效。</p>
 
+<h3 id="tool-calling-compatibility">工具调用兼容与协议完整性</h3>
+<p>OpenAI 兼容接口（Chat Completions 与 Responses）拒绝工具定义时，引擎不会静默删除整组工具并缓存降级，而是直接报告工具不兼容错误；仅当网关拒绝等价默认工具选择时，才保留工具并省略该项。</p>
+<ul>
+  <li><strong>流式解析与防重</strong>：兼容旧式函数调用与 Responses 终态补全，按唯一调用标识去重，确保同一调用只执行一次；遇到半截、身份冲突或格式无效的调用时拒绝整批执行。</li>
+  <li><strong>输入安全拦截</strong>：原生 Google 接口返回输入阻断或畸形工具调用时直接报错，不自动重试、不降级备用模型，也不执行已暂存的调用。</li>
+</ul>
+
 <h2 id="troubleshooting">常见故障排查速查表</h2>
 <p>使用第三方代理时，先核对模型 ID、接口地址、API 格式和凭据。「测试连接」使用所选连接验证短流式文本回复，收到有效文本且正常结束才通过；工具调用及结果回传仍需在工作台另行验证。遇到 HTTP 400 时，查看任务的诊断详情；如果其中有引擎响应请求 ID，可用于关联日志，但它不一定是上游请求 ID。分享诊断前请去除凭据。</p>
 
@@ -201,6 +208,11 @@ AETHER_PRECOMPACT_RATIO=0.80  # 触发比例（0–1 小数，0.68 为旧默认�
       <td>界面改了轻任务或子代理模型不生效</td>
       <td>界面指定的轻任务模型无视觉能力（不会再读 <code>VISION_PROXY_MODEL</code>）；或配置文件覆盖了界面子代理设置。</td>
       <td>看图需为「轻任务」选支持视觉的模型；子代理请检查 <code>~/.aether/aether.json</code> 或 <code>.env</code> 是否配过 <code class="code-wrap">agents.defaultModel</code> 或 <code class="code-wrap">SUBAGENT_DEFAULT_MODEL</code>。</td>
+    </tr>
+    <tr>
+      <td>网关拒绝工具参数，或对话模型未能调用出图工具</td>
+      <td>网关不接受当前工具定义、当前 Agent 未授予媒体工具权限，或所选图像连接已停用/凭据异常。</td>
+      <td>查看模型菜单状态提示与失败详情；按需在「Agent → 工具权限 → 媒体工具」启用权限、修复图像连接，或直接选用图像模型出图。</td>
     </tr>
     <tr>
       <td>插件读不到图像 / 视频 / 音频模型</td>

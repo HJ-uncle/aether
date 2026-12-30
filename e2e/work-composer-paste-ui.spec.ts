@@ -234,7 +234,7 @@ async function seed(draft = '', options: { home?: boolean; mentions?: Array<Reco
   }, { key: storageKey, tasks, activeTaskId: options.home ? null : taskA, homeDraft: options.home ? draft : '',
     homeWorkspacePath: options.home ? '/remote/paste/home' : null, homeMentions: options.home ? options.mentions ?? [] : [] })
   await page.reload()
-  await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
+  await expect(page.locator('.status-bar')).toContainText('引擎就绪')
   await expect(options.home ? work().getByRole('textbox', { name: '任务目标', exact: true }) : composer()).toBeVisible()
   if (!options.home) await expect(work().getByRole('heading', { name: titles.get(taskA)!, exact: true })).toBeVisible()
 }
@@ -327,7 +327,7 @@ test.describe.serial('Work 长文本资料与纯正文输入上限', () => {
     app = await electron.launch({ args: [process.env.AETHER_E2E_APP_ENTRY || join(root, 'out/main/index.js'), `--user-data-dir=${fixture}`], cwd: root, env })
     page = await app.firstWindow(); page.on('pageerror', error => errors.push(error.message)); page.on('crash', () => errors.push('Renderer crashed'))
     await app.evaluate(({ BrowserWindow }) => { const window = BrowserWindow.getAllWindows()[0]; window.setContentSize(1440, 900); window.show(); window.focus() })
-    await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+    await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
   })
   test.beforeEach(async () => { releaseUpload(); await seed() })
   test.afterEach(async ({}, info) => {
@@ -402,7 +402,7 @@ test.describe.serial('Work 长文本资料与纯正文输入上限', () => {
     })).toEqual({ left: '左侧 ', right: expect.stringMatching(/^\s*右侧$/) })
     expect(stored.attachments).toEqual([]); expect(stored.mentions).toHaveLength(1)
     expect(stored.draft.includes('原文_END')).toBe(false)
-    await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
+    await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎就绪')
     await expect(chips()).toHaveCount(1); expect((await savedTask()).draft).toBe(stored.draft)
     const label = '查看引用：粘贴文本 · 精确原文_START'
     const draftReference = composer().getByRole('button', { name: label, exact: true })
@@ -589,7 +589,7 @@ test.describe.serial('Work 长文本资料与纯正文输入上限', () => {
       return { file, saved, source }
     })
     await test.step('刷新后正文与资料均完整发送', async () => {
-      await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
+      await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎就绪')
       await expect(chips()).toHaveCount(1); expect((await savedTask()).draft === saved.draft).toBe(true)
       const request = await send()
       expect(userMessageDraft(String(request.message)).text === saved.draft).toBe(true)
@@ -687,7 +687,7 @@ test.describe.serial('Work 长文本资料与纯正文输入上限', () => {
     expect(state.homeDraft.startsWith(initial)).toBe(true); expect(state.homeDraft.includes(original)).toBe(false)
     expect(state.homeMentions).toEqual([expect.objectContaining({ path, source: 'file', origin: 'workspace' }),
       expect.objectContaining({ path: file.path, source: 'file', origin: 'attachment', attachmentId: source.attachmentId })])
-    await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
+    await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎就绪')
     await expect(home.locator('[data-mention-key]')).toHaveCount(2)
     expect((await savedHome()).homeDraft).toBe(state.homeDraft)
     const library = page.getByRole('dialog', { name: '任务附件', exact: true })

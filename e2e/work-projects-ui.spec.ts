@@ -330,7 +330,7 @@ async function seed(seedTasks = tasks, home: Partial<Pick<SessionState, 'homeDra
   }, { storageKey, preferencesKey, tasks: seedTasks, home })
   await page.reload()
   await expect(projects()).toBeVisible()
-  await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
+  await expect(page.locator('.status-bar')).toContainText('引擎就绪')
 }
 async function setWindow(width: number, height: number): Promise<void> {
   await app!.evaluate(({ BrowserWindow }, size) => {
@@ -378,7 +378,7 @@ test.describe.serial('Work 项目页', () => {
       }, true)
     }, { storageKey })
     await app.evaluate(({ BrowserWindow }) => { const win = BrowserWindow.getAllWindows()[0]; win.setContentSize(1440, 1000); win.show(); win.focus() })
-    await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+    await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
   })
   test.beforeEach(async () => { await setWindow(1440, 1000); await seed() })
   test.afterEach(async ({}, info) => {
@@ -1084,7 +1084,7 @@ test.describe.serial('Work 项目页', () => {
     await expect.poll(async () => (await state()).activeTaskId).toBeNull()
     await expect(sidebarTask(current.id)).toHaveCount(0); await expect(page.locator('.work-conversation')).toHaveCount(0)
     await expect.poll(async () => (await state()).tasks.some(task => task.id === current.id || task.id === target.id)).toBe(false)
-    await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
+    await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎就绪')
     expect((await state()).activeTaskId).toBeNull()
     expect((await state()).tasks.some(task => task.id === current.id || task.id === target.id)).toBe(false)
     expect(findTask(alphaTasks[2].id)?.id).toBe(alphaTasks[2].id)
@@ -1163,7 +1163,7 @@ test.describe.serial('Work 项目页', () => {
     expect(await page.evaluate(key => JSON.parse(localStorage.getItem(key) ?? '{}').registeredPaths, preferencesKey)).toEqual([registeredPath])
 
     await page.reload()
-    await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
+    await expect(page.locator('.status-bar')).toContainText('引擎就绪')
     await expect(option(registeredPath)).toBeVisible()
     await option(registeredPath).press('Enter')
     await expect(detail()).toContainText(registeredPath)

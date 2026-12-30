@@ -1,4 +1,5 @@
-import { memo, useEffect, useId, useMemo, useRef, useState, type JSX } from 'react'
+import { memo, useId, useMemo, useState, type JSX } from 'react'
+import { ToolImagePreview } from './ToolImagePreview'
 import { useT } from '@renderer/core/i18n'
 import { ImageViewerDialog } from './ImageViewerDialog'
 import { BrowserSnapshotResult } from './BrowserSnapshotResult'
@@ -20,51 +21,8 @@ type PreviewSize = { width: number; height: number }
 
 function ResultImage({ image, onOpen }: { image: ToolResultImage; onOpen: (size?: PreviewSize) => void }): JSX.Element {
   const t = useT()
-  const [failedSource, setFailedSource] = useState('')
-  const figureRef = useRef<HTMLElement>(null)
-  const [visible, setVisible] = useState(() => typeof IntersectionObserver === 'undefined')
-  const failed = failedSource === image.src
-
-  useEffect(() => {
-    if (visible) return
-    const node = figureRef.current
-    if (!node || typeof IntersectionObserver === 'undefined') {
-      setVisible(true)
-      return
-    }
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          setVisible(true)
-          observer.disconnect()
-        }
-      },
-      { rootMargin: '320px 0px' }
-    )
-    observer.observe(node)
-    return () => observer.disconnect()
-  }, [visible])
-
-  return (
-    <figure ref={figureRef} className="tool-result__image">
-      {failed ? <div className="tool-result__image-error" role="status">{t('conversation.s2.toolResult.imageUnavailable')}</div> : (
-        <button type="button" className="tool-result__preview" aria-label={t('conversation.s2.toolResult.zoomImageAria', { alt: image.alt })} onClick={event => {
-          const img = event.currentTarget.querySelector('img')
-          onOpen(img?.naturalWidth && img.naturalHeight ? { width: img.naturalWidth, height: img.naturalHeight } : undefined)
-        }}>
-          {visible ? (
-            <img src={image.src} alt={image.alt} loading="lazy" decoding="async" onError={() => setFailedSource(image.src)} />
-          ) : (
-            <span
-              className="tool-result__image-placeholder"
-              style={{ display: 'block', width: '100%', minHeight: 120 }}
-              aria-label={image.alt}
-            />
-          )}
-        </button>
-      )}
-    </figure>
-  )
+  return <ToolImagePreview src={image.src} alt={image.alt} onOpen={onOpen}
+    label={t('conversation.s2.toolResult.zoomImageAria', { alt: image.alt })} unavailable={t('conversation.s2.toolResult.imageUnavailable')} />
 }
 
 /** The same renderer is used for parent tools, child tools and restored history. */

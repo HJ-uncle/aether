@@ -64,7 +64,7 @@ test('真实引擎完成插件编辑、子进程测试、版本固定、导入�
     page = await app.firstWindow(); page.on('pageerror', error => rendererErrors.push(error.message))
     await app.evaluate(({ BrowserWindow },directory) => BrowserWindow.getAllWindows()[0].webContents.session.on('will-download',(_event,item) => item.setSavePath(`${directory}/${item.getFilename()}`)),fixture)
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1320,900))
-    await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 45_000 })
+    await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 45_000 })
     await page.evaluate(key => {
       localStorage.setItem(key, JSON.stringify({ tasks: [], activeTaskId: null, homeDraft: '', homeResources: { skills: [], mcpServers: [], knowledgeBases: [], toolkits: [] } }))
       localStorage.setItem('aether.work.view.v1',JSON.stringify({ page: 'plugins', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 56 }))
@@ -264,7 +264,7 @@ test('真实引擎批量导入混合ZIP与交付总包，勾选决定安装且�
       env: { ...cleanEnv(), AETHER_IDE_REMOTE_INSTANCE_TOKEN: token, AETHER_GLOBAL_DIR: join(owned,'ide-global') } })
     window = await desktop.firstWindow(); window.on('pageerror',error => errors.push(error.message))
     await desktop.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1320,900))
-    await expect(window.locator('.status-bar')).toContainText('引擎：就绪',{ timeout: 45_000 })
+    await expect(window.locator('.status-bar')).toContainText('引擎就绪',{ timeout: 45_000 })
     await window.evaluate(key => {
       localStorage.setItem(key,JSON.stringify({ tasks: [], activeTaskId: null, homeDraft: '', homeResources: { skills: [], mcpServers: [], knowledgeBases: [], toolkits: [] } }))
       localStorage.setItem('aether.work.view.v1',JSON.stringify({ page: 'plugins', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 56 }))

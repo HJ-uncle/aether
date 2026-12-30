@@ -1,9 +1,12 @@
-import type { JSX } from 'react'
+import { useSyncExternalStore, type JSX } from 'react'
+import { getMediaCapabilities, subscribeMediaCapabilities } from '@renderer/core/engine/model-settings-request'
+import { resolveCatalogModel } from '@renderer/core/engine/model-selection'
+import { chatImagePickerHint } from './model-picker-state'
 import { useApp } from '@renderer/core/app-context'
 import { useT } from '@renderer/core/i18n'
 import {
   COMPOSER_MEDIA_DELEGATE_SLOTS, canDelegateMediaSlot, composerMediaSelectionOf,
-  resolveExplicitMediaDelegate, resolveMediaDelegate, type ComposerMediaDelegateSlot
+  resolveExplicitMediaDelegate, resolveMediaDelegate, uniqueMediaConnections, type ComposerMediaDelegateSlot
 } from '@renderer/core/engine/image-delegate'
 import { restoreMediaTurnDelegates } from '@renderer/core/engine/media-turn-draft'
 import { useModels } from '@renderer/core/engine/model-store'
@@ -27,11 +30,18 @@ export function SessionMediaDelegateSettings({ controller }: { controller: Sessi
   const { models, loaded, loading, error } = useModels()
   const { mediaTurnDraft } = useSessionDraft(controller.draftSource, controller.activeTask?.id ?? null)
   const selections = restoreMediaTurnDelegates(controller.mediaDelegates, mediaTurnDraft)
+  const features = useSyncExternalStore(subscribeMediaCapabilities, getMediaCapabilities)
+  const running = controller.streaming || ['running', 'waiting'].includes(controller.activeTask?.status ?? '')
+  const choice = (running ? controller.nextQueueModelId : controller.pickerModelId) || controller.defaultModelId
+  const primary = resolveCatalogModel({ models, loaded }, choice).model
+  const imageHint = !error ? chatImagePickerHint({ source: controller.draftSource, imageDelegates: settings.imageDelegates,
+    selection: selections?.image }, { models, loaded }, primary, features) : undefined
+  const connections = uniqueMediaConnections(models)
   const rows = COMPOSER_MEDIA_DELEGATE_SLOTS.flatMap(slot => {
     const label = t(slotLabelKeys[slot])
-    const candidates = models.filter(model => canDelegateMediaSlot(model, slot))
+    const candidates = connections.filter(model => canDelegateMediaSlot(model, slot))
     const selection = composerMediaSelectionOf(selections, slot)
-    if (!candidates.length && selection.kind === 'default') return []
+    if (!candidates.length && selection.kind === 'default' && !(slot === 'image' && imageHint)) return []
     const fallback = resolveMediaDelegate(slot, settings, controller.draftSource, models)
     const options: SelectOption[] = [{ value: 'default', label: t('models.mediaDelegate.followDefault'), description: displayName(fallback, t('models.mediaDelegate.noDefault')) }]
     if (selection.kind === 'explicit') {
@@ -53,7 +63,7 @@ export function SessionMediaDelegateSettings({ controller }: { controller: Sessi
       options.push({ value: `connection:${model.id}`, label: name, description, detail: <ModelDetails model={model} />, detailLabel: t('models.mediaDelegate.detailAria', { name }) })
     }
     options.push({ value: 'off', label: t('models.mediaDelegate.off') })
-    return [<SettingsRow key={slot} label={label}>
+    return [<SettingsRow key={slot} label={label} description={slot === 'image' ? imageHint : undefined}>
       <Select className="sg__select-field" ariaLabel={t('models.mediaDelegate.selectAria', { label })} width={280}
         disabled={!controller.ready || loading || Boolean(error)}
         value={selection.kind === 'explicit' ? `connection:${selection.connectionId}` : selection.kind}
@@ -68,7 +78,7 @@ export function SessionMediaDelegateSettings({ controller }: { controller: Sessi
   })
   if (!rows.length) return null
   return <SettingsGroup className="models-delegate-group" title={t('models.mediaDelegate.groupTitle')} ariaLabel={t('models.mediaDelegate.groupTitle')}
-    footer={t('models.mediaDelegate.groupFooter')}>
+    footer={running ? t('conversation.imageDelegation.nextTurn') : t('models.mediaDelegate.groupFooter')}>
     {rows}
   </SettingsGroup>
 }

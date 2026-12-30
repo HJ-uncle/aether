@@ -61,7 +61,7 @@ import type { SessionTaskActivity } from '@renderer/features/sessions/state'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createSessionUsageAnchor, sessionUsageTotal, type SessionUsageAnchor } from '@renderer/features/conversation/shared/session-usage'
 import type { UsageTotal } from '@renderer/features/conversation/shared/usage'
-import { commandOutputDeltaKey, mergeCommandOutputDelta, reducePayload } from './chat-payload'
+import { clearRecoveredCapacityRetry, commandOutputDeltaKey, mergeCommandOutputDelta, reducePayload } from './chat-payload'
 import { restoreChatSnapshot, type ChatRecoverySnapshot } from './chat-recovery'
 import { SessionTurnTodoLedger, sessionTodoToolOwners } from '@renderer/features/conversation/turn-todos'
 import { inspectStreamCursor, parseEngineStreamCursor } from '@shared/stream-event'
@@ -185,7 +185,8 @@ export interface ChatMessage {
   role: 'user' | 'assistant'
   /** Display-only placeholder emitted when compaction removed a turn's original user row. */
   syntheticDisplayTurn?: boolean
-  capacityRetry?: 1 | 2 | 3
+  capacityRetry?: number
+  capacityRetryMax?: number
   rootFollowup?: RootFollowupMessage
   content: string
   thinking: string
@@ -290,6 +291,8 @@ export interface SendOptions {
   requiredImageHostModel?: string
   /** Independent tool connections; leave the conversation model untouched. */
   imageGenerationModelRef?: string
+  /** Diagnostic only; never a replacement for the verified connection reference. */
+  imageDelegation?: import('@shared/root-run').ImageDelegation
   videoGenerationModelRef?: string
   audioTtsModelRef?: string
   audioTranscriptionModelRef?: string
@@ -362,7 +365,7 @@ export interface DisplayReadOptions {
   complete?: boolean
   background?: boolean
   fullBodies?: boolean
-  processPage?: number | 'summary'
+  processPage?: number | 'summary' | 'viewport'
   signal?: AbortSignal
   selectedTurnIds?: ReadonlySet<string>
   /** An export reads a consistent transcript without replacing the reader's page. */
@@ -414,10 +417,11 @@ export function useChat(): {
   displayHistoryError: string | null
   displayHistoryCompleteness: DisplayHistoryCompleteness | null
   retainDisplayViewport: (sessionId: string, ids: string[]) => void
-  loadDisplayTurn: (sessionId: string, userMessageId?: string, options?: DisplayReadOptions) => Promise<boolean>
+  /** null = superseded or blocked, false = an actual read failure. */
+  loadDisplayTurn: (sessionId: string, userMessageId?: string, options?: DisplayReadOptions) => Promise<boolean | null>
   /** 会话待办清单（引擎 todo 工具维护，随 \x00__todo__ 帧整表下发） */
   todos: EngineTodo[]
-  assignTodos: (groups: readonly { id: string; identity?: string; owners?: readonly string[] }[]) => Map<string, EngineTodo[]>
+  assignTodos: SessionTurnTodoLedger['assign']
   /** 当前会话活跃的 MCP Elicitation 结构化表单请求 */
   pendingMcpElicitations: McpElicitationWireEvent[]
   /** 当前会话最近的 MCP 进度与变更通知状态 */
@@ -596,7 +600,7 @@ export function useChat(): {
     todoLedgerRef.current.update({ todos: items, ...frame }, activeRun?.runId ? `run:${activeRun.runId}` : undefined, lastTool ? todoToolOwnersRef.current.get(lastTool) : undefined)
     setTodos(items)
   }, [setTodos])
-  const assignTodos = useCallback((groups: readonly { id: string; identity?: string; owners?: readonly string[] }[]): Map<string, EngineTodo[]> => todoLedgerRef.current.assign(groups), [])
+  const assignTodos = useCallback<SessionTurnTodoLedger['assign']>(groups => todoLedgerRef.current.assign(groups), [])
   const [historyCompacted, setHistoryCompactedState] = useState(false)
   const historyCompactedRef = useRef(false)
   const setHistoryCompacted = useCallback((next: boolean): void => {
@@ -1687,7 +1691,10 @@ export function useChat(): {
         const result = payload.toolEnd ?? payload.toolResult
         // Approval frames can also carry tool results; preserve their pending interaction first.
         const updated = result && !normalizePending(payload) ? applyToolResult(prev, result, ownerRunId) : prev
-        if (updated !== prev) return updated
+        if (updated !== prev) {
+          // 回执已落地也算真实进展；换模型续跑后不会有退避清零帧。
+          return ownerRunId ? updated.map(msg => msg.runId === ownerRunId ? clearRecoveredCapacityRetry(msg, payload) : msg) : updated
+        }
         return patchLastAssistant(prev, (msg) => ({
           // 首个数据帧即本轮真实起点：起流到首帧之间的建连耗时不计入使用时间
           ...(msg.startedAt ? {} : { startedAt: receipt.now }),
@@ -1837,13 +1844,17 @@ export function useChat(): {
         ...(options.model ? { modelId: options.model } : {})
       }
 
-      activeRunIdRef.current = null
-      optimisticIdsRef.current = { userId: userMessage.id, assistantId: assistantMessage.id }
-      displayLiveTurnIdsRef.current.add(userMessage.id)
-      setMessages((prev) => [...prev, userMessage, assistantMessage], [userMessage, assistantMessage])
-      setStreaming(true)
-
-      await dispatchChatRequest(body => runStream(body, onAdmitted), trimmed, options, isRemoteEngine())
+      // Serialization may reject a conflicting delegate before runStream can roll back an optimistic turn.
+      await dispatchChatRequest(body => {
+        assertEngineSource(renderSource)
+        if (options.sessionId && viewSessionRef.current !== options.sessionId) throw new ChatRequestRejectedError(t('core.useChat.switchedNotSent'))
+        activeRunIdRef.current = null
+        optimisticIdsRef.current = { userId: userMessage.id, assistantId: assistantMessage.id }
+        displayLiveTurnIdsRef.current.add(userMessage.id)
+        setMessages((prev) => [...prev, userMessage, assistantMessage], [userMessage, assistantMessage])
+        setStreaming(true)
+        return runStream(body, onAdmitted)
+      }, trimmed, options, isRemoteEngine())
     },
     [runStream, renderSource, hasSessionWork, selectView]
   )
@@ -1917,18 +1928,22 @@ export function useChat(): {
     if (hydration && hydration.source === source && hydration.sessionId === snapshot.sessionId &&
       hydration.snapshotId === snapshot.publishedUsage?.snapshotId) hydration.activate()
   }, [])
-  const loadDisplayTurn = useCallback((sessionId: string, userMessageId?: string, options: DisplayReadOptions = {}): Promise<boolean> => {
+  const loadDisplayTurn = useCallback(async (sessionId: string, userMessageId?: string, options: DisplayReadOptions = {}): Promise<boolean | null> => {
     const { complete = false, background = false, fullBodies = false, processPage, signal, onTranscript } = options
     if (!sessionId || !isEngineReady() || renderSource !== getEngineSource() ||
-      viewSessionRef.current !== sessionId) return Promise.resolve(false)
+      viewSessionRef.current !== sessionId) return null
     const scope = recoveryScope(sessionId)
     // Until DELETE settles the engine still serves the old turn, including on tail refresh.
     const current = (): boolean => !signal?.aborted && scopeIsCurrent(scope) && !historyMutationGuard.blocked(scope) &&
       pendingDeleteRef.current?.sessionId !== sessionId
-    if (!current()) return Promise.resolve(false)
+    if (!current()) return null
+    const localGap = processPage === 'viewport'
+    // A queued read may never run. Only an authoritative response or exception
+    // can turn the scheduler's false into a real failure for the reader.
+    let failed = false
     const read = async (scheduledCurrent: () => boolean): Promise<boolean> => {
       const valid = (): boolean => current() && scheduledCurrent()
-      if (valid() && !background) setDisplayHistoryError(null)
+      if (valid() && !background && !localGap) setDisplayHistoryError(null)
       try {
         const previous = displayHistoryRef.current
         const boundBodies = (cache: DisplayHistoryCache): DisplayHistoryCache => {
@@ -1995,7 +2010,7 @@ export function useChat(): {
         if (!loaded || !valid()) return false
         const { cache: loadedCache, missingAnchor } = loaded
         if (onTranscript) {
-          if (missingAnchor) return false
+          if (missingAnchor) { failed = true; return false }
           onTranscript(mergeDisplayHistory(loadedCache, messagesRef.current, displayLiveTurnIdsRef.current,
             [...rootRunsRef.current.values()]), loadedCache.page.turns, [...loadedCache.bodies.keys()])
           return true
@@ -2012,29 +2027,32 @@ export function useChat(): {
             !['running', 'waiting'].includes(running.status)) displayLiveTurnIdsRef.current.delete(turn.userMessageId)
         }
         publishDisplayHistory(cache, background)
-        if (missingAnchor && !background) setDisplayHistoryError(t('core.useChat.turnDeletedRefreshed'))
-        else if (valid()) setDisplayHistoryError(null)
-        return !missingAnchor && (!userMessageId || cache.bodies.has(userMessageId))
+        if (missingAnchor && !background && !localGap) setDisplayHistoryError(t('core.useChat.turnDeletedRefreshed'))
+        else if (!localGap) setDisplayHistoryError(null)
+        failed = missingAnchor || Boolean(userMessageId && !cache.bodies.has(userMessageId))
+        return !failed
       } catch (cause) {
         if (valid()) {
+          failed = true
           const unsupported = cause instanceof DisplayHistoryUnsupportedError
           displayUnsupportedRef.current = unsupported
           // Background viewport prefetches report retryable failures locally on
           // the affected row instead of interrupting reading with a top banner.
-          if ((!background && typeof processPage !== 'number' && !onTranscript) || unsupported) {
+          if ((!background && !localGap && typeof processPage !== 'number' && !onTranscript) || unsupported) {
             setDisplayHistoryError(cause instanceof Error ? cause.message : t('core.useChat.loadFullFailed'))
           }
         }
         return false
       }
     }
-    if (background && complete && !userMessageId) return displayReadQueueRef.current.recover(read)
-    if (background) return displayReadQueueRef.current.request(read, true)
+    const outcome = (ok: boolean): boolean | null => ok || failed ? ok : null
+    if (background && complete && !userMessageId) return displayReadQueueRef.current.recover(read).then(outcome)
+    if (background) return displayReadQueueRef.current.request(read, true).then(outcome)
     const epoch = displayForegroundEpochRef.current
     displayForegroundCountRef.current += 1
     setDisplayHistoryLoading(true)
     const result = displayReadQueueRef.current.request(read)
-    return result.finally(() => {
+    return result.then(outcome).finally(() => {
       if (epoch !== displayForegroundEpochRef.current) return
       displayForegroundCountRef.current = Math.max(0, displayForegroundCountRef.current - 1)
       if (displayForegroundCountRef.current === 0) setDisplayHistoryLoading(false)

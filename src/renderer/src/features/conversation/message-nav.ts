@@ -4,7 +4,7 @@ import type { DisplayHistoryTurn } from '@renderer/core/engine/display-history'
 import { stripInternalAutomationWrappers } from './shared/automation-trigger'
 import type { NavTurn } from './shared/MessageNavRail'
 import { userMessageText } from './shared/mention-context'
-import { isRootFollowupFor } from '@renderer/core/engine/root-followup-message'
+import { isCollaborationMessage, isRootAdmission, isRootFollowupFor } from '@renderer/core/engine/root-followup-message'
 
 export interface ConversationCatalogEntry<T extends SessionNavigationGroup = SessionNavigationGroup> {
   id: string
@@ -13,7 +13,7 @@ export interface ConversationCatalogEntry<T extends SessionNavigationGroup = Ses
   group?: T
 }
 function primaryUserMessage(messages: readonly ChatMessage[]): ChatMessage | undefined {
-  return messages.find(message => message.role === 'user' && !message.collaborationOrigin && !message.rootFollowup) ??
+  return messages.find(isRootAdmission) ??
     messages.find(message => message.role === 'user' && !message.collaborationOrigin)
 }
 
@@ -26,7 +26,10 @@ export function sessionConversationCatalog<T extends SessionNavigationGroup>(gro
   const visibleIndex = sessionGroupedDisplayTurns(groups, index)
   const toEntry = (group: T): ConversationCatalogEntry<T> => {
     const user = primaryUserMessage(group.messages)
-    const preview = group.messages.map(message => {
+    const sources = group.messages.some(message => !isCollaborationMessage(message))
+      ? group.messages.filter(message => !isCollaborationMessage(message))
+      : group.messages
+    const preview = sources.map(message => {
       const text = userMessageText(message.content)
       return (message.automationTrigger ? stripInternalAutomationWrappers(text) : text).trim()
     }).find(Boolean) ??
@@ -189,7 +192,7 @@ export function sessionGroupedDisplayTurns(groups: readonly SessionNavigationGro
     if (!admission) return []
     return group.messages
       .filter(message =>
-        (isRootFollowupFor(message, admission) || (message.role === 'user' && Boolean(message.collaborationOrigin))) &&
+        (isRootFollowupFor(message, admission) || isCollaborationMessage(message)) &&
         (!loadedIds || loadedIds.has(message.id) || loadedIds.has(admission.id))
       )
       .map(message => message.id)

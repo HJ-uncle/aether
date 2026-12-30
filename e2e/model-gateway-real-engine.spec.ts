@@ -207,7 +207,7 @@ async function launchApp(): Promise<void> {
     env: { ...cleanEnv(), AETHER_IDE_REMOTE_INSTANCE_TOKEN: token, AETHER_GLOBAL_DIR: join(fixture, 'desktop-global') } })
   page = await app.firstWindow(); page.on('pageerror', error => rendererErrors.push(error.message)); page.on('crash', () => rendererErrors.push('Renderer crashed'))
   await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].setContentSize(1440, 960) })
-  await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90000 })
+  await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90000 })
 }
 async function send(text: string, expected = `SYNTHETIC_RESPONSE_${turn + 1}`): Promise<void> {
   turn += 1

@@ -2,7 +2,7 @@
  * while completed older turns remain visible. Covers waiting, success, failure,
  * cancellation, early published deliveries, and restoration after reload.
  * Published files and their change-review summary coexist after settlement;
- * task lists remain visible only while their owning root is active. Checks
+ * task lists can be opened within their owning turn in any phase. Checks
  * result separators at fractional display scales in both appearances. */
 import { _electron as electron, expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test'
 import { createServer, type ServerResponse } from 'node:http'
@@ -178,6 +178,34 @@ const turn = (run: RootRun): Locator => work().locator(`.work-conversation-turn[
 const card = (run: RootRun): Locator => turn(run).getByRole('region', { name: '本轮成果摘要', exact: true })
 const taskList = (run: RootRun): Locator => turn(run).getByRole('region', { name: '任务清单', exact: true })
 const taskLists = (): Locator => work().getByRole('region', { name: '任务清单', exact: true })
+const processToggle = (run: RootRun): Locator => turn(run).locator('.work-message__process-toggle')
+async function expectTaskProcess(run: RootRun, state: 'running' | 'waiting' | 'completed' | 'settled', expanded: boolean): Promise<void> {
+  const row = turn(run), toggle = processToggle(run)
+  await expect(row.locator('.work-message__process-bar:has(> .work-message__process-toggle)')).toHaveAttribute('data-task-state', state)
+  await expect(toggle).toBeVisible()
+  await expect(toggle).toHaveAttribute('aria-expanded', String(expanded))
+  await expect(row.locator('.work-message__processing')).toHaveCount(0)
+  if (!expanded) {
+    await expect(taskList(run)).toHaveCount(0)
+    await expect(row.locator('.work-plan__raw-records')).toHaveCount(0)
+  }
+  if (state === 'waiting') {
+    await expect(toggle).toContainText(expanded ? '收起详情' : '查看进度')
+    await expect(row.locator('[data-spin]')).toHaveCount(0)
+  }
+  if (state === 'completed' && !expanded) await expect(toggle).toHaveText('已完成 · 查看记录')
+}
+async function openRunningPlan(run: RootRun): Promise<void> {
+  await expectTaskProcess(run, 'running', false)
+  await processToggle(run).click()
+  await expectTaskProcess(run, 'running', true)
+  await expect(taskList(run)).toBeVisible()
+}
+async function collapseRunningPlan(run: RootRun): Promise<void> {
+  await expect(processToggle(run)).toHaveAttribute('aria-expanded', 'true')
+  await processToggle(run).click()
+  await expectTaskProcess(run, 'running', false)
+}
 async function begin(prompt: string): Promise<RootRun> {
   const before = chats.length
   await work().getByRole('textbox', { name: '继续对话', exact: true }).fill(prompt)
@@ -185,7 +213,7 @@ async function begin(prompt: string): Promise<RootRun> {
   await expect.poll(() => chats.length).toBe(before + 1)
   await expect(turn(current)).toContainText(`RESULT_CONTENT_${current.seq}`)
   await expect.poll(() => changeReads.some(ids => ids.includes(current.runId))).toBe(true)
-  await expect(taskList(current)).toBeVisible()
+  await openRunningPlan(current)
   await expect(taskLists()).toHaveCount(1)
   return { ...current }
 }
@@ -205,7 +233,7 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
     app = await electron.launch({ args: [process.env.AETHER_E2E_APP_ENTRY || join(root, 'out/main/index.js'), `--user-data-dir=${fixture}`], cwd: root, env })
     page = await app.firstWindow(); page.on('pageerror', error => errors.push(error.message)); page.on('crash', () => errors.push('Renderer crashed'))
     await app.evaluate(({ BrowserWindow }) => { const window = BrowserWindow.getAllWindows()[0]; window.setContentSize(1440, 1000); window.show(); window.focus() })
-    await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+    await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
   })
   test.beforeEach(async ({}, info) => {
     reset()
@@ -237,19 +265,48 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
     }
   })
 
+  test('V1 无清单时运行过程默认折叠，状态和流式正文可见，手动展开保持到完成', async () => {
+    await work().getByRole('textbox', { name: '继续对话', exact: true }).fill('读取并核对内容')
+    await work().getByRole('button', { name: '发送', exact: true }).click()
+    await expect.poll(() => current.seq).toBe(2)
+    const run = { ...current }, row = turn(run)
+    publish({ todo: { todos: [], runId: run.runId, turnId: run.turnId } })
+    const tool = { id: `${run.runId}-verify`, name: 'read_file' }
+    publish({ toolCall: { ...tool, args: { path: 'report.md' } } })
+    const toggle = processToggle(run)
+    await expectTaskProcess(run, 'running', false)
+    await expect(row.locator('.work-message__process-viewport')).toHaveCount(0)
+    publish({ toolResult: { ...tool, success: true, output: '已核对' } })
+    publish({ content: '结果已准备，仍在收尾。' })
+    await expect(row.locator('.work-message__body')).toHaveText('结果已准备，仍在收尾。')
+    await toggle.click()
+    await expect(row.locator('.work-message__process-viewport')).toBeVisible()
+    const result = publishDelivery()
+    transition('succeeded')
+    await expect(row.locator('.work-message__answer')).toHaveText(result.text)
+    await expectTaskProcess(run, 'completed', true)
+    await expect(row.locator('.work-message__process-viewport')).toBeVisible()
+    await toggle.click()
+    await expectTaskProcess(run, 'completed', false)
+    await expect(row.locator('.work-message__process-viewport')).toHaveCount(0)
+    await expect(row.locator('.work-message__answer')).toHaveText(result.text)
+  })
+
   test('V1 折叠目标下的正文随流显示，发布后原位保留且只显示一次', async () => {
     await work().getByRole('textbox', { name: '继续对话', exact: true }).fill('核对结果并汇总')
     await work().getByRole('button', { name: '发送', exact: true }).click()
     await expect.poll(() => current.seq).toBe(2)
     const run = { ...current }
     const list = taskList(run)
-    await expect(list).toBeVisible()
+    await openRunningPlan(run)
     const goal: EngineTodo = { id: 'verify', kind: 'goal', title: '核对结果', priority: 'medium', status: 'in_progress' }
     publish({ todo: { todos: [goal], runId: run.runId, turnId: run.turnId } })
     const tool = { id: `${run.runId}-verify`, name: 'read_file', planStepId: goal.id }
     publish({ toolCall: { ...tool, args: { path: 'report.md' } } })
     publish({ toolResult: { ...tool, success: true, output: '已核对' } })
     await expect(list.locator('[data-todo-id="verify"] > details')).not.toHaveAttribute('open')
+    await collapseRunningPlan(run)
+    await expect(processToggle(run)).toContainText('核对结果')
     const body = turn(run).locator('.work-message__body')
     const answer = turn(run).locator('.work-message__answer')
     publish({ content: '结果已准备，' })
@@ -266,16 +323,17 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
     await expect(body).toHaveCount(0)
     expect(await answer.locator('.md').evaluate((element, original) => element === original, markdown)).toBe(true)
     await expect(turn(run).getByText(result.text, { exact: true })).toHaveCount(1)
-    await expect(turn(run).locator('.work-message__process-toggle')).toHaveAttribute('aria-expanded', 'false')
+    await expectTaskProcess(run, 'settled', false)
+    await expect(processToggle(run)).toContainText('0 / 1 项目标完成')
   })
 
-  test('V1 一级目标统计与二级步骤进展、结果回看', async () => {
+  test('V1 一级目标统计与二级步骤进展、结果回看', async ({}, info) => {
     await work().getByRole('textbox', { name: '继续对话', exact: true }).fill('核对工作区和附件')
     await work().getByRole('button', { name: '发送', exact: true }).click()
     await expect.poll(() => current.seq).toBe(2)
     const run = { ...current }
     const list = taskList(run)
-    await expect(list).toBeVisible()
+    await expectTaskProcess(run, 'running', false)
     const frame: EngineTodo[] = [
       { id: 'preview', kind: 'step', parentId: 'files', title: '图片预览', priority: 'medium', status: 'done', progressText: '核对原图', resultText: '刷新后仍可读' },
       { id: 'space', kind: 'goal', title: '工作区', priority: 'medium', status: 'done', resultText: '已合并重复请求' },
@@ -284,6 +342,11 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
     ]
     const update = () => publish({ todo: { todos: [...frame], runId: run.runId, turnId: run.turnId } })
     update()
+    await expect(processToggle(run)).toContainText('正在验证发送')
+    await expect(processToggle(run)).not.toContainText('2 项进行中')
+    await page.mouse.move(10, 10)
+    await page.screenshot({ path: info.outputPath('running.png'), animations: 'disabled' })
+    await openRunningPlan(run)
     const previewTool = { id: `${run.runId}-preview`, name: 'read_file', planStepId: 'preview' }
     publish({ toolCall: { ...previewTool, args: { path: 'preview.png' } } })
     publish({ toolResult: { ...previewTool, success: true, output: '已读取原图' } })
@@ -291,11 +354,12 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
     const goal = list.locator('[data-todo-id="files"]')
     await expect(goal.locator('summary').first()).toContainText('正在验证发送')
     await expect(list.locator('.work-progress-panel__todos > li > details > summary')).toHaveCount(2)
-    await expect(toggle).toHaveCount(0)
+    await expectTaskProcess(run, 'running', true)
     const header = goal.locator(':scope > details > summary')
     const node = header.locator('.work-plan__icon')
     await expect(node).toHaveText('')
     await expect(node.locator('.work-plan__active')).toBeVisible()
+    await expect(goal.locator('.work-plan__steps [data-spin]')).toHaveCount(0)
     const elapsed = header.locator('.work-plan__elapsed')
     await expect(elapsed).toHaveCount(0)
     await expect(header).toHaveAccessibleName(/本地附件.*正在验证发送.*进行中/)
@@ -308,6 +372,8 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
     await expect(header.locator('.work-plan__preview')).toHaveText('正在验证发送')
     await expect(goal.getByText('图片预览')).toBeHidden()
     await goal.locator('summary').first().press('Enter')
+    await expect(goal.locator('[data-todo-id="send"][data-spin]')).toHaveCount(1)
+    await expect(goal.locator('[data-todo-id="preview"][data-spin]')).toHaveCount(0)
     await expect(goal.getByText('图片预览')).toBeVisible()
     await goal.locator('.work-plan__record-summary', { hasText: '工具调用' }).click()
     await expect(goal.locator('.work-plan__records').getByText('preview.png', { exact: false })).toBeVisible()
@@ -316,21 +382,65 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
     await expect(space).toBeVisible()
     await expect(space.locator('.work-plan__records').getByText('preview.png', { exact: false })).toHaveCount(0)
     for (const text of ['核对原图', '刷新后仍可读', '检查取消']) await expect(goal.getByText(text, { exact: false }).first()).toBeVisible()
+    const question = '是否将核对结果和原图一起发送？'
+    const ask = { requestId: 'confirm-send', toolCallId: 'ask-send', kind: 'ask' as const, status: 'pending' as const,
+      toolName: 'ask_user', args: { question, options: ['一起发送', '只发送核对结果'] }, question }
+    publish({ ask_user: { toolCallId: ask.toolCallId, requestId: ask.requestId, ...ask.args } })
+    current = { ...current, pending: [ask] }
+    transition('waiting')
+    await expectTaskProcess(run, 'waiting', false)
+    await expect(toggle).toContainText('等你补充')
+    const form = work().getByRole('form', { name: '补充信息' })
+    await expect(form.getByText(question, { exact: true })).toBeVisible()
+    await expect(form.getByRole('button', { name: '提交回复' })).toBeInViewport()
+    await page.mouse.move(10, 10)
+    await page.screenshot({ path: info.outputPath('waiting.png'), animations: 'disabled' })
+    await toggle.click()
+    await expect(list).toBeVisible()
+    await expect(goal).toHaveAttribute('data-status', 'waiting')
+    await expect(goal.locator('> details > summary .work-plan__icon')).toHaveAttribute('data-kind', 'waiting')
+    await expect(goal.locator('> details > summary .work-plan__state')).toHaveText('等待确认')
+    await expect(goal.locator('> details > summary .work-plan__active')).toHaveCount(0)
+    await expect(list.locator('[data-spin]')).toHaveCount(0)
+    await expect(goal.locator('[data-todo-id="send"]')).toHaveAttribute('data-status', 'waiting')
+    await expect(goal.locator('[data-todo-id="send"] .work-plan__icon')).toHaveAttribute('data-kind', 'waiting')
+    await expect(goal.locator('[data-todo-id="send"] .work-plan__state')).toHaveText('等待确认')
+    await historyShot('waiting-goal-dark')
+    const themeToggle = page.getByRole('button', { name: /切换到(?:浅色|深色)主题/ })
+    if (process.env.AETHER_E2E_HISTORY_SHOTS === '1' && await themeToggle.count()) {
+      await themeToggle.click()
+      await historyShot('waiting-goal-light')
+      await themeToggle.click()
+    }
+    current = { ...current, pending: [{ ...ask, status: 'answered', output: '一起发送' }] }
+    transition('running')
+    await expect(form).toHaveCount(0)
+    await expect(goal).toHaveAttribute('data-status', 'in_progress')
+    await expect(goal.locator('> details > summary .work-plan__icon')).toHaveAttribute('data-kind', 'in_progress')
+    await expect(goal.locator('> details > summary .work-plan__state')).toHaveCount(0)
+    await expectTaskProcess(run, 'running', true)
+    await header.click()
+    await expect(goal.locator('[data-todo-id="send"][data-spin]')).toHaveCount(1)
     frame[2] = { ...frame[2], status: 'done', resultText: '附件验证通过' }
     frame[3] = { ...frame[3], status: 'done' }
     update()
-    await expect(toggle).toHaveCount(0)
+    await expectTaskProcess(run, 'running', true)
     await expect(elapsed).toHaveCount(0)
     await expect(header.locator('.work-plan__icon svg')).toBeVisible()
     await expect(goal.locator('.work-plan__detail')).toContainText('附件验证通过')
     await expect(goal.locator('.work-plan__detail')).toContainText('正在验证发送')
     await goal.locator('summary').first().click()
     await expect(goal.locator('summary').first()).toContainText('附件验证通过')
+    await collapseRunningPlan(run)
+    const conclusion = '工作区与附件已核对，图片预览和附件发送均通过验证。'
+    publish({ content: conclusion })
     transition('succeeded')
-    await expect(list).toHaveCount(0)
-    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
-    await expect(toggle).toContainText('2 / 2 项目标完成')
+    await expectTaskProcess(run, 'completed', false)
+    await expect(turn(run).locator('.work-message__answer')).toHaveText(conclusion)
+    await page.mouse.move(10, 10)
+    await page.screenshot({ path: info.outputPath('completed.png'), animations: 'disabled' })
     await toggle.click()
+    await expect(toggle).toContainText('2 / 2 项目标完成')
     await list.locator('[data-todo-id="files"] > details > summary').click()
     await expect(list.getByText('图片预览')).toBeVisible()
   })
@@ -341,7 +451,7 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
     await expect.poll(() => current.seq).toBe(2)
     const run = { ...current }
     const list = taskList(run)
-    await expect(list).toBeVisible()
+    await openRunningPlan(run)
     const frame: EngineTodo[] = [
       { id: 'g1', kind: 'goal', title: '批量处理', priority: 'high', status: 'in_progress', progressText: '执行工具中' },
       { id: 's1', kind: 'step', parentId: 'g1', title: '读取多个文件', priority: 'medium', status: 'in_progress' },
@@ -393,6 +503,123 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
     await expect(settings).toBeHidden()
   }
 
+  async function historyShot(name: string): Promise<void> {
+    if (process.env.AETHER_E2E_HISTORY_SHOTS === '1') {
+      await page.mouse.move(10, 10)
+      await page.locator('.work-conversation').evaluate(async root => {
+        await Promise.allSettled(root.getAnimations({ subtree: true })
+          .filter(animation => animation.effect?.getComputedTiming().iterations !== Infinity)
+          .map(animation => animation.finished))
+      })
+      await page.screenshot({ path: join(fixtureRoot, 'history-tasks', `${name}.png`), animations: 'disabled' })
+    }
+  }
+
+  // Give these cases a fresh persisted turn, without changing appendRun's
+  // deliberately stale plan or the snapshot seen by other tests.
+  const archivedGoal = { id: 'archive', step: '归档合同', status: 'completed', kind: 'goal', resultText: '已按日期归档三份合同' } as const
+  async function loadHistoryTurn(withPlan: boolean): Promise<RootRun> {
+    reset()
+    const run = current, call = history[1], result = history[2]
+    const id = `${run.runId}-history`, name = withPlan ? 'plan_update' : 'read_file'
+    // Only the successful tool result carries the authoritative completion note.
+    const args = withPlan ? { plan: [{ id: archivedGoal.id, step: archivedGoal.step, kind: archivedGoal.kind, status: 'completed' }] }
+      : { path: `${workspaceRoot}/archive-index.md` }
+    call.toolCall = { id, name, args }
+    result.toolCallId = id
+    result.toolName = name
+    result.success = true
+    result.metadata = { ...result.metadata, success: true }
+    result.content = withPlan ? JSON.stringify({ plan: [archivedGoal] }) : '合同索引：共三份合同'
+    changes.length = todos.length = 0
+    if (withPlan) todos.push({ id: archivedGoal.id, title: archivedGoal.step, kind: 'goal', priority: 'medium', status: 'done', resultText: archivedGoal.resultText })
+    await page.reload()
+    await expect(turn(run)).toContainText('RESULT_CONTENT_1')
+    return run
+  }
+
+  test('V1 历史任务 · 新计划替换旧表后仍可展开上轮任务，刷新后可回看', async () => {
+    const previous = await loadHistoryTurn(true)
+    const toggle = processToggle(previous)
+    await expectTaskProcess(previous, 'completed', false)
+    // The next POST publishes and persists only the new plan. Recovery must
+    // now use the old plan_update result rather than the session-wide table.
+    todos.length = 0
+    await work().getByRole('textbox', { name: '继续对话', exact: true }).fill('生成新一轮报告')
+    await work().getByRole('button', { name: '发送', exact: true }).click()
+    await expect.poll(() => current.seq).toBe(2)
+    const next = current
+    await openRunningPlan(next)
+    await expect(taskList(next)).toContainText('第 2 轮：生成文件')
+    await expect(taskList(next).locator('[data-todo-id="archive"]')).toHaveCount(0)
+    const review = async (shot: string): Promise<void> => {
+      await expectTaskProcess(previous, 'completed', false)
+      await toggle.click()
+      await expectTaskProcess(previous, 'completed', true)
+      await expect(toggle).toContainText('已完成 1 项')
+      const list = taskList(previous)
+      await expect(list.locator('.work-plan__row')).toHaveCount(1)
+      const row = list.locator('[data-todo-id="archive"][data-status="done"]')
+      await row.locator('summary').click()
+      const detail = row.locator('.work-plan__detail')
+      await expect(detail).toBeVisible()
+      await expect(detail).toContainText(archivedGoal.resultText)
+      await expect(list).not.toContainText('第 2 轮')
+      await expect(list.locator('[data-spin]')).toHaveCount(0)
+      await historyShot(shot)
+      await toggle.click()
+      await expect(list).toHaveCount(0)
+    }
+    await review('plan-replaced')
+    await page.reload()
+    await expectTaskProcess(next, 'running', true)
+    await expect(taskList(next).locator('.work-plan__row')).toHaveCount(2)
+    await expect(taskList(next)).toContainText('第 2 轮：生成文件')
+    await expect(taskList(next)).not.toContainText('归档合同')
+    await expect(taskList(next).locator('[data-spin]')).toHaveCount(1)
+    await review('plan-live-reloaded')
+    await collapseRunningPlan(next)
+    transition('succeeded')
+    await expectTaskProcess(next, 'settled', false)
+    await expect(taskList(next)).toHaveCount(0)
+    await page.reload()
+    await expect(turn(next)).toContainText('RESULT_CONTENT_2')
+    await review('plan-reloaded')
+  })
+
+  test('V1 历史任务 · 无计划的已完成轮按需查看工具，普通模式保留原过程', async () => {
+    const run = await loadHistoryTurn(false), group = turn(run)
+    const toggle = group.locator('.work-message__process-toggle')
+    const stage = group.locator('.work-process-section__toggle')
+    const tool = group.locator(`[data-work-tool-id="${run.runId}-history"]`)
+    await expectTaskProcess(run, 'completed', false)
+    await expect(taskList(run)).toHaveCount(0)
+    await expect(stage).toBeHidden()
+    await expect(tool).toBeHidden()
+    await historyShot('records-collapsed')
+    const showTool = async (): Promise<void> => {
+      await expect(stage.or(tool).first()).toBeVisible()
+      if (await stage.isVisible() && await stage.getAttribute('aria-expanded') === 'false') await stage.click()
+      await expect(tool).toBeVisible()
+      await expect(tool).toContainText('archive-index.md')
+    }
+    await toggle.click()
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    await showTool()
+    await historyShot('records-expanded')
+    await toggle.click()
+    await expect(tool).toBeHidden()
+    await toggleMode()
+    try {
+      await expect(group.locator('.work-process-section--standalone')).toBeVisible()
+      await expect(toggle).toHaveCount(0)
+      await showTool()
+      await historyShot('records-normal-mode')
+    } finally {
+      await toggleMode()
+    }
+  })
+
   for (const taskMode of [true, false]) {
     test(`V1 补充消息 · 任务模式${taskMode ? '开启' : '关闭'}：拒绝后原位重发、确认、超时与折叠回看`, async () => {
       const requests: SteerRequest[] = []
@@ -405,6 +632,7 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
         await expect.poll(() => current.seq).toBe(2)
         const run = { ...current }, group = turn(run), list = taskList(run)
         await expect(group).toContainText(`RESULT_CONTENT_${run.seq}`)
+        if (taskMode) await openRunningPlan(run)
         await expect(list).toBeVisible()
         const progress = group.locator(taskMode ? '.work-progress-panel' : '.work-legacy-progress__todo-toggle')
         await expect(progress).toBeVisible()
@@ -496,6 +724,7 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
         await expect(more).toHaveAttribute('aria-expanded', 'false')
         await expect(receipt).toHaveAttribute('data-delivery-state', 'added')
 
+        if (taskMode) await collapseRunningPlan(run)
         transition('succeeded')
         await expect(list).toHaveCount(0)
         await expect(receipt).toHaveAttribute('data-delivery-state', 'completed')
@@ -616,11 +845,14 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
     await work().getByRole('button', { name: '发送', exact: true }).click()
     await expect.poll(() => current.seq).toBe(2)
     const run = { ...current }
-    await expect(taskList(run)).toBeVisible()
+    await openRunningPlan(run)
+    await collapseRunningPlan(run)
     const reason = '原来的文件夹暂时打不开，保存失败。'
     current = { ...current, attemptId: `attempt-${run.runId}`, stopReason: 'runtime_error', error: { code: 'RUNTIME_ERROR', message: reason } }
     publish({ error: reason })
     transition('failed')
+    await expectTaskProcess(run, 'settled', false)
+    await expect(processToggle(run)).not.toContainText('已完成')
     const notice = turn(run).locator('.work-error-notice--task')
     await expect(notice).toContainText(reason)
     await expect(notice.getByRole('button', { name: '继续', exact: true })).toBeEnabled()
@@ -642,7 +874,7 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
     await expect.poll(() => current.seq).toBe(2)
     const run = { ...current }
     const list = taskList(run)
-    await expect(list).toBeVisible()
+    await openRunningPlan(run)
     const rows = list.locator('.work-plan__row')
     const item = (id: string, title: string, status: EngineTodo['status']): EngineTodo => ({ id, title, status, priority: 'medium', kind: 'goal' })
     const frame = [item('cover', '制作封面', 'in_progress')]
@@ -669,7 +901,15 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
     await expect(rows.nth(0)).toContainText('制作封面')
     await expect(rows.nth(1)).toContainText('给照片配短句')
     await expect(list.locator('.work-plan__bundle > li')).toHaveCount(2)
-    await expect(list.locator('[data-spin]')).toHaveCount(1)
+    await expect(list.locator('[data-spin]')).toHaveCount(2)
+    const active = list.locator('.work-plan__bundle > li[data-status="in_progress"][data-spin] > details > summary .work-plan__active')
+    await expect(active).toHaveCount(2)
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+    try {
+      await expect.poll(() => active.evaluateAll(nodes => nodes.map(node => getComputedStyle(node).animationName))).toEqual(['plan-working', 'plan-working'])
+      await page.emulateMedia({ reducedMotion: 'reduce' })
+      await expect.poll(() => active.evaluateAll(nodes => nodes.map(node => getComputedStyle(node).animationName))).toEqual(['none', 'none'])
+    } finally { await page.emulateMedia({ reducedMotion: null }) }
     expect(await rows.first().evaluate(el => getComputedStyle(el, '::after').content)).toBe('none')
     const done = list.getByRole('button', { name: '已完成 1 项' })
     const next = list.getByRole('button', { name: '接下来还有 2 项' })
@@ -689,10 +929,28 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
     frame.push(item('cancel', '另存一份', 'cancelled'))
     update()
     await expect(list.locator('[data-todo-id="cancel"] summary')).toContainText('已取消')
+    transition('waiting')
+    await expectTaskProcess(run, 'waiting', false)
+    await processToggle(run).click()
+    await expectTaskProcess(run, 'waiting', true)
+    await expect(list.locator('[data-status="waiting"]')).toHaveCount(2)
+    await expect(list.locator('.work-plan__bundle > li[data-status="waiting"] > details > summary .work-plan__state')).toHaveText(['等待确认', '等待确认'])
+    await expect(list.locator('[data-spin]')).toHaveCount(0)
+    await historyShot('waiting-collect-dark')
+    await processToggle(run).click()
+    await expectTaskProcess(run, 'waiting', false)
+    transition('running')
+    await expectTaskProcess(run, 'running', true)
+    await expect(list.locator('[data-spin]')).toHaveCount(2)
     await expect(turn(run).locator('.work-message__reply-actions .turn-usage')).toHaveCount(0)
     transition('succeeded')
-    await expect(list).toHaveCount(0)
-    await turn(run).locator('.work-message__process-toggle').click()
+    await expectTaskProcess(run, 'settled', true)
+    await expect(processToggle(run)).toContainText('1 / 6 项目标完成 · 1 已取消')
+    await expect(rows).toHaveCount(6)
+    await processToggle(run).click()
+    await expectTaskProcess(run, 'settled', false)
+    await expect(processToggle(run)).toContainText('1 / 6 项目标完成 · 1 已取消')
+    await processToggle(run).click()
     await expect(rows).toHaveCount(6)
     await expect(list.locator('[data-status="unconfirmed"]')).toHaveCount(4)
   })
@@ -705,6 +963,7 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
     const records = row.locator('.work-plan__raw-records')
     const usage = records.locator('.turn-usage')
     const toggle = records.locator('.work-plan__raw-summary')
+    await openRunningPlan(run)
     await expect(taskList(run).locator('[data-spin]')).toHaveCount(1)
     const tool = { id: `${run.runId}-check`, name: 'read_file' }
     publish({ usage: { promptTokens: 7000, completionTokens: 300, totalTokens: 7300 } })
@@ -739,9 +998,8 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
     await expect.poll(() => current.seq).toBe(2)
     const run = { ...current }
     const list = taskList(run)
-    await expect(list).toBeVisible()
-    const toggle = turn(run).locator('.work-message__process-toggle')
-    await expect(toggle).toHaveCount(0)
+    const toggle = processToggle(run)
+    await openRunningPlan(run)
     await expect(turn(run).locator('.work-process-stack > .work-progress-panel:first-child')).toBeVisible()
     const records = turn(run).locator('.work-progress-panel + .work-plan__raw-records')
     await expect(records).toBeVisible()
@@ -758,9 +1016,12 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
     await expect(list.locator('[data-status="in_progress"]')).toHaveCount(2)
     await expect(list).not.toContainText('第 1 轮')
     await expect(taskLists()).toHaveCount(1)
-    await expect(toggle).toHaveCount(0)
+    await collapseRunningPlan(run)
+    await expect(toggle).toContainText('2 项进行中 ·')
     transition('succeeded')
-    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await expectTaskProcess(run, 'settled', false)
+    await expect(toggle).toContainText('1 / 3 项完成')
+    await expect(toggle).not.toContainText('已完成')
     await expect(list).toHaveCount(0)
     await expect(work().getByRole('button', { name: '发送', exact: true })).toBeVisible()
     await expect(work().locator('.work-task-heading__actions .work-status')).toHaveCount(0)
@@ -774,21 +1035,24 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
     await expect(card(run)).toHaveCount(0); await expect(card(old)).toBeVisible()
     transition('waiting'); await expect(work().locator('.work-task-heading__actions')).toContainText('待处理')
     await expect(card(run)).toHaveCount(0); await expect(card(old)).toBeVisible()
+    await expectTaskProcess(run, 'waiting', false)
+    const toggle = processToggle(run)
+    await toggle.click()
+    await expectTaskProcess(run, 'waiting', true)
     await expect(taskList(run)).toBeVisible()
     const todos = taskList(run).locator('.work-progress-panel__todos')
-    const toggle = turn(run).locator('.work-message__process-toggle')
-    await expect(toggle).toHaveCount(0)
     await expect(todos).toBeVisible()
-    const current = todos.locator('[data-status="in_progress"]')
+    const current = todos.locator('[data-status="waiting"]')
     await expect(current).toContainText('核对交付内容与原始要求')
     await current.locator('summary').click()
     await expect(current.locator('.work-plan__detail')).toContainText('核对交付内容与原始要求')
     await expect(current).not.toContainText('优先级：')
     await expect(todos.locator('li')).toHaveCount(2)
     transition('running'); await expect(work().locator('.work-task-heading__actions .work-status')).toHaveCount(0)
-    await expect(toggle).toHaveCount(0)
+    await expectTaskProcess(run, 'running', true)
     await expect(todos).toBeVisible()
     await expect(card(run)).toHaveCount(0)
+    await collapseRunningPlan(run)
     transition('succeeded'); await expect(card(run)).toBeVisible(); await expect(card(old)).toBeVisible()
     await expect(taskLists()).toHaveCount(0)
     await toggle.click()
@@ -816,6 +1080,7 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
     await expect(taskList(run)).not.toContainText(`第 ${old.seq} 轮`)
     await expect(taskList(old)).toHaveCount(0)
     await expect(taskLists()).toHaveCount(1)
+    await collapseRunningPlan(run)
     transition('succeeded')
     await expect(taskLists()).toHaveCount(0)
   })
@@ -826,6 +1091,7 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
       const run = await begin(`核对终态 ${status}`)
       await expect(card(run)).toHaveCount(0)
       for (const old of completed) await expect(card(old)).toBeVisible()
+      await collapseRunningPlan(run)
       transition(status); await expect(card(run)).toBeVisible(); completed.push(run)
       await expect(taskLists()).toHaveCount(0)
     }
@@ -837,6 +1103,7 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
     await expect(card(run)).toHaveCount(0)
     await expect(taskList(run)).toBeVisible()
     for (const old of completed) await expect(card(old)).toBeVisible()
+    await collapseRunningPlan(run)
     transition('succeeded')
     await expect(turn(run).getByRole('region', { name: '最终交付物', exact: true })).toBeVisible()
     await expect(turn(run).getByRole('button', { name: '预览 report.docx', exact: true })).toBeVisible()
@@ -1084,5 +1351,194 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
     await page.mouse.move(4, 4)
     await page.screenshot({ path, animations: 'disabled' })
     await info.attach('交付物与成果摘要', { path, contentType: 'image/png' })
+  })
+
+  test('V1 T7-T8 任务模式导航、留白、窄窗与提问卡片位置验收', async ({}, info) => {
+    const baseAt = Date.now() - 20 * 60_000
+    runs.length = 0; history.length = 0; changes.length = 0; todos.length = 0; projection.length = 0
+    const addSettledTurn = (prompt: string, reply: string, at: number, withPeer = false): RootRun => {
+      const run = appendRun('succeeded', prompt)
+      const userRow = history.find(item => item.id === run.userMessageId)!
+      const assistantRow = history.find(item => item.id === run.assistantMessageId)!
+      userRow.createdAt = at
+      assistantRow.createdAt = at + 3000
+      assistantRow.content = reply
+      const done = todos.filter(item => item.id.startsWith(`result-${generation}-${run.seq}-`))
+      for (const item of done) item.status = 'done'
+      if (withPeer) {
+        const idx = history.findIndex(item => item.id === run.assistantMessageId)
+        history.splice(idx, 0, {
+          id: `${run.runId}-peer`, role: 'user',
+          content: '已完成依赖核对和附件校验，没有发现阻断问题。',
+          conversationId: run.turnId, createdAt: at + 1500,
+          metadata: {
+            steer: true, steerSource: 'subagent_send', senderParticipantId: 'child:child-reviewer',
+            rootRunId: run.runId, turnId: run.turnId, rootUserMessageId: run.userMessageId, clientMessageId: `${run.runId}-peer-1`
+          }
+        })
+      }
+      return run
+    }
+    const r1 = addSettledTurn('整理本周项目进度，先给出核心风险点。', '本周核心进度正常，主要风险集中在接口联调排期与附件预览缓存一致性两项。', baseAt)
+    const r2 = addSettledTurn('让子代理复核附件和依赖清单，然后汇总结论。', '附件和依赖清单已复核完成，共有 3 处旧引用需要清理，其余文件均符合发布要求。', baseAt + 10 * 60_000, true)
+    const r3 = addSettledTurn('把清理建议压缩成三行，方便直接发给团队。', '1. 删除失效的旧路径映射；\n2. 统一图片附件的相对路径引用；\n3. 发布前重新跑一遍端到端回归测试。', baseAt + 11 * 60_000)
+    current = r3
+    try {
+      await app!.evaluate(({ BrowserWindow }) => {
+        const win = BrowserWindow.getAllWindows()[0]
+        win.setMinimumSize(520, 600)
+        win.setContentSize(1440, 900)
+      })
+      await expect.poll(() => page.evaluate(() => innerWidth)).toBe(1440)
+      await page.reload()
+      await expect(work().locator('.work-conversation-turn')).toHaveCount(3)
+      const nav = work().locator('.work-message-nav')
+      await expect(nav.locator('.chat__nav-waves')).toHaveAttribute('data-nav-count', '3')
+
+      await work().getByRole('textbox', { name: '继续对话', exact: true }).fill('核对发布清单并确认是否一起发送原图')
+      await work().getByRole('button', { name: '发送', exact: true }).click()
+      await expect.poll(() => current.seq).toBe(4)
+      const r4 = { ...current }
+      publish({ todo: { todos: [
+        { id: 't78-g1', kind: 'goal', title: '核对发布清单', priority: 'high', status: 'done', resultText: '清单全部核对完成' },
+        { id: 't78-g2', kind: 'goal', title: '确认发送方式', priority: 'high', status: 'in_progress', progressText: '等待确认是否附带原图' }
+      ], runId: r4.runId, turnId: r4.turnId } })
+      const question = '是否将核对结果和原图一起发送？'
+      const ask = { requestId: 't78-ask', toolCallId: 't78-ask-call', kind: 'ask' as const, status: 'pending' as const,
+        toolName: 'ask_user', args: { question, options: ['一起发送', '只发送核对结果'] }, question }
+      publish({ ask_user: { toolCallId: ask.toolCallId, requestId: ask.requestId, ...ask.args } })
+      current = { ...current, pending: [ask] }
+      transition('waiting')
+
+      await expect(nav.locator('.chat__nav-waves')).toHaveAttribute('data-nav-count', '4')
+      const scroll = work().locator('.work-conversation__scroll')
+      const footer = work().locator('.work-conversation__footer')
+      const form = footer.getByRole('form', { name: '补充信息' })
+      await expect(form.getByText(question, { exact: true })).toBeVisible()
+      await expect(form.getByRole('button', { name: '提交回复', exact: true })).toBeVisible()
+      await expect(footer.locator('.work-run-status-tray')).toHaveAttribute('data-motion-state', 'open')
+      await expect(footer.locator('.work-pending-dock')).toHaveAttribute('data-motion-state', 'open')
+      await page.evaluate(() => Promise.allSettled(document.getAnimations().filter(a => Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a => a.finished)))
+      await expect(scroll.getByRole('form', { name: '补充信息' })).toHaveCount(0)
+
+      // Verify scrolling the message list leaves the docked question card fixed above the composer.
+      const beforeScroll = await page.evaluate(() => {
+        const scroller = document.querySelector<HTMLElement>('.work-conversation__scroll')!
+        const card = document.querySelector<HTMLElement>('.work-conversation__footer form[aria-label="补充信息"]')!
+        const input = Array.from(document.querySelectorAll<HTMLElement>('.work-conversation__footer [role="textbox"], .work-conversation__footer textarea')).find(el => !el.closest('form[aria-label="补充信息"]'))!
+        const firstTurn = document.querySelector<HTMLElement>('.work-conversation-turn')!
+        return {
+          scrollHeight: scroller.scrollHeight, clientHeight: scroller.clientHeight,
+          cardTop: card.getBoundingClientRect().top, cardBottom: card.getBoundingClientRect().bottom,
+          scrollBottom: scroller.getBoundingClientRect().bottom, inputTop: input.getBoundingClientRect().top,
+          firstTurnTop: firstTurn.getBoundingClientRect().top
+        }
+      })
+      expect(beforeScroll.cardTop).toBeGreaterThanOrEqual(beforeScroll.scrollBottom - 2)
+      expect(beforeScroll.cardBottom).toBeLessThanOrEqual(beforeScroll.inputTop + 44)
+      if (beforeScroll.scrollHeight > beforeScroll.clientHeight + 20) {
+        await scroll.evaluate(el => { el.scrollTop = 0 })
+        await page.waitForTimeout(80)
+        const afterScroll = await page.evaluate(() => {
+          const card = document.querySelector<HTMLElement>('.work-conversation__footer form[aria-label="补充信息"]')!
+          const firstTurn = document.querySelector<HTMLElement>('.work-conversation-turn')!
+          return { cardTop: card.getBoundingClientRect().top, firstTurnTop: firstTurn.getBoundingClientRect().top }
+        })
+        expect(Math.abs(afterScroll.cardTop - beforeScroll.cardTop)).toBeLessThanOrEqual(1)
+        expect(afterScroll.firstTurnTop).toBeGreaterThan(beforeScroll.firstTurnTop + 10)
+        await scroll.evaluate(el => { el.scrollTop = el.scrollHeight })
+        await page.waitForTimeout(80)
+      }
+
+      const measure = async () => page.evaluate(() => {
+        const scroller = document.querySelector<HTMLElement>('.work-conversation__scroll')!
+        const content = document.querySelector<HTMLElement>('.work-conversation__content')!
+        const footerEl = document.querySelector<HTMLElement>('.work-conversation__footer')!
+        const slot = document.querySelector<HTMLElement>('.work-message-nav-slot')!
+        const turns = Array.from(document.querySelectorAll<HTMLElement>('.work-conversation-turn'))
+        const t2 = turns[1], t3 = turns[2]
+        const u2Bubble = t2?.querySelector<HTMLElement>('.work-message--user .message__bubble')
+        const a2Toggle = t2?.querySelector<HTMLElement>('.work-message--assistant .work-message__process-toggle')
+        const a2Answer = t2?.querySelector<HTMLElement>('.work-message--assistant .work-message__answer')
+        const u3Bubble = t3?.querySelector<HTMLElement>('.work-message--user .message__bubble')
+        return {
+          innerWidth,
+          overflowX: scroller.scrollWidth - scroller.clientWidth,
+          slotWidth: Math.round(slot.getBoundingClientRect().width),
+          contentWidth: Math.round(content.getBoundingClientRect().width),
+          footerWidth: Math.round(footerEl.getBoundingClientRect().width),
+          userToAssistantGap: u2Bubble && a2Toggle ? Math.round(a2Toggle.getBoundingClientRect().top - u2Bubble.getBoundingClientRect().bottom) : -1,
+          turnToTurnGap: a2Answer && u3Bubble ? Math.round(u3Bubble.getBoundingClientRect().top - a2Answer.getBoundingClientRect().bottom) : -1
+        }
+      })
+
+      const metrics1440 = await measure()
+      await page.mouse.move(10, 10)
+      await page.screenshot({ path: info.outputPath('full-light-1440.png'), animations: 'disabled' })
+
+      // Complete turn 4 and capture dark 1440 full window
+      current = { ...current, pending: [{ ...ask, status: 'answered', output: '一起发送' }] }
+      transition('running')
+      publish({ todo: { todos: [
+        { id: 't78-g1', kind: 'goal', title: '核对发布清单', priority: 'high', status: 'done', resultText: '清单全部核对完成' },
+        { id: 't78-g2', kind: 'goal', title: '确认发送方式', priority: 'high', status: 'done', resultText: '已确认附带原图一起发送' }
+      ], runId: r4.runId, turnId: r4.turnId } })
+      publish({ content: '已按你的选择将核对结果和原图打包发送，发布清单全部通过。' })
+      transition('succeeded')
+      await expectTaskProcess(r4, 'completed', false)
+
+      await page.locator('html').evaluate(el => el.setAttribute('data-appearance', 'dark'))
+      await page.mouse.move(10, 10)
+      await page.screenshot({ path: info.outputPath('full-dark-1440.png'), animations: 'disabled' })
+
+      // Verify left nav jump buttons work in both directions
+      await nav.getByRole('button', { name: '上一条', exact: true }).click()
+      await expect(turn(r3)).toBeInViewport()
+      await nav.getByRole('button', { name: '下一条', exact: true }).click()
+      await expect(turn(r4)).toBeInViewport()
+
+      // Narrow 760 light
+      await page.locator('html').evaluate(el => el.setAttribute('data-appearance', 'light'))
+      await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(760, 900))
+      await expect.poll(() => page.evaluate(() => innerWidth)).toBe(760)
+      await scroll.evaluate(el => { el.scrollTop = el.scrollHeight })
+      await page.waitForTimeout(80)
+      const metrics760 = await measure()
+      const nav760 = await nav.boundingBox()
+      expect(nav760).not.toBeNull()
+      expect(nav760!.x).toBeGreaterThanOrEqual(0)
+      expect(nav760!.x + nav760!.width).toBeLessThanOrEqual(760)
+      await page.mouse.move(10, 10)
+      await page.screenshot({ path: info.outputPath('full-narrow-760.png'), animations: 'disabled' })
+
+      // Ultra-narrow 560 dark
+      await page.locator('html').evaluate(el => el.setAttribute('data-appearance', 'dark'))
+      await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(560, 900))
+      await expect.poll(() => page.evaluate(() => innerWidth)).toBe(560)
+      await scroll.evaluate(el => { el.scrollTop = el.scrollHeight })
+      await page.waitForTimeout(80)
+      const metrics560 = await measure()
+      const nav560 = await nav.boundingBox()
+      expect(nav560).not.toBeNull()
+      expect(nav560!.x).toBeGreaterThanOrEqual(0)
+      expect(nav560!.x + nav560!.width).toBeLessThanOrEqual(560)
+      await page.mouse.move(10, 10)
+      await page.screenshot({ path: info.outputPath('full-narrow-560.png'), animations: 'disabled' })
+
+      console.log('T78_METRICS', JSON.stringify({ metrics1440, metrics760, metrics560 }))
+      expect(metrics1440.overflowX).toBeLessThanOrEqual(1)
+      expect(metrics760.overflowX).toBeLessThanOrEqual(1)
+      expect(metrics560.overflowX).toBeLessThanOrEqual(1)
+      expect(metrics1440.userToAssistantGap).toBeLessThanOrEqual(34)
+      expect(metrics1440.turnToTurnGap).toBeLessThanOrEqual(62)
+      expect(metrics760.slotWidth).toBeLessThanOrEqual(31)
+      expect(metrics760.contentWidth).toBeGreaterThanOrEqual(650)
+      expect(metrics560.slotWidth).toBeLessThanOrEqual(27)
+      expect(metrics560.contentWidth).toBeGreaterThanOrEqual(460)
+    } finally {
+      await page.locator('html').evaluate(el => el.setAttribute('data-appearance', 'light'))
+      await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1440, 1000))
+      await expect.poll(() => page.evaluate(() => innerWidth)).toBe(1440)
+    }
   })
 })

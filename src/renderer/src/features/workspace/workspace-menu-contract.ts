@@ -17,17 +17,29 @@ export interface WorkspacePreviewTargetSnapshot {
   path?: string
   loading: boolean
   hasActions: boolean
+  hasMarkdownToggle?: boolean
+  hasRefresh?: boolean
+}
+
+export function isMarkdownFile(name: string): boolean {
+  return /\.(md|markdown|mdx)$/i.test(name)
+}
+
+export function selectWorkspacePreviewTarget<T extends WorkspacePreviewTargetSnapshot>(
+  panels: readonly T[]
+): T | undefined {
+  const visible = panels.filter(item => item.active && item.visible)
+  return visible.find(item => item.focused) ?? visible.at(-1)
 }
 
 export function workspacePreviewActionAvailability(
   panels: readonly WorkspacePreviewTargetSnapshot[],
   action: 'refresh' | 'markdown'
 ): boolean {
-  const panel = panels.filter(item => item.active && item.visible).find(item => item.focused) ??
-    panels.filter(item => item.active && item.visible).at(-1)
+  const panel = selectWorkspacePreviewTarget(panels)
   if (!panel?.hasActions || !panel.path) return false
-  if (action === 'refresh') return !panel.loading
-  return /\.md(?:own|arkdown)?$/i.test(panel.path) && !panel.loading
+  if (action === 'refresh') return !panel.loading && panel.hasRefresh !== false
+  return isMarkdownFile(panel.path) && !panel.loading && panel.hasMarkdownToggle !== false
 }
 
 export const WORKSPACE_MENU_TITLES: Readonly<Record<string, string>> = {

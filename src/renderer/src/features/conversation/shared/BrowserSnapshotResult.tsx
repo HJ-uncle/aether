@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type JSX } from 'react'
+import { useState, type JSX } from 'react'
+import { ToolImagePreview } from './ToolImagePreview'
 import { useT } from '@renderer/core/i18n'
 import { ImageViewerDialog } from './ImageViewerDialog'
 import type { ToolBrowserSnapshot } from './browser-snapshot'
@@ -9,50 +10,11 @@ function SessionScreenshot({ screenshot, title }: { screenshot: NonNullable<Tool
   const resolvedTitle = title ?? t('conversation.s1.browserSnapshot.pageScreenshot')
   const source = screenshot.dataUrl
   const [expanded, setExpanded] = useState(false)
-  const [failedSource, setFailedSource] = useState('')
-  const figureRef = useRef<HTMLElement>(null)
-  const [visible, setVisible] = useState(() => typeof IntersectionObserver === 'undefined')
-
-  useEffect(() => {
-    if (visible) return
-    const node = figureRef.current
-    if (!node || typeof IntersectionObserver === 'undefined') {
-      setVisible(true)
-      return
-    }
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          setVisible(true)
-          observer.disconnect()
-        }
-      },
-      { rootMargin: '320px 0px' }
-    )
-    observer.observe(node)
-    return () => observer.disconnect()
-  }, [visible])
-
-  return <figure ref={figureRef} className="tool-result__image">
-    {failedSource === source ? <div className="tool-result__image-error" role="status">{t('conversation.s1.browserSnapshot.screenshotTemporarilyUnavailable')}</div> : (
-      <button type="button" className="tool-result__preview" aria-label={t('conversation.s1.browserPreview.zoomTitle', { title: resolvedTitle })} onClick={() => setExpanded(true)}>
-        {visible ? (
-          <img src={source} width={screenshot.width} height={screenshot.height} alt={resolvedTitle} loading="lazy" decoding="async" onError={() => setFailedSource(source)} />
-        ) : (
-          <span
-            className="tool-result__image-placeholder"
-            style={{
-              display: 'block',
-              width: '100%',
-              aspectRatio: screenshot.width > 0 && screenshot.height > 0 ? `${screenshot.width} / ${screenshot.height}` : '16 / 10'
-            }}
-            aria-label={resolvedTitle}
-          />
-        )}
-      </button>
-    )}
-    <ImageViewerDialog src={source} placeholderSrc={source} originalSize={screenshot} title={resolvedTitle} open={expanded && failedSource !== source} onClose={() => setExpanded(false)} />
-  </figure>
+  return <>
+    <ToolImagePreview src={source} alt={resolvedTitle} onOpen={() => setExpanded(true)}
+      label={t('conversation.s1.browserPreview.zoomTitle', { title: resolvedTitle })} unavailable={t('conversation.s1.browserSnapshot.screenshotTemporarilyUnavailable')} />
+    <ImageViewerDialog src={source} placeholderSrc={source} originalSize={screenshot} title={resolvedTitle} open={expanded} onClose={() => setExpanded(false)} />
+  </>
 }
 
 function SessionPageText({ text }: { text: string }): JSX.Element {

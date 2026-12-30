@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { delegatedPlan, directPlan } from '../batch-plan.js'
+import { imageParameterPresets } from '../../media-models.js'
 
 describe('direct image model: count intended deliverables, not inputs or subjects', () => {
   it.each([
@@ -7,6 +8,17 @@ describe('direct image model: count intended deliverables, not inputs or subject
     ['再出两个连贯动作的画面：老人把可乐放下，然后走过来。', 2, true],
     ['老人把可乐放下，然后走过来，两个画面。', 2, true],
     ['生成两张小猫图', 2, false],
+    ['出两个 中国人能飞 的图', 2, false],
+    ['出两个图', 2, false],
+    ['出两个不同版本的图片', 2, false],
+    ['生成 2 个独立图片', 2, false],
+    ['画两个中国人在天上飞', 1, false],
+    ['画两个中国人在天上飞的图', 1, false],
+    ['一张图片里有两个人', 1, false],
+    ['把两张参考图合成一张', 1, false],
+    ['参考这三张图片生成一张新图', 1, false],
+    ['生成两张，每张里面有三个人', 2, false],
+    ['画两个图标在一张纸上', 1, false],
     ['给我三张不同的图', 3, false],
     ['老人放下可乐，三个独立画面。', 3, false],
     ['Generate three consecutive images: a bottle drops, then a man walks, then he stops.', 3, true],
@@ -103,5 +115,21 @@ describe('direct image model: count intended deliverables, not inputs or subject
     expect(() => delegatedPlan({ prompt: '猫', referencePaths: ['data:image/png;base64,AA=='] })).toThrow('不支持远程 URL')
     expect(() => delegatedPlan({ prompt: '猫', referencePaths: ['1.png', '2.png', '3.png', '4.png', '5.png'] })).toThrow('最多指定 4')
     expect(() => delegatedPlan({ frames: [{ prompt: '猫' }], referencePaths: ['1.png'] })).toThrow('不要与单图参数混用')
+  })
+
+  it('validates delegated size and quality strictly against the connection declared presets', () => {
+    const flare = imageParameterPresets('gpt-image-2.6-flare')
+    expect(delegatedPlan({ prompt: '猫', size: '1536x1024', quality: 'medium' }, flare)).toEqual({
+      frames: [{ prompt: '猫' }], only: false, size: '1536x1024', quality: 'medium',
+    })
+    expect(delegatedPlan({ prompt: '猫', size: 'auto', quality: 'auto' }, flare)).toEqual({
+      frames: [{ prompt: '猫' }], only: false,
+    })
+    expect(() => delegatedPlan({ prompt: '猫', size: '2048x2048' }, flare)).toThrow('未声明该尺寸')
+    expect(() => delegatedPlan({ prompt: '猫', quality: 'ultra' }, flare)).toThrow('未声明该画质')
+    const unknown = imageParameterPresets('custom-studio-alias')
+    expect(unknown).toEqual({})
+    expect(() => delegatedPlan({ prompt: '猫', size: '1024x1024' }, unknown)).toThrow('未声明该尺寸')
+    expect(() => delegatedPlan({ prompt: '猫', quality: 'high' }, unknown)).toThrow('未声明该画质')
   })
 })

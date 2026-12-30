@@ -2,6 +2,8 @@
  * geometry reads for large transcripts; no Electron or engine is launched. */
 import { expect, test } from 'vitest'
 import { resolveActiveNavId, resolveOrderedNavIndex, resolveScrubNavIndex, navWaveWindow } from '../conversation/shared/message-nav'
+import { sessionGroupedDisplayTurns, sessionNavigationTurns } from '../conversation/message-nav'
+import type { ChatMessage } from '@renderer/core/engine/useChat'
 
 test('ordered search preserves the linear prefix rule at boundaries and equal tops', () => {
   const anchors = [-18.5, 0, 0, 35.25, 190, 190, 740].map((top, index) => ({ id: `turn-${index}`, top }))
@@ -56,4 +58,31 @@ test('scrub index maps vertical pointer position with scroll offset and clamps b
   expect(resolveScrubNavIndex(124, 100, 0, 24, 5)).toBe(1)
   expect(resolveScrubNavIndex(124, 100, 48, 24, 5)).toBe(3)
   expect(resolveScrubNavIndex(500, 100, 48, 24, 5)).toBe(4)
+})
+
+test('navigation turns exclude attached childSenderId collaboration messages while preserving orphan rows', () => {
+  const user: ChatMessage = {
+    id: 'u-1', role: 'user', content: '整理发布清单', thinking: '', tools: [], items: [],
+    status: 'done', createdAt: 1000, conversationId: 't-1'
+  }
+  const peer: ChatMessage = {
+    id: 'peer-1', role: 'user', content: '子代理核对完成', childSenderId: 'child-1',
+    thinking: '', tools: [], items: [], status: 'done', createdAt: 1500, conversationId: 't-1'
+  }
+  const orphanPeer: ChatMessage = {
+    id: 'peer-orphan', role: 'user', content: '孤儿协作通知', childSenderId: 'child-2',
+    thinking: '', tools: [], items: [], status: 'done', createdAt: 2000, conversationId: 't-orphan'
+  }
+  const groups = [
+    { id: 'message:u-1', startIndex: 0, messages: [user, peer] },
+    { id: 'message:peer-orphan', startIndex: 2, messages: [orphanPeer] }
+  ]
+  const index = [
+    { userMessageId: 'u-1', conversationId: 't-1', preview: '整理发布清单', createdAt: 1000 },
+    { userMessageId: 'peer-1', conversationId: 't-1', preview: '子代理核对完成', createdAt: 1500 }
+  ]
+  expect(sessionGroupedDisplayTurns(groups, index, ['u-1', 'peer-1'])?.map(item => item.userMessageId)).toEqual(['u-1'])
+  const turns = sessionNavigationTurns(groups, index, ['u-1', 'peer-1'])
+  expect(turns.map(item => item.message.id)).toEqual(['u-1', 'peer-orphan'])
+  expect(turns[0].preview).toBe('整理发布清单')
 })

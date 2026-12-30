@@ -58,7 +58,7 @@ test.describe.serial('插件原生系统桥与后台驻留', () => {
     env.AETHER_IDE_REMOTE_INSTANCE_TOKEN = token; env.AETHER_GLOBAL_DIR = join(profile, 'global')
     app = await electron.launch({ args: [join(root, 'out/main/index.js'), `--user-data-dir=${profile}`], cwd: root, env })
     page = await app.firstWindow(); page.on('pageerror', error => errors.push(error.message))
-    await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+    await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
   })
   test.afterAll(async () => {
     await app?.close(); await new Promise<void>(done => server.close(() => done()))
@@ -102,7 +102,7 @@ test.describe.serial('插件原生系统桥与后台驻留', () => {
     await app!.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].close() })
     await expect.poll(() => app!.evaluate(({ BrowserWindow }) => { const win = BrowserWindow.getAllWindows()[0]; return win ? { destroyed: win.isDestroyed(), visible: win.isVisible() } : null })).toEqual({ destroyed: false, visible: false })
     await app!.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].show() })
-    await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
+    await expect(page.locator('.status-bar')).toContainText('引擎就绪')
     background = false
   })
 })

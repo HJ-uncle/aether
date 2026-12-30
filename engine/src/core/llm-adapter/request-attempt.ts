@@ -5,15 +5,18 @@ import {
   finishCacheDiagnosticAttempt,
   type CacheDiagnosticsWireInput,
 } from './cache-diagnostics.js'
-import { requestDispatchDiagnostic } from './dispatch-diagnostics.js'
+import { requestDispatchDiagnostic, wireToolDiagnostic } from './dispatch-diagnostics.js'
 import type { LLMAdapterOptions, RawUsageObservation, RequestAttemptUsage } from './types.js'
 import { isAbortError, throwIfAborted } from '../utils/abort.js'
 import { estimateProviderRequestInput } from '../utils/multimodal-context.js'
 import { calibrateInputTokens } from '../agent-loop/token-calibration.js'
 import { fitOutputCap } from '../context-budget.js'
 
+/** Google participates in admission/dispatch but does not have a cache fingerprint protocol. */
+type AttemptWire = CacheDiagnosticsWireInput | { protocol: 'google'; wireParams: Record<string, unknown> }
+
 export interface ObserveCacheDiagnostics<T> {
-  wire: CacheDiagnosticsWireInput
+  wire: AttemptWire
   getRawUsage?: (value: T, previous?: RawUsageObservation) => RawUsageObservation | undefined
 }
 
@@ -73,13 +76,18 @@ async function begin(
   options: LLMAdapterOptions | undefined,
   provider: string,
   model: string,
-  wire?: CacheDiagnosticsWireInput,
+  wire?: AttemptWire,
 ) {
   throwIfAborted(options?.signal)
   const identity = { requestAttemptId: randomUUID(), provider, model }
-  const cacheDiagnostic = beginCacheDiagnosticAttempt(identity.requestAttemptId, options, wire)
+  const cacheDiagnostic = beginCacheDiagnosticAttempt(identity.requestAttemptId, options, wire?.protocol === 'google' ? undefined : wire)
+  // Compatibility retries can alter tool_choice after the original admission estimate.
+  const diagnostic = options?.requestDispatchDiagnostic
+  const dispatchDiagnostic = wire && diagnostic?.availability === 'captured'
+    ? { ...diagnostic, ...wireToolDiagnostic(wire.protocol === 'openai-chat' ? 'openai' : wire.protocol, wire.wireParams) }
+    : diagnostic
   await options?.onRequestAttempt?.({ type: 'start', ...identity,
-    ...(options?.requestDispatchDiagnostic ? { dispatchDiagnostic: options.requestDispatchDiagnostic } : {}),
+    ...(dispatchDiagnostic ? { dispatchDiagnostic } : {}),
     estimatedInputTokens: options?.requestInputTokenEstimate, maxOutputTokens: options?.maxTokens })
   return async (outcome: Outcome, usage?: RequestAttemptUsage, rawUsage?: RawUsageObservation) => {
     finishCacheDiagnosticAttempt(cacheDiagnostic, outcome, usage, rawUsage)
@@ -134,7 +142,7 @@ export async function observeStreamRequest<T>(
         yield value
       }
       throwIfAborted(options?.signal)
-      if (!completed) throw Object.assign(new Error('Upstream stream ended before a terminal completion marker'), {
+      if (!completed) throw Object.assign(new Error('模型响应在收到完成标记前中断，未执行该批工具。请重试或检查网关连接。'), {
         code: 'INCOMPLETE_STREAM', retryable: true,
       })
       outcome = 'succeeded'

@@ -2,6 +2,8 @@ import { schedulerFor } from '../../../core/agent-loop/compaction-scheduler.js'
 import { IMAGE_TURN_CANNOT_CONTINUE, INVALID_IMAGE_EDIT_BASE, modelKindOf, requireImageEditBaseAttachment, requireImageEditBaseRoute, storedImageEditBase, type ImageEditBase } from '../../../core/model-kind.js'
 import { ImageGenerationError, MAX_IMAGE_REFERENCES } from '../../../core/image-generation/client.js'
 import { createDelegatedImageTool, resolveDelegatedImageConnection } from '../../../core/image-generation/delegated-tool.js'
+import { imageUnavailableMessage, IMAGE_TOOL_GUIDANCE } from '../../../core/image-generation/image-task.js'
+import { normalizeImageDelegation, type ImageDelegation, type ImageDelegationDiagnostic } from '../../../shared/image-delegation.js'
 import {
   createDelegatedVideoTool,
   createDelegatedAudioTtsTool,
@@ -53,7 +55,8 @@ import { buildWorkspaceDownloadPrompt } from '../../../core/workspace-download-p
 import { getRequestToolProfile, getRequestRunLifetime } from '../tool-profile.js'
 import { createToolRegistry } from '../../../tools/registry-factory.js'
 import { assertToolkitPermissions, normalizeToolkits, TOOLKIT_IDS, toolkitToolNames } from '../../../tools/toolkits.js'
-import { normalizeToolName } from '../../../tools/tool-profile.js'
+import { normalizeAllowedTools, normalizeToolName } from '../../../tools/tool-profile.js'
+import { repairForkArchive } from './conversation-fork.js'
 import { forkLineageStore, type SessionForkOrigin } from '../../../storage/session/fork-lineage.js'
 import { getSessionToolkits } from '../../../storage/session/toolkits.js'
 import { resolveOSMMode } from '../../../core/osm.js'
@@ -178,6 +181,7 @@ interface ChatBody {
   requiredImageHostModel?: string
   /** Separate tenant-owned connection used only if the ordinary model calls generate_image. */
   imageGenerationModelRef?: string
+  imageDelegation?: ImageDelegation
   /** Separate tenant-owned connections used only if the ordinary model calls generate_video / generate_audio / transcribe_audio / generate_music. */
   videoGenerationModelRef?: string
   audioTtsModelRef?: string
@@ -820,6 +824,8 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
           model: { type: 'string' },
           modelRef: { type: 'string' },
           imageBatch: { type: 'object', additionalProperties:false,required:['count'],properties:{count:{type:'integer',minimum:1},mode:{type:'string',enum:['independent','sequence']}} },
+          imageDelegation: { type: 'object', required: ['selection', 'state'], additionalProperties: false,
+            properties: { selection: { type: 'string' }, state: { type: 'string' } } },
           imageGenerationModelRef: { type: 'string', minLength: 1, maxLength: 256, pattern: '^[^\\s\\u0000-\\u001f\\u007f]+$' },
           videoGenerationModelRef: { type: 'string', minLength: 1, maxLength: 256, pattern: '^[^\\s\\u0000-\\u001f\\u007f]+$' },
           audioTtsModelRef: { type: 'string', minLength: 1, maxLength: 256, pattern: '^[^\\s\\u0000-\\u001f\\u007f]+$' },
@@ -847,7 +853,7 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
           skills: { type: 'array' },
           mcpServers: { type: 'array' },
           knowledgeBases: { type: 'array', items: { type: 'string', minLength: 1, maxLength: 128 }, maxItems: 100, uniqueItems: true },
-          allowedTools: { type: 'array' },
+          allowedTools: { type: 'array', items: { type: 'string' } },
           toolkits: {},
           inlineSkills: { type: 'array' },
           inlineMcpServers: { type: 'array' },
@@ -864,6 +870,14 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
       },
     },
   }, async (request, reply) => {
+    if (request.body.imageDelegation !== undefined) {
+      const delegation = normalizeImageDelegation(request.body.imageDelegation)
+      if (!delegation || (delegation.state === 'ready') !== Boolean(request.body.imageGenerationModelRef)
+        || request.body.directMedia !== undefined || request.body.requiredModelKind === 'image'
+        || request.body.continuation !== undefined || request.body.toolResponse !== undefined) {
+        return reply.code(400).send(fail(40001, '本轮图像委派与所选连接不一致，请重新选择。'))
+      }
+    }
     let directMedia: ReturnType<typeof directMediaForChat>
     try {
       directMedia = directMediaForChat(request.body)
@@ -1162,28 +1176,14 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
     const sessionStore = new SessionStore()
     const binding = await sessionStore.getBinding(sessionId, tenantId)
 
-    const hasExplicitAgentId = agentId !== undefined
-    const requestedAgentId = hasExplicitAgentId ? (agentId.trim() || null) : null
-    let effectiveAgentId: string | null = requestedAgentId
+    // Approval and continuation rebuild the original identity, not a later UI choice.
+    const previousAgentId = binding?.agentId ?? null
+    const effectiveAgentId = resumeRecord?.boundAgentId !== undefined ? resumeRecord.boundAgentId
+      : agentId === undefined ? previousAgentId : agentId.trim() || null
+    const agentAdmission = { previous: previousAgentId, effective: effectiveAgentId }
     let effectiveAgentName: string | undefined
-
-    if (binding === undefined) {
-      // 首次请求：绑定当前 agentId（可为 null）及元数据
-      await sessionStore.bindAgent(sessionId, tenantId, effectiveAgentId, requestedMetadata)
-      reqLogger.info({ sessionId, agentId: effectiveAgentId }, 'Session agent binding created')
-    } else if (hasExplicitAgentId) {
-      effectiveAgentId = requestedAgentId
-      if (binding.agentId !== effectiveAgentId) {
-        await sessionStore.updateAgentBinding(sessionId, tenantId, effectiveAgentId)
-        reqLogger.info(
-          { sessionId, previousAgentId: binding.agentId, agentId: effectiveAgentId },
-          'Session agent binding updated for next turn'
-        )
-      }
-    } else {
-      // 续聊未显式传 agentId：沿用已有绑定
-      effectiveAgentId = binding.agentId
-    }
+    // Reserve only the session metadata here. Commit any change of Agent with root admission.
+    if (!binding && !resumeRecord) await sessionStore.bindAgent(sessionId, tenantId, null, requestedMetadata)
 
     const usesBuiltinDeveloperIdentity = effectiveAgentId === BUILTIN_DEVELOPER_AGENT_ID
 
@@ -1199,9 +1199,13 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
     let managementKnowledgeScope: readonly string[] | null = null
     let allowedTools: string[] | null = null
     let toolkitAllowedTools: readonly string[] | null = null
+    let agentMediaAllowedTools: readonly string[] | null = null
+    let mediaAgent: ImageDelegationDiagnostic['agent'] = 'work'
 
     if (effectiveAgentId) {
       toolkitAllowedTools = []
+      agentMediaAllowedTools = []
+      mediaAgent = 'unresolved'
       managementKnowledgeScope = []
       const agent = await resolveMainAgent(effectiveAgentId, tenantId, () => recommendedAgentTools(toolProfile), agentStore)
       if (agent) {
@@ -1218,6 +1222,8 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
         //   []              = Agent 明确未选择任何工具，禁用全部
         //   ['tool_a', ...] = 只允许指定工具
         allowedTools = agent.allowedTools
+        agentMediaAllowedTools = agent.allowedTools
+        mediaAgent = usesBuiltinDeveloperIdentity ? 'developer' : 'custom'
         toolkitAllowedTools = mainAgentToolkitTools(agent, toolProfile, selectedToolkits) ?? null
       } else {
         reqLogger.warn({ agentId }, 'Agent not found, falling back to defaults')
@@ -1365,6 +1371,7 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
         toolProfile,
         toolkits: selectedToolkits,
         toolkitAllowedTools,
+        agentMediaAllowedTools,
         knowledgeReadScope: boundKnowledgeBases,
         ownedCollaboration: selectedCollaborators.length > 0,
         securityContext: { tenantId, sessionId, toolProfile },
@@ -1839,16 +1846,41 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
       registry.register(trustBuiltinTool(memoryTool, 'serial'))
       if (registry.has(memoryTool.name)) toolCategories.builtinTools.push(memoryTool.name)
     }
-    if (!imageModel && modelCaps.toolCalling !== false && request.body.imageGenerationModelRef) {
-      const ref = request.body.imageGenerationModelRef
-      const connection = await resolveDelegatedImageConnection(tenantId, ref)
-      if (connection) {
-        const tool = createDelegatedImageTool(tenantId, ref, connection, preparingWorkspace.snapshot, attachments, imageEditBase)
-        registry.register(trustBuiltinTool(tool, 'serial'))
-        if (registry.has(tool.name)) toolCategories.builtinTools.push(tool.name)
+    // The client explains a choice; only the stored Agent, this request and the tenant's
+    // actual connection can authorize it. Never resolve a denied connection's credentials.
+    const agentMediaPermissions = normalizeAllowedTools(agentMediaAllowedTools)
+    const requestMediaPermissions = normalizeAllowedTools(requestedAllowedTools)
+    const mayDelegate = (name: string) => !imageModel && !directMedia && modelCaps.toolCalling !== false
+      && (!agentMediaPermissions || agentMediaPermissions.includes(name))
+      && (!requestMediaPermissions || requestMediaPermissions.includes(name))
+    const imageRef = request.body.imageGenerationModelRef
+    const imageChoice = normalizeImageDelegation(request.body.imageDelegation)
+    const imageDecision: ImageDelegationDiagnostic | undefined = imageModel || directMedia ? undefined : {
+      attemptId: '', agent: mediaAgent, requested: Boolean(imageRef), registered: false,
+      agentAllowed: agentMediaPermissions?.includes('generate_image') ?? true,
+      requestAllowed: requestMediaPermissions?.includes('generate_image') ?? true,
+    }
+    if (imageDecision) {
+      if (imageChoice && imageChoice.state !== 'ready') imageDecision.reason = imageChoice.state
+      else if (modelCaps.toolCalling === false) imageDecision.reason = 'tool-calling-unsupported'
+      else if (!imageRef) imageDecision.reason = 'missing'
+      else if (!imageDecision.agentAllowed) imageDecision.reason = 'agent-denied'
+      else if (!imageDecision.requestAllowed) imageDecision.reason = 'request-denied'
+      else {
+        const resolution = await resolveDelegatedImageConnection(tenantId, imageRef)
+        imageDecision.resolved = resolution.state === 'ready'
+        if (resolution.state !== 'ready') imageDecision.reason = resolution.state
+        else {
+          const tool = createDelegatedImageTool(tenantId, imageRef, resolution.connection, preparingWorkspace.snapshot,
+            attachments, imageEditBase, () => { imageDecision.executionStarted = true })
+          registry.register(trustBuiltinTool(tool, 'serial'))
+          imageDecision.registered = registry.has(tool.name)
+          if (imageDecision.registered) toolCategories.builtinTools.push(tool.name)
+          else imageDecision.reason = 'not-registered'
+        }
       }
     }
-    if (!imageModel && modelCaps.toolCalling !== false && request.body.videoGenerationModelRef) {
+    if (request.body.videoGenerationModelRef && mayDelegate('generate_video')) {
       const ref = request.body.videoGenerationModelRef
       const connection = await resolveDelegatedVideoConnection(tenantId, ref)
       if (connection) {
@@ -1857,7 +1889,7 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
         if (registry.has(tool.name)) toolCategories.builtinTools.push(tool.name)
       }
     }
-    if (!imageModel && modelCaps.toolCalling !== false && request.body.audioTtsModelRef) {
+    if (request.body.audioTtsModelRef && mayDelegate('generate_audio')) {
       const ref = request.body.audioTtsModelRef
       const connection = await resolveDelegatedAudioTtsConnection(tenantId, ref)
       if (connection) {
@@ -1866,7 +1898,7 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
         if (registry.has(tool.name)) toolCategories.builtinTools.push(tool.name)
       }
     }
-    if (!imageModel && modelCaps.toolCalling !== false && request.body.audioTranscriptionModelRef) {
+    if (request.body.audioTranscriptionModelRef && mayDelegate('transcribe_audio')) {
       const ref = request.body.audioTranscriptionModelRef
       const connection = await resolveDelegatedAudioTranscriptionConnection(tenantId, ref)
       if (connection) {
@@ -1875,7 +1907,7 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
         if (registry.has(tool.name)) toolCategories.builtinTools.push(tool.name)
       }
     }
-    if (!imageModel && modelCaps.toolCalling !== false && request.body.audioMusicModelRef) {
+    if (request.body.audioMusicModelRef && mayDelegate('generate_music')) {
       const ref = request.body.audioMusicModelRef
       const connection = await resolveDelegatedAudioMusicConnection(tenantId, ref)
       if (connection) {
@@ -1886,7 +1918,7 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
     }
     if (imageEditBase && !resumeRecord) {
       if (!imageModel && !registry.has('generate_image')) {
-        return reply.code(409).send(fail(40900, '当前对话未启用可用的出图连接，无法使用已指定的本轮底图。请检查模型设置或解除底图。'))
+        return reply.code(409).send(fail(40900, '无法使用已指定的本轮底图。' + imageUnavailableMessage(imageDecision?.reason)))
       }
       let baseFile: ChatAttachmentInput
       try {
@@ -2041,6 +2073,7 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
     const baseNote = imageEditBase && registry.has('generate_image')
       ? '\n本轮用户已明确指定底图，generate_image 的首帧会固定以该底图为基准，其余图片附件按顺序作为参考。' : ''
     const mediaToolNotes: string[] = []
+    if (imageDecision?.registered) mediaToolNotes.push(IMAGE_TOOL_GUIDANCE)
     if (registry.has('generate_video')) {
       mediaToolNotes.push('本会话已配置默认视频模型并挂载 generate_video 工具：当用户要求生成视频（文生视频、图生视频、首尾帧生成视频）时，必须直接调用 generate_video，切勿用 ffmpeg/Python 拼静态图幻灯片替代；基于单张图传 firstFramePath 或 useLastImage:true，基于两张图传 firstFramePath 和 lastFramePath。')
     }
@@ -2103,7 +2136,9 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
       // A downgradable finish rejection (all children settled, but suppressed projection forbids
       // succeeded) clears terminalAttempt so catch paths can durably settle as failed/cancelled.
       if (!terminalAttempt) {
-        const attempt = rootRunStore.finishOwned(executionOwner, change, pending, deferredToolCalls)
+        const attempt = rootRunStore.finishOwned(executionOwner, {
+          ...change, ...(imageDecision ? { imageDelegation: { ...imageDecision } } : {}),
+        }, pending, deferredToolCalls)
         terminalAttempt = attempt
         void attempt.catch(error => {
           if (error instanceof DowngradableFinishDrainError && terminalAttempt === attempt) {
@@ -2163,18 +2198,23 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
           }
         } else if (keyedAdmission) {
           const accepted = await rootRunStore.createUserAdmission(tenantId, resolvedModel ?? ctx.modelName ?? '', admittedWorkspacePaths,
-            admittedRequest, keyedAdmission, abortController.signal, registerRootPreparation, controllerSubjectFromRequest(request))
+            admittedRequest, keyedAdmission, abortController.signal, registerRootPreparation, controllerSubjectFromRequest(request), agentAdmission)
           rootRun = accepted.run
           if (accepted.duplicate) return 'receipt' as const
         } else {
           rootRun = await rootRunStore.create(tenantId, sessionId, resolvedModel ?? ctx.modelName ?? '', admittedWorkspacePaths,
             admittedRequest,
             request.body.automationRunId ? { runId: request.body.automationRunId, dispatchRequest: automationDispatchRequest,
-              effectiveAgentId: effectiveAgentId ?? undefined, effectiveAgentName } : undefined, abortController.signal, registerRootPreparation, controllerSubjectFromRequest(request))
+              effectiveAgentId: effectiveAgentId ?? undefined, effectiveAgentName } : undefined, abortController.signal, registerRootPreparation, controllerSubjectFromRequest(request), agentAdmission)
+        }
+        if (!resumeRecord && (!binding || previousAgentId !== effectiveAgentId)) {
+          reqLogger.info({ sessionId, previousAgentId, agentId: effectiveAgentId },
+            binding ? 'Session agent binding updated for next turn' : 'Session agent binding created')
         }
         attemptId = rootRun.attemptId ?? (await rootRunStore.get(tenantId, rootRun.runId))!.attemptId
         throwIfUserStopped(abortController.signal)
         ctx.executionAttemptId = attemptId
+        if (imageDecision) imageDecision.attemptId = attemptId
         executionOwner = await getExecutionOwners().admitRoot({ tenantId, rootRunId: rootRun.runId, rootAttemptId: attemptId,
           controller: abortController, controllerSubject: controllerSubjectFromRequest(request) })
         throwIfUserStopped(abortController.signal)
@@ -2387,7 +2427,9 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
             // Persist only after the execution owner and live stream exist.
             // A replay or pending continuation keeps the original start time.
             startedRun = current.startedAt === undefined
-              ? await rootRunStore.update(tenantId, rootRun.runId, { startedAt: Date.now() }, attemptId)
+              ? await rootRunStore.update(tenantId, rootRun.runId, {
+                  startedAt: Date.now(), ...(imageDecision ? { imageDelegation: { ...imageDecision } } : {}),
+                }, attemptId)
               : rootRunStore.public(current)
             if (!startedRun) throw new Error('ROOT_START_ATTEMPT_CHANGED')
           } catch (error) {
@@ -2547,6 +2589,7 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
         const systemPromptTokens = Math.max(0, estimateTokens(measuredSystemPrompt) - skillTokens)
         const strategy = new ReActStrategy(llm, {
           compactionScheduler,
+          imageDecision,
           delegatedTools: collaboration.delegatedTools,
           takeDelegatedTools: collaboration.takeDelegatedTools,
           hasPendingDelegations: collaboration.hasPendingDelegations,
@@ -2906,7 +2949,10 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
     const loadForkOrigin = async (): Promise<(SessionForkOrigin & { sourceExists: boolean }) | undefined> => {
       const started = performance.now()
       try {
-        const origin = await forkLineageStore.getOrigin(tenantId, sessionId)
+        let origin = await forkLineageStore.getOrigin(tenantId, sessionId)
+        if (!origin) return undefined
+        await repairForkArchive(snapshotHistory, tenantId, sessionId)
+        origin = await forkLineageStore.getOrigin(tenantId, sessionId)
         if (!origin) return undefined
         const [sourceHistory, sourceRuns] = await Promise.all([
           snapshotHistory.getFullHistory({ tenantId, sessionId: origin.sourceSessionId }).catch(() => []),

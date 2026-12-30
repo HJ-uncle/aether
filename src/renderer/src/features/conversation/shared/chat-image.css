@@ -50,6 +50,7 @@
 }
 
 .md-image__preview {
+  position: relative;
   display: block;
   max-width: 100%;
   padding: 0;
@@ -59,6 +60,27 @@
   background: var(--bg-surface);
   cursor: zoom-in;
 }
+
+.md-image__preview:disabled { cursor: default; }
+.md-image__space {
+  display: block;
+  position: relative;
+  width: 280px;
+  max-width: 100%;
+  min-height: 80px;
+  border-radius: var(--radius-lg);
+}
+.md-image[data-sized] > :is(.md-image__space, .md-image__status) {
+  position: absolute;
+  inset: 0;
+  width: auto;
+  min-height: 0;
+  max-width: none;
+  overflow: auto;
+  box-sizing: border-box;
+}
+.md-image[data-sized] > .md-image__status { align-content: safe center; justify-items: center; }
+.md-image[data-sized] .md-image__retry { justify-self: center; }
 
 .md-image__preview[data-measuring] {
   position: absolute;

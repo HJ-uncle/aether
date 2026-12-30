@@ -61,7 +61,14 @@ function runFeedback(controller: SessionController, pendingCount: number, taskMo
     if (controller.launching) return { phase: 'preparing', label: t('conversation.core.runFeedback.preparing') }
     if (waiting) return { phase: 'waiting', icon: waitingStatus.icon, label: pendingCount > 1 ? t('conversation.core.runFeedback.pendingMultiple', { count: pendingCount }) : waitingStatus.label }
     if (current?.run?.compaction?.phase === 'running') return { phase: 'compacting', label: t('conversation.core.runFeedback.compacting') }
-    if (current?.capacityRetry) return { phase: 'retrying', label: t('conversation.core.runFeedback.capacityRetry', { attempt: current.capacityRetry }) }
+    if (current?.capacityRetry) {
+      return {
+        phase: 'retrying',
+        label: current.capacityRetryMax
+          ? t('conversation.core.runFeedback.capacityRetry', { attempt: current.capacityRetry, maxAttempts: current.capacityRetryMax })
+          : t('conversation.core.runFeedback.capacityRetryUnknownMax', { attempt: current.capacityRetry })
+      }
+    }
     const dependency = sessionDependencyProgress(current?.run)
     if (dependency) return { phase: 'waiting_children', ...dependency }
     let pendingCommand: ToolActivity | undefined

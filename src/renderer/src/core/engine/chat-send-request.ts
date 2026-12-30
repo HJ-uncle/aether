@@ -1,6 +1,8 @@
 import type { ChatAttachment, SendOptions } from './useChat'
 import { readMediaTurnOverrides } from '@shared/media-turn-overrides-contract'
 import { directMediaForChat } from '@shared/direct-media-contract'
+import { normalizeImageDelegation } from '@shared/image-delegation'
+import { isImageConnectionRef } from '@shared/model-kind'
 import { withOriginalDeliveryGuidance } from '@shared/delivery-fallback-contract'
 import { getEngineSource } from './source'
 import { requireDirectMedia } from './model-settings-request'
@@ -47,6 +49,14 @@ export async function dispatchChatRequest(
     options.audioTtsModelRef || options.audioTranscriptionModelRef || options.audioMusicModelRef ||
     options.imageEditBase !== undefined)) throw new Error(t('core.chatSend.directMediaNoMixTools'))
   const mediaTurnOverrides = readMediaTurnOverrides(options.mediaTurnOverrides, options)
+  const ordinary = !options.requiredModelKind && !options.directMedia
+  const imageDelegation = ordinary ? normalizeImageDelegation(options.imageDelegation) : undefined
+  const ref = ordinary ? options.imageGenerationModelRef : undefined
+  // Legacy requests may have a ref alone. Never drop a conflicting diagnostic and keep its ref.
+  if (ref !== undefined && !isImageConnectionRef(ref) || ordinary && options.imageDelegation !== undefined &&
+    (!imageDelegation || (imageDelegation.state === 'ready') !== (ref !== undefined))) {
+    throw new ChatRequestRejectedError(t('conversation.imageDelegation.inconsistent'))
+  }
   if (options.directMedia) await requireDirectMedia(getEngineSource())
   const attachments = options.attachments ?? []
   const serializedAttachments = serializeChatAttachments(attachments, remote)
@@ -65,13 +75,14 @@ export async function dispatchChatRequest(
   } : {
     message: options.requiredModelKind === 'image' ? text : withOriginalDeliveryGuidance(text),
     sessionId: options.sessionId || undefined,
-    agentId: options.agentId || undefined,
+    ...(typeof options.agentId === 'string' ? { agentId: options.agentId } : {}),
     collaborators: options.collaborators,
     model: options.model || undefined,
     ...(options.modelRef ? { modelRef: options.modelRef } : {}),
     ...(options.requiredModelKind ? { requiredModelKind: options.requiredModelKind } : {}),
     ...(options.requiredImageHostModel ? { requiredImageHostModel: options.requiredImageHostModel } : {}),
-    ...(options.imageGenerationModelRef && !options.requiredModelKind ? { imageGenerationModelRef: options.imageGenerationModelRef } : {}),
+    ...(ref ? { imageGenerationModelRef: ref } : {}),
+    ...(imageDelegation ? { imageDelegation } : {}),
     ...(options.videoGenerationModelRef && !options.requiredModelKind ? { videoGenerationModelRef: options.videoGenerationModelRef } : {}),
     ...(options.audioTtsModelRef && !options.requiredModelKind ? { audioTtsModelRef: options.audioTtsModelRef } : {}),
     ...(options.audioTranscriptionModelRef && !options.requiredModelKind ? { audioTranscriptionModelRef: options.audioTranscriptionModelRef } : {}),

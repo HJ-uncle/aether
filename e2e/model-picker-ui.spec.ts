@@ -264,13 +264,13 @@ test.describe.serial('模型选择器', () => {
     app = await electron.launch({ args: [process.env.AETHER_E2E_APP_ENTRY || join(root, 'out/main/index.js'), `--user-data-dir=${fixture}`], cwd: root, env })
     page = await app.firstWindow(); page.on('pageerror', error => errors.push(error.message)); page.on('crash', () => errors.push('Renderer crashed'))
     await app.evaluate(({ BrowserWindow }) => { const win = BrowserWindow.getAllWindows()[0]; win.setContentSize(1440, 960); win.show(); win.focus() })
-    await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+    await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
     await page.evaluate(({ key, sessionId, title, now }) => {
       localStorage.setItem(key, JSON.stringify({ tasks: [{ id: sessionId, title, status: 'done', draft: '', createdAt: now, updatedAt: now,
         workspacePath: null, modelId: '', attachments: [], sources: [] }], activeTaskId: sessionId, homeDraft: '' }))
       localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 50 }))
     }, { key: 'aether.work.state.v1:' + encodeURIComponent(storageSource), sessionId, title: titles.get(sessionId)!, now })
-    await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
+    await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎就绪')
     await expect(page.locator('.work-view')).toContainText('模型选择不会发送新请求。')
   })
   test.afterEach(async ({}, info) => {

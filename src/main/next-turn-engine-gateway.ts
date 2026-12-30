@@ -3,7 +3,8 @@ import { matchCatalogConnection, selectionValue } from '../shared/model-catalog-
 import { createHash, randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import { basename, extname, isAbsolute, join, posix, relative, resolve, sep, win32 } from 'node:path'
-import { DEFAULT_NEXT_TURN_QUEUE_LIMITS, NextTurnQueueError, type NextTurnQueueEnvelope, type NextTurnQueueScope, type QueueAttachmentReceipt, type QueueContinuationTarget } from '../shared/next-turn-queue'
+import { normalizeImageDelegation } from '../shared/image-delegation'
+import { DEFAULT_NEXT_TURN_QUEUE_LIMITS, hasQueueSubmissionGuard, queueWireAgentId, NextTurnQueueError, type NextTurnQueueEnvelope, type NextTurnQueueScope, type QueueAttachmentReceipt, type QueueContinuationTarget } from '../shared/next-turn-queue'
 import { assertQueueEnvelope, assertQueueJsonValue, assertQueueMaterialAttachment, queueMaterialProjectKey, queueResourcesAfterDraftEdit, queueDraftRemovesToolkit } from '../shared/next-turn-queue-state'
 import { parseSessionToolkits } from '../shared/toolkits'
 import type { SessionQueueDraft, SessionQueueTarget } from '../shared/session-next-turn-api'
@@ -19,7 +20,7 @@ import { assertAllowed } from './fs/file-service'
 import { ATTACHMENTS_DIRECTORY, isManagedAttachmentPath } from '../shared/attachments'
 import { buildAgentMentionMessage } from '../renderer/src/features/conversation/shared/agent-references'
 import { collaboratorIdentity } from '../shared/builtin-agents'
-import { canonicalAdmissionJson, parseAdmissionContext, parseExactAdmission, parseExactContinuation, isFrozenContinuation, ContinuationRejectedError, QueueDispatchNotSentError, type AdmissionContext } from './next-turn-admission-protocol'
+import { admissionAgentBinding, canonicalAdmissionJson, parseAdmissionContext, parseExactAdmission, parseExactContinuation, isFrozenContinuation, ContinuationRejectedError, QueueDispatchNotSentError, type AdmissionContext } from './next-turn-admission-protocol'
 import { labelQueueAttachments, remapQueueAttachmentReferences } from '../shared/queue-attachment-references'
 import { withMaterialBindings, MATERIAL_MAX_FILE_BYTES } from '../shared/project-material-contract'
 import { withOriginalDeliveryGuidance } from '../shared/delivery-fallback-contract'
@@ -59,6 +60,14 @@ function materialUploadPathKey(root: string, path: string): string {
 const requestAttachmentName = (workspace: NextTurnQueueEnvelope['workspace'], file: QueueAttachmentReceipt): string =>
   file.kind === 'local-workspace' && !file.material ? join(workspace.identity, file.path) : file.path
 function fail(message: string): never { throw new NextTurnQueueError('AUTHORITY', message) }
+
+function assertFrozenRouting(envelope: NextTurnQueueEnvelope, body: Record<string, unknown>): void {
+  if (envelope.recovery) return // Continuations use the run's own request, not composer settings.
+  if (body.agentId !== queueWireAgentId(envelope) || body.imageGenerationModelRef !== envelope.imageGenerationModelRef ||
+    canonicalAdmissionJson(body.imageDelegation ?? null) !== canonicalAdmissionJson(envelope.imageDelegation ?? null)) {
+    fail('待发消息的 Agent 或出图配置已变化，未发送。请核对设置后重新排队。')
+  }
+}
 const relativeFile = (value: string): string => {
   const normalized = value.replace(/\\/g, '/')
   if (!normalized || normalized.startsWith('/') || /^[A-Za-z]:/.test(normalized) || /[\x00-\x1f\x7f]/.test(normalized)
@@ -129,7 +138,8 @@ export class EngineQueueGateway implements QueueDispatchGateway {
     const rawConfig = run.requestConfig
     if (!rawConfig || typeof rawConfig !== 'object' || Array.isArray(rawConfig)) fail('引擎未保留原任务配置，未猜测恢复设置')
     const config = rawConfig as Record<string, unknown>
-    if ((config.agentId ?? null) !== (context.root.agentId ?? null)) fail('原任务的 Agent 绑定已变化')
+    if ((config.agentId ?? null) !== (context.root.agentId ?? null) ||
+      run.boundAgentId !== undefined && run.boundAgentId !== admissionAgentBinding(context.root)) fail('原任务的 Agent 绑定已变化')
     const resource = (name: string): NextTurnQueueEnvelope['resources']['skills'] => {
       const selection = config[name]
       if (selection === undefined) return { kind: 'inherit' }
@@ -156,7 +166,7 @@ export class EngineQueueGateway implements QueueDispatchGateway {
       draft: { revision: 1, mentions: [], text: '' },
       model: target.model ? { kind: 'explicit', modelId: target.model } : context.root.modelId ? { kind: 'explicit', modelId: context.root.modelId } : { kind: 'engine-default' },
       workspace: { kind: scope.source.mode === 'remote' ? 'remote-session' : root ? 'local-workspace' : 'local-scratch', identity: root || 'session:' + scope.taskId },
-      agent: { primaryAgentId: context.root.agentId ?? null, collaborators: [] },
+      agent: { primaryAgentId: admissionAgentBinding(context.root), collaborators: [] },
       resources: { skills: resource('skills'), mcpServers: resource('mcpServers'), knowledgeBases: resource('knowledgeBases'), toolkits: resource('toolkits') },
       thinking: thinking === undefined ? { kind: 'inherit' }
         : thinking === false ? { kind: 'off' }
@@ -169,6 +179,13 @@ export class EngineQueueGateway implements QueueDispatchGateway {
     for (const key of ['subagentModel', 'utilityModel', 'imageGenerationModelRef', 'videoGenerationModelRef', 'audioTtsModelRef', 'audioTranscriptionModelRef', 'audioMusicModelRef'] as const) {
       if (config[key] !== undefined && typeof config[key] !== 'string') fail('原任务的模型配置无效')
       if (typeof config[key] === 'string' && config[key]) envelope[key] = config[key]
+    }
+    if (config.imageDelegation !== undefined && !originalDirectMedia && !config.modelKind) {
+      const delegation = normalizeImageDelegation(config.imageDelegation)
+      if (!delegation || (delegation.state === 'ready') !== Boolean(envelope.imageGenerationModelRef)) {
+        fail('原任务的出图配置不一致，请核对连接后开启新一轮。')
+      }
+      envelope.imageDelegation = delegation
     }
     assertQueueEnvelope(envelope, scope)
     const current = await this.scoped(scope)
@@ -314,15 +331,20 @@ export class EngineQueueGateway implements QueueDispatchGateway {
     assertQueueJsonValue(submission)
     const { facts, context } = await this.scoped(scope)
     if (!context.root) fail('先启动任务，再排下一轮；首页草稿不会被自动启动')
+    if (submission.agentId !== undefined && (typeof submission.agentId !== 'string' || submission.directMedia)) fail('待发消息的 Agent 选择无效。')
     const paths = context.root.workspacePaths
     if (!Array.isArray(paths) || paths.some(path => typeof path !== 'string' || !path)) fail('工作区路径无效')
     if (scope.source.mode === 'embedded') for (const path of paths) this.port.allowed(path)
     else if (canonicalAdmissionJson(paths) !== canonicalAdmissionJson(context.root.workspacePaths)) fail('远端工作区必须与会话已绑定的完整路径一致')
     const root = paths[0], kind = scope.source.mode === 'remote' ? 'remote-session' : root ? 'local-workspace' : 'local-scratch'
     const envelope: NextTurnQueueEnvelope = await this.editDraft({ draft: submission.draft, model: submission.model,
-      workspace: { kind, identity: root || 'session:' + scope.taskId }, agent: { primaryAgentId: submission.directMedia ? null : context.root.agentId ?? null, collaborators: [] },
+      workspace: { kind, identity: root || 'session:' + scope.taskId },
+      agent: submission.directMedia ? { primaryAgentId: null, collaborators: [] } : {
+        primaryAgentId: admissionAgentBinding(context.root), requestedAgentId: submission.agentId ?? null, collaborators: []
+      },
       resources: submission.resources, thinking: submission.thinking, memory: { kind: 'inherit' }, security: { policy: 'engine-session' }, attachments: [],
       ...(submission.imageGenerationModelRef !== undefined ? { imageGenerationModelRef: submission.imageGenerationModelRef } : {}),
+      ...(submission.imageDelegation !== undefined ? { imageDelegation: submission.imageDelegation } : {}),
       ...(submission.videoGenerationModelRef !== undefined ? { videoGenerationModelRef: submission.videoGenerationModelRef } : {}),
       ...(submission.audioTtsModelRef !== undefined ? { audioTtsModelRef: submission.audioTtsModelRef } : {}),
       ...(submission.audioTranscriptionModelRef !== undefined ? { audioTranscriptionModelRef: submission.audioTranscriptionModelRef } : {}),
@@ -493,6 +515,9 @@ export class EngineQueueGateway implements QueueDispatchGateway {
     assertQueueEnvelope(envelope, scope)
     const { facts, context: current } = await this.scoped(scope)
     if (!current.root || canonicalAdmissionJson(current.predecessor) !== canonicalAdmissionJson(context.predecessor)) fail('上一轮状态已变化，稍后重试')
+    if (!envelope.directMedia && admissionAgentBinding(current.root) !== envelope.agent.primaryAgentId) {
+      fail('任务的 Agent 或工作区绑定已变化，未投递队列消息。请核对后重新排队。')
+    }
     if (envelope.recovery) {
       const target = envelope.recovery
       if (!target.attemptId || !target.turnId || current.root.runId !== target.runId || current.root.attemptId !== target.attemptId ||
@@ -506,7 +531,7 @@ export class EngineQueueGateway implements QueueDispatchGateway {
         ...(target.model ? { model: target.model } : {}),
         ...(target.childRunId ? { childRunId: target.childRunId } : {}) } }
     }
-    if (scope.owner === 'work' && ((!envelope.directMedia && (current.root.agentId ?? null) !== envelope.agent.primaryAgentId) || (current.root.workspacePaths[0] || 'session:' + scope.taskId) !== envelope.workspace.identity)) fail('任务的 Agent 或工作区绑定已变化，未投递队列消息')
+    if (scope.owner === 'work' && (current.root.workspacePaths[0] || 'session:' + scope.taskId) !== envelope.workspace.identity) fail('任务的 Agent 或工作区绑定已变化，未投递队列消息')
     const paths = current.root.workspacePaths
     if (scope.source.mode === 'embedded') for (const path of paths) this.port.allowed(path)
     if (envelope.mediaTurnOverrides) await this.requireMediaTurnCapability(facts)
@@ -533,7 +558,8 @@ export class EngineQueueGateway implements QueueDispatchGateway {
     const body: Record<string, unknown> = { sessionId: scope.taskId,
       message: scope.owner === 'work' && !directMedia && requiredKind !== 'image' ? withOriginalDeliveryGuidance(message) : message, ...modelFields,
       ...(requiredKind ? { requiredModelKind: requiredKind } : {}), ...(requiredHost ? { requiredImageHostModel: requiredHost } : {}) }
-    if (envelope.agent.primaryAgentId) body.agentId = envelope.agent.primaryAgentId
+    const agentId = queueWireAgentId(envelope)
+    if (agentId !== undefined) body.agentId = agentId
     if (envelope.agent.collaborators.length) body.collaborators = structuredClone(envelope.agent.collaborators)
     if (paths.length) body.workspacePaths = [...paths]
     for (const key of ['skills', 'mcpServers', 'knowledgeBases', 'toolkits'] as const) {
@@ -550,6 +576,7 @@ export class EngineQueueGateway implements QueueDispatchGateway {
       body.memoryPolicyVersion = 1
     }
     if (envelope.imageGenerationModelRef) body.imageGenerationModelRef = envelope.imageGenerationModelRef
+    if (envelope.imageDelegation) body.imageDelegation = { ...envelope.imageDelegation }
     if (envelope.videoGenerationModelRef) body.videoGenerationModelRef = envelope.videoGenerationModelRef
     if (envelope.audioTtsModelRef) body.audioTtsModelRef = envelope.audioTtsModelRef
     if (envelope.audioTranscriptionModelRef) body.audioTranscriptionModelRef = envelope.audioTranscriptionModelRef
@@ -575,6 +602,7 @@ export class EngineQueueGateway implements QueueDispatchGateway {
     const final = scope.source.mode === 'remote' ? await this.port.remoteBody(body, { baseUrl: facts.target.baseUrl,
       headers: await this.port.headers(facts.target.baseUrl, this.profile), signal: AbortSignal.any([facts.signal, this.controller.signal]), configuredRoot: '', target: facts.target }) : body
     if (canonicalAdmissionJson(final.workspacePaths ?? []) !== canonicalAdmissionJson(paths)) fail('远端工作区已变化，未发送排队消息')
+    assertFrozenRouting(envelope, final)
     if (!sameImageEditBase(envelope.imageEditBase, imageEditBaseForChat(final))) fail(INVALID_IMAGE_EDIT_BASE)
     if (!sameMediaTurnOverrides(envelope.mediaTurnOverrides, mediaTurnOverridesForChat(final))) fail(MEDIA_TURN_CONNECTION_CHANGED)
     if (!sameDirectMedia(envelope.directMedia, directMediaForChat(final))) fail('远端直接媒体请求已变化，未发送。')
@@ -589,6 +617,12 @@ export class EngineQueueGateway implements QueueDispatchGateway {
   }
   private async submissionTarget(scope: NextTurnQueueScope, wireBody: string, body: Record<string, unknown>, signal: AbortSignal, envelope?: NextTurnQueueEnvelope) {
     const { facts, context } = await this.scoped(scope)
+    if (envelope) {
+      assertFrozenRouting(envelope, body)
+      if (!envelope.directMedia && (!context.root || admissionAgentBinding(context.root) !== envelope.agent.primaryAgentId)) {
+        fail('任务的 Agent 绑定已变化，未发送。请核对后重新排队。')
+      }
+    }
     const overrides = mediaTurnOverridesForChat(body)
     if (envelope && !sameMediaTurnOverrides(envelope.mediaTurnOverrides, overrides)) fail(MEDIA_TURN_CONNECTION_CHANGED)
     const directMedia = directMediaForChat(body)
@@ -656,8 +690,7 @@ export class EngineQueueGateway implements QueueDispatchGateway {
     const body: Record<string, unknown> = JSON.parse(wireBody)
     const { facts, headers, requestSignal } = await this.submissionTarget(scope, wireBody, body, signal, envelope).catch((error: unknown) => {
       if (body.imageEditBase !== undefined || body.mediaTurnOverrides !== undefined || body.directMedia !== undefined ||
-        envelope?.mediaTurnOverrides || envelope?.directMedia || envelope?.recovery?.mediaTurnOverridesVersion ||
-        envelope?.recovery?.directMediaVersion || envelope?.attachments.some(file => file.material))
+        body.imageGenerationModelRef !== undefined || envelope && hasQueueSubmissionGuard(envelope))
         throw new QueueDispatchNotSentError(error instanceof Error ? error.message : '未能核实本轮参数或附件，消息尚未发送。', { cause: error })
       throw error
     })

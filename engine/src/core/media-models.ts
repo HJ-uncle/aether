@@ -228,6 +228,22 @@ export function inferVideoOperationFromEndpoint(modelId: string): VideoOperation
   return null
 }
 
+/** Conservative protocol presets, not a claim about the maximum resolution of a proxy.
+ * A custom image alias alone gives us no evidence for adding optional paid parameters. */
+export function imageParameterPresets(modelId: string): Pick<DeclaredMediaOperationProfile, 'imageSizes' | 'imageQualities' | 'imageAspectRatios'> {
+  if (/^dall-e-2$/i.test(modelId)) return {
+    imageSizes: ['256x256', '512x512', '1024x1024'], imageAspectRatios: ['1:1'],
+  }
+  if (/^dall-e-3$/i.test(modelId)) return {
+    imageSizes: ['1024x1024', '1792x1024', '1024x1792'], imageQualities: ['standard', 'hd'], imageAspectRatios: ['1:1', '7:4', '4:7'],
+  }
+  if (/^(?:gpt-image(?:-|$)|chatgpt-image-latest$)/i.test(modelId)) return {
+    imageSizes: ['auto', '1024x1024', '1536x1024', '1024x1536'], imageQualities: ['auto', 'low', 'medium', 'high'],
+    imageAspectRatios: ['1:1', '3:2', '2:3'],
+  }
+  return {}
+}
+
 export function getDeclaredMediaCapabilities(model: {
   modelId: string
   modelKind?: unknown
@@ -288,25 +304,13 @@ export function getDeclaredMediaCapabilities(model: {
       }],
     }
   }
+  const presets = imageParameterPresets(model.modelId)
   return {
     kind: 'image',
     protocol: model.imageHostModel ? 'openai-responses' : 'openai-images',
     operations: [
-      {
-        operation: 'text-to-image',
-        imageSizes: ['auto', '1024x1024', '1536x1024', '1024x1536'],
-        imageQualities: ['auto', 'low', 'medium', 'high'],
-        imageAspectRatios: ['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3'],
-        supportsSeed: false,
-      },
-      {
-        operation: 'image-edit',
-        imageSizes: ['auto', '1024x1024', '1536x1024', '1024x1536'],
-        imageQualities: ['auto', 'low', 'medium', 'high'],
-        imageAspectRatios: ['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3'],
-        requiredInputs: ['base_image'],
-        supportsSeed: false,
-      },
+      { operation: 'text-to-image', ...presets, supportsSeed: false },
+      { operation: 'image-edit', ...presets, requiredInputs: ['base_image'], supportsSeed: false },
     ],
   }
 }

@@ -477,7 +477,7 @@ test.beforeAll(async () => {
   const address = server.address(); if (!address || typeof address === 'string') throw new Error('Missing fixture port')
   mkdirSync(fixtureRoot, { recursive: true }); fixture = mkdtempSync(join(fixtureRoot, 'work-process-profile-'))
   writeFileSync(join(fixture, 'settings.json'), JSON.stringify({ engineMode: 'remote', remoteBaseUrl: `http://127.0.0.1:${address.port}`,
-    remoteWorkspaceRoot: workspaceRoot, autoStartEngine: true, lastSessionId: '', lastFolder: '', lastModelId: modelId, thinkingMode: 'off', appearance: 'light', showConversationUsage: true }))
+    remoteWorkspaceRoot: workspaceRoot, autoStartEngine: true, lastSessionId: '', lastFolder: '', lastModelId: modelId, thinkingMode: 'off', appearance: 'light', showConversationUsage: true, taskModeWork: false }))
   const env: Record<string, string> = Object.fromEntries(Object.entries(process.env).flatMap(([key, value]) => value === undefined ? [] : [[key, value]]))
   for (const key of Object.keys(env)) if (['ELECTRON_RUN_AS_NODE', 'ELECTRON_RENDERER_URL', 'AETHER_IDE_REMOTE_API_KEY',
     'AETHER_IDE_REMOTE_BEARER_TOKEN', 'AETHER_IDE_REMOTE_AUTH_URL'].includes(key.toUpperCase())) delete env[key]
@@ -489,7 +489,7 @@ test.beforeAll(async () => {
     return { text: clipboard.readText(), html: clipboard.readHTML(), rtf: clipboard.readRTF(), imageDataUrl: image.isEmpty() ? '' : image.toDataURL() }
   })
   await app.evaluate(({ BrowserWindow }) => { const window = BrowserWindow.getAllWindows()[0]; window.setContentSize(1440, 1000); window.show(); window.focus() })
-  await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+  await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
 })
 test.afterEach(async ({}, info) => {
   if (page && !page.isClosed() && info.status !== info.expectedStatus) {
@@ -813,9 +813,15 @@ test('Work last turn deletion stays empty until undo or failed commit', async ()
     await expect(turns).toHaveCount(1)
     await expect(welcome).toHaveCount(0)
   }
-  const remove = async (): Promise<number> => {
-    await user.hover()
-    await user.getByRole('button', { name: '删除本轮', exact: true }).click()
+  const remove = async (fromReply = false): Promise<number> => {
+    if (fromReply) {
+      await reply.hover()
+      await turns.getByRole('button', { name: '更多回复操作', exact: true }).click()
+      await page.getByRole('menuitem', { name: '删除本轮', exact: true }).click()
+    } else {
+      await user.hover()
+      await user.getByRole('button', { name: '删除本轮', exact: true }).click()
+    }
     const dialog = page.getByRole('dialog', { name: '删除本轮', exact: true })
     const start = Date.now()
     await dialog.getByRole('button', { name: '删除', exact: true }).click()
@@ -826,7 +832,7 @@ test('Work last turn deletion stays empty until undo or failed commit', async ()
   }
   await expectRestored()
   await test.step('undo near the deadline while the engine still serves the original history', async () => {
-    await remove()
+    await remove(true)
     // Detect even a transient reappearance, not just the state at the end of the wait.
     await expect(turns.first().waitFor({ state: 'attached', timeout: 3800 })).rejects.toMatchObject({ name: 'TimeoutError' })
     expect(history.some(row => row.conversationId === turnId)).toBe(true)

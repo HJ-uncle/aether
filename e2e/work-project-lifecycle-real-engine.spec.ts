@@ -148,7 +148,7 @@ async function launchApp(initial = false): Promise<void> {
     observedRequests.push({ method: request.method(), path: new URL(url).pathname, body: request.postDataJSON() as unknown })
   })
   await app.evaluate(({ BrowserWindow }) => { const window = BrowserWindow.getAllWindows()[0]; window.setContentSize(1600, 1000) })
-  await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90000 })
+  await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90000 })
   if (initial) {
     await expect(work().getByRole('textbox', { name: '任务目标', exact: true })).toBeVisible()
     await work().locator('.work-composer-workspace__trigger').click()

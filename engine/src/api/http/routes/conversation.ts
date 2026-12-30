@@ -30,7 +30,7 @@ import { finalResults } from '../../../storage/results/index.js'
 import { ImageThumbnailError } from '../../../storage/results/image-thumbnail.js'
 import { ChangeStore, type RevertBatchResult } from '../../../storage/changes/index.js'
 import { RollbackJournal } from '../../../storage/changes/rollback-journal.js'
-import { registerConversationForkRoute } from './conversation-fork.js'
+import { registerConversationForkRoute, repairForkArchive } from './conversation-fork.js'
 import { searchConversationSessions, validateConversationSearchInput, type ConversationSearchEvent } from './conversation-search.js'
 import { searchConversationSessionsHybrid, HYBRID_INDEX_UNAVAILABLE } from '../../../storage/conversation/hybrid-search.js'
 import { isSearchIndexAvailable } from '../../../storage/conversation/search-index-sync.js'
@@ -330,6 +330,9 @@ export async function conversationRoutes(fastify: FastifyInstance) {
         !(await rootRunStore.hasUnfinished(tenantId, sessionId)) && activeStreams.get(key) === bus
       // Optional background work must not fall back to a live, unbounded tool transcript.
       if (tailOnly && !lightweight) return reply.code(409).send(fail(40901, '会话仍在更新，跳过后台预读'))
+      if (!tailOnly && processPage === undefined && !anchorMessageId && (!bus || bus.finished)) {
+        await repairForkArchive(history, tenantId, sessionId)
+      }
       const display = await history.getDisplayHistory({ tenantId, sessionId }, { anchorMessageId, limit, deferBodies: lightweight, deferReasoning: lightweight && processPage === undefined,
         ...(lightweight && windowed ? { processPage: processPage ?? 'summary' as const } : {}),
         ...(request.query.groupRootFollowups === 'true' || request.query.groupRootFollowups === '1' ? { groupRootFollowups: true,
@@ -412,6 +415,7 @@ export async function conversationRoutes(fastify: FastifyInstance) {
     // Keep archive replay as rich as the compact history endpoint: tool rows
     // need their persisted child-run/job metadata for the UI cards to render.
     await projectPendingSubagents(history, tenantId)
+    await repairForkArchive(history, tenantId, sessionId)
     const archive = await getArchive.call(history, { tenantId, sessionId }, page)
     const subagentRuns = await getSubagentStore().listRunsForParent(tenantId, sessionId)
     const jobs = await commandJobs.list({ tenantId, sessionId })

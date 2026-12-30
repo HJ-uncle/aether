@@ -247,7 +247,14 @@ export interface ConversationHistory {
   writeForkedSession?(
     ctx: Pick<AgentContext, 'tenantId' | 'sessionId'>,
     messages: Array<Message & { conversationId?: string }>,
+    options?: { retainedIds?: string[]; clearedTools?: Map<string, Message> },
   ): Promise<void>
+  /** Restore archive-only rows before a legacy fork summary if its inherited range is intact. */
+  prependForkArchive?(
+    ctx: Pick<AgentContext, 'tenantId' | 'sessionId'>,
+    messages: Array<Message & { conversationId?: string }>,
+    expected: { anchorId: string; firstId: string; watermark: number },
+  ): Promise<boolean>
   /** Only current model-projection anchors qualify; archived or deleted dispatches do not. */
   getActiveToolCallAnchor?(ctx: Pick<AgentContext, 'tenantId' | 'sessionId'>,
     key: ConversationToolCallAnchor): Promise<ConversationToolCallAnchor | null>

@@ -76,31 +76,47 @@ export function appendLiveToolOutput(
 
 export function reducePayload(message: ChatMessage, payload: ChatSsePayload,
   receipt?: { now: number; fallbackId: string }): ChatMessage {
-  const attempt = payload.capacityRetry
-  if (attempt === 0 || attempt === 1 || attempt === 2 || attempt === 3) {
-    return { ...message, capacityRetry: attempt || undefined }
+  const rawRetry = payload.capacityRetry
+  if (rawRetry === 0) {
+    return { ...message, capacityRetry: undefined, capacityRetryMax: undefined }
   }
-  if (payload.finalResult) return applyFinalResult(message, payload.finalResult)
+  if (typeof rawRetry === 'number' && Number.isInteger(rawRetry) && rawRetry > 0) {
+    return { ...message, capacityRetry: rawRetry, capacityRetryMax: undefined }
+  }
+  if (rawRetry && typeof rawRetry === 'object') {
+    const { attempt, maxAttempts } = rawRetry
+    if (attempt === 0) {
+      return { ...message, capacityRetry: undefined, capacityRetryMax: undefined }
+    }
+    if (typeof attempt === 'number' && Number.isInteger(attempt) && attempt > 0) {
+      const validMax = typeof maxAttempts === 'number' && Number.isInteger(maxAttempts) && maxAttempts > 0
+        ? maxAttempts : undefined
+      return { ...message, capacityRetry: attempt, capacityRetryMax: validMax }
+    }
+  }
+  const base = clearRecoveredCapacityRetry(message, payload)
+
+  if (payload.finalResult) return applyFinalResult(base, payload.finalResult)
   const payloadError = (payload as { error?: unknown }).error
   if (typeof payloadError === 'string' && payloadError) {
     return {
-      ...message,
+      ...base,
       status: 'error',
       error: payloadError,
-      endedAt: message.endedAt ?? (receipt?.now ?? Date.now())
+      endedAt: base.endedAt ?? (receipt?.now ?? Date.now())
     }
   }
 
   if (typeof payload.content === 'string') {
-    const items = [...message.items]
+    const items = [...base.items]
     appendTimeline(items, 'content', payload.content)
-    return { ...message, content: message.content + payload.content, items }
+    return { ...base, content: base.content + payload.content, items }
   }
 
   if (typeof payload.thinking === 'string') {
-    const items = [...message.items]
+    const items = [...base.items]
     appendTimeline(items, 'thinking', payload.thinking)
-    return { ...message, thinking: message.thinking + payload.thinking, items }
+    return { ...base, thinking: base.thinking + payload.thinking, items }
   }
 
   if (payload.usage && typeof payload.usage === 'object') {
@@ -270,7 +286,7 @@ export function reducePayload(message: ChatMessage, payload: ChatSsePayload,
   if (toolFrame) {
     const [kind, raw] = toolFrame
     const normalized = normalizeTool(raw)
-    const tools = [...message.tools]
+    const tools = [...base.tools]
     const index = normalized.id ? tools.findIndex((tool) => tool.id === normalized.id) : -1
     // A fresh invocation can follow the durable answered run before that run
     // frame reaches the renderer. Restore its receipt without waiting for it.
@@ -290,7 +306,7 @@ export function reducePayload(message: ChatMessage, payload: ChatSsePayload,
       planStepId: normalized.planStepId ?? tools[index]?.planStepId }
 
     if (kind === 'start') {
-      const items = [...message.items]
+      const items = [...base.items]
       const preparingArgs = payload.toolStart && !normalized.args ? true : undefined
       if (index >= 0) {
         const previous = tools[index]
@@ -313,7 +329,7 @@ export function reducePayload(message: ChatMessage, payload: ChatSsePayload,
         })
         items.push({ kind: 'tool', id })
       }
-      return { ...message, tools, items }
+      return { ...base, tools, items }
     }
 
     // args 帧可能先于 start 帧到达（引擎侧顺序不保证），此时先占位。
@@ -329,7 +345,7 @@ export function reducePayload(message: ChatMessage, payload: ChatSsePayload,
           preparingArgs: true,
           batchProgress: undefined
         }
-        return { ...message, tools }
+        return { ...base, tools }
       }
       // args 先于 start：此刻就是该工具真实开始的时间点，占位工具同步进时间线
       const id = normalized.id || (receipt?.fallbackId ?? newId())
@@ -343,13 +359,13 @@ export function reducePayload(message: ChatMessage, payload: ChatSsePayload,
         startedAt: (receipt?.now ?? Date.now()),
         ...invocation
       })
-      return { ...message, tools, items: [...message.items, { kind: 'tool', id }] }
+      return { ...base, tools, items: [...base.items, { kind: 'tool', id }] }
     }
 
     // end / result
     if (index >= 0) {
       tools[index] = finishTool(tools[index], raw)
-      return { ...message, tools }
+      return { ...base, tools }
     }
     // 只有孤立的 end/result 帧：此刻才知道这个工具存在，补进时间线末尾
     const id = normalized.id || (receipt?.fallbackId ?? newId())
@@ -360,7 +376,7 @@ export function reducePayload(message: ChatMessage, payload: ChatSsePayload,
       result: normalized.result || '',
       state: 'unknown'
     }, raw))
-    return { ...message, tools, items: [...message.items, { kind: 'tool', id }] }
+    return { ...base, tools, items: [...base.items, { kind: 'tool', id }] }
   }
 
   if (payload.fileBatchProgress) {
@@ -459,11 +475,11 @@ export function reducePayload(message: ChatMessage, payload: ChatSsePayload,
   const terminalPayload = payload as { done?: unknown; error?: unknown }
   if (
     (terminalPayload.done || terminalPayload.error) &&
-    message.tools.some((tool) => tool.guardianReview?.phase === 'started' || tool.batchProgress || tool.preparingArgs)
+    base.tools.some((tool) => tool.guardianReview?.phase === 'started' || tool.batchProgress || tool.preparingArgs)
   ) {
     return {
-      ...message,
-      tools: message.tools.map((tool) => {
+      ...base,
+      tools: base.tools.map((tool) => {
         const cleared = clearPendingGuardianReview(tool)
         if (!cleared.batchProgress && !cleared.preparingArgs) return cleared
         const { batchProgress: _batchProgress, preparingArgs: _preparingArgs, ...rest } = cleared
@@ -472,7 +488,20 @@ export function reducePayload(message: ChatMessage, payload: ChatSsePayload,
     }
   }
 
-  return message
+  return base
+}
+
+/** 退避只发生在模型开始输出之前。收到真实产出/终态即证明请求已恢复；
+ * 换模型续跑、备用模型回退或旧引擎不会补发清零帧，必须就地清掉，
+ * 否则任务已正常运行仍挂着「正在重试」。用量等控制帧不算恢复证据。 */
+export function clearRecoveredCapacityRetry(message: ChatMessage, payload: ChatSsePayload): ChatMessage {
+  if (message.capacityRetry === undefined) return message
+  const recovered = Boolean(payload.finalResult) ||
+    typeof (payload as { error?: unknown }).error === 'string' ||
+    Boolean((payload as { done?: unknown }).done) ||
+    typeof payload.content === 'string' || typeof payload.thinking === 'string' ||
+    Boolean(payload.toolStart || payload.toolCall || payload.toolArgs || payload.toolEnd || payload.toolResult)
+  return recovered ? { ...message, capacityRetry: undefined, capacityRetryMax: undefined } : message
 }
 
 function pickToolFrame(payload: ChatSsePayload): ['start' | 'args' | 'end', unknown] | null {

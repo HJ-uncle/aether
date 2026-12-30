@@ -29,6 +29,7 @@ let pending: { response: ServerResponse; run: RootRun; sequence: number } | unde
 let original: FinalResult
 let changeReads = 0
 const ledger: EngineFileChange[] = []
+let inlineFile: { name: string; bytes: () => Buffer; reads: number; gate: Promise<void> } | undefined
 const revertRequests: Record<string, unknown>[] = []
 const envelope = (data: unknown): string => JSON.stringify({ code: 200, message: 'ok', data })
 const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -106,6 +107,19 @@ const server = createServer((request, response) => { void (async () => {
   let raw = ''; for await (const chunk of request) raw += chunk.toString()
   const parsed: unknown = raw ? JSON.parse(raw) : {}, input = isRecord(parsed) ? parsed : {}
   const current = latest(sessionId), rows = histories.get(sessionId) ?? []
+  if (inlineFile && request.method === 'GET' && sessionId === task && url.searchParams.get('path') === inlineFile.name) {
+    const bytes = inlineFile.bytes()
+    if (path === '/api/v1/workspace/file/thumbnail' && url.searchParams.get('preview') === 'inline') {
+      inlineFile.reads++
+      await inlineFile.gate
+      if (!response.destroyed) response.writeHead(200, { 'content-type': 'image/png', 'x-image-width': 96, 'x-image-height': 64 }).end(bytes)
+      return
+    }
+    if (path === '/api/v1/workspace/file/content') {
+      response.end(envelope({ content: bytes.toString('base64'), isBinary: true, encoding: 'base64', totalSize: bytes.length,
+        mimeType: 'image/png', tooLarge: false, truncated: false })); return
+    }
+  }
   if (path === '/api/v1/conversation/result-asset') {
     const runId = url.searchParams.get('runId') ?? '', assetId = url.searchParams.get('assetId') ?? ''
     const asset = assets.get(assetId)
@@ -231,7 +245,7 @@ test.describe.serial('Work 成果保留', () => {
     app = await electron.launch({ args: [process.env.AETHER_E2E_APP_ENTRY || join(root, 'out/main/index.js'), `--user-data-dir=${fixture}`], cwd: root, env })
     page = await app.firstWindow(); page.on('pageerror', error => errors.push(error.message)); page.on('crash', () => errors.push('Renderer crashed'))
     await app.evaluate(({ BrowserWindow }) => { const window = BrowserWindow.getAllWindows()[0]; window.setContentSize(1440, 900); window.show(); window.focus() })
-    await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+    await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
   })
   test.beforeEach(async () => {
     await reset()
@@ -239,7 +253,9 @@ test.describe.serial('Work 成果保留', () => {
       workspacePath: workspaceRoot, modelId: model, attachments: [], sources: [] }))
     await page.evaluate(({ key, tasks, activeTaskId }) => {
       window.dispatchEvent(new Event('blur'))
-      localStorage.setItem(key, JSON.stringify({ tasks, activeTaskId, homeSources: [] }))
+      const state = { tasks, activeTaskId, homeSources: [] }
+      localStorage.setItem(key, JSON.stringify(state))
+      if (window.aether?.storage?.set(key, state)) window.aether.storage.flush()
       localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: true, tab: 'files', pane: 'conversation', ratio: 56 }))
     }, { key: storageKey, tasks, activeTaskId: task })
     await page.reload()
@@ -507,5 +523,81 @@ test.describe.serial('Work 成果保留', () => {
     expect(assetReads.slice(before)).toEqual([])
     await selectTask(task)
     await assertSelected(original.items[0])
+  })
+
+  test('同路径换图后撤回本轮成果，历史 Markdown 内联图不复用旧 URL 或雾面', async () => {
+    test.setTimeout(60_000)
+    const [red, blue] = (await page.evaluate(() => ['red', 'blue'].map(color => {
+      const canvas = document.createElement('canvas')
+      canvas.width = 96; canvas.height = 64
+      const ctx = canvas.getContext('2d')!
+      ctx.fillStyle = color; ctx.fillRect(0, 0, canvas.width, canvas.height)
+      return canvas.toDataURL('image/png').split(',')[1]
+    }))).map(data => Buffer.from(data, 'base64'))
+    const name = 'cover.png', path = `${workspaceRoot}/${name}`, prompt = '把封面改为蓝色'
+    // The same ledger drives both the inline thumbnail and the right-hand current-file preview.
+    const file = { name, reads: 0, gate: Promise.resolve(),
+      bytes: () => ledger.some(change => change.path === path && change.status === 'pending') ? blue : red }
+    const host = work().locator('.work-conversation .md-image')
+    const img = host.locator('img[alt="封面"][data-image-quality="thumbnail"]')
+    const urls = new Set<string>()
+    const expectPixels = async (rgb: number[]): Promise<void> => {
+      await expect(img).toBeVisible()
+      await expect(host.locator('[data-placeholder]')).toHaveCount(0)
+      const { url, pixel } = await img.evaluate(async (el: HTMLImageElement) => {
+        await el.decode()
+        await new Promise<void>(done => requestIdleCallback(() => done(), { timeout: 1000 }))
+        const ctx = document.createElement('canvas').getContext('2d')!
+        ctx.drawImage(el, 0, 0)
+        return { url: el.currentSrc, pixel: Array.from(ctx.getImageData(0, 0, 1, 1).data) }
+      })
+      expect(pixel).toEqual([...rgb, 255])
+      expect(url).toMatch(/^blob:/)
+      expect(urls.has(url)).toBe(false)
+      urls.add(url)
+    }
+    const refresh = async (trigger: () => void | Promise<void>): Promise<void> => {
+      const before = file.reads, gate = Promise.withResolvers<void>()
+      file.gate = gate.promise
+      try {
+        await trigger()
+        await host.scrollIntoViewIfNeeded()
+        await expect.poll(() => file.reads).toBeGreaterThan(before)
+        await expect(host.locator('[data-placeholder]')).toBeVisible()
+        await expect(host.locator('img, [data-placeholder="mist"]')).toHaveCount(0)
+      } finally { gate.resolve() }
+    }
+
+    inlineFile = file
+    try {
+      const history = runFor(task, 3)
+      append(history, '展示封面', { ...await delivery(history, []), text: `![封面](${name})` })
+      await page.reload()
+      await host.scrollIntoViewIfNeeded()
+      await expectPixels([255, 0, 0])
+      const runId = await begin(prompt), stream = pending!
+      const hash = (bytes: Buffer) => `sha256:${createHash('sha256').update(bytes).digest('hex')}`
+      const change: EngineFileChange = { id: `${runId}-cover`, sessionId: task, runId, turnId: stream.run.turnId, path,
+        kind: 'write', status: 'pending', createdAt: Date.now(), isNew: false, oldContent: null, newContent: null,
+        truncated: true, oldHash: hash(red), newHash: hash(blue) }
+      await refresh(() => { ledger.push(change); frame(stream, { fileChange: change }) })
+      await expectPixels([0, 0, 255])
+      await finish(null)
+
+      await workspace().getByRole('button', { name: '文件改动', exact: true }).click()
+      const panel = workspace().getByRole('region', { name: '本会话成果与改动' })
+      await expect(panel.getByRole('button', { name: '批量改动操作' })).toBeEnabled()
+      await panel.getByRole('button', { name: '文件改动轮次' }).click()
+      await page.getByRole('menuitem', { name: prompt }).click()
+      await panel.getByRole('button', { name: '撤回本轮成果', exact: true }).click()
+      const dialog = page.getByRole('dialog', { name: '撤回本轮成果', exact: true })
+      await refresh(() => dialog.getByRole('button', { name: '确认撤回', exact: true }).click())
+      expect(revertRequests).toEqual([{ sessionId: task, scope: 'all', ids: [change.id] }])
+      expect(change.status).toBe('reverted')
+      await expectPixels([255, 0, 0])
+    } finally {
+      inlineFile = undefined
+      closePending()
+    }
   })
 })

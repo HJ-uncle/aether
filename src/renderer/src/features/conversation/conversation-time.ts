@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { isRootAdmission } from '@renderer/core/engine/root-followup-message'
 import { t } from '@renderer/core/i18n'
 import type { SessionConversationGroup } from './conversation-turns'
 
@@ -7,7 +8,7 @@ function validTimestamp(value: number | undefined | null): value is number {
 }
 
 export function sessionConversationStartedAt(group: Pick<SessionConversationGroup, 'messages'>): number | null {
-  const admission = group.messages.find(message => message.role === 'user' && !message.rootFollowup && !message.collaborationOrigin)
+  const admission = group.messages.find(isRootAdmission)
   if (validTimestamp(admission?.createdAt)) return admission.createdAt
   // Partial archives may omit the admission. A supplement or final reply must
   // never move the timestamp of an otherwise known root.

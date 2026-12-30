@@ -9,6 +9,7 @@ import { ActionMenu } from '@renderer/ui/ActionMenu'
 import { Icon } from '@renderer/ui/icons'
 import { useExtensionContext, useExtensionMenuItems } from '../extensions'
 import { Spinner } from '@renderer/ui/ui-primitives'
+import { PreviewImage } from '@renderer/ui/ImagePlaceholder'
 import { getEngineSource, subscribeEngineSource } from '@renderer/core/engine/source'
 import { FileGlyph } from '../explorer/FileGlyph'
 import { DeliveryCaption, DeliveryGallery, DeliveryStage, DeliveryThumbnail } from './DeliveryGallery'
@@ -200,15 +201,18 @@ function UnifiedImageThumb({ result, item, active }: { result: FinalResult; item
   return url ? <img src={url} alt="" decoding="async" draggable={false} /> : <Icon name="image" size={20} />
 }
 
-function UnifiedImageStage({ result, item, active }: { result: FinalResult; item: FinalResultItem; active: boolean }): JSX.Element {
+function UnifiedImageStage({ result, item, active, live }: { result: FinalResult; item: FinalResultItem; active: boolean; live: boolean }): JSX.Element {
   const t = useT()
-  const { url, loading, error, retry } = useFinalResultThumbnail(result, item, active)
-  if (url) return <img className="work-delivery-gallery__image" src={url} alt={item.name} decoding="async" draggable={false} />
-  if (error) return <div className="work-final-deliverable__placeholder"><span>{t('artifacts.delivery.imageLoadFailed')}</span><button type="button" onClick={retry}>{t('artifacts.common.retry')}</button></div>
-  return <div className="work-final-deliverable__placeholder">{loading ? <Spinner size={16} /> : <Icon name="image" size={24} />}</div>
+  const { url, width, height, instant, previewKey, error, retry } = useFinalResultThumbnail(result, item, active)
+  const [failed, setFailed] = useState<string>()
+  if (error || (url && url === failed)) return <div className="work-final-deliverable__placeholder" role="status"><span>{t('artifacts.delivery.imageLoadFailed')}</span>
+    <button type="button" onClick={() => { setFailed(undefined); retry() }}>{t('artifacts.common.retry')}</button></div>
+  const w = width ?? item.width, h = height ?? item.height
+  return <PreviewImage className="work-delivery-gallery__image" src={url} alt={item.name} draggable={false}
+    size={w && h ? { width: w, height: h } : undefined} instant={instant} cacheKey={previewKey} publishing={live} quiet={!active} onError={() => setFailed(url)} />
 }
 
-function UnifiedMediaGallery({ result, items, active, positions }: { result: FinalResult; items: FinalResultItem[]; active: boolean; positions?: Map<string, number> }): JSX.Element | null {
+function UnifiedMediaGallery({ result, items, active, positions, live }: { result: FinalResult; items: FinalResultItem[]; active: boolean; positions?: Map<string, number>; live: boolean }): JSX.Element | null {
   const t = useT()
   const canvas = useSessionCanvas()
   const source = useSyncExternalStore(subscribeEngineSource, getEngineSource)
@@ -259,7 +263,7 @@ function UnifiedMediaGallery({ result, items, active, positions }: { result: Fin
       })}>
       <figure className="work-delivery-gallery__figure work-final-deliverables__media" data-final-result-item={item.id}>
         <DeliveryStage>
-          {kind === 'image' ? <UnifiedImageStage key={item.assetId} result={result} item={item} active={active} />
+          {kind === 'image' ? <UnifiedImageStage key={item.assetId} result={result} item={item} active={active} live={live} />
             : <MediaAssetPlayer key={key} className="work-delivery-gallery__player" sessionId={result.sessionId} asset={toStreamMediaAsset(result, item, kind)}
               active={active} positions={positions ?? localPositions} presentation="conversation"
               onVideoFrame={active && visible.length > 1 && kind === 'video' && !frames.has(item.assetId) ? capture : undefined} />}
@@ -302,9 +306,9 @@ export function FinalDeliverables({
   return <section className="work-final-deliverables" aria-label={t('artifacts.delivery.sectionAria')} data-final-result-session={result.sessionId} data-final-result-run={result.runId} data-live-media={live && (images.length > 0 || streamMedia.length > 0) ? [...images, ...streamMedia].map(item => item.assetId).join(' ') : undefined}>
     <div className="work-final-deliverables__grid">
       {useUnifiedMedia ? <UnifiedMediaGallery key={JSON.stringify([result.sessionId, result.runId, 'unified'])}
-        result={result} items={mediaItems} active={active} positions={positions} /> : <>
+        result={result} items={mediaItems} active={active} positions={positions} live={live} /> : <>
         {images.length ? <GeneratedImageGallery key={JSON.stringify([result.sessionId, result.runId])}
-          result={result} items={images} active={active}
+          result={result} items={images} active={active} live={live}
           imageBatch={imageBatch} startedAt={imageBatchStartedAt} referenceAspect={imageBatchReferenceAspect} /> : null}
         {streamMedia.length ? <StreamMediaGallery key={JSON.stringify([result.sessionId, result.runId])}
           result={result} items={streamMedia} active={active} positions={positions}

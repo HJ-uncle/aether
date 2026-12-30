@@ -1,6 +1,7 @@
 import { useEffect, useState, type JSX } from 'react'
 import type { ImageBatch, ImageBatchFrame, ImageFrameState } from '@shared/root-run'
 import { Icon } from '@renderer/ui/icons'
+import { ImagePlaceholder } from '@renderer/ui/ImagePlaceholder'
 import { t, useT } from '@renderer/core/i18n'
 import { formatElapsedDuration } from '../conversation/shared/usage'
 
@@ -187,7 +188,7 @@ export function ImageBatchFrameStage({
 
   return (
     <div
-      className={`work-image-batch__main${fillStage ? ' is-fill' : ''}${isRunning ? ' is-breathing' : ''}${isError ? ' is-error' : ''}`}
+      className={`work-image-batch__main${fillStage ? ' is-fill' : ''}${isRunning ? ' is-generating' : ''}${isError ? ' is-error' : ''}`}
       style={fillStage ? undefined : { aspectRatio: String(displayAspect) }}
     >
       <span className="work-image-batch__badge" aria-hidden="true">
@@ -199,11 +200,10 @@ export function ImageBatchFrameStage({
         </span>
       ) : null}
       <div className="work-image-batch__overlay">
-        <div className={`work-image-batch__icon${isError ? ' is-error' : ''}`} aria-hidden="true">
+        {isRunning ? <ImagePlaceholder generating /> : <div className={`work-image-batch__icon${isError ? ' is-error' : ''}`} aria-hidden="true">
           <Icon name={isError ? 'warning' : 'image'} size={18} />
-        </div>
+        </div>}
         <div className="work-image-batch__title">
-          {isRunning ? <QuietRingSpinner size={13} /> : null}
           {statusInStage ? (
             <span
               className="work-image-batch__status"
@@ -211,7 +211,7 @@ export function ImageBatchFrameStage({
               aria-live="polite"
               aria-label={t('artifacts.image.progressAria')}
             >
-              {summary.statusText}
+              {titleText}
             </span>
           ) : (
             <span className="work-image-batch__status">{titleText}</span>
@@ -287,7 +287,7 @@ export function ImageBatchProgress({
                   onClick={() => setSelectedIndex(frame.index)}
                 >
                   {frame.state === 'running' ? (
-                    <QuietRingSpinner size={14} />
+                    <Icon name="sparkles" size={15} />
                   ) : frame.state === 'succeeded' ? (
                     <Icon name="check" size={14} />
                   ) : (

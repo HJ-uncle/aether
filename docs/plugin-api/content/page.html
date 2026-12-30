@@ -72,10 +72,11 @@ unsubscribe()
 <ul>
   <li><strong>快照字段与工具回执</strong>：快照包含 <code>id</code>、<code>pluginId</code>、<code>instanceId</code>、<code>revision</code>、<code>label</code>、<code>status</code>、<code>updatedAt</code>，以及可选 <code>detail</code>、<code>sessionId</code>、<code>notification</code>。服务工具返回 <code>{ status?, detail?, completesAt? }</code>（缺省/无效状态在 <code>stop</code> 时回退 <code>stopped</code>，其他动作回退 <code>completed</code>；<code>detail</code> 截取前 2,000 字符；<code>completesAt</code> 仅在未来 7 天内创建定时，超期忽略）。</li>
   <li><strong>状态枚举</strong>：<code>idle</code> / <code>running</code> / <code>waiting</code> / <code>completed</code> / <code>stopped</code> / <code>error</code>。未声明 <code>stopTool</code> 或 <code>statusTool</code> 时，对应操作会失败。</li>
+  <li><strong>按状态判断，不匹配提示文字</strong>：宿主生成的 <code>detail</code> 和页面桥接错误提示可能随界面语言变化，插件自行返回的 <code>detail</code> 不会自动翻译。判断服务是否完成请用 <code>snapshot.status === 'completed'</code>，识别流式请求取消请检查 <code>error.name === 'AbortError'</code>。</li>
 </ul>
 <h2 id="dialog">ui.dialog(input)</h2>
 <p>显示原生消息或确认对话框。权限：<code>ui.dialogs</code>。</p>
-<p>原生对话框、系统通知与剪贴板均在当前连接的引擎上验证权限。如果服务要求跳转到另一个地址，桌面不会把登录凭据转发过去；请在「设置 → 基础 → 引擎管理」（或顶部菜单「设置 → 账号与连接 → 引擎管理」、点击左下角状态栏 <code>引擎：…</code>）连接最终地址后重试。</p>
+<p>原生对话框、系统通知与剪贴板均在当前连接的引擎上验证权限。如果服务要求跳转到另一个地址，桌面不会把登录凭据转发过去；请在「设置 → 基础 → 引擎管理」（或顶部菜单「设置 → 账号与连接 → 引擎管理」、点击左下角状态栏 <code>引擎…</code>）连接最终地址后重试。</p>
 <pre><code class="language-js">const { canceled } = await $AE.ui.dialog({
   kind: &#39;question&#39;, title: &#39;生成报告&#39;, message: &#39;现在生成当前会话报告？&#39;,
   buttons: [&#39;生成&#39;, &#39;取消&#39;]
@@ -168,6 +169,7 @@ await $AE.ui.composer.submit()
 <ul>
   <li><strong>模型不可用时保留草稿</strong>：若会话中明确选择的模型已不可用，开始任务、发送新一轮或排到下一轮时，输入框会保留草稿并提示用户重新选择，<strong>不会改用其他模型</strong>；密钥需更新时可在模型设置中修复原记录，或直接选择其他可用模型。</li>
   <li><strong>目录冲突拦截</strong>：若选中的目录包含引擎的会话存储目录，输入框同样保留草稿并提示用户更换工作区。</li>
+  <li><strong>立即补充沿用当前配置</strong>：任务运行中的立即补充会保持当前任务的 Agent 和媒体委派；若改选 Agent、切换或关闭出图、视频、配音或音乐委派，需先选择「排到下一轮」，插件不能通过 <code>submit()</code> 改变运行中任务的工具配置，也不会自动转为下一轮排队。</li>
   <li><strong>无需自动重试</strong>：插件收到派发回执后无需自动重试；提交按钮不可用或目标已关闭时调用会直接报错。</li>
 </ul>
 
@@ -187,7 +189,7 @@ await $AE.ui.composer.submit()
       <td>
         <ul>
           <li>选择图像生成模型可提交描述生图，或附加 PNG / JPEG / WebP 参考图（最多 4 张，单张 ≤ 20 MiB，合计 ≤ 32 MiB）；键入 <kbd>@</kbd> 可选当前附件或历史图片，进入会话后也可从<a href="multimedia.html#project-material-library">素材库</a>选用参考图。仅列在历史中的图片不会随消息发送；引用本身不算编辑描述，需另写修改说明。其他文件/资源引用需切回对话模型。</li>
-          <li>首次添加图像模型时自动选定为当前出图模型；默认连接不可用时回退至其余可用图像连接，全部不可用时不调用出图工具。支持工具调用的普通对话模型可按需委派当前出图模型，输入框的主模型保持不变且主模型无需具备视觉能力。</li>
+          <li>首次添加图像模型时自动选定为当前出图模型；仅在跟随默认时，默认连接不可用才会回退至其余可用图像连接，全部不可用时不调用出图工具；显式指定的连接失效或主动关闭时不会自动换用其他连接。支持工具调用的普通对话模型可按需委派当前出图模型，输入框的主模型保持不变且主模型无需具备视觉能力。</li>
           <li>正在出图时新提交会排到下一轮，不能更改已发出的描述。</li>
         </ul>
       </td>

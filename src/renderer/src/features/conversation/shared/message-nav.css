@@ -36,12 +36,12 @@
 
 .chat__nav-waves-wrap::before {
   top: 0;
-  background: linear-gradient(to bottom, var(--bg-surface), transparent);
+  background: linear-gradient(to bottom, var(--chat-nav-fade-bg, var(--bg-surface)), transparent);
 }
 
 .chat__nav-waves-wrap::after {
   bottom: 0;
-  background: linear-gradient(to top, var(--bg-surface), transparent);
+  background: linear-gradient(to top, var(--chat-nav-fade-bg, var(--bg-surface)), transparent);
 }
 
 .chat__nav-waves-wrap.has-fade-top::before,

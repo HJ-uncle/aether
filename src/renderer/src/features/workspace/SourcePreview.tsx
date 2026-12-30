@@ -13,13 +13,16 @@ import { fileContentUrl } from '@renderer/core/workspace/file-content-bytes'
 import { DocumentMenuProvider, useDocumentContextMenu } from '@renderer/core/editor/useDocumentContextMenu'
 import { resolveChatPath } from '../conversation/shared/chat-file-path'
 import { peekAttachmentImageThumbnail } from '../conversation/shared/AttachmentChip'
+import { subscribeSessionPreview, workspaceImageRevision } from '@renderer/core/workbench/preview-request'
 import { ImageViewerDialog } from '../conversation/shared/ImageViewerDialog'
 
 /** The task owns uploaded files even when the user has not opened a project. */
 export function useSessionSourceFile(source: ChatAttachment, sessionId?: string, root?: string | null, enabled = true) {
   const epoch = useSyncExternalStore(subscribeEngineSource, getEngineSource)
   const ready = useSyncExternalStore(subscribeEngineReadiness, isEngineReady)
-  const key = JSON.stringify([epoch, ready, sessionId, root, source.path, source.type, enabled])
+  const revision = useSyncExternalStore(subscribeSessionPreview, () => enabled && source.type.startsWith('image/')
+    ? workspaceImageRevision(epoch, sessionId, source.path, root) : 0)
+  const key = JSON.stringify([epoch, ready, sessionId, root, source.path, source.type, source.sha256, enabled, revision])
   const [attempt, retry] = useState(0)
   const [state, setState] = useState<{ key: string; file?: FsFileContent; error?: string }>({ key })
   useEffect(() => {
@@ -58,10 +61,9 @@ export function SessionSourceImageDialog({ source, sessionId, root, onClose, onA
   onNavigate?: (source: ChatAttachment) => void
 }): JSX.Element {
   const t = useT()
-  const epoch = useSyncExternalStore(subscribeEngineSource, getEngineSource)
-  const { file, error } = useSessionSourceFile(source, sessionId, root)
+  const { file, error, key } = useSessionSourceFile(source, sessionId, root)
   const placeholderSrc = peekAttachmentImageThumbnail(root, source, sessionId)
-  const stableAssetKey = JSON.stringify(['session-source', epoch, root ?? '', sessionId ?? '', source.path])
+  const stableAssetKey = JSON.stringify(['session-source', key])
   const image = useMemo(() => {
     if (!file?.bytes?.byteLength || file.tooLarge) return null
     const buffer = file.bytes

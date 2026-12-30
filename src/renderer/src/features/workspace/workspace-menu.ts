@@ -1,12 +1,20 @@
 import { getCommand, isCommandEnabled, onCommandsChanged, registerCommands, type CommandDefinition } from '@renderer/core/platform/commands'
 import { t } from '@renderer/core/i18n'
 import { getEditorDisplayOptions, setEditorDisplayOptions } from '@renderer/core/editor/editor-display-options'
-import { isWorkspaceMenuCommandEnabled, onWorkspaceMenuTargetChanged, WORKSPACE_MENU_COMMANDS, workspaceMenuTargetChanged,
-  workspacePreviewActionAvailability, type WorkspaceMenuTarget } from './workspace-menu-contract'
+import { isWorkspaceMenuCommandEnabled, onWorkspaceMenuTargetChanged, selectWorkspacePreviewTarget, WORKSPACE_MENU_COMMANDS, workspaceMenuTargetChanged,
+  workspacePreviewActionAvailability, type WorkspaceMenuTarget, type WorkspacePreviewTargetSnapshot } from './workspace-menu-contract'
 
 let target: WorkspaceMenuTarget = { capabilities: [], active: false }
+const previewRefreshHandlers = new WeakMap<HTMLElement, () => void>()
 function publish(): void { workspaceMenuTargetChanged(target) }
 export const subscribeWorkspaceMenuCommands = onWorkspaceMenuTargetChanged
+
+export function registerWorkspacePreviewRefresh(element: HTMLElement, refresh: () => void): () => void {
+  previewRefreshHandlers.set(element, refresh)
+  return () => {
+    if (previewRefreshHandlers.get(element) === refresh) previewRefreshHandlers.delete(element)
+  }
+}
 
 export interface WorkspaceEditorMenuActions {
   isActive: () => boolean
@@ -68,34 +76,69 @@ export function registerWorkspaceSearchMenuTarget(actions: { available: () => bo
   } }
 }
 
+/** PreviewActions portals controls into the owning header outside
+ * [data-artifact-preview], so action lookup and focus checks share that root. */
+function previewOwner(panel: HTMLElement): HTMLElement {
+  return panel.closest<HTMLElement>('.work-artifact-panel-v2__layout, .work-session-artifacts__detail') ?? panel
+}
+
 function findFileActionsTrigger(panel: HTMLElement | undefined): HTMLButtonElement | undefined {
   if (!panel) return undefined
   const label = t('artifacts.panel.fileActions')
-  return [...panel.querySelectorAll<HTMLButtonElement>('button[aria-label]')].find(
+  return [...previewOwner(panel).querySelectorAll<HTMLButtonElement>('button[aria-label]')].find(
     button => button.getAttribute('aria-label') === label
   )
 }
 
-/** The existing file ActionMenu owns read state and Markdown mode. Reusing its
- * items avoids a second loader/mode store and naturally handles loading/files
- * for which Markdown or refresh is unavailable. */
-function fileAction(kind: 'refresh' | 'markdown'): HTMLButtonElement | undefined {
-  const panels = [...document.querySelectorAll<HTMLElement>('[data-artifact-preview="true"][data-document-active="true"]')]
-    .filter(panel => panel.getClientRects().length && !panel.closest('[hidden], [inert], [aria-hidden="true"]'))
-  const panel = panels.find(candidate => candidate.contains(document.activeElement)) ?? panels.find(candidate => candidate.querySelector('.work-code-preview')) ?? panels.at(-1)
-  const trigger = findFileActionsTrigger(panel)
-  if (!trigger || trigger.disabled) return undefined
-  trigger.click()
-  const matchesItem = (text: string): boolean => {
-    const trimmed = text.trim()
-    if (kind === 'refresh') return trimmed.startsWith(t('artifacts.panel.refreshPreview'))
-    return trimmed === t('artifacts.panel.viewMarkdownSource') || trimmed === t('artifacts.panel.previewMarkdown')
+function findMarkdownToggle(panel: HTMLElement | undefined): HTMLButtonElement | undefined {
+  if (!panel) return undefined
+  const sourceLabel = t('artifacts.panel.viewMarkdownSource')
+  const previewLabel = t('artifacts.panel.previewMarkdown')
+  return [...previewOwner(panel).querySelectorAll<HTMLButtonElement>('button[aria-label]')].find(button => {
+    const label = button.getAttribute('aria-label')
+    return label === sourceLabel || label === previewLabel
+  })
+}
+
+function previewSnapshots(): Array<{ element: HTMLElement; snapshot: WorkspacePreviewTargetSnapshot }> {
+  return [...document.querySelectorAll<HTMLElement>('[data-artifact-preview="true"]')].map(element => {
+    const owner = previewOwner(element)
+    const trigger = findFileActionsTrigger(element)
+    const toggle = findMarkdownToggle(element)
+    return {
+      element,
+      snapshot: {
+        active: element.dataset.documentActive === 'true',
+        visible: Boolean(element.getClientRects().length && !element.closest('[hidden], [inert], [aria-hidden="true"]')),
+        focused: owner.contains(document.activeElement),
+        path: element.dataset.documentPath,
+        loading: element.dataset.fileReadStatus === 'loading',
+        hasActions: Boolean(trigger && !trigger.disabled),
+        hasMarkdownToggle: Boolean(toggle && !toggle.disabled),
+        hasRefresh: previewRefreshHandlers.has(element)
+      }
+    }
+  })
+}
+
+/** Reuse the selected preview's own controls without opening the overflow menu:
+ * Markdown toggles via its header button, refresh invokes the registered handler. */
+function fileAction(kind: 'refresh' | 'markdown'): boolean {
+  const entries = previewSnapshots()
+  const selected = selectWorkspacePreviewTarget(entries.map(entry => entry.snapshot))
+  const panel = selected ? entries.find(entry => entry.snapshot === selected)?.element : undefined
+  if (!panel) return false
+  if (kind === 'markdown') {
+    const toggle = findMarkdownToggle(panel)
+    if (!toggle || toggle.disabled) return false
+    toggle.click()
+    return true
   }
-  const item = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
-    .find(button => matchesItem(button.textContent ?? ''))
-  if (!item || item.disabled) { trigger.click(); return undefined }
-  item.click()
-  return item
+  if (panel.dataset.fileReadStatus === 'loading' || !panel.dataset.documentPath) return false
+  const refresh = previewRefreshHandlers.get(panel)
+  if (!refresh) return false
+  refresh()
+  return true
 }
 
 export function registerWorkspaceMenuCommands(): () => void {
@@ -111,17 +154,7 @@ export function registerWorkspaceMenuCommands(): () => void {
 }
 
 function fileActionAvailable(kind: 'refresh' | 'markdown'): boolean {
-  const panels = [...document.querySelectorAll<HTMLElement>('[data-artifact-preview="true"]')].map(panel => {
-    const trigger = findFileActionsTrigger(panel)
-    return {
-      active: panel.dataset.documentActive === 'true',
-      visible: Boolean(panel.getClientRects().length && !panel.closest('[hidden], [inert], [aria-hidden="true"]')),
-      focused: panel.contains(document.activeElement), path: panel.dataset.documentPath,
-      loading: panel.dataset.fileReadStatus === 'loading',
-      hasActions: Boolean(trigger && !trigger.disabled)
-    }
-  })
-  return workspacePreviewActionAvailability(panels, kind)
+  return workspacePreviewActionAvailability(previewSnapshots().map(entry => entry.snapshot), kind)
 }
 
 /** Parent provides this no-argument command. Direct invocation preserves its

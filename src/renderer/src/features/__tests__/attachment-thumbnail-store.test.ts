@@ -1,5 +1,5 @@
 /** Pure workspace thumbnail store: priority, shared cancellation, Blob leases/LRU and retry classification. */
-import { expect, test, beforeEach, afterEach } from 'vitest'
+import { expect, test, beforeEach, afterEach, vi } from 'vitest'
 import { AttachmentThumbnailStore, isAttachmentThumbnailAbort, isRetryableAttachmentThumbnailError,
   observeAttachmentThumbnailPriority, readWithBoundedAttachmentThumbnailRetry,
   type AttachmentThumbnailBytes, type AttachmentThumbnailRequest } from '../conversation/shared/attachment-thumbnail-store'
@@ -94,6 +94,37 @@ test('zero-user URLs are revoked and a retained Blob can be leased again without
   store.release(cached)
 })
 
+test('warm handoff is scoped, bounded and expires without dropping dimensions or active leases', async () => {
+  vi.useFakeTimers()
+  const store = new AttachmentThumbnailStore({ cancel: async () => false, warmUrls: 1 })
+  try {
+    const first = await store.acquire(request('A', async () => bytes(8, 240, 120)))
+    store.release(first, true)
+    expect(store.peek('A', 1)).toBeNull()
+    expect(store.acquireWarm('A', 2)).toBeUndefined()
+    expect(store.cachedSize('A', 2)).toBeUndefined()
+    expect(store.acquireWarm('B', 1)).toBeUndefined()
+    const back = store.acquireWarm('A', 1)!
+    expect(back.url).toBe(first.url)
+    vi.advanceTimersByTime(16000)
+    expect(revoked).toEqual([])
+    store.release(back, true)
+    const second = await store.acquire(request('B', async () => bytes()))
+    store.release(second, true)
+    expect(revoked).toEqual([first.url])
+    expect(store.cachedSize('A', 1)).toEqual({ width: 240, height: 120 })
+    vi.advanceTimersByTime(16000)
+    expect(revoked).toEqual([first.url, second.url])
+    expect(store.acquireWarm('B', 1)).toBeUndefined()
+    const again = await store.acquire(request('A', async () => { throw new Error('unexpected read') }))
+    store.release(again, true)
+    store.invalidate('A')
+    expect(store.cachedSize('A', 1)).toBeUndefined()
+    expect(revoked).toContain(again.url)
+    expect(vi.getTimerCount()).toBe(0)
+  } finally { store.clear(); vi.useRealTimers() }
+})
+
 test('encoded and estimated decoded budgets evict LRU without revoking a displayed URL', async () => {
   const store = new AttachmentThumbnailStore({ cancel: async () => false, maxEntries: 2, maxBytes: 100, maxDecodedBytes: 512 })
   const read = async (): Promise<AttachmentThumbnailBytes> => bytes()
@@ -125,6 +156,25 @@ test('invalidation allows a failed read to be retried without retaining a failed
   expect(isRetryableAttachmentThumbnailError('fetch failed')).toBe(true)
   expect(isRetryableAttachmentThumbnailError('工作区缩略图读取已取消')).toBe(false)
   expect(isRetryableAttachmentThumbnailError('图片附件不可用')).toBe(false)
+})
+
+test('invalidating an in-flight preview cancels its IPC and rejects a late reply without replacing the new lease', async () => {
+  const cancel = vi.fn(async () => true), store = new AttachmentThumbnailStore({ cancel })
+  const slow = deferred<AttachmentThumbnailBytes>()
+  const stale = store.acquire(request('image', () => slow.promise))
+  store.invalidate('image')
+  expect(cancel).toHaveBeenCalledTimes(1)
+  const fresh = await store.acquire(request('image', async () => bytes(8, 150, 75)))
+  slow.resolve(bytes())
+  await expect(stale).rejects.toMatchObject({ name: 'AbortError' })
+  expect(store.cachedSize('image', 1)).toEqual({ width: 150, height: 75 })
+  expect(store.peek('image', 1)).toBe(fresh.url)
+  expect(created).toEqual([fresh.url])
+  store.clear()
+  expect(store.peek('image', 1)).toBeNull()
+  expect(revoked).toEqual([])
+  store.release(fresh, true)
+  expect(revoked).toEqual([fresh.url])
 })
 
 test('source switching also rejects a waiter resuming from an old-source cache hit', async () => {

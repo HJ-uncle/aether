@@ -305,7 +305,7 @@ async function openApplication(): Promise<void> {
     window.show()
     window.focus()
   })
-  await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+  await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
 }
 
 test.beforeEach(async () => {

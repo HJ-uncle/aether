@@ -6,11 +6,16 @@ export interface AgentToolIdentity {
   unavailable?: boolean
 }
 
+export const AGENT_MEDIA_TOOL_NAMES: readonly string[] = [
+  'generate_image', 'generate_video', 'generate_audio', 'transcribe_audio', 'generate_music'
+]
+
 export const AGENT_TOOL_CATEGORIES = [
   { id: 'files', get label() { return t('agents.toolCategory.files') } },
   { id: 'office', get label() { return t('agents.toolCategory.office') } },
   { id: 'terminal', get label() { return t('agents.toolCategory.terminal') } },
   { id: 'web', get label() { return t('agents.toolCategory.web') } },
+  { id: 'media', get label() { return t('settings.agentMedia.category') } },
   { id: 'code', get label() { return t('agents.toolCategory.code') } },
   { id: 'collaboration', get label() { return t('agents.toolCategory.collaboration') } },
   { id: 'agent-management', get label() { return t('agents.toolCategory.agent-management') } },
@@ -91,6 +96,7 @@ const builtinGroups: ReadonlyArray<readonly [AgentToolCategory, readonly string[
       'browser_close'
     ]
   ],
+  ['media', AGENT_MEDIA_TOOL_NAMES],
   ['code', ['code_diagnose', 'codegraph']],
   [
     'collaboration',

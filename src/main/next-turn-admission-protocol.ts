@@ -14,6 +14,8 @@ export interface AdmissionOutcomeRoot {
   startedAt?: number
   status: 'running' | 'waiting' | 'succeeded' | 'failed' | 'cancelled' | 'interrupted'
   workspacePaths: string[]; modelId?: string; agentId?: string
+  /** Current session binding, distinct from the preceding run's optional requested ID. */
+  boundAgentId?: string | null
 }
 export interface AdmissionRoot extends AdmissionOutcomeRoot { attemptId: string }
 export interface AdmissionContext {
@@ -42,7 +44,11 @@ function parseAdmissionOutcomeRoot(value: unknown): AdmissionOutcomeRoot {
     ...(item.startedAt === undefined ? {} : { startedAt: Number(item.startedAt) }),
     status: status as AdmissionRoot['status'], workspacePaths: [...item.workspacePaths],
     ...(item.modelId === undefined ? {} : { modelId: identity(item.modelId) }),
-    ...(item.agentId === undefined ? {} : { agentId: identity(item.agentId) }) }
+    ...(item.agentId === undefined ? {} : { agentId: item.agentId === '' ? '' : identity(item.agentId) }),
+    ...(item.boundAgentId === undefined ? {} : { boundAgentId: item.boundAgentId === null ? null : identity(item.boundAgentId) }) }
+}
+export function admissionAgentBinding(root: AdmissionOutcomeRoot): string | null {
+  return root.boundAgentId === undefined ? root.agentId || null : root.boundAgentId
 }
 export function parseAdmissionRoot(value: unknown): AdmissionRoot {
   return { ...parseAdmissionOutcomeRoot(value), attemptId: identity(record(value).attemptId) }

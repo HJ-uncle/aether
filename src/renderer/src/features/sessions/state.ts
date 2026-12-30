@@ -85,8 +85,9 @@ export interface SessionTask {
   sources: ChatAttachment[]
   /** Immutable material receipts keyed by submitted attachmentId for history replay/retry. */
   materialReceipts?: Record<string, MaterialReceipt>
+  /** Absent inherits the engine binding. Only a deliberate Work selection stores ''. */
   agentId?: string
-  /** The engine fixes this binding at the first send, including the default Agent. */
+  /** True after the first send; used to guard workspace changes, not future Agent choices. */
   agentLocked?: boolean
   mentions?: Mention[]
   resources?: SessionResources
@@ -121,7 +122,7 @@ export interface SessionState {
   homeSources: ChatAttachment[]
   homeModelId: string
   homeSessionId: string | null
-  homeAgentId: string
+  homeAgentId?: string
   homeMentions: Mention[]
   homeResources: SessionResources
 }
@@ -264,7 +265,6 @@ const emptyState = (): SessionState => ({
   homeSources: [],
   homeModelId: '',
   homeSessionId: null,
-  homeAgentId: '',
   homeMentions: [],
   homeResources: { skills: [], mcpServers: [], knowledgeBases: [], toolkits: [] }
 })
@@ -293,6 +293,10 @@ function resourceOverrides(value: unknown): NonNullable<SessionResources['resour
 
 function consumedKnowledgeMentions(value: unknown, selected: unknown): string[] {
   return Array.isArray(value) && Array.isArray(selected) ? [...new Set(value.filter((id): id is string => typeof id === 'string' && selected.includes(id)))] : []
+}
+
+function storedAgentChoice(value: unknown): value is string {
+  return typeof value === 'string' && value === value.trim()
 }
 
 export function normalizeSessionState(value: unknown): SessionState {
@@ -342,7 +346,7 @@ export function normalizeSessionState(value: unknown): SessionState {
           ...(task.mediaTurnDraft !== undefined ? { mediaTurnDraft: persistedMediaTurnDraft(task.mediaTurnDraft) } : {}),
           sources: attachments(task.sources),
           ...(storedMaterialReceipts(task.materialReceipts) ? { materialReceipts: storedMaterialReceipts(task.materialReceipts) } : {}),
-          ...(typeof task.agentId === 'string' && task.agentId.trim() ? { agentId: task.agentId } : {}),
+          ...(storedAgentChoice(task.agentId) ? { agentId: task.agentId } : {}),
           ...(task.agentLocked === true ? { agentLocked: true } : {}),
           ...(storedAutomationOrigin(task.origin) ? { origin: { ...task.origin } } : {}),
           ...(storedForkOrigin(task.forkedFrom) ? { forkedFrom: storedForkOrigin(task.forkedFrom) } : {}),
@@ -380,7 +384,7 @@ export function normalizeSessionState(value: unknown): SessionState {
       typeof data.homeSessionId === 'string' && data.homeSessionId.startsWith('work-')
         ? data.homeSessionId
         : null,
-    homeAgentId: typeof data.homeAgentId === 'string' ? data.homeAgentId : '',
+    ...(storedAgentChoice(data.homeAgentId) ? { homeAgentId: data.homeAgentId } : {}),
     homeMentions: Array.isArray(data.homeMentions) ? data.homeMentions.filter(isStoredMention) : [],
     homeResources: data.homeResources && typeof data.homeResources === 'object' ? {
       skills: Array.isArray(data.homeResources.skills) ? data.homeResources.skills.filter((v): v is string => typeof v === 'string') : [],

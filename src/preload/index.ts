@@ -165,6 +165,7 @@ import type {
   ImageThumbnailResult,
   ResultImageThumbnailResult,
   WorkspaceImageThumbnailResult,
+  ClientCacheClearScope,
   ClientCacheStats,
   ClientCacheClearResult,
   RemoteAttachmentInput,
@@ -594,7 +595,8 @@ const api = {
 
   cache: {
     getStats: (): Promise<ClientCacheStats> => ipcRenderer.invoke(IPC.invoke.cacheGetStats),
-    clear: (): Promise<ClientCacheClearResult> => ipcRenderer.invoke(IPC.invoke.cacheClear)
+    clear: (scope?: ClientCacheClearScope): Promise<ClientCacheClearResult> =>
+      ipcRenderer.invoke(IPC.invoke.cacheClear, scope)
   },
 
   settings: {

@@ -1,9 +1,12 @@
 import type { AppSettings } from '../../../../shared/ipc'
+import type { ImageDelegation } from '@shared/image-delegation'
+import type { MediaCapabilities } from './model-settings-request'
 import {
   isAudioMusicModel,
   isAudioTranscriptionModel,
   isAudioTtsModel,
   isImageModel,
+  isMediaConnectionRef,
   isVideoModel,
   type ImageEngineFeature
 } from '../../../../shared/model-kind'
@@ -219,6 +222,16 @@ function byAddition(a: MediaCandidate, b: MediaCandidate): number {
   )
 }
 
+/** Never authorize by model name, a malformed key or an ambiguous connection ID. */
+export function uniqueMediaConnections<T extends MediaCandidate>(models: readonly T[]): T[] {
+  const seen = new Set<string>(), duplicate = new Set<string>()
+  for (const { id } of models) {
+    if (seen.has(id)) duplicate.add(id)
+    seen.add(id)
+  }
+  return models.filter(model => isMediaConnectionRef(model.id) && !duplicate.has(model.id))
+}
+
 /** Every configured media role has one default. Only an explicit user choice is written to settings. */
 export function resolveDefaultMediaModel<T extends MediaCandidate>(
   slot: MediaDelegateSlot,
@@ -228,7 +241,7 @@ export function resolveDefaultMediaModel<T extends MediaCandidate>(
 ): T | undefined {
   const preferred = mediaDelegateRef(slot, settings, source)
   let first: T | undefined, preferredUnavailable: T | undefined, firstUsable: T | undefined
-  for (const model of models) {
+  for (const model of uniqueMediaConnections(models)) {
     if (!matchesMediaSlot(model, slot)) continue
     if (canDelegateMediaSlot(model, slot)) {
       if (model.id === preferred) return model
@@ -343,16 +356,15 @@ export function composerMediaSelectionOf(
   const entry = selections?.[slot]
   if (!entry) return { kind: 'default' }
   if (entry.kind === 'off') return { kind: 'off' }
-  if (entry.kind === 'explicit' && entry.connectionId.trim()) {
-    return { kind: 'explicit', connectionId: entry.connectionId.trim() }
-  }
+  // An invalid explicit choice is still explicit. Let lookup describe it, never fall back.
+  if (entry.kind === 'explicit') return entry
   return { kind: 'default' }
 }
 
 export interface ExplicitMediaDelegateLookup<T extends MediaCandidate> {
   model?: T
   matched?: T
-  reason?: Exclude<MediaDelegateFailureReason, 'tool-calling-unsupported' | 'engine-unsupported'>
+  reason?: Exclude<MediaDelegateFailureReason, 'tool-calling-unsupported'>
 }
 
 /** Explicit session media overrides must match the exact connection ID without silently switching to another connection. */
@@ -361,14 +373,72 @@ export function resolveExplicitMediaDelegate<T extends MediaCandidate>(
   connectionId: string,
   catalog: { models: readonly T[]; loaded: boolean }
 ): ExplicitMediaDelegateLookup<T> {
-  const trimmed = connectionId.trim()
-  if (!trimmed) return { reason: 'missing' }
-  const matched = catalog.models.find(model => model.id === trimmed)
-  if (!matched) return { reason: catalog.loaded ? 'missing' : 'loading' }
+  if (!isMediaConnectionRef(connectionId)) return { reason: 'missing' }
+  const records = catalog.models.filter(model => model.id === connectionId)
+  if (records.length !== 1) return { reason: catalog.loaded ? 'missing' : 'loading' }
+  const matched = records[0]
   if (!matchesMediaSlot(matched, slot)) return { matched, reason: 'wrong-slot' }
   if (matched.credentialStatus === 'unavailable') return { matched, reason: 'credential' }
   if (matched.isEnabled === false) return { matched, reason: 'disabled' }
+  if (!canDelegateMediaSlot(matched, slot)) return { matched, reason: 'engine-unsupported' }
   return { model: matched, matched }
+}
+
+type ImageDelegationCandidate<T extends MediaCandidate> =
+  | { selection: 'default' | 'explicit'; model: T }
+  | { selection: ImageDelegation['selection']; state: Exclude<ImageDelegation['state'], 'ready'> }
+
+/** Ordinary chat can explain an unavailable image tool without rejecting unrelated text. */
+export function chatImageCandidate<T extends MediaCandidate>(
+  selection: ComposerMediaSlotSelection,
+  settings: MediaDelegatePreference,
+  source: string,
+  catalog: { models: readonly T[]; loaded: boolean; error?: string | null },
+  canCallTools?: boolean
+): ImageDelegationCandidate<T> | undefined {
+  if (selection.kind === 'off') return { selection: 'off', state: 'off' }
+  // Failed refreshes keep the last rows and mark the catalog loaded. Neither the old ref nor absence is confirmed.
+  if (catalog.error) return { selection: selection.kind, state: 'probe-failed' }
+  const id = selection.kind === 'explicit' ? selection.connectionId
+    : resolveDefaultMediaModel('image', settings, source, catalog.models)?.id
+  if (!catalog.loaded && id === undefined && selection.kind === 'default' && !mediaDelegateRef('image', settings, source)) return undefined
+  const { model, reason } = resolveExplicitMediaDelegate('image', id ?? '', catalog)
+  if (!model) {
+    const state = reason === 'credential' ? 'credential-unavailable'
+      : reason === 'disabled' || reason === 'engine-unsupported' ? reason
+        : reason === 'loading' || !catalog.loaded ? 'probe-failed' : 'missing'
+    return { selection: selection.kind, state }
+  }
+  if (canCallTools === false) return { selection: selection.kind, state: 'tool-calling-unsupported' }
+  return { selection: selection.kind, model }
+}
+
+/** Only a positively verified engine can receive a connection reference. */
+export function chatImageRoute(
+  candidate: ImageDelegationCandidate<MediaCandidate> | undefined,
+  features: MediaCapabilities | undefined
+): { imageDelegation?: ImageDelegation; imageGenerationModelRef?: string } {
+  if (!candidate) return {}
+  const { selection } = candidate
+  if ('state' in candidate) return { imageDelegation: { selection, state: candidate.state } }
+  if (features === undefined) return {} // The menu is still checking the engine.
+  if (!features?.has('delegatedImageGeneration')) {
+    return { imageDelegation: { selection, state: features ? 'engine-unsupported' : 'probe-failed' } }
+  }
+  return { imageDelegation: { selection, state: 'ready' }, imageGenerationModelRef: candidate.model.id }
+}
+
+export function imageDelegationHint({ state }: ImageDelegation): string {
+  switch (state) {
+    case 'ready': return ''
+    case 'off': return t('conversation.imageDelegation.off')
+    case 'missing': return t('conversation.imageDelegation.missing')
+    case 'disabled': return t('conversation.imageDelegation.disabled')
+    case 'credential-unavailable': return t('conversation.imageDelegation.credential')
+    case 'tool-calling-unsupported': return t('conversation.imageDelegation.toolCalling')
+    case 'engine-unsupported': return t('conversation.imageDelegation.engine')
+    case 'probe-failed': return t('conversation.imageDelegation.probeFailed')
+  }
 }
 
 export type ComposerMediaCandidateResult<T extends MediaCandidate> =

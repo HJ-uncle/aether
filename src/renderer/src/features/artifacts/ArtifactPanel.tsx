@@ -21,7 +21,8 @@ import { hasBinaryFileSignature, hasOfficeFileSignature } from '@shared/file-sig
 import { FilePreview } from '../editor/FilePreview'
 import { FileGlyph } from '../explorer/FileGlyph'
 import { PreviewActions, PreviewHeaderTargets } from '../documents/preview-controls'
-import { isLargeSessionText } from '../workspace/TextPreview'
+import { isMarkdownFile } from '../workspace/workspace-menu-contract'
+import { registerWorkspacePreviewRefresh } from '../workspace/workspace-menu'
 import type { Mention } from '../conversation/shared/mention-context'
 import type { TextPreviewReveal } from '@renderer/core/editor/TextPreview'
 import { invalidateSessionFileReadCachePaths, readSessionFileCached } from '../workspace/file-read-cache'
@@ -58,9 +59,6 @@ export interface ArtifactPanelProps {
   externalPath?: string
 }
 
-function isMarkdown(name: string): boolean {
-  return /\.(md|markdown|mdx)$/i.test(name)
-}
 async function readArtifactFile(
   path: string,
   sessionId: string | undefined,
@@ -199,9 +197,24 @@ function ArtifactContent({
   const [mode, setMode] = useState<'preview' | 'source'>(reveal ? 'source' : 'preview')
   const [selection, setSelection] = useState('')
   const [codeSelections, setCodeSelections] = useState<Mention[]>([])
+  // Markdown renders through the same incremental, viewport-deferred pipeline
+  // as chat messages; file size alone must not silently force the source view.
   const sourcePreview = content !== null && !value?.isBinary && Boolean(artifact) &&
-    (isLargeSessionText(content) || mode !== 'preview' || !isMarkdown(artifact!.name))
+    (mode !== 'preview' || !isMarkdownFile(artifact!.name))
+  const sectionRef = useRef<HTMLElement>(null)
   const previewRef = useRef<HTMLDivElement>(null)
+  const refreshGuardRef = useRef({ active, loading, refreshing, epoch, path: artifact?.path, deleted: artifact?.status === 'deleted' })
+  refreshGuardRef.current = { active, loading, refreshing, epoch, path: artifact?.path, deleted: artifact?.status === 'deleted' }
+  useEffect(() => {
+    const element = sectionRef.current
+    if (!element || artifact?.status === 'deleted') return
+    return registerWorkspacePreviewRefresh(element, () => {
+      const current = refreshGuardRef.current
+      if (!current.active || current.loading || current.refreshing || !current.path || current.deleted) return
+      if (current.epoch !== getEngineSource()) return
+      setReadVersion(version => version + 1)
+    })
+  }, [artifact?.id, artifact?.path, artifact?.status])
   const documentMenu: DocumentMenuOptions = {
     identity: `${epoch}:${sessionId}:${artifact?.id}`,
     path: read.path ?? artifact?.path, root: workspaceRoot,
@@ -456,7 +469,7 @@ function ArtifactContent({
   const referenceLabel = t('artifacts.panel.addToConversation')
   const copyLabel = value?.coverage === 'partial' ? t('artifacts.panel.copyPartial') : value?.coverage === 'receipt' ? t('artifacts.panel.copyReceipt') : t('artifacts.panel.copy')
   const saveLabel = saving ? t('artifacts.panel.saving') : value?.isBinary ? t('artifacts.panel.saveOriginal') : value?.coverage === 'partial' ? t('artifacts.panel.savePartial') : value?.coverage === 'receipt' ? t('artifacts.panel.saveReceipt') : t('artifacts.panel.saveCopy')
-  const markdownFile = isMarkdown(artifact.name)
+  const markdownFile = isMarkdownFile(artifact.name)
   const markdownModeLabel = mode === 'preview' ? t('artifacts.panel.viewMarkdownSource') : t('artifacts.panel.previewMarkdown')
   const pluginArtifactItems = useExtensionMenuItems('artifact.actions', {
     sessionId: sessionId ?? null,
@@ -489,7 +502,7 @@ function ArtifactContent({
     })),
   ]
   return (
-    <section className="work-artifact-panel-v2" data-artifact-preview="true" aria-label={t('artifacts.panel.previewAria')} data-document-session={sessionId} data-document-path={artifact.path} data-document-active={active ? 'true' : 'false'} data-workbench-request={requestRevision} data-file-read-status={loading || refreshing ? 'loading' : value?.coverage ?? 'unavailable'} data-resource-tab={inResourceTab ? 'true' : 'false'} data-producer-child-session={artifact.producerChildSessionId} data-producer-run={artifact.producerRunId}>
+    <section ref={sectionRef} className="work-artifact-panel-v2" data-artifact-preview="true" aria-label={t('artifacts.panel.previewAria')} data-document-session={sessionId} data-document-path={artifact.path} data-document-active={active ? 'true' : 'false'} data-workbench-request={requestRevision} data-file-read-status={loading || refreshing ? 'loading' : value?.coverage ?? 'unavailable'} data-resource-tab={inResourceTab ? 'true' : 'false'} data-producer-child-session={artifact.producerChildSessionId} data-producer-run={artifact.producerRunId}>
       <PreviewActions><div className="work-artifact-panel-v2__actions" role="group" aria-label={t('artifacts.panel.previewActionsAria')}>
         {canRun ? <button type="button" className="work-artifact-panel-v2__action work-artifact-panel-v2__action--primary"
           aria-label={t('artifacts.panel.runInBrowserAria')} title={t('artifacts.panel.runInBrowserTitle')}
@@ -605,7 +618,7 @@ function ArtifactContent({
           <div className="work-artifact-panel-v2__empty">
             {t('artifacts.panel.noReceiptAvailable')}
           </div>
-        ) : !isLargeSessionText(content) && mode === 'preview' && isMarkdown(artifact.name) ? (
+        ) : mode === 'preview' && isMarkdownFile(artifact.name) ? (
           <div className="work-artifact-panel-v2__markdown">
             <Markdown
               text={content}

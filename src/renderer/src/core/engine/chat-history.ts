@@ -7,7 +7,7 @@ import { normalizeFinalResult } from '@shared/final-result'
 import { boundedToolResultJson, boundedToolResultText, boundedToolResultTextKeepingImages } from '@shared/tool-result-limit'
 import { isImageReferenceMime, storedImageEditBase } from '@shared/model-kind'
 import { normalizePublishedChildReference } from './published-child-recovery'
-import { normalizeRootFollowupMessage } from './root-followup-message'
+import { childSteerSender, normalizeRootFollowupMessage } from './root-followup-message'
 import { planStepId } from './task-plan'
 import { peerDeliveryOrigin } from './peer-delivery-origin'
 import { displayHistoryAttachments } from './chat-attachments'
@@ -266,9 +266,7 @@ export function replayMessages(rows: EngineHistoryRow[], sessionId?: string): Ch
     const attemptId = row.metadata?.attemptId ?? row.metadata?.rootAttemptId
       const collaborationOrigin = peerDeliveryOrigin(row)
       // Unlike legacy peer envelopes, a steer owns a visible history row.
-      const sender = row.metadata?.senderParticipantId
-      const childSenderId = row.metadata?.steer === true && row.metadata.steerSource === 'subagent_send' &&
-        typeof sender === 'string' && /^child:\S+$/.test(sender) ? sender.slice(6) : undefined
+      const childSenderId = childSteerSender(row.metadata)
       const suppliedAttachments = row.metadata?.attachments
       const attachments = suppliedAttachments !== undefined ? displayHistoryAttachments(suppliedAttachments) : undefined
       const selection = storedImageEditBase(row.metadata?.imageEditBase)
@@ -676,12 +674,17 @@ export function applyToolResult(messages: ChatMessage[], raw: unknown, runId?: s
   const owner = messages.findIndex((message) => (!runId || message.runId === runId) && message.tools.some((tool) => tool.id === id))
   if (owner < 0) return messages
   const message = messages[owner]
+  // 工具回执是真实进展：换模型续跑后可能永远等不到退避清零帧，
+  // 不能让「正在重试」盖住已在执行的任务。
+  const recovered = message.capacityRetry !== undefined
+    ? { ...message, capacityRetry: undefined, capacityRetryMax: undefined }
+    : message
   return messages.map((item, index) =>
     index !== owner
       ? item
       : {
-          ...message,
-          tools: message.tools.map((tool) => (tool.id === id ? finishTool(tool, raw) : tool))
+          ...recovered,
+          tools: recovered.tools.map((tool) => (tool.id === id ? finishTool(tool, raw) : tool))
         }
   )
 }

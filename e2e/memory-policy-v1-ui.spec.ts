@@ -310,7 +310,7 @@ test.describe.serial('Memory Policy v1 桌面端交互验收', () => {
       win.show()
       win.focus()
     })
-    await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+    await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
   })
 
   test.afterAll(async () => {

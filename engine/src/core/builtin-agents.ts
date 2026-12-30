@@ -42,7 +42,7 @@ export async function getBuiltinAgent(
   }
 }
 
-/** The server-owned default exposure is not a permission ceiling for an explicit @ selection. */
+/** Only for explicit toolkit/plugin selections. Dynamic media uses the Agent's own allowedTools. */
 export function mainAgentToolkitTools(
   agent: Pick<Agent, 'id' | 'allowedTools'> | null | undefined,
   profile: ToolProfile,

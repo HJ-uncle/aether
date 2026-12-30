@@ -31,11 +31,11 @@ export function isInterruptedImageCloseout(error: unknown, streamStarted: boolea
 }
 
 /** Only a previously prepared, validated original is deliverable after its text-only follow-up disconnects. */
-export async function deliverImageAfterTextInterruption(ctx: AgentContext): Promise<string[] | undefined> {
+export async function deliverImageAfterTextInterruption(ctx: AgentContext, expectedCount?: number): Promise<string[] | undefined> {
   if (!ctx.executionOwner || ctx.signal?.aborted || !ctx.rootRunId || !ctx.turnId || !ctx.assistantMessageId)
     return undefined
   const requested = (await rootRunStore.get(ctx.tenantId, ctx.rootRunId))?.imageBatch?.frames
-  if (!requested?.length || requested.some((frame) => frame.state !== 'succeeded')) return undefined
+  if (!requested?.length || requested.length < (expectedCount ?? 1) || requested.some((frame) => frame.state !== 'succeeded' || !frame.assetId)) return undefined
   const text = '原图已生成并保存。后续文字回复中断，无需重新出图。'
   let result
   try {

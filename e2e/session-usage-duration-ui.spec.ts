@@ -251,15 +251,11 @@ async function readHoveredDetail(tip: Locator, owner: Locator = popover()): Prom
 }
 
 async function setAppearance(appearance: 'light' | 'dark'): Promise<void> {
-  await page.getByRole('complementary', { name: '应用导航', exact: true }).getByRole('button', { name: '设置', exact: true }).click()
-  const settings = page.getByRole('dialog', { name: '设置', exact: true })
-  await settings.getByRole('tab', { name: '外观', exact: true }).click()
-  await settings.getByRole('radio', { name: appearance === 'light' ? '浅色' : '深色', exact: true }).click()
-  await expect(page.locator('html')).toHaveAttribute('data-appearance', appearance)
-  await settings.getByRole('button', { name: '关闭', exact: true }).click()
-  // A closing modal is removed from the accessibility tree before its retained
-  // surface unmounts. Wait for that exit before opening another popup.
-  await expect(page.getByRole('dialog', { name: '设置', exact: true, includeHidden: true })).toHaveCount(0)
+  const root = page.locator('html')
+  if (await root.getAttribute('data-appearance') !== appearance) {
+    await page.getByRole('button', { name: appearance === 'light' ? '切换到浅色主题' : '切换到深色主题', exact: true }).click()
+  }
+  await expect(root).toHaveAttribute('data-appearance', appearance)
 }
 
 async function setUsageVisibility(visible: boolean): Promise<void> {
@@ -276,7 +272,7 @@ async function setUsageVisibility(visible: boolean): Promise<void> {
 
 async function expectPercentages(): Promise<void> {
   await expect(popover().locator('.usage-popover__total-value')).toHaveText('22k')
-  await expect(popover().locator('.usage-popover__total-value')).toHaveAttribute('title', '22,000 tokens')
+  await expect(popover().locator('.usage-popover__total-value')).toHaveAttribute('data-tooltip', '22,000 tokens')
   for (const [label, tokens, percentage] of [
     ['累计输入 Prompt', '21k', '95.5%'], ['缓存命中', '12.6k', '60%'], ['缓存未命中', '8.4k', '40%'], ['输出 Completion', '1k', '4.5%']
   ]) {
@@ -370,7 +366,7 @@ test.describe.serial('会话累计执行用时', () => {
     source = engineStorageKey({ mode: 'remote', baseUrl: origin }); storageKey = 'aether.work.state.v1:' + encodeURIComponent(source)
     mkdirSync(fixtureRoot, { recursive: true }); fixture = mkdtempSync(join(fixtureRoot, 'usage-duration-profile-'))
     writeFileSync(join(fixture, 'settings.json'), JSON.stringify({ engineMode: 'remote', remoteBaseUrl: origin,
-      remoteWorkspaceRoot: '/remote/usage-test', autoStartEngine: true, lastSessionId: '', lastFolder: '', lastModelId: model, appearance: 'dark', thinkingMode: 'off', showConversationUsage: true }))
+      remoteWorkspaceRoot: '/remote/usage-test', autoStartEngine: true, lastSessionId: '', lastFolder: '', lastModelId: model, appearance: 'dark', thinkingMode: 'off', taskModeWork: false, showConversationUsage: true }))
     const env = Object.fromEntries(Object.entries(process.env).flatMap(([key, value]) => value === undefined ? [] : [[key, value]]))
     for (const key of Object.keys(env)) if (['ELECTRON_RUN_AS_NODE', 'ELECTRON_RENDERER_URL', 'AETHER_IDE_REMOTE_API_KEY',
       'AETHER_IDE_REMOTE_BEARER_TOKEN', 'AETHER_IDE_REMOTE_AUTH_URL'].includes(key.toUpperCase())) delete env[key]
@@ -378,7 +374,7 @@ test.describe.serial('会话累计执行用时', () => {
     app = await electron.launch({ args: [process.env.AETHER_E2E_APP_ENTRY || join(root, 'out/main/index.js'), `--user-data-dir=${fixture}`], cwd: root, env })
     page = await app.firstWindow(); page.on('pageerror', error => errors.push(error.message)); page.on('crash', () => errors.push('Renderer crashed'))
     await app.evaluate(({ BrowserWindow }) => { const window = BrowserWindow.getAllWindows()[0]; window.setContentSize(1440, 900); window.show(); window.focus() })
-    await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+    await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
   })
   test.beforeEach(seed)
   test.afterEach(async ({}, info) => {
@@ -409,7 +405,7 @@ test.describe.serial('会话累计执行用时', () => {
     await meter().locator('button').click()
     await expect(popover()).toContainText('已加载 3 轮')
     await expect(popover().locator('.usage-popover__head .usage-popover__meta')).toHaveText('已加载 3 轮 · 累计 30秒')
-    await expect(popover().locator('.usage-popover__total-value')).toHaveAttribute('title', '22,000 tokens')
+    await expect(popover().locator('.usage-popover__total-value')).toHaveAttribute('data-tooltip', '22,000 tokens')
     await popover().screenshot({ path: info.outputPath('session-usage-duration-corrected.png'), animations: 'disabled' })
     await page.keyboard.press('Escape')
     await page.reload()
@@ -509,7 +505,7 @@ test.describe.serial('会话累计执行用时', () => {
     await expect(time()).toHaveCount(0)
     await meter().locator('button').click()
     await expect(popover()).toContainText('已加载 1 轮')
-    await expect(popover().locator('.usage-popover__head .usage-popover__meta')).toHaveAttribute('title', /部分历史记录缺少起止时间/)
+    await expect(popover().locator('.usage-popover__head .usage-popover__meta')).toHaveAttribute('data-tooltip', /部分历史记录缺少起止时间/)
     await page.keyboard.press('Escape')
     await selectTask(partial)
     await expect(time()).toHaveText('≥30秒')
@@ -537,6 +533,7 @@ test.describe.serial('会话累计执行用时', () => {
 
     await selectTask(cacheOnly)
     await expect(fields).toHaveText(['问答用量'])
+    await expect(trigger.locator('.turn-usage__meter')).toHaveCount(0)
     await trigger.click()
     await hoverUsageDetail(detailRow('缓存命中', dialog), dialog)
     await expect(detailTip('缓存命中').locator('.usage-detail-tip__amount')).toHaveText('1,200 tokens')
@@ -673,6 +670,19 @@ test.describe.serial('会话累计执行用时', () => {
       const footer = work().locator('.work-message__reply-actions').last()
       const turnTrigger = footer.locator('.turn-usage__trigger')
       const turnDialog = page.getByRole('dialog', { name: '本次问答用量', exact: true })
+      const composition = turnTrigger.locator('.turn-usage__meter')
+      await expect(composition).toBeVisible()
+      await expect(turnTrigger).not.toContainText('%')
+      const widths = await composition.evaluate(bar => {
+        const width = bar.getBoundingClientRect().width
+        return ['.turn-usage__input', '.turn-usage__hit'].map(selector => bar.querySelector(selector)!.getBoundingClientRect().width / width)
+      })
+      // 主代理与子代理输入 78k + 18k，命中 60k + 12k，总量 100k。
+      expect(widths[0]).toBeCloseTo(0.96, 2)
+      expect(widths[1]).toBeCloseTo(0.72, 2)
+      await composition.hover()
+      await expect(page.getByRole('tooltip')).toContainText('缓存命中 72k · 未命中 24k · 输出 4k tokens')
+      await page.mouse.move(0, 0)
       const speed = turnTrigger.locator('.turn-usage__speed')
       await expect(turnTrigger.locator('.turn-usage__tokens + .turn-usage__time')).toBeVisible()
       await expect(speed).toHaveCount(0)

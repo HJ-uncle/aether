@@ -57,7 +57,7 @@ test('自动化：清理涵盖筛选之外的已完成任务，取消、重复�
     env.AETHER_GLOBAL_DIR = join(profile, 'global')
     app = await electron.launch({ args: [process.env.AETHER_E2E_APP_ENTRY || join(root, 'out/main/index.js'), `--user-data-dir=${profile}`], cwd: root, env })
     const page = await app.firstWindow()
-    await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
+    await expect(page.locator('.status-bar')).toContainText('引擎就绪')
     const sidebar = page.getByRole('complementary', { name: '应用导航' })
     await sidebar.getByRole('button', { name: '更多', exact: true }).click()
     await sidebar.getByRole('region', { name: '更多功能' }).getByRole('button', { name: '自动化', exact: true }).click()

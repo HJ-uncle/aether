@@ -176,7 +176,7 @@
     <tr>
       <td>附加请求参数<br>（JSON）</td>
       <td>JSON 对象<br>≤ 32 键、≤ 16 KiB</td>
-      <td>透传非敏感扩展字段（如 <code>top_p</code>）；禁止覆盖 <code>api_key</code>、<code>authorization</code>、<code>model</code>、<code>messages</code>、<code>input</code>、<code>stream</code>、<code>tools</code>、<code>system</code>、<code>instructions</code> 等保留键。</td>
+      <td>透传非敏感扩展字段（如 <code>top_p</code>）；禁止覆盖 <code>api_key</code>、<code>authorization</code>、<code>model</code>、<code>messages</code>、<code>input</code>、<code>stream</code>、<code>tools</code>、<code>system</code>、<code>instructions</code> 及工具路由键（如 <code>tool_choice</code>、<code>function_call</code>、<code>tool_config</code>、<code>parallel_tool_calls</code>）。请改用「工具调用」开关控制能力，历史带限制的路由配置不会静默放宽。</td>
     </tr>
   </tbody>
 </table>

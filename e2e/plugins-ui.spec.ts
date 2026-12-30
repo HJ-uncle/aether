@@ -231,7 +231,7 @@ test.describe.serial('插件管理与会话选择', () => {
     page = await app.firstWindow(); page.on('pageerror', error => errors.push(error.message))
     await app.evaluate(({ BrowserWindow },directory) => BrowserWindow.getAllWindows()[0].webContents.session.on('will-download',(_event,item) => item.setSavePath(`${directory}/${item.getFilename()}`)),fixture)
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1320,900))
-    await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+    await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
   })
   test.beforeEach(async () => { plugins.clear(); imports.clear(); mutations.length = 0; deleteRequests.length = 0; deleteFailuresRemaining.clear(); deleteGate = undefined; activeDeletes = 0; maxActiveDeletes = 0; installFailuresRemaining.clear(); lostInstallResponses.clear(); receiptFailuresRemaining.clear(); previewGate = undefined; previewStarted = 0; activeInstalls = 0; maxActiveInstalls = 0; failTemplate = false; runtimeCalls.length = 0; runtimeError = ''; runtimeAllowed = true; runtimeGate = undefined; completedRuntimeCalls = 0; await seed() })
   test.afterEach(async ({}, info) => { if (!page.isClosed()) await page.screenshot({ path: info.outputPath('plugins.png') }); expect(errors).toEqual([]) })

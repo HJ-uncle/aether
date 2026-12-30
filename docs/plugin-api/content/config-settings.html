@@ -233,7 +233,11 @@ aether --aether-instance=review-sandbox</code></pre>
 
 <div class="callout">
   <p class="callout__title">运行边界提示</p>
-  <p>右侧代码预览器不会自动启动跨文件 TypeScript 语言服务（LSP），需跳转定义或类型重构请配合外部 IDE。符合发布条件的 Windows x64 打包版支持在线自动更新（其他构建或未配置更新源时停用）；当前版本不提供界面多语言切换器、独立应用内网络代理界面或遥测开关。</p>
+  <ul>
+    <li><strong>界面语言</strong>：在「设置 → 基础 → 外观」切换，不会改变 AI 的回复语言。已加载的代码编辑器菜单需重载窗口才会切换语言。</li>
+    <li><strong>应用更新</strong>：符合发布条件的 Windows x64 打包版支持在线自动更新。未配置专属更新源的公开构建仍可检查 GitHub Releases，点击「前往下载页」手动下载安装。若已完全停用更新，则无法检查新版本。</li>
+    <li><strong>其他限制</strong>：右侧代码预览器不会自动启动跨文件 TypeScript 语言服务（LSP），需跳转定义或类型重构时请配合外部 IDE。当前版本不提供独立的应用内网络代理设置界面或遥测开关。</li>
+  </ul>
 </div>
 
 <h2 id="instruction-files">分层项目指令文件（AE.md / AGENTS.md）</h2>

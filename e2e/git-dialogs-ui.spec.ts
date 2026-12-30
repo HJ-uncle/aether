@@ -287,7 +287,7 @@ test.describe.serial('统一 Git 操作弹窗', () => {
       // Native pointer movement on the shared desktop must not override CDP hover.
       window.setIgnoreMouseEvents(true)
     })
-    await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+    await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
   })
   test.beforeEach(async () => {
     actions.length = 0; permittedActions = new Set(); remotes = [...initialRemotes]

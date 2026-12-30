@@ -38,7 +38,7 @@
   "app.window.minimize": "最小化",
   "app.window.maximize": "最大化",
   "app.window.restore": "还原",
-  "app.status.engineLabel": "引擎：{status}",
+  "app.status.engineLabel": "引擎{status}",
   "app.status.openEngineSettings": "打开引擎设置",
   "app.status.remoteEngine": "远程引擎：{name}",
   "app.status.remoteEngineTitle": "当前正在通过设备协同桥接使用「{name}」的引擎",

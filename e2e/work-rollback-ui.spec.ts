@@ -285,14 +285,16 @@ test.beforeAll(async () => {
   app = await electron.launch({ args: [process.env.AETHER_E2E_APP_ENTRY || join(root, 'out/main/index.js'), `--user-data-dir=${fixture}`], cwd: root, env })
   page = await app.firstWindow(); page.on('pageerror', error => errors.push(error.message))
   await app.evaluate(({ BrowserWindow }) => { const win = BrowserWindow.getAllWindows()[0]; win.setMinimumSize(520, 600); win.setContentSize(1560, 1000); win.show(); win.focus() })
-  await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+  await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
   await page.evaluate(({ key, sessionId, title, emptySessionId, emptyTitle, acknowledgementTasks, now, modelId }) => {
-    localStorage.setItem(key, JSON.stringify({ tasks: [{ id: sessionId, title }, { id: emptySessionId, title: emptyTitle }, ...acknowledgementTasks]
-      .map(task => ({ ...task, status: 'done', draft: '', createdAt: now, updatedAt: now, workspacePath: null, modelId, attachments: [], sources: [] })), activeTaskId: sessionId }))
+    const state = { tasks: [{ id: sessionId, title }, { id: emptySessionId, title: emptyTitle }, ...acknowledgementTasks]
+      .map(task => ({ ...task, status: 'done', draft: '', createdAt: now, updatedAt: now, workspacePath: null, modelId, attachments: [], sources: [] })), activeTaskId: sessionId }
+    if (!window.aether.storage.set(key, state)) throw new Error('Could not seed rollback sessions')
+    window.aether.storage.flush()
     localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 50 }))
   }, { key: 'aether.work.state.v1:' + encodeURIComponent(engineStorageKey({ mode: 'remote', baseUrl: origin })), sessionId, title, emptySessionId, emptyTitle,
     acknowledgementTasks: acknowledgementCases.map(item => ({ id: item.sessionId, title: item.title })), now, modelId })
-  await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
+  await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎就绪')
   await expect(page.locator('.work-view').getByRole('heading', { name: title, exact: true })).toBeVisible()
 })
 test.afterEach(async ({}, info) => {
@@ -613,6 +615,22 @@ test('统一框圆角：交付物、成果条、输入区和真实菜单弹窗�
   expect(errors).toEqual([])
 })
 
+test('reply menu previews the original turn rollback scope and cancellation leaves files untouched', async () => {
+  const reply = work().locator('.work-message--assistant').last()
+  await reply.hover()
+  await reply.getByRole('button', { name: '更多回复操作', exact: true }).click()
+  await page.getByRole('menuitem', { name: '回退文件', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '回退文件', exact: true })
+  await expect(dialog).toContainText('generator.js')
+  await expect(dialog).toContainText('同期手动编辑')
+  await dialog.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(reply).toBeVisible()
+  expect(writes).toEqual([])
+  expect(readFileSync(join(disk, 'generator.js'), 'utf8')).toBe('// user edit')
+  expect(readFileSync(join(disk, '交付', fileName), 'utf8')).toBe(content)
+})
+
 test('partial rollback removes assets immediately; compact results disclose safely and retry truncates history', async ({}, info) => {
   const work = page.locator('.work-view'), workspace = work.getByRole('region', { name: '任务工作区', exact: true })
   await work.getByRole('button', { name: `预览 ${fileName}`, exact: true }).click()
@@ -778,7 +796,7 @@ for (const acknowledgement of acknowledgementCases) test(`committed rollback wit
   // A later reload must observe the already committed result, never resubmit
   // the unknown operation or resurrect a resident history/publication cache.
   await page.reload()
-  await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
+  await expect(page.locator('.status-bar')).toContainText('引擎就绪')
   await expect(work().getByRole('heading', { name: acknowledgement.title, exact: true })).toBeVisible()
   await expect(work().locator('.work-conversation-turn')).toHaveCount(0)
   await expect(work().locator('.work-final-deliverable')).toHaveCount(0)

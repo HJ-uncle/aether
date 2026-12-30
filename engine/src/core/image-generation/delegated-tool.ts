@@ -2,7 +2,7 @@ import type { AgentContext, Tool, ToolResult } from '../agent-context/types.js'
 import type { ChatAttachmentInput } from '../attachment-input.js'
 import type { WorkspaceBindingSnapshot } from '../../workspace/manager.js'
 import { modelKindOf, type ImageEditBase } from '../model-kind.js'
-import type { ImageMediaConfig } from '../media-models.js'
+import { imageParameterPresets, type ImageMediaConfig } from '../media-models.js'
 import { ModelCredentialError } from '../../utils/encryption.js'
 import { ModelGatewayStore, resolveModelGatewayCredential } from '../../storage/models/model-gateways.js'
 import { ModelsStore } from '../../storage/sqlite/models.js'
@@ -21,18 +21,19 @@ export const isDelegatedImageTool = (tool: Tool): boolean => trusted.has(tool)
 export async function resolveDelegatedImageConnection(
   tenantId: string,
   ref: string
-): Promise<ImageConnection | undefined> {
-  const gateways = new ModelGatewayStore()
+): Promise<{ state: 'ready'; connection: ImageConnection } | { state: 'missing' | 'disabled' | 'credential-unavailable' | 'probe-failed' }> {
   try {
+    const gateways = new ModelGatewayStore()
     const gateway = await gateways.getModelById(ref, tenantId)
     const manual = gateway ? null : await new ModelsStore().getModelById(ref, tenantId)
     const model = gateway ?? manual
-    if (!model || model.id !== ref || !model.isEnabled || modelKindOf(model) !== 'image') return undefined
+    if (!model || model.id !== ref || modelKindOf(model) !== 'image') return { state: 'missing' }
+    if (!model.isEnabled) return { state: 'disabled' }
     const credential = gateway
       ? await resolveModelGatewayCredential(gateways.store, gateway)
       : { apiKey: model.apiKey, extraHeaders: manual?.extraHeaders }
-    if (!credential.apiKey && !Object.keys(credential.extraHeaders ?? {}).length) return undefined
-    return {
+    if (!credential.apiKey && !Object.keys(credential.extraHeaders ?? {}).length) return { state: 'credential-unavailable' }
+    const connection: ImageConnection = {
       model: model.modelId,
       ...(model.displayName?.trim() ? { displayName: model.displayName.trim() } : {}),
       baseUrl: model.baseUrl,
@@ -41,9 +42,10 @@ export async function resolveDelegatedImageConnection(
       mediaConfig: (model.mediaConfig ?? undefined) as ImageMediaConfig | undefined,
       ...credential
     }
+    return { state: 'ready', connection }
   } catch (err) {
-    if (err instanceof ModelCredentialError) return undefined
-    throw err
+    // An optional delegate is not a prerequisite for ordinary text chat. Do not expose storage errors.
+    return { state: err instanceof ModelCredentialError ? 'credential-unavailable' : 'probe-failed' }
   }
 }
 
@@ -79,8 +81,10 @@ export function createDelegatedImageTool(
   connection: ImageConnection,
   binding: Readonly<WorkspaceBindingSnapshot>,
   attachments: readonly ChatAttachmentInput[] = [],
-  imageEditBase?: ImageEditBase
+  imageEditBase?: ImageEditBase,
+  onExecutionStart?: () => void
 ): Tool {
+  const presets = imageParameterPresets(connection.model)
   const tool: Tool = {
     name: 'generate_image',
     displayName: '生成或编辑图片',
@@ -107,7 +111,7 @@ export function createDelegatedImageTool(
         frames: {
           type: 'array',
           minItems: 1,
-          description: '同一批各帧的供应商提示词，按画面顺序排列（不限 3 张）。',
+          description: '按交付张数列出每幅的完整描述，例如两张独立图片用 [{"prompt":"画面一"},{"prompt":"画面二"}]，不拼图。人物、参考图数量不等于张数。',
           items: {
             type: 'object',
             additionalProperties: false,
@@ -124,6 +128,14 @@ export function createDelegatedImageTool(
             }
           }
         },
+        ...(presets.imageSizes ? { size: {
+          type: 'string', enum: presets.imageSizes,
+          description: '本次全部画面的像素宽×高。按构图选合适的尺寸；不支持精确比例时勿承诺该比例。省略沿用连接默认。'
+        } } : {}),
+        ...(presets.imageQualities ? { quality: {
+          type: 'string', enum: presets.imageQualities,
+          description: '本次全部画面的画质。按用户需要选择；未要求时沿用默认，不擅自提高成本。'
+        } } : {}),
         onlyRequestedDeliverable: {
           type: 'boolean',
           description: '本轮只需要这些图时设 true；还有正文或其他任务时省略。'
@@ -131,9 +143,10 @@ export function createDelegatedImageTool(
       }
     },
     async execute(input: unknown, ctx: AgentContext) {
+      onExecutionStart?.()
       let parsed: ReturnType<typeof delegatedPlan>
       try {
-        parsed = delegatedPlan(input)
+        parsed = delegatedPlan(input, presets)
       } catch (error) {
         return fail(error instanceof Error ? error.message : '请提供画面描述。')
       }
@@ -150,7 +163,8 @@ export function createDelegatedImageTool(
         assertOwnedDispatch(ctx.executionOwner)
         if (!ctx.currentToolCallId) return fail('缺少可核对的本轮出图请求编号，未发送出图请求。')
         const verify = async () => {
-          const latest = await resolveDelegatedImageConnection(tenantId, ref)
+          const resolution = await resolveDelegatedImageConnection(tenantId, ref)
+          const latest = resolution.state === 'ready' ? resolution.connection : undefined
           if (
             !latest ||
             latest.model !== connection.model ||
@@ -159,7 +173,15 @@ export function createDelegatedImageTool(
             latest.apiFormat !== connection.apiFormat
           )
             throw new ImageGenerationError('当前出图连接已停用或发生变更，未发送出图请求。')
-          return latest
+          if (!parsed.size && !parsed.quality) return latest
+          // Apply only to this plan, after rechecking identity. Never mutate the saved defaults.
+          const mediaConfig = { ...latest.mediaConfig }
+          if (parsed.size) {
+            mediaConfig.size = parsed.size
+            delete mediaConfig.aspectRatio
+          }
+          if (parsed.quality) mediaConfig.quality = parsed.quality
+          return { ...latest, mediaConfig }
         }
         const out = await executeImageBatch(
           ctx,

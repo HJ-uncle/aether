@@ -95,7 +95,7 @@ import type { LibraryPage } from '../materials/MaterialLibrary'
 import type { MaterialScope } from '../materials/material-store'
 import type { SessionTaskRestartPresentation } from '../sessions/task-restart'
 import type { MutableRefObject } from 'react'
-import { visibleQueueEntries } from '../conversation/next-turn-queue'
+import { followupSelectionLimitation, visibleQueueEntries } from '../conversation/next-turn-queue'
 import { INITIAL_PROMPT_HISTORY_NAV, recordPromptHistory, stepPromptHistory, type PromptHistoryNavState } from './prompt-history'
 import { composePromptWithQuotes, quotePreviewLine } from '../conversation/shared/SelectionQuoteBar'
 import './composer-quote-strip.css'
@@ -675,6 +675,8 @@ function ComposerView({
   const directMediaMode = directSlot !== null
   const mediaDraft = draftState.mediaTurnDraft
   const mediaSelections = restoreMediaTurnDelegates(controller.mediaDelegates, mediaDraft)
+  const imageContext = useMemo(() => ({ source: controller.draftSource, imageDelegates: settings.imageDelegates, selection: mediaSelections?.image }),
+    [controller.draftSource, settings.imageDelegates, mediaSelections?.image])
   const mediaModels = selectedMediaTurnModels(catalog, selectedPrimary,
     queueIntent ? controller.nextQueueImageModelChoice : controller.explicitImageModelId, mediaSelections)
   const hasMediaModels = Object.keys(mediaModels).length > 0
@@ -690,9 +692,11 @@ function ComposerView({
     return () => { current = false }
   }, [controller.ready, hasMediaModels, Boolean(mediaDraft), materialSource, Boolean(mediaModels.image)])
   const mediaSupported = controller.ready && mediaCapability?.epoch === materialSource && mediaCapability.supported
-  const mediaLimitation = mediaDraft && immediateIntent ? t('composer.media.paramsOnlyNewTurn') : ''
+  const nextTurnOnly = !taskActive ? '' : mediaDraft ? t('composer.media.paramsOnlyNewTurn')
+    : followupSelectionLimitation(controller.currentRun, controller.activeTask?.agentId, mediaSelections)
+  const mediaLimitation = immediateIntent ? nextTurnOnly : ''
   const mediaIssue = mediaLimitation || (directMediaMode ? mediaTurnDraftIssue(mediaDraft, mediaModels, true) : mediaDraft ?
-    (!mediaSupported ? MEDIA_TURN_UNAVAILABLE : mediaTurnDraftIssue(mediaDraft, mediaModels)) : '')
+    (mediaTurnDraftIssue(mediaDraft, mediaModels) || (!mediaSupported ? MEDIA_TURN_UNAVAILABLE : '')) : '')
   const directDraftIssue = directMediaMode ? [
     draftState.mentions.length ? t('composer.media.directNoMentions') : '',
     hasPendingUploads || draftAttachments(controller.attachments, controller.sources, draftState.mentions, imageEditBase).length
@@ -979,7 +983,7 @@ function ComposerView({
     }
     if (canInvertDelivery) {
       if (effectiveImmediate) {
-        const limitation = mediaLimitation || toolkitLimitation ||
+        const limitation = nextTurnOnly || toolkitLimitation ||
           rootFollowupLimitation(mentionsRef.current, referencedAttachments, resourceChangePending, rootFollowup.attachmentsSupported) ||
           (!rootAccepting ? t('composer.status.cannotFollowupQueueInstead') : '')
         if (limitation) { toast.info(limitation); return }
@@ -1735,6 +1739,7 @@ function ComposerView({
               <ModelPicker
                 active={true}
                 scopeKey={controller.mediaScopeKey}
+                imageContext={imageContext}
                 ariaLabel={t('composer.input.modelAria')}
                 thinkingPanel={!imageMode && !directMediaMode && !immediateIntent ? (() => {
                   const targetModelId = (queueIntent ? controller.nextQueueModelId : controller.modelId) || controller.defaultModelId
@@ -1759,7 +1764,7 @@ function ComposerView({
                   controller.loading ||
                   (!queueIntent && ['running', 'waiting'].includes(controller.activeTask?.status ?? ''))
                 }
-                disabledReason={immediateIntent ? t('composer.input.followupModelNote') : undefined}
+                disabledReason={immediateIntent ? t('conversation.imageDelegation.nextTurn') : undefined}
                 onManage={() => openAppSettings('models')}
               />
               {showDeliverySelector ? (

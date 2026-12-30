@@ -6,6 +6,7 @@ import { AttachmentUploadQueue, type PendingUpload } from './attachment-upload-q
 import { SESSION_IMPORTED_EVENT } from './session-portability'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useApp } from '@renderer/core/app-context'
+import { requestSessionRefresh } from '@renderer/core/workbench/preview-request'
 import { toast } from '@renderer/core/toast'
 import { t } from '@renderer/core/i18n'
 import { parseGeneratedSessionTitle, sessionTaskTitle, SESSION_TITLE_SYSTEM_PROMPT, sessionTitlePrompt } from './task-title'
@@ -20,10 +21,13 @@ import { displayHistoryAttachments } from '@renderer/core/engine/chat-attachment
 import { extractText, type EngineHistoryRow } from '@renderer/core/engine/chat-history'
 import type { ArchivePageAction } from '@renderer/core/engine/archive-pages'
 import { getModelState, refreshModels, useModels } from '@renderer/core/engine/model-store'
-import { INVALID_IMAGE_EDIT_BASE, directMediaSlotOf, imageFeatureUnavailable, isImageReferenceMime, requireImageEditBaseRoute, sameImageEditBase, type ImageEditBase, type ImageEngineFeature, type ImageRequestRequirement } from '@shared/model-kind'
+import { INVALID_IMAGE_EDIT_BASE, directMediaSlotOf, isImageReferenceMime, requireImageEditBaseRoute, sameImageEditBase, type ImageEditBase, type ImageRequestRequirement } from '@shared/model-kind'
 import {
   MEDIA_DELEGATE_ENGINE_FEATURE,
   UnavailableMediaDelegateError,
+  chatImageCandidate,
+  chatImageRoute,
+  imageDelegationHint,
   composerMediaScopeKey,
   composerMediaSelectionOf,
   resolveAudioTranscriptionDelegate,
@@ -34,11 +38,7 @@ import {
 } from '@renderer/core/engine/image-delegate'
 import {
   ImageHostCapabilityError,
-  canOfferAudioMusicDelegation,
-  canOfferAudioTranscriptionDelegation,
-  canOfferAudioTtsDelegation,
-  canOfferImageDelegation,
-  canOfferVideoDelegation,
+  probeMediaCapabilities,
   requireImageFeature,
   requireMediaTurnOverrides
 } from '@renderer/core/engine/model-settings-request'
@@ -523,7 +523,14 @@ export function useSessionController(options?: SessionControllerOptions) {
   const rememberedModelId = requestModelId || resolvedModelId
   const followsEngineDefault = Boolean(useDefaultModelSelection ? !defaultModelSelection?.clientDefault :
     sessionModelReady && chat.sessionModel?.runId && !modelId)
-  const agentId = activeTask ? activeTask.agentId ?? '' : state.homeAgentId
+  // The label can reflect a known engine binding, but must never become a user choice on send.
+  const agentChoice = activeTask ? activeTask.agentId : state.homeAgentId
+  const sessionRun = useMemo(() => sessionModelReady
+    ? rootFollowupRun(chat.messages, activeId, chat.sessionModel?.runId) : undefined,
+    [sessionModelReady, chat.messages, activeId, chat.sessionModel?.runId])
+  const inheritedAgentId = sessionRun?.boundAgentId === undefined ? sessionRun?.requestConfig?.agentId : sessionRun.boundAgentId
+  const agentId = sessionRun?.boundAgentId !== undefined && (sessionRun.status === 'running' || sessionRun.status === 'waiting')
+    ? sessionRun.boundAgentId ?? '' : agentChoice ?? inheritedAgentId ?? ''
   const agentIdentity = useSessionAgentIdentity(agentId, engineReady)
   const defaultModelId = followsEngineDefault ? '' : canonicalModelId(settings.lastModelId || agentIdentity.model)
   const nextQueueImageModelChoice = nextModelForView ?
@@ -595,7 +602,7 @@ export function useSessionController(options?: SessionControllerOptions) {
     if (!isCurrentMediaScope() || activeId && pendingStart.current?.id === activeId) return
     mediaModelRevision.current++
     const draft = getSessionDraft(source, activeId).mediaTurnDraft
-    updateSessionMediaTurnDraft(source, activeId, retainMediaTurnSlot(draft, MEDIA_TURN_DELEGATES[slot],
+    if (slot !== 'image') updateSessionMediaTurnDraft(source, activeId, retainMediaTurnSlot(draft, MEDIA_TURN_DELEGATES[slot],
       selection.kind === 'explicit' ? selection.connectionId : undefined))
     updateMediaSelections(previous => {
       const nextEntry: ComposerMediaSelections = { ...previous.get(currentMediaScopeKey) }
@@ -945,6 +952,13 @@ export function useSessionController(options?: SessionControllerOptions) {
     }
   }, [engineReady, epoch, source, updateTask])
 
+  function requireBaseRoute(options: SendOptions): void {
+    if (options.imageDelegation && !options.imageGenerationModelRef) {
+      throw new ImageHostCapabilityError(imageDelegationHint(options.imageDelegation))
+    }
+    requireImageEditBaseRoute(options.requiredModelKind, options.imageGenerationModelRef)
+  }
+
   const optionsFor = useCallback(
     async (task: SessionTask, { queueModel, requiredModelKind, requiredImageHostModel, activeRun = false, mediaTurnOverrides, directMedia, mediaTurnDraft }: {
       queueModel?: string; activeRun?: boolean; mediaTurnOverrides?: MediaTurnOverrides
@@ -990,9 +1004,8 @@ export function useSessionController(options?: SessionControllerOptions) {
       const isDirectMediaMainModel = Boolean(frozenDirect)
       if (mediaTurnOverrides && !frozenDirect) {
         const imageChoice = queueModel !== undefined ? requiredModelKind === 'image' && queueModel : explicitImageModelId
-        const imageDelegateSel = composerMediaSelectionOf(taskMediaSelections, 'image')
-        const imageDelegateChoice = imageDelegateSel.kind === 'explicit' ? imageDelegateSel.connectionId : undefined
-        if (mediaTurnOverrides.image && imageChoice !== mediaTurnOverrides.image.connectionId && imageDelegateChoice !== mediaTurnOverrides.image.connectionId) {
+        if (mediaTurnOverrides.image && !isImageMainModel) throw new Error(t('conversation.imageDelegation.directParams'))
+        if (mediaTurnOverrides.image && imageChoice !== mediaTurnOverrides.image.connectionId) {
           throw new Error(MEDIA_TURN_CONNECTION_CHANGED)
         }
         await requireMediaTurnOverrides(epoch)
@@ -1019,42 +1032,28 @@ export function useSessionController(options?: SessionControllerOptions) {
               isDirectMediaMainModel,
               canCallTools
             })
-      const imageCandidate = resolveSlotCandidate('image')
+      const imageCandidate = activeRun || isImageMainModel || isDirectMediaMainModel ? undefined
+        : chatImageCandidate(composerMediaSelectionOf(taskMediaSelections, 'image'), mediaSettings, source, catalog, canCallTools)
       const videoCandidate = resolveSlotCandidate('video')
       const ttsCandidate = resolveSlotCandidate('audio-tts')
       const musicCandidate = resolveSlotCandidate('audio-music')
-      const checkMediaCandidate = async (
-        slot: ComposerMediaDelegateSlot,
-        candidate: ReturnType<typeof resolveSlotCandidate>,
-        canOffer: (sourceEpoch: number) => Promise<boolean>
-      ): Promise<EngineModel | undefined> => {
-        if (candidate.mode === 'explicit') {
-          const feature: ImageEngineFeature = MEDIA_DELEGATE_ENGINE_FEATURE[slot]
-          try {
-            await requireImageFeature(feature, epoch)
-          } catch (cause) {
-            if (cause instanceof ImageHostCapabilityError) {
-              const isUnsupported = cause.message === imageFeatureUnavailable[feature]
-              throw new UnavailableMediaDelegateError(slot, 'engine-unsupported', isUnsupported ? undefined : cause.message)
-            }
-            throw cause
-          }
-          return candidate.model
-        }
-        if (candidate.mode === 'default' && candidate.model) {
-          return (await canOffer(epoch)) ? candidate.model : undefined
-        }
+      const needsProbe = imageCandidate && 'model' in imageCandidate || sttCandidate ||
+        [videoCandidate, ttsCandidate, musicCandidate].some(candidate => 'model' in candidate && candidate.model)
+      const features = needsProbe ? await probeMediaCapabilities(epoch) : undefined
+      const image = chatImageRoute(imageCandidate, features)
+      const resolveOther = (slot: ComposerMediaDelegateSlot, candidate: ReturnType<typeof resolveSlotCandidate>): EngineModel | undefined => {
+        if (!('model' in candidate) || !candidate.model) return undefined
+        if (features?.has(MEDIA_DELEGATE_ENGINE_FEATURE[slot])) return candidate.model
+        if (candidate.mode === 'explicit') throw new UnavailableMediaDelegateError(slot, 'engine-unsupported',
+          features ? undefined : t('core.modelSettings.mediaCapConfirmFailed'))
         return undefined
       }
-      const [delegate, videoDelegate, ttsDelegate, sttDelegate, musicDelegate] = await Promise.all([
-        checkMediaCandidate('image', imageCandidate, canOfferImageDelegation),
-        checkMediaCandidate('video', videoCandidate, canOfferVideoDelegation),
-        checkMediaCandidate('audio-tts', ttsCandidate, canOfferAudioTtsDelegation),
-        sttCandidate ? canOfferAudioTranscriptionDelegation(epoch).then(ok => ok ? sttCandidate : undefined) : Promise.resolve(undefined),
-        checkMediaCandidate('audio-music', musicCandidate, canOfferAudioMusicDelegation)
-      ])
+      const videoDelegate = resolveOther('video', videoCandidate)
+      const ttsDelegate = resolveOther('audio-tts', ttsCandidate)
+      const musicDelegate = resolveOther('audio-music', musicCandidate)
+      const sttDelegate = features?.has('delegatedAudioTranscription') ? sttCandidate : undefined
       const routing = {
-        ...(delegate ? { imageGenerationModelRef: delegate.id } : {}),
+        ...image,
         ...(videoDelegate ? { videoGenerationModelRef: videoDelegate.id } : {}),
         ...(ttsDelegate ? { audioTtsModelRef: ttsDelegate.id } : {}),
         ...(sttDelegate ? { audioTranscriptionModelRef: sttDelegate.id } : {}),
@@ -1073,7 +1072,7 @@ export function useSessionController(options?: SessionControllerOptions) {
           thinkingMode: requestedThinkingMode(thinkingForModel(catalog, explicit || inherited, reference.model)),
           subagentModel: settings.subagentModelId || undefined,
           utilityModel: settings.utilityModelId || undefined,
-          agentId: task.agentId ?? '',
+          ...(!activeRun && task.agentId !== undefined ? { agentId: task.agentId } : {}),
           skills: sessionResourceSelection(task.resources, 'skills'),
           mcpServers: sessionResourceSelection(task.resources, 'mcpServers'),
           knowledgeBases: sessionResourceSelection(task.resources, 'knowledgeBases'),
@@ -1121,7 +1120,7 @@ export function useSessionController(options?: SessionControllerOptions) {
     const options = await optionsFor(task, { queueModel: queuedModel?.modelId ?? resolvedModelId, requiredModelKind: queuedModel?.requiredModelKind,
       requiredImageHostModel: queuedModel?.requiredImageHostModel, mediaTurnOverrides, mediaTurnDraft: originalDraft.mediaTurnDraft })
     if (base) {
-      requireImageEditBaseRoute(options.requiredModelKind, options.imageGenerationModelRef)
+      requireBaseRoute(options)
       await requireImageFeature('imageEditBase', epoch)
     }
     assertEngineSource(epoch)
@@ -1165,6 +1164,8 @@ export function useSessionController(options?: SessionControllerOptions) {
     const submission: SessionQueueDraft = {
       draft: queuedDraft(text, sentMentions, draftRevision),
       model: queueModelSelection(options),
+      ...(options.agentId !== undefined ? { agentId: options.agentId } : {}),
+      ...(options.imageDelegation ? { imageDelegation: options.imageDelegation } : {}),
       resources: { skills: resources(options.skills), mcpServers: resources(options.mcpServers), knowledgeBases: resources(options.knowledgeBases),
         toolkits: options.toolkits === undefined ? { kind: 'inherit' } : options.toolkits.length ? { kind: 'override', ids: [...options.toolkits] } : { kind: 'none' } },
       thinking: options.thinkingMode === false ? { kind: 'off' } : options.thinkingMode === true ? { kind: 'on' } : typeof options.thinkingMode === 'string' ? { kind: 'effort', effort: options.thinkingMode } : { kind: 'inherit' },
@@ -1231,7 +1232,7 @@ export function useSessionController(options?: SessionControllerOptions) {
       mediaTurnDraft: entry.mediaTurnDraft
     })
     if (base) {
-      requireImageEditBaseRoute(options.requiredModelKind, options.imageGenerationModelRef)
+      requireBaseRoute(options)
       await requireImageFeature('imageEditBase', epoch)
     }
     assertEngineSource(epoch)
@@ -1259,6 +1260,8 @@ export function useSessionController(options?: SessionControllerOptions) {
     const submission: SessionQueueDraft = {
       draft: queuedDraft(entry.text, sentMentions, Date.now()),
       model: queueModelSelection(options),
+      ...(options.agentId !== undefined ? { agentId: options.agentId } : {}),
+      ...(options.imageDelegation ? { imageDelegation: options.imageDelegation } : {}),
       resources: {
         skills: resources(options.skills),
         mcpServers: resources(options.mcpServers),
@@ -1407,7 +1410,7 @@ export function useSessionController(options?: SessionControllerOptions) {
         if (selectedOptions.directMedia && (mentions.length || sentAttachments.length || base || collaborators?.length))
           throw new ChatRequestRejectedError(t('sessions.runtime.directMediaNoMixed'))
         if (base) {
-          requireImageEditBaseRoute(selectedOptions.requiredModelKind, selectedOptions.imageGenerationModelRef)
+          requireBaseRoute(selectedOptions)
           await requireImageFeature('imageEditBase', epoch)
         }
         assertEngineSource(epoch)
@@ -1849,7 +1852,7 @@ export function useSessionController(options?: SessionControllerOptions) {
     return next
   }, [activeId, messages, source, chat.commandJobs])
   const workspaceRunId = restored && chat.sessionModel?.source === epoch && chat.sessionModel.sessionId === activeId ? chat.sessionModel.runId : undefined
-  const currentRun = useMemo(() => rootFollowupRun(messages, activeId, workspaceRunId), [messages, activeId, workspaceRunId])
+  const currentRun = restored ? sessionRun : undefined
   // Only this latest bound root may answer its original pending request. A
   // stopped root needs an explicit decision; ordinary continuation stays blocked.
   const pending = useMemo(() => currentRun && ['waiting', 'cancelled'].includes(currentRun.status)
@@ -2312,7 +2315,7 @@ export function useSessionController(options?: SessionControllerOptions) {
           audioMusicDelegates: settings.audioMusicDelegates
         }
         const explicitSlots: ComposerMediaDelegateSlot[] = []
-        for (const slot of ['image', 'video', 'audio-tts', 'audio-music'] as const) {
+        for (const slot of ['video', 'audio-tts', 'audio-music'] as const) {
           const candidate = resolveComposerMediaCandidate({
             slot,
             selection: composerMediaSelectionOf(homeMediaSelections, slot),
@@ -2325,18 +2328,11 @@ export function useSessionController(options?: SessionControllerOptions) {
           })
           if (candidate.mode === 'explicit') explicitSlots.push(slot)
         }
-        await Promise.all(explicitSlots.map(async slot => {
-          const feature: ImageEngineFeature = MEDIA_DELEGATE_ENGINE_FEATURE[slot]
-          try {
-            await requireImageFeature(feature, epoch)
-          } catch (cause) {
-            if (cause instanceof ImageHostCapabilityError) {
-              const isUnsupported = cause.message === imageFeatureUnavailable[feature]
-              throw new UnavailableMediaDelegateError(slot, 'engine-unsupported', isUnsupported ? undefined : cause.message)
-            }
-            throw cause
-          }
-        }))
+        const features = explicitSlots.length ? await probeMediaCapabilities(epoch) : undefined
+        for (const slot of explicitSlots) {
+          if (!features?.has(MEDIA_DELEGATE_ENGINE_FEATURE[slot])) throw new UnavailableMediaDelegateError(slot, 'engine-unsupported',
+            features ? undefined : t('core.modelSettings.mediaCapConfirmFailed'))
+        }
       }
       assertEngineSource(epoch)
       const latest = getSessionState(source)
@@ -2368,7 +2364,7 @@ export function useSessionController(options?: SessionControllerOptions) {
         modelId: initialModel,
         attachments: fromHome ? current.homeAttachments : [],
         sources: fromHome ? current.homeSources : [],
-        agentId: fromHome ? current.homeAgentId || undefined : undefined,
+        ...(fromHome && current.homeAgentId !== undefined ? { agentId: current.homeAgentId } : {}),
         mentions,
         resources: fromHome ? current.homeResources : { skills: [], mcpServers: [], knowledgeBases: [], toolkits: [] },
         archived: false
@@ -2402,7 +2398,7 @@ export function useSessionController(options?: SessionControllerOptions) {
         ...previous,
         tasks: [task, ...previous.tasks],
         activeTaskId: id,
-        ...(fromHome ? { homeDraft: '', homeAttachments: [], homeSources: [], homeSessionId: null, homeAgentId: '', homeMentions: [],
+        ...(fromHome ? { homeDraft: '', homeAttachments: [], homeSources: [], homeSessionId: null, homeAgentId: undefined, homeMentions: [],
           homeResources: { skills: [], mcpServers: [], knowledgeBases: [], toolkits: [] }, homeMediaTurnDraft: undefined, homeImageModelChoice: undefined, homeDirectMediaChoice: undefined } : {})
       }))
       onTaskCreatedRef.current?.(id)
@@ -2459,6 +2455,7 @@ export function useSessionController(options?: SessionControllerOptions) {
       if (workspaceRebindRef.current !== operation || epoch !== getEngineSource() || source !== getEngineStorageKey()) throw new Error(t('sessions.runtime.sessionOrEngineChangedRecheck'))
       if (isRemoteEngine() && !binding.epoch) throw new Error(t('sessions.runtime.missingBindingVersion'))
       invalidateSessionFileTarget(id)
+      requestSessionRefresh(epoch, id)
       sessionViewCache.invalidate(epoch, source, id)
       const nextWorkspacePath = root === null ? null : binding.root
       const mediaTurnDraft = mediaDraftForWorkspace(id, task.workspacePath, nextWorkspacePath)
@@ -2777,6 +2774,7 @@ export function useSessionController(options?: SessionControllerOptions) {
         forgetConversationViewCache(id)
         forgetSubagentPanelMemory(id)
         invalidateSessionFileTarget(id)
+        requestSessionRefresh(epoch, id)
         removeSessionMeta(id)
         removePendingSession(id)
         if (wasActive) setError(null)
@@ -2837,7 +2835,7 @@ export function useSessionController(options?: SessionControllerOptions) {
         ...previous,
         activeTaskId: null,
         // Inherit the active session's agent when starting a new task from a conversation.
-        ...(currentTask ? { homeAgentId: currentTask.agentId ?? '' } : {})
+        ...(currentTask ? { homeAgentId: currentTask.agentId } : {})
       }
     })
   }, [activeId, detachView, source])
@@ -2966,11 +2964,13 @@ export function useSessionController(options?: SessionControllerOptions) {
   const setAgent = useCallback(
     (agentId: string): boolean => {
       if (agentLocked || (activeId && pendingStart.current?.source === source && pendingStart.current.id === activeId)) return false
-      if (activeId) updateTask(activeId, { agentId: agentId || '' })
+      if (typeof agentId !== 'string' || agentId !== agentId.trim() || !isCurrentMediaScope()) return false
+      mediaModelRevision.current++
+      if (activeId) updateTask(activeId, { agentId })
       else updateSessionState(source, (previous) => ({ ...previous, homeAgentId: agentId }))
       return true
     },
-    [activeId, agentLocked, source, updateTask]
+    [activeId, agentLocked, isCurrentMediaScope, source, updateTask]
   )
   const resources = activeTask ? activeTask.resources ?? { skills: [], mcpServers: [], knowledgeBases: [] } : state.homeResources
   const setResource = useCallback((kind: 'skill' | 'mcp' | 'kb' | 'toolkit', id: string): boolean => {
@@ -4549,7 +4549,13 @@ export function useSessionController(options?: SessionControllerOptions) {
     [activeId, chat.loadArchive]
   )
   const loadDisplayTurn = useCallback(
-    (userMessageId?: string, options?: DisplayReadOptions) => activeId ? chat.loadDisplayTurn(activeId, userMessageId, options) : Promise.resolve(false),
+    async (userMessageId?: string, options?: DisplayReadOptions) => activeId ? await chat.loadDisplayTurn(activeId, userMessageId, options) === true : false,
+    [activeId, chat.loadDisplayTurn]
+  )
+  const loadViewportTurn = useCallback(
+    (userMessageId: string, background = false) => activeId
+      ? chat.loadDisplayTurn(activeId, userMessageId, { background, processPage: 'viewport' })
+      : Promise.resolve(null),
     [activeId, chat.loadDisplayTurn]
   )
   const clearError = useCallback(() => setError(null), [])
@@ -4696,6 +4702,7 @@ export function useSessionController(options?: SessionControllerOptions) {
     displayHistoryError: restored ? chat.displayHistoryError : null,
     displayHistoryCompleteness: restored ? chat.displayHistoryCompleteness : null,
     loadDisplayTurn,
+    loadViewportTurn,
     retainDisplayViewport: chat.retainDisplayViewport,
     pendingUploads,
     retryUpload: (id: string) => { if (pendingUploads.some(item => item.id === id)) void uploads.retry(id, runUpload) },

@@ -316,34 +316,56 @@ export function matchForkChildrenForMessage(
   })
 }
 
-/** Find the index of the inherited anchor reply inside a forked session (where the fork divider belongs). */
+type ForkMessage = Pick<ChatMessage, 'id' | 'role' | 'conversationId' | 'runId' | 'run' | 'historyTextRows' | 'deferredContent' | 'syntheticDisplayTurn'> &
+  Partial<Pick<ChatMessage, 'createdAt'>>
+
+/** Unlike navigation, the divider must never fall back to a user row or a nearby turn. */
 export function findForkOriginAnchorIndex(
-  messages: readonly Pick<ChatMessage, 'id' | 'role' | 'conversationId' | 'runId' | 'run'>[],
-  origin: SessionTaskForkOrigin | undefined
+  messages: readonly ForkMessage[],
+  origin: SessionTaskForkOrigin | undefined,
+  history?: {
+    completeFromStart: boolean
+    turns: readonly { userMessageId: string }[] | null
+    loadedTurnIds: readonly string[]
+  }
 ): number {
   if (!origin) return -1
-  const byAnchor = findMessageIndexForReveal(messages, {
-    assistantMessageId: origin.mappedAssistantMessageId,
-    runId: origin.mappedRunId,
-    turnId: origin.mappedTurnId
-  })
-  if (byAnchor >= 0) return byAnchor
-  // Deterministic turn-count boundary fallback when exact anchor IDs are unavailable.
-  if (typeof origin.inheritedTurnCount === 'number' && origin.inheritedTurnCount > 0) {
-    let seenUsers = 0
-    let lastAssistantBeforeBoundary = -1
-    for (let i = 0; i < messages.length; i++) {
-      const msg = messages[i]
-      if (msg.role === 'user') {
-        seenUsers += 1
-        if (seenUsers > origin.inheritedTurnCount) break
-      } else if (msg.role === 'assistant' && seenUsers > 0 && seenUsers <= origin.inheritedTurnCount) {
-        lastAssistantBeforeBoundary = i
-      }
+  const assistantId = nonEmpty(origin.mappedAssistantMessageId)
+  const runId = nonEmpty(origin.mappedRunId)
+  const turnId = nonEmpty(origin.mappedTurnId)
+  if (assistantId || runId || turnId) {
+    // Replay may collapse several physical rows into one segment. Prefer the
+    // actual row over run metadata shared by several segments of the reply.
+    if (assistantId) {
+      const row = messages.findIndex(msg => msg.role === 'assistant' && (msg.id === assistantId ||
+        msg.historyTextRows?.some(item => item.id === assistantId) || msg.deferredContent?.messageIds.includes(assistantId)))
+      if (row >= 0) return row
     }
-    if (lastAssistantBeforeBoundary >= 0) return lastAssistantBeforeBoundary
+    const index = findMessageIndexForReveal(messages, { assistantMessageId: assistantId, runId, turnId })
+    return messages[index]?.role === 'assistant' ? index : -1
   }
-  return -1
+
+  // Legacy forks only: the engine counted physical user rows from the start,
+  // not the currently materialized window. Never count across a missing page.
+  const count = origin.inheritedTurnCount
+  if (!count || !Number.isSafeInteger(count) || count < 1 || history?.completeFromStart === false) return -1
+  if (history?.turns) {
+    const loaded = new Set(history.loadedTurnIds)
+    for (const turn of history.turns.slice(0, count)) {
+      if (!loaded.has(turn.userMessageId)) return -1
+    }
+  }
+  let users = 0, anchor = -1
+  for (const [index, msg] of messages.entries()) {
+    if (msg.role === 'user' && users === count) break
+    // A removed inherited turn or a stale count must not absorb a new reply.
+    if (origin.forkedAt > 0 && msg.createdAt && msg.createdAt > origin.forkedAt) break
+    if (msg.role === 'user') {
+      if (msg.syntheticDisplayTurn) return -1
+      users++
+    } else if (users === count) anchor = index
+  }
+  return anchor
 }
 
 /** Resolve a message index in a transcript by exact messageId -> assistantMessageId -> runId -> turnId. */

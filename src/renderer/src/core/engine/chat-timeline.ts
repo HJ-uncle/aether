@@ -235,6 +235,10 @@ export function mergeContinuationAssistantSegments(messages: ChatMessage[], targ
   const merged: ChatMessage = {
     ...previous,
     ...current,
+    // 退避提示只属于被接替的那次请求；新 attempt（如换模型续跑）
+    // 不会补发清零帧，不能把旧段的「正在重试」带进合并后的回答。
+    capacityRetry: current.capacityRetry,
+    capacityRetryMax: current.capacityRetryMax,
     id: target.messageId,
     runId: target.runId,
     attemptId: target.attemptId,

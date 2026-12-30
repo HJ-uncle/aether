@@ -3,6 +3,7 @@
 import { _electron as electron, expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test'
 import { createServer, type ServerResponse } from 'node:http'
 import { createHash } from 'node:crypto'
+import { setTimeout as delay } from 'node:timers/promises'
 import { deflateSync } from 'node:zlib'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -42,6 +43,7 @@ const jobReads: string[] = []
 let waitForAudioBytes: Promise<void> | undefined, waitForAudioJob: Promise<void> | undefined
 const temporarilyUnavailable = new Set<string>()
 const temporarilyUnavailableThumbnails = new Set<string>()
+const thumbnailGates = new Map<string, () => Promise<void>>()
 const mediaRetryGates = new Map<string, Promise<void>>()
 const streamedMedia = new Map<string, { bytes: Buffer; mimeType: string; ready: Promise<void>; requested: boolean; rangeRequested: boolean }>()
 const thumbnailCache = new Map<string, { bytes: Buffer; mimeType: string; width: number; height: number; thumbWidth: number; thumbHeight: number }>()
@@ -168,6 +170,9 @@ const server = createServer((request, response) => { void (async () => {
     const assetId = url.searchParams.get('assetId') ?? '', asset = assets.get(assetId)
     if (!asset || id !== sessionId || url.searchParams.get('runId') !== (canvasAssetOwners.get(assetId) ?? run.runId)) throw new Error('Foreign or unknown result thumbnail')
     thumbnailReads.push(assetId)
+    const gate = thumbnailGates.get(assetId)
+    if (gate) await gate()
+    if (response.destroyed) return
     if (temporarilyUnavailableThumbnails.has(assetId)) {
       response.writeHead(503).end(JSON.stringify({ code: 50300, message: '测试：缩略图暂时无法读取', data: null }))
       return
@@ -393,7 +398,7 @@ async function launchDesktop(): Promise<void> {
     const window = BrowserWindow.getAllWindows()[0]; window.setContentSize(1440, 1000); window.show(); window.focus()
     session.defaultSession.on('will-download', (_event, item) => item.setSavePath(`${downloads}/${item.getFilename()}`))
   }, downloadDirectory)
-  await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+  await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
 }
 
 function wavClip(frequency = 440): Buffer {
@@ -1913,6 +1918,199 @@ test.describe.serial('Work 最终交付附件列表', () => {
       result = before
       for (const item of batch) assets.delete(item.assetId)
     }
+  })
+
+  test.describe('图片占位', () => {
+    let savedResult: FinalResult, savedRun: RootRun, images: FinalResultItem[]
+    let probe: Awaited<ReturnType<Page['addInitScript']>>
+    const releases: Array<() => void> = []
+    const main = (): Locator => deliveries().locator('figure[data-final-result-kind="image"] .work-generated-image__open')
+    const loops = (node: Locator) => node.evaluate(el => el.getAnimations({ subtree: true }).flatMap(a =>
+      a instanceof CSSAnimation && a.playState === 'running' && a.effect?.getTiming().iterations === Infinity &&
+      a.effect.getComputedTiming().progress !== null ? [a.animationName] : []))
+    const hold = (id: string, original = false): (() => void) => {
+      const { promise, resolve } = Promise.withResolvers<void>()
+      if (original) mediaRetryGates.set(id, promise)
+      else thumbnailGates.set(id, () => promise)
+      releases.push(resolve)
+      return resolve
+    }
+    test.beforeEach(async () => {
+      savedResult = result
+      savedRun = { ...run, startedAt: run.startedAt, imageBatch: run.imageBatch }
+      await closeWorkspace()
+      images = await Promise.all(['landscape', 'portrait'].map(async (id, i) => {
+        const { width, height } = await buildFixtureThumbnail(id, assets.get(id)!)
+        return { ...savedResult.items.find(item => item.id === id)!, width, height,
+          imageFrame: { index: i + 1, prompt: `晨光分镜 ${i + 1}`, inputAssetIds: [], durationMs: 2000 } }
+      }))
+      result = { ...savedResult, presentation: 'generated-image', items: [images[0]] }
+      await page.emulateMedia({ reducedMotion: 'no-preference', forcedColors: 'none' })
+      // Observe the real main image from first paint, including brief intermediate states between assertions.
+      probe = await page.addInitScript(() => {
+        const selector = '.work-generated-image__open [data-placeholder]'
+        document.addEventListener('animationstart', event => {
+          if (event.target instanceof Element && event.target.closest(selector) && event.animationName.startsWith('image-wait-'))
+            performance.mark('image-loop-start')
+        }, true)
+        new MutationObserver(() => {
+          const kind = document.querySelector<HTMLElement>(selector)?.dataset.placeholder
+          if (kind && !performance.getEntriesByName(kind).length) performance.mark(kind)
+        }).observe(document, { subtree: true, childList: true, attributeFilter: ['data-placeholder'] })
+      })
+    })
+    test.afterEach(async () => {
+      for (const release of releases.splice(0)) release()
+      thumbnailGates.clear(); mediaRetryGates.delete('landscape'); temporarilyUnavailableThumbnails.delete('landscape')
+      liveMediaHistory = false
+      for (const stream of openStreams) stream.end()
+      result = savedResult; Object.assign(run, savedRun)
+      await probe.dispose()
+      await page.emulateMedia({ reducedMotion: null, forcedColors: null })
+      await page.reload()
+    })
+
+    test('01 晨光：慢缩略图离屏和减弱动态时静止，深浅主题、失败重试与渐进原图均原位', async ({}, info) => {
+      const fail = hold('landscape'), original = hold('landscape', true)
+      const start = thumbnailReads.length, originals = reads.length
+      temporarilyUnavailableThumbnails.add('landscape')
+      result.text = Array.from({ length: 48 }, (_, i) => `分镜说明 ${i + 1}：清晨的光线穿过山谷。`).join('\n\n')
+      await page.reload()
+      const image = main(), dawn = image.locator('[data-placeholder="dawn"]')
+      await image.scrollIntoViewIfNeeded()
+      await expect.poll(() => thumbnailReads.slice(start)).toContain('landscape')
+      await expect(dawn).toBeInViewport()
+      await expect.poll(() => loops(dawn)).toContain('image-wait-breathe')
+      const minimum = delay(3000)
+      await image.screenshot({ path: info.outputPath('01-dawn.png') })
+      const sky = await dawn.evaluate(el => getComputedStyle(el).backgroundImage)
+      expect(sky).toContain('linear-gradient')
+      await page.getByRole('button', { name: '切换到深色主题' }).click()
+      try {
+        await expect(page.locator('html')).toHaveAttribute('data-appearance', 'dark')
+        await expect(dawn).not.toHaveCSS('background-image', sky)
+        await image.screenshot({ path: info.outputPath('01-dawn-dark.png') })
+        await page.emulateMedia({ reducedMotion: 'reduce' })
+        await expect(dawn).toHaveAttribute('data-in-view', '')
+        await expect.poll(() => loops(dawn)).toEqual([])
+      } finally {
+        await page.getByRole('button', { name: '切换到浅色主题' }).click()
+        await page.emulateMedia({ reducedMotion: 'no-preference' })
+      }
+      await expect(dawn).toHaveCSS('background-image', sky)
+      await expect.poll(() => loops(dawn)).toContain('image-wait-breathe')
+      const scroller = page.locator('.work-conversation__scroll')
+      await scroller.hover()
+      // Focus keeps the real thumbnail lease alive, so clipping alone must stop its loop.
+      await image.focus()
+      await page.mouse.wheel(0, -await scroller.evaluate(el => el.clientHeight + 40))
+      await expect(dawn).not.toBeInViewport()
+      await expect(dawn).toBeAttached()
+      await expect(dawn).not.toHaveAttribute('data-in-view')
+      await expect.poll(() => loops(dawn)).toEqual([])
+      await page.getByRole('button', { name: '回到最新', exact: true }).click()
+      await expect.poll(() => loops(dawn)).toContain('image-wait-breathe')
+      await minimum
+      const box = (await image.boundingBox())!
+      expect(box.width / box.height).toBeCloseTo(16 / 9, 2)
+      expect(await dawn.boundingBox()).toEqual(box)
+      expect(reads.slice(originals)).not.toContain('landscape')
+      fail()
+      const retry = image.getByRole('button', { name: '重新加载图片' })
+      await expect(retry).toBeVisible()
+      await expect(image.locator('[data-placeholder]')).toHaveCount(0)
+      expect(await image.boundingBox()).toEqual(box)
+      temporarilyUnavailableThumbnails.delete('landscape')
+      const succeed = hold('landscape')
+      await retry.click()
+      await expect(dawn).toBeVisible()
+      expect(await dawn.boundingBox()).toEqual(box)
+      succeed()
+      const pixels = image.locator('img')
+      await expect(pixels).toHaveAttribute('data-image-quality', 'thumbnail')
+      await expect(pixels).toHaveJSProperty('naturalWidth', 512)
+      await expect(image.locator('[data-placeholder]')).toHaveCount(0)
+      await expect.poll(() => reads.slice(originals)).toContain('landscape')
+      const thumbnail = await pixels.elementHandle()
+      original()
+      await expect(pixels).toHaveAttribute('data-image-quality', 'original')
+      await expect(pixels).toHaveJSProperty('naturalWidth', 640)
+      await expect(pixels).toHaveJSProperty('naturalHeight', 360)
+      expect(await pixels.evaluate((el, previous) => el === previous, thumbnail)).toBe(true)
+      await expect(image.locator('[data-placeholder]')).toHaveCount(0)
+      expect(await image.boundingBox()).toEqual(box)
+    })
+
+    test('01 晨光：约 80ms 的快缩略图不启动循环动画', async () => {
+      thumbnailGates.set('landscape', () => delay(80))
+      await page.reload()
+      await expect(main().locator('img[data-image-quality="original"]')).toHaveJSProperty('naturalWidth', 640)
+      await expect(main().locator('[data-placeholder]')).toHaveCount(0)
+      expect(await page.evaluate(() => performance.getEntriesByName('dawn').length)).toBeGreaterThan(0)
+      expect(await page.evaluate(() => performance.getEntriesByName('image-loop-start').length)).toBe(0)
+    })
+
+    test('06 星轨：仅选中的生成帧播放，排队静止，批量发布不回退到晨光或雾化', async ({}, info) => {
+      const release = hold('portrait')
+      liveMediaHistory = true
+      run.status = 'running'; run.startedAt = now; run.finishedAt = undefined
+      run.imageBatch = { frames: images.map(({ imageFrame }, i) => ({ index: i + 1, prompt: imageFrame!.prompt, state: i ? 'queued' : 'running' })) }
+      result = { ...savedResult, text: '', incremental: 'generated-media', items: [] }
+      await page.reload()
+      await expect.poll(() => openStreams.size).toBeGreaterThan(0)
+      const hero = page.locator('[data-image-batch-layout="hero"]')
+      const stage = hero.locator('.work-image-batch__main'), orbit = stage.locator('[data-placeholder="orbit"]')
+      await expect(stage.getByRole('status', { name: '图片生成进度' })).toHaveText('正在生成第 1 帧 · 已完成 0 / 2')
+      await expect(stage.locator('.work-image-batch__badge')).toHaveText('默认 16:9 占位 · 第 1 / 2 帧')
+      await expect(stage.locator('.work-image-batch__time')).toHaveText(/\d+秒$/)
+      await expect(hero.locator('[data-placeholder]')).toHaveCount(1)
+      await expect.poll(() => loops(orbit)).toContain('image-wait-orbit')
+      await hero.screenshot({ path: info.outputPath('06-orbit.png') })
+      const slot = await stage.boundingBox()
+      const queued = hero.getByRole('button', { name: '查看第 2 帧（等待）' })
+      await queued.click()
+      await expect(queued).toHaveAttribute('aria-pressed', 'true')
+      await expect(hero.locator('[data-placeholder], .work-image-batch__time')).toHaveCount(0)
+      await hero.getByRole('button', { name: '查看第 1 帧（生成中）' }).click()
+      await expect(orbit).toBeVisible()
+
+      let event = 1
+      const send = (payload: { finalResult: FinalResult } | { run: RootRun }): void => {
+        const message = `id: media-live:${++event}\ndata: ${JSON.stringify(payload)}\n\n`
+        for (const stream of openStreams) stream.write(message)
+      }
+      const publish = (index: number): void => {
+        const { frames } = run.imageBatch!
+        frames[index].state = 'succeeded'; frames[index].assetId = images[index].assetId
+        if (frames[index + 1]) frames[index + 1].state = 'running'
+        run.version++
+        result = { ...result, presentation: 'generated-image', items: images.slice(0, index + 1) }
+        send({ finalResult: result }); send({ run })
+      }
+      publish(0)
+      await expect(deliveries().getByRole('status', { name: '图片生成进度' })).toHaveText('正在生成第 2 帧 · 已完成 1 / 2')
+      await expect(main().locator('img')).toHaveJSProperty('naturalWidth', 640)
+      const published = await main().boundingBox()
+      expect(published!.height).toBeCloseTo(slot!.height, 0)
+      expect(published!.width).toBeCloseTo(slot!.width, 0)
+      await expect(deliveries().locator('[data-placeholder="orbit"]')).toHaveCount(0)
+      await deliveries().getByRole('button', { name: '查看第 2 帧（生成中）' }).click()
+      await expect(deliveries().locator('[data-frame-index="2"] [data-placeholder="orbit"]')).toBeVisible()
+      await expect(deliveries().locator('.work-image-batch__badge')).toHaveText('沿用 16:9 比例 · 第 2 / 2 帧')
+      publish(1)
+      await expect(deliveries().locator('figure[data-final-result-item="portrait"]')).toBeVisible()
+      await expect(main()).toHaveAttribute('aria-busy', 'true')
+      liveMediaHistory = false
+      run.status = 'succeeded'; run.finishedAt = Date.now(); run.version++
+      send({ run })
+      await expect(deliveries()).not.toHaveAttribute('data-live-media')
+      await expect(deliveries().locator('[data-placeholder="orbit"]')).toHaveCount(0)
+      release()
+      await expect(main().locator('img')).toHaveJSProperty('naturalHeight', 960)
+      await expect(deliveries().locator('[data-placeholder]')).toHaveCount(0)
+      await expect(deliveries()).toContainText('耗时 2秒')
+      expect(await page.evaluate(() => ['dawn', 'mist'].filter(kind => performance.getEntriesByName(kind).length))).toEqual([])
+    })
   })
 
   test('运行中的图片和音视频直接入视野，上翻时保持阅读位置', async () => {

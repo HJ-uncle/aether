@@ -90,7 +90,7 @@ function pickMissingAnchors(
 }
 
 const HISTORY_CONCURRENCY = 3
-const DISPLAY_RETRY_DELAY_MS = 80
+const DISPLAY_RETRY_DELAYS_MS = [80, 320]
 
 function retryableDisplayCode(code: number): boolean {
   if ([404, 40400, 405, 501, 50101].includes(code)) return false
@@ -117,31 +117,25 @@ function cancelledDisplayRequest(): EngineRequestResult<unknown> {
   return { ok: false, code: 499, message: 'display read cancelled', data: null }
 }
 
-async function waitForDisplayRetry(current: () => boolean): Promise<boolean> {
-  if (!current()) return false
-  await new Promise<void>(resolve => setTimeout(resolve, DISPLAY_RETRY_DELAY_MS))
-  return current()
-}
-
 async function requestDisplayPageWithRetry(
   request: CompleteDisplayHistoryOptions['request'],
   anchor: string | undefined,
   limit: number,
   index: DisplayHistoryPage | undefined,
-  current: () => boolean
+  current: () => boolean,
+  retries = 1
 ): Promise<EngineRequestResult<unknown>> {
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; ; attempt++) {
     if (!current()) return cancelledDisplayRequest()
     try {
       const result = await request(anchor, limit, index)
-      if (result.ok || attempt === 1 || !retryableDisplayCode(result.code)) return result
-      if (!await waitForDisplayRetry(current)) return cancelledDisplayRequest()
+      if (result.ok || attempt === retries || !retryableDisplayCode(result.code)) return result
     } catch (cause) {
-      if (attempt === 1 || !retryableDisplayError(cause)) throw displayRequestError(anchor, limit, cause)
-      if (!await waitForDisplayRetry(current)) return cancelledDisplayRequest()
+      if (attempt === retries || !retryableDisplayError(cause)) throw displayRequestError(anchor, limit, cause)
     }
+    if (!current()) return cancelledDisplayRequest()
+    await new Promise<void>(resolve => setTimeout(resolve, DISPLAY_RETRY_DELAYS_MS[attempt]))
   }
-  throw displayRequestError(anchor, limit)
 }
 
 /** Build a complete opening transcript without publishing intermediate pages.
@@ -179,8 +173,10 @@ export async function loadCompleteDisplayHistory({ sessionId, previous, userMess
       // read; the validator below will only inherit it for the exact epoch we
       // already accepted.
       const knownIndex = cache?.page
+      // Only a targeted window gets the longer retry budget, never a bulk read.
+      const retries = !complete && allowProcessWindows && batch[0] ? DISPLAY_RETRY_DELAYS_MS.length : 1
       const results = batch.length === 1
-        ? [await requestDisplayPageWithRetry(request, batch[0], limit, knownIndex, current)]
+        ? [await requestDisplayPageWithRetry(request, batch[0], limit, knownIndex, current, retries)]
         : await Promise.all(batch.map(anchor => requestDisplayPageWithRetry(request, anchor, limit, knownIndex, current)))
       if (!current()) return null
       let restart = false

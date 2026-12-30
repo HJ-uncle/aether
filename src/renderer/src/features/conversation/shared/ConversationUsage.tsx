@@ -4,7 +4,7 @@ import { useSecondClock } from '@renderer/core/shared-second-clock'
 import { Icon } from '@renderer/ui/icons'
 import { Popover } from '@renderer/ui/Popover'
 import { useHoverDetail } from '@renderer/ui/useHoverDetail'
-import { formatDuration, formatVisibleDuration, formatElapsedDuration, formatVisibleElapsedDuration, formatTimestamp, formatTokens, type UsageDetailBreakdownItem, type UsageDetailRow } from './usage'
+import { formatDuration, formatVisibleDuration, formatElapsedDuration, formatVisibleElapsedDuration, formatTimestamp, formatTokens, type UsageComposition, type UsageDetailBreakdownItem, type UsageDetailRow } from './usage'
 import { overallCacheHitRate, usagePercentage, type OverallCacheHitRate } from './usage-percentage'
 import type { ChatMessage } from '@renderer/core/engine/useChat'
 import { useApp } from '@renderer/core/app-context'
@@ -13,6 +13,7 @@ import './conversation-usage.css'
 
 /** 一轮问答的累计用量（并入最后一条 AI 消息底部的过程行） */
 export type TurnUsageInfo = {
+  composition?: UsageComposition
   tokens: number
   summary: UsageDetailRow[]
   askedAt: number
@@ -167,6 +168,7 @@ function UsageBreakdownRow({ item, total, summary }: { item: DisplayUsageRow; to
 }
 
 export function TurnUsage({
+  composition,
   tokens,
   summary,
   askedAt,
@@ -174,8 +176,9 @@ export function TurnUsage({
   startedAt,
   endedAt,
   model,
-  streaming
-}: TurnUsageInfo): JSX.Element | null {
+  streaming,
+  compact = false
+}: TurnUsageInfo & { compact?: boolean }): JSX.Element | null {
   const t = useT()
   const { settings } = useApp()
   const now = useSecondClock(streaming)
@@ -201,9 +204,14 @@ export function TurnUsage({
     (row.tokens > 0 || row.breakdown?.some(item => item.tokens > 0)))
   if (!hasFooterValue && !hasBreakdownValue) return null
 
+  const meterTip = !compact && composition ? t('conversation.s1.usage.turnComposition', {
+    hit: formatTokens(composition.hit), miss: formatTokens(composition.input - composition.hit),
+    output: formatTokens(tokens - composition.input)
+  }) : undefined
+
   return (
     <Popover
-      className="turn-usage"
+      className={compact ? 'turn-usage turn-usage--compact' : 'turn-usage'}
       label={t('conversation.s1.usage.turnPopoverLabel')}
       // 向上弹：每轮用量贴在消息流末尾，向下弹会盖住即将输入的区域
       placement="up"
@@ -214,20 +222,28 @@ export function TurnUsage({
           type="button"
           className={`turn-usage__trigger${open ? ' is-open' : ''}`}
           aria-label={t('conversation.s1.usage.turnTriggerTooltip')}
+          aria-description={meterTip}
           aria-expanded={open}
           data-tooltip={open ? undefined : t('conversation.s1.usage.turnTriggerTooltip')}
         >
           <Icon name="usage-meter" size={16} />
-          <span className="turn-usage__text">
+          {!compact && <span className="turn-usage__text">
             {hasTotal ? (
               <span className="turn-usage__tokens">
                 <span className="turn-usage__value">{formatTokens(tokens)}</span>
                 <span className="turn-usage__unit">tokens</span>
+                {composition && (
+                  <span className="turn-usage__meter" data-tooltip={open ? undefined : meterTip}>
+                    <span className="turn-usage__input" style={{ width: `${composition.input / tokens * 100}%` }}>
+                      <span className="turn-usage__hit" style={{ width: `${composition.hit / composition.input * 100}%` }} />
+                    </span>
+                  </span>
+                )}
               </span>
             ) : null}
             {duration ? <span className="turn-usage__time" data-tooltip={open ? undefined : t('conversation.s1.usage.taskDuration')}>{duration}</span> : null}
             {!hasFooterValue ? <span>{t('conversation.s1.usage.qaUsage')}</span> : null}
-          </span>
+          </span>}
         </button>
       )}
     >

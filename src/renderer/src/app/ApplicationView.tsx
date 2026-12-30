@@ -14,7 +14,7 @@ import { requestSessionPreview } from '@renderer/core/workbench/preview-request'
 import { registerCommand, registerCommands } from '@renderer/core/platform/commands'
 import { requestOrThrow } from '@renderer/core/engine/client'
 import { DEVELOPER_AGENT_ID } from '@renderer/core/engine/agent-catalogue'
-import { SidebarAgentMenu } from './SidebarAgentMenu'
+import { SidebarAgentMenu, compactAgentLabel } from './SidebarAgentMenu'
 import { Icon } from '@renderer/ui/icons'
 import { ContextMenu, type ContextMenuItem } from '@renderer/ui/ContextMenu'
 import { IconButton, SectionHeading, Spinner } from '@renderer/ui/ui-primitives'
@@ -1445,11 +1445,14 @@ export function ApplicationView({ renderSettings }: {
               <span className="work-sidebar__brand">
                 {controller.agentIdentity.name || (controller.agentIdentity.loading ? t('app.agent.loading') : controller.agentId)}
               </span>
+              <span className="work-sidebar__brand-short" aria-hidden="true">
+                {compactAgentLabel(controller.agentIdentity.name || (controller.agentIdentity.loading ? t('app.agent.loading') : controller.agentId))}
+              </span>
               <Icon name="chevron-down" size={12} className="work-sidebar__brand-chevron" />
             </button>
             {agentMenuOpen && controller.ready && !controller.agentLocked ? (
               <SidebarAgentMenu agentId={controller.agentId} onSelect={id => {
-                if (id !== controller.agentId) controller.setAgent(id)
+                controller.setAgent(id)
                 setAgentMenuOpen(false)
                 agentTriggerRef.current?.focus()
               }} />
@@ -1937,7 +1940,8 @@ export function ApplicationView({ renderSettings }: {
                 selectedId={controller.agentId}
                 locked={controller.agentLocked}
                 onSelect={agent => {
-                  if (controller.setAgent(agent?.id ?? '')) navigate('home')
+                  // Deleting an Agent is not consent to unbind a session. Work has its own menu item.
+                  if (agent && controller.setAgent(agent.id)) navigate('home')
                 }}
               /></div></div>
             ) : view.page === 'skills' ? (

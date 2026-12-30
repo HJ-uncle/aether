@@ -255,7 +255,7 @@ export async function readWorkspaceImageThumbnail(
   const boundInput = { ...input, sessionId: input.sessionId }
   const legacyPreview = snapshot.mode === 'embedded' && isManagedAttachmentPath(input.path)
   try {
-    const { result } = await withBoundAttachment(boundInput, context, assertLive, async (query, binding) => {
+    const { result, binding } = await withBoundAttachment(boundInput, context, assertLive, async (query, binding) => {
       const inline = input.preview === 'inline'
       const response = await fetch(`${baseUrl}${routePath}?${query}${inline ? '&preview=inline' : ''}`, {
         headers: { ...headers, Accept: 'image/webp, image/png, image/jpeg, application/json' },
@@ -289,7 +289,9 @@ export async function readWorkspaceImageThumbnail(
       throw new Error(typeof detail?.message === 'string' && detail.message.trim() ||
         (response.status === 404 ? '图片附件不可用' : `缩略图加载失败（HTTP ${response.status}）`))
     }, { legacyPreview })
-    return result
+    // Reuse the binding already verified on both sides of the read. A preview
+    // must not request another directory listing just to scope its memory cache.
+    return { ...result, workspaceBinding: binding }
   } catch (error) {
     if (legacyPreview && error instanceof WorkspaceImageMissingError && typeof input.localWorkspaceHint === 'string' && isManagedAttachmentPath(input.path)) {
       const target = await localAttachmentTarget(input.localWorkspaceHint, relativeAttachmentPath(input.path), true)

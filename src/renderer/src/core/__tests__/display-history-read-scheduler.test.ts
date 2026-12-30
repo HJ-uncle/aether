@@ -115,6 +115,45 @@ test('reset drops queued recovery and invalidates the active viewport', async ()
   expect(await Promise.all([viewport, recovery])).toEqual([false, false])
 })
 
+test('refresh releases a held viewport immediately and a late page cannot unblock a newer read', async () => {
+  const scheduler = new DisplayHistoryReadScheduler()
+  const stale = deferred(), latest = deferred(), refresh = deferred()
+  const published: string[] = []
+  const old = scheduler.request(async current => {
+    await stale.promise
+    if (current()) published.push('stale')
+    return current()
+  }, true)
+  const foreground = scheduler.request(async () => { await refresh.promise; return true })
+  await expect(old).resolves.toBe(false)
+  const retry = scheduler.request(async current => {
+    published.push('retry')
+    await latest.promise
+    return current()
+  }, true)
+  expect(published).toEqual([])
+  refresh.resolve()
+  await foreground
+  expect(published).toEqual(['retry'])
+  const next = scheduler.request(async () => { published.push('next'); return true }, true)
+  stale.resolve()
+  await new Promise(resolve => setTimeout(resolve, 0))
+  expect(published).toEqual(['retry'])
+  latest.resolve()
+  expect(await Promise.all([retry, next])).toEqual([true, true])
+  expect(published).toEqual(['retry', 'next'])
+})
+
+test('reset does not leave the next viewport waiting for old foreground IPC', async () => {
+  const scheduler = new DisplayHistoryReadScheduler(), gate = deferred()
+  const old = scheduler.request(async current => { await gate.promise; return current() })
+  await Promise.resolve()
+  scheduler.reset()
+  await expect(scheduler.request(async current => current(), true)).resolves.toBe(true)
+  gate.resolve()
+  await expect(old).resolves.toBe(false)
+})
+
 test('explicit navigation wins over an active background read', async () => {
   const scheduler = new DisplayHistoryReadScheduler()
   const background = deferred()

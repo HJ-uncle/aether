@@ -46,20 +46,20 @@ it('forwards backoff without closing the run or replaying tools, then reports ex
   let calls = 0
   f.llm.stream = async function* () {
     if (++calls === 1) { yield tool(); return }
-    for (const capacityRetry of [1, 2, 3] as const) yield { capacityRetry, done: false }
-    throw Object.assign(new Error('capacity_exceeded'), { code: 'CAPACITY_RETRIES_EXHAUSTED' })
+    for (const capacityRetry of [1, 2, 3, 4, 5] as const) yield { capacityRetry, capacityRetryMax: 5, done: false }
+    throw Object.assign(new Error('capacity_exceeded'), { code: 'CAPACITY_RETRIES_EXHAUSTED', retryAttempts: 5, maxRetries: 5 })
   }
-  const progress: number[] = []
+  const progress: unknown[] = []
   await f.run({}, frame => {
     const attempt = decodeStreamChunk(frame)?.capacityRetry
-    if (typeof attempt === 'number') {
+    if (attempt !== undefined) {
       progress.push(attempt)
       expect(f.outcomes).toHaveLength(0)
     }
   })
-  expect(progress).toEqual([1, 2, 3])
+  expect(progress).toEqual([1, 2, 3, 4, 5].map(attempt => ({ attempt, maxAttempts: 5 })))
   expect(f.ctx.tools.execute).toHaveBeenCalledTimes(1)
-  expect(f.outcomes).toMatchObject([{ status: 'failed', error: { code: 'CAPACITY_RETRIES_EXHAUSTED', message: 'capacity_exceeded' } }])
+  expect(f.outcomes).toMatchObject([{ status: 'failed', error: { code: 'CAPACITY_RETRIES_EXHAUSTED', message: 'capacity_exceeded', retryAttempts: 5, maxRetries: 5 } }])
 })
 
 describe('one empty terminal response recovery', () => {

@@ -208,10 +208,17 @@ export async function generateImage(connection: ImageConnection, prompt: string,
   const size = resolveImageSize(connection.mediaConfig)
   const quality = connection.mediaConfig?.quality && connection.mediaConfig.quality !== 'auto' ? connection.mediaConfig.quality : undefined
   const seed = typeof connection.mediaConfig?.seed === 'number' && Number.isInteger(connection.mediaConfig.seed) ? connection.mediaConfig.seed : undefined
-  const extraParams = connection.mediaConfig?.extraParams && typeof connection.mediaConfig.extraParams === 'object' && !Array.isArray(connection.mediaConfig.extraParams)
-    ? connection.mediaConfig.extraParams as Record<string, unknown>
-    : undefined
   const customAspectRatio = !size && connection.mediaConfig?.aspectRatio ? connection.mediaConfig.aspectRatio : undefined
+  // One charge and one original per reserved frame. A legacy extra parameter must not
+  // override that count or undo explicit options when encoded as multipart fields.
+  const rawExtra = connection.mediaConfig?.extraParams
+  const extraParams = rawExtra && typeof rawExtra === 'object' && !Array.isArray(rawExtra)
+    ? Object.fromEntries(Object.entries(rawExtra).filter(([key]) => {
+      const field = key.trim().toLowerCase()
+      return field !== 'n' && field !== 'n[]' && !((size || customAspectRatio) && (field === 'size' || field === 'aspect_ratio'))
+        && !(quality && field === 'quality') && !(seed !== undefined && field === 'seed')
+    }))
+    : undefined
   const timeout = AbortSignal.timeout(5 * 60_000)
   const deadline = signal ? AbortSignal.any([signal, timeout]) : timeout
   try {

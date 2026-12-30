@@ -22,6 +22,21 @@ function identity(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0 && value.length <= 8192
 }
 
+/** Sender identity is enough for a label, never for attaching to a turn. */
+export function childSteerSender(metadata: unknown): string | undefined {
+  if (!record(metadata) || metadata.steer !== true || metadata.steerSource !== 'subagent_send') return undefined
+  const sender = metadata.senderParticipantId
+  return identity(sender) && /^child:[^\s:]+$/.test(sender) ? sender.slice(6) : undefined
+}
+
+export function isCollaborationMessage(message: MessageIdentity): boolean {
+  return message.role === 'user' && Boolean(message.childSenderId || message.collaborationOrigin)
+}
+
+export function isRootAdmission(message: MessageIdentity): boolean {
+  return message.role === 'user' && !message.rootFollowup && !isCollaborationMessage(message)
+}
+
 /** Only the engine's consistent delivery envelope identifies a supplement.
  * Body text, ID prefixes and adjacent messages cannot establish its owner. */
 export function normalizeRootFollowupMessage(row: { id?: string; role?: string; conversationId?: string; metadata?: unknown }): RootFollowupMessage | undefined {
@@ -34,8 +49,7 @@ export function normalizeRootFollowupMessage(row: { id?: string; role?: string; 
       rootUserMessageId !== undefined && (!identity(rootUserMessageId) || rootUserMessageId === row.id) ||
       recipientParticipantId !== undefined && recipientParticipantId !== `root:${rootRunId}`) return undefined
     const human = (steerSource === undefined || steerSource === 'user') && senderParticipantId === undefined
-    const child = steerSource === 'subagent_send' && identity(senderParticipantId) && /^child:[^\s:]+$/.test(senderParticipantId)
-    if (!human && !child) return undefined
+    if (!human && !childSteerSender(metadata)) return undefined
     return { messageId: clientMessageId, rootRunId, turnId, ...(identity(rootUserMessageId) ? { rootUserMessageId } : {}) }
   }
   if (!record(delivery) || delivery.version !== 1 || delivery.source !== 'user-controller' ||
@@ -48,8 +62,8 @@ export function normalizeRootFollowupMessage(row: { id?: string; role?: string; 
 /** The physical transcript stays segmented; only its display owner is shared. */
 export function isRootFollowupFor(message: MessageIdentity, owner: MessageIdentity | undefined): boolean {
   const followup = message.rootFollowup
-  return Boolean(message.role === 'user' && followup && owner?.role === 'user' && !owner.rootFollowup &&
-    !owner.childSenderId && !owner.collaborationOrigin && (!followup.rootUserMessageId || owner.id === followup.rootUserMessageId) &&
+  return Boolean(message.role === 'user' && followup && owner && isRootAdmission(owner) &&
+    (!followup.rootUserMessageId || owner.id === followup.rootUserMessageId) &&
     message.runId === followup.rootRunId && message.conversationId === followup.turnId &&
     owner.runId === followup.rootRunId && owner.conversationId === followup.turnId)
 }

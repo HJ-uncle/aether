@@ -5,6 +5,7 @@ import {
   canDiscoverCatalog,
   catalogFormDefaults,
   initialModelForm,
+  parseChatExtraParams,
   newModelOverrides
 } from '../engine/model-form'
 import type { EngineModel } from '../engine/models'
@@ -115,6 +116,47 @@ describe('model form capability switches stay aligned with saved overrides', () 
       thinking: true,
       toolCalling: true
     })
+  })
+})
+
+describe('chat extra parameters cannot bypass the tool switch', () => {
+  test.each(['tool_choice', 'TOOLCHOICE', 'tools[0].function', 'functions', 'function_call', 'toolConfig', 'parallel_tool_calls'])('rejects %s on edit or import', key => {
+    expect(() => parseChatExtraParams(JSON.stringify({ [key]: 'none' }))).toThrow()
+  })
+
+  test.each([true, undefined])('moves saved none to a durable disabled switch despite prior toggle %s', toolCalling => {
+    const model = stubModel({
+      resolvedCapabilities: { vision: true, thinking: true, toolCalling: false },
+      capabilityOverrides: { toolCalling, extraParams: { tool_choice: 'none', top_p: 0.9 } }
+    })
+    const form = initialModelForm(model)
+    expect(form.toolCalling).toBe(false)
+    expect(parseChatExtraParams(form.chatExtraParams)).toEqual({ top_p: 0.9 })
+    expect(buildChatCapabilityPatch(model, form)).toEqual({ toolCalling: false, extraParams: { top_p: 0.9 } })
+    expect(newModelOverrides(catalogFormDefaults(form, model, new Set()))).toMatchObject({ toolCalling: false, extraParams: { top_p: 0.9 } })
+    expect(model.capabilityOverrides?.extraParams).toHaveProperty('tool_choice', 'none')
+  })
+
+  test.each([{ tool_choice: { type: 'auto', disable_parallel_tool_use: true } },
+    { TOOLCHOICE: { type: 'AUTO', allowed_tools: [] } }])('leaves constrained auto visible for explicit repair: %j', extraParams => {
+    const model = stubModel({ capabilityOverrides: { extraParams } })
+    const form = initialModelForm(model)
+    expect(JSON.parse(form.chatExtraParams)).toEqual(extraParams)
+    expect(() => buildChatCapabilityPatch(model, form)).toThrow()
+  })
+
+  test('migrates mixed-case none even if an auto alias is present', () => {
+    const model = stubModel({ capabilityOverrides: { toolCalling: true, extraParams: { ToolChoice: { type: ' NoNe ' }, FUNCTION_CALL: 'auto' } } })
+    const form = initialModelForm(model)
+    expect(form.toolCalling).toBe(false)
+    expect(buildChatCapabilityPatch(model, form)).toMatchObject({ toolCalling: false, extraParams: null })
+  })
+
+  test.each(['auto', { type: 'AUTO' }])('removes an obsolete auto without changing an explicit false: %j', value => {
+    const model = stubModel({ capabilityOverrides: { toolCalling: false, extraParams: { tool_choice: value } } })
+    const form = initialModelForm(model)
+    expect(form.toolCalling).toBe(false)
+    expect(buildChatCapabilityPatch(model, form)).toMatchObject({ extraParams: null })
   })
 })
 

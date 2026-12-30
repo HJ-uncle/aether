@@ -170,7 +170,7 @@ async function launchDesktopForEngine(sandboxDir: string, engine: LiveEngineNode
     win.show()
   }, xOffset)
 
-  await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 60_000 })
+  await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 60_000 })
   return { engine, app, page, profileDir, errors }
 }
 

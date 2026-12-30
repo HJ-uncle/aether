@@ -128,6 +128,12 @@
   --motion-hover: 90ms;
   --motion-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   --motion-distance: 4px;
+  --image-wait: 150ms;
+  --image-reveal: 170ms;
+  --image-breathe: 3s;
+  --image-orbit: 6s;
+  --image-mist-focus: #fff;
+  --image-mist-shadow: rgb(0 0 0 / 32%);
 
   /* 层级（z-index）：越靠后的用途越"浮"在上层，新浮层一律从这里取值 */
   --z-content: 1; /* 内容里需要抬起的自绘元素 */
@@ -277,6 +283,8 @@
   --agent-identity-fg: #fff;
   /* 缓存复用使用柔和绿色，与输出的鲜绿色区分。 */
   --usage-cache: #86caa3;
+  --usage-meter-input: #90a5c3;
+  --usage-meter-output: #424857;
   /* 子代理总消耗使用琥珀色，与主代理输入（强调色）和输出（绿色）区分。 */
   --usage-subagent: #f0a848;
   /* 语义色的低饱和大面积底：错误提示条、失败徽章等 */
@@ -385,6 +393,13 @@
   /* 遮罩黑度：浅色外观下要更浅，否则对比过强像"关灯" */
   --overlay-bg: rgba(0, 0, 0, 0.36);
   /* Image inspection keeps a quiet dark surround in either app appearance. */
+  --image-dawn-sky: linear-gradient(160deg, #2b3544, #232933 64%, #283141);
+  --image-dawn-ink: #8fa4bf;
+  --image-dawn-glow: #718caa;
+  --image-orbit-sky: radial-gradient(ellipse at 50% 48%, #37386a, #252944 53%, #1e2234);
+  --image-orbit-track: #abbaff;
+  --image-orbit-star: #f4f7ff;
+  --image-orbit-caption: #c7cce3;
   --image-viewer-backdrop: rgba(10, 12, 16, 0.92);
   --image-viewer-chrome: rgba(35, 37, 42, 0.96);
   --image-viewer-fg: #f5f5f7;
@@ -512,6 +527,8 @@
   --agent-identity-bottom-lightness: 58%;
   --agent-identity-fg: #fff;
   --usage-cache: #4f8967;
+  --usage-meter-input: #8199bc;
+  --usage-meter-output: #d7dce4;
   --usage-subagent: #c97316;
   /* 浅色下软底的透明度要更低：同样的 alpha 在亮底上会显得脏 */
   --danger-soft: rgba(215, 0, 21, 0.08);
@@ -602,6 +619,13 @@
   --shadow-inset: inset 0 0 0 0.5px rgba(0, 0, 0, 0.12);
   --editor-minimap-shadow: inset -6px 0 6px -6px rgba(0, 0, 0, 0.24);
   --overlay-bg: rgba(0, 0, 0, 0.2);
+  --image-dawn-sky: linear-gradient(160deg, #e2e8f0, #f3f5f8 65%, #e3e9f0);
+  --image-dawn-ink: #96a9c0;
+  --image-dawn-glow: #fff;
+  --image-orbit-sky: radial-gradient(ellipse at 50% 48%, #dcdffd, #ebedfb 55%, #f2f4fc);
+  --image-orbit-track: #6672b8;
+  --image-orbit-star: #484e98;
+  --image-orbit-caption: #545b78;
   --image-viewer-backdrop: rgba(18, 20, 24, 0.88);
   --image-viewer-chrome: rgba(43, 45, 50, 0.96);
   --image-viewer-fg: #f5f5f7;

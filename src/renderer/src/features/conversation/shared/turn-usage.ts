@@ -1,4 +1,5 @@
 import type { ChatMessage } from '@renderer/core/engine/useChat'
+import { isRootAdmission } from '@renderer/core/engine/root-followup-message'
 import type { TurnUsageInfo } from './ConversationUsage'
 import { sessionMessageRunning } from '../tool-presentation'
 import { sumUsage } from './usage'
@@ -13,8 +14,8 @@ export function summarizeTurnUsage(messages: ChatMessage[], finalAssistant?: Cha
   // A resumed answer can span several attempts separated by long idle gaps.
   const timing = assistants.some(message => message.run?.previousExecutionIntervals?.length)
     ? sessionExecutionTiming(messages) : undefined
-  const askedAt = messages.find(message => message.role === 'user' && !message.collaborationOrigin && !message.rootFollowup)?.createdAt
-    ?? messages.find(message => message.rootFollowup)?.createdAt ?? assistants[0].createdAt
+  const askedAt = messages.find(isRootAdmission)?.createdAt
+    ?? messages.find(message => message.role === 'user' && !message.collaborationOrigin)?.createdAt ?? assistants[0].createdAt
   if (total.total <= 0 && total.unknownSubagents === 0) {
     return finalAssistant ? {
       timing,
@@ -42,6 +43,7 @@ export function summarizeTurnUsage(messages: ChatMessage[], finalAssistant?: Cha
   return {
     timing,
     tokens: total.total,
+    composition: total.composition,
     summary: total.summary,
     askedAt,
     // Old archives can retain a single timestamp; that is not a measured duration.

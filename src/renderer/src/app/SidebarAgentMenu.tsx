@@ -6,6 +6,13 @@ import { navigateMenu } from '@renderer/ui/ContextMenu'
 import { Icon } from '@renderer/ui/icons'
 import { useT } from '@renderer/core/i18n'
 
+/** Return the portion after the first whitespace for compact rail display. */
+export function compactAgentLabel(name: string): string {
+  const trimmed = name.trim()
+  const match = /\s+(\S.*)$/.exec(trimmed)
+  return match ? match[1] : trimmed
+}
+
 /** Built-ins remain usable while the optional custom catalogue loads or retries. */
 export function SidebarAgentMenu({ agentId, onSelect }: { agentId: string; onSelect: (id: string) => void }): JSX.Element {
   const t = useT()

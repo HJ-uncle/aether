@@ -91,10 +91,30 @@ const FORBIDDEN_CHAT_EXTRA_PARAM_KEYS = new Set([
   'messages',
   'input',
   'stream',
-  'tools',
+  'tools', 'tool_choice', 'toolchoice', 'functions', 'function_call', 'functioncall',
+  'tool_config', 'toolconfig', 'function_calling_config', 'functioncallingconfig',
+  'function_declarations', 'functiondeclarations', 'parallel_tool_calls', 'paralleltoolcalls',
+  'allowed_tools', 'allowedtools',
   'system',
   'instructions'
 ])
+
+/** Project old wire switches into the existing capability switch; persist both changes together on save. */
+function legacyChatParams(model?: EngineModel) {
+  const extraParams = { ...model?.capabilityOverrides?.extraParams }
+  let disabled = false
+  for (const [key, value] of Object.entries(extraParams)) {
+    if (!/^(?:tool_?choice|function_?call)$/i.test(key.trim())) continue
+    const object = value && typeof value === 'object' ? value as Record<string, unknown> : undefined
+    const mode = object ? object.type : value
+    if (typeof mode !== 'string' || !/^(?:none|auto)$/i.test(mode.trim())) continue
+    if (mode.trim().toLowerCase() === 'none') disabled = true
+    // Keep extra constraints visible. Removing them could enable parallel or otherwise restricted tools.
+    if (object && (!Object.hasOwn(object, 'type') || Object.keys(object).length !== 1)) continue
+    delete extraParams[key]
+  }
+  return { disabled, extraParams: Object.keys(extraParams).length ? extraParams : undefined }
+}
 
 export function parseChatExtraParams(raw: string): Record<string, unknown> | null {
   const trimmed = raw.trim()
@@ -118,7 +138,7 @@ export function parseChatExtraParams(raw: string): Record<string, unknown> | nul
     if (!key || key.length > 128 || /[\u0000-\u001f\u007f]/u.test(key)) {
       throw new Error(t('core.modelForm.chatExtraInvalidKey'))
     }
-    if (FORBIDDEN_CHAT_EXTRA_PARAM_KEYS.has(key.toLowerCase())) {
+    if (FORBIDDEN_CHAT_EXTRA_PARAM_KEYS.has(key.split(/[.\[]/, 1)[0].trim().toLowerCase())) {
       throw new Error(t('core.modelForm.chatExtraReservedKey', { key }))
     }
   }
@@ -245,6 +265,7 @@ export function catalogFormDefaults(draft: ModelFormState, source: EngineModel |
   for (const key of CHAT_CAPABILITY_SWITCHES) {
     if (!touched.has(key)) form[key] = source?.capabilityOverrides?.[key] ?? null
   }
+  if (!touched.has('toolCalling') && legacyChatParams(source).disabled) form.toolCalling = false
   if (!source && !touched.has('contextWindow')) form.contextWindow = ''
   return form
 }
@@ -266,6 +287,7 @@ export function chatCapabilitySwitchValue(
   model: EngineModel | undefined,
   key: ChatCapabilitySwitch
 ): boolean {
+  if (key === 'toolCalling' && legacyChatParams(model).disabled) return false
   const override = choice(model?.capabilityOverrides?.[key])
   if (override !== null) return override
   const reported = reportedChatCapability(model, key)
@@ -342,7 +364,7 @@ export function initialModelForm(model?: EngineModel): ModelFormState {
         : defaultSupportedReasoningEfforts(model)
     ).join(', '),
     ultraReasoningEffort: model?.capabilityOverrides?.ultraReasoningEffort ?? '',
-    chatExtraParams: formatMediaExtraParams(model?.capabilityOverrides?.extraParams),
+    chatExtraParams: formatMediaExtraParams(legacyChatParams(model).extraParams),
     videoProtocol: videoCfg?.protocol ?? 'fal-queue',
     videoOperation: videoCfg?.operation ?? (model ? falPresetOperation(model.provider, model.modelId) : undefined) ?? 'image-to-video',
     videoDuration: videoCfg?.duration ?? '',
@@ -590,6 +612,7 @@ export function buildChatCapabilityPatch(model: EngineModel, form: ModelFormStat
       capabilities[key] = next
     }
   }
+  if (legacyChatParams(model).disabled && form.toolCalling === false) capabilities.toolCalling = false
   const contextWindow = parseContextWindow(form.contextWindow)
   if (contextWindow !== (model.capabilityOverrides?.contextWindow ?? null)) {
     capabilities.contextWindow = contextWindow

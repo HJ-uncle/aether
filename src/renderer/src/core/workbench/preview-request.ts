@@ -1,4 +1,5 @@
 import { fileTreePathKey } from '../workspace/file-tree-memory'
+import { subscribeFileMutations } from '../workspace/file-mutation-events'
 import { clearSessionFileReadCache, invalidateSessionFileReadCachePaths } from '@renderer/features/workspace/file-read-cache'
 
 /** Explicit opens and file decisions request a fresh read; tab switching and
@@ -6,6 +7,9 @@ import { clearSessionFileReadCache, invalidateSessionFileReadCachePaths } from '
 const revisions = new Map<string, number>()
 const sessionRevisions = new Map<string, number>()
 const treeRevisions = new Map<string, number>()
+const bindings = new Map<string, { root: string; epoch?: string }>()
+// Dropping the last revision for a session must not resurrect its revision-zero URLs.
+let retiredThrough = 0
 const MAX_REVISIONS = 128
 const listeners = new Set<() => void>()
 let nextRevision = 0
@@ -16,7 +20,11 @@ function rememberSessionRevision(source: number, sessionId: string, revision: nu
   const next = Math.max(sessionRevisions.get(id) ?? 0, revision)
   sessionRevisions.delete(id)
   sessionRevisions.set(id, next)
-  if (sessionRevisions.size > MAX_REVISIONS) sessionRevisions.delete(sessionRevisions.keys().next().value!)
+  if (sessionRevisions.size > MAX_REVISIONS) {
+    const oldest = sessionRevisions.keys().next().value!
+    retiredThrough = Math.max(retiredThrough, sessionRevisions.get(oldest)!)
+    sessionRevisions.delete(oldest)
+  }
 }
 
 function rememberTreeRevision(source: number, sessionId: string, revision: number): void {
@@ -48,6 +56,9 @@ const key = (source: number, sessionId: string | undefined, path: string | undef
  * previews reread once even when receipts use different spellings of a path. */
 export function requestSessionPreviews(source: number, sessionId: string, paths: readonly string[], workspaceRoot?: string | null): number {
   const targets = paths.filter(Boolean)
+  // Tool receipts often omit the root. Use only a verified binding, so a write
+  // to a text file need not reload every visible image in the conversation.
+  workspaceRoot ??= bindings.get(sessionKey(source, sessionId))?.root
   const ids = new Set(targets.map(path => key(source, sessionId, path, workspaceRoot)))
   if (!ids.size) return nextRevision
   const revision = ++nextRevision
@@ -93,9 +104,44 @@ export function sessionPreviewRevision(source: number, sessionId: string | undef
     return Math.max(sessionRevisions.get(sessionKey(source, sessionId)) ?? 0,
       treeRevisions.get(sessionKey(source, sessionId)) ?? 0)
   }
-  return Math.max(sessionRevisions.get(sessionKey(source, sessionId)) ?? 0,
+  workspaceRoot ??= bindings.get(sessionKey(source, sessionId))?.root
+  return Math.max(retiredThrough, sessionRevisions.get(sessionKey(source, sessionId)) ?? 0,
     revisions.get(key(source, sessionId, path)) ?? 0, revisions.get(key(source, sessionId, path, workspaceRoot)) ?? 0)
 }
+
+/** No lookup or bind: observe already verified directory/thumbnail receipts.
+ * A changed epoch (including A → B → A) advances every preview in that session. */
+export function observePreviewBinding(source: number, sessionId: string, binding: { root: string; epoch?: string }): void {
+  const id = sessionKey(source, sessionId)
+  const previous = bindings.get(id)
+  if (previous?.root === binding.root && previous.epoch === binding.epoch) return
+  bindings.delete(id)
+  bindings.set(id, { root: binding.root, epoch: binding.epoch })
+  if (previous) requestSessionRefresh(source, sessionId)
+  if (bindings.size > MAX_REVISIONS) {
+    const oldest = bindings.keys().next().value!
+    bindings.delete(oldest)
+    const [oldSource, oldSession] = JSON.parse(oldest) as [number, string]
+    rememberSessionRevision(oldSource, oldSession, ++nextRevision)
+    for (const listener of listeners) listener()
+  }
+}
+
+export function workspaceImageRevision(source: number, sessionId: string | undefined, path: string, root?: string | null): number {
+  // A private workspace can have no saved project path. Absolute file receipts
+  // must still match relative Markdown links in the verified session root.
+  const actualRoot = sessionId ? bindings.get(sessionKey(source, sessionId))?.root : undefined
+  return sessionPreviewRevision(source, sessionId, path, actualRoot ?? root)
+}
+
+// Editor mutations can arrive while chat previews are unmounted. A transfer
+// or deletion may include a whole directory. Reverts already refresh the session.
+subscribeFileMutations(({ source, sessionId, path, operation, workspacePath }) => {
+  if (operation === 'revert') return
+  if (operation === 'write' || operation === 'create' || operation === 'mkdir') requestSessionPreview(source, sessionId, path, workspacePath)
+  else requestSessionRefresh(source, sessionId)
+})
+
 export function subscribeSessionPreview(listener: () => void): () => void {
   listeners.add(listener)
   return () => { listeners.delete(listener) }

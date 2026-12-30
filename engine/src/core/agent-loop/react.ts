@@ -7,6 +7,8 @@ import { explicit413, imagePrecision, ImageRetry } from './image-retry.js'
 import { adaptiveImages, stableImages } from '../utils/image-policy.js'
 import type { ImagePrecision } from '../utils/image-preparation.js'
 import { deliveredImageScope, deliverImageAfterTextInterruption, isInterruptedImageCloseout } from '../image-generation/interrupted-answer.js'
+import { checkImageCompletion, imageRequestHint, observeImageDispatch, requestedImages } from '../image-generation/image-task.js'
+import type { ImageDelegationDiagnostic } from '../../shared/image-delegation.js'
 import { appendRunHistory, runHistoryMessage } from './append-run-history.js'
 import { inspectionFailure } from '../llm-adapter/data-inspection.js'
 import { AnthropicStreamError } from '../llm-adapter/anthropic-stream-error.js'
@@ -253,6 +255,8 @@ export interface TokenUsage {
 }
 
 export interface ReActOptions {
+  /** Created by the root route, never restored from user metadata or a previous attempt. */
+  imageDecision?: ImageDelegationDiagnostic
   compactionScheduler?: CompactionScheduler
   governanceMode?: GovernanceMode
   /** Server-validated child admissions run before model generation; model arguments cannot create these hooks. */
@@ -1373,6 +1377,10 @@ export class ReActStrategy implements LoopStrategy {
     let finalTextPrefix = ''
     let deferredTextPrefix = ''
     let savedImage: 'only' | 'part' | undefined
+    const imageDecision = !ctx.parentSessionId ? this.options.imageDecision : undefined
+    const freshImageTurn = imageDecision && input !== null && !ctx.executionContinuation && !ctx.resumeToolCall && !ctx.resumeToolCalls?.length
+    let imageCount = freshImageTurn ? requestedImages(historyContent) : undefined
+    let imageSteered = false, imageCorrectionPending = false, sawImageCall = false
     let hasOtherWork = Boolean(this.options.delegatedTools?.length || ctx.executionContinuation || ctx.resumeToolCall || ctx.resumeToolCalls?.length || ctx.resumeDeferredToolCalls?.length)
     const steerRunId = ctx.runId ?? ctx.rootRunId
     // Let the current tool batch finish before injecting user steer messages on
@@ -1383,6 +1391,15 @@ export class ReActStrategy implements LoopStrategy {
       const rootUserMessageId = !ctx.parentSessionId && ctx.rootRunId && ctx.turnId
         ? ctx.userMessageId ?? currentTurnUserMessageId : undefined
       for (const item of pendingSteers) {
+        if (freshImageTurn && !item.collaborationKind && !item.senderParticipantId) {
+          // A supplement cannot change the registry or the original attachment binding.
+          // Keep only an unambiguous reaffirmation; a changed or cancelled brief wins.
+          imageSteered = true
+          if (item.attachments?.length || !/^(?:请|就)?直接(?:调用模型|调用图片模型|出图|生成)(?:就可以了|即可|吧)?[。！!]*$/.test(item.message.replace(/\s/g, ''))) {
+            imageCount = item.attachments?.length ? undefined : requestedImages(item.message)
+            imageCorrectionPending = false
+          }
+        }
         const steerMessage: Message & { conversationId?: string } = {
           ...(conversationId ? { conversationId } : {}),
           id: item.deliveryId ?? uuidv4(),
@@ -1803,6 +1820,8 @@ export class ReActStrategy implements LoopStrategy {
             ? '用户已选择的协作者尚未分工，不能直接宣称完成。现在用 collaborator_dispatch 为全部选择提交互不重复的具体任务，再收取并验收结果；不要让用户重复确认。' : undefined,
           outputToolRecovery ? TOOL_OUTPUT_RECOVERY_PROMPT : undefined,
           outputReasoningRecovery ? REASONING_OUTPUT_RECOVERY_PROMPT : undefined,
+          imageCount && imageDecision?.registered && !sawImageCall && !deliveryCloseout.phase
+            ? imageRequestHint(imageCount, imageCorrectionPending) : undefined,
           pendingEmptyOutputRecovery ? EMPTY_OUTPUT_RECOVERY_PROMPT : undefined,
           pendingDroppedToolCallRecovery ? DROPPED_TOOL_CALL_RECOVERY_PROMPT : undefined,
           pendingStreamContinuationNotice,
@@ -2434,6 +2453,7 @@ export class ReActStrategy implements LoopStrategy {
         if (readonlyHistoryPairs > lastNotifiedReadonlyCollapsedPairs) {
           lastNotifiedReadonlyCollapsedPairs = readonlyHistoryPairs
         }
+        imageCorrectionPending = false
         pendingEmptyOutputRecovery = false
         pendingDroppedToolCallRecovery = false
         pendingStreamContinuationNotice = undefined
@@ -2444,6 +2464,10 @@ export class ReActStrategy implements LoopStrategy {
           setFoldedTurnContext(ctx, foldedTurnBaseline.userMessageId, foldedTurnBaseline.contentDigest, foldedTurnBaseline.turnContext)
         }
       }
+      const observeDispatch: LLMAdapterOptions['onRequestAttempt'] = !imageDecision || finalizationReason ? ctx.onRequestAttempt : event => {
+        if (event.type === 'start') observeImageDispatch(imageDecision, event.dispatchDiagnostic)
+        return ctx.onRequestAttempt?.(event)
+      }
       const llmOptions: LLMAdapterOptions = {
         model: this.llm.model,
         maxTokens: dispatchMaxOutputTokens,
@@ -2451,7 +2475,7 @@ export class ReActStrategy implements LoopStrategy {
         contextWindow: Number.isFinite(effectiveBudget) ? effectiveBudget : undefined,
         requestInputTokenEstimate,
         ...(promptCalibrationAnchor ? { inputCalibration: promptCalibrationAnchor } : {}),
-        onRequestAttempt: ctx.onRequestAttempt,
+        onRequestAttempt: observeDispatch,
         requestStage: finalizationReason ? 'finalization' : 'normal',
         telemetryContext: {
           rootRunId: ctx.rootRunId,
@@ -2497,7 +2521,10 @@ export class ReActStrategy implements LoopStrategy {
 
       // A model can emit final-sounding prose before noticing outstanding
       // dependencies. Hold that candidate until its terminal/control decision.
-      const deferDependencyText = childReview.hasPendingDependencies || Boolean(deferredTextPrefix)
+      // A draft that claims a picture exists is not a receipt. Hold only explicit image orders;
+      // ordinary text chat keeps streaming at token speed even when a delegate is configured.
+      const checkImageOrder = Boolean(imageCount && !finalizationReason && !deliveryCloseout.phase)
+      const deferDependencyText = childReview.hasPendingDependencies || Boolean(deferredTextPrefix) || checkImageOrder
       // Until tool calls arrive the same text could be the final answer.
       let heldTextReleased = false
       let holdReport = coordinator.reported && !finalizationReason && effectiveTools.length > 0
@@ -2633,6 +2660,7 @@ export class ReActStrategy implements LoopStrategy {
             requestInputTokenEstimate = calibrateInputTokens(rawRequestInputTokenEstimate, promptCalibrationAnchor, this.llm.model)
             ctx.logger.warn({ iteration, requestInputTokenEstimate, rawRequestInputTokenEstimate }, 'HTTP 413: retrying once with smaller analysis images')
           }
+          if (imageDecision && !finalizationReason) imageDecision.offered = effectiveTools.some(t => t.name === 'generate_image')
           return this.llm.stream(messages, {
             ...llmOptions, requestInputTokenEstimate,
             ...(ctx.signal ? { signal: ctx.signal } : {}),
@@ -2651,7 +2679,7 @@ export class ReActStrategy implements LoopStrategy {
           await begin()
           let started = false
           llmOptions.onRequestAttempt = async event => {
-            await ctx.onRequestAttempt?.(event)
+            await observeDispatch?.(event)
             if (event.type === 'start') {
               if (started) await begin()
               started = true
@@ -2669,7 +2697,12 @@ export class ReActStrategy implements LoopStrategy {
         for await (const chunk of stream) {
           // Backoff is not output or usage and must not count as partial completion.
           if (chunk.capacityRetry !== undefined) {
-            if (!ctx.signal?.aborted) yield `\x00__capacity_retry__${chunk.capacityRetry}`
+            if (!ctx.signal?.aborted) {
+              const payload = chunk.capacityRetry === 0 || chunk.capacityRetryMax === undefined
+                ? chunk.capacityRetry
+                : { attempt: chunk.capacityRetry, maxAttempts: chunk.capacityRetryMax }
+              yield `\x00__capacity_retry__${JSON.stringify(payload)}`
+            }
             continue
           }
           // Non-provider/test adapters may omit physical attempt events.
@@ -2720,11 +2753,16 @@ export class ReActStrategy implements LoopStrategy {
           const toolFrames: string[] = []
           if (chunk.toolCalls) {
             for (const tc of chunk.toolCalls) {
-              const idx = (tc as any).index ?? 0
+              const idx = tc.index ?? 0
+              if (!Number.isSafeInteger(idx) || idx < 0) throw Object.assign(new Error('模型返回的工具序号无效，未执行。'), { code: 'INVALID_TOOL_CALL' })
               let existing = toolCallsMap.get(idx)
               if (!existing) {
                 existing = { args: '', started: false, publishedArgs: 0, thoughtSignature: undefined }
                 toolCallsMap.set(idx, existing)
+              }
+              if ((existing.name && tc.name && existing.name !== tc.name)
+                || (!recoveryCallIdentity && existing.id && tc.id && existing.id !== tc.id)) {
+                throw Object.assign(new Error('模型返回了互相冲突的工具调用，未执行。'), { code: 'INVALID_TOOL_CALL' })
               }
               if (tc.id) {
                 if (recoveryCallIdentity) {
@@ -2786,24 +2824,33 @@ export class ReActStrategy implements LoopStrategy {
           await ctx.runObserver?.onOutput?.(emittedOutput)
         }
         // Convert toolCallsMap back to response.toolCalls
-         response.toolCalls = Array.from(toolCallsMap.values()).map((tc: any) => {
+         const seenToolCallIds = new Set<string>()
+         response.toolCalls = Array.from(toolCallsMap.values()).map(tc => {
            let parsedArgs = {}
            let parseError: string | undefined
            try {
-             parsedArgs = JSON.parse(response.finishReason === 'length' ? tc.args || '{}' : repairJson(tc.args || '{}'))
+             const strict = response.finishReason === 'length' || tc.name === 'generate_image'
+             parsedArgs = JSON.parse(strict ? tc.args || '{}' : repairJson(tc.args || '{}'))
+             if (!parsedArgs || typeof parsedArgs !== 'object' || Array.isArray(parsedArgs)) throw new Error('Expected a JSON object')
            } catch (e) {
              if (response.finishReason === 'length') {
                // Expected output boundaries retain raw data in history rather
                // than copying large or sensitive argument text into error logs.
                ctx.logger.debug({ argsCharacters: String(tc.args).length,
                  argsSha256: createHash('sha256').update(String(tc.args)).digest('hex') }, 'Retained truncated tool arguments')
-             } else ctx.logger.error({ err: e, args: tc.args }, 'Failed to parse tool arguments')
-             parseError = e instanceof Error ? e.message : String(e)
+             } else ctx.logger.warn({ argsCharacters: tc.args.length }, 'Failed to parse tool arguments')
+             parsedArgs = {}
+             parseError = response.finishReason === 'length' && e instanceof Error ? e.message : 'Invalid JSON object'
            }
            tc.id ||= `call_${uuidv4()}`
+           if (response.finishReason !== 'length' && response.finishReason !== 'error'
+             && (!tc.name?.trim() || seenToolCallIds.has(tc.id) || !receivedTerminalChunk)) {
+             throw Object.assign(new Error('模型返回的工具调用不完整或编号重复，未执行。'), { code: 'INCOMPLETE_TOOL_CALL' })
+           }
+           seenToolCallIds.add(tc.id)
            return {
              id: tc.id,
-             ...planLink(tc.name),
+             ...planLink(tc.name || ''),
              _providerId: tc.providerId,
              name: tc.name || '',
              args: parsedArgs,
@@ -2815,6 +2862,12 @@ export class ReActStrategy implements LoopStrategy {
         
         if (response.toolCalls.length > 0 && response.finishReason !== 'length' && response.finishReason !== 'error') {
           response.finishReason = 'tool_calls'
+        }
+        if (imageDecision && receivedTerminalChunk && response.finishReason !== 'length' && response.finishReason !== 'error') {
+          const imageCalls = (response.toolCalls as ParsedToolCall[]).filter(call => call.name === 'generate_image')
+          sawImageCall ||= imageCalls.length > 0
+          imageDecision.callParsed = imageDecision.callParsed === true || imageCalls.some(call => !call._parseError)
+          imageDecision.executionStarted ??= false
         }
         if (receivedTerminalChunk && response.finishReason !== 'error' && !ctx.signal?.aborted && ctx.modelCaps?.vision !== false) {
           // A terminal frame alone is not confirmation, even if malformed tools came with prose.
@@ -2925,7 +2978,7 @@ export class ReActStrategy implements LoopStrategy {
         // A verified tool receipt proves the image is complete even if the verbal closeout never reaches a terminal chunk.
         // Never promote an unfinished provider tool call, mixed job, cancelled turn or a source that can no longer be verified.
         const recoveredImage = reserveImageAnswerId && !partialPersistenceFailed && !interruptedSettlementFailed
-          ? await deliverImageAfterTextInterruption(ctx) : undefined
+          ? await deliverImageAfterTextInterruption(ctx, imageCount) : undefined
         let failureNotice: string | undefined
         if (!recoveredImage && !partialPersistenceFailed && !interruptedSettlementFailed) {
           // The known terminal cause must survive a viewer returning at the
@@ -2952,9 +3005,21 @@ export class ReActStrategy implements LoopStrategy {
               error: { code: refusal.code, message: refusal.message, retryable: false } })
             failureNotice = '\n\n' + refusal.message
           } else if (err?.code === 'CAPACITY_RETRIES_EXHAUSTED') {
+            const retryAttempts = typeof err.retryAttempts === 'number' && Number.isFinite(err.retryAttempts) && err.retryAttempts >= 0
+              ? Math.floor(err.retryAttempts) : undefined
+            const maxRetries = typeof err.maxRetries === 'number' && Number.isFinite(err.maxRetries) && err.maxRetries > 0
+              ? Math.floor(err.maxRetries) : undefined
             await ctx.runObserver?.onOutcome?.({ status: 'failed', stopReason: 'provider_error', partialOutput,
-              error: { code: err.code, message: err.message, retryable: false } })
-            failureNotice = '\n\n当前模型服务容量不足，已自动重试 3 次，请稍后重试或切换模型。'
+              error: {
+                code: err.code,
+                message: err.message,
+                retryable: false,
+                ...(retryAttempts !== undefined ? { retryAttempts } : {}),
+                ...(maxRetries !== undefined ? { maxRetries } : {}),
+              } })
+            failureNotice = retryAttempts !== undefined
+              ? `\n\n当前模型服务容量不足，已自动重试 ${retryAttempts} 次，请稍后重试或切换模型。`
+              : '\n\n当前模型服务容量不足，自动重试后仍未恢复，请稍后重试或切换模型。'
           } else if (payloadTooLargeMessage) {
             ctx.logger.warn({ err, imageCount: requestImageStats?.totalImages ?? 0, totalBase64Chars: requestImageStats?.totalBase64Chars ?? 0 }, 'Provider rejected oversized request payload (HTTP 413)')
             await ctx.runObserver?.onOutcome?.({ status: 'failed', stopReason: 'provider_error', partialOutput,
@@ -2975,8 +3040,11 @@ export class ReActStrategy implements LoopStrategy {
             const summary = !partialOutput && !ctx.signal?.aborted && (recordedEvidence || (governanceJournal.round > 0 && fallbackSummary(messages, 'provider_error', governor.unknownCount)))
             if (summary) partialOutput = summary
             const interruptedMessage = textCutOff && savedImage ? '原图已保存到工作区，后续回复中断。本轮任务未全部完成。' : undefined
+            const protocolCode = ['TOOLS_UNSUPPORTED', 'TOOLS_DISABLED', 'INVALID_TOOL_CALL', 'INCOMPLETE_TOOL_CALL',
+              'MALFORMED_FUNCTION_CALL', 'UNEXPECTED_TOOL_CALL', 'TOO_MANY_TOOL_CALLS'].includes(err?.code) ? err.code : undefined
             await ctx.runObserver?.onOutcome?.({ status: 'failed', stopReason: 'provider_error', partialOutput,
-              error: { retryable: isRetryable(enrichedErr), code: 'PROVIDER_ERROR', message: interruptedMessage ?? (enrichedErr instanceof Error ? enrichedErr.message : String(enrichedErr)) } })
+              error: { retryable: !protocolCode && isRetryable(enrichedErr), code: protocolCode ?? 'PROVIDER_ERROR',
+                message: interruptedMessage ?? (enrichedErr instanceof Error ? enrichedErr.message : String(enrichedErr)) } })
             failureNotice = interruptedMessage ? '\n\n' + interruptedMessage : '\n\n[Error: LLM call failed - ' + (enrichedErr instanceof Error ? enrichedErr.message : 'unknown error') + ']'
             if (summary) failureNotice += '\n\n' + summary
           }
@@ -3440,7 +3508,7 @@ export class ReActStrategy implements LoopStrategy {
               kind: 'ordinary', items: registered, revision: requestPlanRevision,
               offered: deliveryCloseout.phase
                 ? new Set(deliveryCloseout.tools(effectiveTools).map(tool => tool.name))
-                : ctx.tools.listForRequest
+                : ctx.tools.listForRequest || ctx.modelCaps?.toolCalling === false
                   ? new Set(effectiveTools.map(tool => tool.name))
                   : undefined,
               block: call => this.turnContextGuards.checkDeterministicBlock(call.name, call.args),
@@ -3607,6 +3675,7 @@ export class ReActStrategy implements LoopStrategy {
           error: { code: 'EMPTY_OUTPUT', message, retryable: false } })
         return
       }
+      let imageCompletion: ReturnType<typeof checkImageCompletion>
       // Mail accepted while the provider was streaming must receive another
       // ordinary iteration. The durable seal and sends share a writer lock:
       // a sender either wins this iteration or gets an explicit closed result.
@@ -3622,7 +3691,20 @@ export class ReActStrategy implements LoopStrategy {
         let sealed: boolean
         try {
           const reviewRequired = pendingDelegations || await childReview.beforeFinal(ctx)
-          sealed = !reviewRequired && (yield* sealFinalInput())
+          if (!reviewRequired && checkImageOrder && imageDecision && imageCount && ctx.rootRunId
+            && !hasPendingSteer(ctx.sessionId, steerRunId)) {
+            const run = await rootRunStore.get(ctx.tenantId, ctx.rootRunId)
+            const canCorrect = streamCompleted && receivedStopTerminal && response.finishReason === 'stop'
+              && !receivedOutputLimitTerminal && iteration + 1 < maxIterations && !ctx.signal?.aborted
+              && !sawImageCall && !savedImage && !governor.unknownCount && !hasPendingSteer(ctx.sessionId, steerRunId)
+              && streamDiagnostics?.rawStopReason !== 'refusal' && streamDiagnostics?.rawStopReason !== 'other'
+            imageCompletion = checkImageCompletion(imageDecision, run, imageCount, canCorrect, imageSteered)
+            if (imageCompletion?.kind === 'correct') {
+              imageCorrectionPending = true
+              imageDecision.correctionUsed = true
+            }
+          }
+          sealed = !reviewRequired && !imageCorrectionPending && (yield* sealFinalInput())
         } catch (error) {
           // The provider already completed and charged this response. Preserve
           // it exactly once even if cancellation/projection fails during join.
@@ -3637,7 +3719,8 @@ export class ReActStrategy implements LoopStrategy {
             ...(response.providerReasoning ? { providerReasoning: response.providerReasoning } : {}),
             createdAt: Date.now(), tokens: completionTokens,
             usage: currentUsage as unknown as Record<string, number>, modelId: response.model, conversationId,
-            metadata: { rootRunId: ctx.rootRunId, turnId: ctx.turnId, collaborationContinuation: true,
+            metadata: { rootRunId: ctx.rootRunId, turnId: ctx.turnId,
+              ...(imageCorrectionPending ? { imageCorrection: true } : { collaborationContinuation: true }),
               usageEstimated, contextUsageEstimated: !promptUsageReported,
               contextUsageProvisional: promptUsageReported && !receivedTerminalChunk, requestInputTokenEstimate, rawRequestInputTokenEstimate },
           } as Message, ctx)
@@ -3715,6 +3798,14 @@ export class ReActStrategy implements LoopStrategy {
       }
       // Dependency drafts become public only after the final-result gate accepts
       // them. Ordinary responses have already streamed above.
+      const imageFailure = imageCompletion?.kind === 'failed' ? imageCompletion : undefined
+      const partialImages = imageCompletion?.kind === 'partial' ? imageCompletion : undefined
+      if (imageFailure || partialImages) {
+        // Keep useful collateral work, but never stream an unverified success as the answer.
+        response.content = imageFailure?.message ?? partialImages!.message
+        finalTextPrefix = ''
+        deferredTextPrefix = ''
+      }
       const finalDeferredPrefix = deferDependencyText ? deferredTextPrefix : ''
       const finalPublicContent = finalDeferredPrefix + (response.content || '')
       if (deferDependencyText && !ctx.signal?.aborted) {
@@ -3729,7 +3820,7 @@ export class ReActStrategy implements LoopStrategy {
       // Yield token usage breakdown as a special __usage__ frame (includes conversationId)
       const messageId = ctx.assistantMessageId ?? uuidv4()
       // Pending effects govern replay, not whether the assistant finished its response.
-      const finalResult = !finalizationReason && !ctx.signal?.aborted
+      const finalResult = !imageFailure && !finalizationReason && !ctx.signal?.aborted
         ? await finalResults.prepare(ctx, finalTextPrefix + (response.content || ''), messageId) : undefined
       const finalMsg: Message & { conversationId?: string } = {
         id: messageId,
@@ -3741,6 +3832,7 @@ export class ReActStrategy implements LoopStrategy {
         metadata: { rootRunId: ctx.rootRunId, turnId: ctx.turnId, usageEstimated, contextUsageEstimated: !promptUsageReported,
           contextUsageProvisional: promptUsageReported && !receivedTerminalChunk, requestInputTokenEstimate, rawRequestInputTokenEstimate,
           ...(limit ? { partial: true, status: 'failed', ...limit } : {}),
+          ...(imageFailure ? { partial: true, status: 'failed', stopReason: 'image_not_generated' } : {}),
           ...(finalResult ? { finalResult } : {}) },
         reasoningContent: response.reasoningContent,
         ...(response.providerReasoning ? { providerReasoning: response.providerReasoning } : {}),
@@ -3803,8 +3895,10 @@ export class ReActStrategy implements LoopStrategy {
       yield `\x00__assistant_msg_id__${messageId}`
       await ctx.runObserver?.onOutcome?.(ctx.signal?.aborted ? { status: 'cancelled', stopReason: 'cancelled' }
         : limit ? { status: 'failed', ...limit, partialOutput: emittedOutput }
+        : imageFailure ? { status: 'failed', stopReason: 'image_not_generated', partialOutput: emittedOutput,
+            error: { code: imageFailure.code, message: imageFailure.message, retryable: false } }
         : { status: 'succeeded', output: answeredAfterCollaboration ? finalTextPrefix + (response.content || '') : emittedOutput,
-          finalOutput: finalTextPrefix + (response.content || ''), stopReason: 'completed' })
+          finalOutput: finalTextPrefix + (response.content || ''), stopReason: partialImages ? 'image_batch_partial' : 'completed' })
 
       // onOutcome commits the root settlement. A cancellation can win while the
       // final assistant is being persisted, so the candidate alone grants no delivery.

@@ -44,9 +44,9 @@ function subscribe(listener: () => void): () => void {
   }
 }
 
-export function loadAgentTaskMode(agentId: string, source = getEngineStorageKey()): boolean {
-  if (!agentId) return false
-  return tableFor(source)[agentId] === true
+export function loadAgentTaskMode(agentId: string, fallback = true, source = getEngineStorageKey()): boolean {
+  if (!agentId) return fallback
+  return tableFor(source)[agentId] ?? fallback
 }
 
 export function saveAgentTaskMode(agentId: string, enabled: boolean, source = getEngineStorageKey()): void {

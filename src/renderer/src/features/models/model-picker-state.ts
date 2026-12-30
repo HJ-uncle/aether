@@ -3,7 +3,38 @@ import { t } from '@renderer/core/i18n'
 
 import { isLegacyCatalogCredentialError, resolveCatalogModel, selectionValue } from '@renderer/core/engine/model-selection'
 
-import { audioModelRole, type MediaModelConfig, type ModelKind } from '@shared/model-kind'
+import { audioModelRole, isImageModel, modelKindOf, type MediaModelConfig, type ModelKind } from '@shared/model-kind'
+import { chatImageCandidate, chatImageRoute, imageDelegateRef, imageDelegationHint, type ComposerMediaSlotSelection } from '@renderer/core/engine/image-delegate'
+import type { MediaCapabilities } from '@renderer/core/engine/model-settings-request'
+import type { AppSettings } from '@shared/ipc'
+
+export interface ImagePickerContext {
+  source: string
+  imageDelegates: AppSettings['imageDelegates']
+  selection?: ComposerMediaSlotSelection
+}
+
+/** Show the same selection the next chat request will actually send, never an upstream-name guess. */
+export function chatImagePickerHint(
+  context: ImagePickerContext, catalog: { models: readonly EngineModel[]; loaded: boolean },
+  primary: EngineModel | undefined, features: MediaCapabilities | undefined
+): string | undefined {
+  if (!catalog.loaded || primary && modelKindOf(primary) !== 'chat') return undefined
+  const selection = context.selection ?? { kind: 'default' }
+  const preferred = imageDelegateRef(context, context.source)
+  if (selection.kind === 'default' && !preferred && !catalog.models.some(isImageModel)) return undefined
+  const candidate = chatImageCandidate(selection, context, context.source, catalog,
+    primary?.resolvedCapabilities?.toolCalling ?? primary?.capabilities?.toolCalling)
+  if (!candidate) return undefined
+  const { imageDelegation } = chatImageRoute(candidate, features)
+  if (!imageDelegation) return t('conversation.imageDelegation.checking')
+  if (imageDelegation.state !== 'ready' || !('model' in candidate)) return imageDelegationHint(imageDelegation)
+  const { model } = candidate
+  const name = model.displayName?.trim() || model.modelId
+  if (selection.kind === 'explicit') return t('conversation.imageDelegation.explicit', { name })
+  return preferred && preferred !== model.id ? t('conversation.imageDelegation.fallback', { name })
+    : t('conversation.imageDelegation.default', { name })
+}
 
 export interface ModelPickerPresentation {
   current?: EngineModel

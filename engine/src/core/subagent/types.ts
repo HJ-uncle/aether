@@ -7,6 +7,8 @@ export interface RunError {
   code: string
   message: string
   retryable: boolean
+  retryAttempts?: number
+  maxRetries?: number
 }
 
 export interface RunUsage {

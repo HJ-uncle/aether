@@ -1,6 +1,7 @@
 import { Fragment, type MouseEvent, type KeyboardEvent, type MutableRefObject, type JSX, type ReactNode, useRef, useState, useCallback, useMemo, useEffect, useLayoutEffect, memo } from 'react'
 import { t, useT } from '@renderer/core/i18n'
 import type { ChatMessage, ToolActivity } from '@renderer/core/engine/useChat'
+import { isCollaborationMessage, isRootAdmission } from '@renderer/core/engine/root-followup-message'
 import type { EngineFileChange, EngineTodo } from '@shared/ipc'
 import { pendingKindLabel, type PendingInteraction } from '@renderer/core/engine/pending'
 import { resolvePendingCardActionState } from '@renderer/core/engine/pending-response-guard'
@@ -70,7 +71,7 @@ import { IssueNotice } from '@renderer/ui/IssueNotice'
 import { recoverSessionTurn } from './turn-recovery'
 import { useConversationHistoryPrefetch } from './useConversationHistoryPrefetch'
 import { sessionTaskRestart, continuationTarget, type SessionTaskRestartPresentation } from '../sessions/task-restart'
-import { RestorePromptButton, SessionRegenerateReplyButton, UserMessageActions } from '../sessions/UserMessageActions'
+import { RestorePromptButton, useReplyMessageAction, UserMessageActions } from '../sessions/UserMessageActions'
 import {
   buildConversationForkAnchor,
   findForkOriginAnchorIndex,
@@ -703,12 +704,12 @@ export function Conversation({
   // run once supplemented: clearing the draft must not resize a following viewport.
   const liveGroup = taskRunning ? conversationGroups.at(-1) : undefined
   const keepRunTray = Boolean(liveGroup && (followupReceiptsByGroup?.has(liveGroup.id) ||
-    liveGroup.messages.some(row => row.rootFollowup && !row.childSenderId && !row.collaborationOrigin)))
+    liveGroup.messages.some(row => row.rootFollowup && !isCollaborationMessage(row))))
   const turnTodos = useMemo(() => controller.assignTodos(conversationGroups.map(group => ({
-    id: group.id, identity: group.identity,
+    id: group.id, identity: group.identity, messages: taskModeEnabled ? group.messages : undefined,
     owners: group.messages.flatMap(message => [message.conversationId ? `conversation:${message.conversationId}` : '', message.runId ? `run:${message.runId}` : '']).filter(Boolean)
-  }))), [controller.assignTodos, conversationGroups, controller.todos])
-  const latestPlan = taskModeEnabled && taskRunning ? turnTodos.get(conversationGroups.at(-1)?.id ?? '') : undefined
+  }))), [controller.assignTodos, conversationGroups, controller.todos, taskModeEnabled])
+
   // Published deliveries list selected assets; every turn still needs its full
   // file-change ledger for the result summary and review after completion.
   const receiptGroups = useMemo(() => conversationGroups.filter(group =>
@@ -939,13 +940,17 @@ export function Conversation({
   [selectMode, conversationCatalog, selection])
   const forkParent = useMemo(() => resolveForkParent(task, controller.forkIndex), [task, controller.forkIndex])
   const forkChildren = useMemo(() => getForkChildren(task.id, controller.forkIndex), [task.id, controller.forkIndex])
-  const forkDividerGroupId = useMemo(() => {
+  const forkDividerGroup = useMemo(() => {
     if (!task.forkedFrom) return null
-    const index = findForkOriginAnchorIndex(controller.messages, task.forkedFrom)
-    if (index < 0) return null
-    const anchorMessageId = controller.messages[index].id
-    return conversationGroups.find(group => group.messages.some(message => message.id === anchorMessageId))?.id ?? null
-  }, [task.forkedFrom, controller.messages, conversationGroups])
+    const index = findForkOriginAnchorIndex(controller.messages, task.forkedFrom, {
+      completeFromStart: controller.historyReady && (controller.displayTurns
+        ? controller.displayHistoryCompleteness === 'complete' : !controller.historyCompacted),
+      turns: controller.displayTurns,
+      loadedTurnIds: controller.displayLoadedTurnIds
+    })
+    return index < 0 ? null : conversationGroups.find(group => group.startIndex <= index && index < group.endIndex)
+  }, [task.forkedFrom, controller.messages, conversationGroups, controller.historyReady, controller.historyCompacted,
+    controller.displayHistoryCompleteness, controller.displayTurns, controller.displayLoadedTurnIds])
   const revealAttemptRef = useRef<{ revision: number; triedInitial: boolean; triedTurnIds: Set<string>; loading: boolean }>({
     revision: -1, triedInitial: false, triedTurnIds: new Set(), loading: false
   })
@@ -1222,7 +1227,8 @@ export function Conversation({
     const prefixChanged = Boolean(previous && previous !== controller.messages[0]?.id)
     // Only a newly prepended prefix needs compensation. Appended stream text,
     // disclosure changes and ordinary scrolling retain their existing intent.
-    if (!atScrollbarStart && element && anchor && anchor.messageId && prefixChanged && !followRef.current &&
+    const reachedFirst = element && element.scrollTop <= 1 && conversationCatalog[0]?.group && !anchor?.navigation
+    if (!atScrollbarStart && !reachedFirst && element && anchor && anchor.messageId && prefixChanged && !followRef.current &&
       controller.messages.findIndex(message => message.id === previous) > 0) {
       const message = element.querySelector<HTMLElement>(`.work-conversation__content .work-conversation-turn .work-message[data-message-id="${CSS.escape(anchor.messageId)}"]`)
       if (message) {
@@ -1237,7 +1243,7 @@ export function Conversation({
     if (!followRef.current && element && (!anchor || prefixChanged || Math.abs(element.scrollTop - anchor.scrollTop) > 1)) {
       rememberReadingAnchor()
     }
-  }, [controller.messages, rememberReadingAnchor, applyScrollTop, atScrollbarStart])
+  }, [controller.messages, conversationCatalog, rememberReadingAnchor, applyScrollTop, atScrollbarStart])
   // A new receipt arrives via the queue, before controller.messages changes.
   // Align it before paint rather than showing one frame at the previous height.
   useLayoutEffect(() => {
@@ -1279,8 +1285,8 @@ export function Conversation({
     if (controller.displayHistoryLoading) return
     void controller.loadDisplayTurn(undefined, { complete: true })
   }
-  const loadDisplayTurn = useCallback((userMessageId: string, background = false): Promise<boolean> =>
-    controllerRef.current.loadDisplayTurn(userMessageId, { background, processPage: 'summary' }), [])
+  const loadDisplayTurn = useCallback((userMessageId: string) =>
+    controllerRef.current.loadDisplayTurn(userMessageId, { processPage: 'summary' }), [])
   const windowItems = useMemo(() => {
     const items = conversationLayout(conversationCatalog)
     // A wheel reads the preceding page. Dropping the thumb at the absolute
@@ -1295,10 +1301,10 @@ export function Conversation({
     taskId: task.id,
     // Leave page selection to the landing viewport. Loading a moving gap can
     // otherwise trigger another request every time the pinned thumb re-aligns.
-    active: active && !switching && scrollIntent.scrollbar !== 'dragging',
+    active: active && !switching && controller.ready && controller.historyReady && scrollIntent.scrollbar !== 'dragging',
     catalog: windowItems,
     loadedTurnIds: controller.displayLoadedTurnIds,
-    loadDisplayTurn
+    loadDisplayTurn: controller.loadViewportTurn
   })
   const trackViewport = useCallback((range: Parameters<typeof historyPrefetch.handleViewportRange>[0]) => {
     if (!active || switching) return
@@ -1464,6 +1470,11 @@ export function Conversation({
     }
     const anchor = readingAnchor.current
     if (!anchor || !element || atScrollbarStart) return
+    // At the top, measuring the placeholder or replacing it with the very first
+    // turn must not push the question out of view. Still compensate an inserted
+    // page if an older gap remains, so one wheel doesn't fetch the whole chat.
+    if (!anchor.navigation && element.scrollTop <= 1 &&
+      (!windowItems[0]?.gap || previousRows[0]?.id === rows[0]?.id)) return
     const group = anchor.messageId
       ? conversationGroupsRef.current.find(candidate => candidate.messages.some(message => message.id === anchor.messageId))
       : undefined
@@ -1485,7 +1496,7 @@ export function Conversation({
     if (!before || before.top === after.top) return
     const compensated = applyScrollTop(element.scrollTop + after.top - before.top)
     if (compensated !== null) anchor.scrollTop = compensated
-  }, [applyScrollTop, conversationFind.scheduleHighlightRefresh, followBottom, atScrollbarStart])
+  }, [applyScrollTop, conversationFind.scheduleHighlightRefresh, followBottom, atScrollbarStart, windowItems])
   const canFork = controller.ready && controller.historyReady && !controller.forking
   const canMutateMessage = controller.ready && controller.historyReady && !controller.uploading && !controller.streaming && !controller.launching && !controller.pending.length && !['running', 'waiting'].includes(task.status)
   const canRetry = !task.archived && controller.ready && controller.historyReady && !controller.uploading && (!controller.messageActionBusy || controller.restartPending)
@@ -1607,7 +1618,7 @@ export function Conversation({
           controller.ready && controller.historyReady && !controller.loading && !selectMode ? retryFollowup : undefined}
         todos={turnTodos.get(group.id)}
         previousImageAspect={previousImageAspect}
-        forkParent={forkParent && forkDividerGroupId === group.id ? forkParent : null}
+        forkParent={forkDividerGroup === group ? forkParent : null}
         loadDisplayTurn={controller.loadDisplayTurn}
       />
     )
@@ -1867,7 +1878,7 @@ export function Conversation({
                 <SessionRunStatus
                   controller={controller}
                   docked
-                  simple={Boolean(latestPlan?.length)}
+                  simple={taskModeEnabled}
                   visible={showRunTray || showStop}
                   cancellation={showStop}
                   hasPending={pendingEntries.length > 0}
@@ -2086,8 +2097,11 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
   const turnRunning = Boolean(finalMessage && sessionMessageRunning(finalMessage))
   // Supplements share the reply, but regeneration belongs to the
   // original admission. Partial history must not retry a supplement.
-  const originalMessage = group.messages.find(message => message.role === 'user' && !message.rootFollowup && !message.collaborationOrigin && !message.syntheticDisplayTurn &&
+  const originalMessage = group.messages.find(message => isRootAdmission(message) && !message.syntheticDisplayTurn &&
     (!finalMessage?.run?.userMessageId || message.id === finalMessage.run.userMessageId))
+  const replyTarget = !selectMode && !readOnly && !turnRunning ? originalMessage : undefined
+  const replyAction = useReplyMessageAction({ taskId, messageId: replyTarget?.id, canMutate: canMutateMessage,
+    busy: messageActionBusy, onAction: userMessageAction })
   const finalResult = finalMessage ? getMessageFinalResult(finalMessage, taskId) : undefined
   const visibleResult = finalResult ?? (finalMessage && getPublishedImageFrames(finalMessage, taskId))
   const imageBatch = finalMessage?.run?.sessionId === taskId && finalMessage?.run?.assistantMessageId === finalMessage.id ? finalMessage.run.imageBatch : undefined
@@ -2096,7 +2110,8 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
   const completedVideoCount = visibleResult?.items.filter(item => streamMediaDeliverableKind(item) === 'video').length ?? 0
   const completedAudioCount = visibleResult?.items.filter(item => streamMediaDeliverableKind(item) === 'audio').length ?? 0
   const hasStreamMedia = completedVideoCount > 0 || completedAudioCount > 0
-  const galleryHostsImageBatch = Boolean(imageBatch && completedImageCount > 0 && !hasStreamMedia)
+  // A restored/cancelled run can still carry the last in-progress frame snapshot.
+  const galleryHostsImageBatch = Boolean(turnRunning && imageBatch && completedImageCount > 0 && !hasStreamMedia)
   const turnTools = entries.flatMap(entry => entry.message.role === 'assistant' ? entry.message.tools : [])
   const imageNotice = !turnRunning && finalMessage && imageGenerationNotice(imageBatch, finalMessage.run,
     group.messages.flatMap(message => message.role === 'assistant' ? message.tools : []))
@@ -2122,12 +2137,16 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
     if (finalResult?.items.length) onOpenFinalItem(finalResult, finalResult.items[0])
     else openArtifacts({ sessionId: taskId })
   }, [finalResult, onOpenFinalItem, openArtifacts, taskId])
-  const time = formatSessionConversationTime(sessionConversationStartedAt(group), conversationDate)
+  // A partial archive may start with a child delivery. Keep its own search and
+  // selection anchor, but don't present it as another question from the user.
+  const collaborationTurn = taskModeEnabled && isCollaborationMessage(group.messages[0])
+  const time = collaborationTurn ? null : formatSessionConversationTime(sessionConversationStartedAt(group), conversationDate)
   const canSelectTurn = selectMode && complete
   return (
     <>
       <section
         data-turn-id={group.id}
+        data-collaboration={collaborationTurn || undefined}
         className={`work-conversation-turn${selectMode ? ' is-selectable' : ''}${selectMode && !complete ? ' is-selection-disabled' : ''}${selected ? ' is-selected' : ''}`}
         onClick={canSelectTurn ? (event) => {
           if (shouldToggleTurnOnCardClick(event)) onToggleConversation(group.id)
@@ -2169,7 +2188,7 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
                   videoReferenceAspect={galleryHostsVideoBatch ? videoReferenceAspect : undefined}
                 />
               ) : null}
-              {imageBatch && !galleryHostsImageBatch ? (
+              {turnRunning && imageBatch && !galleryHostsImageBatch ? (
                 <ImageBatchProgress
                   batch={imageBatch}
                   referenceAspect={referenceImageAspect}
@@ -2177,7 +2196,7 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
                 />
               ) : null}
               {imageNotice ? <ImageGenerationNotice notice={imageNotice}>
-                {!readOnly && !selectMode && originalMessage && !originalMessage.childSenderId && !completedImageCount ? (
+                {!readOnly && !selectMode && originalMessage && !completedImageCount ? (
                   <RestorePromptButton taskId={taskId} messageId={originalMessage.id} canMutate={canMutateMessage}
                     busy={messageActionBusy} onAction={userMessageAction} />
                 ) : null}
@@ -2225,7 +2244,7 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
               hasDirectImageNotice={final && directNotice}
               turnFileChanges={fileChanges}
               processKey={processKey}
-              taskModeEnabled={final && taskModeEnabled}
+              taskModeEnabled={taskModeEnabled && (final || isCollaborationMessage(message))}
               todos={final && taskModeEnabled ? todos : undefined}
               deliveryResult={message.id === finalResult?.assistantMessageId ? finalResult : undefined}
               usage={final ? usageForTurn(group, finalMessage) : undefined}
@@ -2239,7 +2258,9 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
               canRestart={message.id === restartableMessageId && Boolean(message.run && continuationTarget(message.run))}
               editSettledTurn={editSettledTurn}
               userMessageAction={userMessageAction}
-              regenerateMessageId={final && !turnRunning && !(imageNotice && imageNotice.hideRegenerate) ? originalMessage?.id : undefined}
+              onReplyAction={final && replyTarget ? replyAction.run : undefined}
+              offerRegenerate={final && !(imageNotice && imageNotice.hideRegenerate)}
+              offerTurnActions={final && complete && !!replyTarget}
               offerFork={!selectMode && final && !turnRunning}
               canFork={canFork}
               onForkReply={onForkReply}
@@ -2247,10 +2268,10 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
               canAiSuggest={canAiSuggest}
               onRequestAiSuggest={onRequestAiSuggest}
               reveal={reveal}
-              showUserActions={!selectMode && (message.role !== 'user' || (complete && !message.rootFollowup && !message.childSenderId && !message.collaborationOrigin && !message.syntheticDisplayTurn))}
+              showUserActions={!selectMode && (message.role !== 'user' || (complete && isRootAdmission(message) && !message.syntheticDisplayTurn))}
               readOnly={readOnly}
               showProcessing={showProcessing && final && turnRunning}
-              messageActionBusy={messageActionBusy}
+              messageActionBusy={messageActionBusy || (final && replyAction.working)}
               canMutateMessage={canMutateMessage}
               taskId={taskId}
               canRecover={!readOnly && message.id === recoverableMessageId}
@@ -2283,7 +2304,7 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
             videoReferenceAspect={galleryHostsVideoBatch ? videoReferenceAspect : undefined}
           />
         ) : null}
-        {!finalMessage && imageBatch && !galleryHostsImageBatch ? (
+        {!finalMessage && turnRunning && imageBatch && !galleryHostsImageBatch ? (
           <ImageBatchProgress
             batch={imageBatch}
             referenceAspect={referenceImageAspect}
@@ -2356,7 +2377,9 @@ const SessionMessage = memo(function SessionMessage({
   canRestart,
   editSettledTurn,
   userMessageAction,
-  regenerateMessageId,
+  onReplyAction,
+  offerRegenerate,
+  offerTurnActions,
   offerFork,
   canFork,
   onForkReply,
@@ -2399,7 +2422,9 @@ const SessionMessage = memo(function SessionMessage({
   canRestart: boolean
   editSettledTurn: SessionController['editSettledTurn']
   userMessageAction: SessionController['userMessageAction']
-  regenerateMessageId?: string
+  onReplyAction?: (action: 'retry' | 'revert' | 'delete') => Promise<void>
+  offerRegenerate: boolean
+  offerTurnActions: boolean
   offerFork: boolean
   canFork: boolean
   onForkReply: (taskId: string, anchor: ConversationForkAnchor) => Promise<void>
@@ -2436,6 +2461,7 @@ const SessionMessage = memo(function SessionMessage({
     : message.error
       || (imageTurn && message.run?.status === 'interrupted' ? t('conversation.core.view.imageGenerationInterrupted') : undefined)
       || (isAssistant && (message.run?.status === 'cancelled' || message.status === 'aborted') ? t('conversation.core.view.taskStopped') : undefined)
+  const replyActionDisabled = messageActionBusy || !canMutateMessage
   const replyMenuItems = useMemo<ContextMenuItem[] | undefined>(() => {
     const items: ContextMenuItem[] = []
     if (forkAnchor) {
@@ -2458,8 +2484,28 @@ const SessionMessage = memo(function SessionMessage({
         onSelect: () => { onRequestAiSuggest(message.id) }
       })
     }
+    if (offerTurnActions && onReplyAction) {
+      items.push({
+        id: 'revert-files',
+        label: t('sessions.message.revert'),
+        title: t('sessions.message.revertDetail'),
+        icon: <Icon name="undo" size={14} aria-hidden="true" />,
+        separatorBefore: true,
+        disabled: replyActionDisabled,
+        onSelect: () => { void onReplyAction('revert') }
+      }, {
+        id: 'delete-turn',
+        label: t('sessions.message.deleteTurn'),
+        title: t('sessions.message.deleteTurnDetail'),
+        icon: <Icon name="trash" size={14} aria-hidden="true" />,
+        danger: true,
+        disabled: replyActionDisabled,
+        onSelect: () => { void onReplyAction('delete') }
+      })
+    }
     return items.length ? items : undefined
-  }, [forkAnchor, canFork, onForkReply, taskId, offerAiSuggest, canAiSuggest, onRequestAiSuggest, message.id, t])
+  }, [forkAnchor, canFork, onForkReply, taskId, offerAiSuggest, canAiSuggest, onRequestAiSuggest, message.id,
+    offerTurnActions, onReplyAction, replyActionDisabled, t])
   return (
     <MessageContent
       resizeBlocks={message.role === 'assistant'}
@@ -2481,11 +2527,15 @@ const SessionMessage = memo(function SessionMessage({
       todos={todos}
       onLoadProcess={onLoadProcess}
       deliveryResult={deliveryResult}
-      usage={usage ? <TurnUsage {...usage} /> : null}
+      usage={usage ? <TurnUsage {...usage} compact={taskModeEnabled && !todos?.length} /> : null}
       footer={footer}
       showProcessing={showProcessing}
-      replyActions={showUserActions && !readOnly && regenerateMessageId ? <SessionRegenerateReplyButton taskId={taskId} messageId={regenerateMessageId}
-        canMutate={canMutateMessage} busy={messageActionBusy} onAction={userMessageAction} /> : null}
+      replyActions={offerRegenerate && onReplyAction ? (
+        <button type="button" className="message__action" aria-label={t('sessions.message.regenerate')} aria-busy={messageActionBusy}
+          title={t('sessions.message.regenerateDetail')} disabled={replyActionDisabled} onClick={() => void onReplyAction('retry')}>
+          <Icon name="restart" size={15} aria-hidden="true" />
+        </button>
+      ) : null}
       replyMenuItems={replyMenuItems}
       userActions={showUserActions ? <UserMessageActions taskId={taskId} messageId={message.id} content={message.content}
         workspaceRoot={fileContext.workspaceRoot} attachments={message.attachments}

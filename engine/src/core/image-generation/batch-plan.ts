@@ -1,4 +1,5 @@
 import { ImageGenerationError, MAX_IMAGE_REFERENCES } from './client.js'
+import type { imageParameterPresets } from '../media-models.js'
 
 export interface ImageFramePlan {
   prompt: string
@@ -54,15 +55,22 @@ function frameReferencePaths(value: unknown): string[] | undefined {
   }
   return normalized.length ? normalized : undefined
 }
-export function delegatedPlan(input: unknown): { frames: ImageFramePlan[]; only: boolean } {
+export function delegatedPlan(input: unknown, presets: ReturnType<typeof imageParameterPresets> = {}): {
+  frames: ImageFramePlan[]; only: boolean; size?: string; quality?: string
+} {
   if (
     !record(input) ||
-    Object.keys(input).some((key) => !['prompt', 'frames', 'useLastImage', 'referencePaths', 'onlyRequestedDeliverable'].includes(key)) ||
+    Object.keys(input).some((key) => !['prompt', 'frames', 'useLastImage', 'referencePaths', 'onlyRequestedDeliverable', 'size', 'quality'].includes(key)) ||
     (input.onlyRequestedDeliverable !== undefined && typeof input.onlyRequestedDeliverable !== 'boolean')
   )
     return fail('请提供一张图的 prompt，或按顺序提供至少一个 frames。')
   if ('frames' in input && ('prompt' in input || 'useLastImage' in input || 'referencePaths' in input))
     return fail('批次请在每一帧内指定 prompt、useLastImage 和 referencePaths，不要与单图参数混用。')
+  const { size, quality } = input
+  if (size !== undefined && (typeof size !== 'string' || !presets.imageSizes?.includes(size)))
+    return fail('当前连接未声明该尺寸。请省略 size 或使用工具列出的值，未发送出图请求。')
+  if (quality !== undefined && (typeof quality !== 'string' || !presets.imageQualities?.includes(quality)))
+    return fail('当前连接未声明该画质。请省略 quality 或使用工具列出的值，未发送出图请求。')
   const source = 'frames' in input
     ? input.frames
     : [{ prompt: input.prompt, useLastImage: input.useLastImage, referencePaths: input.referencePaths }]
@@ -82,7 +90,9 @@ export function delegatedPlan(input: unknown): { frames: ImageFramePlan[]; only:
       ...(refs ? { referencePaths: refs } : {})
     }
   })
-  return { frames, only: input.onlyRequestedDeliverable === true }
+  return { frames, only: input.onlyRequestedDeliverable === true,
+    ...(size && size !== 'auto' ? { size } : {}), ...(quality && quality !== 'auto' ? { quality } : {}) }
+
 }
 // A direct image connection has no text planner. Count requested output units rather than people,
 // reference attachments, layout panels, resolutions or quantities mentioned inside the scene.
@@ -197,7 +207,7 @@ function asCount(value: string): number | undefined {
   return parseChineseNumber(trimmed) ?? parseEnglishNumber(trimmed)
 }
 const zhUnit =
-  '(?:张(?!桌|椅|床|纸|脸|嘴)|幅|帧|个\\s*(?:(?:连贯|连续|独立|不同|完整|单独|新的|动作|的)\\s*)*(?:画面|镜头|分镜|版本))'
+  '(?:张(?!桌|椅|床|纸|脸|嘴)|幅|帧|个\\s*(?:(?:连贯|连续|独立|不同|完整|单独|新的|动作|的)\\s*)*(?:画面|镜头|分镜|版本|图片|图像|照片|插画|海报|图(?!标|层|形|块|案|表)))'
 const enUnit =
   '(?:(?:separate|independent|consecutive|different|sequential|additional|more|storyboard)\\s+)*(?:frames?|images?|pictures?|photos?|illustrations?|shots?)\\b'
 const directCount = new RegExp(
@@ -220,8 +230,13 @@ const imageOnly = new RegExp(
     ')\\s*(?:即可|就好|please)?\\s*$',
   'i'
 )
-function explicitCount(text: string): number | undefined {
-  const directed = directCount.exec(text)
+// “出两个 中国人能飞 的图”: 个 counts a delimited scene only when the output noun closes
+// the clause. Do not reinterpret “画两个中国人在天上飞” or an input count as a purchase.
+const sceneCount = new RegExp(
+  '(?:生成|再出|出|给我)\\s*' + number + '\\s*个\\s+[^，,。！？!?；;\\n]{1,120}?\\s*的\\s*(?:图片?|图像|照片|插画|海报)(?=$|[，,。！？!?；;\\s])'
+)
+export function explicitCount(text: string): number | undefined {
+  const directed = directCount.exec(text) ?? sceneCount.exec(text)
   if (directed) {
     const count = asCount(directed[1])
     if (count !== undefined) return count

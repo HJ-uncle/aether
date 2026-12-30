@@ -425,6 +425,7 @@
 .work-agent-manager__tool-panel-heading h4 { margin: 0; color: var(--fg-strong); font-size: 13px; font-weight: 600; }
 .work-agent-manager__tool-panel-heading > span { color: var(--fg-muted); font-size: 11px; white-space: nowrap; }
 .work-agent-manager__tool-panel > .work-agent-manager__binding-list { border-top: 0; padding: 0 8px 8px; }
+.work-agent-manager__binding-list > .work-agent-manager__hint { margin: 0 10px 8px; overflow-wrap: anywhere; }
 .work-agent-manager__binding--tools .work-agent-manager__binding-heading { flex-wrap: wrap; gap: 8px; padding-block: 12px 8px; }
 .work-agent-manager__binding--tools .work-agent-manager__binding-title { flex: none; justify-content: flex-start; }
 .work-agent-manager__binding--tools .work-agent-manager__binding-search { max-width: none; }

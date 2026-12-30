@@ -4,6 +4,7 @@
 
 | 需要做什么 | 从这里开始 |
 |---|---|
+| 了解产品定位、用户场景、操作边界和评审标准 | [产品手册](product.md) · [桌面实景与操作路径](../design-system/aether/current-workbench/README.md) |
 | 第一次使用、配置模型、工作区和任务 | [使用指南](user-guide.md) |
 | 查找所有功能入口与源码 | [功能覆盖表](feature-map.md) |
 | 新建/恢复账号、第三方登录、重新验证 | [账号与登录](accounts-and-login.md) |

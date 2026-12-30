@@ -237,7 +237,7 @@ async function seed(options: { task?: 'done' | 'running'; page?: 'agents' | 'hom
     window.aether.storage.flush()
     localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: destination, collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 50 }))
   }, { storageKey, task: seededTask, selectedId: options.selectedId, destination: options.page ?? 'agents', workspace })
-  await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
+  await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎就绪')
   if ((options.page ?? 'agents') === 'agents') await expect(editRow(alpha.name)).toBeVisible()
 }
 async function setWindow(width: number, height: number): Promise<void> {
@@ -317,7 +317,7 @@ test.describe.serial('Work Agent 管理', () => {
       if (failedRequests.length > 80) failedRequests.shift()
     })
     await app.evaluate(({ BrowserWindow }) => { const win = BrowserWindow.getAllWindows()[0]; win.setContentSize(1440, 1000); win.show(); win.focus() })
-    await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+    await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
     } catch (cause) {
       const diagnostics: Record<string, unknown> = { error: cause instanceof Error ? cause.stack : String(cause),
         url: page?.url() ?? null, closed: page?.isClosed() ?? null, pageErrors: [...errors], consoleErrors, failedRequests, stderrTail }

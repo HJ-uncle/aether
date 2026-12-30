@@ -1,6 +1,6 @@
 import { mergePendingEntries } from '../shared/next-turn-merge'
 import { createHash, randomUUID } from 'node:crypto'
-import { NextTurnQueueError, type NextTurnQueueEnvelope, type NextTurnQueueScope, type NextTurnQueueState, type QueueCommitResult, type QueueContinuationTarget } from '../shared/next-turn-queue'
+import { hasQueueSubmissionGuard, NextTurnQueueError, type NextTurnQueueEnvelope, type NextTurnQueueScope, type NextTurnQueueState, type QueueCommitResult, type QueueContinuationTarget } from '../shared/next-turn-queue'
 import { queueScopeIdentity, sameQueueScope } from '../shared/next-turn-queue-state'
 import type { SessionQueueDraft, SessionQueueRead, SessionQueueReconcileState } from '../shared/session-next-turn-api'
 import { NextTurnQueueMutationService, type QueueOwnerCapability, type TrustedQueueAuthority } from './next-turn-queue-service'
@@ -458,8 +458,7 @@ export class NextTurnDispatcher {
         const reason = error instanceof Error ? error.message.slice(0, 1024) : '接纳回执未知'
         // Only a new claim that did not reach POST can be edited again. An older
         // uncertain attempt still owns its exact wire body even when retry preparation fails.
-        const guarded = claimed.envelope.imageEditBase || claimed.envelope.mediaTurnOverrides || claimed.envelope.directMedia ||
-          claimed.envelope.recovery?.mediaTurnOverridesVersion || claimed.envelope.recovery?.directMediaVersion || claimed.envelope.attachments.some(file => file.material)
+        const guarded = hasQueueSubmissionGuard(claimed.envelope)
         await update({ kind: error instanceof QueueDispatchNotSentError && guarded ? 'not-submitted' : 'admission-unknown',
           id: entry.id, reason, ...(error instanceof QueueDispatchNotSentError && guarded ? {} : { submittedAt }), at: Date.now() })
         throw error

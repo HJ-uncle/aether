@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { resolveTaskMode, saveAgentTaskMode } from '../../features/conversation/shared/task-mode-store'
+import { loadAgentTaskMode, resolveTaskMode, saveAgentTaskMode } from '../../features/conversation/shared/task-mode-store'
 
 const developer = 'builtin:developer'
 afterEach(() => vi.unstubAllGlobals())
@@ -33,4 +33,14 @@ it('honors explicit true and false only for the selected Agent on that engine', 
     expect(resolveTaskMode({ settings, agentId, source: 'engine-b' })).toBe(!enabled)
   }
   expect(storage.setItem).toHaveBeenLastCalledWith('aether:agentTaskMode:engine-a', JSON.stringify({ custom: true }))
+})
+
+it('defaults unset Agent task mode to the provided fallback (true by default)', () => {
+  const storage = { getItem: () => null, setItem: vi.fn() }
+  vi.stubGlobal('localStorage', storage)
+  expect(loadAgentTaskMode('unset-agent', undefined, 'default-check')).toBe(true)
+  expect(loadAgentTaskMode('unset-agent', false, 'default-check')).toBe(false)
+  expect(loadAgentTaskMode('', false, 'default-check')).toBe(false)
+  saveAgentTaskMode('explicit-off', false, 'default-check')
+  expect(loadAgentTaskMode('explicit-off', true, 'default-check')).toBe(false)
 })

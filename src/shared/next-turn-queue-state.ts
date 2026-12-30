@@ -13,6 +13,7 @@ import { INVALID_IMAGE_EDIT_BASE, isImageHostId, isImageConnectionRef, isImageRe
 import {
   DEFAULT_NEXT_TURN_QUEUE_LIMITS,
   NextTurnQueueError,
+  hasQueueSubmissionGuard,
   type NextTurnQueueEnvelope,
   type NextTurnQueueLimits,
   type NextTurnQueueMutation,
@@ -21,6 +22,7 @@ import {
   type NextTurnQueueState
 } from './next-turn-queue'
 import { builtinAgentReference } from './builtin-agents'
+import { normalizeImageDelegation } from './image-delegation'
 import { parseConversationLink } from './conversation-link'
 import type { BuiltinAgentRole } from './subagent'
 import { isToolkitId } from './toolkits'
@@ -411,6 +413,7 @@ export function assertQueueEnvelope(
       'subagentModel',
       'utilityModel',
       'imageGenerationModelRef',
+      'imageDelegation',
       'videoGenerationModelRef',
       'audioTtsModelRef',
       'audioTranscriptionModelRef',
@@ -455,6 +458,11 @@ export function assertQueueEnvelope(
     if (model.observedModelId !== undefined) string(model.observedModelId, 'observed model')
   }
   if (envelope.imageGenerationModelRef !== undefined && (!isImageConnectionRef(envelope.imageGenerationModelRef) || model.requiredModelKind === 'image')) fail('Invalid image tool connection for this queued turn')
+  if (envelope.imageDelegation !== undefined) {
+    const delegation = normalizeImageDelegation(object(envelope.imageDelegation, ['selection', 'state'], 'image delegation'))
+    if (!delegation || model.requiredModelKind === 'image' || envelope.directMedia !== undefined ||
+      (delegation.state === 'ready') !== (envelope.imageGenerationModelRef !== undefined)) fail('待发消息的出图配置不一致，请重新选择模型。')
+  }
   for (const key of ['videoGenerationModelRef', 'audioTtsModelRef', 'audioTranscriptionModelRef', 'audioMusicModelRef'] as const) {
     if (envelope[key] !== undefined && (!isImageConnectionRef(envelope[key]) || model.requiredModelKind === 'image')) fail('Invalid media tool connection for this queued turn')
   }
@@ -485,8 +493,15 @@ export function assertQueueEnvelope(
   string(workspace.identity, 'workspace identity', 4096)
   if ((scope.source.mode === 'remote') !== (workspace.kind === 'remote-session'))
     fail('Workspace kind belongs to another source mode')
-  const agent = object(envelope.agent, ['primaryAgentId', 'collaborators'], 'agent')
-  if (envelope.directMedia !== undefined && agent.primaryAgentId !== null) fail('直接媒体不能混用 Agent 选择。')
+  const agent = object(envelope.agent, ['primaryAgentId', 'requestedAgentId', 'collaborators'], 'agent')
+  if (envelope.directMedia !== undefined && (agent.primaryAgentId !== null || agent.requestedAgentId !== undefined)) fail('直接媒体不能混用 Agent 选择。')
+  if (agent.requestedAgentId !== undefined) {
+    if (scope.owner !== 'work' || envelope.recovery !== undefined) fail('恢复任务不能切换 Agent。')
+    if (agent.requestedAgentId !== null && agent.requestedAgentId !== '') {
+      string(agent.requestedAgentId, 'requested Agent ID')
+      if (agent.requestedAgentId.trim() !== agent.requestedAgentId) fail('requested Agent ID is invalid')
+    }
+  }
   if (agent.primaryAgentId !== null) string(agent.primaryAgentId, 'primary Agent ID')
   list(agent.collaborators, 'collaborators', 8)
   const selected = new Set<string>(),
@@ -620,6 +635,14 @@ export function assertQueueEnvelope(
   if (bytes(JSON.stringify(value)) > limits.maxStateBytes)
     throw new NextTurnQueueError('CAPACITY', 'Queue envelope UTF-8 byte budget exceeded')
 }
+function assertSameQueueRouting(before: NextTurnQueueEnvelope, after: NextTurnQueueEnvelope): void {
+  if (before.agent.primaryAgentId !== after.agent.primaryAgentId || before.agent.requestedAgentId !== after.agent.requestedAgentId ||
+    before.imageGenerationModelRef !== after.imageGenerationModelRef || before.imageDelegation?.selection !== after.imageDelegation?.selection ||
+    before.imageDelegation?.state !== after.imageDelegation?.state) {
+    throw new NextTurnQueueError('CONFLICT', '待发消息的 Agent 和出图配置已固定，不能在编辑或合并时替换。')
+  }
+}
+
 function keepsImageEditBase(before: NextTurnQueueEnvelope, after: NextTurnQueueEnvelope): boolean {
   if (!sameImageEditBase(before.imageEditBase, after.imageEditBase)) return false
   if (!before.imageEditBase) return true
@@ -862,6 +885,7 @@ export function applyNextTurnQueueMutation(
       for (const entry of next.entries) {
         if (!ids.has(entry.id)) continue
         const replacement = replacements.find(item => item.id === entry.id)
+        if (replacement || replacements.length === 1) assertSameQueueRouting(entry.envelope, (replacement ?? replacements[0]).envelope)
         if (entry.envelope.imageEditBase && (!replacement || !keepsImageEditBase(entry.envelope, replacement.envelope)))
           throw new NextTurnQueueError('CONFLICT', '待发消息的底图已固定，不能在编辑或合并时替换。')
         if (entry.envelope.mediaTurnOverrides && !sameMediaTurnOverrides(entry.envelope.mediaTurnOverrides, replacement?.envelope.mediaTurnOverrides))
@@ -926,9 +950,8 @@ export function applyNextTurnQueueMutation(
       string(operation.reason, 'submission error', 1024)
       integer(operation.at, 'submission check time')
       const entry = next.entries.find(item => item.id === operation.id)
-      if (!entry || entry.phase !== 'dispatching' || !(entry.envelope.imageEditBase || entry.envelope.mediaTurnOverrides || entry.envelope.directMedia ||
-        entry.envelope.recovery?.mediaTurnOverridesVersion || entry.envelope.recovery?.directMediaVersion || entry.envelope.attachments.some(file => file.material)))
-        throw new NextTurnQueueError('CONFLICT', 'Only an unsent bottom-image, media parameter or material claim can return to pending')
+      if (!entry || entry.phase !== 'dispatching' || !hasQueueSubmissionGuard(entry.envelope))
+        throw new NextTurnQueueError('CONFLICT', 'Only an unsent guarded claim can return to pending')
       const { frozen: _frozen, reason: _reason, submittedAt: _submittedAt, ...unclaimed } = entry
       next.entries = next.entries.map(item => item.id === entry.id
         ? { ...unclaimed, phase: 'pending', updatedAt: Math.max(entry.updatedAt, operation.at) } : item)
@@ -1052,6 +1075,7 @@ export function applyNextTurnQueueMutation(
         throw new NextTurnQueueError('CAS', 'Entry revision changed')
       assertQueueEnvelope(operation.envelope, state.scope, limits)
       if (operation.envelope.recovery) fail('Task recovery requires the recovery owner')
+      assertSameQueueRouting(entry.envelope, operation.envelope)
       if (!keepsImageEditBase(entry.envelope, operation.envelope))
         throw new NextTurnQueueError('CONFLICT', '待发消息的底图已固定，不能在编辑时替换。')
       if (!sameMediaTurnOverrides(entry.envelope.mediaTurnOverrides, operation.envelope.mediaTurnOverrides))

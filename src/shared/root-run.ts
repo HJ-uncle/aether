@@ -1,6 +1,8 @@
 /** Paired engine root-run v1. Transport completion is independent of execution outcome. */
 import { readDirectMedia } from './direct-media-contract'
 import { readMediaTurnOverrides } from './media-turn-overrides-contract'
+import { normalizeImageDelegation, type ImageDelegation, type ImageDelegationDiagnostic } from './image-delegation'
+export { normalizeImageDelegation, type ImageDelegation }
 
 export type RootRunStatus = 'running' | 'waiting' | 'succeeded' | 'failed' | 'cancelled' | 'interrupted'
 export interface RootRunActivity {
@@ -54,6 +56,7 @@ export interface RootRunRequestConfig {
   subagentModel?: string
   utilityModel?: string
   imageGenerationModelRef?: string
+  imageDelegation?: ImageDelegation
   videoGenerationModelRef?: string
   audioTtsModelRef?: string
   audioTranscriptionModelRef?: string
@@ -70,6 +73,8 @@ export function normalizeRootRunRequestConfig(raw: unknown): RootRunRequestConfi
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
   const value = raw as Record<string, unknown>, config: RootRunRequestConfig = {}
   if (value.modelKind === 'image') config.modelKind = 'image'
+  const delegation = normalizeImageDelegation(value.imageDelegation)
+  if (delegation && !config.modelKind && value.directMedia === undefined) config.imageDelegation = delegation
   if (value.directMedia !== undefined) {
     try {
       const directMedia = readDirectMedia(value.directMedia)
@@ -172,6 +177,9 @@ function normalizeConfirmedInputs(raw: unknown): ConfirmedImageInput[] | undefin
 }
 
 export interface RootRun {
+  /** Effective at admission, not a request to change the current binding. null = Work; absent = legacy. */
+  boundAgentId?: string | null
+  imageDelegation?: ImageDelegationDiagnostic
   imageBatch?: ImageBatch
   schemaVersion: 1
   runId: string
@@ -205,7 +213,7 @@ export interface RootRun {
   previousExecutionIntervals?: Array<{ startedAt: number; finishedAt: number }>
   startedAt?: number
   finishedAt?: number
-  error?: string | { message: string; code?: string }
+  error?: string | { message: string; code?: string; retryAttempts?: number; maxRetries?: number }
   stopReason?: string
   pending: RootPending[]
 }

@@ -18,7 +18,10 @@ import { modelMessageContent } from '../utils/model-context.js'
 import { imageDimensionsDescription, imageToolPayload, imageVersionDescription } from '../utils/multimodal-context.js'
 import { browserSnapshotImageText } from '../utils/browser-output.js'
 import { isGeminiModel, sanitizeGeminiToolSchema } from './gemini-schema.js'
-import { applyChatExtraParams } from '../model-capabilities/overrides.js'
+import { applyChatExtraParams, chatToolsDisabled } from '../model-capabilities/overrides.js'
+import { canOmitParameter, rejectedToolChoice } from './openai-parameters.js'
+import { ResponsesToolCalls } from './responses-tool-calls.js'
+import { incompleteToolCall } from './tool-call-integrity.js'
 import { redactGatewayApiKey } from '../model-gateways/contract.js'
 import type { Message, ProviderReasoningReplay, ResponsesReasoningItem } from '../agent-context/index.js'
 import type { LLMAdapter, LLMAdapterOptions, LLMResponse, LLMStreamChunk } from './types.js'
@@ -274,16 +277,11 @@ function extractResponseReasoningText(response: unknown): string {
   return text
 }
 
-export function responseToLLM(response: ResponsesResponse, replayRoute?: string): LLMResponse {
-  const finishReason = response.status === 'incomplete' || response.incomplete_details?.reason === 'max_output_tokens' ? 'length' : response.status === 'completed' ? 'stop' : 'error'
-  const toolCalls: NonNullable<LLMResponse['toolCalls']> = []
-  for (const item of response.output ?? []) {
-    if (item.type !== 'function_call') continue
-    if (finishReason === 'length') throw Object.assign(new Error('Responses tool arguments were truncated; no tool was executed.'), { code: 'INCOMPLETE_TOOL_CALL', retryable: false })
-    const args = JSON.parse(item.arguments) as unknown
-    if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('Responses function call arguments must be a JSON object.')
-    toolCalls.push({ id: item.call_id, name: item.name, args: args as Record<string, unknown> })
-  }
+export function responseToLLM(response: ResponsesResponse, replayRoute?: string, toolsDisabled = false): LLMResponse {
+  const finishReason = response.status === 'incomplete' || response.incomplete_details?.reason ? 'length'
+    : response.status === 'completed' && !response.error ? 'stop' : 'error'
+  if (finishReason !== 'stop' && response.output?.some(item => item.type === 'function_call')) incompleteToolCall()
+  const toolCalls = new ResponsesToolCalls(toolsDisabled).finish(response.output ?? [])
   const usage = openAIUsageFromSnapshot(responsesUsage(response.usage))
   const reasoning = extractResponseReasoningText(response) || undefined
   const providerReasoning = buildProviderReasoningReplay(replayRoute, extractResponseReasoningItems(response))
@@ -362,10 +360,10 @@ function normalizeGatewayErrorBody(body: string): string {
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return body
     if (parsed.error !== undefined) return body
     const detailText = extractGatewayErrorDetailText(parsed.detail ?? parsed.message)
-    if (!detailText) return body
+    if (!detailText && parsed.param === undefined && !Array.isArray(parsed.detail)) return body
     return JSON.stringify({
       ...parsed,
-      error: { message: detailText },
+      error: { message: detailText, detail: parsed.detail, param: parsed.param, code: parsed.code },
     })
   } catch {
     return body
@@ -403,8 +401,9 @@ function parseResponsesJson<T>(text: string, errorMessage: string): T {
 }
 
 async function* readResponsesEvents(
-  response: Awaited<ReturnType<Fetch>>, controller: AbortController, apiKey?: string,
-): AsyncGenerator<ResponseStreamEvent> {
+  response: Awaited<ReturnType<Fetch>>, controller: AbortController, calls: ResponsesToolCalls, apiKey?: string,
+) {
+  let terminal: 'response.completed' | 'response.incomplete' | undefined
   try {
     for await (const frame of _iterSSEMessages(response, controller)) {
       if (frame.data.startsWith('[DONE]')) return
@@ -421,7 +420,11 @@ async function* readResponsesEvents(
       if (event.type === 'error') {
         throw buildResponsesGatewayError(event, 'Responses gateway reported an error event.', apiKey)
       }
-      yield event
+      if (event.type === 'response.completed' || event.type === 'response.incomplete') {
+        if (terminal && terminal !== event.type) incompleteToolCall()
+        terminal = event.type
+      }
+      yield { event, toolCalls: calls.process(event) }
     }
   } finally {
     controller.abort()
@@ -764,14 +767,10 @@ export class OpenAIResponsesAdapter implements LLMAdapter {
       if (filtered.length) params.include = filtered
       else delete params.include
     }
-    if (cachedRejected?.size) {
-      for (const name of cachedRejected) {
-        if (!name.startsWith('__')) delete params[name]
-      }
-    }
-    if (droppedParams?.size) {
-      for (const name of droppedParams) {
-        if (!name.startsWith('__')) delete params[name]
+    for (const rejected of [cachedRejected, droppedParams]) {
+      if (!rejected?.size) continue
+      for (const name of rejected) {
+        if (!name.startsWith('__') && canOmitParameter(name, params)) delete params[name]
       }
     }
     // No previous_response_id: the complete local history is authoritative, so
@@ -798,7 +797,7 @@ export class OpenAIResponsesAdapter implements LLMAdapter {
           if (!response || typeof response !== 'object' || Array.isArray(response)) throw new Error(failure)
           if (response.status === 'failed' || response.error) throw buildResponsesGatewayError(response.error, failure, this.apiKey)
           rawResponse = response
-          const result = responseToLLM(response, replayRoute)
+          const result = responseToLLM(response, replayRoute, chatToolsDisabled(options?.extraParams))
           if (result.finishReason === 'error') throw new Error(failure)
           return result
         }, requestContext, this.provider, params.model, result => openAIUsageFromSnapshot(responsesUsage(rawResponse?.usage ?? (result as unknown as { usage?: unknown }).usage)), {
@@ -817,7 +816,8 @@ export class OpenAIResponsesAdapter implements LLMAdapter {
         })
       } catch (error) {
         if (options?.signal?.aborted || isAbortError(error, options?.signal)) throw redactResponsesFailure(error, this.apiKey)
-        if (!clampedOutputTokens) {
+        const choice = rejectedToolChoice(error, params)
+        if (!choice && !clampedOutputTokens) {
           const limit = parseOutputTokenLimitError(error, params.max_output_tokens)
           if (limit !== undefined) {
             clampedOutputTokens = true
@@ -825,8 +825,8 @@ export class OpenAIResponsesAdapter implements LLMAdapter {
             continue
           }
         }
-        const bad = detectUnsupportedResponsesParam(error, params, systemInInput, reasoningInInput)
-        if (bad && !droppedParams.has(bad)) {
+        const bad = choice ?? detectUnsupportedResponsesParam(error, params, systemInInput, reasoningInInput)
+        if (bad && !droppedParams.has(bad) && canOmitParameter(bad, params)) {
           droppedParams.add(bad)
           rememberRejectedResponsesParam(this.baseUrl, params.model, bad)
           continue
@@ -844,15 +844,16 @@ export class OpenAIResponsesAdapter implements LLMAdapter {
     for (let attempt = 0; attempt < 8; attempt++) {
       const { params, requestContext, systemInInput, reasoningInInput, replayRoute } = this.request(messages, options, true, outputTokenLimitOverride, droppedParams)
       let emitted = false
+      const calls = new ResponsesToolCalls(chatToolsDisabled(options?.extraParams))
       try {
         const observed = await observeStreamRequest(async () => {
           const controller = new AbortController()
           const signal = options?.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal
           const response = await this.client.responses.create(params as ResponseCreateParamsStreaming, { signal }).asResponse()
-          return readResponsesEvents(response, controller, this.apiKey)
+          return readResponsesEvents(response, controller, calls, this.apiKey)
         },
-          requestContext, this.provider, params.model, event => 'response' in event && event.response ? openAIUsageFromSnapshot(responsesUsage(event.response.usage)) : undefined,
-          event => ['response.completed', 'response.incomplete'].includes(event.type), {
+          requestContext, this.provider, params.model, ({ event }) => 'response' in event && event.response ? openAIUsageFromSnapshot(responsesUsage(event.response.usage)) : undefined,
+          ({ event }) => ['response.completed', 'response.incomplete'].includes(event.type), {
             wire: {
               protocol: 'openai-responses',
               provider: this.provider,
@@ -861,7 +862,7 @@ export class OpenAIResponsesAdapter implements LLMAdapter {
               stream: true,
               wireParams: params,
             },
-            getRawUsage: (event, previous) => {
+            getRawUsage: ({ event }, previous) => {
               if (!('response' in event) || !event.response) return previous
               return mergeRawUsageObservation(
                 previous,
@@ -885,7 +886,11 @@ export class OpenAIResponsesAdapter implements LLMAdapter {
         let completedReasoning = ''
         const doneReasoningItems: ResponsesReasoningItem[] = []
         let completedReasoningItems: ResponsesReasoningItem[] = []
-        for await (const event of observed) {
+        for await (const { event, toolCalls } of observed) {
+          if (toolCalls?.length) {
+            emitted = true
+            yield { toolCalls, done: false }
+          }
           if (event.type === 'response.output_text.delta') {
             if (event.delta) {
               streamedText = true
@@ -927,19 +932,8 @@ export class OpenAIResponsesAdapter implements LLMAdapter {
             if (typeof text === 'string' && text) reasoningDoneText += text
             continue
           }
-          if (event.type === 'response.output_item.added' && event.item.type === 'function_call') {
-            // call_id, not item_id, links the subsequent function_call_output.
-            emitted = true
-            yield { toolCalls: [{ id: event.item.call_id, name: event.item.name, args: '', index: event.output_index }], done: false }
-            continue
-          }
-          if (event.type === 'response.function_call_arguments.delta') {
-            emitted = true
-            yield { toolCalls: [{ args: event.delta, index: event.output_index }], done: false }
-            continue
-          }
           if (event.type === 'response.completed' || event.type === 'response.incomplete') {
-            terminal = event.type === 'response.incomplete' ? 'length' : 'stop'
+            terminal = event.type === 'response.incomplete' ? 'length' : calls.size ? 'tool_calls' : 'stop'
             usage = responsesUsage(event.response.usage, usage)
             model = event.response.model ?? model
             if (event.type === 'response.completed') {
@@ -956,7 +950,7 @@ export class OpenAIResponsesAdapter implements LLMAdapter {
             emitted = true
             yield { done: false, ...usage, model }
           }
-          throw Object.assign(new Error('Responses output was truncated; no further tool execution is allowed.'), { code: 'INCOMPLETE_STREAM', retryable: true })
+          throw Object.assign(new Error('Responses 模型输出被截断，未执行该批工具。请重试或检查模型的输出长度限制。'), { code: 'INCOMPLETE_STREAM', retryable: !calls.size })
         }
         // Some third-party Responses proxies omit text deltas and deliver the final
         // text only in done/completed frames; emit it once without duplicating deltas.
@@ -983,7 +977,8 @@ export class OpenAIResponsesAdapter implements LLMAdapter {
       } catch (error) {
         if (options?.signal?.aborted || isAbortError(error, options?.signal)) throw redactResponsesFailure(error, this.apiKey)
         if (!emitted) {
-          if (!clampedOutputTokens) {
+          const choice = rejectedToolChoice(error, params)
+          if (!choice && !clampedOutputTokens) {
             const limit = parseOutputTokenLimitError(error, params.max_output_tokens)
             if (limit !== undefined) {
               clampedOutputTokens = true
@@ -991,8 +986,8 @@ export class OpenAIResponsesAdapter implements LLMAdapter {
               continue
             }
           }
-          const bad = detectUnsupportedResponsesParam(error, params, systemInInput, reasoningInInput)
-          if (bad && !droppedParams.has(bad)) {
+          const bad = choice ?? detectUnsupportedResponsesParam(error, params, systemInInput, reasoningInInput)
+          if (bad && !droppedParams.has(bad) && canOmitParameter(bad, params)) {
             droppedParams.add(bad)
             rememberRejectedResponsesParam(this.baseUrl, params.model, bad)
             continue
@@ -1001,6 +996,7 @@ export class OpenAIResponsesAdapter implements LLMAdapter {
         throw redactResponsesFailure(error, this.apiKey)
       }
     }
+    throw new Error('Responses gateway returned an unsuccessful terminal status.')
   }
 
   countTokens(text: string): number { return estimateTokens(text) }

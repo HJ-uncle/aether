@@ -4,7 +4,7 @@ import { clearSessionToolkits } from './toolkits.js'
 
 const schemas = new WeakMap<Client, Promise<void>>()
 
-function ensureSessionsSchema(db: Client): Promise<void> {
+export function ensureSessionsSchema(db: Client): Promise<void> {
   let pending = schemas.get(db)
   if (!pending) {
     pending = db.execute(`CREATE TABLE IF NOT EXISTS sessions (
@@ -20,13 +20,28 @@ function ensureSessionsSchema(db: Client): Promise<void> {
   return pending
 }
 
+export interface AgentAdmission { previous: string | null; effective: string | null }
+
+/** Change the session binding in the same transaction as the turn. A rejected or
+ * duplicate admission must not switch a subsequent user's inherited permissions. */
+export async function admitSessionAgent(db: Pick<Client, 'execute'>, tenantId: string, sessionId: string,
+  agent: AgentAdmission): Promise<void> {
+  const same = agent.previous === agent.effective
+  const result = await db.execute({
+    sql: same ? 'SELECT 1 FROM sessions WHERE session_id=? AND tenant_id=? AND agent_id IS ?'
+      : 'UPDATE sessions SET agent_id=? WHERE session_id=? AND tenant_id=? AND agent_id IS ? RETURNING 1',
+    args: [...(same ? [] : [agent.effective]), sessionId, tenantId, agent.previous],
+  })
+  if (!result.rows.length) throw Object.assign(new Error('会话的 Agent 已变化，请确认后重新发送。'), { statusCode: 409 })
+}
+
 /**
  * SessionStore：管理会话与 Agent 的绑定关系。
  *
  * 规则：
  * - 会话首次发送消息时，绑定当前 agentId（可为 null，表示裸对话）
- * - 后续请求只能使用同一 agentId，不允许切换
- * - 通过 `bindAgent` 写入绑定，`getBoundAgentId` 查询绑定
+ * - 续聊省略 agentId 则沿用当前绑定，切换和解绑在新任务接纳时生效
+ * - 通过 `bindAgent` 初始化，`getBinding` 查询绑定
  */
 export class SessionStore {
   private db = getDb()

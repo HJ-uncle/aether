@@ -348,7 +348,7 @@ async function seed(options: Partial<Pick<SessionState, 'homeDraft' | 'homeWorks
     localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 50 }))
   }, { key: storageKey, tasks: fixtureTasks.slice().reverse(), modelId, workspaceRoot, homeId, options, workspaceHistoryKey, foreignHistoryKey, workspaceHistory, foreignWorkspace })
   await page.reload(); await expect(home()).toBeVisible(); await expect(composer()).toBeVisible()
-  await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
+  await expect(page.locator('.status-bar')).toContainText('引擎就绪')
 }
 async function setWindow(width: number, height = 900): Promise<void> {
   await app!.evaluate(({ BrowserWindow }, size) => { const win = BrowserWindow.getAllWindows()[0]; win.setMinimumSize(520, 600); win.setContentSize(size.width, size.height) }, { width, height })
@@ -440,7 +440,7 @@ test.describe.serial('Work 首页', () => {
     try {
       // Shell loading and engine readiness fail differently; capture a blank renderer promptly.
       await expect(page.locator('.status-bar')).toBeVisible({ timeout: 10_000 })
-      await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+      await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
     } catch (error) {
       const diagnostic = { url: page.url(), errors, startupConsole, failedResources,
         page: await page.evaluate(() => ({ title: document.title, body: document.body?.innerText,
@@ -1399,7 +1399,7 @@ test.describe.serial('Work 首页', () => {
     const genericId = () => page.evaluate(key => localStorage.getItem(key), genericSessionStorageKey)
     await expect.poll(genericId).toMatch(/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i)
     const generic = await genericId()
-    await page.reload(); await expect(home()).toBeVisible(); await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
+    await page.reload(); await expect(home()).toBeVisible(); await expect(page.locator('.status-bar')).toContainText('引擎就绪')
     await expect.poll(genericId).toBe(generic)
     const list = page.getByRole('listbox', { name: '选择引用或工具包' })
     referenceFiles.set(workspaceRoot, ['notes/only-work.txt', 'node_modules/package/must-skip.txt'])

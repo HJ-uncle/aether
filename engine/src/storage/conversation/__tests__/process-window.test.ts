@@ -32,6 +32,27 @@ describe('completed process display projection', () => {
     expect(windowProcessMessages(small, ['question'], 'summary')).toEqual(small)
   })
 
+  it('pins the last successful plan pair once without shifting page ranges or billing', () => {
+    const rows = fixture()
+    for (const i of [1, 43, 49, 50]) {
+      rows[2 * i - 1].toolCall!.name = 'plan_update'
+      rows[2 * i].content = JSON.stringify({ plan: [], revision: i })
+      rows[2 * i].metadata = { success: i !== 49 }
+    }
+    rows[100].toolName = 'read_file' // conflicting name, not a plan receipt
+    const original = structuredClone(rows)
+    for (const [page, start, end] of [['summary', 51, 51], [0, 1, 51], [1, 0, 1]] as const) {
+      const selected = windowProcessMessages(rows, ['question'], page)
+      const visible = rows.filter((_, i) => i === 0 || i === rows.length - 1 ||
+        i === 85 || i === 86 || (i > start * 2 && i <= end * 2))
+      expect(selected.map(row => row.id)).toEqual(visible.map(row => row.id))
+      expect(selected.filter(row => row.usage)).toHaveLength(1)
+      expect(selected.at(-1)).toMatchObject({ processWindow: { start, end, total: 51, pageSize: 50 },
+        usage: { promptTokens: 1328, completionTokens: 51 } })
+    }
+    expect(rows).toEqual(original)
+  })
+
   it.each<[string, (rows: Message[]) => void]>([
     ['follow-up', rows => { rows.splice(3, 0, { id: 'extra', role: 'user', content: 'follow-up' }) }],
     ['retry', rows => { rows[1].metadata = { ...rows[1].metadata, attemptId: 'second' } }],

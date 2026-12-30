@@ -8,6 +8,7 @@ import type { Mention } from './shared/mention-context'
 import { mentionToken } from './shared/mention-context'
 import { rootFollowupMessage } from './shared/root-followup'
 import type { ChatAttachment } from '@renderer/core/engine/useChat'
+import type { ComposerMediaSelections } from '@renderer/core/engine/image-delegate'
 
 const MAX_FOLLOWUP_MESSAGE_BYTES = 32 * 1024
 import type { RootRun } from '@shared/root-run'
@@ -15,7 +16,7 @@ import { resolveCatalogModel, type ModelCatalog } from '@renderer/core/engine/mo
 import { requestedThinkingMode } from './shared/session-request-config'
 
 export interface QueuedRootFollowupContext {
-  run?: Pick<RootRun, 'modelId' | 'actualModelId' | 'requestConfig'> & { agentId?: string | null }
+  run?: Pick<RootRun, 'modelId' | 'actualModelId' | 'requestConfig' | 'boundAgentId'> & { agentId?: string | null }
   catalog?: ModelCatalog
   thinkingMode?: boolean | string
   memoryScope?: 'off' | 'session' | 'global'
@@ -33,6 +34,28 @@ export function queuedChatAttachments(entry: NextTurnQueueEntry): ChatAttachment
   }))
 }
 
+function activeAgent(run: QueuedRootFollowupContext['run']): string | null {
+  return run?.boundAgentId === undefined ? (run?.requestConfig?.agentId ?? run?.agentId) || null : run.boundAgentId
+}
+
+/** A follow-up is text for an existing run, not a new /chat with a different tool set. */
+export function followupSelectionLimitation(
+  run: QueuedRootFollowupContext['run'], agentId?: string, selections?: ComposerMediaSelections
+): string {
+  if (agentId !== undefined && (agentId || null) !== activeAgent(run)) return t('conversation.core.queue.agentNextTurn')
+  if (selections) {
+    const refs = { image: 'imageGenerationModelRef', video: 'videoGenerationModelRef',
+      'audio-tts': 'audioTtsModelRef', 'audio-music': 'audioMusicModelRef' } as const
+    for (const slot of Object.keys(refs) as (keyof typeof refs)[]) {
+      const selected = selections[slot], current = run?.requestConfig?.[refs[slot]]
+      if (selected?.kind === 'explicit' && selected.connectionId !== current || selected?.kind === 'off' && current) {
+        return t('conversation.core.queue.mediaNextTurn')
+      }
+    }
+  }
+  return ''
+}
+
 /** Queue-only settings cannot be silently carried into the active root. */
 export function queuedRootFollowupLimitation(entry: NextTurnQueueEntry, context: QueuedRootFollowupContext = {}): string {
   if (entry.phase !== 'pending') return t('conversation.core.queue.alreadySending')
@@ -40,6 +63,10 @@ export function queuedRootFollowupLimitation(entry: NextTurnQueueEntry, context:
   const envelope = entry.envelope, run = context.run, config = run?.requestConfig
   if (!envelope.draft.text.trim()) return t('conversation.core.queue.emptyBody')
   if (envelope.imageEditBase) return t('conversation.core.queue.imageEditBaseNextTurn')
+  if (envelope.mediaTurnOverrides) return t('composer.media.paramsOnlyNewTurn')
+  const change = followupSelectionLimitation(run, envelope.agent.requestedAgentId ?? undefined)
+  if (change) return change
+  if (envelope.imageDelegation?.selection === 'explicit' && !envelope.imageGenerationModelRef) return t('conversation.core.queue.mediaNextTurn')
   if (envelope.attachments.length) {
     if (context.attachmentsSupported === false) return t('conversation.core.queue.attachmentsUnsupportedEngine')
     // Remote queue receipts carry an upload token, not a workspace-relative path
@@ -47,7 +74,7 @@ export function queuedRootFollowupLimitation(entry: NextTurnQueueEntry, context:
     if (envelope.attachments.some(file => file.kind === 'remote-session')) return t('conversation.core.queue.remoteAttachmentsNextTurn')
   }
   if (envelope.agent.collaborators.length || envelope.draft.mentions.some(item => item.source === 'agent') ||
-    envelope.agent.primaryAgentId !== (config?.agentId ?? null)) return t('conversation.core.queue.collaboratorNextTurn')
+    envelope.agent.primaryAgentId !== activeAgent(run)) return t('conversation.core.queue.collaboratorNextTurn')
   const sameIds = (left: readonly string[] | undefined, right: readonly string[] | undefined): boolean =>
     JSON.stringify([...(left ?? [])].sort()) === JSON.stringify([...(right ?? [])].sort())
   const resourceChanged = (['skills', 'mcpServers', 'knowledgeBases', 'toolkits'] as const).some(key => {

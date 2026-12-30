@@ -143,9 +143,10 @@ const server = createServer((request, response) => { void (async () => {
     heavyReads.push(path); throw new Error(`Collapsed history must not fetch details: ${path}`)
   }
   if (path === '/api/v1/conversation/display') {
-    response.end(envelope({ schemaVersion: 1, grouping: 'root', turns: history.filter(item => item.role === 'user').map(item => ({
+    const roots = history.filter(item => item.role === 'user' && !item.metadata?.rootUserMessageId)
+    response.end(envelope({ schemaVersion: 1, grouping: 'root', rootRuns: current ? [current] : [], turns: roots.map(item => ({
       userMessageId: item.id, conversationId: item.conversationId, preview: item.content, createdAt: item.createdAt })),
-    messages: history, loadedTurnIds: history.filter(item => item.role === 'user').map(item => item.id), revision: 'full-parent-stable',
+    messages: history, loadedTurnIds: roots.map(item => item.id), revision: 'full-parent-stable',
     mutationRevision: 'full-parent-unchanged', backend: 'jsonl', completeness: 'complete' })); return
   }
   const data = path === '/health' ? { status: 'ok' }
@@ -213,14 +214,14 @@ test.describe.serial('Work 子代理自动完整历史', () => {
     const origin = `http://127.0.0.1:${address.port}`
     mkdirSync(fixtureRoot, { recursive: true }); fixture = mkdtempSync(join(fixtureRoot, 'subagent-full-history-profile-'))
     writeFileSync(join(fixture, 'settings.json'), JSON.stringify({ engineMode: 'remote', remoteBaseUrl: origin, autoStartEngine: true,
-      remoteWorkspaceRoot: '/remote/full-history', lastSessionId: '', lastFolder: '', lastModelId: modelId, appearance: 'light', thinkingMode: 'off' }))
+      remoteWorkspaceRoot: '/remote/full-history', lastSessionId: '', lastFolder: '', lastModelId: modelId, appearance: 'light', thinkingMode: 'off', showConversationUsage: true, taskModeWork: true }))
     const env: Record<string, string> = Object.fromEntries(Object.entries(process.env).flatMap(([key, value]) => value === undefined ? [] : [[key, value]]))
     for (const name of Object.keys(env)) if (['ELECTRON_RUN_AS_NODE', 'ELECTRON_RENDERER_URL', 'AETHER_IDE_REMOTE_API_KEY', 'AETHER_IDE_REMOTE_BEARER_TOKEN', 'AETHER_IDE_REMOTE_AUTH_URL'].includes(name.toUpperCase())) delete env[name]
     env.AETHER_IDE_REMOTE_INSTANCE_TOKEN = token; env.AETHER_GLOBAL_DIR = join(fixture, 'global')
     app = await electron.launch({ args: [process.env.AETHER_E2E_APP_ENTRY || join(root, 'out/main/index.js'), `--user-data-dir=${fixture}`], cwd: root, env })
     page = await app.firstWindow(); page.on('pageerror', error => errors.push(error.message)); page.on('crash', () => errors.push('Renderer crashed'))
     await app.evaluate(({ BrowserWindow }) => { const window = BrowserWindow.getAllWindows()[0]; window.setContentSize(1440, 900); window.show(); window.focus() })
-    await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+    await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
     const key = 'aether.work.state.v1:' + encodeURIComponent(engineStorageKey({ mode: 'remote', baseUrl: origin }))
     await page.evaluate(({ key, sessionId, title, modelId, now }) => {
       const state = { tasks: [{ id: sessionId, title, status: 'done', draft: '', createdAt: now, updatedAt: now,
@@ -229,7 +230,7 @@ test.describe.serial('Work 子代理自动完整历史', () => {
       if (window.aether?.storage?.set(key, state)) window.aether.storage.flush()
       localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: true, tab: 'subagents', pane: 'workspace', ratio: 56 }))
     }, { key, sessionId, title, modelId, now })
-    await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
+    await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎就绪')
     await expect(work().getByRole('heading', { level: 1, name: title, exact: true })).toBeVisible()
   })
   test.afterEach(async ({}, info) => {
@@ -269,14 +270,18 @@ test.describe.serial('Work 子代理自动完整历史', () => {
     await expect(message('rich-answer')).toContainText(proseBeforeTool)
     await expect(message('rich-answer')).toContainText(proseAfterTool)
     await expect(message('tail-answer')).toContainText('TAIL_ANSWER_A')
-    expect(await transcript().locator('.work-message__process-toggle').count()).toBeGreaterThan(0)
-    await expect(transcript().locator('.work-message__process-toggle[aria-expanded="true"]')).toHaveCount(0)
-    await expect(transcript().locator('.work-message__process, .work-message__thinking, .work-tool-activity, .logline__detail, .md-code')).toHaveCount(0)
+    const processToggle = transcript().locator('.work-message__process-toggle, .work-process-section--standalone .work-process-section__toggle')
+    await expect(processToggle).toHaveCount(1)
+    await expect(transcript().locator('.work-message__process-toggle')).toHaveCount(0)
+    await expect(processToggle).toHaveAttribute('aria-expanded', 'false')
+    await expect(transcript().locator('.work-process-section__disclosure, .work-message__thinking, .work-tool-activity, .logline__detail, .md-code')).toHaveCount(0)
     await expect(transcript()).not.toContainText('TOOL_OUTPUT_BEGIN')
     await expect(transcript()).not.toContainText('THINKING_BEGIN')
 
     const rich = message('rich-answer')
-    await rich.getByRole('button', { name: '展开过程', exact: true }).click()
+    const richToggle = rich.locator('.work-process-section--standalone .work-process-section__toggle')
+    await expect(richToggle).toHaveAttribute('aria-label', '展开阶段过程，1 次工具调用')
+    await richToggle.click()
     await expect(rich.getByRole('button', { name: '显示思考', exact: true })).toHaveCount(0)
     const tool = rich.locator('.work-tool-activity')
     await expect(tool).toHaveCount(1)
@@ -293,7 +298,7 @@ test.describe.serial('Work 子代理自动完整历史', () => {
     await expect(tool.locator('.logline__detail')).toContainText('TOOL_OUTPUT_BEGIN')
     await tool.locator('.compact-tool-row > button').click()
     await expect(tool.locator('.logline__detail')).toHaveCount(0)
-    await rich.getByRole('button', { name: '收起过程', exact: true }).click()
+    await rich.getByRole('button', { name: '收起阶段过程，1 次工具调用', exact: true }).click()
     await expect(rich.locator('.work-tool-activity')).toHaveCount(0)
 
     const reasoning = message('thinking-only')
@@ -322,7 +327,7 @@ test.describe.serial('Work 子代理自动完整历史', () => {
     await expect(showThinking).not.toBeChecked()
     await preferences.getByRole('button', { name: '关闭对话偏好', exact: true }).click()
     await expect(reasoning.getByRole('button', { name: '展开过程', exact: true })).toHaveCount(0)
-    await expect(transcript().locator('.work-message__process, .work-message__thinking, .work-tool-activity')).toHaveCount(0)
+    await expect(transcript().locator('.work-process-section__disclosure, .work-message__thinking, .work-tool-activity')).toHaveCount(0)
     await rich.scrollIntoViewIfNeeded()
     const screenshot = info.outputPath('full-history-collapsed-process.png')
     await page.screenshot({ path: screenshot, animations: 'disabled' })
@@ -368,21 +373,21 @@ test.describe.serial('Work 子代理自动完整历史', () => {
     await expect(message('history-0')).toContainText('HISTORY_000')
     await expect(message('long-answer')).toContainText('LONG_ANSWER_END')
     await expect(transcript().getByRole('button', { name: /加载更早消息|加载较新消息/ })).toHaveCount(0)
-    await expect(transcript().locator('.work-message__process-toggle[aria-expanded="true"]')).toHaveCount(0)
+    await expect(transcript().locator('.work-message__process-toggle[aria-expanded="true"], .work-process-section--standalone .work-process-section__toggle[aria-expanded="true"]')).toHaveCount(0)
   })
 
   test('手动刷新保留相同历史消息及已展开过程', async () => {
     await selectChild('A')
     const rich = message('rich-answer')
-    await rich.getByRole('button', { name: '展开过程', exact: true }).click()
+    await rich.getByRole('button', { name: '展开阶段过程，1 次工具调用', exact: true }).click()
     await rich.locator('.compact-tool-row > button').click()
     await expect(rich.locator('.logline__detail')).toContainText('TOOL_OUTPUT_BEGIN')
     await refreshChild(childA)
     await expect(message('history-0')).toContainText('HISTORY_000')
     await expect(message('long-answer')).toContainText('LONG_ANSWER_END')
-    await expect(rich.getByRole('button', { name: '收起过程', exact: true })).toBeVisible()
+    await expect(rich.getByRole('button', { name: '收起阶段过程，1 次工具调用', exact: true })).toBeVisible()
     await expect(rich.locator('.logline__detail')).toContainText('TOOL_OUTPUT_BEGIN')
-    await rich.getByRole('button', { name: '收起过程', exact: true }).click()
+    await rich.getByRole('button', { name: '收起阶段过程，1 次工具调用', exact: true }).click()
     await expect(rich.locator('.logline__detail')).toHaveCount(0)
   })
 
@@ -417,7 +422,7 @@ test.describe.serial('Work 子代理自动完整历史', () => {
     await expect(transcript().getByRole('alert')).toHaveCount(0)
     await expect(message('history-0')).toContainText('HISTORY_000')
     await expect(message('long-answer')).toContainText('LONG_ANSWER_END')
-    await expect(transcript().locator('.work-message__process, .work-message__thinking, .work-tool-activity')).toHaveCount(0)
+    await expect(transcript().locator('.work-process-section__disclosure, .work-message__thinking, .work-tool-activity')).toHaveCount(0)
     await expect(delayed).toHaveCount(0)
     expect(reads()).toBe(initial + 5)
     expect(failureCount).toBe(3)
@@ -485,6 +490,9 @@ test.describe.serial('Work 子代理自动完整历史', () => {
     await expect(user).not.toHaveClass(/work-message--peer/)
     await expect(user.getByRole('button', { name: /完整阅读代理 B|主代理/ })).toHaveCount(0)
 
+    const peer = work().locator('.work-conversation-turn[data-collaboration="true"]')
+    await expect(peer.locator('.work-conversation-turn__timestamp, .work-message--user, .message__bubble')).toHaveCount(0)
+    await expect(peer.locator('.work-message--peer .work-message__peer-preview')).toBeVisible()
     await checkPeerNavigation()
   })
 
@@ -492,7 +500,7 @@ test.describe.serial('Work 子代理自动完整历史', () => {
     activeRows = groupedRows
     try {
       await page.reload()
-      await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
+      await expect(page.locator('.status-bar')).toContainText('引擎就绪')
       await openChildren()
       const turn = work().locator('.work-conversation__content .work-conversation-turn')
       await expect(turn).toHaveCount(1)
@@ -549,7 +557,7 @@ test.describe.serial('Work 子代理自动完整历史', () => {
     try {
       await page.evaluate(() => localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'projects', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 50 })))
       await page.reload()
-      await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
+      await expect(page.locator('.status-bar')).toContainText('引擎就绪')
       const projects = page.locator('.work-projects')
       await projects.getByRole('button', { name: '对话内容', exact: true }).click()
       await projects.getByRole('searchbox', { name: '搜索对话内容' }).fill('末段定位词')
@@ -610,7 +618,7 @@ test.describe.serial('Work 子代理自动完整历史', () => {
     ]
     try {
       await page.reload()
-      await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
+      await expect(page.locator('.status-bar')).toContainText('引擎就绪')
       const turns = work().locator('.work-conversation__content .work-conversation-turn')
       await expect(turns).toHaveCount(2)
       // Exercise both scrolling boundaries even on themes with an unbounded process.
@@ -636,8 +644,12 @@ test.describe.serial('Work 子代理自动完整历史', () => {
       await expect(turns.locator(preview)).toHaveCount(0)
       await processes.first().click()
       const intro = first.locator('[data-message-id="older-intro"]')
+      await expect(intro.locator(preview)).toHaveText('前置协作消息')
+      await expect(intro.locator(body)).toHaveCount(0)
+      await intro.locator(preview).press('Enter')
       await expect(intro.locator(body)).toHaveText('前置协作消息')
-      await expect(intro.locator(preview)).toHaveCount(0)
+      await intro.locator(preview).press('Enter')
+      await expect(intro.locator(body)).toHaveCount(0)
       await first.locator('[data-message-id="older-peer"]').locator(preview).click()
       await expect(first.locator('[data-message-id="older-peer"]').locator(body)).toBeVisible()
       await processes.last().press('ControlOrMeta+f')
@@ -652,6 +664,66 @@ test.describe.serial('Work 子代理自动完整历史', () => {
       await bounds.evaluate(el => el.remove())
     } finally {
       activeRows = parentRows
+    }
+  })
+
+  test('任务模式无清单时十条协作记录共用一个过程，收起后只留补充和结果', async ({}, info) => {
+    const reports = Array.from({ length: 10 }, (_, i) => ({ ...peerRow, id: `report-${i}`,
+      content: `第 ${i + 1} 项核对完成，记录已保留。${'核对文件清单与来源。'.repeat(15)}`,
+      metadata: { ...steerMetadata, ...peerMetadata, clientMessageId: `delivery-${i}` } }))
+    activeRows = [requestRow, groupedRows[1], ...reports, { ...replyRow, usage: { totalTokens: 7300 } }]
+    try {
+      await page.reload()
+      await expect(page.locator('.status-bar')).toContainText('引擎就绪')
+      await openChildren()
+      const turn = work().locator('.work-conversation__content .work-conversation-turn')
+      await expect(turn).toHaveCount(1)
+      await expect(turn.locator('.work-conversation-turn__timestamp')).toHaveCount(1)
+      const toggle = turn.locator('.work-message__process-toggle')
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+      await expect(turn.getByText(supplement, { exact: true })).toBeVisible()
+      await expect(toggle.locator('.work-plan__collaboration')).toHaveCount(0)
+      await expect(turn.locator('.work-message__answer')).toBeVisible()
+      await page.mouse.move(10, 10)
+      await page.screenshot({ path: info.outputPath('collapsed.png') })
+      await toggle.click()
+      const peers = turn.locator('.work-message--peer')
+      await expect(peers).toHaveCount(10)
+      await expect(toggle.locator('.work-plan__collaboration')).toHaveText('10 条协作消息')
+      await expect(peers.last()).toBeVisible()
+      await expect(peers.last()).toBeInViewport()
+      await page.mouse.move(10, 10)
+      await page.screenshot({ path: info.outputPath('expanded.png') })
+      await expect(peers.locator('.message__bubble, .work-message__user')).toHaveCount(0)
+      await expect(turn.locator('.work-message__reply-actions .turn-usage')).toHaveCount(0)
+      await expect(turn.locator('.turn-usage__trigger')).toHaveCount(1)
+      await expect(turn.locator('.work-message__process-bar .turn-usage__trigger')).toBeVisible()
+      await turn.locator('.turn-usage__trigger').click()
+      await expect(page.locator('.usage-popover__total-value')).toHaveAttribute('data-tooltip', '7,300 tokens')
+      await page.keyboard.press('Escape')
+      const dark = page.getByRole('button', { name: '切换到深色主题', exact: true })
+      await dark.click()
+      await expect(page.getByRole('button', { name: '切换到浅色主题', exact: true })).toBeVisible()
+      for (const width of [1440, 1180, 940]) {
+        await app.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0].setContentSize(w, 900), width)
+        await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getContentSize()[0])).toBe(width)
+        if (!await toggle.isVisible()) await work().getByRole('button', { name: '收起工作区', exact: true }).click()
+        await expect(toggle).toBeVisible()
+        await expect.poll(() => peers.evaluateAll(rows => rows.length === 10 && rows.every(row => {
+          const sender = row.querySelector('.work-message__peer-meta')!
+          return row.clientWidth > 0 && Math.abs(row.getBoundingClientRect().left - sender.getBoundingClientRect().left) <= 1 && row.scrollWidth <= row.clientWidth + 1
+        }))).toBe(true)
+        await page.screenshot({ path: info.outputPath(`width-${width}.png`) })
+      }
+      await toggle.click()
+      await expect(peers).toHaveCount(0)
+      await expect(turn.locator('.turn-usage')).toHaveCount(0)
+      await expect(turn.locator('.work-message__answer')).toBeVisible()
+    } finally {
+      activeRows = parentRows
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1440, 900))
+      const light = page.getByRole('button', { name: '切换到浅色主题', exact: true })
+      if (await light.isVisible()) await light.click()
     }
   })
 

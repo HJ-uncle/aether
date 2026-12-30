@@ -46,6 +46,7 @@ vi.mock('../../../../core/subagent/runner.js', () => ({
 vi.mock('../../../../core/subagent/store.js', () => ({
   getSubagentStore: () => ({
     listRunsForParent: mocks.listChildren,
+    listHeadersForParentTools: async () => [],
     listChildSessionIds: mocks.listChildSessions,
     deleteRuns: mocks.deleteChildren,
     deleteRunsForParent: mocks.deleteAllChildren,
@@ -523,6 +524,161 @@ describe.each(['jsonl', 'sqlite'] as const)('POST /conversation/fork (%s backend
     expect(forkedHistory.some(m => m.content === 'recent reply 3')).toBe(true)
     expect(forkedHistory.some(m => m.content === 'recent reply 4')).toBe(false)
   })
+
+  if (backend === 'jsonl') {
+    it('keeps compact model context separate from full archive, media and links through repeated forks', async () => {
+      const name = '.ae/attachments/early.txt'
+      writeScratchFile(sourceSessionId, name, 'original bytes')
+      const media = await sessionMediaAssets.ingestBuffer(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'), {
+        tenantId, sessionId: sourceSessionId, kind: 'image', role: 'generated', name: 'source.png', mimeType: 'image/png',
+      })
+      const attachment = { name, type: 'text/plain', mediaAssetId: media.assetId }
+      await seedCompletedTurn({ userText: `first [file](${downloadLink(sourceSessionId, name)})`, assistantText: 'first answer', userAttachments: [attachment], withTool: true })
+      const second = await seedCompletedTurn({ userText: 'second', assistantText: 'second answer' })
+      await seedCompletedTurn({ userText: 'later', assistantText: 'later answer' })
+      await history.compress({ tenantId, sessionId: sourceSessionId }, async () => 'earlier summary', 4)
+      let parent = sourceSessionId, anchor = second.run.assistantMessageId
+      for (let i = 0; i < 2; i++) {
+        const response = await app.inject({ method: 'POST', url: '/conversation/fork', payload: { sourceSessionId: parent, anchorMessageId: anchor } })
+        expect(response.statusCode, response.body).toBe(201)
+        const data = response.json().data
+        expect(data).toMatchObject({ inheritedTurnCount: 2, copiedRuns: 2, compacted: true })
+        const ctx = { tenantId, sessionId: data.sessionId }
+        const projection = await history.getFullHistory(ctx)
+        expect(projection.map(m => m.content)).toEqual(['【历史上下文摘要】earlier summary', 'second', 'second answer'])
+        const archive = (await history.getArchive!(ctx)).messages
+        expect(archive.map(m => m.content)).toEqual([`first [file](${downloadLink(data.sessionId, name)})`, '', 'README contents', 'first answer', 'second', 'second answer'])
+        expect(archive[0].modelInputContent).toBe(`provider:${archive[0].content}`)
+        expect(archive[1].toolCall?.id).toBe(archive[2].toolCallId)
+        expect(fs.readFileSync(scratchFile(data.sessionId, name), 'utf8')).toBe('original bytes')
+        const [file] = archive[0].metadata!.attachments as Array<{ mediaAssetId: string }>
+        expect(file.mediaAssetId).not.toBe(media.assetId)
+        expect(await sessionMediaAssets.getById(tenantId, data.sessionId, file.mediaAssetId)).toMatchObject({ sha256: media.sha256 })
+        const display = await app.inject(`/conversation/display?sessionId=${data.sessionId}&initialDisplay=1&limit=1`)
+        expect(display.statusCode, display.body).toBe(200)
+        expect(display.json().data.turns).toHaveLength(2)
+        parent = data.sessionId
+        anchor = data.anchor.mappedAssistantMessageId
+      }
+    })
+
+    it('keeps micro-cleared tool results readable in the archive but not in the model projection', async () => {
+      const turn = await seedCompletedTurn({ userText: 'read', assistantText: 'done', withTool: true })
+      await history.microCompactToolResults!({ tenantId, sessionId: sourceSessionId }, { keepRecent: 0 })
+      const response = await app.inject({ method: 'POST', url: '/conversation/fork', payload: { sourceSessionId, anchorRunId: turn.run.runId } })
+      expect(response.statusCode, response.body).toBe(201)
+      const ctx = { tenantId, sessionId: response.json().data.sessionId }
+      expect((await history.getFullHistory(ctx))[2].content).toBe('[tool result cleared]')
+      expect((await history.getArchive!(ctx)).messages[2].content).toBe('README contents')
+    })
+
+    async function legacyBranch() {
+      const name = '.ae/attachments/missing.txt'
+      writeScratchFile(sourceSessionId, name, 'inherited bytes')
+      await seedCompletedTurn({ userText: `first [file](${downloadLink(sourceSessionId, name)})`, assistantText: 'first answer', withTool: true, userAttachments: [{ name }] })
+      const second = await seedCompletedTurn({ userText: 'second', assistantText: 'second answer' })
+      await seedCompletedTurn({ userText: 'after anchor', assistantText: 'not inherited' })
+      const sessionId = `work-${randomUUID()}`
+      const ctx = { tenantId, sessionId }
+      const source = await history.getFullHistory({ tenantId, sessionId: sourceSessionId })
+      const mappedTurnId = randomUUID(), mappedAssistantMessageId = randomUUID(), mappedRunId = randomUUID()
+      const suffix = source.slice(4, 6).map(m => ({ ...m, id: m.role === 'user' ? randomUUID() : mappedAssistantMessageId,
+        conversationId: mappedTurnId, metadata: { turnId: mappedTurnId, rootRunId: mappedRunId } }))
+      await history.writeForkedSession!(ctx, [{ role: 'system', content: 'legacy summary', metadata: { isCompactSummary: true } }, ...suffix])
+      await forkLineageStore.record(tenantId, { sessionId, sourceSessionId, sourceTurnId: second.run.turnId, sourceRunId: second.run.runId,
+        sourceAssistantMessageId: second.run.assistantMessageId, mappedTurnId, mappedRunId, mappedAssistantMessageId,
+        inheritedSeqWatermark: 3, inheritedTurnCount: 1, forkedAt: Date.now() })
+      const tail = await seedCompletedTurn({ sessionId, userText: 'branch follow-up', assistantText: 'branch result' })
+      return { ctx, sessionId, name, tail, mappedAssistantMessageId }
+    }
+
+    it('repairs a legacy fork once on concurrent reopens, preserving its new run, anchor, IDs and projection', async () => {
+      const { ctx, sessionId, name, tail, mappedAssistantMessageId } = await legacyBranch()
+      const before = await history.getFullHistory(ctx)
+      const displays = await Promise.all([1, 2].map(() => app.inject(`/conversation/display?sessionId=${sessionId}&limit=10`)))
+      for (const display of displays) {
+        expect(display.statusCode, display.body).toBe(200)
+        expect(display.json().data.turns).toHaveLength(3)
+      }
+      const archive = (await history.getArchive!(ctx)).messages
+      expect(archive.map(m => m.content)).toEqual([`first [file](${downloadLink(sessionId, name)})`, '', 'README contents', 'first answer', 'second', 'second answer', 'branch follow-up', 'branch result'])
+      expect(archive[5].id).toBe(mappedAssistantMessageId)
+      expect(archive[7].id).toBe(tail.run.assistantMessageId)
+      expect(fs.readFileSync(scratchFile(sessionId, name), 'utf8')).toBe('inherited bytes')
+      const model = (messages: Message[]) => messages.map(({ id, role, content }) => ({ id, role, content }))
+      expect(model(await history.getFullHistory(ctx))).toEqual(model(before))
+      expect((await rootRunStore.latest(tenantId, sessionId))!.runId).toBe(tail.run.runId)
+      expect(await forkLineageStore.getOrigin(tenantId, sessionId)).toMatchObject({ inheritedTurnCount: 2, inheritedSeqWatermark: 7 })
+      expect(await forkLineageStore.pendingArchive(tenantId, sessionId)).toBeNull()
+      const result = await app.inject({ method: 'POST', url: '/conversation/fork', payload: { sourceSessionId: sessionId, anchorMessageId: archive[3].id } })
+      expect(result.statusCode, result.body).toBe(201)
+      expect(result.json().data.inheritedTurnCount).toBe(1)
+    })
+
+    it('repairs early assistant-only forks using the existing run and user identity', async () => {
+      const old = await seedCompletedTurn({ userText: 'before', assistantText: 'early answer' })
+      const split = await seedCompletedTurn({ userText: 'split prompt', assistantText: 'split result', withTool: true })
+      const sessionId = `work-${randomUUID()}`, ctx = { tenantId, sessionId }
+      const mapped = await rootRunStore.create(tenantId, sessionId, 'fixture', [], {})
+      await rootRunStore.update(tenantId, mapped.runId, { status: 'succeeded' })
+      const source = (await history.getFullHistory({ tenantId, sessionId: sourceSessionId })).at(-1)!
+      await history.writeForkedSession!(ctx, [
+        { role: 'system', content: 'summary before result', metadata: { isCompactSummary: true } },
+        { ...source, id: mapped.assistantMessageId, conversationId: mapped.turnId, metadata: { rootRunId: mapped.runId, turnId: mapped.turnId } },
+      ])
+      await forkLineageStore.record(tenantId, { sessionId, sourceSessionId, sourceTurnId: split.run.turnId, sourceRunId: split.run.runId,
+        sourceAssistantMessageId: split.run.assistantMessageId, mappedTurnId: mapped.turnId, mappedRunId: mapped.runId,
+        mappedAssistantMessageId: mapped.assistantMessageId, inheritedSeqWatermark: 2, inheritedTurnCount: 0, forkedAt: Date.now() })
+      const response = await app.inject(`/conversation/display?sessionId=${sessionId}&limit=10`)
+      expect(response.json().data.turns).toHaveLength(2)
+      const archive = (await history.getArchive!(ctx)).messages
+      expect(archive.map(m => m.content)).toEqual(['before', 'early answer', 'split prompt', '', 'README contents', 'split result'])
+      expect(archive[0].id).not.toBe(old.run.userMessageId)
+      expect(archive[2].id).toBe(mapped.userMessageId)
+      expect(archive.slice(2).every(msg => msg.metadata?.rootRunId === mapped.runId)).toBe(true)
+      expect(await rootRunStore.list(tenantId, sessionId)).toHaveLength(2)
+      expect((await history.getFullHistory(ctx)).map(m => m.content)).toEqual(['【历史上下文摘要】summary before result', 'split result'])
+    })
+
+    it('finishes interrupted bookkeeping without duplicating the prefix or copied runs', async () => {
+      const { sessionId } = await legacyBranch()
+      vi.spyOn(forkLineageStore, 'completeArchive').mockRejectedValueOnce(new Error('interrupted'))
+      const first = await app.inject(`/conversation/display?sessionId=${sessionId}`)
+      expect(first.json().data.turns).toHaveLength(3)
+      expect(await forkLineageStore.pendingArchive(tenantId, sessionId)).not.toBeNull()
+      const retry = await app.inject(`/conversation/display?sessionId=${sessionId}`)
+      expect(retry.json().data.turns).toHaveLength(3)
+      expect(await forkLineageStore.pendingArchive(tenantId, sessionId)).toBeNull()
+      expect(await forkLineageStore.getOrigin(tenantId, sessionId)).toMatchObject({ inheritedTurnCount: 2, inheritedSeqWatermark: 7 })
+      expect(await rootRunStore.list(tenantId, sessionId)).toHaveLength(2)
+    })
+
+    it('leaves an unverifiable legacy branch alone when its source is missing', async () => {
+      const { ctx, sessionId, name } = await legacyBranch()
+      const before = await history.getArchive!(ctx)
+      await history.clear({ tenantId, sessionId: sourceSessionId })
+      const response = await app.inject(`/conversation/display?sessionId=${sessionId}`)
+      expect(response.statusCode, response.body).toBe(200)
+      expect((await history.getArchive!(ctx)).messages).toEqual(before.messages)
+      expect(fs.existsSync(scratchFile(sessionId, name))).toBe(false)
+    })
+
+    it('does not overwrite an existing attachment or lose later work when old-branch repair fails', async () => {
+      const { ctx, sessionId, name } = await legacyBranch()
+      const own = writeScratchFile(sessionId, name, 'branch bytes')
+      const before = (await history.getArchive!(ctx)).messages
+      const response = await app.inject(`/conversation/display?sessionId=${sessionId}`)
+      expect(response.statusCode).toBe(200)
+      expect((await history.getArchive!(ctx)).messages).toEqual(before)
+      expect(fs.readFileSync(own, 'utf8')).toBe('branch bytes')
+      expect(await rootRunStore.list(tenantId, sessionId)).toHaveLength(1)
+      expect(await forkLineageStore.pendingArchive(tenantId, sessionId)).not.toBeNull()
+      fs.writeFileSync(own, 'inherited bytes')
+      const retry = await app.inject(`/conversation/archive?sessionId=${sessionId}`)
+      expect(retry.statusCode, retry.body).toBe(200)
+      expect((await history.getArchive!(ctx)).messages).toHaveLength(8)
+    })
+  }
 
   it('clones final results and session media assets so forked session can authorize and read deliverables', async () => {
     const pngBytes = Buffer.concat([
@@ -1067,11 +1223,15 @@ describe.each(['jsonl', 'sqlite'] as const)('POST /conversation/fork (%s backend
     expect(splitDisplay.messages.some((m: Message) => m.content === 'turn 2 final report')).toBe(true)
 
     if (backend === 'jsonl') {
-      expect(splitRes.json().data.inheritedTurnCount).toBe(1)
+      expect(splitRes.json().data.inheritedTurnCount).toBe(2)
+      expect(splitHistory.some(m => m.content === 'turn 1 answer')).toBe(false)
+      expect(splitDisplay.turns).toHaveLength(2)
+      expect(splitDisplay.turns[0].preview).toContain('turn 1 question')
+      expect(splitDisplay.messages.some((m: Message) => m.content === 'turn 1 answer')).toBe(true)
       expect(splitHistory.some(m => m.role === 'user' && m.content === 'turn 2 multi-tool question')).toBe(true)
       expect(splitHistory.some(m => m.role === 'tool' && m.content === 'README contents')).toBe(true)
       expect(splitHistory.some(m => m.role === 'tool' && m.content === 'NOTES contents')).toBe(true)
-      expect(splitDisplay.turns[0].preview).toContain('turn 2 multi-tool question')
+      expect(splitDisplay.turns[1].preview).toContain('turn 2 multi-tool question')
 
       // 2) Fork from the following turn (t3): turn 2's post-summary report must NOT be silently dropped
       const nextTargetId = `work-${randomUUID()}`
@@ -1085,7 +1245,7 @@ describe.each(['jsonl', 'sqlite'] as const)('POST /conversation/fork (%s backend
         },
       })
       expect(nextRes.statusCode, nextRes.body).toBe(201)
-      expect(nextRes.json().data.inheritedTurnCount).toBe(2)
+      expect(nextRes.json().data.inheritedTurnCount).toBe(3)
       const nextHistory = await history.getFullHistory({ tenantId, sessionId: nextTargetId })
       expect(nextHistory[0].metadata?.isCompactSummary).toBe(true)
       expect(nextHistory.some(m => m.role === 'user' && m.content === 'turn 2 multi-tool question')).toBe(true)
@@ -1096,7 +1256,8 @@ describe.each(['jsonl', 'sqlite'] as const)('POST /conversation/fork (%s backend
       const nextDisplayRes = await app.inject(`/conversation/display?sessionId=${encodeURIComponent(nextTargetId)}&limit=10`)
       expect(nextDisplayRes.statusCode, nextDisplayRes.body).toBe(200)
       const nextDisplay = nextDisplayRes.json().data
-      expect(nextDisplay.turns).toHaveLength(2)
+      expect(nextDisplay.turns).toHaveLength(3)
+      expect(nextDisplay.messages.some((m: Message) => m.content === 'turn 1 answer')).toBe(true)
       expect(nextDisplay.messages.some((m: Message) => m.content === 'turn 2 final report')).toBe(true)
       expect(nextDisplay.messages.some((m: Message) => m.content === 'turn 3 answer')).toBe(true)
     } else {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   pickNextPrefetchTurnId,
   type PrefetchCatalogEntry,
@@ -10,7 +10,8 @@ export interface UseConversationHistoryPrefetchOptions {
   active: boolean
   catalog: readonly PrefetchCatalogEntry[]
   loadedTurnIds: readonly string[]
-  loadDisplayTurn: (userMessageId: string, background?: boolean) => Promise<boolean>
+  /** null means no authoritative result, e.g. a refresh took priority. */
+  loadDisplayTurn: (userMessageId: string, background: boolean) => Promise<boolean | null>
 }
 
 export interface ConversationHistoryPrefetchState {
@@ -21,11 +22,6 @@ export interface ConversationHistoryPrefetchState {
   retryTurn: (userMessageId: string) => Promise<boolean>
 }
 
-/**
- * Coordinates automatic viewport-driven history body prefetching with
- * per-turn failure isolation so normal scrolling never requires manual clicks
- * and failed reads never spin in an infinite retry loop.
- */
 export function useConversationHistoryPrefetch({
   taskId,
   active,
@@ -35,144 +31,81 @@ export function useConversationHistoryPrefetch({
 }: UseConversationHistoryPrefetchOptions): ConversationHistoryPrefetchState {
   const [failedTurnIds, setFailedTurnIds] = useState<ReadonlySet<string>>(() => new Set())
   const [retryingTurnId, setRetryingTurnId] = useState<string | null>(null)
-  const inFlightRef = useRef(new Set<string>())
-  const attemptRef = useRef(new Map<string, number>())
-  const failedRef = useRef<ReadonlySet<string>>(failedTurnIds)
-  failedRef.current = failedTurnIds
-  const catalogRef = useRef(catalog)
-  catalogRef.current = catalog
-  const loadedSetRef = useRef(new Set(loadedTurnIds))
-  loadedSetRef.current = new Set(loadedTurnIds)
-  const loadRef = useRef(loadDisplayTurn)
-  loadRef.current = loadDisplayTurn
-  const taskIdRef = useRef(taskId)
-  const sequence = useRef(0)
-  // The child can request the first page from a layout effect, before the
-  // parent's passive effects run. Never clear that new in-flight request.
-  if (taskIdRef.current !== taskId) {
-    taskIdRef.current = taskId
-    inFlightRef.current.clear()
-    attemptRef.current.clear()
-  }
+  const loaded = useMemo(() => new Set(loadedTurnIds), [loadedTurnIds])
+  // The child reports its first viewport in a layout effect, before passive
+  // effects can reset the previous task. Give each task its own request owner.
+  const owner = useMemo(() => ({
+    taskId,
+    pending: new Set<string>(),
+    range: null as PrefetchViewportRange | null,
+    resume: null as ReturnType<typeof setTimeout> | null
+  }), [taskId])
+  const latest = useRef({ owner, active, catalog, loaded, loadDisplayTurn, failedTurnIds })
+  latest.current = { owner, active, catalog, loaded, loadDisplayTurn, failedTurnIds }
 
   useEffect(() => {
-    setFailedTurnIds(previous => (previous.size ? new Set() : previous))
+    setFailedTurnIds(previous => previous.size ? new Set() : previous)
     setRetryingTurnId(null)
-  }, [taskId])
+    return () => {
+      if (owner.resume !== null) clearTimeout(owner.resume)
+      owner.pending.clear()
+    }
+  }, [owner])
 
   useEffect(() => {
-    if (!loadedTurnIds.length) return
     setFailedTurnIds(previous => {
       if (!previous.size) return previous
-      let changed = false
       const next = new Set(previous)
-      for (const id of loadedTurnIds) {
-        if (next.delete(id)) changed = true
-      }
-      return changed ? next : previous
+      for (const id of previous) if (loaded.has(id)) next.delete(id)
+      return next.size === previous.size ? previous : next
     })
-  }, [loadedTurnIds])
+  }, [loaded])
 
-  const requestBackground = useCallback((userMessageId: string): void => {
-    if (!userMessageId || loadedSetRef.current.has(userMessageId) || inFlightRef.current.has(userMessageId)) return
-    const ownerTaskId = taskIdRef.current
-    const token = ++sequence.current
-    attemptRef.current.set(userMessageId, token)
-    inFlightRef.current.add(userMessageId)
-    const finish = (ok: boolean): void => {
-      if (taskIdRef.current !== ownerTaskId || attemptRef.current.get(userMessageId) !== token) return
-      inFlightRef.current.delete(userMessageId)
-      attemptRef.current.delete(userMessageId)
-      setFailedTurnIds(previous => {
-        if (ok || loadedSetRef.current.has(userMessageId)) {
-          if (!previous.has(userMessageId)) return previous
-          const next = new Set(previous)
-          next.delete(userMessageId)
-          return next
-        }
-        if (previous.has(userMessageId)) return previous
-        const next = new Set(previous)
-        next.add(userMessageId)
-        return next
-      })
+  const request = useCallback(async function read(id: string, background: boolean): Promise<boolean> {
+    const view = latest.current
+    if (!id || view.owner !== owner || !view.active || owner.pending.has(id)) return false
+    if (view.loaded.has(id)) return true
+    if (background && view.failedTurnIds.has(id)) return false
+    owner.pending.add(id)
+    if (!background) setRetryingTurnId(id)
+    const result = await view.loadDisplayTurn(id, background).catch(() => false)
+    if (latest.current.owner !== owner || !owner.pending.delete(id)) return false
+    if (!background) setRetryingTurnId(current => current === id ? null : current)
+    const ok = result === true || latest.current.loaded.has(id)
+    // Keep the disabled retry control mounted while a manual read is pending.
+    // A cancelled read must never leave this gap on the failure blacklist.
+    const failed = !ok && result === false
+    setFailedTurnIds(previous => {
+      if (failed === previous.has(id)) return previous
+      const next = new Set(previous)
+      if (failed) next.add(id)
+      else next.delete(id)
+      return next
+    })
+    if (!ok && !failed && owner.range && owner.resume === null) {
+      // Coalesce cancellations and re-evaluate the latest viewport, not the old
+      // anchor. Consume the range once: a blocked mutation must not poll.
+      owner.resume = setTimeout(() => {
+        owner.resume = null
+        const current = latest.current
+        if (current.owner !== owner || !current.active || !owner.range || owner.pending.size) return
+        const next = pickNextPrefetchTurnId(current.catalog, owner.range, current.loaded, owner.pending, current.failedTurnIds)
+        owner.range = null
+        if (next) void read(next, true)
+      }, 64)
     }
-    void loadRef.current(userMessageId, true).then(finish, () => finish(false))
-  }, [])
+    return ok
+  }, [owner])
 
   const handleViewportRange = useCallback((range: PrefetchViewportRange): void => {
     if (!active) return
-    const nextId = pickNextPrefetchTurnId(
-      catalogRef.current,
-      range,
-      loadedSetRef.current,
-      inFlightRef.current,
-      failedRef.current
-    )
-    if (nextId) requestBackground(nextId)
-  }, [active, requestBackground])
+    owner.range = range
+    const view = latest.current
+    const next = pickNextPrefetchTurnId(view.catalog, range, view.loaded, owner.pending, view.failedTurnIds)
+    if (next) void request(next, true)
+  }, [active, owner, request])
+  const ensureTurn = useCallback((id: string) => { void request(id, true) }, [request])
+  const retryTurn = useCallback((id: string) => request(id, false), [request])
 
-  const ensureTurn = useCallback((userMessageId: string): void => {
-    requestBackground(userMessageId)
-  }, [requestBackground])
-
-  const retryTurn = useCallback(async (userMessageId: string): Promise<boolean> => {
-    if (!userMessageId) return false
-    const ownerTaskId = taskIdRef.current
-    const token = ++sequence.current
-    attemptRef.current.set(userMessageId, token)
-    inFlightRef.current.add(userMessageId)
-    setFailedTurnIds(previous => {
-      if (!previous.has(userMessageId)) return previous
-      const next = new Set(previous)
-      next.delete(userMessageId)
-      return next
-    })
-    setRetryingTurnId(userMessageId)
-    try {
-      const ok = await loadRef.current(userMessageId, false)
-      if (taskIdRef.current !== ownerTaskId || attemptRef.current.get(userMessageId) !== token) return false
-      if (ok || loadedSetRef.current.has(userMessageId)) {
-        setFailedTurnIds(previous => {
-          if (!previous.has(userMessageId)) return previous
-          const next = new Set(previous)
-          next.delete(userMessageId)
-          return next
-        })
-      } else {
-        setFailedTurnIds(previous => {
-          if (previous.has(userMessageId)) return previous
-          const next = new Set(previous)
-          next.add(userMessageId)
-          return next
-        })
-      }
-      return ok
-    } catch {
-      if (taskIdRef.current === ownerTaskId && attemptRef.current.get(userMessageId) === token) {
-        setFailedTurnIds(previous => {
-          if (previous.has(userMessageId)) return previous
-          const next = new Set(previous)
-          next.add(userMessageId)
-          return next
-        })
-      }
-      return false
-    } finally {
-      if (taskIdRef.current === ownerTaskId) {
-        if (attemptRef.current.get(userMessageId) === token) {
-          attemptRef.current.delete(userMessageId)
-          inFlightRef.current.delete(userMessageId)
-        }
-        setRetryingTurnId(current => (current === userMessageId ? null : current))
-      }
-    }
-  }, [])
-
-  return {
-    failedTurnIds,
-    retryingTurnId,
-    handleViewportRange,
-    ensureTurn,
-    retryTurn
-  }
+  return { failedTurnIds, retryingTurnId, handleViewportRange, ensureTurn, retryTurn }
 }

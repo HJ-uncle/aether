@@ -239,7 +239,7 @@
 <p>除上述 5 条带默认键位的命令外，所有无默认键位的内置命令（及已安装插件注册的命令）都可在「键盘」设置中绑定快捷键，以下为代表性内置命令分组（均以 <code>aether.*</code> 开头）：</p>
 <ul>
   <li><strong>引擎与核心视图</strong>：<code>aether.engine.{start,stop,restart}</code>（按 <code>engineReady</code> / <code>!engineBusy</code> 条件门控）、<code>aether.view.{security,codegraph}</code>、<code>aether.preferences.openKeybindings</code>、<code>aether.services.{activity,history}</code>。</li>
-  <li><strong>任务、工作区与预览</strong>：<code>aether.work.new</code>、<code>aether.workspace.{openLocal,reveal,home,toggle,closeTab,conversation,files,canvas,deliverables,changes,sources,subagents}</code>、<code>aether.workspace.editor.{find,selectAll,gotoLine,wordWrap,foldAll,unfoldAll,markdownView,fontSize*,refresh}</code>、<code>aether.agents.new</code>、<code>aether.automations.new</code>、<code>aether.plugins.{new,import,development}</code>、<code>aether.task.{openLink,export}</code>。</li>
+  <li><strong>任务、工作区与预览</strong>：<code>aether.work.new</code>、<code class="code-wrap">aether.workspace.{openLocal,reveal,home,toggle,closeTab,conversation,files,canvas,deliverables,changes,sources,subagents,search,replace}</code>、<code class="code-wrap">aether.workspace.preview.{refresh,toggleMarkdown}</code>、<code class="code-wrap">aether.workspace.editor.{find,findNext,findPrevious,wordWrap,fold,unfold,zoomIn,zoomOut,resetZoom,goToLine,matchBracket,symbols,expandSelection,shrinkSelection}</code>、<code>aether.agents.new</code>、<code>aether.automations.new</code>、<code>aether.plugins.{new,import,development}</code>、<code>aether.task.{openLink,export}</code>。</li>
   <li><strong>终端、Git 与浏览器</strong>：<code>aether.terminal.{newLocal,copy,paste,selectAll,rename,clear,addOutputToChat,reconnect,restart,close*}</code>、<code>aether.git.{open,init,clone,refresh,stage*,unstage*,discardSelected,commit*,fetch,pull,push,sync,publish,checkout,history}</code>、<code>aether.browser.{open,settings,newTab,localFile,localDirectory,back,forward,reload,stop,focusAddress,copyAddress,viewport*,zoom*,resetZoom}</code>。</li>
   <li><strong>帮助与窗口</strong>：<code>aether.help.{docs,about,copyDiagnostics,openLogs}</code>、<code>aether.window.{minimize,maximize,close}</code>、<code>aether.app.quit</code>。</li>
 </ul>
@@ -254,6 +254,12 @@
 
 <h2 id="conversation-task-mode">执行记录与任务模式</h2>
 <p>在<strong>「设置 → 对话与执行 → 任务模式」</strong>调整执行记录的显示方式。默认开启，按目标收拢相关的工具调用、子代理协作与文件变更。工具执行完后，回复正文会边生成边显示，无需展开目标。若随后继续调用工具，前面的进度说明会归回过程。关闭后按时间顺序显示记录，仍可查看<a href="review-and-studio.html#followup-and-queue">运行中的任务清单</a>。</p>
+<ul>
+  <li>执行中：默认显示一行当前进展，点「查看进度」可展开本轮清单和记录。即使没有清单，工具记录和协作消息也默认收起。</li>
+  <li>需要操作：问题和授权请求直接显示在输入区上方，不必先打开清单。处理后恢复之前的展开或收起状态。</li>
+  <li>任务完成后，直接阅读回复和查看交付文件。点「已完成 · 查看记录」可回看过程，已手动展开的记录不会因任务完成而收起。失败时可直接查看原因和可用的恢复操作。</li>
+  <li>开启用量显示后，展开执行记录，点击用量图标可查看本轮 Token 和耗时。没有执行记录的回复，图标在回复下方。</li>
+</ul>
 <p>Aether Work 和 Aether Code 共用此设置。自定义 Agent 如已单独设置「启用任务模式」，优先使用该 Agent 的选择。例如，全局开启时，也可为一个审查 Agent 单独关闭，按时间查看它的操作。</p>
 
 <h2 id="session-overrides">会话级覆盖偏好与资源附加</h2>

@@ -404,7 +404,7 @@ test.describe.serial('下一步建议：生成、悬停预览、编辑回填、�
       window.show()
       window.focus()
     })
-    await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+    await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
   })
 
   test.beforeEach(async () => {

@@ -14,7 +14,8 @@ import { effectiveMemoryScopes, type ResolvedMemoryPolicy } from '../middleware/
  */
 import { ToolRegistry } from '../core/tool-registry/index.js'
 import type { Tool, AgentContext } from '../core/agent-context/index.js'
-import { trustBuiltinTool } from '../security/tool-policy.js'
+import { isTrustedBuiltinTool, trustBuiltinTool } from '../security/tool-policy.js'
+import { isAgentMediaToolName, type AgentMediaToolName } from './agent-media-permissions.js'
 import { normalizeAllowedTools, normalizeToolName, RESERVED_SERVICE_TOOL_NAMES, type ToolProfile } from './tool-profile.js'
 import { isDefaultTool, REMOVED_TOOL_NAMES } from './tool-exposure.js'
 import { compactBuiltinToolDefinition } from './model-tool-definitions.js'
@@ -91,8 +92,10 @@ export interface RegistryFactoryOptions {
   toolProfile?: ToolProfile
   /** Explicit root-session capability selections; never inherited by child registries. */
   toolkits?: readonly string[]
-  /** Server-resolved bound Agent ceiling, before legacy request-level overrides. */
+  /** Server-resolved toolkit/plugin ceiling, before legacy request-level overrides. */
   toolkitAllowedTools?: readonly string[] | null
+  /** Bound main Agent's original allowedTools. Never take this from the request body. */
+  agentMediaAllowedTools?: readonly string[] | null
   /** Server-resolved data selection. Grants only trusted readers for these resources, like attached content. */
   knowledgeReadScope?: readonly string[] | null
   /** Configuration screens need selectable tools; execution defaults stay lean. Never accept this from chat input. */
@@ -180,6 +183,17 @@ export async function createToolRegistry(opts: RegistryFactoryOptions = {}): Pro
   const profile = opts.toolProfile ?? 'general'
   const explicitAllowedTools = normalizeAllowedTools(opts.allowedTools)
   const managementCeiling = normalizeAllowedTools(opts.toolkitAllowedTools)
+  // Older internal callers supplied only the toolkit ceiling. Code's explicit toolkit selection
+  // (often empty) is independent of its media permissions once the Agent ceiling is provided.
+  const mediaCeiling = opts.agentMediaAllowedTools === undefined
+    ? managementCeiling : normalizeAllowedTools(opts.agentMediaAllowedTools)
+  const mediaChecks: Record<AgentMediaToolName, false | ((tool: Tool) => boolean)> = {
+    generate_image: opts.delegatedImageRequested === true && isDelegatedImageTool,
+    generate_video: opts.delegatedVideoRequested === true && isDelegatedVideoTool,
+    generate_audio: opts.delegatedAudioTtsRequested === true && isDelegatedAudioTtsTool,
+    transcribe_audio: opts.delegatedAudioTranscriptionRequested === true && isDelegatedAudioTranscriptionTool,
+    generate_music: opts.delegatedAudioMusicRequested === true && isDelegatedAudioMusicTool,
+  }
   const toolkits = normalizeToolkits(opts.toolkits, profile) ?? []
   assertToolkitPermissions(toolkits, opts.toolkitAllowedTools, explicitAllowedTools)
   const toolkitNames = new Set(toolkitToolNames(toolkits))
@@ -229,16 +243,12 @@ export async function createToolRegistry(opts: RegistryFactoryOptions = {}): Pro
     // name just because its trusted implementation is disabled or not registered yet.
     if (normalizeToolName(tool.name) !== tool.name) return false
     if (RESERVED_SERVICE_TOOL_NAMES.has(tool.name) && !serviceImplementations.has(tool)) return false
-    if (tool.name === 'generate_image') return opts.delegatedImageRequested === true && isDelegatedImageTool(tool)
-      && (!managementCeiling || managementCeiling.includes(tool.name)) && (!explicitAllowedTools || explicitAllowedTools.includes(tool.name))
-    if (tool.name === 'generate_video') return opts.delegatedVideoRequested === true && isDelegatedVideoTool(tool)
-      && (!managementCeiling || managementCeiling.includes(tool.name)) && (!explicitAllowedTools || explicitAllowedTools.includes(tool.name))
-    if (tool.name === 'generate_audio') return opts.delegatedAudioTtsRequested === true && isDelegatedAudioTtsTool(tool)
-      && (!managementCeiling || managementCeiling.includes(tool.name)) && (!explicitAllowedTools || explicitAllowedTools.includes(tool.name))
-    if (tool.name === 'transcribe_audio') return opts.delegatedAudioTranscriptionRequested === true && isDelegatedAudioTranscriptionTool(tool)
-      && (!managementCeiling || managementCeiling.includes(tool.name)) && (!explicitAllowedTools || explicitAllowedTools.includes(tool.name))
-    if (tool.name === 'generate_music') return opts.delegatedAudioMusicRequested === true && isDelegatedAudioMusicTool(tool)
-      && (!managementCeiling || managementCeiling.includes(tool.name)) && (!explicitAllowedTools || explicitAllowedTools.includes(tool.name))
+    if (isAgentMediaToolName(tool.name)) {
+      const verify = mediaChecks[tool.name]
+      return opts.toolExposure !== 'catalogue' && verify !== false && verify(tool) && isTrustedBuiltinTool(tool)
+        && (!mediaCeiling || mediaCeiling.includes(tool.name))
+        && (!explicitAllowedTools || explicitAllowedTools.includes(tool.name))
+    }
     if ((tool.source === 'plugin' || tool.name.startsWith('plugin_')) && !pluginImplementations.has(tool) && !managementImplementations.has(tool)) return false
     if (MANAGEMENT_TOOL_NAMES.has(tool.name) && !managementImplementations.has(tool)) return false
     // A structured resource selection grants data access, independently of the

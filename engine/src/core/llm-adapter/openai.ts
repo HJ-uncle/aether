@@ -10,9 +10,10 @@ import OpenAI from 'openai'
 import type { Headers as SdkHeaders } from 'openai/core'
 import { inspectionBody, inspectionPayload } from './data-inspection.js'
 import { preserveProviderStreamErrors } from './anthropic-stream-error.js'
-import { mergeThoughtSignature, readMessageThoughtSignature, readThoughtSignature, SKIP_THOUGHT_SIGNATURE, thoughtSignatureRoute, toolThoughtSignature } from './thought-signature.js'
+import { SKIP_THOUGHT_SIGNATURE, thoughtSignatureRoute, toolThoughtSignature } from './thought-signature.js'
 import { isGeminiModel, sanitizeGeminiToolSchema } from './gemini-schema.js'
-import { applyChatExtraParams } from '../model-capabilities/overrides.js'
+import { applyChatExtraParams, chatToolsDisabled } from '../model-capabilities/overrides.js'
+import { canOmitParameter, rejectedToolChoice } from './openai-parameters.js'
 
 // OpenAI SDK 4 discards a top-level JSON error code unless it is nested under `error`.
 class GatewayOpenAI extends OpenAI {
@@ -20,6 +21,14 @@ class GatewayOpenAI extends OpenAI {
     const id = headers?.['x-request-id'] ?? headers?.['request-id']
     const refusal = inspectionPayload(payload, id) ?? inspectionBody(message, id)
     if (refusal) throw refusal
+    if ((status === 400 || status === 422) && payload && typeof payload === 'object' && !('error' in payload)) {
+      // Preserve top-level FastAPI loc/param and message: SDK v4 otherwise discards them.
+      const top = payload as { detail?: unknown; param?: unknown; message?: unknown; code?: unknown }
+      const detail = top.message ?? (typeof top.detail === 'string' ? top.detail : undefined)
+      if (detail || Array.isArray(top.detail) || top.param !== undefined) {
+        payload = { ...payload, error: { detail: top.detail, param: top.param, message: detail, code: top.code } }
+      }
+    }
     return super.makeStatusError(status, payload, message, headers)
   }
 }
@@ -40,7 +49,8 @@ const keepAliveFetch = async (url: RequestInfo | URL, init?: RequestInit) => {
 }
 import type { Message, Tool } from '../agent-context/index.js'
 import { estimateTokens } from '../utils/tokens.js'
-import { repairJson } from '../utils/json.js'
+import { ChatToolCalls } from './chat-tool-calls.js'
+import { assertToolCallsEnabled, incompleteToolCall, invalidToolCall } from './tool-call-integrity.js'
 import { modelMessageContent } from '../utils/model-context.js'
 import { imageDimensionsDescription, imageToolPayload, imageVersionDescription } from '../utils/multimodal-context.js'
 import { browserSnapshotImageText } from '../utils/browser-output.js'
@@ -245,7 +255,7 @@ function stripCachedRejectedParams(
   const rejected = getRejectedParams(baseURL, String(params.model ?? ''))
   if (!rejected?.size) return
   for (const name of rejected) {
-    if (name === 'model' || name === 'messages' || isProtectedThinkingParameter(name, options)) continue
+    if (!canOmitParameter(name, params) || isProtectedThinkingParameter(name, options)) continue
     delete params[name]
   }
 }
@@ -355,6 +365,23 @@ function openAIChatCompleteDiagnostics<T>(client: OpenAI, current: Record<string
   }
 }
 
+type ChatFrame = { chunk: OpenAI.Chat.ChatCompletionChunk; toolCalls?: LLMStreamChunk['toolCalls'] }
+
+async function* readChatFrames(stream: AsyncIterable<OpenAI.Chat.ChatCompletionChunk>, calls: ChatToolCalls): AsyncGenerator<ChatFrame> {
+  let terminal: string | undefined
+  for await (const chunk of stream) {
+    const choice = chunk.choices?.[0]
+    const reason = choice?.finish_reason
+    if (terminal && ((reason && terminal !== reason) || choice?.delta?.function_call || choice?.delta?.tool_calls?.length)) invalidToolCall()
+    const parts = choice?.delta ? calls.push(choice.delta) : []
+    if (reason && !terminal) {
+      terminal = reason
+      parts.push(...calls.finish(reason, true))
+    }
+    yield { chunk, ...(parts.length ? { toolCalls: parts } : {}) }
+  }
+}
+
 function openAIChatStreamDiagnostics(client: OpenAI, current: Record<string, unknown>, provider: string) {
   return {
     wire: {
@@ -365,7 +392,7 @@ function openAIChatStreamDiagnostics(client: OpenAI, current: Record<string, unk
       stream: true,
       wireParams: current,
     },
-    getRawUsage: (chunk: OpenAI.Chat.ChatCompletionChunk, previous: ReturnType<typeof rawOpenAIChatUsage> | undefined) =>
+    getRawUsage: ({ chunk }: ChatFrame, previous: ReturnType<typeof rawOpenAIChatUsage> | undefined) =>
       mergeRawUsageObservation(
         previous,
         rawOpenAIChatUsage(chunk.usage as Record<string, unknown> | null | undefined, {
@@ -376,32 +403,26 @@ function openAIChatStreamDiagnostics(client: OpenAI, current: Record<string, unk
   }
 }
 
-async function createWithParamFallback<T>(
+// Only opening the physical request is retried; never replay a started SSE stream.
+async function withParamFallback<T>(
   client: OpenAI,
   params: Record<string, unknown>,
-  requestOptions: { signal?: AbortSignal },
-  options?: LLMAdapterOptions,
-  provider = 'openai',
+  options: LLMAdapterOptions,
+  invoke: (current: Record<string, unknown>, context: LLMAdapterOptions) => Promise<T>,
 ): Promise<T> {
   let current = { ...params }
   let currentOptions = options
   const dropped = new Set<string>()
   let clampedOutputTokens = false
-  // 最多重试参数个数次，防御性上限避免死循环
-  for (let attempt = 0; attempt < 8; attempt++) {
-    throwIfAborted(requestOptions.signal)
+  for (let attempt = 0; ; attempt++) {
+    throwIfAborted(options.signal)
     try {
-      return await observeRequest(
-        () => client.chat.completions.create(current as any, requestOptions) as unknown as Promise<T>,
-        currentOptions,
-        provider,
-        String(current.model),
-        value => openAIUsage((value as { usage?: unknown }).usage),
-        openAIChatCompleteDiagnostics<T>(client, current, provider),
-      )
+      return await invoke(current, currentOptions)
     } catch (error: any) {
-      throwIfAborted(requestOptions.signal)
-      if (!clampedOutputTokens) {
+      throwIfAborted(options.signal)
+      if (attempt >= 8) throw error
+      const choice = rejectedToolChoice(error, current)
+      if (!choice && !clampedOutputTokens) {
         const clamped = clampOpenAIOutputTokenParams(current, error)
         if (clamped) {
           clampedOutputTokens = true
@@ -414,8 +435,8 @@ async function createWithParamFallback<T>(
       if (status !== 400 && status !== 422) throw error
       const msg: string =
         error?.error?.message ?? error?.response?.data?.error?.message ?? error?.message ?? ''
-      const bad = detectUnsupportedParam(msg, current)
-      if (!bad || dropped.has(bad) || isProtectedThinkingParameter(bad, options)) throw error
+      const bad = choice ?? detectUnsupportedParam(msg, current)
+      if (!bad || dropped.has(bad) || !canOmitParameter(bad, current) || isProtectedThinkingParameter(bad, options)) throw error
       dropped.add(bad)
       rememberRejectedParam((client as { baseURL?: string }).baseURL, String(current.model), bad)
       const next = { ...current }
@@ -423,87 +444,16 @@ async function createWithParamFallback<T>(
       current = next
     }
   }
-  // 兜底：再尝试一次（理论不可达）
-  return await observeRequest(
-    () => client.chat.completions.create(current as any, requestOptions) as unknown as Promise<T>,
-    currentOptions,
-    provider,
-    String(current.model),
-    value => openAIUsage((value as { usage?: unknown }).usage),
-    openAIChatCompleteDiagnostics<T>(client, current, provider),
-  )
 }
 
-function streamUsageObserver(): (chunk: OpenAI.Chat.ChatCompletionChunk) => RequestAttemptUsage | undefined {
+function streamUsageObserver(): (frame: ChatFrame) => RequestAttemptUsage | undefined {
   let snapshot: OpenAIUsageSnapshot | undefined
-  return chunk => {
+  return ({ chunk }) => {
     // Keep sparse wire counters separately from ledger defaults so later
     // fragments can complete an initially unknown total without fake zeros.
     snapshot = openAIUsageSnapshot(chunk.usage, snapshot)
     return openAIUsageFromSnapshot(snapshot)
   }
-}
-
-/** Retry unsupported request parameters only before the SSE connection opens. */
-async function streamWithParamFallback(
-  client: OpenAI,
-  params: Record<string, unknown>,
-  requestOptions: { signal?: AbortSignal },
-  options?: LLMAdapterOptions,
-  provider = 'openai',
-): Promise<AsyncIterable<OpenAI.Chat.ChatCompletionChunk>> {
-  let current = { ...params }
-  let currentOptions = options
-  const dropped = new Set<string>()
-  let clampedOutputTokens = false
-  for (let attempt = 0; attempt < 8; attempt++) {
-    try {
-      return await observeStreamRequest(
-        () => client.chat.completions.create(
-          current as unknown as OpenAI.Chat.ChatCompletionCreateParamsStreaming, requestOptions,
-        ),
-        currentOptions,
-        provider,
-        String(current.model),
-        streamUsageObserver(),
-        chunk => chunk.choices?.some(choice => Boolean(choice.finish_reason)) ?? false,
-        openAIChatStreamDiagnostics(client, current, provider),
-      )
-    } catch (error: any) {
-      throwIfAborted(requestOptions.signal)
-      if (!clampedOutputTokens) {
-        const clamped = clampOpenAIOutputTokenParams(current, error)
-        if (clamped) {
-          clampedOutputTokens = true
-          current = clamped.next
-          currentOptions = currentOptions ? { ...currentOptions, maxTokens: clamped.limit } : currentOptions
-          continue
-        }
-      }
-      const status = error?.status ?? error?.response?.status
-      if (status !== 400 && status !== 422) throw error
-      const msg: string =
-        error?.error?.message ?? error?.response?.data?.error?.message ?? error?.message ?? ''
-      const bad = detectUnsupportedParam(msg, current)
-      if (!bad || dropped.has(bad) || isProtectedThinkingParameter(bad, options)) throw error
-      dropped.add(bad)
-      rememberRejectedParam((client as { baseURL?: string }).baseURL, String(current.model), bad)
-      const next = { ...current }
-      delete next[bad]
-      current = next
-    }
-  }
-  return await observeStreamRequest(
-    () => client.chat.completions.create(
-      current as unknown as OpenAI.Chat.ChatCompletionCreateParamsStreaming, requestOptions,
-    ),
-    currentOptions,
-    provider,
-    String(current.model),
-    streamUsageObserver(),
-    chunk => chunk.choices?.some(choice => Boolean(choice.finish_reason)) ?? false,
-    openAIChatStreamDiagnostics(client, current, provider),
-  )
 }
 
 function messagesToOpenAI(
@@ -1072,25 +1022,21 @@ export class OpenAIAdapter implements LLMAdapter {
       params[field] = requestContext.maxTokens
       if (field === 'max_completion_tokens' && 'max_tokens' in params) params.max_tokens = requestContext.maxTokens
     }
-    const response = await createWithParamFallback<OpenAI.Chat.ChatCompletion>(
-      this.client,
-      params,
-      { signal: options?.signal }, requestContext, this.provider,
-    )
+    const disabled = chatToolsDisabled(options?.extraParams)
+    let toolCalls: LLMResponse['toolCalls']
+    const response = await withParamFallback(this.client, params, requestContext, (current, context) => observeRequest(
+      async () => {
+        const result = await this.client.chat.completions.create(
+          current as unknown as OpenAI.Chat.ChatCompletionCreateParamsNonStreaming, { signal: context.signal },
+        )
+        const choice = result.choices[0]
+        toolCalls = new ChatToolCalls(disabled, preserveThoughtSignatures).complete(choice.message, choice.finish_reason)
+        return result
+      }, context, this.provider, String(current.model), value => openAIUsage(value.usage),
+      openAIChatCompleteDiagnostics<OpenAI.Chat.ChatCompletion>(this.client, current, this.provider),
+    ))
     const choice = response.choices[0]
     const message = choice.message
-
-    // Primary: structured tool_calls from API
-    const messageSignature = preserveThoughtSignatures ? readMessageThoughtSignature(message) : undefined
-    let toolCalls = message.tool_calls?.map((tc) => {
-      const signature = readThoughtSignature(tc) ?? messageSignature
-      return {
-        id: tc.id,
-        name: tc.function.name,
-        args: JSON.parse(repairJson(tc.function.arguments)) as Record<string, unknown>,
-        ...(signature ? { thoughtSignature: signature } : {}),
-      }
-    })
 
     // Fallback: Qwen/vLLM may embed tool calls as <tool_call> XML in content
     const normalizedText = splitThinkingTagPrefix(message.content ?? '')
@@ -1098,6 +1044,8 @@ export class OpenAIAdapter implements LLMAdapter {
     if ((!toolCalls || toolCalls.length === 0) && rawContent.includes('<tool_call>')) {
       const xmlCalls = parseXmlToolCalls(rawContent)
       if (xmlCalls.length > 0) {
+        assertToolCallsEnabled(disabled)
+        if (choice.finish_reason === 'length' || choice.finish_reason === 'content_filter') incompleteToolCall()
         toolCalls = xmlCalls
       }
     }
@@ -1121,7 +1069,7 @@ export class OpenAIAdapter implements LLMAdapter {
       reasoningContent,
       toolCalls,
       ...(usage ?? { promptTokens: 0, completionTokens: 0 }),
-      finishReason: (choice.finish_reason === 'tool_calls' || (toolCalls && toolCalls.length > 0)
+      finishReason: (choice.finish_reason === 'tool_calls' || choice.finish_reason === 'function_call' || (toolCalls && toolCalls.length > 0)
         ? 'tool_calls'
         : choice.finish_reason === 'length' ? 'length' : 'stop'),
       model: response.model,
@@ -1213,24 +1161,17 @@ export class OpenAIAdapter implements LLMAdapter {
     let manualModel: string | undefined = undefined
     let streamFinishReason: LLMStreamChunk['finishReason']
     const thinkingTags = new ThinkingTagNormalizer()
-    // Some OpenAI-compatible Gemini gateways deliver the turn's signature once on the delta, possibly before or after
-    // the tool_call chunks. Keep it so every call in this turn replays the real value.
-    let turnThoughtSignature: string | undefined
-    // Calls announced before the signature arrived must be corrected in the same turn,
-    // otherwise history stores them unsigned and the next request reshapes that message.
-    const signatureBackfill = new Map<number, string>()
-    const announcedToolIndices = new Set<number>()
-    const signedToolIndices = new Set<number>()
-
-    // Retry/fallback is centralized in wrappers, with a single delivery boundary.
-    const stream = await streamWithParamFallback(
-      this.client,
-      params,
-      { signal: options?.signal }, requestContext, this.provider,
-    )
+    const calls = new ChatToolCalls(chatToolsDisabled(options?.extraParams), preserveThoughtSignatures)
+    const stream = await withParamFallback(this.client, params, requestContext, (current, context) => observeStreamRequest(
+      async () => readChatFrames(await this.client.chat.completions.create(
+        current as unknown as OpenAI.Chat.ChatCompletionCreateParamsStreaming, { signal: context.signal },
+      ), calls), context, this.provider, String(current.model), streamUsageObserver(),
+      ({ chunk }) => Boolean(chunk.choices?.[0]?.finish_reason),
+      openAIChatStreamDiagnostics(this.client, current, this.provider),
+    ))
 
     try {
-    for await (const chunk of stream) {
+      for await (const { chunk, toolCalls } of stream) {
         // 1. 提取 usage（部分供应商在最后一个 chunk 的顶层或 usage 字段中返回）
         const reason = chunk.choices?.[0]?.finish_reason
         if (reason) streamFinishReason = reason === 'length' ? 'length' : reason === 'tool_calls' || reason === 'function_call' ? 'tool_calls' : reason === 'stop' ? 'stop' : 'error'
@@ -1246,23 +1187,7 @@ export class OpenAIAdapter implements LLMAdapter {
         }
 
         // 3. 提取 delta 内容
-        const delta = chunk.choices?.[0]?.delta
-        if (!delta) continue
-
-        if (preserveThoughtSignatures) {
-          const signature = readMessageThoughtSignature(delta)
-          if (signature && !turnThoughtSignature) {
-            turnThoughtSignature = signature
-            for (const index of announcedToolIndices) {
-              if (!signedToolIndices.has(index)) signatureBackfill.set(index, signature)
-            }
-          }
-          for (const tc of delta.tool_calls ?? []) {
-            const index = (tc as { index?: number }).index ?? 0
-            announcedToolIndices.add(index)
-            if (readThoughtSignature(tc) ?? turnThoughtSignature) signedToolIndices.add(index)
-          }
-        }
+        const delta = chunk.choices?.[0]?.delta ?? {}
 
         // 尝试多字段提取推理内容（兼容 reasoning_content / thought / reasoning）
         const rContent = (options?.responseThinkingField ? (delta as any)[options.responseThinkingField] : null) ||
@@ -1272,37 +1197,11 @@ export class OpenAIAdapter implements LLMAdapter {
         const text = thinkingTags.push(typeof delta.content === 'string' ? delta.content : '')
         const reasoningContent = (typeof rContent === 'string' ? rContent : '') + (text.reasoningContent ?? '') || undefined
 
-        const backfilledCalls = signatureBackfill.size
-          ? [...signatureBackfill].map(([index, thoughtSignature]) => ({ index, thoughtSignature }))
-          : undefined
-        if (backfilledCalls) signatureBackfill.clear()
-
-        const currentCalls = delta.tool_calls
-          ? (preserveThoughtSignatures
-            ? delta.tool_calls.map((tc: any) => ({
-              id: tc.id,
-              // 某些第三方 GPT 兼容 API 返回不完整 chunk，tc.function 可能是 undefined
-              name: tc.function?.name,
-              args: tc.function?.arguments, // string delta（流式增量字符串）
-              index: tc.index ?? 0,
-              thoughtSignature: readThoughtSignature(tc) ?? turnThoughtSignature,
-            })).filter((tc: any) => tc.name !== undefined || tc.id !== undefined || tc.args !== undefined || tc.thoughtSignature !== undefined)
-            : delta.tool_calls.map((tc: any) => ({
-              id: tc.id,
-              name: tc.function?.name,
-              args: tc.function?.arguments,
-              index: tc.index ?? 0,
-            })).filter((tc: any) => tc.name !== undefined || tc.id !== undefined || tc.args !== undefined))
-          : undefined
-        const mergedCalls = backfilledCalls && currentCalls?.length
-          ? [...backfilledCalls, ...currentCalls]
-          : (backfilledCalls ?? currentCalls)
-
-        if (text.content || reasoningContent || delta.tool_calls || backfilledCalls) {
+        if (text.content || reasoningContent || toolCalls) {
           yield {
             content: text.content,
             reasoningContent,
-            toolCalls: mergedCalls,
+            toolCalls,
             done: false,
             model: manualModel ?? String(params.model),
           }
@@ -1323,7 +1222,7 @@ export class OpenAIAdapter implements LLMAdapter {
     // 原生 stream 没有 finalMessage()，usage 从 chunk 中累积
     yield {
       done: true,
-      finishReason: streamFinishReason,
+      finishReason: calls.size && streamFinishReason === 'stop' ? 'tool_calls' : streamFinishReason,
       ...manualUsage,
       model: manualModel ?? String(params.model),
     }

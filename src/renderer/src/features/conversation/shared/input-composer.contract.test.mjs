@@ -41,6 +41,7 @@ function load(file, imports = {}) {
   return exports
 }
 const composer = load('InputComposer.tsx')
+const queue = load('../next-turn-queue.ts')
 function nodes(value, found = [], seen = new Set()) {
   if (!value || typeof value !== 'object' || seen.has(value)) return found
   seen.add(value)
@@ -101,6 +102,7 @@ function sessionFixture(overrides = {}, upload, delivery = 'current', draftText 
   }
   const { ConversationComposer } = load('../../composer/Composer.tsx', {
     '@renderer/features/conversation/shared/InputComposer': composer,
+    '../conversation/next-turn-queue': queue,
     '@renderer/core/app-context': { useApp: () => ({ settings: {} }) },
     '@renderer/core/platform/platform': { isMacPlatform: () => false },
     '@renderer/core/engine/image-delegate': { resolveAudioTranscriptionDelegate: () => null },
@@ -113,7 +115,7 @@ function sessionFixture(overrides = {}, upload, delivery = 'current', draftText 
     '../materials/material-ui-scope': { currentMaterialTarget: () => null, sameMaterialTarget: () => false, receiveCanvasMaterial: () => () => {}, receiveOpenMaterialLibrary: () => () => {}, useMaterialCatalogue: () => ({ choices: [], loading: false }), NO_PROJECT: '无项目' },
     '@renderer/core/engine/model-selection': { resolveCatalogModel: () => ({ model: undefined }) },
     '@shared/model-kind': { directMediaSlotOf: () => null, isImageModel: () => false, isImageReferenceMime: () => false },
-    '@renderer/core/engine/media-turn-draft': { restoreMediaTurnDelegates: () => ({}), selectedMediaTurnModels: () => ({}), mediaTurnDraftIssue: () => '' },
+    '@renderer/core/engine/media-turn-draft': { restoreMediaTurnDelegates: selected => selected ?? {}, selectedMediaTurnModels: () => ({}), mediaTurnDraftIssue: () => '' },
     '@renderer/core/engine/model-settings-request': { canOfferMediaTurnOverrides: async () => false },
     '../conversation/ReferenceNavigation': { useSessionReferenceNavigation: () => null },
     '../conversation/shared/image-conversation': { useImageConversation: () => null },
@@ -325,6 +327,31 @@ test('ordinary sending already admitted does not lock immediate text follow-ups'
   empty.stop.props.onClick()
   await settle()
   assert.equal(empty.stops.length, 1)
+})
+
+test('an Agent switch, an explicit image change or turning off a running tool requires a new turn', async () => {
+  const currentRun = { status: 'running', boundAgentId: 'agent-A', requestConfig: { imageGenerationModelRef: 'image-A' } }
+  for (const change of [
+    { activeTask: { id: 'task-a', status: 'running', agentId: '' } },
+    { activeTask: { id: 'task-a', status: 'running', agentId: 'agent-B' } },
+    { mediaDelegates: { image: { kind: 'explicit', connectionId: 'image-B' } } },
+    { mediaDelegates: { image: { kind: 'off' } } }
+  ]) {
+    let queued = 0
+    const overrides = { ...change, currentRun, enqueueNextTurn: async () => { queued++ } }
+    const immediate = sessionFixture(overrides)
+    assert.equal(immediate.send.props.disabled, true)
+    immediate.submit()
+    await settle()
+    assert.deepEqual(immediate.followups, [])
+    assert.match(immediate.notices[0], /下一轮/)
+    const next = sessionFixture(overrides, undefined, 'next')
+    assert.equal(next.send.props.disabled, false)
+    next.submit()
+    await settle()
+    assert.equal(queued, 1)
+    assert.deepEqual(next.followups, [])
+  }
 })
 
 test('approval waiting cannot dispatch to the current run but can enqueue', async () => {
