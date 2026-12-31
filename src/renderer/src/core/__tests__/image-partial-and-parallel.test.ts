@@ -1,6 +1,14 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { summarizeImageBatch } from '../../features/artifacts/ImageBatchProgress'
 import { formatGeneratedImageModelMeta } from '../../features/artifacts/GeneratedImage'
+import { imageGenerationNotice } from '../../features/artifacts/ImageGenerationNotice'
+import { serializeMessages } from '../../features/conversation/shared/message-export'
+import { hasPartialImageDelivery, imageProcessOutcome } from '../../features/conversation/tool-presentation'
+import { partialBatchFeedback } from '../../features/conversation/tool-feedback'
+import { canRequestNextStepSuggestions, extractCompletedNextStepContext, extractNextStepContextForMessage } from '../../features/conversation/next-step-recommendations'
+import { toolStatusLabel } from '../engine/subagent-state'
+import type { ChatMessage, ToolActivity } from '../engine/useChat'
+import type { ImageBatch } from '@shared/root-run'
 import {
   clearImagePartialPreviews,
   getImagePartialPreview,
@@ -9,6 +17,55 @@ import {
 
 afterEach(() => {
   clearImagePartialPreviews()
+})
+
+describe('partial image delivery on chat turns', () => {
+  const tool: ToolActivity = {
+    id: 'draw', name: 'generate_image', state: 'error', args: '{}',
+    result: JSON.stringify({ completed: 1, requested: 2, errors: ['第1帧：无法保存。'] })
+  }
+  const batch: ImageBatch = { frames: [
+    { index: 1, prompt: 'A', state: 'failed', submission: 'submitted', error: '无法保存。' },
+    { index: 2, prompt: 'B', state: 'succeeded', submission: 'submitted', assetId: 'second' }
+  ] }
+  const answer: ChatMessage = { id: 'a', role: 'assistant', status: 'done', createdAt: 2, content: '仅完成 1 / 2 张。',
+    thinking: '', items: [], tools: [tool] }
+
+  it('keeps the failed frame, partial tool label and diagnostic in the display and export, also without a run', () => {
+    expect(imageGenerationNotice(batch, undefined, [tool])?.detail).toMatch(/1.*无法保存/)
+    expect(hasPartialImageDelivery(answer)).toBe(true)
+    expect(toolStatusLabel(tool)).toBe('部分完成（1/2）')
+    expect(partialBatchFeedback(tool)?.kind).toBe('partial-success')
+    expect(imageProcessOutcome([tool])).toBe('已生成 1 / 2 张')
+    expect(imageProcessOutcome([tool], batch)).toBe('已生成 1 / 2 张')
+    const exported = serializeMessages([answer])
+    expect(exported).toContain('部分完成（1/2）')
+    expect(exported).toContain('第1帧：无法保存。')
+    expect(exported).not.toContain('生成图片（失败）')
+  })
+
+  it('does not infer partial success from an interrupted receipt, invalid counts, or an unrelated tool', () => {
+    const others: ToolActivity[] = [
+      { ...tool, state: 'running' }, { ...tool, state: 'cancelled' }, { ...tool, name: 'read_file' },
+      ...['', 'invalid', '{"requested":2,"completed":0}', '{"requested":2,"completed":2}',
+        '{"requested":2,"completed":1.5}'].map(result => ({ ...tool, result }))
+    ]
+    for (const other of others) {
+      expect(partialBatchFeedback(other)).toBeNull()
+      expect(toolStatusLabel(other)).not.toContain('部分完成')
+      expect(hasPartialImageDelivery({ ...answer, tools: [other] })).toBe(false)
+    }
+  })
+
+  it('skips automatic and manual suggestions for image receipts, not ordinary text answers', () => {
+    const user: ChatMessage = { ...answer, id: 'u', createdAt: 1, role: 'user', content: '出两张图', tools: [] }
+    const plain: ChatMessage = { ...answer, tools: [] }
+    expect(canRequestNextStepSuggestions(plain)).toBe(true)
+    expect(extractCompletedNextStepContext([user, plain], 's')?.messageId).toBe('a')
+    expect(canRequestNextStepSuggestions(answer)).toBe(false)
+    expect(extractCompletedNextStepContext([user, answer], 's')).toBeNull()
+    expect(extractNextStepContextForMessage([user, answer], 's', 'a')).toBeNull()
+  })
 })
 
 describe('Parallel image batch progress & transient partial_image preview store', () => {

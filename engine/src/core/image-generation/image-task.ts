@@ -62,12 +62,19 @@ export function checkImageCompletion(decision: ImageDelegationDiagnostic, run: S
     return { kind: 'failed', code: 'IMAGE_STATE_UNKNOWN', message: '无法确认本轮出图状态。请先核对已有图片和网关记录，未自动重试。' }
   }
   const frames = run.imageBatch?.frames ?? []
-  const completed = frames.filter(f => f.state === 'succeeded' && f.assetId).length
+  const saved = frames.filter(f => f.state === 'succeeded' && f.assetId)
+  const completed = saved.length
   const uncertain = frames.some(f => f.submission === 'unknown' || f.submission === undefined)
   if (completed) {
     const total = Math.max(frames.length, count)
     if (completed >= total) return
-    return { kind: 'partial', message: `本轮仅完成 ${completed} / ${total} 张，已保留生成的原图。` +
+    const incomplete = frames.filter(f => f.state !== 'succeeded' || !f.assetId)
+    const numbers = (list: typeof frames) => list.slice(0, 6).map(f => f.index).join('、')
+    const kept = saved.length <= 6 ? `第 ${numbers(saved)} 张已保存。` : '已保留生成的原图。'
+    const missing = !incomplete.length ? '' : incomplete.length <= 6 ? `第 ${numbers(incomplete)} 张未完成。`
+      : `第 ${numbers(incomplete)} 张等共 ${incomplete.length} 张未完成。`
+    const unplanned = count > frames.length ? `另有 ${count - frames.length} 张没有出图记录。` : ''
+    return { kind: 'partial', message: `本轮仅完成 ${completed} / ${total} 张。` + kept + missing + unplanned +
       (uncertain ? '部分请求的提交状态不明，请先核对网关记录。' : '') + '没有自动补发。' }
   }
   if (uncertain || !frames.length && (run.delegatedImageClaimed || run.imageClaims?.length)) {

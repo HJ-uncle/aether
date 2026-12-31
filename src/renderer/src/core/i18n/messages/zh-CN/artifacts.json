@@ -216,6 +216,7 @@
   "artifacts.image.frameTitle": "第 {index} 帧 · {state}",
   "artifacts.image.framePositionAria": "第 {index} 帧，共 {total} 帧",
   "artifacts.image.imagePositionAria": "第 {index} 张，共 {total} 张",
+  "artifacts.image.originalIndex": "第 {index} 张",
   "artifacts.image.progressAria": "图片生成进度",
   "artifacts.image.viewThumbAria": "查看第 {index} 张：{name}",
   "artifacts.image.thumbnailError": "缩略图暂时无法显示",

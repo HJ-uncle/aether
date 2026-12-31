@@ -32,6 +32,15 @@ describe('image task completion', () => {
     }
     expect(checkImageCompletion(decision, fresh, 2, false, false)?.kind).toBe('failed')
   })
+  it('distinguishes original frame numbers from a completed count and does not invent a submission', () => {
+    const first = { index: 1, state: 'failed' as const, prompt: 'A', submission: 'submitted' as const }
+    const second = { index: 2, state: 'succeeded' as const, prompt: 'B', submission: 'submitted' as const, assetId: 'b' }
+    const partial = checkImageCompletion(decision, { ...fresh, imageBatch: { frames: [first, second] } }, 2, true, false)
+    expect(partial).toMatchObject({ kind: 'partial', message: expect.stringContaining('第 1 张未完成') })
+    expect(partial).toMatchObject({ message: expect.stringContaining('第 2 张已保存') })
+    const short = checkImageCompletion(decision, { ...fresh, imageBatch: { frames: [{ ...second, index: 1 }] } }, 2, true, false)
+    expect(short).toMatchObject({ kind: 'partial', message: expect.stringContaining('另有 1 张没有出图记录') })
+  })
   it.each(['unknown', 'submitted', 'not_submitted', undefined] as const)('does not resubmit a reserved frame (%s)', submission => {
     const frame = { state: 'failed' as const, index: 1, prompt: 'test', submission }
     const result = checkImageCompletion(decision, { ...fresh, imageBatch: { frames: [frame] } }, 1, true, false)

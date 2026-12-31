@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { useT } from '@renderer/core/i18n'
+import { markProgrammaticScroll } from '@renderer/core/platform/overlay-scrollbar'
 import './process-panel.css'
 
 const positions = new Map<string, { top: number; following: boolean }>()
@@ -62,12 +63,15 @@ export function ProcessPanel({ children, running, memoryKey, nested = false }: {
     paused.current = !following.current
     restoreTop.current = saved && !following.current ? saved.top : null
     const position = (): void => {
-      if (following.current) scroll.scrollTop = scroll.scrollHeight
-      else if (restoreTop.current !== null) {
+      if (following.current) {
+        scroll.scrollTop = scroll.scrollHeight
+        markProgrammaticScroll(scroll)
+      } else if (restoreTop.current !== null) {
         // Nested disclosures mount at zero height. Retain the requested offset
         // until their entrance layout can actually represent it, instead of
         // remembering the browser's temporary clamp to the top as a user choice.
         scroll.scrollTop = restoreTop.current
+        markProgrammaticScroll(scroll)
         if (scroll.clientHeight > 0 && Math.abs(scroll.scrollTop - restoreTop.current) <= 1)
           restoreTop.current = null
       }
@@ -89,9 +93,10 @@ export function ProcessPanel({ children, running, memoryKey, nested = false }: {
       cancelScheduledPosition()
       inspect()
       scroll.scrollTop = 0
+      markProgrammaticScroll(scroll)
       // Paging replaces the receipts on the next React commit; align the new
       // first page after that replacement, without resuming live following.
-      firstFrame.current = requestAnimationFrame(() => { scroll.scrollTop = 0; firstFrame.current = 0 })
+      firstFrame.current = requestAnimationFrame(() => { scroll.scrollTop = 0; markProgrammaticScroll(scroll); firstFrame.current = 0 })
     }
     const latest = (): void => { cancelScheduledPosition(); cancelPositioning(); paused.current = false; following.current = true; position() }
     scroll.addEventListener('work-process-inspect', inspect)

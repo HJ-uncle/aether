@@ -543,6 +543,7 @@
   "conversation.core.todo.reports": "Collaboration messages: {count}",
   "conversation.core.todo.waiting": "Waiting",
   "conversation.core.todo.finishedRecords": "Completed · View activity",
+  "conversation.core.todo.partialRecords": "Partially completed · View activity",
   "conversation.core.todo.upNext": "Up next",
   "conversation.core.todo.doing": "In progress: {title}",
   "conversation.core.todo.viewProgress": "View progress",

@@ -89,12 +89,12 @@ export function sessionMessagePresentation(segments: SessionMessageSegment[], me
   const processProse = Boolean(finalAnswer) || segments.some(segment =>
     segment.kind === 'tools' && segment.tools.length > 0 || segment.kind === 'followup' ||
     (segment.kind === 'content' && segment.role === 'process'))
-  // Goal cards can hide the entire process. Show only the current prose tail
-  // outside it, without promoting it to a copyable answer. A later tool or
-  // follow-up puts it back in chronological order on the next render.
-  const liveBody = streamTaskBody && turnRunning && finalAnswer === false && processProse &&
-    !segments.some(segment => segment.kind === 'tools' && segment.tools.some(tool => tool.state === 'running' || tool.state === 'waiting'))
-    ? segments.at(-1) : undefined
+  // Keep the latest narration segment visible outside the collapsed process
+  // while the turn is running so starting the next tool doesn't yank it away
+  // mid-read. Replace it when a newer narration arrives, and fold it back once
+  // the final answer is published or the turn finishes.
+  const liveBody = streamTaskBody && turnRunning && finalAnswer === false && processProse
+    ? segments.findLast(segment => segment.kind === 'content') : undefined
   const result: SessionPresentationSegment[] = []
   const appendProcess = (segment: SessionMessageSegment): void => {
     const previous = result.at(-1)
@@ -108,8 +108,9 @@ export function sessionMessagePresentation(segments: SessionMessageSegment[], me
     } else if (segment.kind === 'content' && segment === final) {
       result.push({ kind: 'answer', key: segment.key, text: segment.text })
     } else if (segment.kind === 'content') {
-      // Keep the Markdown subtree mounted when the published answer takes over.
-      if (segment === liveBody) result.push({ ...segment, key: 'final-result' })
+      // Defer the active narration segment to the end so adjacent tools stay in
+      // one process block and the Markdown subtree keeps its identity on handoff.
+      if (segment === liveBody) continue
       else if (processProse) appendProcess(segment)
       else result.push(segment)
     } else if (segment.kind === 'tools') {
@@ -127,6 +128,7 @@ export function sessionMessagePresentation(segments: SessionMessageSegment[], me
   if (published?.thinking && !segments.some(segment => segment.kind === 'thinking' && segment.text.includes(published.thinking))) {
     appendProcess({ kind: 'thinking', key: 'final-result-thinking', text: published.thinking })
   }
+  if (liveBody) result.push({ ...liveBody, key: 'final-result' })
   if (finalAnswer && finalAnswer.text) result.push({ kind: 'answer', key: 'final-result', text: finalAnswer.text })
   // Completed collaboration is reference material. Keep its original position,
   // but don't let a long batch displace the answer or still-active work.

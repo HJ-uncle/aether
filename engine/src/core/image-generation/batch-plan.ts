@@ -71,17 +71,27 @@ function parsePixelPair(value: string): [number, number] | null {
   return [w, h]
 }
 
+export function parseRequestedImageModel(input: unknown): string | undefined {
+  if (!record(input) || input.model === undefined) return undefined
+  if (typeof input.model !== 'string') return fail('model 必须是已配置的图像模型 ID 或名称字符串，未发送出图请求。')
+  const trimmed = input.model.trim()
+  if (!trimmed || trimmed.length > 256 || /[\u0000-\u001f\u007f]/.test(trimmed))
+    return fail('model 须为 1 至 256 个字符的有效图像模型名称，未发送出图请求。')
+  return trimmed
+}
+
 export function delegatedPlan(input: unknown, presets: ReturnType<typeof imageParameterPresets> = {}): {
-  frames: ImageFramePlan[]; only: boolean; aspectRatio?: string; size?: string; quality?: string
+  frames: ImageFramePlan[]; only: boolean; aspectRatio?: string; size?: string; quality?: string; model?: string
 } {
   if (
     !record(input) ||
-    Object.keys(input).some((key) => !['prompt', 'frames', 'useLastImage', 'referencePaths', 'onlyRequestedDeliverable', 'aspectRatio', 'size', 'quality'].includes(key)) ||
+    Object.keys(input).some((key) => !['prompt', 'frames', 'useLastImage', 'referencePaths', 'onlyRequestedDeliverable', 'aspectRatio', 'size', 'quality', 'model'].includes(key)) ||
     (input.onlyRequestedDeliverable !== undefined && typeof input.onlyRequestedDeliverable !== 'boolean')
   )
     return fail('请提供一张图的 prompt，或按顺序提供至少一个 frames。')
   if ('frames' in input && ('prompt' in input || 'useLastImage' in input || 'referencePaths' in input))
     return fail('批次请在每一帧内指定 prompt、useLastImage 和 referencePaths，不要与单图参数混用。')
+  const model = parseRequestedImageModel(input)
   const { aspectRatio: rawAspect, size: rawSize, quality } = input
   let aspectRatio: string | undefined
   if (rawAspect !== undefined) {
@@ -140,6 +150,7 @@ export function delegatedPlan(input: unknown, presets: ReturnType<typeof imagePa
     }
   })
   return { frames, only: input.onlyRequestedDeliverable === true,
+    ...(model ? { model } : {}),
     ...(aspectRatio && aspectRatio !== 'auto' ? { aspectRatio } : {}),
     ...(size && size !== 'auto' ? { size } : {}),
     ...(quality && quality !== 'auto' ? { quality } : {}) }

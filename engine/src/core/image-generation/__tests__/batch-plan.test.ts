@@ -140,4 +140,15 @@ describe('direct image model: count intended deliverables, not inputs or subject
     expect(() => delegatedPlan({ prompt: '猫', size: '7680x4320' }, flare)).toThrow('不超过 4K')
     expect(() => delegatedPlan({ prompt: '猫', quality: 'ultra' }, flare)).toThrow('未声明该画质')
   })
+
+  it('parses optional explicit model name and rejects invalid or control-character values', () => {
+    expect(delegatedPlan({ prompt: '天宫大场景', model: '  gpt-image-2.6-sunburst  ' })).toEqual({
+      frames: [{ prompt: '天宫大场景' }], only: false, model: 'gpt-image-2.6-sunburst',
+    })
+    expect(() => delegatedPlan({ prompt: '天宫', model: '' })).toThrow('有效图像模型名称')
+    expect(() => delegatedPlan({ prompt: '天宫', model: '   ' })).toThrow('有效图像模型名称')
+    expect(() => delegatedPlan({ prompt: '天宫', model: 123 })).toThrow('图像模型 ID 或名称字符串')
+    expect(() => delegatedPlan({ prompt: '天宫', model: 'bad\nmodel' })).toThrow('有效图像模型名称')
+    expect(() => delegatedPlan({ prompt: '天宫', model: 'x'.repeat(257) })).toThrow('有效图像模型名称')
+  })
 })

@@ -216,6 +216,7 @@
   "artifacts.image.frameTitle": "Frame {index} · {state}",
   "artifacts.image.framePositionAria": "Frame {index} of {total}",
   "artifacts.image.imagePositionAria": "Image {index} of {total}",
+  "artifacts.image.originalIndex": "Image {index}",
   "artifacts.image.progressAria": "Image generation progress",
   "artifacts.image.viewThumbAria": "View image {index}: {name}",
   "artifacts.image.thumbnailError": "Thumbnail cannot be displayed right now",

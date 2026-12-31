@@ -1,5 +1,5 @@
 import { commandAwaitingLaunch, commandJobDisplayLabel } from './command-job-state'
-import { commandFailureLabel } from './tool-feedback'
+import { commandFailureLabel, partialImageCounts } from './tool-feedback'
 import { toolDisplayName } from './tool-labels'
 import { subagentResultPresentation } from './subagent-result'
 import {
@@ -81,7 +81,7 @@ export function toolStatusLabel(tool: ToolActivity): string {
   if (commandFailure) return commandFailure
   if (tool.commandJob) return commandJobDisplayLabel(tool.commandJob)
   if (commandAwaitingLaunch(tool)) return tool.guardianReview?.phase === 'started' ? t('core.toolStatus.guardianReviewing') : t('core.toolStatus.awaitingLaunch')
-  const partial = partialBatchCounts(tool)
+  const partial = partialImageCounts(tool) ?? partialBatchCounts(tool)
   if (partial) return t('core.toolStatus.partialBatch', { succeeded: partial.succeeded, total: partial.total })
   if (tool.state === 'done' && (tool.name === 'generate_image' || tool.name === 'generate_video' || tool.name === 'generate_audio' || tool.name === 'generate_music' || tool.name === 'transcribe_audio')) return t('core.toolStatus.completed')
   if (tool.state === 'done' && tool.name === 'subagent_followup') return t('core.toolStatus.accepted')

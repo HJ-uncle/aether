@@ -46,7 +46,7 @@ import { SandboxEscalationChain } from './SandboxEscalationChain'
 import { ToolActivity } from './ToolActivity'
 import { captureSessionCollaborationMembership, sessionMessageThinking, sessionMessageTimeline, sessionMessagePresentation, sessionTranscriptPresentation, type SessionCollaborationMembership, type SessionMessageSegment, type SessionPresentationSegment } from './message-timeline'
 import { replaceLastAssistantSegments } from './conversation-turns'
-import { imageProcessOutcome, sessionMessageRunning, sessionToolKind } from './tool-presentation'
+import { hasPartialImageDelivery, imageProcessOutcome, sessionMessageRunning, sessionToolKind } from './tool-presentation'
 import './followup-disclosure.css'
 import { sessionDeliveryProse } from './delivery-prose'
 import { parseMentionContent, type Mention } from './shared/mention-context'
@@ -377,6 +377,7 @@ export const MessageContent = memo(function MessageContent({
     (message.run ? message.run.status === 'succeeded' : Boolean(answerText.trim()))
   const taskState: TaskProgressState | undefined = !taskView || !hasProcess ? undefined
     : waitingForInput ? 'waiting' : turnRunning ? 'running'
+    : taskCompleted && hasPartialImageDelivery(message) ? 'partial'
     : taskCompleted && (!plan || plan.every(item => item.status === 'done')) ? 'completed' : 'settled'
   const inlineProcess = turnRunning && !showAllContent && !taskView
   const showProcessToggle = hasProcess && !inlineProcess
@@ -515,7 +516,7 @@ export const MessageContent = memo(function MessageContent({
   const [singleSectionManual, setSingleSectionOpen] = useCollapseMemory(standaloneKey ? `work-process-section:${processScope}:${standaloneKey}` : undefined)
   const singleSectionOpen = singleSectionManual ?? false
   const [revealedProcess, setRevealedProcess] = useRevealOpen(followupTarget)
-  const defaultOpen = defaultProcessOpen ?? Boolean(taskView && plan && turnRunning && !waitingForInput)
+  const defaultOpen = defaultProcessOpen ?? Boolean(taskView && turnRunning && !waitingForInput)
   const processOpen = inlineProcess || revealedProcess || (processMemory ?? defaultOpen)
   const effectiveProcessOpen = singleSection ? singleSectionOpen : processOpen
   const usageInProcess = taskView && !plan && hasProcess
@@ -542,7 +543,7 @@ export const MessageContent = memo(function MessageContent({
     && message.run.imageBatch?.frames.some(frame => frame.state === 'running' || frame.state === 'queued')
   )
   // Once prose follows a tool, generation belongs to the reply, not the last tool header.
-  const writingReply = streamTaskBody && presentation.at(-1)?.kind === 'content'
+  const writingReply = streamTaskBody && segments.at(-1)?.kind === 'content'
   const hasRunningProcessIndicator = !showAllContent && !writingReply
     && hasProcess
     && (Boolean(singleSection) || (processOpen && !processWindow && showDirectProcessPanel))

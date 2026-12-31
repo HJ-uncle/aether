@@ -297,7 +297,8 @@ test('搜索子代理进度可查看主会话展示规则和历史保留说明',
     await dialog.locator('a[href="collaboration.html#subagent-progress"]').click()
     await expect(page.locator('h2:target')).toHaveText('在主会话查看子代理进度')
     await expect(page.locator('#subagent-progress + p')).toContainText(/名称、状态和耗时.*展开查看执行过程/)
-    const visibility = page.locator('#subagent-progress + p + p')
+    await expect(page.locator('#subagent-progress + p + p')).toContainText('同一子代理继续执行不会重复计数')
+    const visibility = page.locator('#subagent-progress + p + p + ul > li').filter({ hasText: '不展示内部回执' })
     await expect(visibility).toContainText(/不展示内部回执、协议 JSON.*直接汇报.*异常.*简短提示/)
     await expect(visibility).toContainText(/正常运行、恢复会话、查看历史和继续任务.*不会删除历史记录/)
     await page.locator('#subagent-progress + p a').click()
@@ -559,6 +560,22 @@ test('逐帧出图与关联原图：单条消息的连续出图、等待和画�
     await open(page,'page.html')
     const usage = page.getByRole('row').filter({ hasText: '连续分镜出图' })
     for (const text of ['不设每轮 3 张上限','刚生成的上一帧','独立图片没有前后依赖','原位替换','计划提示词','上一张、下一张','已生成 1 / 3 张','关联图片','沿同一分支往返','移除卡片不会删除']) await expect(usage).toContainText(text)
+  } finally { await page.close() }
+})
+
+test('对话委派出图：从建议说明直达逆序交付和缺图核对示例', async () => {
+  const page = await browser.newPage()
+  try {
+    await open(page, 'collaboration.html')
+    const advice = page.locator('#next-step-recommendations + p + p')
+    await expect(advice).toContainText('不提供自动或手动建议')
+    await advice.getByRole('link', { name: '出图详情' }).click()
+    await expect(page.locator('h2:target')).toHaveAttribute('id', 'storyboard-and-batch')
+    await expect(page.getByText('第 2 张先完成，不必等第 1 张')).toBeVisible()
+    const partial = page.getByRole('listitem').filter({ hasText: '只收到第 2 张时' })
+    await expect(partial).toContainText('已生成 1 / 2 张')
+    await expect(partial).toContainText('保留第 2 张的原编号')
+    await expect(partial).toContainText('不会自动补发')
   } finally { await page.close() }
 })
 

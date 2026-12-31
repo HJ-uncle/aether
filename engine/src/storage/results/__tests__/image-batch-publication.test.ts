@@ -141,6 +141,25 @@ async function finish() {
   await roots.finishOwned(ctx.executionOwner!, { status: 'succeeded', stopReason: 'completed' })
   return result
 }
+it('第 2 帧可以先交付，迟到的第 1 帧按计划归位且不改变续画来源', async () => {
+  const refs: ImageReference[] = [{ name: 'second.png', mimeType: 'image/png', bytes: png }]
+  const early = await append(2, 'second', refs)
+  const second = early.items[0]
+  expect(early.items.map(item => item.imageFrame?.index)).toEqual([2])
+  expect((await store.latestGeneratedImage(ctx)).sourceImage?.assetId).toBe(second.assetId)
+  const both = await append(1, 'first')
+  expect(both.items.map(item => item.imageFrame?.index)).toEqual([1, 2])
+  expect(both.items[1]).toEqual(second)
+  expect(both.imageInputs).toEqual(early.imageInputs)
+  expect((await append(2, 'second', refs)).items).toEqual(both.items)
+  await expect(append(1, 'different')).rejects.toThrow('不能用其他图片或提示词覆盖')
+  await expect(append(2, 'second', [])).rejects.toThrow('不能用其他图片或提示词覆盖')
+  expect((await store.latestGeneratedImage(ctx)).sourceImage?.assetId).toBe(second.assetId)
+  expect((await finish()).items).toEqual(both.items)
+  store = new FinalResultStore()
+  await admit()
+  expect((await store.latestGeneratedImage(ctx)).sourceImage).toEqual({ runId: early.runId, assetId: second.assetId })
+})
 it('按实际输入和精确 prompt 保存超过三帧，逐帧即可读取，普通文本收尾与重启不覆盖身份', async () => {
   const elder = await append(1, 'original actor')
   await finish()

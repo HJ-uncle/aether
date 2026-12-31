@@ -573,7 +573,6 @@ export class FinalResultStore {
         if (priorFrame.path===item.path && priorFrame.sha256===item.sha256 && priorFrame.imageFrame!.prompt===frame.prompt && recorded.length===inputItems.length && recorded.every((v,i)=>from(v)===from(inputItems[i]))) return prior!
         throw new Error('该帧已交付，不能用其他图片或提示词覆盖。')
       }
-      if ((prior?.items.at(-1)?.imageFrame?.index ?? 0) >= frame.index) throw new Error('图片帧顺序不正确。')
       const imageInputs = [...(prior?.imageInputs ?? [])]
       const selected = inputItems.map(input=>{
         // Sibling variants from the same admitted upload share a single source card. Two independent
@@ -595,8 +594,11 @@ export class FinalResultStore {
             ...(cleanHostModel ? { imageHostModel: cleanHostModel.slice(0, 256) } : {})
           }
         : prior?.imageModel
+      // Independent frames finish out of order. Publish each immediately, but keep the
+      // highest delivered frame last for continuation, even while there are gaps.
+      const items = [...(prior?.items ?? []), item].sort((a, b) => (a.imageFrame?.index ?? 0) - (b.imageFrame?.index ?? 0))
       const result: FinalResult = {schemaVersion:1,presentation:'generated-image',sessionId:scope.sessionId,turnId:scope.turnId,runId:scope.runId,assistantMessageId:messageId,
-        text:'',items:[...(prior?.items ?? []),item],...(imageInputs.length ? {imageInputs} : {}),...(normalizedModel ? {imageModel:normalizedModel} : {}),publishedAt:Date.now()}
+        text:'',items,...(imageInputs.length ? {imageInputs} : {}),...(normalizedModel ? {imageModel:normalizedModel} : {}),publishedAt:Date.now()}
       const args=[scope.tenantId,scope.sessionId,scope.runId,scope.turnId,scope.attemptId], serialized=JSON.stringify(result)
       ownedScope(ctx)
       await db.batch([

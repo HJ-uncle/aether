@@ -118,12 +118,12 @@
   font-size: 14px;
   color: var(--plan-dim);
   user-select: none;
-  transition: background .14s, color .14s;
+  transition: color .14s;
 }
 .work-plan__row > details > summary::-webkit-details-marker { display: none; }
 .work-plan__row > details > summary:focus-visible, .work-plan__group > button:focus-visible { outline: 2px solid var(--plan-accent); outline-offset: 1px; }
-.work-plan__row > details > summary:hover, .work-plan__group > button:hover { color: var(--plan-text); background: var(--plan-over); }
-.work-plan__row > details > summary:active, .work-plan__group > button:active { background: var(--plan-edge); }
+.work-plan__row > details > summary:hover, .work-plan__group > button:hover,
+.work-plan__row > details > summary:active, .work-plan__group > button:active { color: var(--plan-text); background: transparent; }
 .work-plan__copy { min-width: 0; user-select: text; }
 .work-plan__row:is([data-status='in_progress'], [data-status='waiting']) > details > summary { color: var(--plan-text); font-size: 15px; font-weight: 550; }
 .work-plan__state { flex: none; color: var(--plan-dim); font-size: 12px; }
@@ -164,13 +164,6 @@
   margin: -5px -8px -5px -38px;
   padding: 6px 8px 6px 38px;
   border-radius: 8px;
-}
-/* Blend over the card surface so the timeline stem stops cleanly behind hovered rows. */
-.work-plan--track .work-plan__row > details > summary:hover {
-  background: color-mix(in srgb, var(--plan-text) 5%, var(--plan-bg));
-}
-.work-plan--track .work-plan__row > details > summary:active {
-  background: color-mix(in srgb, var(--plan-text) 9%, var(--plan-bg));
 }
 .work-plan--track .work-plan__row > details > summary > .work-plan__icon { position: absolute; inset-inline-start: 10px; top: 9px; }
 .work-plan--track .work-plan__row > details > summary > .work-plan__icon:is([data-kind='in_progress'], [data-kind='waiting']) { width: 19px; height: 19px; inset-inline-start: 9px; top: 8px; }
@@ -368,6 +361,12 @@
 }
 .work-plan__records-more:hover { background: var(--bg-hover); }
 .work-plan__raw-records { margin: 0 4px; }
+/* The rounded task card already separates itself; avoid a redundant rule right above it. */
+.work-message[data-process-view='focused'] .work-message__process-bar[data-expanded='true']:has(+ .work-message__timeline .work-progress-panel) {
+  margin-bottom: 2px;
+  padding-bottom: 0;
+  border-bottom: 0;
+}
 .work-message[data-task-plan] .work-message__process-toggle { min-height: 32px; gap: 10px; color: var(--plan-dim); font: 14px/1.6 var(--font-ui); }
 .work-message[data-task-plan] .work-message__process-toggle > span { font-weight: 400; }
 .work-message[data-task-plan] .work-message__process-toggle:hover { color: var(--plan-text); background: transparent; }
@@ -376,6 +375,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  line-height: 20px;
 }
 .work-message[data-task-plan] [data-task-state='running']:not([data-expanded]) .work-plan__headline,
 .work-message[data-task-plan] [data-task-state='waiting'] .work-plan__headline {
@@ -385,7 +385,9 @@
 .work-message[data-task-plan] [data-task-state='waiting'] .work-plan__icon { color: var(--plan-warn); }
 .work-message[data-task-plan] [data-expanded] .work-message__process-toggle { flex-wrap: wrap; row-gap: 2px; }
 .work-message[data-task-plan] .work-message__process-toggle small,
-.work-plan__raw-summary .work-plan__collaboration { font-size: 12px; }
+.work-plan__raw-summary .work-plan__collaboration { font-size: 12px; line-height: 20px; }
+.work-message[data-task-plan] .work-message__process-toggle small + .work-message__process-chevron { margin-inline-start: -3px; }
+.work-message[data-task-plan] .work-message__process-toggle[aria-expanded='true'] .work-message__process-chevron { transform: translateY(-0.5px) rotate(90deg); }
 @media (prefers-reduced-motion: no-preference) {
   [data-task-state='running'] .work-plan__active { animation: plan-working 1.8s linear infinite; }
 }

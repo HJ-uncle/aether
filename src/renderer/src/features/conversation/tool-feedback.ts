@@ -1,7 +1,7 @@
 import type { ToolActivity } from '@renderer/core/engine/useChat'
 import { t } from '@renderer/core/i18n'
 import { isTaskPlanControl, receiptFailure } from '@renderer/core/engine/task-plan'
-import { toolDenial } from '@renderer/core/engine/tool-feedback'
+import { partialImageCounts, toolDenial } from '@renderer/core/engine/tool-feedback'
 import type { RootRun } from '@shared/root-run'
 import type { ChatFileContext } from './shared/chat-link'
 import { isDeferredTool, isNotExecutedTool } from '@renderer/core/engine/subagent-state'
@@ -67,12 +67,12 @@ export function partialBatchSummary(tool: ToolActivity): PartialBatchSummary | n
 /** Neutral feedback for a partially successful batch step; true failures keep their existing outcome. */
 export function partialBatchFeedback(tool: ToolActivity, state = tool.state): SessionToolFeedback | null {
   if (state !== 'error' && state !== 'done') return null
-  const partial = partialBatchSummary(tool)
+  const partial = partialImageCounts(tool, state) ?? partialBatchSummary(tool)
   if (!partial) return null
   return {
     kind: 'partial-success',
     label: t('conversation.core.toolFeedback.partialLabel', { succeeded: partial.succeeded, total: partial.total }),
-    detail: t('conversation.core.toolFeedback.partialDetail', { succeeded: partial.succeeded, total: partial.total, failed: partial.failures.length })
+    detail: t('conversation.core.toolFeedback.partialDetail', { succeeded: partial.succeeded, total: partial.total, failed: partial.total - partial.succeeded })
   }
 }
 const EXIT_CODES = new Set(['COMMAND_EXIT_FAILED', 'COMMAND_EXIT_NONZERO'])

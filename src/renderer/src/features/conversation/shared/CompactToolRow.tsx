@@ -14,6 +14,7 @@ import { isTaskPlanControl } from '@renderer/core/engine/task-plan'
 import { isNotExecutedTool, toolStatusLabel } from '@renderer/core/engine/subagent-state'
 import { commandInvocation, toolFailureMessage } from '@renderer/core/engine/tool-feedback'
 import { Icon } from '@renderer/ui/icons'
+import { markProgrammaticScroll } from '@renderer/core/platform/overlay-scrollbar'
 import { MotionPresence } from '@renderer/ui/MotionPresence'
 import { useHoverDetail } from '@renderer/ui/useHoverDetail'
 import type { ChatFileContext } from './chat-link'
@@ -214,6 +215,7 @@ function LiveCommandOutputPreview({
     const el = preRef.current
     if (!el || !pinnedRef.current) return
     el.scrollTop = el.scrollHeight
+    markProgrammaticScroll(el)
   }, [cleaned])
 
   const handleScroll = (): void => {

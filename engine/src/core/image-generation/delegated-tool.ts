@@ -7,7 +7,7 @@ import { ModelCredentialError } from '../../utils/encryption.js'
 import { ModelGatewayStore, resolveModelGatewayCredential } from '../../storage/models/model-gateways.js'
 import { ModelsStore } from '../../storage/sqlite/models.js'
 import { executeImageBatch } from './turn.js'
-import { delegatedPlan } from './batch-plan.js'
+import { delegatedPlan, parseRequestedImageModel } from './batch-plan.js'
 import { imageDeliveryReceipt } from './interrupted-answer.js'
 import { ImageGenerationError, MAX_IMAGE_REFERENCES, type ImageConnection } from './client.js'
 import { isSupportedImageAttachment } from './references.js'
@@ -49,9 +49,136 @@ export async function resolveDelegatedImageConnection(
   }
 }
 
+type ImageCatalogCandidate = {
+  id: string
+  provider: string
+  gatewayKey?: string
+  modelId: string
+  modelKind?: unknown
+  displayName?: string
+  isEnabled: boolean
+}
+
+function formatImageCandidate(model: ImageCatalogCandidate, includeProvider = false): string {
+  const name = model.displayName?.trim()
+  const base = name && name.toLowerCase() !== model.modelId.trim().toLowerCase()
+    ? `${model.modelId}（${name}）`
+    : model.modelId
+  if (!includeProvider) return base
+  const scope = model.gatewayKey?.trim() || model.provider.replace(/^gateway:/, '').trim()
+  return scope ? `${scope}/${base}` : base
+}
+
+function formatAvailableImageModels(models: readonly ImageCatalogCandidate[]): string {
+  if (!models.length) return ''
+  const counts = new Map<string, number>()
+  for (const model of models) {
+    const key = model.modelId.trim().toLowerCase()
+    counts.set(key, (counts.get(key) ?? 0) + 1)
+  }
+  const shown = models.slice(0, 12).map((model) =>
+    formatImageCandidate(model, (counts.get(model.modelId.trim().toLowerCase()) ?? 0) > 1)
+  )
+  const suffix = models.length > 12 ? ` 等共 ${models.length} 个` : ''
+  return `当前可用的图像模型：${shown.join('、')}${suffix}。`
+}
+
+function matchesScopedModel(model: ImageCatalogCandidate, q: string): boolean {
+  const id = model.modelId.trim().toLowerCase()
+  const provider = model.provider.trim().toLowerCase()
+  if (`${provider}/${id}` === q) return true
+  const stripped = provider.replace(/^gateway:/, '')
+  if (stripped && `${stripped}/${id}` === q) return true
+  const gw = model.gatewayKey?.trim().toLowerCase()
+  return Boolean(gw && `${gw}/${id}` === q)
+}
+
+/** Resolve a user-named image model within the same tenant without exposing credentials or dynamic schema enums. */
+async function resolveRequestedDelegatedImageConnection(
+  tenantId: string,
+  defaultRef: string,
+  defaultConnection: ImageConnection,
+  requestedModel: string
+): Promise<{ state: 'ready'; ref: string; connection: ImageConnection } | { state: 'error'; message: string }> {
+  const query = requestedModel.trim()
+  const q = query.toLowerCase()
+  if (query === defaultRef) return { state: 'ready', ref: defaultRef, connection: defaultConnection }
+  const gateways = new ModelGatewayStore()
+  const manualStore = new ModelsStore()
+  const [gatewayModels, manualModels] = await Promise.all([
+    gateways.getModels(tenantId).catch(() => []),
+    manualStore.getModelCatalog(tenantId).catch(() => [])
+  ])
+  const byId = new Map<string, ImageCatalogCandidate>()
+  for (const model of gatewayModels) byId.set(model.id, model)
+  for (const model of manualModels) if (!byId.has(model.id)) byId.set(model.id, model)
+  const allModels = [...byId.values()]
+  const imageModels = allModels.filter((model) => modelKindOf(model) === 'image')
+  const enabledImages = imageModels.filter((model) => model.isEnabled)
+
+  const tiers: Array<(model: ImageCatalogCandidate) => boolean> = [
+    (m) => m.id === query,
+    (m) => matchesScopedModel(m, q),
+    (m) => m.modelId.trim().toLowerCase() === q,
+    (m) => Boolean(m.displayName?.trim() && m.displayName.trim().toLowerCase() === q)
+  ]
+  for (const match of tiers) {
+    const hits = imageModels.filter(match)
+    if (!hits.length) continue
+    const enabledHits = hits.filter((m) => m.isEnabled)
+    if (enabledHits.length === 1) {
+      const chosen = enabledHits[0]
+      if (chosen.id === defaultRef) return { state: 'ready', ref: defaultRef, connection: defaultConnection }
+      const resolved = await resolveDelegatedImageConnection(tenantId, chosen.id)
+      if (resolved.state === 'ready') return { state: 'ready', ref: chosen.id, connection: resolved.connection }
+      return {
+        state: 'error',
+        message: `图像模型「${chosen.modelId}」凭据不可用或暂时无法使用，未发送出图请求。${formatAvailableImageModels(enabledImages.filter((m) => m.id !== chosen.id))}`
+      }
+    }
+    if (enabledHits.length > 1) {
+      return {
+        state: 'error',
+        message: `找到多个同名的已启用图像模型「${query}」：${enabledHits.map((m) => formatImageCandidate(m, true)).join('、')}。请使用「提供方/模型ID」指明目标连接后再试，未发送出图请求。`
+      }
+    }
+    return {
+      state: 'error',
+      message: `图像模型「${query}」已停用，未发送出图请求。${formatAvailableImageModels(enabledImages)}`
+    }
+  }
+  if (
+    defaultConnection.model.trim().toLowerCase() === q ||
+    defaultConnection.displayName?.trim().toLowerCase() === q
+  ) {
+    return { state: 'ready', ref: defaultRef, connection: defaultConnection }
+  }
+  const nonImageHit = allModels.some(
+    (m) =>
+      modelKindOf(m) !== 'image' &&
+      (m.id === query ||
+        matchesScopedModel(m, q) ||
+        m.modelId.trim().toLowerCase() === q ||
+        m.displayName?.trim().toLowerCase() === q)
+  )
+  if (nonImageHit) {
+    return {
+      state: 'error',
+      message: `「${query}」不是图像生成模型，未发送出图请求。${formatAvailableImageModels(enabledImages)}`
+    }
+  }
+  return {
+    state: 'error',
+    message: `未找到已启用的图像模型「${query}」，未发送出图请求。${formatAvailableImageModels(enabledImages)}`
+  }
+}
+
 const fail = (output: string, code: ImageGenerationError['code'] = 'IMAGE_GENERATION_FAILED'): ToolResult => ({ success: false, output, metadata: { code } })
 const MAX_INLINE_PATHS = 16
 const MAX_INLINE_ERRORS = 8
+function summarizeFrameIndices(indices: readonly number[]): number[] {
+  return indices.length <= MAX_INLINE_PATHS ? [...indices] : [...indices.slice(0, 6), ...indices.slice(-4)]
+}
 function summarizeBatchPaths(paths: readonly string[]) {
   if (paths.length <= MAX_INLINE_PATHS) {
     return {
@@ -146,6 +273,12 @@ export function createDelegatedImageTool(
           type: 'string', enum: presets.imageQualities,
           description: '本次全部画面的画质。按用户需要选择；未要求时沿用默认，不擅自提高成本。'
         } } : {}),
+        model: {
+          type: 'string',
+          minLength: 1,
+          maxLength: 256,
+          description: '可选：仅当用户明确点名使用某个已配置的图像模型（模型 ID、显示名称或 提供方/模型ID）时传入；未指定时省略，沿用当前默认图像连接。'
+        },
         onlyRequestedDeliverable: {
           type: 'boolean',
           description: '本轮只需要这些图时设 true；还有正文或其他任务时省略。'
@@ -154,11 +287,19 @@ export function createDelegatedImageTool(
     },
     async execute(input: unknown, ctx: AgentContext) {
       onExecutionStart?.()
-      let parsed: ReturnType<typeof delegatedPlan>
+      let requestedModel: string | undefined
       try {
-        parsed = delegatedPlan(input, presets)
+        requestedModel = parseRequestedImageModel(input)
       } catch (error) {
-        return fail(error instanceof Error ? error.message : '请提供画面描述。')
+        return fail(error instanceof Error ? error.message : '请提供有效的图像模型名称。')
+      }
+      let parsed: ReturnType<typeof delegatedPlan> | undefined
+      if (!requestedModel) {
+        try {
+          parsed = delegatedPlan(input, presets)
+        } catch (error) {
+          return fail(error instanceof Error ? error.message : '请提供画面描述。')
+        }
       }
       if (
         ctx.tenantId !== tenantId ||
@@ -172,36 +313,50 @@ export function createDelegatedImageTool(
         throwIfAborted(ctx.signal)
         assertOwnedDispatch(ctx.executionOwner)
         if (!ctx.currentToolCallId) return fail('缺少可核对的本轮出图请求编号，未发送出图请求。')
+        let targetRef = ref
+        let targetConnection = connection
+        if (requestedModel) {
+          const picked = await resolveRequestedDelegatedImageConnection(tenantId, ref, connection, requestedModel)
+          if (picked.state !== 'ready') return fail(picked.message, 'IMAGE_PREFLIGHT_FAILED')
+          targetRef = picked.ref
+          targetConnection = picked.connection
+          try {
+            parsed = delegatedPlan(input, imageParameterPresets(targetConnection.model))
+          } catch (error) {
+            return fail(error instanceof Error ? error.message : '请提供画面描述。')
+          }
+        }
+        const plan = parsed!
         const verify = async () => {
-          const resolution = await resolveDelegatedImageConnection(tenantId, ref)
+          const resolution = await resolveDelegatedImageConnection(tenantId, targetRef)
           const latest = resolution.state === 'ready' ? resolution.connection : undefined
           if (
             !latest ||
-            latest.model !== connection.model ||
-            latest.baseUrl !== connection.baseUrl ||
-            latest.imageHostModel !== connection.imageHostModel ||
-            latest.apiFormat !== connection.apiFormat
+            latest.model !== targetConnection.model ||
+            latest.baseUrl !== targetConnection.baseUrl ||
+            latest.imageHostModel !== targetConnection.imageHostModel ||
+            latest.apiFormat !== targetConnection.apiFormat
           )
             throw new ImageGenerationError('当前出图连接已停用或发生变更，未发送出图请求。')
-          if (!parsed.aspectRatio && !parsed.size && !parsed.quality) return latest
+          if (!plan.aspectRatio && !plan.size && !plan.quality) return latest
           // Apply only to this plan, after rechecking identity. Never mutate the saved defaults.
           const mediaConfig = { ...latest.mediaConfig }
-          if (parsed.size) {
-            mediaConfig.size = parsed.size
-            if (parsed.aspectRatio) mediaConfig.aspectRatio = parsed.aspectRatio
+          if (plan.size) {
+            mediaConfig.size = plan.size
+            if (plan.aspectRatio) mediaConfig.aspectRatio = plan.aspectRatio
             else delete mediaConfig.aspectRatio
-          } else if (parsed.aspectRatio) {
-            mediaConfig.aspectRatio = parsed.aspectRatio
+          } else if (plan.aspectRatio) {
+            mediaConfig.aspectRatio = plan.aspectRatio
             delete mediaConfig.size
           }
-          if (parsed.quality) mediaConfig.quality = parsed.quality
+          if (plan.quality) mediaConfig.quality = plan.quality
           return { ...latest, mediaConfig }
         }
         const out = await executeImageBatch(
           ctx,
           ctx.currentToolCallId,
-          parsed.frames,
-          connection,
+          plan.frames,
+          targetConnection,
           binding,
           attachments.filter((file) => isSupportedImageAttachment(file) || /^image\//i.test(file.type ?? '')),
           verify,
@@ -213,22 +368,28 @@ export function createDelegatedImageTool(
             .filter((item) => item.imageFrame && item.imageFrame.index >= out.first)
             .map((item) => item.path) ?? []
         if (!out.completed) return fail(out.errors.slice(0, MAX_INLINE_ERRORS).join('；') || '未生成图片。')
+        const partialDetail = out.errors.length && out.completedFrames.length <= 6 && out.failedFrames.length <= 6
+          ? `（已完成第 ${out.completedFrames.join('、')} 帧；未完成第 ${out.failedFrames.join('、')} 帧）`
+          : ''
         const message = out.errors.length
-          ? '部分图片已生成；如实说明哪些帧没有完成，不要自动重试。'
+          ? `部分图片已生成${partialDetail}；请严格按 completedFrames / failedFrames 如实说明已完成和未完成的帧号，无需读取原图核对哪张成功，不要自动重试。`
           : '已保存本次请求的原图并自动登记为本轮卡片成果（无需再加载或调用 deliver_files）。若用户要求的画面已全部完成则直接答复；若还有明确要求的后续分镜或画面，请在当前轮继续调用 generate_image 按顺序完成。'
         return {
           success: !out.errors.length,
           output: JSON.stringify({
+            model: targetConnection.model,
             completed: out.completed,
-            requested: parsed.frames.length,
-            ...(paths.length > MAX_INLINE_PATHS ? { firstFrame: out.first, lastFrame: out.first + parsed.frames.length - 1 } : {}),
+            requested: plan.frames.length,
+            ...(out.completedFrames.length ? { completedFrames: summarizeFrameIndices(out.completedFrames) } : {}),
+            ...(out.failedFrames.length ? { failedFrames: summarizeFrameIndices(out.failedFrames) } : {}),
+            ...(paths.length > MAX_INLINE_PATHS ? { firstFrame: out.first, lastFrame: out.first + plan.frames.length - 1 } : {}),
             message,
             ...summarizeBatchPaths(paths),
             ...(out.dimensions.length && out.dimensions.length <= MAX_INLINE_PATHS ? { dimensions: out.dimensions } : {}),
             ...summarizeBatchErrors(out.errors)
           }),
           ...(out.changes.length === 1 ? { change: out.changes[0] } : { changes: out.changes }),
-          metadata: imageDeliveryReceipt(parsed.only && !out.errors.length)
+          metadata: imageDeliveryReceipt(plan.only && !out.errors.length)
         }
       } catch (err) {
         throwIfAborted(ctx.signal)

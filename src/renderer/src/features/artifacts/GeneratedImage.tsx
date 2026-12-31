@@ -66,7 +66,8 @@ export function GeneratedImageGallery({
 }): JSX.Element | null {
   const t = useT()
   const [selectedKey, setSelectedKey] = useState<string>()
-  const pendingFrames = imageBatch
+  // Restored/cancelled runs can retain an old in-progress snapshot. Never revive its placeholders.
+  const pendingFrames = live && imageBatch
     ? imageBatch.frames.filter(frame => {
         if (frame.state !== 'running' && frame.state !== 'queued') return false
         return !items.some(item => item.imageFrame?.index === frame.index)
@@ -99,7 +100,8 @@ export function GeneratedImageGallery({
   }
   const hasPending = pendingFrames.length > 0 && Boolean(imageBatch)
   const batchSummary = hasPending && imageBatch ? summarizeImageBatch(imageBatch) : undefined
-  const totalCount = Math.max(slots.length, imageBatch?.frames.length ?? 0)
+  // With gaps, show only the original number: “2 / 2” can look like a completion count.
+  const totalCount = Math.max(slots.length, imageBatch?.frames.length ?? 0, slots.at(-1)?.index ?? 0)
   return (
     <>
       <DeliveryGallery
@@ -149,7 +151,7 @@ export function GeneratedImageGallery({
             batch={slots.length > 1}
             live={live}
             selectedIndex={selected.doneOffset}
-            position={totalCount > 1 ? `${selected.index} / ${totalCount}` : undefined}
+            position={totalCount > 1 ? { index: selected.index, total: slots.length === totalCount ? totalCount : undefined } : undefined}
           />
         ) : (
           <figure className="work-delivery-gallery__figure work-generated-image" data-frame-index={selected.index}>
@@ -224,7 +226,7 @@ function StandaloneOriginalViewer({ result, item, deliveryItems = [item], select
 }
 
 function GeneratedImage({ result, item, active, deliveryItems, selectedIndex = 0, position, batch, live }: Props & {
-  selectedIndex?: number; position?: string; batch: boolean; live: boolean
+  selectedIndex?: number; position?: { index: number; total?: number }; batch: boolean; live: boolean
 }): JSX.Element {
   const t = useT()
   const canvas = useSessionCanvas()
@@ -263,7 +265,6 @@ function GeneratedImage({ result, item, active, deliveryItems, selectedIndex = 0
     setFailedState(undefined)
     retry()
   }
-  const positionParts = position?.split(' / ')
   const format = item.mimeType === 'image/jpeg' ? 'JPEG' : item.mimeType === 'image/webp' ? 'WebP' : item.mimeType.slice('image/'.length).toUpperCase()
   return <figure ref={frame} className="work-delivery-gallery__figure work-generated-image" data-final-result-item={item.id} data-final-result-kind="image" data-frame-index={item.imageFrame?.index}>
     <DeliveryStage>
@@ -291,7 +292,9 @@ function GeneratedImage({ result, item, active, deliveryItems, selectedIndex = 0
     } : undefined}>
       <span>{t('artifacts.delivery.originalImageTag', { format })}</span>
       {size ? <span>{size.width} × {size.height}{ratioLabel ? ` · ${ratioLabel}` : ''}</span> : null}
-      {position ? <span aria-label={positionParts?.length === 2 ? t('artifacts.image.imagePositionAria', { index: positionParts[0], total: positionParts[1] }) : position}>{position}</span> : null}
+      {position && (position.total
+        ? <span aria-label={t('artifacts.image.imagePositionAria', { index: position.index, total: position.total })}>{position.index} / {position.total}</span>
+        : <span>{t('artifacts.image.originalIndex', { index: position.index })}</span>)}
       <span title={t('artifacts.image.originalSizeTitle', { bytes: item.size.toLocaleString() })}>{formatSize(item.size)}</span>
       {frameDuration ? <span title={t('artifacts.image.durationTitle')}>{t('artifacts.image.durationLabel', { duration: frameDuration })}</span> : null}
       {modelMeta ? <span className="work-generated-image__model" title={t('artifacts.image.modelMetaTitle', { model: modelMeta.title })}>{modelMeta.label}</span> : null}

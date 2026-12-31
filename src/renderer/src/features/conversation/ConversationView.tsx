@@ -8,6 +8,7 @@ import { resolvePendingCardActionState } from '@renderer/core/engine/pending-res
 import { useApp } from '@renderer/core/app-context'
 import { useEffectiveTaskMode } from './shared/task-mode-store'
 import { writeClipboardText } from '@renderer/core/clipboard'
+import { markProgrammaticScroll } from '@renderer/core/platform/overlay-scrollbar'
 import { toast } from '@renderer/core/toast'
 import { getEngineSource, getExpectedEngine, isEngineReady, getEngineStorageKey, subscribeEngineSource } from '@renderer/core/engine/source'
 import { changeSecurityMode } from '@renderer/core/engine/security-store'
@@ -465,6 +466,7 @@ export function Conversation({
     if (!element) return null
     const clamped = Math.max(0, nextTop)
     element.scrollTop = clamped
+    markProgrammaticScroll(element)
     return element.scrollTop
   }, [])
   const followBottom = useCallback((): boolean => {
@@ -753,10 +755,7 @@ export function Conversation({
     const lastGroup = conversationCatalog.at(-1)?.group
     if (!lastGroup || lastGroup.messages.at(-1)?.role !== 'assistant') return null
     const finalMessage = lastGroup.messages.findLast(message => message.role === 'assistant')
-    if (!finalMessage || sessionMessageRunning(finalMessage) || finalMessage.status !== 'done' || finalMessage.error) return null
-    if (finalMessage.run && finalMessage.run.status !== 'succeeded') return null
-    if (finalMessage.run?.requestConfig?.modelKind === 'image' || finalMessage.run?.requestConfig?.directMedia) return null
-    return finalMessage.id
+    return finalMessage && canRequestNextStepSuggestions(finalMessage) ? finalMessage.id : null
   }, [settings.showNextStepRecommendations, task.archived, controller.pending.length, controller.restartPending, hasActiveQueuedTurns, conversationCatalog])
   const nextStepSnapshot = useNextStepRecommendations(nextStepScope, latestRecommendationMessageId)
   const [historySuggestTarget, setHistorySuggestTarget] = useState<{ messageId: string; anchor: HTMLElement | null } | null>(null)
@@ -2121,8 +2120,8 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
   const completedVideoCount = visibleResult?.items.filter(item => streamMediaDeliverableKind(item) === 'video').length ?? 0
   const completedAudioCount = visibleResult?.items.filter(item => streamMediaDeliverableKind(item) === 'audio').length ?? 0
   const hasStreamMedia = completedVideoCount > 0 || completedAudioCount > 0
-  // A restored/cancelled run can still carry the last in-progress frame snapshot.
-  const galleryHostsImageBatch = Boolean(turnRunning && imageBatch && completedImageCount > 0 && !hasStreamMedia)
+  // Keep the planned positions for partial deliveries, including after replay.
+  const galleryHostsImageBatch = Boolean(imageBatch && completedImageCount > 0 && !hasStreamMedia)
   const turnTools = entries.flatMap(entry => entry.message.role === 'assistant' ? entry.message.tools : [])
   const imageNotice = !turnRunning && finalMessage && imageGenerationNotice(imageBatch, finalMessage.run,
     group.messages.flatMap(message => message.role === 'assistant' ? message.tools : []))

@@ -280,7 +280,7 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
     }
   })
 
-  test('V1 无清单时运行过程默认折叠，状态和流式正文可见，手动展开保持到完成', async () => {
+  test('V1 无清单时运行过程默认展开，收起后显示当前操作，手动展开保持到完成', async () => {
     await work().getByRole('textbox', { name: '继续对话', exact: true }).fill('读取并核对内容')
     await work().getByRole('button', { name: '发送', exact: true }).click()
     await expect.poll(() => current.seq).toBe(2)
@@ -289,8 +289,12 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
     const tool = { id: `${run.runId}-verify`, name: 'read_file' }
     publish({ toolCall: { ...tool, args: { path: 'report.md' } } })
     const toggle = processToggle(run)
+    await expectTaskProcess(run, 'running', true)
+    await expect(row.locator('.work-message__process-viewport')).toBeVisible()
+    await toggle.click()
     await expectTaskProcess(run, 'running', false)
     await expect(row.locator('.work-message__process-viewport')).toHaveCount(0)
+    await expect(toggle).not.toContainText('正在处理任务')
     publish({ toolResult: { ...tool, success: true, output: '已核对' } })
     publish({ content: '结果已准备，仍在收尾。' })
     await expect(row.locator('.work-message__body')).toHaveText('结果已准备，仍在收尾。')
@@ -340,6 +344,45 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
     await expect(turn(run).getByText(result.text, { exact: true })).toHaveCount(1)
     await expectTaskProcess(run, 'settled', false)
     await expect(processToggle(run)).toContainText('0 / 1 项目标完成')
+  })
+
+  test('V1 运行中保留最近一段说明，新工具启动不秒没，新说明替换后归回记录', async ({}, info) => {
+    await work().getByRole('textbox', { name: '继续对话', exact: true }).fill('复现问题并核对会话')
+    await work().getByRole('button', { name: '发送', exact: true }).click()
+    await expect.poll(() => current.seq).toBe(2)
+    const run = { ...current }, row = turn(run)
+    const body = row.locator('.work-message__body')
+    const records = row.locator('.work-plan__raw-records')
+    const first = { id: `${run.runId}-first`, name: 'read_file' }
+    publish({ toolCall: { ...first, args: { path: 'a.ts' } } })
+    publish({ toolResult: { ...first, success: true, output: 'ok' } })
+    const note1 = '已经复现两个问题，接下来会核对桌面会话的状态。'
+    publish({ content: note1 })
+    await expect(body).toContainText(note1)
+    const initialBody = await body.elementHandle()
+    // Next tool starts: narration must remain mounted and visible outside collapsed records.
+    const next = { id: `${run.runId}-next`, name: 'grep' }
+    publish({ toolCall: { ...next, args: { pattern: 'foo' } } })
+    await expect(records).not.toHaveAttribute('open')
+    await expect(body).toContainText(note1)
+    expect(await body.evaluate((el, prev) => el === prev, initialBody)).toBe(true)
+    await page.mouse.move(10, 10)
+    await row.screenshot({ path: info.outputPath('narration-kept-during-tool.png'), animations: 'disabled' })
+    // New narration arrives: replaces the outside slot and moves the previous one into records.
+    publish({ toolResult: { ...next, success: true, output: 'done' } })
+    const note2 = '桌面会话状态核对完成，准备汇总结果。'
+    publish({ content: note2 })
+    await expect(body).toContainText(note2)
+    await expect(body).not.toContainText(note1)
+    await records.locator('.work-plan__raw-summary').click()
+    const section = records.locator('.work-process-section__toggle').first()
+    await section.click()
+    await expect(records).toContainText(note1)
+    await expect(records).not.toContainText(note2)
+    const final = publishDelivery()
+    transition('succeeded')
+    await expect(row.locator('.work-message__answer')).toHaveText(final.text)
+    await expect(body).toHaveCount(0)
   })
 
   test('V1 一级目标统计与二级步骤进展、结果回看', async ({}, info) => {

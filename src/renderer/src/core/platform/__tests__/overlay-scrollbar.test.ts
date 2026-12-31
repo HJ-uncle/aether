@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { installOverlayScrollbars } from '../overlay-scrollbar'
+import { installOverlayScrollbars, markProgrammaticScroll } from '../overlay-scrollbar'
 
 type Listener = (event: unknown) => void
 
@@ -40,6 +40,7 @@ class FakeElement {
   classList = new FakeClassList()
   style: Record<string, string> = {}
   hidden = false
+  open = false
   parentElement: FakeElement | null = null
   children: FakeElement[] = []
   attributes = new Map<string, string>()
@@ -121,6 +122,13 @@ class FakeElement {
     if (selector.includes('[hidden]') && (this.hidden || this.attributes.has('hidden'))) return true
     if (selector.includes('[inert]') && this.attributes.has('inert')) return true
     if (selector.includes('[aria-hidden="true"]') && this.attributes.get('aria-hidden') === 'true') return true
+    if (
+      selector.includes('.ui-motion-collapse[data-motion-state="entering"]') &&
+      this.classList.contains('ui-motion-collapse') &&
+      (this.attributes.get('data-motion-state') === 'entering' || this.attributes.get('data-motion-state') === 'closing')
+    ) {
+      return true
+    }
     if (selector.includes('dialog:modal')) return false
     if (selector.includes('.monaco-editor') || selector.includes('.xterm')) return false
     return false
@@ -560,5 +568,158 @@ describe('overlay-scrollbar', () => {
 
     expect(getVerticalBar()).toBeUndefined()
     expect(bar?.hidden).toBe(true)
+  })
+
+  it('does not resurrect the scrollbar on body mutations, resizes, or unrelated scrolls after fading out', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      dispose = installOverlayScrollbars()
+      const pane = new FakeElement('div', body)
+      pane.rect = { left: 0, top: 0, right: 400, bottom: 500, width: 400, height: 500 }
+      pane.clientWidth = 400
+      pane.clientHeight = 500
+      pane.scrollHeight = 1500
+      body.append(pane)
+
+      dispatchDoc('pointerover', { target: pane })
+      flushRaf()
+      const bar = getVerticalBar()!
+      expect(bar.hidden).toBe(false)
+      expect(bar.classList.contains('is-visible')).toBe(true)
+
+      dispatchDoc('pointerout', { relatedTarget: null })
+      vi.advanceTimersByTime(800)
+      expect(bar.classList.contains('is-visible')).toBe(false)
+
+      // Mid fade-out (before the 200ms cleanup): body mutation & resize must not re-add is-visible.
+      const toast = new FakeElement('div', body)
+      FakeMutationObserver.trigger(body, { type: 'childList', addedNodes: [toast] as unknown as NodeList })
+      FakeResizeObserver.trigger(pane)
+      flushRaf()
+      expect(bar.classList.contains('is-visible')).toBe(false)
+
+      // After fade-out finishes, observers are disconnected and the bar stays gone.
+      vi.advanceTimersByTime(200)
+      expect(getVerticalBar()).toBeUndefined()
+      expect(bar.hidden).toBe(true)
+      FakeMutationObserver.trigger(body, { type: 'childList', addedNodes: [toast] as unknown as NodeList })
+      FakeResizeObserver.trigger(pane)
+      const unrelated = new FakeElement('div', body)
+      unrelated.scrollHeight = unrelated.clientHeight
+      dispatchDoc('scroll', { target: unrelated })
+      flushRaf()
+      expect(getVerticalBar()).toBeUndefined()
+      expect(bar.hidden).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('ignores programmatic auto-follow scroll when unhovered, while still syncing when hovered and showing on user scroll', () => {
+    dispose = installOverlayScrollbars()
+    const pane = new FakeElement('div', body)
+    pane.rect = { left: 0, top: 0, right: 400, bottom: 500, width: 400, height: 500 }
+    pane.clientWidth = 400
+    pane.clientHeight = 500
+    pane.scrollHeight = 1500
+    body.append(pane)
+
+    // Unhovered programmatic follow must not flash the overlay scrollbar.
+    pane.scrollTop = 1000
+    markProgrammaticScroll(pane as unknown as HTMLElement)
+    dispatchDoc('scroll', { target: pane })
+    flushRaf()
+    expect(getVerticalBar()).toBeUndefined()
+
+    // Genuine user scroll at a different offset still reveals the scrollbar.
+    pane.scrollTop = 600
+    dispatchDoc('scroll', { target: pane })
+    flushRaf()
+    const bar = getVerticalBar()!
+    expect(bar.hidden).toBe(false)
+    expect(bar.classList.contains('is-visible')).toBe(true)
+
+    // While hovered, programmatic auto-follow keeps the visible thumb position synced.
+    dispatchDoc('pointerover', { target: pane })
+    flushRaf()
+    pane.scrollTop = 1000
+    markProgrammaticScroll(pane as unknown as HTMLElement)
+    dispatchDoc('scroll', { target: pane })
+    flushRaf()
+    expect(bar.classList.contains('is-visible')).toBe(true)
+    expect(bar.children[0].style.transform).toContain('translateY(')
+  })
+
+  it('skips nested scrollbars while an ancestor <details> is closed or mid-transition without blinking the outer bar', () => {
+    dispose = installOverlayScrollbars()
+    const outer = new FakeElement('div', body)
+    outer.rect = { left: 0, top: 0, right: 600, bottom: 500, width: 600, height: 500 }
+    outer.clientWidth = 600
+    outer.clientHeight = 500
+    outer.scrollHeight = 1400
+
+    const details = new FakeElement('details', body)
+    details.open = true
+    details.computed = { overflowX: 'visible', overflowY: 'visible', visibility: 'visible', zIndex: 'auto', colorScheme: 'dark' }
+    // Mid-open: details height is 80px while inner scroller is already laid out at 280px.
+    details.rect = { left: 40, top: 100, right: 440, bottom: 180, width: 400, height: 80 }
+    details.clientWidth = 400
+    details.clientHeight = 80
+
+    const inner = new FakeElement('div', body)
+    inner.rect = { left: 40, top: 124, right: 440, bottom: 404, width: 400, height: 280 }
+    inner.clientWidth = 400
+    inner.clientHeight = 280
+    inner.scrollHeight = 720
+    details.append(inner)
+    outer.append(details)
+    body.append(outer)
+
+    // Hovering inner while <details> is still animating keeps the outer bar steady instead of blinking off.
+    dispatchDoc('pointerover', { target: outer })
+    flushRaf()
+    expect(getVerticalBar()?.style.left).toBe('588px')
+
+    dispatchDoc('pointerover', { target: inner })
+    flushRaf()
+    expect(getVerticalBar()?.hidden).toBe(false)
+    expect(getVerticalBar()?.style.left).toBe('588px')
+
+    // Once details finishes expanding to auto height, hovering inner switches cleanly to the nested bar.
+    details.rect = { left: 40, top: 100, right: 440, bottom: 404, width: 400, height: 304 }
+    details.clientHeight = 304
+    dispatchDoc('pointerover', { target: inner })
+    flushRaf()
+    expect(getVerticalBar()?.hidden).toBe(false)
+    expect(getVerticalBar()?.style.left).toBe('428px')
+
+    // Closing <details> hides the nested scrollbar immediately.
+    details.open = false
+    FakeMutationObserver.trigger(details, { type: 'attributes', attributeName: 'open' })
+    flushRaf()
+    expect(getVerticalBar()?.hidden).toBe(true)
+  })
+
+  it('hides nested scrollbars while inside an animating MotionPresence collapse container', () => {
+    dispose = installOverlayScrollbars()
+    const collapse = new FakeElement('div', body)
+    collapse.classList.add('ui-motion-collapse')
+    collapse.setAttribute('data-motion-state', 'entering')
+    collapse.computed = { overflowX: 'visible', overflowY: 'visible', visibility: 'visible', zIndex: 'auto', colorScheme: 'dark' }
+    collapse.rect = { left: 0, top: 0, right: 400, bottom: 300, width: 400, height: 300 }
+    collapse.clientWidth = 400
+    collapse.clientHeight = 300
+
+    const inner = new FakeElement('div', body)
+    inner.rect = { left: 0, top: 0, right: 400, bottom: 300, width: 400, height: 300 }
+    inner.clientWidth = 400
+    inner.clientHeight = 300
+    inner.scrollHeight = 900
+    collapse.append(inner)
+    body.append(collapse)
+
+    dispatchDoc('pointerover', { target: inner })
+    flushRaf()
+    expect(getVerticalBar()).toBeUndefined()
   })
 })

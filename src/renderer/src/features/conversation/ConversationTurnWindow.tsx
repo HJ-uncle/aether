@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode, type RefObject } from 'react'
 import { computePrefetchRange, type PrefetchDirection, type PrefetchViewportRange } from './conversation-history-prefetch'
 import type { ChatMessage } from '@renderer/core/engine/useChat'
+import { markProgrammaticScroll } from '@renderer/core/platform/overlay-scrollbar'
 import './conversation-turn-window.css'
 
 export const CONVERSATION_WINDOW_THRESHOLD = 16
@@ -282,7 +283,10 @@ export function ConversationTurnWindow<T extends ConversationWindowEntry = Conve
     rowsRef.current = layout.rows
     heightsRef.current = nextHeights
     const parent = scrollRef.current
-    if (atTailRef.current && parent && parent.clientHeight) parent.scrollTop = parent.scrollHeight
+    if (atTailRef.current && parent && parent.clientHeight) {
+      parent.scrollTop = parent.scrollHeight
+      markProgrammaticScroll(parent)
+    }
   }, [scrollRef])
   const flushPendingHeights = useCallback((immediate = false): void => {
     if (measureFrameRef.current) {
@@ -342,7 +346,10 @@ export function ConversationTurnWindow<T extends ConversationWindowEntry = Conve
       const root = rootRef.current
       const parent = scrollRef.current
       if (root) root.style.height = `${lastRow.top + height}px`
-      if (parent && parent.clientHeight) parent.scrollTop = parent.scrollHeight
+      if (parent && parent.clientHeight) {
+        parent.scrollTop = parent.scrollHeight
+        markProgrammaticScroll(parent)
+      }
     }
     if (!measureFrameRef.current) {
       measureFrameRef.current = requestAnimationFrame(() => flushPendingHeights(false))

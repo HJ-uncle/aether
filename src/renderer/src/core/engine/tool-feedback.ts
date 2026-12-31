@@ -11,6 +11,15 @@ function argumentsRecord(args: string): Record<string, unknown> | undefined {
   try { return record(JSON.parse(args)) } catch { return undefined }
 }
 
+/** A partial generate_image receipt has success=false so the agent cannot treat it as complete. */
+export function partialImageCounts(tool: ToolActivity, state = tool.state): { succeeded: number; total: number } | null {
+  if (tool.name !== 'generate_image' || (state !== 'error' && state !== 'done') || !tool.result) return null
+  const { completed, requested } = argumentsRecord(tool.result) ?? {}
+  if (typeof completed !== 'number' || !Number.isSafeInteger(completed) || completed <= 0 ||
+      typeof requested !== 'number' || !Number.isSafeInteger(requested) || requested <= completed) return null
+  return { succeeded: completed, total: requested }
+}
+
 /** This is a readable invocation, not a shell command to execute or re-parse. */
 export function commandInvocation(args: string): string | undefined {
   const input = argumentsRecord(args)

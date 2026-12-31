@@ -3,6 +3,7 @@ import { t } from '@renderer/core/i18n'
 import type { ImageBatch } from '@shared/root-run'
 import type { EngineFileChange } from '@shared/ipc'
 import { mergeFileChanges, ownsFileChange } from '@renderer/core/engine/tool-file-changes'
+import { partialImageCounts } from '@renderer/core/engine/tool-feedback'
 import { toolPresentation } from './shared/tool-presentation'
 
 export type SessionToolKind = 'subagent' | 'command' | 'file-change' | 'visual' | 'compact'
@@ -20,6 +21,15 @@ export function sessionToolHasImages(tool: ToolActivity): boolean {
   return result.images.length > 0 || Boolean(result.browserSnapshots?.some(snapshot => snapshot.screenshot || snapshot.interaction?.screenshot))
 }
 
+/** A settled run can own a valid answer and only part of the requested images. */
+export function hasPartialImageDelivery(message: ChatMessage): boolean {
+  if (message.run?.stopReason === 'image_batch_partial') return true
+  const frames = message.run?.imageBatch?.frames
+  if (frames?.length) return frames.some(f => f.state === 'succeeded') &&
+    frames.some(f => f.state === 'failed' || f.state === 'skipped' || f.state === 'cancelled')
+  return message.tools.some(tool => partialImageCounts(tool) !== null)
+}
+
 /** A folded process can acknowledge the actual media outcome, not an inferred success from a file path. */
 export function imageProcessOutcome(tools: readonly ToolActivity[], batch?: ImageBatch): string | undefined {
   const images = tools.filter(tool => tool.name === 'generate_image')
@@ -29,6 +39,8 @@ export function imageProcessOutcome(tools: readonly ToolActivity[], batch?: Imag
     if (complete > 1) return t('conversation.core.toolPresentation.imageBatchDone', { count: complete })
   }
   if (images.length === 1) {
+    const partial = partialImageCounts(images[0])
+    if (partial) return t('conversation.core.toolPresentation.imageBatchPartial', { complete: partial.succeeded, total: partial.total })
     const labels: Partial<Record<ToolActivity['state'], string>> = {
       done: t('conversation.core.toolPresentation.imageDone'),
       error: t('conversation.core.toolPresentation.imageError'),

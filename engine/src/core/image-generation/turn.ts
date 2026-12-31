@@ -37,7 +37,10 @@ function imageDirectory(ctx: AgentContext, binding: Readonly<WorkspaceBindingSna
 }
 
 /** Both direct turns and tool calls use the same validated provider response, workspace binding, file ledger and rollback rules. */
-export async function generateWorkspaceImage(ctx: AgentContext, prompt: string, connection: ImageConnection, binding: Readonly<WorkspaceBindingSnapshot>, references: readonly ImageReference[]) {
+export async function generateWorkspaceImage(
+  ctx: AgentContext, prompt: string, connection: ImageConnection, binding: Readonly<WorkspaceBindingSnapshot>,
+  references: readonly ImageReference[], enqueueCommit: <T>(commit: () => Promise<T>) => Promise<T> = commit => commit()
+) {
   const check = () => { throwIfAborted(ctx.signal); assertOwnedDispatch(ctx.executionOwner) }
   const guard = workspaceManager.bindingReadGuard(ctx, binding)
   imageDirectory(ctx, guard.snapshot); check()
@@ -46,7 +49,7 @@ export async function generateWorkspaceImage(ctx: AgentContext, prompt: string, 
     check(); guard.assertCurrent()
   } }, prompt, ctx.signal, references)
   check(); guard.assertCurrent()
-  const { change, receipt } = await workspaceManager.withBindingLease(ctx, guard.snapshot, async lease => {
+  const commit = () => workspaceManager.withBindingCommit(ctx, guard.snapshot, async lease => {
     lease.assertCurrent(); check()
     const directory = imageDirectory(ctx, lease.snapshot)
     // An empty session may not have materialized its scratch root yet. It belongs to the session, not this file's rollback.
@@ -70,7 +73,8 @@ export async function generateWorkspaceImage(ctx: AgentContext, prompt: string, 
         throw error
       }
     })
-  })
+  }, { signal: ctx.signal })
+  const { change, receipt } = await enqueueCommit(commit)
   return { guard, change, receipt, width: image.width, height: image.height }
 }
 
@@ -86,9 +90,11 @@ function summarizeErrors(errors: readonly string[]): string {
 interface ImageBatchExecution {
   result?: FinalResult
   changes: Record<string, unknown>[]
-  dimensions: Array<{ path: string; width: number; height: number }>
+  dimensions: Array<{ frameIndex: number; path: string; width: number; height: number }>
   errors: string[]
   completed: number
+  completedFrames: number[]
+  failedFrames: number[]
   first: number
 }
 export async function executeImageBatch(
@@ -157,7 +163,7 @@ export async function executeImageBatch(
   })
   reservedReady.catch(() => {})
 
-  // Serialize all RootRun / FinalResult ledger mutations across concurrent workers
+  // Serialize same-session file commits and ledger mutations in completion order,
   // while keeping upstream HTTP image requests and decoding running in parallel.
   let stateChain: Promise<unknown> = Promise.resolve()
   const enqueueRunState = <T>(fn: () => Promise<T>): Promise<T> => {
@@ -207,7 +213,7 @@ export async function executeImageBatch(
   let completed = 0
   const frameSucceeded = new Map<number, boolean>()
   const changeByIndex = new Map<number, Record<string, unknown>>()
-  const dimensionByIndex = new Map<number, { path: string; width: number; height: number }>()
+  const dimensionByIndex = new Map<number, { frameIndex: number; path: string; width: number; height: number }>()
   const errorByIndex = new Map<number, string>()
 
   const isRateLimitFailure = (message: string): boolean => /429|限流|请求过于频繁|rate\s*limit/i.test(message)
@@ -230,8 +236,6 @@ export async function executeImageBatch(
       return
     }
     if (offset > 0) await update(index, 'running', undefined, undefined, false)
-    let next: FinalResult
-    let change: Record<string, unknown>
     let width: number | undefined
     let height: number | undefined
     let savedPath: string
@@ -264,7 +268,7 @@ export async function executeImageBatch(
           })
         }
       }
-      const generated = await generateWorkspaceImage(ctx, frame.prompt, currentConnection, binding, inputs)
+      const generated = await generateWorkspaceImage(ctx, frame.prompt, currentConnection, binding, inputs, enqueueRunState)
       generated.guard.assertCurrent()
       check()
       const cleanModelId = currentConnection.model.trim()
@@ -277,8 +281,11 @@ export async function executeImageBatch(
             ...(cleanHostModel ? { imageHostModel: cleanHostModel } : {})
           }
         : undefined
-      next = await enqueueRunState(async () => {
+      changeByIndex.set(index, generated.change)
+      let publishedPath: string | undefined
+      await enqueueRunState(async () => {
         check()
+        generated.guard.assertCurrent()
         const appended = await finalResults.appendGeneratedImage(
           ctx,
           { path: generated.receipt.path, expectedHash: generated.receipt.expectedHash },
@@ -289,19 +296,21 @@ export async function executeImageBatch(
         const asset = appended.items.find((item) => item.imageFrame?.index === index)
         if (!asset) throw new Error('已保存的图片缺少帧凭据。')
         result = appended
+        publishedPath = asset.path
         const updated = await rootRunStore.setImageFrame(owner, index, 'succeeded', asset.assetId, undefined, undefined, true)
         await ctx.emitRootActivity?.(updated)
         await ctx.emitImageResult?.(appended)
-        return appended
       })
-      change = generated.change
       width = generated.width
       height = generated.height
-      savedPath = generated.receipt.path
+      savedPath = publishedPath ?? generated.receipt.path
     } catch (error) {
       check()
-      const reason =
-        error instanceof ImageGenerationError ? error.message : '未能完成出图或保存到工作区。没有自动重试。'
+      const reason = error instanceof ImageGenerationError ? error.message
+        : changeByIndex.has(index) ? '原图已保存到工作区的「生成图片」目录，但未能确认成果登记。请先核对原图，未自动重试。'
+        : (error as NodeJS.ErrnoException)?.code === 'WORKSPACE_LEASE_BUSY' ? '工作区正忙，未能保存返回的图片。没有自动重试。'
+        : frameReceivedResponse ? '已收到出图服务响应，但无法确认原图是否保存。请检查工作区，未自动重试。'
+        : '未能完成出图。没有自动重试。'
       if (isRateLimitFailure(reason)) effectiveConcurrency = 1
       if (!reserved) {
         rejectReserved(error)
@@ -312,10 +321,8 @@ export async function executeImageBatch(
       frameSucceeded.set(index, false)
       return
     }
-    void next
-    changeByIndex.set(index, change)
     if (typeof width === 'number' && typeof height === 'number') {
-      dimensionByIndex.set(index, { path: savedPath, width, height })
+      dimensionByIndex.set(index, { frameIndex: index, path: savedPath, width, height })
     }
     completed++
     frameSucceeded.set(index, true)
@@ -353,8 +360,10 @@ export async function executeImageBatch(
 
   const orderedIndices = plan.map((_, offset) => first + offset)
   const changes: Record<string, unknown>[] = []
-  const dimensions: Array<{ path: string; width: number; height: number }> = []
+  const dimensions: Array<{ frameIndex: number; path: string; width: number; height: number }> = []
   const errors: string[] = []
+  const completedFrames: number[] = []
+  const failedFrames: number[] = []
   for (const index of orderedIndices) {
     const ch = changeByIndex.get(index)
     if (ch) changes.push(ch)
@@ -362,8 +371,10 @@ export async function executeImageBatch(
     if (dim) dimensions.push(dim)
     const err = errorByIndex.get(index)
     if (err) errors.push(err)
+    if (frameSucceeded.get(index) === true) completedFrames.push(index)
+    else failedFrames.push(index)
   }
-  return { result, changes, dimensions, errors, completed, first }
+  return { result, changes, dimensions, errors, completed, completedFrames, failedFrames, first }
 }
 
 export async function* runImageTurn(
@@ -413,7 +424,7 @@ export async function* runImageTurn(
   for (const change of output.changes) yield '\x00__file_change__' + JSON.stringify(change)
   if (!output.result) throw new ImageGenerationError(summarizeErrors(output.errors) || '没有生成图片。')
   const text = output.errors.length
-    ? '本批已生成 ' + output.completed + ' / ' + frames.length + ' 张，已完成的原图已保存到工作区。'
+    ? '本批已生成 ' + output.completed + ' / ' + frames.length + ' 张，已完成的原图已保存到工作区。' + summarizeErrors(output.errors)
     : frames.length === 1
       ? '图片已生成，原图已保存到工作区。'
       : '本批 ' + frames.length + ' 张图片已生成，原图已保存到工作区。'

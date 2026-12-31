@@ -4,7 +4,7 @@ import type { EngineTodo } from '@shared/ipc'
 import type { Stage } from './SessionRunFeedback'
 import { currentPlanProgress, StatusIcon, todoSummary } from './TodoProgress'
 
-export type TaskProgressState = 'running' | 'waiting' | 'completed' | 'settled'
+export type TaskProgressState = 'running' | 'waiting' | 'completed' | 'partial' | 'settled'
 
 function runningLabel(stage: Stage | undefined, current?: string): string {
   switch (stage?.phase) {
@@ -15,6 +15,7 @@ function runningLabel(stage: Stage | undefined, current?: string): string {
       return stage.label
     case 'generating':
     case 'preparing':
+    case 'tool':
       return current || stage.label
     default:
       return current || t('conversation.core.todo.working')
@@ -45,13 +46,14 @@ export function TaskProgressLabel({ state, plan, stage, open, steps, collaborati
   const label = running
     ? quietExpandedRunning && plan && !urgentStage ? translate('conversation.core.todo.progress') : runningLabel(stage, current)
     : waiting ? stage?.phase === 'waiting' ? stage.label : translate('conversation.core.todo.waiting')
+    : state === 'partial' ? translate('conversation.core.todo.partialRecords')
     : completed ? translate('conversation.core.todo.finishedRecords')
     : plan && showPlanSummary ? todoSummary(plan) : translate('conversation.core.todo.records')
   const detail = open && plan && completed
     ? plan.some(item => item.kind === 'step') ? todoSummary(plan) : translate('conversation.core.todo.finishedGroup', { count: plan.length })
     : open && !plan && steps > 0 ? translate('conversation.core.message.stepsCount', { count: steps }) : undefined
   return <>
-    {state !== 'settled' && !quietExpandedRunning && <StatusIcon status={running ? 'in_progress' : waiting ? 'waiting' : 'done'} />}
+    {(running || waiting || completed) && !quietExpandedRunning && <StatusIcon status={running ? 'in_progress' : waiting ? 'waiting' : 'done'} />}
     <span className="work-plan__headline" aria-live={running || waiting ? 'polite' : undefined} title={label}>{label}</span>
     {(running || waiting) && <small>{translate(open ? 'conversation.core.todo.hideDetails' : 'conversation.core.todo.viewProgress')}</small>}
     {detail && <small>{detail}</small>}

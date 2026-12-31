@@ -423,7 +423,10 @@ async function navigate(
   await expect(dialog(sequence[0])).toHaveCount(0)
 }
 
-test('Work：连贯三帧逐张参照，画布等待原位替换，翻图、提示词和部分失败可追溯', async () => {
+test('Work：独立双图逆序交付，部分完成不误报或建议重绘已完成的第 2 张，重启不补发', async () => runStoryboard('pairs'))
+test('Work：连贯三帧逐张参照，画布等待原位替换，翻图、提示词和部分失败可追溯', async () => runStoryboard('storyboard'))
+
+async function runStoryboard(flow: 'pairs' | 'storyboard'): Promise<void> {
   test.setTimeout(420_000)
   expect(existsSync(engine) && existsSync(entry), 'Build both the desktop and paired engine').toBe(
     true
@@ -588,6 +591,76 @@ test('Work：连贯三帧逐张参照，画布等待原位替换，翻图、提�
       .getByRole('menuitem', { name: new RegExp(batchChat) })
       .click()
     await expect(picker(w)).toContainText(batchChat)
+    if (flow === 'pairs') {
+      const pair = async (key: 'reverse' | 'missingFirst', prior?: string): Promise<FinalResult> => {
+        stage = `${key}：第 1 张暂缓响应，第 2 张应先独立展示`
+        await send(w, requests[key], !prior)
+        await expect(active(w)).toHaveCount(1)
+        session = (await active(w).getAttribute('data-task-id'))!
+        await wire(key, 1, [])
+        await wire(key, 2, [])
+        const runId = (await snap(w, session)).run!.runId!
+        expect(runId).not.toBe(prior)
+        const group = gallery(w, { sessionId: session, runId })
+        const main = galleryMain(group)
+        await expect(main).toHaveAttribute('data-frame-index', '2')
+        await expect(main.getByRole('img')).toBeVisible()
+        const second = await main.getAttribute('data-final-result-item')
+        await expect(galleryRail(group).getByRole('button')).toHaveCount(2)
+        upstream.release(scenes[key][0])
+        const result = await collect(w, prior)
+        expect(result.runId).toBe(runId)
+        expect(result.items.at(-1)?.id).toBe(second)
+        expect(upstream.wires.filter(r => r.scenario === key)).toHaveLength(2)
+        return result
+      }
+      const reverse = await pair('reverse')
+      stage = '第 1 张迟到后原图回到各自位置'
+      expect(reverse.items.map(item => item.imageFrame?.index)).toEqual([1, 2])
+      await expect(galleryRail(gallery(w, reverse)).getByRole('button')).toHaveCount(2)
+      for (const [i, item] of reverse.items.entries()) {
+        await fetchFile(w, session, fixture, reverse, item, source('reverse', i + 1))
+        await expect(await pickGalleryImage(w, reverse, item)).toHaveAttribute('data-frame-index', String(i + 1))
+      }
+      await shot(w, 'pair-ordered')
+      const partial = await pair('missingFirst', reverse.runId)
+      stage = '第 1 张失败，标题、原图、详情和正文使用同一份交付记录'
+      expect(partial.items.map(item => item.imageFrame?.index)).toEqual([2])
+      expect(partial.text).toContain('第 2 张已保存。第 1 张未完成。')
+      await fetchFile(w, session, fixture, partial, partial.items[0], source('missingFirst', 2))
+      const checkPartial = async (p: Page): Promise<void> => {
+        const group = gallery(p, partial)
+        await expect(galleryMain(group)).toHaveAttribute('data-frame-index', '2')
+        await expect(galleryMain(group).getByText('第 2 张', { exact: true })).toBeVisible()
+        await expect(galleryRail(group)).toHaveCount(0)
+        await expect(progress(p)).toContainText('已生成 1 / 2 张')
+        await expect(progress(p)).toContainText('第 1 帧生成失败')
+        await expect(work(p).locator('.work-plan__headline').last()).toHaveText('部分完成 · 查看记录')
+        await expect(work(p).getByText(/第 2 张已保存。第 1 张未完成。/)).toBeVisible()
+        await expect(work(p).locator('[data-next-step-recommendations]')).toHaveCount(0)
+      }
+      await checkPartial(w)
+      const reply = work(w).locator('.work-message--assistant').filter({ hasText: '第 2 张已保存。第 1 张未完成。' })
+      await reply.hover()
+      await reply.getByRole('button', { name: '更多回复操作', exact: true }).click()
+      await expect(w.getByRole('menu')).toBeVisible()
+      await expect(w.getByRole('menuitem', { name: 'AI 建议', exact: true })).toHaveCount(0)
+      await w.keyboard.press('Escape')
+      await work(w).locator('.work-image-notice summary').click()
+      await expect(work(w).locator('.work-image-notice details > div')).toContainText('第 1 帧生成失败')
+      await shot(w, 'pair-only-second')
+      stage = '重启核对缺号、图像身份和请求次数'
+      await stop()
+      const restored = await start()
+      await work(restored).locator(`.work-sidebar__task-row[data-task-id="${session}"] .work-sidebar__task`).click()
+      await checkPartial(restored)
+      expect(publications(await snap(restored, session)).map(r => r.items.map(i => i.assetId)))
+        .toEqual([reverse, partial].map(r => r.items.map(i => i.assetId)))
+      expect(upstream.wires).toHaveLength(4)
+      expect(upstream.errors).toEqual([])
+      await shot(restored, 'pair-reopened')
+      return
+    }
     await send(w, requests.seed, true)
     await expect(active(w)).toHaveCount(1)
     session = (await active(w).getAttribute('data-task-id'))!
@@ -596,6 +669,8 @@ test('Work：连贯三帧逐张参照，画布等待原位替换，翻图、提�
     await expect(imageCard(w, base.items[0])).toBeVisible()
     await showCanvas(w)
     await expect(tiles(w, 'image')).toHaveCount(1)
+    // The 272px loading card is resized after decoding the 240×160 fixture. Measure the settled parent.
+    await expect(originalNode(w, base.items[0])).toHaveCSS('width', '240px')
     const baseline = await nodeId(originalNode(w, base.items[0]))
     const baselineBox = await originalNode(w, base.items[0]).evaluate(node => ({
       x: parseFloat(getComputedStyle(node).left), y: parseFloat(getComputedStyle(node).top),
@@ -662,16 +737,21 @@ test('Work：连贯三帧逐张参照，画布等待原位替换，翻图、提�
     const sequenceThumbs = galleryRail(sequenceGallery).getByRole('button')
     const sequenceMain = galleryMain(sequenceGallery)
     await expect(sequenceMain).toHaveCount(1)
-    await expect(sequenceThumbs).toHaveCount(2)
+    // Two originals and the third frame's live placeholder share the rail and its numbering.
+    const finishedThumbs = galleryRail(sequenceGallery).getByRole('button', { name: /^查看第 \d+ 张：/ })
+    await expect(finishedThumbs).toHaveCount(2)
+    await expect(sequenceThumbs).toHaveCount(3)
+    await expect(sequenceThumbs.nth(2)).toHaveAccessibleName('查看第 3 帧（生成中）')
     await sequenceThumbs.nth(1).click()
     await expect(sequenceThumbs.nth(1)).toHaveAttribute('aria-pressed', 'true')
-    await expect(sequenceMain.locator('figcaption')).toContainText('2 / 2')
+    await expect(sequenceMain.locator('figcaption')).toContainText('2 / 3')
     const selectedWhileRunning = await sequenceMain.getAttribute('data-final-result-item')
     upstream.release(scenes.sequence[2])
     const seq = await collect(w, base.runId)
     expect(seq.items).toHaveLength(3)
     expect(selectedWhileRunning).toBe(seq.items[1].id)
     await expect(sequenceThumbs).toHaveCount(3)
+    await expect(finishedThumbs).toHaveCount(3)
     await expect(galleryRail(sequenceGallery).locator('[aria-pressed="true"]')).toHaveCount(1)
     await expect(sequenceThumbs.nth(1)).toHaveAttribute('aria-pressed', 'true')
     await expect(sequenceMain).toHaveAttribute('data-final-result-item', seq.items[1].id)
@@ -981,6 +1061,9 @@ test('Work：连贯三帧逐张参照，画布等待原位替换，翻图、提�
     const uploadedId = await nodeId(uploadedInput)
     expect(await arrowLinks(restored)).toContain(uploadedId + '>' + mergedId)
     expect(await arrowLinks(restored)).not.toContain(outputId + '>' + mergedId)
+    // Referencing the earlier turn can leave the virtualized conversation at that turn.
+    await work(restored).getByRole('navigation', { name: '消息导航', exact: true })
+      .getByRole('button', { name: '跳转到：' + requests.branch, exact: true }).click()
     await fetchFile(restored, session, fixture, merged, merge, source('branch', 1))
     await uploadedInput.click({ position: { x: 12, y: 16 } })
     const referenceDetails = board(restored).getByRole('region', { name: '图片详情', exact: true })
@@ -1412,4 +1495,4 @@ test('Work：连贯三帧逐张参照，画布等待原位替换，翻图、提�
         rmdirSync(fixtures)
     }
   }
-})
+}

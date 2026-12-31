@@ -543,6 +543,7 @@
   "conversation.core.todo.reports": "{count} 条协作消息",
   "conversation.core.todo.waiting": "等待中",
   "conversation.core.todo.finishedRecords": "已完成 · 查看记录",
+  "conversation.core.todo.partialRecords": "部分完成 · 查看记录",
   "conversation.core.todo.upNext": "接下来",
   "conversation.core.todo.doing": "正在{title}",
   "conversation.core.todo.viewProgress": "查看进度",
