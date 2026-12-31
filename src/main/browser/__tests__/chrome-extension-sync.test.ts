@@ -210,6 +210,23 @@ describe('ChromeExtensionCookieSync bridge & native host end-to-end', () => {
     expect(manifest.allowed_origins).toEqual([`chrome-extension://${CHROME_COOKIE_SYNC_EXTENSION_ID}/`])
   })
 
+  it('restores runtime.json when another Aether build removed it while the pipe stays alive', async () => {
+    if (process.platform !== 'win32') return
+    const stateDir = makeTempDir('aether-sync-runtime-')
+    const sync = new ChromeExtensionCookieSync({ platform: 'win32', stateDir, autoRegister: false })
+    activeSyncs.push(sync)
+    await sync.ensureStarted()
+    const runtimePath = sync.getRuntimeFilePath()
+    const original = readFileSync(runtimePath, 'utf8')
+
+    rmSync(runtimePath)
+    writeFileSync(runtimePath, JSON.stringify({ pipeName: 'other-instance', token: 'stale', parentPid: 1, version: 1 }))
+    await sync.ensureStarted()
+
+    expect(readFileSync(runtimePath, 'utf8')).toBe(original)
+    expect(sync.getStatus().extensionConnected).toBe(false)
+  })
+
   it('completes real stdio <-> Named Pipe Pull & Push cookie sync through compiled chrome-cookie-host.exe', async () => {
     if (process.platform !== 'win32') return
     const hostExe = join(process.cwd(), 'resources', 'chrome-cookie-host.exe')
