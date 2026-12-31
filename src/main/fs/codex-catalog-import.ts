@@ -1,3 +1,4 @@
+import { tMain } from '../i18n'
 import { open, realpath, stat } from 'node:fs/promises'
 import { dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { CODEX_MODEL_CATALOG_MAX_BYTES, readCodexModelCatalog, readCodexModelCatalogReference } from '../../shared/codex-model-catalog'
@@ -5,7 +6,7 @@ import type { CodexCatalogLookup } from '../../shared/model-catalog-import'
 
 const configLimit = 512 * 1024
 const choose = (message: string): CodexCatalogLookup => ({ status: 'choose', message })
-const selectManually = '请手动选择配置中指定的模型清单。'
+const selectManually = (): string => tMain('codexCat.selectManually')
 
 function inside(directory: string, file: string): boolean {
   const rel = relative(directory, file)
@@ -40,20 +41,20 @@ async function readBoundedText(file: string, limit: number): Promise<string | nu
 /** Follow only the JSON actually named by the selected TOML, confined to its local
  * directory. Outside paths, including junctions/symlinks, can be picked manually. */
 export async function readSelectedCodexCatalog(configPath: unknown, expected: unknown): Promise<CodexCatalogLookup> {
-  if (!localFileName(configPath) || !isAbsolute(configPath) || extname(configPath).toLowerCase() !== '.toml') return choose(selectManually)
-  if (!localFileName(expected) || extname(expected).toLowerCase() !== '.json') return choose(selectManually)
+  if (!localFileName(configPath) || !isAbsolute(configPath) || extname(configPath).toLowerCase() !== '.toml') return choose(selectManually())
+  if (!localFileName(expected) || extname(expected).toLowerCase() !== '.json') return choose(selectManually())
   try {
     const base = dirname(configPath), candidate = resolve(base, expected)
-    if (!inside(base, candidate)) return choose('模型清单不在所选配置目录内。' + selectManually)
+    if (!inside(base, candidate)) return choose(tMain('codexCat.outsideDir', { hint: selectManually() }))
     const configText = await readBoundedText(configPath, configLimit)
-    if (!configText || readCodexModelCatalogReference(configText) !== expected) return choose('配置文件已变化，请重新选择配置。')
+    if (!configText || readCodexModelCatalogReference(configText) !== expected) return choose(tMain('codexCat.configChanged'))
     const actualBase = await realpath(base), actual = await realpath(candidate)
-    if (!inside(actualBase, actual) || extname(actual).toLowerCase() !== '.json') return choose('模型清单不在所选配置目录内。' + selectManually)
+    if (!inside(actualBase, actual) || extname(actual).toLowerCase() !== '.json') return choose(tMain('codexCat.outsideDir', { hint: selectManually() }))
     const text = await readBoundedText(actual, CODEX_MODEL_CATALOG_MAX_BYTES)
-    if (text === null) return choose('模型清单须为不超过 8 MiB 的 JSON 文件。')
+    if (text === null) return choose(tMain('codexCat.tooLarge'))
     try { return { status: 'loaded', models: readCodexModelCatalog(text) } }
-    catch { return choose('无法解析引用的模型清单，请检查 JSON 格式或选择另一份清单。') }
+    catch { return choose(tMain('codexCat.parseFailed')) }
   } catch {
-    return choose('找不到或无法读取引用的模型清单。' + selectManually)
+    return choose(tMain('codexCat.notFound', { hint: selectManually() }))
   }
 }

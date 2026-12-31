@@ -1,3 +1,4 @@
+import { tMain } from '../i18n'
 import { app, safeStorage } from 'electron'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
@@ -41,7 +42,7 @@ export function readAccountCredential(scope: string): Entry {
         if (!validCredential(credential)) throw new Error()
         entry = { credential, persistence: 'encrypted', managed: true }
       }
-    } catch { throw new Error('无法解密已保存的账号凭证，请恢复系统密钥存储后重试；原凭证文件已保留。') }
+    } catch { throw new Error(tMain('acctCred.decryptFailed')) }
   }
   cache.set(scope, entry)
   return entry

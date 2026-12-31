@@ -1,3 +1,4 @@
+import { tMain } from './i18n'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
@@ -150,7 +151,7 @@ async function withEncodeSlot<T>(
       const onAbort = (): void => {
         const idx = queue.indexOf(start)
         if (idx >= 0) queue.splice(idx, 1)
-        reject(signal?.reason ?? new Error('缩略图生成已取消'))
+        reject(signal?.reason ?? new Error(tMain('imgThumb.cancelled')))
       }
       queue.push(start)
       signal?.addEventListener('abort', onAbort, { once: true })
@@ -175,34 +176,34 @@ export async function generateMainImageThumbnail(
 ): Promise<ImageThumbnailResult> {
   const mimeType = rawMime.toLowerCase()
   if (!supportsThumbnailMime(mimeType)) {
-    throw new Error('此图片格式暂不支持生成缩略图，可选择查看原图')
+    throw new Error(tMain('imgThumb.unsupported'))
   }
   if (!bytes.length || bytes.length > MAX_FINAL_RESULT_ASSET_BYTES) {
-    throw new Error('图片大小超过缩略图处理限制，可选择查看原图')
+    throw new Error(tMain('imgThumb.fileTooLarge'))
   }
   const header = rasterHeader(bytes, mimeType)
   if (!header) {
-    throw new Error('此图片无法生成缩略图，可选择查看原图')
+    throw new Error(tMain('imgThumb.cannotGenerate'))
   }
   if (Math.max(header.width, header.height) > MAX_IMAGE_EDGE || header.width * header.height > MAX_IMAGE_PIXELS) {
-    throw new Error('图片尺寸超过缩略图限制，可选择查看原图')
+    throw new Error(tMain('imgThumb.dimsTooLarge'))
   }
 
   return withEncodeSlot(signal, priority, async () => {
     const canvasMod = await import('@napi-rs/canvas').catch(() => {
-      throw new Error('图片解码组件不可用')
+      throw new Error(tMain('imgThumb.decoderUnavailable'))
     })
     let img: Awaited<ReturnType<typeof canvasMod.loadImage>>
     try {
       img = await canvasMod.loadImage(bytes)
     } catch {
-      throw new Error('此图片无法解码，可选择查看原图')
+      throw new Error(tMain('imgThumb.cannotDecode'))
     }
     signal?.throwIfAborted()
     const width = img.width
     const height = img.height
     if (!width || !height || Math.max(width, height) > MAX_IMAGE_EDGE || width * height > MAX_IMAGE_PIXELS) {
-      throw new Error('图片尺寸超过缩略图限制，可选择查看原图')
+      throw new Error(tMain('imgThumb.dimsTooLarge'))
     }
     const scale = Math.min(1, maxEdge / Math.max(width, height))
     if (scale === 1 && !header.animated && bytes.length <= PASSTHROUGH_MAX_BYTES && PASSTHROUGH_MIMES.has(mimeType)) {
@@ -226,7 +227,7 @@ export async function generateMainImageThumbnail(
       const encoded = await canvas.encode('webp', 82)
       signal?.throwIfAborted()
       if (!encoded.length || encoded.length > MAX_THUMBNAIL_OUTPUT_BYTES) {
-        throw new Error('缩略图输出超过容量限制')
+        throw new Error(tMain('imgThumb.outputTooLarge'))
       }
       return {
         bytes: Uint8Array.from(encoded),
@@ -425,14 +426,14 @@ export async function readLocalFileThumbnail(canonicalFilePath: string, signal?:
   signal?.throwIfAborted()
   const mimeType = thumbnailMimeForPath(canonicalFilePath)
   if (!mimeType) {
-    throw new Error('此图片格式暂不支持生成缩略图，可选择查看原图')
+    throw new Error(tMain('imgThumb.unsupported'))
   }
   const before = await fs.lstat(canonicalFilePath, { bigint: true })
   if (!before.isFile() || before.isSymbolicLink()) {
-    throw new Error('图片文件不可用')
+    throw new Error(tMain('imgThumb.fileUnavailable'))
   }
   if (before.size <= 0n || before.size > BigInt(MAX_FINAL_RESULT_ASSET_BYTES)) {
-    throw new Error('图片大小超过缩略图处理限制，可选择查看原图')
+    throw new Error(tMain('imgThumb.fileTooLarge'))
   }
   const key = fileVersionKey(canonicalFilePath, before)
   const cached = await readCached(key)
@@ -446,7 +447,7 @@ export async function readLocalFileThumbnail(canonicalFilePath: string, signal?:
       const raw = await fs.readFile(canonicalFilePath)
       const after = await fs.lstat(canonicalFilePath, { bigint: true })
       if (after.size !== before.size || after.mtimeNs !== before.mtimeNs || after.ctimeNs !== before.ctimeNs || after.ino !== before.ino) {
-        throw new Error('图片在读取时已变化，请重试')
+        throw new Error(tMain('imgThumb.fileChanged'))
       }
       const generated = await generateMainImageThumbnail(raw, mimeType)
       await writeCached(key, generated).catch(() => {})
@@ -458,7 +459,7 @@ export async function readLocalFileThumbnail(canonicalFilePath: string, signal?:
     })
   }
   return await new Promise<ImageThumbnailResult>((resolve, reject) => {
-    const onAbort = (): void => reject(signal?.reason ?? new Error('缩略图读取已取消'))
+    const onAbort = (): void => reject(signal?.reason ?? new Error(tMain('imgThumb.readCancelled')))
     if (signal?.aborted) {
       onAbort()
       return

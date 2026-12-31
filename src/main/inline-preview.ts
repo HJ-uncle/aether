@@ -1,3 +1,4 @@
+import { tMain } from './i18n'
 import { ipcMain, protocol, type WebContents } from 'electron'
 import './protocol-schemes'
 import { INLINE_PREVIEW_CSP, INLINE_PREVIEW_IPC, INLINE_PREVIEW_SCHEME } from '../shared/inline-preview'
@@ -28,7 +29,7 @@ export function registerInlinePreview(): void {
   })
 
   ipcMain.handle(INLINE_PREVIEW_IPC.create, (event, html: unknown) => {
-    const owner = assertTrustedRenderer(event, '创建内联 HTML 预览').webContents
+    const owner = assertTrustedRenderer(event, tMain('inlinePrev.createOp')).webContents
     if (!owners.has(owner.id)) {
       owners.set(owner.id, owner)
       owner.on('did-start-navigation', details => {
@@ -44,7 +45,7 @@ export function registerInlinePreview(): void {
   })
 
   ipcMain.handle(INLINE_PREVIEW_IPC.release, (event, url: unknown) => {
-    const owner = assertTrustedRenderer(event, '释放内联 HTML 预览').webContents
+    const owner = assertTrustedRenderer(event, tMain('inlinePrev.releaseOp')).webContents
     documents.release(owner.id, url)
   })
 }

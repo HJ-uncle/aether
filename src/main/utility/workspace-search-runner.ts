@@ -3,6 +3,7 @@
  * Shared between the background utilityProcess and the main-process fallback path
  * in `src/main/search/search-service.ts`.
  */
+import { tMain } from '../i18n'
 import { execFile, spawn } from 'node:child_process'
 import { realpathSync } from 'node:fs'
 import { readdir, readFile } from 'node:fs/promises'
@@ -549,7 +550,7 @@ async function walkScan(
 ): Promise<SearchOutcome> {
   const regex = buildSearchRegExp(query, options, false)
   if (!regex) {
-    return { hits: [], truncated: false, strategy: 'scan', error: '正则表达式无效' }
+    return { hits: [], truncated: false, strategy: 'scan', error: tMain('search.invalidRegex') }
   }
   const assertPath = resolver.assertFilePath ?? createRootScopedPathGuard(root)
   const includes = compileFilters(options.include)
@@ -606,7 +607,7 @@ export function runWorkspaceSearch(
   if (!trimmed) return Promise.resolve({ hits: [], truncated: false, strategy: 'rg' })
 
   if (!buildSearchRegExp(trimmed, options, false)) {
-    return Promise.resolve({ hits: [], truncated: false, strategy: 'scan', error: '正则表达式无效' })
+    return Promise.resolve({ hits: [], truncated: false, strategy: 'scan', error: tMain('search.invalidRegex') })
   }
 
   return rgSearch(safeRoot, trimmed, options, excludes, resolver).catch(() =>
@@ -628,7 +629,7 @@ export async function runReplacePreview(
   if (!trimmed) return { files: [], total: 0, truncated: false }
 
   const regex = buildSearchRegExp(trimmed, options, true)
-  if (!regex) return { files: [], total: 0, truncated: false, error: '正则表达式无效' }
+  if (!regex) return { files: [], total: 0, truncated: false, error: tMain('search.invalidRegex') }
 
   const outcome = await runWorkspaceSearch(safeRoot, trimmed, options, excludes, resolver)
   if (outcome.error) return { files: [], total: 0, truncated: false, error: outcome.error }

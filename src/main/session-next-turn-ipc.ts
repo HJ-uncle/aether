@@ -1,3 +1,4 @@
+import { tMain } from './i18n'
 import { app, ipcMain, webContents } from 'electron'
 import { join } from 'node:path'
 import { SESSION_QUEUE_IPC } from '../shared/session-next-turn-api'
@@ -33,7 +34,7 @@ export function registerSessionNextTurnQueue(): void {
     ipc: {
       handle: (channel, listener) => {
         ipcMain.handle(channel, (event, input) => {
-          assertTrustedRenderer(event, '工作区队列操作')
+          assertTrustedRenderer(event, tMain('queueIpc.op'))
           return listener(event, input)
         })
       },

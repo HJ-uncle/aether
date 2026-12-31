@@ -1,3 +1,4 @@
+import { tMain } from './i18n'
 import { app, type BrowserWindow, nativeImage, screen } from 'electron'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
@@ -123,7 +124,7 @@ function setWindowsBadge(window: BrowserWindow, count: number, appearance: Taskb
     }
 
     const label = taskbarBadgeText(count)
-    const description = `${label} 个已完成会话待查看`
+    const description = tMain('taskbar.completedSessions', { count: label })
     // Even asynchronous execFile must create its child synchronously on Windows.
     // Use the native overlay directly so a completion cannot block the next click.
     const scale = Math.max(2, screen.getPrimaryDisplay().scaleFactor)

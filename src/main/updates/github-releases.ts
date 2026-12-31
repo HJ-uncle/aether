@@ -1,3 +1,4 @@
+import { tMain } from '../i18n'
 import type { UpdatePreferences, UpdateSnapshot } from '../../shared/updates'
 import { preferences } from './manager'
 
@@ -116,13 +117,13 @@ export async function checkGithubLatestRelease(
       signal
     })
   } catch {
-    return { kind: 'error', message: '检查更新失败，请检查网络后重试。' }
+    return { kind: 'error', message: tMain('updGh.checkFailed') }
   }
   if (REDIRECT_STATUSES.has(response.status)) {
     const location = response.headers.get('location')
     const parsed = location ? parseReleaseTagLocation(location) : null
     if (!parsed) {
-      return { kind: 'error', message: '无法解析最新发布地址，请前往 GitHub 查看。' }
+      return { kind: 'error', message: tMain('updGh.badLatestUrl') }
     }
     if (isNewerReleaseVersion(parsed.version, currentVersion)) {
       return { kind: 'available', version: parsed.version, releaseUrl: parsed.releaseUrl }
@@ -130,12 +131,12 @@ export async function checkGithubLatestRelease(
     return { kind: 'up-to-date', version: parsed.version }
   }
   if (response.status === 404) {
-    return { kind: 'error', message: '暂未发现可公开访问的发布信息（仓库可能尚未公开）。' }
+    return { kind: 'error', message: tMain('updGh.noPublicRelease') }
   }
   if (response.status === 403 || response.status === 429) {
-    return { kind: 'error', message: '检查更新过于频繁，请稍后重试。' }
+    return { kind: 'error', message: tMain('updGh.rateLimited') }
   }
-  return { kind: 'error', message: `检查更新失败（HTTP ${response.status}）。` }
+  return { kind: 'error', message: tMain('updGh.httpFail', { status: response.status }) }
 }
 
 export interface GithubReleaseTrackerDeps {

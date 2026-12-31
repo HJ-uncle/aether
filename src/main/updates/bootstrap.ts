@@ -1,3 +1,4 @@
+import { tMain } from '../i18n'
 import { app, BrowserWindow, ipcMain, shell } from 'electron'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -146,7 +147,7 @@ export function startUpdates(): void {
     }
     for (const key of Object.keys(actions) as (keyof typeof actions)[]) {
       ipcMain.handle(UPDATE_IPC[key], (event, input) => {
-        assertTrustedRenderer(event, '更新')
+        assertTrustedRenderer(event, tMain('updBoot.op'))
         return actions[key](input)
       })
     }
@@ -201,7 +202,7 @@ export function startUpdates(): void {
   }
   for (const key of Object.keys(actions) as (keyof typeof actions)[]) {
     ipcMain.handle(UPDATE_IPC[key], (event, input) => {
-      assertTrustedRenderer(event, '更新')
+      assertTrustedRenderer(event, tMain('updBoot.op'))
       return actions[key](input)
     })
   }

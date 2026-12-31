@@ -1,3 +1,4 @@
+import { tMain } from './i18n'
 import type { Session } from 'electron'
 import './protocol-schemes'
 import { randomBytes } from 'node:crypto'
@@ -51,14 +52,14 @@ export class BrowserPreviewServer {
   private disposed = false
 
   async open(filePath: string, workspaceRoot: string, access?: BrowserPreviewAccess): Promise<string> {
-    if (this.disposed) throw new Error('网页预览服务已关闭')
+    if (this.disposed) throw new Error(tMain('bPreview.disposed'))
     await access?.validate()
     const root = await realpath(access ? access.root : assertAllowed(workspaceRoot))
     const target = await realpath(access ? filePath : assertAllowed(filePath))
     await access?.validate()
-    if (this.disposed) throw new Error('网页预览服务已关闭')
+    if (this.disposed) throw new Error(tMain('bPreview.disposed'))
     if (!within(root, target) || !['.html', '.htm'].includes(extname(target).toLowerCase())) {
-      throw new Error('请选择当前工作区中的 HTML 文件，应用项目请使用开发服务器地址')
+      throw new Error(tMain('bPreview.selectWsHtml'))
     }
     const key = JSON.stringify([access?.key ?? null, root])
     let entry = this.entriesByKey.get(key)
@@ -69,7 +70,7 @@ export class BrowserPreviewServer {
       this.entriesByOrigin.set(origin, entry)
     }
     await access?.validate()
-    if (this.disposed) throw new Error('网页预览服务已关闭')
+    if (this.disposed) throw new Error(tMain('bPreview.disposed'))
     return `${entry.origin}/${relative(root, target).split(sep).map(encodeURIComponent).join('/')}`
   }
 
@@ -104,11 +105,11 @@ export class BrowserPreviewServer {
     const entry = this.entriesByOrigin.get(allowedOrigin)
     if (this.disposed || url.protocol !== `${WORKSPACE_PREVIEW_SCHEME}:` || origin !== allowedOrigin || !entry
       || url.username || url.password) {
-      throw new Error('本地预览地址不属于当前工作区')
+      throw new Error(tMain('bPreview.outsideWs'))
     }
     const decoded = decodeURIComponent(url.pathname.slice(1))
     if (decoded.includes('\0') || !within(entry.root, resolve(entry.root, decoded))) {
-      throw new Error('本地预览路径超出工作区范围')
+      throw new Error(tMain('bPreview.pathTraversal'))
     }
     return url.href
   }

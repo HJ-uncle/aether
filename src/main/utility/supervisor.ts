@@ -1,3 +1,4 @@
+import { tMain } from '../i18n'
 import { createHash } from 'node:crypto'
 import { lstatSync, readFileSync } from 'node:fs'
 import { join, sep } from 'node:path'
@@ -804,7 +805,7 @@ export class BackgroundUtilitySupervisor {
       clearTimeout(this.restartTimer)
       this.restartTimer = null
     }
-    this.failInFlightRequests('后台服务已关闭')
+    this.failInFlightRequests(tMain('sup.closed'))
     for (const tracked of this.clients.values()) {
       tracked.cleanup()
     }
@@ -981,7 +982,7 @@ export class BackgroundUtilitySupervisor {
         if (message.ok) {
           pending.resolve()
         } else if (message.validationError) {
-          pending.reject(new CanvasBoardValidationError(message.error || '画布格式无效'))
+          pending.reject(new CanvasBoardValidationError(message.error || tMain('canvas.invalidFormat')))
         } else {
           pending.reject(new Error(message.error || 'Background utility canvas write failed'))
         }
@@ -1047,7 +1048,7 @@ export class BackgroundUtilitySupervisor {
       pendingGitExecs: this.pendingGitExecs.size,
       pendingCanvasWrites: this.pendingCanvasWrites.size
     })
-    this.failInFlightRequests(`后台工作进程意外退出（退出码 ${code}）`)
+    this.failInFlightRequests(tMain('sup.workerExited', { code }))
     this.recordFailureAndScheduleRestart(code)
   }
 

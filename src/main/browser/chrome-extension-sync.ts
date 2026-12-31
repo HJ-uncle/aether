@@ -1,3 +1,4 @@
+import { tMain } from '../i18n'
 import { execFileSync, spawn } from 'node:child_process'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -119,7 +120,7 @@ export function toElectronCookieDetails(cookie: ExtensionRawCookie): CookiesSetD
   const isDomainCookie = cookie.hostOnly === false && rawDomain.startsWith('.')
   const cleanHost = rawDomain.replace(/^\.+/, '')
   if (!cleanHost) {
-    throw new Error('Cookie 缺少有效域名')
+    throw new Error(tMain('chromeSync.missingDomain'))
   }
   const path = cookie.path && cookie.path.startsWith('/') ? cookie.path : '/'
   const sameSite = mapExtensionSameSite(cookie.sameSite)
@@ -214,7 +215,7 @@ export async function applySyncedCookiesToSession(
     skippedFiltered,
     failed,
     domainsImported: importedDomains.size,
-    ...(status === 'failed' && failed > 0 ? { error: 'Cookie 写入内置浏览器失败。' } : {})
+    ...(status === 'failed' && failed > 0 ? { error: tMain('chromeSync.writeFailed') } : {})
   }
 }
 
@@ -454,7 +455,7 @@ function defaultRegistryReader(regKey: string): string | null {
 function writePipeJson(socket: net.Socket, payload: Record<string, unknown>): void {
   const body = Buffer.from(JSON.stringify(payload), 'utf8')
   if (body.length > MAX_PIPE_FRAME_BYTES) {
-    throw new Error('扩展桥接消息超过长度限制')
+    throw new Error(tMain('chromeSync.msgTooLarge'))
   }
   const header = Buffer.alloc(4)
   header.writeUInt32LE(body.length, 0)
@@ -596,12 +597,12 @@ export class ChromeExtensionCookieSync {
 
   registerNativeHost(): ChromeCookieSyncStatus {
     if (this.platform !== 'win32') {
-      throw new Error('当前版本仅支持在 Windows 上自动注册 Chrome Native Messaging Host')
+      throw new Error(tMain('chromeSync.winOnly'))
     }
     const hostExe = resolveChromeCookieHostPath(this.options.hostExecutablePath)
     if (!hostExe) {
       throw new Error(
-        '未找到无特权桥接程序 (resources/chrome-cookie-host.exe)。请先运行 node scripts/build-chrome-cookie-host.mjs 编译。'
+        tMain('chromeSync.missingHostExe')
       )
     }
 
@@ -704,7 +705,7 @@ export class ChromeExtensionCookieSync {
         skippedFiltered: 0,
         failed: 0,
         domainsImported: 0,
-        error: '未检测到 Aether Chrome 扩展连接。请先在 Chrome 中加载扩展，或点击扩展图标里的「重连」。'
+        error: tMain('chromeSync.notConnected')
       }
     }
 
@@ -734,7 +735,7 @@ export class ChromeExtensionCookieSync {
         skippedFiltered: 0,
         failed: 0,
         domainsImported: 0,
-        error: typeof response.error === 'string' ? response.error : 'Chrome 扩展读取 Cookie 失败'
+        error: typeof response.error === 'string' ? response.error : tMain('chromeSync.readFailed')
       }
     }
 
@@ -750,7 +751,7 @@ export class ChromeExtensionCookieSync {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
-    this.rejectAllPending(new Error('浏览器服务已关闭'))
+    this.rejectAllPending(new Error(tMain('browserSvc.disposed')))
     try {
       this.connection?.socket.destroy()
     } catch {
@@ -875,7 +876,7 @@ export class ChromeExtensionCookieSync {
     if (!targetSession) {
       if (id !== undefined) {
         try {
-          writePipeJson(conn.socket, { op: 'push_ack', id, ok: false, error: '内置浏览器会话尚未就绪' })
+          writePipeJson(conn.socket, { op: 'push_ack', id, ok: false, error: tMain('chromeSync.sessionNotReady') })
         } catch {
           /* ignore */
         }
@@ -909,7 +910,7 @@ export class ChromeExtensionCookieSync {
   private onSocketClosed(conn: ActiveConnection): void {
     if (this.connection !== conn) return
     this.connection = null
-    this.rejectAllPending(new Error('Chrome 扩展连接已断开'))
+    this.rejectAllPending(new Error(tMain('chromeSync.disconnected')))
   }
 
   private rejectAllPending(error: Error): void {
@@ -927,13 +928,13 @@ export class ChromeExtensionCookieSync {
   ): Promise<Record<string, unknown>> {
     const conn = this.connection
     if (!conn || !conn.authenticated || !conn.extensionConnected || conn.socket.destroyed) {
-      throw new Error('Chrome 扩展未连接')
+      throw new Error(tMain('chromeSync.extNotConnected'))
     }
     const id = this.nextRpcId++
     return await new Promise<Record<string, unknown>>((resolvePromise, reject) => {
       const timer = setTimeout(() => {
         if (!this.pending.delete(id)) return
-        reject(new Error('等待 Chrome 扩展响应超时'))
+        reject(new Error(tMain('chromeSync.timeout')))
       }, timeoutMs)
       this.pending.set(id, { resolve: resolvePromise, reject, timer })
       try {

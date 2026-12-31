@@ -1,3 +1,4 @@
+import { tMain } from './i18n'
 import { ipcMain, type BrowserWindow } from 'electron'
 import { IPC } from '../shared/ipc'
 import { parseConversationLink, type ConversationLink } from '../shared/conversation-link'
@@ -39,7 +40,7 @@ export function bindConversationLinkWindow(owner: BrowserWindow): void {
 
 export function registerConversationLinkIpc(): void {
   ipcMain.handle(IPC.invoke.conversationLinksTake, event => {
-    assertTrustedRenderer(event, '读取会话链接')
+    assertTrustedRenderer(event, tMain('convLink.readOp'))
     // A durable in-memory inbox avoids losing a cold-start link before React mounts.
     return pending.splice(0)
   })

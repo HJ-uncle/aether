@@ -1,3 +1,4 @@
+import { tMain } from './i18n'
 import { randomUUID } from 'node:crypto'
 import { INLINE_PREVIEW_SCHEME } from '../shared/inline-preview'
 
@@ -13,10 +14,10 @@ export class InlinePreviewDocuments {
 
   create(ownerId: number, html: unknown): { url: string } {
     if (!Number.isSafeInteger(ownerId) || ownerId < 1 || typeof html !== 'string') {
-      throw new Error('内联 HTML 预览参数无效。')
+      throw new Error(tMain('inlinePrev.invalidArgs'))
     }
     const bytes = Buffer.byteLength(html)
-    if (!bytes) throw new Error('内联 HTML 预览内容不能为空。')
+    if (!bytes) throw new Error(tMain('inlinePrev.empty'))
     const url = `${INLINE_PREVIEW_SCHEME}://document/${randomUUID()}`
     this.documents.set(url, { ownerId, html, bytes })
     return { url }

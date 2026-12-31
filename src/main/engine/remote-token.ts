@@ -1,3 +1,4 @@
+import { tMain } from '../i18n'
 import { app, safeStorage } from 'electron'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
@@ -20,7 +21,7 @@ let environmentToken = ''
 let unresolvedLegacyTarget: string | undefined
 export function assertRemoteTokenTargetChange(url: string): void {
   if (unresolvedLegacyTarget !== undefined && normalizedTarget(url) !== unresolvedLegacyTarget)
-    throw new Error('旧实例令牌无法安全绑定。请先恢复配置目录的读写权限并重新启动，再更换服务地址。')
+    throw new Error(tMain('remTok.legacyBindFailed'))
 }
 
 function secretsDirectory(): string { return join(app.getPath('userData'), 'engine', 'secrets') }
@@ -73,14 +74,14 @@ export function initializeRemoteInstanceTokens(startupSavedUrl: string): void {
   if (!stored || (stored.version !== 1 && stored.version !== 2) || stored.encrypted !== true || typeof stored.value !== 'string') {
     // Invalid data cannot be migrated on a future launch. Leave it untouched for recovery.
     unresolvedLegacyTarget = undefined
-    throw new Error('远端令牌文件格式无效，原文件已保留。')
+    throw new Error(tMain('remTok.invalidFile'))
   }
   // Persist the old destination first. Even a crash during migration must not
   // rebind this credential to a subsequently saved address on the next launch.
   if (stored.version === 2) unresolvedLegacyTarget = undefined
   const target = stored.version === 1 ? savedTarget || null : stored.target
   if (target !== null && (typeof target !== 'string' || normalizedTarget(target) !== target)) {
-    throw new Error('远端令牌绑定地址无效，原文件已保留。')
+    throw new Error(tMain('remTok.invalidBind'))
   }
   const bound: StoredRemoteToken = { version: 2, target, encrypted: true, value: stored.value }
   if (stored.version === 1) writeStored(legacyFile, bound)
@@ -99,14 +100,14 @@ export function getRemoteInstanceToken(url: string): string {
   try {
     const stored = JSON.parse(readFileSync(file, 'utf8')) as Partial<StoredRemoteToken>
     if (stored.version !== 2 || stored.target !== target || stored.encrypted !== true || typeof stored.value !== 'string') {
-      throw new Error('远端令牌文件格式或绑定地址无效')
+      throw new Error(tMain('remTok.invalidFileOrBind'))
     }
-    if (!safeStorage.isEncryptionAvailable()) throw new Error('系统密钥存储暂不可用，无法读取远端令牌')
+    if (!safeStorage.isEncryptionAvailable()) throw new Error(tMain('remTok.noKeystoreRead'))
     const token = safeStorage.decryptString(Buffer.from(stored.value, 'base64'))
     return validateRemoteInstanceToken(token)
   } catch (error) {
-    if (error instanceof Error && /远端令牌|系统密钥/.test(error.message)) throw error
-    throw new Error('无法读取远端令牌，原文件已保留。请恢复系统密钥存储或清除令牌文件。')
+    if (error instanceof Error && new Set([tMain('remTok.invalidFileOrBind'), tMain('remTok.noKeystoreRead'), tMain('engineProto.tokenTooLong'), tMain('engineProto.tokenControlChar'), tMain('engineProto.tokenInvalidChar')]).has(error.message)) throw error
+    throw new Error(tMain('remTok.readFailed'))
   }
 }
 
@@ -127,7 +128,7 @@ export function setRemoteInstanceToken(url: string, value: string): { configured
     return { configured: false }
   }
   if (!safeStorage.isEncryptionAvailable() || safeStorage.getSelectedStorageBackend?.() === 'basic_text') {
-    throw new Error('系统密钥存储暂不可用，无法保存远端令牌')
+    throw new Error(tMain('remTok.noKeystoreWrite'))
   }
   writeStored(file, { version: 2, target, encrypted: true, value: safeStorage.encryptString(token).toString('base64') })
   return { configured: true }

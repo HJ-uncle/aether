@@ -1,3 +1,4 @@
+import { tMain } from '../i18n'
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { dirname, isAbsolute, join } from 'node:path'
@@ -38,17 +39,17 @@ try {
         counts[key] += Number(row.count);
       }
       state.maintenance = counts;
-    } else state.partialReasons.push('当前数据库没有历史维护收据表');
-  } catch { state.partialReasons.push('历史维护收据统计不可用'); }
+    } else state.partialReasons.push(tMain('sqlDiag.noMaintTable'));
+  } catch { state.partialReasons.push(tMain('sqlDiag.maintUnavailable')); }
   emit();
   try {
     state.objects = db.prepare("SELECT d.name, COALESCE(s.type,'table') AS kind, COALESCE(s.tbl_name,d.name) AS tableName, SUM(d.pgsize) AS bytes, SUM(d.payload) AS payloadBytes, SUM(d.unused) AS unusedBytes FROM dbstat d LEFT JOIN sqlite_schema s ON s.name=d.name WHERE s.type IN ('table','index') OR s.type IS NULL GROUP BY d.name ORDER BY bytes DESC, d.name LIMIT 12").all();
-  } catch { state.partialReasons.push('当前 SQLite 运行时不支持表和索引页统计'); }
+  } catch { state.partialReasons.push(tMain('sqlDiag.noPageStats')); }
   state.partial = state.partialReasons.length > 0;
   db.exec('ROLLBACK'); db.close(); db = undefined; emit();
 } catch {
-  if (state.pageSize === null) { state.state = 'unavailable'; state.reason = '当前运行时无法以只读方式读取 SQLite 明细'; }
-  else state.partialReasons.push('SQLite 采集未完成');
+  if (state.pageSize === null) { state.state = 'unavailable'; state.reason = tMain('sqlDiag.readOnlyUnsupported'); }
+  else state.partialReasons.push(tMain('sqlDiag.incomplete'));
   state.partial = true; emit();
 } finally { if (db) try { db.close(); } catch {} }
 `
@@ -70,7 +71,7 @@ export function parseSqliteStorageProbe(stdout: string): EngineSqliteStorageSnap
       const row = value as Record<string, unknown>
       if (row.state !== 'available' && row.state !== 'unavailable') continue
       if (!count(row.sampledAt) || !count(row.durationMs) || !Array.isArray(row.objects) || row.objects.length > 12) continue
-      const result = empty('当前运行时无法以只读方式读取 SQLite 明细')
+      const result = empty(tMain('sqlDiag.readOnlyUnsupported'))
       result.state = row.state
       result.sampledAt = row.sampledAt
       result.durationMs = row.durationMs
@@ -111,7 +112,7 @@ function resolveSqliteProbeNode(snapshot: EngineSnapshot): string {
 }
 
 export async function readSqliteStorage(snapshot: EngineSnapshot): Promise<EngineSqliteStorageSnapshot> {
-  if (snapshot.mode !== 'embedded' || !snapshot.dataDir || !isAbsolute(snapshot.dataDir)) return empty('仅支持本地引擎的已确认数据库')
+  if (snapshot.mode !== 'embedded' || !snapshot.dataDir || !isAbsolute(snapshot.dataDir)) return empty(tMain('sqlDiag.localOnly'))
   const executable = resolveSqliteProbeNode(snapshot)
   const env: NodeJS.ProcessEnv = { ELECTRON_RUN_AS_NODE: '1', NODE_NO_WARNINGS: '1' }
   for (const key of ['SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'PATH']) if (process.env[key]) env[key] = process.env[key]
@@ -119,10 +120,10 @@ export async function readSqliteStorage(snapshot: EngineSnapshot): Promise<Engin
     execFile(executable, ['--input-type=module', '--eval', SQLITE_STORAGE_PROBE, snapshot.dataDir!], {
       env, windowsHide: true, timeout: 2500, maxBuffer: 128 * 1024, encoding: 'utf8'
     }, (error, stdout) => {
-      const result = parseSqliteStorageProbe(stdout) ?? empty('当前运行时不支持 SQLite 只读诊断，或数据库暂时不可读')
+      const result = parseSqliteStorageProbe(stdout) ?? empty(tMain('sqlDiag.probeFailed'))
       if (error) {
         result.partial = true
-        result.partialReasons.push(error.killed ? 'SQLite 采集达到时间预算，保留已完成统计' : 'SQLite 诊断进程未完成，保留已完成统计')
+        result.partialReasons.push(error.killed ? tMain('sqlDiag.budgetReached') : tMain('sqlDiag.processIncomplete'))
       }
       resolve(result)
     })

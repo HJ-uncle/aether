@@ -1,3 +1,4 @@
+import { tMain } from './i18n'
 import { execFile } from 'node:child_process'
 import path from 'node:path'
 
@@ -162,8 +163,8 @@ export function recoverHiddenVSCodeWindow(executable: string, directory: string)
       // The launch already succeeded. Optional inspection cannot turn an
       // otherwise normal editor launch into a failure without a hidden match.
       if (error || !['ambiguous', 'unverified', 'failed'].includes(String(status))) { resolve(); return }
-      if (status === 'ambiguous') { reject(new Error('VS Code 中存在多个同名项目窗口，无法安全确认要恢复哪一个。请在 VS Code 中选择目标窗口。')); return }
-      reject(new Error('VS Code 已接收打开请求，但无法安全恢复目标项目的隐藏窗口。请先在 VS Code 中恢复该窗口后重试。'))
+      if (status === 'ambiguous') { reject(new Error(tMain('vscodeWin.ambiguous'))); return }
+      reject(new Error(tMain('vscodeWin.cannotRestore')))
     })
   })
 }

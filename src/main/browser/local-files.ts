@@ -1,3 +1,4 @@
+import { tMain } from '../i18n'
 import { type Session } from 'electron'
 import '../protocol-schemes'
 import { randomBytes } from 'node:crypto'
@@ -32,24 +33,24 @@ function publicPath(value: string): boolean {
 }
 export function localPath(input: string): string {
   const url = new URL(input.trim())
-  if (url.protocol !== 'file:' || url.hostname || url.username || url.password || url.search) throw new Error('请选择本机 HTML 文件，不支持网络共享或带凭据的文件地址')
+  if (url.protocol !== 'file:' || url.hostname || url.username || url.password || url.search) throw new Error(tMain('localFiles.selectHtml'))
   const target = fileURLToPath(url)
-  if (!isAbsolute(target) || target.startsWith('\\\\') || target.includes('\0') || /:/.test(target.slice(process.platform === 'win32' ? 2 : 0))) throw new Error('本地文件地址无效')
+  if (!isAbsolute(target) || target.startsWith('\\\\') || target.includes('\0') || /:/.test(target.slice(process.platform === 'win32' ? 2 : 0))) throw new Error(tMain('localFiles.invalidUrl'))
   return target
 }
 
 /** This parser is used only after the trusted workbench requests a user file open. */
 export function userLocalPath(input: string): string {
   const value = localBrowserInput(input)
-  if (!value || /[\u0000-\u001f]/.test(value)) throw new Error('请输入有效的本机文件绝对路径')
+  if (!value || /[\u0000-\u001f]/.test(value)) throw new Error(tMain('localFiles.invalidAbsPath'))
   const target = isLocalFileUrl(value) ? localPath(value) : value
   if (!isAbsolute(target) || /[\u0000-\u001f]/.test(target) || /^[\\/]{2}/.test(target)
     || process.platform === 'win32' && !/^[a-z]:[\\/]/i.test(target)
-    || target.slice(process.platform === 'win32' ? 2 : 0).includes(':')) throw new Error('不支持网络共享、设备或备用数据流路径')
+    || target.slice(process.platform === 'win32' ? 2 : 0).includes(':')) throw new Error(tMain('localFiles.noShareOrStream'))
   if (process.platform === 'win32' && target.slice(3).split(/[\\/]/).some(part =>
     /^(?:con|prn|aux|nul|conin\$|conout\$|clock\$|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(part)
     || /[<>"|?*]/.test(part) || /[. ]$/.test(part) && part !== '.' && part !== '..')) {
-    throw new Error('不支持设备名称或有歧义的本机文件路径')
+    throw new Error(tMain('localFiles.noDeviceName'))
   }
   return resolve(target)
 }
@@ -64,8 +65,8 @@ export class BrowserLocalFiles {
     const target = await realpath(assertAllowed(localPath(input)))
     assertAllowed(target)
     const info = await stat(target)
-    if (!info.isFile() || info.size > MAX_BYTES || !['.html', '.htm'].includes(extname(target).toLowerCase()) || !publicPath(basename(target))) throw new Error('本地浏览器仅打开不超过 32 MiB 的 HTML 文件；办公文档请使用资源预览')
-    if (this.disposed) throw new Error('本地网页预览已关闭')
+    if (!info.isFile() || info.size > MAX_BYTES || !['.html', '.htm'].includes(extname(target).toLowerCase()) || !publicPath(basename(target))) throw new Error(tMain('localFiles.htmlOnly32M'))
+    if (this.disposed) throw new Error(tMain('localFiles.webPreviewClosed'))
     const origin = `${SCHEME}://${randomBytes(24).toString('hex')}`
     const grant = { root: dirname(target), origin, url: `${origin}/${encodeURIComponent(basename(target))}${new URL(input).hash}` }
     this.grants.set(origin, grant)
@@ -77,14 +78,14 @@ export class BrowserLocalFiles {
     const target = userLocalPath(await realpath(userLocalPath(input)))
     if ((await stat(target)).isDirectory()) {
       const directory = await authorizeLocalDirectory(target)
-      if (this.disposed) throw new Error('本地文件预览已关闭')
+      if (this.disposed) throw new Error(tMain('localFiles.filePreviewClosed'))
       return { info: { path: target, name: basename(target) || target, kind: 'directory', size: 0 }, directory }
     }
-    if (directoryOnly) throw new Error('请选择本机目录')
+    if (directoryOnly) throw new Error(tMain('localFiles.selectDir'))
     const info = await inspectLocalFile(target)
-    if (this.disposed) throw new Error('本地文件预览已关闭')
+    if (this.disposed) throw new Error(tMain('localFiles.filePreviewClosed'))
     if (info.kind !== 'html') return { info }
-    if (!publicPath(basename(target))) throw new Error('本地网页名称无效')
+    if (!publicPath(basename(target))) throw new Error(tMain('localFiles.invalidWebName'))
     const origin = `${SCHEME}://${randomBytes(24).toString('hex')}`
     const hash = isLocalFileUrl(localBrowserInput(input) ?? '') ? new URL(localBrowserInput(input)!).hash : ''
     const grant: LocalBrowserGrant = { root: dirname(target), origin, url: `${origin}/${encodeURIComponent(basename(target))}${hash}`, userSelected: true }
@@ -94,7 +95,7 @@ export class BrowserLocalFiles {
 
   attach(browserSession: Session, owns: (webContentsId: number, url: string) => boolean): void {
     if (this.attached === browserSession) return
-    if (this.attached) throw new Error('本地文件协议会话不匹配')
+    if (this.attached) throw new Error(tMain('localFiles.sessionMismatch'))
     this.attached = browserSession
     browserSession.webRequest.onBeforeRequest({ urls: [`${SCHEME}://*/*`, 'file://*/*'] }, (details, done) => {
       // Protocol capability tokens must also belong to the requesting tab, not merely be known to its page.
@@ -106,7 +107,7 @@ export class BrowserLocalFiles {
   /** Copy only a live tab's capability. Preserve its root-relative resources,
    * but give the copy an independent origin and revocation lifetime. */
   duplicate(input: string, grant: LocalBrowserGrant): LocalBrowserGrant {
-    if (this.disposed) throw new Error('本地网页预览已关闭')
+    if (this.disposed) throw new Error(tMain('localFiles.webPreviewClosed'))
     const source = new URL(this.normalize(input, grant))
     const origin = `${SCHEME}://${randomBytes(24).toString('hex')}`
     const copy = { root: grant.root, origin, url: `${origin}${source.pathname}${source.search}${source.hash}`, ...(grant.userSelected ? { userSelected: true as const } : {}) }
@@ -117,23 +118,23 @@ export class BrowserLocalFiles {
   normalize(input: string, grant: LocalBrowserGrant): string {
     const url = new URL(input.trim())
     if (url.protocol !== `${SCHEME}:` || `${url.protocol}//${url.host}` !== grant.origin || !this.grants.has(grant.origin)
-      || url.username || url.password || !publicPath(decodeURIComponent(url.pathname.slice(1)))) throw new Error('本地网页地址不属于此标签的授权目录')
+      || url.username || url.password || !publicPath(decodeURIComponent(url.pathname.slice(1)))) throw new Error(tMain('localFiles.outsideGrant'))
     return url.href
   }
 
   async fromFile(input: string, grant: LocalBrowserGrant): Promise<string> {
     const path = grant.userSelected ? userLocalPath(input) : assertAllowed(localPath(input))
     const target = await realpath(path)
-    if (!within(grant.root, target)) throw new Error('此文件不属于当前网页目录，请用 browser_open 新建本地文件标签')
+    if (!within(grant.root, target)) throw new Error(tMain('localFiles.outsideCurrentDir'))
     const name = relative(grant.root, target)
-    if (!publicPath(name) || !['.html', '.htm'].includes(extname(target).toLowerCase())) throw new Error('请选择授权目录中的 HTML 文件')
+    if (!publicPath(name) || !['.html', '.htm'].includes(extname(target).toLowerCase())) throw new Error(tMain('localFiles.selectGrantedHtml'))
     return this.normalize(`${grant.origin}/${name.split(sep).map(encodeURIComponent).join('/')}${new URL(input).hash}`, grant)
   }
 
   async fileInfo(input: string, grant: LocalBrowserGrant): Promise<BrowserLocalFileInfo> {
     const url = new URL(this.normalize(input, grant))
     const target = await realpath(resolve(grant.root, decodeURIComponent(url.pathname.slice(1))))
-    if (!within(grant.root, target) || !publicPath(relative(grant.root, target))) throw new Error('文件已离开授权目录')
+    if (!within(grant.root, target) || !publicPath(relative(grant.root, target))) throw new Error(tMain('localFiles.leftGrantedDir'))
     return inspectLocalFile(target)
   }
 

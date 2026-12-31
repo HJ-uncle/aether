@@ -1,3 +1,4 @@
+import { tMain } from './i18n'
 import { BrowserWindow, ipcMain, session, type WebContents } from 'electron'
 import { OFFICE_RENDER_IPC, validateOfficePageRender, type OfficePageRenderInput, type OfficePageRenderResult } from '../shared/office-render'
 import { assertTrustedRenderer } from './ipc-security'
@@ -21,10 +22,10 @@ export async function captureOfficePage(input: OfficePageRenderInput, owner: Web
   validateOfficePageRender(input)
   const assertCurrent = (): void => {
     const snapshot = engineHost.getSnapshot()
-    if (owner.isDestroyed() || snapshot.phase !== 'ready' || engineTargetError(snapshot, input.expectedEngine)) throw new Error('引擎或客户端已变化，本次画面作废。')
+    if (owner.isDestroyed() || snapshot.phase !== 'ready' || engineTargetError(snapshot, input.expectedEngine)) throw new Error(tMain('officeRen.stale'))
   }
   assertCurrent()
-  if (active.has(owner.id)) throw new Error('正在渲染另一页，请等待画面返回。')
+  if (active.has(owner.id)) throw new Error(tMain('officeRen.busy'))
   active.add(owner.id)
   const isolated = offlineRenderSession()
   let view: BrowserWindow | undefined
@@ -42,23 +43,23 @@ export async function captureOfficePage(input: OfficePageRenderInput, owner: Web
       const html = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; connect-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'; frame-src 'none'"><style>html,body{margin:0;width:960px;height:540px;overflow:hidden;background:white;color:black;color-scheme:light}*{animation:none!important;transition:none!important}</style></head><body>${input.html}</body></html>`
       await view!.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`)
       const complete = await view!.webContents.executeJavaScript(`(async()=>{await document.fonts.ready;await Promise.all(Array.from(document.images).map(image=>image.decode().catch(()=>{})));await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));return document.body.children.length>0})()`)
-      if (!complete) throw new Error('办公文件未生成可绘制的页面。')
+      if (!complete) throw new Error(tMain('officeRen.noPages'))
       assertCurrent()
       const screenshot = await view!.webContents.capturePage({ x: 0, y: 0, width: 960, height: 540 })
       assertCurrent()
-      if (screenshot.isEmpty()) throw new Error('办公文件画面为空，不能作为验收证据。')
+      if (screenshot.isEmpty()) throw new Error(tMain('officeRen.emptyFrame'))
       const png = screenshot.resize({ width: 960, height: 540, quality: 'best' }).toPNG()
-      if (png.length > 4 * 1024 * 1024) throw new Error('办公文件画面超过单次返回预算。')
+      if (png.length > 4 * 1024 * 1024) throw new Error(tMain('officeRen.tooLarge'))
       return { dataUrl: `data:image/png;base64,${png.toString('base64')}`, width: 960, height: 540 }
     }
-    return await Promise.race([work(), new Promise<never>((_resolve, reject) => { timer = setTimeout(() => { destroy(); reject(new Error('办公文件绘制超时。')) }, 15_000) })])
+    return await Promise.race([work(), new Promise<never>((_resolve, reject) => { timer = setTimeout(() => { destroy(); reject(new Error(tMain('officeRen.timeout'))) }, 15_000) })])
   } finally {
     clearTimeout(timer); owner.removeListener('destroyed', destroy); destroy(); active.delete(owner.id)
   }
 }
 export function registerOfficeRender(): void {
   ipcMain.handle(OFFICE_RENDER_IPC, (event, input: OfficePageRenderInput) => {
-    assertTrustedRenderer(event, '办公文件画面检查')
+    assertTrustedRenderer(event, tMain('officeRen.op'))
     return captureOfficePage(input, event.sender)
   })
 }

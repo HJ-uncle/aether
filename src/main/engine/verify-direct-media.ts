@@ -1,3 +1,4 @@
+import { tMain } from '../i18n'
 import { DIRECT_MEDIA_CAPABILITY, DIRECT_MEDIA_UNAVAILABLE, directMediaForChat } from '../../shared/direct-media-contract'
 import { audioModelRole, type MediaModelConfig } from '../../shared/model-kind'
 
@@ -45,7 +46,7 @@ export async function verifyChatDirectMedia(body: unknown, target: RequestTarget
   const kindMatches = directMedia.slot === 'video' ? row.modelKind === 'video'
     : row.modelKind === 'audio' && role === (directMedia.slot === 'audioTts' ? 'tts' : 'music')
   if (!kindMatches || request.model !== expectedModel || request.modelRef !== expectedRef) {
-    throw new Error('直接媒体模型连接与主模型不一致，请重新选择。')
+    throw new Error(tMain('directMedia.connMismatch'))
   }
   // Parse the returned body too, including its exact wire model and stored default voice.
   directMediaForChat({ ...request, directMedia, expectedModel, expectedModelRef: expectedRef,

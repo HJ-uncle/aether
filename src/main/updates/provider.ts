@@ -1,3 +1,4 @@
+import { tMain } from '../i18n'
 import { createHash, createPublicKey, verify } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { lstat, mkdir, open, rename, statfs, unlink } from 'node:fs/promises'
@@ -29,9 +30,9 @@ function versionParts(version: string): number[] {
   const match =
     typeof version === 'string' &&
     /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-beta\.(0|[1-9]\d*))?$/.exec(version)
-  if (!match) throw new Error('更新版本号无效')
+  if (!match) throw new Error(tMain('updProv.invalidVersion'))
   const parts = match.slice(1, match[4] === undefined ? 4 : 5).map(Number)
-  if (!parts.every(Number.isSafeInteger)) throw new Error('更新版本号过大')
+  if (!parts.every(Number.isSafeInteger)) throw new Error(tMain('updProv.versionTooLarge'))
   if (parts.length === 3) parts.push(Infinity)
   return parts
 }
@@ -48,7 +49,7 @@ function decode(value: unknown): Buffer {
     const bytes = Buffer.from(value, 'base64')
     if (bytes.toString('base64') === value) return bytes
   }
-  throw new Error('更新清单编码无效')
+  throw new Error(tMain('updProv.invalidManifestEnc'))
 }
 
 function request(url: URL, signal: AbortSignal, offset = 0, ca?: string): Promise<IncomingMessage> {
@@ -64,7 +65,7 @@ function request(url: URL, signal: AbortSignal, offset = 0, ca?: string): Promis
       },
       resolve
     )
-    req.setTimeout(30000, () => req.destroy(new Error('更新连接超时')))
+    req.setTimeout(30000, () => req.destroy(new Error(tMain('updProv.timeout'))))
     req.on('error', reject)
   })
 }
@@ -76,23 +77,23 @@ async function manifest(
   ca?: string
 ): Promise<(Release & { schemaVersion: number; platform: string; channel: Channel }) | null> {
   if (!publicKey.trim().startsWith('-----BEGIN PUBLIC KEY-----'))
-    throw new Error('更新公钥格式无效')
+    throw new Error(tMain('updProv.invalidPubKey'))
   const key = createPublicKey(publicKey)
-  if (key.asymmetricKeyType !== 'ed25519') throw new Error('更新公钥必须是 Ed25519')
+  if (key.asymmetricKeyType !== 'ed25519') throw new Error(tMain('updProv.pubKeyEd25519'))
   const response = await request(url, AbortSignal.any([signal, AbortSignal.timeout(30000)]), 0, ca)
   try {
     if (ca && response.statusCode === 204) return null
-    if (response.statusCode !== 200) throw new Error(`更新清单请求失败 (${response.statusCode})`)
+    if (response.statusCode !== 200) throw new Error(tMain('updProv.manifestHttpFail', { status: response.statusCode }))
     const chunks: Buffer[] = []
     let size = 0
     for await (const chunk of response) {
       size += chunk.length
-      if (size > 65536) throw new Error('更新清单过大')
+      if (size > 65536) throw new Error(tMain('updProv.manifestTooLarge'))
       chunks.push(chunk)
     }
     const envelope = JSON.parse(Buffer.concat(chunks).toString('utf8'))
     const payload = decode(envelope.payload)
-    if (!verify(null, payload, key, decode(envelope.signature))) throw new Error('更新清单签名无效')
+    if (!verify(null, payload, key, decode(envelope.signature))) throw new Error(tMain('updProv.invalidSignature'))
     return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(payload))
   } finally {
     response.destroy()
@@ -102,7 +103,7 @@ async function manifest(
 async function fileSize(path: string): Promise<number | undefined> {
   try {
     const info = await lstat(path)
-    if (!info.isFile() || info.nlink !== 1) throw new Error('更新缓存文件无效')
+    if (!info.isFile() || info.nlink !== 1) throw new Error(tMain('updProv.invalidCacheFile'))
     return info.size
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
@@ -145,7 +146,7 @@ async function transfer(
   if (received === size) progress(received, size)
   if (received < size) {
     const space = await statfs(directory)
-    if (space.bavail * space.bsize < size - received) throw new Error('磁盘可用空间不足')
+    if (space.bavail * space.bsize < size - received) throw new Error(tMain('updProv.lowDiskSpace'))
     const response = await request(new URL(url), signal, received, ca)
     try {
       if (response.statusCode === 200) {
@@ -153,21 +154,21 @@ async function transfer(
         received = 0
       } else if (response.statusCode === 206 && received > 0) {
         if (response.headers['content-range'] !== `bytes ${received}-${size - 1}/${size}`) {
-          throw new Error('更新包续传范围不匹配')
+          throw new Error(tMain('updProv.badRange'))
         }
       } else {
-        throw new Error(`更新包请求失败 (${response.statusCode})`)
+        throw new Error(tMain('updProv.pkgHttpFail', { status: response.statusCode }))
       }
       const length = response.headers['content-length']
       if (length !== undefined && Number(length) !== size - received)
-        throw new Error('更新包长度不匹配')
+        throw new Error(tMain('updProv.badLength'))
       signal.throwIfAborted()
       const file = await open(part, received ? 'a' : 'w', 0o600)
       try {
         progress(received, size)
         for await (const chunk of response) {
           signal.throwIfAborted()
-          if (received + chunk.length > size) throw new Error('更新包超出预期大小')
+          if (received + chunk.length > size) throw new Error(tMain('updProv.exceedsSize'))
           await file.writeFile(chunk)
           received += chunk.length
           progress(received, size)
@@ -180,11 +181,11 @@ async function transfer(
     }
   }
   signal.throwIfAborted()
-  if (received !== size) throw new Error('更新包下载不完整')
+  if (received !== size) throw new Error(tMain('updProv.incomplete'))
   // Hash the actual file, including any prefix left by an earlier process.
   if ((await digest(part, signal)) !== sha512) {
     await unlink(part)
-    throw new Error('更新包 SHA-512 校验失败')
+    throw new Error(tMain('updProv.sha512Failed'))
   }
   signal.throwIfAborted()
   await rename(part, target)
@@ -207,7 +208,7 @@ function provider(
       ? base.protocol !== 'http:' || base.hostname !== '127.0.0.1'
       : base.protocol !== 'https:')
   ) {
-    throw new Error('更新源必须为 HTTPS 目录')
+    throw new Error(tMain('updProv.sourceMustBeHttps'))
   }
   if (!base.pathname.endsWith('/')) base.pathname += '/'
   const trusted = new WeakSet<Release>()
@@ -216,7 +217,7 @@ function provider(
   function artifact({ version, size, sha512, url }: Release): Release {
     versionParts(version)
     if (!Number.isSafeInteger(size) || size <= 0 || decode(sha512).length !== 64)
-      throw new Error('更新包元数据无效')
+      throw new Error(tMain('updProv.invalidMetadata'))
     const location = new URL(url)
     if (
       (ca && location.origin !== base.origin) ||
@@ -227,7 +228,7 @@ function provider(
         ? location.protocol !== 'http:' || location.origin !== base.origin
         : location.protocol !== 'https:')
     ) {
-      throw new Error('更新包地址无效')
+      throw new Error(tMain('updProv.invalidPkgUrl'))
     }
     return { version, size, sha512, url: location.href }
   }
@@ -238,23 +239,23 @@ function provider(
       currentVersion: string,
       signal: AbortSignal
     ): Promise<Release | null> {
-      if (channel !== 'stable' && channel !== 'beta') throw new Error('更新通道无效')
+      if (channel !== 'stable' && channel !== 'beta') throw new Error(tMain('updProv.invalidChannel'))
       const endpoint = new URL(`${channel}.json`, base)
       if (ca) endpoint.searchParams.set('from', currentVersion)
       const data = await manifest(endpoint, publicKey, signal, ca)
       signal.throwIfAborted()
       if (!data) return null
       if (data.schemaVersion !== 1 || data.platform !== 'win32-x64' || data.channel !== channel) {
-        throw new Error('更新清单格式、平台或通道不匹配')
+        throw new Error(tMain('updProv.manifestMismatch'))
       }
       const release = artifact(data)
       release.compatibility = parseCompatibility(data.compatibility)
       if (channel === 'stable' && release.version.includes('-'))
-        throw new Error('稳定通道不接受预发行版')
+        throw new Error(tMain('updProv.stableNoPrerelease'))
       if (!newer(release.version, currentVersion)) return null
       if (data.rollback !== undefined) {
         const rollback = artifact(data.rollback)
-        if (!newer(release.version, rollback.version)) throw new Error('回滚版本无效')
+        if (!newer(release.version, rollback.version)) throw new Error(tMain('updProv.invalidRollback'))
         release.rollback = Object.freeze(rollback)
         trusted.add(rollback)
       }
@@ -263,8 +264,8 @@ function provider(
     },
     async download(release: Release, signal: AbortSignal, progress: Progress): Promise<string> {
       signal.throwIfAborted()
-      if (!trusted.has(release)) throw new Error('未经签名验证的更新包')
-      if (active.has(release.sha512)) throw new Error('更新包正在下载')
+      if (!trusted.has(release)) throw new Error(tMain('updProv.untrustedPkg'))
+      if (active.has(release.sha512)) throw new Error(tMain('updProv.downloading'))
       active.add(release.sha512)
       try {
         return await transfer(directory, release, signal, progress, ca)

@@ -7,6 +7,7 @@
  *   2. git 仓库根目录内 `git grep`
  *   3. 兜底 Node 遍历
  */
+import { tMain } from '../i18n'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type {
@@ -147,7 +148,7 @@ export async function replaceWorkspace(
   if (!trimmed) return { files: [], replacements: 0 }
 
   const regex = buildSearchRegExp(trimmed, options, true)
-  if (!regex) return { files: [], replacements: 0, error: '正则表达式无效' }
+  if (!regex) return { files: [], replacements: 0, error: tMain('search.invalidRegex') }
 
   const outcome = await searchWorkspace(safeRoot, trimmed, options, excludes)
   if (outcome.error) return { files: [], replacements: 0, error: outcome.error }

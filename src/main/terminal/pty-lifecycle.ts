@@ -1,3 +1,4 @@
+import { tMain } from '../i18n'
 import type { TerminalCleanupError } from '../../shared/ipc'
 
 export interface PtyExit {
@@ -56,7 +57,7 @@ export class PtyLifecycle {
       try {
         await Promise.race([this.exitPromise, new Promise<never>((_resolve, reject) => {
           timer = setTimeout(() => reject(new Error(this.cleanupError
-            ? `PTY_CLEANUP_FAILED: ${this.cleanupError.message}` : 'PTY_EXIT_TIMEOUT: 终端进程未在期限内退出')), this.timeoutMs)
+            ? `PTY_CLEANUP_FAILED: ${this.cleanupError.message}` : tMain('pty.exitTimeout'))), this.timeoutMs)
         })])
       } finally { clearTimeout(timer) }
       if (this.cleanupError) throw new Error(`PTY_CLEANUP_FAILED: ${this.cleanupError.message}`)

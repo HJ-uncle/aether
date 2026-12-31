@@ -1,3 +1,4 @@
+import { tMain } from '../i18n'
 import { setTimeout as delay } from 'node:timers/promises'
 import { assertTrustedCredentialTransport } from '../account/transport-trust'
 import type { BrowserContext, BrowserExecutionIdentity, BrowserToolRequest, BrowserToolResult } from '../../shared/browser'
@@ -115,7 +116,7 @@ export class NativeBrowserHostManager {
     // change must never lend the replacement account to an old DELETE.
     const headers = new Headers(sourceHeaders)
     const registration = host.registration
-    if (!options.cleanup && !this.live(host)) throw new Error('浏览器宿主连接已变化')
+    if (!options.cleanup && !this.live(host)) throw new Error(tMain('nativeHost.connChanged'))
     headers.set('Accept', 'application/json')
     if (registration) headers.set('X-Aether-Browser-Host-Token', registration.hostToken)
     if (options.client) headers.set('X-Aether-Browser-Token', options.client.clientToken)
@@ -141,12 +142,12 @@ export class NativeBrowserHostManager {
             const registration = await this.request<HostRegistration>(host, 'POST', '/browser/hosts', { protocolVersion: 1, authorityKind: host.transport.authorityKind })
             if (!registration || registration.protocolVersion !== 1 || registration.authority?.kind !== host.transport.authorityKind ||
               registration.capabilities?.nativeHostDemand !== 1 || typeof registration.hostId !== 'string' || typeof registration.hostToken !== 'string') {
-              throw new NativeBrowserHostError('引擎尚未提供可信浏览器宿主协议', 400)
+              throw new NativeBrowserHostError(tMain('nativeHost.noProtocol'), 400)
             }
             host.registration = registration
           }
           const pending = await this.request<{ demands: Demand[] }>(host, 'GET', `/browser/hosts/${pathId(host.registration.hostId)}/demands`)
-          if (!Array.isArray(pending?.demands) || pending.demands.length > 32) throw new NativeBrowserHostError('浏览器宿主需求列表无效', 400)
+          if (!Array.isArray(pending?.demands) || pending.demands.length > 32) throw new NativeBrowserHostError(tMain('nativeHost.invalidDemands'), 400)
           for (const demand of pending.demands) {
             if (!this.live(host)) return
             try { await this.acceptDemand(host, demand) }
@@ -189,7 +190,7 @@ export class NativeBrowserHostManager {
   }
   private async acceptDemand(host: HostConnection, demand: Demand): Promise<void> {
     if (!validBrowserExecution(demand?.execution) || typeof demand.demandId !== 'string' || typeof demand.demandToken !== 'string' ||
-      !Number.isFinite(demand.expiresAt) || demand.expiresAt <= Date.now()) throw new NativeBrowserHostError('浏览器需求身份无效', 400)
+      !Number.isFinite(demand.expiresAt) || demand.expiresAt <= Date.now()) throw new NativeBrowserHostError(tMain('nativeHost.invalidDemandId'), 400)
     const execution = Object.freeze({ ...demand.execution }), key = rootKey(execution)
     if (host.roots.has(key)) return
     const path = `/browser/hosts/${pathId(host.registration!.hostId)}/demands/${pathId(demand.demandId)}`
@@ -205,7 +206,7 @@ export class NativeBrowserHostManager {
     if (state?.active !== true || !validBrowserExecution(state.execution) || !exactExecution(state.execution, execution)) return
     const registration = await this.request<ClientRegistration>(host, 'POST', path + '/client', { execution, demandToken: demand.demandToken })
     if (registration?.sessionId !== execution.rootSessionId || registration.protocolVersion !== 2 || registration.capabilities?.requestWatch !== true ||
-      registration.capabilities?.executionIdentity !== 1 || registration.capabilities?.resultMetadata !== 1) throw new NativeBrowserHostError('引擎未返回可信浏览器客户端', 400)
+      registration.capabilities?.executionIdentity !== 1 || registration.capabilities?.resultMetadata !== 1) throw new NativeBrowserHostError(tMain('nativeHost.untrustedClient'), 400)
     const root: RootConnection = { key, execution, registration, controller: new AbortController(), joined: Promise.resolve() }
     host.roots.set(key, root)
     root.joined = this.track(this.runRoot(host, root))
@@ -219,15 +220,15 @@ export class NativeBrowserHostManager {
         try {
           const pending = await this.request<{ commands: Command[] }>(host, 'GET', `/browser/clients/${pathId(root.registration.clientId)}/commands`, undefined,
             { client: root.registration, signal })
-          if (!Array.isArray(pending?.commands) || pending.commands.length > 32) throw new NativeBrowserHostError('浏览器命令列表无效', 400)
+          if (!Array.isArray(pending?.commands) || pending.commands.length > 32) throw new NativeBrowserHostError(tMain('nativeHost.invalidCommands'), 400)
           for (const command of pending.commands) {
             if (signal.aborted || !this.live(host)) return
             if (!validBrowserExecution(command.execution) || command.execution.rootSessionId !== root.execution.rootSessionId ||
               command.execution.rootRunId !== root.execution.rootRunId || command.sessionId !== root.execution.rootSessionId || typeof command.requestId !== 'string') {
-              throw new NativeBrowserHostError('浏览器命令不属于此任务', 400)
+              throw new NativeBrowserHostError(tMain('nativeHost.wrongTask'), 400)
             }
             if (command.expiresAt !== null && (!Number.isFinite(command.expiresAt) || command.expiresAt <= Date.now())) {
-              throw new NativeBrowserHostError('浏览器命令已过期，尚未派发', 400)
+              throw new NativeBrowserHostError(tMain('nativeHost.expired'), 400)
             }
             const execution = Object.freeze({ ...command.execution })
             const result = await this.executeCommand(host, root, { ...command, execution }, signal)
@@ -288,11 +289,11 @@ export class NativeBrowserHostManager {
       const current = await this.request<{ active: boolean; execution?: BrowserExecutionIdentity }>(host, 'GET', path + '?' + query,
         undefined, { client: root.registration, signal: stateSignal })
       if (current?.active === false) return false
-      if (!validBrowserExecution(current?.execution) || !exactExecution(current.execution, command.execution)) throw new NativeBrowserHostError('浏览器取消监控身份不匹配', 400)
+      if (!validBrowserExecution(current?.execution) || !exactExecution(current.execution, command.execution)) throw new NativeBrowserHostError(tMain('nativeHost.cancelMismatch'), 400)
       return current.active === true
     }
     try {
-      if (!await state(false, lifetime)) return { success: false, error: '浏览器操作已取消，尚未派发', metadata: { code: 'BROWSER_REQUEST_CANCELLED', operationPerformed: false } }
+      if (!await state(false, lifetime)) return { success: false, error: tMain('nativeHost.cancelledNotDispatched'), metadata: { code: 'BROWSER_REQUEST_CANCELLED', operationPerformed: false } }
     } catch (error) {
       return { success: false, error: error instanceof Error ? error.message : String(error), metadata: { code: 'BROWSER_MONITOR_UNAVAILABLE', operationPerformed: false } }
     }
@@ -304,7 +305,7 @@ export class NativeBrowserHostManager {
       const result = await this.executor.execute({ ...command.args, action: command.action },
         { sessionId: command.execution.rootSessionId, engineId: host.transport.engineId }, lifetime,
         { execution: command.execution, requestId: command.requestId })
-      return lifetime.aborted ? { success: false, error: '浏览器操作监控已中断，请重新读取页面状态',
+      return lifetime.aborted ? { success: false, error: tMain('nativeHost.monitorInterrupted'),
         metadata: { code: 'BROWSER_MONITOR_INTERRUPTED', operationPerformed: result.metadata?.operationPerformed === false ? false : 'unknown' } } : result
     } catch (error) {
       return { success: false, error: error instanceof Error ? error.message : String(error), metadata: { code: 'BROWSER_OPERATION_UNCONFIRMED', operationPerformed: 'unknown' } }

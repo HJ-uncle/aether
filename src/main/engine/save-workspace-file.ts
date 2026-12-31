@@ -29,20 +29,20 @@ export async function saveWorkspaceFile(input: EngineFileSaveInput, owner: Brows
       /[\u0000-\u001f\u007f]/.test(input.path) ||
       /^(?:[A-Za-z]:|\/|\\)/.test(input.path) || input.path.replace(/\\/g, '/').split('/').some(part => part === '..' || part === '.') ||
       typeof input.workspaceRoot !== 'string' || !input.workspaceRoot.trim() ||
-      input.bindingEpoch !== undefined && (typeof input.bindingEpoch !== 'string' || !input.bindingEpoch.trim() || input.bindingEpoch.length > 512)) throw new Error('成果保存参数无效')
+      input.bindingEpoch !== undefined && (typeof input.bindingEpoch !== 'string' || !input.bindingEpoch.trim() || input.bindingEpoch.length > 512)) throw new Error(tMain('saveWs.invalidArgs'))
   const snapshot = engineHost.getSnapshot()
   const controller = new AbortController()
   const transportSignal = engineHost.requestSignal
   const assertCurrent = (): void => {
-    if (owner.isDestroyed() || owner.webContents.isDestroyed()) throw new Error('发起保存的窗口已关闭')
+    if (owner.isDestroyed() || owner.webContents.isDestroyed()) throw new Error(tMain('saveWs.windowClosed'))
     const current = engineHost.getSnapshot()
     const changed = engineTargetError(current, input.expectedEngine)
-    if (changed || current.phase !== 'ready' || transportSignal.aborted) throw new Error(changed || '引擎连接已变化，请重新保存')
+    if (changed || current.phase !== 'ready' || transportSignal.aborted) throw new Error(changed || tMain('saveWs.connChanged'))
   }
   assertCurrent()
-  if (saves.has(owner.id)) throw new Error('当前窗口已有文件正在另存')
+  if (saves.has(owner.id)) throw new Error(tMain('saveWs.busy'))
   saves.add(owner.id)
-  const abort = (): void => controller.abort(new Error('保存窗口已关闭'))
+  const abort = (): void => controller.abort(new Error(tMain('saveWs.abortedClosed')))
   owner.once('closed', abort)
   try {
     const name = basename(input.path.replace(/\\/g, '/'))

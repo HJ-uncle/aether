@@ -7,6 +7,7 @@
  * the sender.  The check is deliberately kept in the main process so a
  * compromised renderer cannot opt out of it by changing the preload payload.
  */
+import { tMain } from './i18n'
 import { app, BrowserWindow, ipcMain, type IpcMainInvokeEvent, type WebContents } from 'electron'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -47,7 +48,7 @@ export function isTrustedMainFrameBinding(
 
 export function assertTrustedRenderer(
   event: Pick<IpcMainInvokeEvent, 'sender' | 'senderFrame'>,
-  operation = 'IPC 操作'
+  operation = tMain('ipcSec.defaultOp')
 ): BrowserWindow {
   let owner: BrowserWindow | null = null
   try {
@@ -61,7 +62,7 @@ export function assertTrustedRenderer(
   const valid = owner !== null && !owner.isDestroyed() &&
     isTrustedMainFrameBinding(sender, event.senderFrame, owner.webContents) &&
     isTrustedWorkbenchUrl(event.senderFrame?.url ?? '', workbenchEntryUrl())
-  if (!valid) throw new Error(`${operation}只能由 Aether 工作台主窗口发起`)
+  if (!valid) throw new Error(tMain('ipcSec.mainOnly', { operation }))
   return owner!
 }
 

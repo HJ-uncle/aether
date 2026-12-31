@@ -1,3 +1,4 @@
+import { tMain } from '../i18n'
 import type { EngineRequestResult } from '../../shared/ipc'
 
 /** Transport errors carry no confirmed operation outcome and must not trigger
@@ -10,12 +11,12 @@ export function engineTransportFailure(
   const timeout = name(error) === 'TimeoutError' || signal.aborted && name(signal.reason) === 'TimeoutError'
   const readOnly = method === 'GET' || method === 'HEAD'
   if (timeout) return { ok: false, code: 408, data: null, message: readOnly
-    ? '读取引擎数据超时，后台任务可能仍在运行。请稍后重试。'
-    : '引擎请求超时，操作结果尚未确认。请先检查当前状态，避免重复操作。' }
+    ? tMain('reqErr.readTimeout')
+    : tMain('reqErr.writeTimeout') }
   if (signal.aborted || name(error) === 'AbortError') return { ok: false, code: 499, data: null, message: readOnly
-    ? '已取消读取引擎数据。'
-    : '请求已中断，操作结果尚未确认。请先检查当前状态。' }
+    ? tMain('reqErr.readAborted')
+    : tMain('reqErr.writeAborted') }
   return { ok: false, code: 503, data: null, message: readOnly
-    ? '暂时无法连接引擎，请检查连接后重试。'
-    : '引擎连接中断，操作结果尚未确认。请先检查当前状态，避免重复操作。' }
+    ? tMain('reqErr.readLost')
+    : tMain('reqErr.writeLost') }
 }

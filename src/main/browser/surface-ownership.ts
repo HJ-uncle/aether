@@ -1,3 +1,4 @@
+import { tMain } from '../i18n'
 import type { BrowserContext, BrowserSurfaceOwner, BrowserTabPresentation } from '../../shared/browser'
 
 export function validatePresentation(value: BrowserTabPresentation): BrowserTabPresentation {
@@ -6,7 +7,7 @@ export function validatePresentation(value: BrowserTabPresentation): BrowserTabP
     || value.engineId !== undefined && (typeof value.engineId !== 'string' || !value.engineId || value.engineId.length > 1000)
     || value.pendingSourceId !== undefined && (typeof value.pendingSourceId !== 'string' || !value.pendingSourceId || value.pendingSourceId.length > 2000)
     || value.engineId !== undefined && value.pendingSourceId !== undefined)
-    throw new Error('浏览器展示归属无效')
+    throw new Error(tMain('surface.invalidOwner'))
   return { mode: value.mode, sessionId: value.sessionId, ...(value.engineId ? { engineId: value.engineId } : {}),
     ...(value.pendingSourceId ? { pendingSourceId: value.pendingSourceId } : {}) }
 }
@@ -23,7 +24,7 @@ export class BrowserPresentationRegistry {
   remember(context: BrowserContext, mode: 'work'): BrowserTabPresentation {
     const value = validatePresentation({ mode, sessionId: context.sessionId, engineId: context.engineId })
     const previous = this.presentations.get(this.key(context))
-    if (previous && !presentationsMatch(previous, value)) throw new Error('浏览器会话已有不同的展示模式')
+    if (previous && !presentationsMatch(previous, value)) throw new Error(tMain('surface.conflictMode'))
     this.presentations.set(this.key(context), value)
     return { ...value }
   }
@@ -41,7 +42,7 @@ export class BrowserSurfaceOwnership {
 
   activate(value: BrowserSurfaceOwner): boolean {
     if (!value || value.mode !== 'work' || !Number.isSafeInteger(value.generation) || value.generation < 0) {
-      throw new Error('浏览器展示模式或代次无效')
+      throw new Error(tMain('surface.invalidModeOrGen'))
     }
     if (this.owner && value.generation <= this.owner.generation) return false
     this.controlled = true

@@ -1,3 +1,4 @@
+import { tMain } from '../i18n'
 import { app } from 'electron'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -23,7 +24,7 @@ export function getAccountTransport(url: string): ReturnType<typeof accountTrans
 export class CredentialTransportError extends Error {
   readonly code = 'http-trust-required'
   constructor() {
-    super('此服务使用 HTTP。请先确认它属于可信内网，或改用 HTTPS 地址。')
+    super(tMain('acctTrust.httpConfirm'))
     this.name = 'CredentialTransportError'
   }
 }
@@ -33,7 +34,7 @@ export function assertTrustedCredentialTransport(url: string, hasCredential = tr
 }
 export function saveHttpTrust(url: string, trusted: boolean): void {
   const target = remoteAuthTarget(url)
-  if (new URL(target).protocol !== 'http:') throw new Error('只有 HTTP 服务需要内网信任设置。')
+  if (new URL(target).protocol !== 'http:') throw new Error(tMain('acctTrust.httpOnly'))
   const services = readTrustedServices().filter(value => value !== target)
   if (trusted) services.push(target)
   const file = trustFile(), temporary = `${file}.${process.pid}.tmp`

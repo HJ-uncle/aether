@@ -1,3 +1,4 @@
+import { tMain } from './i18n'
 import type { EngineSnapshot } from '../shared/ipc'
 import { SESSION_QUEUE_IPC, type SessionQueueRequest, type SessionQueueInvokeResult } from '../shared/session-next-turn-api'
 import { NextTurnQueueError, type NextTurnQueueScope } from '../shared/next-turn-queue'
@@ -73,7 +74,7 @@ export function createSessionNextTurnOwner(ports: SessionQueueOwnerPorts) {
       if (!current(candidate)) return
       ports.gateway.assertCurrent(lease)
       if (!sameQueueScope(item.scope, lease.scope)) {
-        blocked(item, '引擎数据库或任务所属空间已变化；旧队列保留且不会自动投递')
+        blocked(item, tMain('queueOwner.namespaceChanged'))
         return
       }
       // Bind recaptures authority. The expected scope fences namespace changes between these two awaits.
@@ -103,7 +104,7 @@ export function createSessionNextTurnOwner(ports: SessionQueueOwnerPorts) {
           const scopes = await ports.store.listScopes()
           if (!current(candidate)) return
           candidate.items = scopes.filter(scope => scope.owner === 'work').map(scope => ({ scope: structuredClone(scope), status: 'pending', attempts: 0, nextAt: 0 }))
-          for (const item of candidate.items) if (!sourceMatches(item.scope, candidate.snapshot)) blocked(item, '此队列属于另一个引擎或账号，未自动投递')
+          for (const item of candidate.items) if (!sourceMatches(item.scope, candidate.snapshot)) blocked(item, tMain('queueOwner.wrongEngine'))
           candidate.enumerated = true; delete candidate.error
         } catch (error) {
           if (!current(candidate)) return
@@ -130,7 +131,7 @@ export function createSessionNextTurnOwner(ports: SessionQueueOwnerPorts) {
     assertQueueJsonValue(input)
     if (!input || typeof input.taskId !== 'string' || !input.taskId || !input.expectedEngine
       || !['embedded', 'remote'].includes(input.expectedEngine.mode) || typeof input.expectedEngine.baseUrl !== 'string'
-      || typeof input.expectedEngine.instanceId !== 'string' || !input.expectedEngine.instanceId) throw new NextTurnQueueError('AUTHORITY', '必须提供当前引擎与任务身份')
+      || typeof input.expectedEngine.instanceId !== 'string' || !input.expectedEngine.instanceId) throw new NextTurnQueueError('AUTHORITY', tMain('queueOwner.needIdentity'))
     const unsupported = engineTargetError(ports.engine.snapshot(), input.expectedEngine)
     if (unsupported) throw new NextTurnQueueError('AUTHORITY', unsupported)
     const action = input.action
@@ -154,7 +155,7 @@ export function createSessionNextTurnOwner(ports: SessionQueueOwnerPorts) {
     }
   }
   ports.ipc.handle(channels.invoke, (event, input) => {
-    if (updateFrozen()) return Promise.resolve({ ok: false, code: 'CAPACITY', message: '正在安装更新，暂不能操作队列。' })
+    if (updateFrozen()) return Promise.resolve({ ok: false, code: 'CAPACITY', message: tMain('queueOwner.updatingFrozen') })
     if (closing || requests.size >= 128) return Promise.resolve({ ok: false, code: 'CAPACITY', message: 'Queue owner is closing or busy' })
     activity++
     const operation = invoke(event, input).then(value => ({ ok: true as const, value }), error => ({ ok: false as const,

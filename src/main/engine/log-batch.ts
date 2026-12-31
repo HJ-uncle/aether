@@ -1,3 +1,4 @@
+import { tMain } from '../i18n'
 import type { EngineLogBatch, EngineLogEntry } from '../../shared/ipc'
 
 export const ENGINE_LOG_BATCH_LIMITS = {
@@ -22,7 +23,7 @@ export interface EngineLogBatcher {
 }
 
 function positiveInteger(value: number): number {
-  if (!Number.isSafeInteger(value) || value < 1) throw new RangeError('日志批次上限必须是正整数')
+  if (!Number.isSafeInteger(value) || value < 1) throw new RangeError(tMain('logBatch.positiveInt'))
   return value
 }
 

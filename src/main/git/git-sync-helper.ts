@@ -1,3 +1,4 @@
+import { tMain } from '../i18n'
 import type { GitResult } from '../../shared/git-types'
 
 export interface SyncFlowDeps {
@@ -9,7 +10,7 @@ export interface SyncFlowDeps {
   push: () => Promise<GitResult>
 }
 
-const STASH_KEPT_NOTICE = '（本地未提交的改动已自动暂存到 Stash，解决后可在存储列表中恢复）'
+const stashKeptNotice = (): string => tMain('gitSync.stashKept')
 
 /**
  * 增强版 Sync 编排：
@@ -31,10 +32,10 @@ export async function executeEnhancedSync(deps: SyncFlowDeps): Promise<GitResult
   const pullResult = await deps.pull()
   if (!pullResult.success) {
     if (!stashed) return pullResult
-    const baseError = pullResult.error?.trim() || '拉取失败'
+    const baseError = pullResult.error?.trim() || tMain('gitSync.pullFailed')
     return {
       ...pullResult,
-      error: `${baseError}\n${STASH_KEPT_NOTICE}`
+      error: `${baseError}\n${stashKeptNotice()}`
     }
   }
 

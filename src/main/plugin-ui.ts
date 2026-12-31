@@ -19,7 +19,7 @@ export function registerPluginUi(): void {
       'Content-Security-Policy': PLUGIN_UI_CSP, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' } })
   })
   ipcMain.handle(PLUGIN_UI_IPC.create, (event, html: unknown) => {
-    const owner = assertTrustedRenderer(event, '打开插件页面').webContents
+    const owner = assertTrustedRenderer(event, tMain('pluginUi.openOp')).webContents
     if (!owners.has(owner.id)) {
       owners.set(owner.id, owner)
       owner.on('did-start-navigation', details => { if (details.isMainFrame && !details.isSameDocument) documents.releaseOwner(owner.id) })
@@ -29,17 +29,17 @@ export function registerPluginUi(): void {
     return documents.create(owner.id, html)
   })
   ipcMain.handle(PLUGIN_UI_IPC.release, (event, url: unknown) => {
-    const owner = assertTrustedRenderer(event, '关闭插件页面').webContents
+    const owner = assertTrustedRenderer(event, tMain('pluginUi.closeOp')).webContents
     documents.release(owner.id, url)
   })
   ipcMain.handle(PLUGIN_UI_IPC.download, async (event, url: unknown, input: unknown) => {
-    const owner = assertTrustedRenderer(event, '保存插件文件')
+    const owner = assertTrustedRenderer(event, tMain('pluginUi.saveOp'))
     const assertCurrent = (): void => {
-      assertTrustedRenderer(event, '保存插件文件')
-      if (typeof url !== 'string' || documents.read(url)?.ownerId !== owner.webContents.id) throw new Error('插件页面已关闭，请重新打开后保存。')
+      assertTrustedRenderer(event, tMain('pluginUi.saveOp'))
+      if (typeof url !== 'string' || documents.read(url)?.ownerId !== owner.webContents.id) throw new Error(tMain('pluginUi.closed'))
     }
     assertCurrent()
-    if (saving.has(owner.id)) throw new Error('当前窗口已有插件文件正在保存。')
+    if (saving.has(owner.id)) throw new Error(tMain('pluginUi.savingBusy'))
     const { fileName, bytes } = decodePluginDownload(input)
     saving.add(owner.id)
     try {

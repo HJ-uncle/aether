@@ -1,3 +1,4 @@
+import { tMain } from './i18n'
 import { app } from 'electron'
 import { createReadStream, existsSync } from 'node:fs'
 import { realpath, stat } from 'node:fs/promises'
@@ -96,7 +97,7 @@ export class DocumentationServer {
     try {
       if (!(await stat(root)).isDirectory()) throw new Error('Not a directory')
     } catch {
-      throw new Error('Aether 文档尚未打包，无法打开。')
+      throw new Error(tMain('docs.notPackaged'))
     }
     const server = createServer((request, response) => {
       // This service is public documentation only. Require an explicit local
@@ -131,7 +132,7 @@ export class DocumentationServer {
 
   private url(server: Server): string {
     const address = server.address()
-    if (!address || typeof address === 'string') throw new Error('本机文档服务未取得监听端口。')
+    if (!address || typeof address === 'string') throw new Error(tMain('docs.noPort'))
     return `http://127.0.0.1:${address.port}/docs/`
   }
 

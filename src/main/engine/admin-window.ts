@@ -1,3 +1,4 @@
+import { tMain } from '../i18n'
 import { BrowserWindow, session, shell } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { engineHost } from './host'
@@ -18,17 +19,17 @@ export async function openEngineAdmin(parent: BrowserWindow): Promise<void> {
 
 async function open(parent: BrowserWindow): Promise<void> {
   const snapshot = engineHost.getSnapshot()
-  if (snapshot.phase !== 'ready') throw new Error('请先连接引擎。')
+  if (snapshot.phase !== 'ready') throw new Error(tMain('engAdmin.connectFirst'))
   const signal = engineHost.requestSignal, page = adminPageAddress(snapshot.baseUrl)
   const current = (): boolean => !signal.aborted && !parent.isDestroyed() && engineHost.getSnapshot().phase === 'ready' && engineHost.getSnapshot().instanceId === snapshot.instanceId && engineHost.getSnapshot().baseUrl === snapshot.baseUrl
-  const assertCurrent = (): void => { if (!current()) throw new Error('引擎连接或账号已变化，请重新打开。') }
+  const assertCurrent = (): void => { if (!current()) throw new Error(tMain('engAdmin.connChanged')) }
   if (opened && !opened.isDestroyed()) { opened.focus(); return }
   const desktopEntry = await verifyAdminPage(page, signal, snapshot.mode === 'embedded' && /[\\/]\.tmp[\\/]aether-dev[\\/]/i.test(snapshot.entryPath ?? ''))
   assertCurrent()
   const owned = snapshot.mode === 'embedded' && !snapshot.adopted
   const access = owned ? engineHost.ownedAdminAccess() : undefined
-  if (owned && (!access?.token() || page.protocol !== 'http:' || page.hostname !== '127.0.0.1')) throw new Error('无法确认本机引擎的所有权，请重新连接引擎。')
-  if (owned && !desktopEntry) throw new Error('当前本机引擎还不支持桌面直接进入后台。请更新本机引擎；开发模式请退出桌面后重新运行 npm run dev。')
+  if (owned && (!access?.token() || page.protocol !== 'http:' || page.hostname !== '127.0.0.1')) throw new Error(tMain('engAdmin.ownershipFailed'))
+  if (owned && !desktopEntry) throw new Error(tMain('engAdmin.unsupportedDesktop'))
   // A process adopted by address has no parent control pipe. A legacy/anonymous remote site uses its own login.
   if (snapshot.adopted || !desktopEntry) { await shell.openExternal(page.href); return }
   const headers = await engineHost.prepareRequestHeaders(snapshot.baseUrl)
@@ -46,7 +47,7 @@ async function showPanel(parent: BrowserWindow, page: URL, signal: AbortSignal, 
   instanceToken: (() => string | undefined) | undefined, lease: AdminWindowLease | undefined, service: string): Promise<void> {
   const automatic = !!lease || signedIn
   const isolated = session.fromPartition('aether-admin-' + randomUUID(), { cache: false })
-  const panel = new BrowserWindow({ parent, show: false, width: 1120, height: 770, minWidth: 440, minHeight: 420, title: '引擎管理', autoHideMenuBar: true,
+  const panel = new BrowserWindow({ parent, show: false, width: 1120, height: 770, minWidth: 440, minHeight: 420, title: tMain('engAdmin.title'), autoHideMenuBar: true,
     icon: nativeWindowIcon,
     webPreferences: { session: isolated, sandbox: true, contextIsolation: true, nodeIntegration: false, devTools: false, webviewTag: false, spellcheck: false } })
   opened = panel
@@ -93,5 +94,5 @@ async function showPanel(parent: BrowserWindow, page: URL, signal: AbortSignal, 
     void isolated.clearStorageData().catch(() => {})
   })
   try { await panel.loadURL(page.href); if (!current() || panel.isDestroyed()) throw new Error(); panel.show() }
-  catch { close(); throw new Error('管理窗口加载失败。请确认引擎仍在运行，然后重新打开。') }
+  catch { close(); throw new Error(tMain('engAdmin.loadFailed')) }
 }

@@ -1,3 +1,4 @@
+import { tMain } from '../i18n'
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import os from 'node:os'
@@ -145,7 +146,7 @@ export async function repositoryLeaseStatus(file: string): Promise<RepositoryLea
     tryCleanStaleLock(file)
     return { busy: false, recoverable: false }
   }
-  const detail = owner.op ? `仓库正在执行 ${owner.op}` : `仓库正被其他 Git 操作占用 (pid=${owner.pid})`
+  const detail = owner.op ? tMain('gitLease.busyOp', { op: owner.op }) : tMain('gitLease.busyPid', { pid: owner.pid })
   return { busy: true, recoverable: false, generation: owner.generation, owner, reason: detail }
 }
 

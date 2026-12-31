@@ -1,4 +1,5 @@
 /** Isolated candidate handshake. No active host, connection preferences or mutation of account state. */
+import { tMain } from '../i18n'
 import type { RemoteAuthCredential } from '../../shared/ipc'
 import { readAccountCredential } from '../account/credential-store'
 import { ensureAccountSession } from '../account/service'
@@ -13,8 +14,8 @@ type AccountIssue = 'authentication-required' | 'http-trust-required'
 export class ConnectionProbeError extends Error {
   constructor(readonly issue: AccountIssue | 'instance-token' | null, message: string, readonly retryable = false) { super(message) }
 }
-const accountRequired = '请前往「个人账号」登录，或更新此服务的高级认证。'
-const instanceRequired = '引擎拒绝了实例令牌。请在高级设置中填写与服务端匹配的令牌，再试一次。'
+const accountRequired = tMain('remProbe.accountRequired')
+const instanceRequired = tMain('remProbe.instanceRequired')
 interface DraftCredentials { instanceToken?: string; userCredential?: RemoteAuthCredential | null }
 /** Main-process only. The negotiation token must never enter a renderer snapshot. */
 export interface RemoteConnectionProof {
@@ -32,19 +33,19 @@ export interface RemoteConnectionProof {
 }
 
 function httpError(path: string, status: number): ConnectionProbeError {
-  return new ConnectionProbeError(null, `引擎 ${path} 返回 HTTP ${status}`, status >= 500 || status === 429 || status === 408)
+  return new ConnectionProbeError(null, tMain('remProbe.httpStatus', { path, status }), status >= 500 || status === 429 || status === 408)
 }
 export async function probeFetch(url: string, signal: AbortSignal, headers?: Record<string, string>): Promise<Response> {
   try { return await fetch(url, { signal, redirect: 'error', headers }) }
   catch (error) {
     signal.throwIfAborted()
-    if (error instanceof Error && /redirect/i.test(String(error.cause))) throw new ConnectionProbeError(null, '引擎地址发生跳转，请直接填写服务的最终地址。')
-    throw new ConnectionProbeError(null, '无法连接到引擎，请检查服务地址、网络，以及服务是否已启动。', true)
+    if (error instanceof Error && /redirect/i.test(String(error.cause))) throw new ConnectionProbeError(null, tMain('remProbe.redirected'))
+    throw new ConnectionProbeError(null, tMain('remProbe.unreachable'), true)
   }
 }
 export async function probeJson(response: Response, signal: AbortSignal): Promise<unknown> {
   try { return await response.json() }
-  catch (error) { signal.throwIfAborted(); if (error instanceof SyntaxError) throw new ConnectionProbeError(null, '服务未返回有效的引擎协议数据，请检查服务地址。'); throw error }
+  catch (error) { signal.throwIfAborted(); if (error instanceof SyntaxError) throw new ConnectionProbeError(null, tMain('remProbe.badProtocol')); throw error }
 }
 /** Public endpoints are always read with no credential or automatic redirect. */
 export async function probeEngineMeta(url: string, signal: AbortSignal, buildId?: string, onStage?: (stage: 'health' | 'meta') => void): Promise<EngineMeta> {
@@ -65,14 +66,14 @@ export async function probeEngineTools(url: string, signal: AbortSignal, headers
     const body = await result.json().catch(() => null) as { message?: unknown } | null
     signal.throwIfAborted()
     if (classifyEngineProbeAuthFailure(body?.message) === 'user-credential') {
-      if (advanced) throw new ConnectionProbeError(null, '引擎拒绝了高级用户凭据，请检查 API Key 或 JWT 后再连接。')
+      if (advanced) throw new ConnectionProbeError(null, tMain('remProbe.userCredRejected'))
       throw new ConnectionProbeError('authentication-required', accountRequired)
     }
     throw new ConnectionProbeError('instance-token', instanceRequired)
   }
   if (!result.ok) { void result.body?.cancel().catch(() => {}); throw httpError('/api/v1/tools', result.status) }
   const body = await probeJson(result, signal) as { code?: unknown } | null
-  if (body?.code !== 200 && body?.code !== 0) throw new ConnectionProbeError(null, '引擎工具探测未成功，请确认填写的是配套引擎地址。')
+  if (body?.code !== 200 && body?.code !== 0) throw new ConnectionProbeError(null, tMain('remProbe.toolsProbeFailed'))
 }
 
 async function withProbeDeadline<T>(signal: AbortSignal, action: (active: AbortSignal) => Promise<T>): Promise<T> {
@@ -80,7 +81,7 @@ async function withProbeDeadline<T>(signal: AbortSignal, action: (active: AbortS
   try { active.throwIfAborted(); return await action(active) }
   catch (error) {
     signal.throwIfAborted()
-    if (deadline.aborted) throw new ConnectionProbeError(null, '连接引擎超时，请检查网络和服务状态。', true)
+    if (deadline.aborted) throw new ConnectionProbeError(null, tMain('remProbe.timeout'), true)
     throw error
   }
 }
@@ -95,7 +96,7 @@ export async function probeRemoteConnection(value: string, draft: DraftCredentia
     try { token = remoteInstanceToken(url, stored || env) }
     catch (error) { throw new ConnectionProbeError('instance-token', error instanceof Error ? error.message : instanceRequired) }
     const account = readAccountCredential(url)
-    if (account.credential && draft.userCredential) throw new ConnectionProbeError(null, '目前正在使用个人账号。请先退出该账号，再使用高级用户凭据。')
+    if (account.credential && draft.userCredential) throw new ConnectionProbeError(null, tMain('remProbe.accountConflict'))
     const advanced = account.credential ? null : draft.userCredential ??
       (account.managed ? null : (draft.userCredential === null ? getEnvironmentRemoteAuth(url) : getRemoteAuth(url)).credential)
     const proof: RemoteConnectionProof = { url, meta, instanceToken: token, issue: null, message: null, accountId: account.credential?.user.id ?? null, advanced }
@@ -132,7 +133,7 @@ export async function recoverCommittedAccount(proof: RemoteConnectionProof, sign
   return withProbeDeadline(signal, async active => {
     const { url, instanceToken, accountId } = proof
     assertTrustedCredentialTransport(url)
-    const accountChanged = (): ConnectionProbeError => new ConnectionProbeError(null, '账号已变化，请重新连接。')
+    const accountChanged = (): ConnectionProbeError => new ConnectionProbeError(null, tMain('remProbe.accountChanged'))
     if (readAccountCredential(url).credential?.user.id !== accountId) throw accountChanged()
     const headers = engineHeaders(instanceToken)
     try {
@@ -148,8 +149,8 @@ export async function recoverCommittedAccount(proof: RemoteConnectionProof, sign
       const status = error instanceof Error && 'status' in error ? error.status : undefined
       if (status === 401 && error instanceof Error && classifyEngineProbeAuthFailure(error.message) === 'instance-token') throw new ConnectionProbeError('instance-token', instanceRequired)
       if (status === 401) return proof
-      if (typeof status === 'number') throw httpError('账号续期', status)
-      if (error instanceof TypeError || error instanceof Error && error.name === 'TimeoutError') throw new ConnectionProbeError(null, '无法连接账号服务，暂时无法续期登录。', true)
+      if (typeof status === 'number') throw httpError(tMain('remProbe.refreshLabel'), status)
+      if (error instanceof TypeError || error instanceof Error && error.name === 'TimeoutError') throw new ConnectionProbeError(null, tMain('remProbe.accountServiceUnreachable'), true)
       throw error
     }
   })

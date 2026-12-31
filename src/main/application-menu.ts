@@ -1,3 +1,4 @@
+import { tMain } from './i18n'
 import { app, shell, type IpcMainInvokeEvent } from 'electron'
 import { buildApplicationDiagnostics, type ApplicationDiagnostics } from '../shared/application-diagnostics'
 import { getGraphicsSnapshot } from './graphics'
@@ -22,12 +23,12 @@ export function registerApplicationIpc(
   channels: { quit: string; diagnostics: string; openDiagnostics: string; openHelp: string },
   actions: ApplicationMenuActions
 ): void {
-  handle(channels.quit, (event) => { assertTrustedRenderer(event, '退出应用'); actions.quit() })
-  handle(channels.diagnostics, (event) => { assertTrustedRenderer(event, '应用诊断'); return applicationDiagnostics() })
-  handle(channels.openDiagnostics, async (event) => { assertTrustedRenderer(event, '日志目录'); return (await shell.openPath(app.getPath('logs'))) === '' })
+  handle(channels.quit, (event) => { assertTrustedRenderer(event, tMain('appMenu.quitOp')); actions.quit() })
+  handle(channels.diagnostics, (event) => { assertTrustedRenderer(event, tMain('appMenu.diagOp')); return applicationDiagnostics() })
+  handle(channels.openDiagnostics, async (event) => { assertTrustedRenderer(event, tMain('appMenu.logsOp')); return (await shell.openPath(app.getPath('logs'))) === '' })
   handle(channels.openHelp, async (event, kind: unknown): Promise<boolean> => {
-    assertTrustedRenderer(event, '应用帮助')
-    if (kind !== undefined && kind !== 'docs') throw new Error('不支持的帮助文档。')
+    assertTrustedRenderer(event, tMain('appMenu.helpOp'))
+    if (kind !== undefined && kind !== 'docs') throw new Error(tMain('appMenu.unsupportedHelp'))
     try {
       const url = await documentationServer.start()
       // This static site has no engine or account dependency. Only the main
@@ -36,8 +37,8 @@ export function registerApplicationIpc(
       return true
     } catch (error) {
       console.error('[docs] failed to open documentation:', error)
-      if (error instanceof Error && error.message === 'Aether 文档尚未打包，无法打开。') throw error
-      throw new Error('无法在本机启动文档服务或在系统浏览器中打开 Aether 文档。')
+      if (error instanceof Error && error.message === tMain('docs.notPackaged')) throw error
+      throw new Error(tMain('appMenu.docsStartFailed'))
     }
   })
 }

@@ -1,3 +1,4 @@
+import { tMain } from '../i18n'
 import type { BrowserWindow, Session, WebContents } from 'electron'
 import { randomUUID } from 'node:crypto'
 
@@ -160,16 +161,16 @@ export class BrowserWebviewGate {
     }
 
     const onAbort = (): void => {
-      admission.reject(new Error('浏览器标签已关闭'))
+      admission.reject(new Error(tMain('browserSvc.tabClosed')))
     }
 
     if (signal?.aborted) {
-      admission.reject(new Error('浏览器标签已关闭'))
+      admission.reject(new Error(tMain('browserSvc.tabClosed')))
     } else {
       signal?.addEventListener('abort', onAbort, { once: true })
       this.allowedByToken.set(token, admission)
       timer = setTimeout(() => {
-        admission.reject(new Error('内置浏览器视图挂载超时，请重试打开网页'))
+        admission.reject(new Error(tMain('webviewGate.mountTimeout')))
       }, timeoutMs)
     }
 
@@ -177,7 +178,7 @@ export class BrowserWebviewGate {
       token,
       promise,
       cancel: (reason?: string) => {
-        admission.reject(new Error(reason || '浏览器标签已关闭'))
+        admission.reject(new Error(reason || tMain('browserSvc.tabClosed')))
       }
     }
   }
@@ -188,7 +189,7 @@ export class BrowserWebviewGate {
       ...this.pendingByBootstrapUrl.values()
     ])
     for (const admission of pending) {
-      admission.reject(new Error('浏览器服务已关闭'))
+      admission.reject(new Error(tMain('browserSvc.disposed')))
     }
     this.allowedByToken.clear()
     this.pendingByBootstrapUrl.clear()

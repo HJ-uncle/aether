@@ -5,6 +5,7 @@
  * 会话的创建/切换/销毁由渲染层 store 决策，这里只做路由。
  * 窗口退出时统一回收（见 main/index.ts 的 before-quit）。
  */
+import { tMain } from '../i18n'
 import type { IPty } from 'node-pty'
 import { createRequire } from 'node:module'
 import { homedir, platform, release } from 'node:os'
@@ -194,7 +195,7 @@ export function createTerminal(
 
 export function writeTerminal(id: string, data: string): void {
   const session = terminals.get(id)
-  if (session?.lifecycle.stopped) throw new Error('终端正在关闭或已经退出')
+  if (session?.lifecycle.stopped) throw new Error(tMain('pty.stopped'))
   session?.pty.write(data)
 }
 
@@ -202,7 +203,7 @@ export function resizeTerminal(id: string, cols: number, rows: number): void {
   // 尺寸过小（如隐藏后再显示的瞬间）不转发，ConPTY 有最小尺寸限制
   if (cols <= 0 || rows <= 0) return
   const session = terminals.get(id)
-  if (session?.lifecycle.stopped) throw new Error('终端正在关闭或已经退出')
+  if (session?.lifecycle.stopped) throw new Error(tMain('pty.stopped'))
   session?.pty.resize(cols, rows)
 }
 
@@ -222,5 +223,5 @@ export async function disposeAllTerminals(): Promise<void> {
   if (terminals.size === 0) return
   const results = await Promise.allSettled([...terminals.keys()].map(disposeTerminal))
   const failures = results.filter((result): result is PromiseRejectedResult => result.status === 'rejected')
-  if (failures.length) throw new AggregateError(failures.map(result => result.reason), '本地终端清理失败')
+  if (failures.length) throw new AggregateError(failures.map(result => result.reason), tMain('pty.cleanupFailed'))
 }

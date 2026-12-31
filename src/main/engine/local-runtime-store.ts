@@ -1,3 +1,4 @@
+import { tMain } from '../i18n'
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { dirname, join, resolve, relative, sep, isAbsolute } from 'node:path'
@@ -47,12 +48,12 @@ function readInfo(file: string): EngineRuntimeInfo | null {
 
 /** Remove an inactive imported runtime without touching the active pointer. */
 export function removeLocalRuntime(userData: string, id: string): void {
-  if (!validId(id)) throw new Error('无效的本地引擎标识')
-  if (getActiveRuntimeId(userData) === id) throw new Error('当前使用的本地引擎不能删除，请先切换到默认引擎')
+  if (!validId(id)) throw new Error(tMain('rtStore.invalidId'))
+  if (getActiveRuntimeId(userData) === id) throw new Error(tMain('rtStore.cannotDeleteActive'))
   const root = getLocalRuntimeRoot(userData, id)
-  if (!existsSync(root)) throw new Error('本地引擎不存在或已删除')
+  if (!existsSync(root)) throw new Error(tMain('rtStore.notFound'))
   const info = lstatSync(root)
-  if (!info.isDirectory() || info.isSymbolicLink()) throw new Error('本地引擎目录无效')
+  if (!info.isDirectory() || info.isSymbolicLink()) throw new Error(tMain('rtStore.invalidDir'))
   rmSync(root, { recursive: true, force: true })
 }
 
@@ -93,7 +94,7 @@ export function setActiveRuntimeId(userData: string, id: string | null): void {
   mkdirSync(root, { recursive: true })
   if (id !== null) {
     if (!validId(id) || !listLocalRuntimes(userData).some((runtime) => runtime.id === id)) {
-      throw new Error('本地引擎不存在或已损坏')
+      throw new Error(tMain('rtStore.missingOrCorrupt'))
     }
   }
   const temporary = join(root, `.${POINTER_FILE}.${randomUUID()}.tmp`)
@@ -108,12 +109,12 @@ export function setActiveRuntimeId(userData: string, id: string | null): void {
 }
 
 export function getLocalRuntimeRoot(userData: string, id: string): string {
-  if (!validId(id)) throw new Error('无效的本地引擎标识')
+  if (!validId(id)) throw new Error(tMain('rtStore.invalidId'))
   const root = runtimesRoot(userData)
   const child = resolve(root, id)
   const suffix = relative(root, child)
   if (!suffix || suffix === '..' || suffix.startsWith(`..${sep}`) || isAbsolute(suffix)) {
-    throw new Error('本地引擎路径越界')
+    throw new Error(tMain('rtStore.outOfBounds'))
   }
   return child
 }

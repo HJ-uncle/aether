@@ -1,3 +1,4 @@
+import { tMain } from '../i18n'
 import { localToolchainEnvironment } from '../local-toolchains'
 import { findWindowsGit } from './windows-git'
 import { gitAskpassEnv } from './git-askpass'
@@ -25,7 +26,7 @@ export function resolveGitExecutable(): string {
   if (cached) return cached
   const env = gitProcessEnvironment()
   const file = findWindowsGit(env[Object.keys(env).find(key => key.toUpperCase() === 'PATH') ?? 'PATH'] ?? '')
-  if (!file) throw new Error('未找到 Git。请将 Git 加入 PATH，或使用自带 Git 的 Windows x64 完整安装包。')
+  if (!file) throw new Error(tMain('gitRes.notFound'))
   cached = file
   return file
 }
