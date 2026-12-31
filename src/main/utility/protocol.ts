@@ -1,3 +1,4 @@
+import type { SupportedLocale } from '../../shared/i18n'
 import type {
   EngineSnapshot,
   FilesExclude,
@@ -188,6 +189,11 @@ export interface UtilityCanvasWriteMessage {
   payload: string
 }
 
+export interface UtilitySetLocaleMessage {
+  type: 'set-locale'
+  locale: SupportedLocale
+}
+
 export interface UtilityShutdownMessage {
   type: 'shutdown'
 }
@@ -214,6 +220,7 @@ export type MainToUtilityMessage =
   | UtilityNextStepCacheDeleteSessionMessage
   | UtilityGitExecMessage
   | UtilityCanvasWriteMessage
+  | UtilitySetLocaleMessage
   | UtilityShutdownMessage
 
 export interface UtilityReadyMessage {

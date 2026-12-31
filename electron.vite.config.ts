@@ -6,13 +6,53 @@ import { createHash } from 'node:crypto'
 import { buildSync } from 'esbuild'
 import { pptxPreviewPatch } from './scripts/pptx-preview-transform'
 
+function assertNoElectronInWorkerBundle(
+  bundleName: string,
+  metafile: import('esbuild').Metafile | undefined,
+  text: string
+): void {
+  const electronImport = Object.values(metafile?.outputs ?? {})
+    .flatMap((out) => out.imports)
+    .find((imp) => imp.path === 'electron' || imp.path.startsWith('electron/'))
+  if (electronImport) {
+    throw new Error(`${bundleName} must not import "${electronImport.path}"`)
+  }
+  const electronInput = Object.keys(metafile?.inputs ?? {}).find((inputPath) =>
+    /(?:^|\/)node_modules\/electron(?:\/|$)/.test(inputPath.replace(/\\/g, '/'))
+  )
+  if (electronInput) {
+    throw new Error(`${bundleName} must not bundle "${electronInput}"`)
+  }
+  if (
+    /require\((['"])electron(?:\/[^'"]*)?\1\)/.test(text) ||
+    /node_modules[\\/]electron[\\/]index\.js/.test(text)
+  ) {
+    throw new Error(`${bundleName} must not require or inline "electron"`)
+  }
+}
+
 /** A single self-contained worker asset avoids unpinned shared chunk imports.
  * The runtime descriptor is compiled into main, rather than trusted from a
  * writable sidecar manifest at startup. */
 function queueWorkerBundle() {
-  const built = buildSync({ entryPoints: [resolve('src/main/next-turn-queue-sqlite-worker-entry.ts')], bundle: true, write: false,
-    platform: 'node', format: 'cjs', target: 'node22', sourcemap: false, outfile: 'queue-storage-worker.cjs' })
+  const built = buildSync({
+    entryPoints: [resolve('src/main/next-turn-queue-sqlite-worker-entry.ts')],
+    bundle: true,
+    write: false,
+    metafile: true,
+    platform: 'node',
+    format: 'cjs',
+    target: 'node22',
+    external: ['electron', 'electron/*'],
+    sourcemap: false,
+    outfile: 'queue-storage-worker.cjs'
+  })
   const source = built.outputFiles[0].contents
+  assertNoElectronInWorkerBundle(
+    'Queue storage worker bundle',
+    built.metafile,
+    Buffer.from(source).toString('utf8')
+  )
   const sha256 = createHash('sha256').update(source).digest('hex')
   const virtualId = '\0virtual:aether-queue-worker'
   return { name: 'aether-queue-worker-bundle',
@@ -41,20 +81,16 @@ function backgroundUtilityBundle() {
       platform: 'node',
       format: 'cjs',
       target: 'node22',
+      external: ['electron', 'electron/*'],
       sourcemap: false,
       outfile: 'background-utility.cjs'
     })
-    const electronImport = Object.values(built.metafile?.outputs ?? {})
-      .flatMap((out) => out.imports)
-      .find((imp) => imp.path === 'electron' || imp.path.startsWith('electron/'))
-    if (electronImport) {
-      throw new Error(`Background utility bundle must not import "${electronImport.path}"`)
-    }
     const source = built.outputFiles[0].contents
-    const text = Buffer.from(source).toString('utf8')
-    if (/require\((['"])electron(?:\/[^'"]*)?\1\)/.test(text)) {
-      throw new Error('Background utility bundle must not require "electron"')
-    }
+    assertNoElectronInWorkerBundle(
+      'Background utility bundle',
+      built.metafile,
+      Buffer.from(source).toString('utf8')
+    )
     const sha256 = createHash('sha256').update(source).digest('hex')
     cached = { source, sha256 }
     return cached

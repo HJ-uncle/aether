@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import http, { type Server } from 'node:http'
 import { dirname, join, resolve } from 'node:path'
 import { MessageChannel as NodeMessageChannel } from 'node:worker_threads'
+import { buildSync } from 'esbuild'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('electron', () => ({
@@ -15,6 +16,8 @@ vi.mock('electron', () => ({
 }))
 
 import { IPC, type StreamEvent } from '../../shared/ipc'
+import { registerMainLocaleResolver } from '../i18n-catalog'
+import { getResolvedMainLocale } from '../i18n'
 import * as nativeDiagnostics from '../native-diagnostics'
 import { EngineStreamBridge } from '../utility/engine-stream-bridge'
 import { SubagentAggregator } from '../utility/subagent-aggregator'
@@ -1148,5 +1151,105 @@ describe('BackgroundUtilitySupervisor: security, crash backoff, port rebind & fa
         })
       ])
     )
+  })
+
+  it('bundles background-utility with zero electron imports and keeps settings-store decoupled from i18n', () => {
+    const built = buildSync({
+      entryPoints: [resolve('src/main/utility/background-utility.ts')],
+      bundle: true,
+      write: false,
+      metafile: true,
+      platform: 'node',
+      format: 'cjs',
+      target: 'node22',
+      external: ['electron', 'electron/*'],
+      sourcemap: false,
+      outfile: 'background-utility.cjs'
+    })
+    const electronImports = Object.values(built.metafile?.outputs ?? {})
+      .flatMap((out) => out.imports)
+      .filter((imp) => imp.path === 'electron' || imp.path.startsWith('electron/'))
+    expect(electronImports).toEqual([])
+    const electronInputs = Object.keys(built.metafile?.inputs ?? {}).filter((inputPath) =>
+      /(?:^|\/)node_modules\/electron(?:\/|$)/.test(inputPath.replace(/\\/g, '/'))
+    )
+    expect(electronInputs).toEqual([])
+    const text = Buffer.from(built.outputFiles[0].contents).toString('utf8')
+    expect(text).not.toMatch(/require\((['"])electron(?:\/[^'"]*)?\1\)/)
+    expect(text).not.toMatch(/node_modules[\\/]electron[\\/]index\.js/)
+
+    // settings-store must not import ./i18n (which imports settings-store) to avoid circular init.
+    const settingsSource = readFileSync(resolve('src/main/settings-store.ts'), 'utf8')
+    expect(settingsSource).not.toMatch(/from\s+['"]\.\/i18n['"]/)
+  })
+
+  it('syncs locale from supervisor to utility runtime and updates localized validation messages', async () => {
+    registerMainLocaleResolver(null)
+    cleanupFns.push(() => registerMainLocaleResolver(getResolvedMainLocale))
+
+    const parentPort = new FakeParentPort()
+    const runtime = attachBackgroundUtilityRuntime(parentPort)
+    cleanupFns.push(() => runtime.dispose())
+
+    parentPort.sendFromMain({ type: 'set-locale', locale: 'en-US' })
+    parentPort.sendFromMain({
+      type: 'canvas-write',
+      requestId: 'cw-en',
+      directory: resolve('.e2e-tmp'),
+      key: 'invalid-en',
+      payload: '[]'
+    })
+    const enResult = await parentPort.waitForMainMessage(
+      'canvas-write-result',
+      (msg) => msg.requestId === 'cw-en'
+    )
+    expect(enResult.ok).toBe(false)
+    expect(enResult.validationError).toBe(true)
+    expect(enResult.error).toMatch(/invalid/i)
+
+    parentPort.sendFromMain({ type: 'set-locale', locale: 'zh-CN' })
+    parentPort.sendFromMain({
+      type: 'canvas-write',
+      requestId: 'cw-zh',
+      directory: resolve('.e2e-tmp'),
+      key: 'invalid-zh',
+      payload: '[]'
+    })
+    const zhResult = await parentPort.waitForMainMessage(
+      'canvas-write-result',
+      (msg) => msg.requestId === 'cw-zh'
+    )
+    expect(zhResult.ok).toBe(false)
+    expect(zhResult.validationError).toBe(true)
+    expect(zhResult.error).toContain('画布')
+
+    const dir = utilityFixture('locale')
+    const scriptPath = join(dir, 'background-utility.cjs')
+    const content = 'module.exports = {}\n'
+    writeFileSync(scriptPath, content, 'utf8')
+    const validSha = createHash('sha256').update(content).digest('hex')
+    const children: FakeUtilityChild[] = []
+    const supervisor = new BackgroundUtilitySupervisor({
+      descriptor: {
+        relativePath: 'background-utility.cjs',
+        sha256: validSha
+      },
+      baseDir: dir,
+      isPackaged: () => false,
+      fork: () => {
+        const next = new FakeUtilityChild()
+        children.push(next)
+        return next
+      },
+      baseRestartDelayMs: 60_000,
+      logger: { warn: vi.fn(), error: vi.fn() }
+    })
+    cleanupFns.push(() => supervisor.dispose())
+
+    supervisor.configureLocale('en-US')
+    expect(supervisor.ensureStarted()).toBe(children[0])
+    expect(children[0].posted.some((item) => item.message.type === 'set-locale' && item.message.locale === 'en-US')).toBe(true)
+    supervisor.configureLocale('zh-CN')
+    expect(children[0].posted.some((item) => item.message.type === 'set-locale' && item.message.locale === 'zh-CN')).toBe(true)
   })
 })

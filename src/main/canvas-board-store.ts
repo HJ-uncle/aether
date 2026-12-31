@@ -1,4 +1,4 @@
-import { tMain } from './i18n'
+import { translateMain as tMain } from './i18n-catalog'
 import { createHash } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'

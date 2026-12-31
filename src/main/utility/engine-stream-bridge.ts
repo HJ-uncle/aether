@@ -1,4 +1,4 @@
-import { tMain } from '../i18n'
+import { translateMain as tMain } from '../i18n-catalog'
 import type { StreamEvent } from '../../shared/ipc'
 import { isExplicitRequestRejection } from '../../shared/stream-event'
 import { parseSseBlock } from '../engine/sse'

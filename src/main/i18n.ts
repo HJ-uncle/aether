@@ -9,24 +9,18 @@
 import { app } from 'electron'
 import {
   resolveLocale,
-  translateFromCatalogs,
-  type LocaleCatalogMap,
   type LocaleSnapshot,
   type SupportedLocale,
   type TranslationParams
 } from '../shared/i18n'
-import zhCNMain from '../shared/i18n/messages/zh-CN/main.json'
-import zhTWMain from '../shared/i18n/messages/zh-TW/main.json'
-import enUSMain from '../shared/i18n/messages/en-US/main.json'
+import {
+  registerMainLocaleResolver,
+  translateMain,
+  type MainMessageKey
+} from './i18n-catalog'
 import { getSettings } from './settings-store'
 
-export type MainMessageKey = keyof typeof zhCNMain & string
-
-const MAIN_CATALOGS: LocaleCatalogMap<typeof zhCNMain> = {
-  'zh-CN': zhCNMain,
-  'zh-TW': zhTWMain,
-  'en-US': enUSMain
-}
+export type { MainMessageKey }
 
 const listeners = new Set<(snapshot: LocaleSnapshot) => void>()
 let lastPublishedKey = ''
@@ -67,8 +61,10 @@ export function getResolvedMainLocale(): SupportedLocale {
 }
 
 export function tMain(key: MainMessageKey, params?: TranslationParams): string {
-  return translateFromCatalogs(MAIN_CATALOGS, getResolvedMainLocale(), key, params)
+  return translateMain(key, params, getResolvedMainLocale())
 }
+
+registerMainLocaleResolver(getResolvedMainLocale)
 
 export function onLocaleChanged(listener: (snapshot: LocaleSnapshot) => void): () => void {
   listeners.add(listener)

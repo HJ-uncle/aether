@@ -1,4 +1,5 @@
 import { tMain } from '../i18n'
+import type { SupportedLocale } from '../../shared/i18n'
 import { createHash } from 'node:crypto'
 import { lstatSync, readFileSync } from 'node:fs'
 import { join, sep } from 'node:path'
@@ -184,6 +185,7 @@ export class BackgroundUtilitySupervisor {
 
   private kvBaseDir: string | null = null
   private nextStepCachePath: string | null = null
+  private locale: SupportedLocale | null = null
   private kvRequestSeq = 0
   private readonly pendingKvGetAll = new Map<
     string,
@@ -239,6 +241,17 @@ export class BackgroundUtilitySupervisor {
     if (this.child) {
       try {
         this.child.postMessage({ type: 'kv-init', baseDir: trimmed })
+      } catch {
+        // Re-sent on next restart.
+      }
+    }
+  }
+
+  configureLocale(locale: SupportedLocale): void {
+    this.locale = locale
+    if (this.child) {
+      try {
+        this.child.postMessage({ type: 'set-locale', locale })
       } catch {
         // Re-sent on next restart.
       }
@@ -518,6 +531,13 @@ export class BackgroundUtilitySupervisor {
         spawned.postMessage({ type: 'next-step-cache-init', dbPath: this.nextStepCachePath })
       } catch {
         // Non-fatal; next restart or configureNextStepCachePath will retry.
+      }
+    }
+    if (this.locale) {
+      try {
+        spawned.postMessage({ type: 'set-locale', locale: this.locale })
+      } catch {
+        // Non-fatal; next restart or configureLocale will retry.
       }
     }
 

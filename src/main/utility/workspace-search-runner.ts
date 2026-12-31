@@ -3,7 +3,7 @@
  * Shared between the background utilityProcess and the main-process fallback path
  * in `src/main/search/search-service.ts`.
  */
-import { tMain } from '../i18n'
+import { translateMain as tMain } from '../i18n-catalog'
 import { execFile, spawn } from 'node:child_process'
 import { realpathSync } from 'node:fs'
 import { readdir, readFile } from 'node:fs/promises'

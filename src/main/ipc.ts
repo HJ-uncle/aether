@@ -191,7 +191,10 @@ export function registerIpcHandlers(quitApplication: () => void): void {
   }, { quit: quitApplication })
   registerSessionNextTurnQueue()
   onGraphicsChanged(snapshot => broadcast(IPC.event.graphicsChanged, snapshot))
-  onLocaleChanged(snapshot => broadcast(IPC.event.localeChanged, snapshot))
+  onLocaleChanged(snapshot => {
+    backgroundUtilitySupervisor.configureLocale(snapshot.resolved)
+    broadcast(IPC.event.localeChanged, snapshot)
+  })
   handleTrusted(IPC.invoke.graphicsGetSnapshot, tMain('ipc.op.graphicsGetSnapshot'), () => getGraphicsSnapshot())
   handleTrusted(IPC.invoke.graphicsResetRecovery, tMain('ipc.op.graphicsResetRecovery'), () => resetGraphicsRecovery())
   handleTrusted(IPC.invoke.localeGetSnapshot, tMain('ipc.op.localeGetSnapshot'), () => getLocaleSnapshot())
@@ -972,6 +975,7 @@ export function registerIpcHandlers(quitApplication: () => void): void {
     }
   )
 
+  backgroundUtilitySupervisor.configureLocale(getLocaleSnapshot().resolved)
   backgroundUtilitySupervisor.configureKvDir(join(app.getPath('userData'), 'utility-kv'))
   backgroundUtilitySupervisor.configureNextStepCachePath(
     join(app.getPath('userData'), 'next-step-recommendations.db')
