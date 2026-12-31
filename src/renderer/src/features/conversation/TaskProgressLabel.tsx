@@ -39,9 +39,9 @@ export function TaskProgressLabel({ state, plan, stage, open, steps, collaborati
   const completed = state === 'completed'
   const waiting = state === 'waiting'
   const running = state === 'running'
-  // When expanded, let the active item inside the plan or records own the spinner
-  // so the outer row stays calm instead of duplicating motion and text.
-  const quietExpandedRunning = running && open && (Boolean(plan) || Boolean(innerActivity))
+  // Expanded records already show the live status; keep the outer row for controls.
+  const showInnerStatus = running && open && innerActivity
+  const quietExpandedRunning = showInnerStatus || (running && open && Boolean(plan))
   const urgentStage = stage?.phase === 'retrying' || stage?.phase === 'stopping' || stage?.phase === 'compacting' || stage?.phase === 'waiting_children'
   const label = running
     ? quietExpandedRunning && plan && !urgentStage ? translate('conversation.core.todo.progress') : runningLabel(stage, current)
@@ -54,7 +54,7 @@ export function TaskProgressLabel({ state, plan, stage, open, steps, collaborati
     : open && !plan && steps > 0 ? translate('conversation.core.message.stepsCount', { count: steps }) : undefined
   return <>
     {(running || waiting || completed) && !quietExpandedRunning && <StatusIcon status={running ? 'in_progress' : waiting ? 'waiting' : 'done'} />}
-    <span className="work-plan__headline" aria-live={running || waiting ? 'polite' : undefined} title={label}>{label}</span>
+    {!showInnerStatus && <span className="work-plan__headline" aria-live={running || waiting ? 'polite' : undefined} title={label}>{label}</span>}
     {(running || waiting) && <small>{translate(open ? 'conversation.core.todo.hideDetails' : 'conversation.core.todo.viewProgress')}</small>}
     {detail && <small>{detail}</small>}
     {open && !plan && collaboration && <small className="work-plan__collaboration">{collaboration}</small>}

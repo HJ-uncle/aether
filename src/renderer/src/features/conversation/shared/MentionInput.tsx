@@ -495,6 +495,8 @@ export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
 
     useEffect(() => {
       editHistoryRef.current.reset()
+      // A missed compositionend must not keep this editor locked after switching sessions.
+      composingRef.current = false
     }, [draftScope])
 
     const clearSelectionRects = useCallback((): void => {
@@ -1655,6 +1657,13 @@ export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
           if (caretPinRef.current) unwrapCaretPin('keep')
           const input = event.nativeEvent as InputEvent
           const inputType = input.inputType
+          // Chromium can stop reporting composition without ever firing compositionend
+          // (focus loss mid-composition, alt-tab, IME restart). A later non-composing
+          // input proves the composition is over; finalize it instead of dropping the edit.
+          if (composingRef.current && !input.isComposing) {
+            composingRef.current = false
+            refreshAttachmentChips()
+          }
           if (inputType === 'historyUndo' || inputType === 'historyRedo') {
             const accepted = acceptedDraftRef.current
             if (disabled || !restoreHistory(inputType === 'historyRedo', accepted)) restoreDraft(accepted.text, accepted.mentions, false)
@@ -2017,6 +2026,14 @@ export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
         onBlur={(event) => {
           unwrapCaretPin('keep')
           clearSelectedChips()
+          // Leaving the editor ends any composition. Without this a lost compositionend
+          // keeps the visible text out of the draft, so Send stays disabled and switching
+          // sessions discards what the user still sees.
+          if (composingRef.current) {
+            composingRef.current = false
+            refreshAttachmentChips()
+            emitChange()
+          }
           if (!(event.relatedTarget instanceof Element && event.relatedTarget.closest('.completion-popover'))) closeCompletion()
         }}
         suppressContentEditableWarning

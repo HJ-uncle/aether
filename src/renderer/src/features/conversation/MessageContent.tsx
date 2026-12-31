@@ -699,7 +699,7 @@ export const MessageContent = memo(function MessageContent({
     >
       {taskState ? <TaskProgressLabel state={taskState} open={processOpen} stage={stage} plan={plan}
         steps={stepCount} collaboration={collaboration} showPlanSummary={taskCompleted}
-        innerActivity={hasRunningProcessIndicator} />
+        innerActivity={hasRunningProcessIndicator && !hasActiveImageBatch} />
         : turnFileChanges.totalFiles > 0 && stepCount > 0 ? (
           <span className="work-message__process-stat">{t('conversation.core.message.totalSteps', { count: stepCount })}</span>
         ) : <>

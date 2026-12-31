@@ -378,7 +378,6 @@
 .work-message[data-task-plan] .work-message__process-toggle small,
 .work-plan__raw-summary .work-plan__collaboration { font-size: 12px; line-height: 20px; }
 .work-message[data-task-plan] .work-message__process-toggle small + .work-message__process-chevron { margin-inline-start: -3px; }
-.work-message[data-task-plan] .work-message__process-toggle[aria-expanded='true'] .work-message__process-chevron { transform: translateY(-0.5px) rotate(90deg); }
 @media (prefers-reduced-motion: no-preference) {
   [data-task-state='running'] .work-plan__active { animation: plan-working 1.8s linear infinite; }
 }
