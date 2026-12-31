@@ -8,6 +8,8 @@ import {
   parseChatExtraParams,
   newModelOverrides
 } from '../engine/model-form'
+import { imageQualityPresetValues, mediaQualityPresets } from '../../features/models/MediaPresetInput'
+import { applyLanguagePreference, ensureNamespaceLoaded } from '../i18n'
 import type { EngineModel } from '../engine/models'
 
 function stubModel(overrides: Partial<EngineModel> = {}): EngineModel {
@@ -251,5 +253,37 @@ describe('buildGatewayModelUpdate exposes model-level parameters without touchin
       displayName: 'Astra',
       capabilityOverrides: { contextWindow: 256_000 }
     })
+  })
+
+  test('separates dall-e-3 quality presets from modern image models and honors declared presets', async () => {
+    expect(imageQualityPresetValues('dall-e-3')).toEqual(['standard', 'hd'])
+    expect(imageQualityPresetValues('DALL-E-3')).toEqual(['standard', 'hd'])
+    expect(imageQualityPresetValues('dall-e-2')).toEqual([])
+    expect(imageQualityPresetValues('gpt-image-2.6-sunburst')).toEqual(['auto', 'low', 'medium', 'high'])
+    expect(imageQualityPresetValues('gpt-image-1')).toEqual(['auto', 'low', 'medium', 'high'])
+    expect(imageQualityPresetValues('')).toEqual(['auto', 'low', 'medium', 'high'])
+    expect(imageQualityPresetValues('custom-img', ['draft', 'ultra'])).toEqual(['draft', 'ultra'])
+
+    await applyLanguagePreference('zh-CN')
+    await ensureNamespaceLoaded('models', 'zh-CN')
+    expect(mediaQualityPresets(imageQualityPresetValues('gpt-image-2.6-sunburst'))).toEqual([
+      { value: 'auto', label: 'auto', note: '自动' },
+      { value: 'low', label: 'low', note: '低画质' },
+      { value: 'medium', label: 'medium', note: '中等画质' },
+      { value: 'high', label: 'high', note: '高画质（最高）' }
+    ])
+    expect(mediaQualityPresets(imageQualityPresetValues('dall-e-3'))).toEqual([
+      { value: 'standard', label: 'standard', note: '标准画质' },
+      { value: 'hd', label: 'hd', note: '高清（最高）' }
+    ])
+    await applyLanguagePreference('en-US')
+    await ensureNamespaceLoaded('models', 'en-US')
+    expect(mediaQualityPresets(imageQualityPresetValues('gpt-image-2.6-sunburst')).at(-1)).toEqual({
+      value: 'high', label: 'high', note: 'High (Best)'
+    })
+    expect(mediaQualityPresets(imageQualityPresetValues('dall-e-3')).at(-1)).toEqual({
+      value: 'hd', label: 'hd', note: 'HD (Best)'
+    })
+    await applyLanguagePreference('zh-CN')
   })
 })

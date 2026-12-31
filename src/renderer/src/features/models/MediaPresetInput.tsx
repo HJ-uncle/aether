@@ -38,6 +38,14 @@ const ASPECT_NOTE_KEYS: Record<string, string> = {
   '1:2': 'models.mediaPreset.aspect.1x2'
 }
 
+export function imageQualityPresetValues(modelId?: string, declared?: readonly string[]): readonly string[] {
+  if (declared?.length) return declared
+  const id = modelId?.trim() ?? ''
+  if (/^dall-e-2$/i.test(id)) return []
+  if (/^dall-e-3$/i.test(id)) return ['standard', 'hd']
+  return ['auto', 'low', 'medium', 'high']
+}
+
 export function mediaQualityPresets(values: readonly string[]): { value: string; label: string; note?: string }[] {
   return values.map(value => ({ value, label: value, note: QUALITY_NOTE_KEYS[value] ? t(QUALITY_NOTE_KEYS[value]) : undefined }))
 }

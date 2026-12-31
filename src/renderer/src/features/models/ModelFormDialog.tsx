@@ -48,7 +48,7 @@ import { Select } from '@renderer/ui/Select'
 import { Segmented, SettingsContent, SettingsGroup, Toggle } from '../settings/SettingsGroup'
 import { ContextWindowInput } from './ContextWindowInput'
 import { ModelCatalogRow } from './ModelCatalogRow'
-import { MediaPresetInput, mediaAspectPresets, mediaQualityPresets, mediaTextPresets } from './MediaPresetInput'
+import { imageQualityPresetValues, MediaPresetInput, mediaAspectPresets, mediaQualityPresets, mediaTextPresets } from './MediaPresetInput'
 import { modelConnectionError, modelConnectionFeedback, type ModelConnectionFeedback } from './model-connection-feedback'
 import './model-form.css'
 
@@ -1125,7 +1125,7 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
                   value={form.imageQuality}
                   placeholder={t('models.form.image.qualityPlaceholder')}
                   disabled={saving}
-                  presets={mediaQualityPresets(['low', 'medium', 'high', 'hd', 'standard'])}
+                  presets={mediaQualityPresets(imageQualityPresetValues(form.modelId))}
                   onChange={(imageQuality) => patch({ imageQuality })}
                   onSubmit={submitOnEnter}
                 />

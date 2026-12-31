@@ -5,7 +5,7 @@ import { mediaTurnFieldLimit, type MediaTurnDraft, type MediaTurnModels } from '
 import { mediaAspectPair, mediaPixelPair, readMediaResolutionDraft, sameMediaRatio } from '@shared/media-resolution'
 import { MEDIA_TURN_FIELDS, MEDIA_TURN_SLOTS, type MediaTurnField, type MediaTurnSlot } from '@shared/media-turn-overrides-contract'
 import { VIDEO_OPERATION_CONSTRAINTS, directMediaSlotOf, type AudioMediaConfig, type ImageMediaConfig, type VideoMediaConfig } from '@shared/model-kind'
-import { MediaPresetInput, mediaAspectPresets, mediaQualityPresets, mediaTextPresets } from '@renderer/features/models/MediaPresetInput'
+import { imageQualityPresetValues, MediaPresetInput, mediaAspectPresets, mediaQualityPresets, mediaTextPresets } from '@renderer/features/models/MediaPresetInput'
 import { Icon } from '@renderer/ui/icons'
 import { Popover } from '@renderer/ui/Popover'
 import { t as translate, useT, type CoreMessageKey } from '@renderer/core/i18n'
@@ -173,7 +173,7 @@ function modelFields(slot: MediaTurnSlot, model: EngineModel, aspect: string, im
     return { defaults: config ?? {}, presets: {
       aspectRatio: mediaAspectPresets([...new Set(['auto', ...(declared?.imageAspectRatios ?? declared?.aspectRatios ?? []), ...MEDIA_ASPECT_RATIOS])]),
       size: dimensionOptions(declared?.imageSizes ?? declared?.resolutions, aspect, aspect ? [] : ['auto']),
-      quality: mediaQualityPresets(declared?.imageQualities ?? ['auto', 'low', 'medium', 'high', 'hd', 'standard'])
+      quality: mediaQualityPresets(imageQualityPresetValues(model.modelId, declared?.imageQualities))
     } }
   }
   if (slot === 'video') {
