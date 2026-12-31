@@ -12,6 +12,7 @@ export function useRootFollowup(input: {
   source: number
   active: boolean
   ready: boolean
+  defaultDelivery?: 'current' | 'next'
 }): {
   busy: boolean
   error: string
@@ -29,7 +30,7 @@ export function useRootFollowup(input: {
   const [errorState, setErrorState] = useState<{ scope: string; message: string }>()
   const busyRef = useRef(false)
 
-  const delivery: RootFollowupDeliveryMode = choice?.scope === scope ? choice.value : 'current'
+  const delivery: RootFollowupDeliveryMode = choice?.scope === scope ? choice.value : (input.defaultDelivery ?? 'current')
   const drafting = input.active && delivery === 'draft'
   const error = errorState?.scope === scope ? errorState.message : ''
 

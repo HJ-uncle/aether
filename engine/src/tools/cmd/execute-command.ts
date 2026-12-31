@@ -460,7 +460,7 @@ export const cmdTool: Tool = {
     // the receipt cursor only advances past text actually returned to the model.
     let outputError: string | undefined
     const readResult = async (notice?: string, blockedCategory?: SandboxDenialCategory): Promise<CommandReceiptResult> => {
-      const blockedOverhead = blockedCategory ? JSON.stringify({ blockedCategory }).length : 0
+      const blockedOverhead = blockedCategory ? JSON.stringify({ blocked: true, blockedCategory }).length : 0
       const noticeCost = (notice ? JSON.stringify({ notice }).length - 1 : 0) + blockedOverhead
       let receipt: CommandReceiptResult | null = null
       try { receipt = await readCommandReceipt(scope, launched.jobId, { maxChars: Math.max(1, maxChars - noticeCost) }) }
@@ -476,7 +476,7 @@ export const cmdTool: Tool = {
         if (!fallback.receipt) throw new Error('Minimum command execution receipt budget violated')
         const annotated = {
           ...fallback.receipt,
-          ...(blockedCategory && fallback.receipt.sandbox ? { sandbox: { ...fallback.receipt.sandbox, blockedCategory } } : {}),
+          ...(blockedCategory && fallback.receipt.sandbox ? { sandbox: { ...fallback.receipt.sandbox, blocked: true, blockedCategory } } : {}),
           notice: fallbackNotice,
         }
         return { job: finished, receipt: annotated, output: JSON.stringify(annotated) }
@@ -484,7 +484,7 @@ export const cmdTool: Tool = {
       if (!notice && !blockedCategory) return receipt
       const annotated = {
         ...receipt.receipt,
-        ...(blockedCategory && receipt.receipt.sandbox ? { sandbox: { ...receipt.receipt.sandbox, blockedCategory } } : {}),
+        ...(blockedCategory && receipt.receipt.sandbox ? { sandbox: { ...receipt.receipt.sandbox, blocked: true, blockedCategory } } : {}),
         ...(notice ? { notice } : {}),
       }
       return { ...receipt, receipt: annotated, output: JSON.stringify(annotated) }
@@ -511,7 +511,7 @@ export const cmdTool: Tool = {
       }
     }
     let sandboxDenial: ReturnType<typeof classifySandboxDenial>
-    if ((finished.status === 'failed' || finished.status === 'timed_out') && finished.sandbox?.enforced) {
+    if ((finished.status === 'failed' || finished.status === 'timed_out' || finished.status === 'succeeded') && finished.sandbox?.enforced) {
       try {
         const tailPage = await commandJobs.output(scope, launched.jobId, { tail: true, maxChars: 8192 })
         const entries = tailPage?.entries ?? []
@@ -530,11 +530,16 @@ export const cmdTool: Tool = {
       sandboxDenial?.notice ?? '',
     ].filter(Boolean).join('\n') || undefined
     const receipt = await readResult(combinedNotice, sandboxDenial?.category)
-    return { success: !receipt.error && finished.status === 'succeeded', output: receipt.output,
-      error: receipt.error ?? (finished.status === 'succeeded' ? undefined : finished.error?.code),
+    const annotatedSandbox = finished.sandbox
+      ? { ...finished.sandbox, ...(sandboxDenial ? { blocked: true, blockedCategory: sandboxDenial.category } : {}) }
+      : undefined
+    const annotatedJob = annotatedSandbox ? { ...finished, sandbox: annotatedSandbox } : finished
+    const effectiveSuccess = !receipt.error && finished.status === 'succeeded' && !sandboxDenial
+    return { success: effectiveSuccess, output: receipt.output,
+      error: receipt.error ?? (sandboxDenial ? 'SANDBOX_DENIED' : (finished.status === 'succeeded' ? undefined : finished.error?.code)),
       changes: finished.changes,
-      metadata: { commandJob: finished, exitCode: finished.exitCode, signal: finished.signal,
-        ...(finished.sandbox ? { sandbox: { ...finished.sandbox, ...(sandboxDenial ? { blockedCategory: sandboxDenial.category } : {}) } } : {}),
+      metadata: { commandJob: annotatedJob, exitCode: finished.exitCode, signal: finished.signal,
+        ...(annotatedSandbox ? { sandbox: annotatedSandbox } : {}),
         outputTruncated: receipt.receipt?.truncated ?? true, ...(outputError ? { commandOutputError: outputError } : {}), ...(sourceChange ? { sourceChange } : {}) },
       durationMs: Date.now() - startedAt }
   },

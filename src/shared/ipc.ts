@@ -1045,17 +1045,28 @@ export interface EngineTodo {
   dueAt?: number
 }
 
+/** Transient progressive preview frame emitted during Responses image generation (never persisted). */
+export interface ImagePartialPreviewEvent {
+  runId?: string
+  frameIndex: number
+  partialIndex: number
+  phase: 'in_progress' | 'generating' | 'partial_image'
+  dataUrl?: string
+}
+
 /**
  * 引擎 SSE 的 data 帧负载（见引擎侧 sse-sink.ts）。
  * 同一帧只会出现其中一个字段，用可选字段而非联合类型以便透传未知帧。
  */
 export interface ChatSsePayload {
   finalResult?: import('./final-result').FinalResult
+  imagePartialPreview?: ImagePartialPreviewEvent
   publishedChild?: import('./published-child').PublishedChildReference
   userMessage?: unknown
   run?: import('./root-run').RootRun
   assistantMsgId?: string
   assistantSegment?: { runId: string; turnId: string; attemptId: string; messageId: string; createdAt: number }
+  turnItem?: import('./turn-item').TurnItemEvent
   subagentEvent?: import('./subagent').SubagentWireEvent
   content?: string
   thinking?: string

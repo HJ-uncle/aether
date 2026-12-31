@@ -12,11 +12,25 @@ import { imageMiniatures } from '@renderer/core/workbench/image-miniature'
 import { ImageViewerDialog } from '../conversation/shared/ImageViewerDialog'
 import { formatElapsedDuration } from '../conversation/shared/usage'
 import { DeliveryCaption, DeliveryGallery, DeliveryStage, DeliveryThumbnail } from './DeliveryGallery'
-import { ImageBatchFrameStage, imageFrameStateLabel, summarizeImageBatch } from './ImageBatchProgress'
+import { formatRatioLabel, ImageBatchFrameStage, imageFrameStateLabel, summarizeImageBatch } from './ImageBatchProgress'
 import { MAX_INLINE_ORIGINAL_BYTES, useFinalAssetUrl, useFinalResultAsset, useFinalResultThumbnail, useProgressiveOriginalUrl } from './useFinalResultAsset'
 
 type Size = { width: number; height: number }
 interface Props { result: FinalResult; item: FinalResultItem; active: boolean; deliveryItems?: FinalResultItem[] }
+
+/** Build concise display label and full tooltip for the actual image generation model. */
+export function formatGeneratedImageModelMeta(
+  imageModel?: FinalResult['imageModel']
+): { label: string; title: string } | undefined {
+  const modelId = imageModel?.modelId?.trim()
+  if (!modelId) return undefined
+  const displayName = imageModel?.displayName?.trim()
+  const hostModel = imageModel?.imageHostModel?.trim()
+  const label = displayName || modelId
+  const parts = [displayName && displayName !== modelId ? `${displayName} (${modelId})` : modelId]
+  if (hostModel) parts.push(`via ${hostModel}`)
+  return { label, title: parts.join(' · ') }
+}
 
 function useImageInView(target: RefObject<HTMLElement | null>, active: boolean, rootMargin = '0px'): boolean | undefined {
   const [visible, setVisible] = useState<boolean>()
@@ -237,6 +251,8 @@ function GeneratedImage({ result, item, active, deliveryItems, selectedIndex = 0
     aspectRatio: `${size.width} / ${size.height}`, minHeight: 0
   } : undefined
   const frameDuration = formatElapsedDuration(item.imageFrame?.durationMs)
+  const modelMeta = formatGeneratedImageModelMeta(result.imageModel)
+  const ratioLabel = size ? formatRatioLabel(size.width / size.height) : undefined
   const failure = error || (src && failed === src ? t('artifacts.image.thumbnailError') : '')
   const openOriginal = (): void => {
     if (!current) return
@@ -274,10 +290,11 @@ function GeneratedImage({ result, item, active, deliveryItems, selectedIndex = 0
       title: t('artifacts.image.locateInCanvasTitle'), onClick: () => canvas.pin(result, item, size)
     } : undefined}>
       <span>{t('artifacts.delivery.originalImageTag', { format })}</span>
-      {size ? <span>{size.width} × {size.height}</span> : null}
+      {size ? <span>{size.width} × {size.height}{ratioLabel ? ` · ${ratioLabel}` : ''}</span> : null}
       {position ? <span aria-label={positionParts?.length === 2 ? t('artifacts.image.imagePositionAria', { index: positionParts[0], total: positionParts[1] }) : position}>{position}</span> : null}
       <span title={t('artifacts.image.originalSizeTitle', { bytes: item.size.toLocaleString() })}>{formatSize(item.size)}</span>
       {frameDuration ? <span title={t('artifacts.image.durationTitle')}>{t('artifacts.image.durationLabel', { duration: frameDuration })}</span> : null}
+      {modelMeta ? <span className="work-generated-image__model" title={t('artifacts.image.modelMetaTitle', { model: modelMeta.title })}>{modelMeta.label}</span> : null}
     </DeliveryCaption>
     {expanded && active && current && canvas?.sessionId === result.sessionId ? <CanvasImageViewer board={canvas.board} sessionId={result.sessionId}
       initialRef={{ runId: result.runId, assetId: item.assetId }}

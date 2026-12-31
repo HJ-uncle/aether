@@ -6,7 +6,13 @@ import { VisualJournal } from './visual-receipt.js'
 import { explicit413, imagePrecision, ImageRetry } from './image-retry.js'
 import { adaptiveImages, stableImages } from '../utils/image-policy.js'
 import type { ImagePrecision } from '../utils/image-preparation.js'
-import { deliveredImageScope, deliverImageAfterTextInterruption, isInterruptedImageCloseout } from '../image-generation/interrupted-answer.js'
+import {
+  canFastCloseOnlyImageDeliverable,
+  deliveredImageScope,
+  deliverImageAfterTextInterruption,
+  deliverOnlyImageCloseout,
+  isInterruptedImageCloseout
+} from '../image-generation/interrupted-answer.js'
 import { checkImageCompletion, imageRequestHint, observeImageDispatch, requestedImages } from '../image-generation/image-task.js'
 import type { ImageDelegationDiagnostic } from '../../shared/image-delegation.js'
 import { appendRunHistory, runHistoryMessage } from './append-run-history.js'
@@ -65,7 +71,6 @@ import { imageDimensions, imageDocumentPage, imageFileVersion, imageToolFramePay
 import { captureFileEvidence, captureFileBatchEvidence, captureOfficeEvidence, captureScreenshotEvidence, clearedToolModelContent, isClearedToolMessage, TOOL_FILE_EVIDENCE_KEY, TOOL_FILE_BATCH_EVIDENCE_KEY, TOOL_OFFICE_EVIDENCE_KEY, TOOL_SCREENSHOT_EVIDENCE_KEY, CLEARED_TOOL_EVIDENCE_KEY, CLEARED_TOOL_RESULT } from '../utils/tool-evidence.js'
 import { buildRuntimeCapabilitiesContext, buildRuntimeCapabilitiesContextState, RUNTIME_CAPABILITIES_GUIDANCE } from '../runtime-capabilities.js'
 import { prepareCodegraphRequestContext } from '../codegraph-prompt.js'
-import { BUILTIN_DEVELOPER_AGENT_ID } from '../builtin-agents.js'
 import { attachTurnRuntimeContext, requestContextMessage } from '../llm-adapter/request-context.js'
 import { buildExecutionProtocol, buildDelegationRequestContext } from '../execution-protocol.js'
 import { isContextOverflowError, isRetryable } from '../llm-adapter/retry.js'
@@ -1786,7 +1791,6 @@ export class ReActStrategy implements LoopStrategy {
       let injectedExtras: Array<string | undefined> = []
       let requestContext: string | undefined
       let staticExtras = ''
-      const isCodeAgent = ctx.agentId === BUILTIN_DEVELOPER_AGENT_ID
       const executionPrompt = (finalizing = false) => {
         // Keep system execution guidance invariant across DeliveryCloseout,
         // ask_user caps, and deferred tool loads so the prompt prefix stays
@@ -1795,7 +1799,8 @@ export class ReActStrategy implements LoopStrategy {
           ? []
           : ctx.tools.hasModelToolLoader?.() === true ? ctx.tools.list() : toolList
         return buildExecutionProtocol({ list: () => behavioralTools }, ctx.toolProfile, {
-          isCodeAgent,
+          // Only default Aether Work root sessions inject WORK_COMMUNICATION_PRINCIPLES;
+          // built-in Aether Code, custom Agents, and subagents keep their own persona voice.
           isWorkAgent: !ctx.agentId && !ctx.parentSessionId,
         })
       }
@@ -2602,6 +2607,15 @@ export class ReActStrategy implements LoopStrategy {
 
       ctx.logger.debug({ iteration, messageCount: messages.length }, 'ReAct iteration')
 
+      // Turn -> Item presentation IDs: strictly SSE/local-metadata only, never sent to LLM adapters (preserves prompt cache prefix).
+      const stepTurnKey = ctx.turnId || 'turn'
+      const stepTextItemId = `${stepTurnKey}:w${windowNumber}:i${iteration}:text`
+      const stepReasoningItemId = `${stepTurnKey}:w${windowNumber}:i${iteration}:reasoning`
+      let stepTextItemStarted = false
+      let stepReasoningItemStarted = false
+      const emitTurnItem = (event: { itemId: string; kind: 'reasoning' | 'narration' | 'answer'; phase: 'started' | 'completed'; role?: 'process' | 'answer' }): string =>
+        `\x00__turn_item__${JSON.stringify({ ...event, ...(ctx.turnId ? { turnId: ctx.turnId } : {}) })}`
+
       let response: any = {
         content: '',
         reasoningContent: '',
@@ -2900,13 +2914,27 @@ export class ReActStrategy implements LoopStrategy {
             holdReport = false
             emittedOutput += response.content
             partialOutput = emittedOutput
+            if (!stepTextItemStarted) {
+              stepTextItemStarted = true
+              yield emitTurnItem({ itemId: stepTextItemId, kind: 'answer', phase: 'started' })
+            }
             yield response.content
             await ctx.runObserver?.onOutput?.(emittedOutput)
           } else if (chunk.content && !deferDependencyText && !holdReport) {
+            if (!stepTextItemStarted) {
+              stepTextItemStarted = true
+              yield emitTurnItem({ itemId: stepTextItemId, kind: 'answer', phase: 'started' })
+            }
             yield chunk.content
             await ctx.runObserver?.onOutput?.(emittedOutput)
           }
-          if (chunk.reasoningContent) yield `\x00__thinking__${chunk.reasoningContent}`
+          if (chunk.reasoningContent) {
+            if (!stepReasoningItemStarted) {
+              stepReasoningItemStarted = true
+              yield emitTurnItem({ itemId: stepReasoningItemId, kind: 'reasoning', phase: 'started', role: 'process' })
+            }
+            yield `\x00__thinking__${chunk.reasoningContent}`
+          }
           for (const frame of toolFrames) yield frame
         }
         if (ctx.signal?.aborted) throw Object.assign(new Error('Model request cancelled'), { name: 'AbortError' })
@@ -2915,6 +2943,10 @@ export class ReActStrategy implements LoopStrategy {
           heldTextReleased = true
           emittedOutput += response.content
           partialOutput = emittedOutput
+          if (!stepTextItemStarted) {
+            stepTextItemStarted = true
+            yield emitTurnItem({ itemId: stepTextItemId, kind: 'answer', phase: 'started' })
+          }
           yield response.content
           await ctx.runObserver?.onOutput?.(emittedOutput)
         }
@@ -3554,6 +3586,12 @@ export class ReActStrategy implements LoopStrategy {
         finalTextPrefix = ''
         deferredTextPrefix = ''
         const calls = response.toolCalls as ParsedToolCall[]
+        if (stepReasoningItemStarted) {
+          yield emitTurnItem({ itemId: stepReasoningItemId, kind: 'reasoning', phase: 'completed', role: 'process' })
+        }
+        if (stepTextItemStarted) {
+          yield emitTurnItem({ itemId: stepTextItemId, kind: 'narration', phase: 'completed', role: 'process' })
+        }
         lastUsedToolNames = new Set(calls.map(call => call.name))
         ctx.visual?.afterTools(lastUsedToolNames, response.content || '')
         const registered: RegisteredToolCall[] = []
@@ -3573,6 +3611,7 @@ export class ReActStrategy implements LoopStrategy {
             metadata: { rootRunId: ctx.rootRunId, turnId: ctx.turnId,
               ...(call.planStepId ? { planStepId: call.planStepId } : {}),
               ...(call._providerId !== undefined ? { providerToolCallId: call._providerId } : {}),
+              ...(index === 0 && response.content ? { turnItemId: stepTextItemId, turnItemKind: 'narration' } : {}),
               ...(index === 0 ? { usageEstimated, contextUsageEstimated: !promptUsageReported,
                 contextUsageProvisional: promptUsageReported && !receivedTerminalChunk, requestInputTokenEstimate, rawRequestInputTokenEstimate } : {}) },
           } as Message, ctx)
@@ -3691,6 +3730,53 @@ export class ReActStrategy implements LoopStrategy {
         // Reasoning recovery itself uses the normal loop constraints.
         if (toolProgress.hasCompletedProgress()) {
           outputReasoningRecovery = false
+        }
+
+        // Strict conservative fast closeout for pure single-step image-only turns:
+        // skips the redundant second LLM summary turn while closing durable history cleanly.
+        const pendingSteer = Boolean(ctx.sessionId && hasPendingSteer(ctx.sessionId, steerRunId))
+        if (
+          savedImage === 'only' &&
+          !pendingSteer &&
+          !failedToPersist &&
+          !batch.yieldedForUserInput &&
+          iteration === 0 &&
+          registered.length === 1 &&
+          !hasOtherWork &&
+          !ctx.parentSessionId
+        ) {
+          let hasOpenTodos = false
+          try {
+            const currentTodos = await todoStore.list(ctx.tenantId, ctx.sessionId)
+            hasOpenTodos = currentTodos.some(item => item.status === 'pending' || item.status === 'in_progress')
+          } catch {
+            hasOpenTodos = true
+          }
+          const userPromptText = typeof historyContent === 'string'
+            ? historyContent
+            : Array.isArray(historyContent)
+              ? historyContent.map(part => (part && typeof part === 'object' && 'text' in part && typeof part.text === 'string' ? part.text : '')).join('\n')
+              : ''
+          if (
+            canFastCloseOnlyImageDeliverable({
+              savedImage,
+              iteration,
+              registeredToolCount: registered.length,
+              hasOtherWork,
+              failedToPersist,
+              yieldedForUserInput: Boolean(batch.yieldedForUserInput),
+              hasPendingSteer: pendingSteer,
+              isSubagent: Boolean(ctx.parentSessionId),
+              hasOpenTodos,
+              userPrompt: userPromptText
+            })
+          ) {
+            const closedChunks = await deliverOnlyImageCloseout(ctx, imageCount, Boolean(emittedOutput.trim()))
+            if (closedChunks) {
+              for (const chunk of closedChunks) yield chunk
+              return
+            }
+          }
         }
         continue
       }
@@ -3828,10 +3914,16 @@ export class ReActStrategy implements LoopStrategy {
       }
 
       // ── 自动跨窗口续跑（仅限 max_steps / duration 软着陆，故障类软着陆绝不自动续跑）──
+      if (stepReasoningItemStarted) {
+        yield emitTurnItem({ itemId: stepReasoningItemId, kind: 'reasoning', phase: 'completed', role: 'process' })
+      }
       const canAutoContinueWindow = (finalizationReason === 'max_steps' || finalizationReason === 'duration')
         && !ctx.signal?.aborted
         && windowNumber < maxAutoContinueWindows
         && !(typeof maxTotalDurationMs === 'number' && Number.isFinite(maxTotalDurationMs) && maxTotalDurationMs > 0 && Date.now() - runStartedAt >= maxTotalDurationMs)
+      if (!canAutoContinueWindow && stepTextItemStarted) {
+        yield emitTurnItem({ itemId: stepTextItemId, kind: 'answer', phase: 'completed', role: 'answer' })
+      }
       if (canAutoContinueWindow) {
         cancelPendingPreCompact()
         lease?.clear()

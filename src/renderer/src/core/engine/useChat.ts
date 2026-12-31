@@ -16,6 +16,7 @@ import { attachSubagentRuns, applySubagentDeletions } from './subagent-state'
 import { pushToast, toast } from '../toast'
 import { errorSummary } from '../errors/localized-error'
 import { ingestSubagentEventResult, ingestSubagentRun, ingestSubagentRunResult, getSubagentRuns, getSubagentRunSnapshot, isUtilitySubagentAggregatorActive, refreshSubagentRun, refreshSubagentRuns, subscribeSubagents, subscribeSubagentDeletions, hasActiveSubagents } from './subagent-store'
+import { setImagePartialPreview, clearImagePartialPreviews } from './image-partial-preview'
 import type { SubagentRun as SubagentRunRecord } from '@shared/subagent'
 
 function shouldRefreshCommandJobsForSubagentEvent(
@@ -165,9 +166,9 @@ export interface ToolActivity {
  * SSE 帧本身是严格按发生顺序到达的，这里顺手记下顺序，渲染层据此穿插排布。
  */
 export type TimelineItem =
-  | { kind: 'thinking'; text: string }
-  | { kind: 'content'; text: string }
-  | { kind: 'tool'; id: string }
+  | { kind: 'thinking'; text: string; itemId?: string; phase?: 'streaming' | 'completed' }
+  | { kind: 'content'; text: string; itemId?: string; role?: 'process' | 'answer'; phase?: 'streaming' | 'completed' }
+  | { kind: 'tool'; id: string; itemId?: string }
   | { kind: 'interaction' }
 
 export interface ChatMessage {
@@ -1653,6 +1654,40 @@ export function useChat(): {
           }))
         })
         return
+      }
+      if (payload.imagePartialPreview) {
+        if (scopeIsCurrent(eventScope)) {
+          const preview = payload.imagePartialPreview
+          setImagePartialPreview({
+            ...preview,
+            runId: preview.runId ?? ownerRunId
+          })
+        }
+        if (
+          !payload.content &&
+          !payload.thinking &&
+          !payload.finalResult &&
+          !payload.run &&
+          !payload.toolStart &&
+          !payload.toolEnd &&
+          !payload.toolResult
+        ) {
+          return
+        }
+      }
+      if (payload.finalResult) {
+        for (const item of payload.finalResult.items ?? []) {
+          if (item.imageFrame?.index) clearImagePartialPreviews(payload.finalResult.runId ?? ownerRunId, item.imageFrame.index)
+        }
+      }
+      if (payload.run) {
+        if (!['running', 'waiting'].includes(payload.run.status)) {
+          clearImagePartialPreviews(payload.run.runId)
+        } else if (payload.run.imageBatch?.frames) {
+          for (const f of payload.run.imageBatch.frames) {
+            if (f.state !== 'running') clearImagePartialPreviews(payload.run.runId, f.index)
+          }
+        }
       }
       if (payload.mcpElicitation || payload.mcpEvent) {
         if (scopeIsCurrent(eventScope)) {

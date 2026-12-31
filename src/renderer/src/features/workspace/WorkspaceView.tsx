@@ -145,7 +145,7 @@ export function Workspace({
   const extensionHost = useSyncExternalStore(subscribeExtensionHost, getExtensionHostSnapshot)
   const extensionTabs = extensions.workspaceTabs
   const resources = useSessionResources(sessionId)
-  const browser = useBrowserState('work')
+  const browser = useBrowserState()
   const webTabs = sessionResourceBrowserTabs(browser.tabs, sessionId)
   const resourceCandidates = [
     ...resources.files.map(file => ({ id: file.id, name: file.name, title: file.path, file: true, fileName: file.name, directory: false })),
@@ -737,7 +737,7 @@ function SessionResourcePane({ controller, onOpenArtifacts, active }: {
   const t = useT()
   const sessionId = controller.activeTask!.id
   const resources = useSessionResources(sessionId)
-  const browser = useBrowserState('work')
+  const browser = useBrowserState()
   const webTabs = sessionResourceBrowserTabs(browser.tabs, sessionId)
   const selected = resolvedSessionResourceId(resources, webTabs.map(tab => tab.tabId), browser.activeTabId)
   const file = resources.files.find(item => item.id === selected)

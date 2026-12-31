@@ -24,7 +24,7 @@ export function sessionThinkingLabel(): string {
 
 export type SessionMessageSegment =
   | { kind: 'followup'; key: string; message: ChatMessage }
-  | { kind: 'content'; key: string; text: string }
+  | { kind: 'content'; key: string; text: string; role?: 'process' | 'answer' }
   | { kind: 'thinking'; key: string; text: string }
   | { kind: 'tools'; key: string; tools: ToolActivity[] }
 
@@ -81,13 +81,14 @@ export function sessionMessagePresentation(segments: SessionMessageSegment[], me
   if (finalAnswer && isSubagentProtocol(finalAnswer.text)) finalAnswer = undefined
   const published = finalAnswer ? splitAssistantReasoning(finalAnswer.text) : undefined
   if (published) finalAnswer = { text: published.content }
-  const lastContent = segments.findLast(segment => segment.kind === 'content')
+  const lastContent = segments.findLast(segment => segment.kind === 'content' && segment.role !== 'process')
   // Legacy completed turns may end in prose. A progress sentence followed by
-  // another tool is never an answer, even when the transport has stopped.
+  // another tool (or explicitly classified as process narration) is never an answer.
   const final = finalAnswer === undefined && lastContent &&
     !segments.slice(segments.indexOf(lastContent) + 1).some(segment => segment.kind === 'tools') ? lastContent : undefined
   const processProse = Boolean(finalAnswer) || segments.some(segment =>
-    segment.kind === 'tools' && segment.tools.length > 0 || segment.kind === 'followup')
+    segment.kind === 'tools' && segment.tools.length > 0 || segment.kind === 'followup' ||
+    (segment.kind === 'content' && segment.role === 'process'))
   // Goal cards can hide the entire process. Show only the current prose tail
   // outside it, without promoting it to a copyable answer. A later tool or
   // follow-up puts it back in chronological order on the next render.
@@ -177,8 +178,12 @@ export function sessionMessageTimeline(message: ChatMessage, fileContext?: ChatF
   for (const [index, item] of (message.items ?? []).entries()) {
     if ((item.kind === 'content' || item.kind === 'thinking') && item.text) {
       const last = segments.at(-1)
-      if (last?.kind === item.kind) last.text += item.text
-      else segments.push({ kind: item.kind, key: `${item.kind}:${index}`, text: item.text })
+      const sameRole = item.kind !== 'content' || last?.kind !== 'content' || last.role === item.role
+      const sameItem = !item.itemId || last?.key === `${item.kind}:${item.itemId}`
+      if (last?.kind === item.kind && sameRole && sameItem) last.text += item.text
+      else segments.push(item.kind === 'content'
+        ? { kind: 'content', key: item.itemId ? `content:${item.itemId}` : `content:${index}`, text: item.text, ...(item.role ? { role: item.role } : {}) }
+        : { kind: 'thinking', key: item.itemId ? `thinking:${item.itemId}` : `thinking:${index}`, text: item.text })
     } else if (item.kind === 'tool') {
       const tool = tools.get(item.id)
       if (tool) appendTool(tool)

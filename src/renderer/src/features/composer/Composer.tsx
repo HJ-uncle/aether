@@ -44,7 +44,7 @@ import { ModelPicker } from '@renderer/features/models/ModelPicker'
 import { MediaTurnParameters } from './MediaTurnParameters'
 import { preserveMentions } from '@renderer/features/conversation/shared/mention-context'
 import { RootFollowupDelivery, RootFollowupFeedback, useRootFollowup } from '@renderer/features/conversation/shared/RootFollowup'
-import { isSessionRunTerminal, rootFollowupAttachmentRequiresNextTurn, rootFollowupLimitation, rootFollowupMessage, rootFollowupRun } from '@renderer/features/conversation/shared/root-followup'
+import { defaultRunningDeliveryMode, isSessionRunTerminal, rootFollowupAttachmentRequiresNextTurn, rootFollowupLimitation, rootFollowupMessage, rootFollowupRun } from '@renderer/features/conversation/shared/root-followup'
 import { addStashedDraft, hasStashableDraftContent, removeStashedDraft } from '@renderer/features/conversation/shared/draft-stash'
 import { DraftStashPanel } from '@renderer/features/conversation/DraftStashPanel'
 import { MentionRefPicker } from '@renderer/features/conversation/shared/MentionRefPicker'
@@ -159,8 +159,13 @@ export function useSessionRootFollowup(controller: SessionController, home = fal
   const runningDirectMedia = taskActive && Boolean(controller.currentRun?.requestConfig?.directMedia)
   const rootWaiting = awaitingAnswer || followupRun?.status === 'waiting'
   const rootAccepting = taskActive && !controller.stopping && !rootWaiting && !runningImage && !runningDirectMedia && followupRun?.status === 'running'
+  const defaultDelivery = defaultRunningDeliveryMode({
+    messages: controller.messages,
+    run: followupRun,
+    queuedCount: controller.nextTurnQueue.pendingCount
+  })
   return { ...useRootFollowup({ sessionId: controller.activeTask?.id ?? null, rootRunId: followupRun?.runId,
-    source: getEngineSource(), active: rootAccepting, ready: controller.ready && controller.historyReady }), active: rootAccepting, waiting: rootWaiting, run: followupRun, thinkingMode: controller.thinkingMode, catalog }
+    source: getEngineSource(), active: rootAccepting, ready: controller.ready && controller.historyReady, defaultDelivery }), active: rootAccepting, waiting: rootWaiting, run: followupRun, thinkingMode: controller.thinkingMode, catalog }
 }
 
 export function ConversationComposer({ rootFollowup, ...props }: {
@@ -168,12 +173,12 @@ export function ConversationComposer({ rootFollowup, ...props }: {
   rootFollowup: ReturnType<typeof useSessionRootFollowup>
   onNewWorkspace?: () => void
   onPreserveReading?: () => void
+  onFollowupAccepted?: (trayHeight: number) => void
   statusTray?: (showStop: boolean) => ReactNode
   continuation?: { messageId?: string; restart?: SessionTaskRestartPresentation }
   onContinue?: () => Promise<void>
   insertQuoteRef?: MutableRefObject<((quotedMarkdown: string) => void) | null>
   retryFollowupRef?: MutableRefObject<((message: ChatMessage) => void) | null>
-  keepRunTray?: boolean
 }): JSX.Element {
   return <ComposerView {...props} rootFollowup={rootFollowup} />
 }
@@ -184,24 +189,24 @@ function ComposerView({
   home = false,
   onNewWorkspace,
   onPreserveReading,
+  onFollowupAccepted,
   statusTray,
   continuation,
   onContinue,
   insertQuoteRef,
-  retryFollowupRef,
-  keepRunTray
+  retryFollowupRef
 }: {
   controller: SessionController
   rootFollowup: ReturnType<typeof useSessionRootFollowup>
   home?: boolean
   onNewWorkspace?: () => void
   onPreserveReading?: () => void
+  onFollowupAccepted?: (trayHeight: number) => void
   statusTray?: ReactNode | ((showStop: boolean) => ReactNode)
   continuation?: { messageId?: string; restart?: SessionTaskRestartPresentation }
   onContinue?: () => Promise<void>
   insertQuoteRef?: MutableRefObject<((quotedMarkdown: string) => void) | null>
   retryFollowupRef?: MutableRefObject<((message: ChatMessage) => void) | null>
-  keepRunTray?: boolean
 }): JSX.Element {
   const t = useT()
   const filesRef = useRef<HTMLInputElement>(null)
@@ -721,7 +726,7 @@ function ComposerView({
     imageEditBase,
     mediaTurnDraft: draftState.mediaTurnDraft
   }) || hasQuote
-  const hasDraft = hasPrompt || hasQuote || referencedAttachments.length > 0
+  const hasDraft = hasPrompt || hasQuote || referencedAttachments.length > 0 || (draftIntent && hasStashableDraft)
   const canContinue = Boolean(!home && !taskActive && !hasPrompt && !hasQuote && !referencedAttachments.length && !hasPendingUploads &&
     continuation?.messageId && onContinue)
   const sendDisabled = draftIntent
@@ -863,6 +868,8 @@ function ComposerView({
         || getSessionDraft(controller.draftSource, sessionId) !== original) return
       // An immediate follow-up never authorizes starting or queuing a different turn.
       if (result.outcome !== 'queued') return
+      const tray = composerRef.current?.querySelector<HTMLElement>('.work-run-status-tray:not(.work-run-status-tray--pending)')
+      if (tray) onFollowupAccepted?.(tray.offsetHeight)
       if (sentQuotes.length) setScopedQuotes(prev => prev.filter(item => !sentQuotes.includes(item)))
       controller.consumeDraftResources(original, sentResources)
       // The immediate channel consumes the same attachment cards a deferred send would.
@@ -1360,7 +1367,7 @@ function ComposerView({
           }
         }}
       >
-        {!home ? typeof statusTray === 'function' ? statusTray(taskActive && (hasDraft || Boolean(keepRunTray))) : statusTray : null}
+        {!home ? typeof statusTray === 'function' ? statusTray(taskActive && hasDraft) : statusTray : null}
         {!stripAttachmentReferences.length && draggingInlineAttachmentId ? (
           <AttachmentStripDock
             acceptingInlineAttachmentId={draggingInlineAttachmentId}
@@ -1774,7 +1781,7 @@ function ComposerView({
                   queueOnly={currentDirectMedia}
                 />
               ) : null}
-              {taskActive ? hasDraft || keepRunTray || (draftIntent && hasStashableDraft) ? <ComposerSend
+              {taskActive ? hasDraft ? <ComposerSend
                 className="work-send"
                 draftMode={draftIntent}
                 label={draftIntent ? t('composer.action.stash') : immediateIntent ? t('composer.action.followup') : t('composer.action.nextTurn')}

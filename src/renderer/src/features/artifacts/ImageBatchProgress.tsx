@@ -3,6 +3,7 @@ import type { ImageBatch, ImageBatchFrame, ImageFrameState } from '@shared/root-
 import { Icon } from '@renderer/ui/icons'
 import { ImagePlaceholder } from '@renderer/ui/ImagePlaceholder'
 import { t, useT } from '@renderer/core/i18n'
+import { useImagePartialPreview } from '@renderer/core/engine/image-partial-preview'
 import { formatElapsedDuration } from '../conversation/shared/usage'
 
 export interface ImageBatchProgressProps {
@@ -69,6 +70,7 @@ export function summarizeImageBatch(batch: ImageBatch): {
   done: number
   total: number
   running?: ImageBatchFrame
+  runningFrames: ImageBatchFrame[]
   waiting: number
   stopped: ImageBatchFrame[]
   isActive: boolean
@@ -77,24 +79,28 @@ export function summarizeImageBatch(batch: ImageBatch): {
 } {
   const { frames } = batch
   const done = frames.filter((f) => f.state === 'succeeded').length
-  const running = frames.find((f) => f.state === 'running')
+  const runningFrames = frames.filter((f) => f.state === 'running')
+  const running = runningFrames[0]
   const waiting = frames.filter((f) => f.state === 'queued').length
   const stopped = frames.filter((f) => ['failed', 'cancelled', 'skipped'].includes(f.state))
   const isActive = Boolean(running || waiting > 0)
   const isErrorState = !isActive && stopped.length > 0
-  const primaryLabel = running
-    ? frames.length === 1
-      ? t('artifacts.image.generatingSingle')
-      : t('artifacts.image.generatingFrame', { index: running.index })
-    : waiting
-      ? t('artifacts.image.waitingToGenerate')
-      : t('artifacts.image.batchFinished')
+  const primaryLabel = runningFrames.length > 1
+    ? t('artifacts.image.generatingParallel', { count: runningFrames.length })
+    : running
+      ? frames.length === 1
+        ? t('artifacts.image.generatingSingle')
+        : t('artifacts.image.generatingFrame', { index: running.index })
+      : waiting
+        ? t('artifacts.image.waitingToGenerate')
+        : t('artifacts.image.batchFinished')
   const countSuffix = frames.length > 1 ? t('artifacts.image.completedCountSuffix', { done, total: frames.length }) : ''
   const stoppedText = stopped.length > 0 ? formatStoppedSummary(stopped) : ''
   return {
     done,
     total: frames.length,
     running,
+    runningFrames,
     waiting,
     stopped,
     isActive,
@@ -155,6 +161,8 @@ export function ImageBatchFrameStage({
   const summary = summarizeImageBatch(batch)
   const isRunning = frame.state === 'running'
   const isError = ['failed', 'cancelled', 'skipped'].includes(frame.state)
+  const partialPreview = useImagePartialPreview(frame.index, isRunning)
+  const hasPartialPixels = Boolean(isRunning && partialPreview?.dataUrl)
   const elapsed = useImageBatchElapsed(isRunning, startedAt)
   const validRef = clampAspect(referenceAspect)
   const displayAspect = validRef ?? DEFAULT_PLACEHOLDER_ASPECT
@@ -167,7 +175,9 @@ export function ImageBatchFrameStage({
 
   const titleText =
     frame.state === 'running'
-      ? summary.statusText
+      ? hasPartialPixels && partialPreview
+        ? t('artifacts.image.partialPreviewStage', { step: partialPreview.partialIndex + 1 })
+        : summary.statusText
       : frame.state === 'queued'
         ? t('artifacts.image.frameQueued', { index: frame.index })
         : frame.state === 'failed'
@@ -180,7 +190,9 @@ export function ImageBatchFrameStage({
     summary.total > 1
       ? Math.max(
           (summary.done / summary.total) * 100,
-          summary.running ? Math.min(92, ((summary.done + 0.4) / summary.total) * 100) : 0
+          summary.runningFrames.length > 0
+            ? Math.min(92, ((summary.done + summary.runningFrames.length * 0.4) / summary.total) * 100)
+            : 0
         )
       : isRunning
         ? 45
@@ -188,9 +200,18 @@ export function ImageBatchFrameStage({
 
   return (
     <div
-      className={`work-image-batch__main${fillStage ? ' is-fill' : ''}${isRunning ? ' is-generating' : ''}${isError ? ' is-error' : ''}`}
+      className={`work-image-batch__main${fillStage ? ' is-fill' : ''}${isRunning ? ' is-generating' : ''}${hasPartialPixels ? ' has-partial-preview' : ''}${isError ? ' is-error' : ''}`}
       style={fillStage ? undefined : { aspectRatio: String(displayAspect) }}
     >
+      {hasPartialPixels && partialPreview?.dataUrl ? (
+        <img
+          className="work-image-batch__partial"
+          src={partialPreview.dataUrl}
+          alt=""
+          aria-hidden="true"
+          decoding="async"
+        />
+      ) : null}
       <span className="work-image-batch__badge" aria-hidden="true">
         {badgeText}
       </span>

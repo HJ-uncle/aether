@@ -759,7 +759,7 @@ export class BrowserService {
 
   acceptsSurface(owner: BrowserSurfaceOwner): boolean { return this.surfaceOwnership.accepts(owner) }
 
-  rememberPresentation(context: BrowserContext, mode: 'code' | 'work'): void {
+  rememberPresentation(context: BrowserContext, mode: 'work'): void {
     context = validateContext(context)
     const presentation = this.presentations.remember(context, mode)
     for (const entry of this.tabs.values()) if (!entry.state.presentation && contextsMatch(entry.state.context, context)) {

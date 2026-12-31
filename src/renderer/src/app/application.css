@@ -1942,6 +1942,11 @@
   opacity: 0;
   translate: none;
 }
+/* When scrolling up, reserve the row on the first frame. Its contents still
+   slide in, but a quick wheel back down no longer targets a moving bottom. */
+.work-conversation__footer[data-show-latest] .work-run-status-tray--docked:not(.work-run-status-tray--pending)[data-motion-state='entering'] {
+  grid-template-rows: 1fr;
+}
 :root .work-run-status-tray[data-motion-state='closing'] {
   transition-duration: var(--motion-exit);
 }

@@ -11,7 +11,7 @@ export interface BrowserContext {
 
 /** Visible workspace ownership; independent from permission to use AI tools. */
 export interface BrowserTabPresentation {
-  mode: 'code' | 'work'
+  mode: 'work'
   sessionId: string | null
   engineId?: string
   /** Selected endpoint/account before readiness; display isolation only, never AI authority. */
@@ -169,7 +169,7 @@ export type BrowserEvent =
   | { type: 'guest-pointer-down'; tabId: string }
 
 export interface BrowserSurfaceOwner {
-  mode: 'code' | 'work'
+  mode: 'work'
   sessionId?: string | null
   engineId?: string
   pendingSourceId?: string

@@ -1542,6 +1542,13 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
     }
     mcpSessionPool.bindSessionEventSink(tenantId, sessionId, ctx.emitMcpEvent)
     ctx.emitImageResult = result => publishObserved(() => streamBus.publish('\x00__final_result__' + JSON.stringify(result)))
+    ctx.emitImagePartialPreview = event => {
+      try {
+        streamBus.publishTransient('\x00__image_partial__' + JSON.stringify(event))
+      } catch {
+        // Best-effort transient preview frame must never interrupt image generation.
+      }
+    }
     ctx.emitRootActivity = run => publishObserved(() => streamBus.publishRunStateOrdered(run))
     ctx.rootSessionId = sessionId
     ctx.resourceScope = { skills: allowedSkills?.length ? allowedSkills : null,

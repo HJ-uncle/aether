@@ -6,7 +6,7 @@ import { MotionPresence } from '@renderer/ui/MotionPresence'
 import { useCollapseMemory } from './shared/useCollapseMemory'
 import { ProcessPanel } from './ProcessPanel'
 import { stageText, toolFeedback, type Stage } from './SessionRunFeedback'
-import type { ProcessSection as Section } from './process-sections'
+import { processSectionSegmentTools, type ProcessSection as Section } from './process-sections'
 import { sessionActivityState } from './inline-activity-state'
 
 export function ProcessSection({
@@ -33,9 +33,8 @@ export function ProcessSection({
   const collapsible = section.toolCount > 0
   // Older sections and child transcripts describe their own tools, never another run.
   const shared = isLatest ? stage : undefined
-  const activeTool = running && !shared ? section.segments.flatMap(item =>
-    item.kind === 'tool' ? [item.tool] : item.kind === 'tools' || item.kind === 'collaboration' ? item.tools : []
-  ).findLast(tool => ['running', 'waiting'].includes(sessionActivityState(tool))) : undefined
+  const activeTool = running && !shared ? section.segments.flatMap(processSectionSegmentTools)
+    .findLast(tool => ['running', 'waiting'].includes(sessionActivityState(tool))) : undefined
   const sectionRunning = running && (Boolean(activeTool) || isLatest)
   const showRunningIndicator = sectionRunning && !(quietRunning && (!activeTool || activeTool.name === 'generate_image'))
   const activeStage = shared ?? (activeTool ? toolFeedback(activeTool, workspacePath) : undefined)
@@ -47,8 +46,7 @@ export function ProcessSection({
   const [jumpVersion, setJumpVersion] = useState(0)
   useLayoutEffect(() => {
     if (!revealTool || consumedReveal.current === revealTool.revision) return
-    const ownsTarget = section.segments.some(item => item.kind === 'tool' ? item.tool.id === revealTool.toolId
-      : item.kind === 'tools' || item.kind === 'collaboration' ? item.tools.some(tool => tool.id === revealTool.toolId) : false)
+    const ownsTarget = section.segments.some(item => processSectionSegmentTools(item).some(tool => tool.id === revealTool.toolId))
     if (!ownsTarget) return
     consumedReveal.current = revealTool.revision
     setOpen(true)

@@ -55,7 +55,8 @@
   padding-bottom: 6px;
 }
 .work-conversation[data-task-mode='true'] .work-root-followup-receipt .work-message__user-controls {
-  min-height: 26px;
+  /* Reserve the retry button's height before the delivery outcome is known. */
+  min-height: var(--control-h);
 }
 .work-conversation[data-task-mode='true'] .work-message[data-task-plan] .work-message__process-toggle {
   min-height: 26px;
@@ -139,34 +140,56 @@
 .work-plan__empty:not(:only-child) { display: none; }
 /* The connector belongs only to the short timeline, never to parallel work. */
 .work-plan--track .work-plan__row { padding-inline-start: 30px; }
-.work-plan--track .work-plan__row:not(:last-child) { padding-bottom: 12px; }
+.work-plan--track .work-plan__row:not(:last-child) { padding-bottom: 16px; }
 .work-plan--track .work-plan__row:not(:last-child)::after {
   content: '';
   position: absolute;
   inset-inline-start: 10px;
-  top: 26px;
-  bottom: -3px;
+  top: 25px;
+  bottom: 0;
   width: 1px;
   background: color-mix(in srgb, var(--plan-dim) 36%, transparent);
   pointer-events: none;
 }
-.work-plan--track .work-plan__row > details > summary { width: fit-content; }
-.work-plan--track .work-plan__row > details > summary > .work-plan__icon { position: absolute; inset-inline-start: 2px; top: 6px; }
-.work-plan--track .work-plan__row > details > summary > .work-plan__icon:is([data-kind='in_progress'], [data-kind='waiting']) { width: 19px; height: 19px; inset-inline-start: 1px; top: 5px; }
-.work-plan--track .work-plan__row[data-status='pending'] > details > summary { width: auto; gap: 8px; min-height: 27px; padding-top: 1px; color: var(--plan-soft); }
+.work-plan--track .work-plan__row:is([data-status='in_progress'], [data-status='waiting']):not(:last-child)::after { top: 26px; }
+.work-plan--track .work-plan__row > details > summary {
+  position: relative;
+  z-index: 1;
+  box-sizing: border-box;
+  align-items: flex-start;
+  gap: 8px;
+  width: calc(100% + 46px);
+  max-width: none;
+  min-height: 36px;
+  margin: -5px -8px -5px -38px;
+  padding: 6px 8px 6px 38px;
+  border-radius: 8px;
+}
+/* Blend over the card surface so the timeline stem stops cleanly behind hovered rows. */
+.work-plan--track .work-plan__row > details > summary:hover {
+  background: color-mix(in srgb, var(--plan-text) 5%, var(--plan-bg));
+}
+.work-plan--track .work-plan__row > details > summary:active {
+  background: color-mix(in srgb, var(--plan-text) 9%, var(--plan-bg));
+}
+.work-plan--track .work-plan__row > details > summary > .work-plan__icon { position: absolute; inset-inline-start: 10px; top: 9px; }
+.work-plan--track .work-plan__row > details > summary > .work-plan__icon:is([data-kind='in_progress'], [data-kind='waiting']) { width: 19px; height: 19px; inset-inline-start: 9px; top: 8px; }
+.work-plan--track .work-plan__row > details > summary > .work-plan__arrow { margin-inline-start: auto; margin-top: 5px; }
+.work-plan--track .work-plan__row > details > summary > .work-plan__state { margin-top: 2px; }
+.work-plan--track .work-plan__row[data-status='pending'] > details > summary { color: var(--plan-soft); }
 .work-plan__next { color: var(--plan-dim); flex: none; }
-.work-plan--track .work-plan__detail { margin: 3px 0 6px; }
+.work-plan--track .work-plan__detail { margin: 8px 0 6px; }
 .work-plan--track .work-plan__row:is([data-status='in_progress'], [data-status='waiting']) .work-plan__detail { border-inline-start: 1px solid var(--plan-edge); padding-inline-start: 12px; }
-.work-plan--single .work-plan__row > details > summary { min-height: 38px; padding-inline-start: 3px; gap: 12px; font-size: 15px; font-weight: 400; flex-wrap: wrap; }
+.work-plan--single .work-plan__row > details > summary { box-sizing: border-box; width: calc(100% + 20px); max-width: none; min-height: 38px; margin-inline: -10px; padding: 6px 10px; gap: 12px; border-radius: 8px; font-size: 15px; font-weight: 400; flex-wrap: wrap; }
 .work-plan--single .work-plan__copy { flex: 1 1 140px; }
 .work-plan__more { display: inline-flex; gap: 6px; align-items: center; margin-inline-start: auto; font-size: 14px; min-height: 37px; padding: 6px 14px; border: 1px solid var(--plan-edge); border-radius: 8px; color: var(--plan-soft); }
 .work-plan--single .work-plan__icon { width: 18px; height: 18px; }
-.work-plan--collect .work-plan__group > button { min-height: 32px; gap: 10px; padding: 3px; font-size: 14px; }
+.work-plan--collect .work-plan__group > button { box-sizing: border-box; width: calc(100% + 14px); max-width: none; margin-inline: -7px; min-height: 32px; gap: 10px; padding: 4px 10px; border-radius: 8px; font-size: 14px; }
 .work-plan--collect .work-plan__group[data-group='pending'] > button { font-size: 13px; }
 .work-plan__group > button > .work-plan__arrow { margin-inline-start: 1px; }
 .work-plan__bundle { margin: 5px 0; }
 .work-plan__bundle:only-child { margin: 0; }
-.work-plan--collect .work-plan__row > details > summary { gap: 10px; padding: 5px 3px; min-height: 34px; }
+.work-plan--collect .work-plan__row > details > summary { box-sizing: border-box; width: calc(100% + 14px); max-width: none; margin-inline: -7px; gap: 10px; padding: 6px 10px; min-height: 34px; border-radius: 8px; }
 .work-plan--collect .work-plan__detail { margin-inline-start: 30px; }
 .work-plan__group > ol { margin: 3px 0 7px 11px; padding-inline-start: 11px; border-inline-start: 1px solid var(--plan-edge); }
 .work-plan__group summary > .work-plan__arrow { margin-inline-start: auto; }
@@ -193,11 +216,12 @@
   .work-plan--collect .work-plan__row > details > summary { min-height: 41px; font-size: 14px; }
   .work-plan--collect .work-plan__group > button, .work-plan--track .work-plan__row:is([data-status='done'], [data-status='pending']) > details > summary { min-height: 38px; }
   .work-plan--track .work-plan__row { padding-inline-start: 26px; }
-  .work-plan--track .work-plan__row[data-status='done'] > details > summary > .work-plan__icon { top: 10px; }
+  .work-plan--track .work-plan__row > details > summary { width: calc(100% + 42px); margin: -5px -8px -5px -34px; padding: 6px 8px 6px 34px; }
+  .work-plan--track .work-plan__row[data-status='done'] > details > summary > .work-plan__icon { top: 9px; }
   .work-plan--track .work-plan__row:is([data-status='done'], [data-status='pending']):not(:last-child)::after { top: 30px; }
   .work-plan--track .work-plan__row:not(:last-child) { padding-bottom: 8px; }
   .work-plan--track .work-plan__row[data-status='pending'] > details > summary { flex-wrap: wrap; gap: 2px 7px; }
-  .work-plan--track .work-plan__row:is([data-status='in_progress'], [data-status='waiting']) .work-plan__copy { padding-block: 3px; }
+  .work-plan--track .work-plan__row:is([data-status='in_progress'], [data-status='waiting']) .work-plan__copy { padding-block: 0; }
   .work-plan--collect .work-plan__detail { margin-inline-start: 30px; }
 }
 
@@ -429,8 +453,6 @@
 .work-plan__raw-records[open] > .work-plan__raw-summary .work-plan__arrow { transform: rotate(90deg); transition-duration: var(--motion-collapse-enter); transition-timing-function: var(--motion-collapse-ease-in); }
 .work-plan__raw-records[open] > .work-plan__raw-summary { margin-bottom: 4px; }
 .work-plan__raw-records > :not(summary) { padding-inline: 8px; }
-.work-plan__raw-records > .turn-usage { margin: 4px 0 0; padding-bottom: var(--space-2); }
-.work-plan__raw-records .turn-usage__trigger { min-height: 28px; }
 .work-plan__file-chips { display: flex; flex-wrap: wrap; gap: 6px; padding-block: 4px; }
 .work-plan__file-chip {
   display: inline-flex;

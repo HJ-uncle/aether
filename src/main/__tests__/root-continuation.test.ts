@@ -38,8 +38,8 @@ function exactWire(frozen: ReturnType<typeof freezeQueueRequest>, run = resumed(
   return { protocolVersion: 1, status: 'accepted', receipt: { ...request, ...run.continuationReceipt, requestKey: request.requestKey, bodyDigest: request.bodyDigest }, run }
 }
 
-test('retired Code journal ownership is rejected instead of becoming a Work admission', () => {
-  const retired = { ...scope, owner: 'code' as const }
+test('invalid queue journal ownership is rejected instead of becoming a Work admission', () => {
+  const retired = { ...scope, owner: 'invalid' as unknown as 'work' }
   const before = JSON.stringify(retired)
   expect(() => queueTransport(retired.owner)).toThrow('不会自动投递')
   expect(() => parseAdmissionContext({ protocolVersion: 1, sessionId: scope.taskId,

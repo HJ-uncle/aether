@@ -12,5 +12,5 @@ export function Browser({
   hideTabStrip?: boolean
   tabId?: string
 }): JSX.Element {
-  return <BrowserView surfaceMode="work" hideTabStrip={hideTabStrip} tabId={tabId} />
+  return <BrowserView hideTabStrip={hideTabStrip} tabId={tabId} />
 }

@@ -5,6 +5,7 @@ import { exportSubagentDetails, toolStatusLabel } from '@renderer/core/engine/su
 import { exportToolDiagnostics } from '@renderer/core/engine/tool-feedback'
 import { toolDisplayName, toolParamSummary } from './tool-names'
 import { mentionToken, userMessageDraft } from './mention-context'
+import { pairEscalationRetryIds } from '../sandbox-escalation-chain'
 
 export interface MessageExportDocumentOptions {
   /** The conversation title shown as the document heading. */
@@ -65,6 +66,75 @@ function exportedUserText(content: string): string {
   return (text + draft.text.slice(cursor)).trimEnd()
 }
 
+function formatExportedToolLine(
+  tool: ChatMessage['tools'][number],
+  includeDeliveryReceipts: boolean,
+  linkedBlocked?: ChatMessage['tools'][number]
+): string {
+  const state = toolStatusLabel(tool)
+  const summary = tool.args ? toolParamSummary(tool.args, tool.name) : ''
+  const details = tool.commandJob
+    ? exportCommandJob(tool.commandJob)
+    : tool.name === 'subagent' || tool.name === 'subagent_start' || (tool.name === 'subagent_followup' && Boolean(tool.subagent))
+      ? exportSubagentDetails(tool)
+      : exportToolDiagnostics(tool, { includeDeliveryReceipts })
+  const linkNote = linkedBlocked
+    ? t('core.commandJob.exportLinkedRetry', { blockedJobId: linkedBlocked.commandJob?.jobId ?? linkedBlocked.id })
+    : ''
+  const fullDetails = [linkNote, details].filter(Boolean).join('\n')
+  return `- ${toolDisplayName(tool.name)}${summary ? `：${summary}` : ''}（${state}）${fullDetails ? `\n\n${fullDetails}\n` : ''}`
+}
+
+function shouldExportTool(tool: ChatMessage['tools'][number], includeDeliveryReceipts: boolean): boolean {
+  return !tool.hidden && (includeDeliveryReceipts || tool.name !== 'deliver_files' || tool.state !== 'done' || Boolean(tool.error))
+}
+
+function serializeAssistantTimeline(
+  message: ChatMessage,
+  includeDeliveryReceipts: boolean
+): string[] | null {
+  if (!message.items.length) return null
+  const toolsById = new Map(message.tools.map((tool) => [tool.id, tool]))
+  const escalationLinks = pairEscalationRetryIds(message.tools)
+  const parts: string[] = []
+  let pendingThinking: string[] = []
+  let pendingTools: string[] = []
+  const flushThinking = (): void => {
+    if (!pendingThinking.length) return
+    parts.push(`<details>\n<summary>${t('conversation.s2.export.thinkingSummary')}</summary>\n\n${pendingThinking.join('\n\n')}\n\n</details>`)
+    pendingThinking = []
+  }
+  const flushTools = (): void => {
+    if (!pendingTools.length) return
+    parts.push(`\n**${t('conversation.s2.export.toolCallsHeading')}**\n\n${pendingTools.join('\n')}`)
+    pendingTools = []
+  }
+  for (const item of message.items) {
+    if (item.kind === 'thinking') {
+      const text = item.text.trim()
+      if (!text) continue
+      flushTools()
+      pendingThinking.push(text)
+      continue
+    }
+    if (item.kind === 'tool') {
+      const tool = toolsById.get(item.id)
+      if (!tool || !shouldExportTool(tool, includeDeliveryReceipts)) continue
+      flushThinking()
+      pendingTools.push(formatExportedToolLine(tool, includeDeliveryReceipts, escalationLinks.get(tool.id)))
+      continue
+    }
+    if (item.kind === 'content' && item.text) {
+      flushThinking()
+      flushTools()
+      parts.push(`\n${item.text}`)
+    }
+  }
+  flushThinking()
+  flushTools()
+  return parts.length ? parts : null
+}
+
 /**
  * Serialize a set of chat messages in their supplied (usually chronological)
  * order. Copied and downloaded transcripts share headings, tool status and
@@ -81,24 +151,22 @@ export function serializeMessages(selected: readonly ChatMessage[], { includeDel
         : message.rootFollowup ? t('conversation.s2.export.headingUserFollowup')
         : message.role === 'user' ? t('conversation.s2.export.headingUser') : '## Agent']
 
+      if (message.role !== 'user') {
+        const timelineParts = serializeAssistantTimeline(message, includeDeliveryReceipts)
+        if (timelineParts) {
+          parts.push(...timelineParts)
+          return parts.join('\n')
+        }
+      }
+
       if (message.thinking) {
         parts.push(`<details>\n<summary>${t('conversation.s2.export.thinkingSummary')}</summary>\n\n${message.thinking}\n\n</details>`)
       }
 
       if (message.role !== 'user') {
-        const exportedTools = message.tools.filter(tool => !tool.hidden &&
-          (includeDeliveryReceipts || tool.name !== 'deliver_files' || tool.state !== 'done' || tool.error))
+        const exportedTools = message.tools.filter((tool) => shouldExportTool(tool, includeDeliveryReceipts))
         if (exportedTools.length > 0) {
-          const toolLines = exportedTools.map((tool) => {
-            const state = toolStatusLabel(tool)
-            const summary = tool.args ? toolParamSummary(tool.args, tool.name) : ''
-            const details = tool.commandJob
-              ? exportCommandJob(tool.commandJob)
-              : tool.name === 'subagent' || tool.name === 'subagent_start' || (tool.name === 'subagent_followup' && Boolean(tool.subagent))
-                ? exportSubagentDetails(tool)
-                : exportToolDiagnostics(tool, { includeDeliveryReceipts })
-            return `- ${toolDisplayName(tool.name)}${summary ? `：${summary}` : ''}（${state}）${details ? `\n\n${details}\n` : ''}`
-          })
+          const toolLines = exportedTools.map((tool) => formatExportedToolLine(tool, includeDeliveryReceipts))
           parts.push(`\n**${t('conversation.s2.export.toolCallsHeading')}**\n\n${toolLines.join('\n')}`)
         }
       }

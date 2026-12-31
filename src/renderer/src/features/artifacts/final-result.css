@@ -22,6 +22,7 @@
 .work-generated-image__actions { display: inline-flex; align-items: center; gap: var(--space-2); }
 .work-generated-image__retry { border: 0; padding: 2px 6px; border-radius: var(--radius-sm); background: transparent; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
 .work-generated-image__retry:hover, .work-generated-image__retry:focus-visible { background: var(--bg-hover); }
+.work-generated-image__model { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .work-generated-image__open:disabled { cursor: default; }
 .work-generated-image__open:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .work-generated-image__open img { display: block; max-width: 100%; max-height: var(--delivery-preview-max-height); height: auto; width: auto; object-fit: contain; }
@@ -272,6 +273,43 @@
 .work-image-batch__main.is-generating {
   background: var(--image-orbit-sky);
   container-type: size;
+}
+.work-image-batch__partial {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: blur(4px) saturate(1.02);
+  transform: scale(1.02);
+  opacity: 0.78;
+  transition: opacity var(--motion-enter) var(--motion-ease), filter var(--motion-enter) var(--motion-ease);
+  pointer-events: none;
+}
+.work-image-batch__main.has-partial-preview::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--bg-surface) 22%, transparent) 0%,
+    color-mix(in srgb, var(--bg-surface) 58%, transparent) 100%
+  );
+  pointer-events: none;
+}
+.work-image-batch__main.has-partial-preview .work-image-batch__overlay,
+.work-image-batch__main.has-partial-preview .work-image-batch__badge,
+.work-image-batch__main.has-partial-preview .work-image-batch__time,
+.work-image-batch__main.has-partial-preview .work-image-batch__bar {
+  position: relative;
+  z-index: 1;
+}
+.work-image-batch__main.has-partial-preview .work-image-batch__badge,
+.work-image-batch__main.has-partial-preview .work-image-batch__time {
+  position: absolute;
+}
+.work-image-batch__main.has-partial-preview .work-image-batch__bar {
+  position: absolute;
 }
 .work-image-batch__main.is-generating .work-image-batch__overlay {
   box-sizing: border-box;

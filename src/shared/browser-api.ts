@@ -11,7 +11,7 @@ export const BROWSER_IPC = { invoke: 'browser:invoke', event: 'browser:event', c
 
 export interface BrowserConnectInput {
   sessionId: string
-  presentationMode?: 'code' | 'work'
+  presentationMode?: 'work'
   expectedEngine: Pick<EngineSnapshot, 'mode' | 'baseUrl' | 'instanceId' | 'accountId'>
 }
 

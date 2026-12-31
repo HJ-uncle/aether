@@ -1,20 +1,31 @@
 import type { EngineFileChange } from '@shared/ipc'
+import type { ToolActivity } from '@renderer/core/engine/useChat'
 import { normalizeFilePathKey } from '@renderer/core/engine/tool-file-changes'
 import type { SessionPresentationSegment } from './message-timeline'
 import { sessionToolChanges, sessionToolKind } from './tool-presentation'
 import { sessionActivityState } from './inline-activity-state'
+import { linkSandboxEscalationChains, type SandboxEscalationChainSegment } from './sandbox-escalation-chain'
 
 export type ProcessItem = Extract<SessionPresentationSegment, { kind: 'process' }>['segments'][number]
+export type ProcessSectionSegment = ProcessItem | SandboxEscalationChainSegment
 export type ProcessSection = {
   kind: 'section'
   key: string
-  segments: ProcessItem[]
+  segments: ProcessSectionSegment[]
   toolCount: number
   activityCount: number
   fileChangeCount: number
   thinkingCount: number
+  narrationCount?: number
 }
 export type ProcessSectionEntry = ProcessSection | Extract<ProcessItem, { kind: 'content' | 'followup' }>
+
+export function processSectionSegmentTools(segment: ProcessSectionSegment): ToolActivity[] {
+  if (segment.kind === 'tool') return [segment.tool]
+  if (segment.kind === 'tools' || segment.kind === 'collaboration') return segment.tools
+  if (segment.kind === 'escalation-chain') return [segment.blocked, segment.retry]
+  return []
+}
 
 /** Latest visible stage in a process timeline. New prose ends the previous stage
  * even before the next tool arrives; hidden reasoning never takes over an earlier stage. */
@@ -34,11 +45,9 @@ export function hasRunningProcessSection(
 ): boolean {
   const latest = latestProcessSection(sections, thinkingOpen)
   if (latest && latest.toolCount > 0) return true
-  return sections.some(item => item.kind === 'section' && item.toolCount > 0 && item.segments.some(segment => {
-    const tools = segment.kind === 'tool' ? [segment.tool]
-      : segment.kind === 'tools' || segment.kind === 'collaboration' ? segment.tools : []
-    return tools.some(tool => ['running', 'waiting'].includes(sessionActivityState(tool)))
-  }))
+  return sections.some(item => item.kind === 'section' && item.toolCount > 0 && item.segments.some(segment =>
+    processSectionSegmentTools(segment).some(tool => ['running', 'waiting'].includes(sessionActivityState(tool)))
+  ))
 }
 
 /** Prose and user follow-ups are reading boundaries, not part of a tool summary.
@@ -53,18 +62,21 @@ export function sessionProcessSections(
   let section: ProcessSection | undefined
   let changedPaths = new Set<string>()
   for (const item of items) {
-    if (item.kind === 'content' || item.kind === 'followup') {
+    // Explicit process narration (Turn -> Item `role: 'process'`) stays folded inside
+    // the collapsible process section instead of breaking out onto the main answer canvas.
+    if (item.kind === 'followup' || (item.kind === 'content' && item.role !== 'process')) {
       section = undefined
       result.push(item)
       continue
     }
     if (!section) {
       changedPaths = new Set<string>()
-      section = { kind: 'section', key: item.key, segments: [], toolCount: 0, activityCount: 0, fileChangeCount: 0, thinkingCount: 0 }
+      section = { kind: 'section', key: item.key, segments: [], toolCount: 0, activityCount: 0, fileChangeCount: 0, thinkingCount: 0, narrationCount: 0 }
       result.push(section)
     }
     section.segments.push(item)
     if (item.kind === 'thinking') section.thinkingCount += Number(Boolean(item.text.trim()))
+    else if (item.kind === 'content') section.narrationCount = (section.narrationCount ?? 0) + Number(Boolean(item.text.trim()))
     else {
       const tools = item.kind === 'tool' ? [item.tool] : item.tools
       section.toolCount += tools.length
@@ -89,6 +101,13 @@ export function sessionProcessSections(
         section.fileChangeCount = changedPaths.size
         section.activityCount += Math.max(1, changes.length)
       }
+    }
+    // Fold sandbox-blocked commands and their immediate unsandboxed host retries into
+    // one expandable chain inside each ProcessSection.
+  }
+  for (const entry of result) {
+    if (entry.kind === 'section') {
+      entry.segments = linkSandboxEscalationChains(entry.segments as ProcessItem[])
     }
   }
   return result

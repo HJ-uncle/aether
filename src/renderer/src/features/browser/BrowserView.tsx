@@ -20,7 +20,7 @@ import { ActionMenu } from '@renderer/ui/ActionMenu'
 import { toast } from '@renderer/core/toast'
 import { NetworkInspector } from './NetworkInspector'
 import { setWebviewSlotLayout } from './webview-host-store'
-import type { ClientSurfaceScope } from '@renderer/core/platform/surface-scope'
+import { measureBrowserSurfaceBounds, observeSurfaceGeometry } from './surface-geometry'
 import { getBrowserSurfaceOwner, onBrowserPresentationChanged } from '@renderer/core/browser/presentation'
 import { isMacPlatform } from '@renderer/core/platform/platform'
 import { openAppSettings } from '../settings/app-settings-navigation'
@@ -81,13 +81,10 @@ function ToolButton({
 
 export function BrowserSurface({
   tab,
-  revealRequestId,
-  surfaceMode = 'work'
+  revealRequestId
 }: {
   tab: BrowserTabState
   revealRequestId?: string
-  /** The app mode that owns embedded `<webview>` surface presentation. */
-  surfaceMode?: ClientSurfaceScope
 }): JSX.Element {
   const t = useT()
   const host = useRef<HTMLDivElement>(null)
@@ -101,21 +98,12 @@ export function BrowserSurface({
   useLayoutEffect(() => {
     const element = host.current
     if (!element) return
-    let frame = 0
-    let last = ''
+    let lastSlot = ''
+    let lastBounds = ''
     let disposed = false
     const send = (): void => {
-      frame = 0
       if (disposed) return
-      // Hidden mode surfaces stay mounted for instant switching. They must not
-      // submit a stale `visible: false` after another mode has taken ownership.
-      if (getBrowserSurfaceOwner().mode !== surfaceMode) return
-      const rect = element.getBoundingClientRect()
-      const clip = element.closest('.browser-view')?.getBoundingClientRect() ?? rect
-      const x = Math.max(0, rect.x, clip.x)
-      const y = Math.max(0, rect.y, clip.y)
-      const width = Math.max(0, Math.min(window.innerWidth, rect.right, clip.right) - x)
-      const height = Math.max(0, Math.min(window.innerHeight, rect.bottom, clip.bottom) - y)
+      const surfaceBounds = measureBrowserSurfaceBounds(element, window)
       const hostZoom = window.aether.browser.getHostZoomFactor()
       const viewport =
         viewportWidth && viewportHeight
@@ -126,20 +114,28 @@ export function BrowserSurface({
               deviceScaleFactor: viewportScale
             }
           : null
-      const surfaceBounds = { x, y, width, height }
       const nextVisible =
-        getBrowserSurfaceOwner().mode === surfaceMode &&
         !document.hidden &&
-        width > 0 &&
-        height > 0
+        surfaceBounds.width > 0 &&
+        surfaceBounds.height > 0
       const borderRadius = getComputedStyle(element).borderRadius || '0px'
-      setWebviewSlotLayout(tab.tabId, {
+      const slotKey = JSON.stringify({
         bounds: surfaceBounds,
         viewport,
         hostZoom,
         visible: nextVisible,
         borderRadius
       })
+      if (slotKey !== lastSlot) {
+        lastSlot = slotKey
+        setWebviewSlotLayout(tab.tabId, {
+          bounds: surfaceBounds,
+          viewport,
+          hostZoom,
+          visible: nextVisible,
+          borderRadius
+        })
+      }
 
       const input: BrowserBoundsInput = {
         tabId: tab.tabId,
@@ -149,21 +145,14 @@ export function BrowserSurface({
         visible: nextVisible
       }
       const key = JSON.stringify({ ...input, hostZoom })
-      if (key === last) return
-      last = key
+      if (key === lastBounds) return
+      lastBounds = key
       // Main IPC converts these CSS pixels with sender.getZoomFactor() so
       // device emulation and CDP hit coordinates match the host DIP viewport.
       void window.aether.browser.setBounds(input).catch(() => undefined)
     }
-    const schedule = (): void => {
-      if (!frame && !disposed) frame = requestAnimationFrame(send)
-    }
-    const resize = new ResizeObserver(schedule)
-    const disposePresentation = onBrowserPresentationChanged(schedule)
-    resize.observe(element)
-    window.addEventListener('resize', schedule)
-    document.addEventListener('scroll', schedule, true)
-    document.addEventListener('visibilitychange', schedule)
+    const geometry = observeSurfaceGeometry(element, send)
+    const disposePresentation = onBrowserPresentationChanged(geometry.schedule)
     sendBoundsRef.current = send
     send()
     return () => {
@@ -171,30 +160,22 @@ export function BrowserSurface({
       sendBoundsRef.current = null
       setWebviewSlotLayout(tab.tabId, null)
       disposePresentation()
-      cancelAnimationFrame(frame)
-      resize.disconnect()
-      window.removeEventListener('resize', schedule)
-      document.removeEventListener('scroll', schedule, true)
-      document.removeEventListener('visibilitychange', schedule)
-      // Do not let an unmounted hidden mode hide the view currently owned by
-      // the other mode. Its layout effect will submit fresh bounds.
-      if (getBrowserSurfaceOwner().mode === surfaceMode)
-        void window.aether.browser
-          .setBounds({
-            tabId: tab.tabId,
-            surface: getBrowserSurfaceOwner(),
-            bounds: { x: 0, y: 0, width: 0, height: 0 },
-            visible: false
-          })
-          .catch(() => undefined)
+      geometry.dispose()
+      void window.aether.browser
+        .setBounds({
+          tabId: tab.tabId,
+          surface: getBrowserSurfaceOwner(),
+          bounds: { x: 0, y: 0, width: 0, height: 0 },
+          visible: false
+        })
+        .catch(() => undefined)
     }
   }, [
     tab.tabId,
     viewportWidth,
     viewportHeight,
     viewportMobile,
-    viewportScale,
-    surfaceMode
+    viewportScale
   ])
   // Resubmit bounds for a new reveal request without tearing down an active tab.
   useLayoutEffect(() => {
@@ -342,9 +323,9 @@ function LogRow({ entry, kind }: { entry: unknown; kind: Exclude<Inspector, null
   )
 }
 
-export function BrowserView({ surfaceMode = 'work', hideTabStrip = false, tabId }: { surfaceMode?: ClientSurfaceScope; hideTabStrip?: boolean; tabId?: string } = {}): JSX.Element {
+export function BrowserView({ hideTabStrip = false, tabId }: { hideTabStrip?: boolean; tabId?: string } = {}): JSX.Element {
   const t = useT()
-  const state = useBrowserState(surfaceMode)
+  const state = useBrowserState()
   const tab = tabId !== undefined ? state.tabs.find(item => item.tabId === tabId) : state.tabs.find((item) => item.tabId === state.activeTabId) ?? state.tabs[0]
   const localPreview = !!tab?.localFile && tab.localFile.kind !== 'html'
   const pluginPreview = Boolean(tab?.pluginPage)
@@ -394,13 +375,7 @@ export function BrowserView({ surfaceMode = 'work', hideTabStrip = false, tabId 
     void initializeBrowser().then(refreshBrowserSettings)
   }, [])
   const locationKey = `${tab?.tabId ?? ''}:${tab?.localFile?.path ?? ''}:${tab?.previewFile?.path ?? ''}:${tab?.url ?? ''}`
-  const [visible, setVisible] = useState(false)
-  const observed = visible
-  useEffect(() => {
-    const sync = (): void => setVisible(getBrowserSurfaceOwner().mode === surfaceMode)
-    sync()
-    return onBrowserPresentationChanged(sync)
-  }, [surfaceMode])
+  const observed = true
   const [observedLocation, setObservedLocation] = useState('')
   if (observedLocation !== locationKey) {
     setObservedLocation(locationKey)
@@ -467,7 +442,7 @@ export function BrowserView({ surfaceMode = 'work', hideTabStrip = false, tabId 
     setAddingToChat(true)
     browserAction(async () => {
       try {
-        await addBrowserTabToChat(item, connection, surfaceMode)
+        await addBrowserTabToChat(item, connection)
       } finally {
         addingToChatRef.current = false
         setAddingToChat(false)
@@ -568,7 +543,7 @@ export function BrowserView({ surfaceMode = 'work', hideTabStrip = false, tabId 
   return (
     <section
       className="browser-view"
-      data-browser-surface-mode={surfaceMode}
+      data-browser-surface-mode="work"
       aria-label={t('browser.view.ariaLabel')}
       onKeyDown={(event) => {
         if (!(event.ctrlKey || event.metaKey)) return
@@ -885,7 +860,6 @@ export function BrowserView({ surfaceMode = 'work', hideTabStrip = false, tabId 
         <BrowserSurface
           key={`surface:${tab.tabId}`}
           tab={tab}
-          surfaceMode={surfaceMode}
           revealRequestId={
             state.revealRequest?.tabId === tab.tabId ? state.revealRequest.requestId : undefined
           }

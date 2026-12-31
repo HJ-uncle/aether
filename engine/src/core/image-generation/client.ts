@@ -1,7 +1,7 @@
 import { checkedImageHostModel, ImageHostModelError } from '../model-kind.js'
 import { redactGatewayApiKey } from '../model-gateways/contract.js'
 import type { ImageMediaConfig } from '../media-models.js'
-import { ImageResponsesError, readResponsesImageStream, responsesJsonImage } from './responses.js'
+import { ImageResponsesError, readResponsesImageStream, responsesJsonImage, type ResponsesImagePartialEvent } from './responses.js'
 import { MAX_RESULT_ASSET_BYTES } from '../final-result.js'
 import { readReturnedImage, ReturnedImageError } from './returned-file.js'
 import { verifyGeneratedImage, ImageOutputVerificationError } from './verified-output.js'
@@ -21,6 +21,8 @@ export interface ImageConnection {
   /** Persist the cost guard only after local validation and encoding, before any billable POST. */
   beforeSubmit?: () => Promise<void>
   onResponse?: () => void
+  /** Best-effort transient preview callback for Responses partial_image events. */
+  onPartialImage?: (event: ResponsesImagePartialEvent) => void
 }
 export const MAX_IMAGE_REFERENCES = 4
 export const MAX_IMAGE_REFERENCE_BYTES = 32 * 1024 * 1024
@@ -228,6 +230,19 @@ function resolveImageDimensions(
   return { aspectRatio: targetAspect }
 }
 
+/** Only auto-request partial_images on official OpenAI Responses endpoints so third-party proxies never reject unknown tool fields with 400. */
+export function shouldAutoRequestPartialImages(baseUrl: string, extraParams?: Record<string, unknown>): boolean {
+  if (extraParams && Object.keys(extraParams).some(key => key.trim().toLowerCase() === 'partial_images')) {
+    return false
+  }
+  try {
+    const hostname = new URL(baseUrl).hostname.toLowerCase()
+    return hostname === 'api.openai.com'
+  } catch {
+    return false
+  }
+}
+
 /** One model-bound request. A retry after an ambiguous upstream result may bill twice. */
 export async function generateImage(connection: ImageConnection, prompt: string, signal?: AbortSignal, references: readonly ImageReference[] = []): Promise<GeneratedImage> {
   if (!prompt.trim() || prompt.length > 32000) return fail('请提供 1 至 32000 字的图片描述。')
@@ -271,6 +286,7 @@ export async function generateImage(connection: ImageConnection, prompt: string,
         ...(customAspectRatio ? { aspect_ratio: customAspectRatio } : {}),
         ...(quality ? { quality } : {}),
         ...(seed !== undefined ? { seed } : {}),
+        ...(shouldAutoRequestPartialImages(connection.baseUrl, extraParams) ? { partial_images: 2 } : {}),
       }],
       tool_choice: { type: 'image_generation' }, store: false, stream: true,
     })
@@ -333,7 +349,7 @@ export async function generateImage(connection: ImageConnection, prompt: string,
     let bytes: Buffer
     if (host) {
       const stream = /^text\/event-stream(?:\s*;|$)/i.test(response.headers.get('content-type') ?? '')
-      bytes = decodeOriginal(stream ? await readResponsesImageStream(response) : responsesJsonImage(await boundedJson(response, MAX_RESPONSE)))
+      bytes = decodeOriginal(stream ? await readResponsesImageStream(response, connection.onPartialImage) : responsesJsonImage(await boundedJson(response, MAX_RESPONSE)))
     } else {
       const data = await boundedJson(response, MAX_RESPONSE)
       if (!record(data) || !Array.isArray(data.data) || data.data.length !== 1 || !record(data.data[0])) return fail('出图服务没有返回一张图片，请检查网关的 Images API 配置。')

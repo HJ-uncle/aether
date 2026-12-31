@@ -178,6 +178,9 @@
 <h2 id="network-policy">网络访问策略、沙箱域名代理与 webFetch 配置</h2>
 <p><strong>命令卡中的沙箱状态</strong>：启动后以作业回执为准。比如在标准模式运行 <code>npm run build</code>，若依赖已安装、输入和产物都在工作区内，通常无需确认。「工作区可写 · 禁止联网」说明隔离已生效，不表示构建被拒绝。后台命令可在命令结果或服务详情中查看已记录的限制。</p>
 <p>如果脚本确实需要读取工作区外的另一个仓库或访问未放行的网络，Agent 可说明目标并申请<strong>「在沙箱外执行命令」</strong>。请核对命令和申请原因；「仅允许本次」不会改变会话模式，也不会授权下一次执行。沙箱内已启动的命令失败后，不会自动在宿主机重跑。</p>
+<ul>
+  <li><strong>沙箱拦截与提权链路</strong>：若命令命中系统沙箱限制（含 Windows 受限语言模式），记录会标记为「被沙箱拦截」；后续经你确认在宿主机重试同一命令时，过程区会合并为一条可展开链路，导出时也会标明执行环境。</li>
+</ul>
 <div class="callout callout--pitfall" id="npm-build-approval">
   <p class="callout__title">仅信任当前项目时才勾选「本轮允许」</p>
   <p>Windows 桌面端自管的本地单用户引擎在标准模式下可提供「允许本轮构建」。勾选并确认后，本轮可在沙箱外执行项目根目录的 <code>npm run build</code>、<code>npm run docs:check</code>、<code>npm run docs:review</code>。脚本、依赖及本轮修改过的代码都可能访问项目外文件和网络。</p>

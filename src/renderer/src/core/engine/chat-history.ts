@@ -110,7 +110,7 @@ export interface EngineHistoryRow {
   toolCall?: { id?: string; name?: string; args?: unknown; planStepId?: string } | null
   success?: boolean
   error?: unknown
-  metadata?: { planStepId?: string; steer?: boolean; steerSource?: string; senderParticipantId?: string; recipientParticipantId?: string; rootUserMessageId?: string; assistantSegmentId?: string; attemptId?: string; rootAttemptId?: string; clientMessageId?: string; executionContinuation?: { kind?: string; previousAttemptId?: string; attemptId?: string }; finalResult?: unknown; contextUsageEstimated?: boolean; contextUsageProvisional?: boolean; requestInputTokenEstimate?: number; outputContinuation?: boolean; commandJob?: unknown; commandJobs?: unknown[]; subagent?: unknown; guardianApproval?: unknown; guardian_approval?: unknown; subagentNotification?: unknown; dependencyHooks?: unknown; success?: boolean; error?: unknown; status?: string; outputPreview?: string; durationMs?: number; startedAt?: number; finishedAt?: number; runId?: string; rootRunId?: string; subagentRunId?: string; turnId?: string; collaborationDelivery?: unknown; automationTrigger?: unknown; imageEditBase?: unknown; attachments?: Array<{ name: string; type?: string; size?: number; displayName?: string; attachmentId?: string; referenceLabel?: string }>; change?: import('@shared/ipc').EngineFileChange; changes?: import('@shared/ipc').EngineFileChange[]; isCompactSummary?: boolean; syntheticDisplayTurn?: boolean; toolName?: string; interruptedToolArguments?: unknown; notExecuted?: boolean; interrupted?: boolean }
+  metadata?: { planStepId?: string; steer?: boolean; steerSource?: string; senderParticipantId?: string; recipientParticipantId?: string; rootUserMessageId?: string; assistantSegmentId?: string; attemptId?: string; rootAttemptId?: string; clientMessageId?: string; executionContinuation?: { kind?: string; previousAttemptId?: string; attemptId?: string }; finalResult?: unknown; turnItemId?: string; turnItemKind?: 'narration' | 'answer'; contextUsageEstimated?: boolean; contextUsageProvisional?: boolean; requestInputTokenEstimate?: number; outputContinuation?: boolean; commandJob?: unknown; commandJobs?: unknown[]; subagent?: unknown; guardianApproval?: unknown; guardian_approval?: unknown; subagentNotification?: unknown; dependencyHooks?: unknown; success?: boolean; error?: unknown; status?: string; outputPreview?: string; durationMs?: number; startedAt?: number; finishedAt?: number; runId?: string; rootRunId?: string; subagentRunId?: string; turnId?: string; collaborationDelivery?: unknown; automationTrigger?: unknown; imageEditBase?: unknown; attachments?: Array<{ name: string; type?: string; size?: number; displayName?: string; attachmentId?: string; referenceLabel?: string }>; change?: import('@shared/ipc').EngineFileChange; changes?: import('@shared/ipc').EngineFileChange[]; isCompactSummary?: boolean; syntheticDisplayTurn?: boolean; toolName?: string; interruptedToolArguments?: unknown; notExecuted?: boolean; interrupted?: boolean }
   isSidechain?: boolean
 }
 
@@ -473,20 +473,40 @@ export function replayMessages(rows: EngineHistoryRow[], sessionId?: string): Ch
         }
       }
     }
-    message.thinking += typeof row.reasoningContent === 'string' ? row.reasoningContent : ''
-
     // 本行的正文是调用工具前的说明，按「思考 → 正文 → 工具」回放，避免移到结果之后
     const rowItems: TimelineItem[] = []
     const rowThinking = typeof row.reasoningContent === 'string' ? row.reasoningContent : ''
+    if (rowThinking) {
+      const thinkingSep = message.thinking && !message.thinking.endsWith('\n') && !rowThinking.startsWith('\n') ? '\n\n' : ''
+      message.thinking += thinkingSep + rowThinking
+    }
     // 纯空白思考没有意义（一轮工具列表自检会产生 20+ 条碎 thinking 空段，回放时渲染成一列孤立箭头）
     if (rowThinking.trim()) rowItems.push({ kind: 'thinking', text: rowThinking })
     const rowContent = deferredContent ? '' : extractText(row.content)
+    const rowHasToolCall = Boolean(row.toolCall && typeof row.toolCall === 'object' && row.toolCall.name)
+    const rawTurnItemId = typeof row.metadata?.turnItemId === 'string' && row.metadata.turnItemId ? row.metadata.turnItemId : undefined
+    const rawTurnItemKind = row.metadata?.turnItemKind === 'narration' || row.metadata?.turnItemKind === 'answer'
+      ? row.metadata.turnItemKind
+      : undefined
+    const contentRole: 'process' | 'answer' | undefined = rawTurnItemKind === 'narration'
+      ? 'process'
+      : rawTurnItemKind === 'answer'
+        ? 'answer'
+        : rowHasToolCall
+          ? 'process'
+          : undefined
     if (rowContent) {
       // Provider length continuations are one uninterrupted response, including inside code/JSON.
       const separator = message.content && !continueOutput ? '\n\n' : ''
       if (row.id) (message.historyTextRows ??= []).push({ id: row.id, start: message.content.length + separator.length })
       message.content += separator + rowContent
-      rowItems.push({ kind: 'content', text: rowContent })
+      rowItems.push({
+        kind: 'content',
+        text: rowContent,
+        ...(rawTurnItemId ? { itemId: rawTurnItemId } : {}),
+        ...(contentRole ? { role: contentRole } : {}),
+        phase: 'completed'
+      })
     }
     if (row.toolCall && typeof row.toolCall === 'object' && row.toolCall.name) {
       const interruptedAnnouncement = Boolean(

@@ -1,7 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { request } from '../engine/client'
 import { getEngineSource, getExpectedEngine, getEngineStorageKey } from '../engine/source'
-import type { ClientSurfaceScope } from '../platform/surface-scope'
 import { getTerminalState, getSessionStatus, isProjectTerminalWorkspace, matchesTerminalScope } from '../../features/terminal/terminal-store'
 import { PREVIEW_FORMATS, WORKBENCH_ACTIONS, setWorkbenchConnected } from './capabilities'
 import { isWorkbenchOwnerCurrent } from './connection-scope'
@@ -111,11 +110,11 @@ export function waitForSessionPreview(sessionId: string, path: string, current: 
   })
 }
 
-/** Work is the only mounted session bridge. */
-export function useWorkbenchClient(sessionId: string | null, enabled: boolean, mode: ClientSurfaceScope, adapter: WorkbenchAdapter): void {
+/** Single unified desktop session bridge. */
+export function useWorkbenchClient(sessionId: string | null, enabled: boolean, adapter: WorkbenchAdapter): void {
   const source = getEngineSource()
-  const latest = useRef({ adapter, sessionId, source, mode, enabled })
-  latest.current = { adapter, sessionId, source, mode, enabled }
+  const latest = useRef({ adapter, sessionId, source, enabled })
+  latest.current = { adapter, sessionId, source, enabled }
   useEffect(() => {
     if (!enabled || !sessionId) return
     const expectedEngine = getExpectedEngine()
@@ -123,10 +122,10 @@ export function useWorkbenchClient(sessionId: string | null, enabled: boolean, m
     let registration: Registration | undefined
     let retry: ReturnType<typeof setTimeout> | undefined
     const owner = crypto.randomUUID()
-    const markConnected = (value: boolean) => { setWorkbenchConnected(source, sessionId, owner, value, mode) }
+    const markConnected = (value: boolean) => { setWorkbenchConnected(source, sessionId, owner, value) }
     let retryDelay = 3000
     let unsupported = false
-    const current = () => isWorkbenchOwnerCurrent({ source, sessionId, mode, enabled }, latest.current, getEngineSource(), disposed)
+    const current = () => isWorkbenchOwnerCurrent({ source, sessionId, enabled }, latest.current, getEngineSource(), disposed)
     const send = async <T,>(path: string, body: unknown): Promise<T> => {
       const result = await request<T>({ method: 'POST', path, body, expectedEngine, toolProfile: 'general' })
       if (!result.ok) {
@@ -207,5 +206,5 @@ export function useWorkbenchClient(sessionId: string | null, enabled: boolean, m
       disposed = true; clearTimeout(retry); markConnected(false)
       if (registration) void disconnect(registration)
     }
-  }, [sessionId, enabled, source, mode])
+  }, [sessionId, enabled, source])
 }

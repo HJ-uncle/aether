@@ -71,7 +71,7 @@ export async function dispatchChatRequest(
       ? { workspaceRoot: options.workspaceRoot, workspaceBindingEpoch: options.workspaceBindingEpoch }
       : {}),
     ...(options.memoryScope !== undefined ? { memoryScope: options.memoryScope } : {}),
-    clientCapabilities: clientCapabilities(getEngineSource(), options.sessionId, 'work')
+    clientCapabilities: clientCapabilities(getEngineSource(), options.sessionId)
   } : {
     message: options.requiredModelKind === 'image' ? text : withOriginalDeliveryGuidance(text),
     sessionId: options.sessionId || undefined,
@@ -103,7 +103,7 @@ export async function dispatchChatRequest(
     utilityModel: options.utilityModel,
     memoryScope: options.memoryScope,
     memoryPolicyVersion: MEMORY_POLICY_VERSION,
-    clientCapabilities: clientCapabilities(getEngineSource(), options.sessionId, 'work'),
+    clientCapabilities: clientCapabilities(getEngineSource(), options.sessionId),
     attachments: serializedAttachments.length ? serializedAttachments : undefined
   }
   directMediaForChat(body)

@@ -9,7 +9,7 @@ import { tMain } from './i18n'
 
 interface BrowserExecutor {
   getSettings(): { aiEnabled: boolean }
-  rememberPresentation(context: BrowserContext, mode: 'code' | 'work'): void
+  rememberPresentation(context: BrowserContext, mode: 'work'): void
   adoptUnboundTabs(context: BrowserContext, engine: BrowserConnectInput['expectedEngine']): void
   execute(request: BrowserToolRequest, context: BrowserContext, signal?: AbortSignal): Promise<BrowserToolResult>
 }
@@ -88,7 +88,7 @@ export class BrowserEngineBridge {
     if (!input || typeof input.sessionId !== 'string' || !input.sessionId.trim() || input.sessionId.length > 256 || !input.expectedEngine) {
       throw new Error(tMain('browserBridge.missingSession'))
     }
-    if (input.presentationMode !== undefined && !['code', 'work'].includes(input.presentationMode)) throw new Error(tMain('browserBridge.invalidPresentationMode'))
+    if (input.presentationMode !== undefined && input.presentationMode !== 'work') throw new Error(tMain('browserBridge.invalidPresentationMode'))
     input = structuredClone(input)
     const current = engineHost.getSnapshot()
     if (current.phase !== 'ready' || engineTargetError(current, input.expectedEngine)) throw new Error(tMain('browserBridge.engineOrSessionChanged'))

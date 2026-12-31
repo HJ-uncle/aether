@@ -13,12 +13,16 @@ describe('early delegation guidance respects the executable scope', () => {
     expect(prompt).toMatch(/persistent|configuration/i)
     expect(prompt).toContain('/ → 工具包与插件 → Agent 管理')
     expect(prompt).toMatch(/unsupported/i)
-    expect(buildExecutionProtocol(registry('read_file'), 'code', { isCodeAgent: true })).not.toContain('Agent 管理')
+    const nonWorkPrompt = buildExecutionProtocol(registry('read_file', 'write_file'), 'code', { isWorkAgent: false })
+    expect(nonWorkPrompt).toContain('/ → 工具包与插件 → Agent 管理')
+    expect(nonWorkPrompt).toContain('输出格式：')
+    expect(nonWorkPrompt).toContain('```svg')
+    expect(nonWorkPrompt).not.toContain('## 沟通原则')
     expect(buildExecutionProtocol(registry())).not.toContain('Agent 管理')
   })
 
-  it.each([false, true])('routes manual plugin selection to the slash menu (Code: %s)', isCodeAgent => {
-    const prompt = buildExecutionProtocol(registry('plugin_deliver', 'load_tools'), 'general', { isCodeAgent })
+  it.each([true, false])('routes manual plugin selection to the slash menu (isWorkAgent: %s)', isWorkAgent => {
+    const prompt = buildExecutionProtocol(registry('plugin_deliver', 'load_tools'), 'general', { isWorkAgent })
     expect(prompt).toContain('/ → 工具包与插件 → 选择名称')
     expect(prompt).not.toContain('@ → 工具包')
     expect(prompt).toContain('已可调用的插件无需用户重选')
@@ -69,5 +73,11 @@ describe('early delegation guidance respects the executable scope', () => {
     expect(prompt).not.toMatch(/subagent|新建内置角色/)
     expect(prompt).toMatch(/保留已有修改|检查/)
     expect(prompt).toMatch(/Fix causes|retries/i)
+  })
+
+  it.each([true, false])('uses unified deliverable-card rules without claiming a cardless Code mode (isWorkAgent: %s)', isWorkAgent => {
+    const prompt = buildExecutionProtocol(registry('deliver_files'), 'general', { isWorkAgent })
+    expect(prompt).toContain('Aether renders deliverable cards only for registered generated images')
+    expect(prompt).not.toContain('Code final prose')
   })
 })

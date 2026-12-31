@@ -12,7 +12,7 @@ export interface PersistedBrowserTab {
   zoomFactor: number
   viewport: BrowserViewport | null
   presentation: {
-    mode: 'code' | 'work'
+    mode: 'work'
     sessionId: string | null
   }
 }
@@ -46,7 +46,7 @@ export function toPersistedBrowserTab(tab: BrowserTabState): PersistedBrowserTab
     zoomFactor: Number.isFinite(tab.zoomFactor) ? Math.min(2, Math.max(0.5, tab.zoomFactor)) : 1,
     viewport: tab.viewport ? { ...tab.viewport } : null,
     presentation: {
-      mode: tab.presentation.mode === 'code' ? 'code' : 'work',
+      mode: 'work',
       sessionId: typeof tab.presentation.sessionId === 'string' && tab.presentation.sessionId.trim()
         ? tab.presentation.sessionId
         : null
@@ -69,7 +69,7 @@ export function sanitizePersistedBrowserTabs(raw: unknown): PersistedBrowserTab[
     const url = typeof rec.url === 'string' ? rec.url.trim() : ''
     if (!tabId || tabId.length > 128 || seen.has(tabId) || !isPersistableBrowserUrl(url)) continue
     const pres = rec.presentation as Record<string, unknown> | undefined
-    const mode = pres?.mode === 'code' ? 'code' : pres?.mode === 'work' ? 'work' : null
+    const mode = pres?.mode === 'work' ? 'work' : null
     if (!mode) continue
     const sessionId = typeof pres?.sessionId === 'string' && pres.sessionId.trim() ? pres.sessionId.trim() : null
     let zoomFactor = 1

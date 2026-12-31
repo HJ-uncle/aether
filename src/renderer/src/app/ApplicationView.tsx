@@ -191,7 +191,7 @@ export function ApplicationView({ renderSettings }: {
   const onTaskCreatedRef = useRef<(() => void) | null>(null)
   const onTaskCreated = useCallback((): void => { onTaskCreatedRef.current?.() }, [])
   const controller = useSessionController({ onTaskCreated })
-  const browser = useBrowserState('work')
+  const browser = useBrowserState()
   const browserSource = getEngineSource()
   useCodeGraphActivation(browserSource, controller.ready ? controller.workspacePath : null, controller.activeTask?.id)
   useLayoutEffect(() => {
@@ -1345,7 +1345,7 @@ export function ApplicationView({ renderSettings }: {
     // session-scoped path itself and keeps the conversation context stable.
     openWorkspace(id.startsWith('path:') ? 'workspace' : 'files')
   }, [openWorkspace, controller.artifacts, task?.id, revealWorkspaceFile, setSelectedArtifact])
-  useWorkbenchClient(controller.securitySessionId, isEngineReady(), 'work', {
+  useWorkbenchClient(controller.securitySessionId, isEngineReady(), {
     context: () => ({ mode: 'work', selectedArtifact, files: controller.artifacts.slice(0, 100).map(item => ({ path: item.path, name: item.name, status: item.status })), hasMoreFiles: controller.artifacts.length > 100 }),
     workspacePath: () => controller.activeTask?.id === controller.securitySessionId ? (controller.activeTask.workspacePath ?? null) : null,
     open: async (path, _line, current) => {

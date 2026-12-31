@@ -1528,4 +1528,96 @@ describe('Main Agent cache prefix stability (Plan 1)', () => {
     // Step 6: baseline advanced again -> zero trailing tail
     expect(captured[5].options.requestContext).toBeUndefined()
   })
+
+  it('emits Turn->Item dual-track frames without mutating outbound LLM prefix or leaking turnItem metadata', async () => {
+    vi.stubEnv('ENABLE_LONG_TERM_MEMORY', 'false')
+    vi.spyOn(workspaceManager, 'getPaths').mockReturnValue(['/turn-item-project'])
+    setSecurityMode('prefix-stability', 'session-turn-item', 'safe')
+
+    const { decodeStreamChunk } = await import('../../stream-pipeline/stream-projection.js')
+    const persisted: Message[] = []
+    const captured: Array<{ messages: Message[]; options: LLMAdapterOptions }> = []
+    const registry = new ToolRegistry()
+    registry.register(trustBuiltinTool({
+      name: 'read_file',
+      description: 'Read a file.',
+      parameters: { type: 'object' },
+      execute: async () => ({ success: true, output: 'ok' }),
+    }, 'readonly'))
+
+    let msgSeq = 0
+    const ctx = {
+      sessionId: 'session-turn-item',
+      tenantId: 'prefix-stability',
+      rootRunId: 'run-turn-item-1',
+      turnId: 'turn-item-1',
+      toolProfile: 'general',
+      tokenBudget: 200_000,
+      workspaceDir: '/turn-item-project',
+      memoryScopes: [],
+      tools: registry,
+      history: {
+        append: vi.fn(async (message: Message) => {
+          const id = message.id ?? `ti-${++msgSeq}`
+          persisted.push({ ...message, id })
+          return id
+        }),
+        getHistory: async () => persisted.map(m => ({ ...m })),
+        getFullHistory: async () => persisted.map(m => ({ ...m })),
+        getRawTokenCount: async () => 0,
+      },
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+    } as unknown as AgentContext
+
+    let step = 0
+    const llm: LLMAdapter = {
+      model: 'scripted',
+      provider: 'scripted',
+      countTokens: () => 0,
+      complete: vi.fn(),
+      stream: async function* (messages, options) {
+        captured.push({ messages: structuredClone(messages), options: options! })
+        step++
+        if (step === 1) {
+          yield { done: false, reasoningContent: 'Inspecting workspace first.' }
+          yield { done: false, content: '先读取文件确认内容：' }
+          yield { done: true, toolCalls: [{ index: 0, id: 'tc-1', name: 'read_file', args: '{"path":"a.ts"}' }] }
+        } else {
+          yield { done: false, reasoningContent: 'Ready to answer.' }
+          yield { done: false, content: '检查完成，一切正常。' }
+          yield { done: true }
+        }
+      },
+    }
+
+    const frames: string[] = []
+    for await (const frame of new ReActStrategy(llm, { maxIterations: 10, systemPrompt: 'Static system.' }).run('帮我检查 a.ts', ctx)) {
+      frames.push(frame)
+    }
+
+    const turnItems = frames
+      .filter(f => f.startsWith('\x00__turn_item__'))
+      .map(f => decodeStreamChunk(f)?.turnItem as Record<string, unknown>)
+    expect(turnItems).toEqual([
+      expect.objectContaining({ kind: 'reasoning', phase: 'started', role: 'process' }),
+      expect.objectContaining({ kind: 'answer', phase: 'started' }),
+      expect.objectContaining({ kind: 'reasoning', phase: 'completed', role: 'process' }),
+      expect.objectContaining({ kind: 'narration', phase: 'completed', role: 'process' }),
+      expect.objectContaining({ kind: 'reasoning', phase: 'started', role: 'process' }),
+      expect.objectContaining({ kind: 'answer', phase: 'started' }),
+      expect.objectContaining({ kind: 'reasoning', phase: 'completed', role: 'process' }),
+      expect.objectContaining({ kind: 'answer', phase: 'completed', role: 'answer' }),
+    ])
+
+    // Prompt cache prefix guarantee: systemPrompt, tools, and step-1 prefix messages stay byte-identical.
+    expect(captured).toHaveLength(2)
+    expect(captured[1].options.systemPrompt).toBe(captured[0].options.systemPrompt)
+    expect(JSON.stringify(captured[1].options.tools)).toBe(JSON.stringify(captured[0].options.tools))
+    expect(captured[1].messages.slice(0, captured[0].messages.length)).toEqual(captured[0].messages)
+    // Outbound LLM message payload must never expose presentation-only turnItem metadata.
+    const serializedStep2 = JSON.stringify(captured[1].messages.map(({ metadata: _m, ...rest }) => rest))
+    expect(serializedStep2).not.toContain('turnItemId')
+    expect(serializedStep2).not.toContain('turnItemKind')
+    expect(serializedStep2).not.toContain('__turn_item__')
+  })
 })

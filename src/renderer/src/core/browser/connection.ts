@@ -1,4 +1,4 @@
-import { getAppSettings, onAppSettingsChanged } from '../app-provider'
+import { onAppSettingsChanged } from '../app-provider'
 import {
   getEngineSource,
   getExpectedEngine,
@@ -6,7 +6,6 @@ import {
   subscribeEngineSource
 } from '../engine/source'
 import { onWorkspaceConnectionChanged } from '../workspace/connection'
-import type { ClientSurfaceScope } from '../platform/surface-scope'
 
 // The active task owns the browser session even when the panel is hidden.
 // Keeping the override here means the single native browser bridge never has two
@@ -19,8 +18,8 @@ export function onBrowserSessionChanged(listener: () => void): () => void {
   identityListeners.add(listener)
   return () => { identityListeners.delete(listener) }
 }
-export function getBrowserSessionId(mode: ClientSurfaceScope = 'work'): string | null {
-  return mode === 'work' ? overrideSource === getEngineSource() ? sessionOverride : null : getAppSettings().lastSessionId || null
+export function getBrowserSessionId(): string | null {
+  return overrideSource === getEngineSource() ? sessionOverride : null
 }
 
 export function setBrowserSessionOverride(
@@ -46,15 +45,15 @@ export function wireBrowserConnection(): () => void {
     // A pending identity must not attach pages to the last saved session.
     // Generation guards prevent a hidden view's old account
     // identity from being reused during an engine/source transition.
-    const mode = 'work', sessionId = getBrowserSessionId(mode)
-    const key = isEngineReady() && sessionId ? JSON.stringify([expectedEngine, sessionId, mode]) : ''
+    const sessionId = getBrowserSessionId()
+    const key = isEngineReady() && sessionId ? JSON.stringify([expectedEngine, sessionId]) : ''
     if (key === lastKey) return
     lastKey = key
     if (!key || !sessionId) {
       void window.aether.browser.disconnect().catch(() => {})
       return
     }
-    void window.aether.browser.connect({ sessionId, expectedEngine, presentationMode: mode }).catch(() => {
+    void window.aether.browser.connect({ sessionId, expectedEngine, presentationMode: 'work' }).catch(() => {
       if (lastKey === key) lastKey = ''
     })
   }

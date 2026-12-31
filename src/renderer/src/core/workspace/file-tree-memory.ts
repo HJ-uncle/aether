@@ -62,8 +62,8 @@ function matchesLegacyWorkTreeKey(key: string, source: string, rootKey: string):
 }
 
 /** Runtime generations expire on reconnect. Task preferences share by normalized
- * root (with per-session fallback); connection roots keep their legacy `code` key. */
-export function createFileTreeScope(mode: 'code' | 'work', source: string, sessionId: string, root: string): FileTreeScope {
+ * root (with per-session fallback); connection roots stay scoped per connection. */
+export function createFileTreeScope(mode: 'connection' | 'work', source: string, sessionId: string, root: string): FileTreeScope {
   const rootKey = fileTreePathKey(root)
   const legacyKey = JSON.stringify([mode, source, sessionId, rootKey])
   if (mode === 'work' && isAbsoluteTreePath(root)) {

@@ -7,9 +7,8 @@ import {
 } from '@shared/browser'
 import { t } from '@renderer/core/i18n'
 import { toast } from '@renderer/core/toast'
-import { getBrowserPresentationScope, getBrowserSurfaceOwner, onBrowserPresentationChanged } from '@renderer/core/browser/presentation'
+import { getBrowserSurfaceOwner, onBrowserPresentationChanged } from '@renderer/core/browser/presentation'
 import { BrowserScopeRegistry, browserScopeKey } from '@renderer/core/browser/scope'
-import type { ClientSurfaceScope } from '@renderer/core/platform/surface-scope'
 import { getEngineSource, subscribeEngineSource } from '@renderer/core/engine/source'
 import { closePluginDevelopment, openPluginDevelopment, refreshPluginDevelopment, pluginDevelopmentPath, type PluginDevelopmentSession } from '@renderer/core/engine/plugins'
 import { requestOrThrow } from '@renderer/core/engine/client'
@@ -117,8 +116,8 @@ export function navigatePluginBrowserPage(tabId: string, target: string): void {
 }
 subscribeEngineSource(() => { for (const tabId of pluginDocuments.keys()) { pluginDocuments.delete(tabId); receive({ type: 'closed', tabId }) } })
 extensionRegistry.subscribe(() => { for (const [tabId, document] of pluginDocuments) if (!document.development && !extensionRegistry.has(document.page.identity)) { pluginDocuments.delete(tabId); receive({ type: 'closed', tabId }) } })
-export function getBrowserState(mode?: ClientSurfaceScope): BrowserState {
-  const scope = mode ? getBrowserPresentationScope(mode) : getBrowserSurfaceOwner()
+export function getBrowserState(): BrowserState {
+  const scope = getBrowserSurfaceOwner()
   const key = browserScopeKey(scope), cached = snapshots.get(key)
   if (cached?.source === state) return cached.value
   const value = { ...state, ...registry.view(scope) }
@@ -130,8 +129,8 @@ export function onBrowserState(listener: () => void): () => void {
   listeners.add(listener)
   return () => listeners.delete(listener)
 }
-export function useBrowserState(mode?: ClientSurfaceScope): BrowserState {
-  return useSyncExternalStore(onBrowserState, () => getBrowserState(mode))
+export function useBrowserState(): BrowserState {
+  return useSyncExternalStore(onBrowserState, () => getBrowserState())
 }
 
 function isWebviewHostEvent(event: BrowserEvent): boolean {

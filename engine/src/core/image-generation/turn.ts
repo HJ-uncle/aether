@@ -9,7 +9,15 @@ import { workspaceManager } from '../../workspace/index.js'
 import { type WorkspaceBindingSnapshot } from '../../workspace/manager.js'
 import { finalResults } from '../../storage/results/index.js'
 import type { FinalResult } from '../final-result.js'
-import { directPlan, type ConfirmedImageInput, type DirectImageBatch, type ImageFramePlan } from './batch-plan.js'
+import {
+  DEFAULT_IMAGE_BATCH_CONCURRENCY,
+  MAX_IMAGE_BATCH_CONCURRENCY,
+  directPlan,
+  partitionImageExecutionWaves,
+  type ConfirmedImageInput,
+  type DirectImageBatch,
+  type ImageFramePlan
+} from './batch-plan.js'
 import { rootRunStore } from '../../storage/root-runs/index.js'
 import { withFileLocks } from '../../shared/file-version.js'
 import { readOldSnapshot, commitWriteChangeWithReceipt } from '../../tools/file/change-recorder.js'
@@ -92,7 +100,8 @@ export async function executeImageBatch(
   attachments: readonly ChatAttachmentInput[] = [],
   checkConnection?: () => Promise<ImageConnection>,
   shareOriginal = false,
-  imageEditBase?: ImageEditBase
+  imageEditBase?: ImageEditBase,
+  concurrency = DEFAULT_IMAGE_BATCH_CONCURRENCY
 ): Promise<ImageBatchExecution> {
   const frameDurations: Record<number, number> = {}
   const onFrameDuration = (index: number, durationMs: number) => { frameDurations[index] = durationMs }
@@ -140,64 +149,120 @@ export async function executeImageBatch(
     throw new ImageGenerationError(`第${first + offsetToCheck}帧：${reason} 本次调用未提交出图，修正后可在本轮继续。`, code)
   }
   let reserved = false
-  let receivedResponse = false
-  const update = async (
+  let resolveReserved!: () => void
+  let rejectReserved!: (error: unknown) => void
+  const reservedReady = new Promise<void>((resolve, reject) => {
+    resolveReserved = resolve
+    rejectReserved = reject
+  })
+  reservedReady.catch(() => {})
+
+  // Serialize all RootRun / FinalResult ledger mutations across concurrent workers
+  // while keeping upstream HTTP image requests and decoding running in parallel.
+  let stateChain: Promise<unknown> = Promise.resolve()
+  const enqueueRunState = <T>(fn: () => Promise<T>): Promise<T> => {
+    const next = stateChain.then(fn, fn)
+    stateChain = next.then(() => undefined, () => undefined)
+    return next
+  }
+
+  const update = (
     index: number,
     state: 'running' | 'succeeded' | 'failed' | 'skipped',
     asset?: string,
-    error?: string
-  ) => {
-    const updated = await rootRunStore.setImageFrame(owner, index, state, asset, error, undefined, receivedResponse)
-    await ctx.emitRootActivity?.(updated)
-  }
-  const confirmInputs = async (index: number, inputs: readonly ImageReference[], optionsKey?: string): Promise<void> => {
-    check()
-    const confirmedInputs: ConfirmedImageInput[] = []
-    for (const input of inputs) {
-      if (input.sourceImage) confirmedInputs.push({ sourceImage: { ...input.sourceImage } })
-      else if (input.sourceAttachment) confirmedInputs.push({ sourceAttachment: { ...input.sourceAttachment } })
-    }
-    try {
-      const updated = index === first
-        ? await rootRunStore.reserveImageFrames(owner, callId, plan, first, confirmedInputs, optionsKey)
-        : await rootRunStore.setImageFrame(owner, index, 'running', undefined, undefined, confirmedInputs)
-      reserved = true
-      await ctx.emitRootActivity?.(updated)
-    } catch (error) {
-      throw new ImageGenerationError(guardMessages[error instanceof Error ? error.message : ''] ?? '本轮出图状态无法确认，没有重新提交。')
-    }
-  }
-  let result: FinalResult | undefined,
-    completed = 0,
-    previousFailed = false
-  const changes: Record<string, unknown>[] = [],
-    dimensions: Array<{ path: string; width: number; height: number }> = [],
-    errors: string[] = []
-  for (const [offset, frame] of plan.entries()) {
-    const index = first + offset
+    error?: string,
     receivedResponse = false
+  ) =>
+    enqueueRunState(async () => {
+      const updated = await rootRunStore.setImageFrame(owner, index, state, asset, error, undefined, receivedResponse)
+      await ctx.emitRootActivity?.(updated)
+    })
+
+  const confirmInputs = (index: number, inputs: readonly ImageReference[], optionsKey?: string): Promise<void> =>
+    enqueueRunState(async () => {
+      check()
+      const confirmedInputs: ConfirmedImageInput[] = []
+      for (const input of inputs) {
+        if (input.sourceImage) confirmedInputs.push({ sourceImage: { ...input.sourceImage } })
+        else if (input.sourceAttachment) confirmedInputs.push({ sourceAttachment: { ...input.sourceAttachment } })
+      }
+      try {
+        const updated = index === first
+          ? await rootRunStore.reserveImageFrames(owner, callId, plan, first, confirmedInputs, optionsKey)
+          : await rootRunStore.setImageFrame(owner, index, 'running', undefined, undefined, confirmedInputs)
+        if (!reserved) {
+          reserved = true
+          resolveReserved()
+        }
+        await ctx.emitRootActivity?.(updated)
+      } catch (error) {
+        if (!reserved) rejectReserved(error)
+        throw new ImageGenerationError(guardMessages[error instanceof Error ? error.message : ''] ?? '本轮出图状态无法确认，没有重新提交。')
+      }
+    })
+
+  const maxConcurrency = Math.max(1, Math.min(MAX_IMAGE_BATCH_CONCURRENCY, Math.floor(concurrency) || DEFAULT_IMAGE_BATCH_CONCURRENCY))
+  let effectiveConcurrency = maxConcurrency
+  let result: FinalResult | undefined
+  let completed = 0
+  const frameSucceeded = new Map<number, boolean>()
+  const changeByIndex = new Map<number, Record<string, unknown>>()
+  const dimensionByIndex = new Map<number, { path: string; width: number; height: number }>()
+  const errorByIndex = new Map<number, string>()
+
+  const isRateLimitFailure = (message: string): boolean => /429|限流|请求过于频繁|rate\s*limit/i.test(message)
+
+  const runSingleFrame = async (offset: number): Promise<void> => {
+    const frame = plan[offset]
+    const index = first + offset
+    let frameReceivedResponse = false
     check()
-    if (previousFailed && frame.useLastImage) {
-      const reason = '前一帧未生成，已跳过，未提交出图。'
-      await update(index, 'skipped', undefined, reason)
-      errors.push('第' + index + '帧：' + reason)
-      continue
+    if (offset > 0) {
+      // Wait for frame 0 to atomically reserve the entire plan before any sibling dispatches.
+      await reservedReady
+      check()
     }
-    if (offset) await update(index, 'running')
-    let next: FinalResult, change: Record<string, unknown>, width: number | undefined, height: number | undefined, savedPath: string
+    if (offset > 0 && frame.useLastImage && frameSucceeded.get(index - 1) === false) {
+      const reason = '前一帧未生成，已跳过，未提交出图。'
+      await update(index, 'skipped', undefined, reason, false)
+      errorByIndex.set(index, '第' + index + '帧：' + reason)
+      frameSucceeded.set(index, false)
+      return
+    }
+    if (offset > 0) await update(index, 'running', undefined, undefined, false)
+    let next: FinalResult
+    let change: Record<string, unknown>
+    let width: number | undefined
+    let height: number | undefined
+    let savedPath: string
     try {
       const inputs = !offset || shareOriginal ? firstInputs : await resolveInputs(frame, index)
-      if (!shareOriginal) firstInputs = []
+      if (!offset && !shareOriginal) firstInputs = []
       const verifiedConnection = checkConnection ? await checkConnection() : connection
       check()
       const cfg = verifiedConnection.mediaConfig
       const optionsKey = cfg && (cfg.aspectRatio || cfg.size || cfg.quality)
         ? JSON.stringify([cfg.aspectRatio ?? '', cfg.size ?? '', cfg.quality ?? ''])
         : undefined
-      const currentConnection = {
-        ...verifiedConnection, frameIndex: index, onFrameDuration,
+      let lastPartialEmittedAt = 0
+      const currentConnection: ImageConnection = {
+        ...verifiedConnection,
+        frameIndex: index,
+        onFrameDuration,
         beforeSubmit: () => confirmInputs(index, inputs, optionsKey),
-        onResponse: () => { receivedResponse = true }
+        onResponse: () => { frameReceivedResponse = true },
+        onPartialImage: (preview) => {
+          const now = Date.now()
+          if (preview.phase === 'partial_image' && lastPartialEmittedAt > 0 && now - lastPartialEmittedAt < 200) return
+          if (preview.phase === 'partial_image') lastPartialEmittedAt = now
+          ctx.emitImagePartialPreview?.({
+            runId: ctx.rootRunId,
+            frameIndex: index,
+            partialIndex: preview.partialIndex,
+            phase: preview.phase,
+            ...(preview.dataUrl ? { dataUrl: preview.dataUrl } : {})
+          })
+        }
       }
       const generated = await generateWorkspaceImage(ctx, frame.prompt, currentConnection, binding, inputs)
       generated.guard.assertCurrent()
@@ -212,13 +277,23 @@ export async function executeImageBatch(
             ...(cleanHostModel ? { imageHostModel: cleanHostModel } : {})
           }
         : undefined
-      next = await finalResults.appendGeneratedImage(
-        ctx,
-        { path: generated.receipt.path, expectedHash: generated.receipt.expectedHash },
-        { index, prompt: frame.prompt, ...(frameDurations[index] !== undefined ? { durationMs: frameDurations[index] } : {}) },
-        inputs,
-        imageModel
-      )
+      next = await enqueueRunState(async () => {
+        check()
+        const appended = await finalResults.appendGeneratedImage(
+          ctx,
+          { path: generated.receipt.path, expectedHash: generated.receipt.expectedHash },
+          { index, prompt: frame.prompt, ...(frameDurations[index] !== undefined ? { durationMs: frameDurations[index] } : {}) },
+          inputs,
+          imageModel
+        )
+        const asset = appended.items.find((item) => item.imageFrame?.index === index)
+        if (!asset) throw new Error('已保存的图片缺少帧凭据。')
+        result = appended
+        const updated = await rootRunStore.setImageFrame(owner, index, 'succeeded', asset.assetId, undefined, undefined, true)
+        await ctx.emitRootActivity?.(updated)
+        await ctx.emitImageResult?.(appended)
+        return appended
+      })
       change = generated.change
       width = generated.width
       height = generated.height
@@ -227,22 +302,66 @@ export async function executeImageBatch(
       check()
       const reason =
         error instanceof ImageGenerationError ? error.message : '未能完成出图或保存到工作区。没有自动重试。'
-      if (!reserved) throw error
-      await update(index, 'failed', undefined, reason)
-      errors.push('第' + index + '帧：' + reason)
-      previousFailed = true
+      if (isRateLimitFailure(reason)) effectiveConcurrency = 1
+      if (!reserved) {
+        rejectReserved(error)
+        throw error
+      }
+      await update(index, 'failed', undefined, reason, frameReceivedResponse)
+      errorByIndex.set(index, '第' + index + '帧：' + reason)
+      frameSucceeded.set(index, false)
+      return
+    }
+    void next
+    changeByIndex.set(index, change)
+    if (typeof width === 'number' && typeof height === 'number') {
+      dimensionByIndex.set(index, { path: savedPath, width, height })
+    }
+    completed++
+    frameSucceeded.set(index, true)
+  }
+
+  const waves = partitionImageExecutionWaves(plan, shareOriginal)
+  for (const wave of waves) {
+    if (!wave.parallel || effectiveConcurrency <= 1) {
+      for (const offset of wave.offsets) {
+        await runSingleFrame(offset)
+      }
       continue
     }
-    // Once stored the frame is a deliverable, even if a subscriber disconnects before its notification.
-    const asset = next.items.find((item) => item.imageFrame?.index === index)
-    if (!asset) throw new Error('已保存的图片缺少帧凭据。')
-    result = next
-    changes.push(change)
-    if (typeof width === 'number' && typeof height === 'number') dimensions.push({ path: savedPath, width, height })
-    completed++
-    previousFailed = false
-    await update(index, 'succeeded', asset.assetId)
-    await ctx.emitImageResult?.(next)
+    let cursor = 0
+    const waveError: { value?: unknown } = {}
+    const workerCount = Math.min(effectiveConcurrency, wave.offsets.length)
+    const runWorker = async (workerId: number): Promise<void> => {
+      while (true) {
+        if (waveError.value !== undefined) return
+        // If rate-limited mid-wave, extra workers yield immediately so remaining frames finish serially.
+        if (workerId >= effectiveConcurrency) return
+        if (cursor >= wave.offsets.length) return
+        const offset = wave.offsets[cursor++]
+        try {
+          await runSingleFrame(offset)
+        } catch (err) {
+          if (waveError.value === undefined) waveError.value = err
+          return
+        }
+      }
+    }
+    await Promise.all(Array.from({ length: workerCount }, (_, workerId) => runWorker(workerId)))
+    if (waveError.value !== undefined) throw waveError.value
+  }
+
+  const orderedIndices = plan.map((_, offset) => first + offset)
+  const changes: Record<string, unknown>[] = []
+  const dimensions: Array<{ path: string; width: number; height: number }> = []
+  const errors: string[] = []
+  for (const index of orderedIndices) {
+    const ch = changeByIndex.get(index)
+    if (ch) changes.push(ch)
+    const dim = dimensionByIndex.get(index)
+    if (dim) dimensions.push(dim)
+    const err = errorByIndex.get(index)
+    if (err) errors.push(err)
   }
   return { result, changes, dimensions, errors, completed, first }
 }

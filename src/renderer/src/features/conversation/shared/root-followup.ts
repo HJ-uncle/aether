@@ -55,6 +55,32 @@ export function rootFollowupAttachmentRequiresNextTurn(
   return remote || attachmentsSupported === false || attachments.some(file => Boolean(file.remoteUploadId))
 }
 
+/**
+ * Pick a safe default delivery mode while a turn is running.
+ * Keep healthy text/code runs on 'current' (immediate follow-up), but automatically
+ * prefer 'next' (queue for next turn) when the active run already has tool/sandbox
+ * failures, delivered/failed image batches, or pending queued follow-ups — preventing
+ * fresh user requests from polluting an already complex or errored run context.
+ * Waiting-approval runs stay on 'current' so the user resolves the approval card first.
+ */
+export function defaultRunningDeliveryMode(input: {
+  messages: readonly Pick<ChatMessage, 'role' | 'runId' | 'tools' | 'finalResult'>[]
+  run?: Pick<RootRun, 'runId' | 'status' | 'imageBatch'>
+  queuedCount?: number
+}): 'current' | 'next' {
+  const { messages, run, queuedCount = 0 } = input
+  if (!run || run.status === 'waiting') return 'current'
+  if (queuedCount > 0) return 'next'
+  if (run.imageBatch?.frames?.length) return 'next'
+  const activeAssistant = messages.findLast((item) => item.role === 'assistant' && (!item.runId || item.runId === run.runId))
+  if (!activeAssistant) return 'current'
+  if (activeAssistant.finalResult?.presentation === 'generated-image') return 'next'
+  if (activeAssistant.tools.some((tool) => tool.state === 'error' || Boolean(tool.commandJob?.sandbox?.blocked || tool.commandJob?.sandbox?.blockedCategory))) {
+    return 'next'
+  }
+  return 'current'
+}
+
 export function rootFollowupLimitation(mentions: readonly Mention[], attachments: readonly ChatAttachment[], resourceChanges = false, attachmentsSupported: boolean | undefined = true): string {
   const attachmentIssue = attachmentLimitation(attachments, attachmentsSupported)
   if (attachmentIssue) return attachmentIssue

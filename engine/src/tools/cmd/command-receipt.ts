@@ -9,6 +9,7 @@ export interface CommandReceiptSandbox {
   fsMode?: SandboxFsMode
   networkMode?: SandboxNetworkMode
   mechanism: OsSandboxMechanism
+  blocked?: boolean
   blockedCategory?: SandboxDenialCategory
 }
 
@@ -79,6 +80,8 @@ function pageReceipt(page: CommandJobOutput): CommandReceipt {
         ...(sbx.fsMode ? { fsMode: sbx.fsMode } : {}),
         ...(sbx.networkMode ? { networkMode: sbx.networkMode } : {}),
         mechanism: sbx.mechanism,
+        ...(sbx.blocked ? { blocked: true } : {}),
+        ...(sbx.blockedCategory ? { blockedCategory: sbx.blockedCategory } : {}),
       },
     } : {}),
     ...(page.job.error ? { error: { code: page.job.error.code, message: Array.from(page.job.error.message).slice(0, 240).join('') } } : {}),

@@ -663,13 +663,23 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
         const tool = { id: `${run.runId}-check`, name: 'read_file' }
         publish({ toolCall: { ...tool, args: { path: 'report.md' } } })
         publish({ toolResult: { ...tool, success: true, output: '核对完成' } })
-        publish({ content: '已核对报告正文。' })
+        publish({ content: '已核对报告正文。' + '\n\n正在确认报告的归档位置。'.repeat(6) })
         await expect(group).toContainText('已核对报告正文。')
 
+        const scroll = work().locator('.work-conversation__scroll')
+        const latest = work().getByRole('button', { name: '回到最新', exact: true })
+        const tray = work().locator('.work-run-status-tray')
+        const stop = work().locator('.input-composer').getByRole('button', { name: '停止任务', exact: true })
+        const expectAtBottom = async (): Promise<void> => {
+          await expect(latest).toBeHidden()
+          await expect(tray).toHaveCount(0)
+          await expect(stop).toHaveClass(/input-composer__stop/)
+          await expect.poll(() => scroll.evaluate(el => Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop))).toBeLessThanOrEqual(2)
+        }
         const submit = async (text: string): Promise<void> => {
           await composer.fill(text)
           // Finish the draft tray's entrance before measuring the send itself.
-          await work().locator('.work-run-status-tray').evaluate(async tray => {
+          await tray.evaluate(async tray => {
             await new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done())))
             await Promise.allSettled(tray.getAnimations().map(animation => animation.finished))
           })
@@ -689,6 +699,8 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
         requests[0].response.writeHead(429).end(JSON.stringify({ code: 429, message: 'Too many requests' }))
         await expect(receipt).toHaveAttribute('data-delivery-state', 'failed')
         await expect(retry).toBeEnabled()
+        await expect(composer).toHaveText(text)
+        await expect(stop).toHaveClass(/work-run-stop/)
         expect(Math.abs((await bubble.boundingBox())!.y - firstBox.y)).toBeLessThanOrEqual(1)
         await retry.click()
         await expect.poll(() => requests.length).toBe(2)
@@ -709,6 +721,8 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
           return { bubbleX: b.x, bubbleY: b.y, progressX: p.x, progressY: p.y, composerY: c.y }
         }
         const sending = await layout('sending')
+        // The receipt must stay put even when the conversation overflows the viewport.
+        expect(await scroll.evaluate(el => el.scrollTop)).toBeGreaterThan(0)
         expect(Math.abs(sending.bubbleY - firstBox.y)).toBeLessThanOrEqual(1)
         await expect(group.getByRole('button', { name: '重新发送', exact: true })).toHaveCount(0)
         const checkPosition = async (state: 'queued' | 'added'): Promise<void> => {
@@ -718,6 +732,8 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
           }
         }
         response.end(envelope({ queued: true, clientMessageId, runId: run.runId }))
+        await expect(composer).toHaveText('')
+        await expectAtBottom()
         await checkPosition('queued')
         const id = `${run.runId}-supplement`
         await expect(receipt).toHaveAttribute('data-message-id', /.+/)
@@ -729,6 +745,32 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
         await checkPosition('added')
         await expect(receipt).toHaveAttribute('data-message-id', id)
         await expect(retry).toHaveCount(0)
+
+        // A delivered supplement stays in the turn, not in the empty composer.
+        await expectAtBottom()
+        publish({ content: '\n\n正在逐项核对归档内容。'.repeat(12) })
+        await expect(group).toContainText('正在逐项核对归档内容。')
+        await expectAtBottom()
+        for (const via of ['wheel', 'scrollbar']) {
+          await scroll.hover({ position: { x: 8, y: 32 } })
+          await page.mouse.wheel(0, -600)
+          await expect(latest).toBeVisible()
+          await expect(tray).toBeVisible()
+          if (via === 'wheel') {
+            // Return immediately, while the status row is still sliding in.
+            await page.mouse.wheel(0, 5000)
+          } else {
+            const bar = page.locator('.overlay-scrollbar--y.is-visible')
+            await bar.locator('.overlay-scrollbar__thumb').hover()
+            const track = (await bar.boundingBox())!
+            await page.mouse.down()
+            try {
+              await expect(bar).toHaveClass(/is-dragging/)
+              await page.mouse.move(track.x + track.width / 2, track.y + track.height - 1, { steps: 6 })
+            } finally { await page.mouse.up() }
+          }
+          await expectAtBottom()
+        }
 
         await submit(uncertain)
         await expect.poll(() => requests.length).toBe(3)
@@ -964,7 +1006,8 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
     transition('running')
     await expectTaskProcess(run, 'running', true)
     await expect(list.locator('[data-spin]')).toHaveCount(2)
-    await expect(turn(run).locator('.work-message__reply-actions .turn-usage')).toHaveCount(0)
+    await expect(turn(run).locator('.work-process-stack .turn-usage')).toHaveCount(0)
+    await expect(turn(run).locator('.work-message__reply-actions > .turn-usage')).toBeVisible()
     transition('succeeded')
     await expectTaskProcess(run, 'settled', false)
     await expect(processToggle(run)).toContainText('1 / 6 项目标完成 · 1 已取消')
@@ -979,13 +1022,13 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
     await expect(list.locator('[data-status="unconfirmed"]')).toHaveCount(4)
   })
 
-  test('V1 查看记录只显示工具自身状态，用量与耗时在记录末尾', async () => {
+  test('V1 查看记录只显示工具自身状态，用量与耗时位于回复底部', async ({}, info) => {
     await work().getByRole('textbox', { name: '继续对话', exact: true }).fill('核对模板字段')
     await work().getByRole('button', { name: '发送', exact: true }).click()
     await expect.poll(() => current.seq).toBe(2)
     const run = { ...current }, row = turn(run)
     const records = row.locator('.work-plan__raw-records')
-    const usage = records.locator('.turn-usage')
+    const usage = row.locator('.work-message__reply-actions > .turn-usage')
     const toggle = records.locator('.work-plan__raw-summary')
     await openRunningPlan(run)
     await expect(taskList(run).locator('[data-spin]')).toHaveCount(1)
@@ -993,7 +1036,13 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
     publish({ usage: { promptTokens: 7000, completionTokens: 300, totalTokens: 7300 } })
     publish({ toolCall: { ...tool, args: { path: 'template.md' } } })
     await expect(records).not.toHaveAttribute('open')
-    await expect(usage).toHaveCount(0)
+    await expect(records.locator('.turn-usage')).toHaveCount(0)
+    await expect(row.locator('.work-process-stack .turn-usage')).toHaveCount(0)
+    await expect(usage).toBeVisible()
+    await expect(usage.locator('.turn-usage__tokens')).toContainText('tokens')
+    await expect(usage.locator('.turn-usage__time')).toBeVisible()
+    await page.mouse.move(10, 10)
+    await row.screenshot({ path: info.outputPath('usage-footer-collapsed.png'), animations: 'disabled' })
     await toggle.click()
     const section = records.locator('.work-process-section__toggle').last()
     await expect(section).toHaveAttribute('data-running', 'true')
@@ -1002,17 +1051,21 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
     await expect(section).not.toHaveAttribute('data-running')
     await expect(records).not.toContainText('等待 Agent 响应')
     await expect(row.locator('.work-message__processing')).toHaveCount(0)
-    await expect(records.locator('.work-message__process-viewport + .turn-usage:last-child')).toBeVisible()
-    await expect(usage.locator('.turn-usage__tokens')).toContainText('tokens')
-    await expect(usage.locator('.turn-usage__time')).toBeVisible()
+    await expect(records.locator('.turn-usage')).toHaveCount(0)
+    await expect(row.locator('.work-process-stack .turn-usage')).toHaveCount(0)
+    await expect(usage).toBeVisible()
+    await page.mouse.move(10, 10)
+    await row.screenshot({ path: info.outputPath('usage-footer-expanded.png'), animations: 'disabled' })
     await usage.getByRole('button').click()
     await expect(page.locator('.usage-popover__total-value')).toHaveText('7.3k')
     await expect(page.locator('.usage-popover__total-value')).toHaveAttribute('data-tooltip', '7,300 tokens')
     await page.keyboard.press('Escape')
     await toggle.click()
-    await expect(usage).toHaveCount(0)
+    await expect(records).not.toHaveAttribute('open')
+    await expect(usage).toBeVisible()
     await expect(taskList(run).locator('[data-spin]')).toHaveCount(1)
     transition('succeeded')
+    await expect(usage).toBeVisible()
   })
 
   test('V1 并行清单归属、折叠与终态回看', async () => {
@@ -1026,6 +1079,12 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
     await openRunningPlan(run)
     await expect(turn(run).locator('.work-process-stack > .work-progress-panel:first-child')).toBeVisible()
     const records = turn(run).locator('.work-progress-panel + .work-plan__raw-records')
+    await expect(records).toHaveCount(0)
+    await expect(turn(run).locator('.work-process-stack .turn-usage')).toHaveCount(0)
+    await expect(turn(run).locator('.work-message__reply-actions > .turn-usage')).toBeVisible()
+    const recordTool = { id: `${run.runId}-record`, name: 'read_file' }
+    publish({ toolCall: { ...recordTool, args: { path: 'notes.md' } } })
+    publish({ toolResult: { ...recordTool, success: true, output: 'ok' } })
     await expect(records).toBeVisible()
     await expect(records).not.toHaveAttribute('open')
     await records.locator('summary').first().click()

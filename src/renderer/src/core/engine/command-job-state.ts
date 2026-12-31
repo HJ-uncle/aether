@@ -25,8 +25,13 @@ export const commandStatusLabels: Record<CommandJobStatus, string> = {
   get timed_out() { return t('core.commandJob.statusTimedOut') },
   get interrupted() { return t('core.commandJob.statusInterrupted') }
 }
+export function isCommandJobSandboxBlocked(job: CommandJobSnapshot): boolean {
+  return Boolean(job.sandbox?.blocked || job.sandbox?.blockedCategory)
+}
+
 /** A deliberate stop is a normal control action in the transcript, not an error. */
 export function commandJobDisplayLabel(job: CommandJobSnapshot): string {
+  if (isCommandJobSandboxBlocked(job)) return t('core.commandJob.statusSandboxBlocked')
   return job.status === 'cancelled' ? t('core.commandJob.statusStopped') : commandStatusLabels[job.status]
 }
 export function commandJobStopMessage(job: CommandJobSnapshot): string | undefined {
@@ -69,6 +74,7 @@ export function mergeCommandJob(previous: CommandJobSnapshot | undefined, incomi
   return incoming
 }
 export function commandToolState(job: CommandJobSnapshot): ToolActivity['state'] {
+  if (isCommandJobSandboxBlocked(job)) return 'error'
   return commandJobActive(job) ? 'running' : job.status === 'succeeded' ? 'done' : job.status === 'cancelled' ? 'cancelled' : job.status === 'interrupted' ? 'interrupted' : 'error'
 }
 /** Retained diagnostics must not recreate cards after their owning conversation turn is deleted. */
@@ -144,8 +150,26 @@ export function mergeCommandOutput(previous: CommandOutputState, page: CommandJo
   return { entries, bytes, cursor: page.nextCursor, cursorOffset: offset, initialized: true,
     hasMore: page.hasMore, tail: previous.tail || page.tail === true || dropped > 0, truncated: previous.truncated || page.truncated }
 }
+function exportCommandSandboxSummary(job: CommandJobSnapshot): string {
+  const sbx = job.sandbox
+  if (!sbx) return ''
+  if (sbx.blocked || sbx.blockedCategory) {
+    return t('core.commandJob.summarySandboxBlocked', {
+      category: sbx.blockedCategory ?? 'policy',
+      mechanism: sbx.mechanism
+    })
+  }
+  if (sbx.enforced) {
+    return t('core.commandJob.summarySandboxEnforced', { mechanism: sbx.mechanism })
+  }
+  if (sbx.requestedMode === 'none') {
+    return t('core.commandJob.summarySandboxUnsandboxed')
+  }
+  return ''
+}
+
 export function exportCommandJob(job: CommandJobSnapshot): string {
-  return [t('core.commandJob.summaryStatus', { status: commandJobDisplayLabel(job) }), commandJobStopMessage(job) ?? '', t('core.commandJob.summaryCwd', { cwd: job.cwd }), t('core.commandJob.summaryCommand', { command: commandJobInvocation(job) }),
+  return [t('core.commandJob.summaryStatus', { status: commandJobDisplayLabel(job) }), exportCommandSandboxSummary(job), commandJobStopMessage(job) ?? '', t('core.commandJob.summaryCwd', { cwd: job.cwd }), t('core.commandJob.summaryCommand', { command: commandJobInvocation(job) }),
     job.exitCode === null ? '' : t('core.commandJob.summaryExitCode', { exitCode: job.exitCode }), job.signal ? t('core.commandJob.summarySignal', { signal: job.signal }) : '',
     job.error ? t('core.commandJob.summaryReason', { code: job.error.code, message: job.error.message }) : '', t('core.commandJob.summaryJob', { jobId: job.jobId })].filter(Boolean).join('\n')
 }

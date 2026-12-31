@@ -3,9 +3,7 @@ import { NextTurnQueueError, type FrozenQueueSubmission, type NextTurnQueueScope
 
 export const SESSION_QUEUE_TRANSPORT = Object.freeze({ toolProfile: 'general', runLifetime: 'durable', subagentProtocol: 2 })
 export function queueTransport(owner: NextTurnQueueScope['owner']): typeof SESSION_QUEUE_TRANSPORT {
-  // Keep old journal scopes distinguishable; never reinterpret their frozen
-  // requests as work requests or send them through the remaining owner.
-  if (owner !== 'work') fail('此队列属于已移除的 Code 界面，原记录保留且不会自动投递')
+  if (owner !== 'work') fail('此队列归属无效，原记录保留且不会自动投递')
   return SESSION_QUEUE_TRANSPORT
 }
 export interface AdmissionOutcomeRoot {

@@ -41,7 +41,8 @@ import { DeliveryOriginalFiles } from './DeliveryOriginalFiles'
 import { ProcessPanel } from './ProcessPanel'
 import { ProcessSection } from './ProcessSection'
 import { stageText, useMessageStage } from './SessionRunFeedback'
-import { hasRunningProcessSection, latestProcessSection, sessionProcessSections, type ProcessItem } from './process-sections'
+import { hasRunningProcessSection, latestProcessSection, sessionProcessSections, type ProcessItem, type ProcessSectionSegment } from './process-sections'
+import { SandboxEscalationChain } from './SandboxEscalationChain'
 import { ToolActivity } from './ToolActivity'
 import { captureSessionCollaborationMembership, sessionMessageThinking, sessionMessageTimeline, sessionMessagePresentation, sessionTranscriptPresentation, type SessionCollaborationMembership, type SessionMessageSegment, type SessionPresentationSegment } from './message-timeline'
 import { replaceLastAssistantSegments } from './conversation-turns'
@@ -522,7 +523,8 @@ export const MessageContent = memo(function MessageContent({
     ? collaborationSummary(sessionId, subagentTools, collaborationMessages.length) : undefined
   // In task mode wait for the turn to settle before showing standalone footer
   // usage; a running turn has no finished reply and may still gain a plan or records.
-  const footerUsage = !plan && !usageInProcess && (!taskView || !turnRunning) && usage
+  // Turns with a plan keep their full usage capsule in the reply footer, matching normal mode.
+  const footerUsage = !usageInProcess && (!taskView || Boolean(plan) || !turnRunning) && usage
   const handleSingleSectionOpenChange = (next: boolean): void => {
     if (next && !singleSectionOpen && message.deferredReasoning?.messageIds.length) {
       void Promise.resolve(onLoadProcess?.()).catch((err) => {
@@ -582,7 +584,19 @@ export const MessageContent = memo(function MessageContent({
     const timer = window.setTimeout(() => setCopied(false), 1800)
     return () => window.clearTimeout(timer)
   }, [copied])
-  const renderProcessItem = (item: ProcessItem, latestSection = false, latestItemKey?: string, itemActive = processOpen): ReactNode => item.kind === 'tools' ? (
+  const renderProcessItem = (item: ProcessSectionSegment, latestSection = false, latestItemKey?: string, itemActive = processOpen): ReactNode => item.kind === 'escalation-chain' ? (
+    <SandboxEscalationChain
+      key={item.key}
+      chain={item}
+      fileContext={fileContext}
+      onOpenChange={onOpenChange}
+      revealTool={revealTool}
+      turnRunning={turnRunning}
+      active={active && itemActive}
+      readOnly={readOnly}
+      renderBetween={child => renderProcessItem(child, false, latestItemKey, itemActive)}
+    />
+  ) : item.kind === 'tools' ? (
     <InlineActivity key={item.key} tools={item.tools} fileContext={fileContext} onOpenChange={onOpenChange}
       revealTool={revealTool} expanded contained={!showAllContent} groupRepeated={false}
       turnRunning={turnRunning} active={active && itemActive} readOnly={readOnly} />
@@ -606,9 +620,9 @@ export const MessageContent = memo(function MessageContent({
       <SessionAssistantContent text={item.text} streaming={message.status === 'streaming' && (!taskModeEnabled || item.key === segments.at(-1)?.key)} fileContext={fileContext} renderImages={showAllContent} />
     </div>
   )
-  const latestItemKeyForSection = (section?: { segments: ProcessItem[] }): string | undefined => section?.segments.findLast(item => {
+  const latestItemKeyForSection = (section?: { segments: ProcessSectionSegment[] }): string | undefined => section?.segments.findLast(item => {
     if (item.kind === 'thinking') return thinkingOpen && Boolean(item.text.trim())
-    return item.kind === 'tool' || item.kind === 'tools' || item.kind === 'collaboration'
+    return item.kind === 'tool' || item.kind === 'tools' || item.kind === 'collaboration' || item.kind === 'escalation-chain'
   })?.key
   const renderProcess = (segment: Extract<SessionPresentationSegment, { kind: 'process' }>, precomputed?: ReturnType<typeof sessionProcessSections>): ReactNode => {
     // The page is already an explicitly opened tool group; don't require a second disclosure.
@@ -748,7 +762,7 @@ export const MessageContent = memo(function MessageContent({
                       <ProcessPanel running={turnRunning} memoryKey={panelKey}>
                         {renderProcess({ kind: 'process', key: processScope, segments: executionSegments }, processSections)}
                       </ProcessPanel>
-                    ) : plan && (hasRecords || processWindow || usage) ? (
+                    ) : plan && (hasRecords || processWindow) ? (
                       <details className="work-plan__raw-records" open={showRecords}
                         onToggle={event => setRecordsOpen(event.currentTarget.open)}>
                         <summary className="work-plan__raw-summary">
@@ -760,7 +774,6 @@ export const MessageContent = memo(function MessageContent({
                         {showRecords && hasRecords && <ProcessPanel running={turnRunning} memoryKey={panelKey}>
                           {renderProcess({ kind: 'process', key: processScope, segments: executionSegments }, processSections)}
                         </ProcessPanel>}
-                        {showRecords && usage}
                       </details>
                     ) : null}
                   </div>

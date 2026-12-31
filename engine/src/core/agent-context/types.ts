@@ -577,6 +577,13 @@ export interface AgentContext {
   /** Best-effort absolute count of resolved items, including failures; not a receipt. */
   emitFileBatchProgress?: (event: { toolCallId: string; processed: number; total: number }) => void
   emitImageResult?: (result: import('../final-result.js').FinalResult) => void | Promise<void>
+  emitImagePartialPreview?: (event: {
+    runId?: string
+    frameIndex: number
+    partialIndex: number
+    phase: 'in_progress' | 'generating' | 'partial_image'
+    dataUrl?: string
+  }) => void
   emitRootActivity?: (run: import('../../storage/root-runs/index.js').RootRun) => void | Promise<void>
   rootSessionId?: string
   parentSessionId?: string

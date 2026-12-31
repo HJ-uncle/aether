@@ -90,7 +90,7 @@ export function createDelegatedImageTool(
     displayName: '生成或编辑图片',
     executionMode: 'serial',
     description:
-      '用户要求生成、修改或合成图片时调用。用户未指定张数或分镜范围时，默认只生成 1 张（用 prompt）。用户明确指定张数，或要求按剧情/分镜表生成全部或连续多帧时，将要生成的画面按顺序放入 frames 连续执行，没有 3 张上限；不要在未完成时停下要求用户再次点击或拆成多条消息（超长分镜如上百帧可一次放入 frames，也可在当前轮按顺序分批连续调用 generate_image 直到全部完成）。连贯动作从第二帧开始设 useLastImage:true，逐帧以上一张实际成品为底图；独立图省略。首帧只有用户要延续会话上一张图时才设 useLastImage:true；已附底图无需设置。省略 referencePaths 时默认附带本轮上传的图片附件；若跨轮次或连续多帧需要持续固定绑定工作区内的角色三视图/设定图/历史生成原图，请在 referencePaths 中传入对应工作区路径；分支继承的生成图可直接传历史出图回执中的完整原路径，无需读取或复制文件（单帧最多 4 张，可与 useLastImage:true 联用；若用户本轮已固定底图则底图自动保留在首位）。只讨论或写提示词不调用。结果已登记，不要重复购买。',
+      '用户要求生成、修改或合成图片时调用。用户未指定张数或分镜范围时，默认只生成 1 张（用 prompt）。用户明确指定张数，或要求按剧情/分镜表生成全部或连续多帧时，将要生成的画面按顺序放入 frames 连续执行，没有 3 张上限；不要在未完成时停下要求用户再次点击或拆成多条消息（超长分镜如上百帧可一次放入 frames，也可在当前轮按顺序分批连续调用 generate_image 直到全部完成）。连贯动作从第二帧开始设 useLastImage:true，逐帧以上一张实际成品为底图；独立图省略。首帧只有用户要延续会话上一张图时才设 useLastImage:true；已附底图无需设置。省略 referencePaths 时默认附带本轮上传的图片附件；若跨轮次或连续多帧需要持续固定绑定工作区内的角色三视图/设定图/历史生成原图，请在 referencePaths 中传入对应工作区路径；分支继承的生成图可直接传历史出图回执中的完整原路径，无需读取或复制文件（单帧最多 4 张，可与 useLastImage:true 联用；若用户本轮已固定底图则底图自动保留在首位）。只讨论或写提示词不调用。原图会自动登记为卡片成果，无需再加载或调用 deliver_files，也不要重复购买。',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -215,7 +215,7 @@ export function createDelegatedImageTool(
         if (!out.completed) return fail(out.errors.slice(0, MAX_INLINE_ERRORS).join('；') || '未生成图片。')
         const message = out.errors.length
           ? '部分图片已生成；如实说明哪些帧没有完成，不要自动重试。'
-          : '已保存本次请求的原图并登记为本轮成果。若用户要求的画面已全部完成则直接答复；若还有明确要求的后续分镜或画面，请在当前轮继续调用 generate_image 按顺序完成。'
+          : '已保存本次请求的原图并自动登记为本轮卡片成果（无需再加载或调用 deliver_files）。若用户要求的画面已全部完成则直接答复；若还有明确要求的后续分镜或画面，请在当前轮继续调用 generate_image 按顺序完成。'
         return {
           success: !out.errors.length,
           output: JSON.stringify({

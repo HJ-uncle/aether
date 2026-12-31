@@ -232,6 +232,21 @@ export function mergeContinuationAssistantSegments(messages: ChatMessage[], targ
     } else if (after !== undefined) usage[key] = after
     else if (before !== undefined) usage[key] = before
   }
+  const joinSegment = (prev: string, next: string, seamless = false): string => {
+    if (!prev) return next
+    if (!next) return prev
+    if (seamless || !next.trim()) return prev + next
+    if (prev.endsWith('\n\n') || next.startsWith('\n\n')) return prev + next
+    if (prev.endsWith('\n') || next.startsWith('\n')) {
+      return prev.replace(/\n$/, '') + '\n\n' + next.replace(/^\n/, '')
+    }
+    return `${prev}\n\n${next}`
+  }
+  // Only provider length continuations that resume directly into text stay seamless;
+  // tool-approval or multi-step resumes start a fresh paragraph so narration never glues together.
+  const seamlessContent = previous.run?.stopReason === 'max_tokens' &&
+    previous.items.at(-1)?.kind === 'content' &&
+    current.items[0]?.kind === 'content'
   const merged: ChatMessage = {
     ...previous,
     ...current,
@@ -243,8 +258,8 @@ export function mergeContinuationAssistantSegments(messages: ChatMessage[], targ
     runId: target.runId,
     attemptId: target.attemptId,
     conversationId: current.conversationId ?? previous.conversationId,
-    content: previous.content + current.content,
-    thinking: previous.thinking + current.thinking,
+    content: joinSegment(previous.content, current.content, seamlessContent),
+    thinking: joinSegment(previous.thinking, current.thinking, false),
     tools: [...settleOrphanRunningTools(previous.tools, 'interrupted'), ...current.tools],
     items: [...previous.items, ...current.items],
     createdAt: Math.min(previous.createdAt, current.createdAt),

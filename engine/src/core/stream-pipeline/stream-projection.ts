@@ -46,7 +46,7 @@ const jsonFrames: Record<string, string> = {
   __tool_end__: 'toolEnd', __ask_user__: 'ask_user', __tool_call__: 'toolCall',
   __tool_result__: 'toolResult', __permission_request__: 'permissionRequest',
   __message_block__: 'messageBlock', __flow__: 'flow', __todo__: 'todo', __file_change__: 'fileChange',
-  __final_result__: 'finalResult',
+  __final_result__: 'finalResult', __image_partial__: 'imagePartialPreview', __turn_item__: 'turnItem',
 }
 const textFrames: Record<string, string> = {
   __thinking__: 'thinking', __assistant_msg_id__: 'assistantMsgId',

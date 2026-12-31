@@ -354,6 +354,7 @@ export function Conversation({
     return groups
   }, [controller.messages])
   const scrollRef = useRef<HTMLDivElement>(null)
+  const contentRef = useRef<HTMLDivElement>(null)
   const insertQuoteRef = useRef<((quotedMarkdown: string) => void) | null>(null)
   const retryFollowupRef = useRef<((message: ChatMessage) => void) | null>(null)
   const retryFollowup = useCallback((message: ChatMessage) => retryFollowupRef.current?.(message), [])
@@ -660,6 +661,18 @@ export function Conversation({
   const showLatest = latestPending || awayFromBottom
   // Keep decisions reachable at the live tail, but don't repeat its progress row.
   const showRunTray = showLatest || pendingEntries.length > 0
+  // Keep the current scrollTop as the tray closes. New text fills the freed
+  // space first; a shorter reply can never leave more than one tray of space.
+  const preserveFollowupPosition = (trayHeight: number): void => {
+    const scroll = scrollRef.current, content = contentRef.current
+    if (!trayHeight || !content || !scroll?.scrollTop || !followRef.current) return
+    if (sessionConversationAwayFromBottom(scroll) !== false) return
+    content.style.minHeight = `calc-size(max-content, min(size + ${trayHeight}px, 100% + ${scroll.scrollTop}px))`
+  }
+  useLayoutEffect(() => {
+    const content = contentRef.current
+    return () => { content?.style.removeProperty('min-height') }
+  }, [positionKey, taskRunning, showRunTray])
   useEffect(() => {
     // Reading old turns or keeping this view mounted in the background is not
     // seeing the new result. Reuse the conversation's existing scroll state.
@@ -701,11 +714,6 @@ export function Conversation({
     }
     return grouped.size ? grouped : null
   }, [followupReceipts, conversationGroups])
-  // A draft puts Stop in the run tray. Keep it there for the rest of this
-  // run once supplemented: clearing the draft must not resize a following viewport.
-  const liveGroup = taskRunning ? conversationGroups.at(-1) : undefined
-  const keepRunTray = Boolean(liveGroup && (followupReceiptsByGroup?.has(liveGroup.id) ||
-    liveGroup.messages.some(row => row.rootFollowup && !isCollaborationMessage(row))))
   const turnTodos = useMemo(() => controller.assignTodos(conversationGroups.map(group => ({
     id: group.id, identity: group.identity, messages: taskModeEnabled ? group.messages : undefined,
     owners: group.messages.flatMap(message => [message.conversationId ? `conversation:${message.conversationId}` : '', message.runId ? `run:${message.runId}` : '']).filter(Boolean)
@@ -1266,7 +1274,7 @@ export function Conversation({
       if (frame === null) frame = window.requestAnimationFrame(update)
     })
     observer.observe(element)
-    if (element.firstElementChild) observer.observe(element.firstElementChild)
+    if (contentRef.current) observer.observe(contentRef.current)
     return () => {
       observer.disconnect()
       if (frame !== null) window.cancelAnimationFrame(frame)
@@ -1722,7 +1730,7 @@ export function Conversation({
           scrollIntent.handlers.onKeyDownCapture?.(event)
         }}
       >
-        <div className="work-conversation__content" data-history-start={0} data-history-end={controller.messages.length}>
+        <div ref={contentRef} className="work-conversation__content" data-history-start={0} data-history-end={controller.messages.length}>
           {displayHistoryErrorNotice.visible ? <IssueNotice compact
             issue={presentClientIssue(displayHistoryErrorNotice.value, {
               operation: 'session-history', intent: 'user-read',
@@ -1809,7 +1817,8 @@ export function Conversation({
         onEdit={editRecommendation}
       />
       </div>
-      <div className="work-conversation__footer" data-question-open={activePendingEntry?.item.kind === 'ask' && !pendingCollapsed || undefined}>
+      <div className="work-conversation__footer" data-show-latest={showLatest || undefined}
+        data-question-open={activePendingEntry?.item.kind === 'ask' && !pendingCollapsed || undefined}>
         <div className="work-conversation__floating">
           <MotionPresence show={Boolean(selectionNotice)} asChild>
             <div className="chat__toast" role="status">{selectionNoticeShown}</div>
@@ -1874,7 +1883,6 @@ export function Conversation({
               onContinue={continueTask}
               insertQuoteRef={insertQuoteRef}
               retryFollowupRef={retryFollowupRef}
-              keepRunTray={keepRunTray}
               statusTray={showStop =>
                 <SessionRunStatus
                   controller={controller}
@@ -1929,6 +1937,7 @@ export function Conversation({
                   pendingPanel={pictureQuestion ? null : pendingPanel}
                 />
               }
+              onFollowupAccepted={preserveFollowupPosition}
               onPreserveReading={() => {
                 // A card or composer resize can briefly create a gap before the
                 // ResizeObserver catches up. Preserve intent, not that transient gap.

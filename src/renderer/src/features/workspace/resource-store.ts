@@ -68,7 +68,7 @@ export function resolvedSessionResourceId(resources: ResourceState, webIds: read
   return resources.files[0]?.id ?? (webIds[0] ? `web:${webIds[0]}` : null)
 }
 export function sessionResourceBrowserTabs(tabs: readonly BrowserTabState[], sessionId: string): BrowserTabState[] {
-  const scope = getBrowserPresentationScope('work', sessionId)
+  const scope = getBrowserPresentationScope(sessionId)
   return tabs.filter(tab => browserTabInScope(tab, scope))
 }
 function update(sessionId: string, next: ResourceState): void {

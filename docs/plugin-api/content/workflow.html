@@ -177,7 +177,7 @@
 </ol>
 
 <h3 id="turn-output-measurement">「本次问答」用量与耗时</h3>
-<p>开启<a href="config-settings.html#common-settings">「显示会话用量」</a>后，点击用量按钮打开<strong>「本次问答」</strong>。开启<a href="config-workbench.html#conversation-task-mode">任务模式</a>时，展开本轮执行记录即可找到用量图标。没有执行记录或已关闭任务模式时，用量入口在回复下方。</p>
+<p>开启<a href="config-settings.html#common-settings">「显示会话用量」</a>后，点击用量按钮打开<strong>「本次问答」</strong>。有任务清单、没有执行记录或已关闭<a href="config-workbench.html#conversation-task-mode">任务模式</a>时，用量入口都在回复下方；任务模式下仅无清单但有执行记录的轮次，展开本轮执行记录即可找到用量图标。</p>
 <ul>
   <li><strong>用量明细</strong>：弹层显示模型、对话时间、任务耗时、总 Token 和子代理用量。累计输入 Prompt、缓存命中和输出 Completion 各行列出 Token 数值和占比。没有总用量时显示「总 Token 未报告」。</li>
   <li><strong>用量条</strong>：数据完整时，细条汇总本轮及子代理用量。绿色为缓存命中，蓝灰为未命中输入，灰色为输出。悬停可查看用量。例如，输入 800、命中 600、输出 200 时，绿色占整条的 60%，占输入的 75%。</li>

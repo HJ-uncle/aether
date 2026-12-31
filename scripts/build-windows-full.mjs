@@ -3,6 +3,7 @@ import { lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSy
 import { join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import windowsRelease from './sign-windows-release.cjs'
+import { syncWorkspaceVersions } from './sync-version.mjs'
 
 const {
   artifactPaths,
@@ -70,6 +71,10 @@ async function buildWindowsFull(releaseMode) {
 
   const engineSource = resolve(appRoot, process.env.AETHER_ENGINE_SOURCE || 'engine')
   const engineRoot = realpathSync(engineSource)
+  const synced = syncWorkspaceVersions({ appRoot, engineRoot })
+  if (synced.changed.length > 0) {
+    console.log(`[build:win:full] 已按桌面版本号 ${synced.version} 自动同步引擎版本`)
+  }
   const engine = readJson(join(engineRoot, 'package.json'))
   if (!engine.scripts?.['build:cdn'] || !/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)*$/.test(engine.version ?? '')) {
     throw new Error(`引擎源码目录缺少有效的版本号或 build:cdn 命令：${engineRoot}`)

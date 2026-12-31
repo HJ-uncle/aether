@@ -434,3 +434,47 @@ export function directPlan(raw: string, setting?: DirectImageBatch): ImageFrameP
     }
   })
 }
+
+export const DEFAULT_IMAGE_BATCH_CONCURRENCY = 2
+export const MAX_IMAGE_BATCH_CONCURRENCY = 3
+
+export interface ImageExecutionWave {
+  /** Whether frames in this wave are mutually independent and safe for bounded parallel dispatch. */
+  parallel: boolean
+  /** Zero-based offsets into the batch plan. */
+  offsets: number[]
+}
+
+/**
+ * Partition an image batch into ordered execution waves.
+ * Independent frames (useLastImage !== true) group into parallel waves;
+ * frames chained to the previous image (or shareOriginal batches) stay strictly serial.
+ */
+export function partitionImageExecutionWaves(
+  plan: readonly ImageFramePlan[],
+  shareOriginal = false
+): ImageExecutionWave[] {
+  if (plan.length === 0) return []
+  if (shareOriginal || plan.length === 1) {
+    return plan.map((_, offset) => ({ parallel: false, offsets: [offset] }))
+  }
+  const waves: ImageExecutionWave[] = []
+  let currentParallel: number[] = []
+  const flushParallel = (): void => {
+    if (!currentParallel.length) return
+    waves.push({ parallel: currentParallel.length > 1, offsets: currentParallel })
+    currentParallel = []
+  }
+  for (let offset = 0; offset < plan.length; offset++) {
+    const frame = plan[offset]
+    // offset > 0 with useLastImage depends directly on the previous frame's persisted output.
+    if (offset > 0 && frame.useLastImage === true) {
+      flushParallel()
+      waves.push({ parallel: false, offsets: [offset] })
+    } else {
+      currentParallel.push(offset)
+    }
+  }
+  flushParallel()
+  return waves
+}

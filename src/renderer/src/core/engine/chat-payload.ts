@@ -15,14 +15,84 @@ import {
 import { t } from '../i18n'
 function newId(): string { return globalThis.crypto.randomUUID() }
 
-function appendTimeline(items: TimelineItem[], kind: 'thinking' | 'content', text: string): void {
+function appendTimeline(items: TimelineItem[], kind: 'thinking' | 'content', text: string): boolean {
   const last = items[items.length - 1]
-  if (last && last.kind === kind) {
+  if (last && last.kind === kind && last.phase !== 'completed') {
+    const wasEmptyPlaceholder = last.text.length === 0
     // 浅拷贝的数组与上一帧共享条目对象：合并时必须换出新对象，不能原地改
-    items[items.length - 1] = { kind, text: last.text + text }
-  } else {
-    items.push({ kind, text })
+    items[items.length - 1] = { ...last, text: last.text + text }
+    return wasEmptyPlaceholder
   }
+  items.push({ kind, text })
+  return true
+}
+
+function applyTurnItemEvent(items: TimelineItem[], event: NonNullable<ChatSsePayload['turnItem']>): TimelineItem[] {
+  const next = [...items]
+  if (event.kind === 'reasoning') {
+    if (event.phase === 'started') {
+      const existing = next.findIndex((item) => item.kind === 'thinking' && item.itemId === event.itemId)
+      if (existing < 0) next.push({ kind: 'thinking', text: '', itemId: event.itemId, phase: 'streaming' })
+      return next
+    }
+    if (event.phase === 'completed' || event.phase === 'failed') {
+      for (let i = next.length - 1; i >= 0; i--) {
+        const item = next[i]
+        if (item.kind === 'thinking' && (!item.itemId || item.itemId === event.itemId)) {
+          next[i] = { ...item, itemId: item.itemId ?? event.itemId, phase: 'completed' }
+          break
+        }
+      }
+      return next
+    }
+  }
+  if (event.kind === 'answer' || event.kind === 'narration') {
+    const role = event.role ?? (event.kind === 'narration' ? 'process' : undefined)
+    if (event.phase === 'started') {
+      const existing = next.findIndex((item) => item.kind === 'content' && item.itemId === event.itemId)
+      if (existing < 0) {
+        next.push({ kind: 'content', text: '', itemId: event.itemId, ...(role ? { role } : {}), phase: 'streaming' })
+      }
+      return next
+    }
+    if (event.phase === 'completed' || event.phase === 'failed') {
+      for (let i = next.length - 1; i >= 0; i--) {
+        const item = next[i]
+        if (item.kind === 'content' && (!item.itemId || item.itemId === event.itemId)) {
+          next[i] = {
+            ...item,
+            itemId: item.itemId ?? event.itemId,
+            ...(role ? { role } : {}),
+            phase: 'completed'
+          }
+          break
+        }
+      }
+      return next
+    }
+  }
+  return next
+}
+
+function markPrecedingContentAsProcess(items: TimelineItem[]): void {
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i]
+    if (item.kind === 'tool') break
+    if (item.kind === 'content' && item.role !== 'process') {
+      items[i] = { ...item, role: 'process', phase: 'completed' }
+    }
+  }
+}
+
+function appendSeparatedText(existing: string, incoming: string, startedNewBlock: boolean): string {
+  if (!existing) return incoming
+  if (!incoming) return existing
+  if (!startedNewBlock || !incoming.trim()) return existing + incoming
+  if (existing.endsWith('\n\n') || incoming.startsWith('\n\n')) return existing + incoming
+  if (existing.endsWith('\n') || incoming.startsWith('\n')) {
+    return existing.replace(/\n$/, '') + '\n\n' + incoming.replace(/^\n/, '')
+  }
+  return `${existing}\n\n${incoming}`
 }
 
 export const DEFAULT_LIVE_TOOL_OUTPUT_LIMIT = 64 * 1024
@@ -97,6 +167,9 @@ export function reducePayload(message: ChatMessage, payload: ChatSsePayload,
   const base = clearRecoveredCapacityRetry(message, payload)
 
   if (payload.finalResult) return applyFinalResult(base, payload.finalResult)
+  if (payload.turnItem && typeof payload.turnItem === 'object' && typeof payload.turnItem.itemId === 'string') {
+    return { ...base, items: applyTurnItemEvent(base.items, payload.turnItem) }
+  }
   const payloadError = (payload as { error?: unknown }).error
   if (typeof payloadError === 'string' && payloadError) {
     return {
@@ -109,14 +182,14 @@ export function reducePayload(message: ChatMessage, payload: ChatSsePayload,
 
   if (typeof payload.content === 'string') {
     const items = [...base.items]
-    appendTimeline(items, 'content', payload.content)
-    return { ...base, content: base.content + payload.content, items }
+    const startedNewBlock = appendTimeline(items, 'content', payload.content)
+    return { ...base, content: appendSeparatedText(base.content, payload.content, startedNewBlock), items }
   }
 
   if (typeof payload.thinking === 'string') {
     const items = [...base.items]
-    appendTimeline(items, 'thinking', payload.thinking)
-    return { ...base, thinking: base.thinking + payload.thinking, items }
+    const startedNewBlock = appendTimeline(items, 'thinking', payload.thinking)
+    return { ...base, thinking: appendSeparatedText(base.thinking, payload.thinking, startedNewBlock), items }
   }
 
   if (payload.usage && typeof payload.usage === 'object') {
@@ -307,6 +380,7 @@ export function reducePayload(message: ChatMessage, payload: ChatSsePayload,
 
     if (kind === 'start') {
       const items = [...base.items]
+      markPrecedingContentAsProcess(items)
       const preparingArgs = payload.toolStart && !normalized.args ? true : undefined
       if (index >= 0) {
         const previous = tools[index]
