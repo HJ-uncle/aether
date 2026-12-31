@@ -519,13 +519,10 @@ export const MessageContent = memo(function MessageContent({
   const defaultOpen = defaultProcessOpen ?? Boolean(taskView && turnRunning && !waitingForInput)
   const processOpen = inlineProcess || revealedProcess || (processMemory ?? defaultOpen)
   const effectiveProcessOpen = singleSection ? singleSectionOpen : processOpen
-  const usageInProcess = taskView && !plan && hasProcess
   const collaboration = taskState && processOpen && (hasSubagentTool || collaborationMessages.length)
     ? collaborationSummary(sessionId, subagentTools, collaborationMessages.length) : undefined
-  // In task mode wait for the turn to settle before showing standalone footer
-  // usage; a running turn has no finished reply and may still gain a plan or records.
-  // Turns with a plan keep their full usage capsule in the reply footer, matching normal mode.
-  const footerUsage = !usageInProcess && (!taskView || Boolean(plan) || !turnRunning) && usage
+  // Always keep the full usage bar in the reply footer, matching normal mode.
+  const footerUsage = usage
   const handleSingleSectionOpenChange = (next: boolean): void => {
     if (next && !singleSectionOpen && message.deferredReasoning?.messageIds.length) {
       void Promise.resolve(onLoadProcess?.()).catch((err) => {
@@ -713,7 +710,6 @@ export const MessageContent = memo(function MessageContent({
       <Icon className="work-message__process-chevron" name="chevron-right" size={12} />
     </button> : null}
     {fileSummaryPopover}
-    {usageInProcess && processOpen && usage}
     {!plan && pager}
     {!processWindow && showProcessToggle && processOpen && showDirectProcessPanel && !showAllContent ? <div className="work-message__process-navigation" role="group" aria-label={t('conversation.core.processSection.navAria')}>
       {(['first', 'latest'] as const).map(direction => <button key={direction} type="button" className="work-message__process-jump"

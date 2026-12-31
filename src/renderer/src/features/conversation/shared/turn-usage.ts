@@ -44,6 +44,7 @@ export function summarizeTurnUsage(messages: ChatMessage[], finalAssistant?: Cha
     timing,
     tokens: total.total,
     composition: total.composition,
+    partialComposition: total.partialComposition,
     summary: total.summary,
     askedAt,
     // Old archives can retain a single timestamp; that is not a measured duration.

@@ -1,5 +1,6 @@
 import { normalizeRelativeDotSegments } from '@shared/path-safety'
 import { useT } from '@renderer/core/i18n'
+import { localizePastedTextLabel } from './attachment-references'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent, type JSX } from 'react'
 import { readFile, readSessionFile, readWorkspaceImageFile } from '@renderer/core/workspace/fs-client'
 import { readWorkspaceImageThumbnail, cancelWorkspaceImageThumbnail } from '@renderer/core/engine/client'
@@ -231,7 +232,7 @@ export function AttachmentChip({
     return observeAttachmentThumbnailPriority(chipRef.current, '240px', setPriority)
   }, [isImage, eager])
   const thumbFailed = Boolean(error || (src && failedSrc === src))
-  const pastedLabel = pastedTextLabel(file.name, file.type)
+  const pastedLabel = localizePastedTextLabel(pastedTextLabel(file.name, file.type))
   const dragOutPath = useMemo(() => {
     if (onRemove) return null
     const resolved = resolveChatPath(file.path, root)?.filePath

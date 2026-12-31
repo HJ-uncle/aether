@@ -380,7 +380,7 @@ function ContextRingCard({
       <div className="ctx-card__exact-tokens">
         {usageKnown ? <RollingContextNumber value={used} formatted={used.toLocaleString('en-US')}
           reduced={reducedMotion} testId="context-used-number" /> : t('conversation.s1.contextUsage.unconfirmed')}
-        {' / '}{limit.toLocaleString('en-US')} tokens
+        {' / '}{limit.toLocaleString('en-US')} {t('conversation.s1.usage.tokenUnit')}
       </div>
       {compactionPhase === 'running' ? (
         <div

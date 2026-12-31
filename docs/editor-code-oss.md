@@ -10,21 +10,21 @@ Aether 只有一个默认工作台，没有独立 Code OSS 页面或第二套 ID
 flowchart LR
   A[工作区 / 资料 / 成果 / 消息文件] --> B[会话与工作区身份检查]
   B --> C[资源页签]
-  C --> D[文本 / Markdown / 只读代码]
+  C --> D[文本 / Markdown / 代码（支持受限轻量编辑）]
   C --> E[图片 / 视频]
   C --> F[PDF / Word / Excel / PowerPoint]
   C --> G[其他文件与有限二进制预览]
 ```
 
-[WorkspaceView.tsx](../src/renderer/src/features/workspace/WorkspaceView.tsx) 与 [ResourceTabs.tsx](../src/renderer/src/features/workspace/ResourceTabs.tsx) 管理资源容器；[FilePreview.tsx](../src/renderer/src/features/editor/FilePreview.tsx) 分发文件预览；[CodePreview.tsx](../src/renderer/src/features/workspace/CodePreview.tsx) 创建明确设置 `readOnly: true`、`domReadOnly: true` 的 Monaco 实例。
+[WorkspaceView.tsx](../src/renderer/src/features/workspace/WorkspaceView.tsx) 与 [ResourceTabs.tsx](../src/renderer/src/features/workspace/ResourceTabs.tsx) 管理资源容器；[FilePreview.tsx](../src/renderer/src/features/editor/FilePreview.tsx) 分发文件预览；[CodePreview.tsx](../src/renderer/src/features/workspace/CodePreview.tsx) 接收 `editable` 属性（默认 `false`），按条件控制 Monaco 的 `readOnly: !editable`、`domReadOnly: !editable`。
 
-默认代码预览支持选择、复制、定位、引用和相应上下文动作，不提供把代码直接改写并保存的工作流。插件读取当前代码预览时也会收到只读标识。通用文本预览使用 [TextPreview.tsx](../src/renderer/src/core/editor/TextPreview.tsx)；工作区同名文件只是转出入口。
+在 [ArtifactPanel.tsx](../src/renderer/src/features/artifacts/ArtifactPanel.tsx) 中，当页签处于激活状态且满足 `当前版本、非外部只读文件、非二进制、长度 <= 512 KiB`，并位于当前工作区内（或本地引擎下的合法绝对路径）时，会传入 `editable={true}` 和 `onSave` 回调，支持直接轻量编辑与 `Ctrl+S` 保存（合并冲突时支持「保存并标记已解决」）。其余只读情形或插件读取代码预览目标时仍保持只读边界。通用文本预览使用 [TextPreview.tsx](../src/renderer/src/core/editor/TextPreview.tsx)；工作区同名文件只是转出入口。
 
 ## 预览能力
 
 | 文件类型 | 当前能力 | 边界 |
 | --- | --- | --- |
-| 文本、代码、Markdown、JSON、HTML 等 | 阅读、选择、复制、定位；按类型提供结构化或格式化展示 | 默认入口只读；HTML 可通过单独浏览器预览链路运行 |
+| 文本、代码、Markdown、JSON、HTML 等 | 阅读、选择、复制、定位；符合条件时支持受限轻量直接编辑与 `Ctrl+S` 保存（≤512 KiB、当前版本、工作区内或本地合法路径） | 不自动挂载跨文件项目语言服务或完整编辑组；HTML 可通过单独浏览器预览链路运行 |
 | 图片 | 缩放、平移、图片查看与标注入口 | 图片标注能力不能推导为 PDF 标注能力 |
 | 视频 | 浏览器支持格式的播放与静音等控制 | 格式解码取决于当前 Electron |
 | PDF | 页面阅读与导航 | 只读，不提供 PDF 内容编辑或批注写回 |
@@ -48,7 +48,7 @@ flowchart LR
 | 插件编辑器目标与选区 | [CodePreview.tsx](../src/renderer/src/features/workspace/CodePreview.tsx)、[interactions.ts](../src/renderer/src/features/extensions/interactions.ts) | 预览自己注册只读目标与选区事件；保留插件读取、定位与只读写入拒绝 |
 | TypeScript 语言服务与跨文件桥 | [core/lsp](../src/renderer/src/core/lsp/)、[monaco-workspace.ts](../src/renderer/src/core/editor/monaco-workspace.ts)、[main/lsp](../src/main/lsp/) | 保留共享模型、诊断和 IPC 基础设施；旧 Code 工作区的未挂载生命周期入口已移除，不承诺默认文件页的 F12、F2、项目诊断和跨文件保存 |
 | 显示偏好 | [editor-display-options.ts](../src/renderer/src/core/editor/editor-display-options.ts) | 字体、自动换行、小地图等偏好通过 `aether.editor.displayOptions` 保存，跨重启保留 |
-| 内置命令目录 | [register-builtins.ts](../src/renderer/src/app/register-builtins.ts) | 只注册实际可用的应用操作；已移除没有可写宿主的全局保存、格式化、重构等旧 Code 命令及保存快捷键 |
+| 内置命令目录 | [register-builtins.ts](../src/renderer/src/app/register-builtins.ts) | 只注册实际可用的应用操作；已移除旧 Code 全局格式化/重构命令；`CodePreview.tsx` 内按 `editable` 状态提供单文件 `aether.work.saveFile`（`Ctrl+S`）保存 |
 
 旧 Code 活动编辑器注册、原生命令桥和专属选区投递实现已经清理。当前预览的查找、复制、选区引用和插件目标由预览组件自行承载；共享文件状态的保存、冲突及身份检查仍保留。若以后新增可写编辑界面，须重新接入完整生命周期并验证实际修改与落盘。
 
@@ -60,7 +60,7 @@ flowchart LR
 
 ## 与完整 IDE 的差距
 
-目前不应宣称具备 VS Code／Code OSS 工作台、通用 VSIX 扩展宿主、DAP 调试、Notebook、完整可写编辑组或默认挂载的项目语言服务。文件树修改、搜索替换、Git 操作、Agent 文件修改和终端是独立能力，不要求把只读预览描述成可写编辑器。
+目前不应宣称具备 VS Code／Code OSS 工作台、通用 VSIX 扩展宿主、DAP 调试、Notebook、完整可写编辑组或默认挂载的项目语言服务。文件树修改、搜索替换、Git 操作、Agent 文件修改、终端和单文件受限轻量编辑是独立能力，不等同于完整可写 IDE。
 
 如需恢复完整编辑体验，应逐项接通活动编辑器、模型生命周期、脏状态、冲突检测、显式保存、跨文件修改、撤销与语言服务，再验证本地／远端目标身份和退出恢复。旧阶段的测试用例名称和历史通过记录只能作为设计线索。
 

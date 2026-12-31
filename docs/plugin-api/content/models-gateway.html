@@ -123,7 +123,7 @@
     </tr>
     <tr>
       <td>供应商标识命名</td>
-      <td>导入后供应商标识统一保存为 <code>gateway:&lt;key&gt;</code>（例如 <code>gateway:team-openai</code>）。</td>
+      <td>导入后供应商标识统一保存为 <code>gateway:&lt;key&gt;</code>（例如 <code>gateway:team-openai</code>）。界面列表与下拉菜单会隐藏 <code>gateway:</code> 前缀，副标题仅展示短路由标签（如 <code>Responses</code> / <code>Images</code> / <code>视频</code> / <code>配音</code> / <code>音乐</code> / <code>转写</code>）与主机名，悬停可查看完整地址。</td>
     </tr>
     <tr>
       <td>必填请求头声明</td>
@@ -134,12 +134,13 @@
 
 <h3 id="gateway-context-window">网关对话模型的能力与运行参数</h3>
 <p>导入弹窗支持按 <code>K</code> 填写上下文窗口，网关 JSON 的对话模型条目也支持 <code>maxOutputTokens</code>、<code>capabilities</code>、<code>defaultTemperature</code>、<code>defaultReasoningEffort</code>、<code class="code-wrap">supportedReasoningEfforts</code>、<code class="code-wrap">ultraReasoningEffort</code> 与 <code>extraParams</code>。</p>
+<p>媒体模型条目（<code>image</code> / <code>video</code> / <code>audio</code>）也支持通过 <code>mediaConfig</code> 传入默认参数；但当前仅支持导入 <code>openai-responses</code> 或纯标准 Images API 网关，不支持独立的非 Responses 视频/音频网关。</p>
 <ul>
   <li><strong>推理档位</strong>：仅对话模型可配置默认档位和可选档位。可选档位必须是字符串数组，去重后最多 16 项，不能传 <code>null</code>。标识格式见<a href="models-runtime.html#thinking-mode">思考档位</a>。</li>
   <li><strong>ultra 对应档位</strong>：仅对话模型可设置 <code class="code-wrap">ultraReasoningEffort</code>，表示会话选择 <code>ultra</code> 时实际发送的档位；不能是 <code>ultra</code>、<code>none</code> 或 <code>disabled</code>，也不能传 <code>null</code>。未设置时按降级链自动回落。</li>
   <li><strong>重导入保留手动设置</strong>：再次导入同一模型时，未在导入表单或新 JSON 中改动的手动覆盖项会予以保留，不会无故清空。</li>
-  <li><strong>单独编辑与恢复默认</strong>：导入后点击该模型行的「编辑」，可修改上下文窗口、单次最大输出、四项能力开关、默认温度、默认思考强度、可选思考档位与附加请求参数 JSON；连接地址与密钥仍由网关统一管理。将字段清空或切回「默认 / 自动」并保存即可恢复自动识别。</li>
-  <li><strong>DeepSeek 对话模型</strong>：批量导入不会逐条访问上游。导入后可在单个模型的「编辑」页<a href="models-providers.html#model-capability-discovery">刷新上游能力</a>。导入指定的开关仍优先；网关更换凭据后需要重新刷新。</li>
+  <li><strong>单独编辑与恢复默认</strong>：导入后点击该模型行的「编辑」，可在默认折叠的「能力开关」与「运行参数与进阶设置」中修改三项能力开关（图片输入、思考模式、工具调用；流式用量需通过 JSON 重导入调整）、上下文窗口、单次最大输出、默认温度、默认思考强度、可选思考档位、ultra 映射档位（<code class="code-wrap">ultraReasoningEffort</code>）与附加参数 JSON；连接地址与密钥仍由网关统一管理。清空字段或切回「默认 / 自动」保存即可恢复自动识别。</li>
+  <li><strong>DeepSeek 对话模型</strong>：批量导入不会逐条访问上游。导入后可在单个模型的「编辑 → 能力开关」中<a href="models-providers.html#model-capability-discovery">刷新上游能力</a>。导入指定的开关仍优先；网关更换凭据后需要重新刷新。</li>
   <li><strong>实际有效上限</strong>：手动填写的上下文与输出上限仍受引擎预算及上游模型真实能力约束，详见<a href="models-providers.html#chat-capabilities-and-params">对话模型能力开关与运行参数</a>与<a href="models-runtime.html#context-budget">上下文窗口与全局预算配置</a>。</li>
 </ul>
 
@@ -153,7 +154,7 @@
 <div class="callout">
   <p class="callout__title">网关模型的删除、恢复与密钥轮换方法</p>
   <ul>
-    <li><strong>列表按钮差异</strong>：网关导入的模型在「设置 → 工作区 → 模型」列表中提供「测试连接」「编辑」「删除」（媒体模型提供「设为默认」并可编辑显示名称、默认参数及图像调用模型）；均不改变网关地址，也<strong>不提供「更新密钥」</strong>。</li>
+    <li><strong>列表按钮差异</strong>：网关导入的模型在「设置 → 工作区 → 模型」列表中提供「测试连接」「编辑」「删除」（媒体模型提供「默认」单选框，并可在「默认参数与高级设置」折叠区编辑默认参数、显示名称及图像调用模型）；均不改变网关地址，也<strong>不提供「更新密钥」</strong>。</li>
     <li><strong>删除与恢复</strong>：点击「删除」仅从当前客户端列表隐藏该模型，<strong>不会</strong>删除引擎保存的网关凭据；再次点「导入网关」并重新勾选即可恢复显示。</li>
     <li><strong>轮换密钥或更新请求头</strong>：重新导入同一网关。JSON 导入时在弹窗填写新值（留空的请求头保留原值）；Codex 导入时更新 <code>config.toml</code> 后重新选择并确认，不会自动同步。</li>
     <li><strong>旧凭据无法解密时恢复</strong>：重新导入同 <code>key</code> 的配置文件并直接提供完整的新 API Key（以及所需自定义请求头，Codex <code>config.toml</code> 会自动读取）即可覆盖该网关已损坏的旧凭据，其他网关和已有模型不受影响；未提供新凭据时仍保留原记录并提示错误。</li>

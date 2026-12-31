@@ -19,7 +19,7 @@ import {
 import { requireImageFeature } from '@renderer/core/engine/model-settings-request'
 import { assertEngineSource, getEngineSource, getEngineStorageKey, subscribeEngineSource } from '@renderer/core/engine/source'
 import { useT } from '@renderer/core/i18n'
-import { audioModelRole, groupModelsByKind, isChatModel, isImageModel, modelKindOf, type AudioMediaConfig, type ImageEngineFeature, type ImageMediaConfig, type ModelKind, type ModelVerificationLevel, type VideoMediaConfig } from '@shared/model-kind'
+import { audioModelRole, groupModelsByKind, isChatModel, modelKindOf, type ImageEngineFeature, type ModelKind, type ModelVerificationLevel } from '@shared/model-kind'
 import { Icon } from '@renderer/ui/icons'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { confirmDialog } from '@renderer/ui/ConfirmDialog'
@@ -35,12 +35,6 @@ import { readGatewayImportFile, readPickedModelCatalog, type ModelGatewayImportF
 import '../settings/settings-pages.css'
 
 type TranslateFn = ReturnType<typeof useT>
-
-function imageRouteLabel(t: TranslateFn, model: EngineModel): string {
-  const base = model.imageHostModel ? t('models.settings.route.responsesHost', { host: model.imageHostModel }) : 'Images API'
-  const cfg = model.mediaConfig as ImageMediaConfig | null | undefined
-  return [base, cfg?.size || cfg?.aspectRatio, cfg?.quality ? t('models.settings.route.quality', { quality: cfg.quality }) : ''].filter(Boolean).join(' · ')
-}
 
 function verificationBadgeText(t: TranslateFn, level: ModelVerificationLevel | undefined, kind: ReturnType<typeof modelKindOf>): { text: string; title: string } {
   if (level === 'live_tested') {
@@ -59,10 +53,11 @@ function verificationBadgeText(t: TranslateFn, level: ModelVerificationLevel | u
 function ModelRowLabel({ model }: { model: EngineModel }): JSX.Element {
   const t = useT()
   const badge = verificationBadgeText(t, model.verificationLevel, modelKindOf(model))
+  const providerLabel = model.provider.replace(/^gateway:/, '')
   return (
     <>
       {model.displayName?.trim() || model.modelId}
-      <span className="model-row__provider">{model.provider}</span>
+      <span className="model-row__provider">{providerLabel}</span>
       <span
         className="model-row__provider"
         title={badge.title}
@@ -148,28 +143,41 @@ function MediaDelegateSwitch({
   )
 }
 
-function mediaRouteLabel(t: TranslateFn, model: EngineModel): string {
-  const kind = modelKindOf(model)
-  if (kind === 'image') return imageRouteLabel(t, model)
-  if (kind === 'video') {
-    const cfg = model.mediaConfig as VideoMediaConfig | null | undefined
-    const op = cfg?.operation === 'first-last-frame-to-video' ? t('models.settings.route.videoFirstLast')
-      : cfg?.operation === 'text-to-video' ? t('models.settings.route.videoText')
-        : t('models.settings.route.videoImage')
-    return [t('models.settings.route.falQueue'), op, cfg?.aspectRatio, cfg?.resolution, cfg?.duration].filter(Boolean).join(' · ')
+function shortEndpointHost(baseUrl: string): string {
+  const raw = baseUrl.trim()
+  if (!raw) return ''
+  try {
+    return new URL(raw).host || raw
+  } catch {
+    return raw
   }
+}
+
+function compactMediaSubtitle(t: TranslateFn, model: EngineModel): string {
+  const kind = modelKindOf(model)
+  if (kind === 'image') {
+    return model.imageHostModel
+      ? t('models.settings.route.imageResponsesShort')
+      : t('models.settings.route.imageDirectShort')
+  }
+  if (kind === 'video') return t('models.settings.route.videoShort')
   if (kind === 'audio') {
-    const cfg = model.mediaConfig as AudioMediaConfig | null | undefined
     const role = audioModelRole(model)
-    if (role === 'music') {
-      return [t('models.settings.route.falMusic'), cfg?.duration, cfg?.outputFormat].filter(Boolean).join(' · ')
-    }
-    if (role === 'transcription') {
-      return [t('models.settings.route.openaiTranscription'), cfg?.responseFormat, cfg?.timestamps ? t('models.settings.route.timestamps') : ''].filter(Boolean).join(' · ')
-    }
-    return [t('models.settings.route.elevenlabsTts'), cfg?.outputFormat, cfg?.voiceId ? t('models.settings.route.voicePrefix', { id: cfg.voiceId.slice(0, 8) }) : ''].filter(Boolean).join(' · ')
+    if (role === 'music') return t('models.settings.route.audioMusicShort')
+    if (role === 'transcription') return t('models.settings.route.audioTranscriptionShort')
+    return t('models.settings.route.audioTtsShort')
   }
   return ''
+}
+
+function compactRowDescription(t: TranslateFn, model: EngineModel, warning?: string): string {
+  const host = shortEndpointHost(model.baseUrl)
+  const kind = modelKindOf(model)
+  const route = kind !== 'chat' ? compactMediaSubtitle(t, model) : ''
+  const missingKey = !model.provider.startsWith('gateway:') && model.credentialStatus !== 'unavailable' && !model.apiKey
+    ? t('models.settings.keyUnset')
+    : ''
+  return [route, host, missingKey, warning].filter(Boolean).join(' · ')
 }
 
 function GatewayModelRow({ model, children, onEdit, onDelete, batchTesting, state, onTest }: {
@@ -192,7 +200,7 @@ function GatewayModelRow({ model, children, onEdit, onDelete, batchTesting, stat
       label={<>
         <ModelRowLabel model={model} />
         <span className="model-row__details">
-          <span className="sg__row-desc">{kind !== 'chat' ? mediaRouteLabel(t, model) : t('models.settings.gateway.badge')} · {model.baseUrl}{unavailable ? ' · ' + unavailable : ''}</span>
+          <span className="sg__row-desc" title={model.baseUrl}>{compactRowDescription(t, model, unavailable)}</span>
           {result ? <span id={resultId} role={result.kind === 'error' ? 'alert' : 'status'} className={`model-row__test-result model-row__test-result--${result.kind}`}>
             <Icon name={result.kind === 'info' ? 'info' : result.kind === 'ok' ? 'check' : 'alert-circle'} size={13} />
             <span>{result.kind === 'error' ? <ErrorText message={result.message} /> : result.message}</span>
@@ -623,14 +631,14 @@ export function ModelsSettingsView({ controller }: { controller?: SessionControl
                       }
                     }}
                   >
-                    <span>{group.label}</span>
+                    <span>{t(`models.kind.${group.kind}`)}</span>
                     <span className="model-kind-tab__count">{group.models.length}</span>
                   </button>
                 )
               })}
             </div>
-            <div role="tabpanel" aria-label={activeGroup.label}>
-              <SettingsGroup key={activeGroup.kind} className="model-kind-panel" title={activeGroup.label} ariaLabel={activeGroup.label} footer={footer}>
+            <div role="tabpanel" aria-label={t(`models.kind.${activeGroup.kind}`)}>
+              <SettingsGroup key={activeGroup.kind} className="model-kind-panel" title={t(`models.kind.${activeGroup.kind}`)} ariaLabel={t(`models.kind.${activeGroup.kind}`)} footer={footer}>
                 {activeGroup.models.map((model) => {
                   const isDragging = draggingId === model.id
                   const overPosition = dragOver?.id === model.id && draggingId !== model.id ? dragOver.position : null
@@ -657,12 +665,11 @@ export function ModelsSettingsView({ controller }: { controller?: SessionControl
                         return result && 'message' in result ? <span role={result.kind === 'error' ? 'alert' : 'status'} className={`model-row__test-result model-row__test-result--${result.kind}`}>{result.kind === 'error' ? <ErrorText message={result.message} /> : result.message}</span> : null
                       })()}
                     </>} description={(() => {
-                      if (model.credentialStatus === 'unavailable') return `${model.baseUrl} · ${t('models.settings.media.credential')}`
                       const slot = mediaDelegateSlotOf(model)
-                      const reason = slot ? mediaUnavailableReason(t, model, slot) : undefined
-                      if (isImageModel(model)) return [imageRouteLabel(t, model), model.baseUrl, reason].filter(Boolean).join(' · ')
-                      if (!isChatModel(model)) return [mediaRouteLabel(t, model), model.baseUrl, `key ${model.apiKey || t('models.settings.keyUnset')}`, reason].filter(Boolean).join(' · ')
-                      return `${model.baseUrl} · key ${model.apiKey || t('models.settings.keyUnset')}`
+                      const warning = model.credentialStatus === 'unavailable'
+                        ? t('models.settings.media.credential')
+                        : slot ? mediaUnavailableReason(t, model, slot) : undefined
+                      return <span title={model.baseUrl}>{compactRowDescription(t, model, warning)}</span>
                     })()}>
                       {mediaChoice(model)}
                       <button

@@ -97,7 +97,7 @@ export const SETTINGS_DEFINITIONS: readonly SettingDefinition[] = [
     get category() { return t('settings.registry.category.conversation') },
     categoryKey: 'settings.registry.category.conversation',
     scope: 'user',
-    keywords: ['usage', 'tokens', 'model', '显示会话用量', '会话用量', 'Token', '用量', '耗时', '对话']
+    keywords: ['usage', 'tokens', 'model', '显示会话用量', '会话用量', '词元', 'Token', '用量', '耗时', '对话']
   },
   {
     key: 'aether.nextStepRecommendations',

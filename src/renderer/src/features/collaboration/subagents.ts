@@ -2,8 +2,22 @@ import { t } from '@renderer/core/i18n'
 import type { SubagentRun, SubagentRunStatus, SubagentToolCall, SubagentToolSummary } from '@shared/subagent'
 import type { ToolActivity } from '@renderer/core/engine/useChat'
 import { mergeSubagentRun, runToolState } from '@renderer/core/engine/subagent-state'
-import { BUILTIN_AGENTS, builtinAgentName, type BuiltinAgentIconName } from '@shared/builtin-agents'
+import { BUILTIN_AGENTS, type BuiltinAgentIconName } from '@shared/builtin-agents'
 import { formatSessionElapsed } from '../conversation/elapsed'
+
+export function localizedBuiltinAgentName(role: unknown): string | undefined {
+  if (role === 'research' || role === 'executor' || role === 'general') {
+    return t(`collaboration.builtinRole.${role}.name`)
+  }
+  return undefined
+}
+
+export function localizedBuiltinAgentDescription(role: unknown): string | undefined {
+  if (role === 'research' || role === 'executor' || role === 'general') {
+    return t(`collaboration.builtinRole.${role}.description`)
+  }
+  return undefined
+}
 
 export interface SessionSubagentGroup {
   key: string
@@ -288,7 +302,7 @@ export function sessionSubagentName(tool: ToolActivity): string {
   const agentName = cardLabel(run?.agentName) || cardLabel(tool.subagentRef?.identity.agentName)
   if (agentName) return agentName
   const args = sessionSubagentArgs(tool.args)
-  const builtinRole = builtinAgentName(run?.continuation?.builtinRole ?? args.builtinRole)
+  const builtinRole = localizedBuiltinAgentName(run?.continuation?.builtinRole ?? args.builtinRole)
   if (builtinRole) return cardLabel(run?.description) || builtinRole
   const role = run?.continuation?.role ? sessionSubagentRole(JSON.stringify({ role: run.continuation.role })) : sessionSubagentRole(tool.args)
   return (role !== t('collaboration.role.default') && cardLabel(role)) || cardLabel(run?.description) || cardLabel(args.description) || t('collaboration.subagent.defaultName')
@@ -304,7 +318,7 @@ export function sessionSubagentRole(args: string): string {
     const value: unknown = JSON.parse(args)
     if (!value || typeof value !== 'object') return defaultRole
     if ('builtinRole' in value) {
-      const label = builtinAgentName(value.builtinRole)
+      const label = localizedBuiltinAgentName(value.builtinRole)
       if (label) return label
     }
     if (!('role' in value)) return defaultRole

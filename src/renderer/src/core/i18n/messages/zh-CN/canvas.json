@@ -203,7 +203,8 @@
   "canvas.detail.publishedAt": "成果发布时间",
   "canvas.detail.videoDuration": "视频生成耗时",
   "canvas.detail.audioDuration": "音频生成耗时",
-  "canvas.detail.turnTokens": "本轮 Token",
+  "canvas.detail.tokens": "词元",
+  "canvas.detail.turnTokens": "本轮词元",
   "canvas.detail.type": "类型",
 
   "canvas.card.removeAria": "从画布移除",

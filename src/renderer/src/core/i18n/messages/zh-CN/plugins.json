@@ -394,7 +394,7 @@
   "plugins.manager.import.upgrade.confirmForeign": "我确认替换异源插件并重置旧版授权",
   "plugins.manager.import.permissionsHeading": "平台权限（可按需调整，未勾选的高风险权限使用时将弹窗确认）",
   "plugins.manager.import.permissionAddedSuffix": "（新增）",
-  "plugins.manager.import.autoInvoke": "允许 AI 在对话中按需自动调用此插件工具（通过 load_tools 延迟加载，不占用首轮 Token）",
+  "plugins.manager.import.autoInvoke": "允许 AI 在对话中按需自动调用此插件工具（通过 load_tools 延迟加载，不占用首轮词元）",
   "plugins.manager.import.errorFallback": "插件导入失败，请检查导入状态。",
   "plugins.manager.import.requirements": "运行要求",
   "plugins.manager.editor.statusEnabled": " · 已启用",

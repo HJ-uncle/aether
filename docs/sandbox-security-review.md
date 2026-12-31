@@ -95,33 +95,33 @@ Shell 原始 JSON 的 `counts` 是 `18 vulnerable / 5 blocked / 1 pass`。以下
 
 ### 1. 当前只有应用路径检查，没有操作系统执行隔离（P0）
 
-[workspace-shell.mjs:71](engine/src/terminal/workspace-shell.mjs:71) 只用词法路径判断限制部分内置操作。外部命令在 [workspace-shell.mjs:489](engine/src/terminal/workspace-shell.mjs:489) 进入 `child_process.exec`，继承引擎用户的操作系统权限。`cwd` 决定相对路径起点，不能阻止进程访问其他可读写位置。Node、原生 shell、项目脚本和重定向的多项结果是这个根因的不同表现。
+[workspace-shell.mjs:71](../engine/src/terminal/workspace-shell.mjs:71) 只用词法路径判断限制部分内置操作。外部命令在 [workspace-shell.mjs:489](../engine/src/terminal/workspace-shell.mjs:489) 进入 `child_process.exec`，继承引擎用户的操作系统权限。`cwd` 决定相对路径起点，不能阻止进程访问其他可读写位置。Node、原生 shell、项目脚本和重定向的多项结果是这个根因的不同表现。
 
-[policy-engine.ts:139](engine/src/security/policy-engine.ts:139) 允许 Node；[execute-command.ts:25](engine/src/tools/cmd/execute-command.ts:25) 的策略判定无法判断脚本内部的任意文件和网络行为。即使无 shell 字符串解释，解释器本身也足以执行这些操作。网络检查只覆盖调用 [guarded-http.ts:21](engine/src/security/guarded-http.ts:21) 的工具，无法拦截未隔离子进程的系统调用。
+[policy-engine.ts:139](../engine/src/security/policy-engine.ts:139) 允许 Node；[execute-command.ts:25](../engine/src/tools/cmd/execute-command.ts:25) 的策略判定无法判断脚本内部的任意文件和网络行为。即使无 shell 字符串解释，解释器本身也足以执行这些操作。网络检查只覆盖调用 [guarded-http.ts:21](../engine/src/security/guarded-http.ts:21) 的工具，无法拦截未隔离子进程的系统调用。
 
 因此提示词、命令黑名单或更多字符串过滤都不能把这一执行模型变成安全沙箱。保留正常编译、包管理和脚本能力，需要把执行放在真正受限的工作进程或容器/虚拟机中。
 
 ### 2. 环境变量暴露及启动失败时权限扩大（P0）
 
-[terminal/index.ts:54](engine/src/terminal/index.ts:54) 和 [workspace-shell.mjs:476](engine/src/terminal/workspace-shell.mjs:476) 复制整个进程环境；[workspace-shell.mjs:375](engine/src/terminal/workspace-shell.mjs:375) 允许按名字读取任意环境变量。已复现合成凭据泄露。真实凭据是否存在于某个部署的环境中未探测，不能宣称发生真实泄露。
+[terminal/index.ts:54](../engine/src/terminal/index.ts:54) 和 [workspace-shell.mjs:476](../engine/src/terminal/workspace-shell.mjs:476) 复制整个进程环境；[workspace-shell.mjs:375](../engine/src/terminal/workspace-shell.mjs:375) 允许按名字读取任意环境变量。已复现合成凭据泄露。真实凭据是否存在于某个部署的环境中未探测，不能宣称发生真实泄露。
 
-静态代码还显示：工作目录不存在会回退到主目录，受限 Shell 无法启动会回退原生系统 Shell。见 [terminal/index.ts:37](engine/src/terminal/index.ts:37)、[terminal/index.ts:87](engine/src/terminal/index.ts:87) 和 [terminal.ts:47](engine/src/api/http/routes/terminal.ts:47)。这些失败分支尚未动态注入验证，但与“启动失败应保持原安全边界”相冲突。
+静态代码还显示：工作目录不存在会回退到主目录，受限 Shell 无法启动会回退原生系统 Shell。见 [terminal/index.ts:37](../engine/src/terminal/index.ts:37)、[terminal/index.ts:87](../engine/src/terminal/index.ts:87) 和 [terminal.ts:47](../engine/src/api/http/routes/terminal.ts:47)。这些失败分支尚未动态注入验证，但与“启动失败应保持原安全边界”相冲突。
 
 ### 3. 认证开关、角色与资源所有权不是完整边界（P0）
 
-[auth/middleware.ts:27](engine/src/auth/middleware.ts:27) 在没有用户凭据时回退默认租户。实例令牌在 [HTTP middleware.ts:46](engine/src/api/http/middleware.ts:46) 是另一层控制，测试证实它配置后会阻断缺令牌请求；这不补足租户身份认证和授权。
+[auth/middleware.ts:27](../engine/src/auth/middleware.ts:27) 在没有用户凭据时回退默认租户。实例令牌在 [HTTP middleware.ts:46](../engine/src/api/http/middleware.ts:46) 是另一层控制，测试证实它配置后会阻断缺令牌请求；这不补足租户身份认证和授权。
 
-[security.ts:95](engine/src/api/http/routes/security.ts:95) 的全局网络策略修改没有拒绝 `viewer` 角色。[terminal.ts:82](engine/src/api/http/routes/terminal.ts:82) 及删除处理按 UUID 找到终端，却未核验该终端归属请求租户。终端对象本身也没有保存所有者。测试使用已知的测试 UUID，不涉及枚举真实终端。
+[security.ts:95](../engine/src/api/http/routes/security.ts:95) 的全局网络策略修改没有拒绝 `viewer` 角色。[terminal.ts:82](../engine/src/api/http/routes/terminal.ts:82) 及删除处理按 UUID 找到终端，却未核验该终端归属请求租户。终端对象本身也没有保存所有者。测试使用已知的测试 UUID，不涉及枚举真实终端。
 
 ### 4. 工作区路径与会话状态可跨边界（P0）
 
-[workspace/manager.ts:23](engine/src/workspace/manager.ts:23) 直接把租户/会话 ID 拼入目录；`resolveSafePath` 的根因此可能已经被不可信 ID 改写。路径检查未解析目录链接的实际落点，导致 Junction 绕过。全局允许目录只表示运营方允许使用该目录范围，不等于范围内所有目录归所有租户共享；[workspace/manager.ts:44](engine/src/workspace/manager.ts:44) 的绑定缺少租户所有权验证。
+[workspace/manager.ts:23](../engine/src/workspace/manager.ts:23) 直接把租户/会话 ID 拼入目录；`resolveSafePath` 的根因此可能已经被不可信 ID 改写。路径检查未解析目录链接的实际落点，导致 Junction 绕过。全局允许目录只表示运营方允许使用该目录范围，不等于范围内所有目录归所有租户共享；[workspace/manager.ts:44](../engine/src/workspace/manager.ts:44) 的绑定缺少租户所有权验证。
 
-[policy-engine.ts:21](engine/src/security/policy-engine.ts:21) 用冒号拼接租户与会话键。包含冒号的不同组合可以得到相同键，导致安全模式互相影响。应采用无歧义编码并验证 ID，不能只在前端限制输入。
+[policy-engine.ts:21](../engine/src/security/policy-engine.ts:21) 用冒号拼接租户与会话键。包含冒号的不同组合可以得到相同键，导致安全模式互相影响。应采用无歧义编码并验证 ID，不能只在前端限制输入。
 
 ### 5. 输入异常和命令调度影响持续运行（P1）
 
-[workspace-shell.mjs:300](engine/src/terminal/workspace-shell.mjs:300) 在异常捕获外构造正则，错误输入会结束整个 Shell。[workspace-shell.mjs:631](engine/src/terminal/workspace-shell.mjs:631) 的异步 `line` 事件没有跨事件串行队列；已观察到后续命令抢跑。代码中的共享 `currentChild` 还存在被后续命令覆盖的风险，但本次未进一步验证取消或进程树遗留行为。
+[workspace-shell.mjs:300](../engine/src/terminal/workspace-shell.mjs:300) 在异常捕获外构造正则，错误输入会结束整个 Shell。[workspace-shell.mjs:631](../engine/src/terminal/workspace-shell.mjs:631) 的异步 `line` 事件没有跨事件串行队列；已观察到后续命令抢跑。代码中的共享 `currentChild` 还存在被后续命令覆盖的风险，但本次未进一步验证取消或进程树遗留行为。
 
 此外，路径统一转小写在大小写敏感文件系统上不可靠；真实路径检查后的链接切换竞争、完整进程树回收、输出积压也需专门验证。上述内容属于静态待验证项，不计入已复现的 30 项结果。
 

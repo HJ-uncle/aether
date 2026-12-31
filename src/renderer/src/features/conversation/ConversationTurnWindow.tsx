@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode, type RefObject } from 'react'
 import { computePrefetchRange, type PrefetchDirection, type PrefetchViewportRange } from './conversation-history-prefetch'
 import type { ChatMessage } from '@renderer/core/engine/useChat'
-import { markProgrammaticScroll } from '@renderer/core/platform/overlay-scrollbar'
+import { markProgrammaticScroll, syncVerticalScrollRange } from '@renderer/core/platform/overlay-scrollbar'
 import './conversation-turn-window.css'
 
 export const CONVERSATION_WINDOW_THRESHOLD = 16
@@ -339,16 +339,17 @@ export function ConversationTurnWindow<T extends ConversationWindowEntry = Conve
     if (height <= 0) return
     pendingHeightsRef.current.set(id, height)
     const lastRow = rowsRef.current.at(-1)
-    if (virtualRef.current && atTailRef.current && lastRow && id === lastRow.id && Math.abs(height - lastRow.height) >= 0.5) {
-      // Keep the virtualized container height and tail scroll offset in sync
-      // before paint so a growing streaming turn's footer never clips or jumps
-      // behind a ResizeObserver -> rAF -> state lag.
+    if (virtualRef.current && lastRow && id === lastRow.id && Math.abs(height - lastRow.height) >= 0.5) {
+      // A disclosure changes the scrollbar range even during paused reading.
+      // Publish the tail height before paint; only followers move with it.
       const root = rootRef.current
       const parent = scrollRef.current
       if (root) root.style.height = `${lastRow.top + height}px`
-      if (parent && parent.clientHeight) {
+      if (parent && !atTailRef.current) syncVerticalScrollRange(parent)
+      else if (parent && parent.clientHeight) {
         parent.scrollTop = parent.scrollHeight
         markProgrammaticScroll(parent)
+        syncVerticalScrollRange(parent)
       }
     }
     if (!measureFrameRef.current) {

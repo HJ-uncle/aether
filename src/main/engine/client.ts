@@ -119,8 +119,8 @@ export async function executeEngineRequest<T = unknown>(
 ): Promise<EngineRequestResult<T>> {
   let protocolHeaders: Record<string, string>
   try { protocolHeaders = subagentProtocolHeaders(input.subagentProtocol) }
-  catch { return { ok: false, code: 400, message: '子 Agent 协议版本无效', data: null } }
-  if (isAccountRequestPath(input.path)) return { ok: false, code: 403, message: '请通过账号入口操作认证。', data: null }
+  catch { return { ok: false, code: 400, message: tMain('engineProto.invalidSubagentProto'), data: null } }
+  if (isAccountRequestPath(input.path)) return { ok: false, code: 403, message: tMain('host.useAccountEntry'), data: null }
   const snapshot = host.getSnapshot()
   // Bind even legacy callers that omitted expectedEngine to the instance that
   // was current when this request entered the main process.  This closes the
@@ -130,7 +130,7 @@ export async function executeEngineRequest<T = unknown>(
   // must never be able to send a client-local absolute path to a remote
   // workspace endpoint, even if a future route is added to the allowlist.
   if (snapshot.mode === 'remote' && input.method === 'POST' && /^(?:[A-Za-z]:[\\/]|\\\\|\/)/.test(String((input.body as Record<string, unknown> | undefined)?.path ?? '')) && /\/workspace\/file(?:\/|$)/.test(input.path)) {
-    return { ok: false, code: 409, message: '远端工作区请求必须使用相对路径，不能携带本机绝对路径', data: null }
+    return { ok: false, code: 409, message: tMain('engineProto.remoteNoAbsolutePath'), data: null }
   }
   const changed = engineTargetError(snapshot, expectedEngine)
   if (changed) return { ok: false, code: 409, message: changed, data: null, localFailure: 'target_changed' }
@@ -172,7 +172,7 @@ export async function executeEngineRequest<T = unknown>(
       } })
     }
   } catch (error) {
-    return { ok: false, code: 409, message: error instanceof Error ? error.message : '无法确认聊天请求，消息尚未发送。', data: null }
+    return { ok: false, code: 409, message: error instanceof Error ? error.message : tMain('engineClient.cannotConfirmChat'), data: null }
   }
   // An empty DELETE with application/json is rejected by Fastify before it reaches the route.
   if (requestBody !== undefined) headers['Content-Type'] = 'application/json'
@@ -213,7 +213,7 @@ export async function executeEngineRequest<T = unknown>(
         return {
           ok: false,
           code: responseOk ? -1 : responseStatus,
-          message: `响应不是合法 JSON（HTTP ${responseStatus}）${input.method === 'GET' ? '' : '，操作结果尚未确认，请先检查当前状态。'}`,
+          message: tMain('engineClient.invalidJson', { status: responseStatus, suffix: input.method === 'GET' ? '' : tMain('engineClient.writeUnconfirmed') }),
           data: null
         }
       }
@@ -249,7 +249,7 @@ export async function executeEngineRequest<T = unknown>(
       return {
         ok: false,
         code: res.ok ? -1 : res.status,
-        message: `响应不是合法 JSON（HTTP ${res.status}）${input.method === 'GET' ? '' : '，操作结果尚未确认，请先检查当前状态。'}`,
+        message: tMain('engineClient.invalidJson', { status: res.status, suffix: input.method === 'GET' ? '' : tMain('engineClient.writeUnconfirmed') }),
         data: null
       }
     }
@@ -261,7 +261,7 @@ export async function executeEngineRequest<T = unknown>(
     return {
       ok: false,
       code: responseOk ? -1 : responseStatus,
-      message: `引擎响应信封无效（HTTP ${responseStatus}）`,
+      message: tMain('engineClient.invalidEnvelopeStatus', { status: responseStatus }),
       data: null
     }
   }
@@ -279,7 +279,7 @@ export async function executeEngineRequest<T = unknown>(
       message:
         typeof body.message === 'string'
           ? body.message
-          : `引擎响应缺少状态码（HTTP ${responseStatus}）`,
+          : tMain('engineClient.missingStatusCode', { status: responseStatus }),
       data: null
     }
   }
@@ -306,25 +306,25 @@ export async function readResultImage(input: EngineResultImageInput, ownerSignal
     typeof input.mimeType !== 'string' || !/^image\/[a-z\d.+-]+$/i.test(input.mimeType) ||
     typeof input.sha256 !== 'string' || !/^(?:sha256:)?[a-f\d]{64}$/i.test(input.sha256) ||
     !Number.isSafeInteger(input.size) || input.size < 0 || input.size > MAX_FINAL_RESULT_ASSET_BYTES) {
-    throw new Error('成果图片标识或大小无效')
+    throw new Error(tMain('engineClient.invalidResultImage'))
   }
   const signal = AbortSignal.any([ownerSignal, engineHost.requestSignal, AbortSignal.timeout(30_000)])
   const assertLive = (): void => {
     signal.throwIfAborted()
     const current = engineHost.getSnapshot()
     const changed = engineTargetError(current, input.expectedEngine)
-    if (changed || current.phase !== 'ready') throw new Error(changed || '引擎尚未就绪，未读取成果图片')
+    if (changed || current.phase !== 'ready') throw new Error(changed || tMain('engineClient.notReadyResultImage'))
   }
   assertLive()
   const baseUrl = engineHost.baseUrl
   const path = normalizeEnginePath('/conversation/result-asset')
-  if (!baseUrl || remoteRequestError(input.expectedEngine.mode, 'GET', path)) throw new Error('无法连接图片所属引擎')
+  if (!baseUrl || remoteRequestError(input.expectedEngine.mode, 'GET', path)) throw new Error(tMain('attachmentRead.cannotConnectImageEngine'))
   const headers = await engineHost.prepareRequestHeaders(baseUrl, 'general')
   assertLive()
   const query = new URLSearchParams({ sessionId: input.sessionId, runId: input.runId, assetId: input.assetId })
   const response = await fetch(`${baseUrl}${path}?${query}`, { headers: { ...headers, Accept: 'application/json' }, signal, redirect: 'error' })
   const encodedSize = Math.ceil(input.size / 3) * 4
-  const wire = await responseBytes(response, encodedSize + 128 * 1024, assertLive, '成果图片')
+  const wire = await responseBytes(response, encodedSize + 128 * 1024, assertLive, tMain('engineClient.resourceResultImg'))
   const payload = JSON.parse(Buffer.from(wire.buffer, wire.byteOffset, wire.byteLength).toString('utf8')) as {
     code?: number
     data?: { content?: unknown; encoding?: unknown; isBinary?: unknown; totalSize?: unknown; mimeType?: unknown; truncated?: unknown; tooLarge?: unknown }
@@ -334,19 +334,19 @@ export async function readResultImage(input: EngineResultImageInput, ownerSignal
   const { content } = data
   if (typeof content !== 'string' || typeof data.isBinary !== 'boolean' || data.totalSize !== input.size ||
     data.mimeType !== input.mimeType || data.truncated !== false || data.tooLarge !== false) {
-    throw new Error('成果图片不完整或与发布记录不一致')
+    throw new Error(tMain('engineClient.resultImgIncomplete'))
   }
   let bytes: Buffer
   if (data.encoding === 'base64') {
     const padding = (3 - input.size % 3) % 3
     const end = content.length - padding
-    if (content.length !== encodedSize || content.slice(end) !== '='.repeat(padding) || /[^A-Za-z0-9+/]/.test(content.slice(0, end))) throw new Error('成果图片编码无效')
+    if (content.length !== encodedSize || content.slice(end) !== '='.repeat(padding) || /[^A-Za-z0-9+/]/.test(content.slice(0, end))) throw new Error(tMain('engineClient.resultImgBadEncoding'))
     bytes = Buffer.from(content, 'base64')
   } else if (data.encoding === 'utf8' && !data.isBinary && content.length <= input.size) {
     bytes = Buffer.from(content, 'utf8')
-  } else throw new Error('成果图片编码无效')
+  } else throw new Error(tMain('engineClient.resultImgBadEncoding'))
   if (bytes.length !== input.size || createHash('sha256').update(bytes).digest('hex') !== input.sha256.replace(/^sha256:/i, '').toLowerCase()) {
-    throw new Error('成果图片校验失败，请重新加载')
+    throw new Error(tMain('engineClient.resultImgVerifyFailed'))
   }
   assertLive()
   return Uint8Array.from(bytes)
@@ -397,19 +397,19 @@ export async function readResultImageThumbnail(input: EngineResultImageInput, ow
     typeof input.mimeType !== 'string' || !/^image\/[a-z\d.+-]+$/i.test(input.mimeType) ||
     typeof input.sha256 !== 'string' || !/^(?:sha256:)?[a-f\d]{64}$/i.test(input.sha256) ||
     !Number.isSafeInteger(input.size) || input.size < 0 || input.size > MAX_FINAL_RESULT_ASSET_BYTES) {
-    throw new Error('成果图片标识或大小无效')
+    throw new Error(tMain('engineClient.invalidResultImage'))
   }
   const signal = AbortSignal.any([ownerSignal, engineHost.requestSignal, AbortSignal.timeout(30_000)])
   const assertLive = (): void => {
     signal.throwIfAborted()
     const current = engineHost.getSnapshot()
     const changed = engineTargetError(current, input.expectedEngine)
-    if (changed || current.phase !== 'ready') throw new Error(changed || '引擎尚未就绪，未读取缩略图')
+    if (changed || current.phase !== 'ready') throw new Error(changed || tMain('attachmentRead.engineNotReadyThumb'))
   }
   assertLive()
   const baseUrl = engineHost.baseUrl
   const routePath = normalizeEnginePath('/conversation/result-asset/thumbnail')
-  if (!baseUrl || remoteRequestError(input.expectedEngine.mode, 'GET', routePath)) throw new Error('无法连接图片所属引擎')
+  if (!baseUrl || remoteRequestError(input.expectedEngine.mode, 'GET', routePath)) throw new Error(tMain('attachmentRead.cannotConnectImageEngine'))
   const headers = await untilAborted(engineHost.prepareRequestHeaders(baseUrl, 'general'), signal)
   assertLive()
   const query = new URLSearchParams({ sessionId: input.sessionId, runId: input.runId, assetId: input.assetId })
@@ -420,13 +420,13 @@ export async function readResultImageThumbnail(input: EngineResultImageInput, ow
   })
   const contentType = (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase()
   if (response.ok && THUMBNAIL_RESPONSE_MIMES.has(contentType)) {
-    const bytes = await responseBytes(response, MAX_THUMBNAIL_OUTPUT_BYTES, assertLive, '图片缩略图')
+    const bytes = await responseBytes(response, MAX_THUMBNAIL_OUTPUT_BYTES, assertLive, tMain('attachmentRead.resourceThumb'))
     const width = parsePositiveHeaderInt(response.headers.get('x-image-width'))
     const height = parsePositiveHeaderInt(response.headers.get('x-image-height'))
     const thumbWidth = parsePositiveHeaderInt(response.headers.get('x-thumb-width')) ?? width ?? 0
     const thumbHeight = parsePositiveHeaderInt(response.headers.get('x-thumb-height')) ?? height ?? 0
     if (!bytes.byteLength || !width || !height) {
-      throw new Error('缩略图响应不完整，请重试')
+      throw new Error(tMain('attachmentRead.thumbIncomplete'))
     }
     assertLive()
     return { bytes, mimeType: contentType, width, height, thumbWidth, thumbHeight }
@@ -446,20 +446,20 @@ export async function readResultImageThumbnail(input: EngineResultImageInput, ow
     if (typeof parsed?.message === 'string' && parsed.message.trim()) message = parsed.message.trim()
   } catch { /* ignore */ }
   if (response.status === 404) throw new Error(RESULT_IMAGE_UNAVAILABLE_MESSAGE)
-  throw new Error(message || `缩略图加载失败（HTTP ${response.status}）`)
+  throw new Error(message || tMain('attachmentRead.thumbHttpFailed', { status: response.status }))
 }
 
 /** Multipart bridge used by Skill/knowledge import UIs. */
 export async function engineUpload<T = unknown>(input: EngineUploadInput, cancellation?: AbortSignal): Promise<EngineRequestResult<T>> {
-  if (isAccountRequestPath(input.path)) return { ok: false, code: 403, message: '请通过账号入口操作认证。', data: null }
+  if (isAccountRequestPath(input.path)) return { ok: false, code: 403, message: tMain('host.useAccountEntry'), data: null }
   const snapshot = engineHost.getSnapshot()
   const expectedEngine = input.expectedEngine ?? engineIdentityOf(snapshot)
   const unsupported = engineTargetError(snapshot, expectedEngine) ?? remoteRequestError(snapshot.mode, 'POST', input.path)
   if (unsupported) return { ok: false, code: 409, message: unsupported, data: null }
   const baseUrl = engineHost.baseUrl
   if (!baseUrl) return { ok: false, code: -1, message: tMain('engine.notReady'), data: null }
-  if (!(input.data instanceof Uint8Array) || (!input.data.byteLength && input.path !== '/attachments')) return { ok: false, code: 400, message: '上传文件为空', data: null }
-  if (!input.fileName.trim() || input.fileName.includes('\\') || input.fileName.includes('/')) return { ok: false, code: 400, message: '文件名无效', data: null }
+  if (!(input.data instanceof Uint8Array) || (!input.data.byteLength && input.path !== '/attachments')) return { ok: false, code: 400, message: tMain('engineClient.uploadEmpty'), data: null }
+  if (!input.fileName.trim() || input.fileName.includes('\\') || input.fileName.includes('/')) return { ok: false, code: 400, message: tMain('engineClient.invalidFileName'), data: null }
   const path = normalizeEnginePath(input.path)
   const form = new FormData()
   for (const [key, value] of Object.entries(input.fields ?? {})) form.set(key, value)
@@ -477,13 +477,13 @@ export async function engineUpload<T = unknown>(input: EngineUploadInput, cancel
     return {
       ok: false,
       code: aborted ? 408 : -1,
-      message: err instanceof Error ? err.message : '上传请求失败',
+      message: err instanceof Error ? err.message : tMain('engineClient.uploadFailed'),
       data: null
     }
   }
   let payload: unknown
-  try { payload = await res.json() } catch { return { ok: false, code: res.status, message: `响应不是合法 JSON（HTTP ${res.status}）`, data: null } }
-  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return { ok: false, code: res.status, message: '引擎响应信封无效', data: null }
+  try { payload = await res.json() } catch { return { ok: false, code: res.status, message: tMain('engineClient.invalidJsonPlain', { status: res.status }), data: null } }
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return { ok: false, code: res.status, message: tMain('engineClient.invalidEnvelope'), data: null }
   const body = payload as { code?: unknown; message?: unknown; data?: T; pagination?: EngineRequestResult<T>['pagination']; metadata?: EngineRequestResult<T>['metadata'] }
   const code = typeof body.code === 'number' ? body.code : res.status
   return { ok: res.ok && (code === 200 || code === 0), code, message: typeof body.message === 'string' ? body.message : '', data: body.data ?? null, pagination: body.pagination, metadata: body.metadata }

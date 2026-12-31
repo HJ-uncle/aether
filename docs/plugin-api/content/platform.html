@@ -141,7 +141,7 @@
   <li><strong>采样与思考控制</strong>：<code>maxTokens</code> 为正整数（省略沿用平台配置）；<code>thinking</code> 仅控制本次调用（设为 <code>false</code> 关闭思考，不能同时传 <code>reasoningEffort</code>）；<code>reasoningEffort</code> 为 1–64 位标识，以英文字母或数字开头，其余还允许 <code>._:-</code>，例如 <code>xhigh</code>；<code>temperature</code> 范围 0–2。</li>
   <li><strong><code>responseFormat</code></strong>：可选 <code>text</code> 或 <code>json</code>；JSON 结果仍通过返回值 <code>text</code> 字符串返回，宿主会校验其必须是合法 JSON 对象。模型不支持某参数时由适配器按兼容策略处理，实际上下文和输出取决于所选模型。</li>
 </ul>
-<p><strong>返回：</strong>完整可见正文、实际模型名称和 token 用量。空正文、输出截断或未完成的工具调用会报错，不会伪装成完整结果。此方法不自动读取会话，也不执行工具；需要工具循环时使用 <a href="#agents-run">agents.run</a>。模型调用产生正常费用。</p>
+<p><strong>返回：</strong>完整可见正文、实际模型名称和词元用量。空正文、输出截断或未完成的工具调用会报错，不会伪装成完整结果。此方法不自动读取会话，也不执行工具；需要工具循环时使用 <a href="#agents-run">agents.run</a>。模型调用产生正常费用。</p>
 <pre><code class="language-js">const { models } = await $AE.models.list();
 const model = models.find(item =&gt; item.capabilities.vision);
 if (!model) throw new Error(&#39;请先配置支持视觉的对话模型&#39;);

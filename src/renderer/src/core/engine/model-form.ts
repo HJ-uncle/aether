@@ -1,3 +1,4 @@
+import { localizeSharedMessage } from '../errors/localized-error'
 import type {
   CreateModelInput,
   EngineModel,
@@ -440,7 +441,7 @@ export function buildMediaConfigFromForm(form: ModelFormState, model?: EngineMod
   const kind = modelKindOf(form)
   if (kind === 'chat') return undefined
   const dimensions = mediaResolutionDraftFromForm(form, model)
-  if (dimensions?.problem) throw new Error(dimensions.problem.message)
+  if (dimensions?.problem) throw new Error(localizeSharedMessage(dimensions.problem.message))
   const extraParams = parseMediaExtraParams(form.mediaExtraParams)
   if (kind === 'video') {
     const endpointProblem = videoEndpointProblem(form)

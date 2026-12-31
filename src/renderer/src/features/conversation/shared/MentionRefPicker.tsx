@@ -21,9 +21,6 @@ import { isTopOverlay } from '@renderer/ui/overlay'
 import { usePickerPointerSelection } from '@renderer/ui/usePickerPointerSelection'
 import './mention-ref-picker.css'
 
-const builtinAgents: AgentReferenceIdentity[] = BUILTIN_AGENTS.map(item => ({
-  id: `builtin:${item.role}`, name: item.name, description: item.description, builtinRole: item.role
-}))
 const NO_ATTACHMENTS: readonly AttachmentReference[] = []
 const NO_TOOLKITS: readonly string[] = []
 type ReferenceOption = { id: string } & (
@@ -85,10 +82,16 @@ export function MentionRefPicker({ root, query, open = true, showSearch = false,
   const agentOptions = useMemo<ReferenceOption[]>(() => {
     if (!open || explicitToolkitQuery !== null) return []
     const needle = (agentAlias ?? keyword).trim().toLowerCase()
+    const builtinAgents: AgentReferenceIdentity[] = BUILTIN_AGENTS.map(item => ({
+      id: `builtin:${item.role}`,
+      name: t(`collaboration.builtinRole.${item.role}.name`),
+      description: t(`collaboration.builtinRole.${item.role}.description`),
+      builtinRole: item.role
+    }))
     const choices: AgentReferenceIdentity[] = [...builtinAgents, ...(agents.value ?? [])]
     return choices.filter(agent => !needle || `${agent.name} ${agent.id} ${agent.description ?? ''}`.toLowerCase().includes(needle))
       .slice(0, 20).map(agent => ({ id: `agent:${agent.id}`, kind: 'agent', agent }))
-  }, [open, agentAlias, keyword, agents.value, explicitToolkitQuery])
+  }, [open, agentAlias, keyword, agents.value, explicitToolkitQuery, t])
   // Toolkits live in `/` by default; only an explicit `@toolkit` prefix surfaces them here for compatibility.
   const toolkitOptions = useMemo<ReferenceOption[]>(() => !onSelectToolkit ? [] : filterExplicitMentionToolkits(toolkits.items, keyword, toolkitSelectionReady),
     [keyword, onSelectToolkit, toolkits.items, toolkitSelectionReady])

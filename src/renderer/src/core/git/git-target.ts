@@ -17,6 +17,7 @@ import {
 import { remoteWorkspaceContext, remoteWorkspaceRelativePath } from '../workspace/fs-client'
 import { utilityChat, type UtilityChatInput } from '../engine/utility-chat'
 import { recordRendererGitOutput } from './git-output-store'
+import { localizeSharedMessage } from '../errors/localized-error'
 import { t } from '../i18n'
 
 type EngineIdentity = NonNullable<EngineRequestInput['expectedEngine']>
@@ -41,7 +42,7 @@ export function gitFailure(value: unknown, message = t('core.gitTarget.operation
   const normalize = (failure: GitResult): GitResult => {
     const classified = classifyGitFailureCode(failure.errorCode, failure.error || '')
     return classified
-      ? { ...failure, error: gitErrorMessage(classified), errorCode: classified }
+      ? { ...failure, error: localizeSharedMessage(gitErrorMessage(classified)), errorCode: classified }
       : failure
   }
   if (value instanceof GitRequestError) return normalize({ ...value.failure })
@@ -61,7 +62,7 @@ export function gitFailure(value: unknown, message = t('core.gitTarget.operation
   const rawError = typeof item?.error === 'string' ? item.error : value instanceof Error ? value.message : message
   const knownCode = item?.errorCode && codes.includes(item.errorCode) ? item.errorCode : undefined
   const classified = classifyGitFailureCode(knownCode, rawError)
-  return { success: false, error: classified ? gitErrorMessage(classified) : rawError,
+  return { success: false, error: classified ? localizeSharedMessage(gitErrorMessage(classified)) : rawError,
     ...(item?.executionDisposition === 'not_started' || item?.executionDisposition === 'may_have_effects'
       ? { executionDisposition: item.executionDisposition } : {}),
     ...(classified ? { errorCode: classified } : knownCode ? { errorCode: knownCode } : {}) }

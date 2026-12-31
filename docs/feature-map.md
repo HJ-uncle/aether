@@ -13,7 +13,7 @@
 | conversation | 轮次、过程折叠、工具活动、消息导航、完整历史、队列、用量 | [ConversationView.tsx](../src/renderer/src/features/conversation/ConversationView.tsx)、[NextTurnQueue.tsx](../src/renderer/src/features/conversation/NextTurnQueue.tsx) | 使用指南 |
 | history | 列表使用的本地名称／置顶／颜色元数据与未落库会话占位；完整消息另由引擎历史适配负责 | [session-meta.ts](../src/renderer/src/features/history/session-meta.ts)、[pending-sessions.ts](../src/renderer/src/features/history/pending-sessions.ts)、[chat-history.ts](../src/renderer/src/core/engine/chat-history.ts)、[display-history.ts](../src/renderer/src/core/engine/display-history.ts) | 使用指南；前端结构 |
 | interactions | 权限审批、提问与答案提交、等待状态 | [interactions](../src/renderer/src/features/interactions/) | 使用指南 |
-| workspace | 会话目录、首页／资料／资源页签、文件树与只读预览、浏览器等工作区页签 | [workspace-tabs.ts](../src/renderer/src/features/workspace/workspace-tabs.ts)、[WorkspaceView.tsx](../src/renderer/src/features/workspace/WorkspaceView.tsx)、[fs-client.ts](../src/renderer/src/core/workspace/fs-client.ts) | 使用指南「工作区、项目与成果」 |
+| workspace | 会话目录、首页／资料／资源页签、文件树与文件预览（符合条件支持轻量编辑）、浏览器等工作区页签 | [workspace-tabs.ts](../src/renderer/src/features/workspace/workspace-tabs.ts)、[WorkspaceView.tsx](../src/renderer/src/features/workspace/WorkspaceView.tsx)、[fs-client.ts](../src/renderer/src/core/workspace/fs-client.ts) | 使用指南「工作区、项目与成果」 |
 | explorer | 文件树操作、选择与共享文件管理逻辑 | [explorer](../src/renderer/src/features/explorer/)、[WorkspacePanel.tsx](../src/renderer/src/features/workspace/WorkspacePanel.tsx) | 使用指南 |
 | projects | 按目录分组、独立会话、搜索、排序、置顶、显示名与归档 | [Projects.tsx](../src/renderer/src/features/projects/Projects.tsx) | 使用指南 |
 | artifacts | 最终交付、文件变化、范围过滤、保留／回退、撤回本轮成果 | [SessionArtifacts.tsx](../src/renderer/src/features/artifacts/SessionArtifacts.tsx)、[ChangeReviewActions.tsx](../src/renderer/src/features/artifacts/ChangeReviewActions.tsx)、[UserMessageActions.tsx](../src/renderer/src/features/sessions/UserMessageActions.tsx) | 使用指南中的回退对照表 |
@@ -25,7 +25,7 @@
 | monitoring | 进入读取一次、手动刷新；资源／存储／连接／运行版本诊断 | [EngineMonitorView.tsx](../src/renderer/src/features/monitoring/EngineMonitorView.tsx)、[manual-diagnostics.ts](../src/renderer/src/features/monitoring/manual-diagnostics.ts) | 使用指南「设置、监控与插件」 |
 | automations | 计划、目标会话／工作区、Agent 与工具、暂停、运行历史、收件箱 | [AutomationsView.tsx](../src/renderer/src/features/automations/AutomationsView.tsx)、[AutomationEditor.tsx](../src/renderer/src/features/automations/AutomationEditor.tsx) | 使用指南「自动化」 |
 | browser | 网页多标签、导航、视口、网络／控制台、会话归属、AI 操作、插件标签 | [BrowserView.tsx](../src/renderer/src/features/browser/BrowserView.tsx)、[browser-ipc.ts](../src/main/browser-ipc.ts)、[browser-bridge.ts](../src/main/browser-bridge.ts) | [浏览器工作流](browser-workflow-reliability.md) |
-| editor | 文件类型分发、图片／媒体预览、HTML 运行；默认代码与文本只读 | [FilePreview.tsx](../src/renderer/src/features/editor/FilePreview.tsx)、[CodePreview.tsx](../src/renderer/src/features/workspace/CodePreview.tsx)、[TextPreview.tsx](../src/renderer/src/core/editor/TextPreview.tsx) | [编辑器与预览边界](editor-code-oss.md) |
+| editor | 文件类型分发、图片／媒体预览、HTML 运行；代码与文本支持受限轻量编辑保存（≤512 KiB、当前版本、工作区内或本地合法路径） | [FilePreview.tsx](../src/renderer/src/features/editor/FilePreview.tsx)、[CodePreview.tsx](../src/renderer/src/features/workspace/CodePreview.tsx)、[TextPreview.tsx](../src/renderer/src/core/editor/TextPreview.tsx) | [编辑器与预览边界](editor-code-oss.md) |
 | documents | PDF／Office 只读预览、工作表／页面切换、格式与资源上限 | [documents](../src/renderer/src/features/documents/)、[document-kind.ts](../src/renderer/src/features/documents/document-kind.ts)、[office-render.ts](../src/main/office-render.ts) | 使用指南；编辑器与预览边界 |
 | search | 当前工作区正文检索、过滤、取消、替换预览、路径身份保护 | [search](../src/renderer/src/features/search/)、[WorkspaceSearch.tsx](../src/renderer/src/features/workspace/WorkspaceSearch.tsx) | 使用指南 |
 | git | 状态、差异、暂存、提交、分支、远端、冲突及仓库操作 | [GitPanel.tsx](../src/renderer/src/features/git/GitPanel.tsx)、[core/git](../src/renderer/src/core/git/)、[main/git](../src/main/git/) | 使用指南 |
@@ -60,9 +60,9 @@
 ## 已知边界与未覆盖验证
 
 - 本轮为源码与文档覆盖审计；没有以全产品实机回归替代源码分析，也没有将旧报告中的通过数量作为当前版本结果。
-- 完整可写代码编辑组、默认文件保存、已挂载的 TypeScript 项目语言操作、VS Code 扩展宿主、DAP 调试和 Notebook 不应作为当前默认界面既成能力宣传。旧 Code 的全局保存、格式化和重构命令已移除；共享文件状态、模型与语言服务基础设施继续保留。
+- 完整多文件编辑组、已挂载的 TypeScript 项目语言操作、VS Code 扩展宿主、DAP 调试和 Notebook 不应作为当前默认界面既成能力宣传。代码预览已支持受限条件下的单文件轻量编辑与 `Ctrl+S` 保存（见[编辑器与预览边界](editor-code-oss.md)）；旧 Code 的全局格式化和重构命令已移除。
 - 远端系统、实际第三方账号提供方、外部模型质量、真实模型额度、任意 Office 文档排版和长时间后台运行，需要各自集成环境验证。
 - 引擎内部的租户数据落盘、模型提示构造、上下文压缩、工具执行和调度不由前端文档完整定义；应结合配对引擎文档与服务能力。UI 无权绕过服务端限制。
 - 插件公开 API 的逐项合同与例子只在 `docs/plugin-api/content/*.html` 维护；本表提供入口，不另建一份协议参考。
-- 浏览器故障证据另见[保留调查](history/browser-workflow-reliability-before-2026-11-17.md)；当前编辑能力统一见[文件预览](editor-code-oss.md)。
+- 当前浏览器工作流与恢复边界见[内置浏览器工作流](browser-workflow-reliability.md)；当前编辑能力统一见[文件预览](editor-code-oss.md)。
 

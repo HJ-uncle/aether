@@ -248,7 +248,7 @@
   "artifacts.image.batchFinished": "本次出图已结束",
   "artifacts.image.completedCountSuffix": " · 已完成 {done} / {total}",
   "artifacts.image.badgeRefRatio": "沿用 {ratio} 比例",
-  "artifacts.image.badgeDefaultRatio": "默认 16:9 占位",
+  "artifacts.image.badgeDefaultRatio": "默认 4:3 占位",
   "artifacts.image.badgeFrameOfTotal": "第 {index} / {total} 帧",
   "artifacts.image.frameSlotsAria": "出图帧槽位",
   "artifacts.image.captionIncomplete": "本次出图未全部完成",

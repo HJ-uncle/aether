@@ -181,7 +181,7 @@
 <p>在<a href="collaboration.html#subagent-progress">主会话查看子代理进度</a>时，默认只显示名称、状态和耗时，可按需展开执行过程。子代理已关联到计划项时，可在对应目标下查看已有的协作摘要。要查看独立对话、补充要求或继续任务，请打开右侧工作区：</p>
 <ul>
   <li><strong>「子代理」观测台（面板标题「协作代理」）</strong>：按<strong>「待主代理处理 / 待回答 / 进行中 / 已结束」</strong>分组，显示任务标题、耗时与状态。点开代理后可查看独立对话；点击顶部<strong>「代理信息」</strong>可查看角色。若提示<strong>「状态同步延迟」</strong>，可点<strong>「重试」</strong>重新同步，而不会重新发送补充或重跑任务。</li>
-  <li><strong>子代理用量</strong>：开启<a href="config-settings.html#common-settings">「显示会话用量」</a>后，点击「代理信息」旁的 Token 按钮，查看当前子代理已加载各轮的累计用量及输入、缓存、输出明细。续跑沿用同一子代理的统计，不计入主代理和其他子代理。仅有部分用量时用「≥」标记，尚无用量时不显示按钮。</li>
+  <li><strong>子代理用量</strong>：开启<a href="config-settings.html#common-settings">「显示会话用量」</a>后，点击「代理信息」旁的词元按钮，查看当前子代理已加载各轮的累计用量及输入、缓存、输出明细。续跑沿用同一子代理的统计，不计入主代理和其他子代理。仅有部分用量时用「≥」标记，尚无用量时不显示按钮。</li>
   <li><strong>运行中补充</strong>：在底部输入要求，可<strong>「引用任务附件」</strong>，再点<strong>「发送补充要求」</strong>。出现<strong>「排队中，将在本步后加入」</strong>时，可以继续编辑下一条；排队不表示子代理已读。正式消息出现后，临时提示会消失；发送失败时保留草稿。远端连接也可向正在执行的子代理补充文字。比如，要求「保留原接口」时若提示轮次已变化，请确认子代理当前的任务后再发送；如果结果暂未确认，请先核对对话，避免重复发送。</li>
   <li><strong>停止与继续</strong>：运行中可点<strong>「停止本轮」</strong>。如果任务中断且可续跑，可点<strong>「继续原任务」</strong>；主任务和该子代理均空闲时，也可输入新要求并点<strong>「继续执行」</strong>。</li>
   <li><strong><code>@Agent</code> 协作成员</strong>：在对话输入框键入 <code>@</code>，从<strong>「协作 Agent」</strong>选择 3 类内置角色或界面自定义 Agent（不含 JSON 文件模板）；单条消息最多附加 <strong>8 名</strong>协作成员并各自延续独立上下文，内置成员收件箱与计划依赖唤醒机制。</li>
@@ -201,7 +201,7 @@
 </ul>
 
 <div class="callout callout--pitfall">
-  <p class="callout__title">注意：子代理的三条硬性安全边界</p>
+  <p class="callout__title">注意：子代理的五条硬性安全边界</p>
   <p>所有子代理在运行时均强制受以下约束限制，无法通过提示词绕过：</p>
   <ul>
     <li><strong>禁止递归派生</strong>：子代理不能继续创建孙代理，拓扑严格保持「主会话 → 子代理」两层结构。</li>

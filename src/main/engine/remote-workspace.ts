@@ -1,3 +1,4 @@
+import { tMain } from '../i18n'
 import { posix, win32 } from 'node:path'
 import { imageEditBaseForChat, INVALID_IMAGE_EDIT_BASE, isImageHostId, isImageConnectionRef, isImageReferenceMime, requireImageEditBaseAttachment } from '../../shared/model-kind'
 import { mediaTurnOverridesForChat } from '../../shared/media-turn-overrides-contract'
@@ -9,28 +10,28 @@ import type { AgentCollaborator } from '../../shared/subagent'
 
 /** Validate a path for the server OS without resolving it on the client machine. */
 export function validateRemoteWorkspaceRoot(value: unknown): string {
-  if (typeof value !== 'string') throw new Error('远端工作目录必须是字符串')
+  if (typeof value !== 'string') throw new Error(tMain('remoteWs.rootMustBeString'))
   const root = value.trim()
   if (!root) return ''
   const hasControlCharacter = Array.from(root).some(character => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127)
   if (hasControlCharacter || (!posix.isAbsolute(root) && !win32.isAbsolute(root))) {
-    throw new Error('远端工作目录必须是引擎所在机器的绝对路径，例如 /srv/project 或 D:\\project')
+    throw new Error(tMain('remoteWs.rootMustBeAbs'))
   }
   if (root.startsWith('\\') && !root.startsWith('\\\\')) {
-    throw new Error('远端 Windows 工作目录必须包含盘符或完整 UNC 路径')
+    throw new Error(tMain('remoteWs.winRootAbs'))
   }
   return root
 }
 
 /** Existing sessions keep the execution directory recorded by their server. */
 export function selectRemoteWorkspacePaths(runs: unknown, configuredRoot: string): string[] {
-  if (!Array.isArray(runs)) throw new Error('远端会话工作区记录无效')
+  if (!Array.isArray(runs)) throw new Error(tMain('remoteWs.invalidRuns'))
   if (runs.length > 0) {
     const latest = runs[runs.length - 1] as { workspacePaths?: unknown } | null
-    if (!latest || !Array.isArray(latest.workspacePaths)) throw new Error('远端会话缺少工作区记录')
+    if (!latest || !Array.isArray(latest.workspacePaths)) throw new Error(tMain('remoteWs.missingRuns'))
     return latest.workspacePaths.map((path: unknown) => {
       const root = validateRemoteWorkspaceRoot(path)
-      if (!root) throw new Error('远端会话工作区包含空路径')
+      if (!root) throw new Error(tMain('remoteWs.emptyPath'))
       return root
     })
   }
@@ -48,10 +49,10 @@ interface RemoteChatContext {
 
 /** Never transfer the client's workspace, attachments or implicit local context to a server. */
 export async function prepareRemoteChatBody(body: unknown, context: RemoteChatContext): Promise<Record<string, unknown>> {
-  if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('远端聊天请求无效')
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error(tMain('remoteWs.invalidChatBody'))
   const input = body as Record<string, unknown>
-  if (typeof input.sessionId !== 'string' || !input.sessionId.trim()) throw new Error('远端聊天缺少会话 ID')
-  if (input.message !== undefined && typeof input.message !== 'string') throw new Error('远端聊天消息必须是文本；文件请使用附件上传入口')
+  if (typeof input.sessionId !== 'string' || !input.sessionId.trim()) throw new Error(tMain('remoteWs.missingSessionId'))
+  if (input.message !== undefined && typeof input.message !== 'string') throw new Error(tMain('remoteWs.messageMustBeText'))
   const imageEditBase = imageEditBaseForChat(input)
   const directMedia = directMediaForChat(input)
   const mediaTurnOverrides = mediaTurnOverridesForChat(input)
@@ -70,58 +71,58 @@ export async function prepareRemoteChatBody(body: unknown, context: RemoteChatCo
   const clean = Object.fromEntries(allowed.filter(key => input[key] !== undefined).map(key => [key, input[key]]))
   // Only the fixed output requirement may cross the remote boundary, never caller-supplied model configuration.
   if (input.requiredModelKind !== undefined) {
-    if (input.requiredModelKind !== 'image') throw new Error('图像模型要求无效')
+    if (input.requiredModelKind !== 'image') throw new Error(tMain('remoteWs.invalidImageReq'))
     clean.requiredModelKind = 'image'
   }
   if (input.requiredImageHostModel !== undefined) {
-    if (clean.requiredModelKind !== 'image' || !isImageHostId(input.requiredImageHostModel)) throw new Error('出图调用模型无效，请重新选择图像模型。')
+    if (clean.requiredModelKind !== 'image' || !isImageHostId(input.requiredImageHostModel)) throw new Error(tMain('remoteWs.invalidImageHost'))
     clean.requiredImageHostModel = input.requiredImageHostModel
   }
   if (!directMedia && !clean.requiredModelKind && input.imageDelegation !== undefined) {
     const delegation = normalizeImageDelegation(input.imageDelegation)
     if (!delegation || (delegation.state === 'ready') !== (input.imageGenerationModelRef !== undefined)) {
-      throw new Error('对话出图配置不一致，未发送。请重新选择出图连接。')
+      throw new Error(tMain('remoteWs.imageConfigMismatch'))
     }
     clean.imageDelegation = delegation
   }
   if (input.imageGenerationModelRef !== undefined) {
-    if (clean.requiredModelKind === 'image' || !isImageConnectionRef(input.imageGenerationModelRef)) throw new Error('当前出图模型连接无效，请在设置中重新选择。')
+    if (clean.requiredModelKind === 'image' || !isImageConnectionRef(input.imageGenerationModelRef)) throw new Error(tMain('remoteWs.invalidImageConn'))
     clean.imageGenerationModelRef = input.imageGenerationModelRef
   }
   for (const [field, label] of [
-    ['videoGenerationModelRef', '视频'],
-    ['audioTtsModelRef', '配音'],
-    ['audioTranscriptionModelRef', '音频转写'],
-    ['audioMusicModelRef', '音乐']
+    ['videoGenerationModelRef', tMain('queueGw.slotVideo')],
+    ['audioTtsModelRef', tMain('queueGw.slotTts')],
+    ['audioTranscriptionModelRef', tMain('queueGw.slotTranscription')],
+    ['audioMusicModelRef', tMain('queueGw.slotMusic')]
   ] as const) {
     if (input[field] !== undefined) {
-      if (clean.requiredModelKind === 'image' || !isImageConnectionRef(input[field])) throw new Error(`当前${label}模型连接无效，请在设置中重新选择。`)
+      if (clean.requiredModelKind === 'image' || !isImageConnectionRef(input[field])) throw new Error(tMain('remoteWs.invalidSlotConn', { label }))
       clean[field] = input[field]
     }
   }
   if (input.collaborators !== undefined) {
-    if (!Array.isArray(input.collaborators) || input.collaborators.length > 8) throw new Error('一次最多选择 8 个协作 Agent')
+    if (!Array.isArray(input.collaborators) || input.collaborators.length > 8) throw new Error(tMain('remoteWs.maxCollaborators'))
     clean.collaborators = input.collaborators.map(item => {
-      if (!item || typeof item !== 'object' || Array.isArray(item)) throw new Error('协作 Agent 选择器无效')
+      if (!item || typeof item !== 'object' || Array.isArray(item)) throw new Error(tMain('remoteWs.invalidCollaborator'))
       const selector = item as Record<string, unknown>
       const value: AgentCollaborator = {}
       for (const key of ['agentId', 'resumeRunId', 'instanceKey', 'description'] as const) {
         if (selector[key] !== undefined) {
-          if (typeof selector[key] !== 'string' || !selector[key].trim() || selector[key].length > (key === 'description' ? 100 : key === 'instanceKey' ? 128 : 256)) throw new Error('协作 Agent ID 无效')
+          if (typeof selector[key] !== 'string' || !selector[key].trim() || selector[key].length > (key === 'description' ? 100 : key === 'instanceKey' ? 128 : 256)) throw new Error(tMain('remoteWs.invalidCollaboratorId'))
           value[key] = selector[key].trim()
         }
       }
       if (selector.builtinRole !== undefined) {
-        if (typeof selector.builtinRole !== 'string' || !['research', 'executor', 'general'].includes(selector.builtinRole) || value.agentId || value.resumeRunId) throw new Error('内置 Agent 角色无效')
+        if (typeof selector.builtinRole !== 'string' || !['research', 'executor', 'general'].includes(selector.builtinRole) || value.agentId || value.resumeRunId) throw new Error(tMain('remoteWs.invalidBuiltinRole'))
         value.builtinRole = selector.builtinRole as AgentCollaborator['builtinRole']
-        if (!value.instanceKey || !/^[a-zA-Z0-9_-]{1,128}$/.test(value.instanceKey)) throw new Error('内置 Agent 实例标识无效')
+        if (!value.instanceKey || !/^[a-zA-Z0-9_-]{1,128}$/.test(value.instanceKey)) throw new Error(tMain('remoteWs.invalidInstanceKey'))
       }
-      if (value.instanceKey && !value.builtinRole) throw new Error('实例标识需要内置 Agent 角色')
+      if (value.instanceKey && !value.builtinRole) throw new Error(tMain('remoteWs.instanceKeyNeedsRole'))
       if (selector.task !== undefined) {
-        if (typeof selector.task !== 'string' || !selector.task.trim() || selector.task.length > 65536) throw new Error('协作 Agent 任务无效')
+        if (typeof selector.task !== 'string' || !selector.task.trim() || selector.task.length > 65536) throw new Error(tMain('remoteWs.invalidTask'))
         value.task = selector.task
       }
-      if (!value.agentId && !value.resumeRunId && !value.builtinRole) throw new Error('请选择协作 Agent 或需要继续的子代理')
+      if (!value.agentId && !value.resumeRunId && !value.builtinRole) throw new Error(tMain('remoteWs.collaboratorRequired'))
       // Only server-owned identities cross this boundary; custom prompts,
       // credentials and local resource configuration are resolved by the server.
       return value
@@ -130,23 +131,23 @@ export async function prepareRemoteChatBody(body: unknown, context: RemoteChatCo
   for (const key of ['skills', 'mcpServers', 'knowledgeBases', 'allowedTools', 'toolkits']) {
     if (clean[key] !== undefined) {
       if (!Array.isArray(clean[key]) || clean[key].some(item => typeof item !== 'string' || item.length > 256)) {
-        throw new Error(`远端聊天 ${key} 选择器无效`)
+        throw new Error(tMain('remoteWs.invalidSelector', { key }))
       }
       clean[key] = [...new Set(clean[key] as string[])]
     }
   }
   if (clean.memoryScope !== undefined && (typeof clean.memoryScope !== 'string' || !['off', 'global', 'session'].includes(clean.memoryScope))) {
-    throw new Error('远端聊天 memoryScope 无效')
+    throw new Error(tMain('remoteWs.invalidMemoryScope'))
   }
   if (clean.memoryPolicyVersion !== undefined && clean.memoryPolicyVersion !== 1) {
-    throw new Error('远端聊天 memoryPolicyVersion 无效')
+    throw new Error(tMain('remoteWs.invalidMemoryPolicy'))
   }
   if (clean.ragTopK !== undefined && (typeof clean.ragTopK !== 'number' || !Number.isInteger(clean.ragTopK) || clean.ragTopK < 0 || clean.ragTopK > 50)) {
-    throw new Error('远端聊天 ragTopK 无效')
+    throw new Error(tMain('remoteWs.invalidRagTopK'))
   }
   if (input.toolResponse !== undefined) {
     if (!input.toolResponse || typeof input.toolResponse !== 'object' || Array.isArray(input.toolResponse)) {
-      throw new Error('远端审批响应无效')
+      throw new Error(tMain('remoteWs.invalidToolResp'))
     }
     const response = input.toolResponse as Record<string, unknown>
     const fields = ['runId', 'requestId', 'toolCallId', 'name', 'output']
@@ -163,7 +164,7 @@ export async function prepareRemoteChatBody(body: unknown, context: RemoteChatCo
   })
   const result = await response.json() as { code?: number; message?: string; data?: { runs?: unknown } }
   if (!response.ok || (result.code !== 200 && result.code !== 0)) {
-    throw new Error(`无法读取远端会话工作区：${result.message || `HTTP ${response.status}`}`)
+    throw new Error(tMain('remoteWs.readRootFailed', { detail: result.message || `HTTP ${response.status}` }))
   }
   context.signal.throwIfAborted()
   // Task sessions start in a server sandbox; only connection sessions use the configured root.
@@ -178,7 +179,7 @@ export async function prepareRemoteChatBody(body: unknown, context: RemoteChatCo
     if (input.workspaceRoot !== undefined || input.workspaceBindingEpoch !== undefined) {
       const root = validateRemoteWorkspaceRoot(input.workspaceRoot)
       if (!root || typeof input.workspaceBindingEpoch !== 'string' || !input.workspaceBindingEpoch.trim() || input.workspaceBindingEpoch.length > 512)
-        throw new Error('底图所属工作区版本无效，消息尚未发送。')
+        throw new Error(tMain('remoteWs.baseEpochInvalid'))
       clean.workspaceRoot = root
       clean.workspaceBindingEpoch = input.workspaceBindingEpoch
     }

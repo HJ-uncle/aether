@@ -197,7 +197,7 @@ CONTEXT_WINDOW_BUDGET=268000</code></pre>
     <tr>
       <td><code class="code-wrap">AETHER_DESKTOP_CUA_ENABLED</code></td>
       <td class="nowrap"><code>false</code></td>
-      <td>Windows 专属受控桌面 CUA 开关（也可在 <code>aether.json</code> 的 <code>desktopCua.enabled</code> 配置）；默认关闭，开启后通过 <code>load_tools</code> 按需加载 8 项 <code>desktop_*</code> 工具，受安全模式、敏感窗口黑名单与逐次审批约束</td>
+      <td>Windows 专属受控桌面 CUA 开关（支持环境变量或手工写入 <code>aether.json</code> 的 <code>desktopCua.enabled</code>，桌面配置编辑器校验暂未纳入此键）；默认关闭，开启后通过 <code>load_tools</code> 按需加载 8 项 <code>desktop_*</code> 工具，受安全模式、敏感窗口黑名单与逐次审批约束</td>
     </tr>
   </tbody>
 </table>
@@ -327,11 +327,31 @@ CONTEXT_WINDOW_BUDGET=268000</code></pre>
       <td>未设置</td>
       <td>前者由桌面主进程读取（覆盖一键安装 FFmpeg 的 HTTPS/回环下载源，<strong>重启桌面应用生效</strong>）；后两项由引擎进程读取（指定本地 FFmpeg/FFprobe 路径，<strong>重启引擎生效</strong>）</td>
     </tr>
+    <tr>
+      <td><code class="code-wrap">AETHER_DEV_PREFERRED_PORT</code><br><code class="code-wrap">AETHER_IDE_ECHO_ENGINE</code><br><code class="code-wrap">AETHER_IDE_ENGINE_ENTRY</code><br><code class="code-wrap">AETHER_CLI_ENGINE_ENTRY</code></td>
+      <td>未设置 / <code>0</code></td>
+      <td>开发与调试用：覆盖开发版首选端口、将引擎日志回显终端（设为 <code>1</code>）、指定桌面/CLI 启动的引擎入口脚本路径</td>
+    </tr>
+    <tr>
+      <td><code class="code-wrap">AETHER_BUNDLED_RUNTIMES_DIR</code><br><code class="code-wrap">AETHER_BUNDLED_EXTRACT_FALLBACK</code><br><code class="code-wrap">AETHER_NODE_BINARY</code></td>
+      <td>内置默认</td>
+      <td>打包与运行时排查：覆盖内置运行包目录、Windows 强制启用解压回退（设为 <code>1</code>）、自定义 Node 可执行文件路径</td>
+    </tr>
+    <tr>
+      <td><code class="code-wrap">AETHER_COMMAND_SANDBOX_DEFAULT</code><br><code class="code-wrap">AETHER_SANDBOX_STRICT</code><br><code class="code-wrap">AETHER_WIN_APPCONTAINER_DEFAULT_TIMEOUT_MS</code></td>
+      <td>默认 / <code>0</code><br>10 分钟</td>
+      <td>命令沙箱排查：设为 <code>legacy</code> 启用旧 6 命令白名单、设为 <code>1</code> 开启严格沙箱、覆盖 Windows AppContainer 前台命令默认超时（毫秒，非正数关闭）</td>
+    </tr>
+    <tr>
+      <td><code class="code-wrap">AETHER_PRECOMPACT_ENABLED</code><br><code class="code-wrap">AETHER_PRECOMPACT_RATIO</code><br><code class="code-wrap">AETHER_CRON_MAX_CONCURRENCY</code><br><code class="code-wrap">AETHER_PLUGIN_MARKET_ENABLED</code><br><code class="code-wrap">AETHER_RPC_DISABLE</code></td>
+      <td>默认开启</td>
+      <td>进阶开关：控制预压缩与触发比例、定时任务并发数、插件市场开关（设为 <code>0</code> 关闭）与禁用内部 RPC 管道（设为 <code>1</code> 关闭）</td>
+    </tr>
   </tbody>
 </table>
 
 <h2 id="cli-arguments">主命令行（aether）启动参数全表</h2>
-<p>独立命令行支持 <code>aether [chat]</code>、<code>aether models</code>、<code>aether models export</code>（别名 <code>models migrate</code>）与 <code>aether help</code>（或 <code>-h</code> / <code>--help</code>）四种入口，并支持用 <code>--</code> 终止选项解析（交互命令见 <a href="ext-tools-cli.html#cli-slash-commands">CLI 交互命令</a>；运维工具见 <a href="config-engine-ops.html#admin-cli-summary">admin-cli 运维命令</a>）：</p>
+<p>命令行支持 <code>aether [chat]</code>、<code>models</code>、<code>models export</code>（别名 <code>models migrate</code>）、<code>session</code>、<code>peer</code> 与 <code>help</code>（<code>-h</code> / <code>--help</code>），用 <code>--</code> 终止选项解析（详见 <a href="ext-tools-cli.html#cli-slash-commands">CLI 命令</a>与 <a href="config-engine-ops.html#admin-cli-summary">admin-cli</a>）：</p>
 
 <table>
   <thead>

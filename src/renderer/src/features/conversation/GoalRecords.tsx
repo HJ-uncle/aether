@@ -6,6 +6,7 @@ import type { ChatMessage, ToolActivity } from '@renderer/core/engine/useChat'
 import { FileChangeRow } from '../artifacts/FileChangeRow'
 import { Icon } from '@renderer/ui/icons'
 import { useMotionPresence } from '@renderer/ui/MotionPresence'
+import { MOTION_COLLAPSE_EXIT_MS } from '@renderer/ui/motion'
 import { ToolActivity as ToolActivityRow } from './ToolActivity'
 import { getSubagentRuns, subscribeSubagents } from '@renderer/core/engine/subagent-store'
 import { loadSessionChanges, resetSessionChangesCache } from '@renderer/core/engine/session-changes-cache'
@@ -203,8 +204,6 @@ function collectStructured(ids: Set<string>, scope: ActivityScope, live: Subagen
   return { agents, peers, files: [...files.values()], tools: [...toolItems.values()], dispatchToolById, toolStateById }
 }
 
-const RECORD_CLOSE_MS = 170
-
 function RecordSection<T>({ label, icon, rows, render, isOpen, onSetOpen, all, onToggleAll }: {
   label: string
   icon: ComponentProps<typeof Icon>['name']
@@ -218,7 +217,7 @@ function RecordSection<T>({ label, icon, rows, render, isOpen, onSetOpen, all, o
   const translate = useT()
   // Retain record rows through the close animation so details::details-content
   // collapses from its real height instead of snapping to zero on frame 0.
-  const presence = useMotionPresence(isOpen, { exitMs: RECORD_CLOSE_MS })
+  const presence = useMotionPresence(isOpen, { exitMs: MOTION_COLLAPSE_EXIT_MS })
   const visible = all ? rows : rows.slice(0, DEFAULT_VISIBLE_RECORDS)
   return <details
     className="work-plan__record-section"

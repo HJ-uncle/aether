@@ -4,7 +4,7 @@ import { useSecondClock } from '@renderer/core/shared-second-clock'
 import { Icon } from '@renderer/ui/icons'
 import { Popover } from '@renderer/ui/Popover'
 import { useHoverDetail } from '@renderer/ui/useHoverDetail'
-import { formatDuration, formatVisibleDuration, formatElapsedDuration, formatVisibleElapsedDuration, formatTimestamp, formatTokens, type UsageComposition, type UsageDetailBreakdownItem, type UsageDetailRow } from './usage'
+import { formatDuration, formatVisibleDuration, formatElapsedDuration, formatVisibleElapsedDuration, formatTimestamp, formatTokens, type PartialUsageComposition, type UsageComposition, type UsageDetailBreakdownItem, type UsageDetailRow } from './usage'
 import { overallCacheHitRate, usagePercentage, type OverallCacheHitRate } from './usage-percentage'
 import type { ChatMessage } from '@renderer/core/engine/useChat'
 import { useApp } from '@renderer/core/app-context'
@@ -14,6 +14,7 @@ import './conversation-usage.css'
 /** 一轮问答的累计用量（并入最后一条 AI 消息底部的过程行） */
 export type TurnUsageInfo = {
   composition?: UsageComposition
+  partialComposition?: PartialUsageComposition
   tokens: number
   summary: UsageDetailRow[]
   askedAt: number
@@ -127,7 +128,7 @@ function UsageBreakdownRow({ item, total, summary }: { item: DisplayUsageRow; to
     label: t('conversation.s1.usage.detailTooltipLabel', { label: detailLabel }),
     content: <div className="usage-detail-tip">
       <div className="usage-detail-tip__label">{detailLabel}</div>
-      <div className="usage-detail-tip__amount">{tokensKnown ? <>{row.tokens.toLocaleString('en-US')} <span>tokens</span></> : t('conversation.s1.usage.unreported')}</div>
+      <div className="usage-detail-tip__amount">{tokensKnown ? <>{row.tokens.toLocaleString('en-US')} <span>{t('conversation.s1.usage.tokenUnit')}</span></> : t('conversation.s1.usage.unreported')}</div>
       {percentage.reason ? <p className="usage-detail-tip__note">{percentage.reason}</p> : <>
         <div className="usage-detail-tip__ratio">{t('conversation.s1.usage.shareOf', { basis: displayBasisLabel })} <strong>{percentage.value}</strong></div>
         <div className="usage-detail-tip__base">{t('conversation.s1.usage.basisTokens', { tokens: percentage.basisTokens?.toLocaleString('en-US') ?? '' })}</div>
@@ -138,7 +139,7 @@ function UsageBreakdownRow({ item, total, summary }: { item: DisplayUsageRow; to
             <div key={entry.label} className={`usage-detail-tip__item${entry.child ? ' usage-detail-tip__item--child' : ''}${entry.group === 'cache' ? ' usage-detail-tip__item--cache' : ''}`}>
               <span aria-hidden="true" className={`usage-detail__bar usage-detail__bar--${entry.group}`} />
               <span className="usage-detail-tip__item-label">{entry.label}</span>
-              <span className="usage-detail-tip__item-value">{entry.tokens.toLocaleString('en-US')} tokens</span>
+              <span className="usage-detail-tip__item-value">{entry.tokens.toLocaleString('en-US')} {t('conversation.s1.usage.tokenUnit')}</span>
             </div>
           ))}
         </div>
@@ -169,6 +170,7 @@ function UsageBreakdownRow({ item, total, summary }: { item: DisplayUsageRow; to
 
 export function TurnUsage({
   composition,
+  partialComposition,
   tokens,
   summary,
   askedAt,
@@ -204,10 +206,42 @@ export function TurnUsage({
     (row.tokens > 0 || row.breakdown?.some(item => item.tokens > 0)))
   if (!hasFooterValue && !hasBreakdownValue) return null
 
-  const meterTip = !compact && composition ? t('conversation.s1.usage.turnComposition', {
-    hit: formatTokens(composition.hit), miss: formatTokens(composition.input - composition.hit),
-    output: formatTokens(tokens - composition.input)
-  }) : undefined
+  const meter = composition
+    ? { input: composition.input, hit: composition.hit, output: tokens - composition.input, total: tokens, partial: false }
+    : partialComposition
+      ? {
+          input: partialComposition.input,
+          hit: partialComposition.hit,
+          output: partialComposition.output,
+          total: partialComposition.input + partialComposition.output,
+          partial: true
+        }
+      : undefined
+  const meterTipParts = !compact && meter
+    ? meter.partial && partialComposition
+      ? [
+          t('conversation.s1.usage.turnCompositionPartial', {
+            total: formatTokens(meter.total),
+            hit: formatTokens(meter.hit),
+            miss: formatTokens(meter.input - meter.hit),
+            output: formatTokens(meter.output)
+          }),
+          partialComposition.missingSubagents > 0
+            ? t('conversation.s1.usage.turnCompositionPartialMissingSubagents', { count: partialComposition.missingSubagents })
+            : undefined,
+          partialComposition.excludedSubagentTokens > 0
+            ? t('conversation.s1.usage.turnCompositionPartialExcluded', { tokens: formatTokens(partialComposition.excludedSubagentTokens) })
+            : undefined,
+          partialComposition.incompleteParent
+            ? t('conversation.s1.usage.turnCompositionPartialIncompleteParent')
+            : undefined
+        ].filter((part): part is string => Boolean(part))
+      : [t('conversation.s1.usage.turnComposition', {
+          hit: formatTokens(meter.hit), miss: formatTokens(meter.input - meter.hit),
+          output: formatTokens(meter.output)
+        })]
+    : undefined
+  const meterTip = meterTipParts?.length ? meterTipParts.join(' · ') : undefined
 
   return (
     <Popover
@@ -231,11 +265,14 @@ export function TurnUsage({
             {hasTotal ? (
               <span className="turn-usage__tokens">
                 <span className="turn-usage__value">{formatTokens(tokens)}</span>
-                <span className="turn-usage__unit">tokens</span>
-                {composition && (
-                  <span className="turn-usage__meter" data-tooltip={open ? undefined : meterTip}>
-                    <span className="turn-usage__input" style={{ width: `${composition.input / tokens * 100}%` }}>
-                      <span className="turn-usage__hit" style={{ width: `${composition.hit / composition.input * 100}%` }} />
+                <span className="turn-usage__unit">{t('conversation.s1.usage.tokenUnit')}</span>
+                {meter && (
+                  <span
+                    className={`turn-usage__meter${meter.partial ? ' turn-usage__meter--partial' : ''}`}
+                    data-tooltip={open ? undefined : meterTip}
+                  >
+                    <span className="turn-usage__input" style={{ width: `${meter.input / meter.total * 100}%` }}>
+                      <span className="turn-usage__hit" style={{ width: `${meter.hit / meter.input * 100}%` }} />
                     </span>
                   </span>
                 )}
@@ -253,8 +290,8 @@ export function TurnUsage({
       </div>
       <div className="usage-popover__total">
         {hasTotal ? <>
-          <span className="usage-popover__total-value" data-tooltip={`${tokens.toLocaleString('en-US')} tokens`}>{formatTokens(tokens)}</span>
-          <span className="usage-popover__total-unit">tokens</span>
+          <span className="usage-popover__total-value" data-tooltip={`${tokens.toLocaleString('en-US')} ${t('conversation.s1.usage.tokenUnit')}`}>{formatTokens(tokens)}</span>
+          <span className="usage-popover__total-unit">{t('conversation.s1.usage.tokenUnit')}</span>
         </> : <span className="usage-popover__total-unit">{t('conversation.s1.usage.totalTokensUnreported')}</span>}
         {duration ? <span className="usage-popover__meta">{t('conversation.s1.usage.durationShort', { duration })}</span> : null}
       </div>
@@ -297,7 +334,7 @@ function OverallCacheHitBadge({ rate }: { rate: OverallCacheHitRate }): JSX.Elem
       <div className="usage-detail-tip__label">{t('conversation.s1.usage.overallCacheHitRate')}</div>
       <div className="usage-detail-tip__amount">{rate.value}</div>
       <div className="usage-detail-tip__ratio">
-        {t('conversation.s1.usage.hitPrefix')} <strong>{rate.hitTokens.toLocaleString('en-US')}</strong> <span>tokens</span>
+        {t('conversation.s1.usage.hitPrefix')} <strong>{rate.hitTokens.toLocaleString('en-US')}</strong> <span>{t('conversation.s1.usage.tokenUnit')}</span>
       </div>
       <div className="usage-detail-tip__base">
         {t('conversation.s1.usage.totalInputTokens', { tokens: rate.inputTokens.toLocaleString('en-US') })}
@@ -403,7 +440,7 @@ export function UsageMeter({
         >
           <Icon name="usage-meter" size={16} />
           <span className="usage-meter__tokens">{displayTotal}</span>
-          <span className="usage-meter__unit">tokens</span>
+          <span className="usage-meter__unit">{t('conversation.s1.usage.tokenUnit')}</span>
           {duration ? <span className="usage-meter__time" data-tooltip={open ? undefined : durationTitle}>{timing.incomplete ? '≥' : ''}{duration}</span> : null}
         </button>
       )}
@@ -417,8 +454,8 @@ export function UsageMeter({
         </span>
       </div>
       <div className="usage-popover__total">
-        <span className="usage-popover__total-value" data-tooltip={`${partial ? '≥' : ''}${total.toLocaleString('en-US')} tokens`}>{displayTotal}</span>
-        <span className="usage-popover__total-unit">tokens</span>
+        <span className="usage-popover__total-value" data-tooltip={`${partial ? '≥' : ''}${total.toLocaleString('en-US')} ${t('conversation.s1.usage.tokenUnit')}`}>{displayTotal}</span>
+        <span className="usage-popover__total-unit">{t('conversation.s1.usage.tokenUnit')}</span>
         {cacheHitRate ? <OverallCacheHitBadge rate={cacheHitRate} /> : null}
       </div>
       <UsageBreakdown summary={summary} total={total} />

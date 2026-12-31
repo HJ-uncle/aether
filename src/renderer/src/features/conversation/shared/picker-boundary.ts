@@ -1,6 +1,25 @@
 import { t } from '@renderer/core/i18n'
 import { isPluginToolkitId, isToolkitNameQuery, type SessionToolkit } from '@shared/toolkits'
 
+const BUILTIN_TOOLKIT_IDS = new Set([
+  'agent-management',
+  'skill-management',
+  'knowledge-management',
+  'automation',
+  'plugin-management',
+  'mcp-management'
+])
+
+function localizedToolkitText(toolkit: SessionToolkit): { name: string; description: string } {
+  if (!isPluginToolkitId(toolkit.id) && BUILTIN_TOOLKIT_IDS.has(toolkit.id)) {
+    return {
+      name: t(`conversation.s2.toolkit.${toolkit.id}.name`),
+      description: t(`conversation.s2.toolkit.${toolkit.id}.description`)
+    }
+  }
+  return { name: toolkit.name, description: toolkit.description }
+}
+
 export type ResourceKind = 'skill' | 'mcp' | 'toolkit' | 'kb' | 'plugin-command'
 
 export interface ResourceItem {
@@ -47,15 +66,18 @@ function resourceSearchText(item: ResourceItem): string {
 
 /** Convert toolkit catalogue rows into `/` picker items: builtin management first, then installed plugins. */
 export function buildToolkitResourceItems(toolkits: readonly SessionToolkit[], selectionReady = true): ResourceItem[] {
-  const mapRow = (toolkit: SessionToolkit, toolkitSource: 'builtin' | 'plugin'): ResourceItem => ({
-    kind: 'toolkit',
-    id: toolkit.id,
-    label: toolkit.name,
-    description: selectionReady ? (toolkit.reason || toolkit.description) : t('conversation.s2.picker.loadingToolkitSelection'),
-    toolkitSource,
-    available: toolkit.available && selectionReady,
-    reason: selectionReady ? toolkit.reason : t('conversation.s2.picker.loadingToolkitSelection')
-  })
+  const mapRow = (toolkit: SessionToolkit, toolkitSource: 'builtin' | 'plugin'): ResourceItem => {
+    const localized = localizedToolkitText(toolkit)
+    return {
+      kind: 'toolkit',
+      id: toolkit.id,
+      label: localized.name,
+      description: selectionReady ? (toolkit.reason || localized.description) : t('conversation.s2.picker.loadingToolkitSelection'),
+      toolkitSource,
+      available: toolkit.available && selectionReady,
+      reason: selectionReady ? toolkit.reason : t('conversation.s2.picker.loadingToolkitSelection')
+    }
+  }
   const builtin = toolkits.filter(item => !isPluginToolkitId(item.id)).map(item => mapRow(item, 'builtin'))
   const plugins = toolkits.filter(item => isPluginToolkitId(item.id)).map(item => mapRow(item, 'plugin'))
   return [...builtin, ...plugins]
@@ -139,16 +161,20 @@ export function filterExplicitMentionToolkits(
   return ordered
     .filter(toolkit => {
       if (!subQuery) return true
-      const text = `${toolkit.name} ${toolkit.description} ${toolkit.id} ${isPluginToolkitId(toolkit.id) ? '已安装插件 插件工具包 plugin' : '平台管理能力 内置工具包'}`.toLocaleLowerCase()
+      const localized = localizedToolkitText(toolkit)
+      const text = `${toolkit.name} ${toolkit.description} ${localized.name} ${localized.description} ${toolkit.id} ${isPluginToolkitId(toolkit.id) ? '已安装插件 插件工具包 plugin' : '平台管理能力 内置工具包'}`.toLocaleLowerCase()
       return text.includes(subQuery)
     })
-    .map(toolkit => ({
-      id: `toolkit:${toolkit.id}`,
-      kind: 'toolkit' as const,
-      toolkitId: toolkit.id,
-      name: toolkit.name,
-      description: toolkit.description,
-      available: toolkit.available && selectionReady,
-      reason: selectionReady ? toolkit.reason : t('conversation.s2.picker.loadingToolkitSelection')
-    }))
+    .map(toolkit => {
+      const localized = localizedToolkitText(toolkit)
+      return {
+        id: `toolkit:${toolkit.id}`,
+        kind: 'toolkit' as const,
+        toolkitId: toolkit.id,
+        name: localized.name,
+        description: localized.description,
+        available: toolkit.available && selectionReady,
+        reason: selectionReady ? toolkit.reason : t('conversation.s2.picker.loadingToolkitSelection')
+      }
+    })
 }

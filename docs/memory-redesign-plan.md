@@ -1,6 +1,6 @@
 # Aether 记忆改造方案：自动提取与用户指定记忆分离
 
-**状态：实施前设计稿，未上线。** 本文用于工程评审和排期，不是现行功能说明。下文新增字段、文件名和交互均为拟定设计。
+**状态：主体已实施（1.3.0 归档参考）。** 三态记忆策略（`off / explicit / auto`，默认 `explicit`）、显式记忆服务与 `memoryPolicyVersion: 1` 已在当前版本落地；本文保留作设计决策与演进记录，现行行为以实际代码及 `docs/plugin-api/content/ext-knowledge-memory.html` 为准。
 
 ## 1. 决策与范围
 
@@ -93,7 +93,7 @@
 
 - 引擎测试：在 `engine/src/` 下扩展 `middleware/memory/__tests__/independent-scopes.test.ts`、`extractor.test.ts`（同目录），`tools/memory/__tests__/memory-tool-scope.test.ts`、`core/agent-loop/__tests__/memory-capability-prompt.test.ts`、`core/__tests__/runtime-capabilities.test.ts`、`storage/root-runs/root-runs.test.ts`。
 - 路由与迁移：在 `engine/src/api/http/routes/__tests__/` 扩展 `memory-preferences.test.ts`、`memory-settings-crud.test.ts`、`messages-memory-policy.test.ts`、`chat-deferred-tool-resume.test.ts`、`conversation-fork.test.ts`；在 `engine/src/portability/__tests__/portability-roundtrip.test.ts` 覆盖导入。新增迁移和显式服务测试放对应 `__tests__/`。
-- 桌面：扩展 `e2e/memory-defaults-ui.spec.ts`；新增 `e2e/memory-explicit-ui.spec.ts`，使用隔离数据目录和真实引擎跑确认、重连、跨会话与失败路径。
+- 桌面：扩展 `e2e/memory-defaults-ui.spec.ts`；实际新增用例为 `e2e/memory-policy-v1-ui.spec.ts`，使用隔离数据目录和真实引擎跑确认、重连、跨会话与失败路径。
 - 公开正文仅改 `docs/plugin-api/content/`：`ext-knowledge-memory.html`（行为矩阵及例子）、`config-workbench.html` 与 `workflow.html`（会话入口）、`config-env-cli.html`（服务端开关）、`config-hierarchy.html`（默认值）、`collaboration.html`（分叉）。实施时审阅契约差异后按需更新基线，运行 `npm run docs:check`、`npm run docs:test`，不手改 `dist/`。
 
 ## 5. 老用户迁移与兼容

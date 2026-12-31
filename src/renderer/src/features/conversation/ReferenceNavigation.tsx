@@ -167,7 +167,7 @@ export function AgentReferencePreview({ id }: { id: string }): JSX.Element {
     return () => { current = false }
   }, [id, builtin, t])
   if (error) return <p role="alert">{error}</p>
-  if (builtin) return <p>{builtin.description}</p>
+  if (builtin) return <p>{t(`collaboration.builtinRole.${builtin.role}.description`)}</p>
   if (!agent) return <p role="status">{t('conversation.core.refNav.loadingAgent')}</p>
   return <div className="work-reference-agent"><p>{agent.description || agent.name}</p>
     {agent.model ? <p>{t('conversation.core.refNav.agentModel', { model: agent.model })}</p> : null}

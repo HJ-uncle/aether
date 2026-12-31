@@ -1,4 +1,5 @@
-import { useSyncExternalStore, type JSX } from 'react'
+import { useState, useSyncExternalStore, type JSX } from 'react'
+import { Icon } from '@renderer/ui/icons'
 import { getMediaCapabilities, subscribeMediaCapabilities } from '@renderer/core/engine/model-settings-request'
 import { resolveCatalogModel } from '@renderer/core/engine/model-selection'
 import { chatImagePickerHint } from './model-picker-state'
@@ -37,16 +38,21 @@ export function SessionMediaDelegateSettings({ controller }: { controller: Sessi
   const imageHint = !error ? chatImagePickerHint({ source: controller.draftSource, imageDelegates: settings.imageDelegates,
     selection: selections?.image }, { models, loaded }, primary, features) : undefined
   const connections = uniqueMediaConnections(models)
+  const [openTouched, setOpenTouched] = useState<boolean | null>(null)
+  let customCount = 0
+  let hasUnavailable = false
   const rows = COMPOSER_MEDIA_DELEGATE_SLOTS.flatMap(slot => {
     const label = t(slotLabelKeys[slot])
     const candidates = connections.filter(model => canDelegateMediaSlot(model, slot))
     const selection = composerMediaSelectionOf(selections, slot)
     if (!candidates.length && selection.kind === 'default' && !(slot === 'image' && imageHint)) return []
+    if (selection.kind !== 'default') customCount += 1
     const fallback = resolveMediaDelegate(slot, settings, controller.draftSource, models)
     const options: SelectOption[] = [{ value: 'default', label: t('models.mediaDelegate.followDefault'), description: displayName(fallback, t('models.mediaDelegate.noDefault')) }]
     if (selection.kind === 'explicit') {
       const lookup = resolveExplicitMediaDelegate(slot, selection.connectionId, { models, loaded })
       if (!lookup.model) {
+        hasUnavailable = true
         const reason = lookup.reason === 'disabled' ? t('models.mediaDelegate.reason.disabled')
           : lookup.reason === 'credential' ? t('models.mediaDelegate.reason.credential')
             : lookup.reason === 'wrong-slot' ? t('models.mediaDelegate.reason.wrongSlot')
@@ -77,8 +83,34 @@ export function SessionMediaDelegateSettings({ controller }: { controller: Sessi
     </SettingsRow>]
   })
   if (!rows.length) return null
-  return <SettingsGroup className="models-delegate-group" title={t('models.mediaDelegate.groupTitle')} ariaLabel={t('models.mediaDelegate.groupTitle')}
-    footer={running ? t('conversation.imageDelegation.nextTurn') : t('models.mediaDelegate.groupFooter')}>
-    {rows}
-  </SettingsGroup>
+  const open = openTouched ?? (customCount > 0 || hasUnavailable || Boolean(imageHint))
+  const summary = customCount > 0
+    ? t('models.mediaDelegate.summaryCustomized', { count: customCount })
+    : t('models.mediaDelegate.summaryAllDefault')
+  return (
+    <div className="models-delegate-disclosure" data-open={open ? 'true' : 'false'}>
+      <button
+        type="button"
+        className="models-delegate-disclosure__trigger"
+        aria-expanded={open}
+        onClick={() => setOpenTouched(!open)}
+      >
+        <span className="models-delegate-disclosure__left">
+          <span className="models-delegate-disclosure__chevron" aria-hidden="true">
+            <Icon name="chevron-right" size={13} />
+          </span>
+          <span>{t('models.mediaDelegate.groupTitle')}</span>
+        </span>
+        <span className="models-delegate-disclosure__summary">{summary}</span>
+      </button>
+      {open ? (
+        <div className="models-delegate-disclosure__body">
+          <SettingsGroup className="models-delegate-group" title={t('models.mediaDelegate.groupTitle')} ariaLabel={t('models.mediaDelegate.groupTitle')}
+            footer={running ? t('conversation.imageDelegation.nextTurn') : t('models.mediaDelegate.groupFooter')}>
+            {rows}
+          </SettingsGroup>
+        </div>
+      ) : null}
+    </div>
+  )
 }

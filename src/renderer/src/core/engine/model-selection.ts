@@ -4,6 +4,7 @@ import { matchCatalogConnection, selectionValue } from '../../../../shared/model
 import type { QueueModelSelection } from '../../../../shared/next-turn-queue'
 import type { EngineModel } from './models'
 import { t } from '../i18n'
+import { localizeSharedMessage } from '../errors/localized-error'
 
 export interface ModelCatalog {
   models: readonly EngineModel[]
@@ -79,11 +80,11 @@ const modelSelectionErrors = {
   get loading() { return t('core.modelSelection.loading') },
   get selection() { return t('core.modelSelection.selection') },
   get credential() { return t('core.modelSelection.credential') },
-  'image-engine': IMAGE_ENGINE_UPDATE_REQUIRED,
+  get 'image-engine'() { return localizeSharedMessage(IMAGE_ENGINE_UPDATE_REQUIRED) },
   get 'image-changed'() { return t('core.modelSelection.imageChanged') },
   get 'host-changed'() { return t('core.modelSelection.hostChanged') },
   get 'media-not-chat'() { return t('core.modelSelection.mediaNotChat') },
-  'direct-media-engine': DIRECT_MEDIA_UNAVAILABLE,
+  get 'direct-media-engine'() { return localizeSharedMessage(DIRECT_MEDIA_UNAVAILABLE) },
   get 'direct-media-operation'() { return t('core.modelSelection.directMediaOperation') }
 }
 

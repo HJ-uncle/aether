@@ -308,10 +308,10 @@ function createWindow(): void {
     const detail = describeRendererGoneReason(details.reason)
     void dialog.showMessageBox(mainWindow, {
       type: 'error',
-      title: 'Aether 界面异常中断',
-      message: '界面连续发生异常中断，已暂停自动恢复。',
-      detail: `${detail}（退出码 ${details.exitCode}）。你可以重新加载界面，或退出应用后重新启动。`,
-      buttons: ['重新加载界面', '退出应用'],
+      title: tMain('crashDialog.title'),
+      message: tMain('crashDialog.message'),
+      detail: tMain('crashDialog.detail', { reason: detail, exitCode: details.exitCode }),
+      buttons: [tMain('crashDialog.reload'), tMain('crashDialog.quit')],
       defaultId: 0,
       cancelId: 0,
       noLink: true

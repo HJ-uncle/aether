@@ -349,7 +349,7 @@ test('TooltipHost 统一接管原生 title，支持连续划过、主题材质�
 
   await usageTrigger.hover()
   await expect(tooltip).toBeVisible({ timeout: 2000 })
-  await expect(tooltip).toContainText('查看本次问答的时间、耗时与 Token 明细')
+  await expect(tooltip).toContainText('查看本次问答的时间、耗时与词元明细')
 
   await usageTrigger.click()
   await expect(page.locator('.popover__panel')).toBeVisible()

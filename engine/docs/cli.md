@@ -148,10 +148,25 @@ Remove-Item Env:AETHER_INSTANCE_TOKEN
 - `--model <id>`：指定模型 ID 或数据库记录 ID。
 - `--session <id>`：固定会话 ID；不传时为本次 CLI 自动生成。
 - `--profile general|code`：默认 `general`。保留 `code` 用于兼容旧引擎；当前引擎统一使用 `general`，此参数不会选择 Aether Code Agent，也不用于限制工具权限。
+- `--model-store sqlite|file|file-fallback`：本地引擎模型存储后端（`cli-lite` 默认 `file`）。
+- `--runtime-profile full|cli-lite`：本地引擎运行 profile（默认 `cli-lite`）。
+- `--global-dir <目录>`：覆盖用户级 `~/.aether` 配置根目录。
+- `--project-config trusted|instructions-only|disabled`：本地引擎项目配置信任模式。
 - `--config-profile <name>`：选择 `~/.aether/profiles/<name>.json` 配置档案。
+- `--api-key <密钥>`：连接已启用认证的引擎时使用的 `X-API-Key`（也可用 `AETHER_API_KEY`）。
 - `--no-tools`：只做模型对话，不向模型提供工具。
 - `--show-thinking`：在 stderr 显示思考增量。
 - `--prompt` / `-p`：单次发送并退出；不带 prompt 时进入交互模式。
+
+子命令（详见 `aether --help`）：
+
+- `session export <sessionId> [-o <文件>] [--with-workspace] [--passphrase <口令>] [--json]`
+- `session inspect <文件> [--workspace-dir <目录>] [--passphrase <口令>] [--json]`
+- `session import <文件> [--workspace-mode auto|direct-ref|materialize|skip] [--workspace-dir <目录>] [--overwrite-workspace] [--as-copy] [--passphrase <口令>] [--json]`
+- `session rollback <txId> [--json]`
+- `peer status|enable|disable|list [--json]`、`peer pair [open | <地址|aether://pair?...>] [--code <6位码>] [--trust view|sync|dispatch]`、`peer diff`、`peer sync`、`peer schedule`、`peer handoff`、`peer dispatch`、`peer queue`、`peer wake`、`peer relay`
+
+相关环境变量还包括：`ENCRYPTION_KEY`、`AETHER_INSTANCE_TOKEN`、`AETHER_API_KEY`、`AETHER_CLI_ENGINE_ENTRY`、`AETHER_MODEL_STORE`、`AETHER_GLOBAL_DIR`、`AETHER_SQLITE_SCHEMA`、`AETHER_PROJECT_CONFIG_MODE`。
 
 交互模式支持：
 

@@ -12,7 +12,7 @@
 <p>打开「设置 → 工作区 → 模型」（或按 <code>Ctrl+Shift+M</code>），点击「添加模型」逐条配置。开启账户认证时，模型增改删需要 <code>admin</code> 或 <code>tenant-admin</code> 角色。</p>
 
 <h2 id="builtin-providers">内置供应商与本地 Ollama</h2>
-<p>在「添加模型 → 基本信息」中，先选择「模型类型」（对话 / 图像 / 视频 / 音频），再从「供应商」下拉菜单选择内置预设：</p>
+<p>在「添加模型」中，先选择「模型类型」（对话 / 图像 / 视频 / 音频），再从「供应商」下拉菜单选择内置预设：</p>
 
 <table>
   <thead>
@@ -127,7 +127,7 @@
 </div>
 
 <h2 id="chat-capabilities-and-params">对话模型能力开关与运行参数</h2>
-<p>在「添加模型 / 编辑模型 → 能力与运行参数」中，普通对话模型与网关导入的对话模型均可单独配置以下能力开关和默认运行参数，保存后<strong>立即生效</strong>：</p>
+<p>在「添加模型 / 编辑模型」中，能力与参数收在「能力开关」（默认折叠，摘要显示「视觉 / 思考 / 工具」或「基础对话」，目录模型有覆盖时附加「已自定义」）与「运行参数与进阶设置」（默认折叠，摘要显示「全部默认」或「已自定义 N 项」）两个折叠区中，保存后<strong>立即生效</strong>：</p>
 
 <table>
   <thead>
@@ -139,18 +139,18 @@
   </thead>
   <tbody>
     <tr>
-      <td>能力开关（4 项）</td>
+      <td>能力开关（3 项）</td>
       <td>开启 / 关闭；支持模型能力发现时另有「自动」</td>
-      <td>覆盖 <code>vision</code>（图片输入）、<code>thinking</code>（思考模式）、<code>toolCalling</code>（工具调用）与 <code>streamUsage</code>（流式用量统计）。新建 DeepSeek 连接时，图片输入、思考模式与工具调用默认自动识别；其他新建对话模型默认开启这三项。匹配 GPT-5、GPT-6、Codex 系列命名规则时可自动识别思考能力，Codex 名称也参与图片输入识别；请按实际服务能力覆盖。流式用量默认请求开启，已知不兼容或拒绝 <code>stream_options</code> 的代理会回退，也可手动关闭。关闭 <code>toolCalling</code> 后不再向该模型下发工具定义。</td>
+      <td>覆盖 <code>vision</code>（图片输入）、<code>thinking</code>（思考模式）与 <code>toolCalling</code>（工具调用）。新建 DeepSeek 连接时默认自动识别，其他新建对话模型默认开启这三项。匹配 GPT-5、GPT-6、Codex 系列规则时可自动识别思考能力。关闭 <code>toolCalling</code> 后不再下发工具定义。<code>streamUsage</code>（流式用量统计）仅支持通过网关 JSON 配置导入，默认请求开启，遇不兼容代理自动回退。</td>
     </tr>
     <tr>
       <td>上下文窗口</td>
       <td>正数（单位 <code>K</code>）</td>
-      <td><code>1 K = 1000 token</code>，留空恢复自动识别；用于请求预算与压缩，不扩大上游真实容量。</td>
+      <td><code>1 K = 1000 词元</code>，留空恢复自动识别；用于请求预算与压缩，不扩大上游真实容量。</td>
     </tr>
     <tr>
       <td>单次最大输出</td>
-      <td>正整数 token<br>（1–10,000,000）</td>
+      <td>正整数词元<br>（前端与导入上限 1–10,000,000；引擎端校验正安全整数）</td>
       <td>留空时使用已知的上游限制或协议默认策略；填写后也不会超过已识别的上游上限。</td>
     </tr>
     <tr>
@@ -169,20 +169,20 @@
       <td>用逗号或空格分隔，例如 <code>low, medium, high, xhigh</code>。用于<a href="models-runtime.html#thinking-mode">会话思考菜单</a>，不改变上游模型能力。</td>
     </tr>
     <tr>
-      <td>ultra 对应的<br>推理档位</td>
+      <td>ultra 映射档位</td>
       <td>留空自动回落，或填写档位标识</td>
       <td>选填。会话选择 <code>ultra</code> 档位时实际发送给模型的档位（对应 Codex 目录的 <code class="code-wrap">multi_agent_reasoning_effort</code>）；不能填 <code>ultra</code>、<code>none</code> 或 <code>disabled</code>。留空或不在可选档位中时，按 <code>max</code> → 列表最后一个非 ultra 档位 → <code>medium</code> 回落。</td>
     </tr>
     <tr>
-      <td>附加请求参数<br>（JSON）</td>
+      <td>附加参数 JSON</td>
       <td>JSON 对象<br>≤ 32 键、≤ 16 KiB</td>
-      <td>透传非敏感扩展字段（如 <code>top_p</code>）；禁止覆盖 <code>api_key</code>、<code>authorization</code>、<code>model</code>、<code>messages</code>、<code>input</code>、<code>stream</code>、<code>tools</code>、<code>system</code>、<code>instructions</code> 及工具路由键（如 <code>tool_choice</code>、<code>function_call</code>、<code>tool_config</code>、<code>parallel_tool_calls</code>）。请改用「工具调用」开关控制能力，历史带限制的路由配置不会静默放宽。</td>
+      <td>透传非敏感扩展字段（如 <code>top_p</code>）；禁止覆盖 <code>api_key</code>、<code>apikey</code>、<code>x-api-key</code>、<code>xi-api-key</code>、<code>model</code>、<code>messages</code>、<code>input</code>、<code>stream</code>、<code>tools</code>、<code>system</code>、<code>instructions</code> 及工具路由键（如 <code>tool_choice</code>、<code>function_call</code>、<code>functions</code>、<code>function_calling_config</code>、<code>function_declarations</code>、<code>tool_config</code>、<code>parallel_tool_calls</code>、<code>allowed_tools</code>）。请改用「工具调用」开关控制能力，历史带限制的路由配置不会静默放宽。</td>
     </tr>
   </tbody>
 </table>
 
 <h3 id="model-capability-discovery">DeepSeek 模型能力发现</h3>
-<p>在「设置 → 工作区 → 模型」添加 DeepSeek 对话模型时，保存会读取当前服务的模型目录。已有连接可在「编辑 → 能力与运行参数」点击「刷新上游能力」。刷新结果从下一轮对话开始生效，不改变本轮已采用的声明。修改地址、协议、密钥或请求头后，请先保存，再打开编辑页刷新。</p>
+<p>在「设置 → 工作区 → 模型」添加 DeepSeek 对话模型时，保存会读取当前服务的模型目录。已有连接可在「编辑 → 能力开关」点击「刷新上游能力」。刷新结果从下一轮对话开始生效，不改变本轮已采用的声明。修改地址、协议、密钥或请求头后，请先保存，再打开编辑页刷新。</p>
 <ul>
   <li><strong>读取范围</strong>：仅使用当前连接访问模型目录，不发送对话、图片或工具，不跟随重定向。兼容 OpenAI 对话、Responses 和 Anthropic Messages 协议。读取超时为 4 秒，响应上限为 2 MiB。启动和每轮对话都不会重新请求目录。</li>
   <li><strong>生效顺序</strong>：「自动」按当前协议和完整模型 ID 读取图片输入、思考、工具调用、上下文和单次输出上限。上游未声明的字段沿用内置规则。手动开关优先；已有设置不会被改写。要跟随目录，把开关改为「自动」或清空手动上限后保存。</li>
@@ -244,9 +244,9 @@
 </table>
 
 <h3 id="media-resolution">媒体默认参数与像素尺寸预设</h3>
-<p>在图像、视频与音频模型的默认参数里，带下拉箭头的输入框可以直接键入，也可以从列表选择或清空。包括图像画质、视频和音乐时长、音频输出或转写格式，以及测试连接后拉取到的语音音色 ID。</p>
+<p>在图像、视频与音频模型的「默认参数与高级设置」折叠区（默认收起，摘要展示「全部默认」、前 3 项自定义值或「已自定义 N 项」）里，带下拉箭头的输入框可以直接键入，也可以从列表选择或清空。包括图像画质、视频和音乐时长、音频输出或转写格式，以及测试连接后拉取到的语音音色 ID。</p>
 <ul>
-  <li>像素尺寸、画质和清晰度等预设完整显示原始值，辅助说明独立显示，例如 <code>2048x1152</code> 旁为「2K」、<code>high</code> 旁为「高清」。时长只显示 <code>4s</code> 等原始值，不重复添加中文秒数；说明不进入保存值。</li>
+  <li>像素尺寸、画质和清晰度等预设完整显示原始值，辅助说明独立显示：例如 <code>2048x1152</code> 旁为「2K」、<code>high</code> 旁为「高画质（最高）」、<code>hd</code> 旁为「高清（最高）」、<code>standard</code> 旁为「标准画质」。画质预设按模型区分：<code>dall-e-3</code> 提供 <code>standard</code> / <code>hd</code>，<code>dall-e-2</code> 无画质预设，其余图像模型提供 <code>auto</code> / <code>low</code> / <code>medium</code> / <code>high</code>。时长只显示 <code>4s</code> 等原始值，不重复添加中文秒数；说明不进入保存值。</li>
   <li>图像和视频的像素尺寸预设随画幅更新。例如，选 <code>16:9</code> 时有 <code>2048x1152</code>，换成 <code>9:16</code> 后则是 <code>1152x2048</code>，旁边的「2K」是尺寸档位说明。保存时只记录实际宽高。</li>
   <li>设置了数字画幅时，自定义的像素宽高必须与画幅一致。不匹配时，修改尺寸、清空尺寸或选一个匹配的预设后，才能保存或测试连接。已经保存的旧配置在画幅和尺寸都未修改时可保留。</li>
   <li>留空尺寸由模型决定，保留图像的 <code>auto</code> 和视频的 <code>720p</code>、<code>1080p</code> 等标识。部分视频接口只接受清晰度标识；仅在供应商支持宽×高时使用像素尺寸。</li>
@@ -277,7 +277,7 @@
 </div>
 
 <h2 id="extra-headers">自定义请求头校验规则</h2>
-<p>手工配置自定义请求头的入口在「模型类型 = 对话」，以及「模型类型 = 图像」且「出图方式 = 图像接口（Images API）」时显示：在「连接」区域底部的「自定义请求头」点击「添加请求头」即可逐条添加，也可通过<a href="models-gateway.html">导入网关</a>批量配置。</p>
+<p>手工配置自定义请求头的入口在「模型类型 = 对话」，以及「模型类型 = 图像」且「出图方式 = 图像接口（Images API）」时显示：分别在「协议、鉴权与请求头」（对话）或「密钥发送方式与请求头」（图像）中的「自定义请求头」点击「添加请求头」逐条添加，也可通过<a href="models-gateway.html">导入网关</a>批量配置。</p>
 
 <ul>
   <li><strong>地址前置条件</strong>：配置自定义请求头时，接口地址必须是无查询参数、无 <code>#</code> 片段且无内嵌凭据的 <code>https://</code> 地址，或本机回环 HTTP（<code>localhost</code> / <code>127.0.0.1</code> / <code>[::1]</code>）。</li>
@@ -288,16 +288,16 @@
 </ul>
 
 <h2 id="media-extra-params">媒体附加参数校验规则</h2>
-<p>在「添加模型 / 编辑模型」底部找到「图像默认参数 / 视频默认参数 / 音频默认参数」，在「自定义额外参数（JSON）」输入框中可填写透传给上游媒体接口的 JSON 对象，保存后立即生效。</p>
+<p>在「添加模型 / 编辑模型」中展开「默认参数与高级设置」，在「额外参数 JSON」输入框中填写透传给上游媒体接口的 JSON 对象，保存后立即生效。</p>
 
 <ul>
   <li>必须是合法的 JSON 对象（以 <code>{ }</code> 包裹），不能是数组、字符串或数字。</li>
-  <li>单个对象（含顶层与嵌套对象）最多 <strong>32</strong> 个键，总体积不超过 <strong>16 KiB</strong>，对象与数组嵌套深度不超过 <strong>4</strong> 层。</li>
+  <li>单个对象（含顶层与嵌套对象）最多 <strong>32</strong> 个键，总体积不超过 <strong>16 KiB</strong>，对象与数组嵌套深度不超过 <strong>4</strong> 层；前端先校验顶层键数、键名、保留字段与总体积，嵌套深度、数组项数和字符串长度由引擎在保存时校验。</li>
   <li>单个数组最多 <strong>64</strong> 项，单个字符串长度不超过 <strong>4096</strong> 字符。</li>
   <li>拦截 10 个疑似密钥、原型污染或帧图片 URL 保留字段（<code>api_key</code>、<code>apikey</code>、<code>xi-api-key</code>、<code>image_url</code>、<code>first_frame_url</code>、<code>last_frame_url</code>、<code>file</code>、<code>__proto__</code>、<code>constructor</code>、<code>prototype</code>）。</li>
 </ul>
 
-<p>以下为符合校验规则的「自定义额外参数（JSON）」示例：</p>
+<p>以下为符合校验规则的「额外参数 JSON」示例：</p>
 
 <pre><code class="language-json">{
   "cfg_scale": 0.7,

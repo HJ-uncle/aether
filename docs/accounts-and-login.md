@@ -139,6 +139,6 @@ flowchart TD
 - 界面：[AccountSettingsView.tsx](../src/renderer/src/features/account/AccountSettingsView.tsx)、[服务访问凭据](../src/renderer/src/features/account/AccountServiceCredentials.tsx)、[account-store.ts](../src/renderer/src/features/account/account-store.ts)。
 - 契约：[account.ts](../src/shared/account.ts)、[preload](../src/preload/index.ts)。
 - 凭证与连接：[账号服务](../src/main/account/service.ts)、[credential-store.ts](../src/main/account/credential-store.ts)、[remote-auth.ts](../src/main/engine/remote-auth.ts)。
-- 自动化入口：[account-simplify-ui.spec.ts](../e2e/account-simplify-ui.spec.ts)、[account-help-ui.spec.ts](../e2e/account-help-ui.spec.ts)、[服务凭据与切换](../e2e/engine-credential-draft.spec.ts)、[account-main-contract.spec.ts](../e2e/account-main-contract.spec.ts)、[account-engine-integration.spec.ts](../e2e/account-engine-integration.spec.ts)、[engine-connection-flow.spec.ts](../e2e/engine-connection-flow.spec.ts)。
+- 自动化入口：[服务凭据与切换](../e2e/engine-credential-draft.spec.ts)、[account-main-contract.spec.ts](../e2e/account-main-contract.spec.ts)、[account-engine-integration.spec.ts](../e2e/account-engine-integration.spec.ts)、[account-family-handoff.spec.ts](../e2e/account-family-handoff.spec.ts)、[account-child-password.spec.ts](../e2e/account-child-password.spec.ts)、[engine-connection-flow.spec.ts](../e2e/engine-connection-flow.spec.ts)。
 
 本文本轮更新依据当前源码核对，不把历史测试数字当作重新执行结果。第三方生产供应商、生产 HTTPS 配置及长期连续运行仍需对应环境验证。

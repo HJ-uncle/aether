@@ -8,7 +8,6 @@ import { assertUpdateAdmission } from '../updates/admission'
 import { leaseAdminWindow } from './admin-lease'
 import { parseSseBlock } from './sse'
 import type { EngineRequestInput, EngineRequestResult, EngineSnapshot, StreamEvent } from '../../shared/ipc'
-import { formatEngineStartupStage } from '../../shared/ipc'
 import type { EngineRpcNotification } from '../../shared/engine-rpc'
 import { isExplicitRequestRejection } from '../../shared/stream-event'
 import type { EngineHealthDiagnostics, EngineHealthProbe } from '../../shared/engine-diagnostics'
@@ -224,10 +223,10 @@ export class EngineHost extends EventEmitter {
   async prepareRequestHeaders(baseUrl?: string, _toolProfile?: string): Promise<Record<string, string>> {
     const epoch = this.transportController, target = this.accountTarget(baseUrl || this.baseUrl, 'general')
     const active = this.snapshot.mode === 'remote' ? this.remoteTarget?.url : this.snapshot.baseUrl
-    if (target.url && active && target.url !== active) throw new Error('连接已切换，本次请求已取消。')
+    if (target.url && active && target.url !== active) throw new Error(tMain('host.connectionSwitched'))
     if (target.url) await ensureAccountSession(target, epoch.signal)
     // A delayed account refresh must not hand a caller bound to A the credentials of B.
-    if (epoch !== this.transportController || epoch.signal.aborted) throw new Error('连接已切换，本次请求已取消。')
+    if (epoch !== this.transportController || epoch.signal.aborted) throw new Error(tMain('host.connectionSwitched'))
     return this.requestHeaders('general')
   }
 
@@ -275,10 +274,10 @@ export class EngineHost extends EventEmitter {
     if (headers.Authorization || headers['X-API-Key'] || headers['x-api-key']) {
       transports.push({ baseUrl: snapshot.baseUrl, engineId: engineId(snapshot.accountId), authorityKind: 'account', signal: epoch.signal,
         headers: async () => {
-          if (!current()) throw new Error('浏览器账户或引擎已变化')
+          if (!current()) throw new Error(tMain('host.browserAuthChanged'))
           const refreshed = await this.prepareRequestHeaders(snapshot.baseUrl)
-          if (!current()) throw new Error('浏览器账户或引擎已变化')
-          if (!refreshed.Authorization && !refreshed['X-API-Key'] && !refreshed['x-api-key']) throw new Error('浏览器账户认证已失效')
+          if (!current()) throw new Error(tMain('host.browserAuthChanged'))
+          if (!refreshed.Authorization && !refreshed['X-API-Key'] && !refreshed['x-api-key']) throw new Error(tMain('host.browserAuthExpired'))
           return refreshed
         } })
     }
@@ -288,7 +287,7 @@ export class EngineHost extends EventEmitter {
     if (snapshot.mode === 'embedded' && !snapshot.adopted && owned()) {
       transports.push({ baseUrl: snapshot.baseUrl, engineId: engineId(null), authorityKind: 'instance', signal: epoch.signal,
         headers: async () => {
-          if (!owned()) throw new Error('本机引擎进程所有权已结束')
+          if (!owned()) throw new Error(tMain('host.ownershipEnded'))
           // Cron default/none requests must never borrow a logged-in user's credentials.
           return engineHeaders(token, 'general')
         } })
@@ -423,12 +422,12 @@ export class EngineHost extends EventEmitter {
       if (mode === 'embedded') {
         const detail = embeddedStartupStage(err, stage ?? 'runtime')
         const port = this.snapshot.attemptedPort
-        const portLabel = port ? `端口 ${port}` : this.snapshot.preferredPort ? `首选端口 ${this.snapshot.preferredPort}` : '本机端口'
-        error = `本机引擎在${formatEngineStartupStage(detail)}时失败（${portLabel}）：${error}`
+        const portLabel = port ? tMain('host.portLabel', { port }) : this.snapshot.preferredPort ? tMain('host.preferredPortLabel', { port: this.snapshot.preferredPort }) : tMain('host.localPort')
+        error = tMain('host.startFailedStage', { stage: tMain(`host.stage.${detail}`), portLabel, error })
         if (stage !== 'cleanup') stage = detail
       }
       try { await this.releaseResources() } catch (cleanupError) {
-        error += `；关闭失败：${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`
+        error += tMain('host.cleanupFailed', { message: cleanupError instanceof Error ? cleanupError.message : String(cleanupError) })
         if (mode === 'embedded') stage = 'cleanup'
       }
       if (this.current(generation, signal)) {
@@ -447,12 +446,12 @@ export class EngineHost extends EventEmitter {
     verified?: RemoteConnectionProof,
     meshPeer?: { nodeId: string; displayName: string } | null
   ): Promise<void> {
-    if (!url) throw new Error('未配置外部服务地址')
+    if (!url) throw new Error(tMain('host.remoteUrlMissing'))
     const candidate = verified && remoteProofCurrent(verified) ? verified : await probeRemoteConnection(url, {}, signal)
     const proof = await recoverCommittedAccount(candidate, signal)
     if (!this.current(generation, signal)) return
     if (proof.issue) throw new ConnectionProbeError(proof.issue, proof.message!)
-    if (!remoteProofCurrent(proof)) throw new ConnectionProbeError(null, '连接设置或账号已变化，请重新连接。')
+    if (!remoteProofCurrent(proof)) throw new ConnectionProbeError(null, tMain('host.connectionOrAccountChanged'))
     const { meta } = proof
     this.instanceToken = proof.instanceToken
     this.remoteReconnectAttempt = 0
@@ -473,7 +472,7 @@ export class EngineHost extends EventEmitter {
         this.patch({
           phase: 'installing',
           startupStage: 'runtime',
-          installProgress: { phase: 'preparing', percent: 0, message: '正在准备初始化内置引擎…' }
+          installProgress: { phase: 'preparing', percent: 0, message: tMain('host.preparingBundled') }
         })
         await ensureBundledEngineReady({
           resourcesPath: process.resourcesPath,
@@ -577,7 +576,7 @@ export class EngineHost extends EventEmitter {
         if (receipt.outcome === 'spawn-failed' && this.current(generation)) {
           ++this.generation
           this.startupController?.abort()
-          this.patch({ phase: 'error', baseUrl: '', port: null, pid: null, startupStage: 'process', error: `本机引擎在创建引擎进程时失败（端口 ${port}）：${receipt.spawnError}` })
+          this.patch({ phase: 'error', baseUrl: '', port: null, pid: null, startupStage: 'process', error: tMain('host.spawnFailed', { port, error: receipt.spawnError }) })
         }
       })
       const baseUrl = `http://127.0.0.1:${port}`
@@ -646,12 +645,12 @@ export class EngineHost extends EventEmitter {
     this.transportController.abort()
     this.instanceToken = ''
     clearRemoteAttachments()
-    const error = `引擎进程意外退出（code=${code ?? '-'} signal=${signal ?? '-'}）`
+    const error = tMain('host.unexpectedExit', { code: code ?? '-', signal: signal ?? '-' })
     logger.error(error)
     const startupFailure = this.snapshot.phase === 'starting'
     const stage = startupFailure ? this.snapshot.startupStage ?? 'health' : undefined
     this.patch({ phase: 'error', baseUrl: '', port: null, pid: null, startupStage: stage, error: startupFailure
-      ? `本机引擎在${formatEngineStartupStage(stage ?? 'health')}时失败（${this.snapshot.attemptedPort ? `端口 ${this.snapshot.attemptedPort}` : '本机端口'}）：${error}` : error })
+      ? tMain('host.startFailedStage', { stage: tMain(`host.stage.${stage ?? 'health'}`), portLabel: this.snapshot.attemptedPort ? tMain('host.portLabel', { port: this.snapshot.attemptedPort }) : tMain('host.localPort'), error }) : error })
   }
 
   /** Invalidate transport immediately; retain exact owned handles until actual close. */
@@ -813,7 +812,7 @@ export class EngineHost extends EventEmitter {
       port: null,
       pid: null,
       connectionIssue: null, reconnectAttempt: attempt,
-      error: `${reason}；将在 ${Math.ceil(delay / 1000)} 秒后重试`
+      error: tMain('host.retryIn', { reason, seconds: Math.ceil(delay / 1000) })
     })
     this.remoteReconnectTimer = setTimeout(() => {
       this.remoteReconnectTimer = null
@@ -848,12 +847,12 @@ export class EngineHost extends EventEmitter {
           const rpcHealth = await this.rpcClient.call('engine.health', undefined, { timeoutMs, signal })
           if (rpcHealth && (rpcHealth.ok === true || rpcHealth.status === 'ok' || rpcHealth.status === 'healthy')) {
             if (typeof rpcHealth.instanceId === 'string' && rpcHealth.instanceId && instanceId && rpcHealth.instanceId !== instanceId) {
-              throw new Error('引擎实例已变化')
+              throw new Error(tMain('host.instanceChanged'))
             }
             healthVerifiedViaRpc = true
           }
         } catch (rpcError) {
-          if (rpcError instanceof Error && rpcError.message === '引擎实例已变化') throw rpcError
+          if (rpcError instanceof Error && rpcError.message === tMain('host.instanceChanged')) throw rpcError
           // RPC 健康检查失败时透明回落本地 HTTP /health
         }
       }
@@ -865,7 +864,7 @@ export class EngineHost extends EventEmitter {
         const response = await fetch(`${baseUrl}/meta`, { signal, redirect: 'error' })
         if (!response.ok) throw new Error(`HTTP ${response.status}`)
         const meta = parseEngineMeta(await response.json(), snapshot.buildId ?? undefined)
-        if (meta.instanceId !== instanceId) throw new Error('引擎实例已变化')
+        if (meta.instanceId !== instanceId) throw new Error(tMain('host.instanceChanged'))
       }
       if (current()) {
         recordProbe = true
@@ -915,7 +914,7 @@ export class EngineHost extends EventEmitter {
       if (failureCount >= failureThreshold) {
         if (this.snapshot.mode === 'remote') {
           this.scheduleRemoteReconnect(
-            `远端引擎失去响应或已重启（连续 ${this.healthFailures} 次检查失败）`
+            tMain('host.remoteUnresponsive', { count: this.healthFailures })
           )
         } else if (this.snapshot.phase !== 'error') {
           // Keep the last known URL, transport and watcher alive. A busy local
@@ -932,7 +931,7 @@ export class EngineHost extends EventEmitter {
           } else {
             this.patch({
               phase: 'error',
-              error: `引擎暂时失去响应（连续 ${this.healthFailures} 次检查失败），正在自动恢复`
+              error: tMain('host.recovering', { count: this.healthFailures })
             })
           }
         }
@@ -1005,7 +1004,7 @@ export class EngineHost extends EventEmitter {
         errorEvent: {
           streamId,
           type: 'error',
-          message: '请通过账号入口操作认证。',
+          message: tMain('host.useAccountEntry'),
           requestRejected: true
         }
       }
@@ -1095,7 +1094,7 @@ export class EngineHost extends EventEmitter {
           errorEvent: {
             streamId,
             type: 'error',
-            message: '发送已取消，消息尚未发出',
+            message: tMain('host.sendCancelled'),
             requestRejected: true
           }
         }
@@ -1134,7 +1133,7 @@ export class EngineHost extends EventEmitter {
     const snapshot = this.snapshot
     const boundExpectedEngine = expectedEngine ?? engineIdentityOf(snapshot)
     if (isAccountRequestPath(path)) {
-      this.emit('stream', { streamId, type: 'error', message: '请通过账号入口操作认证。', requestRejected: true } satisfies StreamEvent)
+      this.emit('stream', { streamId, type: 'error', message: tMain('host.useAccountEntry'), requestRejected: true } satisfies StreamEvent)
       return
     }
     const unsupported = engineTargetError(snapshot, boundExpectedEngine) ?? remoteRequestError(snapshot.mode, method, path, body) ?? remoteWorkspacePathError(snapshot.mode, method, path, body)
@@ -1187,9 +1186,9 @@ export class EngineHost extends EventEmitter {
         const requestId = res.headers.get('x-request-id')
         const safeRequestId = requestId && /^(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|(?:req|request)[_-][a-z0-9_-]{8,64})$/i.test(requestId) ? requestId : undefined
         recordNativeDiagnostic('engine-stream-http-rejected', { mode: snapshot.mode, status: res.status, requestId: safeRequestId })
-        const message = envelope.message || `引擎流式请求失败：HTTP ${res.status}`
+        const message = envelope.message || tMain('host.streamHttpFailed', { status: res.status })
         this.emit('stream', { streamId, type: 'error', status: res.status, code: envelope.code,
-          message: safeRequestId ? `${message}\n引擎响应请求 ID：${safeRequestId}` : message,
+          message: safeRequestId ? `${message}${tMain('host.requestIdSuffix', { id: safeRequestId })}` : message,
           requestRejected: isExplicitRequestRejection(res.status, envelope.code),
           ...(envelope.data !== undefined ? { data: envelope.data } : {}) } satisfies StreamEvent)
         return
@@ -1200,7 +1199,7 @@ export class EngineHost extends EventEmitter {
       const contentType = res.headers.get('content-type') ?? ''
       if (!contentType.includes('text/event-stream')) {
         const text = await res.text()
-        let message = `引擎返回了非流式响应（HTTP ${res.status}）`
+        let message = tMain('host.nonStreamResponse', { status: res.status })
         let code: number | undefined
         let data: unknown
         try {
@@ -1247,12 +1246,12 @@ export class EngineHost extends EventEmitter {
         }
       }
 
-      this.emit('stream', { streamId, type: 'error', message: '连接在终止帧之前结束，正在恢复会话' } satisfies StreamEvent)
+      this.emit('stream', { streamId, type: 'error', message: tMain('host.streamEndedEarly') } satisfies StreamEvent)
     } catch (err) {
       // 用户主动中断不算错误
       if (requestSignal.aborted) {
         if (!dispatched) {
-          this.emit('stream', { streamId, type: 'error', message: '发送已取消，消息尚未发出', requestRejected: true } satisfies StreamEvent)
+          this.emit('stream', { streamId, type: 'error', message: tMain('host.sendCancelled'), requestRejected: true } satisfies StreamEvent)
           return
         }
         this.emit('stream', { streamId, type: 'done' } satisfies StreamEvent)
@@ -1261,7 +1260,7 @@ export class EngineHost extends EventEmitter {
       logger.error(`SSE 请求失败：${err instanceof Error ? err.message : String(err)}`)
       const raw = err instanceof Error ? err.message : String(err)
       const message = /terminated/i.test(raw)
-        ? '生成中断：与引擎的连接被意外断开，请点击「继续」恢复'
+        ? tMain('host.streamDropped')
         : raw
       this.emit('stream', {
         streamId,

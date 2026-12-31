@@ -1,3 +1,5 @@
+import { tMain } from './i18n'
+
 export type RendererRecoveryAction = 'ignore' | 'reload' | 'prompt'
 
 const RECOVERABLE_REASONS = new Set([
@@ -87,10 +89,10 @@ export async function showUnresponsiveRecoveryDialog(
 ): Promise<void> {
   const { response } = await showMessageBox({
     type: 'warning',
-    title: copy?.title ?? 'Aether 页面暂时无响应',
-    message: copy?.message ?? '界面长时间未响应，可能正在处理高分辨率大图或繁重渲染。',
-    detail: copy?.detail ?? '可以选择继续等待，或立即重新加载界面恢复操作（后台任务会继续运行）。',
-    buttons: [copy?.keepWaiting ?? '继续等待', copy?.reload ?? '重新加载界面'],
+    title: copy?.title ?? tMain('unresponsive.title'),
+    message: copy?.message ?? tMain('unresponsive.message'),
+    detail: copy?.detail ?? tMain('unresponsive.detail'),
+    buttons: [copy?.keepWaiting ?? tMain('unresponsive.keepWaiting'), copy?.reload ?? tMain('unresponsive.reload')],
     defaultId: 0,
     cancelId: 0,
     noLink: true
@@ -150,17 +152,17 @@ export class RendererRecoveryTracker {
 export function describeRendererGoneReason(reason: string): string {
   switch (reason) {
     case 'oom':
-      return '页面内存不足（常见于同时加载或编辑多张高分辨率大图）'
+      return tMain('crashDialog.reason.oom')
     case 'crashed':
-      return '渲染进程意外退出'
+      return tMain('crashDialog.reason.crashed')
     case 'abnormal-exit':
-      return '渲染进程异常终止'
+      return tMain('crashDialog.reason.abnormalExit')
     case 'launch-failed':
-      return '渲染进程启动失败'
+      return tMain('crashDialog.reason.launchFailed')
     case 'integrity-failure':
-      return '渲染进程完整性校验失败'
+      return tMain('crashDialog.reason.integrityFailure')
     default:
-      return `渲染进程中断（${reason}）`
+      return tMain('crashDialog.reason.other', { reason })
   }
 }
 

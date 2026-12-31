@@ -79,7 +79,7 @@ export function ModelDetails({ model, direct = false }: { model: EngineModel; di
   const effectiveWindow = positiveNumber(model.effectiveContextWindow)
   const maxOutput = positiveNumber(capabilities.maxOutputTokens)
   const facts: Array<[string, string]> = []
-  const tokens = (value: number): string => `${formatInteger(value)} tokens`
+  const tokens = (value: number): string => translate('models.option.fact.tokenCount', { value: formatInteger(value) })
   if (effectiveWindow) facts.push([configuredWindow === effectiveWindow ? translate('models.option.fact.contextWindow') : translate('models.option.fact.effectiveContextWindow'), tokens(effectiveWindow)])
   if (configuredWindow && configuredWindow !== effectiveWindow) facts.push([effectiveWindow ? translate('models.option.fact.modelContextWindow') : translate('models.option.fact.contextWindow'), tokens(configuredWindow)])
   if (maxOutput) facts.push([translate('models.option.fact.maxOutput'), tokens(maxOutput)])

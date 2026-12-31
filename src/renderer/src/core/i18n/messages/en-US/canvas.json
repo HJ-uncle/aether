@@ -203,6 +203,7 @@
   "canvas.detail.publishedAt": "Published",
   "canvas.detail.videoDuration": "Video generation time",
   "canvas.detail.audioDuration": "Audio generation time",
+  "canvas.detail.tokens": "Token",
   "canvas.detail.turnTokens": "Turn tokens",
   "canvas.detail.type": "Type",
 

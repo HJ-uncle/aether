@@ -526,7 +526,7 @@ test.describe.serial('Work 输入区上下文', () => {
         await expect(card.getByTestId('context-used-compact-number')).toHaveAttribute('data-value', '113300')
         await expect(card.locator('.ctx-card__tokens')).toContainText('256k')
         await expect(card.locator('.ctx-card__tokens-label')).toHaveText('使用 / 上限')
-        await expect(card.locator('.ctx-card__exact-tokens')).toContainText('256,000 tokens')
+        await expect(card.locator('.ctx-card__exact-tokens')).toContainText('256,000 词元')
         await expect(card.locator('.ctx-card__source-hint')).toHaveCount(0)
         await expect(card.getByRole('status')).toHaveText('按需自动压缩 · 非累计计费用量')
         const text = await card.innerText()

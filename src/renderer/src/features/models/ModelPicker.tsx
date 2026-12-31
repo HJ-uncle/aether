@@ -99,24 +99,27 @@ export function ModelPicker({
       : modelKindOf(model) === 'chat' || modelKindOf(model) === 'image' ||
         directMediaAvailable === true && model.isEnabled !== false && directMediaSlotOf(model) !== null))
     const groups = groupModelsByKind(selectable)
-    const primaryOptions: SelectOption[] = groups.flatMap(group => group.models.map(model => {
-      const optionValue = selectionValue(model, models)
-      const optionLabel = displayName(model, model.modelId)
-      const provider = providerName(model)
-      const directSlot = directMediaSlotOf(model)
-      const direct = directMediaAvailable === true && directSlot !== null
-      const directDescription = directSlot === 'video' ? t('models.picker.direct.video') : directSlot === 'audioTts' ? t('models.picker.direct.audioTts') : directSlot === 'audioMusic' ? t('models.picker.direct.audioMusic') : ''
-      return {
-        group: direct ? t('models.picker.direct.group', { label: group.label }) : group.label,
-        groupHint: direct ? t('models.picker.direct.groupHint') : undefined,
-        value: optionValue,
-        label: optionLabel,
-        description: direct ? `${directDescription} · ${compactProviderName(model)}` : compactProviderName(model),
-        accessibleLabel: `${group.label} ${optionLabel} ${directDescription} ${provider}`,
-        detail: <ModelDetails model={model} direct={direct} />,
-        detailLabel: t('models.picker.detailAria', { label: optionLabel })
-      }
-    }))
+    const primaryOptions: SelectOption[] = groups.flatMap(group => {
+      const groupLabel = t(`models.kind.${group.kind}`)
+      return group.models.map(model => {
+        const optionValue = selectionValue(model, models)
+        const optionLabel = displayName(model, model.modelId)
+        const provider = providerName(model)
+        const directSlot = directMediaSlotOf(model)
+        const direct = directMediaAvailable === true && directSlot !== null
+        const directDescription = directSlot === 'video' ? t('models.picker.direct.video') : directSlot === 'audioTts' ? t('models.picker.direct.audioTts') : directSlot === 'audioMusic' ? t('models.picker.direct.audioMusic') : ''
+        return {
+          group: direct ? t('models.picker.direct.group', { label: groupLabel }) : groupLabel,
+          groupHint: direct ? t('models.picker.direct.groupHint') : undefined,
+          value: optionValue,
+          label: optionLabel,
+          description: direct ? `${directDescription} · ${compactProviderName(model)}` : compactProviderName(model),
+          accessibleLabel: `${groupLabel} ${optionLabel} ${directDescription} ${provider}`,
+          detail: <ModelDetails model={model} direct={direct} />,
+          detailLabel: t('models.picker.detailAria', { label: optionLabel })
+        }
+      })
+    })
 
     const unavailableCount = models.filter(model => !isSelectableModel(model)).length
     return {

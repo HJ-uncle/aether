@@ -153,5 +153,11 @@
   "collaboration.panel.dirComplete": "All agent records have been loaded.",
   "collaboration.panel.loadingMore": "Loading…",
   "collaboration.panel.loadMore": "Load more records",
-  "collaboration.panel.firstPage": "Back to first page"
+  "collaboration.panel.firstPage": "Back to first page",
+  "collaboration.builtinRole.research.name": "Research",
+  "collaboration.builtinRole.research.description": "Read-only investigation and analysis with conclusions and evidence",
+  "collaboration.builtinRole.executor.name": "Executor",
+  "collaboration.builtinRole.executor.description": "Completes code, documents, attachments, and integration work",
+  "collaboration.builtinRole.general.name": "General",
+  "collaboration.builtinRole.general.description": "Handles mixed requests and specialized tasks"
 }

@@ -15,6 +15,7 @@ import { createHash } from 'node:crypto'
 import { readFile, appendFile, mkdir, rm, realpath, stat } from 'node:fs/promises'
 import { isUtf8 } from 'node:buffer'
 import { hasBinaryFileSignature } from '../../shared/file-signature'
+import { tMain } from '../i18n'
 import { existsSync, statSync } from 'node:fs'
 import path from 'node:path'
 import type {
@@ -56,7 +57,7 @@ import type {
   GitUserListResult,
   GitUserResult
 } from '../../shared/git-types'
-import { classifyGitError, classifyGitFailureCode, gitErrorMessage } from '../../shared/git-error-state'
+import { classifyGitError, classifyGitFailureCode } from '../../shared/git-error-state'
 import { assertAllowed } from '../fs/file-service'
 import { gitProcessEnvironment, resolveGitExecutable } from './git-resolver'
 import { hardenGitArgs } from './git-security'
@@ -127,19 +128,16 @@ function isDivergentFailure(error: unknown): boolean {
   )
 }
 
-const SSH_PASSPHRASE_HINT: Pick<GitResult, 'error' | 'errorCode'> = {
-  error: '你的 SSH 私钥设有口令，客户端无法自动完成认证。请先在终端执行 ssh-add 加载私钥后重试。',
-  errorCode: 'ssh-passphrase'
+function sshPassphraseHint(): Pick<GitResult, 'error' | 'errorCode'> {
+  return { error: tMain('git.hint.sshPassphrase'), errorCode: 'ssh-passphrase' }
 }
 
-const DIVERGENT_HINT: Pick<GitResult, 'error' | 'errorCode'> = {
-  error: '本地与远端各自都有新提交，Git 需要你选择如何合并。请在弹窗中选择合并方式。',
-  errorCode: 'divergent'
+function divergentHint(): Pick<GitResult, 'error' | 'errorCode'> {
+  return { error: tMain('git.hint.divergent'), errorCode: 'divergent' }
 }
 
-const MERGE_CONFLICT_HINT: Pick<GitResult, 'error' | 'errorCode'> = {
-  error: '合并存在冲突，请在变更列表中逐个解决后提交。',
-  errorCode: 'merge-conflict'
+function mergeConflictHint(): Pick<GitResult, 'error' | 'errorCode'> {
+  return { error: tMain('git.hint.mergeConflict'), errorCode: 'merge-conflict' }
 }
 
 /**
@@ -156,40 +154,37 @@ function toFriendlyMessage(error: unknown): string {
       .filter((line) => line.startsWith('\t'))
       .map((line) => line.trim())
     const shown = affected.slice(0, 20)
-    const more = affected.length > shown.length ? `\n…另有 ${affected.length - shown.length} 个文件` : ''
-    return (
-      '本地有未提交的改动，拉取会覆盖它们。\n' +
-      (shown.length > 0 ? `受影响文件（${affected.length} 个）：\n${shown.map((f) => `  ${f}`).join('\n')}${more}\n` : '') +
-      '请先提交或暂存这些改动，再重新拉取。'
-    )
+    const more = affected.length > shown.length ? tMain('git.err.overwriteMore', { count: affected.length - shown.length }) : ''
+    const affectedText = shown.length > 0
+      ? tMain('git.err.overwriteAffected', { count: affected.length, files: shown.map((f) => `  ${f}`).join('\n'), more })
+      : ''
+    return tMain('git.err.overwritePull', { affected: affectedText })
   }
   if (test(/CONFLICT|Automatic merge failed|fix conflicts/)) {
     const files = [...raw.matchAll(/Merge conflict in (.+)/g)].map((m) => m[1])
     const list =
-      files.length > 3 ? `${files.slice(0, 3).join('、')} 等 ${files.length} 个文件` : files.join('、')
-    return `合并时发生冲突${list ? `：${list}` : ''}。请解决冲突后再提交。`
+      files.length > 3
+        ? tMain('git.err.conflictMore', { files: files.slice(0, 3).join(tMain('git.listSeparator')), count: files.length })
+        : files.join(tMain('git.listSeparator'))
+    return list ? tMain('git.err.conflictWithList', { list }) : tMain('git.err.conflict')
   }
   if (test(/divergent branches|need to specify how to reconcile|Not possible to fast-forward/)) {
-    return '本地与远端的提交历史不一致，无法直接合并。在弹窗中选择合并方式即可。'
+    return tMain('git.err.divergent')
   }
   if (test(/Authentication failed|could not read Username|Invalid username or password|authentication token/)) {
-    return 'Git 认证失败：请检查账号密码或访问令牌是否正确、是否已过期。'
+    return tMain('git.err.authFailed')
   }
   if (test(/passphrase|Load key|Permission denied \(publickey\)|No supported authentication methods/)) {
-    return (
-      'SSH 公钥认证未通过。\n' +
-      '若你的私钥设有口令，请先在终端执行 ssh-add 加载私钥。\n' +
-      '若仍然失败，说明该公钥未添加到 Git 平台，或当前账号没有这个仓库的权限。'
-    )
+    return tMain('git.err.sshPublicKey')
   }
   if (test(/Permission denied/)) {
-    return 'Git 权限不足：请确认当前账号对远端仓库有访问权限。'
+    return tMain('git.err.permissionDenied')
   }
   if (test(/dubious ownership|safe\.directory/i)) {
-    return 'Git 安全目录校验未通过：当前仓库所有者与当前用户不一致，请先将其加入 git safe.directory。'
+    return tMain('git.err.dubiousOwnership')
   }
   if (test(/Repository not found/i)) {
-    return '找不到远端仓库：请检查远端地址是否正确，以及当前账号是否有访问权限。'
+    return tMain('git.err.repoNotFound')
   }
   if (test(/pre-receive hook declined|hook declined|protected branch/i)) {
     const remoteLines = raw
@@ -200,35 +195,35 @@ function toFriendlyMessage(error: unknown): string {
       .filter(Boolean)
     const detail = remoteLines.slice(0, 2).join(' ')
     return detail
-      ? `远端仓库拒绝了本次推送：${detail}`
-      : '远端仓库拒绝了本次推送（可能触发了保护分支或服务端钩子校验）。'
+      ? tMain('git.err.pushDeclinedDetail', { detail })
+      : tMain('git.err.pushDeclined')
   }
   if (test(/remote hung up unexpectedly|early EOF|RPC failed/i)) {
-    return '与远端仓库的连接异常中断，请检查网络或代理设置后重试。'
+    return tMain('git.err.remoteDisconnected')
   }
   if (test(/Updates were rejected|non-fast-forward|fetch first|tip of your current branch is behind/)) {
-    return '推送被拒绝：远端有你本地没有的新提交，请先拉取合并后再推送。'
+    return tMain('git.err.nonFastForward')
   }
   if (test(/Could not resolve host|Connection timed out|Connection refused|Network is unreachable|Failed to connect/)) {
-    return '网络连接失败：无法访问远端仓库，请检查网络或 VPN/代理设置。'
+    return tMain('git.err.networkFailed')
   }
   if (test(/index\.lock|Another git process/)) {
-    return '另一个 Git 操作正在进行（index.lock 被占用），请稍后重试。'
+    return tMain('git.err.indexLock')
   }
   if (test(/not a git repository|not in a git directory/)) {
-    return '当前目录不是 Git 仓库。'
+    return tMain('git.err.notRepo')
   }
   if (test(/detached HEAD/)) {
-    return '当前处于游离提交（detached HEAD）状态，请先切换到一个分支再操作。'
+    return tMain('git.err.detachedHead')
   }
   if (test(/has no upstream|no tracking information|no upstream configured/)) {
-    return '当前分支没有关联远端分支，无法拉取或推送。'
+    return tMain('git.err.noUpstream')
   }
   if (test(/tell me who you are|empty ident|unable to auto-detect email/)) {
-    return '未配置 Git 身份信息：请先设置 user.name 和 user.email 再提交。'
+    return tMain('git.err.noIdentity')
   }
   if (test(/nothing to commit/)) {
-    return '没有可提交的改动。'
+    return tMain('git.err.nothingToCommit')
   }
   if (test(/are ignored by one of your \.gitignore files/)) {
     const files = raw
@@ -236,46 +231,38 @@ function toFriendlyMessage(error: unknown): string {
       .slice(1)
       .map((line) => line.trim())
       .filter((line) => line && !line.startsWith('hint:'))
-    return (
-      '这些文件被 .gitignore 设置为忽略，无法加入暂存区：' +
-      files.join('、') +
-      '。如需提交，请先在 .gitignore 中删除对应的忽略规则。'
-    )
+    return tMain('git.err.ignoredFiles', { files: files.join(tMain('git.listSeparator')) })
   }
   if (test(/remote .* already exists/)) {
-    return '同名远端已存在，无需重复添加。'
+    return tMain('git.err.remoteExists')
   }
   const pathspec = /pathspec '([^']+)' did not match/.exec(raw)
   if (pathspec) {
-    return `文件路径不存在或不匹配：${pathspec[1]}`
+    return tMain('git.err.pathspec', { path: pathspec[1] })
   }
   if (test(/No local changes to save/)) {
-    return '当前没有可存储的本地改动。'
+    return tMain('git.err.noLocalChanges')
   }
   if (test(/already exists/) && test(/tag/)) {
-    return '同名标签已存在，请换一个名字。'
+    return tMain('git.err.tagExists')
   }
   if (test(/is not merged/)) {
-    return '该分支尚未合并到当前分支，直接删除会丢失提交。如确认删除请使用强制删除。'
+    return tMain('git.err.branchNotMerged')
   }
   if (test(/no stash entries found|No stash found/)) {
-    return '当前没有存储记录。'
+    return tMain('git.err.noStash')
   }
   const err = error as { killed?: boolean; cmd?: string } | null
   if (err?.killed && REMOTE_CMD.test(String(err?.cmd ?? ''))) {
-    return (
-      '连接远端仓库无响应（已等待 120 秒）。\n' +
-      '若是 SSH 私钥口令导致，请先在终端执行 ssh-add 加载私钥。\n' +
-      '若非口令问题，请检查网络或 VPN/代理后重试。'
-    )
+    return tMain('git.err.remoteTimeout')
   }
   if (err?.killed || test(/ETIMEDOUT|timed? ?out/)) {
-    return 'Git 命令执行超时（30 秒），请稍后重试。'
+    return tMain('git.err.cmdTimeout')
   }
-  if (classifyGitError(undefined, raw) === 'git-not-installed') return gitErrorMessage('git-not-installed')
+  if (classifyGitError(undefined, raw) === 'git-not-installed') return tMain('git.code.git-not-installed')
   // 兜底：取 stderr 前 5 行非空行
   const lines = raw.split('\n').map((l) => l.trim()).filter(Boolean)
-  return lines.slice(0, 5).join('\n') || 'Git 操作失败'
+  return lines.slice(0, 5).join('\n') || tMain('git.err.generic')
 }
 
 /** 包装为失败信封 */
@@ -285,7 +272,7 @@ function fail(error: unknown): GitResult {
   const errorCode = classifyGitFailureCode(metadata.errorCode, raw)
   return {
     success: false,
-    error: errorCode ? gitErrorMessage(errorCode) : toFriendlyMessage(error),
+    error: errorCode ? tMain(`git.code.${errorCode}`) : toFriendlyMessage(error),
     ...metadata,
     ...(errorCode ? { errorCode } : {})
   }
@@ -294,7 +281,7 @@ function fail(error: unknown): GitResult {
 function workspaceUnavailable(): GitStatusResult {
   return {
     success: false,
-    error: '当前工作区目录不可用：目录不存在或已被移除。',
+    error: tMain('git.err.workspaceUnavailable'),
     errorCode: 'workspace-unavailable'
   }
 }
@@ -752,7 +739,7 @@ async function readNewContent(cwd: string, filePath: string, staged: boolean): P
   }
   try {
     const absolute = path.join(cwd, filePath)
-    if ((await stat(absolute)).size > GIT_MAX_BUFFER) throw new Error('文件过大，无法预览 Git 差异，请在文件中打开')
+    if ((await stat(absolute)).size > GIT_MAX_BUFFER) throw new Error(tMain('git.err.fileTooLargeDiff'))
     return await readFile(absolute)
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
@@ -867,7 +854,7 @@ async function filterGitKnownPaths(cwd: string, paths: string[]): Promise<string
   const normalize = (value: string): string => {
     const relative = path.relative(cwd, path.resolve(cwd, value)).replace(/\\/g, '/')
     if (!relative || relative === '..' || relative.startsWith('../') || path.isAbsolute(relative)) {
-      throw new Error('只能暂存当前工作区内的文件')
+      throw new Error(tMain('git.err.stageOutsideWorkspace'))
     }
     return process.platform === 'win32' ? relative.toLowerCase() : relative
   }
@@ -1052,7 +1039,7 @@ export async function discardHunk(cwd: string, filePath: string, hunkId: string)
     const raw = await runGit(root, await buildDiffArgs(root, filePath, false, 'head'))
     const lines = raw.split('\n')
     const headerEnd = lines.findIndex((l) => l.startsWith('@@'))
-    if (headerEnd < 0) return { success: false, error: '未找到可撤销的变更块。' }
+    if (headerEnd < 0) return { success: false, error: tMain('git.err.hunkNotFound') }
     const fileHeader = lines.slice(0, headerEnd)
     const hunkBlocks: string[][] = []
     let block: string[] | null = null
@@ -1066,7 +1053,7 @@ export async function discardHunk(cwd: string, filePath: string, hunkId: string)
     }
     const index = Number(hunkId.replace(/^h/, ''))
     const target = hunkBlocks[index]
-    if (!target) return { success: false, error: '变更块已变化，请刷新后重试。' }
+    if (!target) return { success: false, error: tMain('git.err.hunkChanged') }
     const patch = [...fileHeader, ...target].join('\n') + '\n'
     await runGitWithInput(root, ['apply', '--reverse', '--unidiff-zero', '-'], patch)
     return { success: true }
@@ -1102,7 +1089,7 @@ export const getHeadFile = headFile
 export async function commit(cwd: string, message: string): Promise<GitResult>{
   return withMainGitOperation(cwd, async () => {
   const root = resolveCwd(cwd)
-  if (!message?.trim()) return { success: false, error: '请输入提交信息。' }
+  if (!message?.trim()) return { success: false, error: tMain('git.err.emptyCommitMessage') }
   try {
     await runGit(root, ['commit', '-m', message])
     return { success: true }
@@ -1116,7 +1103,7 @@ export async function commit(cwd: string, message: string): Promise<GitResult>{
 export async function stageAllAndCommit(cwd: string, message: string): Promise<GitResult>{
   return withMainGitOperation(cwd, async () => {
   const root = resolveCwd(cwd)
-  if (!message?.trim()) return { success: false, error: '请输入提交信息。' }
+  if (!message?.trim()) return { success: false, error: tMain('git.err.emptyCommitMessage') }
   try {
     await runGit(root, ['add', '-A'])
     await runGit(root, ['commit', '-m', message])
@@ -1299,7 +1286,7 @@ export async function suggestCommitMessage(cwd: string): Promise<GitSuggestMessa
 
     const total = group.added.size + group.modified.size + group.deleted.size
     if (total === 0) {
-      return { success: false, error: '暂存区与工作区都没有可总结的改动。' }
+      return { success: false, error: tMain('git.err.noChangesToSummarize') }
     }
 
     // 主要目录：出现频次最高的一级/二级目录
@@ -1313,26 +1300,30 @@ export async function suggestCommitMessage(cwd: string): Promise<GitSuggestMessa
     const mainDir = [...dirCount.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? ''
 
     const parts: string[] = []
-    if (group.added.size > 0) parts.push(`新增 ${group.added.size} 个文件`)
-    if (group.modified.size > 0) parts.push(`更新 ${group.modified.size} 个文件`)
-    if (group.deleted.size > 0) parts.push(`删除 ${group.deleted.size} 个文件`)
+    if (group.added.size > 0) parts.push(tMain('git.suggest.added', { count: group.added.size }))
+    if (group.modified.size > 0) parts.push(tMain('git.suggest.modified', { count: group.modified.size }))
+    if (group.deleted.size > 0) parts.push(tMain('git.suggest.deleted', { count: group.deleted.size }))
     const scopePrefix = scope === 'staged' ? '' : ''
     const areas = [...dirCount.entries()]
       .sort((a, b) => b[1] - a[1])
       .slice(0, 4)
-      .map(([dir, count]) => `${dir || '根目录'}（${count}）`)
+      .map(([dir, count]) => tMain('git.suggest.areaCount', { dir: dir || tMain('git.suggest.rootDir'), count }))
     const filePreview = allPaths.slice(0, 6)
+    const listSep = tMain('git.listSeparator')
+    const comma = tMain('git.comma')
     const filePreviewText = filePreview.length > 0
-      ? `${filePreview.join('、')}${allPaths.length > filePreview.length ? ` 等 ${allPaths.length} 个文件` : ''}`
-      : '工作区'
-    const where = mainDir ? `${mainDir} 相关` : ''
+      ? (allPaths.length > filePreview.length
+        ? tMain('git.suggest.moreFiles', { files: filePreview.join(listSep), count: allPaths.length })
+        : filePreview.join(listSep))
+      : tMain('git.suggest.workspace')
+    const where = mainDir ? tMain('git.suggest.related', { dir: mainDir }) : ''
     const message = [
-      `${scopePrefix}chore: ${parts.join('，')}（${where || '工作区'}）`,
+      `${scopePrefix}${tMain('git.suggest.title', { parts: parts.join(comma), where: where || tMain('git.suggest.workspace') })}`,
       '',
-      `1. 变更规模：${parts.join('，')}`,
-      `2. 代码规模：新增 ${insertions} 行，删除 ${deletions} 行`,
-      `3. 主要范围：${areas.join('、') || '工作区'}`,
-      `4. 涉及文件：${filePreviewText}`
+      tMain('git.suggest.scale', { parts: parts.join(comma) }),
+      tMain('git.suggest.lines', { insertions, deletions }),
+      tMain('git.suggest.areas', { areas: areas.join(listSep) || tMain('git.suggest.workspace') }),
+      tMain('git.suggest.files', { files: filePreviewText })
     ].join('\n')
     const aiContext = await collectAiContext(root, scope === 'staged')
     return { success: true, message, aiContext }
@@ -1347,7 +1338,7 @@ export async function suggestCommitMessage(cwd: string): Promise<GitSuggestMessa
 
 /** 远程操作的统一错误归一：SSH 口令 → errorCode；其余 → 中文文案 */
 function remoteFail(error: unknown): GitResult {
-  if (isSshPassphraseFailure(error)) return { success: false, ...SSH_PASSPHRASE_HINT }
+  if (isSshPassphraseFailure(error)) return { success: false, ...sshPassphraseHint() }
   return fail(error)
 }
 
@@ -1371,8 +1362,8 @@ export async function pull(cwd: string): Promise<GitResult>{
     await runGit(root, ['pull'])
     return { success: true }
   } catch (error) {
-    if (isMergeConflictFailure(error)) return { success: false, ...MERGE_CONFLICT_HINT }
-    if (isDivergentFailure(error)) return { success: false, ...DIVERGENT_HINT }
+    if (isMergeConflictFailure(error)) return { success: false, ...mergeConflictHint() }
+    if (isDivergentFailure(error)) return { success: false, ...divergentHint() }
     return remoteFail(error)
   }
 
@@ -1403,8 +1394,8 @@ async function runPullWithStrategy(cwd: string, args: string[], remember: boolea
     }
     return { success: true }
   } catch (error) {
-    if (isMergeConflictFailure(error)) return { success: false, ...MERGE_CONFLICT_HINT }
-    if (isDivergentFailure(error)) return { success: false, ...DIVERGENT_HINT }
+    if (isMergeConflictFailure(error)) return { success: false, ...mergeConflictHint() }
+    if (isDivergentFailure(error)) return { success: false, ...divergentHint() }
     return remoteFail(error)
   }
 }
@@ -1430,8 +1421,8 @@ export async function pullRebase(cwd: string): Promise<GitResult>{
     await runGit(root, ['pull', '--rebase'])
     return { success: true }
   } catch (error) {
-    if (isMergeConflictFailure(error)) return { success: false, ...MERGE_CONFLICT_HINT }
-    if (isDivergentFailure(error)) return { success: false, ...DIVERGENT_HINT }
+    if (isMergeConflictFailure(error)) return { success: false, ...mergeConflictHint() }
+    if (isDivergentFailure(error)) return { success: false, ...divergentHint() }
     return remoteFail(error)
   }
 
@@ -1495,8 +1486,8 @@ export async function sync(cwd: string): Promise<GitResult>{
         if (isMergeConflictFailure(error)) {
           return {
             success: false,
-            ...MERGE_CONFLICT_HINT,
-            error: '同步已完成，但恢复自动暂存的本地改动时发生冲突，请解决冲突后再提交。'
+            ...mergeConflictHint(),
+            error: tMain('git.err.syncStashConflict')
           }
         }
         return fail(error)
@@ -1554,8 +1545,8 @@ export async function pullFrom(cwd: string, remote: string, branch: string): Pro
     await runGit(root, ['pull', remote, branch])
     return { success: true }
   } catch (error) {
-    if (isMergeConflictFailure(error)) return { success: false, ...MERGE_CONFLICT_HINT }
-    if (isDivergentFailure(error)) return { success: false, ...DIVERGENT_HINT }
+    if (isMergeConflictFailure(error)) return { success: false, ...mergeConflictHint() }
+    if (isDivergentFailure(error)) return { success: false, ...divergentHint() }
     return remoteFail(error)
   }
 
@@ -1567,7 +1558,7 @@ export async function pushTo(cwd: string, remote: string, branch?: string): Prom
   const root = resolveCwd(cwd)
   try {
     const target = branch?.trim() || (await runGit(root, ['branch', '--show-current'])).trim()
-    if (!target) return { success: false, error: '当前不在任何分支上，无法推送。' }
+    if (!target) return { success: false, error: tMain('git.err.noBranchPush') }
     await runGit(root, ['push', remote, target])
     return { success: true }
   } catch (error) {
@@ -1787,7 +1778,7 @@ export async function publishBranch(cwd: string): Promise<GitResult>{
   const root = resolveCwd(cwd)
   try {
     const branch = (await runGit(root, ['branch', '--show-current'])).trim()
-    if (!branch) return { success: false, error: '当前不在任何分支上，无法发布。' }
+    if (!branch) return { success: false, error: tMain('git.err.noBranchPublish') }
     await runGit(root, ['push', '-u', 'origin', branch])
     return { success: true }
   } catch (error) {
@@ -1806,7 +1797,7 @@ export async function merge(cwd: string, ref: string): Promise<GitResult>{
     await runGit(root, ['merge', ref])
     return { success: true }
   } catch (error) {
-    if (isMergeConflictFailure(error)) return { success: false, ...MERGE_CONFLICT_HINT }
+    if (isMergeConflictFailure(error)) return { success: false, ...mergeConflictHint() }
     return fail(error)
   }
 
@@ -2012,7 +2003,7 @@ export async function stashDropBatch(cwd: string, indexes: number[]): Promise<Gi
   if (failed.length > 0) {
     return {
       success: false,
-      error: `部分删除失败（${failed.map((i) => `stash@{${i}}`).join('、')}）：${lastError}`
+      error: tMain('git.err.partialStashDelete', { items: failed.map((i) => `stash@{${i}}`).join(tMain('git.listSeparator')), lastError })
     }
   }
   return { success: true }
@@ -2326,14 +2317,14 @@ export async function compareBranch(cwd: string, baseRef: string): Promise<GitBr
       ref.includes('@{') ||
       /[\u0000-\u001f\u007f\s]/.test(ref)
     ) {
-      return { success: false, error: '基准分支名无效。' }
+      return { success: false, error: tMain('git.err.invalidBaseRef') }
     }
     try {
       let baseCommit: string
       try {
         baseCommit = (await runGit(root, ['rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`])).trim()
       } catch {
-        return { success: false, error: `基准分支或提交不存在：${ref}` }
+        return { success: false, error: tMain('git.err.missingBaseRef', { ref }) }
       }
       const headRef = (await runGit(root, ['rev-parse', '--abbrev-ref', 'HEAD'])).trim() || 'HEAD'
       let mergeBase = baseCommit

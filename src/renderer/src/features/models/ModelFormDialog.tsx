@@ -1,4 +1,5 @@
 import { ErrorText } from '@renderer/ui/ErrorText'
+import { localizeSharedMessage } from '@renderer/core/errors/localized-error'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type KeyboardEvent, type ReactNode } from 'react'
 import { DEFAULT_REASONING_EFFORT_TIERS, formatReasoningEffortLabel, parseReasoningEffortListInput } from '@shared/reasoning-effort'
 import {
@@ -118,8 +119,8 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
   const videoModel = kind === 'video'
   const videoTaskProblem = videoModel ? videoEndpointProblem(form) : undefined
   const dimensionProblem = mediaResolutionDraftFromForm(form, editingModel)?.problem
-  const aspectProblem = dimensionProblem?.field === 'aspectRatio' ? dimensionProblem.message : undefined
-  const resolutionProblem = dimensionProblem?.field === 'resolution' ? dimensionProblem.message : undefined
+  const aspectProblem = dimensionProblem?.field === 'aspectRatio' ? localizeSharedMessage(dimensionProblem.message) : undefined
+  const resolutionProblem = dimensionProblem?.field === 'resolution' ? localizeSharedMessage(dimensionProblem.message) : undefined
   const audioModel = kind === 'audio'
   const responses = imageModel && form.imageHostModel !== null
   const images = imageModel && !responses
@@ -137,6 +138,7 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
   const [caps, setCaps] = useState<ModelCapabilities | null>(null)
   const [showApiKey, setShowApiKey] = useState(false)
   const [protocolOpenTouched, setProtocolOpenTouched] = useState<boolean | null>(null)
+  const [capabilitiesOpenTouched, setCapabilitiesOpenTouched] = useState<boolean | null>(null)
   const [advancedOpenTouched, setAdvancedOpenTouched] = useState<boolean | null>(null)
   const duplicate = !isEdit ? findModelConflict(models, form) : undefined
   const hasConflict = !isEdit && Boolean(duplicate || serverConflict)
@@ -544,13 +546,53 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
     form.chatExtraParams.trim()
   ].filter(Boolean).length
 
-  const customMediaExtraCount = [
-    imageModel ? form.imageSeed : videoModel ? form.videoSeed : audioModel ? form.audioSeed : '',
-    form.mediaExtraParams
-  ].filter(v => v.trim()).length
+  const mediaDefaultsItems = imageModel
+    ? [
+      form.imageAspectRatio.trim(),
+      form.imageSize.trim(),
+      form.imageQuality.trim(),
+      form.imageSeed.trim() ? 'seed' : '',
+      form.mediaExtraParams.trim() ? 'JSON' : ''
+    ].filter(Boolean)
+    : videoModel
+      ? [
+        form.videoDuration.trim(),
+        form.videoAspectRatio.trim(),
+        form.videoResolution.trim(),
+        form.videoGenerateAudio !== null ? (form.videoGenerateAudio ? t('models.form.triState.on') : t('models.form.triState.off')) : '',
+        form.videoSeed.trim() ? 'seed' : '',
+        form.mediaExtraParams.trim() ? 'JSON' : ''
+      ].filter(Boolean)
+      : audioModel
+        ? form.audioProtocol === 'fal-queue'
+          ? [
+            form.audioDuration.trim(),
+            form.audioOutputFormat.trim(),
+            form.audioSeed.trim() ? 'seed' : '',
+            form.mediaExtraParams.trim() ? 'JSON' : ''
+          ].filter(Boolean)
+          : form.audioProtocol === 'elevenlabs-tts'
+            ? [
+              form.audioOutputFormat.trim(),
+              form.audioLanguageCode.trim(),
+              form.audioSpeed.trim() ? `${form.audioSpeed.trim()}×` : '',
+              form.mediaExtraParams.trim() ? 'JSON' : ''
+            ].filter(Boolean)
+            : [
+              form.audioLanguageCode.trim(),
+              form.audioResponseFormat.trim(),
+              form.audioTimestamps !== null ? (form.audioTimestamps ? t('models.form.triState.on') : t('models.form.triState.off')) : '',
+              form.mediaExtraParams.trim() ? 'JSON' : ''
+            ].filter(Boolean)
+        : []
+
+  const mediaDefaultsSummary = mediaDefaultsItems.length === 0
+    ? t('models.form.advancedAllDefault')
+    : mediaDefaultsItems.length <= 3
+      ? mediaDefaultsItems.join(' · ')
+      : t('models.form.advancedCustomCount', { count: mediaDefaultsItems.length })
 
   const protocolOpen = protocolOpenTouched ?? (
-    imageModel ||
     Boolean(hostProblem || videoTaskProblem) ||
     form.apiFormat !== 'auto' ||
     form.headersOnly ||
@@ -558,12 +600,9 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
     Boolean(credentialModel?.extraHeaderNames?.length)
   )
 
-  const advancedOpen = advancedOpenTouched ?? (
-    catalog ||
-    isGatewayEdit ||
-    Boolean(aspectProblem || resolutionProblem) ||
-    (chatModel ? customChatParamCount > 0 : customMediaExtraCount > 0)
-  )
+  const capabilitiesOpen = capabilitiesOpenTouched ?? Boolean(caps)
+
+  const advancedOpen = advancedOpenTouched ?? Boolean(aspectProblem || resolutionProblem)
 
   const coreFooterCaption = isCopy
     ? t(copySource?.extraHeaderNames?.length ? 'models.form.footer.copyWithHeaders' : 'models.form.footer.copy', {
@@ -733,6 +772,8 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
           reportedVision={reportedVision}
           reportedThinking={reportedThinking}
           reportedToolCalling={reportedToolCalling}
+          capabilitiesOpen={capabilitiesOpen}
+          onToggleCapabilities={() => setCapabilitiesOpenTouched(!capabilitiesOpen)}
           advancedOpen={advancedOpen}
           advancedSummary={customChatParamCount ? t('models.form.advancedCustomCount', { count: customChatParamCount }) : t('models.form.advancedAllDefault')}
           onToggleAdvanced={() => setAdvancedOpenTouched(!advancedOpen)}
@@ -977,6 +1018,8 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
             reportedVision={editingModel ? reportedVision : undefined}
             reportedThinking={editingModel ? reportedThinking : undefined}
             reportedToolCalling={editingModel ? reportedToolCalling : undefined}
+            capabilitiesOpen={capabilitiesOpen}
+            onToggleCapabilities={() => setCapabilitiesOpenTouched(!capabilitiesOpen)}
             advancedOpen={advancedOpen}
             advancedSummary={customChatParamCount ? t('models.form.advancedCustomCount', { count: customChatParamCount }) : t('models.form.advancedAllDefault')}
             onToggleAdvanced={() => setAdvancedOpenTouched(!advancedOpen)}
@@ -1094,7 +1137,12 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
       {!gatewayChat ? <>
         {imageModel ? (
           <>
-            <ModelFormGroup title={t('models.form.image.groupTitle')} footer={t('models.form.image.groupFooter')}>
+            <ModelFormDisclosure
+              title={t('models.form.mediaDefaults.title')}
+              summary={mediaDefaultsSummary}
+              open={advancedOpen}
+              onToggle={() => setAdvancedOpenTouched(!advancedOpen)}
+            >
               <ModelFormRow label={t('models.form.image.aspectLabel')} top>
                 <MediaPresetInput
                   ariaLabel={t('models.form.image.aspectAria')}
@@ -1130,14 +1178,32 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
                   onSubmit={submitOnEnter}
                 />
               </ModelFormRow>
-            </ModelFormGroup>
+              <ModelFormRow label={t('models.form.mediaExtra.seedLabel')}>
+                <input
+                  className="field__input mf-input--mono"
+                  aria-label={t('models.form.image.seedAria')}
+                  disabled={saving}
+                  value={form.imageSeed}
+                  placeholder={t('models.form.mediaExtra.seedPlaceholder')}
+                  onChange={(event) => patch({ imageSeed: event.target.value })}
+                  onKeyDown={submitOnEnter}
+                />
+              </ModelFormRow>
+              <ExtraParamsRow
+                value={form.mediaExtraParams}
+                disabled={saving}
+                placeholder={t('models.form.image.extraPlaceholder')}
+                onChange={(mediaExtraParams) => patch({ mediaExtraParams })}
+              />
+            </ModelFormDisclosure>
 
-            <ModelFormDisclosure
-              title={t('models.form.image.authTitle')}
-              summary={protocolSummary}
-              open={protocolOpen}
-              onToggle={() => setProtocolOpenTouched(!protocolOpen)}
-            >
+            {!isGatewayEdit ? (
+              <ModelFormDisclosure
+                title={t('models.form.image.authTitle')}
+                summary={protocolSummary}
+                open={protocolOpen}
+                onToggle={() => setProtocolOpenTouched(!protocolOpen)}
+              >
               <ModelFormRow label={t('models.form.image.authMethodLabel')}>
                 <Select
                   className="sg__select-field"
@@ -1216,131 +1282,121 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
                   </div>
                 </div>
               ) : null}
-            </ModelFormDisclosure>
-
-            <ModelFormDisclosure
-              title={t('models.form.mediaExtra.title')}
-              summary={customMediaExtraCount ? t('models.form.advancedCustomCount', { count: customMediaExtraCount }) : t('models.form.advancedAllDefault')}
-              open={advancedOpen}
-              onToggle={() => setAdvancedOpenTouched(!advancedOpen)}
-            >
-              <ModelFormRow label={t('models.form.mediaExtra.seedLabel')}>
-                <input
-                  className="field__input mf-input--mono"
-                  aria-label={t('models.form.image.seedAria')}
-                  disabled={saving}
-                  value={form.imageSeed}
-                  placeholder={t('models.form.mediaExtra.seedPlaceholder')}
-                  onChange={(event) => patch({ imageSeed: event.target.value })}
-                  onKeyDown={submitOnEnter}
-                />
-              </ModelFormRow>
-              <ExtraParamsRow
-                value={form.mediaExtraParams}
-                disabled={saving}
-                placeholder={t('models.form.image.extraPlaceholder')}
-                onChange={(mediaExtraParams) => patch({ mediaExtraParams })}
-              />
-            </ModelFormDisclosure>
+              </ModelFormDisclosure>
+            ) : null}
           </>
         ) : null}
 
         {videoModel ? (() => {
           const constraints = VIDEO_OPERATION_CONSTRAINTS[form.videoOperation]
           return (
-            <>
-              <ModelFormGroup title={t('models.form.video.groupTitle')} footer={t('models.form.video.groupFooter')}>
-                <ModelFormRow label={t('models.form.video.durationLabel')} top>
-                  <MediaPresetInput
-                    ariaLabel={t('models.form.video.durationAria')}
-                    value={form.videoDuration}
-                    placeholder={t('models.form.video.durationPlaceholder')}
-                    disabled={saving}
-                    presets={mediaTextPresets([...constraints.durations, '5s', '10s'])}
-                    onChange={(videoDuration) => patch({ videoDuration })}
-                    onSubmit={submitOnEnter}
-                  />
-                </ModelFormRow>
-                <ModelFormRow label={t('models.form.video.aspectLabel')} top>
-                  <MediaPresetInput
-                    ariaLabel={t('models.form.video.aspectAria')}
-                    value={form.videoAspectRatio}
-                    placeholder={t('models.form.video.aspectPlaceholder')}
-                    disabled={saving}
-                    presets={mediaAspectPresets([...constraints.aspectRatios, ...MEDIA_ASPECT_RATIOS])}
-                    problem={aspectProblem}
-                    onChange={(videoAspectRatio) => patch({ videoAspectRatio })}
-                    onSubmit={submitOnEnter}
-                  />
-                </ModelFormRow>
-                <ModelFormRow label={t('models.form.video.resolutionLabel')} top>
-                  <MediaPresetInput
-                    ariaLabel={t('models.form.video.resolutionAria')}
-                    value={form.videoResolution}
-                    placeholder={t('models.form.video.resolutionPlaceholder')}
-                    disabled={saving}
-                    presets={[
-                      ...mediaTextPresets(['480p', ...constraints.resolutions]),
-                      ...mediaPixelPresets(form.videoAspectRatio)
-                    ]}
-                    problem={resolutionProblem}
-                    onChange={(videoResolution) => patch({ videoResolution })}
-                    onSubmit={submitOnEnter}
-                  />
-                </ModelFormRow>
-                <ModelFormRow label={t('models.form.video.audioLabel')}>
-                  <Segmented<'default' | 'off' | 'on'>
-                    ariaLabel={t('models.form.video.audioLabel')}
-                    disabled={saving}
-                    value={form.videoGenerateAudio === null ? 'default' : form.videoGenerateAudio ? 'on' : 'off'}
-                    options={[
-                      { value: 'default', label: t('models.form.triState.default') },
-                      { value: 'off', label: t('models.form.triState.off') },
-                      { value: 'on', label: t('models.form.triState.on') }
-                    ]}
-                    onChange={(v) => patch({ videoGenerateAudio: v === 'default' ? null : v === 'on' })}
-                  />
-                </ModelFormRow>
-              </ModelFormGroup>
-              <ModelFormDisclosure
-                title={t('models.form.mediaExtra.title')}
-                summary={customMediaExtraCount ? t('models.form.advancedCustomCount', { count: customMediaExtraCount }) : t('models.form.advancedAllDefault')}
-                open={advancedOpen}
-                onToggle={() => setAdvancedOpenTouched(!advancedOpen)}
-              >
-                <ModelFormRow label={t('models.form.mediaExtra.seedLabel')}>
-                  <input
-                    className="field__input mf-input--mono"
-                    aria-label={t('models.form.video.seedAria')}
-                    disabled={saving}
-                    value={form.videoSeed}
-                    placeholder={t('models.form.mediaExtra.seedPlaceholder')}
-                    onChange={(event) => patch({ videoSeed: event.target.value })}
-                    onKeyDown={submitOnEnter}
-                  />
-                </ModelFormRow>
-                <ExtraParamsRow
-                  value={form.mediaExtraParams}
+            <ModelFormDisclosure
+              title={t('models.form.mediaDefaults.title')}
+              summary={mediaDefaultsSummary}
+              open={advancedOpen}
+              onToggle={() => setAdvancedOpenTouched(!advancedOpen)}
+            >
+              <ModelFormRow label={t('models.form.video.durationLabel')} top>
+                <MediaPresetInput
+                  ariaLabel={t('models.form.video.durationAria')}
+                  value={form.videoDuration}
+                  placeholder={t('models.form.video.durationPlaceholder')}
                   disabled={saving}
-                  placeholder={t('models.form.video.extraPlaceholder')}
-                  onChange={(mediaExtraParams) => patch({ mediaExtraParams })}
+                  presets={mediaTextPresets([...constraints.durations, '5s', '10s'])}
+                  onChange={(videoDuration) => patch({ videoDuration })}
+                  onSubmit={submitOnEnter}
                 />
-              </ModelFormDisclosure>
-            </>
+              </ModelFormRow>
+              <ModelFormRow label={t('models.form.video.aspectLabel')} top>
+                <MediaPresetInput
+                  ariaLabel={t('models.form.video.aspectAria')}
+                  value={form.videoAspectRatio}
+                  placeholder={t('models.form.video.aspectPlaceholder')}
+                  disabled={saving}
+                  presets={mediaAspectPresets([...constraints.aspectRatios, ...MEDIA_ASPECT_RATIOS])}
+                  problem={aspectProblem}
+                  onChange={(videoAspectRatio) => patch({ videoAspectRatio })}
+                  onSubmit={submitOnEnter}
+                />
+              </ModelFormRow>
+              <ModelFormRow label={t('models.form.video.resolutionLabel')} top>
+                <MediaPresetInput
+                  ariaLabel={t('models.form.video.resolutionAria')}
+                  value={form.videoResolution}
+                  placeholder={t('models.form.video.resolutionPlaceholder')}
+                  disabled={saving}
+                  presets={[
+                    ...mediaTextPresets(['480p', ...constraints.resolutions]),
+                    ...mediaPixelPresets(form.videoAspectRatio)
+                  ]}
+                  problem={resolutionProblem}
+                  onChange={(videoResolution) => patch({ videoResolution })}
+                  onSubmit={submitOnEnter}
+                />
+              </ModelFormRow>
+              <ModelFormRow label={t('models.form.video.audioLabel')}>
+                <Segmented<'default' | 'off' | 'on'>
+                  ariaLabel={t('models.form.video.audioLabel')}
+                  disabled={saving}
+                  value={form.videoGenerateAudio === null ? 'default' : form.videoGenerateAudio ? 'on' : 'off'}
+                  options={[
+                    { value: 'default', label: t('models.form.triState.default') },
+                    { value: 'off', label: t('models.form.triState.off') },
+                    { value: 'on', label: t('models.form.triState.on') }
+                  ]}
+                  onChange={(v) => patch({ videoGenerateAudio: v === 'default' ? null : v === 'on' })}
+                />
+              </ModelFormRow>
+              <ModelFormRow label={t('models.form.mediaExtra.seedLabel')}>
+                <input
+                  className="field__input mf-input--mono"
+                  aria-label={t('models.form.video.seedAria')}
+                  disabled={saving}
+                  value={form.videoSeed}
+                  placeholder={t('models.form.mediaExtra.seedPlaceholder')}
+                  onChange={(event) => patch({ videoSeed: event.target.value })}
+                  onKeyDown={submitOnEnter}
+                />
+              </ModelFormRow>
+              <ExtraParamsRow
+                value={form.mediaExtraParams}
+                disabled={saving}
+                placeholder={t('models.form.video.extraPlaceholder')}
+                onChange={(mediaExtraParams) => patch({ mediaExtraParams })}
+              />
+            </ModelFormDisclosure>
           )
         })() : null}
 
         {audioModel ? (
           <>
-            <ModelFormGroup
-              title={t('models.form.audio.groupTitle')}
-              footer={
-                form.audioProtocol === 'elevenlabs-tts'
-                  ? probedVoices.length
+            {form.audioProtocol === 'elevenlabs-tts' ? (
+              <ModelFormGroup
+                footer={
+                  probedVoices.length
                     ? t('models.form.audio.footerVoicesLoaded', { count: probedVoices.length })
                     : t('models.form.audio.footerVoicesHint')
-                  : t('models.form.audio.footerDefault')
-              }
+                }
+              >
+                <ModelFormRow label={t('models.form.audio.voiceIdLabel')} top>
+                  <MediaPresetInput
+                    ariaLabel={t('models.form.audio.voiceIdLabel')}
+                    disabled={saving}
+                    value={form.audioVoiceId}
+                    placeholder={t(probedVoices.length ? 'models.form.audio.voiceIdPlaceholderLoaded' : 'models.form.audio.voiceIdPlaceholder')}
+                    presets={probedVoices.map(v => ({ value: v.voiceId, label: v.category ? `${v.name} (${v.category})` : v.name }))}
+                    onChange={(audioVoiceId) => patch({ audioVoiceId })}
+                    onSubmit={submitOnEnter}
+                  />
+                </ModelFormRow>
+              </ModelFormGroup>
+            ) : null}
+
+            <ModelFormDisclosure
+              title={t('models.form.mediaDefaults.title')}
+              summary={mediaDefaultsSummary}
+              open={advancedOpen}
+              onToggle={() => setAdvancedOpenTouched(!advancedOpen)}
             >
               {form.audioProtocol === 'fal-queue' ? (
                 <>
@@ -1370,20 +1426,20 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
                       onSubmit={submitOnEnter}
                     />
                   </ModelFormRow>
+                  <ModelFormRow label={t('models.form.mediaExtra.seedLabel')}>
+                    <input
+                      className="field__input mf-input--mono"
+                      aria-label={t('models.form.audio.musicSeedAria')}
+                      disabled={saving}
+                      value={form.audioSeed}
+                      placeholder={t('models.form.mediaExtra.seedPlaceholder')}
+                      onChange={(event) => patch({ audioSeed: event.target.value })}
+                      onKeyDown={submitOnEnter}
+                    />
+                  </ModelFormRow>
                 </>
               ) : form.audioProtocol === 'elevenlabs-tts' ? (
                 <>
-                  <ModelFormRow label={t('models.form.audio.voiceIdLabel')} top>
-                    <MediaPresetInput
-                      ariaLabel={t('models.form.audio.voiceIdLabel')}
-                      disabled={saving}
-                      value={form.audioVoiceId}
-                      placeholder={t(probedVoices.length ? 'models.form.audio.voiceIdPlaceholderLoaded' : 'models.form.audio.voiceIdPlaceholder')}
-                      presets={probedVoices.map(v => ({ value: v.voiceId, label: v.category ? `${v.name} (${v.category})` : v.name }))}
-                      onChange={(audioVoiceId) => patch({ audioVoiceId })}
-                      onSubmit={submitOnEnter}
-                    />
-                  </ModelFormRow>
                   <ModelFormRow label={t('models.form.audio.outputFormatLabel')} top>
                     <MediaPresetInput
                       ariaLabel={t('models.form.audio.ttsFormatAria')}
@@ -1468,26 +1524,6 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
                   </ModelFormRow>
                 </>
               )}
-            </ModelFormGroup>
-            <ModelFormDisclosure
-              title={t(form.audioProtocol === 'fal-queue' ? 'models.form.mediaExtra.title' : 'models.form.mediaExtra.jsonOnlyTitle')}
-              summary={customMediaExtraCount ? t('models.form.advancedCustomCount', { count: customMediaExtraCount }) : t('models.form.advancedAllDefault')}
-              open={advancedOpen}
-              onToggle={() => setAdvancedOpenTouched(!advancedOpen)}
-            >
-              {form.audioProtocol === 'fal-queue' ? (
-                <ModelFormRow label={t('models.form.mediaExtra.seedLabel')}>
-                  <input
-                    className="field__input mf-input--mono"
-                    aria-label={t('models.form.audio.musicSeedAria')}
-                    disabled={saving}
-                    value={form.audioSeed}
-                    placeholder={t('models.form.mediaExtra.seedPlaceholder')}
-                    onChange={(event) => patch({ audioSeed: event.target.value })}
-                    onKeyDown={submitOnEnter}
-                  />
-                </ModelFormRow>
-              ) : null}
               <ExtraParamsRow
                 value={form.mediaExtraParams}
                 disabled={saving}
@@ -1669,6 +1705,8 @@ interface ChatCapabilitiesSectionProps {
   reportedVision?: boolean
   reportedThinking?: boolean
   reportedToolCalling?: boolean
+  capabilitiesOpen: boolean
+  onToggleCapabilities: () => void
   advancedOpen: boolean
   advancedSummary: string
   onToggleAdvanced: () => void
@@ -1685,6 +1723,8 @@ function ChatCapabilitiesSection({
   reportedVision,
   reportedThinking,
   reportedToolCalling,
+  capabilitiesOpen,
+  onToggleCapabilities,
   advancedOpen,
   advancedSummary,
   onToggleAdvanced,
@@ -1693,6 +1733,20 @@ function ChatCapabilitiesSection({
   onSubmit
 }: ChatCapabilitiesSectionProps): JSX.Element {
   const t = useT()
+  const effectiveVision = form.vision === null ? reportedVision !== false : form.vision !== false
+  const effectiveThinking = form.thinking === null ? reportedThinking !== false : form.thinking !== false
+  const effectiveToolCalling = form.toolCalling === null ? reportedToolCalling !== false : form.toolCalling !== false
+  const capTags = [
+    effectiveVision ? t('models.form.chat.capSummary.vision') : '',
+    effectiveThinking ? t('models.form.chat.capSummary.thinking') : '',
+    effectiveToolCalling ? t('models.form.chat.capSummary.tools') : ''
+  ].filter(Boolean)
+  const hasCatalogOverride = Boolean(catalogRow && (form.vision !== null || form.thinking !== null || form.toolCalling !== null))
+  const capabilitiesSummary = [
+    capTags.length ? capTags.join(' · ') : t('models.form.chat.capSummary.basic'),
+    hasCatalogOverride ? t('models.form.chat.capSummary.overridden') : ''
+  ].filter(Boolean).join(' · ')
+
   const renderCapabilityControl = (
     key: 'vision' | 'thinking' | 'toolCalling',
     groupLabel: string,
@@ -1744,7 +1798,18 @@ function ChatCapabilitiesSection({
 
   return (
     <>
-      <ModelFormGroup title={t('models.form.chat.groupTitle')} action={headerAction}>
+      <ModelFormDisclosure
+        title={t('models.form.chat.groupTitle')}
+        summary={capabilitiesSummary}
+        open={capabilitiesOpen}
+        onToggle={onToggleCapabilities}
+      >
+        {headerAction ? (
+          <div className="mf-row">
+            <span className="mf-row__desc">{t('models.form.detect.title')}</span>
+            <div className="mf-row__control">{headerAction}</div>
+          </div>
+        ) : null}
         {catalogRow}
         <ModelFormRow label={t('models.form.chat.visionLabel')} description={visionHint} switchLayout>
           {renderCapabilityControl('vision', t('models.form.chat.visionGroupAria'), t('models.form.chat.visionLabel'))}
@@ -1755,7 +1820,7 @@ function ChatCapabilitiesSection({
         <ModelFormRow label={t('models.form.chat.toolLabel')} description={toolCallingHint} switchLayout>
           {renderCapabilityControl('toolCalling', t('models.form.chat.toolGroupAria'), t('models.form.chat.toolLabel'))}
         </ModelFormRow>
-      </ModelFormGroup>
+      </ModelFormDisclosure>
 
       {renderProtocolDisclosure}
 

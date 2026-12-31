@@ -35,22 +35,6 @@
 .work-conversation[data-task-mode='true'] .work-message__reply-actions {
   margin-top: 2px;
 }
-/* Keep the compact footer usage icon paired with reply controls instead of floating alone. */
-.work-conversation[data-task-mode='true'] .work-message__reply-actions > .turn-usage--compact {
-  opacity: 0;
-  pointer-events: none;
-}
-.work-conversation[data-task-mode='true'] .work-message--assistant:is(:hover, :focus-within) .work-message__reply-actions > .turn-usage--compact,
-.work-conversation[data-task-mode='true'] .work-message__reply-actions > .turn-usage--compact:has(.turn-usage__trigger.is-open) {
-  opacity: 1;
-  pointer-events: auto;
-}
-@media (hover: none) {
-  .work-conversation[data-task-mode='true'] .work-message__reply-actions > .turn-usage--compact {
-    opacity: 1;
-    pointer-events: auto;
-  }
-}
 .work-conversation[data-task-mode='true'] .work-message.work-root-followup-receipt {
   padding-bottom: 6px;
 }
@@ -101,6 +85,13 @@
 }
 .work-progress-panel__todos { padding: 0; margin: 0; list-style: none; }
 .work-plan__row { position: relative; display: flow-root; }
+/* Include child margins in the animated height, and ease large lists in
+   without spending nearly half the travel on the first frame. */
+.work-plan__row > details::details-content,
+.work-plan__record-section::details-content {
+  display: flow-root;
+  --motion-collapse-ease-in: var(--ease-out);
+}
 .work-plan__row > details > summary, .work-plan__group > button {
   display: flex;
   align-items: center;

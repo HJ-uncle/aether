@@ -103,8 +103,19 @@ export interface UsageComposition {
   hit: number
 }
 
+/** Complete, cache-reported subset used only as a live/partial meter when full turn accounting is not yet ready. */
+export interface PartialUsageComposition {
+  input: number
+  hit: number
+  output: number
+  missingSubagents: number
+  excludedSubagentTokens: number
+  incompleteParent: boolean
+}
+
 export interface UsageTotal {
   composition?: UsageComposition
+  partialComposition?: PartialUsageComposition
   /** 累计总 token（各轮 totalTokens 之和；引擎缺该字段时按输入+输出兜底） */
   total: number
   input: number
@@ -292,6 +303,10 @@ export function sumUsage(messages: ChatMessage[]): UsageTotal {
   }
   let completeDetails = true
   let completeCache = true
+  let partialInput = 0
+  let partialHit = 0
+  let partialOutput = 0
+  let incompleteParent = false
   let total = 0
   let rounds = 0
   let admission: ChatMessage | undefined
@@ -341,7 +356,19 @@ export function sumUsage(messages: ChatMessage[]): UsageTotal {
     for (const [key, value] of Object.entries(frame)) {
       acc[key] = (acc[key] ?? 0) + (value as number)
     }
-    total += frame.totalTokens ?? (frame.promptTokens ?? 0) + (frame.completionTokens ?? 0)
+    const frameTotal = frame.totalTokens ?? (frame.promptTokens ?? 0) + (frame.completionTokens ?? 0)
+    total += frameTotal
+    const frameInput = frame.promptTokens
+    const frameOutput = frame.completionTokens
+    const frameCacheOk = frameInput === 0 || (frame.cacheHitTokens !== undefined && frame.cacheHitTokens >= 0)
+    if (frameInput !== undefined && frameOutput !== undefined && frameInput >= 0 && frameOutput >= 0
+      && frameCacheOk && frameInput + frameOutput === frameTotal) {
+      partialInput += frameInput
+      partialHit += Math.min(frameInput, Math.max(0, frame.cacheHitTokens ?? 0))
+      partialOutput += frameOutput
+    } else {
+      incompleteParent = true
+    }
   }
 
   const summary = usageDetails(acc, display)
@@ -384,6 +411,21 @@ export function sumUsage(messages: ChatMessage[]): UsageTotal {
     const input = result.input + (children.composition?.input ?? 0)
     const hit = display.hit + (children.composition?.hit ?? 0)
     if (input > 0 && Number.isFinite(result.total)) result.composition = { input, hit }
+  } else {
+    const childPartial = children.partialComposition
+    const input = partialInput + (childPartial?.input ?? 0)
+    const hit = partialHit + (childPartial?.hit ?? 0)
+    const output = partialOutput + (childPartial?.output ?? 0)
+    if (input > 0 && Number.isFinite(input + output) && input + output > 0) {
+      result.partialComposition = {
+        input,
+        hit,
+        output,
+        missingSubagents: childPartial?.missing ?? children.count,
+        excludedSubagentTokens: childPartial?.excludedTokens ?? children.total,
+        incompleteParent
+      }
+    }
   }
   detailCompleteness.set(result, display.frames > 0 && completeDetails)
   denominatorGaps.set(result, {
@@ -406,6 +448,13 @@ export interface SubagentUsageSample {
 
 export interface SubagentUsageSummary {
   composition?: UsageComposition
+  partialComposition?: {
+    input: number
+    hit: number
+    output: number
+    missing: number
+    excludedTokens: number
+  }
   total: number
   unknown: number
   count: number
@@ -432,6 +481,12 @@ export function summarizeSubagentUsage(
   let cacheReadCount = 0
   let cacheCapped = false
   let completeCache = true
+  let partialInput = 0
+  let partialHit = 0
+  let partialOutput = 0
+  let partialCompleteCount = 0
+  let partialMissing = 0
+  let excludedTokens = 0
   for (const sample of samples) {
     count++
     const usage = sample.usage
@@ -461,6 +516,19 @@ export function summarizeSubagentUsage(
     if (typeof usage.outputTokens === 'number' && Number.isFinite(usage.outputTokens) && usage.outputTokens >= 0) {
       outputTokens += usage.outputTokens
       outputCount++
+    }
+    const childComplete = !usage.unknown && tokens !== undefined && Number.isFinite(tokens) && tokens >= 0
+      && hasInput && typeof usage.outputTokens === 'number' && Number.isFinite(usage.outputTokens) && usage.outputTokens >= 0
+      && (usage.inputTokens === 0 || cacheReported)
+      && usage.inputTokens! + usage.outputTokens === tokens
+    if (childComplete) {
+      partialInput += usage.inputTokens!
+      partialHit += cacheReported ? Math.min(usage.inputTokens!, cached) : 0
+      partialOutput += usage.outputTokens!
+      partialCompleteCount++
+    } else {
+      partialMissing++
+      if (tokens !== undefined && Number.isFinite(tokens) && tokens >= 0) excludedTokens += tokens
     }
     if (sample.finishedAt && (finishedAt === undefined || sample.finishedAt > finishedAt)) finishedAt = sample.finishedAt
   }
@@ -532,6 +600,14 @@ export function summarizeSubagentUsage(
   const result: SubagentUsageSummary = { total, unknown, count, finishedAt, breakdown, partialBreakdown, title }
   if (!unknown && inputComplete && outputComplete && completeCache && inputTokens + outputTokens === total) {
     result.composition = { input: inputTokens, hit: cacheReadTokens }
+  } else if (effectiveCount > 0) {
+    result.partialComposition = {
+      input: partialCompleteCount > 0 ? partialInput : 0,
+      hit: partialCompleteCount > 0 ? partialHit : 0,
+      output: partialCompleteCount > 0 ? partialOutput : 0,
+      missing: partialMissing + Math.max(0, effectiveCount - count),
+      excludedTokens
+    }
   }
   return result
 }

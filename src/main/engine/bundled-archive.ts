@@ -8,6 +8,7 @@
  * with SHA-256 verification, cross-process locking, disk-space preflight,
  * abortable streaming progress, and atomic directory publish.
  */
+import { tMain } from '../i18n'
 import { createHash, randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import {
@@ -120,7 +121,7 @@ export function readBundledEngineBundle(resourcesPath: string, platform: string)
   try {
     parsed = JSON.parse(readFileSync(metaPath, 'utf8')) as Record<string, unknown>
   } catch {
-    throw new Error('内置引擎归档清单已损坏，请重新安装完整的 Aether 客户端，或连接其他引擎。')
+    throw new Error(tMain('bundled.manifestCorrupt'))
   }
   if (
     parsed.schemaVersion !== 1 ||
@@ -135,7 +136,7 @@ export function readBundledEngineBundle(resourcesPath: string, platform: string)
     !isPositiveSafeInt(parsed.fileCount) ||
     !isPositiveSafeInt(parsed.unpackedBytes)
   ) {
-    throw new Error('内置引擎归档清单无效或不兼容，请重新安装完整的 Aether 客户端，或连接其他引擎。')
+    throw new Error(tMain('bundled.manifestInvalid'))
   }
   return parsed as unknown as BundledEngineBundleMeta
 }
@@ -235,11 +236,11 @@ function tryAcquireLock(lockPath: string, buildId: string): boolean {
 }
 
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
-  if (signal?.aborted) return Promise.reject(signal.reason ?? new Error('已取消引擎初始化'))
+  if (signal?.aborted) return Promise.reject(signal.reason ?? new Error(tMain('bundled.initCancelled')))
   return new Promise((resolvePromise, reject) => {
     const onAbort = (): void => {
       clearTimeout(timer)
-      reject(signal?.reason ?? new Error('已取消引擎初始化'))
+      reject(signal?.reason ?? new Error(tMain('bundled.initCancelled')))
     }
     const timer = setTimeout(() => {
       signal?.removeEventListener('abort', onAbort)
@@ -270,7 +271,7 @@ async function safeRemoveChild(parent: string, childPath: string): Promise<void>
   const resolvedChild = resolve(childPath)
   const rel = relative(resolvedParent, resolvedChild)
   if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || rel.includes(sep) || isAbsolute(rel)) {
-    throw new Error(`拒绝清理越界目录：${childPath}`)
+    throw new Error(tMain('bundled.denyCleanup', { path: childPath }))
   }
   const info = await lstat(resolvedChild).catch((error: NodeJS.ErrnoException) => {
     if (error.code === 'ENOENT') return null
@@ -300,7 +301,7 @@ export function pinBundledRuntime(resourcesPath: string, platform: string): {
   try {
     if (lstatSync(join(root, `.lock-${name}.json`), { throwIfNoEntry: false }) ||
         !isBundledRuntimeReady(join(root, name), meta)) {
-      throw new Error('内置引擎缓存正在更新或已损坏，请稍后重试。')
+      throw new Error(tMain('bundled.cacheCorrupt'))
     }
     return {
       bind(pid, closed) {
@@ -393,10 +394,10 @@ async function assertDiskSpace(root: string, requiredBytes: number): Promise<voi
     if (Number.isFinite(availableBytes) && availableBytes < requiredBytes) {
       const needMb = Math.ceil(requiredBytes / (1024 * 1024))
       const freeMb = Math.max(0, Math.floor(availableBytes / (1024 * 1024)))
-      throw new Error(`磁盘空间不足，无法初始化内置引擎（至少需要 ${needMb} MB，当前可用 ${freeMb} MB）。请清理本地磁盘空间后重试。`)
+      throw new Error(tMain('bundled.diskSpace', { needMb, freeMb }))
     }
   } catch (error) {
-    if (error instanceof Error && error.message.includes('磁盘空间不足')) throw error
+    if (error instanceof Error && error.message.includes(tMain('bundled.diskSpacePrefix'))) throw error
     // Ignore unsupported filesystem errors on unusual drives.
   }
 }
@@ -431,7 +432,7 @@ async function extractZstdArchive(
     onProgress({
       phase: 'extracting',
       percent,
-      message: `正在初始化内置引擎（${percent}%）…`
+      message: tMain('bundled.progressPct', { percent })
     })
   }
 
@@ -491,7 +492,7 @@ async function extractZstdArchive(
       }
 
       const onAbort = (): void => {
-        fail(signal?.reason ?? new Error('已取消内置引擎初始化'))
+        fail(signal?.reason ?? new Error(tMain('bundled.bundledCancelled')))
       }
 
       if (signal?.aborted) {
@@ -503,14 +504,14 @@ async function extractZstdArchive(
       child.stderr.on('data', (chunk: Buffer) => {
         stderrTail = (stderrTail + chunk.toString('utf8')).slice(-1024)
       })
-      child.once('error', (error) => fail(new Error(`启动系统解压工具失败：${error.message}`)))
+      child.once('error', (error) => fail(new Error(tMain('bundled.extractorStartFailed', { error: error.message }))))
       child.stdin.on('error', (error: NodeJS.ErrnoException) => {
         // EPIPE is handled via child close with non-zero exit code unless already aborted.
         if (error.code !== 'EPIPE') fail(error)
       })
       source.on('error', fail)
       meter.on('error', fail)
-      zstd.on('error', (error) => fail(new Error(`内置引擎压缩包解压失败：${error.message}`)))
+      zstd.on('error', (error) => fail(new Error(tMain('bundled.zstdFailed', { error: error.message }))))
 
       child.once('close', (code, exitSignal) => {
         if (settled) return
@@ -520,7 +521,7 @@ async function extractZstdArchive(
           resolvePromise()
         } else {
           const detail = stderrTail.trim()
-          reject(new Error(`内置引擎解压失败（退出码 ${code ?? exitSignal ?? '未知'}）${detail ? `：${detail}` : ''}`))
+          reject(new Error(tMain('bundled.extractFailed', { code: code ?? exitSignal ?? 'unknown', detail: detail ? `: ${detail}` : '' })))
         }
       })
 
@@ -561,7 +562,7 @@ function verifyExtractedStage(stageDir: string, meta: BundledEngineBundleMeta): 
     const full = join(stageDir, rel)
     const stat = lstatSync(full, { throwIfNoEntry: false })
     if (!stat?.isFile() || stat.isSymbolicLink()) {
-      throw new Error(`内置引擎解压后缺少关键文件（${rel}），请重试或重新安装客户端。`)
+      throw new Error(tMain('bundled.missingCriticalFile', { rel }))
     }
   }
   const manifestPath = join(stageDir, 'dist', 'runtime', 'build-manifest.json')
@@ -569,24 +570,24 @@ function verifyExtractedStage(stageDir: string, meta: BundledEngineBundleMeta): 
   try {
     manifest = parseEngineManifest(JSON.parse(readFileSync(manifestPath, 'utf8')))
   } catch {
-    throw new Error('内置引擎构建清单校验失败，请重新安装完整的 Aether 客户端。')
+    throw new Error(tMain('bundled.buildManifestFailed'))
   }
   const inventory = JSON.parse(readFileSync(join(stageDir, 'stage-manifest.json'), 'utf8'))
   if (inventory.schemaVersion !== 1 || inventory.buildId !== meta.buildId ||
       !Array.isArray(inventory.files) || inventory.files.length !== meta.fileCount - 1) {
-    throw new Error('内置引擎文件清单不完整，请重新安装客户端。')
+    throw new Error(tMain('bundled.fileListIncomplete'))
   }
   const seen = new Set<string>()
   for (const { path, bytes } of inventory.files) {
     if (typeof path !== 'string' || !path || /[:\\]/.test(path) || path.split('/').some(part => !part || part === '..' || part === '.') || seen.has(path)) {
-      throw new Error('内置引擎文件清单路径无效。')
+      throw new Error(tMain('bundled.fileListInvalidPath'))
     }
     seen.add(path)
     const stat = lstatSync(join(stageDir, path), { throwIfNoEntry: false })
-    if (!stat?.isFile() || stat.size !== bytes) throw new Error(`内置引擎文件缺失或大小异常：${path}`)
+    if (!stat?.isFile() || stat.size !== bytes) throw new Error(tMain('bundled.fileMissingOrBadSize', { path }))
   }
   if (manifest.buildId !== meta.buildId) {
-    throw new Error('内置引擎构建标识与安装包清单不一致，请重新安装完整的 Aether 客户端。')
+    throw new Error(tMain('bundled.buildIdMismatch'))
   }
 }
 
@@ -616,7 +617,7 @@ async function performExtractWithLock(
         onProgress?.({
           phase: 'preparing',
           percent: null,
-          message: '等待另一实例完成内置引擎初始化…'
+          message: tMain('bundled.waitingOtherInstance')
         })
       }
       await sleep(LOCK_POLL_MS, signal)
@@ -629,12 +630,12 @@ async function performExtractWithLock(
     onProgress?.({
       phase: 'preparing',
       percent: 0,
-      message: '正在准备初始化内置引擎…'
+      message: tMain('host.preparingBundled')
     })
     const archivePath = join(bundledArchiveDir(resourcesPath, platform), meta.archive)
     const archiveStat = lstatSync(archivePath, { throwIfNoEntry: false })
     if (!archiveStat?.isFile() || archiveStat.isSymbolicLink() || archiveStat.size !== meta.archiveBytes) {
-      throw new Error('内置引擎压缩包缺失或大小不匹配，请重新安装完整的 Aether 客户端，或连接其他引擎。')
+      throw new Error(tMain('bundled.archiveMissing'))
     }
     const requiredBytes = Math.ceil(meta.unpackedBytes * 1.5) + SPACE_HEADROOM_BYTES
     await assertDiskSpace(root, requiredBytes)
@@ -645,13 +646,13 @@ async function performExtractWithLock(
     const actualSha = await extractZstdArchive(archivePath, meta, stageDir, signal, onProgress)
     signal?.throwIfAborted()
     if (actualSha !== meta.archiveSha256) {
-      throw new Error('内置引擎压缩包完整性校验失败（SHA-256 不匹配），请重新安装完整的 Aether 客户端。')
+      throw new Error(tMain('bundled.archiveShaFailed'))
     }
 
     onProgress?.({
       phase: 'verifying',
       percent: 97,
-      message: '正在校验内置引擎完整性…'
+      message: tMain('bundled.verifyingIntegrity')
     })
     verifyExtractedStage(stageDir, meta)
 
@@ -672,7 +673,7 @@ async function performExtractWithLock(
     signal?.throwIfAborted()
     let retired: string | undefined
     if (existsSync(targetDir)) {
-      if (inUse(root, dirName)) throw new Error('内置引擎仍在使用，请关闭其他实例后重试修复。')
+      if (inUse(root, dirName)) throw new Error(tMain('bundled.inUse'))
       retired = join(root, `.stage-${dirName}-${randomUUID()}`)
       await renameWithRetry(targetDir, retired)
     }
@@ -690,7 +691,7 @@ async function performExtractWithLock(
     onProgress?.({
       phase: 'verifying',
       percent: 100,
-      message: '内置引擎初始化完成'
+      message: tMain('bundled.initComplete')
     })
     logger.info(
       `内置引擎首次初始化完成（version=${meta.engineVersion}, files=${meta.fileCount}, 耗时 ${((Date.now() - startedAt) / 1000).toFixed(1)}s）`

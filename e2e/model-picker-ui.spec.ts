@@ -555,6 +555,7 @@ test.describe.serial('模型选择器', () => {
     const imageRow = modelSettings.getByRole('group', { name: '模型 参数测试出图', exact: true })
     await imageRow.getByRole('button', { name: '编辑', exact: true }).click()
     const editImage = page.getByRole('dialog', { name: '编辑模型', exact: true })
+    await editImage.getByRole('button', { name: /默认参数与高级设置/ }).click()
     const defaultQuality = editImage.getByRole('combobox', { name: '图像默认画质', exact: true })
     await expect(defaultQuality).toHaveValue('medium')
     await defaultQuality.click()

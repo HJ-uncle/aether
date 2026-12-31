@@ -136,7 +136,7 @@ describe('TooltipHost model & native title suppression', () => {
     const controller = new TitleSuppressionController<FakeElement>(createObserverFactory(), onLiveChange)
 
     const iframe = createFakeElement('IFRAME', '嵌入页')
-    const button = createFakeElement('BUTTON', '查看本次问答的时间、耗时与 Token 明细', iframe)
+    const button = createFakeElement('BUTTON', '查看本次问答的时间、耗时与词元明细', iframe)
     const span = createFakeElement('SPAN', '任务耗时', button)
 
     controller.syncChain(span)
@@ -149,7 +149,7 @@ describe('TooltipHost model & native title suppression', () => {
 
     // readTitle 仍能读出被抑制前的文案
     expect(controller.readTitle(span)).toBe('任务耗时')
-    expect(controller.readTitle(button)).toBe('查看本次问答的时间、耗时与 Token 明细')
+    expect(controller.readTitle(button)).toBe('查看本次问答的时间、耗时与词元明细')
 
     // 悬停期间 React 动态更新了 span 的 title（如“复制”→“已复制”）
     span.triggerExternalTitleUpdate('累计耗时 12s')
@@ -165,7 +165,7 @@ describe('TooltipHost model & native title suppression', () => {
 
     // 完全离开：全部恢复
     controller.restoreAll()
-    expect(button.getAttribute('title')).toBe('查看本次问答的时间、耗时与 Token 明细')
+    expect(button.getAttribute('title')).toBe('查看本次问答的时间、耗时与词元明细')
     expect(controller.suppressedCount).toBe(0)
   })
 

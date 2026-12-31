@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { installOverlayScrollbars, markProgrammaticScroll } from '../overlay-scrollbar'
+import { installOverlayScrollbars, markProgrammaticScroll, syncVerticalScrollRange } from '../overlay-scrollbar'
 
 type Listener = (event: unknown) => void
 
@@ -500,6 +500,46 @@ describe('overlay-scrollbar', () => {
     pointer('pointerdown', 160, 9, bar) // a click on the track centres the grip
     expect(pane.scrollLeft).toBe(840)
     pointer('pointerup', 160, 9)
+  })
+
+  it('syncs a changing content range before paint without scrolling or activating a different pane', () => {
+    dispose = installOverlayScrollbars()
+    const pane = new FakeElement('div', body)
+    pane.clientHeight = 300
+    pane.scrollHeight = 900
+    pane.scrollTop = 600
+    body.append(pane)
+    const sync = (): void => syncVerticalScrollRange(pane as unknown as HTMLElement)
+    sync()
+    expect(getVerticalBar()).toBeUndefined()
+    dispatchDoc('pointerover', { target: pane })
+    flushRaf()
+    const thumb = getVerticalBar()!.children[0]
+    expect(thumb.style.height).toBe('100px')
+    pane.scrollHeight = 1200
+    sync()
+    expect(thumb.style.height).toBe('75px')
+    expect(thumb.style.transform).toBe('translateY(150px)')
+    expect(pane.scrollTop).toBe(600)
+    pane.scrollHeight = 900
+    sync()
+    expect(thumb.style.transform).toBe('translateY(200px)')
+    // Even after a full-layout invalidation (e.g. ancestor mutation on frame 0),
+    // syncVerticalScrollRange paints the updated geometry immediately instead of lagging a frame.
+    pane.scrollHeight = 1500
+    FakeMutationObserver.trigger(pane, { type: 'attributes', attributeName: 'class' })
+    sync()
+    expect(thumb.style.height).toBe('60px')
+    expect(thumb.style.transform).toBe('translateY(120px)')
+    const other = new FakeElement('div', body)
+    body.append(other)
+    dispatchDoc('pointerover', { target: other })
+    flushRaf()
+    const height = thumb.style.height
+    pane.scrollHeight = 1800
+    other.scrollHeight = 1600
+    sync()
+    expect(thumb.style.height).toBe(height)
   })
 
   it('repositions the overlay scrollbar when the container resizes', () => {

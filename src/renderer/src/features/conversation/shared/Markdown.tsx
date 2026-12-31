@@ -255,13 +255,17 @@ function renderInline(tokens: Token[] | undefined, keyPrefix: string, parent: So
         const math = token as MathInlineToken
         return <MathExpression key={key} tex={math.text} raw={math.raw} displayMode={math.displayMode} asBlock={false} />
       }
+      case 'checkbox':
+        // ListBlock renders the task checkbox from item.task / item.checked;
+        // marked v18 also emits a checkbox token inside the item body.
+        return null
       default:
         return 'raw' in token ? revealText((token as { raw: string }).raw, key, source, reveal) : null
     }
   })
 }
 
-function renderSingleBlock(token: Token, key: string, keyPrefix: string, index: number, source: SourceRange | undefined, reveal: StreamReveal, inlineFirstText = false, deferCodeHighlight = false, resizeScope?: string): React.ReactNode {
+function renderSingleBlock(token: Token, key: string, source: SourceRange | undefined, reveal: StreamReveal, inlineFirstText = false, deferCodeHighlight = false, resizeScope?: string): React.ReactNode {
   const wrap = (kind: InlinePreviewKind | 'code' | 'table', child: React.ReactNode) => {
     if (!resizeScope) return child
     const id = `${resizeScope}:${key}:${kind}`
@@ -279,7 +283,7 @@ function renderSingleBlock(token: Token, key: string, keyPrefix: string, index: 
     case 'text':
       // Tight list items keep their first line inline, but later blocks must
       // retain their own keys and source ranges instead of being discarded.
-      if (inlineFirstText && index === 0) return renderInline(token.tokens, keyPrefix, source, reveal)
+      if (inlineFirstText) return token.tokens ? renderInline(token.tokens, key, source, reveal) : revealText(token.text, key, source, reveal)
       return <p key={key}>{token.tokens ? renderInline(token.tokens, key, source, reveal) : revealText(token.text, key, source, reveal)}</p>
     case 'paragraph':
       return <p key={key}>{renderInline(token.tokens, key, source, reveal)}</p>
@@ -313,21 +317,30 @@ function renderSingleBlock(token: Token, key: string, keyPrefix: string, index: 
       const math = token as MathBlockToken
       return <MathExpression key={key} tex={math.text} raw={math.raw} displayMode={true} />
     }
+    case 'checkbox':
+    case 'def':
+      // ListBlock renders the task checkbox from item.task / item.checked;
+      // reference link definitions produce no visible output in Markdown.
+      return null
     default:
       return 'raw' in token ? <p key={key}>{revealText((token as { raw: string }).raw, key, source, reveal)}</p> : null
   }
 }
 
+const NON_VISIBLE_LIST_PREFIX_TYPES = new Set(['checkbox', 'def', 'space'])
+
 function renderBlock(tokens: Token[], keyPrefix: string, parent: SourceRange | undefined, reveal: StreamReveal, inlineFirstText = false): React.ReactNode {
   const sources = tokenSources(tokens.map(token => token.raw), parent, reveal)
-  return tokens.map((token, index) => renderSingleBlock(token, `${keyPrefix}-${index}`, keyPrefix, index, sources[index], reveal, inlineFirstText))
+  // Skip leading non-visible tokens (marked v18 checkbox, link ref def, space)
+  // when locating a tight list item's first inline text token.
+  const firstInlineIndex = inlineFirstText ? tokens.findIndex(token => !NON_VISIBLE_LIST_PREFIX_TYPES.has(token.type)) : -1
+  return tokens.map((token, index) => renderSingleBlock(token, `${keyPrefix}-${index}`, sources[index], reveal, inlineFirstText && index === firstInlineIndex))
 }
 
 const MarkdownTopBlock = memo(function MarkdownTopBlock({
   resizeScope,
   token,
   blockKey,
-  index,
   source,
   reveal,
   deferCodeHighlight
@@ -335,12 +348,11 @@ const MarkdownTopBlock = memo(function MarkdownTopBlock({
   token: Token
   resizeScope?: string
   blockKey: string
-  index: number
   source?: SourceRange
   reveal: StreamReveal
   deferCodeHighlight: boolean
 }): JSX.Element {
-  return <>{renderSingleBlock(token, blockKey, 'md', index, source, reveal, false, deferCodeHighlight, resizeScope)}</>
+  return <>{renderSingleBlock(token, blockKey, source, reveal, false, deferCodeHighlight, resizeScope)}</>
 })
 
 function HeadingBlock({
@@ -553,7 +565,9 @@ const MATH_DOLLAR_OPEN_RE = /^ {0,3}\$\$/
 const MATH_DOLLAR_CLOSE_RE = /^ {0,3}\$\$[ \t]*$/
 const MATH_BRACKET_OPEN_RE = /^ {0,3}\\\[/
 const MATH_BRACKET_CLOSE_RE = /^ {0,3}\\\][ \t]*$/
-const LINK_REF_DEF_RE = /^ {0,3}\[[^\]]+\]:/m
+// Match top-level and container-nested (blockquote/list) link reference definitions.
+// Each prefix iteration must consume a marker character so scanning stays linear.
+const LINK_REF_DEF_RE = /^(?:[ \t]*(?:>|[-+*]|\d{1,9}[.)]))*[ \t]*\[[^\]]+\]:/m
 
 /**
  * 找稳定切点：最后一个「后面紧跟非空内容、且此前围栏与多行数学块全闭合」的双换行位置。
@@ -654,6 +668,9 @@ function cachedLexPrefix(prefix: string): Token[] {
  */
 function tokenizeIncremental(text: string): { tokens: Token[]; stableCount: number; stableCut: number } {
   if (!text) return { tokens: [], stableCount: 0, stableCut: 0 }
+  // Reference links can be defined in any paragraph and referenced from any other,
+  // so lex the whole message whenever a link reference definition is present.
+  if (LINK_REF_DEF_RE.test(text)) return { tokens: lex(text), stableCount: 0, stableCut: 0 }
   const cut = stablePrefixLength(text)
   if (cut === 0) return { tokens: lex(text), stableCount: 0, stableCut: 0 }
   const prefix = text.slice(0, cut)
@@ -691,7 +708,6 @@ export const Markdown = memo(function Markdown({ text, fileContext, streaming = 
       key={blockKey}
       token={token}
       blockKey={blockKey}
-      index={index}
       source={needsReveal ? source : undefined}
       reveal={needsReveal ? reveal : IDLE_STREAM_REVEAL}
       deferCodeHighlight={deferCodeHighlight}

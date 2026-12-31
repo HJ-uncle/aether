@@ -87,15 +87,15 @@ Monaco 和 xterm 的主题 API 需要具体色值，不能直接传 CSS 变量�
 - `automations` 管理计划与历史，实际调度属于引擎；暂停后续触发不代表取消当前运行。
 - `monitoring` 在进入时采样，之后手动刷新资源与存储诊断。连接及任务事件仍可实时更新；不能把每次界面渲染都变成诊断采样。
 - `search`、`git`、`terminal` 有独立的操作和身份链路；远端支持以服务能力为准，不通过本机接口猜测远端文件。
-- `browser` 管理标签和交互，`documents` 与 `editor` 管文件预览。默认文件界面是只读预览；保留的 `core/editor` 与 `core/lsp` 并不证明可写编辑宿主已经挂载。
+- `browser` 管理标签和交互，`documents` 与 `editor` 管文件预览。代码预览支持受限条件下的单文件轻量编辑与保存（≤512 KiB、当前版本、工作区内或本地合法路径），但不代表已挂载完整多文件编辑组或项目级 LSP；具体边界见[编辑器与预览边界](editor-code-oss.md)。
 
-完整 26 个功能目录、主进程与 IPC 映射见[功能覆盖表](feature-map.md)，用户流程见[使用指南](user-guide.md)，可写编辑基础设施与默认预览的区别见[编辑器与预览边界](editor-code-oss.md)。下文聚焦插件承载；公开 API 不在本文件重复维护。
+完整 31 个功能目录、主进程与 IPC 映射见[功能覆盖表](feature-map.md)，用户流程见[使用指南](user-guide.md)，可写编辑基础设施与默认预览的区别见[编辑器与预览边界](editor-code-oss.md)。下文聚焦插件承载；公开 API 不在本文件重复维护。
 
 ## 插件贡献
 
-已发布并启用的插件通过 manifest 的 `contributes` 声明 `pages`、`navigation`、`workspaceTabs`、`services`、`commands`、`menus`、`views`、`statusBar`、`settings`、`editorDecorations`、`hooks`、`background`。前后端校验和创建模板提供同一套协议目录。页面支持宿主工具表单、隔离 HTML 以及 `native` JSON 声明的 React 组件。公开文档以本仓库 `docs/plugin-api/content/*.html` 为唯一源，构建入口为 [Aether 文档中心](plugin-api/dist/index.html)（插件参考入口为 `plugin-api/dist/plugin-overview.html`），维护规则见 [维护说明](plugin-api/maintenance.html)。引擎同级仓库的 `docs/examples/workbench-extension` 保留完整示例工程。
+已发布并启用的插件通过 manifest 的 `contributes` 声明共 17 项：`pages`、`navigation`、`workspaceTabs`、`services`、`commands`、`menus`、`views`、`statusBar`、`settings`、`editorDecorations`、`hooks`、`background`、`skills`、`connectors`、`markdownFences`、`toolRenderers`、`diffAnnotations`。前后端校验和创建模板提供同一套协议目录。页面支持宿主工具表单、隔离 HTML 以及 `native` JSON 声明的 React 组件。公开文档以本仓库 `docs/plugin-api/content/*.html` 为唯一源，构建入口为 [Aether 文档中心](plugin-api/dist/index.html)（插件参考入口为 `plugin-api/dist/plugin-overview.html`），维护规则见 [维护说明](plugin-api/maintenance.html)。引擎 `docs/examples/workbench-extension` 保留完整示例工程。
 
-实际功能组件通过 `features/extensions/slots.tsx` 获取菜单和内嵌界面；`interactions.ts` 统一命令、快捷键、宿主编辑目标与事件。菜单位置有消息、会话、文件、编辑器上下文及工具栏、应用菜单、服务菜单、输入工具栏；内嵌位置有消息、输入与工作区。组件提供宿主目标上下文，不能从插件业务参数决定授权会话。
+实际功能组件通过 `features/extensions/slots.tsx` 获取菜单和内嵌界面；`interactions.ts` 统一命令、快捷键、宿主编辑目标与事件。菜单位置共 11 项：消息、会话、会话头（`session.header`）、文件、选区操作（`selection.actions`）、成果操作（`artifact.actions`）、编辑器上下文及工具栏、应用菜单、服务菜单、输入工具栏；内嵌位置有消息、输入与工作区。组件提供宿主目标上下文，不能从插件业务参数决定授权会话。
 
 系统弹窗、通知、剪贴板通过 `shared/plugin-host.ts` 和 `main/plugin-host.ts` 的具名 IPC 接入，主进程重新核验权限与修订。原生页面不是第三方 React 模块注入，Webview 也不获得通用 Electron IPC。
 

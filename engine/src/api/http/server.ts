@@ -196,8 +196,8 @@ export async function buildServer(startup: RequestAuthenticationStartup = {}, pa
   await fastify.register(accountRoutes)
   await fastify.register(externalAccountRoutes)
 
-  // cli-lite keeps the same request/tool semantics but does not create a
-  // background cron owner. Full/desktop engines retain the scheduler.
+  // Both cli-lite and full/desktop engines start cronScheduler by default
+  // unless AETHER_CRON_ENABLED is explicitly set to 'false'.
   if (process.env.AETHER_CRON_ENABLED !== 'false') cronScheduler.start()
 
   // 静态文件：托管前端构建产物（SPA 单页应用）

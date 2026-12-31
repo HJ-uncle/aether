@@ -259,7 +259,7 @@
 </table>
 
 <h3 id="project-config-whitelist">.ae/aether.json 严格白名单</h3>
-<p>即使处于 <code>trusted</code> 模式，<code>.ae/aether.json</code> 也仅放行上表「项目允许」的字段，且 <code>env</code> 块只允许 5 个预算键：<code>CONTEXT_WINDOW_BUDGET</code>、<code>HISTORY_MAX_TOKENS</code>、<code>TOOL_OUTPUT_MAX_CHARS</code> 及遗留键 <code>MAX_ITERATIONS</code>、<code>TOKEN_BUDGET</code>。</p>
+<p>即使处于 <code>trusted</code> 模式，<code>.ae/aether.json</code> 也仅放行上表「项目允许」的字段，且 <code>env</code> 块只允许 5 个预算键：<code>CONTEXT_WINDOW_BUDGET</code>、<code>HISTORY_MAX_TOKENS</code>、<code>TOOL_OUTPUT_MAX_CHARS</code> 及遗留键 <code>MAX_ITERATIONS</code>、<code>TOKEN_BUDGET</code>（退役键详见<a href="config-env-cli.html#env-lifecycle">环境变量生命周期</a>）。</p>
 <p>下面是一个符合校验规则的项目级 <code>&lt;项目目录&gt;/.ae/aether.json</code> 示例（保存后重启引擎生效）：</p>
 
 <pre><code class="language-json">{
@@ -345,14 +345,14 @@
   <tbody>
     <tr>
       <td class="nowrap"><code>off</code></td>
-      <td>收敛为 21 项核心基础工具</td>
-      <td class="nowrap">×1（历史 20K / 输出 4K）</td>
+      <td>收敛为核心基础工具（源码清单含 21 项，其中 <code>smart_read</code> 为历史兼容名）</td>
+      <td class="nowrap">×1（历史 20K / 输出 20K）</td>
       <td>沿用默认压缩比 <code>0.92</code></td>
     </tr>
     <tr>
       <td class="nowrap"><code>balanced</code><span class="cell-sub">默认</span></td>
       <td>全部授权工具</td>
-      <td class="nowrap">×2（历史 40K / 输出 8K）</td>
+      <td class="nowrap">×2（历史 40K / 输出 40K）</td>
       <td>沿用默认压缩比 <code>0.92</code></td>
     </tr>
   </tbody>

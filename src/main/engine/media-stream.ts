@@ -60,7 +60,7 @@ function sanitizeFileName(raw: string | undefined, fallback: string): string {
 function destinationVersion(destination: string): string {
   try {
     const stat = lstatSync(destination, { bigint: true })
-    if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('另存位置必须是普通文件')
+    if (!stat.isFile() || stat.isSymbolicLink()) throw new Error(tMain('mediaSave.mustBeFile'))
     return [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':')
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 'missing'
@@ -85,7 +85,7 @@ export function authorizeMediaAsset(input: EngineMediaAuthorizeInput, owner: Bro
   if (!input || typeof input !== 'object' || !input.expectedEngine ||
       typeof input.sessionId !== 'string' || !ID_PATTERN.test(input.sessionId) ||
       typeof input.assetId !== 'string' || !ID_PATTERN.test(input.assetId)) {
-    throw new Error('媒体播放授权参数无效')
+    throw new Error(tMain('mediaSave.invalidPlayParams'))
   }
   const snapshot = engineHost.getSnapshot()
   const changed = engineTargetError(snapshot, input.expectedEngine)
@@ -215,33 +215,33 @@ export async function saveMediaAsset(input: EngineMediaSaveInput, owner: Browser
   if (!input || typeof input !== 'object' || !input.expectedEngine ||
       typeof input.sessionId !== 'string' || !ID_PATTERN.test(input.sessionId) ||
       typeof input.assetId !== 'string' || !ID_PATTERN.test(input.assetId)) {
-    throw new Error('媒体另存参数无效')
+    throw new Error(tMain('mediaSave.invalidParams'))
   }
   const snapshot = engineHost.getSnapshot()
   const controller = new AbortController()
   const transportSignal = engineHost.requestSignal
   const assertCurrent = (): void => {
-    if (owner.isDestroyed() || owner.webContents.isDestroyed()) throw new Error('发起保存的窗口已关闭')
+    if (owner.isDestroyed() || owner.webContents.isDestroyed()) throw new Error(tMain('mediaSave.windowClosed'))
     const current = engineHost.getSnapshot()
     const changed = engineTargetError(current, input.expectedEngine)
     if (changed || current.phase !== 'ready' || transportSignal.aborted) {
-      throw new Error(changed || '引擎连接已变化，请重新保存')
+      throw new Error(changed || tMain('mediaSave.engineChanged'))
     }
   }
   assertCurrent()
   const ownerId = owner.id
-  if (saves.has(ownerId)) throw new Error('当前窗口已有文件正在另存')
+  if (saves.has(ownerId)) throw new Error(tMain('mediaSave.busy'))
   saves.add(ownerId)
-  const abort = (): void => controller.abort(new Error('保存窗口已关闭'))
+  const abort = (): void => controller.abort(new Error(tMain('mediaSave.abortedClosed')))
   owner.once('closed', abort)
 
   let temporary: string | undefined
   try {
     const defaultName = sanitizeFileName(input.suggestedName, `${input.assetId}.mp4`)
     const picked = await dialog.showSaveDialog(owner, {
-      title: '另存媒体原件',
+      title: tMain('dialog.media.saveTitle'),
       defaultPath: defaultName,
-      buttonLabel: '保存',
+      buttonLabel: tMain('dialog.media.saveButton'),
       properties: ['showOverwriteConfirmation', 'createDirectory']
     })
     if (picked.canceled || !picked.filePath) return { saved: false }
@@ -261,15 +261,15 @@ export async function saveMediaAsset(input: EngineMediaSaveInput, owner: Browser
     assertCurrent()
     if (!response.ok) {
       await response.body?.cancel()
-      throw new Error(`媒体原件下载失败（HTTP ${response.status}）`)
+      throw new Error(tMain('mediaSave.downloadFailed', { status: response.status }))
     }
-    if (!response.body) throw new Error('引擎未返回媒体数据流')
+    if (!response.body) throw new Error(tMain('mediaSave.emptyStream'))
 
     const lengthHeader = response.headers.get('content-length')
     const declared = lengthHeader !== null && /^\d+$/.test(lengthHeader) ? Number(lengthHeader) : undefined
     if (declared !== undefined && (!Number.isSafeInteger(declared) || declared > MAX_MEDIA_SAVE_BYTES)) {
       await response.body.cancel()
-      throw new Error('媒体文件超过允许的保存上限')
+      throw new Error(tMain('mediaSave.tooLarge'))
     }
     const headerSha = response.headers.get('x-content-sha256')?.replace(/^sha256:/i, '').toLowerCase()
     const expectedSha = input.expectedSha256?.replace(/^sha256:/i, '').toLowerCase()
@@ -286,7 +286,7 @@ export async function saveMediaAsset(input: EngineMediaSaveInput, owner: Browser
           signal.throwIfAborted()
           assertCurrent()
           bytes += chunk.value.byteLength
-          if (bytes > MAX_MEDIA_SAVE_BYTES) throw new Error('媒体文件超过保存上限，已停止下载')
+          if (bytes > MAX_MEDIA_SAVE_BYTES) throw new Error(tMain('mediaSave.tooLargeStopped'))
           hash.update(chunk.value)
           yield chunk.value
         }
@@ -297,13 +297,13 @@ export async function saveMediaAsset(input: EngineMediaSaveInput, owner: Browser
     }
 
     await pipeline(Readable.from(chunks()), createWriteStream(temporary, { flags: 'wx' }), { signal })
-    if (declared !== undefined && bytes !== declared) throw new Error('媒体文件传输不完整，未保存文件')
+    if (declared !== undefined && bytes !== declared) throw new Error(tMain('mediaSave.incomplete'))
     const actualSha = hash.digest('hex')
-    if (headerSha && actualSha !== headerSha) throw new Error('媒体文件哈希校验失败，未保存文件')
-    if (expectedSha && actualSha !== expectedSha) throw new Error('媒体文件与预期版本不一致，未保存文件')
+    if (headerSha && actualSha !== headerSha) throw new Error(tMain('mediaSave.hashMismatch'))
+    if (expectedSha && actualSha !== expectedSha) throw new Error(tMain('mediaSave.versionMismatch'))
 
     assertCurrent()
-    if (destinationVersion(destination) !== original) throw new Error('另存位置的文件已变化，已保留现有文件')
+    if (destinationVersion(destination) !== original) throw new Error(tMain('mediaSave.destChanged'))
     if (original === 'missing') {
       // linkSync creates a second directory entry for the same inode; keep `temporary` set so finally unlinks it.
       linkSync(temporary, destination)

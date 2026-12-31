@@ -15,7 +15,7 @@
 
 <ul>
   <li><strong>模型绑定的快捷入口</strong>：将鼠标悬停在输入框下方的模型名称或右侧箭头上（点击仍可切换模型），点击滑轨或左右拖动滑块。拖动时上方档位徽章同步滚动预览，松开后绑定保存到当前模型。例如将某模型拖至 <code>max</code> 后松开，后续新会话继续使用该模型时会自动沿用 <code>max</code>，切换其他模型时则自动恢复对应模型自己的档位。未单独设置过的模型默认使用 <code>high</code>（或自定义档位列表的中档）；也可聚焦滑条后用方向键选择「关闭」或当前模型的档位（默认 <code>low</code>、<code>high</code>、<code>max</code>）。点击齿轮 →「对话偏好」→「思考档位」，可在菜单底部输入自定义档位并按回车；同面板还提供「显示思考」开关。<strong>下一次发送生效</strong>。</li>
-  <li><strong>模型级开关与默认强度</strong>：打开「设置 → 工作区 → 模型 → 编辑模型 → 能力与运行参数」，可分别设置「思考模式」（开启 / 关闭，支持<a href="models-providers.html#model-capability-discovery">模型能力发现</a>的 DeepSeek 连接另有「自动」）与「默认思考强度」（留空自动，也可选预设或手填），并用「可选思考档位」配置菜单。保存后生效，实际支持情况取决于模型和服务商。</li>
+  <li><strong>模型级开关与默认强度</strong>：打开「设置 → 工作区 → 模型 → 编辑模型」，分别在「能力开关」中设置「思考模式」（开启 / 关闭，支持<a href="models-providers.html#model-capability-discovery">模型能力发现</a>的 DeepSeek 连接另有「自动」），在「运行参数与进阶设置」中设置「默认思考强度」（留空自动，也可选预设或手填）与「可选思考档位」。保存后生效，实际支持情况取决于模型和服务商。</li>
 </ul>
 
 <table>
@@ -63,8 +63,8 @@
 
 <h3 id="context-budget">上下文窗口、单次输出上限与全局预算</h3>
 <ul>
-  <li><strong>界面调整单模型窗口与输出上限（立即生效）</strong>：打开「设置 → 工作区 → 模型 → 添加模型 / 编辑模型 → 能力与运行参数」，可分别配置「上下文窗口」（单位 <code>K</code>，新建 DeepSeek 对话连接默认留空，其他新建对话连接默认 <code>256</code>，留空自动识别）与「单次最大输出（tokens）」（留空遵循已识别的上游上限或协议默认策略）。网关对话模型同样支持在编辑弹窗中调整。</li>
-  <li><strong>配置文件调整全局预算（重启引擎生效）</strong>：未显式配置全局预算时，自动识别的模型窗口受 <strong>268,000</strong> token 默认预算限制；手动配置的模型窗口不受该默认值限制。可在「设置 → 基础 → 引擎管理 → 配置文件（aether.json）」中编辑用户级 <code>~/.aether/aether.json</code> 或受信任项目 <code>.ae/aether.json</code> 的 <code>agent.contextWindowBudget</code>，亦支持 <code>.env</code> 或系统环境变量。</li>
+  <li><strong>界面调整单模型窗口与输出上限（立即生效）</strong>：打开「设置 → 工作区 → 模型 → 添加模型 / 编辑模型 → 运行参数与进阶设置」，可分别配置「上下文窗口」（单位 <code>K</code>，新建 DeepSeek 对话连接默认留空，其他新建对话连接默认 <code>256</code>，留空自动识别）与「单次最大输出（词元）」（留空遵循已识别的上游上限或协议默认策略）。网关对话模型同样支持在编辑弹窗中调整。</li>
+  <li><strong>配置文件调整全局预算（重启引擎生效）</strong>：未显式配置全局预算时，自动识别的模型窗口受 <strong>268,000</strong> 词元默认预算限制；手动配置的模型窗口不受该默认值限制。可在「设置 → 基础 → 引擎管理 → 配置文件（aether.json）」中编辑用户级 <code>~/.aether/aether.json</code> 或受信任项目 <code>.ae/aether.json</code> 的 <code>agent.contextWindowBudget</code>，亦支持 <code>.env</code> 或系统环境变量。</li>
   <li><strong>适用的限制取最小值</strong>：显式全局预算、模型上下文窗口和单次请求预算中，已设置的限制取最小值；未显式设置全局预算时按上述默认规则处理。手动填写更大的模型窗口或输出上限不能扩大上游模型的真实能力。</li>
 </ul>
 
@@ -116,7 +116,7 @@ AETHER_PRECOMPACT_RATIO=0.80  # 触发比例（0–1 小数，0.68 为旧默认�
     <tr>
       <td><code class="code-wrap">AUTO_COMPACT_TOKEN_LIMIT</code></td>
       <td><code>500000</code></td>
-      <td>仅在当前模型上下文窗口未知时，作为后台整理的兜底 token 上限。</td>
+      <td>仅在当前模型上下文窗口未知时，作为后台整理的兜底词元上限。</td>
     </tr>
   </tbody>
 </table>
@@ -127,7 +127,7 @@ AETHER_PRECOMPACT_RATIO=0.80  # 触发比例（0–1 小数，0.68 为旧默认�
   <li><strong>本地容量不足</strong>：发送前检查仍无法容纳时，任务停止并报告 <code>CONTEXT_WINDOW_EXCEEDED</code>，诊断包含输入估算、输出预留与实际生效的上下文上限；该请求未发往模型网关，也不会原样重发。这里比较的是本次有效上限，不是模型的标称最大窗口。</li>
   <li><strong>网关拒绝</strong>：请求实际到达网关后收到的 HTTP 或流式错误属于上游失败，不标为上述本地错误。可打开失败卡片的「查看诊断详情」保留运行 ID，再到「引擎监控 → 引擎输出」按运行 ID、时间和模型对照日志。</li>
 </ul>
-<p>会话展示的累计 token 是多次模型请求的累计用量，不等于单次请求的上下文占用；用量环也不能代替失败请求的诊断详情。</p>
+<p>会话展示的累计词元是多次模型请求的累计用量，不等于单次请求的上下文占用；用量环也不能代替失败请求的诊断详情。</p>
 
 <h2 id="retry-and-fallback">重试、降级与失败保护边界</h2>
 <p>面对上游限流、瞬时网络波动或异常工具循环，Aether 采取严格可预测的容错边界，防止静默拼串或失控消耗。</p>
@@ -138,7 +138,7 @@ AETHER_PRECOMPACT_RATIO=0.80  # 触发比例（0–1 小数，0.68 为旧默认�
   <li><strong>普通可重试错误</strong>：遇到 <code>408</code>、<code>429</code> 或 <code>5xx</code> 时，自动重试最多 <strong>3 次</strong>，指数退避间隔依次为 <code>1s → 2s → 4s</code>，单次退避封顶 <code>30s</code>。</li>
   <li><strong>连接与流断连</strong>：遇到连接中断或底层流提前关闭等网络异常时，使用独立重试轨道，最多重试 <strong>5 次</strong>，指数退避自 <code>5s</code> 起、单次封顶 <code>60s</code>。</li>
   <li><strong>服务端 <code>Retry-After</code></strong>：若响应头给出等待时长，退避时间会至少等待该时长（上限 <code>120s</code>）。</li>
-  <li><strong>模型容量不足</strong>：按本次请求的累计重试次数，前三次分别等待 <code>2s → 5s → 10s</code>。例如，已因断连重试一次后再遇到容量不足，就从第 2 次的 <code>5s</code> 开始。累计已重试 3 次或更多时再遇到容量不足，系统会提示稍后重试或手动切换模型，不自动切换备用模型。等待时可在会话状态行查看进度，点击「停止任务」取消等待。</li>
+  <li><strong>模型容量不足</strong>：按本次请求的累计重试次数，最多重试 <strong>5 次</strong>，基础等待序列为 <code>2s → 5s → 10s → 20s → 30s</code>（含 ±20% 抖动；若响应头给出 <code>Retry-After</code> 则取两者较大值并封顶 <code>120s</code>）。例如，已因断连重试一次后再遇到容量不足，就从第 2 次的基础 <code>5s</code> 开始。累计已重试 5 次或更多时再遇到容量不足，系统会提示稍后重试或手动切换模型，不自动切换备用模型。等待时可在会话状态行查看进度，点击「停止任务」取消等待。</li>
   <li><strong>Azure 流式错误</strong>：若网关返回 <code>azureai_error_chunk</code>，即使外层是 HTTP 500，也要看具体错误码。<code>capacity_exceeded</code> 和 <code>no_capacity</code> 表示容量不足；<code>internal_server_error</code> 等临时错误可按上述条件重试。<code>content_filter</code> 等策略错误或未识别的错误码不会触发重试或切换备用模型。</li>
 </ul>
 
@@ -206,7 +206,7 @@ AETHER_PRECOMPACT_RATIO=0.80  # 触发比例（0–1 小数，0.68 为旧默认�
     </tr>
     <tr>
       <td>界面改了轻任务或子代理模型不生效</td>
-      <td>界面指定的轻任务模型无视觉能力（不会再读 <code>VISION_PROXY_MODEL</code>）；或配置文件覆盖了界面子代理设置。</td>
+      <td>界面已指定轻任务模型但该模型无视觉能力（已指定轻任务时不会再回退 <code>VISION_PROXY_MODEL</code>）；或配置文件覆盖了界面子代理设置。</td>
       <td>看图需为「轻任务」选支持视觉的模型；子代理请检查 <code>~/.aether/aether.json</code> 或 <code>.env</code> 是否配过 <code class="code-wrap">agents.defaultModel</code> 或 <code class="code-wrap">SUBAGENT_DEFAULT_MODEL</code>。</td>
     </tr>
     <tr>

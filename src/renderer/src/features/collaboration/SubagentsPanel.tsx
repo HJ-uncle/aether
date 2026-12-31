@@ -1,7 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type JSX } from 'react'
 import { t, useT } from '@renderer/core/i18n'
 import type { SubagentRun } from '@shared/subagent'
-import { builtinAgentName } from '@shared/builtin-agents'
 import type { PublishedChildReference } from '@shared/published-child'
 import { useApp } from '@renderer/core/app-context'
 import { useSecondClock } from '@renderer/core/shared-second-clock'
@@ -26,7 +25,7 @@ import { FileGlyph } from '../explorer/FileGlyph'
 import { SubagentFollowupInput } from '../conversation/shared/SubagentFollowup'
 import { subagentToolPresentation } from '../conversation/shared/subagent-tool-presentation'
 import { toolDisplayName } from '../conversation/shared/tool-names'
-import { formatSessionSubagentDuration, resolveSessionSubagentGroup, sessionSubagentGroups, sessionSubagentStats, type SessionSubagentGroup } from './subagents'
+import { formatSessionSubagentDuration, localizedBuiltinAgentName, resolveSessionSubagentGroup, sessionSubagentGroups, sessionSubagentStats, type SessionSubagentGroup } from './subagents'
 import { newSessionSubagentTranscriptMemory, SubagentTranscript, type SubagentTranscriptMemory } from './SubagentTranscript'
 import { trimSessionSubagentSessionCaches, trimSessionSubagentTranscriptWindows } from './subagent-memory'
 import { searchSessionSubagentGroups, sessionSubagentTaskSummary } from './subagent-list-presentation'
@@ -563,7 +562,7 @@ export function SubagentsPanel({ sessionId, tools, busy = false, active: panelAc
     const stats = sessionSubagentStats(group)
     const status = toolStatusLabel(group.latest)
     const task = sessionSubagentTaskSummary(group) || currentAction(group)
-    const role = builtinAgentName(group.latest.subagent?.continuation?.builtinRole)
+    const role = localizedBuiltinAgentName(group.latest.subagent?.continuation?.builtinRole)
     const tone = stats.status === 'queued' || isSubagentNeedsUser(group.latest.subagent) || isSubagentWaitingForRoot(group.latest.subagent) ? 'waiting' : group.active ? 'active' : ['failed', 'error', 'interrupted', 'blocked'].includes(stats.status) ? 'error' : 'complete'
     return <SubagentListRow key={group.key} group={group} stats={stats} now={now} active={panelActive} status={status} task={task} role={role} tone={tone}
       onOpen={() => openDetail(group)}
@@ -598,7 +597,7 @@ export function SubagentsPanel({ sessionId, tools, busy = false, active: panelAc
           trigger={({ open }) => <button type="button" className="work-subagents__info-trigger" aria-label={t('collaboration.panel.agentInfo')} aria-expanded={open} title={t('collaboration.panel.agentInfo')}><Icon name="info" size={16} /></button>}>
           <dl className="work-subagents__facts">
             {fixedConversation ? <div><dt>{t('collaboration.panel.factContentLabel')}</dt><dd>{t('collaboration.panel.factContentValue')}</dd></div> : null}
-            {builtinAgentName(selected.latest.subagent?.continuation?.builtinRole) ? <div><dt>{t('collaboration.panel.factRoleLabel')}</dt><dd>{builtinAgentName(selected.latest.subagent?.continuation?.builtinRole)}</dd></div> : null}
+            {localizedBuiltinAgentName(selected.latest.subagent?.continuation?.builtinRole) ? <div><dt>{t('collaboration.panel.factRoleLabel')}</dt><dd>{localizedBuiltinAgentName(selected.latest.subagent?.continuation?.builtinRole)}</dd></div> : null}
             {selectedStats?.modelId ? <div><dt>{t('collaboration.panel.factModelLabel')}</dt><dd>{selectedStats.modelId}</dd></div> : null}
             <div><dt>{t('collaboration.panel.factRoundsLabel')}</dt><dd>{t('collaboration.panel.factRoundsValue', { count: selected.tools.length })}</dd></div>
             <div><dt>{t('collaboration.panel.factToolsLabel')}</dt><dd>{selectedStats?.activeToolCount ? t('collaboration.panel.factToolsValueActive', { count: selectedStats.toolCount, active: selectedStats.activeToolCount }) : t('collaboration.panel.factToolsValue', { count: selectedStats?.toolCount ?? 0 })}</dd></div>

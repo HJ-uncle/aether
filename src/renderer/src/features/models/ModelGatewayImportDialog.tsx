@@ -357,9 +357,11 @@ export function ModelGatewayImportDialog({ file, savedModels, removedGatewayMode
                   }}>{selection[gateway.key]?.length === gateway.models.length ? translate('models.import.deselectAll') : translate('models.import.selectAll')}</button>}
                 </div>
                 <div className="model-gateway-import__model-list">
-                  {gateway.models.length ? groups.map(group => (
-                    <div key={group.kind} role="group" aria-label={group.label} className="model-gateway-import__model-group">
-                      <div className="model-gateway-import__group-title">{group.label} <span>{group.models.length}</span></div>
+                  {gateway.models.length ? groups.map(group => {
+                    const groupLabel = translate(`models.kind.${group.kind}`)
+                    return (
+                    <div key={group.kind} role="group" aria-label={groupLabel} className="model-gateway-import__model-group">
+                      <div className="model-gateway-import__group-title">{groupLabel} <span>{group.models.length}</span></div>
                       {group.models.map(model => {
                         const host = chosenHost(gateway.key, model)
                         const key = gatewayModelKey(gateway.key, model.modelId)
@@ -374,7 +376,8 @@ export function ModelGatewayImportDialog({ file, savedModels, removedGatewayMode
                         />
                       })}
                     </div>
-                  )) : <div className="field__hint">{translate('models.import.noModelsDeclared')}</div>}
+                    )
+                  }) : <div className="field__hint">{translate('models.import.noModelsDeclared')}</div>}
                 </div>
               </fieldset>
               {!codexConfig && supported && !remoteHttp && gateway.auth.type !== 'none' ? (

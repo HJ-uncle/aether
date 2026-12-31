@@ -14,6 +14,7 @@ import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { ffmpegExeName, managedFfmpegRoot } from './ffmpeg-paths'
 import { logger } from './logger'
+import { tMain } from '../i18n'
 import type {
   FfmpegClearResult,
   FfmpegInstallProgress,
@@ -76,7 +77,7 @@ function resolveDownloadSources(): string[] {
   const override = process.env.AETHER_FFMPEG_DOWNLOAD_URL?.trim()
   if (override) {
     if (!isAllowedDownloadUrl(override)) {
-      throw new Error('自定义 FFmpeg 下载地址仅支持 HTTPS 或本机回环 HTTP。')
+      throw new Error(tMain('ffmpeg.customUrlScheme'))
     }
     return [override]
   }
@@ -87,9 +88,9 @@ function resolveDownloadSources(): string[] {
     return [...LINUX_X64_SOURCES]
   }
   if (process.platform === 'darwin') {
-    throw new Error('当前 macOS 平台暂不内置 FFmpeg 一键下载，推荐使用 Homebrew（brew install ffmpeg）全局安装，或手动安装后点击「选择已有目录」。')
+    throw new Error(tMain('ffmpeg.macosUnsupported'))
   }
-  throw new Error(`暂不支持当前平台（${process.platform}-${process.arch}）的一键下载，请安装 FFmpeg 后点击「选择已有目录」。`)
+  throw new Error(tMain('ffmpeg.platformUnsupported', { platform: process.platform, arch: process.arch }))
 }
 
 async function runBinary(bin: string, args: string[], timeoutMs = 15_000): Promise<{ stdout: string; stderr: string }> {
@@ -109,8 +110,8 @@ interface VerifiedFfmpegPair {
 }
 
 export async function verifyFfmpegPair(ffmpegPath: string, ffprobePath: string): Promise<VerifiedFfmpegPair> {
-  if (!existsSync(ffmpegPath)) throw new Error(`未找到 FFmpeg 可执行文件：${ffmpegPath}`)
-  if (!existsSync(ffprobePath)) throw new Error(`未找到 FFprobe 可执行文件：${ffprobePath}`)
+  if (!existsSync(ffmpegPath)) throw new Error(tMain('ffmpeg.missingFfmpeg', { path: ffmpegPath }))
+  if (!existsSync(ffprobePath)) throw new Error(tMain('ffmpeg.missingFfprobe', { path: ffprobePath }))
 
   const [ver, encodersRes, muxersRes] = await Promise.all([
     runBinary(ffmpegPath, ['-version']),
@@ -127,11 +128,11 @@ export async function verifyFfmpegPair(ffmpegPath: string, ffprobePath: string):
   const hasMp4 = /\bmp4\b/.test(muxersRes.stdout)
 
   const reasons: string[] = []
-  if (!videoEncoder) reasons.push('缺少 H.264 编码器（libx264 / h264_mf / h264_videotoolbox）')
-  if (!hasAac) reasons.push('缺少 AAC 音频编码器')
-  if (!hasMp4) reasons.push('缺少 MP4 封装器')
+  if (!videoEncoder) reasons.push(tMain('ffmpeg.missingH264'))
+  if (!hasAac) reasons.push(tMain('ffmpeg.missingAac'))
+  if (!hasMp4) reasons.push(tMain('ffmpeg.missingMp4'))
   if (reasons.length) {
-    throw new Error(`检测到的 FFmpeg 不满足导出要求：${reasons.join('、')}。`)
+    throw new Error(tMain('ffmpeg.verifyFailed', { reasons: reasons.join(tMain('ffmpeg.listSeparator')) }))
   }
 
   const ffmpegVersion = ver.stdout.split(/\r?\n/, 1)[0]?.trim() || 'unknown'
@@ -192,7 +193,7 @@ async function downloadFile(
   onProgress: (downloaded: number, total?: number) => void
 ): Promise<void> {
   const timeoutController = new AbortController()
-  const timer = setTimeout(() => timeoutController.abort(new Error('下载超时')), DOWNLOAD_TIMEOUT_MS)
+  const timer = setTimeout(() => timeoutController.abort(new Error(tMain('ffmpeg.downloadTimeout'))), DOWNLOAD_TIMEOUT_MS)
   const combinedSignal = AbortSignal.any([signal, timeoutController.signal])
 
   try {
@@ -205,17 +206,17 @@ async function downloadFile(
       throw new Error(`HTTP ${response.status} ${response.statusText}`)
     }
     if (!isAllowedDownloadUrl(response.url)) {
-      throw new Error('下载重定向目标不受信任，已中止。')
+      throw new Error(tMain('ffmpeg.untrustedRedirect'))
     }
     if (!response.body) {
-      throw new Error('服务器未返回下载流。')
+      throw new Error(tMain('ffmpeg.emptyDownloadBody'))
     }
 
     const contentLengthHeader = response.headers.get('content-length')
     const totalBytes = contentLengthHeader ? Number(contentLengthHeader) : undefined
     const validTotal = totalBytes && Number.isFinite(totalBytes) && totalBytes > 0 ? totalBytes : undefined
     if (validTotal && validTotal > MAX_ARCHIVE_BYTES) {
-      throw new Error('下载包体积超出安全上限（512 MiB）。')
+      throw new Error(tMain('ffmpeg.archiveTooLarge'))
     }
 
     const writer = createWriteStream(destPath)
@@ -230,7 +231,7 @@ async function downloadFile(
         if (!value) continue
         downloaded += value.byteLength
         if (downloaded > MAX_ARCHIVE_BYTES) {
-          throw new Error('下载包体积超出安全上限（512 MiB）。')
+          throw new Error(tMain('ffmpeg.archiveTooLarge'))
         }
         if (!writer.write(value)) {
           await new Promise<void>((res, rej) => {
@@ -265,7 +266,7 @@ async function extractArchive(archivePath: string, extractDir: string): Promise<
   if (process.platform === 'win32') {
     const tar = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe')
     if (!existsSync(tar)) {
-      throw new Error('系统缺少内置解压工具 tar.exe，请手动下载 FFmpeg 并使用「选择已有目录」。')
+      throw new Error(tMain('ffmpeg.tarMissing'))
     }
     await runBinary(tar, ['-xf', archivePath, '-C', extractDir], EXTRACT_TIMEOUT_MS)
     return
@@ -352,7 +353,7 @@ function commitBinariesAtomically(sourceFfmpeg: string, sourceFfprobe: string): 
 
 export function cancelFfmpegInstall(): boolean {
   if (!activeInstall) return false
-  activeInstall.controller.abort(new Error('用户已取消安装'))
+  activeInstall.controller.abort(new Error(tMain('ffmpeg.userCancelled')))
   return true
 }
 
@@ -375,14 +376,14 @@ export async function installManagedFfmpeg(
 
     try {
       const sources = resolveDownloadSources()
-      report({ stage: 'starting', message: '准备下载 FFmpeg（含 H.264 / AAC 编码器）…', percent: 0 })
+      report({ stage: 'starting', message: tMain('ffmpeg.stageStarting'), percent: 0 })
 
       let archivePath = ''
       let lastDownloadErr: unknown = null
 
       for (let i = 0; i < sources.length; i++) {
         if (controller.signal.aborted) {
-          throw new Error('用户已取消安装')
+          throw new Error(tMain('ffmpeg.userCancelled'))
         }
         const url = sources[i]
         const ext = url.toLowerCase().endsWith('.tar.xz') ? '.tar.xz' : '.zip'
@@ -391,7 +392,7 @@ export async function installManagedFfmpeg(
           logger.info(`[ffmpeg-installer] downloading from ${url}`)
           report({
             stage: 'downloading',
-            message: i === 0 ? '正在下载 FFmpeg 通用版…' : '主源连接失败，正在切换备用镜像下载 FFmpeg…',
+            message: i === 0 ? tMain('ffmpeg.stageDownloadPrimary') : tMain('ffmpeg.stageDownloadFallback'),
             bytesDownloaded: 0,
             percent: 0
           })
@@ -401,7 +402,7 @@ export async function installManagedFfmpeg(
             const totalMb = total ? ` / ${(total / (1024 * 1024)).toFixed(1)} MB` : ''
             report({
               stage: 'downloading',
-              message: `正在下载 FFmpeg（${mb} MB${totalMb}）…`,
+              message: tMain('ffmpeg.stageDownloading', { mb, totalMb }),
               bytesDownloaded: downloaded,
               ...(total ? { totalBytes: total } : {}),
               ...(pct !== undefined ? { percent: pct } : {})
@@ -418,19 +419,19 @@ export async function installManagedFfmpeg(
 
       if (!archivePath) {
         const detail = lastDownloadErr instanceof Error ? lastDownloadErr.message : String(lastDownloadErr)
-        throw new Error(`下载 FFmpeg 失败（请检查网络或代理，也可手动下载后点「选择已有目录」）：${detail}`)
+        throw new Error(tMain('ffmpeg.downloadFailed', { detail }))
       }
 
-      if (controller.signal.aborted) throw new Error('用户已取消安装')
-      report({ stage: 'extracting', message: '下载完成，正在解压 FFmpeg 与 FFprobe…' })
+      if (controller.signal.aborted) throw new Error(tMain('ffmpeg.userCancelled'))
+      report({ stage: 'extracting', message: tMain('ffmpeg.stageExtracting') })
       const extractDir = join(stagingDir, 'extracted')
       await extractArchive(archivePath, extractDir)
 
-      if (controller.signal.aborted) throw new Error('用户已取消安装')
-      report({ stage: 'verifying', message: '正在核验 H.264 / AAC / MP4 编码能力…' })
+      if (controller.signal.aborted) throw new Error(tMain('ffmpeg.userCancelled'))
+      report({ stage: 'verifying', message: tMain('ffmpeg.stageVerifying') })
       const located = findBinariesInTree(extractDir)
       if (!located.ffmpegPath || !located.ffprobePath) {
-        throw new Error('压缩包中未找到完整的 ffmpeg 与 ffprobe 可执行文件。')
+        throw new Error(tMain('ffmpeg.archiveIncomplete'))
       }
       const verified = await verifyFfmpegPair(located.ffmpegPath, located.ffprobePath)
       controller.signal.throwIfAborted()
@@ -438,20 +439,20 @@ export async function installManagedFfmpeg(
       const committed = commitBinariesAtomically(verified.ffmpegPath, verified.ffprobePath)
       logger.info(`[ffmpeg-installer] installed ${verified.ffmpegVersion} (${verified.videoEncoder}) to ${committed.ffmpegPath}`)
 
-      report({ stage: 'done', message: `FFmpeg 安装并校验完成（${verified.videoEncoder}）`, percent: 100 })
+      report({ stage: 'done', message: tMain('ffmpeg.stageDone', { encoder: verified.videoEncoder }), percent: 100 })
       return {
         ok: true,
         ffmpegPath: committed.ffmpegPath,
         ffprobePath: committed.ffprobePath,
         ffmpegVersion: verified.ffmpegVersion,
         videoEncoder: verified.videoEncoder,
-        message: `FFmpeg 已就绪（编码器：${verified.videoEncoder}）`
+        message: tMain('ffmpeg.ready', { encoder: verified.videoEncoder })
       }
     } catch (err) {
       const cancelled = controller.signal.aborted || (err instanceof Error && err.name === 'AbortError')
       const message = cancelled
-        ? '已取消 FFmpeg 安装。'
-        : err instanceof Error ? err.message : '安装 FFmpeg 失败。'
+        ? tMain('ffmpeg.cancelled')
+        : err instanceof Error ? err.message : tMain('ffmpeg.installFailed')
       report({ stage: cancelled ? 'cancelled' : 'error', message })
       return { ok: false, ...(cancelled ? { cancelled: true } : {}), message }
     } finally {
@@ -471,16 +472,16 @@ export async function installManagedFfmpeg(
 export async function pickFfmpegDirectory(ownerWindow: BrowserWindow | null): Promise<FfmpegPickDirectoryResult> {
   const result = ownerWindow
     ? await dialog.showOpenDialog(ownerWindow, {
-      title: '选择包含 FFmpeg 和 FFprobe 的文件夹',
+      title: tMain('dialog.ffmpeg.pickDir'),
       properties: ['openDirectory']
     })
     : await dialog.showOpenDialog({
-      title: '选择包含 FFmpeg 和 FFprobe 的文件夹',
+      title: tMain('dialog.ffmpeg.pickDir'),
       properties: ['openDirectory']
     })
 
   if (result.canceled || !result.filePaths.length) {
-    return { configured: false, cancelled: true, message: '已取消选择目录。' }
+    return { configured: false, cancelled: true, message: tMain('dialog.ffmpeg.cancelled') }
   }
 
   const pickedDir = result.filePaths[0]
@@ -488,7 +489,7 @@ export async function pickFfmpegDirectory(ownerWindow: BrowserWindow | null): Pr
   if (!located.ffmpegPath || !located.ffprobePath) {
     return {
       configured: false,
-      message: `在所选目录中未找到 ${exeName('ffmpeg')} 和 ${exeName('ffprobe')}，请选择解压后的 FFmpeg 文件夹或其 bin 子目录。`
+      message: tMain('ffmpeg.dirMissingBins', { ffmpeg: exeName('ffmpeg'), ffprobe: exeName('ffprobe') })
     }
   }
 
@@ -501,12 +502,12 @@ export async function pickFfmpegDirectory(ownerWindow: BrowserWindow | null): Pr
       ffprobePath: verified.ffprobePath,
       ffmpegVersion: verified.ffmpegVersion,
       videoEncoder: verified.videoEncoder,
-      message: `已配置本机 FFmpeg（编码器：${verified.videoEncoder}）`
+      message: tMain('ffmpeg.configured', { encoder: verified.videoEncoder })
     }
   } catch (err) {
     return {
       configured: false,
-      message: err instanceof Error ? err.message : '所选目录中的 FFmpeg 无法通过能力核验。'
+      message: err instanceof Error ? err.message : tMain('ffmpeg.dirVerifyFailed')
     }
   }
 }
@@ -515,7 +516,7 @@ export function clearManagedFfmpeg(globalDir?: string): FfmpegClearResult {
   if (activeInstall) {
     return {
       cleared: false,
-      message: 'FFmpeg 正在安装中，请先取消安装后再移除。'
+      message: tMain('ffmpeg.clearWhileInstalling')
     }
   }
   const root = managedFfmpegRoot(globalDir)
@@ -534,12 +535,12 @@ export function clearManagedFfmpeg(globalDir?: string): FfmpegClearResult {
   if (!removedAny) {
     return {
       cleared: false,
-      message: '当前没有可移除的 Aether 托管或自定义 FFmpeg 配置。'
+      message: tMain('ffmpeg.clearNone')
     }
   }
   logger.info(`[ffmpeg-installer] cleared managed FFmpeg artifacts under ${root}`)
   return {
     cleared: true,
-    message: '已移除 Aether 托管与自定义 FFmpeg 配置（不影响系统全局安装的版本）。'
+    message: tMain('ffmpeg.cleared')
   }
 }

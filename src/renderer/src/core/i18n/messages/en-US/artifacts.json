@@ -248,7 +248,7 @@
   "artifacts.image.batchFinished": "Image generation finished",
   "artifacts.image.completedCountSuffix": " · Completed {done} / {total}",
   "artifacts.image.badgeRefRatio": "Using {ratio} ratio",
-  "artifacts.image.badgeDefaultRatio": "Default 16:9",
+  "artifacts.image.badgeDefaultRatio": "Default 4:3",
   "artifacts.image.badgeFrameOfTotal": "Frame {index} / {total}",
   "artifacts.image.frameSlotsAria": "Image frame slots",
   "artifacts.image.captionIncomplete": "Not all images completed",

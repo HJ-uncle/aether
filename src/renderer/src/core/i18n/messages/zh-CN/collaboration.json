@@ -153,5 +153,11 @@
   "collaboration.panel.dirComplete": "当前代理列表已完整读取。",
   "collaboration.panel.loadingMore": "正在读取…",
   "collaboration.panel.loadMore": "加载更多记录",
-  "collaboration.panel.firstPage": "返回第一页"
+  "collaboration.panel.firstPage": "返回第一页",
+  "collaboration.builtinRole.research.name": "调研",
+  "collaboration.builtinRole.research.description": "只读调查与分析，返回结论和证据",
+  "collaboration.builtinRole.executor.name": "执行",
+  "collaboration.builtinRole.executor.description": "完成代码、文档与附件，也可负责集成",
+  "collaboration.builtinRole.general.name": "通用",
+  "collaboration.builtinRole.general.description": "处理综合需求与特殊任务"
 }

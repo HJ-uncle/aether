@@ -71,6 +71,7 @@ import { imageDimensions, imageDocumentPage, imageFileVersion, imageToolFramePay
 import { captureFileEvidence, captureFileBatchEvidence, captureOfficeEvidence, captureScreenshotEvidence, clearedToolModelContent, isClearedToolMessage, TOOL_FILE_EVIDENCE_KEY, TOOL_FILE_BATCH_EVIDENCE_KEY, TOOL_OFFICE_EVIDENCE_KEY, TOOL_SCREENSHOT_EVIDENCE_KEY, CLEARED_TOOL_EVIDENCE_KEY, CLEARED_TOOL_RESULT } from '../utils/tool-evidence.js'
 import { buildRuntimeCapabilitiesContext, buildRuntimeCapabilitiesContextState, RUNTIME_CAPABILITIES_GUIDANCE } from '../runtime-capabilities.js'
 import { prepareCodegraphRequestContext } from '../codegraph-prompt.js'
+import { isGeminiModel } from '../llm-adapter/gemini-schema.js'
 import { attachTurnRuntimeContext, requestContextMessage } from '../llm-adapter/request-context.js'
 import { buildExecutionProtocol, buildDelegationRequestContext } from '../execution-protocol.js'
 import { isContextOverflowError, isRetryable } from '../llm-adapter/retry.js'
@@ -81,6 +82,7 @@ import { rootRunStore } from '../../storage/root-runs/index.js'
 import { DeliveryCloseout } from './delivery-closeout.js'
 import { projectCompletedWriteHistory, restoreCompletedWriteHistory } from '../utils/completed-write-history.js'
 import { ChildResultReview, CHILD_RESULT_REVIEW_PROMPT } from './child-result-review.js'
+import { isAsyncSubagentNotification } from '../subagent/projection.js'
 import { getSubagentRunner, type OwnedSubagentSummary } from '../subagent/runner.js'
 import { SteerJournal } from './steer-journal.js'
 import { drainPendingSteers, hasPendingSteer, pendingCollaborationInterrupt, finishInput, type SteerItem, registerSteerSession, unregisterSteerSession } from './steer-queue.js'
@@ -1980,6 +1982,12 @@ export class ReActStrategy implements LoopStrategy {
         }
         staticExtras = [executionPrompt(), RUNTIME_CAPABILITIES_GUIDANCE, injectedPlanPrompt].filter(Boolean).join('\n\n')
         requestContext = injectedExtras.filter(Boolean).join('\n\n') || undefined
+        // Pairing can leave a child notification after the wait receipt. Gemini rejects a
+        // trailing model turn, so use a request-only review cue without changing history.
+        if (!requestContext && (this.llm.provider === 'google' || isGeminiModel(this.llm.model))
+          && isAsyncSubagentNotification(current.at(-1))) {
+          requestContext = CHILD_RESULT_REVIEW_PROMPT
+        }
         baseSystemPrompt = [this.options.systemPrompt, staticExtras].filter(Boolean).join('\n\n') || undefined
         injectedSystemTokens = estimateTokens(staticExtras) + (requestContext ? estimateModelMessageTokens(requestContextMessage(requestContext)) : 0)
         const baseMessages = effectiveTools.some(tool => tool.name === 'search_history') ? current : restoreCompletedWriteHistory(current)

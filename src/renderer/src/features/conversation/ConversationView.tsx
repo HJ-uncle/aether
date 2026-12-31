@@ -8,7 +8,7 @@ import { resolvePendingCardActionState } from '@renderer/core/engine/pending-res
 import { useApp } from '@renderer/core/app-context'
 import { useEffectiveTaskMode } from './shared/task-mode-store'
 import { writeClipboardText } from '@renderer/core/clipboard'
-import { markProgrammaticScroll } from '@renderer/core/platform/overlay-scrollbar'
+import { markProgrammaticScroll, syncVerticalScrollRange } from '@renderer/core/platform/overlay-scrollbar'
 import { toast } from '@renderer/core/toast'
 import { getEngineSource, getExpectedEngine, isEngineReady, getEngineStorageKey, subscribeEngineSource } from '@renderer/core/engine/source'
 import { changeSecurityMode } from '@renderer/core/engine/security-store'
@@ -33,7 +33,7 @@ import { getTopOverlayId } from '@renderer/ui/overlay'
 import { markSessionTaskCompletionRead } from '../sessions/state'
 import { PublishedRecoveryNotice } from './shared/PublishedRecoveryNotice'
 import { SessionConnectionNotice } from './shared/SessionConnectionNotice'
-import { SYNCING_MESSAGES, RECONNECTING_MESSAGES } from '@renderer/core/engine/stream-recovery-notice'
+import { getSyncingMessages, getReconnectingMessages } from '@renderer/core/engine/stream-recovery-notice'
 import { shouldShowInitialTaskLoading } from './shared/session-connection-presentation'
 import { MessageNav } from './MessageNav'
 import { sessionConversationGroups, sessionConversationComplete, sessionConversationEntries, sessionMissingDisplayTurns, type SessionConversationEntry, type SessionConversationGroup } from './conversation-turns'
@@ -133,7 +133,7 @@ function DelayedMessageSync(): JSX.Element | null {
     const timer = window.setTimeout(() => setVisible(true), 1000)
     return () => window.clearTimeout(timer)
   }, [])
-  return visible ? <div className="work-conversation__switching" role="status">{SYNCING_MESSAGES}</div> : null
+  return visible ? <div className="work-conversation__switching" role="status">{getSyncingMessages()}</div> : null
 }
 
 // A pager switch can remount a card while its security-mode write is still pending.
@@ -416,6 +416,12 @@ export function Conversation({
   const followRef = useRef(conversationPositions.get(positionKey)?.follow ?? true)
   const lastLiveMediaSignature = useRef('')
   const [following, setFollowing] = useState(followRef.current)
+  const [planPeek, setPlanPeekState] = useState<HTMLElement | null>(null)
+  const planPeekRef = useRef<HTMLElement | null>(null)
+  const setPlanPeek = useCallback((next: HTMLElement | null): void => {
+    planPeekRef.current = next
+    setPlanPeekState(next)
+  }, [])
   const [awayFromBottom, setAwayFromBottom] = useState(false)
   const latestRequest = useRef(false)
   const [latestPending, setLatestPending] = useState(false)
@@ -440,18 +446,20 @@ export function Conversation({
       readingAnchorFrame.current = null
     }
   }, [])
-  const pauseFollowing = useCallback((): void => {
+  const pauseFollowing = useCallback((peek: HTMLElement | null = null): void => {
     const wasFollowing = followRef.current
+    setPlanPeek(peek)
     latestRequest.current = false
     setLatestPending(false)
     followRef.current = false
     setFollowing(false)
     if (wasFollowing) rememberReadingAnchor()
-  }, [rememberReadingAnchor])
+  }, [rememberReadingAnchor, setPlanPeek])
   const resumeFollowing = useCallback((): void => {
+    setPlanPeek(null)
     followRef.current = true
     setFollowing(true)
-  }, [])
+  }, [setPlanPeek])
   const scrollIntent = useSessionConversationScrollIntent(scrollRef, pauseFollowing, resumeFollowing, measureScrollPosition)
   const atScrollbarStart = scrollIntent.scrollbar === 'top'
   const pauseReading = useCallback((): void => {
@@ -485,6 +493,7 @@ export function Conversation({
       }
     }
     const away = measureScrollPosition()
+    syncVerticalScrollRange(element)
     if (latestRequest.current && away === false) {
       latestRequest.current = false
       setLatestPending(false)
@@ -662,7 +671,9 @@ export function Conversation({
   )
   const showLatest = latestPending || awayFromBottom
   // Keep decisions reachable at the live tail, but don't repeat its progress row.
-  const showRunTray = showLatest || pendingEntries.length > 0
+  // Expanding a plan at the tail moves the end, not the reader. Keep the
+  // floating return button available without resizing the pane under the pointer.
+  const showRunTray = (showLatest && !planPeek) || pendingEntries.length > 0
   // Keep the current scrollTop as the tray closes. New text fills the freed
   // space first; a shorter reply can never leave more than one tray of space.
   const preserveFollowupPosition = (trayHeight: number): void => {
@@ -1214,10 +1225,11 @@ export function Conversation({
     setSelection({ all: false, ids: new Set() })
     setSelectionNotice(null)
     scrollIntent.reset()
+    setPlanPeek(null)
     const nextFollow = conversationPositions.get(positionKey)?.follow ?? true
     followRef.current = nextFollow
     setFollowing(nextFollow)
-  }, [positionKey, scrollIntent.reset])
+  }, [positionKey, scrollIntent.reset, setPlanPeek])
   useLayoutEffect(() => () => {
     const element = scrollRef.current
     if (!element) return
@@ -1265,11 +1277,31 @@ export function Conversation({
     let frame: number | null = null
     const update = (): void => {
       frame = null
-      if (!followBottom()) measureScrollPosition()
+      if (followBottom()) return
+      const away = measureScrollPosition()
+      // A close may take several frames. Never jump past a new reply or
+      // override an explicit scroll just because the details lost `open`.
+      const peek = planPeekRef.current
+      const peekClosed = peek ? (
+        !peek.isConnected ||
+        Boolean(peek.closest('details:not([open])')) ||
+        (!(peek instanceof HTMLDetailsElement) && peek.getAttribute('aria-expanded') !== 'true')
+      ) : false
+      if (peek && peekClosed) {
+        if (away === false) {
+          resumeFollowing()
+          syncVerticalScrollRange(element)
+        } else if (!peek.isConnected) {
+          setPlanPeek(null)
+        }
+      }
     }
-    // Disclosure animations and window resizes can change overflow without a
-    // scroll event. Coalesce their measurements without resuming paused reading.
+    // Update only the visible thumb before paint. Coalesce follow decisions
+    // separately: a growing disclosure need not emit a native scroll event.
     const observer = new ResizeObserver(() => {
+      if (!followRef.current || sessionConversationAwayFromBottom(element) === false) {
+        syncVerticalScrollRange(element)
+      }
       if (frame === null) frame = window.requestAnimationFrame(update)
     })
     observer.observe(element)
@@ -1278,13 +1310,12 @@ export function Conversation({
       observer.disconnect()
       if (frame !== null) window.cancelAnimationFrame(frame)
     }
-  }, [active, measureScrollPosition, followBottom])
+  }, [active, measureScrollPosition, followBottom, resumeFollowing, setPlanPeek])
   const latest = (): void => {
     scrollIntent.reset()
     latestRequest.current = true
     setLatestPending(true)
-    followRef.current = true
-    setFollowing(true)
+    resumeFollowing()
     // Resume following the live tail without traversing intermediate gaps.
     followBottom()
     setBottomRequest(value => value + 1)
@@ -1458,6 +1489,21 @@ export function Conversation({
     if (!(target instanceof Element) || !scrollRef.current?.contains(target)) return
     const control = target.closest('button, summary, [role="button"]')
     if (!control || control.matches(':disabled')) return
+    if (control.matches('.work-plan__row > details > summary, .work-plan__record-summary')) {
+      const details = control.parentElement
+      if (followRef.current && details instanceof HTMLDetailsElement && !details.open) {
+        scrollIntent.reset()
+        pauseFollowing(details)
+      }
+      return
+    }
+    if (control instanceof HTMLElement && control.matches('.work-plan__group > button, .work-plan__records-more')) {
+      if (followRef.current && control.getAttribute('aria-expanded') === 'false') {
+        scrollIntent.reset()
+        pauseFollowing(control)
+      }
+      return
+    }
     const opening = control.getAttribute('aria-expanded') === 'false' && control.matches('.work-inline-activity button, .work-tool-activity button, .work-tool-activity summary, .work-tool-activity [role="button"], .work-message__process-toggle, .work-process-section__toggle, .logline, .message__collapse-toggle')
     const paging = control.matches('.work-inline-activity__pages button, button.subagent-card__header:not([aria-expanded]), .subagent-history__more, .subagent-history__toolbar button, .subagent-history__error button')
     if (opening || paging) pauseReading()
@@ -1670,7 +1716,7 @@ export function Conversation({
           </div>
         </div>
       </MotionPresence>
-      {controller.recoveryNotice && controller.recoveryNotice !== SYNCING_MESSAGES && controller.recoveryNotice !== RECONNECTING_MESSAGES ? (
+      {controller.recoveryNotice && controller.recoveryNotice !== getSyncingMessages() && controller.recoveryNotice !== getReconnectingMessages() ? (
         <div className="chat__notice chat__notice--info" role="status" aria-live="polite">
           <span>{controller.recoveryNotice}</span>
           <button type="button" className="chat__toolbar-btn" onClick={controller.dismissRecoveryNotice}>{t('conversation.core.view.gotIt')}</button>
@@ -1680,11 +1726,11 @@ export function Conversation({
         <div className="work-conversation__top-overlay">
           {switching ? <div className="work-conversation__switching" role="status" aria-live="polite">{t('conversation.core.view.openingSession')}</div>
             : controller.reconciling ? <div className="work-conversation__switching" role="status" aria-live="polite">{t('conversation.core.view.syncingLatest')}</div>
-            : controller.ready && controller.recoveryNotice === SYNCING_MESSAGES ? <DelayedMessageSync key={`${controller.draftSource}:${task.id}`} />
+            : controller.ready && controller.recoveryNotice === getSyncingMessages() ? <DelayedMessageSync key={`${controller.draftSource}:${task.id}`} />
             : null}
           <SessionConnectionNotice key={`connection:${controller.draftSource}:${task.id}`} ready={controller.ready} sessionId={task.id}
             source={getEngineSource()} connection={controller.historyRecovery}
-            reconnecting={controller.recoveryNotice === RECONNECTING_MESSAGES}
+            reconnecting={controller.recoveryNotice === getReconnectingMessages()}
             active={controller.streaming || ['running', 'waiting'].includes(task.status)}
             error={controller.historyError} onRetry={controller.retryHistory} onForceUnlock={controller.forceUnlockSession} />
         </div>
@@ -2537,7 +2583,7 @@ const SessionMessage = memo(function SessionMessage({
       todos={todos}
       onLoadProcess={onLoadProcess}
       deliveryResult={deliveryResult}
-      usage={usage ? <TurnUsage {...usage} compact={taskModeEnabled && !todos?.length} /> : null}
+      usage={usage ? <TurnUsage {...usage} /> : null}
       footer={footer}
       showProcessing={showProcessing}
       replyActions={offerRegenerate && onReplyAction ? (

@@ -2791,6 +2791,11 @@
   accent-color: var(--accent);
 }
 
+.md-task > input + p {
+  display: inline;
+  margin: 0;
+}
+
 .md blockquote {
   margin: 0.6em 0;
   padding: 2px 12px;

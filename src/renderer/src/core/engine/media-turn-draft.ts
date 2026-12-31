@@ -9,6 +9,7 @@ import { composerMediaSelectionOf, resolveExplicitMediaDelegate, type ComposerMe
 import { resolveCatalogModel } from './model-selection'
 import type { EngineModel } from './models'
 import { t } from '../i18n'
+import { localizeSharedMessage } from '../errors/localized-error'
 
 interface DraftSlot {
   connectionId: string
@@ -185,12 +186,12 @@ export function selectedMediaTurnModels(
 export function mediaTurnDraftIssue(draft: MediaTurnDraft | undefined, models: MediaTurnModels, directMedia = false): string {
   const direct = directMedia ? Object.entries(models).find(([, model]) => directMediaSlotOf(model)) as [MediaTurnSlot, EngineModel] | undefined : undefined
   if (draft?.image && !models.image && !directMedia) return t('conversation.imageDelegation.directParams')
-  if (draft && MEDIA_TURN_SLOTS.some(slot => draft[slot] && draft[slot].connectionId !== models[slot]?.id)) return MEDIA_TURN_CONNECTION_CHANGED
+  if (draft && MEDIA_TURN_SLOTS.some(slot => draft[slot] && draft[slot].connectionId !== models[slot]?.id)) return localizeSharedMessage(MEDIA_TURN_CONNECTION_CHANGED)
   try {
     if (direct) {
       const model = direct[1]
       const slot = directMediaSlotOf(model)
-      if (!slot || model.isEnabled === false) return MEDIA_TURN_CONNECTION_CHANGED
+      if (!slot || model.isEnabled === false) return localizeSharedMessage(MEDIA_TURN_CONNECTION_CHANGED)
       const request = directMediaFromDraft(draft, {
         version: 1, slot, connectionId: model.id, operation: DIRECT_MEDIA_OPERATIONS[slot], params: {}
       })
@@ -202,5 +203,5 @@ export function mediaTurnDraftIssue(draft: MediaTurnDraft | undefined, models: M
       readDirectMedia(request, { model: model.id, mediaConfig })
     } else mediaTurnOverridesFromDraft(draft)
     return ''
-  } catch (error) { return error instanceof Error ? error.message : MEDIA_TURN_INVALID }
+  } catch (error) { return localizeSharedMessage(error instanceof Error ? error.message : MEDIA_TURN_INVALID) }
 }

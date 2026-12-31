@@ -8,6 +8,7 @@
  */
 import { app, clipboard, dialog, ipcMain, nativeImage, session, shell, webContents, BrowserWindow, type IpcMainInvokeEvent, type WebContents } from 'electron'
 import { IPC, MAX_CLIPBOARD_IMAGE_BYTES } from '../shared/ipc'
+import { tMain } from './i18n'
 import { readWindowVisibility } from './window-visibility'
 import { updateTaskbarCompletionBadge } from './window-taskbar'
 import {
@@ -130,9 +131,9 @@ const streamSenderDestroyHandlers = new Map<number, { sender: WebContents; liste
 let streamGeneration = 0
 const engineStreamKey = (senderId: number, streamId: string): string => JSON.stringify([senderId, streamId])
 const resultThumbnailRequests = new ResultThumbnailRequests()
-const attachmentRequests = new ResultThumbnailRequests('附件')
-const cancelableEngineRequests = new ResultThumbnailRequests('请求')
-const workspaceThumbnailRequests = new ResultThumbnailRequests('工作区缩略图')
+const attachmentRequests = new ResultThumbnailRequests(tMain('ipc.label.attachment'))
+const cancelableEngineRequests = new ResultThumbnailRequests(tMain('ipc.label.request'))
+const workspaceThumbnailRequests = new ResultThumbnailRequests(tMain('ipc.label.workspaceThumb'))
 let runtimeImportBusy = false
 let runtimeActivationBusy = false
 observeRuntimeChanges(() => runtimeImportBusy || runtimeActivationBusy)
@@ -166,7 +167,7 @@ function ensureStreamSenderDestroyHandler(sender: WebContents): void {
 
 function ensureNotActivatingRuntime(): void {
   assertUpdateAdmission()
-  if (runtimeActivationBusy || runtimeImportBusy) throw new Error('正在处理本地引擎，请稍后再试')
+  if (runtimeActivationBusy || runtimeImportBusy) throw new Error(tMain('ipc.err.localRuntimeBusy'))
 }
 
 function broadcast(channel: string, payload: unknown): void {
@@ -191,9 +192,9 @@ export function registerIpcHandlers(quitApplication: () => void): void {
   registerSessionNextTurnQueue()
   onGraphicsChanged(snapshot => broadcast(IPC.event.graphicsChanged, snapshot))
   onLocaleChanged(snapshot => broadcast(IPC.event.localeChanged, snapshot))
-  handleTrusted(IPC.invoke.graphicsGetSnapshot, '读取图形状态', () => getGraphicsSnapshot())
-  handleTrusted(IPC.invoke.graphicsResetRecovery, '重置图形恢复状态', () => resetGraphicsRecovery())
-  handleTrusted(IPC.invoke.localeGetSnapshot, '读取界面语言状态', () => getLocaleSnapshot())
+  handleTrusted(IPC.invoke.graphicsGetSnapshot, tMain('ipc.op.graphicsGetSnapshot'), () => getGraphicsSnapshot())
+  handleTrusted(IPC.invoke.graphicsResetRecovery, tMain('ipc.op.graphicsResetRecovery'), () => resetGraphicsRecovery())
+  handleTrusted(IPC.invoke.localeGetSnapshot, tMain('ipc.op.localeGetSnapshot'), () => getLocaleSnapshot())
   const readHttpCacheSize = async (): Promise<number> => {
     try {
       const bytes = await session.defaultSession.getCacheSize()
@@ -202,7 +203,7 @@ export function registerIpcHandlers(quitApplication: () => void): void {
       return 0
     }
   }
-  handleTrusted(IPC.invoke.cacheGetStats, '读取缓存统计', async () => {
+  handleTrusted(IPC.invoke.cacheGetStats, tMain('ipc.op.cacheGetStats'), async () => {
     const [thumb, httpCacheBytes] = await Promise.all([getLocalThumbnailCacheStats(), readHttpCacheSize()])
     return {
       thumbnailFiles: thumb.files,
@@ -210,9 +211,9 @@ export function registerIpcHandlers(quitApplication: () => void): void {
       httpCacheBytes
     }
   })
-  handleTrusted(IPC.invoke.cacheClear, '清理缓存', async (_event, scope?: unknown) => {
+  handleTrusted(IPC.invoke.cacheClear, tMain('ipc.op.cacheClear'), async (_event, scope?: unknown) => {
     if (scope !== undefined && scope !== 'all' && scope !== 'thumbnails' && scope !== 'http') {
-      throw new Error('无效的缓存清理范围')
+      throw new Error(tMain('ipc.err.invalidCacheScope'))
     }
     const clearThumbnails = scope === undefined || scope === 'all' || scope === 'thumbnails'
     const clearHttp = scope === undefined || scope === 'all' || scope === 'http'
@@ -244,7 +245,7 @@ export function registerIpcHandlers(quitApplication: () => void): void {
         remoteTerminalService.disposeForIdentityChange(), disconnectBrowserClients()
       ])
       const failures = [...terminalFailures, ...browserFailures]
-      return failures.length ? '旧账号资源清理未完成：' + failures.join('；') + '。连接恢复后可重试清理。' : null
+      return failures.length ? tMain('ipc.err.oldAccountCleanupIncomplete', { details: failures.join('; ') }) : null
     },
     transportChanged: async (trusted) => {
       cancelPendingEngineConnection()
@@ -273,7 +274,7 @@ export function registerIpcHandlers(quitApplication: () => void): void {
   ipcMain.handle(IPC.invoke.accountAction, async (event, action: unknown, ...args: unknown[]) => {
     // Expected account failures are data, so Electron does not log a stack or
     // prepend its IPC implementation details to the user's error message.
-    assertTrustedRenderer(event, '账号操作')
+    assertTrustedRenderer(event, tMain('ipc.op.accountAction'))
     const invoke = (): unknown => {
     switch (action) {
       case 'getState': return accountService.getState()
@@ -308,11 +309,11 @@ export function registerIpcHandlers(quitApplication: () => void): void {
       case 'externalLogin': return accountService.externalLogin(args[0] as string, args[1] as 'login' | 'link' | 'reauth', args[2] as string | undefined, args[3])
       case 'cancelExternalLogin': return accountService.cancelExternalLogin()
       case 'unlink': return accountService.unlink(args[0] as string)
-      default: throw new Error('未知账号操作。')
+      default: throw new Error(tMain('ipc.err.unknownAccountAction'))
     }
     }
     try { return { ok: true, value: await invoke() } }
-    catch (error) { return { ok: false, message: error instanceof Error ? error.message : '账号操作失败，请重试。' } }
+    catch (error) { return { ok: false, message: error instanceof Error ? error.message : tMain('ipc.err.accountActionFailed') } }
   })
   // ── 引擎状态广播 ──
   const logBatches = createEngineLogBatcher((batch) => broadcast(IPC.event.engineLogs, batch))
@@ -340,15 +341,15 @@ export function registerIpcHandlers(quitApplication: () => void): void {
         const status = payload.status
         const kind = status === 'waiting' ? 'approval' : 'completed'
         const title = status === 'waiting'
-          ? '自动化等待你的确认'
+          ? tMain('automation.notify.waitingTitle')
           : status === 'failed' || status === 'interrupted'
-            ? '自动化执行失败'
-            : '自动化已完成'
+            ? tMain('automation.notify.failedTitle')
+            : tMain('automation.notify.completedTitle')
         const body = status === 'waiting'
-          ? `「${payload.jobName}」需要你的审批或回复`
+          ? tMain('automation.notify.waitingBody', { name: payload.jobName })
           : status === 'failed' || status === 'interrupted'
-            ? `「${payload.jobName}」运行失败，点击查看详情`
-            : `「${payload.jobName}」已完成运行`
+            ? tMain('automation.notify.failedBody', { name: payload.jobName })
+            : tMain('automation.notify.completedBody', { name: payload.jobName })
         showDesktopNotification(win, {
           kind,
           sessionId: payload.sessionId,
@@ -426,22 +427,22 @@ export function registerIpcHandlers(quitApplication: () => void): void {
   })
   // ── 生命周期 ──
   ipcMain.handle(IPC.invoke.engineOpenAdmin, async (event) => {
-    assertTrustedRenderer(event, '打开引擎管理后台')
+    assertTrustedRenderer(event, tMain('ipc.op.openAdmin'))
     const parent = BrowserWindow.fromWebContents(event.sender)
-    if (!parent) return { ok: false, message: '当前窗口已关闭。' }
+    if (!parent) return { ok: false, message: tMain('ipc.err.windowClosed') }
     try { await openEngineAdmin(parent); return { ok: true } }
-    catch (err) { return { ok: false, message: err instanceof Error ? err.message : '打开管理后台失败。' } }
+    catch (err) { return { ok: false, message: err instanceof Error ? err.message : tMain('ipc.err.openAdminFailed') } }
   })
   ipcMain.handle(IPC.invoke.engineGetSnapshot, (event) => {
-    assertTrustedRenderer(event, '引擎状态读取')
+    assertTrustedRenderer(event, tMain('ipc.op.engineGetSnapshot'))
     return engineHost.getSnapshot()
   })
   ipcMain.handle(IPC.invoke.engineGetLogHistory, (event): readonly EngineLogEntry[] => {
-    assertTrustedRenderer(event, '引擎日志历史读取')
+    assertTrustedRenderer(event, tMain('ipc.op.engineGetLogs'))
     return getEngineLogHistory()
   })
   ipcMain.handle(IPC.invoke.engineDiagnostics, async (event, input: unknown): Promise<EngineDiagnostics> => {
-    assertTrustedRenderer(event, '引擎诊断')
+    assertTrustedRenderer(event, tMain('ipc.op.engineDiagnose'))
     const snapshot = engineHost.getSnapshot()
     const identityOf = (value: EngineSnapshot): string => JSON.stringify([
       value.mode, value.baseUrl, value.instanceId ?? null, value.accountId ?? null, value.pid, value.dataDir ?? null
@@ -453,32 +454,32 @@ export function registerIpcHandlers(quitApplication: () => void): void {
     const [resources, storage] = await Promise.all([
       getEngineResourceSnapshot(snapshot, refreshResources), getEngineStorageSnapshot(snapshot, refreshStorage)
     ])
-    if (identity !== identityOf(engineHost.getSnapshot())) throw new Error('引擎连接已变化，正在重新读取资源指标。')
+    if (identity !== identityOf(engineHost.getSnapshot())) throw new Error(tMain('ipc.err.metricsConnectionChanged'))
     return { identity, resources, storage, health: { ...engineHost.getHealthDiagnostics(), activeStreams: activeStreams.size } }
   })
 
   ipcMain.handle(IPC.invoke.engineApplyConnection, async (event, input: EngineConnectionInput) => {
-    assertTrustedRenderer(event, '应用引擎连接')
+    assertTrustedRenderer(event, tMain('ipc.op.engineApply'))
     try {
       ensureNotActivatingRuntime()
       return { ok: true, snapshot: await applyEngineConnection(input) }
     } catch (error) {
-      return { ok: false, message: error instanceof Error ? error.message : '连接失败，请重试。' }
+      return { ok: false, message: error instanceof Error ? error.message : tMain('ipc.err.connectFailed') }
     }
   })
 
   ipcMain.handle(IPC.invoke.engineConnectMeshPeer, async (event, input: MeshEngineConnectInput) => {
-    assertTrustedRenderer(event, '切换为主机引擎')
+    assertTrustedRenderer(event, tMain('ipc.op.engineAdoptHost'))
     try {
       ensureNotActivatingRuntime()
       return { ok: true, snapshot: await connectMeshPeerEngine(input) }
     } catch (error) {
-      return { ok: false, message: error instanceof Error ? error.message : '无法接管目标主机引擎，请确认对方在线且已授权。' }
+      return { ok: false, message: error instanceof Error ? error.message : tMain('ipc.err.adoptHostFailed') }
     }
   })
 
   ipcMain.handle(IPC.invoke.engineStart, async (event) => {
-    assertTrustedRenderer(event, '引擎启动')
+    assertTrustedRenderer(event, tMain('ipc.op.engineStart'))
     ensureNotActivatingRuntime()
     assertEngineConnectionAvailable()
     const settings = getSettings()
@@ -486,13 +487,13 @@ export function registerIpcHandlers(quitApplication: () => void): void {
   })
 
   ipcMain.handle(IPC.invoke.engineStop, (event) => {
-    assertTrustedRenderer(event, '引擎停止')
+    assertTrustedRenderer(event, tMain('ipc.op.engineStop'))
     ensureNotActivatingRuntime()
     return stopEngineConnection()
   })
 
   ipcMain.handle(IPC.invoke.engineRestart, async (event) => {
-    assertTrustedRenderer(event, '引擎重启')
+    assertTrustedRenderer(event, tMain('ipc.op.engineRestart'))
     ensureNotActivatingRuntime()
     assertEngineConnectionAvailable()
     const settings = getSettings()
@@ -506,7 +507,7 @@ export function registerIpcHandlers(quitApplication: () => void): void {
   })
 
   ipcMain.handle(IPC.invoke.engineGetLocalRuntimes, (event): EngineRuntimeCatalog => {
-    assertTrustedRenderer(event, '本地引擎读取')
+    assertTrustedRenderer(event, tMain('ipc.op.runtimeList'))
     return {
       canImport: canImportLocalRuntime(),
       activeId: getActiveRuntimeId(app.getPath('userData')),
@@ -517,19 +518,19 @@ export function registerIpcHandlers(quitApplication: () => void): void {
   // Only the native picker can supply import paths; the renderer cannot invoke
   // archive extraction against arbitrary filesystem locations through this IPC.
   ipcMain.handle(IPC.invoke.engineImportLocalRuntime, async (event) => {
-    assertTrustedRenderer(event, '本地引擎导入')
+    assertTrustedRenderer(event, tMain('ipc.op.runtimeImport'))
     assertUpdateAdmission()
     assertEngineConnectionAvailable()
-    if (runtimeImportBusy || runtimeActivationBusy) throw new Error('正在处理本地引擎，请稍后再试')
-    if (!canImportLocalRuntime()) throw new Error('此客户端无法导入本机引擎包，请使用完整的 Windows x64 客户端，或连接其他引擎。')
+    if (runtimeImportBusy || runtimeActivationBusy) throw new Error(tMain('ipc.err.localRuntimeBusy'))
+    if (!canImportLocalRuntime()) throw new Error(tMain('ipc.err.runtimeImportUnsupported'))
     // Import only installs a version. It must be possible to repair a missing local
     // runtime while an external connection remains active.
     runtimeImportBusy = true
     try {
       const options: Electron.OpenDialogOptions = {
-        title: '导入本地引擎包',
-        buttonLabel: '导入引擎',
-        filters: [{ name: '引擎包', extensions: ['tgz'] }],
+        title: tMain('dialog.importRuntime.title'),
+        buttonLabel: tMain('dialog.importRuntime.button'),
+        filters: [{ name: tMain('dialog.importRuntime.filter'), extensions: ['tgz'] }],
         properties: ['openFile']
       }
       const parent = BrowserWindow.fromWebContents(event.sender)
@@ -545,17 +546,17 @@ export function registerIpcHandlers(quitApplication: () => void): void {
   })
 
   ipcMain.handle(IPC.invoke.engineActivateLocalRuntime, async (event, id: unknown) => {
-    assertTrustedRenderer(event, '本地引擎切换')
+    assertTrustedRenderer(event, tMain('ipc.op.runtimeSwitch'))
     assertUpdateAdmission()
     assertEngineConnectionAvailable()
-    if (runtimeImportBusy || runtimeActivationBusy) throw new Error('正在处理本地引擎，请稍后再试')
-    if (id !== null && typeof id !== 'string') throw new Error('无效的本地引擎标识')
+    if (runtimeImportBusy || runtimeActivationBusy) throw new Error(tMain('ipc.err.localRuntimeBusy'))
+    if (id !== null && typeof id !== 'string') throw new Error(tMain('ipc.err.invalidRuntimeId'))
     const settings = getSettings()
     const userData = app.getPath('userData')
     const previousId = getActiveRuntimeId(userData)
     const previous = engineHost.getSnapshot()
     if (previous.phase === 'starting' || previous.phase === 'stopping' || previous.phase === 'installing') {
-      throw new Error('引擎正在启动或停止，请等待完成后再切换')
+      throw new Error(tMain('ipc.err.engineBusySwitching'))
     }
     const restartRunningLocal = settings.engineMode === 'embedded' && previous.mode === 'embedded' && previous.phase === 'ready' && !previous.adopted
     let pointerChanged = false
@@ -576,7 +577,7 @@ export function registerIpcHandlers(quitApplication: () => void): void {
       stopped = true
       await engineHost.stop()
       const next = await engineHost.start('embedded')
-      if (next.phase !== 'ready') throw new Error(next.error || '新引擎未能启动')
+      if (next.phase !== 'ready') throw new Error(next.error || tMain('ipc.err.newEngineStartFailed'))
       return next
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
@@ -587,7 +588,7 @@ export function registerIpcHandlers(quitApplication: () => void): void {
           setActiveRuntimeId(userData, previousId)
           pointerRestored = true
         } catch (rollbackError) {
-          recoveryErrors.push(`恢复原引擎选择失败：${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)}`)
+          recoveryErrors.push(tMain('ipc.err.restoreRuntimeSelection', { message: rollbackError instanceof Error ? rollbackError.message : String(rollbackError) }))
         }
       }
       if (stopped) {
@@ -595,32 +596,32 @@ export function registerIpcHandlers(quitApplication: () => void): void {
           await engineHost.stop()
           if (restartRunningLocal && pointerRestored) {
             const restored = await engineHost.start(settings.engineMode, settings.remoteBaseUrl, settings.remoteWorkspaceRoot)
-            if (restored.phase !== 'ready') recoveryErrors.push(`原引擎重新启动失败：${restored.error || '引擎未就绪'}`)
+            if (restored.phase !== 'ready') recoveryErrors.push(tMain('ipc.err.restoreEngineRestart', { message: restored.error || tMain('ipc.err.restoreEngineNotReady') }))
           }
         } catch (rollbackError) {
-          recoveryErrors.push(`恢复原引擎运行状态失败：${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)}`)
+          recoveryErrors.push(tMain('ipc.err.restoreEngineState', { message: rollbackError instanceof Error ? rollbackError.message : String(rollbackError) }))
         }
       }
-      if (recoveryErrors.length) throw new Error(`切换引擎失败：${message}；${recoveryErrors.join('；')}`)
-      throw new Error(`切换引擎失败，${stopped ? '已恢复原引擎选择' : '当前引擎未被停止'}：${message}`)
+      if (recoveryErrors.length) throw new Error(tMain('ipc.err.switchEngineWithRecovery', { message, recovery: recoveryErrors.join('; ') }))
+      throw new Error(tMain('ipc.err.switchEngineFailed', { state: stopped ? tMain('ipc.err.switchEngineStateRestored') : tMain('ipc.err.switchEngineStateRunning'), message }))
     } finally {
       runtimeActivationBusy = false
     }
   })
 
   ipcMain.handle(IPC.invoke.engineDeleteLocalRuntime, (event, id: unknown): void => {
-    assertTrustedRenderer(event, '本地引擎删除')
+    assertTrustedRenderer(event, tMain('ipc.op.runtimeDelete'))
     assertEngineConnectionAvailable()
-    if (runtimeImportBusy || runtimeActivationBusy) throw new Error('正在处理本地引擎，请稍后再试')
-    if (typeof id !== 'string') throw new Error('无效的本地引擎标识')
+    if (runtimeImportBusy || runtimeActivationBusy) throw new Error(tMain('ipc.err.localRuntimeBusy'))
+    if (typeof id !== 'string') throw new Error(tMain('ipc.err.invalidRuntimeId'))
     const userData = app.getPath('userData')
-    if (getActiveRuntimeId(userData) === id) throw new Error('当前使用的本地引擎不能删除，请先切换到默认引擎')
+    if (getActiveRuntimeId(userData) === id) throw new Error(tMain('ipc.err.cannotDeleteActiveRuntime'))
     removeLocalRuntime(userData, id)
   })
 
   // ── 业务请求 ──
   ipcMain.handle(IPC.invoke.engineRequest, (event, input: EngineRequestInput) => {
-    assertTrustedRenderer(event, '引擎请求')
+    assertTrustedRenderer(event, tMain('ipc.op.engineRequest'))
     const snapshot = engineHost.getSnapshot()
     const boundInput = input.expectedEngine ? input : { ...input, expectedEngine: engineIdentityOf(snapshot) }
     const requestId = typeof input.requestId === 'string' && input.requestId.trim() ? input.requestId : null
@@ -631,11 +632,11 @@ export function registerIpcHandlers(quitApplication: () => void): void {
       .finally(() => cancelableEngineRequests.release(requestId, senderId, signal))
   })
   ipcMain.handle(IPC.invoke.engineAbortRequest, (event, requestId: unknown) => (
-    assertTrustedRenderer(event, '引擎请求取消'),
+    assertTrustedRenderer(event, tMain('ipc.op.engineRequestCancel')),
     cancelableEngineRequests.cancel(requestId, event.sender.id)
   ))
   ipcMain.handle(IPC.invoke.engineUpload, (event, input) => {
-    assertTrustedRenderer(event, '引擎上传')
+    assertTrustedRenderer(event, tMain('ipc.op.engineUpload'))
     const snapshot = engineHost.getSnapshot()
     const senderId = event.sender.id
     const signal = attachmentRequests.register(input.requestId, event.sender)
@@ -643,22 +644,22 @@ export function registerIpcHandlers(quitApplication: () => void): void {
       .finally(() => attachmentRequests.release(input.requestId, senderId, signal))
   })
   ipcMain.handle(IPC.invoke.engineUploadAttachment, (event, input) => {
-    assertTrustedRenderer(event, '附件上传')
+    assertTrustedRenderer(event, tMain('ipc.op.attachmentUpload'))
     return uploadRemoteAttachment(input, event.sender.id)
   })
   ipcMain.handle(IPC.invoke.engineReadWorkspaceAttachment, async (event, input) => {
-    assertTrustedRenderer(event, '资料读取')
+    assertTrustedRenderer(event, tMain('ipc.op.materialRead'))
     const controller = new AbortController()
-    const closed = (): void => controller.abort(new Error('读取资料的窗口已关闭'))
+    const closed = (): void => controller.abort(new Error(tMain('ipc.err.materialWindowClosed')))
     event.sender.once('destroyed', closed)
     try { return await readWorkspaceAttachment(input, controller.signal) }
     finally { event.sender.removeListener('destroyed', closed) }
   })
   ipcMain.handle(IPC.invoke.engineReadWorkspaceImageThumbnail, async (event, input: EngineWorkspaceImageThumbnailInput) => {
-    assertTrustedRenderer(event, '图片缩略图读取')
+    assertTrustedRenderer(event, tMain('ipc.op.thumbnailRead'))
     const signal = workspaceThumbnailRequests.register(input?.requestId, event.sender)
     const controller = new AbortController()
-    const closed = (): void => controller.abort(new Error('读取缩略图的窗口已关闭'))
+    const closed = (): void => controller.abort(new Error(tMain('ipc.err.thumbnailWindowClosed')))
     if (!signal) event.sender.once('destroyed', closed)
     try { return await readWorkspaceImageThumbnail(input, signal ?? controller.signal) }
     catch (error) {
@@ -671,22 +672,22 @@ export function registerIpcHandlers(quitApplication: () => void): void {
     }
   })
   ipcMain.handle(IPC.invoke.engineCancelWorkspaceImageThumbnail, (event, requestId: unknown) =>
-    (assertTrustedRenderer(event, '工作区缩略图取消'), { cancelled: workspaceThumbnailRequests.cancel(requestId, event.sender.id) })
+    (assertTrustedRenderer(event, tMain('ipc.op.workspaceThumbnailCancel')), { cancelled: workspaceThumbnailRequests.cancel(requestId, event.sender.id) })
   )
   ipcMain.handle(IPC.invoke.engineReadResultImage, async (event, input) => {
-    assertTrustedRenderer(event, '成果图片读取')
+    assertTrustedRenderer(event, tMain('ipc.op.resultImageRead'))
     const controller = new AbortController()
-    const closed = (): void => controller.abort(new Error('读取图片的窗口已关闭'))
+    const closed = (): void => controller.abort(new Error(tMain('ipc.err.imageWindowClosed')))
     event.sender.once('destroyed', closed)
     try { return await readResultImage(input, controller.signal) }
     finally { event.sender.removeListener('destroyed', closed) }
   })
   ipcMain.handle(IPC.invoke.engineReadResultImageThumbnail, async (event, input) => {
-    assertTrustedRenderer(event, '成果缩略图读取')
+    assertTrustedRenderer(event, tMain('ipc.op.resultThumbnailRead'))
     const requestId = input?.requestId as unknown
     const signal = resultThumbnailRequests.register(requestId, event.sender)
     const controller = new AbortController()
-    const closed = (): void => controller.abort(new Error('读取缩略图的窗口已关闭'))
+    const closed = (): void => controller.abort(new Error(tMain('ipc.err.thumbnailWindowClosed')))
     if (!signal) event.sender.once('destroyed', closed)
     try {
       return await readResultImageThumbnail(input, signal ?? controller.signal)
@@ -701,50 +702,50 @@ export function registerIpcHandlers(quitApplication: () => void): void {
     }
   })
   ipcMain.handle(IPC.invoke.engineCancelResultImageThumbnail, (event, requestId: unknown) =>
-    (assertTrustedRenderer(event, '成果缩略图取消'), { cancelled: resultThumbnailRequests.cancel(requestId, event.sender.id) })
+    (assertTrustedRenderer(event, tMain('ipc.op.resultThumbnailCancel')), { cancelled: resultThumbnailRequests.cancel(requestId, event.sender.id) })
   )
   ipcMain.handle(IPC.invoke.engineSaveWorkspaceFile, (event, input) => {
-    const owner = assertTrustedRenderer(event, '成果下载')
+    const owner = assertTrustedRenderer(event, tMain('ipc.op.resultDownload'))
     return saveWorkspaceFile(input, owner)
   })
   ipcMain.handle(IPC.invoke.sessionExportEstimate, (event, input) => {
-    assertTrustedRenderer(event, '会话导出预估')
+    assertTrustedRenderer(event, tMain('ipc.op.sessionExportEstimate'))
     return estimateSessionExport(input)
   })
   ipcMain.handle(IPC.invoke.sessionExportBundle, (event, input) => {
-    const owner = assertTrustedRenderer(event, '导出会话包')
+    const owner = assertTrustedRenderer(event, tMain('ipc.op.sessionExport'))
     return exportSessionBundle(input, owner)
   })
   ipcMain.handle(IPC.invoke.sessionPickImportBundle, (event) => {
-    const owner = assertTrustedRenderer(event, '选择会话包')
+    const owner = assertTrustedRenderer(event, tMain('ipc.op.sessionPick'))
     return pickSessionImportBundle(owner)
   })
   ipcMain.handle(IPC.invoke.sessionAuthorizeDroppedBundle, (event, filePath: unknown) => {
-    const owner = assertTrustedRenderer(event, '拖入会话包')
+    const owner = assertTrustedRenderer(event, tMain('ipc.op.sessionDrop'))
     return authorizeDroppedSessionBundle(filePath, owner)
   })
   ipcMain.handle(IPC.invoke.sessionInspectBundle, (event, input) => {
-    const owner = assertTrustedRenderer(event, '预检会话包')
+    const owner = assertTrustedRenderer(event, tMain('ipc.op.sessionInspect'))
     return inspectSessionBundle(input, owner)
   })
   ipcMain.handle(IPC.invoke.sessionImportBundle, (event, input) => {
-    const owner = assertTrustedRenderer(event, '导入会话包')
+    const owner = assertTrustedRenderer(event, tMain('ipc.op.sessionImport'))
     return importSessionBundle(input, owner)
   })
   ipcMain.handle(IPC.invoke.sessionRollbackImport, (event, input) => {
-    assertTrustedRenderer(event, '撤回会话导入')
+    assertTrustedRenderer(event, tMain('ipc.op.sessionRollback'))
     return rollbackSessionImport(input)
   })
   ipcMain.handle(IPC.invoke.engineAuthorizeMediaAsset, (event, input) => {
-    const owner = assertTrustedRenderer(event, '媒体流式播放')
+    const owner = assertTrustedRenderer(event, tMain('ipc.op.mediaStream'))
     return authorizeMediaAsset(input, owner)
   })
   ipcMain.handle(IPC.invoke.engineSaveMediaAsset, (event, input) => {
-    const owner = assertTrustedRenderer(event, '媒体原件另存')
+    const owner = assertTrustedRenderer(event, tMain('ipc.op.mediaSave'))
     return saveMediaAsset(input, owner)
   })
   ipcMain.handle(IPC.invoke.mediaInstallFfmpeg, (event) => {
-    assertTrustedRenderer(event, '一键安装 FFmpeg')
+    assertTrustedRenderer(event, tMain('ipc.op.ffmpegInstall'))
     return installManagedFfmpeg((progress) => {
       if (!event.sender.isDestroyed()) {
         event.sender.send(IPC.event.mediaFfmpegInstallProgress, progress)
@@ -752,31 +753,31 @@ export function registerIpcHandlers(quitApplication: () => void): void {
     })
   })
   ipcMain.handle(IPC.invoke.mediaCancelFfmpegInstall, (event) => {
-    assertTrustedRenderer(event, '取消安装 FFmpeg')
+    assertTrustedRenderer(event, tMain('ipc.op.ffmpegCancel'))
     return { cancelled: cancelFfmpegInstall() }
   })
   ipcMain.handle(IPC.invoke.mediaPickFfmpegDirectory, (event) => {
-    const owner = assertTrustedRenderer(event, '选择 FFmpeg 目录')
+    const owner = assertTrustedRenderer(event, tMain('ipc.op.ffmpegPickDir'))
     return pickFfmpegDirectory(owner)
   })
   ipcMain.handle(IPC.invoke.mediaClearFfmpeg, (event) => {
-    assertTrustedRenderer(event, '移除托管 FFmpeg 配置')
+    assertTrustedRenderer(event, tMain('ipc.op.ffmpegClear'))
     return clearManagedFfmpeg()
   })
   ipcMain.handle(IPC.invoke.localToolchainsInspect, (event) => {
-    assertTrustedRenderer(event, '检测本机运行环境')
+    assertTrustedRenderer(event, tMain('ipc.op.toolchainsProbe'))
     return inspectLocalToolchains()
   })
   ipcMain.handle(IPC.invoke.engineCancelAttachmentUpload, (event, requestId: unknown) =>
-    (assertTrustedRenderer(event, '附件上传取消'), attachmentRequests.cancel(requestId, event.sender.id), cancelRemoteAttachmentUpload(requestId, event.sender.id))
+    (assertTrustedRenderer(event, tMain('ipc.op.attachmentUploadCancel')), attachmentRequests.cancel(requestId, event.sender.id), cancelRemoteAttachmentUpload(requestId, event.sender.id))
   )
 
   // ── 流式请求 ──
   ipcMain.handle(IPC.invoke.engineStreamStart, async (event, input: StreamStartInput) => {
-    assertTrustedRenderer(event, '引擎流式请求')
+    assertTrustedRenderer(event, tMain('ipc.op.engineStream'))
     if (typeof input.streamId !== 'string' || !input.streamId.trim() || input.streamId.length > 256)
-      throw new Error('无效的引擎流标识')
-    if (input.flowControl !== undefined && input.flowControl !== 'ack') throw new Error('无效的流量控制协议')
+      throw new Error(tMain('ipc.err.invalidStreamId'))
+    if (input.flowControl !== undefined && input.flowControl !== 'ack') throw new Error(tMain('ipc.err.invalidFlowControl'))
     const boundInput = input.expectedEngine ? input : { ...input, expectedEngine: engineIdentityOf(engineHost.getSnapshot()) }
     const catalogue = boundInput.method === 'GET' && normalizeEnginePath(boundInput.path).split('?')[0] === '/api/v1/plugins/runtime/changes'
     // A reloaded/crashed renderer may not release its app-lifetime subscription.
@@ -876,7 +877,7 @@ export function registerIpcHandlers(quitApplication: () => void): void {
                     owner.sender.send(IPC.event.streamEvent, {
                       streamId: owner.streamId,
                       type: 'error',
-                      message: `生成中断：${reason}`
+                      message: tMain('ipc.err.streamInterrupted', { reason })
                     })
                   }
                   finish()
@@ -925,7 +926,7 @@ export function registerIpcHandlers(quitApplication: () => void): void {
   })
 
   ipcMain.handle(IPC.invoke.engineStreamAck, (event, streamId: unknown, ackId: unknown) => {
-    assertTrustedRenderer(event, '引擎流式消费确认')
+    assertTrustedRenderer(event, tMain('ipc.op.engineStreamAck'))
     if (typeof streamId !== 'string' || typeof ackId !== 'string') return { ok: false }
     const owner = activeStreams.get(engineStreamKey(event.sender.id, streamId))
     if (!owner) return { ok: false }
@@ -934,7 +935,7 @@ export function registerIpcHandlers(quitApplication: () => void): void {
   })
 
   ipcMain.handle(IPC.invoke.engineStreamAbort, (event, streamId: string) => {
-    assertTrustedRenderer(event, '引擎流式请求取消')
+    assertTrustedRenderer(event, tMain('ipc.op.engineStreamAbort'))
     const key = engineStreamKey(event.sender.id, streamId)
     const owner = activeStreams.get(key)
     if (!owner) return { ok: false }
@@ -948,7 +949,7 @@ export function registerIpcHandlers(quitApplication: () => void): void {
   ipcMain.handle(
     IPC.invoke.subagentWatchStart,
     async (event, input: { sessionId?: unknown; selectedRunId?: unknown; intervalMs?: unknown }) => {
-      assertTrustedRenderer(event, '子代理后台轮询订阅')
+      assertTrustedRenderer(event, tMain('ipc.op.subagentPollSubscribe'))
       const sessionId = typeof input?.sessionId === 'string' ? input.sessionId.trim() : ''
       if (!sessionId || sessionId.length > 256) return { ok: false, delegated: false }
       const selectedRunId =
@@ -977,20 +978,20 @@ export function registerIpcHandlers(quitApplication: () => void): void {
   )
 
   ipcMain.handle(IPC.invoke.kvLoadAll, async (event) => {
-    assertTrustedRenderer(event, '异步持久化状态读取')
+    assertTrustedRenderer(event, tMain('ipc.op.asyncPersistStatus'))
     backgroundUtilitySupervisor.attachClient(event.sender)
     const entries = await backgroundUtilitySupervisor.loadAllKvEntries()
     return { ok: entries !== null, entries: entries ?? {} }
   })
 
   ipcMain.handle(IPC.invoke.kvFlush, async (event) => {
-    assertTrustedRenderer(event, '异步持久化刷盘')
+    assertTrustedRenderer(event, tMain('ipc.op.asyncPersistFlush'))
     const ok = await backgroundUtilitySupervisor.flushKvStore()
     return { ok }
   })
 
   ipcMain.handle(IPC.invoke.subagentWatchStop, (event, sessionId?: unknown) => {
-    assertTrustedRenderer(event, '取消子代理后台轮询订阅')
+    assertTrustedRenderer(event, tMain('ipc.op.subagentPollUnsubscribe'))
     const normalized = typeof sessionId === 'string' && sessionId.trim() ? sessionId.trim() : undefined
     backgroundUtilitySupervisor.stopSubagentWatch(event.sender.id, normalized)
     return { ok: true }
@@ -1000,40 +1001,40 @@ export function registerIpcHandlers(quitApplication: () => void): void {
   // 无边框窗口没有系统按钮，最小化/最大化/关闭必须由渲染层显式调用。
   // 统一校验发起方为主工作台窗口主帧，并直接使用校验返回的窗口实例。
   ipcMain.handle(IPC.invoke.windowMinimize, (event) => {
-    assertTrustedRenderer(event, '窗口最小化').minimize()
+    assertTrustedRenderer(event, tMain('ipc.op.winMinimize')).minimize()
   })
   ipcMain.handle(IPC.invoke.windowToggleMaximize, (event) => {
-    const win = assertTrustedRenderer(event, '窗口最大化切换')
+    const win = assertTrustedRenderer(event, tMain('ipc.op.winMaximizeToggle'))
     if (win.isMaximized()) win.unmaximize()
     else win.maximize()
   })
   ipcMain.handle(IPC.invoke.windowClose, (event) => {
-    assertTrustedRenderer(event, '窗口关闭').close()
+    assertTrustedRenderer(event, tMain('ipc.op.winClose')).close()
   })
   ipcMain.handle(IPC.invoke.windowIsMaximized, (event) =>
-    assertTrustedRenderer(event, '读取窗口最大化状态').isMaximized()
+    assertTrustedRenderer(event, tMain('ipc.op.winIsMaximized')).isMaximized()
   )
   ipcMain.handle(IPC.invoke.windowGetVisibility, event =>
-    readWindowVisibility(assertTrustedRenderer(event, '窗口可见性读取')))
+    readWindowVisibility(assertTrustedRenderer(event, tMain('ipc.op.winVisibility'))))
   ipcMain.handle(IPC.invoke.windowSetCompletionBadge, (event, value: unknown, appearance: unknown) => {
-    const owner = assertTrustedRenderer(event, '任务栏完成标记更新')
-    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) throw new Error('任务栏完成标记无效')
-    if (appearance !== 'dark' && appearance !== 'light') throw new Error('任务栏完成标记主题无效')
+    const owner = assertTrustedRenderer(event, tMain('ipc.op.taskbarBadge'))
+    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) throw new Error(tMain('ipc.err.invalidTaskbarBadge'))
+    if (appearance !== 'dark' && appearance !== 'light') throw new Error(tMain('ipc.err.invalidTaskbarTheme'))
     updateTaskbarCompletionBadge(owner, value, appearance)
   })
   ipcMain.handle(IPC.invoke.windowSetRunningTaskCount, (event, count: unknown) => {
-    const owner = assertTrustedRenderer(event, '运行中任务数同步')
-    if (typeof count !== 'number' || !Number.isFinite(count) || count < 0) throw new Error('运行中任务数无效')
+    const owner = assertTrustedRenderer(event, tMain('ipc.op.runningTasksSync'))
+    if (typeof count !== 'number' || !Number.isFinite(count) || count < 0) throw new Error(tMain('ipc.err.invalidRunningTasks'))
     setRunningTaskCountForOwner(owner.webContents.id, count)
   })
   ipcMain.handle(IPC.invoke.windowSetIgnoreMenuShortcuts, (event, ignore: unknown) => {
-    const owner = assertTrustedRenderer(event, '快捷键录制屏蔽切换')
-    if (typeof ignore !== 'boolean') throw new Error('快捷键屏蔽参数无效')
+    const owner = assertTrustedRenderer(event, tMain('ipc.op.shortcutIgnore'))
+    if (typeof ignore !== 'boolean') throw new Error(tMain('ipc.err.invalidShortcutIgnore'))
     owner.webContents.setIgnoreMenuShortcuts(ignore)
   })
   ipcMain.handle(IPC.invoke.windowNotifyTask, (event, rawInput: unknown) => {
-    const owner = assertTrustedRenderer(event, '桌面通知发送')
-    if (!rawInput || typeof rawInput !== 'object') throw new Error('桌面通知参数无效')
+    const owner = assertTrustedRenderer(event, tMain('ipc.op.desktopNotify'))
+    if (!rawInput || typeof rawInput !== 'object') throw new Error(tMain('ipc.err.invalidNotifyParams'))
     const input = rawInput as Record<string, unknown>
     const kind = input.kind
     const sessionId = input.sessionId
@@ -1046,7 +1047,7 @@ export function registerIpcHandlers(quitApplication: () => void): void {
       typeof title !== 'string' || typeof body !== 'string' ||
       (mode !== undefined && mode !== 'unfocused' && mode !== 'always' && mode !== 'off')
     ) {
-      throw new Error('桌面通知参数无效')
+      throw new Error(tMain('ipc.err.invalidNotifyParams'))
     }
     return showDesktopNotification(owner, {
       kind,
@@ -1058,69 +1059,69 @@ export function registerIpcHandlers(quitApplication: () => void): void {
     })
   })
   ipcMain.handle(IPC.invoke.windowStartFileDrag, (event, filePath: unknown) => {
-    const owner = assertTrustedRenderer(event, '原生文件拖出')
-    if (typeof filePath !== 'string' || !filePath || filePath.length > 4096) throw new Error('拖出文件路径无效')
+    const owner = assertTrustedRenderer(event, tMain('ipc.op.nativeDrag'))
+    if (typeof filePath !== 'string' || !filePath || filePath.length > 4096) throw new Error(tMain('ipc.err.invalidDragPath'))
     return startNativeFileDrag(owner.webContents, filePath)
   })
 
   ipcMain.handle(IPC.invoke.canvasBoardRead, (event, key: unknown, legacy: unknown) => {
-    assertTrustedRenderer(event, '画布读取')
-    if (typeof key !== 'string' || key.length > 256 || (legacy !== null && typeof legacy !== 'string')) throw new Error('画布标识无效')
+    assertTrustedRenderer(event, tMain('ipc.op.canvasRead'))
+    if (typeof key !== 'string' || key.length > 256 || (legacy !== null && typeof legacy !== 'string')) throw new Error(tMain('ipc.err.invalidCanvasKey'))
     return canvasBoardStore.read(key, legacy)
   })
   ipcMain.handle(IPC.invoke.canvasBoardWrite, (event, key: unknown, serialized: unknown) => {
-    assertTrustedRenderer(event, '画布保存')
-    if (typeof key !== 'string' || key.length > 256 || typeof serialized !== 'string') throw new Error('画布内容无效')
+    assertTrustedRenderer(event, tMain('ipc.op.canvasWrite'))
+    if (typeof key !== 'string' || key.length > 256 || typeof serialized !== 'string') throw new Error(tMain('ipc.err.invalidCanvasContent'))
     return canvasBoardStore.write(key, serialized)
   })
   ipcMain.handle(IPC.invoke.canvasBoardRemove, (event, key: unknown) => {
-    assertTrustedRenderer(event, '画布删除')
-    if (typeof key !== 'string' || key.length > 256) throw new Error('画布标识无效')
+    assertTrustedRenderer(event, tMain('ipc.op.canvasDelete'))
+    if (typeof key !== 'string' || key.length > 256) throw new Error(tMain('ipc.err.invalidCanvasKey'))
     return canvasBoardStore.remove(key)
   })
 
   const parseNextStepTarget = (raw: unknown): { engineScope: string; sessionId: string; answerKey: string } => {
-    if (!raw || typeof raw !== 'object') throw new Error('下一步建议缓存目标无效')
+    if (!raw || typeof raw !== 'object') throw new Error(tMain('ipc.err.invalidNextStepTarget'))
     const { engineScope, sessionId, answerKey } = raw as Record<string, unknown>
     if (
       typeof engineScope !== 'string' || !engineScope || engineScope.length > 256 ||
       typeof sessionId !== 'string' || !sessionId || sessionId.length > 256 ||
       typeof answerKey !== 'string' || !answerKey || answerKey.length > 256
     ) {
-      throw new Error('下一步建议缓存目标无效')
+      throw new Error(tMain('ipc.err.invalidNextStepTarget'))
     }
     return { engineScope, sessionId, answerKey }
   }
 
   ipcMain.handle(IPC.invoke.nextStepCacheRead, async (event, target: unknown) => {
-    assertTrustedRenderer(event, '下一步建议缓存读取')
+    assertTrustedRenderer(event, tMain('ipc.op.nextStepRead'))
     const parsed = parseNextStepTarget(target)
     const delegated = await backgroundUtilitySupervisor.readNextStepCache(parsed)
     if (delegated !== null) return delegated
     return nextStepCacheStore.read(parsed)
   })
   ipcMain.handle(IPC.invoke.nextStepCacheWrite, (event, target: unknown, items: unknown) => {
-    assertTrustedRenderer(event, '下一步建议缓存写入')
-    if (!Array.isArray(items)) throw new Error('下一步建议缓存内容无效')
+    assertTrustedRenderer(event, tMain('ipc.op.nextStepWrite'))
+    if (!Array.isArray(items)) throw new Error(tMain('ipc.err.invalidNextStepContent'))
     const parsed = parseNextStepTarget(target)
     if (!backgroundUtilitySupervisor.writeNextStepCache(parsed, items)) {
       nextStepCacheStore.write(parsed, items)
     }
   })
   ipcMain.handle(IPC.invoke.nextStepCacheInvalidate, (event, target: unknown) => {
-    assertTrustedRenderer(event, '下一步建议缓存失效')
+    assertTrustedRenderer(event, tMain('ipc.op.nextStepInvalidate'))
     const parsed = parseNextStepTarget(target)
     if (!backgroundUtilitySupervisor.invalidateNextStepCache(parsed)) {
       nextStepCacheStore.invalidate(parsed)
     }
   })
   ipcMain.handle(IPC.invoke.nextStepCacheDeleteSession, (event, engineScope: unknown, sessionId: unknown) => {
-    assertTrustedRenderer(event, '下一步建议缓存删除')
+    assertTrustedRenderer(event, tMain('ipc.op.nextStepDelete'))
     if (
       typeof engineScope !== 'string' || !engineScope || engineScope.length > 256 ||
       typeof sessionId !== 'string' || !sessionId || sessionId.length > 256
     ) {
-      throw new Error('下一步建议缓存会话标识无效')
+      throw new Error(tMain('ipc.err.invalidNextStepSession'))
     }
     if (!backgroundUtilitySupervisor.deleteNextStepCacheSession(engineScope, sessionId)) {
       nextStepCacheStore.deleteSession(engineScope, sessionId)
@@ -1128,10 +1129,10 @@ export function registerIpcHandlers(quitApplication: () => void): void {
   })
 
   // ── 设置 ──
-  handleTrusted(IPC.invoke.settingsGet, '读取设置', () => getSettings())
+  handleTrusted(IPC.invoke.settingsGet, tMain('ipc.op.settingsGet'), () => getSettings())
   ipcMain.handle(IPC.invoke.settingsUpdate, async (event, patch: Partial<AppSettings>) => {
-    assertTrustedRenderer(event, '更新设置')
-    if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error('设置格式无效')
+    assertTrustedRenderer(event, tMain('ipc.op.settingsUpdate'))
+    if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error(tMain('ipc.err.invalidSettingsFormat'))
     // Keep connection settings and credentials out of the generic preferences writer.
     const saved = getSettings()
     const ordinary: Partial<AppSettings> = {}
@@ -1153,38 +1154,38 @@ export function registerIpcHandlers(quitApplication: () => void): void {
     return next
   })
   const remoteTokenStatus = (url = getSettings().remoteBaseUrl): RemoteTokenStatus => {
-    if (typeof url !== 'string') throw new Error('服务地址必须是字符串')
+    if (typeof url !== 'string') throw new Error(tMain('ipc.err.urlMustBeString'))
     if (!url.trim()) return { configured: false, source: 'none' }
     const source = remoteInstanceTokenConfigured(url) ? 'stored' : getEnvironmentRemoteInstanceToken(url) ? 'environment' : 'none'
     return { configured: source !== 'none', source }
   }
   ipcMain.handle(IPC.invoke.settingsRemoteTokenStatus, (event, url?: string) => {
-    assertTrustedRenderer(event, '实例令牌状态')
+    assertTrustedRenderer(event, tMain('ipc.op.instanceTokenStatus'))
     return remoteTokenStatus(url)
   })
   ipcMain.handle(IPC.invoke.settingsRemoteAuthStatus, (event, url: string): RemoteAuthStatus => {
-    assertTrustedRenderer(event, '用户认证状态')
-    if (typeof url !== 'string') throw new Error('服务地址必须是字符串')
+    assertTrustedRenderer(event, tMain('ipc.op.userAuthStatus'))
+    if (typeof url !== 'string') throw new Error(tMain('ipc.err.urlMustBeString'))
     return remoteAuthStatus(url)
   })
   // Older callers must follow the same validation and commit rules as the settings page.
   async function applySavedToken(token: string): Promise<RemoteTokenStatus> {
     ensureNotActivatingRuntime()
     const saved = getSettings()
-    if (saved.engineMode !== 'remote' || !saved.remoteBaseUrl) throw new Error('请先选择要连接的服务。')
+    if (saved.engineMode !== 'remote' || !saved.remoteBaseUrl) throw new Error(tMain('ipc.err.selectRemoteFirst'))
     await applyEngineConnection({ ...saved, instanceToken: token })
     return remoteTokenStatus(saved.remoteBaseUrl)
   }
   ipcMain.handle(IPC.invoke.settingsSetRemoteToken, (event, token: string) => {
-    assertTrustedRenderer(event, '设置实例令牌')
+    assertTrustedRenderer(event, tMain('ipc.op.setInstanceToken'))
     return applySavedToken(token)
   })
   ipcMain.handle(IPC.invoke.settingsClearRemoteToken, (event) => {
-    assertTrustedRenderer(event, '清除实例令牌')
+    assertTrustedRenderer(event, tMain('ipc.op.clearInstanceToken'))
     return applySavedToken('')
   })
   ipcMain.handle(IPC.invoke.settingsSaveEngine, async (event, patch: Partial<AppSettings>, token?: string, auth?: RemoteAuthCredential | null) => {
-    assertTrustedRenderer(event, '保存引擎连接')
+    assertTrustedRenderer(event, tMain('ipc.op.saveEngineConnection'))
     ensureNotActivatingRuntime()
     await applyEngineConnection({ ...connectionInputForSettings(getSettings(), patch), instanceToken: token, userCredential: auth })
     return getSettings()
@@ -1198,20 +1199,20 @@ export function registerIpcHandlers(quitApplication: () => void): void {
     // Work's folder chip: an unowned Windows dialog can open behind Electron,
     // so clicking the chip appears to have no effect and the selected project
     // never reaches the Work composer.
-    const owner = assertTrustedRenderer(event, '选择工作区文件夹')
+    const owner = assertTrustedRenderer(event, tMain('ipc.op.pickFolder'))
     const folder = await fileService.pickFolder(owner)
     // 记住选择，下次启动可直接恢复并保持授权
     if (folder) updateSettings({ lastFolder: folder })
     return folder
   })
   ipcMain.handle(IPC.invoke.modelImportReadCatalog, (event, config: unknown, reference: unknown) => {
-    assertTrustedRenderer(event, '导入模型清单')
+    assertTrustedRenderer(event, tMain('ipc.op.importModelCatalog'))
     return readSelectedCodexCatalog(config, reference)
   })
   type PickedFile = NonNullable<Awaited<ReturnType<typeof fileService.pickFile>>>
   const pickedFileOwners = new WeakMap<WebContents, { generation: number; files: Map<string, PickedFile> }>()
   ipcMain.handle(IPC.invoke.fsPickFile, async (event, defaultPath?: unknown) => {
-    const owner = assertTrustedRenderer(event, '打开本机文件')
+    const owner = assertTrustedRenderer(event, tMain('ipc.op.openLocalFile'))
     const sender = event.sender
     let state = pickedFileOwners.get(sender)
     if (!state) {
@@ -1225,38 +1226,38 @@ export function registerIpcHandlers(quitApplication: () => void): void {
     }
     const generation = state.generation
     const picked = await fileService.pickFile(owner, typeof defaultPath === 'string' ? defaultPath : undefined)
-    assertTrustedRenderer(event, '打开本机文件')
+    assertTrustedRenderer(event, tMain('ipc.op.openLocalFile'))
     if (!picked || generation !== state.generation) return null
-    if (state.files.size >= 2048) throw new Error('已打开过多本机文件，请先关闭不需要的标签')
+    if (state.files.size >= 2048) throw new Error(tMain('ipc.err.tooManyLocalFiles'))
     const token = randomUUID()
     state.files.set(token, picked)
     return { token, path: picked.path }
   })
   ipcMain.handle(IPC.invoke.fsReadPickedFile, async (event, token: unknown, purpose: unknown) => {
-    assertTrustedRenderer(event, '读取已选本机文件')
-    if (typeof token !== 'string' || (purpose !== 'preview' && purpose !== 'attachment')) throw new Error('本机文件引用无效')
+    assertTrustedRenderer(event, tMain('ipc.op.readLocalFile'))
+    if (typeof token !== 'string' || (purpose !== 'preview' && purpose !== 'attachment')) throw new Error(tMain('ipc.err.invalidLocalFileRef'))
     const files = pickedFileOwners.get(event.sender)?.files
     const picked = files?.get(token)
-    if (!picked) throw new Error('本机文件引用已失效，请重新打开')
+    if (!picked) throw new Error(tMain('ipc.err.expiredLocalFileRef'))
     const result = await fileService.readPickedFile(picked, purpose)
-    assertTrustedRenderer(event, '读取已选本机文件')
-    if (files?.get(token) !== picked) throw new Error('本机文件引用已失效，请重新打开')
+    assertTrustedRenderer(event, tMain('ipc.op.readLocalFile'))
+    if (files?.get(token) !== picked) throw new Error(tMain('ipc.err.expiredLocalFileRef'))
     return result
   })
   ipcMain.handle(IPC.invoke.fsReleasePickedFile, (event, token: unknown) => {
-    assertTrustedRenderer(event, '关闭本机文件')
+    assertTrustedRenderer(event, tMain('ipc.op.closeLocalFile'))
     if (typeof token === 'string') pickedFileOwners.get(event.sender)?.files.delete(token)
   })
-  handleTrusted(IPC.invoke.fsAllowRoot, '授权工作区目录', (_event, root: string) => fileService.allowRoot(root))
-  handleTrusted(IPC.invoke.fsReadDir, '读取工作区目录', (_event, dir: string) => fileService.readDirectory(dir))
-  handleTrusted(IPC.invoke.fsReadFile, '读取工作区文件', (_event, filePath: string) =>
+  handleTrusted(IPC.invoke.fsAllowRoot, tMain('ipc.op.fsAllowRoot'), (_event, root: string) => fileService.allowRoot(root))
+  handleTrusted(IPC.invoke.fsReadDir, tMain('ipc.op.fsReadDir'), (_event, dir: string) => fileService.readDirectory(dir))
+  handleTrusted(IPC.invoke.fsReadFile, tMain('ipc.op.fsReadFile'), (_event, filePath: string) =>
     fileService.readFile(filePath)
   )
   ipcMain.handle(IPC.invoke.fsReadExternalFile, async (event, filePath: string) => {
     const assertLocalRecovery = (): void => {
-      assertTrustedRenderer(event, '读取本机恢复文件')
+      assertTrustedRenderer(event, tMain('ipc.op.readLocalRecovery'))
       if (getSettings().engineMode === 'remote' || engineHost.getSnapshot().mode === 'remote') {
-        throw new Error('远端引擎不能读取本机恢复文件')
+        throw new Error(tMain('ipc.err.remoteCannotReadRecovery'))
       }
     }
     assertLocalRecovery()
@@ -1266,9 +1267,9 @@ export function registerIpcHandlers(quitApplication: () => void): void {
   })
   ipcMain.handle(IPC.invoke.fsWriteExternalFile, async (event, filePath: string, content: string) => {
     const assertLocalExternalWrite = (): void => {
-      assertTrustedRenderer(event, '写入本机外部文件')
+      assertTrustedRenderer(event, tMain('ipc.op.writeLocalExternal'))
       if (getSettings().engineMode === 'remote' || engineHost.getSnapshot().mode === 'remote') {
-        throw new Error('远端引擎不能编辑本机外部文件')
+        throw new Error(tMain('ipc.err.remoteCannotWriteExternal'))
       }
     }
     assertLocalExternalWrite()
@@ -1276,41 +1277,41 @@ export function registerIpcHandlers(quitApplication: () => void): void {
     assertLocalExternalWrite()
     return result
   })
-  handleTrusted(IPC.invoke.fsWriteFile, '写入工作区文件', (_event, filePath: string, content: string) =>
+  handleTrusted(IPC.invoke.fsWriteFile, tMain('ipc.op.fsWriteFile'), (_event, filePath: string, content: string) =>
     fileService.writeFile(filePath, content)
   )
-  handleTrusted(IPC.invoke.fsCreateFile, '创建工作区文件', (_event, filePath: string) =>
+  handleTrusted(IPC.invoke.fsCreateFile, tMain('ipc.op.fsCreateFile'), (_event, filePath: string) =>
     fileService.createFile(filePath)
   )
-  handleTrusted(IPC.invoke.fsCreateFolder, '创建工作区目录', (_event, folderPath: string) =>
+  handleTrusted(IPC.invoke.fsCreateFolder, tMain('ipc.op.fsCreateFolder'), (_event, folderPath: string) =>
     fileService.createFolder(folderPath)
   )
-  handleTrusted(IPC.invoke.fsRename, '重命名工作区路径', (_event, src: string, dest: string) =>
+  handleTrusted(IPC.invoke.fsRename, tMain('ipc.op.fsRename'), (_event, src: string, dest: string) =>
     fileService.renamePath(src, dest)
   )
-  handleTrusted(IPC.invoke.fsCopy, '复制工作区路径', (_event, src: string, dest: string) =>
+  handleTrusted(IPC.invoke.fsCopy, tMain('ipc.op.fsCopy'), (_event, src: string, dest: string) =>
     fileService.copyPath(src, dest)
   )
-  handleTrusted(IPC.invoke.clipboardReadText, '读取剪贴板', () => clipboard.readText())
-  handleTrusted(IPC.invoke.clipboardWriteText, '写入剪贴板', (_event, text: unknown) => {
-    if (typeof text !== 'string') throw new Error('剪贴板内容无效')
+  handleTrusted(IPC.invoke.clipboardReadText, tMain('ipc.op.clipboardReadText'), () => clipboard.readText())
+  handleTrusted(IPC.invoke.clipboardWriteText, tMain('ipc.op.clipboardWriteText'), (_event, text: unknown) => {
+    if (typeof text !== 'string') throw new Error(tMain('ipc.err.invalidClipboardContent'))
     clipboard.writeText(text)
   })
-  handleTrusted(IPC.invoke.clipboardWriteImage, '写入剪贴板图片', (_event, bytes: unknown) => {
-    if (!(bytes instanceof Uint8Array) || bytes.byteLength === 0) throw new Error('图片内容无效，无法复制到剪贴板')
-    if (bytes.byteLength > MAX_CLIPBOARD_IMAGE_BYTES) throw new Error('图片过大，请改用“保存图片”后复制文件')
+  handleTrusted(IPC.invoke.clipboardWriteImage, tMain('ipc.op.clipboardWriteImage'), (_event, bytes: unknown) => {
+    if (!(bytes instanceof Uint8Array) || bytes.byteLength === 0) throw new Error(tMain('ipc.err.invalidClipboardImage'))
+    if (bytes.byteLength > MAX_CLIPBOARD_IMAGE_BYTES) throw new Error(tMain('ipc.err.clipboardImageTooLarge'))
     // Preserve exact pixel dimensions on high-DPI displays instead of scaling as DIP.
     const image = nativeImage.createFromBuffer(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), { scaleFactor: 1 })
-    if (image.isEmpty()) throw new Error('图片内容无效，无法复制到剪贴板')
+    if (image.isEmpty()) throw new Error(tMain('ipc.err.invalidClipboardImage'))
     clipboard.writeImage(image)
   })
-  handleTrusted(IPC.invoke.fsTrash, '删除工作区路径', (_event, target: string) => fileService.trashPath(target))
-  handleTrusted(IPC.invoke.fsStat, '读取工作区路径信息', (_event, target: string) => fileService.statPath(target))
+  handleTrusted(IPC.invoke.fsTrash, tMain('ipc.op.fsTrash'), (_event, target: string) => fileService.trashPath(target))
+  handleTrusted(IPC.invoke.fsStat, tMain('ipc.op.fsStat'), (_event, target: string) => fileService.statPath(target))
   ipcMain.handle(IPC.invoke.fsReveal, async (event, target: unknown) => {
     const assertLocalWorkbench = (): void => {
-      assertTrustedRenderer(event, '在文件资源管理器中显示')
+      assertTrustedRenderer(event, tMain('ipc.op.showInFolder'))
       if (getSettings().engineMode === 'remote' || engineHost.getSnapshot().mode === 'remote') {
-        throw new Error('远程工作区的文件无法在本机文件资源管理器中显示')
+        throw new Error(tMain('ipc.err.remoteCannotReveal'))
       }
     }
     assertLocalWorkbench()
@@ -1319,16 +1320,16 @@ export function registerIpcHandlers(quitApplication: () => void): void {
     shell.showItemInFolder(localPath)
   })
   ipcMain.handle(IPC.invoke.fsOpenInSystem, async (event, target: unknown) => {
-    assertTrustedRenderer(event, '在系统中打开文件')
+    assertTrustedRenderer(event, tMain('ipc.op.openExternalFile'))
     const localPath = await fileService.resolveSystemOpenTarget(target)
-    assertTrustedRenderer(event, '在系统中打开文件')
+    assertTrustedRenderer(event, tMain('ipc.op.openExternalFile'))
     const openError = await shell.openPath(localPath)
-    if (openError) throw new Error(`在系统中打开失败：${openError}`)
+    if (openError) throw new Error(tMain('ipc.err.openInSystemFailed', { error: openError }))
   })
   const documentWatchers = new Map<number, () => void>()
   const watcherOwners = new Set<number>()
-  handleTrusted(IPC.invoke.fsWatchDocuments, '监听工作区文档变化', (event, paths: string[]) => {
-    if (!Array.isArray(paths) || paths.some((path) => typeof path !== 'string')) throw new Error('文件监听路径无效')
+  handleTrusted(IPC.invoke.fsWatchDocuments, tMain('ipc.op.fsWatch'), (event, paths: string[]) => {
+    if (!Array.isArray(paths) || paths.some((path) => typeof path !== 'string')) throw new Error(tMain('ipc.err.invalidWatchPaths'))
     const sender = event.sender
     const dispose = watchDocuments(paths, (changed) => {
       if (!sender.isDestroyed()) sender.send(IPC.event.fsDocumentsChanged, changed)
@@ -1344,8 +1345,8 @@ export function registerIpcHandlers(quitApplication: () => void): void {
       })
     }
   })
-  handleTrusted(IPC.invoke.fsListAll, '列举工作区文件', (_event, root: string) => fileService.listAllFiles(root))
-  handleTrusted(IPC.invoke.fsCopyIntoWorkspace, '复制文件到工作区', (_event, input: CopyIntoWorkspaceInput) =>
+  handleTrusted(IPC.invoke.fsListAll, tMain('ipc.op.fsListAll'), (_event, root: string) => fileService.listAllFiles(root))
+  handleTrusted(IPC.invoke.fsCopyIntoWorkspace, tMain('ipc.op.fsCopyIntoWorkspace'), (_event, input: CopyIntoWorkspaceInput) =>
     fileService.copyIntoWorkspace(input)
   )
 
@@ -1364,7 +1365,7 @@ export function registerIpcHandlers(quitApplication: () => void): void {
   const handleGit = <Args extends unknown[], T extends GitResult>(
     channel: string,
     handler: (event: IpcMainInvokeEvent, ...args: Args) => Promise<T>
-  ): void => handleTrusted(channel, 'Git 操作', (event, ...args: Args) => guard(() => handler(event, ...args)))
+  ): void => handleTrusted(channel, tMain('ipc.op.git'), (event, ...args: Args) => guard(() => handler(event, ...args)))
 
   handleGit(IPC.invoke.gitInit, (_e, cwd: string) => gitService.init(cwd))
   handleGit(
@@ -1522,7 +1523,7 @@ export function registerIpcHandlers(quitApplication: () => void): void {
     gitService.removeRemote(cwd, name)
   )
   // 克隆：invoke 挂起至结束，期间进度经 event.sender 定向推回发起窗口
-  handleTrusted(IPC.invoke.gitClone, 'Git 克隆', (event, options: GitCloneOptions) =>
+  handleTrusted(IPC.invoke.gitClone, tMain('ipc.op.gitClone'), (event, options: GitCloneOptions) =>
     cloneRepository(options, (payload) => {
       if (!event.sender.isDestroyed()) {
         try {
@@ -1533,7 +1534,7 @@ export function registerIpcHandlers(quitApplication: () => void): void {
       }
     })
   )
-  handleTrusted(IPC.invoke.gitCloneCancel, '取消 Git 克隆', (_e, cloneId: string) => cancelClone(cloneId))
+  handleTrusted(IPC.invoke.gitCloneCancel, tMain('ipc.op.gitCloneCancel'), (_e, cloneId: string) => cancelClone(cloneId))
   handleGit(IPC.invoke.gitStashList, (_e, cwd: string) => gitService.listStashes(cwd))
   handleGit(IPC.invoke.gitStashPush, (_e, cwd: string, message?: string, includeUntracked?: boolean) =>
     gitService.stashPush(cwd, message, includeUntracked)
@@ -1613,7 +1614,7 @@ export function registerIpcHandlers(quitApplication: () => void): void {
   // 渲染层手上有最新的 settings，改完设置立刻生效，无需等主进程缓存刷新。
   handleTrusted(
     IPC.invoke.searchQuery,
-    '工作区全局搜索',
+    tMain('ipc.op.workspaceSearch'),
     async (_event, root: string, query: string, options?: SearchOptions, excludes?: FilesExclude) => {
       const safeRoot = fileService.assertAllowed(root)
       const resolvedOptions: SearchOptions = options ?? {
@@ -1643,7 +1644,7 @@ export function registerIpcHandlers(quitApplication: () => void): void {
   )
   handleTrusted(
     IPC.invoke.searchReplace,
-    '工作区全局替换',
+    tMain('ipc.op.workspaceReplace'),
     (
       _event,
       root: string,
@@ -1655,7 +1656,7 @@ export function registerIpcHandlers(quitApplication: () => void): void {
   )
   handleTrusted(
     IPC.invoke.searchReplacePreview,
-    '工作区替换预览',
+    tMain('ipc.op.workspaceReplacePreview'),
     async (
       _event,
       root: string,
@@ -1705,7 +1706,7 @@ export function registerIpcHandlers(quitApplication: () => void): void {
     return created
   }
 
-  handleTrusted(IPC.invoke.terminalCreate, '创建终端', async (event, input: TerminalCreateInput) => {
+  handleTrusted(IPC.invoke.terminalCreate, tMain('ipc.op.terminalCreate'), async (event, input: TerminalCreateInput) => {
     const sender = event.sender
     const coalescer = terminalCoalescerFor(sender)
     if (engineHost.getSnapshot().mode === 'remote') {
@@ -1729,21 +1730,21 @@ export function registerIpcHandlers(quitApplication: () => void): void {
       }
     )
   })
-  handleTrusted(IPC.invoke.terminalWrite, '写入终端', (_event, id: string, data: string) => {
+  handleTrusted(IPC.invoke.terminalWrite, tMain('ipc.op.terminalWrite'), (_event, id: string, data: string) => {
     if (remoteTerminalService.owns(id)) return remoteTerminalService.write(id, data)
     return writeTerminal(id, data)
   })
-  handleTrusted(IPC.invoke.terminalResize, '调整终端尺寸', (_event, id: string, cols: number, rows: number) => {
+  handleTrusted(IPC.invoke.terminalResize, tMain('ipc.op.terminalResize'), (_event, id: string, cols: number, rows: number) => {
     if (remoteTerminalService.owns(id)) return remoteTerminalService.resize(id, cols, rows)
     return resizeTerminal(id, cols, rows)
   })
-  handleTrusted(IPC.invoke.terminalDispose, '关闭终端', (event, id: string) => {
+  handleTrusted(IPC.invoke.terminalDispose, tMain('ipc.op.terminalDispose'), (event, id: string) => {
     terminalCoalescers.get(event.sender.id)?.drop(id)
     if (remoteTerminalService.owns(id)) return remoteTerminalService.dispose(id)
     return disposeTerminal(id)
   })
-  handleTrusted(IPC.invoke.terminalReconnect, '重连终端', async (_event, id: string) => {
-    if (!remoteTerminalService.owns(id)) throw new Error('此终端无法恢复连接，请重新启动终端')
+  handleTrusted(IPC.invoke.terminalReconnect, tMain('ipc.op.terminalReconnect'), async (_event, id: string) => {
+    if (!remoteTerminalService.owns(id)) throw new Error(tMain('ipc.err.terminalCannotReconnect'))
     await engineHost.prepareRequestHeaders()
     return remoteTerminalService.reconnect(id)
   })
@@ -1752,7 +1753,7 @@ export function registerIpcHandlers(quitApplication: () => void): void {
   // 与引擎 SSE 同款双向长连接：渲染进程发 JSON-RPC 经 lsp:send 进 stdin，
   // stdout 解帧后经 lsp:message 广播回来。LSP 只有一个服务器进程，
   // 无需 streamId 路由 —— 所有窗口共享同一份诊断。
-  handleTrusted(IPC.invoke.lspStart, '启动语言服务', (_event, input: LspStartInput) => {
+  handleTrusted(IPC.invoke.lspStart, tMain('ipc.op.lspStart'), (_event, input: LspStartInput) => {
     try {
       // Dev uses the installed dependency. Packaged builds ship typescript-language-server
       // under resources/toolchains (or fall back to the runtime's node_modules for legacy installs).
@@ -1765,7 +1766,7 @@ export function registerIpcHandlers(quitApplication: () => void): void {
         const runtimeTls = runtime ? join(runtime.root, 'node_modules', 'typescript-language-server', 'lib', 'cli.mjs') : ''
         entry = decoupledTls ?? runtimeTls
         nodePath = runtime?.nodePath ?? resolveBundledToolchainNode() ?? undefined
-        if (!entry) throw new Error('配套 TypeScript 语言服务不存在，无法启动语言服务')
+        if (!entry) throw new Error(tMain('ipc.err.tsLspMissing'))
         if (runtime) {
           const candidateTsserver = join(runtime.root, 'node_modules', 'typescript', 'lib', 'tsserver.js')
           if (existsSync(candidateTsserver)) tsserverFallbackPath = candidateTsserver
@@ -1774,7 +1775,7 @@ export function registerIpcHandlers(quitApplication: () => void): void {
         entry = input.serverEntry || require.resolve('typescript-language-server/lib/cli.mjs')
         nodePath = input.nodePath
       }
-      if (!existsSync(entry)) throw new Error(`TypeScript 语言服务入口不存在：${entry}`)
+      if (!existsSync(entry)) throw new Error(tMain('ipc.err.tsLspEntryMissing', { entry }))
       lspServer.startLsp(entry, {
         onMessage: (message: LspMessage) => broadcast(IPC.event.lspMessage, message),
         onExit: (info) => broadcast(IPC.event.lspExit, info)
@@ -1784,11 +1785,11 @@ export function registerIpcHandlers(quitApplication: () => void): void {
       return { ok: false, error: err instanceof Error ? err.message : String(err) }
     }
   })
-  handleTrusted(IPC.invoke.lspStop, '停止语言服务', () => {
+  handleTrusted(IPC.invoke.lspStop, tMain('ipc.op.lspStop'), () => {
     lspServer.stopLsp()
     return { ok: true }
   })
-  handleTrusted(IPC.invoke.lspSend, '发送语言服务消息', (_event, message: LspMessage) => {
+  handleTrusted(IPC.invoke.lspSend, tMain('ipc.op.lspSend'), (_event, message: LspMessage) => {
     return { ok: lspServer.sendToLsp(message) }
   })
 }

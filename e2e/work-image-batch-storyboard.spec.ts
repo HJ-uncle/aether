@@ -790,8 +790,8 @@ async function runStoryboard(flow: 'pairs' | 'storyboard'): Promise<void> {
     await expect(detailRow(details, '本轮耗时')).toContainText(/秒/)
     const loadCount = upstream.attempts.filter(call => call.scenario === 'sequence' && call.tool === 'load_tools').length
     const expectedTokens = await w.evaluate(total => total.toLocaleString(), 2250 + 110 * loadCount)
-    await expect(detailRow(details, 'Token')).toHaveText(expectedTokens)
-    await expect(detailRow(details, 'Token').locator('span')).toHaveAttribute('title', /可能包含估算/)
+    await expect(detailRow(details, '词元')).toHaveText(expectedTokens)
+    await expect(detailRow(details, '词元').locator('span')).toHaveAttribute('title', /可能包含估算/)
     await shot(w, '03-three-complete')
     await blank(w)
     stage = '四张独立图突破三张限制按顺序连续出图且没有父线；查看器按实际来源翻页'
@@ -1071,7 +1071,7 @@ async function runStoryboard(flow: 'pairs' | 'storyboard'): Promise<void> {
     await expect(detailRow(referenceDetails, '来源')).toHaveText('参考图快照')
     await expect(detailRow(referenceDetails, '像素尺寸')).toHaveText('240 × 160')
     await expect(promptBubble(restored)).toHaveCount(0)
-    for (const label of ['使用模型', '更新时间', '出图耗时', '本帧请求耗时', '本轮耗时', 'Token']) {
+    for (const label of ['使用模型', '更新时间', '出图耗时', '本帧请求耗时', '本轮耗时', '词元']) {
       await expect(detailRow(referenceDetails, label)).toHaveCount(0)
     }
     await blank(restored)

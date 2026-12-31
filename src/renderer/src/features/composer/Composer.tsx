@@ -1,4 +1,5 @@
 import { ErrorText } from '@renderer/ui/ErrorText'
+import { localizeSharedMessage } from '@renderer/core/errors/localized-error'
 import { lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, Suspense, type JSX, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { Icon } from '@renderer/ui/icons'
@@ -701,7 +702,7 @@ function ComposerView({
     : followupSelectionLimitation(controller.currentRun, controller.activeTask?.agentId, mediaSelections)
   const mediaLimitation = immediateIntent ? nextTurnOnly : ''
   const mediaIssue = mediaLimitation || (directMediaMode ? mediaTurnDraftIssue(mediaDraft, mediaModels, true) : mediaDraft ?
-    (mediaTurnDraftIssue(mediaDraft, mediaModels) || (!mediaSupported ? MEDIA_TURN_UNAVAILABLE : '')) : '')
+    (mediaTurnDraftIssue(mediaDraft, mediaModels) || (!mediaSupported ? localizeSharedMessage(MEDIA_TURN_UNAVAILABLE) : '')) : '')
   const directDraftIssue = directMediaMode ? [
     draftState.mentions.length ? t('composer.media.directNoMentions') : '',
     hasPendingUploads || draftAttachments(controller.attachments, controller.sources, draftState.mentions, imageEditBase).length
@@ -713,9 +714,9 @@ function ComposerView({
   const draftIssue = directDraftIssue
   const invalidBase = imageEditBase !== undefined && !baseReference
   const materialNeedsPrompt = referencedAttachments.some(file => file.material) && !imageDraftHasPrompt(draft, draftState.mentions)
-  const imageDraftIssue = invalidBase ? INVALID_IMAGE_EDIT_BASE :
-    (imageMode ? imageDraftProblem(referencedAttachments, draftState.mentions.some(mention =>
-      !isDraftImageReference(mention, referencedAttachments))) : '') ||
+  const imageDraftIssue = invalidBase ? localizeSharedMessage(INVALID_IMAGE_EDIT_BASE) :
+    (imageMode ? localizeSharedMessage(imageDraftProblem(referencedAttachments, draftState.mentions.some(mention =>
+      !isDraftImageReference(mention, referencedAttachments)))) : '') ||
     ((imageMode && referencedAttachments.length || imageEditBase) && !imageDraftHasPrompt(draft, draftState.mentions) ? t('composer.media.describeRefEdit') : '') ||
     (materialNeedsPrompt ? t('composer.media.describeMaterialUsage') : '')
   const hasQuote = quotedSnippets.length > 0
@@ -1400,7 +1401,7 @@ function ComposerView({
         ) : null}
         {(imageEditBase !== undefined || controller.imageEditBasePending) && <div className="work-attachments">
           <span role="status">{controller.imageEditBasePending ? t('composer.base.loading') :
-            baseReference ? t('composer.base.label', { label: baseReference.label, name: baseReference.file.name }) : INVALID_IMAGE_EDIT_BASE}</span>
+            baseReference ? t('composer.base.label', { label: baseReference.label, name: baseReference.file.name }) : localizeSharedMessage(INVALID_IMAGE_EDIT_BASE)}</span>
           <button type="button" className="btn btn--xs" disabled={controller.workspaceSelectionBusy || controller.messageActionBusy} onClick={controller.clearImageEditBase}>{t('composer.base.clear')}</button>
         </div>}
         {stripAttachmentReferences.length || pendingUploads.length ? (

@@ -1,6 +1,8 @@
 import { GoalRecords, type ActivityScope } from './GoalRecords'
 import { memo, useState, useMemo, type JSX } from 'react'
 import { t, useT } from '@renderer/core/i18n'
+import { useMotionPresence } from '@renderer/ui/MotionPresence'
+import { MOTION_COLLAPSE_EXIT_MS } from '@renderer/ui/motion'
 import type { EngineTodo } from '@shared/ipc'
 import './progress-panel.css'
 
@@ -118,6 +120,8 @@ const PlanRow = memo(function PlanRow({ todo, layout, paused, steps, running, sc
 }) {
   const translate = useT()
   const [open, setOpen] = useState(false)
+  // Stop reads on close, but keep the measured record rows until the drawer has folded.
+  const { present } = useMotionPresence(open, { exitMs: MOTION_COLLAPSE_EXIT_MS })
   const animate = running && !paused
   const status = displayStatus(todo, running, paused)
   const goalIds = useMemo(() => new Set([todo.id, ...(steps ?? []).map(step => step.id)]), [todo.id, steps])
@@ -128,7 +132,11 @@ const PlanRow = memo(function PlanRow({ todo, layout, paused, steps, running, sc
   const singleAction = layout === 'single' ? translate(open ? 'conversation.core.todo.hideDetails' : 'conversation.core.todo.showDetails') : undefined
   return <Row className="work-plan__row" data-todo-id={todo.id} data-status={status} data-spin={animate && status === 'in_progress' || undefined}>
     <details open={open} onToggle={event => setOpen(event.currentTarget.open)}>
-      <summary aria-label={[title !== todo.title && todo.title, title, state, singleAction].filter(Boolean).join(' · ')}>
+      <summary aria-label={[title !== todo.title && todo.title, title, state, singleAction].filter(Boolean).join(' · ')}
+        onClick={event => {
+          event.preventDefault()
+          setOpen(value => !value)
+        }}>
         <StatusIcon status={status} />
         {next && <span className="work-plan__next">{translate('conversation.core.todo.upNext')}</span>}
         <span className={title !== todo.title ? 'work-plan__copy work-plan__preview' : 'work-plan__copy'}>{title}</span>
@@ -136,7 +144,7 @@ const PlanRow = memo(function PlanRow({ todo, layout, paused, steps, running, sc
         {singleAction ? <span className="work-plan__more">{singleAction}<Arrow size={14} /></span>
           : <Arrow size={layout === 'collect' || status === 'done' ? 13 : 14} />}
       </summary>
-      <div className="work-plan__detail">
+      <div className="work-plan__detail" inert={!open || undefined} aria-hidden={!open || undefined}>
         {title !== todo.title && <div>{todo.title}</div>}
         <Notes todo={todo} />
         {steps?.length ? <ol className="work-plan__steps" aria-label={translate('conversation.core.todo.stepsAria', { title: todo.title })}>
@@ -149,7 +157,7 @@ const PlanRow = memo(function PlanRow({ todo, layout, paused, steps, running, sc
             </li>
           })}
         </ol> : null}
-        {open && scope && <GoalRecords key={scope.sessionId + ':' + scope.runId} open={open} running={running} scope={scope} ids={goalIds} />}
+        {present && scope && <GoalRecords key={scope.sessionId + ':' + scope.runId} open={open} running={running} scope={scope} ids={goalIds} />}
         <div className="work-plan__empty">{state}</div>
       </div>
     </details>

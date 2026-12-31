@@ -9,6 +9,7 @@ import { imageQualityPresetValues, MediaPresetInput, mediaAspectPresets, mediaQu
 import { Icon } from '@renderer/ui/icons'
 import { Popover } from '@renderer/ui/Popover'
 import { t as translate, useT, type CoreMessageKey } from '@renderer/core/i18n'
+import { localizeSharedMessage } from '@renderer/core/errors/localized-error'
 import './media-turn-parameters.css'
 
 const slotLabelKeys: Record<MediaTurnSlot, CoreMessageKey> = {
@@ -228,7 +229,8 @@ function MediaTurnParameterGroup({ slot, model, draft, issue, issueId, imageEdit
   const dimension = slot === 'image' ? 'size' : 'resolution'
   const checked = readMediaResolutionDraft(values?.aspectRatio ?? '', values?.[dimension] ?? '')
   const localIssueId = useId()
-  const localIssue = checked.problem?.message !== issue ? checked.problem?.message : undefined
+  const rawLocalIssue = checked.problem?.message ? localizeSharedMessage(checked.problem.message) : undefined
+  const localIssue = rawLocalIssue !== issue ? rawLocalIssue : undefined
   const { defaults, presets } = modelFields(slot, model, checked.aspectRatio, imageEdit, directMode)
   const suggestion = slot === 'image' ? correction(checked, presets.size ?? []) : undefined
   const optional = optionalFields[slot] ?? []

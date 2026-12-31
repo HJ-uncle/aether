@@ -406,7 +406,7 @@ function SubagentRunCard({
         {remoteReadOnly ? <span>{t('conversation.s2.subagent.remoteBadge')}</span> : null}
         {!round && run?.modelId ? <span>{t('conversation.s2.subagent.modelLabel', { model: run.modelId })}</span> : null}
         {!round ? <span>{countLabel}</span> : null}
-        <span>Tokens {tokenLabel}</span>
+        <span>{t('conversation.s2.subagent.tokensLabel', { tokens: tokenLabel })}</span>
         {elapsed !== undefined && elapsed > 0 ? <span>{t('conversation.s2.subagent.elapsedLabel', { duration: elapsed < 1000 ? '<1s' : duration(elapsed) })}</span> : null}
       </div>
     </details>

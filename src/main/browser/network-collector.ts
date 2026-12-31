@@ -1,3 +1,4 @@
+import { tMain } from '../i18n'
 import type { BrowserNetworkEntry, BrowserTabState } from '../../shared/browser'
 import { randomUUID } from 'node:crypto'
 import type { BrowserNetworkBody, BrowserNetworkDetail, BrowserNetworkDetailOptions, BrowserNetworkHeader, BrowserNetworkList, BrowserNetworkQuery } from '../../shared/browser-network'
@@ -180,19 +181,19 @@ function unavailable(reason: string, mimeType?: string): BodyValue { return { st
 
 function integer(value: number | undefined, fallback: number, max: number, label: string): number {
   if (value === undefined) return fallback
-  if (!Number.isInteger(value) || value < 0 || value > max) throw new Error(`${label}无效`)
+  if (!Number.isInteger(value) || value < 0 || value > max) throw new Error(tMain('netCol.invalidValue', { label }))
   return value
 }
 
 export function validateNetworkQuery(query: BrowserNetworkQuery = {}): Required<Pick<BrowserNetworkQuery, 'offset' | 'limit'>> & BrowserNetworkQuery {
-  if (!query || typeof query !== 'object' || Array.isArray(query)) throw new Error('网络筛选条件无效')
-  for (const name of ['url', 'method', 'resourceType', 'status'] as const) if (query[name] !== undefined && (typeof query[name] !== 'string' || query[name]!.length > 2048)) throw new Error('网络筛选文本无效')
-  if (query.failedOnly !== undefined && typeof query.failedOnly !== 'boolean') throw new Error('失败请求筛选无效')
-  if (query.minDurationMs !== undefined && (!Number.isFinite(query.minDurationMs) || query.minDurationMs < 0)) throw new Error('最短耗时无效')
-  if (query.status && !/^(?:[1-5]\d\d|[1-5]xx|failed|pending)$/i.test(query.status)) throw new Error('状态应为状态码、1xx–5xx、failed 或 pending')
-  const limit = integer(query.limit, 50, 100, '网络列表每页数量')
-  if (!limit) throw new Error('网络列表每页至少一条')
-  return { ...query, offset: integer(query.offset, 0, Number.MAX_SAFE_INTEGER, '网络列表偏移'), limit }
+  if (!query || typeof query !== 'object' || Array.isArray(query)) throw new Error(tMain('netCol.invalidFilter'))
+  for (const name of ['url', 'method', 'resourceType', 'status'] as const) if (query[name] !== undefined && (typeof query[name] !== 'string' || query[name]!.length > 2048)) throw new Error(tMain('netCol.invalidFilterText'))
+  if (query.failedOnly !== undefined && typeof query.failedOnly !== 'boolean') throw new Error(tMain('netCol.invalidFailedOnly'))
+  if (query.minDurationMs !== undefined && (!Number.isFinite(query.minDurationMs) || query.minDurationMs < 0)) throw new Error(tMain('netCol.invalidMinDuration'))
+  if (query.status && !/^(?:[1-5]\d\d|[1-5]xx|failed|pending)$/i.test(query.status)) throw new Error(tMain('netCol.invalidStatus'))
+  const limit = integer(query.limit, 50, 100, tMain('netCol.labelPageSize'))
+  if (!limit) throw new Error(tMain('netCol.minPageSize'))
+  return { ...query, offset: integer(query.offset, 0, Number.MAX_SAFE_INTEGER, tMain('netCol.labelOffset')), limit }
 }
 
 function matches(entry: BrowserNetworkEntry, query: BrowserNetworkQuery): boolean {
@@ -357,13 +358,13 @@ export class BrowserNetworkCollector {
       const bytes = finite(params.encodedDataLength)
       if (bytes !== undefined) capture.entry.transferredBytes = bytes
       if (method === 'Network.loadingFailed') {
-        capture.entry.error = redactText(string(params.errorText)).text || '网络请求失败'
+        capture.entry.error = redactText(string(params.errorText)).text || tMain('netCol.requestFailed')
         if (this.hasNoResponseBody(capture)) {
           // Chromium can emit ERR_ABORTED after a valid 204 response. Preserve
           // the transport signal while representing the HTTP body semantics accurately.
           capture.responseBody = emptyBody(capture.response.mimeType)
-          this.warning(capture, `已收到无正文的 HTTP 响应，随后 Chromium 报告 ${capture.entry.error}；传输错误仍保留在请求记录中`)
-        } else capture.responseBody = unavailable(`请求失败：${capture.entry.error}`, capture.response.mimeType)
+          this.warning(capture, tMain('netCol.noBodyThenError', { error: capture.entry.error }))
+        } else capture.responseBody = unavailable(tMain('netCol.requestFailedReason', { error: capture.entry.error }), capture.response.mimeType)
       } else if (capture.responseBody.state === 'pending') capture.responseBody = this.initialResponseBody(capture)
       capture.expectedExtra ??= true
       this.flushExtra(chain!)
@@ -384,23 +385,23 @@ export class BrowserNetworkCollector {
   }
 
   async detail(tab: BrowserTabState, id: string, options: BrowserNetworkDetailOptions = {}): Promise<BrowserNetworkDetail> {
-    if (typeof id !== 'string' || !id) throw new Error('请选择网络列表返回的请求 ID')
+    if (typeof id !== 'string' || !id) throw new Error(tMain('netCol.requestIdRequired'))
     const capture = this.records.get(id)
-    if (!capture) throw new Error('请求记录已回收或不属于此标签，请刷新网络列表')
+    if (!capture) throw new Error(tMain('netCol.recordEvicted'))
     const target = options.bodyTarget ?? 'response'
-    if (target !== 'request' && target !== 'response') throw new Error('正文方向无效')
-    const offset = integer(options.bodyOffset, 0, Number.MAX_SAFE_INTEGER, '正文偏移')
-    const limit = integer(options.bodyLimit, 12000, 60000, '正文分页数量')
-    if (!limit) throw new Error('正文每页至少一个字符')
+    if (target !== 'request' && target !== 'response') throw new Error(tMain('netCol.invalidDirection'))
+    const offset = integer(options.bodyOffset, 0, Number.MAX_SAFE_INTEGER, tMain('netCol.labelBodyOffset'))
+    const limit = integer(options.bodyLimit, 12000, 60000, tMain('netCol.labelBodyLimit'))
+    if (!limit) throw new Error(tMain('netCol.minBodyChars'))
     await this.loadBody(capture, target)
-    if (this.disposed || !this.records.has(id)) throw new Error('请求记录已回收，请刷新网络列表')
+    if (this.disposed || !this.records.has(id)) throw new Error(tMain('netCol.recordEvictedRefresh'))
     const otherBodyLength = (target === 'request' ? capture.responseBody.text : capture.requestBody.text)?.length ?? 0
     return {
       tab: { ...tab, url: redactNetworkUrl(tab.url) }, entry: structuredClone(capture.entry),
       request: { headers: structuredClone(capture.requestHeaders), query: structuredClone(capture.query), cookies: structuredClone(capture.requestCookies), body: pageBody(capture.requestBody, target === 'request' ? offset : 0, target === 'request' ? limit : Math.min(limit, 2048)) },
       response: { ...structuredClone(capture.response), headers: structuredClone(capture.responseHeaders), cookies: structuredClone(capture.responseCookies), body: pageBody(capture.responseBody, target === 'response' ? offset : 0, target === 'response' ? limit : Math.min(limit, 2048)) },
       timing: structuredClone(capture.timing), initiator: structuredClone(capture.initiator), previousRequestId: capture.previousRequestId, nextRequestId: capture.nextRequestId,
-      warnings: [...capture.warnings, ...(otherBodyLength > 2048 ? [`另一方向正文仅预览 2048 字符；使用 bodyTarget=${target === 'request' ? 'response' : 'request'} 继续读取`] : [])]
+      warnings: [...capture.warnings, ...(otherBodyLength > 2048 ? [tMain('netCol.otherBodyPreview', { target: target === 'request' ? 'response' : 'request' })] : [])]
     }
   }
 
@@ -424,7 +425,7 @@ export class BrowserNetworkCollector {
         previous.entry.durationMs = Math.max(0, (now - previous.started) * 1000)
         previous.timing.durationMs = previous.entry.durationMs
       }
-      previous.responseBody = unavailable('重定向响应正文无法由 Chromium 在复用请求 ID 后读取', previous.response.mimeType)
+      previous.responseBody = unavailable(tMain('netCol.redirectNoBody'), previous.response.mimeType)
     }
     const request = object(params.request)
     const rawUrl = string(request.url, 65536)
@@ -433,12 +434,12 @@ export class BrowserNetworkCollector {
     const capture: Capture = {
       cdpId, started, observedAt: performance.now(), entry: { id: `request-${this.idPrefix}-${++this.sequence}`, timestamp: (finite(params.wallTime) ?? Date.now() / 1000) * 1000, method: string(request.method, 40), url: redactNetworkUrl(rawUrl), resourceType: string(params.type, 80), navigationId, finished: false },
       requestExtra: false, responseExtra: false, requestHeaders: headers(request.headers), responseHeaders: [], query: queryParams(rawUrl), requestCookies: cookieNames(request.headers), responseCookies: [],
-      requestMime, hasPostData: request.hasPostData === true || typeof request.postData === 'string', requestBody: typeof request.postData === 'string' ? unavailable('请求正文等待缓存') : request.hasPostData ? unavailable('正文尚未读取；指定 bodyTarget=request 读取') : emptyBody(requestMime),
-      responseBody: { state: 'pending', reason: '请求尚未完成' }, response: { headers: [], cookies: [], body: { state: 'pending', offset: 0, returnedChars: 0, hasMore: false } },
+      requestMime, hasPostData: request.hasPostData === true || typeof request.postData === 'string', requestBody: typeof request.postData === 'string' ? unavailable(tMain('netCol.reqBodyPending')) : request.hasPostData ? unavailable(tMain('netCol.reqBodyUnread')) : emptyBody(requestMime),
+      responseBody: { state: 'pending', reason: tMain('netCol.respPending') }, response: { headers: [], cookies: [], body: { state: 'pending', offset: 0, returnedChars: 0, hasMore: false } },
       timing: started !== undefined ? { requestTime: started } : {}, redirected: false, warnings: []
     }
-    if (rawUrl.length > 8192 || rawUrl.slice(rawUrl.indexOf('?') + 1).length > 8192) capture.warnings.push('URL 或查询参数超过展示预算，部分内容已截断')
-    try { if (new URL(rawUrl).searchParams.size > 150) this.warning(capture, '查询参数超过 150 项，部分内容已截断') } catch { /* The entry already retains the sanitized address. */ }
+    if (rawUrl.length > 8192 || rawUrl.slice(rawUrl.indexOf('?') + 1).length > 8192) capture.warnings.push(tMain('netCol.urlTruncated'))
+    try { if (new URL(rawUrl).searchParams.size > 150) this.warning(capture, tMain('netCol.queryTruncated')) } catch { /* The entry already retains the sanitized address. */ }
     this.warnHeaders(capture, request.headers)
     const initiator = object(params.initiator)
     if (typeof initiator.type === 'string') {
@@ -496,8 +497,8 @@ export class BrowserNetworkCollector {
         capture.requestCookies = mergeHeaders(capture.requestCookies, extra.cookies as BrowserNetworkHeader[])
         capture.requestMime ||= capture.requestHeaders.find((header) => header.name.toLowerCase() === 'content-type')?.value
         capture.requestBody.mimeType ||= capture.requestMime
-        if (extra.truncatedHeaders) this.warning(capture, '请求头超过展示预算，部分内容已截断')
-        if (Array.isArray(extra.blockedCookies) && extra.blockedCookies.length) this.warning(capture, `部分请求 Cookie 被 Chromium 阻止：${extra.blockedCookies.join(', ')}`)
+        if (extra.truncatedHeaders) this.warning(capture, tMain('netCol.reqHeadersTruncated'))
+        if (Array.isArray(extra.blockedCookies) && extra.blockedCookies.length) this.warning(capture, tMain('netCol.reqCookiesBlocked', { cookies: extra.blockedCookies.join(', ') }))
         for (const [key, value] of Object.entries(object(extra.connectTiming))) { const number = finite(value); if (number !== undefined) capture.timing[key.slice(0, 80)] = number }
       }
       if (!capture.responseExtra && chain.responseExtras.length) {
@@ -505,8 +506,8 @@ export class BrowserNetworkCollector {
         capture.responseExtra = true
         capture.responseHeaders = mergeHeaders(capture.responseHeaders, extra.headers as BrowserNetworkHeader[])
         capture.responseCookies = mergeHeaders(capture.responseCookies, extra.cookies as BrowserNetworkHeader[])
-        if (extra.truncatedHeaders) this.warning(capture, '响应头超过展示预算，部分内容已截断')
-        if (Array.isArray(extra.blockedCookies) && extra.blockedCookies.length) this.warning(capture, `部分响应 Cookie 被 Chromium 阻止：${extra.blockedCookies.join(', ')}`)
+        if (extra.truncatedHeaders) this.warning(capture, tMain('netCol.respHeadersTruncated'))
+        if (Array.isArray(extra.blockedCookies) && extra.blockedCookies.length) this.warning(capture, tMain('netCol.respCookiesBlocked', { cookies: extra.blockedCookies.join(', ') }))
         if (finite(extra.statusCode) !== undefined) capture.entry.status = finite(extra.statusCode)
       }
     }
@@ -515,10 +516,10 @@ export class BrowserNetworkCollector {
   private initialResponseBody(capture: Capture): BodyValue {
     const mime = capture.response.mimeType
     if (this.hasNoResponseBody(capture)) return emptyBody(mime)
-    if (!isTextMime(mime ?? '')) return { state: 'binary', mimeType: mime, reason: '二进制响应不按文本返回；可在页面或下载文件中查看' }
+    if (!isTextMime(mime ?? '')) return { state: 'binary', mimeType: mime, reason: tMain('netCol.binaryBody') }
     const length = Number(capture.responseHeaders.find((header) => header.name.toLowerCase() === 'content-length')?.value)
-    if (length > MAX_BODY_BYTES) return { state: 'too-large', mimeType: mime, reason: '响应超过 8 MiB 的正文读取上限', truncated: true }
-    return unavailable('正文尚未读取；指定 bodyTarget=response 读取', mime)
+    if (length > MAX_BODY_BYTES) return { state: 'too-large', mimeType: mime, reason: tMain('netCol.respTooLarge8M'), truncated: true }
+    return unavailable(tMain('netCol.respBodyUnread'), mime)
   }
 
   private hasNoResponseBody(capture: Capture): boolean {
@@ -530,7 +531,7 @@ export class BrowserNetworkCollector {
     if (body.state !== 'unavailable') return
     if (target === 'request' && !capture.hasPostData || target === 'response' && (!capture.entry.finished || !!capture.entry.error)) return
     if (this.chains.get(capture.cdpId)?.hops.at(-1) !== capture || capture.redirected) {
-      body.reason = 'Chromium 请求 ID 已用于后续请求，此正文无法再读取'
+      body.reason = tMain('netCol.idReused')
       return
     }
     const key = `${capture.entry.id}:${target}`
@@ -540,19 +541,19 @@ export class BrowserNetworkCollector {
         const result = object(await this.send(target === 'response' ? 'Network.getResponseBody' : 'Network.getRequestPostData', { requestId: capture.cdpId }))
         if (this.disposed || !this.records.has(capture.entry.id)) return
         // A redirect/reused CDP id during the await must not bind the next response to this request.
-        if (this.chains.get(capture.cdpId)?.hops.at(-1) !== capture) { body.reason = '请求在读取正文时发生重定向或 ID 复用，请读取后续请求'; return }
+        if (this.chains.get(capture.cdpId)?.hops.at(-1) !== capture) { body.reason = tMain('netCol.redirectOrReuse'); return }
         const received = target === 'response' ? result.body : result.postData
-        if (typeof received !== 'string') { body.reason = 'Chromium 未返回正文'; return }
+        if (typeof received !== 'string') { body.reason = tMain('netCol.emptyBody'); return }
         let raw: string = received
         if (target === 'response' && result.base64Encoded === true) {
-          if (raw.length > MAX_BODY_BYTES * 4 / 3 + 8) { this.setBody(capture, target, { state: 'too-large', reason: '响应正文超过 8 MiB 读取上限', mimeType: capture.response.mimeType, truncated: true }); return }
+          if (raw.length > MAX_BODY_BYTES * 4 / 3 + 8) { this.setBody(capture, target, { state: 'too-large', reason: tMain('netCol.respBodyTooLarge8M'), mimeType: capture.response.mimeType, truncated: true }); return }
           raw = Buffer.from(raw, 'base64').toString('utf8')
         }
         this.cacheBody(capture, target, raw, target === 'request' ? capture.requestMime : capture.response.mimeType)
       } catch (error) {
         if (this.disposed) return
         const reason = error instanceof Error ? error.message : String(error)
-        body.reason = `Chromium 无法提供此正文（可能已被缓存回收、请求失败或跨进程导航）：${redactText(reason).text.slice(0, 500)}`
+        body.reason = tMain('netCol.bodyUnavailable', { reason: redactText(reason).text.slice(0, 500) })
       }
     })()
     this.bodyPending.set(key, task)
@@ -560,11 +561,11 @@ export class BrowserNetworkCollector {
   }
 
   private cacheBody(capture: Capture, target: Target, raw: string, mime?: string): void {
-    if (raw.length > (this.options.maxBodyChars ?? MAX_BODY_CHARS)) { this.setBody(capture, target, { state: 'too-large', mimeType: mime, reason: '正文超过单请求 2 Mi 字符读取上限', truncated: true }); return }
+    if (raw.length > (this.options.maxBodyChars ?? MAX_BODY_CHARS)) { this.setBody(capture, target, { state: 'too-large', mimeType: mime, reason: tMain('netCol.bodyTooLarge2M'), truncated: true }); return }
     if (!raw) { this.setBody(capture, target, emptyBody(mime)); return }
-    if (!isTextMime(mime ?? '') || raw.includes('\u0000')) { this.setBody(capture, target, { state: 'binary', mimeType: mime, reason: '正文是二进制数据，不按文本返回' }); return }
+    if (!isTextMime(mime ?? '') || raw.includes('\u0000')) { this.setBody(capture, target, { state: 'binary', mimeType: mime, reason: tMain('netCol.bodyIsBinary') }); return }
     const safe = redactNetworkBody(raw, mime)
-    if (safe.text.length > (this.options.maxBodyChars ?? MAX_BODY_CHARS)) { this.setBody(capture, target, { state: 'too-large', mimeType: mime, reason: '脱敏后的正文超过单请求字符上限', truncated: true }); return }
+    if (safe.text.length > (this.options.maxBodyChars ?? MAX_BODY_CHARS)) { this.setBody(capture, target, { state: 'too-large', mimeType: mime, reason: tMain('netCol.redactedTooLarge'), truncated: true }); return }
     this.setBody(capture, target, { state: 'available', mimeType: mime, text: safe.text, redacted: safe.redacted })
   }
 
@@ -574,11 +575,11 @@ export class BrowserNetworkCollector {
     else capture.responseBody = body
     if (body.text === undefined) return
     const budget = this.options.maxCacheChars ?? MAX_CACHE_CHARS
-    if (body.text.length > budget) { body.text = undefined; body.state = 'too-large'; body.reason = '正文超过当前缓存预算'; body.truncated = true; return }
+    if (body.text.length > budget) { body.text = undefined; body.state = 'too-large'; body.reason = tMain('netCol.exceedsCacheBudget'); body.truncated = true; return }
     while (this.cachedChars + body.text.length > budget && this.bodyCache.size) {
       const [key, value] = this.bodyCache.entries().next().value as [string, BodyValue]
       this.cachedChars -= value.text?.length ?? 0
-      value.text = undefined; value.state = 'unavailable'; value.reason = '正文缓存已回收，可重新请求读取'
+      value.text = undefined; value.state = 'unavailable'; value.reason = tMain('netCol.cacheEvicted')
       this.bodyCache.delete(key)
     }
     this.bodyCache.set(`${capture.entry.id}:${target}`, body)
@@ -606,5 +607,5 @@ export class BrowserNetworkCollector {
   }
 
   private warning(capture: Capture, message: string): void { if (!capture.warnings.includes(message) && capture.warnings.length < 20) capture.warnings.push(message) }
-  private warnHeaders(capture: Capture, raw: unknown): void { if (this.headersTruncated(raw)) this.warning(capture, '请求或响应头超过展示预算，部分内容已截断') }
+  private warnHeaders(capture: Capture, raw: unknown): void { if (this.headersTruncated(raw)) this.warning(capture, tMain('netCol.headersTruncated')) }
 }

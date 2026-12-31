@@ -8,9 +8,8 @@ import { useSubagentRun } from '@renderer/core/engine/subagent-store'
 import { Icon } from '@renderer/ui/icons'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { useHoverDetail } from '@renderer/ui/useHoverDetail'
-import { builtinAgentName } from '@shared/builtin-agents'
 import type { ChatFileContext } from '../conversation/shared/chat-link'
-import { sessionSubagentIcon, sessionSubagentName } from './subagents'
+import { localizedBuiltinAgentName, sessionSubagentIcon, sessionSubagentName } from './subagents'
 import { requestSessionSubagent } from './subagent-navigation'
 import { formatSubagentElapsed, sessionSubagentTiming } from './subagent-timing'
 import './subagent-card.css'
@@ -33,12 +32,12 @@ export function SubagentCard({ tool, fileContext, active = true }: {
   const current = useMemo(() => run ? { ...tool, subagent: run } : tool, [tool, run])
   const name = sessionSubagentName(current)
   const role = useMemo(() => {
-    if (run?.continuation?.builtinRole !== undefined) return builtinAgentName(run.continuation.builtinRole)
+    if (run?.continuation?.builtinRole !== undefined) return localizedBuiltinAgentName(run.continuation.builtinRole)
     try {
       const args: unknown = JSON.parse(tool.args)
-      return args && typeof args === 'object' && 'builtinRole' in args ? builtinAgentName(args.builtinRole) : undefined
+      return args && typeof args === 'object' && 'builtinRole' in args ? localizedBuiltinAgentName(args.builtinRole) : undefined
     } catch { return undefined }
-  }, [run?.continuation?.builtinRole, tool.args])
+  }, [run?.continuation?.builtinRole, tool.args, t])
   const running = !reference && (run ? isSubagentActive(run.status) : tool.state === 'running')
   const rawStatus = toolStatusLabel(current)
   const status = reference && !run ? t('collaboration.card.statusPublished')

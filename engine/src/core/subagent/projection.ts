@@ -15,6 +15,17 @@ export function resultMessage(run: SubagentRunView | SubagentRun): Message & { c
       ...(notification ? { subagentNotification: { runId: run.runId, ...(run.planStepId ? { planStepId: run.planStepId } : {}), parentToolCallId: run.parentToolCallId } } : {}) } }
 }
 
+/** Match the producer's structured identity, never text quoted from a child report. */
+export function isAsyncSubagentNotification(message: Message | undefined): boolean {
+  if (message?.role !== 'assistant' || message.toolCall || message.toolCallId || message.toolName) return false
+  const notice = message.metadata?.subagentNotification
+  const run: SubagentRunView | SubagentRun | undefined = message.metadata?.subagent
+  return typeof notice?.runId === 'string' && !!notice.runId && message.id === 'subagent-result:' + notice.runId
+    && typeof notice.parentToolCallId === 'string' && !!notice.parentToolCallId
+    && run?.parentToolName === 'subagent_start' && isTerminalRun(run.status)
+    && run.runId === notice.runId && run.parentToolCallId === notice.parentToolCallId
+}
+
 /** One exact terminal invocation; unrelated tenant queues cannot gate this root. */
 export async function projectOwnedSubagent(history: ConversationHistory, store: SubagentStore, tenantId: string, runId: string, seq: number): Promise<'appended' | 'duplicate' | 'suppressed'> {
   const prior = await store.ownedParentProjection(tenantId, runId, seq)

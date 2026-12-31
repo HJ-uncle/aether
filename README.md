@@ -32,7 +32,7 @@ Aether 是一款 AI 桌面工作台。你可以在同一个会话里让多个 Ag
 
 默认文件页为只读预览。仓库保留的 Monaco 编辑存储、保存命令及语言服务代码，不代表默认界面已经提供完整可写 IDE；PDF 和 Office 预览也不等于原应用编辑或无损排版。
 
-主导航为工作台、项目、Agent、Skill、MCP、插件、自动化；引擎监控与设置固定在左侧栏底部。协议中的 `work`／`code` 或自动化工具配置文案不代表两套前端界面。功能边界与可达入口见功能覆盖表。
+左侧常驻「+ 新任务」与「项目 / 搜索」，其余能力入口（Agent、Skill、MCP、插件、自动化）及引擎监控、设置统一收纳在侧栏底部「更多」上滑卡片中。协议中的 `work`／`code` 或自动化工具配置文案不代表两套前端界面。功能边界与可达入口见功能覆盖表。
 
 ## 架构
 
@@ -42,7 +42,7 @@ Aether 是一款 AI 桌面工作台。你可以在同一个会话里让多个 Ag
 | `src/preload/` | `window.aether` 具名 IPC 桥 |
 | `src/shared/` | 进程间契约、领域数据与身份类型 |
 | `src/renderer/src/app/` | 应用壳、导航、页面装配与内置命令 |
-| `src/renderer/src/features/` | 26 个功能域 |
+| `src/renderer/src/features/` | 31 个功能域 |
 | `src/renderer/src/core/` | 引擎客户端、文件目标、状态、主题及共享基础设施 |
 | `src/renderer/src/ui/` | 共享控件、菜单、弹窗、布局 |
 | `e2e/`、`e2e/config/` | 测试源码与集中配置 |
@@ -133,7 +133,7 @@ npm run test:e2e
 手动筛选测试时必须先构建，真实 Electron 用例读取 `out/`，不会自动使用最新源码：
 
 ```bash
-npx playwright test --config e2e/config/playwright.config.ts e2e/account-simplify-ui.spec.ts
+npx playwright test --config e2e/config/playwright.config.ts e2e/account-engine-integration.spec.ts
 npx playwright test --config e2e/config/playwright.config.ts -g "资源管理器"
 ```
 
@@ -149,7 +149,7 @@ npm run build:win:full
 
 默认从仓库内的 `engine/` 源码构建（也可用 `AETHER_ENGINE_SOURCE` 指定源码目录），生成一份新的 bundle `.tgz`，再用它打包客户端。流程校验归档摘要与包内引擎构建标识，成功后打印安装包和 `.tgz` 的路径。只生成本地产物，不上传。
 
-Windows 完整构建需要 .NET Framework 4.x 的 64 位 C# 编译器（`Framework64\v4.0.30319\csc.exe`）及 WPF/UI Automation 程序集。构建时从 C# 源码编译 `chrome-cookie-host.exe`、`command-supervisor.exe`、`aether-sandbox-runner.exe` 和 `aether-desktop-cua.exe`。产品名统一为 `Aether`，产品版本取自根 `package.json`，不使用独立的引擎版本号。编译失败会中止，不会改用仓库中的旧 EXE。
+Windows 完整构建需要 .NET Framework 4.x 的 64 位 C# 编译器（`Framework64\v4.0.30319\csc.exe`）及 WPF/UI Automation 程序集。构建时从 C# 源码编译 `chrome-cookie-host.exe`、`command-supervisor.exe`、`aether-sandbox-runner.exe` 和 `aether-desktop-cua.exe`。产品名统一为 `Aether`，桌面端与 `engine/` 共用同一版本号（当前 `1.3.0`），可通过 `npm run version:sync` / `npm run version:set` 同步更新根与 `engine/` 的清单及锁文件。编译失败会中止，不会改用仓库中的旧 EXE。
 
 也可单独打包客户端：
 
@@ -162,7 +162,7 @@ npm run build:unpack
 
 首次 `npm run prepare:engine` 会在构建机下载并校验这些归档；遇到连接重置、超时或临时 HTTP 错误时会自动重试，后续构建可复用 `.e2e-tmp/toolchains/downloads/`。离线构建可将 `AETHER_NODE_ARCHIVE`、`AETHER_PYTHON_ARCHIVE` 和 `AETHER_GIT_ARCHIVE` 分别指向与锁文件一致的本地归档。安装后使用这些工具不需要再次下载。
 
-`npm run verify:toolchains` 验证已准备的 Python、venv、pip、Node、npm、npx 和 Git；也可运行 `node scripts/verify-windows-toolchains.mjs <解包应用的resources目录>` 检查实际发行产物。`npm run verify:engine` 单独检查引擎原生依赖与语言服务。
+`npm run verify:toolchains` 验证已准备的 Python、venv、pip、Node、npm、npx 和 Git；也可运行 `node scripts/verify-windows-toolchains.mjs <解包应用的resources目录>` 检查实际发行产物（当前 `verify:engine` 也指向该工具链校验脚本；引擎运行时完整性检查脚本为 `scripts/verify-engine-runtime.mjs`）。
 
 要验证实际 Windows 发行包，可让端到端用例直接启动解包后的程序。用例覆盖没有系统工具和已选项目工具两种环境，检查本地终端、Git 仓库操作和离线 MCP 服务。
 

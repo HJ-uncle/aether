@@ -43,12 +43,14 @@
 <h2 id="step-1-create">二、创建 3 个最小文件</h2>
 <p>新建一个空目录（例如 <code>text-stats</code>），在里面依次放入下面三个文件。无需安装 npm 依赖，也不用手动编译 TypeScript。</p>
 <h3 id="step-1-manifest">1. 清单 <code>aether-plugin.json</code></h3>
-<p>声明一个 <code>stats</code> 工具、一个 Webview 页面和一个左侧主导航入口。所有局部 ID 使用小写字母开头，只含字母、数字与连字符。</p>
-<pre><code class="language-json">{
+<p>声明一个 <code>stats</code> 工具、一个 Webview 页面和一个左侧主导航入口。所有局部 ID 使用小写字母开头，只含字母、数字与连字符；<code>apiVersion</code>（固定 <code>1</code>）与 <code>runtime</code>（固定 <code>&quot;node&quot;</code>）为必填字段。</p>
+<pre><code class="language-json" data-file="aether-plugin.json">{
+  &quot;apiVersion&quot;: 1,
   &quot;id&quot;: &quot;text-stats&quot;,
   &quot;name&quot;: &quot;文本统计助手&quot;,
   &quot;version&quot;: &quot;0.1.0&quot;,
   &quot;description&quot;: &quot;统计文本字数、行数与预估阅读时长&quot;,
+  &quot;runtime&quot;: &quot;node&quot;,
   &quot;tools&quot;: [
     {
       &quot;name&quot;: &quot;stats&quot;,
@@ -80,7 +82,7 @@
 </code></pre>
 <h3 id="step-1-tool">2. 工具逻辑 <code>main.ts</code></h3>
 <p>使用 <code>$AE.defineTools()</code> 直接注册函数，省去手写 <code>stdin</code> / <code>stdout</code> 协议。同一份写法兼容一次性进程与 <code>persistent</code> 热进程池。</p>
-<pre><code class="language-ts">$AE.defineTools({
+<pre><code class="language-ts" data-file="main.ts">$AE.defineTools({
   stats: ({ text }: { text: string }) =&gt; {
     const trimmed = text.trim()
     const chars = [...text].length
@@ -92,7 +94,7 @@
 </code></pre>
 <h3 id="step-1-ui">3. 页面 <code>ui/main.html</code></h3>
 <p>页面脚本与样式须内联编写，并直接复用宿主预注入的主题变量（如 <code>--bg-surface</code>、<code>--fg</code>、<code>--accent</code>），深浅色切换会自动同步。</p>
-<pre><code class="language-html">&lt;!doctype html&gt;
+<pre><code class="language-html" data-file="ui/main.html">&lt;!doctype html&gt;
 &lt;html lang=&quot;zh-CN&quot;&gt;
 &lt;head&gt;
   &lt;meta charset=&quot;utf-8&quot;&gt;
@@ -125,7 +127,7 @@
 <h2 id="step-2-preview">三、打开开发模式并热重载</h2>
 <p>不需要打包就能在 Aether 中看到效果，修改文件后宿主会自动刷新预览：</p>
 <ol>
-  <li>点击左侧主导航<strong>「插件」</strong>，展开右上角<strong>「插件工作室」</strong>，选择<strong>「开发模式」</strong>（或顶部菜单「工具 → 插件 → 插件开发」）。</li>
+  <li>打开侧栏底部<strong>「更多 → 插件」</strong>，展开右上角<strong>「插件工作室」</strong>，选择<strong>「开发模式」</strong>（或顶部菜单「工具 → 插件 → 插件开发」）。</li>
   <li>选择刚才创建的 <code>text-stats</code> 目录，打开开发工程。</li>
   <li>切到<strong>「界面预览」</strong>输入文本并点击「开始统计」，即可看到工具返回值；也可以切到<strong>「工具测试」</strong>单独传参验证。</li>
   <li>试着修改 <code>main.ts</code> 中的返回值或文案并保存，默认开启的文件监听会自动热重载；必要时可点顶部<strong>「重新读取本地插件」</strong>。</li>

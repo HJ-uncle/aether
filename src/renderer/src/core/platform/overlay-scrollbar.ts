@@ -21,6 +21,13 @@ const ANIMATING_COLLAPSE_SELECTOR =
   '.ui-motion-collapse[data-motion-state="entering"], .ui-motion-collapse[data-motion-state="closing"]'
 
 const programmaticScrolls = new WeakMap<HTMLElement, { top: number; left: number; at: number }>()
+const verticalRangeUpdates = new WeakMap<HTMLElement, () => void>()
+
+/** Content can grow without a scroll or viewport resize. Reuse the pane's own
+ * pre-paint measurement; never wake a hidden bar or watch the whole subtree. */
+export function syncVerticalScrollRange(target: HTMLElement): void {
+  verticalRangeUpdates.get(target)?.()
+}
 
 const nowMs = (): number => (typeof performance !== 'undefined' ? performance.now() : Date.now())
 
@@ -239,6 +246,7 @@ function createAxisOverlay(axis: Axis): {
     mutation.disconnect()
     resize?.disconnect()
     hide()
+    if (isY && active) verticalRangeUpdates.delete(active)
     active = null
     barHovered = false
     targetHovered = false
@@ -276,6 +284,13 @@ function createAxisOverlay(axis: Axis): {
     thumb.style.transform = isY
       ? `translateY(${ratio * geo.travel}px)`
       : `translateX(${ratio * geo.travel}px)`
+  }
+
+  const layoutThumb = (trackStart: number, length: number, clientSize: number, scrollSize: number): void => {
+    const thumbSize = Math.min(length, Math.max(MIN_THUMB, (length * clientSize) / scrollSize))
+    cachedGeo = { scrollSize, clientSize, maximum: scrollSize - clientSize, trackStart, thumbSize, travel: length - thumbSize }
+    thumb.style[isY ? 'height' : 'width'] = `${thumbSize}px`
+    applyThumbTransform(cachedGeo)
   }
 
   const measureAndLayout = (): void => {
@@ -356,10 +371,6 @@ function createAxisOverlay(axis: Axis): {
       return
     }
 
-    const thumbSize = Math.min(trackLength, Math.max(MIN_THUMB, (trackLength * clientSize) / scrollSize))
-    const travel = trackLength - thumbSize
-    cachedGeo = { scrollSize, clientSize, maximum, trackStart: isY ? clipTop : clipLeft, thumbSize, travel }
-
     // 仅原生 Top Layer 模态框（dialog:modal）需挂在其内部，其余一律挂在 document.body，
     // 避免带 backdrop-filter / transform / overflow:hidden 的浮层改变 position:fixed 坐标系。
     const host = active.closest<HTMLElement>('dialog:modal') ?? document.body
@@ -374,17 +385,13 @@ function createAxisOverlay(axis: Axis): {
       bar.style.top = `${clipTop}px`
       bar.style.width = `${HIT_SIZE}px`
       bar.style.height = `${trackLength}px`
-      thumb.style.height = `${thumbSize}px`
-      thumb.style.width = ''
     } else {
       bar.style.left = `${clipLeft}px`
       bar.style.top = `${clipBottom - HIT_SIZE}px`
       bar.style.width = `${trackLength}px`
       bar.style.height = `${HIT_SIZE}px`
-      thumb.style.width = `${thumbSize}px`
-      thumb.style.height = ''
     }
-    applyThumbTransform(cachedGeo)
+    layoutThumb(isY ? clipTop : clipLeft, trackLength, clientSize, scrollSize)
     if (show) bar.classList.add('is-visible')
   }
 
@@ -417,11 +424,36 @@ function createAxisOverlay(axis: Axis): {
     }
   }
 
+  const syncRange = (): void => {
+    if (!active || drag || !wantsVisible()) return
+    if (!cachedGeo || needsFullLayout || active.clientHeight !== cachedGeo.clientSize) {
+      if (frame) {
+        cancelAnimationFrame(frame)
+        frame = 0
+      }
+      needsFullLayout = false
+      measureAndLayout()
+      return
+    }
+    const size = active.scrollHeight
+    const { scrollSize, clientSize, trackStart, travel, thumbSize } = cachedGeo
+    if (size <= clientSize + 1) {
+      if (!bar.hidden) hide()
+      return
+    }
+    if (size !== scrollSize) layoutThumb(trackStart, travel + thumbSize, clientSize, size)
+    else if (!bar.hidden) applyThumbTransform(cachedGeo)
+  }
+
   const activate = (target: HTMLElement, fullLayout: boolean): void => {
     if (drag && active !== target) return
     clearTimeout(hideTimer)
     const changed = active !== target
     if (changed) {
+      if (isY) {
+        if (active) verticalRangeUpdates.delete(active)
+        verticalRangeUpdates.set(target, syncRange)
+      }
       active = target
       cachedGeo = null
       observeActive(target)

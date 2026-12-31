@@ -608,7 +608,7 @@ test('Work process folds on completion while conversation thinking visibility su
     await expect(turn(1).locator('.turn-usage')).toHaveCount(1)
     await expect(footer.locator('.turn-usage')).toHaveCount(1)
     await expect(footer.locator('.turn-usage__value')).toHaveText('1.5M')
-    await expect(footer.locator('.turn-usage__unit')).toHaveText('tokens')
+    await expect(footer.locator('.turn-usage__unit')).toHaveText('词元')
     const metadataLines = await footer.locator('.turn-usage__text > span').evaluateAll(elements => elements.map(element => element.getBoundingClientRect().top))
     expect(Math.max(...metadataLines) - Math.min(...metadataLines)).toBeLessThanOrEqual(2)
     await footer.locator('.turn-usage__trigger').click()

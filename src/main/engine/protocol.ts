@@ -68,27 +68,27 @@ export function parseEngineManifest(value: unknown): EngineManifest {
     data.protocolVersion !== 1 ||
     data.subagentSchemaVersion !== 1
   ) {
-    throw new Error('引擎协议不兼容，请使用配套构建')
+    throw new Error(tMain('engineProto.incompatible'))
   }
   return data as unknown as EngineManifest
 }
 
 export function parseEngineMeta(value: unknown, expectedBuildId?: string): EngineMeta {
   const envelope = record(value)
-  if (envelope.code !== 200 && envelope.code !== 0) throw new Error('引擎 /meta 返回失败')
+  if (envelope.code !== 200 && envelope.code !== 0) throw new Error(tMain('engineProto.metaFailed'))
   const manifest = parseEngineManifest(envelope.data)
   const data = record(envelope.data)
   if (typeof data.instanceId !== 'string' || !data.instanceId.trim()) {
-    throw new Error('引擎没有有效实例身份')
+    throw new Error(tMain('engineProto.invalidInstance'))
   }
   if (expectedBuildId && manifest.buildId !== expectedBuildId) {
-    throw new Error('实际引擎与目标构建不一致，请停止旧进程后重试')
+    throw new Error(tMain('engineProto.buildMismatch'))
   }
   const launchContract = data.launchContract && typeof data.launchContract === 'object' && !Array.isArray(data.launchContract)
     ? data.launchContract as EngineLaunchContractSummary
     : undefined
   if (launchContract && launchContract.contractVersion !== RUNTIME_LAUNCH_CONTRACT_VERSION) {
-    throw new Error('引擎启动配置合同版本不兼容，请升级配套客户端或引擎')
+    throw new Error(tMain('engineProto.configIncompatible'))
   }
   return { ...manifest, instanceId: data.instanceId, ...(launchContract ? { launchContract } : {}) }
 }
@@ -96,7 +96,7 @@ export function parseEngineMeta(value: unknown, expectedBuildId?: string): Engin
 export function assertEngineHealth(value: unknown): void {
   const envelope = record(value)
   if ((envelope.code !== 200 && envelope.code !== 0) || record(envelope.data).status !== 'ok') {
-    throw new Error('引擎 /health 返回无效状态')
+    throw new Error(tMain('engineProto.healthInvalid'))
   }
 }
 
@@ -130,12 +130,12 @@ export function classifyEngineProbeAuthFailure(message: unknown): EngineProbeAut
 export function remoteInstanceToken(url: string, configuredToken?: string): string {
   const parsed = new URL(url)
   if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) {
-    throw new Error('远端引擎地址必须为不含凭证的 HTTP(S) 地址')
+    throw new Error(tMain('engineProto.remoteUrlHttp'))
   }
   const token = validateRemoteInstanceToken(configuredToken ?? '')
   const loopback = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1' || parsed.hostname === '[::1]'
   if (!token && !loopback) {
-    throw new Error('此服务需要实例令牌。请在「高级设置 → 实例令牌」中填写服务管理员提供的值，再连接。')
+    throw new Error(tMain('engineProto.instanceTokenRequired'))
   }
   return token
 }
@@ -143,11 +143,11 @@ export function remoteInstanceToken(url: string, configuredToken?: string): stri
 /** Both saved and environment credentials use the same HTTP-header validation. */
 export function validateRemoteInstanceToken(value: string): string {
   const token = value.trim()
-  if (token.length > 4096) throw new Error('远端令牌长度不能超过 4096 个字符')
+  if (token.length > 4096) throw new Error(tMain('engineProto.tokenTooLong'))
   for (const character of token) {
     const code = character.charCodeAt(0)
-    if (code < 32 || code === 127) throw new Error('远端令牌不能包含控制字符')
-    if (code > 255) throw new Error('远端令牌包含 HTTP 请求头不支持的字符')
+    if (code < 32 || code === 127) throw new Error(tMain('engineProto.tokenControlChar'))
+    if (code > 255) throw new Error(tMain('engineProto.tokenInvalidChar'))
   }
   return token
 }
@@ -243,50 +243,50 @@ export function remoteRequestError(mode: 'embedded' | 'remote', method: string, 
   const pathname = normalizeEnginePath(path).split('?')[0]
   // Plugin management always executes on the authenticated engine, including
   // import paths, tests and revisions. Renderer-local paths are never resolved.
-  if (pathname === '/api/v1/plugins') return method === 'GET' || method === 'POST' ? null : '此插件路径不支持该方法。'
+  if (pathname === '/api/v1/plugins') return method === 'GET' || method === 'POST' ? null : tMain('engineProto.pluginMethodUnsupported')
   if (pathname.startsWith('/api/v1/plugins/')) {
-    if (pathname === '/api/v1/plugins/runtime/changes') return method === 'GET' ? null : '插件目录变更订阅仅支持 GET。'
-    if (pathname === '/api/v1/plugins/runtime/events') return method === 'POST' ? null : '插件宿主事件仅支持 POST。'
-    if (pathname === '/api/v1/plugins/runtime/host-events') return method === 'GET' ? null : '插件宿主事件流仅支持 GET。'
-    if (pathname === '/api/v1/plugins/runtime/background') return method === 'GET' ? null : '插件后台状态仅支持 GET。'
-    if (pathname === '/api/v1/plugins/runtime/diagnostics') return method === 'GET' ? null : '插件运行诊断仅支持 GET。'
-    if (pathname === '/api/v1/plugins/project/capabilities') return method === 'GET' ? null : '插件能力目录仅支持 GET。'
-    if (pathname === '/api/v1/plugins/market/sources') return method === 'GET' || method === 'PUT' ? null : '插件市场源仅支持 GET 或 PUT。'
-    if (pathname === '/api/v1/plugins/market/catalogue') return method === 'GET' ? null : '插件发现目录仅支持 GET。'
-    if (pathname === '/api/v1/plugins/market/preview') return method === 'POST' ? null : '插件市场预览仅支持 POST。'
-    if (/^\/api\/v1\/plugins\/[a-z0-9][a-z0-9-]{0,47}\/export$/.test(pathname)) return method === 'GET' ? null : '插件导出仅支持 GET。'
-    if (/^\/api\/v1\/plugins\/[a-z0-9][a-z0-9-]{0,47}\/rollback$/.test(pathname)) return method === 'POST' ? null : '插件回滚仅支持 POST。'
-    if (/^\/api\/v1\/plugins\/[a-z0-9][a-z0-9-]{0,47}\/diagnostics\/reset$/.test(pathname)) return method === 'POST' ? null : '插件诊断重置仅支持 POST。'
-    if (/^\/api\/v1\/plugins\/[a-z0-9][a-z0-9-]{0,47}\/connectors\/[a-z][a-z0-9-]{0,47}\/secret$/.test(pathname)) return ['GET', 'PUT', 'DELETE'].includes(method) ? null : '插件连接器凭据仅支持 GET、PUT 或 DELETE。'
-    if (/^\/api\/v1\/plugins\/[a-z0-9][a-z0-9-]{0,47}\/agent-tools$/.test(pathname)) return method === 'GET' || method === 'PUT' ? null : '插件 Agent 工具仅支持 GET 或 PUT。'
-    if (/^\/api\/v1\/plugins\/(?:[a-z0-9][a-z0-9-]{0,47}|dev\/[a-zA-Z0-9_-]+)\/agents\/[a-zA-Z0-9_-]+\/respond$/.test(pathname)) return method === 'POST' ? null : '插件任务确认仅支持 POST。'
-    if (/^\/api\/v1\/plugins\/[a-z0-9][a-z0-9-]{0,47}\/settings$/.test(pathname)) return method === 'GET' || method === 'PUT' ? null : '插件设置仅支持 GET 或 PUT。'
-    if (/^\/api\/v1\/plugins\/[a-z0-9][a-z0-9-]{0,47}\/permissions$/.test(pathname)) return method === 'PUT' ? null : '插件权限仅支持 PUT。'
-    if (/^\/api\/v1\/plugins\/[a-z0-9][a-z0-9-]{0,47}\/permissions\/session$/.test(pathname)) return method === 'POST' ? null : '插件临时会话权限仅支持 POST。'
+    if (pathname === '/api/v1/plugins/runtime/changes') return method === 'GET' ? null : tMain('engineProto.pluginChangesGet')
+    if (pathname === '/api/v1/plugins/runtime/events') return method === 'POST' ? null : tMain('engineProto.pluginEventsPost')
+    if (pathname === '/api/v1/plugins/runtime/host-events') return method === 'GET' ? null : tMain('engineProto.pluginHostEventsGet')
+    if (pathname === '/api/v1/plugins/runtime/background') return method === 'GET' ? null : tMain('engineProto.pluginBackgroundGet')
+    if (pathname === '/api/v1/plugins/runtime/diagnostics') return method === 'GET' ? null : tMain('engineProto.pluginDiagnosticsGet')
+    if (pathname === '/api/v1/plugins/project/capabilities') return method === 'GET' ? null : tMain('engineProto.pluginCapabilitiesGet')
+    if (pathname === '/api/v1/plugins/market/sources') return method === 'GET' || method === 'PUT' ? null : tMain('engineProto.pluginMarketSources')
+    if (pathname === '/api/v1/plugins/market/catalogue') return method === 'GET' ? null : tMain('engineProto.pluginMarketCatalogue')
+    if (pathname === '/api/v1/plugins/market/preview') return method === 'POST' ? null : tMain('engineProto.pluginMarketPreview')
+    if (/^\/api\/v1\/plugins\/[a-z0-9][a-z0-9-]{0,47}\/export$/.test(pathname)) return method === 'GET' ? null : tMain('engineProto.pluginExportGet')
+    if (/^\/api\/v1\/plugins\/[a-z0-9][a-z0-9-]{0,47}\/rollback$/.test(pathname)) return method === 'POST' ? null : tMain('engineProto.pluginRollbackPost')
+    if (/^\/api\/v1\/plugins\/[a-z0-9][a-z0-9-]{0,47}\/diagnostics\/reset$/.test(pathname)) return method === 'POST' ? null : tMain('engineProto.pluginDiagResetPost')
+    if (/^\/api\/v1\/plugins\/[a-z0-9][a-z0-9-]{0,47}\/connectors\/[a-z][a-z0-9-]{0,47}\/secret$/.test(pathname)) return ['GET', 'PUT', 'DELETE'].includes(method) ? null : tMain('engineProto.pluginConnectorSecret')
+    if (/^\/api\/v1\/plugins\/[a-z0-9][a-z0-9-]{0,47}\/agent-tools$/.test(pathname)) return method === 'GET' || method === 'PUT' ? null : tMain('engineProto.pluginAgentTools')
+    if (/^\/api\/v1\/plugins\/(?:[a-z0-9][a-z0-9-]{0,47}|dev\/[a-zA-Z0-9_-]+)\/agents\/[a-zA-Z0-9_-]+\/respond$/.test(pathname)) return method === 'POST' ? null : tMain('engineProto.pluginAgentRespond')
+    if (/^\/api\/v1\/plugins\/[a-z0-9][a-z0-9-]{0,47}\/settings$/.test(pathname)) return method === 'GET' || method === 'PUT' ? null : tMain('engineProto.pluginSettings')
+    if (/^\/api\/v1\/plugins\/[a-z0-9][a-z0-9-]{0,47}\/permissions$/.test(pathname)) return method === 'PUT' ? null : tMain('engineProto.pluginPermissionsPut')
+    if (/^\/api\/v1\/plugins\/[a-z0-9][a-z0-9-]{0,47}\/permissions\/session$/.test(pathname)) return method === 'POST' ? null : tMain('engineProto.pluginSessionPermPost')
     if (/^\/api\/v1\/plugins\/dev(?:\/|$)/.test(pathname)) {
-      if (/^\/api\/v1\/plugins\/dev\/[a-zA-Z0-9_-]+\/agent-tools$/.test(pathname)) return method === 'GET' || method === 'PUT' ? null : '开发插件 Agent 工具仅支持 GET 或 PUT。'
-      if (/^\/api\/v1\/plugins\/dev\/[a-zA-Z0-9_-]+\/permissions$/.test(pathname)) return method === 'PUT' ? null : '开发插件权限仅支持 PUT。'
-      if (/^\/api\/v1\/plugins\/dev\/[a-zA-Z0-9_-]+\/events$/.test(pathname)) return method === 'GET' ? null : '开发插件热重载订阅仅支持 GET。'
-      return method === 'POST' && (pathname === '/api/v1/plugins/dev/open' || /^\/api\/v1\/plugins\/dev\/[a-zA-Z0-9_-]+\/(?:refresh|invoke|close|capabilities\/(?:invoke|stream))$/.test(pathname)) ? null : '此插件开发路径或方法尚未接入远端服务。'
+      if (/^\/api\/v1\/plugins\/dev\/[a-zA-Z0-9_-]+\/agent-tools$/.test(pathname)) return method === 'GET' || method === 'PUT' ? null : tMain('engineProto.devPluginAgentTools')
+      if (/^\/api\/v1\/plugins\/dev\/[a-zA-Z0-9_-]+\/permissions$/.test(pathname)) return method === 'PUT' ? null : tMain('engineProto.devPluginPermissionsPut')
+      if (/^\/api\/v1\/plugins\/dev\/[a-zA-Z0-9_-]+\/events$/.test(pathname)) return method === 'GET' ? null : tMain('engineProto.devPluginEventsGet')
+      return method === 'POST' && (pathname === '/api/v1/plugins/dev/open' || /^\/api\/v1\/plugins\/dev\/[a-zA-Z0-9_-]+\/(?:refresh|invoke|close|capabilities\/(?:invoke|stream))$/.test(pathname)) ? null : tMain('engineProto.devPluginUnsupported')
     }
-    if (/^\/api\/v1\/plugins\/[a-z0-9][a-z0-9-]{0,47}\/capabilities\/(?:invoke|stream)$/.test(pathname)) return method === 'POST' ? null : '插件能力仅支持 POST。'
-    if (pathname === '/api/v1/plugins/imports/preview-batch') return method === 'POST' ? null : '批量导入预览仅支持 POST。'
+    if (/^\/api\/v1\/plugins\/[a-z0-9][a-z0-9-]{0,47}\/capabilities\/(?:invoke|stream)$/.test(pathname)) return method === 'POST' ? null : tMain('engineProto.pluginCapabilityPost')
+    if (pathname === '/api/v1/plugins/imports/preview-batch') return method === 'POST' ? null : tMain('engineProto.pluginBatchPreviewPost')
     if (/^\/api\/v1\/plugins\/runtime\/apps(?:\/|$)/.test(pathname)) {
       return (method === 'GET' && (/^\/api\/v1\/plugins\/runtime\/apps\/[a-z0-9][a-z0-9-]{0,47}$/.test(pathname) || /^\/api\/v1\/plugins\/runtime\/apps\/[a-z0-9][a-z0-9-]{0,47}\/documents\/(?:(?:fence--|tool-renderer--)?[a-z][a-z0-9-]{0,47})$/.test(pathname)))
-        || (method === 'POST' && /^\/api\/v1\/plugins\/runtime\/apps\/[a-z0-9][a-z0-9-]{0,47}\/invoke$/.test(pathname)) ? null : '此插件运行路径或方法尚未接入远端服务。'
+        || (method === 'POST' && /^\/api\/v1\/plugins\/runtime\/apps\/[a-z0-9][a-z0-9-]{0,47}\/invoke$/.test(pathname)) ? null : tMain('engineProto.pluginRuntimeUnsupported')
     }
     // Project templates use a separate namespace, preserving existing plugin IDs.
     if (/^\/api\/v1\/plugins\/project\/templates(?:\/|$)/.test(pathname)) {
-      return method === 'GET' && /^\/api\/v1\/plugins\/project\/templates(?:\/[a-z0-9][a-z0-9-]{0,47})?$/.test(pathname) ? null : '此插件模板路径或方法尚未接入远端服务。'
+      return method === 'GET' && /^\/api\/v1\/plugins\/project\/templates(?:\/[a-z0-9][a-z0-9-]{0,47})?$/.test(pathname) ? null : tMain('engineProto.pluginTemplateUnsupported')
     }
     if (/^\/api\/v1\/plugins\/project\/exports(?:\/|$)/.test(pathname)) {
-      return method === 'GET' && /^\/api\/v1\/plugins\/project\/exports\/[a-z0-9][a-z0-9-]{0,47}$/.test(pathname) ? null : '此插件导出路径或方法尚未接入远端服务。'
+      return method === 'GET' && /^\/api\/v1\/plugins\/project\/exports\/[a-z0-9][a-z0-9-]{0,47}$/.test(pathname) ? null : tMain('engineProto.pluginExportUnsupported')
     }
     const supported = (method === 'GET' && (/^\/api\/v1\/plugins\/[a-z0-9][a-z0-9-]{0,47}$/.test(pathname) || /^\/api\/v1\/plugins\/imports\/[a-zA-Z0-9_-]+$/.test(pathname)))
       || (method === 'POST' && (/^\/api\/v1\/plugins\/[a-z0-9][a-z0-9-]{0,47}\/(publish|test)$/.test(pathname) || ['/api/v1/plugins/imports/preview', '/api/v1/plugins/imports/preview-batch'].includes(pathname) || /^\/api\/v1\/plugins\/imports\/[a-zA-Z0-9_-]+\/install$/.test(pathname)))
       || (['PUT', 'PATCH', 'DELETE'].includes(method) && /^\/api\/v1\/plugins\/[a-z0-9][a-z0-9-]{0,47}$/.test(pathname))
       || (method === 'DELETE' && /^\/api\/v1\/plugins\/imports\/[a-zA-Z0-9_-]+$/.test(pathname))
-    return supported ? null : '此插件路径或方法尚未接入远端服务。'
+    return supported ? null : tMain('engineProto.pluginUnsupported')
   }
   // Reserved automation endpoints must not fall through as a generic job ID.
   if (/^\/api\/v1\/cron\/(?:capabilities|preview|notifications|runs|runtime|events)(?:\/|$)/.test(pathname)) {
@@ -301,14 +301,14 @@ export function remoteRequestError(mode: 'embedded' | 'remote', method: string, 
       || pathname === '/api/v1/cron/notifications/read-all'
       || /^\/api\/v1\/cron\/notifications\/[a-zA-Z0-9_-]+\/read$/.test(pathname)
     )
-    return supported ? null : '此自动化路径或方法尚未接入远端服务。'
+    return supported ? null : tMain('engineProto.automationUnsupported')
   }
   if (method === 'GET' && REMOTE_READ_ROUTES.some(route => route.test(pathname))) return null
   if (method === 'POST' && REMOTE_CHAT_ROUTES.some(route => route.test(pathname))) return null
   // Settings are read-only from the remote desktop protocol. Provider/model
   // capabilities are not constrained by a client-side global concurrency knob.
   if (pathname === '/api/v1/settings') {
-    return method === 'GET' ? null : '远端设置仅支持读取。'
+    return method === 'GET' ? null : tMain('engineProto.remoteSettingsReadOnly')
   }
   // Custom agents are tenant-scoped engine records, with a narrow CRUD API.
   if (method === 'POST' && pathname === '/api/v1/agents') return null
@@ -362,7 +362,7 @@ export function remoteRequestError(mode: 'embedded' | 'remote', method: string, 
     /^\/api\/v1\/mesh\/local(?:\/[a-zA-Z0-9_.:-]+)*$/.test(pathname) &&
     ['GET', 'POST', 'PATCH', 'DELETE'].includes(method)
   ) return null
-  return '此入口尚未接入远端服务；请使用已接入的远端工作区、聊天、MCP、技能、知识库与代码图接口。'
+  return tMain('engineProto.remoteEndpointUnsupported')
 }
 
 /** Reject client-local absolute paths before they can reach a remote engine. */
@@ -373,20 +373,20 @@ export function remoteWorkspacePathError(mode: 'embedded' | 'remote', method: st
   if (REMOTE_STEER_ROUTE.test(pathname)) {
     if (!body || typeof body !== 'object' || Array.isArray(body) ||
       Object.keys(body).some(key => !['message', 'clientMessageId', 'expectedRunId'].includes(key)) ||
-      Object.values(body).some(value => typeof value !== 'string')) return '远端立即补充仅支持文字，附件请排到下一轮发送。'
+      Object.values(body).some(value => typeof value !== 'string')) return tMain('engineProto.remoteSteerTextOnly')
     return null
   }
   if (!/^\/api\/v1\/workspace\/(?:file|file\/create|folder\/create|file\/trash|file\/move|file\/copy)$/.test(pathname)) return null
-  if (!body || typeof body !== 'object' || Array.isArray(body)) return '远端工作区请求缺少有效的相对路径参数'
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return tMain('engineProto.remoteMissingRelPath')
   const record = body as Record<string, unknown>
   const fields = ['path', 'srcPath', 'destPath']
   for (const field of fields) {
     const value = record[field]
     if (value === undefined) continue
-    if (typeof value !== 'string' || !value.trim()) return '远端工作区路径无效'
+    if (typeof value !== 'string' || !value.trim()) return tMain('engineProto.remoteInvalidPath')
     const normalized = value.replace(/\\/g, '/')
     if (hasEncodedPathTraversal(value) || /^(?:[A-Za-z]:\/|\/\/|\/)/.test(normalized) || normalized.split('/').some(segment => segment === '..')) {
-      return '远端工作区不能使用本机绝对路径或越界路径'
+      return tMain('engineProto.remoteNoAbsolutePath')
     }
   }
   return null
@@ -403,7 +403,7 @@ export function engineHeaders(instanceToken: string, _toolProfile?: string): Rec
 /** A renderer cannot introduce arbitrary transport headers through this opt-in. */
 export function subagentProtocolHeaders(version: unknown): Record<string, string> {
   if (version === undefined) return {}
-  if (version !== 2) throw new Error('子 Agent 协议版本无效')
+  if (version !== 2) throw new Error(tMain('engineProto.invalidSubagentProto'))
   return { 'X-Aether-Subagent-Protocol': '2' }
 }
 
@@ -423,9 +423,9 @@ export function isAccountRequestPath(path: string): boolean {
 export function isChatSubmission(method: string, url: string, baseUrl: string, body: unknown): boolean {
   const chat = method === 'POST' && new URL(url).pathname === new URL(`${baseUrl}/api/v1/chat`).pathname
   if (!chat && body && typeof body === 'object') {
-    if ('imageEditBase' in body && body.imageEditBase !== undefined) throw new Error('指定底图只能随新消息提交，消息尚未发送。')
-    if ('mediaTurnOverrides' in body && body.mediaTurnOverrides !== undefined) throw new Error('本轮媒体参数只能随新消息提交，消息尚未发送。')
-    if ('directMedia' in body && body.directMedia !== undefined) throw new Error('直接媒体生成只能随新消息提交，消息尚未发送。')
+    if ('imageEditBase' in body && body.imageEditBase !== undefined) throw new Error(tMain('engineProto.imageEditBaseNewMsgOnly'))
+    if ('mediaTurnOverrides' in body && body.mediaTurnOverrides !== undefined) throw new Error(tMain('engineProto.mediaTurnNewMsgOnly'))
+    if ('directMedia' in body && body.directMedia !== undefined) throw new Error(tMain('engineProto.directMediaNewMsgOnly'))
   }
   return chat
 }

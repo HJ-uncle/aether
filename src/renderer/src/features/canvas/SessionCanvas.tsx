@@ -319,7 +319,7 @@ function imageDetails(
   if (frameDuration) rows.push({ label: t('canvas.detail.frameDuration'), value: <span title={t('canvas.detail.frameDurationTitle')}>{frameDuration}</span> })
   const turn = imageTurnDetails(messages, result), duration = formatElapsedDuration(turn.durationMs)
   if (duration) rows.push({ label: t('canvas.detail.turnDuration'), value: duration })
-  if (turn.tokens !== undefined) rows.push({ label: 'Token',
+  if (turn.tokens !== undefined) rows.push({ label: t('canvas.detail.tokens'),
     value: <span title={t('canvas.detail.tokenTitleImage')}>{formatInteger(turn.tokens)}{turn.partialTokens ? t('canvas.detail.partialTokens') : ''}</span> })
   const inputs = result.imageInputs ?? []
   if (inputs.length) rows.push({ label: t('canvas.detail.references'), value: <ol className="session-canvas__references">{inputs.map(input =>
