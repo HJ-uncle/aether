@@ -28,6 +28,7 @@ export interface SessionForkChild {
 
 export interface SessionForkRecord extends SessionForkOrigin {
   sessionId: string
+  archiveComplete?: boolean
 }
 
 const schemas = new WeakMap<Client, Promise<void>>()
@@ -49,12 +50,14 @@ function ensureForkLineageSchema(db: Client): Promise<void> {
         mapped_assistant_message_id TEXT,
         inherited_seq_watermark     INTEGER,
         inherited_turn_count        INTEGER,
+        archive_complete            INTEGER NOT NULL DEFAULT 0,
         forked_at                   INTEGER NOT NULL,
         PRIMARY KEY (tenant_id, session_id)
       )`)
       for (const col of [
         'ALTER TABLE conversation_forks ADD COLUMN inherited_seq_watermark INTEGER',
         'ALTER TABLE conversation_forks ADD COLUMN inherited_turn_count INTEGER',
+        'ALTER TABLE conversation_forks ADD COLUMN archive_complete INTEGER NOT NULL DEFAULT 0',
       ]) {
         try { await db.execute(col) } catch { /* column already exists */ }
       }
@@ -139,8 +142,8 @@ export class ForkLineageStore {
         source_turn_id, source_run_id, source_assistant_message_id,
         mapped_turn_id, mapped_run_id, mapped_assistant_message_id,
         inherited_seq_watermark, inherited_turn_count,
-        forked_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        forked_at, archive_complete
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       args: [
         tenantId,
         entry.sessionId,
@@ -155,7 +158,29 @@ export class ForkLineageStore {
         entry.inheritedSeqWatermark ?? null,
         entry.inheritedTurnCount ?? null,
         entry.forkedAt,
+        entry.archiveComplete ? 1 : 0,
       ],
+    })
+  }
+
+  async pendingArchive(tenantId: string, sessionId: string): Promise<SessionForkOrigin | null> {
+    const db = this.db
+    await ensureForkLineageSchema(db)
+    const result = await db.execute({
+      sql: `SELECT * FROM conversation_forks WHERE tenant_id=? AND session_id=? AND archive_complete=0`,
+      args: [tenantId, sessionId],
+    })
+    return result.rows.length ? rowToOrigin(result.rows[0]) : null
+  }
+
+  async completeArchive(tenantId: string, sessionId: string, messageDelta: number, turnDelta: number): Promise<void> {
+    const db = this.db
+    await ensureForkLineageSchema(db)
+    await db.execute({
+      sql: `UPDATE conversation_forks SET archive_complete=1,
+              inherited_seq_watermark=inherited_seq_watermark+?, inherited_turn_count=inherited_turn_count+?
+            WHERE tenant_id=? AND session_id=? AND archive_complete=0`,
+      args: [messageDelta, turnDelta, tenantId, sessionId],
     })
   }
 

@@ -1,5 +1,5 @@
 /** AI browser_open workspace-file authorization through the real bridge,
- * service and preview HTTP server. Only Electron views are inert test doubles. */
+ * service and custom preview protocol. Only Electron views are inert test doubles. */
 import { expect, test } from '@playwright/test'
 import { build, type Plugin } from 'esbuild'
 import { createRequire } from 'node:module'
@@ -48,25 +48,23 @@ function snapshot(baseUrl: string, mode: 'embedded' | 'remote' = 'embedded', ins
     runtimeSource: null, version: null, dataDir: null, error: null, updatedAt: 1, instanceId }
 }
 
-function inertElectron() {
-  const webContents = () => ({
+function createFakeWebContents() {
+  return {
     id: 1, on() {}, once() {}, setWindowOpenHandler() {}, isDestroyed: () => false,
     isLoading: () => false, loadURL: async () => {}, close() {},
     isDevToolsOpened: () => false, disableDeviceEmulation() {},
     debugger: { attached: false, on() {}, isAttached() { return this.attached }, attach() { this.attached = true }, detach() {}, sendCommand: async () => ({}) },
     navigationHistory: { canGoBack: () => false, canGoForward: () => false },
     setZoomFactor() {}, getZoomFactor: () => 1,
-  })
+  }
+}
+
+function inertElectron() {
   return {
     app: { isReady: () => true, getPath: () => fixture },
     protocol: { registerSchemesAsPrivileged() {} },
     session: { fromPartition: () => ({ setPermissionCheckHandler() {}, setPermissionRequestHandler() {}, on() {} }) },
     nativeImage: { createFromBuffer: () => ({ getSize: () => ({ width: 1, height: 1 }) }) },
-    WebContentsView: class {
-      webContents = webContents()
-      setBounds() {}
-      setVisible() {}
-    },
   }
 }
 
@@ -80,10 +78,12 @@ function load() {
 function service(subject: Subject): InstanceType<Subject['BrowserService']> {
   const owner = {
     isDestroyed: () => false, isMinimized: () => false, isVisible: () => true, once() {}, webContents: { on() {} },
-    contentView: { addChildView() {}, removeChildView() {} },
+    getContentSize: () => [1280, 800],
   } as unknown as BrowserWindow
   return new subject.BrowserService(() => owner, () => {},
-    (context, url) => preview ? subject.workspacePreviewUrl(context, url, preview) : Promise.reject(new Error('Workspace preview fixture is not initialized')))
+    (context, url) => preview ? subject.workspacePreviewUrl(context, url, preview) : Promise.reject(new Error('Workspace preview fixture is not initialized')),
+    preview,
+    async () => createFakeWebContents() as unknown as import('electron').WebContents)
 }
 
 interface PendingCommand { requestId: string; sessionId: string; action: 'open'; args: { url: string }; expiresAt: null }
@@ -111,7 +111,7 @@ async function engineServer(subject: Subject, directory: string): Promise<Fixtur
       const commands = pending.splice(0)
       if (commands.length) response.end(JSON.stringify({ code: 200, data: { commands } }))
       else {
-        const timer = setTimeout(() => response.end(JSON.stringify({ code: 200, data: { commands: [] } })), 5000)
+        const timer = setTimeout(() => response.end(JSON.stringify({ code: 200, data: { commands: [] } })), 50)
         timer.unref()
         request.on('close', () => clearTimeout(timer))
       }
@@ -169,11 +169,11 @@ test('embedded AI browser_open serves an unlisted workspace file but rejects a f
     engine.pending.push({ requestId: 'open-local', sessionId: 'session-local', action: 'open', args: { url: pathToFileURL(html).href }, expiresAt: null })
     await expect.poll(() => engine.results.length).toBe(1)
     expect(engine.results[0], engine.results[0]?.error).toMatchObject({ requestId: 'open-local', success: true })
-    const opened = JSON.parse(engine.results[0].output ?? '{}') as { url?: string }
+    const opened = JSON.parse(engine.results[0].output ?? '{}') as { url?: string; previewFile?: { path: string; name: string } }
     expect(opened.url).toBeDefined()
-    expect(new URL(opened.url!).protocol).toBe('http:')
-    expect(new URL(opened.url!).hostname).toBe('127.0.0.1')
-    expect(await (await fetch(opened.url!)).text()).toContain('Gomoku fixture')
+    expect(new URL(opened.url!).protocol).toBe('aether-preview:')
+    expect(opened.previewFile?.name).toBe('gomoku.html')
+    expect(await (await preview.respond(new Request(opened.url!))).text()).toContain('Gomoku fixture')
     expect(subject.getAllowedRoots()).not.toContain(workspace)
 
     engine.pending.push({ requestId: 'open-outside', sessionId: 'session-local', action: 'open', args: { url: pathToFileURL(escaped).href }, expiresAt: null })
@@ -193,18 +193,18 @@ test('workspace binding and realpath changes permanently revoke issued preview U
   try {
     const access = await subject.sessionPreviewAccess('session-local', identity)
     const url = await preview.open(join(linked, 'gomoku.html'), linked, access)
-    expect(await (await fetch(url)).text()).toBe('workspace')
+    expect(await (await preview.respond(new Request(url))).text()).toBe('workspace')
 
     engine.setBinding(replacement, 'epoch-2')
-    expect((await fetch(url)).status).toBe(404)
+    expect((await preview.respond(new Request(url))).status).toBe(404)
     engine.setBinding(linked)
-    expect((await fetch(url)).status).toBe(404)
+    expect((await preview.respond(new Request(url))).status).toBe(404)
 
     const rebound = await subject.sessionPreviewAccess('session-local', identity)
     const reboundUrl = await preview.open(join(linked, 'gomoku.html'), linked, rebound)
     renameSync(linked, join(fixture, 'old-link'))
     symlinkSync(replacement, linked, 'junction')
-    expect((await fetch(reboundUrl)).status).toBe(404)
+    expect((await preview.respond(new Request(reboundUrl))).status).toBe(404)
   } finally { preview.dispose(); await engine.close() }
 })
 
@@ -212,6 +212,7 @@ test('remote AI file opens keep the existing rejection and create no preview or 
   const subject = load(), workspace = join(fixture, 'work-home')
   mkdirSync(workspace); writeFileSync(join(workspace, 'gomoku.html'), 'private')
   subject.engineHost.setSnapshot(snapshot('https://remote.example.test', 'remote', 'remote-test'))
+  preview = new subject.BrowserPreviewServer()
   const browser = service(subject)
   try {
     const result = await browser.execute({ action: 'open', url: pathToFileURL(join(workspace, 'gomoku.html')).href },
@@ -223,5 +224,5 @@ test('remote AI file opens keep the existing rejection and create no preview or 
     await expect(subject.sessionPreviewAccess('session-local', {
       mode: 'remote', baseUrl: 'https://remote.example.test', instanceId: 'remote-test', accountId: null
     })).rejects.toThrow()
-  } finally { browser.dispose() }
+  } finally { browser.dispose(); preview.dispose() }
 })

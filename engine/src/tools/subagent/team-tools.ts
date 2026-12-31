@@ -102,13 +102,18 @@ export const subagentFollowupTool: Tool = {
   execute: guarded(async (raw, ctx) => {
     ctx.signal?.throwIfAborted()
     const input = args(raw, ['childSessionId', 'runId', 'message', 'requestKey', 'planStepId'])
-    const hasChild = typeof input.childSessionId === 'string' ? input.childSessionId.trim().length > 0 : input.childSessionId !== undefined
-    const hasRun = typeof input.runId === 'string' ? input.runId.trim().length > 0 : input.runId !== undefined
+    const hasChild = input.childSessionId !== undefined && input.childSessionId !== null
+      && (typeof input.childSessionId !== 'string' || input.childSessionId.trim().length > 0)
+    const hasRun = input.runId !== undefined && input.runId !== null
+      && (typeof input.runId !== 'string' || input.runId.trim().length > 0)
     if (hasChild === hasRun) throw new Error('Provide exactly one of runId or childSessionId')
     const message = required(input.message, 'message')
     if (!hasSubagentTaskContent(message)) throw new Error('续派消息需要包含实际任务，不能只有空白或标点。请补充要完成的工作。')
     if (Buffer.byteLength(message) > 32 * 1024) throw new Error('Follow-up message exceeds 32 KiB')
-    const key = required(input.requestKey ?? ctx.currentToolCallId, 'requestKey')
+    const rawRequestKey = input.requestKey === null || (typeof input.requestKey === 'string' && !input.requestKey.trim())
+      ? undefined
+      : input.requestKey
+    const key = required(rawRequestKey ?? ctx.currentToolCallId, 'requestKey')
     if (key.length > 256) throw new Error('Follow-up identity is too long')
     const rootSessionId = ctx.rootSessionId ?? ctx.sessionId
     if (ctx.parentSessionId && ctx.sessionId !== rootSessionId) {
@@ -135,7 +140,10 @@ export const subagentFollowupTool: Tool = {
       await authority(ctx, true)
       await requireAnchor(ctx, required(ctx.currentMessageId, 'message anchor'), required(ctx.currentToolCallId, 'tool anchor'))
     }
-    const planStepId = await resolvePlanStep(runner.store.db, ctx.tenantId, ctx.sessionId, input.planStepId)
+    const rawPlanStepId = input.planStepId === null || (typeof input.planStepId === 'string' && !input.planStepId.trim())
+      ? undefined
+      : input.planStepId
+    const planStepId = await resolvePlanStep(runner.store.db, ctx.tenantId, ctx.sessionId, rawPlanStepId)
     const link = planStepId ? { planStepId } : {}
     const payloadHash = createHash('sha256').update(JSON.stringify(planStepId ? [childSessionId, message, planStepId] : [childSessionId, message])).digest('hex')
     const existing = await runner.store.followupAdmission(ctx.tenantId, ctx.sessionId, requestKey)

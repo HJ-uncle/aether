@@ -18,6 +18,44 @@ import {
 import { isValidReasoningEffort } from '../../core/model-capabilities/overrides.js'
 import { deleteCronMemory } from '../../scheduler/cron-memory.js'
 
+const jobSchemas = new WeakMap<Client, Promise<void>>()
+export function ensureCronJobSchema(db: Client): Promise<void> {
+  let pending = jobSchemas.get(db)
+  if (!pending) {
+    pending = (async () => {
+      // Match the post-049 cron_jobs schema for fresh coordination-only databases.
+      await db.execute(`
+        CREATE TABLE IF NOT EXISTS cron_jobs (
+          id                  TEXT PRIMARY KEY,
+          tenant_id           TEXT NOT NULL DEFAULT 'default',
+          name                TEXT NOT NULL,
+          description         TEXT,
+          cron_expr           TEXT,
+          message             TEXT NOT NULL,
+          session_id          TEXT,
+          agent_id            TEXT,
+          thinking_mode       TEXT,
+          timeout_seconds     INTEGER CHECK (timeout_seconds IS NULL OR (typeof(timeout_seconds) = 'integer' AND timeout_seconds >= 0)),
+          enabled             INTEGER NOT NULL DEFAULT 1,
+          last_run_at         INTEGER,
+          next_run_at         INTEGER,
+          next_run_nominal_at INTEGER,
+          created_at          INTEGER NOT NULL,
+          updated_at          INTEGER NOT NULL,
+          configuration_json  TEXT,
+          revision            INTEGER NOT NULL DEFAULT 1,
+          schedule_revision   INTEGER NOT NULL DEFAULT 1
+        )
+      `)
+      await db.execute('CREATE INDEX IF NOT EXISTS idx_cron_tenant ON cron_jobs(tenant_id)')
+      await db.execute('CREATE INDEX IF NOT EXISTS idx_cron_enabled ON cron_jobs(enabled)')
+      await ensureCronJobP1Schema(db)
+    })().catch(error => { jobSchemas.delete(db); throw error })
+    jobSchemas.set(db, pending)
+  }
+  return pending
+}
+
 const jobP1Schemas = new WeakMap<Client, Promise<void>>()
 export function ensureCronJobP1Schema(db: Client): Promise<void> {
   let pending = jobP1Schemas.get(db)
@@ -172,7 +210,7 @@ export class CronStore {
   async create(tenantId:string,input:CreateCronJobInput,preparedId?:string,signal?:AbortSignal):Promise<CronJob> {
     throwIfAborted(signal)
     validateCronFields(input)
-    await ensureCronJobP1Schema(this.db)
+    await ensureCronJobSchema(this.db)
     const name=requiredText(input.name,'name'),message=requiredText(input.message,'message'),configuration=configurationForCreate(input)
     const id=preparedId??uuidv4(),now=Date.now(),enabled=input.enabled!==false,legacy=legacyColumns(configuration)
     const computed=enabled?computeCronNextRun(id,configuration.schedule,now):{nominalAt:null,actualAt:null}
@@ -184,15 +222,22 @@ export class CronStore {
     return (await this.getById(id,tenantId))!
   }
   async getById(id:string,tenantId:string):Promise<CronJob|null>{
+    await ensureCronJobSchema(this.db)
     const result=await this.db.execute({sql:'SELECT * FROM cron_jobs WHERE id=? AND tenant_id=?',args:[id,tenantId]})
     return result.rows[0]?cronJobFromRow(result.rows[0]):null
   }
-  async list(tenantId:string):Promise<CronJob[]>{return (await this.db.execute({sql:'SELECT * FROM cron_jobs WHERE tenant_id=? ORDER BY created_at DESC',args:[tenantId]})).rows.map(cronJobFromRow)}
-  async listEnabled():Promise<CronJob[]>{return (await this.db.execute('SELECT * FROM cron_jobs WHERE enabled=1')).rows.map(cronJobFromRow).filter(job=>job.enabled)}
+  async list(tenantId:string):Promise<CronJob[]>{
+    await ensureCronJobSchema(this.db)
+    return (await this.db.execute({sql:'SELECT * FROM cron_jobs WHERE tenant_id=? ORDER BY created_at DESC',args:[tenantId]})).rows.map(cronJobFromRow)
+  }
+  async listEnabled():Promise<CronJob[]>{
+    await ensureCronJobSchema(this.db)
+    return (await this.db.execute('SELECT * FROM cron_jobs WHERE enabled=1')).rows.map(cronJobFromRow).filter(job=>job.enabled)
+  }
   async update(id:string,tenantId:string,input:UpdateCronJobInput,signal?:AbortSignal):Promise<CronJob|null>{
     throwIfAborted(signal)
     validateCronFields(input)
-    await ensureCronJobP1Schema(this.db)
+    await ensureCronJobSchema(this.db)
     if(input.expectedRevision!==undefined && (!Number.isSafeInteger(input.expectedRevision)||input.expectedRevision<1))throw new CronValidationError('expectedRevision must be a positive integer')
     return withCronWrite(this.db,async tx=>{
       const result=await tx.execute({sql:'SELECT * FROM cron_jobs WHERE id=? AND tenant_id=?',args:[id,tenantId]})
@@ -223,9 +268,12 @@ export class CronStore {
     },signal)
   }
   async updateRuntime(id:string,lastRunAt:number,nextRunAt?:number|null):Promise<void>{
+    await ensureCronJobSchema(this.db)
     await this.db.execute({sql:'UPDATE cron_jobs SET last_run_at=?,next_run_at=?,updated_at=? WHERE id=?',args:[lastRunAt,nextRunAt??null,Date.now(),id]})
   }
   async delete(id:string,tenantId:string,expectedRevision?:number,signal?:AbortSignal):Promise<boolean>{
+    throwIfAborted(signal)
+    await ensureCronJobSchema(this.db)
     const deleted = await withCronWrite(this.db,async tx=>{
       if(expectedRevision!==undefined){
         const result=await tx.execute({sql:'SELECT revision FROM cron_jobs WHERE id=? AND tenant_id=?',args:[id,tenantId]})

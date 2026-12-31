@@ -1,4 +1,5 @@
 import type { BrowserNetworkEntry } from '@shared/browser'
+import { t } from '@renderer/core/i18n'
 
 export function networkDuration(value?: number): string {
   if (value === undefined || !Number.isFinite(value)) return '—'
@@ -13,8 +14,12 @@ export function networkSize(value?: number): string {
 }
 
 export function networkStatus(entry: BrowserNetworkEntry): string {
-  if (entry.error) return entry.status ? `${entry.status} · 失败` : '失败'
-  return entry.status ? String(entry.status) : entry.finished ? '—' : '等待中'
+  if (entry.error) {
+    return entry.status
+      ? t('browser.network.format.statusFailedWithCode', { status: entry.status })
+      : t('browser.network.format.statusFailed')
+  }
+  return entry.status ? String(entry.status) : entry.finished ? '—' : t('browser.network.format.statusPending')
 }
 
 export function requestName(url: string): string {

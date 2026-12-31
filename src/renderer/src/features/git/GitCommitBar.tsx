@@ -32,6 +32,7 @@ import { PromptDialog } from '../../ui/PromptDialog'
 import { pickDivergedStrategy } from './DivergedStrategyDialog'
 import { Icon } from '../../ui/icons'
 import { Spinner } from '../../ui/ui-primitives'
+import { useT } from '@renderer/core/i18n'
 import './git-commitbar.css'
 
 /**
@@ -43,14 +44,13 @@ import './git-commitbar.css'
 export { cleanAiCommitMessage } from '../../core/git/commit-message'
 import { prepareCommitSuggestion } from '../../core/git/commit-message'
 
-/** 远程操作的中文名（进度文案与失败提示共用） */
-const labels: Record<GitRemoteAction, string> = {
-  sync: '同步',
-  pull: '拉取',
-  pullRebase: '拉取（变基）',
-  push: '推送',
-  fetch: '获取',
-  publish: '发布分支'
+const remoteActionLabelKeys: Record<GitRemoteAction, string> = {
+  sync: 'git.remote.sync',
+  pull: 'git.remote.pull',
+  pullRebase: 'git.remote.pullRebase',
+  push: 'git.remote.push',
+  fetch: 'git.remote.fetch',
+  publish: 'git.remote.publish'
 }
 
 export type GitCommitMenuAction = 'commitStaged' | 'commitAll' | 'fetch' | 'pull' | 'push' | 'sync' | 'publish'
@@ -62,6 +62,7 @@ export interface GitCommitBarProps {
 }
 
 export function GitCommitBar({ onMenuActionsChange }: GitCommitBarProps = {}): JSX.Element {
+  const t = useT()
   const {
     setCommitMessage,
     getCommitDraftRevision,
@@ -119,30 +120,30 @@ export function GitCommitBar({ onMenuActionsChange }: GitCommitBarProps = {}): J
       ? !canCommit
       : !s.isRepo || !s.branch || s.loading
   const primaryBusy = remotePending !== ''
-  const pendingLabel = remotePending ? labels[remotePending] : ''
+  const pendingLabel = remotePending ? t(remoteActionLabelKeys[remotePending]) : ''
   const primaryIdle = primaryMode === 'commit' && !hasChanges
   const primaryLabel = primaryBusy
-    ? `正在${pendingLabel}`
+    ? t('git.commitBar.primaryBusy', { label: pendingLabel })
     : primaryMode === 'commit'
-      ? '提交'
+      ? t('git.commitBar.commit')
       : primaryMode === 'publish'
-        ? '发布'
-        : '同步更改'
+        ? t('git.commitBar.publish')
+        : t('git.commitBar.syncChanges')
   const primaryTitle = primaryBusy
     ? primaryLabel
     : opBusy
-      ? '正在执行 Git 操作…'
+      ? t('git.commitBar.opBusy')
       : primaryIdle
-        ? '工作区干净，且本地与远程已一致'
+        ? t('git.commitBar.cleanAndSynced')
         : primaryMode === 'commit'
           ? hasConflicts
-            ? '存在未解决的合并冲突，请先解决冲突后再提交'
+            ? t('git.commitBar.hasConflicts')
             : hasChanges && stagedFilesOf(s).length === 0
-              ? '提交全部改动（暂存区为空，将自动全部暂存后提交）'
-              : '提交暂存区（Enter）'
+              ? t('git.commitBar.commitAllHint')
+              : t('git.commitBar.commitStagedHint')
           : primaryMode === 'publish'
-            ? '发布当前分支到 origin 并设置上游'
-            : `同步更改：${s.behind ?? 0} 个待拉取，${s.ahead ?? 0} 个待推送`
+            ? t('git.commitBar.publishHint')
+            : t('git.commitBar.syncHint', { behind: s.behind ?? 0, ahead: s.ahead ?? 0 })
 
   /** 输入框随内容自动撑高，最高 10 行 */
   const autosize = (): void => {
@@ -168,7 +169,11 @@ export function GitCommitBar({ onMenuActionsChange }: GitCommitBarProps = {}): J
     const cwd = s.cwd
     setSuggesting(true)
     try {
-      const target = await store.captureTarget()
+      // 收集改动与调用模型须使用同一个已校验的工作区，后台读取不阻塞查看差异。
+      const { target, res } = await store.readClient(
+        async (client, target) => ({ target, res: await client.gitSuggestCommitMessage() }),
+        { background: true }
+      )
       const apply = (value: string): boolean => {
         assertGitTarget(target)
         if (getGitState().cwd !== cwd) return false
@@ -180,9 +185,8 @@ export function GitCommitBar({ onMenuActionsChange }: GitCommitBarProps = {}): J
         store.setCommitProposal('')
         return true
       }
-      const res = await store.readClient((client) => client.gitSuggestCommitMessage())
       if (!res.success) {
-        toast.error(res.error ?? '生成失败，请稍后重试')
+        toast.error(res.error ?? t('git.commitBar.suggestFailed'))
         return
       }
       // AI 增强：有改动上下文时让轻任务模型读 diff 生成更贴合的信息；
@@ -206,21 +210,21 @@ export function GitCommitBar({ onMenuActionsChange }: GitCommitBarProps = {}): J
             apply(cleaned)
             return
           }
-          aiError = 'AI 返回了空内容'
+          aiError = t('git.commitBar.aiEmpty')
         } catch (err) {
-          aiError = err instanceof Error ? err.message : '请求失败'
+          aiError = err instanceof Error ? err.message : t('git.commitBar.requestFailed')
         }
         if (res.message) {
           assertGitTarget(target)
           if (!apply(res.message)) return
-          toast.warning(`AI 提交信息不可用（${aiError ?? '返回为空'}），已使用本地摘要`)
+          toast.warning(t('git.commitBar.aiFallbackWarning', { reason: aiError ?? t('git.commitBar.aiEmptyShort') }))
           return
         }
       }
       if (res.message) apply(res.message)
-      else toast.error('生成失败，请稍后重试')
+      else toast.error(t('git.commitBar.suggestFailed'))
     } catch (err) {
-      if (mounted.current) toast.error(err instanceof Error ? err.message : '生成失败，请稍后重试')
+      if (mounted.current) toast.error(err instanceof Error ? err.message : t('git.commitBar.suggestFailed'))
     } finally {
       release()
       suggestInFlight.current = false
@@ -232,8 +236,8 @@ export function GitCommitBar({ onMenuActionsChange }: GitCommitBarProps = {}): J
     if (!canCommit) return
     const smart = stagedFilesOf(s).length === 0
     const res = await commit()
-    if (res.success) toast.success(smart ? '已提交全部改动' : '提交成功')
-    else toast.error(res.error ?? '提交失败')
+    if (res.success) toast.success(smart ? t('git.commitBar.committedAll') : t('git.commitBar.commitSucceeded'))
+    else toast.error(res.error ?? t('git.commitBar.commitFailed'))
   }
 
   /** 口令用密码输入框承载，避免在重试远程操作时暴露明文。 */
@@ -256,8 +260,8 @@ export function GitCommitBar({ onMenuActionsChange }: GitCommitBarProps = {}): J
         await forceRefreshGit()
       }
       if (!result) return
-      if (result.success) toast.success(`${labels[action]}完成`)
-      else toast.error(result.error ?? `${labels[action]}失败`)
+      if (result.success) toast.success(t('git.remote.actionCompleted', { label: t(remoteActionLabelKeys[action]) }))
+      else toast.error(result.error ?? t('git.remote.actionFailed', { label: t(remoteActionLabelKeys[action]) }))
     } finally {
       setRemotePending('')
     }
@@ -280,81 +284,81 @@ export function GitCommitBar({ onMenuActionsChange }: GitCommitBarProps = {}): J
   ): Promise<void> => {
     const res = await action()
     if (res.success) toast.success(ok)
-    else toast.error(res.error ?? '操作失败')
+    else toast.error(res.error ?? t('git.common.operationFailed'))
   }
 
   const menuItems: ContextMenuItem[] =
     primaryMode === 'commit'
       ? [          {
             id: 'commit',
-            label: '提交（暂存区）',
+            label: t('git.commitBar.menuCommitStaged'),
             disabled: opBusy || !canCommitStaged,
-            onSelect: () => void runSimple(commitStaged, '提交成功')
+            onSelect: () => void runSimple(commitStaged, t('git.commitBar.commitSucceeded'))
           },
           {
             id: 'commitAll',
-            label: '提交（全部改动）',
+            label: t('git.commitBar.menuCommitAll'),
             disabled: opBusy || changeCountOf(s) === 0 || !s.commitMessage.trim(),
-            onSelect: () => void runSimple(commitAll, '已提交全部改动')
+            onSelect: () => void runSimple(commitAll, t('git.commitBar.committedAll'))
           },
           {
             id: 'commitPush',
-            label: '提交并推送',
+            label: t('git.commitBar.menuCommitPush'),
             separatorBefore: true,
             disabled: opBusy || !hasChanges,
             onSelect: () => {
               void (async () => {
                 const c = await commit()
-                if (!c.success) return toast.error(c.error ?? '提交失败')
+                if (!c.success) return toast.error(c.error ?? t('git.commitBar.commitFailed'))
                 const p = await push()
-                if (p.success) toast.success('已提交并推送')
-                else toast.error(p.error ?? '推送失败')
+                if (p.success) toast.success(t('git.commitBar.committedAndPushed'))
+                else toast.error(p.error ?? t('git.commitBar.pushFailed'))
               })()
             }
           },
           {
             id: 'commitSync',
-            label: '提交并同步',
+            label: t('git.commitBar.menuCommitSync'),
             disabled: opBusy || !hasChanges,
             onSelect: () => {
               void (async () => {
                 const c = await commit()
-                if (!c.success) return toast.error(c.error ?? '提交失败')
+                if (!c.success) return toast.error(c.error ?? t('git.commitBar.commitFailed'))
                 await runRemote('sync')
               })()
             }
           },
           {
             id: 'amend',
-            label: '修补上一次提交（amend）',
+            label: t('git.commitBar.menuAmend'),
             separatorBefore: true,
             disabled: opBusy,
-            onSelect: () => void runSimple(() => commitAmend(), '已修补上一次提交')
+            onSelect: () => void runSimple(() => commitAmend(), t('git.commitBar.amended'))
           },
           {
             id: 'undo',
-            label: '撤销上一次提交',
+            label: t('git.commitBar.menuUndo'),
             disabled: opBusy,
-            onSelect: () => void runSimple(undoCommit, '已撤销上一次提交')
+            onSelect: () => void runSimple(undoCommit, t('git.commitBar.undone'))
           },
-          { id: 'empty', label: '空提交…', disabled: opBusy, onSelect: () => setEmptyAsk(true) }
+          { id: 'empty', label: t('git.commitBar.menuEmpty'), disabled: opBusy, onSelect: () => setEmptyAsk(true) }
         ]
       : [
           {
             id: 'sync',
-            label: '同步更改（先拉取再推送）',
+            label: t('git.commitBar.menuSync'),
             disabled: opBusy || !s.upstream,
             onSelect: () => void runRemote('sync')
           },
           {
             id: 'pull',
-            label: '拉取',
+            label: t('git.commitBar.menuPull'),
             disabled: opBusy || !s.upstream,
             onSelect: () => void runRemote('pull')
           },
           {
             id: 'push',
-            label: s.upstream ? '推送' : '发布分支到 origin',
+            label: s.upstream ? t('git.commitBar.menuPush') : t('git.commitBar.menuPublish'),
             disabled: opBusy,
             onSelect: () => void runRemote(s.upstream ? 'push' : 'publish')
           }
@@ -372,8 +376,8 @@ export function GitCommitBar({ onMenuActionsChange }: GitCommitBarProps = {}): J
     }
     const notify = menuCallbackRef.current
     notify?.(availability, {
-      commitStaged: () => runSimple(commitStaged, '提交成功'),
-      commitAll: () => runSimple(commitAll, '已提交全部改动'),
+      commitStaged: () => runSimple(commitStaged, t('git.commitBar.commitSucceeded')),
+      commitAll: () => runSimple(commitAll, t('git.commitBar.committedAll')),
       fetch: () => runRemote('fetch'), pull: () => runRemote('pull'), push: () => runRemote('push'),
       sync: () => runRemote('sync'), publish: () => runRemote('publish')
     })
@@ -388,8 +392,8 @@ export function GitCommitBar({ onMenuActionsChange }: GitCommitBarProps = {}): J
           className="git-commitbar__input ui-input"
           rows={1}
           value={s.commitMessage}
-          placeholder="提交信息"
-          aria-label="提交信息"
+          placeholder={t('git.commitBar.messagePlaceholder')}
+          aria-label={t('git.commitBar.messagePlaceholder')}
           onChange={(event) => setCommitMessage(event.target.value)}
           onKeyDown={(event) => {
             if (event.nativeEvent.isComposing) return
@@ -404,7 +408,7 @@ export function GitCommitBar({ onMenuActionsChange }: GitCommitBarProps = {}): J
           className="git-commitbar__ai"
           disabled={suggesting || opBusy || !hasChanges}
           aria-busy={suggesting || s.operation === 'suggestion'}
-          title={hasChanges ? 'AI 帮我写提交信息' : '工作区干净，没有可总结的改动'}
+          title={hasChanges ? t('git.commitBar.aiSuggestTitle') : t('git.commitBar.aiSuggestDisabledTitle')}
           onClick={() => void handleSuggest()}
         >
           {suggesting || s.operation === 'suggestion' ? (
@@ -417,7 +421,7 @@ export function GitCommitBar({ onMenuActionsChange }: GitCommitBarProps = {}): J
 
       {s.commitProposal ? (
         <div className="git-commitbar__proposal" role="status">
-          <span>草稿已修改，AI 建议已保留</span>
+          <span>{t('git.commitBar.proposalBanner')}</span>
           <pre>{s.commitProposal}</pre>
           <button
             type="button"
@@ -427,10 +431,10 @@ export function GitCommitBar({ onMenuActionsChange }: GitCommitBarProps = {}): J
               store.setCommitProposal('')
             }}
           >
-            采用建议
+            {t('git.commitBar.applyProposal')}
           </button>
           <button type="button" className="btn" onClick={() => store.setCommitProposal('')}>
-            保留当前草稿
+            {t('git.commitBar.keepDraft')}
           </button>
         </div>
       ) : null}
@@ -459,7 +463,7 @@ export function GitCommitBar({ onMenuActionsChange }: GitCommitBarProps = {}): J
           type="button"
           className="git-commitbar__more"
           disabled={committingAny}
-          title="更多提交方式"
+          title={t('git.commitBar.moreActions')}
           onClick={(event) => setMenu({ x: event.clientX, y: event.clientY })}
         >
           <Icon name="chevron" size={16} />
@@ -472,13 +476,13 @@ export function GitCommitBar({ onMenuActionsChange }: GitCommitBarProps = {}): J
 
       {sshAsk ? (
         <PromptDialog
-          title="加载 SSH 私钥"
+          title={t('git.ssh.loadKeyTitle')}
           className="git-dialog"
           width={480}
           inputType="password"
-          label="请输入 SSH 私钥口令，加载后重试本次操作。"
-          confirmLabel="加载并重试"
-          validate={(v) => (v ? null : '请输入口令')}
+          label={t('git.ssh.loadKeyLabel')}
+          confirmLabel={t('git.ssh.loadAndRetry')}
+          validate={(v) => (v ? null : t('git.ssh.enterPassphrase'))}
           onConfirm={(v) => sshAsk.resolve(v)}
           onClose={() => {
             sshAsk.resolve(null)
@@ -489,15 +493,15 @@ export function GitCommitBar({ onMenuActionsChange }: GitCommitBarProps = {}): J
 
       {emptyAsk ? (
         <PromptDialog
-          title="空提交"
+          title={t('git.commitBar.emptyCommitTitle')}
           className="git-dialog"
           width={480}
-          label="提交信息"
-          confirmLabel="创建空提交"
+          label={t('git.commitBar.messagePlaceholder')}
+          confirmLabel={t('git.commitBar.createEmptyCommit')}
           onConfirm={async (msg) => {
             const res = await commitEmpty(msg)
-            if (!res.success) throw new Error(res.error ?? '空提交失败')
-            toast.success('已创建空提交')
+            if (!res.success) throw new Error(res.error ?? t('git.commitBar.emptyCommitFailed'))
+            toast.success(t('git.commitBar.emptyCommitCreated'))
           }}
           onClose={() => setEmptyAsk(false)}
         />

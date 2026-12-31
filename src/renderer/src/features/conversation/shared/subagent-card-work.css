@@ -77,11 +77,12 @@
   flex: 0 0 14px;
   color: var(--fg-faint);
   transform: rotate(-90deg);
-  transition: transform var(--duration-fast) var(--ease-out);
+  transition: transform var(--motion-collapse-exit) var(--motion-collapse-ease-out);
 }
 
 .subagent-card.subagent-card--work[open] .subagent-card__chevron {
   transform: rotate(0deg);
+  transition: transform var(--motion-collapse-enter) var(--motion-collapse-ease-in);
 }
 
 .subagent-card.subagent-card--work .subagent-card__stop {

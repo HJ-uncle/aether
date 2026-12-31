@@ -9,6 +9,7 @@ import { MAX_FILE_SIZE } from './constants.js'
 import { ChangeRecordingError, commitWriteChangeWithReceipt, decodeEditableText, readOldSnapshot } from './change-recorder.js'
 import { describeFileBytes, formatWriteReceipt } from './write-receipt.js'
 import { fileBatchSchema, hasFileBatch } from './file-batch.js'
+import { startFileBatchProgress } from './file-batch-progress.js'
 
 interface TextEdit { oldText: string; newText: string }
 interface EditFileArgs { path: string; expectedHash: string; edits: TextEdit[] }
@@ -124,13 +125,65 @@ function diagnoseNoMatch(original: string, oldText: string): { diagnostics: NoMa
   return { diagnostics, summary: hints.length ? ` (${hints.join('; ')})` : '' }
 }
 
-function validArgs(value: unknown): value is EditFileArgs {
-  if (!value || typeof value !== 'object') return false
-  const args = value as EditFileArgs
-  return typeof args.path === 'string' && args.path.trim().length > 0 &&
-    typeof args.expectedHash === 'string' && /^sha256:[a-f0-9]{64}$/.test(args.expectedHash) &&
-    Array.isArray(args.edits) && args.edits.length > 0 && args.edits.every(edit => edit &&
-      typeof edit.oldText === 'string' && edit.oldText.length > 0 && typeof edit.newText === 'string')
+const EDIT_ITEM_KEYS = ['path', 'expectedHash', 'edits'] as const
+const EDIT_ENTRY_KEYS = ['oldText', 'newText'] as const
+const SHA256_HASH_PATTERN = /^sha256:[a-f0-9]{64}$/
+
+function describeHashProblem(value: unknown): string | undefined {
+  if (typeof value !== 'string' || !value.trim()) {
+    return 'expectedHash is required (sha256:<64 hex chars> from the latest receipt)'
+  }
+  if (value === 'missing') {
+    return 'expectedHash "missing" is invalid for edit_file; use write_file to create a file'
+  }
+  if (!value.startsWith('sha256:')) {
+    return 'expectedHash must start with "sha256:" followed by 64 lowercase hex chars'
+  }
+  const digest = value.slice('sha256:'.length)
+  if (!/^[a-f0-9]+$/.test(digest)) {
+    return /^[a-fA-F0-9]+$/.test(digest)
+      ? 'expectedHash must use lowercase hex chars after "sha256:"'
+      : 'expectedHash must contain only lowercase hex chars after "sha256:"'
+  }
+  if (digest.length !== 64) {
+    return `expectedHash must have 64 hex chars after "sha256:" (got ${digest.length}); copy it from the latest receipt`
+  }
+  return SHA256_HASH_PATTERN.test(value) ? undefined : 'expectedHash must be sha256:<64 lowercase hex chars>'
+}
+
+function editItemProblem(value: unknown): string | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return 'arguments must be an object with {path, expectedHash, edits}'
+  }
+  const item = value as Record<string, unknown>
+  if (Object.hasOwn(item, 'files')) {
+    return 'nested "files" batch is not allowed'
+  }
+  const extraKey = Object.keys(item).find(key => !(EDIT_ITEM_KEYS as readonly string[]).includes(key))
+  if (extraKey !== undefined) return `unsupported argument "${extraKey}"`
+  if (typeof item.path !== 'string' || !item.path.trim()) {
+    return 'path must be a non-empty string'
+  }
+  const hashProblem = describeHashProblem(item.expectedHash)
+  if (hashProblem !== undefined) return hashProblem
+  if (!Array.isArray(item.edits) || item.edits.length === 0) {
+    return 'edits must be a non-empty array of {oldText, newText}'
+  }
+  for (const [index, edit] of item.edits.entries()) {
+    if (!edit || typeof edit !== 'object' || Array.isArray(edit)) {
+      return `edits[${index}] must be an object with {oldText, newText}`
+    }
+    const entry = edit as Record<string, unknown>
+    const extraEditKey = Object.keys(entry).find(key => !(EDIT_ENTRY_KEYS as readonly string[]).includes(key))
+    if (extraEditKey !== undefined) return `edits[${index}] has unsupported argument "${extraEditKey}"`
+    if (typeof entry.oldText !== 'string' || entry.oldText.length === 0) {
+      return `edits[${index}].oldText must be a non-empty string`
+    }
+    if (typeof entry.newText !== 'string') {
+      return `edits[${index}].newText must be a string`
+    }
+  }
+  return undefined
 }
 
 interface PreparedEdit {
@@ -264,7 +317,7 @@ function batchStat(file: string): fs.Stats | ToolResult {
   catch (error) { return (error as NodeJS.ErrnoException).code === 'ENOENT' ? missingFile() : editError(error) }
 }
 
-function batchRow(args: EditFileArgs, file: string, result: ToolResult) {
+function batchRow(requestedHash: string | null, file: string, result: ToolResult) {
   const details = result.metadata
   // An input version is not an observed version. Missing or unobserved bytes
   // must not be presented as a new hash that the caller can use for a retry.
@@ -274,7 +327,7 @@ function batchRow(args: EditFileArgs, file: string, result: ToolResult) {
   while (JSON.stringify(message).length > 162) message = message.slice(0, -1)
   return { path: file, success: result.success, error: result.error ?? null,
     output: { expectedHash, sha256: expectedHash?.startsWith('sha256:') ? expectedHash.slice(7) : null,
-      requestedHash: args.expectedHash, fileMutationApplied: details?.fileMutationApplied === true,
+      requestedHash, fileMutationApplied: details?.fileMutationApplied === true,
       ...(message ? { message } : {}) } }
 }
 
@@ -286,47 +339,91 @@ function batchEnvelope(files: BatchRow[], preflightFailed: boolean) {
 }
 
 async function executeBatch(raw: Record<string, unknown>, ctx: AgentContext): Promise<ToolResult> {
-  const batchFailure = (code: string, message: string) => failure(code, message, { batch: true, preflightFailed: true })
-  const files = raw.files
-  if (Object.keys(raw).some(key => key !== 'files') || !Array.isArray(files) || files.length < 1 || files.length > 16
-    || !Array.from(files as unknown[]).every(item => validArgs(item) && !Array.isArray(item)
-      && Object.keys(item).every(key => key === 'path' || key === 'expectedHash' || key === 'edits'))) {
-    return batchFailure('EDIT_INVALID_ARGUMENTS', 'Use only files:[{path, expectedHash, edits}], with 1 to 16 items.')
+  const batchFailure = (code: string, message: string, extra: Record<string, unknown> = {}) =>
+    failure(code, message, { batch: true, preflightFailed: true, ...extra })
+  const extraTopKey = Object.keys(raw).find(key => key !== 'files')
+  if (extraTopKey !== undefined) {
+    return batchFailure('EDIT_INVALID_ARGUMENTS', `Cannot mix top-level "${extraTopKey}" with "files"; use only files:[{path, expectedHash, edits}].`)
   }
-  const argsList = files as EditFileArgs[]
-  const targets = argsList.map(args => ({ args, file: args.path, problem: undefined as ToolResult | undefined }))
+  const files = raw.files
+  if (!Array.isArray(files) || files.length < 1 || files.length > 16) {
+    return batchFailure('EDIT_INVALID_ARGUMENTS', `files must be an array with 1 to 16 items (got ${Array.isArray(files) ? files.length : typeof files}).`)
+  }
+  for (const [index, item] of files.entries()) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      return batchFailure('EDIT_INVALID_ARGUMENTS', `files[${index}] must be an object with {path, expectedHash, edits}.`)
+    }
+    if (Object.hasOwn(item, 'files')) {
+      return batchFailure('EDIT_INVALID_ARGUMENTS', `files[${index}] cannot nest "files"; pass flat single-file items.`)
+    }
+  }
+  const rawItems = files as Record<string, unknown>[]
+  const targets = rawItems.map((item, index) => {
+    const rawPath = typeof item.path === 'string' ? item.path : ''
+    const hasPath = rawPath.trim().length > 0
+    const requestedHash = typeof item.expectedHash === 'string' ? item.expectedHash : null
+    const problem = editItemProblem(item)
+    return {
+      index,
+      rawPath,
+      hasPath,
+      requestedHash,
+      args: problem === undefined ? (item as unknown as EditFileArgs) : undefined,
+      file: rawPath,
+      itemReason: problem,
+      itemProblem: problem === undefined ? undefined : failure('EDIT_INVALID_ARGUMENTS', `files[${index}]: ${problem}`, { index }),
+      structuralProblem: undefined as ToolResult | undefined,
+    }
+  })
+  if (targets.every(target => target.itemProblem !== undefined)) {
+    const invalidItems = targets.map(target => ({ index: target.index, path: target.rawPath, reason: target.itemReason! }))
+    const detail = invalidItems.map(entry => `files[${entry.index}]: ${entry.reason}`).join('; ')
+    const limit = Math.max(120, getToolOutputLimit(ctx.toolProfile, ctx) - 'EDIT_INVALID_ARGUMENTS: '.length)
+    const bounded = detail.length > limit ? `${detail.slice(0, Math.max(1, limit - 1))}…` : detail
+    return batchFailure('EDIT_INVALID_ARGUMENTS', bounded, {
+      invalidItems,
+      batchStatus: 'all_failed',
+      succeededCount: 0,
+      failedCount: targets.length,
+    })
+  }
   const finish = (results: ToolResult[], preflightFailed: boolean): ToolResult => {
-    const envelope = batchEnvelope(targets.map(({ args, file }, index) => batchRow(args, file, results[index])), preflightFailed)
+    const envelope = batchEnvelope(targets.map(({ requestedHash, file }, index) => batchRow(requestedHash, file, results[index])), preflightFailed)
     const changes = results.flatMap(result => result.change ? [result.change] : [])
     const success = envelope.failedCount === 0
     return { success, ...(!success ? { error: preflightFailed ? 'EDIT_BATCH_PREFLIGHT_FAILED' : 'EDIT_BATCH_FAILED' } : {}),
       output: JSON.stringify(envelope), ...(changes.length ? { changes } : {}),
       metadata: { ...envelope, fileMutationApplied: results.some(result => result.metadata?.fileMutationApplied === true) } }
   }
-  const abortPreflight = () => finish(targets.map(({ problem }) => problem ?? notExecuted()), true)
+  const abortPreflight = () => finish(targets.map(({ structuralProblem }) => structuralProblem ?? notExecuted()), true)
   for (const target of targets) {
+    if (!target.hasPath) continue
     try {
       throwIfAborted(ctx.signal)
-      target.file = canonicalFilePathSync(workspaceManager.resolveSafePath(ctx, target.args.path))
+      target.file = canonicalFilePathSync(workspaceManager.resolveSafePath(ctx, target.rawPath))
       workspaceManager.resolveSafePath(ctx, target.file)
-    } catch (error) { target.problem = editError(error) }
+    } catch (error) { target.structuralProblem = editError(error) }
   }
   // Ensure the structured receipts fit before any write; errors are bounded and
   // full file previews are omitted so each measured version stays visible.
-  const largestRows = targets.map(({ args, file }) => batchRow(args, file, failure('E'.repeat(64), 'x'.repeat(160), {
+  const largestRows = targets.map(({ requestedHash, file }) => batchRow(requestedHash, file, failure('E'.repeat(64), 'x'.repeat(160), {
     actualHash: 'sha256:' + 'f'.repeat(64),
   })))
   if (JSON.stringify(batchEnvelope(largestRows, false)).length + 24 > getToolOutputLimit(ctx.toolProfile, ctx)) {
     return batchFailure('FILE_BATCH_OUTPUT_BUDGET', 'Batch receipts exceed the output budget. Split the batch; no files were modified.')
   }
-  if (targets.some(target => target.problem)) return abortPreflight()
+  if (targets.some(target => target.structuralProblem)) return abortPreflight()
+  const pathTargets = targets.filter(target => target.hasPath)
   try {
-    return await withFileLocks(targets.map(target => target.file), async canonicalPaths => {
-      const structuralStats: Array<{ structural: ToolResult } | { stat: fs.Stats | ToolResult }> = targets.map((target, index) => {
+    return await withFileLocks(pathTargets.map(target => target.file), async canonicalPaths => {
+      const canonicalByIndex = new Map<number, string>()
+      const identityByIndex = new Map<number, string | null>()
+      const structuralStats: Array<{ structural: ToolResult } | { stat: fs.Stats | ToolResult }> = pathTargets.map((target, lockIndex) => {
         try {
           throwIfAborted(ctx.signal)
-          const file = canonicalPaths[index]
-          if (pathKey(canonicalFilePathSync(workspaceManager.resolveSafePath(ctx, target.args.path))) !== pathKey(file)
+          const file = canonicalPaths[lockIndex]
+          canonicalByIndex.set(target.index, file)
+          if (pathKey(canonicalFilePathSync(workspaceManager.resolveSafePath(ctx, target.rawPath))) !== pathKey(file)
             || pathKey(target.file) !== pathKey(file)) {
             return { structural: failure('FILE_BATCH_PATH_CHANGED', 'The target changed while waiting for batch locks.') }
           }
@@ -336,35 +433,46 @@ async function executeBatch(raw: Record<string, unknown>, ctx: AgentContext): Pr
         } catch (error) { return { structural: editError(error) } }
       })
       const paths = canonicalPaths.map(pathKey)
-      const identities = structuralStats.map((entry, index) =>
-        'stat' in entry && !('success' in entry.stat) ? fileIdentity(canonicalPaths[index], entry.stat) : null)
+      const identities = structuralStats.map((entry, lockIndex) => {
+        const id = 'stat' in entry && !('success' in entry.stat) ? fileIdentity(canonicalPaths[lockIndex], entry.stat) : null
+        identityByIndex.set(pathTargets[lockIndex].index, id)
+        return id
+      })
       // Structural/security preflight (workspace escape, path change, duplicate/alias/hard-link targets)
-      // still aborts the whole batch before any file is mutated. Per-file edit mismatches/version conflicts
-      // are isolated to their own file so valid independent siblings still succeed.
-      for (const [index, target] of targets.entries()) {
-        const entry = structuralStats[index]
+      // still aborts the whole batch before any file is mutated. Per-file argument, version, and match
+      // failures are isolated to their own file so valid independent siblings still succeed.
+      for (const [lockIndex, target] of pathTargets.entries()) {
+        const entry = structuralStats[lockIndex]
         if ('structural' in entry) {
-          target.problem = entry.structural
-        } else if (paths.some((other, j) => j !== index && (paths[index] === other || paths[index].startsWith(other + path.sep)
-          || other.startsWith(paths[index] + path.sep) || (identities[index] !== null && identities[index] === identities[j])))) {
-          target.problem = duplicateTarget()
+          target.structuralProblem = entry.structural
+        } else if (paths.some((other, j) => j !== lockIndex && (paths[lockIndex] === other || paths[lockIndex].startsWith(other + path.sep)
+          || other.startsWith(paths[lockIndex] + path.sep) || (identities[lockIndex] !== null && identities[lockIndex] === identities[j])))) {
+          target.structuralProblem = duplicateTarget()
         }
       }
-      if (targets.some(target => target.problem)) return abortPreflight()
+      if (targets.some(target => target.structuralProblem)) return abortPreflight()
       const results: ToolResult[] = []
-      for (const [index, target] of targets.entries()) {
-        const file = canonicalPaths[index]
+      const itemProcessed = startFileBatchProgress(ctx, targets.length)
+      const record = (result: ToolResult) => { results.push(result); itemProcessed(result) }
+      for (const target of targets) {
+        if (target.itemProblem) {
+          record(target.itemProblem)
+          continue
+        }
+        const file = canonicalByIndex.get(target.index)!
+        const expectedPathKey = pathKey(file)
+        const expectedIdentity = identityByIndex.get(target.index) ?? null
         try {
           throwIfAborted(ctx.signal)
-          if (pathKey(canonicalFilePathSync(workspaceManager.resolveSafePath(ctx, target.args.path))) !== paths[index]) {
-            results.push(failure('FILE_BATCH_PATH_CHANGED', 'The target changed after batch preflight.'))
+          if (pathKey(canonicalFilePathSync(workspaceManager.resolveSafePath(ctx, target.rawPath))) !== expectedPathKey) {
+            record(failure('FILE_BATCH_PATH_CHANGED', 'The target changed after batch preflight.'))
             continue
           }
           const stat = batchStat(file)
-          results.push('success' in stat ? stat : (identities[index] !== null && fileIdentity(file, stat) !== identities[index])
+          record('success' in stat ? stat : (expectedIdentity !== null && fileIdentity(file, stat) !== expectedIdentity)
             ? failure('FILE_BATCH_PATH_CHANGED', 'The file identity changed after batch preflight.')
-            : await executeEdit(file, target.args, ctx))
-        } catch (error) { results.push(editError(error)) }
+            : await executeEdit(file, target.args!, ctx))
+        } catch (error) { record(editError(error)) }
       }
       return finish(results, false)
     })
@@ -394,10 +502,12 @@ export const editFileTool: Tool = {
   parameters: { ...fileBatchSchema(singleSchema), additionalProperties: false },
   async execute(rawArgs: unknown, ctx: AgentContext): Promise<ToolResult> {
     if (hasFileBatch(rawArgs)) return executeBatch(rawArgs as Record<string, unknown>, ctx)
-    if (!validArgs(rawArgs)) return failure('EDIT_INVALID_ARGUMENTS', 'Expected path, a sha256 expectedHash, and one or more non-empty oldText/newText pairs.')
+    const problem = editItemProblem(rawArgs)
+    if (problem !== undefined) return failure('EDIT_INVALID_ARGUMENTS', problem)
+    const args = rawArgs as EditFileArgs
     try {
-      const target = workspaceManager.resolveSafePath(ctx, rawArgs.path)
-      return await withFileLocks([target], async ([canonicalPath]) => executeEdit(canonicalPath, rawArgs, ctx))
+      const target = workspaceManager.resolveSafePath(ctx, args.path)
+      return await withFileLocks([target], async ([canonicalPath]) => executeEdit(canonicalPath, args, ctx))
     } catch (error) { return editError(error) }
   },
 }

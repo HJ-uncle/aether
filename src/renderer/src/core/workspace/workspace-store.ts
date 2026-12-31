@@ -71,7 +71,7 @@ function setState(patch: Partial<WorkspaceState>): void {
   // renderer snapshot. A root restore temporarily clears selection; publishing
   // that empty value would erase the memory before descendants have loaded.
   if (patch.selection && state.root && !state.restoring) {
-    writeFileTreeMemory(createFileTreeScope('code', getEngineStorageKey(), workspaceConnectionKey(), state.root), { selection: [...state.selection] })
+    writeFileTreeMemory(createFileTreeScope('connection', getEngineStorageKey(), workspaceConnectionKey(), state.root), { selection: [...state.selection] })
   }
   for (const listener of listeners) listener()
 }
@@ -281,7 +281,7 @@ export async function openFolderAt(root: string): Promise<void> {
   // 根目录默认展开：树的第一行是根节点本身（见 ExplorerView），
   // 不在 expanded 里的话打开文件夹只会看到光秃秃的一行根。
   const persisted = loadExpandedDirs(root)
-  const treeScope = createFileTreeScope('code', getEngineStorageKey(), requestedKey, root)
+  const treeScope = createFileTreeScope('connection', getEngineStorageKey(), requestedKey, root)
   const rememberedSelection = readFileTreeMemory(treeScope).selection
   const showRoot = !remote || Boolean(captureWorkspaceTarget().workspaceRoot.trim())
   setState({

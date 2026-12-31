@@ -54,23 +54,68 @@ export function buildApplicationDiagnostics(input: ApplicationDiagnosticsInput):
   }
 }
 
-export function formatApplicationDiagnostics(diagnostics: ApplicationDiagnostics): string {
+export interface ApplicationDiagnosticsLabels {
+  desktopVersion: string
+  platform: string
+  arch: string
+  enginePhase: string
+  engineMode: string
+  engineVersion: string
+  engineLocalProcess: string
+  enginePreferredPort: string
+  enginePort: string
+  enginePortFallback: string
+  engineStartupStage: string
+  engineBuildId: string
+  graphicsMode: string
+  unknown: string
+  yes: string
+  no: string
+  formatStartupStage?: (stage: string) => string
+}
+
+const DEFAULT_DIAGNOSTICS_LABELS: ApplicationDiagnosticsLabels = {
+  desktopVersion: '桌面版本',
+  platform: '平台',
+  arch: '架构',
+  enginePhase: '引擎状态',
+  engineMode: '引擎模式',
+  engineVersion: '引擎版本',
+  engineLocalProcess: '本机引擎进程',
+  enginePreferredPort: '首选端口',
+  enginePort: '实际或尝试端口',
+  enginePortFallback: '端口被占后自动切换',
+  engineStartupStage: '启动失败阶段',
+  engineBuildId: '引擎构建',
+  graphicsMode: '图形模式',
+  unknown: '未知',
+  yes: '是',
+  no: '否'
+}
+
+export function formatApplicationDiagnostics(
+  diagnostics: ApplicationDiagnostics,
+  labels: ApplicationDiagnosticsLabels = DEFAULT_DIAGNOSTICS_LABELS
+): string {
+  const startupStage = diagnostics.engineStartupStage
+    ? (labels.formatStartupStage ? labels.formatStartupStage(diagnostics.engineStartupStage) : diagnostics.engineStartupStage)
+    : '—'
   return [
-    ['桌面版本', diagnostics.desktopVersion],
-    ['平台', diagnostics.platform],
-    ['架构', diagnostics.arch],
+    [labels.desktopVersion, diagnostics.desktopVersion],
+    [labels.platform, diagnostics.platform],
+    [labels.arch, diagnostics.arch],
     ['Electron', diagnostics.electronVersion],
     ['Chromium', diagnostics.chromiumVersion],
     ['Node', diagnostics.nodeVersion],
-    ['引擎状态', diagnostics.enginePhase],
-    ['引擎模式', diagnostics.engineMode],
-    ['引擎版本', diagnostics.engineVersion ?? '未知'],
-    ['本机引擎进程', diagnostics.engineLocalProcess ? '是' : '否'],
-    ['首选端口', diagnostics.enginePreferredPort ?? '—'],
-    ['实际或尝试端口', diagnostics.enginePort ?? '—'],
-    ['端口被占后自动切换', diagnostics.enginePortFallback ? '是' : '否'],
-    ['启动失败阶段', diagnostics.engineStartupStage ?? '—'],
-    ['引擎构建', diagnostics.engineBuildId ?? '未知'],
-    ['图形模式', diagnostics.graphicsMode]
+    [labels.enginePhase, diagnostics.enginePhase],
+    [labels.engineMode, diagnostics.engineMode],
+    [labels.engineVersion, diagnostics.engineVersion ?? labels.unknown],
+    [labels.engineLocalProcess, diagnostics.engineLocalProcess ? labels.yes : labels.no],
+    [labels.enginePreferredPort, diagnostics.enginePreferredPort ?? '—'],
+    [labels.enginePort, diagnostics.enginePort ?? '—'],
+    [labels.enginePortFallback, diagnostics.enginePortFallback ? labels.yes : labels.no],
+    [labels.engineStartupStage, startupStage],
+    [labels.engineBuildId, diagnostics.engineBuildId ?? labels.unknown],
+    [labels.graphicsMode, diagnostics.graphicsMode]
   ].map(([label, value]) => `${label}: ${value}`).join('\n')
 }

@@ -1,5 +1,6 @@
 import { isToolkitId, withToolkitSelection } from '@shared/toolkits'
 import { mentionToken, type Mention } from '../conversation/shared/mention-context'
+import { t } from '@renderer/core/i18n'
 
 type Draft = { text: string; mentions: readonly Mention[] }
 
@@ -20,6 +21,6 @@ export function editDraftToolkits(current: readonly string[] | undefined, before
   const removed = previous.filter(id => !next.includes(id))
   // Restored historical labels are display metadata, not a fresh selection.
   if (!added.length && !removed.length) return current === undefined ? undefined : [...current]
-  if (current === undefined) throw new Error('正在读取会话工具包选择，请稍后再修改工具包。')
+  if (current === undefined) throw new Error(t('composer.toolkit.loading'))
   return added.reduce((selection, id) => withToolkitSelection(selection, id), current.filter(id => !removed.includes(id)))
 }

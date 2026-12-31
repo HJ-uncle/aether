@@ -36,6 +36,9 @@
   --font-ui:
     -apple-system, BlinkMacSystemFont, 'Inter Variable', system-ui, 'Segoe UI', 'PingFang SC',
     'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif;
+  --font-size-body: 13px;
+  --font-size-help: 12px;
+  --font-size-meta: 11px;
   --font-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', 'Cascadia Mono', Consolas, monospace;
 
   /* The composer is the shared curvature reference for rectangular surfaces.
@@ -74,7 +77,7 @@
      compact toolbars and multiline editors keep their own layout dimensions. */
   --input-radius: var(--radius);
   --input-height: 32px;
-  --input-font-size: 13px;
+  --input-font-size: var(--font-size-body);
   /* 文字与框的统一内边距：单行只用水平值，多行加垂直值；
      为图标/按钮预留的不对称 padding 保留预留侧，其余侧用同一令牌。 */
   --input-pad-x: 10px;
@@ -87,6 +90,9 @@
   --input-border-hover: var(--border-strong);
   --input-disabled-bg: var(--bg-surface);
   --input-disabled-fg: var(--fg-muted);
+  /* 开关滑块与单选内点保持纯白，不跟随 --accent-fg 反转为深色文字。 */
+  --toggle-knob: #ffffff;
+  --radio-dot: #ffffff;
   /* macOS window chrome reserves a quiet 48px drag zone.  The extra breathing
      room keeps menus and window actions from reading as a cramped web toolbar. */
   --titlebar-h: 46px;
@@ -115,9 +121,19 @@
   --duration-slow: 180ms;
   --motion-enter: 150ms;
   --motion-exit: 100ms;
+  --motion-collapse-enter: 180ms;
+  --motion-collapse-exit: 160ms;
+  --motion-collapse-ease-in: cubic-bezier(0.22, 1, 0.36, 1);
+  --motion-collapse-ease-out: cubic-bezier(0.4, 0, 0.2, 1);
   --motion-hover: 90ms;
   --motion-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   --motion-distance: 4px;
+  --image-wait: 150ms;
+  --image-reveal: 170ms;
+  --image-breathe: 3s;
+  --image-orbit: 6s;
+  --image-mist-focus: #fff;
+  --image-mist-shadow: rgb(0 0 0 / 32%);
 
   /* 层级（z-index）：越靠后的用途越"浮"在上层，新浮层一律从这里取值 */
   --z-content: 1; /* 内容里需要抬起的自绘元素 */
@@ -127,6 +143,7 @@
   --z-overlay: 200; /* 遮罩：模态框、命令面板 */
   --z-fullscreen: 1000; /* 全屏预览、系统级授权遮罩 */
   --z-drop-overlay: 9000; /* 全局拖拽导入遮罩 */
+  --z-tooltip: 9500; /* 全局悬停轻提示：高于弹窗与全屏预览，低于 Toast */
   --z-toast: 10000; /* 全局轻提示：始终高于模态框、图片预览与全屏遮罩 */
 
   /* 毛玻璃模糊半径 + 焦点环：都是「与明暗无关」的定义。
@@ -225,14 +242,15 @@
   /* 文字四级灰阶（macOS label 体系） */
   --fg: #e5e5e7;
   --fg-strong: #ffffff;
-  --fg-muted: #9a9a9e;
-  --fg-faint: #85858a;
+  --fg-muted: #b1b1b6;
+  --fg-faint: #a4a4aa;
 
   /* 语义色（macOS Dark） */
   --danger: #ff453a;
   --danger-hover: #e83c32;
   --danger-active: #ce3128;
   --warn: #ffd60a;
+  --warn-fg: #ffe16b;
   --ok: #32d74b;
   /* 语义色的浅色文字版：深色底上直接用 --danger 当文字会偏暗，
      单独给一个提亮版本，避免每个组件各自 rgba() 调 */
@@ -244,6 +262,16 @@
   --task-label-green: #66d580;
   --task-label-blue: #64a9ff;
   --task-label-purple: #c596f0;
+  --plan-page: #171719;
+  --plan-bg: #232325;
+  --plan-text: #f3f3f6;
+  --plan-soft: #d4d4da;
+  --plan-dim: #adadb6;
+  --plan-edge: #ffffff17;
+  --plan-over: #ffffff0b;
+  --plan-accent: #c9acff;
+  --plan-done: #82d8b4;
+  --plan-warn: #ffc788;
   --activity-bars: #bf5af2;
   --file-icon-word: #64a8ff;
   --file-icon-excel: #60b880;
@@ -255,6 +283,8 @@
   --agent-identity-fg: #fff;
   /* 缓存复用使用柔和绿色，与输出的鲜绿色区分。 */
   --usage-cache: #86caa3;
+  --usage-meter-input: #90a5c3;
+  --usage-meter-output: #424857;
   /* 子代理总消耗使用琥珀色，与主代理输入（强调色）和输出（绿色）区分。 */
   --usage-subagent: #f0a848;
   /* 语义色的低饱和大面积底：错误提示条、失败徽章等 */
@@ -363,6 +393,13 @@
   /* 遮罩黑度：浅色外观下要更浅，否则对比过强像"关灯" */
   --overlay-bg: rgba(0, 0, 0, 0.36);
   /* Image inspection keeps a quiet dark surround in either app appearance. */
+  --image-dawn-sky: linear-gradient(160deg, #2b3544, #232933 64%, #283141);
+  --image-dawn-ink: #8fa4bf;
+  --image-dawn-glow: #718caa;
+  --image-orbit-sky: radial-gradient(ellipse at 50% 48%, #37386a, #252944 53%, #1e2234);
+  --image-orbit-track: #abbaff;
+  --image-orbit-star: #f4f7ff;
+  --image-orbit-caption: #c7cce3;
   --image-viewer-backdrop: rgba(10, 12, 16, 0.92);
   --image-viewer-chrome: rgba(35, 37, 42, 0.96);
   --image-viewer-fg: #f5f5f7;
@@ -452,23 +489,34 @@
 
   --fg: #2b2b2e;
   --fg-strong: #000000;
-  --fg-muted: #6e6e73;
-  --fg-faint: #85858a;
+  --fg-muted: #606066;
+  --fg-faint: #68686d;
 
   /* 语义色（macOS Light）：比 Dark 版更深，浅底上才有足够对比 */
   --danger: #d70015;
   --danger-hover: #c20013;
   --danger-active: #ab0011;
   --warn: #b25000;
+  --warn-fg: #8f3e00;
   --ok: #1a7f37;
   --danger-fg: #b3261e;
-  --ok-fg: #1a7f37;
+  --ok-fg: #146b31;
   --task-label-red: #c6333b;
   --task-label-orange: #b85c00;
   --task-label-yellow: #8c7000;
   --task-label-green: #287b43;
   --task-label-blue: #256bc2;
   --task-label-purple: #8051aa;
+  --plan-page: #f2f2f5;
+  --plan-bg: #fff;
+  --plan-text: #222228;
+  --plan-soft: #42424c;
+  --plan-dim: #696975;
+  --plan-edge: #1a1a231a;
+  --plan-over: #12121f0a;
+  --plan-accent: #7146b8;
+  --plan-done: #157350;
+  --plan-warn: #a2560d;
   --activity-bars: #8944ab;
   --file-icon-word: #1c63bb;
   --file-icon-excel: #247847;
@@ -479,6 +527,8 @@
   --agent-identity-bottom-lightness: 58%;
   --agent-identity-fg: #fff;
   --usage-cache: #4f8967;
+  --usage-meter-input: #8199bc;
+  --usage-meter-output: #d7dce4;
   --usage-subagent: #c97316;
   /* 浅色下软底的透明度要更低：同样的 alpha 在亮底上会显得脏 */
   --danger-soft: rgba(215, 0, 21, 0.08);
@@ -569,6 +619,13 @@
   --shadow-inset: inset 0 0 0 0.5px rgba(0, 0, 0, 0.12);
   --editor-minimap-shadow: inset -6px 0 6px -6px rgba(0, 0, 0, 0.24);
   --overlay-bg: rgba(0, 0, 0, 0.2);
+  --image-dawn-sky: linear-gradient(160deg, #e2e8f0, #f3f5f8 65%, #e3e9f0);
+  --image-dawn-ink: #96a9c0;
+  --image-dawn-glow: #fff;
+  --image-orbit-sky: radial-gradient(ellipse at 50% 48%, #dcdffd, #ebedfb 55%, #f2f4fc);
+  --image-orbit-track: #6672b8;
+  --image-orbit-star: #484e98;
+  --image-orbit-caption: #545b78;
   --image-viewer-backdrop: rgba(18, 20, 24, 0.88);
   --image-viewer-chrome: rgba(43, 45, 50, 0.96);
   --image-viewer-fg: #f5f5f7;
@@ -689,41 +746,51 @@
 }
 
 /* 浅色外观下的强调色：蓝/紫/粉/橙 统一压深，保证白字或黑字的对比都达标 */
-[data-appearance='light'][data-accent='blue'] {
+[data-appearance='light'][data-accent='blue'],
+[data-appearance='light'] [data-accent='blue'] {
   --accent: #0071e3;
-  --accent-hover: #1a82f0;
+  --accent-hover: #0064cc;
+  --accent-fg: #ffffff;
   --accent-soft: rgba(0, 113, 227, 0.12);
 }
 
-[data-appearance='light'][data-accent='purple'] {
+[data-appearance='light'][data-accent='purple'],
+[data-appearance='light'] [data-accent='purple'] {
   --accent: #8944ab;
-  --accent-hover: #9c56bd;
+  --accent-hover: #79399a;
+  --accent-fg: #ffffff;
   --accent-soft: rgba(137, 68, 171, 0.12);
 }
 
-[data-appearance='light'][data-accent='pink'] {
+[data-appearance='light'][data-accent='pink'],
+[data-appearance='light'] [data-accent='pink'] {
   --accent: #d70041;
-  --accent-hover: #e81a56;
+  --accent-hover: #be003a;
+  --accent-fg: #ffffff;
   --accent-soft: rgba(215, 0, 65, 0.12);
 }
 
-[data-appearance='light'][data-accent='orange'] {
-  --accent: #c76a00;
-  --accent-hover: #db7a0a;
+[data-appearance='light'][data-accent='orange'],
+[data-appearance='light'] [data-accent='orange'] {
+  --accent: #b55b00;
+  --accent-hover: #9e5000;
   --accent-fg: #ffffff;
-  --accent-soft: rgba(199, 106, 0, 0.12);
+  --accent-soft: rgba(181, 91, 0, 0.12);
 }
 
-[data-appearance='light'][data-accent='green'] {
+[data-appearance='light'][data-accent='green'],
+[data-appearance='light'] [data-accent='green'] {
   --accent: #1a7f37;
-  --accent-hover: #22964a;
+  --accent-hover: #166e30;
   --accent-fg: #ffffff;
   --accent-soft: rgba(26, 127, 55, 0.12);
 }
 
-[data-appearance='light'][data-accent='graphite'] {
+[data-appearance='light'][data-accent='graphite'],
+[data-appearance='light'] [data-accent='graphite'] {
   --accent: #6e6e73;
-  --accent-hover: #838388;
+  --accent-hover: #5e5e64;
+  --accent-fg: #ffffff;
   --accent-soft: rgba(110, 110, 115, 0.14);
 }
 

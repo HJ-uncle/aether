@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { useT } from '@renderer/core/i18n'
 import {
   getDevPluginSettings,
   getPluginSettings,
@@ -27,6 +28,7 @@ export function PluginSettingsForm({
   disabled?: boolean
   onSaved?: (snapshot: PluginSettingsSnapshot) => void
 }): JSX.Element | null {
+  const t = useT()
   const source = getEngineSource()
   const mounted = useRef(true)
   const [snapshot, setSnapshot] = useState<PluginSettingsSnapshot | null>(null)
@@ -92,15 +94,15 @@ export function PluginSettingsForm({
     return subscribePluginSettingsChanges(event => {
       if (event.pluginId !== pluginId || !current()) return
       if (dirtyRef.current) {
-        setConflictNotice('此插件配置已在其他位置更新，可点击「刷新」同步最新值。')
+        setConflictNotice(t('plugins.settingsForm.conflict'))
         return
       }
       void load(true)
     })
-  }, [current, devSessionId, load, pluginId])
+  }, [current, devSessionId, load, pluginId, t])
 
   if (loading) {
-    return <p className="work-plugins__note" role="status">正在读取插件配置…</p>
+    return <p className="work-plugins__note" role="status">{t('plugins.settingsForm.loading')}</p>
   }
   if (!snapshot?.schema || fields.length === 0) {
     return null
@@ -126,7 +128,7 @@ export function PluginSettingsForm({
         if (meta.type === 'number' || meta.type === 'integer') {
           const num = typeof raw === 'number' ? raw : Number(raw)
           if (!Number.isFinite(num) || (meta.type === 'integer' && !Number.isInteger(num))) {
-            throw new Error(`「${meta.title ?? key}」需要有效的${meta.type === 'integer' ? '整数' : '数字'}。`)
+            throw new Error(t(meta.type === 'integer' ? 'plugins.settingsForm.error.invalidInteger' : 'plugins.settingsForm.error.invalidNumber', { label: meta.title ?? key }))
           }
           nextValues[key] = num
         } else if (meta.type === 'boolean') {
@@ -161,8 +163,8 @@ export function PluginSettingsForm({
       setConflictNotice('')
       onSaved?.(updated)
       toast.success(updated.hotReloaded
-        ? '插件配置已保存并原地热生效。'
-        : `插件配置已保存（${updated.restartedKeys.join('、')} 变更，已自动回收热进程）。`)
+        ? t('plugins.settingsForm.toast.savedHot')
+        : t('plugins.settingsForm.toast.savedRestart', { keys: updated.restartedKeys.join(t('plugins.common.listSep')) }))
     } catch (cause) {
       if (current()) setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
@@ -171,20 +173,20 @@ export function PluginSettingsForm({
   }
 
   return (
-    <section className="plugin-settings-form" aria-label={pluginName ? `${pluginName} 配置` : '插件配置'} style={{ display: 'flex', flexDirection: 'column', gap: 12, marginTop: 14 }}>
+    <section className="plugin-settings-form" aria-label={pluginName ? t('plugins.settingsForm.ariaNamed', { name: pluginName }) : t('plugins.settingsForm.title')} style={{ display: 'flex', flexDirection: 'column', gap: 12, marginTop: 14 }}>
       <header style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
         <div>
-          <h3 style={{ margin: 0, fontSize: 14 }}>插件配置</h3>
+          <h3 style={{ margin: 0, fontSize: 14 }}>{t('plugins.settingsForm.title')}</h3>
           <p className="work-plugins__note" style={{ margin: '4px 0 0' }}>
-            普通配置修改后自动热生效；敏感密钥单独加密存储，绝不明文回传插件界面。
+            {t('plugins.settingsForm.subtitle')}
           </p>
         </div>
         <div style={{ display: 'flex', gap: 8 }}>
           {conflictNotice ? (
-            <button type="button" className="btn btn--ghost" disabled={saving} onClick={() => { void load(false) }}>刷新</button>
+            <button type="button" className="btn btn--ghost" disabled={saving} onClick={() => { void load(false) }}>{t('plugins.common.refresh')}</button>
           ) : null}
           <button type="button" className="btn btn--primary" disabled={saving || disabled || !isDirty} onClick={() => { void handleSave() }}>
-            {saving ? '保存中…' : '保存配置'}
+            {saving ? t('plugins.settingsForm.saving') : t('plugins.settingsForm.save')}
           </button>
         </div>
       </header>
@@ -205,7 +207,7 @@ export function PluginSettingsForm({
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                   <span>
                     {label}{required ? ' *' : ''}
-                    <span className="extension-native__badge" style={{ marginLeft: 8 }}>{configured ? '已配置密钥' : '未配置'}</span>
+                    <span className="extension-native__badge" style={{ marginLeft: 8 }}>{configured ? t('plugins.settingsForm.secretConfigured') : t('plugins.settingsForm.secretUnset')}</span>
                   </span>
                   {configured ? (
                     <button
@@ -217,7 +219,7 @@ export function PluginSettingsForm({
                         setSecretInputs(prev => { const next = { ...prev }; delete next[key]; return next })
                       }}
                     >
-                      清除密钥
+                      {t('plugins.settingsForm.clearSecret')}
                     </button>
                   ) : null}
                 </div>
@@ -228,7 +230,7 @@ export function PluginSettingsForm({
                   aria-label={label}
                   value={secretInputs[key] ?? ''}
                   disabled={saving || disabled}
-                  placeholder={configured ? '已安全加密存储，留空保持不变，输入新值可覆盖' : (meta['x-placeholder'] ?? '输入敏感密钥（仅加密落盘）')}
+                  placeholder={configured ? t('plugins.settingsForm.secretPlaceholderConfigured') : (meta['x-placeholder'] ?? t('plugins.settingsForm.secretPlaceholderEmpty'))}
                   onChange={event => {
                     const nextVal = event.target.value
                     setSecretInputs(prev => ({ ...prev, [key]: nextVal }))
@@ -262,7 +264,7 @@ export function PluginSettingsForm({
           if (meta.enum && meta.enum.length > 0) {
             return (
               <label key={key} className="work-plugins__field">
-                <span>{label}{required ? ' *' : ''}{!hotReload ? '（修改后重启热进程）' : ''}</span>
+                <span>{label}{required ? ' *' : ''}{!hotReload ? t('plugins.settingsForm.restartSuffix') : ''}</span>
                 <Select
                   ariaLabel={label}
                   value={String(draftValues[key] ?? '')}
@@ -281,7 +283,7 @@ export function PluginSettingsForm({
           if (meta.type === 'string' && meta['x-multiline']) {
             return (
               <label key={key} className="work-plugins__field">
-                <span>{label}{required ? ' *' : ''}{!hotReload ? '（修改后重启热进程）' : ''}</span>
+                <span>{label}{required ? ' *' : ''}{!hotReload ? t('plugins.settingsForm.restartSuffix') : ''}</span>
                 <textarea
                   className="ui-input"
                   rows={3}
@@ -298,7 +300,7 @@ export function PluginSettingsForm({
 
           return (
             <label key={key} className="work-plugins__field">
-              <span>{label}{required ? ' *' : ''}{!hotReload ? '（修改后重启热进程）' : ''}</span>
+              <span>{label}{required ? ' *' : ''}{!hotReload ? t('plugins.settingsForm.restartSuffix') : ''}</span>
               <input
                 type={meta.type === 'number' || meta.type === 'integer' ? 'number' : 'text'}
                 step={meta.type === 'integer' ? 1 : 'any'}

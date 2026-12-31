@@ -1,4 +1,9 @@
-import { REMOVED_TOOL_NAMES } from './tool-exposure.js'
+/** Removed public identities cannot be reintroduced by an extension or an explicit tool selection. */
+export const REMOVED_TOOL_NAMES: ReadonlySet<string> = new Set([
+  'install_package', 'list_packages', 'get_time', 'calculate', 'get_tool_details', 'get_current_context',
+  'glob_search', 'grep_search',
+  'agent_do_create', 'agent_do_update', 'agent_do_delete',
+])
 
 /** New requests use general. Keep code for historical contracts, never as an Agent identity. */
 export type ToolProfile = 'general' | 'code'

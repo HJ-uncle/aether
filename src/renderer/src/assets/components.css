@@ -158,7 +158,7 @@
   background: var(--material-bg);
   backdrop-filter: blur(var(--material-blur)) saturate(180%);
   -webkit-backdrop-filter: blur(var(--material-blur)) saturate(180%);
-  box-shadow: var(--material-shadow), var(--material-highlight);
+  box-shadow: none;
   color: var(--fg-strong);
   font-size: 12px;
   text-align: left;
@@ -440,18 +440,25 @@
 
 .palette__input {
   flex: 0 0 auto;
-  padding: var(--space-3) var(--space-4);
-  border: none;
-  border-bottom: 1px solid var(--border);
-  background: transparent;
+  min-height: var(--input-height);
+  margin: var(--menu-padding) var(--menu-padding) 0;
+  padding: var(--space-2) var(--input-pad-x);
+  border: 1px solid var(--input-border);
+  border-radius: var(--input-radius);
+  background: var(--input-bg);
   color: var(--fg-strong);
-  font-size: 13px;
+  font-size: var(--input-font-size);
   outline: none;
 }
 
-/* 输入贴着浮层边缘，内描焦点环才能避免被圆角容器裁掉。 */
+.palette__input:hover:not(:focus-visible) {
+  border-color: var(--input-border-hover);
+}
+
+/* 留出与列表一致的外边距，聚焦环完整落在浮层内，不再贴边或被圆角裁掉。 */
 .palette__input:focus-visible {
-  box-shadow: inset var(--focus-ring);
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring);
 }
 
 .palette__list {
@@ -2136,7 +2143,7 @@
   background: var(--bg-elevated);
   border: 1px solid var(--border);
   color: var(--fg);
-  box-shadow: var(--material-shadow);
+  box-shadow: none;
 }
 
 .chat__back-to-bottom:hover {
@@ -2593,6 +2600,69 @@
   opacity: 0.8;
 }
 
+.work-progress-meter {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 52px;
+  width: 52px;
+  height: 4px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--fg-muted) 26%, transparent);
+}
+
+.work-progress-meter__fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--accent);
+  transform-origin: left center;
+}
+
+.work-progress-meter--determinate > .work-progress-meter__fill {
+  transition: transform 160ms var(--motion-ease);
+}
+
+.work-progress-meter--indeterminate > .work-progress-meter__fill {
+  width: 42%;
+  border-radius: 999px;
+  transform: translateX(0);
+}
+
+@keyframes ui-progress-slide {
+  0% { transform: translateX(-105%); }
+  100% { transform: translateX(245%); }
+}
+
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .work-progress-meter--indeterminate > .work-progress-meter__fill {
+    will-change: transform;
+    animation: ui-progress-slide 1.4s var(--motion-ease) infinite;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .work-progress-meter--determinate > .work-progress-meter__fill {
+    transition: none;
+  }
+  .work-progress-meter--indeterminate > .work-progress-meter__fill {
+    width: 38%;
+    opacity: 0.72;
+    transform: translateX(30%);
+  }
+}
+
+@media (forced-colors: active) {
+  .work-progress-meter {
+    border: 1px solid CanvasText;
+    background: Canvas;
+  }
+  .work-progress-meter__fill {
+    background: Highlight;
+  }
+}
+
 /* 展开箭头平时收起，hover 才出现：成列时一排箭头太吵 */
 .logline__chevron {
   flex: none;
@@ -2621,7 +2691,7 @@
 .logline__detail pre {
   margin: 0;
   padding: 6px 8px;
-  background: var(--bg-surface);
+  background: var(--bg-inset);
   border-radius: var(--radius-sm);
   font-family: var(--font-mono);
   font-size: 11px;
@@ -2719,6 +2789,11 @@
 .md-task input {
   margin-right: 5px;
   accent-color: var(--accent);
+}
+
+.md-task > input + p {
+  display: inline;
+  margin: 0;
 }
 
 .md blockquote {
@@ -3005,7 +3080,7 @@
   border-radius: 999px;
   border: 1px solid var(--border-strong, var(--border));
   background: var(--bg-elevated, var(--bg-surface));
-  box-shadow: var(--shadow-md, 0 6px 20px rgba(0, 0, 0, 0.22));
+  box-shadow: var(--shadow-card);
   transform: translate(-50%, -100%);
   pointer-events: auto;
   user-select: none;
@@ -3153,7 +3228,7 @@
   white-space: nowrap;
 }
 
-.turn-usage__text > span + .turn-usage__time::before,
+.turn-usage__tokens:not(:has(.turn-usage__meter)) + .turn-usage__time::before,
 .turn-usage__model::before {
   content: '·';
   /* 分隔点两侧等距：容器 gap 已给左侧 6px，这里只补右侧；
@@ -4792,15 +4867,18 @@
   box-shadow: inset 0 0 0 1px var(--border);
 }
 
-.attach-chip--image-error {
-  padding: 3px;
-  border: 1px solid var(--border);
-  background: var(--bg-elevated);
-  box-shadow: var(--shadow-control);
-}
+.attach-chip--image-error .attach-chip__image-btn { padding-bottom: 20px; }
+.attach-chip--image-error .attach-chip__reference--image { top: 4px; bottom: auto; }
+.attach-chip--image-error:has(.attach-chip__reference--image) .attach-chip__image-btn > svg { visibility: hidden; }
+.attach-chip__image-btn .image-placeholder canvas { object-fit: cover; }
+.attach-chip__image-btn .image-placeholder__focus { display: none; }
 
 .attach-chip__image-btn {
+  position: relative;
   display: inline-flex;
+  width: 32px;
+  height: 32px;
+  box-sizing: border-box;
   align-items: center;
   justify-content: center;
   padding: 0;
@@ -4819,8 +4897,10 @@
 }
 
 .attach-chip__retry {
-  margin-left: 4px;
-  padding: 2px 6px;
+  position: absolute;
+  inset: auto 0 0;
+  height: 24px;
+  padding: 0;
   border: none;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -5134,7 +5214,7 @@
   /* 磨砂材质：底色 / 描边 / 顶部高光统一取自 --material-*；blur 在文件末尾统一挂载 */
   background: var(--material-bg);
   border: 1px solid var(--material-border);
-  box-shadow: var(--material-shadow), var(--material-highlight);
+  box-shadow: none;
   /* 定位算完前先隐藏，避免首帧闪在左上角 */
   visibility: hidden;
 }
@@ -5627,7 +5707,7 @@
   position: absolute;
   inset: 3.5px;
   border-radius: var(--radius-round);
-  background: var(--accent-fg);
+  background: var(--radio-dot);
 }
 
 /* ── macOS 开关（Toggle）── */
@@ -5655,7 +5735,7 @@
   width: 18px;
   height: 18px;
   border-radius: var(--radius-round);
-  background: var(--accent-fg);
+  background: var(--toggle-knob);
   box-shadow: var(--shadow-control);
   transition: transform 0.2s ease;
 }
@@ -5788,8 +5868,8 @@ textarea.field__input {
 }
 
 .field__hint {
-  color: var(--fg-faint);
-  font-size: 11px;
+  color: var(--fg-muted);
+  font-size: var(--font-size-help);
 }
 
 .settings-view__actions {
@@ -6906,6 +6986,20 @@ select.field__input {
    小地图与代码区糊成一片。这里按 0.55 的写法补回来（沿内沿投影，不额外占宽）。 */
 .monaco-editor .minimap-shadow-visible {
   box-shadow: var(--editor-minimap-shadow);
+}
+
+/* 小地图与概览标尺铺底，遮住底层横跨其下的 .lines-content（editorScrollbar 在
+   小地图居右时按 contentWidth + minimapWidth 布局，长代码行会延伸到小地图和
+   滚动条下方）。Monaco 0.56 中 minimap canvas 带有 opacity: 0.9 且自身无背景，
+   正文会透过小地图；小数 DPR 下 minimap / overviewRuler canvas 宽度向下取整，
+   与概览标尺交界处也会漏出约 1px 的亮缝。 */
+.monaco-editor .minimap {
+  background: var(--vscode-editor-background, var(--editor-canvas));
+}
+
+.monaco-editor .overflow-guard:has(> .minimap:not([style*='width: 0px'])) .decorationsOverviewRuler {
+  background: var(--vscode-editor-background, var(--editor-canvas));
+  box-shadow: -1px 0 0 0 var(--vscode-editor-background, var(--editor-canvas));
 }
 
 /* 光标位置读数：数字位数变化会让它呼吸，等宽避免相邻项跟着抖 */
@@ -8743,10 +8837,11 @@ select.field__input {
   color: var(--fg-faint);
   pointer-events: none;
 }
+:root .git-panel__history-filter .git-panel__history-search > input.ui-input.ui-input--compact,
 .git-panel__history-search input {
   width: 100%;
   min-width: 0;
-  padding: 3px 22px 3px 22px;
+  padding: 3px 22px 3px 28px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--bg-input);
@@ -9287,7 +9382,7 @@ select.field__input {
   background: var(--material-bg);
   border: 1px solid var(--material-border);
   border-radius: var(--radius);
-  box-shadow: var(--material-shadow), var(--material-highlight);
+  box-shadow: none;
   padding: 8px 10px;
   font-size: 12px;
   color: var(--fg);
@@ -11015,6 +11110,15 @@ select.field__input {
   color: var(--accent);
 }
 
+.app-settings__nav-dot {
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  margin-left: auto;
+  border-radius: 50%;
+  background: var(--danger);
+}
+
 .app-settings__body {
   min-width: 0;
   /* The settings editor can share the window with the chat panel. Keep the
@@ -11105,13 +11209,14 @@ select.field__input {
 
 .sg__row-label {
   color: var(--fg-strong);
-  font-size: 13px;
+  font-size: var(--font-size-body);
   font-weight: 500;
 }
 
 .sg__row-desc,
 .sg__footer {
   color: var(--fg-muted);
+  font-size: var(--font-size-help);
 }
 
 .sg__footer {
@@ -11515,14 +11620,17 @@ select.field__input {
   -webkit-backdrop-filter: blur(var(--material-blur)) saturate(180%);
 }
 
-.popover__panel,
 .modal,
 .file-palette,
 .palette {
   box-shadow: var(--material-shadow), var(--material-highlight);
 }
 
-/* 菜单统一与顶栏菜单对齐：保留边框和材质，不使用外投影。信息详情类 popover 仍保留自己的层次。 */
+.popover__panel {
+  box-shadow: none;
+}
+
+/* 菜单与信息详情类浮层统一保留边框和材质，不使用外投影。 */
 .menu-bar__dropdown,
 .menu-bar__submenu,
 .context-menu,

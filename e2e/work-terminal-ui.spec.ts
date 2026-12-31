@@ -425,7 +425,7 @@ server.listen(Number(process.env.AETHER_ENGINE_PORT), '127.0.0.1');
       })
     })
     await app.evaluate(({ BrowserWindow }) => { const window = BrowserWindow.getAllWindows()[0]; window.setContentSize(1440, 900); window.show(); window.focus() })
-    await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+    await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
     const tasks = [taskA, taskB].map(id => ({ id, title: titles.get(id), status: 'done', draft: '', createdAt: now, updatedAt: now,
       workspacePath: workspacePath(id), modelId: model, attachments: [], sources: id === taskA ? [
         { path: sourceName, name: sourceName, type: 'text/markdown', size: Buffer.byteLength(sourceText) }
@@ -438,7 +438,7 @@ server.listen(Number(process.env.AETHER_ENGINE_PORT), '127.0.0.1');
       if (window.aether?.storage?.set(key, state)) window.aether.storage.flush()
       localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 50 }))
     }, { tasks, taskA })
-    await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
+    await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎就绪')
     await expect(work().getByRole('heading', { name: titles.get(taskA), exact: true })).toBeVisible()
   })
   test.afterEach(async ({}, info) => {

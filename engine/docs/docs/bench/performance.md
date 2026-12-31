@@ -20,8 +20,7 @@
 从引擎仓库：
 
 ```powershell
-node scripts/diagnostics/documentation-audit.mjs --check-catalogue
-# 查看现有专项测试，再选择与测量目标匹配的用例
+# 查看现有专项测试，再选择与测量目标匹配的用例（注：原 documentation-audit.mjs 已移除）
 npx vitest list
 ```
 

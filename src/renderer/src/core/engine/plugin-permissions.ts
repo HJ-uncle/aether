@@ -1,5 +1,6 @@
 import { requestOrThrow } from './client'
 import { pluginPath, type PluginRecord } from './plugins'
+import { t } from '../i18n'
 
 export interface PluginCapability {
   id: string
@@ -17,13 +18,13 @@ export interface PluginAgentTool {
 }
 export async function listPluginAgentTools(plugin: Pick<PluginRecord, 'id'>): Promise<PluginAgentTool[]> {
   const value = await requestOrThrow<{ tools: PluginAgentTool[] }>({ method: 'GET', path: `${pluginPath(plugin.id)}/agent-tools` })
-  if (!Array.isArray(value?.tools) || value.tools.some(tool => !tool || typeof tool.name !== 'string' || typeof tool.description !== 'string' || typeof tool.enabled !== 'boolean' || typeof tool.available !== 'boolean')) throw new Error('Agent 工具目录不可用，请刷新后重试。')
+  if (!Array.isArray(value?.tools) || value.tools.some(tool => !tool || typeof tool.name !== 'string' || typeof tool.description !== 'string' || typeof tool.enabled !== 'boolean' || typeof tool.available !== 'boolean')) throw new Error(t('core.pluginPerm.toolCatalogUnavailable'))
   return value.tools
 }
 export async function setPluginAgentTools(plugin: PluginRecord, disabledTools: string[]): Promise<PluginRecord> {
   const unique = [...new Set(disabledTools)]
   const value = await requestOrThrow<{ plugin: PluginRecord }>({ method: 'PUT', path: `${pluginPath(plugin.id)}/agent-tools`, body: { disabledTools: unique, expectedRevision: plugin.revision } })
-  if (!value?.plugin || value.plugin.id !== plugin.id || value.plugin.revision !== plugin.revision || !Array.isArray(value.plugin.agentDisabledTools) || JSON.stringify([...value.plugin.agentDisabledTools].sort()) !== JSON.stringify(unique.sort())) throw new Error('Agent 工具修改回执无效，请刷新后检查。')
+  if (!value?.plugin || value.plugin.id !== plugin.id || value.plugin.revision !== plugin.revision || !Array.isArray(value.plugin.agentDisabledTools) || JSON.stringify([...value.plugin.agentDisabledTools].sort()) !== JSON.stringify(unique.sort())) throw new Error(t('core.pluginPerm.invalidToolReceipt'))
   return value.plugin
 }
 export type PluginPermissionRecord = PluginRecord & {
@@ -49,11 +50,11 @@ export function hasPreviousPluginPermissions(plugin: PluginRecord): boolean {
 export async function listPluginCapabilities(): Promise<PluginCapability[]> {
   const value = await requestOrThrow<{ catalogue: { capabilities: PluginCapability[] } }>({ method: 'GET', path: '/plugins/project/capabilities' })
   const capabilities = value?.catalogue?.capabilities
-  if (!Array.isArray(capabilities) || capabilities.some(item => !item || typeof item.id !== 'string' || typeof item.title !== 'string' || typeof item.description !== 'string')) throw new Error('插件权限目录不可用，请检查引擎版本。')
+  if (!Array.isArray(capabilities) || capabilities.some(item => !item || typeof item.id !== 'string' || typeof item.title !== 'string' || typeof item.description !== 'string')) throw new Error(t('core.pluginPerm.permCatalogUnavailable'))
   return capabilities
 }
 export async function setPluginPermission(plugin: PluginRecord, capability: string, enabled: boolean): Promise<PluginRecord> {
-  if (!requestedPluginPermissions(plugin).includes(capability)) throw new Error('该插件未声明此权限。')
+  if (!requestedPluginPermissions(plugin).includes(capability)) throw new Error(t('core.pluginPerm.undeclared'))
   const grants = new Set(grantedPluginPermissions(plugin))
   if (enabled) grants.add(capability)
   else grants.delete(capability)
@@ -76,6 +77,6 @@ export async function setAllPluginPermissions(plugin: PluginRecord, enabled: boo
 }
 async function savePluginPermissions(plugin: PluginRecord, grants: string[]): Promise<PluginRecord> {
   const value = await requestOrThrow<{ plugin: PluginRecord }>({ method: 'PUT', path: `${pluginPath(plugin.id)}/permissions`, body: { grants, expectedRevision: plugin.revision } })
-  if (!value?.plugin || value.plugin.id !== plugin.id || value.plugin.revision !== plugin.revision || JSON.stringify(grantedPluginPermissions(value.plugin).sort()) !== JSON.stringify([...grants].sort()) || hasPreviousPluginPermissions(value.plugin)) throw new Error('权限修改回执无效，请刷新插件后检查。')
+  if (!value?.plugin || value.plugin.id !== plugin.id || value.plugin.revision !== plugin.revision || JSON.stringify(grantedPluginPermissions(value.plugin).sort()) !== JSON.stringify([...grants].sort()) || hasPreviousPluginPermissions(value.plugin)) throw new Error(t('core.pluginPerm.invalidPermReceipt'))
   return value.plugin
 }

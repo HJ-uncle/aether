@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type JSX, type RefObject } from 'react'
+import { t, useT } from '@renderer/core/i18n'
 import { ContextMenu, type ContextMenuItem } from '@renderer/ui/ContextMenu'
 import { Icon } from '@renderer/ui/icons'
 import type { ExtensionContext, ExtensionMenuItem } from '@renderer/features/extensions'
@@ -25,13 +26,19 @@ interface SelectionMenuState {
 const MAX_QUOTE_LENGTH = 2000
 const MAX_FIND_QUERY_LENGTH = 120
 
-export const SELECTION_QUICK_PROMPTS = {
-  explain: '请解释以下内容。',
-  elaborate: '请结合上下文展开说明以下内容。',
-  summarize: '请用简洁要点总结以下内容。',
-  translateZh: '请将以下内容翻译为自然流畅的中文。',
-  translateEn: '请将以下内容翻译为自然地道的英文。'
-} as const
+export const SELECTION_QUICK_PROMPTS: {
+  readonly explain: string
+  readonly elaborate: string
+  readonly summarize: string
+  readonly translateZh: string
+  readonly translateEn: string
+} = {
+  get explain() { return t('conversation.s2.quote.promptExplain') },
+  get elaborate() { return t('conversation.s2.quote.promptElaborate') },
+  get summarize() { return t('conversation.s2.quote.promptSummarize') },
+  get translateZh() { return t('conversation.s2.quote.promptTranslateZh') },
+  get translateEn() { return t('conversation.s2.quote.promptTranslateEn') }
+}
 
 export function normalizeQuotedSelection(raw: string): string {
   const normalized = raw.replace(/\r\n/g, '\n').trim()
@@ -96,8 +103,8 @@ export function buildSelectionMenuItems(actions: SelectionMenuActions): ContextM
   if (canWrite) {
     items.push({
       id: 'quote',
-      label: '引用',
-      title: '添加到输入框引用区',
+      label: t('conversation.s2.quote.quote'),
+      title: t('conversation.s2.quote.quoteTitle'),
       icon: <Icon name="chat" size={14} />,
       onSelect: () => {
         onQuote(quoted)
@@ -109,7 +116,7 @@ export function buildSelectionMenuItems(actions: SelectionMenuActions): ContextM
   if (onCopy) {
     items.push({
       id: 'copy',
-      label: '复制',
+      label: t('conversation.s2.quote.copy'),
       hint: 'Ctrl+C',
       icon: <Icon name="copy" size={14} />,
       disabled: !copyText.trim(),
@@ -117,8 +124,8 @@ export function buildSelectionMenuItems(actions: SelectionMenuActions): ContextM
     })
     items.push({
       id: 'copy-as-quote',
-      label: '复制为引用',
-      title: '以 Markdown 引用格式（> …）复制',
+      label: t('conversation.s2.quote.copyAsQuote'),
+      title: t('conversation.s2.quote.copyAsQuoteTitle'),
       icon: <Icon name="content-copy" size={14} />,
       disabled: !markdownQuote,
       onSelect: () => {
@@ -134,40 +141,40 @@ export function buildSelectionMenuItems(actions: SelectionMenuActions): ContextM
     }
     items.push({
       id: 'ask-explain',
-      label: '解释',
-      title: '引用并预填“解释”提问',
+      label: t('conversation.s2.quote.explain'),
+      title: t('conversation.s2.quote.explainTitle'),
       icon: <Icon name="book-open" size={14} />,
       separatorBefore: items.length > 0,
       onSelect: () => ask(SELECTION_QUICK_PROMPTS.explain)
     })
     items.push({
       id: 'ask-elaborate',
-      label: '展开说明',
-      title: '引用并预填“展开说明”提问',
+      label: t('conversation.s2.quote.elaborate'),
+      title: t('conversation.s2.quote.elaborateTitle'),
       icon: <Icon name="sparkles" size={14} />,
       onSelect: () => ask(SELECTION_QUICK_PROMPTS.elaborate)
     })
     items.push({
       id: 'ask-summarize',
-      label: '精简总结',
-      title: '引用并预填“精简总结”提问',
+      label: t('conversation.s2.quote.summarize'),
+      title: t('conversation.s2.quote.summarizeTitle'),
       icon: <Icon name="file-check" size={14} />,
       onSelect: () => ask(SELECTION_QUICK_PROMPTS.summarize)
     })
     items.push({
       id: 'ask-translate',
-      label: '翻译',
+      label: t('conversation.s2.quote.translate'),
       icon: <Icon name="globe" size={14} />,
       onSelect: () => {},
       children: [
         {
           id: 'ask-translate-zh',
-          label: '翻译为中文',
+          label: t('conversation.s2.quote.translateZh'),
           onSelect: () => ask(SELECTION_QUICK_PROMPTS.translateZh)
         },
         {
           id: 'ask-translate-en',
-          label: '翻译为英文',
+          label: t('conversation.s2.quote.translateEn'),
           onSelect: () => ask(SELECTION_QUICK_PROMPTS.translateEn)
         }
       ]
@@ -178,7 +185,7 @@ export function buildSelectionMenuItems(actions: SelectionMenuActions): ContextM
   if (onFind && findQuery) {
     utilityItems.push({
       id: 'find-in-conversation',
-      label: '在对话中查找',
+      label: t('conversation.s2.quote.findInConversation'),
       icon: <Icon name="search" size={14} />,
       onSelect: () => onFind(findQuery)
     })
@@ -186,7 +193,7 @@ export function buildSelectionMenuItems(actions: SelectionMenuActions): ContextM
   if (onSaveNote && rawText.trim()) {
     utilityItems.push({
       id: 'save-to-notes',
-      label: '保存为备忘录',
+      label: t('conversation.s2.quote.saveToNotes'),
       icon: <Icon name="sticky-note-plus" size={14} />,
       onSelect: () => onSaveNote(rawText)
     })
@@ -194,7 +201,7 @@ export function buildSelectionMenuItems(actions: SelectionMenuActions): ContextM
   if (onSelectAllMessage) {
     utilityItems.push({
       id: 'select-all-message',
-      label: '全选本条',
+      label: t('conversation.s2.quote.selectAllMessage'),
       icon: <Icon name="check-all" size={14} />,
       onSelect: onSelectAllMessage
     })
@@ -302,6 +309,7 @@ export function SelectionQuoteBar({
   disabled?: boolean
   readOnly?: boolean
 }): JSX.Element | null {
+  const t = useT()
   const [bar, setBar] = useState<QuoteBarState | null>(null)
   const [menu, setMenu] = useState<SelectionMenuState | null>(null)
   const menuSeqRef = useRef(0)
@@ -471,7 +479,7 @@ export function SelectionQuoteBar({
         <div
           className={`selection-quote-bar selection-quote-bar--${bar.placement}`}
           role="toolbar"
-          aria-label="划词操作"
+          aria-label={t('conversation.s2.quote.toolbarAria')}
           style={{ top: `${bar.top}px`, left: `${bar.left}px` }}
           onMouseDown={(event) => event.preventDefault()}
         >
@@ -485,28 +493,28 @@ export function SelectionQuoteBar({
             }}
           >
             <Icon name="chat" size={13} />
-            <span>引用</span>
+            <span>{t('conversation.s2.quote.quote')}</span>
           </button>
           {onCopy || onAsk ? <span className="selection-quote-bar__divider" aria-hidden="true" /> : null}
           {onCopy ? (
             <button
               type="button"
               className="selection-quote-bar__action"
-              title="复制选中内容"
+              title={t('conversation.s2.quote.copySelectionTitle')}
               onClick={() => {
                 onCopy(bar.rawText)
                 setBar(null)
               }}
             >
               <Icon name="copy" size={13} />
-              <span>复制</span>
+              <span>{t('conversation.s2.quote.copy')}</span>
             </button>
           ) : null}
           {onAsk ? (
             <button
               type="button"
               className="selection-quote-bar__action"
-              title="引用并预填“解释”提问"
+              title={t('conversation.s2.quote.explainTitle')}
               onClick={() => {
                 const text = normalizeQuotedSelection(bar.text)
                 if (text) onAsk(text, SELECTION_QUICK_PROMPTS.explain)
@@ -514,14 +522,14 @@ export function SelectionQuoteBar({
               }}
             >
               <Icon name="book-open" size={13} />
-              <span>解释</span>
+              <span>{t('conversation.s2.quote.explain')}</span>
             </button>
           ) : null}
           <button
             type="button"
             className="selection-quote-bar__action selection-quote-bar__action--icon"
-            aria-label="更多划词操作"
-            title="更多操作（也可直接右键选中文本）"
+            aria-label={t('conversation.s2.quote.moreActionsAria')}
+            title={t('conversation.s2.quote.moreActionsTitle')}
             aria-haspopup="menu"
             aria-expanded={Boolean(menu)}
             onClick={(event) => {
@@ -539,7 +547,7 @@ export function SelectionQuoteBar({
           x={menu.x}
           y={menu.y}
           items={menuItems}
-          ariaLabel="划词操作菜单"
+          ariaLabel={t('conversation.s2.quote.menuAria')}
           anchor={menu.anchor}
           closeOnAnchorPointerDown
           keepFocus

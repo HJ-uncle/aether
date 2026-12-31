@@ -1,16 +1,18 @@
 import { type JSX } from 'react'
 import type { useSessionController } from './runtime'
 import { Composer } from '../composer/Composer'
+import { useT } from '@renderer/core/i18n'
 import './home.css'
 
 export function Home({ controller }: { controller: ReturnType<typeof useSessionController> }): JSX.Element {
+  const t = useT()
   return <div className="work-page work-home">
     <div className="work-page__inner work-home__inner">
       <header className="work-home__heading">
-        <h1>工作台</h1>
-        <p>描述目标，添加附件，开始协作。</p>
+        <h1>{t('sessions.home.title')}</h1>
+        <p>{t('sessions.home.subtitle')}</p>
       </header>
-      <section className="work-home__start" aria-label="开始新任务">
+      <section className="work-home__start" aria-label={t('sessions.home.startAria')}>
         <div><Composer controller={controller} home /></div>
       </section>
     </div>

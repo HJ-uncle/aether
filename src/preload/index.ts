@@ -117,6 +117,7 @@ import { OFFICE_RENDER_IPC, type OfficePageRenderInput, type OfficePageRenderRes
 import type { ConversationLink } from '../shared/conversation-link'
 import { SESSION_QUEUE_IPC, type SessionNextTurnApi, type SessionQueueInvokeResult } from '../shared/session-next-turn-api'
 import type { GraphicsSnapshot } from '../shared/graphics'
+import type { LocaleSnapshot } from '../shared/i18n'
 import { PLUGIN_UI_IPC, type PluginUiApi } from '../shared/plugin-ui'
 import { INLINE_PREVIEW_IPC, type InlinePreviewApi } from '../shared/inline-preview'
 import { PLUGIN_HOST_IPC, type PluginHostApi } from '../shared/plugin-host'
@@ -164,6 +165,7 @@ import type {
   ImageThumbnailResult,
   ResultImageThumbnailResult,
   WorkspaceImageThumbnailResult,
+  ClientCacheClearScope,
   ClientCacheStats,
   ClientCacheClearResult,
   RemoteAttachmentInput,
@@ -187,6 +189,7 @@ import type {
   StreamStartInput,
   StreamStartResult,
   TerminalCreateInput,
+  TerminalCreateResult,
   TerminalDataEvent,
   TerminalExitInfo,
   RemoteTokenStatus,
@@ -265,6 +268,7 @@ const browserApi: BrowserApi = {
   action: input => invokeBrowser('action', input),
   activateSurface: owner => invokeBrowser('activateSurface', owner),
   setBounds: input => invokeBrowser('setBounds', input),
+  confirmPaintLease: (tabId, requestId) => invokeBrowser('confirmPaintLease', tabId, requestId),
   close: tabId => invokeBrowser('close', tabId),
   share: (tabId, expectedContext) => invokeBrowser('share', tabId, expectedContext),
   getSettings: () => invokeBrowser('getSettings'),
@@ -278,7 +282,7 @@ const browserApi: BrowserApi = {
   chromeSyncStatus: () => invokeBrowser('chromeSyncStatus'),
   chromeSyncRegisterHost: () => invokeBrowser('chromeSyncRegisterHost'),
   chromeSyncOpenExtensionFolder: () => invokeBrowser('chromeSyncOpenExtensionFolder'),
-  chromeSyncOpenSetup: () => invokeBrowser('chromeSyncOpenSetup'),
+  chromeSyncOpenSetup: options => invokeBrowser('chromeSyncOpenSetup', options),
   chromeSyncCookies: request => invokeBrowser('chromeSyncCookies', request),
   read: (tabId, kind) => invokeBrowser('read', tabId, kind),
   pickElement: tabId => invokeBrowser('pickElement', tabId),
@@ -312,6 +316,7 @@ const updates: UpdatesApi = {
   cancelDownload: () => ipcRenderer.invoke(UPDATE_IPC.cancelDownload),
   install: input => ipcRenderer.invoke(UPDATE_IPC.install, input),
   configure: patch => ipcRenderer.invoke(UPDATE_IPC.configure, patch),
+  openDownload: () => ipcRenderer.invoke(UPDATE_IPC.openDownload),
   onChanged: listener => {
     const handler = (_event: unknown, snapshot: UpdateSnapshot): void => listener(snapshot)
     ipcRenderer.on(UPDATE_IPC.changed, handler)
@@ -568,6 +573,16 @@ const api = {
     }
   },
 
+  i18n: {
+    initialLocale: preloadArgs.initialLocale,
+    getSnapshot: (): Promise<LocaleSnapshot> => ipcRenderer.invoke(IPC.invoke.localeGetSnapshot),
+    onChanged: (listener: (snapshot: LocaleSnapshot) => void): (() => void) => {
+      const handler = (_event: unknown, snapshot: LocaleSnapshot): void => listener(snapshot)
+      ipcRenderer.on(IPC.event.localeChanged, handler)
+      return () => ipcRenderer.removeListener(IPC.event.localeChanged, handler)
+    }
+  },
+
   graphics: {
     getSnapshot: (): Promise<GraphicsSnapshot> => ipcRenderer.invoke(IPC.invoke.graphicsGetSnapshot),
     resetRecovery: (): Promise<GraphicsSnapshot> => ipcRenderer.invoke(IPC.invoke.graphicsResetRecovery),
@@ -580,7 +595,8 @@ const api = {
 
   cache: {
     getStats: (): Promise<ClientCacheStats> => ipcRenderer.invoke(IPC.invoke.cacheGetStats),
-    clear: (): Promise<ClientCacheClearResult> => ipcRenderer.invoke(IPC.invoke.cacheClear)
+    clear: (scope?: ClientCacheClearScope): Promise<ClientCacheClearResult> =>
+      ipcRenderer.invoke(IPC.invoke.cacheClear, scope)
   },
 
   settings: {
@@ -907,7 +923,7 @@ const api = {
    * onData/onExit 返回取消订阅函数，与 engine 的事件订阅同构。
    */
   terminal: {
-    create: (input: TerminalCreateInput): Promise<{ id: string }> =>
+    create: (input: TerminalCreateInput): Promise<TerminalCreateResult> =>
       ipcRenderer.invoke(IPC.invoke.terminalCreate, input),
     write: (id: string, data: string): Promise<void> =>
       ipcRenderer.invoke(IPC.invoke.terminalWrite, id, data),

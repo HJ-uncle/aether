@@ -31,7 +31,7 @@ const sqliteHistoryScope = (tenantId: string, sessionId: string) => ({ tenantId,
 import { currentHistoryMaintenance, maintenancePinnedIds, maintenanceSummaryEvidence, reserveHistoryMaintenance } from '../../core/collaboration/history-maintenance.js'
 import { registerSQLiteHistory } from './sqlite-origin.js'
 import { windowProcessMessages } from './process-window.js'
-import { displayTurn, displayUserIdentity, displayUserTurnIds, selectDisplayTurnIds, type DisplayOptions } from './display-history.js'
+import { buildOrphanDisplayTurn, displayTurn, displayUserIdentity, displayUserTurnIds, selectDisplayTurnIds, type DisplayOptions } from './display-history.js'
 import { ensureDisplayHistoryRevision } from './sqlite-display-revision.js'
 import type { ConversationDisplayHistory } from '../../core/agent-context/types.js'
 
@@ -513,9 +513,30 @@ export class SQLiteConversationHistory implements ConversationHistory {
       const userTurns = displayUserTurnIds(userMessages.map(displayUserIdentity), options.groupRootFollowups,
         options.groupSteers && !ctx.sessionId.startsWith('subagent-'))
       const turns = userMessages.filter(message => userTurns.get(message.id!) === message.id).map(displayTurn)
+      const leadingOrphans: Array<Message & { conversationId?: string }> = []
+      for (const message of all) {
+        if (message.role === 'user') break
+        if (message.role === 'assistant' || message.role === 'tool') leadingOrphans.push(message)
+      }
+      let orphanTurn: ReturnType<typeof buildOrphanDisplayTurn> | undefined
+      if (leadingOrphans.length > 0) {
+        let previewMsg = leadingOrphans[0]
+        for (let i = leadingOrphans.length - 1; i >= 0; i--) {
+          const candidate = leadingOrphans[i]
+          if (candidate.role === 'assistant') {
+            previewMsg = candidate
+            if (typeof candidate.content === 'string' && candidate.content.trim()) break
+          }
+        }
+        orphanTurn = buildOrphanDisplayTurn(leadingOrphans[0], previewMsg, userTurns)
+        turns.unshift(orphanTurn.turn)
+      }
       const loadedTurnIds = selectDisplayTurnIds(turns.map(turn => turn.userMessageId), options, userTurns)
       const selected = new Set(loadedTurnIds), messages: Message[] = []
-      let currentUser: string | undefined, completeness: ConversationDisplayHistory['completeness'] = 'complete'
+      let currentUser: string | undefined, completeness: ConversationDisplayHistory['completeness'] = orphanTurn ? 'sqlite_compacted' : 'complete'
+      if (orphanTurn && selected.has(orphanTurn.turn.userMessageId)) {
+        messages.push(orphanTurn.message, ...leadingOrphans)
+      }
       for (const message of all) {
         if (message.role === 'system' && message.metadata?.isCompactSummary) { completeness = 'sqlite_compacted'; continue }
         if (message.role === 'user') currentUser = userTurns.get(message.id!)
@@ -590,57 +611,63 @@ export class SQLiteConversationHistory implements ConversationHistory {
   }
 
   /** 按 conversationId 查询单轮对话的所有消息 */
-  async getByConversationId(conversationId: string, tenantId: string): Promise<(Message & { conversationId?: string })[]> {
+  async getByConversationId(conversationId: string, tenantId: string, sessionId?: string): Promise<(Message & { conversationId?: string })[]> {
     const db = getDb()
     const result = await db.execute({
       sql: `SELECT message_id, role, content, reasoning_content, tool_call_id, tool_call_name, tool_name, tool_args, tokens, token_usage, created_at, conversation_id, metadata
             FROM conversations
-            WHERE conversation_id = ? AND tenant_id = ?
+            WHERE conversation_id = ? AND tenant_id = ?${sessionId === undefined ? '' : ' AND session_id = ?'}
             ORDER BY created_at ASC, id ASC`,
-      args: [conversationId, tenantId],
+      args: sessionId === undefined ? [conversationId, tenantId] : [conversationId, tenantId, sessionId],
     })
     return result.rows.map(row => rowToMessage(row))
   }
 
   /** 获取单条消息 */
-  async getMessageById(messageId: string, tenantId: string, sessionId?: string): Promise<(Message & { conversationId?: string; dbId: number }) | null> {
+  async getMessageById(messageId: string, tenantId: string, sessionId?: string): Promise<(Message & { conversationId?: string; dbId: number; sessionId?: string }) | null> {
     const db = getDb()
     const result = await db.execute({
-      sql: `SELECT id, message_id, role, content, reasoning_content, tool_call_id, tool_call_name, tool_name, tool_args, tokens, token_usage, created_at, conversation_id, metadata
+      sql: `SELECT id, session_id, message_id, role, content, reasoning_content, tool_call_id, tool_call_name, tool_name, tool_args, tokens, token_usage, created_at, conversation_id, metadata
             FROM conversations
             WHERE message_id = ? AND tenant_id = ?${sessionId === undefined ? '' : ' AND session_id = ?'}`,
       args: [messageId, tenantId, ...(sessionId === undefined ? [] : [sessionId])],
     })
     if (result.rows.length === 0) return null
     const row = result.rows[0]
-    return { ...rowToMessage(row), dbId: Number(row['id']) }
+    const ownerSessionId = typeof row['session_id'] === 'string' ? row['session_id'] : undefined
+    return { ...rowToMessage(row), dbId: Number(row['id']), ...(ownerSessionId ? { sessionId: ownerSessionId } : {}) }
   }
 
   /** 硬删除指定消息 */
-  async deleteMessage(messageId: string, tenantId: string): Promise<void> {
+  async deleteMessage(messageId: string, tenantId: string, sessionId?: string): Promise<void> {
     const db = getDb()
     await ensureUsageArchive(db)
     await ensureSQLiteDeliverySchema(db)
-    await db.batch([{
-      sql: `DELETE FROM conversations WHERE message_id = ? AND tenant_id = ?`,
-      args: [messageId, tenantId],
-    }, { sql: 'DELETE FROM conversation_usage_archive WHERE message_id=? AND tenant_id=?', args: [messageId, tenantId] }], 'write')
+    const filter = `message_id=? AND tenant_id=?${sessionId === undefined ? '' : ' AND session_id=?'}`
+    const args = sessionId === undefined ? [messageId, tenantId] : [messageId, tenantId, sessionId]
+    await db.batch([
+      { sql: `DELETE FROM conversations WHERE ${filter}`, args },
+      { sql: `DELETE FROM conversation_usage_archive WHERE ${filter}`, args },
+    ], 'write')
   }
 
   /** 更新消息内容（用于编辑功能） */
-  async updateMessageContent(messageId: string, tenantId: string, content: string | any[], tokens: number, metadata?: any): Promise<void> {
+  async updateMessageContent(messageId: string, tenantId: string, content: string | any[], tokens: number, metadata?: any, sessionId?: string): Promise<void> {
     const db = getDb()
     await ensureSQLiteDeliverySchema(db)
+    const scopeFilter = sessionId === undefined ? '' : ' AND session_id = ?'
     await db.batch([...invalidateSQLiteDeliveryStatements({
-      sql: 'SELECT tenant_id,session_id FROM conversations WHERE tenant_id=? AND message_id=?', args: [tenantId, messageId],
+      sql: `SELECT tenant_id,session_id FROM conversations WHERE tenant_id=? AND message_id=?${scopeFilter}`,
+      args: sessionId === undefined ? [tenantId, messageId] : [tenantId, messageId, sessionId],
     }), {
-      sql: `UPDATE conversations SET content = ?, tokens = ?, metadata = ? WHERE message_id = ? AND tenant_id = ?`,
+      sql: `UPDATE conversations SET content = ?, tokens = ?, metadata = ? WHERE message_id = ? AND tenant_id = ?${scopeFilter}`,
       args: [
         typeof content === 'string' ? content : JSON.stringify(content), 
         tokens, 
         serializeMessageMetadata({ metadata: withoutToolEvidence(metadata) }),
         messageId, 
-        tenantId
+        tenantId,
+        ...(sessionId === undefined ? [] : [sessionId]),
       ],
     }], 'write')
   }
@@ -1018,6 +1045,7 @@ export class SQLiteConversationHistory implements ConversationHistory {
           const retainedContext = collectRetainedContext(currentPrefixMessages, {
             contextWindow: (ctx as Partial<AgentContext>).modelCaps?.contextWindow,
             preTokens,
+            loadedTools: (ctx as Partial<AgentContext>).tools?.loadedModelToolNames?.(),
           })
           const summaryTokens = estimateTokens(summaryContent)
           const leafCreatedAtSec = Number(currentPrefixRows.at(-1)?.created_at ?? Date.now() / 1000)
@@ -1125,6 +1153,7 @@ export class SQLiteConversationHistory implements ConversationHistory {
     const retainedContext = collectRetainedContext(prepared.olderMessages, {
       contextWindow: (ctx as Partial<AgentContext>).modelCaps?.contextWindow,
       preTokens: tokensBefore,
+      loadedTools: (ctx as Partial<AgentContext>).tools?.loadedModelToolNames?.(),
     })
     const summaryTokens = estimateTokens(summaryContent)
     return withSessionHistoryLock(ctx.tenantId, ctx.sessionId, async () => {

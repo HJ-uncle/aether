@@ -1,4 +1,4 @@
-<p>以下方法在 Aether 承载的 Webview 插件页面中通过 <code>window.$AE</code> 使用，也适用于开发预览和内置浏览器里的插件标签。普通网页和 Node 工具没有这些页面方法。除 <code>services.subscribe</code> 返回取消函数外，方法均返回 Promise；失败抛出错误。</p>
+<p>以下方法在 Webview 页面、开发预览和内置浏览器插件标签中通过 <code>window.$AE</code> 使用（普通网页与 Node 工具无此对象）。除 <code>subscribe</code> 与 <code>on*</code> 监听同步返回取消函数外，其余返回 Promise。</p>
 <p>页面调用不附加插件专属参数容量限制，遵循平台传输和系统资源配置。长结果优先使用流式能力。</p>
 <h2 id="invoke">invoke(tool, args?)</h2>
 <p>调用本页面 <code>tools</code> 白名单中的本地工具。</p>
@@ -6,7 +6,7 @@
 </code></pre>
 <p><code>tool</code> 是工具名；<code>args</code> 是参数对象，默认 <code>{}</code>。返回 <code>{ result, artifacts, stderr, stderrTruncated?, durationMs, plugin: { id, revision, hash } }</code>，业务结果在 <code>result</code>。<code>stderrTruncated: true</code> 仅表示返回的日志尾部预览省略了早期内容。</p>
 <h2 id="navigate">navigate(page)</h2>
-<p>打开本插件声明的页面，<code>page</code> 为局部页面 ID。完成后返回 <code>null</code>。</p>
+<p>打开本插件声明的页面，<code>page</code> 为局部页面 ID。完成后返回 <code>null</code>。注意：在内置浏览器标签内仅支持跳转到本插件其他 <code>webview</code> 页面，跳至 Native 或工具表单会报错。</p>
 <pre><code class="language-js">await $AE.navigate(&#39;preferences&#39;)
 </code></pre>
 <h2 id="commands-execute">commands.execute(id, args?)</h2>
@@ -25,8 +25,8 @@
 <h2 id="services">services</h2>
 <p>管理本插件通过 <code>contributes.services</code> 声明的服务。参数 <code>id</code> 使用清单里的 <code>contributes.services[].id</code>，不要传带平台前缀的快照 ID。</p>
 <ul>
-  <li><strong>运行中展示</strong>：会话作用域中运行或等待处理的服务会显示在当前会话顶栏「更多工作区」弹层的实时<strong>「正在进行」</strong>列表、底部状态栏<strong>「进行中 / 消息」</strong>与工作区首页的「运行中」摘要（服务未打开页面时也会计入）。</li>
-  <li><strong>活动与历史查看</strong>：「更多工作区」弹层仅展示实时「正在进行」列表（不含历史按钮）；底部状态栏<strong>「进行中 / 消息」</strong>展示活跃服务与未读通知（有实时项或通知时显示），<strong>「消息历史」</strong>仅保留通知记录（空态自动隐藏），也可随时从顶部菜单<strong>「查看 → 活动与消息」</strong>与<strong>「查看 → 消息历史」</strong>打开。服务结束、停止或出错离开活动列表后无独立历史面板，如需留痕请在插件页面展示或调用 <code>$AE.ui.notify()</code>。</li>
+  <li><strong>运行中展示</strong>：会话作用域中运行或等待处理的服务会显示在当前会话顶栏「更多工作区」弹层的实时<strong>「正在进行」</strong>列表、底部状态栏统一的<strong>「活动与通知」</strong>入口（<strong>「进行中」</strong>标签）与工作区首页的「运行中」摘要。</li>
+  <li><strong>活动与历史查看</strong>：「更多工作区」仅展示实时「正在进行」列表。底部状态栏<strong>「活动与通知」</strong>常驻保留入口，内含<strong>「进行中」</strong>与<strong>「通知历史」</strong>两个页签（未读与已读通知均在「通知历史」中）；也可从顶部菜单<strong>「查看 → 活动与消息」</strong>与<strong>「查看 → 消息历史」</strong>分别打开。服务结束离开活动列表后无独立历史面板，如需留痕请在插件页面展示或调用 <code>$AE.ui.notify()</code>。</li>
   <li><strong>未运行与全局服务</strong>：<code>idle</code> 服务不出现在上述列表中，仍可通过 SDK 读取和启动；全局服务通过插件页面和 SDK 管理。</li>
 </ul>
 <table>
@@ -70,12 +70,13 @@ await $AE.services.start(&#39;timer&#39;, { seconds: 60 })
 unsubscribe()
 </code></pre>
 <ul>
-  <li><strong>快照字段与工具回执</strong>：快照包含 <code>id</code>（不透明实例标识）、<code>pluginId</code>、<code>instanceId</code>、<code>revision</code>、<code>label</code>、<code>status</code>、<code>updatedAt</code>，以及可选 <code>detail</code>、<code>sessionId</code>、<code>notification</code>（快照列表同时包含 <code>ui.notify()</code> 写入的通知项，其 <code>notification: true</code>）。服务工具返回 <code>{ status?, detail?, completesAt? }</code>（<code>completesAt</code> 须在未来 7 天内）。</li>
+  <li><strong>快照字段与工具回执</strong>：快照包含 <code>id</code>、<code>pluginId</code>、<code>instanceId</code>、<code>revision</code>、<code>label</code>、<code>status</code>、<code>updatedAt</code>，以及可选 <code>detail</code>、<code>sessionId</code>、<code>notification</code>。服务工具返回 <code>{ status?, detail?, completesAt? }</code>（缺省/无效状态在 <code>stop</code> 时回退 <code>stopped</code>，其他动作回退 <code>completed</code>；<code>detail</code> 截取前 2,000 字符；<code>completesAt</code> 仅在未来 7 天内创建定时，超期忽略）。</li>
   <li><strong>状态枚举</strong>：<code>idle</code> / <code>running</code> / <code>waiting</code> / <code>completed</code> / <code>stopped</code> / <code>error</code>。未声明 <code>stopTool</code> 或 <code>statusTool</code> 时，对应操作会失败。</li>
+  <li><strong>按状态判断，不匹配提示文字</strong>：宿主生成的 <code>detail</code> 和页面桥接错误提示可能随界面语言变化，插件自行返回的 <code>detail</code> 不会自动翻译。判断服务是否完成请用 <code>snapshot.status === 'completed'</code>，识别流式请求取消请检查 <code>error.name === 'AbortError'</code>。</li>
 </ul>
 <h2 id="dialog">ui.dialog(input)</h2>
 <p>显示原生消息或确认对话框。权限：<code>ui.dialogs</code>。</p>
-<p>原生对话框、系统通知与剪贴板均在当前连接的引擎上验证权限。如果服务要求跳转到另一个地址，桌面不会把登录凭据转发过去；请在「设置 → 基础 → 引擎管理」（或顶部菜单「设置 → 账号与连接 → 引擎管理」、点击左下角状态栏 <code>引擎：…</code>）连接最终地址后重试。</p>
+<p>原生对话框、系统通知与剪贴板均在当前连接的引擎上验证权限。如果服务要求跳转到另一个地址，桌面不会把登录凭据转发过去；请在「设置 → 基础 → 引擎管理」（或顶部菜单「设置 → 账号与连接 → 引擎管理」、点击左下角状态栏 <code>引擎…</code>）连接最终地址后重试。</p>
 <pre><code class="language-js">const { canceled } = await $AE.ui.dialog({
   kind: &#39;question&#39;, title: &#39;生成报告&#39;, message: &#39;现在生成当前会话报告？&#39;,
   buttons: [&#39;生成&#39;, &#39;取消&#39;]
@@ -88,9 +89,9 @@ unsubscribe()
 <pre><code class="language-js">const { shown } = await $AE.ui.notify({ title: &#39;处理完成&#39;, body: &#39;已生成 3 份报告&#39; })
 </code></pre>
 <ul>
-  <li><strong>参数与频率</strong>：<code>title</code>（1–120 字符，系统通知会自动加上 <code>&lt;插件 ID&gt; · </code> 前缀）与 <code>body</code>（1–2000 字符）均为必填非空。每插件每窗口限 5 次/分钟：<strong>超过限额会直接抛错且不写入应用内通知</strong>；仅在系统通知不受支持时返回 <code>{ shown: false }</code> 且应用内通知仍正常显示（运行期应用内通知最多保留 64 条）。</li>
-  <li><strong>应用内活动展示</strong>：通知显示在当前引擎全局的底部状态栏<strong>「进行中 / 消息」</strong>（也可从顶部菜单<strong>「查看 → 活动与消息」</strong>打开），切换会话后仍可见并共享未读/已读状态；权限校验仍按调用页面绑定的会话身份。</li>
-  <li><strong>已读历史保留</strong>：已读通知统一进入底部状态栏<strong>「消息历史」</strong>（空态自动隐藏，也可随时从顶部菜单<strong>「查看 → 消息历史」</strong>打开），最多本地保留 100 条（摘要详情最多 1,024 字符），按引擎连接与账户隔离，重载界面后仍可查看；未读通知保存在当前运行期内存中。</li>
+  <li><strong>参数与频率</strong>：<code>title</code>（1–120 字符，系统通知自动加 <code>&lt;插件 ID&gt; · </code> 前缀）与 <code>body</code>（1–2000 字符）均为必填非空。支持系统通知时每插件每窗口限 5 次/分钟（超限抛错且不写入应用内通知）；系统通知不受支持时直接返回 <code>{ shown: false }</code>，应用内通知仍正常写入。</li>
+  <li><strong>应用内活动展示</strong>：通知显示在底部状态栏统一的<strong>「活动与通知 → 通知历史」</strong>（也可从顶部菜单<strong>「查看 → 活动与消息 / 消息历史」</strong>打开），切换会话后仍可见并共享未读/已读状态；开发预览使用独立服务实例，其 <code>services.get()</code> 不保证包含共享通知项。</li>
+  <li><strong>已读历史保留</strong>：扩展服务快照仅留最近 64 条通知，托盘另维护最多 100 条运行期通知摘要；已读历史本地最多保留 100 条（摘要详情最多 1,024 字符），按引擎连接与账户隔离，重载界面后仍可查看。</li>
 </ul>
 <h2 id="clipboard">ui.clipboard</h2>
 <p>读写系统文本剪贴板。权限：<code>ui.clipboard</code>。</p>
@@ -168,6 +169,7 @@ await $AE.ui.composer.submit()
 <ul>
   <li><strong>模型不可用时保留草稿</strong>：若会话中明确选择的模型已不可用，开始任务、发送新一轮或排到下一轮时，输入框会保留草稿并提示用户重新选择，<strong>不会改用其他模型</strong>；密钥需更新时可在模型设置中修复原记录，或直接选择其他可用模型。</li>
   <li><strong>目录冲突拦截</strong>：若选中的目录包含引擎的会话存储目录，输入框同样保留草稿并提示用户更换工作区。</li>
+  <li><strong>立即补充沿用当前配置</strong>：任务运行中的立即补充会保持当前任务的 Agent 和媒体委派；若改选 Agent、切换或关闭出图、视频、配音或音乐委派，需先选择「排到下一轮」，插件不能通过 <code>submit()</code> 改变运行中任务的工具配置，也不会自动转为下一轮排队。</li>
   <li><strong>无需自动重试</strong>：插件收到派发回执后无需自动重试；提交按钮不可用或目标已关闭时调用会直接报错。</li>
 </ul>
 
@@ -187,7 +189,7 @@ await $AE.ui.composer.submit()
       <td>
         <ul>
           <li>选择图像生成模型可提交描述生图，或附加 PNG / JPEG / WebP 参考图（最多 4 张，单张 ≤ 20 MiB，合计 ≤ 32 MiB）；键入 <kbd>@</kbd> 可选当前附件或历史图片，进入会话后也可从<a href="multimedia.html#project-material-library">素材库</a>选用参考图。仅列在历史中的图片不会随消息发送；引用本身不算编辑描述，需另写修改说明。其他文件/资源引用需切回对话模型。</li>
-          <li>首次添加图像模型时自动选定为当前出图模型；默认连接不可用时回退至其余可用图像连接，全部不可用时不调用出图工具。支持工具调用的普通对话模型可按需委派当前出图模型，输入框的主模型保持不变且主模型无需具备视觉能力。</li>
+          <li>首次添加图像模型时自动选定为当前出图模型；仅在跟随默认时，默认连接不可用才会回退至其余可用图像连接，全部不可用时不调用出图工具；显式指定的连接失效或主动关闭时不会自动换用其他连接。支持工具调用的普通对话模型可按需委派当前出图模型，输入框的主模型保持不变且主模型无需具备视觉能力。</li>
           <li>正在出图时新提交会排到下一轮，不能更改已发出的描述。</li>
         </ul>
       </td>
@@ -210,7 +212,7 @@ await $AE.ui.composer.submit()
         <ul>
           <li>未指定数量时默认生成 1 张图片；指定张数或按分镜连续出图时可顺序连续生成多张（不设每轮 3 张上限）：连续帧衔接刚生成的上一帧，独立图片没有前后依赖，每帧有自己的提示词（未提交帧显示计划提示词）。</li>
           <li>执行时会话显示进度、画布先占位再原位替换；同轮多图以一张主图和可滚动的缩略图切换（宽屏在右侧、窄屏在下方），部分成功显示实际数量（如「已生成 1 / 3 张」）。当前主图下方显示原图文件大小和已记录的本帧请求耗时。</li>
-          <li>画布卡片展示提示词、模型、尺寸、格式、参考图与耗时（本帧请求耗时、整批出图工具耗时与本轮耗时分开显示；本帧请求耗时从发起请求到收齐原图并完成格式校验，不含参考图准备与写盘；Token 是本轮会话用量，可能含估算，不是单张图片的用量）。</li>
+          <li>画布卡片展示提示词、模型、尺寸、格式、参考图与耗时（本帧请求耗时、整批出图工具耗时与本轮耗时分开显示；本帧请求耗时从发起请求到收齐原图并完成格式校验，不含参考图准备与写盘；词元是本轮会话用量，可能含估算，不是单张图片的用量）。</li>
           <li>「成果清单更新时间」是整份成果清单的更新时间，不是单帧生成完成时间。旧图片未记录本帧请求耗时不倒推或补算。查看原图时可按方向键沿分支看上一张、下一张，多分支时通过「关联图片」切换后沿同一分支往返；在画布移除卡片不会删除原图及来源关系。</li>
         </ul>
       </td>
@@ -232,19 +234,22 @@ await $AE.ui.composer.submit()
 <h2 id="page-environment">页面环境</h2>
 <ul>
   <li><strong>沙箱、CSP 与网络限制</strong>：页面在独立不透明源 iframe 中运行（<code>sandbox=&quot;allow-scripts allow-forms&quot;</code>），CSP 禁止 <code>connect-src</code>、<code>frame-src</code>、<code>worker-src</code>、<code>object-src</code> 与 <code>form-action</code>，因此无法使用 <code>localStorage</code>、<code>fetch</code> 或 Web Worker（持久数据请用 <code>$AE.settings</code>，网络请求放到 Node 工具）。脚本与样式须内联，图片用 data URL 或 blob；表单提交应调用 <code>event.preventDefault()</code>。</li>
-  <li><strong>注入对象与生命周期</strong>：宿主自动注入 <code>window.$AE</code>（兼容保留 <code>window.aetherPlugin</code> 旧版子集，不含 Electron IPC 或本机文件访问）。普通 HTTP/HTTPS 浏览器标签不会注入 <code>$AE</code>。<code>sessionId</code> 变化会重载页面，<code>workspacePath</code> 变化会中止进行中的流与事件订阅；触发审批弹层时 iframe 会临时置为 <code>inert</code>。停用、修订替换、切引擎或关闭页面均会释放订阅并取消流。</li>
-  <li><strong>桌面开发预览流程</strong>：① 进入「插件 → 开发模式」打开本机目录 → ② 在下方选择绑定的会话 → ③ 切到「界面预览」或点顶部「在浏览器中打开」联调 → ④ 修改源码后点顶部标题栏<strong>「重新读取本地插件」</strong>刷新生效。</li>
+  <li><strong>注入对象与生命周期</strong>：宿主自动注入 <code>window.$AE</code>（兼容保留 <code>window.aetherPlugin</code> 旧版子集）。普通 HTTP/HTTPS 浏览器标签不注入 <code>$AE</code>。会话作用域页面在 <code>sessionId</code> 变化时重载；全局已发布页面复用实例并更新上下文；<code>workspacePath</code> 变化会中止进行中的流与事件订阅。审批弹层显示时 iframe 置为 <code>inert</code>。</li>
+  <li><strong>桌面开发预览流程</strong>：① 在本机引擎下进入「插件 → 插件工作室 → 开发模式」打开本机目录 → ② 在下方选择绑定会话（或留空） → ③ 切到「界面预览」或点顶部「在浏览器中打开」（仅 Webview）联调 → ④ 默认自动监听热重载，也可点顶部<strong>「重新读取本地插件」</strong>手动刷新。</li>
 </ul>
-<p>宿主在最近活跃的最多 4 个已发布 Webview 页面间维持 LRU 保活池，切回已打开页签无需重新加载。全局页面跨会话切换时保持实例存活。</p>
+<p>宿主在最近活跃的最多 4 个已发布 Webview 页面间维持 LRU 保活池（含 15 分钟空闲淘汰），切回仍保留在池中的页签无需重新加载。全局页面跨会话切换时保持实例存活。</p>
 <p>可通过 <code>$AE.onContextChange()</code>、<code>$AE.onVisibilityChange()</code> 与 <code>$AE.settings.onChange()</code> 感知变化（配置热更新受 <code>settings.read</code> 权限门控且自动剥离 <code>x-secret</code> 密钥）：</p>
 <pre><code class="language-js">const stopCtx = $AE.onContextChange(ctx =&gt; console.log(ctx.sessionId, ctx.workspacePath))
-const stopVis = $AE.onVisibilityChange(({ visible }) =&gt; console.log(&#39;visible:&#39;, visible))
+const stopVis = $AE.onVisibilityChange(visible =&gt; console.log(&#39;visible:&#39;, visible))
 const stopCfg = $AE.settings.onChange(({ values, changedKeys, settingsVersion }) =&gt; console.log(settingsVersion, changedKeys, values))
 </code></pre>
 <p>主题在首帧加载前即预注入 <code>&lt;style id=&quot;aether-host-theme&quot;&gt;</code> 并自动同步 <code>color-scheme</code>、<code>data-appearance</code> 与以下 CSS 变量，避免白闪且切换主题无需重载页面：</p>
 <pre><code class="language-css">/* 示例：继承平台配色 */
 main { background: var(--bg-surface); color: var(--fg); font-family: var(--font-sans); }
 button { background: var(--accent); color: var(--accent-fg); border-radius: var(--radius-sm); }
+.notice { background: var(--bg-elevated); border-radius: var(--radius-md); }
+.notice.warning { color: var(--warning); }
+.notice.success { color: var(--success); }
 </code></pre>
 <ul>
   <li><strong>背景</strong>：<code>--bg-app</code>、<code>--bg-surface</code>、<code>--bg-elevated</code>、<code>--bg-input</code>、<code>--bg-hover</code>、<code>--bg-active</code></li>

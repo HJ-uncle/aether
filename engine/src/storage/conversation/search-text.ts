@@ -46,7 +46,7 @@ export function resolveCaseSensitive(query: string, matchMode: SearchMatchMode, 
   if (caseMode === 'insensitive') return false
   if (matchMode === 'literal') return UPPERCASE_RE.test(query)
   for (let i = 0; i < query.length; i++) {
-    const ch = query[i]
+    const ch = String.fromCodePoint(query.codePointAt(i)!)
     if (ch === '\\') {
       const next = query[i + 1]
       if (!next) break
@@ -64,15 +64,36 @@ export function resolveCaseSensitive(query: string, matchMode: SearchMatchMode, 
       continue
     }
     if (UPPERCASE_RE.test(ch)) return true
+    i += ch.length - 1
   }
   return false
+}
+
+/** `scan` means recheck all scoped bodies with JS, not an empty result. */
+export function selectIndexPrefilter(
+  query: string,
+  tokenizer: 'trigram' | 'unicode61' | null,
+  caseSensitive = false,
+  matchMode: SearchMatchMode = 'literal',
+): 'fts' | 'short' | 'scan' {
+  if (!query || /[\u0000\uD800-\uDFFF]/u.test(query)) return 'scan'
+  const trigram = tokenizer === 'trigram' && Array.from(query).length >= 3
+  if (!caseSensitive) {
+    // JS lowercase (literal), /iu (regex) and SQLite's Unicode tables differ.
+    // In particular İ expands to i + combining dot; SQLite lower() is ASCII-only
+    // and misses Kelvin sign (k) and, for /iu, long s (ſ).
+    if (/[^\x00-\x7f]/.test(query) && /[\p{Cased}\u0307]/u.test(query.replace(/[a-zA-Z]/g, ''))) return 'scan'
+    if (matchMode === 'literal' && /[iI]$/.test(query)) return 'scan'
+    if (!trigram && (/[kK]/.test(query) || (matchMode === 'regex' && /[sS]/.test(query)))) return 'scan'
+  }
+  return trigram ? 'fts' : 'short'
 }
 
 function isZeroMinQuantifier(pattern: string, index: number): boolean {
   const ch = pattern[index]
   if (ch === '?' || ch === '*') return true
   if (ch === '{') {
-    const match = /^\{0(?:,\d*)?\}/.exec(pattern.slice(index))
+    const match = /^\{0+(?:,\d*)?\}/.exec(pattern.slice(index))
     return Boolean(match)
   }
   return false
@@ -87,16 +108,22 @@ function isZeroMinQuantifier(pattern: string, index: number): boolean {
 export function extractRegexLiteralAnchor(pattern: string): string | null {
   let depth = 0
   let inClass = false
-  const runs: string[] = []
+  let longest: string | null = null
+  let longestLength = 2
   let current = ''
   const flush = (): void => {
     const trimmed = current.trim()
-    if (trimmed.length >= 3) runs.push(trimmed)
+    const length = Array.from(trimmed).length
+    if (length > longestLength) {
+      longest = trimmed
+      longestLength = length
+    }
     current = ''
   }
 
   for (let i = 0; i < pattern.length; i++) {
-    const ch = pattern[i]
+    const ch = String.fromCodePoint(pattern.codePointAt(i)!)
+    i += ch.length - 1
     if (inClass) {
       if (ch === '\\') { i++; continue }
       if (ch === ']') inClass = false
@@ -104,7 +131,8 @@ export function extractRegexLiteralAnchor(pattern: string): string | null {
     }
     if (ch === '\\') {
       const next = pattern[i + 1]
-      if (!next) { flush(); break }
+      // Never interpret digits, names or hex within a multi-character escape as literals.
+      if (!next || /[xucpkP0-9]/.test(next)) return null
       if (depth === 0 && !REGEX_META_ESCAPES.has(next)) {
         const after = i + 2
         if (isZeroMinQuantifier(pattern, after)) {
@@ -153,9 +181,7 @@ export function extractRegexLiteralAnchor(pattern: string): string | null {
     current += ch
   }
   flush()
-  if (!runs.length) return null
-  runs.sort((a, b) => b.length - a.length)
-  return runs[0]
+  return longest
 }
 
 /** Only visible text blocks are searchable; images, thinking and tool blocks are skipped. */
@@ -296,7 +322,7 @@ export function createConversationTextMatcher(
       matchMode,
       caseMode,
       caseSensitive,
-      ftsAnchor: trimmed.length >= 3 ? trimmed : null,
+      ftsAnchor: Array.from(trimmed).length >= 3 ? trimmed : null,
       buildSnippet: text => buildLiteralSnippet(text, query, caseSensitive),
     },
   }

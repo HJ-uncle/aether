@@ -14,6 +14,7 @@ import { request } from './client'
 import type { ModelGatewayImportRequest } from './model-gateway-import'
 import { gatewayModelKey } from './image-model-routing'
 import { assertEngineSource, getEngineSource, getExpectedEngine } from './source'
+import { t } from '../i18n'
 
 export class ImageHostCapabilityError extends Error {}
 
@@ -47,7 +48,7 @@ export async function requireImageProtocol(
   }>({ method: 'GET', path: '/model-gateways/capabilities', expectedEngine })
   assertEngineSource(source)
   if (!result.ok && ![404, 40400, 405, 40500, 501, 50100].includes(result.code)) {
-    throw new ImageHostCapabilityError('未能确认当前引擎的媒体模型能力。请检查引擎连接和登录状态后重试。')
+    throw new ImageHostCapabilityError(t('core.modelSettings.mediaCapUnknown'))
   }
   const multimodalCatalog = result.ok && result.data?.multimodalCatalog === true
   if (protocol === 'multimodal') {
@@ -56,27 +57,54 @@ export async function requireImageProtocol(
   }
   if (!result.ok || result.data?.standaloneImageGeneration !== true) throw new ImageHostCapabilityError(IMAGE_ENGINE_UPDATE_REQUIRED)
   const responsesImageGeneration = result.data.responsesImageGeneration === true
-  if (protocol === 'responses' && !responsesImageGeneration) throw new ImageHostCapabilityError('当前引擎不支持 Responses 出图工具，请更新配套引擎后再试。')
+  if (protocol === 'responses' && !responsesImageGeneration) throw new ImageHostCapabilityError(t('core.modelSettings.responsesImageUnsupported'))
   return { responsesImageGeneration, imageRequestHeaders: result.data.imageRequestHeaders === true, multimodalCatalog }
 }
 
 type MediaEngineFeature = ImageEngineFeature | typeof MEDIA_TURN_CAPABILITY | typeof DIRECT_MEDIA_CAPABILITY
-let featureProbe: { source: number; features: ReadonlySet<MediaEngineFeature> } | undefined
+/** undefined: not checked yet; null: temporary failure, never an authoritative negative. */
+export type MediaCapabilities = ReadonlySet<MediaEngineFeature> | null
+let featureProbe: { source: number; features: MediaCapabilities } | undefined
 let readingFeatures: { source: number; result: Promise<ReadonlySet<MediaEngineFeature>> } | undefined
+const featureListeners = new Set<() => void>()
+
+export function subscribeMediaCapabilities(listener: () => void): () => void {
+  featureListeners.add(listener)
+  return () => { featureListeners.delete(listener) }
+}
+
+export function getMediaCapabilities(): MediaCapabilities | undefined {
+  return featureProbe?.source === getEngineSource() ? featureProbe.features : undefined
+}
+
+function publishFeatures(source: number, features: MediaCapabilities): void {
+  assertEngineSource(source)
+  featureProbe = { source, features }
+  for (const listener of featureListeners) listener()
+}
 
 async function readImageFeatures(source: number, expectedEngine: ReturnType<typeof getExpectedEngine>): Promise<ReadonlySet<MediaEngineFeature>> {
   assertEngineSource(source)
-  if (featureProbe?.source === source) return featureProbe.features
+  if (featureProbe?.source === source && featureProbe.features) return featureProbe.features
   if (readingFeatures?.source === source) return readingFeatures.result
   const load = async (): Promise<ReadonlySet<MediaEngineFeature>> => {
-    const result = await request<Partial<Record<MediaEngineFeature, unknown>>>({ method: 'GET', path: '/model-gateways/capabilities', expectedEngine })
+    // Do not make a plain chat wait for the management API's full timeout.
+    const result = await request<Partial<Record<MediaEngineFeature, unknown>>>({
+      method: 'GET', path: '/model-gateways/capabilities', expectedEngine
+    }, { signal: AbortSignal.timeout(1500) })
     assertEngineSource(source)
-    if (!result.ok && ![404, 40400, 405, 40500, 501, 50100].includes(result.code)) throw new ImageHostCapabilityError('未能确认媒体能力，请检查引擎连接和登录状态后重试。')
+    if (result.ok ? !result.data || typeof result.data !== 'object' || Array.isArray(result.data)
+      : ![404, 40400, 405, 40500, 501, 50100].includes(result.code)) {
+      throw new ImageHostCapabilityError(t('core.modelSettings.mediaCapConfirmFailed'))
+    }
     const features = new Set((['delegatedImageGeneration', 'delegatedVideoGeneration', 'delegatedAudioGeneration', 'delegatedAudioTranscription', 'delegatedAudioMusicGeneration', 'imageReferenceEditing', 'imageEditBase', MEDIA_TURN_CAPABILITY, DIRECT_MEDIA_CAPABILITY] as const).filter(key => result.ok && result.data?.[key] === true))
-    featureProbe = { source, features }
+    publishFeatures(source, features)
     return features
   }
-  const run = { source, result: load() }
+  const run = { source, result: load().catch(cause => {
+    publishFeatures(source, null)
+    throw cause
+  }) }
   readingFeatures = run
   try { return await run.result } finally { if (readingFeatures === run) readingFeatures = undefined }
 }
@@ -88,13 +116,24 @@ export async function requireImageFeature(feature: ImageEngineFeature, source = 
   if (!features.has(feature)) throw new ImageHostCapabilityError(imageFeatureUnavailable[feature])
 }
 
+/** The picker and the next turn share a single per-engine probe. A handoff is never a feature failure. */
+export async function probeMediaCapabilities(source: number): Promise<MediaCapabilities> {
+  try {
+    const features = await readImageFeatures(source, getExpectedEngine())
+    assertEngineSource(source)
+    return features
+  } catch {
+    assertEngineSource(source)
+    return null
+  }
+}
+
 /** An automatically assigned media tool must not prevent plain chat on an older or temporarily unreachable host. */
 export async function canOfferMediaDelegation(
   feature: 'delegatedImageGeneration' | 'delegatedVideoGeneration' | 'delegatedAudioGeneration' | 'delegatedAudioTranscription' | 'delegatedAudioMusicGeneration',
   source: number
 ): Promise<boolean> {
-  try { await requireImageFeature(feature, source); return true }
-  catch { assertEngineSource(source); return false }
+  return (await probeMediaCapabilities(source))?.has(feature) ?? false
 }
 
 export async function requireMediaTurnOverrides(source: number, slot?: MediaTurnSlot): Promise<void> {
@@ -119,8 +158,7 @@ export async function requireDirectMedia(source: number): Promise<void> {
 }
 
 export async function canOfferDirectMedia(source: number): Promise<boolean> {
-  try { return (await readImageFeatures(source, getExpectedEngine())).has(DIRECT_MEDIA_CAPABILITY) }
-  catch { assertEngineSource(source); return false }
+  return (await probeMediaCapabilities(source))?.has(DIRECT_MEDIA_CAPABILITY) ?? false
 }
 
 export async function canOfferMediaTurnOverrides(source: number, slot?: MediaTurnSlot): Promise<boolean> {
@@ -165,9 +203,9 @@ export async function modelSettingsRequest<T>(
       expectedEngine
     )
     if (requiresResponsesImage && !capabilities.responsesImageGeneration) {
-      throw new ImageHostCapabilityError('当前引擎不支持 Responses 出图工具，请更新配套引擎后再试。')
+      throw new ImageHostCapabilityError(t('core.modelSettings.responsesImageUnsupported'))
     }
-    if (requiresImageHeaders && !capabilities.imageRequestHeaders) throw new ImageHostCapabilityError('当前引擎不支持此图像请求头配置，请更新配套引擎后再试。')
+    if (requiresImageHeaders && !capabilities.imageRequestHeaders) throw new ImageHostCapabilityError(t('core.modelSettings.imageHeadersUnsupported'))
     if (!capabilities.responsesImageGeneration) body = imagesOnlyBody()
     assertEngineSource(source)
   }

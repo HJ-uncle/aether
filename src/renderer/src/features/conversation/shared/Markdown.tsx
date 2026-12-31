@@ -4,13 +4,14 @@ import { Marked, type Token, type Tokens } from 'marked'
 import { ContextMenu } from '@renderer/ui/ContextMenu'
 import { Icon } from '@renderer/ui/icons'
 import { openArtifactFromChat, openFileFromChat } from './open-file'
+import { t, useT } from '@renderer/core/i18n'
 import { useApp } from '@renderer/core/app-context'
 import { writeClipboardText } from '@renderer/core/clipboard'
 import { toast } from '@renderer/core/toast'
 import { classifyChatLink, type ChatFileContext } from './chat-link'
 import { IDLE_STREAM_REVEAL, revealText, tokenSources, useStreamReveal, type SourceRange, type StreamReveal } from './stream-reveal'
 import { ChatImage } from './ChatImage'
-import { classifyChatImage } from './chat-image-source'
+import { chatImageFileMime, classifyChatImage, markdownImageHref } from './chat-image-source'
 import { openBrowser } from '@renderer/features/browser/browser-store'
 import { ResizableBlock } from '../../../ui/ResizableBlock'
 import { detectInlinePreviewKind, type InlinePreviewKind } from './inline-code-preview-utils'
@@ -67,11 +68,12 @@ function copyCode(event: React.MouseEvent<HTMLButtonElement>): void {
     button.classList.add('md-code__copy--ok')
     window.setTimeout(() => button.classList.remove('md-code__copy--ok'), 1600)
   }, () => {
-    toast.error('复制失败，请重试')
+    toast.error(t('conversation.s2.markdown.copyFailed'))
   })
 }
 
 function ChatLink({ token, prefix, source, reveal }: { token: Tokens.Link; prefix: string; source?: SourceRange; reveal: StreamReveal }): JSX.Element {
+  const t = useT()
   const { engine } = useApp()
   const readOnly = useContext(ReadOnly)
   const context = useContext(FileContext)
@@ -86,23 +88,23 @@ function ChatLink({ token, prefix, source, reveal }: { token: Tokens.Link; prefi
   const label = <InsideLink.Provider value={true}>{renderInline(token.tokens, prefix, source, reveal)}</InsideLink.Provider>
   if (readOnly) return <span>{label}</span>
   if (target.kind === 'artifact' || target.kind === 'invalid') {
-    return <a href={href} title={target.kind === 'artifact' ? `在编辑器中打开 ${target.path}` : target.message} onClick={(event) => {
+    return <a href={href} title={target.kind === 'artifact' ? t('conversation.s2.markdown.openInEditor', { path: target.path }) : target.message} onClick={(event) => {
       event.preventDefault()
-      if (target.kind === 'invalid' || !context) { toast.error(target.kind === 'invalid' ? target.message : '文件链接缺少会话信息。'); return }
-      void openArtifactFromChat(target, context).catch(error => toast.error(`打开文件失败：${error instanceof Error ? error.message : String(error)}`))
+      if (target.kind === 'invalid' || !context) { toast.error(target.kind === 'invalid' ? target.message : t('conversation.s2.markdown.missingSessionForFile')); return }
+      void openArtifactFromChat(target, context).catch(error => toast.error(t('conversation.s2.markdown.openFileFailed', { error: error instanceof Error ? error.message : String(error) })))
     }}>{label}</a>
   }
   const remoteFile = !href.startsWith('#') && !/^(?:https?:|mailto:|tel:)/i.test(href)
   if (engine.snapshot.mode === 'remote' && remoteFile) {
-    return <span title={`远端路径（尚未映射）：${href}`}>{label}</span>
+    return <span title={t('conversation.s2.markdown.unmappedRemotePath', { path: href })}>{label}</span>
   }
   if (target.kind === 'file') {
     const isPlainPathLabel = token.tokens.length === 1 && (token.tokens[0].type === 'text' || token.tokens[0].type === 'codespan')
       && normalizedLinkPath(token.text) === normalizedLinkPath(href)
     const displayLabel = isPlainPathLabel ? revealText(inlineFileLabel(token.text), prefix, source, reveal) : label
-    return <a href={href} title={`在编辑器中打开 ${href}`} onClick={(event) => {
+    return <a href={href} title={t('conversation.s2.markdown.openInEditor', { path: href })} onClick={(event) => {
       event.preventDefault()
-      void openFileFromChat(href, context, 'preview').catch(error => toast.error(`打开文件失败：${error instanceof Error ? error.message : String(error)}`))
+      void openFileFromChat(href, context, 'preview').catch(error => toast.error(t('conversation.s2.markdown.openFileFailed', { error: error instanceof Error ? error.message : String(error) })))
     }}>{isPlainPathLabel && token.tokens[0].type === 'codespan' ? <code className="md-inline-code">{displayLabel}</code> : displayLabel}</a>
   }
   if (/^https?:/i.test(href)) return <ChatWebLink href={href} title={token.title ?? undefined}>{label}</ChatWebLink>
@@ -110,6 +112,7 @@ function ChatLink({ token, prefix, source, reveal }: { token: Tokens.Link; prefi
 }
 
 function ChatWebLink({ href, title, children }: { href: string; title?: string; children: ReactNode }): JSX.Element {
+  const t = useT()
   const nextMenu = useRef(0)
   const [menu, setMenu] = useState<{ id: number; x: number; y: number; anchor: HTMLAnchorElement } | null>(null)
   const openMenu = (anchor: HTMLAnchorElement, point?: { x: number; y: number }): void => {
@@ -117,7 +120,7 @@ function ChatWebLink({ href, title, children }: { href: string; title?: string; 
     setMenu({ id: ++nextMenu.current, anchor, x: point?.x ?? bounds.left, y: point?.y ?? bounds.bottom })
   }
   const openInAether = (): void => {
-    void openBrowser(href, { reuse: true }).catch(error => toast.error(`打开网页失败：${error instanceof Error ? error.message : String(error)}`))
+    void openBrowser(href, { reuse: true }).catch(error => toast.error(t('conversation.s2.markdown.openWebFailed', { error: error instanceof Error ? error.message : String(error) })))
   }
   return <>
     <a href={href} title={title} onClick={event => {
@@ -135,12 +138,12 @@ function ChatWebLink({ href, title, children }: { href: string; title?: string; 
       event.stopPropagation()
       openMenu(event.currentTarget)
     }}>{children}</a>
-    {menu && <ContextMenu key={menu.id} x={menu.x} y={menu.y} anchor={menu.anchor} closeOnAnchorPointerDown ariaLabel="网页链接打开方式"
+    {menu && <ContextMenu key={menu.id} x={menu.x} y={menu.y} anchor={menu.anchor} closeOnAnchorPointerDown ariaLabel={t('conversation.s2.markdown.webLinkMenuAria')}
       onClose={() => setMenu(current => current?.id === menu.id ? null : current)}
       items={[
-        { id: 'aether', label: '打开', onSelect: openInAether },
-        { id: 'system', label: '在系统默认浏览器中打开', onSelect: () => {
-          void window.aether.browser.openInSystemBrowser(href).catch(error => toast.error(`无法在系统浏览器中打开：${error instanceof Error ? error.message : String(error)}`))
+        { id: 'aether', label: t('conversation.s2.markdown.openLink'), onSelect: openInAether },
+        { id: 'system', label: t('conversation.s2.markdown.openInSystemBrowser'), onSelect: () => {
+          void window.aether.browser.openInSystemBrowser(href).catch(error => toast.error(t('conversation.s2.markdown.openInSystemBrowserFailed', { error: error instanceof Error ? error.message : String(error) })))
         } }
       ]} />}
   </>
@@ -161,56 +164,62 @@ function normalizedLinkPath(value: string): string {
 }
 
 function InlineCode({ text, prefix, source, reveal }: { text: string; prefix: string; source?: SourceRange; reveal: StreamReveal }): JSX.Element {
+  const t = useT()
   const context = useContext(FileContext)
   const insideLink = useContext(InsideLink)
   const path = insideLink ? undefined : context?.resolveInlineFile?.(text)
   const display = path ? inlineFileLabel(text) : text
   const code = <code className="md-inline-code">{revealText(display, prefix, source, reveal)}</code>
   if (!path) return code
-  return <a className="md-file-reference" href={path} data-work-file-path={path} title={`打开文件 ${path}`} onClick={event => {
+  return <a className="md-file-reference" href={path} data-work-file-path={path} title={t('conversation.s2.markdown.openFile', { path })} onClick={event => {
     event.preventDefault()
-    void openFileFromChat(path, context, 'preview').catch(error => toast.error(`打开文件失败：${error instanceof Error ? error.message : String(error)}`))
+    void openFileFromChat(path, context, 'preview').catch(error => toast.error(t('conversation.s2.markdown.openFileFailed', { error: error instanceof Error ? error.message : String(error) })))
   }}>{code}</a>
 }
 
 function ReplyImage({ token }: { token: Tokens.Image }): JSX.Element | null {
+  const t = useT()
   const { engine } = useApp()
   const readOnly = useContext(ReadOnly)
   const context = useContext(FileContext)
   const renderImages = useContext(RenderImages)
   if (!renderImages) return null
-  const href = token.href ?? ''
+  const href = markdownImageHref(token.href ?? '', context?.documentPath)
   const target = classifyChatImage(href, context?.sessionId, engine.snapshot.baseUrl)
   if (target.kind === 'data') {
     return <ChatImage key={`${context?.sessionId ?? ''}:${context?.workspaceRoot ?? ''}`}
       href={href} alt={token.text} title={token.title} context={context} />
   }
   if (target.kind === 'file') {
-    const displayName = inlineFileLabel(target.path) || token.text.trim() || token.title?.trim() || '查看图片'
+    if (context?.isGalleryImage?.(target.path)) return null
+    const displayName = inlineFileLabel(target.path) || token.text.trim() || token.title?.trim() || t('conversation.s2.markdown.viewImage')
     if (readOnly) {
       return <span className="md-image-link" title={target.path}>
         <Icon name="image" size={14} className="md-image-link__icon" />
         <span className="md-image-link__name">{displayName}</span>
       </span>
     }
-    return <a
+    const fileLink = <a
       className="md-image-link"
       href={target.path}
       data-work-file-path={target.path}
-      title={`预览图片 ${target.path}`}
+      title={t('conversation.s2.markdown.previewImage', { path: target.path })}
       onClick={event => {
         event.preventDefault()
         event.stopPropagation()
         void openFileFromChat(target.path, context, 'preview').catch(error =>
-          toast.error(`打开图片失败：${error instanceof Error ? error.message : String(error)}`)
+          toast.error(t('conversation.s2.markdown.openImageFailed', { error: error instanceof Error ? error.message : String(error) }))
         )
       }}
     >
       <Icon name="image" size={14} className="md-image-link__icon" />
       <span className="md-image-link__name">{displayName}</span>
     </a>
+    if (!context?.sessionId || !chatImageFileMime(target.path)) return fileLink
+    return <ChatImage key={`${context.sessionId}:${context.workspaceRoot ?? ''}:${target.path}`}
+      href={href} alt={token.text} title={token.title} context={context} fallback={fileLink} />
   }
-  const fallbackLabel = token.text.trim() || token.title?.trim() || '图片'
+  const fallbackLabel = token.text.trim() || token.title?.trim() || t('conversation.s2.markdown.image')
   return <span className="md-image-link md-image-link--unavailable" title={target.message}>
     <Icon name="image" size={14} className="md-image-link__icon" />
     <span className="md-image-link__name">{fallbackLabel}</span>
@@ -246,13 +255,17 @@ function renderInline(tokens: Token[] | undefined, keyPrefix: string, parent: So
         const math = token as MathInlineToken
         return <MathExpression key={key} tex={math.text} raw={math.raw} displayMode={math.displayMode} asBlock={false} />
       }
+      case 'checkbox':
+        // ListBlock renders the task checkbox from item.task / item.checked;
+        // marked v18 also emits a checkbox token inside the item body.
+        return null
       default:
         return 'raw' in token ? revealText((token as { raw: string }).raw, key, source, reveal) : null
     }
   })
 }
 
-function renderSingleBlock(token: Token, key: string, keyPrefix: string, index: number, source: SourceRange | undefined, reveal: StreamReveal, inlineFirstText = false, deferCodeHighlight = false, resizeScope?: string): React.ReactNode {
+function renderSingleBlock(token: Token, key: string, source: SourceRange | undefined, reveal: StreamReveal, inlineFirstText = false, deferCodeHighlight = false, resizeScope?: string): React.ReactNode {
   const wrap = (kind: InlinePreviewKind | 'code' | 'table', child: React.ReactNode) => {
     if (!resizeScope) return child
     const id = `${resizeScope}:${key}:${kind}`
@@ -270,7 +283,7 @@ function renderSingleBlock(token: Token, key: string, keyPrefix: string, index: 
     case 'text':
       // Tight list items keep their first line inline, but later blocks must
       // retain their own keys and source ranges instead of being discarded.
-      if (inlineFirstText && index === 0) return renderInline(token.tokens, keyPrefix, source, reveal)
+      if (inlineFirstText) return token.tokens ? renderInline(token.tokens, key, source, reveal) : revealText(token.text, key, source, reveal)
       return <p key={key}>{token.tokens ? renderInline(token.tokens, key, source, reveal) : revealText(token.text, key, source, reveal)}</p>
     case 'paragraph':
       return <p key={key}>{renderInline(token.tokens, key, source, reveal)}</p>
@@ -304,21 +317,30 @@ function renderSingleBlock(token: Token, key: string, keyPrefix: string, index: 
       const math = token as MathBlockToken
       return <MathExpression key={key} tex={math.text} raw={math.raw} displayMode={true} />
     }
+    case 'checkbox':
+    case 'def':
+      // ListBlock renders the task checkbox from item.task / item.checked;
+      // reference link definitions produce no visible output in Markdown.
+      return null
     default:
       return 'raw' in token ? <p key={key}>{revealText((token as { raw: string }).raw, key, source, reveal)}</p> : null
   }
 }
 
+const NON_VISIBLE_LIST_PREFIX_TYPES = new Set(['checkbox', 'def', 'space'])
+
 function renderBlock(tokens: Token[], keyPrefix: string, parent: SourceRange | undefined, reveal: StreamReveal, inlineFirstText = false): React.ReactNode {
   const sources = tokenSources(tokens.map(token => token.raw), parent, reveal)
-  return tokens.map((token, index) => renderSingleBlock(token, `${keyPrefix}-${index}`, keyPrefix, index, sources[index], reveal, inlineFirstText))
+  // Skip leading non-visible tokens (marked v18 checkbox, link ref def, space)
+  // when locating a tight list item's first inline text token.
+  const firstInlineIndex = inlineFirstText ? tokens.findIndex(token => !NON_VISIBLE_LIST_PREFIX_TYPES.has(token.type)) : -1
+  return tokens.map((token, index) => renderSingleBlock(token, `${keyPrefix}-${index}`, sources[index], reveal, inlineFirstText && index === firstInlineIndex))
 }
 
 const MarkdownTopBlock = memo(function MarkdownTopBlock({
   resizeScope,
   token,
   blockKey,
-  index,
   source,
   reveal,
   deferCodeHighlight
@@ -326,12 +348,11 @@ const MarkdownTopBlock = memo(function MarkdownTopBlock({
   token: Token
   resizeScope?: string
   blockKey: string
-  index: number
   source?: SourceRange
   reveal: StreamReveal
   deferCodeHighlight: boolean
 }): JSX.Element {
-  return <>{renderSingleBlock(token, blockKey, 'md', index, source, reveal, false, deferCodeHighlight, resizeScope)}</>
+  return <>{renderSingleBlock(token, blockKey, source, reveal, false, deferCodeHighlight, resizeScope)}</>
 })
 
 function HeadingBlock({
@@ -394,6 +415,7 @@ function InlinePreviewCodeBlock({ kind, token, deferHighlight = false }: { kind:
 }
 
 function CodeBlock({ token, source, reveal, deferHighlight = false }: { token: Tokens.Code; source?: SourceRange; reveal: StreamReveal; deferHighlight?: boolean }): JSX.Element {
+  const t = useT()
   const readOnly = useContext(ReadOnly)
   const extensionContext = useExtensionContext()
   const pluginFences = useExtensionMarkdownFences(readOnly ? undefined : token.lang, extensionContext)
@@ -442,8 +464,8 @@ function CodeBlock({ token, source, reveal, deferHighlight = false }: { token: T
         {!readOnly ? <button
           type="button"
           className="md-code__copy"
-          title="复制代码"
-          aria-label="复制代码"
+          title={t('conversation.s2.markdown.copyCode')}
+          aria-label={t('conversation.s2.markdown.copyCode')}
           onClick={copyCode}
         >
           <Icon name="copy" size={16} />
@@ -543,7 +565,9 @@ const MATH_DOLLAR_OPEN_RE = /^ {0,3}\$\$/
 const MATH_DOLLAR_CLOSE_RE = /^ {0,3}\$\$[ \t]*$/
 const MATH_BRACKET_OPEN_RE = /^ {0,3}\\\[/
 const MATH_BRACKET_CLOSE_RE = /^ {0,3}\\\][ \t]*$/
-const LINK_REF_DEF_RE = /^ {0,3}\[[^\]]+\]:/m
+// Match top-level and container-nested (blockquote/list) link reference definitions.
+// Each prefix iteration must consume a marker character so scanning stays linear.
+const LINK_REF_DEF_RE = /^(?:[ \t]*(?:>|[-+*]|\d{1,9}[.)]))*[ \t]*\[[^\]]+\]:/m
 
 /**
  * 找稳定切点：最后一个「后面紧跟非空内容、且此前围栏与多行数学块全闭合」的双换行位置。
@@ -644,6 +668,9 @@ function cachedLexPrefix(prefix: string): Token[] {
  */
 function tokenizeIncremental(text: string): { tokens: Token[]; stableCount: number; stableCut: number } {
   if (!text) return { tokens: [], stableCount: 0, stableCut: 0 }
+  // Reference links can be defined in any paragraph and referenced from any other,
+  // so lex the whole message whenever a link reference definition is present.
+  if (LINK_REF_DEF_RE.test(text)) return { tokens: lex(text), stableCount: 0, stableCut: 0 }
   const cut = stablePrefixLength(text)
   if (cut === 0) return { tokens: lex(text), stableCount: 0, stableCut: 0 }
   const prefix = text.slice(0, cut)
@@ -668,7 +695,7 @@ export const Markdown = memo(function Markdown({ text, fileContext, streaming = 
       ? tokenSources(tokens.slice(stableCount).map(token => token.raw), { start: stableCut, end: text.length }, reveal)
       : tokenSources(tokens.map(token => token.raw), { start: 0, end: text.length }, reveal)
     : null
-  return <ReadOnly.Provider value={readOnly}><FileContext.Provider value={fileContext}><RenderImages.Provider value={renderImages}><div ref={containerRef} className="md">{tokens.map((token, index) => {
+  return <ReadOnly.Provider value={readOnly}><FileContext.Provider value={fileContext}><RenderImages.Provider value={renderImages}><div ref={containerRef} className="md" data-image-gallery={fileContext?.isGalleryImage ? true : undefined}>{tokens.map((token, index) => {
     if (token.type === 'space') return null
     const blockKey = `md-${index}`
     const source = tailOnlySources
@@ -681,7 +708,6 @@ export const Markdown = memo(function Markdown({ text, fileContext, streaming = 
       key={blockKey}
       token={token}
       blockKey={blockKey}
-      index={index}
       source={needsReveal ? source : undefined}
       reveal={needsReveal ? reveal : IDLE_STREAM_REVEAL}
       deferCodeHighlight={deferCodeHighlight}

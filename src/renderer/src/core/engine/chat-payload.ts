@@ -12,16 +12,87 @@ import {
   normalizeGuardianReviewEvent,
   toToolGuardianReviewState
 } from './security'
+import { t } from '../i18n'
 function newId(): string { return globalThis.crypto.randomUUID() }
 
-function appendTimeline(items: TimelineItem[], kind: 'thinking' | 'content', text: string): void {
+function appendTimeline(items: TimelineItem[], kind: 'thinking' | 'content', text: string): boolean {
   const last = items[items.length - 1]
-  if (last && last.kind === kind) {
+  if (last && last.kind === kind && last.phase !== 'completed') {
+    const wasEmptyPlaceholder = last.text.length === 0
     // 浅拷贝的数组与上一帧共享条目对象：合并时必须换出新对象，不能原地改
-    items[items.length - 1] = { kind, text: last.text + text }
-  } else {
-    items.push({ kind, text })
+    items[items.length - 1] = { ...last, text: last.text + text }
+    return wasEmptyPlaceholder
   }
+  items.push({ kind, text })
+  return true
+}
+
+function applyTurnItemEvent(items: TimelineItem[], event: NonNullable<ChatSsePayload['turnItem']>): TimelineItem[] {
+  const next = [...items]
+  if (event.kind === 'reasoning') {
+    if (event.phase === 'started') {
+      const existing = next.findIndex((item) => item.kind === 'thinking' && item.itemId === event.itemId)
+      if (existing < 0) next.push({ kind: 'thinking', text: '', itemId: event.itemId, phase: 'streaming' })
+      return next
+    }
+    if (event.phase === 'completed' || event.phase === 'failed') {
+      for (let i = next.length - 1; i >= 0; i--) {
+        const item = next[i]
+        if (item.kind === 'thinking' && (!item.itemId || item.itemId === event.itemId)) {
+          next[i] = { ...item, itemId: item.itemId ?? event.itemId, phase: 'completed' }
+          break
+        }
+      }
+      return next
+    }
+  }
+  if (event.kind === 'answer' || event.kind === 'narration') {
+    const role = event.role ?? (event.kind === 'narration' ? 'process' : undefined)
+    if (event.phase === 'started') {
+      const existing = next.findIndex((item) => item.kind === 'content' && item.itemId === event.itemId)
+      if (existing < 0) {
+        next.push({ kind: 'content', text: '', itemId: event.itemId, ...(role ? { role } : {}), phase: 'streaming' })
+      }
+      return next
+    }
+    if (event.phase === 'completed' || event.phase === 'failed') {
+      for (let i = next.length - 1; i >= 0; i--) {
+        const item = next[i]
+        if (item.kind === 'content' && (!item.itemId || item.itemId === event.itemId)) {
+          next[i] = {
+            ...item,
+            itemId: item.itemId ?? event.itemId,
+            ...(role ? { role } : {}),
+            phase: 'completed'
+          }
+          break
+        }
+      }
+      return next
+    }
+  }
+  return next
+}
+
+function markPrecedingContentAsProcess(items: TimelineItem[]): void {
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i]
+    if (item.kind === 'tool') break
+    if (item.kind === 'content' && item.role !== 'process') {
+      items[i] = { ...item, role: 'process', phase: 'completed' }
+    }
+  }
+}
+
+function appendSeparatedText(existing: string, incoming: string, startedNewBlock: boolean): string {
+  if (!existing) return incoming
+  if (!incoming) return existing
+  if (!startedNewBlock || !incoming.trim()) return existing + incoming
+  if (existing.endsWith('\n\n') || incoming.startsWith('\n\n')) return existing + incoming
+  if (existing.endsWith('\n') || incoming.startsWith('\n')) {
+    return existing.replace(/\n$/, '') + '\n\n' + incoming.replace(/^\n/, '')
+  }
+  return `${existing}\n\n${incoming}`
 }
 
 export const DEFAULT_LIVE_TOOL_OUTPUT_LIMIT = 64 * 1024
@@ -75,31 +146,50 @@ export function appendLiveToolOutput(
 
 export function reducePayload(message: ChatMessage, payload: ChatSsePayload,
   receipt?: { now: number; fallbackId: string }): ChatMessage {
-  const attempt = payload.capacityRetry
-  if (attempt === 0 || attempt === 1 || attempt === 2 || attempt === 3) {
-    return { ...message, capacityRetry: attempt || undefined }
+  const rawRetry = payload.capacityRetry
+  if (rawRetry === 0) {
+    return { ...message, capacityRetry: undefined, capacityRetryMax: undefined }
   }
-  if (payload.finalResult) return applyFinalResult(message, payload.finalResult)
+  if (typeof rawRetry === 'number' && Number.isInteger(rawRetry) && rawRetry > 0) {
+    return { ...message, capacityRetry: rawRetry, capacityRetryMax: undefined }
+  }
+  if (rawRetry && typeof rawRetry === 'object') {
+    const { attempt, maxAttempts } = rawRetry
+    if (attempt === 0) {
+      return { ...message, capacityRetry: undefined, capacityRetryMax: undefined }
+    }
+    if (typeof attempt === 'number' && Number.isInteger(attempt) && attempt > 0) {
+      const validMax = typeof maxAttempts === 'number' && Number.isInteger(maxAttempts) && maxAttempts > 0
+        ? maxAttempts : undefined
+      return { ...message, capacityRetry: attempt, capacityRetryMax: validMax }
+    }
+  }
+  const base = clearRecoveredCapacityRetry(message, payload)
+
+  if (payload.finalResult) return applyFinalResult(base, payload.finalResult)
+  if (payload.turnItem && typeof payload.turnItem === 'object' && typeof payload.turnItem.itemId === 'string') {
+    return { ...base, items: applyTurnItemEvent(base.items, payload.turnItem) }
+  }
   const payloadError = (payload as { error?: unknown }).error
   if (typeof payloadError === 'string' && payloadError) {
     return {
-      ...message,
+      ...base,
       status: 'error',
       error: payloadError,
-      endedAt: message.endedAt ?? (receipt?.now ?? Date.now())
+      endedAt: base.endedAt ?? (receipt?.now ?? Date.now())
     }
   }
 
   if (typeof payload.content === 'string') {
-    const items = [...message.items]
-    appendTimeline(items, 'content', payload.content)
-    return { ...message, content: message.content + payload.content, items }
+    const items = [...base.items]
+    const startedNewBlock = appendTimeline(items, 'content', payload.content)
+    return { ...base, content: appendSeparatedText(base.content, payload.content, startedNewBlock), items }
   }
 
   if (typeof payload.thinking === 'string') {
-    const items = [...message.items]
-    appendTimeline(items, 'thinking', payload.thinking)
-    return { ...message, thinking: message.thinking + payload.thinking, items }
+    const items = [...base.items]
+    const startedNewBlock = appendTimeline(items, 'thinking', payload.thinking)
+    return { ...base, thinking: appendSeparatedText(base.thinking, payload.thinking, startedNewBlock), items }
   }
 
   if (payload.usage && typeof payload.usage === 'object') {
@@ -166,7 +256,7 @@ export function reducePayload(message: ChatMessage, payload: ChatSsePayload,
       const items = [...message.items, { kind: 'tool' as const, id: guardianReview.toolCallId }]
       tools.push({
         id: guardianReview.toolCallId,
-        name: guardianReview.toolName || '未命名工具',
+        name: guardianReview.toolName || t('core.tool.unnamed'),
         args: '',
         result: '',
         state: 'waiting',
@@ -235,6 +325,8 @@ export function reducePayload(message: ChatMessage, payload: ChatSsePayload,
         return {
           ...tool,
           state: 'waiting' as const,
+          batchProgress: undefined,
+          preparingArgs: undefined,
           hidden: tool.name === 'ask_user' ? true : tool.hidden,
           guardianReview: nextGuardianReview
         }
@@ -267,36 +359,51 @@ export function reducePayload(message: ChatMessage, payload: ChatSsePayload,
   if (toolFrame) {
     const [kind, raw] = toolFrame
     const normalized = normalizeTool(raw)
-    const tools = [...message.tools]
+    const tools = [...base.tools]
     const index = normalized.id ? tools.findIndex((tool) => tool.id === normalized.id) : -1
     // A fresh invocation can follow the durable answered run before that run
     // frame reaches the renderer. Restore its receipt without waiting for it.
-    const invocation = { hidden: normalized.name === 'ask_user' ? true : undefined,
+    const isNonBlockingAsk = normalized.name === 'ask_user' && (
+      normalized.metadata?.askUserMode === 'non_blocking' ||
+      (() => {
+        if (!normalized.args) return false
+        try {
+          const parsed = JSON.parse(normalized.args) as Record<string, unknown>
+          return parsed?.blocking === false
+        } catch {
+          return false
+        }
+      })()
+    )
+    const invocation = { hidden: normalized.name === 'ask_user' && !isNonBlockingAsk ? true : undefined,
       planStepId: normalized.planStepId ?? tools[index]?.planStepId }
 
     if (kind === 'start') {
-      const items = [...message.items]
+      const items = [...base.items]
+      markPrecedingContentAsProcess(items)
+      const preparingArgs = payload.toolStart && !normalized.args ? true : undefined
       if (index >= 0) {
         const previous = tools[index]
         const metadata = { ...previous.metadata, ...normalized.metadata }
         // A resumed invocation reuses its original row, not its parked receipt.
         for (const key of ['deferred', 'notExecuted', 'notExecutedReason', 'waitingReason']) delete metadata[key]
-        tools[index] = { ...previous, ...normalized, state: 'running', metadata,
-          finishedAt: undefined, error: undefined, ...invocation }
+        tools[index] = { ...previous, ...normalized, args: normalized.args || previous.args, state: 'running', metadata,
+          batchProgress: undefined, preparingArgs, finishedAt: undefined, error: undefined, ...invocation }
       } else {
         const id = normalized.id || (receipt?.fallbackId ?? newId())
         tools.push({
           id,
-          name: normalized.name || '未命名工具',
+          name: normalized.name || t('core.tool.unnamed'),
           args: normalized.args || '',
           result: '',
           state: 'running',
+          preparingArgs,
           startedAt: (receipt?.now ?? Date.now()),
           ...invocation
         })
         items.push({ kind: 'tool', id })
       }
-      return { ...message, tools, items }
+      return { ...base, tools, items }
     }
 
     // args 帧可能先于 start 帧到达（引擎侧顺序不保证），此时先占位。
@@ -305,38 +412,68 @@ export function reducePayload(message: ChatMessage, payload: ChatSsePayload,
     // 完整参数随后会由 __tool_start__/__tool_call__ 整串覆盖，不会重复累积。
     if (kind === 'args') {
       if (index >= 0) {
-        tools[index] = { ...tools[index], planStepId: invocation.planStepId, args: `${tools[index].args}${normalized.args ?? ''}` }
-        return { ...message, tools }
+        tools[index] = {
+          ...tools[index],
+          planStepId: invocation.planStepId,
+          args: `${tools[index].args}${normalized.args ?? ''}`,
+          preparingArgs: true,
+          batchProgress: undefined
+        }
+        return { ...base, tools }
       }
       // args 先于 start：此刻就是该工具真实开始的时间点，占位工具同步进时间线
       const id = normalized.id || (receipt?.fallbackId ?? newId())
       tools.push({
         id,
-        name: normalized.name || '未命名工具',
+        name: normalized.name || t('core.tool.unnamed'),
         args: normalized.args || '',
         result: '',
         state: 'running',
+        preparingArgs: true,
         startedAt: (receipt?.now ?? Date.now()),
         ...invocation
       })
-      return { ...message, tools, items: [...message.items, { kind: 'tool', id }] }
+      return { ...base, tools, items: [...base.items, { kind: 'tool', id }] }
     }
 
     // end / result
     if (index >= 0) {
       tools[index] = finishTool(tools[index], raw)
-      return { ...message, tools }
+      return { ...base, tools }
     }
     // 只有孤立的 end/result 帧：此刻才知道这个工具存在，补进时间线末尾
     const id = normalized.id || (receipt?.fallbackId ?? newId())
     tools.push(finishTool({
       id,
-      name: normalized.name || '未命名工具',
+      name: normalized.name || t('core.tool.unnamed'),
       args: normalized.args || '',
       result: normalized.result || '',
       state: 'unknown'
     }, raw))
-    return { ...message, tools, items: [...message.items, { kind: 'tool', id }] }
+    return { ...base, tools, items: [...base.items, { kind: 'tool', id }] }
+  }
+
+  if (payload.fileBatchProgress) {
+    const { toolCallId, processed, total } = payload.fileBatchProgress
+    if (
+      !toolCallId ||
+      typeof processed !== 'number' ||
+      typeof total !== 'number' ||
+      !Number.isSafeInteger(processed) ||
+      !Number.isSafeInteger(total) ||
+      total < 2 ||
+      processed < 0 ||
+      processed >= total
+    ) return message
+    const index = message.tools.findIndex((tool) => tool.id === toolCallId)
+    if (index < 0) return message
+    const target = message.tools[index]
+    if (target.state !== 'running') return message
+    const previous = target.batchProgress
+    if (previous && previous.total === total && processed <= previous.processed) return message
+    const tools = message.tools.slice()
+    tools[index] = { ...target, preparingArgs: undefined, batchProgress: { processed, total } }
+    return { ...message, tools }
   }
 
   if (payload.commandJob) {
@@ -410,14 +547,35 @@ export function reducePayload(message: ChatMessage, payload: ChatSsePayload,
   }
 
   const terminalPayload = payload as { done?: unknown; error?: unknown }
-  if ((terminalPayload.done || terminalPayload.error) && message.tools.some((tool) => tool.guardianReview?.phase === 'started')) {
+  if (
+    (terminalPayload.done || terminalPayload.error) &&
+    base.tools.some((tool) => tool.guardianReview?.phase === 'started' || tool.batchProgress || tool.preparingArgs)
+  ) {
     return {
-      ...message,
-      tools: message.tools.map((tool) => clearPendingGuardianReview(tool))
+      ...base,
+      tools: base.tools.map((tool) => {
+        const cleared = clearPendingGuardianReview(tool)
+        if (!cleared.batchProgress && !cleared.preparingArgs) return cleared
+        const { batchProgress: _batchProgress, preparingArgs: _preparingArgs, ...rest } = cleared
+        return rest
+      })
     }
   }
 
-  return message
+  return base
+}
+
+/** 退避只发生在模型开始输出之前。收到真实产出/终态即证明请求已恢复；
+ * 换模型续跑、备用模型回退或旧引擎不会补发清零帧，必须就地清掉，
+ * 否则任务已正常运行仍挂着「正在重试」。用量等控制帧不算恢复证据。 */
+export function clearRecoveredCapacityRetry(message: ChatMessage, payload: ChatSsePayload): ChatMessage {
+  if (message.capacityRetry === undefined) return message
+  const recovered = Boolean(payload.finalResult) ||
+    typeof (payload as { error?: unknown }).error === 'string' ||
+    Boolean((payload as { done?: unknown }).done) ||
+    typeof payload.content === 'string' || typeof payload.thinking === 'string' ||
+    Boolean(payload.toolStart || payload.toolCall || payload.toolArgs || payload.toolEnd || payload.toolResult)
+  return recovered ? { ...message, capacityRetry: undefined, capacityRetryMax: undefined } : message
 }
 
 function pickToolFrame(payload: ChatSsePayload): ['start' | 'args' | 'end', unknown] | null {

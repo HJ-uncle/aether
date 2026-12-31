@@ -4,6 +4,7 @@ import { ipcErrorMessage } from '../ipc-error'
 import { toast } from '../toast'
 
 /** 工作区外的文件保留绝对路径；不可把盘符大小写差异误判成工作区外。 */
+import { t } from '../i18n'
 export function relativeFilePath(root: string | null, filePath: string): string {
   if (!root) return filePath
   const base = root.replace(/\\/g, '/').replace(/\/+$/, '')
@@ -19,9 +20,9 @@ export async function copyFilePaths(paths: readonly string[], root?: string | nu
     const text = paths.map((path) =>
       root === undefined ? path : relativeFilePath(root, path)).join('\n')
     await writeClipboardText(text)
-    toast.success(paths.length === 1 ? '路径已复制' : `已复制 ${paths.length} 个路径`)
+    toast.success(paths.length === 1 ? t('core.fileContext.pathCopied') : t('core.fileContext.pathsCopied', { count: paths.length }))
   } catch (error) {
-    toast.error(`复制路径失败：${ipcErrorMessage(error)}`)
+    toast.error(t('core.fileContext.copyPathFailed', { error: ipcErrorMessage(error) }))
   }
 }
 
@@ -29,6 +30,6 @@ export async function revealFile(filePath: string): Promise<void> {
   try {
     await window.aether.fs.reveal(filePath)
   } catch (error) {
-    toast.error(`无法在文件资源管理器中显示：${ipcErrorMessage(error)}`)
+    toast.error(t('core.fileContext.revealFailed', { error: ipcErrorMessage(error) }))
   }
 }

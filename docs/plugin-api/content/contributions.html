@@ -30,7 +30,7 @@
 </tbody></table>
 <ul>
   <li><strong>局部引用与作用域</strong>：页面、工具、命令引用均填写本插件的局部 ID；<code>scope: &quot;global&quot;</code> 不代表可读取所有会话。</li>
-  <li><strong>条件与目标绑定</strong>：贡献和目标页面的显示条件都需满足。消息、会话、文件、编辑器、服务和输入框入口会绑定各自目标，工具通过 <a href="platform.html#context"><code>context()</code></a> 读取，业务参数不能冒充另一个目标；贡献数组不附加固定数量上限，仍需避免过多入口干扰操作。</li>
+  <li><strong>条件与数量上限</strong>：消息、会话、文件、编辑器、服务和输入框入口绑定各自目标，工具通过 <a href="platform.html#context"><code>context()</code></a> 读取。声明上限：<code>skills</code> 16、<code>connectors</code> 8、<code>markdownFences</code> 16（单语言数组 ≤ 8）、<code>toolRenderers</code> 32、<code>diffAnnotations</code> 16（静态规则 ≤ 32）。</li>
   <li><strong>同步与清理</strong>：宿主会自动同步已发布且启用的插件，无需先进入插件管理页；停用、卸载、发布修订替换或切换引擎会清理对应挂载，短暂连接故障不会主动删除仍有效的界面注册。</li>
 </ul>
 <h2 id="pages">pages</h2>
@@ -125,7 +125,7 @@
 </tr>
 <tr>
 <td><code>service.context</code></td>
-<td>底部状态栏<strong>「进行中 / 消息」</strong>与<strong>「消息历史」</strong>条目的右键菜单或行右侧「更多操作（...）」按钮；工作区弹层中的服务条目不提供此菜单</td>
+<td>底部状态栏<strong>「活动与通知」</strong>（<strong>「进行中」</strong>与<strong>「通知历史」</strong>）条目的右键菜单或行右侧「更多操作（...）」按钮；工作区弹层中的服务条目不提供此菜单</td>
 <td>当前显示区域的上下文；仍有实时实例的条目提供目标 ID</td>
 </tr>
 <tr>
@@ -184,7 +184,7 @@
 <p>在全局<strong>「设置 → 高级」</strong>分组下挂载插件设置页，支持按页面名、<code>插件</code>、插件 ID 或插件名搜索。必要字段：<code>id, title, page</code>。</p>
 <pre><code class="language-json">{ &quot;settings&quot;: [{ &quot;id&quot;: &quot;preferences&quot;, &quot;title&quot;: &quot;质量检查设置&quot;, &quot;page&quot;: &quot;preferences&quot; }] }
 </code></pre>
-<p>设置数据使用 <a href="platform.html#settings"><code>$AE.settings</code></a> 保存；当前不是自动生成设置字段的 Schema。</p>
+<p>设置数据使用 <a href="platform.html#settings"><code>$AE.settings</code></a> 保存。若同时声明根级 <code>settingsSchema</code> 且当前存在可见的自定义设置页，优先使用自定义设置页。</p>
 <h2 id="editor-decorations">editorDecorations</h2>
 <p>在已接入的代码预览显示内容标记及提示。必要字段：<code>id, title, text</code>（1–2000 字符）；可选 <code>pattern, tooltip</code>（≤ 4000 字符）与 <code>severity</code>。</p>
 <pre><code class="language-json">{ &quot;editorDecorations&quot;: [{ &quot;id&quot;: &quot;todo&quot;, &quot;title&quot;: &quot;待办&quot;, &quot;pattern&quot;: &quot;TODO&quot;, &quot;text&quot;: &quot;文件包含待办项&quot;, &quot;severity&quot;: &quot;info&quot; }] }
@@ -193,16 +193,16 @@
 <h2 id="services">services</h2>
 <p>声明插件服务条目。必要字段：<code>id, title, tool</code>；可选 <code>stopTool, statusTool, page, args</code>。</p>
 <ul>
-  <li><strong>运行中展示</strong>：会话作用域的运行中/等待中服务显示在会话顶栏「更多工作区」的实时<strong>「正在进行」</strong>列表、底部状态栏<strong>「进行中 / 消息」</strong>与工作区首页「运行中」摘要（空分组自动隐藏）。</li>
-  <li><strong>结束记录与通知分离</strong>：底部<strong>「进行中 / 消息」</strong>展示活跃服务与未读通知，而<strong>「消息历史」</strong>（或顶部菜单<strong>「查看 → 消息历史」</strong>）<strong>仅保留通知记录</strong>；服务进入 <code>completed</code>、<code>stopped</code> 或 <code>error</code> 离开活动列表后无独立历史面板，如需留痕请在插件页面展示或调用 <a href="page.html#notify"><code>$AE.ui.notify</code></a>。</li>
+  <li><strong>运行中展示</strong>：会话作用域的运行中/等待中服务显示在会话顶栏「更多工作区」的实时<strong>「正在进行」</strong>列表、底部状态栏<strong>「活动与通知 → 进行中」</strong>与工作区首页「运行中」摘要。</li>
+  <li><strong>结束记录与通知分离</strong>：底部<strong>「活动与通知」</strong>常驻保留入口，<strong>「通知历史」</strong>（或顶部菜单<strong>「查看 → 消息历史」</strong>）<strong>仅展示通知记录</strong>；服务进入终态离开活动列表后无独立历史面板，如需留痕请在插件页面展示或调用 <a href="page.html#notify"><code>$AE.ui.notify</code></a>。</li>
   <li><strong>未运行与全局服务</strong>：<code>idle</code> 服务不进入上述列表，仍可通过 SDK 读取与启动；全局服务通过插件页面和 SDK 管理。</li>
 </ul>
 <pre><code class="language-json">{ &quot;services&quot;: [{ &quot;id&quot;: &quot;timer&quot;, &quot;title&quot;: &quot;计时器&quot;, &quot;tool&quot;: &quot;start_timer&quot;, &quot;stopTool&quot;: &quot;stop_timer&quot;, &quot;statusTool&quot;: &quot;timer_status&quot;, &quot;page&quot;: &quot;main&quot;, &quot;scope&quot;: &quot;session&quot; }] }
 </code></pre>
 <p>页面通过 <a href="page.html#services"><code>$AE.services</code></a> 启动、停止和刷新。工具返回：</p>
-<pre><code class="language-json">{ &quot;result&quot;: { &quot;status&quot;: &quot;running&quot;, &quot;detail&quot;: &quot;等待完成&quot;, &quot;completesAt&quot;: 1893456000000 } }
+<pre><code class="language-json">{ &quot;result&quot;: { &quot;status&quot;: &quot;running&quot;, &quot;detail&quot;: &quot;等待完成&quot; } }
 </code></pre>
-<p><code>status</code> 为 <code>idle/running/waiting/completed/stopped/error</code>；<code>detail</code> 为说明。可选 <code>completesAt</code> 是毫秒时间戳，实际使用时设置为未来 7 天内；到期后显示完成。服务状态不是持久调度，跨重启任务使用 <a href="events.html#background"><code>background</code></a>。</p>
+<p><code>status</code> 支持 <code>idle/running/waiting/completed/stopped/error</code>；<code>detail</code> 最多 2,000 字符。可选 <code>completesAt</code> 须设为未来 7 天内的毫秒时间戳（如 <code>Date.now() + 60_000</code>）。服务状态不是跨插件服务或持久调度，跨重启任务请用 <a href="events.html#background"><code>background</code></a>。</p>
 <h2 id="hooks">hooks</h2>
 <p>用事件触发工具。定义与示例见 <a href="events.html#hooks">事件 hooks</a>。</p>
 <h2 id="background">background</h2>
@@ -215,7 +215,7 @@
 <p>声明宿主托管的远端 MCP 连接器（必要字段：<code>id, title, transportType, url</code>），随插件启用自动挂载、停用或卸载自动摘除：</p>
 <ul>
   <li><strong>传输与网络安全</strong>：仅支持 <code>http</code>、<code>sse</code>、<code>streamableHttp</code>（禁止 <code>stdio</code>）；目标主机必须列在 <code>manifest.network.allowHosts</code> 中并强制 HTTPS 与 SSRF 校验。</li>
-  <li><strong>凭据托管边界</strong>：<code>headers</code> 使用 <code>${secret:key}</code> 占位符，由宿主独立加密托管并在出站请求时注入，对插件进程不可见。</li>
+  <li><strong>凭据托管与配置入口</strong>：<code>headers</code> 使用 <code>${secret:key}</code> 占位符，由宿主独立加密托管并在出站连接前注入，对插件进程不可见。密钥可在<strong>「设置 → 高级 → 扩展服务 → 外部服务（MCP）→ 配置密钥 / 更新密钥」</strong>中填写。</li>
 </ul>
 <pre><code class="language-json">{
   &quot;connectors&quot;: [{
@@ -232,7 +232,7 @@
 <h2 id="markdown-fences">markdownFences</h2>
 <p>为 Markdown 指定语言的代码块提供轻量只读卡片视图，基于 <code>NativeFragment</code> 渲染（无 iframe、无脚本）。必要字段：<code>id, title, languages, renderer</code>。</p>
 <ul>
-  <li><strong>两种模式</strong>：<code>renderer: &quot;native-template&quot;</code> 通过包内 <code>entry</code> JSON 模板零 IPC 渲染（支持 <code>inputFormat: &quot;json&quot; | &quot;text&quot;</code>）；<code>renderer: &quot;tool&quot;</code> 在代码块闭合且进入视口后懒调用本插件 <code>tool</code>（≤ 64 KiB、超时 3s、并发上限 2）。</li>
+  <li><strong>两种模式</strong>：<code>renderer: &quot;native-template&quot;</code> 通过包内 <code>entry</code> JSON 模板渲染（文档按需获取并缓存，模板投影本身不调用工具；支持 <code>inputFormat: &quot;json&quot; | &quot;text&quot;</code>）；<code>renderer: &quot;tool&quot;</code> 在代码块闭合且进入视口后懒调用本插件 <code>tool</code>（需返回 <code>fragment</code> 字段；容量按字符长度估算 ≤ 64 KiB、超时 3s、并发上限 2）。</li>
   <li><strong>防劫持规则</strong>：命中常见编程语言或内置预览语言（如 <code>ts</code>、<code>json</code>、<code>svg</code>、<code>html</code>）时强制使用 <code>defaultView: &quot;tab&quot;</code>，顶栏始终保留「源码」一键切换。</li>
 </ul>
 <pre><code class="language-json">{ &quot;markdownFences&quot;: [{ &quot;id&quot;: &quot;sql-plan&quot;, &quot;title&quot;: &quot;执行计划&quot;, &quot;languages&quot;: [&quot;sql-plan&quot;], &quot;renderer&quot;: &quot;native-template&quot;, &quot;entry&quot;: &quot;ui/sql-plan.json&quot;, &quot;inputFormat&quot;: &quot;json&quot; }] }
@@ -240,7 +240,7 @@
 <h2 id="tool-renderers">toolRenderers</h2>
 <p>为本插件自有工具的执行结果提供折叠摘要与展开卡片。必要字段：<code>id, title, tool, entry</code>；可选 <code>summaryTemplate</code>、<code>maxHeight</code> 与 <code>tools</code>。</p>
 <ul>
-  <li><strong>强归属安全边界</strong>：<code>tool</code> 必须属于本插件 <code>manifest.tools</code>（禁止绑定内置或其他插件工具），渲染时核对插件 ID 与版本；展开态零二次 IPC，直接投影 <code>{ result, args, artifacts, meta }</code> 并始终提供「查看原始 JSON」开关。</li>
+  <li><strong>强归属安全边界</strong>：<code>tool</code> 必须属于本插件 <code>manifest.tools</code>（禁止绑定内置或其他插件工具）；模板文档按需获取并缓存，展开态直接投影 <code>{ result, args, artifacts, meta }</code> 并始终提供「查看原始 JSON」开关。</li>
 </ul>
 <pre><code class="language-json">{ &quot;toolRenderers&quot;: [{ &quot;id&quot;: &quot;analyze-card&quot;, &quot;title&quot;: &quot;分析摘要&quot;, &quot;tool&quot;: &quot;analyze&quot;, &quot;entry&quot;: &quot;ui/analyze-card.json&quot;, &quot;summaryTemplate&quot;: &quot;已分析 {{result.count}} 项&quot; }] }
 </code></pre>

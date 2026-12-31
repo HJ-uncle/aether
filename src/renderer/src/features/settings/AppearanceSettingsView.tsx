@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react'
-import type { AccentColor, Appearance, ClientCacheStats } from '@shared/ipc'
+import type { AccentColor, AppLanguage, Appearance, ClientCacheStats } from '@shared/ipc'
 import { useApp } from '@renderer/core/app-context'
+import { formatInteger, isMonacoReloadRequired, LANGUAGE_ENDONYMS, useI18n } from '@renderer/core/i18n'
 import { formatSize } from '@renderer/core/editor/preview'
 import { beginAccentPreview, type AccentPreviewSession } from '@renderer/core/useTheme'
 import { useGraphicsSnapshot } from '@renderer/core/useVisualEffects'
@@ -9,12 +10,14 @@ import type { GraphicsMode, VisualEffects } from '@shared/graphics'
 import { Icon } from '@renderer/ui/icons'
 import { InlineNotice } from '@renderer/ui/InlineNotice'
 import { Popover } from '@renderer/ui/Popover'
+import { Select } from '@renderer/ui/Select'
 import { wasDismissedByOverlay } from '@renderer/ui/overlay'
 import { AccentColorPicker } from './AccentColorPicker'
 import {
   SettingsGroup,
   SettingsRow,
   SettingsContent,
+  SettingsNotice,
   SettingsDisclosure,
   Segmented,
   Toggle
@@ -29,53 +32,63 @@ import './appearance-settings.css'
  * 预设直接应用，自定义颜色先预览、完成后保存；关闭面板取消本次草稿。
  */
 
-const APPEARANCES: { value: Appearance; label: string }[] = [
-  { value: 'system', label: '跟随系统' },
-  { value: 'light', label: '浅色' },
-  { value: 'dark', label: '深色' }
+const APPEARANCES: { value: Appearance; labelKey: string }[] = [
+  { value: 'system', labelKey: 'settings.appearance.theme.system' },
+  { value: 'light', labelKey: 'settings.appearance.theme.light' },
+  { value: 'dark', labelKey: 'settings.appearance.theme.dark' }
 ]
 
-const GRAPHICS: { value: GraphicsMode; label: string }[] = [
-  { value: 'auto', label: '自动' },
-  { value: 'enabled', label: '启用' },
-  { value: 'software', label: '软件渲染' }
+const GRAPHICS: { value: GraphicsMode; labelKey: string }[] = [
+  { value: 'auto', labelKey: 'settings.appearance.graphics.auto' },
+  { value: 'enabled', labelKey: 'settings.appearance.graphics.enabled' },
+  { value: 'software', labelKey: 'settings.appearance.graphics.software' }
 ]
-const EFFECTS: { value: VisualEffects; label: string }[] = [
-  { value: 'auto', label: '自动' },
-  { value: 'full', label: '完整' },
-  { value: 'reduced', label: '精简' },
-  { value: 'solid', label: '实色' }
+const EFFECTS: { value: VisualEffects; labelKey: string }[] = [
+  { value: 'auto', labelKey: 'settings.appearance.effects.auto' },
+  { value: 'full', labelKey: 'settings.appearance.effects.full' },
+  { value: 'reduced', labelKey: 'settings.appearance.effects.reduced' },
+  { value: 'solid', labelKey: 'settings.appearance.effects.solid' }
 ]
 
-/**
- * 强调色色板。
- * 这里的色号只用于「预览圆点」本身，实际配色由 tokens.css 的
- * [data-accent='*'] 覆盖块决定 —— 两处必须保持同步，故放在一起便于对照。
- */
-const ACCENTS: { value: AccentColor; label: string; swatch: string }[] = [
-  { value: 'blue', label: '蓝色', swatch: '#0a84ff' },
-  { value: 'purple', label: '紫色', swatch: '#bf5af2' },
-  { value: 'pink', label: '粉色', swatch: '#ff375f' },
-  { value: 'orange', label: '橙色', swatch: '#ff9f0a' },
-  { value: 'green', label: '绿色', swatch: '#32d74b' },
-  { value: 'graphite', label: '石墨', swatch: '#8e8e93' }
+const ACCENTS: { value: AccentColor; labelKey: string }[] = [
+  { value: 'blue', labelKey: 'settings.appearance.accent.blue' },
+  { value: 'purple', labelKey: 'settings.appearance.accent.purple' },
+  { value: 'pink', labelKey: 'settings.appearance.accent.pink' },
+  { value: 'orange', labelKey: 'settings.appearance.accent.orange' },
+  { value: 'green', labelKey: 'settings.appearance.accent.green' },
+  { value: 'graphite', labelKey: 'settings.appearance.accent.graphite' }
 ]
+
+type PreviewStatusKey = 'idle' | 'selected' | 'unselected' | 'reset' | 'switchOn' | 'switchOff'
+type CacheClearTarget = 'thumbnails' | 'render'
+type CacheClearNotice =
+  | {
+      kind: 'thumbnails'
+      removedThumbnailFiles: number
+      freedBytes: number
+    }
+  | {
+      kind: 'render'
+      freedHttpCacheBytes: number
+      clearedMemory: number
+    }
 
 export function AppearanceSettingsView(): JSX.Element {
+  const { locale, t } = useI18n()
   const graphics = useGraphicsSnapshot()
   const [graphicsError, setGraphicsError] = useState('')
   const [appearanceError, setAppearanceError] = useState('')
   const [resettingRecovery, setResettingRecovery] = useState(false)
-  const [recoveryNotice, setRecoveryNotice] = useState('')
+  const [recoveryNotice, setRecoveryNotice] = useState(false)
   const [cacheStats, setCacheStats] = useState<ClientCacheStats | null>(null)
   const [memStats, setMemStats] = useState(() => getFinalResultMemoryCacheStats())
   const [cacheLoading, setCacheLoading] = useState(true)
-  const [clearingCache, setClearingCache] = useState(false)
-  const [cacheNotice, setCacheNotice] = useState('')
+  const [clearingCacheTarget, setClearingCacheTarget] = useState<CacheClearTarget | null>(null)
+  const [cacheNotice, setCacheNotice] = useState<CacheClearNotice | null>(null)
   const [cacheError, setCacheError] = useState('')
   const [previewSelected, setPreviewSelected] = useState(false)
   const [previewEnabled, setPreviewEnabled] = useState(true)
-  const [previewStatus, setPreviewStatus] = useState('可试用按钮与开关')
+  const [previewStatus, setPreviewStatus] = useState<PreviewStatusKey>('idle')
   const { settings, updateSettings } = useApp()
   const [pickerOpen, setPickerOpen] = useState(false)
   const openerRef = useRef<HTMLButtonElement | null>(null)
@@ -97,26 +110,45 @@ export function AppearanceSettingsView(): JSX.Element {
     return () => { active = false }
   }, [])
 
-  const clearCache = async (): Promise<void> => {
-    if (clearingCache) return
-    setClearingCache(true)
+  const clearThumbnailCache = async (): Promise<void> => {
+    if (clearingCacheTarget) return
+    setClearingCacheTarget('thumbnails')
     setCacheError('')
-    setCacheNotice('')
+    setCacheNotice(null)
     try {
-      const mem = clearFinalResultMemoryCache()
-      const result = await window.aether.cache.clear()
+      const result = await window.aether.cache.clear('thumbnails')
       setCacheStats(result.after)
-      setMemStats(getFinalResultMemoryCacheStats())
-      const freedDisk = result.freedThumbnailBytes + result.freedHttpCacheBytes
-      const parts: string[] = []
-      if (result.removedThumbnailFiles > 0) parts.push(`缩略图 ${result.removedThumbnailFiles} 个`)
-      if (mem.clearedThumbnails + mem.clearedOriginals > 0) parts.push(`内存缓存 ${mem.clearedThumbnails + mem.clearedOriginals} 项`)
-      const detail = parts.length ? `（${parts.join('、')}）` : ''
-      setCacheNotice(`已清理本机缓存${detail}，释放 ${formatSize(freedDisk)}。原图、附件、对话与设置不受影响。`)
+      setCacheNotice({
+        kind: 'thumbnails',
+        removedThumbnailFiles: result.removedThumbnailFiles,
+        freedBytes: result.freedThumbnailBytes
+      })
     } catch (error) {
       setCacheError(error instanceof Error ? error.message : String(error))
     } finally {
-      setClearingCache(false)
+      setClearingCacheTarget(null)
+    }
+  }
+
+  const clearRenderCache = async (): Promise<void> => {
+    if (clearingCacheTarget) return
+    setClearingCacheTarget('render')
+    setCacheError('')
+    setCacheNotice(null)
+    try {
+      const result = await window.aether.cache.clear('http')
+      const mem = clearFinalResultMemoryCache()
+      setCacheStats(result.after)
+      setMemStats(getFinalResultMemoryCacheStats())
+      setCacheNotice({
+        kind: 'render',
+        freedHttpCacheBytes: result.freedHttpCacheBytes,
+        clearedMemory: mem.clearedThumbnails + mem.clearedOriginals
+      })
+    } catch (error) {
+      setCacheError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setClearingCacheTarget(null)
     }
   }
 
@@ -124,10 +156,10 @@ export function AppearanceSettingsView(): JSX.Element {
     if (resettingRecovery) return
     setResettingRecovery(true)
     setGraphicsError('')
-    setRecoveryNotice('')
+    setRecoveryNotice(false)
     try {
       await window.aether.graphics.resetRecovery()
-      setRecoveryNotice('已清除回退记录；图形加速设置将在下次启动时应用。')
+      setRecoveryNotice(true)
     } catch (error) {
       setGraphicsError(String(error))
     } finally {
@@ -172,12 +204,85 @@ export function AppearanceSettingsView(): JSX.Element {
     []
   )
 
+  const languageOptions: { value: AppLanguage; label: string }[] = [
+    { value: 'system', label: t('language.system') },
+    { value: 'zh-CN', label: LANGUAGE_ENDONYMS['zh-CN'] },
+    { value: 'en-US', label: LANGUAGE_ENDONYMS['en-US'] }
+  ]
+  const languageDescription = settings.language === 'system'
+    ? `${t('language.systemResolved', { locale: LANGUAGE_ENDONYMS[locale] })} · ${t('settings.language.description')}`
+    : t('settings.language.description')
+  const monacoNeedsReload = isMonacoReloadRequired(locale)
+
+  const appearanceOptions = APPEARANCES.map((item) => ({ value: item.value, label: t(item.labelKey) }))
+  const graphicsOptions = GRAPHICS.map((item) => ({ value: item.value, label: t(item.labelKey) }))
+  const effectsOptions = EFFECTS.map((item) => ({ value: item.value, label: t(item.labelKey) }))
+  const accentOptions = ACCENTS.map((item) => ({ value: item.value, label: t(item.labelKey) }))
+
+  const formatCacheNotice = (notice: CacheClearNotice): string => {
+    if (notice.kind === 'thumbnails') {
+      const detail = notice.removedThumbnailFiles > 0
+        ? t('settings.appearance.cache.clearedDetailWrap', {
+            detail: t('settings.appearance.cache.clearedThumbnails', {
+              count: formatInteger(notice.removedThumbnailFiles)
+            })
+          })
+        : ''
+      return t('settings.appearance.cache.clearedThumbnailsNotice', {
+        detail,
+        size: formatSize(notice.freedBytes)
+      })
+    }
+    const parts: string[] = []
+    if (notice.freedHttpCacheBytes > 0) {
+      parts.push(t('settings.appearance.cache.clearedHttp', { size: formatSize(notice.freedHttpCacheBytes) }))
+    }
+    if (notice.clearedMemory > 0) {
+      parts.push(t('settings.appearance.cache.clearedMemory', { count: formatInteger(notice.clearedMemory) }))
+    }
+    const detail = parts.length
+      ? t('settings.appearance.cache.clearedDetailWrap', { detail: parts.join(t('settings.appearance.cache.listSeparator')) })
+      : ''
+    return t('settings.appearance.cache.clearedRenderNotice', { detail })
+  }
+
+  const previewStatusLabel = t(`settings.appearance.preview.status.${previewStatus}`)
+
   return (
     <div className="settings-view settings-view--appearance">
-      <SettingsGroup title="外观" ariaLabel="外观">
-        <SettingsRow label="主题" ariaLabel="主题">
+      <SettingsGroup title={t('settings.appearance.group.title')} ariaLabel={t('settings.appearance.group.title')}>
+        <SettingsRow label={t('settings.language.label')} description={languageDescription} ariaLabel={t('settings.language.label')}>
+          <Select
+            className="settings-menu-field appearance-language-select"
+            ariaLabel={t('settings.language.label')}
+            align="end"
+            width={180}
+            options={languageOptions}
+            value={settings.language}
+            onChange={(value) => {
+              const next = languageOptions.find((option) => option.value === value)
+              if (!next || next.value === settings.language) return
+              setAppearanceError('')
+              void updateSettings({ language: next.value }).catch((error) =>
+                setAppearanceError(String(error))
+              )
+            }}
+          />
+        </SettingsRow>
+        {monacoNeedsReload ? (
+          <SettingsNotice
+            actions={
+              <button type="button" className="btn btn--sm" onClick={() => window.location.reload()}>
+                {t('action.reloadWindow')}
+              </button>
+            }
+          >
+            {t('settings.language.editorReloadHint')}
+          </SettingsNotice>
+        ) : null}
+        <SettingsRow label={t('settings.appearance.theme.label')} ariaLabel={t('settings.appearance.theme.label')}>
           <Segmented
-            options={APPEARANCES}
+            options={appearanceOptions}
             value={settings.appearance}
             onChange={(value) => {
               setAppearanceError('')
@@ -187,10 +292,10 @@ export function AppearanceSettingsView(): JSX.Element {
             }}
           />
         </SettingsRow>
-        <SettingsRow label="强调色" description="按钮、选中项与焦点">
+        <SettingsRow label={t('settings.appearance.accent.label')} description={t('settings.appearance.accent.description')}>
           <div className="appearance-accent-control">
-            <div className="accent-grid" role="radiogroup" aria-label="强调色">
-              {ACCENTS.map((item) => (
+            <div className="accent-grid" role="radiogroup" aria-label={t('settings.appearance.accent.label')}>
+              {accentOptions.map((item) => (
                 <button
                   key={item.value}
                   type="button"
@@ -208,14 +313,14 @@ export function AppearanceSettingsView(): JSX.Element {
                     )
                   }}
                 >
-                  <span className="accent-swatch__dot" style={{ background: item.swatch }} />
+                  <span className="accent-swatch__dot" data-accent={item.value} style={{ background: 'var(--accent)' }} />
                 </button>
               ))}
               <Popover
                 width={320}
                 align="end"
                 flush
-                label="自定义强调色"
+                label={t('settings.appearance.accent.customPopoverLabel')}
                 className="accent-color-popover"
                 open={pickerOpen}
                 onOpenChange={(open) => {
@@ -227,10 +332,10 @@ export function AppearanceSettingsView(): JSX.Element {
                     type="button"
                     role="radio"
                     aria-checked={selectedAccent === 'custom'}
-                    aria-label="自定义颜色"
+                    aria-label={t('settings.appearance.accent.customColor')}
                     aria-haspopup="dialog"
                     aria-expanded={open}
-                    title="自定义颜色"
+                    title={t('settings.appearance.accent.customColor')}
                     className={`accent-swatch accent-swatch--custom${selectedAccent === 'custom' ? ' is-active' : ''}`}
                     onClick={(event) => {
                       openerRef.current = event.currentTarget
@@ -240,7 +345,7 @@ export function AppearanceSettingsView(): JSX.Element {
                       className="accent-swatch__dot"
                       style={{ background: settings.customAccentColor }}
                     />
-                    <span className="accent-swatch__label">自定义</span>
+                    <span className="accent-swatch__label">{t('settings.appearance.accent.customShort')}</span>
                   </button>
                 )}
               >
@@ -256,11 +361,11 @@ export function AppearanceSettingsView(): JSX.Element {
             </div>
             {settings.accent === 'custom' && (
               <div className="custom-accent-summary">
-                <span>{pickerOpen ? '已保存颜色' : '当前颜色'}</span>
+                <span>{pickerOpen ? t('settings.appearance.accent.savedColor') : t('settings.appearance.accent.currentColor')}</span>
                 <button
                   type="button"
                   className="custom-accent-summary__edit"
-                  aria-label="编辑自定义强调色"
+                  aria-label={t('settings.appearance.accent.editCustomAria')}
                   aria-haspopup="dialog"
                   aria-expanded={pickerOpen}
                   onClick={(event) => {
@@ -293,33 +398,33 @@ export function AppearanceSettingsView(): JSX.Element {
       </SettingsGroup>
 
       <SettingsGroup
-        ariaLabel="图形与视觉效果"
+        ariaLabel={t('settings.appearance.graphics.groupTitle')}
         title={
           <span className="appearance-group-heading">
-            <span>图形与视觉效果</span>
+            <span>{t('settings.appearance.graphics.groupTitle')}</span>
             <span className="appearance-render-status" role="status">
-              <span>当前渲染</span>
+              <span>{t('settings.appearance.graphics.currentRender')}</span>
               <strong>
                 {graphics
                   ? graphics.hardwareAcceleration
                     ? graphics.nativeMaterial === 'mica' && !graphics.opaqueSurface
-                      ? '硬件加速 · Mica'
-                      : '硬件加速 · 实色'
-                    : '软件渲染'
-                  : '正在检测…'}
+                      ? t('settings.appearance.graphics.renderHwMica')
+                      : t('settings.appearance.graphics.renderHwSolid')
+                    : t('settings.appearance.graphics.renderSoftware')
+                  : t('settings.appearance.graphics.renderDetecting')}
               </strong>
             </span>
           </span>
         }
-        footer={graphics?.environmentOverride ? '当前渲染由启动配置指定。' : undefined}
+        footer={graphics?.environmentOverride ? t('settings.appearance.graphics.envOverrideFooter') : undefined}
       >
         <SettingsRow
-          label="图形加速"
-          description={graphics?.restartRequired ? '重启应用后生效' : '下次启动时应用'}
-          ariaLabel="图形加速"
+          label={t('settings.appearance.graphics.label')}
+          description={graphics?.restartRequired ? t('settings.appearance.graphics.restartRequired') : t('settings.appearance.graphics.nextLaunch')}
+          ariaLabel={t('settings.appearance.graphics.label')}
         >
           <Segmented
-            options={GRAPHICS}
+            options={graphicsOptions}
             value={settings.graphicsMode}
             onChange={(value) => {
               setGraphicsError('')
@@ -329,9 +434,36 @@ export function AppearanceSettingsView(): JSX.Element {
             }}
           />
         </SettingsRow>
-        <SettingsRow label="视觉效果" description="立即生效" ariaLabel="视觉效果">
+        {graphics?.recovery && (
+          <SettingsNotice
+            role="group"
+            aria-label={t('settings.appearance.recovery.groupAria')}
+            heading={t('settings.appearance.recovery.title')}
+            actions={
+              <button
+                type="button"
+                className="btn btn--sm"
+                aria-label={t('settings.appearance.recovery.clearButton')}
+                disabled={resettingRecovery}
+                onClick={() => void resetRecovery()}
+              >
+                {resettingRecovery ? t('settings.appearance.recovery.clearing') : t('settings.appearance.recovery.clearButton')}
+              </button>
+            }
+          >
+            {graphics.recovery.reason === 'gpu-process-failed'
+              ? t('settings.appearance.recovery.gpuFailed')
+              : t('settings.appearance.recovery.incompleteStart')}
+          </SettingsNotice>
+        )}
+        {recoveryNotice ? (
+          <SettingsNotice tone="success" onDismiss={() => setRecoveryNotice(false)}>
+            {t('settings.appearance.recovery.clearedNotice')}
+          </SettingsNotice>
+        ) : null}
+        <SettingsRow label={t('settings.appearance.effects.label')} description={t('settings.appearance.effects.immediate')} ariaLabel={t('settings.appearance.effects.label')}>
           <Segmented
-            options={EFFECTS}
+            options={effectsOptions}
             value={settings.visualEffects}
             onChange={(value) => {
               setGraphicsError('')
@@ -341,41 +473,6 @@ export function AppearanceSettingsView(): JSX.Element {
             }}
           />
         </SettingsRow>
-        {graphics?.recovery && (
-          <SettingsContent>
-            <div className="appearance-recovery" role="group" aria-label="图形回退">
-              <Icon name="info" size={16} />
-              <div>
-                <strong>检测到图形启动异常</strong>
-                <p>
-                  {graphics.recovery.reason === 'gpu-process-failed'
-                    ? '自动模式将在下次启动时使用软件渲染。'
-                    : '上次启动未完成，自动模式会使用软件渲染。'}
-                </p>
-              </div>
-              <button
-                type="button"
-                className="btn btn--sm"
-                aria-label="清除图形回退记录"
-                disabled={resettingRecovery}
-                onClick={() => void resetRecovery()}
-              >
-                {resettingRecovery ? '清除中…' : '清除回退记录'}
-              </button>
-            </div>
-          </SettingsContent>
-        )}
-        {recoveryNotice ? (
-          <SettingsContent>
-            <InlineNotice
-              className="sg__row-desc appearance-recovery-notice"
-              tone="success"
-              onDismiss={() => setRecoveryNotice('')}
-            >
-              {recoveryNotice}
-            </InlineNotice>
-          </SettingsContent>
-        ) : null}
         {graphicsError ? (
           <InlineNotice
             className="settings-view__error"
@@ -385,77 +482,81 @@ export function AppearanceSettingsView(): JSX.Element {
             {graphicsError}
           </InlineNotice>
         ) : null}
-        <SettingsDisclosure title="图形选项说明" className="appearance-explanation">
+        <SettingsDisclosure title={t('settings.appearance.explanation.title')} className="appearance-explanation">
           <dl>
             <div>
-              <dt>图形加速</dt>
-              <dd>
-                自动模式优先使用显卡，启动异常后回退；启用模式始终尝试加速；软件渲染不使用显卡加速。
-              </dd>
+              <dt>{t('settings.appearance.graphics.label')}</dt>
+              <dd>{t('settings.appearance.explanation.graphicsDesc')}</dd>
             </div>
             <div>
-              <dt>视觉效果</dt>
-              <dd>
-                自动模式使用精简效果；完整保留模糊，精简只在小型浮层保留，实色关闭透明效果。设置窗口始终使用实色。
-              </dd>
+              <dt>{t('settings.appearance.effects.label')}</dt>
+              <dd>{t('settings.appearance.explanation.effectsDesc')}</dd>
             </div>
             <div>
-              <dt>系统适配</dt>
-              <dd>
-                Windows 11 22H2 及以上且启用硬件加速时，窗口外框与侧栏默认使用系统原生 Mica 材质；软件渲染、实色模式、旧系统或减少透明度时自动回退为实色。自定义强调色会随主题调整明度以保持可读性。
-              </dd>
+              <dt>{t('settings.appearance.explanation.systemTitle')}</dt>
+              <dd>{t('settings.appearance.explanation.systemDesc')}</dd>
             </div>
           </dl>
         </SettingsDisclosure>
       </SettingsGroup>
 
       <SettingsGroup
-        title="存储与缓存"
-        ariaLabel="存储与缓存"
-        footer="仅清理可重新生成的本机缓存，不影响原图、附件、对话记录、画布与设置。引擎内部独立缓存不在此次清理范围内。"
+        title={t('settings.appearance.cache.groupTitle')}
+        ariaLabel={t('settings.appearance.cache.groupTitle')}
+        footer={t('settings.appearance.cache.footer')}
       >
         <SettingsRow
-          label="图片缩略图缓存"
+          label={t('settings.appearance.cache.thumbnailsLabel')}
           description={
             cacheLoading
-              ? '正在统计本机缩略图缓存…'
+              ? t('settings.appearance.cache.thumbnailsLoading')
               : cacheStats
                 ? cacheStats.thumbnailFiles > 0
-                  ? `${cacheStats.thumbnailFiles.toLocaleString()} 个文件 · ${formatSize(cacheStats.thumbnailBytes)}`
-                  : '暂无磁盘缓存'
-                : '暂时无法读取'
+                  ? t('settings.appearance.cache.thumbnailsSummary', {
+                      count: formatInteger(cacheStats.thumbnailFiles),
+                      size: formatSize(cacheStats.thumbnailBytes)
+                    })
+                  : t('settings.appearance.cache.thumbnailsEmpty')
+                : t('settings.appearance.cache.thumbnailsUnavailable')
           }
-          ariaLabel="图片缩略图缓存"
+          ariaLabel={t('settings.appearance.cache.thumbnailsLabel')}
         >
           <button
             type="button"
             className="btn btn--sm"
-            aria-label="清理缓存"
-            disabled={clearingCache || cacheLoading}
-            onClick={() => void clearCache()}
+            aria-label={t('settings.appearance.cache.clearThumbnailsAria')}
+            disabled={clearingCacheTarget !== null || cacheLoading}
+            onClick={() => void clearThumbnailCache()}
           >
-            {clearingCache ? '清理中…' : '清理缓存'}
+            {clearingCacheTarget === 'thumbnails' ? t('settings.appearance.cache.clearing') : t('settings.appearance.cache.clearButton')}
           </button>
         </SettingsRow>
         <SettingsRow
-          label="界面与渲染缓存"
+          label={t('settings.appearance.cache.renderLabel')}
           description={
             cacheLoading
-              ? '正在统计渲染缓存…'
-              : `浏览器缓存 ${formatSize(cacheStats?.httpCacheBytes ?? 0)} · 内存 ${memStats.thumbnailCount + memStats.originalCount} 项`
+              ? t('settings.appearance.cache.renderLoading')
+              : t('settings.appearance.cache.renderSummary', {
+                  httpSize: formatSize(cacheStats?.httpCacheBytes ?? 0),
+                  memCount: formatInteger(memStats.thumbnailCount + memStats.originalCount)
+                })
           }
-          ariaLabel="界面与渲染缓存"
-        />
+          ariaLabel={t('settings.appearance.cache.renderLabel')}
+        >
+          <button
+            type="button"
+            className="btn btn--sm"
+            aria-label={t('settings.appearance.cache.clearRenderAria')}
+            disabled={clearingCacheTarget !== null || cacheLoading}
+            onClick={() => void clearRenderCache()}
+          >
+            {clearingCacheTarget === 'render' ? t('settings.appearance.cache.clearing') : t('settings.appearance.cache.clearButton')}
+          </button>
+        </SettingsRow>
         {cacheNotice ? (
-          <SettingsContent>
-            <InlineNotice
-              className="sg__row-desc appearance-recovery-notice"
-              tone="success"
-              onDismiss={() => setCacheNotice('')}
-            >
-              {cacheNotice}
-            </InlineNotice>
-          </SettingsContent>
+          <SettingsNotice tone="success" onDismiss={() => setCacheNotice(null)}>
+            {formatCacheNotice(cacheNotice)}
+          </SettingsNotice>
         ) : null}
         {cacheError ? (
           <InlineNotice
@@ -468,20 +569,20 @@ export function AppearanceSettingsView(): JSX.Element {
         ) : null}
       </SettingsGroup>
 
-      <SettingsGroup title="控件预览" ariaLabel="控件预览" footer="仅供体验，不影响已保存的设置。">
+      <SettingsGroup title={t('settings.appearance.preview.groupTitle')} ariaLabel={t('settings.appearance.preview.groupTitle')} footer={t('settings.appearance.preview.footer')}>
         <SettingsContent className="appearance-preview__content">
           <div className="appearance-preview__controls">
             <button
               type="button"
               className="btn btn--primary"
-              aria-label="体验主要按钮"
+              aria-label={t('settings.appearance.preview.primaryAria')}
               aria-pressed={previewSelected}
               onClick={() => {
                 setPreviewSelected((value) => !value)
-                setPreviewStatus(previewSelected ? '已取消选择' : '已选择主要按钮')
+                setPreviewStatus(previewSelected ? 'unselected' : 'selected')
               }}
             >
-              {previewSelected ? <Icon name="check" size={14} /> : null}主要按钮
+              {previewSelected ? <Icon name="check" size={14} /> : null}{t('settings.appearance.preview.primaryLabel')}
             </button>
             <button
               type="button"
@@ -489,25 +590,25 @@ export function AppearanceSettingsView(): JSX.Element {
               onClick={() => {
                 setPreviewSelected(false)
                 setPreviewEnabled(true)
-                setPreviewStatus('已重置预览')
+                setPreviewStatus('reset')
               }}
             >
-              重置预览
+              {t('settings.appearance.preview.resetLabel')}
             </button>
             <div className="appearance-preview__switch">
-              <span>开关</span>
+              <span>{t('settings.appearance.preview.switchLabel')}</span>
               <Toggle
                 checked={previewEnabled}
-                label="预览开关"
+                label={t('settings.appearance.preview.switchAria')}
                 onChange={(value) => {
                   setPreviewEnabled(value)
-                  setPreviewStatus(value ? '预览开关已打开' : '预览开关已关闭')
+                  setPreviewStatus(value ? 'switchOn' : 'switchOff')
                 }}
               />
             </div>
           </div>
           <span className="appearance-preview__status" role="status">
-            {previewStatus}
+            {previewStatusLabel}
           </span>
         </SettingsContent>
       </SettingsGroup>

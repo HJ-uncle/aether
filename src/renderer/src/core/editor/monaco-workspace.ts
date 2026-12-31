@@ -3,12 +3,13 @@ import { activateDocument } from './editor-activation'
 import { assertDocumentConnection, getDocument, isDirty, onEditorChanged, openFile, resolveDocumentPath, setDocumentContent } from './editor-store'
 import { fileIdentity } from './file-identity'
 import type { SessionFileTarget } from '../workspace/fs-client'
+import { t } from '../i18n'
 
 const pendingModels = new Map<string, Promise<monaco.editor.ITextModel>>()
 const synchronizedModels = new WeakSet<monaco.editor.ITextModel>()
 
 function documentPath(resource: monaco.Uri): string {
-  if (resource.scheme !== 'file') throw new Error('语言服务只能打开本地文件')
+  if (resource.scheme !== 'file') throw new Error(t('core.monacoWorkspace.localOnly'))
   return resolveDocumentPath(resource.fsPath)
 }
 
@@ -60,11 +61,11 @@ export function ensureWorkspaceModel(resource: monaco.Uri, target?: SessionFileT
     const filePath = documentPath(resource)
     await openFile(filePath, undefined, undefined, undefined, owner)
     const doc = getDocument(filePath)
-    if (!doc || doc.loading) throw new Error(`文件尚未加载完成：${filePath}`)
+    if (!doc || doc.loading) throw new Error(t('core.monacoWorkspace.notLoadedPath', { path: filePath }))
     assertDocumentConnection(doc)
     // 保存失败不妨碍比较用户保留下来的完整缓冲区。
     if (doc.error && !isDirty(doc)) throw new Error(doc.error)
-    if (doc.isBinary || doc.truncated || doc.tooLarge) throw new Error(`不能重命名二进制或未完整加载的文件：${filePath}`)
+    if (doc.isBinary || doc.truncated || doc.tooLarge) throw new Error(t('core.monacoWorkspace.cannotRenamePartial', { path: filePath }))
 
     // URI aliases must reuse the existing buffer instead of creating a second
     // Monaco model; the document store keeps both edits and the saved baseline.
@@ -86,7 +87,7 @@ export async function openWorkspaceResource(resource: monaco.Uri, selection?: mo
   const length = range && range.startLineNumber === range.endLineNumber ? range.endColumn - range.startColumn : undefined
   await openFile(filePath, range?.startLineNumber ?? position?.lineNumber, range?.startColumn ?? position?.column, length, target)
   const doc = getDocument(filePath)
-  if (!doc || doc.loading || doc.error) throw new Error(doc?.error ?? '文件尚未加载完成')
+  if (!doc || doc.loading || doc.error) throw new Error(doc?.error ?? t('core.monacoWorkspace.notLoaded'))
   assertDocumentConnection(doc)
   activateDocument(filePath)
 }

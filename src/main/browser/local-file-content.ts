@@ -1,3 +1,4 @@
+import { tMain } from '../i18n'
 import { constants, type BigIntStats } from 'node:fs'
 import { lstat, open, realpath, type FileHandle } from 'node:fs/promises'
 import { basename, extname, isAbsolute } from 'node:path'
@@ -20,8 +21,8 @@ const OFFICE_EXTENSIONS = new Set([
 const OLE_SIGNATURE = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1])
 
 function assertRegularFile(stat: BigIntStats): void {
-  if (!stat.isFile()) throw new Error('只能预览普通文件，不能预览文件夹或设备')
-  if (stat.size > BigInt(MAX_FILE_BYTES)) throw new Error('本地文件预览上限为 32 MiB')
+  if (!stat.isFile()) throw new Error(tMain('localContent.regularOnly'))
+  if (stat.size > BigInt(MAX_FILE_BYTES)) throw new Error(tMain('localContent.limit32M'))
 }
 
 function sameFile(left: BigIntStats, right: BigIntStats): boolean {
@@ -29,10 +30,10 @@ function sameFile(left: BigIntStats, right: BigIntStats): boolean {
 }
 
 async function assertUnchangedPath(path: string, expected: BigIntStats): Promise<void> {
-  if (await realpath(path) !== path) throw new Error('文件路径已变化，请重新选择文件')
+  if (await realpath(path) !== path) throw new Error(tMain('localContent.pathChanged'))
   const current = await lstat(path, { bigint: true })
   if (!current.isFile() || !sameFile(current, expected)) {
-    throw new Error('文件已被替换，请重新选择文件')
+    throw new Error(tMain('localContent.fileReplaced'))
   }
 }
 
@@ -41,10 +42,10 @@ async function withLocalFile<T>(
   read: (handle: FileHandle, stat: BigIntStats) => Promise<T>
 ): Promise<T> {
   if (typeof path !== 'string' || !isAbsolute(path) || path.includes('\0')) {
-    throw new Error('本地文件路径无效')
+    throw new Error(tMain('localContent.invalidPath'))
   }
   // The caller grants exactly this canonical file, never a directory or a later symlink target.
-  if (await realpath(path) !== path) throw new Error('文件路径已变化，请重新选择文件')
+  if (await realpath(path) !== path) throw new Error(tMain('localContent.pathChanged'))
   const before = await lstat(path, { bigint: true })
   assertRegularFile(before)
   // O_NONBLOCK prevents a replacement FIFO from hanging open; O_NOFOLLOW is unavailable on Windows.
@@ -53,13 +54,13 @@ async function withLocalFile<T>(
   try {
     const initial = await handle.stat({ bigint: true })
     assertRegularFile(initial)
-    if (!sameFile(initial, before)) throw new Error('文件已被替换，请重新选择文件')
+    if (!sameFile(initial, before)) throw new Error(tMain('localContent.fileReplaced'))
     await assertUnchangedPath(path, initial)
     const result = await read(handle, initial)
     const after = await handle.stat({ bigint: true })
     assertRegularFile(after)
     if (after.size !== initial.size || after.mtimeNs !== initial.mtimeNs || after.ctimeNs !== initial.ctimeNs) {
-      throw new Error('文件在读取过程中发生变化，请重试')
+      throw new Error(tMain('localContent.changedDuringRead'))
     }
     await assertUnchangedPath(path, after)
     return result
@@ -115,7 +116,7 @@ export async function inspectLocalFile(path: string): Promise<BrowserLocalFileIn
     const size = Number(stat.size)
     const length = Math.min(size, SAMPLE_BYTES)
     const sample = await readPrefix(handle, length)
-    if (sample.length !== length) throw new Error('文件在读取过程中发生变化，请重试')
+    if (sample.length !== length) throw new Error(tMain('localContent.changedDuringRead'))
     return { path, name: basename(path), kind: fileKind(path, sample), size }
   })
 }
@@ -125,14 +126,14 @@ export async function readLocalFileContent(info: BrowserLocalFileInfo): Promise<
     const size = Number(stat.size)
     const sampleLength = Math.min(size, SAMPLE_BYTES)
     const sample = await readPrefix(handle, sampleLength)
-    if (sample.length !== sampleLength) throw new Error('文件在读取过程中发生变化，请重试')
+    if (sample.length !== sampleLength) throw new Error(tMain('localContent.changedDuringRead'))
     // Reclassify from the handle: a saved preview descriptor is not authority for newly changed bytes.
     const binary = fileKind(info.path, sample) === 'binary'
     const truncated = !binary && size > MAX_TEXT_BYTES
     const length = truncated ? MAX_TEXT_BYTES : size
     // One sentinel byte detects growth without allowing readFile() to allocate an unbounded buffer.
     const bytes = await readPrefix(handle, length + (truncated ? 0 : 1))
-    if (bytes.length !== length) throw new Error('文件在读取过程中发生变化，请重试')
+    if (bytes.length !== length) throw new Error(tMain('localContent.changedDuringRead'))
     if (binary) return { kind: 'binary', base64: bytes.toString('base64'), size }
     // Streaming decode drops an incomplete final code point when the byte budget cuts through it.
     return { kind: 'text', ...decodeText(bytes, truncated), size, truncated }

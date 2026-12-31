@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useRef, useState, type JSX, type ReactNode, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { Icon, type IconName } from './icons'
 import { Popover } from './Popover'
+import { useT } from '@renderer/core/i18n'
 import './action-menu.css'
 
 export interface ActionMenuItem {
@@ -32,7 +33,7 @@ interface ActionMenuProps {
  */
 export function ActionMenu({
   items,
-  label = '更多操作',
+  label,
   disabled = false,
   className,
   panelClassName,
@@ -40,6 +41,8 @@ export function ActionMenu({
   open: controlledOpen,
   onOpenChange
 }: ActionMenuProps): JSX.Element {
+  const t = useT()
+  const resolvedLabel = label ?? t('action.moreActions')
   const [localOpen, setLocalOpen] = useState(false)
   const open = controlledOpen ?? localOpen
   const setOpen = (value: boolean): void => {
@@ -109,7 +112,7 @@ export function ActionMenu({
     <Popover
       className={`action-menu${className ? ` ${className}` : ''}`}
       panelClassName={panelClassName}
-      label={label}
+      label={resolvedLabel}
       placement="up"
       align="end"
       width={220}
@@ -128,7 +131,7 @@ export function ActionMenu({
           type="button"
           ref={triggerRef}
           className="action-menu__trigger"
-          aria-label={label}
+          aria-label={resolvedLabel}
           aria-haspopup="menu"
           aria-expanded={open}
           disabled={disabled}
@@ -138,7 +141,7 @@ export function ActionMenu({
         </button>
       )}
     >
-      <div ref={menuRef} className="action-menu__panel" role="menu" aria-label={label} onKeyDown={onKeyDown}>
+      <div ref={menuRef} className="action-menu__panel" role="menu" aria-label={resolvedLabel} onKeyDown={onKeyDown}>
         {items.map((item, index) => <Fragment key={item.id}>
           {item.separatorBefore && index > 0 ? <div className="action-menu__separator" role="separator" /> : null}
           <button

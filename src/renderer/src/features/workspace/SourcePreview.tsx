@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type JSX } from 'react'
+import { t, useT } from '@renderer/core/i18n'
 import { ErrorText } from '@renderer/ui/ErrorText'
 import type { FsFileContent } from '@shared/ipc'
 import type { ChatAttachment } from '@renderer/core/engine/useChat'
@@ -12,13 +13,16 @@ import { fileContentUrl } from '@renderer/core/workspace/file-content-bytes'
 import { DocumentMenuProvider, useDocumentContextMenu } from '@renderer/core/editor/useDocumentContextMenu'
 import { resolveChatPath } from '../conversation/shared/chat-file-path'
 import { peekAttachmentImageThumbnail } from '../conversation/shared/AttachmentChip'
+import { subscribeSessionPreview, workspaceImageRevision } from '@renderer/core/workbench/preview-request'
 import { ImageViewerDialog } from '../conversation/shared/ImageViewerDialog'
 
 /** The task owns uploaded files even when the user has not opened a project. */
 export function useSessionSourceFile(source: ChatAttachment, sessionId?: string, root?: string | null, enabled = true) {
   const epoch = useSyncExternalStore(subscribeEngineSource, getEngineSource)
   const ready = useSyncExternalStore(subscribeEngineReadiness, isEngineReady)
-  const key = JSON.stringify([epoch, ready, sessionId, root, source.path, source.type, enabled])
+  const revision = useSyncExternalStore(subscribeSessionPreview, () => enabled && source.type.startsWith('image/')
+    ? workspaceImageRevision(epoch, sessionId, source.path, root) : 0)
+  const key = JSON.stringify([epoch, ready, sessionId, root, source.path, source.type, source.sha256, enabled, revision])
   const [attempt, retry] = useState(0)
   const [state, setState] = useState<{ key: string; file?: FsFileContent; error?: string }>({ key })
   useEffect(() => {
@@ -35,7 +39,7 @@ export function useSessionSourceFile(source: ChatAttachment, sessionId?: string,
         throw reason
       })
       : root ? readFile(resolveChatPath(source.path, root)?.filePath ?? source.path)
-        : Promise.reject(new Error('附件没有关联任务，请重新选择任务'))
+        : Promise.reject(new Error(t('workspace.source.noAssociatedTask')))
     void request.then(file => {
       if (active && epoch === getEngineSource()) setState({ key, file })
     }).catch((reason: unknown) => {
@@ -56,10 +60,10 @@ export function SessionSourceImageDialog({ source, sessionId, root, onClose, onA
   images?: ChatAttachment[]
   onNavigate?: (source: ChatAttachment) => void
 }): JSX.Element {
-  const epoch = useSyncExternalStore(subscribeEngineSource, getEngineSource)
-  const { file, error } = useSessionSourceFile(source, sessionId, root)
+  const t = useT()
+  const { file, error, key } = useSessionSourceFile(source, sessionId, root)
   const placeholderSrc = peekAttachmentImageThumbnail(root, source, sessionId)
-  const stableAssetKey = JSON.stringify(['session-source', epoch, root ?? '', sessionId ?? '', source.path])
+  const stableAssetKey = JSON.stringify(['session-source', key])
   const image = useMemo(() => {
     if (!file?.bytes?.byteLength || file.tooLarge) return null
     const buffer = file.bytes
@@ -79,7 +83,7 @@ export function SessionSourceImageDialog({ source, sessionId, root, onClose, onA
   const index = images.findIndex(item => item.path === source.path)
   return <ImageViewerDialog src={image?.url ?? null} placeholderSrc={placeholderSrc} title={source.name} root={root} filePath={source.path}
     immutableAssetKey={stableAssetKey}
-    loadError={error || (file?.tooLarge ? '图片超过当前读取上限' : file && !image ? '图片内容无法读取' : undefined)}
+    loadError={error || (file?.tooLarge ? t('workspace.source.imageTooLarge') : file && !image ? t('workspace.source.imageUnreadable') : undefined)}
     originalReference={originalReference}
     onClose={onClose} onApply={onApply}
     positionLabel={images.length > 1 && index >= 0 ? `${index + 1} / ${images.length}` : undefined}
@@ -104,23 +108,24 @@ export function SourcePreview(props: SourcePreviewProps): JSX.Element {
 }
 
 function SourcePreviewContent({ source, sessionId, root }: SourcePreviewProps): JSX.Element | null {
+  const t = useT()
   const imageRef = useRef<HTMLImageElement>(null)
   const { menu } = useDocumentContextMenu(imageRef)
   const { file, error, retry } = useSessionSourceFile(source, sessionId, root)
   const isImage = source.type.startsWith('image/')
   const image = useMemo(() => file && isImage ? fileContentUrl(file, source.type) : null, [file, isImage, source.type])
   useEffect(() => () => image?.revoke(), [image])
-  const unavailable = error || (file?.tooLarge ? '文件超过当前预览读取上限。' : '') || (file?.isBinary && !file.base64 && !file.bytes ? '未能读取完整文件，请重试。' : '')
+  const unavailable = error || (file?.tooLarge ? t('workspace.source.fileTooLarge') : '') || (file?.isBinary && !file.base64 && !file.bytes ? t('workspace.source.incompleteFile') : '')
   if (unavailable) return <div className="work-sources__preview-empty" role="alert">
     <Icon name="alert-circle" size={18} />
-    <ErrorText message={unavailable} fallback="无法读取预览文件。" />
-    <button type="button" className="work-quiet-button" onClick={retry}>重试读取</button>
+    <ErrorText message={unavailable} fallback={t('workspace.source.readFailedFallback')} />
+    <button type="button" className="work-quiet-button" onClick={retry}>{t('workspace.source.retryRead')}</button>
   </div>
   if (!file) return <div className="work-sources__preview-empty" role="status">
-    <Spinner size={16} /><span>{isImage ? '正在读取图片…' : '正在读取文件…'}</span>
+    <Spinner size={16} /><span>{isImage ? t('workspace.source.loadingImage') : t('workspace.source.loadingFile')}</span>
   </div>
   if (isImage) return image ? <><img ref={imageRef} tabIndex={0} className="work-sources__preview-image" src={image.url} alt={source.name} />{menu}</> : null
   if (file.isBinary && (file.base64 || file.bytes)) return <FilePreview name={source.name} path={source.path} base64={file.base64} bytes={file.bytes} size={file.size} />
-  const text = file.truncated ? `${file.content}\n\n…（内容过长已截断）` : file.content
+  const text = file.truncated ? `${file.content}\n\n${t('workspace.source.truncatedSuffix')}` : file.content
   return <div className="work-sources__preview-text"><TextPreview content={text} name={source.name} /></div>
 }

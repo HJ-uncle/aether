@@ -1,3 +1,5 @@
+import { t } from '@renderer/core/i18n'
+
 export type WorkspaceMenuCapability =
   | 'editor' | 'search' | 'replace' | 'refresh' | 'markdownSource' | 'markdownPreview'
 
@@ -15,38 +17,50 @@ export interface WorkspacePreviewTargetSnapshot {
   path?: string
   loading: boolean
   hasActions: boolean
+  hasMarkdownToggle?: boolean
+  hasRefresh?: boolean
+}
+
+export function isMarkdownFile(name: string): boolean {
+  return /\.(md|markdown|mdx)$/i.test(name)
+}
+
+export function selectWorkspacePreviewTarget<T extends WorkspacePreviewTargetSnapshot>(
+  panels: readonly T[]
+): T | undefined {
+  const visible = panels.filter(item => item.active && item.visible)
+  return visible.find(item => item.focused) ?? visible.at(-1)
 }
 
 export function workspacePreviewActionAvailability(
   panels: readonly WorkspacePreviewTargetSnapshot[],
   action: 'refresh' | 'markdown'
 ): boolean {
-  const panel = panels.filter(item => item.active && item.visible).find(item => item.focused) ??
-    panels.filter(item => item.active && item.visible).at(-1)
+  const panel = selectWorkspacePreviewTarget(panels)
   if (!panel?.hasActions || !panel.path) return false
-  if (action === 'refresh') return !panel.loading
-  return /\.md(?:own|arkdown)?$/i.test(panel.path) && !panel.loading
+  if (action === 'refresh') return !panel.loading && panel.hasRefresh !== false
+  return isMarkdownFile(panel.path) && !panel.loading && panel.hasMarkdownToggle !== false
 }
 
 export const WORKSPACE_MENU_TITLES: Readonly<Record<string, string>> = {
-  'aether.workspace.editor.find': '在当前文件中查找',
-  'aether.workspace.editor.findNext': '下一个匹配',
-  'aether.workspace.editor.findPrevious': '上一个匹配',
-  'aether.workspace.search': '在工作区中查找',
-  'aether.workspace.replace': '在工作区中替换',
-  'aether.workspace.preview.refresh': '刷新预览',
-  'aether.workspace.editor.wordWrap': '切换自动换行',
-  'aether.workspace.editor.fold': '折叠代码',
-  'aether.workspace.editor.unfold': '展开代码',
-  'aether.workspace.preview.toggleMarkdown': '切换 Markdown 源码 / 渲染',
-  'aether.workspace.editor.zoomIn': '增大代码字体',
-  'aether.workspace.editor.zoomOut': '减小代码字体',
-  'aether.workspace.editor.resetZoom': '重置代码字体缩放',
-  'aether.workspace.editor.goToLine': '转到行',
-  'aether.workspace.editor.matchBracket': '转到匹配括号',
-  'aether.workspace.editor.symbols': '转到文档符号',
-  'aether.workspace.editor.expandSelection': '扩大选区',
-  'aether.workspace.editor.shrinkSelection': '缩小选区'
+  get 'aether.workspace.editor.find'() { return t('workspace.menu.find') },
+  get 'aether.workspace.editor.findNext'() { return t('workspace.menu.findNext') },
+  get 'aether.workspace.editor.findPrevious'() { return t('workspace.menu.findPrevious') },
+  get 'aether.workspace.search'() { return t('workspace.menu.search') },
+  get 'aether.workspace.replace'() { return t('workspace.menu.replace') },
+  get 'aether.workspace.preview.refresh'() { return t('workspace.menu.refresh') },
+  get 'aether.workspace.editor.wordWrap'() { return t('workspace.menu.wordWrap') },
+  get 'aether.workspace.editor.fold'() { return t('workspace.menu.fold') },
+  get 'aether.workspace.editor.unfold'() { return t('workspace.menu.unfold') },
+  get 'aether.workspace.preview.toggleMarkdown'() { return t('workspace.menu.toggleMarkdown') },
+  get 'aether.workspace.editor.zoomIn'() { return t('workspace.menu.zoomIn') },
+  get 'aether.workspace.editor.zoomOut'() { return t('workspace.menu.zoomOut') },
+  get 'aether.workspace.editor.resetZoom'() { return t('workspace.menu.resetZoom') },
+  get 'aether.workspace.editor.goToLine'() { return t('workspace.menu.goToLine') },
+  get 'aether.workspace.editor.matchBracket'() { return t('workspace.menu.matchBracket') },
+  get 'aether.workspace.editor.symbols'() { return t('workspace.menu.symbols') },
+  get 'aether.workspace.editor.expandSelection'() { return t('workspace.menu.expandSelection') },
+  get 'aether.workspace.editor.shrinkSelection'() { return t('workspace.menu.shrinkSelection') }
 }
 
 export const WORKSPACE_MENU_COMMANDS = {

@@ -80,17 +80,21 @@ function askQuestionSummary(args: Record<string, unknown>): string {
 function pendingFor(item: RegisteredToolCall, result: ToolResult): Pending {
   const { call, messageId } = item
   const ask = call.name === 'ask_user'
+  const isSourceChange = result.pendingAction?.type === 'source_change'
+  const isMemoryChange = result.pendingAction?.type === 'memory_change'
   const question = ask ? askQuestionSummary(call.args)
-    : result.pendingAction?.type === 'source_change'
-      ? String(result.pendingAction.reason ?? result.output)
-      : `安全策略拦截了此操作，是否允许执行？\n原因：${result.pendingAction?.reason ?? result.output}`
-  const sourceChoices = result.pendingAction?.type === 'source_change' && Array.isArray(result.pendingAction.choices)
-    ? result.pendingAction.choices.filter(choice => typeof choice === 'string') : undefined
+    : isMemoryChange
+      ? String(result.pendingAction?.question ?? result.pendingAction?.reason ?? result.output)
+      : isSourceChange
+        ? String(result.pendingAction?.reason ?? result.output)
+        : `安全策略拦截了此操作，是否允许执行？\n原因：${result.pendingAction?.reason ?? result.output}`
+  const customChoices = (isSourceChange || isMemoryChange) && Array.isArray(result.pendingAction?.choices)
+    ? result.pendingAction.choices.filter((choice): choice is string => typeof choice === 'string') : undefined
   return {
     ...(call.planStepId ? { planStepId: call.planStepId } : {}),
     requestId: call.id, toolCallId: call.id, toolName: call.name, args: call.args,
     messageId, kind: ask ? 'ask' : 'permission', status: 'pending', question,
-    options: ask ? (Array.isArray(call.args.options) ? call.args.options : undefined) : sourceChoices ??
+    options: ask ? (Array.isArray(call.args.options) ? call.args.options : undefined) : customChoices ??
       (offersNpmBuildApproval(call.name, result.pendingAction) ? ['approved', 'rejected', APPROVE_NPM_BUILD] : ['approved', 'rejected']),
     pendingAction: result.pendingAction,
   }
@@ -320,12 +324,13 @@ export async function executeToolBatch(items: RegisteredToolCall[], ctx: AgentCo
     }
     if (offeredTools && !offeredTools.has(item.call.name)) {
       const recoverable = ctx.tools.has(item.call.name) && offeredTools.has('load_tools')
-      results[index] = statusResult('failed', JSON.stringify({
+      const output = JSON.stringify({
         code: 'TOOL_NOT_LOADED', toolName: item.call.name, retryable: recoverable,
         message: recoverable
           ? 'Tool not executed: its definition was not offered in this request. Call load_tools with this exact name, then use the complete schema in the next request.'
           : 'Tool not executed: this tool was not offered in the current request. Use the available definitions.',
-      }))
+      })
+      results[index] = { ...statusResult('failed', output), metadata: { code: 'TOOL_NOT_LOADED', notExecuted: true } }
       continue
     }
     if (item.call._parseError) {
@@ -341,7 +346,7 @@ export async function executeToolBatch(items: RegisteredToolCall[], ctx: AgentCo
         parseError: item.call._parseError,
         rawArgsCharacters: item.call._rawArgs?.length ?? 0,
       })
-      results[index] = statusResult('failed', output, item.call._parseError)
+      results[index] = { ...statusResult('failed', output, item.call._parseError), metadata: { code: 'TOOL_ARGUMENTS_INVALID', notExecuted: true } }
       continue
     }
     try {
@@ -363,7 +368,7 @@ export async function executeToolBatch(items: RegisteredToolCall[], ctx: AgentCo
       else if (item.call.name === 'plan_update' && requestPlanRevision === null && item.call.args?.expectedRevision === undefined) {
         results[index] = { ...statusResult('failed', '未能读取原计划版本，此更新未执行。请先核对完整会话计划。'),
           metadata: { internalControl: 'plan', code: 'PLAN_SNAPSHOT_UNAVAILABLE', notExecuted: true } }
-      } else if (item.call.name === 'ask_user') results[index] = { ...statusResult('waiting', '等待用户回答'), needsConfirmation: true }
+      } else if (item.call.name === 'ask_user' && item.call.args?.blocking !== false) results[index] = { ...statusResult('waiting', '等待用户回答'), needsConfirmation: true }
     } catch (error) {
       results[index] = statusResult(isAbortError(error, ctx.signal) ? 'cancelled' : 'failed', `Tool preflight failed: ${error instanceof Error ? error.message : String(error)}`)
     }
@@ -390,19 +395,55 @@ export async function executeToolBatch(items: RegisteredToolCall[], ctx: AgentCo
     if (call.name !== 'plan_update' || !call._implicitPlanRevision || state.revision === undefined) return item
     return { ...item, call: { ...call, args: { ...call.args, expectedRevision: state.revision } } }
   }
-  if (waitingIndexes.length === 0) {
-    const notified = new Set<number>()
-    const notifySettledStage = async (stageIndexes: number[]) => {
-      if (!onToolSettled || stageIndexes.length === 0) return
-      const entries: ToolBatchSettledEntry[] = []
-      for (const index of stageIndexes) {
-        const result = results[index]
-        if (!result || result.status === 'waiting' || notified.has(index)) continue
-        notified.add(index)
-        entries.push({ index, result })
-      }
-      if (entries.length > 0) await onToolSettled(entries)
+  const notified = new Set<number>()
+  const notifySettledStage = async (stageIndexes: number[]) => {
+    if (!onToolSettled || stageIndexes.length === 0) return
+    const entries: ToolBatchSettledEntry[] = []
+    for (const index of stageIndexes) {
+      const result = results[index]
+      if (!result || result.status === 'waiting' || notified.has(index)) continue
+      notified.add(index)
+      entries.push({ index, result })
     }
+    if (entries.length > 0) await onToolSettled(entries)
+  }
+  if (waitingIndexes.length > 0 && !ctx.signal?.aborted && !shouldStop?.()) {
+    // Only release a leading contiguous readonly prefix before the first waiting/mutating/control call.
+    // This preserves write-then-read ordering while letting pure reads settle before parking for approval.
+    const prefixReadonlyIndexes: number[] = []
+    for (let index = 0; index < items.length; index++) {
+      if (results[index]?.status === 'waiting') break
+      if (results[index]) continue
+      const { name, args } = items[index].call
+      if (isTaskPlanControl(name) || name === 'deliver_files') break
+      if (ctx.tools.executionMode?.(name, args) !== 'readonly') break
+      prefixReadonlyIndexes.push(index)
+    }
+    if (prefixReadonlyIndexes.length > 0) {
+      await Promise.all(prefixReadonlyIndexes.map(async i => {
+        if (ctx.signal?.aborted || shouldStop?.()) return
+        const item = items[i]
+        started.add(i)
+        const pre = preLaunched?.get(item.call.id)
+        if (pre && pre.rawArgs === item.call._rawArgs) {
+          try {
+            await ctx.runObserver?.onToolStart?.({ toolCallId: item.call.id, name: item.call.name, args: item.call.args })
+            results[i] = (await pre.execute) ?? statusResult('cancelled', 'Tool execution cancelled before start', 'Cancelled')
+          } catch (error) {
+            results[i] = statusResult(isAbortError(error, ctx.signal) ? 'cancelled' : 'failed', `Tool execution failed: ${error instanceof Error ? error.message : String(error)}`)
+          }
+        } else {
+          results[i] = await executeRegisteredTool(item, ctx)
+        }
+      }))
+      for (const i of prefixReadonlyIndexes) {
+        if (results[i] && results[i]!.status !== 'waiting') observeBatchResult(state, items[i].call, results[i]!)
+      }
+      await notifySettledStage(prefixReadonlyIndexes)
+      waitingIndexes = collectWaitingIndexes()
+    }
+  }
+  if (waitingIndexes.length === 0) {
     const preSettledIndexes: number[] = []
     for (let index = 0; index < results.length; index++) {
       if (results[index] && results[index]!.status !== 'waiting') preSettledIndexes.push(index)
@@ -506,8 +547,12 @@ export async function executeToolBatch(items: RegisteredToolCall[], ctx: AgentCo
           }
         } else {
           if (pre && pre.rawArgs === item.call._rawArgs) {
-            await ctx.runObserver?.onToolStart?.({ toolCallId: item.call.id, name: item.call.name, args: item.call.args })
-            results[i] = (await pre.execute) ?? statusResult('cancelled', 'Tool execution cancelled before start', 'Cancelled')
+            try {
+              await ctx.runObserver?.onToolStart?.({ toolCallId: item.call.id, name: item.call.name, args: item.call.args })
+              results[i] = (await pre.execute) ?? statusResult('cancelled', 'Tool execution cancelled before start', 'Cancelled')
+            } catch (error) {
+              results[i] = statusResult(isAbortError(error, ctx.signal) ? 'cancelled' : 'failed', `Tool execution failed: ${error instanceof Error ? error.message : String(error)}`)
+            }
           } else {
             results[i] = await executeRegisteredTool(item, ctx)
           }

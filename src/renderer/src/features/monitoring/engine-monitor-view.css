@@ -43,7 +43,7 @@
 .engine-monitor__identity dd { overflow: hidden; margin: 0; color: var(--fg); text-overflow: ellipsis; white-space: nowrap; }
 .engine-monitor__error { display: flex; gap: var(--space-2); align-items: center; margin: 0; padding: var(--space-3); border-radius: var(--radius); color: var(--danger-fg); background: var(--danger-soft); font-size: 12px; }
 .engine-monitor__log-actions { display: flex; gap: var(--space-2); margin-bottom: var(--space-3); }
-.engine-monitor__log-output { max-height: 280px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); font-family: var(--font-mono); font-size: 11px; line-height: 1.55; }
+.engine-monitor__log-output { max-height: 280px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-surface); font-family: var(--font-mono); font-size: 11px; line-height: 1.55; }
 .engine-monitor__log-line { display: grid; grid-template-columns: 72px 44px minmax(0, 1fr); gap: var(--space-2); padding: 5px 8px; border-bottom: 1px solid var(--border); }
 .engine-monitor__log-line:last-child { border-bottom: 0; }
 .engine-monitor__log-line time,

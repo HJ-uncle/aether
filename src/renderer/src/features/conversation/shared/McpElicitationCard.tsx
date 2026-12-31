@@ -8,6 +8,7 @@ import {
   type McpElicitationField,
   type McpEventState
 } from '@renderer/core/engine/mcp-elicitation-state'
+import { useT } from '@renderer/core/i18n'
 import { Icon } from '@renderer/ui/icons'
 import { Select } from '@renderer/ui/Select'
 import './mcp-elicitation-card.css'
@@ -28,13 +29,13 @@ export interface McpElicitationCardProps {
   ) => Promise<McpElicitationRespondOutcome>
 }
 
-function formatRemaining(ms: number): string {
-  if (ms <= 0) return '已超时'
+function formatRemaining(ms: number, translate: ReturnType<typeof useT>): string {
+  if (ms <= 0) return translate('conversation.s2.mcp.expired')
   const totalSec = Math.ceil(ms / 1000)
   const mins = Math.floor(totalSec / 60)
   const secs = totalSec % 60
-  if (mins > 0) return `剩余 ${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
-  return `剩余 ${secs}s`
+  if (mins > 0) return translate('conversation.s2.mcp.remainingMinutes', { time: `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}` })
+  return translate('conversation.s2.mcp.remainingSeconds', { seconds: secs })
 }
 
 export function McpElicitationCard({
@@ -42,6 +43,7 @@ export function McpElicitationCard({
   disabled = false,
   onRespond
 }: McpElicitationCardProps): JSX.Element {
+  const t = useT()
   const idPrefix = useId()
   const fields = useMemo(
     () => parseMcpElicitationSchema(elicitation.requestedSchema),
@@ -94,8 +96,8 @@ export function McpElicitationCard({
     try {
       const outcome = await onRespond(elicitation.requestId, action, content)
       if (!outcome.ok) {
-        const prefix = outcome.code === 40001 ? '参数校验未通过：' : ''
-        setSubmitError(`${prefix}${outcome.message || '提交失败，请检查填写内容后重试'}`)
+        const message = outcome.message || t('conversation.s2.mcp.submitFailed')
+        setSubmitError(outcome.code === 40001 ? t('conversation.s2.mcp.validationFailedPrefix', { message }) : message)
       }
     } catch (error) {
       setSubmitError(error instanceof Error ? error.message : String(error))
@@ -123,7 +125,7 @@ export function McpElicitationCard({
     <section
       className="mcp-elicit-card"
       role="region"
-      aria-label={`MCP 表单请求：${serverLabel}`}
+      aria-label={t('conversation.s2.mcp.formRequestAria', { server: serverLabel })}
       data-request-id={elicitation.requestId}
     >
       <header className="mcp-elicit-card__header">
@@ -136,7 +138,7 @@ export function McpElicitationCard({
             className={'mcp-elicit-card__countdown' + (isExpired ? ' is-expired' : remainingMs <= 30_000 ? ' is-urgent' : '')}
             aria-live="off"
           >
-            {formatRemaining(remainingMs)}
+            {formatRemaining(remainingMs, t)}
           </span>
         ) : null}
       </header>
@@ -174,7 +176,7 @@ export function McpElicitationCard({
             className="mcp-elicit-card__btn mcp-elicit-card__btn--primary"
             disabled={busy || isExpired}
           >
-            {submittingAction === 'accept' ? '提交中…' : '确认提交'}
+            {submittingAction === 'accept' ? t('conversation.s2.mcp.submitting') : t('conversation.s2.mcp.confirmSubmit')}
           </button>
           <button
             type="button"
@@ -182,7 +184,7 @@ export function McpElicitationCard({
             disabled={busy}
             onClick={() => void submitAction('decline')}
           >
-            {submittingAction === 'decline' ? '处理中…' : '拒绝'}
+            {submittingAction === 'decline' ? t('conversation.s2.mcp.processing') : t('conversation.s2.mcp.decline')}
           </button>
           <button
             type="button"
@@ -190,7 +192,7 @@ export function McpElicitationCard({
             disabled={busy}
             onClick={() => void submitAction('cancel')}
           >
-            {submittingAction === 'cancel' ? '处理中…' : '取消'}
+            {submittingAction === 'cancel' ? t('conversation.s2.mcp.processing') : t('conversation.s2.mcp.cancel')}
           </button>
         </footer>
       </form>
@@ -213,6 +215,7 @@ function ElicitationFieldControl({
   disabled: boolean
   onChange: (value: string | boolean) => void
 }): JSX.Element {
+  const t = useT()
   const hasEnum = Boolean(field.enumOptions && field.enumOptions.length > 0)
 
   if (field.type === 'boolean' && !hasEnum) {
@@ -259,10 +262,10 @@ function ElicitationFieldControl({
           ariaInvalid={Boolean(error)}
           disabled={disabled}
           value={textValue}
-          triggerLabel={!textValue ? '请选择…' : undefined}
+          triggerLabel={!textValue ? t('conversation.s2.mcp.selectPlaceholder') : undefined}
           width={260}
           options={[
-            { value: '', label: '请选择…' },
+            { value: '', label: t('conversation.s2.mcp.selectPlaceholder') },
             ...field.enumOptions.map((opt) => ({ value: String(opt.value), label: opt.label }))
           ]}
           onChange={onChange}
@@ -279,7 +282,7 @@ function ElicitationFieldControl({
           value={textValue}
           disabled={disabled}
           aria-invalid={Boolean(error)}
-          placeholder={field.type === 'integer' ? '请输入整数' : '请输入数字'}
+          placeholder={field.type === 'integer' ? t('conversation.s2.mcp.enterInteger') : t('conversation.s2.mcp.enterNumber')}
           onChange={(event) => onChange(event.target.value)}
         />
       ) : (
@@ -290,7 +293,7 @@ function ElicitationFieldControl({
           value={textValue}
           disabled={disabled}
           aria-invalid={Boolean(error)}
-          placeholder={field.description || `请输入${field.title}`}
+          placeholder={field.description || t('conversation.s2.mcp.enterField', { field: field.title })}
           onChange={(event) => onChange(event.target.value)}
         />
       )}
@@ -307,6 +310,7 @@ export function McpEventStatusStrip({
   state: McpEventState
   onDismissNotice: () => void
 }): JSX.Element | null {
+  const t = useT()
   const progressList = Object.values(state.progressByKey)
   const latestProgress = progressList.length > 0
     ? progressList.reduce((acc, item) => (item.updatedAt >= acc.updatedAt ? item : acc))
@@ -341,7 +345,7 @@ export function McpEventStatusStrip({
           <button
             type="button"
             className="mcp-event-strip__dismiss"
-            aria-label="关闭 MCP 通知"
+            aria-label={t('conversation.s2.mcp.dismissNotice')}
             onClick={onDismissNotice}
           >
             <Icon name="close" size={12} />

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type JSX } from 'react'
 import { Dialog } from '@renderer/ui/Dialog'
 import { Icon } from '@renderer/ui/icons'
+import { useT } from '@renderer/core/i18n'
 
 interface AskpassPrompt {
   requestId: string
@@ -9,17 +10,18 @@ interface AskpassPrompt {
   secret: boolean
 }
 
-function titleForKind(kind: AskpassPrompt['kind']): string {
+function titleKeyForKind(kind: AskpassPrompt['kind']): string {
   switch (kind) {
-    case 'username': return 'Git 账号认证'
-    case 'password': return 'Git 密码 / Token 认证'
-    case 'ssh-passphrase': return 'SSH 私钥口令'
-    case 'ssh-host-key': return 'SSH 主机指纹确认'
-    default: return 'Git 凭据输入'
+    case 'username': return 'git.askpass.usernameTitle'
+    case 'password': return 'git.askpass.passwordTitle'
+    case 'ssh-passphrase': return 'git.askpass.sshPassphraseTitle'
+    case 'ssh-host-key': return 'git.askpass.sshHostKeyTitle'
+    default: return 'git.askpass.defaultTitle'
   }
 }
 
 export function GitAskpassDialog(): JSX.Element | null {
+  const t = useT()
   const [current, setCurrent] = useState<AskpassPrompt | null>(null)
   const [value, setValue] = useState('')
   const inputRef = useRef<HTMLInputElement>(null)
@@ -55,7 +57,7 @@ export function GitAskpassDialog(): JSX.Element | null {
   return (
     <Dialog
       open={Boolean(current)}
-      title={current ? titleForKind(current.kind) : 'Git 凭据输入'}
+      title={current ? t(titleKeyForKind(current.kind)) : t('git.askpass.defaultTitle')}
       hideHeader
       width="min(440px, 92vw)"
       className="git-output-dialog-modal"
@@ -70,36 +72,36 @@ export function GitAskpassDialog(): JSX.Element | null {
           <header className="git-output-dialog__header">
             <div className="git-output-dialog__title">
               <Icon name="terminal" size={14} />
-              <strong>{titleForKind(current.kind)}</strong>
+              <strong>{t(titleKeyForKind(current.kind))}</strong>
             </div>
-            <button type="button" className="git-output-dialog__close" aria-label="取消" onClick={cancel}>
+            <button type="button" className="git-output-dialog__close" aria-label={t('git.common.cancel')} onClick={cancel}>
               <Icon name="close" size={14} />
             </button>
           </header>
           <div className="git-output-dialog__body" style={{ fontFamily: 'inherit', padding: '14px' }}>
-            <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 10, wordBreak: 'break-word' }}>
-              {current.prompt || '请输入 Git 认证凭据'}
+            <div style={{ fontSize: 12, color: 'var(--fg-muted)', marginBottom: 10, wordBreak: 'break-word' }}>
+              {current.prompt || t('git.askpass.promptFallback')}
             </div>
             <input
               ref={inputRef}
               type={current.secret ? 'password' : 'text'}
               value={value}
               onChange={(e) => setValue(e.target.value)}
-              placeholder={current.kind === 'ssh-host-key' ? '输入 yes 确认连接' : '请输入…'}
+              placeholder={current.kind === 'ssh-host-key' ? t('git.askpass.sshHostKeyPlaceholder') : t('git.askpass.placeholder')}
               style={{
                 width: '100%',
                 padding: '7px 10px',
                 borderRadius: 6,
-                border: '1px solid var(--border-subtle)',
+                border: '1px solid var(--border)',
                 background: 'var(--bg-input, var(--bg-surface))',
-                color: 'var(--text-primary)',
+                color: 'var(--fg)',
                 fontSize: 13,
                 boxSizing: 'border-box'
               }}
             />
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 12 }}>
-              <button type="button" className="btn" onClick={cancel}>取消</button>
-              <button type="submit" className="btn btn-primary">确认</button>
+              <button type="button" className="btn" onClick={cancel}>{t('git.common.cancel')}</button>
+              <button type="submit" className="btn btn-primary">{t('git.common.confirm')}</button>
             </div>
           </div>
         </form>

@@ -7,12 +7,15 @@
  */
 import { SqliteCloseLedger, type SqliteCloseableClient, type SqliteDatabaseCloseReceipt } from '../sqlite/local-process-client.js'
 import { openEngineSqliteClient } from '../sqlite/shared-process-host.js'
-import type { Client } from '@libsql/client'
+import type { Client, Transaction } from '@libsql/client'
+import { randomUUID } from 'node:crypto'
+import { MEMORY_SCHEMA, POLICY_COLUMNS } from './schema.js'
 import path from 'node:path'
 import fs from 'node:fs'
 
 let client: SqliteCloseableClient | null = null
 let initialization: Promise<void> | null = null
+let unavailable = false
 let closingReceipt: Promise<SqliteDatabaseCloseReceipt | null> | null = null
 const closeLedger = new SqliteCloseLedger()
 
@@ -37,7 +40,14 @@ function resolveAuxIdleTimeoutMs(): number {
   return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : DEFAULT_AUX_SQLITE_IDLE_MS
 }
 
+export function memoryDbUnavailable(): boolean { return unavailable }
+
 export function getMemoryDb(): Client {
+  if (unavailable) throw new Error('记忆库初始化失败，已暂停读写。请检查引擎日志并重启后重试。')
+  return openMemoryDb()
+}
+
+function openMemoryDb(): Client {
   if (client && !client.closed) return client
   if (client?.closed) { closingReceipt = closeLedger.retire(client); client = null; initialization = null }
   const resolved = resolveMemoryDbPath()
@@ -49,115 +59,148 @@ export function getMemoryDb(): Client {
 
 /** Observe the current connection without opening a database or starting initialization. */
 export function peekMemoryDb(): Client | undefined {
-  return client && !client.closed ? client : undefined
-}
-
-/**
- * 尝试执行 SQL，如果失败且涉及 F32_BLOB，自动回退到 BLOB 版本
- */
-async function tryExecuteWithF32BlobFallback(db: Client, sql: string): Promise<void> {
-  try {
-    await db.execute(sql)
-  } catch (err) {
-    const msg = (err as Error)?.message ?? ''
-    // 检测 F32_BLOB 或 vector 相关不支持
-    const isF32BlobIssue =
-      sql.toUpperCase().includes('F32_BLOB') ||
-      msg.toUpperCase().includes('F32_BLOB') ||
-      msg.includes('no such function') ||
-      msg.includes('syntax error')
-
-    if (isF32BlobIssue) {
-      // F32_BLOB / vector32 在当前 libsql 本地后端不支持，回退到 BLOB
-      const fallback = sql
-        .replace(/\bF32_BLOB\(\d+\)/gi, 'BLOB')
-        .replace(/libsql_vector_idx\([\w]+\)/gi, 'embedding')
-      console.warn('[memory-db] F32_BLOB not supported, falling back to BLOB for this statement')
-      await db.execute(fallback).catch((e2) => {
-        console.warn('[memory-db] fallback statement also failed:', (e2 as Error)?.message)
-      })
-    } else {
-      console.warn('[memory-db] schema statement warning:', msg)
-    }
-  }
+  return !unavailable && client && !client.closed ? client : undefined
 }
 
 export function initMemoryDb(schemaStatements: string[]): Promise<void> {
-  const db = getMemoryDb()
+  // Only an explicit initialization/restart can retry a failed migration. Ordinary
+  // reads must neither use a half-initialized database nor retry on every message.
+  let db: Client
+  try { db = openMemoryDb() }
+  catch (error) { unavailable = true; return Promise.reject(error) }
   if (initialization) return initialization
-  const pending = initializeMemorySchema(db, schemaStatements).catch(error => {
-    if (initialization === pending) initialization = null
+  const pending = initializeMemorySchema(db, schemaStatements).then(() => {
+    if (initialization === pending) unavailable = false
+  }, error => {
+    if (initialization === pending) { initialization = null; unavailable = true }
     throw error
   })
   initialization = pending
   return pending
 }
 
-async function initializeMemorySchema(db: Client, schemaStatements: string[]): Promise<void> {
-  // PRAGMA 非关键，失败忽略
-  await Promise.all([
-    db.execute('PRAGMA journal_mode = WAL').catch(() => {}),
-    db.execute('PRAGMA synchronous = NORMAL').catch(() => {}),
-    db.execute('PRAGMA foreign_keys = ON').catch(() => {}),
-  ])
-
-  // Schema statements must run in declaration order.  The memory graph has
-  // indexes and foreign keys that depend on the tables declared immediately
-  // before them.  Splitting statements into a normal batch and a fallback
-  // batch (the old implementation) reordered those dependencies: SQLite
-  // rejected the first index on `memory_nodes`, rolled back the whole batch,
-  // and left the graph only partially initialized on machines without the
-  // vector extension.  Execute each statement in order and apply the F32_BLOB
-  // fallback per statement so a single optional vector feature cannot erase
-  // the rest of the schema.
-  for (const sql of schemaStatements) {
-    await tryExecuteWithF32BlobFallback(db, sql)
+/** Lazy consumers share startup's promise. Once a migration fails only an
+ * explicit init or restart may retry; chat can keep using its own database. */
+export async function readyMemoryDb(): Promise<Client | null> {
+  if (unavailable) return null
+  const pending = initMemoryDb(MEMORY_SCHEMA)
+  try {
+    await pending
+  } catch (error) {
+    console.error('[memory-db] 记忆库初始化失败，已暂停记忆读写。', error)
+    return null
   }
-
-  // Older installations pre-date scoped memories.  Keep their data visible in
-  // the global scope while adding the columns lazily (SQLite does not support
-  // `ADD COLUMN IF NOT EXISTS`).  This migration is deliberately idempotent so
-  // a process restart cannot change existing records.
-  await migrateMemoryScopes(db)
-
-  console.log('[memory-db] Schema initialization complete')
+  // A concurrent close must not reopen the file or hand a new client to an old caller.
+  return initialization === pending ? peekMemoryDb() ?? null : null
 }
 
-async function migrateMemoryScopes(db: Client): Promise<void> {
-  const columns = async (table: string): Promise<Set<string>> => {
-    const result = await db.execute(`PRAGMA table_info(${table})`)
-    return new Set(result.rows.map((row) => String(row.name)))
+const POLICY_VERSION = '1'
+const VERSION_KEY = 'memory_policy_schema_version'
+
+// VACUUM INTO snapshots committed WAL frames too. Publish only a finished, flushed
+// file; never copy a live .db, replace the live database, or restore on startup.
+async function snapshot(db: Client, temporary: string): Promise<void> {
+  const file = await fs.promises.open(temporary, 'wx', 0o600)
+  try {
+    await db.execute({ sql: 'VACUUM INTO ?', args: [temporary] })
+    if ((await file.stat()).size === 0) throw new Error('Empty memory database backup')
+    await file.sync()
+  } finally { await file.close() }
+}
+
+async function createSchemaObject(tx: Transaction, sql: string): Promise<void> {
+  try { await tx.execute(sql) }
+  catch (error) {
+    const message = String((error as Error).message)
+    if (sql.includes('F32_BLOB') && /F32_BLOB|syntax error/i.test(message)) {
+      await tx.execute(sql.replace(/\bF32_BLOB\(\d+\)/gi, 'BLOB'))
+    } else if (sql.includes('libsql_vector_idx(') && /libsql_vector_idx|no such function|vector.*not supported|unexpected vector column type:\s*BLOB\b/i.test(message)) {
+      // Only this optional native index can be absent. JSON search stays available.
+      console.warn('[memory-db] Native vector index unavailable; using JSON fallback')
+    } else throw error
+  }
+}
+
+async function addMissingColumns(tx: Transaction, table: string, definitions: string[]): Promise<void> {
+  const { rows } = await tx.execute(`PRAGMA table_info(${table})`)
+  const columns = new Set(rows.map(row => String(row.name)))
+  for (const definition of definitions) {
+    if (!columns.has(definition.split(' ', 1)[0])) await tx.execute(`ALTER TABLE ${table} ADD COLUMN ${definition}`)
+  }
+}
+
+async function verifyPolicySchema(db: Client | Transaction): Promise<void> {
+  // Check the critical shape without scanning memories, including on a marked DB.
+  await db.execute(`SELECT p.mode, p.global_enabled, p.session_default_enabled, s.scope, sp.session_enabled,
+    n.origin, n.revision, n.scope, n.session_id, n.embedding_space, e.scope, e.session_id,
+    o.tenant_id, o.operation_id, o.action, o.node_id, o.scope, o.session_id, o.origin, o.revision, o.created_at
+    FROM memory_preferences p, memory_session_settings s, memory_session_preferences sp,
+      memory_nodes n, memory_edges e, memory_operations o LIMIT 0`)
+}
+
+async function initializeMemorySchema(db: Client, statements: string[]): Promise<void> {
+  // The engine SQLite client already sets WAL, busy_timeout and foreign_keys.
+  const tables = new Set((await db.execute("SELECT name FROM sqlite_schema WHERE type='table' AND name GLOB 'memory_*'")).rows.map(row => row.name))
+  if (tables.has('memory_graph_meta')) {
+    const version = (await db.execute({ sql: 'SELECT value FROM memory_graph_meta WHERE key=?', args: [VERSION_KEY] })).rows[0]?.value
+    if (version === POLICY_VERSION) {
+      try { await verifyPolicySchema(db) }
+      catch (error) {
+        // Preserve the older embedding-space repair without resetting any policy
+        // fields: a missing mode/origin/revision is not safe to infer on a v1 DB.
+        if (!/no such column: n\.embedding_space\b/i.test(String(error))) throw error
+        await db.execute('ALTER TABLE memory_nodes ADD COLUMN embedding_space TEXT')
+        await verifyPolicySchema(db)
+      }
+      return
+    }
+    if (version !== undefined) throw new Error(`Unsupported memory policy schema version: ${version}`)
   }
 
-  const nodeColumns = await columns('memory_nodes')
-  if (!nodeColumns.has('embedding_space')) {
-    await db.execute('ALTER TABLE memory_nodes ADD COLUMN embedding_space TEXT')
+  const filename = tables.size ? (await db.execute('PRAGMA database_list')).rows.find(row => row.name === 'main')?.file : ''
+  if (typeof filename !== 'string') throw new Error('Cannot determine memory database backup location')
+  const backup = filename ? `${filename}.pre-policy-v1.bak` : null
+  const before = backup ? (await db.execute('PRAGMA data_version')).rows[0].data_version : null
+  let temporary = backup ? `${backup}.${randomUUID()}.tmp` : null
+  try {
+    if (temporary) await snapshot(db, temporary)
+    const tx = await db.transaction('write')
+    try {
+      if (temporary && backup) {
+        if ((await tx.execute('PRAGMA data_version')).rows[0].data_version !== before) {
+          throw new Error('Memory database changed during backup; retry initialization')
+        }
+        await fs.promises.rename(temporary, backup)
+        temporary = null
+      }
+      const isIndex = (sql: string) => /^\s*CREATE (?:UNIQUE )?INDEX/i.test(sql)
+      for (const sql of statements) if (!isIndex(sql)) await createSchemaObject(tx, sql)
+      // Pre-scope rows were global. Never infer sharing from session_id or promote
+      // malformed existing scopes to global. No full-table rewrite on startup.
+      if (tables.has('memory_nodes')) await addMissingColumns(tx, 'memory_nodes', [
+        'embedding_space TEXT', "scope TEXT NOT NULL DEFAULT 'global'", POLICY_COLUMNS.origin, POLICY_COLUMNS.revision,
+      ])
+      if (tables.has('memory_edges')) await addMissingColumns(tx, 'memory_edges', [
+        "scope TEXT NOT NULL DEFAULT 'global'", "session_id TEXT NOT NULL DEFAULT ''",
+      ])
+      if (tables.has('memory_preferences')) await addMissingColumns(tx, 'memory_preferences', [POLICY_COLUMNS.mode])
+      for (const sql of statements) if (isIndex(sql)) await createSchemaObject(tx, sql)
+      await verifyPolicySchema(tx)
+      await tx.execute({ sql: 'INSERT INTO memory_graph_meta(key,value,updated_at) VALUES (?,?,unixepoch())', args: [VERSION_KEY, POLICY_VERSION] })
+      await tx.commit()
+    } catch (error) {
+      if (!tx.closed) await tx.rollback()
+      throw error
+    }
+  } finally {
+    if (temporary) await fs.promises.rm(temporary, { force: true })
   }
-  if (!nodeColumns.has('scope')) {
-    await db.execute("ALTER TABLE memory_nodes ADD COLUMN scope TEXT NOT NULL DEFAULT 'global'")
-  }
-  // Existing rows were created before scopes existed and are intentionally
-  // treated as global memories.  Do not infer scope from the legacy session_id.
-  await db.execute("UPDATE memory_nodes SET scope = 'global' WHERE scope IS NULL OR scope NOT IN ('global','session')")
-
-  const edgeColumns = await columns('memory_edges')
-  if (!edgeColumns.has('scope')) {
-    await db.execute("ALTER TABLE memory_edges ADD COLUMN scope TEXT NOT NULL DEFAULT 'global'")
-  }
-  if (!edgeColumns.has('session_id')) {
-    await db.execute("ALTER TABLE memory_edges ADD COLUMN session_id TEXT NOT NULL DEFAULT ''")
-  }
-  await db.execute("UPDATE memory_edges SET scope = 'global', session_id = '' WHERE scope IS NULL OR scope NOT IN ('global','session')")
-
-  await db.execute('CREATE INDEX IF NOT EXISTS idx_memory_nodes_scope ON memory_nodes(tenant_id, scope, session_id)')
-  await db.execute('CREATE INDEX IF NOT EXISTS idx_memory_edges_scope ON memory_edges(tenant_id, scope, session_id)')
-  await db.execute('CREATE INDEX IF NOT EXISTS idx_memory_edges_source_scope ON memory_edges(tenant_id, scope, source_node_id, session_id)')
-  await db.execute('CREATE INDEX IF NOT EXISTS idx_memory_edges_target_scope ON memory_edges(tenant_id, scope, target_node_id, session_id)')
 }
 
 /** Keep the exact native receipt after ownership is cleared; a replacement is a new epoch. */
 export function closeMemoryDb(): Promise<SqliteDatabaseCloseReceipt | null> {
   initialization = null
+  unavailable = false
   if (client) {
     const previous = client
     client = null

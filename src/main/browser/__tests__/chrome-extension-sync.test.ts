@@ -1,6 +1,6 @@
 /** Unit & live native-host pipe tests for Scheme B Chrome extension cookie sync. No real Chrome data or HKCU is touched. */
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import net from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -11,6 +11,7 @@ import {
   CHROME_COOKIE_SYNC_EXTENSION_ID,
   CHROME_COOKIE_SYNC_HOST_NAME,
   ChromeExtensionCookieSync,
+  inspectChromiumExtensionInstall,
   matchesDomainAllowlist,
   normalizeDomainAllowlist,
   toElectronCookieDetails
@@ -350,5 +351,119 @@ describe('ChromeExtensionCookieSync bridge & native host end-to-end', () => {
       child.stdin.end()
     })
     expect(exitCode).toBe(0)
+  })
+})
+
+describe('Chrome Preferences & Secure Preferences extension diagnostics', () => {
+  function setupProfile(
+    userDataDir: string,
+    profileName: string,
+    prefsFile: 'Preferences' | 'Secure Preferences',
+    extensionEntry?: Record<string, unknown>
+  ): void {
+    const profileDir = join(userDataDir, profileName)
+    mkdirSync(profileDir, { recursive: true })
+    const content = extensionEntry
+      ? { extensions: { settings: { [CHROME_COOKIE_SYNC_EXTENSION_ID]: extensionEntry } } }
+      : { extensions: { settings: {} } }
+    writeFileSync(join(profileDir, prefsFile), JSON.stringify(content), 'utf8')
+  }
+
+  it('distinguishes not_installed, disabled (state=0 / disable_reasons), chrome_not_running, and sleeping', () => {
+    const chromeUserData = makeTempDir('aether-chrome-userdata-')
+    const unpackedExtDir = makeTempDir('aether-unpacked-ext-')
+    const emptyEdgeUserData = makeTempDir('aether-edge-empty-')
+    const stateDir = makeTempDir('aether-diag-state-')
+    const hostExe = join(process.cwd(), 'resources', 'chrome-cookie-host.exe')
+
+    // 1) Not installed
+    setupProfile(chromeUserData, 'Default', 'Preferences')
+    let running = true
+    const sync = new ChromeExtensionCookieSync({
+      platform: 'win32',
+      stateDir,
+      hostExecutablePath: hostExe,
+      autoRegister: false,
+      userDataDirs: { chrome: chromeUserData, msedge: emptyEdgeUserData },
+      isBrowserRunning: () => running
+    })
+    activeSyncs.push(sync)
+
+    expect(sync.getStatus()).toMatchObject({
+      diagnosis: 'extension_not_installed',
+      extensionInstalled: false,
+      extensionEnabled: false,
+      browserRunning: true
+    })
+
+    // 2) Installed unpacked in Secure Preferences, disabled via state=0
+    setupProfile(chromeUserData, 'Default', 'Secure Preferences', {
+      path: unpackedExtDir,
+      state: 0
+    })
+    expect(sync.getStatus()).toMatchObject({
+      diagnosis: 'extension_disabled',
+      extensionInstalled: true,
+      extensionEnabled: false,
+      detectedBrowser: 'chrome',
+      detectedProfile: 'Default'
+    })
+
+    // 3) Enabled in Secure Preferences, but disable_reasons bitmask is non-zero -> still disabled
+    setupProfile(chromeUserData, 'Default', 'Secure Preferences', {
+      path: unpackedExtDir,
+      state: 1,
+      disable_reasons: 1
+    })
+    expect(sync.getStatus().diagnosis).toBe('extension_disabled')
+
+    // 4) Enabled in Secure Preferences + Chrome NOT running -> chrome_not_running
+    setupProfile(chromeUserData, 'Default', 'Secure Preferences', {
+      path: unpackedExtDir,
+      state: 1
+    })
+    running = false
+    expect(sync.getStatus()).toMatchObject({
+      diagnosis: 'chrome_not_running',
+      extensionInstalled: true,
+      extensionEnabled: true,
+      browserRunning: false,
+      detectedBrowser: 'chrome'
+    })
+
+    // 5) Enabled + Chrome running, but pipe not yet connected -> extension_sleeping
+    running = true
+    expect(sync.getStatus()).toMatchObject({
+      diagnosis: 'extension_sleeping',
+      extensionInstalled: true,
+      extensionEnabled: true,
+      browserRunning: true
+    })
+  })
+
+  it('respects Local State last_used profile and detects packed Extensions/<id> installs', () => {
+    const chromeUserData = makeTempDir('aether-chrome-multi-')
+    const emptyEdgeUserData = makeTempDir('aether-edge-multi-')
+    setupProfile(chromeUserData, 'Default', 'Preferences')
+    setupProfile(chromeUserData, 'Profile 2', 'Preferences', { state: 1 })
+    mkdirSync(join(chromeUserData, 'Profile 2', 'Extensions', CHROME_COOKIE_SYNC_EXTENSION_ID, '1.0.0_0'), {
+      recursive: true
+    })
+    writeFileSync(
+      join(chromeUserData, 'Local State'),
+      JSON.stringify({ profile: { last_used: 'Profile 2' } }),
+      'utf8'
+    )
+
+    const result = inspectChromiumExtensionInstall({
+      userDataDirs: { chrome: chromeUserData, msedge: emptyEdgeUserData }
+    })
+    expect(result).toEqual({
+      installed: true,
+      enabled: true,
+      disabled: false,
+      browser: 'chrome',
+      profile: 'Profile 2'
+    })
   })
 })

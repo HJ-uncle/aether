@@ -46,7 +46,7 @@
 .service-tray__glyph { display: inline-flex; flex: 0 0 auto; color: var(--fg-muted); }
 .service-tray__row-label { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; }
 .service-tray--activity .service-tray__row-label, .service-tray--unified .service-tray__row-label { font-size: 12px; font-weight: 500; }
-.service-tray__status { flex: 0 0 auto; color: var(--fg-muted); font-size: 11px; white-space: nowrap; }
+.service-tray__status { flex: 0 0 auto; color: var(--fg-muted); font-size: 11px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .service-tray__status[data-tone='active'], .service-tray__glyph[data-tone='active'] { color: var(--ok-fg); }
 .service-tray__row[data-service-id^='subagent:'] .service-tray__glyph[data-tone='active'],
 .service-tray__row[data-service-id^='subagent:'] .service-tray__status[data-tone='active'],

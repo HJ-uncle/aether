@@ -7,11 +7,12 @@ import { normalizeFinalResult } from '@shared/final-result'
 import { boundedToolResultJson, boundedToolResultText, boundedToolResultTextKeepingImages } from '@shared/tool-result-limit'
 import { isImageReferenceMime, storedImageEditBase } from '@shared/model-kind'
 import { normalizePublishedChildReference } from './published-child-recovery'
-import { normalizeRootFollowupMessage } from './root-followup-message'
+import { childSteerSender, normalizeRootFollowupMessage } from './root-followup-message'
 import { planStepId } from './task-plan'
 import { peerDeliveryOrigin } from './peer-delivery-origin'
 import { displayHistoryAttachments } from './chat-attachments'
 import type { ChatMessage, TimelineItem, ToolActivity } from './useChat'
+import { normalizeAutomationTrigger } from '@renderer/features/conversation/shared/automation-trigger'
 import type { SubagentRun } from '@shared/subagent'
 import {
   errorText,
@@ -21,6 +22,7 @@ import {
   runToolState,
   toolResultState
 } from './subagent-state'
+import { t } from '../i18n'
 
 function newId(): string {
   return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`
@@ -108,7 +110,7 @@ export interface EngineHistoryRow {
   toolCall?: { id?: string; name?: string; args?: unknown; planStepId?: string } | null
   success?: boolean
   error?: unknown
-  metadata?: { planStepId?: string; steer?: boolean; steerSource?: string; senderParticipantId?: string; recipientParticipantId?: string; rootUserMessageId?: string; assistantSegmentId?: string; attemptId?: string; rootAttemptId?: string; clientMessageId?: string; executionContinuation?: { kind?: string; previousAttemptId?: string; attemptId?: string }; finalResult?: unknown; contextUsageEstimated?: boolean; contextUsageProvisional?: boolean; requestInputTokenEstimate?: number; outputContinuation?: boolean; commandJob?: unknown; commandJobs?: unknown[]; subagent?: unknown; guardianApproval?: unknown; guardian_approval?: unknown; subagentNotification?: unknown; dependencyHooks?: unknown; success?: boolean; error?: unknown; status?: string; outputPreview?: string; durationMs?: number; startedAt?: number; finishedAt?: number; runId?: string; rootRunId?: string; subagentRunId?: string; turnId?: string; collaborationDelivery?: unknown; imageEditBase?: unknown; attachments?: Array<{ name: string; type?: string; size?: number; displayName?: string; attachmentId?: string; referenceLabel?: string }>; change?: import('@shared/ipc').EngineFileChange; changes?: import('@shared/ipc').EngineFileChange[]; isCompactSummary?: boolean; toolName?: string; interruptedToolArguments?: unknown; notExecuted?: boolean; interrupted?: boolean }
+  metadata?: { planStepId?: string; steer?: boolean; steerSource?: string; senderParticipantId?: string; recipientParticipantId?: string; rootUserMessageId?: string; assistantSegmentId?: string; attemptId?: string; rootAttemptId?: string; clientMessageId?: string; executionContinuation?: { kind?: string; previousAttemptId?: string; attemptId?: string }; finalResult?: unknown; turnItemId?: string; turnItemKind?: 'narration' | 'answer'; contextUsageEstimated?: boolean; contextUsageProvisional?: boolean; requestInputTokenEstimate?: number; outputContinuation?: boolean; commandJob?: unknown; commandJobs?: unknown[]; subagent?: unknown; guardianApproval?: unknown; guardian_approval?: unknown; subagentNotification?: unknown; dependencyHooks?: unknown; success?: boolean; error?: unknown; status?: string; outputPreview?: string; durationMs?: number; startedAt?: number; finishedAt?: number; runId?: string; rootRunId?: string; subagentRunId?: string; turnId?: string; collaborationDelivery?: unknown; automationTrigger?: unknown; imageEditBase?: unknown; attachments?: Array<{ name: string; type?: string; size?: number; displayName?: string; attachmentId?: string; referenceLabel?: string }>; change?: import('@shared/ipc').EngineFileChange; changes?: import('@shared/ipc').EngineFileChange[]; isCompactSummary?: boolean; syntheticDisplayTurn?: boolean; toolName?: string; interruptedToolArguments?: unknown; notExecuted?: boolean; interrupted?: boolean }
   isSidechain?: boolean
 }
 
@@ -198,7 +200,7 @@ export function extractText(content: unknown): string {
           : 'unknown'
       )
       .filter((kind) => kind !== 'text')
-    return kinds.length > 0 ? `[${kinds.join('、')}内容]` : ''
+    return kinds.length > 0 ? t('core.chatHistory.attachmentSummary', { kinds: kinds.join(', ') }) : ''
   }
   // 单条消息结构（{role, content}）：提取其 content 文本
   if (content && typeof content === 'object' && 'content' in (content as Record<string, unknown>)) {
@@ -264,15 +266,14 @@ export function replayMessages(rows: EngineHistoryRow[], sessionId?: string): Ch
     const attemptId = row.metadata?.attemptId ?? row.metadata?.rootAttemptId
       const collaborationOrigin = peerDeliveryOrigin(row)
       // Unlike legacy peer envelopes, a steer owns a visible history row.
-      const sender = row.metadata?.senderParticipantId
-      const childSenderId = row.metadata?.steer === true && row.metadata.steerSource === 'subagent_send' &&
-        typeof sender === 'string' && /^child:\S+$/.test(sender) ? sender.slice(6) : undefined
+      const childSenderId = childSteerSender(row.metadata)
       const suppliedAttachments = row.metadata?.attachments
       const attachments = suppliedAttachments !== undefined ? displayHistoryAttachments(suppliedAttachments) : undefined
       const selection = storedImageEditBase(row.metadata?.imageEditBase)
       const matches = selection && attachments?.filter(file => file.attachmentId === selection.attachmentId)
       const imageEditBase = selection && (matches?.length !== 1 || !isImageReferenceMime(matches[0].type)) ? null : selection
       const deferredContent = sessionId ? deferredContentFor(row, sessionId) : undefined
+      const automationTrigger = normalizeAutomationTrigger(row.metadata?.automationTrigger)
       result.push({
         id: row.id || newId(),
         role: 'user',
@@ -280,10 +281,12 @@ export function replayMessages(rows: EngineHistoryRow[], sessionId?: string): Ch
         runId: rowRunId, attemptId,
         rootFollowup: normalizeRootFollowupMessage(row),
         ...(row.metadata?.steer && typeof row.metadata.clientMessageId === 'string' ? { clientMessageId: row.metadata.clientMessageId } : {}),
+        ...(row.metadata?.syntheticDisplayTurn === true ? { syntheticDisplayTurn: true } : {}),
         planStepId: collaborationOrigin?.planStepId ?? planStepId(row.metadata?.planStepId) ?? planStepId(row.planStepId),
         content: deferredContent ? '' : collaborationOrigin?.body ?? extractText(row.content),
         ...(deferredContent ? { deferredContent } : {}),
         ...(collaborationOrigin ? { collaborationOrigin } : childSenderId ? { childSenderId } : {}),
+        ...(automationTrigger ? { automationTrigger } : {}),
         ...(imageEditBase !== undefined ? { imageEditBase } : {}),
         ...(attachments !== undefined ? { attachments, attachmentUnavailable: attachments.length === 0 && (!Array.isArray(suppliedAttachments) || suppliedAttachments.length > 0) } : {}),
         thinking: '',
@@ -470,20 +473,40 @@ export function replayMessages(rows: EngineHistoryRow[], sessionId?: string): Ch
         }
       }
     }
-    message.thinking += typeof row.reasoningContent === 'string' ? row.reasoningContent : ''
-
     // 本行的正文是调用工具前的说明，按「思考 → 正文 → 工具」回放，避免移到结果之后
     const rowItems: TimelineItem[] = []
     const rowThinking = typeof row.reasoningContent === 'string' ? row.reasoningContent : ''
+    if (rowThinking) {
+      const thinkingSep = message.thinking && !message.thinking.endsWith('\n') && !rowThinking.startsWith('\n') ? '\n\n' : ''
+      message.thinking += thinkingSep + rowThinking
+    }
     // 纯空白思考没有意义（一轮工具列表自检会产生 20+ 条碎 thinking 空段，回放时渲染成一列孤立箭头）
     if (rowThinking.trim()) rowItems.push({ kind: 'thinking', text: rowThinking })
     const rowContent = deferredContent ? '' : extractText(row.content)
+    const rowHasToolCall = Boolean(row.toolCall && typeof row.toolCall === 'object' && row.toolCall.name)
+    const rawTurnItemId = typeof row.metadata?.turnItemId === 'string' && row.metadata.turnItemId ? row.metadata.turnItemId : undefined
+    const rawTurnItemKind = row.metadata?.turnItemKind === 'narration' || row.metadata?.turnItemKind === 'answer'
+      ? row.metadata.turnItemKind
+      : undefined
+    const contentRole: 'process' | 'answer' | undefined = rawTurnItemKind === 'narration'
+      ? 'process'
+      : rawTurnItemKind === 'answer'
+        ? 'answer'
+        : rowHasToolCall
+          ? 'process'
+          : undefined
     if (rowContent) {
       // Provider length continuations are one uninterrupted response, including inside code/JSON.
       const separator = message.content && !continueOutput ? '\n\n' : ''
       if (row.id) (message.historyTextRows ??= []).push({ id: row.id, start: message.content.length + separator.length })
       message.content += separator + rowContent
-      rowItems.push({ kind: 'content', text: rowContent })
+      rowItems.push({
+        kind: 'content',
+        text: rowContent,
+        ...(rawTurnItemId ? { itemId: rawTurnItemId } : {}),
+        ...(contentRole ? { role: contentRole } : {}),
+        phase: 'completed'
+      })
     }
     if (row.toolCall && typeof row.toolCall === 'object' && row.toolCall.name) {
       const interruptedAnnouncement = Boolean(
@@ -491,6 +514,9 @@ export function replayMessages(rows: EngineHistoryRow[], sessionId?: string): Ch
         row.metadata?.notExecuted === true ||
         row.metadata?.interrupted === true
       )
+      const askUserBlocking = row.toolCall.args && typeof row.toolCall.args === 'object' && !Array.isArray(row.toolCall.args)
+        ? (row.toolCall.args as Record<string, unknown>).blocking
+        : undefined
       const tool: ToolActivity = {
         id: row.toolCall.id || newId(),
         planStepId: planStepId(row.toolCall.planStepId) ?? planStepId(row.metadata?.planStepId) ?? planStepId(row.planStepId),
@@ -499,7 +525,7 @@ export function replayMessages(rows: EngineHistoryRow[], sessionId?: string): Ch
         result: '',
         state: interruptedAnnouncement ? 'interrupted' : 'unknown',
         ...(interruptedAnnouncement ? { metadata: { status: 'interrupted', notExecuted: true, interrupted: true } } : {}),
-        ...(row.toolCall.name === 'ask_user' ? { hidden: true } : {})
+        ...(row.toolCall.name === 'ask_user' && askUserBlocking !== false ? { hidden: true } : {})
       }
       message.tools.push(tool)
       rowItems.push({ kind: 'tool', id: tool.id })
@@ -564,7 +590,7 @@ export function normalizeTool(raw: unknown): Partial<ToolActivity> {
   // Context compaction changes what the model reads, not the user's evidence.
   // Older SQLite records may have lost the original bytes; disclose that loss.
   const result = output.trim() === '[tool result cleared]'
-    ? preview && preview.trim() !== '[tool result cleared]' ? preview : '原工具输出已被旧版上下文压缩清除，当前记录无法恢复。'
+    ? preview && preview.trim() !== '[tool result cleared]' ? preview : t('core.chatHistory.compactedToolOutput')
     : output || preview
   const baseMetadata = (record.error as { code?: unknown } | undefined)?.code === 'TOOL_NOT_ALLOWED'
     ? { ...metadata, error: record.error }
@@ -627,12 +653,19 @@ export function finishTool(previous: ToolActivity, raw: unknown): ToolActivity {
     liveOutputTruncated: _liveOutputTruncated,
     liveOutputDroppedBytes: _liveOutputDroppedBytes,
     liveOutputPty: _liveOutputPty,
+    batchProgress: _batchProgress,
+    preparingArgs: _preparingArgs,
     guardianReview,
     ...rest
   } = previous
   const settledGuardianReview = guardianReview?.phase === 'started' ? undefined : guardianReview
+  const mergedMetadata = previous.metadata && normalized.metadata
+    ? { ...previous.metadata, ...normalized.metadata }
+    : normalized.metadata ?? previous.metadata
+  const revealNonBlockingAsk = name === 'ask_user' && mergedMetadata?.askUserMode === 'non_blocking'
   return {
     ...rest,
+    ...(revealNonBlockingAsk ? { hidden: undefined } : {}),
     ...(settledGuardianReview ? { guardianReview: settledGuardianReview } : {}),
     planStepId: normalized.planStepId ?? previous.planStepId ?? subagent?.planStepId ?? normalized.subagentRef?.identity.planStepId,
     name,
@@ -645,9 +678,7 @@ export function finishTool(previous: ToolActivity, raw: unknown): ToolActivity {
     durationMs: normalized.durationMs ?? previous.durationMs,
     startedAt: normalized.startedAt ?? previous.startedAt,
     finishedAt: waiting ? undefined : normalized.finishedAt ?? previous.finishedAt,
-    metadata: previous.metadata && normalized.metadata
-      ? { ...previous.metadata, ...normalized.metadata }
-      : normalized.metadata ?? previous.metadata,
+    metadata: mergedMetadata,
     change: (normalized.metadata?.change as ToolActivity['change']) ?? previous.change,
     changes: mergeFileChanges(previous.change, previous.changes, normalized.metadata?.change, normalized.metadata?.changes, normalized.commandJob?.changes),
     subagent,
@@ -663,12 +694,17 @@ export function applyToolResult(messages: ChatMessage[], raw: unknown, runId?: s
   const owner = messages.findIndex((message) => (!runId || message.runId === runId) && message.tools.some((tool) => tool.id === id))
   if (owner < 0) return messages
   const message = messages[owner]
+  // 工具回执是真实进展：换模型续跑后可能永远等不到退避清零帧，
+  // 不能让「正在重试」盖住已在执行的任务。
+  const recovered = message.capacityRetry !== undefined
+    ? { ...message, capacityRetry: undefined, capacityRetryMax: undefined }
+    : message
   return messages.map((item, index) =>
     index !== owner
       ? item
       : {
-          ...message,
-          tools: message.tools.map((tool) => (tool.id === id ? finishTool(tool, raw) : tool))
+          ...recovered,
+          tools: recovered.tools.map((tool) => (tool.id === id ? finishTool(tool, raw) : tool))
         }
   )
 }

@@ -30,6 +30,20 @@ import { COMMAND_OUTPUT_BYTES, COMMAND_PAGE_BYTES, COMMAND_STDIN_MAX_BYTES, clam
 const PTY_KILL_GRACE_MS = 1_200
 const DEFAULT_WIN_APPCONTAINER_FG_TIMEOUT_MS = 10 * 60 * 1000
 const DEFAULT_WIN_APPCONTAINER_CPU_SPIN_SILENT_MS = 60_000
+const DEFAULT_FOREGROUND_TEST_TIMEOUT_MS = 10 * 60 * 1000
+const FOREGROUND_DESCENDANT_IDLE_MS = 60_000
+
+// Match entry points, not arbitrary shell text or paths containing “test”.
+function isForegroundTest(input: CommandJobLaunch): boolean {
+  if (input.background || input.interactive || input.pty) return false
+  const name = path.basename(input.command).toLowerCase().replace(/\.(cmd|exe|bat)$/, '')
+  const [first, second] = input.args
+  if (name === 'vitest' || name === 'jest') return true
+  if (name === 'npx') return first === 'vitest' || first === 'jest'
+  if (name === 'node') return /(?:^|[\\/])(?:vitest\.mjs|jest\.js)$/.test(first ?? '')
+  if (!['npm', 'pnpm', 'yarn', 'bun'].includes(name)) return false
+  return first === 'test' || (first === 'run' && second === 'test') || (name === 'npm' && first === 't')
+}
 
 function resolveWinAppContainerDefaultTimeoutMs(): number | undefined {
   const raw = process.env.AETHER_WIN_APPCONTAINER_DEFAULT_TIMEOUT_MS?.trim()
@@ -133,6 +147,7 @@ interface LiveJob extends StoredJob {
   stopError?: Error
   closed: boolean
   timer?: ReturnType<typeof setTimeout>
+  descendantTimer?: ReturnType<typeof setTimeout>
   flushTimer?: ReturnType<typeof setTimeout>
   cleanupSignal: () => void
   writes: Promise<void>
@@ -166,6 +181,7 @@ export interface CommandJobManagerOptions {
   isolatedOutputRoot?: string
   /** Optional override for Windows command supervisor binary resolution/integrity checks (primarily for tests). */
   windowsSupervisor?: WindowsSupervisorResolveOptions
+  foregroundDescendantIdleMs?: number
   windowsSandbox?: WindowsSandboxResolveOptions
 }
 
@@ -592,6 +608,25 @@ export class CommandJobManager {
     return live.flushing
   }
 
+  // A GUI probe can leave a detached helper in the Windows Job long after its
+  // launcher exits. Never infer completion from silence or stop a live launcher.
+  private watchRemainingDescendants(live: LiveJob): void {
+    if (live.descendantTimer || live.closed || live.termination) return
+    const exitedAt = Date.now()
+    const idleMs = this.options.foregroundDescendantIdleMs ?? FOREGROUND_DESCENDANT_IDLE_MS
+    const check = () => {
+      if (live.closed || live.termination) return
+      const remaining = idleMs - (Date.now() - Math.max(exitedAt, live.lastOutputAt))
+      if (remaining <= 0) {
+        void this.stop(live, 'timed_out', `Foreground launcher exited but descendants remained silent for ${idleMs}ms. Use an explicit timeoutMs for long tasks or background=true for services.`).catch(() => undefined)
+        return
+      }
+      live.descendantTimer = setTimeout(check, remaining)
+      live.descendantTimer.unref()
+    }
+    check()
+  }
+
   /** Node timers are 32-bit. Slice very long explicit deadlines so they never overflow. */
   private armTimeout(live: LiveJob, timeoutMs: number, message = `Command timed out after ${timeoutMs}ms`): void {
     const deadline = Date.now() + timeoutMs
@@ -722,18 +757,21 @@ export class CommandJobManager {
         throw workspaceConflict(error instanceof Error ? error.message : undefined)
       }
       const windows = process.platform === 'win32'
+      // Vitest can watch even with stdin closed. Only change this job's cloned environment.
+      const foregroundTest = isForegroundTest(input)
+      if (foregroundTest && input.env.CI === undefined) input.env.CI = 'true'
       const plan = createCommandLaunchPlan(input.command, input.args, input.cwd, input.env)
       const attachLifecycle = () => {
         const isWinAppContainerFg = !input.background
           && job.sandbox?.enforced === true
           && job.sandbox.mechanism === 'windows-appcontainer'
-        const effectiveTimeoutMs = input.timeoutMs !== undefined
-          ? input.timeoutMs
-          : (isWinAppContainerFg ? resolveWinAppContainerDefaultTimeoutMs() : undefined)
+        const effectiveTimeoutMs = input.timeoutMs ?? (isWinAppContainerFg ? resolveWinAppContainerDefaultTimeoutMs()
+          : foregroundTest ? DEFAULT_FOREGROUND_TEST_TIMEOUT_MS : undefined)
         if (effectiveTimeoutMs !== undefined) {
           const timeoutMessage = input.timeoutMs !== undefined
             ? `Command timed out after ${effectiveTimeoutMs}ms`
-            : `Command timed out after default Windows AppContainer foreground limit (${effectiveTimeoutMs}ms)`
+            : isWinAppContainerFg ? `Command timed out after default Windows AppContainer foreground limit (${effectiveTimeoutMs}ms)`
+              : `Foreground test timed out after ${effectiveTimeoutMs}ms. Use background=true for watch mode or specify a longer timeoutMs.`
           this.armTimeout(live, effectiveTimeoutMs, timeoutMessage)
         }
         const abort = () => {
@@ -1063,6 +1101,8 @@ export class CommandJobManager {
           cwd: input.cwd,
           env: input.env,
           interactive,
+          onLeaderExit: !input.background && !interactive && input.timeoutMs === undefined
+            ? () => this.watchRemainingDescendants(live) : undefined,
         })
         live.supervisor = supervised
         child = supervised.child
@@ -1125,6 +1165,7 @@ export class CommandJobManager {
 
   private async finish(live: LiveJob, code: number | null, signal: string | null, error?: Error): Promise<void> {
     if (live.timer) clearTimeout(live.timer)
+    if (live.descendantTimer) clearTimeout(live.descendantTimer)
     live.cleanupSignal()
     await live.termination
     // The child has emitted `close`; do not keep its stdio handles alive while

@@ -3,7 +3,6 @@
  * The test owns its profile, server port and build output; no user's app is touched. */
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { createServer, type ServerResponse } from 'node:http'
-import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import type { RootRun } from '../src/shared/root-run'
@@ -12,12 +11,14 @@ import type { ChatSsePayload } from '../src/shared/ipc'
 import type { EngineHistoryRow } from '../src/renderer/src/core/engine/chat-history'
 
 const root = resolve(__dirname, '..'), token = 'builtin-agent-team-fixture', modelId = 'team-fixture-model'
-const errors: string[] = [], chats: Record<string, unknown>[] = [], messages: Record<string, unknown>[] = []
+const errors: string[] = [], chats: Record<string, unknown>[] = []
+const steers: Array<{ sessionId: string; expectedRunId: string; clientMessageId: string; message: string }> = []
+let steerRejection: 'RUN_MISMATCH' | 'NO_ACTIVE_RUN' | 'CONFLICT' | undefined
 const runs: SubagentRunView[] = [], history: EngineHistoryRow[] = []
 const childArchives = new Map<string, EngineHistoryRow[]>()
 const archiveReads: Array<{ sessionId: string; page: number }> = []
 const admissions = new Map<string, { admission: Record<string, unknown>; run: RootRun }>()
-let current: RootRun | undefined, projection: ChatSsePayload[] = [], sealed = false
+let current: RootRun | undefined, projection: ChatSsePayload[] = []
 let activeStream: ServerResponse | undefined
 let holdNextArchive = false, heldArchive: { response: ServerResponse; body: string } | undefined
 let app: ElectronApplication, page: Page, fixture: string
@@ -98,7 +99,7 @@ const server = createServer((request, response) => { void (async () => {
       metadata: { rootRunId: current.runId, turnId: current.turnId } }
     const finalResult = { schemaVersion: 1 as const, sessionId: id, turnId: current.turnId, runId: current.runId, assistantMessageId: current.assistantMessageId,
       text: n === 1 ? '<think>ROOT_REASONING_ONLY</think>已完成首个组件，另一个组件需要补充信息。' : '已复用原代理上下文，正在继续。', publishedAt: now,
-      items: n === 1 ? [{ id: 'report', assetId: 'adopted-report', name: '组件说明.md', path: '组件说明.md', mimeType: 'text/markdown', size: 20, sha256: 'a'.repeat(64), kind: 'file' as const,
+      items: n === 1 ? [{ id: 'report', assetId: 'adopted-report', name: '组件说明.pdf', path: '组件说明.pdf', mimeType: 'application/pdf', size: 20, sha256: 'a'.repeat(64), kind: 'file' as const,
         producerChildSessionId: added[0].childSessionId, producerRunId: added[0].runId, producerArtifactId: 'child-artifact' }] : [] }
     history.push(user, { id: current.assistantMessageId, role: 'assistant', content: finalResult.text, createdAt: now, conversationId: current.turnId,
       metadata: { rootRunId: current.runId, turnId: current.turnId, ...(n === 1 ? { finalResult } : {}) } })
@@ -121,19 +122,27 @@ const server = createServer((request, response) => { void (async () => {
     response.end(envelope(childMatch[2] === 'tools' ? { schemaVersion: 2, runId: run.runId, asOfSeq: run.lastSeq, totalCount: 0, items: [], hasMore: false }
       : childMatch[2] === 'events' ? { schemaVersion: 2, runId: run.runId, events: [], nextSeq: run.lastSeq, hasMore: false, checkpointRequired: false } : run)); return
   }
-  if (path === '/api/v1/collaboration/capabilities') { response.end(envelope({ protocolVersion: 1, userControllerMutation: true, rootUserControllerMutation: true })); return }
-  if (path.endsWith('/controller-context') && current) {
-    const latest = runs.at(-1)!, recipient = { participantId: `child:${latest.childSessionId}`, kind: 'child', sessionId: latest.childSessionId,
-      invocationRunId: latest.runId, admittedSeq: 1, admittedAt: latest.createdAt }
-    response.end(envelope(sealed ? { outcome: 'closed' } : { outcome: 'ready', scope: { rootRunId: current.runId, rootAttemptId: `attempt-${current.runId}`, rootSessionId: current.sessionId },
-      recipient, participants: { entries: [recipient], revision: 1, hasMore: false } })); return
-  }
-  if (path.endsWith('/messages') && request.method === 'POST' && current) {
-    messages.push(input)
-    response.end(envelope({ outcome: 'accepted', receipt: { messageId: 'supplement', rootRunId: current.runId, rootAttemptId: `attempt-${current.runId}`,
-      senderParticipantId: 'user', senderInvocationRunId: current.runId, recipientParticipantId: input.recipientParticipantId, requestKey: input.requestKey,
-      payloadHash: createHash('sha256').update(String(input.message)).digest('hex'), payloadBytes: Buffer.byteLength(String(input.message)),
-      acceptedSeq: 1, acceptedAt: Date.now(), state: 'queued', delivery: { state: 'pending' } } })); return
+  const steerMatch = path.match(/^\/api\/v1\/sessions\/([^/]+)\/steer$/)
+  if (steerMatch && request.method === 'POST') {
+    const target = decodeURIComponent(steerMatch[1])
+    const { expectedRunId, clientMessageId, message } = input
+    if (typeof expectedRunId !== 'string' || typeof clientMessageId !== 'string' || !clientMessageId.trim() || typeof message !== 'string') {
+      throw new Error(`Invalid steer: ${raw}`)
+    }
+    steers.push({ sessionId: target, expectedRunId, clientMessageId, message })
+    const active = current?.sessionId === target && current.status === 'running' ? current
+      : runs.find(run => run.childSessionId === target && run.status === 'running')
+    if (steerRejection === 'CONFLICT') {
+      response.writeHead(409).end(JSON.stringify({ code: 409, message: 'Conflict', data: null })); return
+    }
+    if (!active || steerRejection === 'NO_ACTIVE_RUN') {
+      response.writeHead(404).end(JSON.stringify({ code: 404, message: 'NO_ACTIVE_RUN', data: { code: 'NO_ACTIVE_RUN' } })); return
+    }
+    if (steerRejection === 'RUN_MISMATCH' || expectedRunId !== active.runId) {
+      const activeRunId = steerRejection === 'RUN_MISMATCH' ? 'replacement-run' : active.runId
+      response.writeHead(409).end(JSON.stringify({ code: 409, message: 'RUN_MISMATCH', data: { code: 'RUN_MISMATCH', activeRunId } })); return
+    }
+    response.end(envelope({ queued: true, runId: active.runId, clientMessageId: clientMessageId.trim() })); return
   }
   if (path === '/api/v1/conversation/display') {
     const users = history.filter(row => row.role === 'user')
@@ -170,11 +179,12 @@ const server = createServer((request, response) => { void (async () => {
   response.end(envelope(data))
 })().catch(error => { errors.push(String(error)); if (!response.headersSent) response.writeHead(500); response.end(String(error)) }) })
 
-function childUpdate(text?: string, phase?: 'running' | 'succeeded'): void {
+function childUpdate(text?: string, phase?: 'running' | 'succeeded', clientMessageId?: string): void {
   if (!activeStream || !current) throw new Error('No active stream')
   const child = runs.at(-1)!, now = Date.now()
-  if (text) childArchives.get(child.childSessionId)!.push({ id: `child-event-${now}-${child.lastSeq}`, role: 'user', content: text,
-    isSidechain: true, createdAt: now, conversationId: current.turnId, metadata: { rootRunId: current.runId, turnId: current.turnId, subagentRunId: child.runId } })
+  if (text) childArchives.get(child.childSessionId)!.push({ id: `child-event-${now}-${child.lastSeq}`, role: 'user', content: text, clientMessageId,
+    isSidechain: true, createdAt: now, conversationId: current.turnId, metadata: { rootRunId: current.runId, turnId: current.turnId, subagentRunId: child.runId,
+      ...(clientMessageId ? { clientMessageId, steer: true, steerSource: 'user' } : {}) } })
   if (phase) child.compaction = { phase, startedAt: now - 1000, ...(phase === 'succeeded' ? { finishedAt: now, beforeTokens: 100000, afterTokens: 20000 } : {}) }
   child.lastSeq++; child.updatedAt = now; child.coverage.asOfSeq = child.lastSeq
   const frame: ChatSsePayload = { subagentEvent: { schemaVersion: 2, kind: 'snapshot', runId: child.runId, seq: child.lastSeq, view: child } }
@@ -209,7 +219,7 @@ test.beforeAll(async () => {
   app = await electron.launch({ args: [process.env.AETHER_E2E_APP_ENTRY || join(root, 'out/main/index.js'), `--user-data-dir=${fixture}`], cwd: root, env })
   page = await app.firstWindow(); page.on('pageerror', error => errors.push(error.message))
   await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].setContentSize(1440, 900) })
-  await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 45_000 })
+  await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 45_000 })
 })
 test.afterAll(async () => {
   try { await app?.close() }
@@ -245,7 +255,9 @@ test('builtin instances, resume and live followup keep their exact child identit
     const parentReply = work.locator('[data-message-id="assistant-1"]')
     await expect(parentReply).not.toContainText('ROOT_REASONING_ONLY')
     await expect(parentReply).not.toContainText('<think>')
-    await expect(work.locator('[data-producer-child-session="child-context-1"]')).toBeVisible()
+    const report = work.locator('[data-final-result-item="report"][data-producer-child-session="child-context-1"]')
+    await expect(report).toBeVisible()
+    await expect(report).toHaveAttribute('data-producer-run', 'child-run-1')
     const workspace = work.getByRole('region', { name: '任务工作区', exact: true })
     const tab = workspace.getByRole('tab', { name: '子代理', exact: true })
     if (await tab.isVisible()) await tab.click()
@@ -310,6 +322,9 @@ test('builtin instances, resume and live followup keep their exact child identit
     await expect(panel.getByRole('button', { name: '完整对话', exact: true })).toHaveCount(0)
     await expect(transcript.getByRole('button', { name: '展开过程', exact: true })).toHaveAttribute('aria-expanded', 'false')
     await transcript.getByRole('button', { name: '展开过程', exact: true }).click()
+    const stages = transcript.getByRole('button', { name: /^展开阶段过程，/ })
+    await expect(stages.first()).toBeVisible()
+    for (let remaining = await stages.count(); remaining > 0; remaining--) await stages.first().click()
     await expect(transcript).toContainText('调用记录未载入')
     await expect(transcript.locator('[data-work-tool-id="archive-output:child-run-1-orphan"]')).toBeVisible()
     await expect(transcript.locator('[data-work-tool-id^="archive-output:"]')).toHaveCount(1)
@@ -340,22 +355,35 @@ test('builtin instances, resume and live followup keep their exact child identit
     expect(current?.status).toBe('running')
     expect(activeStream?.writableEnded).toBe(false)
     await expect(work.locator('.work-task-heading__actions .work-status')).toHaveCount(0)
-    await expect(panel.getByRole('textbox', { name: '补充要求给 执行代理 1', exact: true })).toBeVisible()
-    await panel.getByRole('textbox', { name: '补充要求给 执行代理 1', exact: true }).fill('？！')
-    await panel.getByRole('button', { name: '发送补充要求', exact: true }).click()
+    const steerInput = panel.getByRole('textbox', { name: '补充要求给 执行代理 1', exact: true })
+    const sendSteer = panel.getByRole('button', { name: '发送补充要求', exact: true })
+    const queued = panel.getByText('排队中，将在本步后加入', { exact: true })
+    const target = { sessionId: 'child-context-1', expectedRunId: 'child-run-3', clientMessageId: expect.stringMatching(/\S/) }
+    await expect(steerInput).toBeVisible()
+    await steerInput.fill('？！')
+    await sendSteer.click()
     await expect(panel.getByRole('alert')).toContainText('不能只发送标点或表情')
-    expect(messages).toHaveLength(0)
-    await panel.getByRole('textbox', { name: '补充要求给 执行代理 1', exact: true }).fill('运行中追加：保持原接口兼容')
-    await panel.getByRole('button', { name: '发送补充要求', exact: true }).click()
-    await expect.poll(() => messages.length).toBe(1)
-    expect(messages[0]).toMatchObject({ recipientParticipantId: 'child:child-context-1', recipientInvocationRunId: 'child-run-3', message: '运行中追加：保持原接口兼容' })
-    await expect(panel).toContainText('补充要求已排队')
+    expect(steers).toHaveLength(0)
+    const supplement = '运行中追加：保持原接口兼容'
+    await steerInput.fill(supplement)
+    await sendSteer.click()
+    await expect.poll(() => steers.length).toBe(1)
+    expect(steers[0]).toMatchObject({ ...target, message: supplement })
+    await expect(steerInput).toHaveValue('')
+    await expect(queued).toBeVisible()
     await expect(panel).not.toContainText('已执行完成')
-    childUpdate('运行中追加：保持原接口兼容', 'running')
+    // Only the corresponding archived input acknowledges an accepted steer.
+    childUpdate('另一条已归档的补充', 'running', 'unrelated-input')
     await expect(panel.locator('.work-subagents__compaction')).toHaveText('正在自动压缩上下文…')
-    await expect(transcript.getByRole('article', { name: '用户消息', exact: true }).last()).toContainText('运行中追加：保持原接口兼容')
+    const userRows = transcript.getByRole('article', { name: '用户消息', exact: true })
+    await expect(userRows.last()).toContainText('另一条已归档的补充')
+    await expect(queued).toBeVisible()
+    childUpdate(steers[0].message, undefined, steers[0].clientMessageId)
+    await expect(userRows.last()).toContainText(supplement)
+    await expect(userRows.filter({ hasText: supplement })).toHaveCount(1)
+    await expect(queued).toHaveCount(0)
     childUpdate(undefined, 'succeeded')
-    await expect(panel.locator('.work-subagents__compaction')).toHaveText('上下文已自动压缩')
+    await expect(panel.locator('.work-subagents__compaction')).toHaveCount(0)
     // A second revision received during an in-flight archive read must be read
     // afterwards, even when it is the last event in the stream.
     holdNextArchive = true
@@ -371,21 +399,52 @@ test('builtin instances, resume and live followup keep their exact child identit
     childUpdate('阅读旧消息时到达的最新补充')
     await expect(transcript.getByRole('button', { name: '查看最新消息', exact: true })).toBeVisible()
     await expect.poll(() => scroll.evaluate(node => node.scrollTop)).toBe(0)
-    await expect(transcript.getByRole('article', { name: '用户消息', exact: true }).last()).not.toContainText('阅读旧消息时到达的最新补充')
+    // Short transcripts keep off-screen rows mounted; reading position, not DOM presence, is the contract.
+    const latest = userRows.filter({ hasText: '阅读旧消息时到达的最新补充' })
+    await expect(latest).not.toBeInViewport()
     await transcript.getByRole('button', { name: '查看最新消息', exact: true }).click()
-    await expect(transcript.getByRole('article', { name: '用户消息', exact: true }).last()).toContainText('阅读旧消息时到达的最新补充')
+    await expect(latest).toBeInViewport()
     await panel.getByRole('button', { name: '返回子代理列表', exact: true }).click()
     await expect(panel.locator('.work-subagents__row')).toHaveCount(2)
     await panel.getByRole('button', { name: '查看 执行代理 1 子代理详情', exact: true }).click()
-    sealed = true
-    await panel.getByRole('textbox', { name: '补充要求给 执行代理 1', exact: true }).fill('收尾时不能丢掉这条要求')
-    await panel.getByRole('button', { name: '发送补充要求', exact: true }).click()
-    await expect(panel).toContainText('补充尚未接纳，原文已保留')
-    await expect(panel.getByRole('textbox', { name: '补充要求给 执行代理 1', exact: true })).toHaveValue('收尾时不能丢掉这条要求')
-    expect(messages).toHaveLength(1)
+    const draft = '收尾时不能丢掉这条要求'
+    await steerInput.fill(draft)
+    for (const [rejection, notice, count] of [
+      ['RUN_MISMATCH', '任务轮次已变化，请确认后重新发送', 2],
+      ['NO_ACTIVE_RUN', '本轮已结束，补充内容已保留', 3]
+    ] as const) {
+      steerRejection = rejection
+      await sendSteer.click()
+      await expect(panel.getByText(notice, { exact: true })).toBeVisible()
+      await expect(steerInput).toHaveValue(draft)
+      await expect(queued).toHaveCount(0)
+      expect(steers).toHaveLength(count)
+      expect(steers[count - 1]).toMatchObject({ ...target, message: draft })
+      expect(chats).toHaveLength(2)
+    }
+    // A generic conflict on the main composer must not start or enqueue another turn.
+    const rootInput = work.getByRole('textbox', { name: '继续对话', exact: true })
+    const rootDraft = '主任务只检查合并结果'
+    steerRejection = 'CONFLICT'
+    await rootInput.fill(rootDraft)
+    await rootInput.press('Enter')
+    await expect(work.locator('.input-composer__followup-hint[role="alert"]')).toHaveText('补充要求未发送，原文已保留')
+    await expect(rootInput).toHaveText(rootDraft)
+    expect(steers[3]).toMatchObject({ sessionId: current!.sessionId, expectedRunId: current!.runId, message: rootDraft })
+    expect(chats).toHaveLength(2)
+    steerRejection = undefined
+    await rootInput.press('Enter')
+    await expect.poll(() => steers.length).toBe(5)
+    expect(steers[4]).toEqual({ ...steers[3], clientMessageId: expect.any(String) })
+    expect(new Set(steers.map(item => item.clientMessageId)).size).toBe(5)
+    await expect(rootInput).toHaveText('')
     await page.screenshot({ path: info.outputPath('team-light.png') })
     finishActive()
     await expect(work.getByRole('region', { name: '协作对话', exact: true })).toContainText('本轮工作已完成。')
+    await expect(childInput).toHaveValue(draft)
+    await expect(transcript).not.toContainText(draft)
+    expect(steers).toHaveLength(5)
+    expect(chats).toHaveLength(2)
     await panel.getByRole('button', { name: '返回子代理列表', exact: true }).click()
     await panel.getByRole('button', { name: '查看 执行代理 2 子代理详情', exact: true }).click()
     await expect(panel.getByRole('region', { name: '执行代理 2 的对话', exact: true })).toContainText('需要适配 macOS 还是 Windows？')
@@ -397,17 +456,13 @@ test('builtin instances, resume and live followup keep their exact child identit
     expect(chats[2].toolResponse).toBeUndefined()
     finishActive()
     await expect(panel.getByRole('textbox', { name: '继续交给 执行代理 2', exact: true })).toBeVisible()
-    await page.locator('.menu-bar').getByRole('button', { name: '设置', exact: true }).click()
-    const settings = page.getByRole('dialog', { name: '设置', exact: true })
-    await settings.locator('.app-settings__nav-item', { hasText: '外观' }).click()
-    await settings.getByRole('radio', { name: '深色', exact: true }).click()
+    await page.getByRole('button', { name: '切换到深色主题', exact: true }).click()
     await expect(page.locator('html')).toHaveAttribute('data-appearance', 'dark')
-    await settings.getByRole('button', { name: '关闭', exact: true }).click()
-    await expect(page.locator('.modal[aria-label="设置"]')).toHaveCount(0)
     // Revisit the child carrying the verified compaction state in dark mode.
     await panel.getByRole('button', { name: '返回子代理列表', exact: true }).click()
     await panel.getByRole('button', { name: '查看 执行代理 1 子代理详情', exact: true }).click()
-    await expect(panel.locator('.work-subagents__compaction')).toHaveText('上下文已自动压缩')
+    await expect(transcript).toContainText('正在读取时的补充二')
+    await expect(panel.locator('.work-subagents__compaction')).toHaveCount(0)
     await expect(panel.locator('[data-live-run-id]')).toHaveCount(0)
     await page.screenshot({ path: info.outputPath('team-dark.png') })
     // Restore an immutable published child reference, then read its independent
@@ -433,7 +488,7 @@ test('builtin instances, resume and live followup keep their exact child identit
     history.splice(originalFinal, 0, publishedCall, publishedReceipt)
     const savedProjection = JSON.stringify(projection)
     await page.reload()
-    await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
+    await expect(page.locator('.status-bar')).toContainText('引擎就绪')
     await expect(work).toBeVisible()
     const restoredWorkspace = work.getByRole('region', { name: '任务工作区', exact: true })
     const restoredTab = restoredWorkspace.getByRole('tab', { name: '子代理', exact: true })
@@ -452,10 +507,12 @@ test('builtin instances, resume and live followup keep their exact child identit
     expect(runs.at(-1)?.childSessionId).toBe(publishedRun.childSessionId)
     finishActive()
     await expect(panel.getByRole('region', { name: '执行代理 2 的对话', exact: true })).toContainText('沿用重启后上下文继续优化')
+    expect(steers).toHaveLength(5)
+    expect(chats).toHaveLength(4)
     expect(errors).toEqual([])
     await expect(panel.getByRole('alert')).toHaveCount(0)
   } finally {
     await page.screenshot({ path: info.outputPath('last-state.png') }).catch(() => {})
-    writeFileSync(info.outputPath('http-evidence.json'), JSON.stringify({ chats, messages, archiveReads, errors }, null, 2))
+    writeFileSync(info.outputPath('http-evidence.json'), JSON.stringify({ chats, steers, archiveReads, errors }, null, 2))
   }
 })

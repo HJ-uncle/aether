@@ -64,7 +64,7 @@ test('真实引擎完成插件编辑、子进程测试、版本固定、导入�
     page = await app.firstWindow(); page.on('pageerror', error => rendererErrors.push(error.message))
     await app.evaluate(({ BrowserWindow },directory) => BrowserWindow.getAllWindows()[0].webContents.session.on('will-download',(_event,item) => item.setSavePath(`${directory}/${item.getFilename()}`)),fixture)
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1320,900))
-    await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 45_000 })
+    await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 45_000 })
     await page.evaluate(key => {
       localStorage.setItem(key, JSON.stringify({ tasks: [], activeTaskId: null, homeDraft: '', homeResources: { skills: [], mcpServers: [], knowledgeBases: [], toolkits: [] } }))
       localStorage.setItem('aether.work.view.v1',JSON.stringify({ page: 'plugins', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 56 }))
@@ -143,7 +143,7 @@ test('真实引擎完成插件编辑、子进程测试、版本固定、导入�
     await manager().getByRole('button',{ name: '编辑插件 真实问候助手', exact: true }).click()
     await manager().getByRole('button',{ name: '发布并启用', exact: true }).click()
     await expect.poll(async () => (await api<{ plugin: PluginRecord }>('/plugins/real-greeting')).plugin.publishedRevision).toBe(2)
-    await page.getByRole('navigation').getByRole('button',{ name: '工作台', exact: true }).click()
+    await page.locator('.work-sidebar').getByRole('button', { name: '新任务', exact: true }).click()
     await input.focus(); await page.keyboard.press('Control+End'); await page.keyboard.insertText(' @真实问候')
     await page.locator('.mention-ref-picker:visible [data-toolkit-id="plugin-real-greeting--r2"]').click()
     await expect(input.locator('.mention-chip--toolkit')).toHaveCount(2)
@@ -198,7 +198,7 @@ test('真实引擎完成插件编辑、子进程测试、版本固定、导入�
 
     // Mutate through the real engine from outside the renderer. The management page
     // is unmounted, so only the catalogue stream can update these contribution slots.
-    await page.getByRole('navigation').getByRole('button', { name: '工作台', exact: true }).click()
+    await page.locator('.work-sidebar').getByRole('button', { name: '新任务', exact: true }).click()
     await expect(manager()).toHaveCount(0)
     await page.evaluate(() => { document.body.dataset.realPluginLifecycle = 'same-document' })
     const disabledTimer = await apiMutation<{ plugin: PluginRecord }>('PATCH', '/plugins/real-desktop-timer', { enabled: false })
@@ -223,7 +223,7 @@ test('真实引擎完成插件编辑、子进程测试、版本固定、导入�
     await expect(timerFrame.locator('#detail')).toHaveText('30 秒倒计时')
     await timerFrame.getByRole('button', { name: '停止', exact: true }).click()
     await expect(timerFrame.locator('#state')).toHaveText('已停止')
-    await page.getByRole('navigation').getByRole('button', { name: '工作台', exact: true }).click()
+    await page.locator('.work-sidebar').getByRole('button', { name: '新任务', exact: true }).click()
     await apiMutation('DELETE', '/plugins/real-desktop-timer', { expectedRevision: 1 })
     await expect(timerNavigation).toHaveCount(0)
     await expect(page.locator('iframe[title="计时器"]')).toHaveCount(0)
@@ -264,7 +264,7 @@ test('真实引擎批量导入混合ZIP与交付总包，勾选决定安装且�
       env: { ...cleanEnv(), AETHER_IDE_REMOTE_INSTANCE_TOKEN: token, AETHER_GLOBAL_DIR: join(owned,'ide-global') } })
     window = await desktop.firstWindow(); window.on('pageerror',error => errors.push(error.message))
     await desktop.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1320,900))
-    await expect(window.locator('.status-bar')).toContainText('引擎：就绪',{ timeout: 45_000 })
+    await expect(window.locator('.status-bar')).toContainText('引擎就绪',{ timeout: 45_000 })
     await window.evaluate(key => {
       localStorage.setItem(key,JSON.stringify({ tasks: [], activeTaskId: null, homeDraft: '', homeResources: { skills: [], mcpServers: [], knowledgeBases: [], toolkits: [] } }))
       localStorage.setItem('aether.work.view.v1',JSON.stringify({ page: 'plugins', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 56 }))

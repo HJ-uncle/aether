@@ -214,6 +214,11 @@ public static class AetherCommandSupervisor {
       // If descendants are still active in the Job (e.g. a launcher that exited
       // while its child holds stdio or runs background work), keep supervising the
       // Job until all members exit, cancel arrives, or the parent engine exits.
+      // Report the original handle's exit, not a PID lookup (PIDs can be reused).
+      // The engine decides whether this foreground job needs a cleanup deadline.
+      if (GetActiveProcesses(hJob) > 0) {
+        SendJsonLine(pipeWriter, "{\"event\":\"leader_exited\"}");
+      }
       IntPtr[] postLeaderWait = new IntPtr[] { hParent, hCancelEvent };
       while (GetActiveProcesses(hJob) > 0) {
         uint secondary = WaitForMultipleObjects(2, postLeaderWait, false, 20);

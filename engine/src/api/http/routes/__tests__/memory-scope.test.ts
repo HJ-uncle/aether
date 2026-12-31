@@ -3,7 +3,7 @@ import { createFixtureDirectory, removeFixtureDirectory } from '../../../../__te
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { memoryRoutes } from '../memory.js'
-import { closeMemoryDb, initMemoryDb } from '../../../../storage/memory/db.js'
+import { closeMemoryDb, getMemoryDb, initMemoryDb } from '../../../../storage/memory/db.js'
 import { MEMORY_SCHEMA } from '../../../../storage/memory/schema.js'
 
 describe('memory HTTP scope isolation', () => {
@@ -106,6 +106,37 @@ describe('memory HTTP scope isolation', () => {
     expect(saved.json().data).toMatchObject({ memoryScope, effectiveScope: memoryScope === 'global' ? 'off' : memoryScope, globalEnabled: false })
     const newSession = await app.inject({ method: 'GET', url: '/memory/settings?sessionId=another-session' })
     expect(newSession.json().data.memoryScope).toBe('off')
+  })
+
+  it('reports an unavailable store on first access and does not silently reinitialize it', async () => {
+    await getMemoryDb().execute("UPDATE memory_graph_meta SET value='future' WHERE key='memory_policy_schema_version'")
+    await closeMemoryDb()
+    const first = await app.inject({ url: '/memory/settings?sessionId=A' })
+    expect(first.statusCode).toBe(503)
+    expect(first.json()).toMatchObject({ code: 50300, message: expect.stringContaining('重启') })
+    expect((await remember({ key: 'owner', value: 'not stored' })).statusCode).toBe(503)
+    expect((await app.inject({ url: '/memory/list' })).statusCode).toBe(503)
+    expect(() => getMemoryDb()).toThrow(/记忆库/)
+  })
+
+  it('refuses legacy data access and maintenance under the server switch without losing records', async () => {
+    const id = (await remember({ key: 'owner', value: 'original' })).json().data.id
+    vi.stubEnv('ENABLE_LONG_TERM_MEMORY', 'false')
+    for (const response of [
+      await remember({ key: 'owner', value: 'not stored' }),
+      await app.inject({ method: 'POST', url: '/memory/nodes', payload: { summary: 'new' } }),
+      await app.inject({ method: 'PUT', url: `/memory/${id}`, payload: { summary: 'edited' } }),
+      await app.inject({ method: 'DELETE', url: `/memory/${id}` }),
+      await app.inject({ method: 'POST', url: '/memory/consolidate', payload: {} }),
+      await app.inject({ url: '/memory/recall/owner' }),
+      await app.inject({ url: '/memory/list' }),
+    ]) {
+      expect(response.statusCode).toBe(409)
+      expect(response.json().data.reason).toBe('MEMORY_DISABLED_BY_SERVER')
+      expect(response.body).not.toContain('original')
+    }
+    vi.stubEnv('ENABLE_LONG_TERM_MEMORY', 'true')
+    expect((await app.inject({ url: '/memory/list' })).json().data).toMatchObject([{ id, summary: 'owner: original' }])
   })
 
   it('honors server-disabled memory without overwriting the selected scope', async () => {

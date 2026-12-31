@@ -99,7 +99,7 @@
 :root .popover__panel:has(.composer-thinking) {
   --motion-enter: var(--motion-hover);
   --motion-offset-y: 0px;
-  box-shadow: var(--shadow-card), var(--material-highlight);
+  box-shadow: none;
 }
 .composer-thinking {
   padding: 12px 16px 11px;
@@ -328,7 +328,7 @@
   border-color: var(--border);
   border-radius: var(--radius-panel);
   background: color-mix(in srgb, var(--bg-surface) 78%, var(--bg-app));
-  box-shadow: var(--material-shadow), var(--material-highlight);
+  box-shadow: none;
 }
 .composer-options__dd-menu {
   display: flex;

@@ -8,6 +8,7 @@ import {
 import { assertSessionFileTarget, captureSessionFileTarget, copyIntoWorkspace, writeFile } from '@renderer/core/workspace/fs-client'
 import { watchTheme } from '@renderer/core/theme/palette'
 import { useApp } from '@renderer/core/app-context'
+import { useT } from '@renderer/core/i18n'
 import { Icon } from '@renderer/ui/icons'
 import { ContextMenu } from '@renderer/ui/ContextMenu'
 import { PromptDialog } from '@renderer/ui/PromptDialog'
@@ -57,6 +58,7 @@ import './terminal-view.css'
  * 后台会话的 shell 与滚动缓冲始终存活。
  */
 export function TerminalView({ active: activeProp, sessionId: sessionIdProp, cwd, onClosePane }: { active?: boolean; sessionId?: string; cwd?: string | null; onClosePane?: () => void } = {}): JSX.Element {
+  const t = useT()
   const { engine, settings, settingsLoaded, ready } = useApp()
   const windowVisible = useWorkbenchVisible()
   const visible = windowVisible && activeProp === true
@@ -116,12 +118,12 @@ export function TerminalView({ active: activeProp, sessionId: sessionIdProp, cwd
     try {
       const source = getEngineSource()
       const scope = scopeRef.current
-      if ((!sessionScoped && !scope.root) || !scope.sessionId || !scope.visible) throw new Error('请先打开工作区和会话')
-      if (session.source !== getEngineStorageKey()) throw new Error('终端所属账号或连接已变化，请使用当前连接的终端')
-      if (sessionScoped && !matchesTerminalScope(session, session.source, scope.sessionId, scope.root)) throw new Error('终端不属于当前项目或任务')
+      if ((!sessionScoped && !scope.root) || !scope.sessionId || !scope.visible) throw new Error(t('terminal.view.requireWorkspaceAndSession'))
+      if (session.source !== getEngineStorageKey()) throw new Error(t('terminal.view.ownerChanged'))
+      if (sessionScoped && !matchesTerminalScope(session, session.source, scope.sessionId, scope.root)) throw new Error(t('terminal.view.wrongScope'))
       const fileName = `terminal-${Date.now()}-${crypto.randomUUID().slice(0, 8)}.txt`
       const currentScope = (): void => {
-        if (getEngineSource() !== source || !scopeRef.current.visible || scopeRef.current.root !== scope.root || scopeRef.current.sessionId !== scope.sessionId) throw new Error('当前工作区或会话已切换，请重新添加')
+        if (getEngineSource() !== source || !scopeRef.current.visible || scopeRef.current.root !== scope.root || scopeRef.current.sessionId !== scope.sessionId) throw new Error(t('terminal.view.scopeChanged'))
       }
       let relativePath: string
       if (sessionScoped) {
@@ -137,16 +139,16 @@ export function TerminalView({ active: activeProp, sessionId: sessionIdProp, cwd
         relativePath = result.relativePath
       }
       currentScope()
-      pushPendingMention({ displayText: `${session.title} 输出`, source: 'terminal', path: relativePath }, { sessionId: scope.sessionId, source })
-      toast.success('终端输出已添加到当前会话')
+      pushPendingMention({ displayText: t('terminal.view.outputMention', { title: session.title }), source: 'terminal', path: relativePath }, { sessionId: scope.sessionId, source })
+      toast.success(t('terminal.view.outputAdded'))
     } catch (error) {
-      toast.error(`添加终端输出失败：${ipcErrorMessage(error)}`)
+      toast.error(t('terminal.view.addOutputFailed', { error: ipcErrorMessage(error) }))
     } finally { setAttaching(false) }
   }
 
   const restart = async (session: TerminalSession): Promise<void> => {
     if (getSessionStatus(session.id) !== 'exited' && !await confirmDialog({
-      title: '重新启动终端', body: `将结束“${session.title}”的原进程并启动新终端，原有输出会清除。`, confirmText: '重新启动', danger: true
+      title: t('terminal.view.restartTitle'), body: t('terminal.view.restartConfirmBody', { title: session.title }), confirmText: t('terminal.view.restartConfirm'), danger: true
     })) return
     await restartSession(session.id)
   }
@@ -206,45 +208,45 @@ export function TerminalView({ active: activeProp, sessionId: sessionIdProp, cwd
   )
 
   return (
-    <div className="terminal-view terminal-view--tabs" aria-label="终端">
+    <div className="terminal-view terminal-view--tabs" aria-label={t('terminal.view.aria')}>
       <div className="terminal-view__main">
         {sessions.map((session) => (
           <SessionSlot key={session.id} session={session} active={visible && session.id === activeId} onMenu={openMenu} />
         ))}
         {sessions.length === 0 && waitingForRemote ? (
           <div className="terminal-view__error" role="status">
-            <p className="terminal-view__error-title">等待远端引擎连接</p>
-            <div className="terminal-view__error-detail">{engine.snapshot.error || scopeState.createFailed ? <ErrorText message={engine.snapshot.error || scopeState.createFailed || ''} fallback="暂时无法连接远端引擎。" /> : '连接成功后即可使用远程终端。'}</div>
+            <p className="terminal-view__error-title">{t('terminal.view.waitingRemoteTitle')}</p>
+            <div className="terminal-view__error-detail">{engine.snapshot.error || scopeState.createFailed ? <ErrorText message={engine.snapshot.error || scopeState.createFailed || ''} fallback={t('terminal.view.remoteUnavailableFallback')} /> : t('terminal.view.remoteUnavailableDesc')}</div>
           </div>
         ) : null}
         {sessions.length === 0 && scopeState.closedAll && !scopeState.createFailed && !waitingForRemote ? (
-          <div className="terminal-view__error"><p>所有终端已关闭</p><button type="button" className="btn" disabled={!canCreate || state.creating} onClick={create}>创建终端</button></div>
+          <div className="terminal-view__error"><p>{t('terminal.view.allClosed')}</p><button type="button" className="btn" disabled={!canCreate || state.creating} onClick={create}>{t('terminal.view.createTerminal')}</button></div>
         ) : null}
         {/* 创建失败时不再静默留白：用户至少要知道"终端没起来，以及为什么"，
             并有一个显式的重试入口（自动重试会陷入无限循环，见上方 effect）。 */}
         {sessions.length === 0 && scopeState.createFailed && !waitingForRemote ? (
           <div className="terminal-view__error" role="alert">
-            <p className="terminal-view__error-title">终端启动失败</p>
-            <div className="terminal-view__error-detail"><ErrorText message={scopeState.createFailed} fallback="请检查终端配置后重试。" /></div>
+            <p className="terminal-view__error-title">{t('terminal.view.startFailedTitle')}</p>
+            <div className="terminal-view__error-detail"><ErrorText message={scopeState.createFailed} fallback={t('terminal.view.startFailedFallback')} /></div>
             <button
               type="button"
               className="terminal-view__error-retry"
               disabled={!canCreate || state.creating}
               onClick={create}
             >
-              重试
+              {t('terminal.view.retry')}
             </button>
           </div>
         ) : null}
       </div>
 
-      <aside className="terminal-view__side" aria-label="终端列表">
+      <aside className="terminal-view__side" aria-label={t('terminal.view.listAria')}>
         <div className="terminal-view__side-actions">
           <button
             type="button"
             className="terminal-view__side-btn"
-            title="清屏"
-            aria-label="清屏"
+            title={t('terminal.view.clear')}
+            aria-label={t('terminal.view.clear')}
             disabled={!activeId}
             onClick={() => { if (activeId) clearSession(activeId) }}
           >
@@ -253,15 +255,15 @@ export function TerminalView({ active: activeProp, sessionId: sessionIdProp, cwd
           <button
             type="button"
             className="terminal-view__side-btn"
-            title="新建终端"
-            aria-label="新建终端"
+            title={t('terminal.view.newTerminal')}
+            aria-label={t('terminal.view.newTerminal')}
             disabled={!canCreate || state.creating}
             onClick={create}
           >
             <Icon name="plus" size={16} />
           </button>
         </div>
-        <div className="terminal-view__list" data-scroll-axis="x" role="tablist" aria-label="终端标签">
+        <div className="terminal-view__list" data-scroll-axis="x" role="tablist" aria-label={t('terminal.view.tabsAria')}>
           {sessions.map((session) => (
             <Item key={session.id} session={session} active={session.id === activeId} onMenu={openMenu} onClose={closeOne} />
           ))}
@@ -269,29 +271,29 @@ export function TerminalView({ active: activeProp, sessionId: sessionIdProp, cwd
       </aside>
       {visible && menu && menuSession ? (
         <ContextMenu key={menu.seq} x={menu.x} y={menu.y} anchor={menu.anchor} closeOnAnchorPointerDown onClose={() => setMenu(current => current?.seq === menu.seq ? null : current)} items={[
-          { id: 'new', label: '新建终端', disabled: !canCreate || state.creating, onSelect: () => { setMenu(null); create() } },
-          { id: 'rename', label: '重命名', onSelect: () => { setMenu(null); setRenaming(menuSession.id) } },
-          { id: 'copy', label: '复制', separatorBefore: true, hint: navigator.platform.toLowerCase().includes('mac') ? 'Cmd+C' : 'Ctrl+C', disabled: !menu.selection, onSelect: () => { setMenu(null); void copyTerminalSelection(menu.selection) } },
-          { id: 'copy-all', label: '复制全部输出', onSelect: () => { setMenu(null); void copyTerminalSelection(readTerminalOutput(menuSession.term.buffer.active)) } },
-          { id: 'paste', label: '粘贴', hint: navigator.platform.toLowerCase().includes('mac') ? 'Cmd+V' : 'Ctrl+V', disabled: isSessionDead(menuSession.id), onSelect: () => { setMenu(null); setActiveSession(menuSession.id); void pasteTerminalClipboard(menuSession.id) } },
-          { id: 'select-all', label: '全选', onSelect: () => { setMenu(null); setActiveSession(menuSession.id); menuSession.term.selectAll() } },
-          { id: 'add-to-chat', label: '添加到当前会话', separatorBefore: true, hint: menu.selection ? '选中内容' : '保留的全部输出', disabled: attaching || !menuText.trim() || (!sessionScoped && !root) || !sessionId || menuSession.source !== source || (sessionScoped && !matchesTerminalScope(menuSession, source, sessionId, root)), onSelect: () => {
+          { id: 'new', label: t('terminal.view.newTerminal'), disabled: !canCreate || state.creating, onSelect: () => { setMenu(null); create() } },
+          { id: 'rename', label: t('terminal.view.rename'), onSelect: () => { setMenu(null); setRenaming(menuSession.id) } },
+          { id: 'copy', label: t('terminal.view.copy'), separatorBefore: true, hint: navigator.platform.toLowerCase().includes('mac') ? 'Cmd+C' : 'Ctrl+C', disabled: !menu.selection, onSelect: () => { setMenu(null); void copyTerminalSelection(menu.selection) } },
+          { id: 'copy-all', label: t('terminal.view.copyAll'), onSelect: () => { setMenu(null); void copyTerminalSelection(readTerminalOutput(menuSession.term.buffer.active)) } },
+          { id: 'paste', label: t('terminal.view.paste'), hint: navigator.platform.toLowerCase().includes('mac') ? 'Cmd+V' : 'Ctrl+V', disabled: isSessionDead(menuSession.id), onSelect: () => { setMenu(null); setActiveSession(menuSession.id); void pasteTerminalClipboard(menuSession.id) } },
+          { id: 'select-all', label: t('terminal.view.selectAll'), onSelect: () => { setMenu(null); setActiveSession(menuSession.id); menuSession.term.selectAll() } },
+          { id: 'add-to-chat', label: t('terminal.view.addToChat'), separatorBefore: true, hint: t(menu.selection ? 'terminal.view.hintSelection' : 'terminal.view.hintAllOutput'), disabled: attaching || !menuText.trim() || (!sessionScoped && !root) || !sessionId || menuSession.source !== source || (sessionScoped && !matchesTerminalScope(menuSession, source, sessionId, root)), onSelect: () => {
             setMenu(null)
             const text = menuText
-            if (!text.trim()) toast.info('终端还没有可添加的输出')
+            if (!text.trim()) toast.info(t('terminal.view.noOutputToAdd'))
             else void addToChat(menuSession, text)
           } },
-          { id: 'clear', label: '清屏', separatorBefore: true, onSelect: () => { setMenu(null); clearSession(menuSession.id) } },
+          { id: 'clear', label: t('terminal.view.clear'), separatorBefore: true, onSelect: () => { setMenu(null); clearSession(menuSession.id) } },
           ...(getSessionStatus(menuSession.id) === 'disconnected' || getSessionStatus(menuSession.id) === 'reconnecting' ? [
-            { id: 'reconnect', label: getSessionStatus(menuSession.id) === 'reconnecting' ? '正在恢复连接…' : '恢复终端连接', disabled: !canCreate || getSessionStatus(menuSession.id) === 'reconnecting', onSelect: () => { setMenu(null); void reconnectSession(menuSession.id) } }
+            { id: 'reconnect', label: t(getSessionStatus(menuSession.id) === 'reconnecting' ? 'terminal.view.reconnecting' : 'terminal.view.reconnect'), disabled: !canCreate || getSessionStatus(menuSession.id) === 'reconnecting', onSelect: () => { setMenu(null); void reconnectSession(menuSession.id) } }
           ] : []),
-          { id: 'restart', label: '重新启动终端', disabled: !canCreate || state.creating || getSessionStatus(menuSession.id) === 'reconnecting', onSelect: () => { setMenu(null); void restart(menuSession) } },
-          { id: 'close', label: '关闭终端', separatorBefore: true, onSelect: () => { setMenu(null); closeOne(menuSession.id) } },
-          { id: 'close-others', label: '关闭其他终端', disabled: sessions.length < 2, onSelect: () => { setMenu(null); closeOtherSessions(menuSession.id, sessions.map(session => session.id)) } },
-          { id: 'close-all', label: '关闭全部终端', onSelect: () => { setMenu(null); closeAll() } }
+          { id: 'restart', label: t('terminal.view.restartTitle'), disabled: !canCreate || state.creating || getSessionStatus(menuSession.id) === 'reconnecting', onSelect: () => { setMenu(null); void restart(menuSession) } },
+          { id: 'close', label: t('terminal.view.closeTerminal'), separatorBefore: true, onSelect: () => { setMenu(null); closeOne(menuSession.id) } },
+          { id: 'close-others', label: t('terminal.view.closeOthers'), disabled: sessions.length < 2, onSelect: () => { setMenu(null); closeOtherSessions(menuSession.id, sessions.map(session => session.id)) } },
+          { id: 'close-all', label: t('terminal.view.closeAll'), onSelect: () => { setMenu(null); closeAll() } }
         ]} />
       ) : null}
-      {visible && renameTarget ? <PromptDialog title="重命名终端" label="终端名称" initialValue={renameTarget.title} onConfirm={value => renameSession(renameTarget.id, value)} onClose={() => setRenaming(null)} /> : null}
+      {visible && renameTarget ? <PromptDialog title={t('terminal.view.renameTitle')} label={t('terminal.view.renameLabel')} initialValue={renameTarget.title} onConfirm={value => renameSession(renameTarget.id, value)} onClose={() => setRenaming(null)} /> : null}
     </div>
   )
 }
@@ -300,15 +302,21 @@ export function TerminalView({ active: activeProp, sessionId: sessionIdProp, cwd
 type TerminalMenuHandler = (session: TerminalSession, event: MouseEvent<HTMLElement> | KeyboardEvent<HTMLElement>) => void
 
 function Item({ session, active, onMenu, onClose }: { session: TerminalSession; active: boolean; onMenu: TerminalMenuHandler; onClose: (id: string) => void }): JSX.Element {
+  const t = useT()
   const dead = isSessionDead(session.id)
-  const suffix = { running: '', disconnected: '（已断开）', exited: '（已退出）', reconnecting: '（正在恢复）' }[getSessionStatus(session.id)]
+  const suffix = {
+    running: '',
+    disconnected: t('terminal.view.statusDisconnected'),
+    exited: t('terminal.view.statusExited'),
+    reconnecting: t('terminal.view.statusReconnecting')
+  }[getSessionStatus(session.id)]
   return (
     <div
       role="tab"
       aria-selected={active}
       tabIndex={0}
       aria-haspopup="menu"
-      title={`${session.title}${suffix} · 右键查看更多操作`}
+      title={t('terminal.view.itemTitle', { title: session.title, suffix })}
       className={`terminal-view__item${active ? ' is-active' : ''}${dead ? ' is-dead' : ''}`}
       onClick={() => setActiveSession(session.id)}
       onContextMenu={event => onMenu(session, event)}
@@ -325,7 +333,7 @@ function Item({ session, active, onMenu, onClose }: { session: TerminalSession; 
       <button
         type="button"
         className="terminal-view__item-close"
-        aria-label={`关闭 ${session.title}`}
+        aria-label={t('terminal.view.closeAria', { title: session.title })}
         onClick={(event) => {
           event.stopPropagation()
           onClose(session.id)

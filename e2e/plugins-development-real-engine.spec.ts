@@ -59,7 +59,7 @@ test('真实开发模式源码运行、页面刷新、权限保留与撤销及�
     app = await electron.launch({ args: [join(root, 'out/main/index.js'), `--user-data-dir=${profile}`], cwd: root, env: { ...cleanEnv(), AETHER_IDE_REMOTE_INSTANCE_TOKEN: token, AETHER_IDE_REMOTE_AUTH_URL: origin, AETHER_IDE_REMOTE_BEARER_TOKEN: accessToken, AETHER_GLOBAL_DIR: join(fixture, 'ide-global') } })
     const page = await app.firstWindow(); page.on('pageerror', error => errors.push(error.message))
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1320, 900))
-    await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 45_000 })
+    await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 45_000 })
     await page.evaluate(key => {
       localStorage.setItem(key, JSON.stringify({ tasks: [], activeTaskId: null, homeDraft: '', homeResources: { skills: [], mcpServers: [], knowledgeBases: [], toolkits: [] } }))
       localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'plugins', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 56 }))
@@ -136,7 +136,7 @@ test('真实开发模式源码运行、页面刷新、权限保留与撤销及�
     await expect(frame.locator('#result')).toContainText('SOURCE_R2_本地工程')
     writeFileSync(join(project, 'tools/greet.mjs'), pluginSource('`SOURCE_BROWSER_R3_${args.name}`'))
     const browserFrame = browser.locator('iframe[title="源码质量助手"]'), beforeRefresh = await browserFrame.getAttribute('src')
-    await browser.getByRole('button', { name: '刷新网页（Ctrl+R）', exact: true }).click()
+    await browser.getByRole('button', { name: '刷新网页（Ctrl+R，硬刷新 Ctrl+Shift+R）', exact: true }).click()
     await expect(browserFrame).not.toHaveAttribute('src', beforeRefresh!)
     await expect(browserFrame).toHaveAttribute('data-ready', 'true')
     await frame.getByRole('button', { name: '处理输入' }).click()

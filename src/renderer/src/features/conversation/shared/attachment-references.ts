@@ -1,4 +1,5 @@
 import type { ChatAttachment } from '../../../core/engine/useChat'
+import { t } from '@renderer/core/i18n'
 import { pastedTextLabel } from '../../../../../shared/pasted-text-label'
 import type { Mention } from './mention-context'
 
@@ -15,11 +16,20 @@ export function attachmentIdentity(file: Pick<ChatAttachment, 'attachmentId' | '
   return file.attachmentId || `legacy:${file.path.replace(/\\/g, '/')}`
 }
 
+export function localizePastedTextLabel(raw: string | null): string | null {
+  if (raw === null) return null
+  if (raw === '粘贴文本') return t('core.shared.pastedText')
+  if (raw === '备忘录') return t('core.shared.memoText')
+  if (raw.startsWith('粘贴文本 · ')) return `${t('core.shared.pastedText')} · ${raw.slice('粘贴文本 · '.length)}`
+  if (raw.startsWith('备忘录 · ')) return `${t('core.shared.memoText')} · ${raw.slice('备忘录 · '.length)}`
+  return raw
+}
+
 export function attachmentReferences(files: readonly ChatAttachment[]): AttachmentReference[] {
   let image = 0, document = 0
   return files.map(file => ({ id: attachmentIdentity(file), file,
-    label: pastedTextLabel(file.name, file.type) ??
-      (file.type.startsWith('image/') ? `图${++image}` : `附件${++document}`) }))
+    label: localizePastedTextLabel(pastedTextLabel(file.name, file.type)) ??
+      (file.type.startsWith('image/') ? t('conversation.s1.attachmentRef.imageLabel', { index: ++image }) : t('conversation.s1.attachmentRef.fileLabel', { index: ++document })) }))
 }
 
 export function attachmentMention(reference: AttachmentReference): Mention {
@@ -28,7 +38,7 @@ export function attachmentMention(reference: AttachmentReference): Mention {
 }
 
 export function inlineAttachmentLabel(reference: AttachmentReference): string {
-  return pastedTextLabel(reference.file.name, reference.file.type) ??
+  return localizePastedTextLabel(pastedTextLabel(reference.file.name, reference.file.type)) ??
     (reference.file.type.startsWith('image/') ? reference.label : reference.file.name)
 }
 

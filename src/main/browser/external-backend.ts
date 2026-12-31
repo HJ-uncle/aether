@@ -1,3 +1,4 @@
+import { tMain } from '../i18n'
 import type {
   BrowserConsoleEntry,
   BrowserContext,
@@ -136,7 +137,7 @@ function buildKeyDefinition(key: string): { key: string; code: string; windowsVi
   let modifiers = 0
   for (const modifier of parts) {
     const flag = ({ Alt: 1, Control: 2, Ctrl: 2, Meta: 4, Command: 4, Shift: 8 } as Record<string, number>)[modifier]
-    if (!flag) throw new Error(`不支持的修饰键：${modifier}`)
+    if (!flag) throw new Error(tMain('extBrowser.unsupportedModifier', { modifier }))
     modifiers |= flag
   }
   const definitions: Record<string, [string, string, number]> = {
@@ -160,7 +161,7 @@ function buildKeyDefinition(key: string): { key: string; code: string; windowsVi
     (raw.length === 1
       ? ([raw, /^[a-z]$/i.test(raw) ? `Key${raw.toUpperCase()}` : '', raw.toUpperCase().charCodeAt(0)] as [string, string, number])
       : undefined)
-  if (!def) throw new Error(`不支持的按键：${raw}`)
+  if (!def) throw new Error(tMain('extBrowser.unsupportedKey', { raw }))
   const [keyValue, code, windowsVirtualKeyCode] = def
   const text = raw === 'Enter' ? '\r' : !modifiers && keyValue.length === 1 ? keyValue : undefined
   return { key: keyValue, code, windowsVirtualKeyCode, modifiers, ...(text ? { text } : {}) }
@@ -424,10 +425,10 @@ export class ExternalBrowserBackend {
     })
 
     try {
-      if (signal?.aborted) throw new Error('外部浏览器操作已取消')
-      if (!settings.aiEnabled) throw new Error('浏览器的 AI 操作已在设置中关闭')
+      if (signal?.aborted) throw new Error(tMain('extBrowser.cancelled'))
+      if (!settings.aiEnabled) throw new Error(tMain('extBrowser.aiDisabled'))
       if (settings.connectionMode === 'builtin') {
-        throw new ExternalBrowserError('EXTERNAL_BROWSER_UNREACHABLE', '当前浏览器连接模式为内置浏览器')
+        throw new ExternalBrowserError('EXTERNAL_BROWSER_UNREACHABLE', tMain('extBrowser.modeIsBuiltin'))
       }
 
       if (request.action === 'tabs') {
@@ -443,7 +444,7 @@ export class ExternalBrowserBackend {
         if (!isAllowedExternalPageUrl(normalized)) {
           throw new ExternalBrowserError(
             'EXTERNAL_PAGE_FORBIDDEN',
-            `外部浏览器模式仅允许打开 HTTP/HTTPS 网页地址，已拒绝：${rawUrl}`
+            tMain('extBrowser.onlyHttpOpen', { url: rawUrl })
           )
         }
         await this.ensureConnected(settings, true, signal)
@@ -453,7 +454,7 @@ export class ExternalBrowserBackend {
           { url: normalized },
           { signal }
         )
-        if (!created.targetId) throw new Error('外部浏览器未能创建新标签页')
+        if (!created.targetId) throw new Error(tMain('extBrowser.createTabFailed'))
         this.ownedTargetIds.add(created.targetId)
         const session = await this.ensureTabSession(created.targetId, normalized, normalized, signal)
         await this.waitBrieflyForLoad(session, signal)
@@ -468,7 +469,7 @@ export class ExternalBrowserBackend {
         }
       }
 
-      if (!request.tabId) throw new Error('请先提供有效的外部浏览器 tabId')
+      if (!request.tabId) throw new Error(tMain('extBrowser.tabIdRequired'))
       await this.ensureConnected(settings, false, signal)
 
       if (request.action === 'close') {
@@ -531,7 +532,7 @@ export class ExternalBrowserBackend {
           return { success: true, output: list, metadata: metadata(true) }
         }
         case 'network_detail': {
-          if (!request.requestId) throw new Error('请提供要查看的网络请求 ID')
+          if (!request.requestId) throw new Error(tMain('extBrowser.requestIdRequired'))
           const detail: BrowserNetworkDetail = await session.network.detail(
             this.sessionTabState(session, context),
             request.requestId,
@@ -550,7 +551,7 @@ export class ExternalBrowserBackend {
           return { success: true, output: this.sessionTabState(session, context), metadata: metadata(true) }
         }
         default:
-          throw new Error(`外部浏览器不支持此操作：${String((request as { action: unknown }).action)}`)
+          throw new Error(tMain('extBrowser.unsupportedAction', { action: String((request as { action: unknown }).action) }))
       }
     } catch (error) {
       if (error instanceof ExternalBrowserError) {
@@ -592,7 +593,7 @@ export class ExternalBrowserBackend {
         })
         throw new ExternalBrowserError(
           'EXTERNAL_BROWSER_UNREACHABLE',
-          `无法连接到外部 CDP 地址 (${validated.origin})。Chrome 136+ 禁止对默认用户数据目录开启远程调试，请使用独立的 --user-data-dir 启动浏览器后重试。`,
+          tMain('extBrowser.cdpConnectFailed', { origin: validated.origin }),
           { chrome136HintNeeded: true, launchCommand: cmd.command, cause: error }
         )
       }
@@ -604,7 +605,7 @@ export class ExternalBrowserBackend {
     if (!candidate) {
       throw new ExternalBrowserError(
         'EXTERNAL_BROWSER_NOT_FOUND',
-        '未在本机检测到可用的 Chrome 或 Edge，请先安装或切换到「外部 CDP 地址」模式。'
+        tMain('extBrowser.noChromeOrEdge')
       )
     }
     const profileDir = getExternalProfileDir(this.options.getUserDataDir(), candidate.channel)
@@ -612,7 +613,7 @@ export class ExternalBrowserBackend {
     if (!live) {
       throw new ExternalBrowserError(
         'EXTERNAL_BROWSER_UNREACHABLE',
-        `尚未检测到运行中的 ${candidate.displayName} 独立登录窗口。请点击「打开登录窗口」启动并登录后重试。`
+        tMain('extBrowser.noLoginWindow', { name: candidate.displayName })
       )
     }
     return {
@@ -686,7 +687,7 @@ export class ExternalBrowserBackend {
 
   private async getAllPageTargets(signal?: AbortSignal): Promise<CdpTargetInfo[]> {
     if (!this.client?.isOpen()) {
-      throw new ExternalBrowserError('EXTERNAL_BROWSER_UNREACHABLE', '外部浏览器未连接')
+      throw new ExternalBrowserError('EXTERNAL_BROWSER_UNREACHABLE', tMain('extBrowser.notConnected'))
     }
     const result = await this.client.send<{ targetInfos?: CdpTargetInfo[] }>('Target.getTargets', undefined, { signal })
     const infos = Array.isArray(result.targetInfos) ? result.targetInfos : []
@@ -721,18 +722,18 @@ export class ExternalBrowserBackend {
     if (!target) {
       this.sessions.delete(targetId)
       this.ownedTargetIds.delete(targetId)
-      throw new Error(`找不到外部浏览器标签页：${targetId}`)
+      throw new Error(tMain('extBrowser.tabNotFound', { targetId }))
     }
     if (!settings.externalAutoAttachExistingTabs && !this.ownedTargetIds.has(targetId)) {
       throw new ExternalBrowserError(
         'EXTERNAL_PAGE_FORBIDDEN',
-        '当前仅允许操作 Aether 新建的外部标签页；如需访问已有网页标签，请在浏览器设置中开启「允许接管已有网页标签」。'
+        tMain('extBrowser.takeoverDisabled')
       )
     }
     if (!isAllowedExternalPageUrl(target.url ?? '')) {
       throw new ExternalBrowserError(
         'EXTERNAL_PAGE_FORBIDDEN',
-        `安全限制：外部浏览器模式下禁止访问敏感或本地协议页面 (${target.url || 'unknown'})`
+        tMain('extBrowser.blockedProtocol', { url: target.url || 'unknown' })
       )
     }
     return target
@@ -747,14 +748,14 @@ export class ExternalBrowserBackend {
     if (!this.ownedTargetIds.has(targetId)) {
       throw new ExternalBrowserError(
         'EXTERNAL_TAB_CLOSE_DENIED',
-        '安全限制：外部浏览器模式下禁止关闭非 Aether 新建的标签页'
+        tMain('extBrowser.cannotCloseForeign')
       )
     }
     const allPages = await this.getAllPageTargets(signal)
     if (allPages.length <= 1) {
       throw new ExternalBrowserError(
         'EXTERNAL_TAB_CLOSE_DENIED',
-        '安全限制：禁止关闭外部浏览器的最后一个标签页，以避免导致浏览器退出'
+        tMain('extBrowser.cannotCloseLast')
       )
     }
     const existingSession = this.sessions.get(targetId)
@@ -787,7 +788,7 @@ export class ExternalBrowserBackend {
       targetId,
       sessionId,
       url,
-      title: title || url || '外部浏览器标签',
+      title: title || url || tMain('extBrowser.defaultTitle'),
       navigationId: 1,
       viewport: null,
       console: [],
@@ -876,7 +877,7 @@ export class ExternalBrowserBackend {
       { sessionId: session.sessionId, signal }
     )
     if (result.exceptionDetails) {
-      throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text ?? '网页脚本执行失败')
+      throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text ?? tMain('extBrowser.evalFailed'))
     }
     return result.result?.value as T
   }
@@ -901,12 +902,12 @@ export class ExternalBrowserBackend {
     context: BrowserContext,
     signal?: AbortSignal
   ): Promise<BrowserTabState> {
-    if (!rawUrl) throw new Error('请提供要跳转的网页地址')
+    if (!rawUrl) throw new Error(tMain('extBrowser.navUrlRequired'))
     const normalized = normalizeBrowserUrl(rawUrl)
     if (!isAllowedExternalPageUrl(normalized)) {
       throw new ExternalBrowserError(
         'EXTERNAL_PAGE_FORBIDDEN',
-        `外部浏览器模式仅允许跳转到 HTTP/HTTPS 网页地址，已拒绝：${rawUrl}`
+        tMain('extBrowser.onlyHttpNav', { url: rawUrl })
       )
     }
     const nav = await this.client!.send<{ errorText?: string }>(
@@ -915,7 +916,7 @@ export class ExternalBrowserBackend {
       { sessionId: session.sessionId, signal }
     )
     if (nav.errorText) {
-      throw new Error(`网页跳转失败：${nav.errorText}`)
+      throw new Error(tMain('extBrowser.navFailed', { error: nav.errorText }))
     }
     session.url = normalized
     session.navigationId += 1
@@ -943,7 +944,7 @@ export class ExternalBrowserBackend {
     if (data?.url && !isAllowedExternalPageUrl(data.url)) {
       throw new ExternalBrowserError(
         'EXTERNAL_PAGE_FORBIDDEN',
-        `安全限制：当前外部标签页已跳转至非 HTTP/HTTPS 地址 (${data.url})`
+        tMain('extBrowser.redirectedNonHttp', { url: data.url })
       )
     }
     if (data?.url) session.url = data.url
@@ -973,11 +974,11 @@ export class ExternalBrowserBackend {
       { sessionId: session.sessionId, signal }
     )
     if (typeof captured.data !== 'string' || !captured.data) {
-      throw new Error('外部浏览器未返回有效的截图数据')
+      throw new Error(tMain('extBrowser.invalidShotData'))
     }
     const png = Buffer.from(captured.data, 'base64')
     if (png.length < 24 || !png.subarray(0, 8).equals(PNG_SIGNATURE)) {
-      throw new Error('外部浏览器返回的截图不是有效的 PNG 图像')
+      throw new Error(tMain('extBrowser.shotNotPng'))
     }
     const width = png.readUInt32BE(16)
     const height = png.readUInt32BE(20)
@@ -1000,7 +1001,7 @@ export class ExternalBrowserBackend {
     if (request.selector) {
       return `document.querySelector(${JSON.stringify(request.selector)})`
     }
-    throw new Error('请提供要操作元素的 ref 或 selector')
+    throw new Error(tMain('extBrowser.refOrSelectorRequired'))
   }
 
   private async clickInSession(
@@ -1016,10 +1017,10 @@ export class ExternalBrowserBackend {
         session,
         `(() => {
           const el = ${lookup};
-          if (!(el instanceof HTMLElement) || !el.isConnected) throw new Error('找不到目标元素，请重新读取页面快照');
+          if (!(el instanceof HTMLElement) || !el.isConnected) throw new Error(${JSON.stringify(tMain('extBrowser.elNotFound'))});
           el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
           const rect = el.getBoundingClientRect();
-          if (rect.width <= 0 || rect.height <= 0) throw new Error('目标元素当前不可见');
+          if (rect.width <= 0 || rect.height <= 0) throw new Error(${JSON.stringify(tMain('extBrowser.elHidden'))});
           return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
         })()`,
         signal
@@ -1030,7 +1031,7 @@ export class ExternalBrowserBackend {
       x = request.x
       y = request.y
     } else {
-      throw new Error('点击操作需要提供 ref、selector 或有效坐标 (x, y)')
+      throw new Error(tMain('extBrowser.clickArgsRequired'))
     }
 
     await this.client!.send(
@@ -1051,20 +1052,20 @@ export class ExternalBrowserBackend {
     signal?: AbortSignal
   ): Promise<void> {
     if (typeof request.text !== 'string' || request.text.length > 100000) {
-      throw new Error('输入内容无效或过长')
+      throw new Error(tMain('extBrowser.invalidFillText'))
     }
     const lookup = this.resolveSelectorExpression(request)
     await this.evalInSession<boolean>(
       session,
       `(() => {
         const el = ${lookup};
-        if (!(el instanceof HTMLElement) || !el.isConnected) throw new Error('找不到目标输入框，请重新读取页面快照');
-        if (el.matches(':disabled,[readonly],[aria-disabled="true"]')) throw new Error('目标输入框不可编辑');
+        if (!(el instanceof HTMLElement) || !el.isConnected) throw new Error(${JSON.stringify(tMain('extBrowser.inputNotFound'))});
+        if (el.matches(':disabled,[readonly],[aria-disabled="true"]')) throw new Error(${JSON.stringify(tMain('extBrowser.inputNotEditable'))});
         const isPassword = (el instanceof HTMLInputElement && (el.type || '').toLowerCase() === 'password') ||
           /(?:^|\\s)(?:current-password|new-password|one-time-code)(?:\\s|$)/i.test(el.getAttribute('autocomplete') || '');
-        if (isPassword) throw new Error('安全限制：禁止 AI 直接填写密码或一次性验证码输入框，请在外部浏览器窗口中手动输入');
+        if (isPassword) throw new Error(${JSON.stringify(tMain('extBrowser.noPasswordFill'))});
         if (!(el instanceof HTMLInputElement) && !(el instanceof HTMLTextAreaElement) && !el.isContentEditable) {
-          throw new Error('目标元素不是可编辑输入框');
+          throw new Error(${JSON.stringify(tMain('extBrowser.notAnInput'))});
         }
         el.scrollIntoView({ block: 'center', behavior: 'instant' });
         el.focus();
@@ -1101,7 +1102,7 @@ export class ExternalBrowserBackend {
         session,
         `(() => {
           const el = ${lookup};
-          if (!(el instanceof HTMLElement) || !el.isConnected) throw new Error('找不到滚动目标元素');
+          if (!(el instanceof HTMLElement) || !el.isConnected) throw new Error(${JSON.stringify(tMain('extBrowser.scrollTargetNotFound'))});
           el.scrollBy(${deltaX}, ${deltaY});
         })()`,
         signal
@@ -1116,7 +1117,7 @@ export class ExternalBrowserBackend {
     key: string | undefined,
     signal?: AbortSignal
   ): Promise<void> {
-    if (!key || key.length > 80) throw new Error('按键参数无效')
+    if (!key || key.length > 80) throw new Error(tMain('extBrowser.invalidKey'))
     const def = buildKeyDefinition(key)
     await this.client!.send(
       'Input.dispatchKeyEvent',
@@ -1139,15 +1140,15 @@ export class ExternalBrowserBackend {
     const deadline = Date.now() + timeoutMs
     if (!request.selector && !request.text) {
       await new Promise<void>((resolve, reject) => {
-        if (signal?.aborted) { reject(new Error('等待已取消')); return }
-        const onAbort = (): void => { clearTimeout(timer); reject(new Error('等待已取消')) }
+        if (signal?.aborted) { reject(new Error(tMain('extBrowser.waitCancelled'))); return }
+        const onAbort = (): void => { clearTimeout(timer); reject(new Error(tMain('extBrowser.waitCancelled'))) }
         const timer = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve() }, Math.min(timeoutMs, 10000))
         signal?.addEventListener('abort', onAbort, { once: true })
       })
       return
     }
     while (Date.now() < deadline) {
-      if (signal?.aborted) throw new Error('等待已取消')
+      if (signal?.aborted) throw new Error(tMain('extBrowser.waitCancelled'))
       const matched = await this.evalInSession<boolean>(
         session,
         `(() => {
@@ -1160,7 +1161,7 @@ export class ExternalBrowserBackend {
       if (matched) return
       await new Promise((resolve) => setTimeout(resolve, 150))
     }
-    throw new Error(`等待页面条件超时 (${timeoutMs}ms)`)
+    throw new Error(tMain('extBrowser.waitTimeout', { timeout: timeoutMs }))
   }
 
   private async applyViewport(
@@ -1194,7 +1195,7 @@ export class ExternalBrowserBackend {
     return {
       tabId: target.targetId,
       url: target.url ?? session?.url ?? '',
-      title: target.title || session?.title || target.url || '外部浏览器标签',
+      title: target.title || session?.title || target.url || tMain('extBrowser.defaultTitle'),
       loading: false,
       canGoBack: false,
       canGoForward: false,

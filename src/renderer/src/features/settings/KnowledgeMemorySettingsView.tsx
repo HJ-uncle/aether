@@ -1,4 +1,5 @@
 import { useState, type JSX } from 'react'
+import { useT } from '@renderer/core/i18n'
 import type { SessionController } from '../sessions/session-presentation'
 import { KnowledgeSettingsView } from './KnowledgeSettingsView'
 import { MemorySettingsView } from './MemorySettingsView'
@@ -7,11 +8,11 @@ import './settings-pages.css'
 
 export type KnowledgeMemoryTab = 'knowledge' | 'memory' | 'codegraph'
 
-const TABS: readonly { id: KnowledgeMemoryTab; label: string }[] = [
-  { id: 'knowledge', label: '知识库' },
-  { id: 'memory', label: '长期记忆' },
-  { id: 'codegraph', label: '代码索引' }
-]
+const TAB_KEYS = [
+  { id: 'knowledge', labelKey: 'settings.knowledgeMemory.tab.knowledge' },
+  { id: 'memory', labelKey: 'settings.knowledgeMemory.tab.memory' },
+  { id: 'codegraph', labelKey: 'settings.knowledgeMemory.tab.codegraph' }
+] as const
 
 /**
  * 知识与记忆合并分区
@@ -28,6 +29,7 @@ export function KnowledgeMemorySettingsView({
   initialTab?: KnowledgeMemoryTab
   tabNonce?: number
 }): JSX.Element {
+  const t = useT()
   const [activeTab, setActiveTab] = useState<KnowledgeMemoryTab>(initialTab)
   const [consumedNonce, setConsumedNonce] = useState(tabNonce)
 
@@ -38,8 +40,8 @@ export function KnowledgeMemorySettingsView({
 
   return (
     <div className="settings-subtabs-page">
-      <div className="settings-subtabs" role="tablist" aria-label="知识与记忆子分区">
-        {TABS.map((tab) => (
+      <div className="settings-subtabs" role="tablist" aria-label={t('settings.knowledgeMemory.tablistAria')}>
+        {TAB_KEYS.map((tab) => (
           <button
             key={tab.id}
             type="button"
@@ -48,7 +50,7 @@ export function KnowledgeMemorySettingsView({
             className={`settings-subtabs__item${activeTab === tab.id ? ' is-active' : ''}`}
             onClick={() => setActiveTab(tab.id)}
           >
-            {tab.label}
+            {t(tab.labelKey)}
           </button>
         ))}
       </div>

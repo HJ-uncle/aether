@@ -1,3 +1,4 @@
+import { tMain } from '../i18n'
 import { isImageAssetLocator, isImageSourceAttachment, type ImageAssetLocator, type ImageSourceAttachment } from '../../shared/final-result'
 import { randomUUID } from 'node:crypto'
 import type { EngineSnapshot } from '../../shared/ipc'
@@ -42,7 +43,7 @@ export function remoteAttachmentsForRequest(input: unknown, target: Target, sess
     if (typeof candidate.remoteUploadId !== 'string') return []
     const saved = uploaded.get(candidate.remoteUploadId)
     if (!saved || saved.sessionId !== sessionId || saved.target !== targetKey(target)) {
-      throw new Error('远端附件所属连接或会话已变化，请重新选择文件上传')
+      throw new Error(tMain('remAtt.changed'))
     }
     return [{ name: saved.path, type: saved.type, ...metadata }]
   })

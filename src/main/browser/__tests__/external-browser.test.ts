@@ -24,7 +24,6 @@ vi.mock('electron', () => {
       fromPartition: vi.fn(() => fakeSession)
     },
     BrowserWindow: class {},
-    WebContentsView: class {},
     nativeImage: {
       createFromBuffer: vi.fn()
     }

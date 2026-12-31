@@ -1,3 +1,4 @@
+import { tMain } from '../i18n'
 import type { EngineRequestInput } from '../../shared/ipc'
 import { normalizeEnginePath } from './protocol'
 
@@ -43,7 +44,7 @@ export function managementRequestTimeout(
   const isMcpTest = input.method === 'POST' && /^\/api\/v1\/mcp\/servers\/[^/]+\/test$/.test(path)
   if (!isMcpTest || input.timeoutMs === undefined) return DEFAULT_MANAGEMENT_TIMEOUT_MS
   if (!Number.isInteger(input.timeoutMs) || input.timeoutMs < 0 || input.timeoutMs > MAX_TIMEOUT_MS)
-    throw new Error('MCP 请求超时必须是 0 到 2147483647 之间的整数毫秒')
+    throw new Error(tMain('reqTimeout.invalidMs'))
   if (input.timeoutMs === 0) return null
   const connectBudget = input.timeoutMs * MCP_CONNECT_PHASES + MCP_RESPONSE_GRACE_MS
   // Server phase deadlines remain active when the aggregate exceeds a Node timer.

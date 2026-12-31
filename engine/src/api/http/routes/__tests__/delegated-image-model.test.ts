@@ -14,8 +14,10 @@ import type { FinalResult } from '../../../../core/final-result.js'
 vi.hoisted(() => { process.env.AETHER_GLOBAL_DIR = process.cwd() + '/.e2e-tmp/active-image-model/test-profile'; process.env.ENCRYPTION_KEY = 'ad'.repeat(32); process.env.LOG_LEVEL = 'silent' })
 const root = path.resolve('.e2e-tmp/active-image-model/engine-integration')
 let fixture: string, project: string, base: string, app: FastifyInstance, upstream: Server
-let scenario: 'draw' | 'duplicate' | 'plain' | 'failure' | 'cutoff' | 'early-cutoff' | 'mixed-cutoff' | 'filtered' | 'edit' | 'read-upload' = 'draw'
-const calls: { url: string; model: string; auth?: string; extra?: string; tools: string[]; args?: string; body?: Record<string, unknown> }[] = []
+let scenario: 'draw' | 'duplicate' | 'plain' | 'failure' | 'cutoff' | 'early-cutoff' | 'mixed-cutoff' | 'filtered' | 'edit' | 'read-upload'
+  | 'two' | 'correct' | 'partial' | 'fail-first' | 'reject-tools' | 'bad-arguments' | 'custom-args' = 'draw'
+let customImageArgs: Record<string, unknown> | undefined
+const calls: { url: string; model: string; auth?: string; extra?: string; tools: string[]; toolDefs?: Array<{ function?: { name?: string; [k: string]: unknown } }>; args?: string; body?: Record<string, unknown> }[] = []
 const receivedReferences: Buffer[][] = []
 let strictText = false
 const textWire: { pixels: boolean; messages: string; user: string }[] = []
@@ -32,7 +34,7 @@ const imageOnTextWire = (value: string): boolean => /"(?:image_url|image_data|in
 const png = createCanvas(13,7).toBuffer('image/png')
 async function setup(backend: string) {
   fs.mkdirSync(root,{ recursive:true }); fixture=fs.mkdtempSync(path.join(root,'case-')); project=path.join(fixture,'project'); fs.mkdirSync(project)
-  scenario='draw'; calls.length=0;receivedReferences.length=0;strictText=false;textWire.length=0
+  scenario='draw'; customImageArgs=undefined; calls.length=0;receivedReferences.length=0;strictText=false;textWire.length=0
   upstream = createServer(async(req,res) => {
     const url=req.url ?? '', chunks: Buffer[]=[]; for await(const chunk of req) chunks.push(Buffer.from(chunk)); const raw=Buffer.concat(chunks)
     if (url==='/image/images/edits') {
@@ -44,13 +46,23 @@ async function setup(backend: string) {
       res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify({data:[{b64_json:(strictText?merged:png).toString('base64')}]}));return
     }
     const body=JSON.parse(raw.toString() || '{}')
-    calls.push({url,model:body.model,auth:req.headers.authorization,extra:String(req.headers['x-channel'] ?? ''),tools:(body.tools??[]).flatMap((tool:{function?:{name?:unknown}})=>typeof tool.function?.name==='string'?[tool.function.name]:[]),args:body.prompt,body})
+    calls.push({url,model:body.model,auth:req.headers.authorization,extra:String(req.headers['x-channel'] ?? ''),tools:(body.tools??[]).flatMap((tool:{function?:{name?:unknown}})=>typeof tool.function?.name==='string'?[tool.function.name]:[]),toolDefs:body.tools,args:body.prompt,body})
     if (url==='/image/responses') {
       const item={id:'ig_fixture',type:'image_generation_call',status:'completed',result:png.toString('base64')}
       const events=[{type:'response.output_item.done',item},{type:'response.completed',response:{id:'resp_fixture',status:'completed',output:[item]}}]
       res.writeHead(200,{'content-type':'text/event-stream'}).end(events.map(event=>`data: ${JSON.stringify(event)}\n\n`).join('')); return
     }
-    if (url==='/image/images/generations') { res.writeHead(scenario==='failure'?503:200,{'content-type':'application/json'}).end(JSON.stringify({data:[{b64_json:(strictText?cat:png).toString('base64')}]}));return }
+    if (url==='/image/images/generations' || url==='/manual/images/generations' || url==='/alt/images/generations') {
+      const failed = scenario === 'failure' || scenario === 'partial' && body.prompt === '中国人飞过雪山'
+        || scenario === 'fail-first' && body.prompt === '中国人飞过长城'
+      const original = body.prompt === '中国人飞过雪山' ? bottle : url === '/manual/images/generations' ? merged : strictText ? cat : png
+      res.writeHead(failed ? 503 : 200, {'content-type':'application/json'}).end(JSON.stringify({data:[{b64_json:original.toString('base64')}]}))
+      return
+    }
+    if (scenario === 'reject-tools') {
+      res.writeHead(422, {'content-type':'application/json'}).end(JSON.stringify({error:{message:"Unsupported parameter: 'tools.0.function.parameters'"}}))
+      return
+    }
     if (url!=='/chat/chat/completions') { res.writeHead(400).end();return }
     if (strictText) {
       const messages=JSON.stringify(body.messages), pixels=imageOnTextWire(messages)
@@ -59,8 +71,17 @@ async function setup(backend: string) {
     const previous=scenario==='edit'||scenario==='read-upload'?calls.filter(c=>c.url==='/chat/chat/completions').length-1:body.messages.filter((m:{role:string})=>m.role==='tool').length
     if (scenario==='filtered' && previous) { res.writeHead(200,{'content-type':'text/event-stream'}).end('data: {"choices":[{"index":0,"delta":{},"finish_reason":"content_filter"}]}\n\ndata: [DONE]\n\n'); return }
     if (scenario==='early-cutoff' || ['cutoff','mixed-cutoff'].includes(scenario) && previous) { res.writeHead(200,{'content-type':'text/event-stream'}).end('data: {"choices":[{"index":0,"delta":{"content":"Partial text"},"finish_reason":null}]}\n\n'); return }
-    const dispatch = scenario!=='plain' && (!previous || ((scenario==='duplicate' || scenario==='failure') && previous===1))
+    const pair = ['two', 'correct', 'partial', 'fail-first'].includes(scenario)
+    const noCallYet = scenario === 'correct' && calls.filter(c => c.url === url).length === 1
+    const dispatch = !noCallYet && scenario!=='plain' && (!previous || ((scenario==='duplicate' || scenario==='failure') && previous===1))
     const delta=dispatch?{role:'assistant',tool_calls:[{index:0,id:'image-call-'+previous,type:'function',function:{name:scenario==='read-upload'?'read_file':'generate_image',arguments:JSON.stringify(scenario==='read-upload'?{path:'.ae/attachments/bottle.png',mode:'auto'}:{prompt:strictText&&scenario==='edit'?'把上传的瓶子放到上一张猫图旁边':'小猫坐在池塘边钓鱼', ...(scenario==='edit'?{useLastImage:true}:{}), ...(['cutoff','filtered'].includes(scenario) ? {onlyRequestedDeliverable:true} : {})})}}]}:{role:'assistant',content:'本地对话模型完成。'}
+    if (noCallYet) delta.content = '虚假的成功草稿，不应出现在用户界面'
+    if (pair && delta.tool_calls) delta.tool_calls[0].function.arguments = JSON.stringify({
+      frames: [{ prompt: '中国人飞过长城' }, { prompt: '中国人飞过雪山' }], onlyRequestedDeliverable: true,
+      ...(scenario === 'two' ? { size: '1536x1024', quality: 'medium' } : {}),
+    })
+    if (scenario === 'custom-args' && customImageArgs && delta.tool_calls) delta.tool_calls[0].function.arguments = JSON.stringify(customImageArgs)
+    if (scenario === 'bad-arguments' && delta.tool_calls) delta.tool_calls[0].function.arguments = '{"prompt":"截断"'
     const chunk={id:'fixture-text',model:body.model,choices:[{index:0,delta,finish_reason:dispatch?'tool_calls':'stop'}]}
     res.writeHead(200,{'content-type':'text/event-stream'}).end(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`)
   }); await new Promise<void>((ok,err)=>upstream.once('error',err).listen(0,'127.0.0.1',ok)); const addr=upstream.address(); if (!addr || typeof addr==='string') throw new Error('invalid loopback'); base=`http://127.0.0.1:${addr.port}`
@@ -74,13 +95,13 @@ afterEach(async()=>{
   if(fixture && fs.existsSync(fixture)){ if(fs.lstatSync(fixture).isSymbolicLink()||path.dirname(fs.realpathSync(fixture))!==fs.realpathSync(root)||!path.basename(fixture).startsWith('case-')) throw new Error('Unexpected fixture path'); fs.rmSync(fixture,{recursive:true,maxRetries:8,retryDelay:50}) }
   const sharedScratch=path.join(root,'scratch'); if(fs.existsSync(sharedScratch) && !fs.lstatSync(sharedScratch).isSymbolicLink() && path.dirname(fs.realpathSync(sharedScratch))===fs.realpathSync(root)) fs.rmSync(sharedScratch,{recursive:true,maxRetries:8,retryDelay:50})
 })
-async function catalog(){
+async function catalog(primary = 'regular-text', delegate = 'shared-responses-turn'){
   const save=async (modelId:string, kind:string, token:string, suffix:string)=>{
     const res=await app.inject({method:'POST',url:'/api/v1/models',payload:{modelId,modelKind:kind,provider:'custom',apiFormat:'openai',baseUrl:base+suffix,apiKey:token}}); expect(res.statusCode,res.body).toBe(200); const id=res.json().data.id as string
     expect((await app.inject({method:'PUT',url:'/api/v1/models/'+id,payload:{isEnabled:true}})).statusCode).toBe(200); return id
   }
-  const chat=await save('regular-text','chat','fixture-ordinary-key','/chat'), other=await save('shared-image-slug','image','fixture-manual-key','/manual')
-  const imported=await app.inject({method:'POST',url:'/api/v1/model-gateways/import',payload:{document:{kind:'aether-model-gateways',schemaVersion:1,gateways:[{key:'selected',name:'selected',baseUrl:base+'/image',allowInsecureHttp:true,apiFormat:'openai-responses',auth:{type:'bearer',requiredHeaders:['x-channel']},models:[{modelId:'shared-responses-turn',modelKind:'image'}]}]},credentials:{selected:{apiKey:'fixture-image-key',extraHeaders:{'x-channel':'images'}}}}});expect(imported.statusCode,imported.body).toBe(200)
+  const chat=await save(primary,'chat','fixture-ordinary-key','/chat'), other=await save('shared-image-slug','image','fixture-manual-key','/manual')
+  const imported=await app.inject({method:'POST',url:'/api/v1/model-gateways/import',payload:{document:{kind:'aether-model-gateways',schemaVersion:1,gateways:[{key:'selected',name:'selected',baseUrl:base+'/image',allowInsecureHttp:true,apiFormat:'openai-responses',auth:{type:'bearer',requiredHeaders:['x-channel']},models:[{modelId:delegate,modelKind:'image'}]}]},credentials:{selected:{apiKey:'fixture-image-key',extraHeaders:{'x-channel':'images'}}}}});expect(imported.statusCode,imported.body).toBe(200)
   return { chat,image:imported.json().data.models[0].id as string,other }
 }
 async function conversation(sessionId:string, model:string, imageGenerationModelRef?:string, others:Record<string,unknown>={}){
@@ -107,17 +128,203 @@ for(const backend of ['sqlite','file']) describe(backend+' delegated image',()=>
  it('advertises the capability and actually delegates exactly once to the selected connection, preserving the text model and decoded original',async()=>{
    expect((await app.inject('/api/v1/model-gateways/capabilities')).json().data).toMatchObject({delegatedImageGeneration:true,imageReferenceEditing:true,imageEditBase:true}); const {chat,image}=await catalog();scenario='duplicate'
    const {raw,data}=await conversation('delegated-draw', chat,image)
-   expect(calls[0].tools).toContain('generate_image'); expect(calls.filter(v=>v.url!=='/chat/chat/completions')).toEqual([{url:'/image/images/generations',model:'shared-responses-turn',auth:'Bearer fixture-image-key',extra:'images',tools:[],args:'小猫坐在池塘边钓鱼',body:{model:'shared-responses-turn',n:1,prompt:'小猫坐在池塘边钓鱼'}}]); expect(calls.filter(v=>v.url==='/image/images/generations')[0].body).toMatchObject({prompt:'小猫坐在池塘边钓鱼',n:1});expect(calls.filter(v=>v.url==='/chat/chat/completions').every(v=>v.model==='regular-text'&&v.auth==='Bearer fixture-ordinary-key')).toBe(true)
+   expect(calls[0].tools).toContain('generate_image'); expect(calls.filter(v=>v.url!=='/chat/chat/completions')).toEqual([{url:'/image/images/generations',model:'shared-responses-turn',auth:'Bearer fixture-image-key',extra:'images',tools:[],args:'小猫坐在池塘边钓鱼',body:{model:'shared-responses-turn',n:1,prompt:'小猫坐在池塘边钓鱼',aspect_ratio:'4:3'}}]); expect(calls.filter(v=>v.url==='/image/images/generations')[0].body).toMatchObject({prompt:'小猫坐在池塘边钓鱼',n:1,aspect_ratio:'4:3'});expect(calls.filter(v=>v.url==='/chat/chat/completions').every(v=>v.model==='regular-text'&&v.auth==='Bearer fixture-ordinary-key')).toBe(true)
    expect(data.run).toMatchObject({status:'succeeded',actualModelId:'regular-text'});expect(raw).toContain('generated-image');expect(raw).not.toContain('fixture-image-key')
    const dir=path.join(project,'生成图片'),files=fs.readdirSync(dir);expect(files).toHaveLength(1);expect(fs.readFileSync(path.join(dir,files[0]))).toEqual(png);await assertPublishedOriginal('delegated-draw',data.history)
  },60000)
+ it.each(['two','correct'] as const)('keeps Helium as primary and publishes two verified originals through the chosen ID: %s', async mode => {
+   const modelId = mode === 'two' ? 'gpt-image-2.6-flare' : 'gpt-image-2.6-sunburst'
+   const { chat, image } = await catalog('gemini-helium', modelId)
+   scenario = mode
+   const selection = { selection: mode === 'two' ? 'default' : 'explicit', state: 'ready' }
+   const session = 'helium-' + mode
+   const { data: { run, history }, raw } = await conversation(session, chat, image, {
+     // A title keeps the normal text follow-up (including the dimensions on its wire).
+     message: '出两个 中国人能飞 的图，画面上带标题', imageDelegation: selection,
+     ...(mode === 'correct' ? { agentId: 'builtin:developer', toolkits: [] } : {}),
+   })
+   const text = calls.filter(c => c.url === '/chat/chat/completions')
+   expect(text).toHaveLength(mode === 'two' ? 2 : 3)
+   expect(text.every(c => c.model === 'gemini-helium' && c.auth === 'Bearer fixture-ordinary-key')).toBe(true)
+   expect(text[0].tools).toContain('generate_image')
+   const initial = JSON.stringify(text[0].body?.messages)
+   expect(initial).toContain('本轮已挂载 generate_image')
+   expect(initial).toContain('用户要求 2 张图片')
+   if (mode === 'correct') expect(JSON.stringify(text[1].body?.messages)).toContain('上次仅返回了文字')
+   expect(raw).not.toContain('虚假的成功草稿')
+   const images = calls.filter(c => c.url === '/image/images/generations')
+   const wireParams = mode === 'two' ? { size: '1536x1024', quality: 'medium' } : { aspect_ratio: '4:3' }
+   expect(images.map(c => c.body)).toEqual([{ model: modelId, n: 1, prompt: '中国人飞过长城', ...wireParams }, { model: modelId, n: 1, prompt: '中国人飞过雪山', ...wireParams }])
+   const offeredTool = (text[0].body?.tools as Array<{ function?: { name?: string; parameters?: { properties?: Record<string, unknown> } } }>)
+     ?.find(t => t.function?.name === 'generate_image')
+   expect(offeredTool?.function?.parameters?.properties).toMatchObject({
+     aspectRatio: { type: 'string' },
+     size: { type: 'string' },
+     quality: { enum: ['auto', 'low', 'medium', 'high'] },
+   })
+   expect((offeredTool?.function?.parameters?.properties?.size as { enum?: unknown })?.enum).toBeUndefined()
+   const toolMsgs = ((text.at(-1)?.body?.messages as Array<{ role?: string; content?: string }>) ?? []).filter(m => m.role === 'tool')
+   expect(toolMsgs.length).toBeGreaterThan(0)
+   const toolPayload = JSON.parse(String(toolMsgs.at(-1)?.content))
+   expect(toolPayload.dimensions).toHaveLength(2)
+   expect(toolPayload.dimensions.map((d: { width: number; height: number }) => [d.width, d.height])).toEqual([[13, 7], [32, 20]])
+   expect(images.every(c => c.auth === 'Bearer fixture-image-key')).toBe(true)
+   expect(run).toMatchObject({ status: 'succeeded', actualModelId: 'gemini-helium', boundAgentId: mode === 'two' ? null : 'builtin:developer',
+     requestConfig: { imageGenerationModelRef: image, imageDelegation: selection },
+     imageDelegation: { attemptId: run.attemptId, agent: mode === 'two' ? 'work' : 'developer', requested: true, resolved: true,
+       registered: true, agentAllowed: true, requestAllowed: true, offered: true, wireIncluded: true, adapter: 'openai', toolChoice: 'auto',
+       callParsed: true, executionStarted: true, completedFrames: 2, ...(mode === 'correct' ? { correctionUsed: true } : {}) },
+   })
+   expect(JSON.stringify(run.imageDelegation)).not.toMatch(/fixture-|127\.0\.0\.1|中国人|prompt|headers|tools|authorization/i)
+   const results = history.flatMap((m: { metadata?: { finalResult?: FinalResult } }) => m.metadata?.finalResult ? [m.metadata.finalResult] : []) as FinalResult[]
+   expect(results).toHaveLength(1)
+   expect(results[0]).toMatchObject({presentation:'generated-image',imageModel:{modelId}})
+   expect(results[0].items).toHaveLength(2)
+   expect(new Set(results[0].items.map(item => item.assetId)).size).toBe(2)
+   for (const [index, item] of results[0].items.entries()) {
+     expect(run.imageBatch.frames[index]).toMatchObject({ index: index + 1, assetId: item.assetId, submission: 'submitted', state: 'succeeded' })
+     const query = new URLSearchParams({ sessionId: session, runId: run.runId, assetId: item.assetId })
+     const asset = await app.inject('/conversation/result-asset?' + query)
+     expect(asset.statusCode).toBe(200)
+     expect(JSON.stringify(asset.json().data)).toContain([png,bottle][index].toString('base64'))
+   }
+ }, 60000)
+ it('closes a pure two-image request once, retaining the tool exchange, real dimensions and both original frames', async () => {
+   const { chat, image } = await catalog('gemini-helium', 'gpt-image-2.6-flare')
+   scenario = 'two'
+   const { data: { run, history } } = await conversation('two-fast', chat, image, {
+     message: '出两个 中国人能飞的图 16:9 要去广角 大空旷场景',
+   })
+   expect(calls.filter(c => c.url === '/chat/chat/completions')).toHaveLength(1)
+   expect(calls.filter(c => c.url === '/image/images/generations')).toHaveLength(2)
+   expect(run).toMatchObject({ status: 'succeeded', stopReason: 'image_only_deliverable' })
+   expect(history.map((m: { role: string }) => m.role)).toEqual(['user', 'assistant', 'tool', 'assistant'])
+   expect(history[1].toolCall).toMatchObject({ id: 'image-call-0', name: 'generate_image' })
+   expect(history[2]).toMatchObject({ toolCallId: 'image-call-0', toolName: 'generate_image' })
+   expect(JSON.parse(history[2].content).dimensions).toMatchObject([{ width: 13, height: 7 }, { width: 32, height: 20 }])
+   expect(history[3].metadata.finalResult.items).toMatchObject([
+     { assetId: run.imageBatch.frames[0].assetId, imageFrame: { index: 1 } },
+     { assetId: run.imageBatch.frames[1].assetId, imageFrame: { index: 2 } },
+   ])
+ }, 60000)
+ it('retains an inherited denial, never mutates it on a rejected switch, and clears only on explicit Work', async () => {
+   const { chat, image } = await catalog()
+   const { SQLiteAgentStore } = await import('../../../../storage/agent/index.js')
+   const agents = new SQLiteAgentStore()
+   const input = { name: '仅对话', skills: [], mcpServers: [], knowledgeBases: [], allowedTools: [] }
+   const blocked = await agents.create('default', input)
+   const enabled = await agents.create('default', { ...input, name:'图片助手', allowedTools:['generate_image'] })
+   const session = 'bound-agent'
+   scenario = 'plain'
+   const options = { message:'画一只猫', imageDelegation:{ selection:'default', state:'ready' } }
+   const first = await conversation(session, chat, image, { ...options, agentId:blocked.id, allowedTools:['generate_image'] })
+   expect(first.data.run).toMatchObject({status:'failed', boundAgentId: blocked.id, requestConfig:{ agentId:blocked.id },
+     imageDelegation:{agent:'custom',agentAllowed:false,requestAllowed:true,registered:false,reason:'agent-denied'}})
+   expect(first.raw).toContain('当前 Agent 未获准生成图片')
+   const deniedSwitch = await app.inject({method:'POST',url:'/chat',payload:{sessionId:session, message:'不要改变绑定', modelRef:'stale-gateway-id', agentId:'',
+     workspacePaths:[project], memoryScope:'off', imageGenerationModelRef:image}})
+   expect(deniedSwitch.statusCode, deniedSwitch.body).toBe(409)
+   expect(deniedSwitch.body).toContain('网关模型已不可用')
+   const inherited = await conversation(session, chat, image, options)
+   expect(inherited.data.run).toMatchObject({boundAgentId:blocked.id,imageDelegation:{reason:'agent-denied'}})
+   expect(inherited.data.run.requestConfig).not.toHaveProperty('agentId')
+   const context = async () => (await app.inject('/chat/admission/context?sessionId=' + session)).json().data.root
+   expect(await context()).toMatchObject({boundAgentId:blocked.id})
+   expect(calls).toHaveLength(2)
+   expect(calls.every(c => !c.tools.includes('generate_image'))).toBe(true)
+   const work = await conversation(session, chat, image, { agentId:'' })
+   expect(work.data.run).toMatchObject({boundAgentId:null, requestConfig:{agentId:''}, imageDelegation:{agent:'work',registered:true}})
+   expect(await context()).toMatchObject({agentId:'', boundAgentId:null})
+   const allowed = await conversation(session, chat, image, { agentId:enabled.id })
+   expect(allowed.data.run.imageDelegation).toMatchObject({agent:'custom',agentAllowed:true,registered:true})
+   const narrow = await conversation(session, chat, image, { ...options, allowedTools:[] })
+   expect(narrow.data.run).toMatchObject({ status:'failed', imageDelegation:{agentAllowed:true,requestAllowed:false,reason:'request-denied'} })
+   expect(calls.at(-1)?.tools).not.toContain('generate_image')
+   expect(calls.every(c => c.url === '/chat/chat/completions')).toBe(true)
+ }, 60000)
+ it('limits text-only correction, exposes classified failures, and never corrects a prompt request', async () => {
+   const { chat, image, other } = await catalog()
+   scenario = 'plain'
+   const ignored = await conversation('tool-ignored', chat, image, { message:'出两个 中国人能飞 的图' })
+   expect(ignored.data.run).toMatchObject({status:'failed',stopReason:'image_not_generated',error:{code:'IMAGE_NOT_GENERATED'},
+     imageDelegation:{registered:true,wireIncluded:true,callParsed:false,executionStarted:false,correctionUsed:true}})
+   expect(ignored.raw).not.toContain('本地对话模型完成。')
+   expect(calls).toHaveLength(2)
+   const ordinary = await conversation('prompt-only', chat, image, { message:'只帮我写一个生图提示词' })
+   expect(ordinary.data.run.status).toBe('succeeded')
+   expect(ordinary.raw).toContain('本地对话模型完成。')
+   expect(calls).toHaveLength(3)
+   await app.inject({method:'PUT',url:'/api/v1/models/'+other,payload:{isEnabled:false}})
+   for (const [selection, state, ref, reason] of [
+     ['off','off',undefined,'off'], ['explicit','ready',other,'disabled'], ['explicit','ready','missing-id','missing'],
+     ['default','probe-failed',undefined,'probe-failed'], ['default','credential-unavailable',undefined,'credential-unavailable'],
+     ['default','engine-unsupported',undefined,'engine-unsupported'],
+   ] as const) {
+     const before = calls.length
+     const unavailable = await conversation('unavailable-'+reason, chat, ref, {message:'请画一只猫',imageDelegation:{selection,state}})
+     expect(unavailable.data.run).toMatchObject({status:'failed', error:{code:'IMAGE_DELEGATION_UNAVAILABLE'}, imageDelegation:{registered:false,reason}})
+     expect(calls).toHaveLength(before+1)
+     expect(calls.at(-1)?.tools).not.toContain('generate_image')
+     expect(JSON.stringify(calls.at(-1)?.body?.messages)).not.toContain('本轮已挂载 generate_image')
+   }
+   const inconsistent = await app.inject({method:'POST',url:'/chat',payload:{message:'画小猫',sessionId:'off-and-ready',model:chat,imageGenerationModelRef:image,imageDelegation:{selection:'off',state:'off'}}})
+   expect(inconsistent.statusCode).toBe(400)
+   expect(calls.every(c => c.url === '/chat/chat/completions')).toBe(true)
+ }, 60000)
+ it('reports a partial delivery even if the chat model claims completion; keeps the original and never resubmits', async () => {
+   const { chat, image } = await catalog()
+   scenario = 'partial'
+   const res = await conversation('partial-two', chat, image, {message:'出两个 中国人能飞 的图'})
+   expect(calls.filter(c => c.url === '/image/images/generations')).toHaveLength(2)
+   expect(res.data.run).toMatchObject({stopReason:'image_batch_partial',imageDelegation:{completedFrames:1}})
+   expect(res.raw).toContain('仅完成 1 / 2 张')
+   expect(res.raw).toContain('第 2 张未完成')
+   await assertPublishedOriginal('partial-two', res.data.history)
+ }, 60000)
+ it('keeps the real frame number when only the second independent image was delivered', async () => {
+   const { chat, image } = await catalog()
+   scenario = 'fail-first'
+   const res = await conversation('partial-first', chat, image, {message:'出两个 中国人能飞的图 16:9 要去广角 大空旷场景'})
+   expect(calls.filter(c => c.url === '/image/images/generations')).toHaveLength(2)
+   expect(res.data.run).toMatchObject({status:'succeeded', stopReason:'image_batch_partial', imageBatch:{frames:[
+     {index:1, state:'failed', submission:'submitted'}, {index:2, state:'succeeded', assetId:expect.any(String)}
+   ]}})
+   const result = await assertPublishedOriginal('partial-first', res.data.history, bottle)
+   expect(result.items[0].imageFrame?.index).toBe(2)
+   const toolMsg = res.data.history.find((m: { role: string }) => m.role === 'tool')
+   const receipt = JSON.parse(String(toolMsg.content))
+   expect(receipt).toMatchObject({
+     model: 'shared-responses-turn',
+     completed: 1,
+     requested: 2,
+     completedFrames: [2],
+     failedFrames: [1],
+     dimensions: [{ frameIndex: 2, path: receipt.paths[0], width: 32, height: 20 }]
+   })
+   expect(receipt.message).toContain('已完成第 2 帧')
+   expect(receipt.message).toContain('未完成第 1 帧')
+   expect(result.text).toContain('第 1 张未完成')
+   expect(result.text).toContain('第 2 张已保存')
+   expect(result.text).toContain('没有自动补发')
+ }, 60000)
+ it('keeps protocol error codes on the run and does not degrade the same route to text-only', async () => {
+   const { chat, image } = await catalog()
+   for (const [mode, code] of [['reject-tools','TOOLS_UNSUPPORTED'], ['bad-arguments','INCOMPLETE_TOOL_CALL']] as const) {
+     scenario = mode
+     const res = await conversation('protocol-'+mode, chat, image)
+     expect(res.data.run).toMatchObject({status:'failed',error:{code,retryable:false},imageDelegation:{wireIncluded:true}})
+   }
+   expect(calls).toHaveLength(2)
+   expect(calls.every(c => c.url === '/chat/chat/completions' && c.tools.includes('generate_image'))).toBe(true)
+ }, 60000)
  it('does not offer a missing/stale/slug/text/disabled connection and keeps ordinary messages free of image requests',async()=>{
    const {chat,image,other}=await catalog();scenario='plain';await app.inject({method:'PUT',url:'/api/v1/models/'+other,payload:{isEnabled:false}})
    for(const [i,ref] of [undefined,'missing-id','shared-responses-turn',chat,other,image,image].entries()) { const before=calls.length;const res=await conversation('plain-'+i,chat,ref,i===6?{allowedTools:[]}:{});expect(res.data.run.status).toBe('succeeded');expect(calls.length).toBe(before+1);expect(calls.at(-1)?.tools.includes('generate_image')).toBe(i===5) }
    expect(calls.every(v=>v.url==='/chat/chat/completions')).toBe(true)
  },60000)
  it('delivers the already saved original when only the subsequent text stream cuts off; gets no image when the initial tool call is incomplete',async()=>{
-   const {chat,image}=await catalog();scenario='cutoff';const {raw,data}=await conversation('cutoff-after-file',chat,image)
+   const {chat,image}=await catalog();scenario='cutoff';const {raw,data}=await conversation('cutoff-after-file',chat,image,{message:'生成一张带标题的小猫钓鱼图'})
+   expect(calls.filter(c=>c.url==='/chat/chat/completions').length).toBeGreaterThan(1)
    expect(calls.filter(c=>c.url==='/image/images/generations')).toHaveLength(1)
    expect(data.run).toMatchObject({status:'succeeded',stopReason:'image_delivered_text_interrupted'});expect(raw).toContain('generated-image');expect(raw).toContain('文字回复中断');expect(fs.readdirSync(path.join(project,'生成图片'))).toHaveLength(1)
    const dir=path.join(project,'生成图片');fs.renameSync(path.join(dir,fs.readdirSync(dir)[0]),path.join(fixture,'moved-original.png'));await assertPublishedOriginal('cutoff-after-file',data.history)
@@ -127,7 +334,8 @@ for(const backend of ['sqlite','file']) describe(backend+' delegated image',()=>
    const {chat,image}=await catalog()
    scenario='mixed-cutoff';const mixed=await conversation('mixed-delivery',chat,image,{message:'请画一只猫，另外写一篇训练幼猫的详细说明。'})
    expect(calls.filter(call=>call.url==='/image/images/generations')).toHaveLength(1);expect(mixed.data.run.status).toBe('failed');expect(mixed.data.run.stopReason).not.toBe('image_delivered_text_interrupted');expect(mixed.raw).toContain('本轮任务未全部完成')
-   calls.length=0;scenario='filtered';const denied=await conversation('provider-denied',chat,image)
+   calls.length=0;scenario='filtered';const denied=await conversation('provider-denied',chat,image,{message:'生成一张带标题的小猫钓鱼图'})
+   expect(calls.filter(c=>c.url==='/chat/chat/completions')).toHaveLength(2)
    expect(calls.filter(call=>call.url==='/image/images/generations')).toHaveLength(1);expect(denied.data.run.status).toBe('failed');expect(denied.data.run.stopReason).not.toBe('image_delivered_text_interrupted')
  },60000)
  it('deduplicates a verified canvas original only by its origin; mismatched bytes never reach the image provider',async()=>{
@@ -312,12 +520,123 @@ for(const backend of ['sqlite','file']) describe(backend+' delegated image',()=>
    }
    const images=calls.filter(call=>call.url==='/image/images/generations')
    expect(images[1].body).toMatchObject({size:'1024x1024',quality:'low'})
-   expect((calls.filter(call=>call.url==='/image/responses').at(-1)?.body?.tools as Record<string, unknown>[] | undefined)?.[0]).toEqual({type:'image_generation',model:'shared-responses-turn'})
+   expect((calls.filter(call=>call.url==='/image/responses').at(-1)?.body?.tools as Record<string, unknown>[] | undefined)?.[0]).toEqual({type:'image_generation',model:'shared-responses-turn',size:'1536x1024'})
    const before=calls.length
    const invalid=await app.inject({method:'POST',url:'/chat',payload:{sessionId:'invalid-image-turn',message:'draw',model:manual,requiredModelKind:'image',mediaTurnOverrides:{version:1,image:{connectionId:manual,aspectRatio:'9:16',size:'1024x1024'}}}})
    expect(invalid.statusCode).toBe(400);expect(calls.length).toBe(before)
  },60000)
+ it('allows a new image batch after a completed batch on a resumed attempt, while still blocking duplicate replays and failed prior frames', async () => {
+   const { rootRunStore } = await import('../../../../storage/root-runs/index.js')
+   const { getExecutionOwners } = await import('../../../../core/collaboration/execution-owner.js')
+   const owners = getExecutionOwners()
+   const run = await rootRunStore.create('default', 'resume-image-batch', 'gemini-helium', [project], { message: '画图' })
+   const owner1 = await owners.admitRoot({ tenantId: 'default', rootRunId: run.runId, rootAttemptId: run.attemptId!, controller: new AbortController() })
+   await rootRunStore.reserveImageFrames(owner1, 'call-1', [{ prompt: '长城飞翔' }], 1, [], JSON.stringify(['4:3', '', '']))
+   await rootRunStore.setImageFrame(owner1, 1, 'succeeded', 'asset-1', undefined, undefined, true)
+   await owners.settle(owner1, 'finish', async () => undefined)
+   // Simulate attemptId advancing after tool escalation approval or continuation.
+   const nextAttempt = 'attempt-resumed-' + Date.now()
+   await rootRunStore.update('default', run.runId, { attemptId: nextAttempt })
+   const owner2 = await owners.admitRoot({ tenantId: 'default', rootRunId: run.runId, rootAttemptId: nextAttempt, controller: new AbortController() })
+   try {
+     // Identical prompt + identical options replay across attempts MUST still be blocked.
+     await expect(rootRunStore.reserveImageFrames(owner2, 'call-replay', [{ prompt: '长城飞翔' }], 2, [], JSON.stringify(['4:3', '', '']))).rejects.toThrow('DUPLICATE_IMAGE_PLAN')
+     // Brand-new scene (or upgraded 2K 4:3 parameters) after a fully succeeded prior batch MUST be allowed.
+     const reserved = await rootRunStore.reserveImageFrames(owner2, 'call-2', [{ prompt: '张家界日出飞翔' }], 2, [], JSON.stringify(['4:3', '2048x1536', 'high']))
+     expect(reserved.imageBatch?.frames).toHaveLength(2)
+     // While frame 2 is still running / unknown, another reservation MUST be blocked.
+     await expect(rootRunStore.reserveImageFrames(owner2, 'call-3', [{ prompt: '故宫雪景飞翔' }], 3, [])).rejects.toThrow('IMAGE_PLAN_IN_FLIGHT')
+     // After a failed frame, further automatic reservations remain closed.
+     await rootRunStore.setImageFrame(owner2, 2, 'failed', undefined, 'upstream 503', undefined, false)
+     await expect(rootRunStore.reserveImageFrames(owner2, 'call-4', [{ prompt: '西湖飞翔' }], 3, [])).rejects.toThrow('IMAGE_PLAN_CLOSED')
+   } finally {
+     await owners.settle(owner2, 'finish', async () => undefined)
+   }
+ })
  it('does not automatically repeat an ambiguous failed image request, including a model retry with a new call ID',async()=>{
    const {chat,image}=await catalog();scenario='failure';const res=await conversation('image-failure',chat,image);expect(calls.filter(call=>call.url==='/image/images/generations')).toHaveLength(1);expect(res.raw).toContain('503');expect(res.raw).not.toContain('generated-image');expect(fs.existsSync(path.join(project,'生成图片'))).toBe(false)
  },60000)
+ it('selects another enabled image model by name/scoped ID using target presets, keeps tool schema cache-stable, and rejects invalid models without billing', async () => {
+   const { chat, image: strictDefault } = await catalog('regular-text', 'gpt-image-1')
+   const getImageToolDef = () => JSON.stringify(calls.filter(c => c.url === '/chat/chat/completions').at(-1)?.toolDefs?.find(t => t.function?.name === 'generate_image'))
+   scenario = 'plain'
+   await conversation('schema-before', chat, strictDefault)
+   const schemaBefore = getImageToolDef()
+
+   const sunburstRes = await app.inject({
+     method: 'POST', url: '/api/v1/models',
+     payload: { modelId: 'gpt-image-2.6-sunburst', displayName: '天宫专用 Sunburst', modelKind: 'image', provider: 'custom', apiFormat: 'openai', baseUrl: base + '/manual', apiKey: 'fixture-sunburst-key' }
+   })
+   expect(sunburstRes.statusCode).toBe(200)
+   const sunburstId = sunburstRes.json().data.id as string
+   await app.inject({ method: 'PUT', url: '/api/v1/models/' + sunburstId, payload: { isEnabled: true } })
+
+   const disabledRes = await app.inject({
+     method: 'POST', url: '/api/v1/models',
+     payload: { modelId: 'disabled-painter', modelKind: 'image', provider: 'custom', apiFormat: 'openai', baseUrl: base + '/alt', apiKey: 'fixture-disabled-key' }
+   })
+   expect(disabledRes.statusCode).toBe(200)
+   await app.inject({ method: 'PUT', url: '/api/v1/models/' + disabledRes.json().data.id, payload: { isEnabled: false } })
+
+   // Schema must stay byte-identical after adding/disabling image models (Prompt Cache stability).
+   await conversation('schema-after', chat, strictDefault)
+   expect(getImageToolDef()).toBe(schemaBefore)
+
+   // 1. Default is strict gpt-image-1, yet explicit model:'gpt-image-2.6-sunburst' unlocks 16:9 + 2048x1152 and hits /manual.
+   scenario = 'custom-args'
+   customImageArgs = { prompt: '云海天宫宏伟建筑', model: 'gpt-image-2.6-sunburst', aspectRatio: '16:9', size: '2048x1152' }
+   const okRes = await conversation('pick-sunburst', chat, strictDefault, { message: '用 gpt-image-2.6-sunburst 出天宫图' })
+   const manualCalls = calls.filter(c => c.url === '/manual/images/generations')
+   expect(manualCalls).toHaveLength(1)
+   expect(manualCalls[0]).toMatchObject({ model: 'gpt-image-2.6-sunburst', auth: 'Bearer fixture-sunburst-key', body: { model: 'gpt-image-2.6-sunburst', size: '2048x1152' } })
+   expect(calls.filter(c => c.url === '/image/images/generations')).toHaveLength(0)
+   const published = await assertPublishedOriginal('pick-sunburst', okRes.data.history, merged)
+   expect(published.imageModel).toMatchObject({ modelId: 'gpt-image-2.6-sunburst', displayName: '天宫专用 Sunburst' })
+   const okToolMsg = okRes.data.history.find((m: { role: string }) => m.role === 'tool')
+   expect(JSON.parse(String(okToolMsg.content))).toMatchObject({ model: 'gpt-image-2.6-sunburst', completedFrames: [1] })
+
+   // 2. Display name also resolves cleanly.
+   customImageArgs = { prompt: '玉阙晨光', model: '天宫专用 Sunburst' }
+   await conversation('pick-display', chat, strictDefault)
+   expect(calls.filter(c => c.url === '/manual/images/generations')).toHaveLength(2)
+
+   // 3. Disabled / non-image / unknown model names fail cleanly with available models and ZERO upstream image calls.
+   const imageCallsBeforeErrors = calls.filter(c => c.url.endsWith('/images/generations')).length
+   for (const [slug, badModel, expectedHint] of [
+     ['bad-disabled', 'disabled-painter', '已停用'],
+     ['bad-chat', 'regular-text', '不是图像生成模型'],
+     ['bad-unknown', 'nonexistent-model', '未找到已启用的图像模型']
+   ] as const) {
+     customImageArgs = { prompt: '天宫', model: badModel }
+     const failRes = await conversation(slug, chat, strictDefault)
+     const toolOut = String(failRes.data.history.find((m: { role: string }) => m.role === 'tool')?.content ?? '')
+     expect(toolOut).toContain(expectedHint)
+     expect(toolOut).toContain('gpt-image-2.6-sunburst')
+   }
+   expect(calls.filter(c => c.url.endsWith('/images/generations'))).toHaveLength(imageCallsBeforeErrors)
+
+   // 4. Duplicate enabled modelId across gateways reports ambiguity until disambiguated with gatewayKey/modelId.
+   const dupImport = await app.inject({
+     method: 'POST', url: '/api/v1/model-gateways/import',
+     payload: {
+       document: {
+         kind: 'aether-model-gateways', schemaVersion: 1,
+         gateways: [{ key: 'alt-gw', name: 'alt-gw', baseUrl: base + '/alt', allowInsecureHttp: true, apiFormat: 'openai', auth: { type: 'bearer' }, models: [{ modelId: 'gpt-image-2.6-sunburst', modelKind: 'image' }] }]
+       },
+       credentials: { 'alt-gw': { apiKey: 'fixture-alt-key' } }
+     }
+   })
+   expect(dupImport.statusCode).toBe(200)
+   customImageArgs = { prompt: '天宫冲突', model: 'gpt-image-2.6-sunburst' }
+   const ambRes = await conversation('pick-ambiguous', chat, strictDefault)
+   const ambOut = String(ambRes.data.history.find((m: { role: string }) => m.role === 'tool')?.content ?? '')
+   expect(ambOut).toContain('多个同名')
+   expect(ambOut).toContain('alt-gw/gpt-image-2.6-sunburst')
+   expect(calls.filter(c => c.url === '/alt/images/generations')).toHaveLength(0)
+
+   customImageArgs = { prompt: '天宫指定网关', model: 'alt-gw/gpt-image-2.6-sunburst' }
+   await conversation('pick-scoped', chat, strictDefault)
+   expect(calls.filter(c => c.url === '/alt/images/generations')).toHaveLength(1)
+   expect(calls.filter(c => c.url === '/alt/images/generations')[0]).toMatchObject({ model: 'gpt-image-2.6-sunburst', auth: 'Bearer fixture-alt-key' })
+ }, 60000)
 })

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type JSX } from 'react'
+import { useT } from '@renderer/core/i18n'
 import { useApp } from '@renderer/core/app-context'
 import { useSecondClock } from '@renderer/core/shared-second-clock'
 import { getEngineSource, subscribeEngineSource } from '@renderer/core/engine/source'
@@ -22,6 +23,7 @@ import {
 import { Icon } from '@renderer/ui/icons'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { useMotionPresence } from '@renderer/ui/MotionPresence'
+import { MOTION_COLLAPSE_EXIT_MS } from '@renderer/ui/motion'
 import { Markdown } from './Markdown'
 import { IssueNotice } from '@renderer/ui/IssueNotice'
 import { presentClientIssue } from '@renderer/core/errors/client-issue'
@@ -44,8 +46,9 @@ type SubagentCardProps = { tool: ToolActivity; sessionId: string; defaultOpen?: 
   onPublishedLoaded?: (run: SubagentRun, reference: import('@shared/published-child').PublishedChildReference) => void }
 
 function RoundTime({ createdAt }: { createdAt?: number }): JSX.Element {
+  const t = useT()
   return <time className="subagent-card__round-time" dateTime={createdAt ? new Date(createdAt).toISOString() : undefined}>
-    {createdAt ? new Date(createdAt).toLocaleString(undefined, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '历史记录'}
+    {createdAt ? new Date(createdAt).toLocaleString(undefined, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : t('conversation.s2.subagent.historyRecord')}
   </time>
 }
 
@@ -56,6 +59,7 @@ export function SubagentCard(props: SubagentCardProps): JSX.Element {
 }
 
 function PublishedReferenceCard(props: SubagentCardProps): JSX.Element {
+  const t = useT()
   const reference = props.tool.subagentRef!
   const round = props.round
   const key = JSON.stringify([reference.source, reference.sessionId, reference.snapshotId, reference.identity.runId, reference.atSeq, reference.projectionIndex])
@@ -70,21 +74,22 @@ function PublishedReferenceCard(props: SubagentCardProps): JSX.Element {
     const operation = readPublishedChild(reference).then(run => {
       if (mounted.current) { setState({ key, loading: false, run }); props.onPublishedLoaded?.(run, reference) }
     }).catch((error: unknown) => {
-      if (mounted.current) setState({ key, loading: false, error: error instanceof Error ? error.message : '记录读取失败，请重试' })
+      if (mounted.current) setState({ key, loading: false, error: error instanceof Error ? error.message : t('conversation.s2.subagent.readRecordFailed') })
     }).finally(() => { if (pending.current === operation) pending.current = null })
     pending.current = operation
   }
   if (loaded?.run) return <SubagentRunCard {...props} tool={{ ...props.tool, subagent: loaded.run }} />
+  const fallbackAgent = t('conversation.s2.subagent.defaultName')
   return <section className={`subagent-card subagent-card--published subagent-card--work${round ? ' subagent-card--round' : ''}`} data-published-run={reference.identity.runId} data-published-seq={reference.atSeq} aria-busy={loaded?.loading === true}>
     <button type="button" className="subagent-card__header" onClick={read} disabled={loaded?.loading || props.visible === false}
-      aria-label={`查看 ${reference.identity.agentName || '子代理'} 的已发布记录`} title={`已发布记录 #${reference.atSeq}`}>
+      aria-label={t('conversation.s2.subagent.viewPublishedRecordAria', { name: reference.identity.agentName || fallbackAgent })} title={t('conversation.s2.subagent.publishedRecordSeq', { seq: reference.atSeq })}>
       <span className="subagent-card__dot">{loaded?.loading ? <Spinner size={12} /> : <Icon name="account-outline" size={16} />}</span>
-      <span className="subagent-card__name">{round ? `第 ${round.number} 轮` : reference.identity.agentName || '子代理'}</span>
+      <span className="subagent-card__name">{round ? t('conversation.s2.subagent.roundNumber', { number: round.number }) : reference.identity.agentName || fallbackAgent}</span>
       {round ? <RoundTime createdAt={round.createdAt} /> : null}
-      <span className={loaded?.error ? 'subagent-card__fail' : 'subagent-card__stopped'}>{loaded?.loading ? '读取中' : loaded?.error ? '读取失败' : '已发布'}</span>
+      <span className={loaded?.error ? 'subagent-card__fail' : 'subagent-card__stopped'}>{loaded?.loading ? t('conversation.s2.subagent.reading') : loaded?.error ? t('conversation.s2.subagent.readFailed') : t('conversation.s2.subagent.published')}</span>
       <Icon name="chevron-down" size={16} className="subagent-card__chevron" />
     </button>
-    {loaded?.error ? <IssueNotice compact issue={presentClientIssue(loaded.error, { operation: 'subagent-history', intent: 'user-read', hasContent: false })} action={{ label: '重新读取记录', onClick: read }} /> : null}
+    {loaded?.error ? <IssueNotice compact issue={presentClientIssue(loaded.error, { operation: 'subagent-history', intent: 'user-read', hasContent: false })} action={{ label: t('conversation.s2.subagent.rereadRecord'), onClick: read }} /> : null}
   </section>
 }
 
@@ -143,6 +148,7 @@ function SubagentRunCard({
   visible = true,
   round
 }: SubagentCardProps): JSX.Element {
+  const t = useT()
   const { engine, ready } = useApp()
   const remoteReadOnly = engine.snapshot.mode === 'remote'
   const sourceEpoch = useSyncExternalStore(subscribeEngineSource, getEngineSource)
@@ -170,17 +176,17 @@ function SubagentRunCard({
   const open = manualOpen ?? defaultOpen ?? (active || failed || needsUser)
   const status = toolStatusLabel(run ? { ...tool, subagent: run } : tool)
   const statusLabel = status
-  const publishedStatus = active ? '记录时运行中' : statusLabel
+  const publishedStatus = active ? t('conversation.s2.subagent.runningAtRecord') : statusLabel
   const summaryStatus = pinned ? publishedStatus : statusLabel
   const reason = run?.error?.message || tool.error || (failed && !run ? legacy.text : '')
   const goal = run?.task || (typeof args.task === 'string' ? args.task : '')
-  const title =
+  const explicitTitle =
     run?.description ||
     (typeof args.description === 'string' ? args.description : '') ||
-    goal.replace(/\s+/g, ' ').slice(0, 60) ||
-    '子代理任务'
-  const agentLabel = run?.agentName?.trim() || '子代理'
-  const showTask = title !== '子代理任务' && title.trim() !== agentLabel
+    goal.replace(/\s+/g, ' ').slice(0, 60)
+  const title = explicitTitle || t('conversation.s2.subagent.defaultTaskTitle')
+  const agentLabel = run?.agentName?.trim() || t('conversation.s2.subagent.defaultName')
+  const showTask = Boolean(explicitTitle) && explicitTitle.trim() !== agentLabel
   const presentation = useMemo(() => subagentToolPresentation(run, legacy.calls), [run, legacy.calls])
   const { calls, countLabel } = presentation
   const totalCalls = presentation.complete ? calls.length : presentation.historyCount
@@ -196,10 +202,10 @@ function SubagentRunCard({
         (run?.finishedAt && run.startedAt ? run.finishedAt - run.startedAt : legacy.durationMs))
   const tokens = run ? run.usage.totalTokens : legacy.tokens
   const tokenLabel = run?.usage.unknown
-    ? '未知'
+    ? t('conversation.s2.subagent.tokensUnknown')
     : tokens === undefined
-      ? '未记录'
-      : `${run?.usage.estimated ? '约 ' : ''}${formatTokens(tokens)}`
+      ? t('conversation.s2.subagent.tokensUnrecorded')
+      : run?.usage.estimated ? t('conversation.s2.subagent.tokensApprox', { tokens: formatTokens(tokens) }) : formatTokens(tokens)
   const failures = calls.filter((call) => call.status === 'failed').length
   const latestCall = run?.schemaVersion === 2 && run.latestActivity && isVisibleToolActivity(run.latestActivity) ? run.latestActivity : undefined
   const currentCall = latestCall?.status === 'running' ? latestCall : [...calls].sort((a, b) =>
@@ -209,8 +215,7 @@ function SubagentRunCard({
   // 「执行详情」折叠态：默认收起（运行进展由「当前：xxx」行露出）；用户点过后以用户为准
   const toolsCollapsed = toolsManual ?? true
   const toolsVisible = open && visible && !toolsCollapsed
-  const toolsPresence = useMotionPresence(toolsVisible)
-  const resultPresence = useMotionPresence(open && visible && Boolean(result))
+  const toolsPresence = useMotionPresence(toolsVisible, { exitMs: MOTION_COLLAPSE_EXIT_MS })
   const workspaceRoot = getSessionMeta(sessionId).workspacePath
   const fileContext = useMemo(() => ({ sessionId, workspaceRoot }), [sessionId, workspaceRoot])
 
@@ -223,8 +228,8 @@ function SubagentRunCard({
     }
     const parts = [...counts.entries()].map(([name, n]) => `${name} × ${n}`)
     if (parts.length <= 3) return parts.join(' · ')
-    return `${parts.slice(0, 3).join(' · ')} 等`
-  }, [calls])
+    return t('conversation.s2.subagent.toolsSummaryMore', { summary: parts.slice(0, 3).join(' · ') })
+  }, [calls, t])
 
   useEffect(() => {
     setDetailError('')
@@ -246,7 +251,7 @@ function SubagentRunCard({
       if (alive && sourceEpoch === getEngineSource()) setHistoryProtocol({ source: sourceEpoch, runId, protocol, loading: false, error: '' })
     }).catch((error: unknown) => {
       if (alive && sourceEpoch === getEngineSource()) setHistoryProtocol({ source: sourceEpoch, runId, protocol: null, loading: false,
-        error: `记录读取失败：${error instanceof Error ? error.message : String(error)}` })
+        error: t('conversation.s2.subagent.readRecordFailedWithError', { error: error instanceof Error ? error.message : String(error) }) })
     }).finally(() => {
       if (alive && sourceEpoch === getEngineSource()) historyPending.current = false
     })
@@ -269,7 +274,7 @@ function SubagentRunCard({
       })
       .catch((error: unknown) => {
         if (alive)
-          setDetailError(`详情更新失败：${error instanceof Error ? error.message : String(error)}`)
+          setDetailError(t('conversation.s2.subagent.updateDetailFailed', { error: error instanceof Error ? error.message : String(error) }))
       })
     return () => {
       alive = false
@@ -287,7 +292,7 @@ function SubagentRunCard({
     >
       <summary
         aria-expanded={open}
-        title={round && run?.modelId ? `模型 ${run.modelId}` : undefined}
+        title={round && run?.modelId ? t('conversation.s2.subagent.modelLabel', { model: run.modelId }) : undefined}
         onClick={(event) => {
           event.preventDefault()
           setManualOpen(!open)
@@ -296,33 +301,33 @@ function SubagentRunCard({
         <span className={`subagent-card__dot${failed ? ' subagent-card__dot--fail' : ''}`}>
           {round && run?.status === 'queued' ? <Icon name="clock-outline" size={14} /> : active && !pinned ? <Spinner size={12} className="subagent-card__spinner" /> : <Icon name={run?.status === 'succeeded' ? 'check' : 'circle'} size={14} />}
         </span>
-        <span className="subagent-card__name" title={round ? undefined : remoteReadOnly ? `远端 · ${agentLabel}` : agentLabel}>{round ? `第 ${round.number} 轮` : agentLabel}</span>
+        <span className="subagent-card__name" title={round ? undefined : remoteReadOnly ? t('conversation.s2.subagent.remoteAgentTitle', { name: agentLabel }) : agentLabel}>{round ? t('conversation.s2.subagent.roundNumber', { number: round.number }) : agentLabel}</span>
         {round ? <RoundTime createdAt={round.createdAt ?? run?.createdAt} /> : null}
         {!round && showTask ? <span className="subagent-card__task" title={goal || title}>
           {title}
         </span> : null}
-        <span className={failed ? 'subagent-card__fail' : 'subagent-card__stopped'} title={pinned ? `已发布记录 #${tool.subagentRef?.atSeq}` : undefined}>{summaryStatus}</span>
+        <span className={failed ? 'subagent-card__fail' : 'subagent-card__stopped'} title={pinned ? t('conversation.s2.subagent.publishedRecordSeq', { seq: tool.subagentRef?.atSeq ?? '' }) : undefined}>{summaryStatus}</span>
         <Icon name="chevron-down" size={16} className="subagent-card__chevron" />
       </summary>
 
       {reason ? needsUser || waitingForRoot ? <p className="subagent-card__question" role="status">{reason}</p> : <ErrorNotice error={reason} /> : null}
       {detailError ? <IssueNotice compact issue={presentClientIssue(detailError, { operation: 'subagent-history', intent: 'user-read', hasContent: false })} /> : null}
       {historyError ? <IssueNotice compact issue={presentClientIssue(historyError, { operation: 'subagent-history', intent: 'user-read', hasContent: Boolean(run) })}
-        busy={historyLoading} action={{ label: '重试读取', disabled: !ready, onClick: retryHistory }} /> : null}
+        busy={historyLoading} action={{ label: t('conversation.s2.subagent.retryRead'), disabled: !ready, onClick: retryHistory }} /> : null}
       {run?.stopReason ? (
         <div className="subagent-card__running">
-          结束原因：{subagentStopReasonLabel(run.stopReason)}
+          {t('conversation.s2.subagent.stopReason', { reason: subagentStopReasonLabel(run.stopReason) })}
         </div>
       ) : null}
       {run?.externalEffectStatus === 'unknown' ? (
-        <div className="subagent-card__running">已停止本地执行；外部操作结果可能未知</div>
+        <div className="subagent-card__running">{t('conversation.s2.subagent.externalEffectUnknown')}</div>
       ) : null}
 
       {/* 目标任务：淡背景块，默认两行截断，点开看全文（亮出原文方便核对任务目标） */}
       <div className="subagent-card__goal-block">
-        <div className="subagent-card__goal-label">目标任务</div>
+        <div className="subagent-card__goal-label">{t('conversation.s2.subagent.goalTask')}</div>
         <div className="subagent-card__goal-inner">
-          <pre className={`subagent-card__goal-text${goalExpanded ? '' : ' subagent-card__goal-text--clamp'}`}>{goal || '（未提供任务描述）'}</pre>
+          <pre className={`subagent-card__goal-text${goalExpanded ? '' : ' subagent-card__goal-text--clamp'}`}>{goal || t('conversation.s2.subagent.noTaskDescription')}</pre>
           {goal.length > 200 ? (
             <button
               type="button"
@@ -330,20 +335,20 @@ function SubagentRunCard({
               aria-expanded={goalExpanded}
               onClick={() => setGoalExpanded(!goalExpanded)}
             >
-              {goalExpanded ? '收起' : '展开全文'}
+              {goalExpanded ? t('conversation.s2.subagent.collapse') : t('conversation.s2.subagent.expandFull')}
             </button>
           ) : null}
         </div>
       </div>
 
       {currentCall ? (
-        <div className="subagent-card__running">{pinned ? '记录时' : '当前'}：{toolDisplayName(currentCall.name)}</div>
-      ) : active && presentation.unseenActiveCount > 0 ? <div className="subagent-card__running">{pinned ? '记录时仍有活动，详情可按需查看。' : '正在执行任务，详情可按需查看。'}</div> : latestCall ? <div className="subagent-card__running">最近：{toolDisplayName(latestCall.name)} · {latestCall.status === 'succeeded' ? '成功' : latestCall.status === 'cancelled' ? '已取消' : '失败'}</div> : null}
+        <div className="subagent-card__running">{pinned ? t('conversation.s2.subagent.activityAtRecord', { tool: toolDisplayName(currentCall.name) }) : t('conversation.s2.subagent.activityCurrent', { tool: toolDisplayName(currentCall.name) })}</div>
+      ) : active && presentation.unseenActiveCount > 0 ? <div className="subagent-card__running">{pinned ? t('conversation.s2.subagent.unseenActiveAtRecord') : t('conversation.s2.subagent.unseenActiveRunning')}</div> : latestCall ? <div className="subagent-card__running">{t('conversation.s2.subagent.latestActivity', { tool: toolDisplayName(latestCall.name), status: latestCall.status === 'succeeded' ? t('conversation.s2.subagent.statusSucceeded') : latestCall.status === 'cancelled' ? t('conversation.s2.subagent.statusCancelled') : t('conversation.s2.subagent.statusFailed') })}</div> : null}
 
       {/* 执行详情：默认收起一行（按类型统计），展开是紧凑日志行 */}
       {totalCalls === 0 ? (
         <div className="subagent-card__running">
-          {active ? pinned ? '此记录保存时，子代理仍在执行。' : '子代理正在执行任务…' : '没有可显示的工具调用记录'}
+          {active ? pinned ? t('conversation.s2.subagent.stillRunningAtRecord') : t('conversation.s2.subagent.runningEllipsis') : t('conversation.s2.subagent.noToolCalls')}
         </div>
       ) : (
         <div className="subagent-card__tools-block">
@@ -354,19 +359,19 @@ function SubagentRunCard({
             onClick={() => setToolsManual(toolsCollapsed ? false : true)}
           >
             <Icon name={toolsCollapsed ? 'chevron-right' : 'chevron-down'} size={16} />
-            <span>执行详情 · {countLabel}</span>
+            <span>{t('conversation.s2.subagent.executionDetails', { countLabel })}</span>
             {toolsCollapsed && toolsTypeSummary ? (
-              <span className="subagent-card__tools-summary">{run?.schemaVersion === 2 && run.coverage.hasMore ? '最近记录：' : ''}{toolsTypeSummary}</span>
+              <span className="subagent-card__tools-summary">{run?.schemaVersion === 2 && run.coverage.hasMore ? t('conversation.s2.subagent.recentRecordsPrefix', { summary: toolsTypeSummary }) : toolsTypeSummary}</span>
             ) : null}
             {failures > 0 ? (
-              <span className="subagent-card__fail"> · {failures} 项已显示记录失败</span>
+              <span className="subagent-card__fail">{t('conversation.s2.subagent.visibleFailures', { count: failures })}</span>
             ) : null}
           </button>
           {toolsPresence.present ? <div className="ui-motion-collapse" {...toolsPresence.motionProps}><div className="ui-motion-collapse__content">{
             run?.schemaVersion === 2 && canPageSubagentHistory(run, protocol) ? <SubagentToolHistory run={run} visible={toolsVisible} /> : <div className="subagent-card__tools-list">
-              {run && historyLoading ? <p className="subagent-history__notice" role="status">正在确认记录读取方式…</p> : null}
-              {run && !ready ? <p className="subagent-history__notice">当前显示已保存的记录，连接引擎后可读取更多历史。</p> : null}
-              {run && protocol === 1 ? <p className="subagent-history__notice">当前引擎仅支持已有工具记录，升级引擎后可按需加载历史与详情。</p> : null}
+              {run && historyLoading ? <p className="subagent-history__notice" role="status">{t('conversation.s2.subagent.checkingReadMode')}</p> : null}
+              {run && !ready ? <p className="subagent-history__notice">{t('conversation.s2.subagent.savedRecordsOfflineNotice')}</p> : null}
+              {run && protocol === 1 ? <p className="subagent-history__notice">{t('conversation.s2.subagent.legacyEngineNotice')}</p> : null}
               {calls.map((call) => (
                 <SubagentToolRow key={call.id} call={call} visible={toolsVisible} />
               ))}
@@ -376,10 +381,10 @@ function SubagentRunCard({
       )}
 
       {/* 返回结果：实背景块，产出主体（与过程记录拉开层次） */}
-      {resultPresence.present ? (
-        <div className="subagent-card__result-block" {...resultPresence.motionProps}>
+      {result ? (
+        <div className="subagent-card__result-block">
           <div className="subagent-card__result-label">
-            {run ? subagentResultPresentation(run, result).label : '返回结果'}
+            {run ? subagentResultPresentation(run, result).label : t('conversation.s2.subagent.returnResult')}
           </div>
           <div className="subagent-card__result-inner">
             {run ? <SubagentResultReader key={JSON.stringify([sourceEpoch, run.runId, run.resultRef])} run={run} visible={open && visible}>{failed ? (
@@ -397,12 +402,12 @@ function SubagentRunCard({
         </div>
       ) : null}
       <div className="subagent-card__footer">
-        {pinned ? <span>已发布记录 #{tool.subagentRef?.atSeq}</span> : null}
-        {remoteReadOnly ? <span>远端</span> : null}
-        {!round && run?.modelId ? <span>模型 {run.modelId}</span> : null}
+        {pinned ? <span>{t('conversation.s2.subagent.publishedRecordSeq', { seq: tool.subagentRef?.atSeq ?? '' })}</span> : null}
+        {remoteReadOnly ? <span>{t('conversation.s2.subagent.remoteBadge')}</span> : null}
+        {!round && run?.modelId ? <span>{t('conversation.s2.subagent.modelLabel', { model: run.modelId })}</span> : null}
         {!round ? <span>{countLabel}</span> : null}
-        <span>Tokens {tokenLabel}</span>
-        {elapsed !== undefined && elapsed > 0 ? <span>耗时 {elapsed < 1000 ? '<1s' : duration(elapsed)}</span> : null}
+        <span>{t('conversation.s2.subagent.tokensLabel', { tokens: tokenLabel })}</span>
+        {elapsed !== undefined && elapsed > 0 ? <span>{t('conversation.s2.subagent.elapsedLabel', { duration: elapsed < 1000 ? '<1s' : duration(elapsed) })}</span> : null}
       </div>
     </details>
   )

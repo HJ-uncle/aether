@@ -22,6 +22,7 @@
  * UI 必须分别说明命令审批与文件路径范围，不能把后者仅归于 full-access。
  */
 import { request } from './client'
+import { t } from '../i18n'
 
 export type SecurityMode = 'safe' | 'standard' | 'full-access'
 export type PolicyAction = 'allow' | 'ask' | 'deny'
@@ -92,11 +93,11 @@ export const DEFAULT_GUARDIAN_CONFIG: GuardianConfig = {
 }
 
 export const SECURITY_AUDIT_EVENT_LABELS: Record<string, string> = {
-  guardian_approved: 'Guardian 自动放行',
-  guardian_escalated: 'Guardian 转人工确认',
-  guardian_fallback: 'Guardian 审查回退',
-  guardian_overridden: 'Guardian 人工覆写放行',
-  guardian_config_updated: '更新 Guardian 配置'
+  get guardian_approved() { return t('core.security.auditApproved') },
+  get guardian_escalated() { return t('core.security.auditEscalated') },
+  get guardian_fallback() { return t('core.security.auditFallback') },
+  get guardian_overridden() { return t('core.security.auditOverridden') },
+  get guardian_config_updated() { return t('core.security.auditConfigUpdated') }
 }
 
 export function getSecurityAuditEventLabel(eventType: string): string {
@@ -278,27 +279,27 @@ export const SECURITY_MODES: readonly SecurityMode[] = ['safe', 'standard', 'ful
 export const MODE_DESCRIPTORS: readonly ModeDescriptor[] = [
   {
     value: 'safe',
-    label: '安全模式',
-    summary: '白名单 + 完整策略检查：高危命令直接拒绝，未知命令先问你。'
+    get label() { return t('core.security.modeSafeLabel') },
+    get summary() { return t('core.security.modeSafeSummary') }
   },
   {
     value: 'standard',
-    label: '标准模式',
-    summary: '普通命令默认在沙箱内执行；申请脱离沙箱、命中拒绝规则或注入检测时需确认。',
-    warning: '允许 Agent 读写工作区以外的文件。'
+    get label() { return t('core.security.modeStandardLabel') },
+    get summary() { return t('core.security.modeStandardSummary') },
+    get warning() { return t('core.security.modeStandardWarning') }
   },
   {
     value: 'full-access',
-    label: '完全访问',
-    summary: '本会话的操作确认自动通过，提问仍需你回答（保留审计日志）。',
-    warning: '同时会解除工具的工作区路径限制，Agent 可读写工作区以外的文件。'
+    get label() { return t('core.security.modeFullLabel') },
+    get summary() { return t('core.security.modeFullSummary') },
+    get warning() { return t('core.security.modeFullWarning') }
   }
 ]
 
 export const ACTION_LABELS: Record<PolicyAction, string> = {
-  allow: '放行',
-  ask: '询问',
-  deny: '拒绝'
+  get allow() { return t('core.security.actionAllow') },
+  get ask() { return t('core.security.actionAsk') },
+  get deny() { return t('core.security.actionDeny') }
 }
 
 /** 模式取值校验（纯函数，用于校验外部返回与界面入参） */
@@ -326,8 +327,8 @@ export function buildModePayload(
   sessionId: string,
   mode: SecurityMode
 ): { sessionId: string; mode: SecurityMode } {
-  if (!sessionId) throw new Error('缺少会话 ID，无法切换安全模式')
-  if (!isSecurityMode(mode)) throw new Error(`未知的安全模式：${String(mode)}`)
+  if (!sessionId) throw new Error(t('core.security.missingSessionSwitch'))
+  if (!isSecurityMode(mode)) throw new Error(t('core.security.unknownModeArg', { mode: String(mode) }))
   return { sessionId, mode }
 }
 
@@ -339,13 +340,13 @@ export function isRiskyMode(mode: SecurityMode | null): boolean {
 // ==================== 安全模式 ====================
 
 export async function getSecurityMode(sessionId: string): Promise<SecurityMode> {
-  if (!sessionId) throw new Error('缺少会话 ID，无法读取安全模式')
+  if (!sessionId) throw new Error(t('core.security.missingSessionRead'))
   const result = await request({ method: 'GET', path: '/security/mode', query: { sessionId } })
-  if (!result.ok) throw new Error(result.message || '读取安全模式失败')
+  if (!result.ok) throw new Error(result.message || t('core.security.readModeFailed'))
   const mode = parseSecurityMode(result.data)
-  if (!mode) throw new Error('引擎返回了未知的安全模式，请重新读取')
+  if (!mode) throw new Error(t('core.security.unknownModeResponse'))
   if (result.data && typeof result.data === 'object' && 'sessionId' in result.data && result.data.sessionId !== sessionId) {
-    throw new Error('安全模式响应的会话不匹配，请重新读取')
+    throw new Error(t('core.security.modeSessionMismatch'))
   }
   return mode
 }
@@ -356,7 +357,7 @@ export async function setSecurityMode(sessionId: string, mode: SecurityMode): Pr
     path: '/security/mode',
     body: buildModePayload(sessionId, mode)
   })
-  if (!result.ok) throw new Error(result.message || '切换安全模式失败')
+  if (!result.ok) throw new Error(result.message || t('core.security.switchModeFailed'))
 }
 
 // ==================== 策略规则 ====================
@@ -367,7 +368,7 @@ export async function listPolicies(): Promise<PolicyRule[]> {
     path: '/security/policies',
     query: { current: 1, pageSize: 200 }
   })
-  if (!result.ok) throw new Error(result.message || '读取策略规则失败')
+  if (!result.ok) throw new Error(result.message || t('core.security.readRulesFailed'))
   return result.data ?? []
 }
 
@@ -377,25 +378,25 @@ export async function listPolicies(): Promise<PolicyRule[]> {
  */
 export async function updatePolicy(id: number, patch: Partial<PolicyRule>): Promise<void> {
   const result = await request({ method: 'PUT', path: `/security/policies/${id}`, body: patch })
-  if (!result.ok) throw new Error(result.message || '更新策略规则失败')
+  if (!result.ok) throw new Error(result.message || t('core.security.updateRuleFailed'))
 }
 
 export async function deletePolicy(id: number): Promise<void> {
   const result = await request({ method: 'DELETE', path: `/security/policies/${id}` })
-  if (!result.ok) throw new Error(result.message || '删除策略规则失败')
+  if (!result.ok) throw new Error(result.message || t('core.security.deleteRuleFailed'))
 }
 
 /** 恢复默认规则：引擎会清空后重新注入内置规则，用户的改动会丢失 */
 export async function resetPolicies(): Promise<void> {
   const result = await request({ method: 'POST', path: '/security/policies/reset' })
-  if (!result.ok) throw new Error(result.message || '恢复默认规则失败')
+  if (!result.ok) throw new Error(result.message || t('core.security.resetRulesFailed'))
 }
 
 // ==================== 源码变更保护 ====================
 
 export async function getSourceChangeProtection(): Promise<boolean> {
   const result = await request<{ enabled?: unknown }>({ method: 'GET', path: '/security/source-change-protection' })
-  if (!result.ok) throw new Error(result.message || '读取源码变更保护设置失败')
+  if (!result.ok) throw new Error(result.message || t('core.security.readSourceGuardFailed'))
   return result.data?.enabled === true
 }
 
@@ -405,7 +406,7 @@ export async function setSourceChangeProtection(enabled: boolean): Promise<boole
     path: '/security/source-change-protection',
     body: { enabled }
   })
-  if (!result.ok) throw new Error(result.message || '保存源码变更保护设置失败')
+  if (!result.ok) throw new Error(result.message || t('core.security.saveSourceGuardFailed'))
   return result.data?.enabled === true
 }
 
@@ -421,7 +422,7 @@ export async function getGuardianConfig(): Promise<GuardianConfig> {
   const result = await request<unknown>({ method: 'GET', path: '/security/guardian' })
   if (!result.ok) {
     if (isGuardianEndpointUnsupported(result)) return { ...DEFAULT_GUARDIAN_CONFIG }
-    throw new Error(result.message || '读取 Guardian 自动审批设置失败')
+    throw new Error(result.message || t('core.security.readGuardianFailed'))
   }
   return normalizeGuardianConfig(result.data)
 }
@@ -441,7 +442,7 @@ export async function updateGuardianConfig(patch: Partial<GuardianConfig>): Prom
   })
   if (!result.ok) {
     if (isGuardianEndpointUnsupported(result)) return { ...DEFAULT_GUARDIAN_CONFIG }
-    throw new Error(result.message || '保存 Guardian 自动审批设置失败')
+    throw new Error(result.message || t('core.security.saveGuardianFailed'))
   }
   return normalizeGuardianConfig(result.data ?? body)
 }
@@ -541,7 +542,7 @@ export async function getNetworkPolicy(): Promise<NetworkPolicyConfig> {
   const result = await request<unknown>({ method: 'GET', path: '/security/network-policy' })
   if (!result.ok) {
     if (isNetworkPolicyEndpointUnsupported(result)) return { ...DEFAULT_NETWORK_POLICY_CONFIG }
-    throw new Error(result.message || '读取沙箱网络代理设置失败')
+    throw new Error(result.message || t('core.security.readSandboxProxyFailed'))
   }
   return normalizeNetworkPolicyConfig(result.data)
 }
@@ -555,7 +556,7 @@ export async function updateNetworkPolicy(patch: Partial<NetworkPolicyConfig>): 
   })
   if (!result.ok) {
     if (isNetworkPolicyEndpointUnsupported(result)) return normalizeNetworkPolicyConfig(patch)
-    throw new Error(result.message || '保存沙箱网络代理设置失败')
+    throw new Error(result.message || t('core.security.saveSandboxProxyFailed'))
   }
   return normalizeNetworkPolicyConfig(result.data ?? patch)
 }

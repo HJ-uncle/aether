@@ -1,4 +1,5 @@
 import { formatUnsavedFileSummary, UNSAVED_FILE_SUMMARY_LIMIT } from '@renderer/core/editor/close-confirmation'
+import { t } from '@renderer/core/i18n'
 
 export { formatUnsavedFileSummary, UNSAVED_FILE_SUMMARY_LIMIT }
 
@@ -123,8 +124,8 @@ export async function resolveUnsavedPreviewDialog(action: 'save' | 'discard' | '
     if (!result.ok) {
       const files = collectDirtyPreviewFiles(targetPaths)
       const message = result.conflictName
-        ? `「${result.conflictName}」存在外部修改冲突，已中止操作，请先处理冲突或选择放弃更改。`
-        : (result.error || '保存失败，请检查文件权限后重试。')
+        ? t('workspace.unsaved.conflictError', { name: result.conflictName })
+        : (result.error || t('workspace.unsaved.saveFailed'))
       dialogState = { ...dialogState, files, saving: false, error: message }
       notify()
       return

@@ -1,8 +1,15 @@
 import crypto from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { modelMessageContent } from '../utils/model-context.js'
 import { imageToolPayload } from '../utils/multimodal-context.js'
 import type { Message, Tool } from '../agent-context/index.js'
+import { sanitizeGeminiToolSchema } from './gemini-schema.js'
 import { readThoughtSignature, toolThoughtSignature } from './thought-signature.js'
+import { observeRequest, observeStreamRequest, openAIUsageFromSnapshot, openAIUsageSnapshot, prepareRequestContext, type OpenAIUsageSnapshot } from './request-attempt.js'
+import { requestContextMessage } from './request-context.js'
+import { DataInspectionError } from './data-inspection.js'
+import { chatToolsDisabled } from '../model-capabilities/overrides.js'
+import { assertToolCallsEnabled, incompleteToolCall, invalidToolCall } from './tool-call-integrity.js'
 import type { LLMAdapter, LLMAdapterOptions, LLMResponse, LLMStreamChunk } from './types.js'
 
 const DEFAULT_GOOGLE_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta'
@@ -35,34 +42,8 @@ function buildGoogleEndpoint(baseUrl: string, model: string, stream: boolean): s
   return `${prefix}/${encodeURIComponent(cleanModel)}:${action}`
 }
 
-function sanitizeJsonSchemaForGoogle(schema: unknown): unknown {
-  if (!schema || typeof schema !== 'object') return schema
-  if (Array.isArray(schema)) return schema.map(sanitizeJsonSchemaForGoogle)
-  const record = schema as Record<string, unknown>
-  const next: Record<string, unknown> = {}
-  for (const [key, value] of Object.entries(record)) {
-    if (key === '$schema' || key === 'additionalProperties' || key === '$id' || key === '$defs' || key === 'definitions') {
-      continue
-    }
-    if (key === 'properties' && value && typeof value === 'object' && !Array.isArray(value)) {
-      const props: Record<string, unknown> = {}
-      for (const [propName, propSchema] of Object.entries(value as Record<string, unknown>)) {
-        props[propName] = sanitizeJsonSchemaForGoogle(propSchema)
-      }
-      next[key] = props
-      continue
-    }
-    if (key === 'items') {
-      next[key] = sanitizeJsonSchemaForGoogle(value)
-      continue
-    }
-    if ((key === 'anyOf' || key === 'oneOf' || key === 'allOf') && Array.isArray(value)) {
-      next[key] = value.map(sanitizeJsonSchemaForGoogle)
-      continue
-    }
-    next[key] = value
-  }
-  return next
+export function sanitizeJsonSchemaForGoogle(schema: unknown): unknown {
+  return sanitizeGeminiToolSchema(schema, 'google')
 }
 
 const visionDisabled = 'Image pixels were not sent: vision is disabled for the selected model.'
@@ -194,7 +175,7 @@ function convertMessagesToGoogle(
   }
 
   if (requestContext?.trim()) {
-    pushContent('user', [{ text: requestContext.trim() }])
+    pushContent('user', [{ text: requestContextMessage(requestContext).content }])
   }
 
   return {
@@ -241,11 +222,105 @@ function buildThinkingConfig(options?: LLMAdapterOptions): Record<string, unknow
   return undefined
 }
 
-function mapFinishReason(raw?: string, hasToolCalls?: boolean): 'stop' | 'tool_calls' | 'length' | 'error' {
-  if (hasToolCalls) return 'tool_calls'
-  if (raw === 'MAX_TOKENS') return 'length'
-  if (raw === 'SAFETY' || raw === 'RECITATION' || raw === 'PROHIBITED_CONTENT' || raw === 'BLOCKLIST') return 'error'
-  return 'stop'
+type GoogleCall = NonNullable<LLMResponse['toolCalls']>[number]
+
+function googleUsage(data: Record<string, unknown>, previous?: OpenAIUsageSnapshot): OpenAIUsageSnapshot | undefined {
+  const usage = data.usageMetadata as Record<string, unknown> | undefined
+  if (!usage) return previous
+  // Keep missing stream counts absent. Only the physical attempt ledger defaults them and sets unknown.
+  return openAIUsageSnapshot({ prompt_tokens: usage.promptTokenCount, completion_tokens: usage.candidatesTokenCount,
+    cache_hit_tokens: usage.cachedContentTokenCount, reasoning_tokens: usage.thoughtsTokenCount }, previous)
+}
+
+/** Keep native calls pending until the candidate has a successful terminal reason. */
+class GoogleCandidate {
+  readonly calls = new Map<string, GoogleCall>()
+  finish?: string
+
+  constructor(private readonly disabled: boolean) {}
+
+  consume(data: Record<string, unknown>) {
+    // A blocked prompt can arrive without candidates or after a provisional function call.
+    const feedback = data.promptFeedback as { blockReason?: unknown } | undefined
+    if (feedback?.blockReason) throw new DataInspectionError('input')
+    const first = Array.isArray(data.candidates) ? data.candidates[0] : undefined
+    const reason = first?.finishReason
+    if (reason === 'MALFORMED_FUNCTION_CALL' || reason === 'UNEXPECTED_TOOL_CALL' || reason === 'TOO_MANY_TOOL_CALLS') {
+      throw Object.assign(new Error(`Google 模型未能生成有效的工具调用（${reason}），未执行该批工具。请重试或更换模型。`),
+        { code: reason, retryable: false })
+    }
+    if (this.finish && reason && reason !== this.finish) invalidToolCall()
+    const parts = Array.isArray(first?.content?.parts) ? first.content.parts : []
+    let content = '', reasoningContent = ''
+    for (const part of parts) {
+      if (typeof part.text === 'string') {
+        if (part.thought === true) reasoningContent += part.text
+        else content += part.text
+      }
+      if (part.functionCall === undefined) continue
+      assertToolCallsEnabled(this.disabled)
+      const fc = part.functionCall as Record<string, unknown>
+      if (!fc || typeof fc.name !== 'string' || !fc.name.trim()) invalidToolCall()
+      if (fc.partialArgs !== undefined || fc.willContinue || !fc.args) incompleteToolCall()
+      if (typeof fc.args !== 'object' || Array.isArray(fc.args)) invalidToolCall()
+      const args = fc.args as Record<string, unknown>
+      const signature = readThoughtSignature(part)
+      if (fc.id !== undefined && (typeof fc.id !== 'string' || !fc.id.trim())) invalidToolCall()
+      const id = fc.id as string | undefined
+      // Native Gemini often supplies no call ID. A repeated part can reorder JSON properties.
+      const existing = id ? this.calls.get(id) : [...this.calls.values()].find(call => call.name === fc.name && isDeepStrictEqual(call.args, args))
+      if (existing) {
+        if (existing.name !== fc.name || !isDeepStrictEqual(existing.args, args)) invalidToolCall()
+        if (signature) existing.thoughtSignature ??= signature
+      } else {
+        if (this.finish) invalidToolCall()
+        const key = id ?? `call_${crypto.randomUUID().replace(/-/g, '').slice(0, 24)}`
+        this.calls.set(key, { id: key, name: fc.name, args, ...(signature ? { thoughtSignature: signature } : {}) })
+      }
+    }
+    if (typeof reason === 'string' && reason) this.finish = reason
+    if (this.calls.size && this.finish && this.finish !== 'STOP') incompleteToolCall()
+    return { content, reasoningContent }
+  }
+
+  finishReason(): LLMResponse['finishReason'] {
+    if (!this.finish) throw Object.assign(new Error('Google 模型响应在确认完成前中断，未执行工具。'),
+      { code: 'INCOMPLETE_STREAM', retryable: !this.calls.size })
+    if (this.finish === 'MAX_TOKENS') return 'length'
+    if (this.finish !== 'STOP') return 'error'
+    return this.calls.size ? 'tool_calls' : 'stop'
+  }
+}
+
+async function* googleEvents(response: Response, candidate: GoogleCandidate) {
+  if (!response.body) throw new Error('Google API stream returned an empty response body')
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  try {
+    while (true) {
+      const { value, done } = await reader.read()
+      buffer += decoder.decode(value, { stream: !done })
+      const lines = buffer.split(/\r?\n/)
+      if (!done) buffer = lines.pop() ?? ''
+      for (const line of lines) {
+        const trimmed = line.trim()
+        if (!trimmed.startsWith('data:')) continue
+        const payload = trimmed.slice(5).trim()
+        if (!payload || payload === '[DONE]') continue
+        let frame: Record<string, unknown>
+        try { frame = JSON.parse(payload) as Record<string, unknown> }
+        catch { incompleteToolCall() }
+        if (frame?.error) throw new Error('Google 模型返回错误，未完成响应。')
+        yield { frame, ...candidate.consume(frame) }
+      }
+      if (done) break
+    }
+    candidate.finishReason()
+  } finally {
+    await reader.cancel().catch(() => {})
+    reader.releaseLock()
+  }
 }
 
 export class GoogleAdapter implements LLMAdapter {
@@ -273,18 +348,24 @@ export class GoogleAdapter implements LLMAdapter {
     return headers
   }
 
-  private buildRequestBody(messages: Message[], options?: LLMAdapterOptions): Record<string, unknown> {
+  private request(messages: Message[], model: string, options?: LLMAdapterOptions) {
     const { systemInstruction, contents } = convertMessagesToGoogle(
       messages,
       this.supportsVision,
       options?.systemPrompt,
       options?.requestContext,
     )
+    const disabled = chatToolsDisabled(options?.extraParams)
+    const tools = disabled ? undefined : buildGoogleTools(options?.tools)
+    // Project only for admission and system diagnostics. Keep image bytes out of text estimates.
+    const observation = contents.map(({ role, parts }) => ({ role, content: parts.map(part => {
+      if (part.inlineData) return { type: 'image', source: { type: 'base64', media_type: part.inlineData.mimeType, data: part.inlineData.data } }
+      return part.text !== undefined ? { type: 'text', text: part.text } : part
+    }) }))
+    const context = prepareRequestContext(options, { model, messages: observation, tools, system: systemInstruction?.parts }, options?.maxTokens)
     const generationConfig: Record<string, unknown> = {}
     if (typeof options?.temperature === 'number') generationConfig.temperature = options.temperature
-    if (typeof options?.maxTokens === 'number' && options.maxTokens > 0) {
-      generationConfig.maxOutputTokens = options.maxTokens
-    }
+    if (typeof context.maxTokens === 'number' && context.maxTokens > 0) generationConfig.maxOutputTokens = context.maxTokens
     const thinkingConfig = buildThinkingConfig(options)
     if (thinkingConfig) {
       const reconciled = { ...thinkingConfig }
@@ -302,214 +383,58 @@ export class GoogleAdapter implements LLMAdapter {
       generationConfig.thinkingConfig = reconciled
     }
 
-    const tools = buildGoogleTools(options?.tools)
-    return {
-      ...(systemInstruction ? { systemInstruction } : {}),
-      contents,
-      ...(tools ? { tools } : {}),
+    const body = {
+      ...(systemInstruction ? { systemInstruction } : {}), contents, ...(tools ? { tools } : {}),
       ...(Object.keys(generationConfig).length ? { generationConfig } : {}),
     }
+    return { body, context, disabled, wire: { protocol: 'google' as const, wireParams: body } }
+  }
+
+  private async send(url: string, body: Record<string, unknown>, signal?: AbortSignal) {
+    const response = await fetch(url, { method: 'POST', headers: this.buildHeaders(), body: JSON.stringify(body), signal })
+    if (!response.ok) {
+      const errorText = await response.text().catch(() => '')
+      throw Object.assign(new Error(`Google API error (${response.status}): ${errorText || response.statusText}`), { status: response.status })
+    }
+    return response
   }
 
   async complete(messages: Message[], options?: LLMAdapterOptions): Promise<LLMResponse> {
     const model = options?.model || this.model
     const url = buildGoogleEndpoint(this.baseUrl, model, false)
-    const body = this.buildRequestBody(messages, options)
-
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: this.buildHeaders(),
-      body: JSON.stringify(body),
-      signal: options?.signal,
-    })
-
-    if (!response.ok) {
-      const errorText = await response.text().catch(() => '')
-      throw new Error(`Google API error (${response.status}): ${errorText || response.statusText}`)
-    }
-
-    const data = await response.json() as Record<string, unknown>
-    const candidates = Array.isArray(data.candidates) ? data.candidates as Array<Record<string, unknown>> : []
-    const first = candidates[0] ?? {}
-    const contentObj = first.content && typeof first.content === 'object' ? first.content as Record<string, unknown> : {}
-    const parts = Array.isArray(contentObj.parts) ? contentObj.parts as Array<Record<string, unknown>> : []
-
-    let content = ''
-    let reasoningContent = ''
-    const toolCalls: NonNullable<LLMResponse['toolCalls']> = []
-
-    for (const part of parts) {
-      if (typeof part.text === 'string') {
-        if (part.thought === true) reasoningContent += part.text
-        else content += part.text
-      }
-      if (part.functionCall && typeof part.functionCall === 'object') {
-        const fc = part.functionCall as Record<string, unknown>
-        const name = typeof fc.name === 'string' ? fc.name : ''
-        const args = fc.args && typeof fc.args === 'object' && !Array.isArray(fc.args)
-          ? fc.args as Record<string, unknown>
-          : {}
-        const thoughtSignature = readThoughtSignature(part)
-        if (name) {
-          toolCalls.push({
-            id: `call_${crypto.randomUUID().replace(/-/g, '').slice(0, 24)}`,
-            name,
-            args,
-            ...(thoughtSignature ? { thoughtSignature } : {}),
-          })
-        }
-      }
-    }
-
-    const usage = data.usageMetadata && typeof data.usageMetadata === 'object'
-      ? data.usageMetadata as Record<string, unknown>
-      : {}
-    const promptTokens = Number(usage.promptTokenCount) || 0
-    const completionTokens = Number(usage.candidatesTokenCount) || 0
-    const cacheHitTokens = typeof usage.cachedContentTokenCount === 'number' ? usage.cachedContentTokenCount : undefined
-    const reasoningTokens = typeof usage.thoughtsTokenCount === 'number' ? usage.thoughtsTokenCount : undefined
-    const rawFinish = typeof first.finishReason === 'string' ? first.finishReason : undefined
-
-    return {
-      content,
-      ...(reasoningContent ? { reasoningContent } : {}),
-      ...(toolCalls.length ? { toolCalls } : {}),
-      promptTokens,
-      completionTokens,
-      ...(cacheHitTokens !== undefined ? { cacheHitTokens } : {}),
-      ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
-      finishReason: mapFinishReason(rawFinish, toolCalls.length > 0),
-      model,
-    }
+    const { body, context, wire, disabled } = this.request(messages, model, options)
+    let usage: OpenAIUsageSnapshot | undefined
+    return observeRequest(async () => {
+      const response = await this.send(url, body, options?.signal)
+      const data = await response.json() as Record<string, unknown>
+      usage = googleUsage(data)
+      const candidate = new GoogleCandidate(disabled)
+      const { content, reasoningContent } = candidate.consume(data)
+      return { content, ...(reasoningContent ? { reasoningContent } : {}), model,
+        finishReason: candidate.finishReason(), ...(candidate.calls.size ? { toolCalls: [...candidate.calls.values()] } : {}),
+        promptTokens: 0, completionTokens: 0, ...usage }
+    }, context, this.provider, model, () => openAIUsageFromSnapshot(usage), { wire })
   }
 
   async *stream(messages: Message[], options?: LLMAdapterOptions): AsyncIterable<LLMStreamChunk> {
     const model = options?.model || this.model
     const url = buildGoogleEndpoint(this.baseUrl, model, true)
-    const body = this.buildRequestBody(messages, options)
-
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: this.buildHeaders(),
-      body: JSON.stringify(body),
-      signal: options?.signal,
-    })
-
-    if (!response.ok) {
-      const errorText = await response.text().catch(() => '')
-      throw new Error(`Google API error (${response.status}): ${errorText || response.statusText}`)
+    const { body, context, wire, disabled } = this.request(messages, model, options)
+    const candidate = new GoogleCandidate(disabled)
+    let usage: OpenAIUsageSnapshot | undefined
+    const observed = await observeStreamRequest(async () => googleEvents(await this.send(url, body, options?.signal), candidate),
+      context, this.provider, model, ({ frame }) => {
+        usage = googleUsage(frame, usage)
+        return openAIUsageFromSnapshot(usage)
+      }, () => Boolean(candidate.finish), { wire })
+    for await (const { content, reasoningContent } of observed) {
+      if (content || reasoningContent) yield { done: false, ...(content ? { content } : {}), ...(reasoningContent ? { reasoningContent } : {}) }
     }
-    if (!response.body) {
-      throw new Error('Google API stream returned an empty response body')
-    }
-
-    const reader = response.body.getReader()
-    const decoder = new TextDecoder()
-    let buffer = ''
-    let toolIndex = 0
-    let hasToolCalls = false
-    let lastFinishReason: string | undefined
-    let promptTokens: number | undefined
-    let completionTokens: number | undefined
-    let cacheHitTokens: number | undefined
-    let reasoningTokens: number | undefined
-
-    const processEventData = (rawJson: string): LLMStreamChunk | null => {
-      let data: Record<string, unknown>
-      try {
-        data = JSON.parse(rawJson) as Record<string, unknown>
-      } catch {
-        return null
-      }
-
-      const usage = data.usageMetadata && typeof data.usageMetadata === 'object'
-        ? data.usageMetadata as Record<string, unknown>
-        : undefined
-      if (usage) {
-        if (typeof usage.promptTokenCount === 'number') promptTokens = usage.promptTokenCount
-        if (typeof usage.candidatesTokenCount === 'number') completionTokens = usage.candidatesTokenCount
-        if (typeof usage.cachedContentTokenCount === 'number') cacheHitTokens = usage.cachedContentTokenCount
-        if (typeof usage.thoughtsTokenCount === 'number') reasoningTokens = usage.thoughtsTokenCount
-      }
-
-      const candidates = Array.isArray(data.candidates) ? data.candidates as Array<Record<string, unknown>> : []
-      const first = candidates[0] ?? {}
-      if (typeof first.finishReason === 'string') lastFinishReason = first.finishReason
-      const contentObj = first.content && typeof first.content === 'object' ? first.content as Record<string, unknown> : {}
-      const parts = Array.isArray(contentObj.parts) ? contentObj.parts as Array<Record<string, unknown>> : []
-
-      let content = ''
-      let reasoningContent = ''
-      const toolCalls: NonNullable<LLMStreamChunk['toolCalls']> = []
-
-      for (const part of parts) {
-        if (typeof part.text === 'string') {
-          if (part.thought === true) reasoningContent += part.text
-          else content += part.text
-        }
-        if (part.functionCall && typeof part.functionCall === 'object') {
-          const fc = part.functionCall as Record<string, unknown>
-          const name = typeof fc.name === 'string' ? fc.name : ''
-          const args = fc.args && typeof fc.args === 'object' ? fc.args : {}
-          const thoughtSignature = readThoughtSignature(part)
-          if (name) {
-            hasToolCalls = true
-            toolCalls.push({
-              id: `call_${crypto.randomUUID().replace(/-/g, '').slice(0, 24)}`,
-              name,
-              args: JSON.stringify(args),
-              index: toolIndex++,
-              ...(thoughtSignature ? { thoughtSignature } : {}),
-            })
-          }
-        }
-      }
-
-      if (!content && !reasoningContent && toolCalls.length === 0) return null
-      return {
-        ...(content ? { content } : {}),
-        ...(reasoningContent ? { reasoningContent } : {}),
-        ...(toolCalls.length ? { toolCalls } : {}),
-        done: false,
-      }
-    }
-
-    try {
-      while (true) {
-        const { value, done } = await reader.read()
-        if (done) break
-        buffer += decoder.decode(value, { stream: true })
-        const lines = buffer.split(/\r?\n/)
-        buffer = lines.pop() ?? ''
-        for (const line of lines) {
-          const trimmed = line.trim()
-          if (!trimmed.startsWith('data:')) continue
-          const payload = trimmed.slice(5).trim()
-          if (!payload || payload === '[DONE]') continue
-          const chunk = processEventData(payload)
-          if (chunk) yield chunk
-        }
-      }
-      if (buffer.trim().startsWith('data:')) {
-        const payload = buffer.trim().slice(5).trim()
-        if (payload && payload !== '[DONE]') {
-          const chunk = processEventData(payload)
-          if (chunk) yield chunk
-        }
-      }
-    } finally {
-      reader.releaseLock()
-    }
-
-    yield {
-      done: true,
-      finishReason: mapFinishReason(lastFinishReason, hasToolCalls),
-      ...(promptTokens !== undefined ? { promptTokens } : {}),
-      ...(completionTokens !== undefined ? { completionTokens } : {}),
-      ...(cacheHitTokens !== undefined ? { cacheHitTokens } : {}),
-      ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
-      model,
-    }
+    const finishReason = candidate.finishReason()
+    if (candidate.calls.size) yield { done: false, toolCalls: [...candidate.calls.values()].map((call, index) => ({
+      ...call, index, args: JSON.stringify(call.args),
+    })) }
+    yield { done: true, finishReason, ...usage, model }
   }
 
   countTokens(text: string): number {

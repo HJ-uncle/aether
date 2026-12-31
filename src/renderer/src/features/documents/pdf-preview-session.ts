@@ -1,4 +1,5 @@
 import type { PDFDocumentProxy } from 'pdfjs-dist'
+import { t } from '@renderer/core/i18n'
 
 interface Entry {
   source: ArrayBuffer
@@ -65,7 +66,7 @@ export async function acquirePdfDocument(key: string, data: ArrayBuffer, load: (
     .then(loaded => {
       if (loaded.document.numPages > 1000) {
         void loaded.destroy()
-        throw new Error('此 PDF 超出预览范围（最多 1000 页）。')
+        throw new Error(t('documents.pdf.tooManyPages'))
       }
       return loaded
     })

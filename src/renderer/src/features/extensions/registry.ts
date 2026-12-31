@@ -1,4 +1,5 @@
 import { extensionId, type ExtensionContext, type ExtensionIdentity, type ExtensionPage, type ExtensionRegistration, type ExtensionSnapshot, type PluginContributionWhen } from './types'
+import { t } from '@renderer/core/i18n'
 
 export function extensionVisible(scope: 'global' | 'session', when: PluginContributionWhen | undefined, context: ExtensionContext): boolean {
   if (scope === 'session' && !context.sessionId) return false
@@ -32,21 +33,21 @@ export class ExtensionRegistry {
     const { identity, contributes } = registration
     const pageIds = new Set<string>()
     for (const page of contributes.pages ?? []) {
-      if (pageIds.has(page.id)) throw new Error(`插件页面标识重复：${page.id}`)
+      if (pageIds.has(page.id)) throw new Error(t('extensions.registry.duplicatePageId', { id: page.id }))
       pageIds.add(page.id)
     }
     for (const target of [...contributes.navigation ?? [], ...contributes.workspaceTabs ?? [], ...contributes.views ?? [], ...contributes.settings ?? []]) {
-      if (!pageIds.has(target.page)) throw new Error(`插件页面不存在：${target.page}`)
+      if (!pageIds.has(target.page)) throw new Error(t('extensions.registry.pageNotFound', { id: target.page }))
     }
     const commands = new Set((contributes.commands ?? []).map(command => command.id))
     for (const command of contributes.commands ?? []) {
-      if (Boolean(command.tool) === Boolean(command.page)) throw new Error('插件命令必须指定工具或页面。')
-      if (command.page && !pageIds.has(command.page)) throw new Error(`插件页面不存在：${command.page}`)
+      if (Boolean(command.tool) === Boolean(command.page)) throw new Error(t('extensions.registry.commandTargetRequired'))
+      if (command.page && !pageIds.has(command.page)) throw new Error(t('extensions.registry.pageNotFound', { id: command.page }))
     }
-    for (const entry of [...contributes.menus ?? [], ...contributes.statusBar ?? []]) if (!commands.has(entry.command)) throw new Error(`插件命令不存在：${entry.command}`)
+    for (const entry of [...contributes.menus ?? [], ...contributes.statusBar ?? []]) if (!commands.has(entry.command)) throw new Error(t('extensions.registry.commandNotFound', { id: entry.command }))
     for (const collection of [contributes.navigation, contributes.workspaceTabs, contributes.services, contributes.commands, contributes.menus, contributes.views, contributes.settings, contributes.statusBar, contributes.editorDecorations, contributes.hooks, contributes.background, contributes.markdownFences, contributes.toolRenderers, contributes.diffAnnotations]) {
       const ids = new Set<string>()
-      for (const entry of collection ?? []) { if (ids.has(entry.id)) throw new Error(`插件贡献标识重复：${entry.id}`); ids.add(entry.id) }
+      for (const entry of collection ?? []) { if (ids.has(entry.id)) throw new Error(t('extensions.registry.duplicateContributionId', { id: entry.id })); ids.add(entry.id) }
     }
     const previous = this.registrations.get(identity.pluginId)
     previous?.dispose?.()

@@ -278,7 +278,7 @@ http.createServer((req, res) => {
     page = await app.firstWindow(); page.on('pageerror', error => errors.push(error.message)); page.on('crash', () => errors.push('Renderer crashed'))
     await app.evaluate(({ BrowserWindow }) => { const window = BrowserWindow.getAllWindows()[0]; window.setContentSize(1440, 1000); window.show(); window.focus() })
     savedClipboard = await app.evaluate(({ clipboard }) => ({ text: clipboard.readText(), html: clipboard.readHTML(), rtf: clipboard.readRTF(), image: clipboard.readImage().isEmpty() ? null : clipboard.readImage().toDataURL() }))
-    await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+    await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
     await page.evaluate(({ project, homeId }) => {
       const key = 'aether.work.state.v1'
       const state = { tasks: [], activeTaskId: null, homeWorkspacePath: project, homeSessionId: homeId,

@@ -1,4 +1,4 @@
-<p>插件是一个包含 <code>aether-plugin.json</code> 和所引用文件的目录。可在 Aether 的「插件 → 开发模式」中直接打开，修改后刷新即可运行。</p>
+<p>插件是一个包含 <code>aether-plugin.json</code> 和所引用文件的目录。可在 Aether 的「插件 → 插件工作室 → 开发模式」（或顶部菜单「工具 → 插件 → 插件开发」）中直接打开。第一次开发推荐先看<a href="plugin-quickstart.html">第一个插件教程</a>。</p>
 <p>也可以在会话中添加「插件管理」工具包，让 Agent 创建工程、修改源码、测试和发布。需要连续自动执行时，在操作确认卡中选择「完全访问并放行」，授权仅对当前会话生效；详见<a href="./permissions.html#session-approval">会话操作确认</a>。</p>
 <h2 id="minimal-project">最小工程</h2>
 <pre><code class="language-text">text-counter/
@@ -118,7 +118,7 @@
 <tr>
 <td><code>engines.aether</code></td>
 <td>否</td>
-<td>兼容宿主版本范围（如 <code>&quot;&gt;=1.2.0&quot;</code>），市场安装与预览时自动校验</td>
+<td>可选的兼容宿主版本范围字段（如 <code>&quot;&gt;=1.3.0&quot;</code>），遵循 SemVer 范围语法（当前普通导入不统一强制校验该字段，仅供清单元信息与后续扩展使用）</td>
 </tr>
 <tr>
 <td><code>network.allowHosts</code></td>
@@ -133,7 +133,7 @@
 <tr>
 <td><code>settingsSchema</code></td>
 <td>否</td>
-<td>扁平标量 JSON Schema（最多 32 项，<code>additionalProperties: false</code>）；自动在插件详情页与「设置 → 高级」生成配置表单。支持 <code>x-secret: true</code>（单独加密落盘 <code>0o600</code>，绝不明文回传前端/Webview，声明式 HTTP 工具可用 <code>${secret:&lt;key&gt;}</code> 注入）与 <code>x-hotReload</code>（默认 <code>true</code>，原地热同步不销毁热进程）</td>
+<td>扁平标量 JSON Schema（最多 32 项，<code>additionalProperties</code> 省略或为 <code>false</code>）；字段支持 <code>string / number / integer / boolean</code>。存在非空字段且无可见自定义设置页时，自动在插件设置详情、开发模式「权限」页与「设置 → 高级」（仅已发布且已启用插件）生成表单。支持 <code>x-secret: true</code>（仅 <code>string</code>、禁设 <code>default</code> 与 <code>x-multiline</code>；已安装插件加密落盘 <code>0o600</code>，开发模式仅存会话内存，HTTP 工具可用 <code>${secret:&lt;key&gt;}</code> 注入）与 <code>x-hotReload</code>（默认 <code>true</code>）。</td>
 </tr>
 <tr>
 <td><code>permissions.requested</code></td>
@@ -159,7 +159,7 @@
 </tr>
 <tr>
 <td><code>entry</code></td>
-<td>包内 <code>.mjs</code> 入口路径，最多 300 字符</td>
+<td>包内 <code>.mjs</code>、<code>.ts</code> 或 <code>.mts</code> 入口路径，最多 300 字符（声明式 <code>kind: &quot;http&quot;</code> 工具无需 <code>entry</code>，改填 <code>http</code> 与 <code>network.allowHosts</code>）</td>
 </tr>
 <tr>
 <td><code>inputSchema</code></td>
@@ -193,15 +193,15 @@
 </ul>
 <h2 id="development-and-distribution">调试与分发</h2>
 <ul>
-  <li><strong>开发模式</strong>：仅支持<strong>本机桌面托管回环引擎</strong>且具备本机管理员身份（远端引擎自动隐藏该入口，请改用「导入」）。进入「插件 → 开发模式」，可通过<strong>「选择目录」</strong>原生弹窗或手动填写本机工程目录后点<strong>「打开开发工程」</strong>；打开后默认启用文件监听并经 SSE 自动热重载最新修订与页面，顶部栏同时提供「在浏览器中打开」（仅 Webview）、「切换工程」与手动「重新读取本地插件」，下方可选择「开发模式绑定会话」或点「刷新可绑定会话」。含 <code>contributes.pages</code> 时显示<strong>「界面预览」「工具测试」「权限」</strong>三页签（纯工具插件仅显示「工具测试」「权限」），在「工具测试」点<strong>「运行本地代码」</strong>可实时查看耗时、返回结果、<code>stderr</code> 与 <code>$AE</code> 能力调用追踪；<code>kind: "tool"</code> 页面仅在「工具测试」运行，不在「界面预览」渲染表单。</li>
-  <li><strong>导入插件</strong>：点击「插件 → 导入」，支持<strong>「GitHub」「本地目录」「ZIP 文件」</strong>三种来源，以及<strong>「Aether 原生插件」</strong>与<strong>「remark · Markdown 处理插件」</strong>两种格式（remark 格式安装时拉取依赖并禁用 npm 安装脚本；导出 ZIP 仅支持无 <code>node_modules</code> 的原生插件）。先点<strong>「预览插件」</strong>确认清单，再点<strong>「安装插件」</strong>；ZIP 批量导入支持「选择 ZIP」「导入所选（N）」，单次最多 20 个、单个 ≤ 20 MiB、总计 ≤ 50 MiB，支持根目录直接含 <code>aether-plugin.json</code> 或 <code>plugins/*.zip</code> 组合包。</li>
-  <li><strong>新建、编辑、发布与列表管理</strong>：在插件列表页可执行「启用插件」开关、「编辑插件」「删除插件」「多选」「权限管理」「刷新插件」。编辑页顶部提供<strong>「导出插件 ZIP」</strong>（导出已保存的当前草稿修订，须先保存且无未保存修改）、<strong>「保存草稿」「发布并启用」</strong>，下方分为「概览」「工具清单」「源文件」「测试」（点「运行测试」；注意此处不注入 <code>$AE</code> 且不绑定会话，测平台 API 请用「开发模式」）、「权限」「版本」六个页签。</li>
+  <li><strong>开发模式</strong>：仅支持<strong>本机桌面托管回环引擎</strong>且具备本机管理员身份（远端引擎自动隐藏该入口，请改用「导入插件」）。从「插件 → 插件工作室 → 开发模式」（或顶部菜单「工具 → 插件 → 插件开发」）打开本机工程目录；默认启用文件监听并经 SSE 自动热重载，顶部提供「在浏览器中打开」（仅 Webview）、「切换工程」与「重新读取本地插件」，下方可绑定会话。含 <code>contributes.pages</code> 时显示<strong>「界面预览」「工具测试」「权限」</strong>三页签（纯工具插件仅显示「工具测试」「权限」）；<code>kind: "tool"</code> 页面不在「界面预览」渲染表单。</li>
+  <li><strong>导入插件</strong>：点击「插件 → 导入插件」，支持<strong>「GitHub」「本地目录」「ZIP 文件」</strong>三种来源，以及<strong>「Aether 原生插件」</strong>与<strong>「remark · Markdown 处理插件」</strong>两种格式（remark 格式安装时拉取依赖并禁用 npm 安装脚本；导出 ZIP 仅支持无 <code>node_modules</code> 的原生插件）。GitHub 与本地目录预览后支持<strong>「安装并启用」</strong>或<strong>「仅保存为草稿」</strong>（同 ID 已有插件可「升级并启用」）；批量 ZIP 按钮为<strong>「安装并启用（N）」</strong>，单次最多 20 个、单个 ≤ 20 MiB、总计 ≤ 50 MiB，支持根目录含 <code>aether-plugin.json</code> 或 <code>plugins/*.zip</code> 组合包。</li>
+  <li><strong>设置、编辑、发布与列表管理</strong>：列表页支持「启用插件」开关、「批量删除」「权限管理」「刷新插件」。点击插件默认进入简洁设置页（含权限、版本与来源、导出 ZIP、编辑代码）；展开「插件工作室」或点「编辑代码」进入三页签模式：<strong>「设置与权限」「代码」「测试」</strong>，版本历史为折叠区。编辑器「测试 → 运行测试」不连接宿主能力调度器也不绑定会话，测平台 API 请使用「开发模式」。</li>
 </ul>
-<p>导入得到草稿，发布后才会启用当前修订，且须为该修订授权所需权限。已发布页面可从插件列表直接打开；要让主会话 Agent 调用插件工具，需在该会话中选用对应插件。安装、发布、启用、权限授权和会话选用分别生效，打开页面不会自动将工具加入会话。</p>
+<p>新建或编辑插件时，保存得到草稿，发布后才会启用当前修订并按需授权；导入插件时可直接「安装并启用」或「仅保存为草稿」。要让主会话 Agent 使用插件工具，可在输入框输入 <code>/</code>，从「工具包与插件」按名称选择，也可在权限面板或导入预览中开启「允许 AI 按需自动调用」。</p>
 <h2 id="file-constraints">文件约束</h2>
 <ul>
   <li><strong>编码与打包范围</strong>：文件使用 UTF-8，路径使用 <code>/</code> 分隔的包内相对路径。源码文件数、单文件、工程和页面大小不设插件专属上限；不包含凭据、缓存、数据库、<code>node_modules</code> 以及 <code>.git</code>、<code>.staging</code>、<code>.versions</code> 等内部目录。Webview 的脚本和样式内联，第三方依赖需预先打包进自包含文件。</li>
-  <li><strong>支持扩展名与路径规则</strong>：源码支持 <code>.mjs .js .cjs .json .md .txt .svg .html .css .yaml .yml .csv</code> 和 <code>.d.ts</code>，工具入口必须是 <code>.mjs</code>。路径最多 300 字符，不允许绝对路径、反斜杠、目录穿越、冒号、Windows 保留名称、<code>__proto__</code> / <code>prototype</code> / <code>constructor</code> 段、尾随点或空格、<code>&lt; &gt; " | ? *</code> 或仅大小写不同的重复文件，内容不得含 NUL。</li>
+  <li><strong>支持扩展名与路径规则</strong>：源码支持 <code>.mjs .js .cjs .ts .mts .json .md .txt .svg .html .css .yaml .yml .csv</code> 和 <code>.d.ts</code>，Node 工具入口支持 <code>.mjs</code>、<code>.ts</code>、<code>.mts</code>（声明式 <code>kind: "http"</code> 工具无需入口文件；独立 <code>npm test</code> 会自动跳过 HTTP 工具）。路径最多 300 字符，不允许绝对路径、反斜杠、目录穿越、冒号、Windows 保留名称、<code>__proto__</code> / <code>prototype</code> / <code>constructor</code> 段、尾随点或空格、<code>&lt; &gt; " | ? *</code> 或仅大小写不同的重复文件，内容不得含 NUL。</li>
   <li><strong>落盘目录与开发白名单</strong>：已安装插件存于引擎数据文件所在目录下的 <code>plugins/tenant-&lt;哈希&gt;/&lt;pluginId&gt;/</code>。开发模式白名单由 <code>AETHER_DEV_PLUGIN_ROOTS</code> 控制（Windows 用 <code>;</code>、macOS/Linux 用 <code>:</code> 分隔）：未设置时回退 <code>AETHER_ALLOWED_WORKSPACE_ROOTS</code>（二者均未设则允许本机管理员目录），显式设为空字符串 <code>""</code> 则拒绝所有目录且不回退；禁止符号链接或目录联接，改后需<strong>重启桌面应用</strong>生效。</li>
   <li><strong>子进程环境变量隔离</strong>：Node 工具子进程采用最小白名单（Windows 仅透传 <code>SystemRoot</code>、<code>WINDIR</code>、<code>TEMP</code>、<code>TMP</code>；macOS/Linux 仅透传 <code>TMPDIR</code>、<code>LANG</code>、<code>LC_ALL</code>，不透传 <code>PATH</code>、<code>NODE_OPTIONS</code> 及任何密钥），工具不应依赖读取宿主 <code>.env</code>。</li>
   <li><strong><code>inputSchema</code> 校验范围</strong>：支持常用类型、枚举、必填、范围和组合校验；不支持 <code>$ref</code>、正则 <code>pattern</code>、<code>patternProperties</code>、<code>format</code>、<code>uniqueItems: true</code> 或异步校验，复杂业务校验写在工具入口中。</li>

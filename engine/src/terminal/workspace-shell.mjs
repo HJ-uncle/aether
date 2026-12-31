@@ -13,6 +13,16 @@ import { Worker } from 'node:worker_threads'
 import { Transform } from 'node:stream'
 
 const IS_WINDOWS = process.platform === 'win32'
+const SHELL_LOCALE = String(
+  process.env.AETHER_UI_LOCALE
+  ?? process.env.AETHER_LOCALE
+  ?? process.env.LC_ALL
+  ?? process.env.LC_MESSAGES
+  ?? process.env.LANG
+  ?? ''
+).trim()
+const IS_EN = /^en(?:[-_.]|$)/i.test(SHELL_LOCALE)
+const msg = (zh, en) => (IS_EN ? en : zh)
 // ── 颜色工具 ───────────────────────────────────────────────────────────────
 const C = {
   reset:  '\x1b[0m',
@@ -43,8 +53,10 @@ let activeWorker = null
 let commandCancelled = false
 function checkBudget(entries = 0) {
   visitedEntries += entries
-  if (commandCancelled) throw new Error('命令已取消')
-  if (visitedEntries > MAX_ENTRIES || Date.now() > commandDeadline) throw new Error('已达到本条命令扫描预算')
+  if (commandCancelled) throw new Error(msg('命令已取消', 'Command cancelled'))
+  if (visitedEntries > MAX_ENTRIES || Date.now() > commandDeadline) {
+    throw new Error(msg('已达到本条命令扫描预算', 'Scan budget reached for this command'))
+  }
 }
 function plainText(text) {
   // File data cannot emit OSC clipboard/hyperlink controls or cursor moves.
@@ -62,7 +74,7 @@ function out(s) {
     if (remaining) process.stdout.write(Buffer.from(text).subarray(0, remaining))
     outputBytes = MAX_OUTPUT_BYTES
     outputTruncated = true
-    process.stdout.write('\r\n[输出已达到本条命令预算，已截断]\r\n')
+    process.stdout.write(msg('\r\n[输出已达到本条命令预算，已截断]\r\n', '\r\n[Output truncated: command output budget reached]\r\n'))
     return
   }
   outputBytes += bytes
@@ -77,7 +89,9 @@ try {
   WORKSPACE_ROOTS = JSON.parse(process.env.WORKSPACE_ROOTS ?? '[]')
   if (!Array.isArray(WORKSPACE_ROOTS) || WORKSPACE_ROOTS.some(root => typeof root !== 'string' || !root)) throw new Error('invalid workspace roots')
 } catch {
-  process.stderr.write('Workspace Shell 工作空间配置无效\n')
+  process.stderr.write(IS_EN
+    ? 'Workspace Shell: invalid workspace configuration\n'
+    : 'Workspace Shell 工作空间配置无效\n')
   process.exit(1)
 }
 if (WORKSPACE_ROOTS.length === 0) {
@@ -89,7 +103,9 @@ try {
   WORKSPACE_ROOTS = [...new Set(WORKSPACE_ROOTS.map(p => fs.realpathSync(path.resolve(String(p)))))]
   if (!WORKSPACE_ROOTS.length || WORKSPACE_ROOTS.some(r => !fs.statSync(r).isDirectory())) throw new Error('workspace root is not a directory')
 } catch (error) {
-  process.stderr.write(`Workspace Shell 无法锁定工作空间: ${error.message}\n`)
+  process.stderr.write(IS_EN
+    ? `Workspace Shell: failed to lock workspace: ${error.message}\n`
+    : `Workspace Shell 无法锁定工作空间: ${error.message}\n`)
   process.exit(1)
 }
 
@@ -132,23 +148,23 @@ function safeResolve(target) {
 function isWorkspaceRoot(target) { return WORKSPACE_ROOTS.some(root => relativeInside(target, root)) }
 function requirePath(value) {
   const resolved = safeResolve(value)
-  if (!resolved) throw new Error('禁止访问工作空间外路径或特殊路径')
+  if (!resolved) throw new Error(msg('禁止访问工作空间外路径或特殊路径', 'Access denied: path is outside the workspace or restricted'))
   return resolved
 }
 function regularStat(file) {
   const resolved = requirePath(file)
   const stat = fs.lstatSync(resolved)
-  if (!stat.isFile() || stat.nlink !== 1) throw new Error('只允许普通单链接文件（不跟随符号链接或硬链接）')
+  if (!stat.isFile() || stat.nlink !== 1) throw new Error(msg('只允许普通单链接文件（不跟随符号链接或硬链接）', 'Only regular single-link files are allowed (symlinks and hard links are not followed)'))
   return { resolved, stat }
 }
 function readFileBounded(file) {
   const { resolved, stat } = regularStat(file)
-  if (stat.size > MAX_FILE_BYTES) throw new Error(`文件超过 ${MAX_FILE_BYTES} 字节预算`)
+  if (stat.size > MAX_FILE_BYTES) throw new Error(msg(`文件超过 ${MAX_FILE_BYTES} 字节预算`, `File exceeds ${MAX_FILE_BYTES}-byte limit`))
   const fd = fs.openSync(resolved, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0))
   try {
     const opened = fs.fstatSync(fd)
-    if (!opened.isFile() || opened.nlink !== 1 || opened.dev !== stat.dev || opened.ino !== stat.ino) throw new Error('文件在访问过程中发生变化')
-    if (opened.size > MAX_FILE_BYTES) throw new Error(`文件超过 ${MAX_FILE_BYTES} 字节预算`)
+    if (!opened.isFile() || opened.nlink !== 1 || opened.dev !== stat.dev || opened.ino !== stat.ino) throw new Error(msg('文件在访问过程中发生变化', 'File changed during access'))
+    if (opened.size > MAX_FILE_BYTES) throw new Error(msg(`文件超过 ${MAX_FILE_BYTES} 字节预算`, `File exceeds ${MAX_FILE_BYTES}-byte limit`))
     const data = Buffer.alloc(Math.min(MAX_FILE_BYTES + 1, opened.size + 1))
     let used = 0
     while (used < data.length) {
@@ -156,7 +172,7 @@ function readFileBounded(file) {
       if (!bytes) break
       used += bytes
     }
-    if (used > opened.size || used > MAX_FILE_BYTES) throw new Error('文件在读取过程中增长，已停止读取')
+    if (used > opened.size || used > MAX_FILE_BYTES) throw new Error(msg('文件在读取过程中增长，已停止读取', 'File grew while reading; read aborted'))
     return data.subarray(0, used)
   } finally { fs.closeSync(fd) }
 }
@@ -168,7 +184,7 @@ function writeFileBounded(file, data) {
   const fd = fs.openSync(resolved, flags | (fs.constants.O_NOFOLLOW ?? 0), 0o600)
   try {
     const stat = fs.fstatSync(fd)
-    if (!stat.isFile() || stat.nlink !== 1 || original && (stat.dev !== original.dev || stat.ino !== original.ino)) throw new Error('文件在访问过程中发生变化')
+    if (!stat.isFile() || stat.nlink !== 1 || original && (stat.dev !== original.dev || stat.ino !== original.ino)) throw new Error(msg('文件在访问过程中发生变化', 'File changed during access'))
     fs.ftruncateSync(fd, 0)
     fs.writeFileSync(fd, data)
   } finally { fs.closeSync(fd) }
@@ -181,7 +197,7 @@ function readEntriesBounded(dirPath, limit = MAX_ENTRIES) {
       const entry = handle.readSync()
       if (!entry) break
       if (entries.length === limit) {
-        if (limit === MAX_ENTRIES) throw new Error('已达到本条命令扫描预算')
+        if (limit === MAX_ENTRIES) throw new Error(msg('已达到本条命令扫描预算', 'Scan budget reached for this command'))
         break
       }
       checkBudget(1)
@@ -371,7 +387,10 @@ function readListing(target, showHidden) {
     return a.name.localeCompare(b.name)
   })
   if (!entries.length) {
-    for (const line of wrapCells(all.length ? '无可见项目（存在隐藏项，使用 -a 查看）' : '目录为空', listingWidth())) outln(line)
+    const emptyMsg = all.length
+      ? msg('无可见项目（存在隐藏项，使用 -a 查看）', 'No visible items (hidden entries exist; use -a to show them)')
+      : msg('目录为空', 'Directory is empty')
+    for (const line of wrapCells(emptyMsg, listingWidth())) outln(line)
   }
   return entries
 }
@@ -427,7 +446,9 @@ function globMatches(pattern, value) {
   return p === pattern.length
 }
 function positiveInteger(value, maximum, label) {
-  if (!/^\d+$/.test(value ?? '') || Number(value) < 1 || Number(value) > maximum) throw new Error(`${label} 必须为 1–${maximum} 的整数`)
+  if (!/^\d+$/.test(value ?? '') || Number(value) < 1 || Number(value) > maximum) {
+    throw new Error(msg(`${label} 必须为 1–${maximum} 的整数`, `${label} must be an integer between 1 and ${maximum}`))
+  }
   return Number(value)
 }
 function positional(args, supported = []) {
@@ -436,7 +457,7 @@ function positional(args, supported = []) {
   for (const arg of args) {
     if (!literal && arg === '--') { literal = true; continue }
     if (!literal && arg.startsWith('-')) {
-      if (!supported.includes(arg)) throw new Error(`不支持的选项: ${plainText(arg)}`)
+      if (!supported.includes(arg)) throw new Error(msg(`不支持的选项: ${plainText(arg)}`, `Unsupported option: ${plainText(arg)}`))
       flags.add(arg)
     } else values.push(arg)
   }
@@ -444,7 +465,7 @@ function positional(args, supported = []) {
 }
 function splitLines(text) {
   const lines = text.split('\n', MAX_TEXT_LINES + 1)
-  if (lines.length > MAX_TEXT_LINES) throw new Error(`文本超过 ${MAX_TEXT_LINES} 行预算`)
+  if (lines.length > MAX_TEXT_LINES) throw new Error(msg(`文本超过 ${MAX_TEXT_LINES} 行预算`, `Text exceeds ${MAX_TEXT_LINES}-line limit`))
   return lines
 }
 function fileLines(file) {
@@ -457,10 +478,12 @@ function showLines(args, tail) {
   let count = 10
   const values = []
   for (let i = 0; i < args.length; i++) {
-    if (args[i] === '-n') count = positiveInteger(args[++i], 10000, '行数')
+    if (args[i] === '-n') count = positiveInteger(args[++i], 10000, msg('行数', 'Line count'))
     else values.push(args[i])
   }
-  if (values.length !== 1) throw new Error(`用法: ${tail ? 'tail' : 'head'} [-n 行数] <文件>`)
+  if (values.length !== 1) {
+    throw new Error(msg(`用法: ${tail ? 'tail' : 'head'} [-n 行数] <文件>`, `Usage: ${tail ? 'tail' : 'head'} [-n count] <file>`))
+  }
   const lines = fileLines(values[0])
   for (const line of tail ? lines.slice(-count) : lines.slice(0, count)) outln(plainText(line.replace(/\r$/, '')))
 }
@@ -489,10 +512,16 @@ function regexLineMatches(pattern, flags, content) {
       void worker.terminate()
       if (error) reject(error); else resolve(matches)
     }
-    const timer = setTimeout(() => finish(new Error('正则搜索超时，已停止；可使用默认的字面搜索')), 300)
-    worker.once('message', result => finish(result.error ? new Error(`无效正则: ${result.error}`) : null, result.matches))
+    const timer = setTimeout(() => finish(new Error(msg('正则搜索超时，已停止；可使用默认的字面搜索', 'Regex search timed out and was stopped; use the default literal search'))), 300)
+    worker.once('message', result => finish(result.error ? new Error(msg(`无效正则: ${result.error}`, `Invalid regex: ${result.error}`)) : null, result.matches))
     worker.once('error', error => finish(error))
-    worker.once('exit', () => { if (!settled) finish(new Error(commandCancelled ? '命令已取消' : '正则搜索进程已停止')) })
+    worker.once('exit', () => {
+      if (!settled) {
+        finish(new Error(commandCancelled
+          ? msg('命令已取消', 'Command cancelled')
+          : msg('正则搜索进程已停止', 'Regex search worker stopped')))
+      }
+    })
   })
 }
 
@@ -501,7 +530,7 @@ const BUILTINS = {
 
   // ── 导航 ──────────────────────────────────────────────────────────────
   cd(args) {
-    if (args.length > 1) throw new Error('用法: cd [目录]')
+    if (args.length > 1) throw new Error(msg('用法: cd [目录]', 'Usage: cd [directory]'))
     const target = args[0]
     if (!target || target === '~') { cwd = PRIMARY_ROOT; return }
 
@@ -510,17 +539,17 @@ const BUILTINS = {
     if (wsMatch) {
       const idx = parseInt(wsMatch[1]) - 1
       if (idx >= 0 && idx < WORKSPACE_ROOTS.length) { cwd = WORKSPACE_ROOTS[idx]; return }
-      outln(`${C.red}cd: 工作空间 @ws${wsMatch[1]} 不存在${C.reset}`)
+      outln(`${C.red}cd: ${msg(`工作空间 @ws${wsMatch[1]} 不存在`, `Workspace @ws${wsMatch[1]} does not exist`)}${C.reset}`)
       return
     }
 
     const resolved = safeResolve(target)
     if (!resolved) {
-      outln(`${C.red}⛔ 禁止离开工作空间${C.reset}`)
+      outln(`${C.red}⛔ ${msg('禁止离开工作空间', 'Cannot leave the bound workspace')}${C.reset}`)
       return
     }
-    if (!fs.existsSync(resolved)) { outln(`cd: ${target}: 目录不存在`); return }
-    if (!fs.statSync(resolved).isDirectory()) { outln(`cd: ${target}: 不是目录`); return }
+    if (!fs.existsSync(resolved)) { outln(`cd: ${target}: ${msg('目录不存在', 'No such directory')}`); return }
+    if (!fs.statSync(resolved).isDirectory()) { outln(`cd: ${target}: ${msg('不是目录', 'Not a directory')}`); return }
     cwd = resolved
   },
 
@@ -530,11 +559,11 @@ const BUILTINS = {
   ls(args) {
     if (args.some(a => /^-[al]*l[al]*$/.test(a))) return BUILTINS.ll(args)
     const { values, flags } = positional(args, ['-a', '-l', '-la', '-al'])
-    if (values.length > 1) throw new Error('只支持一个目录参数')
+    if (values.length > 1) throw new Error(msg('只支持一个目录参数', 'Only one directory argument is supported'))
     const showHidden = flags.has('-a') || flags.has('-la') || flags.has('-al')
     const targetArg = values[0] 
     const target = safeResolve(targetArg ?? '.')
-    if (!target) { outln(`${C.red}⛔ 禁止访问工作空间外路径${C.reset}`); return }
+    if (!target) { outln(`${C.red}⛔ ${msg('禁止访问工作空间外路径', 'Access denied: path is outside the workspace')}${C.reset}`); return }
     try {
       const entries = readListing(target, showHidden)
       if (!entries.length) return
@@ -555,22 +584,26 @@ const BUILTINS = {
 
   ll(args) {
     const { values, flags } = positional(args, ['-a', '-l', '-la', '-al'])
-    if (values.length > 1) throw new Error('只支持一个目录参数')
+    if (values.length > 1) throw new Error(msg('只支持一个目录参数', 'Only one directory argument is supported'))
     const showHidden = flags.has('-a') || flags.has('-la') || flags.has('-al')
     const targetArg = values[0]
     const target = safeResolve(targetArg ?? '.')
-    if (!target) { outln(`${C.red}⛔ 禁止访问工作空间外路径${C.reset}`); return }
+    if (!target) { outln(`${C.red}⛔ ${msg('禁止访问工作空间外路径', 'Access denied: path is outside the workspace')}${C.reset}`); return }
     try {
       const entries = readListing(target, showHidden)
       if (!entries.length) return
       const width = listingWidth()
+      const headerName = msg('名称', 'Name')
+      const headerType = msg('类型', 'Type')
+      const headerSize = msg('大小', 'Size')
+      const headerDate = msg('修改时间', 'Modified')
       const rows = entries.map(entry => {
         let stat
         // Inspect the entry itself, including broken/out-of-workspace links.
         try { stat = fs.lstatSync(path.join(target, entry.name)) } catch {}
         return {
           entry, name: listingName(entry),
-          type: entry.isDirectory() ? '目录' : entry.isSymbolicLink() ? '链接' : '文件',
+          type: entry.isDirectory() ? msg('目录', 'Dir') : entry.isSymbolicLink() ? msg('链接', 'Link') : msg('文件', 'File'),
           size: fmtSize(entry.isFile() ? stat?.size : null),
           date: fmtDate(stat?.mtime),
         }
@@ -581,12 +614,12 @@ const BUILTINS = {
       // still the first column (the conventional file-listing scan order),
       // while long names are capped to the available width and wrapped.
       const gap = 2
-      const typeWidth = Math.max(textWidth('类型'), ...rows.map(row => textWidth(row.type)))
-      const sizeWidth = Math.max(textWidth('大小'), ...rows.map(row => textWidth(row.size)))
-      const dateWidth = Math.max(textWidth('修改时间'), ...rows.map(row => textWidth(row.date)))
+      const typeWidth = Math.max(textWidth(headerType), ...rows.map(row => textWidth(row.type)))
+      const sizeWidth = Math.max(textWidth(headerSize), ...rows.map(row => textWidth(row.size)))
+      const dateWidth = Math.max(textWidth(headerDate), ...rows.map(row => textWidth(row.date)))
       const fixedWidth = typeWidth + sizeWidth + dateWidth + gap * 3
       const availableNameWidth = Math.max(1, width - fixedWidth)
-      const naturalNameWidth = Math.max(textWidth('名称'), ...rows.map(row => textWidth(row.name)))
+      const naturalNameWidth = Math.max(textWidth(headerName), ...rows.map(row => textWidth(row.name)))
       const nameWidth = Math.min(naturalNameWidth, availableNameWidth)
       const tableWidth = nameWidth + fixedWidth
 
@@ -594,7 +627,7 @@ const BUILTINS = {
       // at the final column. It must never be a full-terminal rule when the
       // rows are shorter than the viewport.
       if (nameWidth >= Math.min(naturalNameWidth, 12) && tableWidth <= width) {
-        outln(`${C.bold}${padCells('名称', nameWidth)}${' '.repeat(gap)}${padCells('类型', typeWidth)}${' '.repeat(gap)}${padCells('大小', sizeWidth, true)}${' '.repeat(gap)}${padCells('修改时间', dateWidth)}${C.reset}`)
+        outln(`${C.bold}${padCells(headerName, nameWidth)}${' '.repeat(gap)}${padCells(headerType, typeWidth)}${' '.repeat(gap)}${padCells(headerSize, sizeWidth, true)}${' '.repeat(gap)}${padCells(headerDate, dateWidth)}${C.reset}`)
         outln(`${C.dim}${'─'.repeat(tableWidth)}${C.reset}`)
         for (const row of rows) {
           const lines = wrapCells(row.name, nameWidth)
@@ -607,18 +640,19 @@ const BUILTINS = {
         for (const row of rows) {
           for (const line of wrapCells(row.name, width)) outln(styledName(line, row.entry))
           const indent = width > 4 ? '  ' : ''
-          const detail = `类型 ${row.type} · 大小 ${row.size} · 修改时间 ${row.date}`
+          const detail = `${headerType} ${row.type} · ${headerSize} ${row.size} · ${headerDate} ${row.date}`
           for (const line of wrapCells(detail, Math.max(1, width - indent.length))) outln(indent + line)
           outln()
         }
       }
-      for (const line of wrapCells(`共 ${entries.length} 项`, width)) outln(line)
+      const totalLine = msg(`共 ${entries.length} 项`, `${entries.length} item${entries.length === 1 ? '' : 's'}`)
+      for (const line of wrapCells(totalLine, width)) outln(line)
     } catch (e) { outln(`ll: ${e.message}`) }
   },
 
   // ── 文件操作 ──────────────────────────────────────────────────────────
   cat(args) {
-    if (args.length !== 1) { outln('用法: cat <文件>'); return }
+    if (args.length !== 1) { outln(msg('用法: cat <文件>', 'Usage: cat <file>')); return }
     const content = plainText(readFileBounded(args[0]).toString('utf8').replace(/\r\n/g, '\n')).replace(/\n/g, '\r\n')
     out(content)
     if (!content.endsWith('\n')) outln()
@@ -626,25 +660,25 @@ const BUILTINS = {
 
   mkdir(args) {
     const name = args[0]
-    if (!name || args.length !== 1) { outln('用法: mkdir <目录>'); return }
+    if (!name || args.length !== 1) { outln(msg('用法: mkdir <目录>', 'Usage: mkdir <directory>')); return }
     const resolved = safeResolve(name)
-    if (!resolved) { outln(`${C.red}⛔ 禁止访问工作空间外路径${C.reset}`); return }
-    try { fs.mkdirSync(resolved, { recursive: true }); outln(`已创建: ${name}`) }
+    if (!resolved) { outln(`${C.red}⛔ ${msg('禁止访问工作空间外路径', 'Access denied: path is outside the workspace')}${C.reset}`); return }
+    try { fs.mkdirSync(resolved, { recursive: true }); outln(`${msg('已创建', 'Created')}: ${name}`) }
     catch (e) { outln(`mkdir: ${e.message}`) }
   },
 
   touch(args) {
     const name = args[0]
-    if (!name || args.length !== 1) { outln('用法: touch <文件>'); return }
+    if (!name || args.length !== 1) { outln(msg('用法: touch <文件>', 'Usage: touch <file>')); return }
     const resolved = safeResolve(name)
-    if (!resolved) { outln(`${C.red}⛔ 禁止访问工作空间外路径${C.reset}`); return }
+    if (!resolved) { outln(`${C.red}⛔ ${msg('禁止访问工作空间外路径', 'Access denied: path is outside the workspace')}${C.reset}`); return }
     try {
       if (fs.existsSync(resolved)) {
         const { stat } = regularStat(resolved)
         const fd = fs.openSync(resolved, fs.constants.O_WRONLY | (fs.constants.O_NOFOLLOW ?? 0))
         try {
           const opened = fs.fstatSync(fd)
-          if (!opened.isFile() || opened.nlink !== 1 || opened.ino !== stat.ino || opened.dev !== stat.dev) throw new Error('文件在访问过程中发生变化')
+          if (!opened.isFile() || opened.nlink !== 1 || opened.ino !== stat.ino || opened.dev !== stat.dev) throw new Error(msg('文件在访问过程中发生变化', 'File changed during access'))
           fs.futimesSync(fd, new Date(), new Date())
         } finally { fs.closeSync(fd) }
       } else { writeFileBounded(resolved, Buffer.alloc(0)) }
@@ -653,36 +687,36 @@ const BUILTINS = {
 
   rm(args) {
     const { values, flags } = positional(args, ['-f', '-r', '-rf', '-fr'])
-    if (values.length !== 1) throw new Error('用法: rm [-rf] <路径>')
+    if (values.length !== 1) throw new Error(msg('用法: rm [-rf] <路径>', 'Usage: rm [-rf] <path>'))
     const force = flags.has('-f') || flags.has('-rf') || flags.has('-fr')
     const recursive = flags.has('-r') || flags.has('-rf') || flags.has('-fr')
     const name = values[0]
-    if (!name) { outln('用法: rm [-rf] <路径>'); return }
+    if (!name) { outln(msg('用法: rm [-rf] <路径>', 'Usage: rm [-rf] <path>')); return }
     const resolved = safeResolve(name)
-    if (!resolved) { outln(`${C.red}⛔ 禁止访问工作空间外路径${C.reset}`); return }
-    if (isWorkspaceRoot(resolved)) { outln(`${C.red}⛔ 不能删除工作空间根目录${C.reset}`); return }
+    if (!resolved) { outln(`${C.red}⛔ ${msg('禁止访问工作空间外路径', 'Access denied: path is outside the workspace')}${C.reset}`); return }
+    if (isWorkspaceRoot(resolved)) { outln(`${C.red}⛔ ${msg('不能删除工作空间根目录', 'Cannot remove the workspace root directory')}${C.reset}`); return }
     try {
       fs.rmSync(resolved, { recursive, force })
-      outln(`已删除: ${name}`)
+      outln(`${msg('已删除', 'Deleted')}: ${name}`)
     } catch (e) { outln(`rm: ${e.message}`) }
   },
 
   cp(args) {
     const src = args[0], dst = args[1]
-    if (!src || !dst || args.length !== 2) { outln('用法: cp <源> <目标>'); return }
+    if (!src || !dst || args.length !== 2) { outln(msg('用法: cp <源> <目标>', 'Usage: cp <source> <destination>')); return }
     const rSrc = safeResolve(src), rDst = safeResolve(dst)
-    if (!rSrc || !rDst) { outln(`${C.red}⛔ 禁止访问工作空间外路径${C.reset}`); return }
-    try { writeFileBounded(rDst, readFileBounded(rSrc)); outln(`已复制: ${src} → ${dst}`) }
+    if (!rSrc || !rDst) { outln(`${C.red}⛔ ${msg('禁止访问工作空间外路径', 'Access denied: path is outside the workspace')}${C.reset}`); return }
+    try { writeFileBounded(rDst, readFileBounded(rSrc)); outln(`${msg('已复制', 'Copied')}: ${src} → ${dst}`) }
     catch (e) { outln(`cp: ${e.message}`) }
   },
 
   mv(args) {
     const src = args[0], dst = args[1]
-    if (!src || !dst || args.length !== 2) { outln('用法: mv <源> <目标>'); return }
+    if (!src || !dst || args.length !== 2) { outln(msg('用法: mv <源> <目标>', 'Usage: mv <source> <destination>')); return }
     const rSrc = safeResolve(src), rDst = safeResolve(dst)
-    if (!rSrc || !rDst) { outln(`${C.red}⛔ 禁止访问工作空间外路径${C.reset}`); return }
-    if (isWorkspaceRoot(rSrc) || isWorkspaceRoot(rDst)) { outln(`${C.red}⛔ 不能移动或覆盖工作空间根目录${C.reset}`); return }
-    try { fs.renameSync(rSrc, rDst); outln(`已移动: ${src} → ${dst}`) }
+    if (!rSrc || !rDst) { outln(`${C.red}⛔ ${msg('禁止访问工作空间外路径', 'Access denied: path is outside the workspace')}${C.reset}`); return }
+    if (isWorkspaceRoot(rSrc) || isWorkspaceRoot(rDst)) { outln(`${C.red}⛔ ${msg('不能移动或覆盖工作空间根目录', 'Cannot move or overwrite the workspace root directory')}${C.reset}`); return }
+    try { fs.renameSync(rSrc, rDst); outln(`${msg('已移动', 'Moved')}: ${src} → ${dst}`) }
     catch (e) { outln(`mv: ${e.message}`) }
   },
 
@@ -691,12 +725,12 @@ const BUILTINS = {
     let pattern, directory
     for (let i = 0; i < args.length; i++) {
       if (args[i] === '-name') {
-        if (pattern !== undefined || !args[i + 1]) throw new Error('用法: find [目录] [-name 模式]')
+        if (pattern !== undefined || !args[i + 1]) throw new Error(msg('用法: find [目录] [-name 模式]', 'Usage: find [directory] [-name pattern]'))
         pattern = args[++i]
-      } else if (args[i].startsWith('-') || directory !== undefined) throw new Error('用法: find [目录] [-name 模式]')
+      } else if (args[i].startsWith('-') || directory !== undefined) throw new Error(msg('用法: find [目录] [-name 模式]', 'Usage: find [directory] [-name pattern]'))
       else directory = args[i]
     }
-    if (pattern && pattern.length > 256) throw new Error('文件名模式过长')
+    if (pattern && pattern.length > 256) throw new Error(msg('文件名模式过长', 'Filename pattern is too long'))
     walkEntries(requirePath(directory ?? '.'), (entry, full) => {
       if (pattern === undefined || globMatches(pattern, entry.name)) outln(`./${visibleName(path.relative(cwd, full).replace(/\\/g, '/'))}`)
     })
@@ -705,15 +739,17 @@ const BUILTINS = {
   async grep(args) {
     const { values, flags } = positional(args, ['-i', '-n', '-r', '-rn', '-nr', '-irn', '-rin', '--regex', '-F'])
     const [pattern, file] = values
-    if (pattern === undefined || values.length > 2 || !file && ![...flags].some(flag => flag.includes('r') && !flag.startsWith('--'))) throw new Error('用法: grep [-irn] [--regex] <文本> <文件/目录>')
-    if (pattern.length > 256) throw new Error('grep: 模式过长')
+    if (pattern === undefined || values.length > 2 || !file && ![...flags].some(flag => flag.includes('r') && !flag.startsWith('--'))) {
+      throw new Error(msg('用法: grep [-irn] [--regex] <文本> <文件/目录>', 'Usage: grep [-irn] [--regex] <text> <file/directory>'))
+    }
+    if (pattern.length > 256) throw new Error(msg('grep: 模式过长', 'grep: pattern is too long'))
     const insensitive = [...flags].some(flag => /^-[irn]*i/.test(flag))
     const recursive = [...flags].some(flag => /^-[irn]*r/.test(flag))
     const numbered = [...flags].some(flag => /^-[irn]*n/.test(flag))
     const target = requirePath(file ?? '.')
     const files = []
     if (fs.lstatSync(target).isDirectory()) {
-      if (!recursive) throw new Error('grep: 搜索目录需要 -r')
+      if (!recursive) throw new Error(msg('grep: 搜索目录需要 -r', 'grep: searching a directory requires -r'))
       walkEntries(target, (entry, full) => { if (entry.isFile()) files.push(full) })
     } else files.push(target)
     const literal = insensitive ? pattern.toLocaleLowerCase() : pattern
@@ -744,8 +780,8 @@ const BUILTINS = {
   tree(args) {
     let depth = 3, directory
     for (let i = 0; i < args.length; i++) {
-      if (args[i] === '-L') depth = positiveInteger(args[++i], MAX_DEPTH, '深度')
-      else if (args[i].startsWith('-') || directory !== undefined) throw new Error('用法: tree [目录] [-L 深度]')
+      if (args[i] === '-L') depth = positiveInteger(args[++i], MAX_DEPTH, msg('深度', 'Depth'))
+      else if (args[i].startsWith('-') || directory !== undefined) throw new Error(msg('用法: tree [目录] [-L 深度]', 'Usage: tree [directory] [-L depth]'))
       else directory = args[i]
     }
     const target = requirePath(directory ?? '.')
@@ -755,31 +791,31 @@ const BUILTINS = {
 
   // ── 工作空间管理 ───────────────────────────────────────────────────────
   ws(args) {
-    if (args.length > 2 || (args[0] !== 'cd' && args.length > 1)) throw new Error('用法: ws [ls|cd 序号]')
+    if (args.length > 2 || (args[0] !== 'cd' && args.length > 1)) throw new Error(msg('用法: ws [ls|cd 序号]', 'Usage: ws [ls|cd <index>]'))
     if (args[0] === 'ls' || !args[0]) {
-      outln(`${C.bold}绑定的工作空间：${C.reset}`)
+      outln(`${C.bold}${msg('绑定的工作空间：', 'Bound workspaces:')}${C.reset}`)
       WORKSPACE_ROOTS.forEach((r, i) => {
-        const alias = i === 0 ? '~（主）' : `@ws${i + 1}`
+        const alias = i === 0 ? msg('~（主）', '~ (primary)') : `@ws${i + 1}`
         const isCurrent = relativeInside(r, cwd)
-        const marker = isCurrent ? ` ${C.green}◀ 当前${C.reset}` : ''
+        const marker = isCurrent ? ` ${C.green}${msg('◀ 当前', '◀ current')}${C.reset}` : ''
         outln(`  ${C.cyan}${alias}${C.reset}  ${C.dim}${r}${C.reset}${marker}`)
       })
       return
     }
     if (args[0] === 'cd') {
-      const idx = positiveInteger(args[1] ?? '1', WORKSPACE_ROOTS.length, '工作空间序号') - 1
+      const idx = positiveInteger(args[1] ?? '1', WORKSPACE_ROOTS.length, msg('工作空间序号', 'Workspace index')) - 1
       if (idx >= 0 && idx < WORKSPACE_ROOTS.length) { cwd = WORKSPACE_ROOTS[idx] }
-      else outln(`${C.red}工作空间不存在${C.reset}`)
+      else outln(`${C.red}${msg('工作空间不存在', 'Workspace does not exist')}${C.reset}`)
       return
     }
-    outln('用法: ws [ls|cd <序号>]')
+    outln(msg('用法: ws [ls|cd <序号>]', 'Usage: ws [ls|cd <index>]'))
   },
 
   // ── 其他实用命令 ───────────────────────────────────────────────────────
   echo(args) { outln(plainText(args.join(' '))) },
 
   env(args) {
-    if (args.length > 1) throw new Error('用法: env [变量名]')
+    if (args.length > 1) throw new Error(msg('用法: env [变量名]', 'Usage: env [variable]'))
     // Never expose the engine environment; arbitrary process.env lookup leaked credentials.
     const safe = {
       NODE_ENV: process.env.NODE_ENV === 'production' ? 'production' : 'development',
@@ -788,7 +824,7 @@ const BUILTINS = {
     }
     if (args[0]) {
       const key = args[0].toUpperCase()
-      if (!Object.prototype.hasOwnProperty.call(safe, key)) { outln(`${C.red}环境变量不可查询${C.reset}`); return }
+      if (!Object.prototype.hasOwnProperty.call(safe, key)) { outln(`${C.red}${msg('环境变量不可查询', 'Environment variable is not accessible')}${C.reset}`); return }
       outln(safe[key] ?? '')
       return
     }
@@ -802,7 +838,7 @@ const BUILTINS = {
   tail(args) { showLines(args, true) },
   wc(args) {
     const { values, flags } = positional(args, ['-l', '-w', '-c'])
-    if (values.length !== 1) throw new Error('用法: wc [-l|-w|-c] <文件>')
+    if (values.length !== 1) throw new Error(msg('用法: wc [-l|-w|-c] <文件>', 'Usage: wc [-l|-w|-c] <file>'))
     const data = readFileBounded(values[0]), text = data.toString('utf8')
     let newlines = 0, words = 0, inWord = false
     for (let i = 0; i < text.length; i++) {
@@ -816,60 +852,106 @@ const BUILTINS = {
     outln(`${selected.map(flag => counts[flag]).join(' ')} ${visibleName(values[0])}`)
   },
   stat(args) {
-    if (args.length !== 1) throw new Error('用法: stat <路径>')
+    if (args.length !== 1) throw new Error(msg('用法: stat <路径>', 'Usage: stat <path>'))
     const resolved = requirePath(args[0]), stat = fs.lstatSync(resolved)
     outln(JSON.stringify({ path: visibleName(args[0]), type: stat.isSymbolicLink() ? 'link' : stat.isDirectory() ? 'directory' : stat.isFile() ? 'file' : 'special',
       bytes: stat.isFile() ? stat.size : null, modifiedAt: stat.mtime.toISOString(), contentReadable: stat.isFile() && stat.nlink === 1 }, null, 2))
   },
   hash(args) {
     const [file, algorithm = 'sha256'] = args
-    if (!file || args.length > 2 || !['sha256', 'sha512'].includes(algorithm)) throw new Error('用法: hash <文件> [sha256|sha512]')
+    if (!file || args.length > 2 || !['sha256', 'sha512'].includes(algorithm)) throw new Error(msg('用法: hash <文件> [sha256|sha512]', 'Usage: hash <file> [sha256|sha512]'))
     outln(`${createHash(algorithm).update(readFileBounded(file)).digest('hex')}  ${visibleName(file)}`)
   },
   which(args) {
-    if (!args.length) throw new Error('用法: which <命令...>')
-    for (const name of args) outln(`${plainText(name)}: ${Object.hasOwn(BUILTINS, name) ? '内置命令' : '不可用（不查询宿主 PATH）'}`)
+    if (!args.length) throw new Error(msg('用法: which <命令...>', 'Usage: which <command...>'))
+    for (const name of args) {
+      const label = Object.hasOwn(BUILTINS, name)
+        ? msg('内置命令', 'built-in command')
+        : msg('不可用（不查询宿主 PATH）', 'unavailable (host PATH is not searched)')
+      outln(`${plainText(name)}: ${label}`)
+    }
   },
-  whoami() { outln('workspace-user（受限文件视图身份，不是宿主操作系统账号）') },
-  version() { outln('Workspace Shell 1.1（受限文件视图）') },
+  whoami() { outln(msg('workspace-user（受限文件视图身份，不是宿主操作系统账号）', 'workspace-user (restricted file-view identity, not a host OS account)')) },
+  version() { outln(msg('Workspace Shell 1.1（受限文件视图）', 'Workspace Shell 1.1 (restricted file view)')) },
   diagnose(args) {
-    if (args.length && (args.length !== 1 || args[0] !== '--json')) throw new Error('用法: diagnose [--json]')
+    if (args.length && (args.length !== 1 || args[0] !== '--json')) throw new Error(msg('用法: diagnose [--json]', 'Usage: diagnose [--json]'))
     const result = { kind: 'restricted-file-view', osIsolation: false, externalProcesses: false, hostEnvironmentVisible: false,
       workspaceCount: WORKSPACE_ROOTS.length, currentPathAvailable: safeResolve('.') !== null,
       limits: { inputBytes: MAX_INPUT_BYTES, outputBytes: MAX_OUTPUT_BYTES, fileBytes: MAX_FILE_BYTES, scannedEntries: MAX_ENTRIES, depth: MAX_DEPTH, textLines: MAX_TEXT_LINES, regexMs: 300 } }
     if (args[0] === '--json') outln(JSON.stringify(result, null, 2))
     else {
-      outln('当前终端：受限文件视图；没有操作系统隔离。')
-      outln(`工作空间: ${result.workspaceCount}；当前路径: ${result.currentPathAvailable ? '可用' : '不可用'}`)
-      outln('外部进程: 禁止；宿主环境变量: 不可见；执行程序需要操作系统隔离终端。')
-      outln(`单命令预算: 文件 ${MAX_FILE_BYTES} 字节 / 输出 ${MAX_OUTPUT_BYTES} 字节 / 扫描 ${MAX_ENTRIES} 项。`)
+      outln(msg('当前终端：受限文件视图；没有操作系统隔离。', 'Current terminal: restricted file view; no OS isolation.'))
+      outln(msg(
+        `工作空间: ${result.workspaceCount}；当前路径: ${result.currentPathAvailable ? '可用' : '不可用'}`,
+        `Workspaces: ${result.workspaceCount}; current path: ${result.currentPathAvailable ? 'available' : 'unavailable'}`
+      ))
+      outln(msg(
+        '外部进程: 禁止；宿主环境变量: 不可见；执行程序需要操作系统隔离终端。',
+        'External processes: disabled; host environment variables: hidden; use an OS-isolated terminal to run programs.'
+      ))
+      outln(msg(
+        `单命令预算: 文件 ${MAX_FILE_BYTES} 字节 / 输出 ${MAX_OUTPUT_BYTES} 字节 / 扫描 ${MAX_ENTRIES} 项。`,
+        `Per-command limits: ${MAX_FILE_BYTES} B file / ${MAX_OUTPUT_BYTES} B output / ${MAX_ENTRIES} scanned entries.`
+      ))
     }
   },
   help(args) {
-    if (args.length > 1) throw new Error('用法: help [命令]')
+    if (args.length > 1) throw new Error(msg('用法: help [命令]', 'Usage: help [command]'))
     if (args[0]) {
       const topic = args[0]
       if (Object.hasOwn(HELP, topic)) { outln(`${C.bold}${topic}${C.reset} — ${HELP[topic][0]}`); HELP[topic].slice(1).forEach(line => outln('  ' + line)); return }
-      outln(`未找到 "${plainText(topic)}" 的帮助，输入 help 查看全部命令`)
+      outln(msg(
+        `未找到 "${plainText(topic)}" 的帮助，输入 help 查看全部命令`,
+        `No help found for "${plainText(topic)}". Type help to list all commands.`
+      ))
       return
     }
-    outln(`${C.bold}Workspace Shell 帮助（受限文件视图）${C.reset}`)
+    outln(`${C.bold}${msg('Workspace Shell 帮助（受限文件视图）', 'Workspace Shell Help (Restricted File View)')}${C.reset}`)
     for (const [name, lines] of Object.entries(HELP)) outln(`  ${C.cyan}${name.padEnd(10)}${C.reset} ${lines[0]}`)
-    outln('输入 help <命令> 查看用法。引号内的分号保留为文本；引号外分号顺序执行。')
-    outln('Tab 补全 · ↑/↓ 历史 · Ctrl+L 清屏 · Ctrl+C 取消搜索')
-    outln('外部进程、管道、重定向和命令替换不可用。需要执行程序时使用操作系统隔离终端。')
-    outln('这是受限文件视图，不是操作系统安全沙箱；diagnose 可查看边界和预算。')
+    outln(msg('输入 help <命令> 查看用法。引号内的分号保留为文本；引号外分号顺序执行。', 'Type help <command> for usage. Semicolons inside quotes are literal; outside quotes they run sequentially.'))
+    outln(msg('Tab 补全 · ↑/↓ 历史 · Ctrl+L 清屏 · Ctrl+C 取消搜索', 'Tab Complete · ↑/↓ History · Ctrl+L Clear · Ctrl+C Cancel search'))
+    outln(msg('外部进程、管道、重定向和命令替换不可用。需要执行程序时使用操作系统隔离终端。', 'External processes, pipes, redirection, and command substitution are unavailable. Use an OS-isolated terminal to run programs.'))
+    outln(msg('这是受限文件视图，不是操作系统安全沙箱；diagnose 可查看边界和预算。', 'This is a restricted file view, not an OS sandbox; run diagnose to inspect boundaries and limits.'))
   },
 
   // exit 命令已禁用——终端由外部管理，不允许从 Shell 内部退出
   exit() {
-    outln(`${C.yellow}提示：此终端由系统管理，无法从 Shell 内部退出。${C.reset}`)
-    outln(`${C.dim}如需关闭，请关闭终端面板。${C.reset}`)
+    outln(`${C.yellow}${msg('提示：此终端由系统管理，无法从 Shell 内部退出。', 'Note: this terminal is managed by Aether and cannot be exited from inside the shell.')}${C.reset}`)
+    outln(`${C.dim}${msg('如需关闭，请关闭终端面板。', 'Close the terminal tab or panel to end the session.')}${C.reset}`)
   },
 }
 
 // One entry per command keeps menu and topic coverage reviewable.
-const HELP = {
+const HELP = IS_EN ? {
+  cd: ['Change directory', 'cd <directory> | cd .. | cd ~ | cd @ws2', 'Access is limited to bound workspaces.'],
+  pwd: ['Print current workspace path', 'pwd'],
+  ls: ['List directory contents', 'ls [-a|-l|-la|-al] [directory]', '-a includes hidden entries; -l shows detailed metadata.'],
+  ll: ['Detailed file listing', 'll [-a] [directory]'],
+  tree: ['Directory tree', 'tree [directory] [-L depth]', 'Default depth 3; range 1–32; directory links are not followed.'],
+  cat: ['Show file contents', 'cat <file>', 'Reads regular single-link files up to 8 MiB; control characters are escaped.'],
+  head: ['Show first lines of a file', 'head [-n count] <file>', 'Default 10 lines; range 1–10000; file limit 8 MiB.'],
+  tail: ['Show last lines of a file', 'tail [-n count] <file>', 'Default 10 lines; range 1–10000; file limit 8 MiB.'],
+  wc: ['Count newlines, words, and bytes', 'wc [-l|-w|-c] <file>', 'Defaults to newline, whitespace-word, and byte counts; file limit 8 MiB.'],
+  stat: ['Show workspace file metadata', 'stat <path>', 'Does not resolve link targets or expose host accounts.'],
+  hash: ['Compute file checksum', 'hash <file> [sha256|sha512]', 'Defaults to SHA-256; file limit 8 MiB.'],
+  touch: ['Create an empty file or update timestamp', 'touch <file>', 'Does not truncate existing content or modify link targets.'],
+  mkdir: ['Create directory', 'mkdir <directory>', 'Automatically creates missing parent directories.'],
+  rm: ['Remove a file or directory', 'rm [-r|-f|-rf|-fr] <path>', 'Deletion is permanent; bound workspace roots and ancestors cannot be removed.'],
+  cp: ['Copy file', 'cp <source> <destination>', 'Copies regular single-link files up to 8 MiB; overwrites the destination.'],
+  mv: ['Move or rename', 'mv <source> <destination>', 'Bound workspace roots and ancestors cannot be moved or overwritten.'],
+  find: ['Search by filename', 'find [directory] [-name pattern]', '* matches any characters, ? matches one character; links are not followed.'],
+  grep: ['Search file contents (literal by default)', 'grep [-i] [-r] [-n] [--regex] <text> <file/directory>', '-i ignore case, -r recursive, -n line numbers; combinable as -irn.', '--regex uses a worker with a 300 ms limit per file; -F forces literal matching.', 'Prefix patterns starting with - with --.'],
+  ws: ['List or switch bound workspaces', 'ws | ws ls | ws cd <index>'],
+  echo: ['Print text', 'echo <text>', 'Does not expand environment variables, substitute commands, or redirect output.'],
+  env: ['Show allowed environment summary', 'env [NODE_ENV|TERM|LANG]', 'Does not expose arbitrary host environment variables or secrets.'],
+  which: ['Check whether a built-in command exists', 'which <command...>', 'Does not search host PATH or external executables.'],
+  whoami: ['Show file-view identity', 'whoami', 'This identity is not a host OS account.'],
+  version: ['Show terminal protocol version', 'version'],
+  diagnose: ['Show boundaries, capabilities, and limits', 'diagnose [--json]', 'Describes the current restricted file view; does not claim OS isolation.'],
+  clear: ['Clear screen', 'clear | Ctrl+L'],
+  help: ['Show command help', 'help [command]'],
+  exit: ['Managed by the interface', 'Close the terminal tab to end the session; exit does not close it.'],
+} : {
   cd: ['切换目录', 'cd <目录> | cd .. | cd ~ | cd @ws2', '仅可访问绑定的工作空间。'],
   pwd: ['显示当前工作区路径', 'pwd'],
   ls: ['列出目录内容', 'ls [-a|-l|-la|-al] [目录]', '-a 包含隐藏项；-l 显示详细信息。'],
@@ -902,19 +984,26 @@ const HELP = {
 
 // ── 启动横幅 ────────────────────────────────────────────────────────────────
 outln(`${C.bold}${C.cyan}╔════════════════════════════════════════╗${C.reset}`)
-outln(`${C.bold}${C.cyan}║       Workspace Shell (受限文件终端)   ║${C.reset}`)
+outln(`${C.bold}${C.cyan}${IS_EN
+  ? '║  Workspace Shell (Restricted Terminal) ║'
+  : '║       Workspace Shell (受限文件终端)   ║'}${C.reset}`)
 outln(`${C.bold}${C.cyan}╚════════════════════════════════════════╝${C.reset}`)
-outln(`${C.dim}主工作空间: ${PRIMARY_ROOT}${C.reset}`)
+outln(`${C.dim}${IS_EN ? 'Primary workspace' : '主工作空间'}: ${PRIMARY_ROOT}${C.reset}`)
 if (WORKSPACE_ROOTS.length > 1) {
-  outln(`${C.dim}附加工作空间: ${WORKSPACE_ROOTS.slice(1).join(', ')}${C.reset}`)
+  outln(`${C.dim}${IS_EN ? 'Additional workspaces' : '附加工作空间'}: ${WORKSPACE_ROOTS.slice(1).join(', ')}${C.reset}`)
 }
-outln(`${C.dim}仅提供工作区内置文件操作；外部命令需使用隔离执行器${C.reset}`)
-for (const hint of [
+outln(`${C.dim}${IS_EN
+  ? 'Built-in workspace file operations only; external commands require the isolated executor'
+  : '仅提供工作区内置文件操作；外部命令需使用隔离执行器'}${C.reset}`)
+for (const hint of IS_EN ? [
+  'Type help for commands, help <command> for details',
+  'Tab Complete · ↑/↓ History · Ctrl+L Clear',
+] : [
   '输入 help 查看命令菜单，help <命令> 查看详细用法',
   'Tab 补全 · ↑/↓ 历史 · Ctrl+L 清屏',
 ]) {
   for (const line of wrapCells(hint, listingWidth())) {
-    outln(line.replace(/help(?: <命令>)?/g, command => `${C.bold}${C.cyan}${command}${C.reset}`))
+    outln(line.replace(/help(?: <(?:命令|command)>)?/g, command => `${C.bold}${C.cyan}${command}${C.reset}`))
   }
 }
 // Keep a compact identity marker at the end of the startup block.  Small
@@ -991,7 +1080,10 @@ const boundedInput = new Transform({
       if (byte === 10 || byte === 13) {
         if (droppingInput) {
           droppingInput = false
-          process.stdout.write(`\r\n输入超过 ${MAX_INPUT_BYTES} 字节预算，该行已丢弃\r\n`)
+          process.stdout.write(msg(
+            `\r\n输入超过 ${MAX_INPUT_BYTES} 字节预算，该行已丢弃\r\n`,
+            `\r\nInput exceeds ${MAX_INPUT_BYTES}-byte limit; line discarded\r\n`
+          ))
           this.push(Buffer.from('\r'))
           start = i + 1
         }
@@ -1071,7 +1163,7 @@ function parseCommands(input) {
     else if (/\s/.test(char)) finishToken()
     else { token += char; started = true }
   }
-  if (quote) throw new Error('引号未闭合；该行没有执行')
+  if (quote) throw new Error(msg('引号未闭合；该行没有执行', 'Unclosed quote; line was not executed'))
   finishToken()
   if (tokens.length) commands.push(tokens)
   return commands
@@ -1081,25 +1173,36 @@ async function processLine(line) {
   visitedEntries = 0
   commandDeadline = Date.now() + COMMAND_DEADLINE_MS
   commandCancelled = false
-  if (Buffer.byteLength(line, 'utf8') > MAX_INPUT_BYTES) { outln(`输入超过 ${MAX_INPUT_BYTES} 字节预算`); return }
-  if (/[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(line)) throw new Error('输入包含不支持的控制字符')
+  if (Buffer.byteLength(line, 'utf8') > MAX_INPUT_BYTES) {
+    outln(msg(`输入超过 ${MAX_INPUT_BYTES} 字节预算`, `Input exceeds ${MAX_INPUT_BYTES}-byte limit`))
+    return
+  }
+  if (/[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(line)) throw new Error(msg('输入包含不支持的控制字符', 'Input contains unsupported control characters'))
   for (const [cmd, ...args] of parseCommands(line.trim())) {
     checkBudget()
     if (Object.hasOwn(BUILTINS, cmd)) {
       try { await BUILTINS[cmd](args) }
       catch (error) { outln(`${C.red}${cmd}: ${plainText(error.message)}${C.reset}`) }
-    } else outln(`${C.yellow}已拒绝外部命令 “${plainText(cmd)}”：请使用操作系统隔离执行器${C.reset}`)
+    } else {
+      outln(`${C.yellow}${msg(
+        `已拒绝外部命令 “${plainText(cmd)}”：请使用操作系统隔离执行器`,
+        `Rejected external command "${plainText(cmd)}": use the OS-isolated executor`
+      )}${C.reset}`)
+    }
   }
 }
 rl.on('line', line => {
   const bytes = Buffer.byteLength(line)
   if (queuedBytes + bytes > MAX_QUEUE_BYTES || queuedLines >= MAX_QUEUE_LINES) {
-    process.stdout.write('\r\n命令队列繁忙，该行未执行；请等待当前命令完成\r\n')
+    process.stdout.write(msg(
+      '\r\n命令队列繁忙，该行未执行；请等待当前命令完成\r\n',
+      '\r\nCommand queue is busy; line was not executed. Wait for the current command to finish.\r\n'
+    ))
     return
   }
   queuedBytes += bytes; queuedLines++
   commandQueue = commandQueue.then(() => processLine(line)).catch(error => {
-    outln(`${C.red}命令处理失败：${plainText(error.message)}${C.reset}`)
+    outln(`${C.red}${msg('命令处理失败：', 'Command failed: ')}${plainText(error.message)}${C.reset}`)
   }).finally(() => {
     queuedBytes -= bytes; queuedLines--
     commandDeadline = Infinity; visitedEntries = 0

@@ -1,3 +1,5 @@
+import { t } from '@renderer/core/i18n'
+
 export type ServiceTrayVariant = 'unified' | 'activity' | 'services' | 'history'
 export type UnifiedTrayTab = 'activity' | 'history'
 
@@ -49,7 +51,9 @@ export function describeUnifiedTrayTrigger({
   hasError: boolean
 }): UnifiedTriggerPresentation {
   if (runningCount > 0) {
-    const label = `活动与通知，${runningCount} 项进行中${unreadCount ? `，${unreadCount} 条未读` : ''}${hasError ? '，有异常' : ''}`
+    const unreadPart = unreadCount ? t('services.trigger.unreadPart', { count: unreadCount }) : ''
+    const errorPart = hasError ? t('services.trigger.errorPart') : ''
+    const label = t('services.trigger.unifiedRunning', { running: runningCount, unreadPart, errorPart })
     return {
       icon: 'activity',
       countText: runningCount > 99 ? '99+' : String(runningCount),
@@ -62,9 +66,10 @@ export function describeUnifiedTrayTrigger({
     }
   }
   if (unreadCount > 0 || hasError) {
+    const errorPart = hasError ? t('services.trigger.errorPart') : ''
     const label = unreadCount > 0
-      ? `活动与通知，${unreadCount} 条未读${hasError ? '，有异常' : ''}`
-      : '活动与通知，有异常'
+      ? t('services.trigger.unifiedUnread', { unread: unreadCount, errorPart })
+      : t('services.trigger.unifiedError')
     return {
       icon: 'bell',
       countText: unreadCount > 0 ? (unreadCount > 99 ? '99+' : String(unreadCount)) : null,
@@ -76,6 +81,7 @@ export function describeUnifiedTrayTrigger({
       title: label
     }
   }
+  const idleLabel = t('services.title.activityAndNotifications')
   return {
     icon: 'bell',
     countText: null,
@@ -83,8 +89,8 @@ export function describeUnifiedTrayTrigger({
     showDot: false,
     dotTone: 'accent',
     idle: true,
-    ariaLabel: '活动与通知',
-    title: '活动与通知'
+    ariaLabel: idleLabel,
+    title: idleLabel
   }
 }
 
@@ -111,5 +117,5 @@ export function resolveOpenTrayRequest(
   }
   if (requested !== variant) return { action: 'ignore' }
   if (state.hasVisibleContent) return { action: 'open' }
-  return { action: 'toast', message: variant === 'history' ? '暂无消息历史' : '暂无活动或消息' }
+  return { action: 'toast', message: variant === 'history' ? t('services.empty.history') : t('services.empty.activityOrMessages') }
 }

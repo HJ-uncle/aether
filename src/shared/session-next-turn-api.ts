@@ -7,6 +7,9 @@ export interface SessionQueueDraft {
   draft: NextTurnQueueEnvelope['draft']; model: NextTurnQueueEnvelope['model']; resources: NextTurnQueueEnvelope['resources']
   thinking: NextTurnQueueEnvelope['thinking']; subagentModel?: string; utilityModel?: string
   imageGenerationModelRef?: string; videoGenerationModelRef?: string; audioTtsModelRef?: string; audioTranscriptionModelRef?: string; audioMusicModelRef?: string
+  /** Omitted inherits the current session; only an explicit Work selection sends ''. */
+  agentId?: string
+  imageDelegation?: NextTurnQueueEnvelope['imageDelegation']
   imageEditBase?: NextTurnQueueEnvelope['imageEditBase']
   mediaTurnOverrides?: NextTurnQueueEnvelope['mediaTurnOverrides']
   directMedia?: NextTurnQueueEnvelope['directMedia']

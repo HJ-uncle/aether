@@ -9,6 +9,7 @@ import { assertWorkspaceTarget } from '../workspace/connection'
 import { remoteWorkspaceContext, type RemoteWorkspaceContext } from '../workspace/fs-client'
 import { canReuseLspSession } from './session-state'
 import { getDocument } from '../editor/editor-store'
+import { getLocale, t, tsLspLocale } from '../i18n'
 
 let referenceModels: typeof import('../editor/reference-models') | null = null
 let workspaceActions: WorkspaceActionBridge | null = null
@@ -83,7 +84,7 @@ function sendMessage(message: LspMessage): Promise<LspSendResult> {
 function lspRequest<T = unknown>(method: string, params?: unknown, token?: monaco.CancellationToken, timeoutMs = REQUEST_TIMEOUT_MS): Promise<T> {
   if (token?.isCancellationRequested) return Promise.reject(new Error('LSP request cancelled'))
   const uri = params && typeof params === 'object' ? (params as { textDocument?: { uri?: string } }).textDocument?.uri : undefined
-  if (uri && getDocument(monaco.Uri.parse(uri).fsPath)?.sessionFileTarget) return Promise.reject(new Error('当前文档属于独立任务，不能使用其他工作区的语言服务'))
+  if (uri && getDocument(monaco.Uri.parse(uri).fsPath)?.sessionFileTarget) return Promise.reject(new Error(t('core.tsClient.otherTaskDoc')))
   const id = nextId++
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -128,7 +129,7 @@ function handleMessage(message: Record<string, unknown>, generation = sessionGen
   if (typeof id === 'number' && (message.result !== undefined || message.error !== undefined)) { const pending = pendingRequests.get(id); if (!pending) return; pendingRequests.delete(id); clearTimeout(pending.timer); pending.cancellationDisposable?.dispose(); if (message.error) pending.reject(new Error(String((message.error as { message?: unknown }).message ?? 'LSP request failed'))); else pending.resolve(message.result); return }
   if (message.method === 'workspace/applyEdit' && id !== undefined) {
     const params = message.params as { edit?: unknown } | undefined
-    const applying = workspaceActions?.applyServerEdit(params?.edit) ?? Promise.resolve({ applied: false, failureReason: '项目语言服务尚未就绪' })
+    const applying = workspaceActions?.applyServerEdit(params?.edit) ?? Promise.resolve({ applied: false, failureReason: t('core.tsClient.notReady') })
     void applying.then((result) => {
       if (generation === sessionGeneration) return window.aether.lsp.send({ jsonrpc: '2.0', id, result })
       return undefined
@@ -176,23 +177,23 @@ async function mapWorkspaceEdit(value: unknown, requestedVersions: Map<string, n
     const documents = parseWorkspaceTextEdits(value)
     const resources = documents.map((document) => {
       const resource = monaco.Uri.parse(document.uri)
-      if (resource.scheme !== 'file') throw new Error('语言服务只能编辑本地文件')
-      if (getDocument(resource.fsPath)?.sessionFileTarget) throw new Error('语言服务不能编辑其他任务的文档')
+      if (resource.scheme !== 'file') throw new Error(t('core.tsClient.localOnlyEdit'))
+      if (getDocument(resource.fsPath)?.sessionFileTarget) throw new Error(t('core.tsClient.cannotEditOtherTask'))
       return { document, resource }
     })
-    if (token?.isCancellationRequested || generation !== sessionGeneration) return { edits: [], rejectReason: '已取消工作区编辑' }
+    if (token?.isCancellationRequested || generation !== sessionGeneration) return { edits: [], rejectReason: t('core.tsClient.editCancelled') }
     const { ensureWorkspaceModel } = await import('../editor/monaco-workspace')
     const targets = await Promise.all(resources.map(async ({ document, resource }) => ({ document, model: await ensureWorkspaceModel(resource) })))
-    if (token?.isCancellationRequested || generation !== sessionGeneration) return { edits: [], rejectReason: '已取消工作区编辑' }
+    if (token?.isCancellationRequested || generation !== sessionGeneration) return { edits: [], rejectReason: t('core.tsClient.editCancelled') }
     const edits: monaco.languages.IWorkspaceTextEdit[] = []
     for (const { document, model } of targets) {
       const version = model.getVersionId()
       const requestedVersion = requestedVersions.get(model.uri.toString())
-      if ((requestedVersion !== undefined && requestedVersion !== version) || (document.version != null && document.version !== version)) return { edits: [], rejectReason: '文件在操作期间发生变化，请重新执行' }
+      if ((requestedVersion !== undefined && requestedVersion !== version) || (document.version != null && document.version !== version)) return { edits: [], rejectReason: t('core.tsClient.fileChangedRetry') }
       for (const edit of document.edits) edits.push({ resource: model.uri, textEdit: mapEdit(edit), versionId: version })
     }
     return { edits }
-  } catch (error) { return { edits: [], rejectReason: '无法准备工作区编辑：' + (error instanceof Error ? error.message : String(error)) } }
+  } catch (error) { return { edits: [], rejectReason: t('core.tsClient.prepareEditFailed') + (error instanceof Error ? error.message : String(error)) } }
 }
 
 let providersDisposed: monaco.IDisposable[] = []
@@ -229,27 +230,27 @@ function registerProviders(): void {
       const version = model.getVersionId()
       try {
         const result = await lspRequest<LspRange | { range: LspRange; placeholder?: string } | { defaultBehavior: boolean } | null>('textDocument/prepareRename', positionParams(model, position), token)
-        if (model.isDisposed() || model.getVersionId() !== version) return { ...fallback, rejectReason: '文件已变化，请重新选择要重命名的符号' }
-        if (!result) return { ...fallback, rejectReason: '此位置的符号不能重命名' }
+        if (model.isDisposed() || model.getVersionId() !== version) return { ...fallback, rejectReason: t('core.tsClient.fileChangedReselect') }
+        if (!result) return { ...fallback, rejectReason: t('core.tsClient.cannotRename') }
         if ('defaultBehavior' in result) {
           const word = result.defaultBehavior ? model.getWordAtPosition(position) : null
-          return word ? { range: new monaco.Range(position.lineNumber, word.startColumn, position.lineNumber, word.endColumn), text: word.word } : { ...fallback, rejectReason: '此位置的符号不能重命名' }
+          return word ? { range: new monaco.Range(position.lineNumber, word.startColumn, position.lineNumber, word.endColumn), text: word.word } : { ...fallback, rejectReason: t('core.tsClient.cannotRename') }
         }
         const range = toMonacoRange('range' in result ? result.range : result)
         return { range, text: 'placeholder' in result && result.placeholder !== undefined ? result.placeholder : model.getValueInRange(range) }
       } catch (error) {
-        return { ...fallback, rejectReason: '无法重命名：' + (error instanceof Error ? error.message : String(error)) }
+        return { ...fallback, rejectReason: t('core.tsClient.renamePrepareFailed') + (error instanceof Error ? error.message : String(error)) }
       }
     }, async provideRenameEdits(model, position, newName, token) {
     const versions = new Map(monaco.editor.getModels().map((openModel) => [openModel.uri.toString(), openModel.getVersionId()]))
     const generation = sessionGeneration
     try {
       const result = await lspRequest<unknown>('textDocument/rename', { ...positionParams(model, position), newName }, token)
-      if (model.isDisposed() || model.getVersionId() !== versions.get(model.uri.toString())) return { edits: [], rejectReason: '文件在重命名期间发生变化，请重新执行重命名' }
+      if (model.isDisposed() || model.getVersionId() !== versions.get(model.uri.toString())) return { edits: [], rejectReason: t('core.tsClient.fileChangedRename') }
       return result ? mapWorkspaceEdit(result, versions, token, generation) : null
-    } catch (error) { return { edits: [], rejectReason: `重命名失败：${error instanceof Error ? error.message : String(error)}` } }
+    } catch (error) { return { edits: [], rejectReason: t('core.tsClient.renameFailed', { error: error instanceof Error ? error.message : String(error) }) } }
   } }))
-  providersDisposed.push(monaco.languages.registerDocumentFormattingEditProvider(selector, { displayName: 'TypeScript 项目语言服务', async provideDocumentFormattingEdits(model, options, token) {
+  providersDisposed.push(monaco.languages.registerDocumentFormattingEditProvider(selector, { displayName: t('core.tsClient.displayName'), async provideDocumentFormattingEdits(model, options, token) {
     try {
       const result = await lspRequest<Array<{ range: LspRange; newText: string }> | null>('textDocument/formatting', { textDocument: { uri: model.uri.toString() }, options }, token)
       return result?.map(mapEdit) ?? []
@@ -261,7 +262,7 @@ function registerProviders(): void {
       throw error
     }
   } }))
-  providersDisposed.push(monaco.languages.registerDocumentRangeFormattingEditProvider(selector, { displayName: 'TypeScript 项目语言服务', async provideDocumentRangeFormattingEdits(model, range, options, token) {
+  providersDisposed.push(monaco.languages.registerDocumentRangeFormattingEditProvider(selector, { displayName: t('core.tsClient.displayName'), async provideDocumentRangeFormattingEdits(model, range, options, token) {
     try {
       const result = await lspRequest<Array<{ range: LspRange; newText: string }> | null>('textDocument/rangeFormatting', { textDocument: { uri: model.uri.toString() }, range: { start: { line: range.startLineNumber - 1, character: range.startColumn - 1 }, end: { line: range.endLineNumber - 1, character: range.endColumn - 1 } }, options }, token)
       return result?.map(mapEdit) ?? []
@@ -281,7 +282,7 @@ function mapCompletionItem(item: Record<string, unknown>, defaultRange: monaco.l
 
 let running = false; let activeRoot: string | null = null; let lifecycleChain: Promise<unknown> = Promise.resolve()
 function enqueue<T>(operation: () => Promise<T>): Promise<T> { const next = lifecycleChain.then(operation, operation); lifecycleChain = next.catch(() => undefined); return next }
-async function startInternal(rootPath: string, serverEntry: string): Promise<boolean> { if (canReuseLspSession(running, activeRoot, remoteTransport ? 'remote' : 'local', rootPath, 'local')) return true; if (running) await stopInternal(); remoteTransport = false; remoteSessionContext = null; const generation = ++sessionGeneration; const rootUri = monaco.Uri.file(rootPath).toString(); let started: { ok: boolean; tsserverFallbackPath?: string }; try { started = await window.aether.lsp.start({ rootUri, serverEntry }) } catch { setBuiltinTsFeatures(false); return false }; if (!started.ok || generation !== sessionGeneration) { setBuiltinTsFeatures(false); return false }; disposeMessageListener = window.aether.lsp.onMessage((message) => handleMessage(message, generation)); disposeExitListener = window.aether.lsp.onExit(() => { if (generation !== sessionGeneration) return; running = false; activeRoot = null; notifyServiceChanged(); rejectPending(new Error('LSP server exited')); disposeProviders(); disposeModelListeners(); setBuiltinTsFeatures(false); for (const model of monaco.editor.getModels()) monaco.editor.setModelMarkers(model, MARKER_OWNER, []); for (const filePath of tsProblemFiles) clearFileProblems(filePath, 'tsserver'); tsProblemFiles.clear(); disposeMessageListener?.(); disposeExitListener?.(); disposeMessageListener = null; disposeExitListener = null }); try { const initialized = await lspRequest<{ capabilities?: { executeCommandProvider?: { commands?: string[] }; codeActionProvider?: boolean | { resolveProvider?: boolean } } }>('initialize', { processId: null, rootUri, initializationOptions: { locale: 'zh-CN', ...(started.tsserverFallbackPath ? { tsserver: { fallbackPath: started.tsserverFallbackPath } } : {}) }, capabilities: { workspace: { applyEdit: true, workspaceEdit: { documentChanges: true, failureHandling: 'abort' } }, textDocument: { publishDiagnostics: { relatedInformation: true, versionSupport: true, tagSupport: { valueSet: [1, 2] }, codeDescriptionSupport: true }, hover: { contentFormat: ['markdown', 'plaintext'] }, completion: { completionItem: { snippetSupport: true, documentationFormat: ['markdown', 'plaintext'], resolveSupport: { properties: ['documentation', 'detail', 'additionalTextEdits', 'textEdit', 'command'] } } }, codeAction: { dataSupport: true, disabledSupport: true, isPreferredSupport: true, resolveSupport: { properties: ['edit', 'command'] }, codeActionLiteralSupport: { codeActionKind: { valueSet: ['quickfix', 'refactor', 'refactor.extract', 'refactor.inline', 'refactor.rewrite', 'source', 'source.organizeImports', 'source.fixAll'] } } }, definition: { linkSupport: true }, rename: { prepareSupport: true }, signatureHelp: { signatureInformation: { documentationFormat: ['markdown', 'plaintext'], parameterInformation: { labelOffsetSupport: true } } }, documentSymbol: { hierarchicalDocumentSymbolSupport: true } } }, workspaceFolders: [{ uri: rootUri, name: rootPath.split(/[\\/]/).pop() ?? rootPath }] }, undefined, INITIALIZE_TIMEOUT_MS); serverCommands = initialized.capabilities?.executeCommandProvider?.commands ? new Set(initialized.capabilities.executeCommandProvider.commands) : null; const codeAction = initialized.capabilities?.codeActionProvider; codeActionResolveSupported = typeof codeAction === 'object' && codeAction.resolveProvider === true; lspNotify('initialized', {}) } catch { await stopInternal(); setBuiltinTsFeatures(false); return false }; if (generation !== sessionGeneration) { await stopInternal(); return false }; running = true; activeRoot = rootPath; setBuiltinTsFeatures(true); registerProviders(); syncAllModels(); notifyServiceChanged(); createModelSubscription = monaco.editor.onDidCreateModel((model) => { if (running) attachModel(model) }); disposeModelSubscription = monaco.editor.onWillDisposeModel((model) => { if (running) detachModel(model) }); return true }
+async function startInternal(rootPath: string, serverEntry: string): Promise<boolean> { if (canReuseLspSession(running, activeRoot, remoteTransport ? 'remote' : 'local', rootPath, 'local')) return true; if (running) await stopInternal(); remoteTransport = false; remoteSessionContext = null; const generation = ++sessionGeneration; const rootUri = monaco.Uri.file(rootPath).toString(); let started: { ok: boolean; tsserverFallbackPath?: string }; try { started = await window.aether.lsp.start({ rootUri, serverEntry }) } catch { setBuiltinTsFeatures(false); return false }; if (!started.ok || generation !== sessionGeneration) { setBuiltinTsFeatures(false); return false }; disposeMessageListener = window.aether.lsp.onMessage((message) => handleMessage(message, generation)); disposeExitListener = window.aether.lsp.onExit(() => { if (generation !== sessionGeneration) return; running = false; activeRoot = null; notifyServiceChanged(); rejectPending(new Error('LSP server exited')); disposeProviders(); disposeModelListeners(); setBuiltinTsFeatures(false); for (const model of monaco.editor.getModels()) monaco.editor.setModelMarkers(model, MARKER_OWNER, []); for (const filePath of tsProblemFiles) clearFileProblems(filePath, 'tsserver'); tsProblemFiles.clear(); disposeMessageListener?.(); disposeExitListener?.(); disposeMessageListener = null; disposeExitListener = null }); try { const initialized = await lspRequest<{ capabilities?: { executeCommandProvider?: { commands?: string[] }; codeActionProvider?: boolean | { resolveProvider?: boolean } } }>('initialize', { processId: null, rootUri, initializationOptions: { locale: tsLspLocale(getLocale()), ...(started.tsserverFallbackPath ? { tsserver: { fallbackPath: started.tsserverFallbackPath } } : {}) }, capabilities: { workspace: { applyEdit: true, workspaceEdit: { documentChanges: true, failureHandling: 'abort' } }, textDocument: { publishDiagnostics: { relatedInformation: true, versionSupport: true, tagSupport: { valueSet: [1, 2] }, codeDescriptionSupport: true }, hover: { contentFormat: ['markdown', 'plaintext'] }, completion: { completionItem: { snippetSupport: true, documentationFormat: ['markdown', 'plaintext'], resolveSupport: { properties: ['documentation', 'detail', 'additionalTextEdits', 'textEdit', 'command'] } } }, codeAction: { dataSupport: true, disabledSupport: true, isPreferredSupport: true, resolveSupport: { properties: ['edit', 'command'] }, codeActionLiteralSupport: { codeActionKind: { valueSet: ['quickfix', 'refactor', 'refactor.extract', 'refactor.inline', 'refactor.rewrite', 'source', 'source.organizeImports', 'source.fixAll'] } } }, definition: { linkSupport: true }, rename: { prepareSupport: true }, signatureHelp: { signatureInformation: { documentationFormat: ['markdown', 'plaintext'], parameterInformation: { labelOffsetSupport: true } } }, documentSymbol: { hierarchicalDocumentSymbolSupport: true } } }, workspaceFolders: [{ uri: rootUri, name: rootPath.split(/[\\/]/).pop() ?? rootPath }] }, undefined, INITIALIZE_TIMEOUT_MS); serverCommands = initialized.capabilities?.executeCommandProvider?.commands ? new Set(initialized.capabilities.executeCommandProvider.commands) : null; const codeAction = initialized.capabilities?.codeActionProvider; codeActionResolveSupported = typeof codeAction === 'object' && codeAction.resolveProvider === true; lspNotify('initialized', {}) } catch { await stopInternal(); setBuiltinTsFeatures(false); return false }; if (generation !== sessionGeneration) { await stopInternal(); return false }; running = true; activeRoot = rootPath; setBuiltinTsFeatures(true); registerProviders(); syncAllModels(); notifyServiceChanged(); createModelSubscription = monaco.editor.onDidCreateModel((model) => { if (running) attachModel(model) }); disposeModelSubscription = monaco.editor.onWillDisposeModel((model) => { if (running) detachModel(model) }); return true }
 
 /** Start the same Monaco providers against the session-scoped remote service. */
 async function startRemoteInternal(rootPath: string): Promise<boolean> {
@@ -295,7 +296,7 @@ async function startRemoteInternal(rootPath: string): Promise<boolean> {
     const context = await remoteWorkspaceContext()
     if (generation !== sessionGeneration) { remoteTransport = false; remoteSessionContext = null; return false }
     remoteSessionContext = context
-    const initialized = await lspRequest<{ capabilities?: { codeActionProvider?: boolean | { resolveProvider?: boolean } } }>('initialize', { processId: null, rootUri, initializationOptions: { locale: 'zh-CN' } }, undefined, INITIALIZE_TIMEOUT_MS)
+    const initialized = await lspRequest<{ capabilities?: { codeActionProvider?: boolean | { resolveProvider?: boolean } } }>('initialize', { processId: null, rootUri, initializationOptions: { locale: tsLspLocale(getLocale()) } }, undefined, INITIALIZE_TIMEOUT_MS)
     if (generation !== sessionGeneration) { remoteTransport = false; remoteSessionContext = null; return false }
     const codeAction = initialized.capabilities?.codeActionProvider
     codeActionResolveSupported = typeof codeAction === 'object' && codeAction.resolveProvider === true
@@ -320,13 +321,13 @@ export function isTsLspRunning(): boolean { return running }
 
 /** Share the same real project query with Monaco navigation, outline and breadcrumbs. */
 export async function requestProjectDocumentSymbols(model: monaco.editor.ITextModel, token?: monaco.CancellationToken): Promise<monaco.languages.DocumentSymbol[]> {
-  if (!running) throw new Error('项目语言服务尚未就绪')
-  if (!supportsProjectSymbols(model)) throw new Error('当前语言尚未接入项目符号服务')
+  if (!running) throw new Error(t('core.tsClient.notReady'))
+  if (!supportsProjectSymbols(model)) throw new Error(t('core.tsClient.symbolsUnsupported'))
   const result = await lspRequest<unknown[] | null>('textDocument/documentSymbol', { textDocument: { uri: model.uri.toString() } }, token)
   const mapSymbol = (value: unknown): monaco.languages.DocumentSymbol => {
     const item = value as { name: string; detail?: string; kind?: number; tags?: number[]; range?: LspRange; selectionRange?: LspRange; children?: unknown[]; location?: { range: LspRange } }
     const range = item.range ?? item.location?.range
-    if (!range) throw new Error('语言服务返回了无效的符号位置')
+    if (!range) throw new Error(t('core.tsClient.invalidSymbolLocation'))
     return { name: item.name, detail: item.detail ?? '', kind: mapSymbolKind(item.kind), tags: item.tags?.includes(1) ? [monaco.languages.SymbolTag.Deprecated] : [], range: toMonacoRange(range), selectionRange: toMonacoRange(item.selectionRange ?? range), children: item.children?.map(mapSymbol) }
   }
   return (result ?? []).map(mapSymbol)

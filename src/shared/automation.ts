@@ -5,9 +5,11 @@ export type CronMissedRunPolicy = 'skip' | 'coalesce'
 export type CronWorkspaceIsolation = 'direct' | 'worktree'
 export type CronWorktreeState = 'active' | 'retained_dirty' | 'cleaned' | 'cleanup_failed'
 export type CronReviewState = 'none' | 'pending_review' | 'accepted' | 'archived'
+export const MIN_INTERVAL_SECONDS = 10
 export type CronSchedule =
   | { kind: 'once'; runAt: number; timeZone: string }
-  | { kind: 'interval'; everyMinutes: number; anchorAt: number }
+  | { kind: 'interval'; everyMinutes: number; everySeconds?: never; anchorAt: number }
+  | { kind: 'interval'; everySeconds: number; everyMinutes?: never; anchorAt: number }
   | { kind: 'calendar'; localTime: string; daysOfWeek?: number[]; timeZone: string }
   | { kind: 'legacy'; expression: string; timeZone: string }
 export type CronWorkspaceTarget =
@@ -77,6 +79,8 @@ export interface CronCapabilities {
   jobMemory?: boolean
   worktreeIsolation?: boolean
   autoArchive?: boolean
+  minIntervalSeconds?: number
+  currentTimeMs?: number
 }
 export interface CronPreviewRequest { schedule: CronSchedule; after?: number; count?: number }
 export interface CronPreviewResponse { schedule: CronSchedule; summary: string; nextRunAt: number | null; occurrences: number[] }
@@ -141,11 +145,20 @@ export interface CronNotification {
 }
 export interface CronPage<T> { items: T[]; nextCursor: string | null }
 export type CronNotificationPage = CronPage<CronNotification> & { unreadCount: number }
+export interface CronNotificationsReadAllResult { updatedCount: number; unreadCount: number; readAt: number }
 
 /** Structured tool receipt; arbitrary output must not masquerade as an automation card. */
+export interface AutomationReceiptSnapshot {
+  name: string
+  scheduleSummary: string
+  scheduleKind?: CronSchedule['kind']
+  targetKind?: CronConfigurationV2['target']['kind']
+}
 export interface AutomationReceipt {
   kind: 'automation'
   schemaVersion: 2
   jobId: string
-  operation: 'created' | 'updated' | 'enabled' | 'disabled'
+  operation: 'created' | 'updated' | 'enabled' | 'disabled' | 'deleted'
+  status?: 'deleted' | 'not_found'
+  snapshot?: AutomationReceiptSnapshot
 }

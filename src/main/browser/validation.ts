@@ -1,3 +1,4 @@
+import { tMain } from '../i18n'
 import type {
   BrowserConnectionMode, BrowserContext, BrowserExternalChannel,
   BrowserSettings, BrowserViewport, ExternalBrowserErrorCode
@@ -44,36 +45,36 @@ export function validateLoopbackCdpUrl(
   options?: { allowedProtocols?: ReadonlyArray<'http:' | 'ws:'> }
 ): ValidatedLoopbackCdpUrl {
   if (typeof input !== 'string') {
-    throw new ExternalBrowserError('EXTERNAL_CDP_INVALID_URL', 'CDP 地址无效：必须是字符串')
+    throw new ExternalBrowserError('EXTERNAL_CDP_INVALID_URL', tMain('browserVal.cdpNotString'))
   }
   const value = input.trim()
   if (!value || value.length > 2048 || /[\u0000-\u0020\u007f]/.test(value)) {
-    throw new ExternalBrowserError('EXTERNAL_CDP_INVALID_URL', 'CDP 地址格式无效或包含空白/控制字符')
+    throw new ExternalBrowserError('EXTERNAL_CDP_INVALID_URL', tMain('browserVal.cdpBadChars'))
   }
 
   // Extract raw authority before URL parsing so obfuscated IPv4 forms like 127.1 or 0x7f000001
   // cannot sneak past WHATWG URL normalization into 127.0.0.1.
   const schemeMatch = /^(http|ws):\/\/([^/?#]+)/i.exec(value)
   if (!schemeMatch) {
-    throw new ExternalBrowserError('EXTERNAL_CDP_INVALID_URL', 'CDP 地址仅支持 http:// 或 ws:// 协议')
+    throw new ExternalBrowserError('EXTERNAL_CDP_INVALID_URL', tMain('browserVal.cdpProtocol'))
   }
   const rawAuthority = schemeMatch[2]
   if (rawAuthority.includes('@')) {
-    throw new ExternalBrowserError('EXTERNAL_CDP_INVALID_URL', 'CDP 地址不允许包含用户名或密码凭据')
+    throw new ExternalBrowserError('EXTERNAL_CDP_INVALID_URL', tMain('browserVal.cdpNoCreds'))
   }
   let rawHost: string
   let rawPort: string
   if (rawAuthority.startsWith('[')) {
     const closeIdx = rawAuthority.indexOf(']')
     if (closeIdx === -1 || rawAuthority[closeIdx + 1] !== ':') {
-      throw new ExternalBrowserError('EXTERNAL_CDP_INVALID_URL', 'IPv6 CDP 地址必须采用 [::1]:端口 格式')
+      throw new ExternalBrowserError('EXTERNAL_CDP_INVALID_URL', tMain('browserVal.cdpIpv6Format'))
     }
     rawHost = rawAuthority.slice(0, closeIdx + 1).toLowerCase()
     rawPort = rawAuthority.slice(closeIdx + 2)
   } else {
     const colonIdx = rawAuthority.lastIndexOf(':')
     if (colonIdx === -1) {
-      throw new ExternalBrowserError('EXTERNAL_CDP_INVALID_URL', 'CDP 地址必须显式指定 1024–65535 范围内的端口')
+      throw new ExternalBrowserError('EXTERNAL_CDP_INVALID_URL', tMain('browserVal.cdpPortRequired'))
     }
     rawHost = rawAuthority.slice(0, colonIdx).toLowerCase()
     rawPort = rawAuthority.slice(colonIdx + 1)
@@ -82,47 +83,47 @@ export function validateLoopbackCdpUrl(
   if (!LOOPBACK_CDP_HOSTS.has(rawHost)) {
     throw new ExternalBrowserError(
       'EXTERNAL_CDP_INVALID_URL',
-      `安全限制：CDP 地址仅允许本机回环地址（127.0.0.1 / localhost / [::1]），已拒绝 ${rawHost}`
+      tMain('browserVal.cdpLoopbackOnly', { host: rawHost })
     )
   }
   if (!/^\d{4,5}$/.test(rawPort)) {
-    throw new ExternalBrowserError('EXTERNAL_CDP_INVALID_URL', 'CDP 端口必须为 1024–65535 之间的整数')
+    throw new ExternalBrowserError('EXTERNAL_CDP_INVALID_URL', tMain('browserVal.cdpPortInt'))
   }
   const numericPort = Number(rawPort)
   if (!Number.isInteger(numericPort) || numericPort < 1024 || numericPort > 65535) {
-    throw new ExternalBrowserError('EXTERNAL_CDP_INVALID_URL', `CDP 端口超出允许范围（1024–65535）：${rawPort}`)
+    throw new ExternalBrowserError('EXTERNAL_CDP_INVALID_URL', tMain('browserVal.cdpPortRange', { port: rawPort }))
   }
 
   let url: URL
   try {
     url = new URL(value)
   } catch {
-    throw new ExternalBrowserError('EXTERNAL_CDP_INVALID_URL', '无法解析 CDP 地址')
+    throw new ExternalBrowserError('EXTERNAL_CDP_INVALID_URL', tMain('browserVal.cdpParseFailed'))
   }
 
   const allowedProtocols = options?.allowedProtocols ?? (['http:', 'ws:'] as const)
   if ((url.protocol !== 'http:' && url.protocol !== 'ws:') || !allowedProtocols.includes(url.protocol)) {
     throw new ExternalBrowserError(
       'EXTERNAL_CDP_INVALID_URL',
-      `CDP 地址协议不被允许：${url.protocol}（仅允许 ${allowedProtocols.join(' / ')}）`
+      tMain('browserVal.cdpProtocolDisallowed', { protocol: url.protocol, allowed: allowedProtocols.join(' / ') })
     )
   }
   if (url.username || url.password) {
-    throw new ExternalBrowserError('EXTERNAL_CDP_INVALID_URL', 'CDP 地址不允许包含用户名或密码凭据')
+    throw new ExternalBrowserError('EXTERNAL_CDP_INVALID_URL', tMain('browserVal.cdpNoCreds'))
   }
   const parsedHost = url.hostname.toLowerCase()
   if (!LOOPBACK_CDP_HOSTS.has(parsedHost)) {
     throw new ExternalBrowserError(
       'EXTERNAL_CDP_INVALID_URL',
-      `安全限制：CDP 地址仅允许本机回环地址（127.0.0.1 / localhost / [::1]），已拒绝 ${parsedHost}`
+      tMain('browserVal.cdpLoopbackOnly', { host: parsedHost })
     )
   }
   const parsedPort = Number(url.port)
   if (!url.port || !Number.isInteger(parsedPort) || parsedPort < 1024 || parsedPort > 65535 || parsedPort !== numericPort) {
-    throw new ExternalBrowserError('EXTERNAL_CDP_INVALID_URL', 'CDP 端口必须为 1024–65535 之间的整数')
+    throw new ExternalBrowserError('EXTERNAL_CDP_INVALID_URL', tMain('browserVal.cdpPortInt'))
   }
   if (url.hash) {
-    throw new ExternalBrowserError('EXTERNAL_CDP_INVALID_URL', 'CDP 地址不允许包含片段标识符 (#)')
+    throw new ExternalBrowserError('EXTERNAL_CDP_INVALID_URL', tMain('browserVal.cdpNoFragment'))
   }
 
   return {
@@ -150,36 +151,36 @@ export function isAllowedExternalPageUrl(rawUrl: string): boolean {
 
 /** Address input accepts a hostname, but never promotes executable/local protocols. */
 export function normalizeBrowserUrl(input: string): string {
-  if (typeof input !== 'string' || input.length > 8192) throw new Error('浏览器地址无效')
+  if (typeof input !== 'string' || input.length > 8192) throw new Error(tMain('browserVal.urlInvalid'))
   const value = input.trim()
   if (!value || value === 'about:blank') return 'about:blank'
-  if (/[\u0000-\u0020\u007f]/.test(value)) throw new Error('浏览器地址不能包含空白或控制字符')
+  if (/[\u0000-\u0020\u007f]/.test(value)) throw new Error(tMain('browserVal.urlBadChars'))
   const local = /^(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])(?::\d+)?(?:[/?#]|$)/i.test(value)
   const withScheme = local ? `http://${value}` : /^[a-z][a-z\d+.-]*:/i.test(value) ? value : `https://${value}`
   let url: URL
-  try { url = new URL(withScheme) } catch { throw new Error('请输入有效的网页地址') }
-  if (!['http:', 'https:'].includes(url.protocol) || !url.hostname) throw new Error('内置浏览器仅支持 HTTP、HTTPS 和 about:blank 地址')
-  if (url.username || url.password) throw new Error('请在网页中登录，不要将账号密码放入地址')
+  try { url = new URL(withScheme) } catch { throw new Error(tMain('browserVal.urlEnterValid')) }
+  if (!['http:', 'https:'].includes(url.protocol) || !url.hostname) throw new Error(tMain('browserVal.urlScheme'))
+  if (url.username || url.password) throw new Error(tMain('browserVal.urlNoCreds'))
   return url.href
 }
 
 export function validateViewport(value: BrowserViewport | null): BrowserViewport | null {
   if (value === null) return null
-  if (!value || typeof value !== 'object') throw new Error('浏览器视口参数无效')
+  if (!value || typeof value !== 'object') throw new Error(tMain('browserVal.invalidViewport'))
   for (const dimension of [value.width, value.height]) {
-    if (!Number.isInteger(dimension) || dimension < 240 || dimension > 3840) throw new Error('视口宽高应为 240–3840 像素之间的整数')
+    if (!Number.isInteger(dimension) || dimension < 240 || dimension > 3840) throw new Error(tMain('browserVal.viewportSize'))
   }
-  if (typeof value.mobile !== 'boolean' || !Number.isFinite(value.deviceScaleFactor) || value.deviceScaleFactor < 1 || value.deviceScaleFactor > 3) throw new Error('设备模拟参数无效')
+  if (typeof value.mobile !== 'boolean' || !Number.isFinite(value.deviceScaleFactor) || value.deviceScaleFactor < 1 || value.deviceScaleFactor > 3) throw new Error(tMain('browserVal.invalidDevice'))
   return { width: value.width, height: value.height, mobile: value.mobile, deviceScaleFactor: value.deviceScaleFactor }
 }
 
 export function validateZoom(value: number): number {
-  if (!Number.isFinite(value) || value < 0.25 || value > 3) throw new Error('页面缩放应为 25%–300%')
+  if (!Number.isFinite(value) || value < 0.25 || value > 3) throw new Error(tMain('browserVal.invalidZoom'))
   return value
 }
 
 export function validateContext(value: BrowserContext): BrowserContext {
-  if (!value || typeof value.sessionId !== 'string' || !value.sessionId || value.sessionId.length > 500 || typeof value.engineId !== 'string' || !value.engineId || value.engineId.length > 1000) throw new Error('浏览器会话身份无效')
+  if (!value || typeof value.sessionId !== 'string' || !value.sessionId || value.sessionId.length > 500 || typeof value.engineId !== 'string' || !value.engineId || value.engineId.length > 1000) throw new Error(tMain('browserVal.invalidContext'))
   return { sessionId: value.sessionId, engineId: value.engineId }
 }
 
@@ -200,26 +201,26 @@ export function pendingBrowserEngineMatches(pending: BrowserConnectInput['expect
 }
 
 export function validateSettings(previous: BrowserSettings, patch: Partial<BrowserSettings>): BrowserSettings {
-  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error('浏览器设置无效')
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error(tMain('browserVal.invalidSettings'))
   const next = { ...previous }
   if (patch.homeUrl !== undefined) next.homeUrl = normalizeBrowserUrl(patch.homeUrl)
   if (patch.zoomFactor !== undefined) next.zoomFactor = validateZoom(patch.zoomFactor)
   if (patch.defaultViewport !== undefined) next.defaultViewport = validateViewport(patch.defaultViewport)
   for (const name of ['persistSession', 'aiEnabled', 'externalAutoAttachExistingTabs'] as const) {
     if (patch[name] !== undefined) {
-      if (typeof patch[name] !== 'boolean') throw new Error('浏览器设置开关无效')
+      if (typeof patch[name] !== 'boolean') throw new Error(tMain('browserVal.invalidToggle'))
       next[name] = patch[name]
     }
   }
   if (patch.connectionMode !== undefined) {
     if (typeof patch.connectionMode !== 'string' || !CONNECTION_MODES.has(patch.connectionMode as BrowserConnectionMode)) {
-      throw new Error('浏览器连接模式无效')
+      throw new Error(tMain('browserVal.invalidMode'))
     }
     next.connectionMode = patch.connectionMode as BrowserConnectionMode
   }
   if (patch.externalChannel !== undefined) {
     if (typeof patch.externalChannel !== 'string' || !EXTERNAL_CHANNELS.has(patch.externalChannel as BrowserExternalChannel)) {
-      throw new Error('外部浏览器通道无效')
+      throw new Error(tMain('browserVal.invalidChannel'))
     }
     next.externalChannel = patch.externalChannel as BrowserExternalChannel
   }
@@ -261,7 +262,7 @@ export function sanitizeStoredBrowserSettings(defaults: BrowserSettings, raw: un
 }
 
 export function clampBounds(bounds: { x: number; y: number; width: number; height: number }, window: { width: number; height: number }): { x: number; y: number; width: number; height: number } {
-  if (!bounds || [bounds.x, bounds.y, bounds.width, bounds.height].some((value) => !Number.isFinite(value))) throw new Error('浏览器区域尺寸无效')
+  if (!bounds || [bounds.x, bounds.y, bounds.width, bounds.height].some((value) => !Number.isFinite(value))) throw new Error(tMain('browserVal.invalidBounds'))
   const x = Math.min(window.width, Math.max(0, Math.round(bounds.x)))
   const y = Math.min(window.height, Math.max(0, Math.round(bounds.y)))
   return { x, y, width: Math.min(window.width - x, Math.max(0, Math.round(bounds.width))), height: Math.min(window.height - y, Math.max(0, Math.round(bounds.height))) }

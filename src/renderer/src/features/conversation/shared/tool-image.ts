@@ -26,6 +26,17 @@ export function rasterDataUrl(value: string): string | null {
   return validRasterPrefix(mime, prefix) ? `data:${mime};base64,${data}` : null
 }
 
+/** Read only the IHDR of already normalized, self-contained PNG receipts. */
+export function inlinePngSize(dataUrl: string): { width: number; height: number } | undefined {
+  if (!dataUrl.startsWith('data:image/png;base64,')) return
+  let prefix: string
+  try { prefix = atob(dataUrl.slice(22, 54)) } catch { return undefined }
+  if (prefix.length < 24 || prefix.slice(12, 16) !== 'IHDR') return
+  const uint32 = (offset: number): number => [0, 1, 2, 3].reduce((n, i) => n * 256 + prefix.charCodeAt(offset + i), 0)
+  const width = uint32(16), height = uint32(20)
+  return width && height && width <= 65535 && height <= 65535 ? { width, height } : undefined
+}
+
 /** Geometry backgrounds are bounded PNGs; their declared size must match the pixel header. */
 export function viewportScreenshot(value: unknown): { dataUrl: string; width: number; height: number } | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
@@ -38,9 +49,7 @@ export function viewportScreenshot(value: unknown): { dataUrl: string; width: nu
   const base64 = dataUrl.slice(22)
   const byteLength = base64.length / 4 * 3 - (base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0)
   if (byteLength > 1024 * 1024) return undefined
-  const prefix = atob(dataUrl.slice(22, 86))
-  if (prefix.length < 24 || prefix.slice(12, 16) !== 'IHDR') return undefined
-  const uint32 = (offset: number): number => [0, 1, 2, 3].reduce((n, i) => n * 256 + prefix.charCodeAt(offset + i), 0)
-  if (uint32(16) !== image.width || uint32(20) !== image.height) return undefined
+  const size = inlinePngSize(dataUrl)
+  if (size?.width !== image.width || size.height !== image.height) return undefined
   return { dataUrl, width: image.width, height: image.height }
 }

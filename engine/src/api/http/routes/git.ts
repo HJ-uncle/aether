@@ -10,10 +10,11 @@ import path from 'node:path'
 import { withRepositoryLease, prepareCloneDestinationLock, repositoryFailureMetadata } from '../../../workspace/repository-lease.js'
 import { workspaceManager } from '../../../workspace/index.js'
 import { success, fail } from '../response.js'
-import { readDiff, selectedPatch, mergeState, blame, userName, listAuthors, conflictAuthors, compareBranch } from './git-contracts.js'
+import { readDiff, readCommitSnapshot, selectedPatch, mergeState, blame, userName, listAuthors, conflictAuthors, compareBranch } from './git-contracts.js'
 import { expectedBinding, withGitBinding, gitLeaseStatus, recoverGitLease } from './git-binding.js'
 import { resolveGitPath, resolveGitCloneSource, gitArguments, gitEnvironment, type GitWorkspace } from './git-workspace.js'
 import { parseGitRemotes } from './git-remotes.js'
+import { suggestCommitMessage } from './git-commit-context.js'
 import { listBranchInfos } from './git-branches.js'
 import { fillStatusStats } from './git-status-stats.js'
 import {
@@ -101,9 +102,27 @@ function commitMessage(value: unknown, allowEmpty = false): string {
   return value
 }
 
-function paths(value: unknown, label = 'paths'): string[] {
-  if (!Array.isArray(value) || value.length > 500) throw new Error(`${label} 无效`)
-  return value.map((item) => relative(item, label))
+const batchActions = new Set(['stage-files', 'unstage-files', 'discard-files', 'discard-worktree-files', 'check-ignored'])
+
+function paths(value: unknown): string[] {
+  if (!Array.isArray(value)) throw new Error('请提供 Git 操作的路径列表')
+  if (value.length > DEFAULT_STATUS_ENTRY_LIMIT)
+    throw new Error(`一次最多可处理 ${DEFAULT_STATUS_ENTRY_LIMIT} 个路径，当前选择了 ${value.length} 个。请分批操作。`)
+  return value.map((item, index) => {
+    const label = `第 ${index + 1} 个路径`
+    const file = relative(item, label)
+    if (!file || file.split(/[\\/]/).some(part => part.toLowerCase() === '.git'))
+      throw new Error(`${label} 必须指向仓库内的文件，不能是 Git 元数据`)
+    return file
+  })
+}
+
+// Keep a single Git mutation under the existing lease, without putting the
+// selection on the Windows command line or interpreting names as patterns.
+async function runPathspecs(cwd: GitWorkspace, args: string[], files: string[]): Promise<void> {
+  // In particular, reset without pathspecs would unstage the entire index.
+  if (!files.length) return
+  await runInput(cwd, ['--literal-pathspecs', ...args, '--pathspec-from-file=-', '--pathspec-file-nul'], files.join('\0') + '\0')
 }
 
 function stashRef(index: unknown): string {
@@ -181,9 +200,9 @@ async function unstagePaths(cwd: GitWorkspace, files: string[]): Promise<void> {
   }
   // reset tolerates a stale selection containing an absent path. Falling back
   // from any pathspec error to rm would incorrectly stage tracked deletions.
-  await run(cwd, hasHead
-    ? ['--literal-pathspecs', 'reset', '-q', '--', ...files]
-    : ['--literal-pathspecs', 'rm', '--cached', '--force', '--ignore-unmatch', '--', ...files])
+  await runPathspecs(cwd, hasHead
+    ? ['reset', '-q']
+    : ['rm', '--cached', '--force', '--ignore-unmatch'], files)
 }
 
 async function removeUntrackedPath(cwd: GitWorkspace, file: string): Promise<void> {
@@ -203,18 +222,27 @@ async function removeUntrackedPath(cwd: GitWorkspace, file: string): Promise<voi
 }
 
 async function discardPaths(cwd: GitWorkspace, files: string[], worktreeOnly: boolean): Promise<void> {
-  for (const file of files) {
-    if (!worktreeOnly) await unstagePaths(cwd, [file])
-    try {
-      await run(cwd, ['--literal-pathspecs', 'restore', '--worktree', '--', file])
-    } catch (error) {
-      if (!/pathspec|did not match/i.test(gitErrorText(error))) throw error
-      // A missing index entry is an untracked file (or a staged deletion).
-      // Never substitute HEAD here: that would destroy staged content.
-      const indexed = await run(cwd, ['--literal-pathspecs', 'ls-files', '-z', '--', file])
-      if (indexed) throw error
-      await removeUntrackedPath(cwd, file)
+  if (!files.length) return
+  if (!worktreeOnly) await unstagePaths(cwd, files)
+
+  // Restore from the index (never HEAD) and only remove confirmed untracked
+  // files. ls-files has no --pathspec-from-file; bound its read-only argv.
+  const selected = new Set(files)
+  const indexed = new Set<string>()
+  for (let start = 0; start < files.length;) {
+    let end = start, length = 0
+    while (end < files.length && length < 12_000) length += files[end++].length + 3
+    const output = await run(cwd, ['--literal-pathspecs', 'ls-files', '-z', '--', ...files.slice(start, end)])
+    for (const file of output.split('\0')) {
+      if (!file) continue
+      if (!selected.has(file)) throw new Error('Git 路径与所选文件不匹配，请刷新后重试')
+      indexed.add(file)
     }
+    start = end
+  }
+  await runPathspecs(cwd, ['restore', '--worktree'], [...indexed])
+  for (const file of selected) {
+    if (!indexed.has(file)) await removeUntrackedPath(cwd, file)
   }
 }
 
@@ -278,13 +306,12 @@ function parseCommitFiles(raw: string): Array<{ code: string; path: string; oldP
   return files
 }
 
-async function runAction(cwd: GitWorkspace, body: ActionBody): Promise<Record<string, unknown>> {
+async function runAction(cwd: GitWorkspace, body: ActionBody, items: string[]): Promise<Record<string, unknown>> {
   const op = argument(body.op, 'op', 64)
   const repositoryRootCwd = cwd.repository ? { ...cwd, cwd: cwd.repository.workTree } : cwd
   const result = (args: string[]) => run(cwd, args).then(() => ({ success: true })).catch((error: any) => ({ success: false, error: String(error?.stderr || error?.message || error), ...repositoryFailureMetadata(error) }))
   const rootResult = (args: string[]) => run(repositoryRootCwd, args).then(() => ({ success: true })).catch((error: any) => ({ success: false, error: String(error?.stderr || error?.message || error), ...repositoryFailureMetadata(error) }))
   const file = () => relative(body.path, 'path')
-  const many = () => paths(body.paths)
   const message = () => commitMessage(body.message, op === 'commit-empty')
   const branch = () => gitName(body.branch, 'branch')
   const ref = () => gitName(body.ref, 'ref')
@@ -319,14 +346,25 @@ async function runAction(cwd: GitWorkspace, body: ActionBody): Promise<Record<st
       },0,cwd.bindingResource)
     }
     case 'stage': return rootResult(['add', '-f', '--', file()])
-    case 'stage-files': { const items = many(); return items.length ? { ...(await rootResult(['--literal-pathspecs', 'add', '-f', '--', ...items])), stagedPaths: items } : { success: true, stagedPaths: [] } }
+    case 'stage-files': {
+      await runPathspecs(repositoryRootCwd, ['add', '-f'], items)
+      return { success: true, stagedPaths: items }
+    }
     case 'unstage': await unstagePaths(repositoryRootCwd, [file()]); return { success: true }
-    case 'unstage-files': await unstagePaths(repositoryRootCwd, many()); return { success: true }
-    case 'check-ignored': { const items = many(); const output = await run(repositoryRootCwd, ['check-ignore', '--', ...items]).catch((error: any) => String(error?.stdout || '')); const set = new Set(output.split(/\r?\n/).filter(Boolean).map((item) => item.replace(/\\/g, '/'))); const ignored: Record<string, boolean> = {}; for (const item of items) ignored[item] = set.has(item); return { success: true, ignored } }
+    case 'unstage-files': await unstagePaths(repositoryRootCwd, items); return { success: true }
+    case 'check-ignored': {
+      if (!items.length) return { success: true, ignored: {} }
+      const output = await runInput(repositoryRootCwd, ['check-ignore', '--stdin', '-z'], items.join('\0') + '\0').catch(error => {
+        if (error.code === 1) return '' // No paths ignored.
+        throw error
+      })
+      const ignored = new Set(output.split('\0'))
+      return { success: true, ignored: Object.fromEntries(items.map(item => [item, ignored.has(item)])) }
+    }
     case 'discard-file': await discardPaths(repositoryRootCwd, [file()], false); return { success: true }
     case 'discard-worktree': await discardPaths(repositoryRootCwd, [file()], true); return { success: true }
-    case 'discard-files': await discardPaths(repositoryRootCwd, many(), false); return { success: true }
-    case 'discard-worktree-files': await discardPaths(repositoryRootCwd, many(), true); return { success: true }
+    case 'discard-files': await discardPaths(repositoryRootCwd, items, false); return { success: true }
+    case 'discard-worktree-files': await discardPaths(repositoryRootCwd, items, true); return { success: true }
     case 'discard-hunk': case 'stage-hunk': case 'unstage-hunk': {
       const selected = await selectedPatch(run, cwd, file(), argument(body.hunkId, 'hunkId', 128), op === 'unstage-hunk')
       const args = ['apply', '--recount', '--whitespace=nowarn']
@@ -392,7 +430,7 @@ async function runAction(cwd: GitWorkspace, body: ActionBody): Promise<Record<st
     case 'create-tag': return result(['tag', ...(body.message ? ['-a', name(), '-m', body.message] : [name()])])
     case 'delete-tag': return result(['tag', '-d', name()])
     case 'append-gitignore': { const entry = relative(body.path, 'path'); const target = await resolveGitPath(cwd, '.gitignore'); const existing = await fs.readFile(target, 'utf8').catch(() => ''); cwd.assertBinding?.(); if (!existing.split(/\r?\n/).some((line) => line.trim() === entry || line.trim() === `/${entry}`)) await fs.writeFile(target, `${existing}${existing && !existing.endsWith('\n') ? '\n' : ''}${entry}\n`, 'utf8'); return { success: true } }
-    case 'suggest-message': { const stat = await run(cwd, ['diff', '--stat', 'HEAD']).catch(() => ''); return { success: true, message: stat.trim() ? `更新 ${stat.trim().split(/\r?\n/).length} 个文件` : '更新项目文件' } }
+    case 'suggest-message': return suggestCommitMessage(run, cwd)
     default: throw new Error(`不支持的 Git 操作: ${op}`)
   }
 }
@@ -430,6 +468,8 @@ export async function gitRoutes(fastify: FastifyInstance) {
     let admitted=false
     try {
       const body = { ...request.body }
+      // Reject the entire selection before admission, including a bad last entry.
+      const items = batchActions.has(body.op ?? '') ? paths(body.paths) : []
       // Validate user text before acquiring/admitting a mutation, especially
       // smart commit's `add -A`, so rejection is provably not_started.
       if (['commit', 'stage-all-commit', 'commit-amend-message', 'commit-empty'].includes(body.op ?? ''))
@@ -442,7 +482,7 @@ export async function gitRoutes(fastify: FastifyInstance) {
         admitted=true
         if (cwd.unavailable) return { success: false, error: '当前工作区目录不可用：目录不存在或已被移除。', errorCode: 'workspace-unavailable' as const }
         if (!cwd.repository && body.op !== 'init' && body.op !== 'clone') throw new Error('The current workspace is not a Git repository')
-        return runAction(cwd, body)
+        return runAction(cwd, body, items)
       },0,body.op==='init',body.op==='clone')
       return reply.send(success(data))
     } catch (error) {
@@ -576,7 +616,7 @@ export async function gitRoutes(fastify: FastifyInstance) {
         case 'incoming': { const limit = Math.min(Math.max(Number(request.query.limit ?? 50), 1), 500); const out = await run(cwd, ['log', '--topo-order', `-${limit}`, '--date=iso-strict', '--pretty=format:%H%x1f%h%x1f%an%x1f%aI%x1f%s%x1f%b%x1f%P%x1f%D%x1e', 'HEAD..@{u}']).catch(() => ''); return success({ success: true, commits: parseLog(out) }) }
         case 'diff': {
           const file = relative(request.query.path, 'path')
-          return success(await readDiff(run, cwd, file, request.query.staged === 'true', request.query.base, request.query.includeContent !== 'false'))
+          return success(await readDiff(run, cwd, file, request.query.staged === 'true', request.query.base, request.query.includeContent !== 'false', runStreaming))
         }
         case 'blame': return success(await blame(run, cwd, relative(request.query.path, 'path')))
         case 'user-name': return success(await userName(run, cwd))
@@ -622,7 +662,7 @@ export async function gitRoutes(fastify: FastifyInstance) {
           const fileChanges = parseCommitFiles(await run(cwd, args))
           return success({ success: true, commit: { hash: full, shortHash, author, date, subject, body: body || '', parents: (parents || '').split(' ').filter(Boolean), refs: refs ? refs.split(',').filter(Boolean).map((name) => ({ name: name.trim(), type: 'branch' })) : [], additions: 0, deletions: 0, fileChanges } })
         }
-        case 'show-commit-file': { const hash = commitRevision(request.query.hash); const file = relative(request.query.path, 'path'); const content = await run(cwd, ['show', `${hash}:${file}`]); return success({ success: true, content }) }
+        case 'show-commit-file': { const hash = commitRevision(request.query.hash); const file = relative(request.query.path, 'path'); return success(await readCommitSnapshot(runStreaming, cwd, hash, file)) }
         case 'compare-branch': { const baseRef = gitName(request.query.baseRef, 'baseRef'); return success(await compareBranch(run, cwd, baseRef)) }
         case 'file-history': { const file = relative(request.query.path, 'path'); const limit = Math.min(Math.max(Number(request.query.limit ?? 50), 1), 500); const out = await run(cwd, ['log', `-${limit}`, '--follow', '--date=iso-strict', '--pretty=format:%H%x1f%h%x1f%an%x1f%aI%x1f%s%x1f%b%x1f%P%x1e', '--', file]); return success({ success: true, entries: parseLog(out).map((item: any) => ({ ...item, changeCode: 'M', changePath: file })) }) }
         case 'head-file': case 'head-file-content': { const file = relative(request.query.path, 'path'); const content = await run(cwd, ['show', `HEAD:${file}`]).catch(() => ''); return success({ success: true, content }) }

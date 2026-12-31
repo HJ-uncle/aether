@@ -1,3 +1,5 @@
+import { tMain } from '../i18n'
+
 export interface BrowserInputOwner {
   engineId: string
   rootSessionId: string
@@ -68,7 +70,7 @@ function copyOwner(value: BrowserInputOwner): Readonly<BrowserInputOwner> {
     !identifier(value.runId, 500) ||
     !identifier(value.requestId, 500)
   ) {
-    throw new BrowserInputQueueError('浏览器输入缺少有效的任务与请求身份', 'invalid-owner', false)
+    throw new BrowserInputQueueError(tMain('inputQ.missingOwner'), 'invalid-owner', false)
   }
   return Object.freeze({
     engineId: value.engineId,
@@ -79,7 +81,7 @@ function copyOwner(value: BrowserInputOwner): Readonly<BrowserInputOwner> {
 }
 
 function positiveInteger(value: number, name: string): number {
-  if (!Number.isSafeInteger(value) || value < 1) throw new RangeError(`${name} 必须是正整数`)
+  if (!Number.isSafeInteger(value) || value < 1) throw new RangeError(tMain('inputQ.positiveInt', { name }))
   return value
 }
 
@@ -122,8 +124,8 @@ export class OwnedBrowserInputQueue {
       code: BrowserInputQueueErrorCode,
       cause?: unknown
     ): Promise<T> => Promise.reject(new BrowserInputQueueError(message, code, false, owner, cause))
-    if (this.disposed) return refuse('浏览器窗口输入队列已关闭', 'disposed')
-    if (signal?.aborted) return refuse('浏览器输入已取消，尚未派发输入', 'cancelled', signal.reason)
+    if (this.disposed) return refuse(tMain('inputQ.disposed'), 'disposed')
+    if (signal?.aborted) return refuse(tMain('inputQ.cancelledNotDispatched'), 'cancelled', signal.reason)
     const rootKey = JSON.stringify([owner.engineId, owner.rootSessionId])
     const requestKey = JSON.stringify([
       owner.engineId,
@@ -132,12 +134,12 @@ export class OwnedBrowserInputQueue {
       owner.requestId
     ])
     if (this.requests.has(requestKey))
-      return refuse('这个浏览器输入请求仍在处理，请勿重复派发', 'duplicate')
+      return refuse(tMain('inputQ.duplicate'), 'duplicate')
     if (
       this.queuedCount >= this.maxQueued ||
       (this.roots.get(rootKey)?.length ?? 0) >= this.maxQueuedPerRoot
     ) {
-      return refuse('浏览器输入等待队列已满，请等待当前请求完成后重试', 'capacity')
+      return refuse(tMain('inputQ.capacity'), 'capacity')
     }
 
     return new Promise<T>((resolve, reject) => {
@@ -245,8 +247,8 @@ export class OwnedBrowserInputQueue {
     if (entry.settled) return false
     const error = new BrowserInputQueueError(
       entry.inputDispatched
-        ? '浏览器输入已取消，已派发输入的结果无法确认'
-        : '浏览器输入已取消，尚未派发输入',
+        ? tMain('inputQ.cancelledUnknown')
+        : tMain('inputQ.cancelledNotDispatched'),
       code,
       entry.inputDispatched ? 'unknown' : false,
       entry.owner,
@@ -291,7 +293,7 @@ export class OwnedBrowserInputQueue {
       signal: entry.controller.signal,
       markInputDispatched: () => {
         if (entry.controller.signal.aborted) throw entry.controller.signal.reason
-        if (this.active !== entry || entry.settled) throw new Error('浏览器输入租约已结束')
+        if (this.active !== entry || entry.settled) throw new Error(tMain('inputQ.leaseEnded'))
         entry.inputDispatched = true
       }
     })

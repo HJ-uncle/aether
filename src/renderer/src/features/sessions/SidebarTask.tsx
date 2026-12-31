@@ -9,16 +9,18 @@ import type { SessionTask } from './state'
 import { getForkChildren, resolveForkParent, type MessageRevealTarget, type SessionForkIndex } from './conversation-fork'
 import { isSessionTaskUnread, SESSION_TASK_COLORS, sessionSidebarStatus } from './sidebar-task'
 import { useSessionTaskActions, type SessionTaskActionController } from './useSessionTaskActions'
+import { useT } from '@renderer/core/i18n'
 import './sidebar-task.css'
 
 export const SESSION_WORKSPACE_DRAG_MIME = 'application/x-aether-session-workspace'
 
 function SessionRunTime({ startedAt }: { startedAt: Date }): JSX.Element {
+  const t = useT()
   const minutes = Math.max(0, Math.floor((Date.now() - startedAt.getTime()) / 60_000))
-  const label = minutes === 0 ? '刚刚'
-    : minutes < 60 ? `${minutes} 分钟前`
-    : minutes < 1440 ? `${Math.floor(minutes / 60)} 小时前`
-    : `${Math.floor(minutes / 1440)} 天前`
+  const label = minutes === 0 ? t('sessions.time.justNow')
+    : minutes < 60 ? t('sessions.time.minutesAgo', { count: minutes })
+    : minutes < 1440 ? t('sessions.time.hoursAgo', { count: Math.floor(minutes / 60) })
+    : t('sessions.time.daysAgo', { count: Math.floor(minutes / 1440) })
   return <time dateTime={startedAt.toISOString()} title={startedAt.toLocaleString()}>{label}</time>
 }
 
@@ -32,6 +34,7 @@ export const SidebarTask = memo(function SidebarTask({ task, controller, selecte
   onDragStart?: (id: string) => void
   onDragEnd?: () => void
 }): JSX.Element {
+  const t = useT()
   const [menuPosition, setMenuPosition] = useState<{ id: number; x: number; y: number } | null>(null)
   const [overflowPx, setOverflowPx] = useState(0)
   const menuSequence = useRef(0)
@@ -67,38 +70,38 @@ export const SidebarTask = memo(function SidebarTask({ task, controller, selecte
   const status = sessionSidebarStatus(task, controller.ready, busy === 'stop')
   const unread = isSessionTaskUnread(task)
   const showStatus = (status.kind !== 'draft' && task.status !== 'done') || unread
-  const statusLabel = unread ? (task.status === 'done' ? '已完成，未查看' : '未读') : status.label
+  const statusLabel = unread ? (task.status === 'done' ? t('sessions.status.unreadDone') : t('sessions.status.unread')) : status.label
   const statusText: Record<string, string> = {
     permission: status.label, question: status.label,
     // Auto-resuming source guard: name the wait instead of an empty slot.
     waiting: status.label,
-    error: '失败', interrupted: '已中断', disconnected: '连接中断', stopped: '已停止'
+    error: t('sessions.status.errorShort'), interrupted: t('sessions.status.interruptedShort'), disconnected: t('sessions.status.interrupted'), stopped: t('sessions.status.stopped')
   }
   const label = SESSION_TASK_COLORS.find(item => item.color === task.labelColor)?.label
   const forkParent = forkIndex ? resolveForkParent(task, forkIndex) : null
   const forkChildren = forkIndex ? getForkChildren(task.id, forkIndex) : []
-  const metadata = [task.pinned && '已置顶', label && `${label}标记`].filter(Boolean).join(' · ')
+  const metadata = [task.pinned && t('sessions.sidebar.pinned'), label && t('sessions.color.tag', { color: label })].filter(Boolean).join(' · ')
   const description = [task.title, showStatus && statusLabel, metadata].filter(Boolean).join(' · ')
   // The live timer may use a local fallback; the detail only shows engine-confirmed time.
   const startedAt = task.activity?.startedAt ? new Date(task.activity.startedAt) : undefined
   const sessionOrigin = forkParent
-    ? `分支自：${forkParent.parentTitle}${forkParent.parentTask ? '' : '（已删除）'}`
-    : task.origin?.kind === 'automation' ? '由自动化任务创建' : undefined
-  const detailMeta = [metadata, forkChildren.length ? `包含 ${forkChildren.length} 个分支` : null]
+    ? t('sessions.sidebar.forkOrigin', { title: forkParent.parentTitle, deletedSuffix: forkParent.parentTask ? '' : t('sessions.sidebar.deletedSuffix') })
+    : task.origin?.kind === 'automation' ? t('sessions.sidebar.automationOrigin') : undefined
+  const detailMeta = [metadata, forkChildren.length ? t('sessions.sidebar.forkCount', { count: forkChildren.length }) : null]
     .filter(Boolean).join('\n')
   const { triggerProps, tooltip } = useHoverDetail({
     enabled: !menuPosition,
-    label: '会话详情',
+    label: t('sessions.sidebar.taskDetailAria'),
     placement: 'side',
     sideAnchor: '.work-sidebar',
     panelClassName: 'work-sidebar__task-detail',
     content: <>
       <div className="work-sidebar__task-detail-title">{task.title}</div>
       <dl className="work-sidebar__task-detail-fields">
-        <dt>所属项目</dt><dd>{projectName ?? '独立会话'}</dd>
-        <dt>最近运行</dt><dd>{startedAt ? <SessionRunTime startedAt={startedAt} />
-          : task.status === 'draft' && !task.activity ? '尚未运行' : '暂无运行时间'}</dd>
-        {sessionOrigin && <><dt>会话来源</dt><dd>{sessionOrigin}</dd></>}
+        <dt>{t('sessions.sidebar.taskDetailProject')}</dt><dd>{projectName ?? t('sessions.sidebar.independent')}</dd>
+        <dt>{t('sessions.sidebar.taskDetailLastRun')}</dt><dd>{startedAt ? <SessionRunTime startedAt={startedAt} />
+          : task.status === 'draft' && !task.activity ? t('sessions.sidebar.taskDetailNotRunYet') : t('sessions.sidebar.taskDetailNoRunTime')}</dd>
+        {sessionOrigin && <><dt>{t('sessions.sidebar.taskDetailOrigin')}</dt><dd>{sessionOrigin}</dd></>}
       </dl>
       {detailMeta ? <div className="work-sidebar__task-detail-meta">{detailMeta}</div> : null}
     </>
@@ -183,9 +186,9 @@ export const SidebarTask = memo(function SidebarTask({ task, controller, selecte
           : status.active ? <Spinner size={14} variant="pulse" /> : statusText[status.kind]}
       </span> : null}
     </button>
-    <div className="work-sidebar__task-actions" aria-label={`${task.title}的操作`}>
+    <div className="work-sidebar__task-actions" aria-label={t('sessions.sidebar.taskActionsAria', { title: task.title })}>
       <button type="button" className={task.pinned ? 'work-sidebar__pin' : undefined}
-        title={task.pinned ? '取消置顶' : '置顶'} aria-label={task.pinned ? '取消置顶' : '置顶'}
+        title={task.pinned ? t('sessions.sidebar.unpin') : t('sessions.sidebar.pin')} aria-label={task.pinned ? t('sessions.sidebar.unpin') : t('sessions.sidebar.pin')}
         aria-pressed={Boolean(task.pinned)} onClick={() => controller.setTaskPinned(task.id, !task.pinned)}>
         <Icon name={task.pinned ? 'pin' : 'pin-outline'} size={15} className="work-sidebar__pin-icon" />
       </button>

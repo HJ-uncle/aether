@@ -1,11 +1,10 @@
+import { tMain } from './i18n'
 import { createHash, randomUUID } from 'node:crypto'
 import { NextTurnQueueError, type FrozenQueueSubmission, type NextTurnQueueScope, type QueueAdmissionReceipt } from '../shared/next-turn-queue'
 
 export const SESSION_QUEUE_TRANSPORT = Object.freeze({ toolProfile: 'general', runLifetime: 'durable', subagentProtocol: 2 })
 export function queueTransport(owner: NextTurnQueueScope['owner']): typeof SESSION_QUEUE_TRANSPORT {
-  // Keep old journal scopes distinguishable; never reinterpret their frozen
-  // requests as work requests or send them through the remaining owner.
-  if (owner !== 'work') fail('此队列属于已移除的 Code 界面，原记录保留且不会自动投递')
+  if (owner !== 'work') fail(tMain('queueProto.invalidOwner'))
   return SESSION_QUEUE_TRANSPORT
 }
 export interface AdmissionOutcomeRoot {
@@ -14,6 +13,8 @@ export interface AdmissionOutcomeRoot {
   startedAt?: number
   status: 'running' | 'waiting' | 'succeeded' | 'failed' | 'cancelled' | 'interrupted'
   workspacePaths: string[]; modelId?: string; agentId?: string
+  /** Current session binding, distinct from the preceding run's optional requested ID. */
+  boundAgentId?: string | null
 }
 export interface AdmissionRoot extends AdmissionOutcomeRoot { attemptId: string }
 export interface AdmissionContext {
@@ -42,7 +43,11 @@ function parseAdmissionOutcomeRoot(value: unknown): AdmissionOutcomeRoot {
     ...(item.startedAt === undefined ? {} : { startedAt: Number(item.startedAt) }),
     status: status as AdmissionRoot['status'], workspacePaths: [...item.workspacePaths],
     ...(item.modelId === undefined ? {} : { modelId: identity(item.modelId) }),
-    ...(item.agentId === undefined ? {} : { agentId: identity(item.agentId) }) }
+    ...(item.agentId === undefined ? {} : { agentId: item.agentId === '' ? '' : identity(item.agentId) }),
+    ...(item.boundAgentId === undefined ? {} : { boundAgentId: item.boundAgentId === null ? null : identity(item.boundAgentId) }) }
+}
+export function admissionAgentBinding(root: AdmissionOutcomeRoot): string | null {
+  return root.boundAgentId === undefined ? root.agentId || null : root.boundAgentId
 }
 export function parseAdmissionRoot(value: unknown): AdmissionRoot {
   return { ...parseAdmissionOutcomeRoot(value), attemptId: identity(record(value).attemptId) }
@@ -52,7 +57,7 @@ export function parseAdmissionContext(value: unknown, taskId: string, owner: Nex
   const expectedTransport = queueTransport(owner)
   const item = record(value), transport = record(item.transport)
   if (item.protocolVersion !== 1 || item.sessionId !== taskId
-    || transport.runLifetime !== 'durable' || transport.subagentProtocol !== 2) fail('引擎尚未提供当前会话的下一轮接纳协议，未发送消息')
+    || transport.runLifetime !== 'durable' || transport.subagentProtocol !== 2) fail(tMain('queueProto.unsupported'))
   const root = item.root === null ? null : parseAdmissionRoot(item.root)
   const predecessor = item.predecessor === null ? null : (() => {
     const anchor = record(item.predecessor)
@@ -102,7 +107,7 @@ export function freezeQueueRequest(scope: NextTurnQueueScope, body: Record<strin
   return { requestKey, bodyDigest, entryRevision, anchor, wireBody: canonicalAdmissionJson({ ...body, admission: { ...selector, requestKey, bodyDigest } }) }
 }
 export function assertFrozenQueueRequest(scope: NextTurnQueueScope, frozen: FrozenQueueSubmission): string {
-  if (!frozen.wireBody) fail('旧队列项缺少完整请求，需人工核对；不会自动重发')
+  if (!frozen.wireBody) fail(tMain('queueProto.incompleteLegacy'))
   const body = record(JSON.parse(frozen.wireBody))
   if (body.continuation !== undefined) {
     const continuation = record(body.continuation)

@@ -1,6 +1,7 @@
 import { useState, useSyncExternalStore, type JSX } from 'react'
 import type { FilesExclude } from '@shared/ipc'
 import { useApp } from '@renderer/core/app-context'
+import { useT } from '@renderer/core/i18n'
 import { SettingsGroup, Toggle } from './SettingsGroup'
 import './settings-pages.css'
 import { useSettingsScope } from './settings-scope'
@@ -89,6 +90,7 @@ export function ExcludeSettingsView({
   ariaLabel,
   className
 }: ExcludeSettingsViewProps): JSX.Element {
+  const t = useT()
   const scope = useSettingsScope()
   const workspace = useWorkspace(scope === 'workspace')
   const [rows, setRows] = useState<DraftRow[]>(() => toDraft(value))
@@ -134,7 +136,11 @@ export function ExcludeSettingsView({
     <div className={`settings-view${className ? ` ${className}` : ''}`}>
       <SettingsGroup title={legend} footer={typeof hint === 'string' ? hint : undefined}>
         <div className="sg__scope-note">
-          当前作用域：{scope === 'workspace' ? `工作区${workspace.root ? '' : '（未打开工作区，将保存到用户设置）'}` : '用户'}
+          {scope === 'workspace'
+            ? workspace.root
+              ? t('settings.exclude.scope.workspace')
+              : t('settings.exclude.scope.workspaceFallback')
+            : t('settings.exclude.scope.user')}
         </div>
         {typeof hint === 'string' ? null : <div className="sg__hint-block">{hint}</div>}
 
@@ -157,32 +163,32 @@ export function ExcludeSettingsView({
                 <Toggle
                   checked={row.exclude}
                   onChange={(checked) => updateRow(row.id, { exclude: checked })}
-                  label={row.exclude ? '已排除' : '不排除'}
+                  label={row.exclude ? t('settings.exclude.excluded') : t('settings.exclude.included')}
                 />
                 {confirmingId === row.id ? (
-                  <span className="exclude-row__confirm" role="group" aria-label="确认删除该规则">
+                  <span className="exclude-row__confirm" role="group" aria-label={t('settings.exclude.confirmDeleteAria')}>
                     <button
                       type="button"
                       className="exclude-row__confirm-btn"
                       onClick={() => setConfirmingId(null)}
                     >
-                      取消
+                      {t('settings.exclude.cancel')}
                     </button>
                     <button
                       type="button"
                       className="exclude-row__confirm-btn exclude-row__confirm-btn--danger"
-                      aria-label="确认删除该规则"
+                      aria-label={t('settings.exclude.confirmDeleteAria')}
                       onClick={() => removeRow(row.id)}
                     >
-                      删除
+                      {t('settings.exclude.delete')}
                     </button>
                   </span>
                 ) : (
                   <button
                     type="button"
                     className="exclude-row__remove"
-                    aria-label="删除该规则"
-                    title="删除该规则"
+                    aria-label={t('settings.exclude.deleteAria')}
+                    title={t('settings.exclude.deleteAria')}
                     onClick={() => setConfirmingId(row.id)}
                   >
                     ×
@@ -192,17 +198,16 @@ export function ExcludeSettingsView({
             </div>
           ))}
         </div>
+        <div className="settings-card-footer">
+          {dirty && <span className="settings-view__saved">{t('settings.exclude.updated')}</span>}
+          <button type="button" className="btn" onClick={addRow}>
+            {t('settings.exclude.addRule')}
+          </button>
+          <button type="button" className="btn" onClick={reset}>
+            {t('settings.exclude.reset')}
+          </button>
+        </div>
       </SettingsGroup>
-
-      <div className="settings-view__actions">
-        <button type="button" className="btn" onClick={addRow}>
-          添加规则
-        </button>
-        <button type="button" className="btn" onClick={reset}>
-          恢复默认
-        </button>
-        {dirty && <span className="settings-view__saved">规则已更新</span>}
-      </div>
     </div>
   )
 }

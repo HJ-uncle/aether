@@ -21,6 +21,89 @@
 
 .work-message-nav.chat__nav--adaptive { margin-inline: 2px; }
 
+/* Task mode keeps the jump rail quiet while reading and restores full contrast on pointer or keyboard focus. */
+.work-conversation[data-task-mode='true'] .work-message-nav.chat__nav--adaptive .chat__nav-btn {
+  opacity: 0.45;
+  transition: opacity var(--motion-hover) var(--motion-ease),
+    background-color var(--motion-hover) var(--motion-ease), color var(--motion-hover) var(--motion-ease);
+}
+.work-conversation[data-task-mode='true'] .work-message-nav.chat__nav--adaptive .chat__nav-btn:disabled {
+  opacity: 0.25;
+}
+.work-conversation[data-task-mode='true'] .work-message-nav.chat__nav--adaptive:is(:hover, :focus-within, .is-scrubbing) .chat__nav-btn:not(:disabled) {
+  opacity: 1;
+}
+.work-conversation[data-task-mode='true'] .work-message-nav.chat__nav--adaptive:is(:hover, :focus-within, .is-scrubbing) .chat__nav-btn:disabled {
+  opacity: 0.42;
+}
+.work-conversation[data-task-mode='true'] .work-message-nav.chat__nav--adaptive .chat__nav-wave:not(.is-active):not(.is-preview) .chat__nav-wave-line {
+  opacity: 0.34;
+}
+.work-conversation[data-task-mode='true'] .work-message-nav.chat__nav--adaptive:is(:hover, :focus-within, .is-scrubbing) .chat__nav-wave:not(.is-active):not(.is-preview) .chat__nav-wave-line {
+  opacity: 0.52;
+}
+@media (hover: none) {
+  .work-conversation[data-task-mode='true'] .work-message-nav.chat__nav--adaptive .chat__nav-btn:not(:disabled) {
+    opacity: 1;
+  }
+}
+
+/* Reclaim horizontal reading and composer space on narrow panes while keeping 24px+ navigation targets. */
+@container work (max-width: 760px) {
+  .work-view .work-conversation {
+    --work-navigation-width: 30px;
+    --work-content-inset: var(--space-3);
+  }
+  .work-view .work-conversation__body > .work-conversation__scroll {
+    padding-inline-end: 0;
+  }
+  .work-view .work-conversation__footer {
+    width: calc(100% - var(--work-navigation-width));
+    margin-inline: var(--work-navigation-width) 0;
+  }
+  .work-view .work-message-nav.chat__nav--adaptive {
+    flex-basis: 28px;
+    width: 28px;
+    margin-inline: 1px;
+  }
+  .work-view .work-message-nav .chat__nav-waves-wrap,
+  .work-view .work-message-nav .chat__nav-waves,
+  .work-view .work-message-nav .chat__nav-wave {
+    width: 28px;
+  }
+  .work-view .work-message-nav .chat__nav-wave-line {
+    width: 16px;
+  }
+  .work-view .work-message-nav .chat__nav-btn {
+    width: 26px;
+    height: 26px;
+  }
+}
+
+@container work (max-width: 560px) {
+  .work-view .work-conversation {
+    --work-navigation-width: 26px;
+    --work-content-inset: var(--space-2);
+  }
+  .work-view .work-message-nav.chat__nav--adaptive {
+    flex-basis: 24px;
+    width: 24px;
+    margin-inline: 1px;
+  }
+  .work-view .work-message-nav .chat__nav-waves-wrap,
+  .work-view .work-message-nav .chat__nav-waves,
+  .work-view .work-message-nav .chat__nav-wave {
+    width: 24px;
+  }
+  .work-view .work-message-nav .chat__nav-wave-line {
+    width: 14px;
+  }
+  .work-view .work-message-nav .chat__nav-btn {
+    width: 24px;
+    height: 24px;
+  }
+}
+
 .work-history-notice {
   display: flex;
   align-items: center;

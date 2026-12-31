@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { t } from '@renderer/core/i18n'
 import type { SessionQueueAction, SessionQueueDraft, SessionQueueRead } from '@shared/session-next-turn-api'
 import type { NextTurnQueueEntry, NextTurnQueueState, QueueContinuationTarget } from '@shared/next-turn-queue'
 import { assertQueueState, sameQueueScope } from '@shared/next-turn-queue-state'
@@ -7,6 +8,7 @@ import type { Mention } from './shared/mention-context'
 import { mentionToken } from './shared/mention-context'
 import { rootFollowupMessage } from './shared/root-followup'
 import type { ChatAttachment } from '@renderer/core/engine/useChat'
+import type { ComposerMediaSelections } from '@renderer/core/engine/image-delegate'
 
 const MAX_FOLLOWUP_MESSAGE_BYTES = 32 * 1024
 import type { RootRun } from '@shared/root-run'
@@ -14,7 +16,7 @@ import { resolveCatalogModel, type ModelCatalog } from '@renderer/core/engine/mo
 import { requestedThinkingMode } from './shared/session-request-config'
 
 export interface QueuedRootFollowupContext {
-  run?: Pick<RootRun, 'modelId' | 'actualModelId' | 'requestConfig'> & { agentId?: string | null }
+  run?: Pick<RootRun, 'modelId' | 'actualModelId' | 'requestConfig' | 'boundAgentId'> & { agentId?: string | null }
   catalog?: ModelCatalog
   thinkingMode?: boolean | string
   memoryScope?: 'off' | 'session' | 'global'
@@ -32,21 +34,47 @@ export function queuedChatAttachments(entry: NextTurnQueueEntry): ChatAttachment
   }))
 }
 
+function activeAgent(run: QueuedRootFollowupContext['run']): string | null {
+  return run?.boundAgentId === undefined ? (run?.requestConfig?.agentId ?? run?.agentId) || null : run.boundAgentId
+}
+
+/** A follow-up is text for an existing run, not a new /chat with a different tool set. */
+export function followupSelectionLimitation(
+  run: QueuedRootFollowupContext['run'], agentId?: string, selections?: ComposerMediaSelections
+): string {
+  if (agentId !== undefined && (agentId || null) !== activeAgent(run)) return t('conversation.core.queue.agentNextTurn')
+  if (selections) {
+    const refs = { image: 'imageGenerationModelRef', video: 'videoGenerationModelRef',
+      'audio-tts': 'audioTtsModelRef', 'audio-music': 'audioMusicModelRef' } as const
+    for (const slot of Object.keys(refs) as (keyof typeof refs)[]) {
+      const selected = selections[slot], current = run?.requestConfig?.[refs[slot]]
+      if (selected?.kind === 'explicit' && selected.connectionId !== current || selected?.kind === 'off' && current) {
+        return t('conversation.core.queue.mediaNextTurn')
+      }
+    }
+  }
+  return ''
+}
+
 /** Queue-only settings cannot be silently carried into the active root. */
 export function queuedRootFollowupLimitation(entry: NextTurnQueueEntry, context: QueuedRootFollowupContext = {}): string {
-  if (entry.phase !== 'pending') return '这条消息已经在发送或核对中。'
-  if (entry.envelope.directMedia) return '直接媒体生成只能排到下一轮。'
+  if (entry.phase !== 'pending') return t('conversation.core.queue.alreadySending')
+  if (entry.envelope.directMedia) return t('conversation.core.queue.directMediaOnlyNextTurn')
   const envelope = entry.envelope, run = context.run, config = run?.requestConfig
-  if (!envelope.draft.text.trim()) return '请先填写要补充的正文。'
-  if (envelope.imageEditBase) return '带底图的消息请保留到下一轮发送。'
+  if (!envelope.draft.text.trim()) return t('conversation.core.queue.emptyBody')
+  if (envelope.imageEditBase) return t('conversation.core.queue.imageEditBaseNextTurn')
+  if (envelope.mediaTurnOverrides) return t('composer.media.paramsOnlyNewTurn')
+  const change = followupSelectionLimitation(run, envelope.agent.requestedAgentId ?? undefined)
+  if (change) return change
+  if (envelope.imageDelegation?.selection === 'explicit' && !envelope.imageGenerationModelRef) return t('conversation.core.queue.mediaNextTurn')
   if (envelope.attachments.length) {
-    if (context.attachmentsSupported === false) return '当前引擎版本不支持立即补充附件，请保留到下一轮发送。'
+    if (context.attachmentsSupported === false) return t('conversation.core.queue.attachmentsUnsupportedEngine')
     // Remote queue receipts carry an upload token, not a workspace-relative path
     // the controller can ask the engine to re-read.
-    if (envelope.attachments.some(file => file.kind === 'remote-session')) return '远端附件请保留到下一轮发送。'
+    if (envelope.attachments.some(file => file.kind === 'remote-session')) return t('conversation.core.queue.remoteAttachmentsNextTurn')
   }
   if (envelope.agent.collaborators.length || envelope.draft.mentions.some(item => item.source === 'agent') ||
-    envelope.agent.primaryAgentId !== (config?.agentId ?? null)) return '带协作 Agent 的消息请保留到下一轮发送。'
+    envelope.agent.primaryAgentId !== activeAgent(run)) return t('conversation.core.queue.collaboratorNextTurn')
   const sameIds = (left: readonly string[] | undefined, right: readonly string[] | undefined): boolean =>
     JSON.stringify([...(left ?? [])].sort()) === JSON.stringify([...(right ?? [])].sort())
   const resourceChanged = (['skills', 'mcpServers', 'knowledgeBases', 'toolkits'] as const).some(key => {
@@ -55,15 +83,15 @@ export function queuedRootFollowupLimitation(entry: NextTurnQueueEntry, context:
       : selection.kind === 'none' ? current !== undefined && current.length > 0
       : current === undefined || !sameIds(selection.ids, current) : false
   })
-  if (envelope.draft.mentions.some(item => ['toolkit', 'skill', 'mcp', 'kb'].includes(item.source)) || resourceChanged) return '技能、MCP、知识库或工具包变更只能在下一轮生效。'
+  if (envelope.draft.mentions.some(item => ['toolkit', 'skill', 'mcp', 'kb'].includes(item.source)) || resourceChanged) return t('conversation.core.queue.resourcesNextTurn')
   const queuedModel = envelope.model.kind === 'explicit' ? envelope.model.modelId : envelope.model.observedModelId
   if (queuedModel !== undefined) {
     const resolved = context.catalog ? resolveCatalogModel(context.catalog, queuedModel).model : undefined
     const runningModel = run?.actualModelId ?? run?.modelId
-    if ((resolved?.modelId ?? queuedModel) !== runningModel) return '独立选择模型的消息请保留到下一轮发送。'
+    if ((resolved?.modelId ?? queuedModel) !== runningModel) return t('conversation.core.queue.modelOverrideNextTurn')
   }
   for (const key of ['subagentModel', 'utilityModel', 'imageGenerationModelRef', 'videoGenerationModelRef', 'audioTtsModelRef', 'audioTranscriptionModelRef', 'audioMusicModelRef'] as const) {
-    if (envelope[key] !== config?.[key]) return '独立选择模型的消息请保留到下一轮发送。'
+    if (envelope[key] !== config?.[key]) return t('conversation.core.queue.modelOverrideNextTurn')
   }
   const thinking = envelope.thinking.kind === 'inherit' ? undefined : envelope.thinking.kind === 'effort' ? envelope.thinking.effort : envelope.thinking.kind === 'off' ? false : true
   const currentThinking = config?.thinkingMode ?? (
@@ -73,12 +101,12 @@ export function queuedRootFollowupLimitation(entry: NextTurnQueueEntry, context:
         ? requestedThinkingMode(context.thinkingMode)
         : undefined
   )
-  if (thinking !== currentThinking) return '独立思考设置只能在下一轮生效。'
-  if (envelope.memory.kind === 'override' && envelope.memory.scope !== (config?.memoryScope ?? context.memoryScope)) return '独立记忆设置只能在下一轮生效。'
+  if (thinking !== currentThinking) return t('conversation.core.queue.thinkingOverrideNextTurn')
+  if (envelope.memory.kind === 'override' && envelope.memory.scope !== (config?.memoryScope ?? context.memoryScope)) return t('conversation.core.queue.memoryOverrideNextTurn')
   let message: string
   try { message = rootFollowupMessage(envelope.draft.text, envelope.draft.mentions, queuedChatAttachments(entry), false, context.attachmentsSupported) }
-  catch (cause) { return cause instanceof Error ? cause.message : '这条消息不能立即补充。' }
-  return new TextEncoder().encode(message).byteLength <= MAX_FOLLOWUP_MESSAGE_BYTES ? '' : '正文转换后超过立即补充的长度限制，请缩短后再发送。'
+  catch (cause) { return cause instanceof Error ? cause.message : t('conversation.core.queue.cannotSendImmediately') }
+  return new TextEncoder().encode(message).byteLength <= MAX_FOLLOWUP_MESSAGE_BYTES ? '' : t('conversation.core.queue.bodyTooLong')
 }
 
 /** Authored chips retain exact offsets; a pasted @ label never creates a collaborator. */
@@ -87,7 +115,7 @@ export function queuedDraft(text: string, mentions: readonly Mention[], revision
   const captured = mentions.map(mention => {
     const token = mentionToken(mention), offset = mention.textOffset
     const textOffset = offset === undefined ? text.indexOf(token, cursor) : offset
-    if (textOffset < cursor || textOffset < 0 || text.slice(textOffset, textOffset + token.length) !== token) throw new Error('引用位置已变化，请重新选择该引用')
+    if (textOffset < cursor || textOffset < 0 || text.slice(textOffset, textOffset + token.length) !== token) throw new Error(t('conversation.core.queue.mentionOffsetChanged'))
     cursor = textOffset + token.length
     return { ...mention, textOffset }
   })
@@ -115,21 +143,21 @@ export function useSessionNextTurnQueue(taskId: string | null, source: number, r
   const generation = useRef(0), currentScope = useRef({ taskId, source }), busy = useRef(false), revision = useRef(-1)
   currentScope.current = { taskId, source }
   const invoke = useCallback(async (action: SessionQueueAction): Promise<SessionQueueRead> => {
-    if (!taskId) throw new Error('先开始一项任务，再排下一轮')
+    if (!taskId) throw new Error(t('conversation.core.queue.startTaskFirst'))
     assertEngineSource(source)
     const response = await window.aether.workQueue.invoke({ taskId, expectedEngine: getExpectedEngine(), action })
     assertEngineSource(source)
     // Build the Error in this realm so CAS/validation retry cleanup retains the exact code.
     if (!response.ok) throw Object.assign(new Error(response.message), { code: response.code })
     const result = response.value
-    if (currentScope.current.taskId !== taskId || currentScope.current.source !== source) throw new Error('任务已切换，本次结果已保存在原任务中')
+    if (currentScope.current.taskId !== taskId || currentScope.current.source !== source) throw new Error(t('conversation.core.queue.taskSwitchedSaved'))
     assertQueueState(result.state, result.state.scope)
-    if (result.state.scope.taskId !== taskId) throw new Error('队列回执属于另一个任务')
+    if (result.state.scope.taskId !== taskId) throw new Error(t('conversation.core.queue.receiptWrongTask'))
     if (result.state.revision >= revision.current) { revision.current = result.state.revision; readOwner.current = { taskId, source }; setRead(result); setError(null) }
     return result
   }, [source, taskId])
   const refresh = useCallback(async () => { try { await invoke({ kind: 'read' }) } catch (cause) {
-    if (currentScope.current.taskId === taskId && currentScope.current.source === source) setError(cause instanceof Error ? cause.message : '无法读取队列')
+    if (currentScope.current.taskId === taskId && currentScope.current.source === source) setError(cause instanceof Error ? cause.message : t('conversation.core.queue.readFailed'))
   } }, [invoke, source, taskId])
   useEffect(() => {
     generation.current++; revision.current = -1; readOwner.current = null; setRead(null); setError(null); busy.current = false; setSaving(false)
@@ -142,7 +170,7 @@ export function useSessionNextTurnQueue(taskId: string | null, source: number, r
         await invoke({ kind: 'read' })
       } catch (cause) {
         if (epoch !== generation.current || currentScope.current.taskId !== taskId || currentScope.current.source !== source) return
-        setError(cause instanceof Error ? cause.message : '无法读取队列')
+        setError(cause instanceof Error ? cause.message : t('conversation.core.queue.readFailed'))
         if (retries < 3) {
           retries++
           retryTimer = setTimeout(() => { void loadWithRetry() }, 1500)
@@ -162,20 +190,20 @@ export function useSessionNextTurnQueue(taskId: string | null, source: number, r
     }
   }, [source, taskId, ready, refresh])
   const commit = useCallback(async (action: SessionQueueAction | (() => Promise<SessionQueueRead>)) => {
-    if (busy.current) throw new Error('正在保存队列，请稍候')
+    if (busy.current) throw new Error(t('conversation.core.queue.savingBusy'))
     const epoch = generation.current
     busy.current = true; setSaving(true)
     try { return await (typeof action === 'function' ? action() : invoke(action)) } catch (cause) {
-      if (epoch === generation.current) setError(cause instanceof Error ? cause.message : '队列保存失败，草稿已保留')
+      if (epoch === generation.current) setError(cause instanceof Error ? cause.message : t('conversation.core.queue.saveFailedDraftKept'))
       throw cause
     } finally { if (epoch === generation.current) { busy.current = false; setSaving(false) } }
   }, [invoke])
   const attempt = useRef<{ taskId: string; source: number; scope: NextTurnQueueState['scope']; id: string; operationId: string; expectedRevision: number; submission: SessionQueueDraft } | null>(null)
   const enqueue = async (submission: SessionQueueDraft) => {
-    if (!taskId || !read) throw new Error(error || '队列尚未就绪，草稿已保留')
+    if (!taskId || !read) throw new Error(error || t('conversation.core.queue.notReadyDraftKept'))
     const previous = attempt.current
     if (previous && previous.taskId === taskId && previous.source === source && JSON.stringify(previous.submission) !== JSON.stringify(submission))
-      throw new Error('上次入队回执未确认，请先用原草稿重试核对，避免重复保存')
+      throw new Error(t('conversation.core.queue.unconfirmedPreviousEnqueue'))
     const pending = previous && previous.taskId === taskId && previous.source === source ? previous : {
       taskId, source, scope: structuredClone(read.state.scope), id: crypto.randomUUID(), operationId: crypto.randomUUID(), expectedRevision: read.state.revision, submission: structuredClone(submission)
     }
@@ -191,11 +219,11 @@ export function useSessionNextTurnQueue(taskId: string | null, source: number, r
             // follow background terminal transitions; edits/reorders cannot rebase.
             // Unknown responses retain the exact revision and identity for replay.
             if (!cause || typeof cause !== 'object' || !('code' in cause) || cause.code !== 'CAS') throw cause
-            if (rebases >= 2) throw Object.assign(new Error('队列已更新，原稿已保留，请重试'), { code: 'CAS' })
+            if (rebases >= 2) throw Object.assign(new Error(t('conversation.core.queue.updatedRetry')), { code: 'CAS' })
             const latest = await invoke({ kind: 'read' })
             if (epoch !== generation.current || currentScope.current.taskId !== taskId || currentScope.current.source !== source)
-              throw new Error('任务已切换，原稿已保留')
-            if (!sameQueueScope(pending.scope, latest.state.scope)) throw new Error('队列所属会话已变化，原稿已保留')
+              throw new Error(t('conversation.core.queue.taskSwitchedDraftKept'))
+            if (!sameQueueScope(pending.scope, latest.state.scope)) throw new Error(t('conversation.core.queue.scopeChangedDraftKept'))
             pending.expectedRevision = latest.state.revision
           }
         }
@@ -208,24 +236,24 @@ export function useSessionNextTurnQueue(taskId: string | null, source: number, r
         await refresh()
         // Refresh the CAS baseline without silently dismissing the failed draft's feedback.
         if (currentScope.current.taskId === taskId && currentScope.current.source === source)
-          setError(cause instanceof Error ? cause.message : '队列保存失败，草稿已保留')
+          setError(cause instanceof Error ? cause.message : t('conversation.core.queue.saveFailedDraftKept'))
       }
       throw cause
     }
   }
   const mutate = (operation: Extract<SessionQueueAction, { kind: 'mutate' }>['operation']) => {
-    if (!read) return Promise.reject(new Error('队列尚未就绪'))
+    if (!read) return Promise.reject(new Error(t('conversation.core.queue.notReady')))
     return commit({ kind: 'mutate', expectedRevision: read.state.revision, operationId: crypto.randomUUID(), operation })
   }
   const editDraft = (id: string, entryRevision: number, draft: SessionQueueDraft['draft']) => {
-    if (!read) return Promise.reject(new Error('队列尚未就绪'))
+    if (!read) return Promise.reject(new Error(t('conversation.core.queue.notReady')))
     return commit({ kind: 'edit-draft', expectedRevision: read.state.revision, operationId: crypto.randomUUID(), id, entryRevision, draft })
   }
   const restart = useCallback((target: QueueContinuationTarget) => commit({ kind: 'restart', target }), [commit])
   const assertIdle = useCallback(async (): Promise<void> => {
-    if (busy.current || attempt.current) throw new Error('下一轮消息仍在发送或核对，请完成后再切换工作区。')
+    if (busy.current || attempt.current) throw new Error(t('conversation.core.queue.busyBeforeWorkspaceSwitch'))
     await assertSessionNextTurnQueueIdle(taskId, source)
-    if (busy.current || attempt.current) throw new Error('下一轮消息仍在发送或核对，请完成后再切换工作区。')
+    if (busy.current || attempt.current) throw new Error(t('conversation.core.queue.busyBeforeWorkspaceSwitch'))
   }, [taskId, source])
   const currentRead = readOwner.current?.taskId === taskId && readOwner.current.source === source ? read : null
   return { state: currentRead?.state ?? null, error: error ?? currentRead?.dispatchError ?? null, reconcileState: currentRead?.reconcileState ?? null, saving, ready: Boolean(currentRead), assertIdle, enqueue, mutate, editDraft,
@@ -238,9 +266,9 @@ export async function readSessionNextTurnQueue(taskId: string, source: number): 
   assertEngineSource(source)
   const response = await window.aether.workQueue.invoke({ taskId, expectedEngine: getExpectedEngine(), action: { kind: 'read' } })
   assertEngineSource(source)
-  if (!response.ok) throw new Error(response.message || '无法读取下一轮消息队列。')
+  if (!response.ok) throw new Error(response.message || t('conversation.core.queue.readNextTurnFailed'))
   assertQueueState(response.value.state, response.value.state.scope)
-  if (response.value.state.scope.taskId !== taskId) throw new Error('队列回执属于另一个任务')
+  if (response.value.state.scope.taskId !== taskId) throw new Error(t('conversation.core.queue.receiptWrongTask'))
   return response.value.state
 }
 
@@ -248,7 +276,7 @@ export async function readSessionNextTurnQueue(taskId: string, source: number): 
 export async function assertSessionNextTurnQueueIdle(taskId: string | null, source: number): Promise<void> {
   if (!taskId) return
   if ((await readSessionNextTurnQueue(taskId, source)).entries.some(entry => entry.phase !== 'terminal')) {
-    throw new Error('请先处理或移除待发送、正在核对的下一轮消息，再切换工作区。')
+    throw new Error(t('conversation.core.queue.pendingBeforeWorkspaceSwitch'))
   }
 }
 

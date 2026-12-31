@@ -1,4 +1,5 @@
 import { lazy, memo, Suspense, type JSX, useRef, useState, useCallback, useEffect, type KeyboardEvent, useLayoutEffect, type DragEvent, useMemo, useSyncExternalStore, type Dispatch, type SetStateAction, type FormEvent } from 'react'
+import { t, useT } from '@renderer/core/i18n'
 import type { ChatAttachment } from '@renderer/core/engine/useChat'
 import { toast } from '@renderer/core/toast'
 import { ipcErrorMessage } from '@renderer/core/ipc-error'
@@ -62,6 +63,37 @@ function WorkspacePanelFallback(): JSX.Element {
   )
 }
 
+function revealWorkspaceTab(strip: HTMLElement, activeEntry: HTMLElement): void {
+  // scrollIntoView also moves ancestor scrollers, including the workspace.
+  // Revealing a tab should only change this strip's horizontal position.
+  const viewport = strip.getBoundingClientRect()
+  const entry = activeEntry.getBoundingClientRect()
+  const entryStyle = getComputedStyle(activeEntry)
+  const marginLeft = Number.parseFloat(entryStyle.marginLeft) || 0
+  const marginRight = Number.parseFloat(entryStyle.marginRight) || 0
+  const entryLeft = entry.left - marginLeft
+  const entryRight = entry.right + marginRight
+  const left = viewport.left + strip.clientLeft
+  const right = left + strip.clientWidth
+  const rawFade = Number.parseFloat(getComputedStyle(strip).getPropertyValue('--horizontal-scroll-fade-width')) || 0
+  const fade = Math.min(Math.max(0, rawFade), strip.clientWidth * 0.2)
+  // Scrolling the first/last tab flush with its margin clears that edge's fade mask;
+  // middle tabs need fade clearance so the mask never dims the active tab.
+  const leftBound = activeEntry.previousElementSibling ? left + fade : left
+  const rightBound = activeEntry.nextElementSibling ? right - fade : right
+  const entryWidth = entryRight - entryLeft
+  const safeLeftBound = entryWidth > rightBound - leftBound ? left : leftBound
+  const safeRightBound = entryWidth > rightBound - leftBound ? right : rightBound
+  if (entryLeft < safeLeftBound) {
+    strip.scrollLeft = !activeEntry.previousElementSibling ? 0 : strip.scrollLeft + (entryLeft - safeLeftBound)
+  } else if (entryRight > safeRightBound) {
+    const canFlushEnd = !activeEntry.nextElementSibling && entryWidth <= strip.clientWidth
+    strip.scrollLeft = canFlushEnd
+      ? strip.scrollWidth
+      : strip.scrollLeft + Math.min(entryRight - safeRightBound, Math.max(0, entryLeft - safeLeftBound))
+  }
+}
+
 export function Workspace({
   motionProps,
   controller,
@@ -105,6 +137,7 @@ export function Workspace({
   subagentReveal: SessionSubagentReveal | null
   onOpenArtifacts: (request: ArtifactNavigation) => void
 }): JSX.Element {
+  const t = useT()
   const sessionId = controller.activeTask!.id
   const workspaceActivity = useWorkspaceActivity(sessionId)
   const extensionContext = useMemo(() => ({ sessionId, workspacePath: controller.activeTask?.workspacePath, engineReady: controller.ready }), [sessionId, controller.activeTask?.workspacePath, controller.ready])
@@ -112,16 +145,17 @@ export function Workspace({
   const extensionHost = useSyncExternalStore(subscribeExtensionHost, getExtensionHostSnapshot)
   const extensionTabs = extensions.workspaceTabs
   const resources = useSessionResources(sessionId)
-  const browser = useBrowserState('work')
+  const browser = useBrowserState()
   const webTabs = sessionResourceBrowserTabs(browser.tabs, sessionId)
   const resourceCandidates = [
     ...resources.files.map(file => ({ id: file.id, name: file.name, title: file.path, file: true, fileName: file.name, directory: false })),
-    ...webTabs.map(item => ({ id: `web:${item.tabId}`, name: item.title || (item.url === 'about:blank' ? '新网页' : item.url),
+    ...webTabs.map(item => ({ id: `web:${item.tabId}`, name: item.title || (item.url === 'about:blank' ? t('workspace.view.newWebpage') : item.url),
       title: item.localFile?.path ?? item.url, file: false, fileName: item.localFile?.name, directory: item.localFile?.kind === 'directory' }))
   ]
   const orderedResources = resourceCandidates
   const resourceIds = orderedResources.map(item => item.id)
   const resourceSignature = resourceIds.join('\u0000')
+  const resourceLayoutSignature = orderedResources.map(item => `${item.id}\u0001${item.name}`).join('\u0000')
   const selectedResource = resolvedSessionResourceId(resources, webTabs.map(item => item.tabId), browser.activeTabId)
   // A single ordered entry list backs the unified tab strip
   // controller. Resource files/pages and built-in Work surfaces share the
@@ -163,7 +197,7 @@ export function Workspace({
     })
   }, [resourceSignature, setOpenEntries])
   const tabs = workspaceSurfaceTabs(extensionTabs)
-  const labelFor = (id: WorkspaceTab): string => tabs.find(([candidate]) => candidate === id)?.[1] ?? '成果'
+  const labelFor = (id: WorkspaceTab): string => tabs.find(([candidate]) => candidate === id)?.[1] ?? t('workspace.tabs.files')
   const iconFor = (id: WorkspaceTab): IconName => tabs.find(([candidate]) => candidate === id)?.[2] ?? 'file-check'
   const resourceById = new Map(orderedResources.map(item => [item.id, item]))
   const visibleEntries = openEntries.filter(entry => {
@@ -259,7 +293,7 @@ export function Workspace({
   selectedTabRef.current = selectedResource
   const visibleRef = useRef({ tab, active })
   visibleRef.current = { tab, active }
-  useEffect(() => registerCommand({ id: 'aether.workspace.closeTab', title: '关闭当前工作区标签', category: '工作区',
+  useEffect(() => registerCommand({ id: 'aether.workspace.closeTab', title: t('workspace.view.closeTabCmd'), titleKey: 'workspace.view.closeTabCmd', category: t('workspace.view.categoryWorkspace'), categoryKey: 'workspace.view.categoryWorkspace',
     enabled: () => visibleRef.current.active && visibleRef.current.tab !== 'home',
     run: () => {
       if (visibleRef.current.tab === 'browser' && selectedTabRef.current) closeActiveResource.current(selectedTabRef.current)
@@ -283,19 +317,29 @@ export function Workspace({
     buttons[next]?.focus()
   }, [closeResource, closeTab, visibleEntries])
   const tabsRef = useRef<HTMLDivElement>(null)
+  const revealedTabRef = useRef<{ key: string; scrollLeft: number } | null>(null)
+  const activeTabKey = `${tab}\u0000${tab === 'browser' ? selectedResource ?? '' : ''}`
   useLayoutEffect(() => {
     const strip = tabsRef.current
     const activeEntry = strip?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.closest<HTMLElement>('.work-workspace__tab')
     if (!strip || !activeEntry) return
-    // scrollIntoView also moves ancestor scrollers, including the workspace.
-    // Revealing a tab should only change this strip's horizontal position.
-    const viewport = strip.getBoundingClientRect(), entry = activeEntry.getBoundingClientRect()
-    const left = viewport.left + strip.clientLeft, right = left + strip.clientWidth
-    if (entry.left < left) strip.scrollLeft += entry.left - left
-    else if (entry.right > right) strip.scrollLeft += entry.right - right
-  }, [selectedResource, tab, visibleEntries.length])
+    const reveal = (force: boolean): void => {
+      if (!strip.clientWidth) return
+      const previous = revealedTabRef.current
+      if (!force && previous?.key === activeTabKey && Math.abs(strip.scrollLeft - previous.scrollLeft) > 1) return
+      revealWorkspaceTab(strip, activeEntry)
+      revealedTabRef.current = { key: activeTabKey, scrollLeft: strip.scrollLeft }
+    }
+    const forceReveal = revealedTabRef.current?.key !== activeTabKey
+    reveal(forceReveal)
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => reveal(false))
+    observer.observe(strip)
+    observer.observe(activeEntry)
+    return () => observer.disconnect()
+  }, [active, activeTabKey, visibleEntries.length, resourceLayoutSignature])
   return (
-    <section className="work-workspace" aria-label="任务工作区" {...motionProps} data-motion-axis="x"
+    <section className="work-workspace" aria-label={t('workspace.view.ariaLabel')} {...motionProps} data-motion-axis="x"
       onDragOver={(event: DragEvent<HTMLElement>) => {
         if (event.dataTransfer.types.includes('Files')) event.preventDefault()
       }}
@@ -318,13 +362,13 @@ export function Workspace({
           reportError(error)
         }
       }}>
-      <div className="work-workspace__tab-strip" role="toolbar" aria-label="工作区标签">
+      <div className="work-workspace__tab-strip" role="toolbar" aria-label={t('workspace.view.tabStripAria')}>
         <div className="work-workspace__collapse">
-          <IconButton icon="layout-panel" label="收起工作区" onClick={() => {
+          <IconButton icon="layout-panel" label={t('workspace.view.collapseWorkspace')} onClick={() => {
             void confirmUnsavedPreviewChanges('close-panel').then(proceed => { if (proceed) onClose() })
           }} />
         </div>
-        <div ref={tabsRef} className="work-workspace__tabs" data-scroll-axis="x" role="tablist" aria-label="已打开的工作区">
+        <div ref={tabsRef} className="work-workspace__tabs" data-scroll-axis="x" role="tablist" aria-label={t('workspace.view.openWorkspacesAria')}>
           {visibleEntries.filter(entry => !(entry.kind === 'surface' && entry.id === 'home')).map((entry) => {
             if (entry.kind === 'surface') {
               const active = tab === entry.id
@@ -333,7 +377,7 @@ export function Workspace({
                   <Icon name={iconFor(entry.id)} size={16} />
                   <span className="work-workspace__tab-label">{labelFor(entry.id)}</span>
                 </button>
-                {entry.id !== 'home' ? <button type="button" className="work-workspace__tab-close" aria-label={`关闭${labelFor(entry.id)}`} onClick={() => closeTab(entry.id)}><Icon name="close" size={12} /></button> : null}
+                {entry.id !== 'home' ? <button type="button" className="work-workspace__tab-close" aria-label={t('workspace.view.closeSurfaceTabAria', { label: labelFor(entry.id) })} onClick={() => closeTab(entry.id)}><Icon name="close" size={12} /></button> : null}
               </div>
             }
             const resource = resourceById.get(entry.id)
@@ -345,11 +389,11 @@ export function Workspace({
                   ? <FileGlyph name={resource.fileName} size={16} /> : <Icon name="globe" size={16} />}
                 <span className="work-workspace__tab-label">{resource.name}</span>
               </button>
-              <button type="button" className="work-workspace__tab-close" aria-label={`关闭${resource.file ? '文档' : '网页'} ${resource.name}`} onClick={() => closeResource(resource.id)}><Icon name="close" size={12} /></button>
+              <button type="button" className="work-workspace__tab-close" aria-label={resource.file ? t('workspace.view.closeDocumentTabAria', { name: resource.name }) : t('workspace.view.closeWebpageTabAria', { name: resource.name })} onClick={() => closeResource(resource.id)}><Icon name="close" size={12} /></button>
             </div>
           })}
         </div>
-        {tab !== 'home' ? <button type="button" className="work-workspace__new-tab" aria-label="新建首页标签" title="新建首页标签" onClick={() => activateTab('home')}>
+        {tab !== 'home' ? <button type="button" className="work-workspace__new-tab" aria-label={t('workspace.resourceTabs.newHomeTab')} title={t('workspace.resourceTabs.newHomeTab')} onClick={() => activateTab('home')}>
           <Icon name="plus" size={15} />
         </button> : null}
       </div>
@@ -405,6 +449,7 @@ function WorkspaceHomePane({ controller, subagentCounts, active, tabs, activitie
   activities: readonly WorkspaceActivityItem[]
   openTab: (tab: WorkspaceTab) => void
 }): JSX.Element {
+  const t = useT()
   const [address, setAddress] = useState('')
   const sessionId = controller.activeTask?.id
   useEffect(() => {
@@ -424,10 +469,10 @@ function WorkspaceHomePane({ controller, subagentCounts, active, tabs, activitie
   // or terminal behind a "latest three" cutoff. The destination still opens
   // the full list for that category.
   const activityLabels: Record<'subagent' | 'terminal' | 'git' | 'service', { label: string; icon: IconName }> = {
-    subagent: { label: '子代理', icon: 'users' },
-    terminal: { label: '终端', icon: 'terminal' },
+    subagent: { label: t('workspace.tabs.subagents'), icon: 'users' },
+    terminal: { label: t('workspace.tabs.terminal'), icon: 'terminal' },
     git: { label: 'Git', icon: 'git' },
-    service: { label: '插件', icon: 'plug' }
+    service: { label: t('workspace.resourceTabs.service'), icon: 'plug' }
   }
   const activityGroups = (['subagent', 'terminal', 'git', 'service'] as const).flatMap(kind => {
     const entries = activities.filter(item => item.kind === kind)
@@ -448,7 +493,7 @@ function WorkspaceHomePane({ controller, subagentCounts, active, tabs, activitie
   const destinationSubtitle = (id: WorkspaceTab): string => {
     if (id === 'subagents' && subagentCounts.total > 0) return formatSubagentCountSummary(subagentCounts)
     if (id === 'canvas' && canvasSummary.label) return canvasSummary.label
-    return id.startsWith('plugin:') ? '插件工具' : '打开工作区'
+    return id.startsWith('plugin:') ? t('workspace.view.homePluginSubtitle') : t('workspace.view.homeOpenWorkspaceSubtitle')
   }
   const submitAddress = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault()
@@ -469,7 +514,7 @@ function WorkspaceHomePane({ controller, subagentCounts, active, tabs, activitie
   const renderDestinationGroup = (label: string, entries: Array<[WorkspaceTab, string, IconName]>): JSX.Element | null => {
     if (!entries.length) return null
     return <section className="work-workspace-home__group" aria-label={label}>
-      <div className="work-workspace-home__section-title"><span>{label}</span><small>{entries.length} 个入口</small></div>
+      <div className="work-workspace-home__section-title"><span>{label}</span><small>{t('workspace.view.homeEntryCount', { count: entries.length })}</small></div>
       <div className="work-workspace-home__grid">{entries.map(([id, itemLabel, icon]) => <button key={id} type="button" onClick={() => openTab(id)}>
         <span className="work-workspace-home__icon"><Icon name={icon} size={18} /></span>
         <span><strong>{itemLabel}</strong><small>{destinationSubtitle(id)}</small></span>
@@ -477,36 +522,36 @@ function WorkspaceHomePane({ controller, subagentCounts, active, tabs, activitie
       </button>)}</div>
     </section>
   }
-  return <div className="work-workspace-home" role="tabpanel" aria-label="首页" hidden={!active}>
+  return <div className="work-workspace-home" role="tabpanel" aria-label={t('workspace.tabs.home')} hidden={!active}>
     <div className="work-workspace-home__inner">
       <header className="work-workspace-home__heading">
-        <span className="work-workspace-home__eyebrow">当前工作区</span>
-        <h2>{controller.activeTask?.title ?? '工作区'}</h2>
-        <p>{controller.activeTask?.workspacePath ?? '从这里继续查看成果、附件和运行中的工作。'}</p>
+        <span className="work-workspace-home__eyebrow">{t('workspace.view.homeEyebrow')}</span>
+        <h2>{controller.activeTask?.title ?? t('workspace.view.categoryWorkspace')}</h2>
+        <p>{controller.activeTask?.workspacePath ?? t('workspace.view.homeFallbackDesc')}</p>
       </header>
       <form className="work-workspace-home__browser" onSubmit={submitAddress} role="search">
         <Icon name="globe" size={17} />
-        <input value={address} onChange={event => setAddress(event.target.value)} placeholder="搜索文件或输入网址" aria-label="搜索文件或输入网址" />
-        <button type="submit" aria-label="打开浏览器"><Icon name="chevron-right" size={15} /></button>
+        <input value={address} onChange={event => setAddress(event.target.value)} placeholder={t('workspace.view.homeSearchPlaceholder')} aria-label={t('workspace.view.homeSearchPlaceholder')} />
+        <button type="submit" aria-label={t('workspace.view.homeOpenBrowserAria')}><Icon name="chevron-right" size={15} /></button>
       </form>
-      {activityGroups.length ? <section className="work-workspace-home__activity work-workspace-home__group" aria-label="运行中">
-        <div className="work-workspace-home__section-title"><span>运行中</span><small>{activities.length} 项</small></div>
+      {activityGroups.length ? <section className="work-workspace-home__activity work-workspace-home__group" aria-label={t('workspace.view.homeRunningTitle')}>
+        <div className="work-workspace-home__section-title"><span>{t('workspace.view.homeRunningTitle')}</span><small>{t('workspace.view.homeActivityCount', { count: activities.length })}</small></div>
         <div className="work-workspace-home__activity-list">{activityGroups.map(({ kind, label, icon, count, entry }) => {
           const status = kind === 'git'
             ? entry.statusLabel
             : kind === 'subagent'
               ? formatSubagentCountSummary({ running: count, completed: subagentCounts.completed })
-              : `${count} 项进行中`
+              : t('workspace.resourceTabs.activityCountInProgress', { count })
           const content = <><Icon name={icon} size={16} /><span><strong>{kind === 'git' ? entry.label : label}</strong><small>{entry.detail}</small></span><em>{status}</em>{entry.open ? <Icon name="chevron-right" size={14} /> : null}</>
           return entry.open
             ? <button key={kind} type="button" onClick={() => { void entry.open?.() }}>{content}</button>
             : <div key={kind} className="work-workspace-home__activity-summary">{content}</div>
         })}</div>
       </section> : null}
-      <section className="work-workspace-home__destinations" aria-label="工作区入口">
-        {renderDestinationGroup('运行区域', runningDestinations)}
-        {renderDestinationGroup('工作区', workspaceDestinations)}
-        {renderDestinationGroup('插件', pluginDestinations)}
+      <section className="work-workspace-home__destinations" aria-label={t('workspace.view.homeDestinationsAria')}>
+        {renderDestinationGroup(t('workspace.resourceTabs.runningSection'), runningDestinations)}
+        {renderDestinationGroup(t('workspace.view.categoryWorkspace'), workspaceDestinations)}
+        {renderDestinationGroup(t('workspace.resourceTabs.service'), pluginDestinations)}
       </section>
     </div>
   </div>
@@ -534,6 +579,7 @@ const WorkspacePane = memo(function WorkspacePane({ id, hidden, active, controll
   subagentReveal: SessionSubagentReveal | null
   onClosePane: () => void
 }): JSX.Element {
+  const t = useT()
   const previewRevision = useRef(0)
   const selectWorkspaceFile = useCallback((path: string, target: SessionFileTarget, reveal?: TextPreviewReveal): void => {
     selectArtifact(`path:${path}`, { target, reveal: reveal ? { ...reveal, revision: ++previewRevision.current } : undefined })
@@ -550,6 +596,37 @@ const WorkspacePane = memo(function WorkspacePane({ id, hidden, active, controll
   // message object for each streamed token, while its tool receipt arrays stay
   // referentially stable until a tool actually changes. Passing this snapshot
   // lets the heavy activity/artifact/subagent panes skip text-only renders.
+  const controllerRef = useRef(controller)
+  controllerRef.current = controller
+  const selectedWorkspaceFileRef = useRef(selectedWorkspaceFile)
+  selectedWorkspaceFileRef.current = selectedWorkspaceFile
+  const addArtifactToConversation = useCallback((...args: Parameters<NonNullable<ArtifactPanelProps['onAddToConversation']>>): void => {
+    addSessionArtifactToConversation(controllerRef.current, 'artifact', ...args)
+  }, [])
+  const addWorkspaceArtifactToConversation = useCallback((...args: Parameters<NonNullable<ArtifactPanelProps['onAddToConversation']>>): void => {
+    addSessionArtifactToConversation(controllerRef.current, 'workspace', ...args)
+  }, [])
+  const openTaskArtifactInBrowser = useCallback((item: SessionArtifact): void => {
+    const currentSelection = selectedWorkspaceFileRef.current
+    if (currentSelection) {
+      try {
+        openSessionFileResource(item.path, currentSelection.target, currentSelection)
+        openTab('browser')
+      } catch (error) { reportError(error) }
+      return
+    }
+    const currentController = controllerRef.current
+    void openFileFromChat(item.path, {
+      sessionId: currentController.activeTask?.id ?? '',
+      workspaceRoot: currentController.activeTask?.workspacePath
+    }).then(() => openTab('browser')).catch(reportError)
+  }, [openTab])
+  const matchedTaskArtifact = useMemo(
+    () => selectedArtifact && !selectedArtifact.startsWith('path:')
+      ? controller.artifacts.find(item => item.id === selectedArtifact) ?? null
+      : null,
+    [controller.artifacts, selectedArtifact]
+  )
   const tools = useSessionTools(controller.messages)
   const messagesRef = useRef(controller.messages)
   messagesRef.current = controller.messages
@@ -586,13 +663,13 @@ const WorkspacePane = memo(function WorkspacePane({ id, hidden, active, controll
     aria-labelledby={`work-tab-${id}`}
   >
     <Suspense fallback={<WorkspacePanelFallback />}>
-    {id === 'canvas' ? (active ? (canvas?.ready ? <SessionCanvas board={canvas.board} sessionId={canvas.sessionId} getMessages={getCanvasMessages} detailsVersion={canvasDetailsRef.current.version} onPrepare={canvas.prepare} onAttach={canvas.attach} imageEditBaseStatus={canvas.imageEditBaseStatus} mediaReady={controller.historyReady} positions={canvas.positions} /> : <EmptyState icon="canvas-board" title="正在读取画布" description="已有内容恢复后即可编辑，不会覆盖旧画布。" />) : null) : !active && id === 'sources' ? null : id === 'files' ? (
+    {id === 'canvas' ? (active ? (canvas?.ready ? <SessionCanvas board={canvas.board} sessionId={canvas.sessionId} getMessages={getCanvasMessages} detailsVersion={canvasDetailsRef.current.version} onPrepare={canvas.prepare} onAttach={canvas.attach} imageEditBaseStatus={canvas.imageEditBaseStatus} mediaReady={controller.historyReady} positions={canvas.positions} /> : <EmptyState icon="canvas-board" title={t('workspace.view.canvasLoadingTitle')} description={t('workspace.view.canvasLoadingDesc')} />) : null) : !active && id === 'sources' ? null : id === 'files' ? (
             <ArtifactsWorkspace sessionId={controller.activeTask!.id} workspacePath={controller.activeTask?.workspacePath}
               ready={controller.ready} streaming={controller.streaming || controller.launching || ['running', 'waiting'].includes(controller.activeTask?.status ?? '')}
               active={active} tools={tools} messages={controller.messages} selection={changeSelection} finalSelection={finalSelection} onOpenCurrentFile={openWorkspacePath}
-              onAddToConversation={(...args) => addSessionArtifactToConversation(controller, 'artifact', ...args)} />
+              onAddToConversation={addArtifactToConversation} />
           ) : id === 'workspace' ? (
-            <PreviewSplit className="work-files-workspace" storageKey="aether:work-files-tree" label="工作区目录" dividerLabel="调整工作区文件与预览宽度" defaultRatio={32} listPosition="end" list={
+            <PreviewSplit className="work-files-workspace" storageKey="aether:work-files-tree" label={t('workspace.view.workspaceDirLabel')} dividerLabel={t('workspace.view.workspaceSplitDividerAria')} defaultRatio={32} listPosition="end" list={
               <div className="work-files-workspace__tree">
                 <WorkspacePanel
                   sessionId={controller.activeTask?.id}
@@ -608,23 +685,14 @@ const WorkspacePane = memo(function WorkspacePane({ id, hidden, active, controll
             }>
               <div className="work-files-workspace__preview">
                 <TaskArtifactPanel
-                  controller={controller}
+                  sessionId={controller.activeTask?.id}
+                  workspacePath={controller.activeTask?.workspacePath}
+                  matchedArtifact={matchedTaskArtifact}
                   active={active}
                   selectedId={selectedArtifact}
                   selection={selectedWorkspaceFile}
-                  onOpenFile={(item) => {
-                    if (selectedWorkspaceFile) {
-                      try {
-                        openSessionFileResource(item.path, selectedWorkspaceFile.target, selectedWorkspaceFile)
-                        openTab('browser')
-                      } catch (error) { reportError(error) }
-                      return
-                    }
-                    void openFileFromChat(item.path, {
-                      sessionId: controller.activeTask?.id ?? '',
-                      workspaceRoot: controller.activeTask?.workspacePath
-                    }).then(() => openTab('browser')).catch(reportError)
-                  }}
+                  onOpenFile={openTaskArtifactInBrowser}
+                  onAddToConversation={addWorkspaceArtifactToConversation}
                 />
               </div>
             </PreviewSplit>
@@ -666,9 +734,10 @@ function SessionResourcePane({ controller, onOpenArtifacts, active }: {
   onOpenArtifacts: (request: ArtifactNavigation) => void
   active: boolean
 }): JSX.Element {
+  const t = useT()
   const sessionId = controller.activeTask!.id
   const resources = useSessionResources(sessionId)
-  const browser = useBrowserState('work')
+  const browser = useBrowserState()
   const webTabs = sessionResourceBrowserTabs(browser.tabs, sessionId)
   const selected = resolvedSessionResourceId(resources, webTabs.map(tab => tab.tabId), browser.activeTabId)
   const file = resources.files.find(item => item.id === selected)
@@ -681,7 +750,7 @@ function SessionResourcePane({ controller, onOpenArtifacts, active }: {
   return <>
     {/* Native browser bounds are released on hide; only file previews stay mounted. */}
     {active && web ? <div className="work-resource-browser"><Suspense fallback={<WorkspacePanelFallback />}><Browser tabId={web.tabId} hideTabStrip /></Suspense></div> : null}
-    {!file && !web ? <EmptyState icon="file" title="文件和网页，在同一个地方查看" description="从成果、附件或对话中打开文件，也可以拖入电脑文件，或在“更多工作区”菜单中打开文件与网页。" /> : null}
+    {!file && !web ? <EmptyState icon="file" title={t('workspace.view.resourceEmptyTitle')} description={t('workspace.view.resourceEmptyDesc')} /> : null}
     {resources.files.filter(item => retainedIds.has(item.id)).map(item => <SessionResourceFile
       key={JSON.stringify([getEngineSource(), sessionId, item.id])} controller={controller} file={item} onOpenArtifacts={onOpenArtifacts} active={active && item.id === file?.id} />)}
   </>
@@ -697,14 +766,14 @@ function useResourceArtifactPath(controller: SessionController, file: ReturnType
   useEffect(() => {
     let subscribed = true
     const target = file.target
-    setMatch(null)
+    setMatch(previous => previous?.identity === identity ? previous : null)
     if (!target || target.sessionId !== sessionId || target.source !== source || !sessionId || !controller.ready || !active) {
       return () => { subscribed = false }
     }
     void (async () => {
       assertSessionFileTarget(target)
       const result = await requestOrThrow<SessionFileChange[]>({
-        method: 'GET', path: '/changes', query: { sessionId }, expectedEngine: target.expectedEngine
+        method: 'GET', path: '/changes', query: { sessionId, initialDisplay: '1' }, expectedEngine: target.expectedEngine
       })
       assertSessionFileTarget(target)
       if (!subscribed) return
@@ -728,6 +797,7 @@ function SessionResourceFile({ controller, file, onOpenArtifacts, active }: {
   onOpenArtifacts: (request: ArtifactNavigation) => void
   active: boolean
 }): JSX.Element {
+  const t = useT()
   // External resources still belong to the visible Work conversation for
   // references/drafts, while their preview deliberately carries no session
   // file target and therefore cannot be written by the Agent.
@@ -748,37 +818,47 @@ function SessionResourceFile({ controller, file, onOpenArtifacts, active }: {
       input = new File([bytes], file.name)
     } else if (!input && file.externalPath) {
       const result = await readLocalRecoveryFile(file.externalPath)
-      if (result.tooLarge || result.size > 20 * 1024 * 1024) throw new Error('文件超过 20 MB，请缩小文件后重试')
+      if (result.tooLarge || result.size > 20 * 1024 * 1024) throw new Error(t('workspace.view.externalFileTooLarge'))
       const bytes = fileContentBytes(result)
       input = new File([bytes.buffer as ArrayBuffer], file.name, { type: 'application/octet-stream', lastModified: Date.now() })
     }
-    if (!input) throw new Error('外部文件已失效，请重新选择或拖拽文件')
+    if (!input) throw new Error(t('workspace.view.externalFileExpired'))
     if (source !== getEngineSource() || getSessionState(getEngineStorageKey()).activeTaskId !== sessionId) return
     await controller.addFiles([input])
-    toast.success('已加入对话附件，发送时将上传副本')
+    toast.success(t('workspace.view.addedAsAttachmentToast'))
   }
+  const resourceArtifact = useMemo<SessionArtifact>(() => ({
+    id: file.id, path: file.path, name: file.name, content: null, status: 'ready', createdAt: 0
+  }), [file.id, file.path, file.name])
+  const resourceActionsRef = useRef({ controller, file, addExternalToConversation })
+  resourceActionsRef.current = { controller, file, addExternalToConversation }
+  const handleResourceAddToConversation = useCallback<NonNullable<ArtifactPanelProps['onAddToConversation']>>((item, selection, coverage, mention) => {
+    const { controller: currentController, file: currentFile, addExternalToConversation: addExternal } = resourceActionsRef.current
+    if (currentFile.pickedFile && (mention || selection)) {
+      const text = mention?.content ?? selection
+      if (text !== undefined) currentController.addMentions([{ ...mention, source: mention?.source ?? 'file', origin: 'attachment',
+        path: currentFile.name, displayText: coverage === 'partial' ? t('workspace.view.mentionPreviewFragment', { name: currentFile.name }) : t('workspace.view.mentionSelection', { name: currentFile.name }), content: text }])
+    } else if (mention || selection) {
+      addSessionArtifactToConversation(currentController, 'workspace', item, selection, coverage, mention)
+    } else if (currentFile.externalFile || currentFile.externalPath || currentFile.pickedFile) {
+      void addExternal().catch(reportError)
+    } else {
+      try { currentController.addWorkspaceReferences([{ path: item.path, kind: 'file' }]) }
+      catch (reason) { toast.error(reason instanceof Error ? reason.message : String(reason)) }
+    }
+  }, [])
+  const openHistoryRef = useRef(openArtifactHistory)
+  openHistoryRef.current = openArtifactHistory
+  const handleShowHistory = useCallback(() => openHistoryRef.current(), [])
   return <div className="work-artifacts-shell__detail work-resource-file" hidden={!active}>
     <Suspense fallback={<WorkspacePanelFallback />}>
     <ArtifactPanel
-    artifact={{ id: file.id, path: file.path, name: file.name, content: null, status: 'ready', createdAt: 0 }}
+    artifact={resourceArtifact}
     workspaceRoot={file.target?.root ?? controller.activeTask?.workspacePath} sessionId={sessionId} externalFile={file.externalFile} externalPath={file.externalPath}
     pickedFileToken={file.pickedFile?.token} fileTarget={file.exactPath ? file.target ?? undefined : undefined} reveal={file.reveal}
     inResourceTab active={active}
-    onShowHistory={artifactPath ? openArtifactHistory : undefined}
-    onAddToConversation={(item, selection, coverage, mention) => {
-      if (file.pickedFile && (mention || selection)) {
-        const text = mention?.content ?? selection
-        if (text !== undefined) controller.addMentions([{ ...mention, source: mention?.source ?? 'file', origin: 'attachment',
-          path: file.name, displayText: `${file.name}（${coverage === 'partial' ? '预览片段' : '选区'}）`, content: text }])
-      } else if (mention || selection) {
-        addSessionArtifactToConversation(controller, 'workspace', item, selection, coverage, mention)
-      } else if (file.externalFile || file.externalPath || file.pickedFile) {
-        void addExternalToConversation().catch(reportError)
-      } else {
-        try { controller.addWorkspaceReferences([{ path: item.path, kind: 'file' }]) }
-        catch (reason) { toast.error(reason instanceof Error ? reason.message : String(reason)) }
-      }
-    }}
+    onShowHistory={artifactPath ? handleShowHistory : undefined}
+    onAddToConversation={handleResourceAddToConversation}
   />
     </Suspense>
   </div>
@@ -791,27 +871,44 @@ function addSessionArtifactToConversation(controller: SessionController, origin:
       return
     }
     controller.addMentions([mention ? { ...mention, origin } : { source: 'file', origin, path: item.path,
-      displayText: selection ? `${item.name}（选区）` : item.name,
-      ...(selection ? { content: coverage && coverage !== 'current' ? `来自${coverage === 'receipt' ? '历史回执' : '预览片段'}的选中内容：\n${selection}` : selection } : {}) }])
+      displayText: selection ? t('workspace.view.mentionSelection', { name: item.name }) : item.name,
+      ...(selection ? { content: coverage && coverage !== 'current' ? (coverage === 'receipt' ? t('workspace.view.selectionFromReceipt', { selection }) : t('workspace.view.selectionFromExcerpt', { selection })) : selection } : {}) }])
   } catch (reason) { toast.error(reason instanceof Error ? reason.message : String(reason)) }
 }
 
-function TaskArtifactPanel({ controller, active, selectedId, selection, onOpenFile }: {
-  controller: SessionController
+const TaskArtifactPanel = memo(function TaskArtifactPanel({
+  sessionId,
+  workspacePath,
+  matchedArtifact,
+  active,
+  selectedId,
+  selection,
+  onOpenFile,
+  onAddToConversation,
+}: {
+  sessionId?: string
+  workspacePath?: string | null
+  matchedArtifact: SessionArtifact | null
   active: boolean
   selectedId: string | null
   selection?: WorkspaceFileSelection
   onOpenFile: (item: SessionArtifact) => void
+  onAddToConversation: NonNullable<ArtifactPanelProps['onAddToConversation']>
 }): JSX.Element {
   const path = selectedId?.startsWith('path:') ? selectedId.slice(5) : null
-  const artifact = path ? { id: selectedId!, path, name: filename(path), content: null, status: 'ready' as const, createdAt: 0 }
-    : controller.artifacts.find(item => item.id === selectedId) ?? null
-  return <Suspense fallback={<WorkspacePanelFallback />}><ArtifactPanel artifact={artifact} sessionId={controller.activeTask?.id} workspaceRoot={selection?.target.root ?? controller.activeTask?.workspacePath}
+  const artifact = useMemo<SessionArtifact | null>(
+    () => path
+      ? { id: selectedId!, path, name: filename(path), content: null, status: 'ready' as const, createdAt: 0 }
+      : matchedArtifact,
+    [path, selectedId, matchedArtifact]
+  )
+  return <Suspense fallback={<WorkspacePanelFallback />}><ArtifactPanel artifact={artifact} sessionId={sessionId} workspaceRoot={selection?.target.root ?? workspacePath}
     active={active} fileTarget={selection?.target} reveal={selection?.reveal} onOpenFile={onOpenFile} showGitChanges
-    onAddToConversation={(...args) => addSessionArtifactToConversation(controller, 'workspace', ...args)} /></Suspense>
-}
+    onAddToConversation={onAddToConversation} /></Suspense>
+})
 
 function SourcePanel({ controller }: { controller: SessionController }): JSX.Element {
+  const t = useT()
   const references = useSessionReferenceNavigation()
   const requested = references?.sourceSelection?.sessionId === controller.activeTask?.id ? references?.sourceSelection : null
   const sources = useMemo(() => {
@@ -829,10 +926,10 @@ function SourcePanel({ controller }: { controller: SessionController }): JSX.Ele
   return sources.length ? (
     <div className="work-sources work-sources--manager">
       <h3>
-        任务附件 <span>{sources.length}</span>
+        {t('workspace.view.sourcesTitle')} <span>{sources.length}</span>
       </h3>
-      <PreviewSplit className="work-sources__split" storageKey="aether:work-sources-list" label="附件列表" defaultRatio={32} listPosition="end" list={
-        <ul className="work-sources__list" role="listbox" aria-label="附件文件">
+      <PreviewSplit className="work-sources__split" storageKey="aether:work-sources-list" label={t('workspace.view.sourcesListLabel')} defaultRatio={32} listPosition="end" list={
+        <ul className="work-sources__list" role="listbox" aria-label={t('workspace.view.sourcesListAria')}>
           {sources.map((source) => (
             <SourceRow
               key={`${controller.draftSource}:${controller.activeTask?.id}:${source.path}`}
@@ -850,11 +947,11 @@ function SourcePanel({ controller }: { controller: SessionController }): JSX.Ele
             <SourcePreview source={selected} root={root} sessionId={controller.activeTask?.id}
               onAddFile={() => { controller.addMentions([{ source: 'file', origin: 'attachment', path: selected.path, attachmentId: attachmentIdentity(selected), displayText: selected.name }]) }}
               onAddSelection={text => { controller.addMentions([{ source: 'file', origin: 'attachment', path: selected.path,
-                displayText: `${selected.name}（选区）`, content: text }]) }} />
+                displayText: t('workspace.view.mentionSelection', { name: selected.name }), content: text }]) }} />
           ) : (
             <div className="work-sources__preview-empty">
               <Icon name="file" size={20} />
-              <span>选择左侧附件查看内容</span>
+              <span>{t('workspace.view.sourcesSelectPrompt')}</span>
             </div>
           )}
         </div>
@@ -863,8 +960,8 @@ function SourcePanel({ controller }: { controller: SessionController }): JSX.Ele
   ) : (
     <EmptyState
       icon="paperclip"
-      title="还没有添加附件"
-      description="在对话输入区选择“添加附件”，或将文件拖入输入区。附件会随消息一起发送。"
+      title={t('workspace.view.sourcesEmptyTitle')}
+      description={t('workspace.view.sourcesEmptyDesc')}
     />
   )
 }
@@ -883,6 +980,7 @@ function SourceRow({
   selected: boolean
   onSelect: () => void
 }): JSX.Element {
+  const t = useT()
   const isImage = source.type.startsWith('image/')
   const rowRef = useRef<HTMLLIElement>(null)
   const [inView, setInView] = useState(false)
@@ -912,7 +1010,7 @@ function SourceRow({
       const target = sessionId ? await resolveExistingSessionFilePath(sessionId, source.path, root)
         : root ? { path: paths.join(root, source.path) } : null
       if (!isCurrent()) return
-      if (!target) throw new Error('附件没有关联任务')
+      if (!target) throw new Error(t('workspace.view.sourceNoTask'))
       attempted = target.path
       await window.aether.fs.reveal(attempted)
     } catch (error) {
@@ -930,7 +1028,7 @@ function SourceRow({
   const remove = (): void => {
     controller.removeSource(source.path)
     setConfirming(false)
-    toast.success('已从任务附件移除，历史附件仍保留')
+    toast.success(t('workspace.view.sourceRemovedToast'))
   }
   return (
     <li ref={rowRef} className={`work-source-row${selected ? ' is-selected' : ''}`}>
@@ -957,18 +1055,18 @@ function SourceRow({
       <span className="work-source-row__actions">
         <IconButton
           icon="plus"
-          label="添加到对话"
-          title="把该附件引用进当前对话草稿"
+          label={t('workspace.view.sourceAddToChat')}
+          title={t('workspace.view.sourceAddToChatTitle')}
           size={14}
           onClick={() => {
             controller.addSourceReference(source)
-            toast.success('已添加到对话草稿')
+            toast.success(t('workspace.view.sourceAddedToDraftToast'))
           }}
         />
-        {!controller.remote && <IconButton icon="folder-outline" label="在文件夹中显示" size={14} onClick={() => void reveal()} />}
+        {!controller.remote && <IconButton icon="folder-outline" label={t('workspace.view.sourceRevealInFolder')} size={14} onClick={() => void reveal()} />}
         <IconButton
           icon={confirming ? 'warning' : 'delete-outline'}
-          label={confirming ? `确认移除 ${source.name}` : `从任务附件移除 ${source.name}`}
+          label={confirming ? t('workspace.view.sourceConfirmRemoveAria', { name: source.name }) : t('workspace.view.sourceRemoveAria', { name: source.name })}
           className={confirming ? 'work-source-row__remove is-confirming' : undefined}
           size={14}
           onClick={() => (confirming ? remove() : setConfirming(true))}

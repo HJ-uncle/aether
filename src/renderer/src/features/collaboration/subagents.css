@@ -55,6 +55,16 @@
 .work-subagents__header button:hover:not(:disabled) { color: var(--fg); background: var(--bg-hover); }
 .work-subagents__back > svg { transform: rotate(180deg); }
 .work-subagents__info { flex: 0 0 auto; }
+.work-subagents__header .usage-meter__trigger { height: 26px; font-size: 11px; }
+/* 本轮耗时已在标题下显示，累计耗时留在用量卡片内。 */
+.work-subagents__header .usage-meter__time { display: none; }
+@container (max-width: 500px) {
+  .work-subagents__header .usage-meter__unit { display: none; }
+}
+@container (max-width: 360px) {
+  .work-subagents__header .usage-meter__tokens { display: none; }
+  .work-subagents__header .usage-meter__trigger { padding-inline: 5px; }
+}
 .work-subagents__info-panel { font: 12px/18px var(--font-ui); color: var(--fg); }
 .work-subagents__facts { display: grid; gap: 10px; margin: 0; }
 .work-subagents__facts > div { display: grid; grid-template-columns: 60px minmax(0, 1fr); gap: 12px; }

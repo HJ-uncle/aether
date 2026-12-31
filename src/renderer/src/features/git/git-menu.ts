@@ -1,4 +1,5 @@
 import { notifyCommandsChanged, registerCommands, type CommandDefinition } from '@renderer/core/platform/commands'
+import { t } from '@renderer/core/i18n'
 import {
   busyOperationOf,
   stagedFilesOf,
@@ -97,7 +98,8 @@ export function setGitMenuTarget(value: GitMenuTarget | null, nextActions?: Part
 export function registerGitMenuCommands(): () => void {
   const definitions: CommandDefinition[] = (Object.keys(GIT_MENU_COMMANDS) as (keyof typeof GIT_MENU_COMMANDS)[]).map(key => {
     const id = GIT_MENU_COMMANDS[key]
-    return { id, title: titles[key], category: '源代码管理', enabled: () => isGitMenuCommandEnabled(id, target), run: async () => {
+    const titleKey = titleKeys[key]
+    return { id, title: t(titleKey), titleKey, category: t('git.menu.category'), categoryKey: 'git.menu.category', enabled: () => isGitMenuCommandEnabled(id, target), run: async () => {
       if (!isGitMenuCommandEnabled(id, target)) return
       await actions?.[key as GitMenuAction]?.()
     } }
@@ -105,10 +107,10 @@ export function registerGitMenuCommands(): () => void {
   return registerCommands(definitions)
 }
 
-const titles: Record<keyof typeof GIT_MENU_COMMANDS, string> = {
-  refresh: '刷新 Git 状态', init: '初始化 Git 仓库…', clone: '克隆仓库…',
-  stageSelected: '暂存所选更改', stageAll: '暂存全部更改', unstageSelected: '取消暂存所选更改',
-  unstageAll: '取消暂存全部更改', discardSelected: '放弃所选更改…', commitStaged: '提交暂存区',
-  commitAll: '提交全部改动', fetch: '获取远程更新', pull: '拉取', push: '推送', sync: '同步',
-  publish: '发布当前分支', checkout: '切换或创建分支…', history: '提交历史 / 图谱'
+const titleKeys: Record<keyof typeof GIT_MENU_COMMANDS, string> = {
+  refresh: 'git.menu.refresh', init: 'git.menu.init', clone: 'git.menu.clone',
+  stageSelected: 'git.menu.stageSelected', stageAll: 'git.menu.stageAll', unstageSelected: 'git.menu.unstageSelected',
+  unstageAll: 'git.menu.unstageAll', discardSelected: 'git.menu.discardSelected', commitStaged: 'git.menu.commitStaged',
+  commitAll: 'git.menu.commitAll', fetch: 'git.menu.fetch', pull: 'git.menu.pull', push: 'git.menu.push', sync: 'git.menu.sync',
+  publish: 'git.menu.publish', checkout: 'git.menu.checkout', history: 'git.menu.history'
 }

@@ -40,14 +40,14 @@ describe('one-source system prompt assembly', () => {
     const result = buildChatSystemPrompts(parts)
     expect(result.fullSystemPrompt).toBe(result.pureSystemPrompt)
     expect(result.fullSystemPrompt.startsWith(base)).toBe(true)
-    for (const value of [base, mediaTools, parts.download, parts.mode, parts.office, parts.codegraph]) {
+    for (const value of [base, mediaTools, parts.download, parts.mode, parts.codegraph]) {
       expect(result.fullSystemPrompt.split(value)).toHaveLength(2)
       expect(result.pureSystemPrompt.split(value)).toHaveLength(2)
     }
     expect(result.fullSystemPrompt.split(rag.trim())).toHaveLength(2)
     expect(result.pureSystemPrompt.split(rag.trim())).toHaveLength(2)
     expect(result.requestContext).toContain(rag.trim())
-    for (const dynamic of [memory, attachments]) {
+    for (const dynamic of [memory, attachments, parts.office]) {
       expect(result.fullSystemPrompt).not.toContain(dynamic.trim())
       expect(result.pureSystemPrompt).not.toContain(dynamic.trim())
       expect(result.requestContext).toContain(dynamic.trim())
@@ -58,6 +58,7 @@ describe('one-source system prompt assembly', () => {
       attachments: 'Different turn attachment.pdf',
       memory: 'A later recalled memory',
       inlineMemories: '<fact>client reference</fact>',
+      office: '',
     })
     expect(replacement.fullSystemPrompt).toBe(result.fullSystemPrompt)
     expect(replacement.pureSystemPrompt).toBe(result.pureSystemPrompt)
@@ -65,6 +66,7 @@ describe('one-source system prompt assembly', () => {
     expect(replacement.requestContext).toContain('Different turn attachment.pdf')
     expect(replacement.requestContext).toContain('client reference')
     expect(replacement.requestContext).not.toContain(memory.trim())
+    expect(replacement.requestContext).not.toContain(parts.office.trim())
     expect(estimateTokens(result.requestContext)).toBeGreaterThanOrEqual(estimateTokens(rag) - 1)
   })
 
@@ -182,9 +184,9 @@ describe('one-source system prompt assembly', () => {
     for (const [contract, patterns] of Object.entries(collaborationContracts)) {
       for (const pattern of patterns) expect(common, `${contract} retains: ${pattern}`).toMatch(pattern)
     }
-    const system = buildChatSystemPrompts({ base: '', rag: '', memory: '', modelName: 'test',
-      download: buildWorkspaceDownloadPrompt('example'), office: buildOfficeExecutionPrompt('general', registry, []) }).fullSystemPrompt
-      + common + TASK_PLAN_EXECUTION_PROMPT
+    const assembled = buildChatSystemPrompts({ base: '', rag: '', memory: '', modelName: 'test',
+      download: buildWorkspaceDownloadPrompt('example'), office: buildOfficeExecutionPrompt('general', registry, []) })
+    const system = assembled.fullSystemPrompt + assembled.requestContext + common + TASK_PLAN_EXECUTION_PROMPT
     // This local estimate includes complete Office/collaboration rules after
     // explicitly loading all authorized definitions. It is neither provider
     // input total nor the first request; actual receipts separately check the

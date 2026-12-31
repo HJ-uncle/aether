@@ -1,6 +1,7 @@
 import type { ToolActivity } from '@renderer/core/engine/useChat'
+import { t } from '@renderer/core/i18n'
 import { isTaskPlanControl, receiptFailure } from '@renderer/core/engine/task-plan'
-import { toolDenial } from '@renderer/core/engine/tool-feedback'
+import { partialImageCounts, toolDenial } from '@renderer/core/engine/tool-feedback'
 import type { RootRun } from '@shared/root-run'
 import type { ChatFileContext } from './shared/chat-link'
 import { isDeferredTool, isNotExecutedTool } from '@renderer/core/engine/subagent-state'
@@ -66,10 +67,13 @@ export function partialBatchSummary(tool: ToolActivity): PartialBatchSummary | n
 /** Neutral feedback for a partially successful batch step; true failures keep their existing outcome. */
 export function partialBatchFeedback(tool: ToolActivity, state = tool.state): SessionToolFeedback | null {
   if (state !== 'error' && state !== 'done') return null
-  const partial = partialBatchSummary(tool)
+  const partial = partialImageCounts(tool, state) ?? partialBatchSummary(tool)
   if (!partial) return null
-  return { kind: 'partial-success', label: `部分完成（${partial.succeeded}/${partial.total}）`,
-    detail: `部分完成（${partial.succeeded}/${partial.total}）：${partial.failures.length} 项未成功，展开可查看失败原因` }
+  return {
+    kind: 'partial-success',
+    label: t('conversation.core.toolFeedback.partialLabel', { succeeded: partial.succeeded, total: partial.total }),
+    detail: t('conversation.core.toolFeedback.partialDetail', { succeeded: partial.succeeded, total: partial.total, failed: partial.total - partial.succeeded })
+  }
 }
 const EXIT_CODES = new Set(['COMMAND_EXIT_FAILED', 'COMMAND_EXIT_NONZERO'])
 
@@ -115,20 +119,20 @@ function testInvocation(command: unknown, args: unknown, wrapped = false): boole
 const INVALID_ARGUMENT_PATTERN = /\b(?:FULL_READ_RANGE_CONFLICT|INVALID_READ_RANGE|INVALID_ARGUMENTS?|INVALID_PARAMS)\b|invalid (?:parameters?|arguments?)/i
 
 const failureRules: [RegExp, string][] = [
-  [/\b(?:(?:EDIT|WRITE|FILE|COPY)_VERSION_CONFLICT|HASH_MISMATCH|EXPECTED_HASH_MISMATCH)\b|file (?:has )?changed since|expectedHash (?:does not match|mismatch)/i, '文件已更改，请重新读取最新内容后再修改。'],
-  [/\b(?:EDIT_MATCH_AMBIGUOUS|MULTIPLE_MATCHES)\b|oldText.*(?:multiple|not unique|more than once)/i, '找到多处相同内容，请补充上下文后再修改。'],
-  [/\b(?:EDIT_MATCH_NOT_FOUND|EDIT_NO_MATCH|OLD_TEXT_NOT_FOUND)\b|oldText.*(?:not found|no match|does not match)/i, '没有找到要替换的原文，请核对最新内容。'],
-  [/\bEDIT_MATCH_CONFLICT\b/i, '原文未能唯一匹配，请核对最新内容和上下文。'],
-  [/\b(?:ENOENT|FILE_NOT_FOUND|DIRECTORY_NOT_FOUND)\b|no such file or directory|file not found/i, '找不到文件或目录，请检查路径。'],
-  [/\b(?:EACCES|EPERM|PERMISSION_DENIED|ACCESS_DENIED)\b|permission denied|access (?:is )?denied|operation not permitted/i, '没有权限执行此操作，请检查访问权限。'],
-  [/\bEEXIST\b|file already exists/i, '目标文件已存在，请核对保存位置。'],
-  [/\bEBUSY\b|resource busy/i, '文件正在使用中，请稍后再试。'],
-  [/\bENOSPC\b|no space left on device/i, '磁盘空间不足，请清理空间。'],
-  [/\bINVALID_READ_RANGE\b/i, '读取范围参数无效，请检查起止行号或列偏移。'],
-  [INVALID_ARGUMENT_PATTERN, '请求参数不符合要求，请检查后再试。'],
-  [/\b(?:ETIMEDOUT|TIMEOUT|DEADLINE_EXCEEDED)\b|timed out/i, '等待响应超时，请先核对执行结果。'],
-  [/\b(?:ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN)\b|failed to fetch|network error|socket hang up/i, '暂时无法连接服务，请检查网络或服务状态。'],
-  [/\b(?:RATE_LIMIT_EXCEEDED|TOO_MANY_REQUESTS)\b|too many requests|rate limit exceeded/i, '请求过于频繁，请稍后再试。']
+  [/\b(?:(?:EDIT|WRITE|FILE|COPY)_VERSION_CONFLICT|HASH_MISMATCH|EXPECTED_HASH_MISMATCH)\b|file (?:has )?changed since|expectedHash (?:does not match|mismatch)/i, 'conversation.core.toolFeedback.rule.versionConflict'],
+  [/\b(?:EDIT_MATCH_AMBIGUOUS|MULTIPLE_MATCHES)\b|oldText.*(?:multiple|not unique|more than once)/i, 'conversation.core.toolFeedback.rule.multipleMatches'],
+  [/\b(?:EDIT_MATCH_NOT_FOUND|EDIT_NO_MATCH|OLD_TEXT_NOT_FOUND)\b|oldText.*(?:not found|no match|does not match)/i, 'conversation.core.toolFeedback.rule.matchNotFound'],
+  [/\bEDIT_MATCH_CONFLICT\b/i, 'conversation.core.toolFeedback.rule.matchConflict'],
+  [/\b(?:ENOENT|FILE_NOT_FOUND|DIRECTORY_NOT_FOUND)\b|no such file or directory|file not found/i, 'conversation.core.toolFeedback.rule.notFound'],
+  [/\b(?:EACCES|EPERM|PERMISSION_DENIED|ACCESS_DENIED)\b|permission denied|access (?:is )?denied|operation not permitted/i, 'conversation.core.toolFeedback.rule.permissionDenied'],
+  [/\bEEXIST\b|file already exists/i, 'conversation.core.toolFeedback.rule.alreadyExists'],
+  [/\bEBUSY\b|resource busy/i, 'conversation.core.toolFeedback.rule.resourceBusy'],
+  [/\bENOSPC\b|no space left on device/i, 'conversation.core.toolFeedback.rule.noSpace'],
+  [/\bINVALID_READ_RANGE\b/i, 'conversation.core.toolFeedback.rule.invalidReadRange'],
+  [INVALID_ARGUMENT_PATTERN, 'conversation.core.toolFeedback.rule.invalidArguments'],
+  [/\b(?:ETIMEDOUT|TIMEOUT|DEADLINE_EXCEEDED)\b|timed out/i, 'conversation.core.toolFeedback.rule.timeout'],
+  [/\b(?:ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN)\b|failed to fetch|network error|socket hang up/i, 'conversation.core.toolFeedback.rule.networkError'],
+  [/\b(?:RATE_LIMIT_EXCEEDED|TOO_MANY_REQUESTS)\b|too many requests|rate limit exceeded/i, 'conversation.core.toolFeedback.rule.rateLimit']
 ]
 
 function failureText(value: string): string | undefined {
@@ -192,16 +196,19 @@ export function directoryListingFeedback(tool: DisplayListing, state = tool.stat
   if (tool.name !== 'list_files') return null
   if (state === 'done' && tool.emptyDefaultDirectory) {
     const project = tool.emptyDefaultDirectory === 'alongside-project'
-    return { kind: 'empty-directory', label: project ? '默认目录为空' : '目录为空',
-      detail: `默认目录下没有文件或子目录（0 项）。${project ? '这条旧记录未包含项目的文件列表。' : ''}` }
+    return {
+      kind: 'empty-directory',
+      label: project ? t('conversation.core.toolFeedback.emptyDefaultDirectoryLabel') : t('conversation.core.toolFeedback.emptyDirectoryLabel'),
+      detail: project ? t('conversation.core.toolFeedback.emptyDefaultDirectoryAlongsideDetail') : t('conversation.core.toolFeedback.emptyDefaultDirectoryDetail')
+    }
   }
   if (state === 'done' && tool.metadata?.count === 0 && tool.metadata.truncated === false)
-    return { kind: 'empty-directory', label: '目录为空', detail: '没有文件或子目录（0 项）。' }
+    return { kind: 'empty-directory', label: t('conversation.core.toolFeedback.emptyDirectoryLabel'), detail: t('conversation.core.toolFeedback.emptyDirectoryDetail') }
   if (state !== 'error') return null
   const code = text(tool.metadata?.code) ?? text(record(tool.metadata?.error)?.code)
   const missing = code === 'DIRECTORY_NOT_FOUND' || ((!code || code === 'ENOENT') &&
     [tool.result, tool.error].some(value => value && missingOpendir.test(value.trim())))
-  return missing ? { kind: 'missing-directory', label: '未找到目录', detail: '读取时没有找到目录，未能取得文件列表。' } : null
+  return missing ? { kind: 'missing-directory', label: t('conversation.core.toolFeedback.missingDirectoryLabel'), detail: t('conversation.core.toolFeedback.missingDirectoryDetail') } : null
 }
 
 /** Work describes the outcome of this step without changing the engine's
@@ -211,22 +218,29 @@ export function sessionToolFeedback(tool: ToolActivity, state = tool.state): Ses
   if (plan || isNotExecutedTool(tool) || state === 'cancelled') {
     const failure = receiptFailure(tool)
     if (failure) {
-      if (failure === 'TOOL_NOT_ALLOWED') return { kind: 'denied', label: '已拒绝', detail: '工具调用被拒绝，请检查工具权限。', summaryOnly: true }
-      const detail = failure === 'PLAN_REVISION_CONFLICT' ? '任务计划已变更，本次更新存在版本冲突。'
-        : failure === 'USER_INPUT_CHECK_FAILED' ? '检查新消息时出错。'
-        : failure === 'PENDING_PERSIST_FAILED' ? '保存等待请求时出错。'
-        : plan ? '任务计划操作失败。' : isNotExecutedTool(tool) ? '执行前检查失败。' : '操作取消时发生错误。'
-      return { kind: 'operation', label: '未完成', detail, summaryOnly: true }
+      if (failure === 'TOOL_NOT_ALLOWED') return { kind: 'denied', label: t('conversation.core.toolFeedback.deniedLabel'), detail: t('conversation.core.toolFeedback.deniedDetail'), summaryOnly: true }
+      const detail = failure === 'PLAN_REVISION_CONFLICT' ? t('conversation.core.toolFeedback.planRevisionConflict')
+        : failure === 'USER_INPUT_CHECK_FAILED' ? t('conversation.core.toolFeedback.userInputCheckFailed')
+        : failure === 'PENDING_PERSIST_FAILED' ? t('conversation.core.toolFeedback.pendingPersistFailed')
+        : plan ? t('conversation.core.toolFeedback.planOpFailed') : isNotExecutedTool(tool) ? t('conversation.core.toolFeedback.precheckFailed') : t('conversation.core.toolFeedback.cancelError')
+      return { kind: 'operation', label: t('conversation.core.toolFeedback.incompleteLabel'), detail, summaryOnly: true }
     }
   }
-  if (isDeferredTool({ ...tool, state })) return { kind: 'deferred', label: '待继续', detail: '等待同批提问或确认完成后继续执行' }
+  if (isDeferredTool({ ...tool, state })) return { kind: 'deferred', label: t('conversation.core.toolFeedback.deferredLabel'), detail: t('conversation.core.toolFeedback.deferredDetail') }
   const denied = state === 'error' && toolDenial(tool)
-  if (denied) return { kind: 'denied', label: '已拒绝', detail: denied.summary, diagnosticOnly: true }
+  if (denied) return { kind: 'denied', label: t('conversation.core.toolFeedback.deniedLabel'), detail: denied.summary, diagnosticOnly: true }
   if (isNotExecutedTool(tool)) {
     const reason = tool.metadata?.notExecutedReason
-    return { kind: 'not-executed', label: '未执行', detail: reason === 'sibling_rejected' ? '前序确认未通过'
-      : reason === 'user_input_pending' ? '先处理你的新消息' : reason === 'collaboration_pending' ? '先处理新的协作消息'
-      : reason === 'run_cancelled' ? '任务已取消' : reason === 'run_ended' ? '任务已结束' : '' }
+    return {
+      kind: 'not-executed',
+      label: t('conversation.core.toolFeedback.notExecutedLabel'),
+      detail: reason === 'sibling_rejected' ? t('conversation.core.toolFeedback.notExecutedSiblingRejected')
+        : reason === 'user_input_pending' ? t('conversation.core.toolFeedback.notExecutedUserInputPending')
+        : reason === 'collaboration_pending' ? t('conversation.core.toolFeedback.notExecutedCollaborationPending')
+        : reason === 'run_cancelled' ? t('conversation.core.toolFeedback.notExecutedRunCancelled')
+        : reason === 'run_ended' ? t('conversation.core.toolFeedback.notExecutedRunEnded')
+        : ''
+    }
   }
   const listing = directoryListingFeedback(tool, state)
   if (listing) return listing
@@ -241,29 +255,48 @@ export function sessionToolFeedback(tool: ToolActivity, state = tool.state): Ses
   const signal = text(job && 'signal' in job ? job.signal : tool.metadata?.signal)
   const command = Boolean(job) || COMMAND_TOOLS.has(tool.name)
   const kind = command ? 'command' : 'operation'
-  if (state === 'interrupted') return { label: '已中断', detail: command && signal
-    ? `命令已中断，信号 ${signal}` : '这一步已中断，执行结果尚未确认', kind }
+  if (state === 'interrupted') return {
+    label: t('conversation.core.toolFeedback.interruptedLabel'),
+    detail: command && signal
+      ? t('conversation.core.toolFeedback.commandInterruptedSignal', { signal })
+      : t('conversation.core.toolFeedback.stepInterrupted'),
+    kind
+  }
   if (command) {
     // Transport outcomes take precedence over a test entry point or a nonzero
     // exit: an unstarted or terminated runner did not report failed assertions.
-    if (code === 'COMMAND_SPAWN_FAILED') return { label: '命令未启动', detail: '未能启动命令', kind }
-    if (code === 'COMMAND_TIMEOUT' || job?.status === 'timed_out') return { label: '命令已超时', detail: '命令超过执行时限，已停止等待', kind }
-    if (signal) return { label: '命令被终止', detail: `命令被信号 ${signal} 终止`, kind }
+    if (code === 'COMMAND_SPAWN_FAILED') return { label: t('conversation.core.toolFeedback.commandSpawnFailedLabel'), detail: t('conversation.core.toolFeedback.commandSpawnFailedDetail'), kind }
+    if (code === 'COMMAND_TIMEOUT' || job?.status === 'timed_out') return { label: t('conversation.core.toolFeedback.commandTimeoutLabel'), detail: t('conversation.core.toolFeedback.commandTimeoutDetail'), kind }
+    if (signal) return { label: t('conversation.core.toolFeedback.commandTerminatedLabel'), detail: t('conversation.core.toolFeedback.commandTerminatedSignal', { signal }), kind }
     if (EXIT_CODES.has(code ?? '') || exitCode !== undefined && exitCode !== 0) {
       const input = inputOf(tool.args)
       const check = testInvocation(job?.command ?? input?.command, job?.args ?? input?.args)
-      return { label: check ? '测试未通过' : '命令未通过', kind: check ? 'check' : 'command', routine: true,
-        detail: `${check ? '测试' : '命令'}已结束，${exitCode === undefined ? '返回非零退出码' : `退出码 ${exitCode}`}` }
+      const detail = check
+        ? exitCode === undefined
+          ? t('conversation.core.toolFeedback.testNonZero')
+          : t('conversation.core.toolFeedback.testExitCode', { exitCode })
+        : exitCode === undefined
+          ? t('conversation.core.toolFeedback.commandNonZero')
+          : t('conversation.core.toolFeedback.commandExitCode', { exitCode })
+      return {
+        label: check ? t('conversation.core.toolFeedback.testFailedLabel') : t('conversation.core.toolFeedback.commandFailedLabel'),
+        kind: check ? 'check' : 'command',
+        routine: true,
+        detail
+      }
     }
   }
   const output = command ? undefined : failureText(tool.result)
   const reasons = [code, text(error?.message), text(tool.error), output].filter((entry): entry is string => Boolean(entry))
-  const translate = (reason: string): string | undefined => failureRules.find(([pattern]) => pattern.test(reason.slice(0, 2048)))?.[1]
+  const translate = (reason: string): string | undefined => {
+    const key = failureRules.find(([pattern]) => pattern.test(reason.slice(0, 2048)))?.[1]
+    return key ? t(key) : undefined
+  }
   const mapped = reasons.map(translate).find(Boolean)
-  const detail = mapped ?? humanSummary(error?.message) ?? humanSummary(tool.error) ?? '这一步未完成，请查看诊断详情。'
+  const detail = mapped ?? humanSummary(error?.message) ?? humanSummary(tool.error) ?? t('conversation.core.toolFeedback.stepIncompleteDetail')
   const diagnosticOnly = output && (tool.result.trimStart().startsWith('{') || output === text(tool.error) || output === text(error?.message)
     || /^(?:[Ee]rror[:：]|[A-Z]+_[A-Z_]+\b|[A-Z]+: )/.test(output) || Boolean(!/[\r\n]/.test(output) && translate(output)))
-  return { label: '未完成', kind, detail, ...(diagnosticOnly ? { diagnosticOnly: true } : {}) }
+  return { label: t('conversation.core.toolFeedback.incompleteLabel'), kind, detail, ...(diagnosticOnly ? { diagnosticOnly: true } : {}) }
 }
 
 /** 参数校验失败（如模型传错参数名或范围冲突），供过程流识别模型后续是否已自行纠正。 */

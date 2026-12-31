@@ -1,4 +1,5 @@
 import { useEffect, useState, type JSX } from 'react'
+import { useT } from '@renderer/core/i18n'
 import type { ToolActivity } from '@renderer/core/engine/useChat'
 import { exportToolDiagnostics, toolFailureMessage } from '@renderer/core/engine/tool-feedback'
 import { toast } from '@renderer/core/toast'
@@ -10,6 +11,7 @@ import './tool-outcome.css'
 export function ToolOutcome({ tool, feedback = sessionToolFeedback(tool), includeOutput = false }: {
   tool: ToolActivity; feedback?: SessionToolFeedback | null; includeOutput?: boolean
 }): JSX.Element | null {
+  const t = useT()
   const [copied, setCopied] = useState(false)
   useEffect(() => {
     if (!copied) return
@@ -21,19 +23,21 @@ export function ToolOutcome({ tool, feedback = sessionToolFeedback(tool), includ
   const reason = toolFailureMessage(tool)
   const partial = feedback.kind === 'partial-success' ? partialBatchSummary(tool) : null
   const diagnostic = feedback.kind === 'denied' ? exportToolDiagnostics(tool) : [reason && reason !== feedback.detail && !tool.result.includes(reason) ? reason : '',
-    ...(partial?.failures.map(failure => [failure.path, failure.reason].filter(Boolean).join('：')) ?? []),
+    ...(partial?.failures.map(failure => failure.path && failure.reason
+      ? t('conversation.core.toolOutcome.failureEntry', { path: failure.path, reason: failure.reason })
+      : failure.path || failure.reason || '') ?? []),
     includeOutput || feedback.diagnosticOnly ? tool.result : ''].filter(Boolean).join('\n')
   const copy = async (): Promise<void> => {
     try { await navigator.clipboard.writeText(exportToolDiagnostics(tool) || feedback.detail); setCopied(true) }
-    catch { toast.error('复制诊断失败，请重试') }
+    catch { toast.error(t('conversation.core.toolOutcome.copyFailed')) }
   }
   return <div className="work-tool-outcome" role="note">
     <div className="work-tool-outcome__summary"><span>{feedback.detail}</span>
-    <button type="button" aria-label={copied ? '已复制诊断' : '复制诊断'} title={copied ? '已复制' : '复制命令、错误与输出'} onClick={() => void copy()}>
-      <Icon name={copied ? 'check' : 'copy'} size={12} /><span>{copied ? '已复制' : '复制诊断'}</span>
+    <button type="button" aria-label={copied ? t('conversation.core.toolOutcome.copiedAria') : t('conversation.core.toolOutcome.copy')} title={copied ? t('conversation.core.toolOutcome.copied') : t('conversation.core.toolOutcome.copyTitle')} onClick={() => void copy()}>
+      <Icon name={copied ? 'check' : 'copy'} size={12} /><span>{copied ? t('conversation.core.toolOutcome.copied') : t('conversation.core.toolOutcome.copy')}</span>
     </button></div>
     {diagnostic ? <details className="work-tool-outcome__diagnostic">
-      <summary>诊断详情</summary><pre>{diagnostic}</pre>
+      <summary>{t('conversation.core.toolOutcome.diagnosticDetails')}</summary><pre>{diagnostic}</pre>
     </details> : null}
   </div>
 }

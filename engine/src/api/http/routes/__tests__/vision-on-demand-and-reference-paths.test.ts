@@ -1,12 +1,12 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
 import { createCanvas } from '@napi-rs/canvas'
 import Fastify, { type FastifyInstance } from 'fastify'
 import fastifyMultipart from '@fastify/multipart'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { closeDb, initDb } from '../../../../storage/sqlite/db.js'
+import { closeDb, getDb, initDb } from '../../../../storage/sqlite/db.js'
 import { modelGatewayRoutes } from '../model-gateways.js'
 import { modelsRoutes } from '../models.js'
 import type { FinalResult } from '../../../../core/final-result.js'
@@ -32,9 +32,13 @@ type Scenario =
   | 'edit-base-with-ref-paths'
   | 'reject-outside-path'
   | 'distinct-ref-path-plans'
+  | 'correct-plan'
+  | 'lost-response'
+  | 'fork-references'
 
 let scenario: Scenario = 'read-then-answer'
 let targetHistoricalPath = ''
+let receipts: string[] = []
 let outsideFilePath = ''
 const chatWires: string[] = []
 const imageCalls: Array<{ url: string; prompt?: string; refs: Buffer[] }> = []
@@ -86,6 +90,7 @@ async function setup() {
         files.map(async (f) => (typeof f === 'string' ? Buffer.alloc(0) : Buffer.from(await f.arrayBuffer())))
       )
       imageCalls.push({ url, prompt: String(form.get('prompt')), refs })
+      if (scenario === 'lost-response') { res.destroy(); return }
       const out = imageCalls.length === 1 ? frame1Png : frame2Png
       res
         .writeHead(200, { 'content-type': 'application/json' })
@@ -198,6 +203,18 @@ async function setup() {
             }
           ]
         }
+        finishReason = 'tool_calls'
+      }
+    } else if (scenario === 'correct-plan' || scenario === 'lost-response' || scenario === 'fork-references') {
+      if (requestIndex < (scenario === 'fork-references' ? 1 : 2)) {
+        const args = scenario === 'fork-references' ? { prompt: '沿用两张原图', referencePaths: receipts }
+          : scenario === 'lost-response' ? { prompt: `修图${requestIndex}`, referencePaths: ['extra.png'] }
+          : { frames: [
+              { prompt: '全景', referencePaths: ['extra.png'] },
+              { prompt: '近景', useLastImage: true, referencePaths: [requestIndex ? 'extra.png' : 'missing.png'] }
+            ] }
+        delta = { role: 'assistant', tool_calls: [{ index: 0, id: `gen-${scenario}-${requestIndex}`, type: 'function',
+          function: { name: 'generate_image', arguments: JSON.stringify(args) } }] }
         finishReason = 'tool_calls'
       }
     } else if (scenario === 'reject-outside-path') {
@@ -415,6 +432,33 @@ async function sendTurn(
   return { raw: response.body, data: snapshot.json().data }
 }
 
+// Persist a pre-batch (no imageFrame) publication through the same stores used by conversation forks.
+async function publishLegacy(sessionId: string, file: string, presentation?: 'generated-image', tenantId = 'default') {
+  const { rootRunStore } = await import('../../../../storage/root-runs/index.js')
+  const { sessionMediaAssets } = await import('../../../../storage/media-assets/index.js')
+  const { finalResults } = await import('../../../../storage/results/index.js')
+  const { createConversationHistory } = await import('../../../../storage/conversation/factory.js')
+  const history = createConversationHistory(), scope = { tenantId, sessionId }
+  const run = await rootRunStore.create(tenantId, sessionId, 'legacy', [], { model: 'legacy' })
+  const { runId, turnId, assistantMessageId, attemptId } = run
+  if (!attemptId) throw new Error('Legacy fixture requires an active attempt')
+  const media = await sessionMediaAssets.ingestBuffer(frame1Png, {
+    ...scope, kind: 'image', role: 'generated', name: 'legacy.png', mimeType: 'image/png'
+  })
+  const assetId = randomUUID(), now = Date.now()
+  const finalResult: FinalResult = {
+    schemaVersion: 1, sessionId, turnId, runId, assistantMessageId, text: '旧图', publishedAt: now, presentation,
+    items: [{ id: assetId, assetId, path: file, name: 'legacy.png', kind: 'image', mimeType: 'image/png',
+      size: frame1Png.length, sha256: createHash('sha256').update(frame1Png).digest('hex'), mediaAssetId: media.assetId }]
+  }
+  await history.append({ id: run.userMessageId, role: 'user', content: '作图', createdAt: now }, scope)
+  await history.append({ id: assistantMessageId, role: 'assistant', content: '旧图', createdAt: now + 1,
+    metadata: { rootRunId: runId, attemptId, turnId, finalResult } }, scope)
+  await finalResults.insertClonedManifest(tenantId, sessionId, runId, turnId, attemptId, finalResult)
+  await rootRunStore.update(tenantId, runId, { status: 'succeeded' })
+  return { runId, assetId }
+}
+
 describe('vision on-demand reading, view-once pixel unloading, and generate_image referencePaths', () => {
   beforeEach(setup)
 
@@ -484,6 +528,129 @@ describe('vision on-demand reading, view-once pixel unloading, and generate_imag
     expect(turn3Final.imageInputs?.[1].sourceImage).toBeUndefined()
   }, 60000)
 
+  it('preflights fixed inputs on a chained frame, then accepts the corrected plan in the same run', async () => {
+    const { chatId, imageId } = await registerVisionAndImageModels()
+    fs.writeFileSync(path.join(project, 'extra.png'), extraPng)
+    scenario = 'correct-plan'
+    const { data } = await sendTurn('fix-plan', chatId, imageId, { message: '生成两帧' })
+    expect(chatWires[1]).toContain('第2帧')
+    expect(chatWires[1]).toContain('未提交出图')
+    expect(imageCalls.map(call => call.refs)).toEqual([[extraPng], [frame1Png, extraPng]])
+    expect(data.run.imageBatch.frames).toMatchObject([
+      { index: 1, state: 'succeeded', submission: 'submitted' },
+      { index: 2, state: 'succeeded', submission: 'submitted' }
+    ])
+  }, 60000)
+
+  it('keeps the cost guard when the provider drops the response and the planner changes its prompt', async () => {
+    const { chatId, imageId } = await registerVisionAndImageModels()
+    fs.writeFileSync(path.join(project, 'extra.png'), extraPng)
+    scenario = 'lost-response'
+    const { data } = await sendTurn('ambiguous-plan', chatId, imageId, { message: '修图' })
+    expect(imageCalls).toHaveLength(1)
+    expect(chatWires.at(-1)).toContain('不会自动重复购买')
+    expect(data.run.imageBatch.frames).toMatchObject([{ state: 'failed', submission: 'unknown' }])
+  }, 60000)
+
+  it('uses only inherited verified bytes and branch IDs for exact historical output receipts', async () => {
+    const { chatId, imageId } = await registerVisionAndImageModels()
+    const sourceSessionId = 'work-images-original', targetSessionId = 'work-images-fork'
+    fs.mkdirSync(path.join(project, '.ae', 'attachments'), { recursive: true })
+    fs.writeFileSync(path.join(project, '.ae', 'attachments', 'sheet.png'), sheetPng)
+    scenario = 'pin-sheet-sequence'
+    const { data } = await sendTurn(sourceSessionId, chatId, imageId, { message: '先生成两张' })
+    const original: FinalResult = data.history.find((m: any) => m.metadata?.finalResult).metadata.finalResult
+    const fork = await app.inject({ method: 'POST', url: '/conversation/fork', payload: {
+      sourceSessionId, targetSessionId, anchorMessageId: original.assistantMessageId, includeMetadata: { workspace: false }
+    } })
+    expect(fork.statusCode, fork.body).toBe(201)
+    const branch = path.join(fixture, 'branch')
+    fs.mkdirSync(branch)
+    receipts = original.items.map(item => item.path)
+    for (const receipt of receipts) fs.writeFileSync(receipt, extraPng)
+    scenario = 'fork-references'
+    chatWires.length = imageCalls.length = 0
+    const edited = await sendTurn(targetSessionId, chatId, imageId, { message: '精修两张原图', workspacePaths: [branch] })
+    expect(imageCalls.map(call => call.refs)).toEqual([[frame1Png, frame2Png]])
+    const [inherited, result] = edited.data.history.flatMap((m: any) => m.metadata?.finalResult ?? []) as FinalResult[]
+    expect(inherited.runId).not.toBe(original.runId)
+    expect(result.imageInputs?.map(i => i.sourceImage)).toEqual(inherited.items.map(i => ({ runId: inherited.runId, assetId: i.assetId })))
+    receipts = [path.join(fixture, path.basename(receipts[0]))]
+    fs.writeFileSync(receipts[0], frame1Png)
+    chatWires.length = imageCalls.length = 0
+    const denied = await sendTurn(targetSessionId, chatId, imageId, { message: '使用同名文件', workspacePaths: [branch] })
+    expect(denied.data.run.imageBatch).toBeUndefined()
+    expect(chatWires.at(-1)).toContain('不在当前工作区内')
+    expect(imageCalls).toHaveLength(0)
+  }, 60000)
+
+  it('accepts only unique published legacy receipts, including Windows spellings, without crossing tenants or sessions', async () => {
+    const { chatId, imageId } = await registerVisionAndImageModels()
+    const session = 'work-images-legacy', file = 'Z:\\Old Project\\生成图.png', second = path.join(project, 'gone.png')
+    const firstSource = await publishLegacy(session, file, 'generated-image')
+    const secondSource = await publishLegacy(session, second, 'generated-image')
+    await publishLegacy(session, file) // ordinary delivery, not a generated image
+    await publishLegacy('work-images-other', file, 'generated-image')
+    await publishLegacy(session, file, 'generated-image', 'other-tenant')
+    scenario = 'fork-references'
+    receipts = ['z:/old PROJECT/生成图.PNG', file, 'gone.png']
+    const query = vi.spyOn(getDb(), 'execute')
+    const edited = await sendTurn(session, chatId, imageId, { message: '使用两张旧图' })
+    const lookups = query.mock.calls.filter(([stmt]: [unknown, ...unknown[]]) =>
+      typeof stmt === 'object' && stmt && 'sql' in stmt && String(stmt.sql).includes('AS checkpoint'))
+    query.mockRestore()
+    expect(lookups).toHaveLength(1)
+    expect(imageCalls.map(call => call.refs)).toEqual([[frame1Png, frame1Png]])
+    const result: FinalResult = edited.data.history.find((m: any) => m.metadata?.finalResult?.runId === edited.data.run.runId).metadata.finalResult
+    expect(result.imageInputs?.map(input => input.sourceImage)).toEqual([firstSource, secondSource])
+
+    await publishLegacy(session, 'z:/Old Project/生成图.png', 'generated-image')
+    for (const [sid, name] of [[session, file], ['work-images-stranger', file], [session, 'Z:/x/../Old Project/生成图.png']]) {
+      receipts = [name]
+      chatWires.length = imageCalls.length = 0
+      const denied = await sendTurn(sid, chatId, imageId, { message: '使用指定图片' })
+      expect(denied.data.run.imageBatch).toBeUndefined()
+      expect(imageCalls).toHaveLength(0)
+      expect(chatWires.at(-1)).toContain('不在当前工作区内')
+    }
+  }, 60000)
+
+  it('prefers a real file and never falls back from a corrupt file, junction or revoked publication', async () => {
+    const { chatId, imageId } = await registerVisionAndImageModels()
+    const session = 'work-images-revoked'
+    const folder = path.join(project, 'pictures'), file = path.join(folder, 'photo.png')
+    await publishLegacy(session, file, 'generated-image')
+    scenario = 'fork-references'
+    receipts = [file]
+    fs.mkdirSync(folder)
+    fs.writeFileSync(file, extraPng)
+    const edited = await sendTurn(session, chatId, imageId, { message: '按新图改' })
+    expect(imageCalls.map(call => call.refs)).toEqual([[extraPng]])
+    const result: FinalResult = edited.data.history.find((m: any) => m.metadata?.finalResult?.runId === edited.data.run.runId).metadata.finalResult
+    expect(result.imageInputs?.[0].sourceImage).toBeUndefined()
+    async function reject(name: string, code: string) {
+      receipts = [name]
+      chatWires.length = imageCalls.length = 0
+      const denied = await sendTurn(session, chatId, imageId, { message: '修图' })
+      expect(denied.data.run.imageBatch).toBeUndefined()
+      expect(imageCalls).toHaveLength(0)
+      const failure = denied.data.history.find((m: any) => m.role === 'tool' && m.metadata?.rootRunId === denied.data.run.runId)
+      expect(failure?.metadata).toMatchObject({ success: false, code })
+    }
+    fs.writeFileSync(file, frame1Png.subarray(0, 24))
+    await reject(file, 'IMAGE_REFERENCE_FORMAT')
+    fs.renameSync(folder, folder + '-original')
+    fs.symlinkSync(path.join(fixture, 'missing-target'), folder, 'junction')
+    await reject(file, 'IMAGE_REFERENCE_UNAVAILABLE')
+    fs.unlinkSync(folder)
+    const { ChangeStore } = await import('../../../../storage/changes/index.js')
+    const store = new ChangeStore()
+    const change = (await store.list('default', session)).find(item => item.path === result.items[0].path)!
+    expect((await store.revertBatch('default', { sessionId: session, ids: [change.id] })).reverted).toBe(1)
+    expect(fs.existsSync(result.items[0].path)).toBe(false)
+    await reject(result.items[0].path, 'IMAGE_REFERENCE_UNAVAILABLE')
+  }, 60000)
+
   it('keeps explicit imageEditBase first, differentiates reserveImageFrames by referencePaths, and rejects out-of-workspace paths', async () => {
     const { chatId, imageId } = await registerVisionAndImageModels()
     const sessionId = 'vision-ref-guards'
@@ -514,6 +681,7 @@ describe('vision on-demand reading, view-once pixel unloading, and generate_imag
     expect(outsideTurn.data.run.status).toBe('succeeded')
     expect(imageCalls).toHaveLength(0)
     expect(chatWires.at(-1)).toContain('不在当前工作区内')
+    expect(outsideTurn.data.run.imageBatch).toBeUndefined()
 
     // 3. Same prompt with different referencePaths in one turn must NOT be rejected as DUPLICATE_IMAGE_PLAN.
     chatWires.length = 0

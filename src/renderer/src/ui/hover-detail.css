@@ -12,7 +12,7 @@
   border: 1px solid var(--material-border);
   border-radius: var(--radius-panel);
   background: var(--material-bg);
-  box-shadow: var(--shadow-card), var(--material-highlight);
+  box-shadow: none;
   backdrop-filter: blur(var(--material-blur)) saturate(180%);
   -webkit-backdrop-filter: blur(var(--material-blur)) saturate(180%);
   color: var(--fg);

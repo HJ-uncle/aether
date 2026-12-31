@@ -16,16 +16,19 @@ import { ensureUserAdmissionSchema, readDatabaseNamespace, lookupUserAdmission, 
 import { bindServerAdmissionSeed, ensureServerAdmissionSchema, prepareServerAdmissionInput, readServerAdmissionSeed, type ServerAdmissionReceipt } from '../root-admission/server-seed.js'
 import { canonicalAdmissionBody } from '../root-admission/index.js'
 import { ensureSessionToolkitsSchema, persistSessionToolkits } from '../session/toolkits.js'
+import { admitSessionAgent, ensureSessionsSchema, type AgentAdmission } from '../session/index.js'
 import { publicPending, publicPermissionText } from '../../core/stream-pipeline/public-pending.js'
 import { SOURCE_CHANGE_CHOICES, SOURCE_WRITE_CHANGE_CHOICES } from '../../runtime/source-change-protocol.js'
+import { isMemoryChangePendingAction, resolveMemoryChangeChoice } from '../../middleware/memory/explicit-service.js'
 import { APPROVE_NPM_BUILD, offersNpmBuildApproval } from '../../runtime/npm-build-approval.js'
 import { markedPluginRootProvenance } from '../root-admission/plugin-owner.js'
-import { ensureRootContinuationSchema, bindRootAdmissionSubject, assertRootContinuationSubject, lookupRootContinuation, prepareContinuationAttempt, validateContinuationTarget,
+import { ensureRootContinuationSchema, bindRootAdmissionSubject, assertRootContinuationSubject, lookupRootContinuation, prepareContinuationAttempt, resetExecutionTiming, validateContinuationTarget,
   type PreparedRootContinuation, type RootContinuationReceipt, type RootContinuationSelector } from '../root-admission/continuation.js'
 import { attachmentHistoryMetadata, type ChatAttachmentInput } from '../../core/attachment-input.js'
 import { storedImageEditBase } from '../../core/model-kind.js'
 import type { ControllerSubject } from '../../core/collaboration/controller-origin.js'
 import { readDirectMedia, type DirectMediaRequest } from '../../shared/direct-media-contract.js'
+import { normalizeImageDelegation, normalizeImageDelegationDiagnostic, type ImageDelegation, type ImageDelegationDiagnostic } from '../../shared/image-delegation.js'
 import { readMediaTurnOverrides, type MediaTurnOverrides } from '../../shared/media-turn-overrides-contract.js'
 
 export type { CompactionState } from '../../core/subagent/types.js'
@@ -83,6 +86,7 @@ export interface RootRunRequestConfig {
   subagentModel?: string
   utilityModel?: string
   imageGenerationModelRef?: string
+  imageDelegation?: ImageDelegation
   videoGenerationModelRef?: string
   audioTtsModelRef?: string
   audioTranscriptionModelRef?: string
@@ -108,6 +112,9 @@ export interface RootRun {
   /** Only invocation identities are public; parked arguments and attempt tags stay private. */
   deferredToolCallIds?: string[]
   imageBatch?: ImageBatchProgress
+  /** Frozen independently of the optional request.agentId (inherit / clear / select). */
+  boundAgentId?: string | null
+  imageDelegation?: ImageDelegationDiagnostic
   activity?: RootRunActivity
   modelId: string
   /** Last model that actually delivered output; modelId remains the requested resume configuration. */
@@ -117,6 +124,8 @@ export interface RootRun {
   requestConfig?: RootRunRequestConfig
   workspacePaths: string[]
   createdAt: number
+  /** Closed spans before explicit restarts of this logical turn. */
+  previousExecutionIntervals?: Array<{ startedAt: number; finishedAt: number }>
   /** First execution boundary; admission alone does not mean work has started. */
   startedAt?: number
   updatedAt: number
@@ -124,7 +133,7 @@ export interface RootRun {
   stopReason?: string
   /** True when a heartbeat (on_alert) automation succeeded with a silent HEARTBEAT_OK acknowledgement. */
   heartbeatSilent?: boolean
-  error?: { code: string; message: string; retryable: boolean }
+  error?: { code: string; message: string; retryable: boolean; retryAttempts?: number; maxRetries?: number }
   pending: RootPending[]
   admissionReceipt?: UserAdmissionReceipt
   serverAdmissionReceipt?: ServerAdmissionReceipt
@@ -164,11 +173,13 @@ export function resumableRequest(request: Record<string, unknown>): Record<strin
   const imageFiles = hasDelegatedMediaRef && request.modelKind !== 'image' && Array.isArray(request.attachments)
     ? request.attachments.filter((file): file is ChatAttachmentInput => Boolean(file && typeof file === 'object' && typeof file.name === 'string'))
       .map(file => ({ ...attachmentHistoryMetadata(file), ...(file.content !== undefined || file.encoding !== undefined ? { encoding: 'base64' as const } : {}) })) : []
+  const imageDelegation = normalizeImageDelegation(request.imageDelegation)
   const explicitBase = storedImageEditBase(request.imageEditBase)
   const imageEditBase = explicitBase && imageFiles.filter(file => file.attachmentId === explicitBase.attachmentId).length === 1
     ? explicitBase : undefined
   return { ...Object.fromEntries(allowed.filter(key => request[key] !== undefined).map(key => [key, clean(request[key])])),
     ...(imageFiles.length ? { attachments: imageFiles } : {}),
+    ...(imageDelegation && request.modelKind !== 'image' && !request.directMedia ? { imageDelegation } : {}),
     ...(imageEditBase ? { imageEditBase } : {}),
     ...(request.modelKind === 'image' ? { modelKind: 'image' } : {}),
     ...(request.directMedia !== undefined ? { directMedia: clean(request.directMedia) } : {}),
@@ -179,6 +190,8 @@ export function resumableRequest(request: Record<string, unknown>): Record<strin
 export function publicRequestConfig(request: Record<string, unknown>): RootRunRequestConfig {
   const config: RootRunRequestConfig = {}
   if (request.modelKind === 'image') config.modelKind = 'image'
+  const delegation = normalizeImageDelegation(request.imageDelegation)
+  if (delegation && !config.modelKind && request.directMedia === undefined) config.imageDelegation = delegation
   if (request.directMedia !== undefined) config.directMedia = readDirectMedia(request.directMedia)
   if (request.mediaTurnOverrides !== undefined) config.mediaTurnOverrides = readMediaTurnOverrides(request.mediaTurnOverrides)
   for (const key of ['automationRunId', 'cronJobId', 'agentId', 'subagentModel', 'utilityModel', 'imageGenerationModelRef', 'videoGenerationModelRef', 'audioTtsModelRef', 'audioTranscriptionModelRef', 'audioMusicModelRef'] as const) {
@@ -251,6 +264,7 @@ export class RootRunStore {
         await ensureUserAdmissionSchema(db)
         await ensureServerAdmissionSchema(db)
         await ensureRootContinuationSchema(db)
+        await ensureSessionsSchema(db)
         await ensureSessionToolkitsSchema(db)
         // Remove the retired renderer-reported output measurements from existing rows
         // without touching run identity, usage, status or continuation receipts.
@@ -268,6 +282,14 @@ export class RootRunStore {
     // including old attempt-history snapshots replayed during continuation.
     const { request, requestConfig: _storedConfig, deferredToolCalls: _deferredToolCalls, delegatedImageClaimed: _privateCostGuard, imageClaims: _imageClaims, outputMetrics: _retiredOutputMetrics, ...result } = run as StoredRun & { outputMetrics?: unknown }
     if (result.status !== 'running') delete result.activity
+    if (result.boundAgentId !== null && (typeof result.boundAgentId !== 'string' || !result.boundAgentId.trim())) delete result.boundAgentId
+    if (result.imageDelegation) {
+      const diagnostic = normalizeImageDelegationDiagnostic(result.imageDelegation, result.attemptId)
+      if (diagnostic) {
+        if (result.imageBatch) diagnostic.completedFrames = result.imageBatch.frames.filter(f => f.state === 'succeeded' && f.assetId).length
+        result.imageDelegation = diagnostic
+      } else delete result.imageDelegation
+    }
     if (result.imageBatch && !['running','waiting'].includes(result.status)) result.imageBatch = {frames: result.imageBatch.frames.map(f => f.state==='queued' || f.state==='running' ? {...f,state:f.state==='queued'?'skipped':result.status==='cancelled'?'cancelled':'failed',error: '本次出图已结束，未重新提交。'} : f)}
     // Reproject the private request on every read, including old database rows.
     return { ...result, pending: result.pending.map(publicPending),
@@ -340,6 +362,23 @@ export class RootRunStore {
     return rows.rows.length > 0
   }
 
+  /** Reserve older ordinals without renumbering any existing run or advancing
+   * the latest-run cursor. SQLite AUTOINCREMENT only issues positive IDs. */
+  async prependForkRuns(tenantId: string, sessionId: string, runs: StoredRun[]): Promise<void> {
+    if (!runs.length) return
+    const db = await this.ready()
+    await withCronWrite(db, async tx => {
+      const minimum = await tx.execute('SELECT MIN(seq) AS first_seq FROM root_runs')
+      let seq = Math.min(0, Number(minimum.rows[0].first_seq)) - runs.length
+      for (const run of runs) {
+        await tx.execute({
+          sql: 'INSERT INTO root_runs(seq,tenant_id,session_id,run_id,turn_id,state) VALUES(?,?,?,?,?,?)',
+          args: [seq++, tenantId, sessionId, run.runId, run.turnId, JSON.stringify(run)],
+        })
+      }
+    })
+  }
+
   async insertClonedRuns(tenantId: string, sessionId: string, runs: StoredRun[]): Promise<void> {
     if (!runs.length) return
     const db = await this.ready()
@@ -385,7 +424,7 @@ export class RootRunStore {
     return row ? { ...JSON.parse(String(row.state)), seq: Number(row.seq) } : null
   }
 
-  async create(tenantId: string, sessionId: string, modelId: string, workspacePaths: string[], request: Record<string, unknown>, automation?: AutomationAdmission, signal?: AbortSignal, onPrepared?: (runId: string, attemptId: string) => void, actor?: ControllerSubject): Promise<RootRun> {
+  async create(tenantId: string, sessionId: string, modelId: string, workspacePaths: string[], request: Record<string, unknown>, automation?: AutomationAdmission, signal?: AbortSignal, onPrepared?: (runId: string, attemptId: string) => void, actor?: ControllerSubject, agent?: AgentAdmission): Promise<RootRun> {
     const serverInput = prepareServerAdmissionInput(request)
     while (true) {
     preemptSessionPostTurnCompression(tenantId, sessionId)
@@ -408,6 +447,10 @@ export class RootRunStore {
         const claim = automation ? await validateAutomationAdmission(tx, tenantId, sessionId, automation.dispatchRequest ?? request, automation) : null
         const active = await tx.execute({ sql: "SELECT 1 FROM root_runs WHERE tenant_id=? AND session_id=? AND json_extract(state,'$.status') IN ('running','waiting') LIMIT 1", args: [tenantId,sessionId] })
         if (active.rows.length) throw Object.assign(new Error('This session already has a running or waiting turn'), { statusCode: 409 })
+        if (agent) {
+          await admitSessionAgent(tx, tenantId, sessionId, agent)
+          run.boundAgentId = agent.effective
+        }
         const result = await tx.execute({ sql: 'INSERT INTO root_runs(tenant_id,session_id,run_id,turn_id,state) VALUES(?,?,?,?,?) RETURNING seq',
           args: [tenantId, sessionId, run.runId, run.turnId, JSON.stringify(run)] })
         run.seq = Number(result.rows[0].seq)
@@ -441,12 +484,15 @@ export class RootRunStore {
     const db = await this.ready(), tx = await db.transaction('read')
     try {
       const namespace = await readDatabaseNamespace(tx)
-      const row = (await tx.execute({ sql: 'SELECT state FROM root_runs WHERE tenant_id=? AND session_id=? ORDER BY seq DESC LIMIT 1', args: [tenantId, sessionId] })).rows[0]
+      const row = (await tx.execute({ sql: `SELECT r.state, s.session_id AS initialized, s.agent_id FROM root_runs r
+        LEFT JOIN sessions s USING(tenant_id,session_id) WHERE r.tenant_id=? AND r.session_id=? ORDER BY r.seq DESC LIMIT 1`,
+        args: [tenantId, sessionId] })).rows[0]
       const run = row ? JSON.parse(String(row.state)) as StoredRun : null
       await tx.commit()
       return { namespace, predecessor: run ? { runId: run.runId, attemptId: run.attemptId, version: run.version } : null,
         root: run ? { runId: run.runId, turnId: run.turnId, attemptId: run.attemptId, version: run.version, status: run.status,
           workspacePaths: run.workspacePaths, modelId: run.modelId,
+          ...(row.initialized != null ? { boundAgentId: row.agent_id == null ? null : String(row.agent_id) } : {}),
           ...(typeof run.request.agentId === 'string' ? { agentId: run.request.agentId } : {}) } : null }
     } catch (error) { if (!tx.closed) await tx.rollback(); throw error }
     finally { tx.close() }
@@ -517,7 +563,7 @@ export class RootRunStore {
 
   /** SQLite owns admission facts; transcript projection uses a retained outbox. */
   async createUserAdmission(tenantId: string, modelId: string, workspacePaths: string[], request: Record<string, unknown>,
-    admission: PreparedUserAdmission, signal?: AbortSignal, onPrepared?: (runId: string, attemptId: string) => void, actor?: ControllerSubject): Promise<{ run: RootRun; receipt: UserAdmissionReceipt; duplicate: boolean }> {
+    admission: PreparedUserAdmission, signal?: AbortSignal, onPrepared?: (runId: string, attemptId: string) => void, actor?: ControllerSubject, agent?: AgentAdmission): Promise<{ run: RootRun; receipt: UserAdmissionReceipt; duplicate: boolean }> {
     const db = await this.ready()
     // Exact replay never waits for compression or prepares a producer.
     const known = await this.findUserAdmission(tenantId, admission.sessionId, admission)
@@ -544,6 +590,10 @@ export class RootRunStore {
               createdAt: now, updatedAt: now, pending: [], attemptId: randomUUID(), request: resumableRequest(request) }
             prepared = run
             onPrepared?.(run.runId, run.attemptId)
+            if (agent) {
+              await admitSessionAgent(tx, tenantId, admission.sessionId, agent)
+              run.boundAgentId = agent.effective
+            }
             const row = await tx.execute({ sql: 'INSERT INTO root_runs(tenant_id,session_id,run_id,turn_id,state) VALUES(?,?,?,?,?) RETURNING seq', args: [tenantId, admission.sessionId, run.runId, run.turnId, JSON.stringify(run)] })
             run.seq = Number(row.rows[0].seq)
             await bindRootAdmissionSubject(tx, tenantId, run, actor)
@@ -616,28 +666,42 @@ export class RootRunStore {
   async reserveImageFrames(
     owner: ExecutionOwner,
     callId: string,
-    plan: readonly ImageFramePlan[]
-  ): Promise<{ run: RootRun; first: number }> {
+    plan: readonly ImageFramePlan[],
+    first: number,
+    confirmedInputs: ConfirmedImageInput[],
+    optionsKey?: string
+  ): Promise<RootRun> {
     if (!callId || plan.length < 1) throw new Error('INVALID_IMAGE_PLAN')
     const digest = (value: string) => createHash('sha256').update(value).digest('hex'),
       call = digest(callId),
-      fingerprint = digest(JSON.stringify(plan.map((f) => [f.prompt, !!f.useLastImage, ...(f.referencePaths?.length ? [f.referencePaths] : [])])))
-    const run = await this.imageTransaction(owner, (r) => {
+      fingerprint = digest(JSON.stringify([
+        plan.map((f) => [f.prompt, !!f.useLastImage, ...(f.referencePaths?.length ? [f.referencePaths] : [])]),
+        ...(optionsKey ? [optionsKey] : [])
+      ]))
+    return this.imageTransaction(owner, (r) => {
+      const frames = r.imageBatch?.frames ?? []
       if (
         r.delegatedImageClaimed ||
-        r.imageClaims?.some((c) => c.call === call || c.plan === fingerprint || c.attempt !== r.attemptId)
+        r.imageClaims?.some((c) => c.call === call || c.plan === fingerprint || (!frames.length && c.attempt !== r.attemptId))
       )
         throw new Error('DUPLICATE_IMAGE_PLAN')
-      const frames = r.imageBatch?.frames ?? []
       if (frames.some((f) => f.state === 'failed' || f.state === 'cancelled' || f.state === 'skipped'))
         throw new Error('IMAGE_PLAN_CLOSED')
-      if (frames.some((f) => f.state !== 'succeeded')) throw new Error('IMAGE_PLAN_IN_FLIGHT')
+      if (first !== frames.length + 1 || frames.some((f) => f.state !== 'succeeded' || !f.assetId || f.submission === 'unknown'))
+        throw new Error('IMAGE_PLAN_IN_FLIGHT')
       r.imageClaims = [...(r.imageClaims ?? []), { call, plan: fingerprint, attempt: r.attemptId }]
       r.imageBatch = {
-        frames: [...frames, ...plan.map((f, i) => ({ ...f, index: frames.length + i + 1, state: 'queued' as const }))]
+        frames: [...frames, ...plan.map((f, i) => ({ ...f, index: first + i, state: 'queued' as const, submission: 'not_submitted' as const }))]
       }
+      this.markImageDispatch(r.imageBatch.frames[first - 1], confirmedInputs)
     })
-    return { run, first: run.imageBatch!.frames.length - plan.length + 1 }
+  }
+  private markImageDispatch(frame: ImageBatchProgress['frames'][number], inputs: ConfirmedImageInput[]): void {
+    if (frame.submission !== 'not_submitted' || inputs.length > 4 || inputs.some(input => !!input.sourceImage === !!input.sourceAttachment))
+      throw new Error('INVALID_IMAGE_FRAME_INPUTS')
+    frame.state = 'running'
+    frame.submission = 'unknown'
+    frame.confirmedInputs = inputs
   }
   async setImageFrame(
     owner: ExecutionOwner,
@@ -645,7 +709,8 @@ export class RootRunStore {
     state: Exclude<ImageFrameState, 'queued'>,
     assetId?: string,
     error?: string,
-    confirmedInputs?: ConfirmedImageInput[]
+    confirmedInputs?: ConfirmedImageInput[],
+    receivedResponse = false
   ): Promise<RootRun> {
     return this.imageTransaction(owner, (r) => {
       const frames = r.imageBatch?.frames
@@ -661,13 +726,10 @@ export class RootRunStore {
         throw new Error('INVALID_IMAGE_FRAME_TRANSITION')
       if (state === 'succeeded' && !assetId) throw new Error('MISSING_IMAGE_FRAME_ASSET')
       if (confirmedInputs) {
-        if (state !== 'running' || confirmedInputs.length > 4 || confirmedInputs.some(input => !input.sourceImage && !input.sourceAttachment || input.sourceImage && input.sourceAttachment))
-          throw new Error('INVALID_IMAGE_FRAME_INPUTS')
-        frame.confirmedInputs = confirmedInputs.map(input => ({
-          ...(input.sourceImage ? { sourceImage: { ...input.sourceImage } } : {}),
-          ...(input.sourceAttachment ? { sourceAttachment: { ...input.sourceAttachment } } : {})
-        }))
+        if (state !== 'running') throw new Error('INVALID_IMAGE_FRAME_INPUTS')
+        this.markImageDispatch(frame, confirmedInputs)
       }
+      if (receivedResponse || state === 'succeeded') frame.submission = 'submitted'
       frame.state = state
       if (assetId) frame.assetId = assetId
       if (error) frame.error = error.slice(0, 480)
@@ -739,7 +801,7 @@ export class RootRunStore {
 
   /** Drain proof and the exact private attempt are rechecked inside one physical write transaction. */
   async settleOwned(tenantId: string, runId: string, owner: ExecutionOwner, proof: DrainEvidence,
-    change: Partial<Pick<RootRun, 'status' | 'error' | 'stopReason' | 'heartbeatSilent'>>, pending?: Omit<RootPending, 'status'> | Array<Omit<RootPending, 'status'>>,
+    change: Partial<Pick<RootRun, 'status' | 'error' | 'stopReason' | 'heartbeatSilent' | 'imageDelegation'>>, pending?: Omit<RootPending, 'status'> | Array<Omit<RootPending, 'status'>>,
     deferredToolCalls: DeferredToolCall[] = []): Promise<RootRun> {
     const pendingItems = Array.isArray(pending) ? pending : pending ? [pending] : []
     const service = serviceForOwner(owner)
@@ -796,7 +858,7 @@ export class RootRunStore {
     }, { label: 'root-run.settle' })
   }
 
-  finishOwned(owner: ExecutionOwner, change: Partial<Pick<RootRun, 'status' | 'error' | 'stopReason' | 'heartbeatSilent'>>, pending?: Omit<RootPending, 'status'> | Array<Omit<RootPending, 'status'>>,
+  finishOwned(owner: ExecutionOwner, change: Partial<Pick<RootRun, 'status' | 'error' | 'stopReason' | 'heartbeatSilent' | 'imageDelegation'>>, pending?: Omit<RootPending, 'status'> | Array<Omit<RootPending, 'status'>>,
     deferredToolCalls: DeferredToolCall[] = []): Promise<RootRun> {
     const service = serviceForOwner(owner)
     const binding = service.record(owner).binding
@@ -1001,6 +1063,7 @@ export class RootRunStore {
         throw Object.assign(new Error('Waiting execution has been cancelled'), { statusCode: 409 })
       const sourcePendingAction = pending.pendingAction
       const sourceAction = sourcePendingAction?.type === 'source_change'
+      const memoryChangeAction = sourcePendingAction?.type === 'memory_change'
       const rawSourceChoices = sourceAction && Array.isArray(sourcePendingAction.choices) ? sourcePendingAction.choices : undefined
       const allowedSourceChoices = sourcePendingAction?.phase === 'write' ? SOURCE_WRITE_CHANGE_CHOICES : SOURCE_CHANGE_CHOICES
       const canonicalSourceChoices = rawSourceChoices && rawSourceChoices.length > 0 && rawSourceChoices.length <= allowedSourceChoices.length &&
@@ -1009,11 +1072,21 @@ export class RootRunStore {
       const sourceChoices = sourceAction && canonicalSourceChoices ? rawSourceChoices as typeof SOURCE_CHANGE_CHOICES[number][] : undefined
       if (sourceAction && (!['build', 'write'].includes(String(sourcePendingAction.phase)) || !canonicalSourceChoices)) throw Object.assign(new Error('Invalid source-change choices'), { statusCode: 400 })
       if (sourceAction && pending.kind !== 'permission') throw Object.assign(new Error('Source-change requests must be permission interactions'), { statusCode: 400 })
+      if (memoryChangeAction && (!isMemoryChangePendingAction(sourcePendingAction) || pending.kind !== 'permission')) {
+        throw Object.assign(new Error('Invalid memory-change confirmation request'), { statusCode: 400 })
+      }
       if (pending.kind === 'permission') {
         const npmBuild = output === APPROVE_NPM_BUILD && pending.options?.includes(output) &&
           offersNpmBuildApproval(pending.toolName, pending.pendingAction)
-        const valid = sourceChoices ? sourceChoices.includes(output as typeof SOURCE_CHANGE_CHOICES[number]) : output === 'approved' || output === 'rejected' || npmBuild
-        if (!valid) throw Object.assign(new Error(sourceChoices ? 'Source-change answer must be one of the offered choices' : 'Approval answer must be approved or rejected'), { statusCode: 400 })
+        const memoryChoiceValid = memoryChangeAction && resolveMemoryChangeChoice(sourcePendingAction, output) !== undefined
+        const valid = memoryChangeAction
+          ? memoryChoiceValid
+          : sourceChoices ? sourceChoices.includes(output as typeof SOURCE_CHANGE_CHOICES[number]) : output === 'approved' || output === 'rejected' || npmBuild
+        if (!valid) throw Object.assign(new Error(
+          memoryChangeAction ? 'Memory-change answer must be one of the offered choices'
+            : sourceChoices ? 'Source-change answer must be one of the offered choices'
+            : 'Approval answer must be approved or rejected',
+        ), { statusCode: 400 })
       }
       const previousAttemptId = stored.attemptId, previousAttempt = JSON.stringify(this.public(stored))
       pending.status = 'answered'; pending.output = output
@@ -1043,7 +1116,7 @@ export class RootRunStore {
         updatedAt: Date.now(), version: stored.version + 1 })
       resumedDeferredBatch(stored, pending.parkedAttemptId ?? '')
       delete stored.activity
-      if (cancelledPending) { delete stored.finishedAt; delete stored.startedAt; stored.assistantMessageId = randomUUID() }
+      if (cancelledPending) { resetExecutionTiming(stored); stored.assistantMessageId = randomUUID() }
       onPrepared?.(stored.runId, stored.attemptId)
       const db = await this.ready()
       await withCronWrite(db, async tx => {

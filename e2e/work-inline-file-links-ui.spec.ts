@@ -425,7 +425,7 @@ test.beforeAll(async () => {
   // Native desktop pointer movement can override Chromium's injected hover.
   // Keep this fixture driven by Playwright while leaving page hit testing intact.
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setIgnoreMouseEvents(true))
-  await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+  await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
   const tasks = [...titles].map(([id, title]) => ({ id, title, status: 'done', draft: '', createdAt: now, updatedAt: now,
     workspacePath: roots.get(id), modelId, attachments: [], sources: [] }))
   await page.evaluate(({ key, tasks, activeTaskId }) => {
@@ -435,7 +435,7 @@ test.beforeAll(async () => {
     if (window.aether?.storage?.set(key, state)) window.aether.storage.flush()
     localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 56 }))
   }, { key: 'aether.work.state.v1:' + encodeURIComponent(engineStorageKey({ mode: 'remote', baseUrl: origin })), tasks, activeTaskId: taskA })
-  await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
+  await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎就绪')
   await expect(work().getByRole('heading', { name: titles.get(taskA)!, exact: true })).toBeVisible()
 })
 test.afterEach(async ({}, info) => {
@@ -792,6 +792,7 @@ test('历史文件链接首次点击和成果树选择打开同一份改动，�
   await review.getByRole('button', { name: '差异范围', exact: true }).click()
   await page.getByRole('menuitem', { name: /^当前内容/ }).click()
   await expect(review.getByRole('alert')).toContainText('文件不在当前任务工作区')
+  await expect(review.getByRole('alert')).toContainText('无法在当前任务中直接编辑。你可以选择只读预览或在系统中打开。')
   await expect(review.getByRole('button', { name: '重试', exact: true })).toHaveCount(0)
   await expect(review.getByRole('button', { name: '只读预览', exact: true })).toBeVisible()
   await expect(review.getByRole('button', { name: '在系统中打开', exact: true })).toBeVisible()

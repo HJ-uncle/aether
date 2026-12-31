@@ -1,10 +1,11 @@
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import zlib from 'node:zlib'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { strToU8, unzipSync, zipSync } from 'fflate'
 import { closeDb, getDb, initDb } from '../../storage/sqlite/db.js'
+import { closeMemoryDb, getMemoryDb, initMemoryDb } from '../../storage/memory/db.js'
+import { MEMORY_SCHEMA } from '../../storage/memory/schema.js'
 import { workspaceManager } from '../../workspace/index.js'
 import { getExplicitSecurityMode, setSecurityMode } from '../../security/policy-engine.js'
 import { ensurePortabilityTargetSchemas } from '../db-helpers.js'
@@ -27,7 +28,9 @@ describe('session portability end-to-end roundtrip', () => {
   let prevEnv: Record<string, string | undefined>
 
   beforeAll(async () => {
-    tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aether-portability-test-'))
+    const scratch = path.resolve('.e2e-tmp', 'portability-roundtrip')
+    fs.mkdirSync(scratch, { recursive: true })
+    tmpRoot = fs.mkdtempSync(path.join(scratch, 'run-'))
     dbFile = path.join(tmpRoot, 'state', 'agent.db')
     globalDir = path.join(tmpRoot, 'global')
     projectDir = path.join(tmpRoot, 'my-project')
@@ -61,6 +64,7 @@ describe('session portability end-to-end roundtrip', () => {
   })
 
   afterAll(async () => {
+    await closeMemoryDb()
     await closeDb()
     for (const [k, v] of Object.entries(prevEnv)) {
       if (v === undefined) delete process.env[k]
@@ -446,6 +450,110 @@ describe('session portability end-to-end roundtrip', () => {
     expect(copyRes.overwritten).toBe(false)
     const copyJsonl = fs.readFileSync(path.join(stateDir, 'sessions', 'tenant-b', `${copyRes.sessionId}.jsonl`), 'utf8')
     expect(copyJsonl).toContain(`sessionId=${encodeURIComponent(copyRes.sessionId)}`)
+  })
+
+  const memoryEntry = 'engine/memory-session.json'
+  function withSessionMemory(bundle: Buffer, memory: unknown) {
+    const files = unzipSync(bundle)
+    files[memoryEntry] = strToU8(JSON.stringify(memory))
+    const manifest = JSON.parse(Buffer.from(files['manifest.json']).toString('utf8'))
+    manifest.integrity.filesSha256[memoryEntry] = sha256Hex(files[memoryEntry])
+    files['manifest.json'] = strToU8(JSON.stringify(manifest))
+    return Buffer.from(zipSync(files))
+  }
+
+  it('keeps memory policy local and isolates node and edge IDs on same-session restore', async () => {
+    await getDb().execute("INSERT INTO sessions (session_id, tenant_id) VALUES ('mem', 'default')")
+    await initMemoryDb(MEMORY_SCHEMA)
+    const db = getMemoryDb()
+    await db.batch([
+      `INSERT INTO memory_nodes (id, scope, session_id, type, timestamp, summary, origin, revision) VALUES
+        ('a', 'session', 'mem', 'fact', 1, 'A', 'explicit', 7),
+        ('b', 'session', 'mem', 'fact', 2, 'B', 'automatic', 8),
+        ('other-a', 'session', 'other', 'fact', 3, 'C', 'explicit', 9),
+        ('other-b', 'session', 'other', 'fact', 4, 'D', 'automatic', 5),
+        ('global', 'global', '', 'fact', 5, 'G', 'explicit', 6)`,
+      `INSERT INTO memory_edges (id, scope, session_id, source_node_id, target_node_id, type) VALUES
+        ('edge', 'session', 'mem', 'a', 'b', 'similar_to'),
+        ('outside', 'session', 'other', 'other-a', 'other-b', 'reinforces'),
+        ('unrelated', 'session', 'other', 'a', 'b', 'part_of'),
+        ('cross', 'session', 'mem', 'a', 'global', 'part_of')`,
+    ], 'write')
+    const { buffer } = await exportSessionBundle('default', 'mem')
+    const graph = JSON.parse(Buffer.from(unzipSync(buffer!)[memoryEntry]).toString('utf8')) as {
+      nodes: Record<string, unknown>[]
+      edges: Record<string, unknown>[]
+    }
+    expect(graph.nodes.map(n => n.id).sort()).toEqual(['a', 'b'])
+    for (const node of graph.nodes) expect(Object.keys(node)).not.toContainEqual(expect.stringMatching(/^(origin|revision)$/i))
+    expect(graph.edges).toEqual([expect.objectContaining({ id: 'edge', source_node_id: 'a', target_node_id: 'b' })])
+
+    // SQLite treats differently cased identifiers as the same column, including ones supplied first.
+    const nodes = graph.nodes.map(n => ({
+      ORIGIN: 'explicit', ReVision: 55, TENANT_ID: 'foreign', SCOPE: 'global', SESSION_ID: 'other', ID: 'other-b',
+      ...n, id: n.id === 'a' ? 'other-a' : n.id, origin: 'automatic', revision: 42, source_session_id: 'other',
+    }))
+    const edge = { SOURCE_NODE_ID: 'global', ...graph.edges[0], id: 'outside', source_node_id: 'other-a', scope: 'global', session_id: '' }
+    const incoming = withSessionMemory(buffer!, { nodes, edges: [edge, { ...edge, id: 'foreign', target_node_id: 'global' }] })
+    const imported = await importSessionBundle('default', incoming)
+    expect(imported.restored.sessionMemoryNodes).toBe(2)
+    const restored = (await db.execute(`SELECT id, summary, origin, revision, source_session_id FROM memory_nodes
+      WHERE tenant_id = 'default' AND scope = 'session' AND session_id = 'mem' ORDER BY summary`)).rows
+    expect(restored).toEqual([
+      { id: expect.any(String), summary: 'A', origin: 'legacy', revision: 1, source_session_id: 'mem' },
+      { id: 'b', summary: 'B', origin: 'legacy', revision: 1, source_session_id: 'mem' },
+    ])
+    expect(restored[0].id).not.toBe('other-a')
+    const edges = (await db.execute(`SELECT id, source_node_id, target_node_id FROM memory_edges
+      WHERE tenant_id = 'default' AND scope = 'session' AND session_id = 'mem'`)).rows
+    expect(edges).toEqual([{ id: expect.any(String), source_node_id: restored[0].id, target_node_id: 'b' }])
+    expect(edges[0].id).not.toBe('outside')
+    expect((await db.execute("SELECT * FROM memory_nodes WHERE id = 'other-a'")).rows[0]).toMatchObject({
+      session_id: 'other', summary: 'C', origin: 'explicit', revision: 9,
+    })
+    expect((await db.execute("SELECT * FROM memory_edges WHERE id = 'outside'")).rows[0]).toMatchObject({
+      session_id: 'other', source_node_id: 'other-a', target_node_id: 'other-b',
+    })
+  })
+
+  it('skips both memory directions when the server disables an already open memory store', async () => {
+    await getDb().execute("INSERT INTO sessions (session_id, tenant_id) VALUES ('disabled-memory', 'default')")
+    await initMemoryDb(MEMORY_SCHEMA)
+    const db = getMemoryDb()
+    await db.execute(`INSERT INTO memory_nodes (id,scope,session_id,type,timestamp,summary)
+      VALUES ('keep','session','disabled-memory','fact',1,'private')`)
+    const { buffer } = await exportSessionBundle('default', 'disabled-memory')
+    expect(unzipSync(buffer!)[memoryEntry]).toBeDefined()
+    vi.stubEnv('ENABLE_LONG_TERM_MEMORY', 'false')
+    try {
+      const disabled = await exportSessionBundle('default', 'disabled-memory')
+      expect(unzipSync(disabled.buffer!)[memoryEntry]).toBeUndefined()
+      const copy = await importSessionBundle('default', buffer!, { asCopy: true })
+      expect(copy.restored.sessionMemoryNodes).toBe(0)
+      expect((await db.execute("SELECT id FROM memory_nodes WHERE summary='private'")).rows).toEqual([{ id: 'keep' }])
+    } finally { vi.unstubAllEnvs() }
+  })
+
+  it('imports session memory into a pre-policy database without origin or revision', async () => {
+    await closeMemoryDb()
+    process.env.DATA_DIR = path.join(tmpRoot, 'legacy', 'agent.db')
+    try {
+      const db = getMemoryDb()
+      await db.execute(`CREATE TABLE memory_nodes (id TEXT PRIMARY KEY, tenant_id TEXT, scope TEXT,
+        session_id TEXT, type TEXT, timestamp INTEGER, summary TEXT)`)
+      await db.execute("INSERT INTO memory_nodes VALUES ('old', 'default', 'session', 'legacy', 'fact', 1, 'old text')")
+      await getDb().execute("INSERT INTO sessions (session_id, tenant_id) VALUES ('legacy', 'default')")
+      const { buffer } = await exportSessionBundle('default', 'legacy')
+      const { nodes } = JSON.parse(Buffer.from(unzipSync(buffer!)[memoryEntry]).toString('utf8'))
+      const incoming = withSessionMemory(buffer!, { nodes: [{ ...nodes[0], origin: 'explicit', REVISION: 99 }] })
+      const copy = await importSessionBundle('new-tenant', incoming, { asCopy: true })
+      const rows = (await db.execute("SELECT * FROM memory_nodes WHERE tenant_id = 'new-tenant'")).rows
+      expect(rows).toMatchObject([{ scope: 'session', session_id: copy.sessionId, summary: 'old text' }])
+      expect(rows[0].id).not.toBe('old')
+    } finally {
+      process.env.DATA_DIR = dbFile
+      await closeMemoryDb()
+    }
   })
 
   it('supports AES-256-GCM encrypted bundles and rejects missing/wrong passphrase or tampered files', async () => {

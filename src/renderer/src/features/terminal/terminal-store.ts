@@ -14,7 +14,8 @@
 import { useSyncExternalStore } from 'react'
 import type { Terminal } from '@xterm/xterm'
 import type { FitAddon } from '@xterm/addon-fit'
-import type { TerminalDataEvent, TerminalExitInfo } from '@shared/ipc'
+import type { TerminalDataEvent, TerminalExitInfo, TerminalWindowsPtyInfo } from '@shared/ipc'
+import { t } from '@renderer/core/i18n'
 import { toast } from '@renderer/core/toast'
 import { readClipboardText } from '@renderer/core/clipboard'
 import { getSettings, getSnapshot } from '@renderer/core/engine/client'
@@ -200,7 +201,7 @@ export function getSessionStatus(id: string): TerminalStatus {
 
 export function renameSession(id: string, title: string): void {
   const name = title.trim()
-  if (!name || name.length > 80 || /[\u0000-\u001f\u007f]/.test(name)) throw new Error('请输入 1–80 个字符的终端名称，不含控制字符')
+  if (!name || name.length > 80 || /[\u0000-\u001f\u007f]/.test(name)) throw new Error(t('terminal.store.invalidTitle'))
   setState({ sessions: state.sessions.map(session => session.id === id ? { ...session, title: name } : session) })
 }
 
@@ -237,9 +238,9 @@ export function clearActiveSession(): void {
 export async function copyTerminalSelection(selection: string): Promise<void> {
   try {
     await navigator.clipboard.writeText(selection)
-    toast.success('已复制终端选区')
+    toast.success(t('terminal.store.copiedSelection'))
   } catch (error) {
-    toast.error(`复制失败：${error instanceof Error ? error.message : String(error)}`)
+    toast.error(t('terminal.store.copyFailed', { error: error instanceof Error ? error.message : String(error) }))
   }
 }
 
@@ -247,7 +248,7 @@ export async function copyTerminalSelection(selection: string): Promise<void> {
 export async function pasteTerminalClipboard(id: string): Promise<void> {
   const session = state.sessions.find(item => item.id === id)
   if (!session || isSessionDead(id)) {
-    toast.info('终端未连接，请恢复连接或重新启动后粘贴')
+    toast.info(t('terminal.store.pasteDisconnected'))
     return
   }
   try {
@@ -255,11 +256,11 @@ export async function pasteTerminalClipboard(id: string): Promise<void> {
     // Reading the OS clipboard is asynchronous. Never redirect a pending paste
     // into a newly selected tab, or write to a disposed terminal.
     if (state.activeId !== id || !state.sessions.includes(session) || isSessionDead(id) || !session.term.element?.getClientRects().length) {
-      toast.info('目标终端已关闭或切换，请重新粘贴')
+      toast.info(t('terminal.store.pasteTargetChanged'))
       return
     }
     if (!text) {
-      toast.info('剪贴板中没有可粘贴的文本')
+      toast.info(t('terminal.store.pasteEmpty'))
       session.term.focus()
       return
     }
@@ -267,7 +268,7 @@ export async function pasteTerminalClipboard(id: string): Promise<void> {
     session.term.focus()
     session.term.paste(text)
   } catch (error) {
-    toast.error(`粘贴失败：${error instanceof Error ? error.message : String(error)}`)
+    toast.error(t('terminal.store.pasteFailed', { error: error instanceof Error ? error.message : String(error) }))
   }
 }
 
@@ -293,7 +294,7 @@ function loadXtermModules(): Promise<{
   return xtermModulesPromise
 }
 
-async function newTerminal(id: string): Promise<{ term: Terminal; fit: FitAddon }> {
+async function newTerminal(id: string, windowsPty?: TerminalWindowsPtyInfo): Promise<{ term: Terminal; fit: FitAddon }> {
   const { Terminal, FitAddon } = await loadXtermModules()
   const preferences = getTerminalPreferences()
   const term = new Terminal({
@@ -303,6 +304,7 @@ async function newTerminal(id: string): Promise<{ term: Terminal; fit: FitAddon 
     cursorBlink: preferences.cursorBlink,
     scrollback: preferences.scrollback,
     allowProposedApi: true,
+    ...(windowsPty ? { windowsPty } : {}),
     // 背景与面板区同材质（--bg-surface），终端不再是一块"贴进来的黑砖"
     theme: buildTerminalTheme()
   })
@@ -518,18 +520,18 @@ async function createSession(
   let createdEventId: string | undefined
   let routeLive = false
   try {
-    if (scopedToSession && !ownedSessionId) throw new Error('请先选择当前任务，再创建终端')
+    if (scopedToSession && !ownedSessionId) throw new Error(t('terminal.store.selectTaskFirst'))
     const [settings, snapshot] = await Promise.all([getSettings(), getSnapshot()])
     if (!currentCreation()) return undefined
     if (replacing && (replacing.source !== engineStorageKey(snapshot) || !state.sessions.some(session => session.id === replacing.id))) {
-      throw new Error('终端所属连接或账号已变化，请在当前工作区新建终端')
+      throw new Error(t('terminal.store.connectionChanged'))
     }
     // Command-palette actions bypass the view's disabled button. Check the
     // authoritative snapshot here too; waiting for a remote connection is not
     // a failed PTY launch, and must never fall back to creating a local shell.
     const remote = snapshot.mode === 'remote' || (snapshot.phase !== 'ready' && settings.engineMode === 'remote')
     if (remote && (snapshot.mode !== 'remote' || snapshot.phase !== 'ready')) {
-      if (replacing) throw new Error('请先连接远端引擎')
+      if (replacing) throw new Error(t('terminal.store.connectRemoteFirst'))
       return undefined
     }
     // 后台创建用默认尺寸，首次挂载时由 fit 修正
@@ -565,15 +567,15 @@ async function createSession(
       if (!routeLive && (!createdEventId || value.id === createdEventId)) early.push({ kind: 'exit', value })
     })
     creation.detach = () => { offEarlyData?.(); offEarlyExit?.() }
-    const { id } = await window.aether.terminal.create({ cwd: resolvedCwd, cols: 80, rows: 24, ...(sessionId ? { sessionId } : {}) })
+    const { id, windowsPty } = await window.aether.terminal.create({ cwd: resolvedCwd, cols: 80, rows: 24, ...(sessionId ? { sessionId } : {}) })
     createdId = id
     createdEventId = id
     const after = await getSnapshot()
     if (!currentCreation() || engineConnectionKey(after) !== engineConnectionKey(snapshot) || (remote && after.phase !== 'ready') ||
         (replacing && !state.sessions.some(session => session.id === replacing.id))) {
-      throw new Error('连接或目标终端已变化，终端创建已取消')
+      throw new Error(t('terminal.store.createCancelled'))
     }
-    const { term, fit } = await newTerminal(id)
+    const { term, fit } = await newTerminal(id, windowsPty)
     pendingTerm = term
     const offLinks = registerTerminalLinks(term, () => {
       const currentSession = state.sessions.find(item => item.id === id)
@@ -592,7 +594,7 @@ async function createSession(
     const transport: TerminalTransport = {
       write: (data) => { if (!isSessionDead(id)) void window.aether.terminal.write(id, data).catch(error => markDead(id, term, ipcErrorMessage(error), id.startsWith('remote:') ? 'disconnected' : 'exited')) },
       resize: (cols, rows) => { if (!isSessionDead(id)) void window.aether.terminal.resize(id, cols, rows).catch(error => markDead(id, term, ipcErrorMessage(error), id.startsWith('remote:') ? 'disconnected' : 'exited')) },
-      dispose: () => { void window.aether.terminal.dispose(id).catch(error => toast.error(`关闭终端失败：${ipcErrorMessage(error)}`)) }
+      dispose: () => { void window.aether.terminal.dispose(id).catch(error => toast.error(t('terminal.store.closeFailed', { error: ipcErrorMessage(error) }))) }
     }
 
     internals.set(id, { attached: false, status: 'running', cleanup: () => {}, lastOutputAt: 0, readyWaiters: new Set() })
@@ -616,7 +618,7 @@ async function createSession(
       const cleanupMessage = info.cleanupError
         ? `${info.cleanupError.code}: ${info.cleanupError.message}`
         : undefined
-      markDead(id, term, cleanupMessage ?? info.reason ?? `进程已退出，代码 ${info.exitCode}`, info.status ?? 'exited')
+      markDead(id, term, cleanupMessage ?? info.reason ?? t('terminal.store.processExited', { code: info.exitCode }), info.status ?? 'exited')
     }
     const offData = window.aether.terminal.onData(receiveData)
     const offExit = window.aether.terminal.onExit(receiveExit)
@@ -638,7 +640,7 @@ async function createSession(
     pendingCreation = null
     const nextSession: TerminalSession = {
       id,
-      title: meta?.title ?? replacing?.title ?? `终端 ${state.counter + 1}`,
+      title: meta?.title ?? replacing?.title ?? t('terminal.store.defaultTitle', { index: state.counter + 1 }),
       term,
       fit,
       transport,
@@ -673,7 +675,7 @@ async function createSession(
     // 复位后依赖变化会立刻再触发一次创建 —— 失败-复位-重试的无限循环。
     // 用 createFailed 顶住，让视图层知道"这次尝试明确失败了"，不再自动重试。
     setCreation(false, ipcErrorMessage(error))
-    if (state.sessions.length > 0) toast.error(`终端启动失败：${ipcErrorMessage(error)}`)
+    if (state.sessions.length > 0) toast.error(t('terminal.store.startFailed', { error: ipcErrorMessage(error) }))
     return undefined
   } finally {
     offEarlyData?.()
@@ -695,12 +697,12 @@ export async function reconnectSession(id: string): Promise<void> {
     if (!internals.has(id) || getSessionStatus(id) !== 'reconnecting') return
     withInternals(id, { status: 'running' })
     session.transport.resize(session.term.cols, session.term.rows)
-    session.term.write('\r\n\x1b[90m[终端连接已恢复]\x1b[0m\r\n')
+    session.term.write(`\r\n\x1b[90m[${t('terminal.store.reconnected')}]\x1b[0m\r\n`)
     if (state.activeId === id && session.term.element?.getClientRects().length) session.term.focus()
   } catch (error) {
     if (!internals.has(id)) return
     if (getSessionStatus(id) === 'reconnecting') withInternals(id, { status: 'disconnected' })
-    toast.error(`恢复终端连接失败：${ipcErrorMessage(error)}`)
+    toast.error(t('terminal.store.reconnectFailed', { error: ipcErrorMessage(error) }))
   }
   setState({ sessions: [...state.sessions] })
 }

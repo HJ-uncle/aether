@@ -233,7 +233,7 @@ test.beforeAll(async () => {
     win.show()
     win.focus()
   })
-  await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+  await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
 })
 
 test.afterAll(async () => {
@@ -255,14 +255,25 @@ test('点击设备协同按钮正常打开抽屉、切换主从角色、精简�
   meshRole = 'host'
   simulateLegacy404 = false
 
-  const moreBtn = page.getByRole('button', { name: '会话更多操作', exact: true })
-  await expect(moreBtn).toBeVisible()
-  await moreBtn.click()
-  const menu = page.getByRole('menu', { name: '会话更多操作' })
-  await expect(menu.getByRole('menuitem', { name: '设备协同…' })).toBeVisible()
-  await expect(menu.getByRole('menuitem', { name: '导入会话…' })).toBeVisible()
-  await expect(menu.getByRole('menuitem', { name: /会话排序/ })).toBeVisible()
-  await menu.getByRole('menuitem', { name: '设备协同…' }).click()
+  const sortBtn = page.getByRole('button', { name: '排序', exact: true })
+  await expect(sortBtn).toBeVisible()
+  await sortBtn.click()
+  const historyMenu = page.getByRole('menu', { name: '排序' })
+  await expect(historyMenu.getByRole('menuitem', { name: '按最近活跃', exact: true })).toBeVisible()
+  await expect(historyMenu.getByRole('menuitem', { name: '项目排序' })).toHaveCount(0)
+  await expect(historyMenu.getByRole('menuitem', { name: '设备协同…' })).toHaveCount(0)
+  await expect(historyMenu.getByRole('menuitem', { name: '导入会话…' })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+
+  await page.locator('.menu-bar__menus').getByRole('button', { name: '文件', exact: true }).click()
+  await expect(page.getByRole('menu', { name: '文件', exact: true }).getByRole('menuitem', { name: '导入会话…' })).toBeVisible()
+  await page.keyboard.press('Escape')
+
+  const openMeshFromTools = async () => {
+    await page.locator('.menu-bar__menus').getByRole('button', { name: '工具', exact: true }).click()
+    await page.getByRole('menu', { name: '工具', exact: true }).getByRole('menuitem', { name: '设备协同…' }).click()
+  }
+  await openMeshFromTools()
 
   const dialog = page.getByRole('dialog', { name: '局域网设备协同' })
   await expect(dialog).toBeVisible()
@@ -302,8 +313,7 @@ test('点击设备协同按钮正常打开抽屉、切换主从角色、精简�
 
   // Also verify legacy 404 engine doesn't black-screen
   simulateLegacy404 = true
-  await moreBtn.click()
-  await page.getByRole('menu', { name: '会话更多操作' }).getByRole('menuitem', { name: '设备协同…' }).click()
+  await openMeshFromTools()
   await expect(dialog).toBeVisible()
   await dialog.getByRole('button', { name: '关闭', exact: true }).click()
   await expect(dialog).toBeHidden()

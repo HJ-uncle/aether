@@ -9,6 +9,11 @@ import ts from 'typescript'
 // Execute the real component handlers with inert hooks and a plain JSX tree.
 // No DOM, Electron, model, upload, or connection is created by these tests.
 const directory = dirname(fileURLToPath(import.meta.url))
+const messages = {
+  ...JSON.parse(readFileSync(resolve(directory, '../../../core/i18n/messages/zh-CN/conversation.json'), 'utf8')),
+  ...JSON.parse(readFileSync(resolve(directory, '../../../core/i18n/messages/zh-CN/composer.json'), 'utf8'))
+}
+const t = (key, args) => (messages[key] ?? key).replace(/\{(\w+)\}/g, (match, name) => args?.[name] ?? match)
 const react = {
   forwardRef: render => props => render(props, null),
   lazy: () => () => null,
@@ -30,11 +35,13 @@ function load(file, imports = {}) {
   new vm.Script(`(function(require,exports){${code}\n})`).runInThisContext()(name => {
     if (name === 'react') return react
     if (name === 'react/jsx-runtime') return { jsx, jsxs: jsx }
+    if (name === '@renderer/core/i18n' || name === '../../../core/i18n') return { t, useT: () => t }
     return imports[name] ?? {}
   }, exports)
   return exports
 }
 const composer = load('InputComposer.tsx')
+const queue = load('../next-turn-queue.ts')
 function nodes(value, found = [], seen = new Set()) {
   if (!value || typeof value !== 'object' || seen.has(value)) return found
   seen.add(value)
@@ -85,7 +92,7 @@ function sessionFixture(overrides = {}, upload, delivery = 'current', draftText 
     resources: { skills: [], mcpServers: [], knowledgeBases: [] },
     streaming: true, uploading: false, loading: false, historyReady: true, ready: true,
     pendingInitialStart: false, nextTurnQueue: { pendingCount: 0, ready: true, saving: false, state: { entries: [] } },
-    agentLocked: true, workspaceLocked: true,
+    agentIdentity: {}, agentLocked: true, workspaceLocked: true, thinkingModeForModel: () => undefined,
     attachmentsForMentions: () => [],
     addFiles: async files => { uploads.push(files); await upload?.() },
     addProjectMaterial: async () => [],
@@ -95,12 +102,20 @@ function sessionFixture(overrides = {}, upload, delivery = 'current', draftText 
   }
   const { ConversationComposer } = load('../../composer/Composer.tsx', {
     '@renderer/features/conversation/shared/InputComposer': composer,
+    '../conversation/next-turn-queue': queue,
+    '@renderer/core/app-context': { useApp: () => ({ settings: {} }) },
+    '@renderer/core/platform/platform': { isMacPlatform: () => false },
+    '@renderer/core/engine/image-delegate': { resolveAudioTranscriptionDelegate: () => null },
+    '@renderer/features/conversation/shared/draft-stash': { hasStashableDraftContent: draft => Boolean(draft.text || draft.attachments.length) },
+    '../conversation/shared/SelectionQuoteBar': { composePromptWithQuotes: (_quotes, text) => text },
+    '../conversation/shared/session-request-config': { requestedThinkingMode: mode => mode },
+    './prompt-history': { recordPromptHistory: () => {} },
     '@renderer/features/conversation/shared/context-presentation': { contextPresentation: () => ({ primary: null }), contextPresentationLimit: () => 0 },
     '@renderer/core/engine/source': { getEngineSource: () => 1, isRemoteEngine: () => Boolean(options.remote), subscribeEngineSource: () => () => {} },
     '../materials/material-ui-scope': { currentMaterialTarget: () => null, sameMaterialTarget: () => false, receiveCanvasMaterial: () => () => {}, receiveOpenMaterialLibrary: () => () => {}, useMaterialCatalogue: () => ({ choices: [], loading: false }), NO_PROJECT: '无项目' },
     '@renderer/core/engine/model-selection': { resolveCatalogModel: () => ({ model: undefined }) },
     '@shared/model-kind': { directMediaSlotOf: () => null, isImageModel: () => false, isImageReferenceMime: () => false },
-    '@renderer/core/engine/media-turn-draft': { restoreMediaTurnDelegates: () => ({}), selectedMediaTurnModels: () => ({}), mediaTurnDraftIssue: () => '' },
+    '@renderer/core/engine/media-turn-draft': { restoreMediaTurnDelegates: selected => selected ?? {}, selectedMediaTurnModels: () => ({}), mediaTurnDraftIssue: () => '' },
     '@renderer/core/engine/model-settings-request': { canOfferMediaTurnOverrides: async () => false },
     '../conversation/ReferenceNavigation': { useSessionReferenceNavigation: () => null },
     '../conversation/shared/image-conversation': { useImageConversation: () => null },
@@ -133,7 +148,7 @@ function sessionFixture(overrides = {}, upload, delivery = 'current', draftText 
         setDelivery: value => deliveries.push(value), submit: async text => { followups.push(text); return { outcome: 'queued' } } })
     },
     '../conversation/shared/useResourceMentions': { useResourceMentions: () => {} },
-    '../extensions': { useExtensionMenuItems: () => [] },
+    '../extensions': { useExtensionMenuItems: () => [], useExtensionSlashCommands: () => [] },
     '@renderer/core/toast': { toast: { info: message => notices.push(message) } },
     '../sessions/state': { useSessionDraft: () => draft, getSessionDraft: () => draft, flushSessionDrafts: () => {} }
   })
@@ -141,7 +156,8 @@ function sessionFixture(overrides = {}, upload, delivery = 'current', draftText 
     delivery, active: controller.pending.length === 0, waiting: controller.pending.length > 0, busy: false, pending: null,
     attachmentsSupported: options.attachmentsSupported ?? overrides.attachmentsSupported ?? true,
     setDelivery: value => deliveries.push(value),
-    submit: async (text, attachments) => { followups.push(text); followupAttachments.push(attachments); return { outcome: 'queued' } }
+    clearError: () => {},
+    submit: async (text, attachments) => { followups.push(text); followupAttachments.push(attachments); return { outcome: options.outcome ?? 'queued' } }
   } })
   const tree = nodes(view.type(view.props))
   const sendComponent = tree.find(node => node.type === composer.ComposerSend)
@@ -220,6 +236,29 @@ test('immediate follow-ups forward workspace attachments and consume their cards
   assert.deepEqual(fixture.removed, ['src/a.ts'])
 })
 
+for (const outcome of ['not_active', 'failed']) {
+  test(`immediate follow-up ${outcome} preserves the draft without sending or queuing a new turn`, async context => {
+    const attachment = { path: 'src/a.ts', name: 'a.ts', type: 'text/plain', size: 12, sourceAttachment: true }
+    const send = context.mock.fn(async () => {})
+    const enqueueNextTurn = context.mock.fn(async () => {})
+    const setDraft = context.mock.fn()
+    const consumeDraftResources = context.mock.fn()
+    const fixture = sessionFixture({
+      attachments: [attachment], attachmentsForMentions: () => [attachment],
+      send, enqueueNextTurn, setDraft, consumeDraftResources
+    }, undefined, 'current', '补充要求', { outcome })
+    fixture.submit()
+    await settle()
+    assert.deepEqual(fixture.followups, ['补充要求'])
+    assert.deepEqual(fixture.followupAttachments, [[attachment]])
+    assert.equal(send.mock.callCount(), 0)
+    assert.equal(enqueueNextTurn.mock.callCount(), 0)
+    assert.equal(setDraft.mock.callCount(), 0)
+    assert.equal(consumeDraftResources.mock.callCount(), 0)
+    assert.deepEqual(fixture.removed, [])
+  })
+}
+
 test('attachments are rejected for the immediate channel only when the engine declines them', () => {
   const mentionContext = load('mention-context.ts', {
     '@shared/toolkits': { toolkitName: name => name },
@@ -288,6 +327,31 @@ test('ordinary sending already admitted does not lock immediate text follow-ups'
   empty.stop.props.onClick()
   await settle()
   assert.equal(empty.stops.length, 1)
+})
+
+test('an Agent switch, an explicit image change or turning off a running tool requires a new turn', async () => {
+  const currentRun = { status: 'running', boundAgentId: 'agent-A', requestConfig: { imageGenerationModelRef: 'image-A' } }
+  for (const change of [
+    { activeTask: { id: 'task-a', status: 'running', agentId: '' } },
+    { activeTask: { id: 'task-a', status: 'running', agentId: 'agent-B' } },
+    { mediaDelegates: { image: { kind: 'explicit', connectionId: 'image-B' } } },
+    { mediaDelegates: { image: { kind: 'off' } } }
+  ]) {
+    let queued = 0
+    const overrides = { ...change, currentRun, enqueueNextTurn: async () => { queued++ } }
+    const immediate = sessionFixture(overrides)
+    assert.equal(immediate.send.props.disabled, true)
+    immediate.submit()
+    await settle()
+    assert.deepEqual(immediate.followups, [])
+    assert.match(immediate.notices[0], /下一轮/)
+    const next = sessionFixture(overrides, undefined, 'next')
+    assert.equal(next.send.props.disabled, false)
+    next.submit()
+    await settle()
+    assert.equal(queued, 1)
+    assert.deepEqual(next.followups, [])
+  }
 })
 
 test('approval waiting cannot dispatch to the current run but can enqueue', async () => {

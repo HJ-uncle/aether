@@ -16,14 +16,14 @@ import { createToolRegistry } from '../../registry-factory.js'
 import { executeSubagent } from '../subagent-tool.js'
 import { buildOfficeExecutionPrompt } from '../../../core/office-prompt.js'
 
-const model = vi.hoisted(() => ({ requests: [] as LLMAdapterOptions[],
+const model = vi.hoisted(() => ({ requests: [] as Array<{ messages: Message[]; options: LLMAdapterOptions }>,
   sessions: new Map<string, Message[]>(), prior: null as SubagentRunHeader | null }))
 vi.mock('../../../core/llm-adapter/resolve-model.js', () => ({
   resolveModelConfig: async () => ({ model: 'scripted-office', provider: 'fixture', capabilities: { contextWindow: 100_000 } }),
   createAdapterFromResolved: () => ({ model: 'scripted-office', provider: 'fixture', countTokens: () => 0,
     complete: () => { throw new Error('Unexpected completion request') },
-    async *stream(_messages: Message[], options: LLMAdapterOptions) {
-      model.requests.push(options)
+    async *stream(messages: Message[], options: LLMAdapterOptions) {
+      model.requests.push({ messages: structuredClone(messages), options })
       yield { done: true, content: '已核对本次办公规则与工具范围，未修改文件。', finishReason: 'stop' }
     },
   }),
@@ -83,8 +83,16 @@ async function parentContext() {
   return { prepared, parent }
 }
 
+function deliveredTurnContext(req: { messages: Message[]; options: LLMAdapterOptions }): string {
+  const userText = req.messages
+    .filter(m => m.role === 'user')
+    .map(m => (typeof m.content === 'string' ? m.content : JSON.stringify(m.content)))
+    .join('\n')
+  return [userText, req.options.requestContext ?? ''].filter(Boolean).join('\n')
+}
+
 describe('Office workflow in actual subagent model requests', () => {
-  it.each(['inherited', 'selected'])('%s executor receives the shared Office workflow and admitted skill exactly once', async mode => {
+  it.each(['inherited', 'selected'])('%s executor receives the shared Office workflow in turn context once without mutating static systemPrompt', async mode => {
     const { prepared, parent } = await parentContext()
     const agent = { id: 'selected-office', name: 'Selected Office', skills: [], mcpServers: [], knowledgeBases: [],
       allowedTools: ['read_file', 'write_file', 'get_skill', 'office_document', 'office_inspect'] }
@@ -92,41 +100,46 @@ describe('Office workflow in actual subagent model requests', () => {
       mode === 'selected' ? { agent, userDelegated: true } : {})
     expect(result.success, result.output).toBe(true)
     expect(model.requests).toHaveLength(1)
-    const prompt = model.requests[0].systemPrompt!
-    const office = buildOfficeExecutionPrompt('general', prepared.registry, prepared.externalSkills)
-    expect(prompt.split(office)).toHaveLength(2)
+    const prompt = model.requests[0].options.systemPrompt!
+    const turnCtx = deliveredTurnContext(model.requests[0])
+    const office = buildOfficeExecutionPrompt('general', prepared.registry, prepared.externalSkills).trim()
+    expect(prompt).not.toContain('## Office delivery')
+    expect(turnCtx.split(office)).toHaveLength(2)
     expect(prompt.split('# Available Skills Index')).toHaveLength(2)
-    expect(prompt).toContain('Read aether-office with get_skill first')
-    expect(prompt).toContain('已有共享草稿就直接复用')
-    expect(prompt).toContain('同版本可信校验回执就复用')
-    expect(prompt).not.toContain('deliver_files成功后')
-    expect(model.requests[0].tools?.some(tool => tool.name === 'get_skill')).toBe(true)
+    expect(turnCtx).toContain('Read aether-office with get_skill first')
+    expect(turnCtx).toContain('已有共享草稿就直接复用')
+    expect(turnCtx).toContain('同版本可信校验回执就复用')
+    expect(turnCtx).not.toContain('deliver_files成功后')
+    expect(model.requests[0].options.tools?.some(tool => tool.name === 'get_skill')).toBe(true)
   })
 
   it('does not add an Office workflow to an ordinary executor', async () => {
     const { parent } = await parentContext()
     expect((await executeSubagent({ task: '核对项目结构', builtinRole: 'executor' }, parent)).success).toBe(true)
     const { estimateTokens } = await import('../../../core/utils/tokens.js')
-    const prompt = model.requests[0].systemPrompt!
+    const prompt = model.requests[0].options.systemPrompt!
     const delegation = prompt.split('你的职责是')[0]
     for (const rule of ['relativePathRoot', '授权边界', 'subagent_request_input', 'report_artifacts', '证据和文件定位']) {
       expect(delegation).toContain(rule)
     }
     expect(estimateTokens(delegation)).toBeLessThan(600)
-    expect(model.requests[0].systemPrompt).not.toMatch(/## Office (reading|delivery)/)
+    expect(prompt).not.toMatch(/## Office (reading|delivery)/)
+    expect(deliveredTurnContext(model.requests[0])).not.toMatch(/## Office (reading|delivery)/)
   })
 
   it('readonly research receives only Office reading guidance and no native creation skill', async () => {
     const { parent } = await parentContext()
     expect((await executeSubagent({ task: '只读审查已有材料.pdf，不写文件', builtinRole: 'research' }, parent)).success).toBe(true)
-    const prompt = model.requests[0].systemPrompt!
-    expect(prompt).toContain('## Office reading')
-    expect(prompt).not.toContain('## Office delivery')
+    const prompt = model.requests[0].options.systemPrompt!
+    const turnCtx = deliveredTurnContext(model.requests[0])
+    expect(prompt).not.toContain('## Office reading')
+    expect(turnCtx).toContain('## Office reading')
+    expect(turnCtx).not.toContain('## Office delivery')
     expect(prompt).not.toContain('**aether-office**')
-    expect(prompt).not.toContain('Read aether-office')
+    expect(turnCtx).not.toContain('Read aether-office')
   })
 
-  it('resumed executors retain their frozen role but receive the current shared Office workflow once', async () => {
+  it('resumed executors retain their frozen role and static systemPrompt while receiving the current shared Office workflow once in turn context', async () => {
     const { prepared, parent } = await parentContext()
     model.prior = { schemaVersion: 1, runId: 'prior-office', childSessionId: 'office-fixture-child', tenantId: 'fixture',
       parentSessionId: 'parent', rootSessionId: 'parent', parentConversationId: 'old-turn', parentMessageId: 'old-message', parentToolCallId: 'old-call',
@@ -135,10 +148,12 @@ describe('Office workflow in actual subagent model requests', () => {
       continuation: { builtinRole: 'executor', builtinRoleVersion: 1, readOnly: false, systemPrompt: 'FROZEN_CUSTOM_ROLE',
         toolNames: prepared.registry.list().map(tool => tool.name), workspacePaths: [path.join(fixture, 'project')], projectRoot: path.join(fixture, 'project'), cwd: path.join(fixture, 'project') } }
     expect((await executeSubagent({ resumeRunId: 'prior-office', task: '复用共享草稿继续办公工作；仅核对当前规则' }, parent)).success).toBe(true)
-    const prompt = model.requests[0].systemPrompt!
+    const prompt = model.requests[0].options.systemPrompt!
+    const turnCtx = deliveredTurnContext(model.requests[0])
     expect(prompt).toContain('FROZEN_CUSTOM_ROLE')
-    expect(prompt.split(buildOfficeExecutionPrompt('general', prepared.registry, prepared.externalSkills))).toHaveLength(2)
+    expect(prompt).not.toContain('## Office delivery')
+    expect(turnCtx.split(buildOfficeExecutionPrompt('general', prepared.registry, prepared.externalSkills).trim())).toHaveLength(2)
     expect(prompt.split('# Available Skills Index')).toHaveLength(2)
-    expect(prompt).toContain('Read aether-office with get_skill first')
+    expect(turnCtx).toContain('Read aether-office with get_skill first')
   })
 })

@@ -4,7 +4,7 @@ import path from 'node:path'
 import Fastify from 'fastify'
 import { PluginService } from '../service.js'
 import { createPluginManagementTools } from '../management-tools.js'
-import { PluginCapabilityBundleCoordinator } from '../capability-bundle.js'
+import { PluginCapabilityBundleCoordinator, resolvePluginManagedMcpHeaders, setActivePluginBundleCoordinator } from '../capability-bundle.js'
 import { pluginWorkerPool } from '../worker-pool.js'
 import { runPlugin } from '../runtime.js'
 import { getPluginTemplate } from '../templates.js'
@@ -216,6 +216,16 @@ describe('P3 Plugin Upgrade Verification (WP-31 ~ WP-34)', () => {
       const resolved = bundles.resolveConnectorHeaders('default', 'linear-bundle', 'linear-mcp', afterSecret?.headers)
       expect(resolved.missingKeys).toEqual([])
       expect(resolved.headers.Authorization).toBe('Bearer lin_secret_xyz')
+
+      // Production outbound helper must fail without an active coordinator, and resolve plaintext when registered
+      setActivePluginBundleCoordinator(null)
+      expect(() => resolvePluginManagedMcpHeaders('default', afterSecret!)).toThrow(/凭据服务未就绪/)
+      setActivePluginBundleCoordinator(bundles)
+      try {
+        expect(resolvePluginManagedMcpHeaders('default', afterSecret!)?.Authorization).toBe('Bearer lin_secret_xyz')
+      } finally {
+        setActivePluginBundleCoordinator(null)
+      }
 
       // Disabling plugin automatically removes both projected skill and managed connector
       await service.setEnabled('default', 'linear-bundle', false)

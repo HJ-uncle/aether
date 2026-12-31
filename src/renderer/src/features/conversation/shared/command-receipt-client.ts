@@ -1,4 +1,5 @@
 import type { CommandJobSnapshot } from '@shared/command-job'
+import { t } from '@renderer/core/i18n'
 import { request } from '@renderer/core/engine/client'
 import { normalizeCommandJob, sameCommandOwner } from '@renderer/core/engine/command-job-state'
 import { assertEngineSource, getExpectedEngine } from '@renderer/core/engine/source'
@@ -21,16 +22,16 @@ export async function readCommandReceiptPage(job: CommandJobSnapshot, cursor: nu
   const response = await request<unknown>({ method: 'GET', path: `/command-jobs/${encodeURIComponent(job.jobId)}/output`,
     query: { sessionId: job.sessionId, cursor, cursorOffset, maxBytes: 32768 }, expectedEngine: getExpectedEngine() })
   assertEngineSource(source)
-  if (!response.ok) throw Object.assign(new Error(response.message || '命令输出读取失败'), { code: response.code })
-  if (!response.data || typeof response.data !== 'object') throw new Error('命令输出响应无效')
+  if (!response.ok) throw Object.assign(new Error(response.message || t('conversation.s1.commandReceiptClient.readFailed')), { code: response.code })
+  if (!response.data || typeof response.data !== 'object') throw new Error(t('conversation.s1.commandReceiptClient.invalidResponse'))
   const page = response.data as Record<string, unknown>, nextJob = normalizeCommandJob(page.job)
-  if (!nextJob || !sameCommandOwner(job, nextJob)) throw new Error('命令输出归属不一致')
+  if (!nextJob || !sameCommandOwner(job, nextJob)) throw new Error(t('conversation.s1.commandReceiptClient.ownerMismatch'))
   const receipt = { ...page, type: 'command_result', version: 1, jobId: nextJob.jobId,
     status: nextJob.status, exitCode: nextJob.exitCode, signal: nextJob.signal, error: nextJob.error }
   if (!isCommandReceipt(receipt) || receipt.nextCursor < cursor ||
     receipt.entries.some(entry => entry.seq <= cursor) ||
     receipt.nextCursor === cursor && (receipt.nextOffset ?? 0) < cursorOffset && !receipt.truncated ||
     receipt.entries.reduce((bytes, entry) => bytes + new TextEncoder().encode(entry.text).byteLength, 0) > 32768 ||
-    receipt.hasMore && receipt.nextCursor === cursor && (receipt.nextOffset ?? 0) === cursorOffset) throw new Error('命令输出分页响应无效')
+    receipt.hasMore && receipt.nextCursor === cursor && (receipt.nextOffset ?? 0) === cursorOffset) throw new Error(t('conversation.s1.commandReceiptClient.invalidPageResponse'))
   return receipt
 }

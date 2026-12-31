@@ -11,7 +11,7 @@ export const BROWSER_IPC = { invoke: 'browser:invoke', event: 'browser:event', c
 
 export interface BrowserConnectInput {
   sessionId: string
-  presentationMode?: 'code' | 'work'
+  presentationMode?: 'work'
   expectedEngine: Pick<EngineSnapshot, 'mode' | 'baseUrl' | 'instanceId' | 'accountId'>
 }
 
@@ -61,6 +61,7 @@ export interface BrowserApi {
   action(input: BrowserAction): Promise<BrowserTabState>
   activateSurface(owner: BrowserSurfaceOwner): Promise<void>
   setBounds(input: BrowserBoundsInput): Promise<void>
+  confirmPaintLease(tabId: string, requestId: string): Promise<void>
   close(tabId: string): Promise<void>
   share(tabId: string, expectedContext: BrowserContext): Promise<BrowserTabState>
   getSettings(): Promise<BrowserSettings>
@@ -74,7 +75,16 @@ export interface BrowserApi {
   chromeSyncStatus(): Promise<ChromeCookieSyncStatus>
   chromeSyncRegisterHost(): Promise<ChromeCookieSyncStatus>
   chromeSyncOpenExtensionFolder(): Promise<void>
-  chromeSyncOpenSetup(): Promise<{ openedChrome: boolean; openedFolder: boolean; extensionDir: string }>
+  chromeSyncOpenSetup(options?: {
+    openFolder?: boolean
+    copyUrl?: boolean
+    browser?: 'chrome' | 'msedge'
+  }): Promise<{
+    openedChrome: boolean
+    openedFolder: boolean
+    extensionDir: string
+    extensionsUrl: string
+  }>
   chromeSyncCookies(request?: ChromeCookieSyncRequest): Promise<ChromeCookieSyncResult>
   read(tabId: string, kind: BrowserReadKind): Promise<BrowserToolResult>
   pickElement(tabId: string): Promise<BrowserPickedElement | null>

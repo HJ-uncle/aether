@@ -1,3 +1,63 @@
+.turn-usage__meter {
+  position: relative;
+  align-self: center;
+  width: clamp(32px, 6vw, 78px);
+  height: 6px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--usage-meter-output);
+  transition: opacity 220ms ease;
+}
+
+.turn-usage__input,
+.turn-usage__hit {
+  display: block;
+  height: 100%;
+  background: var(--usage-meter-input);
+  transition: width 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.turn-usage__hit {
+  background: var(--usage-cache);
+}
+
+/* 部分上报态：虚线外框 + 轻柔透明 + 极轻扫光，区分尚未齐备的动态占比 */
+.turn-usage__meter--partial {
+  opacity: 0.72;
+  outline: 1px dashed color-mix(in srgb, var(--fg-muted) 45%, transparent);
+  outline-offset: 1px;
+}
+
+.turn-usage__meter--partial::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--bg-surface) 55%, transparent) 50%,
+    transparent 100%
+  );
+  transform: translateX(-110%);
+  animation: turn-usage-sheen 2.2s ease-in-out infinite;
+  pointer-events: none;
+}
+
+@keyframes turn-usage-sheen {
+  0% { transform: translateX(-110%); }
+  65%, 100% { transform: translateX(110%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .turn-usage__input,
+  .turn-usage__hit {
+    transition: none;
+  }
+  .turn-usage__meter--partial::after {
+    animation: none;
+  }
+}
+
 .popover__panel:has(> .usage-popover__head) {
   padding: 12px;
   border-color: var(--border);

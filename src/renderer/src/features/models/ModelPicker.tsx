@@ -15,14 +15,16 @@ import {
   modelKindOf
 } from '@shared/model-kind'
 import { getModelState, useModels } from '@renderer/core/engine/model-store'
-import { getEngineSource, subscribeEngineSource } from '@renderer/core/engine/source'
+import { getEngineSource, isEngineReady, subscribeEngineReadiness, subscribeEngineSource } from '@renderer/core/engine/source'
+import { useI18n } from '@renderer/core/i18n'
 import { compactProviderName, displayName, ModelDetails, providerName } from './ModelOptionDetails'
 import { Select, type SelectAction, type SelectOption } from '@renderer/ui/Select'
 import { ModelFormDialog } from './ModelFormDialog'
 import './model-picker.css'
 import { isSelectableModel, selectionValue } from '@renderer/core/engine/model-selection'
-import { canOfferDirectMedia } from '@renderer/core/engine/model-settings-request'
-import { modelPickerHint, modelPickerPresentation, modelPickerTrigger } from './model-picker-state'
+import { DIRECT_MEDIA_CAPABILITY } from '@shared/direct-media-contract'
+import { getMediaCapabilities, probeMediaCapabilities, subscribeMediaCapabilities } from '@renderer/core/engine/model-settings-request'
+import { chatImagePickerHint, modelPickerHint, modelPickerPresentation, modelPickerTrigger, type ImagePickerContext } from './model-picker-state'
 
 export interface ModelPickerProps {
   /** Empty selects the mode controller's default; unavailable historical IDs remain visibly unavailable. */
@@ -40,6 +42,7 @@ export interface ModelPickerProps {
   /** Only a model confirmed by the request controller belongs here, never models[0]. */
   defaultModelId?: string
   continuing?: boolean
+  imageContext?: ImagePickerContext
   thinkingPanel?: JSX.Element | null
 }
 
@@ -49,27 +52,26 @@ export function ModelPicker({
   disabledReason,
   onChange,
   onManage,
-  ariaLabel = '选择模型',
+  ariaLabel,
   active = true,
   scopeKey = '',
   defaultModelId,
   thinkingPanel,
+  imageContext,
   continuing = false
 }: ModelPickerProps): JSX.Element {
+  const { locale, t } = useI18n()
+  const resolvedAriaLabel = ariaLabel ?? t('models.picker.ariaLabel')
   const { models, loading, error, loaded, refresh } = useModels()
   const source = useSyncExternalStore(subscribeEngineSource, getEngineSource)
   const [adding, setAdding] = useState(false)
-  const [directMediaProbe, setDirectMediaProbe] = useState<{ source: number; available: boolean }>()
-  const directMediaAvailable = directMediaProbe?.source === source ? directMediaProbe.available : undefined
+  const ready = useSyncExternalStore(subscribeEngineReadiness, isEngineReady)
+  const features = useSyncExternalStore(subscribeMediaCapabilities, getMediaCapabilities)
+  const directMediaAvailable = features?.has(DIRECT_MEDIA_CAPABILITY)
   useEffect(() => {
-    let cancelled = false
-    void canOfferDirectMedia(source).then(available => {
-      if (!cancelled) setDirectMediaProbe({ source, available })
-    }, () => {
-      // Engine handoff invalidates an optional probe; the next source starts a fresh one.
-    })
-    return () => { cancelled = true }
-  }, [source])
+    // A handoff invalidates an optional probe. The next source gets a fresh one.
+    if (ready && active) void probeMediaCapabilities(source).catch(() => undefined)
+  }, [source, active, ready])
   const scope = `${source}:${active}:${scopeKey}`
   const [scopeGeneration, setScopeGeneration] = useState(0)
   const liveScope = useRef(scopeGeneration)
@@ -97,24 +99,27 @@ export function ModelPicker({
       : modelKindOf(model) === 'chat' || modelKindOf(model) === 'image' ||
         directMediaAvailable === true && model.isEnabled !== false && directMediaSlotOf(model) !== null))
     const groups = groupModelsByKind(selectable)
-    const primaryOptions: SelectOption[] = groups.flatMap(group => group.models.map(model => {
-      const optionValue = selectionValue(model, models)
-      const optionLabel = displayName(model, model.modelId)
-      const provider = providerName(model)
-      const directSlot = directMediaSlotOf(model)
-      const direct = directMediaAvailable === true && directSlot !== null
-      const directDescription = directSlot === 'video' ? '文生视频' : directSlot === 'audioTts' ? '文本配音' : directSlot === 'audioMusic' ? '文生音乐' : ''
-      return {
-        group: direct ? `${group.label} · 直接生成` : group.label,
-        groupHint: direct ? '主模型，直接发送当前输入' : undefined,
-        value: optionValue,
-        label: optionLabel,
-        description: direct ? `${directDescription} · ${compactProviderName(model)}` : compactProviderName(model),
-        accessibleLabel: `${group.label} ${optionLabel} ${directDescription} ${provider}`,
-        detail: <ModelDetails model={model} direct={direct} />,
-        detailLabel: `${optionLabel}详情`
-      }
-    }))
+    const primaryOptions: SelectOption[] = groups.flatMap(group => {
+      const groupLabel = t(`models.kind.${group.kind}`)
+      return group.models.map(model => {
+        const optionValue = selectionValue(model, models)
+        const optionLabel = displayName(model, model.modelId)
+        const provider = providerName(model)
+        const directSlot = directMediaSlotOf(model)
+        const direct = directMediaAvailable === true && directSlot !== null
+        const directDescription = directSlot === 'video' ? t('models.picker.direct.video') : directSlot === 'audioTts' ? t('models.picker.direct.audioTts') : directSlot === 'audioMusic' ? t('models.picker.direct.audioMusic') : ''
+        return {
+          group: direct ? t('models.picker.direct.group', { label: groupLabel }) : groupLabel,
+          groupHint: direct ? t('models.picker.direct.groupHint') : undefined,
+          value: optionValue,
+          label: optionLabel,
+          description: direct ? `${directDescription} · ${compactProviderName(model)}` : compactProviderName(model),
+          accessibleLabel: `${groupLabel} ${optionLabel} ${directDescription} ${provider}`,
+          detail: <ModelDetails model={model} direct={direct} />,
+          detailLabel: t('models.picker.detailAria', { label: optionLabel })
+        }
+      })
+    })
 
     const unavailableCount = models.filter(model => !isSelectableModel(model)).length
     return {
@@ -123,20 +128,23 @@ export function ModelPicker({
       needsRepairCount: unavailableCount,
       directMediaCandidateCount: models.filter(model => isSelectableModel(model) && directMediaSlotOf(model) !== null).length
     }
-  }, [models, directMediaAvailable, continuing])
+    // locale keeps translated option groups/descriptions in sync after language switches.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [models, directMediaAvailable, continuing, locale])
 
   const handleOpen = useCallback(
     (open: boolean): void => {
-      if (open && !loaded && !loading) void refresh()
+      if (open && (!loaded || error) && !loading) void refresh()
+      if (open && !getMediaCapabilities()) void probeMediaCapabilities(source).catch(() => undefined)
     },
-    [loaded, loading, refresh]
+    [loaded, loading, error, refresh, source]
   )
   const actions: SelectAction[] = [
     ...(error
       ? [
           {
             id: 'reload',
-            label: '重新加载模型',
+            label: t('models.picker.action.reload'),
             icon: 'restart' as const,
             onSelect: () => {
               void refresh()
@@ -144,11 +152,14 @@ export function ModelPicker({
           }
         ]
       : []),
-    { id: 'add', label: '添加模型…', icon: 'plus', onSelect: () => setAdding(true) },
-    { id: 'manage', label: '管理模型…', icon: 'settings', onSelect: onManage }
+    { id: 'add', label: t('models.picker.action.add'), icon: 'plus', onSelect: () => setAdding(true) },
+    { id: 'manage', label: t('models.picker.action.manage'), icon: 'settings', onSelect: onManage }
   ]
   const trigger = modelPickerTrigger(isImageMainModel || isDirectMediaMainModel ? displayedModel : undefined)
   const hint = modelPickerHint({ loading, loaded, error, missingSelection, modelCount: selectableCount, needsCredential, needsSelection, needsRepairCount, directMediaAvailable, directMediaCandidateCount })
+  const imageHint = useMemo(() => !continuing && !error && !missingSelection && imageContext
+    ? chatImagePickerHint(imageContext, { models, loaded }, displayedModel, features) : undefined,
+    [continuing, error, missingSelection, imageContext, models, loaded, displayedModel, features, locale])
 
   return (
     <>
@@ -159,13 +170,13 @@ export function ModelPicker({
         presentation="picker"
         value={selectedValue}
         options={options}
-        triggerLabel={error && !displayedModel ? '模型列表未就绪' : label}
+        triggerLabel={error && !displayedModel ? t('models.picker.triggerNotReady') : label}
         triggerIcon={trigger.icon}
         compactTriggerLabel={trigger.compactLabel}
-        title={disabled && disabledReason ? disabledReason : error && !displayedModel ? '暂时无法读取模型列表' : selectedDescription}
+        title={disabled && disabledReason ? disabledReason : error && !displayedModel ? t('models.picker.titleLoadFailed') : selectedDescription}
         hoverPanel={thinkingPanel && displayedModel && modelKindOf(displayedModel) === 'chat'
-          ? { label: '思考档位', content: thinkingPanel, width: 276 } : undefined}
-        ariaLabel={ariaLabel}
+          ? { label: t('models.picker.thinkingPanelLabel'), content: thinkingPanel, width: 276 } : undefined}
+        ariaLabel={resolvedAriaLabel}
         placement="up"
         align="end"
         width={320}
@@ -173,7 +184,7 @@ export function ModelPicker({
         onChange={onChange}
         onOpenChange={handleOpen}
         actions={actions}
-        hint={hint}
+        hint={[hint, imageHint].filter(Boolean).join(' ')}
       />
       {adding && active ? (
         <ModelFormDialog

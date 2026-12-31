@@ -1,4 +1,4 @@
-import type { ConversationDisplayOptions, ConversationDisplayTurn, ConversationDisplayTurnOrigin, Message } from '../../core/agent-context/types.js'
+import type { ConversationAutomationTrigger, ConversationDisplayOptions, ConversationDisplayTurn, ConversationDisplayTurnOrigin, Message } from '../../core/agent-context/types.js'
 
 export class DisplayHistoryAnchorNotFoundError extends Error {
   constructor() { super('请求的对话已删除，请刷新会话导航') }
@@ -120,6 +120,38 @@ export function displayTurnOrigin(message: Message): ConversationDisplayTurnOrig
   }
 }
 
+function parseAutomationTrigger(metadata: unknown): ConversationAutomationTrigger | undefined {
+  if (!record(metadata) || !record(metadata.automationTrigger)) return undefined
+  const raw = metadata.automationTrigger
+  const kind = raw.kind === 'scheduled' || raw.kind === 'manual' ? raw.kind : null
+  const jobId = typeof raw.jobId === 'string' && raw.jobId.trim() ? raw.jobId.trim() : null
+  const runId = typeof raw.runId === 'string' && raw.runId.trim() ? raw.runId.trim() : null
+  if (!kind || !jobId || !runId) return undefined
+  const jobName = typeof raw.jobName === 'string' && raw.jobName.trim() ? raw.jobName.trim() : undefined
+  return { kind, jobId, runId, ...(jobName ? { jobName } : {}) }
+}
+
+function stripAutomationPreviewWrappers(text: string): string {
+  const withoutComments = text.replace(/<!--aether-[a-z0-9_:-]+-->[\s\S]*?<!--\/aether-[a-z0-9_:-]+-->/gi, '').trim()
+  if (withoutComments.startsWith('<heartbeat>') && withoutComments.endsWith('</heartbeat>')) {
+    const match = /<instructions>([\s\S]*?)<\/instructions>/.exec(withoutComments)
+    if (match) return match[1].trim()
+  }
+  const lines = withoutComments.split('\n')
+  if (
+    lines.length >= 5 &&
+    lines[0].startsWith('Automation: ') &&
+    lines[1].startsWith('Automation ID: ') &&
+    lines[2].startsWith('Automation memory: ') &&
+    lines[3].startsWith('Last run: ') &&
+    lines[4].trim() === ''
+  ) {
+    const body = lines.slice(5).join('\n').trim()
+    if (body) return body
+  }
+  return withoutComments
+}
+
 export function displayTurn(message: Message): ConversationDisplayTurn {
   if (!message.id) throw new Error('Display history user message has no identity')
   // Attachment/provider bodies can be megabytes; navigation only needs bounded display text.
@@ -132,14 +164,67 @@ export function displayTurn(message: Message): ConversationDisplayTurn {
       content = []
     }
   }
-  const text = typeof content === 'string' ? content.slice(0, 1024) : Array.isArray(content) ? content
+  const rawText = typeof content === 'string' ? content.slice(0, 2048) : Array.isArray(content) ? content
     .filter((part: unknown): part is { text: string } => Boolean(part && typeof part === 'object' && 'type' in part
       && (part.type === 'text' || part.type === 'input_text') && 'text' in part && typeof part.text === 'string'))
-    .slice(0, 4).map(part => part.text.slice(0, 256)).join(' ') : ''
+    .slice(0, 4).map(part => part.text.slice(0, 512)).join(' ') : ''
+  const text = stripAutomationPreviewWrappers(rawText)
   const preview = text.replace(/data:[^\s]*;base64,[^\s]*/g, '[附件]').replace(/\s+/g, ' ').trim().slice(0, 160) || '附件消息'
   const conversationId = (message as Message & { conversationId?: string }).conversationId
   const origin = displayTurnOrigin(message)
+  const automationTrigger = parseAutomationTrigger(message.metadata)
   return { userMessageId: message.id, preview, origin,
+    ...(automationTrigger ? { automationTrigger } : {}),
     ...(conversationId ? { conversationId } : {}),
     ...(typeof message.createdAt === 'number' && Number.isFinite(message.createdAt) ? { createdAt: message.createdAt } : {}) }
 }
+
+export const ORPHAN_DISPLAY_TURN_PREFIX = 'display-orphan:'
+export const ORPHAN_DISPLAY_TURN_NOTICE = '（本轮用户提问已被上下文压缩归档）'
+
+/**
+ * Synthesize a display-only turn anchor when visible assistant/tool rows remain
+ * without a preceding user message (for example after mid-turn compaction).
+ * Never persisted to storage; keeps /conversation/display non-empty and compliant
+ * with the client turn-indexing protocol.
+ */
+export function buildOrphanDisplayTurn(
+  firstMessage: Message & { conversationId?: string },
+  previewMessage: Message = firstMessage,
+  existingUserIds?: ReadonlyMap<string, string>,
+): { turn: ConversationDisplayTurn; message: Message & { conversationId?: string } } {
+  if (!firstMessage.id) throw new Error('Display history orphan message has no identity')
+  let id = `${ORPHAN_DISPLAY_TURN_PREFIX}${firstMessage.id}`
+  if (existingUserIds?.has(id)) {
+    let suffix = 2
+    while (existingUserIds.has(`${id}:${suffix}`)) suffix += 1
+    id = `${id}:${suffix}`
+  }
+  const conversationId = firstMessage.conversationId
+    ?? (typeof firstMessage.metadata?.turnId === 'string' && firstMessage.metadata.turnId ? firstMessage.metadata.turnId : undefined)
+  const createdAt = typeof firstMessage.createdAt === 'number' && Number.isFinite(firstMessage.createdAt)
+    ? firstMessage.createdAt
+    : undefined
+  const previewSource = displayTurn({ ...previewMessage, id, role: 'user' }).preview
+  const preview = previewSource && previewSource !== '附件消息' ? previewSource : '已压缩的历史对话'
+  const turn: ConversationDisplayTurn = {
+    userMessageId: id,
+    preview,
+    origin: 'system',
+    ...(conversationId ? { conversationId } : {}),
+    ...(createdAt !== undefined ? { createdAt } : {}),
+  }
+  const message: Message & { conversationId?: string } = {
+    id,
+    role: 'user',
+    content: ORPHAN_DISPLAY_TURN_NOTICE,
+    ...(conversationId ? { conversationId } : {}),
+    ...(createdAt !== undefined ? { createdAt } : {}),
+    metadata: {
+      syntheticDisplayTurn: true,
+      ...(conversationId ? { turnId: conversationId } : {}),
+    },
+  }
+  return { turn, message }
+}
+

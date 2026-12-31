@@ -21,6 +21,8 @@
 /* The graph is in the same coordinate space as its cards, including while dragging. */
 .session-canvas__links { position: absolute; top: 0; left: 0; overflow: visible; pointer-events: none; }
 .session-canvas__links > path { stroke: var(--fg-muted); stroke-opacity: 0.65; stroke-width: 1.5px; fill: none; }
+.session-canvas__links > path[data-related="true"] { stroke: var(--accent); stroke-opacity: 1; stroke-width: 2px; }
+.session-canvas__links > path[data-related="false"] { opacity: .32; }
 .session-canvas__links marker path { fill: var(--fg-muted); fill-opacity: 0.72; }
 .session-canvas__caption > small { flex: none; font-size: 10px; color: var(--fg-muted); }
 .session-canvas__more { opacity: 0; transition: opacity 150ms ease; }
@@ -459,6 +461,13 @@
 .session-canvas__prompt-data dt { color: var(--fg-muted); }
 .session-canvas__prompt-data dd { min-width: 0; margin: 0; overflow-wrap: anywhere; color: var(--fg); }
 .session-canvas__prompt-data ol { margin: 0; padding-inline-start: 18px; }
+.session-canvas__prompt-data ol.session-canvas__references { display: grid; gap: 4px; padding: 0; list-style: none; }
+.session-canvas__references li { display: flex; align-items: center; min-width: 0; gap: 2px; }
+.session-canvas__references button { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 3px; border: none; border-radius: 5px; background: transparent; min-width: 28px; min-height: 28px; }
+.session-canvas__references button:first-child { flex: 1; min-width: 0; justify-content: flex-start; }
+.session-canvas__references button:hover { background: var(--bg-hover); color: var(--accent); }
+.session-canvas__references img { flex: none; width: 32px; height: 32px; object-fit: contain; border-radius: 4px; }
+.session-canvas__references span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .session-canvas__prompt-body > .session-canvas__prompt-data:first-child { border-top: 0; padding-top: 2px; }
 .session-canvas__prompt:has(.session-canvas__prompt-body--image) { container-type: inline-size; }
 .session-canvas__prompt-body--image { scrollbar-width: none; }

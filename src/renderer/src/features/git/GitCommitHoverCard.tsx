@@ -15,6 +15,7 @@ import { Icon } from '@renderer/ui/icons'
 import { writeClipboardText } from '@renderer/core/clipboard'
 import { toast } from '@renderer/core/toast'
 import { useMotionPresence, useMotionValue } from '@renderer/ui/MotionPresence'
+import { formatDateTime, t, useT } from '@renderer/core/i18n'
 
 /** 卡片只用到提交这几个字段：提交历史（GitLogEntry）与文件时间线条目都能直接喂进来 */
 export interface CommitHoverData {
@@ -40,16 +41,16 @@ export interface GitCommitHoverCardProps {
 }
 
 function relativeTime(iso: string): string {
-  const t = new Date(iso).getTime()
-  if (Number.isNaN(t)) return iso
-  const diff = Date.now() - t
+  const ts = new Date(iso).getTime()
+  if (Number.isNaN(ts)) return iso
+  const diff = Date.now() - ts
   const min = 60_000
   const hour = 60 * min
   const day = 24 * hour
-  if (diff < min) return '刚刚'
-  if (diff < hour) return `${Math.floor(diff / min)} 分钟前`
-  if (diff < day) return `${Math.floor(diff / hour)} 小时前`
-  if (diff < 30 * day) return `${Math.floor(diff / day)} 天前`
+  if (diff < min) return t('git.time.justNow')
+  if (diff < hour) return t('git.time.minutesAgo', { count: Math.floor(diff / min) })
+  if (diff < day) return t('git.time.hoursAgo', { count: Math.floor(diff / hour) })
+  if (diff < 30 * day) return t('git.time.daysAgo', { count: Math.floor(diff / day) })
   const d = new Date(iso)
   const pad = (n: number): string => String(n).padStart(2, '0')
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
@@ -58,8 +59,14 @@ function relativeTime(iso: string): string {
 function fullDate(iso: string): string {
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return iso
-  const pad = (n: number): string => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+  return formatDateTime(d, {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false
+  })
 }
 
 /** refs 装饰徽章 class（颜色用 class 表达，hex 归 CSS 管） */
@@ -85,6 +92,7 @@ export function GitCommitHoverCard({
   onKeep,
   onLeave
 }: GitCommitHoverCardProps): JSX.Element | null {
+  const t = useT()
   const cardRef = useRef<HTMLDivElement>(null)
   const motion = useMotionPresence(visible && Boolean(currentCommit))
   // A host can clear the hover payload immediately; retain one receipt while exiting.
@@ -125,13 +133,13 @@ export function GitCommitHoverCard({
   if (!motion.present || !commit) return null
 
   const copyHash = (): void => {
-    void writeClipboardText(commit.hash).catch(() => toast.error('复制失败，请重试'))
+    void writeClipboardText(commit.hash).catch(() => toast.error(t('git.common.copyFailed')))
   }
 
   /** 复制完整提交说明（subject + body） */
   const copyMessage = (): void => {
     const text = commit.body ? `${commit.subject}\n${commit.body}` : commit.subject
-    void writeClipboardText(text).catch(() => toast.error('复制失败，请重试'))
+    void writeClipboardText(text).catch(() => toast.error(t('git.common.copyFailed')))
   }
 
   return createPortal(
@@ -145,7 +153,7 @@ export function GitCommitHoverCard({
           <button
             type="button"
             className="git-hovercard__copy"
-            title="复制提交信息"
+            title={t('git.hover.copyCommitMessage')}
             onClick={(e) => {
               e.stopPropagation()
               copyMessage()
@@ -166,7 +174,7 @@ export function GitCommitHoverCard({
           <button
             type="button"
             className="git-hovercard__meta-item git-hovercard__hash"
-            title="点击复制完整哈希"
+            title={t('git.hover.copyFullHash')}
             onClick={(e) => {
               e.stopPropagation()
               copyHash()

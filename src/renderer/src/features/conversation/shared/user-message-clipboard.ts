@@ -1,4 +1,5 @@
 import type { ChatAttachment } from '@renderer/core/engine/useChat'
+import { t } from '@renderer/core/i18n'
 import { writeClipboardText } from '@renderer/core/clipboard'
 import { pastedTextLabel } from '@shared/pasted-text-label'
 import { formatMaterialBindingsForDisplay } from '@shared/project-material-contract'
@@ -70,7 +71,7 @@ function synthesizeAttachment(mention: Mention): ChatAttachment | null {
       .replace(/…$/, '')
       .replace(/[\\/:*?"<>|]+/g, ' ')
       .trim()
-    name = `${note ? '备忘录文本' : '粘贴的文本'}-${preview || '片段'}.txt`
+    name = `${note ? '备忘录文本' : '粘贴的文本'}-${preview || t('conversation.s2.clipboard.snippetFallback')}.txt`
   }
   return {
     attachmentId: mention.attachmentId || mention.path,

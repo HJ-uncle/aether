@@ -184,7 +184,7 @@ test.beforeAll(async () => {
     win.show()
     win.focus()
   })
-  await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+  await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
 
   const tasks = [{
     id: taskId,
@@ -211,7 +211,7 @@ test.beforeAll(async () => {
   }, { key: expectedKey, tasks, activeTaskId: taskId })
 
   await page.reload()
-  await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 60_000 })
+  await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 60_000 })
 
   // 若刷新后留在工作台首页，则直接从侧边栏点开已注入的历史任务
   const taskButton = page.locator(`.work-sidebar__task-row[data-task-id="${taskId}"]`)

@@ -13,6 +13,7 @@
  */
 import { useMemo, type JSX } from 'react'
 import type { HistoryItemViewModel } from '@renderer/core/git/git-history-graph'
+import { useT } from '@renderer/core/i18n'
 import './git-history-graph.css'
 
 export const GIT_HISTORY_ROW_HEIGHT = 22
@@ -47,6 +48,7 @@ export function GitHistoryGraphContinuation({ item, width = gitHistoryGraphWidth
 }
 
 export function GitHistoryGraph({ item, width }: { item: HistoryItemViewModel; width?: number }): JSX.Element {
+  const t = useT()
   const input = item.inputSwimlanes
   const output = item.outputSwimlanes
 
@@ -154,7 +156,7 @@ export function GitHistoryGraph({ item, width }: { item: HistoryItemViewModel; w
     <svg width={svgWidth} height={ROW_HEIGHT} className="git-graph" aria-hidden="true"
       data-lane-count={graphLaneCount(item)}
       data-clipped={clipped || undefined}>
-      {clipped ? <title>部分轨道已折叠；开启筛选栏的「完整图谱」查看全部轨道。</title> : null}
+      {clipped ? <title>{t('git.history.lanesClippedHint')}</title> : null}
       {paths.segs.map((seg, i) => (
         <path
           key={`p${i}`}

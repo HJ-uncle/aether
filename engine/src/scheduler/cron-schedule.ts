@@ -1,8 +1,11 @@
 import { createHmac } from 'node:crypto'
 
+export const MIN_INTERVAL_SECONDS = 10
+
 export type CronSchedule =
   | { kind: 'once'; runAt: number; timeZone: string }
-  | { kind: 'interval'; everyMinutes: number; anchorAt: number }
+  | { kind: 'interval'; everyMinutes: number; everySeconds?: never; anchorAt: number }
+  | { kind: 'interval'; everySeconds: number; everyMinutes?: never; anchorAt: number }
   | { kind: 'calendar'; localTime: string; daysOfWeek?: number[]; timeZone: string }
   | { kind: 'legacy'; expression: string; timeZone: string }
 export type CronNotificationPolicy = 'all_runs' | 'on_alert' | 'silent'
@@ -64,12 +67,15 @@ const HOUR_MS = 3_600_000
 export function cronMissedWindowMs(schedule: CronSchedule): number | null {
   if (schedule.kind === 'once') return null
   if (schedule.kind === 'interval') {
-    return Math.min(DAY_MS, Math.max(HOUR_MS, schedule.everyMinutes * 60_000 * 2))
+    const periodMs = 'everySeconds' in schedule && schedule.everySeconds !== undefined
+      ? schedule.everySeconds * 1_000
+      : schedule.everyMinutes * 60_000
+    return Math.min(DAY_MS, Math.max(HOUR_MS, periodMs * 2))
   }
   return DAY_MS
 }
 
-/** Deterministic per-job jitter offset in [0, maxJitterMs]; disabled for once & high-frequency <=2m jobs. */
+/** Deterministic per-job jitter offset in [0, maxJitterMs]; disabled for once, second-level & <=2m jobs. */
 export function cronJitterOffsetMs(
   jobId: string,
   schedule: CronSchedule,
@@ -78,7 +84,10 @@ export function cronJitterOffsetMs(
 ): number {
   if (!Number.isFinite(maxJitterMs) || maxJitterMs <= 0) return 0
   if (schedule.kind === 'once') return 0
-  if (schedule.kind === 'interval' && schedule.everyMinutes <= 2) return 0
+  if (schedule.kind === 'interval') {
+    if ('everySeconds' in schedule && schedule.everySeconds !== undefined) return 0
+    if (schedule.everyMinutes <= 2) return 0
+  }
   const digest = createHmac('sha256', salt).update(jobId).digest()
   const value = digest.readUInt32BE(0)
   return value % (Math.floor(maxJitterMs) + 1)
@@ -87,7 +96,7 @@ export interface CronPreviewResponse { schedule: CronSchedule; summary: string; 
 export class CronValidationError extends Error {
   constructor(message: string, readonly statusCode = 400, readonly code = 'CRON_CONFIGURATION_INVALID') { super(message); this.name = 'CronValidationError' }
 }
-const minute = 60_000, maximumDate = 8_640_000_000_000_000
+const second = 1_000, minute = 60_000, maximumDate = 8_640_000_000_000_000
 const object = (value: unknown): value is Record<string, unknown> => Boolean(value && typeof value === 'object' && !Array.isArray(value))
 function supportedFields(value: Record<string,unknown>, fields: string[]):void {
   if(Object.keys(value).some(key=>!fields.includes(key)))throw new CronValidationError('Unsupported configuration field')
@@ -98,22 +107,23 @@ function text(value: unknown, field: string): string {
 }
 export function localCronTimeZone(): string { return Intl.DateTimeFormat().resolvedOptions().timeZone }
 const formatters = new Map<string, Intl.DateTimeFormat>()
-function formatter(timeZone: string): Intl.DateTimeFormat {
-  let result = formatters.get(timeZone)
+function formatter(timeZone: string, withSeconds = false): Intl.DateTimeFormat {
+  const key = withSeconds ? `${timeZone}#s` : timeZone
+  let result = formatters.get(key)
   if (!result) {
     try { result = new Intl.DateTimeFormat('en-CA', { timeZone, calendar: 'gregory', numberingSystem: 'latn',
-      year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }) }
+      year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', ...(withSeconds ? { second: '2-digit' } : {}), hourCycle: 'h23' }) }
     catch { throw new CronValidationError('timeZone must be a supported IANA time zone') }
-    formatters.set(timeZone, result)
-    if (formatters.size > 64) formatters.delete(formatters.keys().next().value!)
+    formatters.set(key, result)
+    if (formatters.size > 128) formatters.delete(formatters.keys().next().value!)
   }
   return result
 }
 function validTimeZone(value: unknown): string { const zone = text(value, 'timeZone'); if(/^[+-]/.test(zone))throw new CronValidationError('timeZone must be an IANA zone'); formatter(zone); return zone }
-interface LocalParts { year: number; month: number; day: number; hour: number; minute: number }
-function localParts(at: number, zone: string): LocalParts {
-  const parts = Object.fromEntries(formatter(zone).formatToParts(at).map(part => [part.type, part.value]))
-  return { year: Number(parts.year), month: Number(parts.month), day: Number(parts.day), hour: Number(parts.hour), minute: Number(parts.minute) }
+interface LocalParts { year: number; month: number; day: number; hour: number; minute: number; second?: number }
+function localParts(at: number, zone: string, withSeconds = false): LocalParts {
+  const parts = Object.fromEntries(formatter(zone, withSeconds).formatToParts(at).map(part => [part.type, part.value]))
+  return { year: Number(parts.year), month: Number(parts.month), day: Number(parts.day), hour: Number(parts.hour), minute: Number(parts.minute), ...(withSeconds ? { second: Number(parts.second) } : {}) }
 }
 function dateNumber(value: LocalParts): number { return Date.UTC(value.year, value.month - 1, value.day) }
 function sameLocal(left: LocalParts, right: LocalParts): boolean {
@@ -164,7 +174,7 @@ function legacyFields(expression: string): LegacyFields {
   const cached = legacyCache.get(expression)
   if (cached) return cached
   const fields = expression.trim().split(/\s+/)
-  if (fields.length !== 5) throw new CronValidationError('legacy expression must have five cron fields')
+  if (fields.length !== 5) throw new CronValidationError(`legacy expression must have five cron fields (minute hour day month weekday); for second-level intervals (>=${MIN_INTERVAL_SECONDS}s) use {kind:"interval", everySeconds, anchorAt}, or {kind:"once", runAt, timeZone} with runAt in epoch ms`)
   const result = { minute: fieldValues(fields[0],0,59), hour: fieldValues(fields[1],0,23), day: fieldValues(fields[2],1,31),
     month: fieldValues(fields[3],1,12), weekday: fieldValues(fields[4],0,6) }
   legacyCache.set(expression,result)
@@ -176,9 +186,20 @@ function timestamp(value: unknown, field: string): number {
   return value
 }
 export function normalizeCronSchedule(value: unknown, options: { allowInvalidLegacy?: boolean } = {}): CronSchedule {
-  if (!object(value)) throw new CronValidationError('schedule is required')
+  if (value === undefined || value === null) throw new CronValidationError('schedule is required')
+  if (!object(value)) throw new CronValidationError('schedule must be an object with kind (once, interval, calendar, or legacy)')
   if (value.kind === 'interval') {
-    supportedFields(value,['kind','everyMinutes','anchorAt'])
+    supportedFields(value,['kind','everyMinutes','everySeconds','anchorAt'])
+    const hasMinutes = value.everyMinutes !== undefined
+    const hasSeconds = value.everySeconds !== undefined
+    if (hasMinutes === hasSeconds) {
+      throw new CronValidationError(`interval schedule must specify exactly one of everyMinutes (>=1) or everySeconds (>=${MIN_INTERVAL_SECONDS})`)
+    }
+    if (hasSeconds) {
+      if (typeof value.everySeconds !== 'number' || !Number.isSafeInteger(value.everySeconds) || value.everySeconds < MIN_INTERVAL_SECONDS || value.everySeconds > Math.floor(Number.MAX_SAFE_INTEGER / second))
+        throw new CronValidationError(`everySeconds must be a safe whole number of seconds >= ${MIN_INTERVAL_SECONDS}`)
+      return { kind: 'interval', everySeconds: value.everySeconds, anchorAt: Math.floor(timestamp(value.anchorAt,'anchorAt') / second) * second }
+    }
     if (typeof value.everyMinutes !== 'number' || !Number.isSafeInteger(value.everyMinutes) || value.everyMinutes <= 0 || value.everyMinutes > Math.floor(Number.MAX_SAFE_INTEGER / minute))
       throw new CronValidationError('everyMinutes must be a positive safe whole number of minutes')
     return { kind: 'interval', everyMinutes: value.everyMinutes, anchorAt: Math.floor(timestamp(value.anchorAt,'anchorAt') / minute) * minute }
@@ -269,7 +290,9 @@ export function nextOccurrence(schedule: CronSchedule, after: number): number | 
     return normalized.runAt > after ? normalized.runAt : null
   }
   if (normalized.kind === 'interval') {
-    const period = normalized.everyMinutes * minute
+    const period = 'everySeconds' in normalized && normalized.everySeconds !== undefined
+      ? normalized.everySeconds * second
+      : normalized.everyMinutes * minute
     const next = normalized.anchorAt + Math.max(0,Math.floor((after-normalized.anchorAt)/period)+1)*period
     return Number.isSafeInteger(next) && next <= maximumDate ? next : null
   }
@@ -303,11 +326,17 @@ export function nextOccurrence(schedule: CronSchedule, after: number): number | 
 export function summarizeCronSchedule(schedule: CronSchedule): string {
   const value=normalizeCronSchedule(schedule)
   if(value.kind==='once') {
-    const p=localParts(value.runAt,value.timeZone)
+    const hasSeconds = value.runAt % minute !== 0
+    const p=localParts(value.runAt,value.timeZone,hasSeconds)
     const pad=(n:number)=>String(n).padStart(2,'0')
-    return `仅一次 ${p.year}-${pad(p.month)}-${pad(p.day)} ${pad(p.hour)}:${pad(p.minute)} · ${value.timeZone}`
+    const timePart = hasSeconds ? `${pad(p.hour)}:${pad(p.minute)}:${pad(p.second ?? 0)}` : `${pad(p.hour)}:${pad(p.minute)}`
+    return `仅一次 ${p.year}-${pad(p.month)}-${pad(p.day)} ${timePart} · ${value.timeZone}`
   }
-  if(value.kind==='interval')return '每 '+value.everyMinutes+' 分钟'
+  if(value.kind==='interval') {
+    return 'everySeconds' in value && value.everySeconds !== undefined
+      ? '每 '+value.everySeconds+' 秒'
+      : '每 '+value.everyMinutes+' 分钟'
+  }
   if(value.kind==='legacy')return value.expression+' · '+value.timeZone
   const week=['日','一','二','三','四','五','六']
   const days=value.daysOfWeek?.map(day=>week[day]).join('、')

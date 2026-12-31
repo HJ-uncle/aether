@@ -1,4 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, type ReactNode } from 'react'
+import { useT } from '@renderer/core/i18n'
+import { markProgrammaticScroll } from '@renderer/core/platform/overlay-scrollbar'
 import './process-panel.css'
 
 const positions = new Map<string, { top: number; following: boolean }>()
@@ -6,6 +8,7 @@ const positions = new Map<string, { top: number; following: boolean }>()
 /** Keep inspection inside its own reading area so a long run never pushes the
  * answer away. Following stops as soon as the reader interacts with the log. */
 export function ProcessPanel({ children, running, memoryKey, nested = false }: { children: ReactNode; running: boolean; memoryKey: string; nested?: boolean }) {
+  const t = useT()
   const viewport = useRef<HTMLDivElement>(null)
   const content = useRef<HTMLDivElement>(null)
   const following = useRef(positions.get(memoryKey)?.following ?? running)
@@ -60,12 +63,15 @@ export function ProcessPanel({ children, running, memoryKey, nested = false }: {
     paused.current = !following.current
     restoreTop.current = saved && !following.current ? saved.top : null
     const position = (): void => {
-      if (following.current) scroll.scrollTop = scroll.scrollHeight
-      else if (restoreTop.current !== null) {
+      if (following.current) {
+        scroll.scrollTop = scroll.scrollHeight
+        markProgrammaticScroll(scroll)
+      } else if (restoreTop.current !== null) {
         // Nested disclosures mount at zero height. Retain the requested offset
         // until their entrance layout can actually represent it, instead of
         // remembering the browser's temporary clamp to the top as a user choice.
         scroll.scrollTop = restoreTop.current
+        markProgrammaticScroll(scroll)
         if (scroll.clientHeight > 0 && Math.abs(scroll.scrollTop - restoreTop.current) <= 1)
           restoreTop.current = null
       }
@@ -87,9 +93,10 @@ export function ProcessPanel({ children, running, memoryKey, nested = false }: {
       cancelScheduledPosition()
       inspect()
       scroll.scrollTop = 0
+      markProgrammaticScroll(scroll)
       // Paging replaces the receipts on the next React commit; align the new
       // first page after that replacement, without resuming live following.
-      firstFrame.current = requestAnimationFrame(() => { scroll.scrollTop = 0; firstFrame.current = 0 })
+      firstFrame.current = requestAnimationFrame(() => { scroll.scrollTop = 0; markProgrammaticScroll(scroll); firstFrame.current = 0 })
     }
     const latest = (): void => { cancelScheduledPosition(); cancelPositioning(); paused.current = false; following.current = true; position() }
     scroll.addEventListener('work-process-inspect', inspect)
@@ -113,7 +120,7 @@ export function ProcessPanel({ children, running, memoryKey, nested = false }: {
     }
   }, [memoryKey, running, cancelPositioning, inspect])
   return <div ref={viewport} className={nested ? 'work-process-section__viewport' : 'work-message__process-viewport'}
-    data-process-scroll role="region" aria-label={nested ? '阶段过程' : '执行过程'} tabIndex={0}
+    data-process-scroll data-running={running ? 'true' : undefined} role="region" aria-label={nested ? t('conversation.core.processPanel.stageProcess') : t('conversation.core.processPanel.executionProcess')} tabIndex={0}
     onPointerDownCapture={inspect}
     onWheelCapture={event => { if (event.deltaY < 0) inspect(); else if (event.deltaY) cancelPositioning() }}
     onKeyDownCapture={event => {

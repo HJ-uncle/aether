@@ -340,6 +340,8 @@ describe('one-turn image batches with actual providers and durable history', () 
       expect(data.run.imageBatch.frames.map((f: { state: string }) => f.state)).toEqual(
         mode === 'fail-second' ? ['succeeded', 'failed', 'skipped'] : Array(expectedTotal).fill('succeeded')
       )
+      if (mode === 'fail-second') expect(data.run.imageBatch.frames.map((f: { submission: string }) => f.submission))
+        .toEqual(['submitted', 'submitted', 'not_submitted'])
       if (mode === 'plan') expect(receivedReferences).toEqual([[cat], [merged]])
       if (mode === 'four' || mode === 'plan-four') expect(receivedReferences).toEqual([[cat], [merged], [bottle]])
     },
@@ -496,6 +498,62 @@ describe('one-turn image batches with actual providers and durable history', () 
       ])
     }
   )
+  it('commits both originals when frame 1 finishes during frame 2 change recording, without a repeat purchase', async () => {
+    const { image } = await catalog()
+    const client = await import('../../../../core/image-generation/client.js')
+    const recorder = await import('../../../../tools/file/change-recorder.js')
+    const generate = client.generateImage, record = recorder.commitWriteChangeWithReceipt
+    // Frame 2 must reach the real file write before frame 1 returns its decoded bytes.
+    // Hold that lease through the next microtask drain so both saves overlap without sleeps.
+    let resumeFirst!: () => void, resumeSecond!: () => void
+    const recording = new Promise<void>(resolve => { resumeFirst = resolve })
+    const overlap = new Promise<void>(resolve => { resumeSecond = resolve })
+    const events: string[] = []
+    const timeout = setTimeout(() => { events.push('timeout'); resumeFirst(); resumeSecond() }, 10_000)
+    const spy = vi.spyOn(client, 'generateImage').mockImplementation(async (...args) => {
+      const decoded = await generate(...args)
+      if (args[0].frameIndex === 1) {
+        await recording
+        events.push('decoded-1')
+        setImmediate(resumeSecond)
+      }
+      return decoded
+    })
+    const commits = vi.spyOn(recorder, 'commitWriteChangeWithReceipt').mockImplementationOnce(async (...args) => {
+      events.push('recording-2')
+      resumeFirst()
+      await overlap
+      events.push('release-2')
+      return record(...args)
+    })
+    try {
+      const { data } = await conversation('simultaneous-pair', 'shared-image-slug', undefined, {
+        modelRef: image, requiredModelKind: 'image', message: '画两张独立的风景图',
+        imageBatch: { count: 2, mode: 'independent' }
+      })
+      expect(calls.filter(c => c.url.startsWith('/image/'))).toHaveLength(2)
+      expect(events).toEqual(['recording-2', 'decoded-1', 'release-2'])
+      expect(commits).toHaveBeenCalledTimes(2)
+      expect(data.run.imageBatch.frames).toMatchObject([
+        { index: 1, state: 'succeeded', assetId: expect.any(String) },
+        { index: 2, state: 'succeeded', assetId: expect.any(String) }
+      ])
+      const items = data.history.flatMap((m: { metadata?: { finalResult?: FinalResult } }) => m.metadata?.finalResult?.items ?? [])
+      expect(items.map((item: FinalResult['items'][number]) => item.assetId))
+        .toEqual(data.run.imageBatch.frames.map((f: { assetId: string }) => f.assetId))
+      expect(items.map((item: FinalResult['items'][number]) => item.imageFrame?.index)).toEqual([1, 2])
+      expect(new Set(items.map((item: FinalResult['items'][number]) => item.assetId)).size).toBe(2)
+      expect(commits.mock.calls.map(args => path.basename(args[2]))).toEqual([items[1].name, items[0].name])
+      expect(fs.readdirSync(path.join(project, '生成图片'))).toHaveLength(2)
+      expect(data.changes).toHaveLength(2)
+    } finally {
+      clearTimeout(timeout)
+      resumeFirst()
+      resumeSecond()
+      commits.mockRestore()
+      spy.mockRestore()
+    }
+  }, 60000)
   it('independent batch generates three images without injecting other outputs as references', async () => {
     scenario = 'independent'
     const { chat, image } = await catalog()

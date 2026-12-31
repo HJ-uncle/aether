@@ -1,4 +1,5 @@
 import { MAX_CLIPBOARD_IMAGE_BYTES } from '@shared/ipc'
+import { t } from './i18n'
 
 function isMissingClipboardIpc(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error)
@@ -51,8 +52,8 @@ export async function writeClipboardText(text: string): Promise<void> {
  * when a dev main process has not restarted after adding the IPC handler.
  */
 export async function writeClipboardImage(blob: Blob): Promise<void> {
-  if (blob.size === 0) throw new Error('图片内容无效，无法复制到剪贴板')
-  if (blob.size > MAX_CLIPBOARD_IMAGE_BYTES) throw new Error('图片过大，请改用“保存图片”后复制文件')
+  if (blob.size === 0) throw new Error(t('core.clipboard.invalidImage'))
+  if (blob.size > MAX_CLIPBOARD_IMAGE_BYTES) throw new Error(t('core.clipboard.imageTooLarge'))
   const write = typeof window !== 'undefined' ? window.aether?.clipboard?.writeImage : undefined
   if (write) {
     try {

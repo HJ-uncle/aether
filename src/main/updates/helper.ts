@@ -1,3 +1,4 @@
+import { tMain } from '../i18n'
 import { spawn } from 'node:child_process'
 import { constants, statSync, writeFileSync } from 'node:fs'
 import { copyFile, lstat, mkdir, mkdtemp, readdir, readFile, rename } from 'node:fs/promises'
@@ -16,7 +17,7 @@ interface Input {
 }
 
 function marker(directory: string, version: string): string {
-  if (!/^\d+\.\d+\.\d+(?:-beta\.\d+)?$/.test(version)) throw new Error('无效更新版本')
+  if (!/^\d+\.\d+\.\d+(?:-beta\.\d+)?$/.test(version)) throw new Error(tMain('updHelper.invalidVersion'))
   return join(directory, `pending-${version}.json`)
 }
 
@@ -25,10 +26,10 @@ export function isQuarantined(directory: string, version: string): boolean {
 }
 
 const transactionName = /^txn-[a-zA-Z0-9]{6}$/
-const damaged = '更新事务记录不完整或不一致，已暂停更新。请核对安装状态，必要时手动修复。'
-const interrupted = '上次安装未完成或结果未知，已暂停更新。请先确认安装结果或手动修复。'
-const rollbackInterrupted = '上次回滚未完成或结果未知，已暂停更新。请先手动核对并修复安装。'
-const waiting = '正在等待新版本健康确认，暂不能继续更新。'
+const damaged = tMain('updHelper.damaged')
+const interrupted = tMain('updHelper.interrupted')
+const rollbackInterrupted = tMain('updHelper.rollbackInterrupted')
+const waiting = tMain('updHelper.waiting')
 
 async function record(path: string): Promise<string> {
   const info = await lstat(path)
@@ -125,7 +126,7 @@ export async function prepareHelper(input: Input): Promise<(clean: boolean) => v
     !input.publisher.trim() ||
     isQuarantined(input.directory, input.version)
   ) {
-    throw new Error('更新助手不可用')
+    throw new Error(tMain('updHelper.unavailable'))
   }
   await mkdir(input.directory, { recursive: true })
   const folder = await mkdtemp(join(input.directory, 'txn-'))
@@ -154,7 +155,7 @@ export async function prepareHelper(input: Input): Promise<(clean: boolean) => v
   await new Promise<void>((resolve, reject) => {
     function fail(): void {
       verifier.stdin.destroy()
-      reject(new Error('更新助手签名无效'))
+      reject(new Error(tMain('updHelper.badSig')))
     }
     verifier.once('error', fail).once('exit', fail)
     verifier.stdin.on('error', fail)
@@ -178,7 +179,7 @@ export async function prepareHelper(input: Input): Promise<(clean: boolean) => v
       if (settled) return
       settled = true
       clearTimeout(timer)
-      reject(new Error('更新助手未就绪或存在其他实例'))
+      reject(new Error(tMain('updHelper.notReady')))
     }
     child.once('error', failed).once('exit', failed)
     child.stdin.on('error', failed)

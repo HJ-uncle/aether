@@ -14,13 +14,16 @@ import { extensionIcon } from '@renderer/app/navigation'
 import { useServiceTrayContext } from './tray-context'
 import { toast } from '../../core/toast'
 import { subscribeSubagents, getSubagentRuns } from '@renderer/core/engine/subagent-store'
+import { useSecondClock } from '@renderer/core/shared-second-clock'
 import { sessionSubagentGroups, sessionSubagentIcon, sessionSubagentStats, formatSessionSubagentDuration } from '../collaboration/subagents'
+import { formatSubagentElapsed } from '../collaboration/subagent-timing'
 import { toolDisplayName } from '@renderer/core/engine/tool-labels'
 import { getGitActivity, subscribeGitActivity } from '@renderer/core/git/git-activity'
 import { buildServiceItems, clearReadServiceNotifications, getActiveServiceItems, getHistoryServiceItems, getNotificationServiceItems, getSessionServiceItems, readAllServiceNotifications, reconcileServiceNotifications, SERVICE_NOTIFICATION_LIMIT, serviceNotificationToItem, setServiceNotificationRead, type ServiceItem, type ServiceNotification, type ServiceNotificationState } from './service-model'
 import { ServiceNotificationStore } from './notification-store'
 import { clearNotificationHistory, getActivityHistory, getPersistedHistoryEntries, historyEntryToServiceItem, rememberNotificationHistory, rememberServiceHistory, subscribeActivityHistory } from './activity-history'
 import { describeUnifiedTrayTrigger, resolveOpenTrayRequest, resolveUnifiedTrayTab, type ServiceTrayVariant, type UnifiedTrayTab } from './unified-tray-model'
+import { useT } from '@renderer/core/i18n'
 import './services.css'
 
 export type { ServiceTrayVariant, UnifiedTrayTab }
@@ -47,6 +50,7 @@ export function ServiceTray(props: ServiceTrayProps): JSX.Element {
 }
 
 function ScopedServiceTray({ sessionId, jobs, active = true, variant = 'activity', placement = 'up', onOpenTerminal, onOpenJob, source }: ServiceTrayProps & { source: number }): JSX.Element {
+  const t = useT()
   const trayContext = useServiceTrayContext()
   // The status bar lives outside the active task surface. Feed it the current
   // task's command jobs so a running background command remains discoverable
@@ -83,16 +87,33 @@ function ScopedServiceTray({ sessionId, jobs, active = true, variant = 'activity
     if (variant === 'services') setServicesView('running')
   }
   const baseItems = buildServiceItems([...contextJobs, ...getCommandJobs(contextSessionId ?? null)].filter(job => !isCommandJobDeleted(job.sessionId, job.jobId)), contextSessionId ?? '', contributions)
+  const subagentTimers = new Map<string, { since: number; queued: boolean }>()
   const liveActivityItems: ServiceItem[] = (variant === 'activity' || isUnified) && contextSessionId ? [
     ...sessionSubagentGroups(contextSessionId, trayContext.tools, getSubagentRuns(contextSessionId)).filter(group => group.active).map(group => {
       const stats = sessionSubagentStats(group)
+      const id = `subagent:${group.key}`
+      const reference = group.latest.subagentRef
+      const run = group.latest.subagent && (!reference || group.latest.subagent.runId === reference.identity.runId) ? group.latest.subagent : undefined
+      const validTime = (value: number | undefined): value is number =>
+        typeof value === 'number' && Number.isFinite(value) && value > 0 && value <= 8.64e15
+      let statusLabel = formatSessionSubagentDuration(stats.durationMs) ?? t('status.inProgress')
+      // Match SubagentListRow timing: queued runs tick from createdAt, started runs tick from startedAt.
+      if (run?.status === 'queued' && !validTime(run.startedAt)) {
+        const createdAt = reference?.identity.createdAt ?? run.createdAt
+        if (!reference && validTime(createdAt)) {
+          subagentTimers.set(id, { since: createdAt, queued: true })
+          statusLabel = t('services.subagentQueued', { duration: formatSubagentElapsed(Math.max(0, Date.now() - createdAt)) })
+        }
+      } else if (stats.durationMs !== undefined && validTime(stats.startedAt)) {
+        subagentTimers.set(id, { since: stats.startedAt, queued: false })
+      }
       return {
-        id: `subagent:${group.key}`,
+        id,
         kind: 'plugin' as const,
         label: group.label,
-        detail: stats.latestTool ? `正在${toolDisplayName(stats.latestTool.name)}` : '正在执行任务',
+        detail: stats.latestTool ? t('services.subagentRunningTool', { tool: toolDisplayName(stats.latestTool.name) }) : t('services.subagentRunningTask'),
         status: 'running',
-        statusLabel: formatSessionSubagentDuration(stats.durationMs) ?? '进行中',
+        statusLabel,
         active: true,
         attention: false,
         tone: 'active' as const,
@@ -101,7 +122,7 @@ function ScopedServiceTray({ sessionId, jobs, active = true, variant = 'activity
         openDirect: true,
         icon: sessionSubagentIcon(group.latest),
         contribution: { id: `subagent:${group.key}`, pluginId: 'aether-live', instanceId: contextSessionId, revision: 0,
-          label: group.label, status: 'running' as const, detail: stats.latestTool ? `正在${toolDisplayName(stats.latestTool.name)}` : '正在执行任务',
+          label: group.label, status: 'running' as const, detail: stats.latestTool ? t('services.subagentRunningTool', { tool: toolDisplayName(stats.latestTool.name) }) : t('services.subagentRunningTask'),
           updatedAt: stats.updatedAt ?? stats.startedAt ?? Date.now(), sessionId: contextSessionId,
           open: trayContext.onOpenSubagents }
       }
@@ -109,7 +130,7 @@ function ScopedServiceTray({ sessionId, jobs, active = true, variant = 'activity
     ...(() => {
       const git = getGitActivity(contextSessionId, trayContext.workspacePath)
       const gitKey = git?.workspacePath ?? git?.sessionId
-      return git?.busy ? [{ id: `git:${gitKey}`, kind: 'plugin' as const, label: git.label, detail: git.detail, status: 'running', statusLabel: '进行中',
+      return git?.busy ? [{ id: `git:${gitKey}`, kind: 'plugin' as const, label: git.label, detail: git.detail, status: 'running', statusLabel: t('status.inProgress'),
         active: true, attention: false, tone: 'active' as const, updatedAt: git.updatedAt, revision: 0, openDirect: true, icon: 'git' as const,
         contribution: { id: `git:${gitKey}`, pluginId: 'aether-live', instanceId: contextSessionId, revision: 0, label: git.label,
           status: 'running' as const, detail: git.detail, updatedAt: git.updatedAt, sessionId: contextSessionId, open: trayContext.onOpenGit } }] : []
@@ -147,10 +168,10 @@ function ScopedServiceTray({ sessionId, jobs, active = true, variant = 'activity
   const sectionSource = isUnified ? liveOnlyActivityItems : activityItems
   const activitySections = variant === 'activity' || isUnified
     ? ([
-      ['subagents', '子代理', sectionSource.filter(item => item.id.startsWith('subagent:'))],
-      ['terminal', '终端', sectionSource.filter(item => Boolean(item.job))],
-      ['git', 'Git', sectionSource.filter(item => item.id.startsWith('git:'))],
-      ['services', isUnified ? '后台服务' : '服务消息', sectionSource.filter(item => !item.id.startsWith('subagent:') && !item.job && !item.id.startsWith('git:'))]
+      ['subagents', t('services.section.subagents'), sectionSource.filter(item => item.id.startsWith('subagent:'))],
+      ['terminal', t('services.section.terminal'), sectionSource.filter(item => Boolean(item.job))],
+      ['git', t('services.section.git'), sectionSource.filter(item => item.id.startsWith('git:'))],
+      ['services', isUnified ? t('services.section.backgroundServices') : t('services.section.serviceMessages'), sectionSource.filter(item => !item.id.startsWith('subagent:') && !item.job && !item.id.startsWith('git:'))]
     ] as const).filter(([, , entries]) => entries.length > 0)
     : []
   const unifiedDisplayItems = isUnified
@@ -184,10 +205,10 @@ function ScopedServiceTray({ sessionId, jobs, active = true, variant = 'activity
   useEffect(() => subscribeSubagents(() => redraw(value => value + 1)), [])
   useEffect(() => subscribeGitActivity(() => redraw(value => value + 1)), [])
   useLayoutEffect(() => {
-    if (!active || !sessionId) return
-    activateCommandSession(sessionId, owner)
+    if (!active || !contextSessionId) return
+    activateCommandSession(contextSessionId, owner)
     return () => deactivateCommandSession(owner)
-  }, [sessionId, owner, active])
+  }, [contextSessionId, owner, active])
   useEffect(() => {
     if (active) return
     setOpen(false)
@@ -252,16 +273,16 @@ function ScopedServiceTray({ sessionId, jobs, active = true, variant = 'activity
     targetId: menuItem?.contribution?.id ?? menuItem?.job?.jobId })
   const notice = menuItem ? notices.find(value => value.serviceId === menuItem.id) : undefined
   const menuItems: ContextMenuItem[] = menuItem ? [
-    { id: 'details', label: '查看详情', icon: <Icon name="info" size={14} />, onSelect: () => details(menuItem.id) },
-    ...(canOpen(menuItem) ? [{ id: 'open', label: menuItem.job ? '在终端中查看' : '打开服务', icon: <Icon name={menuItem.job ? 'terminal' : 'open-in-new'} size={14} />, disabled: Boolean(pending), onSelect: () => { void runAction(menuItem.id, 'open') } }] : []),
-    ...(canStop(menuItem) ? [{ id: 'stop', label: '停止', icon: <Icon name="stop" size={14} />, danger: true, separatorBefore: true, disabled: Boolean(pending), onSelect: () => { void runAction(menuItem.id, 'stop') } }] : []),
-    { id: 'copy', label: menuItem.job ? '复制命令' : '复制详情', icon: <Icon name="copy" size={14} />, separatorBefore: true, disabled: Boolean(pending), onSelect: () => { void runAction(menuItem.id, 'copy') } },
-    ...(notice ? [{ id: 'read', label: notice.read ? '标为未读' : '标为已读', onSelect: () => read(menuItem.id, !notice.read) }] : []),
+    { id: 'details', label: t('services.menu.viewDetails'), icon: <Icon name="info" size={14} />, onSelect: () => details(menuItem.id) },
+    ...(canOpen(menuItem) ? [{ id: 'open', label: menuItem.job ? t('services.menu.viewInTerminal') : t('services.menu.openService'), icon: <Icon name={menuItem.job ? 'terminal' : 'open-in-new'} size={14} />, disabled: Boolean(pending), onSelect: () => { void runAction(menuItem.id, 'open') } }] : []),
+    ...(canStop(menuItem) ? [{ id: 'stop', label: t('action.stop'), icon: <Icon name="stop" size={14} />, danger: true, separatorBefore: true, disabled: Boolean(pending), onSelect: () => { void runAction(menuItem.id, 'stop') } }] : []),
+    { id: 'copy', label: menuItem.job ? t('services.menu.copyCommand') : t('services.menu.copyDetails'), icon: <Icon name="copy" size={14} />, separatorBefore: true, disabled: Boolean(pending), onSelect: () => { void runAction(menuItem.id, 'copy') } },
+    ...(notice ? [{ id: 'read', label: notice.read ? t('services.menu.markUnread') : t('services.menu.markRead'), onSelect: () => read(menuItem.id, !notice.read) }] : []),
     ...pluginItems.map((item, index) => ({ ...item, separatorBefore: index === 0, disabled: Boolean(pending) || item.disabled,
       icon: item.icon ? <Icon name={extensionIcon(item.icon)} size={14} /> : undefined }))
   ] : []
   const row = (item: ServiceItem, notification?: ServiceNotification): JSX.Element => <div className="service-tray__row" key={item.id} data-service-id={item.id} data-service-status={item.status} data-unread={notification ? !notification.read : undefined} onContextMenu={event => openMenu(event, item.id)}>
-    <button ref={element => { if (element && restoreRow.current === item.id) { restoreRow.current = null; element.focus({ preventScroll: true }) } }} className="service-tray__row-main" type="button" aria-busy={pending?.id === item.id} aria-label={`${notification && !notification.read ? '未读，' : ''}${item.label}，${item.statusLabel}`} onClick={() => item.openDirect && canOpen(item) ? void runAction(item.id, 'open') : details(item.id)} onKeyDown={event => {
+    <button ref={element => { if (element && restoreRow.current === item.id) { restoreRow.current = null; element.focus({ preventScroll: true }) } }} className="service-tray__row-main" type="button" aria-busy={pending?.id === item.id} aria-label={t('services.row.ariaLabel', { unreadPrefix: notification && !notification.read ? t('services.row.unreadPrefix') : '', label: item.label, status: item.statusLabel })} onClick={() => item.openDirect && canOpen(item) ? void runAction(item.id, 'open') : details(item.id)} onKeyDown={event => {
       if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return
       event.preventDefault()
       const rect = event.currentTarget.getBoundingClientRect()
@@ -269,10 +290,10 @@ function ScopedServiceTray({ sessionId, jobs, active = true, variant = 'activity
     }}>
       <span className="service-tray__glyph" data-tone={item.tone}>{pending?.id === item.id ? <Spinner size={15} /> : <Icon name={item.icon ?? (item.kind === 'command' ? 'terminal' : 'plug')} size={15} />}</span>
       <span className="service-tray__row-label">{item.label}</span>
-      <span className="service-tray__status" data-tone={item.tone}>{item.statusLabel}</span>
+      <ServiceStatusLabel timer={subagentTimers.get(item.id)} fallback={item.statusLabel} tone={item.tone} ticking={open && active} />
       {notification && !notification.read ? <span className="service-tray__unread-dot" aria-hidden="true" /> : null}
     </button>
-    <button type="button" className="service-tray__icon service-tray__more" aria-label={`更多操作：${item.label}`} title="更多操作" onClick={event => {
+    <button type="button" className="service-tray__icon service-tray__more" aria-label={t('services.row.moreActions', { label: item.label })} title={t('action.moreActions')} onClick={event => {
       if (menu && menu.id === item.id && menu.anchor === event.currentTarget && menu.fromButton) {
         setMenu(null)
         return
@@ -287,7 +308,7 @@ function ScopedServiceTray({ sessionId, jobs, active = true, variant = 'activity
       ...historyServices.map(item => ({ kind: 'service' as const, updatedAt: item.updatedAt, item })),
       ...historyNotices.map(notification => ({ kind: 'notification' as const, updatedAt: notification.updatedAt, notification }))
     ].sort((left, right) => right.updatedAt - left.updatedAt)
-    if (!entries.length) return <p className="service-tray__empty">暂无消息历史</p>
+    if (!entries.length) return <p className="service-tray__empty">{t('services.empty.history')}</p>
     return <>{entries.map(entry => entry.kind === 'service' ? row(entry.item) : (() => {
       return row(items.find(value => value.id === entry.notification.serviceId) ?? serviceNotificationToItem(entry.notification), entry.notification)
     })())}</>
@@ -302,15 +323,15 @@ function ScopedServiceTray({ sessionId, jobs, active = true, variant = 'activity
       ...historyServices.map(item => ({ kind: 'service' as const, updatedAt: item.updatedAt, item })),
       ...historyNotices.map(notification => ({ kind: 'notification' as const, updatedAt: notification.updatedAt, notification }))
     ].sort((left, right) => right.updatedAt - left.updatedAt)
-    if (!unreadEntries.length && !readEntries.length) return <p className="service-tray__empty">暂无通知历史</p>
+    if (!unreadEntries.length && !readEntries.length) return <p className="service-tray__empty">{t('services.empty.notificationHistory')}</p>
     if (unreadEntries.length && readEntries.length) {
       return <>
-        <section className="service-tray__section" aria-label="未读通知">
-          <div className="service-tray__section-heading"><span>未读</span><span aria-hidden="true">{unreadEntries.length}</span></div>
+        <section className="service-tray__section" aria-label={t('services.section.unreadNotifications')}>
+          <div className="service-tray__section-heading"><span>{t('services.section.unread')}</span><span aria-hidden="true">{unreadEntries.length}</span></div>
           {unreadEntries.map(entry => row(entry.item, entry.notification))}
         </section>
-        <section className="service-tray__section" aria-label="已读历史">
-          <div className="service-tray__section-heading"><span>已读历史</span><span aria-hidden="true">{readEntries.length}</span></div>
+        <section className="service-tray__section" aria-label={t('services.section.readHistory')}>
+          <div className="service-tray__section-heading"><span>{t('services.section.readHistory')}</span><span aria-hidden="true">{readEntries.length}</span></div>
           {readEntries.map(entry => entry.kind === 'service'
             ? row(entry.item)
             : row(items.find(value => value.id === entry.notification.serviceId) ?? serviceNotificationToItem(entry.notification), entry.notification))}
@@ -324,12 +345,13 @@ function ScopedServiceTray({ sessionId, jobs, active = true, variant = 'activity
   }
   const hasError = serviceItems.some(item => item.tone === 'error') || activityNotices.some(notification => notification.tone === 'error')
   const unifiedTrigger = describeUnifiedTrayTrigger({ runningCount: serviceItems.length, unreadCount: unread, hasError })
-  const title = selected ? '详情' : isUnified ? '活动与通知' : variant === 'services' ? servicesView === 'history' ? '服务历史' : '服务' : variant === 'history' ? '消息历史' : serviceItems.length ? '进行中' : '消息'
+  const title = selected ? t('services.title.details') : isUnified ? t('services.title.activityAndNotifications') : variant === 'services' ? servicesView === 'history' ? t('services.title.serviceHistory') : t('services.title.services') : variant === 'history' ? t('services.title.messageHistory') : serviceItems.length ? t('services.title.inProgress') : t('services.title.messages')
   // Keep the trigger semantically aligned with what is inside the global
   // tray: an active run is an activity surface, while a read/unread-only
   // stream remains a notification surface.
   const triggerIcon = isUnified ? unifiedTrigger.icon : variant === 'services' ? 'terminal' : variant === 'history' ? 'clock-outline' : serviceItems.length ? 'activity' : 'bell'
-  const triggerLabel = isUnified ? unifiedTrigger.ariaLabel : variant === 'services' ? `服务，${running} 个运行中` : variant === 'history' ? '消息历史' : serviceItems.length ? `进行中，${serviceItems.length} 项${unread ? `，${unread} 条未读` : ''}` : `消息${unread ? `，${unread} 条未读` : ''}`
+  const unreadPart = unread ? t('services.trigger.unreadPart', { count: unread }) : ''
+  const triggerLabel = isUnified ? unifiedTrigger.ariaLabel : variant === 'services' ? t('services.trigger.servicesRunning', { count: running }) : variant === 'history' ? t('services.title.messageHistory') : serviceItems.length ? t('services.trigger.inProgress', { count: serviceItems.length, unreadPart }) : t('services.trigger.messages', { unreadPart })
   const triggerTitle = isUnified ? unifiedTrigger.title : title
   const hasContent = isUnified
     ? true
@@ -377,7 +399,7 @@ function ScopedServiceTray({ sessionId, jobs, active = true, variant = 'activity
   if (!active || (!isUnified && !hasContent)) return <></>
 
   return <div className={`service-tray service-tray--${variant}`}>
-    {active ? <span className="service-tray__announcement" role="status" aria-atomic="true">{isUnified ? unifiedTrigger.ariaLabel : variant === 'services' ? `${running} 个服务运行中` : variant === 'activity' && serviceItems.length ? `${serviceItems.length} 项正在进行` : variant === 'activity' ? `${unread} 条未读消息` : '消息历史'}</span> : null}
+    {active ? <span className="service-tray__announcement" role="status" aria-atomic="true">{isUnified ? unifiedTrigger.ariaLabel : variant === 'services' ? t('services.announce.servicesRunning', { count: running }) : variant === 'activity' && serviceItems.length ? t('services.announce.itemsInProgress', { count: serviceItems.length }) : variant === 'activity' ? t('services.announce.unreadMessages', { count: unread }) : t('services.title.messageHistory')}</span> : null}
     <Popover open={open && active} onOpenChange={next => {
       if (next) {
         if (isUnified) {
@@ -397,51 +419,51 @@ function ScopedServiceTray({ sessionId, jobs, active = true, variant = 'activity
         {variant === 'activity' && unread ? <span className="service-tray__badge" aria-hidden="true" /> : null}
       </>}
     </button>}>
-      <section className="service-tray__panel" aria-label={`${title}列表`}>
+      <section className="service-tray__panel" aria-label={t('services.panel.listAria', { title })}>
         <header className="service-tray__header">
-          {selected ? <button ref={backRef} type="button" className="service-tray__icon" aria-label={`返回${title}列表`} title="返回" onClick={() => { restoreRow.current = selected.id; setSelectedId(null); setError('') }}><Icon name="chevron-left" size={15} /></button> : null}
-          {!selected && isUnified ? <div className="service-tray__tabs" role="tablist" aria-label="活动与通知视图">
+          {selected ? <button ref={backRef} type="button" className="service-tray__icon" aria-label={t('services.panel.backToList', { title })} title={t('action.back')} onClick={() => { restoreRow.current = selected.id; setSelectedId(null); setError('') }}><Icon name="chevron-left" size={15} /></button> : null}
+          {!selected && isUnified ? <div className="service-tray__tabs" role="tablist" aria-label={t('services.panel.tabsAria')}>
             <button type="button" role="tab" aria-selected={unifiedTab === 'activity'} className={`service-tray__tab${unifiedTab === 'activity' ? ' is-active' : ''}`} onClick={() => selectUnifiedTab('activity')}>
-              <span>进行中</span>
+              <span>{t('services.title.inProgress')}</span>
               {running > 0 ? <span className="service-tray__tab-badge" data-tone="active" aria-hidden="true">{running > 99 ? '99+' : running}</span> : null}
             </button>
             <button type="button" role="tab" aria-selected={unifiedTab === 'history'} className={`service-tray__tab${unifiedTab === 'history' ? ' is-active' : ''}`} onClick={() => selectUnifiedTab('history')}>
-              <span>通知历史</span>
+              <span>{t('services.title.notificationHistory')}</span>
               {unread > 0 ? <span className="service-tray__tab-badge" data-tone={hasError ? 'error' : 'accent'} aria-hidden="true">{unread > 99 ? '99+' : unread}</span> : null}
             </button>
           </div> : <strong>{title}</strong>}
           <span className="service-tray__header-spacer" />
-          {!selected && ((variant === 'activity' && unread) || (isUnified && unifiedTab === 'history' && unread)) ? <button type="button" className="service-tray__icon" aria-label="全部标为已读" title="全部标为已读" onClick={() => updateNotices(readAllServiceNotifications)}><Icon name="check-all" size={15} /></button> : null}
-          {!selected && isUnified && unifiedTab === 'history' && hasReadNotificationHistory ? <button type="button" className="service-tray__icon" aria-label="清空已读历史" title="清空已读历史" onClick={() => { updateNotices(clearReadServiceNotifications); clearNotificationHistory() }}><Icon name="trash" size={14} /></button> : null}
-          {!selected && variant === 'services' ? <button type="button" className="service-tray__icon" aria-label={servicesView === 'history' ? '返回运行中服务' : '查看服务历史'} title={servicesView === 'history' ? '返回运行中服务' : '查看服务历史'} onClick={() => setServicesView(value => value === 'history' ? 'running' : 'history')}><Icon name={servicesView === 'history' ? 'terminal' : 'clock-outline'} size={15} /></button> : null}
-          {variant !== 'activity' && !isUnified && contextOpenTerminal && contextSessionId ? <button type="button" className="service-tray__icon" aria-label="打开终端" title="打开终端" onClick={() => { closePopover(); contextOpenTerminal() }}><Icon name="terminal" size={15} /></button> : null}
-          <button type="button" className="service-tray__icon" aria-label={`关闭${title}`} title="关闭" onClick={closePopover}><Icon name="close" size={14} /></button>
+          {!selected && ((variant === 'activity' && unread) || (isUnified && unifiedTab === 'history' && unread)) ? <button type="button" className="service-tray__icon" aria-label={t('services.panel.markAllRead')} title={t('services.panel.markAllRead')} onClick={() => updateNotices(readAllServiceNotifications)}><Icon name="check-all" size={15} /></button> : null}
+          {!selected && isUnified && unifiedTab === 'history' && hasReadNotificationHistory ? <button type="button" className="service-tray__icon" aria-label={t('services.panel.clearReadHistory')} title={t('services.panel.clearReadHistory')} onClick={() => { updateNotices(clearReadServiceNotifications); clearNotificationHistory() }}><Icon name="trash" size={14} /></button> : null}
+          {!selected && variant === 'services' ? <button type="button" className="service-tray__icon" aria-label={servicesView === 'history' ? t('services.panel.backToRunning') : t('services.panel.viewServiceHistory')} title={servicesView === 'history' ? t('services.panel.backToRunning') : t('services.panel.viewServiceHistory')} onClick={() => setServicesView(value => value === 'history' ? 'running' : 'history')}><Icon name={servicesView === 'history' ? 'terminal' : 'clock-outline'} size={15} /></button> : null}
+          {variant !== 'activity' && !isUnified && contextOpenTerminal && contextSessionId ? <button type="button" className="service-tray__icon" aria-label={t('services.panel.openTerminal')} title={t('services.panel.openTerminal')} onClick={() => { closePopover(); contextOpenTerminal() }}><Icon name="terminal" size={15} /></button> : null}
+          <button type="button" className="service-tray__icon" aria-label={t('services.panel.closeTitle', { title })} title={t('action.close')} onClick={closePopover}><Icon name="close" size={14} /></button>
         </header>
-        {!selected ? <div className="service-tray__body" role={isUnified ? 'tabpanel' : undefined} aria-label={isUnified ? (unifiedTab === 'activity' ? '进行中' : '通知历史') : undefined}>
-          {variant === 'services' ? servicesView === 'history' ? historyServices.length ? historyServices.map(item => row(item)) : <p className="service-tray__empty">暂无服务历史</p>
-            : serviceItems.length ? serviceItems.map(item => row(item)) : <p className="service-tray__empty">暂无运行中的服务</p>
+        {!selected ? <div className="service-tray__body" role={isUnified ? 'tabpanel' : undefined} aria-label={isUnified ? (unifiedTab === 'activity' ? t('services.title.inProgress') : t('services.title.notificationHistory')) : undefined}>
+          {variant === 'services' ? servicesView === 'history' ? historyServices.length ? historyServices.map(item => row(item)) : <p className="service-tray__empty">{t('services.empty.serviceHistory')}</p>
+            : serviceItems.length ? serviceItems.map(item => row(item)) : <p className="service-tray__empty">{t('services.empty.runningServices')}</p>
             : isUnified
               ? unifiedTab === 'activity'
                 ? activitySections.length ? activitySections.map(([key, label, entries]) => <section className="service-tray__section" key={key} aria-label={label}>
                   <div className="service-tray__section-heading"><span>{label}</span><span aria-hidden="true">{entries.length}</span></div>
                   {entries.map(item => row(item, notices.find(notification => notification.serviceId === item.id)))}
-                </section>) : <p className="service-tray__empty">暂无进行中的任务</p>
+                </section>) : <p className="service-tray__empty">{t('services.empty.runningTasks')}</p>
                 : renderUnifiedHistory()
               : variant === 'activity' ? activitySections.length ? activitySections.map(([key, label, entries]) => <section className="service-tray__section" key={key} aria-label={label}>
                 <div className="service-tray__section-heading"><span>{label}</span><span aria-hidden="true">{entries.length}</span></div>
                 {entries.map(item => row(item, notices.find(notification => notification.serviceId === item.id)))}
-              </section>) : <p className="service-tray__empty">暂无进行中的内容</p>
+              </section>) : <p className="service-tray__empty">{t('services.empty.runningContent')}</p>
               : renderHistory()}
         </div> : <div className="service-tray__detail" data-service-id={selected.id}>
           <div className="service-tray__detail-title"><Icon name={selected.icon ?? (selected.kind === 'command' ? 'terminal' : 'plug')} size={16} /><strong>{selected.label}</strong></div>
-          <span className="service-tray__status" data-tone={selected.tone}>{selected.statusLabel}</span>
+          <ServiceStatusLabel timer={subagentTimers.get(selected.id)} fallback={selected.statusLabel} tone={selected.tone} ticking={open && active} />
           {selected.detail ? <p className="service-tray__detail-text">{selected.detail}</p> : null}
           {sandbox ? <p className="service-tray__detail-text">{sandbox.title}</p> : null}
           {selected.job && selected.job.error ? <p className="service-tray__detail-path">{selected.job.cwd}</p> : null}
           {selected.contribution ? <p className="service-tray__detail-path">{selected.contribution.pluginId}</p> : null}
           <div className="service-tray__detail-actions">
-            {canOpen(selected) ? <button type="button" disabled={Boolean(pending)} onClick={() => { void runAction(selected.id, 'open') }}><Icon name={selected.job ? 'terminal' : 'open-in-new'} size={14} />{selected.job ? '在终端中查看' : '打开服务'}</button> : null}
-            {canStop(selected) ? <button type="button" className="service-tray__stop" disabled={Boolean(pending)} onClick={() => { void runAction(selected.id, 'stop') }}><Icon name="stop" size={12} />{pending?.id === selected.id && pending.action === 'stop' ? '正在停止…' : '停止'}</button> : null}
+            {canOpen(selected) ? <button type="button" disabled={Boolean(pending)} onClick={() => { void runAction(selected.id, 'open') }}><Icon name={selected.job ? 'terminal' : 'open-in-new'} size={14} />{selected.job ? t('services.menu.viewInTerminal') : t('services.menu.openService')}</button> : null}
+            {canStop(selected) ? <button type="button" className="service-tray__stop" disabled={Boolean(pending)} onClick={() => { void runAction(selected.id, 'stop') }}><Icon name="stop" size={12} />{pending?.id === selected.id && pending.action === 'stop' ? t('action.stopping') : t('action.stop')}</button> : null}
           </div>
         </div>}
         {error ? <InlineNotice className="service-tray__error" role="alert" onDismiss={() => setError('')}>{error}</InlineNotice> : null}
@@ -449,4 +471,22 @@ function ScopedServiceTray({ sessionId, jobs, active = true, variant = 'activity
       {menu && menuItem ? <ContextMenu key={menu.revision} x={menu.x} y={menu.y} anchor={menu.anchor} closeOnAnchorPointerDown={!menu.fromButton} items={menuItems} onClose={() => setMenu(current => current?.revision === menu.revision ? null : current)} /> : null}
     </Popover>
   </div>
+}
+
+/** Isolate the 1s clock subscription so only active duration labels re-render while the tray is open. */
+function ServiceStatusLabel({ timer, fallback, tone, ticking }: {
+  timer?: { since: number; queued: boolean }
+  fallback: string
+  tone: ServiceItem['tone']
+  ticking: boolean
+}): JSX.Element {
+  const t = useT()
+  const active = ticking && timer !== undefined
+  const now = useSecondClock(active)
+  const label = active
+    ? timer.queued
+      ? t('services.subagentQueued', { duration: formatSubagentElapsed(Math.max(0, now - timer.since)) })
+      : formatSessionSubagentDuration(Math.max(0, now - timer.since)) ?? fallback
+    : fallback
+  return <span className="service-tray__status" data-tone={tone}>{label}</span>
 }

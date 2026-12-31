@@ -6,6 +6,7 @@
  * 项目与分支，避免把后续命令发到新工作区。
  */
 import type { GitResult } from '@shared/git-types'
+import { t } from '../i18n'
 
 export type GitRemoteAction = 'sync' | 'pull' | 'pullRebase' | 'push' | 'fetch' | 'publish'
 
@@ -41,7 +42,7 @@ export async function runGitRemoteAction(
   const isCurrent = (): boolean => store.cwd === cwd && store.branch === branch
   const contextChanged = (): GitResult => ({
     success: false,
-    error: '当前项目或分支已切换，已停止后续 Git 操作'
+    error: t('core.gitRemote.contextChanged')
   })
 
   const withSshRetry = async (run: () => Promise<GitResult>): Promise<GitResult | null> => {

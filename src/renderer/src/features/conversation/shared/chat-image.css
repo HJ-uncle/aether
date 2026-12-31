@@ -1,3 +1,9 @@
+/* Skipping a gallery image can leave an empty bullet in a tight or loose Markdown list. */
+.md[data-image-gallery] li:empty,
+.md[data-image-gallery] li:has(> p:only-child:empty) {
+  display: none;
+}
+
 .md-image-link,
 .md a.md-image-link {
   display: inline-flex;
@@ -43,12 +49,14 @@
 }
 
 .md-image {
+  position: relative;
   display: inline-block;
   max-width: 100%;
   vertical-align: middle;
 }
 
 .md-image__preview {
+  position: relative;
   display: block;
   max-width: 100%;
   padding: 0;
@@ -57,6 +65,47 @@
   border-radius: var(--radius-lg);
   background: var(--bg-surface);
   cursor: zoom-in;
+}
+
+.md-image__preview:disabled { cursor: default; }
+.md-image__space {
+  display: block;
+  position: relative;
+  width: 280px;
+  max-width: 100%;
+  min-height: 80px;
+  border-radius: var(--radius-lg);
+}
+.md-image[data-sized] > :is(.md-image__space, .md-image__status) {
+  position: absolute;
+  inset: 0;
+  width: auto;
+  min-height: 0;
+  max-width: none;
+  overflow: auto;
+  box-sizing: border-box;
+}
+.md-image[data-sized] > .md-image__status { align-content: safe center; justify-items: center; }
+.md-image[data-sized] .md-image__retry { justify-self: center; }
+
+.md-image__preview[data-measuring] {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+}
+
+.md-image__preview[data-sized] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.md .md-image__preview[data-sized] img {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
 }
 
 .md .md-image__preview img {

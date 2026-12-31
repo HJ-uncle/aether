@@ -129,3 +129,22 @@ it('labels each workspace root when listing multiple roots by default', async ()
   expect(result.output).toContain(project + ':')
   expect(result.output).toContain(scratch + ':')
 })
+
+it('tolerates zero/null limit aliases and null/blank path while still rejecting out-of-range limits', async () => {
+  const ctx = context('alias-placeholders'), scratch = manager.getScratchDirectory(ctx)
+  fs.mkdirSync(scratch, { recursive: true })
+  for (let i = 0; i < 5; i++) fs.writeFileSync(path.join(scratch, `item-${i}.txt`), '')
+
+  // maxResults:0 falls back to sibling limit:2.
+  const fromLimit = await tool.execute({ path: '', recursive: false, maxResults: 0, limit: 2, includeSizes: false }, ctx)
+  expect(fromLimit, fromLimit.output).toMatchObject({ success: true, metadata: { count: 2, truncated: true } })
+
+  // Both 0 / null fall back to default 500; null/blank path lists workspace roots.
+  const fromDefault = await tool.execute({ path: null, recursive: null, maxResults: 0, limit: 0, includeSizes: null }, ctx)
+  expect(fromDefault, fromDefault.output).toMatchObject({ success: true, metadata: { count: 5, truncated: false } })
+
+  // Real out-of-range limits and non-string paths remain rejected.
+  expect((await tool.execute({ maxResults: -1 }, ctx)).success).toBe(false)
+  expect((await tool.execute({ limit: 2001 }, ctx)).success).toBe(false)
+  expect((await tool.execute({ path: 123 }, ctx)).success).toBe(false)
+})

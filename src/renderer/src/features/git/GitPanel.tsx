@@ -27,8 +27,7 @@ import { Icon } from '@renderer/ui/icons'
 import { PromptDialog } from '@renderer/ui/PromptDialog'
 import { Select } from '@renderer/ui/Select'
 import { gitFilePath } from '@renderer/core/git/git-target'
-import { publishGitActivity } from '@renderer/core/git/git-activity'
-import { changeCountOf, totalAdditionsOf, totalDeletionsOf } from '@renderer/core/git/git-store'
+import { usePublishGitActivity } from './use-publish-git-activity'
 import type { GitBranchCompareFile, GitBranchCompareResult, GitCommitFileChange } from '@shared/git-types'
 import {
   dispatchComposerQuote,
@@ -38,6 +37,7 @@ import {
 } from './git-review'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { sessionMatchesGitWorkspace } from './git-workspace-session'
+import { useT } from '@renderer/core/i18n'
 import './git-panel.css'
 
 const GitDiff = lazy(() => import('./GitDiff').then(m => ({ default: m.GitDiff })))
@@ -53,13 +53,14 @@ export interface GitPanelProps {
 
 /** Git navigation and operations stay bound to the current task workspace. */
 export function GitPanel(props: GitPanelProps): JSX.Element {
+  const t = useT()
   const source = useSyncExternalStore(subscribeEngineSource, getEngineSource)
   if (!props.sessionId)
     return (
       <div className="work-git-panel work-git-panel--empty">
         <Icon name="git" size={24} />
-        <strong>任务工作区尚未就绪</strong>
-        <span>任务建立后即可管理它的独立工作区或项目目录。</span>
+        <strong>{t('git.panel.workspaceNotReady')}</strong>
+        <span>{t('git.panel.workspaceNotReadyDesc')}</span>
       </div>
     )
   const workspaceCwd = props.cwd || ''
@@ -84,6 +85,7 @@ function TaskGitPanel({
   onOpenFile,
   onOpenDiff
 }: GitPanelProps & { sessionId: string; source: number }): JSX.Element {
+  const t = useT()
   const sessionIdRef = useRef(sessionId)
   sessionIdRef.current = sessionId
   const engineReady = useSyncExternalStore(subscribeEngineReadiness, isEngineReady)
@@ -100,22 +102,7 @@ function TaskGitPanel({
   )
   const selectedCwd = repositoryPath ? `${cwd || '.'}/${repositoryPath}` : cwd || '.'
   const git = store.useGitStore()
-  useEffect(() => {
-    const repository = git.repositoryOperation?.getSnapshot()
-    const busy = git.loading || git.committing || Boolean(git.operation) || git.incomingLoading || git.logLoading || git.timelineLoading || repository?.phase === 'running'
-    const changes = changeCountOf(git)
-    if (!busy && changes === 0) {
-      publishGitActivity(sessionIdRef.current, null, workspaceCwd)
-      return
-    }
-    const additions = totalAdditionsOf(git)
-    const deletions = totalDeletionsOf(git)
-    const label = changes > 0 ? `Git · ${changes} 个变更` : repository?.label || git.operation || (git.committing ? '提交更改' : '刷新仓库状态')
-    const detail = git.branch ? `当前分支 ${git.branch}` : selectedCwd
-    const statusLabel = changes > 0 ? `+${additions.toLocaleString()}  -${deletions.toLocaleString()}` : '进行中'
-    publishGitActivity(sessionIdRef.current, { label, detail, statusLabel, busy, updatedAt: Date.now() }, workspaceCwd)
-    return () => publishGitActivity(sessionIdRef.current, null, workspaceCwd)
-  }, [workspaceCwd, selectedCwd, git.files, git.loading, git.committing, git.operation, git.incomingLoading, git.logLoading, git.timelineLoading, git.repositoryOperation, git.branch])
+  usePublishGitActivity({ sessionId, workspaceCwd, selectedCwd, git })
   const [comparison, setComparison] = useState<{
     path: string
     staged: boolean
@@ -158,7 +145,7 @@ function TaskGitPanel({
         if (!activeLoad) return
         if (!res.success) {
           setReviewResult(null)
-          setReviewError(res.error || '读取分支对比失败')
+          setReviewError(res.error || t('git.panel.compareFailed'))
           return
         }
         setReviewResult(res)
@@ -186,7 +173,7 @@ function TaskGitPanel({
     if (dispatchComposerQuote(formatted)) {
       const count = reviewComments.length
       setReviewComments([])
-      toast.success(`已将 ${count} 条审阅意见发送到对话输入框`)
+      toast.success(t('git.panel.sentReviewComments', { count }))
     }
   }
   const selectRepository = (path: string): void => {
@@ -220,7 +207,7 @@ function TaskGitPanel({
     () => ({
       task: true,
       cwd: selectedCwd,
-      unavailableReason: engineReady ? undefined : '等待引擎就绪后读取 Git 状态',
+      unavailableReason: engineReady ? undefined : t('git.panel.waitingEngine'),
       onOpenFile: openFile,
       onClone: (): void => setCloneOpen(true),
       onOpenCommitDiff: (file: GitCommitFileChange, hash: string): void =>
@@ -235,7 +222,7 @@ function TaskGitPanel({
   return (
     <section
       className={`work-git-panel${comparison ? ' work-git-panel--comparing' : ''}`}
-      aria-label="任务 Git"
+      aria-label={t('git.panel.regionAria')}
     >
       {active ? (
         <GitProvider store={store} host={host}>
@@ -243,7 +230,7 @@ function TaskGitPanel({
             <div className="work-git-panel__repository">
               <span title={repositoryPath}>{repositoryPath}</span>
               <button type="button" onClick={() => selectRepository('')}>
-                返回任务根目录
+                {t('git.panel.backToTaskRoot')}
               </button>
             </div>
           ) : null}
@@ -257,43 +244,43 @@ function TaskGitPanel({
                   onClick={() => setReviewOpen((open) => !open)}
                 >
                   <Icon name="source-branch" size={13} />
-                  <span>{reviewOpen ? '收起分支 Review' : '分支 Review'}</span>
+                  <span>{reviewOpen ? t('git.panel.collapseBranchReview') : t('git.panel.branchReview')}</span>
                 </button>
               ) : null}
               {reviewComments.length > 0 ? (
                 <div className="work-git-review__summary">
-                  <span>已记 {reviewComments.length} 条意见</span>
+                  <span>{t('git.panel.reviewCommentCount', { count: reviewComments.length })}</span>
                   <button
                     type="button"
                     className="work-git-review__send-btn"
                     onClick={sendAllReviewComments}
                   >
-                    全部发给 AI
+                    {t('git.panel.sendAllToAi')}
                   </button>
                   <button type="button" onClick={() => setReviewComments([])}>
-                    清空
+                    {t('git.common.clear')}
                   </button>
                 </div>
               ) : null}
             </div>
           ) : null}
           {reviewOpen && canBranchReview ? (
-            <section className="work-git-review__drawer" aria-label="分支对比 Review">
+            <section className="work-git-review__drawer" aria-label={t('git.panel.branchCompareReviewAria')}>
               <header className="work-git-review__controls">
                 <div className="work-git-review__base">
-                  <span>对比基准</span>
+                  <span>{t('git.panel.compareBase')}</span>
                   <Select
                     className="work-git-review__base-select"
-                    ariaLabel="选择分支对比基准"
-                    title={reviewBaseRef || (compareCandidates.length === 0 ? '暂无其他分支' : '选择分支对比基准')}
+                    ariaLabel={t('git.panel.selectCompareBaseAria')}
+                    title={reviewBaseRef || (compareCandidates.length === 0 ? t('git.panel.noOtherBranches') : t('git.panel.selectCompareBaseAria'))}
                     value={reviewBaseRef}
                     disabled={compareCandidates.length === 0}
                     triggerLabel={
                       compareCandidates.length === 0
-                        ? '暂无其他分支'
+                        ? t('git.panel.noOtherBranches')
                         : reviewBaseRef
                           ? undefined
-                          : '选择基准分支'
+                          : t('git.panel.selectBaseBranch')
                     }
                     width={220}
                     options={compareCandidates.map((branch) => ({ value: branch, label: branch }))}
@@ -302,9 +289,9 @@ function TaskGitPanel({
                 </div>
                 <span className="work-git-review__meta">
                   {reviewLoading
-                    ? '对比中…'
+                    ? t('git.panel.comparing')
                     : reviewResult
-                      ? `${reviewResult.commitCount ?? 0} 次提交 · ${reviewResult.files?.length ?? 0} 个文件`
+                      ? t('git.panel.compareStats', { commits: reviewResult.commitCount ?? 0, files: reviewResult.files?.length ?? 0 })
                       : ''}
                 </span>
               </header>
@@ -314,7 +301,7 @@ function TaskGitPanel({
                 </p>
               ) : !reviewLoading && reviewResult && (reviewResult.files?.length ?? 0) === 0 ? (
                 <p className="work-git-review__notice">
-                  当前分支相对 {reviewResult.baseRef} 没有提交级代码差异。
+                  {t('git.panel.noCompareDiff', { baseRef: reviewResult.baseRef })}
                 </p>
               ) : (
                 <ul className="work-git-review__files">
@@ -348,7 +335,7 @@ function TaskGitPanel({
                             {file.path}
                           </span>
                           {commentCount > 0 ? (
-                            <span className="work-git-review__badge" title={`${commentCount} 条审阅意见`}>
+                            <span className="work-git-review__badge" title={t('git.panel.reviewBadgeTitle', { count: commentCount })}>
                               {commentCount}
                             </span>
                           ) : null}
@@ -364,7 +351,7 @@ function TaskGitPanel({
             </section>
           ) : null}
           <PreviewSplit className="work-git-panel__layout" storageKey="aether:work-git-list"
-            label="Git 列表" defaultRatio={32} listPosition="end" enabled={Boolean(comparison)}
+            label={t('git.panel.splitLabel')} defaultRatio={32} listPosition="end" enabled={Boolean(comparison)}
             list={<div className="work-git-panel__manager"><GitChangesPanel key={repositoryPath} /></div>}>
             {comparison ? (
               <Suspense fallback={<div className="work-git-panel work-git-panel--empty"><Spinner size={18} /></div>}>
@@ -386,27 +373,27 @@ function TaskGitPanel({
           </PreviewSplit>
           {cloneOpen ? (
             <PromptDialog
-              title="克隆仓库到任务工作区"
+              title={t('git.panel.cloneToTaskTitle')}
               className="git-dialog"
-              label="仓库地址"
-              confirmLabel="克隆"
+              label={t('git.clone.urlLabel')}
+              confirmLabel={t('git.clone.action')}
               validate={(value) =>
                 /^(?:(?:https?|ssh|git|file):\/\/|[^\s/@:]+@[^\s:]+:).+/.test(value)
                   ? null
-                  : '请输入 HTTP(S)、SSH、Git 或 file 仓库地址'
+                  : t('git.panel.cloneUrlInvalid')
               }
               onClose={() => setCloneOpen(false)}
               onConfirm={async (url) => {
                 const target = await store.captureTarget()
                 const result = await store.cloneRepository(url)
                 if (!result.success || !result.finalPath)
-                  throw new Error(result.error || '克隆未完成')
+                  throw new Error(result.error || t('git.panel.cloneIncomplete'))
                 const root = target.root.replace(/\\/g, '/').replace(/\/+$/, '')
                 const finalPath = result.finalPath.replace(/\\/g, '/')
                 const windows = /^(?:[A-Za-z]:\/|\/\/)/.test(root)
                 const normalize = (path: string): string => (windows ? path.toLowerCase() : path)
                 if (!normalize(finalPath).startsWith(normalize(root) + '/'))
-                  throw new Error('克隆目录不属于当前任务')
+                  throw new Error(t('git.panel.cloneOutsideTask'))
                 if (source === getEngineSource())
                   selectRepository(gitFilePath(finalPath.slice(root.length + 1)))
               }}

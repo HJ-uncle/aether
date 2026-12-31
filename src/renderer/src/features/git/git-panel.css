@@ -377,8 +377,8 @@
   text-align: center;
   color: var(--fg-muted);
 }
-.work-git-review__code--A { color: var(--success-fg, #2ea043); }
-.work-git-review__code--D { color: var(--danger-fg, #d73a49); }
+.work-git-review__code--A { color: var(--ok-fg); }
+.work-git-review__code--D { color: var(--danger-fg); }
 .work-git-review__code--M { color: var(--accent); }
 .work-git-review__path {
   flex: 1;

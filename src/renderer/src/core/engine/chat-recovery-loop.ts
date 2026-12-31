@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 export interface RecoveryScope {
   source: number
   sessionId: string
@@ -154,7 +155,7 @@ export function createRecoveryLoop(options: RecoveryLoopOptions): {
         if (generation.unattachableRetries >= limit) {
           generation.retryRequested = false
           publish(generation, 'blocked', {
-            reason: '任务流已断开且后台运行状态未收敛，可点击「重新加载」或「强制解锁会话」。',
+            reason: t('core.recovery.streamDisconnected'),
             unlockable: true,
           })
           settle(generation, false)
@@ -229,13 +230,13 @@ export function snapshotRecoveryOutcome(snapshot: {
     if (snapshot.executionHealth === 'cleanup_unknown') {
       const detail = snapshot.unsettledReason ? `（${snapshot.unsettledReason}）` : ''
       return {
-        blocked: `任务清理状态未确认，无法自动恢复连接${detail}。可尝试「重新加载」或点击「强制解锁会话」。`,
+        blocked: t('core.recovery.cleanupUnconfirmed', { detail }),
         unlockable: true,
       }
     }
     if (snapshot.executionHealth === 'orphaned') {
       return {
-        blocked: '后台运行状态残留且已无活动连接。可点击「强制解锁会话」结束残留状态。',
+        blocked: t('core.recovery.staleBackground'),
         unlockable: true,
       }
     }
@@ -254,7 +255,7 @@ export function durableCancelBody(sessionId: string | null, run: { sessionId: st
 /** Authentication and deleted sessions need user action; ordinary transport failures keep retrying. */
 export function recoveryFailure(code: number, message: string): RecoveryOutcome {
   return [401, 403, 404, 40100, 40300, 40400].includes(code)
-    ? { blocked: message || '无法访问此会话，请检查登录状态或重新打开会话' }
+    ? { blocked: message || t('core.recovery.sessionAccessDenied') }
     : 'retry'
 }
 

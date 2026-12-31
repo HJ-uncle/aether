@@ -1,3 +1,4 @@
+import { tMain } from './i18n'
 import { execFile, spawn } from 'node:child_process'
 import { readdir, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -71,7 +72,7 @@ const developerApplications: DeveloperApplication[] = [
   { id: 'android-studio', label: 'Android Studio', category: 'editor', kind: 'jetbrains', executables: ['studio64.exe', 'studio.exe'], folders: ['Android Studio', 'Android/Android Studio'], registryName: /^Android Studio(?:\s|$)/i, macBundles: ['Android Studio.app'], linuxCommands: ['android-studio', 'studio', 'studio.sh'], toolbox: ['AndroidStudio', 'android-studio'] },
   { id: 'windows-terminal', label: 'Windows Terminal', category: 'terminal', kind: 'windows-terminal', executables: ['wt.exe'], folders: ['Microsoft\\WindowsApps'], registryName: /^Windows Terminal(?:\s|$)/i, macBundles: [], linuxCommands: [] },
   { id: 'powershell', label: 'PowerShell', category: 'terminal', kind: 'powershell', executables: ['pwsh.exe', 'powershell.exe'], folders: ['PowerShell\\7', 'PowerShell\\7-preview'], registryName: /^PowerShell(?:\s|$)/i, macBundles: [], linuxCommands: [], systemPaths: ['%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'] },
-  { id: 'macos-terminal', label: '终端', category: 'terminal', kind: 'powershell', executables: [], folders: [], registryName: /^$/i, macBundles: ['Terminal.app'], linuxCommands: [], systemPaths: ['/System/Applications/Utilities/Terminal.app'] },
+  { id: 'macos-terminal', get label() { return tMain('openWith.terminalLabel') }, category: 'terminal', kind: 'powershell', executables: [], folders: [], registryName: /^$/i, macBundles: ['Terminal.app'], linuxCommands: [], systemPaths: ['/System/Applications/Utilities/Terminal.app'] },
   { id: 'iterm2', label: 'iTerm2', category: 'terminal', kind: 'powershell', executables: [], folders: [], registryName: /^$/i, macBundles: ['iTerm.app'], linuxCommands: [] }
 ]
 
@@ -155,7 +156,7 @@ export async function detectOpenWithApplications(context = nativeEnvironment): P
     for (const candidate of new Set(candidates)) if (await context.isFile(candidate)) return candidate
     return undefined
   }
-  const explorer: OpenWithInstallation = { app: { id: 'file-explorer', label: '项目目录', available: true, category: 'directory' } }
+  const explorer: OpenWithInstallation = { app: { id: 'file-explorer', label: tMain('openWith.explorerLabel'), available: true, category: 'directory' } }
   const install = (app: DeveloperApplication, executable: string, applicationPath?: string): OpenWithInstallation => ({
     app: {
       id: app.id,
@@ -272,7 +273,7 @@ export function openWithLaunchArguments(
     case 'powershell':
       return ['-NoExit']
     case 'mac-app': {
-      if (!applicationPath) throw new Error('应用路径不可用')
+      if (!applicationPath) throw new Error(tMain('openWith.pathUnavailable'))
       return ['-a', applicationPath, target]
     }
   }
@@ -285,7 +286,7 @@ export function launchOpenWithApplication(
   options?: OpenWithOptions
 ): Promise<void> {
   const command = installation.command
-  if (!command) return Promise.reject(new Error('此打开方式不可用'))
+  if (!command) return Promise.reject(new Error(tMain('openWith.appUnavailable')))
   const terminalTarget = installation.app.category === 'terminal'
     ? (targetKind === 'directory' ? target : path.dirname(target))
     : target
@@ -317,11 +318,11 @@ export function launchOpenWithApplication(
       // stderr underneath it after the short startup observation window.
       if ('unref' in child.stderr && typeof child.stderr.unref === 'function') child.stderr.unref()
     }
-    child.once('error', error => finish(new Error(`无法打开 ${installation.app.label}：${error.message}`)))
+    child.once('error', error => finish(new Error(tMain('openWith.spawnFailed', { label: installation.app.label, error: error.message }))))
     child.once('exit', (code, signal) => {
       if (code === 0) { finish(); return } // Existing editor instances may accept and forward this request.
       const detail = stderr.replace(/\u001b\[[0-9;]*[A-Za-z]/g, '').trim().slice(-1000)
-      finish(new Error(`无法打开 ${installation.app.label}：程序启动后退出（${signal ? `信号 ${signal}` : `退出码 ${code}`}）${detail ? `\n${detail}` : ''}`))
+      finish(new Error(tMain('openWith.exitFailed', { label: installation.app.label, reason: signal ? tMain('openWith.signal', { signal }) : tMain('openWith.exitCode', { code }), detail: detail ? `\n${detail}` : '' })))
     })
     child.once('spawn', () => {
       child.unref()

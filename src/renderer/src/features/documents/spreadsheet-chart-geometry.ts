@@ -1,3 +1,5 @@
+import { formatNumber } from '@renderer/core/i18n'
+
 export interface ChartScale {
   ticks: number[]
   formatTick(value: number): string
@@ -104,5 +106,5 @@ export function spreadsheetChartNumber(value: number, stepExponent?: number): st
     return value.toExponential(precision).replace(/(\.\d*?[1-9])0+e/, '$1e').replace(/\.0+e/, 'e')
   }
   const precision = stepExponent === undefined ? 4 : Math.max(0, Math.min(20, -Math.floor(stepExponent)))
-  return new Intl.NumberFormat('zh-CN', { maximumFractionDigits: precision }).format(value)
+  return formatNumber(value, { maximumFractionDigits: precision })
 }

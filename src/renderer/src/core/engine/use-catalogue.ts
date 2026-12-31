@@ -1,5 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import type { CatalogueCache } from './catalogue-cache'
+import { t } from '../i18n'
 
 interface CatalogueResult<T> { scope: string; revision: number; value?: T; loading: boolean; error: string | null }
 
@@ -17,7 +18,7 @@ export function useCatalogue<T>(cache: CatalogueCache<T>, scope: string, enabled
       if (current && revision === cache.getRevision()) setResult({ scope, revision, value, loading: false, error: null })
     }).catch((cause: unknown) => {
       if (current && revision === cache.getRevision()) setResult({ scope, revision, loading: false,
-        error: cause instanceof Error ? cause.message : '无法读取目录，请重试' })
+        error: cause instanceof Error ? cause.message : t('core.catalogue.loadFailed') })
     })
     return () => { current = false }
     // The caller encodes every request identity in scope; changing callback identity does not refetch.

@@ -2,6 +2,7 @@
  * loads the complete Work catalog while fetching only requested or nearby bodies,
  * respects boundaries and keyboard operation, and keeps its compact popover within
  * the reading pane in both appearances. Long conversations use a bounded turn window.
+ * Scrolling retries transient history failures silently and isolates persistent failures to the gap.
  * The isolated HTTP fixture does not send prompts or mutate conversation data. */
 import { _electron as electron, expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test'
 import { createServer, type ServerResponse } from 'node:http'
@@ -39,6 +40,7 @@ for (const id of [sessionId]) {
 const errors: string[] = [], mutations: string[] = []
 const reads: Array<{ sessionId: string; anchor: string | null; limit: number }> = []
 let heldAnchor: string | undefined, held: { response: ServerResponse; body: string } | undefined
+let historyFault: { anchor: string; remaining: number } | undefined
 const envelope = (data: unknown): string => JSON.stringify({ code: 200, message: 'ok', data })
 function releaseRead(nextAnchor?: string, preserveHeldAnchor = false): void {
   held?.response.end(held.body); held = undefined
@@ -97,6 +99,11 @@ const server = createServer((request, response) => { void (async () => {
     if (start < 0) throw new Error(`Missing requested turn ${anchor}`)
     const selected = users.slice(start, start + limit), ids = new Set(selected.map(row => row.conversationId))
     reads.push({ sessionId: id, anchor, limit })
+    if (id === sessionId && historyFault && anchor === historyFault.anchor && historyFault.remaining > 0) {
+      historyFault.remaining--
+      response.writeHead(503).end(JSON.stringify({ code: 503, message: 'History temporarily unavailable', data: null }))
+      return
+    }
     const body = envelope({ schemaVersion: 1, grouping: 'root', turns: users.map(row => ({
       userMessageId: row.id, conversationId: row.conversationId, preview: row.content, createdAt: row.createdAt })),
       messages: rows.filter(row => ids.has(row.conversationId)), loadedTurnIds: selected.map(row => row.id),
@@ -149,7 +156,7 @@ async function seed(mode: Mode, targetSessionId = session(mode), preserveReadHol
     const stored = (await window.aether.storage.loadAll()).entries[key] as { activeTaskId?: string }
     return stored?.activeTaskId
   }, storageKey)).toBe(sessionId)
-  await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
+  await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎就绪')
   const expectedCount = runs.get(targetSessionId)!.length
   await expect(nav(mode)).toHaveAttribute('data-variant', 'waves')
   await expect(nav(mode).locator('.chat__nav-waves')).toHaveAttribute('data-nav-count', String(expectedCount))
@@ -191,7 +198,7 @@ test.describe.serial('默认工作台消息导航', () => {
     app = await electron.launch({ args: [process.env.AETHER_E2E_APP_ENTRY || join(root, 'out/main/index.js'), `--user-data-dir=${fixture}`], cwd: root, env })
     page = await app.firstWindow(); page.on('pageerror', error => errors.push(error.message)); page.on('crash', () => errors.push('Renderer crashed'))
     await app.evaluate(({ BrowserWindow }) => { const window = BrowserWindow.getAllWindows()[0]; window.setContentSize(1440, 900); window.show(); window.focus() })
-    await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+    await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
   })
   test.afterEach(async ({}, info) => {
     releaseRead()
@@ -469,6 +476,111 @@ test.describe.serial('默认工作台消息导航', () => {
       histories.set(sessionId, originalHistory); runs.set(sessionId, originalRuns)
     }
   })
+
+  test('历史预取被导航打断后，仍可见的缺口自动补齐，不等待迟到响应', async () => {
+    const originalRuns = runs.get(sessionId)!, originalHistory = histories.get(sessionId)!
+    runs.set(sessionId, originalRuns.slice(0, 12))
+    histories.set(sessionId, originalHistory.slice(0, 24))
+    try {
+      await seed('work')
+      const pane = scroller('work'), anchor = userId(sessionId, 1)
+      const before = reads.length
+      await pane.hover({ position: { x: 24, y: 120 } })
+      heldAnchor = anchor
+      await page.mouse.wheel(0, await pane.evaluate(node => -node.scrollHeight))
+      await expect.poll(() => Boolean(held)).toBe(true)
+      heldAnchor = undefined // Only the original viewport read remains blocked.
+      const notices = await page.evaluateHandle(() => {
+        const seen: string[] = []
+        const observer = new MutationObserver(() => {
+          if (document.querySelector('.conversation-turn-placeholder__error')) seen.push('failed')
+        })
+        observer.observe(document.body, { childList: true, subtree: true })
+        return { observer, seen }
+      })
+      await nav('work').getByRole('button', { name: '回到顶部', exact: true }).click()
+      await expect(pane).toContainText('ANSWER_1：')
+      await expect(pane).toContainText('ANSWER_2：')
+      expect(reads.slice(before).map(read => read.anchor)).toEqual([anchor, userId(sessionId, 0), anchor])
+      releaseRead()
+      // The top button pins the pane at zero, not the 8px inset of a row jump.
+      await pane.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+      expect(await pane.evaluate(node => node.scrollTop)).toBeLessThanOrEqual(1)
+      await expect(pane.locator(`[data-turn-id="${turnId('work', 0)}"] .work-message--user`)).toBeInViewport({ ratio: 0.95 })
+      await expect(pane).toContainText('ANSWER_2：')
+      expect(await notices.evaluate(({ observer, seen }) => { observer.disconnect(); return seen })).toEqual([])
+      await notices.dispose()
+    } finally {
+      releaseRead()
+      histories.set(sessionId, originalHistory); runs.set(sessionId, originalRuns)
+    }
+  })
+
+  for (const persistent of [false, true]) {
+    test(persistent ? '滚轮读取历史：三次失败后仅显示局部重试，手动重试恢复' : '滚轮读取历史：两次临时失败后无需操作自动恢复，不闪现错误', async () => {
+      // Leave exactly one missing turn above the ten-turn tail. Reading another
+      // gap cannot accidentally trigger or satisfy the retry under test.
+      const originalRuns = runs.get(sessionId)!, originalHistory = histories.get(sessionId)!
+      const anchor = userId(sessionId, 0), before = reads.length
+      const attempts = () => reads.slice(before).filter(read => read.sessionId === sessionId && read.anchor === anchor).length
+      runs.set(sessionId, originalRuns.slice(0, 11))
+      histories.set(sessionId, originalHistory.slice(0, 22))
+      try {
+        await seed('work')
+        const pane = scroller('work')
+        const first = pane.locator(`[data-turn-id="${turnId('work', 0)}"] .work-message--assistant`)
+        const failure = pane.locator('.conversation-turn-placeholder__error')
+        const retry = failure.getByRole('button', { name: '重试加载此轮历史消息', exact: true })
+        const reading = pane.locator(`[data-turn-id="${turnId('work', 1)}"] .work-message--user`)
+        await expect(pane.locator(`[data-turn-id="${turnId('work', 10)}"] .work-message--assistant`)).toBeInViewport()
+        await expect(first).toHaveCount(0)
+        await pane.hover({ position: { x: 24, y: 120 } })
+        expect(attempts()).toBe(0)
+        historyFault = { anchor, remaining: persistent ? Infinity : 2 }
+        // Catch notices even if the next successful render immediately removes them.
+        const notices = await page.evaluateHandle(allowLocal => {
+          const selector = '.work-view .ui-issue, .toast-host__item--error' + (allowLocal ? '' : ', .conversation-turn-placeholder__error')
+          const seen: string[] = []
+          const observer = new MutationObserver(() => {
+            const notice = document.querySelector(selector)
+            if (notice) seen.push(notice.textContent ?? selector)
+          })
+          observer.observe(document.body, { childList: true, subtree: true })
+          return { observer, seen }
+        }, persistent)
+        // Pause the successful response to check the old reading context
+        // before the real turn replaces the differently sized placeholder.
+        if (!persistent) heldAnchor = anchor
+        await page.mouse.wheel(0, await pane.evaluate(node => -node.scrollHeight))
+        if (persistent) {
+          await expect(failure).toContainText('部分历史消息加载失败', { timeout: 10_000 })
+          await expect(retry).toBeInViewport()
+          expect(attempts()).toBe(3)
+          await expect(first).toHaveCount(0)
+        } else {
+          await expect.poll(() => Boolean(held), { timeout: 10_000 }).toBe(true)
+        }
+        await expect(reading).toBeInViewport({ ratio: 0.95 })
+        if (persistent) {
+          historyFault = undefined
+          await retry.click()
+        } else releaseRead()
+        await expect(first).toContainText('ANSWER_1：', { timeout: 10_000 })
+        await expect(failure).toHaveCount(0)
+        await pane.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+        await expect(first).toBeInViewport()
+        await expect(reading).toBeInViewport({ ratio: 0.95 })
+        expect(attempts()).toBe(persistent ? 4 : 3)
+        expect(await notices.evaluate(({ observer, seen }) => { observer.disconnect(); return seen })).toEqual([])
+        await notices.dispose()
+        expect(await pane.evaluate(node => node.scrollTop)).toBeLessThanOrEqual(1)
+        await expect(pane.locator(`[data-turn-id="${turnId('work', 0)}"] .work-message--user`)).toBeInViewport({ ratio: 0.95 })
+      } finally {
+        historyFault = undefined
+        histories.set(sessionId, originalHistory); runs.set(sessionId, originalRuns)
+      }
+    })
+  }
 
   test('长会话在末尾跟随新增正文，上翻阅读时保持位置，回到最新后继续跟随', async () => {
     const originalHistory = histories.get(sessionId)!, originalRuns = runs.get(sessionId)!

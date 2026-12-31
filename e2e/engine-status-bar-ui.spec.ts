@@ -43,7 +43,7 @@ test.beforeAll(async () => {
   app = await electron.launch({ args: [process.env.AETHER_E2E_APP_ENTRY || join(root, 'out/main/index.js'), `--user-data-dir=${profile}`], cwd: root, env })
   page = await app.firstWindow(); page.on('pageerror', error => errors.push(error.message)); page.on('crash', () => errors.push('Renderer crashed'))
   await app.evaluate(({ BrowserWindow }) => { const win = BrowserWindow.getAllWindows()[0]; win.show(); win.focus() })
-  await expect(bar()).toContainText('引擎：就绪', { timeout: 90_000 })
+  await expect(bar()).toContainText('引擎就绪', { timeout: 90_000 })
   original = await page.evaluate(() => window.aether.engine.getSnapshot())
   await app.evaluate(({ ipcMain }, { channels, snapshot }) => {
     const state = (globalThis as MainFixture).__engineStatusFixture = { snapshot, calls: [] }
@@ -59,9 +59,9 @@ test.beforeAll(async () => {
 test.beforeEach(async () => {
   await snapshot()
   await app!.evaluate(() => { (globalThis as MainFixture).__engineStatusFixture.calls.length = 0 })
-  await page.reload(); await expect(bar()).toContainText('引擎：就绪')
+  await page.reload(); await expect(bar()).toContainText('引擎就绪')
   await snapshot()
-  await expect(bar()).toContainText('引擎：就绪')
+  await expect(bar()).toContainText('引擎就绪')
   await windowSize(1320)
 })
 
@@ -85,7 +85,7 @@ test.afterAll(async () => {
 test('底栏只显示状态，点击或 Enter 直接打开引擎管理', async () => {
   await expect(page.locator('.work-sidebar')).not.toContainText('引擎已连接')
   await expect(page.locator('.work-sidebar')).not.toContainText('引擎未就绪')
-  const status = engine().getByRole('button', { name: '引擎：就绪', exact: true })
+  const status = engine().getByRole('button', { name: '引擎就绪', exact: true })
   await expect(status).toBeVisible()
   await expect(engine().getByRole('button')).toHaveCount(1)
   await expect(bar().locator('.status-bar__engine-toggle, .status-bar__engine-actions')).toHaveCount(0)
@@ -105,18 +105,18 @@ test('状态与悬停不暴露地址、端口、进程号及原始错误', async
   for (const phase of ['ready', 'error', 'starting'] as const) {
     await snapshot({ phase, pid: 918273, adopted: true, entryPath: 'C:/private-runtime-path/index.js', dataDir: 'C:/private-data-path',
       error: phase === 'ready' ? null : `secret-status-error ${fixture.origin} credentials=private-token` })
-    await expect(engine()).toContainText(phase === 'ready' ? '引擎：就绪' : phase === 'error' ? '引擎：异常' : '引擎：连接中')
+    await expect(engine()).toContainText(phase === 'ready' ? '引擎就绪' : phase === 'error' ? '引擎异常' : '引擎连接中')
     for (const value of privateValues) expect(await engine().evaluate(element => element.outerHTML)).not.toContain(value)
-    await expect(engine().getByRole('button', { name: /^引擎：/ })).toHaveAttribute('title', '打开引擎设置')
+    await expect(engine().getByRole('button', { name: /^引擎/ })).toHaveAttribute('title', '打开引擎设置')
     if (phase !== 'ready') {
       await snapshot({ phase: 'error', mode: 'embedded', connectionIssue: 'authentication-required' })
-      await expect(engine()).toContainText('引擎：启动失败')
+      await expect(engine()).toContainText('引擎启动失败')
       await expect(engine()).not.toContainText('需要登录')
       await snapshot({ mode: original.mode, connectionIssue: null })
     }
   }
   await snapshot()
-  await engine().getByRole('button', { name: '引擎：就绪', exact: true }).click()
+  await engine().getByRole('button', { name: '引擎就绪', exact: true }).click()
   const settings = page.getByRole('dialog', { name: '设置', exact: true })
   await expect(settings).toBeVisible()
   await expect(settings.getByRole('tablist', { name: '设置范围', exact: true })).toHaveCount(0)
@@ -135,7 +135,7 @@ test('状态与悬停不暴露地址、端口、进程号及原始错误', async
 })
 
 test('引擎管理只提供适用的操作；首次连接与自动重连均可取消', async () => {
-  await snapshot({ phase: 'idle', baseUrl: '' }); await expect(engine()).toContainText('引擎：未连接')
+  await snapshot({ phase: 'idle', baseUrl: '' }); await expect(engine()).toContainText('引擎未连接')
   await engine().getByRole('button').click()
   const primary = controls().getByTestId('engine-connection-primary')
   await expect(primary).toHaveText('连接引擎'); await primary.click()
@@ -145,7 +145,7 @@ test('引擎管理只提供适用的操作；首次连接与自动重连均可�
   await expect.poll(recorded).toEqual([IPC.invoke.engineApplyConnection, IPC.invoke.engineStop])
   for (const attempt of [0, 2]) {
     await snapshot({ phase: 'starting', baseUrl: '', reconnectAttempt: attempt, error: attempt ? 'network temporarily unavailable' : null })
-    await expect(engine()).toContainText(attempt ? '引擎：重新连接中' : '引擎：连接中')
+    await expect(engine()).toContainText(attempt ? '引擎重新连接中' : '引擎连接中')
     await expect(primary).toHaveText('取消连接'); await expect(primary).toBeEnabled(); await primary.click()
     await expect.poll(recorded).toHaveLength(attempt ? 4 : 3)
   }
@@ -158,7 +158,7 @@ test('本机换端口与启动失败在两个详情页给出相同事实', async
     preferredPort: 12323, attemptedPort: 12325, portFallbackReason: 'occupied', pid: 918273,
     runtimeSource: 'imported', buildId: `sha256:${'a'.repeat(64)}` })
   const notice = '首选端口被占用，已自动改用 12325。连接正常，无需操作。'
-  await engine().getByRole('button', { name: '引擎：就绪', exact: true }).click()
+  await engine().getByRole('button', { name: '引擎就绪', exact: true }).click()
   await expect(currentConnection()).toContainText(notice)
   await currentConnection().locator('summary').filter({ hasText: /^连接详情$/ }).click()
   await expect(currentConnection()).toContainText(`sha256:${'a'.repeat(64)}`)
@@ -175,8 +175,8 @@ test('本机换端口与启动失败在两个详情页给出相同事实', async
     error: '本机引擎在验证工具访问时失败（端口 12325）：引擎拒绝了认证' })
   await expect(monitor.getByRole('alert')).toContainText('本机引擎在验证工具访问时失败（端口 12325）')
   await expect(monitor.getByRole('alert')).not.toContainText('个人账号')
-  await expect(engine()).toContainText('引擎：启动失败')
-  await engine().getByRole('button', { name: '引擎：启动失败', exact: true }).click()
+  await expect(engine()).toContainText('引擎启动失败')
+  await engine().getByRole('button', { name: '引擎启动失败', exact: true }).click()
   await expect(currentConnection().getByRole('alert')).toHaveText('本机引擎在验证工具访问时失败（端口 12325）：引擎拒绝了认证')
   await expect(controls().getByRole('button', { name: '前往登录', exact: true })).toHaveCount(0)
   await expect(currentConnection()).not.toContainText('需要登录后才能开始工作')
@@ -331,7 +331,7 @@ test('监控页真实渲染趋势、进程排序折叠与独立存储刷新', as
     const path = info.outputPath(`monitor-compact-${appearance}.png`)
     await page.screenshot({ path, animations: 'disabled' }); await info.attach(`monitor-compact-${appearance}`, { path, contentType: 'image/png' })
   }
-  await page.getByRole('complementary', { name: '应用导航', exact: true }).getByRole('button', { name: '工作台', exact: true }).click()
+  await page.getByRole('complementary', { name: '应用导航', exact: true }).getByRole('button', { name: '新任务', exact: true }).click()
   await expect(monitor).toHaveCount(0)
   await app!.evaluate(({ ipcMain }, { requestChannel }) => {
     const state = globalThis as MainFixture
@@ -350,7 +350,7 @@ test('监控页回放启动阶段的引擎输出', async () => {
   }, { channel: IPC.invoke.engineGetLogHistory, marker })
   await snapshot({ mode: 'embedded', phase: 'ready', baseUrl: 'http://127.0.0.1:1', port: 1, pid: 100, instanceId: 'fixture', dataDir: null })
   await page.reload()
-  await expect(bar()).toContainText('引擎：就绪')
+  await expect(bar()).toContainText('引擎就绪')
   await page.getByRole('button', { name: '引擎监控', exact: true }).click()
   const monitor = page.locator('.work-page--monitor')
   await monitor.locator('.engine-monitor__logs > summary').click()
@@ -430,7 +430,7 @@ test('深浅色和窄窗下底栏状态悬停无背景且不溢出', async ({}, 
     expect(engineBounds!.width).toBeLessThan(160)
     await expect(engine().getByRole('button')).toHaveCount(1)
     expect(await bar().evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1)
-    const status = engine().getByRole('button', { name: '引擎：就绪', exact: true })
+    const status = engine().getByRole('button', { name: '引擎就绪', exact: true })
     await expect(status).toBeInViewport({ ratio: 1 })
     await status.hover()
     await expect(status).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')

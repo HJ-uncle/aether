@@ -1,6 +1,6 @@
 // Pure menu targeting: no Electron, Monaco worker or workspace IPC required.
 import { test, expect } from 'vitest'
-import { isWorkspaceMenuCommandEnabled, WORKSPACE_MENU_COMMANDS, workspacePreviewActionAvailability } from '../workspace/workspace-menu-contract'
+import { isMarkdownFile, isWorkspaceMenuCommandEnabled, selectWorkspacePreviewTarget, WORKSPACE_MENU_COMMANDS, workspacePreviewActionAvailability } from '../workspace/workspace-menu-contract'
 
 test('编辑与预览菜单只接受当前有效目标', () => {
   const editor = { hasAction: () => true }
@@ -27,6 +27,19 @@ test('预览动作不会落到隐藏、加载中或不支持的目标', () => {
   expect(workspacePreviewActionAvailability([preview], 'refresh')).toBe(true)
   expect(workspacePreviewActionAvailability([{ ...preview, visible: false }], 'refresh')).toBe(false)
   expect(workspacePreviewActionAvailability([{ ...preview, loading: true }], 'refresh')).toBe(false)
+  expect(workspacePreviewActionAvailability([{ ...preview, path: '/notes/guide.markdown' }], 'markdown')).toBe(true)
+  expect(workspacePreviewActionAvailability([{ ...preview, path: '/notes/guide.mdx' }], 'markdown')).toBe(true)
+  expect(workspacePreviewActionAvailability([{ ...preview, path: '/notes/guide.mdown' }], 'markdown')).toBe(false)
+  expect(workspacePreviewActionAvailability([{ ...preview, path: '/notes/readme.md', hasMarkdownToggle: false }], 'markdown')).toBe(false)
+  expect(workspacePreviewActionAvailability([{ ...preview, hasRefresh: false }], 'refresh')).toBe(false)
   expect(workspacePreviewActionAvailability([{ ...preview, path: '/notes/main.ts' }], 'markdown')).toBe(false)
   expect(workspacePreviewActionAvailability([{ ...preview, focused: false }, { ...preview, focused: true, loading: true }], 'refresh')).toBe(false)
+  expect(isMarkdownFile('README.MD')).toBe(true)
+  expect(isMarkdownFile('doc.mdx')).toBe(true)
+  expect(isMarkdownFile('doc.mdown')).toBe(false)
+  const first = { ...preview, path: '/notes/a.md', focused: false }
+  const last = { ...preview, path: '/notes/b.ts', focused: false }
+  expect(selectWorkspacePreviewTarget([first, last])).toBe(last)
+  expect(selectWorkspacePreviewTarget([{ ...first, focused: true }, last])?.path).toBe('/notes/a.md')
+  expect(selectWorkspacePreviewTarget([{ ...first, active: false }, { ...last, visible: false }])).toBeUndefined()
 })

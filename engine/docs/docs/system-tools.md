@@ -13,7 +13,7 @@
 | 功能 | 当前标准名称 | 说明 |
 | --- | --- | --- |
 | 文件与检索 | read_file、write_file、edit_file、list_files、delete_file、create_dir、glob、grep | 统一读文件包含类型识别、分页/预览与 OCR 路径；写入和删除受工作区与变更记录约束 |
-| 命令 | execute_cmd、command_output、wait_command、wait_commands、cancel_command | 启动、读取、单个/批量等待和取消真实命令任务；不要用旧 Task 队列身份查询 |
+| 命令 | execute_cmd、command_output、wait_command、wait_commands、write_command_stdin、cancel_command | 启动、读取、单个/批量等待、写入 stdin / 调整 PTY 尺寸和取消真实命令任务；不要用旧 Task 队列身份查询 |
 | 代码分析 | codegraph、code_diagnose | 图查询/索引与语言诊断；只读研究子代理不能建立索引 |
 | 计划与提问 | plan_update、ask_user | 更新会话计划；提问与操作批准语义分离 |
 | 历史 | search_history | 按权限查询历史，不能把摘要当成完整原文 |
@@ -29,7 +29,7 @@
 
 浏览器目录的具体 schema 来自 [browser-tools.ts](../../src/tools/browser/browser-tools.ts)。截图内联、保存到工作区和成果交付是不同动作；不应把预览等同已写入可交付文件。
 
-命令回执使用 `command_result` v1；`wait_commands` 聚合为 `command_results` v1，每项保留自己的状态、输出或错误。`wait_command({ jobId, waitMs?, cursor?, cursorOffset? })` 等待一个任务，`wait_commands({ jobs: [{ jobId, cursor?, cursorOffset? }], waitMs? })` 并发等待 1–8 个不同任务。默认等待 10 秒、最多 60 秒，所有任务共享同一截止时间；0 表示立即读取。等待超时保留真实 `running`/`cancelling` 状态，既不取消也不重新启动命令。
+命令回执使用 `command_result` v1；`wait_commands` 聚合为 `command_results` v1，每项保留自己的状态、输出或错误。`wait_command({ jobId, waitMs?, cursor?, cursorOffset? })` 等待一个任务，`wait_commands({ jobs: [{ jobId, cursor?, cursorOffset? }], waitMs? })` 并发等待 1–8 个不同任务。默认等待 30 秒、最多 3600 秒（1 小时），所有任务共享同一截止时间；0 表示立即读取。等待超时保留真实 `running`/`cancelling` 状态，既不取消也不重新启动命令。
 
 `execute_cmd` 在启动前要求本次输出预算至少 1024 字符，确保能够交付真实任务 ID 和执行状态；不足时不启动进程。进程已执行但日志读取失败时，仍保留真实退出状态、文件变化和源码保护选择，并提示用 `command_output` 重读，不能重复执行原命令。
 

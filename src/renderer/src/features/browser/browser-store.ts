@@ -5,10 +5,10 @@ import {
   type BrowserSettings,
   type BrowserTabState
 } from '@shared/browser'
+import { t } from '@renderer/core/i18n'
 import { toast } from '@renderer/core/toast'
-import { getBrowserPresentationScope, getBrowserSurfaceOwner, onBrowserPresentationChanged } from '@renderer/core/browser/presentation'
+import { getBrowserSurfaceOwner, onBrowserPresentationChanged } from '@renderer/core/browser/presentation'
 import { BrowserScopeRegistry, browserScopeKey } from '@renderer/core/browser/scope'
-import type { ClientSurfaceScope } from '@renderer/core/platform/surface-scope'
 import { getEngineSource, subscribeEngineSource } from '@renderer/core/engine/source'
 import { closePluginDevelopment, openPluginDevelopment, refreshPluginDevelopment, pluginDevelopmentPath, type PluginDevelopmentSession } from '@renderer/core/engine/plugins'
 import { requestOrThrow } from '@renderer/core/engine/client'
@@ -61,25 +61,25 @@ function updatePluginDocument(tabId: string, value: PluginBrowserDocument): void
 /** Only structured registered plugin identities can enter this renderer-owned surface. */
 export async function openPluginBrowserPage(page: ExtensionPage, context: ExtensionContext, development?: PluginDevelopmentSession): Promise<void> {
   const source = getEngineSource(), scope = browserScopeKey(getBrowserSurfaceOwner())
-  if (page.identity.source !== source || !development && !extensionRegistry.has(page.identity)) throw new Error('插件版本已变化，请重新打开。')
-  if (page.declaration?.kind !== 'webview') throw new Error('此插件没有自定义页面。')
+  if (page.identity.source !== source || !development && !extensionRegistry.has(page.identity)) throw new Error(t('browser.store.pluginVersionChanged'))
+  if (page.declaration?.kind !== 'webview') throw new Error(t('browser.store.pluginNoCustomPage'))
   await initializeBrowser()
   if (source !== getEngineSource() || scope !== browserScopeKey(getBrowserSurfaceOwner())) return
-  if (pluginDocuments.size >= 16) throw new Error('已打开 16 个插件页面，请先关闭不需要的标签。')
+  if (pluginDocuments.size >= 16) throw new Error(t('browser.store.pluginLimitReached'))
   const owner = getBrowserSurfaceOwner()
   let document: PluginBrowserDocument = { page, context: { ...context }, generation: 1, presentation: { ...owner, sessionId: owner.sessionId ?? null } }
   if (development) {
     const opened = await openPluginDevelopment(development.path)
     try {
-      if (source !== getEngineSource() || scope !== browserScopeKey(getBrowserSurfaceOwner())) throw new Error('会话或引擎已变化。')
-      if (opened.session.hash !== development.hash || !opened.application) throw new Error('源码已变化，请刷新开发预览后重试。')
+      if (source !== getEngineSource() || scope !== browserScopeKey(getBrowserSurfaceOwner())) throw new Error(t('browser.store.sessionOrEngineChanged'))
+      if (opened.session.hash !== development.hash || !opened.application) throw new Error(t('browser.store.devSourceChanged'))
       let session = opened.session
       if (development.permissionGrants?.length) {
         const value = await requestOrThrow<{ session: PluginDevelopmentSession }>({ method: 'PUT', path: `${pluginDevelopmentPath(session.devSessionId)}/permissions`, body: { grants: development.permissionGrants, revision: session.revision, hash: session.hash } })
-        if (value.session.devSessionId !== session.devSessionId || value.session.hash !== session.hash) throw new Error('开发权限回执已失效。')
+        if (value.session.devSessionId !== session.devSessionId || value.session.hash !== session.hash) throw new Error(t('browser.store.devPermissionInvalid'))
         session = value.session
       }
-      if (source !== getEngineSource() || scope !== browserScopeKey(getBrowserSurfaceOwner())) throw new Error('会话或引擎已变化。')
+      if (source !== getEngineSource() || scope !== browserScopeKey(getBrowserSurfaceOwner())) throw new Error(t('browser.store.sessionOrEngineChanged'))
       document = { ...document, development: session, page: { ...page, application: opened.application, identity: { ...page.identity, revision: session.revision, hash: session.hash, instanceId: `${session.devSessionId}:${session.hash}` } } }
     } catch (error) { if (source === getEngineSource()) await closePluginDevelopment(opened.session).catch(() => {}); throw error }
   }
@@ -99,11 +99,11 @@ export async function reloadBrowserTab(tabId: string): Promise<void> {
     const value = await refreshPluginDevelopment(document.development)
     if (pluginDocuments.get(tabId) !== document || document.page.identity.source !== getEngineSource()) return
     const page = value.application?.manifest.contributes?.pages?.find(item => item.id === document.page.localId)
-    if (!value.application || page?.kind !== 'webview') throw new Error('源码中已移除此页面。')
+    if (!value.application || page?.kind !== 'webview') throw new Error(t('browser.store.devPageRemoved'))
     updatePluginDocument(tabId, { ...document, development: value.session, generation: document.generation + 1,
       page: { ...document.page, id: extensionId(value.session.manifest.id, page.id), title: page.title, scope: page.scope ?? 'global', declaration: page, application: value.application, identity: { ...document.page.identity, pluginId: value.session.manifest.id, revision: value.session.revision, hash: value.session.hash, instanceId: `${value.session.devSessionId}:${value.session.hash}` } } })
   } else {
-    if (!extensionRegistry.has(document.page.identity)) throw new Error('插件已停用或版本已变化。')
+    if (!extensionRegistry.has(document.page.identity)) throw new Error(t('browser.store.pluginDisabledOrChanged'))
     updatePluginDocument(tabId, { ...document, generation: document.generation + 1 })
   }
 }
@@ -111,13 +111,13 @@ export function navigatePluginBrowserPage(tabId: string, target: string): void {
   const document = pluginDocuments.get(tabId)
   if (!document) return
   const declaration = document.page.application?.manifest.contributes?.pages?.find(page => extensionId(document.page.identity.pluginId, page.id) === target)
-  if (!declaration || declaration.kind !== 'webview') throw new Error('此浏览器标签只能打开同一插件的自定义页面。')
+  if (!declaration || declaration.kind !== 'webview') throw new Error(t('browser.store.pluginSamePluginOnly'))
   updatePluginDocument(tabId, { ...document, generation: document.generation + 1, page: { ...document.page, id: target, localId: declaration.id, title: declaration.title, declaration } })
 }
 subscribeEngineSource(() => { for (const tabId of pluginDocuments.keys()) { pluginDocuments.delete(tabId); receive({ type: 'closed', tabId }) } })
 extensionRegistry.subscribe(() => { for (const [tabId, document] of pluginDocuments) if (!document.development && !extensionRegistry.has(document.page.identity)) { pluginDocuments.delete(tabId); receive({ type: 'closed', tabId }) } })
-export function getBrowserState(mode?: ClientSurfaceScope): BrowserState {
-  const scope = mode ? getBrowserPresentationScope(mode) : getBrowserSurfaceOwner()
+export function getBrowserState(): BrowserState {
+  const scope = getBrowserSurfaceOwner()
   const key = browserScopeKey(scope), cached = snapshots.get(key)
   if (cached?.source === state) return cached.value
   const value = { ...state, ...registry.view(scope) }
@@ -129,11 +129,21 @@ export function onBrowserState(listener: () => void): () => void {
   listeners.add(listener)
   return () => listeners.delete(listener)
 }
-export function useBrowserState(mode?: ClientSurfaceScope): BrowserState {
-  return useSyncExternalStore(onBrowserState, () => getBrowserState(mode))
+export function useBrowserState(): BrowserState {
+  return useSyncExternalStore(onBrowserState, () => getBrowserState())
+}
+
+function isWebviewHostEvent(event: BrowserEvent): boolean {
+  return (
+    event.type === 'mount-webview' ||
+    event.type === 'unmount-webview' ||
+    event.type === 'paint-lease' ||
+    event.type === 'guest-pointer-down'
+  )
 }
 
 function receive(event: BrowserEvent): void {
+  if (isWebviewHostEvent(event)) return
   registry.receive(event)
   publish({})
 }
@@ -156,6 +166,7 @@ export function initializeBrowser(): Promise<void> {
   if (starting) return starting
   const observed = new Set<string>()
   unsubscribe = window.aether.browser.onEvent((event) => {
+    if (isWebviewHostEvent(event)) return
     observed.add(event.tabId)
     receive(event)
   })

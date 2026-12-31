@@ -14,11 +14,13 @@ import { invalidateHistoryRuntimeCache } from '@renderer/core/engine/history-run
 import { forgetCommandSession } from '@renderer/core/engine/command-job-store'
 import { sessionViewCache } from '@renderer/core/engine/session-view-cache'
 import { allowRoot, invalidateSessionFileTarget } from '@renderer/core/workspace/fs-client'
+import { requestSessionRefresh } from '@renderer/core/workbench/preview-request'
 import { canvasStorageKey, forgetCanvasBoard } from '../canvas/canvas-board'
 import { forgetSubagentPanelMemory } from '../collaboration/SubagentsPanel'
 import { forgetConversationViewCache } from '../conversation/ConversationView'
 import { nextStepEngineScope } from '../conversation/next-step-store'
 import { removePendingSession } from '../history/pending-sessions'
+import { t } from '@renderer/core/i18n'
 import {
   normalizeProjectPath,
   patchProjectPreferences,
@@ -142,6 +144,7 @@ export function invalidateRendererSessionCaches(source: string, sessionId: strin
   forgetConversationViewCache(sessionId)
   forgetSubagentPanelMemory(sessionId)
   invalidateSessionFileTarget(sessionId)
+  requestSessionRefresh(getEngineSource(), sessionId)
   removePendingSession(sessionId)
   sessionViewCache.invalidate(getEngineSource(), source, sessionId)
   if (typeof localStorage !== 'undefined') {
@@ -226,7 +229,7 @@ export async function applyImportedSessionToClient(
   const now = Date.now()
   updateSessionState(source, state => {
     const existing = state.tasks.find(item => item.id === sessionId)
-    const resolvedTitle = meta?.title?.trim() || options.fallbackTitle?.trim() || existing?.title || '导入的会话'
+    const resolvedTitle = meta?.title?.trim() || options.fallbackTitle?.trim() || existing?.title || t('sessions.importedTitle')
     const nextTask: SessionTask = {
       id: sessionId,
       title: resolvedTitle,

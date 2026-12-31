@@ -5,8 +5,11 @@ import {
   canDiscoverCatalog,
   catalogFormDefaults,
   initialModelForm,
+  parseChatExtraParams,
   newModelOverrides
 } from '../engine/model-form'
+import { imageQualityPresetValues, mediaQualityPresets } from '../../features/models/MediaPresetInput'
+import { applyLanguagePreference, ensureNamespaceLoaded } from '../i18n'
 import type { EngineModel } from '../engine/models'
 
 function stubModel(overrides: Partial<EngineModel> = {}): EngineModel {
@@ -118,6 +121,47 @@ describe('model form capability switches stay aligned with saved overrides', () 
   })
 })
 
+describe('chat extra parameters cannot bypass the tool switch', () => {
+  test.each(['tool_choice', 'TOOLCHOICE', 'tools[0].function', 'functions', 'function_call', 'toolConfig', 'parallel_tool_calls'])('rejects %s on edit or import', key => {
+    expect(() => parseChatExtraParams(JSON.stringify({ [key]: 'none' }))).toThrow()
+  })
+
+  test.each([true, undefined])('moves saved none to a durable disabled switch despite prior toggle %s', toolCalling => {
+    const model = stubModel({
+      resolvedCapabilities: { vision: true, thinking: true, toolCalling: false },
+      capabilityOverrides: { toolCalling, extraParams: { tool_choice: 'none', top_p: 0.9 } }
+    })
+    const form = initialModelForm(model)
+    expect(form.toolCalling).toBe(false)
+    expect(parseChatExtraParams(form.chatExtraParams)).toEqual({ top_p: 0.9 })
+    expect(buildChatCapabilityPatch(model, form)).toEqual({ toolCalling: false, extraParams: { top_p: 0.9 } })
+    expect(newModelOverrides(catalogFormDefaults(form, model, new Set()))).toMatchObject({ toolCalling: false, extraParams: { top_p: 0.9 } })
+    expect(model.capabilityOverrides?.extraParams).toHaveProperty('tool_choice', 'none')
+  })
+
+  test.each([{ tool_choice: { type: 'auto', disable_parallel_tool_use: true } },
+    { TOOLCHOICE: { type: 'AUTO', allowed_tools: [] } }])('leaves constrained auto visible for explicit repair: %j', extraParams => {
+    const model = stubModel({ capabilityOverrides: { extraParams } })
+    const form = initialModelForm(model)
+    expect(JSON.parse(form.chatExtraParams)).toEqual(extraParams)
+    expect(() => buildChatCapabilityPatch(model, form)).toThrow()
+  })
+
+  test('migrates mixed-case none even if an auto alias is present', () => {
+    const model = stubModel({ capabilityOverrides: { toolCalling: true, extraParams: { ToolChoice: { type: ' NoNe ' }, FUNCTION_CALL: 'auto' } } })
+    const form = initialModelForm(model)
+    expect(form.toolCalling).toBe(false)
+    expect(buildChatCapabilityPatch(model, form)).toMatchObject({ toolCalling: false, extraParams: null })
+  })
+
+  test.each(['auto', { type: 'AUTO' }])('removes an obsolete auto without changing an explicit false: %j', value => {
+    const model = stubModel({ capabilityOverrides: { toolCalling: false, extraParams: { tool_choice: value } } })
+    const form = initialModelForm(model)
+    expect(form.toolCalling).toBe(false)
+    expect(buildChatCapabilityPatch(model, form)).toMatchObject({ extraParams: null })
+  })
+})
+
 describe('DeepSeek catalog form', () => {
   test('does not opt in other families on a shared endpoint, native transports or older saved connections', () => {
     const draft = { ...initialModelForm(), provider: 'custom', modelId: 'team/deepseek-chat' }
@@ -209,5 +253,37 @@ describe('buildGatewayModelUpdate exposes model-level parameters without touchin
       displayName: 'Astra',
       capabilityOverrides: { contextWindow: 256_000 }
     })
+  })
+
+  test('separates dall-e-3 quality presets from modern image models and honors declared presets', async () => {
+    expect(imageQualityPresetValues('dall-e-3')).toEqual(['standard', 'hd'])
+    expect(imageQualityPresetValues('DALL-E-3')).toEqual(['standard', 'hd'])
+    expect(imageQualityPresetValues('dall-e-2')).toEqual([])
+    expect(imageQualityPresetValues('gpt-image-2.6-sunburst')).toEqual(['auto', 'low', 'medium', 'high'])
+    expect(imageQualityPresetValues('gpt-image-1')).toEqual(['auto', 'low', 'medium', 'high'])
+    expect(imageQualityPresetValues('')).toEqual(['auto', 'low', 'medium', 'high'])
+    expect(imageQualityPresetValues('custom-img', ['draft', 'ultra'])).toEqual(['draft', 'ultra'])
+
+    await applyLanguagePreference('zh-CN')
+    await ensureNamespaceLoaded('models', 'zh-CN')
+    expect(mediaQualityPresets(imageQualityPresetValues('gpt-image-2.6-sunburst'))).toEqual([
+      { value: 'auto', label: 'auto', note: '自动' },
+      { value: 'low', label: 'low', note: '低画质' },
+      { value: 'medium', label: 'medium', note: '中等画质' },
+      { value: 'high', label: 'high', note: '高画质（最高）' }
+    ])
+    expect(mediaQualityPresets(imageQualityPresetValues('dall-e-3'))).toEqual([
+      { value: 'standard', label: 'standard', note: '标准画质' },
+      { value: 'hd', label: 'hd', note: '高清（最高）' }
+    ])
+    await applyLanguagePreference('en-US')
+    await ensureNamespaceLoaded('models', 'en-US')
+    expect(mediaQualityPresets(imageQualityPresetValues('gpt-image-2.6-sunburst')).at(-1)).toEqual({
+      value: 'high', label: 'high', note: 'High (Best)'
+    })
+    expect(mediaQualityPresets(imageQualityPresetValues('dall-e-3')).at(-1)).toEqual({
+      value: 'hd', label: 'hd', note: 'HD (Best)'
+    })
+    await applyLanguagePreference('zh-CN')
   })
 })

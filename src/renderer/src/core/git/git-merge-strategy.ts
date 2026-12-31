@@ -9,6 +9,7 @@
 import type { GitResult } from '@shared/git-types'
 
 /** 本模块消费的最小 git store 切面 */
+import { t } from '../i18n'
 export interface MergeStrategyStore {
   divergence: () => Promise<GitResult & { ahead?: number; behind?: number }>
   pullMerge: (remember: boolean) => Promise<GitResult>
@@ -32,8 +33,8 @@ export async function chooseMergeStrategy(
 ): Promise<'merge' | 'rebase' | null> {
   const diff = await store.divergence()
   const detail = diff.success
-    ? `本地有 ${diff.ahead} 个远端没有的提交，远端有 ${diff.behind} 个你本地没有的提交。`
-    : '本地与远端各自都有新的提交。'
+    ? t('core.gitMerge.divergedCounts', { ahead: diff.ahead, behind: diff.behind })
+    : t('core.gitMerge.divergedGeneric')
   return choose({
     ahead: diff.success ? (diff.ahead ?? null) : null,
     behind: diff.success ? (diff.behind ?? null) : null,

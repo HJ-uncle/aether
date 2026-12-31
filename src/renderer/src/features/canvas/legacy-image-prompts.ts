@@ -2,6 +2,7 @@ import { isGeneratedImageOutput, type FinalResult, type FinalResultItem } from '
 import type { RootRun } from '../../../../shared/root-run'
 import type { ChatMessage, ToolActivity } from '../../core/engine/useChat'
 import { asUsageFrame, sumUsage } from '../conversation/shared/usage'
+import { t } from '../../core/i18n'
 
 function objectFromJson(text: string): Record<string, unknown> | undefined {
   try {
@@ -143,9 +144,9 @@ function formatImageModelDisplay(
   const cleanHost = imageHostModel?.trim()
   const label = cleanName || cleanId
   const parts: string[] = []
-  if (cleanName && cleanName !== cleanId) parts.push(`模型 ID：${cleanId}`)
-  else if (cleanHost) parts.push(`模型 ID：${cleanId}`)
-  if (cleanHost) parts.push(`宿主模型：${cleanHost}`)
+  if (cleanName && cleanName !== cleanId) parts.push(t('canvas.model.id', { id: cleanId }))
+  else if (cleanHost) parts.push(t('canvas.model.id', { id: cleanId }))
+  if (cleanHost) parts.push(t('canvas.model.hostModel', { model: cleanHost }))
   return { label, ...(parts.length ? { title: parts.join(' · ') } : {}) }
 }
 
@@ -301,8 +302,8 @@ export function canvasMediaTools(messages: readonly ChatMessage[], sessionId: st
       const prompt = rawPrompt && rawPrompt.length <= 32_000 ? rawPrompt.trim() || undefined : undefined
       const runError = typeof message.run?.error === 'string' ? message.run.error : message.run?.error?.message
       const error = state === 'failed' || state === 'interrupted'
-        ? tool.error || (mediaToolSucceeded(tool) ? '工具已结束，未收到已发布媒体。' : tool.result) || runError || '媒体生成未完成。'
-        : state === 'cancelled' ? '媒体生成已停止。' : undefined
+        ? tool.error || (mediaToolSucceeded(tool) ? t('canvas.media.error.noPublishedMedia') : tool.result) || runError || t('canvas.media.error.incomplete')
+        : state === 'cancelled' ? t('canvas.media.error.stopped') : undefined
       result.push({ runId, turnId, toolCallId: tool.id, mediaKind, state, receipt: tool, ...(prompt ? { prompt } : {}), ...(error ? { error } : {}) })
     }
   }

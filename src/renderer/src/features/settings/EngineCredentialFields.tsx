@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type JSX } from 'react'
 import type { RemoteTokenStatus } from '@shared/ipc'
 import { remoteServiceUrl } from '@shared/remote-service-url'
+import { useT } from '@renderer/core/i18n'
 import { SettingsRow } from './SettingsGroup'
 import { CredentialInput } from './CredentialInput'
 
@@ -13,6 +14,7 @@ export function EngineCredentialFields({ address, secrets, onChange, disabled, r
   disabled: boolean
   revision: number
 }): JSX.Element {
+  const t = useT()
   const service = useMemo(() => { try { return remoteServiceUrl(address.trim()) } catch { return '' } }, [address])
   const [status, setStatus] = useState<{ service: string; revision: number; token: RemoteTokenStatus | null } | null>(null)
   useEffect(() => {
@@ -27,7 +29,7 @@ export function EngineCredentialFields({ address, secrets, onChange, disabled, r
   const target = status?.service === service && status.revision === revision ? status : null
   const token = target?.token, tokenError = !!target && !token, disabledField = disabled || !service
   return (
-    <SettingsRow label="实例令牌" description="使用部署方提供的令牌；自建服务可在此生成。">
+    <SettingsRow label={t('settings.engine.credential.label')} description={t('settings.engine.credential.description')}>
       <CredentialInput
         key={`${address}:${revision}:${disabledField}`}
         kind="instance"
@@ -35,12 +37,12 @@ export function EngineCredentialFields({ address, secrets, onChange, disabled, r
         generated={secrets.instanceGenerated}
         placeholder={
           secrets.instanceToken === ''
-            ? '应用后移除'
+            ? t('settings.engine.credential.placeholderRemove')
             : token?.source === 'environment'
-              ? '启动配置已提供'
+              ? t('settings.engine.credential.placeholderEnv')
               : token?.configured
-                ? '已保存，留空保留'
-                : '输入实例令牌'
+                ? t('settings.engine.credential.placeholderSaved')
+                : t('settings.engine.credential.placeholderEmpty')
         }
         disabled={disabledField}
         canRemove={token?.source === 'stored' || tokenError}

@@ -1,4 +1,5 @@
 import { useRef, useState, type DragEvent, type JSX } from 'react'
+import { useT } from '@renderer/core/i18n'
 import type { ChatAttachment } from '@renderer/core/engine/useChat'
 import { AttachmentChip } from './AttachmentChip'
 import { ATTACHMENT_CHIP_DRAG_TYPE, inlineAttachmentDragId } from './attachment-editor-transfer'
@@ -43,6 +44,7 @@ export function AttachmentStrip({
   onPreview,
   disabled = false
 }: AttachmentStripProps): JSX.Element {
+  const t = useT()
   const [draggingId, setDraggingId] = useState<string | null>(null)
   const [dropTarget, setDropTarget] = useState<AttachmentStripDropTarget | null>(null)
   const [dropAtEnd, setDropAtEnd] = useState(false)
@@ -60,7 +62,7 @@ export function AttachmentStrip({
     ids.splice(from, 1)
     ids.splice(target, 0, id)
     onReorder(ids)
-    setAnnouncement(`${references[from].file.name} 已移到第 ${target + 1} 位`)
+    setAnnouncement(t('conversation.s1.attachmentStrip.movedToPosition', { name: references[from].file.name, position: target + 1 }))
   }
 
   const cardDragOver = (event: DragEvent<HTMLDivElement>, id: string): void => {
@@ -142,7 +144,7 @@ export function AttachmentStrip({
   return <div
     className={`attachment-strip${dropReady ? ' is-drop-ready' : ''}${dropAtEnd ? ' is-drop-end' : ''}`}
     role="list"
-    aria-label="当前附件"
+    aria-label={t('conversation.s1.attachmentStrip.currentAttachments')}
     onDragOver={stripDragOver}
     onDrop={stripDrop}
     onDragLeave={event => {
@@ -176,7 +178,7 @@ export function AttachmentStrip({
       onDragLeave={event => {
         if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDropTarget(null)
       }}>
-      <AttachmentChip root={root} sessionId={sessionId} file={reference.file} disabled={disabled}
+      <AttachmentChip root={root} sessionId={sessionId} file={reference.file} disabled={disabled} eager
         onRemove={() => onRemove(reference.file)} onPreview={onPreview} />
     </div>)}
     <span className="attachment-strip__announcement" role="status">{announcement}</span>
@@ -191,6 +193,7 @@ interface AttachmentStripDockProps {
 
 /** Floating drop target shown only while dragging an inline attachment chip when the strip is empty. */
 export function AttachmentStripDock({ acceptingInlineAttachmentId, onDropInlineAttachment, disabled = false }: AttachmentStripDockProps): JSX.Element {
+  const t = useT()
   const [active, setActive] = useState(false)
   const accepts = (event: DragEvent<HTMLDivElement>): boolean =>
     !disabled && Boolean(acceptingInlineAttachmentId) && event.dataTransfer.types.includes(ATTACHMENT_CHIP_DRAG_TYPE)
@@ -199,7 +202,7 @@ export function AttachmentStripDock({ acceptingInlineAttachmentId, onDropInlineA
       className={`attachment-strip-dock${active ? ' is-drop-active' : ''}`}
       data-attachment-strip-dock="true"
       role="region"
-      aria-label="放回顶部附件栏"
+      aria-label={t('conversation.s1.attachmentStrip.returnToTopBar')}
       onDragOver={event => {
         if (!accepts(event)) return
         event.preventDefault()
@@ -220,7 +223,7 @@ export function AttachmentStripDock({ acceptingInlineAttachmentId, onDropInlineA
         onDropInlineAttachment(id)
       }}
     >
-      放回顶部附件栏
+      {t('conversation.s1.attachmentStrip.returnToTopBar')}
     </div>
   )
 }

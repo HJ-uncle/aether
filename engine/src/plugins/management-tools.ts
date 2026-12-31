@@ -9,6 +9,7 @@ import { PluginImporter, type PluginImportInput } from './importer.js'
 import { runPlugin } from './runtime.js'
 import { assertPluginManagementAccess } from './access.js'
 import { pluginSummary } from './catalogue.js'
+import { PLUGIN_CHAT_GUIDANCE } from './metadata.js'
 import { extensionPolicy } from '../security/tool-policy.js'
 import { PluginError, type CreatePluginInput, type PluginManifest, type PluginRecord, type PluginSnapshot } from './types.js'
 import { pluginProjectCases, writePluginProject } from './project.js'
@@ -129,7 +130,7 @@ export function createPluginManagementTools(service = new PluginService()): Tool
       files: { ...files, description: files.description + ' replace 为完整工程；merge 为新增/修改文件，每个值仍是该文件完整内容，不能传补丁片段。' },
       deleteFiles: { type: 'array', uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 300 }, description: '仅merge可用。要删除的已有包内相对路径，使用准确大小写；不得与files中的写入路径重复。删除后完整工程仍须有效。' },
     } },
-    { name: 'plugin_publish', title: '发布插件', description: '发布当前草稿并启用，返回精确 selectionId、globalToolNames 与 toolNameMap。发布后用户可从插件列表打开操作页，按参数字段直接使用。发布前用 plugin_test 验收；发布不会把工具自动加入当前聊天请求范围，也不能靠 load_tools 扩权。用户通过 @ 选择返回的 selectionId 后，后续请求才可调用这些工具；当前管理会话继续用 plugin_test 测试。', required: ['id', 'expectedRevision'], properties: { id, expectedRevision } },
+    { name: 'plugin_publish', title: '发布插件', description: '发布当前草稿并启用，返回精确 selectionId、globalToolNames 与 toolNameMap。发布后用户可从插件列表打开操作页，按参数字段直接使用。发布前用 plugin_test 验收。' + PLUGIN_CHAT_GUIDANCE, required: ['id', 'expectedRevision'], properties: { id, expectedRevision } },
     { name: 'plugin_set_enabled', title: '启停插件', description: '启停已发布插件。停用立即阻止后续调用。', required: ['id', 'enabled'], properties: { id, enabled: { type: 'boolean' } } },
     { name: 'plugin_delete', title: '删除插件', description: '移除插件目录与版本；不删除用户工作区产物。', required: ['id'], properties: { id } },
     { name: 'plugin_test', title: '测试插件', description: '在独立 Node 进程测试草稿，返回结果与产物预览，不写工作区。多用例优先 cases:[{name?,tool,args,expected?}] 顺序运行，普通模式只需一次批准，本会话完全访问时自动执行；expected 精确比较业务result，任一失败整体失败。cases 与旧式 tool/args 互斥。必须检查业务result，不得发布诊断版。进程不是操作系统沙箱。', required: ['id'], properties: { id, revision: { type: 'integer', minimum: 1 }, tool: { type: 'string' }, args: { type: 'object' },
@@ -262,7 +263,7 @@ export function createPluginManagementTools(service = new PluginService()): Tool
   const deliver = createApprovedMutationTool({
     name: 'plugin_deliver',
     displayName: '生成并交付插件',
-    description: '原子完成「生成/更新 → 自动跑测试用例 → 发布并可选启用」的一次性审批闭环，输出对话内可立即打开或一键撤销的交付卡片。支持传 {templateId,id,name?,description?} 或自定义 {manifest,files}，可选 cases、mode("enable"|"draft")、grantedPermissions、allowAiAutoInvoke。测试用例任一失败时不落盘脏数据。',
+    description: '原子完成「生成/更新 → 自动跑测试用例 → 发布并可选启用」的一次性审批闭环，输出对话内可立即打开或一键撤销的交付卡片。支持传 {templateId,id,name?,description?} 或自定义 {manifest,files}，可选 cases、mode("enable"|"draft")、grantedPermissions、allowAiAutoInvoke。测试用例任一失败时不落盘脏数据。' + PLUGIN_CHAT_GUIDANCE,
     parameters: {
       type: 'object',
       additionalProperties: false,

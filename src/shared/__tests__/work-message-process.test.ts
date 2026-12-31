@@ -268,6 +268,27 @@ test('live and unsuccessful tool turns keep AI progress around the matching rece
   }
 })
 
+test('task mode previews only the current prose tail without publishing progress or duplicating the answer', () => {
+  const tool = command('succeeded')
+  const source = message('streaming', [tool], 'running')
+  source.items.push({ kind: 'content', text: '第一段。' }, { kind: 'content', text: '\n\n第二段。' })
+  const timeline = sessionMessageTimeline(source)
+  const text = '第一段。\n\n第二段。'
+  const live = sessionMessagePresentation(timeline, undefined, false, true, true)
+  expect(live).toEqual([{ kind: 'process', key: `tool:${tool.id}`, segments: [timeline[0]] },
+    { kind: 'content', key: 'final-result', text }])
+  const settled = sessionMessagePresentation(timeline, undefined, { text }, false, true)
+  expect(settled).toEqual([live[0], { kind: 'answer', key: live[1].key, text }])
+  expect(sessionMessagePresentation(timeline, undefined, false, false, true)).toMatchObject([{ kind: 'process', segments: timeline }])
+  const continuations: typeof timeline = [{ kind: 'thinking', key: 'thought', text: '继续核对' },
+    { kind: 'followup', key: 'user', message: { ...source, role: 'user' } },
+    { kind: 'tools', key: 'tool:next', tools: [command('running', 'next')] }]
+  for (const next of continuations) {
+    const continued = sessionMessagePresentation([...timeline, next], undefined, false, true, true)
+    expect(continued).toMatchObject([{ kind: 'process', segments: [...timeline, next] }])
+  }
+})
+
 test('ordinary text-only replies remain visible while streaming and after completion', () => {
   for (const status of ['streaming', 'waiting', 'error', 'aborted', 'done'] as const) {
     const source = message(status, [])

@@ -12,6 +12,7 @@ import { ServiceTray } from '@renderer/features/services/ServiceTray'
 import { GitStatusBarWidget } from '@renderer/features/git/GitStatusBarWidget'
 import { extensionIcon } from './navigation'
 import { Icon } from '@renderer/ui/icons'
+import { useT } from '@renderer/core/i18n'
 import '../ui/status-bar.css'
 
 /**
@@ -21,6 +22,7 @@ import '../ui/status-bar.css'
  * 用户就无法判断"是我的问题还是环境的问题"。状态常驻，维护操作统一放在引擎管理。
  */
 export function StatusBar(): JSX.Element {
+  const t = useT()
   const { engine, userSettings, refreshSettings } = useApp()
   const { snapshot } = engine
   const [returningLocal, setReturningLocal] = useState(false)
@@ -42,11 +44,11 @@ export function StatusBar(): JSX.Element {
       })
       await refreshSettings()
       if (result.phase === 'error') {
-        throw new Error(result.error || '切回本机引擎失败')
+        throw new Error(result.error || t('app.status.returnLocalFailed'))
       }
-      toast.success('已切回本机引擎')
+      toast.success(t('app.status.returnedLocal'))
     } catch (err) {
-      toast.error(`切回本机引擎失败：${err instanceof Error ? err.message : String(err)}`)
+      toast.error(t('app.status.returnLocalFailedReason', { reason: err instanceof Error ? err.message : String(err) }))
     } finally {
       setReturningLocal(false)
     }
@@ -71,31 +73,31 @@ export function StatusBar(): JSX.Element {
             <button
               type="button"
               className={`status-bar__item status-bar__item--${snapshot.phase} status-bar__mesh-peer`}
-              title={`当前正在通过设备协同桥接使用「${meshPeer.displayName}」的引擎`}
+              title={t('app.status.remoteEngineTitle', { name: meshPeer.displayName })}
               onClick={() => requestPeerMeshDrawer()}
             >
               <span className={`status-dot status-dot--${snapshot.phase}`} aria-hidden="true" />
-              远程引擎：{meshPeer.displayName}
+              {t('app.status.remoteEngine', { name: meshPeer.displayName })}
             </button>
             <button
               type="button"
               className="status-bar__mesh-return"
               disabled={returningLocal}
-              title="断开远程接管并切回本机引擎"
+              title={t('app.status.returnLocalTitle')}
               onClick={() => void handleReturnLocalEngine()}
             >
-              {returningLocal ? '切回中…' : '切回本机'}
+              {returningLocal ? t('app.status.returningLocal') : t('app.status.returnLocal')}
             </button>
           </>
         ) : (
           <button
             type="button"
             className={`status-bar__item status-bar__item--${snapshot.phase}`}
-            title="打开引擎设置"
+            title={t('app.status.openEngineSettings')}
             onClick={() => openAppSettings('general')}
           >
             <span className={`status-dot status-dot--${snapshot.phase}`} aria-hidden="true" />
-            引擎：{connectionLabel(snapshot)}
+            {t('app.status.engineLabel', { status: connectionLabel(snapshot) })}
           </button>
         )}
       </div>
@@ -107,7 +109,7 @@ export function StatusBar(): JSX.Element {
       }}>{item.icon ? <Icon name={extensionIcon(item.icon)} size={13} /> : null}{item.title}</button>)}
 
       {problemErrors + problemWarnings > 0 ? (
-        <span className="status-bar__item" title={`错误 ${problemErrors} · 警告 ${problemWarnings}`}>
+        <span className="status-bar__item" title={t('app.status.problemsTitle', { errors: problemErrors, warnings: problemWarnings })}>
           <span className="problems-view__dot is-error" aria-hidden="true" />
           {problemErrors}
           <span className="problems-view__dot is-warning" aria-hidden="true" />
@@ -125,7 +127,7 @@ export function StatusBar(): JSX.Element {
       {editor.cursor && editor.cursor.filePath === editor.activePath ? (
         <span
           className="status-bar__item status-bar__item--muted"
-          title="光标位置（行，列）"
+          title={t('app.status.cursorPosition')}
           data-testid="status-cursor"
         >
           Ln {editor.cursor.line}, Col {editor.cursor.column}
@@ -134,7 +136,7 @@ export function StatusBar(): JSX.Element {
 
       <ServiceTray variant="unified" sessionId={null} jobs={[]} />
       {import.meta.env.DEV || Boolean(window.aether?.window?.isDevInstance) ? (
-        <span className="status-bar__dev-badge" title="开发实例（已与正式版隔离）">DEV</span>
+        <span className="status-bar__dev-badge" title={t('app.status.devInstanceTitle')}>DEV</span>
       ) : null}
       <GitStatusBarWidget />
 

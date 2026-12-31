@@ -1,3 +1,4 @@
+import { tMain } from '../i18n'
 import { app } from 'electron'
 import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
@@ -42,16 +43,16 @@ function importErrorMessage(error: unknown): string {
   const reason = error instanceof Error ? error.message : String(error)
   const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined
   if (code === 'Z_DATA_ERROR' || code === 'Z_BUF_ERROR' || /gzip|incorrect header|unexpected end of file|invalid block|invalid distance|incorrect data check/i.test(reason)) {
-    return `引擎压缩包已损坏或不是有效的 .tgz 文件，请重新打包或下载（${reason}）`
+    return tMain('importRt.badArchive', { reason })
   }
-  if (error instanceof SyntaxError) return `引擎包中的 JSON 配置或构建清单无效（${reason}）`
+  if (error instanceof SyntaxError) return tMain('importRt.badJson', { reason })
   if (/[\u3400-\u9fff]/.test(reason)) return reason
-  return `导入引擎失败：${reason}`
+  return tMain('importRt.failed', { reason })
 }
 
 async function copyTree(source: string, target: string): Promise<void> {
   const info = await lstat(source)
-  if (info.isSymbolicLink()) throw new Error('引擎包不能包含符号链接')
+  if (info.isSymbolicLink()) throw new Error(tMain('importRt.noSymlink'))
   if (info.isDirectory()) {
     await mkdir(target, { recursive: true })
     for (const child of await readdir(source)) await copyTree(join(source, child), join(target, child))
@@ -68,12 +69,12 @@ async function inventory(root: string): Promise<{ files: number; bytes: number }
     for (const child of await readdir(directory, { withFileTypes: true })) {
       const full = join(directory, child.name)
       const info = await lstat(full)
-      if (info.isSymbolicLink()) throw new Error('引擎包不能包含符号链接')
+      if (info.isSymbolicLink()) throw new Error(tMain('importRt.noSymlink'))
       if (info.isDirectory()) await walk(full)
       else if (info.isFile()) {
         files++
         bytes += info.size
-        if (files > MAX_FILES || bytes > MAX_EXTRACTED_BYTES) throw new Error('引擎包解压后超出大小限制')
+        if (files > MAX_FILES || bytes > MAX_EXTRACTED_BYTES) throw new Error(tMain('importRt.tooLarge'))
       }
     }
   }
@@ -99,7 +100,7 @@ async function ensureTrustedTls(packageRoot: string): Promise<void> {
   const target = join(packageRoot, 'node_modules', 'typescript-language-server')
   if (existsSync(join(target, 'package.json'))) return
   const trusted = findTrustedTls()
-  if (!trusted) throw new Error('客户端缺少受信任的 TypeScript Language Server，无法导入此引擎')
+  if (!trusted) throw new Error(tMain('importRt.noTrustedTsLsp'))
   await copyTree(trusted, target)
 }
 
@@ -145,7 +146,7 @@ async function copyTrustedNode(packageRoot: string, probeRoot: string): Promise<
       return destination
     } catch { /* Try the next trusted client/developer Node distribution. */ }
   }
-  throw new Error('客户端缺少可用的独立 Node.js 运行时；请安装完整客户端，开发环境可设置 AETHER_NODE_BINARY')
+  throw new Error(tMain('importRt.noNode'))
 }
 
 async function verifyNativeModules(packageRoot: string, nodePath: string, probeRoot: string): Promise<void> {
@@ -186,7 +187,7 @@ console.log('AETHER_RUNTIME_VERIFIED');
       maxBuffer: 16 * 1024
     })
   } catch {
-    throw new Error('引擎原生依赖或语言服务校验失败，请选择与当前 Windows x64 客户端匹配的完整引擎包')
+    throw new Error(tMain('importRt.nativeCheckFailed'))
   }
 }
 
@@ -195,7 +196,7 @@ async function cleanupStage(stage: string, userData: string): Promise<void> {
   const child = relative(parent, resolve(stage))
   const info = await lstat(stage)
   if (!child.startsWith('.import-') || child.includes(sep) || isAbsolute(child) || info.isSymbolicLink()) {
-    throw new Error('导入临时目录路径无效，未执行清理')
+    throw new Error(tMain('importRt.badTempDir'))
   }
   await rm(stage, { recursive: true, force: true })
 }
@@ -232,7 +233,7 @@ function assertRequiredFiles(packageRoot: string): void {
     'node_modules/typescript/package.json',
     'node_modules/typescript-language-server/package.json'
   ]
-  for (const item of required) if (!existsSync(join(packageRoot, item))) throw new Error(`引擎包缺少必需文件：${item}`)
+  for (const item of required) if (!existsSync(join(packageRoot, item))) throw new Error(tMain('importRt.missingFile', { item }))
 }
 
 async function sha256(filePath: string): Promise<string> {
@@ -251,39 +252,39 @@ export async function importLocalRuntime(
   let files = 0
   let bytes = 0
   try {
-    if (process.platform !== 'win32' || process.arch !== 'x64') throw new Error('当前本地引擎包导入支持 Windows x64 客户端')
+    if (process.platform !== 'win32' || process.arch !== 'x64') throw new Error(tMain('importRt.win64Only'))
     const artifact = lstatSync(filePath)
-    if (!artifact.isFile() || artifact.isSymbolicLink()) throw new Error('引擎包路径不是普通文件')
-    if (artifact.size <= 0 || artifact.size > MAX_ARCHIVE_BYTES) throw new Error('引擎包大小不在允许范围内')
+    if (!artifact.isFile() || artifact.isSymbolicLink()) throw new Error(tMain('importRt.notRegularFile'))
+    if (artifact.size <= 0 || artifact.size > MAX_ARCHIVE_BYTES) throw new Error(tMain('importRt.badSize'))
     const digest = await sha256(filePath)
     const id = `runtime-${digest.slice('sha256:'.length, 'sha256:'.length + 32)}`
     const existing = listLocalRuntimes(userData).find((runtime) => runtime.id === id)
     if (existing) {
-      progress(onProgress, 'ready', 0, artifact.size, '此引擎版本已经导入')
+      progress(onProgress, 'ready', 0, artifact.size, tMain('importRt.alreadyImported'))
       return existing
     }
     const runtimes = join(userData, 'engine', 'runtimes')
     mkdirSync(runtimes, { recursive: true })
     stage = mkdtempSync(join(runtimes, '.import-'))
-    progress(onProgress, 'extracting', 0, 0, '正在解包引擎…')
+    progress(onProgress, 'extracting', 0, 0, tMain('importRt.extracting'))
     let lastProgressAt = Date.now()
     await extractTgz(filePath, stage, {
       limits: { maxExpandedBytes: MAX_EXTRACTED_BYTES, maxEntries: MAX_FILES },
       onProgress: (value) => {
         files = value.files
         bytes = value.bytes
-        if (files > MAX_FILES || bytes > MAX_EXTRACTED_BYTES) throw new Error('引擎包解压后超出大小限制')
+        if (files > MAX_FILES || bytes > MAX_EXTRACTED_BYTES) throw new Error(tMain('importRt.tooLarge'))
         const now = Date.now()
         if (now - lastProgressAt >= 100) {
-          progress(onProgress, 'extracting', files, bytes, '正在解包引擎…')
+          progress(onProgress, 'extracting', files, bytes, tMain('importRt.extracting'))
           lastProgressAt = now
         }
       }
     })
     const packageRoot = join(stage, 'package')
-    if (!existsSync(packageRoot) || !statSync(packageRoot).isDirectory()) throw new Error('引擎包缺少 package 根目录')
+    if (!existsSync(packageRoot) || !statSync(packageRoot).isDirectory()) throw new Error(tMain('importRt.missingPkgRoot'))
     await ensureTrustedTls(packageRoot)
-    progress(onProgress, 'validating', files, bytes, '正在校验引擎完整性…')
+    progress(onProgress, 'validating', files, bytes, tMain('importRt.validatingIntegrity'))
     const totals = await inventory(packageRoot)
     files = totals.files
     bytes = totals.bytes
@@ -291,8 +292,8 @@ export async function importLocalRuntime(
     assertWindowsImageRuntimeFiles(packageRoot)
     const pkg = JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8')) as { name?: unknown; version?: unknown }
     const manifest = parseEngineManifest(JSON.parse(readFileSync(join(packageRoot, 'dist/runtime/build-manifest.json'), 'utf8')))
-    if (typeof pkg.name !== 'string' || !pkg.name.trim()) throw new Error('引擎包缺少 package.json name 配置')
-    if (typeof pkg.version !== 'string' || pkg.version !== manifest.version) throw new Error('引擎包版本与构建清单不一致')
+    if (typeof pkg.name !== 'string' || !pkg.name.trim()) throw new Error(tMain('importRt.missingPkgName'))
+    if (typeof pkg.version !== 'string' || pkg.version !== manifest.version) throw new Error(tMain('importRt.versionMismatch'))
     // Only runtime assets survive installation. Archive configuration, .env and
     // state files never replace the user's existing engine preferences or DB.
     const readyRoot = join(stage, 'ready')
@@ -304,7 +305,7 @@ export async function importLocalRuntime(
     const probeRoot = join(stage, 'probe')
     mkdirSync(probeRoot)
     const nodePath = await copyTrustedNode(readyRoot, probeRoot)
-    progress(onProgress, 'validating', files, bytes, '正在校验 Node、原生依赖和语言服务…')
+    progress(onProgress, 'validating', files, bytes, tMain('importRt.validatingDeps'))
     await verifyNativeModules(readyRoot, nodePath, probeRoot)
     const finalRoot = getLocalRuntimeRoot(userData, id)
     const importedAt = Date.now()
@@ -317,17 +318,17 @@ export async function importLocalRuntime(
       importedAt
     }
     writeFileSync(join(readyRoot, 'runtime-info.json'), JSON.stringify(info, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 })
-    if (existsSync(finalRoot)) throw new Error('同一引擎版本正在被占用，请稍后重试')
+    if (existsSync(finalRoot)) throw new Error(tMain('importRt.versionBusy'))
     await renameRuntimeWithRetry(readyRoot, finalRoot)
     await cleanupStage(stage, userData)
     stage = ''
-    progress(onProgress, 'ready', files, bytes, '引擎包已导入，可在下方选用。')
+    progress(onProgress, 'ready', files, bytes, tMain('importRt.ready'))
     return info
   } catch (error) {
     let message = importErrorMessage(error)
     if (stage && existsSync(stage)) {
       try { await cleanupStage(stage, userData) }
-      catch (cleanupError) { message += `；临时文件清理失败：${importErrorMessage(cleanupError)}` }
+      catch (cleanupError) { message += tMain('importRt.cleanupFailed', { message: importErrorMessage(cleanupError) }) }
     }
     progress(onProgress, 'error', files, bytes, message)
     throw new Error(message)

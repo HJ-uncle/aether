@@ -1,6 +1,6 @@
 import type { CommandJobSnapshot } from '@shared/command-job'
 import { attachCommandJobs, normalizeCommandJob } from './command-job-state'
-import { subscribeCommandJobs, getCommandJobs, ingestCommandJob, refreshCommandJobs, activateCommandSession, deactivateCommandSession } from './command-job-store'
+import { subscribeCommandJobs, getCommandJobs, ingestCommandJob, refreshCommandJobs, activateCommandSession, deactivateCommandSession, settleForegroundCommandJobs } from './command-job-store'
 import type { SubagentRun, SubagentDiscoveryRef } from '@shared/subagent'
 import { normalizeRootRunCompaction, normalizeRootRunRequestConfig, type RootRun, type RootRunCompaction, type RootRunRequestConfig } from '@shared/root-run'
 import { applyRootRun, finishTransport, mergeRootRun, normalizeRootRun } from './root-run-state'
@@ -10,11 +10,13 @@ import { resourceCatalogueChange, notifyResourceCatalogueChanged } from './resou
 import { mergeFileChanges } from './tool-file-changes'
 import type { ToolGuardianReviewState } from './security'
 import { requestSessionPreviews } from '../workbench/preview-request'
+import { t } from '../i18n'
 export { extractText } from './chat-history'
 import { attachSubagentRuns, applySubagentDeletions } from './subagent-state'
 import { pushToast, toast } from '../toast'
 import { errorSummary } from '../errors/localized-error'
 import { ingestSubagentEventResult, ingestSubagentRun, ingestSubagentRunResult, getSubagentRuns, getSubagentRunSnapshot, isUtilitySubagentAggregatorActive, refreshSubagentRun, refreshSubagentRuns, subscribeSubagents, subscribeSubagentDeletions, hasActiveSubagents } from './subagent-store'
+import { setImagePartialPreview, clearImagePartialPreviews } from './image-partial-preview'
 import type { SubagentRun as SubagentRunRecord } from '@shared/subagent'
 
 function shouldRefreshCommandJobsForSubagentEvent(
@@ -60,7 +62,7 @@ import type { SessionTaskActivity } from '@renderer/features/sessions/state'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createSessionUsageAnchor, sessionUsageTotal, type SessionUsageAnchor } from '@renderer/features/conversation/shared/session-usage'
 import type { UsageTotal } from '@renderer/features/conversation/shared/usage'
-import { commandOutputDeltaKey, mergeCommandOutputDelta, reducePayload } from './chat-payload'
+import { clearRecoveredCapacityRetry, commandOutputDeltaKey, mergeCommandOutputDelta, reducePayload } from './chat-payload'
 import { restoreChatSnapshot, type ChatRecoverySnapshot } from './chat-recovery'
 import { SessionTurnTodoLedger, sessionTodoToolOwners } from '@renderer/features/conversation/turn-todos'
 import { inspectStreamCursor, parseEngineStreamCursor } from '@shared/stream-event'
@@ -104,12 +106,12 @@ import { DisplayHistoryUnsupportedError, loadCompleteDisplayHistory } from './co
 import { DisplayHistoryReadScheduler } from './display-history-read-scheduler'
 import { isRootFollowupFor, normalizeRootFollowupMessage, type RootFollowupMessage } from './root-followup-message'
 import { applyProjectedFinalResult } from './final-result'
-import { applyProjectedUserMessage, applyProjectedAssistantSegment, bindProjectedAssistantId, applyProjectedUsage } from './chat-timeline'
+import { applyOptimisticStop, applyProjectedUserMessage, applyProjectedAssistantSegment, bindProjectedAssistantId, applyProjectedUsage } from './chat-timeline'
 import { ChatRequestRejectedError, dispatchChatRequest } from './chat-send-request'
 import { requireImageProtocol, requireImageFeature, requireMediaTurnOverrides } from './model-settings-request'
 import { imageEditBaseForChat, type ImageEditBase } from '@shared/model-kind'
 import { createStreamBatchScheduler, STREAM_BATCH_MAX_WAIT_MS, type StreamBatchScheduler } from './stream-batch-scheduler'
-import { acknowledgeSteer, clearSessionSteers } from './steer-queue'
+import { clearSessionSteers, settleSessionSteers } from './steer-queue'
 // ==================== 模型 ====================
 
 export interface ToolActivity {
@@ -135,6 +137,10 @@ export interface ToolActivity {
   liveOutputTruncated?: boolean
   liveOutputDroppedBytes?: number
   liveOutputPty?: boolean
+  /** 纯内存瞬态字段：文件批量工具运行期间已处理的项数（不含终态，结束/等待/停止时清空） */
+  batchProgress?: { processed: number; total: number }
+  /** 纯内存瞬态字段：模型正在流式生成工具参数，尚未开始执行 */
+  preparingArgs?: boolean
   /** Guardian 实时安全评估状态（started 评估中 / completed 放行或升级人工确认） */
   guardianReview?: ToolGuardianReviewState
   /**
@@ -160,9 +166,9 @@ export interface ToolActivity {
  * SSE 帧本身是严格按发生顺序到达的，这里顺手记下顺序，渲染层据此穿插排布。
  */
 export type TimelineItem =
-  | { kind: 'thinking'; text: string }
-  | { kind: 'content'; text: string }
-  | { kind: 'tool'; id: string }
+  | { kind: 'thinking'; text: string; itemId?: string; phase?: 'streaming' | 'completed' }
+  | { kind: 'content'; text: string; itemId?: string; role?: 'process' | 'answer'; phase?: 'streaming' | 'completed' }
+  | { kind: 'tool'; id: string; itemId?: string }
   | { kind: 'interaction' }
 
 export interface ChatMessage {
@@ -178,7 +184,10 @@ export interface ChatMessage {
   id: string
   clientMessageId?: string
   role: 'user' | 'assistant'
-  capacityRetry?: 1 | 2 | 3
+  /** Display-only placeholder emitted when compaction removed a turn's original user row. */
+  syntheticDisplayTurn?: boolean
+  capacityRetry?: number
+  capacityRetryMax?: number
   rootFollowup?: RootFollowupMessage
   content: string
   thinking: string
@@ -224,6 +233,8 @@ export interface ChatMessage {
   childSenderId?: string
   planStepId?: string
   collaborationOrigin?: import('./peer-delivery-origin').PeerDeliveryOrigin
+  /** Read-only source metadata attached by the engine for automation-triggered turns. */
+  automationTrigger?: import('@renderer/features/conversation/shared/automation-trigger').AutomationTrigger
   /** A supplied attachment could not be displayed; the message itself remains. */
   attachmentUnavailable?: boolean
 }
@@ -281,6 +292,8 @@ export interface SendOptions {
   requiredImageHostModel?: string
   /** Independent tool connections; leave the conversation model untouched. */
   imageGenerationModelRef?: string
+  /** Diagnostic only; never a replacement for the verified connection reference. */
+  imageDelegation?: import('@shared/root-run').ImageDelegation
   videoGenerationModelRef?: string
   audioTtsModelRef?: string
   audioTranscriptionModelRef?: string
@@ -353,7 +366,7 @@ export interface DisplayReadOptions {
   complete?: boolean
   background?: boolean
   fullBodies?: boolean
-  processPage?: number | 'summary'
+  processPage?: number | 'summary' | 'viewport'
   signal?: AbortSignal
   selectedTurnIds?: ReadonlySet<string>
   /** An export reads a consistent transcript without replacing the reader's page. */
@@ -361,6 +374,11 @@ export interface DisplayReadOptions {
 }
 
 const DISPLAY_HISTORY_COMMIT_DELAY_MS = 32
+
+export interface ChatAbortResult {
+  backgroundCleanup?: boolean
+  runId?: string
+}
 
 export function useChat(): {
   messages: ChatMessage[]
@@ -400,10 +418,11 @@ export function useChat(): {
   displayHistoryError: string | null
   displayHistoryCompleteness: DisplayHistoryCompleteness | null
   retainDisplayViewport: (sessionId: string, ids: string[]) => void
-  loadDisplayTurn: (sessionId: string, userMessageId?: string, options?: DisplayReadOptions) => Promise<boolean>
+  /** null = superseded or blocked, false = an actual read failure. */
+  loadDisplayTurn: (sessionId: string, userMessageId?: string, options?: DisplayReadOptions) => Promise<boolean | null>
   /** 会话待办清单（引擎 todo 工具维护，随 \x00__todo__ 帧整表下发） */
   todos: EngineTodo[]
-  assignTodos: (groups: readonly { id: string; identity?: string; owners?: readonly string[] }[]) => Map<string, EngineTodo[]>
+  assignTodos: SessionTurnTodoLedger['assign']
   /** 当前会话活跃的 MCP Elicitation 结构化表单请求 */
   pendingMcpElicitations: McpElicitationWireEvent[]
   /** 当前会话最近的 MCP 进度与变更通知状态 */
@@ -430,13 +449,14 @@ export function useChat(): {
     requestId: string,
     values: string[],
     options: Pick<SendOptions, 'sessionId' | 'model' | 'workspacePaths' | 'workspaceRoot' | 'workspaceBindingEpoch'> &
-      Partial<Pick<SendOptions, 'thinkingMode' | 'subagentModel' | 'utilityModel'>>
+      Partial<Pick<SendOptions, 'thinkingMode' | 'subagentModel' | 'utilityModel'>>,
+    onAccepted?: () => void
   ) => Promise<void>
   /** Recheck the selected durable request before a related UI side effect. */
   assertPendingResponse: (requestId: string, sessionId: string, runId: string) => void
   /** Read the authoritative source guard state before automatic recheck. */
   waitForSourceChange: (input: { sessionId: string; runId: string; requestId: string }) => Promise<import('./pending').SourceChangeWaitStatus>
-  abort: () => Promise<void>
+  abort: () => Promise<ChatAbortResult | void>
   /** 清空当前会话；传入 sessionId 时同步删除引擎侧历史；失败时抛错且不清理界面 */
   clear: (sessionId?: string) => Promise<void>
   /** 删除一整轮对话（引擎侧 + 界面） */
@@ -581,7 +601,7 @@ export function useChat(): {
     todoLedgerRef.current.update({ todos: items, ...frame }, activeRun?.runId ? `run:${activeRun.runId}` : undefined, lastTool ? todoToolOwnersRef.current.get(lastTool) : undefined)
     setTodos(items)
   }, [setTodos])
-  const assignTodos = useCallback((groups: readonly { id: string; identity?: string; owners?: readonly string[] }[]): Map<string, EngineTodo[]> => todoLedgerRef.current.assign(groups), [])
+  const assignTodos = useCallback<SessionTurnTodoLedger['assign']>(groups => todoLedgerRef.current.assign(groups), [])
   const [historyCompacted, setHistoryCompactedState] = useState(false)
   const historyCompactedRef = useRef(false)
   const setHistoryCompacted = useCallback((next: boolean): void => {
@@ -808,6 +828,7 @@ export function useChat(): {
   const activeRunIdRef = useRef<string | null>(null)
   const optimisticIdsRef = useRef<{ userId?: string; assistantId?: string }>({})
   const answeringRef = useRef(new Set<string>())
+  const responseAcceptedRef = useRef<{ streamId: string | null; notify: () => void } | null>(null)
   const approvalRefreshRef = useRef<{ sessionId: string; source: number } | null>(null)
   const historyRequestRef = useRef(0)
   const recoveryAbortRef = useRef<AbortController | null>(null)
@@ -815,7 +836,15 @@ export function useChat(): {
   const viewEpochRef = useRef(0)
   const mountedRef = useRef(true)
   const stoppingRef = useRef<RecoveryScope | null>(null)
-  const stoppingFlightRef = useRef<{ scope: RecoveryScope; promise: Promise<void> } | null>(null)
+  const stoppingFlightRef = useRef<{ scope: RecoveryScope; promise: Promise<ChatAbortResult | void> } | null>(null)
+  const backgroundStopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const clearBackgroundStopSync = useCallback((): void => {
+    if (backgroundStopTimerRef.current !== null) {
+      clearTimeout(backgroundStopTimerRef.current)
+      backgroundStopTimerRef.current = null
+    }
+  }, [])
+  useEffect(() => clearBackgroundStopSync, [clearBackgroundStopSync])
   const outgoingSendRef = useRef<{ scope: RecoveryScope; streamId: string; knownRunIds: Set<string>; firstTurn: boolean; admitted: boolean; onAdmitted?: OnChatSendAdmitted } | null>(null)
   const rejectedSendScopeRef = useRef<RecoveryScope | null>(null)
   const [stopping, setStopping] = useState(false)
@@ -866,10 +895,11 @@ export function useChat(): {
     if (mountedRef.current) setRecoveryNoticeState(null)
     stoppingRef.current = null
     stoppingFlightRef.current = null
+    clearBackgroundStopSync()
     outgoingSendRef.current = null
     rejectedSendScopeRef.current = null
     if (mountedRef.current) { setStopping(false); setStopError(null) }
-  }, [recoveryLoop, snapshotReads, idleRootDiscovery])
+  }, [recoveryLoop, snapshotReads, idleRootDiscovery, clearBackgroundStopSync])
   const hasSessionWork = useCallback((sessionId = viewSessionRef.current): boolean => {
     if (!sessionId || sessionId !== viewSessionRef.current) return false
     const scope = recoveryScope(sessionId)
@@ -903,8 +933,12 @@ export function useChat(): {
     // Keep stream completion separate so callers that await execution still do.
     submission.admitted = true
     restoredEmptySessionRef.current = null
+    const anchor = sessionUsageAnchorRef.current
+    if (anchor?.newChildTurns) {
+      commitUsageAnchor({ ...anchor, newChildTurns: new Set(anchor.newChildTurns).add(run.turnId) })
+    }
     submission.onAdmitted?.({ run, firstTurn: submission.firstTurn })
-  }, [scopeIsCurrent])
+  }, [commitUsageAnchor, scopeIsCurrent])
   const recoverRef = useRef<(sessionId: string) => Promise<boolean>>(async () => false)
   const [publishedUsageRefresh] = useState(() => createPublishedUsageRefresh({
     current: scope => scopeIsCurrent(scope) && scope.historyEpoch === historyRequestRef.current &&
@@ -914,7 +948,7 @@ export function useChat(): {
       const result = await engine.request<ChatRecoverySnapshot>({ method: 'GET', path: '/chat/snapshot', subagentProtocol: 2,
         query: { sessionId: scope.sessionId, childRecoveryProtocol: 1 } })
       if (!result.ok || !result.data || result.data.schemaVersion !== 1 || result.data.sessionId !== scope.sessionId)
-        throw new Error(result.message || '无法同步用量统计')
+        throw new Error(result.message || t('core.useChat.usageSyncFailed'))
       return parsePublishedUsage(result.data.subagentRecovery, scope.source, scope.sessionId)
     },
     accept: (_scope, usage) => {
@@ -1291,6 +1325,12 @@ export function useChat(): {
     const off = engine.onStreamEvent((event: StreamEvent) => {
       // Reject before ingesting child/job snapshots; IDs can collide across engines.
       if (sourceRef.current !== getEngineSource() || event.streamId !== activeStreamRef.current) return
+      if (responseAcceptedRef.current && event.type !== 'error' &&
+        (responseAcceptedRef.current.streamId === null || responseAcceptedRef.current.streamId === event.streamId)) {
+        const accepted = responseAcceptedRef.current
+        responseAcceptedRef.current = null
+        accepted.notify()
+      }
       // Snapshot controls do not consume a cursor. Verify data ownership before
       // admitting it to either the root reducer or a shared child store.
       if (event.type !== 'snapshot-required') {
@@ -1456,7 +1496,7 @@ export function useChat(): {
         reconcile()
         if (run && run.status !== 'running') recoveryLoop.cancel()
         if ((!run || (run.status !== 'running' && run.status !== 'waiting')) && activeSessionRef.current) {
-          clearSessionSteers(activeSessionRef.current)
+          settleSessionSteers(activeSessionRef.current, run?.runId)
         }
         if (!run && event.type === 'done' && activeSessionRef.current === viewSessionRef.current) {
           // A remote proxy may close the SSE stream just after the payloads and
@@ -1491,7 +1531,7 @@ export function useChat(): {
         setSessionModel({ source: sourceRef.current, sessionId: merged.sessionId, runId: merged.runId, modelId: merged.modelId, requestConfig: merged.requestConfig, compaction: merged.compaction })
         const optimistic = { ...optimisticIdsRef.current }
         setMessages((prev) => scopeIsCurrent(eventScope) ? applyRootRun(prev, merged, optimistic) : prev, { merged, optimistic, eventScope })
-        if (merged.status !== 'running' && merged.status !== 'waiting') clearSessionSteers(merged.sessionId)
+        if (merged.status !== 'running' && merged.status !== 'waiting') settleSessionSteers(merged.sessionId, merged.runId)
         const waitingTransition = transitionWaitingStream({
           streamId: event.streamId,
           activeStreamId: activeStreamRef.current,
@@ -1521,16 +1561,7 @@ export function useChat(): {
         const currentRun = activeRunIdRef.current ? rootRunsRef.current.get(activeRunIdRef.current) : undefined
         if (currentRun) {
           flushStreamPatches()
-          const row = event.payload.userMessage as EngineHistoryRow & { clientMessageId?: unknown }
-          const clientMessageId = typeof row.clientMessageId === 'string' && row.clientMessageId
-            ? row.clientMessageId
-            : typeof row.metadata?.clientMessageId === 'string' && row.metadata.clientMessageId
-              ? row.metadata.clientMessageId
-              : undefined
-          if (clientMessageId && !row.metadata?.senderParticipantId && (!row.metadata?.steerSource || row.metadata.steerSource === 'user') &&
-            (!row.metadata?.rootRunId || row.metadata.rootRunId === currentRun.runId) && (!row.conversationId || row.conversationId === currentRun.turnId)) {
-            acknowledgeSteer(currentRun.sessionId, clientMessageId, currentRun.runId)
-          }
+          const row = event.payload.userMessage as EngineHistoryRow
           const followup = normalizeRootFollowupMessage(row)
           if (row.id) displayLiveTurnIdsRef.current.add(followup?.rootRunId === currentRun.runId && followup.turnId === currentRun.turnId
             ? currentRun.userMessageId : row.id)
@@ -1609,6 +1640,7 @@ export function useChat(): {
         !payload.content &&
         !payload.thinking &&
         !payload.fileChange &&
+        !payload.fileBatchProgress &&
         !payload.mcpElicitation &&
         !payload.mcpEvent &&
         !(payload as { guardianReview?: unknown }).guardianReview &&
@@ -1622,6 +1654,40 @@ export function useChat(): {
           }))
         })
         return
+      }
+      if (payload.imagePartialPreview) {
+        if (scopeIsCurrent(eventScope)) {
+          const preview = payload.imagePartialPreview
+          setImagePartialPreview({
+            ...preview,
+            runId: preview.runId ?? ownerRunId
+          })
+        }
+        if (
+          !payload.content &&
+          !payload.thinking &&
+          !payload.finalResult &&
+          !payload.run &&
+          !payload.toolStart &&
+          !payload.toolEnd &&
+          !payload.toolResult
+        ) {
+          return
+        }
+      }
+      if (payload.finalResult) {
+        for (const item of payload.finalResult.items ?? []) {
+          if (item.imageFrame?.index) clearImagePartialPreviews(payload.finalResult.runId ?? ownerRunId, item.imageFrame.index)
+        }
+      }
+      if (payload.run) {
+        if (!['running', 'waiting'].includes(payload.run.status)) {
+          clearImagePartialPreviews(payload.run.runId)
+        } else if (payload.run.imageBatch?.frames) {
+          for (const f of payload.run.imageBatch.frames) {
+            if (f.state !== 'running') clearImagePartialPreviews(payload.run.runId, f.index)
+          }
+        }
       }
       if (payload.mcpElicitation || payload.mcpEvent) {
         if (scopeIsCurrent(eventScope)) {
@@ -1638,6 +1704,7 @@ export function useChat(): {
           !payload.content &&
           !payload.thinking &&
           !payload.fileChange &&
+          !payload.fileBatchProgress &&
           !payload.commandJob &&
           !payload.commandOutputDelta &&
           !payload.finalResult &&
@@ -1659,7 +1726,10 @@ export function useChat(): {
         const result = payload.toolEnd ?? payload.toolResult
         // Approval frames can also carry tool results; preserve their pending interaction first.
         const updated = result && !normalizePending(payload) ? applyToolResult(prev, result, ownerRunId) : prev
-        if (updated !== prev) return updated
+        if (updated !== prev) {
+          // 回执已落地也算真实进展；换模型续跑后不会有退避清零帧。
+          return ownerRunId ? updated.map(msg => msg.runId === ownerRunId ? clearRecoveredCapacityRetry(msg, payload) : msg) : updated
+        }
         return patchLastAssistant(prev, (msg) => ({
           // 首个数据帧即本轮真实起点：起流到首帧之间的建连耗时不计入使用时间
           ...(msg.startedAt ? {} : { startedAt: receipt.now }),
@@ -1703,7 +1773,7 @@ export function useChat(): {
     }
     const protocol = await engine.getSubagentProtocol()
     if (!scopeIsCurrent(scope) || activeStreamRef.current !== streamId) {
-      if (newSubmission) throw new ChatRequestRejectedError('会话已切换或发送已取消，消息尚未发出')
+      if (newSubmission) throw new ChatRequestRejectedError(t('core.useChat.switchedNotSent'))
       return
     }
     dispatched = true
@@ -1714,18 +1784,18 @@ export function useChat(): {
       body
     })
     if (result?.rejection) throw new ChatRequestRejectedError(result.rejection.message)
-    if (submission && !submission.admitted) throw new Error('尚未取得这条消息的接纳确认，原稿已保留，请先核对任务状态')
+    if (submission && !submission.admitted) throw new Error(t('core.useChat.unconfirmedAccept'))
     } catch (error) {
       if (error instanceof ChatRequestRejectedError || newSubmission && !dispatched) {
         const rejection = error instanceof ChatRequestRejectedError ? error
-          : new ChatRequestRejectedError(error instanceof Error ? error.message : '请求未能发出，请重试')
+          : new ChatRequestRejectedError(error instanceof Error ? error.message : t('core.useChat.sendFailedRetry'))
         rejectOutgoingSend(streamId, rejection.message)
         throw rejection
       }
       if (!scopeIsCurrent(scope) || activeStreamRef.current !== streamId) return
       flushStreamPatches()
       activeStreamRef.current = null
-      setHistoryError(error instanceof Error ? error.message : '连接中断，正在重新连接')
+      setHistoryError(error instanceof Error ? error.message : t('core.useChat.reconnecting'))
       if (scope.sessionId) {
         recoveryLoop.retry(scope)
         void recoverRef.current(scope.sessionId)
@@ -1763,11 +1833,11 @@ export function useChat(): {
           invalidateRecovery()
           activeRunIdRef.current = null
         } else {
-          throw new ChatRequestRejectedError('当前任务正在运行，请使用本轮补充或待发队列')
+          throw new ChatRequestRejectedError(t('core.useChat.busyUseSteer'))
         }
       }
       if (options.sessionId && !(await flushPendingDeleteRef.current(options.sessionId))) {
-        throw new ChatRequestRejectedError('上一条删除未能同步，请重试后再发送')
+        throw new ChatRequestRejectedError(t('core.useChat.prevDeleteUnsynced'))
       }
       await sendInternalRef.current(trimmed, options, onAdmitted)
     },
@@ -1809,13 +1879,17 @@ export function useChat(): {
         ...(options.model ? { modelId: options.model } : {})
       }
 
-      activeRunIdRef.current = null
-      optimisticIdsRef.current = { userId: userMessage.id, assistantId: assistantMessage.id }
-      displayLiveTurnIdsRef.current.add(userMessage.id)
-      setMessages((prev) => [...prev, userMessage, assistantMessage], [userMessage, assistantMessage])
-      setStreaming(true)
-
-      await dispatchChatRequest(body => runStream(body, onAdmitted), trimmed, options, isRemoteEngine())
+      // Serialization may reject a conflicting delegate before runStream can roll back an optimistic turn.
+      await dispatchChatRequest(body => {
+        assertEngineSource(renderSource)
+        if (options.sessionId && viewSessionRef.current !== options.sessionId) throw new ChatRequestRejectedError(t('core.useChat.switchedNotSent'))
+        activeRunIdRef.current = null
+        optimisticIdsRef.current = { userId: userMessage.id, assistantId: assistantMessage.id }
+        displayLiveTurnIdsRef.current.add(userMessage.id)
+        setMessages((prev) => [...prev, userMessage, assistantMessage], [userMessage, assistantMessage])
+        setStreaming(true)
+        return runStream(body, onAdmitted)
+      }, trimmed, options, isRemoteEngine())
     },
     [runStream, renderSource, hasSessionWork, selectView]
   )
@@ -1846,7 +1920,7 @@ export function useChat(): {
       exhausted: () => {
         control.cancel()
         if (current()) setPublishedRecovery(previous => previous ? { ...previous, phase: 'cancelled',
-          message: '实时更新较多，已暂停较早记录加载；当前任务继续更新，可重新同步记录' } : previous)
+          message: t('core.useChat.pausedOldLoad') } : previous)
       }
     })
     const publish = (preview: ChatRecoverySnapshot): void => {
@@ -1864,7 +1938,7 @@ export function useChat(): {
       cancel: () => { buffer.cancel(); control.cancel() }
     }
     publishedHydrationRef.current = hydration
-    void preparePublishedSnapshot(snapshot, source, () => { if (!current()) throw new Error('会话或连接已切换') }, {
+    void preparePublishedSnapshot(snapshot, source, () => { if (!current()) throw new Error(t('core.useChat.sessionOrConnSwitched')) }, {
       signal: control.signal, waitForBody: control.waitForBody,
       progress: (preview, progress) => {
         if (!current() || !buffer.valid()) return
@@ -1877,7 +1951,7 @@ export function useChat(): {
       if (!settled) { settled = true; reject(cause) }
       if (current()) setPublishedRecovery(previous => previous ? { ...previous,
         phase: cause instanceof PublishedRecoveryCancelledError ? 'cancelled' : 'failed',
-        message: previous.message ?? (cause instanceof Error ? cause.message : '记录恢复失败，请重新同步') } : previous)
+        message: previous.message ?? (cause instanceof Error ? cause.message : t('core.useChat.recoveryFailed')) } : previous)
       buffer.cancel()
     }).finally(() => {
       if (publishedControlRef.current === control) publishedControlRef.current = null
@@ -1889,18 +1963,22 @@ export function useChat(): {
     if (hydration && hydration.source === source && hydration.sessionId === snapshot.sessionId &&
       hydration.snapshotId === snapshot.publishedUsage?.snapshotId) hydration.activate()
   }, [])
-  const loadDisplayTurn = useCallback((sessionId: string, userMessageId?: string, options: DisplayReadOptions = {}): Promise<boolean> => {
+  const loadDisplayTurn = useCallback(async (sessionId: string, userMessageId?: string, options: DisplayReadOptions = {}): Promise<boolean | null> => {
     const { complete = false, background = false, fullBodies = false, processPage, signal, onTranscript } = options
     if (!sessionId || !isEngineReady() || renderSource !== getEngineSource() ||
-      viewSessionRef.current !== sessionId) return Promise.resolve(false)
+      viewSessionRef.current !== sessionId) return null
     const scope = recoveryScope(sessionId)
     // Until DELETE settles the engine still serves the old turn, including on tail refresh.
     const current = (): boolean => !signal?.aborted && scopeIsCurrent(scope) && !historyMutationGuard.blocked(scope) &&
       pendingDeleteRef.current?.sessionId !== sessionId
-    if (!current()) return Promise.resolve(false)
+    if (!current()) return null
+    const localGap = processPage === 'viewport'
+    // A queued read may never run. Only an authoritative response or exception
+    // can turn the scheduler's false into a real failure for the reader.
+    let failed = false
     const read = async (scheduledCurrent: () => boolean): Promise<boolean> => {
       const valid = (): boolean => current() && scheduledCurrent()
-      if (valid() && !background) setDisplayHistoryError(null)
+      if (valid() && !background && !localGap) setDisplayHistoryError(null)
       try {
         const previous = displayHistoryRef.current
         const boundBodies = (cache: DisplayHistoryCache): DisplayHistoryCache => {
@@ -1967,7 +2045,7 @@ export function useChat(): {
         if (!loaded || !valid()) return false
         const { cache: loadedCache, missingAnchor } = loaded
         if (onTranscript) {
-          if (missingAnchor) return false
+          if (missingAnchor) { failed = true; return false }
           onTranscript(mergeDisplayHistory(loadedCache, messagesRef.current, displayLiveTurnIdsRef.current,
             [...rootRunsRef.current.values()]), loadedCache.page.turns, [...loadedCache.bodies.keys()])
           return true
@@ -1984,29 +2062,32 @@ export function useChat(): {
             !['running', 'waiting'].includes(running.status)) displayLiveTurnIdsRef.current.delete(turn.userMessageId)
         }
         publishDisplayHistory(cache, background)
-        if (missingAnchor && !background) setDisplayHistoryError('这轮对话已被删除或回退，已刷新对话列表')
-        else if (valid()) setDisplayHistoryError(null)
-        return !missingAnchor && (!userMessageId || cache.bodies.has(userMessageId))
+        if (missingAnchor && !background && !localGap) setDisplayHistoryError(t('core.useChat.turnDeletedRefreshed'))
+        else if (!localGap) setDisplayHistoryError(null)
+        failed = missingAnchor || Boolean(userMessageId && !cache.bodies.has(userMessageId))
+        return !failed
       } catch (cause) {
         if (valid()) {
+          failed = true
           const unsupported = cause instanceof DisplayHistoryUnsupportedError
           displayUnsupportedRef.current = unsupported
           // Background viewport prefetches report retryable failures locally on
           // the affected row instead of interrupting reading with a top banner.
-          if ((!background && typeof processPage !== 'number' && !onTranscript) || unsupported) {
-            setDisplayHistoryError(cause instanceof Error ? cause.message : '加载完整对话失败，请重试')
+          if ((!background && !localGap && typeof processPage !== 'number' && !onTranscript) || unsupported) {
+            setDisplayHistoryError(cause instanceof Error ? cause.message : t('core.useChat.loadFullFailed'))
           }
         }
         return false
       }
     }
-    if (background && complete && !userMessageId) return displayReadQueueRef.current.recover(read)
-    if (background) return displayReadQueueRef.current.request(read, true)
+    const outcome = (ok: boolean): boolean | null => ok || failed ? ok : null
+    if (background && complete && !userMessageId) return displayReadQueueRef.current.recover(read).then(outcome)
+    if (background) return displayReadQueueRef.current.request(read, true).then(outcome)
     const epoch = displayForegroundEpochRef.current
     displayForegroundCountRef.current += 1
     setDisplayHistoryLoading(true)
     const result = displayReadQueueRef.current.request(read)
-    return result.finally(() => {
+    return result.then(outcome).finally(() => {
       if (epoch !== displayForegroundEpochRef.current) return
       displayForegroundCountRef.current = Math.max(0, displayForegroundCountRef.current - 1)
       if (displayForegroundCountRef.current === 0) setDisplayHistoryLoading(false)
@@ -2076,7 +2157,7 @@ export function useChat(): {
         result.data.eventId !== null && !parseEngineStreamCursor(result.data.eventId)) {
         if (result.ok) stage = 'validation'
         recordFailure(result.code)
-        const message = !result.ok && result.message ? result.message : '无法读取任务历史，正在重新连接'
+        const message = !result.ok && result.message ? result.message : t('core.useChat.historyReadReconnecting')
         setHistoryError(message)
         const failure = result.ok ? 'retry' : recoveryFailure(result.code, message)
         if (typeof failure === 'object') sessionViewCache.invalidate(source, getEngineStorageKey(), sessionId)
@@ -2195,7 +2276,7 @@ export function useChat(): {
     } catch (cause) {
       if (!current()) return { kind: 'stale' }
       if (cause instanceof PublishedRecoveryCancelledError) return { kind: 'blocked', message: cause.message }
-      const message = cause instanceof Error ? cause.message : '无法读取任务历史，正在重新连接'
+      const message = cause instanceof Error ? cause.message : t('core.useChat.historyReadReconnecting')
       setReconciling(false)
       setHistoryError(message)
       const code = cause && typeof cause === 'object' && 'code' in cause && typeof cause.code === 'number' ? cause.code : 0
@@ -2235,9 +2316,9 @@ export function useChat(): {
     const current = () => source === getEngineSource() && generation === historyRequestRef.current && viewSessionRef.current === sessionId && !activeStreamRef.current
     try {
       const window = await loadArchiveWindow(async (page, pageSize) => {
-        if (!current()) throw new Error('会话或连接已切换')
+        if (!current()) throw new Error(t('core.useChat.sessionOrConnSwitched'))
         const result = await engine.request<EngineHistoryRow[]>({ method: 'GET', path: '/conversation/archive', query: { sessionId, current: String(page), pageSize: String(pageSize) } })
-        if (!current()) throw new Error('会话或连接已切换')
+        if (!current()) throw new Error(t('core.useChat.sessionOrConnSwitched'))
         return result
       }, sessionId, archiveWindowRef.current, action)
       const capabilities = await engine.getSubagentCapabilities()
@@ -2245,7 +2326,7 @@ export function useChat(): {
       if (!current()) return
       const result = await engine.request<ChatRecoverySnapshot>({ ...(protocol === 2 ? { subagentProtocol: 2 as const } : {}), method: 'GET', path: '/chat/snapshot', query: { sessionId, ...(capabilities.childRecovery ? { childRecoveryProtocol: 1 } : {}) } })
       if (!current()) return
-      if (!result.ok || !result.data || result.data.schemaVersion !== 1 || result.data.sessionId !== sessionId) throw new Error(result.message || '读取会话快照失败，请重试')
+      if (!result.ok || !result.data || result.data.schemaVersion !== 1 || result.data.sessionId !== sessionId) throw new Error(result.message || t('core.useChat.readSnapshotFailed'))
       const snapshot = capabilities.childRecovery && window.revision !== undefined
         ? await prepareInView({ ...result.data, history: archiveDisplayHistory(window, result.data.history) }, source, () => source === getEngineSource() && generation === historyRequestRef.current && viewSessionRef.current === sessionId && mountedRef.current)
         : result.data
@@ -2280,7 +2361,7 @@ export function useChat(): {
       setArchivePage({ firstPage: window.firstPage, lastPage: window.lastPage, totalPages: Math.max(1, Math.ceil(window.total / ARCHIVE_PAGE_SIZE)), unversioned: window.revision === undefined })
       setArchiveExpanded(true)
     } catch (error) {
-      if (current()) setArchiveError(error instanceof Error ? error.message : '加载历史归档失败，请重试')
+      if (current()) setArchiveError(error instanceof Error ? error.message : t('core.useChat.loadArchiveFailed'))
     } finally {
       if (archiveLoadingRef.current === loading) { archiveLoadingRef.current = null; setArchiveLoading(false) }
     }
@@ -2311,7 +2392,7 @@ export function useChat(): {
       activeStreamRef.current = null
       // Keep session/run ownership so Stop works even with no active subscription.
       setStreaming(fallbackRunning())
-      setHistoryError(error instanceof Error ? error.message : '连接中断，正在重新连接')
+      setHistoryError(error instanceof Error ? error.message : t('core.useChat.reconnecting'))
       recoveryLoop.retry(scope)
     }
     void engine.startStream({ streamId, path: '/chat/stream', method: 'GET',
@@ -2418,7 +2499,7 @@ export function useChat(): {
       statusMs = performance.now() - statusStart
       if (!stillCurrent()) return false
       if (!result.ok || !result.data) {
-        const message = !result.ok && result.message ? result.message : '无法读取任务状态，正在重新连接'
+        const message = !result.ok && result.message ? result.message : t('core.useChat.stateReadReconnecting')
         const failure = result.ok ? 'retry' : recoveryFailure(result.code, message)
         if (typeof failure === 'object') {
           sessionViewCache.invalidate(scope.source, getEngineStorageKey(), sessionId)
@@ -2541,7 +2622,7 @@ export function useChat(): {
       activeRunIdRef.current !== pending.runId || (expectedRunId !== undefined && expectedRunId !== pending.runId) ||
       currentRun?.sessionId !== sessionId || !['waiting', 'cancelled'].includes(currentRun.status) || currentPending?.status !== 'pending' ||
       currentPending.toolCallId !== pending.toolCallId || currentPending.toolName !== pending.toolName || currentPending.kind !== pending.kind) {
-      throw new Error('待应答请求已变化，请重新加载会话')
+      throw new Error(t('core.useChat.pendingChanged'))
     }
     return { target, pending, key: JSON.stringify([renderSource, sessionId, pending.runId, requestId]) }
   }, [messages, renderSource])
@@ -2549,7 +2630,7 @@ export function useChat(): {
   const assertPendingResponse = useCallback((requestId: string, sessionId: string, runId: string): void => {
     const { key } = pendingResponseTarget(requestId, sessionId, runId)
     if (hasBlockingPendingStream(activeStreamRef.current, waitingStreamIdRef.current) || approvalRefreshRef.current || stoppingRef.current || answeringRef.current.has(key)) {
-      throw new Error('当前请求正在更新或任务已停止，请等待会话同步')
+      throw new Error(t('core.useChat.pendingUpdating'))
     }
   }, [pendingResponseTarget])
 
@@ -2564,7 +2645,8 @@ export function useChat(): {
       requestId: string,
       values: string[],
       options: Pick<SendOptions, 'sessionId' | 'model' | 'workspacePaths' | 'workspaceRoot' | 'workspaceBindingEpoch'> &
-        Partial<Pick<SendOptions, 'thinkingMode' | 'subagentModel' | 'utilityModel'>>
+        Partial<Pick<SendOptions, 'thinkingMode' | 'subagentModel' | 'utilityModel'>>,
+      onAccepted?: () => void
     ) => {
       const source = getEngineSource()
       assertEngineSource(renderSource)
@@ -2590,6 +2672,8 @@ export function useChat(): {
       setStreaming(true)
       let responseStreamId: string | null = null
       let responseScope: RecoveryScope | null = null
+      const acceptedTracker = onAccepted ? { streamId: null as string | null, notify: onAccepted } : null
+      if (acceptedTracker) responseAcceptedRef.current = acceptedTracker
       try {
         // The engine restores the original model/workspace and acknowledges the request before UI marks it answered.
         const response = runStream({
@@ -2601,9 +2685,15 @@ export function useChat(): {
             : {})
         })
         responseStreamId = activeStreamRef.current
+        if (acceptedTracker) acceptedTracker.streamId = responseStreamId
         responseScope = recoveryScope(options.sessionId)
         await response
+        if (acceptedTracker && responseAcceptedRef.current === acceptedTracker) {
+          responseAcceptedRef.current = null
+          acceptedTracker.notify()
+        }
       } catch (error) {
+        if (acceptedTracker && responseAcceptedRef.current === acceptedTracker) responseAcceptedRef.current = null
         if (source !== getEngineSource() || (responseScope && !scopeIsCurrent(responseScope)) || viewSessionRef.current !== options.sessionId ||
           (activeStreamRef.current !== null && activeStreamRef.current !== responseStreamId)) return
         answeringRef.current.delete(key)
@@ -2638,7 +2728,7 @@ export function useChat(): {
       return {
         ok: false,
         code: result.code,
-        message: result.message || `提交失败（错误码 ${result.code}）`
+        message: result.message || t('core.useChat.submitFailedCode', { code: result.code })
       }
     },
     [renderSource]
@@ -2647,13 +2737,13 @@ export function useChat(): {
   const waitForSourceChange = useCallback(async (input: { sessionId: string; runId: string; requestId: string }): Promise<import('./pending').SourceChangeWaitStatus> => {
     assertEngineSource(renderSource)
     const result = await engine.request<unknown>({ method: 'GET', path: '/chat/source-change-status', query: input })
-    if (!result.ok) throw new Error(result.message || '源码等待状态暂时不可用')
+    if (!result.ok) throw new Error(result.message || t('core.useChat.sourceWaitUnavailable'))
     const status = normalizeSourceChangeWaitStatus(result.data)
-    if (!status) throw new Error('源码等待状态协议无效')
+    if (!status) throw new Error(t('core.useChat.sourceWaitInvalid'))
     return status
   }, [renderSource])
 
-  const abort = useCallback((): Promise<void> => {
+  const abort = useCallback((): Promise<ChatAbortResult | void> => {
     assertEngineSource(renderSource)
     const streamId = activeStreamRef.current
     const sessionId = viewSessionRef.current ?? activeSessionRef.current
@@ -2674,27 +2764,22 @@ export function useChat(): {
     settledStreamIdRef.current = null
     if (streamId) void engine.abortStream(streamId).catch(() => {})
     setStreaming(false)
-    // Immediately reflect the stop intent in the active turn so running tool rows
-    // do not stay stuck on "运行中" while the engine finishes process/store cleanup.
+    // Immediately reflect the stop intent in the active turn (message status,
+    // root run status, foreground tools and commandJob store) so running rows
+    // and process spinners do not stay stuck on "运行中" during engine cleanup.
+    let settledCommandJobIds: string[] = []
     setMessages(prev => {
-      let changed = false
-      const next = prev.map((msg, idx) => {
-        if (idx !== prev.length - 1 || msg.role !== 'assistant') return msg
-        const hasRunningTools = msg.tools.some(tool => tool.state === 'running')
-        if (!hasRunningTools && msg.status !== 'streaming' && msg.status !== 'waiting') return msg
-        changed = true
-        return {
-          ...msg,
-          status: 'aborted' as const,
-          tools: hasRunningTools
-            ? msg.tools.map(tool => tool.state === 'running' ? { ...tool, state: 'cancelled' as const } : tool)
-            : msg.tools,
-        }
-      })
-      return changed ? next : prev
+      const stopped = applyOptimisticStop(prev, knownRun?.runId ?? activeRunIdRef.current)
+      settledCommandJobIds = stopped.settledCommandJobIds
+      return stopped.messages
     })
+    if (settledCommandJobIds.length) {
+      settleForegroundCommandJobs(sessionId, settledCommandJobIds, 'cancelled')
+      setCommandJobs(getCommandJobs(sessionId))
+    }
     let backgroundCleanupPending = false
-    const promise = (async (): Promise<void> => {
+    let backgroundCleanupRunId: string | undefined
+    const promise = (async (): Promise<ChatAbortResult | void> => {
       try {
         let body = durableCancelBody(sessionId, knownRun)
         if (!body) {
@@ -2702,11 +2787,11 @@ export function useChat(): {
           // client. Read its durable identity; never fall back to session-wide stop.
           const restored = await restoreSession(sessionId)
           if (!scopeIsCurrent(scope)) return
-          if (restored.kind !== 'restored') throw new Error('未能确认要停止的运行，请稍后重试')
+          if (restored.kind !== 'restored') throw new Error(t('core.useChat.stopRunUnknown'))
           const run = restored.snapshot.executionRun ?? restored.snapshot.run
           body = durableCancelBody(sessionId, run)
           if (!body) {
-            if (!run) throw new Error('尚未确认运行是否已接收，请等待连接恢复后重试停止')
+            if (!run) throw new Error(t('core.useChat.stopRunUnaccepted'))
             return
           }
         }
@@ -2717,29 +2802,35 @@ export function useChat(): {
         if (!acknowledgement || acknowledgement.sessionId !== body.sessionId ||
           (acknowledgement.runId !== undefined && acknowledgement.runId !== body.runId) || typeof acknowledgement.cancelled !== 'boolean' ||
           (acknowledgement.settled !== undefined && typeof acknowledgement.settled !== 'boolean')) {
-          throw new Error('停止回执与当前运行不匹配，请重试')
+          throw new Error(t('core.useChat.stopReceiptMismatch'))
         }
         if (acknowledgement.cancelled && acknowledgement.settled === false) {
           // The engine has already interrupted the run and fenced all new tool calls;
           // process/storage cleanup continues in the background without blocking UI.
           backgroundCleanupPending = true
-          clearSessionSteers(sessionId)
-          return
+          backgroundCleanupRunId = body.runId
+          if (activeRunIdRef.current === body.runId) activeRunIdRef.current = null
+          const cachedRun = rootRunsRef.current.get(body.runId)
+          if (cachedRun && ['running', 'waiting'].includes(cachedRun.status)) {
+            rootRunsRef.current.set(body.runId, { ...cachedRun, status: 'cancelled' })
+          }
+          settleSessionSteers(sessionId, body.runId)
+          return { backgroundCleanup: true, runId: body.runId }
         }
         // An accepted cancellation is not a renderer terminal state. A false
         // acknowledgement may also mean this precise run finished naturally.
         const restored = await restoreSession(sessionId)
         if (!scopeIsCurrent(scope)) return
-        if (restored.kind !== 'restored') throw new Error('已请求停止，但未能确认运行结果，请稍后重试')
+        if (restored.kind !== 'restored') throw new Error(t('core.useChat.stopResultUnknown'))
         const snapshot = restored.snapshot
         const run = [snapshot.executionRun, snapshot.run, ...snapshot.runs]
           .find(candidate => candidate?.sessionId === body.sessionId && candidate.runId === body.runId)
         if (!run || run.status === 'running' || run.status === 'waiting') {
           throw new Error(acknowledgement.cancelled && acknowledgement.settled
-            ? '引擎已确认停止，但运行状态尚未同步，请稍后重试'
-            : '停止未确认，任务仍可能在运行，请重试')
+            ? t('core.useChat.stopSyncPending')
+            : t('core.useChat.stopUnconfirmed'))
         }
-        clearSessionSteers(sessionId)
+        settleSessionSteers(sessionId, body.runId)
       } catch (error) {
         if (!scopeIsCurrent(scope)) return
         setStopError(error instanceof Error ? error.message : String(error))
@@ -2753,14 +2844,51 @@ export function useChat(): {
             // Reattach after settled/failed outcomes so failure does not hide a still-live
             // run. Skip immediate reattach when background cleanup is still draining so the
             // UI does not briefly flip back to running before cleanup finishes.
-            if (!backgroundCleanupPending) void resumeStream(sessionId, { force: true }).catch(() => {})
+            if (!backgroundCleanupPending) {
+              void resumeStream(sessionId, { force: true }).catch(() => {})
+            } else if (backgroundCleanupRunId) {
+              // Quietly reconcile the authoritative terminal snapshot once engine
+              // process/store cleanup finishes, without flipping UI back to running.
+              const targetRunId = backgroundCleanupRunId
+              const delays = [200, 300, 500, 800, 1000, 1500, 2000, 2000, 2000, 3000]
+              const pollSettled = (attempt: number): void => {
+                clearBackgroundStopSync()
+                if (!scopeIsCurrent(scope) || activeStreamRef.current || stoppingRef.current) return
+                backgroundStopTimerRef.current = setTimeout(() => {
+                  backgroundStopTimerRef.current = null
+                  if (!scopeIsCurrent(scope) || activeStreamRef.current || stoppingRef.current) return
+                  void engine.request<{
+                    run?: { sessionId?: string; runId?: string; status?: string }
+                    executionRun?: { sessionId?: string; runId?: string; status?: string }
+                    executionHealth?: string
+                  }>({ method: 'GET', path: '/chat/status', query: { sessionId } }).then(res => {
+                    if (!scopeIsCurrent(scope) || activeStreamRef.current || stoppingRef.current) return
+                    if (res.ok && res.data) {
+                      const run = res.data.executionRun?.runId === targetRunId
+                        ? res.data.executionRun
+                        : res.data.run?.runId === targetRunId ? res.data.run : undefined
+                      const unsettled = res.data.executionHealth === 'cleanup_unknown' || res.data.executionHealth === 'orphaned'
+                      const stillActive = run && (run.status === 'running' || run.status === 'waiting')
+                      if (unsettled || !stillActive) {
+                        void restoreSession(sessionId).catch(() => {})
+                        return
+                      }
+                    }
+                    if (attempt + 1 < delays.length) pollSettled(attempt + 1)
+                  }).catch(() => {
+                    if (attempt + 1 < delays.length) pollSettled(attempt + 1)
+                  })
+                }, delays[attempt])
+              }
+              pollSettled(0)
+            }
           }
         }
       }
     })()
     stoppingFlightRef.current = { scope, promise }
     return promise
-  }, [flushStreamPatches, renderSource, hasSessionWork, invalidateRecovery, recoveryScope, scopeIsCurrent, restoreSession, resumeStream])
+  }, [flushStreamPatches, renderSource, hasSessionWork, invalidateRecovery, clearBackgroundStopSync, recoveryScope, scopeIsCurrent, restoreSession, resumeStream])
 
   /**
    * 清空当前会话。
@@ -2787,7 +2915,7 @@ export function useChat(): {
             query: { sessionId }
           })
           assertEngineSource(source)
-          if (!result.ok) throw new Error(result.message || '引擎侧历史删除失败')
+          if (!result.ok) throw new Error(result.message || t('core.useChat.engineHistoryDeleteFailed'))
           invalidateHistoryRuntimeCache(sessionId)
           clearSessionSteers(sessionId)
         }
@@ -2858,7 +2986,7 @@ export function useChat(): {
       const row = rows.find((item) => item.id === message.id)
       if (!row && displayHistoryRef.current?.sessionId === sessionId &&
         displayHistoryRef.current.page.turns.some(turn => turn.userMessageId === message.id)) {
-        throw new Error('较早归档当前仅支持查看，请从最近对话执行此操作')
+        throw new Error(t('core.useChat.archiveReadOnly'))
       }
       return row ?? null
     },
@@ -2905,12 +3033,12 @@ export function useChat(): {
         publishDisplayHistory(pending.snapshot.displayHistoryBefore)
       }
       if (errorReason) {
-        toast.error(`删除失败，已恢复本轮对话。${errorSummary(errorReason, '请稍后重试。')}`)
+        toast.error(t('core.useChat.deleteFailedRestored', { reason: errorSummary(errorReason, t('core.useChat.retryLaterPeriod')) }))
       }
     } else {
       invalidateHistoryRuntimeCache(pending.sessionId)
       if (errorReason) {
-        toast.warning('原会话删除未成功，已保留该轮记录')
+        toast.warning(t('core.useChat.origSessionDeleteFailed'))
       }
     }
   }, [setMessages])
@@ -2928,7 +3056,7 @@ export function useChat(): {
     const promise = (async (): Promise<boolean> => {
       if (pending.source !== getEngineSource()) {
         if (pendingDeleteRef.current === pending) pendingDeleteRef.current = null
-        toast.warning('引擎连接已变化，未提交原会话的删除请求')
+        toast.warning(t('core.useChat.connChangedSkipDelete'))
         return false
       }
       const scope = recoveryScope(pending.sessionId)
@@ -2940,7 +3068,7 @@ export function useChat(): {
           query: { sessionId: pending.sessionId, expectedUserMessageId: pending.anchorMessageId }
         })
         if (!result.ok) {
-          throw new Error(result.message || '引擎侧删除失败')
+          throw new Error(result.message || t('core.useChat.engineDeleteFailed'))
         }
         if (pending.source !== getEngineSource()) return true
         invalidateHistoryRuntimeCache(pending.sessionId)
@@ -2962,12 +3090,12 @@ export function useChat(): {
           })
           if (messagesRef.current.length || displayHistoryRef.current?.page.turns.length) bumpDisplayRefreshVersion()
           else if (!rootRunsRef.current.size) restoredEmptySessionRef.current = pending.sessionId
-          toast.success('已删除本轮对话')
+          toast.success(t('core.useChat.turnDeleted'))
         }
         pending.onHistoryChanged?.()
         return true
       } catch (err) {
-        const reason = err instanceof Error ? err.message : '网络或引擎异常'
+        const reason = err instanceof Error ? err.message : t('core.useChat.networkOrEngineError')
         restorePendingDelete(pending, reason)
         return false
       } finally {
@@ -3040,7 +3168,7 @@ export function useChat(): {
       assertEngineSource(source)
       if (!scopeIsCurrent(scope)) return
       const turnId = message.conversationId ?? row?.conversationId
-      if (!row || !turnId || row.conversationId && row.conversationId !== turnId || message.rootFollowup || message.childSenderId || message.collaborationOrigin || row.metadata?.steer) throw new Error('未能定位该轮对话的引擎记录，请重新加载会话')
+      if (!row || !turnId || row.conversationId && row.conversationId !== turnId || message.rootFollowup || message.childSenderId || message.collaborationOrigin || row.metadata?.steer) throw new Error(t('core.useChat.locateRecordFailed'))
 
       await onBeforeLocalRemove?.()
       if (!scopeIsCurrent(scope)) return
@@ -3050,7 +3178,7 @@ export function useChat(): {
       const sliceIds = new Set<string>()
       if (hasSessionWork(sessionId) || anchorIdx < 0 || currentList[anchorIdx].role !== 'user' || currentList.some(item =>
         item.role === 'user' && item.id !== message.id && (item.conversationId === turnId || item.run?.turnId === turnId) &&
-        !item.collaborationOrigin && !isRootFollowupFor(item, message))) throw new Error('本轮归属已变化，请刷新后再删除')
+        !item.collaborationOrigin && !isRootFollowupFor(item, message))) throw new Error(t('core.useChat.turnOwnerChanged'))
       {
         let endIdx = anchorIdx + 1
         while (endIdx < currentList.length) {
@@ -3132,10 +3260,10 @@ export function useChat(): {
           void commitPendingDelete(entry)
         }
       }, 5000)
-      entry.toastId = pushToast('info', '将在 5 秒后删除本轮问答', {
+      entry.toastId = pushToast('info', t('core.useChat.deletingIn5s'), {
         durationMs: 5000,
         action: {
-          label: '撤销',
+          label: t('core.useChat.undo'),
           onClick: () => undoPendingDelete(entry.id)
         }
       })
@@ -3147,32 +3275,32 @@ export function useChat(): {
     async (sessionId: string, userMessage: ChatMessage, onHistoryChanged?: () => void): Promise<void> => {
       const source = getEngineSource()
       assertEngineSource(renderSource)
-      if (hasSessionWork(sessionId)) throw new Error('会话运行中，请先停止再重新编辑')
-      if (viewSessionRef.current !== sessionId) throw new Error('会话已切换，请在原会话重新编辑')
-      if (userMessage.role !== 'user') throw new Error('只能从用户消息开始重新编辑')
-      if (!(await flushPendingDeleteRef.current(sessionId))) throw new Error('上一条删除未能同步，请重试')
-      if (historyMutationGuard.blocked(recoveryScope(sessionId))) throw new Error('会话历史正在更新，请稍后重试')
+      if (hasSessionWork(sessionId)) throw new Error(t('core.useChat.runningStopBeforeEdit'))
+      if (viewSessionRef.current !== sessionId) throw new Error(t('core.useChat.switchedEditOriginal'))
+      if (userMessage.role !== 'user') throw new Error(t('core.useChat.editUserOnly'))
+      if (!(await flushPendingDeleteRef.current(sessionId))) throw new Error(t('core.useChat.prevDeleteUnsyncedShort'))
+      if (historyMutationGuard.blocked(recoveryScope(sessionId))) throw new Error(t('core.useChat.historyUpdating'))
       invalidateRecovery()
       const scope = recoveryScope(sessionId)
       const mutation = historyMutationGuard.begin(scope)
       try {
         const row = await resolveEngineRow(sessionId, userMessage)
         assertEngineSource(source)
-        if (!scopeIsCurrent(scope)) throw new Error('会话状态已变化，请重新加载后再编辑')
-        if (!row?.id || row.role !== 'user') throw new Error('未能定位该用户消息的稳定记录，请重新加载会话')
+        if (!scopeIsCurrent(scope)) throw new Error(t('core.useChat.stateChangedReloadEdit'))
+        if (!row?.id || row.role !== 'user') throw new Error(t('core.useChat.locateUserMsgFailed'))
         const result = await engine.request({
           method: 'POST', path: '/conversation/truncate', body: { sessionId, messageId: row.id }
         })
         assertEngineSource(source)
-        if (!result.ok) throw new Error(result.message || '引擎侧截断失败')
+        if (!result.ok) throw new Error(result.message || t('core.useChat.engineTruncateFailed'))
         invalidateHistoryRuntimeCache(sessionId)
         if (scopeIsCurrent(scope)) setSessionModel(null)
         onHistoryChanged?.()
-        if (!scopeIsCurrent(scope)) throw new Error('历史已截断，但会话状态已变化，请重新加载后查看')
+        if (!scopeIsCurrent(scope)) throw new Error(t('core.useChat.truncatedStateChanged'))
         resetDisplayHistory()
         const refreshed = await restoreSession(sessionId)
-        if (!scopeIsCurrent(scope)) throw new Error('历史已截断，但会话状态已变化，请重新加载后查看')
-        if (refreshed.kind !== 'restored') throw new Error('历史已截断，但未能重新加载会话，请刷新后查看')
+        if (!scopeIsCurrent(scope)) throw new Error(t('core.useChat.truncatedStateChanged'))
+        if (refreshed.kind !== 'restored') throw new Error(t('core.useChat.truncatedReloadFailed'))
       } finally {
         historyMutationGuard.release(mutation)
         if (scopeIsCurrent(scope)) bumpDisplayRefreshVersion()
@@ -3197,7 +3325,7 @@ export function useChat(): {
       assertEngineSource(renderSource)
       if (hasSessionWork(options.sessionId)) return
       if (viewSessionRef.current !== options.sessionId) return
-      const baseRetryNotice = '这条消息指定过底图。请用「添加到对话」恢复草稿，核对原图后重新发送；原记录不会被清除。'
+      const baseRetryNotice = t('core.useChat.baseImageRetryNotice')
       if (userMessage.imageEditBase !== undefined || options.imageEditBase !== undefined) throw new ChatRequestRejectedError(baseRetryNotice)
       invalidateRecovery()
       const scope = recoveryScope(options.sessionId)
@@ -3206,7 +3334,7 @@ export function useChat(): {
         const row = await resolveEngineRow(options.sessionId, userMessage)
         assertEngineSource(source)
         if (!scopeIsCurrent(scope)) return
-        if (!row?.id) throw new Error('未能定位该消息的稳定记录，请重新加载会话')
+        if (!row?.id) throw new Error(t('core.useChat.locateMsgFailed'))
         if (row.metadata?.imageEditBase !== undefined) throw new ChatRequestRejectedError(baseRetryNotice)
         const prepared = prepareRetry ? await prepareRetry(row) : { text: userMessage.content, options: { ...options, attachments: userMessage.attachments } }
         const originalDirectMedia = userMessage.run?.requestConfig?.directMedia
@@ -3228,7 +3356,7 @@ export function useChat(): {
             body: { sessionId: options.sessionId, messageId: row.id }
           })
           assertEngineSource(source)
-          if (!result.ok) throw new Error(result.message || '引擎侧截断失败')
+          if (!result.ok) throw new Error(result.message || t('core.useChat.engineTruncateFailed'))
           invalidateHistoryRuntimeCache(options.sessionId)
           if (scopeIsCurrent(scope)) setSessionModel(null)
           onHistoryChanged?.()
@@ -3239,7 +3367,7 @@ export function useChat(): {
         resetDisplayHistory()
         const refreshed = await restoreSession(options.sessionId)
         if (!scopeIsCurrent(scope)) return
-        if (refreshed.kind !== 'restored') throw new Error('历史已截断，但未能重新加载会话，请刷新后重试')
+        if (refreshed.kind !== 'restored') throw new Error(t('core.useChat.truncatedReloadRetry'))
         await send(prepared.text, prepared.options)
       } finally {
         historyMutationGuard.release(mutation)
@@ -3258,11 +3386,11 @@ export function useChat(): {
     async (sessionId: string, userMessage: ChatMessage, onHistoryChanged?: () => void): Promise<boolean> => {
       const source = getEngineSource()
       assertEngineSource(renderSource)
-      if (hasSessionWork(sessionId)) throw new Error('会话运行中，请先停止再回退')
+      if (hasSessionWork(sessionId)) throw new Error(t('core.useChat.runningStopBeforeRevert'))
       if (viewSessionRef.current !== sessionId) return false
       invalidateRecovery()
       const scope = recoveryScope(sessionId)
-      if (historyMutationGuard.blocked(scope)) throw new Error('正在处理消息，请稍候')
+      if (historyMutationGuard.blocked(scope)) throw new Error(t('core.useChat.processingWait'))
       const mutation = historyMutationGuard.begin(scope)
       const previousReport = getRevertReport(sessionId)
       let historyRemoved = false
@@ -3278,8 +3406,8 @@ export function useChat(): {
           if (!scopeIsCurrent(scope)) return false
           const commands = preview.changes.filter(item => item.requiresExplicitRevert && item.status !== 'reverted')
           const paths = [...new Set(commands.map(item => item.path))]
-          const confirmed = await confirmDialog({ title: '回退文件', danger: true, confirmText: '回退文件',
-            body: `将回退这条消息及之后的 ${preview.total} 处文件及目录改动（含已保留的修改），并撤销对应成果。全部安全回退后删除对应对话，将原指令放回输入框。\n\n${paths.length ? `以下 ${paths.length} 个路径包含命令运行期间的改动，也可能包含同期手动编辑，请确认一并回退：\n${paths.join('\n')}\n\n` : ''}遇到版本冲突或缺少快照时保留相关文件和对话，并显示具体原因。` })
+          const confirmed = await confirmDialog({ title: t('core.useChat.revertFilesTitle'), danger: true, confirmText: t('core.useChat.revertFilesTitle'),
+            body: t('core.useChat.revertFilesBody', { total: preview.total, commandNote: paths.length ? t('core.useChat.revertCommandNote', { count: paths.length, paths: paths.join('\n') }) : '' }) })
           return confirmed && scopeIsCurrent(scope)
         })
         if (!report) return false
@@ -3293,7 +3421,7 @@ export function useChat(): {
         resetDisplayHistory()
         const refreshed = await restoreSession(sessionId)
         if (!scopeIsCurrent(scope)) return true
-        if (refreshed.kind !== 'restored') throw new Error('回退已完成，但未能重新加载会话，请刷新后查看')
+        if (refreshed.kind !== 'restored') throw new Error(t('core.useChat.revertedReloadFailed'))
         return true
       } finally {
         // A partial rollback has already changed disk and revoked deliveries.

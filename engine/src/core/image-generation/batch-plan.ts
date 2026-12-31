@@ -1,4 +1,6 @@
 import { ImageGenerationError, MAX_IMAGE_REFERENCES } from './client.js'
+import { MAX_IMAGE_EDGE, MAX_IMAGE_PIXELS } from './verified-output.js'
+import type { imageParameterPresets } from '../media-models.js'
 
 export interface ImageFramePlan {
   prompt: string
@@ -13,6 +15,8 @@ export interface ConfirmedImageInput {
 export interface ImageBatchFrame extends ImageFramePlan {
   index: number
   state: ImageFrameState
+  /** Absent on legacy frames; never infer that a missing receipt is safe to retry. */
+  submission?: 'not_submitted' | 'unknown' | 'submitted'
   /** Set only after this frame's validated inputs are resolved; unknown files are not lineage claims. */
   confirmedInputs?: ConfirmedImageInput[]
   assetId?: string
@@ -52,15 +56,80 @@ function frameReferencePaths(value: unknown): string[] | undefined {
   }
   return normalized.length ? normalized : undefined
 }
-export function delegatedPlan(input: unknown): { frames: ImageFramePlan[]; only: boolean } {
+function parseAspectPair(value: string): [number, number] | null {
+  const m = /^(\d{1,3}):(\d{1,3})$/.exec(value)
+  if (!m) return null
+  const a = Number(m[1]), b = Number(m[2])
+  return a > 0 && b > 0 ? [a, b] : null
+}
+
+function parsePixelPair(value: string): [number, number] | null {
+  const m = /^(\d{2,5})x(\d{2,5})$/i.exec(value)
+  if (!m) return null
+  const w = Number(m[1]), h = Number(m[2])
+  if (w < 64 || h < 64 || w > MAX_IMAGE_EDGE || h > MAX_IMAGE_EDGE || w * h > MAX_IMAGE_PIXELS) return null
+  return [w, h]
+}
+
+export function parseRequestedImageModel(input: unknown): string | undefined {
+  if (!record(input) || input.model === undefined) return undefined
+  if (typeof input.model !== 'string') return fail('model 必须是已配置的图像模型 ID 或名称字符串，未发送出图请求。')
+  const trimmed = input.model.trim()
+  if (!trimmed || trimmed.length > 256 || /[\u0000-\u001f\u007f]/.test(trimmed))
+    return fail('model 须为 1 至 256 个字符的有效图像模型名称，未发送出图请求。')
+  return trimmed
+}
+
+export function delegatedPlan(input: unknown, presets: ReturnType<typeof imageParameterPresets> = {}): {
+  frames: ImageFramePlan[]; only: boolean; aspectRatio?: string; size?: string; quality?: string; model?: string
+} {
   if (
     !record(input) ||
-    Object.keys(input).some((key) => !['prompt', 'frames', 'useLastImage', 'referencePaths', 'onlyRequestedDeliverable'].includes(key)) ||
+    Object.keys(input).some((key) => !['prompt', 'frames', 'useLastImage', 'referencePaths', 'onlyRequestedDeliverable', 'aspectRatio', 'size', 'quality', 'model'].includes(key)) ||
     (input.onlyRequestedDeliverable !== undefined && typeof input.onlyRequestedDeliverable !== 'boolean')
   )
     return fail('请提供一张图的 prompt，或按顺序提供至少一个 frames。')
   if ('frames' in input && ('prompt' in input || 'useLastImage' in input || 'referencePaths' in input))
     return fail('批次请在每一帧内指定 prompt、useLastImage 和 referencePaths，不要与单图参数混用。')
+  const model = parseRequestedImageModel(input)
+  const { aspectRatio: rawAspect, size: rawSize, quality } = input
+  let aspectRatio: string | undefined
+  if (rawAspect !== undefined) {
+    if (typeof rawAspect !== 'string') return fail('aspectRatio 必须是画幅字符串（如 4:3、16:9 或 auto），未发送出图请求。')
+    const trimmed = rawAspect.trim().replaceAll('：', ':')
+    if (trimmed !== 'auto') {
+      if (presets.imageSizes) {
+        if (!presets.imageAspectRatios?.includes(trimmed)) {
+          return fail('当前连接未声明该画幅。请省略 aspectRatio 或使用工具列出的值，未发送出图请求。')
+        }
+      } else if (!parseAspectPair(trimmed)) {
+        return fail('aspectRatio 须为正整数比例（例如 4:3、16:9）或 auto，未发送出图请求。')
+      }
+    }
+    aspectRatio = trimmed
+  }
+  let size: string | undefined
+  if (rawSize !== undefined) {
+    if (typeof rawSize !== 'string') return fail('size 必须是像素宽×高字符串（如 2048x1536）或 auto，未发送出图请求。')
+    const trimmed = rawSize.trim().toLowerCase().replace(/\s*[×x]\s*/g, 'x')
+    if (presets.imageSizes) {
+      if (!presets.imageSizes.includes(trimmed)) {
+        return fail('当前连接未声明该尺寸。请省略 size 或使用工具列出的值，未发送出图请求。')
+      }
+    } else if (trimmed !== 'auto' && !parsePixelPair(trimmed)) {
+      return fail('size 须为合法的像素宽×高（单边 64–16384 且总像素不超过 4K/1677 万，如 1024x768、2048x1536、4096x3072）或 auto，未发送出图请求。')
+    }
+    size = trimmed
+  }
+  if (aspectRatio && aspectRatio !== 'auto' && size && size !== 'auto') {
+    const ratio = parseAspectPair(aspectRatio)
+    const pixels = parsePixelPair(size)
+    if (ratio && pixels && pixels[0] * ratio[1] !== pixels[1] * ratio[0] && !presets.imageSizes) {
+      return fail(`画幅 ${aspectRatio} 与像素尺寸 ${size} 比例不一致。请只传其中一个，或使用比例匹配的尺寸（如 4:3 用 1024x768、2048x1536、4096x3072），未发送出图请求。`)
+    }
+  }
+  if (quality !== undefined && (typeof quality !== 'string' || !presets.imageQualities?.includes(quality)))
+    return fail('当前连接未声明该画质。请省略 quality 或使用工具列出的值，未发送出图请求。')
   const source = 'frames' in input
     ? input.frames
     : [{ prompt: input.prompt, useLastImage: input.useLastImage, referencePaths: input.referencePaths }]
@@ -80,7 +149,11 @@ export function delegatedPlan(input: unknown): { frames: ImageFramePlan[]; only:
       ...(refs ? { referencePaths: refs } : {})
     }
   })
-  return { frames, only: input.onlyRequestedDeliverable === true }
+  return { frames, only: input.onlyRequestedDeliverable === true,
+    ...(model ? { model } : {}),
+    ...(aspectRatio && aspectRatio !== 'auto' ? { aspectRatio } : {}),
+    ...(size && size !== 'auto' ? { size } : {}),
+    ...(quality && quality !== 'auto' ? { quality } : {}) }
 }
 // A direct image connection has no text planner. Count requested output units rather than people,
 // reference attachments, layout panels, resolutions or quantities mentioned inside the scene.
@@ -195,7 +268,7 @@ function asCount(value: string): number | undefined {
   return parseChineseNumber(trimmed) ?? parseEnglishNumber(trimmed)
 }
 const zhUnit =
-  '(?:张(?!桌|椅|床|纸|脸|嘴)|幅|帧|个\\s*(?:(?:连贯|连续|独立|不同|完整|单独|新的|动作|的)\\s*)*(?:画面|镜头|分镜|版本))'
+  '(?:张(?!桌|椅|床|纸|脸|嘴)|幅|帧|个\\s*(?:(?:连贯|连续|独立|不同|完整|单独|新的|动作|的)\\s*)*(?:画面|镜头|分镜|版本|图片|图像|照片|插画|海报|图(?!标|层|形|块|案|表)))'
 const enUnit =
   '(?:(?:separate|independent|consecutive|different|sequential|additional|more|storyboard)\\s+)*(?:frames?|images?|pictures?|photos?|illustrations?|shots?)\\b'
 const directCount = new RegExp(
@@ -218,8 +291,13 @@ const imageOnly = new RegExp(
     ')\\s*(?:即可|就好|please)?\\s*$',
   'i'
 )
-function explicitCount(text: string): number | undefined {
-  const directed = directCount.exec(text)
+// “出两个 中国人能飞 的图”: 个 counts a delimited scene only when the output noun closes
+// the clause. Do not reinterpret “画两个中国人在天上飞” or an input count as a purchase.
+const sceneCount = new RegExp(
+  '(?:生成|再出|出|给我)\\s*' + number + '\\s*个\\s+[^，,。！？!?；;\\n]{1,120}?\\s*的\\s*(?:图片?|图像|照片|插画|海报)(?=$|[，,。！？!?；;\\s])'
+)
+export function explicitCount(text: string): number | undefined {
+  const directed = directCount.exec(text) ?? sceneCount.exec(text)
   if (directed) {
     const count = asCount(directed[1])
     if (count !== undefined) return count
@@ -366,4 +444,48 @@ export function directPlan(raw: string, setting?: DirectImageBatch): ImageFrameP
       ...((i === 0 ? previous : sequence) ? { useLastImage: true } : {})
     }
   })
+}
+
+export const DEFAULT_IMAGE_BATCH_CONCURRENCY = 2
+export const MAX_IMAGE_BATCH_CONCURRENCY = 3
+
+export interface ImageExecutionWave {
+  /** Whether frames in this wave are mutually independent and safe for bounded parallel dispatch. */
+  parallel: boolean
+  /** Zero-based offsets into the batch plan. */
+  offsets: number[]
+}
+
+/**
+ * Partition an image batch into ordered execution waves.
+ * Independent frames (useLastImage !== true) group into parallel waves;
+ * frames chained to the previous image (or shareOriginal batches) stay strictly serial.
+ */
+export function partitionImageExecutionWaves(
+  plan: readonly ImageFramePlan[],
+  shareOriginal = false
+): ImageExecutionWave[] {
+  if (plan.length === 0) return []
+  if (shareOriginal || plan.length === 1) {
+    return plan.map((_, offset) => ({ parallel: false, offsets: [offset] }))
+  }
+  const waves: ImageExecutionWave[] = []
+  let currentParallel: number[] = []
+  const flushParallel = (): void => {
+    if (!currentParallel.length) return
+    waves.push({ parallel: currentParallel.length > 1, offsets: currentParallel })
+    currentParallel = []
+  }
+  for (let offset = 0; offset < plan.length; offset++) {
+    const frame = plan[offset]
+    // offset > 0 with useLastImage depends directly on the previous frame's persisted output.
+    if (offset > 0 && frame.useLastImage === true) {
+      flushParallel()
+      waves.push({ parallel: false, offsets: [offset] })
+    } else {
+      currentParallel.push(offset)
+    }
+  }
+  flushParallel()
+  return waves
 }

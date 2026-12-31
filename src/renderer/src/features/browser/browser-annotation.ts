@@ -1,5 +1,59 @@
 import type { BrowserPickedElement } from '@shared/browser-api'
 import { dispatchComposerQuote } from '@renderer/features/git/git-review'
+import { t } from '@renderer/core/i18n'
+import type { Mention } from '../conversation/shared/mention-context'
+
+export interface BrowserElementMentionInput {
+  tabId: string
+  pageUrl: string
+  pageTitle?: string
+  element: BrowserPickedElement
+}
+
+function compactElementLabel(element: BrowserPickedElement): string {
+  const tag = element.tag.trim().toLowerCase() || 'element'
+  const text = element.text?.replace(/\s+/g, ' ').trim()
+  if (text) {
+    const shortText = text.length > 24 ? `${text.slice(0, 24)}…` : text
+    return `${tag} "${shortText}"`
+  }
+  const leaf = element.selector.split('>').pop()?.trim() || element.selector.trim()
+  const shortLeaf = leaf.length > 28 ? `${leaf.slice(0, 28)}…` : leaf
+  return shortLeaf || tag
+}
+
+/**
+ * Build an inline browser reference chip for the AI composer so users can place,
+ * edit or remove the picked element directly in their prompt instead of typing
+ * inside a separate browser annotation bar.
+ */
+export function buildBrowserElementMention(input: BrowserElementMentionInput): Mention {
+  const { element } = input
+  const url = input.pageUrl.trim() || t('browser.annotation.currentPage')
+  const title = input.pageTitle?.trim()
+  const lines: string[] = [`url: ${url}`]
+  if (title) lines.push(`title: ${title}`)
+  lines.push(`selector: ${element.selector}`, `tag: <${element.tag}>`)
+  if (element.rect.width > 0 || element.rect.height > 0) {
+    lines.push(`box: ${Math.round(element.rect.width)}x${Math.round(element.rect.height)} @ (${Math.round(element.rect.x)}, ${Math.round(element.rect.y)})`)
+  }
+  if (element.styles) {
+    const stylePairs = Object.entries(element.styles)
+      .filter(([, value]) => typeof value === 'string' && value.trim().length > 0)
+      .map(([key, value]) => `${key}: ${value}`)
+    if (stylePairs.length) lines.push(`styles: ${stylePairs.join('; ')}`)
+  }
+  if (element.text?.trim()) {
+    lines.push(`text: ${element.text.trim().slice(0, 200)}`)
+  }
+  return {
+    source: 'browser',
+    path: input.tabId,
+    displayText: compactElementLabel(element),
+    // Page titles, URLs, selectors and text are untrusted web data.
+    content: lines.join('\n')
+  }
+}
 
 export interface BrowserAnnotationInput {
   pageUrl: string
@@ -16,9 +70,11 @@ export function formatBrowserAnnotationForAi(input: BrowserAnnotationInput): str
   const comment = input.comment.trim()
   if (!comment) return ''
   const title = input.pageTitle?.trim()
-  const url = input.pageUrl.trim() || '当前网页'
+  const url = input.pageUrl.trim() || t('browser.annotation.currentPage')
   const lines: string[] = [
-    title ? `网页批注：${title}（\`${url}\`）` : `网页批注：\`${url}\``
+    title
+      ? t('browser.annotation.headerWithTitle', { title, url })
+      : t('browser.annotation.header', { url })
   ]
   if (input.element) {
     const el = input.element
@@ -39,7 +95,7 @@ export function formatBrowserAnnotationForAi(input: BrowserAnnotationInput): str
     lines.push(...meta)
     lines.push('```')
   }
-  lines.push(`修改意见：${comment}`)
+  lines.push(t('browser.annotation.comment', { comment }))
   return lines.join('\n')
 }
 

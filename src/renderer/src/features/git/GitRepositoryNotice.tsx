@@ -4,6 +4,7 @@ import { sanitizeDiagnostic } from '@renderer/core/errors/issue-diagnostics'
 import type { GitRepositoryOperation } from '@renderer/core/git/git-repository-operation'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { Icon } from '@renderer/ui/icons'
+import { t, useT } from '@renderer/core/i18n'
 import './git-repository-notice.css'
 
 /** 当 Git 原始 stderr 未命中中文规则时，清洗噪声行后直接展示关键报错，避免被通用兜底文案吞掉。 */
@@ -14,7 +15,7 @@ export function gitNoticeFallback(raw: string): string {
     .map((line) => line.trim())
     .filter((line) => line && !/^hint:/i.test(line))
   const summary = lines.slice(0, 2).join(' ').slice(0, 200)
-  return summary || 'Git 操作未完成，请查看诊断详情。'
+  return summary || t('git.notice.fallbackError')
 }
 
 export function GitRepositoryNotice({ operation, onRefresh, onDismiss, onOpenOutput }: {
@@ -32,6 +33,7 @@ function RepositoryNotice({ operation, onRefresh, onDismiss, onOpenOutput }: {
   onDismiss?: () => void
   onOpenOutput?: () => void
 }): JSX.Element | null {
+  const t = useT()
   const state = useSyncExternalStore(operation.subscribe, operation.getSnapshot)
   const [refreshing, setRefreshing] = useState(false)
   const [refreshError, setRefreshError] = useState('')
@@ -45,7 +47,7 @@ function RepositoryNotice({ operation, onRefresh, onDismiss, onOpenOutput }: {
     setRefreshing(true); setRefreshError('')
     try { await onRefresh() }
     catch (error) {
-      if (currentOperation.current === operation) setRefreshError(error instanceof Error ? error.message : '刷新仓库失败')
+      if (currentOperation.current === operation) setRefreshError(error instanceof Error ? error.message : t('git.notice.refreshFailed'))
     }
     finally {
       if (refreshInFlight.current === operation) refreshInFlight.current = null
@@ -55,14 +57,14 @@ function RepositoryNotice({ operation, onRefresh, onDismiss, onOpenOutput }: {
   if (state.phase === 'running' || state.phase === 'succeeded' && !state.actionError) return null
   const unsafe = state.failure?.executionDisposition !== 'not_started'
   const failureCode = state.failure?.errorCode
-  const headline = state.phase === 'succeeded' ? `${state.label}已完成`
-    : failureCode === 'git-busy' ? '仓库正在处理其他操作'
-    : `${state.label}未完成`
-  const description = state.phase === 'succeeded' ? '可以刷新查看仓库的最新状态。' : unsafe ? '这项操作可能已经产生修改。先检查文件和提交记录，再选择下一项操作。' : '本次操作尚未开始，可稍后重试。'
-  const pendingText = state.pending === 'retry' ? '正在重试…' : '正在执行…'
+  const headline = state.phase === 'succeeded' ? t('git.notice.completed', { label: state.label })
+    : failureCode === 'git-busy' ? t('git.notice.repoBusy')
+    : t('git.notice.incomplete', { label: state.label })
+  const description = state.phase === 'succeeded' ? t('git.notice.completedDesc') : unsafe ? t('git.notice.unsafeDesc') : t('git.notice.notStartedDesc')
+  const pendingText = state.pending === 'retry' ? t('git.notice.retrying') : t('git.notice.executing')
   const busy = Boolean(state.pending || refreshing)
   return (
-    <section className="git-repository-notice" aria-label="Git 操作状态">
+    <section className="git-repository-notice" aria-label={t('git.notice.regionAria')}>
       <div className="git-repository-notice__content" role="status" aria-live="polite" aria-atomic="true">
         <Icon name={state.phase === 'succeeded' ? 'check' : 'info'} size={16} />
         <div className="git-repository-notice__body">
@@ -74,8 +76,8 @@ function RepositoryNotice({ operation, onRefresh, onDismiss, onOpenOutput }: {
           <button
             type="button"
             className="git-repository-notice__close"
-            aria-label="关闭提示"
-            title="关闭提示"
+            aria-label={t('git.common.dismissNotice')}
+            title={t('git.common.dismissNotice')}
             disabled={busy}
             onClick={onDismiss}
           >
@@ -86,10 +88,10 @@ function RepositoryNotice({ operation, onRefresh, onDismiss, onOpenOutput }: {
       {state.actionError && <p className="git-repository-notice__error" role="alert">{state.actionError}</p>}
       {refreshError && <p className="git-repository-notice__error" role="alert">{refreshError}</p>}
       <div className="git-repository-notice__actions">
-        {busy ? <span role="status"><Spinner size={12} />{refreshing ? '正在刷新…' : pendingText}</span> : <>
-          {state.retryAllowed && <button type="button" className="btn btn--primary" onClick={() => void operation.retry()}>重试原操作</button>}
-          <button type="button" className="btn" onClick={() => void refresh()}>刷新仓库</button>
-          {onOpenOutput && <button type="button" className="btn" onClick={onOpenOutput}>查看日志</button>}
+        {busy ? <span role="status"><Spinner size={12} />{refreshing ? t('git.notice.refreshing') : pendingText}</span> : <>
+          {state.retryAllowed && <button type="button" className="btn btn--primary" onClick={() => void operation.retry()}>{t('git.notice.retryAction')}</button>}
+          <button type="button" className="btn" onClick={() => void refresh()}>{t('git.notice.refreshRepo')}</button>
+          {onOpenOutput && <button type="button" className="btn" onClick={onOpenOutput}>{t('git.notice.viewLog')}</button>}
         </>}
       </div>
     </section>

@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 const selector = '[data-scroll-axis="x"]'
 const scrollable = /^(auto|scroll)$/
 const clipped = /^(auto|scroll|hidden|clip)$/
@@ -9,7 +10,7 @@ export function installHorizontalScrollbar(): () => void {
   bar.className = 'horizontal-scrollbar'
   bar.setAttribute('role', 'scrollbar')
   bar.setAttribute('aria-orientation', 'horizontal')
-  bar.setAttribute('aria-label', '水平滚动')
+  bar.setAttribute('aria-label', t('core.scrollbar.horizontalAria'))
   bar.tabIndex = 0
   bar.hidden = true
   const thumb = document.createElement('div')

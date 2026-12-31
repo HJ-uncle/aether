@@ -9,7 +9,7 @@ export const CLIENT_PREVIEW_FORMATS = [
 export interface ClientCapabilityManifest {
   version: 1
   application: 'aether'
-  mode: 'work' | 'code'
+  mode: 'work'
   platform: 'win32' | 'darwin' | 'linux' | 'unknown'
   previewFormats: Array<typeof CLIENT_PREVIEW_FORMATS[number]>
   actions: Array<typeof CLIENT_CAPABILITY_ACTIONS[number]>
@@ -20,12 +20,12 @@ export interface ClientCapabilityManifest {
 export function normalizeClientCapabilities(value: unknown): ClientCapabilityManifest | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
   const input = value as Record<string, unknown>
-  if (input.version !== 1 || input.application !== 'aether' || !['work', 'code'].includes(String(input.mode))
+  if (input.version !== 1 || input.application !== 'aether' || input.mode !== 'work'
     || !['win32', 'darwin', 'linux', 'unknown'].includes(String(input.platform)) || typeof input.connected !== 'boolean') return undefined
   const select = <T extends string>(raw: unknown, allowed: readonly T[]): T[] => Array.isArray(raw)
     ? [...new Set(raw.filter((item): item is T => typeof item === 'string' && allowed.includes(item as T)))].slice(0, allowed.length) : []
   return {
-    version: 1, application: 'aether', mode: input.mode as ClientCapabilityManifest['mode'],
+    version: 1, application: 'aether', mode: 'work',
     platform: input.platform as ClientCapabilityManifest['platform'], connected: input.connected,
     previewFormats: select(input.previewFormats, CLIENT_PREVIEW_FORMATS),
     actions: select(input.actions, CLIENT_CAPABILITY_ACTIONS),

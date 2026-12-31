@@ -179,7 +179,7 @@ test.describe.serial('音视频模型直接生成', () => {
     app = await electron.launch({ args: [process.env.AETHER_E2E_APP_ENTRY || join(root, 'out/main/index.js'), `--user-data-dir=${fixture}`], cwd: root, env })
     page = await app.firstWindow(); page.on('pageerror', error => errors.push(error.stack ?? error.message)); page.on('crash', () => errors.push('Renderer crashed'))
     await app.evaluate(({ BrowserWindow }) => { const window = BrowserWindow.getAllWindows()[0]; window.setContentSize(1440, 960); window.show(); window.focus() })
-    await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+    await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
     const tasks = [...titles].map(([id, title]) => ({ id, title, status: 'done', draft: '', mentions: [], createdAt: now, updatedAt: now,
       workspacePath: null, modelId: chatModel.id, agentId: id === 'work-direct-agent' ? 'fixture-agent' : undefined, attachments: [], sources: [] }))
     await page.evaluate(({ key, tasks }) => {

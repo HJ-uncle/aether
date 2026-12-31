@@ -1,3 +1,4 @@
+import { tMain } from './i18n'
 import { BrowserWindow, Menu, ipcMain } from 'electron'
 import {
   NATIVE_APPLICATION_MENU_IPC,
@@ -28,8 +29,8 @@ export function registerNativeApplicationMenu(mainWindow: BrowserWindow): void {
   }
   ipcMain.removeHandler(NATIVE_APPLICATION_MENU_IPC.sync)
   ipcMain.handle(NATIVE_APPLICATION_MENU_IPC.sync, (event, payload: unknown) => {
-    const owner = assertTrustedRenderer(event, '同步原生应用菜单')
-    if (owner.id !== mainWindow.id || mainWindow.isDestroyed()) throw new Error('原生应用菜单仅属于主窗口。')
+    const owner = assertTrustedRenderer(event, tMain('nativeMenu.syncOp'))
+    if (owner.id !== mainWindow.id || mainWindow.isDestroyed()) throw new Error(tMain('nativeMenu.mainWindowOnly'))
     apply(parseNativeMenuSnapshot(payload))
   })
   mainWindow.once('closed', () => {

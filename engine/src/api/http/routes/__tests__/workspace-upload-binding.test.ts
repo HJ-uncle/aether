@@ -141,6 +141,20 @@ it('pre-generates private workspace image thumbnails on upload, refreshes after 
   expect(thumb2.headers['x-thumb-width']).toBe('341')
   expect(thumb2.headers['x-thumb-height']).toBe('512')
 
+  const inlineUrl = `/api/v1/workspace/file/thumbnail?${thumbQuery}&preview=inline`
+  const inline = await app.inject({ method: 'GET', url: inlineUrl })
+  expect(inline.statusCode).toBe(200)
+  expect(inline.headers['x-thumb-width']).toBe('600')
+  expect(inline.headers['x-thumb-height']).toBe('900')
+  expect(inline.rawPayload.equals(secondPng)).toBe(true)
+  const large = await makePng(2400, 1200, '#2244aa')
+  fs.writeFileSync(target, large)
+  const wide = await app.inject({ method: 'GET', url: inlineUrl })
+  expect(wide.headers['x-thumb-width']).toBe('1280')
+  expect(wide.headers['x-thumb-height']).toBe('640')
+  const chip = await app.inject({ method: 'GET', url: `/api/v1/workspace/file/thumbnail?${thumbQuery}` })
+  expect(chip.headers['x-thumb-width']).toBe('512')
+
   // Switching workspace binding rejects stale snapshot thumbnail read
   manager.bind(identity, other)
   const staleRes = await app.inject({ method: 'GET', url: `/api/v1/workspace/file/thumbnail?${thumbQuery}` })

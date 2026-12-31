@@ -1,3 +1,4 @@
+import { tMain } from '../i18n'
 import { app, safeStorage } from 'electron'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
@@ -22,7 +23,7 @@ export function getRemoteAuth(url: string): { credential: RemoteAuthCredential |
       const credential = validateRemoteAuth(JSON.parse(safeStorage.decryptString(Buffer.from(stored.value, 'base64'))))
       return { credential, source: 'stored' }
     } catch {
-      throw new Error('无法读取远端用户凭据，请重新输入或清除；原文件已保留。')
+      throw new Error(tMain('remAuth.readFailed'))
     }
   }
   return getEnvironmentRemoteAuth(url)
@@ -70,7 +71,7 @@ export function withRemoteAuthChange<T>(url: string, value: RemoteAuthCredential
   const temporary = `${file}.${process.pid}.tmp`
   try {
     if (credential) {
-      if (!safeStorage.isEncryptionAvailable() || safeStorage.getSelectedStorageBackend?.() === 'basic_text') throw new Error('系统密钥存储暂不可用，无法保存用户凭据')
+      if (!safeStorage.isEncryptionAvailable() || safeStorage.getSelectedStorageBackend?.() === 'basic_text') throw new Error(tMain('remAuth.writeUnavailable'))
       mkdirSync(dirname(file), { recursive: true })
       writeFileSync(temporary, JSON.stringify({ version: 1, encrypted: true, value: safeStorage.encryptString(JSON.stringify(credential)).toString('base64') }), { mode: 0o600 })
       renameSync(temporary, file)

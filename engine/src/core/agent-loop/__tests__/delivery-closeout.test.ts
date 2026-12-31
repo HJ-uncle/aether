@@ -78,12 +78,14 @@ describe('bounded delivery closeout', () => {
     expect(result.success).toBe(true)
     expect(JSON.parse(result.output).pendingPlan).toEqual({ status: 'unavailable' })
   })
-  it('offers one evidence-based plan update, then only a final answer without completing anything automatically', async () => {
+  it('offers one evidence-based plan update, then only a final answer without completing anything automatically, while keeping tools[] invariant for KV caching', async () => {
     const f = fixture([[delivery], [plan], 'Delivered.'])
     await f.run()
-    expect(offered(f.requests[1])).toEqual(['deliver_files', 'plan_update'])
-    expect(offered(f.requests[2])).toEqual([])
+    // Tools list stays identical across reconcile & answer phases to preserve prompt cache prefix
+    expect(offered(f.requests[1])).toEqual(offered(f.requests[0]))
+    expect(offered(f.requests[2])).toEqual(offered(f.requests[0]))
     expect(f.requests[1].requestContext).toContain('Never mark unfinished work completed')
+    expect(f.requests[2].requestContext).toContain('File delivery closeout has finished')
     expect(f.execute.mock.calls.map(call => call[0])).toEqual(['deliver_files', 'plan_update'])
     expect(storage.getPlan).toHaveBeenCalled()
     expect(pendingPlan.plan[0].status).toBe('in_progress')
@@ -93,17 +95,19 @@ describe('bounded delivery closeout', () => {
   it('a failed plan update still ends closeout, preserving the unresolved saved plan', async () => {
     const f = fixture([[delivery], [plan], 'Files delivered; the plan update failed.'], { fail: 'plan_update' })
     await f.run()
-    expect(offered(f.requests[2])).toEqual([])
+    expect(offered(f.requests[2])).toEqual(offered(f.requests[0]))
+    expect(f.requests[2].requestContext).toContain('File delivery closeout has finished')
     expect(f.requests).toHaveLength(3)
     expect(pendingPlan.plan[0].status).toBe('in_progress')
   })
 
-  it('blocks document editing after registration and does not repeatedly offer a closeout opportunity', async () => {
+  it('blocks document editing after registration via dispatch preflight and does not repeatedly offer a closeout opportunity', async () => {
     const edit = { name: 'office_document', id: 'edit', args: { action: 'edit' } }
     const f = fixture([[delivery], [edit], [edit]])
     await f.run()
     expect(f.execute.mock.calls.map(call => call[0])).toEqual(['deliver_files'])
-    expect(offered(f.requests[2])).toEqual([])
+    expect(offered(f.requests[2])).toEqual(offered(f.requests[0]))
+    expect(f.requests[2].requestContext).toContain('File delivery closeout has finished')
     expect(f.requests).toHaveLength(3)
     expect(f.ctx.runObserver?.onOutcome).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'failed', error: expect.objectContaining({ code: 'DELIVERY_CLOSEOUT_UNRESOLVED' }) }))
   })
@@ -139,28 +143,35 @@ describe('bounded delivery closeout', () => {
   })
 
   it('explicitly clearing the list reopens repair work', async () => {
-    const f = fixture([[delivery], [clear], 'Repair needed.'])
+    const edit = { name: 'office_document', id: 'edit-after-clear', args: { action: 'edit' } }
+    const f = fixture([[delivery], [clear], [edit], 'Repair done.'])
     await f.run()
-    expect(offered(f.requests[2])).toContain('office_document')
+    expect(f.execute.mock.calls.map(call => call[0])).toEqual(['deliver_files', 'deliver_files', 'office_document'])
+    expect(f.requests[2].requestContext ?? '').not.toContain('Never mark unfinished work completed')
   })
 
   it('a new user instruction reopens work inside the same root', async () => {
-    const f = fixture([[delivery], 'Revising.'], { afterDelivery: { id: 'steering', role: 'user', content: 'Change the title.', metadata: scope } })
+    const edit = { name: 'office_document', id: 'edit-after-steer', args: { action: 'edit' } }
+    const f = fixture([[delivery], [edit], 'Revising.'], { afterDelivery: { id: 'steering', role: 'user', content: 'Change the title.', metadata: scope } })
     await f.run()
-    expect(offered(f.requests[1])).toContain('office_document')
+    expect(f.execute.mock.calls.map(call => call[0])).toEqual(['deliver_files', 'office_document'])
+    expect(f.requests[1].requestContext ?? '').not.toContain('Never mark unfinished work completed')
   })
 
   it('a later root does not inherit closeout from prior delivery', async () => {
-    const f = fixture(['Revising.'], { rootRunId: 'new-root', history: pair(delivery.name, delivery.args, delivery.id) })
+    const edit = { name: 'office_document', id: 'edit-new-root', args: { action: 'edit' } }
+    const f = fixture([[edit], 'Revising.'], { rootRunId: 'new-root', history: pair(delivery.name, delivery.args, delivery.id) })
     await f.run()
-    expect(offered(f.requests[0])).toContain('office_document')
+    expect(f.execute.mock.calls.map(call => call[0])).toEqual(['office_document'])
+    expect(f.requests[0].requestContext ?? '').not.toContain('Never mark unfinished work completed')
   })
 
   it('changed staged sources reopen targeted validation and require registration again', async () => {
     storage.stalePaths.mockResolvedValue(['report.docx'])
-    const f = fixture([[delivery], 'The delivery must be refreshed.'])
+    const edit = { name: 'office_document', id: 'edit-stale', args: { action: 'edit' } }
+    const f = fixture([[delivery], [edit], 'The delivery must be refreshed.'])
     await f.run()
-    expect(offered(f.requests[1])).toContain('office_document')
+    expect(f.execute.mock.calls.map(call => call[0])).toEqual(['deliver_files', 'office_document'])
     expect(f.requests[1].requestContext).toContain('staged final file list is stale')
   })
 

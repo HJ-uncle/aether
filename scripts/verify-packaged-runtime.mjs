@@ -9,7 +9,16 @@ import release from './sign-windows-release.cjs'
 import { afterPack as verifyWindowsRuntime } from './verify-windows-toolchains.mjs'
 import { verifyMacPackagedEngine } from './macos-engine-runtime.mjs'
 
-const CHROME_EXTENSION_FILES = ['manifest.json', 'background.js', 'popup.html', 'popup.js']
+const CHROME_EXTENSION_FILES = [
+  'manifest.json',
+  'background.js',
+  'popup.html',
+  'popup.js',
+  'icons/icon-16.png',
+  'icons/icon-32.png',
+  'icons/icon-48.png',
+  'icons/icon-128.png'
+]
 
 export function verifyChromeCookieSyncAssets(appOutDir) {
   const resources = join(appOutDir, 'resources')

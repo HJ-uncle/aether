@@ -22,6 +22,8 @@ export function queueSubmission(text: string, options: SendOptions): SessionQueu
       ...(options.toolkits !== undefined ? { toolkits: resource(options.toolkits) } : {}) },
     thinking: options.thinkingMode === true ? { kind: 'on' } : options.thinkingMode === false ? { kind: 'off' }
       : typeof options.thinkingMode === 'string' ? { kind: 'effort', effort: options.thinkingMode } : { kind: 'inherit' },
+    ...(options.agentId !== undefined ? { agentId: options.agentId } : {}),
+    ...(options.imageDelegation ? { imageDelegation: structuredClone(options.imageDelegation) } : {}),
     ...(options.imageGenerationModelRef ? { imageGenerationModelRef: options.imageGenerationModelRef } : {}),
     ...(options.videoGenerationModelRef ? { videoGenerationModelRef: options.videoGenerationModelRef } : {}),
     ...(options.audioTtsModelRef ? { audioTtsModelRef: options.audioTtsModelRef } : {}),
@@ -40,6 +42,8 @@ export function queueEntryDraft(entry: NextTurnQueueEntry): SessionQueueDraft {
   const envelope = entry.envelope
   return { draft: structuredClone(envelope.draft), model: structuredClone(envelope.model),
     resources: structuredClone(envelope.resources), thinking: structuredClone(envelope.thinking),
+    ...(typeof envelope.agent.requestedAgentId === 'string' ? { agentId: envelope.agent.requestedAgentId } : {}),
+    ...(envelope.imageDelegation ? { imageDelegation: structuredClone(envelope.imageDelegation) } : {}),
     ...(envelope.imageGenerationModelRef ? { imageGenerationModelRef: envelope.imageGenerationModelRef } : {}),
     ...(envelope.videoGenerationModelRef ? { videoGenerationModelRef: envelope.videoGenerationModelRef } : {}),
     ...(envelope.audioTtsModelRef ? { audioTtsModelRef: envelope.audioTtsModelRef } : {}),

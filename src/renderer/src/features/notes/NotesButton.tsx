@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Icon, IconProvider } from '@renderer/ui/icons'
 import { toast } from '@renderer/core/toast'
+import { useT } from '@renderer/core/i18n'
 import { insertNote } from './insert'
 import { loadQuickNotes, recordNoteUsed, setActiveNoteId, type Note } from './useNotebook'
 import './notes.css'
@@ -9,6 +10,7 @@ import './notes.css'
 const Notes = lazy(() => import('./Notes'))
 
 export function NotesButton() {
+  const t = useT()
   const [open, setOpen] = useState(false)
   const [hoverPos, setHoverPos] = useState<{ left: number; bottom: number } | null>(null)
   const [quickNotes, setQuickNotes] = useState<Note[]>([])
@@ -51,12 +53,12 @@ export function NotesButton() {
       recordNoteUsed(item.id)
       setHoverPos(null)
     } else {
-      toast.info(result.reason ?? '请先打开会话输入框')
+      toast.info(result.reason ?? t('notes.button.openComposerFirst'))
     }
   }
 
   return <>
-    <button ref={button} type="button" className="notes-trigger" title="备忘录" aria-label="备忘录"
+    <button ref={button} type="button" className="notes-trigger" title={t('notes.title')} aria-label={t('notes.title')}
       aria-expanded={open}
       onMouseEnter={openHover}
       onMouseLeave={scheduleClose}
@@ -69,12 +71,12 @@ export function NotesButton() {
       }}><Icon name="sticky-note" size={14} /></button>
     {!open && hoverPos && createPortal(
       <div className="notes-hover-card" style={{ left: hoverPos.left, bottom: hoverPos.bottom }}
-        role="region" aria-label="常用备忘录"
+        role="region" aria-label={t('notes.button.quickNotes')}
         onMouseEnter={cancelClose}
         onMouseLeave={scheduleClose}>
         <div className="notes-hover-card__head">
-          <span>常用备忘录</span>
-          <button type="button" className="notes-hover-card__all" onClick={() => openNote()}>全部</button>
+          <span>{t('notes.button.quickNotes')}</span>
+          <button type="button" className="notes-hover-card__all" onClick={() => openNote()}>{t('notes.button.all')}</button>
         </div>
         {quickNotes.length ? (
           <div className="notes-hover-card__list">
@@ -83,11 +85,11 @@ export function NotesButton() {
               return (
                 <div className="notes-hover-card__row" key={item.id}>
                   <button type="button" className="notes-hover-card__item" onClick={() => openNote(item.id)}>
-                    <strong>{item.pinned && <Icon name="pin" size={11} />}{title || '新建备忘录'}</strong>
+                    <strong>{item.pinned && <Icon name="pin" size={11} />}{title || t('notes.newNote')}</strong>
                     {body?.trim() && <span>{body.trim()}</span>}
                   </button>
-                  <button type="button" className="notes-hover-card__insert" title="插入到输入框"
-                    aria-label={`插入：${title || '备忘录'}`}
+                  <button type="button" className="notes-hover-card__insert" title={t('notes.insertToComposer')}
+                    aria-label={t('notes.button.insertAria', { title: title || t('notes.title') })}
                     onClick={() => quickInsert(item)}>
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                       <path d="M3 12h13m-5-5 5 5-5 5M20 5v14" />
@@ -99,7 +101,7 @@ export function NotesButton() {
           </div>
         ) : (
           <button type="button" className="notes-hover-card__empty" onClick={() => openNote()}>
-            暂无备忘录，点击新建
+            {t('notes.button.emptyHint')}
           </button>
         )}
       </div>,

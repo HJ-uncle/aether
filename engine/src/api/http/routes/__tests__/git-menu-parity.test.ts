@@ -68,6 +68,57 @@ afterEach(async () => {
   fs.rmSync(fixture, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
 })
 
+it('handles 502 literal paths beyond the Windows command line limit without changing neighbours', async () => {
+  const paths = Array.from({ length: 502 }, (_, i) => `-${i} 变更 [1] ${'x'.repeat(60)}.txt`)
+  expect(paths.join(' ').length).toBeGreaterThan(32_767)
+  const neighbour = paths[0].replace('[1]', '1')
+  const ignored = '忽略 文件.txt'
+  write('.gitignore', `${ignored}\n`); write(ignored, 'ignored\n'); write(neighbour, 'keep\n')
+  write('tracked.txt', 'already staged\n'); git(['add', 'tracked.txt'])
+  for (const file of paths) write(file, 'selected\n')
+  const checked = await action('check-ignored', { paths: [...paths, ignored] })
+  expect(checked.data.ignored).toMatchObject({ [ignored]: true, [paths[0]]: false })
+  const staged = await action('stage-files', { paths })
+  expect(staged.data).toEqual({ success: true, stagedPaths: paths })
+  const index = () => git(['ls-files', '-z']).split('\0').filter(Boolean).sort()
+  expect(index()).toEqual([...paths, 'tracked.txt'].sort())
+  for (const file of paths) write(file, 'unstaged\n')
+  await ok('discard-worktree-files', { paths })
+  expect(paths.every(file => read(file) === 'selected\n')).toBe(true)
+  await ok('unstage-files', { paths })
+  expect(index()).toEqual(['tracked.txt'])
+  expect(git(['show', ':tracked.txt'])).toBe('already staged\n')
+  expect(paths.every(file => read(file) === 'selected\n')).toBe(true)
+  expect(read(neighbour)).toBe('keep\n')
+}, 60_000)
+
+it('rejects malformed or oversized selections before any mutation and treats empty batches as no-ops', async () => {
+  write('tracked.txt', 'staged\n'); git(['add', 'tracked.txt']); write('tracked.txt', 'worktree\n')
+  for (const op of ['stage-files', 'unstage-files', 'discard-files', 'discard-worktree-files', 'check-ignored']) {
+    await ok(op, { paths: [] })
+    for (const bad of ['../outside', 'a/./b', '/outside', '.git/config', 'a\0b', '', null]) {
+      expect(await action(op, { paths: ['tracked.txt', bad] })).toMatchObject({
+        data: { success: false, executionDisposition: 'not_started', error: expect.stringContaining('第 2 个路径') }
+      })
+    }
+  }
+  expect(await action('stage-files', { paths: Array(5_001).fill('tracked.txt') })).toMatchObject({
+    data: { success: false, executionDisposition: 'not_started', error: expect.stringMatching(/5000.*5001.*分批/) }
+  })
+  expect(git(['show', ':tracked.txt'])).toBe('staged\n')
+  expect(read('tracked.txt')).toBe('worktree\n')
+})
+
+it('does not offer a safe retry after an admitted batch fails part way through', async () => {
+  write('tracked.txt', 'worktree\n')
+  fs.mkdirSync(path.join(scope.root, 'folder')); write('folder/keep.txt', 'keep\n')
+  expect(await action('discard-worktree-files', { paths: ['tracked.txt', 'folder'] })).toMatchObject({
+    data: { success: false, executionDisposition: 'may_have_effects' }
+  })
+  expect(read('tracked.txt')).toBe('baseline\n')
+  expect(read('folder/keep.txt')).toBe('keep\n')
+})
+
 it('unstages initial files individually and in a batch without changing worktree bytes', async () => {
   const unborn = path.join(scope.root, 'unborn')
   fs.mkdirSync(unborn); git(['init', '-b', 'main'], unborn); configure(unborn)

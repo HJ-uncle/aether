@@ -116,7 +116,7 @@ test.describe.serial('插件权限管理', () => {
     app = await electron.launch({ args: [join(root, 'out/main/index.js'), `--user-data-dir=${fixture}`], cwd: root, env })
     page = await app.firstWindow(); page.on('pageerror', error => errors.push(error.message))
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1320, 900))
-    await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+    await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
   })
   test.beforeEach(async () => {
     plugins.clear(); updates.length = 0; toolUpdates.length = 0; failure = ''

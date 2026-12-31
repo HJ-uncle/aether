@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process'
 import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { syncWorkspaceVersions } from './sync-version.mjs'
 import {
   cleanupMacEngineRuntime,
   stageMacEngineRuntime,
@@ -75,6 +76,10 @@ async function buildMacFull() {
     process.env.AETHER_ENGINE_SOURCE || process.env.AETHER_ENGINE_SOURCE_DIR || 'engine'
   )
   const engineRoot = realpathSync(engineSource)
+  const synced = syncWorkspaceVersions({ appRoot, engineRoot })
+  if (synced.changed.length > 0) {
+    console.log(`[build:mac:full] 已按桌面版本号 ${synced.version} 自动同步引擎版本`)
+  }
   const enginePackage = JSON.parse(readFileSync(join(engineRoot, 'package.json'), 'utf8'))
   if (enginePackage.name !== 'aether-engine' || !enginePackage.scripts?.['build:sdk']) {
     throw new Error(`引擎源码目录无效或缺少 build:sdk：${engineRoot}`)

@@ -1,3 +1,4 @@
+import { useT } from '@renderer/core/i18n'
 import { ErrorText } from '@renderer/ui/ErrorText'
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type JSX, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
@@ -24,24 +25,27 @@ export function PreviewToolbar({ children }: { children: ReactNode }): JSX.Eleme
 }
 
 export function PreviewPageCount({ pages }: { pages: number }): JSX.Element | null {
+  const t = useT()
   const targets = useContext(PreviewHeaderTargets)
-  const label = <span className="document-preview__page-label">{pages} 页</span>
+  const label = <span className="document-preview__page-label">{t(pages === 1 ? 'documents.preview.pageCountOne' : 'documents.preview.pageCount', { count: pages })}</span>
   if (targets) return targets.title ? createPortal(label, targets.title) : null
   return label
 }
 
 export function PreviewMessage({ error, onRetry }: { error?: string; onRetry?: () => void }): JSX.Element {
+  const t = useT()
   return <div className="document-preview__message" role={error ? 'alert' : 'status'}>
     {error ? <Icon name="alert-circle" size={22} /> : <Spinner size={18} />}
-    <span>{error ? <ErrorText message={error} /> : '正在准备文档预览…'}</span>
-    {error && onRetry ? <button type="button" onClick={onRetry}>重试预览</button> : null}
+    <span>{error ? <ErrorText message={error} /> : t('documents.preview.preparing')}</span>
+    {error && onRetry ? <button type="button" onClick={onRetry}>{t('documents.preview.retry')}</button> : null}
   </div>
 }
 
 export function PreviewZoom({ zoom, onZoom }: { zoom: number; onZoom: (zoom: number) => void }): JSX.Element {
-  return <div className="document-preview__toolbar document-preview__toolbar--zoom" role="group" aria-label="文档缩放">
-    <Select ariaLabel="缩放" className="document-preview__zoom-select" width={160} value={String(zoom)} onChange={value => onZoom(Number(value))}
-      options={[{ value: '0', label: '适应宽度' }, ...[0.5, 0.75, 1, 1.25, 1.5, 2].map(value => ({ value: String(value), label: `${Math.round(value * 100)}%` }))]} />
+  const t = useT()
+  return <div className="document-preview__toolbar document-preview__toolbar--zoom" role="group" aria-label={t('documents.preview.zoomGroupAria')}>
+    <Select ariaLabel={t('documents.preview.zoomAria')} className="document-preview__zoom-select" width={160} value={String(zoom)} onChange={value => onZoom(Number(value))}
+      options={[{ value: '0', label: t('documents.preview.fitWidth') }, ...[0.5, 0.75, 1, 1.25, 1.5, 2].map(value => ({ value: String(value), label: `${Math.round(value * 100)}%` }))]} />
   </div>
 }
 

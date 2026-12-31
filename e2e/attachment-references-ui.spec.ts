@@ -275,7 +275,7 @@ const server = createServer((request, response) => { void (async () => {
       admittedFailureProbe = { emit, fail: () => {
         const finishedAt = Date.now()
         const failed: RootRun = { ...run, version: 2, status: 'failed', updatedAt: finishedAt, finishedAt,
-          error: failureKind === 'capacity' ? { code: 'CAPACITY_RETRIES_EXHAUSTED', message: 'capacity_exceeded' } : failureKind === 'inspection' ? { code: 'PROVIDER_ERROR', message: inspectionFixture } : { message: repeatedFailureDiagnostic, ...(failureKind === 'code' ? { code: 'REPEATED_FAILURE' } : {}) },
+          error: failureKind === 'capacity' ? { code: 'CAPACITY_RETRIES_EXHAUSTED', message: 'capacity_exceeded', retryAttempts: 5, maxRetries: 5 } : failureKind === 'inspection' ? { code: 'PROVIDER_ERROR', message: inspectionFixture } : { message: repeatedFailureDiagnostic, ...(failureKind === 'code' ? { code: 'REPEATED_FAILURE' } : {}) },
           ...(failureKind === 'stopReason' ? { stopReason: 'repeated_failure' } : {}) }
         publishRun(failed); emit({ run: failed }); response.end('data: [DONE]\n\n'); admittedFailureProbe = undefined
       } }
@@ -406,7 +406,7 @@ async function seed(mode: Mode): Promise<void> {
     localStorage.setItem(key, JSON.stringify(state))
     localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 60 }))
   }, { key: storageKey, canvas: canvasKey, sessionId, title: titles.get(sessionId)!, model: imageBaseFixture ? editModel : model, workspaceRoot })
-  await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
+  await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎就绪')
   await expect(composer(mode)).toBeVisible()
   if (imageBaseFixture) await expect(surface(mode).getByRole('button', { name: '在画布中查看', exact: true })).toBeVisible()
   else await expect(surface(mode)).toContainText('READY_FOR_REFERENCES')
@@ -654,7 +654,7 @@ test.describe.serial('附件引用真实拖拽与往返', () => {
     await app.evaluate(({ BrowserWindow }) => { const window = BrowserWindow.getAllWindows()[0]; window.setContentSize(1440, 1000); window.show(); window.focus() })
     clipboardSnapshot = await app.evaluate(({ clipboard }) => ({ text: clipboard.readText(), html: clipboard.readHTML(), rtf: clipboard.readRTF(),
       image: clipboard.readImage().isEmpty() ? null : clipboard.readImage().toDataURL() }))
-    await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+    await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
     const pngs = await page.evaluate(() => ['#d74343', '#285cdd', '#267744'].map(color => {
       const canvas = document.createElement('canvas'); canvas.width = 80; canvas.height = 60
       const ctx = canvas.getContext('2d'); if (!ctx) throw new Error('Fixture canvas missing')
@@ -1525,14 +1525,14 @@ test.describe.serial('附件引用真实拖拽与往返', () => {
       await view.getByRole('button', { name: '发送', exact: true }).click()
       await expect.poll(() => Boolean(admittedFailureProbe)).toBe(true)
       const notice = view.locator('.work-error-notice--compact')
-      for (const capacityRetry of [1, 2, 3] as const) {
-        admittedFailureProbe!.emit({ capacityRetry })
-        await expect(view.getByText(`模型服务繁忙，正在重试（${capacityRetry}/3）`)).toBeVisible()
+      for (const attempt of [1, 2, 3, 4, 5] as const) {
+        admittedFailureProbe!.emit({ capacityRetry: { attempt, maxAttempts: 5 } })
+        await expect(view.getByText(`模型服务繁忙，正在重试（${attempt}/5）`)).toBeVisible()
         await expect(view.getByRole('button', { name: '停止任务', exact: true })).toBeVisible()
         await expect(notice).toHaveCount(0)
       }
       admittedFailureProbe!.fail()
-      await expect(notice).toContainText('已自动重试 3 次')
+      await expect(notice).toContainText('已自动重试 5 次')
       await expect(view.getByText(/模型服务繁忙，正在重试/)).toHaveCount(0)
       expect(chats).toHaveLength(before + 1)
     } finally { admittedFailureProbe?.fail(); nextAdmittedFailure = undefined }
@@ -2160,6 +2160,9 @@ test.describe.serial('附件引用真实拖拽与往返', () => {
         elements.every(element => (element as HTMLImageElement).naturalWidth > 0))).toBe(true)
       expect(thumbnailRecoveryRequests.filter(item => item.status === 503)).toHaveLength(4)
       expect(thumbnailRecoveryRequests.filter(item => item.status === 200)).toHaveLength(4)
+      await expect(images.locator('.image-placeholder')).toHaveCount(0)
+      const tileSizes = () => images.evaluateAll(nodes => nodes.map(node => [node.clientWidth, node.clientHeight]))
+      const readySizes = await tileSizes()
 
       install('unavailable')
       thumbnailRecoveryFixture = 'permanent'
@@ -2168,11 +2171,13 @@ test.describe.serial('附件引用真实拖拽与往返', () => {
       await expect.poll(() => thumbnailRecoveryRequests.length).toBe(8)
       await page.waitForTimeout(1600)
       expect(thumbnailRecoveryRequests).toHaveLength(8)
+      expect(await tileSizes()).toEqual(readySizes)
       await expect(images.locator('.attach-chip__retry').first()).toHaveAttribute('title', '图片服务暂时不可用')
       await images.locator('.attach-chip__retry').first().click()
       await expect.poll(() => thumbnailRecoveryRequests.length).toBe(10)
       await page.waitForTimeout(1600)
       expect(thumbnailRecoveryRequests).toHaveLength(10)
+      expect(await tileSizes()).toEqual(readySizes)
     } finally {
       thumbnailRecoveryFixture = undefined
       thumbnailRecoveryRequests.length = 0
@@ -2270,5 +2275,58 @@ test.describe.serial('附件引用真实拖拽与往返', () => {
     const imageReference = chips(mode, image.attachmentId)
     await expect(imageReference).toHaveCount(1); await expect(references).toHaveCount(3)
     await expectEmptyLineReference(mode, imageReference, cardLineDrag, image.path, 'CARD_EMPTY_LINE_ANCHOR')
+  })
+
+  test('work：顶部附件条重排并拖入第一张到输入框后，剩余图片缩略图保持正常显示', async () => {
+    await seed('work')
+    const input = composer('work')
+    await input.locator('xpath=ancestor::*[contains(@class, "input-composer")][1]').locator('input[type="file"]').setInputFiles([
+      { name: 'reorder-red.png', mimeType: 'image/png', buffer: redPng },
+      { name: 'reorder-blue.png', mimeType: 'image/png', buffer: bluePng }
+    ])
+    await expect(cards('work')).toHaveCount(2)
+    await expect(cards('work').locator('img.attach-chip__thumb')).toHaveCount(2)
+    const [redId, blueId] = (await savedDraft('work')).attachments!.map(file => file.attachmentId!)
+    const byId = (id: string): Locator => surface('work').locator(`.attachment-strip__item[data-attachment-id="${id}"]`)
+
+    const expectHealthyThumb = async (card: Locator): Promise<void> => {
+      const thumb = card.locator('img.attach-chip__thumb')
+      await expect(thumb).toBeVisible()
+      await expect.poll(() => thumb.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true)
+    }
+
+    // Reorder repeatedly in both directions to exercise DOM insertBefore moves on observed chips.
+    await nativeDrag(byId(redId).locator('.attach-chip__image-btn'), async () => {
+      const target = await byId(blueId).boundingBox(); if (!target) throw new Error('Missing blue card')
+      return { x: target.x + target.width - 3, y: target.y + 12 }
+    })
+    await expect.poll(() => cards('work').evaluateAll(elements => elements.map(element => (element as HTMLElement).dataset.attachmentId))).toEqual([blueId, redId])
+    await expectHealthyThumb(byId(blueId))
+    await expectHealthyThumb(byId(redId))
+
+    await nativeDrag(byId(redId).locator('.attach-chip__image-btn'), async () => {
+      const target = await byId(blueId).boundingBox(); if (!target) throw new Error('Missing blue card')
+      return { x: target.x + 3, y: target.y + 12 }
+    })
+    await expect.poll(() => cards('work').evaluateAll(elements => elements.map(element => (element as HTMLElement).dataset.attachmentId))).toEqual([redId, blueId])
+    await expectHealthyThumb(byId(redId))
+    await expectHealthyThumb(byId(blueId))
+
+    await nativeDrag(byId(redId).locator('.attach-chip__image-btn'), async () => {
+      const target = await byId(blueId).boundingBox(); if (!target) throw new Error('Missing blue card')
+      return { x: target.x + target.width - 3, y: target.y + 12 }
+    })
+    await expect.poll(() => cards('work').evaluateAll(elements => elements.map(element => (element as HTMLElement).dataset.attachmentId))).toEqual([blueId, redId])
+    await expectHealthyThumb(byId(blueId))
+    await expectHealthyThumb(byId(redId))
+
+    // Drag the first reordered card down into the composer editor; the remaining strip card must stay decoded and visible.
+    await input.fill('点击后')
+    await nativeDrag(byId(blueId).locator('.attach-chip__image-btn'), () => textPoint('work', '点击后'))
+    await expect(chips('work', blueId)).toHaveCount(1)
+    await expect(chips('work', blueId).locator('img.mention-chip__thumbnail')).toBeVisible()
+    await expect(byId(blueId)).toHaveCount(0)
+    await expect(byId(redId)).toHaveCount(1)
+    await expectHealthyThumb(byId(redId))
   })
 })

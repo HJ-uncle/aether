@@ -1,4 +1,5 @@
 import { isSubagentProtocol } from '@renderer/core/engine/subagent-protocol'
+import { t } from '@renderer/core/i18n'
 import type { ChatMessage, ToolActivity } from '@renderer/core/engine/useChat'
 import { isVisibleToolActivity } from '@renderer/core/engine/task-plan'
 import { commandInvocation } from '@renderer/core/engine/tool-feedback'
@@ -17,11 +18,13 @@ export function sessionMessageThinking(message: ChatMessage): boolean {
   return message.items?.length ? message.items.at(-1)?.kind === 'thinking' : Boolean(message.thinking && !message.content)
 }
 
-export const SESSION_THINKING_LABEL = '正在思考…'
+export function sessionThinkingLabel(): string {
+  return t('conversation.core.timeline.thinking')
+}
 
 export type SessionMessageSegment =
   | { kind: 'followup'; key: string; message: ChatMessage }
-  | { kind: 'content'; key: string; text: string }
+  | { kind: 'content'; key: string; text: string; role?: 'process' | 'answer' }
   | { kind: 'thinking'; key: string; text: string }
   | { kind: 'tools'; key: string; tools: ToolActivity[] }
 
@@ -71,20 +74,27 @@ export function captureSessionCollaborationMembership(presentation: readonly Ses
  * Only a published result or the legacy tail is presented as the answer;
  * ordinary text-only replies stay readable while they stream. */
 export function sessionMessagePresentation(segments: SessionMessageSegment[], membership?: SessionCollaborationMembership,
-  finalAnswer?: { text: string } | false, turnRunning = true): SessionPresentationSegment[] {
+  finalAnswer?: { text: string } | false, turnRunning = true, streamTaskBody = false): SessionPresentationSegment[] {
   // Filter after stream chunks have joined; trimming individual chunks would
   // remove the real separator in responses such as "hello" + " " + "world".
   segments = segments.filter(segment => segment.kind !== 'content' && segment.kind !== 'thinking' || segment.text.trim())
   if (finalAnswer && isSubagentProtocol(finalAnswer.text)) finalAnswer = undefined
   const published = finalAnswer ? splitAssistantReasoning(finalAnswer.text) : undefined
   if (published) finalAnswer = { text: published.content }
-  const lastContent = segments.findLast(segment => segment.kind === 'content')
+  const lastContent = segments.findLast(segment => segment.kind === 'content' && segment.role !== 'process')
   // Legacy completed turns may end in prose. A progress sentence followed by
-  // another tool is never an answer, even when the transport has stopped.
+  // another tool (or explicitly classified as process narration) is never an answer.
   const final = finalAnswer === undefined && lastContent &&
     !segments.slice(segments.indexOf(lastContent) + 1).some(segment => segment.kind === 'tools') ? lastContent : undefined
   const processProse = Boolean(finalAnswer) || segments.some(segment =>
-    segment.kind === 'tools' && segment.tools.length > 0 || segment.kind === 'followup')
+    segment.kind === 'tools' && segment.tools.length > 0 || segment.kind === 'followup' ||
+    (segment.kind === 'content' && segment.role === 'process'))
+  // Keep the latest narration segment visible outside the collapsed process
+  // while the turn is running so starting the next tool doesn't yank it away
+  // mid-read. Replace it when a newer narration arrives, and fold it back once
+  // the final answer is published or the turn finishes.
+  const liveBody = streamTaskBody && turnRunning && finalAnswer === false && processProse
+    ? segments.findLast(segment => segment.kind === 'content') : undefined
   const result: SessionPresentationSegment[] = []
   const appendProcess = (segment: SessionMessageSegment): void => {
     const previous = result.at(-1)
@@ -98,7 +108,10 @@ export function sessionMessagePresentation(segments: SessionMessageSegment[], me
     } else if (segment.kind === 'content' && segment === final) {
       result.push({ kind: 'answer', key: segment.key, text: segment.text })
     } else if (segment.kind === 'content') {
-      if (processProse) appendProcess(segment)
+      // Defer the active narration segment to the end so adjacent tools stay in
+      // one process block and the Markdown subtree keeps its identity on handoff.
+      if (segment === liveBody) continue
+      else if (processProse) appendProcess(segment)
       else result.push(segment)
     } else if (segment.kind === 'tools') {
       for (const tool of segment.tools) {
@@ -115,6 +128,7 @@ export function sessionMessagePresentation(segments: SessionMessageSegment[], me
   if (published?.thinking && !segments.some(segment => segment.kind === 'thinking' && segment.text.includes(published.thinking))) {
     appendProcess({ kind: 'thinking', key: 'final-result-thinking', text: published.thinking })
   }
+  if (liveBody) result.push({ ...liveBody, key: 'final-result' })
   if (finalAnswer && finalAnswer.text) result.push({ kind: 'answer', key: 'final-result', text: finalAnswer.text })
   // Completed collaboration is reference material. Keep its original position,
   // but don't let a long batch displace the answer or still-active work.
@@ -166,8 +180,12 @@ export function sessionMessageTimeline(message: ChatMessage, fileContext?: ChatF
   for (const [index, item] of (message.items ?? []).entries()) {
     if ((item.kind === 'content' || item.kind === 'thinking') && item.text) {
       const last = segments.at(-1)
-      if (last?.kind === item.kind) last.text += item.text
-      else segments.push({ kind: item.kind, key: `${item.kind}:${index}`, text: item.text })
+      const sameRole = item.kind !== 'content' || last?.kind !== 'content' || last.role === item.role
+      const sameItem = !item.itemId || last?.key === `${item.kind}:${item.itemId}`
+      if (last?.kind === item.kind && sameRole && sameItem) last.text += item.text
+      else segments.push(item.kind === 'content'
+        ? { kind: 'content', key: item.itemId ? `content:${item.itemId}` : `content:${index}`, text: item.text, ...(item.role ? { role: item.role } : {}) }
+        : { kind: 'thinking', key: item.itemId ? `thinking:${item.itemId}` : `thinking:${index}`, text: item.text })
     } else if (item.kind === 'tool') {
       const tool = tools.get(item.id)
       if (tool) appendTool(tool)
@@ -198,12 +216,12 @@ function browserPageTarget(value: string): string {
     const url = new URL(value)
     // Capability origins and encoded local paths are internal routing,
     // not useful names for an office-facing browser operation.
-    if (url.protocol === 'file:' || url.protocol === 'aether-local:') {
+    if (url.protocol === 'file:' || url.protocol === 'aether-local:' || url.protocol === 'aether-preview:') {
       const name = url.pathname.split('/').filter(Boolean).at(-1)
-      return name ? decodeURIComponent(name) : '本地页面'
+      return name ? decodeURIComponent(name) : t('conversation.core.timeline.localPage')
     }
-    return url.hostname || '浏览器页面'
-  } catch { return '浏览器页面' }
+    return url.hostname || t('conversation.core.timeline.browserPage')
+  } catch { return t('conversation.core.timeline.browserPage') }
 }
 
 /** Shorten only paths owned by this project. Keep external paths and ambiguous
@@ -242,7 +260,7 @@ export function sessionToolTarget(tool: ToolActivity, workspacePath?: string | n
     const snapshot = toolPresentation(tool).browserSnapshots?.[0]
     const title = snapshot?.title.trim()
     if (full && snapshot) return [title, snapshot.url].filter(Boolean).join('\n')
-    if (title && title !== snapshot?.url && !/^(?:[a-z][a-z\d+.-]*:\/\/|file:|aether-local:)/i.test(title)) {
+    if (title && title !== snapshot?.url && !/^(?:[a-z][a-z\d+.-]*:\/\/|file:|aether-local:|aether-preview:)/i.test(title)) {
       return title.length > 80 ? `${title.slice(0, 77)}…` : title
     }
     if (snapshot?.url) return browserPageTarget(snapshot.url)

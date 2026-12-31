@@ -18,7 +18,7 @@ interface PlanReceipt {
   success?: boolean
   error?: unknown
   subagentDeletion?: unknown
-  metadata?: { status?: unknown; success?: unknown; error?: unknown; code?: unknown; notExecuted?: unknown; notExecutedReason?: unknown }
+  metadata?: { status?: unknown; success?: unknown; error?: unknown; code?: unknown; notExecuted?: unknown; notExecutedReason?: unknown; askUserMode?: unknown }
 }
 
 function pendingCode(receipt: PlanReceipt): string | undefined {
@@ -65,9 +65,13 @@ export function isSilentTaskPlanActivity(receipt: PlanReceipt): boolean {
 }
 
 export function isVisibleToolActivity<T extends PlanReceipt & { hidden?: boolean }>(receipt: T): boolean {
-  // Only stale plan visibility flags may be overridden. Interaction cards and
-  // deleted subagent calls keep their own visibility boundaries.
-  if (receipt.hidden) return !receipt.subagentDeletion && isTaskPlanControl(receipt.name) && Boolean(receiptFailure(receipt))
+  // Only stale plan visibility flags and non-blocking inline ask_user cards may
+  // override hidden. Blocking interaction cards and deleted subagent calls keep
+  // their own visibility boundaries.
+  if (receipt.hidden) {
+    if (receipt.name === 'ask_user' && receipt.metadata?.askUserMode === 'non_blocking') return true
+    return !receipt.subagentDeletion && isTaskPlanControl(receipt.name) && Boolean(receiptFailure(receipt))
+  }
   return !isSilentTaskPlanActivity(receipt)
 }
 

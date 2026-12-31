@@ -22,13 +22,14 @@ import { documentKey, openFile, reloadDocuments } from '@renderer/core/editor/ed
 import { setLayout } from '@renderer/core/platform/layout-state'
 import { listAllFiles, paths, remoteWorkspaceContext } from '@renderer/core/workspace/fs-client'
 import { previewRemoteReplace as previewRemoteReplaceSafe, replaceRemoteWorkspace as replaceRemoteWorkspaceSafe, searchRemoteWorkspace as searchRemoteWorkspaceSafe, type RemoteSearchTransport } from './remote-search'
+import { t } from '@renderer/core/i18n'
 
 async function remoteTransport(): Promise<RemoteSearchTransport> {
   const source = getEngineSource()
   const expectedEngine = getExpectedEngine()
   const assertCurrent = (): void => {
     if (!isRemoteEngine() || source !== getEngineSource()) {
-      throw new Error('引擎连接或会话已切换，已停止后续搜索和替换')
+      throw new Error(t('search.store.engineSwitched'))
     }
   }
   assertCurrent()
@@ -261,7 +262,7 @@ export async function runSearch(root: string): Promise<void> {
     rememberHistory(query)
   } catch {
     if (seq !== runSeq) return
-    setState({ searching: false, errorMessage: '搜索失败', hits: [], truncated: false })
+    setState({ searching: false, errorMessage: t('search.store.searchFailed'), hits: [], truncated: false })
   }
 }
 
@@ -389,7 +390,7 @@ export async function openReplacePreview(root: string): Promise<void> {
   } catch {
     setState({
       previewBusy: false,
-      previewOutcome: { files: [], total: 0, truncated: false, error: '生成预览失败' }
+      previewOutcome: { files: [], total: 0, truncated: false, error: t('search.store.previewFailed') }
     })
   }
 }
@@ -412,7 +413,7 @@ export async function replaceAll(root: string): Promise<void> {
   // 结果被 MAX_HITS 截断时禁止全部替换：替换走主进程重新全量扫，
   // 会改掉用户在结果里没看到的文件 —— 所见与所改范围不一致
   if (state.truncated) {
-    setState({ replaceMessage: '结果已达上限、不完整，无法安全地全部替换。请缩小搜索范围后重试' })
+    setState({ replaceMessage: t('search.store.replaceTruncated') })
     return
   }
   setState({ replaceBusy: true, replaceMessage: null })
@@ -430,11 +431,11 @@ export async function replaceAll(root: string): Promise<void> {
     setState({
       replaceBusy: false,
       replaceMessage: outcome.error
-        ? `已替换 ${outcome.replacements} 处（${outcome.files.length} 个文件）；${outcome.error}`
-        : `已替换 ${outcome.replacements} 处（${outcome.files.length} 个文件）`
+        ? t('search.replace.summaryWithDetail', { summary: t('search.replace.summary', { count: outcome.replacements, files: outcome.files.length }), detail: outcome.error })
+        : t('search.replace.summary', { count: outcome.replacements, files: outcome.files.length })
     })
     await runSearch(root) // 替换后结果已变化，立即刷新
   } catch {
-    setState({ replaceBusy: false, replaceMessage: '替换失败' })
+    setState({ replaceBusy: false, replaceMessage: t('search.store.replaceFailed') })
   }
 }

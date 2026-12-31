@@ -1,4 +1,5 @@
 import { runHtmlFile } from '../../editor/run-html'
+import { t } from '@renderer/core/i18n'
 import { getSnapshot } from '@renderer/core/engine/client'
 import { assertEngineSource, getEngineSource, getEngineStorageKey, isEngineReady, isRemoteEngine } from '@renderer/core/engine/source'
 import { paths, readLocalRecoveryFile, resolveSessionFilePath, workspaceRecoveryCandidates } from '@renderer/core/workspace/fs-client'
@@ -11,15 +12,15 @@ export async function openFileFromChat(rawPath: string, context?: ChatFileContex
   const source = getEngineSource()
   const state = getSessionState(getEngineStorageKey())
   const sessionId = context?.sessionId ?? state.activeTaskId ?? state.homeSessionId
-  if (!sessionId) throw new Error('请先选择文件所属会话。')
+  if (!sessionId) throw new Error(t('conversation.s2.openFile.selectSessionFirst'))
   const workspaceRoot = context?.workspaceRoot ?? (state.activeTaskId
     ? state.tasks.find(task => task.id === state.activeTaskId)?.workspacePath : state.homeWorkspacePath)
   const assertOpeningContext = (): void => {
-    if (source !== getEngineSource()) throw new Error('引擎连接已变化，请在当前会话重试')
+    if (source !== getEngineSource()) throw new Error(t('conversation.s2.openFile.engineChanged'))
     if (isRemoteEngine()) assertEngineSource(source)
     const current = getSessionState(getEngineStorageKey())
     if ((current.activeTaskId ?? current.homeSessionId) !== sessionId)
-      throw new Error('会话已经切换，请返回文件所属会话后重试。')
+      throw new Error(t('conversation.s2.openFile.sessionSwitched'))
   }
   const snapshot = await getSnapshot()
   assertOpeningContext()
@@ -34,7 +35,7 @@ export async function openFileFromChat(rawPath: string, context?: ChatFileContex
       await runHtmlFile({ path, root, sessionId: external ? undefined : sessionId })
       return true
     } catch (error) {
-      console.warn('HTML 预览失败，改为打开源码', error)
+      console.warn(t('conversation.s2.openFile.htmlPreviewFallbackWarn'), error)
       // A stale task must not open the fallback editor in the new task.
       assertOpeningContext()
       return false
@@ -89,6 +90,6 @@ export async function openFileFromChat(rawPath: string, context?: ChatFileContex
 
 /** A download URL names a session artifact, not a local path or a navigation URL. */
 export async function openArtifactFromChat(target: Extract<ChatLinkTarget, { kind: 'artifact' }>, context: ChatFileContext): Promise<void> {
-  if (target.sessionId !== context.sessionId) throw new Error('文件链接不属于当前消息会话。')
+  if (target.sessionId !== context.sessionId) throw new Error(t('conversation.s2.openFile.notCurrentSession'))
   await openFileFromChat(target.path, context, 'preview')
 }

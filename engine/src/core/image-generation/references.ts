@@ -14,7 +14,9 @@ import { ImageOutputVerificationError, MAX_IMAGE_EDGE, verifyGeneratedImage } fr
 
 export type { ImageReference } from './client.js'
 type WorkspaceScope = Parameters<typeof workspaceManager.bindingReadGuard>[0]
-const error = (text: string): never => { throw new ImageGenerationError(text) }
+const error = (text: string, code?: ImageGenerationError['code']): never => { throw new ImageGenerationError(text, code) }
+const unavailable = (text: string): never => error(text, 'IMAGE_REFERENCE_UNAVAILABLE')
+const limit = (): never => error('包括上一张图在内，最多使用 4 张参考图，合计不能超过 32 MiB。', 'IMAGE_REFERENCE_LIMIT')
 const types = { png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp' } as const
 export const isSupportedImageAttachment = (file: ChatAttachmentInput): boolean =>
   /^(image\/(png|jpeg|webp))$/i.test(file.type ?? '') || (!file.type && /\.(png|jpe?g|webp)$/i.test(file.displayName ?? file.name))
@@ -41,38 +43,38 @@ async function readVerifiedImageBytes(
   let bytes: Buffer
   try {
     const before = await fs.lstat(safe, { bigint: true })
-    if (!before.isFile() || before.isSymbolicLink()) return error('参考图必须是当前工作区内的普通文件。')
+    if (!before.isFile() || before.isSymbolicLink()) return unavailable('参考图必须是当前工作区内的普通文件。')
     const handle = await fs.open(safe, constants.O_RDONLY | (constants.O_NOFOLLOW || 0))
     try {
       const st = await handle.stat({ bigint: true })
-      if (!st.isFile() || st.ino !== before.ino || st.dev !== before.dev || st.size <= 0n) return error(`参考图「${name}」不可读取或为空文件。`)
+      if (!st.isFile() || st.ino !== before.ino || st.dev !== before.dev || st.size <= 0n) return unavailable(`参考图「${name}」不可读取或为空文件。`)
       if (st.size > BigInt(MAX_IMAGE_REFERENCE_BYTES)) {
         const sizeMiB = (Number(st.size) / (1024 * 1024)).toFixed(1)
-        return error(`参考图「${name}」大小为 ${sizeMiB} MiB，超过单张参考图 32 MiB 上限。`)
+        return error(`参考图「${name}」大小为 ${sizeMiB} MiB，超过单张参考图 32 MiB 上限。`, 'IMAGE_REFERENCE_LIMIT')
       }
       // Bound allocations even if a file is replaced or grows while being read.
       bytes = Buffer.alloc(Number(st.size)); let at = 0
-      while (at < bytes.length) { const { bytesRead } = await handle.read(bytes, at, bytes.length - at, at); if (!bytesRead) return error('参考图读取不完整，请重新添加。'); at += bytesRead }
+      while (at < bytes.length) { const { bytesRead } = await handle.read(bytes, at, bytes.length - at, at); if (!bytesRead) return unavailable('参考图读取不完整，请重新添加。'); at += bytesRead }
       const now = await fs.lstat(safe, { bigint: true })
-      if (now.isSymbolicLink() || now.dev !== st.dev || now.ino !== st.ino || now.size !== st.size || now.ctimeNs !== st.ctimeNs || safe !== verifyResolvedPath()) return error('参考图已变化，请重新添加。')
+      if (now.isSymbolicLink() || now.dev !== st.dev || now.ino !== st.ino || now.size !== st.size || now.ctimeNs !== st.ctimeNs || safe !== verifyResolvedPath()) return unavailable('参考图已变化，请重新添加。')
     } finally { await handle.close() }
-  } catch (cause) { if (cause instanceof ImageGenerationError) throw cause; return error(unreadableMessage) }
+  } catch (cause) { if (cause instanceof ImageGenerationError) throw cause; return unavailable(unreadableMessage) }
   check()
   const ext = imageExtension(bytes)
-  if (!ext || (expectedMimeType && expectedMimeType.toLowerCase() !== types[ext])) return error('参考图格式与文件内容不符，请上传有效的 PNG、JPEG 或 WebP。')
+  if (!ext || (expectedMimeType && expectedMimeType.toLowerCase() !== types[ext])) return error('参考图格式与文件内容不符，请上传有效的 PNG、JPEG 或 WebP。', 'IMAGE_REFERENCE_FORMAT')
   try {
     await verifyGeneratedImage(bytes, ext)
   } catch (cause) {
     if (cause instanceof ImageOutputVerificationError) {
       if (cause.reason === 'dimensions') {
         const dim = cause.width && cause.height ? `（${cause.width}×${cause.height}）` : ''
-        return error(`参考图「${name}」尺寸过大${dim}，最多支持 1677 万像素且单边不超过 ${MAX_IMAGE_EDGE} 像素。`)
+        return error(`参考图「${name}」尺寸过大${dim}，最多支持 1677 万像素且单边不超过 ${MAX_IMAGE_EDGE} 像素。`, 'IMAGE_REFERENCE_DIMENSIONS')
       }
       if (cause.reason === 'decoder_unavailable') {
         return error(`图片解码组件不可用，无法校验参考图「${name}」，请检查引擎安装。`)
       }
     }
-    return error(`参考图「${name}」文件内容损坏或无法解码，请更换有效的 PNG、JPEG 或 WebP 图片。`)
+    return error(`参考图「${name}」文件内容损坏或无法解码，请更换有效的 PNG、JPEG 或 WebP 图片。`, 'IMAGE_REFERENCE_FORMAT')
   }
   return { name, bytes, mimeType: types[ext], sha256: sha256Hex(bytes) }
 }
@@ -85,11 +87,11 @@ async function readVerifiedAttachmentImage(
 ): Promise<{ name: string; bytes: Buffer; mimeType: (typeof types)[keyof typeof types]; sha256: string }> {
   check()
   if (typeof file.name !== 'string' || !file.name.trim()) return error(INVALID_IMAGE_EDIT_BASE)
-  if (!isSupportedImageAttachment(file)) return error('参考图仅支持 PNG、JPEG 或 WebP，请移除其他文件。')
+  if (!isSupportedImageAttachment(file)) return error('参考图仅支持 PNG、JPEG 或 WebP，请移除其他文件。', 'IMAGE_REFERENCE_FORMAT')
   if (file.content !== undefined || file.encoding !== undefined) return error('参考图需要作为当前会话的图片附件上传。')
   let safe: string
   try { safe = workspaceManager.resolveSafePathForSnapshot(scope, guard.snapshot, file.name) }
-  catch { return error('参考图必须是当前工作区内的普通文件。') }
+  catch { return unavailable('参考图必须是当前工作区内的普通文件。') }
   const name = path.basename((file.displayName || file.name).replace(/\\/g, '/'))
   return readVerifiedImageBytes(
     safe,
@@ -101,27 +103,17 @@ async function readVerifiedAttachmentImage(
   )
 }
 
-async function resolveContainedReferencePath(
-  ctx: AgentContext,
-  guard: ReturnType<typeof workspaceManager.bindingReadGuard>,
-  rawPath: string
-): Promise<{ safe: string; canonical: string }> {
-  const trimmed = typeof rawPath === 'string' ? rawPath.trim() : ''
-  if (!trimmed || trimmed.length > 4096 || /[\u0000-\u001f\u007f]/.test(trimmed) || /^(?:[a-z][a-z0-9+.-]*:\/\/|data:)/i.test(trimmed)) {
-    return error('referencePaths 只允许当前工作区内的本地文件路径。')
-  }
-  let safe: string
-  try { safe = workspaceManager.resolveSafePathForSnapshot(ctx, guard.snapshot, trimmed) }
-  catch { return error(`参考图路径不在当前工作区内：${trimmed}`) }
-  let canonical: string
-  try { canonical = await fs.realpath(safe) }
-  catch { return error(`无法读取指定的参考图路径：${trimmed}`) }
-  const rawRoots = [...new Set([guard.snapshot.root, workspaceManager.getScratchDirectory(ctx), ...workspaceManager.getPaths(ctx)])]
-  const allowedRoots = await Promise.all(rawRoots.map(root => fs.realpath(root).catch(() => canonicalFilePathSync(root))))
-  if (!allowedRoots.some(root => isContainedPath(root, canonical))) {
-    return error(`参考图路径不在当前工作区内：${trimmed}`)
-  }
-  return { safe, canonical }
+function resolveBoundPath(ctx: AgentContext, snapshot: Readonly<WorkspaceBindingSnapshot>, rawPath: string): string {
+  return workspaceManager.resolveBoundWorkspacePathForSnapshot(ctx, snapshot, rawPath, { forbidSymlinkComponents: true })
+}
+
+/** realpath reports ENOENT for dangling links too. Require a missing directory entry and a still-authorized,
+ * link-free path, both before and after loading a historical copy. Never recover from a failed file read. */
+async function isMissingReference(ctx: AgentContext, snapshot: Readonly<WorkspaceBindingSnapshot>, rawPath: string, safe: string): Promise<boolean> {
+  try { if (resolveBoundPath(ctx, snapshot, rawPath) !== safe) return false }
+  catch { return false }
+  try { await fs.lstat(safe); return false }
+  catch (cause) { return (cause as NodeJS.ErrnoException).code === 'ENOENT' }
 }
 
 /** Pre-admission verification of an explicit base attachment against the bound workspace snapshot. */
@@ -138,7 +130,7 @@ export async function verifyImageEditBaseAttachment(
   if (verified.sha256 !== base.sha256) return error(INVALID_IMAGE_EDIT_BASE)
 }
 
-/** Read admitted turn attachments and/or explicitly bound workspace referencePaths. URLs and out-of-workspace files are rejected. */
+/** Read admitted attachments, workspace files or session-owned image receipts. Never open external files. */
 export async function resolveImageInputs(
   ctx: AgentContext,
   binding: Readonly<WorkspaceBindingSnapshot>,
@@ -148,8 +140,8 @@ export async function resolveImageInputs(
   referencePaths?: readonly string[]
 ): Promise<ImageReference[]> {
   const files = attachments ?? [], explicitPaths = referencePaths?.filter(Boolean) ?? [], result: ImageReference[] = []
-  if (!explicitPaths.length && files.length > MAX_IMAGE_REFERENCES) return error('最多添加 4 张参考图。')
-  if (explicitPaths.length > MAX_IMAGE_REFERENCES) return error('最多添加 4 张参考图。')
+  if ((explicitPaths.length || files.length) > MAX_IMAGE_REFERENCES) return error('最多添加 4 张参考图。', 'IMAGE_REFERENCE_LIMIT')
+  const published = finalResults.imageReferenceLookup(ctx)
   const guard = workspaceManager.bindingReadGuard(ctx, binding)
   const check = () => { throwIfAborted(ctx.signal); guard.assertCurrent() }; check()
   let total = 0
@@ -161,7 +153,7 @@ export async function resolveImageInputs(
     // or a different generation are independent references, even if their pixels happen to match.
     const verifiedCanvas = file.sourceImage && await finalResults.verifiedImageReference(ctx, file.sourceImage, bytes)
     check()
-    if (file.sourceImage && !verifiedCanvas) return error('所选画布原图已变化或不可读取，请从画布重新加入原图。')
+    if (file.sourceImage && !verifiedCanvas) return unavailable('所选画布原图已变化或不可读取，请从画布重新加入原图。')
     const reusableCanvasAttachment = verifiedCanvas?.isInput && verifiedCanvas.sourceAttachment &&
       verifiedCanvas.sourceImage.runId === file.sourceImage?.runId && verifiedCanvas.sourceImage.assetId === file.sourceImage?.assetId
       ? verifiedCanvas.sourceAttachment
@@ -177,14 +169,14 @@ export async function resolveImageInputs(
       sourceAttachment = reusableCanvasAttachment
     } else if (hasUniqueId && !sourceImage) {
       const claimed = normalizedAttachmentSource(file.sourceAttachment)
-      const reusable = claimed && await finalResults.sourceForAttachmentReference(ctx, claimed, bytes, mimeType)
+      const reusable = claimed && await finalResults.sourceForAttachmentReference(ctx, claimed, bytes, mimeType, published)
       check()
       sourceAttachment = reusable ?? (ctx.userMessageId ? { messageId: ctx.userMessageId, attachmentId: id } : undefined)
     } else if (hasUniqueId && ctx.userMessageId) {
       sourceAttachment = { messageId: ctx.userMessageId, attachmentId: id }
     }
     if (!sourceImage && sourceAttachment && result.some(entry => !entry.sourceImage && entry.sourceAttachment?.messageId === sourceAttachment.messageId && entry.sourceAttachment.attachmentId === sourceAttachment.attachmentId && entry.bytes.equals(bytes))) return
-    if (result.length >= MAX_IMAGE_REFERENCES || total + bytes.length > MAX_IMAGE_REFERENCE_BYTES) return error('包括上一张图在内，最多使用 4 张参考图，合计不能超过 32 MiB。')
+    if (result.length >= MAX_IMAGE_REFERENCES || total + bytes.length > MAX_IMAGE_REFERENCE_BYTES) return limit()
     total += bytes.length; result.push({ name, bytes, mimeType, ...(sourceImage ? { sourceImage } : {}), ...(sourceAttachment ? { sourceAttachment } : {}) })
   }
 
@@ -213,11 +205,49 @@ export async function resolveImageInputs(
       } catch { /* base already verified above */ }
     } else if (useLastImage) {
       try { const image = await finalResults.latestGeneratedImage(ctx); result.push(image); total += image.bytes.length }
-      catch { check(); return error('当前会话没有可读取的上一张生成图，请添加要修改的原图。') }
+      catch { check(); return unavailable('当前会话没有可读取的上一张生成图，请添加要修改的原图。') }
     }
 
-    for (const rawPath of explicitPaths) {
-      const { safe, canonical } = await resolveContainedReferencePath(ctx, guard, rawPath)
+    const roots = [guard.snapshot.root, workspaceManager.getScratchDirectory(ctx), ...workspaceManager.getPaths(ctx)]
+    const appendReceipt = async (receipt: string, failure: string) => {
+      const image = await finalResults.generatedReferenceByReceipt(ctx, receipt, published).catch(() => undefined)
+      check()
+      if (!image?.sourceImage) return unavailable(failure)
+      const source = image.sourceImage
+      if (result.some(entry => entry.sourceImage?.runId === source.runId && entry.sourceImage.assetId === source.assetId)) return
+      if (result.length >= MAX_IMAGE_REFERENCES || total + image.bytes.length > MAX_IMAGE_REFERENCE_BYTES) return limit()
+      total += image.bytes.length
+      result.push(image)
+    }
+    for (const input of explicitPaths) {
+      const rawPath = typeof input === 'string' ? input.trim() : ''
+      if (!rawPath || rawPath.length > 4096 || /[\u0000-\u001f\u007f]/.test(rawPath) || /^(?:[a-z][a-z0-9+.-]*:\/\/|data:)/i.test(rawPath)) {
+        return unavailable('referencePaths 只允许当前工作区内的本地文件路径。')
+      }
+      const outside = `参考图路径不在当前工作区内：${rawPath}`
+      const unreadable = `无法读取指定的参考图路径：${rawPath}`
+      // A foreign absolute path (including another platform's spelling) is only an opaque receipt.
+      // Reject UNC, device and drive-relative syntax before any workspace path resolution.
+      if (/^(?:[a-z]:(?![\\/])|[\\/]{2}|\\)/i.test(rawPath)) return unavailable(outside)
+      const nativeAbsolute = process.platform === 'win32' ? /^[a-z]:[\\/]/i.test(rawPath) : path.isAbsolute(rawPath)
+      const local = nativeAbsolute && roots.some(root => isContainedPath(root, rawPath))
+      if (path.win32.isAbsolute(rawPath) && !local) {
+        await appendReceipt(rawPath, outside)
+        continue
+      }
+      let safe: string
+      try { safe = resolveBoundPath(ctx, guard.snapshot, rawPath) }
+      catch { return unavailable(outside) }
+      let canonical: string
+      try { canonical = await fs.realpath(safe) }
+      catch (cause) {
+        if ((cause as NodeJS.ErrnoException).code !== 'ENOENT' || /(?:^|[\\/])\.\.(?:[\\/]|$)|[\\/]$/.test(rawPath) ||
+            attachmentByPath.has(normalizePathKey(safe)) ||
+            !await isMissingReference(ctx, guard.snapshot, rawPath, safe)) return unavailable(unreadable)
+        await appendReceipt(safe, unreadable)
+        if (!await isMissingReference(ctx, guard.snapshot, rawPath, safe)) return unavailable(unreadable)
+        continue
+      }
       const pathKey = normalizePathKey(canonical)
       if (seenCanonicalPaths.has(pathKey)) continue
       seenCanonicalPaths.add(pathKey)
@@ -231,13 +261,13 @@ export async function resolveImageInputs(
       const name = path.basename(canonical)
       const { bytes, mimeType } = await readVerifiedImageBytes(
         safe,
-        () => workspaceManager.resolveSafePathForSnapshot(ctx, guard.snapshot, rawPath.trim()),
+        () => resolveBoundPath(ctx, guard.snapshot, rawPath),
         name,
         undefined,
         check,
-        `无法读取指定的参考图路径：${rawPath}`
+        unreadable
       )
-      const sourceImage = await finalResults.sourceForWorkspacePath(ctx, canonical, bytes)
+      const sourceImage = await finalResults.sourceForWorkspacePath(ctx, canonical, bytes, published)
       check()
       const sourceAttachment = sourceImage
         ? undefined
@@ -248,11 +278,11 @@ export async function resolveImageInputs(
             } catch {
               return undefined
             }
-          })
+          }, published)
       check()
       if (sourceImage && result.some(entry => entry.sourceImage?.runId === sourceImage.runId && entry.sourceImage.assetId === sourceImage.assetId && entry.bytes.equals(bytes))) continue
       if (sourceAttachment && result.some(entry => entry.sourceAttachment?.messageId === sourceAttachment.messageId && entry.sourceAttachment.attachmentId === sourceAttachment.attachmentId && entry.bytes.equals(bytes))) continue
-      if (result.length >= MAX_IMAGE_REFERENCES || total + bytes.length > MAX_IMAGE_REFERENCE_BYTES) return error('包括上一张图在内，最多使用 4 张参考图，合计不能超过 32 MiB。')
+      if (result.length >= MAX_IMAGE_REFERENCES || total + bytes.length > MAX_IMAGE_REFERENCE_BYTES) return limit()
       total += bytes.length
       result.push({ name, bytes, mimeType, ...(sourceImage ? { sourceImage } : {}), ...(sourceAttachment ? { sourceAttachment } : {}) })
     }
@@ -267,7 +297,7 @@ export async function resolveImageInputs(
     orderedFiles = [baseFile, ...files.filter(file => file !== baseFile)]
   } else if (useLastImage) {
     try { const image = await finalResults.latestGeneratedImage(ctx); result.push(image); total += image.bytes.length }
-    catch { check(); return error('当前会话没有可读取的上一张生成图，请添加要修改的原图。') }
+    catch { check(); return unavailable('当前会话没有可读取的上一张生成图，请添加要修改的原图。') }
   }
   for (const [position, file] of orderedFiles.entries()) {
     await appendVerifiedAttachment(file, Boolean(imageEditBase && position === 0))

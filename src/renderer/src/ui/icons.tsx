@@ -113,6 +113,7 @@ export type IconName =
   | 'star'
   | 'star-outline'
   | 'fit-screen'
+  | 'sliders'
   | 'engine'
   | 'alert-circle'
   | 'hand'

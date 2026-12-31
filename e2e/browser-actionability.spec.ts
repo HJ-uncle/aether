@@ -61,21 +61,38 @@ test.beforeAll(async () => {
   const address = server.address(); if (!address || typeof address === 'string') throw new Error('Expected loopback fixture server')
   const main = join(fixture, 'main.cjs')
   await build({ stdin: { contents: `
-    import {app,BrowserWindow} from 'electron';
+    import {app,BrowserWindow,webContents} from 'electron';
     import {BrowserService} from ${JSON.stringify(join(root, 'src/main/browser/service.ts'))};
     app.setPath('userData',${JSON.stringify(join(fixture, 'profile'))});
     app.whenReady().then(async()=>{
-      const owner=new BrowserWindow({width:1000,height:760,useContentSize:true,show:true,webPreferences:{backgroundThrottling:false}});
-      await owner.loadURL('about:blank');
+      const owner=new BrowserWindow({width:1000,height:760,useContentSize:true,show:true,webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false,webviewTag:true,backgroundThrottling:false}});
+      await owner.loadURL('data:text/html,'+encodeURIComponent('<!doctype html><html><body style="margin:0;overflow:hidden;"><div id="host" style="position:fixed;inset:0;"></div></body></html>'));
       const context={engineId:'isolated-actionability',sessionId:'isolated-actionability'};
       const service=new BrowserService(()=>owner,event=>{
-        if(event.type==='reveal')service.setBounds({tabId:event.tabId,bounds:{x:0,y:0,width:1000,height:760},visible:true,revealRequestId:event.requestId});
+        if(event.type==='mount-webview'){
+          void owner.webContents.executeJavaScript(\`(() => {
+            const wv=document.createElement('webview');
+            wv.dataset.tabId=\${JSON.stringify(event.tabId)};
+            wv.setAttribute('partition','aether-wv-token:'+\${JSON.stringify(event.attachToken)});
+            wv.setAttribute('allowpopups','');
+            wv.setAttribute('src','about:blank');
+            wv.style.cssText='position:fixed;inset:0;width:1000px;height:760px;display:inline-flex;border:0;';
+            document.getElementById('host').appendChild(wv);
+          })()\`);
+        }else if(event.type==='unmount-webview'){
+          void owner.webContents.executeJavaScript(\`document.querySelector('webview[data-tab-id="'+ \${JSON.stringify(event.tabId)} +'"]')?.remove()\`);
+        }else if(event.type==='paint-lease'&&event.active){
+          service.confirmPaintLease(event.tabId,event.requestId);
+        }else if(event.type==='reveal'){
+          service.setBounds({tabId:event.tabId,bounds:{x:0,y:0,width:1000,height:760},visible:true,revealRequestId:event.requestId});
+        }
       });
+      service.attachHostWindow(owner);
       service.updateSettings({aiEnabled:true,persistSession:false,zoomFactor:1,defaultViewport:null});
       const tab=await service.create({url:'http://127.0.0.1:${address.port}/',context});
       service.setBounds({tabId:tab.tabId,bounds:{x:0,y:0,width:1000,height:760},visible:true});
-      const view=owner.contentView.children.find(child=>child.webContents);
-      const wc=view.webContents;
+      const wc=webContents.getAllWebContents().find(item=>!item.isDestroyed()&&item.id!==owner.webContents.id);
+      if(!wc)throw new Error('Expected guest <webview> webContents');
       const state=globalThis.actionability={service,context,tabId:tab.tabId,wc,commands:[],ready:true};
       const command=wc.debugger.sendCommand.bind(wc.debugger);
       wc.debugger.sendCommand=async(method,params,...rest)=>{
@@ -96,7 +113,7 @@ test.beforeAll(async () => {
       };
       app.on('before-quit',()=>service.dispose());
     });app.on('window-all-closed',()=>app.quit());`, resolveDir: root, loader: 'ts' },
-    outfile: main, bundle: true, platform: 'node', format: 'cjs', external: ['electron'], logLevel: 'silent' })
+    outfile: main, bundle: true, platform: 'node', format: 'cjs', external: ['electron', '@napi-rs/canvas'], logLevel: 'silent' })
   const env = Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined))
   delete env.ELECTRON_RUN_AS_NODE
   app = await electron.launch({ args: [main], cwd: root, env })

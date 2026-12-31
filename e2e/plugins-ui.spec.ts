@@ -231,7 +231,7 @@ test.describe.serial('插件管理与会话选择', () => {
     page = await app.firstWindow(); page.on('pageerror', error => errors.push(error.message))
     await app.evaluate(({ BrowserWindow },directory) => BrowserWindow.getAllWindows()[0].webContents.session.on('will-download',(_event,item) => item.setSavePath(`${directory}/${item.getFilename()}`)),fixture)
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1320,900))
-    await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+    await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
   })
   test.beforeEach(async () => { plugins.clear(); imports.clear(); mutations.length = 0; deleteRequests.length = 0; deleteFailuresRemaining.clear(); deleteGate = undefined; activeDeletes = 0; maxActiveDeletes = 0; installFailuresRemaining.clear(); lostInstallResponses.clear(); receiptFailuresRemaining.clear(); previewGate = undefined; previewStarted = 0; activeInstalls = 0; maxActiveInstalls = 0; failTemplate = false; runtimeCalls.length = 0; runtimeError = ''; runtimeAllowed = true; runtimeGate = undefined; completedRuntimeCalls = 0; await seed() })
   test.afterEach(async ({}, info) => { if (!page.isClosed()) await page.screenshot({ path: info.outputPath('plugins.png') }); expect(errors).toEqual([]) })
@@ -285,6 +285,7 @@ test.describe.serial('插件管理与会话选择', () => {
   })
 
   test('手动创建、源码编辑、测试、发布、启停和删除使用真实持久回执', async () => {
+    await manager().getByRole('button', { name: '插件工作室', exact: true }).click()
     await manager().getByRole('button', { name: '新建插件', exact: true }).click()
     for (const label of ['名称', '版本']) {
       const padding = await manager().getByLabel(label, { exact: true }).evaluate(node => {
@@ -296,8 +297,8 @@ test.describe.serial('插件管理与会话选择', () => {
     }
     await manager().getByLabel('名称', { exact: true }).fill('问候助手')
     await manager().getByLabel('标识', { exact: true }).fill('greeting')
-    await manager().getByRole('tab', { name: '源文件', exact: true }).click()
-    await manager().getByRole('textbox', { name: '源文件 main.mjs', exact: true }).fill(pluginSource('`Hello ${args.name}`'))
+    await manager().getByRole('tab', { name: '代码', exact: true }).click()
+    await manager().getByRole('textbox', { name: '代码 main.mjs', exact: true }).fill(pluginSource('`Hello ${args.name}`'))
     await manager().getByRole('button', { name: '保存草稿', exact: true }).click()
     await expect.poll(() => plugins.get('greeting')?.files?.['main.mjs']).toContain('Hello')
     await manager().getByRole('tab', { name: '测试', exact: true }).click()
@@ -306,6 +307,7 @@ test.describe.serial('插件管理与会话选择', () => {
     await expect(manager().getByLabel('插件测试结果')).toContainText('TEST_RESULT_Aether')
     await manager().getByRole('button', { name: '发布并启用', exact: true }).click()
     await expect.poll(() => plugins.get('greeting')?.publishedRevision).toBe(1)
+    await expect(page.getByText('在对话框输入 /，从「工具包与插件」选择它。', { exact: false })).toBeVisible()
     await manager().getByRole('button', { name: '返回插件列表', exact: true }).click()
     await expect(manager().getByRole('button', { name: '打开插件 问候助手', exact: true })).toBeVisible()
     await manager().getByRole('switch', { name: '启用插件 问候助手', exact: true }).click()
@@ -484,7 +486,7 @@ test.describe.serial('插件管理与会话选择', () => {
       ])
       await manager().getByRole('button',{ name: '预览插件', exact: true }).click()
       await expect.poll(() => previewStarted).toBe(1)
-      await page.getByRole('navigation').getByRole('button',{ name: '工作台', exact: true }).click()
+      await page.locator('.work-sidebar').getByRole('button', { name: '新任务', exact: true }).click()
       await expect(manager()).toHaveCount(0)
       release()
       await expect.poll(() => [...imports.values()].map(item => item.status)).toEqual(['cancelled'])
@@ -524,24 +526,30 @@ test.describe.serial('插件管理与会话选择', () => {
     expect(plugins.has('unused-preview')).toBe(false)
   })
 
-  test('AI创建进入真实草稿，动态插件可被@选中且固定发布版本', async () => {
+  test('AI创建进入真实草稿，动态插件可从 / 的工具包与插件选中且固定发布版本', async () => {
     const template = newPlugin(), plugin: PluginRecord = { ...template, id: 'greeting', name: '问候助手', description: '生成问候', manifest: { ...template.manifest, id: 'greeting', name: '问候助手' },
       enabled: true, revision: 2, publishedRevision: 1, revisions: [{ revision: 1, hash: 'sha256:1', createdAt: 1 }], createdAt: 1, updatedAt: 2 }
     plugins.set(plugin.id, plugin)
+    await manager().getByRole('button', { name: '插件工作室', exact: true }).click()
     await manager().getByRole('button', { name: 'AI 创建', exact: true }).click()
     const input = page.locator('.work-view [contenteditable=true][role=textbox]:visible')
     await expect(input.locator('.mention-chip--toolkit')).toHaveText('插件管理')
     await expect(input).toContainText('请帮我创建一个自定义插件')
-    await input.focus(); await page.keyboard.press('Control+End'); await page.keyboard.insertText(' @问候')
-    const picker = page.locator('.mention-ref-picker:visible')
+    await input.focus(); await page.keyboard.press('Control+End'); await page.keyboard.insertText(' /问候')
+    const picker = page.getByRole('listbox', { name: '添加能力与知识' }).getByRole('group', { name: '工具包与插件' })
     await expect(picker.locator('[data-toolkit-id="plugin-greeting--r1"]')).toBeVisible()
     await page.keyboard.press('Enter')
     await expect(input.locator('.mention-chip--toolkit')).toHaveCount(2)
     await expect(input.locator('.mention-chip--toolkit').last()).toHaveText('问候助手')
     await page.evaluate(() => window.dispatchEvent(new Event('blur')))
-    const state = await page.evaluate(key => JSON.parse(localStorage.getItem(key) ?? '{}'), stateKey)
-    expect(state.homeResources.toolkits).toEqual(['plugin-management','plugin-greeting--r1'])
-    expect(state.homeMentions.some((mention: { path: string; displayText: string }) => mention.path === 'plugin-greeting--r1' && mention.displayText === '问候助手')).toBe(true)
+    await expect.poll(() => page.evaluate(async key => {
+      const storage = window.aether.storage
+      if (storage?.isAvailable()) return (await storage.loadAll()).entries[key]
+      return JSON.parse(localStorage.getItem(key) ?? '{}')
+    }, stateKey)).toMatchObject({
+      homeResources: { toolkits: ['plugin-management', 'plugin-greeting--r1'] },
+      homeMentions: expect.arrayContaining([expect.objectContaining({ path: 'plugin-greeting--r1', displayText: '问候助手' })])
+    })
     expect(mutations.some(item => item.path === '/api/v1/chat')).toBe(false)
   })
 

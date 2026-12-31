@@ -17,11 +17,3 @@ export function findSessionArtifact(artifacts: SessionArtifact[], path: string, 
   const paths = new Set(matches.map((item) => cleanPath(item.path)))
   return paths.size === 1 ? matches.sort((a, b) => b.createdAt - a.createdAt)[0] : null
 }
-
-/** A longer fence keeps code containing Markdown fences inside its code block. */
-export function sessionSourceMarkdown(content: string, filename: string): string {
-  const longest = Math.max(2, ...Array.from(content.matchAll(/`+/g), (match) => match[0].length))
-  const fence = '`'.repeat(longest + 1)
-  const language = filename.split('.').pop()?.toLowerCase().replace(/[^a-z0-9]/g, '') ?? 'text'
-  return `${fence}${language}\n${content}\n${fence}`
-}

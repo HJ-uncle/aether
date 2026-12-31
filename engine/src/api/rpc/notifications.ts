@@ -137,6 +137,13 @@ export class RpcNotificationHub {
     this.globalUnsubscribers.push(
       onAgentLifecycleEvent(event => {
         if (this.disposed) return
+        if (event.payload?.kind === 'main') {
+          // Wake only the local sidebar; it reads the current run, not a possibly late event's status.
+          if (event.tenantId === 'default' && event.type !== 'agent.started') {
+            this.broadcast('chat.run.settled', { sessionId: event.sessionId, runId: event.payload.runId })
+          }
+          return
+        }
         const mapped = mapAgentLifecycleToSubagentNotification(event)
         if (!mapped) return
         this.broadcast('subagent.lifecycle', mapped)

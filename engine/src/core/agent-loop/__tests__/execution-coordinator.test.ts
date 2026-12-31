@@ -79,3 +79,69 @@ it.each(['readonly', 'serial'])('keeps repeated reports and failures advisory in
     expect(coordinator.failureStop).toBeTruthy()
   } finally { vi.unstubAllEnvs() }
 })
+
+it('circuit-breaks repeated deterministic parameter errors in advisory mode and stops persistent retries', async () => {
+  vi.stubEnv('MAX_CONSECUTIVE_FAILURES', '')
+  try {
+    const { ctx, execute } = fixture()
+    const coordinator = await ExecutionCoordinator.restore(ctx, 'advisory', false)
+    const badDelete = (id: string, p: string) => ({
+      call: { id, name: 'delete_file', args: { path: p, paths: ['other.txt'] } },
+      messageId: 'msg',
+    })
+    const conflict = { success: false, status: 'failed' as const, output: 'delete_file 参数冲突：path 与 paths 不能同时传入' }
+    for (let i = 1; i <= 8; i++) {
+      await coordinator.settle([badDelete(`d${i}`, `a-${i}.txt`)], { results: [conflict] })
+    }
+    expect(coordinator.failureStop).toBeUndefined()
+    // Attempt 9 with the same broken key shape is blocked before execution.
+    const blocked1 = await coordinator.dispatch(ctx, { kind: 'ordinary', items: [badDelete('d9', 'x.txt')], block: () => undefined })
+    expect(execute).not.toHaveBeenCalled()
+    expect(blocked1.results[0].metadata?.governanceBlocked).toBe(true)
+    expect(blocked1.results[0].output).toContain('硬熔断')
+    await coordinator.settle([badDelete('d9', 'x.txt')], blocked1)
+    expect(coordinator.failureStop).toBeUndefined()
+
+    // A corrected argument shape is allowed through.
+    const fixed = { call: { id: 'fixed', name: 'delete_file', args: { paths: ['other.txt'] } }, messageId: 'msg' }
+    const allowed = await coordinator.dispatch(ctx, { kind: 'ordinary', items: [fixed], block: () => undefined })
+    expect(execute).toHaveBeenCalledTimes(1)
+    expect(allowed.results[0].success).toBe(true)
+
+    // If the model instead keeps ignoring the circuit-breaker refusal, failureStop halts the runaway turn.
+    const blocked2 = await coordinator.dispatch(ctx, { kind: 'ordinary', items: [badDelete('d10', 'y.txt')], block: () => undefined })
+    expect(blocked2.results[0].metadata?.governanceBlocked).toBe(true)
+    await coordinator.settle([badDelete('d10', 'y.txt')], blocked2)
+    expect(coordinator.failureStop).toBeTruthy()
+  } finally { vi.unstubAllEnvs() }
+})
+
+it('does not trigger failureStop when a same-batch corrected call succeeds alongside a blocked call', async () => {
+  vi.stubEnv('MAX_CONSECUTIVE_FAILURES', '')
+  try {
+    const { ctx } = fixture()
+    const coordinator = await ExecutionCoordinator.restore(ctx, 'advisory', false)
+    const badDelete = (id: string, p: string) => ({
+      call: { id, name: 'delete_file', args: { path: p, paths: ['other.txt'] } },
+      messageId: 'msg',
+    })
+    const conflict = { success: false, status: 'failed' as const, output: 'delete_file 参数冲突：path 与 paths 不能同时传入' }
+    for (let i = 1; i <= 8; i++) {
+      await coordinator.settle([badDelete(`d${i}`, `a-${i}.txt`)], { results: [conflict] })
+    }
+    const fixed = { call: { id: 'fixed-same-batch', name: 'delete_file', args: { paths: ['other.txt'] } }, messageId: 'msg' }
+    // One batch has two blocked calls + one corrected succeeding call that clears brokenTools.
+    await coordinator.settle(
+      [badDelete('b1', 'x.txt'), badDelete('b2', 'y.txt'), fixed],
+      {
+        results: [
+          { success: false, status: 'failed', output: 'blocked', metadata: { governanceBlocked: true } },
+          { success: false, status: 'failed', output: 'blocked', metadata: { governanceBlocked: true } },
+          { success: true, status: 'succeeded', output: 'deleted' },
+        ],
+      },
+    )
+    expect(coordinator.failureStop).toBeUndefined()
+    expect(coordinator.journal.failures.hasBrokenTools()).toBe(false)
+  } finally { vi.unstubAllEnvs() }
+})

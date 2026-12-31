@@ -23,6 +23,9 @@
 .conversation-turn-window.is-virtual .work-conversation-turn {
   margin-bottom: var(--space-6);
 }
+.work-conversation[data-task-mode='true'] .conversation-turn-window.is-virtual .work-conversation-turn:not(.is-selectable) {
+  margin-bottom: var(--space-2);
+}
 .conversation-turn-window.is-virtual .work-conversation-turn.is-selectable {
   margin-bottom: var(--space-4);
 }

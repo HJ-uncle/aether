@@ -23,7 +23,7 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import { assertCompressionContext, tryEnterCompressionCommit, withSessionHistoryLock, withSessionHistoryCompression, awaitCompressionSummary } from './serialization.js'
 import { createInterface } from 'node:readline'
-import type { AgentContext, CompactionArchiveEvidence, ConversationArchive, ConversationConditionalAppend, ConversationHistory, ConversationToolCallAnchor, HistorySearchOptions, HistorySearchResult, ConversationHistoryReadOptions, Message } from '../../core/agent-context/types.js'
+import type { AgentContext, CompactionArchiveEvidence, ConversationArchive, ConversationArchivePage, ConversationConditionalAppend, ConversationHistory, ConversationToolCallAnchor, HistorySearchOptions, HistorySearchResult, ConversationHistoryReadOptions, Message } from '../../core/agent-context/types.js'
 import { estimateTokens } from '../../core/utils/tokens.js'
 import { estimateModelHistoryTokens, estimateModelMessageTokens } from '../../core/utils/model-context.js'
 import { toolResultTextLength } from '../../core/utils/multimodal-context.js'
@@ -41,11 +41,12 @@ import { registerJSONLHistory, canonicalJSONLMessage, jsonlHistoryEpoch, type JS
 import { readJSONLBytes } from './jsonl-byte-reader.js'
 import { normalizeProviderReasoning } from './model-input-content.js'
 import { HistoryBlobStore } from './history-blobs.js'
+import { hydrateSearchRow } from './search-document.js'
 import type { VisualReceipt } from '../../core/agent-loop/visual-receipt.js'
 import { advanceVisualStatements, assertLive, visualEpoch, visualGeneration, visualStale, withVisualGuard, type VisualGuard } from './visual-epoch.js'
 import { VISUAL_LIMIT, type VisualWrite, joinVisualWrite, appendJSONLVisual, clearJSONLVisual, readJSONLVisual, visualKey, visualLine, visualScope } from './visual-log.js'
 import { PROCESS_PAGE_SIZE, processRow, indexProcess, processWindow, includeProcessRow, stampProcess, type ProcessIndex } from './process-window.js'
-import { displayTurn, displayUserIdentity, displayUserTurnIds, selectDisplayTurnIds, type DisplayUserIdentity, type DisplayOptions } from './display-history.js'
+import { buildOrphanDisplayTurn, displayTurn, displayUserIdentity, displayUserTurnIds, selectDisplayTurnIds, type DisplayUserIdentity, type DisplayOptions } from './display-history.js'
 import type { ConversationDisplayHistory } from '../../core/agent-context/types.js'
 import { cacheJSONLPhysicalSnapshot, getJSONLPhysicalSnapshot, invalidateJSONLPhysicalSnapshot } from './jsonl-physical-cache.js'
 const invalidateJSONLDeliveries = async (_ledger: unknown, _ctx: unknown) => {}
@@ -113,6 +114,7 @@ interface DisplayIndex {
   edits: Map<string, DisplaySpan[]>
   ranges: Map<string, DisplaySpan[]>
   processes: Map<string, ProcessIndex>
+  syntheticLeads: Map<string, Message>
   bytes: number
 }
 
@@ -258,14 +260,17 @@ function truncateFilter(cuts: Array<{ ordinal: number; afterSeq: number }>): (se
   }
 }
 
-function scopedJsonlRow(line: string, ctx: Ctx): JsonlRow | undefined {
+function scopedJsonlRow(line: string, ctx: Ctx, strict = false): JsonlRow | undefined {
   try {
     const row = JSON.parse(line) as JsonlRow | null
     return row && row.tenantId === ctx.tenantId && row.sessionId === ctx.sessionId ? row : undefined
-  } catch { return undefined }
+  } catch (error) {
+    if (strict) throw error
+    return undefined
+  }
 }
 
-async function* forwardScopedRows(handle: Awaited<ReturnType<typeof fs.promises.open>>, size: number, ctx: Ctx, startOffset = 0) {
+async function* forwardScopedRows(handle: Awaited<ReturnType<typeof fs.promises.open>>, size: number, ctx: Ctx, startOffset = 0, rewriting = false) {
   let suffix: Buffer[] = [], offset = startOffset, position = startOffset
   while (position < size) {
       const buffer = Buffer.allocUnsafe(Math.min(64 * 1024, size - position))
@@ -284,12 +289,18 @@ async function* forwardScopedRows(handle: Awaited<ReturnType<typeof fs.promises.
         const part = buffer.subarray(start, newline)
         const line = suffix.length ? Buffer.concat([...suffix, part]) : part
         const row = scopedJsonlRow(line.toString('utf8'), ctx), lineStart = offset
+        // A rewrite must not discard malformed/foreign rows, duplicate JSON keys,
+        // invalid UTF-8 or numbers that cannot round-trip through JSON.parse.
+        if (rewriting && (!row || !Buffer.from(JSON.stringify(row)).equals(line.at(-1) === 13 ? line.subarray(0, -1) : line))) {
+          throw new Error('Cannot safely rewrite conversation row')
+        }
         offset += line.length + 1
         suffix = []
         if (row) yield { row, offset: lineStart, end: offset }
         start = newline + 1
       }
   }
+  if (rewriting && offset !== size) throw new Error('Incomplete conversation row')
   if (suffix.length) {
       const row = scopedJsonlRow(Buffer.concat(suffix).toString('utf8'), ctx)
       if (row) yield { row, offset, end: size }
@@ -1158,7 +1169,20 @@ export class JSONLConversationHistory implements ConversationHistory {
     return state.messages.length > 0 || state.archiveIds.size > 0
   }
 
-  async writeForkedSession(ctx: Ctx, messages: Array<Message & { conversationId?: string }>): Promise<void> {
+  private forkMessageRow(ctx: Ctx, msg: Message & { conversationId?: string }, dbSeq: number, parentUuid: string | null): JsonlRow {
+    const uuid = msg.id || crypto.randomUUID()
+    return {
+      uuid, parentUuid, type: msg.role, dbSeq,
+      timestamp: new Date(msg.createdAt ?? Date.now()).toISOString(),
+      sessionId: ctx.sessionId, tenantId: ctx.tenantId,
+      isSidechain: ctx.sessionId.startsWith('subagent-') || Boolean((ctx as Partial<AgentContext>).parentSessionId),
+      payload: this.messageToPayload({ ...msg, id: uuid }),
+      ...(typeof msg.conversationId === 'string' ? { conversationId: msg.conversationId } : {}),
+    }
+  }
+
+  async writeForkedSession(ctx: Ctx, messages: Array<Message & { conversationId?: string }>,
+    options?: { retainedIds?: string[]; clearedTools?: Map<string, Message> }): Promise<void> {
     const key = this.sessionKey(ctx)
     const file = this.filePath(ctx)
     const migrated = this.migratedPath(ctx)
@@ -1173,6 +1197,7 @@ export class JSONLConversationHistory implements ConversationHistory {
       this.assertNotSymbolicLink(tmp, 'Conversation fork temporary file')
       const isSidechain = ctx.sessionId.startsWith('subagent-') || Boolean((ctx as Partial<AgentContext>).parentSessionId)
       const lines: string[] = []
+      const updates: JsonlRow[] = []
       let seq = 1
       let parentUuid: string | null = null
       for (const msg of messages) {
@@ -1195,28 +1220,26 @@ export class JSONLConversationHistory implements ConversationHistory {
             visualEvidence: storedVisualEvidence(msg.metadata?.visualEvidence),
             retainedContext: storedRetainedContext(msg.metadata?.retainedContext),
             leafSeq: summarySeq - 1,
+            retainedUuids: options?.retainedIds,
             transcriptPath: file,
           }
           lines.push(JSON.stringify(summaryRow))
           parentUuid = summaryUuid
           continue
         }
-        const uuid = msg.id || crypto.randomUUID()
-        const convId = msg.conversationId
-        const row: JsonlRow = {
-          uuid,
-          parentUuid,
-          type: msg.role,
-          timestamp: new Date(msg.createdAt ?? Date.now()).toISOString(),
-          sessionId: ctx.sessionId,
-          tenantId: ctx.tenantId,
-          isSidechain,
-          dbSeq: seq++,
-          payload: this.messageToPayload({ ...msg, id: uuid }),
-          ...(typeof convId === 'string' ? { conversationId: convId } : {}),
-        }
+        const row = this.forkMessageRow(ctx, msg, seq++, parentUuid)
         lines.push(await this.blobs.encode(row))
-        parentUuid = uuid
+        parentUuid = row.uuid
+        const cleared = options?.clearedTools?.get(row.uuid)
+        if (cleared) {
+          if (msg.role !== 'tool' || cleared.role !== 'tool' || cleared.content !== CLEARED_TOOL_RESULT) throw new Error('Invalid cleared fork tool')
+          updates.push(this.clearedToolUpdate(ctx, msg, cleared.tokens))
+        }
+      }
+      // As with micro-compaction, updates are outside the inherited message sequence.
+      if (updates.length !== (options?.clearedTools?.size ?? 0)) throw new Error('Missing cleared fork tool')
+      for (const update of updates) {
+        lines.push(await this.blobs.encode(update))
       }
       try {
         await fs.promises.writeFile(tmp, lines.length ? lines.join('\n') + '\n' : '', 'utf8')
@@ -1227,6 +1250,116 @@ export class JSONLConversationHistory implements ConversationHistory {
         throw error
       }
       this.invalidate(ctx)
+    })
+  }
+
+  async prependForkArchive(ctx: Ctx, messages: Array<Message & { conversationId?: string }>,
+    expected: { anchorId: string; firstId: string; watermark: number }): Promise<boolean> {
+    return this.enqueue(this.sessionKey(ctx), async () => {
+      const { watermark, firstId, anchorId } = expected
+      const shift = messages.length
+      if (!shift || !Number.isSafeInteger(watermark) || watermark < 2 || !firstId || !anchorId || this.isTombstoned(ctx)) return false
+      const file = this.filePath(ctx), tmp = `${file}.${crypto.randomUUID()}.tmp`
+      const source = await fs.promises.open(file, 'r')
+      let output: fs.promises.FileHandle | undefined
+      try {
+        const before = await source.stat()
+        if (!before.size || !before.isFile()) return false
+        const prefixIds = new Set<string>(), protectedTurns = new Set<string>()
+        const roles = ['user', 'assistant', 'tool', 'system']
+        for (const msg of messages) {
+          if (typeof msg.id !== 'string' || !msg.id || prefixIds.has(msg.id) || !roles.includes(msg.role)
+            || msg.metadata?.isCompactSummary || typeof msg.content !== 'string' && !Array.isArray(msg.content)) return false
+          prefixIds.add(msg.id)
+          if (msg.conversationId) protectedTurns.add(msg.conversationId)
+        }
+        const seen = new Set(prefixIds), inherited = new Set<string>(), inheritedTools = new Map<string, string>()
+        let sequence = 0, previous: string | null = null
+        for await (const { row } of forwardScopedRows(source, before.size, ctx, 0, true)) {
+          if (typeof row.uuid !== 'string' || !row.uuid || seen.has(row.uuid) || typeof row.timestamp !== 'string'
+            || !Number.isFinite(Date.parse(row.timestamp)) || typeof row.isSidechain !== 'boolean'
+            || row.parentUuid !== null && typeof row.parentUuid !== 'string'
+            || row.conversationId !== undefined && typeof row.conversationId !== 'string'
+            || !Number.isSafeInteger(row.dbSeq) || row.dbSeq < 0 || !Number.isSafeInteger(row.dbSeq + shift)) return false
+          seen.add(row.uuid)
+          const decoded = this.blobs.hydrate(row, ctx.tenantId)
+          // The inherited segment was written in a single pass, including the
+          // synthetic summary at 1. Later edits/deletions use zero, not a row ID.
+          if (row.dbSeq !== 0 && row.dbSeq !== sequence + 1) return false
+          if (sequence < watermark) {
+            if (!row.dbSeq || row.parentUuid !== previous) return false
+            if (!sequence) {
+              if (row.type !== 'summary' || row.leafSeq !== 0 || !row.summary) return false
+            } else if (!roles.includes(row.type) || row.dbSeq === 2 && row.uuid !== firstId
+              || row.dbSeq === watermark && row.uuid !== anchorId) return false
+            previous = row.uuid
+            inherited.add(row.uuid)
+            if (row.conversationId) protectedTurns.add(row.conversationId)
+          }
+          if (roles.includes(row.type)) {
+            const payload = decoded.payload
+            if (!row.dbSeq || payload?.id !== row.uuid || payload.role !== row.type
+              || typeof payload.content !== 'string' && !Array.isArray(payload.content)
+              || payload.conversationId !== row.conversationId) return false
+            if (row.type === 'tool' && inherited.has(row.uuid)) {
+              inheritedTools.set(row.uuid, crypto.createHash('sha256').update(JSON.stringify(payload.content)).digest('hex'))
+            }
+          } else if (row.type === 'summary') {
+            if (!row.dbSeq || typeof row.summary !== 'string' || row.leafSeq === undefined
+              || !Number.isSafeInteger(row.leafSeq) || row.leafSeq < 0 || row.leafSeq >= row.dbSeq
+              || row.retainedUuids !== undefined && (!Array.isArray(row.retainedUuids)
+                || row.retainedUuids.some(id => typeof id !== 'string' || prefixIds.has(id)))) return false
+            row.leafSeq += shift
+          } else if (row.type === 'update') {
+            if (!row.targetUuid || prefixIds.has(row.targetUuid) || !seen.has(row.targetUuid) || row.targetUuid === row.uuid
+              || typeof decoded.content !== 'string' && !Array.isArray(decoded.content)) return false
+            if (inherited.has(row.targetUuid)) {
+              // Only an actual tool clear preserves the original archive body.
+              const hash = inheritedTools.get(row.targetUuid), ref = row.archiveReference
+              if (!hash || decoded.content !== CLEARED_TOOL_RESULT || decoded.modelInputContent !== undefined
+                || ref && (ref.version !== 1 || ref.messageId !== row.targetUuid || ref.contentHash !== hash)
+                || decoded.archiveContent !== undefined && crypto.createHash('sha256').update(JSON.stringify(decoded.archiveContent)).digest('hex') !== hash) return false
+            }
+          } else if (row.type === 'tombstone') {
+            if (row.scope === 'truncate') {
+              if (typeof row.afterSeq !== 'number' || !Number.isSafeInteger(row.afterSeq + shift) || row.afterSeq < watermark) return false
+              row.afterSeq += shift
+            } else if (row.scope === 'message') {
+              if (typeof row.targetUuid !== 'string' || !row.targetUuid || prefixIds.has(row.targetUuid) || inherited.has(row.targetUuid)) return false
+            } else if (row.scope === 'conversation') {
+              if (!row.conversationId || protectedTurns.has(row.conversationId)) return false
+            } else return false
+          } else if (row.type !== 'usage' || !row.payload?.usage) return false
+
+          if (!output) {
+            output = await fs.promises.open(tmp, 'wx', before.mode)
+            let parent: string | null = null
+            for (const [index, msg] of messages.entries()) {
+              const prefix = this.forkMessageRow(ctx, msg, index + 1, parent)
+              await output.writeFile(await this.blobs.encode(prefix) + '\n')
+              parent = prefix.uuid
+            }
+            row.parentUuid = parent
+          }
+          if (row.dbSeq) { sequence = row.dbSeq; row.dbSeq += shift }
+          await output.writeFile(JSON.stringify(row) + '\n')
+        }
+        if (!output || sequence < watermark) return false
+        await output.sync()
+        await output.close()
+        await this.assertCollaborationReadRevision(ctx, source, before)
+        await source.close() // Windows cannot replace an open destination.
+        await fs.promises.rename(tmp, file)
+        output = undefined
+        this.invalidate(ctx)
+        return true
+      } finally {
+        await source.close().catch(() => {})
+        if (output) {
+          await output.close().catch(() => {})
+          await fs.promises.rm(tmp, { force: true }).catch(() => {})
+        }
+      }
     })
   }
 
@@ -1302,7 +1435,7 @@ export class JSONLConversationHistory implements ConversationHistory {
    * rows so they never consume the model context; this method is for an
    * explicit user archive view only.
    */
-  async getArchive(ctx: Ctx, page?: { offset: number; limit: number }): Promise<ConversationArchive> {
+  async getArchive(ctx: Ctx, page?: ConversationArchivePage): Promise<ConversationArchive> {
     if (page) return this.getArchivePage(ctx, page)
     // Trigger lazy migration and use the same cache/clear semantics as the
     // normal read path before opening the transcript directly.
@@ -1393,7 +1526,7 @@ export class JSONLConversationHistory implements ConversationHistory {
   }
 
   /** Materialize only the requested page, including on a cold/restarted reader. */
-  private async getArchivePage(ctx: Ctx, page: { offset: number; limit: number }): Promise<ConversationArchive> {
+  private async getArchivePage(ctx: Ctx, page: ConversationArchivePage): Promise<ConversationArchive> {
     if (!Number.isSafeInteger(page.offset) || page.offset < 0 || !Number.isSafeInteger(page.limit) || page.limit < 1) throw new Error('Invalid archive page')
     const file = this.filePath(ctx)
     let archiveHandle: Awaited<ReturnType<typeof fs.promises.open>> | undefined
@@ -1421,7 +1554,8 @@ export class JSONLConversationHistory implements ConversationHistory {
         try {
           for await (const line of lines) {
             if (!line.trim()) continue
-            const row = scopedJsonlRow(line, ctx)
+            // An incomplete read must never become a trusted search snapshot.
+            const row = scopedJsonlRow(line, ctx, page.searchTextOnly)
             if (!row) continue
             yield { row, ordinal: ordinal++ }
           }
@@ -1429,22 +1563,32 @@ export class JSONLConversationHistory implements ConversationHistory {
       }
       const updates = new Map<string, JsonlRow>(), deleted = new Set<string>(), deletedTurns = new Set<string>()
       const originalSequences = new Map<string, number>()
+      // Content search needs neither tool bodies nor edits to excluded messages.
+      const selectedIds = page.roles ? new Set<string>() : undefined
+      // Search consumes the entire projection. Reuse its first pass for ordinary files;
+      // keep bounded two-pass paging for large transcripts and display requests.
+      const retained: Array<{ row: JsonlRow; ordinal: number }> | undefined =
+        page.searchTextOnly && size <= 32 * 1024 * 1024 ? [] : undefined
       const truncations: Array<{ ordinal: number; afterSeq: number }> = []
       const summaries: Array<{ ordinal: number; dbSeq: number; floor: number; hasSummary: boolean; retainedUuids?: string[] }> = []
       let clearAfter = -1, latestSummary: JsonlRow | undefined, previousMessageSeq = -1
       for await (const { row, ordinal } of rows()) {
         if (row.payload && ['user', 'assistant', 'tool', 'system'].includes(row.type)) {
           originalSequences.set(row.uuid, row.dbSeq)
+          if (page.roles?.some(role => role === row.type)) selectedIds?.add(row.uuid)
+          retained?.push({ row, ordinal })
           previousMessageSeq = Math.max(previousMessageSeq, row.dbSeq)
         }
-        if (row.type === 'update' && row.targetUuid) collectUpdate(updates, this.blobs.hydrate(row))
-        else if (row.type === 'tombstone') {
+        if (row.type === 'update' && row.targetUuid && (!selectedIds || selectedIds.has(row.targetUuid))) {
+          collectUpdate(updates, page.searchTextOnly ? hydrateSearchRow(this.blobs, row, ctx.tenantId) : this.blobs.hydrate(row))
+        } else if (row.type === 'tombstone') {
           previousMessageSeq = Math.max(previousMessageSeq, row.dbSeq ?? -1)
           if (row.scope === 'clear') { clearAfter = Math.max(clearAfter, ordinal); summaries.length = 0 }
           if (row.scope === 'truncate' && typeof row.afterSeq === 'number') truncations.push({ ordinal, afterSeq: row.afterSeq })
           if (row.scope === 'message' && row.targetUuid) deleted.add(row.targetUuid)
           if (row.scope === 'conversation' && row.conversationId) deletedTurns.add(row.conversationId)
         } else if (row.type === 'summary' && ordinal > clearAfter) {
+          retained?.push({ row, ordinal })
           summaries.push({ ordinal, dbSeq: row.dbSeq, hasSummary: Boolean(row.summary), retainedUuids: row.retainedUuids, floor: typeof row.leafSeq === 'number' ? row.leafSeq
             : row.leafUuid && originalSequences.has(row.leafUuid) ? originalSequences.get(row.leafUuid)! : previousMessageSeq })
         }
@@ -1457,13 +1601,15 @@ export class JSONLConversationHistory implements ConversationHistory {
       const summaryFloor = selectedSummary?.floor ?? -1
       const messages: Message[] = []
       let totalMessageCount = 0, currentMessageCount = selectedSummary?.hasSummary ? 1 : 0
-      for await (const { row, ordinal } of rows()) {
+      for await (const { row, ordinal } of retained ?? rows()) {
         if (ordinal === selectedSummary?.ordinal && row.type === 'summary') latestSummary = row
         if (!row.payload || !['user', 'assistant', 'tool', 'system'].includes(row.type)) continue
         if (ordinal <= clearAfter || isTruncated(row.dbSeq, ordinal) || deleted.has(row.uuid) || row.conversationId && deletedTurns.has(row.conversationId)) continue
         if (row.dbSeq > summaryFloor || selectedSummary?.retainedUuids?.includes(row.uuid)) currentMessageCount++
+        if (selectedIds && !selectedIds.has(row.uuid)) continue
         if (totalMessageCount >= page.offset && messages.length < page.limit) {
-          const message = this.rowToMessage(row), update = updates.get(row.uuid)
+          const message = this.rowToMessage(page.searchTextOnly ? hydrateSearchRow(this.blobs, row, ctx.tenantId) : row)
+          const update = updates.get(row.uuid)
           if (update) applyUpdate(message, update, true)
           messages.push(message)
         }
@@ -1556,28 +1702,65 @@ export class JSONLConversationHistory implements ConversationHistory {
       if (entry.user) users.push(entry.user)
     }
     const userTurns = displayUserTurnIds(users, options.groupRootFollowups, groupSteers)
-    const turns: DisplayIndex['turns'] = [], groups = new Map<string, Entry[]>()
+    const turns: DisplayIndex['turns'] = [], groups = new Map<string, Entry[]>(), orphanEntries: Entry[] = []
     let currentUser: string | undefined, completeness: DisplayIndex['completeness'] = 'complete'
+    let seenAnyUser = false, sawDeletedUser = false
     for (const entry of entries) {
       if (!visible(entry)) {
-        if (entry.type === 'user') currentUser = undefined
+        if (entry.type === 'user') { currentUser = undefined; sawDeletedUser = true }
         continue
       }
       if (entry.summary) { completeness = 'sqlite_compacted'; continue }
       if (entry.user) {
+        seenAnyUser = true
         currentUser = userTurns.get(entry.user.id)
         if (currentUser === entry.user.id) turns.push(entry.turn!)
       }
-      if (!currentUser) continue
+      if (!currentUser) {
+        if (!seenAnyUser && !sawDeletedUser && (entry.type === 'assistant' || entry.type === 'tool')) {
+          orphanEntries.push(entry)
+        }
+        continue
+      }
       const group = groups.get(currentUser) ?? []
       group.push(entry)
       groups.set(currentUser, group)
     }
+    const syntheticLeads = new Map<string, Message>()
+    if (orphanEntries.length > 0) {
+      const firstOrphan = orphanEntries[0]
+      let previewOrphan = firstOrphan
+      for (let i = orphanEntries.length - 1; i >= 0; i--) {
+        if (orphanEntries[i].type === 'assistant') { previewOrphan = orphanEntries[i]; break }
+      }
+      const readOrphanEntry = async (entry: Entry): Promise<Message | undefined> => {
+        for await (const { row } of forwardScopedRows(handle, entry.end, ctx, entry.start)) {
+          const message = this.rowToMessage(row, { navigationOnly: true })
+          const overrides = edits.get(entry.uuid)
+          if (overrides) applyUpdate(message, await this.displayUpdate(handle, ctx, entry.uuid, overrides), true)
+          return message
+        }
+        return undefined
+      }
+      const firstMsg = await readOrphanEntry(firstOrphan)
+      const previewMsg = previewOrphan === firstOrphan ? firstMsg : await readOrphanEntry(previewOrphan)
+      if (firstMsg) {
+        const orphan = buildOrphanDisplayTurn(firstMsg, previewMsg ?? firstMsg, userTurns)
+        turns.unshift(orphan.turn)
+        groups.set(orphan.turn.userMessageId, orphanEntries)
+        syntheticLeads.set(orphan.turn.userMessageId, orphan.message)
+        completeness = 'sqlite_compacted'
+      }
+    }
     const ranges = new Map<string, DisplaySpan[]>(), processes = new Map<string, ProcessIndex>()
     let rangeCount = 0
     for (const [id, group] of groups) {
-      const process = group.length > 2 * PROCESS_PAGE_SIZE + 2
-        ? indexProcess(group.map(entry => entry.type === 'assistant' && edits.has(entry.uuid) ? undefined : entry.step))
+      const syntheticLead = syntheticLeads.get(id)
+      const process = group.length + (syntheticLead ? 1 : 0) > 2 * PROCESS_PAGE_SIZE + 2
+        ? indexProcess([
+          ...(syntheticLead ? [processRow(syntheticLead)] : []),
+          ...group.map(entry => entry.type === 'assistant' && edits.has(entry.uuid) ? undefined : entry.step),
+        ])
         : undefined
       const spans: DisplaySpan[] = []
       if (process) processes.set(id, process)
@@ -1590,8 +1773,8 @@ export class JSONLConversationHistory implements ConversationHistory {
     }
     await this.assertDisplayPrefix(handle, stat)
     this.cacheBilling(this.sessionKey(ctx), this.fileRevision(stat), billing.totals())
-    const bytes = 512 + JSON.stringify(turns).length * 2 + rangeCount * 128 + editCount * 320 + userTurns.size * 256
-    return { revision, mutationRevision: mutation.digest('hex'), turns, completeness, userTurns, ranges, processes, edits, bytes }
+    const bytes = 512 + JSON.stringify(turns).length * 2 + rangeCount * 128 + editCount * 320 + userTurns.size * 256 + syntheticLeads.size * 512
+    return { revision, mutationRevision: mutation.digest('hex'), turns, completeness, userTurns, ranges, processes, syntheticLeads, edits, bytes }
   }
 
   // Display reads are pinned to a descriptor and bounded by the initial size. Unlike
@@ -1642,13 +1825,18 @@ export class JSONLConversationHistory implements ConversationHistory {
       const loadedTurnIds = selectDisplayTurnIds(index.turns.map(turn => turn.userMessageId), options, index.userTurns)
       const messages: Message[] = []
       for (const id of loadedTurnIds) {
+        const syntheticLead = index.syntheticLeads.get(id)
         const process = options.processPage !== undefined ? index.processes.get(id) : undefined
         const window = process && processWindow(process, options.processPage!)
         const ranges: DisplaySpan[] = []
+        const stepOffset = syntheticLead ? 1 : 0
         for (const [i, span] of (index.ranges.get(id) ?? []).entries()) {
-          if (!process || !window || includeProcessRow(process.steps[i], window)) appendSpan(ranges, span.start, span.end)
+          if (!process || !window || includeProcessRow(process.steps[i + stepOffset], window)) appendSpan(ranges, span.start, span.end)
         }
         const body: Message[] = []
+        if (syntheticLead && (!process || !window || includeProcessRow(process.steps[0], window))) {
+          body.push(structuredClone(syntheticLead))
+        }
         for (const range of ranges) {
           for await (const { row } of forwardScopedRows(handle, range.end, ctx, range.start)) {
             const message = this.rowToMessage(row, options)
@@ -1859,8 +2047,8 @@ export class JSONLConversationHistory implements ConversationHistory {
     this.states.delete(key)
   }
 
-  async deleteMessage(messageId: string, tenantId: string): Promise<void> {
-    const ctx = await this.locateMessage(messageId, tenantId)
+  async deleteMessage(messageId: string, tenantId: string, sessionId?: string): Promise<void> {
+    const ctx = await this.locateMessage(messageId, tenantId, sessionId)
     if (!ctx) return
     await this.appendRow(ctx, {
       uuid: crypto.randomUUID(),
@@ -1900,13 +2088,8 @@ export class JSONLConversationHistory implements ConversationHistory {
   }
 
   async deleteByConversationId(conversationId: string, tenantId: string, sessionId?: string): Promise<number> {
-    const dir = this.tenantPath(tenantId)
     let count = 0
-    if (!fs.existsSync(dir)) return 0
-    for (const name of fs.readdirSync(dir)) {
-      if (!name.endsWith('.jsonl')) continue
-      const ctx: Ctx = { tenantId, sessionId: name.slice(0, -'.jsonl'.length) }
-      if (sessionId !== undefined && ctx.sessionId !== sessionId) continue
+    for (const ctx of this.candidateSessions(tenantId, sessionId)) {
       let matchingMessages = 0
       await this.scanArchive(ctx, { limit: 0 }, message => {
         if ((message as Message & { conversationId?: string }).conversationId === conversationId) matchingMessages++
@@ -1937,8 +2120,9 @@ export class JSONLConversationHistory implements ConversationHistory {
     content: string | any[],
     tokens: number,
     metadata?: unknown,
+    sessionId?: string,
   ): Promise<void> {
-    const ctx = await this.locateMessage(messageId, tenantId)
+    const ctx = await this.locateMessage(messageId, tenantId, sessionId)
     if (!ctx) return
     await this.appendRow(ctx, {
       uuid: crypto.randomUUID(),
@@ -1956,6 +2140,23 @@ export class JSONLConversationHistory implements ConversationHistory {
       metadata: withoutToolEvidence(metadata),
     })
     this.invalidate(ctx)
+  }
+
+  private clearedToolUpdate(ctx: Ctx, msg: Message, tokens?: number): JsonlRow {
+    // Rebuild the evidence index for the destination's own message and call IDs.
+    const metadata = { ...msg.metadata, [CLEARED_TOOL_EVIDENCE_KEY]: clearedToolEvidence(msg) }
+    return {
+      uuid: crypto.randomUUID(), parentUuid: null, type: 'update', timestamp: new Date().toISOString(),
+      sessionId: ctx.sessionId, tenantId: ctx.tenantId,
+      isSidechain: ctx.sessionId.startsWith('subagent-') || Boolean((ctx as Partial<AgentContext>).parentSessionId),
+      dbSeq: 0, targetUuid: msg.id, content: CLEARED_TOOL_RESULT,
+      tokens: tokens ?? estimateModelMessageTokens({ ...msg, content: CLEARED_TOOL_RESULT, metadata }),
+      metadata,
+      // The immutable source row/latest edit already contains the evidence.
+      // The digest detects missing or mismatched evidence without copying it.
+      archiveReference: { version: 1, messageId: msg.id!, contentHash: crypto.createHash('sha256').update(JSON.stringify(msg.content)).digest('hex') },
+      archiveTokens: msg.tokens ?? estimateTokens(msg.content),
+    }
   }
 
   /**
@@ -2007,29 +2208,10 @@ export class JSONLConversationHistory implements ConversationHistory {
         ? (keepRecentTools > 0 && rankFromEnd < keepRecentTools + 4)
         : (keepRecent > 0 && i >= criticalCutoff)
       if (inCriticalWindow && withinCap && toolName && criticalTools.has(toolName)) continue
-      const oldTokens = msg.tokens ?? estimateTokens(msg.content)
-      const metadata = { ...msg.metadata, [CLEARED_TOOL_EVIDENCE_KEY]: clearedToolEvidence(msg) }
-      const placeholderTokens = estimateModelMessageTokens({ ...msg, content: placeholder, metadata })
-      updates.push({
-        uuid: crypto.randomUUID(),
-        parentUuid: null,
-        type: 'update',
-        timestamp: new Date().toISOString(),
-        sessionId: ctx.sessionId,
-        tenantId: ctx.tenantId,
-        isSidechain: ctx.sessionId.startsWith('subagent-') || Boolean((ctx as Partial<AgentContext>).parentSessionId),
-        dbSeq: 0,
-        targetUuid: msg.id,
-        content: placeholder,
-        tokens: placeholderTokens,
-        metadata,
-        // The immutable source row/latest edit already contains the evidence.
-        // The digest detects missing or mismatched evidence without copying it.
-        archiveReference: { version: 1, messageId: msg.id!, contentHash: crypto.createHash('sha256').update(JSON.stringify(msg.content)).digest('hex') },
-        archiveTokens: oldTokens,
-      })
+      const update = this.clearedToolUpdate(ctx, msg)
+      updates.push(update)
       cleared++
-      freedTokens += Math.max(0, oldTokens - placeholderTokens)
+      freedTokens += Math.max(0, update.archiveTokens! - update.tokens!)
     }
     if (cleared > 0) {
       // One authenticated append used to rescan/hash the entire archive several
@@ -2070,29 +2252,29 @@ export class JSONLConversationHistory implements ConversationHistory {
     messageId: string,
     tenantId: string,
     sessionId?: string,
-  ): Promise<(Message & { conversationId?: string; dbId: number }) | null> {
+  ): Promise<(Message & { conversationId?: string; dbId: number; sessionId?: string }) | null> {
     // Admission already knows its owning session. A missing reserved assistant
     // must not search unrelated archives or borrow another session's same ID.
     const ctx = sessionId === undefined ? await this.locateMessage(messageId, tenantId) : { tenantId, sessionId }
     if (!ctx) return null
     const state = await this.loadSession(ctx)
     const msg = state.byId.get(messageId)
-    if (msg) return msg as Message & { conversationId?: string; dbId: number }
+    if (msg) return { ...msg, sessionId: ctx.sessionId } as Message & { conversationId?: string; dbId: number; sessionId: string }
     const archived = await this.searchArchive(ctx, { messageId, limit: 1 })
-    return (archived.messages[0] as Message & { conversationId?: string; dbId: number }) ?? null
+    const archivedMsg = archived.messages[0]
+    return archivedMsg
+      ? ({ ...archivedMsg, sessionId: ctx.sessionId } as Message & { conversationId?: string; dbId: number; sessionId: string })
+      : null
   }
 
   async getByConversationId(
     conversationId: string,
     tenantId: string,
+    sessionId?: string,
   ): Promise<(Message & { conversationId?: string })[]> {
-    const dir = this.tenantPath(tenantId)
-    if (!fs.existsSync(dir)) return []
     const result: (Message & { conversationId?: string })[] = []
-    for (const name of fs.readdirSync(dir)) {
-      if (!name.endsWith('.jsonl')) continue
-      const sessionId = name.slice(0, -'.jsonl'.length)
-      const state = await this.loadSession({ tenantId, sessionId })
+    for (const ctx of this.candidateSessions(tenantId, sessionId)) {
+      const state = await this.loadSession(ctx)
       for (const m of state.messages) {
         if ((m as unknown as Record<string, unknown>).conversationId === conversationId) {
           result.push(m as Message & { conversationId?: string })
@@ -2277,6 +2459,7 @@ export class JSONLConversationHistory implements ConversationHistory {
           authoritativeUsers,
           contextWindow: (ctx as Partial<AgentContext>).modelCaps?.contextWindow,
           preTokens,
+          loadedTools: (ctx as Partial<AgentContext>).tools?.loadedModelToolNames?.(),
         })
         const summaryModelMsg: Message = {
           role: 'system',
@@ -2336,6 +2519,7 @@ export class JSONLConversationHistory implements ConversationHistory {
         authoritativeUsers,
         contextWindow: (ctx as Partial<AgentContext>).modelCaps?.contextWindow,
         preTokens: prepared.preTokens,
+        loadedTools: (ctx as Partial<AgentContext>).tools?.loadedModelToolNames?.(),
       })
       const summaryModelMsg: Message = {
         role: 'system',
@@ -2540,18 +2724,26 @@ export class JSONLConversationHistory implements ConversationHistory {
     if (state) state.mtimeMs = 0
   }
 
-  /** 全局定位消息所在会话：内存索引未命中时扫 tenant 目录 */
-  private async locateMessage(messageId: string, tenantId: string): Promise<Ctx | null> {
+  /** Only legacy ID-only calls may enumerate archives. A scoped miss must stay a miss. */
+  private *candidateSessions(tenantId: string, sessionId?: string): Iterable<Ctx> {
+    if (sessionId !== undefined) {
+      yield { tenantId, sessionId }
+      return
+    }
     const dir = this.tenantPath(tenantId)
-    if (!fs.existsSync(dir)) return null
+    if (!fs.existsSync(dir)) return
     for (const name of fs.readdirSync(dir)) {
-      if (!name.endsWith('.jsonl')) continue
-      const sessionId = name.slice(0, -'.jsonl'.length)
-      const state = await this.loadSession({ tenantId, sessionId })
-      if (state.byId.has(messageId)) return { tenantId, sessionId }
+      if (name.endsWith('.jsonl')) yield { tenantId, sessionId: name.slice(0, -'.jsonl'.length) }
+    }
+  }
+
+  private async locateMessage(messageId: string, tenantId: string, sessionId?: string): Promise<Ctx | null> {
+    for (const ctx of this.candidateSessions(tenantId, sessionId)) {
+      const state = await this.loadSession(ctx)
+      if (state.byId.has(messageId)) return ctx
       // Compaction hides covered rows only from model replay. Editing,
       // deleting and exact-ID lookup must still locate retained originals.
-      if ((await this.scanArchive({ tenantId, sessionId }, { messageId, limit: 1 }, undefined, true)).messages.length) return { tenantId, sessionId }
+      if ((await this.scanArchive(ctx, { messageId, limit: 1 }, undefined, true)).messages.length) return ctx
     }
     return null
   }

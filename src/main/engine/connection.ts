@@ -11,6 +11,7 @@ import { probeRemoteConnection } from './remote-probe'
 import { assertRemoteTokenTargetChange, withRemoteInstanceTokenChange } from './remote-token'
 import { assertLocalRuntimeAvailable } from './runtime'
 import { sameRemoteService } from '../../shared/remote-service-url'
+import { tMain } from '../i18n'
 
 export const connectionKeys = ['engineMode', 'preferredPort', 'remoteBaseUrl', 'remoteWorkspaceRoot', 'autoStartEngine'] as const
 type ConnectionPreferences = Pick<AppSettings, typeof connectionKeys[number]>
@@ -25,10 +26,10 @@ export function connectionInputForSettings(saved: AppSettings, patch: Partial<Ap
 }
 interface PendingChange { controller: AbortController; committed: boolean }
 let pending: PendingChange | null = null
-const cancelled = (): Error => new Error('已取消连接。')
+const cancelled = (): Error => new Error(tMain('engConn.cancelled'))
 
 export function assertEngineConnectionAvailable(): void {
-  if (pending) throw new Error('正在处理引擎连接，请先等待完成或取消连接。')
+  if (pending) throw new Error(tMain('engConn.busy'))
 }
 export function cancelPendingEngineConnection(): void {
   pending?.controller.abort(cancelled())
@@ -51,13 +52,13 @@ function normalize(input: EngineConnectionInput, saved: AppSettings): Normalized
   if (!input || (input.engineMode !== 'remote' && input.engineMode !== 'embedded') ||
       typeof input.remoteBaseUrl !== 'string' || typeof input.autoStartEngine !== 'boolean' ||
       !Number.isInteger(input.preferredPort) || input.preferredPort < 1 || input.preferredPort > 65535 ||
-      (input.instanceToken !== undefined && typeof input.instanceToken !== 'string')) throw new Error('引擎连接设置无效。')
+      (input.instanceToken !== undefined && typeof input.instanceToken !== 'string')) throw new Error(tMain('engConn.invalidSettings'))
   let url = input.remoteBaseUrl.trim()
   if (input.engineMode === 'remote') {
     try { url = remoteAuthTarget(url) }
-    catch { throw new Error('请输入有效的 HTTP 或 HTTPS 服务地址，地址中不能包含账号、密码、查询参数或片段。') }
+    catch { throw new Error(tMain('engConn.invalidUrl')) }
   } else {
-    if (input.instanceToken !== undefined || input.userCredential !== undefined) throw new Error('本机引擎不使用外部服务凭据。')
+    if (input.instanceToken !== undefined || input.userCredential !== undefined) throw new Error(tMain('engConn.localNoCreds'))
     // Selecting local must also work with an invalid, dormant legacy remote preference.
     url = saved.remoteBaseUrl
   }
@@ -106,31 +107,31 @@ async function startLocal(saved: AppSettings, snapshot: EngineSnapshot, signal: 
     signal.throwIfAborted()
     const next = await engineHost.start('embedded', '', '', false, undefined, signal)
     signal.throwIfAborted()
-    if (previous && next.phase !== 'ready') throw new Error(next.error || '本机引擎未就绪')
+    if (previous && next.phase !== 'ready') throw new Error(next.error || tMain('engine.localNotReady'))
   } catch (cause) {
     signal.throwIfAborted() // An explicit stop owns the final state, even during recovery.
     if (!previous) throw cause
-    const failure = (disconnected ? '本机引擎启动失败：' : '原服务未能正常断开：') + errorText(cause)
+    const failure = (disconnected ? tMain('engConn.localStartFailPrefix') : tMain('engConn.prevDisconnectFailPrefix')) + errorText(cause)
     try {
       // Other preferences can change during startup. Restore only this connection's original settings.
       updateSettings({ engineMode: saved.engineMode, remoteBaseUrl: saved.remoteBaseUrl,
         preferredPort: saved.preferredPort, autoStartEngine: saved.autoStartEngine })
     } catch (recovery) {
-      throw new Error(failure + '；未能恢复原服务设置：' + errorText(recovery))
+      throw new Error(tMain('engConn.restoreSettingsFailed', { failure, error: errorText(recovery) }))
     }
-    if (!disconnected) throw new Error(failure + '。原服务设置已恢复，请检查连接状态。')
+    if (!disconnected) throw new Error(tMain('engConn.settingsRestored', { failure }))
     try {
       // Verify A again with its current credentials. Reconnecting cannot restore streams that already ended.
       const restored = await engineHost.start('remote', previous.url, previous.root, false, undefined, signal)
       signal.throwIfAborted()
       if (restored.phase !== 'ready' || restored.mode !== 'remote' || !sameRemoteService(restored.baseUrl, previous.url)) {
-        throw new Error(restored.error || '原服务尚未就绪')
+        throw new Error(restored.error || tMain('engConn.prevNotReady'))
       }
     } catch (recovery) {
       signal.throwIfAborted()
-      throw new Error(failure + '。原服务设置已恢复，但重新连接未成功：' + errorText(recovery))
+      throw new Error(tMain('engConn.reconnectFailed', { failure, error: errorText(recovery) }))
     }
-    throw new Error(failure + '。已重新连接原服务。')
+    throw new Error(tMain('engConn.reconnected', { failure }))
   }
 }
 
@@ -172,7 +173,7 @@ export async function applyEngineConnection(raw: EngineConnectionInput): Promise
 export async function connectMeshPeerEngine(input: MeshEngineConnectInput): Promise<EngineSnapshot> {
   assertEngineConnectionAvailable()
   if (!input || typeof input.nodeId !== 'string' || !input.nodeId.trim() || !Array.isArray(input.endpoints) || input.endpoints.length === 0) {
-    throw new Error('目标主机缺少有效的节点标识或网络地址。')
+    throw new Error(tMain('engConn.invalidTargetHost'))
   }
   const peer = {
     nodeId: input.nodeId.trim(),
@@ -189,7 +190,7 @@ export async function connectMeshPeerEngine(input: MeshEngineConnectInput): Prom
       })
       const proof = await probeRemoteConnection(bridgeUrl, {}, signal)
       if (proof.issue) {
-        throw new Error(proof.message || '无法通过设备协同桥接验证目标主机，请确认对方已授予「允许接管引擎」权限。')
+        throw new Error(proof.message || tMain('engConn.meshVerifyFailed'))
       }
       commit(() => { /* Intentionally ephemeral: never overwrite persisted engineMode in settings.json. */ })
       await replaceActiveMeshBridge(candidate)
@@ -206,11 +207,11 @@ export async function connectMeshPeerEngine(input: MeshEngineConnectInput): Prom
 
 /** A credential editor never has the authority to select another connection or write preferences. */
 function selectedRemoteService(expected: string): string {
-  if (typeof expected !== 'string') throw new Error('当前服务地址无效。')
+  if (typeof expected !== 'string') throw new Error(tMain('engConn.invalidCurrentUrl'))
   const url = remoteAuthTarget(expected), saved = getSettings(), live = engineHost.getSnapshot()
   if (saved.engineMode !== 'remote' || !sameRemoteService(saved.remoteBaseUrl, url) ||
       (live.phase === 'ready' && (live.mode !== 'remote' || !sameRemoteService(live.baseUrl, url)))) {
-    throw new Error('连接已切换，请在当前服务重新输入凭据。')
+    throw new Error(tMain('engConn.connSwitchedCreds'))
   }
   return url
 }
@@ -225,8 +226,8 @@ export async function applyServiceCredential(expected: string, revision: number,
   assertEngineConnectionAvailable()
   const service = selectedRemoteService(expected)
   const assertEditCurrent = (): void => {
-    if (readAccountCredential(service).credential) throw new Error('当前正在使用个人账号。请先退出账号，再使用服务访问凭据。')
-    if (!Number.isSafeInteger(revision) || serviceCredentialRevision(service) !== revision) throw new Error('账号或凭据已变化，请收起并重新展开「服务访问凭据」后再试。')
+    if (readAccountCredential(service).credential) throw new Error(tMain('engConn.accountActive'))
+    if (!Number.isSafeInteger(revision) || serviceCredentialRevision(service) !== revision) throw new Error(tMain('engConn.credRevChanged'))
   }
   assertEditCurrent()
   const credential = value === null ? null : validateRemoteAuth(value)
@@ -235,7 +236,7 @@ export async function applyServiceCredential(expected: string, revision: number,
     // A personal login, logout, or target change may have committed while the probe awaited I/O.
     selectedRemoteService(service)
     assertEditCurrent()
-    if (credential && proof.issue) throw new Error(proof.message || '服务未验证此凭据。')
+    if (credential && proof.issue) throw new Error(proof.message || tMain('engConn.credUnverified'))
     const root = workspaceRootForConnection('remote', service)
     commit(() => withRemoteAuthChange(service, credential, () => undefined))
     await engineHost.startVerifiedRemote(proof, root, signal)

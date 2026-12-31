@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 export interface CodegraphStatus {
   root?: string
   initialized: boolean
@@ -35,13 +36,13 @@ export function codegraphIndexState(status: CodegraphStatus): CodegraphIndexStat
   // The engine has one global index job. Its progress/failure may belong to a
   // different project even though initialized describes the requested project.
   const ownRun = !status.run?.root || !status.root || normalizedRoot(status.run.root) === normalizedRoot(status.root)
-  const failure = status.error || (!status.initialized && ownRun && status.run?.phase === 'failed' ? status.run.error || '索引未能完成，请重试。' : null)
+  const failure = status.error || (!status.initialized && ownRun && status.run?.phase === 'failed' ? status.run.error || t('core.codegraph.failedRetry') : null)
   const progress = status.run?.progress
   const progressLabel = progress && Number.isFinite(progress.current) && Number.isFinite(progress.total) && progress.total > 0
-    ? `索引中 ${progress.current}/${progress.total}` : '索引中…'
+    ? t('core.codegraph.indexingProgress', { current: progress.current, total: progress.total }) : t('core.codegraph.indexing')
   return {
     known: true, checking: false, initialized: status.initialized, busy: Boolean(status.indexing),
-    label: status.indexing ? ownRun ? progressLabel : '其他项目索引中' : failure ? '索引失败' : null,
+    label: status.indexing ? ownRun ? progressLabel : t('core.codegraph.otherProjectBusy') : failure ? t('core.codegraph.failed') : null,
     error: failure, queryFailed: Boolean(status.error)
   }
 }

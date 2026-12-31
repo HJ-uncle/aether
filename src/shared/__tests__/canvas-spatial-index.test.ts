@@ -1,6 +1,6 @@
 /** Pure spatial/identity/windowing tests. No engine, Electron, account data or real media. */
 import { test, expect } from 'vitest'
-import { CanvasBoard, CanvasPublicationHistory, MAX_CANVAS_NODES, canvasImageLinks, canvasLinksAfterMove, type CanvasNode } from '../../renderer/src/features/canvas/canvas-board'
+import { CanvasBoard, CanvasPublicationHistory, MAX_CANVAS_NODES, canvasImageLinks, canvasPublishedImageLinks, canvasLinksAfterMove, type CanvasNode } from '../../renderer/src/features/canvas/canvas-board'
 import { placeCanvasGeneration } from '../../renderer/src/features/canvas/canvas-generation-placement'
 import { CanvasNodeIndex, CanvasSpatialIndex, boxesOverlap, placeSpatialCanvasBox, shouldRetainCanvasCard, windowCanvasNodes, type SpatialCanvasBox } from '../../renderer/src/features/canvas/canvas-spatial-index'
 import { canvasCardViews } from '../../renderer/src/features/canvas/canvas-viewport'
@@ -114,13 +114,14 @@ test('概览只用于全组 LOD0 交互，部分选择、缺失视图和放大�
 })
 
 class MemoryStorage implements Storage {
+  writes = 0
   private data = new Map<string, string>()
   get length(): number { return this.data.size }
   clear(): void { this.data.clear() }
   getItem(key: string): string | null { return this.data.get(key) ?? null }
   key(index: number): string | null { return [...this.data.keys()][index] ?? null }
   removeItem(key: string): void { this.data.delete(key) }
-  setItem(key: string, value: string): void { this.data.set(key, value) }
+  setItem(key: string, value: string): void { this.writes++; this.data.set(key, value) }
 }
 const session = 'spatial-room'
 function publication(index: number, inputs?: FinalResultItem[]): FinalResult {
@@ -180,7 +181,10 @@ test('同轮独立成果不会互相查重，批量来源与空间索引在重�
 test('同轮 205 帧及各自独立来源完整恢复，不混淆同轮身份或末帧来源', () => {
   const disk = new MemoryStorage(), board = new CanvasBoard(disk, 'owner', session), history = new CanvasPublicationHistory(session)
   const count = 205
-  const inputs = Array.from({ length: count }, (_, i) => ({ ...publication(i + 1).items[0], assetId: `ref-${i + 1}`, id: `ref-${i + 1}` }))
+  const inputs = Array.from({ length: count }, (_, i) => ({
+    ...publication(i + 1).items[0], assetId: `ref-${i + 1}`, id: `ref-${i + 1}`,
+    sourceAttachment: { messageId: 'user-frames', attachmentId: `upload-${i + 1}` }
+  }))
   const items = inputs.map((input, i): FinalResultItem => ({ ...publication(i + count + 1).items[0], assetId: `frame-${i + 1}`, id: `frame-${i + 1}`,
     imageFrame: { index: i + 1, prompt: `frame ${i + 1}`, inputAssetIds: [input.assetId] } }))
   const delivery: FinalResult = { ...publication(1), items, imageInputs: inputs }
@@ -191,6 +195,8 @@ test('同轮 205 帧及各自独立来源完整恢复，不混淆同轮身份或
   expect(last?.result.items[0].imageFrame).toEqual(items.at(-1)?.imageFrame)
   expect(last?.result.imageInputs).toEqual([inputs.at(-1)])
   expect(canvasImageLinks(board.snapshot().nodes)).toHaveLength(count)
+  expect(canvasPublishedImageLinks(board.previewImages()).map(({ from, to }) => [from.result.items[0].assetId, to.result.items[0].assetId]).sort())
+    .toEqual(inputs.map((input, i) => [input.assetId, items[i].assetId]).sort())
   expect(new CanvasBoard(disk, 'owner', session).snapshot().nodes).toEqual(board.snapshot().nodes)
 })
 
@@ -225,9 +231,14 @@ test('后台重放遇到同身份内容冲突时保留已验证卡片并继续�
 test('容量拒绝不会提交候选图片及其来源，已有卡片与重开内容不变', () => {
   const disk = new MemoryStorage(), board = new CanvasBoard(disk, 'owner', session), history = new CanvasPublicationHistory(session)
   for (let i = 0; i < MAX_CANVAS_NODES; i++) board.addNote({ x: i * 300, y: 0 })
-  const before = board.snapshot().nodes, original = publication(0), derived = publication(1, [{ ...original.items[0], id: 'snapshot', assetId: 'snapshot', sourceImage: { runId: original.runId, assetId: original.items[0].assetId } }])
+  const before = board.snapshot().nodes, writes = disk.writes
+  const original = publication(0), derived = publication(1, [{ ...original.items[0], id: 'snapshot', assetId: 'snapshot', sourceImage: { runId: original.runId, assetId: original.items[0].assetId } }])
   history.observe([original, derived].map(finalResult => ({ id: finalResult.assistantMessageId, finalResult })))
   board.syncPublications(history)
   expect(board.snapshot().nodes).toEqual(before); expect(board.snapshot().omittedImages).toBe(2)
+  expect(board.previewImages()).toHaveLength(2)
+  expect(canvasPublishedImageLinks(board.previewImages()).map(({ from, to }) => [from.result.runId, to.result.runId]))
+    .toEqual([[original.runId, derived.runId]])
+  expect(disk.writes).toBe(writes)
   expect(new CanvasBoard(disk, 'owner', session).snapshot().nodes).toEqual(before)
 })

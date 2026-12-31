@@ -1,3 +1,4 @@
+import { tMain } from '../i18n'
 import WebSocket from 'ws'
 import { ExternalBrowserError, validateLoopbackCdpUrl } from './validation'
 
@@ -30,7 +31,7 @@ interface PendingRequest {
   cleanup: () => void
 }
 
-function createAbortError(message = '外部浏览器操作已取消'): Error {
+function createAbortError(message = tMain('extBrowser.cancelled')): Error {
   const error = new Error(message)
   error.name = 'AbortError'
   return error
@@ -51,7 +52,7 @@ function combineTimeoutAndSignal(timeoutMs: number, signal?: AbortSignal): { sig
   }
   if (!controller.signal.aborted && Number.isFinite(timeoutMs) && timeoutMs > 0) {
     timer = setTimeout(() => {
-      controller.abort(new Error(`CDP 请求超时 (${timeoutMs}ms)`))
+      controller.abort(new Error(tMain('cdp.timeout', { timeout: timeoutMs })))
     }, timeoutMs)
   }
   return {
@@ -86,7 +87,7 @@ export async function probeCdpEndpoint(
     if (!response.ok) {
       throw new ExternalBrowserError(
         'EXTERNAL_BROWSER_UNREACHABLE',
-        `无法连接到外部浏览器调试端口（HTTP ${response.status}）`
+        tMain('cdp.portConnectFailed', { status: response.status })
       )
     }
     let payload: unknown
@@ -95,19 +96,19 @@ export async function probeCdpEndpoint(
     } catch (cause) {
       throw new ExternalBrowserError(
         'EXTERNAL_BROWSER_UNREACHABLE',
-        '外部浏览器调试端点返回的 /json/version 不是有效 JSON',
+        tMain('cdp.badVersionJson'),
         { cause }
       )
     }
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
-      throw new ExternalBrowserError('EXTERNAL_BROWSER_UNREACHABLE', '外部浏览器 /json/version 响应格式无效')
+      throw new ExternalBrowserError('EXTERNAL_BROWSER_UNREACHABLE', tMain('cdp.badVersionFormat'))
     }
     const record = payload as Record<string, unknown>
     const rawWsUrl = record.webSocketDebuggerUrl
     if (typeof rawWsUrl !== 'string' || !rawWsUrl.trim()) {
       throw new ExternalBrowserError(
         'EXTERNAL_BROWSER_UNREACHABLE',
-        '外部浏览器调试端点未返回 webSocketDebuggerUrl'
+        tMain('cdp.missingWsUrl')
       )
     }
     // Second mandatory loopback validation on the server-supplied WebSocket URL.
@@ -127,7 +128,7 @@ export async function probeCdpEndpoint(
     const message = error instanceof Error ? error.message : String(error)
     throw new ExternalBrowserError(
       'EXTERNAL_BROWSER_UNREACHABLE',
-      `无法连接到外部浏览器 CDP 端点 (${validatedHttp.origin})：${message}`,
+      tMain('cdp.endpointFailed', { origin: validatedHttp.origin, message }),
       { cause: error }
     )
   } finally {
@@ -154,10 +155,10 @@ export class CdpClient {
   private constructor(ws: WebSocket, readonly wsUrl: string) {
     this.ws = ws
     this.ws.on('message', (data) => this.handleMessage(data))
-    this.ws.on('close', () => this.handleSocketClosed('外部浏览器 CDP 连接已关闭'))
+    this.ws.on('close', () => this.handleSocketClosed(tMain('cdp.closed')))
     this.ws.on('error', (error) => {
       const detail = error instanceof Error ? error.message : String(error)
-      this.handleSocketClosed(`外部浏览器 CDP 连接异常：${detail}`)
+      this.handleSocketClosed(tMain('cdp.connError', { detail }))
     })
   }
 
@@ -193,7 +194,7 @@ export class CdpClient {
         reject(error)
       }
 
-      const onAbort = (): void => fail(createAbortError('连接外部浏览器已取消'))
+      const onAbort = (): void => fail(createAbortError(tMain('cdp.connectCancelled')))
       const onOpen = (): void => {
         if (settled) return
         settled = true
@@ -204,7 +205,7 @@ export class CdpClient {
         fail(
           new ExternalBrowserError(
             'EXTERNAL_BROWSER_UNREACHABLE',
-            `无法建立外部浏览器 WebSocket 连接：${err.message}`,
+            tMain('cdp.wsConnectFailed', { message: err.message }),
             { cause: err }
           )
         )
@@ -213,13 +214,13 @@ export class CdpClient {
         fail(
           new ExternalBrowserError(
             'EXTERNAL_BROWSER_UNREACHABLE',
-            `外部浏览器 WebSocket 握手前关闭 (code=${code})`
+            tMain('cdp.wsClosedBeforeOpen', { code })
           )
         )
       }
 
       timer = setTimeout(() => {
-        fail(new ExternalBrowserError('EXTERNAL_BROWSER_UNREACHABLE', `连接外部浏览器超时 (${timeoutMs}ms)`))
+        fail(new ExternalBrowserError('EXTERNAL_BROWSER_UNREACHABLE', tMain('cdp.connectTimeout', { timeout: timeoutMs })))
       }, timeoutMs)
 
       if (options?.signal) options.signal.addEventListener('abort', onAbort, { once: true })
@@ -271,7 +272,7 @@ export class CdpClient {
     options?: CdpSendOptions
   ): Promise<T> {
     if (!this.isOpen()) {
-      throw new ExternalBrowserError('EXTERNAL_BROWSER_UNREACHABLE', '外部浏览器调试连接已断开')
+      throw new ExternalBrowserError('EXTERNAL_BROWSER_UNREACHABLE', tMain('cdp.disconnected'))
     }
     if (options?.signal?.aborted) {
       throw createAbortError()
@@ -289,7 +290,7 @@ export class CdpClient {
         if (!entry) return
         this.pending.delete(id)
         entry.cleanup()
-        reject(createAbortError(`外部浏览器命令已取消：${method}`))
+        reject(createAbortError(tMain('cdp.cmdCancelled', { method })))
       }
       const cleanup = (): void => {
         if (timer) clearTimeout(timer)
@@ -302,7 +303,7 @@ export class CdpClient {
           if (!entry) return
           this.pending.delete(id)
           entry.cleanup()
-          reject(new Error(`外部浏览器命令超时：${method}`))
+          reject(new Error(tMain('cdp.cmdTimeout', { method })))
         }, timeoutMs)
       }
       if (options?.signal) {
@@ -326,7 +327,7 @@ export class CdpClient {
           reject(
             new ExternalBrowserError(
               'EXTERNAL_BROWSER_UNREACHABLE',
-              `发送 CDP 命令失败 (${method})：${sendError.message}`,
+              tMain('cdp.sendFailed', { method, message: sendError.message }),
               { cause: sendError }
             )
           )
@@ -340,7 +341,7 @@ export class CdpClient {
         reject(
           new ExternalBrowserError(
             'EXTERNAL_BROWSER_UNREACHABLE',
-            `发送 CDP 命令失败 (${method})：${error instanceof Error ? error.message : String(error)}`,
+            tMain('cdp.sendFailed', { method, message: error instanceof Error ? error.message : String(error) }),
             { cause: error }
           )
         )
@@ -355,7 +356,7 @@ export class CdpClient {
       { signal }
     )
     if (!result.sessionId || typeof result.sessionId !== 'string') {
-      throw new Error(`附加外部标签失败：未返回 sessionId (${targetId})`)
+      throw new Error(tMain('cdp.attachMissingSession', { targetId }))
     }
     this.attachedSessions.add(result.sessionId)
     return result.sessionId
@@ -410,7 +411,7 @@ export class CdpClient {
       })
     }
 
-    this.handleSocketClosed('已断开外部浏览器调试连接')
+    this.handleSocketClosed(tMain('cdp.manualDisconnect'))
   }
 
   private handleMessage(raw: WebSocket.RawData): void {
@@ -436,7 +437,7 @@ export class CdpClient {
       entry.cleanup()
       if (message.error && typeof message.error === 'object') {
         const errObj = message.error as { message?: string; code?: number; data?: string }
-        const detail = [errObj.message, errObj.data].filter(Boolean).join(' - ') || `CDP 命令失败 (${entry.method})`
+        const detail = [errObj.message, errObj.data].filter(Boolean).join(' - ') || tMain('cdp.cmdFailed', { method: entry.method })
         entry.reject(new Error(detail))
       } else {
         entry.resolve(message.result ?? {})

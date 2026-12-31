@@ -6,6 +6,7 @@ import {
   unstagedFilesOf,
   type GitStoreState
 } from '@renderer/core/git/git-store'
+import { t } from '@renderer/core/i18n'
 
 export type GitStatusBarSyncMode = 'hidden' | 'sync' | 'publish' | 'syncing'
 
@@ -71,17 +72,17 @@ export function buildGitStatusBarViewModel(state: GitStoreState): GitStatusBarVi
 
   const rawBranch = state.branch.trim()
   const branchName = rawBranch || 'HEAD'
-  const mergingSuffix = state.merging ? ' (合并中)' : ''
+  const mergingSuffix = state.merging ? t('git.statusBar.mergingSuffix') : ''
   const branchLabel = `${branchName}${mergingSuffix}${dirtyMarkers}`
   const branchSpinning = BRANCH_OPERATIONS.has(busyOperation)
 
-  const branchTooltipParts: string[] = [`当前分支：${branchName}`]
-  if (state.upstream) branchTooltipParts.push(`上游：${state.upstream}`)
-  if (state.merging) branchTooltipParts.push('处于合并中')
-  if (unstagedCount > 0) branchTooltipParts.push(`${unstagedCount} 项未暂存更改`)
-  if (stagedCount > 0) branchTooltipParts.push(`${stagedCount} 项已暂存更改`)
-  if (conflictCount > 0) branchTooltipParts.push(`${conflictCount} 项冲突`)
-  branchTooltipParts.push(busy ? 'Git 操作进行中…' : '点击切换或新建分支')
+  const branchTooltipParts: string[] = [t('git.statusBar.currentBranch', { branch: branchName })]
+  if (state.upstream) branchTooltipParts.push(t('git.statusBar.upstream', { upstream: state.upstream }))
+  if (state.merging) branchTooltipParts.push(t('git.statusBar.inMerge'))
+  if (unstagedCount > 0) branchTooltipParts.push(t('git.statusBar.unstagedCount', { count: unstagedCount }))
+  if (stagedCount > 0) branchTooltipParts.push(t('git.statusBar.stagedCount', { count: stagedCount }))
+  if (conflictCount > 0) branchTooltipParts.push(t('git.statusBar.conflictCount', { count: conflictCount }))
+  branchTooltipParts.push(busy ? t('git.statusBar.operationInProgress') : t('git.statusBar.clickToSwitchBranch'))
 
   const ahead = Math.max(0, state.ahead ?? 0)
   const behind = Math.max(0, state.behind ?? 0)
@@ -96,22 +97,22 @@ export function buildGitStatusBarViewModel(state: GitStoreState): GitStatusBarVi
       mode: 'syncing',
       icon: 'sync',
       label: countsLabel,
-      ariaLabel: '正在同步更改',
-      tooltip: '正在与远程仓库同步更改…',
+      ariaLabel: t('git.statusBar.syncingAria'),
+      tooltip: t('git.statusBar.syncingTooltip'),
       spinning: true,
       disabled: true
     }
   } else if (state.upstream) {
     const syncDetail = hasCounts
-      ? `拉取 ${behind} 个提交、推送 ${ahead} 个提交`
-      : `与 ${state.upstream} 已同步`
+      ? t('git.statusBar.syncDetailCounts', { behind, ahead })
+      : t('git.statusBar.syncDetailUpToDate', { upstream: state.upstream })
     sync = {
       visible: true,
       mode: 'sync',
       icon: 'sync',
       label: countsLabel,
-      ariaLabel: hasCounts ? `同步更改 ${countsLabel}` : '同步更改',
-      tooltip: busy ? `Git 操作进行中（${syncDetail}）` : `同步更改（${syncDetail}）`,
+      ariaLabel: hasCounts ? t('git.statusBar.syncAriaCounts', { counts: countsLabel }) : t('git.statusBar.syncAria'),
+      tooltip: busy ? t('git.statusBar.syncTooltipBusy', { detail: syncDetail }) : t('git.statusBar.syncTooltip', { detail: syncDetail }),
       spinning: false,
       disabled: busy
     }
@@ -121,8 +122,8 @@ export function buildGitStatusBarViewModel(state: GitStoreState): GitStatusBarVi
       mode: 'publish',
       icon: 'cloud-upload-outline',
       label: '',
-      ariaLabel: `发布分支 ${branchName}`,
-      tooltip: busy ? 'Git 操作进行中…' : `发布分支 “${branchName}” 到远程`,
+      ariaLabel: t('git.statusBar.publishAria', { branch: branchName }),
+      tooltip: busy ? t('git.statusBar.operationInProgress') : t('git.statusBar.publishTooltip', { branch: branchName }),
       spinning: false,
       disabled: busy
     }
@@ -132,7 +133,7 @@ export function buildGitStatusBarViewModel(state: GitStoreState): GitStatusBarVi
       mode: 'hidden',
       icon: 'sync',
       label: '',
-      ariaLabel: '同步更改',
+      ariaLabel: t('git.statusBar.syncAria'),
       tooltip: '',
       spinning: false,
       disabled: true
@@ -141,13 +142,15 @@ export function buildGitStatusBarViewModel(state: GitStoreState): GitStatusBarVi
 
   const actionsBadgeLabel =
     changeCount > 99 ? '99+' : changeCount > 0 ? String(changeCount) : ''
-  const actionsTooltipParts: string[] = ['Git 快捷操作']
-  if (changeCount > 0) actionsTooltipParts.push(`${changeCount} 个变更`)
-  if (conflictCount > 0) actionsTooltipParts.push(`${conflictCount} 个冲突`)
+  const actionsTooltipParts: string[] = [t('git.statusBar.quickActions')]
+  if (changeCount > 0) actionsTooltipParts.push(t('git.statusBar.changeCountItem', { count: changeCount }))
+  if (conflictCount > 0) actionsTooltipParts.push(t('git.statusBar.conflictCountItem', { count: conflictCount }))
   const actionsAriaLabel =
     changeCount > 0
-      ? `Git 快捷操作（${changeCount} 个变更${conflictCount > 0 ? `，${conflictCount} 个冲突` : ''}）`
-      : 'Git 快捷操作'
+      ? conflictCount > 0
+        ? t('git.statusBar.quickActionsAriaWithConflicts', { changes: changeCount, conflicts: conflictCount })
+        : t('git.statusBar.quickActionsAriaWithChanges', { changes: changeCount })
+      : t('git.statusBar.quickActions')
 
   return {
     visible: state.isRepo,

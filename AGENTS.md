@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Aether 是基于 Electron、React 和 TypeScript 的 AI 原生桌面 IDE。
+Aether 是基于 Electron、React 和 TypeScript 的 AI 原生桌面工作台。
 
 ## 产品理念
 
@@ -31,7 +31,7 @@ Aether 是基于 Electron、React 和 TypeScript 的 AI 原生桌面 IDE。
 | `src/shared/` | 跨进程类型与契约，IPC 见 `ipc.ts` |
 | `e2e/` | Playwright 测试 |
 
-AI Agent 引擎位于同级仓库 `engine/`，通过 HTTP 通信。
+AI Agent 引擎位于仓库内 `engine/` 目录，通过 HTTP 通信。
 
 ## 项目特有约束
 

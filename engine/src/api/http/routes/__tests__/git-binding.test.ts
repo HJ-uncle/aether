@@ -63,6 +63,10 @@ it('missing or forged binding CAS refuses mutation with exact index bytes untouc
 it('A→B→A epoch invalidates the original task snapshot without mutating either repository',async()=>{
   const snapshot=holder.manager!.getBindingSnapshot(ctx());const beforeA=fs.readFileSync(path.join(a,'.git/index')),beforeB=fs.readFileSync(path.join(b,'.git/index'));fs.writeFileSync(path.join(a,'tracked.txt'),'edit\n')
   holder.manager!.bind(ctx(),b);holder.manager!.bind(ctx(),a);expect(holder.manager!.getBindingSnapshot(ctx()).epoch).not.toBe(snapshot.epoch)
+  const suggestion = await mutation('suggest-message', { expectedRoot: snapshot.root, bindingEpoch: snapshot.epoch })
+  expect(suggestion.code).not.toBe(200)
+  expect(suggestion.message).toContain('binding changed')
+  expect(suggestion.data?.aiContext).toBeUndefined()
   const result=await mutation('stage',{path:'tracked.txt',expectedRoot:snapshot.root,bindingEpoch:snapshot.epoch});expect(result.code).not.toBe(200);expect(result.message).toContain('binding changed')
   expect(fs.readFileSync(path.join(a,'.git/index'))).toEqual(beforeA);expect(fs.readFileSync(path.join(b,'.git/index'))).toEqual(beforeB)
   expect((await mutation('stage',{path:'tracked.txt'})).data.success).toBe(true)

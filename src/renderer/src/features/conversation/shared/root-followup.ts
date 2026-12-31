@@ -1,5 +1,6 @@
 import type { RootRun } from '../../../../../shared/root-run'
 import type { ChatMessage, ChatAttachment } from '../../../core/engine/useChat'
+import { t } from '../../../core/i18n'
 import { buildMentionMessage, type Mention } from './mention-context'
 
 /** True only when the latest visible assistant turn (or bound run when idle) has finished. */
@@ -40,10 +41,10 @@ export function rootFollowupRun(messages: readonly Pick<ChatMessage, 'run' | 'ru
  * outright, so they must be deferred instead of silently dropped. */
 function attachmentLimitation(attachments: readonly ChatAttachment[], attachmentsSupported: boolean | undefined): string {
   if (!attachments.length) return ''
-  if (attachmentsSupported === false) return '当前引擎版本不支持立即补充附件，请排到下一轮。'
+  if (attachmentsSupported === false) return t('conversation.s2.followup.attachmentUnsupported')
   // The controller contract addresses attachments by workspace-relative path.
   // A remote upload token has no such path, so it cannot ride the immediate channel.
-  return attachments.some(file => file.remoteUploadId) ? '远端附件请排到下一轮发送。' : ''
+  return attachments.some(file => file.remoteUploadId) ? t('conversation.s2.followup.remoteAttachmentNextTurn') : ''
 }
 
 export function rootFollowupAttachmentRequiresNextTurn(
@@ -54,11 +55,37 @@ export function rootFollowupAttachmentRequiresNextTurn(
   return remote || attachmentsSupported === false || attachments.some(file => Boolean(file.remoteUploadId))
 }
 
+/**
+ * Pick a safe default delivery mode while a turn is running.
+ * Keep healthy text/code runs on 'current' (immediate follow-up), but automatically
+ * prefer 'next' (queue for next turn) when the active run already has tool/sandbox
+ * failures, delivered/failed image batches, or pending queued follow-ups — preventing
+ * fresh user requests from polluting an already complex or errored run context.
+ * Waiting-approval runs stay on 'current' so the user resolves the approval card first.
+ */
+export function defaultRunningDeliveryMode(input: {
+  messages: readonly Pick<ChatMessage, 'role' | 'runId' | 'tools' | 'finalResult'>[]
+  run?: Pick<RootRun, 'runId' | 'status' | 'imageBatch'>
+  queuedCount?: number
+}): 'current' | 'next' {
+  const { messages, run, queuedCount = 0 } = input
+  if (!run || run.status === 'waiting') return 'current'
+  if (queuedCount > 0) return 'next'
+  if (run.imageBatch?.frames?.length) return 'next'
+  const activeAssistant = messages.findLast((item) => item.role === 'assistant' && (!item.runId || item.runId === run.runId))
+  if (!activeAssistant) return 'current'
+  if (activeAssistant.finalResult?.presentation === 'generated-image') return 'next'
+  if (activeAssistant.tools.some((tool) => tool.state === 'error' || Boolean(tool.commandJob?.sandbox?.blocked || tool.commandJob?.sandbox?.blockedCategory))) {
+    return 'next'
+  }
+  return 'current'
+}
+
 export function rootFollowupLimitation(mentions: readonly Mention[], attachments: readonly ChatAttachment[], resourceChanges = false, attachmentsSupported: boolean | undefined = true): string {
   const attachmentIssue = attachmentLimitation(attachments, attachmentsSupported)
   if (attachmentIssue) return attachmentIssue
-  if (mentions.some(item => item.source === 'agent')) return '新增协作 Agent 请排到下一轮；当前任务可立即补充文字和文件引用。'
-  if (resourceChanges) return '技能、MCP 和知识库的变更请排到下一轮，资源选择会随下一轮指令生效。'
+  if (mentions.some(item => item.source === 'agent')) return t('conversation.s2.followup.agentMentionNextTurn')
+  if (resourceChanges) return t('conversation.s2.followup.resourceChangeNextTurn')
   return ''
 }
 

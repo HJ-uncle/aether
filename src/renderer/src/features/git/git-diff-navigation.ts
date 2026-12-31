@@ -1,6 +1,7 @@
 import { getEngineSource, getEngineStorageKey } from '@renderer/core/engine/source'
 import { assertGitTarget, captureSessionGitTarget, gitFilePath, type GitTarget } from '@renderer/core/git/git-target'
 import { sessionGitStoreFor } from '@renderer/core/git/session-git-store'
+import { t } from '@renderer/core/i18n'
 import type { GitStore } from '@renderer/core/git/git-store-instance'
 import { getSessionState } from '../sessions/state'
 
@@ -35,7 +36,7 @@ export function closeGitDiff(id: number): void {
 
 /** Resolve the authenticated session binding before opening a snapshot viewer. */
 export async function openGitDiff(cwd: string, path: string, staged = false, sessionId = currentGitDiffSession()): Promise<void> {
-  if (!sessionId) throw new Error('请先选择文件所属会话。')
+  if (!sessionId) throw new Error(t('git.diff.selectSessionFirst'))
   const id = ++sequence, source = getEngineSource(), file = gitFilePath(path)
   const target = await captureSessionGitTarget(sessionId, cwd)
   assertGitTarget(target)

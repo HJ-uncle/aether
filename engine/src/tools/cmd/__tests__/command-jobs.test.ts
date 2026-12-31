@@ -321,6 +321,33 @@ describe('D7 command tools with real policy and processes', () => {
     } finally { clearSecurityMode(childCtx.tenantId, childCtx.sessionId) }
   }, 15_000)
 
+  it('runs ordinary npm tests once, preserves failure and does not leak CI to other jobs', async () => {
+    vi.stubEnv('CI', undefined)
+    script('package.json', JSON.stringify({ scripts: { test: 'node test.cjs' } }))
+    const file = script('test.cjs', `console.log('CI=' + (process.env.CI ?? 'unset')); process.exitCode = 1`)
+    const command = process.platform === 'win32' ? 'npm.cmd' : 'npm'
+    const result = await cmdTool.execute({ command, args: ['run', 'test', '--', 'case.test.ts'] }, ctx)
+    expect(logOf(result)).toContain('CI=true')
+    expect(jobOf(result)).toMatchObject({ status: 'failed', exitCode: 1 })
+    expect(logOf(await cmdTool.execute({ command: process.execPath, args: [file] }, ctx))).toContain('CI=unset')
+    const background = await cmdTool.execute({ command, args: ['test'], background: true }, ctx)
+    const jobId = jobOf(background).jobId
+    await commandJobs.wait(commandJobScope(ctx), jobId)
+    expect(logOf(await commandOutputTool.execute({ jobId }, ctx))).toContain('CI=unset')
+    vi.stubEnv('CI', 'custom')
+    expect(logOf(await cmdTool.execute({ command, args: ['test'] }, ctx))).toContain('CI=custom')
+  }, 20_000)
+
+  it('honors explicit deadlines on a stuck test and lets the next command run', async () => {
+    const file = script('vitest.mjs', "console.log('watching'); setInterval(() => {}, 1000)")
+    const stuck = await cmdTool.execute({ command: process.execPath, args: [file], timeoutMs: 1000 }, ctx)
+    expect(jobOf(stuck).status).toBe('timed_out')
+    expect(logOf(stuck)).toContain('watching')
+    const next = await cmdTool.execute({ command: process.execPath, args: ['-e', "console.log('resumed')"] }, ctx)
+    expect(jobOf(next).status).toBe('succeeded')
+    expect(logOf(next)).toContain('resumed')
+  }, 15_000)
+
   it('reports timeout as failed foreground work while retaining partial output', async () => {
     const file = script('timeout.cjs', "process.stdout.write('partial evidence');setInterval(()=>{},1000)")
     const result = await cmdTool.execute({ command: process.execPath, args: [file], timeoutMs: 500 }, ctx)

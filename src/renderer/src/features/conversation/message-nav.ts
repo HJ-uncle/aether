@@ -1,8 +1,10 @@
 import type { ChatMessage } from '@renderer/core/engine/useChat'
+import { t } from '@renderer/core/i18n'
 import type { DisplayHistoryTurn } from '@renderer/core/engine/display-history'
+import { stripInternalAutomationWrappers } from './shared/automation-trigger'
 import type { NavTurn } from './shared/MessageNavRail'
 import { userMessageText } from './shared/mention-context'
-import { isRootFollowupFor } from '@renderer/core/engine/root-followup-message'
+import { isCollaborationMessage, isRootAdmission, isRootFollowupFor } from '@renderer/core/engine/root-followup-message'
 
 export interface ConversationCatalogEntry<T extends SessionNavigationGroup = SessionNavigationGroup> {
   id: string
@@ -11,7 +13,7 @@ export interface ConversationCatalogEntry<T extends SessionNavigationGroup = Ses
   group?: T
 }
 function primaryUserMessage(messages: readonly ChatMessage[]): ChatMessage | undefined {
-  return messages.find(message => message.role === 'user' && !message.collaborationOrigin && !message.rootFollowup) ??
+  return messages.find(isRootAdmission) ??
     messages.find(message => message.role === 'user' && !message.collaborationOrigin)
 }
 
@@ -24,8 +26,14 @@ export function sessionConversationCatalog<T extends SessionNavigationGroup>(gro
   const visibleIndex = sessionGroupedDisplayTurns(groups, index)
   const toEntry = (group: T): ConversationCatalogEntry<T> => {
     const user = primaryUserMessage(group.messages)
-    const preview = group.messages.map(message => userMessageText(message.content).trim()).find(Boolean) ??
-      group.messages.flatMap(message => message.attachments ?? [])[0]?.name ?? '附件消息'
+    const sources = group.messages.some(message => !isCollaborationMessage(message))
+      ? group.messages.filter(message => !isCollaborationMessage(message))
+      : group.messages
+    const preview = sources.map(message => {
+      const text = userMessageText(message.content)
+      return (message.automationTrigger ? stripInternalAutomationWrappers(text) : text).trim()
+    }).find(Boolean) ??
+      group.messages.flatMap(message => message.attachments ?? [])[0]?.name ?? t('conversation.core.nav.attachmentMessage')
     return { id: group.id, userMessageId: user?.id ?? '', preview, group }
   }
   if (!visibleIndex?.length) return groups.map(toEntry)
@@ -184,7 +192,7 @@ export function sessionGroupedDisplayTurns(groups: readonly SessionNavigationGro
     if (!admission) return []
     return group.messages
       .filter(message =>
-        (isRootFollowupFor(message, admission) || (message.role === 'user' && Boolean(message.collaborationOrigin))) &&
+        (isRootFollowupFor(message, admission) || isCollaborationMessage(message)) &&
         (!loadedIds || loadedIds.has(message.id) || loadedIds.has(admission.id))
       )
       .map(message => message.id)
@@ -198,8 +206,9 @@ export function sessionNavigationTurns(groups: readonly SessionNavigationGroup[]
   const loaded = groups.flatMap(group => {
     const message = primaryUserMessage(group.messages)
     if (!message) return []
-    const text = userMessageText(message.content).replace(/\s+/g, ' ').trim()
-    return [{ id: group.id, message, preview: text.slice(0, 60) || message.attachments?.[0]?.name || '附件消息' }]
+    const cleaned = message.automationTrigger ? stripInternalAutomationWrappers(message.content) : message.content
+    const text = userMessageText(cleaned).replace(/\s+/g, ' ').trim()
+    return [{ id: group.id, message, preview: text.slice(0, 60) || message.attachments?.[0]?.name || t('conversation.core.nav.attachmentMessage') }]
   })
   index = sessionGroupedDisplayTurns(groups, index, loadedTurnIds)
   if (!index) return loaded
@@ -211,6 +220,7 @@ export function sessionNavigationTurns(groups: readonly SessionNavigationGroup[]
     // This row is only an index entry; navigation loads the actual turn before
     // mounting it or copying its user prompt.
     message: { id: turn.userMessageId, role: 'user' as const, content: turn.preview,
+      ...(turn.automationTrigger ? { automationTrigger: turn.automationTrigger } : {}),
       thinking: '', tools: [], items: [], status: 'done' as const,
       createdAt: turn.createdAt ?? 0, conversationId: turn.conversationId }
   }), ...loaded.filter(turn => !indexed.has(turn.message.id))]

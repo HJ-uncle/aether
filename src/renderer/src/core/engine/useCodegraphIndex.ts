@@ -5,6 +5,7 @@ import { getEngineSource, getExpectedEngine, subscribeEngineSource } from './sou
 import { codegraphIndexState, EMPTY_CODEGRAPH_INDEX, type CodegraphIndexState, type CodegraphStatus } from './codegraph-index-state'
 
 /** Both composers use the engine's existing project index and job runner. */
+import { t } from '../i18n'
 export function useCodegraphIndex({ sessionId, path, active, ready }: {
   sessionId: string
   path?: string
@@ -33,7 +34,7 @@ export function useCodegraphIndex({ sessionId, path, active, ready }: {
     }
     const clearTimer = (): void => { clearTimeout(timer); timer = undefined }
     const failure = (cause: unknown): void => publish({ ...state, checking: false, busy: false,
-      label: '状态查询失败', error: cause instanceof Error ? cause.message : String(cause), queryFailed: true })
+      label: t('core.codegraph.statusQueryFailed'), error: cause instanceof Error ? cause.message : String(cause), queryFailed: true })
 
     const read = async (): Promise<void> => {
       if (!current() || pending) return
@@ -55,7 +56,7 @@ export function useCodegraphIndex({ sessionId, path, active, ready }: {
       if (!current() || pending || state.busy || state.initialized) return
       pending = true
       clearTimer()
-      publish({ ...state, busy: true, error: null, queryFailed: false, label: '启动中…' })
+      publish({ ...state, busy: true, error: null, queryFailed: false, label: t('core.codegraph.starting') })
       try {
         const result = await requestOrThrow<{ started: boolean; alreadyRunning?: boolean; alreadyInitialized?: boolean }>({
           method: 'POST', path: '/codegraph/index', body: { sessionId, path }, expectedEngine
@@ -69,7 +70,7 @@ export function useCodegraphIndex({ sessionId, path, active, ready }: {
         pending = false
         await read()
       } catch (cause) {
-        if (current()) publish({ ...state, busy: false, label: '索引失败',
+        if (current()) publish({ ...state, busy: false, label: t('core.codegraph.failed'),
           error: cause instanceof Error ? cause.message : String(cause), queryFailed: false })
       } finally { pending = false }
     }

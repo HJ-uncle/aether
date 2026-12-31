@@ -2,6 +2,7 @@ import { app, dialog, nativeImage, Notification, powerMonitor, powerSaveBlocker,
 import { existsSync, statSync } from 'node:fs'
 import { isAbsolute, normalize } from 'node:path'
 import { IPC, type DesktopNotificationInput, type DesktopNotificationClickPayload } from '../shared/ipc'
+import { tMain } from './i18n'
 
 export interface WindowBounds {
   x: number
@@ -192,10 +193,10 @@ export function confirmCloseWithRunningTasks(win: BrowserWindow, isQuitting: boo
   if (running <= 0) return true
   const response = dialog.showMessageBoxSync(win, {
     type: 'warning',
-    title: '仍有任务正在运行',
-    message: `当前有 ${running} 个任务正在运行，确定关闭窗口吗？`,
-    detail: '关闭窗口将中断正在进行中的本地操作。建议等待任务完成，或先在会话中停止任务。',
-    buttons: ['继续运行', '仍然关闭'],
+    title: tMain('closeConfirm.title'),
+    message: tMain('closeConfirm.message', { count: running }),
+    detail: tMain('closeConfirm.detail'),
+    buttons: [tMain('closeConfirm.keepRunning'), tMain('closeConfirm.closeAnyway')],
     defaultId: 0,
     cancelId: 0,
     noLink: true

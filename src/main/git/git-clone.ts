@@ -1,5 +1,6 @@
 /** Clone progress and cancellation share the audited native process lifetime.
  * A result or cancel acknowledgement never races a still-writing descendant. */
+import { tMain } from '../i18n'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, lstatSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
@@ -23,29 +24,29 @@ function classifyCloneError(error: unknown): GitCloneResult {
   const value = error as { code?: string; stderr?: string; message?: string }
   const text = value.stderr || value.message || String(error)
   const metadata=repositoryFailureMetadata(error)
-  if (value.code === 'ABORT_ERR') return { ...metadata, success: false, error: '克隆已取消', errorCode: 'clone-cancelled' }
-  if (value.code === 'ETIMEDOUT') return { ...metadata, success: false, error: '克隆超过 30 分钟，已安全停止。请检查网络后重试。' }
-  if (/Authentication failed|Permission denied \(publickey\)|could not read Username/i.test(text)) return { ...metadata, success: false, error: '仓库认证失败：请检查账号权限；若使用 SSH 且私钥设有口令，请先加载 SSH 私钥。', errorCode: 'ssh-passphrase' }
-  if (/Repository not found|could not read from remote repository/i.test(text)) return { ...metadata, success: false, error: '仓库不存在，或当前账号没有访问权限。' }
-  if (/Could not resolve host/i.test(text)) return { ...metadata, success: false, error: '无法解析仓库主机名，请检查网络或代理设置。' }
+  if (value.code === 'ABORT_ERR') return { ...metadata, success: false, error: tMain('gitClone.cancelled'), errorCode: 'clone-cancelled' }
+  if (value.code === 'ETIMEDOUT') return { ...metadata, success: false, error: tMain('gitClone.timeout') }
+  if (/Authentication failed|Permission denied \(publickey\)|could not read Username/i.test(text)) return { ...metadata, success: false, error: tMain('gitClone.authFailed'), errorCode: 'ssh-passphrase' }
+  if (/Repository not found|could not read from remote repository/i.test(text)) return { ...metadata, success: false, error: tMain('gitClone.notFound') }
+  if (/Could not resolve host/i.test(text)) return { ...metadata, success: false, error: tMain('gitClone.resolveFailed') }
   const lines = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
-  return { ...metadata, success: false, error: lines.at(-1) || '克隆失败' }
+  return { ...metadata, success: false, error: lines.at(-1) || tMain('gitClone.failed') }
 }
 
 export async function cloneRepository(options: GitCloneOptions, onProgress: (payload: GitCloneProgressPayload) => void): Promise<GitCloneResult> {
   const url = (options.url ?? '').trim().replace(/^git\s+clone\s+/i, '')
-  if (!url) return { success: false, error: '请输入仓库地址。' }
-  if (!options.parentDir?.trim()) return { success: false, error: '请选择克隆到的目录。' }
+  if (!url) return { success: false, error: tMain('gitClone.urlRequired') }
+  if (!options.parentDir?.trim()) return { success: false, error: tMain('gitClone.parentRequired') }
   let parent: string
   try { parent = assertAllowed(options.parentDir.trim()) } catch (error) { return classifyCloneError(error) }
-  if (/[\r\n\u0000]/.test(url) || url.startsWith('-')) return { success: false, error: '仓库地址无效。' }
+  if (/[\r\n\u0000]/.test(url) || url.startsWith('-')) return { success: false, error: tMain('gitClone.invalidUrl') }
   const baseName = deriveRepoDirName(url)
   let target: string | undefined
   for (let index = 0; index < MAX_DIR_NAME_TRIES; index++) {
     const candidate = path.join(parent, index ? `${baseName}-${index}` : baseName)
     if (!existsSync(candidate) && !existsSync(cloneDestinationLock(candidate))) { target = candidate; break }
   }
-  if (!target) return { success: false, error: '目标目录下同名文件夹太多，请选择其他目录。' }
+  if (!target) return { success: false, error: tMain('gitClone.tooManySameName') }
   const cloneTarget = target
   const cloneId = randomUUID()
   const controller = new AbortController()
@@ -78,7 +79,7 @@ export async function cloneRepository(options: GitCloneOptions, onProgress: (pay
       // which existed before this clone or was replaced during cancellation.
       mkdirSync(cloneTarget)
       const identity = lstatSync(cloneTarget)
-      report(0, '正在准备克隆…')
+      report(0, tMain('gitClone.preparing'))
       try {
         await scope.run(resolveGitExecutable(), hardenGitArgs(['clone', '--progress', '--', url, cloneTarget], { allowHooks: false }), { cwd: parent, env: gitProcessEnvironment(), timeoutMs: CLONE_TIMEOUT_MS, maxBytes: 20 * 1024 * 1024, signal: controller.signal, onStderr: progress })
         return { success: true, finalPath: cloneTarget }
@@ -89,14 +90,14 @@ export async function cloneRepository(options: GitCloneOptions, onProgress: (pay
         assertOwned()
         if (existsSync(cloneTarget)) {
           const current = lstatSync(cloneTarget)
-          if (current.isSymbolicLink() || !current.isDirectory() || current.dev !== identity.dev || current.ino !== identity.ino) throw new Error('克隆目标目录已被替换，已保留现场。')
+          if (current.isSymbolicLink() || !current.isDirectory() || current.dev !== identity.dev || current.ino !== identity.ino) throw new Error(tMain('gitClone.targetReplaced'))
           await rm(cloneTarget, { recursive: true, force: true })
         }
-        if (controller.signal.aborted) return { success: false, error: '克隆已取消', errorCode: 'clone-cancelled' }
+        if (controller.signal.aborted) return { success: false, error: tMain('gitClone.cancelled'), errorCode: 'clone-cancelled' }
         return classifyCloneError(error)
       }
     })
-    if (result.success) report(100, '完成')
+    if (result.success) report(100, tMain('gitClone.done'))
   } catch (error) { result = classifyCloneError(error) }
   finally { activeClones.delete(cloneId) }
   finish(result)
@@ -110,6 +111,6 @@ export async function cancelClone(cloneId: string): Promise<GitResult> {
   if (!entry) return { success: true }
   entry.controller.abort()
   let deadline: ReturnType<typeof setTimeout> | undefined
-  const result = await Promise.race([entry.completion,new Promise<GitCloneResult>(resolve=>{deadline=setTimeout(()=>resolve({success:false,error:'取消请求已发出，后台仍在确认停止。请稍后检查状态。',errorCode:'git-busy',executionDisposition:'may_have_effects'}),CANCEL_JOIN_MS)})]).finally(()=>clearTimeout(deadline))
-  return result.success || result.errorCode === 'clone-cancelled' ? { success: true } : { success: false, error: result.error || '取消克隆未能确认完成', errorCode: result.errorCode, executionDisposition:'may_have_effects' }
+  const result = await Promise.race([entry.completion,new Promise<GitCloneResult>(resolve=>{deadline=setTimeout(()=>resolve({success:false,error:tMain('gitClone.cancelPending'),errorCode:'git-busy',executionDisposition:'may_have_effects'}),CANCEL_JOIN_MS)})]).finally(()=>clearTimeout(deadline))
+  return result.success || result.errorCode === 'clone-cancelled' ? { success: true } : { success: false, error: result.error || tMain('gitClone.cancelUnconfirmed'), errorCode: result.errorCode, executionDisposition:'may_have_effects' }
 }

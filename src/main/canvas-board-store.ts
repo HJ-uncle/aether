@@ -1,3 +1,4 @@
+import { translateMain as tMain } from './i18n-catalog'
 import { createHash } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -29,24 +30,24 @@ export function canvasBoardFilePath(directory: string, key: string): string {
 export function validateAndSerializeCanvasBoard(payload: Record<string, unknown> | string): string {
   try {
     if (typeof payload === 'string' && payload.length > MAX_CANVAS_BOARD_CHARS) {
-      throw new CanvasBoardValidationError('画布内容过大')
+      throw new CanvasBoardValidationError(tMain('canvas.tooLarge'))
     }
     const value: unknown = typeof payload === 'string' ? JSON.parse(payload) : payload
     if (!value || typeof value !== 'object' || Array.isArray(value)) {
-      throw new CanvasBoardValidationError('画布格式无效')
+      throw new CanvasBoardValidationError(tMain('canvas.invalidFormat'))
     }
     const board = value as Record<string, unknown>
     if (board.v !== 1 || !Array.isArray(board.nodes)) {
-      throw new CanvasBoardValidationError('画布格式无效')
+      throw new CanvasBoardValidationError(tMain('canvas.invalidFormat'))
     }
     const serialized = typeof payload === 'string' ? payload : JSON.stringify(payload)
     if (serialized.length > MAX_CANVAS_BOARD_CHARS) {
-      throw new CanvasBoardValidationError('画布内容过大')
+      throw new CanvasBoardValidationError(tMain('canvas.tooLarge'))
     }
     return serialized
   } catch (cause) {
     if (cause instanceof CanvasBoardValidationError) throw cause
-    throw new CanvasBoardValidationError(cause instanceof Error ? cause.message : '画布格式无效')
+    throw new CanvasBoardValidationError(cause instanceof Error ? cause.message : tMain('canvas.invalidFormat'))
   }
 }
 
@@ -60,7 +61,7 @@ export async function writeCanvasBoardAtomically(directory: string, key: string,
   } catch (error) {
     await rm(temporary, { force: true }).catch(() => {})
     console.error('[canvas-board] 保存失败', { key, error: String(error) })
-    throw new Error('本机未能保存画布。请保留当前窗口，释放存储空间后重试。')
+    throw new Error(tMain('canvas.saveFailed'))
   }
 }
 
@@ -106,7 +107,7 @@ export class CanvasBoardStore {
       catch (cause) {
         if ((cause as NodeJS.ErrnoException).code !== 'ENOENT') {
           console.error('[canvas-board] 读取失败', { key, error: String(cause) })
-          error = '未能读取这份画布。会话中的原件仍可查看。'
+          error = tMain('canvas.readFailed')
         }
       }
       // A failed existing-file read must not be replaced by legacy/empty data.
@@ -115,7 +116,7 @@ export class CanvasBoardStore {
         try {
           await this.writeNow(key, legacy)
         } catch (cause) {
-          return { serialized: null, migrated, removedLegacy, error: cause instanceof Error ? cause.message : '未能迁移这份画布。' }
+          return { serialized: null, migrated, removedLegacy, error: cause instanceof Error ? cause.message : tMain('canvas.migrateFailed') }
         }
         serialized = legacy
         migrated = true
@@ -131,7 +132,7 @@ export class CanvasBoardStore {
     this.removed.delete(key)
     if (typeof payload === 'string' && this.offloadWrite) {
       if (payload.length > MAX_CANVAS_BOARD_CHARS) {
-        return Promise.reject(new CanvasBoardValidationError('画布内容过大'))
+        return Promise.reject(new CanvasBoardValidationError(tMain('canvas.tooLarge')))
       }
       const offload = this.offloadWrite
       return this.enqueue(key, async () => {
@@ -153,7 +154,7 @@ export class CanvasBoardStore {
     try {
       serialized = validateAndSerializeCanvasBoard(payload)
     } catch (cause) {
-      return Promise.reject(cause instanceof Error ? cause : new CanvasBoardValidationError('画布格式无效'))
+      return Promise.reject(cause instanceof Error ? cause : new CanvasBoardValidationError(tMain('canvas.invalidFormat')))
     }
     return this.enqueue(key, () => this.writeNow(key, serialized))
   }
@@ -167,7 +168,7 @@ export class CanvasBoardStore {
       try { await rm(this.file(key), { force: true }) }
       catch (error) {
         console.error('[canvas-board] 删除本地画布失败', { key, error: String(error) })
-        throw new Error('本机未能清理画布数据。')
+        throw new Error(tMain('canvas.cleanupFailed'))
       }
     })
   }

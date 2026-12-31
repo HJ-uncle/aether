@@ -1,4 +1,5 @@
 import { dispatchComposerQuote } from '@renderer/features/git/git-review'
+import { t } from '@renderer/core/i18n'
 
 export interface DocumentAnnotationInput {
   documentName: string
@@ -15,10 +16,12 @@ export interface DocumentAnnotationInput {
 export function formatDocumentAnnotationForAi(input: DocumentAnnotationInput): string {
   const comment = input.comment.trim()
   if (!comment) return ''
-  const name = input.documentName.trim() || '文档'
-  const headerParts = [`文档批注：\`${name}\``]
-  if (input.location?.trim()) headerParts.push(`（${input.location.trim()}）`)
-  const lines: string[] = [`${headerParts.join('')}`]
+  const name = input.documentName.trim() || t('documents.annotation.defaultName')
+  const location = input.location?.trim()
+  const header = location
+    ? t('documents.annotation.headerWithLocation', { name, location })
+    : t('documents.annotation.header', { name })
+  const lines: string[] = [header]
   const excerpt = input.excerpt?.trim()
   if (excerpt) {
     const clipped = excerpt.split(/\r?\n/).slice(0, 8).join('\n').slice(0, 1200)
@@ -26,7 +29,7 @@ export function formatDocumentAnnotationForAi(input: DocumentAnnotationInput): s
     lines.push(clipped)
     lines.push('```')
   }
-  lines.push(`批注意见：${comment}`)
+  lines.push(t('documents.annotation.comment', { comment }))
   return lines.join('\n')
 }
 

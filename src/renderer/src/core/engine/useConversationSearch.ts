@@ -28,12 +28,14 @@ import {
   type ConversationSearchRole,
   type ConversationSearchSort
 } from './conversation-search-contract'
+import { t } from '../i18n'
 
-export type ConversationSearchStatus = 'idle' | 'scanning' | 'done' | 'error'
+export type ConversationSearchStatus = 'idle' | 'scanning' | 'done' | 'error' | 'stopped'
 
 export interface ConversationSearchCacheEntry {
   key: string
-  status: 'done' | 'error'
+  status: 'done' | 'error' | 'stopped'
+  sessionIds?: readonly string[]
   progress: ConversationSearchProgress | null
   hits: ConversationSearchHit[]
   hasMore: boolean
@@ -64,6 +66,7 @@ export interface UseConversationSearchOptions {
   limit?: number
   maxSnippets?: number
   timeoutMs?: number
+  /** Explicit delay overrides adaptive throttling. */
   debounceMs?: number
   enabled?: boolean
   /** 可选缓存，用于在视图卸载重挂后直接恢复已完成的搜索结果而不重新扫描。 */
@@ -82,6 +85,7 @@ export interface ConversationSearchState {
   error: string | null
   /** 正则本地预校验错误（零往返拦截，未发请求）。 */
   validationError: string | null
+  retry: () => void
   loadMore: () => void
   cancel: () => void
   reset: () => void
@@ -222,6 +226,8 @@ export function useConversationSearch(
   const activeRef = useRef<ActiveSearch | null>(null)
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const cursorRef = useRef<string | null>(initialCache?.nextCursor ?? null)
+  // A cursor indexes the original session order, even if a task moves during the scan.
+  const sessionOrderRef = useRef(initialCache?.sessionIds)
   const queryRef = useRef(query)
   const lastDispatchedQueryRef = useRef(initialCache ? trimmedQuery : '')
   const lastOutcomeRef = useRef({
@@ -269,7 +275,8 @@ export function useConversationSearch(
       }
       return {
         ...prev,
-        ...(queuedProgress !== null ? { progress: queuedProgress } : {}),
+        ...(queuedProgress && (queuedProgress.scannedSessions ?? queuedProgress.scanned) >=
+          (prev.progress?.scannedSessions ?? prev.progress?.scanned ?? 0) ? { progress: queuedProgress } : {}),
         ...(queuedHits.length > 0 ? { hits: nextHits } : {})
       }
     })
@@ -296,16 +303,17 @@ export function useConversationSearch(
 
   const applyDone = useCallback((doneFrame: ConversationSearchDone | null) => {
     flushPendingBatch()
-    cursorRef.current = doneFrame?.nextCursor ?? null
+    const nextCursor = doneFrame?.hasMore ? doneFrame.nextCursor ?? null : null
+    cursorRef.current = nextCursor
     lastOutcomeRef.current.truncated = Boolean(doneFrame?.truncated)
     settledKeyRef.current = activeRequestKeyRef.current
     setState(prev => ({
       ...prev,
       hasMore: Boolean(doneFrame?.hasMore),
-      nextCursor: doneFrame?.nextCursor ?? null,
-      truncated: Boolean(doneFrame?.truncated),
+      nextCursor,
+      truncated: Boolean(doneFrame?.truncated && !doneFrame.timedOut),
       timedOut: Boolean(doneFrame?.timedOut),
-      incompleteSessions: doneFrame?.incompleteSessions ?? 0
+      incompleteSessions: prev.incompleteSessions + (doneFrame?.incompleteSessions ?? 0)
     }))
     setStatus('done')
   }, [flushPendingBatch])
@@ -316,13 +324,13 @@ export function useConversationSearch(
     setStatus('error')
     setState(prev => ({
       ...prev,
-      error: message || '搜索失败',
+      error: message || t('core.conversationSearch.failed'),
       validationError,
       timedOut: timedOut || prev.timedOut
     }))
   }, [flushPendingBatch])
 
-  const runSearch = useCallback((text: string, cursor: string | null, append: boolean) => {
+  const runSearch = useCallback((text: string, cursor: string | null, append: boolean, budgetMs = timeoutMs) => {
     const seq = ++seqRef.current
     const searchKey = requestKeyRef.current
     stopActive(true)
@@ -340,7 +348,7 @@ export function useConversationSearch(
     const expectedEngine = getExpectedEngine()
     if (!isEngineReady() || !expectedEngine.baseUrl) {
       if (seqRef.current !== seq) return
-      failActive('引擎未就绪')
+      failActive(t('core.conversationSearch.engineNotReady'))
       return
     }
 
@@ -350,8 +358,8 @@ export function useConversationSearch(
       const current = activeRef.current
       if (!current || current.seq !== seq || current.settled) return
       stopActive(true)
-      failActive('搜索超时，请重试', true)
-    }, timeoutMs + CLIENT_TIMEOUT_GRACE_MS)
+      failActive(t('core.conversationSearch.timeout'), true)
+    }, budgetMs + CLIENT_TIMEOUT_GRACE_MS)
 
     const active: ActiveSearch = { seq, streamId, source, requestKey: searchKey, timer, settled: false }
     activeRef.current = active
@@ -362,16 +370,20 @@ export function useConversationSearch(
 
     setStatus('scanning')
     setState(prev => ({
-      ...(append ? prev : { ...INITIAL_STATE }),
+      ...(append ? prev : INITIAL_STATE),
+      hasMore: false,
+      nextCursor: null,
+      timedOut: false,
+      truncated: false,
       error: null,
       validationError: null
     }))
 
-    const scopedSessionIds = optionsRef.current.sessionIds
-      ? [...optionsRef.current.sessionIds]
-      : optionsRef.current.sessionId
-        ? [optionsRef.current.sessionId]
-        : undefined
+    if (!append) {
+      const { sessionIds, sessionId } = optionsRef.current
+      sessionOrderRef.current = sessionIds ? [...sessionIds] : sessionId ? [sessionId] : undefined
+    }
+    const scopedSessionIds = sessionOrderRef.current
     const scopedRoles = rolesKey
       ? (rolesKey.split(',') as ConversationSearchRole[])
       : undefined
@@ -382,11 +394,11 @@ export function useConversationSearch(
       sort,
       limit,
       maxSnippetsPerSession: maxSnippets,
-      timeoutMs,
+      timeoutMs: budgetMs,
       ...(scopedRoles ? { roles: scopedRoles } : {}),
       ...(sinceMs !== undefined ? { sinceMs } : {}),
       ...(untilMs !== undefined ? { untilMs } : {}),
-      ...(scopedSessionIds ? { sessionIds: scopedSessionIds } : {}),
+      ...(scopedSessionIds ? { sessionIds: [...scopedSessionIds] } : {}),
       ...(cursor ? { cursor } : {})
     }
 
@@ -401,7 +413,7 @@ export function useConversationSearch(
         if (active.settled || seqRef.current !== seq) return
         if (!result.ok) {
           stopActive(false)
-          failActive(result.rejection?.message || '搜索请求未被接受')
+          failActive(result.rejection?.message || t('core.conversationSearch.rejected'))
         }
       }).catch(error => {
         if (active.settled || seqRef.current !== seq) return
@@ -416,6 +428,21 @@ export function useConversationSearch(
   }, [caseMode, failActive, limit, matchMode, maxSnippets, rolesKey, sinceMs, sort, stopActive, timeoutMs, untilMs])
 
   useEffect(() => {
+    const finish = (done: ConversationSearchDone | null, active: ActiveSearch): void => {
+      flushPendingBatch()
+      stopActive(false)
+      // Only streaming timeouts have a scan checkpoint. Never auto-page ordinary results
+      // or spin if a slow session returns the same checkpoint twice.
+      if (done?.timedOut && done.hasMore && done.nextCursor && done.nextCursor !== cursorRef.current &&
+        sort === 'recent' && active.requestKey === requestKeyRef.current && !optionsRef.current.isComposing) {
+        cursorRef.current = done.nextCursor
+        const incomplete = done.incompleteSessions ?? 0
+        if (incomplete) setState(prev => ({ ...prev, incompleteSessions: prev.incompleteSessions + incomplete }))
+        runSearch(lastDispatchedQueryRef.current, done.nextCursor, true)
+        return
+      }
+      applyDone(done)
+    }
     const eventsOff = onStreamEvent(event => {
       const active = activeRef.current
       if (!active || active.settled || event.streamId !== active.streamId) return
@@ -431,36 +458,32 @@ export function useConversationSearch(
           batchRef.current.hits.push(parsed.hit)
           scheduleBatchFlush()
         } else if (parsed.type === 'done') {
-          flushPendingBatch()
-          stopActive(false)
-          applyDone(parsed.done)
+          finish(parsed.done, active)
         } else if (parsed.type === 'error') {
           flushPendingBatch()
           stopActive(true)
-          failActive(parsed.error.message || '搜索失败')
+          failActive(parsed.error.message || t('core.conversationSearch.failed'))
         }
         return
       }
 
       if (event.type === 'done') {
         const parsed = event.payload ? parseConversationSearchEventPayload(event.payload, 'done') : null
-        flushPendingBatch()
-        stopActive(false)
-        applyDone(parsed?.type === 'done' ? parsed.done : null)
+        finish(parsed?.type === 'done' ? parsed.done : null, active)
         return
       }
 
       if (event.type === 'error') {
         flushPendingBatch()
         stopActive(false)
-        failActive(event.message || '搜索失败')
+        failActive(event.message || t('core.conversationSearch.failed'))
         return
       }
 
       if (event.type === 'snapshot-required') {
         flushPendingBatch()
         stopActive(true)
-        failActive('搜索结果解析失败，请重试')
+        failActive(t('core.conversationSearch.parseFailed'))
       }
     })
 
@@ -468,7 +491,7 @@ export function useConversationSearch(
       const active = activeRef.current
       if (!active || active.settled) return
       stopActive(true)
-      failActive('引擎连接已变化，请重新搜索')
+      failActive(t('core.conversationSearch.engineChanged'))
     })
 
     const onUnload = (): void => {
@@ -486,7 +509,7 @@ export function useConversationSearch(
       seqRef.current++
       stopActive(true)
     }
-  }, [applyDone, failActive, flushPendingBatch, scheduleBatchFlush, stopActive])
+  }, [applyDone, failActive, flushPendingBatch, runSearch, scheduleBatchFlush, sort, stopActive])
 
   useEffect(() => {
     queryRef.current = query
@@ -530,14 +553,14 @@ export function useConversationSearch(
 
     // 仅切换匹配模式（Aa / .*）、筛选条件（会话/时间/角色）或排序且查询串不变时立即重搜，确保交互跟手。
     const queryChanged = trimmed !== lastDispatchedQueryRef.current
-    const effectiveDebounce = queryChanged
-      ? computeConversationSearchDebounceMs(debounceMs, {
+    const effectiveDebounce = !queryChanged ? 0 : optionsRef.current.debounceMs !== undefined
+      ? debounceMs
+      : computeConversationSearchDebounceMs(debounceMs, {
           query: trimmed,
           matchMode,
           previousHitCount: lastOutcomeRef.current.hitCount,
           previousTruncated: lastOutcomeRef.current.truncated
         })
-      : 0
 
     if (effectiveDebounce <= 0) {
       cursorRef.current = null
@@ -562,10 +585,11 @@ export function useConversationSearch(
   useEffect(() => {
     const cache = cacheRef.current
     if (!cache || !enabled || !trimmedQuery) return
-    if (status !== 'done' && status !== 'error') return
+    if (status !== 'done' && status !== 'error' && status !== 'stopped') return
     if (settledKeyRef.current !== requestKey) return
     cache.write({
       key: requestKey,
+      sessionIds: sessionOrderRef.current,
       status,
       progress: state.progress,
       hits: state.hits,
@@ -581,8 +605,15 @@ export function useConversationSearch(
 
   const loadMore = useCallback(() => {
     const trimmed = queryRef.current.trim()
-    if (!trimmed || !cursorRef.current) return
-    runSearch(trimmed, cursorRef.current, true)
+    if (!trimmed || !cursorRef.current || activeRef.current || settledKeyRef.current !== requestKeyRef.current) return
+    runSearch(trimmed, cursorRef.current, true, state.timedOut ? MAX_TIMEOUT_MS : timeoutMs)
+  }, [runSearch, state.timedOut, timeoutMs])
+
+  const retry = useCallback(() => {
+    const trimmed = queryRef.current.trim()
+    if (!trimmed || activeRef.current || settledKeyRef.current !== requestKeyRef.current) return
+    cursorRef.current = null
+    runSearch(trimmed, null, false, MAX_TIMEOUT_MS)
   }, [runSearch])
 
   const cancel = useCallback(() => {
@@ -591,7 +622,7 @@ export function useConversationSearch(
     const wasActive = activeRef.current
     stopActive(true)
     if (wasActive) settledKeyRef.current = wasActive.requestKey
-    setStatus(current => (current === 'scanning' ? 'done' : current))
+    setStatus(current => (current === 'scanning' ? 'stopped' : current))
   }, [flushPendingBatch, stopActive])
 
   const reset = useCallback(() => {
@@ -609,5 +640,5 @@ export function useConversationSearch(
     setState({ ...INITIAL_STATE })
   }, [stopActive])
 
-  return { status, ...state, loadMore, cancel, reset }
+  return { status, ...state, retry, loadMore, cancel, reset }
 }

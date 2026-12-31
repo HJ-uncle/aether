@@ -1,8 +1,44 @@
 import { createHash } from 'node:crypto'
 import type { Logger } from 'pino'
 import { MUTATION_REPETITION_PROMPT, READONLY_REPETITION_PROMPT, WORKFLOW_REVIEW_PROMPT } from '../agent-loop/tool-progress.js'
-import type { LLMRequestAttemptEvent, RequestDispatchDiagnosticV2, RequestDispatchStage } from './types.js'
+import type { LLMRequestAttemptEvent, RequestDispatchAdapter, RequestDispatchDiagnosticV2, RequestDispatchStage, RequestDispatchToolChoice } from './types.js'
 import { requestContextMessage } from './request-context.js'
+
+const adapters: readonly RequestDispatchAdapter[] = ['openai', 'openai-responses', 'google', 'anthropic', 'ollama']
+const toolChoices: readonly RequestDispatchToolChoice[] = ['auto', 'none', 'required', 'named', 'other', 'implicit']
+
+function record(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined
+}
+
+function wireToolChoice(adapter: RequestDispatchAdapter, params: Record<string, unknown>): RequestDispatchToolChoice {
+  const choice = adapter === 'google'
+    ? record(record(params.toolConfig)?.functionCallingConfig)?.mode
+    : params.tool_choice
+  if (choice === undefined) return 'implicit'
+  const object = record(choice)
+  const type = object?.type ?? choice
+  if (type === 'auto' || type === 'AUTO') return 'auto'
+  if (type === 'none' || type === 'NONE') return 'none'
+  if (type === 'required' || type === 'any' || type === 'ANY') return 'required'
+  if ((type === 'function' || type === 'tool') && typeof (object?.name ?? record(object?.function)?.name) === 'string') return 'named'
+  return 'other'
+}
+
+/** Observe only declaration slots in the physical attempt. Never inspect task prose, schemas or historical calls. */
+export function wireToolDiagnostic(adapter: RequestDispatchAdapter, params: Record<string, unknown>) {
+  const toolChoice = wireToolChoice(adapter, params)
+  const { tools } = params
+  if (tools !== undefined && !Array.isArray(tools)) return { adapter, toolChoice }
+  const wireIncluded = tools?.some(tool => {
+    if (adapter === 'google') return Array.isArray(tool?.functionDeclarations)
+      && tool.functionDeclarations.some((fn: unknown) => record(fn)?.name === 'generate_image')
+    if (adapter === 'anthropic') return tool?.name === 'generate_image'
+    if (tool?.type !== 'function') return false
+    return (adapter === 'openai-responses' ? tool.name : tool.function?.name) === 'generate_image'
+  }) ?? false
+  return { adapter, toolChoice, wireIncluded }
+}
 
 function systemText(value: unknown): string {
   if (typeof value === 'string') return value
@@ -67,6 +103,9 @@ export function logRequestDispatch(
     sink.info({ event: 'llm.dispatch.start', requestAttemptId: event.requestAttemptId, schemaVersion,
       availability: captured ? 'captured' : 'unavailable', requestStage, wireMessageCount,
       ...(captured ? { systemPromptSha256 } : {}),
+      ...(captured && typeof diagnostic?.wireIncluded === 'boolean' ? { wireIncluded: diagnostic.wireIncluded } : {}),
+      ...(captured && diagnostic?.adapter && adapters.includes(diagnostic.adapter) ? { adapter: diagnostic.adapter } : {}),
+      ...(captured && diagnostic?.toolChoice && toolChoices.includes(diagnostic.toolChoice) ? { toolChoice: diagnostic.toolChoice } : {}),
       ...(captured && typeof diagnostic?.workflowHintPresent === 'boolean' ? { workflowHintPresent: diagnostic.workflowHintPresent } : {}),
       ...(captured && typeof diagnostic?.readonlyHintPresent === 'boolean' ? { readonlyHintPresent: diagnostic.readonlyHintPresent } : {}),
       ...(captured && diagnostic?.schemaVersion === 2 && typeof diagnostic.mutationHintPresent === 'boolean' ? { mutationHintPresent: diagnostic.mutationHintPresent } : {}),

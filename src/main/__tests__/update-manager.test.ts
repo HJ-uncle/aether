@@ -72,6 +72,14 @@ describe('desktop update manager', () => {
     expect((await service.check(true)).phase).toBe('failed')
     expect(deps.provider.download).not.toHaveBeenCalled()
   })
+  it('marks only a completed no-update check as current and clears it on channel change', async () => {
+    const { deps } = fixture()
+    const provider = { ...deps.provider, check: async () => null }
+    const service = new UpdateManager('1.1.2', defaults, { ...deps, provider })
+    expect(service.snapshot().checkedAt).toBeFalsy()
+    expect(await service.check()).toMatchObject({ phase: 'idle', checkedAt: expect.any(Number) })
+    expect(service.configure({ channel: 'beta' }).checkedAt).toBeNull()
+  })
   it('respects settings and discards stale channel results', async () => {
     const { service, deps } = fixture()
     service.configure({ autoCheck: false })

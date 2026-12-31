@@ -170,19 +170,15 @@ async function launchDesktopForEngine(sandboxDir: string, engine: LiveEngineNode
     win.show()
   }, xOffset)
 
-  await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 60_000 })
+  await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 60_000 })
   return { engine, app, page, profileDir, errors }
 }
 
 async function openPeerMeshDrawer(page: Page) {
-  const expandNav = page.getByRole('button', { name: '展开 应用导航', exact: true })
-  if (await expandNav.isVisible().catch(() => false)) {
-    await expandNav.click()
-  }
-  const moreBtn = page.getByRole('button', { name: '会话更多操作', exact: true })
-  await expect(moreBtn).toBeVisible({ timeout: 20_000 })
-  await moreBtn.click()
-  const menu = page.getByRole('menu', { name: '会话更多操作' })
+  const toolsButton = page.locator('.menu-bar__menus').getByRole('button', { name: '工具', exact: true })
+  await expect(toolsButton).toBeVisible({ timeout: 20_000 })
+  await toolsButton.click()
+  const menu = page.getByRole('menu', { name: '工具', exact: true })
   await menu.getByRole('menuitem', { name: '设备协同…' }).click()
   const dialog = page.getByRole('dialog', { name: '局域网设备协同' })
   await expect(dialog).toBeVisible({ timeout: 10_000 })

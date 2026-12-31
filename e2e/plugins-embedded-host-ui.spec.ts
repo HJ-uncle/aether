@@ -39,7 +39,7 @@ test('Electron嵌入式宿主使用真实启动链路向插件传入完整stdin�
         AUTH_ENABLED: 'false', HISTORY_BACKEND: 'jsonl', OSM_MODE: 'off', LOG_LEVEL: 'warn', QA_LOG_ENABLED: 'false',
         DEFAULT_SECURITY_MODE: 'standard', ENABLE_LONG_TERM_MEMORY: 'false', OPENAI_API_KEY: marker } })
     page = await app.firstWindow(); page.on('pageerror',error => errors.push(error.message))
-    await expect(page.locator('.status-bar')).toContainText('引擎：就绪',{ timeout: 90_000 })
+    await expect(page.locator('.status-bar')).toContainText('引擎就绪',{ timeout: 90_000 })
     const snapshot: EngineSnapshot = await page.evaluate(() => window.aether.engine.getSnapshot())
     expect(snapshot).toMatchObject({ mode: 'embedded', phase: 'ready', adopted: false, runtimeSource: 'env', entryPath: proxy })
     expect(resolve(snapshot.dataDir!)).toBe(join(fixture,'engine/state/agent.db'))

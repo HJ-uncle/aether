@@ -2,6 +2,7 @@ import { memo, useEffect, useImperativeHandle, useMemo, useRef, useState, type M
 import { Icon, type IconName } from '@renderer/ui/icons'
 import { ContextMenu, type ContextMenuItem } from '@renderer/ui/ContextMenu'
 import { readClipboardText } from '@renderer/core/clipboard'
+import { formatDateTime, useI18n, useT } from '@renderer/core/i18n'
 import { useFrame } from './useFrame'
 import { useNotebook, type Note } from './useNotebook'
 import { insertNote } from './insert'
@@ -12,25 +13,26 @@ import './notes.css'
 function Tool({ name, label, action, pressed, disabled }: {
   name: IconName; label: string; action: () => void; pressed?: boolean; disabled?: boolean
 }) {
-  return <button type="button" aria-label={label} title={name === 'sparkles' ? 'AI 润色：将选中文字或全文发送给模型' : label} aria-pressed={pressed} disabled={disabled} onClick={action}>
+  const t = useT()
+  return <button type="button" aria-label={label} title={name === 'sparkles' ? t('notes.tool.polishTitle') : label} aria-pressed={pressed} disabled={disabled} onClick={action}>
     <Icon name={name} size={16} />
   </button>
 }
 
 type Preview = { start: number; end: number; original: string; result: string }
-const fullDate = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'long', timeStyle: 'short' })
-const shortDate = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric' })
 
 const Summary = memo(function Summary({ text, modified, pinned }: { text: string; modified: number; pinned: boolean }) {
+  const { t, locale } = useI18n()
   const [title, body] = text.slice(0, 220).trimStart().split(/\n(.+)/s)
   return <>
-    <strong>{pinned && <Icon name="pin" size={12} />}{title || '新建备忘录'}</strong>
+    <strong>{pinned && <Icon name="pin" size={12} />}{title || t('notes.newNote')}</strong>
     {body?.trim() && <span>{body.trim()}</span>}
-    {text && <time>{shortDate.format(modified)}</time>}
+    {text && <time>{formatDateTime(modified, { month: 'numeric', day: 'numeric' }, locale)}</time>}
   </>
 })
 
 export default function Notes({ panel, close }: { panel: Ref<() => void>; close: (inserted: boolean) => void }) {
+  const { t, locale } = useI18n()
   const { frame, handle } = useFrame()
   const book = useNotebook()
   const { note } = book
@@ -112,7 +114,7 @@ export default function Notes({ panel, close }: { panel: Ref<() => void>; close:
   async function run() {
     reset()
     const { start, end, text } = range()
-    if (!text.trim()) return setMessage('请选中需要润色的文字')
+    if (!text.trim()) return setMessage(t('notes.editor.selectTextToPolish'))
     const controller = new AbortController()
     request.current = controller
     setPreview({ start, end, original: text, result: '' })
@@ -121,7 +123,7 @@ export default function Notes({ panel, close }: { panel: Ref<() => void>; close:
       if (controller.signal.aborted) return
       if (result.trim() === text.trim()) {
         setPreview(undefined)
-        setMessage('AI 未改动原文')
+        setMessage(t('notes.editor.polishUnchanged'))
         editor.current?.focus()
         return
       }
@@ -129,7 +131,7 @@ export default function Notes({ panel, close }: { panel: Ref<() => void>; close:
     } catch (error) {
       if (controller.signal.aborted) return
       setPreview(undefined)
-      setMessage(error instanceof Error ? error.message : '润色失败，请重试')
+      setMessage(error instanceof Error ? error.message : t('notes.editor.polishFailed'))
     }
   }
   function accept(append: boolean) {
@@ -152,30 +154,30 @@ export default function Notes({ panel, close }: { panel: Ref<() => void>; close:
       book.markUsed(targetId)
       close(true)
     }
-    else setMessage(result.reason ?? '请先打开会话输入框，或使用复制')
+    else setMessage(result.reason ?? t('notes.editor.openComposerOrCopy'))
   }
   async function copy(text = range().text, targetId = note.id) {
     try {
       await navigator.clipboard.writeText(text)
       book.markUsed(targetId)
-      setMessage('已复制')
+      setMessage(t('notes.editor.copied'))
     }
-    catch { setMessage('复制失败，请手动复制') }
+    catch { setMessage(t('notes.editor.copyFailed')) }
   }
   function openRowMenu(event: ReactMouseEvent, item: Note) {
     event.preventDefault()
     const hasText = Boolean(item.text.trim())
     const items: ContextMenuItem[] = [
-      { id: 'insert', label: '插入到输入框', disabled: !hasText || !!preview, onSelect: () => insert(item.text, item.id) },
-      { id: 'copy', label: '复制全文', disabled: !hasText, onSelect: () => void copy(item.text, item.id) },
-      { id: 'pin', label: item.pinned ? '取消置顶' : '置顶', onSelect: () => book.updateById(item.id, { pinned: !item.pinned }) },
-      { id: 'duplicate', label: '创建副本', separatorBefore: true, disabled: !hasText, onSelect: () => {
+      { id: 'insert', label: t('notes.insertToComposer'), disabled: !hasText || !!preview, onSelect: () => insert(item.text, item.id) },
+      { id: 'copy', label: t('notes.menu.copyAll'), disabled: !hasText, onSelect: () => void copy(item.text, item.id) },
+      { id: 'pin', label: item.pinned ? t('notes.unpin') : t('notes.pin'), onSelect: () => book.updateById(item.id, { pinned: !item.pinned }) },
+      { id: 'duplicate', label: t('notes.menu.duplicate'), separatorBefore: true, disabled: !hasText, onSelect: () => {
         if (book.createWithText(item.text)) {
           reset()
           requestAnimationFrame(() => editor.current?.focus())
         }
       } },
-      { id: 'delete', label: '删除', danger: true, separatorBefore: true, onSelect: () => requestDelete(item, 'row') },
+      { id: 'delete', label: t('notes.delete'), danger: true, separatorBefore: true, onSelect: () => requestDelete(item, 'row') },
     ]
     setMenu({ x: event.clientX, y: event.clientY, items })
   }
@@ -203,32 +205,32 @@ export default function Notes({ panel, close }: { panel: Ref<() => void>; close:
         const clip = await readClipboardText()
         if (clip) replaceRange(clip)
       } catch {
-        setMessage('读取剪贴板失败，请使用快捷键粘贴')
+        setMessage(t('notes.editor.pasteFailed'))
       }
     }
     const items: ContextMenuItem[] = hasSelection ? [
-      { id: 'insert-sel', label: '插入选中内容到输入框', disabled: !selectedText.trim() || !!preview, onSelect: () => insert(selectedText, note.id) },
-      { id: 'polish-sel', label: 'AI 润色选中内容', disabled: !selectedText.trim() || !!preview, onSelect: () => void run() },
-      { id: 'copy-sel', label: '复制', hint: 'Ctrl+C', separatorBefore: true, onSelect: () => void copy(selectedText, note.id) },
-      { id: 'cut-sel', label: '剪切', hint: 'Ctrl+X', disabled: !canEdit, onSelect: () => {
+      { id: 'insert-sel', label: t('notes.menu.insertSelection'), disabled: !selectedText.trim() || !!preview, onSelect: () => insert(selectedText, note.id) },
+      { id: 'polish-sel', label: t('notes.menu.polishSelection'), disabled: !selectedText.trim() || !!preview, onSelect: () => void run() },
+      { id: 'copy-sel', label: t('notes.menu.copy'), hint: 'Ctrl+C', separatorBefore: true, onSelect: () => void copy(selectedText, note.id) },
+      { id: 'cut-sel', label: t('notes.menu.cut'), hint: 'Ctrl+X', disabled: !canEdit, onSelect: () => {
         void copy(selectedText, note.id)
         replaceRange('')
       } },
-      { id: 'paste', label: '粘贴', hint: 'Ctrl+V', disabled: !canEdit, onSelect: () => void paste() },
-      { id: 'split', label: '拆分为新备忘录', separatorBefore: true, disabled: !selectedText.trim(), onSelect: () => {
+      { id: 'paste', label: t('notes.menu.paste'), hint: 'Ctrl+V', disabled: !canEdit, onSelect: () => void paste() },
+      { id: 'split', label: t('notes.menu.splitToNewNote'), separatorBefore: true, disabled: !selectedText.trim(), onSelect: () => {
         if (book.createWithText(selectedText)) {
           reset()
           requestAnimationFrame(() => editor.current?.focus())
         }
       } },
-      { id: 'select-all', label: '全选', hint: 'Ctrl+A', separatorBefore: true, onSelect: () => { el.focus(); el.select() } },
+      { id: 'select-all', label: t('notes.menu.selectAll'), hint: 'Ctrl+A', separatorBefore: true, onSelect: () => { el.focus(); el.select() } },
     ] : [
-      { id: 'insert-all', label: '插入全文到输入框', disabled: blank || !!preview, onSelect: () => insert(note.text, note.id) },
-      { id: 'polish-all', label: 'AI 润色全文', disabled: blank || !!preview, onSelect: () => void run() },
-      { id: 'copy-all', label: '复制全文', separatorBefore: true, disabled: blank, onSelect: () => void copy(note.text, note.id) },
-      { id: 'paste', label: '粘贴', hint: 'Ctrl+V', disabled: !canEdit, onSelect: () => void paste() },
-      { id: 'select-all', label: '全选', hint: 'Ctrl+A', separatorBefore: true, disabled: blank, onSelect: () => { el.focus(); el.select() } },
-      { id: 'clear', label: '清空正文', danger: true, separatorBefore: true, disabled: blank || !canEdit, onSelect: () => {
+      { id: 'insert-all', label: t('notes.menu.insertAll'), disabled: blank || !!preview, onSelect: () => insert(note.text, note.id) },
+      { id: 'polish-all', label: t('notes.menu.polishAll'), disabled: blank || !!preview, onSelect: () => void run() },
+      { id: 'copy-all', label: t('notes.menu.copyAll'), separatorBefore: true, disabled: blank, onSelect: () => void copy(note.text, note.id) },
+      { id: 'paste', label: t('notes.menu.paste'), hint: 'Ctrl+V', disabled: !canEdit, onSelect: () => void paste() },
+      { id: 'select-all', label: t('notes.menu.selectAll'), hint: 'Ctrl+A', separatorBefore: true, disabled: blank, onSelect: () => { el.focus(); el.select() } },
+      { id: 'clear', label: t('notes.menu.clearBody'), danger: true, separatorBefore: true, disabled: blank || !canEdit, onSelect: () => {
         reset()
         setDeleteTarget({ id: note.id, source: 'clear' })
       } },
@@ -236,7 +238,7 @@ export default function Notes({ panel, close }: { panel: Ref<() => void>; close:
     // 文本框失焦会隐藏选区，右键菜单需要保持编辑器焦点让选中区域持续可见。
     setMenu({ x: event.clientX, y: event.clientY, items, keepFocus: true })
   }
-  return <section className="notes" style={frame} role="dialog" aria-label="备忘录" onKeyDown={event => {
+  return <section className="notes" style={frame} role="dialog" aria-label={t('notes.title')} onKeyDown={event => {
     if (event.key !== 'Escape' || event.nativeEvent.isComposing) return
     event.stopPropagation()
     if (deleteTarget) setDeleteTarget(null)
@@ -246,58 +248,58 @@ export default function Notes({ panel, close }: { panel: Ref<() => void>; close:
   }}>
     <div className="notes-frame">
     <header {...handle('')}>
-      <Tool name="layout-panel-left" label="备忘录列表" pressed={visible} action={() => setList(visible ? (compact ? undefined : false) : (compact ? true : undefined))} />
-      {!compact && <strong>备忘录</strong>}
-      <Tool name="sticky-note-plus" label="新建备忘录" action={() => select()} />
+      <Tool name="layout-panel-left" label={t('notes.tool.list')} pressed={visible} action={() => setList(visible ? (compact ? undefined : false) : (compact ? true : undefined))} />
+      {!compact && <strong>{t('notes.title')}</strong>}
+      <Tool name="sticky-note-plus" label={t('notes.newNote')} action={() => select()} />
       <span className="notes-gap" />
       {!(compact && visible) && <>
-      <Tool name="pin-outline" label={note.pinned ? '取消置顶' : '置顶'} pressed={note.pinned} action={() => book.update({ pinned: !note.pinned })} />
-      <Tool name="trash" label="删除备忘录" pressed={deleteTarget?.source === 'header'} action={() => requestDelete(note, 'header')} />
+      <Tool name="pin-outline" label={note.pinned ? t('notes.unpin') : t('notes.pin')} pressed={note.pinned} action={() => book.update({ pinned: !note.pinned })} />
+      <Tool name="trash" label={t('notes.tool.delete')} pressed={deleteTarget?.source === 'header'} action={() => requestDelete(note, 'header')} />
       {!preview && <>
-        <Tool name="sparkles" label="AI 润色" disabled={blank} action={run} />
-        <Tool name="copy" label="复制选中内容或全文" disabled={blank} action={() => void copy()} />
-        <button className="notes-main" disabled={blank} onClick={() => insert()} aria-label="插入到输入框" title="插入到输入框（Ctrl / ⌘ + Enter）">插入</button>
+        <Tool name="sparkles" label={t('notes.tool.polish')} disabled={blank} action={run} />
+        <Tool name="copy" label={t('notes.tool.copySelectionOrAll')} disabled={blank} action={() => void copy()} />
+        <button className="notes-main" disabled={blank} onClick={() => insert()} aria-label={t('notes.insertToComposer')} title={t('notes.tool.insertTitle')}>{t('notes.tool.insert')}</button>
       </>}
       </>}
-      <Tool name="close" label="关闭备忘录" action={dismiss} />
+      <Tool name="close" label={t('notes.tool.close')} action={dismiss} />
     </header>
     {(deleteTarget?.source === 'header' || deleteTarget?.source === 'clear') && (
-      <div className="notes-delete-popover" role="alertdialog" aria-label={deleteTarget.source === 'clear' ? '确认清空正文' : '确认删除备忘录'}>
-        <strong>{deleteTarget.source === 'clear' ? '清空正文？' : '删除此条？'}</strong>
-        <button type="button" onClick={() => setDeleteTarget(null)}>取消</button>
+      <div className="notes-delete-popover" role="alertdialog" aria-label={deleteTarget.source === 'clear' ? t('notes.confirm.clearAria') : t('notes.confirm.deleteAria')}>
+        <strong>{deleteTarget.source === 'clear' ? t('notes.confirm.clearQuestion') : t('notes.confirm.deleteQuestion')}</strong>
+        <button type="button" onClick={() => setDeleteTarget(null)}>{t('notes.cancel')}</button>
         <button ref={confirmBtn} type="button" className="notes-danger" onClick={() => deleteTarget.source === 'clear' ? confirmClear(deleteTarget.id) : confirmDelete(deleteTarget.id)}>
-          {deleteTarget.source === 'clear' ? '确认清空' : '确认删除'}
+          {deleteTarget.source === 'clear' ? t('notes.confirm.clear') : t('notes.confirm.delete')}
         </button>
       </div>
     )}
     <div className="notes-body">
       {visible && <aside>
-        <label><Icon name="search" size={15} /><input type="search" placeholder="搜索备忘录" aria-label="搜索备忘录" value={query} onChange={e => { setDeleteTarget(null); setQuery(e.target.value) }} /></label>
+        <label><Icon name="search" size={15} /><input type="search" placeholder={t('notes.list.search')} aria-label={t('notes.list.search')} value={query} onChange={e => { setDeleteTarget(null); setQuery(e.target.value) }} /></label>
         <div className="notes-scroll">
           {[true,false].map(pinned => {
             const items = matches.filter(n => n.pinned === pinned)
             return items.map(n => deleteTarget?.source === 'row' && deleteTarget.id === n.id ? (
-              <div className="notes-row notes-row--confirm" key={n.id} role="alertdialog" aria-label="确认删除备忘录">
-                <strong>删除？</strong>
-                <button type="button" onClick={() => setDeleteTarget(null)}>取消</button>
-                <button ref={confirmBtn} type="button" className="notes-danger" onClick={() => confirmDelete(n.id)}>删除</button>
+              <div className="notes-row notes-row--confirm" key={n.id} role="alertdialog" aria-label={t('notes.confirm.deleteAria')}>
+                <strong>{t('notes.confirm.deleteShortQuestion')}</strong>
+                <button type="button" onClick={() => setDeleteTarget(null)}>{t('notes.cancel')}</button>
+                <button ref={confirmBtn} type="button" className="notes-danger" onClick={() => confirmDelete(n.id)}>{t('notes.delete')}</button>
               </div>
             ) : <div className="notes-row" key={n.id} onContextMenu={event => openRowMenu(event, n)}>
-              <button className="notes-item" aria-current={note.id === n.id} onClick={() => select(n.id)} title={fullDate.format(n.modified)}>
+              <button className="notes-item" aria-current={note.id === n.id} onClick={() => select(n.id)} title={formatDateTime(n.modified, { dateStyle: 'long', timeStyle: 'short' }, locale)}>
                 <Summary text={n.text} modified={n.modified} pinned={pinned} />
               </button>
-              {n.text.trim() && !preview && <button className="notes-quick" title="插入整篇到输入框" aria-label={`插入全文：${n.text.slice(0, 40).split('\n')[0]}`} onClick={() => insert(n.text, n.id)}>
+              {n.text.trim() && !preview && <button className="notes-quick" title={t('notes.list.insertNoteTitle')} aria-label={t('notes.list.insertNoteAria', { title: n.text.slice(0, 40).split('\n')[0] })} onClick={() => insert(n.text, n.id)}>
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path d="M3 12h13m-5-5 5 5-5 5M20 5v14" />
                 </svg>
               </button>}
             </div>)
           })}
-          {!matches.length && <p>没有匹配的备忘录</p>}
+          {!matches.length && <p>{t('notes.list.empty')}</p>}
         </div>
       </aside>}
       <div className="notes-paper" hidden={compact && visible}>
-        <textarea key={note.id} autoFocus ref={editor} aria-label="备忘录正文" readOnly={!!preview} value={note.text}
+        <textarea key={note.id} autoFocus ref={editor} aria-label={t('notes.editor.bodyAria')} readOnly={!!preview} value={note.text}
           onContextMenu={openEditorMenu}
           onKeyDown={event => {
             if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !event.nativeEvent.isComposing && !preview && !blank) {
@@ -306,27 +308,27 @@ export default function Notes({ panel, close }: { panel: Ref<() => void>; close:
               if (!event.repeat) insert()
             }
           }}
-          placeholder="写下常用需求…" onChange={e => { setDeleteTarget(null); book.update({ text: e.target.value }) }} />
+          placeholder={t('notes.editor.placeholder')} onChange={e => { setDeleteTarget(null); book.update({ text: e.target.value }) }} />
         {book.warning && <p role="alert">{book.warning}</p>}
-        {book.error && <p role="alert">{book.error} <button onClick={book.flush}>重试</button></p>}
+        {book.error && <p role="alert">{book.error} <button onClick={book.flush}>{t('notes.retry')}</button></p>}
 
         {preview && <div className="notes-preview" role="status">
-          {!preview.result ? '正在润色…' : diffSegments ? diffSegments.map((segment, index) => (
+          {!preview.result ? t('notes.preview.polishing') : diffSegments ? diffSegments.map((segment, index) => (
             segment.type === 'ins' ? <ins key={index}>{segment.text}</ins>
             : segment.type === 'del' ? <del key={index}>{segment.text}</del>
             : <span key={index}>{segment.text}</span>
           )) : preview.result}
         </div>}
         {preview && <div className="notes-actions">
-          <button onClick={reset}>取消</button>
+          <button onClick={reset}>{t('notes.cancel')}</button>
           {preview.result && (
             <button type="button" className="notes-diff-toggle" aria-pressed={showDiff} onClick={() => setShowDiff(value => !value)}>
-              对比差异
+              {t('notes.preview.compareDiff')}
             </button>
           )}
           <span className="notes-gap" />
-          <button disabled={!preview.result} onClick={() => accept(true)}>追加到末尾</button>
-          <button className="notes-main" disabled={!preview.result} onClick={() => accept(false)}>替换原文</button>
+          <button disabled={!preview.result} onClick={() => accept(true)}>{t('notes.preview.append')}</button>
+          <button className="notes-main" disabled={!preview.result} onClick={() => accept(false)}>{t('notes.preview.replace')}</button>
         </div>}
       </div>
     </div>

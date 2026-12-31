@@ -39,20 +39,22 @@ import { PromptDialog } from '@renderer/ui/PromptDialog'
 import { pickDivergedStrategy } from './DivergedStrategyDialog'
 import { buildGitStatusBarViewModel } from './git-status-bar-model'
 import { sessionMatchesGitWorkspace } from './git-workspace-session'
+import { usePublishGitActivity } from './use-publish-git-activity'
+import { t, useI18n } from '@renderer/core/i18n'
 
 function relativeTime(iso: string): string {
-  const t = new Date(iso).getTime()
-  if (Number.isNaN(t)) return iso
-  const diff = Date.now() - t
+  const ts = new Date(iso).getTime()
+  if (Number.isNaN(ts)) return iso
+  const diff = Date.now() - ts
   const min = 60_000
   const hour = 60 * min
   const day = 24 * hour
-  if (diff < min) return '刚刚'
-  if (diff < hour) return `${Math.floor(diff / min)} 分钟前`
-  if (diff < day) return `${Math.floor(diff / hour)} 小时前`
-  if (diff < 30 * day) return `${Math.floor(diff / day)} 天前`
-  if (diff < 365 * day) return `${Math.max(1, Math.floor(diff / (30 * day)))} 个月前`
-  const d = new Date(t)
+  if (diff < min) return t('git.time.justNow')
+  if (diff < hour) return t('git.time.minutesAgo', { count: Math.floor(diff / min) })
+  if (diff < day) return t('git.time.hoursAgo', { count: Math.floor(diff / hour) })
+  if (diff < 30 * day) return t('git.time.daysAgo', { count: Math.floor(diff / day) })
+  if (diff < 365 * day) return t('git.time.monthsAgo', { count: Math.max(1, Math.floor(diff / (30 * day))) })
+  const d = new Date(ts)
   const pad = (n: number): string => String(n).padStart(2, '0')
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 }
@@ -131,6 +133,7 @@ function SessionGitStatusBarWidget({
   repositoryPath: string
   repoKey: string
 }): JSX.Element | null {
+  const { locale, t } = useI18n()
   const sessionIdRef = useRef(sessionId)
   sessionIdRef.current = sessionId
   const store = useMemo(
@@ -138,6 +141,8 @@ function SessionGitStatusBarWidget({
     [source, sessionId, cwd, repositoryPath]
   )
   const state = store.useGitStore()
+  const selectedCwd = repositoryPath ? `${cwd}/${repositoryPath}` : cwd
+  usePublishGitActivity({ sessionId, workspaceCwd: cwd, selectedCwd, git: state })
   const [actionsOpen, setActionsOpen] = useState(false)
   const [branchOpen, setBranchOpen] = useState(false)
   const [keyword, setKeyword] = useState('')
@@ -179,8 +184,8 @@ function SessionGitStatusBarWidget({
     return () => window.cancelAnimationFrame(frame)
   }, [branchOpen, store])
 
-  const view = useMemo(() => buildGitStatusBarViewModel(state), [state])
-  const { local, remote } = useMemo(() => buildBranchRows(state), [state])
+  const view = useMemo(() => buildGitStatusBarViewModel(state), [state, locale])
+  const { local, remote } = useMemo(() => buildBranchRows(state), [state, locale])
 
   if (!view.visible) return null
 
@@ -199,9 +204,9 @@ function SessionGitStatusBarWidget({
     if (row.current) return
     const res = await store.checkout(row.name)
     if (res.success) {
-      toast.success(row.remote ? `已检出远程分支 ${row.name}` : `已切换到分支 ${row.name}`)
+      toast.success(row.remote ? t('git.branch.checkedOutRemote', { name: row.name }) : t('git.statusBar.switchedBranch', { name: row.name }))
     } else {
-      toast.error(res.error ?? '切换分支失败')
+      toast.error(res.error ?? t('git.statusBar.checkoutFailed'))
     }
   }
 
@@ -213,9 +218,9 @@ function SessionGitStatusBarWidget({
     setKeyword('')
     const res = await store.createBranch(name)
     if (res.success) {
-      toast.success(`已创建并切换到分支 ${name}`)
+      toast.success(t('git.statusBar.createdBranch', { name }))
     } else {
-      toast.error(res.error ?? '创建分支失败')
+      toast.error(res.error ?? t('git.branch.createFailed'))
     }
   }
 
@@ -244,21 +249,21 @@ function SessionGitStatusBarWidget({
     })
     if (!res) return
     if (res.success) {
-      toast.success(action === 'publish' ? `已发布分支 ${view.branch.branchName}` : '已同步远程更改')
+      toast.success(action === 'publish' ? t('git.statusBar.publishedBranch', { branch: view.branch.branchName }) : t('git.statusBar.syncedRemote'))
     } else {
-      toast.error(res.error ?? (action === 'publish' ? '发布分支失败' : '同步更改失败'))
+      toast.error(res.error ?? (action === 'publish' ? t('git.statusBar.publishFailed') : t('git.statusBar.syncFailed')))
     }
   }
 
   return (
     <>
-      <div className="status-bar__git" data-testid="status-bar-git" aria-label="Git 状态与操作">
+      <div className="status-bar__git" data-testid="status-bar-git" aria-label={t('git.statusBar.regionAria')}>
         <Popover
           placement="up"
           align="end"
           width={296}
           flush
-          label="切换或新建 Git 分支"
+          label={t('git.statusBar.switchBranchPopoverLabel')}
           open={branchOpen}
           disabled={view.branch.disabled}
           onOpenChange={(next) => {
@@ -271,7 +276,7 @@ function SessionGitStatusBarWidget({
               className={`status-bar__item status-bar__git-branch${open ? ' is-open' : ''}`}
               data-testid="status-bar-git-branch"
               title={view.branch.tooltip}
-              aria-label={`Git 分支 ${view.branch.label}`}
+              aria-label={t('git.statusBar.branchAria', { label: view.branch.label })}
               aria-busy={view.branch.spinning || undefined}
               disabled={view.branch.disabled}
             >
@@ -292,8 +297,8 @@ function SessionGitStatusBarWidget({
                 className="git-input"
                 type="text"
                 value={keyword}
-                placeholder="筛选分支或输入新分支名…"
-                aria-label="筛选或新建分支"
+                placeholder={t('git.statusBar.filterBranchPlaceholder')}
+                aria-label={t('git.statusBar.filterBranchAria')}
                 onChange={(e) => setKeyword(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && canCreateInline) {
@@ -323,15 +328,15 @@ function SessionGitStatusBarWidget({
                   <Icon name="plus" size={14} />
                   <span>
                     {canCreateInline
-                      ? `基于当前分支创建 “${keyword.trim()}”`
-                      : '创建新分支…'}
+                      ? t('git.statusBar.createFromCurrent', { name: keyword.trim() })
+                      : t('git.statusBar.createNewBranch')}
                   </span>
                 </span>
               </button>
 
               {localRows.length > 0 ? (
                 <>
-                  <div className="git-branchbar__group">本地分支</div>
+                  <div className="git-branchbar__group">{t('git.statusBar.localBranchesGroup')}</div>
                   {localRows.map((row) => (
                     <button
                       key={`local:${row.name}`}
@@ -355,7 +360,7 @@ function SessionGitStatusBarWidget({
 
               {remoteRows.length > 0 ? (
                 <>
-                  <div className="git-branchbar__group">远程分支</div>
+                  <div className="git-branchbar__group">{t('git.branch.remoteBranchesGroup')}</div>
                   {remoteRows.map((row) => (
                     <button
                       key={`remote:${row.name}`}
@@ -378,7 +383,7 @@ function SessionGitStatusBarWidget({
               ) : null}
 
               {localRows.length === 0 && remoteRows.length === 0 ? (
-                <div className="git-branchbar__empty">无匹配分支</div>
+                <div className="git-branchbar__empty">{t('git.branch.noMatch')}</div>
               ) : null}
             </div>
           </div>
@@ -413,7 +418,7 @@ function SessionGitStatusBarWidget({
           width={340}
           flush
           panelClassName="git-quick"
-          label="Git 快捷操作"
+          label={t('git.statusBar.quickActions')}
           open={actionsOpen}
           onOpenChange={setActionsOpen}
           trigger={({ open }) => (
@@ -450,16 +455,16 @@ function SessionGitStatusBarWidget({
 
       {createDialogOpen ? (
         <PromptDialog
-          title="新建分支"
-          label={`基于当前分支 “${view.branch.branchName}” 创建新分支并切换`}
+          title={t('git.branch.createDialogTitle')}
+          label={t('git.statusBar.createBranchLabel', { branch: view.branch.branchName })}
           initialValue={keyword.trim()}
-          confirmLabel="创建并切换"
+          confirmLabel={t('git.branch.createAndCheckout')}
           validate={(value) => {
             const trimmed = value.trim()
-            if (!trimmed) return '分支名不能为空'
-            if (/\s/.test(trimmed)) return '分支名不能包含空白字符'
+            if (!trimmed) return t('git.statusBar.branchNameEmpty')
+            if (/\s/.test(trimmed)) return t('git.statusBar.branchNameWhitespace')
             if (state.branches.some((b) => b.toLowerCase() === trimmed.toLowerCase())) {
-              return `本地已存在分支 “${trimmed}”`
+              return t('git.statusBar.branchAlreadyExists', { name: trimmed })
             }
             return null
           }}
@@ -470,11 +475,11 @@ function SessionGitStatusBarWidget({
 
       {sshPrompt ? (
         <PromptDialog
-          title="输入 SSH 密钥口令"
-          label="当前远程操作需要解锁 SSH 私钥"
+          title={t('git.ssh.promptTitle')}
+          label={t('git.ssh.promptLabel')}
           inputType="password"
-          confirmLabel="继续"
-          validate={(value) => (value ? null : '口令不能为空')}
+          confirmLabel={t('git.common.continue')}
+          validate={(value) => (value ? null : t('git.ssh.passphraseEmpty'))}
           onConfirm={(passphrase) => {
             const { resolve } = sshPrompt
             setSshPrompt(null)

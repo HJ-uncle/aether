@@ -119,3 +119,33 @@ it('reports slow session history lock waits with fixed labels and without tenant
     dispose()
   }
 })
+
+it('locks scoped updateMessageContent/getByConversationId directly and forwards resolved sessionId on legacy ID-only mutations', async () => {
+  const lookups: string[] = []
+  const deleteArgs: unknown[][] = []
+  const updateArgs: unknown[][] = []
+  const getByConvArgs: unknown[][] = []
+  const backend = serializeConversationHistory({
+    async getMessageById(id: string) {
+      lookups.push(id)
+      return { id, sessionId: 'resolved-sess', role: 'user', content: '' }
+    },
+    async deleteMessage(...args: unknown[]) { deleteArgs.push(args) },
+    async updateMessageContent(...args: unknown[]) { updateArgs.push(args) },
+    async getByConversationId(...args: unknown[]) { getByConvArgs.push(args); return [] },
+  } as unknown as ConversationHistory)
+
+  // Scoped calls never trigger a legacy getMessageById pre-lookup.
+  await backend.updateMessageContent('m1', 't1', 'next', 3, undefined, 'known-sess')
+  await backend.getByConversationId('turn-1', 't1', 'known-sess')
+  expect(lookups).toEqual([])
+  expect(updateArgs[0]).toEqual(['m1', 't1', 'next', 3, undefined, 'known-sess'])
+  expect(getByConvArgs[0]).toEqual(['turn-1', 't1', 'known-sess'])
+
+  // Legacy ID-only calls resolve once and forward ownerSessionId to avoid a second full scan.
+  await backend.deleteMessage('m2', 't1')
+  await backend.updateMessageContent('m3', 't1', 'edited', 4)
+  expect(lookups).toEqual(['m2', 'm3'])
+  expect(deleteArgs[0]).toEqual(['m2', 't1', 'resolved-sess'])
+  expect(updateArgs[1]).toEqual(['m3', 't1', 'edited', 4, undefined, 'resolved-sess'])
+})

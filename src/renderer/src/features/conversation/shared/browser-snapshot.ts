@@ -1,4 +1,5 @@
 import type { BrowserElement, BrowserSnapshot } from '@shared/browser'
+import { t } from '@renderer/core/i18n'
 import { viewportScreenshot } from './tool-image'
 
 export interface ToolBrowserSnapshot {
@@ -15,39 +16,39 @@ export interface ToolBrowserSnapshot {
   truncated: boolean
 }
 
-const ROLE_LABELS: Readonly<Record<string, string>> = {
-  rootwebarea: '页面', webarea: '页面区域', document: '文档', application: '应用',
-  statictext: '文本', inlinetextbox: '行内文本', text: '文本', labeltext: '标签', generic: '容器', none: '无语义元素',
-  textbox: '输入框', textfield: '输入框', searchbox: '搜索框', button: '按钮', togglebutton: '切换按钮',
-  link: '链接', heading: '标题', image: '图片', img: '图片', imagebutton: '图片按钮',
-  checkbox: '复选框', radio: '单选按钮', radiogroup: '单选组', switch: '开关',
-  combobox: '组合框', listbox: '选项列表', option: '选项', listboxoption: '选项',
-  menu: '菜单', menubar: '菜单栏', menuitem: '菜单项', menuitemcheckbox: '复选菜单项', menuitemradio: '单选菜单项',
-  tab: '标签页', tablist: '标签栏', tabpanel: '标签面板', tree: '树形列表', treeitem: '树形条目', treegrid: '树形表格',
-  grid: '网格', gridcell: '网格单元格', row: '行', rowgroup: '行组', cell: '单元格',
-  table: '表格', columnheader: '列标题', rowheader: '行标题', caption: '说明',
-  layouttable: '布局表格', layouttablerow: '布局行', layouttablecell: '布局单元格',
-  scrollbar: '滚动条', slider: '滑块', spinbutton: '数值输入框', progressbar: '进度条', meter: '计量条',
-  separator: '分隔线', splitter: '分隔条', toolbar: '工具栏', tooltip: '提示',
-  alert: '警告', alertdialog: '警告对话框', dialog: '对话框', status: '状态', log: '日志', marquee: '滚动信息', timer: '计时器',
-  form: '表单', search: '搜索区域', navigation: '导航', main: '主要内容', contentinfo: '页脚信息',
-  banner: '页眉', complementary: '辅助内容', region: '区域', article: '文章', section: '章节',
-  sectionheader: '章节标题', sectionfooter: '章节页脚', group: '分组', list: '列表', listitem: '列表项', listmarker: '列表标记',
-  definition: '定义', term: '术语', descriptionlist: '描述列表', descriptionlistdetail: '描述内容', descriptionlistterm: '描述名称',
-  canvas: '画布', figure: '图表', figcaption: '图表说明', footer: '页脚', header: '页眉',
-  paragraph: '段落', blockquote: '引用', code: '代码', emphasis: '强调', strong: '加粗文本', mark: '标记文本',
-  math: '公式', time: '时间', date: '日期', datetime: '日期时间', inputtime: '时间输入框',
-  audio: '音频', video: '视频', embeddedobject: '嵌入内容', iframe: '内嵌页面',
-  details: '详细信息', disclosuretriangle: '展开按钮', colorwell: '颜色选择器',
-  linebreak: '换行', ruby: '注音', rubyannotation: '注音说明',
-  insertion: '插入内容', deletion: '删除内容', subscript: '下标', superscript: '上标',
-  directory: '目录', feed: '信息流', note: '注释', presentation: '展示元素'
+const ROLE_LABEL_KEYS: Readonly<Record<string, string>> = {
+  rootwebarea: 'conversation.s1.browserRole.rootwebarea', webarea: 'conversation.s1.browserRole.webarea', document: 'conversation.s1.browserRole.document', application: 'conversation.s1.browserRole.application',
+  statictext: 'conversation.s1.browserRole.text', inlinetextbox: 'conversation.s1.browserRole.inlinetextbox', text: 'conversation.s1.browserRole.text', labeltext: 'conversation.s1.browserRole.labeltext', generic: 'conversation.s1.browserRole.generic', none: 'conversation.s1.browserRole.none',
+  textbox: 'conversation.s1.browserRole.textbox', textfield: 'conversation.s1.browserRole.textbox', searchbox: 'conversation.s1.browserRole.searchbox', button: 'conversation.s1.browserRole.button', togglebutton: 'conversation.s1.browserRole.togglebutton',
+  link: 'conversation.s1.browserRole.link', heading: 'conversation.s1.browserRole.heading', image: 'conversation.s1.browserRole.image', img: 'conversation.s1.browserRole.image', imagebutton: 'conversation.s1.browserRole.imagebutton',
+  checkbox: 'conversation.s1.browserRole.checkbox', radio: 'conversation.s1.browserRole.radio', radiogroup: 'conversation.s1.browserRole.radiogroup', switch: 'conversation.s1.browserRole.switch',
+  combobox: 'conversation.s1.browserRole.combobox', listbox: 'conversation.s1.browserRole.listbox', option: 'conversation.s1.browserRole.option', listboxoption: 'conversation.s1.browserRole.option',
+  menu: 'conversation.s1.browserRole.menu', menubar: 'conversation.s1.browserRole.menubar', menuitem: 'conversation.s1.browserRole.menuitem', menuitemcheckbox: 'conversation.s1.browserRole.menuitemcheckbox', menuitemradio: 'conversation.s1.browserRole.menuitemradio',
+  tab: 'conversation.s1.browserRole.tab', tablist: 'conversation.s1.browserRole.tablist', tabpanel: 'conversation.s1.browserRole.tabpanel', tree: 'conversation.s1.browserRole.tree', treeitem: 'conversation.s1.browserRole.treeitem', treegrid: 'conversation.s1.browserRole.treegrid',
+  grid: 'conversation.s1.browserRole.grid', gridcell: 'conversation.s1.browserRole.gridcell', row: 'conversation.s1.browserRole.row', rowgroup: 'conversation.s1.browserRole.rowgroup', cell: 'conversation.s1.browserRole.cell',
+  table: 'conversation.s1.browserRole.table', columnheader: 'conversation.s1.browserRole.columnheader', rowheader: 'conversation.s1.browserRole.rowheader', caption: 'conversation.s1.browserRole.caption',
+  layouttable: 'conversation.s1.browserRole.layouttable', layouttablerow: 'conversation.s1.browserRole.layouttablerow', layouttablecell: 'conversation.s1.browserRole.layouttablecell',
+  scrollbar: 'conversation.s1.browserRole.scrollbar', slider: 'conversation.s1.browserRole.slider', spinbutton: 'conversation.s1.browserRole.spinbutton', progressbar: 'conversation.s1.browserRole.progressbar', meter: 'conversation.s1.browserRole.meter',
+  separator: 'conversation.s1.browserRole.separator', splitter: 'conversation.s1.browserRole.splitter', toolbar: 'conversation.s1.browserRole.toolbar', tooltip: 'conversation.s1.browserRole.tooltip',
+  alert: 'conversation.s1.browserRole.alert', alertdialog: 'conversation.s1.browserRole.alertdialog', dialog: 'conversation.s1.browserRole.dialog', status: 'conversation.s1.browserRole.status', log: 'conversation.s1.browserRole.log', marquee: 'conversation.s1.browserRole.marquee', timer: 'conversation.s1.browserRole.timer',
+  form: 'conversation.s1.browserRole.form', search: 'conversation.s1.browserRole.search', navigation: 'conversation.s1.browserRole.navigation', main: 'conversation.s1.browserRole.main', contentinfo: 'conversation.s1.browserRole.contentinfo',
+  banner: 'conversation.s1.browserRole.header', complementary: 'conversation.s1.browserRole.complementary', region: 'conversation.s1.browserRole.region', article: 'conversation.s1.browserRole.article', section: 'conversation.s1.browserRole.section',
+  sectionheader: 'conversation.s1.browserRole.sectionheader', sectionfooter: 'conversation.s1.browserRole.sectionfooter', group: 'conversation.s1.browserRole.group', list: 'conversation.s1.browserRole.list', listitem: 'conversation.s1.browserRole.listitem', listmarker: 'conversation.s1.browserRole.listmarker',
+  definition: 'conversation.s1.browserRole.definition', term: 'conversation.s1.browserRole.term', descriptionlist: 'conversation.s1.browserRole.descriptionlist', descriptionlistdetail: 'conversation.s1.browserRole.descriptionlistdetail', descriptionlistterm: 'conversation.s1.browserRole.descriptionlistterm',
+  canvas: 'conversation.s1.browserRole.canvas', figure: 'conversation.s1.browserRole.figure', figcaption: 'conversation.s1.browserRole.figcaption', footer: 'conversation.s1.browserRole.footer', header: 'conversation.s1.browserRole.header',
+  paragraph: 'conversation.s1.browserRole.paragraph', blockquote: 'conversation.s1.browserRole.blockquote', code: 'conversation.s1.browserRole.code', emphasis: 'conversation.s1.browserRole.emphasis', strong: 'conversation.s1.browserRole.strong', mark: 'conversation.s1.browserRole.mark',
+  math: 'conversation.s1.browserRole.math', time: 'conversation.s1.browserRole.time', date: 'conversation.s1.browserRole.date', datetime: 'conversation.s1.browserRole.datetime', inputtime: 'conversation.s1.browserRole.inputtime',
+  audio: 'conversation.s1.browserRole.audio', video: 'conversation.s1.browserRole.video', embeddedobject: 'conversation.s1.browserRole.embeddedobject', iframe: 'conversation.s1.browserRole.iframe',
+  details: 'conversation.s1.browserRole.details', disclosuretriangle: 'conversation.s1.browserRole.disclosuretriangle', colorwell: 'conversation.s1.browserRole.colorwell',
+  linebreak: 'conversation.s1.browserRole.linebreak', ruby: 'conversation.s1.browserRole.ruby', rubyannotation: 'conversation.s1.browserRole.rubyannotation',
+  insertion: 'conversation.s1.browserRole.insertion', deletion: 'conversation.s1.browserRole.deletion', subscript: 'conversation.s1.browserRole.subscript', superscript: 'conversation.s1.browserRole.superscript',
+  directory: 'conversation.s1.browserRole.directory', feed: 'conversation.s1.browserRole.feed', note: 'conversation.s1.browserRole.note', presentation: 'conversation.s1.browserRole.presentation'
 }
 
 /** AX role casing differs between Chromium versions; unknown extension roles remain identifiable. */
 export function browserElementRoleLabel(role: string): string {
   const key = role.toLowerCase()
-  return Object.prototype.hasOwnProperty.call(ROLE_LABELS, key) ? ROLE_LABELS[key] : role
+  return Object.prototype.hasOwnProperty.call(ROLE_LABEL_KEYS, key) ? t(ROLE_LABEL_KEYS[key]) : role
 }
 
 function record(value: unknown): Record<string, unknown> | null {
@@ -67,7 +68,7 @@ export function browserScreenshotOmission(value: unknown): string | undefined {
       source.omittedFromStream !== true || source.retainedInHistory !== true || source.reason !== 'stream-byte-budget' ||
       !finiteNumber(source.width) || !Number.isInteger(source.width) || source.width < 1 || source.width > 1600 ||
       !finiteNumber(source.height) || !Number.isInteger(source.height) || source.height < 1 || source.height > 1600) return undefined
-  return '此记录未附截图'
+  return t('conversation.s1.browser.omittedScreenshot')
 }
 
 // This bounds untrusted display geometry, not browser tool execution. Finite doubles can still

@@ -4,6 +4,7 @@ import {
   type MaterialCard, type MaterialMedia, type MaterialOrigin
 } from '@shared/project-material-contract'
 import { readResultImage } from '@renderer/core/engine/client'
+import { compareLocaleText, t } from '@renderer/core/i18n'
 import { assertEngineSource, getEngineSource, getEngineStorageKey, getExpectedEngine, subscribeEngineSource } from '@renderer/core/engine/source'
 import { sessionWorkspaceContext } from '@renderer/core/workspace/fs-client'
 import { isSessionScratchPath, sessionWorkspacePathKey, validSessionWorkspacePath } from '../workspace/workspace-history'
@@ -24,7 +25,7 @@ export interface MaterialScope {
 
 type Connection = Pick<MaterialScope, 'source' | 'expectedEngine'>
 const issued = new WeakSet<MaterialScope>()
-const bindingChanged = (): Error => new Error('素材库的工作区绑定已变化，请重新打开。')
+const bindingChanged = (): Error => new Error(t('materials.store.bindingChanged'))
 const projectKeyFor = (verifiedRoot: string, isDefault: boolean): string =>
   materialScopeKey(getEngineStorageKey(), isDefault ? null : sessionWorkspacePathKey(verifiedRoot))
 const libraryKeyFor = (library: MaterialLibraryKind, projectKey: string): string =>
@@ -42,8 +43,8 @@ function issueScope(workspace: Omit<MaterialScope, 'key' | 'library'>, library: 
 }
 
 export async function openMaterialScope(sessionId: string, projectRoot: string | null, library: MaterialLibraryKind = 'shared'): Promise<MaterialScope> {
-  if (!sessionId.trim()) throw new Error('请先进入会话，再打开素材库。')
-  if (projectRoot !== null && !validSessionWorkspacePath(projectRoot)) throw new Error('请先为任务选择有效的项目目录。')
+  if (!sessionId.trim()) throw new Error(t('materials.store.enterSessionFirst'))
+  if (projectRoot !== null && !validSessionWorkspacePath(projectRoot)) throw new Error(t('materials.store.selectValidProject'))
   const wantDefault = projectRoot === null || isSessionScratchPath(projectRoot)
   const target = { source: getEngineSource(), expectedEngine: Object.freeze(getExpectedEngine()) }
   checkConnection(target)
@@ -131,7 +132,7 @@ async function transaction<T>(scope: MaterialScope, stores: string[], mode: IDBT
   const tx = db.transaction(stores, mode)
   const done = new Promise<void>((resolve, reject) => {
     tx.oncomplete = () => resolve()
-    tx.onabort = () => reject(tx.error ?? new Error('素材库事务已中断，未保存更改。'))
+    tx.onabort = () => reject(tx.error ?? new Error(t('materials.store.transactionAborted')))
   })
   const unsubscribe = subscribeEngineSource(() => abort(tx))
   try {
@@ -154,18 +155,18 @@ const MIME_ALIASES: ReadonlyMap<string, string> = new Map([
   ['audio/x-wav', 'audio/wav'], ['audio/vnd.wave', 'audio/wav'], ['audio/wave', 'audio/wav'], ['audio/mp3', 'audio/mpeg'],
   ['audio/x-m4a', 'audio/mp4'], ['audio/m4a', 'audio/mp4'], ['audio/x-flac', 'audio/flac'], ['audio/x-aac', 'audio/aac']
 ])
-const FORMATS = '素材仅支持 PNG、JPEG、WebP 图片或可播放的标准音频。'
-const missingMedia = (): Error => new Error('素材原件缺失，或媒体标识、来源与校验值不符。')
+const formatsError = (): string => t('materials.store.supportedFormats')
+const missingMedia = (): Error => new Error(t('materials.store.missingMedia'))
 const mimeOf = (blob: Blob): string => {
   const type = blob.type.split(';', 1)[0].trim().toLowerCase()
   return MIME_ALIASES.get(type) ?? type
 }
 function fileSize(size: number): void {
-  if (!Number.isSafeInteger(size) || size <= 0 || size > MATERIAL_MAX_FILE_BYTES) throw new Error('素材文件不能为空，单个文件不能超过 20 MiB。')
+  if (!Number.isSafeInteger(size) || size <= 0 || size > MATERIAL_MAX_FILE_BYTES) throw new Error(t('materials.store.invalidFileSize'))
 }
 function bounded(value: string, max: number, field: string): string {
   // The receipt contract and browser text-field maxLength both use UTF-16 length.
-  if (typeof value !== 'string' || value.length > max) throw new Error(`${field}不能超过 ${max} 个字符。`)
+  if (typeof value !== 'string' || value.length > max) throw new Error(t('materials.store.fieldMaxLength', { field, max }))
   return value
 }
 function identity(value: string, max: number): boolean {
@@ -173,17 +174,17 @@ function identity(value: string, max: number): boolean {
 }
 function copyOrigin(origin: MaterialOrigin | undefined): MaterialOrigin | undefined {
   if (origin === undefined) return undefined
-  if (!origin || ![origin.sessionId, origin.runId, origin.assetId].every(id => identity(id, 512)) || (origin.prompt !== undefined && typeof origin.prompt !== 'string')) throw new Error('生成图的来源记录无效。')
+  if (!origin || ![origin.sessionId, origin.runId, origin.assetId].every(id => identity(id, 512)) || (origin.prompt !== undefined && typeof origin.prompt !== 'string')) throw new Error(t('materials.store.invalidOrigin'))
   return { sessionId: origin.sessionId, runId: origin.runId, assetId: origin.assetId, ...(origin.prompt !== undefined ? { prompt: origin.prompt } : {}) }
 }
 function copyMedia(media: MaterialMedia, kind: 'image' | 'audio'): MaterialMedia {
   const { id, sha256, name, mime, size, label } = media
   if (!identity(id, 128) || typeof sha256 !== 'string' || !/^[a-f\d]{64}$/.test(sha256) || !identity(name, 8192) || /[\\/]/.test(name)) throw missingMedia()
-  if (!(kind === 'image' ? IMAGE_TYPES : AUDIO_TYPES).has(mime)) throw new Error(FORMATS)
-  if (kind !== 'image' && media.origin !== undefined) throw new Error('仅生成图可关联原图来源。')
+  if (!(kind === 'image' ? IMAGE_TYPES : AUDIO_TYPES).has(mime)) throw new Error(formatsError())
+  if (kind !== 'image' && media.origin !== undefined) throw new Error(t('materials.store.originImageOnly'))
   const origin = copyOrigin(media.origin)
   fileSize(size)
-  return { id, sha256, name, mime, size, label: bounded(label, 80, '素材用途'), ...(origin ? { origin } : {}) }
+  return { id, sha256, name, mime, size, label: bounded(label, 80, t('materials.store.fieldLabel')), ...(origin ? { origin } : {}) }
 }
 function sameOriginal(left: MaterialMedia, right: MaterialMedia): boolean {
   // Labels are editable per card/version. Neither dedup nor relabeling may
@@ -193,19 +194,19 @@ function sameOriginal(left: MaterialMedia, right: MaterialMedia): boolean {
 }
 function namesOf(card: MaterialCard): string[] { return [card.name, ...card.aliases].map(materialNameKey) }
 function copyCard(card: MaterialCard): MaterialCard {
-  if (!UUID.test(card.id) || typeof card.archived !== 'boolean' || !Object.hasOwn(MATERIAL_KINDS, card.kind) || !Number.isSafeInteger(card.version) || card.version < 0 || card.version >= Number.MAX_SAFE_INTEGER) throw new Error('素材卡标识、类型或版本无效。')
-  if (!Array.isArray(card.aliases)) throw new Error('素材别名无效。')
+  if (!UUID.test(card.id) || typeof card.archived !== 'boolean' || !Object.hasOwn(MATERIAL_KINDS, card.kind) || !Number.isSafeInteger(card.version) || card.version < 0 || card.version >= Number.MAX_SAFE_INTEGER) throw new Error(t('materials.store.invalidCardMeta'))
+  if (!Array.isArray(card.aliases)) throw new Error(t('materials.store.invalidAliases'))
   const name = cleanMaterialName(card.name), aliases = Array.from(card.aliases, cleanMaterialName)
-  if (new Set([name, ...aliases].map(materialNameKey)).size !== aliases.length + 1) throw new Error('素材名称和别名不能重复。')
-  if (!Array.isArray(card.images) || card.images.length < 1 || card.images.length > MATERIAL_MAX_IMAGES) throw new Error(`每张素材卡需要 1–${MATERIAL_MAX_IMAGES} 张图片。`)
+  if (new Set([name, ...aliases].map(materialNameKey)).size !== aliases.length + 1) throw new Error(t('materials.store.duplicateNames'))
+  if (!Array.isArray(card.images) || card.images.length < 1 || card.images.length > MATERIAL_MAX_IMAGES) throw new Error(t('materials.store.imageCountRange', { max: MATERIAL_MAX_IMAGES }))
   const images = Array.from(card.images, image => copyMedia(image, 'image'))
-  if (!images.some(image => image.id === card.defaultImageId)) throw new Error('首选图必须是卡内图片。')
+  if (!images.some(image => image.id === card.defaultImageId)) throw new Error(t('materials.store.invalidDefaultImage'))
   const voice = card.voice === undefined ? undefined : copyMedia(card.voice, 'audio')
-  if (card.voiceId !== undefined && !identity(card.voiceId, 512)) throw new Error('音色标识无效。')
+  if (card.voiceId !== undefined && !identity(card.voiceId, 512)) throw new Error(t('materials.store.invalidVoiceId'))
   const ids = [...images.map(image => image.id), ...(voice ? [voice.id] : [])]
-  if (new Set(ids).size !== ids.length) throw new Error('卡内媒体标识不能重复。')
+  if (new Set(ids).size !== ids.length) throw new Error(t('materials.store.duplicateMediaId'))
   return { id: card.id, version: card.version, kind: card.kind, name, aliases,
-    description: bounded(card.description, MATERIAL_MAX_DESCRIPTION, '素材描述'), details: bounded(card.details, 900, '素材详情'), images,
+    description: bounded(card.description, MATERIAL_MAX_DESCRIPTION, t('materials.store.fieldDescription')), details: bounded(card.details, 900, t('materials.store.fieldDetails')), images,
     defaultImageId: card.defaultImageId, ...(voice ? { voice } : {}), ...(card.voiceId !== undefined ? { voiceId: card.voiceId } : {}), archived: card.archived }
 }
 
@@ -223,22 +224,22 @@ async function validateContent(blob: Blob, mime: string, bytes: Uint8Array<Array
     const genuine = mime === 'image/png' ? tag(0, 8) === '\x89PNG\r\n\x1a\n'
       : mime === 'image/jpeg' ? bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff
       : tag(0, 4) === 'RIFF' && tag(8, 12) === 'WEBP'
-    if (!genuine) throw new Error('图片格式与文件内容不符。')
+    if (!genuine) throw new Error(t('materials.store.imageFormatMismatch'))
     // Also reject truncated/undecodable uploads. Only the original Blob is stored.
     try { (await createImageBitmap(blob, { resizeWidth: 1, resizeHeight: 1 })).close() }
-    catch { throw new Error('素材图片无法解码。') }
+    catch { throw new Error(t('materials.store.imageDecodeFailed')) }
     return
   }
   // A media element sniffs the actual tracks, not the filename. Video dimensions
   // reject video containers renamed to .m4a/.webm without playing any media.
   const probe = document.createElement('video')
-  if (!probe.canPlayType(mime)) throw new Error(FORMATS)
+  if (!probe.canPlayType(mime)) throw new Error(formatsError())
   const url = URL.createObjectURL(blob)
   try {
     await new Promise<void>((resolve, reject) => {
       probe.preload = 'metadata'
-      probe.onloadedmetadata = () => !probe.videoWidth && !probe.videoHeight ? resolve() : reject(new Error('声音文件不能包含视频轨道。'))
-      probe.onerror = () => reject(new Error('素材声音无法播放。'))
+      probe.onloadedmetadata = () => !probe.videoWidth && !probe.videoHeight ? resolve() : reject(new Error(t('materials.store.audioHasVideo')))
+      probe.onerror = () => reject(new Error(t('materials.store.audioUnplayable')))
       probe.src = url
     })
   } finally {
@@ -250,7 +251,7 @@ function inspect(original: Blob): Promise<VerifiedBlob> {
   if (!(original instanceof Blob)) throw missingMedia()
   fileSize(original.size)
   const mime = mimeOf(original)
-  if (!IMAGE_TYPES.has(mime) && !AUDIO_TYPES.has(mime)) throw new Error(FORMATS)
+  if (!IMAGE_TYPES.has(mime) && !AUDIO_TYPES.has(mime)) throw new Error(formatsError())
   const hit = inspected.get(original)
   if (hit) return hit
   const facts = (async (): Promise<VerifiedBlob> => {
@@ -283,20 +284,20 @@ interface NameRow { project: string; name: string; owner: string }
 export async function listMaterialCards(scope: MaterialScope): Promise<MaterialCard[]> {
   return transaction(scope, [HEADS], 'readonly', async tx => {
     const rows: CardRow[] = await result(tx.objectStore(HEADS).index('project').getAll(scope.key))
-    return rows.map(row => row.card).filter(card => !card.archived).sort((a, b) => a.name.localeCompare(b.name))
+    return rows.map(row => row.card).filter(card => !card.archived).sort((a, b) => compareLocaleText(a.name, b.name))
   })
 }
 export async function getMaterialCard(scope: MaterialScope, id: string, version?: number): Promise<MaterialCard> {
-  if (!UUID.test(id) || (version !== undefined && (!Number.isSafeInteger(version) || version <= 0))) throw new Error('素材卡标识或版本无效。')
+  if (!UUID.test(id) || (version !== undefined && (!Number.isSafeInteger(version) || version <= 0))) throw new Error(t('materials.store.invalidCardIdOrVersion'))
   return transaction(scope, [HEADS, VERSIONS], 'readonly', async tx => {
     const head: CardRow | undefined = await result(tx.objectStore(HEADS).get([scope.key, id]))
-    if (!head) throw new Error('当前素材库中没有这张素材卡。')
+    if (!head) throw new Error(t('materials.store.cardNotFound'))
     // A stale suggestion must not select even a pinned version after archival.
     // Already-sent messages have their own receipt and bytes, not a live card.
-    if (head.card.archived) throw new Error('素材卡已归档，不能再选用。')
+    if (head.card.archived) throw new Error(t('materials.store.cardArchivedCannotUse'))
     if (version === undefined || version === head.card.version) return head.card
     const pinned: CardRow | undefined = await result(tx.objectStore(VERSIONS).get([scope.key, id, version]))
-    if (!pinned) throw new Error('素材卡版本不存在。')
+    if (!pinned) throw new Error(t('materials.store.cardVersionNotFound'))
     return pinned.card
   })
 }
@@ -334,7 +335,7 @@ export async function saveMaterialCard(scope: MaterialScope, card: MaterialCard,
       if (verified.sha256 !== member.sha256) throw missingMedia()
       newBlobs.set(member.id, verified.blob)
       if (member.origin) {
-        if (member.origin.sessionId !== scope.sessionId) throw new Error('只能在生成原图的会话中关联来源。')
+        if (member.origin.sessionId !== scope.sessionId) throw new Error(t('materials.store.originSessionMismatch'))
         checkScope(scope)
         // Main verifies the immutable publication's owner, size, MIME and SHA.
         // A matching local hash alone never grants access to an engine locator.
@@ -349,11 +350,11 @@ export async function saveMaterialCard(scope: MaterialScope, card: MaterialCard,
 
 export async function copyMaterialToShared(scope: MaterialScope, id: string, version: number, name: string, aliases: readonly string[]): Promise<MaterialCard> {
   checkScope(scope)
-  if (scope.library !== 'legacy') throw new Error('只能将旧素材库中的卡片复制到共享库。')
+  if (scope.library !== 'legacy') throw new Error(t('materials.store.copyFromLegacyOnly'))
   const shared = forMaterialLibrary(scope, 'shared')
   const selectedAliases = [...aliases]
   const original = await getMaterialCard(scope, id)
-  if (original.version !== version) throw new Error('旧素材版本已变化，请重新打开后再复制。')
+  if (original.version !== version) throw new Error(t('materials.store.legacyVersionChanged'))
   const draft = copyCard({ ...original, id: crypto.randomUUID(), version: 0, name, aliases: selectedAliases })
   const blobs = new Map<string, Blob>()
   for (const media of draft.voice ? [...draft.images, draft.voice] : draft.images) {
@@ -369,15 +370,15 @@ async function writeMaterialCard(scope: MaterialScope, draft: MaterialCard, newB
     const project = scope.key, heads = tx.objectStore(HEADS), names = tx.objectStore(NAMES), originals = tx.objectStore(MEDIA), bytes = tx.objectStore(BYTES)
     if (copiedFrom) {
       const original: CardRow | undefined = await result(heads.get([copiedFrom.key, copiedFrom.id]))
-      if (!original || original.card.archived || original.card.version !== copiedFrom.version) throw new Error('旧素材已归档或版本已变化，未复制到共享库。')
+      if (!original || original.card.archived || original.card.version !== copiedFrom.version) throw new Error(t('materials.store.legacyCopyConflict'))
     }
     const head: CardRow | undefined = await result(heads.get([project, draft.id]))
-    if ((head?.card.version ?? 0) !== draft.version) throw new Error('素材卡版本冲突，请重新加载后再编辑。')
-    if (head?.card.archived) throw new Error('素材卡已归档，不能再编辑。')
+    if ((head?.card.version ?? 0) !== draft.version) throw new Error(t('materials.store.cardVersionConflict'))
+    if (head?.card.archived) throw new Error(t('materials.store.cardArchivedCannotEdit'))
     const nextNames = new Set(namesOf(draft))
     for (const name of nextNames) {
       const claim: NameRow | undefined = await result(names.get([project, name]))
-      if (claim && claim.owner !== draft.id) throw new Error('当前素材库已有相同的素材名称或别名。')
+      if (claim && claim.owner !== draft.id) throw new Error(t('materials.store.nameAlreadyTaken'))
     }
     for (const member of members) {
       const stored: MediaRow | undefined = await result(originals.get([project, member.id]))

@@ -97,6 +97,9 @@ export async function cronRoutes(fastify:FastifyInstance){
     if(unread!==undefined && unread!=='true'&&unread!=='false')throw new CronValidationError('unreadOnly must be true or false')
     return success(await runs.listNotifications(tenant(request),{cursor:cursor(request.query.cursor),limit:limit(request.query.limit),unreadOnly:unread==='true'}))
   }))
+  fastify.post('/cron/notifications/read-all',async request=>protect(async()=>{
+    return success(await runs.readAllNotifications(tenant(request)))
+  }))
   fastify.post<{Params:{id:string}}>('/cron/notifications/:id/read',async request=>protect(async()=>{
     const notification=await runs.readNotification(tenant(request),request.params.id)
     return notification?success(notification):fail(40400,'Notification not found')

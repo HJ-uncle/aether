@@ -81,7 +81,7 @@ test.beforeAll(async () => {
   app = await electron.launch({ args: [process.env.AETHER_E2E_APP_ENTRY || join(root, 'out/main/index.js'), `--user-data-dir=${profile}`], cwd: root, env })
   page = await app.firstWindow(); page.on('pageerror', error => errors.push(error.message)); page.on('crash', () => errors.push('Renderer crashed'))
   await app.evaluate(({ BrowserWindow }) => { const win = BrowserWindow.getAllWindows()[0]; win.setContentSize(1320, 900); win.show(); win.focus() })
-  await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+  await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
 })
 test.beforeEach(async () => {
   fixture.reset()
@@ -92,7 +92,7 @@ test.beforeEach(async () => {
       createdAt: Date.now(), updatedAt: Date.now(), modelId: model, attachments: [], sources: [] })), activeTaskId: tasks[0].id, homeDraft: '', homeWorkspacePath: workspace }))
     localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 60 }))
   }, { key, tasks: resourceTasks, model: resourceModel, workspace: resourceWorkspace })
-  await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+  await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
   await expect(page.locator('.work-task-heading h1')).toHaveText(resourceTasks[0].title)
   await expect(page.locator('.work-view')).toContainText('RESOURCE_SETTINGS_READY')
 })

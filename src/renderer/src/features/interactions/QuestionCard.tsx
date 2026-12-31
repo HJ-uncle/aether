@@ -1,6 +1,9 @@
-import { useId, useLayoutEffect, useRef, useState, type JSX } from 'react'
+import { useId, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react'
 import type { PendingInteraction } from '@renderer/core/engine/pending'
+import { useT } from '@renderer/core/i18n'
 import { Icon } from '@renderer/ui/icons'
+import type { ChatFileContext } from '../conversation/shared/chat-link'
+import { QuestionPicture, questionOption, type QuestionOption } from './QuestionPicture'
 import { usePendingCardBodySpace } from './usePendingCardBodySpace'
 import './question-card.css'
 
@@ -17,6 +20,9 @@ interface Props {
   onSkip?: () => void
   allowIncomplete?: boolean
   docked?: boolean
+  hideFooter?: boolean
+  taskMode?: boolean
+  imageContext?: ChatFileContext
 }
 
 /** The request keeps its answers in WorkPending so navigating questions never submits or loses a draft. */
@@ -32,9 +38,20 @@ export function QuestionCard({
   onCancel,
   onSkip,
   allowIncomplete = false,
-  docked = false
+  docked = false,
+  hideFooter = false,
+  taskMode = false,
+  imageContext
 }: Props): JSX.Element {
+  const t = useT()
   const [active, setActive] = useState(0)
+  const [pendingAction, setPendingAction] = useState<'submit' | 'decline' | 'skip' | 'cancel' | null>(null)
+  const [wasSubmitting, setWasSubmitting] = useState(submitting)
+  if (wasSubmitting !== submitting) {
+    setWasSubmitting(submitting)
+    if (wasSubmitting && !submitting) setPendingAction(null)
+  }
+  const activeAction = submitting ? (pendingAction ?? 'submit') : null
   const body = useRef<HTMLDivElement>(null)
   const question = useRef<HTMLLegendElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
@@ -73,8 +90,13 @@ export function QuestionCard({
   }, [active])
   const id = useId()
   const group = pending.groups[active]
+  const options = useMemo<QuestionOption[]>(() => taskMode
+    ? group?.options.map(option => questionOption(option, imageContext?.sessionId)) ?? []
+    : group?.options ?? [], [taskMode, group, imageContext?.sessionId])
+  const hasPictures = options.some(option => option.picture)
+  const subtitleAt = taskMode ? group?.question.indexOf('\n') ?? -1 : -1
   const compactPills =
-    docked
+    docked && !hasPictures
     && Boolean(group?.options.length)
     && group.options.length <= 6
     && group.options.every((option) => option.label.length <= 24 && (option.description?.length ?? 0) <= 36)
@@ -88,27 +110,27 @@ export function QuestionCard({
     if (body.current) body.current.scrollTop = 0
   }
   return (
-    <div className={`work-question${docked ? ' work-question--docked' : ''}`}>
+    <div className={`work-question${docked ? ' work-question--docked' : ''}${taskMode ? ' work-question--task' : ''}`}>
       {!docked ? (
         <header className="work-question__header">
           <Icon name="chat-outline" size={16} />
-          <h3>需要你的意见</h3>
+          <h3>{t('interactions.question.header')}</h3>
         </header>
       ) : null}
       {pending.groups.length > 1 ? (
-        <div className="work-question__navigation" role="group" aria-label="问题导航">
+        <div className="work-question__navigation" role="group" aria-label={t('interactions.question.navAria')}>
           <div className="work-permission__segments">
             {pending.groups.map((item, index) => (
               <button
                 type="button"
                 key={index}
-                aria-label={item.tab || `问题 ${index + 1}`}
+                aria-label={item.tab || t('interactions.question.tabDefault', { index: index + 1 })}
                 aria-pressed={active === index}
                 aria-controls={`${id}-question`}
                 className={active === index ? 'is-selected' : ''}
                 onClick={() => selectQuestion(index)}
               >
-                {item.tab || `问题 ${index + 1}`}
+                {item.tab || t('interactions.question.tabDefault', { index: index + 1 })}
                 {answered[index] ? <Icon name="check" size={12} /> : null}
               </button>
             ))}
@@ -118,23 +140,33 @@ export function QuestionCard({
       {group ? (
         <fieldset id={`${id}-question`} disabled={blocked} className="work-question__fieldset">
           <legend ref={question} tabIndex={-1}>
-            {group.question}
+            {subtitleAt > 0 ? <>
+              {group.question.slice(0, subtitleAt).trimEnd()}
+              <span className="work-question__subtitle">{group.question.slice(subtitleAt + 1).trim()}</span>
+            </> : group.question}
           </legend>
-          {group.options.length && (!docked || group.multiSelect) ? (
+          {group.options.length && (!docked || group.multiSelect || hasPictures && subtitleAt < 1) ? (
             <p className="work-question__hint">
-              {docked
-                ? '可多选'
-                : `${group.multiSelect ? '可多选' : '请选择一项'}${group.allowInput ? ' · 可补充说明' : ''}`}
+              {docked && group.multiSelect
+                ? t('interactions.question.hintMulti')
+                : group.multiSelect
+                  ? group.allowInput
+                    ? t('interactions.question.hintMultiWithInput')
+                    : t('interactions.question.hintMulti')
+                  : group.allowInput
+                    ? t('interactions.question.hintSingleWithInput')
+                    : t('interactions.question.hintSingle')}
             </p>
           ) : null}
           <div className="work-question__body" ref={body}>
             {group.options.length ? (
-              <div className={`work-question__options${compactPills ? ' work-question__options--pills' : ''}`}>
-                {group.options.map((option) => (
+              <div className={`work-question__options${compactPills ? ' work-question__options--pills' : ''}${hasPictures ? ' work-question__options--pictures' : ''}`}>
+                {options.map((option) => (
                   <label
                     className={`work-question__option${values[active]?.includes(option.value) ? ' is-selected' : ''}`}
                     key={option.value}
                   >
+                    {option.picture ? <QuestionPicture picture={option.picture} context={imageContext} /> : null}
                     <input
                       type={group.multiSelect ? 'checkbox' : 'radio'}
                       name={`${pending.toolCallId}-${active}`}
@@ -142,7 +174,12 @@ export function QuestionCard({
                       onChange={(event) => onSelect(active, option.value, event.target.checked)}
                     />
                     <span className="work-question__option-copy">
-                      <strong>{option.label}</strong>
+                      <strong>
+                        {option.label}
+                        {option.picture && !group.multiSelect ? (
+                          <Icon name={values[active]?.includes(option.value) ? 'check' : 'chevron-right'} size={15} />
+                        ) : null}
+                      </strong>
                       {option.description ? <small>{option.description}</small> : null}
                     </span>
                   </label>
@@ -153,16 +190,22 @@ export function QuestionCard({
               <label className="work-question__input">
                 {!docked ? (
                   <span>
-                    {group.options.length ? '补充说明' : '你的回答'}
-                    {group.options.length ? <small>可选</small> : null}
+                    {group.options.length ? t('interactions.question.additionalNotes') : t('interactions.question.yourAnswer')}
+                    {group.options.length ? <small>{t('interactions.question.optional')}</small> : null}
                   </span>
                 ) : null}
                 <textarea
                   ref={input}
                   className="ui-input"
                   rows={docked ? 1 : 2}
-                  aria-label={`补充回答：${group.question}`}
-                  placeholder={docked ? (group.options.length ? '补充说明（可选）…' : '输入你的回答…') : '输入你的想法…'}
+                  aria-label={t('interactions.question.additionalAnswerAria', { question: group.question })}
+                  placeholder={
+                    docked
+                      ? group.options.length
+                        ? t('interactions.question.placeholderOptional')
+                        : t('interactions.question.placeholderAnswer')
+                      : t('interactions.question.placeholderThoughts')
+                  }
                   value={freeTextValue}
                   onChange={(event) => onText(active, event.target.value)}
                 />
@@ -171,63 +214,96 @@ export function QuestionCard({
           </div>
         </fieldset>
       ) : null}
+      {!hideFooter ? (
       <footer className="work-question__footer">
         <span className="work-question__progress">
           {pending.groups.length > 1
-            ? `已回答 ${count} / ${pending.groups.length}`
+            ? t('interactions.question.answeredProgress', { count, total: pending.groups.length })
             : group?.multiSelect && values[active]?.length
-              ? `已选 ${values[active].length} 项`
+              ? t('interactions.question.selectedCount', { count: values[active].length })
               : ''}
         </span>
         <div className="work-permission__decisions">
           {onCancel ? (
-            <button className="btn" type="button" disabled={submitting} onClick={onCancel}>
-              取消
+            <button
+              className="btn"
+              type="button"
+              data-pending-action={activeAction === 'cancel' ? 'true' : undefined}
+              disabled={submitting}
+              onClick={() => {
+                setPendingAction('cancel')
+                onCancel()
+              }}
+            >
+              {t('interactions.question.cancel')}
             </button>
           ) : null}
           {onDecline ? (
-            <button className="btn" type="button" disabled={blocked} onClick={onDecline}>
-              拒绝回答
+            <button
+              className="btn"
+              type="button"
+              data-pending-action={activeAction === 'decline' ? 'true' : undefined}
+              disabled={blocked}
+              onClick={() => {
+                setPendingAction('decline')
+                onDecline()
+              }}
+            >
+              {t('interactions.question.decline')}
             </button>
           ) : null}
           {onSkip ? (
-            <button className="btn" type="button" disabled={blocked} onClick={onSkip}>
-              跳过
+            <button
+              className="btn"
+              type="button"
+              data-pending-action={activeAction === 'skip' ? 'true' : undefined}
+              disabled={blocked}
+              onClick={() => {
+                setPendingAction('skip')
+                onSkip()
+              }}
+            >
+              {t('interactions.question.skip')}
             </button>
           ) : null}
           {active > 0 ? (
             <button
               className="btn"
               type="button"
+              disabled={submitting}
               onClick={() => {
                 focusNext.current = true
                 selectQuestion(active - 1)
               }}
             >
-              上一题
+              {t('interactions.question.previous')}
             </button>
           ) : null}
           {active < pending.groups.length - 1 ? (
             <button
               className="btn work-question__next"
               type="button"
+              disabled={submitting}
               onClick={() => {
                 focusNext.current = true
                 selectQuestion(active + 1)
               }}
             >
-              下一题
+              {t('interactions.question.next')}
             </button>
           ) : null}
           <button
             className="btn btn--primary"
             type="submit"
+            data-pending-action={activeAction === 'submit' ? 'true' : undefined}
             disabled={blocked || (!allowIncomplete && count !== pending.groups.length)}
+            onClick={() => setPendingAction('submit')}
           >
-            {submitting ? '正在提交…' : '提交回复'}
+            {activeAction === 'submit' ? t('interactions.question.submitting') : t('interactions.question.submit')}
           </button>
         </div>
       </footer>
+      ) : null}
     </div>
   )
 }

@@ -20,8 +20,10 @@ import { v4 as uuidv4 } from 'uuid'
 import { success, fail } from '../response.js'
 import { registerActiveChat, unregisterActiveChat } from './chat.js'
 import { z } from 'zod'
-import { getSessionMemorySettings, setSessionMemoryScope, type MemoryMode } from '../../../storage/memory/settings.js'
-import { buildMemoryRecallBlock, extractAndStoreMemories, reserveMemoryExtraction, maintainMemoryEmbeddings } from '../../../middleware/memory/index.js'
+import { getSessionMemorySettings, setSessionMemoryScope, MemoryPolicyUpgradeRequired, type MemoryMode } from '../../../storage/memory/settings.js'
+import { buildMemoryRecallBlock, extractAndStoreMemories, reserveMemoryExtraction, maintainMemoryEmbeddings, resolveRequestMemoryPolicy } from '../../../middleware/memory/index.js'
+import { isOwnedDesktopRequest } from '../middleware.js'
+import type { AuthContext } from '../../../auth/types.js'
 import { buildMemoryRequestContext, MEMORY_REFERENCE_GUIDANCE } from '../../../core/memory-request-context.js'
 import { createMemoryUsageObserver } from '../../../middleware/memory/usage.js'
 import { workspaceManager } from '../../../workspace/index.js'
@@ -113,12 +115,13 @@ export async function messagesRoutes(fastify: FastifyInstance) {
     if (message) {
       // ── a. 按 message_id 找到了 ──────────────────────────────────────
       const convId = (message as any).conversationId as string | undefined
+      const ownerSessionId = message.sessionId
       if (convId) {
         // 删整轮（含 user 行与 tool/assistant 行）；SQLite 后端删整轮后 user 行由 deleteMessage 兜底
-        await history.deleteByConversationId(convId, tenantId)
-        await history.deleteMessage(messageId, tenantId)
+        await history.deleteByConversationId(convId, tenantId, ownerSessionId)
+        await history.deleteMessage(messageId, tenantId, ownerSessionId)
       } else {
-        await history.deleteMessage(messageId, tenantId)
+        await history.deleteMessage(messageId, tenantId, ownerSessionId)
       }
       return reply.code(200).send(success({ success: true, messageId }))
     }
@@ -148,6 +151,8 @@ export async function messagesRoutes(fastify: FastifyInstance) {
     toolProfile: ReturnType<typeof getRequestToolProfile> = 'general',
     requestedMemoryScope?: MemoryMode,
     expectedWorkspace?: WorkspaceExpectation,
+    authContext?: AuthContext,
+    desktopOwned = false,
   ) {
     const reqLogger = createRequestLogger(requestId, tenantId, sessionId)
     // Legacy edit/regenerate requests must use the same selected workspace as
@@ -163,11 +168,25 @@ export async function messagesRoutes(fastify: FastifyInstance) {
     // The legacy edit/regenerate endpoint shares the same session as /chat.
     // Resolve its persisted policy so an explicit session scope is not lost.
     if (requestedMemoryScope !== undefined) {
-      await setSessionMemoryScope(tenantId, sessionId, requestedMemoryScope)
+      try {
+        await setSessionMemoryScope(tenantId, sessionId, requestedMemoryScope)
+      } catch (error) {
+        if (error instanceof MemoryPolicyUpgradeRequired) return reply.code(409).send(fail(40900, error.message))
+        throw error
+      }
     }
     const memorySettings = await getSessionMemorySettings(tenantId, sessionId, toolProfile)
-    const effectiveMemoryScope = memorySettings.effectiveScope
-    const effectiveMemoryScopes = memorySettings.effectiveScopes
+    const memoryPolicy = resolveRequestMemoryPolicy(memorySettings, { tenantId, sessionId, auth: authContext, desktopOwned })
+    const effectiveMemoryScopes = memoryPolicy.automaticScopes
+    const effectiveMemoryScope: MemoryMode = effectiveMemoryScopes.includes('session')
+      ? 'session'
+      : effectiveMemoryScopes.includes('global') ? 'global' : 'off'
+    const enableMemoryRecall = memoryPolicy.recallPolicy.length > 0
+    const enableAutoExtraction = effectiveMemoryScopes.length > 0
+    const verifyAutoWriteScope = async (scope: 'global' | 'session') => {
+      const latest = await getSessionMemorySettings(tenantId, sessionId, toolProfile)
+      return resolveRequestMemoryPolicy(latest, { tenantId, sessionId, auth: authContext, desktopOwned }).automaticScopes.includes(scope)
+    }
 
     // ── 租户专属默认身份注入 ────────────────────────────────────────────────────
     const tenantIdentity = await tenantConfigStore.get(tenantId, 'default_identity')
@@ -185,6 +204,7 @@ export async function messagesRoutes(fastify: FastifyInstance) {
       toolProfile,
       memoryScope: effectiveMemoryScope,
       memoryScopes: effectiveMemoryScopes,
+      memoryPolicy,
       securityContext: { tenantId, sessionId, toolProfile },
       workspaceRoot,
     })
@@ -195,6 +215,7 @@ export async function messagesRoutes(fastify: FastifyInstance) {
       tenantId,
       memoryScope: effectiveMemoryScope,
       memoryScopes: effectiveMemoryScopes,
+      memoryPolicy,
       workspacePaths: [workspaceRoot],
       projectRoot: workspaceRoot,
       cwd: workspaceRoot,
@@ -297,13 +318,13 @@ export async function messagesRoutes(fastify: FastifyInstance) {
     const officeHistory = newMessageContent === undefined || needsOfficeHistory(newMessageContent)
       ? await history.getHistory(ctx) : undefined
     let memoryQuery = newMessageContent
-    if (effectiveMemoryScopes.length > 0 && memoryQuery === undefined && officeHistory) {
+    if (enableMemoryRecall && memoryQuery === undefined && officeHistory) {
       const lastUser = [...officeHistory].reverse().find(message => message.role === 'user')
       const content = lastUser ? modelMessageContent(lastUser) : undefined
       memoryQuery = typeof content === 'string' ? content : Array.isArray(content)
         ? content.filter(part => part.type === 'text' && typeof part.text === 'string').map(part => part.text).join('\n') : undefined
     }
-    if (effectiveMemoryScopes.length > 0 && memoryQuery) {
+    if (enableMemoryRecall && memoryQuery) {
       memoryRecallBlock = await buildMemoryRecallBlock(tenantId, memoryQuery, {
         model: currentModelName,
         apiKey: modelApiKey,
@@ -311,13 +332,15 @@ export async function messagesRoutes(fastify: FastifyInstance) {
         provider: modelProvider,
         apiFormat: modelApiFormat,
         onRequestAttempt: memoryUsage.observe,
-      }, { sessionId, scopes: effectiveMemoryScopes })
+      }, memorySettings.mode === null
+        ? { sessionId, scopes: effectiveMemoryScopes }
+        : { sessionId, scopes: effectiveMemoryScopes, recallPolicy: memoryPolicy.recallPolicy })
     }
 
     const officeExecutionPrompt = buildOfficeExecutionPrompt(toolProfile, registry, externalSkills, {
       text: newMessageContent ?? '', attachments: metadata?.attachments, history: officeHistory,
     })
-    const pureSystemPromptForMessages = finalSystemPrompt + '\n\n' + MEMORY_REFERENCE_GUIDANCE + officeExecutionPrompt + `
+    const pureSystemPromptForMessages = finalSystemPrompt + '\n\n' + MEMORY_REFERENCE_GUIDANCE + `
 ---
 # 智能交互规则
 1. 当你需要澄清用户的意图、确认关键操作或提供选择时，请调用 \`ask_user\` 工具。调用该工具后，系统将自动暂停执行，并向用户展示交互式选择界面，等待用户回复后再继续。
@@ -364,7 +387,7 @@ export async function messagesRoutes(fastify: FastifyInstance) {
     reply.raw.on('aborted', onClientClose)
 
     async function* runAgent(): AsyncIterable<string> {
-      const memoryReservation = reserveMemoryExtraction({ tenantId, sessionId, memoryScopes: effectiveMemoryScopes })
+      const memoryReservation = enableAutoExtraction ? reserveMemoryExtraction({ tenantId, sessionId, memoryScopes: effectiveMemoryScopes }) : undefined
       let memoryExtractionScheduled = false
       // ★ 注册到全局 cancel 表，使 POST /chat/cancel 能中止此流（regenerate/edit 场景）
       registerActiveChat(tenantId, sessionId, abortController)
@@ -392,7 +415,7 @@ export async function messagesRoutes(fastify: FastifyInstance) {
         const llm = createAdapterFromResolved(ctx.resolvedModel)
         const strategy = new ReActStrategy(llm, {
           systemPrompt: fullSystemPrompt || undefined,
-          requestContext: [buildMemoryRequestContext(memoryRecallBlock), ragPrompt.trim()].filter(Boolean).join('\n\n') || undefined,
+          requestContext: [buildMemoryRequestContext(memoryRecallBlock), ragPrompt.trim(), officeExecutionPrompt.trim()].filter(Boolean).join('\n\n') || undefined,
           temperature: ctx.resolvedModel.capabilities.defaultTemperature,
           modelMaxOutputTokens: ctx.resolvedModel.capabilities.maxOutputTokens,
           includeStreamUsage: ctx.resolvedModel.capabilities.streamUsage,
@@ -413,19 +436,22 @@ export async function messagesRoutes(fastify: FastifyInstance) {
         if (memoryReservation) {
           memoryExtractionScheduled = true
           setImmediate(() => {
-            void ctx.history.getByConversationId(conversationId, tenantId).then((messages) => extractAndStoreMemories({
+            void ctx.history.getByConversationId(conversationId, tenantId, sessionId).then((messages) => extractAndStoreMemories({
               extractionTracker: memoryReservation,
               sourceTurnId: conversationId,
               messages: messages.map((m: any) => ({
                 role: m.role as string,
                 content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content),
+                conversationId: m.conversationId,
                 toolCall: m.toolCall, toolCallId: m.toolCallId, metadata: m.metadata,
               })),
               sessionId, tenantId, memoryScopes: effectiveMemoryScopes,
+              excludeManagementTurns: memorySettings.mode !== null,
+              verifyWriteScope: verifyAutoWriteScope,
               llm: { model: currentModelName, apiKey: modelApiKey, baseUrl: modelBaseUrl, provider: modelProvider, apiFormat: modelApiFormat,
                 signal: ctx.signal, onRequestAttempt: memoryUsage.observe },
               minImportance: 0.3,
-            })).then(() => maintainMemoryEmbeddings(tenantId, { sessionId, scopes: effectiveMemoryScopes }, ctx.signal))
+            })).then(() => maintainMemoryEmbeddings(tenantId, { sessionId, scopes: effectiveMemoryScopes }, ctx.signal, verifyAutoWriteScope))
               .catch((error) => reqLogger.warn({ err: error }, 'Legacy memory extraction failed silently'))
               .finally(() => memoryReservation.close())
           })
@@ -486,13 +512,16 @@ export async function messagesRoutes(fastify: FastifyInstance) {
       return reply.code(200).send(fail(40000, 'Only user messages can be edited'))
     }
 
-    // 获取 session_id
-    const db = (await import('../../../storage/sqlite/db.js')).getDb()
-    const dbResult = await db.execute({
-      sql: 'SELECT session_id FROM conversations WHERE message_id = ? AND tenant_id = ?',
-      args: [messageId, tenantId]
-    })
-    const sessionId = dbResult.rows[0]?.session_id as string
+    // 获取 session_id（优先复用 getMessageById 已定位的归属会话）
+    let sessionId = message.sessionId
+    if (!sessionId) {
+      const db = (await import('../../../storage/sqlite/db.js')).getDb()
+      const dbResult = await db.execute({
+        sql: 'SELECT session_id FROM conversations WHERE message_id = ? AND tenant_id = ?',
+        args: [messageId, tenantId]
+      })
+      sessionId = dbResult.rows[0]?.session_id as string
+    }
 
     if (!sessionId) {
       return reply.code(200).send(fail(50000, 'Session not found for message'))
@@ -506,7 +535,7 @@ export async function messagesRoutes(fastify: FastifyInstance) {
 
     // 更新消息内容，重置 tokens，更新 metadata（如果有）
     const estimatedTokens = estimateTokens(content)
-    await history.updateMessageContent(messageId, tenantId, content, estimatedTokens, metadata ?? message.metadata)
+    await history.updateMessageContent(messageId, tenantId, content, estimatedTokens, metadata ?? message.metadata, sessionId)
 
     // 硬删除该消息之后的所有消息
     schedulerFor(fastify.server).invalidate(tenantId, sessionId)
@@ -514,7 +543,7 @@ export async function messagesRoutes(fastify: FastifyInstance) {
 
     // Then run AI to generate a response for the updated history
     const requestId = uuidv4()
-    await runAIForSession(sessionId, tenantId, requestId, systemPrompt, reply, maxAskUserCount, content, thinkingMode, undefined, metadata ?? message.metadata, toolProfile, memoryScope, expectedWorkspace)
+    await runAIForSession(sessionId, tenantId, requestId, systemPrompt, reply, maxAskUserCount, content, thinkingMode, undefined, metadata ?? message.metadata, toolProfile, memoryScope, expectedWorkspace, (request as any).authContext, isOwnedDesktopRequest(request))
   })
 
   // 4. 重新生成最后一条 AI 回复
@@ -540,11 +569,14 @@ export async function messagesRoutes(fastify: FastifyInstance) {
     }
 
     const db = (await import('../../../storage/sqlite/db.js')).getDb()
-    const dbResult = await db.execute({
-      sql: 'SELECT session_id FROM conversations WHERE message_id = ? AND tenant_id = ?',
-      args: [messageId, tenantId]
-    })
-    const sessionId = dbResult.rows[0]?.session_id as string
+    let sessionId = message.sessionId
+    if (!sessionId) {
+      const dbResult = await db.execute({
+        sql: 'SELECT session_id FROM conversations WHERE message_id = ? AND tenant_id = ?',
+        args: [messageId, tenantId]
+      })
+      sessionId = dbResult.rows[0]?.session_id as string
+    }
 
     if (!sessionId) {
       return reply.code(200).send(fail(50000, 'Session not found for message'))
@@ -563,7 +595,7 @@ export async function messagesRoutes(fastify: FastifyInstance) {
         args: [tenantId, sessionId, message.conversationId]
       })
     } else {
-      await history.deleteMessage(messageId, tenantId)
+      await history.deleteMessage(messageId, tenantId, sessionId)
     }
     
     schedulerFor(fastify.server).invalidate(tenantId, sessionId)
@@ -571,7 +603,7 @@ export async function messagesRoutes(fastify: FastifyInstance) {
 
     const requestId = uuidv4()
     
-    await runAIForSession(sessionId, tenantId, requestId, systemPrompt, reply, maxAskUserCount, undefined, thinkingMode, undefined, metadata, toolProfile, memoryScope, expectedWorkspace)
+    await runAIForSession(sessionId, tenantId, requestId, systemPrompt, reply, maxAskUserCount, undefined, thinkingMode, undefined, metadata, toolProfile, memoryScope, expectedWorkspace, (request as any).authContext, isOwnedDesktopRequest(request))
     return reply
   })
 }

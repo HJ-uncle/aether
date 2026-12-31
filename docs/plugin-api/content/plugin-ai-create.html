@@ -1,0 +1,179 @@
+<div class="learn-card">
+  <p class="learn-card__title">本页你将学会</p>
+  <ul>
+    <li>从「AI 创建」入口快速发起插件需求草稿</li>
+    <li>用四要素把小工具需求一次描述清楚</li>
+    <li>读懂审批卡片和交付卡片上的按钮与状态</li>
+    <li>试用、继续改版、撤销生成或回滚到上一版本</li>
+  </ul>
+</div>
+<p>不会写代码也能做自己的 Aether 插件。你只需用自然语言说出想要的功能，AI 会自动生成、运行测试并在确认后交付到当前应用。</p>
+<div class="callout">
+  <p class="callout__title">开始前准备</p>
+  <p>确保已配置并启用一个可用的对话模型。想亲手写代码或调试本地目录？请直接阅读<a href="plugin-quickstart.html">开发你的第一个插件</a>。</p>
+</div>
+<h2 id="step-1-open">一、打开「AI 创建」入口</h2>
+<p>打开侧栏底部<strong>「更多 → 插件」</strong>，展开右上角<strong>「插件工作室」</strong>，点击<strong>「AI 创建」</strong>。</p>
+<ul>
+  <li><strong>自动跳回首页</strong>：应用会切换到首页新任务草稿，并自动附加「插件管理」工具包。</li>
+  <li><strong>预填提示词</strong>：输入框会自动填入「<code>请帮我创建一个自定义插件：</code>」，并聚焦光标等待你补充需求。</li>
+  <li><strong>不会自动发送</strong>：你有充足时间写清楚功能后再按发送。</li>
+</ul>
+<h2 id="step-2-describe">二、把需求说清楚</h2>
+<p>在预填的提示词后面，尽量补齐下面四个信息，AI 一次就更容易做出能用的版本：</p>
+<table>
+  <thead>
+    <tr>
+      <th>要素</th>
+      <th>要说什么</th>
+      <th>示例</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td class="nowrap">目标</td>
+      <td>这个插件帮我解决什么问题</td>
+      <td>统计粘贴文本的字数与阅读时长</td>
+    </tr>
+    <tr>
+      <td class="nowrap">输入</td>
+      <td>我会给它什么内容或参数</td>
+      <td>一段纯文本，或选择统计口径</td>
+    </tr>
+    <tr>
+      <td class="nowrap">输出</td>
+      <td>我希望看到什么结果</td>
+      <td>字符数、行数、词数与预计分钟数</td>
+    </tr>
+    <tr>
+      <td class="nowrap">界面</td>
+      <td>要不要一个独立操作页面</td>
+      <td>需要简洁页面（或只在对话里调用）</td>
+    </tr>
+  </tbody>
+</table>
+<p>可以直接参考下面两句来改写：</p>
+<pre><code class="language-text">请帮我创建一个自定义插件：
+做一个「文本统计助手」，提供简洁的操作页面。
+输入一段文本后，统计字符数、词数、行数和预计阅读时长，并支持复制结果。
+不需要联网，也不需要读取本地文件。</code></pre>
+<pre><code class="language-text">请帮我创建一个自定义插件：
+做一个「会议纪要整理」工具，只在对话里调用即可，不需要单独页面。
+输入零散记录，按「结论、待办、风险」整理成 Markdown 表格。</code></pre>
+<h2 id="step-3-approve">三、核对审批卡片再确认</h2>
+<p>AI 准备好插件方案后，会在对话里弹出审批卡片。新建时标题为<strong>「生成并交付插件」</strong>，改版时为<strong>「升级并交付插件」</strong>。</p>
+<p>点确认前，先扫一眼<strong>「插件交付信息」</strong>里的几项关键信息：</p>
+<table>
+  <thead>
+    <tr>
+      <th>卡片项</th>
+      <th>确认重点</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td class="nowrap">插件名称 / 版本号</td>
+      <td>核对名称、ID 和版本是否符合预期，避免误覆盖已有插件。</td>
+    </tr>
+    <tr>
+      <td class="nowrap">交付模式</td>
+      <td>确认是「验收通过后发布并启用」，还是「仅保存为草稿」。</td>
+    </tr>
+    <tr>
+      <td class="nowrap">包含工具 / 界面页面</td>
+      <td>看看生成了哪些功能入口，以及是否符合你要的页面或纯工具形态。</td>
+    </tr>
+    <tr>
+      <td class="nowrap">声明权限</td>
+      <td>重点核对是否申请了联网、文件写入、AI 或后台任务权限（详情见<a href="permissions.html">权限说明</a>）。</td>
+    </tr>
+    <tr>
+      <td class="nowrap">自动验收</td>
+      <td>显示将自动运行的测试用例数量；未全部通过时不会交付半成品。</td>
+    </tr>
+  </tbody>
+</table>
+<div class="callout callout--pitfall">
+  <p class="callout__title">安全提示：看清权限与来源</p>
+  <p>虽然宿主会在临时快照里先跑测试，但插件里的脚本仍属于本机可信代码。不需要的权限请让 AI 去掉后再确认交付。</p>
+</div>
+<h2 id="step-4-use">四、使用交付卡片、改版与回滚</h2>
+<p>默认情况下，验收通过后对话里会出现一张结果卡片，显示插件名、版本号（如 <code>v1.0.0 · r1</code>）和状态徽标（<strong>「已启用」「草稿/已停用」「已撤销」</strong>）。</p>
+<p>若包含测试用例，卡片还会展示<strong>「自动验收：通过数/总数 用例通过」</strong>，并提供以下操作：</p>
+<table>
+  <thead>
+    <tr>
+      <th>按钮</th>
+      <th>什么时候出现</th>
+      <th>点击后效果</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td class="nowrap"><strong>立即打开</strong></td>
+      <td>插件已启用，且包含主页面</td>
+      <td>直接打开插件操作页（纯工具插件不显示此按钮）。</td>
+    </tr>
+    <tr>
+      <td class="nowrap"><strong>停用</strong> / <strong>启用</strong></td>
+      <td>存在已发布版本</td>
+      <td>即时切换启停状态，并提示「已停用插件。」或「已启用插件。」。</td>
+    </tr>
+    <tr>
+      <td class="nowrap"><strong>撤销生成</strong></td>
+      <td>本次为新建插件且未撤销</td>
+      <td>二次确认点<strong>「撤销移除」</strong>后删除该插件，不影响工作区已有文件。</td>
+    </tr>
+    <tr>
+      <td class="nowrap"><strong>回滚版本</strong></td>
+      <td>本次为升级且存在旧发布版</td>
+      <td>二次确认点<strong>「确认回滚」</strong>后恢复至上一已发布版本。</td>
+    </tr>
+  </tbody>
+</table>
+<p>想让 AI 继续加功能时，直接在同一对话里补充要求即可。想在日常对话中调用插件工具，在输入框输入 <code>/</code>，从「工具包与插件」选中插件名称。若已开启「允许 AI 按需自动调用」，下一轮可直接发送需求，不必手动选择。</p>
+<div class="callout">
+  <p class="callout__title">没有看到结果卡片？</p>
+  <p>如果当前连接的服务关闭了一键交付，AI 会改为分步创建、测试和发布插件（需要多次确认）。完成后直接去左侧「插件」列表打开、启停或删除即可。</p>
+</div>
+<h2 id="next-steps">五、想自己动手改代码？</h2>
+<p>AI 生成的插件并不是黑盒。在左侧「插件」列表点击对应插件后，你可以随时点<strong>「编辑代码」</strong>查看和修改源码，或点<strong>「导出 ZIP」</strong>打包备份。</p>
+<div class="card-grid">
+  <a class="card" href="plugin-quickstart.html">
+    <span class="card__eyebrow">开发者路径</span>
+    <span class="card__title">开发你的第一个插件</span>
+    <span class="card__desc">学习 3 个最小文件结构、本地开发模式热重载与能力边界。</span>
+  </a>
+  <a class="card" href="permissions.html">
+    <span class="card__eyebrow">安全边界</span>
+    <span class="card__title">权限与授权说明</span>
+    <span class="card__desc">了解各项权限的作用、按需授权弹窗与安全模式限制。</span>
+  </a>
+</div>
+<h2 id="troubleshooting">六、常见问题</h2>
+<table>
+  <thead>
+    <tr>
+      <th>现象</th>
+      <th>原因</th>
+      <th>处理方式</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>卡片上没有「立即打开」</td>
+      <td>生成的是纯工具插件，或当前处于未启用状态。</td>
+      <td>纯工具插件可在对话中输入 <code>/</code>，从「工具包与插件」选择；已发布页面插件先点「启用」。</td>
+    </tr>
+    <tr>
+      <td>自动验收未通过</td>
+      <td>测试结果不符合预期，或代码运行报错。</td>
+      <td>本次不会交付半成品；把报错留在对话里让 AI 修复后重新提交。</td>
+    </tr>
+    <tr>
+      <td>需要彻底删掉插件</td>
+      <td>刚新建的可直接在交付卡片点「撤销生成」。</td>
+      <td>较早创建的插件可在左侧「插件」列表中删除或停用。</td>
+    </tr>
+  </tbody>
+</table>

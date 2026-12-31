@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type JSX, type MouseEvent as ReactMouseEvent, type WheelEvent as ReactWheelEvent } from 'react'
 import { createPortal } from 'react-dom'
+import { useT } from '@renderer/core/i18n'
 import { Icon } from '@renderer/ui/icons'
 import { useMotionPresence } from '@renderer/ui/MotionPresence'
 import { OverlayScope, useOverlay } from '@renderer/ui/overlay'
@@ -25,9 +26,10 @@ import { ErrorText } from '@renderer/ui/ErrorText'
 import './inline-code-preview.css'
 
 function HtmlPreviewError({ message }: { message: string }): JSX.Element {
+  const t = useT()
   return <div className="inline-preview__error" role="alert"
     style={{ maxHeight: '100%', minHeight: 0, minWidth: 0, overflow: 'auto', alignItems: 'safe center', overflowWrap: 'anywhere' }}>
-    <ErrorText message={message} fallback="HTML 预览加载失败。" />
+    <ErrorText message={message} fallback={t('conversation.s1.inlinePreview.htmlLoadFailed')} />
   </div>
 }
 
@@ -65,6 +67,7 @@ const InlineCodePreview = memo(function InlineCodePreview({
   streaming = false,
   readOnly = false,
 }: InlineCodePreviewProps): JSX.Element {
+  const t = useT()
   const [showSource, setShowSource] = useState(false)
   // 源码编辑先留在草稿里，切回预览时才提交；未修改时不重新加载预览。
   const [draft, setDraft] = useState<string | null>(null)
@@ -226,12 +229,12 @@ const InlineCodePreview = memo(function InlineCodePreview({
   const handleCopy = useCallback((): void => {
     void writeClipboardText(sourceCode).then(() => {
       setCopied(true)
-      toast.success('已复制源码')
+      toast.success(t('conversation.s1.inlinePreview.sourceCopied'))
       window.setTimeout(() => setCopied(false), 1500)
     }, () => {
-      toast.error('复制失败，请重试')
+      toast.error(t('conversation.s1.inlinePreview.copyFailed'))
     })
-  }, [sourceCode])
+  }, [sourceCode, t])
 
   const handleDownload = useCallback((): void => {
     downloadTextFile(sourceCode, kind)
@@ -284,7 +287,7 @@ const InlineCodePreview = memo(function InlineCodePreview({
     setShowSource(false)
   }, [baseCode, draft])
 
-  const title = kind === 'svg' ? 'SVG 预览' : kind === 'mermaid' ? 'Mermaid 图表' : 'HTML 预览'
+  const title = kind === 'svg' ? t('conversation.s1.inlinePreview.titleSvg') : kind === 'mermaid' ? t('conversation.s1.inlinePreview.titleMermaid') : t('conversation.s1.inlinePreview.titleHtml')
   const renderedSvg = kind === 'svg' ? sanitizedSvg : syncMermaidSvg
   const modalRef = useRef<HTMLDivElement>(null)
   const modalMotion = useMotionPresence(fullscreen)
@@ -302,9 +305,9 @@ const InlineCodePreview = memo(function InlineCodePreview({
     <div ref={cardRef} className="inline-preview" data-inline-preview={kind}>
       <div className="inline-preview__header">
         <span className="inline-preview__format">{kind.toUpperCase()}</span>
-        <div className="inline-preview__modes" role="group" aria-label={`${kind.toUpperCase()} 视图`}>
-          <button type="button" aria-label="切换到预览" aria-pressed={!showSource} onClick={handleShowPreview}>预览</button>
-          <button type="button" aria-label="查看源码" aria-pressed={showSource} onClick={() => setShowSource(true)}>源码</button>
+        <div className="inline-preview__modes" role="group" aria-label={t('conversation.s1.inlinePreview.viewGroupAria', { format: kind.toUpperCase() })}>
+          <button type="button" aria-label={t('conversation.s1.inlinePreview.switchToPreview')} aria-pressed={!showSource} onClick={handleShowPreview}>{t('conversation.s1.inlinePreview.previewTab')}</button>
+          <button type="button" aria-label={t('conversation.s1.inlinePreview.viewSource')} aria-pressed={showSource} onClick={() => setShowSource(true)}>{t('conversation.s1.inlinePreview.sourceTab')}</button>
         </div>
         <div className="inline-preview__actions">
           {!readOnly ? (
@@ -312,8 +315,8 @@ const InlineCodePreview = memo(function InlineCodePreview({
               type="button"
               className="inline-preview__btn"
               onClick={handleCopy}
-              title="复制源码"
-              aria-label="复制源码"
+              title={t('conversation.s1.inlinePreview.copySource')}
+              aria-label={t('conversation.s1.inlinePreview.copySource')}
             >
               <Icon name={copied ? 'check' : 'copy'} size={14} />
             </button>
@@ -322,8 +325,8 @@ const InlineCodePreview = memo(function InlineCodePreview({
             type="button"
             className="inline-preview__btn"
             onClick={handleDownload}
-            title={`下载 ${kind.toUpperCase()}`}
-            aria-label={`下载 ${kind.toUpperCase()}`}
+            title={t('conversation.s1.inlinePreview.downloadFormat', { format: kind.toUpperCase() })}
+            aria-label={t('conversation.s1.inlinePreview.downloadFormat', { format: kind.toUpperCase() })}
           >
             <Icon name="download" size={14} />
           </button>
@@ -331,8 +334,8 @@ const InlineCodePreview = memo(function InlineCodePreview({
             type="button"
             className="inline-preview__btn"
             onClick={openFullscreen}
-            title="全屏查看"
-            aria-label="全屏查看"
+            title={t('conversation.s1.inlinePreview.fullscreen')}
+            aria-label={t('conversation.s1.inlinePreview.fullscreen')}
           >
             <Icon name="fit-screen" size={14} />
           </button>
@@ -343,7 +346,7 @@ const InlineCodePreview = memo(function InlineCodePreview({
         {showSource ? (
           <textarea
             className="inline-preview__source inline-preview__source-input"
-            aria-label={`编辑 ${kind.toUpperCase()} 源码`}
+            aria-label={t('conversation.s1.inlinePreview.editSourceAria', { format: kind.toUpperCase() })}
             value={sourceCode}
             readOnly={readOnly}
             spellCheck={false}
@@ -354,39 +357,39 @@ const InlineCodePreview = memo(function InlineCodePreview({
           sanitizedSvg ? (
             <div
               className="inline-preview__svg"
-              title="双击全屏查看"
+              title={t('conversation.s1.inlinePreview.doubleClickFullscreen')}
               style={declaredSvgHeight ? ({ '--inline-svg-max-height': `${declaredSvgHeight}px` } as CSSProperties) : undefined}
               onDoubleClick={openFullscreen}
               dangerouslySetInnerHTML={{ __html: sanitizedSvg }}
             />
           ) : (
             <div className="inline-preview__skeleton">
-              {streaming ? 'SVG 生成中…' : 'SVG 内容无法预览'}
+              {streaming ? t('conversation.s1.inlinePreview.svgGenerating') : t('conversation.s1.inlinePreview.svgUnavailable')}
             </div>
           )
         ) : kind === 'mermaid' ? (
           !mermaidReady ? (
-            <div className="inline-preview__skeleton">Mermaid 图表生成中…</div>
+            <div className="inline-preview__skeleton">{t('conversation.s1.inlinePreview.mermaidGenerating')}</div>
           ) : !needMermaidRender && !renderedSvg ? (
             <div className="inline-preview__frame-placeholder" data-inline-preview-hibernated="true">
-              滚动到此处后加载图表
+              {t('conversation.s1.inlinePreview.scrollToLoadChart')}
             </div>
           ) : renderedSvg ? (
             <div
               className="inline-preview__svg"
-              title="双击全屏查看"
+              title={t('conversation.s1.inlinePreview.doubleClickFullscreen')}
               onDoubleClick={openFullscreen}
               dangerouslySetInnerHTML={{ __html: renderedSvg }}
             />
           ) : syncMermaidError ? (
             <div className="inline-preview__error inline-preview__error--stack" role="alert">
-              <ErrorText message={syncMermaidError} fallback="Mermaid 图表渲染失败。" />
+              <ErrorText message={syncMermaidError} fallback={t('conversation.s1.inlinePreview.mermaidRenderFailed')} />
               <button type="button" className="inline-preview__btn" onClick={() => setShowSource(true)}>
-                查看源码
+                {t('conversation.s1.inlinePreview.viewSource')}
               </button>
             </div>
           ) : (
-            <div className="inline-preview__skeleton" aria-busy="true">图表渲染中…</div>
+            <div className="inline-preview__skeleton" aria-busy="true">{t('conversation.s1.inlinePreview.chartRendering')}</div>
           )
         ) : htmlReady ? (
           !mountInlineIframe ? (
@@ -395,7 +398,7 @@ const InlineCodePreview = memo(function InlineCodePreview({
               data-inline-preview-hibernated="true"
               style={effectiveIframeHeight ? { height: `${effectiveIframeHeight}px` } : undefined}
             >
-              滚动到此处后加载预览
+              {t('conversation.s1.inlinePreview.scrollToLoadPreview')}
             </div>
           ) : previewError ? (
             <HtmlPreviewError message={previewError} />
@@ -404,7 +407,7 @@ const InlineCodePreview = memo(function InlineCodePreview({
               <iframe
                 ref={inlineFrameRef}
                 className="inline-preview__frame"
-                title="HTML 内联预览"
+                title={t('conversation.s1.inlinePreview.htmlInlineTitle')}
                 sandbox="allow-scripts allow-forms"
                 referrerPolicy="no-referrer"
                 src={previewUrl}
@@ -421,7 +424,7 @@ const InlineCodePreview = memo(function InlineCodePreview({
             <iframe
               ref={inlineFrameRef}
               className="inline-preview__frame"
-              title="HTML 内联预览"
+              title={t('conversation.s1.inlinePreview.htmlInlineTitle')}
               sandbox="allow-scripts allow-forms"
               referrerPolicy="no-referrer"
               srcDoc={htmlSrcDoc}
@@ -429,7 +432,7 @@ const InlineCodePreview = memo(function InlineCodePreview({
             />
           )
         ) : (
-          <div className="inline-preview__skeleton">页面生成中…</div>
+          <div className="inline-preview__skeleton">{t('conversation.s1.inlinePreview.pageGenerating')}</div>
         )}
       </div>
 
@@ -458,11 +461,11 @@ const InlineCodePreview = memo(function InlineCodePreview({
                       type="button"
                       className="inline-preview__btn"
                       onClick={() => { setZoom(1); setOffset({ x: 0, y: 0 }) }}
-                      title="重置缩放"
-                      aria-label="重置缩放"
+                      title={t('conversation.s1.inlinePreview.resetZoom')}
+                      aria-label={t('conversation.s1.inlinePreview.resetZoom')}
                     >
                       <Icon name="fit-screen" size={14} />
-                      <span>重置</span>
+                      <span>{t('conversation.s1.inlinePreview.reset')}</span>
                     </button>
                   ) : null}
                   {!readOnly ? (
@@ -470,8 +473,8 @@ const InlineCodePreview = memo(function InlineCodePreview({
                       type="button"
                       className="inline-preview__btn"
                       onClick={handleCopy}
-                      title="复制源码"
-                      aria-label="复制源码"
+                      title={t('conversation.s1.inlinePreview.copySource')}
+                      aria-label={t('conversation.s1.inlinePreview.copySource')}
                     >
                       <Icon name={copied ? 'check' : 'copy'} size={14} />
                     </button>
@@ -480,8 +483,8 @@ const InlineCodePreview = memo(function InlineCodePreview({
                     type="button"
                     className="inline-preview__btn"
                     onClick={handleDownload}
-                    title={`下载 ${kind.toUpperCase()}`}
-                    aria-label={`下载 ${kind.toUpperCase()}`}
+                    title={t('conversation.s1.inlinePreview.downloadFormat', { format: kind.toUpperCase() })}
+                    aria-label={t('conversation.s1.inlinePreview.downloadFormat', { format: kind.toUpperCase() })}
                   >
                     <Icon name="download" size={14} />
                   </button>
@@ -489,8 +492,8 @@ const InlineCodePreview = memo(function InlineCodePreview({
                     type="button"
                     className="inline-preview__btn"
                     onClick={() => setFullscreen(false)}
-                    title="关闭全屏 (Esc)"
-                    aria-label="关闭全屏"
+                    title={t('conversation.s1.inlinePreview.closeFullscreenTitle')}
+                    aria-label={t('conversation.s1.inlinePreview.closeFullscreen')}
                   >
                     <Icon name="close" size={14} />
                   </button>
@@ -524,31 +527,31 @@ const InlineCodePreview = memo(function InlineCodePreview({
                     </div>
                   ) : syncMermaidError ? (
                     <div className="inline-preview__error" role="alert">
-                      <ErrorText message={syncMermaidError} fallback="Mermaid 图表渲染失败。" />
+                      <ErrorText message={syncMermaidError} fallback={t('conversation.s1.inlinePreview.mermaidRenderFailed')} />
                     </div>
                   ) : (
-                    <div className="inline-preview__skeleton" role="status">预览加载中…</div>
+                    <div className="inline-preview__skeleton" role="status">{t('conversation.s1.inlinePreview.loadingPreview')}</div>
                   )
                 ) : canUsePreviewProtocol ? (
                   previewUrl ? (
                     <iframe
                       ref={modalFrameRef}
                       className="inline-preview-modal__frame"
-                      title="HTML 全屏预览"
+                      title={t('conversation.s1.inlinePreview.htmlFullscreenTitle')}
                       sandbox="allow-scripts allow-forms"
                       referrerPolicy="no-referrer"
                       src={previewUrl}
                     />
                   ) : (
                     previewError ? <HtmlPreviewError message={previewError} /> : (
-                      <div className="inline-preview__skeleton" role="status">预览加载中…</div>
+                      <div className="inline-preview__skeleton" role="status">{t('conversation.s1.inlinePreview.loadingPreview')}</div>
                     )
                   )
                 ) : (
                   <iframe
                     ref={modalFrameRef}
                     className="inline-preview-modal__frame"
-                    title="HTML 全屏预览"
+                    title={t('conversation.s1.inlinePreview.htmlFullscreenTitle')}
                     sandbox="allow-scripts allow-forms"
                     referrerPolicy="no-referrer"
                     srcDoc={htmlSrcDoc}

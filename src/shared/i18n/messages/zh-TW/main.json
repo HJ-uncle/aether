@@ -1,0 +1,20 @@
+{
+  "tray.tooltipRunning": "Aether 背景執行中",
+  "tray.tooltipWithSummary": "Aether · {summary}",
+  "tray.listSeparator": "，",
+  "tray.activeAutomations": "{count} 個自動化執行中",
+  "tray.enabledAutomations": "{count} 個自動化排程",
+  "tray.waitingRuns": "{count} 個待確認",
+  "tray.pluginTasks": "{count} 個背景外掛任務",
+  "tray.cronSummaryBase": "自動化：{count} 個已啟用",
+  "tray.cronSummaryActive": " · {count} 個執行中",
+  "tray.cronSummaryWaiting": " · {count} 個待確認",
+  "tray.openAether": "開啟 Aether",
+  "tray.viewAutomationsUnread": "檢視自動化通知（未讀 {count}）",
+  "tray.viewAutomations": "檢視自動化通知",
+  "tray.refreshStatus": "重新整理狀態",
+  "tray.quitAether": "結束 Aether",
+  "tray.minimizedTitle": "Aether 已最小化至系統匣",
+  "tray.minimizedBody": "自動化排程將在背景繼續執行。如需完全結束，請在系統匣選單選擇「結束 Aether」。",
+  "settings.invalidLanguage": "無效的介面語言設定"
+}

@@ -155,3 +155,44 @@ it('bounds retained body bytes as well as count without evicting a protected rea
   expect(bounded.page.rootRuns?.map(item => item.userMessageId)).toEqual(['user-1'])
   expect(both.bodies.size).toBe(2)
 })
+
+it('accepts a synthetic orphan display turn and marks its placeholder user message as syntheticDisplayTurn', () => {
+  const checked = checkDisplayHistory({
+    schemaVersion: 1,
+    turns: [{
+      userMessageId: 'display-orphan:assistant-1',
+      conversationId: 'turn-1',
+      preview: 'Compacted turn final answer',
+      origin: 'system',
+      createdAt: 2
+    }],
+    messages: [
+      {
+        id: 'display-orphan:assistant-1',
+        role: 'user',
+        content: '（本轮用户提问已被上下文压缩归档）',
+        conversationId: 'turn-1',
+        createdAt: 2,
+        metadata: { syntheticDisplayTurn: true, turnId: 'turn-1' }
+      },
+      {
+        id: 'assistant-1',
+        role: 'assistant',
+        content: 'Compacted turn final answer',
+        conversationId: 'turn-1',
+        createdAt: 2
+      }
+    ],
+    loadedTurnIds: ['display-orphan:assistant-1'],
+    revision: 'rev-orphan',
+    mutationRevision: 'mut-orphan',
+    backend: 'jsonl',
+    completeness: 'sqlite_compacted'
+  }, undefined, 10)
+  const cached = cacheDisplayHistory('session', checked, null)
+  const messages = mergeDisplayHistory(cached, [], new Set())
+  expect(messages.map(m => ({ id: m.id, role: m.role, synthetic: m.syntheticDisplayTurn }))).toEqual([
+    { id: 'display-orphan:assistant-1', role: 'user', synthetic: true },
+    { id: 'assistant-1', role: 'assistant', synthetic: undefined }
+  ])
+})

@@ -3,6 +3,12 @@
   "name": "Aether 登录态同步",
   "version": "1.0.0",
   "description": "将 Chrome 的网站登录 Cookie 一键安全同步到 Aether 内置浏览器（无需关闭 Chrome，无需管理员权限）。",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAs6NmNlRUoR6ud8JpdoZk1QQTSgHODLw6FjCv+JNSVunDxGjcRVxUjyRk7ykjcd/QW0qbodEH8BoCkSuGJZY04sJc4ShpX1wbe+3flmWqYf4EFfvAKqXiw5960eScf32S5dRPEy1keQVg+FxdMy/1wNz7PF2HU/kaEDNmGwrvehbeRAHrvwPaMFMQgXUhgIbJoFm4iHmheWswKkoP+Vz+qYvOmgjY8FhGF++MZ86AdfZQJrvA765b9fY7aCSH6hyrAkYbDqwOftu0AL7HiKUqlNokYkR/4nsIP8AUHi/KFe2DTCZSbzBRFLeHCWntVBMdc0bVWXWjD7S9gwIv9uENkQIDAQAB",
   "permissions": [
     "cookies",
@@ -19,6 +25,11 @@
   },
   "action": {
     "default_title": "同步登录态到 Aether",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png"
+    },
     "default_popup": "popup.html"
   }
 }

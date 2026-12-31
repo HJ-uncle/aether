@@ -1,28 +1,28 @@
 import { useState, useSyncExternalStore, type JSX } from 'react'
-import { formatApplicationDiagnostics } from '@shared/application-diagnostics'
-import { toast } from '@renderer/core/toast'
+import { useT } from '@renderer/core/i18n'
+import { executeCommand } from '@renderer/core/platform/commands'
 import { Dialog } from '@renderer/ui/Dialog'
-import { closeHelpDialog, getHelpDialogState, subscribeHelpDialogs } from './help-store'
+import { AboutDialog } from './AboutDialog'
+import { closeHelpDialog, getHelpDialogState, openDiagnosticsDialog, subscribeHelpDialogs } from './help-store'
 import './help-dialog.css'
 
-function CopyButton({ content, label }: { content: string; label: string }): JSX.Element {
-  const [busy, setBusy] = useState(false)
-  return <button type="button" className="btn btn--primary" disabled={busy} onClick={() => {
-    setBusy(true)
-    void navigator.clipboard.writeText(content)
-      .then(() => toast.success('已复制到剪贴板'), error => toast.error(error instanceof Error ? error.message : '复制失败，请重试。'))
-      .finally(() => setBusy(false))
-  }}>{busy ? '复制中…' : label}</button>
-}
-
-/** ApplicationShell owns this host. Commands only publish state to this store. */
 export function HelpDialogs(): JSX.Element | null {
+  const t = useT()
+  const [busy, setBusy] = useState(false)
   const state = useSyncExternalStore(subscribeHelpDialogs, getHelpDialogState)
   if (!state) return null
-  const summary = state.diagnostics ? formatApplicationDiagnostics(state.diagnostics) : null
-  return <Dialog title="关于 Aether" width={560} className="modal--help" open onClose={closeHelpDialog}
-    footer={summary ? <CopyButton content={summary} label="复制诊断摘要" /> : undefined}>
-    <p className="help-about__intro">诊断摘要只包含应用版本和运行环境，不包含账号、路径、引擎地址或凭据。</p>
-    {summary ? <pre className="help-diagnostics">{summary}</pre> : <p className="help-about__status">{state.error ?? '正在读取版本信息…'}</p>}
+  if (state.kind === 'about') return <AboutDialog />
+  const copy = (): void => {
+    setBusy(true)
+    void executeCommand('aether.help.copyDiagnostics').finally(() => setBusy(false))
+  }
+  return <Dialog title={t('help.diagnostics.title')} width={560} className="modal--help" open onClose={closeHelpDialog}
+    footer={state.summary && <button type="button" className="btn btn--primary" disabled={busy} onClick={copy}>
+      {t(busy ? 'action.copying' : 'help.cmd.copyDiagnostics')}
+    </button>}>
+    <p className="help-diagnostics__intro">{t('help.diagnostics.intro')}</p>
+    {state.summary ? <pre className="help-diagnostics" tabIndex={0}>{state.summary}</pre>
+      : state.failed ? <div role="alert">{t('help.cmd.diagnosticsReadFailed')} <button type="button" className="btn" onClick={openDiagnosticsDialog}>{t('action.retry')}</button></div>
+        : <div role="status">{t('help.diagnostics.loading')}</div>}
   </Dialog>
 }

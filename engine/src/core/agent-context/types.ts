@@ -247,7 +247,14 @@ export interface ConversationHistory {
   writeForkedSession?(
     ctx: Pick<AgentContext, 'tenantId' | 'sessionId'>,
     messages: Array<Message & { conversationId?: string }>,
+    options?: { retainedIds?: string[]; clearedTools?: Map<string, Message> },
   ): Promise<void>
+  /** Restore archive-only rows before a legacy fork summary if its inherited range is intact. */
+  prependForkArchive?(
+    ctx: Pick<AgentContext, 'tenantId' | 'sessionId'>,
+    messages: Array<Message & { conversationId?: string }>,
+    expected: { anchorId: string; firstId: string; watermark: number },
+  ): Promise<boolean>
   /** Only current model-projection anchors qualify; archived or deleted dispatches do not. */
   getActiveToolCallAnchor?(ctx: Pick<AgentContext, 'tenantId' | 'sessionId'>,
     key: ConversationToolCallAnchor): Promise<ConversationToolCallAnchor | null>
@@ -257,25 +264,25 @@ export interface ConversationHistory {
    * getFullHistory(): archive data must never be fed back into the model
    * context automatically.
    */
-  getArchive?(ctx: Pick<AgentContext, 'tenantId' | 'sessionId'>, page?: { offset: number; limit: number }): Promise<ConversationArchive>
+  getArchive?(ctx: Pick<AgentContext, 'tenantId' | 'sessionId'>, page?: ConversationArchivePage): Promise<ConversationArchive>
   /** Complete user-turn navigation and selected display bodies, independent of model compaction. */
   getDisplayHistory?(ctx: Pick<AgentContext, 'tenantId' | 'sessionId'>, options?: ConversationDisplayOptions): Promise<ConversationDisplayHistory>
   /** Lock-free metadata-only display revision (matches getDisplayHistory().revision without scanning bodies). */
   getDisplayRevision?(ctx: Pick<AgentContext, 'tenantId' | 'sessionId'>): Promise<string | undefined>
   clear(ctx: Pick<AgentContext, 'tenantId' | 'sessionId'>, options?: { tombstone?: boolean }): Promise<void>
   summarize(ctx: AgentContext): Promise<void>
-  /** 物理删除某条消息（及其对应的数据库行） */
-  deleteMessage(messageId: string, tenantId: string): Promise<void>
-  /** 更新消息内容（用于编辑） */
-  updateMessageContent(messageId: string, tenantId: string, content: string | any[], tokens: number, metadata?: any): Promise<void>
+  /** 删除单条消息；指定会话时只在该会话中查找和删除，不回退到其他会话。 */
+  deleteMessage(messageId: string, tenantId: string, sessionId?: string): Promise<void>
+  /** 更新消息内容（用于编辑）；指定会话时只在该会话中查找和更新，不回退到其他会话。 */
+  updateMessageContent(messageId: string, tenantId: string, content: string | any[], tokens: number, metadata?: any, sessionId?: string): Promise<void>
   /** 删除某个 ID 之后的所有消息（用于回滚） */
   deleteMessagesAfterId(dbId: number, sessionId: string, tenantId: string): Promise<void>
   /** 删除一整轮（该 conversation_id 的所有行），返回删除条数 */
   deleteByConversationId(conversationId: string, tenantId: string, sessionId?: string): Promise<number>
   /** Exact message lookup, including archived evidence; a supplied sessionId confines reads to that tenant/session. */
-  getMessageById(messageId: string, tenantId: string, sessionId?: string): Promise<(Message & { conversationId?: string; dbId: number }) | null>
-  /** 按 conversationId 查询整轮消息 */
-  getByConversationId(conversationId: string, tenantId: string): Promise<(Message & { conversationId?: string })[]>
+  getMessageById(messageId: string, tenantId: string, sessionId?: string): Promise<(Message & { conversationId?: string; dbId: number; sessionId?: string }) | null>
+  /** 按 conversationId 查询整轮消息；指定会话时只查询该会话，不扫描其他会话。 */
+  getByConversationId(conversationId: string, tenantId: string, sessionId?: string): Promise<(Message & { conversationId?: string })[]>
   /** 会话列表（供历史面板展示） */
   listSessions(tenantId: string): Promise<Array<{ sessionId: string; lastMessage?: string; lastAt?: number; messageCount: number; title?: string; lastReply?: string }>>
   /** 会话 token 使用统计 */
@@ -405,12 +412,20 @@ export interface ConversationDisplayOptions {
 
 export type ConversationDisplayTurnOrigin = 'human' | 'peer' | 'system'
 
+export interface ConversationAutomationTrigger {
+  kind: 'scheduled' | 'manual'
+  jobId: string
+  runId: string
+  jobName?: string
+}
+
 export interface ConversationDisplayTurn {
   userMessageId: string
   conversationId?: string
   preview: string
   createdAt?: number
   origin?: ConversationDisplayTurnOrigin
+  automationTrigger?: ConversationAutomationTrigger
 }
 
 export interface ConversationDisplayHistory {
@@ -428,6 +443,14 @@ export interface ConversationDisplayHistory {
   pageTruncated?: boolean
   /** Root-run metadata for the materialized turns; older clients may omit it. */
   rootRuns?: RootRun[]
+}
+
+export interface ConversationArchivePage {
+  offset: number
+  limit: number
+  roles?: readonly MessageRole[]
+  /** Internal text projection only. Never use for display, export or model input. */
+  searchTextOnly?: boolean
 }
 
 export interface ConversationArchive {
@@ -463,6 +486,8 @@ export interface IToolRegistry {
   /** Request exposure may defer trusted builtin schemas; it never grants execution rights. */
   listForRequest?(history?: readonly Message[]): ReturnType<IToolRegistry['list']>
   loadForModel?(names: readonly string[]): string[]
+  /** Ordered names of deferred tools currently loaded in this registry instance. */
+  loadedModelToolNames?(): readonly string[]
   modelToolLoadingCandidates?(): readonly string[]
   /** Implementation identity checks stay server-side, never inferred from a tool name. */
   hasModelToolLoader?(): boolean
@@ -538,6 +563,7 @@ export interface AgentContext {
   /** Memory mode is selected by the root request; each context uses its own sessionId boundary. */
   memoryScope?: import('../../storage/memory/settings.js').MemoryMode
   memoryScopes?: readonly import('../../storage/memory/types.js').MemoryScope[]
+  memoryPolicy?: import('../../middleware/memory/policy.js').ResolvedMemoryPolicy
   requestBudget?: RequestBudget
   finalizationReserveTokens?: number
   runObserver?: Partial<RunObserver>
@@ -548,7 +574,16 @@ export interface AgentContext {
   emitMcpElicitation?: (event: import('../../tools/mcp/types.js').McpElicitationWireEvent) => void
   emitMcpEvent?: (event: import('../../tools/mcp/types.js').McpServerWireEvent) => void
   emitGuardianReview?: (event: import('../stream-pipeline/stream-projection.js').GuardianReviewEvent) => void
+  /** Best-effort absolute count of resolved items, including failures; not a receipt. */
+  emitFileBatchProgress?: (event: { toolCallId: string; processed: number; total: number }) => void
   emitImageResult?: (result: import('../final-result.js').FinalResult) => void | Promise<void>
+  emitImagePartialPreview?: (event: {
+    runId?: string
+    frameIndex: number
+    partialIndex: number
+    phase: 'in_progress' | 'generating' | 'partial_image'
+    dataUrl?: string
+  }) => void
   emitRootActivity?: (run: import('../../storage/root-runs/index.js').RootRun) => void | Promise<void>
   rootSessionId?: string
   parentSessionId?: string
@@ -624,6 +659,7 @@ export interface CreateAgentContextOptions {
   toolProfile?: ToolProfile
   memoryScope?: import('../../storage/memory/settings.js').MemoryMode
   memoryScopes?: readonly import('../../storage/memory/types.js').MemoryScope[]
+  memoryPolicy?: import('../../middleware/memory/policy.js').ResolvedMemoryPolicy
   requestBudget?: RequestBudget
   finalizationReserveTokens?: number
   runObserver?: Partial<RunObserver>
@@ -634,6 +670,7 @@ export interface CreateAgentContextOptions {
   emitMcpElicitation?: (event: import('../../tools/mcp/types.js').McpElicitationWireEvent) => void
   emitMcpEvent?: (event: import('../../tools/mcp/types.js').McpServerWireEvent) => void
   emitGuardianReview?: (event: import('../stream-pipeline/stream-projection.js').GuardianReviewEvent) => void
+  emitFileBatchProgress?: AgentContext['emitFileBatchProgress']
   emitRootActivity?: (run: import('../../storage/root-runs/index.js').RootRun) => void | Promise<void>
   rootSessionId?: string
   parentSessionId?: string

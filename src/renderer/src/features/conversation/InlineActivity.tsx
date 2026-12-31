@@ -1,9 +1,11 @@
 import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
+import { useT } from '@renderer/core/i18n'
 import type { EngineFileChange } from '@shared/ipc'
 import type { ToolActivity } from '@renderer/core/engine/useChat'
 import { isVisibleToolActivity } from '@renderer/core/engine/task-plan'
 import { Icon } from '@renderer/ui/icons'
 import { useMotionPresence } from '@renderer/ui/MotionPresence'
+import { MOTION_COLLAPSE_EXIT_MS } from '@renderer/ui/motion'
 import { useCollapseMemory } from './shared/useCollapseMemory'
 import type { ChatFileContext } from './shared/chat-link'
 import { sessionPageRange } from '../sessions/view-performance'
@@ -31,6 +33,7 @@ export function InlineActivity({ tools: receipts, fileContext, onOpenChange, rev
   active?: boolean
   readOnly?: boolean
 }): JSX.Element | null {
+  const t = useT()
   const tools = useMemo(() => receipts.filter(isVisibleToolActivity).map(tool => presentDirectoryListing(tool, fileContext)), [receipts, fileContext])
   const [manual, setManual] = useCollapseMemory(`work-process:${fileContext.sessionId}:${tools[0]?.id}`)
   const pageKey = contained ? `${getEngineSource()}:${fileContext.sessionId}:${tools[0]?.id}:${turnRunning ? 'live' : 'settled'}` : ''
@@ -73,7 +76,7 @@ export function InlineActivity({ tools: receipts, fileContext, onOpenChange, rev
   }, [revealTool, tools, setManual, pageSize, setSelectedPage])
   const open = expanded || Boolean(commandCard) || (manual ?? false)
   // The owning process animates expanded receipts as one stable block.
-  const presence = useMotionPresence(!expanded && open)
+  const presence = useMotionPresence(!expanded && open, { exitMs: MOTION_COLLAPSE_EXIT_MS })
   if (!summary) return null
   const { tool, state, label, target } = summary
   const fullTarget = sessionToolTarget(tool, undefined, true)
@@ -87,7 +90,7 @@ export function InlineActivity({ tools: receipts, fileContext, onOpenChange, rev
     onOpenChange={onOpenChange} turnRunning={turnRunning} active={active && open} readOnly={readOnly}
     recovered={recoveredIds.has(item.id)}
     revealRevision={revealTool?.toolId === item.id ? revealTool.revision : undefined} />
-  const body = <div id={detailId} className="process__body work-inline-activity__body" role="region" aria-label="活动详情">
+  const body = <div id={detailId} className="process__body work-inline-activity__body" role="region" aria-label={t('conversation.core.inlineActivity.detailsAria')}>
     {groups.map(group => commandCards.has(group[0].id) ? <div key={group[0].id}>{renderTool(group[0])}</div> : (
       <div className="work-inline-activity__item" key={group[0].id}>
         {group.length > 1 ? <SessionActivityGroup tools={group} fileContext={fileContext} revealTool={revealTool}>
@@ -96,21 +99,24 @@ export function InlineActivity({ tools: receipts, fileContext, onOpenChange, rev
       </div>
     ))}
     {range.pages > 1 ? (
-      <nav className="work-inline-activity__pages" aria-label="活动分页">
-        <button type="button" disabled={range.page === 0} onClick={() => setSelectedPage(range.page - 1)}>上一页</button>
+      <nav className="work-inline-activity__pages" aria-label={t('conversation.core.inlineActivity.paginationAria')}>
+        <button type="button" disabled={range.page === 0} onClick={() => setSelectedPage(range.page - 1)}>{t('conversation.core.inlineActivity.prevPage')}</button>
         <span>{range.start + 1}–{range.end} / {tools.length}</span>
-        <button type="button" disabled={range.page === range.pages - 1} onClick={() => setSelectedPage(range.page + 1)}>下一页</button>
-        {range.page !== range.pages - 1 ? <button type="button" onClick={() => setSelectedPage(range.pages - 1)}>最新活动</button> : null}
+        <button type="button" disabled={range.page === range.pages - 1} onClick={() => setSelectedPage(range.page + 1)}>{t('conversation.core.inlineActivity.nextPage')}</button>
+        {range.page !== range.pages - 1 ? <button type="button" onClick={() => setSelectedPage(range.pages - 1)}>{t('conversation.core.inlineActivity.latestActivity')}</button> : null}
       </nav>
     ) : null}
   </div>
+  const toggleAction = open ? t('conversation.core.inlineActivity.collapseDetails') : t('conversation.core.inlineActivity.expandDetails')
+  const fullSummaryText = fullTarget ? `${label} · ${fullTarget}` : label
+  const shortSummaryText = target ? `${label} · ${target}` : label
   return (
     <section ref={activity} className={`work-inline-activity${expanded ? ' work-inline-activity--expanded' : ''}`} data-tool-count={tools.length}>
       {!expanded && !commandCard ? <button
         type="button"
         className={`work-process work-process--${state}`}
-        title={`${label}${fullTarget ? ` · ${fullTarget}` : ''}，${open ? '收起' : '展开'}活动详情`}
-        aria-label={`${label}${target ? ` · ${target}` : ''}，${open ? '收起' : '展开'}活动详情`}
+        title={t('conversation.core.inlineActivity.toggleAria', { summary: fullSummaryText, action: toggleAction })}
+        aria-label={t('conversation.core.inlineActivity.toggleAria', { summary: shortSummaryText, action: toggleAction })}
         aria-expanded={open}
         aria-controls={detailId}
         onClick={() => {
@@ -134,6 +140,7 @@ function SessionActivityGroup({ tools, fileContext, revealTool, children }: {
   tools: ToolActivity[]; fileContext: ChatFileContext; children: ReactNode
   revealTool?: { toolId: string; revision: number } | null
 }): JSX.Element {
+  const t = useT()
   const first = tools[0], id = useId()
   const [memory, setOpen] = useCollapseMemory(`work-activity-group:${getEngineSource()}:${fileContext.sessionId}:${first.id}:settled`)
   const open = memory ?? false
@@ -145,15 +152,15 @@ function SessionActivityGroup({ tools, fileContext, revealTool, children }: {
   }, [revealTool, tools, setOpen])
   const label = toolDisplayName(first.name)
   const target = sessionToolTarget(first, fileContext.workspaceRoot)
-  const presence = useMotionPresence(open)
+  const presence = useMotionPresence(open, { exitMs: MOTION_COLLAPSE_EXIT_MS })
   return <div className="work-activity-group" data-operation-count={tools.length}>
     <button type="button" className="work-activity-group__toggle" aria-expanded={open} aria-controls={id}
-      aria-label={`${open ? '收起' : '展开'} ${label} · ${target} · ${tools.length} 次`}
+      aria-label={t(open ? 'conversation.core.inlineActivity.collapseGroupAria' : 'conversation.core.inlineActivity.expandGroupAria', { label, target, count: tools.length })}
       onClick={() => setOpen(!open)}>
       <ToolIcon name={first.name} size={14} />
       <span className="work-activity-group__label">{label}</span>
       <span className="work-activity-group__target" title={sessionToolTarget(first, undefined, true)}>{target}</span>
-      <span className="work-activity-group__count">{tools.length} 次</span>
+      <span className="work-activity-group__count">{t('conversation.core.inlineActivity.groupCount', { count: tools.length })}</span>
       <Icon name="chevron-right" size={12} className="work-activity-group__chevron" />
     </button>
     {presence.present ? <div className="ui-motion-collapse" {...presence.motionProps}><div className="ui-motion-collapse__content">

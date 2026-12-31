@@ -58,6 +58,14 @@ export function validateSupportedReasoningEfforts(value: unknown): string[] {
 export const CHAT_EXTRA_PARAMS_MAX_KEYS = 32
 export const CHAT_EXTRA_PARAMS_MAX_BYTES = 16 * 1024
 
+// Keep these in sync with the renderer's chat-only form. Provider routing belongs to the engine.
+const toolRouteKeys = new Set([
+  'tools', 'tool_choice', 'toolchoice', 'functions', 'function_call', 'functioncall',
+  'tool_config', 'toolconfig', 'function_calling_config', 'functioncallingconfig',
+  'function_declarations', 'functiondeclarations', 'parallel_tool_calls', 'paralleltoolcalls',
+  'allowed_tools', 'allowedtools',
+])
+
 export const CHAT_EXTRA_PARAMS_FORBIDDEN_KEYS = new Set([
   '__proto__',
   'constructor',
@@ -70,7 +78,7 @@ export const CHAT_EXTRA_PARAMS_FORBIDDEN_KEYS = new Set([
   'messages',
   'input',
   'stream',
-  'tools',
+  ...toolRouteKeys,
   'system',
   'instructions',
 ])
@@ -90,6 +98,38 @@ export const GATEWAY_CHAT_CAPABILITY_OVERRIDE_KEYS = new Set<keyof ModelCapabili
   'extraParams',
 ])
 
+function extraParamRoot(key: string): string {
+  return key.split(/[.\[]/, 1)[0].trim().toLowerCase()
+}
+
+/** Historical none is a restriction, not an unsupported option that can be dropped. */
+export function legacyToolChoice(extraParams?: Record<string, unknown>): 'none' | 'auto' | 'invalid' | undefined {
+  let choice: 'none' | 'auto' | 'invalid' | undefined
+  for (const [key, value] of Object.entries(extraParams ?? {})) {
+    const root = extraParamRoot(key)
+    if (!toolRouteKeys.has(root) || value === undefined) continue
+    const isChoice = /^(?:tool_?choice|function_?call)$/i.test(key.trim())
+    const object = value && typeof value === 'object' ? value as Record<string, unknown> : undefined
+    const mode = object ? object.type : value
+    if (isChoice && typeof mode === 'string') {
+      if (mode.trim().toLowerCase() === 'none') return 'none'
+      // Anthropic's { type: 'auto', disable_parallel_tool_use: true } is not the default.
+      const plain = !object || (Object.hasOwn(object, 'type') && Object.keys(object).length === 1)
+      if (plain && mode.trim().toLowerCase() === 'auto') { choice ??= 'auto'; continue }
+    }
+    choice = 'invalid'
+  }
+  return choice
+}
+
+export function chatToolsDisabled(extraParams?: Record<string, unknown>): boolean {
+  const legacy = legacyToolChoice(extraParams)
+  if (legacy === 'invalid') throw Object.assign(new Error(
+    '模型的附加请求参数（extraParams）包含工具路由字段。请移除 tool_choice、functions 等保留字段，改用模型的“工具调用”开关。',
+  ), { code: 'INVALID_TOOL_ROUTING', retryable: false })
+  return legacy === 'none'
+}
+
 export function validateChatExtraParams(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new Error('extraParams must be a JSON object or null')
@@ -103,7 +143,7 @@ export function validateChatExtraParams(value: unknown): Record<string, unknown>
     if (!key || key.length > 128 || /[\u0000-\u001f\u007f]/.test(key)) {
       throw new Error(`Invalid extraParams key: ${key}`)
     }
-    if (CHAT_EXTRA_PARAMS_FORBIDDEN_KEYS.has(key.toLowerCase())) {
+    if (CHAT_EXTRA_PARAMS_FORBIDDEN_KEYS.has(extraParamRoot(key))) {
       throw new Error(`extraParams cannot override reserved key: ${key}`)
     }
     if (item === undefined) continue
@@ -122,10 +162,14 @@ export function applyChatExtraParams(
   extraParams: Record<string, unknown> | undefined,
 ): void {
   if (!extraParams || typeof extraParams !== 'object' || Array.isArray(extraParams)) return
+  if (chatToolsDisabled(extraParams)) {
+    // Direct callers and pre-migration records can bypass capability resolution.
+    for (const key of Object.keys(target)) if (toolRouteKeys.has(extraParamRoot(key))) delete target[key]
+  }
   for (const [key, value] of Object.entries(extraParams)) {
     if (value === undefined) continue
     if (!key || key.length > 128 || /[\u0000-\u001f\u007f]/.test(key)) continue
-    if (CHAT_EXTRA_PARAMS_FORBIDDEN_KEYS.has(key.toLowerCase())) continue
+    if (CHAT_EXTRA_PARAMS_FORBIDDEN_KEYS.has(extraParamRoot(key))) continue
     target[key] = value
   }
 }

@@ -4,6 +4,7 @@
  * - 创建的新工作树自动经 allowRoot 注册工作区白名单（复用 assertSafeWorkspaceRoot 防根目录/系统目录逃逸）。
  * - 列表优先使用 `git worktree list --porcelain -z` 免疫中文/空格路径转义，兼容旧版 Git 退化模式。
  */
+import { tMain } from '../i18n'
 import fs from 'node:fs'
 import path from 'node:path'
 import type {
@@ -147,7 +148,7 @@ export function deriveDefaultWorktreePath(repoRoot: string, hint: string): strin
 /** 校验工作树创建目标路径：必须为绝对路径、非根目录/系统目录、非 .git 内部且非已存在非空目录 */
 export function validateWorktreeTargetPath(repoRoot: string, rawTarget: string): string {
   if (typeof rawTarget !== 'string' || !rawTarget.trim() || rawTarget.includes('\0') || !path.isAbsolute(rawTarget)) {
-    throw new Error('工作树目标路径无效，请提供绝对路径')
+    throw new Error(tMain('gitWt.invalidTarget'))
   }
   const resolved = path.resolve(rawTarget)
   assertSafeWorkspaceRoot(resolved)
@@ -155,16 +156,16 @@ export function validateWorktreeTargetPath(repoRoot: string, rawTarget: string):
   const gitMeta = path.join(path.resolve(repoRoot), '.git')
   const relToGit = path.relative(gitMeta, resolved)
   if (relToGit === '' || (!relToGit.startsWith('..') && !path.isAbsolute(relToGit))) {
-    throw new Error('不能在 .git 元数据目录内部创建工作树')
+    throw new Error(tMain('gitWt.insideGitDir'))
   }
 
   if (fs.existsSync(resolved)) {
     const stat = fs.lstatSync(resolved)
     if (!stat.isDirectory()) {
-      throw new Error('目标路径已存在且不是目录，无法创建工作树')
+      throw new Error(tMain('gitWt.targetNotDir'))
     }
     if (fs.readdirSync(resolved).length > 0) {
-      throw new Error('目标目录非空，请选择新的目录路径')
+      throw new Error(tMain('gitWt.targetNotEmpty'))
     }
   }
   return resolved
@@ -181,22 +182,22 @@ function toGitErrorText(error: unknown): string {
 function toFriendlyWorktreeError(error: unknown): string {
   const raw = toGitErrorText(error)
   if (/already checked out at|already used by worktree/i.test(raw)) {
-    return '该分支已被另一个工作树检出，请直接切换到对应工作树或新建一个分支。'
+    return tMain('gitWt.branchCheckedOut')
   }
   if (/already exists/i.test(raw) && /branch/i.test(raw)) {
-    return '同名分支已存在，请更换分支名或取消「新建分支」直接检出该分支。'
+    return tMain('gitWt.branchExists')
   }
   if (/contains modified or untracked files/i.test(raw)) {
-    return '该工作树包含未提交或未跟踪的文件，请先提交/清理，或确认强制移除。'
+    return tMain('gitWt.dirty')
   }
   if (/is locked/i.test(raw)) {
-    return '该工作树处于锁定状态，请先解锁后再移除。'
+    return tMain('gitWt.locked')
   }
   if (/is a main working tree/i.test(raw)) {
-    return '主工作树不能被移除。'
+    return tMain('gitWt.mainCannotRemove')
   }
   if (/not a valid object name|invalid reference/i.test(raw)) {
-    return '指定的分支或起点引用不存在，请检查分支名称。'
+    return tMain('gitWt.refNotFound')
   }
   return raw
 }
@@ -273,16 +274,16 @@ export async function addWorktree(
       const detach = Boolean(options.detach)
 
       if (createBranch && !branch) {
-        return { success: false, error: '创建新分支时必须提供分支名称' }
+        return { success: false, error: tMain('gitWt.branchRequired') }
       }
       if (createBranch && detach) {
-        return { success: false, error: '新建分支与分离头指针（detach）不能同时启用' }
+        return { success: false, error: tMain('gitWt.branchAndDetach') }
       }
       if (branch && branch.startsWith('-')) {
-        return { success: false, error: '分支名称不能以 "-" 开头' }
+        return { success: false, error: tMain('gitWt.branchDash') }
       }
       if (startPoint && startPoint.startsWith('-')) {
-        return { success: false, error: '起点引用不能以 "-" 开头' }
+        return { success: false, error: tMain('gitWt.startDash') }
       }
 
       const worktreesBefore = await listWorktreesRaw(topLevel, topLevel)
@@ -336,23 +337,23 @@ export async function removeWorktree(
     const root = assertAllowed(cwd)
     try {
       if (typeof worktreePath !== 'string' || !worktreePath.trim() || worktreePath.includes('\0')) {
-        return { success: false, error: '工作树路径无效' }
+        return { success: false, error: tMain('gitWt.invalidPath') }
       }
       const topLevel = await resolveToplevel(root)
       const list = await listWorktreesRaw(topLevel, topLevel)
       const normalizedTarget = normalizePathForCompare(worktreePath)
       const entry = list.find((wt) => normalizePathForCompare(wt.path) === normalizedTarget)
       if (!entry) {
-        return { success: false, error: '未找到对应的工作树记录' }
+        return { success: false, error: tMain('gitWt.notFound') }
       }
       if (entry.isMain) {
-        return { success: false, error: '主工作树不能被移除。' }
+        return { success: false, error: tMain('gitWt.mainCannotRemove') }
       }
       if (entry.isCurrent) {
-        return { success: false, error: '不能移除当前正在使用的工作树，请先切换到主仓或其他工作树。' }
+        return { success: false, error: tMain('gitWt.cannotRemoveCurrent') }
       }
       if (entry.locked) {
-        return { success: false, error: '该工作树处于锁定状态，请先解锁后再移除。' }
+        return { success: false, error: tMain('gitWt.locked') }
       }
 
       const args = ['worktree', 'remove']
@@ -376,14 +377,14 @@ export async function lockWorktree(
     const root = assertAllowed(cwd)
     try {
       if (typeof worktreePath !== 'string' || !worktreePath.trim() || worktreePath.includes('\0')) {
-        return { success: false, error: '工作树路径无效' }
+        return { success: false, error: tMain('gitWt.invalidPath') }
       }
       const topLevel = await resolveToplevel(root)
       const list = await listWorktreesRaw(topLevel, topLevel)
       const normalizedTarget = normalizePathForCompare(worktreePath)
       const entry = list.find((wt) => normalizePathForCompare(wt.path) === normalizedTarget)
-      if (!entry) return { success: false, error: '未找到对应的工作树记录' }
-      if (entry.isMain) return { success: false, error: '主工作树不支持锁定操作' }
+      if (!entry) return { success: false, error: tMain('gitWt.notFound') }
+      if (entry.isMain) return { success: false, error: tMain('gitWt.mainNoLock') }
 
       const args = ['worktree', 'lock']
       const cleanReason = reason?.trim()
@@ -403,14 +404,14 @@ export async function unlockWorktree(cwd: string, worktreePath: string): Promise
     const root = assertAllowed(cwd)
     try {
       if (typeof worktreePath !== 'string' || !worktreePath.trim() || worktreePath.includes('\0')) {
-        return { success: false, error: '工作树路径无效' }
+        return { success: false, error: tMain('gitWt.invalidPath') }
       }
       const topLevel = await resolveToplevel(root)
       const list = await listWorktreesRaw(topLevel, topLevel)
       const normalizedTarget = normalizePathForCompare(worktreePath)
       const entry = list.find((wt) => normalizePathForCompare(wt.path) === normalizedTarget)
-      if (!entry) return { success: false, error: '未找到对应的工作树记录' }
-      if (entry.isMain) return { success: false, error: '主工作树不支持解锁操作' }
+      if (!entry) return { success: false, error: tMain('gitWt.notFound') }
+      if (entry.isMain) return { success: false, error: tMain('gitWt.mainNoUnlock') }
 
       await runWorktreeGit(topLevel, ['worktree', 'unlock', '--', entry.path])
       return { success: true }

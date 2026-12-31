@@ -3,8 +3,9 @@ import fs from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { parseCliArgs } from '../../cli/args.js'
+import { hasLocalSessionInCatalog } from '../catalog.js'
 import { MeshDispatchManager } from '../dispatch.js'
 import { ExecutionLeaseManager } from '../lease.js'
 import { MeshService } from '../mesh-service.js'
@@ -471,5 +472,33 @@ describe('Phase 3B & 3C: Execution Lease, Scheduling, Remote Approval, E2EE Rela
     expect(parseCliArgs(['peer', 'relay', 'wss://relay.example.com/mesh-relay'])).toMatchObject({
       command: 'peer-relay', peerRelayAction: 'connect', peerRelayUrl: 'wss://relay.example.com/mesh-relay',
     })
+  })
+
+  it('hasLocalSessionInCatalog checks only the target session without scanning unrelated JSONL archives', async () => {
+    const dataRoot = makeTempDir('mesh-catalog-point-')
+    const tenantId = 'mesh-point-tenant'
+    const sessionsDir = path.join(dataRoot, 'sessions', tenantId)
+    fs.mkdirSync(sessionsDir, { recursive: true })
+    fs.writeFileSync(path.join(sessionsDir, 'target-session.jsonl'), JSON.stringify({ id: 'u1', type: 'user', dbSeq: 1, timestamp: new Date().toISOString(), payload: { content: 'hello' } }) + '\n')
+    fs.writeFileSync(path.join(sessionsDir, 'empty-session.jsonl'), '')
+    fs.writeFileSync(path.join(sessionsDir, 'subagent-child-1.jsonl'), JSON.stringify({ id: 'u2', type: 'user', dbSeq: 1, timestamp: new Date().toISOString(), payload: { content: 'child' } }) + '\n')
+    for (let index = 0; index < 5; index++) {
+      fs.writeFileSync(path.join(sessionsDir, `unrelated-${index}.jsonl`), JSON.stringify({ id: `x-${index}`, type: 'user', dbSeq: 1, timestamp: new Date().toISOString(), payload: { content: 'other' } }) + '\n')
+    }
+    vi.stubEnv('AETHER_HISTORY_DATA_DIR', path.join(dataRoot, 'agent.db'))
+    try {
+      const readdirSpy = vi.spyOn(fs.promises, 'readdir')
+      const streamSpy = vi.spyOn(fs, 'createReadStream')
+      expect(await hasLocalSessionInCatalog('target-session', tenantId)).toBe(true)
+      expect(await hasLocalSessionInCatalog('missing-session', tenantId)).toBe(false)
+      expect(await hasLocalSessionInCatalog('empty-session', tenantId)).toBe(false)
+      expect(await hasLocalSessionInCatalog('subagent-child-1', tenantId)).toBe(false)
+      expect(readdirSpy.mock.calls.map(([dir]) => path.resolve(String(dir)))).not.toContain(path.resolve(sessionsDir))
+      const opened = streamSpy.mock.calls.map(([file]) => path.resolve(String(file)))
+      expect(opened.some(file => path.basename(file).startsWith('unrelated-'))).toBe(false)
+    } finally {
+      vi.restoreAllMocks()
+      vi.unstubAllEnvs()
+    }
   })
 })

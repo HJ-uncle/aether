@@ -8,6 +8,7 @@ import {
 } from '@renderer/core/engine/media'
 import { getEngineSource, subscribeEngineSource } from '@renderer/core/engine/source'
 import { toast } from '@renderer/core/toast'
+import { useT } from '@renderer/core/i18n'
 import { Icon } from '@renderer/ui/icons'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { AudioPlayer } from '@renderer/ui/AudioPlayer'
@@ -53,6 +54,7 @@ export function MediaAssetPlayer(props: MediaAssetPlayerProps): JSX.Element {
 }
 
 function MediaAssetPlayerView({ sessionId, asset, compact = false, className, active = true, source, positions, onVideoFrame, presentation, onCloseMediaPreview }: MediaAssetPlayerProps & { source: ReturnType<typeof getEngineSource> }): JSX.Element {
+  const t = useT()
   const cardRef = useRef<HTMLDivElement>(null)
   const mediaRef = useRef<HTMLMediaElement | null>(null)
   const localPositions = useRef(new Map<string, number>())
@@ -141,7 +143,7 @@ function MediaAssetPlayerView({ sessionId, asset, compact = false, className, ac
         if (current && source === getEngineSource()) setStreamUrl(url)
       })
       .catch(reason => {
-        if (current && source === getEngineSource()) setError(reason instanceof Error ? reason.message : '无法加载媒体流')
+        if (current && source === getEngineSource()) setError(reason instanceof Error ? reason.message : t('artifacts.media.streamLoadError'))
       })
     return () => { current = false }
   }, [asset.assetId, attempt, phase, sessionId, shouldAuthorize, source, streamUrl])
@@ -158,7 +160,7 @@ function MediaAssetPlayerView({ sessionId, asset, compact = false, className, ac
     const decodedRatio = videoAspectRatio(video.videoWidth, video.videoHeight)
     const ratio = viewer ? decodedRatio : videoRatio ?? decodedRatio
     if (ratio === undefined) {
-      setError('无法读取视频画面尺寸，请重试。')
+      setError(t('artifacts.result.videoDimensionsError'))
       return
     }
     setResolvedVideoRatio(ratio)
@@ -184,10 +186,10 @@ function MediaAssetPlayerView({ sessionId, asset, compact = false, className, ac
     try {
       const res = await saveMediaAssetToFile(sessionId, asset)
       if (res.saved) {
-        toast.info(`已保存：${asset.name}（${formatSize(res.bytes ?? asset.sizeBytes)}）`)
+        toast.info(t('artifacts.media.savedToast', { name: asset.name, size: formatSize(res.bytes ?? asset.sizeBytes) }))
       }
     } catch (err) {
-      toast.warning(err instanceof Error ? err.message : '另存失败，请重试')
+      toast.warning(err instanceof Error ? err.message : t('artifacts.media.saveFailed'))
     } finally {
       if (savingTimerRef.current) { clearTimeout(savingTimerRef.current); savingTimerRef.current = null }
       savingRef.current = false
@@ -209,20 +211,20 @@ function MediaAssetPlayerView({ sessionId, asset, compact = false, className, ac
     disabled={saving || (sharedAudio && !active)}
     onClick={() => void handleSave()}
     data-testid={`save-media-asset-${asset.assetId}`}
-    aria-label={`另存 ${asset.name}`}
+    aria-label={t('artifacts.result.saveAsNamedAria', { name: asset.name })}
   >
     {saving ? <Spinner size={12} /> : <Icon name="download" size={13} />}
-    <span>另存原件</span>
+    <span>{t('artifacts.result.saveOriginal')}</span>
   </button>
   const status = error ? (
-    <div className="media-asset-player__status" role="alert"><ErrorText message={error} fallback="媒体暂时无法加载。" /><button type="button" className="btn btn--sm" onClick={retry}>重试</button></div>
+    <div className="media-asset-player__status" role="alert"><ErrorText message={error} fallback={t('artifacts.media.loadErrorFallback')} /><button type="button" className="btn btn--sm" onClick={retry}>{t('artifacts.common.retry')}</button></div>
   ) : !shouldMount ? (
     <div className="media-asset-player__status" role="status">
-      <span>{phase === 'retained' ? '媒体已暂停，返回视口可继续。' : '进入视口后加载预览。'}</span>
-      {phase !== 'retained' ? <button type="button" className="btn btn--sm" onClick={activate}>加载预览</button> : null}
+      <span>{phase === 'retained' ? t('artifacts.media.pausedOutsideViewport') : t('artifacts.media.loadWhenInViewport')}</span>
+      {phase !== 'retained' ? <button type="button" className="btn btn--sm" onClick={activate}>{t('artifacts.media.loadPreview')}</button> : null}
     </div>
   ) : !mountedStreamUrl ? (
-    <div className="media-asset-player__status" role="status"><Spinner size={14} /> 正在连接媒体流…</div>
+    <div className="media-asset-player__status" role="status"><Spinner size={14} /> {t('artifacts.media.connectingStream')}</div>
   ) : null
 
   const video = isVideo ? <VideoPlayer
@@ -236,12 +238,12 @@ function MediaAssetPlayerView({ sessionId, asset, compact = false, className, ac
     hideControlsOnLeave={presentation === 'conversation'}
     viewer={viewer}
     actions={viewer ? saveButton : <div className="video-player__actions">{saveButton}</div>}
-    fallback={status ?? <div className="media-asset-player__status" role="status"><Spinner size={14} /> 正在读取视频尺寸…</div>}
+    fallback={status ?? <div className="media-asset-player__status" role="status"><Spinner size={14} /> {t('artifacts.result.readingVideoDimensions')}</div>}
     onVideoRef={attachMedia}
     onMetadata={onVideoMetadata}
     onFrameReady={onVideoFrame}
     onPositionChange={rememberPosition}
-    onError={() => setError('媒体内容无法解码或加载，请重试。')}
+    onError={() => setError(t('artifacts.media.decodeOrLoadError'))}
     videoTestId={`media-video-${asset.assetId}`}
   /> : null
   const audio = sharedAudio ? <AudioPlayer
@@ -257,7 +259,7 @@ function MediaAssetPlayerView({ sessionId, asset, compact = false, className, ac
     onAudioRef={attachMedia}
     onMetadata={restorePosition}
     onPositionChange={rememberPosition}
-    onError={() => setError('媒体内容无法解码或加载，请重试。')}
+    onError={() => setError(t('artifacts.media.decodeOrLoadError'))}
     audioTestId={`media-audio-${asset.assetId}`}
   /> : null
 
@@ -293,7 +295,7 @@ function MediaAssetPlayerView({ sessionId, asset, compact = false, className, ac
             onLoadedMetadata={event => restorePosition(event.currentTarget)}
             onPause={event => rememberPosition(event.currentTarget)}
             onSeeked={event => rememberPosition(event.currentTarget)}
-            onError={() => setError('媒体内容无法解码或加载，请重试。')}
+            onError={() => setError(t('artifacts.media.decodeOrLoadError'))}
             data-testid={`media-audio-${asset.assetId}`}
           />
         ) : (

@@ -126,7 +126,7 @@ const row = (name: string): Locator => mcp().getByRole('article', { name, exact:
 const jsonEditor = () => mcp().locator('.mcp-json__editor')
 const jsonLines = () => jsonEditor().locator('.view-lines')
 async function openSettings(): Promise<void> {
-  await page.locator('.status-bar__engine').getByRole('button', { name: '引擎：就绪', exact: true }).click()
+  await page.locator('.status-bar__engine').getByRole('button', { name: '引擎就绪', exact: true }).click()
   await settings().getByRole('tab', { name: 'MCP', exact: true }).click()
   await expect(mcp()).toBeVisible()
 }
@@ -159,7 +159,7 @@ async function seed(): Promise<void> {
   }, { key: storageKey, taskInfo, model })
   await page.reload()
   await expect(page.locator('.work-task-heading h1')).toHaveText(taskInfo[0].title)
-  await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
+  await expect(page.locator('.status-bar')).toContainText('引擎就绪')
   await expect(page.locator('.work-view')).toContainText('MCP_SCOPE_READY')
 }
 
@@ -178,7 +178,7 @@ test.describe.serial('MCP 设置项目范围', () => {
     app = await electron.launch({ args: [process.env.AETHER_E2E_APP_ENTRY || join(root, 'out/main/index.js'), `--user-data-dir=${fixture}`], cwd: root, env })
     page = await app.firstWindow(); page.on('pageerror', error => errors.push(error.message)); page.on('crash', () => errors.push('Renderer crashed'))
     await app.evaluate(({ BrowserWindow }) => { const win = BrowserWindow.getAllWindows()[0]; win.setContentSize(1440, 1000); win.show(); win.focus() })
-    await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+    await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
   })
   test.beforeEach(seed)
   test.afterEach(async ({}, info) => {
@@ -295,7 +295,7 @@ test.describe.serial('MCP 设置项目范围', () => {
       localStorage.setItem(key, JSON.stringify(state))
     }, storageKey)
     await page.reload(); await expect(page.locator('.work-home')).toBeVisible()
-    await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
+    await expect(page.locator('.status-bar')).toContainText('引擎就绪')
     receipts.length = 0
     await openSettings(); await expect(row('全局 MCP')).toBeVisible()
     await openJson()

@@ -21,6 +21,8 @@ export interface CommandSandboxStatus {
   integrityLevel?: 'low'
   integritySid?: string
   fallbackReason?: string
+  blocked?: boolean
+  blockedCategory?: 'network' | 'fs_write' | 'fs_read' | 'ipc_pipe' | 'language_mode'
 }
 
 /** Engine-owned identity and status; accepting dispatch or cancel is not process completion. */

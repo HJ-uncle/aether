@@ -46,6 +46,8 @@ export interface CommandSandboxStatus {
   integrityLevel?: 'low'
   integritySid?: string
   fallbackReason?: string
+  blocked?: boolean
+  blockedCategory?: 'network' | 'fs_write' | 'fs_read' | 'ipc_pipe' | 'language_mode'
 }
 
 /** All timestamps are Unix epoch milliseconds. No PID or environment is exposed or persisted. */

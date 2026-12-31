@@ -1,4 +1,5 @@
 import { AUTOMATION_TOOLS, MANAGEMENT_TOOL_NAMES } from './toolkits.js'
+import { REMOVED_TOOL_NAMES } from './tool-profile.js'
 
 const DEFAULT_ENABLED_MANAGEMENT_TOOLS: ReadonlySet<string> = new Set(AUTOMATION_TOOLS)
 
@@ -33,12 +34,7 @@ export const OPTIONAL_TOOL_EXPOSURES = {
 
 export type OptionalToolName = keyof typeof OPTIONAL_TOOL_EXPOSURES
 
-/** Removed public identities cannot be reintroduced by an extension or an explicit tool selection. */
-export const REMOVED_TOOL_NAMES: ReadonlySet<string> = new Set([
-  'install_package', 'list_packages', 'get_time', 'calculate', 'get_tool_details', 'get_current_context',
-  'glob_search', 'grep_search',
-  'agent_do_create', 'agent_do_update', 'agent_do_delete',
-])
+export { REMOVED_TOOL_NAMES }
 
 export function isDefaultTool(name: string): boolean {
   return !REMOVED_TOOL_NAMES.has(name)

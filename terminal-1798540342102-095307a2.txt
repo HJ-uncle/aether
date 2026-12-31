@@ -1,0 +1,162 @@
+PS D:\dev\aether> npm run dev
+
+> aether@1.2.13 dev
+> node scripts/dev.mjs
+
+[dev-engine] 正在构建当前引擎源码：sha256:26afe30d99e119e57885f78a0c52f36494c85c70551718282489e6f839ca1501
+[dev-engine] 独立引擎已就绪：D:\dev\aether\engine\.tmp\aether-dev\2026-12-29T10-19-15-023Z-uWym6f\dist\main.js
+[dev-engine] 本次运行固定使用这份快照。修改引擎后，请等任务结束，再重新运行 npm run dev。
+vite v7.3.6 building ssr environment for development...
+✓ 259 modules transformed.
+[plugin vite:reporter] 
+(!) D:/dev/aether/src/main/engine/client.ts is dynamically imported by D:/dev/aether/src/main/engine/host.ts but also statically imported by D:/dev/aether/src/main/browser-workspace-preview.ts, D:/dev/aether/src/main/ipc.ts, D:/dev/aether/src/main/next-turn-engine-gateway.ts, dynamic import will not move module into another chunk.
+
+out/main/background-utility-build.json        0.16 kB
+out/main/queue-storage-worker-build.json      0.16 kB
+out/main/queue-storage-worker.cjs           111.04 kB
+out/main/chunks/icon-D4aKhPim.ico           122.53 kB
+out/main/background-utility.cjs             131.53 kB
+out/main/index.js                         2,246.99 kB
+✓ built in 1.65s
+
+electron main process built successfully
+
+-----
+
+vite v7.3.6 building ssr environment for development...
+✓ 13 modules transformed.
+out/preload/index.js  57.27 kB
+✓ built in 34ms
+
+electron preload scripts built successfully
+
+-----
+
+dev server running for the electron renderer process at:
+
+  ➜  Local:   http://localhost:5180/
+  ➜  Network: use --host to expose
+
+starting electron app...
+
+
+(node:53484) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `electron --trace-warnings ...` to show where the warning was created)
+[aether] Engine logs are shown in the IDE "Output" panel. Set AETHER_IDE_ECHO_ENGINE=1 to also echo them to this terminal.
+[aether] 鐙珛瀹炰緥閰嶇疆宸插惎鐢細dev锛堢鍙ｄ粠棣栭€夌鍙ｈ嚜鍔ㄩ€掑锛?(node:69952) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `electron --trace-warnings ...` to show where the warning was created)
+PS D:\dev\aether> npm run dev
+
+> aether@1.2.13 dev
+> node scripts/dev.mjs
+
+[dev-engine] 正在构建当前引擎源码：sha256:26afe30d99e119e57885f78a0c52f36494c85c70551718282489e6f839ca1501
+[dev-engine] 独立引擎已就绪：D:\dev\aether\engine\.tmp\aether-dev\2026-12-29T10-21-18-321Z-EqfG7b\dist\main.js
+[dev-engine] 本次运行固定使用这份快照。修改引擎后，请等任务结束，再重新运行 npm run dev。
+vite v7.3.6 building ssr environment for development...
+✓ 259 modules transformed.
+[plugin vite:reporter] 
+(!) D:/dev/aether/src/main/engine/client.ts is dynamically imported by D:/dev/aether/src/main/engine/host.ts but also statically imported by D:/dev/aether/src/main/browser-workspace-preview.ts, D:/dev/aether/src/main/ipc.ts, D:/dev/aether/src/main/next-turn-engine-gateway.ts, dynamic import will not move module into another chunk.
+
+out/main/background-utility-build.json        0.16 kB
+out/main/queue-storage-worker-build.json      0.16 kB
+out/main/queue-storage-worker.cjs           111.04 kB
+out/main/chunks/icon-D4aKhPim.ico           122.53 kB
+out/main/background-utility.cjs             131.53 kB
+out/main/index.js                         2,246.99 kB
+✓ built in 1.56s
+
+electron main process built successfully
+
+-----
+
+vite v7.3.6 building ssr environment for development...
+✓ 13 modules transformed.
+out/preload/index.js  57.27 kB
+✓ built in 36ms
+
+electron preload scripts built successfully
+
+-----
+
+dev server running for the electron renderer process at:
+
+  ➜  Local:   http://localhost:5180/
+  ➜  Network: use --host to expose
+
+starting electron app...
+
+
+(node:37520) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `electron --trace-warnings ...` to show where the warning was created)
+[aether] Engine logs are shown in the IDE "Output" panel. Set AETHER_IDE_ECHO_ENGINE=1 to also echo them to this terminal.
+[aether] 鐙珛瀹炰緥閰嶇疆宸插惎鐢細dev锛堢鍙ｄ粠棣栭€夌鍙ｈ嚜鍔ㄩ€掑锛?(node:77592) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `electron --trace-warnings ...` to show where the warning was created)
+18:24:56 [vite] (client) hmr update /src/features/conversation/progress-panel.css
+18:24:56 [vite] (client) hmr update /src/features/conversation/TodoProgress.tsx
+18:24:56 [vite] (client) hmr update /src/features/conversation/ErrorNotice.tsx
+18:24:56 [vite] (client) hmr update /src/features/conversation/shared/SubagentCard.tsx
+18:24:56 [vite] (client) hmr invalidate /src/features/conversation/TodoProgress.tsx Could not Fast Refresh ("todoSummary" export is incompatible). Learn more at https://github.com/vitejs/vite-plugin-react/tree/main/packages/plugin-react#consistent-components-exports
+18:24:56 [vite] (client) hmr update /src/features/conversation/ConversationView.tsx, /src/features/conversation/MessageContent.tsx
+18:24:56 [vite] (client) hmr invalidate /src/features/conversation/ConversationView.tsx Could not Fast Refresh ("forgetConversationViewCache" export is incompatible). Learn more at https://github.com/vitejs/vite-plugin-react/tree/main/packages/plugin-react#consistent-components-exports
+18:24:56 [vite] (client) page reload src/features/conversation/ConversationView.tsx
+18:25:22 [vite] (client) hmr update /src/features/conversation/ConversationTurnWindow.tsx
+18:25:22 [vite] (client) hmr invalidate /src/features/conversation/ConversationTurnWindow.tsx Could not Fast Refresh ("conversationWindowRange" export is incompatible). Learn more at https://github.com/vitejs/vite-plugin-react/tree/main/packages/plugin-react#consistent-components-exports
+18:25:22 [vite] (client) hmr update /src/features/conversation/ConversationView.tsx
+18:25:22 [vite] (client) hmr invalidate /src/features/conversation/ConversationView.tsx Could not Fast Refresh ("forgetConversationViewCache" export is incompatible). Learn more at https://github.com/vitejs/vite-plugin-react/tree/main/packages/plugin-react#consistent-components-exports
+18:25:22 [vite] (client) page reload src/features/conversation/ConversationView.tsx
+PS D:\dev\aether> npm run dev
+
+> aether@1.2.13 dev
+> node scripts/dev.mjs
+
+[dev-engine] 正在构建当前引擎源码：sha256:0fc2c6009180a56398a9b0e26f793ab421c4e6327550a949c8711d915d266c0c
+[dev-engine] 独立引擎已就绪：D:\dev\aether\engine\.tmp\aether-dev\2026-12-29T10-26-57-200Z-m4UbQG\dist\main.js
+[dev-engine] 本次运行固定使用这份快照。修改引擎后，请等任务结束，再重新运行 npm run dev。
+vite v7.3.6 building ssr environment for development...
+✓ 259 modules transformed.
+[plugin vite:reporter] 
+(!) D:/dev/aether/src/main/engine/client.ts is dynamically imported by D:/dev/aether/src/main/engine/host.ts but also statically imported by D:/dev/aether/src/main/browser-workspace-preview.ts, D:/dev/aether/src/main/ipc.ts, D:/dev/aether/src/main/next-turn-engine-gateway.ts, dynamic import will not move module into another chunk.
+
+out/main/background-utility-build.json        0.16 kB
+out/main/queue-storage-worker-build.json      0.16 kB
+out/main/queue-storage-worker.cjs           111.04 kB
+out/main/chunks/icon-D4aKhPim.ico           122.53 kB
+out/main/background-utility.cjs             131.53 kB
+out/main/index.js                         2,246.99 kB
+✓ built in 1.59s
+
+electron main process built successfully
+
+-----
+
+vite v7.3.6 building ssr environment for development...
+✓ 13 modules transformed.
+out/preload/index.js  57.27 kB
+✓ built in 42ms
+
+electron preload scripts built successfully
+
+-----
+
+dev server running for the electron renderer process at:
+
+  ➜  Local:   http://localhost:5180/
+  ➜  Network: use --host to expose
+
+starting electron app...
+
+
+(node:78256) ExperimentalWarning: SQLite is an experimental feature and might change at any time     
+(Use `electron --trace-warnings ...` to show where the warning was created)
+[aether] Engine logs are shown in the IDE "Output" panel. Set AETHER_IDE_ECHO_ENGINE=1 to also echo them to this terminal.
+[aether] 鐙珛瀹炰緥閰嶇疆宸插惎鐢細dev锛堢鍙ｄ粠棣栭€夌鍙ｈ嚜鍔ㄩ€掑锛?(node:21632) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `electron --trace-warnings ...` to show where the warning was created)
+18:30:04 [vite] (client) hmr update /src/features/conversation/GoalRecords.tsx
+18:30:04 [vite] (client) hmr update /src/features/conversation/progress-panel.css
+18:30:04 [vite] (client) hmr invalidate /src/features/conversation/GoalRecords.tsx Could not Fast Refresh ("fileMediaKind" export is incompatible). Learn more at https://github.com/vitejs/vite-plugin-react/tree/main/packages/plugin-react#consistent-components-exports
+18:30:04 [vite] (client) hmr update /src/features/conversation/TodoProgress.tsx
+18:30:04 [vite] (client) hmr invalidate /src/features/conversation/TodoProgress.tsx Could not Fast Refresh ("todoSummary" export is incompatible). Learn more at https://github.com/vitejs/vite-plugin-react/tree/main/packages/plugin-react#consistent-components-exports
+18:30:04 [vite] (client) hmr update /src/features/conversation/ConversationView.tsx, /src/features/conversation/MessageContent.tsx
+18:30:04 [vite] (client) hmr invalidate /src/features/conversation/ConversationView.tsx Could not Fast Refresh ("forgetConversationViewCache" export is incompatible). Learn more at https://github.com/vitejs/vite-plugin-react/tree/main/packages/plugin-react#consistent-components-exports
+18:30:04 [vite] (client) page reload src/features/conversation/ConversationView.tsx

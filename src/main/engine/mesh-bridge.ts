@@ -1,3 +1,4 @@
+import { tMain } from '../i18n'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'
@@ -23,11 +24,11 @@ function readLocalNodeIdentity(globalDirOverride?: string): LocalNodeIdentity {
   const dir = globalDirOverride ? path.resolve(globalDirOverride) : resolveEngineGlobalDir()
   const identityPath = path.join(dir, 'node-identity.json')
   if (!fs.existsSync(identityPath)) {
-    throw new Error('本机尚未初始化设备协同身份，请先在「设备协同」中开启并完成配对。')
+    throw new Error(tMain('mesh.notInitialized'))
   }
   const parsed = JSON.parse(fs.readFileSync(identityPath, 'utf8')) as Partial<LocalNodeIdentity>
   if (typeof parsed.nodeId !== 'string' || !parsed.nodeId || typeof parsed.privateKey !== 'string' || !parsed.privateKey) {
-    throw new Error('本机设备协同密钥文件无效，请重新开启设备协同后再试。')
+    throw new Error(tMain('mesh.invalidKeyFile'))
   }
   return { nodeId: parsed.nodeId, privateKey: parsed.privateKey }
 }
@@ -106,7 +107,7 @@ export class MeshEngineBridgeInstance {
   async start(target: MeshBridgeTarget): Promise<string> {
     const endpoints = normalizeEndpoints(target.endpoints)
     if (!target.nodeId?.trim() || endpoints.length === 0) {
-      throw new Error('目标主机没有可用的协同地址，请刷新设备状态后重试。')
+      throw new Error(tMain('mesh.noAddress'))
     }
     const identity = readLocalNodeIdentity(this.globalDirOverride)
     this.identity = identity
@@ -134,7 +135,7 @@ export class MeshEngineBridgeInstance {
     const addr = server.address()
     if (!addr || typeof addr !== 'object') {
       await new Promise<void>(r => server.close(() => r()))
-      throw new Error('无法分配本地桥接端口。')
+      throw new Error(tMain('mesh.noPort'))
     }
     this.server = server
     this.localUrl = `http://127.0.0.1:${addr.port}`
@@ -164,7 +165,7 @@ export class MeshEngineBridgeInstance {
     const identity = this.identity
     if (!target || !identity || this.endpoints.length === 0) {
       res.writeHead(503, { 'content-type': 'application/json; charset=utf-8' })
-      res.end(JSON.stringify({ code: 503, message: '设备桥接已断开。' }))
+      res.end(JSON.stringify({ code: 503, message: tMain('mesh.disconnected') }))
       return
     }
 
@@ -282,7 +283,7 @@ export class MeshEngineBridgeInstance {
       res.writeHead(502, { 'content-type': 'application/json; charset=utf-8' })
       res.end(JSON.stringify({
         code: 502,
-        message: `无法通过设备协同桥接连接到「${target.displayName}」：${lastErrMessage || '主机当前不可达'}`
+        message: tMain('mesh.connectFailed', { name: target.displayName, reason: lastErrMessage || tMain('mesh.hostUnreachable') })
       }))
     }
   }

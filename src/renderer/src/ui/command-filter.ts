@@ -8,6 +8,7 @@ import type { CommandEntry } from '@renderer/core/platform/commands'
 import { getAllCommands } from '@renderer/core/platform/commands'
 import { getCommandMru } from '@renderer/core/platform/commands-history'
 import { fuzzyMatch } from '@renderer/core/platform/fuzzy'
+import { t } from '@renderer/core/i18n'
 
 export interface CommandItem {
   entry: CommandEntry
@@ -38,8 +39,8 @@ export function buildCommandItems(query: string): CommandGroup[] {
       .map((entry) => ({ entry, positions: [] }))
     if (recentItems.length === 0) return [{ label: null, items: otherItems }]
     return [
-      { label: '最近使用', items: recentItems },
-      { label: '其他命令', items: otherItems }
+      { label: t('ui.commandPalette.recentGroup'), items: recentItems },
+      { label: t('ui.commandPalette.otherGroup'), items: otherItems }
     ]
   }
 

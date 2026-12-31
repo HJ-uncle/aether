@@ -1,3 +1,4 @@
+import { tMain } from './i18n'
 import { realpath } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { isAbsolute, resolve } from 'node:path'
@@ -17,7 +18,7 @@ export async function sessionPreviewAccess(sessionId: string, expectedEngine: En
   const assertEngine = (): void => {
     const snapshot = engineHost.getSnapshot()
     if (expectedEngine.mode !== 'embedded' || snapshot.phase !== 'ready' || engineTargetError(snapshot, expectedEngine)) {
-      throw new Error('引擎连接已变化，请在当前工作区重新运行')
+      throw new Error(tMain('bWsPreview.connChanged'))
     }
   }
   const binding = async (): Promise<{ root: string; epoch?: string }> => {
@@ -25,10 +26,10 @@ export async function sessionPreviewAccess(sessionId: string, expectedEngine: En
     const result = await engineRequest<WorkspaceBinding>({ method: 'GET', path: '/workspace/directory',
       query: { sessionId, path: '.' }, expectedEngine, toolProfile: 'general' })
     assertEngine()
-    if (!result.ok) throw new Error(result.message || '无法确认当前会话的工作区')
+    if (!result.ok) throw new Error(result.message || tMain('bWsPreview.cannotConfirmWs'))
     const root = result.data?.root, epoch = result.data?.bindingEpoch
     if (typeof root !== 'string' || !isAbsolute(root) || /[\u0000-\u001f\u007f]/.test(root) || !Array.isArray(result.data?.entries)) {
-      throw new Error('引擎未提供有效的会话工作区')
+      throw new Error(tMain('bWsPreview.invalidWs'))
     }
     return { root: resolve(root), epoch: typeof epoch === 'string' ? epoch : undefined }
   }
@@ -40,12 +41,12 @@ export async function sessionPreviewAccess(sessionId: string, expectedEngine: En
     // server rather than reusing the old server's failed binding closure.
     key: JSON.stringify([expectedEngine, sessionId, root, initial.epoch, randomUUID()]), root,
     async validate() {
-      if (revoked) throw new Error('任务工作区已变化，请重新运行文件')
+      if (revoked) throw new Error(tMain('bWsPreview.wsChanged'))
       try {
         const current = await binding()
         if (current.root !== initial.root || current.epoch !== initial.epoch || await realpath(current.root) !== root) {
           revoked = true
-          throw new Error('任务工作区已变化，请重新运行文件')
+          throw new Error(tMain('bWsPreview.wsChanged'))
         }
         assertEngine()
       } catch (error) {
@@ -67,7 +68,7 @@ export async function workspacePreviewUrl(context: BrowserContext, input: string
   // Keep BrowserService's established remote-local-file rejection and message.
   if (snapshot.mode === 'remote') return undefined
   if (snapshot.phase !== 'ready' || snapshot.mode !== 'embedded' || context.engineId !== browserEngineId(snapshot)) {
-    throw new Error('引擎连接已变化，请在当前工作区重新运行')
+    throw new Error(tMain('bWsPreview.connChanged'))
   }
   const access = await sessionPreviewAccess(context.sessionId, engineIdentityOf(snapshot))
   return preview.open(localPath(input), access.root, access)

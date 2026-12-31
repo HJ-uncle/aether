@@ -1,5 +1,6 @@
 import { type JSX, type KeyboardEvent, type ReactNode, type Ref } from 'react'
 import { Icon } from '@renderer/ui/icons'
+import { useT } from '@renderer/core/i18n'
 
 function focusThumbnail(rail: HTMLDivElement, index: number): boolean {
   const button = rail.children.item(index)
@@ -68,12 +69,13 @@ export function DeliveryCaption({ title, children, canvasAction }: {
   children: ReactNode
   canvasAction?: { label?: string; title: string; onClick: () => void; disabled?: boolean }
 }): JSX.Element {
+  const t = useT()
   return <figcaption className="work-delivery-gallery__caption" title={title}>
     {children}
     {canvasAction && <button type="button" className="work-delivery-gallery__canvas-action"
-      aria-label={canvasAction.label ?? '在画布中查看'} title={canvasAction.title}
+      aria-label={canvasAction.label ?? t('artifacts.delivery.viewInCanvas')} title={canvasAction.title}
       onClick={canvasAction.onClick} disabled={canvasAction.disabled}>
-      <Icon name="canvas-board" size={14} />在画布中查看
+      <Icon name="canvas-board" size={14} />{t('artifacts.delivery.viewInCanvas')}
     </button>}
   </figcaption>
 }

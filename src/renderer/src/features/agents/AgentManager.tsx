@@ -1,11 +1,11 @@
 import { ErrorText } from '@renderer/ui/ErrorText'
+import { t, useT } from '@renderer/core/i18n'
 import { useEffect, useId, useMemo, useRef, useState, type JSX } from 'react'
 import { requestOrThrow } from '@renderer/core/engine/client'
 import { getEngineSource } from '@renderer/core/engine/source'
-import { isTaskPlanControl } from '@renderer/core/engine/task-plan'
-import { toolDisplayName } from '@renderer/core/engine/tool-labels'
 import { isChatModel } from '@shared/model-kind'
 import { isSelectableModel } from '@renderer/core/engine/model-selection'
+import { useApp } from '@renderer/core/app-context'
 import { useModels } from '@renderer/core/engine/model-store'
 import { listKnowledgeBases, type KnowledgeBase } from '@renderer/core/engine/knowledge'
 import { sessionWorkspaceQuery } from '@renderer/core/workspace/fs-client'
@@ -20,12 +20,8 @@ import { Spinner } from '@renderer/ui/ui-primitives'
 import type { AgentReferenceIdentity as AgentDefinition } from '../conversation/shared/agent-references'
 import { loadAgentTaskMode, saveAgentTaskMode } from '../conversation/shared/task-mode-store'
 import { notifySessionAgentsChanged } from './agent-identity'
-import {
-  canonicalAgentToolName,
-  isCustomAgent,
-  subscribeAgentCatalogueChanges,
-  visibleAgentToolCatalogue
-} from '@renderer/core/engine/agent-catalogue'
+import { isCustomAgent, subscribeAgentCatalogueChanges } from '@renderer/core/engine/agent-catalogue'
+import { agentToolChoices, defaultAgentTools, savedAgentTools, type AgentToolEntry } from './agent-tool-options'
 import { groupAgentTools, selectAgentToolGroup } from './agent-tool-groups'
 import {
   AGENT_TOOL_PRESETS,
@@ -71,12 +67,7 @@ interface ResourceState {
   loading: boolean
   error: string
 }
-const resourceLabels: Record<ResourceKey, string> = {
-  skills: '技能',
-  mcpServers: 'MCP 服务',
-  knowledgeBases: '知识库',
-  allowedTools: '工具权限'
-}
+const resourceLabel = (key: ResourceKey): string => t(`agents.resource.${key}`)
 const bindingResourceKeys: BindingResourceKey[] = ['skills', 'mcpServers', 'knowledgeBases']
 const resourceKeys: ResourceKey[] = [...bindingResourceKeys, 'allowedTools']
 const emptyResource = (): ResourceState => ({ options: [], loading: false, error: '' })
@@ -86,13 +77,13 @@ const resourceState = (): Record<ResourceKey, ResourceState> => ({
   knowledgeBases: emptyResource(),
   allowedTools: emptyResource()
 })
-const newDraft = (): AgentDraft => ({
+const newDraft = (taskMode = true): AgentDraft => ({
   name: '',
   description: '',
   systemPrompt: '',
   model: '',
   temperature: '',
-  taskMode: false,
+  taskMode,
   skills: [],
   mcpServers: [],
   knowledgeBases: [],
@@ -104,9 +95,6 @@ function listResult<T>(value: T[] | { list?: T[] }): T[] {
 }
 function toggle(values: string[], value: string): string[] {
   return values.includes(value) ? values.filter((item) => item !== value) : [...values, value]
-}
-function defaultAgentTools(options: readonly ResourceChoice[]): string[] {
-  return options.filter((option) => option.defaultEnabled !== false).map((option) => option.id)
 }
 function hasDraftChanges(draft: AgentDraft, initial: AgentDraft): boolean {
   return (
@@ -121,19 +109,10 @@ function hasDraftChanges(draft: AgentDraft, initial: AgentDraft): boolean {
     )
   )
 }
-const toolSummaries: Record<string, string> = {
-  read_file: '读取文件内容，支持文本与常见办公文档。',
-  write_file: '创建或写入文件内容。',
-  edit_file: '精确修改现有文件中的指定内容。',
-  list_files: '浏览工作目录中的文件与文件夹。',
-  search_files: '按名称或内容查找文件。',
-  run_command: '在工作区运行命令。',
-  exec_command: '在工作区运行命令。'
-}
 
 function resourceSummary(option: ResourceChoice): string {
   const text =
-    option.summary || option.description?.split(/[\r\n。！？]/)[0] || '查看详情了解此资源'
+    option.summary || option.description?.split(/[\r\n。！？]/)[0] || t('agents.binding.summaryFallback')
   const characters = Array.from(text)
   return characters.length > 90 ? characters.slice(0, 90).join('') + '…' : text
 }
@@ -190,6 +169,7 @@ function BindingGroup({
   actions?: JSX.Element
   onSelectGroup?: (ids: string[], checked: boolean) => void
 }): JSX.Element {
+  const t = useT()
   const [query, setQuery] = useState('')
   const [onlySelected, setOnlySelected] = useState(false)
   const [expanded, setExpanded] = useState<string | null>(null)
@@ -205,7 +185,7 @@ function BindingGroup({
       .map((id) => ({
         id,
         label: id,
-        description: '已绑定资源，当前列表中不可用',
+        description: t('agents.binding.unavailableDescription'),
         unavailable: true
       }))
   ]
@@ -229,6 +209,7 @@ function BindingGroup({
   // changing permissions or losing the category chosen before the search.
   const activeGroup = visibleGroups.find((group) => group.id === category) ?? visibleGroups[0]
   const panelId = `${groupId}-tools`
+  const mediaHintId = activeGroup?.id === 'media' ? `${panelId}-media-hint` : undefined
   const renderOption = (option: ResourceChoice): JSX.Element => (
     <div
       key={option.id}
@@ -246,7 +227,7 @@ function BindingGroup({
           <strong title={onSelectGroup ? option.id : undefined}>{option.label}</strong>
           {onSelectGroup ? (
             option.unavailable ? (
-              <small>当前不可用</small>
+              <small>{t('agents.binding.unavailable')}</small>
             ) : null
           ) : (
             <small>
@@ -259,7 +240,7 @@ function BindingGroup({
       <button
         type="button"
         className="work-agent-manager__binding-info"
-        aria-label={`查看 ${option.label} 详情`}
+        aria-label={t('agents.binding.viewDetailsAria', { label: option.label })}
         aria-expanded={expanded === option.id}
         aria-controls={`${groupId}-detail-${encodeURIComponent(option.id)}`}
         onClick={() => setExpanded((current) => (current === option.id ? null : option.id))}
@@ -272,7 +253,7 @@ function BindingGroup({
           className="work-agent-manager__binding-description"
         >
           <span>{option.id}</span>
-          <p>{option.description || '暂无更多说明'}</p>
+          <p>{option.description || t('agents.binding.noMoreDetails')}</p>
         </div>
       )}
     </div>
@@ -287,7 +268,7 @@ function BindingGroup({
         <div className="work-agent-manager__binding-title">
           <h3>{title}</h3>
           <span>
-            已选 {selected.length} / {choices.length}
+            {t('agents.binding.selectedCount', { selected: selected.length, total: choices.length })}
           </span>
         </div>
         {actions}
@@ -296,19 +277,19 @@ function BindingGroup({
         <div className="work-agent-manager__resource-error" role="alert">
           <strong>
             {/权限|permission|forbidden|403/i.test(state.error)
-              ? `当前账号无法浏览${title}`
-              : `${title}加载失败`}
+              ? t('agents.binding.noPermission', { title })
+              : t('agents.binding.loadFailed', { title })}
           </strong>
           <p><ErrorText message={state.error} /></p>
           <div>
-            <span>已保存的绑定会保留；可以继续配置其他项目。</span>
+            <span>{t('agents.binding.savedRetainedHint')}</span>
             <button
               type="button"
               className="btn btn--sm"
               disabled={disabled || state.loading}
               onClick={onRetry}
             >
-              重试{title}
+              {t('agents.binding.retry', { title })}
             </button>
           </div>
         </div>
@@ -316,7 +297,7 @@ function BindingGroup({
       {state.loading ? (
         <div className="work-agent-manager__binding-empty" role="status">
           <Spinner size={14} />
-          正在加载{title}…
+          {t('agents.binding.loading', { title })}
         </div>
       ) : null}
       {choices.length ? (
@@ -326,8 +307,8 @@ function BindingGroup({
               <Icon name="search" size={15} />
               <input
                 className="ui-input"
-                aria-label={`搜索${title}`}
-                placeholder={`搜索${title}`}
+                aria-label={t('agents.binding.search', { title })}
+                placeholder={t('agents.binding.search', { title })}
                 value={query}
                 disabled={disabled}
                 onChange={(event) => {
@@ -339,7 +320,7 @@ function BindingGroup({
             <label className="work-agent-manager__selected-filter">
               <input
                 type="checkbox"
-                aria-label={`仅看已选${title}`}
+                aria-label={t('agents.binding.onlySelectedAria', { title })}
                 checked={onlySelected}
                 disabled={disabled}
                 onChange={(event) => {
@@ -347,12 +328,12 @@ function BindingGroup({
                   setExpanded(null)
                 }}
               />
-              仅看已选
+              {t('agents.binding.onlySelected')}
             </label>
           </div>
           {onSelectGroup ? (
             <div className="work-agent-manager__tool-browser">
-              <nav className="work-agent-manager__tool-categories" aria-label="工具分类">
+              <nav className="work-agent-manager__tool-categories" aria-label={t('agents.tools.categoriesAria')}>
                 {visibleGroups.map((group, index) => {
                   const selectedTotal = group.options.filter((option) =>
                     selected.includes(option.id)
@@ -370,7 +351,9 @@ function BindingGroup({
                     >
                       <label className="work-agent-manager__tool-group-check">
                         <ToolGroupCheckbox
-                          label={`${filtering ? '选择本组匹配工具' : '选择本组全部工具'}：${group.label}`}
+                          label={filtering
+                            ? t('agents.tools.selectGroupMatched', { label: group.label })
+                            : t('agents.tools.selectGroupAll', { label: group.label })}
                           selected={selectedMatches}
                           total={group.matches.length}
                           disabled={disabled}
@@ -389,7 +372,7 @@ function BindingGroup({
                         }}
                         type="button"
                         className="work-agent-manager__tool-category-button"
-                        aria-label={`${group.label}工具分类`}
+                        aria-label={t('agents.tools.categoryAria', { label: group.label })}
                         aria-pressed={activeGroup?.id === group.id}
                         aria-controls={panelId}
                         onClick={() => {
@@ -421,7 +404,16 @@ function BindingGroup({
                         <span className="work-agent-manager__tool-group-title">{group.label}</span>
                         <span
                           className="work-agent-manager__tool-group-count"
-                          title={`已选 ${selectedTotal} / ${group.options.length}${filtering ? ` · 匹配 ${group.matches.length}` : ''}`}
+                          title={filtering
+                            ? t('agents.tools.groupCountTitleFiltered', {
+                                selected: selectedTotal,
+                                total: group.options.length,
+                                matched: group.matches.length
+                              })
+                            : t('agents.tools.groupCountTitle', {
+                                selected: selectedTotal,
+                                total: group.options.length
+                              })}
                         >
                           {selectedTotal}/{group.options.length}
                         </span>
@@ -433,7 +425,10 @@ function BindingGroup({
               <section
                 className="work-agent-manager__tool-panel"
                 id={panelId}
-                aria-label={activeGroup ? `${activeGroup.label}工具列表` : '工具列表'}
+                aria-describedby={mediaHintId}
+                aria-label={activeGroup
+                  ? t('agents.tools.listAria', { label: activeGroup.label })
+                  : t('agents.tools.listAriaDefault')}
               >
                 {activeGroup ? (
                   <>
@@ -441,17 +436,22 @@ function BindingGroup({
                       <h4>{activeGroup.label}</h4>
                       <span>
                         {filtering
-                          ? `匹配 ${activeGroup.matches.length} 项`
-                          : `${activeGroup.options.length} 项工具`}
+                          ? t('agents.tools.matchedCount', { count: activeGroup.matches.length })
+                          : t('agents.tools.toolCount', { count: activeGroup.options.length })}
                       </span>
                     </div>
                     <div key={activeGroup.id} className="work-agent-manager__binding-list">
+                      {mediaHintId && (
+                        <p className="work-agent-manager__hint" id={mediaHintId}>
+                          {t('settings.agentMedia.hint')}
+                        </p>
+                      )}
                       {activeGroup.matches.map(renderOption)}
                     </div>
                   </>
                 ) : (
                   <div className="work-agent-manager__binding-empty">
-                    没有匹配的工具，试试其他关键词。
+                    {t('agents.tools.noMatch')}
                   </div>
                 )}
               </section>
@@ -461,7 +461,7 @@ function BindingGroup({
               {filtered.map(renderOption)}
               {!filtered.length ? (
                 <div className="work-agent-manager__binding-empty">
-                  没有匹配的{title}，试试其他关键词。
+                  {t('agents.binding.noMatch', { title })}
                 </div>
               ) : null}
             </div>
@@ -469,7 +469,7 @@ function BindingGroup({
         </>
       ) : !state.loading && !state.error ? (
         <div className="work-agent-manager__binding-empty">
-          暂无可用{title}。可稍后绑定，不影响保存其他配置。
+          {t('agents.binding.empty', { title })}
         </div>
       ) : null}
     </section>
@@ -499,6 +499,9 @@ export function AgentManager({
   workspaceSessionId,
   newRequest = 0
 }: Props & { newRequest?: number }): JSX.Element {
+  const t = useT()
+  const { userSettings } = useApp()
+  const defaultTaskMode = userSettings.taskModeWork !== false
   const { models } = useModels()
   const [agents, setAgents] = useState<AgentDefinition[]>([])
   const [loading, setLoading] = useState(true)
@@ -533,9 +536,9 @@ export function AgentManager({
         initialDraft.current &&
         hasDraftChanges(draft, initialDraft.current) &&
         !(await confirmDialog({
-          title: '放弃修改？',
-          body: '尚未保存的 Agent 配置将丢失。',
-          confirmText: '放弃修改',
+          title: t('agents.confirm.discardTitle'),
+          body: t('agents.confirm.discardBody'),
+          confirmText: t('agents.confirm.discardConfirm'),
           danger: true
         }))
       )
@@ -553,7 +556,7 @@ export function AgentManager({
   const close = (): void => dismissEditor('close')
   const returnToList = (): void => dismissEditor('list')
   const beginDraft = (): void => {
-    const next = newDraft()
+    const next = newDraft(defaultTaskMode)
     editorGeneration.current++
     setTemplateId('blank')
     templateBaseline.current = SESSION_AGENT_TEMPLATES[0]
@@ -574,9 +577,9 @@ export function AgentManager({
       if (
         hasAgentTemplateEdits(draft, templateBaseline.current) &&
         !(await confirmDialog({
-          title: '替换模板内容？',
-          body: `应用「${template.label}」将替换名称、用途、工作指令和温度中的当前修改。模型、资源绑定与工具权限会保留。`,
-          confirmText: '替换内容'
+          title: t('agents.confirm.replaceTemplateTitle'),
+          body: t('agents.confirm.replaceTemplateBody', { label: template.label }),
+          confirmText: t('agents.confirm.replaceTemplateConfirm')
         }))
       )
         return
@@ -625,7 +628,7 @@ export function AgentManager({
       })
       .catch((cause) => {
         if (!cancelled && current())
-          setError(cause instanceof Error ? cause.message : '无法读取 Agent')
+          setError(cause instanceof Error ? cause.message : t('agents.error.loadListFailed'))
       })
       .finally(() => {
         if (!cancelled && current()) setLoading(false)
@@ -688,7 +691,7 @@ export function AgentManager({
               [key]: {
                 ...previous[key],
                 loading: false,
-                error: cause instanceof Error ? cause.message : '加载失败，请重试'
+                error: cause instanceof Error ? cause.message : t('agents.error.loadResourceFailed')
               }
             }))
         })
@@ -733,47 +736,18 @@ export function AgentManager({
         result.map((item: KnowledgeBase) => ({
           id: item.id,
           label: item.name,
-          description: item.description || `${item.documentCount ?? 0} 篇文档`
+          description: item.description || t('agents.binding.documentCount', { count: item.documentCount ?? 0 })
         }))
       )
     )
     load(
       'allowedTools',
-      workspaceQuery.then(query => requestOrThrow<
-        | Array<{
-            name: string
-            displayName?: string
-            description?: string
-            source?: string
-            defaultEnabled?: boolean
-          }>
-        | {
-            list?: Array<{
-              name: string
-              displayName?: string
-              description?: string
-              source?: string
-              defaultEnabled?: boolean
-            }>
-          }
-      >({
+      workspaceQuery.then(query => requestOrThrow<AgentToolEntry[] | { list?: AgentToolEntry[] }>({
         method: 'GET',
         path: '/tools',
         toolProfile: 'general',
         query
-      })).then((result) =>
-        visibleAgentToolCatalogue(listResult(result))
-          .filter((item) => !isTaskPlanControl(item.name))
-          .map((item) => ({
-            id: item.name,
-            label: item.displayName || toolDisplayName(item.name),
-            description: item.description,
-            summary: toolSummaries[item.name],
-            source: item.source,
-            category: `${item.name.startsWith('mcp_') ? 'MCP' : item.source === 'skill' ? '技能' : '内置'}${item.defaultEnabled === false ? ' · 按需启用' : ''}`,
-            defaultEnabled: item.defaultEnabled
-          }))
-      )
+      })).then((result) => agentToolChoices(listResult(result)))
     )
     return () => {
       cancelled = true
@@ -797,13 +771,11 @@ export function AgentManager({
           systemPrompt: result.systemPrompt ?? '',
           model: result.model ?? '',
           temperature: result.temperature == null ? '' : String(result.temperature),
-          taskMode: loadAgentTaskMode(result.id),
+          taskMode: loadAgentTaskMode(result.id, defaultTaskMode),
           skills: result.skills ?? [],
           mcpServers: result.mcpServers ?? [],
           knowledgeBases: result.knowledgeBases ?? [],
-          allowedTools: [
-            ...new Set((result.allowedTools ?? []).map(canonicalAgentToolName))
-          ].filter((name) => !isTaskPlanControl(name)),
+          allowedTools: savedAgentTools(result.allowedTools ?? []),
           toolsInitialized: true
         }
         initialDraft.current = next
@@ -813,7 +785,7 @@ export function AgentManager({
         setResourceTab('skills')
       }
     } catch (cause) {
-      if (current()) setError(cause instanceof Error ? cause.message : '无法读取 Agent 配置')
+      if (current()) setError(cause instanceof Error ? cause.message : t('agents.error.loadConfigFailed'))
     } finally {
       if (current()) setBusy(false)
     }
@@ -822,7 +794,7 @@ export function AgentManager({
   const save = async (): Promise<void> => {
     if (!draft || busy) return
     if (!draft.name.trim()) {
-      setError('请输入 Agent 名称')
+      setError(t('agents.error.nameRequired'))
       setTab('basics')
       requestAnimationFrame(() => nameInput.current?.focus())
       return
@@ -832,12 +804,12 @@ export function AgentManager({
       temperature !== undefined &&
       (!Number.isFinite(temperature) || temperature < 0 || temperature > 2)
     ) {
-      setError('温度必须是 0 到 2 之间的数字')
+      setError(t('agents.error.invalidTemperature'))
       setTab('basics')
       return
     }
     if (!draft.toolsInitialized) {
-      setError('工具列表尚未就绪。请重试加载，或在工具权限中明确选择仅对话。')
+      setError(t('agents.error.toolsNotReady'))
       setTab('tools')
       return
     }
@@ -860,15 +832,17 @@ export function AgentManager({
         }
       })
       if (!current()) return
-      saveAgentTaskMode(result.id, draft.taskMode)
+      if (initialDraft.current?.taskMode !== draft.taskMode) {
+        saveAgentTaskMode(result.id, draft.taskMode)
+      }
       setAgents((previous) => [...previous.filter((item) => item.id !== result.id), result])
       editorGeneration.current++
       setDraft(null)
       initialDraft.current = null
       notifySessionAgentsChanged()
-      toast.success(`已保存 Agent「${result.name}」`)
+      toast.success(t('agents.toast.saved', { name: result.name }))
     } catch (cause) {
-      if (current()) setError(cause instanceof Error ? cause.message : '保存失败，请重试')
+      if (current()) setError(cause instanceof Error ? cause.message : t('agents.error.saveFailed'))
     } finally {
       if (current()) setBusy(false)
     }
@@ -878,9 +852,9 @@ export function AgentManager({
     if (busy || (locked && agent.id === selectedId)) return
     if (
       !(await confirmDialog({
-        title: '删除 Agent',
-        body: `删除「${agent.name}」？已有任务历史会保留。`,
-        confirmText: '删除',
+        title: t('agents.action.deleteAgent'),
+        body: t('agents.confirm.deleteBody', { name: agent.name }),
+        confirmText: t('agents.confirm.deleteConfirm'),
         danger: true
       })) ||
       !current()
@@ -894,9 +868,9 @@ export function AgentManager({
       setAgents((previous) => previous.filter((item) => item.id !== agent.id))
       if (agent.id === selectedId) onSelect(null)
       notifySessionAgentsChanged()
-      toast.success(`已删除 Agent「${agent.name}」`)
+      toast.success(t('agents.toast.deleted', { name: agent.name }))
     } catch (cause) {
-      if (current()) setError(cause instanceof Error ? cause.message : '删除失败，请重试')
+      if (current()) setError(cause instanceof Error ? cause.message : t('agents.error.deleteFailed'))
     } finally {
       if (current()) setBusy(false)
     }
@@ -933,7 +907,7 @@ export function AgentManager({
       <div
         className="work-agent-manager__tabs"
         role="tablist"
-        aria-label="Agent 配置"
+        aria-label={t('agents.tabs.ariaLabel')}
         onKeyDown={(event) => {
           if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
           event.preventDefault()
@@ -950,9 +924,9 @@ export function AgentManager({
       >
         {(
           [
-            ['basics', '基础配置'],
-            ['resources', '资源绑定'],
-            ['tools', '工具权限']
+            ['basics', t('agents.tabs.basics')],
+            ['resources', t('agents.tabs.resources')],
+            ['tools', t('agents.tabs.tools')]
           ] as const
         ).map(([key, label]) => (
           <button
@@ -981,8 +955,8 @@ export function AgentManager({
             ) ? (
               <span
                 className="work-agent-manager__tab-warning"
-                title="部分资源加载失败"
-                aria-label="部分资源加载失败"
+                title={t('agents.tabs.partialLoadFailed')}
+                aria-label={t('agents.tabs.partialLoadFailed')}
               >
                 <Icon name="alert-circle" size={12} />
               </span>
@@ -1002,11 +976,11 @@ export function AgentManager({
             {!draft.id ? (
               <div className="work-agent-manager__template">
                 <div className="work-agent-manager__section-title">
-                  <h2>从模板开始</h2>
-                  <p>选择工作场景后，可继续调整内容。</p>
+                  <h2>{t('agents.form.templateTitle')}</h2>
+                  <p>{t('agents.form.templateSubtitle')}</p>
                 </div>
                 <Select
-                  ariaLabel="Agent 模板"
+                  ariaLabel={t('agents.form.templateAria')}
                   className="work-agent-manager__template-select"
                   panelClassName="work-agent-manager__template-panel"
                   width={280}
@@ -1016,69 +990,69 @@ export function AgentManager({
                   options={SESSION_AGENT_TEMPLATES.map((template) => ({
                     value: template.id,
                     label: template.label,
-                    description: template.description || '自行填写身份与工作指令'
+                    description: template.description || t('agents.template.blank.descriptionFallback')
                   }))}
                 />
               </div>
             ) : null}
             <section className="work-agent-manager__form-section">
               <div className="work-agent-manager__section-title">
-                <h2>身份与职责</h2>
+                <h2>{t('agents.form.identityTitle')}</h2>
               </div>
               <div className="work-agent-manager__field-row">
                 <label>
-                  名称
+                  {t('agents.form.nameLabel')}
                   <input
                     className="ui-input"
                     ref={nameInput}
                     aria-required="true"
-                    aria-invalid={error === '请输入 Agent 名称'}
+                    aria-invalid={error === t('agents.error.nameRequired')}
                     value={draft.name}
                     maxLength={100}
                     disabled={busy}
                     onChange={(event) => updateDraft({ name: event.target.value })}
-                    placeholder="例如：代码审查助手"
+                    placeholder={t('agents.form.namePlaceholder')}
                   />
                 </label>
                 <label>
-                  用途
+                  {t('agents.form.descriptionLabel')}
                   <input
                     className="ui-input"
                     value={draft.description}
                     disabled={busy}
                     maxLength={500}
                     onChange={(event) => updateDraft({ description: event.target.value })}
-                    placeholder="简要说明适合交给它的任务"
+                    placeholder={t('agents.form.descriptionPlaceholder')}
                   />
                 </label>
               </div>
               <label>
-                工作指令
+                {t('agents.form.systemPromptLabel')}
                 <textarea
                   className="ui-input"
                   value={draft.systemPrompt}
                   disabled={busy}
                   rows={14}
                   onChange={(event) => updateDraft({ systemPrompt: event.target.value })}
-                  placeholder="定义职责、工作方式和交付标准…"
+                  placeholder={t('agents.form.systemPromptPlaceholder')}
                 />
               </label>
             </section>
             <section className="work-agent-manager__form-section">
               <div className="work-agent-manager__section-title">
-                <h2>模型与生成</h2>
+                <h2>{t('agents.form.modelSectionTitle')}</h2>
               </div>
               <div className="work-agent-manager__form-grid">
                 <div className="work-agent-manager__model">
-                  <span>模型</span>
+                  <span>{t('agents.form.modelLabel')}</span>
                   <Select
-                    ariaLabel="Agent 默认模型"
+                    ariaLabel={t('agents.form.modelAria')}
                     value={draft.model}
                     onChange={(model) => updateDraft({ model })}
                     disabled={busy}
                     panelClassName="work-agent-manager__model-panel"
                     options={[
-                      { value: '', label: '使用任务模型' },
+                      { value: '', label: t('agents.model.useTaskModel') },
                       ...models.filter(model => isSelectableModel(model) && isChatModel(model)).map((model) => ({
                         value: model.id,
                         label: model.displayName || model.modelId
@@ -1090,7 +1064,7 @@ export function AgentManager({
                   />
                 </div>
                 <label>
-                  温度
+                  {t('agents.form.temperatureLabel')}
                   <input
                     className="ui-input"
                     type="number"
@@ -1101,12 +1075,12 @@ export function AgentManager({
                     value={draft.temperature}
                     disabled={busy}
                     onChange={(event) => updateDraft({ temperature: event.target.value })}
-                    placeholder="默认 · 0–2"
+                    placeholder={t('agents.form.temperaturePlaceholder')}
                   />
                 </label>
               </div>
               <p className="work-agent-manager__hint">
-                温度越高，表达越多样；留空沿用已有值或引擎默认值。
+                {t('agents.form.temperatureHint')}
               </p>
               <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 12, cursor: busy ? 'default' : 'pointer' }}>
                 <input
@@ -1115,23 +1089,23 @@ export function AgentManager({
                   disabled={busy}
                   onChange={(event) => updateDraft({ taskMode: event.target.checked })}
                 />
-                <span>启用任务模式（按目标收拢展示过程记录）</span>
+                <span>{t('agents.form.taskModeLabel')}</span>
               </label>
               <p className="work-agent-manager__hint">
-                开启后，使用此 Agent 时将默认以任务模式展示，把工具调用、子代理调度、协作消息与文件变更按目标卡片收拢；关闭后按传统线性过程流展示。
+                {t('agents.form.taskModeHint')}
               </p>
             </section>
           </div>
         ) : tab === 'resources' ? (
           <>
             <div className="work-agent-manager__section-title">
-              <h2>工作资源</h2>
-              <p>为 Agent 绑定技能、服务和知识。</p>
+              <h2>{t('agents.form.resourcesTitle')}</h2>
+              <p>{t('agents.form.resourcesSubtitle')}</p>
             </div>
             <div
               className="work-agent-manager__resource-nav"
               role="tablist"
-              aria-label="资源分类"
+              aria-label={t('agents.form.resourceTabsAria')}
               onKeyDown={(event) => {
                 if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
                 event.preventDefault()
@@ -1169,15 +1143,15 @@ export function AgentManager({
                     className={resourceTab === key ? 'is-selected' : ''}
                     onClick={() => setResourceTab(key)}
                   >
-                    {resourceLabels[key]}
+                    {resourceLabel(key)}
                     <small>
                       {selectedCount}/{totalCount}
                     </small>
                     {resources[key].error ? (
                       <span
                         className="work-agent-manager__tab-warning"
-                        title={`${resourceLabels[key]}加载失败`}
-                        aria-label={`${resourceLabels[key]}加载失败`}
+                        title={t('agents.binding.loadFailed', { title: resourceLabel(key) })}
+                        aria-label={t('agents.binding.loadFailed', { title: resourceLabel(key) })}
                       >
                         <Icon name="alert-circle" size={12} />
                       </span>
@@ -1194,7 +1168,7 @@ export function AgentManager({
             >
               <BindingGroup
                 key={resourceTab}
-                title={resourceLabels[resourceTab]}
+                title={resourceLabel(resourceTab)}
                 options={resources[resourceTab].options}
                 selected={draft[resourceTab]}
                 onToggle={(id) => updateDraft({ [resourceTab]: toggle(draft[resourceTab], id) })}
@@ -1206,7 +1180,7 @@ export function AgentManager({
           </>
         ) : (
           <BindingGroup
-            title="工具权限"
+            title={t('agents.resource.allowedTools')}
             actions={
               (() => {
                 const availableIds = resources.allowedTools.options.map((option) => option.id)
@@ -1225,13 +1199,13 @@ export function AgentManager({
                   availableIds.every((id) => draft.allowedTools.includes(id))
                 const isChatOnlyActive = draft.allowedTools.length === 0
                 return (
-                  <div className="work-agent-manager__tool-actions" aria-label="工具配置推荐与批量操作">
+                  <div className="work-agent-manager__tool-actions" aria-label={t('agents.tools.actionsAria')}>
                     <button
                       type="button"
                       className={`btn btn--sm${isWorkActive ? ' is-active' : ''}`}
-                      aria-label="使用 Aether Work 工具"
+                      aria-label={t('agents.tools.useWorkToolsAria')}
                       aria-pressed={isWorkActive}
-                      title={`恢复 Aether Work 默认工具配置（${workTools.length} 项）`}
+                      title={t('agents.tools.restoreWorkToolsTitle', { count: workTools.length })}
                       disabled={!canApplyPreset}
                       onClick={() =>
                         updateDraft({
@@ -1254,7 +1228,11 @@ export function AgentManager({
                           type="button"
                           className={`btn btn--sm${isPresetActive ? ' is-active' : ''}`}
                           aria-pressed={isPresetActive}
-                          title={`${preset.label}（${presetTools.length} 项）：${preset.description}`}
+                          title={t('agents.tools.presetTitle', {
+                            label: preset.label,
+                            count: presetTools.length,
+                            description: preset.description
+                          })}
                           disabled={!canApplyPreset || presetTools.length === 0}
                           onClick={() =>
                             updateDraft({
@@ -1282,7 +1260,7 @@ export function AgentManager({
                         })
                       }
                     >
-                      全选工具
+                      {t('agents.tools.selectAll')}
                     </button>
                     <button
                       type="button"
@@ -1291,7 +1269,7 @@ export function AgentManager({
                       disabled={busy}
                       onClick={() => updateDraft({ allowedTools: [], toolsInitialized: true })}
                     >
-                      仅对话
+                      {t('agents.tools.chatOnly')}
                     </button>
                   </div>
                 )
@@ -1327,7 +1305,7 @@ export function AgentManager({
     <>
       {locked && (
         <p className="work-agent-manager__hint">
-          当前任务正在运行，完成后可切换 Agent；仍可编辑配置供后续使用。
+          {t('agents.list.lockedHint')}
         </p>
       )}
       <div className="work-agent-manager__toolbar">
@@ -1336,19 +1314,19 @@ export function AgentManager({
           <input
             ref={searchInput}
             className="ui-input ui-input--compact"
-            aria-label="搜索 Agent"
-            placeholder="搜索 Agent"
+            aria-label={t('agents.list.searchPlaceholder')}
+            placeholder={t('agents.list.searchPlaceholder')}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />
         </div>
         <button type="button" className="btn btn--primary" disabled={busy} onClick={beginDraft}>
           <Icon name="plus" size={15} />
-          新建 Agent
+          {t('agents.action.newAgent')}
         </button>
       </div>
       {loading ? (
-        <div className="work-agent-manager__skeleton" role="status" aria-label="正在加载 Agent">
+        <div className="work-agent-manager__skeleton" role="status" aria-label={t('agents.list.loadingAria')}>
           {[0, 1, 2].map((row) => (
             <div key={row} className="work-agent-manager__skeleton-row">
               <span className="work-agent-manager__skeleton-avatar" />
@@ -1361,13 +1339,13 @@ export function AgentManager({
         </div>
       ) : (
         <div className="work-agent-manager__groups">
-          <section className="work-agent-manager__group" aria-label="我的 Agent">
+          <section className="work-agent-manager__group" aria-label={t('agents.list.groupMine')}>
             <h3 className="work-agent-manager__group-title">
-              {query ? '搜索结果' : '我的 Agent'}
+              {query ? t('agents.list.groupSearch') : t('agents.list.groupMine')}
               <span>{filtered.length}</span>
             </h3>
             {filtered.length ? (
-              <ul className="work-agent-manager__list" aria-label="可用 Agent">
+              <ul className="work-agent-manager__list" aria-label={t('agents.list.availableAria')}>
                 {filtered.map((agent) => (
                   <li key={agent.id} className={selectedId === agent.id ? 'is-selected' : ''}>
                     <button
@@ -1375,7 +1353,9 @@ export function AgentManager({
                       className="work-agent-manager__choose"
                       disabled={busy}
                       onClick={() => (standalone || locked ? void edit(agent) : onSelect(agent))}
-                      aria-label={`${standalone || locked ? '编辑' : '使用'} Agent ${agent.name}`}
+                      aria-label={standalone || locked
+                        ? t('agents.list.editAgentAria', { name: agent.name })
+                        : t('agents.list.useAgentAria', { name: agent.name })}
                     >
                       <span className="work-agent-manager__avatar">
                         <Icon name="account-outline" size={18} />
@@ -1386,24 +1366,24 @@ export function AgentManager({
                           className="work-agent-manager__agent-description"
                           title={agent.description}
                         >
-                          {agent.description || '自定义工作助手'}
+                          {agent.description || t('agents.list.defaultDescription')}
                         </small>
                         <span className="work-agent-manager__agent-meta">
                           <span>
                             {agent.model
                               ? models.find((model) => model.id === agent.model)?.displayName ||
                                 agent.model
-                              : '使用任务模型'}
+                              : t('agents.model.useTaskModel')}
                           </span>
                           <span>
                             {agent.allowedTools?.length
-                              ? `${agent.allowedTools.length} 项工具`
-                              : '仅对话'}
+                              ? t('agents.tools.toolCount', { count: agent.allowedTools.length })
+                              : t('agents.tools.chatOnly')}
                           </span>
                         </span>
                       </span>
                       {selectedId === agent.id ? (
-                        <span className="work-agent-manager__picked" aria-label="当前选中">
+                        <span className="work-agent-manager__picked" aria-label={t('agents.list.selectedAria')}>
                           <Icon name="check" size={14} />
                         </span>
                       ) : null}
@@ -1413,18 +1393,18 @@ export function AgentManager({
                         <button
                           type="button"
                           className="btn btn--sm"
-                          aria-label={`使用 Agent ${agent.name}`}
+                          aria-label={t('agents.list.useAgentAria', { name: agent.name })}
                           disabled={busy || locked}
                           onClick={() => onSelect(agent)}
                         >
-                          使用
+                          {t('agents.list.useButton')}
                         </button>
                       ) : null}
                       <button
                         type="button"
                         className="btn btn--ghost btn--sm"
-                        aria-label={`编辑 Agent ${agent.name}`}
-                        title="编辑 Agent"
+                        aria-label={t('agents.list.editAgentAria', { name: agent.name })}
+                        title={t('agents.action.editAgent')}
                         disabled={busy}
                         onClick={() => void edit(agent)}
                       >
@@ -1433,8 +1413,8 @@ export function AgentManager({
                       <button
                         type="button"
                         className="btn btn--ghost btn--sm"
-                        aria-label={`删除 Agent ${agent.name}`}
-                        title="删除 Agent"
+                        aria-label={t('agents.list.deleteAgentAria', { name: agent.name })}
+                        title={t('agents.action.deleteAgent')}
                         disabled={busy || (locked && selectedId === agent.id)}
                         onClick={() => void remove(agent)}
                       >
@@ -1449,11 +1429,11 @@ export function AgentManager({
                 <span className="work-agent-manager__empty-icon">
                   <Icon name="account-outline" size={28} />
                 </span>
-                <strong>{query ? '没有匹配的 Agent' : '还没有自定义 Agent'}</strong>
+                <strong>{query ? t('agents.list.emptySearchTitle') : t('agents.list.emptyTitle')}</strong>
                 <p>
                   {query
-                    ? '换个关键词试试。'
-                    : '为经常使用的工作方式创建专属助手，沉淀职责、模型与工具配置。'}
+                    ? t('agents.list.emptySearchHint')
+                    : t('agents.list.emptyHint')}
                 </p>
                 {!query ? (
                   <button
@@ -1463,7 +1443,7 @@ export function AgentManager({
                     onClick={beginDraft}
                   >
                     <Icon name="plus" size={15} />
-                    新建 Agent
+                    {t('agents.action.newAgent')}
                   </button>
                 ) : null}
               </div>
@@ -1477,10 +1457,10 @@ export function AgentManager({
   const footer = draft ? (
     <>
       <span className="work-agent-manager__footer-note">
-        {busy ? '正在保存…' : 'Ctrl / ⌘ S 保存'}
+        {busy ? t('agents.footer.saving') : t('agents.footer.saveShortcut')}
       </span>
       <button type="button" className="btn" disabled={busy} onClick={returnToList}>
-        取消
+        {t('agents.action.cancel')}
       </button>
       <button
         type="button"
@@ -1488,12 +1468,12 @@ export function AgentManager({
         disabled={busy}
         onClick={() => void save()}
       >
-        {busy ? <Spinner /> : null}保存 Agent
+        {busy ? <Spinner /> : null}{t('agents.action.saveAgent')}
       </button>
     </>
   ) : (
     <button type="button" className="btn" disabled={busy} onClick={close}>
-      完成
+      {t('agents.action.done')}
     </button>
   )
   const content = (
@@ -1519,7 +1499,7 @@ export function AgentManager({
                 disabled={busy || loading}
                 onClick={() => setReload((value) => value + 1)}
               >
-                重试
+                {t('agents.action.retry')}
               </button>
             ) : null}
             <DismissButton onDismiss={() => setError('')} />
@@ -1540,16 +1520,16 @@ export function AgentManager({
                 className="btn btn--sm work-agent-manager-page__back"
                 disabled={busy}
                 onClick={returnToList}
-                aria-label="返回 Agent 列表"
+                aria-label={t('agents.action.backToListAria')}
               >
                 <Icon name="chevron-left" size={15} />
-                返回
+                {t('agents.action.back')}
               </button>
             ) : null}
             <div>
-              <h1>{draft ? (draft.id ? '编辑 Agent' : '新建 Agent') : 'Agent'}</h1>
+              <h1>{draft ? (draft.id ? t('agents.action.editAgent') : t('agents.action.newAgent')) : 'Agent'}</h1>
               <p>
-                {draft ? draft.name || '设置职责、资源与工具' : `${agents.length} 个自定义助手`}
+                {draft ? draft.name || t('agents.page.editSubtitleFallback') : t('agents.page.countSubtitle', { count: agents.length })}
               </p>
             </div>
           </div>
@@ -1557,7 +1537,7 @@ export function AgentManager({
             <div className="work-agent-manager__header-actions">
               {returnToTask ? (
                 <button type="button" className="btn" disabled={busy} onClick={onClose}>
-                  返回任务
+                  {t('agents.action.returnToTask')}
                 </button>
               ) : null}
               <button
@@ -1567,7 +1547,7 @@ export function AgentManager({
                 onClick={beginDraft}
               >
                 <Icon name="plus" size={15} />
-                新建 Agent
+                {t('agents.action.newAgent')}
               </button>
             </div>
           ) : null}
@@ -1580,7 +1560,7 @@ export function AgentManager({
     )
   return (
     <Dialog
-      title={draft ? (draft.id ? '编辑 Agent' : '新建 Agent') : '自定义 Agent'}
+      title={draft ? (draft.id ? t('agents.action.editAgent') : t('agents.action.newAgent')) : t('agents.dialog.customTitle')}
       width={720}
       className={`work-agent-manager${draft ? ' work-agent-manager--editing' : ''}`}
       // Keep the editor underneath the discard sheet until a choice is made.

@@ -1,4 +1,5 @@
 import { useState, type JSX } from 'react'
+import { useT } from '@renderer/core/i18n'
 import { requestOrThrow } from '@renderer/core/engine/client'
 import { pluginPath, rollbackPluginRevision } from '@renderer/core/engine/plugins'
 import { notifyResourceCatalogueChanged } from '@renderer/core/engine/resource-catalogue'
@@ -32,6 +33,7 @@ export function isPluginDeliveryCardData(value: unknown): value is PluginDeliver
 }
 
 export function PluginDeliveryCard({ card }: { card: PluginDeliveryCardData }): JSX.Element {
+  const t = useT()
   const [enabled, setEnabled] = useState(card.enabled)
   const [reverted, setReverted] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -53,7 +55,7 @@ export function PluginDeliveryCard({ card }: { card: PluginDeliveryCardData }): 
       await requestOrThrow({ method: 'PATCH', path: pluginPath(card.pluginId), body: { enabled: next } })
       setEnabled(next)
       notifyResourceCatalogueChanged({ kind: 'plugin', action: next ? 'enable' : 'disable', id: card.pluginId })
-      setFeedback(next ? '已启用插件。' : '已停用插件。')
+      setFeedback(next ? t('plugins.deliveryCard.feedback.enabled') : t('plugins.deliveryCard.feedback.disabled'))
     } catch (cause) {
       setFeedback(cause instanceof Error ? cause.message : String(cause))
     } finally {
@@ -63,11 +65,13 @@ export function PluginDeliveryCard({ card }: { card: PluginDeliveryCardData }): 
 
   const handleRollback = async (): Promise<void> => {
     const confirmed = await confirmDialog({
-      title: card.rollback.createdNew ? `撤销并移除「${card.name}」？` : `回滚「${card.name}」至上一版本？`,
+      title: card.rollback.createdNew
+        ? t('plugins.deliveryCard.confirm.removeTitle', { name: card.name })
+        : t('plugins.deliveryCard.confirm.rollbackTitle', { name: card.name }),
       body: card.rollback.createdNew
-        ? '将移除本次新生成的插件，不影响工作区已有文件。'
-        : `将恢复发布版本至 r${card.rollback.previousPublishedRevision ?? card.rollback.previousRevision}。`,
-      confirmText: card.rollback.createdNew ? '撤销移除' : '确认回滚',
+        ? t('plugins.deliveryCard.confirm.removeBody')
+        : t('plugins.deliveryCard.confirm.rollbackBody', { revision: String(card.rollback.previousPublishedRevision ?? card.rollback.previousRevision) }),
+      confirmText: card.rollback.createdNew ? t('plugins.deliveryCard.confirm.removeAction') : t('plugins.deliveryCard.confirm.rollbackAction'),
       danger: true,
     })
     if (!confirmed) return
@@ -78,11 +82,11 @@ export function PluginDeliveryCard({ card }: { card: PluginDeliveryCardData }): 
         await requestOrThrow({ method: 'DELETE', path: pluginPath(card.pluginId) })
         setReverted(true)
         setEnabled(false)
-        setFeedback('已撤销并移除该插件。')
+        setFeedback(t('plugins.deliveryCard.feedback.removed'))
       } else if (card.rollback.previousPublishedRevision) {
         await rollbackPluginRevision(card.pluginId, card.rollback.previousPublishedRevision)
         setReverted(true)
-        setFeedback(`已回滚至 r${card.rollback.previousPublishedRevision}。`)
+        setFeedback(t('plugins.deliveryCard.feedback.rolledBack', { revision: card.rollback.previousPublishedRevision }))
       }
       notifyResourceCatalogueChanged({ kind: 'plugin', action: card.rollback.createdNew ? 'delete' : 'rollback', id: card.pluginId })
     } catch (cause) {
@@ -95,7 +99,7 @@ export function PluginDeliveryCard({ card }: { card: PluginDeliveryCardData }): 
   const canRollback = !reverted && (card.rollback.createdNew || Boolean(card.rollback.previousPublishedRevision))
 
   return (
-    <section className="plugin-delivery-card" aria-label={`插件交付：${card.name}`}>
+    <section className="plugin-delivery-card" aria-label={t('plugins.deliveryCard.aria', { name: card.name })}>
       <header className="plugin-delivery-card__head">
         <div className="plugin-delivery-card__title">
           <Icon name="puzzle" size={16} />
@@ -103,27 +107,27 @@ export function PluginDeliveryCard({ card }: { card: PluginDeliveryCardData }): 
           <span className="plugin-delivery-card__meta">v{card.version} · r{card.revision}</span>
         </div>
         <span className={`plugin-delivery-card__badge${reverted ? ' is-muted' : enabled ? ' is-ok' : ''}`}>
-          {reverted ? '已撤销' : enabled ? '已启用' : '草稿/已停用'}
+          {reverted ? t('plugins.deliveryCard.status.reverted') : enabled ? t('plugins.common.enabled') : t('plugins.deliveryCard.status.draftOrDisabled')}
         </span>
       </header>
       <p className="plugin-delivery-card__desc">{card.description}</p>
       {card.testSummary && card.testSummary.total > 0 ? (
-        <p className="plugin-delivery-card__tests">自动验收：{card.testSummary.passed}/{card.testSummary.total} 用例通过</p>
+        <p className="plugin-delivery-card__tests">{t('plugins.deliveryCard.testSummary', { passed: card.testSummary.passed, total: card.testSummary.total })}</p>
       ) : null}
       {feedback ? <p className="plugin-delivery-card__feedback" role="status">{feedback}</p> : null}
       {!reverted ? (
         <div className="plugin-delivery-card__actions">
           {enabled && card.primaryPageId ? (
-            <button type="button" className="btn btn--primary" disabled={busy} onClick={handleOpen}>立即打开</button>
+            <button type="button" className="btn btn--primary" disabled={busy} onClick={handleOpen}>{t('plugins.deliveryCard.openNow')}</button>
           ) : null}
           {card.publishedRevision ? (
             <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => { void handleToggle() }}>
-              {enabled ? '停用' : '启用'}
+              {enabled ? t('plugins.common.disable') : t('plugins.common.enable')}
             </button>
           ) : null}
           {canRollback ? (
             <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => { void handleRollback() }}>
-              {card.rollback.createdNew ? '撤销生成' : '回滚版本'}
+              {card.rollback.createdNew ? t('plugins.deliveryCard.undoCreate') : t('plugins.deliveryCard.rollback')}
             </button>
           ) : null}
         </div>

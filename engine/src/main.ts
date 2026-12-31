@@ -81,14 +81,18 @@ async function main() {
         logger.info('Main database initialized')
       }),
     ]
+    let memoryReady = false
     if (runtime.memory) startupTasks.push(initMemoryDb(MEMORY_SCHEMA).then(() => {
+      memoryReady = true
       logger.info('Memory database initialized')
+    }, err => {
+      logger.error({ err }, '长期记忆库初始化失败，已暂停记忆读写；聊天仍可使用。请检查数据库及磁盘后重启重试。')
     }))
     await Promise.all(startupTasks)
 
     // 2. 数据库就绪后，继续执行后续步骤
     // 启动记忆整理守护进程（它会自动处理延迟执行，不阻塞）
-    const consolidator = runtime.memory ? new MemoryConsolidator() : undefined
+    const consolidator = memoryReady ? new MemoryConsolidator() : undefined
     consolidator?.startDaemon('default')
 
     // 3. 串行获取系统配置和构建服务器（确保构建前 process.env 已注入最新配置）

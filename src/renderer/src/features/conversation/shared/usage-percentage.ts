@@ -1,3 +1,4 @@
+import { t } from '@renderer/core/i18n'
 import type { UsageDetailRow } from './usage'
 
 export interface UsagePercentage {
@@ -39,11 +40,11 @@ export function overallCacheHitRate(summary: readonly UsageDetailRow[]): Overall
 
   for (const row of summary) {
     if (row.unknown || row.subtotal) continue
-    if (row.label === '累计输入 Prompt') {
+    if (row.kind === 'prompt_input' || (!row.kind && row.label === t('conversation.s2.usage.promptInput'))) {
       mainInputTokens += validTokenCount(row.tokens)
-    } else if (row.label === '缓存命中' && row.group === 'cache') {
+    } else if ((row.kind === 'cache_hit' || (!row.kind && row.label === t('conversation.s2.usage.cacheHit'))) && row.group === 'cache') {
       mainHitTokens += validTokenCount(row.tokens)
-    } else if (row.label === '子代理' || row.label === '子代理（已知用量）') {
+    } else if (row.kind === 'subagent_summary' || (!row.kind && (row.label === t('conversation.s2.usage.subagentShort') || row.label === t('conversation.s2.usage.subagentKnown')))) {
       for (const item of row.breakdown ?? []) {
         if (item.group === 'input' && !item.child) {
           subagentInputTokens += validTokenCount(item.tokens)
@@ -78,26 +79,26 @@ export function usagePercentage(
   summary: readonly UsageDetailRow[]
 ): UsagePercentage {
   const defaultLabel = row.child
-    ? row.group === 'output' ? '累计输出' : '累计输入'
-    : summary.some(item => item.unknown) ? '已知总用量' : '总用量'
+    ? row.group === 'output' ? t('conversation.s2.usage.cumulativeOutput') : t('conversation.s2.usage.cumulativeInput')
+    : summary.some(item => item.unknown) ? t('conversation.s2.usage.knownTotalUsage') : t('conversation.s2.usage.totalUsage')
   const basisLabel = row.shareOf?.label || defaultLabel
   const denominator = row.shareOf === undefined ? row.child ? null : total : row.shareOf?.tokens ?? null
   const basisTokens = denominator !== null && Number.isFinite(denominator) && denominator >= 0 ? denominator : null
   const base = { basisLabel, basisTokens }
 
-  if (row.unknown) return { ...base, value: '未知', reason: '此项用量尚未完整报告，无法计算占比。' }
+  if (row.unknown) return { ...base, value: t('conversation.s2.usage.unknown'), reason: t('conversation.s2.usage.reasonIncomplete') }
   if (!Number.isFinite(row.tokens) || row.tokens < 0) {
-    return { ...base, value: '—', reason: '此项用量不是有效的非负数，无法计算占比。' }
+    return { ...base, value: '—', reason: t('conversation.s2.usage.reasonInvalidValue') }
   }
   if (denominator === null) {
-    return { ...base, value: '—', reason: `缺少可核对的${basisLabel}，无法计算占比。` }
+    return { ...base, value: '—', reason: t('conversation.s2.usage.reasonMissingBasis', { basis: basisLabel }) }
   }
   if (!Number.isFinite(denominator) || denominator < 0) {
-    return { ...base, value: '—', reason: `${basisLabel}不是有效的非负数，无法计算占比。` }
+    return { ...base, value: '—', reason: t('conversation.s2.usage.reasonInvalidBasis', { basis: basisLabel }) }
   }
-  if (denominator === 0) return { ...base, value: '—', reason: `${basisLabel}为 0，无法计算占比。` }
+  if (denominator === 0) return { ...base, value: '—', reason: t('conversation.s2.usage.reasonZeroBasis', { basis: basisLabel }) }
   if (row.tokens > denominator) {
-    return { ...base, value: '—', reason: `此项用量超过${basisLabel}，无法确认占比。` }
+    return { ...base, value: '—', reason: t('conversation.s2.usage.reasonExceedsBasis', { basis: basisLabel }) }
   }
   return { ...base, value: formatPercentValue(row.tokens, denominator) }
 }

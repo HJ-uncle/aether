@@ -355,8 +355,13 @@ test('Work 图像模型：导入 Responses、添加 Images、原图落盘、归�
   const editImageDescription = async (p: Page, prompt: string): Promise<void> => {
     const reply = work(p).getByRole('article', { name: 'AI 回复' }).last()
     await expect(reply.getByRole('button', { name: /^(继续|继续任务|核对并继续)$/ })).toHaveCount(0)
-    await reply.getByRole('button', { name: '任务恢复更多操作', exact: true }).click()
-    await p.getByRole('menuitem', { name: '编辑原描述', exact: true }).click()
+    await expect(reply.locator('.work-image-batch')).toHaveCount(0)
+    const count = observed.length
+    const replies = work(p).getByRole('article', { name: 'AI 回复' })
+    const before = await replies.count()
+    await reply.getByRole('button', { name: '放回输入框', exact: true }).click()
+    await expect(replies).toHaveCount(before)
+    expect(observed).toHaveLength(count)
     await expect(editor(p)).toHaveText(prompt)
   }
   const checkProjectImage = (item: FinalResultItem, workspace = project, bytes = pixels): string => {

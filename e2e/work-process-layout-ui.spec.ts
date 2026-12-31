@@ -19,6 +19,9 @@ const settled = 'work-process-layout-settled', live = 'work-process-layout-live'
 const titles = new Map([[settled, '核对完整文档处理过程'], [live, '继续检查文档处理过程'], [paged, '核对长过程的分页阅读'], [threshold, '核对三步与四步的边界'], [thinkingOnly, '只含思考和最终回复']])
 const bulk = 'work-process-layout-bulk-live'
 titles.set(bulk, '核对单次命令的批量文件记录')
+const singleChange = 'work-process-layout-single-change', groupedChange = 'work-process-layout-grouped-change'
+titles.set(singleChange, '核对单组文件汇总')
+titles.set(groupedChange, '核对多组文件汇总')
 const finalText = 'PROCESS_LAYOUT_FINAL：文档检查已完成。\n\n所有页面均已核对，正文只保留交付结论。'
 const noteText = 'PROCESS_LAYOUT_NOTE：正在核对页面尺寸和内容层次，下一步检查实际画面。'
 const errors: string[] = [], mutations: string[] = [], streams = new Map<string, ServerResponse>()
@@ -44,6 +47,12 @@ const bulkChanges: EngineFileChange[] = Array.from({ length: 150 }, (_, index) =
   oldHash: 'missing', status: 'pending', truncated: false, createdAt: now + 3
 }))
 
+function changesFor(id: string): EngineFileChange[] {
+  if (id === bulk) return bulkChanges
+  if (id !== singleChange && id !== groupedChange) return []
+  return [{ ...bulkChanges[0], id: `${id}-change`, sessionId: id, runId: `${id}-root`, turnId: `${id}-turn`, toolCallId: toolId(id, 0) }]
+}
+
 function history(id: string): EngineHistoryRow[] {
   const run = ownedRun(id)
   if (!run) return []
@@ -51,12 +60,22 @@ function history(id: string): EngineHistoryRow[] {
   const row = (suffix: string, role: string, content: unknown, offset: number): EngineHistoryRow => ({
     id: `${id}-${suffix}`, role, content, createdAt: now + offset, conversationId: run.turnId, metadata
   })
+  const answer = (): EngineHistoryRow => ({ ...row('answer', 'assistant', finalText, 38_000),
+    metadata: { ...metadata, finalResult: { schemaVersion: 1, sessionId: id, turnId: run.turnId, runId: run.runId,
+      assistantMessageId: run.assistantMessageId, text: finalText, publishedAt: now + 38_000, items: [] } } })
   const rows: EngineHistoryRow[] = []
-  if (id === bulk) return [row('user', 'user', titles.get(id), 0),
-    { ...row('call-0', 'assistant', '', 2), toolCall: { id: toolId(id, 0), name: 'execute_cmd', args: { command: 'npm install' } } },
-    { ...row('result-0', 'tool', '已安装运行依赖。', 3), toolCallId: toolId(id, 0), success: true,
-      metadata: { ...metadata, success: true, changes: bulkChanges } }
-  ]
+  const changes = changesFor(id)
+  if (changes.length) {
+    rows.push(row('user', 'user', titles.get(id), 0),
+      { ...row('call-0', 'assistant', '', 2), toolCall: { id: toolId(id, 0), name: 'execute_cmd', args: { command: 'npm install' } } },
+      { ...row('result-0', 'tool', '已安装运行依赖。', 3), toolCallId: toolId(id, 0), success: true,
+        metadata: { ...metadata, success: true, changes } })
+    if (id === groupedChange) rows.push(row('note', 'assistant', '继续核对许可证。', 4),
+      { ...row('call-1', 'assistant', '', 5), toolCall: { id: toolId(id, 1), name: 'read_file', args: { path: bulkChanges[0].path } } },
+      { ...row('result-1', 'tool', '已核对。', 6), toolCallId: toolId(id, 1), success: true, metadata: { ...metadata, success: true } })
+    if (id !== bulk) rows.push(answer())
+    return rows
+  }
   if (id === live) {
     const previous = previousRun(), earlier = { rootRunId: previous.runId, turnId: previous.turnId }
     rows.push({ id: previous.userMessageId, role: 'user', content: '先保留完整的既有审阅记录。', createdAt: previous.createdAt,
@@ -96,9 +115,7 @@ function history(id: string): EngineHistoryRow[] {
   )
   if (id === thinkingOnly) rows.push({ ...row('reasoning-only', 'assistant', '', 1),
     reasoningContent: 'THINKING_ONLY：这一轮无需工具，保留思考记录并直接给出最终结论。' })
-  if (id !== live) rows.push({ ...row('answer', 'assistant', finalText, 38_000),
-    metadata: { ...metadata, finalResult: { schemaVersion: 1, sessionId: id, turnId: run.turnId, runId: run.runId,
-      assistantMessageId: run.assistantMessageId, text: finalText, publishedAt: now + 38_000, items: [] } } })
+  if (id !== live) rows.push(answer())
   return rows
 }
 
@@ -133,7 +150,7 @@ const server = createServer((request, response) => { void (async () => {
     : path === '/api/v1/models' ? [{ id: model, modelId: model, provider: 'openai', displayName: '过程布局测试模型', isEnabled: true, capabilities: { toolCalling: true } }]
     : path === '/api/v1/chat/snapshot' ? { schemaVersion: 1, sessionId: id, source: isLive(id) ? 'live' : 'persisted',
       eventId: isLive(id) ? `${run!.runId}:${id === bulk ? bulkProjections.length : projections.length}` : null, finished: !isLive(id), history: rows,
-      projection: id === bulk ? bulkProjections : id === live ? projections : [], run, runs: run ? id === live ? [previousRun(), run] : [run] : [], subagentRuns: [], todos: [], changes: id === bulk ? bulkChanges : [], commandJobs: [] }
+      projection: id === bulk ? bulkProjections : id === live ? projections : [], run, runs: run ? id === live ? [previousRun(), run] : [run] : [], subagentRuns: [], todos: [], changes: changesFor(id), commandJobs: [] }
     : path === '/api/v1/chat/status' ? { running: isLive(id), finished: !isLive(id), run, lastEventId: isLive(id) ? `${run!.runId}:${id === bulk ? bulkProjections.length : projections.length}` : null }
     : path === '/api/v1/chat/runs' ? { runs: run ? id === live ? [previousRun(), run] : [run] : [] }
     : path === '/api/v1/conversation/history' ? rows
@@ -237,8 +254,57 @@ async function waitForProcessLayout(): Promise<void> {
 async function expectInlineProcess(): Promise<void> {
   await expect(viewport()).toBeVisible()
   await expect(message().locator('.work-message__process-toggle, .work-message__process-navigation')).toHaveCount(0)
-  await expect(message().locator('.work-message__process-bar:not(:has(.work-message__file-summary-trigger))')).toHaveCount(0)
+  await expect(message().locator('.work-message__process-bar')).toHaveCount(0)
   await expect(message().locator('.work-message__body, .work-message__answer, .work-message__process-divider')).toHaveCount(0)
+}
+
+async function expectFilesInlineInProcessBar(count: number, single: boolean): Promise<void> {
+  const trigger = message().locator('.work-message__file-summary-trigger')
+  await expect(trigger).toHaveCount(1)
+  await expect(trigger).toBeVisible()
+  await expect(trigger).toHaveText(`已修改 ${count} 个文件`)
+  const layout = await trigger.evaluate((button, isSingle) => {
+    const bar = button.closest(isSingle ? '.work-process-section__bar' : '.work-message__process-bar')
+    const toggleButton = bar?.querySelector(isSingle ? '.work-process-section__toggle' : '.work-message__process-toggle')
+    if (!bar || !toggleButton) return null
+    const barStyle = getComputedStyle(bar)
+    const buttonStyle = getComputedStyle(button)
+    const toggleRect = toggleButton.getBoundingClientRect()
+    const buttonRect = button.getBoundingClientRect()
+    const expanded = bar.getAttribute('data-expanded') === 'true'
+    return {
+      sameRow: Math.abs(toggleRect.top - buttonRect.top) <= 1 && Math.abs(toggleRect.bottom - buttonRect.bottom) <= 1,
+      afterToggle: buttonRect.left >= toggleRect.right - 1,
+      transparentBar: expanded ? true : barStyle.backgroundColor === 'rgba(0, 0, 0, 0)',
+      transparentTrigger: buttonStyle.backgroundColor === 'rgba(0, 0, 0, 0)',
+      toggleText: toggleButton.textContent ?? ''
+    }
+  }, single)
+  expect(layout).not.toBeNull()
+  expect(layout!.sameRow).toBe(true)
+  expect(layout!.afterToggle).toBe(true)
+  expect(layout!.transparentBar).toBe(true)
+  expect(layout!.transparentTrigger).toBe(true)
+  if (single) expect(layout!.toggleText).not.toContain('文件变更')
+}
+
+async function expectFilesBelowProcess(count: number): Promise<void> {
+  const trigger = message().locator('.work-message__file-summary-trigger')
+  await expect(trigger).toHaveCount(1)
+  await expect(trigger).toBeVisible()
+  await expect(trigger).toHaveText(`已修改 ${count} 个文件`)
+  const layout = await trigger.evaluate(button => {
+    const turn = button.closest('.work-message')!
+    const process = turn.querySelector('.work-message__process') ?? turn.querySelector('.work-message__process-bar')!
+    const reply = turn.querySelector('.work-message__process-divider, .work-message__answer, .work-message__body')
+    const bounds = button.getBoundingClientRect()
+    return {
+      afterProcess: Boolean(process.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING),
+      below: bounds.top >= process.getBoundingClientRect().bottom - 1,
+      beforeReply: !reply || bounds.bottom <= reply.getBoundingClientRect().top + 1
+    }
+  })
+  expect(layout).toEqual({ afterProcess: true, below: true, beforeReply: true })
 }
 
 async function expectProcessHeaderLayout(expanded: boolean, hasAnswer = true): Promise<void> {
@@ -340,7 +406,8 @@ test.describe.serial('Work 展开过程阅读', () => {
     await new Promise<void>((done, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', done) })
     const address = server.address(); if (!address || typeof address === 'string') throw new Error('Missing fixture port')
     const origin = `http://127.0.0.1:${address.port}`; source = engineStorageKey({ mode: 'remote', baseUrl: origin })
-    writeFileSync(join(fixture, 'settings.json'), JSON.stringify({ engineMode: 'remote', remoteBaseUrl: origin,
+    // These assertions exercise the chronological step bar and standalone tool groups.
+    writeFileSync(join(fixture, 'settings.json'), JSON.stringify({ engineMode: 'remote', remoteBaseUrl: origin, taskModeWork: false,
       remoteWorkspaceRoot: workspaceRoot, autoStartEngine: true, lastSessionId: '', lastFolder: '', lastModelId: model, appearance: 'light', thinkingMode: 'off' }))
     const env = Object.fromEntries(Object.entries(process.env).flatMap(([key, value]) => value === undefined ? [] : [[key, value]]))
     for (const key of Object.keys(env)) if (['ELECTRON_RUN_AS_NODE', 'ELECTRON_RENDERER_URL', 'AETHER_IDE_REMOTE_API_KEY',
@@ -349,7 +416,7 @@ test.describe.serial('Work 展开过程阅读', () => {
     app = await electron.launch({ args: [process.env.AETHER_E2E_APP_ENTRY || join(root, 'out/main/index.js'), `--user-data-dir=${fixture}`], cwd: root, env })
     page = await app.firstWindow(); page.on('pageerror', error => errors.push(error.message)); page.on('crash', () => errors.push('Renderer crashed'))
     await app.evaluate(({ BrowserWindow }) => { const window = BrowserWindow.getAllWindows()[0]; window.setContentSize(1440, 1000); window.show(); window.focus() })
-    await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+    await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
     imageDataUrl = await page.evaluate(() => {
       const canvas = document.createElement('canvas'); canvas.width = 960; canvas.height = 1440
       const context = canvas.getContext('2d'); if (!context) throw new Error('Fixture canvas unavailable')
@@ -763,7 +830,7 @@ test.describe.serial('Work 展开过程阅读', () => {
     await expect(group.locator('[data-work-tool-id]')).toHaveCount(0)
     await expectInlineProcess()
     finish(43)
-    await expect(summary).toHaveText('等待 Agent 响应…')
+    await expect(summary).toHaveText('正在处理任务…')
     const preferences = page.getByRole('dialog', { name: '对话偏好', exact: true })
     await conversation().getByRole('button', { name: '对话偏好', exact: true }).click()
     const visibility = preferences.getByRole('switch', { name: '显示思考', exact: true })
@@ -785,9 +852,36 @@ test.describe.serial('Work 展开过程阅读', () => {
     finish(44)
   })
 
+  test('无计划时单组和多组的已修改文件与过程栏同行且无背景，收起展开不影响弹层', async () => {
+    for (const id of [singleChange, groupedChange]) {
+      const isSingle = id === singleChange
+      await selectTask(id)
+      const control = isSingle ? message().locator('.work-process-section__bar .work-process-section__toggle') : toggle()
+      await expect(control).toHaveAttribute('aria-expanded', 'false')
+      await expect(message().locator('.work-message__answer')).toContainText('PROCESS_LAYOUT_FINAL')
+      await expectFilesInlineInProcessBar(1, isSingle)
+      await control.click()
+      await expect(control).toHaveAttribute('aria-expanded', 'true')
+      await expect(message().locator('.work-message__process-navigation')).toBeVisible()
+      await waitForProcessLayout()
+      await expectFilesInlineInProcessBar(1, isSingle)
+      await message().locator('.work-message__file-summary-trigger').click()
+      const files = page.getByRole('list', { name: '修改文件列表', exact: true })
+      await expect(files).toContainText('LICENSE')
+      await page.keyboard.press('Escape')
+      await expect(files).toBeHidden()
+      await expect(control).toHaveAttribute('aria-expanded', 'true')
+      await control.click()
+      await expect(control).toHaveAttribute('aria-expanded', 'false')
+      await expect(message().locator('[data-process-scroll]')).toHaveCount(0)
+      await expectFilesInlineInProcessBar(1, isSingle)
+    }
+  })
+
   test('单次命令的 150 条文件记录默认收起，手动展开后新正文不打断阅读', async ({}, info) => {
     await selectTask(bulk)
     await expectInlineProcess()
+    await expectFilesBelowProcess(150)
     const group = viewport().locator(`[data-process-section="tool:${toolId(bulk, 0)}"]`)
     const button = group.locator(':scope > .work-process-section__toggle')
     const files = group.locator('.work-file-change-row')
@@ -811,12 +905,17 @@ test.describe.serial('Work 展开过程阅读', () => {
     }
 
     publish({ content: 'BULK_NEXT_NOTE：缓存文件已生成，继续检查运行环境。' })
-    await expect(viewport().locator('.work-message__process-note')).toContainText('BULK_NEXT_NOTE')
+    const liveBody = message().locator('.work-message__body')
+    await expect(liveBody).toContainText('BULK_NEXT_NOTE')
+    await expectFilesBelowProcess(150)
+    await expect(viewport()).not.toContainText('BULK_NEXT_NOTE')
     await expect(button).toHaveAttribute('aria-expanded', 'true')
     await expect(files).toHaveCount(150)
     await setSectionOpen(group, false)
     await expect(files).toHaveCount(0)
     publish({ toolStart: { id: toolId(bulk, 1), name: 'execute_cmd', args: { command: 'mh doctor' } } })
+    await expect(liveBody).toContainText('BULK_NEXT_NOTE')
+    await expect(viewport()).not.toContainText('BULK_NEXT_NOTE')
     const next = viewport().locator(`[data-process-section="tool:${toolId(bulk, 1)}"]`)
     await expect(next.locator('.work-process-section__toggle')).toHaveAttribute('aria-expanded', 'false')
     await setSectionOpen(next, true)
@@ -838,7 +937,9 @@ test.describe.serial('Work 展开过程阅读', () => {
     await expectContainedReceipt(last); await expect(last).toBeEnabled()
     publish({ toolEnd: { id: toolId(bulk, 1), name: 'execute_cmd', output: 'Environment healthy', success: true } })
     publish({ content: 'BULK_FINAL_NOTE：环境检查完成。' })
-    await expect(viewport()).toContainText('BULK_FINAL_NOTE')
+    await expect(liveBody).toContainText('BULK_FINAL_NOTE')
+    await expect(viewport().locator('.work-message__process-note')).toContainText('BULK_NEXT_NOTE')
+    await expect(viewport()).not.toContainText('BULK_FINAL_NOTE')
     await expect(button).toHaveAttribute('aria-expanded', 'true')
     await expect(group).toHaveAttribute('data-tool-count', '1')
     await expect(button.locator('.work-process-section__running')).toHaveCount(0)
@@ -846,6 +947,34 @@ test.describe.serial('Work 展开过程阅读', () => {
     await expect(button.locator('.work-process-section__chevron')).toBeVisible()
     await expect(button).toContainText('工具调用 1')
     await expect(button).toContainText('文件变更 150')
+    const tailStatus = message().locator('.work-message__processing')
+    await expect(tailStatus).toHaveCount(1)
+    await expect(tailStatus).toHaveText('正在生成回复…')
+    await expect(tailStatus.locator('.ui-spinner--bars > i')).toHaveCount(3)
+    publish({ thinking: 'BULK_HIDDEN_THOUGHT' })
+    await expect(tailStatus).toHaveText('正在思考…')
+    publish({ toolStart: { id: toolId(bulk, 2), name: 'read_file', args: { path: `${workspaceRoot}/check.txt` } } })
+    await expect(tailStatus).toHaveCount(0)
+    const running = message().locator('.work-process-section__toggle[data-running="true"]')
+    await expect(running).toBeVisible()
+    const shortHeight = (await running.boundingBox())!.height
+    publish({ toolEnd: { id: toolId(bulk, 2), name: 'read_file', output: 'ok', success: true } })
+    const longCommand = `node -e "${'const value=1;'.repeat(24)}"`
+    publish({ toolStart: { id: toolId(bulk, 3), name: 'execute_cmd', args: { command: longCommand } } })
+    publish({ content: 'BULK_WAITING_NOTE：等待命令执行。' })
+    await expect(running).toContainText('node -e')
+    await expect(tailStatus).toHaveCount(0)
+    const longStatusBox = (await running.boundingBox())!
+    expect(Math.abs(longStatusBox.height - shortHeight)).toBeLessThanOrEqual(1)
+    const tailText = running.locator('.work-process-section__running')
+    await expect(tailText).toHaveAttribute('title', new RegExp('node -e'))
+    const overflow = await tailText.evaluate(node => ({
+      whiteSpace: getComputedStyle(node).whiteSpace,
+      textOverflow: getComputedStyle(node).textOverflow,
+      clipped: node.scrollWidth > node.clientWidth
+    }))
+    expect(overflow).toEqual({ whiteSpace: 'nowrap', textOverflow: 'ellipsis', clipped: true })
+    publish({ toolEnd: { id: toolId(bulk, 3), name: 'execute_cmd', output: 'ok', success: true } })
     const path = info.outputPath('bulk-file-receipts.png')
     await page.screenshot({ path, animations: 'disabled' }); await info.attach('批量文件回执', { path, contentType: 'image/png' })
   })
@@ -1015,5 +1144,82 @@ test.describe.serial('Work 展开过程阅读', () => {
     await header.click()
     await expect(header).toHaveAttribute('aria-expanded', 'false')
     await expect(item.locator('.logline__detail')).toHaveCount(0)
+  })
+
+  test('批量编辑与查询在准备、逐项执行与结束阶段展示真实进度条（明暗主题）', async ({}, info) => {
+    await selectTask(live)
+    await expectInlineProcess()
+    await expect.poll(() => streams.has(live)).toBe(true)
+    const publish = (payload: ChatSsePayload): void => {
+      projections.push(payload)
+      streams.get(live)!.write(`id: ${ownedRun(live)!.runId}:${projections.length}\ndata: ${JSON.stringify(payload)}\n\n`)
+    }
+    const shotDir = join(root, '.e2e-tmp', 'batch-progress-verify')
+    mkdirSync(shotDir, { recursive: true })
+
+    publish({ content: '准备批量更新组件与排查引用。' })
+    const editId = toolId(live, 60)
+    const queryId = toolId(live, 61)
+    const group = viewport().locator(`[data-process-section="tool:${editId}"]`)
+    const summary = group.locator('.work-process-section__toggle')
+
+    // 1. Streaming toolArgs (preparing edits) -> collapsed header keeps text only; tool row shows preparing meter.
+    publish({ toolStart: { id: editId, name: 'edit_file' } })
+    publish({ toolArgs: { id: editId, name: 'edit_file', args: '{"files":[{"path":"src/a.ts"}' } })
+    await expect(summary).toContainText('正在准备修改')
+    await expect(summary.locator('.work-progress-meter')).toHaveCount(0)
+
+    // Expand tool group to check inline CompactToolRow during preparation.
+    await summary.click()
+    const editRow = receipt(live, 60)
+    await expect(editRow.locator('.logline__status')).toHaveText('正在准备修改')
+    await expect(editRow.locator('.work-progress-meter[data-progress-kind="preparing"]')).toBeVisible()
+
+    // 2. Full toolStart + fileBatchProgress (determinate 0/4 -> 2/4) in light & dark themes + docked bar.
+    const batchFiles = ['src/a.ts', 'src/b.ts', 'src/c.ts', 'src/d.ts'].map(path => ({ path: `${workspaceRoot}/${path}` }))
+    publish({ toolStart: { id: editId, name: 'edit_file', args: { files: batchFiles } } })
+    publish({ fileBatchProgress: { toolCallId: editId, processed: 0, total: 4 } })
+    await expect(editRow.locator('.logline__status')).toHaveText('已处理 0/4')
+    await expect(editRow.locator('.work-progress-meter[data-progress-kind="determinate"]')).toHaveAttribute('data-progress-processed', '0')
+
+    publish({ fileBatchProgress: { toolCallId: editId, processed: 2, total: 4 } })
+    await expect(editRow.locator('.logline__status')).toHaveText('已处理 2/4')
+    await expect(summary).toContainText('已处理 2/4')
+    await expect(summary.locator('.work-progress-meter')).toHaveCount(0)
+
+    // Type a draft so the docked run status bar appears with text progress only (no outer bar).
+    const composer = conversation().locator('[contenteditable="true"]').first()
+    await composer.click()
+    await page.keyboard.type('检查进度栏')
+    const dockedBar = page.locator('.work-run-status--docked')
+    await expect(dockedBar).toBeVisible()
+    await expect(dockedBar.locator('.work-run-status__detail')).toContainText('已处理 2/4')
+    await expect(dockedBar.locator('.work-progress-meter')).toHaveCount(0)
+
+    for (const appearance of ['light', 'dark'] as const) {
+      await page.locator('html').evaluate((el, value) => el.setAttribute('data-appearance', value), appearance)
+      const shot = join(shotDir, `batch-edit-progress-${appearance}.png`)
+      await page.screenshot({ path: shot, animations: 'disabled' })
+      await info.attach(`batch-edit-progress-${appearance}`, { path: shot, contentType: 'image/png' })
+    }
+    await page.locator('html').evaluate(el => el.setAttribute('data-appearance', 'light'))
+
+    // Clear draft and finish batch edit -> meter disappears cleanly.
+    await composer.click()
+    await page.keyboard.press('Control+A')
+    await page.keyboard.press('Backspace')
+    publish({ toolEnd: { id: editId, name: 'edit_file', output: JSON.stringify({ batch: true, batchStatus: 'all_succeeded', files: batchFiles.map(f => ({ path: f.path, success: true })) }), success: true } })
+    await expect(editRow.locator('.work-progress-meter')).toHaveCount(0)
+
+    // 3. Unknown-total query (grep) -> indeterminate bar on tool row only, never fake percentage.
+    publish({ toolStart: { id: queryId, name: 'grep', args: { pattern: 'sessionToolProgress' } } })
+    const queryRow = receipt(live, 61)
+    await expect(queryRow.locator('.logline__status')).toHaveText('查找中')
+    await expect(queryRow.locator('.work-progress-meter[data-progress-kind="indeterminate"]')).toBeVisible()
+    await expect(summary.locator('.work-progress-meter')).toHaveCount(0)
+    await expect(queryRow).not.toContainText('%')
+
+    publish({ toolEnd: { id: queryId, name: 'grep', output: 'Found 3 matches', success: true } })
+    await expect(queryRow.locator('.work-progress-meter')).toHaveCount(0)
   })
 })

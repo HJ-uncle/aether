@@ -1,4 +1,5 @@
 import type { JSX } from 'react'
+import { useT } from '@renderer/core/i18n'
 import { DEFAULT_SEARCH_EXCLUDE } from '@shared/ipc'
 import { ExcludeSettingsView, useExcludeSettings } from './ExcludeSettingsView'
 
@@ -10,6 +11,7 @@ import { ExcludeSettingsView, useExcludeSettings } from './ExcludeSettingsView'
  * 用户也不必为了搜索再抄一遍文件排除里已有的规则。
  */
 export function SearchExcludeSettingsView(): JSX.Element {
+  const t = useT()
   const [value, setValue] = useExcludeSettings('searchExclude')
 
   return (
@@ -19,16 +21,14 @@ export function SearchExcludeSettingsView(): JSX.Element {
       value={value}
       defaults={DEFAULT_SEARCH_EXCLUDE}
       onChange={setValue}
-      legend="搜索排除"
-      ariaLabel="搜索排除规则"
-      emptyHint="当前没有搜索排除规则。"
-      placeholder="例如 **/node_modules"
+      legend={t('settings.searchExclude.legend')}
+      ariaLabel={t('settings.searchExclude.ariaLabel')}
+      emptyHint={t('settings.searchExclude.emptyHint')}
+      placeholder={t('settings.searchExclude.placeholder')}
       hint={
         <>
-          命中的文件与目录不会出现在全文搜索结果中（目录命中时整棵子树都会跳过，
-          顺带省下遍历时间）。本表与上方的文件排除规则取并集，
-          同名模式以本表为准。取消勾选表示「显式搜索」，可用来把默认排除的{' '}
-          <code>node_modules</code> 放回结果里。
+          {t('settings.searchExclude.hintPart1')} <code>node_modules</code>{' '}
+          {t('settings.searchExclude.hintPart2')}
         </>
       }
     />

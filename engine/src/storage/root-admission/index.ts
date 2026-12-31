@@ -10,7 +10,7 @@ export interface EngineDatabaseNamespace { id: string; generation: string }
 export interface AdmissionPredecessor { runId: string; attemptId: string; version: number }
 export interface UserAdmissionSelector {
   protocolVersion: 1; namespace: EngineDatabaseNamespace; requestKey: string; bodyDigest: string
-  owner: 'work' | 'code'; predecessor: AdmissionPredecessor | null
+  owner: 'work'; predecessor: AdmissionPredecessor | null
 }
 export interface PreparedUserAdmission extends UserAdmissionSelector { sessionId: string; userContent: Message['content']; userMetadata?: Record<string, unknown> }
 export interface UserAdmissionReceipt extends UserAdmissionSelector {
@@ -85,12 +85,12 @@ export function prepareUserAdmission(body: Record<string, unknown>, transport: {
   const value = body.admission
   if (!object(value)) admissionError('INVALID_ADMISSION', 400)
   exactFields(value, ['protocolVersion', 'namespace', 'requestKey', 'bodyDigest', 'owner', 'predecessor'])
-  if (value.protocolVersion !== 1 || !identity(value.requestKey) || typeof value.bodyDigest !== 'string' || !/^[a-f0-9]{64}$/.test(value.bodyDigest) || !['work', 'code'].includes(String(value.owner))) admissionError('INVALID_ADMISSION', 400)
+  if (value.protocolVersion !== 1 || !identity(value.requestKey) || typeof value.bodyDigest !== 'string' || !/^[a-f0-9]{64}$/.test(value.bodyDigest) || value.owner !== 'work') admissionError('INVALID_ADMISSION', 400)
   // Attachment-only submissions carry an explicit empty display message; the
   // existing attachment validator below still rejects malformed file labels.
   const attachmentOnly = Array.isArray(body.attachments) && body.attachments.length > 0
   if (!identity(body.sessionId) || !(typeof body.message === 'string' && (body.message.length || attachmentOnly) || Array.isArray(body.message) && body.message.length)) admissionError('ADMISSION_REQUIRES_SESSION_AND_MESSAGE', 400)
-  const base = { protocolVersion: 1 as const, namespace: validateNamespace(value.namespace), owner: value.owner as 'work' | 'code', predecessor: predecessor(value.predecessor) }
+  const base = { protocolVersion: 1 as const, namespace: validateNamespace(value.namespace), owner: 'work' as const, predecessor: predecessor(value.predecessor) }
   const bodyDigest = userAdmissionDigest(body, transport, base)
   if (bodyDigest !== value.bodyDigest) admissionError('ADMISSION_BODY_DIGEST_MISMATCH')
   const userMetadata: Record<string, unknown> = { ...(object(body.metadata) ? body.metadata : {}) }
@@ -161,7 +161,7 @@ export async function lookupUserAdmission(query: Query, tenantId: string, sessio
   catch { admissionError('ADMISSION_RECEIPT_UNAVAILABLE', 503) }
   try {
     predecessor(receipt.predecessor)
-    if (!row.state || receipt.protocolVersion !== 1 || !['work', 'code'].includes(receipt.owner) || receipt.assistantIdentityKind !== 'admission-anchor'
+    if (!row.state || receipt.protocolVersion !== 1 || receipt.owner !== 'work' || receipt.assistantIdentityKind !== 'admission-anchor'
       || !identity(receipt.attemptId) || !Number.isSafeInteger(receipt.rootVersion) || receipt.rootVersion < 1 || receipt.acceptedAt !== run.createdAt
       || receipt.requestKey !== selector.requestKey || receipt.bodyDigest !== selector.bodyDigest || receipt.namespace.id !== selector.namespace.id || receipt.namespace.generation !== selector.namespace.generation || receipt.sessionId !== sessionId || run.sessionId !== sessionId || run.runId !== receipt.rootRunId || run.turnId !== receipt.turnId || run.userMessageId !== receipt.userMessageId || row.user_message_id !== receipt.userMessageId || row.assistant_message_id !== receipt.assistantMessageId || !identity(run.attemptId) || run.seq !== receipt.rootSequence
       || typeof row.seed_json !== 'string' || createHash('sha256').update(row.seed_json).digest('hex') !== receipt.userSeedDigest

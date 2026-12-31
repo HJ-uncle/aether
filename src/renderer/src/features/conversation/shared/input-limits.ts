@@ -1,8 +1,9 @@
 import { mentionToken, type Mention } from './mention-context'
+import { t } from '@renderer/core/i18n'
 
 /** This is an editor text limit, never an attachment or send-payload limit. */
 export const COMPOSER_MAX_CHARS = 100_000
-export const COMPOSER_INPUT_LIMIT_MESSAGE = '输入框正文最多 100,000 个字符；超过 1,000 个字符的粘贴内容会保存为附件。'
+export const COMPOSER_INPUT_LIMIT_MESSAGE = t('conversation.s1.inputLimits.maxCharsMessage')
 
 interface ComposerDraft { text: string; mentions: readonly Mention[] }
 

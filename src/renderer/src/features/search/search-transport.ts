@@ -2,6 +2,7 @@ import type { FsFileContent } from '@shared/ipc'
 import { hasEncodedPathTraversal } from '@shared/path-safety'
 import { assertSessionFileTarget, readFile, writeFile, type SessionFileTarget } from '../../core/workspace/fs-client'
 import type { RemoteSearchTransport, RemoteWorkspaceItem } from './remote-search'
+import { t } from '@renderer/core/i18n'
 
 export interface SessionSearchDependencies {
   assertTarget(target: SessionFileTarget): void
@@ -15,7 +16,7 @@ function relativePath(value: string): string {
   const normalized = value.replace(/\\/g, '/')
   if (hasEncodedPathTraversal(value) || normalized.split('/').some(part =>
     !part || part === '.' || part === '..' || /[\u0000-\u001f\u007f:]/.test(part))) {
-    throw new Error('工作区搜索包含无效文件路径')
+    throw new Error(t('search.transport.invalidFilePath'))
   }
   return normalized
 }
@@ -31,7 +32,7 @@ export function sessionSearchFileTree(files: readonly string[]): RemoteWorkspace
       path = path ? `${path}/${parts[index]}` : parts[index]
       const type = index === parts.length - 1 ? 'file' : 'dir'
       let node = nodes.get(path)
-      if (node && node.type !== type) throw new Error('工作区搜索文件列表存在路径冲突')
+      if (node && node.type !== type) throw new Error(t('search.transport.pathConflict'))
       if (!node) {
         node = { name: parts[index], type, ...(type === 'dir' ? { children: [] } : {}) }
         parent.children!.push(node)
@@ -54,7 +55,7 @@ export function createSessionSearchTransport(target: SessionFileTarget, current:
   const allowedFiles = new Set(files.map(file => identity(absolute(file))))
   const completeReads = new Set<string>()
   const assertCurrent = (): void => {
-    if (!current()) throw new Error('工作区搜索已取消，请在当前会话重试')
+    if (!current()) throw new Error(t('search.transport.cancelled'))
     deps.assertTarget(target)
   }
   return {
@@ -64,20 +65,20 @@ export function createSessionSearchTransport(target: SessionFileTarget, current:
     async readFile(path) {
       assertCurrent()
       const fullPath = absolute(path), key = identity(fullPath)
-      if (!allowedFiles.has(key)) throw new Error('文件不在本次搜索结果中，请重新搜索并预览')
+      if (!allowedFiles.has(key)) throw new Error(t('search.transport.fileNotInResults'))
       completeReads.delete(key)
       const file = await deps.readFile(fullPath, target)
       assertCurrent()
       // A preview is never a safe replacement source, even when its notice makes it look complete.
-      if (file.truncated || file.tooLarge) throw new Error('文件内容被截断或超过读取上限，未搜索或替换此文件')
+      if (file.truncated || file.tooLarge) throw new Error(t('search.transport.fileTruncatedOrTooLarge'))
       if (!file.isBinary && !file.content.includes('\0')) completeReads.add(key)
       return { content: file.content, isBinary: file.isBinary, totalSize: file.size, originalLength: file.content.length }
     },
     async writeFile(path, content) {
       assertCurrent()
       const fullPath = absolute(path), key = identity(fullPath)
-      if (!allowedFiles.has(key)) throw new Error('文件不在本次搜索结果中，请重新搜索并预览')
-      if (!completeReads.has(key)) throw new Error('文件尚未完整读取，无法安全替换')
+      if (!allowedFiles.has(key)) throw new Error(t('search.transport.fileNotInResults'))
+      if (!completeReads.has(key)) throw new Error(t('search.transport.fileIncompleteRead'))
       completeReads.delete(key)
       await deps.writeFile(fullPath, content, target)
       // The replacer records this completed write before checking cancellation;

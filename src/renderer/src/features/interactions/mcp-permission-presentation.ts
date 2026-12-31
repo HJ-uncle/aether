@@ -1,21 +1,30 @@
+import { t } from '@renderer/core/i18n'
 import type { PendingInteraction } from '../../core/engine/pending'
 import type { PermissionField, PermissionPresentation } from './permission-presentation'
 
 type Data = Record<string, unknown>
-const titles = {
+// Engine preview envelopes use fixed Chinese action headings for protocol matching.
+const PROTOCOL_TITLES = {
   mcp_server_create: '创建 MCP 服务器',
   mcp_server_update: '编辑 MCP 服务器',
   mcp_server_set_enabled: '启停 MCP 服务器',
   mcp_server_delete: '删除 MCP 服务器',
   mcp_server_test: '测试 MCP 连接'
 } as const
-type Action = keyof typeof titles
-const descriptions: Record<Action, string> = {
-  mcp_server_create: '保存服务器配置，创建后处于停用状态。',
-  mcp_server_update: '保存本次服务器配置修改。',
-  mcp_server_set_enabled: '更改服务器的启用状态。',
-  mcp_server_delete: '删除所选范围内的服务器配置。',
-  mcp_server_test: '连接服务器并读取工具目录，完成后关闭连接。'
+type Action = keyof typeof PROTOCOL_TITLES
+const TITLE_KEYS: Record<Action, string> = {
+  mcp_server_create: 'interactions.mcp.title.create',
+  mcp_server_update: 'interactions.mcp.title.update',
+  mcp_server_set_enabled: 'interactions.mcp.title.setEnabled',
+  mcp_server_delete: 'interactions.mcp.title.delete',
+  mcp_server_test: 'interactions.mcp.title.test'
+}
+const DESCRIPTION_KEYS: Record<Action, string> = {
+  mcp_server_create: 'interactions.mcp.desc.create',
+  mcp_server_update: 'interactions.mcp.desc.update',
+  mcp_server_set_enabled: 'interactions.mcp.desc.setEnabled',
+  mcp_server_delete: 'interactions.mcp.desc.delete',
+  mcp_server_test: 'interactions.mcp.desc.test'
 }
 function record(value: unknown): Data | undefined {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -83,7 +92,7 @@ function view(value: unknown, id: unknown, location: unknown): Data | undefined 
 function prepared(question: string, action: Action): Data | undefined {
   const text = question.trim().replace(/^安全策略拦截了此操作，是否允许执行？\r?\n原因：/, '')
   const match = new RegExp(
-    `^${titles[action]}确认\\r?\\n\\r?\\n([\\s\\S]+)\\r?\\n\\r?\\n确认后执行以上操作。$`
+    `^${PROTOCOL_TITLES[action]}确认\\r?\\n\\r?\\n([\\s\\S]+)\\r?\\n\\r?\\n确认后执行以上操作。$`
   ).exec(text)
   if (!match) return undefined
   try {
@@ -110,41 +119,51 @@ function prepared(question: string, action: Action): Data | undefined {
 function display(key: string, value: unknown): string | undefined {
   if (value === undefined) return undefined
   if (key === 'scope')
-    return value === 'global' ? '本机全局' : value === 'project' ? '当前项目' : undefined
-  if (key === 'enabled') return typeof value === 'boolean' ? (value ? '启用' : '停用') : undefined
+    return value === 'global'
+      ? t('interactions.common.scopeGlobal')
+      : value === 'project'
+        ? t('interactions.common.scopeProject')
+        : undefined
+  if (key === 'enabled')
+    return typeof value === 'boolean'
+      ? value
+        ? t('interactions.common.enabled')
+        : t('interactions.common.disabled')
+      : undefined
   if (key === 'timeoutMs')
     return value === null
-      ? '默认'
+      ? t('interactions.common.default')
       : typeof value === 'number'
         ? value === 0
-          ? '不限时'
-          : `${value} 毫秒`
+          ? t('interactions.common.unlimited')
+          : t('interactions.common.milliseconds', { value })
         : undefined
-  if (strings(value)) return value.length ? value.join('\n') : '无'
-  if (typeof value === 'boolean') return value ? '是' : '否'
+  if (strings(value)) return value.length ? value.join('\n') : t('interactions.common.none')
+  if (typeof value === 'boolean')
+    return value ? t('interactions.common.yes') : t('interactions.common.no')
   return typeof value === 'string' || typeof value === 'number'
-    ? String(value) || '（空）'
+    ? String(value) || t('interactions.common.empty')
     : undefined
 }
-const configLabels: Record<string, string> = {
-  name: '名称',
-  description: '用途',
-  transportType: '传输方式',
-  enabled: '状态',
-  command: '启动命令',
-  args: '启动参数',
-  url: '连接地址',
-  timeoutMs: '调用超时',
-  disabledTools: '停用工具'
+const CONFIG_LABEL_KEYS: Record<string, string> = {
+  name: 'interactions.field.name',
+  description: 'interactions.field.description',
+  transportType: 'interactions.mcp.field.transportType',
+  enabled: 'interactions.mcp.field.status',
+  command: 'interactions.mcp.field.command',
+  args: 'interactions.mcp.field.args',
+  url: 'interactions.mcp.field.url',
+  timeoutMs: 'interactions.mcp.field.timeoutMs',
+  disabledTools: 'interactions.mcp.field.disabledTools'
 }
-const connectionLabels: Record<string, string> = {
-  command: '启动程序',
-  argumentCount: '参数数量',
-  endpoint: '连接地址',
-  hasQuery: '包含查询参数',
-  hasCredentials: '包含连接凭据',
-  envKeys: '环境变量',
-  headerKeys: '请求头'
+const CONNECTION_LABEL_KEYS: Record<string, string> = {
+  command: 'interactions.mcp.field.program',
+  argumentCount: 'interactions.mcp.field.argumentCount',
+  endpoint: 'interactions.mcp.field.url',
+  hasQuery: 'interactions.mcp.field.hasQuery',
+  hasCredentials: 'interactions.mcp.field.hasCredentials',
+  envKeys: 'interactions.mcp.field.envKeys',
+  headerKeys: 'interactions.mcp.field.headerKeys'
 }
 function factsFor(config: Data, before?: Data, editing = false): PermissionField[] {
   const facts: PermissionField[] = []
@@ -157,10 +176,10 @@ function factsFor(config: Data, before?: Data, editing = false): PermissionField
     if (value === undefined && old !== undefined)
       formatted =
         key === 'timeoutMs'
-          ? '默认'
+          ? t('interactions.common.default')
           : ['hasQuery', 'hasCredentials'].includes(key)
-            ? '不适用'
-            : '无'
+            ? t('interactions.common.notApplicable')
+            : t('interactions.common.none')
     if (formatted === undefined) return
     facts.push({
       label,
@@ -168,15 +187,15 @@ function factsFor(config: Data, before?: Data, editing = false): PermissionField
       ...(old !== undefined && old !== formatted ? { previous: old } : {})
     })
   }
-  for (const [key, label] of Object.entries(configLabels)) {
+  for (const [key, labelKey] of Object.entries(CONFIG_LABEL_KEYS)) {
     if (['name', 'description'].includes(key) && (!editing || config[key] === before?.[key]))
       continue
-    add(key, label, config[key], before?.[key])
+    add(key, t(labelKey), config[key], before?.[key])
   }
   const connection = record(config.connection),
     oldConnection = record(before?.connection)
-  for (const [key, label] of Object.entries(connectionLabels))
-    add(key, label, connection?.[key], oldConnection?.[key])
+  for (const [key, labelKey] of Object.entries(CONNECTION_LABEL_KEYS))
+    add(key, t(labelKey), connection?.[key], oldConnection?.[key])
   return facts
 }
 
@@ -185,7 +204,7 @@ export function appendMcpPresentation(
   presentation: PermissionPresentation,
   pending: PendingInteraction
 ): boolean {
-  if (!Object.hasOwn(titles, pending.toolName)) return false
+  if (!Object.hasOwn(PROTOCOL_TITLES, pending.toolName)) return false
   const action = pending.toolName as Action
   const preview = prepared(pending.question, action),
     args = originalInput(record(pending.args), action)
@@ -202,7 +221,7 @@ export function appendMcpPresentation(
           : undefined
   const config = after ?? before ?? originalConfig
   presentation.kind = 'management'
-  presentation.title = presentation.confirmLabel = titles[action]
+  presentation.title = presentation.confirmLabel = t(TITLE_KEYS[action])
   presentation.destructive = action === 'mcp_server_delete'
   presentation.summary = nonempty(config?.name)
     ? config.name
@@ -210,19 +229,21 @@ export function appendMcpPresentation(
       ? input.id
       : undefined
   if (nonempty(config?.description))
-    presentation.fields.push({ label: '用途', value: config.description })
+    presentation.fields.push({ label: t('interactions.field.description'), value: config.description })
   const enabled =
     after?.enabled ?? (action === 'mcp_server_set_enabled' ? args?.enabled : undefined)
   if (action === 'mcp_server_set_enabled' && typeof enabled === 'boolean')
-    presentation.title = presentation.confirmLabel = enabled ? '启用 MCP 服务器' : '停用 MCP 服务器'
+    presentation.title = presentation.confirmLabel = enabled
+      ? t('interactions.mcp.title.enable')
+      : t('interactions.mcp.title.disable')
   const details: PermissionField[] = []
-  if (nonempty(input?.id)) details.push({ label: '服务器 ID', value: input.id })
-  if (scope(input?.scope)) details.push({ label: '范围', value: display('scope', input?.scope)! })
-  if (nonempty(preview?.configFile)) details.push({ label: '配置文件', value: preview.configFile })
+  if (nonempty(input?.id)) details.push({ label: t('interactions.mcp.field.serverId'), value: input.id })
+  if (scope(input?.scope)) details.push({ label: t('interactions.field.scope'), value: display('scope', input?.scope)! })
+  if (nonempty(preview?.configFile)) details.push({ label: t('interactions.mcp.field.configFile'), value: preview.configFile })
   presentation.sections.push({
     id: 'mcp-configuration',
-    label: '连接配置',
-    text: descriptions[action],
+    label: t('interactions.mcp.section.configuration'),
+    text: t(DESCRIPTION_KEYS[action]),
     ...(config
       ? {
           facts: factsFor(
@@ -236,8 +257,8 @@ export function appendMcpPresentation(
       : {})
   })
   if (action === 'mcp_server_test' && nonempty(preview?.notice))
-    presentation.sections.push({ id: 'mcp-test-notice', label: '测试说明', text: preview.notice })
+    presentation.sections.push({ id: 'mcp-test-notice', label: t('interactions.mcp.section.testNotice'), text: preview.notice })
   if (details.length)
-    presentation.sections.push({ id: 'mcp-details', label: '服务器信息', facts: details })
+    presentation.sections.push({ id: 'mcp-details', label: t('interactions.mcp.section.details'), facts: details })
   return true
 }

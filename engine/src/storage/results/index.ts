@@ -22,6 +22,20 @@ import { canonicalFilePathSync } from '../../shared/file-version.js'
 const digest = (value: string | Buffer): string => createHash('sha256').update(value).digest('hex')
 const schemas = new WeakMap<Client, Promise<void>>()
 
+type PublishedImages = () => Promise<FinalResult[]>
+
+/** Historical paths are opaque receipts. Never resolve them against cwd or probe the old workspace. */
+function imageReceiptKey(value: string): string | undefined {
+  if (typeof value !== 'string' || value.length > 4096 || /[\u0000-\u001f\u007f]|%[0-9a-f]{2}/i.test(value)) return undefined
+  const windows = /^[a-z]:[\\/]/i.test(value)
+  if (!windows && (!value.startsWith('/') || value.includes('\\'))) return undefined
+  const normalized = windows ? value.replace(/\\/g, '/').toLowerCase() : value
+  const parts = normalized.slice(windows ? 3 : 1).split('/')
+  if (parts.some(part => !part || part === '.' || part === '..')) return undefined
+  if (windows && parts.some(part => /[<>:"|?*]|[. ]$/.test(part) || /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(part))) return undefined
+  return normalized
+}
+
 export type ChildArtifactFileInput = { path: string; name?: string; expectedHash?: string }
 export type ChildArtifactInput = { childSessionId: string; runId: string; artifactId: string; name?: string }
 export type ResultFileInput = ChildArtifactFileInput | { toolCallId: string; imageIndex?: number; name?: string } | ChildArtifactInput
@@ -559,7 +573,6 @@ export class FinalResultStore {
         if (priorFrame.path===item.path && priorFrame.sha256===item.sha256 && priorFrame.imageFrame!.prompt===frame.prompt && recorded.length===inputItems.length && recorded.every((v,i)=>from(v)===from(inputItems[i]))) return prior!
         throw new Error('该帧已交付，不能用其他图片或提示词覆盖。')
       }
-      if ((prior?.items.at(-1)?.imageFrame?.index ?? 0) >= frame.index) throw new Error('图片帧顺序不正确。')
       const imageInputs = [...(prior?.imageInputs ?? [])]
       const selected = inputItems.map(input=>{
         // Sibling variants from the same admitted upload share a single source card. Two independent
@@ -581,8 +594,11 @@ export class FinalResultStore {
             ...(cleanHostModel ? { imageHostModel: cleanHostModel.slice(0, 256) } : {})
           }
         : prior?.imageModel
+      // Independent frames finish out of order. Publish each immediately, but keep the
+      // highest delivered frame last for continuation, even while there are gaps.
+      const items = [...(prior?.items ?? []), item].sort((a, b) => (a.imageFrame?.index ?? 0) - (b.imageFrame?.index ?? 0))
       const result: FinalResult = {schemaVersion:1,presentation:'generated-image',sessionId:scope.sessionId,turnId:scope.turnId,runId:scope.runId,assistantMessageId:messageId,
-        text:'',items:[...(prior?.items ?? []),item],...(imageInputs.length ? {imageInputs} : {}),...(normalizedModel ? {imageModel:normalizedModel} : {}),publishedAt:Date.now()}
+        text:'',items,...(imageInputs.length ? {imageInputs} : {}),...(normalizedModel ? {imageModel:normalizedModel} : {}),publishedAt:Date.now()}
       const args=[scope.tenantId,scope.sessionId,scope.runId,scope.turnId,scope.attemptId], serialized=JSON.stringify(result)
       ownedScope(ctx)
       await db.batch([
@@ -762,10 +778,38 @@ export class FinalResultStore {
     const row=rows[0], result:FinalResult|undefined=row?.final_result ? JSON.parse(String(row.final_result)) : undefined
     const assetId=result?.items.at(-1)?.assetId
     if (!assetId || !result) throw new Error('当前会话没有已生成的原图，请添加要修改的图片。')
-    const { item,bytes }=await this.verifiedAsset(scope.tenantId,scope.sessionId,result.runId,assetId,ctx.history)
+    return this.generatedReference(ctx, scope, result.runId, assetId)
+  }
+
+  /** Share discovery only within one input resolution. Each actual read still checks live publication and revocation. */
+  imageReferenceLookup(ctx: AgentContext): PublishedImages {
+    let results: Promise<FinalResult[]> | undefined
+    return () => results ??= this.publishedImageResults(ownedScope(ctx))
+  }
+
+  /** A fork keeps the original output path as a receipt, not as permission to open that file. */
+  async generatedReferenceByReceipt(ctx: AgentContext, receipt: string, published = this.imageReferenceLookup(ctx)): Promise<ImageReference | undefined> {
+    const scope = ownedScope(ctx), key = imageReceiptKey(receipt)
+    if (!key) return undefined
+    let match: ImageReference['sourceImage']
+    for (const result of await published()) {
+      if (result.presentation !== 'generated-image' || result.sessionId !== scope.sessionId) continue
+      // Legacy single-image publications predate imageFrame. Never consider imageInputs or generic deliveries.
+      for (const item of result.items) {
+        if (item.kind !== 'image' || imageReceiptKey(item.path) !== key) continue
+        if (match) return undefined
+        match = { runId: result.runId, assetId: item.assetId }
+      }
+    }
+    if (match) return this.generatedReference(ctx, scope, match.runId, match.assetId, key)
+  }
+
+  private async generatedReference(ctx: AgentContext, scope: Scope, runId: string, assetId: string, receiptKey?: string): Promise<ImageReference> {
+    const { item, bytes } = await this.verifiedAsset(scope.tenantId, scope.sessionId, runId, assetId, ctx.history, receiptKey)
     ownedScope(ctx)
     if (item.kind!=='image'||!(item.mimeType==='image/png'||item.mimeType==='image/jpeg'||item.mimeType==='image/webp')) throw new Error('上一张图不支持编辑，请添加 PNG、JPEG 或 WebP 原图。')
-    return {name:item.name,mimeType:item.mimeType,bytes,sourceImage:{runId:result.runId,assetId:item.assetId}}
+    if (item.size !== bytes.length || item.sha256 !== digest(bytes)) throw new Error('原图完整性校验失败。')
+    return {name:item.name,mimeType:item.mimeType,bytes,sourceImage:{runId,assetId:item.assetId}}
   }
 
   /** An attachment may carry a canvas hint, but only this session's published immutable bytes establish lineage. */
@@ -821,10 +865,11 @@ export class FinalResultStore {
     scope: Scope,
     matcher: (binding: NonNullable<FinalResultItem['sourceAttachment']>) => boolean,
     bytes: Buffer,
-    mimeType: string
+    mimeType: string,
+    published: PublishedImages
   ): Promise<ImageReference['sourceAttachment']> {
     const targetHash = digest(bytes)
-    const results = await this.publishedImageResults(scope)
+    const results = await published()
     let canonical: NonNullable<ImageReference['sourceAttachment']> | undefined
     for (const result of results) {
       for (const candidate of result.imageInputs ?? []) {
@@ -869,7 +914,8 @@ export class FinalResultStore {
     ctx: AgentContext,
     claim: NonNullable<ImageReference['sourceAttachment']>,
     bytes: Buffer,
-    mimeType: string
+    mimeType: string,
+    published = this.imageReferenceLookup(ctx)
   ): Promise<ImageReference['sourceAttachment']> {
     const scope = ownedScope(ctx)
     const exact = await this.verifiedPublishedAttachmentIdentity(
@@ -877,7 +923,8 @@ export class FinalResultStore {
       scope,
       binding => binding.messageId === claim.messageId && binding.attachmentId === claim.attachmentId,
       bytes,
-      mimeType
+      mimeType,
+      published
     )
     if (exact) return exact
     if (!(await this.messageOwnsUniqueAttachment(ctx, scope, claim.messageId, claim.attachmentId))) {
@@ -888,20 +935,19 @@ export class FinalResultStore {
       scope,
       binding => binding.attachmentId === claim.attachmentId,
       bytes,
-      mimeType
+      mimeType,
+      published
     )
   }
 
   /** Match a bound workspace file back to this session's verified generated image lineage when its immutable bytes still match. */
-  async sourceForWorkspacePath(ctx: AgentContext, canonicalPath: string, bytes: Buffer): Promise<ImageReference['sourceImage']> {
+  async sourceForWorkspacePath(ctx: AgentContext, canonicalPath: string, bytes: Buffer, published = this.imageReferenceLookup(ctx)): Promise<ImageReference['sourceImage']> {
     const scope = ownedScope(ctx)
     const targetHash = digest(bytes)
-    const normalize = (value: string) => {
-      const resolved = canonicalFilePathSync(value)
-      return process.platform === 'win32' ? resolved.toLowerCase() : resolved
-    }
+    // Outputs were saved with their canonical path. Comparing spellings avoids probing a parent workspace.
+    const normalize = (value: string) => process.platform === 'win32' ? value.replace(/\\/g, '/').toLowerCase() : value
     const normalizedTarget = normalize(canonicalPath)
-    const results = await this.publishedImageResults(scope)
+    const results = await published()
     for (const result of results) {
       if (!result.items?.length) continue
       for (let i = result.items.length - 1; i >= 0; i--) {
@@ -926,7 +972,8 @@ export class FinalResultStore {
     canonicalPath: string,
     bytes: Buffer,
     mimeType: string,
-    resolveHistoryPath: (rawPath: string) => Promise<string | undefined>
+    resolveHistoryPath: (rawPath: string) => Promise<string | undefined>,
+    published = this.imageReferenceLookup(ctx)
   ): Promise<ImageReference['sourceAttachment']> {
     const scope = ownedScope(ctx)
     const normalize = (value: string) => {
@@ -971,10 +1018,10 @@ export class FinalResultStore {
     }
     if (matchedAttachments.size !== 1) return undefined
     const candidate = matchedAttachments.values().next().value!
-    const published = await this.sourceForAttachmentReference(ctx, candidate, bytes, mimeType)
-    if (published) return published
+    const source = await this.sourceForAttachmentReference(ctx, candidate, bytes, mimeType, published)
+    if (source) return source
     // Only bind a never-published historical attachment when that attachmentId has no conflicting published receipt.
-    const results = await this.publishedImageResults(scope)
+    const results = await published()
     for (const result of results) {
       for (const input of result.imageInputs ?? []) {
         if (input.sourceAttachment?.attachmentId !== candidate.attachmentId) continue
@@ -1072,7 +1119,7 @@ export class FinalResultStore {
     return { result, item }
   }
 
-  private async verifiedAsset(tenantId: string, sessionId: string, runId: string, assetId: string, history: ConversationHistory): Promise<{ item: FinalResultItem; bytes: Buffer }> {
+  private async verifiedAsset(tenantId: string, sessionId: string, runId: string, assetId: string, history: ConversationHistory, receiptKey?: string): Promise<{ item: FinalResultItem; bytes: Buffer }> {
     const { item } = await this.authorizeAsset(tenantId, sessionId, runId, assetId, history)
     const bytes = item.mediaAssetId
       ? (await sessionMediaAssets.readVerifiedBuffer(tenantId, sessionId, item.mediaAssetId, MAX_RESULT_ASSET_BYTES)).bytes
@@ -1080,6 +1127,8 @@ export class FinalResultStore {
     // A concurrent history deletion or run replacement must not complete an old read.
     const current = await this.authorizeAsset(tenantId, sessionId, runId, assetId, history)
     if (current.item.sha256 !== item.sha256) throw new Error('Result asset changed during reading')
+    if (receiptKey && (current.result.presentation !== 'generated-image' || !current.result.items.includes(current.item) ||
+        imageReceiptKey(current.item.path) !== receiptKey)) throw new Error('Final result is not available')
     return { item, bytes }
   }
 

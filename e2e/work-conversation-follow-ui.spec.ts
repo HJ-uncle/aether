@@ -394,7 +394,7 @@ test.beforeAll(async () => {
   app = await electron.launch({ args: [process.env.AETHER_E2E_APP_ENTRY || join(root, 'out/main/index.js'), `--user-data-dir=${fixture}`, '--force-device-scale-factor=1'], cwd: root, env })
   page = await app.firstWindow(); page.on('pageerror', error => errors.push(error.message)); page.on('crash', () => errors.push('Renderer crashed'))
   await setWindow(1440, 900)
-  await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+  await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
 })
 test.afterEach(async ({}, info) => {
   if (page && !page.isClosed()) {
@@ -551,7 +551,7 @@ test('Work cold history exposes all 65 messages through a bounded window without
   seedColdHistory(current!.sessionId)
   await setWindow(1440, 900)
   await page.reload({ waitUntil: 'domcontentloaded' })
-  await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+  await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
   await expect(conversation()).toContainText('COLD_FINAL_60')
   await expectBottom('cold-history-initial-tail')
   const content = conversation().locator('.work-conversation__content')
@@ -716,7 +716,7 @@ async function loadCodeHistory(layout: 'virtual' | 'single-reply'): Promise<void
 
   await setWindow(1440, 900)
   await page.reload({ waitUntil: 'domcontentloaded' })
-  await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+  await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
   await expect(conversation()).toContainText('OFFSCREEN_TAIL_60')
   await expectBottom('offscreen-initial-tail')
 }

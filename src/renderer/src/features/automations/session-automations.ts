@@ -1,6 +1,7 @@
 import type { CronAutomationRun } from '@shared/automation'
+import { compareLocaleText, t } from '../../core/i18n'
 import type { AutomationJob } from './automation-client'
-import { RUN_LABELS } from './automation-draft'
+import { getRunLabel } from './automation-draft'
 
 export type SessionAutomationTone = 'running' | 'waiting' | 'failed' | 'enabled' | 'paused'
 
@@ -37,7 +38,7 @@ export function filterSessionAutomations(
       const aUpdated = typeof a.updatedAt === 'number' ? a.updatedAt : a.createdAt
       const bUpdated = typeof b.updatedAt === 'number' ? b.updatedAt : b.createdAt
       if (aUpdated !== bUpdated) return bUpdated - aUpdated
-      return a.name.localeCompare(b.name, 'zh-CN')
+      return compareLocaleText(a.name, b.name)
     })
 }
 
@@ -45,16 +46,20 @@ export function compactScheduleLabel(
   job: Pick<AutomationJob, 'configuration' | 'cronExpr'>
 ): string {
   const schedule = job.configuration?.schedule
-  if (!schedule) return job.cronExpr || '旧版规则'
-  if (schedule.kind === 'interval') return `每 ${schedule.everyMinutes} 分钟`
-  if (schedule.kind === 'once') return '一次性'
+  if (!schedule) return job.cronExpr || t('automations.schedule.legacyFallback')
+  if (schedule.kind === 'interval') {
+    return 'everySeconds' in schedule && schedule.everySeconds !== undefined
+      ? t('automations.schedule.everySeconds', { count: schedule.everySeconds })
+      : t('automations.schedule.everyMinutes', { count: schedule.everyMinutes })
+  }
+  if (schedule.kind === 'once') return t('automations.schedule.onceShort')
   if (schedule.kind === 'legacy') return schedule.expression
   const days = schedule.daysOfWeek
-  if (!days?.length || days.length === 7) return `每天 ${schedule.localTime}`
+  if (!days?.length || days.length === 7) return t('automations.schedule.dailyTime', { time: schedule.localTime })
   if (days.length === 5 && [1, 2, 3, 4, 5].every((day) => days.includes(day))) {
-    return `工作日 ${schedule.localTime}`
+    return t('automations.schedule.weekdaysTime', { time: schedule.localTime })
   }
-  return `每周 ${schedule.localTime}`
+  return t('automations.schedule.weeklyTime', { time: schedule.localTime })
 }
 
 function pad2(value: number): string {
@@ -65,13 +70,25 @@ export function formatNextRunCompact(nextRunAt: number | undefined, now = Date.n
   if (typeof nextRunAt !== 'number' || !Number.isFinite(nextRunAt)) return ''
   const target = new Date(nextRunAt)
   const current = new Date(now)
-  const time = `${pad2(target.getHours())}:${pad2(target.getMinutes())}`
+  const time = target.getSeconds() !== 0
+    ? `${pad2(target.getHours())}:${pad2(target.getMinutes())}:${pad2(target.getSeconds())}`
+    : `${pad2(target.getHours())}:${pad2(target.getMinutes())}`
   const targetDay = new Date(target.getFullYear(), target.getMonth(), target.getDate()).getTime()
   const currentDay = new Date(current.getFullYear(), current.getMonth(), current.getDate()).getTime()
   const diffDays = Math.round((targetDay - currentDay) / 86_400_000)
   if (diffDays === 0) return time
-  if (diffDays === 1) return `明天 ${time}`
+  if (diffDays === 1) return t('automations.schedule.tomorrowTime', { time })
   return `${target.getMonth() + 1}/${target.getDate()} ${time}`
+}
+
+export function isCompletedOnceJob(
+  job: Pick<AutomationJob, 'configuration' | 'enabled' | 'nextRunAt' | 'lastRunAt'>
+): boolean {
+  return job.configuration?.schedule?.kind === 'once'
+    && !job.enabled
+    && job.nextRunAt == null
+    && typeof job.lastRunAt === 'number'
+    && Number.isFinite(job.lastRunAt)
 }
 
 export function resolveSessionAutomationStatus(
@@ -79,19 +96,22 @@ export function resolveSessionAutomationStatus(
   latestRun?: CronAutomationRun | null
 ): { tone: SessionAutomationTone; label: string } {
   if (latestRun?.status === 'claimed' || latestRun?.status === 'running') {
-    return { tone: 'running', label: RUN_LABELS[latestRun.status] }
+    return { tone: 'running', label: getRunLabel(latestRun.status) }
   }
   if (latestRun?.status === 'waiting') {
-    return { tone: 'waiting', label: RUN_LABELS.waiting }
+    return { tone: 'waiting', label: getRunLabel('waiting') }
   }
   if (job.configuration?.toolProfile === 'code') {
-    return { tone: 'waiting', label: '待确认范围' }
+    return { tone: 'waiting', label: t('automations.status.pendingScope') }
+  }
+  if (isCompletedOnceJob(job)) {
+    return { tone: 'paused', label: t('automations.status.completed') }
   }
   if (!job.enabled) {
-    return { tone: 'paused', label: '已暂停' }
+    return { tone: 'paused', label: t('automations.status.paused') }
   }
   if (latestRun?.status === 'failed' || latestRun?.status === 'interrupted') {
-    return { tone: 'failed', label: RUN_LABELS[latestRun.status] }
+    return { tone: 'failed', label: getRunLabel(latestRun.status) }
   }
-  return { tone: 'enabled', label: '已启用' }
+  return { tone: 'enabled', label: t('automations.status.enabled') }
 }

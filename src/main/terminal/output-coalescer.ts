@@ -1,3 +1,5 @@
+import { tMain } from '../i18n'
+
 /**
  * 终端输出 16ms 合帧批处理器（Main → Renderer IPC 背压保护）。
  *
@@ -32,7 +34,7 @@ export const TERMINAL_FLUSH_INTERVAL_MS = 16
 export const TERMINAL_IMMEDIATE_FLUSH_CHARS = 64 * 1024
 export const TERMINAL_MAX_BUFFERED_CHARS = 512 * 1024
 
-const TRUNCATION_NOTICE = '\r\n\x1b[2m[输出过快，已省略中间部分以保持终端流畅]\x1b[0m\r\n'
+const truncationNotice = (): string => tMain('pty.truncationNotice')
 
 export class TerminalOutputCoalescer {
   private readonly flushIntervalMs: number
@@ -90,7 +92,7 @@ export class TerminalOutputCoalescer {
     this.buffers.delete(id)
     if (!entry.chunks.length) return
     const payload = entry.chunks.join('')
-    this.emit(id, entry.truncated ? `${TRUNCATION_NOTICE}${payload}` : payload)
+    this.emit(id, entry.truncated ? `${truncationNotice()}${payload}` : payload)
   }
 
   drop(id: string): void {

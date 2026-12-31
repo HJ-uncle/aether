@@ -1,4 +1,5 @@
 import type { BrowserViewport } from '@shared/browser'
+import { t } from '@renderer/core/i18n'
 
 export const PHONE_VIEWPORT: BrowserViewport = {
   width: 390,
@@ -27,5 +28,7 @@ export function viewportPreset(
 }
 
 export function customViewportLabel(viewport: BrowserViewport | null | undefined): string {
-  return viewport ? `自定义 · ${viewport.width} × ${viewport.height}` : '自定义尺寸…'
+  return viewport
+    ? t('browser.viewport.customSize', { width: viewport.width, height: viewport.height })
+    : t('browser.viewport.customPlaceholder')
 }

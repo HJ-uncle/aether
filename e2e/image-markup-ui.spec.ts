@@ -3,7 +3,7 @@
  * and native attachment/reference dragging with persisted identities and offsets,
  * including distinct builtin Agent glyphs shared by the picker and inline chips,
  * and the shared color panel's preview/cancel ownership without changing the app theme.
- * Build first, then run with --config e2e/config/playwright.work-local-attachment-preview.config.ts (one window only). */
+ * Build first, then run with --config e2e/config/playwright.config.ts (one window only). */
 import { _electron as electron, expect, test, type ElectronApplication, type Locator, type Page, type TestInfo } from '@playwright/test'
 import { createServer } from 'node:http'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -20,8 +20,29 @@ const sessionId = 'work-image-markup', title = '图片标注真实像素验证',
 const workspaceRoot = '/remote/image-markup', userImagePath = `${ATTACHMENTS_DIRECTORY}/original-user-image.png`
 const duplicateImagePath = `${ATTACHMENTS_DIRECTORY}/duplicate-user-image.png`
 const markdownPath = 'images/markdown-original.png'
+const missingPath = 'images/not-found.png'
+const scrollReply = [
+  `![上一张图](${markdownPath})`, '### 当前阅读位置', `![下一张图](${markdownPath})`,
+  ...Array.from({ length: 40 }, (_, i) => `校验结果 ${i}`)
+].join('\n\n')
+const markdownReply = [
+  `![正文样图](${markdownPath})`,
+  `![缺失图片](${missingPath})`,
+  `[普通图片链接](${markdownPath})`,
+  '![外部图片](https://example.invalid/external.png)'
+].join('\n\n')
 const downloads: string[] = [], contentReads: string[] = []
 let downloadMode: 'binary' | 'missing-route' | 'denied' | 'missing-file' | 'stale-binding' = 'binary', showMarkdown = false
+let scrollImages = false, switchingImages = false
+const otherSession = 'work-image-switch', squareSession = 'work-image-square'
+const switchSessions = [{ id: otherSession, title: '第二个图片会话' }, { id: squareSession, title: '方图会话' }]
+const switchTest = '含图会话反复切换 50 次，同路径横竖方图片按会话恢复，首帧不闪加载提示或跳变'
+const mistTest = '04 雾面：预览淘汰后同图微缩先行，解码原位显影，不附加原图或小图请求'
+const switchLabel = (id: string) => id === sessionId ? '横图' : id === squareSession ? '方图' : '竖图'
+const selectImageSession = (id: string) => page.locator(`.work-sidebar__task-row[data-task-id="${id}"] .work-sidebar__task`)
+const pressureSlots = 23 // 23 × 1280² RGBA exceeds the real 128 MiB decoded preview budget.
+let squarePng: Buffer, pressure = false, squareGate: Promise<void> | undefined
+const inlineReads: string[] = []
 const now = Date.now() - 10_000, imageWidth = 800, imageHeight = 600
 const tallImageWidth = 1200, tallImageHeight = 1800
 const run: RootRun = { schemaVersion: 1, runId: 'markup-root', sessionId, turnId: 'markup-turn', userMessageId: 'markup-user',
@@ -38,6 +59,17 @@ let clipboardSnapshot: ClipboardSnapshot | undefined
 const envelope = (data: unknown): string => JSON.stringify({ code: 200, message: 'ok', data })
 
 function history(id: string): EngineHistoryRow[] {
+  if (switchingImages && (id === sessionId || switchSessions.some(task => task.id === id))) {
+    const label = switchLabel(id)
+    const first = id === sessionId ? `![${label}上](${markdownPath})\n\n` : ''
+    return [
+      { id: `${id}-user`, role: 'user', content: label, createdAt: now, conversationId: id },
+      { id: `${id}-answer`, role: 'assistant', createdAt: now + 20, conversationId: id,
+        content: pressure && id === otherSession
+          ? Array.from({ length: pressureSlots }, (_, i) => `![压力图${i}](images/pressure-${i}.png)`).join('\n\n')
+          : `${first}![${label}下](${markdownPath})\n\n### ${label}末尾` }
+    ]
+  }
   if (id !== sessionId) return []
   const renders = [
     { id: 'markup-render', path: `${workspaceRoot}/review.pptx`, page: 1, count: 3, dataUrl: imageDataUrl },
@@ -60,7 +92,7 @@ function history(id: string): EngineHistoryRow[] {
           fileVersion: { path: render.path, expectedHash: `sha256:${'a'.repeat(64)}`,
             encoding: 'binary-or-non-utf8', lineEnding: 'none', utf8Bom: false } }), metadata: { ...metadata, success: true } }
     ]),
-    { id: run.assistantMessageId, role: 'assistant', content: showMarkdown ? `![正文样图](${markdownPath})` : '图片已准备好，可继续标注。', createdAt: now + 20, conversationId: run.turnId, metadata }
+    { id: run.assistantMessageId, role: 'assistant', content: scrollImages ? scrollReply : showMarkdown ? markdownReply : '图片已准备好，可继续标注。', createdAt: now + 20, conversationId: run.turnId, metadata }
   ]
 }
 
@@ -68,6 +100,7 @@ const server = createServer((request, response) => { void (async () => {
   const url = new URL(request.url ?? '/', 'http://127.0.0.1'), path = url.pathname, owner = url.searchParams.get('sessionId') ?? ''
   response.setHeader('content-type', 'application/json')
   if (path.startsWith('/api/') && request.headers['x-aether-instance-token'] !== token) throw new Error(`Unauthenticated ${path}`)
+  if (path === '/api/v1/codegraph/activate' && request.method === 'POST') { response.end(envelope({ leaseRequired: false })); return }
   if (path === '/api/v1/workspace/upload' && request.method === 'POST') {
     const chunks: Buffer[] = []; for await (const chunk of request) chunks.push(Buffer.from(chunk))
     const form = await new Request('http://fixture/upload', { method: 'POST', headers: { 'content-type': String(request.headers['content-type']) },
@@ -77,10 +110,22 @@ const server = createServer((request, response) => { void (async () => {
     const file: UploadedFile = { sessionId: session, path: relative, bytes: Buffer.from(await blob.arrayBuffer()), type: blob.type }
     uploads.push(file); files.set(relative, file); response.end(envelope({ path: relative, size: file.bytes.length })); return
   }
+  if (switchingImages && path === '/api/v1/workspace/file/thumbnail' && (owner === squareSession || (pressure && owner === otherSession))) {
+    const relative = url.searchParams.get('path') ?? ''
+    if (url.searchParams.get('bindingEpoch') !== 'markup-binding' || url.searchParams.get('expectedRoot') !== workspaceRoot ||
+      url.searchParams.get('preview') !== 'inline' || (owner === squareSession ? relative !== markdownPath : !/^images\/pressure-\d+\.png$/.test(relative)))
+      throw new Error(`Unexpected preview scope or quality: ${owner}/${relative}`)
+    inlineReads.push(relative)
+    if (owner === squareSession && squareGate) await squareGate
+    if (!response.destroyed) response.writeHead(200, { 'content-type': 'image/png', 'x-image-width': '1280', 'x-image-height': '1280',
+      'x-thumb-width': '1280', 'x-thumb-height': '1280' }).end(squarePng)
+    return
+  }
   if (path === '/api/v1/workspace/file/download') {
     const relative = url.searchParams.get('path') ?? '', file = files.get(relative)
     if (!file || owner !== sessionId || request.method !== 'GET' || url.searchParams.get('expectedRoot') !== workspaceRoot || url.searchParams.get('bindingEpoch') !== 'markup-binding') throw new Error('Unpinned image download')
     downloads.push(relative)
+    if (relative === markdownPath && downloadMode === 'binary') await new Promise(resolve => setTimeout(resolve, 350))
     if (downloadMode === 'missing-route') { response.writeHead(404).end(JSON.stringify({ statusCode: 404, error: 'Not Found', message: `Route GET:${url.pathname}${url.search} not found` })); return }
     if (downloadMode === 'denied') { response.writeHead(403).end(envelope(null)); return }
     if (downloadMode === 'missing-file') { response.writeHead(404).end(JSON.stringify({ code: 40400, message: 'File not found' })); return }
@@ -89,6 +134,15 @@ const server = createServer((request, response) => { void (async () => {
   }
   if (path === '/api/v1/workspace/file/info' || path === '/api/v1/workspace/file/content') {
     const relative = (url.searchParams.get('path') ?? '').replace(`${workspaceRoot}/`, ''), file = files.get(relative)
+    if (switchingImages && owner === otherSession && relative === markdownPath) {
+      if (path.endsWith('/content')) contentReads.push(relative)
+      const content = thirdPageDataUrl.split(',')[1], size = Buffer.byteLength(content, 'base64')
+      response.end(envelope(path.endsWith('/info') ? { workspacePath: `${workspaceRoot}/${relative}`, size, isDirectory: false }
+        : { content, isBinary: true, totalSize: size, root: workspaceRoot, bindingEpoch: 'markup-binding' })); return
+    }
+    if (relative === missingPath && owner === sessionId) {
+      response.writeHead(404).end(JSON.stringify({ code: 40400, message: 'File not found' })); return
+    }
     if (!file || owner !== sessionId) throw new Error(`Unexpected image read ${owner}/${relative}`)
     if (path.endsWith('/content')) {
       contentReads.push(relative)
@@ -104,10 +158,10 @@ const server = createServer((request, response) => { void (async () => {
   if (request.method !== 'GET' && !['/api/v1/workspace/bind', '/api/v1/chat/admission/receipt'].includes(path)) {
     mutations.push(`${request.method} ${path}`); throw new Error(`Image editing unexpectedly mutated ${path}`)
   }
-  const rows = history(owner), matching = owner === sessionId ? run : undefined
+  const rows = history(owner), matching = !switchingImages && owner === sessionId ? run : undefined
   if (path === '/api/v1/conversation/display') {
     response.end(envelope({ schemaVersion: 1, grouping: 'root', turns: rows.filter(row => row.role === 'user').map(row => ({ userMessageId: row.id,
-      conversationId: row.conversationId, preview: row.content, createdAt: row.createdAt })), messages: rows, loadedTurnIds: matching ? [run.userMessageId] : [],
+      conversationId: row.conversationId, preview: row.content, createdAt: row.createdAt })), messages: rows, loadedTurnIds: rows.filter(row => row.role === 'user').map(row => row.id),
       revision: 'markup-history', mutationRevision: 'stable', backend: 'jsonl', completeness: 'complete' })); return
   }
   if (path === '/api/v1/chat/stream') { response.writeHead(200, { 'content-type': 'text/event-stream' }).end('data: [DONE]\n\n'); return }
@@ -120,7 +174,8 @@ const server = createServer((request, response) => { void (async () => {
     : path === '/api/v1/chat/status' ? { running: false, finished: true, run: matching, lastEventId: null }
     : path === '/api/v1/chat/runs' ? { runs: matching ? [matching] : [] }
     : path === '/api/v1/conversation/history' ? rows
-    : path === '/api/v1/conversation/sessions' ? [{ sessionId, title, lastAt: now, messageCount: history(sessionId).length }]
+    : path === '/api/v1/conversation/sessions' ? [{ sessionId, title, lastAt: now, messageCount: history(sessionId).length },
+      ...(switchingImages ? switchSessions.map(({ id, title }) => ({ sessionId: id, title, lastAt: now, messageCount: 2 })) : [])]
     : path === '/api/v1/chat/admission/context' ? { protocolVersion: 1, tenantId: 'markup-tenant', sessionId: owner,
       namespace: { id: 'markup-db', generation: 'one' }, transport: { toolProfile: 'general', runLifetime: 'durable', subagentProtocol: 2 }, root: null, predecessor: null }
     : path === '/api/v1/subagent/runs' ? { schemaVersion: 2, runs: [], listComplete: true, hasMore: false, revision: 'empty' }
@@ -137,12 +192,16 @@ const server = createServer((request, response) => { void (async () => {
 const editor = (): Locator => page.locator('.image-editor')
 const canvas = (): Locator => editor().locator('.image-editor__canvas')
 const work = (): Locator => page.locator('.work-view')
-const taskSeedKey = 'aether.e2e.image-markup.task-seed'
 
 async function seedTask(seed?: { text: string; mentions: Mention[]; attachments: ChatAttachment[]; sources?: ChatAttachment[] }): Promise<void> {
-  const state = JSON.stringify({ tasks: [{ id: sessionId, title, status: 'done', draft: seed?.text ?? '', mentions: seed?.mentions ?? [], createdAt: now,
-    updatedAt: now, workspacePath: workspaceRoot, modelId, attachments: seed?.attachments ?? [], sources: seed?.sources ?? [] }], activeTaskId: sessionId })
-  await page.evaluate(({ key, state }) => sessionStorage.setItem(key, state), { key: taskSeedKey, state })
+  const state = { tasks: [{ id: sessionId, title, status: 'done', draft: seed?.text ?? '', mentions: seed?.mentions ?? [], createdAt: now,
+    updatedAt: now, workspacePath: workspaceRoot, modelId, attachments: seed?.attachments ?? [], sources: seed?.sources ?? [] }], activeTaskId: sessionId }
+  if (switchingImages) for (const task of switchSessions) state.tasks.push({ ...state.tasks[0], ...task })
+  await page.evaluate(({ key, state }) => {
+    localStorage.setItem(key, JSON.stringify(state))
+    if (window.aether?.storage?.set(key, state)) window.aether.storage.flush()
+    localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 50 }))
+  }, { key: storageKey, state })
   await page.reload(); await expect(work().getByRole('heading', { name: title, exact: true })).toBeVisible()
 }
 
@@ -199,8 +258,11 @@ async function expectInlineImage(reference: Locator): Promise<void> {
 }
 
 async function openToolImage(toolId = 'markup-render', width = imageWidth, height = imageHeight): Promise<void> {
-  const process = work().locator('.work-message__process-toggle')
+  const process = work().locator('.work-message__process-toggle, .work-process-section__toggle').first()
   if (await process.getAttribute('aria-expanded') !== 'true') await process.click()
+  // A grouped process may also have its own collapsed phase inside the record.
+  const phase = work().locator('.work-process-section__toggle[aria-expanded="false"]').first()
+  if (await phase.isVisible()) await phase.click()
   const row = work().locator(`[data-work-tool-id="${toolId}"]`), disclosure = row.locator('button.logline')
   if (await disclosure.getAttribute('aria-expanded') !== 'true') await disclosure.click()
   await row.locator('.tool-result__preview').click()
@@ -268,6 +330,8 @@ async function setInkColor(color = '#e11d48'): Promise<void> {
   await trigger.click()
   const picker = page.getByRole('dialog', { name: '选择标注颜色', exact: true })
   const hex = picker.getByRole('textbox', { name: 'HEX 色值', exact: true })
+  // Leave the trigger before live color changes; the tooltip host owns its title while hovered.
+  await hex.click()
   await hex.fill(color); await hex.press('Enter')
   await picker.getByRole('button', { name: '完成颜色选择', exact: true }).click()
   await expect(picker).toHaveCount(0)
@@ -377,15 +441,7 @@ test.describe.serial('图片标注与真实导出', () => {
     await app.evaluate(({ BrowserWindow }) => { const window = BrowserWindow.getAllWindows()[0]; window.setContentSize(1440, 1000); window.show(); window.focus() })
     clipboardSnapshot = await app.evaluate(({ clipboard }) => ({ text: clipboard.readText(), html: clipboard.readHTML(), rtf: clipboard.readRTF(),
       image: clipboard.readImage().isEmpty() ? null : clipboard.readImage().toDataURL() }))
-    await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
-    await page.addInitScript(({ seedKey, stateKey }) => {
-      if (window !== window.top) return
-      const state = sessionStorage.getItem(seedKey)
-      if (state === null) return
-      localStorage.setItem(stateKey, state)
-      localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 50 }))
-      sessionStorage.removeItem(seedKey)
-    }, { seedKey: taskSeedKey, stateKey: storageKey })
+    await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
     const sources = await page.evaluate(({ width, height, tallWidth, tallHeight }) => {
       const makeImage = (corner: string, w = width, h = height): string => {
         const canvas = document.createElement('canvas'); canvas.width = w; canvas.height = h
@@ -403,7 +459,21 @@ test.describe.serial('图片标注与真实导出', () => {
     files.set(duplicateImagePath, { sessionId, path: duplicateImagePath, bytes: originalBytes, type: 'image/png' })
     files.set(markdownPath, { sessionId, path: markdownPath, bytes: originalBytes, type: 'image/png' })
   })
-  test.beforeEach(async () => { await seedTask() })
+  test.beforeEach(async ({}, info) => {
+    if (info.title !== switchTest && info.title !== mistTest) { await seedTask(); return }
+    inlineReads.length = 0
+    squarePng = Buffer.from(await page.evaluate(() => {
+      const canvas = document.createElement('canvas'); canvas.width = canvas.height = 1280
+      const ctx = canvas.getContext('2d')!
+      const sky = ctx.createLinearGradient(0, 0, 0, 1280)
+      sky.addColorStop(0, '#28548a'); sky.addColorStop(.65, '#ffc487'); sky.addColorStop(1, '#f2e6ba')
+      ctx.fillStyle = sky; ctx.fillRect(0, 0, 1280, 1280)
+      ctx.fillStyle = '#ffefa6'; ctx.beginPath(); ctx.arc(810, 520, 196, 0, 2 * Math.PI); ctx.fill()
+      ctx.fillStyle = '#123856'; ctx.beginPath(); ctx.moveTo(0, 1050); ctx.lineTo(470, 550); ctx.lineTo(1280, 1120)
+      ctx.lineTo(1280, 1280); ctx.lineTo(0, 1280); ctx.fill()
+      return canvas.toDataURL().split(',')[1]
+    }), 'base64')
+  })
   test.afterEach(async ({}, info) => {
     if (info.status !== info.expectedStatus && page && !page.isClosed()) await screenshot('image-markup-failure', info)
     await info.attach('image-markup-requests', { body: JSON.stringify({ errors, mutations, uploads: uploads.map(file => ({ sessionId: file.sessionId, path: file.path, size: file.bytes.length, type: file.type })) }, null, 2), contentType: 'application/json' })
@@ -792,18 +862,181 @@ test.describe.serial('图片标注与真实导出', () => {
     expect(files.get(userImagePath)!.bytes.equals(originalBytes)).toBe(true)
   })
 
+  test(switchTest, async () => {
+    switchingImages = true
+    try {
+      await seedTask()
+      const tail = (label: string) => work().locator(`.md-image img[alt="${label}下"]`)
+      await expect(tail('横图')).toHaveJSProperty('naturalWidth', imageWidth)
+      await selectImageSession(otherSession).click()
+      await expect(tail('竖图')).toHaveJSProperty('naturalHeight', 1280)
+      await selectImageSession(squareSession).click()
+      await expect(tail('方图')).toHaveJSProperty('naturalWidth', 1280)
+      await expect(work().locator('.md-image .image-placeholder')).toHaveCount(0)
+      expect(inlineReads).toEqual([markdownPath])
+      const reads = contentReads.filter(path => path === markdownPath).length
+      expect(reads).toBeGreaterThanOrEqual(2)
+      for (let i = 0; i < 50; i++) {
+        const id = [sessionId, otherSession, squareSession][i % 3], label = switchLabel(id)
+        const result = await selectImageSession(id).evaluate(async (button, { label, settle }) => {
+          const frames: string[] = []
+          const previous = document.querySelector('.work-assistant-content .md h3')?.textContent
+          let shown = 0
+          button.click()
+          for (let i = 0; i < 60; i++) {
+            await new Promise(requestAnimationFrame)
+            const heading = document.querySelector('.work-assistant-content .md h3')
+            if (!heading || !heading.textContent) { frames.push('empty'); continue }
+            if (heading.textContent !== `${label}末尾`) {
+              if (shown || heading.textContent !== previous || heading.closest('.md')?.querySelector('.image-placeholder')) frames.push('interrupted')
+              continue
+            }
+            const md = heading.closest('.md')!
+            const img = md.querySelector<HTMLImageElement>(`img[alt="${label}下"]`)
+            const state = [Math.round(heading.getBoundingClientRect().top), img?.naturalWidth ?? 0,
+              img?.naturalHeight ?? 0, md.querySelectorAll('.md-image__status, .md-image .image-placeholder').length,
+              img?.complete && img.getBoundingClientRect().height && getComputedStyle(img).opacity === '1' ? getComputedStyle(img).visibility : 'absent'].join(':')
+            if (frames.at(-1) !== state) frames.push(state)
+            if (++shown >= settle) break
+          }
+          return frames
+        }, { label, settle: i < 3 || i >= 47 ? 45 : 3 })
+        expect(result, `第 ${i + 1} 次切换 ${label}`).toHaveLength(1)
+        const pixels = id === sessionId ? '800:600' : id === squareSession ? '1280:1280' : '853:1280'
+        expect(result[0], `第 ${i + 1} 次切换 ${label}`).toMatch(new RegExp(`:${pixels}:0:visible$`))
+      }
+      expect(contentReads.filter(path => path === markdownPath)).toHaveLength(reads)
+      expect(inlineReads).toEqual([markdownPath])
+    } finally { switchingImages = false }
+  })
+
+  test(mistTest, async ({}, info) => {
+    switchingImages = pressure = true
+    const { promise, resolve: release } = Promise.withResolvers<void>()
+    const originals = downloads.length
+    try {
+      await seedTask()
+      await selectImageSession(squareSession).click()
+      const frame = work().locator('.md-image__preview').last(), img = frame.locator('img[alt="方图下"]')
+      await expect(img).toHaveJSProperty('naturalWidth', 1280)
+      await expect(frame.locator('.image-placeholder')).toHaveCount(0)
+      await page.evaluate(() => new Promise<void>(done => requestIdleCallback(() => done())))
+      const original = await frame.boundingBox()
+      await selectImageSession(otherSession).click()
+      const slots = work().locator('.work-assistant-content .md-image')
+      await expect(slots).toHaveCount(pressureSlots)
+      // A user scroll exits follow-latest mode; programmatic scrolling alone is restored to the tail.
+      const scroller = work().locator('.work-conversation__scroll')
+      await scroller.hover()
+      await page.mouse.wheel(0, -20000)
+      await expect(scroller).toHaveJSProperty('scrollTop', 0)
+      for (let i = 0; i < pressureSlots; i++) {
+        const slot = slots.nth(i)
+        await slot.scrollIntoViewIfNeeded()
+        await expect(slot.locator('img')).toHaveJSProperty('naturalWidth', 1280)
+      }
+      expect(inlineReads.filter(path => path === markdownPath)).toHaveLength(1)
+      squareGate = promise
+      await selectImageSession(squareSession).click()
+      const mist = frame.locator('[data-placeholder="mist"]')
+      await expect(mist).toBeInViewport()
+      await expect.poll(() => inlineReads.filter(path => path === markdownPath)).toHaveLength(2)
+      expect(await mist.locator('canvas').evaluate((el: HTMLCanvasElement) => {
+        const pixel = (x: number, y: number) => el.getContext('2d')!.getImageData(x, y, 1, 1).data
+        return [el.width, el.height, pixel(22, 14)[0] > 220, pixel(10, 32)[0] < 50]
+      })).toEqual([36, 36, true, true])
+      await expect(frame.locator('img, [data-placeholder="dawn"]')).toHaveCount(0)
+      await expect.poll(() => mist.evaluate(node => node.getAnimations({ subtree: true }).some(a => a.effect?.getComputedTiming().progress != null))).toBe(true)
+      expect(await frame.boundingBox()).toEqual(original)
+      await frame.screenshot({ path: info.outputPath('04-mist.png') })
+      release()
+      await expect(img).toHaveJSProperty('naturalWidth', 1280)
+      await expect(frame.locator('.image-placeholder')).toHaveCount(0)
+      expect(await frame.boundingBox()).toEqual(original)
+      expect(inlineReads.filter(path => path === markdownPath)).toHaveLength(2)
+      expect(downloads).toHaveLength(originals)
+    } finally { release(); squareGate = undefined; switchingImages = pressure = false }
+  })
+
+  test('正文图片滚过上沿并返回时，下一段阅读位置保持稳定', async () => {
+    scrollImages = true
+    try {
+      await seedTask()
+      const heading = work().getByRole('heading', { name: '当前阅读位置' })
+      await expect(heading).toBeAttached()
+      const scroller = work().locator('.work-conversation__scroll')
+      await scroller.hover()
+      await page.mouse.wheel(0, -4000)
+      await expect(scroller).toHaveJSProperty('scrollTop', 0)
+      const images = work().locator('.work-assistant-content .md-image')
+      const first = images.first()
+      await expect(first.locator('img')).toHaveJSProperty('naturalWidth', imageWidth)
+      await heading.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
+      await expect(images.last().locator('img')).toHaveJSProperty('naturalWidth', imageWidth)
+      const height = await first.evaluate(el => el.getBoundingClientRect().height)
+      expect(height).toBeGreaterThan(400)
+      for (const bottom of [30, -360, 30]) {
+        const movement = await first.evaluate(async (el, bottom) => {
+          const scroll = el.closest('.work-conversation__scroll')!
+          const heading = el.closest('.md')!.querySelector('h3')!
+          const delta = el.getBoundingClientRect().bottom - scroll.getBoundingClientRect().top - bottom
+          scroll.scrollBy({ top: delta, behavior: 'instant' })
+          const positions = [heading.getBoundingClientRect().top]
+          for (let frame = 0; frame < 30; frame++) {
+            await new Promise(requestAnimationFrame)
+            positions.push(heading.getBoundingClientRect().top)
+          }
+          return Math.max(...positions) - Math.min(...positions)
+        }, bottom)
+        expect(movement).toBeLessThanOrEqual(1)
+        expect(await first.evaluate(el => el.getBoundingClientRect().height)).toBeCloseTo(height, 0)
+        if (bottom < 0) await expect(first.locator('img')).toHaveCount(0)
+        else await expect(first.locator('img')).toHaveJSProperty('naturalWidth', imageWidth)
+      }
+    } finally { scrollImages = false }
+  })
+
   test('正文工作区图片只在放大时下载原图，只有缺少下载路由才兼容旧引擎', async () => {
     showMarkdown = true
+    const externalRequests: string[] = []
+    const externalUrl = 'https://example.invalid/external.png'
+    await page.route(externalUrl, route => { externalRequests.push(route.request().url()); return route.abort() })
     try {
       await seedTask()
       const button = work().getByRole('button', { name: '放大查看 正文样图', exact: true })
       const thumb = button.locator('img[data-image-quality="thumbnail"]')
-      await expect(thumb).toHaveJSProperty('naturalWidth', 512)
+      await expect(thumb).toHaveJSProperty('naturalWidth', imageWidth)
+      await expect(thumb).toHaveJSProperty('naturalHeight', imageHeight)
+      const body = work().locator('.work-assistant-content .md').filter({ hasText: '外部图片' })
+      await expect(body.locator('a.md-image-link')).toHaveText('not-found.png')
+      await expect(body.locator('a.md-image-link')).toHaveAttribute('data-work-file-path', missingPath)
+      await expect(body.getByText('普通图片链接', { exact: true })).toBeVisible()
+      await expect(body.locator('.md-image-link--unavailable')).toHaveText('外部图片')
+      await expect(body.locator('img')).toHaveCount(1)
       expect(downloads.filter(path => path === markdownPath)).toHaveLength(0)
       for (const mode of ['binary', 'denied', 'missing-file', 'stale-binding', 'missing-route'] as const) {
         downloadMode = mode
         const before = downloads.length, beforeContent = contentReads.filter(path => path === markdownPath).length
         await button.click()
+        if (mode === 'binary') {
+          const preview = editor().locator('.image-editor__surface--pending > img')
+          await expect(preview).toBeVisible()
+          await expect(preview).toHaveCSS('opacity', '1')
+          await expect(editor().getByRole('button', { name: '复制图片', exact: true })).toBeDisabled()
+          const frames = await preview.evaluate(async el => {
+            const first = el.getBoundingClientRect()
+            let maxShift = 0
+            for (let i = 0; i < 120; i++) {
+              await new Promise(requestAnimationFrame)
+              const box = el.getBoundingClientRect()
+              if (!el.isConnected || !(el as HTMLImageElement).naturalWidth) throw new Error('预览交接出现空帧')
+              maxShift = Math.max(maxShift, Math.abs(box.x - first.x), Math.abs(box.y - first.y), Math.abs(box.width - first.width), Math.abs(box.height - first.height))
+              if (!el.closest('.image-editor__surface--pending')) return maxShift
+            }
+            throw new Error('原图未就绪')
+          })
+          expect(frames).toBeLessThanOrEqual(1)
+        }
         if (mode === 'binary' || mode === 'missing-route') {
           await readyEditor()
           const original = editor().locator('.image-editor__surface > img')
@@ -817,9 +1050,19 @@ test.describe.serial('图片标注与真实导出', () => {
         }
         expect(downloads.slice(before)).toEqual([markdownPath])
         expect(contentReads.filter(path => path === markdownPath)).toHaveLength(beforeContent + (mode === 'missing-route' ? 1 : 0))
+        if (mode === 'denied') {
+          downloadMode = 'binary'
+          await editor().getByRole('alert').getByRole('button').click()
+          await readyEditor()
+          expect(downloads.slice(before)).toEqual([markdownPath, markdownPath])
+        }
         await closeEditor()
       }
-    } finally { showMarkdown = false; downloadMode = 'binary' }
+      expect(externalRequests).toEqual([])
+    } finally {
+      showMarkdown = false; downloadMode = 'binary'
+      await page.unroute(externalUrl)
+    }
   })
 
   test('标注新版与同身份历史原图可同时引用，附件栏只保留新版且缩略图拖拽可撤销', async ({}, info) => {
@@ -933,6 +1176,25 @@ test.describe.serial('图片标注与真实导出', () => {
     await expect(editor()).toHaveCount(0)
     expect(files.get(userImagePath)!.bytes.equals(originalBytes)).toBe(true)
     expect(files.get(duplicateImagePath)!.bytes.equals(originalBytes)).toBe(true)
+  })
+
+  test('快速往返翻图不清空已显示的画面，最后一次选择生效', async () => {
+    await openToolImage('markup-render-second')
+    const surface = editor().locator('.image-editor__surface > img')
+    const blanks = await surface.evaluate(async el => {
+      const stage = el.closest('.image-editor__stage')!
+      let empty = 0
+      for (const direction of ['next', 'previous', 'previous', 'next', 'next']) {
+        stage.querySelector<HTMLButtonElement>(`.image-editor__nav--${direction}`)!.click()
+        await new Promise(requestAnimationFrame)
+        if (!el.isConnected || !(el as HTMLImageElement).naturalWidth || !el.getBoundingClientRect().width) empty++
+      }
+      return empty
+    })
+    expect(blanks).toBe(0)
+    await readyEditor(tallImageWidth, tallImageHeight)
+    await expect(surface).toHaveAttribute('src', thirdPageDataUrl)
+    await closeEditor()
   })
 
   test('同一PPT跨渲染步骤组成三页图库，鼠标键盘翻页有边界且各页标注独立', async ({}, info) => {

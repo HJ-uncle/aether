@@ -18,9 +18,9 @@
 | 调研／执行／通用角色 | `agent-research`／`agent-executor`／`agent-general` |
 | 插件／内置插件管理工具包 | `puzzle`／`extensions` |
 | 浏览器／搜索 | `globe`／`search` |
-| 自动化／引擎监控 | `clock-outline`／`engine`（引擎监控固定在侧栏底部设置上方） |
+| 自动化／引擎监控 | `clock-outline`／`engine`（均收纳在侧栏底部「更多」入口中） |
 | 成果／资料 | `file-check`／`library` |
-| 技能／知识库／MCP | `package-variant-closed`／`book-open`／`plug` |
+| 技能／知识库／MCP | `book-open`／`book-open`／`plug`（设置中「扩展服务」使用 `package-variant-closed`） |
 | 刷新数据／重新执行 | `refresh`／`restart` |
 | 下载、导出／上传 | `download`／`upload-outline` |
 | 会话服务／消息历史 | `terminal`／`clock-outline` |
@@ -47,6 +47,6 @@ npx playwright test --config e2e/config/playwright.work-icons.config.ts
 npx playwright test --config e2e/config/playwright.mention-toolkit.config.ts
 ```
 
-图标配置当前选择 [work-home-ui.spec.ts](../e2e/work-home-ui.spec.ts) 和 [task-status-icons-ui.spec.ts](../e2e/task-status-icons-ui.spec.ts) 中的相应断言，覆盖导航、portal、主题、SVG 目录边界和任务状态；资源菜单配置选择 [attachment-references-ui.spec.ts](../e2e/attachment-references-ui.spec.ts)。测试文件保留的 `work` 名字不代表需要切换产品模式。产物路径由配置固定在 `.e2e-tmp/`。
+图标配置当前选择 [work-home-ui.spec.ts](../e2e/work-home-ui.spec.ts) 中的相应断言，覆盖导航、portal、主题、SVG 目录边界和任务状态；资源菜单配置选择 [attachment-references-ui.spec.ts](../e2e/attachment-references-ui.spec.ts)。测试文件保留的 `work` 名字不代表需要切换产品模式。产物路径由配置固定在 `.e2e-tmp/`。
 
 本次文档更新没有重新运行这些测试，也不宣称全部图标已完成当次视觉验收。验证应检查语义、可访问名称、实际状态与边界，不用固定 SVG 子节点数量替代功能断言。整体视觉实现见[设计说明](../design-system/aether/MASTER.md)。

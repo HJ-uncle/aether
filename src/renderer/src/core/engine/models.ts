@@ -17,6 +17,7 @@ import { imageSettingsProtocol, modelSettingsRequest, omitImageHostReset } from 
 import type { ImageHeaderPatch } from './model-request-headers'
 
 /** Display fallback while model policy is loading; never persist this as a capability override. */
+import { t } from '../i18n'
 export const DEFAULT_CONTEXT_WINDOW_BUDGET = 268_000
 
 export type ModelReasoningEffort = string
@@ -148,49 +149,49 @@ export const PROVIDERS: Array<{ value: string; label: string; hint: string; base
   {
     value: 'deepseek',
     label: 'DeepSeek',
-    hint: '推理与工具调用均衡，国内直连',
+    get hint() { return t('core.models.providerDeepSeekHint') },
     baseUrl: 'https://api.deepseek.com',
     kinds: ['chat']
   },
   {
     value: 'openai',
-    label: 'OpenAI 兼容',
-    hint: '适用于 OpenAI 对话、出图与音频转写兼容网关',
+    get label() { return t('core.models.providerOpenaiLabel') },
+    get hint() { return t('core.models.providerOpenaiHint') },
     baseUrl: 'https://api.openai.com/v1',
     kinds: ['chat', 'image', 'audio']
   },
   {
     value: 'anthropic',
     label: 'Anthropic',
-    hint: 'Claude 系列',
+    get hint() { return t('core.models.providerAnthropicHint') },
     baseUrl: 'https://api.anthropic.com',
     kinds: ['chat']
   },
   {
     value: 'qwen',
-    label: '通义千问',
-    hint: 'DashScope，支持联网搜索',
+    get label() { return t('core.models.providerQwenLabel') },
+    get hint() { return t('core.models.providerQwenHint') },
     baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
     kinds: ['chat']
   },
   {
     value: 'fal',
     label: 'fal.ai',
-    hint: '队列式视频与音乐生成（Veo 3.1 / MiniMax Music 等）',
+    get hint() { return t('core.models.providerFalHint') },
     baseUrl: 'https://queue.fal.run',
     kinds: ['video', 'audio']
   },
   {
     value: 'elevenlabs',
     label: 'ElevenLabs',
-    hint: '多语种高质量配音（Speech）',
+    get hint() { return t('core.models.providerElevenlabsHint') },
     baseUrl: 'https://api.elevenlabs.io/v1',
     kinds: ['audio']
   },
   {
     value: 'custom',
-    label: '自定义',
-    hint: '自建网关或其它已实现协议的服务',
+    get label() { return t('core.models.providerCustomLabel') },
+    get hint() { return t('core.models.providerCustomHint') },
     baseUrl: '',
     kinds: ['chat', 'image', 'video', 'audio']
   }
@@ -198,7 +199,7 @@ export const PROVIDERS: Array<{ value: string; label: string; hint: string; base
 
 export async function listModels(): Promise<EngineModel[]> {
   const result = await request<EngineModel[]>({ method: 'GET', path: '/models' })
-  if (!result.ok) throw new Error(result.message || '获取模型列表失败')
+  if (!result.ok) throw new Error(result.message || t('core.models.listFailed'))
   return result.data ?? []
 }
 
@@ -207,15 +208,15 @@ export async function createModel(input: CreateModelInput): Promise<EngineModel>
   const expectedEngine = getExpectedEngine()
   const kind = modelKindOf(input)
   const result = await modelSettingsRequest<EngineModel>({ method: 'POST', path: '/models', body: input, expectedEngine }, imageSettingsProtocol(kind, input.imageHostModel), source, () => omitImageHostReset(input), input.extraHeaders !== undefined)
-  if (!result.ok) throw modelSaveError(result, '添加模型失败，请稍后重试。')
+  if (!result.ok) throw modelSaveError(result, t('core.models.addFailed'))
 
   const created = result.data
-  if (!created?.id) throw new Error('引擎未返回新模型记录，请刷新模型列表核对。')
+  if (!created?.id) throw new Error(t('core.models.addMissingRecord'))
   if (!created.isEnabled) {
     assertEngineSource(source)
     const enabled = await request<EngineModel>({ method: 'PUT', path: `/models/${created.id}`, body: { isEnabled: true }, expectedEngine })
     if (!enabled.ok || enabled.data?.id !== created.id || !enabled.data.isEnabled)
-      throw new Error('模型已保存，但引擎未确认启用。请刷新模型列表核对，无需再次添加。')
+      throw new Error(t('core.models.addUnconfirmedEnable'))
     return enabled.data
   }
 
@@ -233,13 +234,13 @@ export async function updateModel(model: SavedModelIdentity, patch: UpdateModelI
   // Even clearing a host retained by an older file store needs an engine that can persist the reset.
   const host = patch.imageHostModel || model.imageHostModel
   const result = await modelSettingsRequest<EngineModel>({ method: 'PUT', path: `/models/${model.id}`, body: patch }, imageSettingsProtocol(protocolKind, host), getEngineSource(), () => omitImageHostReset(patch), patch.extraHeaders !== undefined || patch.apiKey === null)
-  if (!result.ok || !result.data) throw modelSaveError(result, '更新模型失败，请稍后重试。')
+  if (!result.ok || !result.data) throw modelSaveError(result, t('core.models.updateFailed'))
   return result.data
 }
 
 export async function deleteModel(id: string): Promise<void> {
   const result = await request({ method: 'DELETE', path: `/models/${id}` })
-  if (!result.ok) throw new Error(result.message || '删除模型失败')
+  if (!result.ok) throw new Error(result.message || t('core.models.deleteFailed'))
 }
 
 /**
@@ -260,7 +261,7 @@ export async function testModel(
   }, imageSettingsProtocol(kind, host), getEngineSource(), () => omitImageHostReset(temp ?? {}), temp?.extraHeaders !== undefined || temp?.apiKey === null)
   // 该接口固定返回 code 200，成功与否在 data.success 里
   if (!result.ok) return { success: false, error: result.message }
-  return (result.data as TestResult) ?? { success: false, error: '无返回内容' }
+  return (result.data as TestResult) ?? { success: false, error: t('core.models.emptyResponse') }
 }
 
 /** Use the saved identity only. Never send draft credentials to a different endpoint. */
@@ -268,7 +269,7 @@ export async function refreshCatalogCapabilities(id: string): Promise<Capability
   const result = await request<CapabilityDiscovery>({
     method: 'POST', path: `/models/${encodeURIComponent(id)}/discover-capabilities`, expectedEngine: getExpectedEngine()
   })
-  if (!result.ok || !result.data) throw new Error(result.message || '无法刷新模型目录')
+  if (!result.ok || !result.data) throw new Error(result.message || t('core.models.refreshCatalogFailed'))
   return result.data
 }
 
@@ -284,7 +285,7 @@ export async function detectCapabilities(input: {
     path: '/models/detect-capabilities',
     body: input
   })
-  if (!result.ok) throw new Error(result.message || '能力检测失败')
+  if (!result.ok) throw new Error(result.message || t('core.models.probeFailed'))
   return result.data ?? {}
 }
 

@@ -6,9 +6,9 @@
 .resource-header p { margin: 4px 0 0; color: var(--fg-muted); font-size: 12px; line-height: 1.5; }
 .resource-header__actions { display: flex; align-items: center; flex: none; gap: 8px; }
 .resource-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
-.resource-list { overflow: hidden; min-width: 0; border: 1px solid var(--border); border-radius: var(--radius-panel); background: var(--bg-panel); }
-.resource-row { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 14px 16px; }
-.resource-row + .resource-row { border-top: 1px solid var(--border); }
+.resource-list { overflow: hidden; min-width: 0; border: 0.5px solid var(--border); border-radius: 15px; background: var(--bg-elevated); box-shadow: var(--shadow-card, 0 1px 2px color-mix(in srgb, var(--fg) 5%, transparent)); }
+.resource-row { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 13px 18px; }
+.resource-row + .resource-row { border-top: 0.5px solid var(--border); }
 .resource-row__icon { display: grid; place-items: center; flex: 0 0 32px; height: 32px; border-radius: var(--radius-lg); background: var(--bg-control-subtle); color: var(--fg-muted); }
 .resource-row__main { display: flex; flex: 1; align-items: center; gap: 12px; min-width: 0; padding: 0; border: 0; background: transparent; color: var(--fg); text-align: left; font-family: var(--font-ui); }
 button.resource-row__main { cursor: pointer; border-radius: var(--radius); }
@@ -45,7 +45,7 @@ button.resource-row__main:hover { color: var(--accent); }
 .resource-feedback { margin: 0; color: var(--fg-muted); font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
 .resource-feedback.is-error { color: var(--danger-fg); }
 .resource-feedback.is-success { color: var(--ok-fg); }
-.resource-disclosure { border-top: 1px solid var(--border); }
+.resource-disclosure { border-top: 0.5px solid var(--border); }
 .resource-disclosure > summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 40px; border-radius: var(--radius); color: var(--fg-muted); font-size: 12px; list-style: none; cursor: pointer; user-select: none; }
 .resource-disclosure > summary::-webkit-details-marker { display: none; }
 .resource-disclosure > summary::after { content: ''; width: 6px; height: 6px; flex: none; margin-right: 5px; border-right: 1px solid currentColor; border-bottom: 1px solid currentColor; transform: rotate(45deg); }

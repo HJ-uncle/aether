@@ -1,7 +1,10 @@
 import { normalizeImageBatch, normalizeRootRunActivity, normalizeRootRunCompaction, normalizeRootRunRequestConfig, type RootRun, type RootRunStatus } from '@shared/root-run'
+import { normalizeImageDelegationDiagnostic } from '@shared/image-delegation'
 import type { ChatMessage } from './useChat'
 import { normalizeRunPending } from './pending'
+import { commandJobActive } from './command-job-state'
 import { mergeContinuationAssistantSegments } from './chat-timeline'
+import { t } from '../i18n'
 
 const statuses: RootRunStatus[] = ['running', 'waiting', 'succeeded', 'failed', 'cancelled', 'interrupted']
 // One snapshot belongs to one session/run. A tool may ask more than once;
@@ -21,8 +24,11 @@ export function normalizeRootRun(raw: unknown): RootRun | undefined {
   if (run.schemaVersion !== 1 || !run.runId || !run.sessionId || !run.turnId || !run.userMessageId ||
     !statuses.includes(run.status) || !Number.isInteger(run.version) || !Array.isArray(run.pending)) return undefined
   // Older engines may still return the retired output-measurement field; never let it back into live state.
-  const { outputMetrics: _retiredOutputMetrics, ...current } = run
-  return { ...current, pending: uniqueRequests(run.pending), imageBatch: normalizeImageBatch(run.imageBatch, run.status), requestConfig: normalizeRootRunRequestConfig(run.requestConfig), compaction: normalizeRootRunCompaction(run.compaction),
+  const { outputMetrics: _retiredOutputMetrics, boundAgentId, ...current } = run
+  return { ...current,
+    ...(boundAgentId === null || typeof boundAgentId === 'string' && boundAgentId.trim() ? { boundAgentId } : {}),
+    imageDelegation: normalizeImageDelegationDiagnostic(run.imageDelegation, run.attemptId),
+    pending: uniqueRequests(run.pending), imageBatch: normalizeImageBatch(run.imageBatch, run.status), requestConfig: normalizeRootRunRequestConfig(run.requestConfig), compaction: normalizeRootRunCompaction(run.compaction),
     deferredToolCallIds: Array.isArray(run.deferredToolCallIds) && run.deferredToolCallIds.every(id => typeof id === 'string') ? [...run.deferredToolCallIds] : undefined,
     activity: run.status === 'running' ? normalizeRootRunActivity(run.activity) : undefined }
 }
@@ -31,7 +37,7 @@ export function rootStatus(status: RootRunStatus): ChatMessage['status'] {
     status === 'cancelled' ? 'aborted' : status === 'running' ? 'streaming' : status
 }
 export function rootStatusLabel(status: RootRunStatus): string {
-  return { running: '运行中', waiting: '等待应答', succeeded: '已完成', failed: '失败', cancelled: '已取消', interrupted: '已中断' }[status]
+  return { running: t('core.rootRun.statusRunning'), waiting: t('core.rootRun.statusWaiting'), succeeded: t('core.rootRun.statusSucceeded'), failed: t('core.rootRun.statusFailed'), cancelled: t('core.rootRun.statusCancelled'), interrupted: t('core.rootRun.statusInterrupted') }[status]
 }
 export function mergeRootRun(previous: RootRun | undefined, next: RootRun): RootRun {
   if (!previous) return next
@@ -46,9 +52,9 @@ function rootRunErrorMessage(run: RootRun): string | undefined {
   const error = typeof run.error === 'string' ? run.error : run.error?.message
   const code = typeof run.error === 'object' ? run.error?.code : undefined
   // 旧引擎和历史记录只有通用英文；更具体的服务端诊断应原样保留。
-  if (error === 'Upstream stream ended before a terminal completion marker') return '模型服务提前结束了连接，未收到完整回复。请先查看本轮是否已有成果，再决定是否重试。'
+  if (error === 'Upstream stream ended before a terminal completion marker') return t('core.rootRun.upstreamEnded')
   if (error === 'Model returned no final answer' && (code === 'EMPTY_OUTPUT' || run.stopReason === 'empty_output')) {
-    return '未收到模型的最终回答。模型服务可能返回了空内容，或响应未被正确解析；请重试，若仍失败请检查模型服务配置。'
+    return t('core.rootRun.emptyOutput')
   }
   return error
 }
@@ -168,7 +174,7 @@ function indexedRootRunUpdate(message: ChatMessage, position: number, rootAssist
     if (tool.state === 'running' && run.status !== 'running' && run.status !== 'waiting') return {
       ...tool,
       state: run.status === 'cancelled' ? 'cancelled' as const : 'interrupted' as const,
-      error: tool.error ?? '工具未报告最终结果'
+      error: tool.error ?? t('core.rootRun.toolNoResult')
     }
     return tool
   })
@@ -186,7 +192,7 @@ function indexedRootRunUpdate(message: ChatMessage, position: number, rootAssist
         ? (message.usage as { modelId: string }).modelId : undefined) || message.modelId || run.modelId,
     startedAt: current ? run.startedAt ?? message.startedAt ?? run.createdAt : message.startedAt ?? message.createdAt,
     endedAt: current ? run.finishedAt : message.endedAt ?? (boundary?.createdAt || undefined),
-    error: current ? error || (run.status === 'interrupted' ? '运行已中断，未自动重试' : undefined) : undefined,
+    error: current ? error || (run.status === 'interrupted' ? t('core.rootRun.interruptedNoRetry') : undefined) : undefined,
     interactions: [],
     pending: undefined,
     answered: undefined,
@@ -319,7 +325,7 @@ export function applyRootRun(
           ? (message.usage as { modelId: string }).modelId : undefined) || message.modelId || run.modelId,
       startedAt: current ? run.startedAt ?? message.startedAt ?? run.createdAt : message.startedAt ?? message.createdAt,
       endedAt: current ? run.finishedAt : message.endedAt ?? (boundary?.createdAt || undefined),
-      error: current ? error || (run.status === 'interrupted' ? '运行已中断，未自动重试' : undefined) : undefined,
+      error: current ? error || (run.status === 'interrupted' ? t('core.rootRun.interruptedNoRetry') : undefined) : undefined,
       interactions: ownInteractions,
       pending,
       answered: undefined,
@@ -343,7 +349,14 @@ export function applyRootRun(
           hidden: tool.name === 'ask_user' ? true : undefined
         }
         if (interaction?.status === 'answered' && tool.hidden) return { ...tool, hidden: tool.name === 'ask_user' ? true : undefined }
-        if (tool.subagent || tool.commandJob) return tool
+        if (tool.subagent) return tool
+        if (tool.commandJob) {
+          if (tool.commandJob.background === false && commandJobActive(tool.commandJob) && run.status !== 'running' && run.status !== 'waiting') {
+            const settled = run.status === 'cancelled' ? 'cancelled' as const : 'interrupted' as const
+            return { ...tool, state: settled, commandJob: { ...tool.commandJob, status: settled } }
+          }
+          return tool
+        }
         const deferred = deferredIds.has(tool.id) || tool.state === 'waiting' && tool.metadata?.deferred === true
         if (deferred && run.status !== 'running' && (tool.state === 'waiting' || tool.state === 'unknown')) return {
           ...tool,
@@ -354,7 +367,7 @@ export function applyRootRun(
         }
         if (tool.state === 'running' && run.status !== 'running' && run.status !== 'waiting') return {
           ...tool, state: run.status === 'cancelled' ? 'cancelled' : 'interrupted',
-          error: tool.error ?? '工具未报告最终结果'
+          error: tool.error ?? t('core.rootRun.toolNoResult')
         }
         return tool
       })
@@ -422,7 +435,7 @@ export function applyRootRuns(messages: ChatMessage[], runs: RootRun[]): ChatMes
 export function finishTransport(message: ChatMessage, error?: string, receivedAt = Date.now()): ChatMessage {
   if (message.run && message.run.status !== 'running') return error ? { ...message, error } : message
   const terminalToolState: ChatMessage['tools'][number]['state'] = error ? 'error' : 'interrupted'
-  const fallbackToolError = error ?? '连接已结束，工具未报告最终结果'
+  const fallbackToolError = error ?? t('core.rootRun.connEndedToolNoResult')
   const tools = message.tools.map(tool => {
     const clearedGuardian = tool.guardianReview?.phase === 'started' ? undefined : tool.guardianReview
     if (tool.subagent || tool.commandJob) {
@@ -437,7 +450,7 @@ export function finishTransport(message: ChatMessage, error?: string, receivedAt
     ...message,
     tools,
     status: error ? 'error' : 'interrupted',
-    error: error ?? '连接已结束，但尚未收到运行终态；请重新加载会话查看结果',
+    error: error ?? t('core.rootRun.connEndedNoTerminal'),
     endedAt: receivedAt
   }
 }

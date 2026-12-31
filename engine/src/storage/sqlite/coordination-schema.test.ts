@@ -10,6 +10,7 @@ import { policyEngine } from '../../security/policy-engine.js'
 import { TodoStore } from '../todo/index.js'
 import { SessionStore } from '../session/index.js'
 import { SQLiteAgentStore } from '../agent/index.js'
+import { CronStore } from '../cron/index.js'
 
 let root: string
 
@@ -72,5 +73,62 @@ describe('coordination-only SQLite schema', () => {
     expect(after).toContain('agents')
     expect(after).not.toContain('models')
     expect(after).not.toContain('conversations')
+  })
+
+  it('creates cron_jobs on demand in coordination-only databases with full schema parity', async () => {
+    const db = getDb()
+    await initDb()
+    const before = (await db.execute("SELECT name FROM sqlite_master WHERE type='table'")).rows.map(row => String(row.name))
+    expect(before).not.toContain('cron_jobs')
+
+    const store = new CronStore()
+    expect(await store.listEnabled()).toEqual([])
+    expect(await store.list('default')).toEqual([])
+    expect(await store.getById('missing', 'default')).toBeNull()
+
+    const created = await store.create('default', {
+      name: 'On-demand cron',
+      message: 'Check status',
+      enabled: true,
+      timeoutSeconds: 0,
+      configuration: {
+        version: 2,
+        schedule: { kind: 'interval', everyMinutes: 30, anchorAt: Date.parse('2026-12-29T00:00:00Z') },
+        target: { kind: 'standalone' },
+        notificationPolicy: 'all_runs',
+        toolProfile: 'general',
+      },
+    })
+    expect(created.cronExpr).toBeNull()
+    expect(created.sessionId).toBeNull()
+    expect(created.nextRunNominalAt).toBeTypeOf('number')
+    expect(await store.listEnabled()).toHaveLength(1)
+
+    const updated = await store.update(created.id, 'default', { name: 'Renamed cron', expectedRevision: created.revision })
+    expect(updated?.name).toBe('Renamed cron')
+    await store.updateRuntime(created.id, Date.now(), null)
+    expect(await store.delete(created.id, 'default', updated!.revision)).toBe(true)
+
+    const coordInfo = (await db.execute('PRAGMA table_info(cron_jobs)')).rows.map(row => ({
+      name: String(row.name), type: String(row.type), notnull: Number(row.notnull), dflt: row.dflt_value,
+    })).sort((a, b) => a.name.localeCompare(b.name))
+    const coordIndexes = (await db.execute("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='cron_jobs' AND name NOT LIKE 'sqlite_%' ORDER BY name")).rows.map(row => String(row.name))
+    expect(coordIndexes).toEqual(['idx_cron_enabled', 'idx_cron_tenant'])
+
+    await expect(db.execute({
+      sql: "INSERT INTO cron_jobs(id,tenant_id,name,message,created_at,updated_at,timeout_seconds) VALUES('bad','default','bad','msg',1,2,-1)",
+      args: [],
+    })).rejects.toThrow()
+
+    await closeDb()
+    vi.stubEnv('AETHER_ASSOCIATED_DB', path.join(root, 'full.db'))
+    vi.stubEnv('AETHER_RUNTIME_PROFILE', 'full')
+    vi.stubEnv('AETHER_SQLITE_SCHEMA', 'full')
+    const fullDb = getDb()
+    await initDb()
+    const fullInfo = (await fullDb.execute('PRAGMA table_info(cron_jobs)')).rows.map(row => ({
+      name: String(row.name), type: String(row.type), notnull: Number(row.notnull), dflt: row.dflt_value,
+    })).sort((a, b) => a.name.localeCompare(b.name))
+    expect(coordInfo).toEqual(fullInfo)
   })
 })

@@ -8,6 +8,7 @@ import { localizedError } from '../core/errors/localized-error'
 import { useToasts, dismissToast, setToastExpanded, type ToastItem } from '../core/toast'
 import { Icon } from './icons'
 import { useMotionPresence } from './MotionPresence'
+import { useT } from '@renderer/core/i18n'
 
 const ICON_OF: Record<ToastItem['kind'], Parameters<typeof Icon>[0]['name']> = {
   success: 'check',
@@ -39,6 +40,7 @@ export function ToastHost(): JSX.Element | null {
 }
 
 function ToastRow({ item, show, onExited }: { item: ToastItem; show: boolean; onExited: () => void }): JSX.Element | null {
+  const t = useT()
   const motion = useMotionPresence(show, { exitMs: 160, onExited })
   if (!motion.present) return null
   const pulseAttr = item.pulse ? (item.pulse % 2 === 1 ? 'a' : 'b') : undefined
@@ -66,7 +68,7 @@ function ToastRow({ item, show, onExited }: { item: ToastItem; show: boolean; on
         >
           {action.label}
         </button>}
-        {translated && <button className="toast-host__action" type="button" aria-label="关闭提示">×</button>}
+        {translated && <button className="toast-host__action" type="button" aria-label={t('ui.dismissNotice')}>×</button>}
       </div>
     )
   }

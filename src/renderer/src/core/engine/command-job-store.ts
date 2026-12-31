@@ -4,7 +4,8 @@ import type { CommandJobSnapshot } from '@shared/command-job'
 import { request as engineRequest } from './client'
 import type { EngineRequestInput } from '@shared/ipc'
 import type { CommandJobOutput } from '@shared/command-job'
-import { emptyCommandOutput, mergeCommandJob, mergeCommandOutput, normalizeCommandJob, sameCommandOwner, type CommandOutputState } from './command-job-state'
+import { commandJobActive, emptyCommandOutput, mergeCommandJob, mergeCommandOutput, normalizeCommandJob, sameCommandOwner, type CommandOutputState } from './command-job-state'
+import { t } from '../i18n'
 
 export interface CommandJobView { job: CommandJobSnapshot; output: CommandOutputState }
 const jobs = new Map<string, CommandJobView>()
@@ -18,6 +19,7 @@ const listings = new Map<string, Promise<void>>()
 const activeSessions = new Map<string, string>()
 const sessionLru = new Map<string, true>()
 const deletedJobs = new Set<string>()
+const optimisticJobs = new Set<string>()
 const sessionEpochs = new Map<string, object>()
 const LIST_TTL_MS = 1000
 const SESSION_CACHE_LIMIT = 6
@@ -30,7 +32,7 @@ export class CommandJobRequestError extends Error {
 export function commandJobMissing(error: unknown): boolean { return error instanceof CommandJobRequestError && [404, 40400].includes(error.code) }
 async function requestOrThrow<T>(input: EngineRequestInput): Promise<T> {
   const response = await engineRequest<T>(input)
-  if (!response.ok) throw new CommandJobRequestError(response.code, [404, 40400].includes(response.code) ? '任务已过期或不存在' : response.message || '命令请求失败')
+  if (!response.ok) throw new CommandJobRequestError(response.code, [404, 40400].includes(response.code) ? t('core.commandJobStore.jobExpired') : response.message || t('core.commandJobStore.requestFailed'))
   return response.data as T
 }
 function touchSessionLru(sessionId: string): void {
@@ -46,7 +48,7 @@ function clearSessionCache(sessionId: string): void {
     sessionLru.delete(sessionId)
   }
   const prefix = JSON.stringify([sessionId]).slice(0, -1) + ','
-  for (const [id, view] of jobs) if (view.job.sessionId === sessionId) { jobs.delete(id); dropOutput(id); notifyJob(id) }
+  for (const [id, view] of jobs) if (view.job.sessionId === sessionId) { jobs.delete(id); optimisticJobs.delete(id); dropOutput(id); notifyJob(id) }
   for (const id of requests.keys()) if (id.startsWith(prefix)) requests.delete(id)
   if (!ownsSession(sessionId)) for (const id of outputReaders.keys()) if (id.startsWith(prefix)) outputReaders.delete(id)
   listings.delete(sessionId)
@@ -152,12 +154,43 @@ function ingest(raw: unknown, broadcast = true): { job: CommandJobSnapshot; chan
   const id = key(incoming.sessionId, incoming.jobId)
   if (deletedJobs.has(id)) return undefined
   const previous = jobs.get(id)
-  const job = mergeCommandJob(previous?.job, incoming)
+  let job: CommandJobSnapshot
+  if (previous && optimisticJobs.has(id)) {
+    if (sameCommandOwner(previous.job, incoming) && incoming.cursor >= previous.job.cursor &&
+      (incoming.version > previous.job.version || !commandJobActive(incoming))) {
+      optimisticJobs.delete(id)
+      job = incoming
+    } else {
+      job = previous.job
+    }
+  } else {
+    job = mergeCommandJob(previous?.job, incoming)
+  }
   const changed = statusChanged(previous?.job, job)
   if (job !== previous?.job) { jobs.set(id, { job, output: previous?.output ?? emptyCommandOutput }); notifyJob(id); if (broadcast && changed) notify() }
   return { job, changed }
 }
 export function ingestCommandJob(raw: unknown): CommandJobSnapshot | undefined { return ingest(raw)?.job }
+/** Immediately settle foreground command cards on user stop without bumping server versions. */
+export function settleForegroundCommandJobs(
+  sessionId: string,
+  jobIds: readonly string[],
+  status: 'cancelled' | 'interrupted' = 'cancelled'
+): void {
+  if (!jobIds.length || !ownsSession(sessionId)) return
+  let changed = false
+  for (const jobId of jobIds) {
+    const id = key(sessionId, jobId)
+    const view = jobs.get(id)
+    if (!view || view.job.background !== false || !commandJobActive(view.job)) continue
+    const nextJob: CommandJobSnapshot = { ...view.job, status }
+    optimisticJobs.add(id)
+    jobs.set(id, { ...view, job: nextJob })
+    notifyJob(id)
+    changed = true
+  }
+  if (changed) notify()
+}
 export function forgetCommandSession(sessionId: string): void {
   for (const [owner, active] of activeSessions) if (active === sessionId) activeSessions.delete(owner)
   const prefix = JSON.stringify([sessionId]).slice(0, -1) + ','
@@ -180,7 +213,7 @@ export async function refreshCommandJobs(sessionId: string, options: { force?: b
   const request = (async () => {
     const result = await requestOrThrow<{ jobs: CommandJobSnapshot[] }>({ method: 'GET', path: '/command-jobs', query: { sessionId } })
     if (epoch !== revision(sessionId) || !ownsSession(sessionId)) return
-    if (!Array.isArray(result?.jobs) || result.jobs.some(job => !normalizeCommandJob(job) || job.sessionId !== sessionId)) throw new Error('命令任务列表无效')
+    if (!Array.isArray(result?.jobs) || result.jobs.some(job => !normalizeCommandJob(job) || job.sessionId !== sessionId)) throw new Error(t('core.commandJobStore.invalidList'))
     let changed = false
     const returned = new Set(result.jobs.map(job => key(sessionId, job.jobId)))
     for (const job of result.jobs) if (ingest(job, false)?.changed) changed = true
@@ -196,7 +229,7 @@ export async function refreshCommandJobs(sessionId: string, options: { force?: b
   try { await request } finally { if (listings.get(sessionId) === request) listings.delete(sessionId) }
 }
 export async function refreshCommandOutput(sessionId: string, jobId: string): Promise<CommandJobView> {
-  if (!ownsSession(sessionId)) throw new Error('命令会话已切换')
+  if (!ownsSession(sessionId)) throw new Error(t('core.commandJobStore.sessionSwitched'))
   const epoch = revision(sessionId)
   const id = key(sessionId, jobId), pending = requests.get(id)
   if (pending) return pending.promise
@@ -207,20 +240,20 @@ export async function refreshCommandOutput(sessionId: string, jobId: string): Pr
       const page = await requestOrThrow<CommandJobOutput>({ method: 'GET', path: `/command-jobs/${encodeURIComponent(jobId)}/output`,
         query: { sessionId, maxBytes: 65536, ...(outputBefore.initialized
           ? { cursor: outputBefore.cursor, cursorOffset: outputBefore.cursorOffset } : { tail: true }) } })
-      if (epoch !== revision(sessionId) || !ownsSession(sessionId)) throw new Error('命令会话已切换')
+      if (epoch !== revision(sessionId) || !ownsSession(sessionId)) throw new Error(t('core.commandJobStore.sessionSwitched'))
       // Closing/evicting output removes this exact request. A reopened reader
       // gets a different token, so no per-job revision tombstone is needed.
-      if (requests.get(id)?.token !== token) throw new Error('命令日志视图已关闭')
-      if (deletedJobs.has(id)) throw new CommandJobRequestError(404, '历史记录已删除')
+      if (requests.get(id)?.token !== token) throw new Error(t('core.commandJobStore.logViewClosed'))
+      if (deletedJobs.has(id)) throw new CommandJobRequestError(404, t('core.commandJobStore.historyDeleted'))
       const incoming = normalizeCommandJob(page?.job)
-      if (!incoming || incoming.sessionId !== sessionId || incoming.jobId !== jobId || (previous && !sameCommandOwner(previous.job, incoming))) throw new Error('命令任务归属不匹配')
+      if (!incoming || incoming.sessionId !== sessionId || incoming.jobId !== jobId || (previous && !sameCommandOwner(previous.job, incoming))) throw new Error(t('core.commandJobStore.ownerMismatch'))
       const current = jobs.get(id)
-      if (previous && current && !sameCommandOwner(previous.job, current.job)) throw new Error('命令任务已变化')
+      if (previous && current && !sameCommandOwner(previous.job, current.job)) throw new Error(t('core.commandJobStore.jobChanged'))
       const job = mergeCommandJob(current?.job, incoming)
-      if (!Array.isArray(page.entries) || page.entries.reduce((bytes, entry) => bytes + (typeof entry?.text === 'string' ? new TextEncoder().encode(entry.text).byteLength : 65537), 0) > 65536) throw new Error('命令输出超过单页预算')
+      if (!Array.isArray(page.entries) || page.entries.reduce((bytes, entry) => bytes + (typeof entry?.text === 'string' ? new TextEncoder().encode(entry.text).byteLength : 65537), 0) > 65536) throw new Error(t('core.commandJobStore.outputExceededBudget'))
       const output = mergeCommandOutput(current?.output ?? emptyCommandOutput, page)
       const view = current?.job === job && current.output === output ? current : { job, output }
-      if (page.hasMore && outputBefore.initialized && output.cursor === outputBefore.cursor && output.cursorOffset === outputBefore.cursorOffset) throw new Error('命令输出游标未前进')
+      if (page.hasMore && outputBefore.initialized && output.cursor === outputBefore.cursor && output.cursorOffset === outputBefore.cursorOffset) throw new Error(t('core.commandJobStore.cursorStalled'))
       if (view !== current) { jobs.set(id, view); notifyJob(id); if (statusChanged(current?.job, job)) notify() }
       retainOutput(id)
       return view
@@ -229,35 +262,35 @@ export async function refreshCommandOutput(sessionId: string, jobId: string): Pr
   try { return await request } finally { if (requests.get(id)?.token === token) requests.delete(id) }
 }
 export async function cancelCommandJob(sessionId: string, jobId: string): Promise<CommandJobSnapshot> {
-  if (!ownsSession(sessionId)) throw new Error('命令会话已切换')
+  if (!ownsSession(sessionId)) throw new Error(t('core.commandJobStore.sessionSwitched'))
   const epoch = revision(sessionId)
   const result = await requestOrThrow<CommandJobSnapshot>({ method: 'POST', path: `/command-jobs/${encodeURIComponent(jobId)}/cancel`, body: { sessionId } })
-  if (epoch !== revision(sessionId) || !ownsSession(sessionId)) throw new Error('命令会话已切换')
+  if (epoch !== revision(sessionId) || !ownsSession(sessionId)) throw new Error(t('core.commandJobStore.sessionSwitched'))
   const job = normalizeCommandJob(result)
-  if (!job || job.sessionId !== sessionId || job.jobId !== jobId) throw new Error('停止响应的任务归属不匹配')
+  if (!job || job.sessionId !== sessionId || job.jobId !== jobId) throw new Error(t('core.commandJobStore.stopOwnerMismatch'))
   const previous = jobs.get(key(sessionId, jobId))
-  if (previous && !sameCommandOwner(previous.job, job)) throw new Error('停止响应的任务归属已变化')
+  if (previous && !sameCommandOwner(previous.job, job)) throw new Error(t('core.commandJobStore.stopOwnerChanged'))
   listedAt.delete(sessionId)
   return ingestCommandJob(job)!
 }
 
 export async function restartCommandJob(sessionId: string, jobId: string): Promise<CommandJobSnapshot> {
-  if (!ownsSession(sessionId)) throw new Error('命令会话已切换')
+  if (!ownsSession(sessionId)) throw new Error(t('core.commandJobStore.sessionSwitched'))
   const epoch = revision(sessionId)
   const result = await requestOrThrow<CommandJobSnapshot>({ method: 'POST', path: `/command-jobs/${encodeURIComponent(jobId)}/restart`, body: { sessionId } })
-  if (epoch !== revision(sessionId) || !ownsSession(sessionId)) throw new Error('命令会话已切换')
+  if (epoch !== revision(sessionId) || !ownsSession(sessionId)) throw new Error(t('core.commandJobStore.sessionSwitched'))
   const job = normalizeCommandJob(result)
-  if (!job || job.sessionId !== sessionId || job.jobId === jobId || !job.background) throw new Error('重启响应的任务归属不匹配')
+  if (!job || job.sessionId !== sessionId || job.jobId === jobId || !job.background) throw new Error(t('core.commandJobStore.restartOwnerMismatch'))
   listedAt.delete(sessionId)
   return ingestCommandJob(job)!
 }
 
 export async function deleteCommandJob(sessionId: string, jobId: string): Promise<void> {
-  if (!ownsSession(sessionId)) throw new Error('命令会话已切换')
+  if (!ownsSession(sessionId)) throw new Error(t('core.commandJobStore.sessionSwitched'))
   const epoch = revision(sessionId)
   const id = key(sessionId, jobId)
   await requestOrThrow<{ deleted: boolean }>({ method: 'DELETE', path: `/command-jobs/${encodeURIComponent(jobId)}`, query: { sessionId } })
-  if (epoch !== revision(sessionId) || !ownsSession(sessionId)) throw new Error('命令会话已切换')
+  if (epoch !== revision(sessionId) || !ownsSession(sessionId)) throw new Error(t('core.commandJobStore.sessionSwitched'))
   deletedJobs.add(id)
   jobs.delete(id)
   dropOutput(id); notifyJob(id); listedAt.delete(sessionId)
@@ -269,6 +302,7 @@ subscribeEngineSource(() => {
   sessionLru.clear()
   sessionEpochs.clear()
   deletedJobs.clear()
+  optimisticJobs.clear()
   jobs.clear()
   outputLru.clear(); outputReaders.clear(); listedAt.clear()
   requests.clear()

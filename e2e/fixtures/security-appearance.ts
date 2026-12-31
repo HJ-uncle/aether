@@ -35,6 +35,13 @@ export class SecurityAppearanceFixture {
   constructor() {
     this.server = createServer((request, response) => {
       const url = new URL(request.url ?? '/', 'http://127.0.0.1')
+      if (request.method === 'POST' && url.pathname === '/api/v1/codegraph/activate' &&
+          request.headers['x-aether-instance-token'] === resourceToken) {
+        request.resume()
+        response.setHeader('content-type', 'application/json')
+        response.end(envelope({ leaseRequired: false }))
+        return
+      }
       if (!url.pathname.startsWith('/api/v1/security/')) {
         const upstream = httpRequest(new URL(request.url ?? '/', this.bootstrap.origin), { method: request.method, headers: request.headers }, incoming => {
           response.writeHead(incoming.statusCode ?? 500, incoming.headers)
@@ -57,6 +64,14 @@ export class SecurityAppearanceFixture {
           this.failNext = null
           response.end(JSON.stringify({ code: 40001, message: securityFailure, data: null }))
           return true
+        }
+        if (path === '/api/v1/security/guardian' && method === 'GET') {
+          response.end(envelope({ enabled: false, maxAutoApproveRisk: 'low', modelKey: null, timeoutMs: 8000 }))
+          return
+        }
+        if (path === '/api/v1/security/network-policy' && method === 'GET') {
+          response.end(envelope({ sandboxProxyEnabled: false, sandboxAllowedPorts: [80, 443] }))
+          return
         }
         if (path === '/api/v1/security/mode') {
           if (method === 'GET') { response.end(envelope({ sessionId: query.sessionId, mode: this.modes[query.sessionId] ?? 'safe' })); return }

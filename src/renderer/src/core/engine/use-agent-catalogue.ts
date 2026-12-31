@@ -4,6 +4,7 @@ import { requestOrThrow } from './client'
 import { agentReferenceCache, startReferenceCatalogues, type AgentCatalogueReference } from './reference-catalogues'
 import { getEngineSource, subscribeEngineSource } from './source'
 import { useCatalogue } from './use-catalogue'
+import { t } from '../i18n'
 
 type CatalogueEntry = AgentCatalogueReference & { builtIn?: boolean }
 
@@ -16,7 +17,7 @@ export function useAgentCatalogue(enabled = true) {
       method: 'GET', path: '/agents'
     })
     const rows = Array.isArray(result) ? result : result?.list
-    if (!Array.isArray(rows)) throw new Error('无法读取 Agent 列表')
+    if (!Array.isArray(rows)) throw new Error(t('core.catalogue.agentsLoadFailed'))
     return rows.filter(isCustomAgent).map(({ id, name, description }) => ({
       id, name, description: typeof description === 'string' ? description.trim() || undefined : undefined
     }))

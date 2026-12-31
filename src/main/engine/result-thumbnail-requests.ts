@@ -1,3 +1,4 @@
+import { tMain } from '../i18n'
 import type { WebContents } from 'electron'
 
 interface OwnedThumbnailRequest {
@@ -8,7 +9,7 @@ interface OwnedThumbnailRequest {
 /** Cancellation is scoped to the requesting window: a canvas and another viewer
  * may use the same asset but can never abort each other's in-flight read. */
 export class ResultThumbnailRequests {
-  constructor(private readonly label = '成果缩略图') {}
+  constructor(private readonly label = tMain('thumbReq.defaultLabel')) {}
 
   private readonly active = new Map<string, OwnedThumbnailRequest>()
   private readonly cancelled = new Map<string, AbortSignal>()
@@ -20,7 +21,7 @@ export class ResultThumbnailRequests {
     const previous = this.active.get(key)
     if (previous) {
       this.active.delete(key)
-      previous.controller.abort(new DOMException(`${this.label}读取已被新请求替代`, 'AbortError'))
+      previous.controller.abort(new DOMException(tMain('thumbReq.superseded', { label: this.label }), 'AbortError'))
     }
     this.cancelled.delete(key)
     this.active.set(key, request)
@@ -42,7 +43,7 @@ export class ResultThumbnailRequests {
     const request = this.active.get(key)
     if (request && (!signal || request.controller.signal === signal)) {
       this.active.delete(key)
-      request.controller.abort(new DOMException(`${this.label}读取已结束`, 'AbortError'))
+      request.controller.abort(new DOMException(tMain('thumbReq.ended', { label: this.label }), 'AbortError'))
     }
     if (!signal || this.cancelled.get(key) === signal) this.cancelled.delete(key)
   }
@@ -55,7 +56,7 @@ export class ResultThumbnailRequests {
   }
 
   private key(input: unknown, senderId: number): string {
-    if (typeof input !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(input)) throw new Error('成果缩略图请求标识无效')
+    if (typeof input !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(input)) throw new Error(tMain('thumbReq.invalidId'))
     return JSON.stringify([senderId, input])
   }
 
@@ -64,7 +65,7 @@ export class ResultThumbnailRequests {
     if (!request) return false
     this.active.delete(key)
     this.cancelled.set(key, request.controller.signal)
-    request.controller.abort(new DOMException(`${this.label}读取已取消`, 'AbortError'))
+    request.controller.abort(new DOMException(tMain('thumbReq.cancelled', { label: this.label }), 'AbortError'))
     return true
   }
 }

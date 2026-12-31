@@ -6,45 +6,47 @@ import {
   setEditorDisplayOptions
 } from '@renderer/core/editor/editor-display-options'
 import { Toggle } from '@renderer/features/settings/SettingsGroup'
+import { useT } from '@renderer/core/i18n'
 import './editor-settings.css'
 
 /** 编辑器内的轻量偏好入口；命令与面板共用同一个持久化 store。 */
 export function EditorSettings(): JSX.Element {
+  const t = useT()
   const options = useSyncExternalStore(onEditorDisplayOptionsChanged, getEditorDisplayOptions)
   return (
-    <section className="editor-settings" aria-label="编辑器显示设置">
+    <section className="editor-settings" aria-label={t('editor.settings.ariaLabel')}>
       <div className="editor-settings__heading">
-        <strong>编辑器设置</strong>
+        <strong>{t('editor.settings.title')}</strong>
         <button type="button" className="editor-settings__reset" onClick={resetEditorDisplayOptions}>
-          恢复默认
+          {t('editor.settings.reset')}
         </button>
       </div>
-      <p className="editor-settings__description">应用于所有文件，自动保存。</p>
+      <p className="editor-settings__description">{t('editor.settings.description')}</p>
       <PreferenceInput
-        label="字体"
+        label={t('editor.settings.fontFamily')}
         value={options.fontFamily}
         onCommit={(fontFamily) => setEditorDisplayOptions({ fontFamily })}
       />
       <div className="editor-settings__numbers">
-        <PreferenceInput label="字号" value={options.fontSize} min={10} max={32}
+        <PreferenceInput label={t('editor.settings.fontSize')} value={options.fontSize} min={10} max={32}
           onCommit={(value) => setEditorDisplayOptions({ fontSize: Number(value) })} />
-        <PreferenceInput label="行高" value={options.lineHeight} min={Math.max(16, options.fontSize)} max={64}
+        <PreferenceInput label={t('editor.settings.lineHeight')} value={options.lineHeight} min={Math.max(16, options.fontSize)} max={64}
           onCommit={(value) => setEditorDisplayOptions({ lineHeight: Number(value) })} />
-        <PreferenceInput label="缩进空格数" value={options.tabSize} min={1} max={8}
+        <PreferenceInput label={t('editor.settings.tabSize')} value={options.tabSize} min={1} max={8}
           onCommit={(value) => setEditorDisplayOptions({ tabSize: Number(value) })} />
       </div>
-      <SettingSwitch label="字体连字" checked={options.fontLigatures}
+      <SettingSwitch label={t('editor.settings.fontLigatures')} checked={options.fontLigatures}
         onChange={(fontLigatures) => setEditorDisplayOptions({ fontLigatures })} />
-      <SettingSwitch label="自动换行" checked={options.wordWrap === 'on'}
+      <SettingSwitch label={t('editor.settings.wordWrap')} checked={options.wordWrap === 'on'}
         onChange={(enabled) => setEditorDisplayOptions({ wordWrap: enabled ? 'on' : 'off' })} />
-      <SettingSwitch label="显示小地图" checked={options.minimapEnabled}
+      <SettingSwitch label={t('editor.settings.minimap')} checked={options.minimapEnabled}
         onChange={(minimapEnabled) => setEditorDisplayOptions({ minimapEnabled })} />
       <pre className="editor-settings__preview" data-scroll-axis="x" style={{
         fontFamily: options.fontFamily,
         fontSize: options.fontSize,
         lineHeight: `${options.lineHeight}px`,
         fontVariantLigatures: options.fontLigatures ? 'normal' : 'none'
-      }}>{'const greet = () => {\n' + ' '.repeat(options.tabSize) + 'return "你好，Aether"\n}'}</pre>
+      }}>{'const greet = () => {\n' + ' '.repeat(options.tabSize) + `return "${t('editor.settings.previewGreeting')}"\n}`}</pre>
     </section>
   )
 }

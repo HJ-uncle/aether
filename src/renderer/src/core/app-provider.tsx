@@ -18,6 +18,7 @@ import { AppContext, type AppContextValue } from './app-context'
 import { publishWorkspaceSelection } from './workspace/connection'
 import { workspacePreferencesRoot, onWorkspaceChanged } from './workspace/workspace-store'
 import { getWorkspaceSettings, onWorkspaceSettingsChanged } from './workspace/workspace-settings'
+import { applyLanguagePreference, syncLocaleFromMain } from './i18n'
 
 /** 引擎阶段 → 上下文键，让命令/视图用 when 表达式声明可用性 */
 function contextKeysFor(snapshot: EngineSnapshot): Record<string, boolean> {
@@ -89,6 +90,12 @@ export function AppProvider({ children }: { children: ReactNode }): JSX.Element 
   useEffect(() => {
     publishSettings(visibleSettings)
   }, [visibleSettings])
+
+  useEffect(() => syncLocaleFromMain(), [])
+
+  useEffect(() => {
+    if (settingsLoaded) applyLanguagePreference(visibleSettings.language)
+  }, [settingsLoaded, visibleSettings.language])
 
   useEffect(() => {
     let alive = true

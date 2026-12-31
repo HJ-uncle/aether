@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { t } from '@renderer/core/i18n'
 import { requestOrThrow } from '@renderer/core/engine/client'
 import { getEngineSource } from '@renderer/core/engine/source'
 import { BUILTIN_MAIN_AGENTS, notifyAgentCatalogueChanged, subscribeAgentCatalogueChanges } from '@renderer/core/engine/agent-catalogue'
@@ -53,7 +54,7 @@ export function useSessionAgentIdentity(
           name: agent?.name?.trim() || '',
           model: agent?.model?.trim() || '',
           allowedTools,
-          error: agent?.name?.trim() ? null : 'Agent 配置中没有名称'
+          error: agent?.name?.trim() ? null : t('agents.identity.missingName')
         })
       })
       .catch((cause) => {
@@ -64,7 +65,7 @@ export function useSessionAgentIdentity(
             name: '',
             model: '',
             allowedTools: undefined,
-            error: cause instanceof Error ? cause.message : '无法读取 Agent 配置'
+            error: cause instanceof Error ? cause.message : t('agents.error.loadConfigFailed')
           })
       })
     return () => {

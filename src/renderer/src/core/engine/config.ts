@@ -1,5 +1,6 @@
 import { request, requestOrThrow } from './client'
 import { assertEngineSource, getEngineSource } from './source'
+import { t } from '../i18n'
 export const AETHER_CONFIG_CONTRACT_ID = 'aether.engine.config'
 export const AETHER_CONFIG_CONTRACT_VERSION = 1
 export const AETHER_CONFIG_CONTRACT_SCHEMA = `aether://config-contract/v${AETHER_CONFIG_CONTRACT_VERSION}`
@@ -157,9 +158,9 @@ export function engineConfigContractWarning(summary: EngineConfigSummary): strin
     : undefined
   const contract = direct ?? launch
   if (!contract) return undefined
-  if (contract.id !== AETHER_CONFIG_CONTRACT_ID) return `未知配置合同：${String(contract.id ?? 'missing')}`
-  if (contract.version !== AETHER_CONFIG_CONTRACT_VERSION) return `不支持的配置合同版本：${String(contract.version ?? 'missing')}`
-  if (contract.schema !== AETHER_CONFIG_CONTRACT_SCHEMA) return `配置合同 schema 不匹配：${String(contract.schema ?? 'missing')}`
+  if (contract.id !== AETHER_CONFIG_CONTRACT_ID) return t('core.engineConfig.unknownContract', { id: String(contract.id ?? 'missing') })
+  if (contract.version !== AETHER_CONFIG_CONTRACT_VERSION) return t('core.engineConfig.unsupportedVersion', { version: String(contract.version ?? 'missing') })
+  if (contract.schema !== AETHER_CONFIG_CONTRACT_SCHEMA) return t('core.engineConfig.schemaMismatch', { schema: String(contract.schema ?? 'missing') })
   return undefined
 }
 
@@ -222,7 +223,7 @@ export function collectEngineConfigFields(
 
 export function engineConfigValueLabel(value: unknown): string {
   if (value === undefined) return '—'
-  if (typeof value === 'string') return value || '空字符串'
+  if (typeof value === 'string') return value || t('core.engineConfig.emptyString')
   if (typeof value === 'boolean') return value ? 'true' : 'false'
   if (value === null) return 'null'
   try {
@@ -298,7 +299,7 @@ function readValidationIssues(data: unknown): AetherConfigValidationIssue[] {
     .map((issue) => ({
       path: typeof issue.path === 'string' ? issue.path : '',
       code: typeof issue.code === 'string' ? issue.code : 'invalid',
-      message: typeof issue.message === 'string' ? issue.message : '配置项无效'
+      message: typeof issue.message === 'string' ? issue.message : t('core.engineConfig.invalidItem')
     }))
 }
 
@@ -317,8 +318,8 @@ export async function getEngineConfigFile(
   if (!result.ok || !result.data) {
     throw new EngineConfigFileError(
       result.code === 404
-        ? '当前引擎暂不支持在线编辑 aether.json，请更新配套引擎后重试。'
-        : result.message || '无法读取 aether.json 配置文件。',
+        ? t('core.engineConfig.readUnsupported')
+        : result.message || t('core.engineConfig.readFailed'),
       result.code,
       readValidationIssues(result.data)
     )
@@ -344,8 +345,8 @@ export async function saveEngineConfigFile(
   if (!result.ok || !result.data) {
     throw new EngineConfigFileError(
       result.code === 404
-        ? '当前引擎暂不支持在线保存 aether.json，请更新配套引擎后重试。'
-        : result.message || '保存 aether.json 失败。',
+        ? t('core.engineConfig.saveUnsupported')
+        : result.message || t('core.engineConfig.saveFailed'),
       result.code,
       readValidationIssues(result.data)
     )

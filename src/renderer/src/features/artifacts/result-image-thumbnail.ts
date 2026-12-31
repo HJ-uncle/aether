@@ -1,3 +1,5 @@
+import { t } from '@renderer/core/i18n'
+
 export const RESULT_THUMBNAIL_EDGE = 512
 const MAX_PIXELS = 16_777_216
 const MAX_EDGE = 16_384
@@ -62,9 +64,9 @@ function rasterHeader(bytes: Uint8Array, mime: string): { width: number; height:
 export async function createResultImageThumbnail(bytes: Uint8Array<ArrayBuffer>, mimeType: string, signal: AbortSignal): Promise<ResultImageThumbnail> {
   signal.throwIfAborted()
   const header = rasterHeader(bytes, mimeType)
-  if (!header) throw new Error('此图片无法生成缩略图，可选择查看原图')
+  if (!header) throw new Error(t('artifacts.thumbnail.cannotGenerate'))
   if (Math.max(header.width, header.height) > MAX_EDGE || header.width * header.height > MAX_PIXELS) {
-    throw new Error('图片尺寸超过缩略图限制，可选择查看原图')
+    throw new Error(t('artifacts.thumbnail.exceedsDimensions'))
   }
   const original = new Blob([bytes], { type: mimeType })
   const bitmap = await createImageBitmap(original)
@@ -75,7 +77,7 @@ export async function createResultImageThumbnail(bytes: Uint8Array<ArrayBuffer>,
     if (scale === 1 && !header.animated && original.size <= 256 * 1024) return { blob: original, width, height }
     const canvas = new OffscreenCanvas(Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale)))
     const context = canvas.getContext('2d')
-    if (!context) throw new Error('无法生成图片缩略图')
+    if (!context) throw new Error(t('artifacts.thumbnail.contextFailed'))
     context.imageSmoothingQuality = 'high'
     context.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
     const blob = await canvas.convertToBlob({ type: 'image/webp', quality: 0.82 })

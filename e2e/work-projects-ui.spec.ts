@@ -55,6 +55,7 @@ const deletionRequests: Array<{ sessionId: string; keepWorkspace: string | null 
 const failNextDeletion = new Set<string>()
 const deletionFailureMessage = '删除服务暂时不可用，请重试'
 const workspaceBindings = new Map<string, string>()
+const gitHistorySessions = new Set<string>()
 const workspaceBindRequests: Array<{ sessionId: string; workspaceRoot: string }> = []
 const contentSearchRequests: Array<{
   query: string
@@ -111,6 +112,26 @@ const server = createServer((request, response) => { void (async () => {
     response.end(envelope({ workspaceRoot: body && typeof body === 'object' && 'workspaceRoot' in body && typeof body.workspaceRoot === 'string'
       ? body.workspaceRoot : findTask(id)?.workspacePath ?? alphaPath, bindingEpoch: 'one' })); return
   }
+  const gitRoot = workspaceBindings.get(id) ?? findTask(id)?.workspacePath
+  if (request.method === 'GET' && path === '/api/v1/git/binding' && id.startsWith('work-')) {
+    response.end(envelope({ root: gitRoot ?? `/scratch/${id}`, epoch: 'one', contractVersion: 2, mutationRequiresBinding: true }))
+    return
+  }
+  if (request.method === 'GET' && path.startsWith('/api/v1/git/') && gitRoot === betaPath) {
+    const op = path.slice('/api/v1/git/'.length)
+    if (op === 'log') {
+      if (url.searchParams.get('expectedRoot') !== betaPath) throw new Error('Wrong Git history root')
+      gitHistorySessions.add(id)
+    }
+    const data = op === 'status' ? { success: true, isRepo: true, files: [] }
+      : op === 'branch-info' ? { success: true, isRepo: true, info: { branch: 'dev', ahead: 0, behind: 0 } }
+      : op === 'list-remotes' ? { success: true, remotes: [] }
+      : op === 'list-stashes' ? { success: true, stashes: [] }
+      : op === 'log' ? { success: true, commits: [{ hash: 'a'.repeat(40), shortHash: 'aaaaaaa', author: 'Fixture',
+        date: new Date(now).toISOString(), subject: '项目提交记录', parents: [], refs: [], fileChanges: [] }] }
+      : op === 'incoming' ? { success: true, commits: [] } : []
+    response.end(envelope(data)); return
+  }
   const deletion = /^\/api\/v1\/sessions\/([^/]+)$/.exec(path)
   if (request.method === 'DELETE' && deletion) {
     const target = decodeURIComponent(deletion[1]), keepWorkspace = url.searchParams.get('keepWorkspace')
@@ -162,6 +183,21 @@ const server = createServer((request, response) => { void (async () => {
     const needle = caseSensitive ? queryText : queryText.toLowerCase()
     const allowUser = !roles || roles.includes('user')
     response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache' })
+    if (queryText === '姐' || queryText === '断点停滞' || queryText === '中途停止') {
+      const send = (name: string, data: unknown) => response.write(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`)
+      send('start', { totalSessions: 233 })
+      send('progress', { scannedSessions: 56, totalSessions: 233 })
+      if (queryText === '中途停止') return
+      if (!cursor || queryText === '断点停滞') {
+        send('done', { timedOut: true, truncated: true, hasMore: true, nextCursor: 'after-56' })
+      } else {
+        send('progress', { scannedSessions: 233, totalSessions: 233 })
+        send('hit', { sessionId: scope.at(-1)!.id, snippets: [{ text: '姐姐', matchRanges: [[0, 1]] }] })
+        send('done', { hasMore: false, timedOut: false, truncated: false })
+      }
+      response.end()
+      return
+    }
     response.write(`event: start\ndata: ${JSON.stringify({ searchId: 'fixture-search', totalSessions: scope.length })}\n\n`)
     let matchedSessions = 0
     for (let index = 0; index < scope.length; index++) {
@@ -278,20 +314,23 @@ const sidebarTask = (id: string): Locator => page.locator(`.work-sidebar__task-r
 const taskMenu = (): Locator => page.locator('.context-menu').filter({ has: page.getByRole('menuitem', { name: '删除任务', exact: true }) })
 const taskAction = (name: string): Locator => taskMenu().getByRole('menuitem', { name, exact: true })
 const deleteConfirmation = (): Locator => page.getByRole('dialog', { name: '删除任务', exact: true })
-const state = (): Promise<SessionState> => page.evaluate(key => {
-  return JSON.parse(localStorage.getItem(key) ?? '{}') as SessionState
+const state = (): Promise<SessionState> => page.evaluate(async key => {
+  const snapshot = await window.aether?.storage?.loadAll()
+  return (snapshot?.entries[key] ?? JSON.parse(localStorage.getItem(key) ?? '{}')) as SessionState
 }, storageKey)
 async function seed(seedTasks = tasks, home: Partial<Pick<SessionState, 'homeDraft' | 'homeWorkspacePath' | 'homeAttachments' | 'homeSources' | 'homeSessionId'>> = {}): Promise<void> {
   seededTasks = seedTasks
   failNextDeletion.clear()
   await page.evaluate(({ storageKey, preferencesKey, tasks, home }) => {
-    localStorage.setItem(storageKey, JSON.stringify({ tasks, activeTaskId: null, homeDraft: '', ...home }))
+    const initial = { tasks, activeTaskId: null, homeDraft: '', ...home }
+    localStorage.setItem(storageKey, JSON.stringify(initial))
+    if (window.aether?.storage?.set(storageKey, initial)) window.aether.storage.flush()
     localStorage.removeItem(preferencesKey)
     localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'projects', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 50 }))
   }, { storageKey, preferencesKey, tasks: seedTasks, home })
   await page.reload()
   await expect(projects()).toBeVisible()
-  await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
+  await expect(page.locator('.status-bar')).toContainText('引擎就绪')
 }
 async function setWindow(width: number, height: number): Promise<void> {
   await app!.evaluate(({ BrowserWindow }, size) => {
@@ -339,7 +378,7 @@ test.describe.serial('Work 项目页', () => {
       }, true)
     }, { storageKey })
     await app.evaluate(({ BrowserWindow }) => { const win = BrowserWindow.getAllWindows()[0]; win.setContentSize(1440, 1000); win.show(); win.focus() })
-    await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+    await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
   })
   test.beforeEach(async () => { await setWindow(1440, 1000); await seed() })
   test.afterEach(async ({}, info) => {
@@ -468,8 +507,17 @@ test.describe.serial('Work 项目页', () => {
     await search().fill('不存在的任务关键词'); await expect(options()).toHaveCount(0)
     await search().press('Escape'); await expect(search()).toHaveValue(''); await expect(search()).toBeFocused()
     await expect(options()).toHaveCount(3)
+    await expect(projects().getByRole('button', { name: '项目排序', exact: true })).toContainText('按名称')
+    await expect(options().last()).toHaveAttribute('data-project-path', betaPath)
     await projects().getByRole('button', { name: '项目排序', exact: true }).click()
-    await page.getByRole('menuitem', { name: '名称排序', exact: true }).click()
+    await page.getByRole('menuitem', { name: '按最近活跃', exact: true }).click()
+    await expect(options().last()).toHaveAttribute('data-project-path', sameNamePath)
+    await projects().getByRole('button', { name: '项目排序', exact: true }).click()
+    await page.getByRole('menuitem', { name: '按会话数量', exact: true }).click()
+    await expect(options().first()).toHaveAttribute('data-project-path', alphaPath)
+    await expect(options().last()).toHaveAttribute('data-project-path', sameNamePath)
+    await projects().getByRole('button', { name: '项目排序', exact: true }).click()
+    await page.getByRole('menuitem', { name: '按名称', exact: true }).click()
     await expect(options().last()).toHaveAttribute('data-project-path', betaPath)
     await detail().getByRole('button', { name: '置顶项目', exact: true }).click()
     await expect(detail().getByRole('button', { name: '取消置顶项目', exact: true })).toHaveAttribute('aria-pressed', 'true')
@@ -480,7 +528,7 @@ test.describe.serial('Work 项目页', () => {
     await page.reload(); await expect(projects()).toBeVisible()
     await expect(detail()).toHaveAttribute('data-project-path', sameNamePath)
     await expect(detail().getByRole('button', { name: '取消置顶项目', exact: true })).toHaveAttribute('aria-pressed', 'true')
-    await expect(projects().getByRole('button', { name: '项目排序', exact: true })).toContainText('名称排序')
+    await expect(projects().getByRole('button', { name: '项目排序', exact: true })).toContainText('按名称')
     await seed(tasks.filter(item => item.archived || !item.workspacePath))
     await expect(options()).toHaveCount(0); await expect(independentDetail()).toBeVisible()
     await expect(independentNavigation()).toHaveAttribute('aria-pressed', 'true')
@@ -1036,7 +1084,7 @@ test.describe.serial('Work 项目页', () => {
     await expect.poll(async () => (await state()).activeTaskId).toBeNull()
     await expect(sidebarTask(current.id)).toHaveCount(0); await expect(page.locator('.work-conversation')).toHaveCount(0)
     await expect.poll(async () => (await state()).tasks.some(task => task.id === current.id || task.id === target.id)).toBe(false)
-    await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
+    await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎就绪')
     expect((await state()).activeTaskId).toBeNull()
     expect((await state()).tasks.some(task => task.id === current.id || task.id === target.id)).toBe(false)
     expect(findTask(alphaTasks[2].id)?.id).toBe(alphaTasks[2].id)
@@ -1049,17 +1097,38 @@ test.describe.serial('Work 项目页', () => {
     await seed(tasks, home)
     await option(betaPath).click({ button: 'right' }); await menuAction('在此项目中新建任务').click()
     await expect(projects()).toHaveCount(0)
-    await expect.poll(() => page.evaluate(key => JSON.parse(localStorage.getItem(key) ?? '{}').tasks.length, storageKey)).toBe(tasks.length + 1)
-    const state = await page.evaluate(key => JSON.parse(localStorage.getItem(key) ?? '{}'), storageKey) as SessionState
-    const created = state.tasks.find(task => task.id === state.activeTaskId)
+    await expect.poll(async () => (await state()).tasks.length).toBe(tasks.length + 1)
+    const saved = await state()
+    const created = saved.tasks.find(task => task.id === saved.activeTaskId)
     expect(created?.id).not.toBe(home.homeSessionId)
+    expect(workspaceBindings.get(saved.activeTaskId!)).toBe(betaPath)
     expect(created).toMatchObject({ status: 'draft', workspacePath: betaPath, draft: '', attachments: [], sources: [] })
     expect(tasks.some(task => task.id === created?.id)).toBe(false)
-    expect({ homeDraft: state.homeDraft, homeWorkspacePath: state.homeWorkspacePath, homeAttachments: state.homeAttachments,
-      homeSources: state.homeSources, homeSessionId: state.homeSessionId }).toEqual(home)
+    expect({ homeDraft: saved.homeDraft, homeWorkspacePath: saved.homeWorkspacePath, homeAttachments: saved.homeAttachments,
+      homeSources: saved.homeSources, homeSessionId: saved.homeSessionId }).toEqual(home)
     await expect(page.locator('.work-conversation')).toBeVisible()
     await expect(page.locator('.work-conversation')).not.toContainText(home.homeDraft)
     expect(forbidden).toEqual([])
+  })
+
+  test('同一项目新建会话后，不发消息就能查看 Git 提交历史', async () => {
+    const git = page.getByTestId('status-bar-git-actions')
+    await sidebarTask('work-project-beta-1').locator('.work-sidebar__task').click()
+    await expect(git).toBeVisible()
+    await page.locator('.work-sidebar').getByRole('button', { name: '项目 / 搜索', exact: true }).click()
+    await option(betaPath).click({ button: 'right' })
+    await menuAction('在此项目中新建任务').click()
+    await expect(projects()).toHaveCount(0)
+    await git.click()
+    await page.getByRole('dialog', { name: 'Git 快捷操作' }).getByRole('button', { name: '打开 Git 标签页' }).click()
+    const panel = page.getByRole('region', { name: '任务 Git', exact: true })
+    const history = panel.getByRole('button', { name: '提交历史', exact: true })
+    if (await history.getAttribute('aria-expanded') === 'false') await history.click()
+    await expect(panel.locator('.git-panel__commit-subject')).toHaveText('项目提交记录')
+    await expect(panel).not.toContainText('与项目目录不一致')
+    const { activeTaskId } = await state()
+    expect(activeTaskId).not.toBe('work-project-beta-1')
+    expect(gitHistorySessions.has(activeTaskId!)).toBe(true)
   })
 
   test('可先保存没有任务的工作区，重新加载后再从项目新建会话', async () => {
@@ -1094,7 +1163,7 @@ test.describe.serial('Work 项目页', () => {
     expect(await page.evaluate(key => JSON.parse(localStorage.getItem(key) ?? '{}').registeredPaths, preferencesKey)).toEqual([registeredPath])
 
     await page.reload()
-    await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
+    await expect(page.locator('.status-bar')).toContainText('引擎就绪')
     await expect(option(registeredPath)).toBeVisible()
     await option(registeredPath).press('Enter')
     await expect(detail()).toContainText(registeredPath)
@@ -1128,8 +1197,8 @@ test.describe.serial('Work 项目页', () => {
 
   test('侧栏项目入口居中显示对话搜索，再次点击可直接替换关键词', async () => {
     const sidebar = page.locator('.work-sidebar .work-navigation__item')
-    await sidebar.filter({ hasText: '工作台' }).click()
-    const openProjects = sidebar.filter({ hasText: /^项目$/ })
+    await page.locator('.work-sidebar').getByRole('button', { name: '新任务', exact: true }).click()
+    const openProjects = sidebar.filter({ hasText: /^项目 \/ 搜索$/ })
     await openProjects.click()
     await expect(search()).toBeFocused()
     await expect(search()).toHaveAccessibleName('搜索对话内容')
@@ -1146,6 +1215,31 @@ test.describe.serial('Work 项目页', () => {
     await page.keyboard.insertText('特殊验收关键词')
     await expect(search()).toHaveValue('特殊验收关键词')
     await expect(projects().getByRole('region', { name: '对话内容搜索结果' })).toBeVisible()
+  })
+
+  test('对话内容搜索超时后自动续扫，停滞和手动停止不误报无结果', async () => {
+    contentSearchRequests.length = 0
+    const results = projects().getByRole('region', { name: '对话内容搜索结果', exact: true })
+    await search().fill('姐')
+    await expect(results.locator('.work-content-search__mark')).toHaveText('姐')
+    await expect(results).toContainText('233/233')
+    expect(contentSearchRequests.map(item => item.cursor)).toEqual([undefined, 'after-56'])
+    await search().fill('断点停滞')
+    await expect(results).toContainText('搜索超时')
+    await expect(results).not.toContainText('未找到匹配的对话内容')
+    await expect(results).not.toContainText('本页上限')
+    expect(contentSearchRequests.filter(item => item.query === '断点停滞')).toHaveLength(2)
+    await results.getByRole('button', { name: '继续扫描更多会话' }).click()
+    await expect.poll(() => contentSearchRequests.length).toBe(5)
+    await search().fill('中途停止')
+    await expect(results).toContainText('56/233')
+    await expect.poll(() => contentSearchRequests.at(-1)?.query).toBe('中途停止')
+    await results.getByRole('button', { name: '停止扫描' }).click()
+    await expect(results).toContainText('已停止搜索')
+    await expect(results).not.toContainText('未找到匹配的对话内容')
+    await expect(results.getByRole('button', { name: '重新搜索' })).toBeVisible()
+    await search().fill('确认无匹配项')
+    await expect(results).toContainText('未找到匹配的对话内容')
   })
 
   test('对话内容搜索通过主进程鉴权流式返回命中、随项目切换重搜并可直达会话', async () => {
@@ -1294,7 +1388,7 @@ test.describe.serial('Work 项目页', () => {
     expect(contentSearchRequests.length).toBe(countBeforeLocalFind)
 
     // 从搜索结果跳入会话后返回项目页，应保留关键词与结果且不重复发搜索请求。
-    await page.locator('.work-sidebar .work-navigation__item').filter({ hasText: /^项目$/ }).click()
+    await page.locator('.work-sidebar .work-navigation__item').filter({ hasText: /^项目 \/ 搜索$/ }).click()
     await expect(projects()).toBeVisible()
     await expect(projects().getByRole('searchbox', { name: '搜索对话内容', exact: true })).toHaveValue('特殊验收关键词')
     await expect(results).toBeVisible()

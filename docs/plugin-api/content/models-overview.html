@@ -64,7 +64,7 @@
     <tr>
       <th>槽位用途</th>
       <th>槽位标识</th>
-      <th>界面操作按钮</th>
+      <th>界面操作方式</th>
       <th>调用场景</th>
     </tr>
   </thead>
@@ -72,32 +72,32 @@
     <tr>
       <td>图像生成</td>
       <td><code>image</code></td>
-      <td>图像模型行点「设为默认」</td>
-      <td>文生图、参考图编辑与分镜批量出图（生效后显示「默认」）。</td>
+      <td>选中该行的「默认」单选框</td>
+      <td>文生图、参考图编辑与分镜批量出图（悬停提示对应默认出图）。</td>
     </tr>
     <tr>
       <td>视频生成</td>
       <td><code>video</code></td>
-      <td>视频模型行点「设为默认」</td>
-      <td>图生视频、文生视频与首尾帧生视频（生效后显示「默认」）。</td>
+      <td>选中该行的「默认」单选框</td>
+      <td>图生视频、文生视频与首尾帧生视频（悬停提示对应默认视频）。</td>
     </tr>
     <tr>
       <td>语音合成</td>
       <td><code>audio-tts</code></td>
-      <td>音频模型行点「设为默认配音」</td>
-      <td>将脚本文案合成为自然语音。</td>
+      <td>选中该行的「默认」单选框</td>
+      <td>将脚本文案合成为自然语音（悬停提示对应默认配音）。</td>
     </tr>
     <tr>
       <td>语音转写</td>
       <td><code>audio-transcription</code></td>
-      <td>音频模型行点「设为默认转写」</td>
-      <td>将录音或音频文件转写为文字。</td>
+      <td>选中该行的「默认」单选框</td>
+      <td>将录音或音频文件转写为文字（悬停提示对应默认转写）。</td>
     </tr>
     <tr>
       <td>音乐生成</td>
       <td><code>audio-music</code></td>
-      <td>音频模型行点「设为默认音乐」</td>
-      <td>按风格描述与时长生成配乐或歌曲。</td>
+      <td>选中该行的「默认」单选框</td>
+      <td>按风格描述与时长生成配乐或歌曲（悬停提示对应默认音乐）。</td>
     </tr>
   </tbody>
 </table>
@@ -105,7 +105,7 @@
 <p>媒体槽位的运行时选路遵循三条规则：</p>
 <ul>
   <li><strong>设置默认自动挑最早与回退</strong>：在「跟随设置默认」状态下，槽位未手选默认时自动选用该能力下最早配置的可用连接；默认连接停用或密钥失效时自动回退到同槽位其他可用连接。</li>
-  <li><strong>会话级临时覆盖</strong>：在「管理模型… → 当前会话 · 对话委派」中，可分别为视频、配音和音乐指定连接、切回「跟随设置默认」或选择「本轮不使用」。这些选项不改变主模型、直接生成、全局默认或 AI 画布默认。</li>
+  <li><strong>会话级临时覆盖</strong>：在「管理模型… → 当前会话 · 对话委派」（默认折叠，显示「全部跟随全局默认」或「已覆盖 N 项」；存在覆盖、连接不可用或提示时自动展开）中，可分别为图像、视频、配音和音乐指定连接、切回「跟随设置默认」或选择「本轮不使用」。这些选项不改变主模型、直接生成、全局默认或 AI 画布默认。</li>
   <li><strong>显式连接不静默替换</strong>：在输入区手动指定的媒体连接被停用、删除、密钥失效，或当前对话模型不支持工具调用时，发送会直接提示并保留草稿，不会悄悄改用其他连接。</li>
 </ul>
 
@@ -134,7 +134,7 @@
       <td><a href="workflow.html#notes">备忘录 AI 润色</a></td>
       <td>在备忘录中点「AI 润色」</td>
       <td>轻任务 &gt; 当前会话 &gt; 默认对话</td>
-      <td>发送选中文字或全文，最多请求输出 8192 token。忽略首尾空白后，内容相同则提示「AI 未改动原文」；有改动才显示预览，供你选择替换或追加。</td>
+      <td>发送选中文字或全文，最多请求输出 8192 词元。忽略首尾空白后，内容相同则提示「AI 未改动原文」；有改动才显示预览，供你选择替换或追加。</td>
     </tr>
     <tr>
       <td>自动会话标题</td>
@@ -146,30 +146,26 @@
       <td>Git 提交信息</td>
       <td>右侧「Git」页签提交栏点「AI 帮我写提交信息」</td>
       <td>轻任务 &gt; 上次使用模型</td>
-      <td>优先总结暂存区，未暂存任何文件时总结工作区。简单改动只写标题，如「fix(ui): 让子菜单浮层跟随动画开关」，复杂改动按需补充正文。无可用模型时退回本地规则。</td>
+      <td>有暂存改动时只总结暂存区，否则总结工作区。变更多时结合文件统计，按目录选取有代表性的差异片段，未跟踪的新文件只提供有限预览。例如只暂存了界面改动，尚未暂存的文档修改就不会写入摘要。简单改动只写标题，如「fix(ui): 让子菜单浮层跟随动画开关」，复杂改动按需补充正文。无可用模型时退回本地规则。</td>
     </tr>
     <tr>
       <td>下一步建议</td>
-      <td>「设置 → 基础 → 引擎管理 → 会话显示」打开「下一步建议」</td>
+      <td>「设置 → 基础 → 对话与执行 → 会话显示与交互」打开「下一步建议」</td>
       <td>轻任务 &gt; 当前会话 &gt; 默认对话</td>
-      <td>固定 <code>temperature: 0</code>、最大输出 2048 token，参考最近 5 轮对话。</td>
+      <td>自动生成 <code>temperature: 0</code>、手动重新生成 <code>0.4</code>，输出上限 2048 词元。</td>
     </tr>
     <tr>
       <td>视觉代理（看图）</td>
-      <td>AI 读图且当前主对话模型无视觉能力时自动调用</td>
-      <td>界面「轻任务」 &gt; <code class="code-wrap">VISION_PROXY_MODEL</code></td>
-      <td>要求所选模型具备视觉能力；未配或无视觉能力时回退 OCR。</td>
+      <td>AI 读图且当前主对话模型无视觉能力时（仅自动模式）尝试调用</td>
+      <td>界面「轻任务」</td>
+      <td>要求所选模型具备视觉能力；未配或调用失败时明确报错（无自动 OCR 回退）。</td>
     </tr>
   </tbody>
 </table>
 
 <div class="callout">
-  <p class="callout__title">视觉代理（看图理解）：界面与配置双路径及优先级</p>
-  <ul>
-    <li><strong>推荐界面配置</strong>：在「设置 → 工作区 → 模型 → 按用途指派 → 轻任务」选一个具备视觉能力的对话模型，立即生效。</li>
-    <li><strong>备选配置文件 / 环境变量</strong>：在 <code>~/.aether/aether.json</code> 的 <code>env</code> 块写入 <code>"VISION_PROXY_MODEL": "模型ID"</code>（或 <code>"模型ID:供应商"</code>），或写入项目 <code>.env</code> / 系统环境变量，重启引擎生效。</li>
-    <li><strong>优先级与注意</strong>：<strong>界面「轻任务」优先于 <code>VISION_PROXY_MODEL</code></strong>。只要你在界面手动选了轻任务模型，即使该模型不支持看图，系统也<strong>不会</strong>再回退读取 <code>VISION_PROXY_MODEL</code>，而是直接提示改用 OCR 文字识别；两者均未提供视觉模型时同样回退 OCR。</li>
-  </ul>
+  <p class="callout__title">视觉代理（看图理解）优先级</p>
+  <p>优先使用界面「设置 → 工作区 → 模型 → 按用途指派 → 轻任务」选择的模型（立即生效）；未在界面指定时，才会回退到环境变量 <code>VISION_PROXY_MODEL</code>（须重启引擎生效）。已指定轻任务模型但该模型无视觉能力时不会再回退环境变量，均未配置或调用失败将直接提示错误。</p>
 </div>
 
 <div class="callout callout--pitfall">
@@ -187,7 +183,7 @@
   }
 }</code></pre>
 
-<p>长期记忆的语义检索使用向量嵌入模型（知识库采用全文关键词检索，不依赖向量嵌入），桌面端暂未提供图形配置页，需在项目 <code>.env</code> 或系统环境变量中配置（<code>EMBEDDING_BASE_URL</code> 也允许写入 <code>aether.json</code>）。<strong>所有密钥类变量（如 <code>EMBEDDING_API_KEY</code>）严禁写入 <code>aether.json</code>。</strong></p>
+<p>记忆体的语义检索使用向量嵌入模型（知识库采用全文关键词检索，不依赖向量嵌入），桌面端暂未提供图形配置页，需在项目 <code>.env</code> 或系统环境变量中配置（<code>EMBEDDING_BASE_URL</code> 也允许写入 <code>aether.json</code>）。<strong>所有密钥类变量（如 <code>EMBEDDING_API_KEY</code>）严禁写入 <code>aether.json</code>。</strong></p>
 
 <pre><code class="language-ini">EMBEDDING_BASE_URL=https://api.openai.com/v1
 EMBEDDING_MODEL=text-embedding-3-small
@@ -244,18 +240,16 @@ EMBEDDING_SEND_DIMENSIONS=false</code></pre>
   </tbody>
 </table>
 
-<p>改完配置文件或环境变量后，在「设置 → 基础 → 引擎管理 → 当前连接 → 连接详情」点「重启引擎」生效。向量检索详见<a href="ext-knowledge-memory.html">知识库与长期记忆</a>，完整配置层级见<a href="config-hierarchy.html">配置层级</a>与<a href="config-env-cli.html">环境变量与启动参数</a>。</p>
+<p>改完配置文件或环境变量后，在「设置 → 基础 → 引擎管理 → 当前连接 → 连接详情」点「重启引擎」生效。向量检索详见<a href="ext-knowledge-memory.html">知识库与记忆体</a>，完整配置层级见<a href="config-hierarchy.html">配置层级</a>与<a href="config-env-cli.html">环境变量与启动参数</a>。</p>
 
-<h2 id="subagent-routing">子代理六级路由与并发上限</h2>
-<p>主会话派发子代理执行并行调研、批量修改或专项审查时，子代理最终使用的对话模型按以下 6 级优先级从高到低依次解析，命中第一项有效配置即生效：</p>
+<h2 id="subagent-routing">子代理路由优先级与并发上限</h2>
+<p>主会话派发子代理执行并行调研、批量修改或专项审查时，子代理最终使用的对话模型按以下优先级解析，命中第一项有效配置即生效：</p>
 
 <ol>
   <li>工具调用显式传入的 <code>model</code> 参数。</li>
   <li>续跑任务（<code>continueTask</code>）沿用的历史子代理模型。</li>
-  <li>自定义 Agent 定义中指定的 <code>model</code>（见<a href="ext-agents-automation.html">自定义 Agent 与自动化</a>）。</li>
-  <li>配置文件 <code>~/.aether/aether.json</code> 中的 <code>agents.defaultModel</code> 或 <code>env.SUBAGENT_DEFAULT_MODEL</code>（亦支持 <code>.env</code> 或系统环境变量，修改后重启引擎生效）。</li>
-  <li>桌面界面全局设置「设置 → 工作区 → 模型 → 按用途指派 → 子代理」（默认「跟随主对话模型」，修改后立即生效）。</li>
-  <li>父会话当前正在使用的对话模型。</li>
+  <li>未走续跑分支时按是否指定自定义 Agent 区分：指定了自定义 Agent 且存在历史 <code>prior?.modelId</code> 时优先复用该历史模型，否则依次使用自定义 Agent 的 <code>model</code> → 配置文件 <code>~/.aether/aether.json</code> 的 <code>agents.defaultModel</code> 或 <code>env.SUBAGENT_DEFAULT_MODEL</code>（重启引擎生效） → 桌面界面「设置 → 工作区 → 模型 → 按用途指派 → 子代理」（默认「跟随主对话模型」，立即生效） → 父会话当前模型。</li>
+  <li>未指定自定义 Agent 时，依次使用 <code>agents.defaultModel</code> / <code>SUBAGENT_DEFAULT_MODEL</code> → 界面「子代理」指派 → 历史 <code>prior?.modelId</code> → 父会话当前模型。</li>
 </ol>
 
 <p>命中父会话当前模型时，子代理复用父会话本轮已解析的连接与凭据；即使通过连接 ID 与模型名两种形式引用同一条连接，也不会重新读取或解密已保存的凭据。仅设置子代理推理强度同样沿用该连接，只在内存中派生所需配置。确实切换到其他连接时，才独立读取所选连接的凭据。</p>
@@ -268,7 +262,7 @@ EMBEDDING_SEND_DIMENSIONS=false</code></pre>
 <p>子代理运行时还受两项资源上限约束：</p>
 <ul>
   <li><strong>有效上下文窗口</strong>：同时受全局上下文预算、父会话窗口与子模型窗口约束（取较小值），避免突破任一侧上限。</li>
-  <li><strong>子代理并发数量上限</strong>：在「设置 → 工作区 → 模型 → 子代理执行 → 子代理并发数量」调整。下拉预设提供 <code>1 个</code> 至 <code>16 个</code>（默认 <code>5 个（默认）</code>），选择后<strong>立即热生效</strong>，调低上限不会中断正在运行的子代理。</li>
+  <li><strong>子代理并发数量上限</strong>：在「设置 → 基础 → 对话与执行 → 高级执行策略 → 子代理并发数量」调整。下拉预设提供 <code>1 个</code> 至 <code>16 个</code>（默认 <code>5 个（默认）</code>），选择后<strong>立即热生效</strong>，调低上限不会中断正在运行的子代理。</li>
   <li><strong>持久化边界</strong>：桌面端<strong>不支持</strong>通过环境变量或 <code>aether.json</code> 持久化该并发上限；修改仅在当前引擎运行期间有效，重启引擎或应用后恢复为默认 <strong>5</strong> 个。</li>
 </ul>
 

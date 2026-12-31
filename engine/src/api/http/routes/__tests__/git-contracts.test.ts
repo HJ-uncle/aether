@@ -35,6 +35,28 @@ afterEach(async () => {
   if (!fixture.startsWith(path.resolve('.e2e-tmp')+path.sep)||!path.basename(fixture).startsWith('git-contracts-')) throw new Error('Unsafe fixture cleanup')
   fs.rmSync(fixture,{recursive:true,force:true})
 })
+it('preserves exact binary versions and omits absent sides and lightweight payloads', async () => {
+  const file = '04.png'
+  const head = Buffer.from([137, 80, 78, 71, 0, 255])
+  const index = Buffer.from([0, 255, 128])
+  const disk = Buffer.from([0, 128, 254])
+  const snapshot = (bytes: Buffer) => ({ base64: bytes.toString('base64'), size: bytes.length })
+  write(file, head)
+  const added = (await query('diff', { path: file })).data.diff
+  expect(added).toMatchObject({ binary: true, changeType: 'added', after: snapshot(head) })
+  expect(added.before).toBeUndefined()
+  commit('image')
+  write(file, index); git(['add', '--', file]); write(file, disk)
+  expect((await query('diff', { path: file, staged: 'true' })).data.diff).toMatchObject({ before: snapshot(head), after: snapshot(index) })
+  expect((await query('diff', { path: file })).data.diff).toMatchObject({ before: snapshot(index), after: snapshot(disk), oldContent: '', newContent: '' })
+  expect((await query('show-commit-file', { path: file, hash: 'HEAD' })).data.snapshot).toEqual(snapshot(head))
+  const light = (await query('diff', { path: file, includeContent: 'false' })).data.diff
+  expect(light.before).toBeUndefined(); expect(light.after).toBeUndefined()
+  fs.unlinkSync(path.join(scope.base, file))
+  const deleted = (await query('diff', { path: file })).data.diff
+  expect(deleted).toMatchObject({ changeType: 'deleted', before: snapshot(index) })
+  expect(deleted.after).toBeUndefined()
+}, 30_000)
 it('staged diff is HEAD→index while unstaged is index→worktree',async()=>{
   const head=baseText();const index=head.replace('line 2\n','INDEX second\n');const work=index.replace('line 30\n','WORK thirty\n')
   write('file with space.txt',index);git(['add','--','file with space.txt']);write('file with space.txt',work)

@@ -1,3 +1,4 @@
+import { t } from '@renderer/core/i18n'
 import { notifyCommandsChanged, registerCommands, type CommandDefinition } from '@renderer/core/platform/commands'
 import {
   clearSession,
@@ -90,23 +91,31 @@ function current(id: TerminalMenuCommand): TerminalMenuTarget | null {
   return isTerminalMenuCommandEnabled(id, target) ? target : null
 }
 
-function command(id: TerminalMenuCommand, title: string, run: (value: TerminalMenuTarget) => void | Promise<void>): CommandDefinition {
-  return { id, title, category: '终端', enabled: () => isTerminalMenuCommandEnabled(id, target),
-    run: async () => { const value = current(id); if (value) await run(value) } }
+function command(id: TerminalMenuCommand, titleKey: string, run: (value: TerminalMenuTarget) => void | Promise<void>): CommandDefinition {
+  return {
+    id,
+    title: t(titleKey),
+    titleKey,
+    category: t('terminal.menu.category'),
+    categoryKey: 'terminal.menu.category',
+    enabled: () => isTerminalMenuCommandEnabled(id, target),
+    run: async () => { const value = current(id); if (value) await run(value) }
+  }
 }
 
 export function registerTerminalMenuCommands(): () => void {
-  return registerCommands([    command(TERMINAL_MENU_COMMANDS.rename, '重命名当前终端…', () => actions?.rename()),
-    command(TERMINAL_MENU_COMMANDS.clear, '清空终端', value => clearSession(value.id)),
-    command(TERMINAL_MENU_COMMANDS.copy, '复制终端选区 / 保留的输出', () => actions?.copy()),
-    command(TERMINAL_MENU_COMMANDS.paste, '粘贴到终端', value => pasteTerminalClipboard(value.id)),
-    command(TERMINAL_MENU_COMMANDS.selectAll, '全选终端输出', () => actions?.selectAll()),
-    command(TERMINAL_MENU_COMMANDS.addOutputToChat, '将终端输出添加到对话', () => actions?.addOutputToChat()),
-    command(TERMINAL_MENU_COMMANDS.reconnect, '恢复终端连接', value => reconnectSession(value.id)),
-    command(TERMINAL_MENU_COMMANDS.restart, '重新启动当前终端…', () => actions?.restart()),
-    command(TERMINAL_MENU_COMMANDS.close, '关闭当前终端', () => actions?.close()),
-    command(TERMINAL_MENU_COMMANDS.closeOthers, '关闭其他终端', () => actions?.closeOthers()),
-    command(TERMINAL_MENU_COMMANDS.closeAll, '关闭全部终端', () => actions?.closeAll())
+  return registerCommands([
+    command(TERMINAL_MENU_COMMANDS.rename, 'terminal.menu.rename', () => actions?.rename()),
+    command(TERMINAL_MENU_COMMANDS.clear, 'terminal.menu.clear', value => clearSession(value.id)),
+    command(TERMINAL_MENU_COMMANDS.copy, 'terminal.menu.copy', () => actions?.copy()),
+    command(TERMINAL_MENU_COMMANDS.paste, 'terminal.menu.paste', value => pasteTerminalClipboard(value.id)),
+    command(TERMINAL_MENU_COMMANDS.selectAll, 'terminal.menu.selectAll', () => actions?.selectAll()),
+    command(TERMINAL_MENU_COMMANDS.addOutputToChat, 'terminal.menu.addOutputToChat', () => actions?.addOutputToChat()),
+    command(TERMINAL_MENU_COMMANDS.reconnect, 'terminal.menu.reconnect', value => reconnectSession(value.id)),
+    command(TERMINAL_MENU_COMMANDS.restart, 'terminal.menu.restart', () => actions?.restart()),
+    command(TERMINAL_MENU_COMMANDS.close, 'terminal.menu.close', () => actions?.close()),
+    command(TERMINAL_MENU_COMMANDS.closeOthers, 'terminal.menu.closeOthers', () => actions?.closeOthers()),
+    command(TERMINAL_MENU_COMMANDS.closeAll, 'terminal.menu.closeAll', () => actions?.closeAll())
   ])
 }
 

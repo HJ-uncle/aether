@@ -14,6 +14,7 @@ import { flushSettingsStore, getSettings } from './settings-store'
 import { registerBrowserIpc } from './browser-ipc'
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { initializeNativeDiagnostics } from './native-diagnostics'
+import { tMain } from './i18n'
 import {
   attachGraphicsWindow,
   configureGraphics,
@@ -43,6 +44,7 @@ import { documentationServer } from './docs-server'
 import { canvasBoardStore } from './canvas-board-store-instance'
 import { nextStepCacheStore } from './next-step-cache-instance'
 import { registerNativeApplicationMenu } from './native-application-menu'
+import { getLocaleSnapshot } from './i18n'
 import { createShutdownHandler } from './shutdown'
 import { finishUpdateExit, prepareUpdateExit, startUpdates } from './updates/bootstrap'
 import { BUNDLED_BACKGROUND_UTILITY } from 'virtual:aether-background-utility'
@@ -187,7 +189,10 @@ function createWindow(): void {
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
-      additionalArguments: workbenchPreloadArguments(),
+      // Controlled embedded browser tabs render via `<webview>` gated by main-process
+      // `will-attach-webview` one-time tokens while keeping OS sandbox enabled.
+      webviewTag: true,
+      additionalArguments: workbenchPreloadArguments(getLocaleSnapshot().resolved),
       // The Windows Chromium spell-checker can raise STATUS_BREAKPOINT when
       // its per-user dictionary is missing or blocked by enterprise policy.
       // Monaco and the IDE's own inputs provide their own editing feedback.
@@ -303,10 +308,10 @@ function createWindow(): void {
     const detail = describeRendererGoneReason(details.reason)
     void dialog.showMessageBox(mainWindow, {
       type: 'error',
-      title: 'Aether 界面异常中断',
-      message: '界面连续发生异常中断，已暂停自动恢复。',
-      detail: `${detail}（退出码 ${details.exitCode}）。你可以重新加载界面，或退出应用后重新启动。`,
-      buttons: ['重新加载界面', '退出应用'],
+      title: tMain('crashDialog.title'),
+      message: tMain('crashDialog.message'),
+      detail: tMain('crashDialog.detail', { reason: detail, exitCode: details.exitCode }),
+      buttons: [tMain('crashDialog.reload'), tMain('crashDialog.quit')],
       defaultId: 0,
       cancelId: 0,
       noLink: true
@@ -344,6 +349,13 @@ function createWindow(): void {
             if (!mainWindow.isDestroyed()) loadMainWindowEntry(mainWindow)
           })
           if (!crashed) intentionalRendererRecoveryPending = false
+        },
+        {
+          title: tMain('unresponsive.title'),
+          message: tMain('unresponsive.message'),
+          detail: tMain('unresponsive.detail'),
+          keepWaiting: tMain('unresponsive.keepWaiting'),
+          reload: tMain('unresponsive.reload')
         }
       ).catch(error => {
         console.error('[aether] failed to present unresponsive dialog:', error)

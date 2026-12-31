@@ -368,6 +368,45 @@ test('SessionTurnTodoLedger snapshot and restore preserve turn ownership across 
   expect(assigned.get('g2')?.map(item => item.content)).toEqual(['task 2'])
 })
 
+test('a replacement plan keeps the preceding turn after a cache switch, not its deleted steps', () => {
+  const ledger = new SessionTurnTodoLedger()
+  const old = { id: 'old', title: 'Prepare', status: 'done' as const, priority: 'medium' as const }
+  const groups = [{ id: 'a', identity: 'conversation:a' }, { id: 'b', identity: 'conversation:b' }]
+  ledger.update({ turnId: 'a', todos: [old, { ...old, id: 'deleted' }] })
+  ledger.update({ turnId: 'a', todos: [old] })
+  ledger.update({ turnId: 'b', todos: [{ ...old, id: 'new' }] })
+  const parked = ledger.snapshot()
+  ledger.reset()
+  expect(ledger.assign(groups).size).toBe(0)
+  ledger.restore(parked)
+  expect(ledger.assign(groups).get('a')).toEqual([old])
+  expect(ledger.assign(groups.slice(1)).size).toBe(1)
+  ledger.update({ turnId: 'b', todos: [] })
+  expect([...ledger.assign(groups)]).toEqual([['a', [old]]])
+})
+
+test('paged and forked transcripts use the last successful plan, never pending arguments or failed changes', () => {
+  const ledger = new SessionTurnTodoLedger()
+  const receipt = (id: string, plan: unknown[], state: 'done' | 'error' = 'done'): ChatMessage['tools'][number] =>
+    ({ name: 'plan_update', id, result: JSON.stringify({ plan }), args: '{}', state })
+  const goal = { id: 'g', step: 'Check', kind: 'goal', status: 'completed', resultText: 'Verified' }
+  const step = { id: 's', step: 'Files', kind: 'step', parentId: 'g', status: 'completed' }
+  const group = (id: string, tools: ChatMessage['tools']) => ({ id, identity: `conversation:${id}`, messages: [
+    { id: `assistant-${id}`, role: 'assistant' as const, conversationId: id, content: '', thinking: '', tools, items: [], status: 'done' as const, createdAt: 1 }
+  ] })
+  const tools = [receipt('one', [{ ...goal, status: 'pending' }]), receipt('two', [goal, step]), receipt('fail', [], 'error')]
+  const fork = group('mapped-turn', tools)
+  expect(ledger.assign([fork]).get(fork.id)).toMatchObject([
+    { id: 'g', title: 'Check', status: 'done', kind: 'goal', resultText: 'Verified' },
+    { id: 's', parentId: 'g', kind: 'step', status: 'done' }
+  ])
+  const later = group('next', [receipt('three', [goal, step, { ...goal, id: 'n' }])])
+  expect(ledger.assign([fork, later]).get('next')?.map(item => item.id)).toEqual(['n'])
+  for (const last of [receipt('clear', []), receipt('bad', [null]), { ...receipt('missing', []), result: '', args: JSON.stringify({ plan: [goal] }) }]) {
+    expect(ledger.assign([group('old', [...tools, last])]).size).toBe(0)
+  }
+})
+
 test('recovery attribution keeps an old plan on its own turn while a later turn runs', () => {
   const ledger = new SessionTurnTodoLedger()
   const oldTodos = [

@@ -1,10 +1,16 @@
+import { t } from '@renderer/core/i18n'
+
 export interface ChatFileContext {
   sessionId: string
   workspaceRoot?: string | null
+  /** Markdown file previews resolve embedded images next to the document; chat has no document. */
+  documentPath?: string
   /** Only verified child history may display its parent-aggregated receipts. */
   receiptParentSessionId?: string
   /** Work can resolve code-formatted filenames using this conversation's receipts. */
   resolveInlineFile?: (text: string) => string | undefined
+  /** Only the reply that owns the gallery should omit these inline previews. */
+  isGalleryImage?: (path: string) => boolean
 }
 
 export type ChatLinkTarget =
@@ -29,14 +35,14 @@ export function classifyChatLink(href: string, sessionId?: string, engineBaseUrl
     const invalid = (message: string): ChatLinkTarget => ({ kind: 'invalid', message })
     if (url.username || url.password || url.hash || /%(?![a-f\d]{2})/i.test(url.search) ||
         url.searchParams.getAll('path').length !== 1 || url.searchParams.getAll('sessionId').length !== 1) {
-      return invalid('文件链接参数无效，无法打开。')
+      return invalid(t('conversation.s1.chatLink.invalidParams'))
     }
     const owner = url.searchParams.get('sessionId')!
-    if (!sessionId || owner !== sessionId) return invalid('文件链接不属于这条消息所在的会话，已阻止打开。')
+    if (!sessionId || owner !== sessionId) return invalid(t('conversation.s1.chatLink.wrongSession'))
     const path = url.searchParams.get('path')!.replace(/\\/g, '/')
     if (!path || path.startsWith('/') || /[\u0000-\u001f\u007f:*?"<>|]/.test(path) ||
         path.split('/').some(part => !part || part === '.' || part === '..')) {
-      return invalid('文件链接指向工作区外或无效路径，已阻止打开。')
+      return invalid(t('conversation.s1.chatLink.invalidPath'))
     }
     return { kind: 'artifact', sessionId: owner, path }
   }
@@ -48,7 +54,7 @@ export function classifyChatLink(href: string, sessionId?: string, engineBaseUrl
 /** The artifact path is already URL-decoded; literal percent/hash are filenames. */
 export function resolveArtifactPath(path: string, root: string | null | undefined): string {
   if (!root || !/^(?:[A-Za-z]:[\\/]|\/|\\\\)/.test(root)) {
-    throw new Error('这条消息没有可用的工作区目录，请先打开所属项目。')
+    throw new Error(t('conversation.s1.chatLink.noWorkspaceRoot'))
   }
   return `${root.replace(/[/\\]+$/, '')}/${path}`
 }

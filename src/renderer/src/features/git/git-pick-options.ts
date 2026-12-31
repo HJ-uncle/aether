@@ -1,4 +1,5 @@
 import type { GitLogEntry, GitRemote, GitRemoteBranchInfo, GitStashEntry } from '@shared/git-types'
+import { t } from '@renderer/core/i18n'
 import type { GitPickItem } from './GitPickDialog'
 
 export interface GitPickOption extends Omit<GitPickItem, 'id'> { value: string }
@@ -8,10 +9,10 @@ export function gitRelativeTime(iso?: string, now = Date.now()): string {
   const time = Date.parse(iso)
   if (!Number.isFinite(time)) return iso
   const elapsed = Math.max(0, now - time)
-  if (elapsed < 60_000) return '刚刚'
-  if (elapsed < 3_600_000) return `${Math.floor(elapsed / 60_000)} 分钟前`
-  if (elapsed < 86_400_000) return `${Math.floor(elapsed / 3_600_000)} 小时前`
-  if (elapsed < 604_800_000) return `${Math.floor(elapsed / 86_400_000)} 天前`
+  if (elapsed < 60_000) return t('git.time.justNow')
+  if (elapsed < 3_600_000) return t('git.time.minutesAgo', { count: Math.floor(elapsed / 60_000) })
+  if (elapsed < 86_400_000) return t('git.time.hoursAgo', { count: Math.floor(elapsed / 3_600_000) })
+  if (elapsed < 604_800_000) return t('git.time.daysAgo', { count: Math.floor(elapsed / 86_400_000) })
   const date = new Date(time)
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
 }
@@ -57,9 +58,9 @@ export function stashPickOptions(stashes: GitStashEntry[]): GitPickOption[] {
   return stashes.map(stash => {
     const match = /^(?:On|WIP on) ([^:]+):\s*/.exec(stash.message)
     const message = (match ? stash.message.slice(match[0].length) : stash.message).trim()
-    return { value: String(stash.index), label: `存储 ${stash.index}${match ? ` · ${match[1]}` : ''}`,
+    return { value: String(stash.index), label: match ? t('git.stash.optionLabelWithBranch', { index: stash.index, branch: match[1] }) : t('git.stash.optionLabel', { index: stash.index }),
       hint: [stash.hash.slice(0, 7), gitRelativeTime(stash.date)].filter(Boolean).join(' · '),
-      description: message || '（无说明）', icon: 'package-variant-closed' }
+      description: message || t('git.stash.noMessage'), icon: 'package-variant-closed' }
   })
 }
 

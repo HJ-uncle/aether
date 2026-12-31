@@ -347,6 +347,8 @@ test('Work：纯文字模型委托出图、编辑和混图，画布与历史保�
     await input(w).press('End')
     await w.keyboard.type('@')
     const historyImages = w.getByRole('group', { name: '历史图片', exact: true })
+    await expect(historyImages).toHaveCount(0)
+    await w.keyboard.type('瓶子')
     const historyBottle = historyImages.getByRole('option', { name: /瓶子\.png/ })
     await expect(historyBottle).toHaveCount(1)
     await historyBottle.click()

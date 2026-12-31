@@ -220,7 +220,7 @@ test.beforeAll(async () => {
   app = await electron.launch({ args: [process.env.AETHER_E2E_APP_ENTRY || join(root, 'out/main/index.js'), `--user-data-dir=${fixture}`], cwd: root, env })
   page = await app.firstWindow(); page.on('pageerror', error => errors.push(error.message)); page.on('crash', () => errors.push('Renderer crashed'))
   await app.evaluate(({ BrowserWindow }) => { const window = BrowserWindow.getAllWindows()[0]; window.setContentSize(1440, 900); window.show(); window.focus() })
-  await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+  await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
 })
 test.afterEach(async ({}, info) => {
   if (page && !page.isClosed()) {
@@ -293,7 +293,7 @@ test('空正文图片的异常回传不会清空工作台，合法图片保留�
   projection.push({ userMessage: user })
   finishRun()
   await page.reload()
-  await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+  await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
   await expect(conversation().getByRole('button', { name: '查看 有效图片.png', exact: true })).toHaveCount(1)
   await expect(conversation().locator('.work-message--user').getByText('合成图片.png', { exact: true })).toContainText('合成图片.png')
   await expect(conversation().locator('.work-message--user .message__bubble')).toHaveCount(0)

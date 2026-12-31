@@ -1,6 +1,8 @@
 /* Card surfaces, row spacing and typography belong to SettingsGroup. Only
    appearance-specific control arrangements live here. */
 .appearance-group-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 16px; }
+.appearance-language-select { width: 168px; max-width: 100%; }
+.appearance-language-select .select__trigger { justify-content: space-between; }
 .appearance-accent-control { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; min-width: 0; max-width: 100%; }
 
 /* Preserve the shared picker while removing raised swatch tiles and motion. */
@@ -19,15 +21,8 @@
 .settings-view--appearance .custom-accent-summary__edit:hover { background: var(--bg-hover); }
 .settings-view--appearance .custom-accent-summary__edit:focus-visible { outline: 2px solid var(--focus-ring-color); outline-offset: 1px; }
 
-.appearance-render-status { display: inline-flex; align-items: baseline; gap: 8px; color: var(--fg-muted); font-size: 11px; font-weight: 400; line-height: 1.5; user-select: none; }
+.appearance-render-status { display: inline-flex; align-items: baseline; gap: var(--space-2); color: var(--fg-muted); font-size: var(--font-size-meta); font-weight: 400; line-height: 1.5; user-select: none; }
 .appearance-render-status strong { color: var(--fg); font-weight: 500; }
-.appearance-recovery { display: flex; align-items: center; gap: 10px; min-width: 0; width: 100%; }
-.appearance-recovery > svg { flex: none; color: var(--fg-muted); }
-.appearance-recovery > div { flex: 1; min-width: 0; }
-.appearance-recovery strong { color: var(--fg); font-size: 12px; font-weight: 500; line-height: 1.5; }
-.appearance-recovery p { margin: 3px 0 0; color: var(--fg-muted); font-size: 11px; line-height: 1.55; }
-.appearance-recovery .btn { flex: none; }
-.appearance-recovery-notice { width: 100%; max-width: none; align-items: center; }
 .appearance-explanation dl { display: grid; gap: 12px; margin: 6px 0 2px; }
 .appearance-explanation dl > div { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 12px; font-size: 12px; line-height: 1.6; }
 .appearance-explanation dt { color: var(--fg); }
@@ -37,18 +32,16 @@
 .appearance-preview__controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .appearance-preview__controls > .btn { min-height: 30px; }
 .appearance-preview__switch { display: flex; align-items: center; gap: 9px; margin-left: 6px; color: var(--fg-muted); font-size: 12px; user-select: none; }
-.appearance-preview__status { color: var(--fg-muted); font-size: 11px; line-height: 1.5; user-select: none; }
+.appearance-preview__status { color: var(--fg-muted); font-size: var(--font-size-help); line-height: 1.5; user-select: none; }
 
 @container settings-body (max-width: 460px) {
   .settings-view--appearance .sg__row-control .segmented { margin-left: 0; }
   .appearance-accent-control { align-items: flex-start; }
   .settings-view--appearance .accent-grid { justify-content: flex-start; }
-  .appearance-recovery { align-items: flex-start; flex-wrap: wrap; }
-  .appearance-recovery > div { flex-basis: calc(100% - 30px); }
-  .appearance-recovery .btn { margin-left: 26px; }
 }
 @container settings-body (max-width: 340px) {
   .settings-view--appearance .segmented { width: 100%; box-sizing: border-box; }
+  .appearance-language-select { width: 100%; }
   .settings-view--appearance .segmented__item { flex: 1; min-width: 0; padding-inline: 10px; }
   .appearance-explanation dl > div { grid-template-columns: 1fr; gap: 4px; }
 }

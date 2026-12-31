@@ -2,6 +2,7 @@ import type { BrowserSurfaceOwner, BrowserTabState } from '@shared/browser'
 import { getBrowserSurfaceOwner } from '@renderer/core/browser/presentation'
 import { browserScopeKey, browserTabInScope } from '@renderer/core/browser/scope'
 import { acceptBrowserTab, initializeBrowser, revealBrowserTab, selectBrowserTab } from '../browser/browser-store'
+import { t } from '@renderer/core/i18n'
 
 interface HtmlRunTarget { path: string; root: string; sessionId?: string; autoPreview?: boolean }
 interface HtmlRunHost {
@@ -34,7 +35,7 @@ export async function runHtmlFile(
   const current = (): boolean => owner.generation === runtime.owner().generation &&
     browserScopeKey(owner) === browserScopeKey(runtime.owner())
   const assertCurrent = (): void => {
-    if (!current()) throw new Error('会话或引擎已切换，请在当前文件中重新点击运行。')
+    if (!current()) throw new Error(t('editor.runHtml.contextSwitched'))
   }
   await prepare?.()
   assertCurrent()
@@ -44,6 +45,6 @@ export async function runHtmlFile(
   runtime.accept(tab)
   // The native page retains its original scope if the user switches while it loads.
   if (!current()) return
-  if (!browserTabInScope(tab, owner)) throw new Error('网页未关联到当前会话，请重新点击运行。')
+  if (!browserTabInScope(tab, owner)) throw new Error(t('editor.runHtml.pageNotInSession'))
   runtime.reveal(tab, owner)
 }

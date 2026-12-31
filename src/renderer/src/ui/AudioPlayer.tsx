@@ -5,6 +5,7 @@ import { formatMediaClock, MediaScrubber } from './MediaScrubber'
 import { Popover } from './Popover'
 import { Select } from './Select'
 import { Spinner } from './ui-primitives'
+import { useT } from '@renderer/core/i18n'
 import './audio-player.css'
 
 interface AudioPlayerProps {
@@ -34,6 +35,7 @@ export function AudioPlayer({
   name, details, detailsTitle, src, durationSec, compact, visible = true, loading, actions, fallback,
   audioLabel, audioTestId, onClose, onAudioRef, onMetadata, onPositionChange, onTogglePlayback, onError
 }: AudioPlayerProps): JSX.Element {
+  const t = useT()
   const audioRef = useRef<HTMLAudioElement>(null)
   const audibleVolume = useRef(1)
   const [previousSrc, setPreviousSrc] = useState(src)
@@ -83,7 +85,7 @@ export function AudioPlayer({
     if (!audio.paused && !audio.ended) { audio.pause(); return }
     void audio.play().catch(error => {
       if (audioRef.current === audio && !(error instanceof DOMException && error.name === 'AbortError')) {
-        toast.warning('暂时无法播放此音频，请重试。')
+        toast.warning(t('ui.audio.playError'))
       }
     })
   }
@@ -125,7 +127,7 @@ export function AudioPlayer({
       onError={event => { if (event.currentTarget === audioRef.current) onError?.() }} />}
     <button type="button" className="audio-player__button audio-player__play" tabIndex={tabIndex}
       disabled={!src && !(loading && onTogglePlayback)}
-      aria-label={playing ? `暂停音频：${name}` : `播放音频：${name}`} title={playing ? '暂停' : '播放'} onClick={togglePlayback}>
+      aria-label={playing ? t('ui.audio.pauseNamed', { name }) : t('ui.audio.playNamed', { name })} title={playing ? t('ui.media.pause') : t('ui.media.play')} onClick={togglePlayback}>
       {loading && !src ? <Spinner size={15} /> : <Icon name={playing ? 'pause' : 'play'} size={16} />}
     </button>
     <div className="audio-player__body">
@@ -136,7 +138,7 @@ export function AudioPlayer({
         </div>
         {(actions || onClose) && <div className="audio-player__actions">
           {actions}
-          {onClose && <button type="button" className="audio-player__button" aria-label="关闭" title="关闭" onClick={onClose}>
+          {onClose && <button type="button" className="audio-player__button" aria-label={t('action.close')} title={t('action.close')} onClick={onClose}>
             <Icon name="close" size={14} />
           </button>}
         </div>}
@@ -145,16 +147,16 @@ export function AudioPlayer({
         <MediaScrubber kind="audio" name={name} visible={visible && Boolean(src)} currentTime={currentTime} duration={duration} onSeek={seek} />
         <span className="audio-player__clock">{formatMediaClock(currentTime)} / {formatMediaClock(duration || durationSec)}</span>
         {src && <>
-          <button type="button" className="audio-player__button" tabIndex={tabIndex} aria-label={silent ? `取消静音：${name}` : `静音：${name}`}
-            title={silent ? '取消静音' : '静音'} onClick={toggleMute}>
+          <button type="button" className="audio-player__button" tabIndex={tabIndex} aria-label={silent ? t('ui.audio.unmuteNamed', { name }) : t('ui.audio.muteNamed', { name })}
+            title={silent ? t('ui.media.unmute') : t('ui.media.mute')} onClick={toggleMute}>
             <Icon name={silent ? 'volume-off' : 'volume-high'} size={14} />
           </button>
-          <Popover placement="up" align="end" width={216} label="音频播放选项" panelClassName="audio-player__options" disabled={!visible}
+          <Popover placement="up" align="end" width={216} label={t('ui.audio.options')} panelClassName="audio-player__options" disabled={!visible}
             trigger={({ open }) => <button type="button" className="audio-player__button" tabIndex={tabIndex}
-              aria-label="音频播放选项" title="音频播放选项" aria-haspopup="dialog" aria-expanded={open}>
+              aria-label={t('ui.audio.options')} title={t('ui.audio.options')} aria-haspopup="dialog" aria-expanded={open}>
               <Icon name="dots-horizontal" size={14} />
             </button>}>
-            <label className="audio-player__volume"><span>音量</span>
+            <label className="audio-player__volume"><span>{t('ui.media.volume')}</span>
               <input type="range" min={0} max={100} value={muted ? 0 : Math.round(volume * 100)} onChange={event => {
                 const next = event.currentTarget.valueAsNumber / 100
                 if (next > 0) audibleVolume.current = next
@@ -162,10 +164,10 @@ export function AudioPlayer({
                 setMuted(false)
               }} />
             </label>
-            <div className="audio-player__rate"><span>播放速度</span>
+            <div className="audio-player__rate"><span>{t('ui.media.playbackRate')}</span>
               <Select
                 className="audio-player__rate-select"
-                ariaLabel="播放速度"
+                ariaLabel={t('ui.media.playbackRate')}
                 placement="up"
                 align="end"
                 width={112}

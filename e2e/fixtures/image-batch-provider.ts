@@ -9,6 +9,8 @@ export const requests = {
   seed: '先画一张老人站在木桥上手持可乐的图。',
   sequence: '再出三个连贯动作：老人放下可乐，接着直起身，最后向镜头走来。请一次发给我。',
   independent: '再画四张彼此独立的四季风景，每张不参考上一张，四张全部按顺序生成。',
+  reverse: '出两张独立的风景图，一张春天，一张夏天',
+  missingFirst: '出两个 中国人能飞的图 16:9 要去广角 大空旷场景',
   failure: '出三个连贯画面，第一张爷爷招手，第二张向右转，第三张走到树旁。',
   direct: '参考上一张图，老人把可乐放下，然后走过来，两个画面。',
   branch: '把这两张参考图中的老人和春天的原野合在一张新的画面里。'
@@ -27,6 +29,8 @@ export const scenes: Record<Scenario, readonly string[]> = {
     '一幅独立的秋季树林图。',
     '一幅独立的冬季雪景图。'
   ],
+  reverse: ['春日的原野。', '夏日的海滨。'],
+  missingFirst: ['人物飞过草原。', '人物飞过大海。'],
   failure: ['老人举起左手向远处的人招手。', '老人从招手的姿势向右转身。', '老人转身后走到树旁。'],
   direct: ['direct-frame-one', 'direct-frame-two'],
   branch: [requests.branch]
@@ -200,7 +204,8 @@ export async function storyboardProvider(): Promise<StoryboardProvider> {
   for (const key of scenarios)
     for (const [i, prompt] of scenes[key].entries()) {
       assets.set(prompt, draw(key, i))
-      if (key === 'sequence' || key === 'failure' || key === 'direct') {
+      if (key === 'sequence' || key === 'failure' || key === 'direct' ||
+          (i === 0 && (key === 'reverse' || key === 'missingFirst'))) {
         let release = (): void => {}
         const wait = new Promise<void>((done) => {
           release = done
@@ -378,6 +383,10 @@ export async function storyboardProvider(): Promise<StoryboardProvider> {
       if (count !== 1) throw Error('Unexpected multiple originals in a single provider request')
       if (!gateKey) throw Error('A direct request attempted to generate more images than ordered')
       await gates.get(gateKey)?.wait
+      if (scenario === 'missingFirst' && frame === 1) {
+        bad(res, '测试供应商未能生成第一帧')
+        return
+      }
       if (scenario === 'failure' && frame === 2) {
         bad(res, '测试供应商未能生成第二帧')
         return

@@ -1,14 +1,15 @@
 import { useState, type JSX } from 'react'
+import { useT } from '@renderer/core/i18n'
 import { McpSettingsView } from './McpSettingsView'
 import { SkillsSettingsView } from './SkillsSettingsView'
 import './settings-pages.css'
 
 export type ExtensionsServiceTab = 'mcp' | 'skills'
 
-const TABS: readonly { id: ExtensionsServiceTab; label: string }[] = [
-  { id: 'mcp', label: '外部服务（MCP）' },
-  { id: 'skills', label: '技能' }
-]
+const TAB_KEYS = [
+  { id: 'mcp', labelKey: 'settings.extensions.tab.mcp' },
+  { id: 'skills', labelKey: 'settings.extensions.tab.skills' }
+] as const
 
 /**
  * 扩展服务合并分区
@@ -23,6 +24,7 @@ export function ExtensionsServicesSettingsView({
   initialTab?: ExtensionsServiceTab
   tabNonce?: number
 }): JSX.Element {
+  const t = useT()
   const [activeTab, setActiveTab] = useState<ExtensionsServiceTab>(initialTab)
   const [consumedNonce, setConsumedNonce] = useState(tabNonce)
 
@@ -33,8 +35,8 @@ export function ExtensionsServicesSettingsView({
 
   return (
     <div className="settings-subtabs-page">
-      <div className="settings-subtabs" role="tablist" aria-label="扩展服务子分区">
-        {TABS.map((tab) => (
+      <div className="settings-subtabs" role="tablist" aria-label={t('settings.extensions.tablistAria')}>
+        {TAB_KEYS.map((tab) => (
           <button
             key={tab.id}
             type="button"
@@ -43,7 +45,7 @@ export function ExtensionsServicesSettingsView({
             className={`settings-subtabs__item${activeTab === tab.id ? ' is-active' : ''}`}
             onClick={() => setActiveTab(tab.id)}
           >
-            {tab.label}
+            {t(tab.labelKey)}
           </button>
         ))}
       </div>

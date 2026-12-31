@@ -1,5 +1,6 @@
 import { isSecurityMode, type SecurityMode } from './security'
 import { getEngineSource, getEngineStorageKey, sessionStorageKey } from './source'
+import { t } from '../i18n'
 
 export interface SecurityModeState {
   sessionId: string
@@ -66,7 +67,7 @@ export function createSecurityModeStore(transport: SecurityModeTransport) {
     // A restore may already be in flight when the user picks another mode.
     // Serialize both paths so the explicit choice is always the final server PUT.
     const request = (previous ? previous.catch(() => false) : Promise.resolve()).then(async () => {
-      if (getEngineSource() !== source) throw new Error('引擎连接已变化，请在当前会话重试')
+      if (getEngineSource() !== source) throw new Error(t('core.common.engineChanged'))
       if (!shouldWrite()) return false
       await transport.write(sessionId, mode)
       return true
@@ -110,10 +111,10 @@ export function createSecurityModeStore(transport: SecurityModeTransport) {
         let pendingWrite = pendingWrites.get(writeKey)
         while (pendingWrite) {
           await pendingWrite.catch(() => false)
-          if (getEngineSource() !== source) throw new Error('引擎连接已变化，请在当前会话重试')
+          if (getEngineSource() !== source) throw new Error(t('core.common.engineChanged'))
           pendingWrite = pendingWrites.get(writeKey)
         }
-        if (getEngineSource() !== source) throw new Error('引擎连接已变化，请在当前会话重试')
+        if (getEngineSource() !== source) throw new Error(t('core.common.engineChanged'))
         return transport.read(sessionId)
       })
       .then(async (serverMode) => {
@@ -149,7 +150,7 @@ export function createSecurityModeStore(transport: SecurityModeTransport) {
   }
 
   const change = (sessionId: string, mode: SecurityMode, assertBeforeWrite?: () => void): Promise<void> => {
-    if (!sessionId) return Promise.reject(new Error('缺少会话 ID，无法切换安全模式'))
+    if (!sessionId) return Promise.reject(new Error(t('core.security.missingSessionSwitch')))
     const storageSource = getEngineStorageKey()
     const source = getEngineSource()
     const requestGeneration = ++generation

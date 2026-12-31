@@ -1,3 +1,4 @@
+import { tMain } from '../i18n'
 import { constants, type BigIntStats } from 'node:fs'
 import { access, lstat, opendir, realpath } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
@@ -35,41 +36,41 @@ function within(root: string, target: string): boolean {
 
 function selectedPath(grant: LocalDirectoryGrant, path: string): string {
   if (typeof path !== 'string' || !isAbsolute(path) || path.includes('\0')) {
-    throw new DirectoryAccessError('本地路径无效')
+    throw new DirectoryAccessError(tMain('localDir.invalidPath'))
   }
   const selected = resolve(path)
-  if (!within(grant.root, selected)) throw new DirectoryAccessError('此项目不在已授权目录内')
+  if (!within(grant.root, selected)) throw new DirectoryAccessError(tMain('localDir.outsideGrant'))
   return selected
 }
 
 async function assertRoot(grant: LocalDirectoryGrant): Promise<void> {
   if (await realpath(grant.root) !== grant.root) {
-    throw new DirectoryAccessError('已授权目录的路径已变化，请重新选择目录')
+    throw new DirectoryAccessError(tMain('localDir.grantPathChanged'))
   }
   const stat = await lstat(grant.root, { bigint: true })
   if (!stat.isDirectory() || stat.dev !== grant.dev || stat.ino !== grant.ino) {
-    throw new DirectoryAccessError('已授权目录已被替换，请重新选择目录')
+    throw new DirectoryAccessError(tMain('localDir.grantReplaced'))
   }
 }
 
 async function verifyEntry(entry: ResolvedEntry): Promise<void> {
   if (await realpath(entry.selectedPath) !== entry.canonicalPath
     || await realpath(entry.canonicalPath) !== entry.canonicalPath) {
-    throw new DirectoryAccessError('项目的路径已变化，请刷新后重试')
+    throw new DirectoryAccessError(tMain('localDir.itemPathChanged'))
   }
   const current = await lstat(entry.canonicalPath, { bigint: true })
   if (current.dev !== entry.stat.dev || current.ino !== entry.stat.ino
     || current.isDirectory() !== entry.stat.isDirectory() || current.isFile() !== entry.stat.isFile()) {
-    throw new DirectoryAccessError('项目已被替换，请刷新后重试')
+    throw new DirectoryAccessError(tMain('localDir.itemReplaced'))
   }
 }
 
 async function resolveEntry(grant: LocalDirectoryGrant, path: string): Promise<ResolvedEntry> {
   const selected = selectedPath(grant, path)
   const canonical = await realpath(selected)
-  if (!within(grant.root, canonical)) throw new DirectoryAccessError('链接目标位于已授权目录之外')
+  if (!within(grant.root, canonical)) throw new DirectoryAccessError(tMain('localDir.symlinkOutside'))
   const stat = await lstat(canonical, { bigint: true })
-  if (!stat.isDirectory() && !stat.isFile()) throw new DirectoryAccessError('不支持预览设备或特殊文件')
+  if (!stat.isDirectory() && !stat.isFile()) throw new DirectoryAccessError(tMain('localDir.specialFile'))
   // Permission checks do not open or read a file; content is inspected only after an explicit selection.
   await access(canonical, constants.R_OK | (stat.isDirectory() ? constants.X_OK : 0))
   const entry = { selectedPath: selected, canonicalPath: canonical, stat }
@@ -79,7 +80,7 @@ async function resolveEntry(grant: LocalDirectoryGrant, path: string): Promise<R
 
 function presentTarget(entry: ResolvedEntry): LocalDirectoryTarget {
   const size = entry.stat.isFile() ? Number(entry.stat.size) : 0
-  if (!Number.isSafeInteger(size)) throw new DirectoryAccessError('文件大小超出可预览范围')
+  if (!Number.isSafeInteger(size)) throw new DirectoryAccessError(tMain('localDir.sizeOutOfRange'))
   return {
     path: entry.canonicalPath,
     name: basename(entry.selectedPath) || entry.selectedPath,
@@ -92,18 +93,18 @@ function presentTarget(entry: ResolvedEntry): LocalDirectoryTarget {
 function unavailableMessage(error: unknown): string {
   if (error instanceof DirectoryAccessError) return error.message
   const code = (error as NodeJS.ErrnoException | undefined)?.code
-  if (code === 'EACCES' || code === 'EPERM') return '没有读取权限'
-  if (code === 'ENOENT' || code === 'ENOTDIR' || code === 'ELOOP') return '文件或链接目标不可用'
-  return '无法读取此项目'
+  if (code === 'EACCES' || code === 'EPERM') return tMain('localDir.noPermission')
+  if (code === 'ENOENT' || code === 'ENOTDIR' || code === 'ELOOP') return tMain('localDir.targetUnavailable')
+  return tMain('localDir.cannotRead')
 }
 
 export async function authorizeLocalDirectory(canonicalPath: string): Promise<LocalDirectoryGrant> {
   if (typeof canonicalPath !== 'string' || !isAbsolute(canonicalPath) || canonicalPath.includes('\0')
     || await realpath(canonicalPath) !== canonicalPath) {
-    throw new DirectoryAccessError('请选择规范化的本地目录路径')
+    throw new DirectoryAccessError(tMain('localDir.normalizedPath'))
   }
   const stat = await lstat(canonicalPath, { bigint: true })
-  if (!stat.isDirectory()) throw new DirectoryAccessError('请选择目录')
+  if (!stat.isDirectory()) throw new DirectoryAccessError(tMain('localDir.selectDir'))
   await access(canonicalPath, constants.R_OK | constants.X_OK)
   const grant = { root: canonicalPath, dev: stat.dev, ino: stat.ino }
   await assertRoot(grant)
@@ -121,7 +122,7 @@ export async function inspectLocalDirectoryEntry(grant: LocalDirectoryGrant, pat
 export async function readLocalDirectory(grant: LocalDirectoryGrant, path: string): Promise<BrowserLocalDirectoryContent> {
   await assertRoot(grant)
   const directory = await resolveEntry(grant, path)
-  if (!directory.stat.isDirectory()) throw new DirectoryAccessError('此项目不是目录')
+  if (!directory.stat.isDirectory()) throw new DirectoryAccessError(tMain('localDir.notADir'))
   const handle = await opendir(directory.canonicalPath)
   const entries: BrowserLocalDirectoryEntry[] = []
   let truncated = false

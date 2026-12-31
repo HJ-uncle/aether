@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import type { Client } from '@libsql/client'
-import type { ConversationHistory, Message } from '../../core/agent-context/types.js'
+import type { ConversationHistory } from '../../core/agent-context/types.js'
 import {
   SEARCH_DEFAULTS,
   compareRankedSessions,
   computeSessionLatestMatchedAt,
   rankSnippetsByRelevance,
+  readSessionMessages,
   searchQueryDigest,
   type ConversationSearchEvent,
   type ConversationSearchInput,
@@ -20,6 +22,7 @@ import {
   type SearchTimeRange,
 } from '../../api/http/routes/conversation-search.js'
 import {
+  getFtsTokenizer,
   getWatermarks,
   queryFts,
   queryIndexedRows,
@@ -32,6 +35,7 @@ import {
   collectMessageMatchesAsync,
   createConversationTextMatcher,
   metadataTurnRun,
+  selectIndexPrefilter,
   yieldTimeSlice,
   type ConversationTextMatcher,
   type ExtractedSearchSnippet,
@@ -84,53 +88,6 @@ export function decodeSearchCursor(
   }
 }
 
-// ── Live scan for bucket B (unindexed / newly written sessions) ───────────────
-
-interface LiveSessionRead {
-  messages: Message[]
-  backend: SearchBackend
-  completeness: SearchCompleteness
-  failed: boolean
-  partial: boolean
-}
-
-function inferBackend(history: ConversationHistory): SearchBackend {
-  return (history as { retainsArchive?: boolean }).retainsArchive === true ? 'jsonl' : 'sqlite'
-}
-
-async function readLiveSession(
-  history: ConversationHistory,
-  tenantId: string,
-  sessionId: string,
-  includeArchive: boolean,
-): Promise<LiveSessionRead> {
-  let messages: Message[] | undefined
-  let backend: SearchBackend | undefined
-  let partial = false
-  if (includeArchive && typeof history.getArchive === 'function') {
-    try {
-      const archive = await history.getArchive({ tenantId, sessionId })
-      messages = archive.messages
-      backend = archive.backend
-    } catch {
-      partial = true
-    }
-  }
-  if (!messages) {
-    try {
-      messages = await history.getFullHistory({ tenantId, sessionId })
-      if (!backend) backend = inferBackend(history)
-    } catch {
-      return { messages: [], backend: backend ?? inferBackend(history), completeness: 'partial_read', failed: true, partial: true }
-    }
-  }
-  const resolvedBackend = backend ?? inferBackend(history)
-  let completeness: SearchCompleteness = partial ? 'partial_read' : 'complete'
-  if (completeness !== 'partial_read' && messages.some(message => message.role === 'system' && message.metadata?.isCompactSummary))
-    completeness = 'sqlite_compacted'
-  return { messages, backend: resolvedBackend, completeness, failed: false, partial }
-}
-
 // ── Bucket A (fresh FTS5 index) ───────────────────────────────────────────────
 
 function snippetFromIndexRow(row: IndexQueryRow, matcher: ConversationTextMatcher): SearchSnippet | null {
@@ -148,6 +105,7 @@ function snippetFromIndexRow(row: IndexQueryRow, matcher: ConversationTextMatche
 }
 
 const BUCKET_A_YIELD_MS = 8
+const CANDIDATE_PAGE_SIZE = 512
 
 interface BucketAMatchGroup {
   snippets: SearchSnippet[]
@@ -168,49 +126,60 @@ async function collectBucketAMatches(
   matcher: ConversationTextMatcher,
   signal: AbortSignal,
   deadlineMs: number,
-  includeBm25: boolean,
-): Promise<{ grouped: Map<string, BucketAMatchGroup>; aborted: boolean; timedOut: boolean }> {
+  sort: SearchSortMode,
+): Promise<{ grouped: Map<string, BucketAMatchGroup>; usesFts: boolean }> {
   const grouped = new Map<string, BucketAMatchGroup>()
-  if (!bucketA.length) return { grouped, aborted: false, timedOut: false }
-  const queryScope = {
+  const stopped = () => signal.aborted || Date.now() >= deadlineMs
+  if (!bucketA.length || stopped()) return { grouped, usesFts: false }
+  const anchor = matcher.matchMode === 'literal' ? matcher.query : matcher.ftsAnchor ?? ''
+  const filter = selectIndexPrefilter(anchor, await getFtsTokenizer(db), matcher.caseSensitive, matcher.matchMode)
+  const scope = {
     sessionIds: bucketA,
     roles: input.roles,
-    ...(input.sinceMs !== undefined ? { sinceMs: input.sinceMs } : {}),
-    ...(input.untilMs !== undefined ? { untilMs: input.untilMs } : {}),
-    ...(includeBm25 ? { includeBm25: true } : {}),
+    sinceMs: input.sinceMs,
+    untilMs: input.untilMs,
+    includeBm25: filter === 'fts' && sort === 'relevance',
+    limit: CANDIDATE_PAGE_SIZE,
   }
-  const rows = matcher.ftsAnchor
-    ? await queryFts(db, tenantId, matcher.ftsAnchor, queryScope)
-    : matcher.matchMode === 'literal'
-      ? await queryShortTerm(db, tenantId, input.query, queryScope)
-      : await queryIndexedRows(db, tenantId, queryScope)
-  if (signal.aborted) return { grouped, aborted: true, timedOut: false }
-
-  let sliceStart = Date.now()
-  for (const row of rows) {
-    if (signal.aborted) return { grouped, aborted: true, timedOut: false }
-    const now = Date.now()
-    if (now >= deadlineMs) return { grouped, aborted: false, timedOut: true }
-    if (now - sliceStart >= BUCKET_A_YIELD_MS) {
-      await yieldTimeSlice()
-      sliceStart = Date.now()
-      if (signal.aborted) return { grouped, aborted: true, timedOut: false }
-      if (sliceStart >= deadlineMs) return { grouped, aborted: false, timedOut: true }
+  // Walk rowids, not per-page relevance ranks. BM25 scores are compared only
+  // after exact matching across every page, including late, higher-ranked hits.
+  let afterRowId: number | null = null
+  while (!stopped()) {
+    const options = { ...scope, afterRowId }
+    const rows: IndexQueryRow[] = filter === 'fts'
+      ? await queryFts(db, tenantId, anchor, options)
+      : filter === 'short'
+        ? await queryShortTerm(db, tenantId, anchor, options)
+        : await queryIndexedRows(db, tenantId, options)
+    let sliceStart = Date.now()
+    for (const row of rows) {
+      if (Date.now() - sliceStart >= BUCKET_A_YIELD_MS) {
+        await yieldTimeSlice()
+        sliceStart = Date.now()
+      }
+      if (stopped()) break
+      const snippet = snippetFromIndexRow(row, matcher)
+      if (!snippet) continue
+      let entry = grouped.get(row.sessionId)
+      if (!entry) {
+        entry = { snippets: [], bm25Scores: new Map() }
+        grouped.set(row.sessionId, entry)
+      }
+      entry.snippets.push(snippet)
+      if (row.bm25Score !== undefined) {
+        const prev = entry.bm25Scores.get(row.messageId)
+        if (prev === undefined || row.bm25Score > prev) entry.bm25Scores.set(row.messageId, row.bm25Score)
+      }
     }
-    const snippet = snippetFromIndexRow(row, matcher)
-    if (!snippet) continue
-    let entry = grouped.get(row.sessionId)
-    if (!entry) {
-      entry = { snippets: [], bm25Scores: new Map() }
-      grouped.set(row.sessionId, entry)
+    if (rows.length < CANDIDATE_PAGE_SIZE || stopped()) break
+    const last = rows[rows.length - 1].rowId
+    if (last === undefined || !Number.isSafeInteger(last) || (afterRowId !== null && last <= afterRowId)) {
+      throw new Error('Invalid conversation index page cursor')
     }
-    entry.snippets.push(snippet)
-    if (row.bm25Score !== undefined) {
-      const prev = entry.bm25Scores.get(row.messageId)
-      if (prev === undefined || row.bm25Score > prev) entry.bm25Scores.set(row.messageId, row.bm25Score)
-    }
+    afterRowId = last
+    await yieldTimeSlice()
   }
-  return { grouped, aborted: false, timedOut: false }
+  return { grouped, usesFts: filter === 'fts' }
 }
 
 // ── Hybrid streaming search ───────────────────────────────────────────────────
@@ -259,59 +228,50 @@ export async function searchConversationSessionsHybrid(
     ? input.sessionIds
     : (await history.listSessions(tenantId)).map(item => item.sessionId)
 
+  if (signal.aborted) return null
   // Emit start before any index probing so the first SSE frame is written in
   // the same tick as the response headers (matching the pure scan contract).
   void emit({ type: 'start', data: { searchId, totalSessions: sessions.length } })
 
-  if (!(await isSearchIndexAvailable(db))) return HYBRID_INDEX_UNAVAILABLE
-
+  if (signal.aborted) return null
   const indexableRoles = input.roles.every(role => role === 'user' || role === 'assistant')
   const watermarks = new Map<string, ConversationSearchWatermark>()
-  const bucketA: string[] = []
-  const bucketASet = new Set<string>()
-  if (indexableRoles && sessions.length) {
+  if (input.includeArchive && indexableRoles && sessions.length) {
+    if (!(await isSearchIndexAvailable(db))) return signal.aborted ? null : HYBRID_INDEX_UNAVAILABLE
+    if (signal.aborted) return null
     const loaded = await getWatermarks(db, tenantId, sessions)
     for (const sessionId of sessions) {
+      if (signal.aborted || Date.now() >= deadlineMs) break
       const wm = loaded.get(sessionId)
-      if (!wm) continue
-      if (await isSessionIndexFresh(db, history, tenantId, sessionId, wm)) {
+      if (wm && await isSessionIndexFresh(db, history, tenantId, sessionId, wm).catch(() => false)) {
         watermarks.set(sessionId, wm)
-        bucketA.push(sessionId)
-        bucketASet.add(sessionId)
       }
     }
   }
   if (signal.aborted) return null
 
-  const bucketBCount = sessions.length - bucketA.length
-  const hasBucketB = bucketBCount > 0
-  const usesFts = Boolean(matcher.ftsAnchor)
-  const mode: HybridSearchMode = bucketA.length === 0 ? 'scan' : hasBucketB ? 'hybrid' : usesFts ? 'fts' : 'hybrid'
-
-  // Query bucket A before emitting anything so an index failure can fall back
-  // to the pure scan without a partially written SSE stream.
-  const bucketAResult = await collectBucketAMatches(
-    db,
-    tenantId,
-    bucketA,
-    input,
-    matcher,
-    signal,
-    deadlineMs,
-    sort === 'relevance' && usesFts,
+  const bucketA = [...watermarks.keys()]
+  const { grouped: bucketAMatches, usesFts } = await collectBucketAMatches(
+    db, tenantId, bucketA, input, matcher, signal, deadlineMs, sort,
   )
-  if (bucketAResult.aborted || signal.aborted) return null
-  const bucketAMatches = bucketAResult.grouped
+  if (signal.aborted) return null
+  // A rebuild can commit between pages, even for a session with zero hits.
+  // Discard that session's entire result rather than merging two generations.
+  if (bucketA.length && Date.now() < deadlineMs) {
+    const current = await getWatermarks(db, tenantId, bucketA).catch(() => null)
+    for (const sessionId of bucketA) {
+      if (!isDeepStrictEqual(current?.get(sessionId), watermarks.get(sessionId))) watermarks.delete(sessionId)
+    }
+  }
+  if (signal.aborted) return null
 
   const cursor = input.start ?? { sessionIndex: 0, messageOffset: 0 }
   let scannedSessions = 0
   let matchedSessions = 0
   let emittedSnippets = 0
-  let timedOut = bucketAResult.timedOut
-  let hasMore = bucketAResult.timedOut && cursor.sessionIndex < sessions.length
-  let nextCursor: string | null = hasMore
-    ? encodeSearchCursor(input.query, cursor.sessionIndex, cursor.messageOffset, mode, cursorScope)
-    : null
+  let timedOut = Date.now() >= deadlineMs
+  let hasMore = timedOut && cursor.sessionIndex < sessions.length
+  let nextCursor: string | null = null
   const incompleteSessions: string[] = []
 
   // Collect and sort hits deterministically so switching between recent / matches /
@@ -332,15 +292,23 @@ export async function searchConversationSessionsHybrid(
     let completeness: SearchCompleteness
     let bm25Scores: Map<string, number> | undefined
 
-    if (bucketASet.has(sessionId)) {
-      const watermark = watermarks.get(sessionId)!
+    const watermark = watermarks.get(sessionId)
+    const fresh = watermark && await isSessionIndexFresh(db, history, tenantId, sessionId, watermark).catch(() => false)
+    if (signal.aborted) return null
+    if (Date.now() >= deadlineMs) {
+      timedOut = true
+      hasMore = true
+      break
+    }
+    if (watermark && fresh) {
       const group = bucketAMatches.get(sessionId)
       matches = group ? [...group.snippets] : []
       bm25Scores = group?.bm25Scores
       backend = watermark.backend
       completeness = watermark.completeness
     } else {
-      const read = await readLiveSession(history, tenantId, sessionId, input.includeArchive)
+      watermarks.delete(sessionId)
+      const read = await readSessionMessages(history, tenantId, sessionId, input)
       if (signal.aborted) return null
       if (read.failed) {
         scannedSessions++
@@ -385,6 +353,7 @@ export async function searchConversationSessionsHybrid(
     if (signal.aborted) return null
   }
 
+  const mode: HybridSearchMode = !watermarks.size ? 'scan' : usesFts && watermarks.size === sessions.length ? 'fts' : 'hybrid'
   ranked.sort((a, b) => compareRankedSessions(a, b, sort))
 
   for (let index = cursor.sessionIndex; index < ranked.length; index++) {
@@ -427,8 +396,9 @@ export async function searchConversationSessionsHybrid(
     totalSessions: sessions.length,
     matchedSessions,
     hasMore,
-    nextCursor,
-    truncated: hasMore || timedOut,
+    // Ranked offsets are unstable until both buckets have finished.
+    nextCursor: timedOut ? null : nextCursor,
+    truncated: hasMore && !timedOut,
     timedOut,
     incompleteSessions,
     elapsedMs: Date.now() - startedAt,

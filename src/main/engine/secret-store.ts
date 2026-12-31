@@ -1,3 +1,4 @@
+import { tMain } from '../i18n'
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { execFile } from 'node:child_process'
 import { dirname, join, resolve } from 'node:path'
@@ -126,22 +127,22 @@ export function loadOrCreateEncryptionKey(
       const content = readFileSync(source, 'utf-8')
       const parsed = JSON.parse(content) as { encrypted?: unknown; encryptionKey?: unknown }
       if (typeof parsed.encrypted !== 'boolean' || typeof parsed.encryptionKey !== 'string') {
-        throw new Error('密钥文件格式无效')
+        throw new Error(tMain('secStore.invalidFile'))
       }
       const encryptedStorageAvailable = encryptionAvailable(storage)
       if (parsed.encrypted && !encryptedStorageAvailable) {
-        throw new Error('系统密钥存储暂不可用')
+        throw new Error(tMain('secStore.unavailable'))
       }
       if (!parsed.encrypted && !encryptedStorageAvailable) {
         // A plaintext engine key is equivalent to the database encryption key
         // being public. Never continue on Windows/basic_text or write another
         // plaintext copy when the OS keychain is unavailable.
-        throw new Error('系统密钥存储暂不可用，无法读取未加密引擎密钥')
+        throw new Error(tMain('secStore.unavailablePlain'))
       }
       const key = parsed.encrypted
         ? storage.decryptString(Buffer.from(parsed.encryptionKey, 'base64'))
         : parsed.encryptionKey
-      if (!/^[a-f0-9]{64}$/i.test(key)) throw new Error('密钥长度或格式无效')
+      if (!/^[a-f0-9]{64}$/i.test(key)) throw new Error(tMain('secStore.invalidKey'))
       if (parsed.encrypted) {
         if (source !== file) writeSecretFile(file, content, false)
       } else {
@@ -154,14 +155,14 @@ export function loadOrCreateEncryptionKey(
       return { key, encryptedAtRest: true }
     } catch {
       throw new Error(
-        `无法读取引擎密钥（${source}），原文件已保留。请恢复系统密钥存储或显式重置开发数据。`
+        tMain('secStore.readFailed', { source })
       )
     }
   }
 
   const key = randomBytes(32).toString('hex')
   if (!encryptionAvailable(storage)) {
-    throw new Error('系统密钥存储暂不可用，无法保存引擎密钥；不会以明文降级')
+    throw new Error(tMain('secStore.writeUnavailable'))
   }
   const payload = { encrypted: true, encryptionKey: storage.encryptString(key).toString('base64') }
   writeSecretFile(file, JSON.stringify(payload, null, 2), false)

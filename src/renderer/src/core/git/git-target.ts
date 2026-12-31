@@ -17,6 +17,8 @@ import {
 import { remoteWorkspaceContext, remoteWorkspaceRelativePath } from '../workspace/fs-client'
 import { utilityChat, type UtilityChatInput } from '../engine/utility-chat'
 import { recordRendererGitOutput } from './git-output-store'
+import { localizeSharedMessage } from '../errors/localized-error'
+import { t } from '../i18n'
 
 type EngineIdentity = NonNullable<EngineRequestInput['expectedEngine']>
 export interface GitTarget {
@@ -30,17 +32,17 @@ export interface GitTarget {
   readonly key: string
 }
 const owned = new WeakMap<GitTarget, { workspace?: WorkspaceTarget }>()
-const changed = (): Error => new Error('Git 连接或任务已变化，请在当前任务重试')
+const changed = (): Error => new Error(t('core.gitTarget.targetChanged'))
 
 /** Non-200 business envelopes retain their typed replay disposition. */
 export class GitRequestError extends Error {
-  constructor(readonly failure: Readonly<GitResult>) { super(failure.error || 'Git 请求失败'); this.name = 'GitRequestError' }
+  constructor(readonly failure: Readonly<GitResult>) { super(failure.error || t('core.gitTarget.requestFailed')); this.name = 'GitRequestError' }
 }
-export function gitFailure(value: unknown, message = 'Git 操作失败'): GitResult {
+export function gitFailure(value: unknown, message = t('core.gitTarget.operationFailed')): GitResult {
   const normalize = (failure: GitResult): GitResult => {
     const classified = classifyGitFailureCode(failure.errorCode, failure.error || '')
     return classified
-      ? { ...failure, error: gitErrorMessage(classified), errorCode: classified }
+      ? { ...failure, error: localizeSharedMessage(gitErrorMessage(classified)), errorCode: classified }
       : failure
   }
   if (value instanceof GitRequestError) return normalize({ ...value.failure })
@@ -60,7 +62,7 @@ export function gitFailure(value: unknown, message = 'Git 操作失败'): GitRes
   const rawError = typeof item?.error === 'string' ? item.error : value instanceof Error ? value.message : message
   const knownCode = item?.errorCode && codes.includes(item.errorCode) ? item.errorCode : undefined
   const classified = classifyGitFailureCode(knownCode, rawError)
-  return { success: false, error: classified ? gitErrorMessage(classified) : rawError,
+  return { success: false, error: classified ? localizeSharedMessage(gitErrorMessage(classified)) : rawError,
     ...(item?.executionDisposition === 'not_started' || item?.executionDisposition === 'may_have_effects'
       ? { executionDisposition: item.executionDisposition } : {}),
     ...(classified ? { errorCode: classified } : knownCode ? { errorCode: knownCode } : {}) }
@@ -106,7 +108,7 @@ function relative(root: string, path: string, rootAllowed = false): string {
   let result = candidate
   if (compare(candidate) === compare(base) || compare(candidate).startsWith(`${compare(base)}/`))
     result = candidate.slice(base.length).replace(/^\/+/, '')
-  else if (/^(?:[A-Za-z]:|\/)/.test(candidate)) throw new Error('Git 目录不属于当前任务工作区')
+  else if (/^(?:[A-Za-z]:|\/)/.test(candidate)) throw new Error(t('core.gitTarget.dirNotInWorkspace'))
   if (!result && rootAllowed) return '.'
   if (
     !result ||
@@ -114,11 +116,11 @@ function relative(root: string, path: string, rootAllowed = false): string {
       .split('/')
       .some((part) => !part || part === '.' || part === '..' || /[\u0000-\u001f\u007f:]/.test(part))
   )
-    throw new Error('Git 路径无效')
+    throw new Error(t('core.gitTarget.invalidPath'))
   return result
 }
 export function gitFilePath(path: string): string {
-  if (hasEncodedPathTraversal(path)) throw new Error('Git 文件必须是工作区内相对路径')
+  if (hasEncodedPathTraversal(path)) throw new Error(t('core.gitTarget.mustBeRelative'))
   const candidate = normalizeRelativeDotSegments(path)
   if (
     /^(?:[A-Za-z]:|\/)/.test(candidate) ||
@@ -127,7 +129,7 @@ export function gitFilePath(path: string): string {
       .split('/')
       .some((part) => !part || part === '.' || part === '..' || /[\u0000-\u001f\u007f:]/.test(part))
   )
-    throw new Error('Git 文件必须是工作区内相对路径')
+    throw new Error(t('core.gitTarget.mustBeRelative'))
   return candidate
 }
 async function binding(sessionId: string, identity: ReturnType<typeof capture>): Promise<{ root: string; epoch: string }> {
@@ -150,9 +152,9 @@ async function binding(sessionId: string, identity: ReturnType<typeof capture>):
       .split('/')
       .some((part) => part === '.' || part === '..')
   )
-    throw new Error('引擎未提供有效任务工作区')
+    throw new Error(t('core.gitTarget.noTaskWorkspace'))
   if (result.contractVersion !== 2 || result.mutationRequiresBinding !== true || typeof result.epoch !== 'string' || !result.epoch || result.epoch.length > 128)
-    throw new Error('引擎尚不支持安全 Git 工作区绑定，请升级引擎后重试')
+    throw new Error(t('core.gitTarget.bindingUnsupported'))
   return { root, epoch: result.epoch }
 }
 /** Work always uses the engine's authenticated session resolver, including
@@ -161,7 +163,7 @@ export async function captureSessionGitTarget(sessionId: string, cwd: string): P
   const identity = capture()
   const id = sessionId.trim()
   if (!id || id.length > 256 || /[\u0000-\u001f\u007f]/.test(id))
-    throw new Error('Git 任务会话无效')
+    throw new Error(t('core.gitTarget.invalidTaskSession'))
   const { root, epoch } = await binding(id, identity)
   const target = register({
     ...identity,
@@ -178,13 +180,13 @@ export async function captureSessionGitTarget(sessionId: string, cwd: string): P
 export async function captureWorkspaceGitTarget(cwd?: string): Promise<GitTarget> {
   const identity = capture()
   if (!isRemoteEngine()) {
-    if (!cwd) throw new Error('本地 Git 目录无效')
+    if (!cwd) throw new Error(t('core.gitTarget.invalidLocalDir'))
     return register({ ...identity, sessionId: '', root: '', bindingEpoch: '', cwd, route: 'local' })
   }
   const workspace = captureWorkspaceTarget()
   const context = await remoteWorkspaceContext()
   const snapshot = await binding(workspace.sessionId, identity)
-  if (snapshot.root !== context.root) throw new Error('Git 工作区已变化，请刷新后重试')
+  if (snapshot.root !== context.root) throw new Error(t('core.gitTarget.workspaceChanged'))
   assertWorkspaceTarget(workspace)
   const target = register(
     {
@@ -205,22 +207,22 @@ async function verifyBinding(target: GitTarget): Promise<void> {
   if (target.route === 'session') {
     const snapshot = await binding(target.sessionId, target)
     if (snapshot.root !== target.root || snapshot.epoch !== target.bindingEpoch)
-      throw new Error('任务 Git 工作区已重新绑定，请重新打开面板')
+      throw new Error(t('core.gitTarget.workspaceRebound'))
   }
   assertGitTarget(target)
 }
 async function scopedRequest<T>(target: GitTarget, input: EngineRequestInput, signal?: AbortSignal): Promise<T> {
-  if (signal?.aborted) throw Object.assign(new Error('Git 请求已取消'), { name: 'AbortError', code: 'ABORT_ERR' })
+  if (signal?.aborted) throw Object.assign(new Error(t('core.gitClient.requestCancelled')), { name: 'AbortError', code: 'ABORT_ERR' })
   await verifyBinding(target)
-  if (signal?.aborted) throw Object.assign(new Error('Git 请求已取消'), { name: 'AbortError', code: 'ABORT_ERR' })
+  if (signal?.aborted) throw Object.assign(new Error(t('core.gitClient.requestCancelled')), { name: 'AbortError', code: 'ABORT_ERR' })
   const result = await request<T>({
     ...input,
     expectedEngine: target.expectedEngine,
     toolProfile: 'general'
   }, signal ? { signal } : undefined)
-  if (signal?.aborted) throw Object.assign(new Error('Git 请求已取消'), { name: 'AbortError', code: 'ABORT_ERR' })
+  if (signal?.aborted) throw Object.assign(new Error(t('core.gitClient.requestCancelled')), { name: 'AbortError', code: 'ABORT_ERR' })
   await verifyBinding(target)
-  if (!result.ok) throw new GitRequestError(Object.freeze(gitFailure(result.data, result.message || 'Git 请求失败')))
+  if (!result.ok) throw new GitRequestError(Object.freeze(gitFailure(result.data, result.message || t('core.gitTarget.requestFailed'))))
   return result.data as T
 }
 export async function gitRead<T>(
@@ -293,8 +295,8 @@ export async function gitLocal<T>(
   action: (git: Window['aether']['git']) => Promise<T>
 ): Promise<T> {
   assertGitTarget(target)
-  if (target.route !== 'local') throw new Error('任务 Git 不可使用本地 IPC')
-  if (!window.aether) throw new Error('IPC 桥未就绪：preload 未加载')
+  if (target.route !== 'local') throw new Error(t('core.gitTarget.taskNoLocalIpc'))
+  if (!window.aether) throw new Error(t('core.common.ipcNotReady'))
   const result = await action(window.aether.git)
   assertGitTarget(target)
   return result
@@ -304,10 +306,10 @@ export async function gitLocalFallback<T>(
   action: (git: Window['aether']['git'], localCwd: string) => Promise<T>
 ): Promise<T> {
   assertGitTarget(target)
-  if (isRemoteEngine()) throw new Error('远程引擎模式不可使用本地 IPC')
-  if (!window.aether) throw new Error('IPC 桥未就绪：preload 未加载')
+  if (isRemoteEngine()) throw new Error(t('core.gitTarget.remoteNoLocalIpc'))
+  if (!window.aether) throw new Error(t('core.common.ipcNotReady'))
   const base = target.root.replace(/[\\/]+$/, '')
-  if (!base) throw new Error('本地 Git 目录无效')
+  if (!base) throw new Error(t('core.gitTarget.invalidLocalDir'))
   const rel = target.cwd && target.cwd !== '.' ? target.cwd.replace(/^[\\/]+/, '') : ''
   const localCwd = rel ? `${base}/${rel}` : target.root
   const result = await action(window.aether.git, localCwd)

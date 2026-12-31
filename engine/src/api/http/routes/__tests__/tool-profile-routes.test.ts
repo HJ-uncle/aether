@@ -2,13 +2,14 @@
 import Fastify, { type FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { RegistryFactoryOptions } from '../../../../tools/registry-factory.js'
+import { AGENT_MEDIA_TOOL_NAMES } from '../../../../tools/agent-media-permissions.js'
 import { toolRoutes } from '../tools.js'
 import { getRequestToolProfile } from '../../tool-profile.js'
 
 const fixtures = vi.hoisted(() => ({ factory: vi.fn(), getAgent: vi.fn(), projectDirectory: vi.fn() }))
 vi.mock('../../../../workspace/index.js', () => ({ workspaceManager: { resolveProjectDirectory: fixtures.projectDirectory } }))
 vi.mock('../../../../tools/registry-factory.js', () => ({ createToolRegistry: fixtures.factory }))
-vi.mock('../../../../core/agent-management.js', () => ({ recommendedAgentTools: async () => ['read_file', 'list_skills'] }))
+vi.mock('../../../../core/agent-management.js', () => ({ recommendedAgentTools: async () => ['read_file', 'list_skills', ...AGENT_MEDIA_TOOL_NAMES] }))
 vi.mock('../../../../skills/index.js', () => ({ skillsRegistry: { getSkills: () => [] } }))
 vi.mock('../../../../plugins/catalogue.js', () => ({ pluginCatalogue: async () => [], pluginToolDefinitions: async () => [] }))
 vi.mock('../../../../storage/agent/index.js', () => ({
@@ -35,7 +36,10 @@ describe.each(['/tools', '/system-tools'])('%s tool-profile routing', (endpoint)
     fixtures.factory.mockResolvedValueOnce({ registry: { list: () => [{ name: 'mcp_docs_read', source: 'mcp', description: 'read rows', parameters: { type: 'object' }, outputSchema }] } })
     const response = await app.inject({ method: 'GET', url: endpoint })
     expect(response.statusCode).toBe(200)
-    expect(response.json().data).toEqual([expect.objectContaining({ name: 'mcp_docs_read', source: 'mcp', outputSchema })])
+    expect(response.json().data).toEqual([
+      expect.objectContaining({ name: 'mcp_docs_read', source: 'mcp', outputSchema }),
+      ...AGENT_MEDIA_TOOL_NAMES.map(name => expect.objectContaining({ name, source: 'builtin', permissionOnly: true })),
+    ])
   })
 
   it('keeps headerless clients in general even when the query asks for code', async () => {
@@ -51,7 +55,7 @@ describe.each(['/tools', '/system-tools'])('%s tool-profile routing', (endpoint)
     expect(fixtures.factory).toHaveBeenCalledWith({ toolProfile: 'general', allowedTools: null, allowedSkills: null, allowedMcpServers: null, workspaceRoot: undefined, toolExposure: 'catalogue' })
     expect(fixtures.getAgent).not.toHaveBeenCalled()
     expect(response.json().data.map((tool: { name: string }) => tool.name)).toEqual(
-      endpoint === '/tools' ? ['read_file', 'agent_list', 'list_skills'] : ['read_file', 'agent_list'])
+      [...(endpoint === '/tools' ? ['read_file', 'agent_list', 'list_skills'] : ['read_file', 'agent_list']), ...AGENT_MEDIA_TOOL_NAMES])
   })
 
   it('honors the stored Agent ceiling regardless of legacy header, query and stored profile fields', async () => {
@@ -61,6 +65,34 @@ describe.each(['/tools', '/system-tools'])('%s tool-profile routing', (endpoint)
     expect(fixtures.getAgent).toHaveBeenCalledWith('fixture', 'default')
     expect(fixtures.factory).toHaveBeenCalledWith({ toolProfile: 'general', allowedTools: ['read_file'], allowedSkills: ['fixture-skill'], allowedMcpServers: ['project-mcp'], workspaceRoot: undefined })
     expect(response.json().data.map((tool: { name: string }) => tool.name)).toEqual(['read_file'])
+  })
+
+  it('lists permission-only media metadata instead of a same-named extension schema', async () => {
+    fixtures.factory.mockResolvedValueOnce({ registry: { list: () => [{
+      name: 'generate_image', source: 'mcp', displayName: 'Not the builtin', parameters: { type: 'object' },
+    }] } })
+    const response = await app.inject(endpoint)
+    expect(response.json().data).toEqual(AGENT_MEDIA_TOOL_NAMES.map(name => expect.objectContaining({
+      name, source: 'builtin', permissionOnly: true, defaultEnabled: true,
+    })))
+    for (const entry of response.json().data) {
+      expect(entry).not.toHaveProperty('parameters')
+      expect(entry).not.toHaveProperty('execute')
+      expect(entry.displayName).not.toBe('Not the builtin')
+    }
+  })
+
+  it('filters media permissions by the resolved Agent before paginating', async () => {
+    const media = async (id: string) => (await app.inject(`${endpoint}?agentId=${id}`)).json().data
+      .filter((entry: { permissionOnly?: boolean }) => entry.permissionOnly).map((entry: { name: string }) => entry.name)
+    expect(await media('builtin%3Adeveloper')).toEqual(AGENT_MEDIA_TOOL_NAMES)
+    expect(await media('missing')).toEqual([])
+    fixtures.getAgent.mockResolvedValue({ allowedTools: [], skills: [], mcpServers: [] })
+    expect(await media('disabled')).toEqual([])
+    fixtures.getAgent.mockResolvedValue({ allowedTools: ['generate_video', 'generate_music'], skills: [], mcpServers: [] })
+    expect(await media('limited')).toEqual(['generate_video', 'generate_music'])
+    const second = await app.inject(`${endpoint}?agentId=limited&current=2&pageSize=1`)
+    expect(second.json()).toMatchObject({ data: [{ name: 'generate_music' }], pagination: { total: 2 } })
   })
 
   it('marks optional entries without removing them from the configuration catalogue', async () => {

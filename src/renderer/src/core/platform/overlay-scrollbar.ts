@@ -16,6 +16,69 @@ const SKIP_SELECTOR = '.xterm, .monaco-editor, .overlay-scrollbar, .horizontal-s
 const HIT_SIZE = 12
 const MIN_THUMB = 28
 const HIDE_DELAY_MS = 800
+const PROGRAMMATIC_SCROLL_WINDOW_MS = 120
+const ANIMATING_COLLAPSE_SELECTOR =
+  '.ui-motion-collapse[data-motion-state="entering"], .ui-motion-collapse[data-motion-state="closing"]'
+
+const programmaticScrolls = new WeakMap<HTMLElement, { top: number; left: number; at: number }>()
+const verticalRangeUpdates = new WeakMap<HTMLElement, () => void>()
+
+/** Content can grow without a scroll or viewport resize. Reuse the pane's own
+ * pre-paint measurement; never wake a hidden bar or watch the whole subtree. */
+export function syncVerticalScrollRange(target: HTMLElement): void {
+  verticalRangeUpdates.get(target)?.()
+}
+
+const nowMs = (): number => (typeof performance !== 'undefined' ? performance.now() : Date.now())
+
+/** 标记紧随其后的原生 scroll 事件源于程序自动定位，避免未悬停时反复闪出悬浮滚动条。 */
+export function markProgrammaticScroll(target: HTMLElement | null | undefined): void {
+  if (!target) return
+  programmaticScrolls.set(target, {
+    top: target.scrollTop,
+    left: target.scrollLeft,
+    at: nowMs()
+  })
+}
+
+function consumeProgrammaticScroll(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false
+  const record = programmaticScrolls.get(target)
+  if (!record) return false
+  programmaticScrolls.delete(target)
+  if (nowMs() - record.at > PROGRAMMATIC_SCROLL_WINDOW_MS) return false
+  return Math.abs(target.scrollTop - record.top) <= 2 && Math.abs(target.scrollLeft - record.left) <= 2
+}
+
+function isInsideDirectSummary(target: HTMLElement, details: HTMLElement): boolean {
+  let node: HTMLElement | null = target
+  while (node && node !== details) {
+    if (node.tagName === 'SUMMARY' && node.parentElement === details) return true
+    node = node.parentElement
+  }
+  return false
+}
+
+/** 折叠容器（<details> 或 MotionPresence）过渡期间跳过内部嵌套滚动条，避免浮条探出卡片或引发外层滚动条闪断。 */
+function isBlockedByAnimatingDisclosure(el: HTMLElement): boolean {
+  if (el.closest(ANIMATING_COLLAPSE_SELECTOR)) return true
+  let details: HTMLElement | null = el.parentElement
+  let activeBottom: number | null = null
+  while (details && details !== document.body) {
+    if (details.tagName === 'DETAILS' && !isInsideDirectSummary(el, details)) {
+      if (!(details as HTMLDetailsElement).open) return true
+      const rect = details.getBoundingClientRect()
+      const detailsBottom = rect.top + details.clientTop + details.clientHeight
+      if (activeBottom === null) {
+        const bounds = el.getBoundingClientRect()
+        activeBottom = bounds.top + el.clientTop + el.clientHeight
+      }
+      if (detailsBottom < activeBottom - 1) return true
+    }
+    details = details.parentElement
+  }
+  return false
+}
 
 type Axis = 'y' | 'x'
 
@@ -37,6 +100,7 @@ function isScrollable(el: HTMLElement, axis: Axis): boolean {
   }
   if (el.closest(SKIP_SELECTOR)) return false
   if (axis === 'x' && el.matches('[data-scroll-axis="x"]')) return false
+  if (isBlockedByAnimatingDisclosure(el)) return false
   const style = getComputedStyle(el)
   if (style.visibility !== 'visible' || style.scrollbarWidth === 'none') return false
   return axis === 'y' ? SCROLLABLE.test(style.overflowY) : SCROLLABLE.test(style.overflowX)
@@ -54,6 +118,7 @@ function findScrollableAncestors(start: Element | null): { y: HTMLElement | null
     const canY = !y && node.clientHeight > 0 && node.scrollHeight > node.clientHeight + 1
     const canX = !x && node.clientWidth > 0 && node.scrollWidth > node.clientWidth + 1 && !node.matches('[data-scroll-axis="x"]')
     if (!canY && !canX) continue
+    if (isBlockedByAnimatingDisclosure(node)) continue
 
     const style = getComputedStyle(node)
     if (style.visibility !== 'visible' || style.scrollbarWidth === 'none') continue
@@ -67,7 +132,7 @@ function createAxisOverlay(axis: Axis): {
   bar: HTMLDivElement
   applyHoverTarget(target: HTMLElement | null): void
   onPointerOut(next: Node | null): void
-  onScroll(target: EventTarget | null): void
+  onScroll(target: EventTarget | null, programmatic?: boolean): void
   invalidateAndSchedule(): void
   dispose(): void
 } {
@@ -87,15 +152,19 @@ function createAxisOverlay(axis: Axis): {
   let needsFullLayout = true
   let barHovered = false
   let targetHovered = false
+  let scrollShown = false
   let disposed = false
   let hideTimer: ReturnType<typeof setTimeout> | undefined
   let drag: { id: number; pointer: number; grab: number; content: Element | null } | undefined
+
+  const wantsVisible = (): boolean => targetHovered || barHovered || Boolean(drag) || scrollShown
 
   const isTargetHidden = (target: HTMLElement): boolean =>
     !target.isConnected ||
     target.clientWidth <= 0 ||
     target.clientHeight <= 0 ||
-    Boolean(target.closest('[hidden], [inert], [aria-hidden="true"]'))
+    Boolean(target.closest('[hidden], [inert], [aria-hidden="true"]')) ||
+    Boolean(target.closest(ANIMATING_COLLAPSE_SELECTOR))
 
   const isOverlayBarNode = (node: Node): boolean =>
     node === bar || (node instanceof Element && node.classList.contains('overlay-scrollbar'))
@@ -177,9 +246,11 @@ function createAxisOverlay(axis: Axis): {
     mutation.disconnect()
     resize?.disconnect()
     hide()
+    if (isY && active) verticalRangeUpdates.delete(active)
     active = null
     barHovered = false
     targetHovered = false
+    scrollShown = false
     bar.remove()
   }
 
@@ -187,10 +258,11 @@ function createAxisOverlay(axis: Axis): {
     clearTimeout(hideTimer)
     hideTimer = setTimeout(() => {
       if (!drag && !barHovered && !targetHovered) {
+        scrollShown = false
         bar.classList.remove('is-visible')
         hideTimer = setTimeout(() => {
-          if (!drag && !barHovered && !targetHovered && !bar.classList.contains('is-visible')) {
-            hide()
+          if (!wantsVisible() && !bar.classList.contains('is-visible')) {
+            clear()
           }
         }, 200)
       }
@@ -214,8 +286,17 @@ function createAxisOverlay(axis: Axis): {
       : `translateX(${ratio * geo.travel}px)`
   }
 
+  const layoutThumb = (trackStart: number, length: number, clientSize: number, scrollSize: number): void => {
+    const thumbSize = Math.min(length, Math.max(MIN_THUMB, (length * clientSize) / scrollSize))
+    cachedGeo = { scrollSize, clientSize, maximum: scrollSize - clientSize, trackStart, thumbSize, travel: length - thumbSize }
+    thumb.style[isY ? 'height' : 'width'] = `${thumbSize}px`
+    applyThumbTransform(cachedGeo)
+  }
+
   const measureAndLayout = (): void => {
     if (!active || disposed) return
+    const show = wantsVisible()
+    if (!show && bar.hidden) return
     if (isTargetHidden(active)) {
       clear()
       return
@@ -256,6 +337,20 @@ function createAxisOverlay(axis: Axis): {
       const z = Number.parseInt(style.zIndex, 10)
       if (Number.isFinite(z) && z > maxZ) maxZ = z
       const rect = parent.getBoundingClientRect()
+      // details::details-content 在展开/收起过渡期间执行 overflow:clip，但 <details> 本身通常为 overflow:visible；
+      // 过渡期间隐藏其内部嵌套滚动条，避免浮条探出卡片或在展开过程里闪烁缩放。
+      if (parent.tagName === 'DETAILS' && !isInsideDirectSummary(active, parent)) {
+        const detailsBottom = rect.top + parent.clientTop + parent.clientHeight
+        const activeBottom = bounds.top + active.clientTop + active.clientHeight
+        if (!(parent as HTMLDetailsElement).open || detailsBottom < activeBottom - 1) {
+          hide()
+          return
+        }
+        clipLeft = Math.max(clipLeft, rect.left + parent.clientLeft)
+        clipRight = Math.min(clipRight, rect.left + parent.clientLeft + parent.clientWidth)
+        clipTop = Math.max(clipTop, rect.top + parent.clientTop)
+        clipBottom = Math.min(clipBottom, detailsBottom)
+      }
       if (CLIPPED.test(style.overflowX)) {
         clipLeft = Math.max(clipLeft, rect.left + parent.clientLeft)
         clipRight = Math.min(clipRight, rect.left + parent.clientLeft + parent.clientWidth)
@@ -276,10 +371,6 @@ function createAxisOverlay(axis: Axis): {
       return
     }
 
-    const thumbSize = Math.min(trackLength, Math.max(MIN_THUMB, (trackLength * clientSize) / scrollSize))
-    const travel = trackLength - thumbSize
-    cachedGeo = { scrollSize, clientSize, maximum, trackStart: isY ? clipTop : clipLeft, thumbSize, travel }
-
     // 仅原生 Top Layer 模态框（dialog:modal）需挂在其内部，其余一律挂在 document.body，
     // 避免带 backdrop-filter / transform / overflow:hidden 的浮层改变 position:fixed 坐标系。
     const host = active.closest<HTMLElement>('dialog:modal') ?? document.body
@@ -287,36 +378,34 @@ function createAxisOverlay(axis: Axis): {
       host.append(bar)
     }
 
-    bar.hidden = false
+    if (show) bar.hidden = false
     bar.style.zIndex = String(Math.max(20, maxZ + 1))
     if (isY) {
       bar.style.left = `${clipRight - HIT_SIZE}px`
       bar.style.top = `${clipTop}px`
       bar.style.width = `${HIT_SIZE}px`
       bar.style.height = `${trackLength}px`
-      thumb.style.height = `${thumbSize}px`
-      thumb.style.width = ''
     } else {
       bar.style.left = `${clipLeft}px`
       bar.style.top = `${clipBottom - HIT_SIZE}px`
       bar.style.width = `${trackLength}px`
       bar.style.height = `${HIT_SIZE}px`
-      thumb.style.width = `${thumbSize}px`
-      thumb.style.height = ''
     }
-    applyThumbTransform(cachedGeo)
-    bar.classList.add('is-visible')
+    layoutThumb(isY ? clipTop : clipLeft, trackLength, clientSize, scrollSize)
+    if (show) bar.classList.add('is-visible')
   }
 
   const update = (): void => {
     if (!active || disposed) return
+    const show = wantsVisible()
+    if (!show && bar.hidden) return
     // 热路径：连续滚动同一容器且尺寸未变化时，直接复用缓存几何，零 getComputedStyle / 零重排测量。
     if (!needsFullLayout && cachedGeo && !bar.hidden && active.isConnected) {
       const clientSize = isY ? active.clientHeight : active.clientWidth
       const scrollSize = isY ? active.scrollHeight : active.scrollWidth
       if (clientSize === cachedGeo.clientSize && scrollSize === cachedGeo.scrollSize) {
         applyThumbTransform(cachedGeo)
-        bar.classList.add('is-visible')
+        if (show) bar.classList.add('is-visible')
         return
       }
     }
@@ -326,6 +415,7 @@ function createAxisOverlay(axis: Axis): {
 
   const schedule = (fullLayout: boolean): void => {
     if (fullLayout) needsFullLayout = true
+    if (!wantsVisible() && bar.hidden) return
     if (!disposed && !frame && active) {
       frame = requestAnimationFrame(() => {
         frame = 0
@@ -334,11 +424,36 @@ function createAxisOverlay(axis: Axis): {
     }
   }
 
+  const syncRange = (): void => {
+    if (!active || drag || !wantsVisible()) return
+    if (!cachedGeo || needsFullLayout || active.clientHeight !== cachedGeo.clientSize) {
+      if (frame) {
+        cancelAnimationFrame(frame)
+        frame = 0
+      }
+      needsFullLayout = false
+      measureAndLayout()
+      return
+    }
+    const size = active.scrollHeight
+    const { scrollSize, clientSize, trackStart, travel, thumbSize } = cachedGeo
+    if (size <= clientSize + 1) {
+      if (!bar.hidden) hide()
+      return
+    }
+    if (size !== scrollSize) layoutThumb(trackStart, travel + thumbSize, clientSize, size)
+    else if (!bar.hidden) applyThumbTransform(cachedGeo)
+  }
+
   const activate = (target: HTMLElement, fullLayout: boolean): void => {
     if (drag && active !== target) return
     clearTimeout(hideTimer)
     const changed = active !== target
     if (changed) {
+      if (isY) {
+        if (active) verticalRangeUpdates.delete(active)
+        verticalRangeUpdates.set(target, syncRange)
+      }
       active = target
       cachedGeo = null
       observeActive(target)
@@ -355,7 +470,10 @@ function createAxisOverlay(axis: Axis): {
 
   const onBarPointerLeave = (): void => {
     barHovered = false
-    if (!drag && !targetHovered) deferHide()
+    if (!drag && !targetHovered) {
+      if (!scrollShown && bar.hidden) clear()
+      else deferHide()
+    }
   }
 
   const onPointerDown = (event: PointerEvent): void => {
@@ -417,32 +535,46 @@ function createAxisOverlay(axis: Axis): {
         activate(target, false)
       } else {
         targetHovered = false
-        if (!barHovered && !drag) deferHide()
+        if (!barHovered && !drag) {
+          if (!scrollShown && bar.hidden) clear()
+          else deferHide()
+        }
       }
     },
     onPointerOut(next) {
       if (next && (bar.contains(next) || active?.contains(next))) return
       targetHovered = false
-      if (!barHovered && !drag) deferHide()
+      if (!barHovered && !drag) {
+        if (!scrollShown && bar.hidden) clear()
+        else deferHide()
+      }
     },
-    onScroll(target) {
+    onScroll(target, programmatic = false) {
       if (target instanceof HTMLElement) {
+        if (programmatic) {
+          if (target === active && (wantsVisible() || !bar.hidden)) {
+            schedule(false)
+          }
+          return
+        }
         if (target === active) {
+          scrollShown = true
           clearTimeout(hideTimer)
           schedule(false)
           deferHide()
           return
         }
         if (isScrollable(target, axis)) {
+          scrollShown = true
           activate(target, true)
           deferHide()
           return
         }
       }
-      if (active) schedule(true)
+      if (active && (wantsVisible() || !bar.hidden)) schedule(true)
     },
     invalidateAndSchedule() {
-      if (active) schedule(true)
+      if (active && (wantsVisible() || !bar.hidden)) schedule(true)
     },
     dispose() {
       disposed = true
@@ -478,8 +610,9 @@ export function installOverlayScrollbars(): () => void {
     horizontal.onPointerOut(next)
   }
   const onScroll = (event: Event): void => {
-    vertical.onScroll(event.target)
-    horizontal.onScroll(event.target)
+    const programmatic = consumeProgrammaticScroll(event.target)
+    vertical.onScroll(event.target, programmatic)
+    horizontal.onScroll(event.target, programmatic)
   }
   const onResize = (): void => {
     vertical.invalidateAndSchedule()

@@ -14,6 +14,7 @@ type Dispatch =
 /** One coordinator per execution attempt. Tool registration and durable history stay with ReAct. */
 export class ExecutionCoordinator {
   failureStop?: string
+  private postBreakBlockedAttempts = 0
 
   private constructor(readonly journal: GovernanceJournal) {
     if (journal.tracker.failureBudgetReached()) this.failureStop = 'Tool failure or repetition limit exceeded'
@@ -36,8 +37,10 @@ export class ExecutionCoordinator {
     interrupt?: Parameters<typeof executeToolBatch>[3],
     onToolSettled?: ToolBatchSettledCallback,
     shouldStop?: () => boolean): Promise<BatchExecution> {
-    const admit = (call: Call) => this.failureStop ?? this.journal.governor.admission(
-      operationIdentity(call), ctx.tools.executionMode?.(call.name, call.args) !== 'readonly')
+    const admit = (call: Call) => this.failureStop
+      ?? this.journal.failures.blockReason(call)
+      ?? this.journal.governor.admission(
+        operationIdentity(call), ctx.tools.executionMode?.(call.name, call.args) !== 'readonly')
     if (request.kind === 'approved') {
       const { item, resume } = request
       if (resume.decision !== 'approved' || resume.toolCall !== item.call) throw new Error('Mismatched approval')
@@ -94,15 +97,21 @@ export class ExecutionCoordinator {
   // Run-local and independent of projected/compacted history. Reading another
   // page, running a command or rewriting the plan is not a new milestone.
   reported = false
+  private reportHintPending = false
   private lastBlocker?: string
 
   report() {
+    if (!this.reported) this.reportHintPending = true
     this.reported = true
   }
 
   get reportHint() {
-    if (!this.reported || this.journal.warnings().length) return undefined
+    if (!this.reportHintPending || this.journal.warnings().length) return undefined
     return '当前阶段已汇报。继续工具操作时不要重复说明；最终回答仍须完整。'
+  }
+
+  markReportHintDispatched() {
+    this.reportHintPending = false
   }
 
   private observe(calls: Call[], results: ToolResult[]) {
@@ -115,16 +124,46 @@ export class ExecutionCoordinator {
     const blocker = evidence.find(e => e.errorFingerprint)?.errorFingerprint
     if (evidence.some(e => !e.blocked && !e.unknownEffect && (e.kind === 'progress' || (e.kind === 'evidence' && e.afterVersion)))) {
       this.reported = false
+      this.reportHintPending = false
       this.lastBlocker = undefined
     }
     if (blocker && blocker !== this.lastBlocker) {
       this.lastBlocker = blocker
       this.reported = false
+      this.reportHintPending = false
     }
     const decision = governor.observe(result.observation)
     if (decision.notice) {
       const kind = governor.unknownCount ? 'verify' : decision.action === 'continue' ? 'reconciled' : decision.action
       this.journal.queue(kind, decision.notice)
+    }
+    const executedCalls: Call[] = []
+    const executedResults: ToolResult[] = []
+    const blockedParamBreakCalls: Call[] = []
+    for (let i = 0; i < calls.length; i++) {
+      const res = results[i]
+      if (res?.metadata?.governanceBlocked === true) {
+        if (this.journal.failures.blockReason(calls[i])) blockedParamBreakCalls.push(calls[i])
+        continue
+      }
+      executedCalls.push(calls[i])
+      executedResults.push(res)
+    }
+    if (executedCalls.length) {
+      const failureStatus = this.journal.failures.recordBatch(executedCalls, executedResults)
+      if (failureStatus.action === 'break') {
+        this.journal.queue('param_break', failureStatus.prompt)
+      }
+      if (!this.journal.failures.hasBrokenTools()) {
+        this.postBreakBlockedAttempts = 0
+      }
+    }
+    const remainingBlockedParamBreak = blockedParamBreakCalls.filter(call => Boolean(this.journal.failures.blockReason(call))).length
+    if (remainingBlockedParamBreak > 0) {
+      this.postBreakBlockedAttempts += remainingBlockedParamBreak
+      if (this.postBreakBlockedAttempts >= 2) {
+        this.failureStop = 'Tool repeatedly failed with the same deterministic parameter error'
+      }
     }
     return result.globalConsecutiveFailures
   }

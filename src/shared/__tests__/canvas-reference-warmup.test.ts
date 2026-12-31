@@ -8,10 +8,16 @@ function node(id: string, runSeq: number | undefined, input = true, publishedAt 
   const result: FinalResult = { schemaVersion: 1, sessionId: 'room', runId: `run-${id}`, turnId: `turn-${id}`,
     assistantMessageId: `answer-${id}`, text: '', publishedAt,
     items: [{ id, assetId: id, name: `${id}.png`, path: `${id}.png`, mimeType: 'image/png', size: 1, sha256: 'a'.repeat(64), kind: 'image' }] }
-  return { id, kind: 'image', result, runSeq, input: input ? true : undefined, x: 0, y: 0, width: 100, height: 100 }
+  return { id, kind: 'image', result, runSeq, input: input ? true : undefined, sourceAttachment: { messageId: id, attachmentId: id }, x: 0, y: 0, width: 100, height: 100 }
 }
 
-test('only the newest sixteen reference snapshots are prewarmed', () => {
+test('unbound snapshots are not prewarmed unless explicitly placed', () => {
+  const snapshot = { ...node('snapshot', 1), sourceAttachment: undefined }
+  const pinned = { ...node('pinned', 2), sourceAttachment: undefined, pinnedReference: true as const }
+  expect(referenceThumbnailsToPrewarm([snapshot, pinned])).toEqual([pinned])
+})
+
+test('only the newest sixteen upload cards are prewarmed', () => {
   const nodes = Array.from({ length: 18 }, (_, index) => node(`reference-${index + 1}`, index + 1))
   nodes.push(node('not-a-reference', 100, false))
   expect(referenceThumbnailsToPrewarm(nodes).map(item => item.id)).toEqual(

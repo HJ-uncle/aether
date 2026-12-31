@@ -1,4 +1,5 @@
 import { memo, useId, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { useT } from '@renderer/core/i18n'
 import type { ChatMessage } from '@renderer/core/engine/useChat'
 import { Icon } from '@renderer/ui/icons'
 import { Popover } from '@renderer/ui/Popover'
@@ -15,6 +16,7 @@ export const SubagentInstruction = memo(function SubagentInstruction({ message, 
   fileContext: ChatFileContext
   senderLabel?: string
 }): JSX.Element {
+  const t = useT()
   const container = useRef<HTMLElement>(null)
   const collapseTop = useRef<number | null>(null)
   const id = `agent-user-${useId().replace(/:/g, '')}`
@@ -52,20 +54,22 @@ export const SubagentInstruction = memo(function SubagentInstruction({ message, 
   }, [open])
 
   return <article ref={container} className={`work-message work-message--user work-subagent-instruction${open ? ' is-open' : ''}`}
-    data-message-id={message.id} data-delegated={parts ? 'true' : undefined} aria-label="用户消息">
+    data-message-id={message.id} data-delegated={parts ? 'true' : undefined} aria-label={t('collaboration.instruction.ariaLabel')}>
     <div className="work-subagent-instruction__meta">
       {message.collaborationOrigin ? <span title={message.collaborationOrigin.participantId}>
-        {senderLabel?.trim() ? `子代理 · ${senderLabel.trim()}` : `其他会话 · ${message.collaborationOrigin.participantId}`}
+        {senderLabel?.trim()
+          ? t('collaboration.instruction.senderSubagent', { name: senderLabel.trim() })
+          : t('collaboration.instruction.senderOtherSession', { id: message.collaborationOrigin.participantId })}
       </span> : null}
       {time ? <time dateTime={time.dateTime} title={time.title}>{time.label}</time> : null}
       {preview.truncated ? <button type="button" className="work-subagent-instruction__toggle" aria-expanded={open}
-        aria-controls={`${id}-body`} aria-label={open ? '收起用户消息' : '展开用户消息全文'} onClick={() => toggle(message.id)}>
-        {open ? '收起' : '展开全文'}<Icon name={open ? 'chevron-up' : 'chevron-down'} size={12} /></button> : null}
-      {parts ? <Popover label="用户消息详情" align="end" width={420} className="work-subagent-instruction__info"
+        aria-controls={`${id}-body`} aria-label={open ? t('collaboration.instruction.collapseAria') : t('collaboration.instruction.expandAria')} onClick={() => toggle(message.id)}>
+        {open ? t('collaboration.instruction.collapse') : t('collaboration.instruction.expand')}<Icon name={open ? 'chevron-up' : 'chevron-down'} size={12} /></button> : null}
+      {parts ? <Popover label={t('collaboration.instruction.detailsTitle')} align="end" width={420} className="work-subagent-instruction__info"
         panelClassName="work-subagent-instruction__info-panel" onOpenChange={visible => { if (visible) setDetailTab('context') }}
         trigger={({ open: infoOpen }) => <button type="button" className="work-subagent-instruction__info-trigger"
-          aria-label="用户消息详情" aria-expanded={infoOpen} title="用户消息详情"><Icon name="info" size={14} /></button>}>
-        <div className="work-subagent-instruction__detail-tabs" role="tablist" aria-label="用户消息详情视图" onKeyDown={event => {
+          aria-label={t('collaboration.instruction.detailsTitle')} aria-expanded={infoOpen} title={t('collaboration.instruction.detailsTitle')}><Icon name="info" size={14} /></button>}>
+        <div className="work-subagent-instruction__detail-tabs" role="tablist" aria-label={t('collaboration.instruction.detailsTabsAria')} onKeyDown={event => {
           if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
           event.preventDefault()
           const next = event.key === 'Home' ? 'context' : event.key === 'End' ? 'original' : detailTab === 'context' ? 'original' : 'context'
@@ -73,17 +77,17 @@ export const SubagentInstruction = memo(function SubagentInstruction({ message, 
           event.currentTarget.querySelector<HTMLButtonElement>(`[data-detail-tab="${next}"]`)?.focus()
         }}>
           <button type="button" role="tab" id={`${id}-context-tab`} data-detail-tab="context" tabIndex={detailTab === 'context' ? 0 : -1}
-            aria-selected={detailTab === 'context'} aria-controls={`${id}-detail-content`} onClick={() => setDetailTab('context')}>协作说明</button>
+            aria-selected={detailTab === 'context'} aria-controls={`${id}-detail-content`} onClick={() => setDetailTab('context')}>{t('collaboration.instruction.tabContext')}</button>
           <button type="button" role="tab" id={`${id}-original-tab`} data-detail-tab="original" tabIndex={detailTab === 'original' ? 0 : -1}
-            aria-selected={detailTab === 'original'} aria-controls={`${id}-detail-content`} onClick={() => setDetailTab('original')}>原始消息</button>
+            aria-selected={detailTab === 'original'} aria-controls={`${id}-detail-content`} onClick={() => setDetailTab('original')}>{t('collaboration.instruction.tabOriginal')}</button>
         </div>
         <div key={detailTab} id={`${id}-detail-content`} className="work-subagent-instruction__detail-content" role="tabpanel"
           aria-labelledby={`${id}-${detailTab}-tab`} tabIndex={0}>
           {detailTab === 'context' ? <div className="work-subagent-instruction__context">
-            {parts.request ? <section><h4>用户请求</h4><p>{parts.request}</p></section> : null}
-            {parts.background ? <section><h4>对话背景</h4><p>{parts.background}</p></section> : null}
-            <section><h4>执行约定</h4><p>{parts.guidance}</p></section>
-          </div> : <pre className="work-subagent-instruction__original" aria-label="原始用户消息">{message.content}</pre>}
+            {parts.request ? <section><h4>{t('collaboration.instruction.sectionRequest')}</h4><p>{parts.request}</p></section> : null}
+            {parts.background ? <section><h4>{t('collaboration.instruction.sectionBackground')}</h4><p>{parts.background}</p></section> : null}
+            <section><h4>{t('collaboration.instruction.sectionGuidance')}</h4><p>{parts.guidance}</p></section>
+          </div> : <pre className="work-subagent-instruction__original" aria-label={t('collaboration.instruction.originalAria')}>{message.content}</pre>}
         </div>
       </Popover> : null}
     </div>

@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import { t } from '@renderer/core/i18n'
 import { utilityChat } from '@renderer/core/engine/utility-chat'
 import { getEngineSource, getExpectedEngine, subscribeEngineSource } from '@renderer/core/engine/source'
 import { getModelState } from '@renderer/core/engine/model-store'
@@ -36,6 +37,7 @@ interface SessionRecommendationEntry {
   invalidatedAnchor: string | null
   pendingTimer: ReturnType<typeof setTimeout> | null
   lastParams: RequestParams | null
+  retryManual: boolean
   snapshot: NextStepRecommendationSnapshot
 }
 
@@ -66,10 +68,10 @@ export interface NextStepCacheBridge {
 }
 
 const LOADING_REVEAL_MS = 300
-const EMPTY_NOTICE = '暂时没有下一步建议'
-const MANUAL_EMPTY_NOTICE = '暂未生成合适建议，可重新生成'
-const FAILED_NOTICE = '下一步建议暂未生成'
-const MANUAL_FAILED_NOTICE = 'AI 建议生成失败'
+const emptyNotice = (): string => t('conversation.core.nextStep.emptyNotice')
+const manualEmptyNotice = (): string => t('conversation.core.nextStep.manualEmptyNotice')
+const failedNotice = (): string => t('conversation.core.nextStep.failedNotice')
+const manualFailedNotice = (): string => t('conversation.core.nextStep.manualFailedNotice')
 const MANUAL_TEMPERATURE = 0.4
 
 interface ManualRecommendationEntry {
@@ -180,6 +182,7 @@ function getOrCreateEntry(scopeKey: string): SessionRecommendationEntry {
       invalidatedAnchor: null,
       pendingTimer: null,
       lastParams: null,
+      retryManual: false,
       snapshot: EMPTY_SNAPSHOT
     }
     entries.set(scopeKey, entry)
@@ -258,6 +261,7 @@ export function invalidateNextStepRecommendations(scopeKey: string, anchorKey?: 
   existing.notice = ''
   existing.requestedAnchor = null
   existing.lastParams = null
+  existing.retryManual = false
   refreshSnapshot(existing)
   emit()
 }
@@ -341,7 +345,7 @@ export function hydrateNextStepRecommendations(
       entry.loadingVisible = false
       entry.items = Object.freeze(cached.items)
       entry.phase = cached.items.length > 0 ? 'ready' : 'empty'
-      entry.notice = cached.items.length > 0 ? '' : EMPTY_NOTICE
+      entry.notice = cached.items.length > 0 ? '' : emptyNotice()
       refreshSnapshot(entry)
       emit()
     } catch {
@@ -419,6 +423,7 @@ export function requestNextStepRecommendations(
   entry.notice = ''
   entry.requestedAnchor = answerKey
   entry.lastParams = params
+  entry.retryManual = false
   refreshSnapshot(entry)
   emit()
 
@@ -463,7 +468,7 @@ export function requestNextStepRecommendations(
           } else {
             entry.items = Object.freeze(cached.items)
             entry.phase = cached.items.length > 0 ? 'ready' : 'empty'
-            entry.notice = cached.items.length > 0 ? '' : EMPTY_NOTICE
+            entry.notice = cached.items.length > 0 ? '' : emptyNotice()
           }
           refreshSnapshot(entry)
           emit()
@@ -492,12 +497,12 @@ export function requestNextStepRecommendations(
       entry.loadingVisible = false
       entry.items = Object.freeze(items)
       entry.phase = items.length > 0 ? 'ready' : 'empty'
-      entry.notice = items.length > 0 ? '' : (manual ? MANUAL_EMPTY_NOTICE : EMPTY_NOTICE)
+      entry.notice = items.length > 0 ? '' : (manual ? manualEmptyNotice() : emptyNotice())
       refreshSnapshot(entry)
       emit()
       if (bridge && cacheTarget) void bridge.write(cacheTarget, items).catch(() => undefined)
     } catch (error) {
-      console.warn('[next-step-recommendations] 生成失败:', {
+      console.warn('[next-step-recommendations] generation failed:', {
         answerKey,
         message: error instanceof Error ? error.message : String(error)
       })
@@ -507,7 +512,8 @@ export function requestNextStepRecommendations(
       entry.requestedAnchor = null
       entry.items = Object.freeze([])
       entry.phase = 'error'
-      entry.notice = manual ? MANUAL_FAILED_NOTICE : FAILED_NOTICE
+      entry.retryManual = manual
+      entry.notice = manual ? manualFailedNotice() : failedNotice()
       refreshSnapshot(entry)
       emit()
     }
@@ -600,11 +606,11 @@ export function requestManualNextStepRecommendations(
       entry.loadingVisible = false
       entry.items = Object.freeze(items)
       entry.phase = items.length > 0 ? 'ready' : 'empty'
-      entry.notice = items.length > 0 ? '' : MANUAL_EMPTY_NOTICE
+      entry.notice = items.length > 0 ? '' : manualEmptyNotice()
       refreshManualSnapshot(entry)
       emit()
     } catch (error) {
-      console.warn('[next-step-recommendations] 手动 AI 建议生成失败:', {
+      console.warn('[next-step-recommendations] manual generation failed:', {
         answerKey,
         messageId,
         message: error instanceof Error ? error.message : String(error)
@@ -613,7 +619,7 @@ export function requestManualNextStepRecommendations(
       entry.loadingVisible = false
       entry.items = Object.freeze([])
       entry.phase = 'error'
-      entry.notice = MANUAL_FAILED_NOTICE
+      entry.notice = manualFailedNotice()
       refreshManualSnapshot(entry)
       emit()
     }
@@ -637,7 +643,7 @@ export function retryNextStepRecommendations(
   }
   const params = entry.lastParams ?? fallbackParams
   if (!params) return Promise.resolve()
-  return requestNextStepRecommendations(scopeKey, params, { forceRetry: true })
+  return requestNextStepRecommendations(scopeKey, params, { forceRetry: true, manual: entry.retryManual })
 }
 
 /** 仅供单测注入 mock 生成器，生产环境不调用。 */

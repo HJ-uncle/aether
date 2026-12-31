@@ -16,6 +16,7 @@ function load(name, extension = 'ts') {
     if (specifier === 'react/jsx-runtime') return { jsx: () => null, jsxs: () => null }
     if (specifier === '@renderer/core/editor/TextPreview') return load('../../core/editor/TextPreview', 'tsx')
     if (specifier === './source-highlight-language') return { sourceLanguage: () => undefined }
+    if (specifier === '../i18n' || specifier === '@renderer/core/i18n') return { t: key => key }
     if (specifier === './useDocumentContextMenu') return { useDocumentContextMenu: () => { throw new Error('DOM context menus are outside this pure preview test') } }
     if (specifier === '../documents/document-kind') return load('../documents/document-kind')
     if (specifier.endsWith('.css')) return {}

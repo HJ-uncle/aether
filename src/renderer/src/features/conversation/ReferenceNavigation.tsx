@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
+import { useT } from '@renderer/core/i18n'
 import type { ChatAttachment } from '@renderer/core/engine/useChat'
 import { getEngineSource } from '@renderer/core/engine/source'
 import { TextPreview } from '@renderer/core/editor/TextPreview'
@@ -42,6 +43,7 @@ export function SessionReferenceProvider({ controller, onSources, onWorkspaceFil
   onConversation: (url: string) => void
   children: ReactNode
 }): JSX.Element {
+  const t = useT()
   const scope = JSON.stringify([getEngineSource(), controller.activeTask?.id ?? null, controller.securitySessionId, controller.workspacePath])
   const dialogRevision = useRef(0)
   const [library, setLibrary] = useState<{ scope: string; revision: number } | null>(null)
@@ -107,14 +109,14 @@ export function SessionReferenceProvider({ controller, onSources, onWorkspaceFil
   const imagePreview = visiblePreview?.mention.content === undefined && visiblePreview?.mention.source !== 'dir' && visiblePreview?.source.type.startsWith('image/') ? visiblePreview : null
   return <NavigationContext.Provider value={value}>
     {children}
-    {library?.scope === scope ? <Dialog key={library.revision} title="任务附件" width={640} onClose={() => setLibrary(current => current === library ? null : current)}>
+    {library?.scope === scope ? <Dialog key={library.revision} title={t('conversation.core.refNav.taskAttachments')} width={640} onClose={() => setLibrary(current => current === library ? null : current)}>
       <div className="work-reference-library">
         {controller.sources.map(file => <div key={file.path} className="work-reference-library__row">
           <button type="button" className="work-quiet-button" onClick={() => openMention({ source: 'file', origin: 'attachment', path: file.path, displayText: file.name }, undefined, file)}><FileGlyph name={file.name} size={16} />{file.name}</button>
-          <button type="button" className="work-quiet-button" onClick={() => { controller.addSourceReference(file); setLibrary(null) }}>添加到对话</button>
-          <button type="button" className="work-quiet-button" aria-label={`移除附件 ${file.name}`} onClick={() => controller.removeSource(file.path)}>移除</button>
+          <button type="button" className="work-quiet-button" onClick={() => { controller.addSourceReference(file); setLibrary(null) }}>{t('conversation.core.refNav.addToConversation')}</button>
+          <button type="button" className="work-quiet-button" aria-label={t('conversation.core.refNav.removeAttachmentAria', { name: file.name })} onClick={() => controller.removeSource(file.path)}>{t('conversation.core.refNav.remove')}</button>
         </div>)}
-        {!controller.sources.length ? <p>还没有添加附件</p> : null}
+        {!controller.sources.length ? <p>{t('conversation.core.refNav.noAttachments')}</p> : null}
       </div>
     </Dialog> : null}
     {imagePreview ? <SessionSourceImageDialog key={imagePreview.revision} source={imagePreview.source} root={imagePreview.root}
@@ -124,8 +126,8 @@ export function SessionReferenceProvider({ controller, onSources, onWorkspaceFil
       onClose={() => setPreview(current => current === imagePreview ? null : current)} />
       : visiblePreview ? <Dialog key={visiblePreview.revision} title={visiblePreview.mention.displayText}
       width={860} className="work-reference-preview" onClose={() => setPreview(current => current === visiblePreview ? null : current)}
-      footer={visiblePreview.mention.source === 'browser' ? <button type="button" className="work-quiet-button" onClick={() => { onBrowser(visiblePreview.mention.path ?? ''); setPreview(null) }}>打开浏览器</button>
-        : visiblePreview.mention.source === 'agent' ? <button type="button" className="work-quiet-button" onClick={() => { onAgent(); setPreview(null) }}>管理 Agent</button> : undefined}>
+      footer={visiblePreview.mention.source === 'browser' ? <button type="button" className="work-quiet-button" onClick={() => { onBrowser(visiblePreview.mention.path ?? ''); setPreview(null) }}>{t('conversation.core.refNav.openBrowser')}</button>
+        : visiblePreview.mention.source === 'agent' ? <button type="button" className="work-quiet-button" onClick={() => { onAgent(); setPreview(null) }}>{t('conversation.core.refNav.manageAgents')}</button> : undefined}>
       <div className="work-reference-preview__body">
         {visiblePreview.mention.content !== undefined
           ? visiblePreview.mention.source === 'file' || visiblePreview.mention.source === 'code'
@@ -147,6 +149,7 @@ export function SessionReferenceProvider({ controller, onSources, onWorkspaceFil
 }
 
 export function AgentReferencePreview({ id }: { id: string }): JSX.Element {
+  const t = useT()
   const builtin = BUILTIN_AGENTS.find(item => item.role === parseBuiltinAgentReference(id)?.builtinRole)
   const [agent, setAgent] = useState<AgentReferenceIdentity | null>(null)
   const [error, setError] = useState('')
@@ -159,15 +162,15 @@ export function AgentReferencePreview({ id }: { id: string }): JSX.Element {
       if (!current || source !== getEngineSource()) return
       const match = (Array.isArray(result) ? result : result.list ?? []).find(item => item.id === id)
       if (match) setAgent(match)
-      else setError('此 Agent 已不存在，历史引用仍保留。')
-    }).catch(reason => { if (current && source === getEngineSource()) setError(reason instanceof Error ? reason.message : '无法读取 Agent') })
+      else setError(t('conversation.core.refNav.agentMissing'))
+    }).catch(reason => { if (current && source === getEngineSource()) setError(reason instanceof Error ? reason.message : t('conversation.core.refNav.agentReadFailed')) })
     return () => { current = false }
-  }, [id, builtin])
+  }, [id, builtin, t])
   if (error) return <p role="alert">{error}</p>
-  if (builtin) return <p>{builtin.description}</p>
-  if (!agent) return <p role="status">正在读取 Agent…</p>
+  if (builtin) return <p>{t(`collaboration.builtinRole.${builtin.role}.description`)}</p>
+  if (!agent) return <p role="status">{t('conversation.core.refNav.loadingAgent')}</p>
   return <div className="work-reference-agent"><p>{agent.description || agent.name}</p>
-    {agent.model ? <p>模型：{agent.model}</p> : null}
-    {agent.systemPrompt ? <TextPreview content={agent.systemPrompt} name="Agent 指令.txt" /> : null}
+    {agent.model ? <p>{t('conversation.core.refNav.agentModel', { model: agent.model })}</p> : null}
+    {agent.systemPrompt ? <TextPreview content={agent.systemPrompt} name={t('conversation.core.refNav.agentPromptFileName')} /> : null}
   </div>
 }

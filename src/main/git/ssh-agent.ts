@@ -9,6 +9,7 @@
  * 安全约束：口令只经 env 传给 ssh-add 子进程，不落盘、不打日志。
  * Windows 下不支持（ssh-add 走 Pageant/ssh-agent 服务的形态差异太大），直接返回失败文案。
  */
+import { tMain } from '../i18n'
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -59,20 +60,20 @@ function run(
  */
 export async function addSshKeyToAgent(passphrase: string): Promise<GitResult> {
   if (process.platform === 'win32') {
-    return { success: false, error: 'Windows 下暂不支持自动加载 SSH 私钥，请先在终端执行 ssh-add。' }
+    return { success: false, error: tMain('ssh.winUnsupported') }
   }
   if (!process.env['SSH_AUTH_SOCK']) {
     return {
       success: false,
-      error: '未检测到可用的 ssh-agent。请先在终端执行 eval "$(ssh-agent -s)" 后重启应用。'
+      error: tMain('ssh.noAgent')
     }
   }
   const keys = privateKeys()
   if (keys.length === 0) {
-    return { success: false, error: '未找到本地 SSH 私钥（~/.ssh/id_ed25519 等）。' }
+    return { success: false, error: tMain('ssh.noKey') }
   }
   if (!passphrase) {
-    return { success: false, error: '请输入 SSH 私钥口令。' }
+    return { success: false, error: tMain('ssh.passphraseRequired') }
   }
 
   // askpass 脚本放临时目录，用后即焚
@@ -106,10 +107,10 @@ export async function addSshKeyToAgent(passphrase: string): Promise<GitResult> {
     if (sawBadPassphrase) {
       return {
         success: false,
-        error: '口令不正确：请确认输入的是 SSH 私钥口令（不是账号登录密码）。'
+        error: tMain('ssh.wrongPassphrase')
       }
     }
-    return { success: false, error: 'SSH 私钥加载失败，请检查密钥文件是否完整。' }
+    return { success: false, error: tMain('ssh.loadFailed') }
   } finally {
     await rm(dir, { recursive: true, force: true }).catch(() => undefined)
   }

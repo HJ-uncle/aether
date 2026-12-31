@@ -4,6 +4,8 @@
  * Communicates with the main process strictly through `process.parentPort` and directly
  * with trusted renderer Preload scripts through transferred `MessagePort` channels.
  */
+import { isSupportedLocale } from '../../shared/i18n'
+import { setMainLocaleFallback } from '../i18n-catalog'
 import { EngineStreamBridge, type UtilityClientPort } from './engine-stream-bridge'
 import { UtilityKvStore } from './kv-store'
 import { SubagentAggregator } from './subagent-aggregator'
@@ -382,6 +384,12 @@ export function attachBackgroundUtilityRuntime(
               })
             }
           )
+        return
+      }
+      case 'set-locale': {
+        if (isSupportedLocale(msg.locale)) {
+          setMainLocaleFallback(msg.locale)
+        }
         return
       }
       case 'shutdown': {

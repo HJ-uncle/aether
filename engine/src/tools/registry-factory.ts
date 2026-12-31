@@ -5,7 +5,7 @@ import {
   isDelegatedAudioTranscriptionTool,
   isDelegatedAudioMusicTool,
 } from '../core/media-generation/delegated-tools.js'
-import { effectiveMemoryScopes } from '../middleware/memory/policy.js'
+import { effectiveMemoryScopes, type ResolvedMemoryPolicy } from '../middleware/memory/policy.js'
 /**
  * 统一工具注册工厂
  *
@@ -14,7 +14,8 @@ import { effectiveMemoryScopes } from '../middleware/memory/policy.js'
  */
 import { ToolRegistry } from '../core/tool-registry/index.js'
 import type { Tool, AgentContext } from '../core/agent-context/index.js'
-import { trustBuiltinTool } from '../security/tool-policy.js'
+import { isTrustedBuiltinTool, trustBuiltinTool } from '../security/tool-policy.js'
+import { isAgentMediaToolName, type AgentMediaToolName } from './agent-media-permissions.js'
 import { normalizeAllowedTools, normalizeToolName, RESERVED_SERVICE_TOOL_NAMES, type ToolProfile } from './tool-profile.js'
 import { isDefaultTool, REMOVED_TOOL_NAMES } from './tool-exposure.js'
 import { compactBuiltinToolDefinition } from './model-tool-definitions.js'
@@ -91,8 +92,10 @@ export interface RegistryFactoryOptions {
   toolProfile?: ToolProfile
   /** Explicit root-session capability selections; never inherited by child registries. */
   toolkits?: readonly string[]
-  /** Server-resolved bound Agent ceiling, before legacy request-level overrides. */
+  /** Server-resolved toolkit/plugin ceiling, before legacy request-level overrides. */
   toolkitAllowedTools?: readonly string[] | null
+  /** Bound main Agent's original allowedTools. Never take this from the request body. */
+  agentMediaAllowedTools?: readonly string[] | null
   /** Server-resolved data selection. Grants only trusted readers for these resources, like attached content. */
   knowledgeReadScope?: readonly string[] | null
   /** Configuration screens need selectable tools; execution defaults stay lean. Never accept this from chat input. */
@@ -102,6 +105,8 @@ export interface RegistryFactoryOptions {
   /** Explicit memory extension for a conversation, independent of the programming profile. */
   memoryScope?: import('../storage/memory/settings.js').MemoryMode
   memoryScopes?: readonly import('../storage/memory/types.js').MemoryScope[]
+  /** Authoritative Stage 03/04 resolved request memory policy (per-tool registration). */
+  memoryPolicy?: ResolvedMemoryPolicy
   /** 允许的 skill 列表，undefined = 全部，[] = 全部，传入列表则过滤 */
   allowedSkills?: string[] | null
   /** Custom-Agent bindings are exact: [] exposes no external skills, rather than the legacy all-skills default. */
@@ -178,6 +183,17 @@ export async function createToolRegistry(opts: RegistryFactoryOptions = {}): Pro
   const profile = opts.toolProfile ?? 'general'
   const explicitAllowedTools = normalizeAllowedTools(opts.allowedTools)
   const managementCeiling = normalizeAllowedTools(opts.toolkitAllowedTools)
+  // Older internal callers supplied only the toolkit ceiling. Code's explicit toolkit selection
+  // (often empty) is independent of its media permissions once the Agent ceiling is provided.
+  const mediaCeiling = opts.agentMediaAllowedTools === undefined
+    ? managementCeiling : normalizeAllowedTools(opts.agentMediaAllowedTools)
+  const mediaChecks: Record<AgentMediaToolName, false | ((tool: Tool) => boolean)> = {
+    generate_image: opts.delegatedImageRequested === true && isDelegatedImageTool,
+    generate_video: opts.delegatedVideoRequested === true && isDelegatedVideoTool,
+    generate_audio: opts.delegatedAudioTtsRequested === true && isDelegatedAudioTtsTool,
+    transcribe_audio: opts.delegatedAudioTranscriptionRequested === true && isDelegatedAudioTranscriptionTool,
+    generate_music: opts.delegatedAudioMusicRequested === true && isDelegatedAudioMusicTool,
+  }
   const toolkits = normalizeToolkits(opts.toolkits, profile) ?? []
   assertToolkitPermissions(toolkits, opts.toolkitAllowedTools, explicitAllowedTools)
   const toolkitNames = new Set(toolkitToolNames(toolkits))
@@ -199,7 +215,20 @@ export async function createToolRegistry(opts: RegistryFactoryOptions = {}): Pro
   const pluginImplementations = new Set(allPluginTools)
   const defaultExposure = opts.toolExposure !== 'catalogue' && explicitAllowedTools === undefined
   const memoryTools = createMemoryTools()
-  const memoryEnabled = effectiveMemoryScopes({ ...opts, toolProfile: profile }).length > 0
+  const resolvedMemoryPolicy = opts.memoryPolicy
+  const hasPolicyMode = resolvedMemoryPolicy !== undefined && resolvedMemoryPolicy.mode !== null
+  const legacyMemoryEnabled = !hasPolicyMode && effectiveMemoryScopes({ ...opts, toolProfile: profile }).length > 0
+  const allowMemoryTool = (name: string): boolean => {
+    if (!hasPolicyMode) return legacyMemoryEnabled
+    if (name === 'recall' || name === 'list_memories') return resolvedMemoryPolicy.recallPolicy.length > 0
+    if (name === 'remember') return resolvedMemoryPolicy.canRequestRemember
+    if (name === 'forget') return resolvedMemoryPolicy.canRequestForget
+    if (name === 'link_memories') return resolvedMemoryPolicy.automaticScopes.length > 0
+    return false
+  }
+  const memoryEnabled = hasPolicyMode
+    ? resolvedMemoryPolicy.recallPolicy.length > 0 || resolvedMemoryPolicy.canRequestRemember || resolvedMemoryPolicy.canRequestForget
+    : legacyMemoryEnabled
   const serviceImplementations = new Set([...memoryTools, officeDocumentTool, officeEnvironmentTool])
   const internalPlanTools = new Set(todoTools.filter(tool => tool.name === 'plan_update'))
   const ownedControls = new Set(opts.ownedCollaboration ? ownedCollaborationTools : [])
@@ -214,16 +243,12 @@ export async function createToolRegistry(opts: RegistryFactoryOptions = {}): Pro
     // name just because its trusted implementation is disabled or not registered yet.
     if (normalizeToolName(tool.name) !== tool.name) return false
     if (RESERVED_SERVICE_TOOL_NAMES.has(tool.name) && !serviceImplementations.has(tool)) return false
-    if (tool.name === 'generate_image') return opts.delegatedImageRequested === true && isDelegatedImageTool(tool)
-      && (!managementCeiling || managementCeiling.includes(tool.name)) && (!explicitAllowedTools || explicitAllowedTools.includes(tool.name))
-    if (tool.name === 'generate_video') return opts.delegatedVideoRequested === true && isDelegatedVideoTool(tool)
-      && (!managementCeiling || managementCeiling.includes(tool.name)) && (!explicitAllowedTools || explicitAllowedTools.includes(tool.name))
-    if (tool.name === 'generate_audio') return opts.delegatedAudioTtsRequested === true && isDelegatedAudioTtsTool(tool)
-      && (!managementCeiling || managementCeiling.includes(tool.name)) && (!explicitAllowedTools || explicitAllowedTools.includes(tool.name))
-    if (tool.name === 'transcribe_audio') return opts.delegatedAudioTranscriptionRequested === true && isDelegatedAudioTranscriptionTool(tool)
-      && (!managementCeiling || managementCeiling.includes(tool.name)) && (!explicitAllowedTools || explicitAllowedTools.includes(tool.name))
-    if (tool.name === 'generate_music') return opts.delegatedAudioMusicRequested === true && isDelegatedAudioMusicTool(tool)
-      && (!managementCeiling || managementCeiling.includes(tool.name)) && (!explicitAllowedTools || explicitAllowedTools.includes(tool.name))
+    if (isAgentMediaToolName(tool.name)) {
+      const verify = mediaChecks[tool.name]
+      return opts.toolExposure !== 'catalogue' && verify !== false && verify(tool) && isTrustedBuiltinTool(tool)
+        && (!mediaCeiling || mediaCeiling.includes(tool.name))
+        && (!explicitAllowedTools || explicitAllowedTools.includes(tool.name))
+    }
     if ((tool.source === 'plugin' || tool.name.startsWith('plugin_')) && !pluginImplementations.has(tool) && !managementImplementations.has(tool)) return false
     if (MANAGEMENT_TOOL_NAMES.has(tool.name) && !managementImplementations.has(tool)) return false
     // A structured resource selection grants data access, independently of the
@@ -353,9 +378,9 @@ export async function createToolRegistry(opts: RegistryFactoryOptions = {}): Pro
   // 4. Explicit capability selection also applies to interactive tools in unattended runs.
   if (shouldRegister(askUserTool.name)) registerBuiltin(askUserTool)
 
-  // Memory requires an authorized scope in addition to the tool selection.
-  if (memoryEnabled) memoryTools.forEach(t => {
-    if (shouldRegister(t.name)) registerBuiltin(t)
+  // Memory requires an authorized scope/capability in addition to the tool selection.
+  memoryTools.forEach(t => {
+    if (allowMemoryTool(t.name) && shouldRegister(t.name)) registerBuiltin(t)
   })
 
   // 6. 外部 Skill 工具（按 allowedSkills 过滤；合并 inlineSkills）
@@ -504,7 +529,10 @@ export async function createToolRegistry(opts: RegistryFactoryOptions = {}): Pro
   // 因工具名变更而"静默失去能力"。只在注册最多的完整场景（allowedTools
   // 为 undefined，即本次 registry 理论上应包含所有内置工具）触发。
   if (profile === 'general' && effectiveAllowedTools === undefined) {
-    const result = runOSMSelfCheck(registry, { memoryEnabled })
+    const expectedMemoryTools = hasPolicyMode
+      ? new Set(['remember', 'recall'].filter(name => allowMemoryTool(name)))
+      : undefined
+    const result = runOSMSelfCheck(registry, { memoryEnabled, expectedMemoryTools })
     logOSMSelfCheck(logger, result)
   }
 

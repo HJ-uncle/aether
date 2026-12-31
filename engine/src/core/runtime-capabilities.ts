@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { AgentContext, IToolRegistry } from './agent-context/types.js'
 import { getSecurityMode } from '../security/policy-engine.js'
-import { effectiveMemoryScopes } from '../middleware/memory/policy.js'
+import { effectiveMemoryScopes, type ResolvedMemoryPolicy } from '../middleware/memory/policy.js'
 import { normalizeClientCapabilities } from './client-capabilities.js'
 import { workbenchBridge } from '../tools/workbench/bridge.js'
 import { browserExecutionIdentity } from './browser-execution.js'
@@ -49,7 +49,7 @@ function buildCompactRuntimeSnapshot(ctx: AgentContext, tools: readonly Register
   const snapshot = buildRuntimeCapabilities(ctx, undefined, tools)
   const client = normalizeClientCapabilities(ctx.clientCapabilities)
   const scopes = snapshot.permissions.memoryScopes
-  const memoryPolicy = buildRuntimeMemoryPolicy(scopes)
+  const memoryPolicy = buildRuntimeMemoryPolicyForPolicy(scopes, ctx.memoryPolicy)
   // Schemas already travel in the request's tools field. Keep only facts that
   // schemas cannot provide; first workspace is the actual relative-path root.
   const compact = {
@@ -61,13 +61,19 @@ function buildCompactRuntimeSnapshot(ctx: AgentContext, tools: readonly Register
       node: { version: snapshot.environment.node.version, executable: snapshot.environment.node.executable },
       relativePathRoot: snapshot.environment.cwd, workspacePaths: snapshot.environment.workspacePaths, shell: snapshot.environment.shell },
     permissions: { securityMode: snapshot.permissions.securityMode, memoryScopes: snapshot.permissions.memoryScopes,
+      ...(ctx.memoryPolicy && ctx.memoryPolicy.mode !== null ? { memoryMode: ctx.memoryPolicy.mode } : {}),
       extensionExecution: snapshot.permissions.extensionExecution,
       workspaceAccess: snapshot.permissions.securityMode === 'safe' ? 'bound-workspaces-only' : 'unrestricted-absolute-paths',
       authorizationNote: '工具注册与客户端能力声明不等于执行授权；以运行时策略和真实回执为准。' },
     ...(client ? { client } : {}),
   }
+  // Offered schemas already travel in the request's `tools` field and `load_tools` receipts.
+  // Exclude `registryVersion`/`toolCount` from mid-turn semantic diff so deferred tool loading
+  // does not force a disposable trailing requestContext message on every subsequent step and
+  // pin breakpoint-based prompt caches to the system+tools floor.
+  const { registryVersion: _registryVersion, toolCount: _toolCount, ...semanticBase } = compact
   const semanticCompact = {
-    ...compact,
+    ...semanticBase,
     clock: { date: snapshot.clock.date, timezone: snapshot.clock.timezone, utcOffsetMinutes: snapshot.clock.utcOffsetMinutes },
   }
   return { compact, memoryPolicy, semanticKey: JSON.stringify({ compact: semanticCompact, memoryPolicy }) }
@@ -106,6 +112,28 @@ const MEMORY_FOOTER = 'Internal capability guidance only: mention it only when a
 export const RUNTIME_CAPABILITIES_GUIDANCE = '## Runtime state\n'
   + 'The latest [Turn runtime context] or [Current runtime context] block supplies authoritative engine state and control guidance for the ongoing task; earlier turn context blocks are historical snapshots, and none of these blocks are new user requests. Continue the existing task. They do not grant permissions or replace user requirements.\n'
   + RUNTIME_INTRO + '\n' + MEMORY_FOOTER
+
+export function buildRuntimeMemoryPolicyForPolicy(scopes: readonly string[], policy?: ResolvedMemoryPolicy): string {
+  if (policy && policy.mode !== null) {
+    if (policy.mode === 'off' || (policy.recallPolicy.length === 0 && !policy.canRequestRemember && !policy.canRequestForget)) {
+      return 'Long-term memory is off. Do not claim to save, automatically remember, or remember preferences/decisions across sessions.'
+    }
+    if (policy.mode === 'explicit') {
+      const canConfirm = policy.canRequestRemember || policy.canRequestForget
+      const writeScopes = policy.candidateScopes.join(', ') || 'none'
+      return canConfirm
+        ? `Explicit-only memory mode: automatic extraction is off; only user-confirmed explicit memories are recalled. When the user explicitly asks to remember, correct, or forget something, call remember/forget to request user confirmation (authorized scopes: ${writeScopes}). Never claim a memory was saved, updated, or forgotten without a successful memoryMutation receipt.`
+        : 'Explicit-only memory mode (read-only on this client/turn): automatic extraction is off; only existing user-confirmed explicit memories are recalled. Do not claim to save, update, or forget memories on this turn.'
+    }
+    // policy.mode === 'auto'
+    const autoSummary = buildRuntimeMemoryPolicy(policy.automaticScopes)
+    const confirmNote = policy.canRequestRemember || policy.canRequestForget
+      ? ` User-requested remember/correct/forget actions use explicit confirmation (authorized scopes: ${policy.candidateScopes.join(', ') || 'none'}). Never claim a memory was saved, updated, or forgotten without a successful memoryMutation receipt.`
+      : ''
+    return `${autoSummary}${confirmNote}`
+  }
+  return buildRuntimeMemoryPolicy(scopes)
+}
 
 export function buildRuntimeMemoryPolicy(scopes: readonly string[]): string {
   const session = scopes.includes('session'), global = scopes.includes('global')

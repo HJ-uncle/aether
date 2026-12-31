@@ -1,4 +1,5 @@
 import { memo, useId, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { useT } from '@renderer/core/i18n'
 import { formatMaterialBindingsForDisplay } from '@shared/project-material-contract'
 import { Icon, ResourceIcon } from '@renderer/ui/icons'
 import { resolveFileIcon, type FileIcon } from '../../explorer/file-icons'
@@ -23,15 +24,17 @@ const USER_COLLAPSED_LINES = 8
 
 /** User-facing refs are restored by their persisted ranges, never by matching
  * display names. Snapshots and protocol metadata stay hidden. */
-export const UserMessageContent = memo(function UserMessageContent({ content, collapsible = true, onOpenMention, imageAttachment, documentAttachment, attachmentRoot, attachmentSessionId }: {
+export const UserMessageContent = memo(function UserMessageContent({ content, collapsible = true, collapsedLines = USER_COLLAPSED_LINES, onOpenMention, imageAttachment, documentAttachment, attachmentRoot, attachmentSessionId }: {
   content: string
   collapsible?: boolean
+  collapsedLines?: number
   onOpenMention?: (mention: Mention) => void
   imageAttachment?: (mention: Mention) => ChatAttachment | undefined
   documentAttachment?: (mention: Mention) => ChatAttachment | undefined
   attachmentRoot?: string | null
   attachmentSessionId?: string
 }): JSX.Element {
+  const t = useT()
   const segments = useMemo(() => {
     const { body, refs } = parseMentionContent(content)
     if (!refs.length) return [{ text: userMessageText(content), ref: null }]
@@ -67,20 +70,22 @@ export const UserMessageContent = memo(function UserMessageContent({ content, co
     const measure = (): void => {
       const style = getComputedStyle(element)
       const lineHeight = Number.parseFloat(style.lineHeight)
-      const maxHeight = Number.isFinite(lineHeight) ? lineHeight * USER_COLLAPSED_LINES : element.clientHeight
+      const maxHeight = Number.isFinite(lineHeight) ? lineHeight * collapsedLines : element.clientHeight
       setOverflowing(element.scrollHeight > maxHeight + 1)
     }
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(element)
     return () => observer.disconnect()
-  }, [content, collapsible])
+  }, [content, collapsible, collapsedLines])
 
   return (
     <>
       <div
         id={contentId}
         ref={contentRef}
+        style={collapsedLines !== USER_COLLAPSED_LINES && collapsible && overflowing && !expanded
+          ? { height: `${collapsedLines}lh`, maxHeight: `${collapsedLines}lh` } : undefined}
         className={`message__bubble-content${collapsible && overflowing && !expanded ? ' is-collapsed' : ''}`}
       >
         {segments.map((segment, index) => {
@@ -92,11 +97,11 @@ export const UserMessageContent = memo(function UserMessageContent({ content, co
               key={index}
               className={`mention-chip mention-chip--${segment.ref.source}${isAttachment ? ' mention-chip--attachment' : ''}${isDocument ? ' mention-chip--document' : ''}`}
               title={segment.ref.origin === 'attachment' && /^粘贴文本(?: · |$)/.test(segment.ref.displayText)
-                ? `${segment.ref.displayText}\n长文本已折叠，点击查看全文`
+                ? `${segment.ref.displayText}\n${t('conversation.s2.userMessage.foldedLongTextHint')}`
                 : segment.ref.source === 'conversation' ? mentionTitle(segment.ref) : `${segment.ref.displayText}\n${mentionTitle(segment.ref)}`}
               role={onOpenMention && segment.ref.source !== 'toolkit' && !isResourceMention(segment.ref) ? 'button' : undefined}
               tabIndex={onOpenMention && segment.ref.source !== 'toolkit' && !isResourceMention(segment.ref) ? 0 : undefined}
-              aria-label={segment.ref.source === 'toolkit' || isResourceMention(segment.ref) ? mentionTitle(segment.ref) : onOpenMention ? `查看引用：${segment.ref.displayText}` : undefined}
+              aria-label={segment.ref.source === 'toolkit' || isResourceMention(segment.ref) ? mentionTitle(segment.ref) : onOpenMention ? t('conversation.s2.mention.viewRef', { name: segment.ref.displayText }) : undefined}
               onClick={onOpenMention && segment.ref.source !== 'toolkit' && !isResourceMention(segment.ref) ? () => onOpenMention(segment.ref!) : undefined}
               onKeyDown={onOpenMention && segment.ref.source !== 'toolkit' && !isResourceMention(segment.ref) ? (event) => {
                 if (event.key !== 'Enter' && event.key !== ' ') return
@@ -134,7 +139,7 @@ export const UserMessageContent = memo(function UserMessageContent({ content, co
           aria-controls={contentId}
           onClick={() => setExpanded(value => !value)}
         >
-          <span>{expanded ? '收起' : '显示更多'}</span>
+          <span>{expanded ? t('conversation.s2.userMessage.collapse') : t('conversation.s2.userMessage.showMore')}</span>
           <Icon name={expanded ? 'chevron-up' : 'chevron-down'} size={14} />
         </button>
       ) : null}

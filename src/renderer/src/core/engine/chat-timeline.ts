@@ -31,19 +31,32 @@ export function settleOrphanRunningTools(
   let changed = false
   const next = tools.map((tool) => {
     const clearGhostGuardian = tool.guardianReview?.phase === 'started' && !keepIds?.has(tool.id)
-    if (tool.state !== 'running' || isDetachedRunningTool(tool) || keepIds?.has(tool.id)) {
+    const activeForegroundJob = Boolean(
+      tool.commandJob && tool.commandJob.background === false && commandJobActive(tool.commandJob)
+    )
+    if ((tool.state !== 'running' && !activeForegroundJob) || isDetachedRunningTool(tool) || keepIds?.has(tool.id)) {
       if (!clearGhostGuardian) return tool
       changed = true
       return { ...tool, guardianReview: undefined }
     }
     changed = true
-    const settledJob = tool.commandJob && tool.commandJob.background === false && commandJobActive(tool.commandJob)
+    const settledJob = activeForegroundJob && tool.commandJob
       ? { ...tool.commandJob, status: status === 'cancelled' ? 'cancelled' as const : 'interrupted' as const }
       : tool.commandJob
+    const {
+      liveOutput: _liveOutput,
+      liveOutputTruncated: _liveOutputTruncated,
+      liveOutputDroppedBytes: _liveOutputDroppedBytes,
+      liveOutputPty: _liveOutputPty,
+      batchProgress: _batchProgress,
+      preparingArgs: _preparingArgs,
+      guardianReview,
+      ...rest
+    } = tool
     return {
-      ...tool,
+      ...rest,
       ...(settledJob ? { commandJob: settledJob } : {}),
-      ...(tool.guardianReview?.phase === 'started' ? { guardianReview: undefined } : {}),
+      ...(guardianReview && guardianReview.phase !== 'started' ? { guardianReview } : {}),
       state: status,
       metadata: {
         ...tool.metadata,
@@ -54,6 +67,75 @@ export function settleOrphanRunningTools(
     }
   })
   return changed ? next : tools
+}
+
+/**
+ * Immediately reflect a user stop across the active assistant turn so UI
+ * surfaces (turnRunning, process header, foreground command card, task plan)
+ * stop showing "运行中" without waiting for engine process/store cleanup.
+ * Keeps server `version` numbers intact so authoritative receipts still win.
+ */
+export function applyOptimisticStop(
+  messages: ChatMessage[],
+  runId?: string | null
+): { messages: ChatMessage[]; settledCommandJobIds: string[] } {
+  const settledCommandJobIds: string[] = []
+  const hasMatchingRun = Boolean(
+    runId && messages.some(msg => msg.role === 'assistant' && (msg.runId === runId || msg.run?.runId === runId))
+  )
+  const fallbackIndex = hasMatchingRun ? -1 : messages.findLastIndex(msg => msg.role === 'assistant')
+  let changed = false
+  const next = messages.map((msg, index) => {
+    if (msg.role !== 'assistant') return msg
+    const targeted = hasMatchingRun
+      ? msg.runId === runId || msg.run?.runId === runId
+      : index === fallbackIndex
+    if (!targeted) return msg
+    const runActive = Boolean(msg.run && (msg.run.status === 'running' || msg.run.status === 'waiting'))
+    const statusActive = msg.status === 'streaming' || msg.status === 'waiting'
+    let toolsChanged = false
+    const nextTools = msg.tools.map((tool) => {
+      const activeForegroundJob = Boolean(
+        tool.commandJob && tool.commandJob.background === false && commandJobActive(tool.commandJob)
+      )
+      const activeForegroundTool = !isDetachedRunningTool(tool) &&
+        (tool.state === 'running' || tool.state === 'waiting' || activeForegroundJob)
+      const clearGhostGuardian = tool.guardianReview?.phase === 'started'
+      if (!activeForegroundTool && !clearGhostGuardian) return tool
+      toolsChanged = true
+      if (activeForegroundJob && tool.commandJob) settledCommandJobIds.push(tool.commandJob.jobId)
+      const {
+        liveOutput: _liveOutput,
+        liveOutputTruncated: _liveOutputTruncated,
+        liveOutputDroppedBytes: _liveOutputDroppedBytes,
+        liveOutputPty: _liveOutputPty,
+        batchProgress: _batchProgress,
+        preparingArgs: _preparingArgs,
+        guardianReview,
+        ...rest
+      } = tool
+      if (!activeForegroundTool) {
+        return { ...rest }
+      }
+      return {
+        ...rest,
+        ...(guardianReview && guardianReview.phase !== 'started' ? { guardianReview } : {}),
+        state: 'cancelled' as const,
+        ...(activeForegroundJob && tool.commandJob
+          ? { commandJob: { ...tool.commandJob, status: 'cancelled' as const } }
+          : {})
+      }
+    })
+    if (!runActive && !statusActive && !toolsChanged) return msg
+    changed = true
+    return {
+      ...msg,
+      ...(statusActive || runActive ? { status: 'aborted' as const } : {}),
+      ...(runActive && msg.run ? { run: { ...msg.run, status: 'cancelled' as const } } : {}),
+      ...(toolsChanged ? { tools: nextTools } : {})
+    }
+  })
+  return { messages: changed ? next : messages, settledCommandJobIds }
 }
 
 /**
@@ -150,15 +232,34 @@ export function mergeContinuationAssistantSegments(messages: ChatMessage[], targ
     } else if (after !== undefined) usage[key] = after
     else if (before !== undefined) usage[key] = before
   }
+  const joinSegment = (prev: string, next: string, seamless = false): string => {
+    if (!prev) return next
+    if (!next) return prev
+    if (seamless || !next.trim()) return prev + next
+    if (prev.endsWith('\n\n') || next.startsWith('\n\n')) return prev + next
+    if (prev.endsWith('\n') || next.startsWith('\n')) {
+      return prev.replace(/\n$/, '') + '\n\n' + next.replace(/^\n/, '')
+    }
+    return `${prev}\n\n${next}`
+  }
+  // Only provider length continuations that resume directly into text stay seamless;
+  // tool-approval or multi-step resumes start a fresh paragraph so narration never glues together.
+  const seamlessContent = previous.run?.stopReason === 'max_tokens' &&
+    previous.items.at(-1)?.kind === 'content' &&
+    current.items[0]?.kind === 'content'
   const merged: ChatMessage = {
     ...previous,
     ...current,
+    // 退避提示只属于被接替的那次请求；新 attempt（如换模型续跑）
+    // 不会补发清零帧，不能把旧段的「正在重试」带进合并后的回答。
+    capacityRetry: current.capacityRetry,
+    capacityRetryMax: current.capacityRetryMax,
     id: target.messageId,
     runId: target.runId,
     attemptId: target.attemptId,
     conversationId: current.conversationId ?? previous.conversationId,
-    content: previous.content + current.content,
-    thinking: previous.thinking + current.thinking,
+    content: joinSegment(previous.content, current.content, seamlessContent),
+    thinking: joinSegment(previous.thinking, current.thinking, false),
     tools: [...settleOrphanRunningTools(previous.tools, 'interrupted'), ...current.tools],
     items: [...previous.items, ...current.items],
     createdAt: Math.min(previous.createdAt, current.createdAt),

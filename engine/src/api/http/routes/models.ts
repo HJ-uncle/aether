@@ -265,7 +265,7 @@ export async function modelsRoutes(fastify: FastifyInstance) {
           catch (error) { return reply.code(400).send(fail(40001, error instanceof Error ? error.message : 'Invalid capability overrides', { reason: 'INVALID_CAPABILITY_OVERRIDES' })) }
           const patchKeys = patch ? Object.keys(patch) : []
           if (!patch || !patchKeys.length || patchKeys.some(key => !GATEWAY_CHAT_CAPABILITY_OVERRIDE_KEYS.has(key as keyof ModelCapabilities))) {
-            return reply.code(400).send(fail(40001, '网关模型仅支持更新对话能力与推理参数（上下文窗口、最大输出、能力开关、默认温度、默认推理强度、可选推理档位与额外参数）；地址和凭据由所属网关管理。', { reason: 'MODEL_GATEWAY_UNSUPPORTED' }))
+            return reply.code(400).send(fail(40001, '网关模型仅支持更新对话能力与推理参数（上下文窗口、最大输出、能力开关、默认温度、默认推理强度、可选推理档位、ultra 映射档位与额外参数）；地址和凭据由所属网关管理。', { reason: 'MODEL_GATEWAY_UNSUPPORTED' }))
           }
           gatewayPatch.capabilities = patch
         }

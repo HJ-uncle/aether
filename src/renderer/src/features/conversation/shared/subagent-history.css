@@ -27,7 +27,8 @@
 .subagent-card__call--work .subagent-card__call-summary { margin-left: auto; font-size: 11px; }
 .subagent-card__call-toggle:has(> .subagent-card__call-range) > .subagent-card__call-args { flex: 0 1 auto; }
 .subagent-card__call-range { flex: 0 0 auto; color: var(--fg-muted); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.subagent-card__call-chevron { flex: 0 0 12px; margin-left: auto; color: var(--fg-faint); opacity: 0; transition: opacity var(--motion-hover) var(--motion-ease), transform var(--motion-hover) var(--motion-ease); }
+.subagent-card__call-chevron { flex: 0 0 12px; margin-left: auto; color: var(--fg-faint); opacity: 0; transition: opacity var(--motion-hover) var(--motion-ease), transform var(--motion-collapse-exit) var(--motion-collapse-ease-out); }
+.subagent-card__call-toggle[aria-expanded="true"] > .subagent-card__call-chevron { transition: opacity var(--motion-hover) var(--motion-ease), transform var(--motion-collapse-enter) var(--motion-collapse-ease-in); }
 .subagent-card__call-toggle:is(:hover, :focus-visible, [aria-expanded='true']) > .subagent-card__call-chevron { opacity: 1; }
 .subagent-card__call-summary + .subagent-card__call-chevron { margin-left: 0; }
 .subagent-card__call-toggle[aria-expanded="true"] .subagent-card__call-chevron { transform: rotate(90deg); }

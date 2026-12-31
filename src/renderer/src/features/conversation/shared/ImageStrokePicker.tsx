@@ -1,13 +1,14 @@
 import { useCallback, useId, useLayoutEffect, useRef, useState, type JSX, type KeyboardEvent } from 'react'
+import { useT } from '@renderer/core/i18n'
 import { Icon } from '@renderer/ui/icons'
 import { Popover } from '@renderer/ui/Popover'
 import './image-stroke-picker.css'
 
 const STROKES = [
-  { width: 2, label: '细' },
-  { width: 4, label: '中' },
-  { width: 8, label: '粗' },
-  { width: 12, label: '特粗' }
+  { width: 2, labelKey: 'conversation.s1.imageStroke.thin' },
+  { width: 4, labelKey: 'conversation.s1.imageStroke.medium' },
+  { width: 8, labelKey: 'conversation.s1.imageStroke.thick' },
+  { width: 12, labelKey: 'conversation.s1.imageStroke.extraThick' }
 ] as const
 
 export function ImageStrokePicker({ value, onChange, disabled = false }: {
@@ -15,6 +16,7 @@ export function ImageStrokePicker({ value, onChange, disabled = false }: {
   onChange: (width: number) => void
   disabled?: boolean
 }): JSX.Element {
+  const t = useT()
   const [open, setOpen] = useState(false)
   const [activeIndex, setActiveIndex] = useState(0)
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -84,7 +86,7 @@ export function ImageStrokePicker({ value, onChange, disabled = false }: {
     <Popover
       className="image-stroke-picker"
       panelClassName="image-stroke-picker__panel"
-      label="选择标注粗细"
+      label={t('conversation.s1.imageStroke.selectLabel')}
       placement="up"
       width={212}
       flush
@@ -96,8 +98,8 @@ export function ImageStrokePicker({ value, onChange, disabled = false }: {
           ref={triggerRef}
           type="button"
           className="image-stroke-picker__trigger"
-          aria-label="标注粗细"
-          title={`标注粗细：${value} px`}
+          aria-label={t('conversation.s1.imageStroke.label')}
+          title={t('conversation.s1.imageStroke.titleWithWidth', { width: value })}
           aria-haspopup="menu"
           aria-expanded={open && !disabled}
           aria-controls={open && !disabled ? menuId : undefined}
@@ -110,13 +112,15 @@ export function ImageStrokePicker({ value, onChange, disabled = false }: {
         </button>
       )}
     >
-      <div ref={menuRef} id={menuId} className="image-stroke-picker__menu" role="menu" aria-label="标注粗细" onKeyDown={onKeyDown}>
-        {STROKES.map((stroke, index) => (
+      <div ref={menuRef} id={menuId} className="image-stroke-picker__menu" role="menu" aria-label={t('conversation.s1.imageStroke.label')} onKeyDown={onKeyDown}>
+        {STROKES.map((stroke, index) => {
+          const strokeLabel = t(stroke.labelKey)
+          return (
           <button
             key={stroke.width}
             type="button"
             role="menuitemradio"
-            aria-label={`${stroke.label}，${stroke.width} px`}
+            aria-label={t('conversation.s1.imageStroke.optionAria', { label: strokeLabel, width: stroke.width })}
             aria-checked={stroke.width === value}
             data-stroke-index={index}
             tabIndex={index === activeIndex ? 0 : -1}
@@ -125,11 +129,12 @@ export function ImageStrokePicker({ value, onChange, disabled = false }: {
             onClick={() => choose(stroke.width)}
           >
             <span className="image-stroke-picker__sample" aria-hidden="true"><span style={{ height: stroke.width }} /></span>
-            <span className="image-stroke-picker__label">{stroke.label}</span>
+            <span className="image-stroke-picker__label">{strokeLabel}</span>
             <span className="image-stroke-picker__value">{stroke.width}<span> px</span></span>
             <span className="image-stroke-picker__check" aria-hidden="true">{stroke.width === value ? <Icon name="check" size={14} /> : null}</span>
           </button>
-        ))}
+          )
+        })}
       </div>
     </Popover>
   )

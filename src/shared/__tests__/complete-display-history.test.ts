@@ -199,6 +199,30 @@ test('retries one transient display request failure before marking the turn unav
   expect(output?.cache.bodies.size).toBe(10)
 })
 
+test('viewport retries stop on preemption and never retry a permission error', async () => {
+  const previous = cacheDisplayHistory(sessionId, page(ids))
+  const options = { sessionId, previous, userMessageId: ids[0], complete: false, allowProcessWindows: true }
+  let calls = 0, active = true
+  const result = await loadCompleteDisplayHistory({ ...options, current: () => active,
+    request: async () => { calls++; active = false; return failure(503) } })
+  expect(result).toBeNull()
+  expect(calls).toBe(1)
+  await expect(loadCompleteDisplayHistory({ ...options, current: () => true,
+    request: async () => { calls++; return failure(403) } })).rejects.toMatchObject({ context: { httpCode: 403 } })
+  expect(calls).toBe(2)
+  expect([...previous.bodies.keys()]).toEqual(ids.slice(-10))
+})
+
+test('a refreshed tail keeps visible history across appends, but not destructive changes', async () => {
+  const previous = cacheDisplayHistory(sessionId, page(ids, ids[0]))
+  const refresh = (mutation: string) => loadCompleteDisplayHistory({ sessionId, previous, complete: false,
+    current: () => true, request: async () => success(page([...ids, 'new'], undefined, mutation)) })
+  const next = await refresh('original')
+  expect(next?.cache.bodies.get(ids[0])).toBe(previous.bodies.get(ids[0]))
+  expect(next?.cache.bodies.has('new')).toBe(true)
+  expect((await refresh('edited'))?.cache.bodies.has(ids[0])).toBe(false)
+})
+
 test('windowed snapshots reuse their own history and explicit complete reads refill every partial process', async () => {
   const { initialDisplayCache, mergeDisplayHistory } = await import('../../renderer/src/core/engine/display-history')
   const source = page(ids, undefined, 'original', 3)

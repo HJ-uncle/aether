@@ -25,6 +25,7 @@ import {
   exportConfigDocument,
 } from '../../../storage/mcp/mcp-config.js'
 import { HTTPMCPClient } from '../../../tools/mcp/client.js'
+import { resolvePluginManagedMcpHeaders } from '../../../plugins/capability-bundle.js'
 import { mcpElicitationBroker } from '../../../tools/mcp/elicitation-broker.js'
 import { logger } from '../../../observability/index.js'
 import { success, fail, paginateArray } from '../response.js'
@@ -234,9 +235,11 @@ export async function mcpRoutes(fastify: FastifyInstance) {
       if (server.transportType !== 'stdio' && !server.url) {
         return reply.code(200).send(fail(40001, 'Server has no URL configured'))
       }
+      const tenantId = getTenantId(req)
+      const headers = resolvePluginManagedMcpHeaders(tenantId, server)
       client = new HTTPMCPClient(
-        { id: server.id, name: server.name || server.id, url: server.url, command: server.command, args: server.args, env: server.env, transportType: server.transportType, headers: server.headers, timeoutMs: server.timeoutMs },
-        { tenantId: getTenantId(req), sessionId: req.query.sessionId ?? '' },
+        { id: server.id, name: server.name || server.id, url: server.url, command: server.command, args: server.args, env: server.env, transportType: server.transportType, headers, timeoutMs: server.timeoutMs },
+        { tenantId, sessionId: req.query.sessionId ?? '' },
         { keepAlive: true },
       )
       const tools = await client.toTools(controller.signal)
@@ -290,9 +293,11 @@ export async function mcpRoutes(fastify: FastifyInstance) {
     reply.raw.once('close', disconnected)
     let client: HTTPMCPClient | undefined
     try {
+      const tenantId = getTenantId(req)
+      const headers = resolvePluginManagedMcpHeaders(tenantId, server)
       client = new HTTPMCPClient(
-        { id: server.id, name: server.name || server.id, url: server.url, command: server.command, args: server.args, env: server.env, transportType: server.transportType, headers: server.headers, timeoutMs: server.timeoutMs },
-        { tenantId: getTenantId(req), sessionId: req.query.sessionId ?? '' },
+        { id: server.id, name: server.name || server.id, url: server.url, command: server.command, args: server.args, env: server.env, transportType: server.transportType, headers, timeoutMs: server.timeoutMs },
+        { tenantId, sessionId: req.query.sessionId ?? '' },
         { keepAlive: true },
       )
       await client.connect(controller.signal)
@@ -335,9 +340,11 @@ export async function mcpRoutes(fastify: FastifyInstance) {
     reply.raw.once('close', disconnected)
     let client: HTTPMCPClient | undefined
     try {
+      const tenantId = getTenantId(req)
+      const headers = resolvePluginManagedMcpHeaders(tenantId, server)
       client = new HTTPMCPClient(
-        { id: server.id, name: server.name || server.id, url: server.url, command: server.command, args: server.args, env: server.env, transportType: server.transportType, headers: server.headers, timeoutMs: server.timeoutMs },
-        { tenantId: getTenantId(req), sessionId: req.query.sessionId ?? '' },
+        { id: server.id, name: server.name || server.id, url: server.url, command: server.command, args: server.args, env: server.env, transportType: server.transportType, headers, timeoutMs: server.timeoutMs },
+        { tenantId, sessionId: req.query.sessionId ?? '' },
         { keepAlive: true },
       )
       await client.connect(controller.signal)

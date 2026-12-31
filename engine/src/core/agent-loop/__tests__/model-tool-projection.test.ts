@@ -82,6 +82,16 @@ describe('model tool projection through actual ReAct requests', () => {
     expect(registry.list().some(tool => tool.name === 'office_document')).toBe(true)
   })
 
+  it('refuses unsolicited calls even for a legacy registry when tool calling was disabled', async () => {
+    const f = fixture(false)
+    f.ctx.modelCaps = { toolCalling: false } as AgentContext['modelCaps']
+    await f.run()
+    expect(f.requests.length).toBeGreaterThan(0)
+    expect(f.requests.every(r => !r.tools?.length)).toBe(true)
+    expect(f.calls).toEqual([])
+    expect(f.messages.find(m => m.role === 'tool')?.metadata).toMatchObject({ code: 'TOOL_NOT_LOADED', notExecuted: true })
+  })
+
   it('refreshes compact definitions after registration while dispatch stays in the authoritative registry', async () => {
     const f = fixture(true)
     await f.run()

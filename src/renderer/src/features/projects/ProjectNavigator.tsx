@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type JSX, type KeyboardEvent } from 'react'
+import { useT } from '@renderer/core/i18n'
 import { Icon } from '@renderer/ui/icons'
 
 export interface ProjectNavigationItem {
@@ -33,6 +34,7 @@ export function ProjectNavigator({ items, selectedPath, aggregate, onSelect, onO
   onMenu: (path: string, anchor: HTMLButtonElement, position: { x: number; y: number }) => void
   focusRequest: number
 }): JSX.Element {
+  const t = useT()
   const scrollRef = useRef<HTMLDivElement>(null)
   const aggregateRef = useRef<HTMLButtonElement>(null)
   const rowRefs = useRef(new Map<string, HTMLButtonElement>())
@@ -157,14 +159,14 @@ export function ProjectNavigator({ items, selectedPath, aggregate, onSelect, onO
     reveal(index, true)
   }
 
-  return <div ref={scrollRef} className="work-projects__navigation-list" role="listbox" aria-label="项目列表"
+  return <div ref={scrollRef} className="work-projects__navigation-list" role="listbox" aria-label={t('projects.nav.listAria')}
     onKeyDown={navigate} onScroll={event => {
       const element = event.currentTarget
       setViewport(previous => previous.top === element.scrollTop ? previous : { ...previous, top: element.scrollTop })
     }}>
     {aggregate && <button ref={aggregateRef} type="button" role="option" className="work-project-nav-item work-project-nav-item--all"
       aria-selected={aggregate.selected} tabIndex={aggregate.selected ? 0 : -1}
-      aria-label={`${aggregate.name}，共 ${aggregate.taskCount} 项任务`} onClick={aggregate.onSelect} onKeyDown={aggregateNavigate}>
+      aria-label={t('projects.nav.aggregateAria', { name: aggregate.name, count: aggregate.taskCount })} onClick={aggregate.onSelect} onKeyDown={aggregateNavigate}>
       <Icon name="library" size={18} />
       <span className="work-project-nav-item__copy"><span className="work-project-nav-item__name">{aggregate.name}</span></span>
       <span className="work-project-nav-item__count" aria-hidden="true">{aggregate.taskCount}</span>
@@ -177,7 +179,9 @@ export function ProjectNavigator({ items, selectedPath, aggregate, onSelect, onO
           type="button" role="option" className="work-project-nav-item" data-project-path={item.path}
           aria-selected={item.path === selectedPath} aria-setsize={items.length} aria-posinset={index + 1}
           aria-haspopup="menu" aria-keyshortcuts="Shift+F10"
-          aria-label={`${item.name}，${item.taskCount} 项任务${item.pinned ? '，已置顶' : ''}，${item.path}`}
+          aria-label={item.pinned
+            ? t('projects.nav.itemAriaPinned', { name: item.name, count: item.taskCount, path: item.path })
+            : t('projects.nav.itemAria', { name: item.name, count: item.taskCount, path: item.path })}
           tabIndex={index === activeIndex && !aggregate?.selected ? 0 : -1} title={item.path}
           style={virtual ? { position: 'absolute', top: index * ROW_HEIGHT, width: '100%' } : undefined}
           onClick={() => onOpen(item.path)} onContextMenu={event => {

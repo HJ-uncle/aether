@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type JSX, type PointerEvent } from 'react'
+import { useT } from '@renderer/core/i18n'
 import { FileGlyph } from '@renderer/features/explorer/FileGlyph'
 import { Icon } from '@renderer/ui/icons'
 import { isMotionInteractive } from '@renderer/ui/motion'
@@ -42,6 +43,7 @@ export function AttachmentRefPicker({ root, sessionId, references, query, materi
   onSelect: (mention: Mention) => void
   onClose: () => void
 }): JSX.Element {
+  const t = useT()
   const [active, setActive] = useState(0)
   const rootRef = useRef<HTMLDivElement>(null)
   const pointerSelection = usePickerPointerSelection()
@@ -77,13 +79,13 @@ export function AttachmentRefPicker({ root, sessionId, references, query, materi
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
   }, [active, filtered, materialOptions, materials, total, onClose, onSelect, pointerSelection.markKeyboard])
-  return <div ref={rootRef} className="attachment-ref-picker" role="listbox" aria-label="选择当前附件">
+  return <div ref={rootRef} className="attachment-ref-picker" role="listbox" aria-label={t('conversation.s1.attachmentPicker.selectCurrent')}>
     {materials && <MaterialOptionGroup notice={materials.notice}>{materialOptions.map((option, index) => <MaterialOption key={option.id}
       choice={option.choice} active={active === index} onActivate={event => { if (pointerSelection.canActivate(event)) setActive(index) }}
       onSelect={() => materials.onSelect(option.choice)} />)}</MaterialOptionGroup>}
     {filtered.map((reference, index) => <AttachmentOption key={reference.id} root={root} sessionId={sessionId}
       reference={reference} active={index + materialOptions.length === active} onActivate={event => { if (pointerSelection.canActivate(event)) setActive(index + materialOptions.length) }}
       onSelect={() => onSelect(attachmentMention(reference))} />)}
-    {!total ? <div className="mention-ref-picker__empty">{references.length ? '没有匹配的附件' : '暂无可用附件'}</div> : null}
+    {!total ? <div className="mention-ref-picker__empty">{references.length ? t('conversation.s1.attachmentPicker.noMatch') : t('conversation.s1.attachmentPicker.empty')}</div> : null}
   </div>
 }

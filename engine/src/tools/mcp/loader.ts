@@ -1,6 +1,7 @@
 import type { IToolRegistry } from '../../core/agent-context/index.js'
 import { logger } from '../../observability/index.js'
-import { listServers, type McpToolLoadingMode } from '../../storage/mcp/mcp-config.js'
+import { listServers, type McpServerRecord, type McpToolLoadingMode } from '../../storage/mcp/mcp-config.js'
+import { resolvePluginManagedMcpHeaders } from '../../plugins/capability-bundle.js'
 import type { NetworkContext } from '../../security/guarded-http.js'
 import { throwIfAborted } from '../../core/utils/abort.js'
 import { McpSessionPool, mcpSessionPool } from './session-pool.js'
@@ -101,11 +102,26 @@ export async function registerMCPTools(
 
   if (localServers.length === 0 && validInlineServers.length === 0) return registeredNames
 
-  const connectAndBind = async (
-    server: Pick<InlineMcpServer, 'id' | 'name' | 'transportType' | 'url' | 'command' | 'args' | 'env' | 'headers' | 'timeoutMs' | 'disabledTools' | 'toolLoading'>,
+  type BindableServer = Pick<InlineMcpServer, 'id' | 'name' | 'transportType' | 'url' | 'command' | 'args' | 'env' | 'headers' | 'timeoutMs' | 'disabledTools' | 'toolLoading'>
+    & Partial<Pick<McpServerRecord, 'managedByPluginId' | 'connectorId'>>
+
+  const compareLex = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
+
+  interface PreparedMcpServer {
+    server: BindableServer
+    isInline: boolean
+    entry: Awaited<ReturnType<typeof pool.acquire>>
+    eagerLimit: number
+    definitions?: Awaited<ReturnType<NonNullable<Awaited<ReturnType<typeof pool.acquire>>['client']['listTools']>>>
+    prebuiltTools?: Awaited<ReturnType<Awaited<ReturnType<typeof pool.acquire>>['client']['toTools']>>
+  }
+
+  const prepareServer = async (
+    server: BindableServer,
     isInline: boolean,
-  ): Promise<void> => {
+  ): Promise<PreparedMcpServer | null> => {
     try {
+      const resolvedHeaders = isInline ? server.headers : resolvePluginManagedMcpHeaders(tenantId, server)
       const eagerLimit = resolveMcpEagerLimit(server.toolLoading)
       const entry = await pool.acquire({
         tenantId,
@@ -118,7 +134,7 @@ export async function registerMCPTools(
           args: server.args,
           env: server.env,
           transportType: server.transportType,
-          headers: server.headers,
+          headers: resolvedHeaders,
           timeoutMs: server.timeoutMs,
           toolLoading: server.toolLoading,
         },
@@ -126,73 +142,93 @@ export async function registerMCPTools(
         signal,
         eventSink: options?.eventSink,
       })
-      let names: string[]
-      let toolCount = 0
       if (typeof entry.client.listTools === 'function' && typeof entry.client.createToolAdapters === 'function') {
-        const definitions = await entry.client.listTools(signal)
-        toolCount = definitions.length
-        names = pool.bindRegistry(
-          entry,
-          {
-            registry,
-            disabledTools: server.disabledTools,
-            toolFilter,
-            eagerLimit,
-          },
-          definitions,
-        )
-      } else {
-        const prebuiltTools = await entry.client.toTools(signal)
-        toolCount = prebuiltTools.length
-        pool.bindRegistry(
-          entry,
-          {
-            registry,
-            disabledTools: server.disabledTools,
-            toolFilter,
-            eagerLimit,
-          },
-          [],
-        )
-        names = pool.reconcileAdapterTools(entry, prebuiltTools)
+        const rawDefinitions = await entry.client.listTools(signal)
+        const definitions = [...rawDefinitions].sort((a, b) => compareLex(a.name, b.name))
+        return { server, isInline, entry, eagerLimit, definitions }
       }
-      registeredNames.push(...names)
-      logger.info(
-        { id: server.id, name: server.name, url: server.url, toolCount },
-        isInline ? 'Inline MCP server registered (request-level)' : 'MCP server registered',
-      )
+      const rawTools = await entry.client.toTools(signal)
+      const prebuiltTools = [...rawTools].sort((a, b) => compareLex(a.name, b.name))
+      return { server, isInline, entry, eagerLimit, prebuiltTools }
     } catch (err) {
       throwIfAborted(signal)
       logger.warn(
         { id: server.id, name: server.name, url: server.url, err },
         isInline ? 'Inline MCP server unavailable, skipping' : 'MCP server unavailable, skipping',
       )
+      return null
     }
   }
 
-  // 本地 mcp.config.json 中的 server（保留原行为）
-  await Promise.allSettled(
-    localServers.map(async (server) => {
+  const bindPrepared = (prepared: PreparedMcpServer): void => {
+    const { server, isInline, entry, eagerLimit, definitions, prebuiltTools } = prepared
+    let names: string[]
+    let toolCount = 0
+    if (definitions) {
+      toolCount = definitions.length
+      names = pool.bindRegistry(
+        entry,
+        {
+          registry,
+          disabledTools: server.disabledTools,
+          toolFilter,
+          eagerLimit,
+        },
+        definitions,
+      )
+    } else {
+      const tools = prebuiltTools ?? []
+      toolCount = tools.length
+      pool.bindRegistry(
+        entry,
+        {
+          registry,
+          disabledTools: server.disabledTools,
+          toolFilter,
+          eagerLimit,
+        },
+        [],
+      )
+      names = pool.reconcileAdapterTools(entry, tools)
+    }
+    registeredNames.push(...names)
+    logger.info(
+      { id: server.id, name: server.name, url: server.url, toolCount },
+      isInline ? 'Inline MCP server registered (request-level)' : 'MCP server registered',
+    )
+  }
+
+  // Connect & fetch tool definitions concurrently for speed, then bind into
+  // ToolRegistry in deterministic server.id order so eager MCP tools never
+  // shuffle across turns and bust KV prompt caches.
+  const sortedLocalServers = [...localServers].sort((a, b) => compareLex(a.id, b.id))
+  const localPrepared = await Promise.allSettled(
+    sortedLocalServers.map(async (server) => {
       if (!server.enabled) {
         logger.info({ id: server.id }, 'MCP server disabled, skipping')
-        return
+        return null
       }
       if (server.transportType !== 'stdio' && !server.url) {
         logger.warn({ id: server.id }, 'MCP server has no url, skipping')
-        return
+        return null
       }
-      await connectAndBind(server, false)
+      return prepareServer(server, false)
     }),
   )
   throwIfAborted(signal)
+  for (const outcome of localPrepared) {
+    if (outcome.status === 'fulfilled' && outcome.value) bindPrepared(outcome.value)
+  }
 
-  // 客户端 inline server（请求级临时挂载）
-  await Promise.allSettled(
-    validInlineServers.map(async (server) => {
-      await connectAndBind(server, true)
-    }),
+  // 客户端 inline server（请求级临时挂载，同样按 server.id 确定性绑定）
+  const sortedInlineServers = [...validInlineServers].sort((a, b) => compareLex(a.id, b.id))
+  const inlinePrepared = await Promise.allSettled(
+    sortedInlineServers.map(async (server) => prepareServer(server, true)),
   )
   throwIfAborted(signal)
+  for (const outcome of inlinePrepared) {
+    if (outcome.status === 'fulfilled' && outcome.value) bindPrepared(outcome.value)
+  }
 
   return registeredNames
 }

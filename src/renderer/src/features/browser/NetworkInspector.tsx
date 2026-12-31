@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type JSX, type PointerEvent } from 'react'
+import { useT } from '@renderer/core/i18n'
 import type { BrowserTabState } from '@shared/browser'
 import type { BrowserNetworkList, BrowserNetworkQuery } from '@shared/browser-network'
 import { Icon } from '@renderer/ui/icons'
@@ -31,6 +32,7 @@ export function NetworkInspector({
   tab: BrowserTabState
   onClose: () => void
 }): JSX.Element {
+  const t = useT()
   const root = useRef<HTMLElement>(null)
   const [height, setHeight] = useState(380)
   const [maximumHeight, setMaximumHeight] = useState(0)
@@ -173,13 +175,13 @@ export function NetworkInspector({
     <section
       ref={root}
       className="network-inspector"
-      aria-label="浏览器网络请求"
+      aria-label={t('browser.common.networkPanelAria')}
       style={{ flexBasis: drawerHeight, borderTopWidth: drawerHeight === 0 ? 0 : undefined }}
     >
       <div
         className="network-inspector__resize"
         role="separator"
-        aria-label="调整网络面板高度"
+        aria-label={t('browser.network.inspector.resizeAria')}
         aria-orientation="horizontal"
         aria-valuemin={minimumHeight}
         aria-valuemax={maximumHeight}
@@ -198,18 +200,18 @@ export function NetworkInspector({
         }}
       />
       <div className="network-inspector__heading">
-        <strong>网络请求</strong>
+        <strong>{t('browser.common.networkTitle')}</strong>
         <span className="network-inspector__counts" role="status">
           {data
-            ? `${data.total} 条匹配 · 已捕获 ${data.captured}${data.dropped ? ` · 已移出 ${data.dropped}` : ''}`
-            : '正在读取…'}
+            ? `${t('browser.network.inspector.counts', { total: data.total, captured: data.captured })}${data.dropped ? t('browser.network.inspector.countsDropped', { dropped: data.dropped }) : ''}`
+            : t('browser.common.loadingEllipsis')}
         </span>
         <div className="browser-spacer" />
         <button
           type="button"
           className="browser-tool"
-          aria-label="刷新网络请求"
-          title="刷新网络请求"
+          aria-label={t('browser.network.inspector.refresh')}
+          title={t('browser.network.inspector.refresh')}
           onClick={() => setRevision((value) => value + 1)}
         >
           <Icon name="refresh" size={15} />
@@ -217,8 +219,8 @@ export function NetworkInspector({
         <button
           type="button"
           className="browser-tool"
-          aria-label="关闭调试面板"
-          title="关闭调试面板"
+          aria-label={t('browser.common.closeInspector')}
+          title={t('browser.common.closeInspector')}
           onClick={onClose}
         >
           <Icon name="close" size={15} />
@@ -230,19 +232,19 @@ export function NetworkInspector({
             <Icon name="search" size={14} />
             <input
               className="field__input ui-input--compact"
-              aria-label="过滤网络请求"
-              placeholder="搜索请求 URL"
+              aria-label={t('browser.network.inspector.searchAria')}
+              placeholder={t('browser.network.inspector.searchPlaceholder')}
               value={query.url ?? ''}
               onChange={(event) => filter({ url: event.target.value })}
             />
           </div>
           <Select
             value={query.method ?? ''}
-            ariaLabel="网络请求方法"
-            title="网络请求方法"
+            ariaLabel={t('browser.network.inspector.methodAria')}
+            title={t('browser.network.inspector.methodAria')}
             width={140}
             options={[
-              { value: '', label: '所有方法' },
+              { value: '', label: t('browser.network.inspector.allMethods') },
               ...['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'].map((value) => ({
                 value,
                 label: value
@@ -252,41 +254,41 @@ export function NetworkInspector({
           />
           <Select
             value={query.resourceType ?? ''}
-            ariaLabel="网络资源类型"
-            title="网络资源类型"
+            ariaLabel={t('browser.network.inspector.typeAria')}
+            title={t('browser.network.inspector.typeAria')}
             width={160}
             options={[
-              { value: '', label: '所有类型' },
+              { value: '', label: t('browser.network.inspector.allTypes') },
               ...resourceTypes.map((value) => ({ value, label: value }))
             ]}
             onChange={(resourceType) => filter({ resourceType })}
           />
           <Select
             value={query.status ?? ''}
-            ariaLabel="网络状态码"
-            title="网络状态码"
+            ariaLabel={t('browser.network.inspector.statusAria')}
+            title={t('browser.network.inspector.statusAria')}
             width={150}
             options={[
-              { value: '', label: '所有状态' },
-              { value: 'pending', label: '进行中' },
-              { value: '1xx', label: '1xx · 信息' },
-              { value: '2xx', label: '2xx · 成功' },
-              { value: '3xx', label: '3xx · 重定向' },
-              { value: '4xx', label: '4xx · 客户端错误' },
-              { value: '5xx', label: '5xx · 服务端错误' }
+              { value: '', label: t('browser.network.inspector.allStatuses') },
+              { value: 'pending', label: t('browser.network.inspector.statusPending') },
+              { value: '1xx', label: t('browser.network.inspector.status1xx') },
+              { value: '2xx', label: t('browser.network.inspector.status2xx') },
+              { value: '3xx', label: t('browser.network.inspector.status3xx') },
+              { value: '4xx', label: t('browser.network.inspector.status4xx') },
+              { value: '5xx', label: t('browser.network.inspector.status5xx') }
             ]}
             onChange={(status) => filter({ status })}
           />
           <Select
             value={String(query.minDurationMs ?? 0)}
-            ariaLabel="网络请求耗时"
-            title="网络请求耗时"
+            ariaLabel={t('browser.network.inspector.durationAria')}
+            title={t('browser.network.inspector.durationAria')}
             width={160}
             options={[
-              { value: '0', label: '不限耗时' },
-              { value: '500', label: '≥ 500 毫秒' },
-              { value: '1000', label: '≥ 1 秒' },
-              { value: '3000', label: '≥ 3 秒' }
+              { value: '0', label: t('browser.network.inspector.durationAny') },
+              { value: '500', label: t('browser.network.inspector.duration500') },
+              { value: '1000', label: t('browser.network.inspector.duration1000') },
+              { value: '3000', label: t('browser.network.inspector.duration3000') }
             ]}
             onChange={(value) => filter({ minDurationMs: Number(value) || undefined })}
           />
@@ -296,14 +298,14 @@ export function NetworkInspector({
               checked={query.failedOnly ?? false}
               onChange={(event) => filter({ failedOnly: event.target.checked })}
             />
-            仅失败请求
+            {t('browser.network.inspector.failedOnly')}
           </label>
           {hasFilters ? (
             <button
               type="button"
               className="browser-tool"
-              title="清除网络筛选"
-              aria-label="清除网络筛选"
+              title={t('browser.network.inspector.clearFilters')}
+              aria-label={t('browser.network.inspector.clearFilters')}
               onClick={() => {
                 setQuery({ offset: 0, limit: PAGE_SIZE })
                 setSelectedId(null)
@@ -336,7 +338,7 @@ export function NetworkInspector({
         <PreviewSplit
           className="network-inspector__content"
           storageKey="aether:browser-network-list"
-          label="网络请求列表"
+          label={t('browser.network.inspector.listAria')}
           defaultRatio={50}
           min={20}
           max={75}
@@ -344,15 +346,15 @@ export function NetworkInspector({
           enabled={Boolean(selectedId)}
           list={<div className="network-list">
             <div className="network-list__scroll" aria-busy={!data}>
-              <table className="network-list__table" aria-label="网络请求列表">
+              <table className="network-list__table" aria-label={t('browser.network.inspector.listAria')}>
                 <thead>
                   <tr>
-                    <th>请求</th>
-                    <th>方法</th>
-                    <th>状态</th>
-                    <th>类型</th>
-                    <th>耗时</th>
-                    <th>大小</th>
+                    <th>{t('browser.network.inspector.colRequest')}</th>
+                    <th>{t('browser.network.inspector.colMethod')}</th>
+                    <th>{t('browser.network.inspector.colStatus')}</th>
+                    <th>{t('browser.network.inspector.colType')}</th>
+                    <th>{t('browser.network.inspector.colDuration')}</th>
+                    <th>{t('browser.network.inspector.colSize')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -366,7 +368,7 @@ export function NetworkInspector({
                         <button
                           type="button"
                           className="network-list__request"
-                          aria-label={`查看请求 ${entry.method} ${entry.url}`}
+                          aria-label={t('browser.network.inspector.viewRequestAria', { method: entry.method, url: entry.url })}
                           title={entry.url}
                           aria-pressed={entry.id === selectedId}
                           onClick={() => setSelectedId(entry.id)}
@@ -387,8 +389,8 @@ export function NetworkInspector({
               {data?.entries.length === 0 ? (
                 <p className="network-empty">
                   {hasFilters
-                    ? '没有匹配的请求，试试调整筛选条件。'
-                    : '暂无网络请求。加载网页后，请求将显示在这里。'}
+                    ? t('browser.network.inspector.emptyFiltered')
+                    : t('browser.network.inspector.empty')}
                 </p>
               ) : null}
             </div>
@@ -396,24 +398,24 @@ export function NetworkInspector({
               <span>
                 {data?.total
                   ? `${offset + 1}–${offset + data.entries.length} / ${data.total}`
-                  : '0 条请求'}
+                  : t('browser.network.inspector.zeroRequests')}
               </span>
               <div className="browser-spacer" />
               <button
                 type="button"
                 className="browser-text-tool"
-                aria-label="上一页请求"
+                aria-label={t('browser.network.inspector.prevAria')}
                 disabled={offset === 0 || !data}
                 onClick={() =>
                   setQuery((value) => ({ ...value, offset: Math.max(0, offset - PAGE_SIZE) }))
                 }
               >
-                上一页
+                {t('browser.network.inspector.prev')}
               </button>
               <button
                 type="button"
                 className="browser-text-tool"
-                aria-label="下一页请求"
+                aria-label={t('browser.network.inspector.nextAria')}
                 disabled={!data?.hasMore}
                 onClick={() =>
                   setQuery((value) => ({
@@ -422,7 +424,7 @@ export function NetworkInspector({
                   }))
                 }
               >
-                下一页
+                {t('browser.network.inspector.next')}
               </button>
             </div>
           </div>}

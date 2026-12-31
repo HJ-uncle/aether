@@ -1,4 +1,5 @@
 import { useEffect, type JSX, type RefObject } from 'react'
+import { useT } from '@renderer/core/i18n'
 import { Icon } from '@renderer/ui/icons'
 
 export const DOCUMENT_SEARCH_LIMIT = 2000
@@ -262,22 +263,23 @@ export function useDocumentSearchShortcut(
   }, [active, ready, bodyRef, onOpen])
 }
 
-export function DocumentSearchTrigger({ open, onToggle, title = '搜索文档内容 (Ctrl+F)' }: {
+export function DocumentSearchTrigger({ open, onToggle, title }: {
   open: boolean
   onToggle: () => void
   title?: string
 }): JSX.Element {
-  return <button type="button" className="document-preview__search-trigger" aria-pressed={open} title={title} onClick={onToggle}>
+  const t = useT()
+  return <button type="button" className="document-preview__search-trigger" aria-pressed={open} title={title ?? t('documents.search.triggerTitle')} onClick={onToggle}>
     <Icon name="search" size={14} />
-    <span>搜索</span>
+    <span>{t('documents.search.trigger')}</span>
   </button>
 }
 
 export function DocumentSearchBar({
   inputRef,
   query,
-  placeholder = '搜索文档内容…',
-  ariaLabel = '文档搜索',
+  placeholder,
+  ariaLabel,
   searching,
   matchCount,
   activeIndex,
@@ -300,10 +302,13 @@ export function DocumentSearchBar({
   onClose: () => void
   extra?: JSX.Element | null
 }): JSX.Element {
-  return <div className="document-preview__search-bar" role="search" aria-label={ariaLabel}>
+  const t = useT()
+  const resolvedPlaceholder = placeholder ?? t('documents.search.placeholder')
+  const resolvedAriaLabel = ariaLabel ?? t('documents.search.ariaLabel')
+  return <div className="document-preview__search-bar" role="search" aria-label={resolvedAriaLabel}>
     <label className="document-preview__search-field">
       <Icon name="search" size={14} />
-      <input ref={inputRef} type="search" value={query} placeholder={placeholder} aria-label={placeholder}
+      <input ref={inputRef} type="search" value={query} placeholder={resolvedPlaceholder} aria-label={resolvedPlaceholder}
         onChange={event => onChange(event.target.value)}
         onKeyDown={event => {
           if (event.key === 'Enter') { event.preventDefault(); onStep(event.shiftKey ? -1 : 1) }
@@ -312,16 +317,16 @@ export function DocumentSearchBar({
     </label>
     {extra}
     <span className="document-preview__search-count" aria-live="polite">
-      {!query.trim() ? '' : searching ? '搜索中…' : matchCount ? `${activeIndex + 1} / ${matchCount}${truncated ? '+' : ''}` : '无结果'}
+      {!query.trim() ? '' : searching ? t('documents.search.searching') : matchCount ? `${activeIndex + 1} / ${matchCount}${truncated ? '+' : ''}` : t('documents.search.noResults')}
     </span>
     <div className="document-preview__search-nav">
-      <button type="button" className="document-preview__search-btn" aria-label="上一个匹配项" title="上一个 (Shift+Enter)" disabled={!matchCount} onClick={() => onStep(-1)}>
+      <button type="button" className="document-preview__search-btn" aria-label={t('documents.search.prevAria')} title={t('documents.search.prevTitle')} disabled={!matchCount} onClick={() => onStep(-1)}>
         <Icon name="chevron-up" size={14} />
       </button>
-      <button type="button" className="document-preview__search-btn" aria-label="下一个匹配项" title="下一个 (Enter)" disabled={!matchCount} onClick={() => onStep(1)}>
+      <button type="button" className="document-preview__search-btn" aria-label={t('documents.search.nextAria')} title={t('documents.search.nextTitle')} disabled={!matchCount} onClick={() => onStep(1)}>
         <Icon name="chevron-down" size={14} />
       </button>
-      <button type="button" className="document-preview__search-btn" aria-label="关闭搜索" title="关闭 (Esc)" onClick={onClose}>
+      <button type="button" className="document-preview__search-btn" aria-label={t('documents.search.closeAria')} title={t('documents.search.closeTitle')} onClick={onClose}>
         <Icon name="close" size={14} />
       </button>
     </div>

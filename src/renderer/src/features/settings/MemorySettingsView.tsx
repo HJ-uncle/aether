@@ -8,23 +8,49 @@ import { ErrorText } from '@renderer/ui/ErrorText'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { toast } from '@renderer/core/toast'
 import { useApp } from '@renderer/core/app-context'
+import { formatDateTime, t as tr, useT } from '@renderer/core/i18n'
+import { MEMORY_POLICY_VERSION, type MemoryPolicyMode, type MemoryPreferencesPatch } from '@renderer/core/engine/memory'
 import { useMemoryPreferences } from '@renderer/core/engine/memory-store'
 import { Toggle } from './SettingsGroup'
 import { ResourceSettingsEmpty, ResourceSettingsField, ResourceSettingsHeader, ResourceSettingsMenu } from './ResourceSettings'
 import { getEngineSource, subscribeEngineSource } from '@renderer/core/engine/source'
 import {
-  createMemoryRecord, deleteMemoryRecord, getMemoryRecord, listMemoryRecords, listMemorySessions, updateMemoryRecord,
-  type MemoryRecord, type MemoryRecordInput, type MemoryRecordScope, type MemoryRecordType, type MemorySessionOption
+  createMemoryRecord, deleteMemoryRecord, getMemoryRecord, listMemoryRecords, listMemorySessions, promoteMemoryRecord, updateMemoryRecord,
+  type MemoryRecord, type MemoryRecordInput, type MemoryRecordOrigin, type MemoryRecordScope, type MemoryRecordType, type MemorySessionOption
 } from '@renderer/core/engine/memory-records'
 import './memory-settings.css'
 import './settings-pages.css'
 
-const TYPES: { value: MemoryRecordType; label: string }[] = [
-  { value: 'fact', label: '事实' }, { value: 'preference', label: '偏好' }, { value: 'decision', label: '决策' },
-  { value: 'lesson', label: '经验' }, { value: 'narrative', label: '叙事' }, { value: 'milestone', label: '里程碑' }
+const TYPE_KEYS: { value: MemoryRecordType; labelKey: string }[] = [
+  { value: 'fact', labelKey: 'settings.memory.type.fact' },
+  { value: 'preference', labelKey: 'settings.memory.type.preference' },
+  { value: 'decision', labelKey: 'settings.memory.type.decision' },
+  { value: 'lesson', labelKey: 'settings.memory.type.lesson' },
+  { value: 'narrative', labelKey: 'settings.memory.type.narrative' },
+  { value: 'milestone', labelKey: 'settings.memory.type.milestone' }
 ]
 
-function dateLabel(value?: number): string { return value ? new Date(value > 10_000_000_000 ? value : value * 1000).toLocaleString() : '—' }
+const ORIGIN_KEYS: { value: MemoryRecordOrigin; labelKey: string }[] = [
+  { value: 'explicit', labelKey: 'settings.memory.origin.explicit' },
+  { value: 'automatic', labelKey: 'settings.memory.origin.automatic' },
+  { value: 'legacy', labelKey: 'settings.memory.origin.legacy' }
+]
+
+const POLICY_MODE_KEYS: { value: Exclude<MemoryPolicyMode, null>; labelKey: string; summaryKey: string }[] = [
+  { value: 'off', labelKey: 'settings.memory.mode.off', summaryKey: 'settings.memory.mode.offSummary' },
+  { value: 'explicit', labelKey: 'settings.memory.mode.explicit', summaryKey: 'settings.memory.mode.explicitSummary' },
+  { value: 'auto', labelKey: 'settings.memory.mode.auto', summaryKey: 'settings.memory.mode.autoSummary' }
+]
+
+function originLabel(origin: MemoryRecordOrigin | undefined, t: typeof tr): string | null {
+  if (!origin) return null
+  const match = ORIGIN_KEYS.find(item => item.value === origin)
+  return match ? t(match.labelKey) : null
+}
+
+function dateLabel(value?: number): string {
+  return value ? formatDateTime(value > 10_000_000_000 ? value : value * 1000) : '—'
+}
 
 export function MemorySettingsView(): JSX.Element {
   const source = useSyncExternalStore(subscribeEngineSource, getEngineSource)
@@ -32,6 +58,7 @@ export function MemorySettingsView(): JSX.Element {
 }
 
 function MemorySettingsContent({ source }: { source: number }): JSX.Element {
+  const t = useT()
   const { ready } = useApp()
   const {
     preferences,
@@ -49,6 +76,7 @@ function MemorySettingsContent({ source }: { source: number }): JSX.Element {
   const [pagination, setPagination] = useState({ current: 1, pageSize: 20, total: 0, totalPages: 1 })
   const [keyword, setKeyword] = useState('')
   const [type, setType] = useState<MemoryRecordType | ''>('')
+  const [origin, setOrigin] = useState<MemoryRecordOrigin | ''>('')
   const [editing, setEditing] = useState<MemoryRecord | null>(null)
   const [detail, setDetail] = useState<MemoryRecord | null>(null)
   const [form, setForm] = useState<MemoryRecordInput>({ summary: '', type: 'fact', detail: '', importance: 0.5, tags: [] })
@@ -70,45 +98,69 @@ function MemorySettingsContent({ source }: { source: number }): JSX.Element {
   }, [ready, preferencesLoaded, preferencesLoading, preferencesError, refreshPreferences])
 
   const preferencesDisabled = !ready || !preferencesLoaded || preferencesLoading
-  const changePreference = (patch: { globalEnabled?: boolean; sessionDefaultEnabled?: boolean }): void => {
+  const v1Supported = preferences?.memoryPolicyVersion === MEMORY_POLICY_VERSION
+  const activeMode = preferences?.mode
+  const showAutoSwitches = !v1Supported || activeMode === null || activeMode === 'auto'
+  const hasSavedAutoScopes = Boolean(preferences?.globalEnabled || preferences?.sessionDefaultEnabled)
+  const changePreference = (patch: MemoryPreferencesPatch): void => {
     if (!isCurrent() || preferencesDisabled) return
-    if (patch.globalEnabled === true && preferences?.enabled === false) return
+    if ((patch.globalEnabled === true || patch.mode === 'explicit' || patch.mode === 'auto') && preferences?.enabled === false) return
     void changePreferences(patch).catch(() => undefined)
+  }
+  const selectMode = (nextMode: Exclude<MemoryPolicyMode, null>): void => {
+    if (!v1Supported || preferencesDisabled || nextMode === activeMode) return
+    if (nextMode === 'auto') {
+      const hasAutoScope = Boolean(preferences?.globalEnabled || preferences?.sessionDefaultEnabled)
+      // Entering auto with both switches off defaults to session-only, never auto-enabling global sharing.
+      changePreference(hasAutoScope ? { mode: 'auto' } : { mode: 'auto', sessionDefaultEnabled: true })
+      return
+    }
+    changePreference({ mode: nextMode })
   }
 
   const refresh = useCallback(async (page = pagination.current): Promise<void> => {
     if (!isCurrent() || (scope === 'session' && !activeSession)) return
     const seq = ++requestSeq.current; const sourceAtStart = getEngineSource(); setLoading(true); setError('')
     try {
-      let result = await listMemoryRecords({ scope, sessionId: activeSession, keyword, type, current: page, pageSize: pagination.pageSize })
+      let result = await listMemoryRecords({
+        scope, sessionId: activeSession, keyword, type,
+        ...(v1Supported ? { v1: true, origin } : {}),
+        current: page, pageSize: pagination.pageSize
+      })
       if (!isCurrent() || seq !== requestSeq.current || sourceAtStart !== getEngineSource()) return
       // Deleting the final row on a page must not strand the remaining records off-screen.
       const lastPage = Math.max(1, result.pagination.totalPages)
-      if (page > lastPage) result = await listMemoryRecords({ scope, sessionId: activeSession, keyword, type, current: lastPage, pageSize: pagination.pageSize })
+      if (page > lastPage) {
+        result = await listMemoryRecords({
+          scope, sessionId: activeSession, keyword, type,
+          ...(v1Supported ? { v1: true, origin } : {}),
+          current: lastPage, pageSize: pagination.pageSize
+        })
+      }
       if (!isCurrent() || seq !== requestSeq.current || sourceAtStart !== getEngineSource()) return
       setRecords(result.data); setPagination(result.pagination)
     } catch (reason: unknown) { if (isCurrent() && seq === requestSeq.current) setError(reason instanceof Error ? reason.message : String(reason)) }
     finally { if (isCurrent() && seq === requestSeq.current) setLoading(false) }
-  }, [activeSession, isCurrent, keyword, pagination.pageSize, scope, type])
+  }, [activeSession, isCurrent, keyword, origin, pagination.pageSize, scope, type, v1Supported])
 
   useEffect(() => { mounted.current = true; void listMemorySessions().then(value => { if (isCurrent()) setSessions(value) }).catch(() => undefined); return () => { mounted.current = false; requestSeq.current++ } }, [isCurrent])
   useEffect(() => { if (scope === 'global' || activeSession) void refresh(1) }, [activeSession, refresh, scope])
 
   const resetContext = (): void => { contextSeq.current++; detailSeq.current++; requestSeq.current++; setRecords([]); setPagination(value => ({ ...value, current: 1, total: 0, totalPages: 1 })); setEditing(null); setDetail(null); setBusy(false); setLoading(false); setReading(false); setError('') }
   const closeEditor = (): void => { detailSeq.current++; setReading(false); setEditing(null); setDetail(null); setError('') }
-  const changeScope = (next: MemoryRecordScope): void => { if (next === scope) return; resetContext(); setKeyword(''); setType(''); setScope(next); if (next === 'global') { setSessionId(''); setSessionInput('') } }
+  const changeScope = (next: MemoryRecordScope): void => { if (next === scope) return; resetContext(); setKeyword(''); setType(''); setOrigin(''); setScope(next); if (next === 'global') { setSessionId(''); setSessionInput('') } }
   const beginCreate = (): void => { detailSeq.current++; setReading(false); setEditing({ id: '', scope, sessionId: activeSession, type: 'fact', summary: '' }); setDetail(null); setForm({ summary: '', type: 'fact', detail: '', importance: 0.5, tags: [] }); setTagsText(''); setError('') }
   const beginEdit = async (record: MemoryRecord): Promise<void> => {
     const contextAtStart = contextSeq.current; const scopeAtStart = scope; const sessionAtStart = activeSession
     const sequence = ++detailSeq.current
     setError(''); setReading(true)
-    try { const full = await getMemoryRecord(record.id, scopeAtStart, sessionAtStart); if (!isCurrent() || contextSeq.current !== contextAtStart || detailSeq.current !== sequence) return; setDetail(full); setEditing(full); setForm({ summary: full.summary, type: full.type, detail: full.detail ?? '', importance: full.importance ?? 0.5, tags: full.tags ?? [] }); setTagsText((full.tags ?? []).join(', ')) }
+    try { const full = await getMemoryRecord(record.id, scopeAtStart, sessionAtStart, { v1: v1Supported }); if (!isCurrent() || contextSeq.current !== contextAtStart || detailSeq.current !== sequence) return; setDetail(full); setEditing(full); setForm({ summary: full.summary, type: full.type, detail: full.detail ?? '', importance: full.importance ?? 0.5, tags: full.tags ?? [] }); setTagsText((full.tags ?? []).join(', ')) }
     catch (reason: unknown) { if (isCurrent() && detailSeq.current === sequence) setError(reason instanceof Error ? reason.message : String(reason)) } finally { if (isCurrent() && detailSeq.current === sequence) setReading(false) }
   }
   const showDetail = async (record: MemoryRecord): Promise<void> => {
     const sequence = ++detailSeq.current
     setError(''); setReading(true)
-    try { const full = await getMemoryRecord(record.id, scope, activeSession); if (isCurrent() && detailSeq.current === sequence) setDetail(full) }
+    try { const full = await getMemoryRecord(record.id, scope, activeSession, { v1: v1Supported }); if (isCurrent() && detailSeq.current === sequence) setDetail(full) }
     catch (reason: unknown) { if (isCurrent() && detailSeq.current === sequence) setError(reason instanceof Error ? reason.message : String(reason)) }
     finally { if (isCurrent() && detailSeq.current === sequence) setReading(false) }
   }
@@ -116,50 +168,132 @@ function MemorySettingsContent({ source }: { source: number }): JSX.Element {
     if (!form.summary.trim() || busy || !isCurrent()) return
     const contextAtStart = contextSeq.current; const scopeAtStart = scope; const sessionAtStart = activeSession
     setBusy(true); setError('')
-    const payload = { ...form, summary: form.summary.trim(), detail: form.detail?.trim() || null, tags: tagsText.split(',').map(tag => tag.trim()).filter(Boolean) }
-    try { if (editing?.id) await updateMemoryRecord(editing.id, scopeAtStart, sessionAtStart, payload); else await createMemoryRecord(scopeAtStart, sessionAtStart, payload); if (!isCurrent() || contextSeq.current !== contextAtStart) return; setEditing(null); setDetail(null); toast.success(editing?.id ? '记忆已更新' : '记忆已创建'); await refresh(1) }
-    catch (reason: unknown) { if (isCurrent() && contextSeq.current === contextAtStart) setError(reason instanceof Error ? reason.message : String(reason)) } finally { if (isCurrent() && contextSeq.current === contextAtStart) setBusy(false) }
+    const payload: MemoryRecordInput = {
+      ...form,
+      summary: form.summary.trim(),
+      detail: form.detail?.trim() || null,
+      tags: tagsText.split(',').map(tag => tag.trim()).filter(Boolean),
+      ...(editing?.id
+        ? (v1Supported && typeof editing.revision === 'number' ? { expectedRevision: editing.revision } : {})
+        : (v1Supported ? { explicit: true } : {}))
+    }
+    try {
+      if (editing?.id) await updateMemoryRecord(editing.id, scopeAtStart, sessionAtStart, payload, { v1: v1Supported })
+      else await createMemoryRecord(scopeAtStart, sessionAtStart, payload, { v1: v1Supported })
+      if (!isCurrent() || contextSeq.current !== contextAtStart) return
+      setEditing(null); setDetail(null); toast.success(editing?.id ? t('settings.memory.toast.updated') : t('settings.memory.toast.created')); await refresh(1)
+    } catch (reason: unknown) { if (isCurrent() && contextSeq.current === contextAtStart) setError(reason instanceof Error ? reason.message : String(reason)) }
+    finally { if (isCurrent() && contextSeq.current === contextAtStart) setBusy(false) }
+  }
+  const promote = async (record: MemoryRecord): Promise<void> => {
+    if (!v1Supported || busy || !isCurrent() || record.origin === 'explicit') return
+    const contextAtStart = contextSeq.current; const scopeAtStart = scope; const sessionAtStart = activeSession
+    setBusy(true); setError('')
+    try {
+      await promoteMemoryRecord(record.id, scopeAtStart, sessionAtStart, record.revision ?? 1)
+      if (!isCurrent() || contextSeq.current !== contextAtStart) return
+      toast.success(t('settings.memory.toast.promoted'))
+      await refresh(pagination.current)
+    } catch (reason: unknown) { if (isCurrent() && contextSeq.current === contextAtStart) setError(reason instanceof Error ? reason.message : String(reason)) }
+    finally { if (isCurrent() && contextSeq.current === contextAtStart) setBusy(false) }
   }
   const remove = async (record: MemoryRecord): Promise<void> => {
     const contextAtStart = contextSeq.current; const scopeAtStart = scope; const sessionAtStart = activeSession
-    if (busy || !(await confirmDialog({ title: '删除记忆？', body: `将删除“${record.summary}”，此操作不可撤销。`, confirmText: '删除记忆', danger: true }))) return
+    if (busy || !(await confirmDialog({
+      title: t('settings.memory.confirmDelete.title'),
+      body: t('settings.memory.confirmDelete.body', { summary: record.summary }),
+      confirmText: t('settings.memory.confirmDelete.confirm'),
+      danger: true
+    }))) return
     if (!isCurrent() || contextSeq.current !== contextAtStart) return
     setBusy(true); setError('')
-    try { await deleteMemoryRecord(record.id, scopeAtStart, sessionAtStart); if (!isCurrent() || contextSeq.current !== contextAtStart) return; if (detail?.id === record.id) setDetail(null); toast.success('记忆已删除'); await refresh(pagination.current) }
-    catch (reason: unknown) { if (isCurrent() && contextSeq.current === contextAtStart) setError(reason instanceof Error ? reason.message : String(reason)) } finally { if (isCurrent() && contextSeq.current === contextAtStart) setBusy(false) }
+    try {
+      await deleteMemoryRecord(record.id, scopeAtStart, sessionAtStart, { v1: v1Supported, expectedRevision: record.revision })
+      if (!isCurrent() || contextSeq.current !== contextAtStart) return
+      if (detail?.id === record.id) setDetail(null)
+      toast.success(t('settings.memory.toast.deleted'))
+      await refresh(pagination.current)
+    } catch (reason: unknown) { if (isCurrent() && contextSeq.current === contextAtStart) setError(reason instanceof Error ? reason.message : String(reason)) }
+    finally { if (isCurrent() && contextSeq.current === contextAtStart) setBusy(false) }
   }
 
+  const typeOptions = TYPE_KEYS.map(item => ({ value: item.value, label: t(item.labelKey) }))
+  const originOptions = ORIGIN_KEYS.map(item => ({ value: item.value, label: t(item.labelKey) }))
+  const policyModes = POLICY_MODE_KEYS.map(item => ({ value: item.value, label: t(item.labelKey), summary: t(item.summaryKey) }))
+
   return <div className="settings-view resource-settings memory-settings">
-    <section className="memory-preferences" aria-label="记忆偏好">
-      <h2>使用偏好</h2>
+    <section className="memory-preferences" aria-label={t('settings.memory.prefs.aria')}>
+      <h2>{t('settings.memory.prefs.title')}</h2>
       <div className="resource-list">
-        <div className="memory-preferences__row">
-          <div><strong>全局记忆</strong><p>在不同会话中参考已保存的信息。</p></div>
-          <Toggle label="全局记忆" checked={preferences?.globalEnabled ?? false}
-            disabled={preferencesDisabled || (preferences?.enabled === false && !preferences.globalEnabled)} onChange={globalEnabled => changePreference({ globalEnabled })} />
-        </div>
-        <div className="memory-preferences__row">
-          <div><strong>默认开启会话记忆</strong><p>未单独设置的会话跟随此默认值。</p></div>
-          <Toggle label="默认开启会话记忆" checked={preferences?.sessionDefaultEnabled ?? false} disabled={preferencesDisabled} onChange={sessionDefaultEnabled => changePreference({ sessionDefaultEnabled })} />
-        </div>
+        {v1Supported ? (
+          <div className="memory-preferences__mode">
+            <div className="memory-preferences__mode-head">
+              <div>
+                <strong>{t('settings.memory.mode.label')}</strong>
+                <p>
+                  {activeMode === null
+                    ? t('settings.memory.mode.legacySummary')
+                    : policyModes.find(item => item.value === activeMode)?.summary}
+                </p>
+              </div>
+              <div className="segmented" role="radiogroup" aria-label={t('settings.memory.mode.label')}>
+                {policyModes.map(option => {
+                  const selected = activeMode === option.value
+                  const disabled = preferencesDisabled || (preferences?.enabled === false && option.value !== 'off')
+                  return (
+                    <button
+                      type="button"
+                      role="radio"
+                      key={option.value}
+                      aria-checked={selected}
+                      disabled={disabled}
+                      data-memory-mode={option.value}
+                      className={'segmented__item' + (selected ? ' is-active' : '')}
+                      onClick={() => selectMode(option.value)}
+                    >
+                      {option.label}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          </div>
+        ) : null}
+        {showAutoSwitches ? (
+          <>
+            <div className="memory-preferences__row">
+              <div><strong>{t('settings.memory.prefs.globalLabel')}</strong><p>{t('settings.memory.prefs.globalDesc')}</p></div>
+              <Toggle label={t('settings.memory.prefs.globalLabel')} checked={preferences?.globalEnabled ?? false}
+                disabled={preferencesDisabled || (preferences?.enabled === false && !preferences.globalEnabled)} onChange={globalEnabled => changePreference({ globalEnabled })} />
+            </div>
+            <div className="memory-preferences__row">
+              <div><strong>{t('settings.memory.prefs.sessionDefaultLabel')}</strong><p>{t('settings.memory.prefs.sessionDefaultDesc')}</p></div>
+              <Toggle label={t('settings.memory.prefs.sessionDefaultLabel')} checked={preferences?.sessionDefaultEnabled ?? false} disabled={preferencesDisabled} onChange={sessionDefaultEnabled => changePreference({ sessionDefaultEnabled })} />
+            </div>
+          </>
+        ) : hasSavedAutoScopes ? (
+          <div className="memory-preferences__paused">
+            {t('settings.memory.prefs.pausedAuto')}
+          </div>
+        ) : null}
       </div>
       {preferencesLoading || !ready || !preferencesLoaded || preferences?.enabled === false || preferencesError ? <div className="memory-preferences__status" aria-live="polite" aria-busy={preferencesLoading}>
-        <p>{!ready ? '连接引擎后可设置记忆偏好。' : preferencesLoading ? '正在同步记忆偏好…' : preferences?.enabled === false ? '服务端已关闭长期记忆；聊天历史仍会保留。' : preferencesError ? '记忆偏好同步失败，请重新读取。' : '尚未读取记忆偏好。'}</p>
-        {ready && !preferencesLoading ? <button type="button" className="btn" onClick={() => void refreshPreferences()}>重新读取记忆偏好</button> : null}
-        {preferencesError ? <details className="resource-disclosure"><summary>诊断信息</summary><p>{preferencesError}</p></details> : null}
+        <p>{!ready ? t('settings.memory.prefs.connectFirst') : preferencesLoading ? t('settings.memory.prefs.syncing') : preferences?.enabled === false ? t('settings.memory.prefs.serverDisabled') : preferencesError ? t('settings.memory.prefs.syncFailed') : t('settings.memory.prefs.notLoaded')}</p>
+        {ready && !preferencesLoading ? <button type="button" className="btn" onClick={() => void refreshPreferences()}>{t('settings.memory.prefs.reloadButton')}</button> : null}
+        {preferencesError ? <details className="resource-disclosure"><summary>{t('settings.memory.prefs.diagnostics')}</summary><p>{preferencesError}</p></details> : null}
       </div> : null}
     </section>
 
-    <section className="memory-records" aria-label="记忆条目">
-      <ResourceSettingsHeader title="记忆条目" count={pagination.total}>
-        <button type="button" className="resource-icon-button" aria-label="刷新记忆" title="刷新" disabled={loading || (scope === 'session' && !activeSession)} onClick={() => void refresh(1)}>
+    <section className="memory-records" aria-label={t('settings.memory.records.title')}>
+      <ResourceSettingsHeader title={t('settings.memory.records.title')} count={pagination.total}>
+        <button type="button" className="resource-icon-button" aria-label={t('settings.memory.records.refreshAria')} title={t('settings.memory.records.refresh')} disabled={loading || (scope === 'session' && !activeSession)} onClick={() => void refresh(1)}>
           {loading ? <Spinner size={15} /> : <Icon name="refresh" size={16} />}
         </button>
-        <button type="button" className="btn btn--primary" disabled={busy || (scope === 'session' && !activeSession)} onClick={beginCreate}><Icon name="plus" size={14} />新建记忆</button>
+        <button type="button" className="btn btn--primary" disabled={busy || (scope === 'session' && !activeSession)} onClick={beginCreate}><Icon name="plus" size={14} />{t('settings.memory.records.create')}</button>
       </ResourceSettingsHeader>
       <div className="memory-scope-row">
-        <div className="segmented" role="radiogroup" aria-label="记忆范围">
-          {([{ value: 'global', label: '全局记忆' }, { value: 'session', label: '会话记忆' }] as const).map(option =>
+        <div className="segmented" role="radiogroup" aria-label={t('settings.memory.scope.aria')}>
+          {([{ value: 'global', label: t('settings.memory.prefs.globalLabel') }, { value: 'session', label: t('settings.memory.scope.session') }] as const).map(option =>
             <button type="button" role="radio" aria-checked={scope === option.value} key={option.value}
               tabIndex={scope === option.value ? 0 : -1} className={'segmented__item' + (scope === option.value ? ' is-active' : '')}
               onClick={() => changeScope(option.value)} onKeyDown={event => {
@@ -170,62 +304,67 @@ function MemorySettingsContent({ source }: { source: number }): JSX.Element {
                 event.currentTarget.parentElement?.querySelector<HTMLButtonElement>(`[data-memory-scope="${next}"]`)?.focus()
               }} data-memory-scope={option.value}>{option.label}</button>)}
         </div>
-        <span>{scope === 'global' ? '可供不同会话参考' : '仅属于所选会话'}</span>
+        <span>{scope === 'global' ? t('settings.memory.scope.globalHint') : t('settings.memory.scope.sessionHint')}</span>
       </div>
       {scope === 'session' ? <div className="memory-settings__session">
-        <Select className="settings-menu-field" value={sessionId} onChange={value => { if (value === sessionId) return; resetContext(); setKeyword(''); setType(''); setSessionId(value); setSessionInput('') }} ariaLabel="选择会话"
-          options={[{ value: '', label: '选择已有会话…' }, ...sessions.map(item => ({ value: item.sessionId, label: item.title || item.sessionId }))]} />
-        <input className="field__input" value={sessionInput} onChange={event => { resetContext(); setKeyword(''); setType(''); setSessionInput(event.target.value); setSessionId(event.target.value) }} placeholder="或输入会话 ID" aria-label="会话 ID" />
+        <Select className="settings-menu-field" value={sessionId} onChange={value => { if (value === sessionId) return; resetContext(); setKeyword(''); setType(''); setSessionId(value); setSessionInput('') }} ariaLabel={t('settings.memory.session.selectAria')}
+          options={[{ value: '', label: t('settings.memory.session.placeholderSelect') }, ...sessions.map(item => ({ value: item.sessionId, label: item.title || item.sessionId }))]} />
+        <input className="field__input" value={sessionInput} onChange={event => { resetContext(); setKeyword(''); setType(''); setSessionInput(event.target.value); setSessionId(event.target.value) }} placeholder={t('settings.memory.session.inputPlaceholder')} aria-label={t('settings.memory.session.inputAria')} />
       </div> : null}
-      <div className="memory-settings__toolbar">
+      <div className={`memory-settings__toolbar${v1Supported ? ' is-v1' : ''}`}>
         <div className="memory-search"><Icon name="search" size={15} /><input className="field__input" value={keyword} onChange={event => setKeyword(event.target.value)}
-          onKeyDown={event => { if (event.key === 'Enter') void refresh(1) }} placeholder="搜索记忆" aria-label="搜索记忆" /></div>
-        <Select value={type} onChange={value => { const match = TYPES.find(item => item.value === value); setType(match?.value ?? '') }} ariaLabel="按类型筛选" options={[{ value: '', label: '全部类型' }, ...TYPES]} />
+          onKeyDown={event => { if (event.key === 'Enter') void refresh(1) }} placeholder={t('settings.memory.searchPlaceholder')} aria-label={t('settings.memory.searchPlaceholder')} /></div>
+        <Select value={type} onChange={value => { const match = typeOptions.find(item => item.value === value); setType(match?.value ?? '') }} ariaLabel={t('settings.memory.filterTypeAria')} options={[{ value: '', label: t('settings.memory.filterAllTypes') }, ...typeOptions]} />
+        {v1Supported ? <Select value={origin} onChange={value => { const match = originOptions.find(item => item.value === value); setOrigin(match?.value ?? '') }} ariaLabel={t('settings.memory.filterOriginAria')} options={[{ value: '', label: t('settings.memory.filterAllOrigins') }, ...originOptions]} /> : null}
       </div>
       {!editing && !detail && error ? <InlineNotice className="resource-feedback is-error" tone="error" onDismiss={() => setError('')}>{error}</InlineNotice> : null}
-      {reading ? <p className="resource-feedback" role="status">正在读取记忆详情…</p> : null}
-      <div className="resource-list" role="list" aria-label="记忆列表" aria-busy={loading}>
-        {scope === 'session' && !activeSession ? <ResourceSettingsEmpty icon="chat-outline" title="选择一个会话" description="从已有会话中选择，或输入会话 ID。" />
-          : loading && records.length === 0 ? <ResourceSettingsEmpty loading title="正在读取记忆…" />
-          : records.length === 0 ? <ResourceSettingsEmpty icon="brain" title={keyword || type ? '没有匹配的记忆' : '暂无记忆条目'} description={keyword || type ? '试试其他关键词或类型。' : '新建一条记忆，保存值得参考的信息。'} />
+      {reading ? <p className="resource-feedback" role="status">{t('settings.memory.readingDetail')}</p> : null}
+      <div className="resource-list" role="list" aria-label={t('settings.memory.listAria')} aria-busy={loading}>
+        {scope === 'session' && !activeSession ? <ResourceSettingsEmpty icon="chat-outline" title={t('settings.memory.empty.selectSessionTitle')} description={t('settings.memory.empty.selectSessionDesc')} />
+          : loading && records.length === 0 ? <ResourceSettingsEmpty loading title={t('settings.memory.empty.loading')} />
+          : records.length === 0 ? <ResourceSettingsEmpty icon="brain" title={keyword || type || origin ? t('settings.memory.empty.noMatchTitle') : t('settings.memory.empty.noneTitle')} description={keyword || type || origin ? t('settings.memory.empty.noMatchDesc') : t('settings.memory.empty.noneDesc')} />
           : records.map(record => <article className="resource-row memory-record" role="listitem" aria-label={record.summary} key={record.id}>
-            <button type="button" className="resource-row__main" aria-label={`查看记忆：${record.summary}`} disabled={busy} onClick={() => void showDetail(record)}>
+            <button type="button" className="resource-row__main" aria-label={t('settings.memory.record.viewAria', { summary: record.summary })} disabled={busy} onClick={() => void showDetail(record)}>
               <span className="resource-row__icon"><Icon name={record.type === 'preference' ? 'star-outline' : record.type === 'decision' ? 'check' : 'brain'} size={18} /></span>
               <span className="resource-row__copy"><strong>{record.summary}</strong><span className="resource-row__meta">
-                <span>{TYPES.find(item => item.value === record.type)?.label ?? record.type}</span><span>重要度 {Math.round((record.importance ?? 0) * 100)}%</span><span>{dateLabel(record.updatedAt ?? record.timestamp)}</span>
+                {originLabel(record.origin, t) ? <span className={`memory-origin-badge memory-origin-badge--${record.origin}`}>{originLabel(record.origin, t)}</span> : null}
+                <span>{typeOptions.find(item => item.value === record.type)?.label ?? record.type}</span><span>{t('settings.memory.record.importance', { percent: Math.round((record.importance ?? 0) * 100) })}</span><span>{dateLabel(record.updatedAt ?? record.timestamp)}</span>
               </span>{record.tags?.length ? <span className="memory-record__tags">{record.tags.map(tag => `#${tag}`).join('  ')}</span> : null}</span>
             </button>
             <ResourceSettingsMenu label={record.summary} disabled={busy} actions={[
-              { label: '查看详情', icon: 'eye-outline', onSelect: () => void showDetail(record) },
-              { label: '编辑', icon: 'pencil', onSelect: () => void beginEdit(record) },
-              { label: '删除', icon: 'trash', danger: true, onSelect: () => void remove(record) }
+              { label: t('settings.memory.action.viewDetail'), icon: 'eye-outline', onSelect: () => void showDetail(record) },
+              { label: t('settings.memory.action.edit'), icon: 'pencil', onSelect: () => void beginEdit(record) },
+              ...(v1Supported && record.origin && record.origin !== 'explicit'
+                ? [{ label: t('settings.memory.action.promote'), icon: 'star-outline' as const, onSelect: () => void promote(record) }]
+                : []),
+              { label: t('settings.memory.action.delete'), icon: 'trash', danger: true, onSelect: () => void remove(record) }
             ]} />
           </article>)}
       </div>
-      {pagination.totalPages > 1 ? <nav className="memory-settings__pager" aria-label="记忆分页">
-        <button type="button" className="resource-icon-button" aria-label="上一页" disabled={pagination.current <= 1 || loading} onClick={() => void refresh(pagination.current - 1)}><Icon name="chevron-left" size={16} /></button>
-        <span>{pagination.current} / {pagination.totalPages} · 共 {pagination.total} 条</span>
-        <button type="button" className="resource-icon-button" aria-label="下一页" disabled={pagination.current >= pagination.totalPages || loading} onClick={() => void refresh(pagination.current + 1)}><Icon name="chevron-right" size={16} /></button>
+      {pagination.totalPages > 1 ? <nav className="memory-settings__pager" aria-label={t('settings.memory.pager.aria')}>
+        <button type="button" className="resource-icon-button" aria-label={t('settings.memory.pager.prev')} disabled={pagination.current <= 1 || loading} onClick={() => void refresh(pagination.current - 1)}><Icon name="chevron-left" size={16} /></button>
+        <span>{t('settings.memory.pager.summary', { current: pagination.current, totalPages: pagination.totalPages, total: pagination.total })}</span>
+        <button type="button" className="resource-icon-button" aria-label={t('settings.memory.pager.next')} disabled={pagination.current >= pagination.totalPages || loading} onClick={() => void refresh(pagination.current + 1)}><Icon name="chevron-right" size={16} /></button>
       </nav> : null}
     </section>
 
-    {editing || detail ? <Dialog title={editing ? editing.id ? '编辑记忆' : '新建记忆' : '记忆详情'} width={620} className="resource-editor memory-editor" closeDisabled={busy} onClose={closeEditor}
-      footer={editing ? <><button type="button" className="btn" disabled={busy} onClick={closeEditor}>取消</button><button type="submit" form={formId} className="btn btn--primary" disabled={busy || !form.summary.trim()}>{busy ? '保存中…' : '保存'}</button></>
-        : <><button type="button" className="btn" onClick={closeEditor}>关闭</button><button type="button" className="btn btn--primary" disabled={busy} onClick={() => { if (detail) void beginEdit(detail) }}>编辑</button></>}>
+    {editing || detail ? <Dialog title={editing ? editing.id ? t('settings.memory.dialog.editTitle') : t('settings.memory.records.create') : t('settings.memory.dialog.detailTitle')} width={620} className="resource-editor memory-editor" closeDisabled={busy} onClose={closeEditor}
+      footer={editing ? <><button type="button" className="btn" disabled={busy} onClick={closeEditor}>{t('settings.memory.dialog.cancel')}</button><button type="submit" form={formId} className="btn btn--primary" disabled={busy || !form.summary.trim()}>{busy ? t('settings.memory.dialog.saving') : t('settings.memory.dialog.save')}</button></>
+        : <><button type="button" className="btn" onClick={closeEditor}>{t('settings.memory.dialog.close')}</button><button type="button" className="btn btn--primary" disabled={busy} onClick={() => { if (detail) void beginEdit(detail) }}>{t('settings.memory.action.edit')}</button></>}>
       {editing ? <form id={formId} className="resource-form" onSubmit={event => { event.preventDefault(); void save() }}>
-        <ResourceSettingsField label="摘要" wide><input className="field__input" value={form.summary} disabled={busy} onChange={event => setForm(value => ({ ...value, summary: event.target.value }))} placeholder="需要记住的内容" aria-label="记忆摘要" autoFocus /></ResourceSettingsField>
-        <ResourceSettingsField label="类型"><Select value={form.type ?? 'fact'} disabled={busy} onChange={next => { const picked = TYPES.find(item => item.value === next); if (picked) setForm(value => ({ ...value, type: picked.value })) }} ariaLabel="记忆类型" options={TYPES} /></ResourceSettingsField>
-        <ResourceSettingsField label="重要度 · 0–1"><input className="field__input" type="number" min="0" max="1" step="any" value={form.importance ?? 0.5} disabled={busy} onChange={event => setForm(value => ({ ...value, importance: Number(event.target.value) }))} aria-label="重要度" /></ResourceSettingsField>
-        <ResourceSettingsField label="详细内容 · 可选" wide><textarea className="field__input" rows={6} value={form.detail ?? ''} disabled={busy} onChange={event => setForm(value => ({ ...value, detail: event.target.value }))} aria-label="记忆详情" /></ResourceSettingsField>
-        <ResourceSettingsField label="标签 · 可选" wide><input className="field__input" value={tagsText} disabled={busy} onChange={event => setTagsText(event.target.value)} placeholder="用逗号分隔多个标签" aria-label="记忆标签" /></ResourceSettingsField>
-        {error ? <p className="resource-feedback is-error is-wide" role="alert"><ErrorText message={error} fallback="无法保存记忆，请重试。" /></p> : null}
+        <ResourceSettingsField label={t('settings.memory.field.summary')} wide><input className="field__input" value={form.summary} disabled={busy} onChange={event => setForm(value => ({ ...value, summary: event.target.value }))} placeholder={t('settings.memory.field.summaryPlaceholder')} aria-label={t('settings.memory.field.summaryAria')} autoFocus /></ResourceSettingsField>
+        <ResourceSettingsField label={t('settings.memory.field.type')}><Select value={form.type ?? 'fact'} disabled={busy} onChange={next => { const picked = typeOptions.find(item => item.value === next); if (picked) setForm(value => ({ ...value, type: picked.value })) }} ariaLabel={t('settings.memory.field.typeAria')} options={typeOptions} /></ResourceSettingsField>
+        <ResourceSettingsField label={t('settings.memory.field.importance')}><input className="field__input" type="number" min="0" max="1" step="any" value={form.importance ?? 0.5} disabled={busy} onChange={event => setForm(value => ({ ...value, importance: Number(event.target.value) }))} aria-label={t('settings.memory.field.importanceAria')} /></ResourceSettingsField>
+        <ResourceSettingsField label={t('settings.memory.field.detail')} wide><textarea className="field__input" rows={6} value={form.detail ?? ''} disabled={busy} onChange={event => setForm(value => ({ ...value, detail: event.target.value }))} aria-label={t('settings.memory.field.detailAria')} /></ResourceSettingsField>
+        <ResourceSettingsField label={t('settings.memory.field.tags')} wide><input className="field__input" value={tagsText} disabled={busy} onChange={event => setTagsText(event.target.value)} placeholder={t('settings.memory.field.tagsPlaceholder')} aria-label={t('settings.memory.field.tagsAria')} /></ResourceSettingsField>
+        {error ? <p className="resource-feedback is-error is-wide" role="alert"><ErrorText message={error} fallback={t('settings.memory.error.saveFailed')} /></p> : null}
       </form> : detail ? <div className="memory-detail">
         <h3>{detail.summary}</h3>
-        <div className="memory-detail__metadata"><span>{TYPES.find(item => item.value === detail.type)?.label ?? detail.type}</span><span>重要度 {Math.round((detail.importance ?? 0) * 100)}%</span></div>
-        <p className="memory-detail__content">{detail.detail || '暂无详细内容'}</p>
+        <div className="memory-detail__metadata"><span>{typeOptions.find(item => item.value === detail.type)?.label ?? detail.type}</span><span>{t('settings.memory.record.importance', { percent: Math.round((detail.importance ?? 0) * 100) })}</span></div>
+        <p className="memory-detail__content">{detail.detail || t('settings.memory.detail.emptyContent')}</p>
         {detail.tags?.length ? <div className="memory-detail__tags">{detail.tags.map(tag => <span key={tag}>{tag}</span>)}</div> : null}
-        <dl><div><dt>创建时间</dt><dd>{dateLabel(detail.createdAt)}</dd></div><div><dt>更新时间</dt><dd>{dateLabel(detail.updatedAt)}</dd></div><div><dt>来源会话</dt><dd>{detail.sourceSessionId || detail.sessionId || '—'}</dd></div></dl>
-        {error ? <p className="resource-feedback is-error" role="alert"><ErrorText message={error} fallback="记忆操作失败，请重试。" /></p> : null}
+        <dl><div><dt>{t('settings.memory.detail.createdAt')}</dt><dd>{dateLabel(detail.createdAt)}</dd></div><div><dt>{t('settings.memory.detail.updatedAt')}</dt><dd>{dateLabel(detail.updatedAt)}</dd></div><div><dt>{t('settings.memory.detail.sourceSession')}</dt><dd>{detail.sourceSessionId || detail.sessionId || '—'}</dd></div></dl>
+        {error ? <p className="resource-feedback is-error" role="alert"><ErrorText message={error} fallback={t('settings.memory.error.operationFailed')} /></p> : null}
       </div> : null}
     </Dialog> : null}
   </div>

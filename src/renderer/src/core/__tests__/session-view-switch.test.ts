@@ -9,6 +9,8 @@ import {
   type SessionViewSnapshot
 } from '../engine/session-view-cache'
 import { prewarmCompletedSessionView } from '../engine/session-view-prewarm'
+import { attachSubagentRuns } from '../engine/subagent-state'
+import { sessionUsageTotal } from '@renderer/features/conversation/shared/session-usage'
 import * as engine from '../engine/client'
 import * as sourceModule from '../engine/source'
 import type { ChatRecoverySnapshot } from '../engine/chat-recovery'
@@ -216,6 +218,9 @@ describe('prewarmCompletedSessionView', () => {
       ],
       run: completedRun,
       runs: [completedRun],
+      sessionUsage: { totalTokens: 500 },
+      sessionSubagentUsage: { count: 1, totalTokens: 100, unknown: 0 },
+      subagentRuns: [],
       changes: [],
       todos: []
     }
@@ -270,6 +275,20 @@ describe('prewarmCompletedSessionView', () => {
     expect(cached!.streaming).toBe(false)
     expect(cached!.messages.at(-1)?.content).toBe('任务已经完成')
     expect(shouldSkipCachedView(cached!, { activity: doneActivity, status: 'done' })).toBe(false)
+    const { snapshot: view } = sanitizeCachedViewForHydration(cached!, { activity: doneActivity, status: 'done' })!
+    const hydrated = attachSubagentRuns(view.messages, [{
+      schemaVersion: 1, runId: 'child-1', tenantId: 'tenant', rootSessionId: view.sessionId, parentSessionId: view.sessionId,
+      parentConversationId: completedRun.turnId, parentMessageId: 'assistant-1', parentToolCallId: 'call-1',
+      childSessionId: 'child-session', task: 'fixture', description: 'fixture', modelId: 'fixture',
+      status: 'succeeded', lastSeq: 3, createdAt: 1100, updatedAt: 2000, toolCalls: [],
+      usage: { inputTokens: 80, outputTokens: 20, totalTokens: 100 }
+    }])
+    expect(sessionUsageTotal(view.messages, view.sessionUsageAnchor).total).toBe(600)
+    const usage = sessionUsageTotal(hydrated, view.sessionUsageAnchor)
+    expect(usage.total).toBe(600)
+    expect(usage.summary.find(row => row.kind === 'subagent_summary')?.breakdown?.[0])
+      .toMatchObject({ tokens: 80, shareOf: { tokens: 100 } })
+    expect(requestSpy).toHaveBeenCalledTimes(1)
   })
 
   it('skips cache write when the session becomes ineligible while the snapshot request is in flight', async () => {

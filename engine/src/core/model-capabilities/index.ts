@@ -24,6 +24,7 @@
  */
 
 import type { CatalogCapabilities } from './discovery.js'
+import { legacyToolChoice } from './overrides.js'
 import { usesNativeOllama, type ApiFormat } from '../llm-adapter/protocol.js'
 
 /** 模型能力清单（全部为可选 boolean，未声明视为未知/false） */
@@ -339,6 +340,12 @@ export class ModelCapabilityRegistry {
     // request 级别 override（最高优先级）
     if (input.overrides) {
       result = { ...result, ...stripUndef(input.overrides) }
+    }
+
+    // The pre-switch wire setting must still narrow the tool registry, even on a default-on model.
+    if (legacyToolChoice(result.extraParams) === 'none') {
+      result.toolCalling = false
+      result.parallelTools = false
     }
 
     // User limits can narrow a declared capacity, but cannot expand it.

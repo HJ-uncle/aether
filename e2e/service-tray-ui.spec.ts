@@ -120,7 +120,7 @@ test.describe.serial('服务托盘真实动作与通知', () => {
     env.AETHER_IDE_REMOTE_INSTANCE_TOKEN = token; env.AETHER_GLOBAL_DIR = join(fixture, 'global')
     app = await electron.launch({ args: [process.env.AETHER_E2E_APP_ENTRY || join(root, 'out/main/index.js'), `--user-data-dir=${fixture}`], cwd: root, env })
     page = await app.firstWindow(); page.on('pageerror', error => errors.push(error.message))
-    await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+    await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
     const stateKey = sessionStorageKey('aether.work.state.v1', engineStorageKey({ mode: 'remote', baseUrl: origin }))
     await page.evaluate(({ stateKey, taskId, title, now, model }) => {
       localStorage.setItem(stateKey, JSON.stringify({ tasks: [{ id: taskId, title, status: 'done', draft: '', createdAt: now, updatedAt: now,

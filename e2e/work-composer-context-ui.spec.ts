@@ -232,7 +232,7 @@ async function seed(activeTaskId: string | null = taskA, homeWorkspacePath: stri
       tab: 'files', pane: 'conversation', ratio: 56 }))
   }, { key: storageKey, tasks, activeTaskId, homeWorkspacePath })
   await page.reload()
-  await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
+  await expect(page.locator('.status-bar')).toContainText('引擎就绪')
 }
 
 test.describe.serial('Work 输入区上下文', () => {
@@ -252,7 +252,7 @@ test.describe.serial('Work 输入区上下文', () => {
     app = await electron.launch({ args: [process.env.AETHER_E2E_APP_ENTRY || join(root, 'out/main/index.js'), `--user-data-dir=${fixture}`], cwd: root, env })
     page = await app.firstWindow(); page.on('pageerror', error => errors.push(error.message)); page.on('crash', () => errors.push('Renderer crashed'))
     await setWindow(1440, 900)
-    await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+    await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
     await seed()
   })
   test.afterEach(async ({}, info) => {
@@ -526,7 +526,7 @@ test.describe.serial('Work 输入区上下文', () => {
         await expect(card.getByTestId('context-used-compact-number')).toHaveAttribute('data-value', '113300')
         await expect(card.locator('.ctx-card__tokens')).toContainText('256k')
         await expect(card.locator('.ctx-card__tokens-label')).toHaveText('使用 / 上限')
-        await expect(card.locator('.ctx-card__exact-tokens')).toContainText('256,000 tokens')
+        await expect(card.locator('.ctx-card__exact-tokens')).toContainText('256,000 词元')
         await expect(card.locator('.ctx-card__source-hint')).toHaveCount(0)
         await expect(card.getByRole('status')).toHaveText('按需自动压缩 · 非累计计费用量')
         const text = await card.innerText()
@@ -587,6 +587,7 @@ test.describe.serial('Work 输入区上下文', () => {
         await expect(card.getByTestId('context-used-number')).toHaveAttribute('data-value', '113300')
         if (phase === 'running') {
           await expect(ring).toHaveAttribute('aria-busy', 'true')
+          await expect(work()).toContainText('正在整理对话…')
           await expect(card.getByRole('progressbar', { name: '自动压缩上下文' })).toHaveAttribute('aria-valuetext', '正在自动压缩')
           await expect(card.getByRole('status')).toHaveText('正在自动压缩上下文（历史估算 113.3k）')
         } else {

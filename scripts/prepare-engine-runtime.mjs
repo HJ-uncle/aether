@@ -286,6 +286,7 @@ if (!artifactPath && process.env.AETHER_SKIP_ENGINE_BUILD !== '1') {
   const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm'
   const buildResult = spawnSync(npmCmd, ['run', buildScript], {
     cwd: engineRoot,
+    env: { ...process.env, AETHER_DESKTOP_BUILD_VERSION: json(join(appRoot, 'package.json')).version },
     stdio: 'inherit',
     windowsHide: true,
     shell: process.platform === 'win32',
@@ -356,6 +357,9 @@ const engineBundleKey = `sha256:${createHash('sha256')
     schemaVersion: 1,
     distFormat,
     bundleManifestSha256: engineBundleManifestSha256,
+    // tsc has no bundle manifest. Include its generated pins to avoid restoring older helper bytes.
+    nativePins: distFormat === 'tsc' && existsSync(join(sourceDistDir, 'runtime/windows-helper-digests.js'))
+      ? sha256(join(sourceDistDir, 'runtime/windows-helper-digests.js')) : null,
     buildId: manifest.buildId,
     engineVersion: manifest.version,
     lockSha256,

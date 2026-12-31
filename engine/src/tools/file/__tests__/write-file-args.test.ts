@@ -35,4 +35,18 @@ describe('normalizeWriteFileArgs', () => {
   it.each([null, [], 'text', { path: ' ' }, { path: 123, data: 'text' }])('rejects malformed arguments %j', args => {
     expect(normalizeWriteFileArgs(args)).toMatchObject({ ok: false, error: { code: 'WRITE_INVALID_ARGUMENTS' } })
   })
+
+  it.each([
+    { name: 'truncated expectedHash', args: { path: 'a.txt', data: 'x', expectedHash: `sha256:${'a'.repeat(63)}` }, expectText: 'got 63' },
+    { name: 'uppercase expectedHash', args: { path: 'a.txt', data: 'x', expectedHash: `sha256:${'A'.repeat(64)}` }, expectText: 'lowercase' },
+    { name: 'expectedHash without prefix', args: { path: 'a.txt', data: 'x', expectedHash: 'a'.repeat(64) }, expectText: 'sha256:' },
+    { name: 'truncated copyFrom.expectedHash', args: { path: 'b.txt', copyFrom: { path: 'a.txt', expectedHash: `sha256:${'a'.repeat(63)}` } }, expectText: 'got 63' },
+    { name: 'missing copyFrom.expectedHash sentinel', args: { path: 'b.txt', copyFrom: { path: 'a.txt', expectedHash: 'missing' } }, expectText: 'copyFrom.expectedHash' },
+    { name: 'unknown copyFrom key', args: { path: 'b.txt', copyFrom: { path: 'a.txt', expectedHash: `sha256:${'a'.repeat(64)}`, extra: 1 } }, expectText: 'extra' },
+    { name: 'invalid trailingNewline value', args: { path: 'a.txt', data: 'x', trailingNewline: 'CR' }, expectText: '"CR"' },
+  ])('returns specific field diagnostics for $name', ({ args, expectText }) => {
+    const result = normalizeWriteFileArgs(args)
+    expect(result).toMatchObject({ ok: false, error: { code: 'WRITE_INVALID_ARGUMENTS' } })
+    if (!result.ok) expect(result.error.message).toContain(expectText)
+  })
 })

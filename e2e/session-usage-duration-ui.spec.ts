@@ -63,7 +63,7 @@ function resetHistory(): void {
     for (const [index, offset] of [-7 * 3600_000, -3 * 3600_000, -600_000].entries())
       appendRun(id, index + 1, now + offset, now + offset + 10_000, 'succeeded')
   }
-  appendRun(live, 4, now - 5000, undefined, 'running')
+  appendRun(live, 4, now - 5000, undefined, 'running', { usage: { currentPromptTokens: 7000, contextWindow: 128_000 } })
   appendRun(long, 1, now - (31 * 60_000), now, 'succeeded')
   appendRun(unknown, 1, undefined, undefined, 'succeeded')
   appendRun(partial, 4, undefined, undefined, 'succeeded')
@@ -251,20 +251,17 @@ async function readHoveredDetail(tip: Locator, owner: Locator = popover()): Prom
 }
 
 async function setAppearance(appearance: 'light' | 'dark'): Promise<void> {
-  await page.getByRole('complementary', { name: '应用导航', exact: true }).getByRole('button', { name: '设置', exact: true }).click()
-  const settings = page.getByRole('dialog', { name: '设置', exact: true })
-  await settings.getByRole('tab', { name: '外观', exact: true }).click()
-  await settings.getByRole('radio', { name: appearance === 'light' ? '浅色' : '深色', exact: true }).click()
-  await expect(page.locator('html')).toHaveAttribute('data-appearance', appearance)
-  await settings.getByRole('button', { name: '关闭', exact: true }).click()
-  // A closing modal is removed from the accessibility tree before its retained
-  // surface unmounts. Wait for that exit before opening another popup.
-  await expect(page.getByRole('dialog', { name: '设置', exact: true, includeHidden: true })).toHaveCount(0)
+  const root = page.locator('html')
+  if (await root.getAttribute('data-appearance') !== appearance) {
+    await page.getByRole('button', { name: appearance === 'light' ? '切换到浅色主题' : '切换到深色主题', exact: true }).click()
+  }
+  await expect(root).toHaveAttribute('data-appearance', appearance)
 }
 
 async function setUsageVisibility(visible: boolean): Promise<void> {
-  await page.getByRole('complementary', { name: '应用导航', exact: true }).getByRole('button', { name: '设置', exact: true }).click()
+  await page.keyboard.press('ControlOrMeta+,')
   const settings = page.getByRole('dialog', { name: '设置', exact: true })
+  await settings.getByRole('tab', { name: '对话与执行', exact: true }).click()
   await expect(settings.getByRole('region', { name: '会话显示', exact: true })).toBeVisible()
   const toggle = settings.getByRole('switch', { name: '显示会话用量', exact: true })
   if ((await toggle.getAttribute('aria-checked')) !== String(visible)) await toggle.click()
@@ -275,7 +272,7 @@ async function setUsageVisibility(visible: boolean): Promise<void> {
 
 async function expectPercentages(): Promise<void> {
   await expect(popover().locator('.usage-popover__total-value')).toHaveText('22k')
-  await expect(popover().locator('.usage-popover__total-value')).toHaveAttribute('title', '22,000 tokens')
+  await expect(popover().locator('.usage-popover__total-value')).toHaveAttribute('data-tooltip', '22,000 词元')
   for (const [label, tokens, percentage] of [
     ['累计输入 Prompt', '21k', '95.5%'], ['缓存命中', '12.6k', '60%'], ['缓存未命中', '8.4k', '40%'], ['输出 Completion', '1k', '4.5%']
   ]) {
@@ -316,8 +313,8 @@ async function focusDetail(label: string, exact: string, basis: string, denomina
   await expect(detailRow(label)).toBeFocused()
   const tip = detailTip(label)
   await expect(tip).toBeVisible()
-  await expect(tip.locator('.usage-detail-tip__amount')).toHaveText(`${exact} tokens`)
-  await expect(tip).toContainText(`计算基数：${denominator} tokens`)
+  await expect(tip.locator('.usage-detail-tip__amount')).toHaveText(`${exact} 词元`)
+  await expect(tip).toContainText(`计算基数：${denominator} 词元`)
   await expect(tip).toContainText(new RegExp(`占${basis}\\s*${percentage.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`))
   await page.keyboard.press('Escape')
   await expect(tip).toHaveCount(0)
@@ -369,7 +366,7 @@ test.describe.serial('会话累计执行用时', () => {
     source = engineStorageKey({ mode: 'remote', baseUrl: origin }); storageKey = 'aether.work.state.v1:' + encodeURIComponent(source)
     mkdirSync(fixtureRoot, { recursive: true }); fixture = mkdtempSync(join(fixtureRoot, 'usage-duration-profile-'))
     writeFileSync(join(fixture, 'settings.json'), JSON.stringify({ engineMode: 'remote', remoteBaseUrl: origin,
-      remoteWorkspaceRoot: '/remote/usage-test', autoStartEngine: true, lastSessionId: '', lastFolder: '', lastModelId: model, appearance: 'dark', thinkingMode: 'off', showConversationUsage: true }))
+      remoteWorkspaceRoot: '/remote/usage-test', autoStartEngine: true, lastSessionId: '', lastFolder: '', lastModelId: model, appearance: 'dark', thinkingMode: 'off', taskModeWork: false, showConversationUsage: true }))
     const env = Object.fromEntries(Object.entries(process.env).flatMap(([key, value]) => value === undefined ? [] : [[key, value]]))
     for (const key of Object.keys(env)) if (['ELECTRON_RUN_AS_NODE', 'ELECTRON_RENDERER_URL', 'AETHER_IDE_REMOTE_API_KEY',
       'AETHER_IDE_REMOTE_BEARER_TOKEN', 'AETHER_IDE_REMOTE_AUTH_URL'].includes(key.toUpperCase())) delete env[key]
@@ -377,7 +374,7 @@ test.describe.serial('会话累计执行用时', () => {
     app = await electron.launch({ args: [process.env.AETHER_E2E_APP_ENTRY || join(root, 'out/main/index.js'), `--user-data-dir=${fixture}`], cwd: root, env })
     page = await app.firstWindow(); page.on('pageerror', error => errors.push(error.message)); page.on('crash', () => errors.push('Renderer crashed'))
     await app.evaluate(({ BrowserWindow }) => { const window = BrowserWindow.getAllWindows()[0]; window.setContentSize(1440, 900); window.show(); window.focus() })
-    await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+    await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
   })
   test.beforeEach(seed)
   test.afterEach(async ({}, info) => {
@@ -408,7 +405,7 @@ test.describe.serial('会话累计执行用时', () => {
     await meter().locator('button').click()
     await expect(popover()).toContainText('已加载 3 轮')
     await expect(popover().locator('.usage-popover__head .usage-popover__meta')).toHaveText('已加载 3 轮 · 累计 30秒')
-    await expect(popover().locator('.usage-popover__total-value')).toHaveAttribute('title', '22,000 tokens')
+    await expect(popover().locator('.usage-popover__total-value')).toHaveAttribute('data-tooltip', '22,000 词元')
     await popover().screenshot({ path: info.outputPath('session-usage-duration-corrected.png'), animations: 'disabled' })
     await page.keyboard.press('Escape')
     await page.reload()
@@ -440,6 +437,47 @@ test.describe.serial('会话累计执行用时', () => {
     await expect(work().locator('.turn-usage__time')).toHaveText('31分00秒')
   })
 
+  test('新一轮只有上下文快照时保留上次缓存比例，完整用量到达后原地更新', async () => {
+    await selectTask(live)
+    await expect.poll(() => Boolean(activeStream)).toBe(true)
+    await meter().locator('button').click()
+    const hit = detailRow('缓存命中').locator('.usage-detail__percent')
+    const miss = detailRow('缓存未命中').locator('.usage-detail__percent')
+    await expect(hit).toHaveText('60%')
+    await expect(miss).toHaveText('40%')
+    const payload: ChatSsePayload = { usage: { promptTokens: 7000, completionTokens: 300, totalTokens: 7300,
+      cacheHitTokens: 5600, cacheMissTokens: 1400 } }
+    activeStream!.write(`id: ${latestRun(live)!.runId}:${++eventSequence}\ndata: ${JSON.stringify(payload)}\n\n`)
+    await expect(hit).toHaveText('65%')
+    await expect(miss).toHaveText('35%')
+    await page.keyboard.press('Escape')
+    await selectTask(settled)
+    await meter().locator('button').click()
+    await expect(hit).toHaveText('60%')
+    await expect(miss).toHaveText('40%')
+    await page.keyboard.press('Escape')
+  })
+
+  test('同一轮停止后继续，单轮和会话保留已执行时间，排除暂停并在重载后保持', async () => {
+    const run = latestRun(live)!
+    run.createdAt = now - 120_000
+    run.previousExecutionIntervals = [{ startedAt: run.createdAt, finishedAt: run.createdAt + 12_000 }]
+    await selectTask(live)
+    await expect.poll(() => Boolean(activeStream)).toBe(true)
+    const turnTime = work().locator('.turn-usage__time').last()
+    await expect(turnTime).toHaveText('17秒')
+    await expect(time()).toHaveText('47秒')
+    await page.clock.setFixedTime(now + 10_000)
+    await expect(turnTime).toHaveText('27秒')
+    await expect(time()).toHaveText('57秒')
+    finishLive()
+    await expect(work().getByRole('button', { name: '发送', exact: true })).toBeVisible()
+    await page.clock.setFixedTime(now + 3600_000)
+    await page.reload()
+    await expect(turnTime).toHaveText('27秒')
+    await expect(time()).toHaveText('57秒')
+  })
+
   test('新一轮仅增加本轮执行时间，终态后时钟前进不再增加', async () => {
     await selectTask(live)
     await expect.poll(() => Boolean(activeStream)).toBe(true)
@@ -467,7 +505,7 @@ test.describe.serial('会话累计执行用时', () => {
     await expect(time()).toHaveCount(0)
     await meter().locator('button').click()
     await expect(popover()).toContainText('已加载 1 轮')
-    await expect(popover().locator('.usage-popover__head .usage-popover__meta')).toHaveAttribute('title', /部分历史记录缺少起止时间/)
+    await expect(popover().locator('.usage-popover__head .usage-popover__meta')).toHaveAttribute('data-tooltip', /部分历史记录缺少起止时间/)
     await page.keyboard.press('Escape')
     await selectTask(partial)
     await expect(time()).toHaveText('≥30秒')
@@ -488,16 +526,17 @@ test.describe.serial('会话累计执行用时', () => {
     await expect(fields).toHaveText(['7秒'])
     expect(await fields.evaluate(node => getComputedStyle(node, '::before').content)).toMatch(/^(none|normal)$/)
     await trigger.click()
-    await expect(dialog.getByText('总 Token 未报告', { exact: true })).toBeVisible()
+    await expect(dialog.getByText('总词元未报告', { exact: true })).toBeVisible()
     await expect(dialog.getByText('首次 Token 等待', { exact: true })).toHaveCount(0)
     await expect(dialog.getByText('平均 Token 速度', { exact: true })).toHaveCount(0)
     await page.keyboard.press('Escape')
 
     await selectTask(cacheOnly)
     await expect(fields).toHaveText(['问答用量'])
+    await expect(trigger.locator('.turn-usage__meter')).toHaveCount(0)
     await trigger.click()
     await hoverUsageDetail(detailRow('缓存命中', dialog), dialog)
-    await expect(detailTip('缓存命中').locator('.usage-detail-tip__amount')).toHaveText('1,200 tokens')
+    await expect(detailTip('缓存命中').locator('.usage-detail-tip__amount')).toHaveText('1,200 词元')
     await page.keyboard.press('Escape')
     await page.keyboard.press('Escape')
 
@@ -520,9 +559,9 @@ test.describe.serial('会话累计执行用时', () => {
       await input.hover()
       const tip = detailTip('累计输入 Prompt')
       await expect(tip).toBeVisible()
-      await expect(tip.locator('.usage-detail-tip__amount')).toHaveText('21,000 tokens')
+      await expect(tip.locator('.usage-detail-tip__amount')).toHaveText('21,000 词元')
       await expect(tip).toContainText(/占总用量\s*95\.5%/)
-      await expect(tip).toContainText('计算基数：22,000 tokens')
+      await expect(tip).toContainText('计算基数：22,000 词元')
       await expectSideDetail(tip, popover(), 'left')
       await readHoveredDetail(tip)
       const path = info.outputPath(`usage-percentage-${appearance}.png`)
@@ -568,7 +607,7 @@ test.describe.serial('会话累计执行用时', () => {
       if (sideFits) await expectSideDetail(tip, turn)
       else await expect(tip).toHaveAttribute('data-placement', /^(above|below)$/)
       await expectDetailInViewport(tip, turn)
-      await expect(tip).toContainText('7,000 tokens')
+      await expect(tip).toContainText('7,000 词元')
       await page.keyboard.press('Escape'); await page.keyboard.press('Escape')
       await expect(page.getByRole('dialog', { name: '本次问答用量', exact: true, includeHidden: true })).toHaveCount(0)
       await app.evaluate(({ BrowserWindow }, size) => {
@@ -596,6 +635,30 @@ test.describe.serial('会话累计执行用时', () => {
     }
   })
 
+  test('子代理详情的用量卡片只统计当前代理，关闭明细不退出详情', async ({}, info) => {
+    await selectTask(withSubagent)
+    await expect(meter().locator('.usage-meter__tokens')).toHaveText('100k')
+    await work().getByRole('button', { name: '更多工作区', exact: true }).click()
+    await page.getByRole('menuitem', { name: /^子代理 / }).click()
+    const panel = work().getByRole('region', { name: '协作代理', exact: true })
+    await panel.locator('.work-subagents__row').click()
+    const trigger = panel.getByRole('button', { name: '子代理用量', exact: true })
+    await expect(trigger.locator('.usage-meter__tokens')).toHaveText('20k')
+    await trigger.click()
+    const usage = page.getByRole('dialog', { name: '子代理用量', exact: true })
+    await expect(usage.locator('.usage-popover__cache-rate-value')).toHaveText('66.7%')
+    await expect(usage.locator('.usage-detail__tokens')).toHaveText(['18k', '12k', '6k', '2k'])
+    await page.screenshot({ path: info.outputPath('subagent-usage.png'), animations: 'disabled' })
+    await usage.locator('.usage-detail__row').first().focus()
+    await page.keyboard.press('Escape')
+    await expect(usage).toHaveCount(0)
+    await expect(panel.getByRole('button', { name: '代理信息', exact: true })).toBeVisible()
+    await setUsageVisibility(false)
+    await expect(meter()).toHaveCount(0)
+    await setUsageVisibility(true)
+    await expect(trigger).toBeVisible()
+  })
+
   test('子代理独立配色并展示悬停口径与单轮明细，长模型名宽窗不截断且窄窗不溢出', async ({}, info) => {
     if (!app) throw new Error('Missing Electron fixture')
     const original = await app.evaluate(({ BrowserWindow }) => {
@@ -607,6 +670,19 @@ test.describe.serial('会话累计执行用时', () => {
       const footer = work().locator('.work-message__reply-actions').last()
       const turnTrigger = footer.locator('.turn-usage__trigger')
       const turnDialog = page.getByRole('dialog', { name: '本次问答用量', exact: true })
+      const composition = turnTrigger.locator('.turn-usage__meter')
+      await expect(composition).toBeVisible()
+      await expect(turnTrigger).not.toContainText('%')
+      const widths = await composition.evaluate(bar => {
+        const width = bar.getBoundingClientRect().width
+        return ['.turn-usage__input', '.turn-usage__hit'].map(selector => bar.querySelector(selector)!.getBoundingClientRect().width / width)
+      })
+      // 主代理与子代理输入 78k + 18k，命中 60k + 12k，总量 100k。
+      expect(widths[0]).toBeCloseTo(0.96, 2)
+      expect(widths[1]).toBeCloseTo(0.72, 2)
+      await composition.hover()
+      await expect(page.getByRole('tooltip')).toContainText('缓存命中 72k · 未命中 24k · 输出 4k 词元')
+      await page.mouse.move(0, 0)
       const speed = turnTrigger.locator('.turn-usage__speed')
       await expect(turnTrigger.locator('.turn-usage__tokens + .turn-usage__time')).toBeVisible()
       await expect(speed).toHaveCount(0)
@@ -680,24 +756,24 @@ test.describe.serial('会话累计执行用时', () => {
         await hoverUsageDetail(subagentRow, dialog)
         const tip = detailTip('子代理')
         await expect(tip).toBeVisible()
-        await expect(tip.locator('.usage-detail-tip__amount')).toHaveText('20,000 tokens')
+        await expect(tip.locator('.usage-detail-tip__amount')).toHaveText('20,000 词元')
         await expect(tip).toContainText(/占总用量\s*20%/)
-        await expect(tip).toContainText('计算基数：100,000 tokens')
+        await expect(tip).toContainText('计算基数：100,000 词元')
         await expect(tip).toContainText('输入 Input')
-        await expect(tip).toContainText('18,000 tokens')
+        await expect(tip).toContainText('18,000 词元')
         await expect(tip).toContainText('缓存命中')
-        await expect(tip).toContainText('12,000 tokens')
+        await expect(tip).toContainText('12,000 词元')
         await expect(tip).toContainText('输出 Output')
-        await expect(tip).toContainText('2,000 tokens')
+        await expect(tip).toContainText('2,000 词元')
         await expect(tip).toContainText('子代理总消耗（含子代理输入、缓存与输出），主代理输入与输出不含此项。')
         await expectSideDetail(tip, dialog)
 
         await subCacheRow.hover()
         const cacheTip = detailTip('子代理 · 缓存命中')
         await expect(cacheTip).toBeVisible()
-        await expect(cacheTip.locator('.usage-detail-tip__amount')).toHaveText('12,000 tokens')
+        await expect(cacheTip.locator('.usage-detail-tip__amount')).toHaveText('12,000 词元')
         await expect(cacheTip).toContainText(/占子代理输入\s*66\.7%/)
-        await expect(cacheTip).toContainText('计算基数：18,000 tokens')
+        await expect(cacheTip).toContainText('计算基数：18,000 词元')
         await expectSideDetail(cacheTip, dialog)
 
         const path = info.outputPath(`subagent-usage-detail-${tag}.png`)

@@ -1,4 +1,5 @@
 import { createContext, useContext, useId, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type JSX, type ReactNode } from 'react'
+import { useT } from '@renderer/core/i18n'
 
 import type { ImageAssetLocator, ImageSourceAttachment } from '@shared/final-result'
 
@@ -25,6 +26,7 @@ function publish(): void {
 export function ImageConversationProvider({ value, active = true, children }: {
   value: ImageConversation; active?: boolean; children: ReactNode
 }): JSX.Element {
+  const t = useT()
   const id = useId()
   const lifetime = useRef({ scope: value.scope, active })
   if (lifetime.current.scope !== value.scope || lifetime.current.active !== active) lifetime.current = { scope: value.scope, active }
@@ -33,7 +35,7 @@ export function ImageConversationProvider({ value, active = true, children }: {
   add.current = value.addImage
   const receiver = useMemo<ImageConversation>(() => ({ scope: value.scope, addImage: async (file, replacePath, source, sourceAttachment) => {
     const assertCurrent = (): void => {
-      if (!owner.active || owner !== lifetime.current) throw new Error('图片所属会话已变化，请返回原会话后重试。')
+      if (!owner.active || owner !== lifetime.current) throw new Error(t('conversation.s1.imageConversation.sessionChanged'))
     }
     assertCurrent()
     await add.current(file, replacePath, source, sourceAttachment)

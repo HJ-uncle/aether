@@ -7,14 +7,17 @@
  * the sender.  The check is deliberately kept in the main process so a
  * compromised renderer cannot opt out of it by changing the preload payload.
  */
+import { tMain } from './i18n'
 import { app, BrowserWindow, ipcMain, type IpcMainInvokeEvent, type WebContents } from 'electron'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import {
   isTrustedWorkbenchUrl,
   WORKBENCH_DEV_INSTANCE_ARG,
-  WORKBENCH_ENTRY_ARG_PREFIX
+  WORKBENCH_ENTRY_ARG_PREFIX,
+  WORKBENCH_LOCALE_ARG_PREFIX
 } from '../shared/workbench-url'
+import type { SupportedLocale } from '../shared/i18n'
 
 export function workbenchEntryUrl(): string {
   return !app.isPackaged && process.env.ELECTRON_RENDERER_URL
@@ -23,10 +26,13 @@ export function workbenchEntryUrl(): string {
 }
 
 /** Arguments forwarded to the sandboxed workbench preload (no Node modules in preload). */
-export function workbenchPreloadArguments(): string[] {
+export function workbenchPreloadArguments(initialLocale?: SupportedLocale): string[] {
   const args = [`${WORKBENCH_ENTRY_ARG_PREFIX}${workbenchEntryUrl()}`]
   if (process.env.AETHER_DESKTOP_INSTANCE_ID === 'dev' || Boolean(process.env.ELECTRON_RENDERER_URL)) {
     args.push(WORKBENCH_DEV_INSTANCE_ARG)
+  }
+  if (initialLocale) {
+    args.push(`${WORKBENCH_LOCALE_ARG_PREFIX}${initialLocale}`)
   }
   return args
 }
@@ -42,7 +48,7 @@ export function isTrustedMainFrameBinding(
 
 export function assertTrustedRenderer(
   event: Pick<IpcMainInvokeEvent, 'sender' | 'senderFrame'>,
-  operation = 'IPC 操作'
+  operation = tMain('ipcSec.defaultOp')
 ): BrowserWindow {
   let owner: BrowserWindow | null = null
   try {
@@ -56,7 +62,7 @@ export function assertTrustedRenderer(
   const valid = owner !== null && !owner.isDestroyed() &&
     isTrustedMainFrameBinding(sender, event.senderFrame, owner.webContents) &&
     isTrustedWorkbenchUrl(event.senderFrame?.url ?? '', workbenchEntryUrl())
-  if (!valid) throw new Error(`${operation}只能由 Aether 工作台主窗口发起`)
+  if (!valid) throw new Error(tMain('ipcSec.mainOnly', { operation }))
   return owner!
 }
 

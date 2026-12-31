@@ -443,7 +443,7 @@ export async function workspaceRoutes(fastify: FastifyInstance) {
   })
 
   // GET /workspace/file/thumbnail - 返回有界 WebP 缩略图，避免普通浏览拉取整张原图
-  fastify.get<{ Querystring: { sessionId?: string; path?: string; expectedRoot?: string; bindingEpoch?: string } }>('/workspace/file/thumbnail', async (request, reply) => {
+  fastify.get<{ Querystring: { sessionId?: string; path?: string; expectedRoot?: string; bindingEpoch?: string; preview?: string } }>('/workspace/file/thumbnail', async (request, reply) => {
     const tenantId = getTenantId(request)
     const sessionId = request.query.sessionId || 'default'
     const reqPath = request.query.path
@@ -472,7 +472,7 @@ export async function workspaceRoutes(fastify: FastifyInstance) {
           throw new Error('File changed or unavailable')
         }
         return await fsp.readFile(safePath)
-      })
+      }, request.query.preview === 'inline' ? 1280 : undefined)
       binding.assertCurrent()
       return reply
         .code(200)
@@ -786,9 +786,9 @@ export async function workspaceRoutes(fastify: FastifyInstance) {
   })
 
   // ── NEW: POST /workspace/file/trash — 移至系统回收站 ──────────────────────
-  fastify.post<{ Body: { sessionId: string; path: string } }>('/workspace/file/trash', async (request, reply) => {
+  fastify.post<{ Body: { sessionId: string; path: string; permanent?: boolean } }>('/workspace/file/trash', async (request, reply) => {
     const tenantId = getTenantId(request)
-    const { sessionId, path: filePath } = request.body
+    const { sessionId, path: filePath, permanent = false } = request.body
     if (!sessionId || !filePath) return reply.code(200).send(fail(40001, 'sessionId and path are required'))
     try {
       const { context, binding } = captureWorkspace(tenantId, sessionId, request)
@@ -807,6 +807,9 @@ export async function workspaceRoutes(fastify: FastifyInstance) {
             movedToTrash = false
           }
           if (movedToTrash) return reply.code(200).send(success({ success: true }))
+          if (!permanent) {
+            return reply.code(200).send(fail(40901, '无法移至回收站，请确认是否永久删除', { errorCode: 'TRASH_UNAVAILABLE', path: filePath }))
+          }
           lease.assertCurrent()
           fs.rmSync(safePath, { recursive: true, force: true })
           lease.assertCurrent()

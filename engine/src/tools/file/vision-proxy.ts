@@ -19,7 +19,7 @@ import { IMAGE_MIME_TYPES } from './constants.js'
  *
  * 配置：
  *   环境变量 `VISION_PROXY_MODEL`（如 `qwen-vl-max`）启用。
- *   未配置时视觉代理不可用，调用方应回退到 OCR。
+ *   未配置时视觉代理不可用，调用方会直接报错提示（无自动 OCR 回退）。
  */
 
 /** 视觉代理的默认提示词：面向「界面截图 → 结构化描述」场景 */
@@ -43,7 +43,7 @@ const VISION_PROXY_PROMPT = [
  *
  * 优先级：ctx.utilityModel（客户端设置「轻任务模型」，请求级下发）
  *       > env.VISION_PROXY_MODEL（运维侧全局配置）。
- * 两者皆空时视觉代理不启用，调用方回退 OCR。
+ * 两者皆空时视觉代理不启用，调用方直接报错提示。
  */
 export function resolveVisionProxyConfig(ctx?: AgentContext): { model: string; provider?: string } | null {
   const raw = ctx?.utilityModel?.trim() || process.env.VISION_PROXY_MODEL?.trim()
@@ -142,7 +142,7 @@ export async function describeImageWithVisionProxy(
     ctx.logger.error(`[vision-proxy] 调用失败: ${message}`)
     return {
       success: false,
-      output: `视觉代理调用失败：${message}\n请改用 mode: "ocr" 提取图片文字。`,
+      output: `视觉代理调用失败：${message}`,
     }
   }
 }

@@ -2,6 +2,7 @@ import { app, Menu, Notification, powerMonitor, Tray, type BrowserWindow } from 
 import { IPC, type DesktopNotificationClickPayload } from '../shared/ipc'
 import { confirmCloseWithRunningTasks, setBackgroundCronActiveCount } from './desktop-ux'
 import { engineHost } from './engine/host'
+import { onLocaleChanged, tMain } from './i18n'
 
 export interface CronRuntimeStatusSnapshot {
   schedulerRunning: boolean
@@ -88,15 +89,19 @@ function updateTrayMenu(window: BrowserWindow, icon: string, state: BackgroundTr
   const cron = state.cron
   const tooltipParts: string[] = []
   if (cron && state.mode === 'embedded' && cron.schedulerRunning) {
-    if (cron.activeRunCount > 0) tooltipParts.push(`${cron.activeRunCount} 个自动化运行中`)
-    else if (cron.enabledJobCount > 0) tooltipParts.push(`${cron.enabledJobCount} 个自动化计划`)
-    if (cron.waitingRunCount > 0) tooltipParts.push(`${cron.waitingRunCount} 个待确认`)
+    if (cron.activeRunCount > 0) tooltipParts.push(tMain('tray.activeAutomations', { count: cron.activeRunCount }))
+    else if (cron.enabledJobCount > 0) tooltipParts.push(tMain('tray.enabledAutomations', { count: cron.enabledJobCount }))
+    if (cron.waitingRunCount > 0) tooltipParts.push(tMain('tray.waitingRuns', { count: cron.waitingRunCount }))
   }
-  if (state.pluginTaskCount > 0) tooltipParts.push(`${state.pluginTaskCount} 个后台插件任务`)
-  tray.setToolTip(tooltipParts.length ? `Aether · ${tooltipParts.join('，')}` : 'Aether 后台运行中')
+  if (state.pluginTaskCount > 0) tooltipParts.push(tMain('tray.pluginTasks', { count: state.pluginTaskCount }))
+  tray.setToolTip(
+    tooltipParts.length
+      ? tMain('tray.tooltipWithSummary', { summary: tooltipParts.join(tMain('tray.listSeparator')) })
+      : tMain('tray.tooltipRunning')
+  )
 
   const cronSummary = cron && state.mode === 'embedded' && cron.schedulerRunning
-    ? `自动化：${cron.enabledJobCount} 个已启用${cron.activeRunCount > 0 ? ` · ${cron.activeRunCount} 个运行中` : ''}${cron.waitingRunCount > 0 ? ` · ${cron.waitingRunCount} 个待确认` : ''}`
+    ? `${tMain('tray.cronSummaryBase', { count: cron.enabledJobCount })}${cron.activeRunCount > 0 ? tMain('tray.cronSummaryActive', { count: cron.activeRunCount }) : ''}${cron.waitingRunCount > 0 ? tMain('tray.cronSummaryWaiting', { count: cron.waitingRunCount }) : ''}`
     : null
   const openAutomationsInbox = (): void => {
     show(window)
@@ -104,15 +109,15 @@ function updateTrayMenu(window: BrowserWindow, icon: string, state: BackgroundTr
     try { window.webContents.send(IPC.event.desktopNotificationClicked, payload) } catch { /* ignore */ }
   }
   tray.setContextMenu(Menu.buildFromTemplate([
-    { label: '打开 Aether', click: () => show(window) },
+    { label: tMain('tray.openAether'), click: () => show(window) },
     ...(cronSummary ? [{ type: 'separator' as const }, { label: cronSummary, enabled: false }] : []),
     ...(cron && state.mode === 'embedded' && cron.schedulerRunning
-      ? [{ label: cron.unreadNotificationCount > 0 ? `查看自动化通知（未读 ${cron.unreadNotificationCount}）` : '查看自动化通知', click: openAutomationsInbox }]
+      ? [{ label: cron.unreadNotificationCount > 0 ? tMain('tray.viewAutomationsUnread', { count: cron.unreadNotificationCount }) : tMain('tray.viewAutomations'), click: openAutomationsInbox }]
       : []),
-    ...(state.pluginTaskCount > 0 ? [{ type: 'separator' as const }, { label: `${state.pluginTaskCount} 个后台插件任务`, enabled: false }] : []),
+    ...(state.pluginTaskCount > 0 ? [{ type: 'separator' as const }, { label: tMain('tray.pluginTasks', { count: state.pluginTaskCount }), enabled: false }] : []),
     { type: 'separator' },
-    { label: '刷新状态', click: () => { void queryBackgroundTrayState().then(next => { if (tray && !window.isDestroyed()) updateTrayMenu(window, icon, next) }) } },
-    { label: '退出 Aether', click: () => app.quit() }
+    { label: tMain('tray.refreshStatus'), click: () => { void queryBackgroundTrayState().then(next => { if (tray && !window.isDestroyed()) updateTrayMenu(window, icon, next) }) } },
+    { label: tMain('tray.quitAether'), click: () => app.quit() }
   ]))
 }
 
@@ -139,7 +144,12 @@ export function nudgeEmbeddedCronScheduler(): void {
 }
 
 let resumeHookBound = false
+let localeHookBound = false
 function bindResumeNudge(): void {
+  if (!localeHookBound) {
+    localeHookBound = true
+    onLocaleChanged(() => refreshBackgroundTrayStatus())
+  }
   if (resumeHookBound) return
   resumeHookBound = true
   try {
@@ -171,8 +181,8 @@ export function attachPluginBackground(window: BrowserWindow, icon: string): voi
           cronTrayHintShown = true
           try {
             new Notification({
-              title: 'Aether 已最小化到系统托盘',
-              body: '自动化计划将在后台继续运行。如需彻底退出，请在托盘菜单选择「退出 Aether」。',
+              title: tMain('tray.minimizedTitle'),
+              body: tMain('tray.minimizedBody'),
               silent: true
             }).show()
           } catch { /* ignore notification errors */ }

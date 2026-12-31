@@ -1,4 +1,5 @@
 /** On-demand host measurements; SQLite inspection runs in an isolated read-only child. */
+import { tMain } from '../i18n'
 import { execFile } from 'node:child_process'
 import { lstat, opendir, statfs } from 'node:fs/promises'
 import { freemem, homedir, totalmem } from 'node:os'
@@ -600,14 +601,14 @@ export class EngineDiagnosticsCollector {
 
   getResources(snapshot: EngineSnapshot, refreshRequested = false): Promise<EngineResourceSnapshot> {
     if (snapshot.mode !== 'embedded')
-      return Promise.resolve(unavailableResources(snapshot, this.now(), '远端引擎尚未提供资源遥测'))
+      return Promise.resolve(unavailableResources(snapshot, this.now(), tMain('engDiag.remoteNoTelemetry')))
     if (
       snapshot.phase !== 'ready' ||
       !Number.isSafeInteger(snapshot.pid) ||
       !snapshot.pid ||
       snapshot.pid <= 0
     ) {
-      return Promise.resolve(unavailableResources(snapshot, this.now(), '本地引擎进程未就绪'))
+      return Promise.resolve(unavailableResources(snapshot, this.now(), tMain('engDiag.localNotReady')))
     }
     const key = engineKey(snapshot)
     const pending = this.resourcePending.get(key)
@@ -667,8 +668,8 @@ export class EngineDiagnosticsCollector {
       const reason =
         processResult.reason instanceof Error &&
         processResult.reason.message === 'PROCESS_PLATFORM_UNSUPPORTED'
-          ? '当前系统尚不支持引擎进程资源采样'
-          : '无法读取引擎进程资源，请确认进程仍在运行且具备读取权限'
+          ? tMain('engDiag.noProcessSampling')
+          : tMain('engDiag.readProcessFailed')
       const unavailable = unavailableResources(snapshot, this.now(), reason)
       // Process ACLs can fail while the data directory and host counters remain
       // readable. Keep those independent measurements visible instead of
@@ -682,7 +683,7 @@ export class EngineDiagnosticsCollector {
             : processTreeResult.value === null
               ? unavailableProcessTree(
                   snapshot.pid,
-                  '无法读取引擎子进程资源',
+                  tMain('engDiag.readChildFailed'),
                   this.monotonic() - started
                 )
               : calculateProcessTreeMetrics(
@@ -696,8 +697,8 @@ export class EngineDiagnosticsCollector {
               snapshot.pid,
               processTreeResult.reason instanceof Error &&
                 processTreeResult.reason.message === 'PROCESS_PLATFORM_UNSUPPORTED'
-                ? '当前系统尚不支持引擎进程树采样'
-                : '无法读取引擎子进程资源，请确认进程仍在运行且具备读取权限',
+                ? tMain('engDiag.noTreeSampling')
+                : tMain('engDiag.readTreeFailed'),
               this.monotonic() - started
             )
       if (processTreeResult.status === 'fulfilled' && processTreeResult.value !== null) {
@@ -741,7 +742,7 @@ export class EngineDiagnosticsCollector {
           : processTreeResult.value === null
             ? unavailableProcessTree(
                 snapshot.pid!,
-                '无法读取引擎子进程资源',
+                tMain('engDiag.readChildFailed'),
                 this.monotonic() - started
               )
             : calculateProcessTreeMetrics(
@@ -755,8 +756,8 @@ export class EngineDiagnosticsCollector {
             snapshot.pid!,
             processTreeResult.reason instanceof Error &&
               processTreeResult.reason.message === 'PROCESS_PLATFORM_UNSUPPORTED'
-              ? '当前系统尚不支持引擎进程树采样'
-              : '无法读取引擎子进程资源，请确认进程仍在运行且具备读取权限',
+              ? tMain('engDiag.noTreeSampling')
+              : tMain('engDiag.readTreeFailed'),
             this.monotonic() - started
           )
     if (processTreeResult.status === 'fulfilled' && processTreeResult.value !== null) {
@@ -792,7 +793,7 @@ export class EngineDiagnosticsCollector {
   /** Explicit refresh bypasses cached samples; concurrent requests share one scan. */
   getStorage(snapshot: EngineSnapshot, refreshRequested = false): Promise<EngineStorageSnapshot> {
     if (snapshot.mode !== 'embedded')
-      return Promise.resolve(unavailableStorage('远端引擎尚未提供存储遥测'))
+      return Promise.resolve(unavailableStorage(tMain('engDiag.remoteNoStorage')))
     const key = engineKey(snapshot)
     const pending = this.storagePending.get(key)
     if (pending) return pending
@@ -819,7 +820,7 @@ export class EngineDiagnosticsCollector {
       root = await checkedDataRoot(snapshot)
     } catch {
       return unavailableStorage(
-        '无法读取已确认的引擎数据目录',
+        tMain('engDiag.readDataDirFailed'),
         Math.max(0, this.monotonic() - started)
       )
     }
@@ -829,7 +830,7 @@ export class EngineDiagnosticsCollector {
       partial = false
     const partialReasons = new Set<string>()
     const sqlite = this.sqliteReader(snapshot).catch((): EngineSqliteStorageSnapshot => ({
-      state: 'unavailable', reason: 'SQLite 明细采集失败，文件统计仍可使用', sampledAt: null, durationMs: 0,
+      state: 'unavailable', reason: tMain('engDiag.sqliteCollectFailed'), sampledAt: null, durationMs: 0,
       partial: true, partialReasons: [], pageSize: null, pageCount: null, freelistPages: null,
       freeBytes: null, objects: [], maintenance: null
     }))
@@ -839,7 +840,7 @@ export class EngineDiagnosticsCollector {
     const walk = async (relative: string[]): Promise<void> => {
       if (overBudget() || relative.length > this.limits.depth) {
         partial = true
-        partialReasons.add(relative.length > this.limits.depth ? '目录层级达到上限' : entries >= this.limits.entries ? '文件条目达到采集上限' : '文件扫描达到时间预算')
+        partialReasons.add(relative.length > this.limits.depth ? tMain('engDiag.maxDepth') : entries >= this.limits.entries ? tMain('engDiag.maxEntries') : tMain('engDiag.timeBudget'))
         return
       }
       try {
@@ -847,7 +848,7 @@ export class EngineDiagnosticsCollector {
         for await (const entry of directory) {
           if (overBudget()) {
             partial = true
-            partialReasons.add(entries >= this.limits.entries ? '文件条目达到采集上限' : '文件扫描达到时间预算')
+            partialReasons.add(entries >= this.limits.entries ? tMain('engDiag.maxEntries') : tMain('engDiag.timeBudget'))
             break
           }
           entries += 1
@@ -860,7 +861,7 @@ export class EngineDiagnosticsCollector {
             info = await lstat(join(root, ...parts))
           } catch {
             partial = true
-            partialReasons.add('部分文件已变化或不可读')
+            partialReasons.add(tMain('engDiag.partialFilesUnreadable'))
             continue
           }
           if (info.isSymbolicLink()) continue
@@ -877,7 +878,7 @@ export class EngineDiagnosticsCollector {
         }
       } catch {
         partial = true
-        partialReasons.add('部分目录不可读')
+        partialReasons.add(tMain('engDiag.partialDirsUnreadable'))
       }
     }
     await walk([])

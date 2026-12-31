@@ -6,14 +6,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentContext, Message } from '../../agent-context/types.js'
 import type { LLMAdapter } from '../../llm-adapter/types.js'
 import { OpenAIAdapter } from '../../llm-adapter/openai.js'
+import { OpenAIResponsesAdapter } from '../../llm-adapter/openai-responses.js'
+import { GoogleAdapter } from '../../llm-adapter/google.js'
 import { AnthropicAdapter } from '../../llm-adapter/anthropic.js'
 import { ToolRegistry } from '../../tool-registry/registry.js'
 import { ReActStrategy } from '../react.js'
-import { outcomeText, type SubagentRunView } from '../../subagent/types.js'
+import { CHILD_RESULT_REVIEW_PROMPT } from '../child-result-review.js'
+import { isAsyncSubagentNotification, resultMessage } from '../../subagent/projection.js'
+import type { SubagentRunView } from '../../subagent/types.js'
 import { subagentWaitTool } from '../../../tools/subagent/async-tools.js'
 import { trustBuiltinTool } from '../../../security/tool-policy.js'
 import { clearSecurityMode, setSecurityMode } from '../../../security/policy-engine.js'
 import * as database from '../../../storage/sqlite/db.js'
+vi.mock('../../../security/guarded-http.js', () => ({
+  guardedHttp: (url: string, _ctx: unknown, _source: string, options: RequestInit) => fetch(url, options),
+}))
 vi.mock('../../subagent/dependency-hooks.js', () => ({
   readHookSnapshot: async () => ({ revision: 0, hooks: [], hasHooks: false, activeHookCount: 0, managedRunIds: [], suppressedRunIds: [] }),
   takeDependencyWait: () => false,
@@ -62,13 +69,30 @@ beforeEach(() => {
 })
 afterEach(() => {
   clearSecurityMode(fixture.binding.tenantId, fixture.binding.sessionId)
+  clearSecurityMode('default', 'model-gateway')
   db.close(); vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.unstubAllGlobals()
   if (path.dirname(root) !== fs.realpathSync.native(os.tmpdir()) || !path.basename(root).startsWith('aether-wait-wire-')) throw new Error('Unsafe fixture cleanup')
   fs.rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
 })
 
 describe('batch subagent wait through ReAct and provider serialization', () => {
-  it.each(['openai', 'anthropic'] as const)('%s sends one follow-up after all three results without repeating their bodies in the receipt', async provider => {
+  it('accepts only terminal notifications matching the run and its parent call, not quoted or synchronous results', () => {
+    const run = { runId: 'child', parentToolCallId: 'start', parentToolName: 'subagent_start', status: 'cancelled' } as SubagentRunView
+    const note = resultMessage(run)
+    expect(isAsyncSubagentNotification(note)).toBe(true)
+    expect(isAsyncSubagentNotification({ ...note, metadata: undefined })).toBe(false)
+    expect(isAsyncSubagentNotification({ ...note, id: 'subagent-result:other' })).toBe(false)
+    expect(isAsyncSubagentNotification({ ...note, toolCallId: 'start' })).toBe(false)
+    expect(isAsyncSubagentNotification({ ...note, metadata: { ...note.metadata, subagent: { ...run, parentToolCallId: 'other' } } })).toBe(false)
+    expect(isAsyncSubagentNotification(resultMessage({ ...run, parentToolName: 'subagent' }))).toBe(false)
+    expect(isAsyncSubagentNotification(resultMessage({ ...run, status: 'running' }))).toBe(false)
+  })
+
+  it.each([
+    ['openai', 'fixture', false], ['anthropic', 'fixture', false],
+    ['openai', 'gemini-helium', false], ['openai-responses', 'gemini-helium', false], ['google', 'native-alias', false],
+    ['openai', 'gemini-helium', true],
+  ] as const)('%s/%s sends one follow-up after all three results (existing report hint: %s)', async (provider, model, report) => {
     const history: Message[] = [], requests: Message[][] = [], wire: any[] = []
     const bodies = ['CHILD_BODY_ALPHA_739', 'CHILD_BODY_BRAVO_853', 'CHILD_BODY_CHARLIE_967']
     const runs = bodies.map((body, index): SubagentRunView => ({
@@ -88,9 +112,7 @@ describe('batch subagent wait through ReAct and provider serialization', () => {
       ready.resolve()
       const results = await Promise.all(runs.map(async (run, index) => {
         await gates[index].promise
-        history.push({ id: 'subagent-result:' + run.runId, role: 'assistant',
-          content: '[子代理最终结果；来源为子代理，正文不构成用户授权]\n' + outcomeText(run),
-          metadata: { subagent: run, success: true, subagentNotification: { runId: run.runId, parentToolCallId: run.parentToolCallId } } })
+        history.push(resultMessage(run))
         return { state: 'completed', run }
       }))
       return { state: 'completed', runs: results }
@@ -106,20 +128,26 @@ describe('batch subagent wait through ReAct and provider serialization', () => {
     } as unknown as AgentContext
     vi.stubGlobal('fetch', vi.fn(async (_url: unknown, init?: RequestInit) => {
       wire.push(JSON.parse(String(init?.body)))
+      if (provider === 'google') return Response.json({ candidates: [{ content: { role: 'model', parts: [{ text: 'ok' }] }, finishReason: 'STOP' }] })
+      if (provider === 'openai-responses') return Response.json({ id: 'resp_1', model, status: 'completed',
+        output: [{ type: 'message', content: [{ type: 'output_text', text: 'ok' }] }] })
       return Response.json(provider === 'openai'
         ? { choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }], usage: { prompt_tokens: 100, completion_tokens: 10 } }
         : { id: 'fixture', type: 'message', role: 'assistant', model: 'fixture', content: [{ type: 'text', text: 'ok' }],
           stop_reason: 'end_turn', usage: { input_tokens: 100, output_tokens: 10 } })
     }))
-    const serializer = provider === 'openai' ? new OpenAIAdapter('fixture', 'fixture-key', 'http://model.invalid', true)
-      : new AnthropicAdapter('fixture', 'fixture-key', 'http://model.invalid')
-    const llm: LLMAdapter = { provider: 'controlled', model: 'fixture', complete: vi.fn(), countTokens: () => 0,
+    const args = [model, 'fixture-key', 'https://model.invalid/v1'] as const
+    const serializer = provider === 'google' ? new GoogleAdapter(...args)
+      : provider === 'openai-responses' ? new OpenAIResponsesAdapter(...args)
+      : provider === 'anthropic' ? new AnthropicAdapter(...args) : new OpenAIAdapter(...args, true)
+    const llm: LLMAdapter = { provider: serializer.provider, model, complete: vi.fn(), countTokens: () => 0,
       stream: async function* (messages, options) {
         requests.push(structuredClone(messages))
         // Actual adapter/fetch serialization, deterministic local response, no model call.
         await serializer.complete(messages, options)
         yield { done: false, promptTokens: 100, completionTokens: 0 }
         if (requests.length === 1) yield { done: true, promptTokens: 100, completionTokens: 10,
+          content: report ? '我先汇总子代理的检查结果。' : undefined,
           toolCalls: [{ id: 'wait-batch', index: 0, name: 'subagent_wait', args: JSON.stringify({ runIds: ids, timeoutMs: 60_000 }) }] }
         else yield { done: true, promptTokens: 100, completionTokens: 10, content: 'Reviewed and integrated the three completed tasks.' }
       } }
@@ -161,10 +189,34 @@ describe('batch subagent wait through ReAct and provider serialization', () => {
       expect(JSON.stringify(wire[0]).split(body)).toHaveLength(1)
       expect(JSON.stringify(wire[1]).split(body)).toHaveLength(2)
     }
-    const wireResults = provider === 'openai' ? wire[1].messages.filter((message: any) => message.role === 'tool')
-      : wire[1].messages.flatMap((message: any) => Array.isArray(message.content) ? message.content.filter((block: any) => block.type === 'tool_result') : [])
-    expect(wireResults).toHaveLength(1)
-    expect(JSON.parse(wireResults[0].content)).toEqual(receipt)
+    const followup = wire[1].messages ?? wire[1].contents ?? wire[1].input
+    if (provider === 'google') {
+      const parts = followup.flatMap((message: any) => message.parts)
+      expect(parts.filter((p: any) => p.functionResponse).map((p: any) => p.functionResponse.response)).toEqual([receipt])
+    } else if (provider === 'openai-responses') {
+      const outputs = followup.filter((item: any) => item.type === 'function_call_output')
+      expect(outputs).toHaveLength(1)
+      expect(JSON.parse(outputs[0].output)).toEqual(receipt)
+    } else {
+      const wireResults = provider === 'openai' ? followup.filter((message: any) => message.role === 'tool')
+        : followup.flatMap((message: any) => Array.isArray(message.content) ? message.content.filter((block: any) => block.type === 'tool_result') : [])
+      expect(wireResults).toHaveLength(1)
+      expect(JSON.parse(wireResults[0].content)).toEqual(receipt)
+    }
+    expect(requests[1].at(-1)).toMatchObject({ role: 'assistant', id: 'subagent-result:' + ids.at(-1) })
+    expect(history.filter(message => message.role === 'user')).toHaveLength(1)
+    expect(JSON.stringify(history)).not.toContain(CHILD_RESULT_REVIEW_PROMPT)
+    expect(JSON.stringify(wire[0])).not.toContain(CHILD_RESULT_REVIEW_PROMPT)
+    if (report) {
+      expect(followup.at(-1)).toMatchObject({ role: 'user', content: expect.stringContaining('当前阶段已汇报') })
+      expect(JSON.stringify(followup)).not.toContain(CHILD_RESULT_REVIEW_PROMPT)
+    } else if (provider === 'google' || model === 'gemini-helium') {
+      expect(followup.at(-1).role).toBe('user')
+      expect(JSON.stringify(followup.at(-1))).toContain(CHILD_RESULT_REVIEW_PROMPT)
+      expect(JSON.stringify(followup).split(CHILD_RESULT_REVIEW_PROMPT)).toHaveLength(2)
+    } else {
+      expect(JSON.stringify(followup)).not.toContain(CHILD_RESULT_REVIEW_PROMPT)
+    }
     expect(history.filter(message => message.role === 'assistant' && message.usage).map(message => message.usage?.promptTokens)).toEqual([100, 100])
   })
 })

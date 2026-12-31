@@ -13,6 +13,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type JSX } from 'react'
 import { Dialog } from '../../ui/Dialog'
 import { Icon, type IconName } from '../../ui/icons'
+import { useT } from '@renderer/core/i18n'
 import './git-pick-dialog.css'
 
 export interface GitPickItem {
@@ -46,12 +47,15 @@ export function GitPickDialog({
   title,
   description,
   items,
-  searchPlaceholder = '搜索…',
-  searchLabel = '搜索选项',
+  searchPlaceholder,
+  searchLabel,
   footerHint,
   onPick,
   onClose
 }: GitPickDialogProps): JSX.Element {
+  const t = useT()
+  const resolvedSearchPlaceholder = searchPlaceholder ?? t('git.pick.searchPlaceholder')
+  const resolvedSearchLabel = searchLabel ?? t('git.pick.searchLabel')
   const [keyword, setKeyword] = useState('')
   const [activeId, setActiveId] = useState<string | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -115,7 +119,7 @@ export function GitPickDialog({
             ref={inputRef}
             className="git-pickdlg__input ui-input-field"
             role="combobox"
-            aria-label={searchLabel}
+            aria-label={resolvedSearchLabel}
             aria-autocomplete="list"
             aria-expanded={open}
             aria-controls={`${id}-list`}
@@ -124,19 +128,19 @@ export function GitPickDialog({
             autoComplete="off"
             spellCheck={false}
             value={keyword}
-            placeholder={searchPlaceholder}
+            placeholder={resolvedSearchPlaceholder}
             onChange={(event) => { setKeyword(event.target.value); setActiveId(null) }}
             onKeyDown={onKeyDown}
           />
-          {keyword ? <button type="button" className="git-pickdlg__clear" aria-label="清空搜索"
+          {keyword ? <button type="button" className="git-pickdlg__clear" aria-label={t('git.pick.clearSearch')}
             onClick={() => { setKeyword(''); setActiveId(null); inputRef.current?.focus() }}>
             <Icon name="close" size={14} />
           </button> : null}
         </div>
 
-        <div ref={listRef} id={`${id}-list`} role="listbox" aria-label={`${title}选项`} className="git-pickdlg__list">
+        <div ref={listRef} id={`${id}-list`} role="listbox" aria-label={t('git.pick.optionsAria', { title })} className="git-pickdlg__list">
           {filtered.length === 0 ? (
-            <div className="git-pickdlg__empty" role="status">{keyword ? '无匹配项' : '暂无可选项'}</div>
+            <div className="git-pickdlg__empty" role="status">{keyword ? t('git.pick.noMatches') : t('git.pick.empty')}</div>
           ) : (
             filtered.map((item, index) => (
               <div

@@ -16,6 +16,7 @@ import { Dialog } from './Dialog'
 import { toast } from '@renderer/core/toast'
 import { useMotionPresence, useMotionValue } from './MotionPresence'
 import { getTopOverlayId } from './overlay'
+import { useT } from '@renderer/core/i18n'
 
 export interface ConfirmOptions {
   title: string
@@ -83,6 +84,7 @@ function settle(ok: boolean, id: number): void {
 
 /** 挂在应用根部：有 pending 请求时渲染弹窗 */
 export function ConfirmDialogHost(): JSX.Element | null {
+  const t = useT()
   const currentRequest = useSyncExternalStore(subscribe, getSnapshot)
   const motion = useMotionPresence(Boolean(currentRequest))
   const req = useMotionValue(currentRequest)
@@ -100,7 +102,7 @@ export function ConfirmDialogHost(): JSX.Element | null {
       footer={
         <>
           <button type="button" className="btn" disabled={req.busy} onClick={() => settle(false, req.id)}>
-            取消
+            {t('action.cancel')}
           </button>
           {req.tertiary ? (
             <button
@@ -114,12 +116,12 @@ export function ConfirmDialogHost(): JSX.Element | null {
                 void Promise.resolve().then(() => req.tertiary?.run() ?? false)
                   .then((ok) => settle(ok, req.id))
                   .catch((error: unknown) => {
-                    toast.error(error instanceof Error ? error.message : '操作失败，已保留当前内容')
+                    toast.error(error instanceof Error ? error.message : t('ui.confirmFailedKept'))
                     settle(false, req.id)
                   })
               }}
             >
-              {req.busy ? '处理中…' : req.tertiary.text}
+              {req.busy ? t('status.processing') : req.tertiary.text}
             </button>
           ) : null}
           <button
@@ -128,7 +130,7 @@ export function ConfirmDialogHost(): JSX.Element | null {
             disabled={req.busy}
             onClick={() => settle(true, req.id)}
           >
-            {req.confirmText ?? '确定'}
+            {req.confirmText ?? t('action.confirm')}
           </button>
         </>
       }

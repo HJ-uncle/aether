@@ -1,6 +1,6 @@
 {
   "name": "aether-engine",
-  "version": "2.2.10",
+  "version": "1.3.0",
   "type": "module",
   "license": "MIT",
   "author": "HJ-uncle",
@@ -34,7 +34,8 @@
     "start": "node dist/main.js",
     "db:migrate": "tsx src/storage/sqlite/migrate.ts",
     "memory:migrate": "tsx src/storage/memory/migrate.ts",
-    "test": "vitest",
+    "test": "vitest run",
+    "test:watch": "vitest watch",
     "test:coverage": "vitest --coverage",
     "lint": "eslint src",
     "lint:gate": "node scripts/check-static-gate.mjs",
@@ -54,6 +55,11 @@
     "build:cdn:tsc": "npm run build:sdk:tsc && cd sdk-package && npm run cdn:pack",
     "build:cdn:release": "npm run build:sdk:release && cd sdk-package && npm run cdn:pack",
     "cli": "tsx src/cli.ts"
+  },
+  "overrides": {
+    "exceljs": {
+      "unzipper": "0.12.5"
+    }
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.20",

@@ -20,6 +20,7 @@ describe('malformed tool argument receipts', () => {
       },
     }], ctx)
     expect(result.results[0]).toMatchObject({ status: 'failed', success: false, error: 'Unexpected end of JSON input' })
+    expect(result.results[0].metadata).toMatchObject({ code: 'TOOL_ARGUMENTS_INVALID', notExecuted: true })
     const receipt = JSON.parse(result.results[0].output)
     expect(receipt).toMatchObject({ code: 'TOOL_ARGUMENTS_INVALID', toolName: 'execute_cmd', retryable: true, rawArgsCharacters: raw.length })
     expect(result.results[0].output).not.toContain(raw)

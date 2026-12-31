@@ -8,6 +8,14 @@ import { isRequestAuthenticationRequired } from '../api/http/middleware.js'
 const DEFAULT_MAX_CONCURRENCY = 3
 const QUEUED_CONCURRENCY_GRACE_MS = 120_000
 const PRUNE_INTERVAL_MS = 6 * 3_600_000
+export const MAX_RETAINED_CRON_FAILURES = 20
+
+/** Marks a pure read-stage error that caused no claim/dispatch side effects. */
+class CronReadStageError extends Error {
+  constructor(readonly cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause))
+  }
+}
 
 export function configuredCronMaxConcurrency(): number {
   const raw = Number(process.env.AETHER_CRON_MAX_CONCURRENCY)
@@ -17,12 +25,13 @@ export function configuredCronMaxConcurrency(): number {
 export class CronScheduler {
   private timer:ReturnType<typeof setInterval>|null=null
   private initialTimer:ReturnType<typeof setTimeout>|null=null
-  private jitterTimers=new Set<ReturnType<typeof setTimeout>>()
+  private jitterTimers=new Map<number, ReturnType<typeof setTimeout>>()
   private lastPruneAt=0
   private pruning=false
   private store: Pick<CronStore, 'listEnabled'> & Partial<Pick<CronStore, 'getById'>>
   private runs: Pick<CronRunStore, 'get' | 'claimDue' | 'finishUnadmitted'> & Partial<Pick<CronRunStore, 'claimManual' | 'pruneHistory'>>
-  private baseUrl:string
+  private configuredBaseUrl:string|undefined
+  private get baseUrl():string { return this.configuredBaseUrl ?? cronBaseUrl() }
   private maxConcurrency:number
   private running=false
   private generation=0
@@ -33,13 +42,15 @@ export class CronScheduler {
   private stopPromise: Promise<void> | null = null
   private stopping=false
   private failures:unknown[]=[]
+  private droppedFailures=0
+  private recoverableTicks=new WeakSet<Promise<void>>()
   constructor(baseUrl?:string, private readonly dependencies: {
     store?: Pick<CronStore, 'listEnabled'> & Partial<Pick<CronStore, 'getById'>>
     runs?: Pick<CronRunStore, 'get' | 'claimDue' | 'finishUnadmitted'> & Partial<Pick<CronRunStore, 'claimManual' | 'pruneHistory'>>
     reconcile?: typeof reconcileCronRuns; dispatch?: typeof dispatchCronRun; stopOwned?: typeof stopCronOwnedRun
     maxConcurrency?: number
   } = {}) {
-    this.baseUrl=baseUrl ?? cronBaseUrl(); this.store=dependencies.store ?? new CronStore(); this.runs=dependencies.runs ?? new CronRunStore()
+    this.configuredBaseUrl=baseUrl; this.store=dependencies.store ?? new CronStore(); this.runs=dependencies.runs ?? new CronRunStore()
     this.maxConcurrency=dependencies.maxConcurrency ?? configuredCronMaxConcurrency()
   }
   start() {
@@ -57,14 +68,20 @@ export class CronScheduler {
     stopCronDeadlineTimers()
     if(this.initialTimer){clearTimeout(this.initialTimer);this.initialTimer=null}
     if(this.timer){clearInterval(this.timer);this.timer=null}
-    for (const handle of this.jitterTimers) clearTimeout(handle)
+    for (const handle of this.jitterTimers.values()) clearTimeout(handle)
     this.jitterTimers.clear()
     if (!this.tick && this.activeJobs.size === 0 && this.failures.length===0) return Promise.resolve()
     const stopped = (async () => {
       const failures: unknown[] = [...this.failures]
+      if (this.droppedFailures > 0) {
+        failures.unshift(new Error(`Omitted ${this.droppedFailures} earlier Cron scheduler failure(s)`))
+      }
       // A claim may be in progress. Its post-await generation fence must run
       // before we capture readers; otherwise a late dispatch escapes shutdown.
-      try { await this.tick } catch (error) { failures.push(error) }
+      const pendingTick = this.tick
+      try { await pendingTick } catch (error) {
+        if (!pendingTick || !this.recoverableTicks.has(pendingTick)) failures.push(error)
+      }
       const active = [...this.activeJobs.entries()]
       const results = await Promise.allSettled(active.map(async ([id, job]) => {
         let stopError: unknown
@@ -123,15 +140,34 @@ export class CronScheduler {
     if(this.stopping)return this.stopPromise ?? Promise.resolve()
     if(this.tick)return this.tick
     const generation=this.generation
-    const pending=this.check(generation).catch(error=>{this.failures.push(error);throw error}).finally(()=>{if(this.tick===pending)this.tick=null})
+    const pending=this.check(generation).catch(error=>{
+      if (error instanceof CronReadStageError) {
+        this.recoverableTicks.add(pending)
+        throw error.cause
+      }
+      this.recordFailure(error)
+      throw error
+    }).finally(()=>{if(this.tick===pending)this.tick=null})
     this.tick=pending;return pending
+  }
+  private recordFailure(error: unknown): void {
+    if (this.failures.length >= MAX_RETAINED_CRON_FAILURES) {
+      this.failures.shift()
+      this.droppedFailures++
+    }
+    this.failures.push(error)
   }
   private async check(generation:number) {
     await (this.dependencies.reconcile ?? reconcileCronRuns)({baseUrl:this.baseUrl,interruptClaims:!this.initialized,excludeClaims:new Set(this.activeJobs.keys())})
     this.initialized=true
     // A missing SSE end frame must not retain one reader per completed turn forever.
     for(const [id,active] of this.activeJobs) {
-      const run=await this.runs.get(active.tenantId,id)
+      let run: CronAutomationRun | null
+      try {
+        run=await this.runs.get(active.tenantId,id)
+      } catch (error) {
+        throw new CronReadStageError(error)
+      }
       if(!run || !['claimed','running'].includes(run.status))active.controller.abort(new Error('Cron viewer detached after persisted state changed'))
     }
     if(generation!==this.generation || isRequestAuthenticationRequired())return
@@ -139,7 +175,13 @@ export class CronScheduler {
     const minuteEnd=Math.floor(now/60000)*60000 + 60_000
     const wasDeferred=this.deferredDue
     this.deferredDue=false
-    const enabledJobs=await this.store.listEnabled()
+    let enabledJobs: Awaited<ReturnType<CronStore['listEnabled']>>
+    try {
+      enabledJobs=await this.store.listEnabled()
+    } catch (error) {
+      this.deferredDue ||= wasDeferred
+      throw new CronReadStageError(error)
+    }
     // Sort earliest-due first for fair dispatch under concurrency caps.
     enabledJobs.sort((a,b)=>(a.nextRunAt??Number.MAX_SAFE_INTEGER)-(b.nextRunAt??Number.MAX_SAFE_INTEGER))
     const upcomingInMinute=new Set<number>()
@@ -175,15 +217,16 @@ export class CronScheduler {
     }
     if (this.running && generation === this.generation && upcomingInMinute.size > 0) {
       for (const targetTime of upcomingInMinute) {
+        if (this.jitterTimers.has(targetTime)) continue
         const delay = Math.max(50, targetTime - Date.now() + 20)
         const handle = setTimeout(() => {
-          this.jitterTimers.delete(handle)
+          this.jitterTimers.delete(targetTime)
           if (this.running && generation === this.generation) {
             void this.checkAndRun().catch(error => console.error('[CronScheduler] jitter tick error:', error))
           }
         }, delay)
         handle.unref?.()
-        this.jitterTimers.add(handle)
+        this.jitterTimers.set(targetTime, handle)
       }
     }
   }

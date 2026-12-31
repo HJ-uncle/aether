@@ -1,5 +1,6 @@
 import type { RootRun } from '@shared/root-run'
 import type { PendingInteraction } from './pending'
+import { t } from '../i18n'
 
 export interface WaitingStreamTransition {
   /** Stream ID currently parked on a durable `waiting` run, or null when active/cleared. */
@@ -83,7 +84,7 @@ export function resolvePendingCardActionState(input: {
     return { canRespond, blocked, blockedNotice: null }
   }
   if (!input.ready) {
-    return { canRespond, blocked, blockedNotice: '引擎连接中，就绪后可操作…' }
+    return { canRespond, blocked, blockedNotice: t('core.pending.connectingNotice') }
   }
-  return { canRespond, blocked, blockedNotice: '正在同步确认状态，请稍候…' }
+  return { canRespond, blocked, blockedNotice: t('core.pending.syncingNotice') }
 }

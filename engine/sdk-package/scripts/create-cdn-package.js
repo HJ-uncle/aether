@@ -152,17 +152,18 @@ if (fs.existsSync(versionsFile)) {
   }
 }
 
-let versionEntry = versionsJson.versions.find(v => v.version === version)
-if (!versionEntry) {
-  versionEntry = {
-    version,
-    releaseDate: new Date().toISOString().slice(0, 10),
-    changelog: '',
-    platforms: {},
-  }
-  versionsJson.versions.push(versionEntry)
-  versionsJson.versions.sort((a, b) => b.version.localeCompare(a.version, undefined, { numeric: true }))
-}
+const existingIndex = Array.isArray(versionsJson.versions)
+  ? versionsJson.versions.findIndex(v => v.version === version)
+  : -1
+if (!Array.isArray(versionsJson.versions)) versionsJson.versions = []
+const versionEntry = existingIndex >= 0
+  ? versionsJson.versions.splice(existingIndex, 1)[0]
+  : {
+      version,
+      releaseDate: new Date().toISOString().slice(0, 10),
+      changelog: '',
+      platforms: {},
+    }
 
 if (!versionEntry.platforms) versionEntry.platforms = {}
 versionEntry.releaseDate = new Date().toISOString().slice(0, 10)
@@ -175,7 +176,8 @@ versionEntry.platforms[platform] = {
   fileCount: totalFiles,
 }
 
-versionsJson.latest = versionsJson.versions[0].version
+versionsJson.versions.unshift(versionEntry)
+versionsJson.latest = version
 
 fs.writeFileSync(versionsFile, JSON.stringify(versionsJson, null, 2) + '\n', 'utf8')
 console.log('\n  versions.json 已更新：')

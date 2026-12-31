@@ -1,8 +1,8 @@
 .work-inline-activity { min-width: 0; margin-bottom: 6px; }
 .work-inline-activity + .md > :first-child { margin-top: 12px; }
 .work-inline-activity .work-process { margin-bottom: 0; }
-.work-inline-activity__chevron { transition: transform var(--motion-exit) var(--motion-ease); }
-.work-inline-activity .work-process[aria-expanded='true'] .work-inline-activity__chevron { transform: rotate(90deg); transition-duration: var(--motion-enter); }
+.work-inline-activity__chevron { transition: transform var(--motion-collapse-exit) var(--motion-collapse-ease-out); }
+.work-inline-activity .work-process[aria-expanded='true'] .work-inline-activity__chevron { transform: rotate(90deg); transition: transform var(--motion-collapse-enter) var(--motion-collapse-ease-in); }
 .work-inline-activity__body {
   min-width: 0;
   margin: 2px 0 6px 7px;
@@ -37,7 +37,9 @@
   .logline__name, .logline__summary, .logline__read-range,
   .logline__file-name, .logline__file-range, .logline__file-state
 ) { color: var(--fg); }
-.compact-tool-row--quiet .logline__status { flex: 0 0 auto; margin-left: auto; font-size: 11px; color: var(--fg-muted); white-space: nowrap; }
+.compact-tool-row--quiet .logline__progress { flex: 0 0 48px; margin-left: auto; }
+.compact-tool-row--quiet .logline__status { flex: 0 0 auto; margin-left: auto; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--fg-muted); white-space: nowrap; }
+.compact-tool-row--quiet .logline__progress + .logline__status { margin-left: 0; }
 .compact-tool-row--quiet > .logline:has(> .logline__read-range) > .logline__summary { flex: 0 1 auto; }
 .compact-tool-row--quiet .logline__read-range { flex: 0 0 auto; color: var(--fg-muted); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* A receipt occupies one stable row. Its full file list stays available in the
@@ -76,7 +78,8 @@
 .compact-tool-row--quiet .logline__icon--error,
 .compact-tool-row--quiet .logline__icon--interrupted { color: var(--fg-muted); }
 /* 折叠行只在操作时提示入口，展开后保留收起提示；占位固定，文字不会跳动。 */
-:root .compact-tool-row--quiet > .logline > .logline__chevron { flex: 0 0 12px; opacity: 0; margin-left: auto; translate: none; transition: opacity var(--motion-hover) var(--motion-ease), transform var(--motion-hover) var(--motion-ease); }
+:root .compact-tool-row--quiet > .logline > .logline__chevron { flex: 0 0 12px; opacity: 0; margin-left: auto; translate: none; transition: opacity var(--motion-hover) var(--motion-ease), transform var(--motion-collapse-exit) var(--motion-collapse-ease-out); }
+:root .compact-tool-row--quiet > .logline[aria-expanded='true'] > .logline__chevron { transition: opacity var(--motion-hover) var(--motion-ease), transform var(--motion-collapse-enter) var(--motion-collapse-ease-in); }
 :root .compact-tool-row--quiet[data-tool-state='running'] > .logline:not(:disabled) > .logline__chevron,
 :root .compact-tool-row--quiet[data-tool-state='running'] > .command-job-card__head > .logline:not(:disabled) > .logline__chevron { opacity: 0.38; }
 :root .compact-tool-row--quiet > .logline:is(:hover, :focus-visible, [aria-expanded='true']) > .logline__chevron,
@@ -129,3 +132,137 @@
 .command-job-card[data-surface='work'] .work-tool-outcome { padding: var(--space-2) var(--space-3); }
 .command-job-card[data-surface='work'] .command-job-card__stderr { color: var(--fg); }
 .work-view .command-job-children:not(:has(.command-job-card)) { display: none; }
+.work-escalation-chain {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-elevated);
+  overflow: hidden;
+  min-width: 0;
+}
+.work-escalation-chain__header {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+}
+.work-escalation-chain__header:hover { background: var(--bg-hover); }
+.work-escalation-chain__header:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.work-escalation-chain__status-icon { flex: none; color: var(--fg-muted); }
+.work-escalation-chain--done .work-escalation-chain__status-icon { color: var(--ok-fg); }
+.work-escalation-chain--error .work-escalation-chain__status-icon { color: var(--danger-fg); }
+.work-escalation-chain--active .work-escalation-chain__status-icon { color: var(--warn); }
+.work-escalation-chain__flow {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  white-space: nowrap;
+}
+.work-escalation-chain__chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.45;
+  border: 1px solid var(--border);
+  background: var(--bg-inset);
+  color: var(--fg-muted);
+}
+.work-escalation-chain__chip--blocked {
+  border-color: color-mix(in srgb, var(--danger-fg) 30%, transparent);
+  background: var(--danger-soft);
+  color: var(--danger-fg);
+}
+.work-escalation-chain__chip--done {
+  border-color: color-mix(in srgb, var(--ok) 32%, transparent);
+  background: var(--ok-soft);
+  color: var(--ok-fg);
+}
+.work-escalation-chain__chip--active {
+  border-color: color-mix(in srgb, var(--warn) 32%, transparent);
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.work-escalation-chain__chip--error {
+  border-color: color-mix(in srgb, var(--danger-fg) 30%, transparent);
+  background: var(--danger-soft);
+  color: var(--danger-fg);
+}
+.work-escalation-chain__arrow { color: var(--fg-faint); font-size: 11px; }
+.work-escalation-chain__command {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--fg-muted);
+}
+.work-escalation-chain__chevron {
+  flex: none;
+  color: var(--fg-faint);
+  transition: transform 150ms ease;
+}
+.work-escalation-chain[data-open="true"] .work-escalation-chain__chevron { transform: rotate(90deg); }
+.work-escalation-chain__body {
+  border-top: 1px solid var(--border);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: var(--bg-inset);
+}
+.work-escalation-chain__step {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.work-escalation-chain__step-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--fg-muted);
+}
+.work-escalation-chain__step-index {
+  width: 17px;
+  height: 17px;
+  border-radius: var(--radius-round);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10.5px;
+  color: var(--fg);
+  flex: none;
+}
+.work-escalation-chain__bridge {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-left: 10px;
+  border-left: 2px solid var(--border);
+}
+.work-escalation-chain__reason {
+  font-size: 11.5px;
+  color: var(--fg-muted);
+  line-height: 1.5;
+}
+@media (prefers-reduced-motion: reduce) {
+  .work-escalation-chain__chevron { transition: none; }
+}

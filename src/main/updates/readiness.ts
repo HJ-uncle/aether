@@ -1,3 +1,4 @@
+import { tMain } from '../i18n'
 import { supportsRuntime, type DataCompatibility } from './compatibility'
 import { freezeAdmissions } from './admission'
 import { engineHost } from '../engine/host'
@@ -6,9 +7,9 @@ import { inspectQueueIdle } from '../session-next-turn-ipc'
 import { hasLocalTerminals } from '../terminal/pty-service'
 import { remoteTerminalService } from '../terminal/remote-terminal'
 
-const unknown = '无法确认引擎及任务已空闲，已推迟更新。'
-const terminal = '终端仍在运行或正在关闭，请关闭终端后再更新。'
-const queue = '消息队列尚未清空或正在核对，已推迟更新。'
+const unknown = tMain('updReady.unknown')
+const terminal = tMain('updReady.terminal')
+const queue = tMain('updReady.queue')
 const terminalBusy = (): boolean => hasLocalTerminals() || remoteTerminalService.hasActivity()
 
 // Acquisition has a deadline. A successful gate has no timer: the caller owns
@@ -108,8 +109,8 @@ async function inspect(
     )
       return unknown
     if (contract && !supportsRuntime(contract, data.engineProfile, data.engineSchema))
-      return '引擎数据格式不兼容或迁移未完成，已推迟更新。'
-    if (!data.idle) return '仍有任务、审批、后台作业或终端未结束，已推迟更新。'
+      return tMain('updReady.dataIncompat')
+    if (!data.idle) return tMain('updReady.busy')
     if (terminalBusy()) return terminal
     return idleQueue() ? null : queue
   } catch {

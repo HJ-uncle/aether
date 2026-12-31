@@ -24,6 +24,7 @@ import { Dialog } from '@renderer/ui/Dialog'
 import { useMotionPresence } from '@renderer/ui/MotionPresence'
 import { Icon } from '@renderer/ui/icons'
 import { FileGlyph } from '@renderer/features/explorer/FileGlyph'
+import { formatDateTime, useT } from '@renderer/core/i18n'
 
 export interface GitCommitDetailDialogProps {
   open: boolean
@@ -40,8 +41,14 @@ export interface GitCommitDetailDialogProps {
 function formatFullDate(iso: string): string {
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return iso
-  const pad = (n: number): string => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+  return formatDateTime(d, {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false
+  })
 }
 
 function fileName(path: string): string {
@@ -91,6 +98,7 @@ export function GitCommitDetailDialog({
   onOpenFileDiff,
   onOpenWorktree
 }: GitCommitDetailDialogProps): JSX.Element | null {
+  const t = useT()
   const { loadCommitShow } = useGitActions()
   const store = useGitStore()
   const [loading, setLoading] = useState(false)
@@ -125,7 +133,7 @@ export function GitCommitDetailDialog({
       .then((commit) => {
         if (cancelled) return
         if (commit) setInfo(commit)
-        else setError('读取提交详情失败')
+        else setError(t('git.commitDetail.loadFailed'))
       })
       .finally(() => {
         if (!cancelled) setLoading(false)
@@ -172,20 +180,20 @@ export function GitCommitDetailDialog({
 
   const copyHash = (): void => {
     if (!info) return
-    void writeClipboardText(info.hash).catch(() => toast.error('复制失败，请重试'))
+    void writeClipboardText(info.hash).catch(() => toast.error(t('git.common.copyFailed')))
   }
 
   /** 复制完整提交说明（subject + body） */
   const copyMessage = (): void => {
     if (!info) return
     const text = info.body ? `${info.subject}\n${info.body}` : info.subject
-    void writeClipboardText(text).catch(() => toast.error('复制失败，请重试'))
+    void writeClipboardText(text).catch(() => toast.error(t('git.common.copyFailed')))
   }
 
   return (
     <Dialog
       open={nextOpen}
-      title={`提交 ${info?.shortHash ?? ''}`}
+      title={t('git.commitDetail.title', { hash: info?.shortHash ?? '' })}
       width={640}
       className="git-dialog git-commitdlg"
       onClose={onClose}
@@ -197,18 +205,18 @@ export function GitCommitDetailDialog({
             disabled={!info || info.fileChanges.length === 0 || !onOpenWorktree}
             onClick={() => info && onOpenWorktree?.(info, detailCwd)}
           >
-            在工作区中查看文件
+            {t('git.commitDetail.openInWorkspace')}
           </button>
           <button type="button" className="btn btn--primary" onClick={onClose}>
-            关闭
+            {t('git.common.close')}
           </button>
         </>
       }
     >
       {loading ? (
-        <div className="git-commitdlg__loading">加载中…</div>
+        <div className="git-commitdlg__loading">{t('git.commitDetail.loading')}</div>
       ) : error ? (
-        <div className="git-commitdlg__loading"><ErrorText message={error} fallback="无法读取提交详情。" /></div>
+        <div className="git-commitdlg__loading"><ErrorText message={error} fallback={t('git.commitDetail.loadFallback')} /></div>
       ) : info ? (
         <div className="git-commitdlg__content">
           <div className="git-commitdlg__head">
@@ -225,8 +233,8 @@ export function GitCommitDetailDialog({
               <button
                 type="button"
                 className="git-commitdlg__meta-item git-commitdlg__hash"
-                title="复制完整哈希"
-                aria-label="复制完整哈希"
+                title={t('git.commitDetail.copyFullHash')}
+                aria-label={t('git.commitDetail.copyFullHash')}
                 onClick={copyHash}
               >
                 <span className="git-commitdlg__mono">{info.shortHash}</span>
@@ -235,14 +243,14 @@ export function GitCommitDetailDialog({
               {info.parents.length > 1 ? (
                 <span className="git-commitdlg__meta-item">
                   <Icon name="graph" size={16} />
-                  合并提交
+                  {t('git.commitDetail.mergeCommit')}
                 </span>
               ) : null}
             </div>
             <div className="git-commitdlg__stats">
               <span className="git-row__add">+{info.additions}</span>
               <span className="git-row__del">-{info.deletions}</span>
-              <span className="git-commitdlg__filecount">共 {info.fileChanges.length} 个文件</span>
+              <span className="git-commitdlg__filecount">{t('git.commitDetail.fileCount', { count: info.fileChanges.length })}</span>
               {(info.refs ?? []).map((ref, ri) => (
                 <span key={ri} className={badgeClass(ref)} title={ref.name}>
                   {badgeText(ref)}
@@ -255,8 +263,8 @@ export function GitCommitDetailDialog({
                 <button
                   type="button"
                   className="git-commitdlg__body-copy"
-                  title="复制提交信息"
-                  aria-label="复制提交信息"
+                  title={t('git.hover.copyCommitMessage')}
+                  aria-label={t('git.hover.copyCommitMessage')}
                   onClick={copyMessage}
                 >
                   <Icon name="copy" size={16} />
@@ -266,7 +274,7 @@ export function GitCommitDetailDialog({
           </div>
 
           <div className="git-commitdlg__files">
-            <div className="git-commitdlg__files-head">变更文件</div>
+            <div className="git-commitdlg__files-head">{t('git.commitDetail.changedFiles')}</div>
             <div
               ref={filesListRef}
               className="git-commitdlg__files-list"
@@ -281,9 +289,9 @@ export function GitCommitDetailDialog({
                   key={f.path}
                   type="button"
                   disabled={!onOpenFileDiff}
-                  aria-label={`查看 ${f.path} 的变更`}
+                  aria-label={t('git.commitDetail.viewFileAria', { path: f.path })}
                   className={`git-commitdlg__file${onOpenFileDiff ? '' : ' is-disabled'}`}
-                  title={onOpenFileDiff ? `点击查看 ${f.path} 的变更内容` : f.path}
+                  title={onOpenFileDiff ? t('git.commitDetail.viewFileTitle', { path: f.path }) : f.path}
                   onClick={() => onOpenFileDiff?.(f, info, detailCwd)}
                 >
                   <span className={codeClass(f.code)}>{f.code || 'M'}</span>

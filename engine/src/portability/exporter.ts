@@ -485,7 +485,8 @@ export async function exportSessionBundle(
 
     // Session memory settings (never global preferences!)
     let memorySessionSettings: Record<string, unknown> | null = null
-    const memDb = peekMemoryDb()
+    // Reading disabled preferences may have opened the store; that is not permission to export it.
+    const memDb = process.env.ENABLE_LONG_TERM_MEMORY === 'false' ? undefined : peekMemoryDb()
     if (memDb) {
       const prefRows = await safeQueryRows(
         memDb,
@@ -849,14 +850,19 @@ export async function exportSessionBundle(
         [tenantId, sessionId],
       )
       if (memNodes.length > 0) {
+        // Origin and revision are local policy state, not part of the v1 session bundle.
+        for (const node of memNodes) {
+          delete node.origin
+          delete node.revision
+        }
         const nodeIds = new Set(memNodes.map(n => String(n.id)))
-        const allEdges = await safeQueryRows(
+        const sessionEdges = await safeQueryRows(
           memDb,
           'memory_edges',
-          'SELECT * FROM memory_edges WHERE tenant_id = ?',
-          [tenantId],
+          "SELECT * FROM memory_edges WHERE tenant_id = ? AND scope = 'session' AND session_id = ?",
+          [tenantId, sessionId],
         )
-        const memEdges = allEdges.filter(e => nodeIds.has(String(e.source_id)) && nodeIds.has(String(e.target_id)))
+        const memEdges = sessionEdges.filter(e => nodeIds.has(String(e.source_node_id)) && nodeIds.has(String(e.target_node_id)))
         hasSessionMemory = true
         addJsonEntry('engine/memory-session.json', { nodes: memNodes, edges: memEdges })
       }

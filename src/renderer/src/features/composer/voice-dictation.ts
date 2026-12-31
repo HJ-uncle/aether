@@ -5,6 +5,8 @@
  * silent audio or misreporting muted mics, and always releases microphone tracks.
  */
 
+import { t } from '@renderer/core/i18n'
+
 export const MAX_VOICE_DICTATION_SECONDS = 120
 export const TARGET_WAV_SAMPLE_RATE = 16_000
 export const VOICE_REALTIME_INITIAL_DELAY_MS = 1_000
@@ -113,7 +115,7 @@ export interface VoiceRecorderSession {
 
 export async function startVoiceRecording(): Promise<VoiceRecorderSession> {
   if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
-    throw new Error('当前环境不支持麦克风录音。')
+    throw new Error(t('composer.voice.micUnsupported'))
   }
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: {
@@ -127,7 +129,7 @@ export async function startVoiceRecording(): Promise<VoiceRecorderSession> {
   const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
   if (!AudioCtx) {
     stream.getTracks().forEach((track) => track.stop())
-    throw new Error('当前环境不支持音频采集。')
+    throw new Error(t('composer.voice.audioCaptureUnsupported'))
   }
 
   const context = new AudioCtx()
@@ -181,7 +183,7 @@ export async function startVoiceRecording(): Promise<VoiceRecorderSession> {
       await cleanup()
       const encoded = encodeCurrent(sampleRate, 1, 'final')
       if (!encoded) {
-        throw new Error('未采集到有效语音，请确认麦克风正常后再试。')
+        throw new Error(t('composer.voice.noValidAudio'))
       }
       return encoded
     },

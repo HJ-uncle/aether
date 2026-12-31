@@ -1,5 +1,8 @@
 import type { BrowserNetworkQuery, BrowserNetworkDetailOptions } from './browser-network'
 
+/** Custom Electron protocol serving workspace HTML previews without a local HTTP port. */
+export const WORKSPACE_PREVIEW_SCHEME = 'aether-preview'
+
 /** The browser surface and AI tools address the same isolated WebContents. */
 export interface BrowserContext {
   sessionId: string
@@ -8,7 +11,7 @@ export interface BrowserContext {
 
 /** Visible workspace ownership; independent from permission to use AI tools. */
 export interface BrowserTabPresentation {
-  mode: 'code' | 'work'
+  mode: 'work'
   sessionId: string | null
   engineId?: string
   /** Selected endpoint/account before readiness; display isolation only, never AI authority. */
@@ -101,11 +104,15 @@ export interface BrowserTabState {
   presentation?: BrowserTabPresentation
   /** Explicit user-selected local preview; never grants an AI context. */
   localFile?: BrowserLocalFileInfo
+  /** Friendly display info for a workspace HTML preview served via aether-preview://. */
+  previewFile?: { path: string; name: string }
   /** Renderer-owned plugin document. It never creates a native website or grants URL authority. */
   pluginPage?: { pluginId: string; pageId: string; revision: number; development: boolean }
   error?: string
   /** Live host conditions, distinct from page loading and ownership. */
   availability?: BrowserAvailability
+  /** Restored from persistence; its native `<webview>` mounts lazily when shown or used. */
+  pendingRestore?: boolean
 }
 
 export interface BrowserLocalFileInfo {
@@ -156,9 +163,13 @@ export type BrowserEvent =
   | { type: 'closed'; tabId: string }
   | { type: 'focus-address'; tabId: string }
   | { type: 'focused'; tabId: string }
+  | { type: 'mount-webview'; tabId: string; attachToken: string }
+  | { type: 'unmount-webview'; tabId: string }
+  | { type: 'paint-lease'; tabId: string; requestId: string; active: boolean }
+  | { type: 'guest-pointer-down'; tabId: string }
 
 export interface BrowserSurfaceOwner {
-  mode: 'code' | 'work'
+  mode: 'work'
   sessionId?: string | null
   engineId?: string
   pendingSourceId?: string
@@ -322,10 +333,24 @@ export interface BrowserScreenshot {
   viewport: { width: number; height: number; deviceScaleFactor: number }
 }
 
+export type ChromeCookieSyncDiagnosis =
+  | 'connected'
+  | 'chrome_not_running'
+  | 'extension_disabled'
+  | 'extension_sleeping'
+  | 'extension_not_installed'
+  | 'unsupported'
+
 export interface ChromeCookieSyncStatus {
   supported: boolean
   hostRegistered: boolean
   extensionConnected: boolean
+  diagnosis: ChromeCookieSyncDiagnosis
+  browserRunning: boolean
+  extensionInstalled: boolean
+  extensionEnabled: boolean
+  detectedBrowser?: 'chrome' | 'msedge'
+  detectedProfile?: string
   extensionVersion?: string
   extensionDir: string
   hostExecutablePath?: string

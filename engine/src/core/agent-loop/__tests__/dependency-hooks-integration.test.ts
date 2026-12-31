@@ -105,7 +105,7 @@ beforeEach(async () => {
   db = database.getDb() as LocalSqliteProcessClient
   await database.initDb(); await ensureUserAdmissionSchema(db)
   const roots = new RootRunStore(() => db)
-  const selector = { protocolVersion: 1 as const, namespace: await readDatabaseNamespace(db), owner: 'code' as const, predecessor: null }
+  const selector = { protocolVersion: 1 as const, namespace: await readDatabaseNamespace(db), owner: 'work' as const, predecessor: null }
   const transport = { toolProfile: 'general', runLifetime: 'durable', subagentProtocol: 2 as const }
   const body: Record<string, unknown> = { sessionId: scope.sessionId, message: task, model: 'scripted-only' }
   body.admission = { ...selector, requestKey: 'root', bodyDigest: userAdmissionDigest(body, transport, selector) }

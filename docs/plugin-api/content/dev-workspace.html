@@ -11,7 +11,7 @@
 <p>除文件树与多格式预览外，Aether 右侧工作区内置了多标签终端、Git 面板与内置浏览器，让你在同一个窗口里完成「运行命令 → 调试页面 → 审查提交」全流程。</p>
 
 <h2 id="integrated-terminal">集成终端与后台命令作业</h2>
-<p>切到右侧<strong>「终端」</strong>页签（快捷键 <kbd>Ctrl</kbd>+<kbd>`</kbd>），顶部包含<strong>「后台运行」</strong>与<strong>「终端」</strong>两个子页签，分别对应 AI 启动的异步后台作业和你的交互式命令行终端。</p>
+<p>按 <kbd>Ctrl</kbd>+<kbd>`</kbd> 可切换右侧<strong>「终端」</strong>页签（已在前台时会收起面板），顶部包含<strong>「后台运行」</strong>与<strong>「终端」</strong>两个子页签，分别对应 AI 启动的异步后台作业和交互式命令行终端。</p>
 
 <h3 id="pty-terminal">多标签交互式命令行终端（PTY）</h3>
 <ul>
@@ -55,6 +55,14 @@
       <td>支持<strong>「并排比较」</strong>与<strong>「行内比较」</strong>；支持<strong>按文件或全部</strong>暂存与取消暂存（不支持按块暂存/取消暂存）。切到<strong>列表视图</strong>后，对<strong>未暂存文件</strong>可点「展开变更块（可逐块放弃）」→「放弃此变更块」精准丢弃局部修改</td>
     </tr>
     <tr>
+      <td class="nowrap">非文本文件预览</td>
+      <td>点击图片可查看「修改前」「修改后」或「对比」。例如新增的 PNG 只显示修改后，删除时只显示修改前。已暂存比较上次提交与暂存区，未暂存比较暂存区与工作区。支持的文档、音视频沿用「文件」预览，其他二进制文件显示十六进制摘要。会话 Git 预览每侧最多 16 MiB。</td>
+    </tr>
+    <tr>
+      <td class="nowrap">批量操作</td>
+      <td>会话 Git 一次最多处理 5000 条路径。超出上限请分批选择；如果提示操作可能已产生修改，请先刷新并核对暂存区与工作区，再决定是否重试。</td>
+    </tr>
+    <tr>
       <td class="nowrap">提交与 AI 摘要</td>
       <td>一键调用轻任务模型生成提交说明；支持普通提交、<strong>「修补上一次提交（amend）」</strong>、<strong>「撤销上一次提交」</strong>与<strong>「空提交…」</strong></td>
     </tr>
@@ -65,6 +73,10 @@
     <tr>
       <td class="nowrap">Git 状态栏</td>
       <td>底部状态栏右侧显示当前分支、变更数量和领先或落后状态。点击 Git 状态旁的箭头打开操作卡片，可直接提交、拉取、推送或切换分支。卡片不列出文件。要查看变更文件和差异，请点击<strong>「打开 Git 标签页」</strong>。</td>
+    </tr>
+    <tr>
+      <td class="nowrap">命令日志</td>
+      <td>点击 Git 工具栏的<strong>「命令日志」</strong>。若读取失败，可重试；部分记录仍可查看时，窗口会标明记录可能不完整。完整读取后才能清空，请先核对确认框中的范围。清空不可撤销，不影响仓库文件或提交。</td>
     </tr>
     <tr>
       <td class="nowrap">高级操作与历史</td>
@@ -83,10 +95,10 @@
 
 <h3 id="browser-features">多标签浏览、视口模拟与本地目录预览</h3>
 <ul>
-  <li><strong>多标签与本地静态预览</strong>：支持地址栏、前进/后退/刷新与多网页标签。预览本机构建产物时，可通过顶部菜单<strong>「查看 → 浏览器 → 在浏览器中打开本机文件… / 在浏览器中打开本机目录…」</strong>，或点击工具栏<strong>「打开本地文件」</strong>与<strong>「浏览器更多操作」</strong>菜单中的<strong>「打开本地目录」</strong>浏览静态 HTML 与目录索引。</li>
+  <li><strong>多标签与本地静态预览</strong>：支持地址栏、前进/后退/刷新与多网页标签。预览本机构建产物时，可通过顶部菜单<strong>「查看 → 浏览器 → 在浏览器中打开本机文件… / 在浏览器中打开本机目录…」</strong>，或在<strong>「浏览器更多操作」</strong>菜单中选择<strong>「打开本地文件」</strong>与<strong>「打开本地目录」</strong>浏览静态 HTML 与目录索引。</li>
   <li><strong>聊天网页链接</strong>：左键点击回复中的 HTTP/HTTPS 链接，默认在 Aether 内置浏览器打开；当前会话已有同地址标签时直接复用。右键点击链接，或聚焦链接后按 <kbd>Shift</kbd>+<kbd>F10</kbd>，可选择<strong>「打开」</strong>（使用内置浏览器）或<strong>「在系统默认浏览器中打开」</strong>。邮件链接和文件下载不受影响。</li>
   <li><strong>视口、缩放与会话授权</strong>：点击工具栏<strong>「网页显示与检查」</strong>，可切换<strong>「视口」</strong>（<strong>适应区域</strong>、<strong>桌面 · 1280 × 800</strong>、<strong>手机 · 390 × 844</strong>、<strong>自定义尺寸…</strong> 240–3840 像素）与 50%–200% <strong>「缩放」</strong>；页面状态栏与标签右键菜单还提供<strong>「添加到当前会话」</strong>以逐页授权给 AI（非 HTML 本地文件与插件页面不支持授权，并隐藏显示检查与 DevTools）。</li>
-  <li><strong>页面元素点选批注</strong>：在内置浏览器打开普通网页或本地 HTML 时，点击工具栏<strong>「点选页面元素并写批注发给 AI」</strong>进入按需点选模式（悬停高亮，按 <kbd>Esc</kbd> 退出）。点中元素后自动采集稳定的 CSS 选择器、标签、角色、尺寸与只读文案摘录（不采集输入框/密码框内容），在顶部批注条写下修改说明即可直接填入或发送到当前对话。</li>
+  <li><strong>页面元素选择引用</strong>：在内置浏览器打开普通网页或本地 HTML 时，点击工具栏<strong>「选择页面元素添加到对话」</strong>进入按需点选模式（悬停高亮，按 <kbd>Esc</kbd> 退出）。点中元素后自动采集稳定的 CSS 选择器、标签、角色、尺寸与只读文案摘录（不采集输入框/密码框内容），直接以行内引用标签插入当前对话输入框，方便在任意位置编辑说明或连续引用多个元素；点击标签可查看完整快照并跳回对应网页标签。</li>
   <li><strong>任务网页预览</strong>：本机引擎会话中的 AI 可通过浏览器工具打开当前工作区内生成的 HTML，包括未通过「打开文件夹」选择的独立任务目录。预览受当前会话工作区限制，不会开放其他本机文件；工作区绑定变化后，旧预览即失效。</li>
   <li><strong>浏览器设置与 AI 协助开关</strong>：前往<strong>「设置 → 功能 → 浏览器」</strong>，可统一配置<strong>「默认地址」</strong>、<strong>「默认网页缩放」</strong>、<strong>「默认视口」</strong>、<strong>「保存网页登录状态」</strong>、<strong>「允许 AI 使用内置浏览器」</strong>、<strong>「从 Chrome 同步登录态」</strong>（通过随附 Chrome 扩展与本地原生桥接将当前站点或全部站点的登录 Cookie 同步到内置浏览器，无需关闭 Chrome，也不读取外部浏览器 Cookie 数据库），以及点击<strong>「清除浏览器数据…」</strong>一键清理缓存与站点数据（AI 协助用法见 <a href="ext-tools-cli.html#browser-automation">浏览器自动化套件</a>）。</li>
 </ul>

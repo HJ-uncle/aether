@@ -40,11 +40,17 @@
 }
 .mcp-toolbar { flex: none; flex-wrap: wrap; }
 .mcp-context {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 6px;
+  width: fit-content;
+  max-width: 100%;
   min-width: 0;
   margin-bottom: 12px;
+  padding: 4px 11px;
+  border: 0.5px solid var(--border);
+  border-radius: 99px;
+  background: var(--bg-elevated);
   color: var(--fg-muted);
   font-size: 11px;
   line-height: 1.5;
@@ -55,9 +61,10 @@
 .mcp-server-list,
 .mcp-json {
   overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-panel);
-  background: var(--bg-panel);
+  border: 0.5px solid var(--border);
+  border-radius: 15px;
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-card, 0 1px 2px color-mix(in srgb, var(--fg) 5%, transparent));
 }
 .mcp-empty {
   display: flex;
@@ -72,12 +79,12 @@
 .mcp-empty > svg { flex: none; }
 .mcp-empty strong { color: var(--fg); font-size: 13px; font-weight: 500; }
 .mcp-empty p { margin: 5px 0 0; font-size: 12px; line-height: 1.5; }
-.mcp-server + .mcp-server { border-top: 1px solid var(--border); }
+.mcp-server + .mcp-server { border-top: 0.5px solid var(--border); }
 .mcp-server__row {
   display: flex;
   align-items: flex-start;
   gap: 12px;
-  padding: 16px;
+  padding: 14px 18px;
 }
 .mcp-server__icon {
   display: grid;
@@ -140,7 +147,7 @@
 .mcp-server-menu__actions button:hover:not(:disabled) { background: var(--menu-hover-bg); }
 .mcp-server-menu__actions .is-danger { color: var(--danger-fg); }
 .mcp-server-menu__actions button:disabled { opacity: 0.45; cursor: default; }
-.mcp-server__tools { padding: 0 16px 12px 60px; }
+.mcp-server__tools { padding: 0 18px 12px 62px; }
 .mcp-server__badge {
   display: inline-flex;
   align-items: center;

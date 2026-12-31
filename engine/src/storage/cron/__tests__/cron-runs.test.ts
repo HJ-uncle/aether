@@ -80,12 +80,45 @@ describe('Cron durable claim and root admission',()=>{
     expect(await runs.claimDue((await jobs.getById(value.id,'default'))!,scheduledAt,scheduledAt+60000,scheduledAt+1)).toBeNull()
     expect((await db.execute('SELECT * FROM cron_runs')).rows).toHaveLength(1)
   })
-  it.each(['pause','delete'])('rejects %s committed before admission without creating a root',async operation=>{
+  it.each(['pause','delete'])('rejects %s committed before admission without creating a root',async operation=> {
     const value=await job();const run=await claim(value)
     if(operation==='pause')await jobs.update(value.id,'default',{enabled:false});else await jobs.delete(value.id,'default')
     await expect(admit(run)).rejects.toThrow('configuration changed')
     expect((await db.execute('SELECT * FROM root_runs')).rows).toHaveLength(0)
     expect((await runs.get('default',run.id))?.rootRunId).toBeUndefined()
+  })
+  it('admits a claimed once job even though claimDue already disabled it, and prunes completed once jobs past retention', async () => {
+    const once = await jobs.create('default', {
+      name: 'One-shot job',
+      message: 'Run once',
+      thinkingMode: false,
+      timeoutSeconds: null,
+      configuration: { version: 2, schedule: { kind: 'once', runAt: scheduledAt, timeZone: 'UTC' }, target: { kind: 'standalone' }, notificationPolicy: 'all_runs', toolProfile: 'general' },
+    })
+    await db.execute({ sql: 'UPDATE cron_jobs SET next_run_at=? WHERE id=?', args: [scheduledAt, once.id] })
+    const loaded = (await jobs.getById(once.id, 'default'))!
+    const claimed = (await runs.claimDue(loaded, scheduledAt, null, scheduledAt + 1))!
+    expect(claimed.status).toBe('claimed')
+    expect((await jobs.getById(once.id, 'default'))?.enabled).toBe(false)
+
+    // Admission must succeed for the claimed once job (no false "configuration changed before admission" failure).
+    const root = await admit(claimed)
+    expect(root.runId).toBeTruthy()
+    expect((await runs.get('default', claimed.id))?.status).toBe('running')
+
+    // Prune skips while active run exists.
+    const activePrune = await runs.pruneHistory({ now: scheduledAt + 48 * 3_600_000 })
+    expect(activePrune.deletedJobs).toBe(0)
+    expect(await jobs.getById(once.id, 'default')).not.toBeNull()
+
+    // Once terminal and past retention, job is pruned while run history remains with jobDeleted=true.
+    await db.execute({ sql: "UPDATE cron_runs SET status='succeeded', finished_at=? WHERE id=?", args: [scheduledAt + 5_000, claimed.id] })
+    const youngPrune = await runs.pruneHistory({ now: scheduledAt + 10 * 3_600_000 })
+    expect(youngPrune.deletedJobs).toBe(0)
+    const expiredPrune = await runs.pruneHistory({ now: scheduledAt + 25 * 3_600_000 })
+    expect(expiredPrune.deletedJobs).toBe(1)
+    expect(await jobs.getById(once.id, 'default')).toBeNull()
+    expect((await runs.get('default', claimed.id))?.jobDeleted).toBe(true)
   })
   it('keeps a root admitted before pause, projects the actual Agent/model, and rejects duplicate admission',async()=>{
     const value=await job();const run=await claim(value);const root=await admit(run)

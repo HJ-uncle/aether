@@ -44,8 +44,17 @@
         margin-bottom: 10px;
       }
       .title {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
         font-weight: 600;
         font-size: 13.5px;
+      }
+      .title img {
+        width: 18px;
+        height: 18px;
+        border-radius: 4px;
+        display: block;
       }
       .badge {
         font-size: 11px;
@@ -127,7 +136,7 @@
   </head>
   <body>
     <div class="head">
-      <span class="title">Aether 登录态同步</span>
+      <span class="title"><img src="icons/icon-32.png" alt="" />Aether 登录态同步</span>
       <span id="status" class="badge">检测中…</span>
     </div>
     <div id="site" class="site">正在读取当前网站…</div>

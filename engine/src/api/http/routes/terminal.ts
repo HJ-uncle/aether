@@ -33,7 +33,7 @@ function owns(session: { tenantId: string; userId?: string }, req: FastifyReques
 export async function terminalRoutes(fastify: FastifyInstance) {
   // ── POST /terminal/create ────────────────────────────────────────────────
   fastify.post<{
-    Body: { sessionId: string; cwd?: string; cols?: number; rows?: number }
+    Body: { sessionId: string; cwd?: string; cols?: number; rows?: number; locale?: string }
   }>('/terminal/create', {
     schema: {
       body: {
@@ -44,13 +44,14 @@ export async function terminalRoutes(fastify: FastifyInstance) {
           cwd: { type: 'string' },
           cols: { type: 'number', default: 120 },
           rows: { type: 'number', default: 30 },
+          locale: { type: 'string', maxLength: 32 },
         },
       },
     },
   }, async (request, reply) => {
     const tenantId = getTenantId(request)
     const userId = getUserId(request)
-    const { sessionId, cwd: cwdOverride, cols = 120, rows = 30 } = request.body
+    const { sessionId, cwd: cwdOverride, cols = 120, rows = 30, locale } = request.body
     if (!validId(sessionId)) return reply.code(400).send(fail(40001, 'Invalid sessionId'))
 
     // Capture one binding snapshot so the terminal cwd and its allow-list
@@ -81,7 +82,7 @@ export async function terminalRoutes(fastify: FastifyInstance) {
       console.log(`[Terminal] Creating terminal ${id} in ${cwd}`)
       await terminalManager.create(id, cwd, cols, rows, allWorkspacePaths, {
         tenantId, userId, sessionId, workspaceBindingEpoch: binding.snapshot.epoch,
-      })
+      }, locale)
 
       return reply.code(200).send(success({ terminalId: id, cwd }))
     } catch (e: any) {

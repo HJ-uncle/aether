@@ -20,7 +20,7 @@ import { restoreChatSnapshot, type ChatRecoverySnapshot } from '../../renderer/s
 import { sessionConversationGroups, sessionConversationEntries } from '../../renderer/src/features/conversation/conversation-turns'
 import { continuationObserved, continuationTarget, sessionTaskRestart } from '../../renderer/src/features/sessions/task-restart'
 import { idleRootChanged } from '../../renderer/src/core/engine/idle-root-discovery'
-import { normalizeSessionTaskActivity, pollSessionTaskStatuses, createSessionStatusDiscovery, sessionTaskActivityFromRun, sessionTaskRunPatch, type SessionStatusTask } from '../../renderer/src/features/sessions/status-poller'
+import { normalizeSessionTaskActivity, optimisticStoppedTaskPatch, pollSessionTaskStatuses, createSessionStatusDiscovery, sessionTaskActivityFromRun, sessionTaskRunPatch, type SessionStatusTask } from '../../renderer/src/features/sessions/status-poller'
 
 const scope: NextTurnQueueScope = { source: { mode: 'embedded', endpoint: '', accountId: null }, tenantId: 'tenant', namespace: { id: 'db', generation: 'one' }, owner: 'work', taskId: 'task' }
 const target: QueueContinuationTarget = { runId: 'root', attemptId: 'attempt-1', version: 3, turnId: 'turn' }
@@ -38,8 +38,8 @@ function exactWire(frozen: ReturnType<typeof freezeQueueRequest>, run = resumed(
   return { protocolVersion: 1, status: 'accepted', receipt: { ...request, ...run.continuationReceipt, requestKey: request.requestKey, bodyDigest: request.bodyDigest }, run }
 }
 
-test('retired Code journal ownership is rejected instead of becoming a Work admission', () => {
-  const retired = { ...scope, owner: 'code' as const }
+test('invalid queue journal ownership is rejected instead of becoming a Work admission', () => {
+  const retired = { ...scope, owner: 'invalid' as unknown as 'work' }
   const before = JSON.stringify(retired)
   expect(() => queueTransport(retired.owner)).toThrow('不会自动投递')
   expect(() => parseAdmissionContext({ protocolVersion: 1, sessionId: scope.taskId,
@@ -66,6 +66,34 @@ test('continued attempt updates task status and timing while old attempt observa
   expect(sessionTaskRunPatch(stopped, { run: { ...resumed(), attemptId: undefined } }, 11)).toBeUndefined()
   const legacy = { ...stopped, activity: { ...stopped.activity!, attemptId: undefined } }
   expect(sessionTaskRunPatch(legacy, { run: resumed() }, 11)?.status).toBe('running')
+})
+
+test('optimistic stop settles task status immediately while blocking stale running polls and allowing higher-version reconciliation', () => {
+  const runningRun: RootRun = { ...initial(), status: 'running', version: 2, updatedAt: 2, finishedAt: undefined }
+  const task: SessionStatusTask = {
+    id: 'task',
+    status: 'running',
+    updatedAt: 2,
+    runStartedAt: 1,
+    activity: sessionTaskActivityFromRun({ run: runningRun }, 'task')
+  }
+  const patch = optimisticStoppedTaskPatch(task, 5, runningRun.runId)
+  expect(patch).toMatchObject({
+    status: 'stopped',
+    runStartedAt: undefined,
+    updatedAt: 5,
+    activity: { runId: 'root', attemptId: 'attempt-1', version: 2, status: 'cancelled', pendingAsk: 0, pendingPermission: 0 }
+  })
+  const stoppedTask: SessionStatusTask = { ...task, ...patch! }
+  // Stale draining poll with same or higher version on the same attempt must not flip UI back to running.
+  expect(sessionTaskRunPatch(stoppedTask, { run: runningRun }, 6)).toBeUndefined()
+  expect(sessionTaskRunPatch(stoppedTask, { run: { ...runningRun, version: 3, updatedAt: 6 } }, 6)).toBeUndefined()
+  // Authoritative terminal cancellation with higher version reconciles cleanly.
+  const settled = sessionTaskRunPatch(stoppedTask, { run: initial() }, 7)
+  expect(settled).toMatchObject({ status: 'stopped', activity: { version: 3, status: 'cancelled' } })
+  // Continuation on a new attempt resumes cleanly.
+  const continued = sessionTaskRunPatch(stoppedTask, { run: resumed() }, 8)
+  expect(continued).toMatchObject({ status: 'running', activity: { attemptId: 'attempt-2', version: 4 } })
 })
 
 test('durable source-guard waits are counted apart from real approvals', () => {

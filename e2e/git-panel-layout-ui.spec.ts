@@ -19,6 +19,8 @@ let app: ElectronApplication | undefined, page: Page, fixture = '', storageKey =
 let statusOverride: GitStatusResult | undefined
 let commitShowOverride: Record<string, GitLogEntry> | undefined
 const initAction = { sessionId, cwd: '.', expectedRoot: workspace, bindingEpoch: epoch, op: 'init' }
+let suggestionStarted: (() => void) | undefined
+const suggestionDiffs: URLSearchParams[] = []
 let suggestion: Promise<{ success: boolean; aiContext?: string; error?: string }> | undefined
 let expectInit = false, allowStage = false, statusGate: Promise<void> | undefined, releaseStatus: (() => void) | undefined
 let failPullError = '', leaseGate: Promise<void> | undefined, releaseLease: (() => void) | undefined
@@ -29,6 +31,8 @@ const files: GitFileChange[] = [
   { path: 'docs/需要完整显示的界面验收说明.md', changeType: 'modified', staged: false, stagedChange: null, unstagedChange: 'modified',
     binary: false, additions: 5, deletions: 2, unstagedAdditions: 5, unstagedDeletions: 2 }
 ]
+const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+const image = { base64: png, size: Buffer.from(png, 'base64').length }
 const longChanges: GitFileChange[] = Array.from({ length: 48 }, (_, index) => ({ ...files[1], path: `docs/布局说明-${String(index + 1).padStart(2, '0')}.md` }))
 const commits: GitLogEntry[] = Array.from({ length: 50 }, (_, index) => ({
   hash: (index + 1).toString(16).padStart(40, 'a'), shortHash: (index + 1).toString(16).padStart(7, 'a'),
@@ -67,6 +71,10 @@ const server = createServer((request, response) => { void (async () => {
   }
   if (path === '/api/v1/git/action') {
     if (suggestion && request.method === 'POST' && input.op === 'suggest-message') {
+      if (input.expectedRoot !== workspace || input.bindingEpoch !== epoch || input.sessionId !== sessionId) {
+        throw new Error('Missing Git suggestion binding')
+      }
+      suggestionStarted?.()
       response.end(envelope(await suggestion)); return
     }
     actions.push(input)
@@ -97,6 +105,7 @@ const server = createServer((request, response) => { void (async () => {
       if (empty === undefined) throw new Error(`Unexpected background workspace Git read: ${op}`)
       response.end(envelope(empty)); return
     }
+    if (suggestion && op === 'diff') suggestionDiffs.push(url.searchParams)
     if (op === 'status' && statusGate) await statusGate
     if (op === 'lease' && leaseGate) await leaseGate
     if (op === 'log' && Number(url.searchParams.get('skip') ?? 0) > 0 && paginationGate) await paginationGate
@@ -118,6 +127,9 @@ const server = createServer((request, response) => { void (async () => {
       : op === 'stash-show-files' ? { success: true, content: `${files[0].path}\n${files[1].path}` }
       : op === 'stash-show' ? { success: true, content: 'diff --git a/layout.ts b/layout.ts\n+fixture layout' }
       : op === 'commit-show' ? { success: true, commit: commitShowOverride?.[url.searchParams.get('hash') ?? ''] ?? history.find(commit => commit.hash === url.searchParams.get('hash')) }
+      : op === 'diff' && url.searchParams.get('path')?.endsWith('.png') ? { success: true, diff: {
+        path: url.searchParams.get('path'), binary: true, oldContent: '', newContent: '', hunks: [], after: image,
+        ...(url.searchParams.get('path') === '04.png' ? { changeType: 'added' } : { changeType: 'modified', before: image }) } }
       : op === 'diff' ? { success: true, diff: { path: url.searchParams.get('path'), changeType: 'modified', binary: false,
         oldContent: 'export const layout = "before"\n', newContent: 'export const layout = "after"\n', hunks: [] } }
       : undefined
@@ -233,7 +245,7 @@ test.describe.serial('Git 面板紧凑布局', () => {
     app = await electron.launch({ args: [process.env.AETHER_E2E_APP_ENTRY || join(root, 'out/main/index.js'), `--user-data-dir=${fixture}`], cwd: root, env })
     page = await app.firstWindow(); page.on('pageerror', error => errors.push(error.message)); page.on('crash', () => errors.push('Renderer crashed'))
     await app.evaluate(({ BrowserWindow }) => { const window = BrowserWindow.getAllWindows()[0]; window.setMinimumSize(520, 600); window.setContentSize(1440, 900); window.show(); window.focus(); window.setIgnoreMouseEvents(true) })
-    await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+    await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
   })
   test.beforeEach(async () => {
     releasePagination?.(); paginationGate = undefined; releasePagination = undefined
@@ -359,6 +371,27 @@ test.describe.serial('Git 面板紧凑布局', () => {
     }
   })
 
+  test('新文件按目录汇总时不显示警告，仍达上限时在变更数处提示', async () => {
+    const refresh = panel().locator('.git-panel__toolbar').getByRole('button', { name: '刷新', exact: true })
+    const summary = panel().locator('.git-panel__summary')
+    const grouped: GitStatusResult = {
+      success: true, isRepo: true, truncated: true, untrackedMode: 'normal', truncatedLimit: 10,
+      files: [files[0], { path: 'node_modules/', changeType: 'untracked', staged: false, binary: false, additions: 0, deletions: 0 }]
+    }
+    statusOverride = grouped
+    await refresh.click()
+    await expect(summary).toHaveAttribute('title', /新文件按目录汇总/)
+    await expect(summary).toHaveText('2 个变更')
+    await expect(panel().locator('.git-panel__merge-banner')).toHaveCount(0)
+    statusOverride = { ...grouped, truncatedLimit: 2 }
+    await refresh.click()
+    await expect(summary).toHaveText('仅显示前 2 项变更')
+    statusOverride = undefined
+    await refresh.click()
+    await expect(summary).toHaveText('2 个变更')
+    await expect(summary).not.toHaveAttribute('title')
+  })
+
   test('工作区目录消失时显示不可用状态而不是初始化 Git 或原始 ENOENT', async ({}, info) => {
     statusOverride = { success: false, error: "ENOENT: no such file or directory, lstat 'C:\\workspace\\removed'" }
     await panel().locator('.git-panel__toolbar').getByRole('button', { name: '刷新', exact: true }).click()
@@ -409,6 +442,28 @@ test.describe.serial('Git 面板紧凑布局', () => {
     statusOverride = { success: false, errorCode: 'git-not-installed', error: 'spawn git ENOENT' }
     await refresh.click(); await expect(panel().getByRole('status')).toContainText('Git 不可用')
     await expect(init).toHaveCount(0)
+  })
+
+  test('Git 图片差异：新增只显示修改后，修改可切换版本与对比，再返回文本', async () => {
+    statusOverride = { success: true, isRepo: true, files: [files[1],
+      { ...files[1], path: '04.png', changeType: 'untracked', unstagedChange: 'untracked', binary: true },
+      { ...files[1], path: '05.png', binary: true }] }
+    await panel().locator('.git-panel__toolbar').getByRole('button', { name: '刷新', exact: true }).click()
+    const open = (path: string) => panel().locator(`[data-path="${path}"], .git-row[title="${path}"]`).click()
+    await open('04.png')
+    const preview = panel().locator('.snapshot-preview')
+    await expect(preview.locator('[data-side="after"] img')).toHaveJSProperty('naturalWidth', 1)
+    await expect(preview.locator('[data-side="before"]')).toHaveCount(0)
+    await open('05.png')
+    await expect(preview.locator('img')).toHaveCount(2)
+    await preview.getByRole('button', { name: '修改前', exact: true }).click()
+    await expect(preview.locator('[data-side="before"] img')).toBeVisible()
+    await expect(preview.locator('[data-side="after"]')).toHaveCount(0)
+    await preview.getByRole('button', { name: '对比', exact: true }).click()
+    await expect(preview.locator('img')).toHaveCount(2)
+    await open(files[1].path)
+    await expect(panel().locator('.monaco-diff-editor')).toBeVisible()
+    await expect(preview).toHaveCount(0)
   })
 
   test('文件差异宽栏左右并排、窄栏上下分区，比较操作与关闭始终可达', async ({}, info) => {
@@ -491,6 +546,49 @@ test.describe.serial('Git 面板紧凑布局', () => {
     await group('存储').focus(); await page.keyboard.press('Space')
     await expect(group('存储')).toHaveAttribute('aria-expanded', 'false')
     await expect(panel().locator('.git-panel__stash-row')).toHaveCount(0)
+  })
+
+  test('新引擎直接使用批量摘要，旧引擎仅补读已暂存的差异片段', async () => {
+    const input = panel().getByRole('textbox', { name: '提交信息', exact: true })
+    const button = panel().locator('.git-commitbar__ai')
+    for (const batched of [true, false]) {
+      await input.fill('')
+      suggestionDiffs.length = 0
+      suggestion = Promise.resolve({ success: true, ...(batched ? { aiContext: '【暂存区文件状态】\\nM\\tfile.ts' } : {}) })
+      await button.click()
+      await expect(input).toHaveValue('测试提交摘要')
+      await expect(button).toBeEnabled()
+      expect(suggestionDiffs).toHaveLength(batched ? 0 : 1)
+      if (!batched) expect(Object.fromEntries(suggestionDiffs[0])).toMatchObject({
+        path: files[0].path, staged: 'true', includeContent: 'false', expectedRoot: workspace, bindingEpoch: epoch
+      })
+    }
+  })
+
+  test('生成提交信息尚未返回时可以查看和刷新工作区差异', async () => {
+    const started = new Promise<void>(resolve => { suggestionStarted = resolve })
+    let release!: () => void
+    suggestion = new Promise(resolve => { release = () => resolve({ success: true, aiContext: '测试改动' }) })
+    const button = panel().locator('.git-commitbar__ai')
+    const diff = panel().getByRole('region', { name: '任务文件差异', exact: true })
+    try {
+      await button.click()
+      await started
+      await panel().locator(`[data-path="${files[1].path}"], .git-row[title="${files[1].path}"]`).click()
+      await expect(diff.locator('.view-lines').getByText('after', { exact: false }).first()).toBeVisible()
+      const diffReads = () => reads.filter(read => read === `${sessionId}:diff`).length
+      const before = diffReads()
+      await diff.getByRole('button', { name: '刷新差异' }).click()
+      await expect.poll(diffReads).toBeGreaterThan(before)
+      await expect(diff.getByText('正在加载差异…')).toHaveCount(0)
+      await expect(button.locator('.ui-spinner--grid')).toBeVisible()
+    } finally {
+      suggestionStarted = undefined
+      release()
+      await expect(button).toBeEnabled()
+    }
+    await expect(panel().getByRole('textbox', { name: '提交信息', exact: true })).toHaveValue('测试提交摘要')
+    await diff.getByRole('button', { name: '关闭差异' }).click()
   })
 
   test('AI 提交信息生成中四格可见，成功和失败后恢复星光图标', async () => {
@@ -622,8 +720,13 @@ test.describe.serial('Git 面板紧凑布局', () => {
       await expect(filter).toBeFocused()
       await filter.fill('命令面板'); await expect(filter).toHaveValue('命令面板')
       await settle(palette)
-      await expect(filter).toHaveCSS('outline-style', 'none')
-      await expect(filter).toHaveCSS('box-shadow', /inset/)
+      await expectFieldRing(filter)
+      const [paletteBox, filterBox] = await Promise.all([palette.boundingBox(), filter.boundingBox()])
+      expect(paletteBox).not.toBeNull()
+      expect(filterBox).not.toBeNull()
+      expect(filterBox!.x - paletteBox!.x).toBeGreaterThanOrEqual(6)
+      expect(filterBox!.y - paletteBox!.y).toBeGreaterThanOrEqual(6)
+      expect((paletteBox!.x + paletteBox!.width) - (filterBox!.x + filterBox!.width)).toBeGreaterThanOrEqual(6)
       await screenshot(info, `input-focus-palette-${appearance}`)
       await page.keyboard.press('Escape'); await expect(palette).toHaveCount(0)
     }

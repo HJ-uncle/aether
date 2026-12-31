@@ -15,6 +15,7 @@ import { DocumentPreview } from '../documents/DocumentPreview'
 import { DocumentMenuProvider, useDocumentContextMenu } from '@renderer/core/editor/useDocumentContextMenu'
 import { toast } from '@renderer/core/toast'
 import { ImageViewerDialog } from '../conversation/shared/ImageViewerDialog'
+import { useT } from '@renderer/core/i18n'
 
 interface FilePreviewProps {
   /** 文件名（用于判定预览方式与 MIME） */
@@ -58,6 +59,7 @@ export const FilePreview = memo(function FilePreview(props: FilePreviewProps): J
 })
 
 function BinaryFilePreview({ name, formatName = name, path, base64, bytes, size, active = true, videoWidth, videoHeight }: FilePreviewProps): JSX.Element {
+  const t = useT()
   const kind = previewKindFor(formatName)
 
   // 十六进制视图只解码前 16 KB：见 preview.ts 的 base64ToBytes 说明
@@ -87,14 +89,14 @@ function BinaryFilePreview({ name, formatName = name, path, base64, bytes, size,
   const videoRef = useRef<HTMLVideoElement>(null)
   const { menu } = useDocumentContextMenu(bodyRef, { hasContent: kind === 'hex', getText: kind === 'hex' ? () => dump : undefined,
     getExtraItems: () => {
-      if (isImage) return [{ id: 'edit-image', label: '标注图片', onSelect: () => setImageEditorOpen(true) }]
+      if (isImage) return [{ id: 'edit-image', label: t('editor.preview.annotateImage'), onSelect: () => setImageEditorOpen(true) }]
       const media = videoRef.current
       return media?.controls ? [
-        { id: 'media-play', label: media.paused ? '播放' : '暂停', onSelect: () => {
-          if (media.paused) void media.play().catch(() => toast.error('暂时无法播放此视频。'))
+        { id: 'media-play', label: media.paused ? t('editor.preview.play') : t('editor.preview.pause'), onSelect: () => {
+          if (media.paused) void media.play().catch(() => toast.error(t('editor.preview.videoPlayFailed')))
           else media.pause()
         } },
-        { id: 'media-mute', label: media.muted ? '取消静音' : '静音', onSelect: () => { media.muted = !media.muted } }
+        { id: 'media-mute', label: media.muted ? t('editor.preview.unmute') : t('editor.preview.mute'), onSelect: () => { media.muted = !media.muted } }
       ] : []
     } })
   const mediaRef = useRef<HTMLImageElement>(null)
@@ -204,7 +206,7 @@ function BinaryFilePreview({ name, formatName = name, path, base64, bytes, size,
       >
         {isImage ? (
           !src ? null : failedImage === src ? (
-            <p role="alert" className="notice notice--error">无法显示此图片。文件可能损坏，或格式不受支持。</p>
+            <p role="alert" className="notice notice--error">{t('editor.preview.imageError')}</p>
           ) : (
             <img
               key={src}
@@ -236,19 +238,19 @@ function BinaryFilePreview({ name, formatName = name, path, base64, bytes, size,
       </div>
 
       <footer className="preview__status">
-        <span>{previewLabel(kind)}</span>
+        <span>{previewLabel(kind, t)}</span>
         <span>{formatSize(size)}</span>
-        {kind === 'hex' ? <span>仅显示前 {formatSize(DEFAULT_HEX_BYTES)}</span> : null}
+        {kind === 'hex' ? <span>{t('editor.preview.hexTruncated', { size: formatSize(DEFAULT_HEX_BYTES) })}</span> : null}
         {isImage ? (
           <span className="preview__zoom">
-            <button type="button" className="preview__zoom-btn" title="标注图片" aria-label="标注图片" onClick={() => setImageEditorOpen(true)}><Icon name="pencil" /></button>
+            <button type="button" className="preview__zoom-btn" title={t('editor.preview.annotateImage')} aria-label={t('editor.preview.annotateImage')} onClick={() => setImageEditorOpen(true)}><Icon name="pencil" /></button>
             <button
               type="button"
               className="preview__zoom-btn"
               onClick={() => zoomBy(-ZOOM_STEP)}
               disabled={!view || view.scale <= view.minScale}
-              title="缩小"
-              aria-label="缩小"
+              title={t('editor.preview.zoomOut')}
+              aria-label={t('editor.preview.zoomOut')}
             >
               <Icon name="minus" />
             </button>
@@ -258,8 +260,8 @@ function BinaryFilePreview({ name, formatName = name, path, base64, bytes, size,
               className="preview__zoom-btn"
               onClick={() => zoomBy(ZOOM_STEP)}
               disabled={!view || view.scale >= MAX_SCALE}
-              title="放大"
-              aria-label="放大"
+              title={t('editor.preview.zoomIn')}
+              aria-label={t('editor.preview.zoomIn')}
             >
               <Icon name="plus" />
             </button>
@@ -268,8 +270,8 @@ function BinaryFilePreview({ name, formatName = name, path, base64, bytes, size,
               className="preview__zoom-btn"
               onClick={() => fitToContainer('animate')}
               disabled={!view}
-              title="适应窗口"
-              aria-label="适应窗口"
+              title={t('editor.preview.fitWindow')}
+              aria-label={t('editor.preview.fitWindow')}
             >
               <Icon name="fit-screen" />
             </button>
@@ -290,21 +292,22 @@ function BinaryFilePreview({ name, formatName = name, path, base64, bytes, size,
 function VideoPreview({ name, path, src, width, height, ref }: {
   name: string; path: string; src: string | undefined; width?: number; height?: number; ref: RefObject<HTMLVideoElement | null>
 }): JSX.Element {
+  const t = useT()
   const [measured, setMeasured] = useState<{ width: number; ratio: number }>()
   const [failed, setFailed] = useState(false)
   const declaredRatio = videoAspectRatio(width, height)
   const frame = declaredRatio && width !== undefined ? { width, ratio: declaredRatio } : measured
 
-  if (failed) return <p role="alert" className="notice notice--error">无法播放此视频。文件可能损坏，或编码格式不受支持。</p>
+  if (failed) return <p role="alert" className="notice notice--error">{t('editor.preview.videoError')}</p>
 
   const ready = frame !== undefined
   return <div className="preview__video-frame" style={frame ? {
     width: `min(${frame.width}px, 100cqw, calc(100cqh * ${frame.ratio}))`,
     aspectRatio: String(frame.ratio)
   } : undefined}>
-    {!ready || !src ? <span role="status">正在读取视频尺寸…</span> : null}
+    {!ready || !src ? <span role="status">{t('editor.preview.readingVideoDimensions')}</span> : null}
     {src ? <video ref={ref} className="preview__video" src={src} controls={ready} preload="metadata" title={path}
-      aria-label={`播放视频：${name}`} style={ready ? undefined : { visibility: 'hidden' }}
+      aria-label={t('editor.preview.playVideoAria', { name })} style={ready ? undefined : { visibility: 'hidden' }}
       onLoadedMetadata={({ currentTarget: video }) => {
         const ratio = videoAspectRatio(video.videoWidth, video.videoHeight)
         if (ratio === undefined) setFailed(true)
@@ -314,17 +317,18 @@ function VideoPreview({ name, path, src, width, height, ref }: {
 }
 
 function AudioPreview({ name, src }: { name: string; src: string }): JSX.Element {
+  const t = useT()
   const [failedSource, setFailedSource] = useState<string>()
   if (failedSource === src) {
-    return <p role="alert" className="notice notice--error">无法播放此音频。文件可能损坏，或编码格式不受支持。</p>
+    return <p role="alert" className="notice notice--error">{t('editor.preview.audioError')}</p>
   }
   return <audio className="preview__audio" src={src} controls preload="metadata"
-    aria-label={`播放音频：${name}`} onError={() => setFailedSource(src)} />
+    aria-label={t('editor.preview.playAudioAria', { name })} onError={() => setFailedSource(src)} />
 }
 
-function previewLabel(kind: string): string {
-  if (kind === 'image') return '图片预览'
-  if (kind === 'video') return '视频预览'
-  if (kind === 'audio') return '音频预览'
-  return '十六进制预览'
+function previewLabel(kind: string, t: ReturnType<typeof useT>): string {
+  if (kind === 'image') return t('editor.preview.kind.image')
+  if (kind === 'video') return t('editor.preview.kind.video')
+  if (kind === 'audio') return t('editor.preview.kind.audio')
+  return t('editor.preview.kind.hex')
 }

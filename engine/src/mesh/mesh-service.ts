@@ -13,6 +13,7 @@ import {
   buildLocalSessionCatalogForPeer,
   collectLocalGitRemotes,
   diffSessionCatalogs,
+  hasLocalSessionInCatalog,
   resolveLocalSessionTenantId,
   resolvePeerImportTenantId,
 } from './catalog.js'
@@ -774,7 +775,7 @@ export class MeshService {
 
     this.assertExecutionTarget(peer, probe.profile)
     const wsMode = options.workspaceMode ?? 'none'
-    const syncContext = wsMode !== 'none' || (await buildLocalSessionCatalog(tenantId)).some(s => s.sessionId === options.sessionId)
+    const syncContext = wsMode !== 'none' || await hasLocalSessionInCatalog(options.sessionId, tenantId)
     const lease = await this.acquirePeerLease(peer.nodeId, {
       sessionId: options.sessionId,
       purpose: options.kind === 'subagent-offload' ? 'subagent-offload' : 'remote-dispatch',

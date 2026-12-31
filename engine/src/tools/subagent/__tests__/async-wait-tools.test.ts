@@ -154,4 +154,43 @@ describe('subagent wait, cancel and send tool contracts', () => {
       clientMessageId: 'tool-call-1', source: 'subagent_send', collaborationKind: 'progress', enqueuedAt: expect.any(Number),
     }, 'r-live')
   })
+
+  it('tolerates strict-schema empty placeholders and redundant runId included in runIds', async () => {
+    fixture.wait.mockResolvedValueOnce(completed('one'))
+    const waitSingle = await subagentWaitTool.execute({ runId: 'one', runIds: [], all: false, timeoutMs: null }, ctx)
+    expect(waitSingle.success, waitSingle.output).toBe(true)
+    expect(fixture.wait).toHaveBeenCalledWith(ctx, 'one', { timeoutMs: undefined })
+
+    fixture.waitMany.mockResolvedValueOnce({ state: 'completed', runs: [completed('one'), completed('two')] })
+    const waitRedundant = await subagentWaitTool.execute({ runId: 'one', runIds: ['one', 'two'], all: false, timeoutMs: 5000 }, ctx)
+    expect(waitRedundant.success, waitRedundant.output).toBe(true)
+    expect(fixture.waitMany).toHaveBeenCalledWith(ctx, ['one', 'two'], { timeoutMs: 5000 })
+
+    fixture.waitAll.mockResolvedValueOnce({ state: 'completed', runs: [completed('one')] })
+    const waitAll = await subagentWaitTool.execute({ runId: '', runIds: [], all: true }, ctx)
+    expect(waitAll.success, waitAll.output).toBe(true)
+    expect(fixture.waitAll).toHaveBeenCalledWith(ctx, { timeoutMs: undefined })
+
+    fixture.cancelMany.mockResolvedValueOnce({ state: 'completed', runs: [completed('one', 'cancelled'), completed('two', 'cancelled')] })
+    const cancelRedundant = await subagentCancelTool.execute({ runId: 'one', runIds: ['one', 'two'], all: false }, ctx)
+    expect(cancelRedundant.success, cancelRedundant.output).toBe(true)
+    expect(fixture.cancelMany).toHaveBeenCalledWith(ctx, ['one', 'two'], { timeoutMs: undefined })
+
+    // Disjoint runId + runIds and all-empty placeholders remain rejected.
+    expect((await subagentWaitTool.execute({ runId: 'one', runIds: ['two'], all: false }, ctx)).success).toBe(false)
+    expect((await subagentWaitTool.execute({ runId: '', runIds: [], all: false }, ctx)).success).toBe(false)
+    expect((await subagentCancelTool.execute({ runId: 'one', runIds: ['two'], all: false }, ctx)).success).toBe(false)
+
+    // subagent_send tolerates null/blank mutually exclusive sibling and blank/null requestKey.
+    fixture.getRunHeader.mockResolvedValueOnce({ runId: 'r-live', childSessionId: 'child-live', rootSessionId: 'parent', status: 'running' })
+    fixture.send.mockResolvedValueOnce({ ok: true, state: 'queued' })
+    const sent = await subagentSendTool.execute({ recipientParticipantId: '', runId: 'r-live', message: 'ping', requestKey: '' }, ctx)
+    expect(sent.success, sent.output).toBe(true)
+    expect(fixture.send).toHaveBeenCalledWith('child-live', expect.objectContaining({ clientMessageId: 'tool-call-1', message: 'ping' }), 'r-live')
+
+    fixture.getRunHeader.mockResolvedValueOnce({ runId: 'r-live', childSessionId: 'child-live', rootSessionId: 'parent', status: 'running' })
+    fixture.send.mockResolvedValueOnce({ ok: true, state: 'queued' })
+    const sentNull = await subagentSendTool.execute({ recipientParticipantId: null, runId: 'r-live', message: 'ping2', requestKey: null }, ctx)
+    expect(sentNull.success, sentNull.output).toBe(true)
+  })
 })

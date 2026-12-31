@@ -3,12 +3,12 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { closeMemoryDb, initMemoryDb } from '../../../storage/memory/db.js'
+import { closeMemoryDb, getMemoryDb, initMemoryDb } from '../../../storage/memory/db.js'
 import { MEMORY_SCHEMA } from '../../../storage/memory/schema.js'
 import { SQLiteMemoryManager } from '../../../storage/memory/memory-manager.js'
 import { getSessionMemorySettings, setMemoryPreferences, setSessionMemoryEnabled, setSessionMemoryScope } from '../../../storage/memory/settings.js'
 import { createLLMAdapterWithDbConfig } from '../../../core/llm-adapter/index.js'
-import { buildMemoryRecallBlock, extractAndStoreMemories, reserveMemoryExtraction } from '../extractor.js'
+import { buildMemoryRecallBlock, extractAndStoreMemories, filterExtractableMessages, maintainMemoryEmbeddings, reserveMemoryExtraction } from '../extractor.js'
 import type { MemoryScope } from '../../../storage/memory/types.js'
 import { createMemoryTools } from '../../../tools/memory/memory-tool.js'
 import type { AgentContext } from '../../../core/agent-context/types.js'
@@ -58,6 +58,40 @@ describe('independent runtime memory scopes', () => {
     await manager.createNode({ type: 'fact', summary: 'Foreign tenant contract' }, { ...global, tenantId: 'other-tenant' })
     expect(await buildMemoryRecallBlock(tenantId, 'Find my contract', credentials, { sessionId, scopes: ['session', 'global'] })).toBe('')
     expect(createLLMAdapterWithDbConfig).not.toHaveBeenCalled()
+  })
+
+  it('keeps hidden explicit rows out of legacy tools and model requests, and marks actual extraction automatic', async () => {
+    const protectedNode = await manager.createNode({ type: 'fact', summary: 'Hidden rule', importance: 0.1 }, session)
+    await getMemoryDb().execute({ sql: "UPDATE memory_nodes SET origin='explicit' WHERE id=?", args: [protectedNode.id] })
+    expect(await buildMemoryRecallBlock(tenantId, 'find this rule', credentials, { sessionId, scopes: ['session'] })).toBe('')
+    expect(createLLMAdapterWithDbConfig).not.toHaveBeenCalled()
+    const ctx = { tenantId, sessionId, memoryScopes: ['session'] } as unknown as AgentContext
+    const tools = createMemoryTools()
+    const page = await tools.find(tool => tool.name === 'list_memories')!.execute({}, ctx)
+    expect(JSON.stringify(page)).not.toContain('Hidden rule')
+    expect(JSON.stringify(page)).not.toContain(protectedNode.id)
+    const removal = await tools.find(tool => tool.name === 'forget')!.execute({ id: protectedNode.id }, ctx)
+    expect(removal.success).toBe(false)
+    adapter(JSON.stringify([{ type: 'fact', content: 'Independent rule', importance: 0.9, emotion: 0, tags: ['fixture'] }]))
+    expect(await extracted(['session'])).toMatchObject({ stored: 1, errors: [] })
+    expect(await manager.findNodeBySummary('Independent rule', session)).toMatchObject({ origin: 'automatic', revision: 1 })
+    expect(await manager.getNode(protectedNode.id, session)).toMatchObject({ origin: 'explicit', revision: 1, importance: 0.1 })
+  })
+
+  it('does not serialize internal origin or revision changes into recall text or legacy tool results', async () => {
+    const record = await manager.createNode({ type: 'fact', summary: 'contract', tags: ['A'] }, session)
+    adapter('contract')
+    const ctx = { tenantId, sessionId, memoryScopes: ['session'] } as unknown as AgentContext
+    const list = createMemoryTools().find(tool => tool.name === 'list_memories')!
+    const render = async () => ({
+      block: await buildMemoryRecallBlock(tenantId, 'contract', credentials, { sessionId, scopes: ['session'] }),
+      page: await list.execute({}, ctx),
+    })
+    const before = await render()
+    expect(before.block).toContain(record.id)
+    expect(before.page.output).toContain(record.id)
+    await getMemoryDb().execute({ sql: "UPDATE memory_nodes SET revision=9201,origin='automatic' WHERE id=?", args: [record.id] })
+    expect(await render()).toEqual(before)
   })
 
   it.each(['你好！', ' 在吗？ ', 'HELLO!', '嗨'])('skips an exact greeting without a provider: %s', async query => {
@@ -342,5 +376,122 @@ describe('independent runtime memory scopes', () => {
     expect(result).toMatchObject({ stored: 2, errors: [] })
     expect((await manager.listNodes({}, session)).map(node => node.summary).sort()).toEqual(['key = A B', 'src/token.ts'])
     expect(complete).toHaveBeenCalledTimes(1)
+  })
+
+  it('explicit-only recall runs bounded local SQL with zero LLM, vector or graph calls and never leaks hidden rows', async () => {
+    const explicitSession = await manager.createExplicitNode({ type: 'preference', summary: 'Use TypeScript strictly' }, session)
+    const explicitGlobal = await manager.createExplicitNode({ type: 'preference', summary: 'Reply in Simplified Chinese' }, global)
+    const hiddenLegacy = await manager.createNode({ type: 'fact', summary: 'Hidden legacy linked secret' }, session)
+    const hiddenGlobal = await manager.createNode({ type: 'fact', summary: 'Hidden global auto secret' }, global)
+    await manager.createEdge({ sourceNodeId: explicitSession.id, targetNodeId: hiddenLegacy.id, type: 'part_of' }, session)
+    await manager.createEdge({ sourceNodeId: explicitGlobal.id, targetNodeId: hiddenGlobal.id, type: 'part_of' }, global)
+
+    const traverseSpy = vi.spyOn(SQLiteMemoryManager.prototype, 'traversePath')
+    const relatedSpy = vi.spyOn(SQLiteMemoryManager.prototype, 'getRelatedNodes')
+    try {
+      const recallPolicy = [
+        { scope: 'session' as const, origins: ['explicit'] as const },
+        { scope: 'global' as const, origins: ['explicit'] as const },
+      ]
+      const block = await buildMemoryRecallBlock(tenantId, 'Write a JSON parser', credentials, { sessionId, recallPolicy })
+      expect(block).toContain('Use TypeScript strictly')
+      expect(block).toContain('Reply in Simplified Chinese')
+      expect(block).not.toContain('Hidden legacy linked secret')
+      expect(block).not.toContain('Hidden global auto secret')
+      expect(createLLMAdapterWithDbConfig).not.toHaveBeenCalled()
+      expect(traverseSpy).not.toHaveBeenCalled()
+      expect(relatedSpy).not.toHaveBeenCalled()
+
+      // Empty explicit set skips immediately even when legacy/automatic rows exist in the namespace.
+      await manager.deleteNode(explicitSession.id, { ...session, origins: ['explicit'] })
+      await manager.deleteNode(explicitGlobal.id, { ...global, origins: ['explicit'] })
+      expect(await buildMemoryRecallBlock(tenantId, 'Write a JSON parser', credentials, { sessionId, recallPolicy })).toBe('')
+      expect(createLLMAdapterWithDbConfig).not.toHaveBeenCalled()
+    } finally {
+      traverseSpy.mockRestore()
+      relatedSpy.mockRestore()
+    }
+  })
+
+  it('mixed auto recall surfaces global explicit rules alongside session automatic recall without leaking global legacy rows', async () => {
+    await manager.createExplicitNode({ type: 'preference', summary: 'Global pinned convention' }, global)
+    await manager.createNode({ type: 'fact', summary: 'Global hidden legacy note' }, global)
+    await manager.createNode({ type: 'fact', summary: 'Session contract detail' }, session)
+    const complete = adapter('contract')
+    const block = await buildMemoryRecallBlock(tenantId, 'Check contract detail', credentials, {
+      sessionId,
+      scopes: ['session'],
+      recallPolicy: [
+        { scope: 'session', origins: ['legacy', 'automatic', 'explicit'] },
+        { scope: 'global', origins: ['explicit'] },
+      ],
+    })
+    expect(complete).toHaveBeenCalledTimes(1)
+    expect(block).toContain('Global pinned convention')
+    expect(block).toContain('Session contract detail')
+    expect(block).not.toContain('Global hidden legacy note')
+  })
+
+  it('excludes cancelled, failed, explicit and v1 management turns from automatic extraction per turn', async () => {
+    const complete = adapter(JSON.stringify([{ type: 'fact', content: 'Keep normal turn fact', importance: 0.9, emotion: 0, tags: ['ok'] }]))
+    const multiTurn = [
+      { conversationId: 'turn-cancelled', role: 'user', content: 'Remember secret A' },
+      { conversationId: 'turn-cancelled', role: 'assistant', content: '', toolCall: { id: 'c1', name: 'remember', args: { content: 'secret A' } } },
+      { conversationId: 'turn-cancelled', role: 'tool', content: 'Cancelled', toolCallId: 'c1', metadata: { success: false } },
+      { conversationId: 'turn-explicit', role: 'user', content: 'Update preference B' },
+      { conversationId: 'turn-explicit', role: 'assistant', content: '', toolCall: { id: 'c2', name: 'remember', args: { content: 'B' } } },
+      { conversationId: 'turn-explicit', role: 'tool', content: 'Updated', toolCallId: 'c2', metadata: { success: true, memoryMutation: { action: 'update', origin: 'explicit', id: 'n2', summary: 'B' } } },
+      { conversationId: 'turn-normal', role: 'user', content: 'Keep normal turn fact' },
+      { conversationId: 'turn-normal', role: 'assistant', content: 'Noted.' },
+    ]
+    expect(filterExtractableMessages(multiTurn).map(m => m.conversationId)).toEqual(['turn-normal', 'turn-normal'])
+    // Cancelled-only turn skips LLM completely.
+    expect(await extractAndStoreMemories({ tenantId, sessionId, memoryScopes: ['session'], llm: credentials, messages: multiTurn.slice(0, 3) }))
+      .toEqual({ extracted: 0, stored: 0, errors: [] })
+    expect(createLLMAdapterWithDbConfig).not.toHaveBeenCalled()
+
+    // In v1 mode (excludeManagementTurns: true), even a succeeded remember/forget turn is skipped completely.
+    const managedTurn = [
+      { conversationId: 'turn-managed', role: 'user', content: 'Save rule X' },
+      { conversationId: 'turn-managed', role: 'assistant', content: '', toolCall: { id: 'c3', name: 'remember', args: { content: 'rule X' } } },
+      { conversationId: 'turn-managed', role: 'tool', content: 'Saved', toolCallId: 'c3', metadata: { success: true, memoryMutation: { action: 'remember', id: 'n3', summary: 'rule X' } } },
+    ]
+    expect(await extractAndStoreMemories({ tenantId, sessionId, memoryScopes: ['session'], llm: credentials, messages: managedTurn, excludeManagementTurns: true }))
+      .toEqual({ extracted: 0, stored: 0, errors: [] })
+    expect(createLLMAdapterWithDbConfig).not.toHaveBeenCalled()
+
+    // Multi-turn input extracts only the normal turn.
+    expect(await extractAndStoreMemories({ tenantId, sessionId, memoryScopes: ['session'], llm: credentials, messages: multiTurn }))
+      .toMatchObject({ stored: 1, errors: [] })
+    expect(complete).toHaveBeenCalledTimes(1)
+    expect(complete.mock.calls[0][0][0].content).not.toContain('secret A')
+    expect(complete.mock.calls[0][0][0].content).not.toContain('preference B')
+  })
+
+  it('re-verifies original automatic write scope before committing and discards when tightened instead of redirecting', async () => {
+    let allowed = true
+    const output = JSON.stringify([{ type: 'fact', content: 'Should be discarded on tighten', importance: 0.9, emotion: 0, tags: ['tighten'] }])
+    const complete = adapter(output)
+    complete.mockImplementationOnce(async () => {
+      // Policy tightens while extraction LLM is in flight (e.g., session auto disabled while global remains on).
+      allowed = false
+      return { content: output, promptTokens: 1, completionTokens: 1, finishReason: 'stop' }
+    })
+    const result = await extractAndStoreMemories({
+      tenantId,
+      sessionId,
+      memoryScopes: ['global', 'session'],
+      llm: credentials,
+      messages: [{ role: 'user', content: 'Private detail during tightening' }],
+      verifyWriteScope: scope => scope === 'session' && allowed,
+    })
+    expect(result).toMatchObject({ extracted: 1, stored: 0, errors: [] })
+    expect(await manager.countNodes({}, session)).toBe(0)
+    expect(await manager.countNodes({}, global)).toBe(0)
+
+    // Embedding maintenance also honors verifyScope and skips tightened scopes.
+    await manager.createNode({ type: 'fact', summary: 'Needs backfill' }, session)
+    await maintainMemoryEmbeddings(tenantId, { sessionId, scopes: ['session'] }, undefined, () => false)
+    expect((await manager.findNodeBySummary('Needs backfill', session))?.embeddingJson).toBeNull()
   })
 })

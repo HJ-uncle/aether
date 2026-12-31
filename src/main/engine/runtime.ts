@@ -1,3 +1,4 @@
+import { tMain } from '../i18n'
 import { app } from 'electron'
 import { existsSync, readFileSync } from 'node:fs'
 import { execFile } from 'node:child_process'
@@ -149,8 +150,8 @@ export function resolveRuntime(): ResolvedRuntime | null {
   })
 
   if (!existsSync(entryPath)) {
-    if (source === 'env') throw new Error(`开发版找不到 AETHER_IDE_ENGINE_ENTRY 指定的引擎入口：${entryPath}`)
-    if (source === 'imported') throw new Error('选用的本机引擎包不完整。请在「本机引擎 → 高级设置」切换到完整的版本。')
+    if (source === 'env') throw new Error(tMain('engRt.envEntryMissing', { entryPath }))
+    if (source === 'imported') throw new Error(tMain('engRt.importedIncomplete'))
     return null
   }
 
@@ -159,9 +160,9 @@ export function resolveRuntime(): ResolvedRuntime | null {
   try {
     manifest = parseEngineManifest(JSON.parse(readFileSync(manifestPath, 'utf-8')))
   } catch {
-    if (source === 'imported') throw new Error('选用的本机引擎包损坏或版本不兼容。请在高级设置中导入并选用配套版本。')
-    if (source === 'bundled') throw new Error('内置引擎文件损坏或版本不兼容。请重新安装完整的 Aether 客户端，或连接其他引擎。')
-    throw new Error(`开发版引擎构建信息缺失或不兼容，请重新构建配套引擎：${manifestPath}`)
+    if (source === 'imported') throw new Error(tMain('engRt.importedCorrupt'))
+    if (source === 'bundled') throw new Error(tMain('engRt.bundledCorrupt'))
+    throw new Error(tMain('engRt.devManifestMissing', { manifestPath }))
   }
   const root = dirname(dirname(entryPath))
   const binary = process.platform === 'win32' ? 'node.exe' : 'node'
@@ -175,8 +176,8 @@ export function resolveRuntime(): ResolvedRuntime | null {
     nodePath = process.execPath
   }
   if (!existsSync(nodePath)) throw new Error(source === 'imported'
-    ? '选用的本机引擎包缺少运行所需组件。请在高级设置中切换到完整的版本。'
-    : '内置引擎缺少运行所需组件。请重新安装完整的 Aether 客户端，或连接其他引擎。')
+    ? tMain('engRt.importedMissingComp')
+    : tMain('engRt.bundledMissingComp'))
   return {
     nodePath,
     entryPath,
@@ -204,10 +205,10 @@ export function assertLocalRuntimeAvailable(): void {
       // Validate manifest eagerly so a corrupted bundle fails preflight before retiring a live remote connection.
       readBundledEngineBundle(process.resourcesPath, platform)
       if (!hasBundledEngineArchive(process.resourcesPath, platform)) {
-        throw new Error('内置引擎压缩包缺失或大小不匹配，请重新安装完整的 Aether 客户端，或连接其他引擎。')
+        throw new Error(tMain('bundled.archiveMissing'))
       }
       if (!resolveBundledToolchainNode()) {
-        throw new Error('内置引擎缺少运行所需组件。请重新安装完整的 Aether 客户端，或连接其他引擎。')
+        throw new Error(tMain('engRt.bundledMissingComp'))
       }
       return
     }
@@ -219,14 +220,14 @@ export function assertLocalRuntimeAvailable(): void {
 export function requireLocalRuntime(): ResolvedRuntime {
   const runtime = resolveRuntime()
   if (runtime) return runtime
-  const external = '也可以在「引擎管理」选择「连接其他引擎」。'
+  const external = tMain('engRt.externalHint')
   const canImport = canImportLocalRuntime()
   if (!app.isPackaged) {
-    const importHint = canImport ? '可在「本机引擎 → 高级设置」导入并选用配套引擎包。' : ''
-    throw new Error('未找到本机引擎。' + importHint + external + '开发版还可重新构建配套引擎或检查 AETHER_IDE_ENGINE_ENTRY。')
+    const importHint = canImport ? tMain('engRt.importHint') : ''
+    throw new Error(tMain('engRt.notFoundDev', { importHint, externalHint: external }))
   }
-  throw new Error(canImport ? '未找到本机引擎。请在「本机引擎 → 高级设置」导入并选用配套的 .tgz 引擎包。' + external
-    : '此客户端缺少本机引擎所需组件，请安装包含本机引擎的完整 Aether 客户端。' + external)
+  throw new Error(canImport ? tMain('engRt.notFoundImport', { externalHint: external })
+    : tMain('engRt.notFoundPackaged', { externalHint: external }))
 }
 
 export async function runtimeEnvironment(runtime: ResolvedRuntime, selectedProject?: string): Promise<{ cwd: string; env: Record<string, string> }> {
@@ -265,7 +266,7 @@ export async function migrateLegacyModels(
   const source = legacyEngineDataFile()
   if (!existsSync(source)) return
   const entry = join(dirname(runtime.entryPath), 'storage', 'dev-migration.js')
-  if (!existsSync(entry)) throw new Error('引擎缺少开发模型配置迁移入口，请重新构建引擎')
+  if (!existsSync(entry)) throw new Error(tMain('engRt.migrationEntryMissing'))
   const config = await runtimeEnvironment(runtime)
   try {
     await promisify(execFile)(
@@ -283,6 +284,6 @@ export async function migrateLegacyModels(
   } catch {
     signal.throwIfAborted()
     // execFile errors include stdout/stderr; never forward credential-related process output to IPC.
-    throw new Error('旧模型配置迁移失败，原数据库和密钥已保留；请检查引擎迁移入口后重试')
+    throw new Error(tMain('engRt.migrationFailed'))
   }
 }

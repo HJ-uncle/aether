@@ -8,6 +8,7 @@ import {
   isRemoteEngine,
   subscribeEngineSource
 } from '../engine/source'
+import { t } from '../i18n'
 
 interface Selection {
   source: string
@@ -57,7 +58,7 @@ export interface WorkspaceTarget {
 
 export function captureWorkspaceTarget(): WorkspaceTarget {
   const key = workspaceConnectionKey()
-  if (key === 'remote:unavailable') throw new Error('远端连接或会话尚未就绪')
+  if (key === 'remote:unavailable') throw new Error(t('core.workspace.remoteNotReady'))
   return {
     key,
     generation: getEngineSource(),
@@ -69,7 +70,7 @@ export function captureWorkspaceTarget(): WorkspaceTarget {
 
 export function assertWorkspaceTarget(target: WorkspaceTarget): void {
   if (target.key !== workspaceConnectionKey() || target.generation !== getEngineSource()) {
-    throw new Error('工作区连接或会话已经切换，已取消旧文件操作')
+    throw new Error(t('core.workspace.switchedCancelled'))
   }
 }
 

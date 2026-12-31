@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type JSX } from 'react'
+import { t as translate, useT } from '@renderer/core/i18n'
 import { requestOrThrow } from '@renderer/core/engine/client'
 import { getEngineSource, getExpectedEngine } from '@renderer/core/engine/source'
 import { installPluginImport, type PluginImport, type PluginRecord } from '@renderer/core/engine/plugins'
@@ -13,21 +14,32 @@ type PreviewItem = { fileName: string; import?: PluginImport; error?: string }
 const MAX_PLUGINS = 20
 const message = (error: unknown): string => error instanceof Error ? error.message : String(error)
 const installable = (job?: PluginImport): boolean => Boolean(job?.manifest && (job.status === 'prepared' || (job.status === 'failed' && job.failureStage === 'install')))
-const statusLabels: Record<string, string> = { preparing: '正在准备', prepared: '可导入', installing: '正在导入', installed: '已导入', failed: '失败', cancelled: '已取消', unknown: '待确认' }
+function statusLabel(status: string, t: ReturnType<typeof useT>): string {
+  switch (status) {
+    case 'preparing': return t('plugins.archiveImport.status.preparing')
+    case 'prepared': return t('plugins.archiveImport.status.prepared')
+    case 'installing': return t('plugins.archiveImport.status.installing')
+    case 'installed': return t('plugins.archiveImport.status.installed')
+    case 'failed': return t('plugins.archiveImport.status.failed')
+    case 'cancelled': return t('plugins.archiveImport.status.cancelled')
+    case 'unknown': return t('plugins.archiveImport.status.unknown')
+    default: return t('plugins.archiveImport.status.unknown')
+  }
+}
 
-function conflicts(rows: ImportRow[], plugins: PluginRecord[]): Map<number, string> {
+function conflicts(rows: ImportRow[], plugins: PluginRecord[], t: ReturnType<typeof useT>): Map<number, string> {
   const existing = new Set(plugins.map(plugin => plugin.id)), seen = new Set<string>(), result = new Map<number, string>()
   for (const row of rows) {
     const id = row.job?.manifest?.id
     if (!id) continue
     if (row.job?.status === 'installed') { seen.add(id); continue }
     if (seen.has(id)) {
-      result.set(row.key, '与本批另一插件的标识重复。')
+      result.set(row.key, t('plugins.archiveImport.conflict.duplicate'))
     } else if (existing.has(id)) {
       // Allow same-origin upgrade; only block foreign-origin replacement until explicitly confirmed.
       const upgrade = row.job?.upgradeInfo
       if (upgrade && !upgrade.sameOrigin && !row.confirmOriginChange) {
-        result.set(row.key, '与已安装插件同名但来源不同，请展开确认「确认替换异源插件」后再安装。')
+        result.set(row.key, t('plugins.archiveImport.conflict.foreignOrigin'))
       }
     }
     if (installable(row.job)) seen.add(id)
@@ -39,8 +51,8 @@ function readArchive(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
     reader.onload = () => resolve(String(reader.result).split(',')[1])
-    reader.onerror = () => reject(new Error('读取压缩包失败，请重新选择文件。'))
-    reader.onabort = () => reject(new Error('已取消读取压缩包。'))
+    reader.onerror = () => reject(new Error(translate('plugins.archiveImport.error.readFailed')))
+    reader.onabort = () => reject(new Error(translate('plugins.archiveImport.error.readAborted')))
     reader.readAsDataURL(file)
   })
 }
@@ -53,6 +65,7 @@ export function PluginArchiveImport({ format, plugins, onBusyChange, onInstalled
   onInstalled: (plugin: { id: string; name: string }) => void
   onDone: () => void
 }): JSX.Element {
+  const t = useT()
   const connection = useRef({ source: getEngineSource(), expectedEngine: getExpectedEngine() }).current
   const mounted = useRef(true), working = useRef(false), nextKey = useRef(0), input = useRef<HTMLInputElement>(null)
   const ownedJobs = useRef(new Set<string>()), installingJobs = useRef(new Set<string>())
@@ -75,7 +88,7 @@ export function PluginArchiveImport({ format, plugins, onBusyChange, onInstalled
       }
     }
   }, [connection, onBusyChange])
-  const blocked = conflicts(rows, plugins)
+  const blocked = conflicts(rows, plugins, t)
   const candidates = rows.filter(row => installable(row.job) && !blocked.has(row.key))
   const selected = candidates.filter(row => row.selected)
   const installed = rows.filter(row => row.job?.status === 'installed').length
@@ -108,14 +121,14 @@ export function PluginArchiveImport({ format, plugins, onBusyChange, onInstalled
         } catch (failure) { failures.push(message(failure)) }
       }
     }
-    if (failures.length && current()) throw new Error(`还有 ${failures.length} 项预览未释放，请重试。${failures[0]}`)
+    if (failures.length && current()) throw new Error(t('plugins.archiveImport.error.discardFailed', { count: failures.length, detail: failures[0] }))
   }
   const selectFiles = async (next: File[]): Promise<void> => {
     await discardPreviews()
     if (!current()) return
     setRows([]); setExpanded(new Set()); setProgress(''); setError(''); setFiles([])
     if (next.length > MAX_PLUGINS || next.reduce((total, file) => total + file.size, 0) > 50 * 1024 * 1024) {
-      setError('一次最多选择 20 个 ZIP，总大小不能超过 50 MiB。')
+      setError(t('plugins.archiveImport.error.tooManyTotal'))
       if (input.current) input.current.value = ''
       return
     }
@@ -129,11 +142,11 @@ export function PluginArchiveImport({ format, plugins, onBusyChange, onInstalled
     let count = 0
     for (let index = 0; index < targetFiles.length && current(); index++) {
       const file = targetFiles[index]
-      setProgress(`正在读取 ${index + 1}/${targetFiles.length}：${file.name}`)
+      setProgress(t('plugins.archiveImport.progress.reading', { current: index + 1, total: targetFiles.length, name: file.name }))
       try {
-        if (count >= MAX_PLUGINS) throw new Error('本批最多预览 20 个插件，请分批导入。')
-        if (!file.name.toLowerCase().endsWith('.zip')) throw new Error('请选择 ZIP 文件。')
-        if (file.size > 20 * 1024 * 1024) throw new Error('单个压缩包不能超过 20 MiB。')
+        if (count >= MAX_PLUGINS) throw new Error(t('plugins.archiveImport.error.batchLimit'))
+        if (!file.name.toLowerCase().endsWith('.zip')) throw new Error(t('plugins.archiveImport.error.notZip'))
+        if (file.size > 20 * 1024 * 1024) throw new Error(t('plugins.archiveImport.error.fileTooLarge'))
         const base64 = await readArchive(file)
         if (!current()) return
         const response = await requestOrThrow<{ imports: PreviewItem[] }>({ method: 'POST', path: '/plugins/imports/preview-batch', expectedEngine: connection.expectedEngine,
@@ -147,7 +160,7 @@ export function PluginArchiveImport({ format, plugins, onBusyChange, onInstalled
           }
           return
         }
-        if (!Array.isArray(response?.imports) || !response.imports.length || response.imports.length > MAX_PLUGINS - count) throw new Error('批量预览结果无效，请更新引擎后重试。')
+        if (!Array.isArray(response?.imports) || !response.imports.length || response.imports.length > MAX_PLUGINS - count) throw new Error(t('plugins.archiveImport.error.invalidPreview'))
         count += response.imports.length
         for (const item of response.imports) if (item.import && item.import.status !== 'installed') ownedJobs.current.add(item.import.jobId)
         const added = response.imports.map(item => ({ key: nextKey.current++, fileName: response.imports.length === 1 ? file.name : `${file.name} / ${item.fileName}`,
@@ -157,7 +170,7 @@ export function PluginArchiveImport({ format, plugins, onBusyChange, onInstalled
         if (current()) setRows(previous => [...previous, { key: nextKey.current++, fileName: file.name, selected: false, error: message(cause) }])
       }
     }
-    if (current()) setProgress('预览完成')
+    if (current()) setProgress(t('plugins.archiveImport.progress.previewDone'))
   }
   const preview = async (): Promise<void> => previewFiles(files)
   const refreshRow = async (row: ImportRow): Promise<PluginImport | undefined> => {
@@ -173,7 +186,7 @@ export function PluginArchiveImport({ format, plugins, onBusyChange, onInstalled
     for (const [index, row] of selected.entries()) {
       if (!current() || !row.job?.manifest) return
       const isUpgrade = Boolean(row.job.upgradeInfo)
-      setProgress(`正在${isUpgrade ? '升级' : '安装'} ${index + 1}/${selected.length}：${row.job.manifest.name}`)
+      setProgress(t(isUpgrade ? 'plugins.archiveImport.progress.upgrading' : 'plugins.archiveImport.progress.installing', { current: index + 1, total: selected.length, name: row.job.manifest.name }))
       update(row.key, { job: { ...row.job, status: 'installing' }, error: undefined })
       installingJobs.current.add(row.job.jobId)
       try {
@@ -207,7 +220,7 @@ export function PluginArchiveImport({ format, plugins, onBusyChange, onInstalled
           if (job?.status === 'installed') { completed++; continue }
           update(row.key, { error: job?.error || message(cause) })
         } catch {
-          update(row.key, { job: { ...row.job, status: 'unknown' }, selected: false, error: `${message(cause)} 导入结果待确认，请刷新此项。` })
+          update(row.key, { job: { ...row.job, status: 'unknown' }, selected: false, error: t('plugins.archiveImport.error.unknownResult', { message: message(cause) }) })
         }
         errors++
       } finally {
@@ -219,45 +232,47 @@ export function PluginArchiveImport({ format, plugins, onBusyChange, onInstalled
       }
     }
     if (current()) {
-      setProgress(`本次已导入 ${completed} 个${errors ? `，失败 ${errors} 个` : ''}`)
+      setProgress(errors
+        ? t('plugins.archiveImport.progress.summaryWithErrors', { completed, errors })
+        : t('plugins.archiveImport.progress.summary', { completed }))
       if (rows.length === 1 && completed === 1) onDone()
     }
   }
   const retryOnly = selected.length > 0 && selected.every(row => row.job?.status === 'failed')
   return <div className="plugin-archive-import">
     <div className="plugin-archive-import__picker">
-      <label className="btn" htmlFor="plugin-archive-files"><Icon name="archive" size={16} />选择 ZIP</label>
-      <input ref={input} id="plugin-archive-files" className="plugin-archive-import__file" type="file" multiple accept=".zip,application/zip" aria-label="插件压缩包" disabled={busy} onChange={event => { const next = Array.from(event.target.files ?? []); void operate(() => selectFiles(next)) }} />
-      <span title={files.map(file => file.name).join('\n')}>{files.length === 1 ? files[0].name : files.length ? `已选择 ${files.length} 个文件` : '可多选，也可选择插件总包'}</span>
-      <button type="button" className="btn" disabled={busy || !files.length || installed > 0} onClick={() => { void operate(preview) }}>预览插件</button>
+      <label className="btn" htmlFor="plugin-archive-files"><Icon name="archive" size={16} />{t('plugins.archiveImport.pickZip')}</label>
+      <input ref={input} id="plugin-archive-files" className="plugin-archive-import__file" type="file" multiple accept=".zip,application/zip" aria-label={t('plugins.archiveImport.fileInputAria')} disabled={busy} onChange={event => { const next = Array.from(event.target.files ?? []); void operate(() => selectFiles(next)) }} />
+      <span title={files.map(file => file.name).join('\n')}>{files.length === 1 ? files[0].name : files.length ? t('plugins.archiveImport.selectedFilesCount', { count: files.length }) : t('plugins.archiveImport.multiHint')}</span>
+      <button type="button" className="btn" disabled={busy || !files.length || installed > 0} onClick={() => { void operate(preview) }}>{t('plugins.common.previewPlugin')}</button>
     </div>
-    <p className="work-plugins__note">{format === 'native' ? '支持单插件 ZIP 或包含 plugins/*.zip 的总包，每批最多 20 个插件。' : '每个 ZIP 对应一个 remark 插件，每批最多 20 个。'}</p>
+    <p className="work-plugins__note">{t(format === 'native' ? 'plugins.archiveImport.note.native' : 'plugins.archiveImport.note.remark')}</p>
     {error ? <InlineNotice className="work-plugins__feedback is-error" tone="error" onDismiss={() => setError('')}>{error}</InlineNotice> : null}
     {progress ? <InlineNotice className="plugin-archive-import__progress" aria-live="polite" onDismiss={!busy ? () => setProgress('') : undefined}>{progress}</InlineNotice> : null}
     {rows.length > 0 ? <>
-      <div className="plugin-archive-import__list-heading"><label><input type="checkbox" aria-label="全选可导入插件" disabled={busy || !candidates.length} checked={allSelected} ref={node => { if (node) node.indeterminate = selected.length > 0 && !allSelected }} onChange={event => { const checked = event.target.checked; setRows(previous => previous.map(row => ({ ...row, selected: !blocked.has(row.key) && installable(row.job) && checked }))) }} />全选</label><span>{selected.length} 个已选{installed ? ` · ${installed} 个已导入` : ''}{failed ? ` · ${failed} 个需处理` : ''}</span></div>
-      <ul className="plugin-archive-import__list" aria-label="待导入插件">
+      <div className="plugin-archive-import__list-heading"><label><input type="checkbox" aria-label={t('plugins.archiveImport.selectAllAria')} disabled={busy || !candidates.length} checked={allSelected} ref={node => { if (node) node.indeterminate = selected.length > 0 && !allSelected }} onChange={event => { const checked = event.target.checked; setRows(previous => previous.map(row => ({ ...row, selected: !blocked.has(row.key) && installable(row.job) && checked }))) }} />{t('plugins.archiveImport.selectAll')}</label><span>{t('plugins.archiveImport.summary.selected', { count: selected.length })}{installed ? t('plugins.archiveImport.summary.installed', { count: installed }) : ''}{failed ? t('plugins.archiveImport.summary.failed', { count: failed }) : ''}</span></div>
+      <ul className="plugin-archive-import__list" aria-label={t('plugins.archiveImport.listAria')}>
         {rows.map(row => {
           const job = row.job, conflict = blocked.get(row.key), name = job?.manifest?.name ?? row.fileName
           const detail = conflict || row.error || job?.error
           const canSelect = installable(job) && !conflict
           return <li key={row.key} data-plugin-id={job?.manifest?.id}>
             <div className="plugin-archive-import__row">
-              <input type="checkbox" aria-label={`选择 ${name}`} disabled={busy || !canSelect} checked={Boolean(canSelect && row.selected)} onChange={event => update(row.key, { selected: event.target.checked })} />
+              <input type="checkbox" aria-label={t('plugins.archiveImport.selectItemAria', { name })} disabled={busy || !canSelect} checked={Boolean(canSelect && row.selected)} onChange={event => update(row.key, { selected: event.target.checked })} />
               <Icon name="puzzle" size={16} />
               <h3 title={name}>{name}</h3><span className="plugin-archive-import__version">{job?.manifest?.version}</span>
-              <span className={`work-plugins__status work-plugins__status--${conflict ? 'conflict' : row.error ? 'failed' : job?.status ?? 'failed'}`}>{conflict ? '已跳过' : job ? statusLabels[job.status] ?? '待确认' : '无法读取'}</span>
-              {job?.manifest ? <button type="button" className="btn btn--ghost btn--icon" aria-label={`查看 ${name} 详情`} aria-expanded={expanded.has(row.key)} aria-controls={`plugin-import-detail-${row.key}`} onClick={() => setExpanded(previous => { const next = new Set(previous); if (next.has(row.key)) next.delete(row.key); else next.add(row.key); return next })}><Icon name={expanded.has(row.key) ? 'chevron-down' : 'chevron-right'} size={14} /></button> : null}
-              {job && job.status !== 'installed' ? <button type="button" className="btn btn--ghost btn--icon" aria-label={`刷新 ${name} 导入状态`} title="刷新导入状态" disabled={busy} onClick={() => { void operate(async () => { await refreshRow(row) }) }}><Icon name="refresh" size={14} /></button> : null}
+              <span className={`work-plugins__status work-plugins__status--${conflict ? 'conflict' : row.error ? 'failed' : job?.status ?? 'failed'}`}>{conflict ? t('plugins.archiveImport.status.skipped') : job ? statusLabel(job.status, t) : t('plugins.archiveImport.status.unreadable')}</span>
+              {job?.manifest ? <button type="button" className="btn btn--ghost btn--icon" aria-label={t('plugins.archiveImport.detailAria', { name })} aria-expanded={expanded.has(row.key)} aria-controls={`plugin-import-detail-${row.key}`} onClick={() => setExpanded(previous => { const next = new Set(previous); if (next.has(row.key)) next.delete(row.key); else next.add(row.key); return next })}><Icon name={expanded.has(row.key) ? 'chevron-down' : 'chevron-right'} size={14} /></button> : null}
+              {job && job.status !== 'installed' ? <button type="button" className="btn btn--ghost btn--icon" aria-label={t('plugins.archiveImport.refreshAria', { name })} title={t('plugins.archiveImport.refreshTitle')} disabled={busy} onClick={() => { void operate(async () => { await refreshRow(row) }) }}><Icon name="refresh" size={14} /></button> : null}
             </div>
             {detail ? <div className={`plugin-archive-import__detail${conflict ? '' : ' is-error'}`}>
-              {conflict || <ErrorText message={detail} fallback="插件导入失败，请检查插件包后重试。" />}
+              {conflict || <ErrorText message={detail} fallback={t('plugins.archiveImport.error.installFallback')} />}
             </div> : null}
-            {job?.manifest && expanded.has(row.key) ? <div id={`plugin-import-detail-${row.key}`} className="plugin-archive-import__expanded"><p>{job.manifest.description}</p><p>标识：{job.manifest.id} · 工具：{job.manifest.tools.map(tool => tool.name).join('、')}</p><p>{row.fileName}</p>{job.upgradeInfo ? <div className="work-plugins__upgrade-badge"><strong>{job.upgradeInfo.sameOrigin ? `同源升级：v${job.upgradeInfo.existingVersion} → v${job.manifest.version}` : `异源覆盖警示：当前已安装 v${job.upgradeInfo.existingVersion}`}</strong>{job.upgradeInfo.diff.added.length ? <p>新增权限：{job.upgradeInfo.diff.added.map(id => permissionLabelOf(id).title).join('、')}</p> : <p>无新增权限，保留已有授权。</p>}{!job.upgradeInfo.sameOrigin ? <label className="work-plugins__confirm-origin"><input type="checkbox" checked={Boolean(row.confirmOriginChange)} onChange={event => update(row.key, { confirmOriginChange: event.target.checked, selected: event.target.checked })} /><span>确认替换异源插件（将重置旧版授权）</span></label> : null}</div> : null}{job.requirements ? <pre>{JSON.stringify(job.requirements, null, 2)}</pre> : null}</div> : null}
+            {job?.manifest && expanded.has(row.key) ? <div id={`plugin-import-detail-${row.key}`} className="plugin-archive-import__expanded"><p>{job.manifest.description}</p><p>{t('plugins.archiveImport.meta', { id: job.manifest.id, tools: job.manifest.tools.map(tool => tool.name).join(t('plugins.common.listSep')) })}</p><p>{row.fileName}</p>{job.upgradeInfo ? <div className="work-plugins__upgrade-badge"><strong>{job.upgradeInfo.sameOrigin ? t('plugins.archiveImport.upgrade.sameOrigin', { from: job.upgradeInfo.existingVersion, to: job.manifest.version }) : t('plugins.archiveImport.upgrade.foreignOrigin', { from: job.upgradeInfo.existingVersion })}</strong>{job.upgradeInfo.diff.added.length ? <p>{t('plugins.archiveImport.upgrade.addedPermissions', { permissions: job.upgradeInfo.diff.added.map(id => permissionLabelOf(id).title).join(t('plugins.common.listSep')) })}</p> : <p>{t('plugins.archiveImport.upgrade.noAddedPermissions')}</p>}{!job.upgradeInfo.sameOrigin ? <label className="work-plugins__confirm-origin"><input type="checkbox" checked={Boolean(row.confirmOriginChange)} onChange={event => update(row.key, { confirmOriginChange: event.target.checked, selected: event.target.checked })} /><span>{t('plugins.archiveImport.upgrade.confirmOrigin')}</span></label> : null}</div> : null}{job.requirements ? <pre>{JSON.stringify(job.requirements, null, 2)}</pre> : null}</div> : null}
           </li>
         })}
       </ul>
-      <footer className="plugin-archive-import__footer"><span>低风险读取权限默认开启，高风险权限使用时按需弹窗确认。</span><div className="work-plugins__actions">{installed > 0 ? <button type="button" className="btn" disabled={busy} onClick={onDone}>完成</button> : null}<button type="button" className="btn btn--ghost" disabled={busy || !selected.length} onClick={() => { void operate(() => install('draft')) }}>仅保存为草稿</button><button type="button" className="btn btn--primary" disabled={busy || !selected.length} onClick={() => { void operate(() => install('enable')) }}>{busy ? '处理中…' : rows.length === 1 ? (rows[0].job?.upgradeInfo ? '升级并启用' : '安装并启用') : `${retryOnly ? '重试安装' : '安装并启用'}（${selected.length}）`}</button></div></footer>
+      <footer className="plugin-archive-import__footer"><span>{t('plugins.archiveImport.footerNote')}</span><div className="work-plugins__actions">{installed > 0 ? <button type="button" className="btn" disabled={busy} onClick={onDone}>{t('plugins.common.done')}</button> : null}<button type="button" className="btn btn--ghost" disabled={busy || !selected.length} onClick={() => { void operate(() => install('draft')) }}>{t('plugins.common.saveAsDraft')}</button><button type="button" className="btn btn--primary" disabled={busy || !selected.length} onClick={() => { void operate(() => install('enable')) }}>{busy ? t('plugins.archiveImport.processing') : rows.length === 1 ? t(rows[0].job?.upgradeInfo ? 'plugins.common.upgradeAndEnable' : 'plugins.common.installAndEnable') : t(retryOnly ? 'plugins.archiveImport.retryWithCount' : 'plugins.archiveImport.installWithCount', { count: selected.length })}</button></div></footer>
     </> : null}
   </div>
 }

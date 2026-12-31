@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { useT } from '@renderer/core/i18n'
 import { useApp } from '@renderer/core/app-context'
 import { getSubagentProtocol, request } from '@renderer/core/engine/client'
 import { acknowledgeSteer } from '@renderer/core/engine/steer-queue'
@@ -42,12 +43,13 @@ const EMPTY_MESSAGES: ChatMessage[] = []
 const TranscriptMessage = memo(function TranscriptMessage({ message, name, isRunning, fileContext, active }: {
   message: ChatMessage; name: string; isRunning: boolean; fileContext: ChatFileContext; active: boolean
 }): JSX.Element {
+  const t = useT()
   const segments = useMemo(() => sessionMessageTimeline(message), [message])
   const display = useMemo(() => isRunning ? { ...message, status: 'streaming' as const } : message, [message, isRunning])
   const errorText = sessionSubagentErrorText(message)
   const time = sessionSubagentInstructionTime(message.createdAt)
   return <div className="work-subagent-transcript__reply">
-    {time ? <div className="work-subagent-transcript__message-meta" aria-label={`${name}消息`}><span>{name}</span><time dateTime={time.dateTime} title={time.title}>{time.label}</time></div> : null}
+    {time ? <div className="work-subagent-transcript__message-meta" aria-label={t('collaboration.transcript.messageMetaAria', { name })}><span>{name}</span><time dateTime={time.dateTime} title={time.title}>{time.label}</time></div> : null}
     <MessageContent message={display} sessionId={fileContext.sessionId} fileContext={fileContext}
     active={active} readOnly defaultProcessOpen={false} showAllContent turnSegments={segments}>
     {errorText ? <ErrorNotice compact className="work-subagent-transcript__failure" error={errorText}
@@ -63,6 +65,7 @@ export function SubagentTranscript({ source, parentSessionId, childSessionId, ru
   source: number; parentSessionId: string; childSessionId: string; runId: string; name: string; memory: SubagentTranscriptMemory
   active?: boolean; running?: boolean; lastSeq?: number; status?: string; refreshKey?: number; statusNote?: string; liveRun?: SubagentRun; onHistoryLoaded?: () => void
 }): JSX.Element {
+  const t = useT()
   const { ready } = useApp()
   const [, setRevision] = useState(0)
   const [loading, setLoading] = useState(false)
@@ -222,15 +225,15 @@ export function SubagentTranscript({ source, parentSessionId, childSessionId, ru
   const lastAssistant = useMemo(() => messages.findLast(item => item.role === 'assistant'), [messages])
   const liveMessage = useMemo(() => memory.window ? sessionSubagentLiveMessage(liveRun, childSessionId, messages) : undefined, [memory.window, liveRun, childSessionId, messages])
   const window = memory.window
-  return <section className="work-subagent-transcript" aria-label={`${name} 的对话`}>
+  return <section className="work-subagent-transcript" aria-label={t('collaboration.transcript.sectionAria', { name })}>
     <IssueNotice compact issue={issue} busy={loading} onDismiss={() => setIssue(null)}
-      action={issue?.recovery === 'read' ? { label: '重新读取子代理对话', disabled: !ready || loading, onClick: () => schedule(true) } : undefined} />
+      action={issue?.recovery === 'read' ? { label: t('collaboration.transcript.reloadAction'), disabled: !ready || loading, onClick: () => schedule(true) } : undefined} />
     <div className="work-subagent-transcript__scroll work-conversation__scroll" ref={scroller} onScroll={event => {
       const node = event.currentTarget
       if (memory.window) memory.scrollTop = node.scrollTop
       followingTail.current = node.scrollHeight - node.scrollTop - node.clientHeight < 64
     }} aria-busy={loading}>
-      {window && (window.endpoint === '/conversation/history' || window.backend !== 'jsonl') ? <p className="work-subagent-transcript__notice">当前引擎仅提供保留的历史，早期记录可能不完整。</p> : null}
+      {window && (window.endpoint === '/conversation/history' || window.backend !== 'jsonl') ? <p className="work-subagent-transcript__notice">{t('collaboration.transcript.partialHistoryNotice')}</p> : null}
       <VirtualList
         items={messages}
         itemKey={message => message.id}
@@ -244,19 +247,19 @@ export function SubagentTranscript({ source, parentSessionId, childSessionId, ru
             isRunning={running && message === lastAssistant && message.runId === runId} />}
       />
       {liveMessage ? <div className="work-subagent-transcript__live" data-live-run-id={liveMessage.runId}>
-        <p className="work-subagent-transcript__notice">实时进度</p>
+        <p className="work-subagent-transcript__notice">{t('collaboration.transcript.liveProgress')}</p>
         <MessageContent message={liveMessage} sessionId={childSessionId} fileContext={fileContext} active={active} readOnly defaultProcessOpen={false} showAllContent />
       </div> : null}
       {statusNote && !messages.some(message => message.runId === runId &&
         (message.error?.trim() === statusNote.trim() || message.content.includes(statusNote))) ?
         <ErrorNotice compact className="work-subagent-transcript__failure" error={statusNote}
           context={{ status: status === 'interrupted' ? 'interrupted' : status === 'cancelled' ? 'cancelled' : 'failed', runId, error: statusNote }} /> : null}
-      {!messages.length && (!issue || loading) ? <div className="work-subagent-transcript__empty" role="status">{loading ? <><Spinner size={18} /><p>正在读取对话…</p></> : window ? <><Icon name="chat" size={24} /><p>{running ? '正在等待代理写入消息…' : '此代理没有可用的对话记录。'}</p></> : <p>连接就绪后可读取此代理的对话。</p>}</div> : null}
+      {!messages.length && (!issue || loading) ? <div className="work-subagent-transcript__empty" role="status">{loading ? <><Spinner size={18} /><p>{t('collaboration.transcript.loading')}</p></> : window ? <><Icon name="chat" size={24} /><p>{running ? t('collaboration.transcript.waitingForMessage') : t('collaboration.transcript.empty')}</p></> : <p>{t('collaboration.transcript.waitingForConnection')}</p>}</div> : null}
     </div>
     {hasNew ? <button type="button" className="work-subagent-transcript__new" onClick={() => {
       followingTail.current = true
       if (scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight
       setHasNew(false)
-    }}><Icon name="chevron-down" size={14} />查看最新消息</button> : null}
+    }}><Icon name="chevron-down" size={14} />{t('collaboration.transcript.jumpToLatest')}</button> : null}
   </section>
 }

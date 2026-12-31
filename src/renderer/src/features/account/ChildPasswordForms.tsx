@@ -8,6 +8,7 @@ import {
   type JSX
 } from 'react'
 import type { AccountState, ChildPasswordScope } from '@shared/account'
+import { useT } from '@renderer/core/i18n'
 import { ErrorText } from '@renderer/ui/ErrorText'
 import { Dialog } from '@renderer/ui/Dialog'
 import { SettingsDisclosure } from '../settings/SettingsGroup'
@@ -50,6 +51,7 @@ function SecretField({
   kind: 'current-password' | 'new-password' | 'off'
   optional?: boolean
 }): JSX.Element {
+  const t = useT()
   const [visible, show] = useState(false),
     hint = useId(),
     fresh = kind === 'new-password'
@@ -57,7 +59,7 @@ function SecretField({
     <div className="account-field">
       <label htmlFor={hint}>
         {label}
-        {optional ? <small>（选填）</small> : null}
+        {optional ? <small>{t('account.childPwd.optionalSuffix')}</small> : null}
       </label>
       <div className="child-password-field">
         <input
@@ -74,14 +76,14 @@ function SecretField({
         <button
           type="button"
           className="btn"
-          aria-label={(visible ? '隐藏' : '显示') + label}
+          aria-label={t(visible ? 'account.childPwd.hideField' : 'account.childPwd.showField', { label })}
           aria-pressed={visible}
           onClick={() => show((v) => !v)}
         >
-          {visible ? '隐藏' : '显示'}
+          {t(visible ? 'account.childPwd.hide' : 'account.childPwd.show')}
         </button>
       </div>
-      {fresh ? <small id={hint + '-help'}>15–128 个字符，可以使用空格。</small> : null}
+      {fresh ? <small id={hint + '-help'}>{t('account.childPwd.lengthHelp')}</small> : null}
     </div>
   )
 }
@@ -103,6 +105,7 @@ function PasswordForm({
   onSensitiveSave?: SensitiveSave
   alternate?: { label: string; select: () => void }
 }): JSX.Element {
+  const t = useT()
   const [busy, setBusy] = useState(false),
     [err, setError] = useState(''),
     [recover, setRecover] = useState(false)
@@ -127,13 +130,13 @@ function PasswordForm({
       password = value('newPassword')
     const len = Array.from(password.normalize('NFC')).length
     if (fresh && (!optional || password) && (len < 15 || len > 128)) {
-      setError('新密码需为 15–128 个字符。')
+      setError(t('account.childPwd.lengthError'))
       const field = form.elements.namedItem('newPassword')
       if (field instanceof HTMLInputElement) field.focus()
       return
     }
     if (optional && name.toLowerCase() === initialName && !password) {
-      setError('登录名和密码都没有变化。')
+      setError(t('account.childPwd.noChanges'))
       return
     }
     const save = async (): Promise<void> => {
@@ -181,7 +184,7 @@ function PasswordForm({
       <fieldset disabled={busy || blocked} className="child-password-fields">
         {mode !== 'self' && mode !== 'code' ? (
           <label className="account-field">
-            <span>子账号登录名</span>
+            <span>{t('account.childPwd.loginNameLabel')}</span>
             <input
               className="field__input"
               name="loginName"
@@ -193,59 +196,59 @@ function PasswordForm({
               autoCapitalize="none"
               spellCheck={false}
               defaultValue={initialName}
-              title="3–48 位，以字母或数字开头，可使用点、下划线和短横线"
+              title={t('account.childPwd.loginNameTitle')}
             />
           </label>
         ) : (
-          <p className="account-context">登录名：{initialName}</p>
+          <p className="account-context">{t('account.childPwd.loginNameValue', { name: initialName })}</p>
         )}
         {mode === 'login' || mode === 'code' || (mode === 'self' && !recover) ? (
           <SecretField
             key="old"
             name="password"
-            label={active ? '子账号密码' : '当前密码'}
+            label={active ? t('account.childPwd.childPasswordLabel') : t('account.childPwd.currentPasswordLabel')}
             kind="current-password"
           />
         ) : null}
         {mode === 'recover' || (mode === 'self' && recover) ? (
-          <SecretField key="key" name="recoveryKey" label="子账号密码恢复码" kind="off" />
+          <SecretField key="key" name="recoveryKey" label={t('account.childPwd.recoveryKeyLabel')} kind="off" />
         ) : null}
         {fresh ? (
           <SecretField
             name="newPassword"
-            label={mode === 'manage' && !initialName ? '初始密码' : '新密码'}
+            label={mode === 'manage' && !initialName ? t('account.childPwd.initialPasswordLabel') : t('account.childPwd.newPasswordLabel')}
             kind="new-password"
             optional={optional}
           />
         ) : null}
         {mode === 'recover' ? (
           <p className="account-context">
-            使用你在「修改子账号密码」里保存的一次性密码恢复码。没有恢复码时，可请主账号代为重置。
+            {t('account.childPwd.recoverHint')}
           </p>
         ) : null}
         {mode === 'self' ? (
-          <p className="account-context">当前设备保持登录，其他设备需要重新登录。</p>
+          <p className="account-context">{t('account.childPwd.selfHint')}</p>
         ) : null}
         {mode === 'manage' && initialName ? (
           <p className="account-context">
-            只改登录名时，密码留空。保存后，该子账号需要重新登录；重置密码还会作废旧的密码恢复码。
+            {t('account.childPwd.manageHint')}
           </p>
         ) : null}
         {err ? (
           <p className="account-message account-message--error" role="alert">
-            <ErrorText message={err} fallback="未能完成子账号操作，请检查输入后重试。" />
+            <ErrorText message={err} fallback={t('account.childPwd.errorFallback')} />
           </p>
         ) : null}
         <div className="account-actions">
           <button type="submit" className="btn btn--primary">
             {busy
-              ? '正在提交…'
+              ? t('account.childPwd.submitting')
               : {
-                  login: '登录子账号',
-                  recover: '重置密码',
-                  manage: '保存登录设置',
-                  self: '保存新密码',
-                  code: '生成并复制恢复码'
+                  login: t('account.childPwd.submitLogin'),
+                  recover: t('account.childPwd.submitRecover'),
+                  manage: t('account.childPwd.submitManage'),
+                  self: t('account.childPwd.submitSelf'),
+                  code: t('account.childPwd.submitCode')
                 }[mode]}
           </button>
           {mode === 'self' ? (
@@ -257,7 +260,7 @@ function PasswordForm({
                 setError('')
               }}
             >
-              {recover ? '用当前密码验证' : '改用恢复码验证'}
+              {recover ? t('account.childPwd.useCurrentPassword') : t('account.childPwd.useRecoveryKey')}
             </button>
           ) : null}
           {alternate ? (
@@ -272,14 +275,15 @@ function PasswordForm({
 }
 
 export function ChildSignIn({ scope, blocked }: Props): JSX.Element {
+  const t = useT()
   const [mode, setMode] = useState<'login' | 'recover'>('login'),
     [name, setName] = useState(''),
     [notice, setNotice] = useState('')
   return (
     <PasswordDisclosure
       layout="row"
-      title="用子账号密码登录"
-      description="使用主账号分配的登录名"
+      title={t('account.childPwd.signInTitle')}
+      description={t('account.childPwd.signInDesc')}
       onClose={() => {
         setMode('login')
         setName('')
@@ -298,7 +302,7 @@ export function ChildSignIn({ scope, blocked }: Props): JSX.Element {
         blocked={blocked}
         initialName={name}
         alternate={{
-          label: mode === 'login' ? '忘记子账号密码' : '返回密码登录',
+          label: mode === 'login' ? t('account.childPwd.forgotPassword') : t('account.childPwd.backToLogin'),
           select: () => {
             setMode(mode === 'login' ? 'recover' : 'login')
             setNotice('')
@@ -308,7 +312,7 @@ export function ChildSignIn({ scope, blocked }: Props): JSX.Element {
           if (mode === 'recover') {
             setName(n)
             setMode('login')
-            setNotice('密码已重置，请用新密码登录。')
+            setNotice(t('account.childPwd.resetSuccess'))
           }
         }}
       />
@@ -323,6 +327,7 @@ function LoginDetails({
   onDone,
   onSensitiveSave
 }: Props & { childId?: string; onDone: () => void; onSensitiveSave?: SensitiveSave }): JSX.Element {
+  const t = useT()
   const [info, setInfo] = useState<{ loginName: string | null } | null>(null),
     [err, setError] = useState(''),
     [retry, refresh] = useState(0)
@@ -348,23 +353,23 @@ function LoginDetails({
     return (
       <>
         <p className="account-message account-message--error" role="alert">
-          <ErrorText message={err} fallback="暂时无法读取子账号登录信息。" />
+          <ErrorText message={err} fallback={t('account.childPwd.loadErrorFallback')} />
         </p>
         <button className="btn" onClick={() => refresh((v) => v + 1)}>
-          重试
+          {t('account.childPwd.retry')}
         </button>
       </>
     )
   if (!info)
     return (
       <p className="account-context" role="status">
-        正在读取登录设置…
+        {t('account.childPwd.loadingSettings')}
       </p>
     )
   if (!childId && !info.loginName)
     return (
       <p className="account-context">
-        主账号还没有为你设置登录名和初始密码。设置后，你可以在这里自己改密码。
+        {t('account.childPwd.notConfigured')}
       </p>
     )
   return (
@@ -381,11 +386,11 @@ function LoginDetails({
       {!childId ? (
         <PasswordDisclosure
           onClose={() => setCopied(false)}
-          title="备用密码恢复码"
-          description="忘记密码时用它重新设置，不需要主账号代办"
+          title={t('account.childPwd.backupCodeTitle')}
+          description={t('account.childPwd.backupCodeDesc')}
         >
           <p className="account-context">
-            输入当前密码，生成一枚只能使用一次的恢复码。新码会替换旧码，请把它存到安全的地方。
+            {t('account.childPwd.backupCodeHint')}
           </p>
           <PasswordForm
             mode="code"
@@ -396,7 +401,7 @@ function LoginDetails({
           />
           {copied ? (
             <p className="account-message account-message--success" role="status">
-              恢复码已复制，请妥善保存。
+              {t('account.childPwd.backupCodeCopied')}
             </p>
           ) : null}
         </PasswordDisclosure>
@@ -410,12 +415,13 @@ export function OwnChildPassword({
   blocked,
   onChanged
 }: Props & { onChanged: () => void }): JSX.Element {
+  const t = useT()
   const [notice, setNotice] = useState('')
   return (
     <PasswordDisclosure
       layout="row"
-      title="修改子账号密码"
-      description="用当前密码或自己的恢复码验证"
+      title={t('account.childPwd.changeTitle')}
+      description={t('account.childPwd.changeDesc')}
       onClose={() => setNotice('')}
     >
       {notice ? (
@@ -427,7 +433,7 @@ export function OwnChildPassword({
         scope={scope}
         blocked={blocked}
         onDone={() => {
-          setNotice('新密码已生效，其他设备已退出。')
+          setNotice(t('account.childPwd.changeSuccess'))
           onChanged()
         }}
       />
@@ -450,8 +456,9 @@ export function ManagedChildLoginDialog({
   onSaved: () => void
   onSensitiveSave: SensitiveSave
 }): JSX.Element {
+  const t = useT()
   return (
-    <Dialog title={'管理子账号登录：' + name} width={450} closeDisabled={blocked} onClose={onClose}>
+    <Dialog title={t('account.childPwd.manageDialogTitle', { name })} width={450} closeDisabled={blocked} onClose={onClose}>
       <LoginDetails
         scope={scope}
         childId={childId}

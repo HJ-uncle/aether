@@ -1,0 +1,247 @@
+<div class="learn-card">
+  <p class="learn-card__title">本页你将学会</p>
+  <ul>
+    <li>用 3 个文件做出可运行的 Aether 工具与界面插件</li>
+    <li>在开发模式打开本地目录并自动热重载调试</li>
+    <li>按最小权限原则接入 <code>$AE</code> 平台能力与设置</li>
+    <li>分清 Aether 插件与 Cordis 类容器的能力边界</li>
+  </ul>
+</div>
+<p>本教程面向第一次写 Aether 插件的开发者。按步骤操作，大约 10 分钟就能在桌面端跑通一个带界面、能调本地代码、可随时发布的小工具。</p>
+<div class="callout">
+  <p class="callout__title">开始前准备</p>
+  <p>安装并启动 Aether 桌面端（内置本机引擎）。只想快速做出小工具、不想手写代码？请先看<a href="plugin-ai-create.html">用 AI 创建第一个插件</a>。</p>
+</div>
+<h2 id="mental-model">一、先理解 3 个核心概念</h2>
+<p>Aether 插件不是直接侵入主进程的脚本，而是运行在宿主边界内的一组声明与文件。先记住这三个角色即可开始编码：</p>
+<table>
+  <thead>
+    <tr>
+      <th>概念</th>
+      <th>职责</th>
+      <th>新手记忆</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td class="nowrap"><code>aether-plugin.json</code><span class="cell-sub">插件清单</span></td>
+      <td>声明插件 ID、版本、工具列表、界面入口与所需权限。</td>
+      <td>告诉宿主「我是谁、有什么、想做什么」。</td>
+    </tr>
+    <tr>
+      <td class="nowrap"><code>main.ts</code> / <code>.mjs</code><span class="cell-sub">Node 工具</span></td>
+      <td>执行本地计算或网络请求，用 <code>$AE.defineTools()</code> 注册处理器。</td>
+      <td>写纯业务函数，宿主负责读写输入输出。</td>
+    </tr>
+    <tr>
+      <td class="nowrap"><code>ui/main.html</code><span class="cell-sub">插件页面</span></td>
+      <td>运行在沙箱 iframe 中，通过 <code>$AE.invoke()</code> 调用本插件工具。</td>
+      <td>继承平台主题变量，无需自己搭构建工具。</td>
+    </tr>
+  </tbody>
+</table>
+<h2 id="step-1-create">二、创建 3 个最小文件</h2>
+<p>新建一个空目录（例如 <code>text-stats</code>），在里面依次放入下面三个文件。无需安装 npm 依赖，也不用手动编译 TypeScript。</p>
+<h3 id="step-1-manifest">1. 清单 <code>aether-plugin.json</code></h3>
+<p>声明一个 <code>stats</code> 工具、一个 Webview 页面和一个左侧主导航入口。所有局部 ID 使用小写字母开头，只含字母、数字与连字符；<code>apiVersion</code>（固定 <code>1</code>）与 <code>runtime</code>（固定 <code>&quot;node&quot;</code>）为必填字段。</p>
+<pre><code class="language-json" data-file="aether-plugin.json">{
+  &quot;apiVersion&quot;: 1,
+  &quot;id&quot;: &quot;text-stats&quot;,
+  &quot;name&quot;: &quot;文本统计助手&quot;,
+  &quot;version&quot;: &quot;0.1.0&quot;,
+  &quot;description&quot;: &quot;统计文本字数、行数与预估阅读时长&quot;,
+  &quot;runtime&quot;: &quot;node&quot;,
+  &quot;tools&quot;: [
+    {
+      &quot;name&quot;: &quot;stats&quot;,
+      &quot;description&quot;: &quot;统计输入文本的字符数、词数与行数&quot;,
+      &quot;entry&quot;: &quot;main.ts&quot;,
+      &quot;inputSchema&quot;: {
+        &quot;type&quot;: &quot;object&quot;,
+        &quot;required&quot;: [&quot;text&quot;],
+        &quot;properties&quot;: { &quot;text&quot;: { &quot;type&quot;: &quot;string&quot; } },
+        &quot;additionalProperties&quot;: false
+      }
+    }
+  ],
+  &quot;contributes&quot;: {
+    &quot;pages&quot;: [
+      {
+        &quot;id&quot;: &quot;main&quot;,
+        &quot;title&quot;: &quot;文本统计&quot;,
+        &quot;kind&quot;: &quot;webview&quot;,
+        &quot;entry&quot;: &quot;ui/main.html&quot;,
+        &quot;tools&quot;: [&quot;stats&quot;]
+      }
+    ],
+    &quot;navigation&quot;: [
+      { &quot;id&quot;: &quot;nav&quot;, &quot;title&quot;: &quot;文本统计&quot;, &quot;page&quot;: &quot;main&quot;, &quot;icon&quot;: &quot;file&quot; }
+    ]
+  }
+}
+</code></pre>
+<h3 id="step-1-tool">2. 工具逻辑 <code>main.ts</code></h3>
+<p>使用 <code>$AE.defineTools()</code> 直接注册函数，省去手写 <code>stdin</code> / <code>stdout</code> 协议。同一份写法兼容一次性进程与 <code>persistent</code> 热进程池。</p>
+<pre><code class="language-ts" data-file="main.ts">$AE.defineTools({
+  stats: ({ text }: { text: string }) =&gt; {
+    const trimmed = text.trim()
+    const chars = [...text].length
+    const lines = text ? text.split(/\r?\n/).length : 0
+    const words = trimmed ? trimmed.split(/\s+/).length : 0
+    return { chars, lines, words, minutes: Math.max(1, Math.ceil(chars / 400)) }
+  }
+})
+</code></pre>
+<h3 id="step-1-ui">3. 页面 <code>ui/main.html</code></h3>
+<p>页面脚本与样式须内联编写，并直接复用宿主预注入的主题变量（如 <code>--bg-surface</code>、<code>--fg</code>、<code>--accent</code>），深浅色切换会自动同步。</p>
+<pre><code class="language-html" data-file="ui/main.html">&lt;!doctype html&gt;
+&lt;html lang=&quot;zh-CN&quot;&gt;
+&lt;head&gt;
+  &lt;meta charset=&quot;utf-8&quot;&gt;
+  &lt;style&gt;
+    body { margin: 0; padding: 16px; background: var(--bg-surface); color: var(--fg); font-family: var(--font-sans); }
+    textarea { width: 100%; min-height: 120px; box-sizing: border-box; background: var(--bg-input); color: var(--fg); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 8px; }
+    button { margin-top: 8px; padding: 6px 14px; border: 0; border-radius: var(--radius-sm); background: var(--accent); color: var(--accent-fg); cursor: pointer; }
+    pre { margin-top: 12px; padding: 10px; background: var(--bg-elevated); border-radius: var(--radius-sm); font-family: var(--font-mono); }
+  &lt;/style&gt;
+&lt;/head&gt;
+&lt;body&gt;
+  &lt;textarea id=&quot;input&quot; placeholder=&quot;粘贴任意文本…&quot;&gt;&lt;/textarea&gt;
+  &lt;button id=&quot;run&quot;&gt;开始统计&lt;/button&gt;
+  &lt;pre id=&quot;output&quot;&gt;等待运行…&lt;/pre&gt;
+  &lt;script&gt;
+    document.getElementById(&#39;run&#39;).addEventListener(&#39;click&#39;, async () =&gt; {
+      const text = document.getElementById(&#39;input&#39;).value
+      const output = document.getElementById(&#39;output&#39;)
+      try {
+        const { result } = await $AE.invoke(&#39;stats&#39;, { text })
+        output.textContent = JSON.stringify(result, null, 2)
+      } catch (err) {
+        output.textContent = err?.message || String(err)
+      }
+    })
+  &lt;/script&gt;
+&lt;/body&gt;
+&lt;/html&gt;
+</code></pre>
+<h2 id="step-2-preview">三、打开开发模式并热重载</h2>
+<p>不需要打包就能在 Aether 中看到效果，修改文件后宿主会自动刷新预览：</p>
+<ol>
+  <li>打开侧栏底部<strong>「更多 → 插件」</strong>，展开右上角<strong>「插件工作室」</strong>，选择<strong>「开发模式」</strong>（或顶部菜单「工具 → 插件 → 插件开发」）。</li>
+  <li>选择刚才创建的 <code>text-stats</code> 目录，打开开发工程。</li>
+  <li>切到<strong>「界面预览」</strong>输入文本并点击「开始统计」，即可看到工具返回值；也可以切到<strong>「工具测试」</strong>单独传参验证。</li>
+  <li>试着修改 <code>main.ts</code> 中的返回值或文案并保存，默认开启的文件监听会自动热重载；必要时可点顶部<strong>「重新读取本地插件」</strong>。</li>
+</ol>
+<h2 id="step-3-permissions">四、按需加入权限与平台能力</h2>
+<p>上面的例子只用了本插件自有工具，因此无需额外权限。如果要让插件调用平台 AI、读取工作区或读写设置，须完成「声明 + 授权」两步。</p>
+<ul>
+  <li><strong>第一步（清单声明）</strong>：在 <code>aether-plugin.json</code> 增加 <code>&quot;permissions&quot;: { &quot;requested&quot;: [&quot;models.read&quot;, &quot;ai.run&quot;] }</code>。</li>
+  <li><strong>第二步（用户授权）</strong>：开发模式下在<strong>「权限」</strong>页签逐项打开开关；已发布插件可在插件设置页打开，或在运行时触发「仅本次会话允许 / 始终允许」弹窗（JIT 授权，开发模式禁用）。</li>
+  <li><strong>最小配置表单</strong>：如果只需要保存几个参数，可在清单写扁平的 <code>settingsSchema</code>，宿主会自动渲染设置表单；密钥字段标记 <code>x-secret: true</code> 后加密落盘且不回传前端。</li>
+</ul>
+<div class="callout callout--pitfall">
+  <p class="callout__title">别把「声明」当成「已授权」</p>
+  <p>未在清单声明的能力会直接拒绝，绝不会弹出授权框；已声明但未授权的能力在调用时会报错。每次发布新修订后，记得核对权限状态。</p>
+</div>
+<h2 id="step-4-publish">五、测试、发布与日常使用</h2>
+<p>本地跑通后，按下面顺序完成安装与分发：</p>
+<ol>
+  <li><strong>测试方式区分</strong>：不依赖 <code>$AE</code> 的纯逻辑可在目录里编写 <code>examples/cases.json</code> 并运行独立 <code>npm test</code>；涉及 <code>$AE</code>、会话或权限的逻辑请在「开发模式」联调。</li>
+  <li><strong>导入并启用</strong>：回到「插件」页面点<strong>「导入插件 → 本地目录」</strong>，预览清单与默认权限后点击<strong>「安装并启用」</strong>（也支持 GitHub 与 ZIP 包）。</li>
+  <li><strong>在对话中调用</strong>：左侧导航已出现「文本统计」入口；若想让主会话 AI 调用该工具，可在会话输入框输入 <code>/</code>，从「工具包与插件」选择「文本统计」，或在权限面板开启「允许 AI 按需自动调用」。</li>
+  <li><strong>导出分享</strong>：打开已安装插件详情页，点击<strong>「导出 ZIP」</strong>即可打包分发（不支持包含 <code>node_modules</code> 的工程）。</li>
+</ol>
+<h2 id="next-steps">六、进阶路径</h2>
+<p>掌握基础闭环后，可以按实际场景继续阅读对应专题：</p>
+<div class="card-grid">
+  <a class="card" href="manifest.html">
+    <span class="card__eyebrow">工程与协议</span>
+    <span class="card__title">清单与分发规范</span>
+    <span class="card__desc">查看 settingsSchema、HTTP 声明式工具与热进程池配置。</span>
+  </a>
+  <a class="card" href="native.html">
+    <span class="card__eyebrow">零脚本界面</span>
+    <span class="card__title">原生 JSON 组件</span>
+    <span class="card__desc">用纯 JSON 拼装列表、表格、条件显隐与流式卡片。</span>
+  </a>
+  <a class="card" href="contributions.html">
+    <span class="card__eyebrow">深度集成</span>
+    <span class="card__title">宿主挂载区域</span>
+    <span class="card__desc">接入命令面板、右键菜单、Diff 批注、MCP 连接器与 Skills。</span>
+  </a>
+  <a class="card" href="events.html">
+    <span class="card__eyebrow">自动化</span>
+    <span class="card__title">事件与后台任务</span>
+    <span class="card__desc">订阅生命周期事件，配置 hooks 钩子与持久周期任务。</span>
+  </a>
+</div>
+<h2 id="cordis-boundary">七、与 Cordis 类容器的能力边界</h2>
+<p>如果你熟悉 Cordis 或 DeepSeek Harness 的插件模型，下表直接标出 Aether 当前支持、由宿主代管以及暂不提供的能力，避免按错误心智编写代码：</p>
+<table>
+  <thead>
+    <tr>
+      <th>能力维度</th>
+      <th>Aether 现状</th>
+      <th>说明</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td class="nowrap">本地热重载</td>
+      <td>已支持</td>
+      <td>开发模式默认监听本地目录并经 SSE 自动刷新（仅本机回环引擎）。</td>
+    </tr>
+    <tr>
+      <td class="nowrap">资源清理</td>
+      <td>宿主代管</td>
+      <td>无插件级 <code>ctx.effect()</code> / Fiber；停用、撤权或重载时由宿主清理订阅、任务与进程。</td>
+    </tr>
+    <tr>
+      <td class="nowrap">跨插件服务</td>
+      <td>暂不支持</td>
+      <td><code>contributes.services</code> 仅是本插件状态快照，无 <code>Service</code>、<code>inject</code> 依赖图或级联重载。</td>
+    </tr>
+    <tr>
+      <td class="nowrap">事件拦截总线</td>
+      <td>暂不支持</td>
+      <td>仅提供固定宿主事件订阅（观察型）与异步 hooks；无自定义 <code>emit</code> 或串行拦截。</td>
+    </tr>
+    <tr>
+      <td class="nowrap">模型适配器</td>
+      <td>暂不支持</td>
+      <td>暂不开放公开 <code>LlmAdapter</code> 注册 API，模型接入请在宿主「设置 → 工作区 → 模型」完成。</td>
+    </tr>
+  </tbody>
+</table>
+<h2 id="troubleshooting">八、常见排障速查</h2>
+<table>
+  <thead>
+    <tr>
+      <th>现象</th>
+      <th>常见原因</th>
+      <th>处理方式</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>找不到「开发模式」</td>
+      <td>当前连接的是远端引擎，或无管理员身份。</td>
+      <td>切回本机桌面托管引擎，或改用「导入插件」。</td>
+    </tr>
+    <tr>
+      <td>页面调用 <code>fetch</code> 失败</td>
+      <td>Webview 沙箱 CSP 禁用直接联网与 <code>localStorage</code>。</td>
+      <td>网络请求改放到 Node 工具或 HTTP 工具，数据改存 <code>$AE.settings</code>。</td>
+    </tr>
+    <tr>
+      <td><code>$AE</code> 报错无权限</td>
+      <td>清单未声明，或发布新修订后尚未重新授权。</td>
+      <td>补齐 <code>permissions.requested</code>，并在插件权限页开启对应开关。</td>
+    </tr>
+    <tr>
+      <td>测试时提示未连接宿主</td>
+      <td>编辑器「测试」与独立 <code>npm test</code> 不调度宿主能力。</td>
+      <td>涉及 <code>$AE</code>、会话或权限的用例统一在「开发模式」联调。</td>
+    </tr>
+  </tbody>
+</table>

@@ -1,3 +1,4 @@
+import { tMain } from '../i18n'
 import { constants, existsSync } from 'node:fs'
 import { copyFile, lstat, mkdir, readdir } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -31,7 +32,7 @@ export async function preparePackagedRuntime(root: string, userData: string): Pr
   // assets.  Explicit operator settings still win when supplied by the host.
   const globalDir = process.env.AETHER_GLOBAL_DIR?.trim() || join(homedir(), '.aether')
   const seed = join(root, 'SKILLs')
-  if (!existsSync(seed)) throw new Error('安装包缺少内置技能资源，请重新安装配套版本')
+  if (!existsSync(seed)) throw new Error(tMain('pkgRt.missingSkills'))
   await mkdir(state, { recursive: true })
   await copyMissing(seed, skills)
   return { cwd: state, env: {

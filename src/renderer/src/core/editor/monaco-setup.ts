@@ -7,11 +7,13 @@
  *
  * CSP 注意：worker 由 Vite 以同源文件形式加载，index.html 里已放行 worker-src。
  */
-// Monaco 在模块求值时注册菜单和命令，译文必须先于 monaco-editor 模块加载。
-// 直接使用当前 Monaco 版本自带的语言包，避免消息索引与编辑器版本不匹配。
-import 'monaco-editor/nls/lang/zh-cn'
+// Monaco 在模块求值时读取 globalThis._VSCODE_NLS_MESSAGES 注册菜单和命令。
+// 对应语言包由 main.tsx 在加载 Monaco 前按当前生效语言动态导入（英文走内置默认文案）。
 import * as monaco from 'monaco-editor'
+import { markMonacoEvaluated } from '../i18n/monaco-nls'
 import { fileIdentity } from './file-identity'
+
+markMonacoEvaluated()
 import { setupMonacoMenuStyles } from './monaco-menu-styles'
 // monaco 0.56 起 exports 为 `"./*": "./esm/vs/*.js"`，因此子路径要相对 esm/vs/ 写，
 // 不能再写成 monaco-editor/esm/vs/... （那会被 exports 映射成 .../esm/vs/esm/vs/...）

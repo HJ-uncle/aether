@@ -8,6 +8,9 @@
 // ==================== IPC 通道 ====================
 
 import type { GraphicsMode, VisualEffects } from './graphics'
+import type { AppLanguage, LocaleSnapshot, SupportedLocale } from './i18n/locales'
+
+export type { AppLanguage, LocaleSnapshot, SupportedLocale }
 
 export interface NextStepCacheItem {
   id: string
@@ -102,6 +105,7 @@ export const IPC = {
     kvFlush: 'storage:kv-flush',
     settingsGet: 'settings:get',
     settingsUpdate: 'settings:update',
+    localeGetSnapshot: 'locale:get-snapshot',
     graphicsGetSnapshot: 'graphics:get-snapshot',
     graphicsResetRecovery: 'graphics:reset-recovery',
     cacheGetStats: 'cache:get-stats',
@@ -287,6 +291,7 @@ export const IPC = {
     engineLog: 'engine:log',
     engineLogs: 'engine:logs',
     graphicsChanged: 'graphics:changed',
+    localeChanged: 'locale:changed',
     engineImportProgress: 'engine:import-progress',
     mediaFfmpegInstallProgress: 'media:ffmpeg-install-progress',
     streamEvent: 'engine:stream:event',
@@ -373,6 +378,17 @@ export interface TerminalCreateInput {
   rows: number
   /** Endpoint-local conversation identity for remote PTY sessions. */
   sessionId?: string
+}
+
+export interface TerminalWindowsPtyInfo {
+  backend: 'conpty' | 'winpty'
+  buildNumber: number
+}
+
+export interface TerminalCreateResult {
+  id: string
+  /** Present for local Windows PTYs so xterm enables its ConPTY/WinPTY heuristics. */
+  windowsPty?: TerminalWindowsPtyInfo
 }
 
 export interface TerminalExitInfo {
@@ -664,6 +680,8 @@ export interface AppSettings {
   lastFolder: string
   /** 界面明暗外观 */
   appearance: Appearance
+  /** 界面显示语言（'system' 跟随操作系统，与 AI 回复语言分离） */
+  language: AppLanguage
   /** 界面强调色 */
   accent: AccentColor
   /** 自定义强调色；切回预设时仍保留，供下次选择使用。 */
@@ -740,6 +758,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   thinkingMode: 'high',
   lastFolder: '',
   appearance: 'system',
+  language: 'system',
   accent: 'blue',
   customAccentColor: '#4b95f1',
   graphicsMode: 'auto',
@@ -836,6 +855,7 @@ export interface EngineResultImageInput {
 }
 
 export interface EngineWorkspaceImageThumbnailInput {
+  preview?: 'inline'
   requestId?: string
   sessionId?: string
   path: string
@@ -846,6 +866,8 @@ export interface EngineWorkspaceImageThumbnailInput {
 }
 
 export interface ImageThumbnailResult {
+  /** Only for session workspace reads; never inferred from the task's saved hint. */
+  workspaceBinding?: { root: string; epoch?: string }
   bytes: Uint8Array<ArrayBuffer>
   mimeType: string
   width: number
@@ -992,6 +1014,8 @@ export interface EngineUploadInput {
 
 export interface EngineRequestResult<T = unknown> {
   ok: boolean
+  /** Set by the desktop transport, not copied from the engine response. */
+  localFailure?: 'target_changed' | 'remote_unsupported' | 'invalid_path'
   /** 引擎返回的 code（ok=false 时用于区分业务错误） */
   code: number
   message: string
@@ -1008,6 +1032,8 @@ export interface EngineRequestResult<T = unknown> {
  */
 export interface EngineTodo {
   id: string
+  /** Engine row timestamp; older task snapshots may omit it. */
+  updatedAt?: number
   kind?: 'goal' | 'step'
   parentId?: string
   progressText?: string
@@ -1019,17 +1045,28 @@ export interface EngineTodo {
   dueAt?: number
 }
 
+/** Transient progressive preview frame emitted during Responses image generation (never persisted). */
+export interface ImagePartialPreviewEvent {
+  runId?: string
+  frameIndex: number
+  partialIndex: number
+  phase: 'in_progress' | 'generating' | 'partial_image'
+  dataUrl?: string
+}
+
 /**
  * 引擎 SSE 的 data 帧负载（见引擎侧 sse-sink.ts）。
  * 同一帧只会出现其中一个字段，用可选字段而非联合类型以便透传未知帧。
  */
 export interface ChatSsePayload {
   finalResult?: import('./final-result').FinalResult
+  imagePartialPreview?: ImagePartialPreviewEvent
   publishedChild?: import('./published-child').PublishedChildReference
   userMessage?: unknown
   run?: import('./root-run').RootRun
   assistantMsgId?: string
   assistantSegment?: { runId: string; turnId: string; attemptId: string; messageId: string; createdAt: number }
+  turnItem?: import('./turn-item').TurnItemEvent
   subagentEvent?: import('./subagent').SubagentWireEvent
   content?: string
   thinking?: string
@@ -1046,9 +1083,11 @@ export interface ChatSsePayload {
   /** 会话待办清单快照（\x00__todo__ 控制帧） */
   todo?: { todos?: EngineTodo[]; runId?: string; turnId?: string }
   /** 文件改动记录（\x00__file_change__ 控制帧，write_file/delete_file 后下发） */
-  /** Independent model backoff frame; 0 clears the live indicator. */
-  capacityRetry?: 0 | 1 | 2 | 3
+  /** Independent model backoff frame; 0 clears the live indicator. Accepts legacy numeric attempts or { attempt, maxAttempts }. */
+  capacityRetry?: number | { attempt: number; maxAttempts: number }
   fileChange?: EngineFileChange
+  /** Absolute count of resolved batch items; the terminal tool receipt owns success/failure. */
+  fileBatchProgress?: { toolCallId: string; processed: number; total: number }
   commandJob?: import('./command-job').CommandJobSnapshot
   commandOutputDelta?: EngineCommandOutputDelta
   mcpElicitation?: McpElicitationWireEvent
@@ -1124,7 +1163,12 @@ export interface EngineFileChange {
   oldContent: string | null
   /** null = 文件被删除或内容未存档 */
   newContent: string | null
-  /** 任一侧内容超限未入库，此时无法自动撤回 */
+  /** Only requested on selected history details; each side is a verified byte snapshot. */
+  snapshotPreview?: {
+    before?: { base64: string; size: number }
+    after?: { base64: string; size: number }
+  }
+  /** 至少一侧未保存为文本，仍可能有可供撤回或预览的原始字节快照。 */
   truncated: boolean
   status: 'pending' | 'kept' | 'reverted'
   createdAt: number
@@ -1286,6 +1330,8 @@ export interface CopyIntoWorkspaceResult {
   relativePath: string
   size: number
 }
+
+export type ClientCacheClearScope = 'all' | 'thumbnails' | 'http'
 
 export interface ClientCacheStats {
   thumbnailFiles: number

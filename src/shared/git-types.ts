@@ -81,12 +81,17 @@ export interface GitHunk {
   lines: GitDiffLine[]
 }
 
+export interface GitSnapshot { base64: string; size: number }
+
 /** 单文件完整 diff */
 export interface GitFileDiff {
   path: string
   oldPath?: string
   changeType: GitChangeType
   binary: boolean
+  /** Binary snapshots are absent on older engines and lightweight reads. */
+  before?: GitSnapshot
+  after?: GitSnapshot
   /** 修改前全文，新增文件为空串 */
   oldContent: string
   /** 修改后全文，删除文件为空串 */
@@ -240,6 +245,7 @@ export interface GitBranchInfoResult extends GitResult {
 
 /** HEAD 文件内容查询结果（编辑器实时 diff 基准） */
 export interface GitHeadFileResult extends GitResult {
+  snapshot?: GitSnapshot
   /** HEAD 版本内容；未跟踪文件为空串 */
   content?: string
 }

@@ -1,6 +1,7 @@
 import { useEffect, useId, useSyncExternalStore, type JSX } from 'react'
 import { Icon } from '@renderer/ui/icons'
 import { toast } from '@renderer/core/toast'
+import { useT } from '@renderer/core/i18n'
 import type { PluginMenuLocation, PluginViewLocation } from '@shared/plugin-contributions'
 import { extensionRegistry, extensionVisible } from './registry'
 import { extensionId, type ExtensionContext } from './types'
@@ -30,6 +31,7 @@ function setMenuRunning(id: string, active: boolean): void {
   for (const listener of runningMenuListeners) listener()
 }
 export function useExtensionMenuItems(location: PluginMenuLocation, context: ExtensionContext): ExtensionMenuItem[] {
+  const t = useT()
   const snapshot = useSyncExternalStore(extensionRegistry.subscribe, extensionRegistry.getSnapshot)
   const activeMenus = useSyncExternalStore(subscribeRunningMenus, () => runningMenus)
   return snapshot.menus.filter(item => item.location === location && extensionVisible(item.scope ?? 'global', item.when, context)).flatMap(item => {
@@ -42,7 +44,7 @@ export function useExtensionMenuItems(location: PluginMenuLocation, context: Ext
       if (runningMenus.includes(item.id)) return
       setMenuRunning(item.id, true)
       void executeExtensionCommand(registration, item.command, { ...target }).then(() => {
-        if (command.tool) toast.success(`已执行「${item.title}」`)
+        if (command.tool) toast.success(t('extensions.slots.executed', { title: item.title }))
       }).catch(error => {
         toast.error(error instanceof Error ? error.message : String(error))
       }).finally(() => {
@@ -96,6 +98,7 @@ export function useExtensionToolRenderer(
   )
 }
 export function useExtensionSlashCommands(context: ExtensionContext): ExtensionSlashCommand[] {
+  const t = useT()
   const snapshot = useSyncExternalStore(extensionRegistry.subscribe, extensionRegistry.getSnapshot)
   const activeMenus = useSyncExternalStore(subscribeRunningMenus, () => runningMenus)
   return snapshot.commands.filter(command => command.slash !== false && extensionVisible(command.scope ?? 'global', command.when, context)).flatMap(command => {
@@ -108,7 +111,7 @@ export function useExtensionSlashCommands(context: ExtensionContext): ExtensionS
       if (runningMenus.includes(command.id)) return
       setMenuRunning(command.id, true)
       void executeExtensionCommand(registration, command.localId, captured).then(() => {
-        if (command.tool) toast.success(`已执行「${command.title}」`)
+        if (command.tool) toast.success(t('extensions.slots.executed', { title: command.title }))
       }).catch(error => {
         toast.error(error instanceof Error ? error.message : String(error))
       }).finally(() => {
@@ -121,7 +124,7 @@ export function useExtensionSlashCommands(context: ExtensionContext): ExtensionS
       pluginId: command.identity.pluginId,
       pluginName,
       title: command.title,
-      description: `${pluginName} · ${command.page ? '打开插件页面' : '执行插件命令'}`,
+      description: `${pluginName} · ${command.page ? t('extensions.slots.openPage') : t('extensions.slots.runCommand')}`,
       disabled: busy,
       onSelect,
     }]

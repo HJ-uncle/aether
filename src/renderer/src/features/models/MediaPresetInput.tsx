@@ -1,30 +1,67 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type KeyboardEvent } from 'react'
 import { mediaAspectPair } from '@shared/media-resolution'
+import { t, useT } from '@renderer/core/i18n'
 import { Icon } from '@renderer/ui/icons'
 import { Popover } from '@renderer/ui/Popover'
 import './media-preset-input.css'
 
+const QUALITY_NOTE_KEYS: Record<string, string> = {
+  low: 'models.mediaPreset.note.low',
+  medium: 'models.mediaPreset.note.medium',
+  high: 'models.mediaPreset.note.high',
+  hd: 'models.mediaPreset.note.hd',
+  standard: 'models.mediaPreset.note.standard',
+  auto: 'models.mediaPreset.note.auto'
+}
+
+const TEXT_NOTE_KEYS: Record<string, string> = {
+  '480p': 'models.mediaPreset.note.480p',
+  '720p': 'models.mediaPreset.note.720p',
+  '1080p': 'models.mediaPreset.note.1080p',
+  auto: 'models.mediaPreset.note.auto'
+}
+
+const ASPECT_NOTE_KEYS: Record<string, string> = {
+  auto: 'models.mediaPreset.note.auto',
+  '1:1': 'models.mediaPreset.aspect.1x1',
+  '2:3': 'models.mediaPreset.aspect.2x3',
+  '3:2': 'models.mediaPreset.aspect.3x2',
+  '3:4': 'models.mediaPreset.aspect.3x4',
+  '4:3': 'models.mediaPreset.aspect.4x3',
+  '9:16': 'models.mediaPreset.aspect.9x16',
+  '16:9': 'models.mediaPreset.aspect.16x9',
+  '21:9': 'models.mediaPreset.aspect.21x9',
+  '9:21': 'models.mediaPreset.aspect.9x21',
+  '5:4': 'models.mediaPreset.aspect.5x4',
+  '4:5': 'models.mediaPreset.aspect.4x5',
+  '2:1': 'models.mediaPreset.aspect.2x1',
+  '1:2': 'models.mediaPreset.aspect.1x2'
+}
+
+export function imageQualityPresetValues(modelId?: string, declared?: readonly string[]): readonly string[] {
+  if (declared?.length) return declared
+  const id = modelId?.trim() ?? ''
+  if (/^dall-e-2$/i.test(id)) return []
+  if (/^dall-e-3$/i.test(id)) return ['standard', 'hd']
+  return ['auto', 'low', 'medium', 'high']
+}
+
 export function mediaQualityPresets(values: readonly string[]): { value: string; label: string; note?: string }[] {
-  const notes: Record<string, string> = { low: '低画质', medium: '中等画质', high: '高清', hd: '高清', standard: '标准画质', auto: '自动' }
-  return values.map(value => ({ value, label: value, note: notes[value] }))
+  return values.map(value => ({ value, label: value, note: QUALITY_NOTE_KEYS[value] ? t(QUALITY_NOTE_KEYS[value]) : undefined }))
 }
 
 export function mediaTextPresets(values: readonly string[]): { value: string; label: string; note?: string }[] {
-  const notes: Record<string, string> = { '480p': '标清', '720p': '高清', '1080p': '全高清', auto: '自动' }
-  return values.map(value => ({ value, label: value, note: notes[value] }))
+  return values.map(value => ({ value, label: value, note: TEXT_NOTE_KEYS[value] ? t(TEXT_NOTE_KEYS[value]) : undefined }))
 }
 
 export function mediaAspectNote(value: string): string | undefined {
-  const notes: Record<string, string> = {
-    auto: '自动', '1:1': '方形', '2:3': '竖幅照片', '3:2': '照片', '3:4': '竖幅标准',
-    '4:3': '标准', '9:16': '竖幅宽屏', '16:9': '宽屏', '21:9': '超宽屏', '9:21': '超竖屏',
-    '5:4': '近方形横屏', '4:5': '近方形竖屏', '2:1': '宽幅横屏', '1:2': '长幅竖屏'
-  }
-  if (notes[value]) return notes[value]
+  if (ASPECT_NOTE_KEYS[value]) return t(ASPECT_NOTE_KEYS[value])
   const pair = mediaAspectPair(value)
   if (!pair) return undefined
   const [width, height] = pair.map(Number)
-  return width === height ? '方形' : width > height ? '横屏' : '竖屏'
+  return width === height ? t('models.mediaPreset.aspect.1x1')
+    : width > height ? t('models.mediaPreset.aspect.landscape')
+      : t('models.mediaPreset.aspect.portrait')
 }
 
 export function mediaAspectPresets(values: readonly string[]): { value: string; label: string; note?: string }[] {
@@ -59,6 +96,7 @@ interface MediaPresetInputProps {
 export function MediaPresetInput({
   ariaLabel, value, placeholder, disabled, presets, problem, problemId, maxLength, clearLabel, clearButton = false, placement, onChange, onSubmit
 }: MediaPresetInputProps): JSX.Element {
+  const translate = useT()
   const input = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const listId = useId()
@@ -68,9 +106,9 @@ export function MediaPresetInput({
   const current = value.trim()
   const options = useMemo(() => {
     const unique = new Map(presets.map(preset => [preset.value, preset]))
-    if (current && unique.size) unique.set('', { value: '', label: clearLabel ?? '清空' })
+    if (current && unique.size) unique.set('', { value: '', label: clearLabel ?? translate('models.mediaPreset.clear') })
     return [...unique.values()]
-  }, [presets, current, clearLabel])
+  }, [presets, current, clearLabel, translate])
   const hasOptions = options.length > 0
   const hasAspectPreview = useMemo(() => options.some(option => Boolean(mediaAspectPair(option.value))), [options])
   const expanded = open && !disabled && hasOptions
@@ -128,7 +166,7 @@ export function MediaPresetInput({
       <Popover
         className="media-preset-input"
         panelClassName="media-preset-input__panel"
-        label={`${ariaLabel}预设`}
+        label={translate('models.mediaPreset.popoverLabel', { label: ariaLabel })}
         placement={placement}
         width={260}
         flush
@@ -172,8 +210,8 @@ export function MediaPresetInput({
               <button
                 type="button"
                 className="media-preset-input__toggle media-preset-input__clear"
-                aria-label={clearLabel ?? `清空${ariaLabel}`}
-                title={clearLabel ?? `清空${ariaLabel}`}
+                aria-label={clearLabel ?? translate('models.mediaPreset.clearAria', { label: ariaLabel })}
+                title={clearLabel ?? translate('models.mediaPreset.clearAria', { label: ariaLabel })}
                 tabIndex={-1}
                 disabled={disabled}
                 onMouseDown={event => event.preventDefault()}
@@ -189,7 +227,7 @@ export function MediaPresetInput({
               <button
                 type="button"
                 className="media-preset-input__toggle"
-                aria-label={`选择${ariaLabel}预设`}
+                aria-label={translate('models.mediaPreset.toggleAria', { label: ariaLabel })}
                 aria-haspopup="listbox"
                 aria-expanded={expanded}
                 aria-controls={expanded ? listId : undefined}
@@ -209,7 +247,7 @@ export function MediaPresetInput({
           </div>
         )}
       >
-        <div ref={list} id={listId} className="select__panel" role="listbox" aria-label={`${ariaLabel}预设`} aria-hidden={!expanded || undefined}>
+        <div ref={list} id={listId} className="select__panel" role="listbox" aria-label={translate('models.mediaPreset.popoverLabel', { label: ariaLabel })} aria-hidden={!expanded || undefined}>
           {options.map((option, index) => (
             <button
               key={option.value}

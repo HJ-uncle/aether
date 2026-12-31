@@ -18,9 +18,21 @@ export type MemoryEdgeType =
 
 /** The visibility boundary used by every memory operation. */
 export type MemoryScope = 'global' | 'session'
+/** null preserves the independent legacy switches; it is not a fourth user setting. */
+export type MemoryPolicyMode = 'off' | 'explicit' | 'auto' | null
+export const AUTOMATIC_ORIGINS = ['legacy', 'automatic'] as const
+export const ALL_MEMORY_ORIGINS = [...AUTOMATIC_ORIGINS, 'explicit'] as const
+export type MemoryOrigin = typeof ALL_MEMORY_ORIGINS[number]
+
+export interface MemoryReadPolicy {
+  scope: MemoryScope
+  origins: readonly MemoryOrigin[]
+}
 
 export interface MemoryNode {
   id: string
+  origin: MemoryOrigin
+  revision: number
   tenantId: string
   scope: MemoryScope
   sessionId: string
@@ -138,6 +150,8 @@ export interface MemoryContext {
   sessionId: string
   /** Defaults to global to preserve the pre-scope API behaviour. */
   scope?: MemoryScope
+  /** Server-only restriction. An empty allow-list sees nothing. Omitted for scope-wide management. */
+  origins?: readonly MemoryOrigin[]
 }
 
 // ─── MemoryManager Interface ─────────────────────────────────────────────────
@@ -146,8 +160,8 @@ export interface MemoryManager {
   // Node CRUD
   createNode(input: CreateMemoryNodeInput, ctx: MemoryContext): Promise<MemoryNode>
   getNode(id: string, ctx: MemoryContext): Promise<MemoryNode | null>
-  updateNode(id: string, updates: UpdateMemoryNodeInput, ctx: MemoryContext): Promise<MemoryNode | null>
-  deleteNode(id: string, ctx: MemoryContext): Promise<void>
+  updateNode(id: string, updates: UpdateMemoryNodeInput, ctx: MemoryContext, expectedRevision?: number): Promise<MemoryNode | null>
+  deleteNode(id: string, ctx: MemoryContext, expectedRevision?: number): Promise<void>
 
   // Node queries
   listNodes(filter: MemoryNodeFilter, ctx: MemoryContext): Promise<MemoryNode[]>

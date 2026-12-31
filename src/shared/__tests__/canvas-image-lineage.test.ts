@@ -1,7 +1,7 @@
 // Newly published edits must keep their actual source(s), including when pinned newest-first or restored after restart.
 import { expect, test } from 'vitest'
 import type { FinalResult, FinalResultItem } from '../final-result'
-import { CanvasBoard, CanvasPublicationHistory, canvasImageLinks, MAX_CANVAS_NODES, type CanvasImage } from '../../renderer/src/features/canvas/canvas-board'
+import { CanvasBoard, CanvasPublicationHistory, canvasImageLinks, canvasPublishedImageLinks, MAX_CANVAS_NODES, type CanvasImage } from '../../renderer/src/features/canvas/canvas-board'
 
 class BoardStorage implements Storage {
   writes = 0
@@ -17,6 +17,9 @@ function asset(name: string, color: string, source?: FinalResult): FinalResultIt
   return { id: `entry-${name}`, name: `${name}.png`, assetId: `asset-${name}`, path: `images/${name}.png`, mimeType: 'image/png',
     size: 1024, sha256: color.repeat(64), kind: 'image', ...(source ? { sourceImage: { runId: source.runId, assetId: source.items[0].assetId } } : {}) }
 }
+function upload(name: string, color: string): FinalResultItem {
+  return { ...asset(name, color), sourceAttachment: { messageId: 'user-message', attachmentId: `upload-${name}` } }
+}
 function publish(time: number, name: string, digest: string, imageInputs?: FinalResultItem[]): FinalResult {
   return { schemaVersion: 1, presentation: 'generated-image', sessionId: 'room', turnId: `t${time}`, runId: `r${time}`,
     publishedAt: time, assistantMessageId: `assistant-${time}`, text: name, items: [asset(name, digest)], imageInputs }
@@ -26,36 +29,89 @@ function edges(board: CanvasBoard): string[] {
   return canvasImageLinks(board.snapshot().nodes).map(({ from, to }) => `${from.result.items[0].name}→${to.result.items[0].name}`).sort()
 }
 
-test('画布：先加入混图，再加入历史图，上传来源保留为可读卡片，原图沿用已有位置和连线', () => {
+function previewEdges(board: CanvasBoard): string[] {
+  return canvasPublishedImageLinks(board.previewImages()).map(({ from, to }) => `${from.result.items[0].name}→${to.result.items[0].name}`).sort()
+}
+
+test('画布：先加入混图，再加入历史图，上传保留为可读卡片，原图直连而不移动已有成品', () => {
   const disk = new BoardStorage(), initial = new CanvasBoard(disk, '', 'room')
   const a = publish(10, '蓝猫', 'a'), b = publish(20, '蓝猫修改', 'b', [asset('第一轮输入', 'a', a)])
-  const c = publish(30, '混图', 'c', [asset('第二轮输入', 'b', b), asset('用户上传', 'd')])
+  const c = publish(30, '混图', 'c', [asset('第二轮输入', 'b', b), upload('用户上传', 'd')])
   initial.addImage(c, c.items[0])
+  expect(images(initial)).toHaveLength(2)
+  expect(edges(initial)).toEqual(['用户上传.png→混图.png'])
+  expect(previewEdges(initial)).toEqual(['用户上传.png→混图.png', '第二轮输入.png→混图.png'].sort())
+  const mixed = images(initial).find(n => !n.input)!
+  initial.move(mixed.id, { x: -30, y: 610 })
+  initial.addImage(b, b.items[0])
+  const edited = images(initial).find(n => n.result.runId === b.runId)!
   expect(images(initial)).toHaveLength(3)
-  expect(edges(initial)).toEqual(['用户上传.png→混图.png', '第二轮输入.png→混图.png'].sort())
-  const bProxy = images(initial).find(n => n.upstream?.runId === b.runId)!
-  initial.move(bProxy.id, { x: -30, y: 610 })
-  initial.addImage(b, b.items[0]); initial.addImage(a, a.items[0]); initial.addImage(c, c.items[0])
+  expect(edges(initial)).toEqual(['蓝猫修改.png→混图.png', '用户上传.png→混图.png'].sort())
+  initial.addImage(a, a.items[0]); initial.addImage(c, c.items[0])
   const wanted = ['蓝猫.png→蓝猫修改.png', '蓝猫修改.png→混图.png', '用户上传.png→混图.png'].sort()
   expect(images(initial)).toHaveLength(4)
-  const original = images(initial).find(n => n.result.runId === a.runId)!, edited = images(initial).find(n => n.id === bProxy.id)!
-  expect(original.x + original.width).toBeLessThan(edited.x)
-  expect(original.y + original.height / 2).toBe(edited.y + edited.height / 2)
+  expect(images(initial).find(n => n.id === edited.id)).toMatchObject({ x: edited.x, y: edited.y })
   expect(edges(initial)).toEqual(wanted)
-  expect(images(initial).find(n => n.id === bProxy.id)).toMatchObject({ x: -30, y: 610, result: { runId: b.runId } })
-  const fromDisk = new CanvasBoard(disk, '', 'room'), upload = images(fromDisk).find(n => n.input)!
-  expect(upload.result.items[0]).toEqual(c.imageInputs![1]); expect(upload.result.imageInputs).toBeUndefined()
+  expect(previewEdges(initial)).toEqual(wanted)
+  expect(images(initial).find(n => n.id === mixed.id)).toMatchObject({ x: -30, y: 610, result: { runId: c.runId } })
+  const fromDisk = new CanvasBoard(disk, '', 'room'), uploaded = images(fromDisk).find(n => n.input)!
+  const { sourceAttachment, ...storedAsset } = c.imageInputs![1]
+  expect(uploaded.sourceAttachment).toEqual(sourceAttachment)
+  expect(uploaded.result.items[0]).toEqual(storedAsset); expect(uploaded.result.imageInputs).toBeUndefined()
   expect(edges(fromDisk)).toEqual(wanted)
-  fromDisk.remove(bProxy.id); expect(edges(fromDisk)).toEqual(['用户上传.png→混图.png'])
+  fromDisk.remove(edited.id); expect(edges(fromDisk)).toEqual(['用户上传.png→混图.png'])
   fromDisk.undoRemove(); expect(edges(fromDisk)).toEqual(wanted)
   expect(new CanvasBoard(disk, 'other-account', 'room').snapshot().nodes).toHaveLength(0)
 })
 
-test('画布：相同像素可来自不同的图；有明确来源时按成果身份匹配，无从确定时保留上传原图，不画自环', () => {
+test('旧画布只收起有成品记录的自动快照，不写删除记录，手动添加重开仍在', () => {
+  const disk = new BoardStorage(), board = new CanvasBoard(disk, '', 'room')
+  const a = publish(1, '原图', 'a'), b = publish(2, '成品', 'b', [asset('自动快照', 'a', a), asset('独立输入', 'c')])
+  board.addImage(b, b.items[0])
+  const output = images(board)[0]
+  const snapshots = board.previewImages().filter(n => n.input)
+  expect(snapshots).toHaveLength(2)
+  const camera = { x: 23, y: 40, zoom: 1.2 }
+  const orphan = { ...snapshots[0], id: 'orphan', result: { ...snapshots[0].result, runId: 'unloaded' } }
+  const old = { v: 1, nodes: [...snapshots, output, orphan], camera, manualCamera: true, hiddenImages: ['removed'] }
+  disk.setItem(disk.key(0)!, JSON.stringify(old))
+  const writes = disk.writes, restored = new CanvasBoard(disk, '', 'room')
+  expect(restored.snapshot()).toMatchObject({ nodes: [output, { id: 'orphan' }], camera, hiddenImages: ['removed'] })
+  expect(disk.writes).toBe(writes)
+  const input = b.imageInputs![1]
+  restored.revealReference(output.id, input.assetId)
+  restored.revealReference(output.id, input.assetId)
+  expect(images(restored)).toHaveLength(3)
+  const reopened = new CanvasBoard(disk, '', 'room')
+  const pinned = images(reopened).find(n => n.pinnedReference)!
+  expect(pinned.result.items[0].assetId).toBe(input.assetId)
+  expect(edges(reopened)).toContain('独立输入.png→成品.png')
+  reopened.remove(pinned.id)
+  expect(images(reopened)).toHaveLength(2)
+  expect(previewEdges(reopened)).toContain('独立输入.png→成品.png')
+  reopened.undoRemove()
+  expect(images(reopened)).toContainEqual(pinned)
+})
+
+test('画布：先放入原图，后续编辑在原图右侧居中，定位已有来源不重复写盘', () => {
+  const disk = new BoardStorage(), board = new CanvasBoard(disk, '', 'room')
+  const a = publish(10, '原稿', 'a'), b = publish(20, '编辑', 'b', [asset('底图', 'a', a)])
+  board.addImage(a, a.items[0]); board.addImage(b, b.items[0])
+  const [original, edited] = images(board)
+  expect(original.x + original.width).toBeLessThan(edited.x)
+  expect(original.y + original.height / 2).toBe(edited.y + edited.height / 2)
+  const writes = disk.writes
+  board.revealReference(edited.id, b.imageInputs![0].assetId)
+  expect(board.snapshot().selection).toBe(original.id)
+  expect(images(board)).toHaveLength(2)
+  expect(disk.writes).toBe(writes)
+})
+
+test('画布：相同像素可来自不同的图；按成果身份匹配来源，保留独立上传原图，不画自环', () => {
   const board = new CanvasBoard(new BoardStorage(), '', 'room')
   const first = publish(1, '原图甲', 'a'), second = publish(2, '原图乙', 'a')
   board.addImage(first, first.items[0]); board.addImage(second, second.items[0])
-  const edit = publish(3, '像素没变', 'a', [asset('快照甲', 'a', first), asset('独立上传', 'a')])
+  const edit = publish(3, '像素没变', 'a', [asset('快照甲', 'a', first), upload('独立上传', 'a')])
   board.addImage(edit, edit.items[0]); expect(images(board)).toHaveLength(4)
   expect(edges(board)).toEqual(['原图甲.png→像素没变.png', '独立上传.png→像素没变.png'].sort())
   expect(canvasImageLinks(board.snapshot().nodes).every(link => link.from.id !== link.to.id)).toBe(true)
@@ -66,7 +122,7 @@ test('画布：相同像素可来自不同的图；有明确来源时按成果�
 test('画布：独立上传与唯一一张较早生成的原图字节相同，仍保留上传来源，后来的同字节图片也不补错线', () => {
   const board = new CanvasBoard(new BoardStorage(), '', 'room'), first = publish(1, '原稿', 'a'), later = publish(10, '以后才生成的相同工件', 'b')
   board.addImage(first, first.items[0]); board.addImage(later, later.items[0])
-  const edit = publish(2, '编辑', 'c', [asset('快照', 'a'), asset('另一个上传', 'b')])
+  const edit = publish(2, '编辑', 'c', [upload('快照', 'a'), upload('另一个上传', 'b')])
   board.addImage(edit, edit.items[0])
   expect(edges(board)).toEqual(['快照.png→编辑.png', '另一个上传.png→编辑.png'].sort())
   expect(images(board).filter(n => n.input).map(n => n.result.items[0].name).sort()).toEqual(['快照.png', '另一个上传.png'].sort())
@@ -74,7 +130,7 @@ test('画布：独立上传与唯一一张较早生成的原图字节相同，�
 
 test('画布：再次把上传来源加入会话，新的编辑指向当时选中的那一张来源卡，而非同内容的生成图', () => {
   const board = new CanvasBoard(new BoardStorage(), '', 'room')
-  const one = publish(1, '最初生成', 'a', [asset('上传来源', 'a')])
+  const one = publish(1, '最初生成', 'a', [upload('上传来源', 'a')])
   board.addImage(one, one.items[0])
   const snap = images(board).find(n => n.input)!
   const reused = asset('这次的输入', 'a'); reused.sourceImage = { runId: snap.result.runId, assetId: snap.result.items[0].assetId }
@@ -86,7 +142,7 @@ test('画布：再次把上传来源加入会话，新的编辑指向当时选�
 const asMessage = (result: FinalResult): { id: string; finalResult: FinalResult } => ({ id: result.assistantMessageId, finalResult: result })
 const chain = (): FinalResult[] => {
   const a = publish(10, '原稿', 'a'), b = publish(20, '第一次编辑', 'b', [asset('编辑时的底图', 'a', a)])
-  return [a, b, publish(30, '合成成品', 'c', [asset('合成时的底图', 'b', b), asset('上传的瓶子', 'd')])]
+  return [a, b, publish(30, '合成成品', 'c', [asset('合成时的底图', 'b', b), upload('上传的瓶子', 'd')])]
 }
 test('仅加入合成成品一次：补全已读来源、保留上传、不加载无关同像素图片，只保存和定位一次', () => {
   const [a, b, c] = chain(), disk = new BoardStorage(), board = new CanvasBoard(disk, 'owner', 'room'), history = new CanvasPublicationHistory('room')
@@ -109,13 +165,15 @@ test('仅加入合成成品一次：补全已读来源、保留上传、不加�
   expect(restored.snapshot().fitLineageOnReveal).toBeUndefined(); expect(edges(restored)).toEqual(edges(board))
 })
 
-test('未加载、来源错配、时间倒置、跨会话或同名资产内容冲突时只保留可读取的直接输入', () => {
+test('未加载、来源错配、时间倒置、跨会话或同名资产内容冲突时不建代理卡，后台仍可读实际输入', () => {
   const [a, b, c] = chain(), sameIdWrongBytes = { ...b, items: [{ ...b.items[0], sha256: 'd'.repeat(64) }] }
   for (const loaded of [[a], [a, { ...b, sessionId: 'other' }], [a, sameIdWrongBytes], [a, { ...b, publishedAt: 100 }], [a, b, sameIdWrongBytes]]) {
     const board = new CanvasBoard(new BoardStorage(), '', 'room')
     board.addImage(c, c.items[0], undefined, loaded)
-    expect(edges(board)).toEqual(['合成时的底图.png→合成成品.png', '上传的瓶子.png→合成成品.png'].sort())
-    const fallback = images(board).find(n => n.upstream?.runId === b.runId)!
+    expect(images(board)).toHaveLength(2)
+    expect(edges(board)).toEqual(['上传的瓶子.png→合成成品.png'])
+    expect(previewEdges(board)).toEqual(['合成时的底图.png→合成成品.png', '上传的瓶子.png→合成成品.png'].sort())
+    const fallback = board.previewImages().find(n => n.upstream?.runId === b.runId)!
     expect(fallback.result.runId).toBe(c.runId); expect(fallback.result.items[0].assetId).toBe(c.imageInputs![0].assetId)
   }
 })
@@ -126,38 +184,65 @@ test('已加载的回滚或部分撤回会替换原清单；翻页不会恢复�
     const history = new CanvasPublicationHistory('room'), board = new CanvasBoard(new BoardStorage(), '', 'room')
     history.observe([asMessage(a), asMessage(b)]); history.observe(change); history.observe([asMessage(c)])
     board.addImage(c, c.items[0], undefined, history.values())
-    expect(images(board)).toHaveLength(3)
-    expect(edges(board)).toContain('合成时的底图.png→合成成品.png')
+    expect(images(board)).toHaveLength(2)
+    expect(edges(board)).toEqual(['上传的瓶子.png→合成成品.png'])
+    expect(previewEdges(board)).toEqual(['合成时的底图.png→合成成品.png', '上传的瓶子.png→合成成品.png'].sort())
   }
 })
 
-test('容量紧张时先保留成品和直接参考；连直接参考也放不下则不改现有卡、选中项或存储', () => {
+test('容量紧张时先保留成品和绑定上传，再逐层带入原图；放不下成品和上传则不改现有卡、选中项或存储', () => {
   const [a, b, c] = chain()
-  for (const space of [2, 3]) {
+  for (const space of [1, 2, 3, 4]) {
     const disk = new BoardStorage(), board = new CanvasBoard(disk, 'owner', 'room')
     for (let i = 0; i < MAX_CANVAS_NODES - space; i++) board.addNote({ x: 1000 + i * 320, y: 300 })
     const old = board.snapshot(), writes = disk.writes
-    const pin = (): void => board.addImage(c, c.items[0], undefined, [a,b])
-    if (space === 2) {
+    const pin = (): void => board.addImage(c, c.items[0], undefined, [a, b])
+    if (space === 1) {
       expect(pin).toThrow(/剩余位置/); expect(board.snapshot()).toBe(old); expect(disk.writes).toBe(writes)
     } else {
       pin(); expect(disk.writes).toBe(writes + 1)
       expect(board.snapshot().fitLineageOnReveal).toBeUndefined()
       expect(board.snapshot().nodes.slice(0, old.nodes.length)).toEqual(old.nodes)
-      expect(board.snapshot().nodes).toHaveLength(MAX_CANVAS_NODES); expect(images(board)).toHaveLength(3)
-      expect(edges(board)).toEqual(['合成时的底图.png→合成成品.png', '上传的瓶子.png→合成成品.png'].sort())
-      expect(edges(new CanvasBoard(disk, 'owner', 'room'))).toEqual(edges(board))
+      expect(board.snapshot().nodes).toHaveLength(MAX_CANVAS_NODES); expect(images(board)).toHaveLength(space)
+      const expected = ['上传的瓶子.png→合成成品.png']
+      if (space >= 3) expected.push('第一次编辑.png→合成成品.png')
+      if (space === 4) expected.push('原稿.png→第一次编辑.png')
+      expect(edges(board)).toEqual(expected.sort())
+      if (space === 2) expected.push('合成时的底图.png→合成成品.png')
+      if (space === 3) expected.push('编辑时的底图.png→第一次编辑.png')
+      expect(previewEdges(board)).toEqual(expected.sort())
+      const reopened = new CanvasBoard(disk, 'owner', 'room')
+      expect(edges(reopened)).toEqual(edges(board))
+      expect(previewEdges(reopened)).toEqual(previewEdges(board))
     }
   }
 })
 
-test('明确选择旧的上传快照时，补入该快照本身而不是那次生成的其它输出', () => {
+test('手动加入引用历史上传的成品：带入有绑定的原始上传，不带入旧输出', () => {
   const [a, b, c] = chain(), previousUpload = c.imageInputs![1], reused = asset('新一轮使用的上传图', 'd')
   reused.sourceImage = { runId: c.runId, assetId: previousUpload.assetId }
   const target = publish(42, '新的编辑', 'e', [reused]); const board = new CanvasBoard(new BoardStorage(), '', 'room')
   board.addImage(target, target.items[0], undefined, [a, b, c])
   expect(images(board)).toHaveLength(2); expect(edges(board)).toEqual(['上传的瓶子.png→新的编辑.png'])
-  expect(images(board).find(n => n.input)?.result.items[0]).toMatchObject({ assetId: previousUpload.assetId, sha256: previousUpload.sha256 })
+  expect(images(board).find(n => n.input)).toMatchObject({ sourceAttachment: previousUpload.sourceAttachment,
+    result: { runId: c.runId, items: [{ assetId: previousUpload.assetId, sha256: previousUpload.sha256 }] } })
+})
+
+test('间接引用无绑定的历史快照只保留本轮实际输入，显式查看才加入画布，不带入旧输出', () => {
+  const previousUpload = asset('无绑定的历史快照', 'd'), previous = publish(30, '旧输出', 'c', [previousUpload])
+  const reused = asset('新一轮使用的上传图', 'd')
+  reused.sourceImage = { runId: previous.runId, assetId: previousUpload.assetId }
+  const target = publish(42, '新的编辑', 'e', [reused]), disk = new BoardStorage(), board = new CanvasBoard(disk, '', 'room')
+  board.addImage(target, target.items[0], undefined, [previous])
+  expect(images(board)).toHaveLength(1); expect(edges(board)).toEqual([])
+  expect(previewEdges(board)).toEqual(['新一轮使用的上传图.png→新的编辑.png'])
+  board.revealReference(images(board)[0].id, reused.assetId)
+  expect(images(board)).toHaveLength(2); expect(edges(board)).toEqual(['新一轮使用的上传图.png→新的编辑.png'])
+  const snapshot = images(board).find(n => n.input)!
+  expect(snapshot.upstream).toEqual(reused.sourceImage)
+  expect(board.snapshot().selection).toBe(snapshot.id)
+  expect(edges(new CanvasBoard(disk, '', 'room'))).toEqual(edges(board))
+  expect(snapshot.result.items[0]).toMatchObject({ assetId: reused.assetId, sha256: previousUpload.sha256 })
 })
 
 test('同一 sourceAttachment 跨轮复用只保留一张参考卡并连向各自输出；无来源旧记录与独立上传不误合并', () => {
@@ -179,10 +264,13 @@ test('同一 sourceAttachment 跨轮复用只保留一张参考卡并连向各�
   board.move(sharedCard.id, { x: 88, y: 144 })
   expect(edges(board)).toEqual(['瓶子.png→成图一.png', '瓶子.png→成图二.png'].sort())
 
-  // Old records without sourceAttachment and independent uploads with distinct sourceAttachment stay separate.
+  // The unbound legacy snapshot remains available only in the viewer.
   history.observe([{ id: r3.assistantMessageId, finalResult: r3 }, { id: r4.assistantMessageId, finalResult: r4 }])
   board.syncPublications(history)
-  expect(images(board).filter(n => n.input)).toHaveLength(3)
+  expect(images(board).filter(n => n.input).map(n => n.result.items[0].assetId).sort()).toEqual(['in-1', 'in-ind'])
+  expect(edges(board)).toEqual(['瓶子.png→成图一.png', '瓶子.png→成图二.png', '瓶子.png→独立上传成图.png'].sort())
+  expect(canvasPublishedImageLinks(board.previewImages()).map(({ from, to }) => [from.result.items[0].assetId, to.result.runId]).sort())
+    .toEqual([['in-1', r1.runId], ['in-1', r2.runId], ['in-ind', r4.runId], ['in-legacy', r3.runId]])
   expect(images(board).find(n => n.id === sharedCard.id)).toMatchObject({ x: 88, y: 144 })
 
   // Removing the shared attachment card keeps it hidden when a third turn reuses the same sourceAttachment.
@@ -191,7 +279,7 @@ test('同一 sourceAttachment 跨轮复用只保留一张参考卡并连向各�
   const r5 = publish(5, '成图三', '5', [input5])
   history.observe([{ id: r5.assistantMessageId, finalResult: r5 }])
   board.syncPublications(history)
-  expect(images(board).filter(n => n.input)).toHaveLength(2)
+  expect(images(board).filter(n => n.input).map(n => n.result.items[0].assetId)).toEqual(['in-ind'])
 
   // If the original carrier r1 is withdrawn, undoRemove rebinds the shared card to surviving publication r2.
   history.observe([{ id: r1.assistantMessageId, finalResult: null }])

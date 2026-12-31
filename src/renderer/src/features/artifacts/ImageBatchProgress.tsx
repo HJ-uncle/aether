@@ -1,6 +1,9 @@
 import { useEffect, useState, type JSX } from 'react'
 import type { ImageBatch, ImageBatchFrame, ImageFrameState } from '@shared/root-run'
 import { Icon } from '@renderer/ui/icons'
+import { ImagePlaceholder } from '@renderer/ui/ImagePlaceholder'
+import { t, useT } from '@renderer/core/i18n'
+import { useImagePartialPreview } from '@renderer/core/engine/image-partial-preview'
 import { formatElapsedDuration } from '../conversation/shared/usage'
 
 export interface ImageBatchProgressProps {
@@ -11,7 +14,7 @@ export interface ImageBatchProgressProps {
   startedAt?: number
 }
 
-const DEFAULT_PLACEHOLDER_ASPECT = 16 / 9
+const DEFAULT_PLACEHOLDER_ASPECT = 4 / 3
 
 function clampAspect(value?: number): number | undefined {
   if (!value || !Number.isFinite(value) || value <= 0) return undefined
@@ -37,36 +40,37 @@ export function formatRatioLabel(aspect: number): string {
 export function imageFrameStateLabel(state: ImageFrameState): string {
   switch (state) {
     case 'succeeded':
-      return '已完成'
+      return t('artifacts.image.state.succeeded')
     case 'running':
-      return '生成中'
+      return t('artifacts.image.state.running')
     case 'queued':
-      return '等待'
+      return t('artifacts.image.state.queued')
     case 'failed':
-      return '失败'
+      return t('artifacts.image.state.failed')
     case 'cancelled':
-      return '已取消'
+      return t('artifacts.image.state.cancelled')
     case 'skipped':
-      return '未执行'
+      return t('artifacts.image.state.skipped')
   }
 }
 
 function formatStoppedSummary(stopped: readonly ImageBatchFrame[]): string {
   return stopped
-    .map(
-      (f) =>
-        '第 ' +
-        f.index +
-        ' 帧' +
-        (f.state === 'skipped' ? '未执行' : f.state === 'cancelled' ? '已取消' : '生成失败')
+    .map((f) =>
+      f.state === 'skipped'
+        ? t('artifacts.image.frameSkipped', { index: f.index })
+        : f.state === 'cancelled'
+          ? t('artifacts.image.frameCancelled', { index: f.index })
+          : t('artifacts.image.frameFailed', { index: f.index })
     )
-    .join('，')
+    .join(t('artifacts.common.commaSeparator'))
 }
 
 export function summarizeImageBatch(batch: ImageBatch): {
   done: number
   total: number
   running?: ImageBatchFrame
+  runningFrames: ImageBatchFrame[]
   waiting: number
   stopped: ImageBatchFrame[]
   isActive: boolean
@@ -75,24 +79,28 @@ export function summarizeImageBatch(batch: ImageBatch): {
 } {
   const { frames } = batch
   const done = frames.filter((f) => f.state === 'succeeded').length
-  const running = frames.find((f) => f.state === 'running')
+  const runningFrames = frames.filter((f) => f.state === 'running')
+  const running = runningFrames[0]
   const waiting = frames.filter((f) => f.state === 'queued').length
   const stopped = frames.filter((f) => ['failed', 'cancelled', 'skipped'].includes(f.state))
   const isActive = Boolean(running || waiting > 0)
   const isErrorState = !isActive && stopped.length > 0
-  const primaryLabel = running
-    ? frames.length === 1
-      ? '正在生成图片'
-      : '正在生成第 ' + running.index + ' 帧'
-    : waiting
-      ? '等待生成图片'
-      : '本次出图已结束'
-  const countSuffix = frames.length > 1 ? ' · 已完成 ' + done + ' / ' + frames.length : ''
+  const primaryLabel = runningFrames.length > 1
+    ? t('artifacts.image.generatingParallel', { count: runningFrames.length })
+    : running
+      ? frames.length === 1
+        ? t('artifacts.image.generatingSingle')
+        : t('artifacts.image.generatingFrame', { index: running.index })
+      : waiting
+        ? t('artifacts.image.waitingToGenerate')
+        : t('artifacts.image.batchFinished')
+  const countSuffix = frames.length > 1 ? t('artifacts.image.completedCountSuffix', { done, total: frames.length }) : ''
   const stoppedText = stopped.length > 0 ? formatStoppedSummary(stopped) : ''
   return {
     done,
     total: frames.length,
     running,
+    runningFrames,
     waiting,
     stopped,
     isActive,
@@ -149,35 +157,42 @@ export function ImageBatchFrameStage({
   /** Render the accessible `role="status" aria-label="图片生成进度"` node inside this stage. */
   statusInStage?: boolean
 }): JSX.Element {
+  const t = useT()
   const summary = summarizeImageBatch(batch)
   const isRunning = frame.state === 'running'
   const isError = ['failed', 'cancelled', 'skipped'].includes(frame.state)
+  const partialPreview = useImagePartialPreview(frame.index, isRunning)
+  const hasPartialPixels = Boolean(isRunning && partialPreview?.dataUrl)
   const elapsed = useImageBatchElapsed(isRunning, startedAt)
   const validRef = clampAspect(referenceAspect)
   const displayAspect = validRef ?? DEFAULT_PLACEHOLDER_ASPECT
   const badgeText = [
-    validRef ? `沿用 ${formatRatioLabel(validRef)} 比例` : '默认 16:9 占位',
-    summary.total > 1 ? `第 ${frame.index} / ${summary.total} 帧` : ''
+    validRef ? t('artifacts.image.badgeRefRatio', { ratio: formatRatioLabel(validRef) }) : t('artifacts.image.badgeDefaultRatio'),
+    summary.total > 1 ? t('artifacts.image.badgeFrameOfTotal', { index: frame.index, total: summary.total }) : ''
   ]
     .filter(Boolean)
     .join(' · ')
 
   const titleText =
     frame.state === 'running'
-      ? summary.statusText
+      ? hasPartialPixels && partialPreview
+        ? t('artifacts.image.partialPreviewStage', { step: partialPreview.partialIndex + 1 })
+        : summary.statusText
       : frame.state === 'queued'
-        ? `第 ${frame.index} 帧等待排队`
+        ? t('artifacts.image.frameQueued', { index: frame.index })
         : frame.state === 'failed'
-          ? `第 ${frame.index} 帧生成失败`
+          ? t('artifacts.image.frameFailed', { index: frame.index })
           : frame.state === 'cancelled'
-            ? `第 ${frame.index} 帧已取消`
-            : `第 ${frame.index} 帧未执行`
+            ? t('artifacts.image.frameCancelled', { index: frame.index })
+            : t('artifacts.image.frameSkipped', { index: frame.index })
 
   const progressPct =
     summary.total > 1
       ? Math.max(
           (summary.done / summary.total) * 100,
-          summary.running ? Math.min(92, ((summary.done + 0.4) / summary.total) * 100) : 0
+          summary.runningFrames.length > 0
+            ? Math.min(92, ((summary.done + summary.runningFrames.length * 0.4) / summary.total) * 100)
+            : 0
         )
       : isRunning
         ? 45
@@ -185,9 +200,18 @@ export function ImageBatchFrameStage({
 
   return (
     <div
-      className={`work-image-batch__main${fillStage ? ' is-fill' : ''}${isRunning ? ' is-breathing' : ''}${isError ? ' is-error' : ''}`}
+      className={`work-image-batch__main${fillStage ? ' is-fill' : ''}${isRunning ? ' is-generating' : ''}${hasPartialPixels ? ' has-partial-preview' : ''}${isError ? ' is-error' : ''}`}
       style={fillStage ? undefined : { aspectRatio: String(displayAspect) }}
     >
+      {hasPartialPixels && partialPreview?.dataUrl ? (
+        <img
+          className="work-image-batch__partial"
+          src={partialPreview.dataUrl}
+          alt=""
+          aria-hidden="true"
+          decoding="async"
+        />
+      ) : null}
       <span className="work-image-batch__badge" aria-hidden="true">
         {badgeText}
       </span>
@@ -197,19 +221,18 @@ export function ImageBatchFrameStage({
         </span>
       ) : null}
       <div className="work-image-batch__overlay">
-        <div className={`work-image-batch__icon${isError ? ' is-error' : ''}`} aria-hidden="true">
+        {isRunning ? <ImagePlaceholder generating /> : <div className={`work-image-batch__icon${isError ? ' is-error' : ''}`} aria-hidden="true">
           <Icon name={isError ? 'warning' : 'image'} size={18} />
-        </div>
+        </div>}
         <div className="work-image-batch__title">
-          {isRunning ? <QuietRingSpinner size={13} /> : null}
           {statusInStage ? (
             <span
               className="work-image-batch__status"
               role="status"
               aria-live="polite"
-              aria-label="图片生成进度"
+              aria-label={t('artifacts.image.progressAria')}
             >
-              {summary.statusText}
+              {titleText}
             </span>
           ) : (
             <span className="work-image-batch__status">{titleText}</span>
@@ -244,22 +267,21 @@ export function ImageBatchProgress({
   referenceAspect,
   startedAt
 }: ImageBatchProgressProps): JSX.Element | null {
-  const { frames } = batch
+  const t = useT()
+  const frames = batch.frames.filter(frame => frame.state === 'running' || frame.state === 'queued')
   const summary = summarizeImageBatch(batch)
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null)
 
-  if (summary.done === frames.length) return null
+  if (!frames.length) return null
 
   const activeFrame =
     (selectedIndex !== null ? frames.find((f) => f.index === selectedIndex) : undefined) ??
     summary.running ??
-    summary.stopped[0] ??
-    frames.find((f) => f.state === 'queued') ??
     frames[0]
 
   return (
     <div
-      className={`work-image-batch${summary.isErrorState ? ' is-error' : ''}`}
+      className="work-image-batch"
       data-image-batch-layout="hero"
     >
       <div className={`work-image-batch__layout${frames.length === 1 ? ' is-single' : ''}`}>
@@ -271,25 +293,26 @@ export function ImageBatchProgress({
           statusInStage
         />
         {frames.length > 1 ? (
-          <div className="work-image-batch__rail" role="group" aria-label="出图帧槽位">
+          <div className="work-image-batch__rail" role="group" aria-label={t('artifacts.image.frameSlotsAria')}>
             {frames.map((frame) => {
               const selected = activeFrame.index === frame.index
+              const stateLabel = imageFrameStateLabel(frame.state)
               return (
                 <button
                   key={frame.index}
                   type="button"
                   className={`work-image-batch__slot work-image-batch__slot--${frame.state}`}
                   aria-pressed={selected}
-                  aria-label={`查看第 ${frame.index} 帧（${imageFrameStateLabel(frame.state)}）`}
-                  title={`第 ${frame.index} 帧 · ${imageFrameStateLabel(frame.state)}`}
+                  aria-label={t('artifacts.image.viewFrameAria', { index: frame.index, state: stateLabel })}
+                  title={t('artifacts.image.frameTitle', { index: frame.index, state: stateLabel })}
                   onClick={() => setSelectedIndex(frame.index)}
                 >
                   {frame.state === 'running' ? (
-                    <QuietRingSpinner size={14} />
+                    <Icon name="sparkles" size={15} />
                   ) : frame.state === 'succeeded' ? (
                     <Icon name="check" size={14} />
                   ) : (
-                    <span>{imageFrameStateLabel(frame.state)}</span>
+                    <span>{stateLabel}</span>
                   )}
                   <small aria-hidden="true">{frame.index}</small>
                 </button>
@@ -300,14 +323,12 @@ export function ImageBatchProgress({
       </div>
       <div className="work-image-batch__caption" aria-hidden="true">
         <span>
-          {summary.isErrorState
-            ? '本次出图未全部完成'
-            : activeFrame.state === 'queued' && activeFrame.index !== summary.running?.index
-              ? `预览第 ${activeFrame.index} 帧描述 · 等待排队执行`
-              : '完成后自动替换为原图'}
+          {activeFrame.state === 'queued' && activeFrame.index !== summary.running?.index
+              ? t('artifacts.image.captionQueuedPreview', { index: activeFrame.index })
+              : t('artifacts.image.captionAutoReplace')}
         </span>
         {frames.length > 1 ? (
-          <span className="work-image-batch__caption-hint">点击右侧槽位可查看各帧描述</span>
+          <span className="work-image-batch__caption-hint">{t('artifacts.image.captionHint')}</span>
         ) : null}
       </div>
     </div>

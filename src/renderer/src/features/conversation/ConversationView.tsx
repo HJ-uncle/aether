@@ -1,11 +1,14 @@
-import { type MouseEvent, type KeyboardEvent, type MutableRefObject, type JSX, type ReactNode, useRef, useState, useCallback, useMemo, useEffect, useLayoutEffect, memo } from 'react'
+import { Fragment, type MouseEvent, type KeyboardEvent, type MutableRefObject, type JSX, type ReactNode, useRef, useState, useCallback, useMemo, useEffect, useLayoutEffect, memo } from 'react'
+import { t, useT } from '@renderer/core/i18n'
 import type { ChatMessage, ToolActivity } from '@renderer/core/engine/useChat'
+import { isCollaborationMessage, isRootAdmission } from '@renderer/core/engine/root-followup-message'
 import type { EngineFileChange, EngineTodo } from '@shared/ipc'
 import { pendingKindLabel, type PendingInteraction } from '@renderer/core/engine/pending'
 import { resolvePendingCardActionState } from '@renderer/core/engine/pending-response-guard'
 import { useApp } from '@renderer/core/app-context'
 import { useEffectiveTaskMode } from './shared/task-mode-store'
 import { writeClipboardText } from '@renderer/core/clipboard'
+import { markProgrammaticScroll, syncVerticalScrollRange } from '@renderer/core/platform/overlay-scrollbar'
 import { toast } from '@renderer/core/toast'
 import { getEngineSource, getExpectedEngine, isEngineReady, getEngineStorageKey, subscribeEngineSource } from '@renderer/core/engine/source'
 import { changeSecurityMode } from '@renderer/core/engine/security-store'
@@ -30,6 +33,7 @@ import { getTopOverlayId } from '@renderer/ui/overlay'
 import { markSessionTaskCompletionRead } from '../sessions/state'
 import { PublishedRecoveryNotice } from './shared/PublishedRecoveryNotice'
 import { SessionConnectionNotice } from './shared/SessionConnectionNotice'
+import { getSyncingMessages, getReconnectingMessages } from '@renderer/core/engine/stream-recovery-notice'
 import { shouldShowInitialTaskLoading } from './shared/session-connection-presentation'
 import { MessageNav } from './MessageNav'
 import { sessionConversationGroups, sessionConversationComplete, sessionConversationEntries, sessionMissingDisplayTurns, type SessionConversationEntry, type SessionConversationGroup } from './conversation-turns'
@@ -37,10 +41,11 @@ import { sessionGroupedDisplayTurns, sessionConversationCatalog, selectedConvers
 import { useSessionConversationDate, formatSessionConversationTime, sessionConversationStartedAt } from './conversation-time'
 import { FinalDeliverables } from '../artifacts/FinalDeliverables'
 import type { FinalResult, FinalResultItem } from '@shared/final-result'
-import { streamMediaDeliverableKind } from '../artifacts/final-result-preview-format'
+import { isOfficeDocument, streamMediaDeliverableKind } from '../artifacts/final-result-preview-format'
 import { OpenTurnDeliverables } from './shared/DeliveryReceipt'
 import { getMessageFinalResult, getPublishedImageFrames } from '@renderer/core/engine/final-result'
 import { ImageBatchProgress } from '../artifacts/ImageBatchProgress'
+import { ImageGenerationNotice, imageGenerationNotice } from '../artifacts/ImageGenerationNotice'
 import { AudioGenerationProgress, VideoBatchProgress } from '../artifacts/MediaBatchProgress'
 import { extractMediaToolProgress, selectPendingMediaItems } from '../artifacts/media-tool-progress'
 import { TurnUsage, type TurnUsageInfo } from './shared/ConversationUsage'
@@ -52,9 +57,12 @@ import { MotionPresence, useMotionValue } from '@renderer/ui/MotionPresence'
 import { PermissionCard } from '../interactions/PermissionCard'
 import { QuestionCard } from '../interactions/QuestionCard'
 import { McpElicitationCard, McpEventStatusStrip } from './shared/McpElicitationCard'
+import { forgetInlineAskUserState, InlineSupplementContext } from './shared/InlineAskUserCard'
+import { sendSteer } from '@renderer/core/engine/steer-queue'
 import { sessionMessageRunning } from './tool-presentation'
 import { buildTurnInlineFileContexts } from './inline-file-references'
-import { MessageContent, type MessageReveal } from './MessageContent'
+import { withGalleryImages } from './delivery-prose'
+import { MessageContent, isHumanFollowup, type MessageReveal } from './MessageContent'
 import { useExtensionMessageEvents } from './useExtensionMessageEvents'
 import { serializeMessages, buildMessageExportDocument } from './shared/message-export'
 import { sessionConversationAwayFromBottom } from './conversation-scroll'
@@ -65,7 +73,7 @@ import { IssueNotice } from '@renderer/ui/IssueNotice'
 import { recoverSessionTurn } from './turn-recovery'
 import { useConversationHistoryPrefetch } from './useConversationHistoryPrefetch'
 import { sessionTaskRestart, continuationTarget, type SessionTaskRestartPresentation } from '../sessions/task-restart'
-import { SessionRegenerateReplyButton, UserMessageActions } from '../sessions/UserMessageActions'
+import { RestorePromptButton, useReplyMessageAction, UserMessageActions } from '../sessions/UserMessageActions'
 import {
   buildConversationForkAnchor,
   findForkOriginAnchorIndex,
@@ -81,13 +89,21 @@ import {
 import { getSessionState, type SessionTask } from '../sessions/state'
 import { findSessionArtifact } from '../artifacts/artifact-utils'
 import { type SessionController, type ActivitySelection, type ArtifactNavigation, type ConversationRevealRequest, EmptyState } from '../sessions/session-presentation'
-import { SessionRunStatus } from './SessionFeedback'
+import { DockedPendingPanel, SessionRunStatus } from './SessionFeedback'
+import { questionOption } from '../interactions/QuestionPicture'
 import { SessionRunFeedbackProvider } from './SessionRunFeedback'
 import { RootFollowupReceipt, useRootFollowupReceipts } from './RootFollowupReceipts'
 import type { RootFollowupDisplay } from '@renderer/core/engine/root-followup-display'
 import { NextStepRecommendations } from './NextStepRecommendations'
 import { NextStepSuggestionsPopover } from './NextStepSuggestionsPopover'
-import { canRequestNextStepSuggestions, extractNextStepContextForMessage, type NextStepRecommendation } from './next-step-recommendations'
+import {
+  canRequestNextStepSuggestions,
+  extractNextStepContextForMessage,
+  hasPendingNextStepDeferredBodies,
+  resolveNextStepContextForMessage,
+  type NextStepRecommendation,
+  type NextStepRecommendationContext
+} from './next-step-recommendations'
 import {
   nextStepScopeKey,
   requestManualNextStepRecommendations,
@@ -111,6 +127,15 @@ interface ConversationPosition {
 const conversationPositions = new Map<string, ConversationPosition>()
 const conversationTurnHeights = new Map<string, ReadonlyMap<string, number>>()
 
+function DelayedMessageSync(): JSX.Element | null {
+  const [visible, setVisible] = useState(false)
+  useEffect(() => {
+    const timer = window.setTimeout(() => setVisible(true), 1000)
+    return () => window.clearTimeout(timer)
+  }, [])
+  return visible ? <div className="work-conversation__switching" role="status">{getSyncingMessages()}</div> : null
+}
+
 // A pager switch can remount a card while its security-mode write is still pending.
 const pendingReplies = new Set<string>()
 function pendingKey(source: number, sessionId: string, item: PendingInteraction): string {
@@ -125,6 +150,7 @@ subscribeEngineSource(() => {
 })
 
 export function forgetConversationViewCache(sessionId: string): void {
+  forgetInlineAskUserState(sessionId)
   const positionSuffix = `:${sessionId}`
   for (const key of [...conversationPositions.keys()]) {
     if (key.endsWith(positionSuffix)) conversationPositions.delete(key)
@@ -200,7 +226,7 @@ function openSessionFileLink(
     void openFileFromChat(artifact?.path ?? path, {
       sessionId: controller.activeTask.id,
       workspaceRoot: controller.activeTask.workspacePath ?? undefined
-    }, 'preview').catch(error => toast.error(`打开文件失败：${error instanceof Error ? error.message : String(error)}`))
+    }, 'preview').catch(error => toast.error(t('conversation.core.view.openFileFailed', { reason: error instanceof Error ? error.message : String(error) })))
     return
   }
   // Clicking a file link in conversation prose is meant for reading the rendered
@@ -212,7 +238,7 @@ function openSessionFileLink(
 function sessionConversationSummary(messages: ChatMessage[]): string {
   const user = messages.find((message) => message.role === 'user')
   const value = user?.content.replace(/\s+/g, ' ').trim()
-  if (!value) return '未命名对话'
+  if (!value) return t('conversation.core.view.untitledConversation')
   return value.length > 72 ? `${value.slice(0, 72)}…` : value
 }
 
@@ -306,6 +332,7 @@ export function Conversation({
   /** Keep the last ready transcript visible while the requested session loads. */
   switching?: boolean
 }): JSX.Element {
+  const t = useT()
   const { engine, settings } = useApp()
   const task = controller.activeTask!
   const taskModeEnabled = useEffectiveTaskMode(settings, task.agentId)
@@ -328,7 +355,10 @@ export function Conversation({
     return groups
   }, [controller.messages])
   const scrollRef = useRef<HTMLDivElement>(null)
+  const contentRef = useRef<HTMLDivElement>(null)
   const insertQuoteRef = useRef<((quotedMarkdown: string) => void) | null>(null)
+  const retryFollowupRef = useRef<((message: ChatMessage) => void) | null>(null)
+  const retryFollowup = useCallback((message: ChatMessage) => retryFollowupRef.current?.(message), [])
   const turnWindowRef = useRef<ConversationTurnWindowHandle>(null)
   const readingAnchor = useRef<{ messageId?: string; turnId?: string; turnOffset?: number; offset: number; scrollTop: number; navigation?: boolean; top?: boolean } | null>(null)
   const previousFirstMessageId = useRef<string | undefined>(controller.messages[0]?.id)
@@ -386,6 +416,12 @@ export function Conversation({
   const followRef = useRef(conversationPositions.get(positionKey)?.follow ?? true)
   const lastLiveMediaSignature = useRef('')
   const [following, setFollowing] = useState(followRef.current)
+  const [planPeek, setPlanPeekState] = useState<HTMLElement | null>(null)
+  const planPeekRef = useRef<HTMLElement | null>(null)
+  const setPlanPeek = useCallback((next: HTMLElement | null): void => {
+    planPeekRef.current = next
+    setPlanPeekState(next)
+  }, [])
   const [awayFromBottom, setAwayFromBottom] = useState(false)
   const latestRequest = useRef(false)
   const [latestPending, setLatestPending] = useState(false)
@@ -410,18 +446,20 @@ export function Conversation({
       readingAnchorFrame.current = null
     }
   }, [])
-  const pauseFollowing = useCallback((): void => {
+  const pauseFollowing = useCallback((peek: HTMLElement | null = null): void => {
     const wasFollowing = followRef.current
+    setPlanPeek(peek)
     latestRequest.current = false
     setLatestPending(false)
     followRef.current = false
     setFollowing(false)
     if (wasFollowing) rememberReadingAnchor()
-  }, [rememberReadingAnchor])
+  }, [rememberReadingAnchor, setPlanPeek])
   const resumeFollowing = useCallback((): void => {
+    setPlanPeek(null)
     followRef.current = true
     setFollowing(true)
-  }, [])
+  }, [setPlanPeek])
   const scrollIntent = useSessionConversationScrollIntent(scrollRef, pauseFollowing, resumeFollowing, measureScrollPosition)
   const atScrollbarStart = scrollIntent.scrollbar === 'top'
   const pauseReading = useCallback((): void => {
@@ -436,6 +474,7 @@ export function Conversation({
     if (!element) return null
     const clamped = Math.max(0, nextTop)
     element.scrollTop = clamped
+    markProgrammaticScroll(element)
     return element.scrollTop
   }, [])
   const followBottom = useCallback((): boolean => {
@@ -454,6 +493,7 @@ export function Conversation({
       }
     }
     const away = measureScrollPosition()
+    syncVerticalScrollRange(element)
     if (latestRequest.current && away === false) {
       latestRequest.current = false
       setLatestPending(false)
@@ -604,8 +644,11 @@ export function Conversation({
     !controller.pending.length && !['running', 'waiting'].includes(task.status)
     ? latestAssistantId : undefined
   const continuationMessage = restartableMessageId ? controller.messages.find(message => message.id === restartableMessageId) : undefined
+  // The task failure card owns recovery, including refusal and inspection checks.
+  // Never leave a second, unguarded Continue action in the composer.
+  const cardOwnsRecovery = taskModeEnabled && continuationMessage?.run?.status === 'failed'
   const continuation = {
-    messageId: continuationMessage?.run && continuationTarget(continuationMessage.run) &&
+    messageId: !cardOwnsRecovery && continuationMessage?.run && continuationTarget(continuationMessage.run) &&
       controller.activeTask?.status !== 'draft' ? restartableMessageId : undefined,
     restart: restartableMessageId ? restartPresentations?.get(restartableMessageId) : undefined
   }
@@ -628,7 +671,21 @@ export function Conversation({
   )
   const showLatest = latestPending || awayFromBottom
   // Keep decisions reachable at the live tail, but don't repeat its progress row.
-  const showRunTray = showLatest || pendingEntries.length > 0
+  // Expanding a plan at the tail moves the end, not the reader. Keep the
+  // floating return button available without resizing the pane under the pointer.
+  const showRunTray = (showLatest && !planPeek) || pendingEntries.length > 0
+  // Keep the current scrollTop as the tray closes. New text fills the freed
+  // space first; a shorter reply can never leave more than one tray of space.
+  const preserveFollowupPosition = (trayHeight: number): void => {
+    const scroll = scrollRef.current, content = contentRef.current
+    if (!trayHeight || !content || !scroll?.scrollTop || !followRef.current) return
+    if (sessionConversationAwayFromBottom(scroll) !== false) return
+    content.style.minHeight = `calc-size(max-content, min(size + ${trayHeight}px, 100% + ${scroll.scrollTop}px))`
+  }
+  useLayoutEffect(() => {
+    const content = contentRef.current
+    return () => { content?.style.removeProperty('min-height') }
+  }, [positionKey, taskRunning, showRunTray])
   useEffect(() => {
     // Reading old turns or keeping this view mounted in the background is not
     // seeing the new result. Reuse the conversation's existing scroll state.
@@ -660,16 +717,21 @@ export function Conversation({
   const followupReceiptsByGroup = useMemo(() => {
     if (!followupReceipts.length) return null
     const grouped = new Map<string, RootFollowupDisplay[]>()
-    for (const group of conversationGroups) {
-      const matched = followupReceipts.filter(item => group.messages.some(message => message.runId === item.rootRunId))
-      if (matched.length) grouped.set(group.id, matched)
+    for (const item of followupReceipts) {
+      const owner = conversationGroups.findLast(group => group.messages.some(message =>
+        message.role === 'assistant' && (message.runId ?? message.run?.runId) === item.rootRunId))
+      if (!owner) continue
+      const rows = grouped.get(owner.id) ?? []
+      rows.push(item)
+      grouped.set(owner.id, rows)
     }
     return grouped.size ? grouped : null
   }, [followupReceipts, conversationGroups])
   const turnTodos = useMemo(() => controller.assignTodos(conversationGroups.map(group => ({
-    id: group.id, identity: group.identity,
+    id: group.id, identity: group.identity, messages: taskModeEnabled ? group.messages : undefined,
     owners: group.messages.flatMap(message => [message.conversationId ? `conversation:${message.conversationId}` : '', message.runId ? `run:${message.runId}` : '']).filter(Boolean)
-  }))), [controller.assignTodos, conversationGroups, controller.todos])
+  }))), [controller.assignTodos, conversationGroups, controller.todos, taskModeEnabled])
+
   // Published deliveries list selected assets; every turn still needs its full
   // file-change ledger for the result summary and review after completion.
   const receiptGroups = useMemo(() => conversationGroups.filter(group =>
@@ -704,72 +766,190 @@ export function Conversation({
     const lastGroup = conversationCatalog.at(-1)?.group
     if (!lastGroup || lastGroup.messages.at(-1)?.role !== 'assistant') return null
     const finalMessage = lastGroup.messages.findLast(message => message.role === 'assistant')
-    if (!finalMessage || sessionMessageRunning(finalMessage) || finalMessage.status !== 'done' || finalMessage.error) return null
-    if (finalMessage.run && finalMessage.run.status !== 'succeeded') return null
-    if (finalMessage.run?.requestConfig?.modelKind === 'image' || finalMessage.run?.requestConfig?.directMedia) return null
-    return finalMessage.id
+    return finalMessage && canRequestNextStepSuggestions(finalMessage) ? finalMessage.id : null
   }, [settings.showNextStepRecommendations, task.archived, controller.pending.length, controller.restartPending, hasActiveQueuedTurns, conversationCatalog])
   const nextStepSnapshot = useNextStepRecommendations(nextStepScope, latestRecommendationMessageId)
   const [historySuggestTarget, setHistorySuggestTarget] = useState<{ messageId: string; anchor: HTMLElement | null } | null>(null)
-  useEffect(() => { setHistorySuggestTarget(null) }, [task.id, task.archived])
+  const aiSuggestRequestSeqRef = useRef(0)
+  const aiSuggestMountedRef = useRef(true)
+  useEffect(() => () => {
+    aiSuggestMountedRef.current = false
+    aiSuggestRequestSeqRef.current += 1
+  }, [])
+  useEffect(() => {
+    setHistorySuggestTarget(null)
+    aiSuggestRequestSeqRef.current += 1
+  }, [task.id, task.archived])
   const historySuggestSnapshot = useManualNextStepRecommendations(nextStepScope, historySuggestTarget?.messageId ?? null)
+  const toNextStepParams = useCallback((context: NextStepRecommendationContext): RequestParams => ({
+    context,
+    utilityModel: settings.utilityModelId,
+    sessionModel: controllerRef.current.activeTask?.modelId || task.modelId,
+    defaultModel: settings.lastModelId,
+    expectedEngine: getExpectedEngine()
+  }), [task.modelId, settings.utilityModelId, settings.lastModelId])
   const buildNextStepParams = useCallback((messageId: string): RequestParams | null => {
     const context = extractNextStepContextForMessage(controllerRef.current.messages, task.id, messageId)
-    if (!context) return null
-    return {
-      context,
-      utilityModel: settings.utilityModelId,
-      sessionModel: controllerRef.current.activeTask?.modelId || task.modelId,
-      defaultModel: settings.lastModelId,
-      expectedEngine: getExpectedEngine()
+    return context ? toNextStepParams(context) : null
+  }, [task.id, toNextStepParams])
+  const resolveNextStepParamsAsync = useCallback(async (
+    messageId: string,
+    seq: number
+  ): Promise<{ status: 'ready'; params: RequestParams } | { status: 'unavailable' } | { status: 'stale' }> => {
+    const expectedTaskId = task.id
+    const expectedSource = getEngineSource()
+    try {
+      const context = await resolveNextStepContextForMessage(controllerRef.current.messages, expectedTaskId, messageId, {
+        engineSource: expectedSource,
+        getLatestMessages: () => controllerRef.current.messages
+      })
+      if (
+        !aiSuggestMountedRef.current ||
+        seq !== aiSuggestRequestSeqRef.current ||
+        expectedSource !== getEngineSource() ||
+        controllerRef.current.activeTask?.id !== expectedTaskId ||
+        controllerRef.current.activeTask?.archived
+      ) {
+        return { status: 'stale' }
+      }
+      return context ? { status: 'ready', params: toNextStepParams(context) } : { status: 'unavailable' }
+    } catch {
+      if (
+        !aiSuggestMountedRef.current ||
+        seq !== aiSuggestRequestSeqRef.current ||
+        expectedSource !== getEngineSource() ||
+        controllerRef.current.activeTask?.id !== expectedTaskId ||
+        controllerRef.current.activeTask?.archived
+      ) {
+        return { status: 'stale' }
+      }
+      return { status: 'unavailable' }
     }
-  }, [task.id, task.modelId, settings.utilityModelId, settings.lastModelId])
+  }, [task.id, toNextStepParams])
   const sendRecommendation = useCallback((item: NextStepRecommendation): void => {
     void controllerRef.current.sendFollowUpRecommendation(item.userMessage)
   }, [])
+  const inlineSupplement = useMemo(() => ({
+    submit: async (text: string): Promise<void> => {
+      const targetSessionId = task.id
+      if (controllerRef.current.activeTask?.id !== targetSessionId) {
+        throw new Error(t('conversation.core.view.switchedSessionFollowupNotSent'))
+      }
+      if (controllerRef.current.streaming) {
+        const runId = controllerRef.current.workspaceRunId
+        if (!runId) throw new Error(t('conversation.s2.followup.unavailable'))
+        const result = await sendSteer({ sessionId: targetSessionId, runId, message: text, origin: 'inline' })
+        if (result.outcome !== 'queued') throw new Error(result.error)
+        return
+      }
+      await controllerRef.current.sendInlineSupplement(text)
+    }
+  }), [task.id, t])
   const editRecommendation = useCallback((item: NextStepRecommendation): void => {
     controllerRef.current.fillRecommendationDraft(item.userMessage)
   }, [])
   const retryRecommendation = useCallback((): void => {
     if (!latestRecommendationMessageId) return
     const fallback = buildNextStepParams(latestRecommendationMessageId) ?? undefined
-    void retryNextStepRecommendations(nextStepScope, latestRecommendationMessageId, fallback)
-  }, [nextStepScope, latestRecommendationMessageId, buildNextStepParams])
+    if (fallback || !hasPendingNextStepDeferredBodies(controllerRef.current.messages, task.id, latestRecommendationMessageId)) {
+      void retryNextStepRecommendations(nextStepScope, latestRecommendationMessageId, fallback)
+      return
+    }
+    const seq = ++aiSuggestRequestSeqRef.current
+    const targetMessageId = latestRecommendationMessageId
+    const targetScope = nextStepScope
+    void resolveNextStepParamsAsync(targetMessageId, seq).then(result => {
+      if (result.status === 'stale') return
+      void retryNextStepRecommendations(targetScope, targetMessageId, result.status === 'ready' ? result.params : undefined)
+    })
+  }, [nextStepScope, latestRecommendationMessageId, buildNextStepParams, resolveNextStepParamsAsync, task.id])
   const generateLatestManualRecommendation = useCallback((): void => {
     if (!latestRecommendationMessageId) return
-    const params = buildNextStepParams(latestRecommendationMessageId)
-    if (!params) {
-      toast.error('当前轮次正文尚未完整加载，暂无法生成建议')
+    const seq = ++aiSuggestRequestSeqRef.current
+    const immediate = buildNextStepParams(latestRecommendationMessageId)
+    if (immediate) {
+      void requestNextStepRecommendations(nextStepScope, immediate, { forceRetry: true, manual: true })
       return
     }
-    void requestNextStepRecommendations(nextStepScope, params, { forceRetry: true, manual: true })
-  }, [nextStepScope, latestRecommendationMessageId, buildNextStepParams])
+    if (!hasPendingNextStepDeferredBodies(controllerRef.current.messages, task.id, latestRecommendationMessageId)) {
+      toast.error(t('conversation.core.view.turnNotFullyLoadedNoSuggest'))
+      return
+    }
+    const targetMessageId = latestRecommendationMessageId
+    const targetScope = nextStepScope
+    void resolveNextStepParamsAsync(targetMessageId, seq).then(result => {
+      if (result.status === 'stale') return
+      if (result.status === 'unavailable') {
+        toast.error(t('conversation.core.view.turnNotFullyLoadedNoSuggest'))
+        return
+      }
+      void requestNextStepRecommendations(targetScope, result.params, { forceRetry: true, manual: true })
+    })
+  }, [nextStepScope, latestRecommendationMessageId, buildNextStepParams, resolveNextStepParamsAsync, task.id, t])
   const requestAiSuggestForMessage = useCallback((messageId: string): void => {
-    const params = buildNextStepParams(messageId)
-    if (!params) {
-      toast.error('当前轮次正文尚未完整加载，暂无法生成建议')
+    const seq = ++aiSuggestRequestSeqRef.current
+    const isLatest = messageId === latestRecommendationMessageId
+    const anchor = isLatest ? null : (scrollRef.current?.querySelector<HTMLElement>(
+      `.work-message[data-message-id="${CSS.escape(messageId)}"] .message__action[aria-label="${CSS.escape(t('conversation.core.message.moreReplyActions'))}"]`
+    ) ?? null)
+    const immediate = buildNextStepParams(messageId)
+    if (immediate) {
+      if (isLatest) {
+        setHistorySuggestTarget(null)
+        void requestNextStepRecommendations(nextStepScope, immediate, { forceRetry: true, manual: true })
+      } else {
+        setHistorySuggestTarget({ messageId, anchor })
+        void requestManualNextStepRecommendations(nextStepScope, immediate)
+      }
       return
     }
-    if (messageId === latestRecommendationMessageId) {
+    if (!hasPendingNextStepDeferredBodies(controllerRef.current.messages, task.id, messageId)) {
+      toast.error(t('conversation.core.view.turnNotFullyLoadedNoSuggest'))
+      return
+    }
+    if (isLatest) {
       setHistorySuggestTarget(null)
-      void requestNextStepRecommendations(nextStepScope, params, { forceRetry: true, manual: true })
-      return
+    } else {
+      setHistorySuggestTarget({ messageId, anchor })
     }
-    const anchor = scrollRef.current?.querySelector<HTMLElement>(
-      `.work-message[data-message-id="${CSS.escape(messageId)}"] .message__action[aria-label="更多回复操作"]`
-    ) ?? null
-    setHistorySuggestTarget({ messageId, anchor })
-    void requestManualNextStepRecommendations(nextStepScope, params)
-  }, [buildNextStepParams, latestRecommendationMessageId, nextStepScope])
+    const targetScope = nextStepScope
+    void resolveNextStepParamsAsync(messageId, seq).then(result => {
+      if (result.status === 'stale') return
+      if (result.status === 'unavailable') {
+        if (!isLatest) setHistorySuggestTarget(prev => prev?.messageId === messageId ? null : prev)
+        toast.error(t('conversation.core.view.turnNotFullyLoadedNoSuggest'))
+        return
+      }
+      if (isLatest) {
+        void requestNextStepRecommendations(targetScope, result.params, { forceRetry: true, manual: true })
+      } else {
+        void requestManualNextStepRecommendations(targetScope, result.params)
+      }
+    })
+  }, [buildNextStepParams, resolveNextStepParamsAsync, latestRecommendationMessageId, nextStepScope, task.id, t])
   const regenerateHistorySuggest = useCallback((): void => {
     if (!historySuggestTarget) return
-    const params = buildNextStepParams(historySuggestTarget.messageId)
-    if (!params) {
-      toast.error('当前轮次正文尚未完整加载，暂无法生成建议')
+    const seq = ++aiSuggestRequestSeqRef.current
+    const targetMessageId = historySuggestTarget.messageId
+    const immediate = buildNextStepParams(targetMessageId)
+    if (immediate) {
+      void requestManualNextStepRecommendations(nextStepScope, immediate, { force: true })
       return
     }
-    void requestManualNextStepRecommendations(nextStepScope, params, { force: true })
-  }, [historySuggestTarget, buildNextStepParams, nextStepScope])
+    if (!hasPendingNextStepDeferredBodies(controllerRef.current.messages, task.id, targetMessageId)) {
+      toast.error(t('conversation.core.view.turnNotFullyLoadedNoSuggest'))
+      return
+    }
+    const targetScope = nextStepScope
+    void resolveNextStepParamsAsync(targetMessageId, seq).then(result => {
+      if (result.status === 'stale') return
+      if (result.status === 'unavailable') {
+        toast.error(t('conversation.core.view.turnNotFullyLoadedNoSuggest'))
+        return
+      }
+      void requestManualNextStepRecommendations(targetScope, result.params, { force: true })
+    })
+  }, [historySuggestTarget, buildNextStepParams, resolveNextStepParamsAsync, nextStepScope, task.id, t])
   const canRequestAiSuggest = !task.archived && controller.ready && controller.historyReady
   const selectableGroups = conversationGroups
   const selectableGroupIds = useMemo(() => new Set(selectableGroups.map(group => group.id)), [selectableGroups])
@@ -779,13 +959,17 @@ export function Conversation({
   [selectMode, conversationCatalog, selection])
   const forkParent = useMemo(() => resolveForkParent(task, controller.forkIndex), [task, controller.forkIndex])
   const forkChildren = useMemo(() => getForkChildren(task.id, controller.forkIndex), [task.id, controller.forkIndex])
-  const forkDividerGroupId = useMemo(() => {
+  const forkDividerGroup = useMemo(() => {
     if (!task.forkedFrom) return null
-    const index = findForkOriginAnchorIndex(controller.messages, task.forkedFrom)
-    if (index < 0) return null
-    const anchorMessageId = controller.messages[index].id
-    return conversationGroups.find(group => group.messages.some(message => message.id === anchorMessageId))?.id ?? null
-  }, [task.forkedFrom, controller.messages, conversationGroups])
+    const index = findForkOriginAnchorIndex(controller.messages, task.forkedFrom, {
+      completeFromStart: controller.historyReady && (controller.displayTurns
+        ? controller.displayHistoryCompleteness === 'complete' : !controller.historyCompacted),
+      turns: controller.displayTurns,
+      loadedTurnIds: controller.displayLoadedTurnIds
+    })
+    return index < 0 ? null : conversationGroups.find(group => group.startIndex <= index && index < group.endIndex)
+  }, [task.forkedFrom, controller.messages, conversationGroups, controller.historyReady, controller.historyCompacted,
+    controller.displayHistoryCompleteness, controller.displayTurns, controller.displayLoadedTurnIds])
   const revealAttemptRef = useRef<{ revision: number; triedInitial: boolean; triedTurnIds: Set<string>; loading: boolean }>({
     revision: -1, triedInitial: false, triedTurnIds: new Set(), loading: false
   })
@@ -981,7 +1165,7 @@ export function Conversation({
         return
       }
     }
-    toast.info('目标回复已不存在，已为你定位到会话。')
+    toast.info(t('conversation.core.view.targetReplyMissing'))
     onMessageRevealed(messageReveal)
   }, [
     messageReveal, active, controller.loading, controller.historyReady,
@@ -1041,10 +1225,11 @@ export function Conversation({
     setSelection({ all: false, ids: new Set() })
     setSelectionNotice(null)
     scrollIntent.reset()
+    setPlanPeek(null)
     const nextFollow = conversationPositions.get(positionKey)?.follow ?? true
     followRef.current = nextFollow
     setFollowing(nextFollow)
-  }, [positionKey, scrollIntent.reset])
+  }, [positionKey, scrollIntent.reset, setPlanPeek])
   useLayoutEffect(() => () => {
     const element = scrollRef.current
     if (!element) return
@@ -1062,7 +1247,8 @@ export function Conversation({
     const prefixChanged = Boolean(previous && previous !== controller.messages[0]?.id)
     // Only a newly prepended prefix needs compensation. Appended stream text,
     // disclosure changes and ordinary scrolling retain their existing intent.
-    if (!atScrollbarStart && element && anchor && anchor.messageId && prefixChanged && !followRef.current &&
+    const reachedFirst = element && element.scrollTop <= 1 && conversationCatalog[0]?.group && !anchor?.navigation
+    if (!atScrollbarStart && !reachedFirst && element && anchor && anchor.messageId && prefixChanged && !followRef.current &&
       controller.messages.findIndex(message => message.id === previous) > 0) {
       const message = element.querySelector<HTMLElement>(`.work-conversation__content .work-conversation-turn .work-message[data-message-id="${CSS.escape(anchor.messageId)}"]`)
       if (message) {
@@ -1077,38 +1263,59 @@ export function Conversation({
     if (!followRef.current && element && (!anchor || prefixChanged || Math.abs(element.scrollTop - anchor.scrollTop) > 1)) {
       rememberReadingAnchor()
     }
-  }, [controller.messages, rememberReadingAnchor, applyScrollTop, atScrollbarStart])
+  }, [controller.messages, conversationCatalog, rememberReadingAnchor, applyScrollTop, atScrollbarStart])
+  // A new receipt arrives via the queue, before controller.messages changes.
+  // Align it before paint rather than showing one frame at the previous height.
   useLayoutEffect(() => {
     const element = scrollRef.current
     if (!element || !active) return
     if (!followBottom()) measureScrollPosition()
-  }, [controller.messages, controller.todos, controller.loading, controller.streaming, controller.launching, bottomRequest, active, followBottom, measureScrollPosition])
+  }, [controller.messages, followupReceipts.length, controller.todos, controller.loading, controller.streaming, controller.launching, bottomRequest, active, followBottom, measureScrollPosition])
   useEffect(() => {
     const element = scrollRef.current
     if (!element || !active) return
     let frame: number | null = null
     const update = (): void => {
       frame = null
-      if (!followBottom()) measureScrollPosition()
+      if (followBottom()) return
+      const away = measureScrollPosition()
+      // A close may take several frames. Never jump past a new reply or
+      // override an explicit scroll just because the details lost `open`.
+      const peek = planPeekRef.current
+      const peekClosed = peek ? (
+        !peek.isConnected ||
+        Boolean(peek.closest('details:not([open])')) ||
+        (!(peek instanceof HTMLDetailsElement) && peek.getAttribute('aria-expanded') !== 'true')
+      ) : false
+      if (peek && peekClosed) {
+        if (away === false) {
+          resumeFollowing()
+          syncVerticalScrollRange(element)
+        } else if (!peek.isConnected) {
+          setPlanPeek(null)
+        }
+      }
     }
-    // Disclosure animations and window resizes can change overflow without a
-    // scroll event. Coalesce their measurements without resuming paused reading.
+    // Update only the visible thumb before paint. Coalesce follow decisions
+    // separately: a growing disclosure need not emit a native scroll event.
     const observer = new ResizeObserver(() => {
+      if (!followRef.current || sessionConversationAwayFromBottom(element) === false) {
+        syncVerticalScrollRange(element)
+      }
       if (frame === null) frame = window.requestAnimationFrame(update)
     })
     observer.observe(element)
-    if (element.firstElementChild) observer.observe(element.firstElementChild)
+    if (contentRef.current) observer.observe(contentRef.current)
     return () => {
       observer.disconnect()
       if (frame !== null) window.cancelAnimationFrame(frame)
     }
-  }, [active, measureScrollPosition, followBottom])
+  }, [active, measureScrollPosition, followBottom, resumeFollowing, setPlanPeek])
   const latest = (): void => {
     scrollIntent.reset()
     latestRequest.current = true
     setLatestPending(true)
-    followRef.current = true
-    setFollowing(true)
+    resumeFollowing()
     // Resume following the live tail without traversing intermediate gaps.
     followBottom()
     setBottomRequest(value => value + 1)
@@ -1117,8 +1324,8 @@ export function Conversation({
     if (controller.displayHistoryLoading) return
     void controller.loadDisplayTurn(undefined, { complete: true })
   }
-  const loadDisplayTurn = useCallback((userMessageId: string, background = false): Promise<boolean> =>
-    controllerRef.current.loadDisplayTurn(userMessageId, { background, processPage: 'summary' }), [])
+  const loadDisplayTurn = useCallback((userMessageId: string) =>
+    controllerRef.current.loadDisplayTurn(userMessageId, { processPage: 'summary' }), [])
   const windowItems = useMemo(() => {
     const items = conversationLayout(conversationCatalog)
     // A wheel reads the preceding page. Dropping the thumb at the absolute
@@ -1133,10 +1340,10 @@ export function Conversation({
     taskId: task.id,
     // Leave page selection to the landing viewport. Loading a moving gap can
     // otherwise trigger another request every time the pinned thumb re-aligns.
-    active: active && !switching && scrollIntent.scrollbar !== 'dragging',
+    active: active && !switching && controller.ready && controller.historyReady && scrollIntent.scrollbar !== 'dragging',
     catalog: windowItems,
     loadedTurnIds: controller.displayLoadedTurnIds,
-    loadDisplayTurn
+    loadDisplayTurn: controller.loadViewportTurn
   })
   const trackViewport = useCallback((range: Parameters<typeof historyPrefetch.handleViewportRange>[0]) => {
     if (!active || switching) return
@@ -1155,11 +1362,11 @@ export function Conversation({
   const forkFromReply = useCallback(async (sourceTaskId: string, anchor: ConversationForkAnchor): Promise<void> => {
     try {
       await controllerRef.current.forkSessionFromReply(sourceTaskId, anchor)
-      toast.success('已分支到新会话')
+      toast.success(t('conversation.core.view.forkedSuccess'))
     } catch (cause) {
-      toast.error(`创建分支失败：${presentClientIssue(cause, { operation: 'session-history', intent: 'mutation', hasContent: true }).message}`)
+      toast.error(t('conversation.core.view.forkFailed', { reason: presentClientIssue(cause, { operation: 'session-history', intent: 'mutation', hasContent: true }).message }))
     }
-  }, [])
+  }, [t])
   const toggleSelectMode = useCallback(() => {
     setSelectMode(!selectMode)
     setSelection({ all: !selectMode, ids: new Set() })
@@ -1192,7 +1399,7 @@ export function Conversation({
     if (!selectedSnapshot.size || exportPreparingRef.current) return null
     exportPreparingRef.current = true
     setExportPreparing(true)
-    setSelectionNotice('正在准备所选对话的完整正文…')
+    setSelectionNotice(t('conversation.core.view.preparingFullText'))
     try {
       const current = controllerRef.current
       let messages = current.messages
@@ -1213,10 +1420,10 @@ export function Conversation({
             messages = rows
             complete = sessionMissingDisplayTurns(turns, loaded)
           } })
-        if (!ok) throw new Error('完整正文加载失败')
+        if (!ok) throw new Error(t('conversation.core.view.fullTextLoadFailed'))
       }
       const latest = controllerRef.current
-      if (latest.activeTask?.id !== task.id) throw new Error('已切换会话，请重新选择')
+      if (latest.activeTask?.id !== task.id) throw new Error(t('conversation.core.view.sessionSwitchedReselect'))
       const groups = sessionConversationGroups(messages)
       // An older catalog may still list a now-merged supplement as its own turn.
       const unresolved = new Set(selectedSnapshot)
@@ -1229,30 +1436,30 @@ export function Conversation({
       })
       if (unresolved.size || selected.some(group => !sessionConversationComplete(group, complete) ||
         group.messages.some(message => message.processWindow || message.deferredContent || message.deferredReasoning || message.tools.some(tool => tool.deferredBody)))) {
-        throw new Error('部分所选轮次尚未取得完整正文')
+        throw new Error(t('conversation.core.view.partialTurnsIncomplete'))
       }
       const body = serializeMessages(selected.flatMap(group => group.messages), { includeDeliveryReceipts: target === 'download' })
       const text = buildMessageExportDocument(body, { title: task.title, workspace: task.workspacePath, turnCount: selected.length })
       return { text, count: selected.length }
     } catch (cause) {
       const issue = presentClientIssue(cause, { operation: 'session-history', intent: 'user-read', hasContent: true })
-      setSelectionNotice(`${issue.message} 未复制或导出残缺内容。`)
+      setSelectionNotice(t('conversation.core.view.incompleteExportAborted', { message: issue.message }))
       return null
     } finally {
       exportPreparingRef.current = false
       setExportPreparing(false)
     }
-  }, [selectedIds, task.id, task.title, task.workspacePath])
+  }, [selectedIds, task.id, task.title, task.workspacePath, t])
   const copySelected = useCallback(() => {
     void prepareExportText('copy').then(result => {
       if (!result) return
       return writeClipboardText(result.text).then(() => {
-        setSelectionNotice(`已复制 ${result.count} 轮对话`)
+        setSelectionNotice(t('conversation.core.view.copiedTurns', { count: result.count }))
         setSelectMode(false)
         setSelection({ all: false, ids: new Set() })
-      }, () => setSelectionNotice('复制失败'))
+      }, () => setSelectionNotice(t('conversation.core.view.copyFailedShort')))
     })
-  }, [prepareExportText])
+  }, [prepareExportText, t])
   const exportSelected = useCallback(() => {
     void prepareExportText('download').then(result => {
       if (!result) return
@@ -1260,7 +1467,7 @@ export function Conversation({
       const url = URL.createObjectURL(blob)
       const anchor = document.createElement('a')
       anchor.href = url
-      anchor.download = `aether-Work导出-${new Date().toISOString().slice(0, 16).replace(/[T:]/g, '-')}.md`
+      anchor.download = t('conversation.core.view.exportFilename', { timestamp: new Date().toISOString().slice(0, 16).replace(/[T:]/g, '-') })
       // Keep the anchor attached for Chromium/Electron, where a detached click
       // can be ignored before the download has been scheduled.
       anchor.style.display = 'none'
@@ -1268,9 +1475,9 @@ export function Conversation({
       anchor.click()
       anchor.remove()
       URL.revokeObjectURL(url)
-      setSelectionNotice(`已导出 ${result.count} 轮对话`)
+      setSelectionNotice(t('conversation.core.view.exportedTurns', { count: result.count }))
     })
-  }, [prepareExportText])
+  }, [prepareExportText, t])
   useEffect(() => {
     if (!selectionNotice) return
     const timer = window.setTimeout(() => setSelectionNotice(null), 1800)
@@ -1282,6 +1489,21 @@ export function Conversation({
     if (!(target instanceof Element) || !scrollRef.current?.contains(target)) return
     const control = target.closest('button, summary, [role="button"]')
     if (!control || control.matches(':disabled')) return
+    if (control.matches('.work-plan__row > details > summary, .work-plan__record-summary')) {
+      const details = control.parentElement
+      if (followRef.current && details instanceof HTMLDetailsElement && !details.open) {
+        scrollIntent.reset()
+        pauseFollowing(details)
+      }
+      return
+    }
+    if (control instanceof HTMLElement && control.matches('.work-plan__group > button, .work-plan__records-more')) {
+      if (followRef.current && control.getAttribute('aria-expanded') === 'false') {
+        scrollIntent.reset()
+        pauseFollowing(control)
+      }
+      return
+    }
     const opening = control.getAttribute('aria-expanded') === 'false' && control.matches('.work-inline-activity button, .work-tool-activity button, .work-tool-activity summary, .work-tool-activity [role="button"], .work-message__process-toggle, .work-process-section__toggle, .logline, .message__collapse-toggle')
     const paging = control.matches('.work-inline-activity__pages button, button.subagent-card__header:not([aria-expanded]), .subagent-history__more, .subagent-history__toolbar button, .subagent-history__error button')
     if (opening || paging) pauseReading()
@@ -1302,6 +1524,11 @@ export function Conversation({
     }
     const anchor = readingAnchor.current
     if (!anchor || !element || atScrollbarStart) return
+    // At the top, measuring the placeholder or replacing it with the very first
+    // turn must not push the question out of view. Still compensate an inserted
+    // page if an older gap remains, so one wheel doesn't fetch the whole chat.
+    if (!anchor.navigation && element.scrollTop <= 1 &&
+      (!windowItems[0]?.gap || previousRows[0]?.id === rows[0]?.id)) return
     const group = anchor.messageId
       ? conversationGroupsRef.current.find(candidate => candidate.messages.some(message => message.id === anchor.messageId))
       : undefined
@@ -1323,12 +1550,44 @@ export function Conversation({
     if (!before || before.top === after.top) return
     const compensated = applyScrollTop(element.scrollTop + after.top - before.top)
     if (compensated !== null) anchor.scrollTop = compensated
-  }, [applyScrollTop, conversationFind.scheduleHighlightRefresh, followBottom, atScrollbarStart])
+  }, [applyScrollTop, conversationFind.scheduleHighlightRefresh, followBottom, atScrollbarStart, windowItems])
   const canFork = controller.ready && controller.historyReady && !controller.forking
   const canMutateMessage = controller.ready && controller.historyReady && !controller.uploading && !controller.streaming && !controller.launching && !controller.pending.length && !['running', 'waiting'].includes(task.status)
   const canRetry = !task.archived && controller.ready && controller.historyReady && !controller.uploading && (!controller.messageActionBusy || controller.restartPending)
   const recommendationDisabled = !controller.ready || !controller.historyReady || controller.uploading || controller.messageActionBusy
   const visibleBranchCandidates = !selectMode && forkChildren.length ? forkChildren : undefined
+  // A picture choice needs all four corners of its own surface. Text questions
+  // and approvals keep the compact status tray and its existing controls.
+  const pictureQuestion = useMemo(() => taskModeEnabled && activePendingEntry?.item.kind === 'ask' &&
+    activePendingEntry.item.groups.some(group => group.options.some(option => questionOption(option, task.id).picture)),
+  [activePendingEntry, taskModeEnabled, task.id])
+  const pendingPanel = activePendingEntry ? (
+    <SessionPending
+      key={activePendingEntry.id}
+      pending={activePendingEntry.item}
+      taskMode={taskModeEnabled}
+      imageContext={baseFileContext}
+      sessionId={task.id}
+      active={active}
+      archived={Boolean(task.archived)}
+      ready={controller.ready}
+      historyReady={controller.historyReady}
+      streaming={controller.streaming}
+      stopping={controller.stopping}
+      respond={respond}
+      assertPendingResponse={assertPendingResponse}
+      onCancel={canCancelPending ? () => {
+        pendingDrafts.delete(activePendingEntry.id)
+        setDismissedPendingIds(previous => {
+          if (previous.has(activePendingEntry.id)) return previous
+          const next = new Set(previous)
+          next.add(activePendingEntry.id)
+          return next
+        })
+      } : undefined}
+      docked
+    />
+  ) : null
   const renderWindowTurn = (item: ConversationLayoutEntry<SessionConversationGroup>): JSX.Element => {
     const { entry, catalogIndex: index } = item
     if (!entry.group) {
@@ -1409,9 +1668,11 @@ export function Conversation({
         onGenerateManualRecommendation={hasRecommendation ? generateLatestManualRecommendation : undefined}
         activitySelection={turnActivitySelection}
         followupReceipts={followupReceiptsByGroup?.get(group.id)}
+        onRetryFollowup={turnRunning && rootFollowup.active && !rootFollowup.busy && rootFollowup.delivery === 'current' &&
+          controller.ready && controller.historyReady && !controller.loading && !selectMode ? retryFollowup : undefined}
         todos={turnTodos.get(group.id)}
         previousImageAspect={previousImageAspect}
-        forkParent={forkParent && forkDividerGroupId === group.id ? forkParent : null}
+        forkParent={forkDividerGroup === group ? forkParent : null}
         loadDisplayTurn={controller.loadDisplayTurn}
       />
     )
@@ -1423,8 +1684,8 @@ export function Conversation({
   }), [task.id, controller.workspacePath, task.workspacePath, controller.ready])
   const selectionPluginItems = useExtensionMenuItems('selection.actions', selectionExtensionContext)
   return (
-    <SessionRunFeedbackProvider controller={controller} scope={positionKey} pendingCount={pendingEntries.length}>
-    <section className={`work-conversation${switching ? ' is-switching' : ''}`} aria-label="协作对话"
+    <SessionRunFeedbackProvider controller={controller} scope={positionKey} pendingCount={pendingEntries.length} taskMode={taskModeEnabled}>
+    <section data-task-mode={taskModeEnabled || undefined} className={`work-conversation${switching ? ' is-switching' : ''}`} aria-label={t('conversation.core.view.sectionAria')}
       inert={switching || undefined} aria-busy={switching || undefined} data-direct-media-active={directMediaActive || undefined} onKeyDown={event => {
       if (selectMode && event.key === 'Escape' && !event.nativeEvent.isComposing && !event.defaultPrevented && !getTopOverlayId()) {
         event.preventDefault()
@@ -1436,38 +1697,40 @@ export function Conversation({
       {directMediaActive ? <style>{'[data-direct-media-active="true"] .input-composer__delivery { display: none; }'}</style> : null}
       <PublishedRecoveryNotice state={controller.publishedRecovery} onCancel={controller.cancelPublishedRecovery} onLoadBody={controller.loadPublishedBody} onRetry={controller.retryPublishedRecovery} />
       <MotionPresence show={selectMode}>
-        <div className="work-conversation__select-bar" role="toolbar" aria-label="对话选择工具栏">
+        <div className="work-conversation__select-bar" role="toolbar" aria-label={t('conversation.core.view.selectToolbarAria')}>
           <div className="work-conversation__selection-controls">
             <div className="work-conversation__selection-leading">
-              <label className="work-conversation__select-all" title="选择或取消全部对话，复制和导出时会准备缺失正文">
+              <label className="work-conversation__select-all" title={t('conversation.core.view.selectAllTitle')}>
                 <SelectionCheckbox checked={allSelected} mixed={!allSelected && selectedIds.size > 0}
-                  disabled={!conversationCatalog.length} label="全选对话" onChange={toggleAll} />
-                <span>全选</span>
+                  disabled={!conversationCatalog.length} label={t('conversation.core.view.selectAllAria')} onChange={toggleAll} />
+                <span>{t('conversation.core.view.selectAll')}</span>
               </label>
-              <span className={`work-conversation__selection-count${selectedIds.size > 0 ? ' is-active' : ''}`} role="status" aria-live="polite">已选 {selectedIds.size} 轮</span>
+              <span className={`work-conversation__selection-count${selectedIds.size > 0 ? ' is-active' : ''}`} role="status" aria-live="polite">{t('conversation.core.view.selectedCount', { count: selectedIds.size })}</span>
             </div>
             <div className="work-conversation__selection-actions">
-              <button type="button" className="work-conversation__selection-button" disabled={selectedIds.size === 0 || exportPreparing} onClick={copySelected}><Icon name="copy" size={14} />复制</button>
-              <button type="button" className="work-conversation__selection-button" disabled={selectedIds.size === 0 || exportPreparing} onClick={exportSelected}><Icon name="download" size={14} />导出</button>
+              <button type="button" className="work-conversation__selection-button" disabled={selectedIds.size === 0 || exportPreparing} onClick={copySelected}><Icon name="copy" size={14} />{t('conversation.core.view.copy')}</button>
+              <button type="button" className="work-conversation__selection-button" disabled={selectedIds.size === 0 || exportPreparing} onClick={exportSelected}><Icon name="download" size={14} />{t('conversation.core.view.export')}</button>
               <span className="work-conversation__selection-separator" aria-hidden="true" />
-              <button type="button" className="work-conversation__selection-button work-conversation__selection-button--done" title="退出选择（Esc）" onClick={toggleSelectMode}>完成</button>
+              <button type="button" className="work-conversation__selection-button work-conversation__selection-button--done" title={t('conversation.core.view.exitSelectTitle')} onClick={toggleSelectMode}>{t('conversation.core.view.done')}</button>
             </div>
           </div>
         </div>
       </MotionPresence>
-      {controller.recoveryNotice ? (
+      {controller.recoveryNotice && controller.recoveryNotice !== getSyncingMessages() && controller.recoveryNotice !== getReconnectingMessages() ? (
         <div className="chat__notice chat__notice--info" role="status" aria-live="polite">
           <span>{controller.recoveryNotice}</span>
-          <button type="button" className="chat__toolbar-btn" onClick={controller.dismissRecoveryNotice}>知道了</button>
+          <button type="button" className="chat__toolbar-btn" onClick={controller.dismissRecoveryNotice}>{t('conversation.core.view.gotIt')}</button>
         </div>
       ) : null}
       <div className="work-conversation__body">
         <div className="work-conversation__top-overlay">
-          {switching ? <div className="work-conversation__switching" role="status" aria-live="polite">正在打开会话…</div>
-            : controller.reconciling ? <div className="work-conversation__switching" role="status" aria-live="polite">正在同步最新内容…</div>
+          {switching ? <div className="work-conversation__switching" role="status" aria-live="polite">{t('conversation.core.view.openingSession')}</div>
+            : controller.reconciling ? <div className="work-conversation__switching" role="status" aria-live="polite">{t('conversation.core.view.syncingLatest')}</div>
+            : controller.ready && controller.recoveryNotice === getSyncingMessages() ? <DelayedMessageSync key={`${controller.draftSource}:${task.id}`} />
             : null}
           <SessionConnectionNotice key={`connection:${controller.draftSource}:${task.id}`} ready={controller.ready} sessionId={task.id}
             source={getEngineSource()} connection={controller.historyRecovery}
+            reconnecting={controller.recoveryNotice === getReconnectingMessages()}
             active={controller.streaming || ['running', 'waiting'].includes(task.status)}
             error={controller.historyError} onRetry={controller.retryHistory} onForceUnlock={controller.forceUnlockSession} />
         </div>
@@ -1512,18 +1775,18 @@ export function Conversation({
           scrollIntent.handlers.onKeyDownCapture?.(event)
         }}
       >
-        <div className="work-conversation__content" data-history-start={0} data-history-end={controller.messages.length}>
+        <div ref={contentRef} className="work-conversation__content" data-history-start={0} data-history-end={controller.messages.length}>
           {displayHistoryErrorNotice.visible ? <IssueNotice compact
             issue={presentClientIssue(displayHistoryErrorNotice.value, {
               operation: 'session-history', intent: 'user-read',
               hasContent: controller.messages.length > 0 || Boolean(controller.displayTurns?.length)
             })}
             busy={controller.displayHistoryLoading}
-            action={{ label: '重新加载完整记录', onClick: loadDisplayHistory }}
+            action={{ label: t('conversation.core.view.reloadFullHistory'), onClick: loadDisplayHistory }}
             onDismiss={displayHistoryErrorNotice.dismiss} /> : null}
-          {controller.displayHistoryLoading && !controller.messages.length ? <p className="work-history-status" role="status">正在加载完整对话…</p> : null}
-          {controller.displayHistoryCompleteness === 'sqlite_compacted' ? <p className="work-history-notice" role="status">此会话的部分早期记录已被旧版存储清理，以下仅显示仍保留的原始对话。</p> : null}
-          {historyCompactedNotice.visible ? <div className="work-history-notice" role="status"><span>当前记录经过压缩，正在显示的内容可能不完整。</span><button type="button" className="btn btn--sm" onClick={() => loadDisplayHistory()}>加载完整对话</button><DismissButton disabled={controller.displayHistoryLoading} onDismiss={historyCompactedNotice.dismiss} /></div> : null}
+          {controller.displayHistoryLoading && !controller.messages.length ? <p className="work-history-status" role="status">{t('conversation.core.view.loadingFullConversation')}</p> : null}
+          {controller.displayHistoryCompleteness === 'sqlite_compacted' ? <p className="work-history-notice" role="status">{t('conversation.core.view.sqliteCompactedNotice')}</p> : null}
+          {historyCompactedNotice.visible ? <div className="work-history-notice" role="status"><span>{t('conversation.core.view.historyCompactedNotice')}</span><button type="button" className="btn btn--sm" onClick={() => loadDisplayHistory()}>{t('conversation.core.view.loadFullConversation')}</button><DismissButton disabled={controller.displayHistoryLoading} onDismiss={historyCompactedNotice.dismiss} /></div> : null}
           {shouldShowInitialTaskLoading({
             loading: controller.loading,
             launching: controller.launching,
@@ -1533,17 +1796,18 @@ export function Conversation({
           }) && (
             <div className="work-loading">
               <Spinner />
-              正在读取任务…
+              {t('conversation.core.view.loadingTask')}
             </div>
           )}
           {!controller.loading && !controller.streaming && !controller.launching && !controller.messages.length &&
             !controller.historyError && !displayHistoryErrorNotice.visible && !controller.displayHistoryLoading && (
             <EmptyState
               icon="chat"
-              title={task.archived ? '此会话已归档' : '一起完成这项工作'}
-              description={task.archived ? '暂无对话记录。恢复会话后可继续输入。' : '在下方描述目标。执行过程、需要补充的问题和最终结果都会出现在这里。'}
+              title={task.archived ? t('conversation.core.view.archivedEmptyTitle') : t('conversation.core.view.activeEmptyTitle')}
+              description={task.archived ? t('conversation.core.view.archivedEmptyDesc') : t('conversation.core.view.activeEmptyDesc')}
             />
           )}
+          <InlineSupplementContext.Provider value={inlineSupplement}>
           <ConversationTurnWindow
             scrollRef={scrollRef}
             handleRef={turnWindowRef}
@@ -1559,6 +1823,7 @@ export function Conversation({
             catalogCount={conversationCatalog.length}
             renderItem={renderWindowTurn}
           />
+          </InlineSupplementContext.Provider>
 
           {!taskModeEnabled && taskRunning && turnTodos.has('') ? <LegacyTodoProgress todos={turnTodos.get('')!} running={taskRunning} /> : null}
         </div>
@@ -1572,8 +1837,8 @@ export function Conversation({
         onQuote={(quoted) => insertQuoteRef.current?.(quoted)}
         onCopy={(text) => {
           void writeClipboardText(text).then(
-            () => toast.success('已复制'),
-            () => toast.error('复制失败，请重试')
+            () => toast.success(t('conversation.core.nav.copied')),
+            () => toast.error(t('conversation.core.nav.copyFailed'))
           )
         }}
         onAsk={(quoted, prompt) => {
@@ -1582,8 +1847,8 @@ export function Conversation({
         }}
         onFind={(query) => conversationFind.openFindWithQuery(query)}
         onSaveNote={(text) => {
-          if (createQuickNote(text)) toast.success('已保存为备忘录')
-          else toast.error('保存备忘录失败，请重试')
+          if (createQuickNote(text)) toast.success(t('conversation.core.view.savedNote'))
+          else toast.error(t('conversation.core.view.saveNoteFailed'))
         }}
       />
       <NextStepSuggestionsPopover
@@ -1597,7 +1862,8 @@ export function Conversation({
         onEdit={editRecommendation}
       />
       </div>
-      <div className="work-conversation__footer">
+      <div className="work-conversation__footer" data-show-latest={showLatest || undefined}
+        data-question-open={activePendingEntry?.item.kind === 'ask' && !pendingCollapsed || undefined}>
         <div className="work-conversation__floating">
           <MotionPresence show={Boolean(selectionNotice)} asChild>
             <div className="chat__toast" role="status">{selectionNoticeShown}</div>
@@ -1605,7 +1871,7 @@ export function Conversation({
           <MotionPresence show={showLatest} asChild>
             <button className="work-follow-latest" type="button" disabled={controller.archiveLoading} onClick={latest}>
               <Icon name="chevron-down" size={14} />
-              回到最新
+              {t('conversation.core.view.backToLatest')}
             </button>
           </MotionPresence>
         </div>
@@ -1632,8 +1898,8 @@ export function Conversation({
           <>
             <SessionRunStatus controller={controller} />
             <div className="work-history-notice" role="status">
-              <span>此会话已归档，恢复后可继续对话。</span>
-              <button type="button" className="btn btn--sm" onClick={() => controller.archiveTask(task.id, false)}>恢复会话</button>
+              <span>{t('conversation.core.view.archivedFooterNotice')}</span>
+              <button type="button" className="btn btn--sm" onClick={() => controller.archiveTask(task.id, false)}>{t('conversation.core.view.restoreSession')}</button>
             </div>
           </>
         ) : (
@@ -1651,6 +1917,9 @@ export function Conversation({
                   assertPendingResponse={assertPendingResponse}
                 />
               ))}
+            {pictureQuestion && <div className="work-plan__question">
+              <DockedPendingPanel show={!pendingCollapsed} panel={pendingPanel} />
+            </div>}
             <ComposerV2
               controller={controller}
               rootFollowup={rootFollowup}
@@ -1658,10 +1927,12 @@ export function Conversation({
               continuation={continuation}
               onContinue={continueTask}
               insertQuoteRef={insertQuoteRef}
+              retryFollowupRef={retryFollowupRef}
               statusTray={showStop =>
                 <SessionRunStatus
                   controller={controller}
                   docked
+                  simple={taskModeEnabled}
                   visible={showRunTray || showStop}
                   cancellation={showStop}
                   hasPending={pendingEntries.length > 0}
@@ -1670,7 +1941,7 @@ export function Conversation({
                     pendingEntries.length > 0 ? (
                       <>
                         {pendingEntries.length > 1 ? (
-                          <div className="work-run-status__pager" role="group" aria-label="切换待处理请求">
+                          <div className="work-run-status__pager" role="group" aria-label={t('conversation.core.view.switchPendingAria')}>
                             {pendingEntries.map((entry, index) => {
                               const selected = index === activePendingIndex
                               const kindLabel = pendingKindLabel(entry.item)
@@ -1697,8 +1968,8 @@ export function Conversation({
                           type="button"
                           className="work-run-status__toggle"
                           aria-expanded={!pendingCollapsed}
-                          aria-label={pendingCollapsed ? '展开确认面板' : '收起确认面板'}
-                          title={pendingCollapsed ? '展开确认面板' : '收起确认面板以查看对话'}
+                          aria-label={pendingCollapsed ? t('conversation.core.view.expandPendingAria') : t('conversation.core.view.collapsePendingAria')}
+                          title={pendingCollapsed ? t('conversation.core.view.expandPendingAria') : t('conversation.core.view.collapsePendingTitle')}
                           onClick={() => setPendingCollapsed(value => !value)}
                         >
                           {/* 这一行已经压着标题、原因、分段与停止，文字标签会把右侧再撑宽一截，
@@ -1708,35 +1979,10 @@ export function Conversation({
                       </>
                     ) : null
                   }
-                  pendingPanel={
-                    activePendingEntry ? (
-                      <SessionPending
-                        key={activePendingEntry.id}
-                        pending={activePendingEntry.item}
-                        sessionId={task.id}
-                        active={active}
-                        archived={Boolean(task.archived)}
-                        ready={controller.ready}
-                        historyReady={controller.historyReady}
-                        streaming={controller.streaming}
-                        stopping={controller.stopping}
-                        respond={respond}
-                        assertPendingResponse={assertPendingResponse}
-                        onCancel={canCancelPending ? () => {
-                          pendingDrafts.delete(activePendingEntry.id)
-                          setDismissedPendingIds(previous => {
-                            if (previous.has(activePendingEntry.id)) return previous
-                            const next = new Set(previous)
-                            next.add(activePendingEntry.id)
-                            return next
-                          })
-                        } : undefined}
-                        docked
-                      />
-                    ) : null
-                  }
+                  pendingPanel={pictureQuestion ? null : pendingPanel}
                 />
               }
+              onFollowupAccepted={preserveFollowupPosition}
               onPreserveReading={() => {
                 // A card or composer resize can briefly create a gap before the
                 // ResizeObserver catches up. Preserve intent, not that transient gap.
@@ -1756,15 +2002,16 @@ const ConversationGap = memo(function ConversationGap({ failed, retrying, onRetr
   retrying: boolean
   onRetryTurn: (userMessageId: string) => Promise<boolean>
 }): JSX.Element {
+  const t = useT()
   // A gap is neither a selectable turn nor a stable reading/navigation anchor.
   return <div className={`conversation-turn-placeholder${failed ? ' conversation-turn-placeholder--failed' : ''}`}>
     {failed ? <div className="conversation-turn-placeholder__error" role="status">
-      <span>部分历史消息加载失败</span>
+      <span>{t('conversation.core.view.partialHistoryLoadFailed')}</span>
       <button type="button" className="conversation-turn-placeholder__retry" disabled={retrying}
-        aria-label="重试加载此轮历史消息" onClick={() => void onRetryTurn(failed)}>
-        {retrying ? '正在重试…' : '重试'}
+        aria-label={t('conversation.core.view.retryTurnHistoryAria')} onClick={() => void onRetryTurn(failed)}>
+        {retrying ? t('conversation.core.view.retrying') : t('conversation.core.view.retry')}
       </button>
-    </div> : <span>正在读取历史消息…</span>}
+    </div> : <span>{t('conversation.core.view.loadingHistoryMessages')}</span>}
   </div>
 })
 
@@ -1842,6 +2089,7 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
   taskModeEnabled,
   activitySelection,
   followupReceipts,
+  onRetryFollowup,
   todos,
   previousImageAspect,
   forkParent,
@@ -1892,28 +2140,38 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
   onGenerateManualRecommendation?: () => void
   activitySelection: ActivitySelection | null
   followupReceipts?: readonly RootFollowupDisplay[]
+  onRetryFollowup?: (message: ChatMessage) => void
   todos?: EngineTodo[]
   previousImageAspect?: number
   forkParent: NonNullable<ReturnType<typeof resolveForkParent>> | null
   loadDisplayTurn: SessionController['loadDisplayTurn']
 }): JSX.Element {
+  const t = useT()
   const finalMessage = group.messages.findLast(message => message.role === 'assistant')
   // Results belong to the settled turn, including when a later turn is running.
   const turnRunning = Boolean(finalMessage && sessionMessageRunning(finalMessage))
   // Supplements share the reply, but regeneration belongs to the
   // original admission. Partial history must not retry a supplement.
-  const originalMessage = group.messages.find(message => message.role === 'user' && !message.rootFollowup && !message.collaborationOrigin &&
+  const originalMessage = group.messages.find(message => isRootAdmission(message) && !message.syntheticDisplayTurn &&
     (!finalMessage?.run?.userMessageId || message.id === finalMessage.run.userMessageId))
+  const replyTarget = !selectMode && !readOnly && !turnRunning ? originalMessage : undefined
+  const replyAction = useReplyMessageAction({ taskId, messageId: replyTarget?.id, canMutate: canMutateMessage,
+    busy: messageActionBusy, onAction: userMessageAction })
   const finalResult = finalMessage ? getMessageFinalResult(finalMessage, taskId) : undefined
   const visibleResult = finalResult ?? (finalMessage && getPublishedImageFrames(finalMessage, taskId))
+  const replyFileContext = useMemo(() => withGalleryImages(fileContext, visibleResult), [fileContext, visibleResult])
   const imageBatch = finalMessage?.run?.sessionId === taskId && finalMessage?.run?.assistantMessageId === finalMessage.id ? finalMessage.run.imageBatch : undefined
   const referenceImageAspect = latestImageAspectFromResult(visibleResult) ?? (imageBatch?.frames.some(frame => frame.useLastImage) ? previousImageAspect : undefined)
   const completedImageCount = visibleResult?.items.filter(item => item.kind === 'image').length ?? 0
   const completedVideoCount = visibleResult?.items.filter(item => streamMediaDeliverableKind(item) === 'video').length ?? 0
   const completedAudioCount = visibleResult?.items.filter(item => streamMediaDeliverableKind(item) === 'audio').length ?? 0
   const hasStreamMedia = completedVideoCount > 0 || completedAudioCount > 0
+  // Keep the planned positions for partial deliveries, including after replay.
   const galleryHostsImageBatch = Boolean(imageBatch && completedImageCount > 0 && !hasStreamMedia)
   const turnTools = entries.flatMap(entry => entry.message.role === 'assistant' ? entry.message.tools : [])
+  const imageNotice = !turnRunning && finalMessage && imageGenerationNotice(imageBatch, finalMessage.run,
+    group.messages.flatMap(message => message.role === 'assistant' ? message.tools : []))
+  const directNotice = Boolean(imageNotice && finalMessage?.run?.requestConfig?.modelKind === 'image')
   const { videos: videoToolItems, audios: audioToolItems } = extractMediaToolProgress(turnTools)
   const pendingVideoItems = selectPendingMediaItems(videoToolItems, turnRunning)
   const pendingAudioItems = selectPendingMediaItems(audioToolItems, turnRunning)
@@ -1925,7 +2183,9 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
   )
   const showStandaloneVideoProgress = pendingVideoItems.length > 0 && !galleryHostsVideoBatch
   const videoReferenceAspect = videoToolItems.some(item => item.usesReferenceImage) ? (referenceImageAspect ?? previousImageAspect) : undefined
-  const processUserMessageId = finalMessage?.run?.userMessageId ?? group.messages.find(message => message.role === 'user')?.id
+  const processUserMessageId = group.messages.find(message => message.role === 'user' && message.syntheticDisplayTurn)?.id
+    ?? finalMessage?.run?.userMessageId
+    ?? group.messages.find(message => message.role === 'user')?.id
   const loadProcess = useCallback((page?: number) => processUserMessageId
     ? loadDisplayTurn(processUserMessageId, { fullBodies: page === undefined, processPage: page })
     : Promise.resolve(false), [loadDisplayTurn, processUserMessageId])
@@ -1933,12 +2193,16 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
     if (finalResult?.items.length) onOpenFinalItem(finalResult, finalResult.items[0])
     else openArtifacts({ sessionId: taskId })
   }, [finalResult, onOpenFinalItem, openArtifacts, taskId])
-  const time = formatSessionConversationTime(sessionConversationStartedAt(group), conversationDate)
+  // A partial archive may start with a child delivery. Keep its own search and
+  // selection anchor, but don't present it as another question from the user.
+  const collaborationTurn = taskModeEnabled && isCollaborationMessage(group.messages[0])
+  const time = collaborationTurn ? null : formatSessionConversationTime(sessionConversationStartedAt(group), conversationDate)
   const canSelectTurn = selectMode && complete
   return (
     <>
       <section
         data-turn-id={group.id}
+        data-collaboration={collaborationTurn || undefined}
         className={`work-conversation-turn${selectMode ? ' is-selectable' : ''}${selectMode && !complete ? ' is-selection-disabled' : ''}${selected ? ' is-selected' : ''}`}
         onClick={canSelectTurn ? (event) => {
           if (shouldToggleTurnOnCardClick(event)) onToggleConversation(group.id)
@@ -1947,14 +2211,14 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
         {time ? <div className="work-conversation-turn__timestamp"><time dateTime={time.dateTime} title={time.title}>{time.label}</time></div> : null}
         <MotionPresence show={selectMode}>
           <header className="work-conversation-turn__header">
-            <label className="work-conversation-turn__pick" title={complete ? `选择完整一轮对话（${group.messages.length} 条消息）` : '请先加载完整对话'}>
+            <label className="work-conversation-turn__pick" title={complete ? t('conversation.core.view.pickTurnTitle', { count: group.messages.length }) : t('conversation.core.view.loadFullConversationFirst')}>
               <SelectionCheckbox
                 checked={selected}
                 disabled={!complete}
                 onChange={() => onToggleConversation(group.id)}
-                label={`选择第 ${index + 1} 轮对话`}
+                label={t('conversation.core.view.pickTurnAria', { index: index + 1 })}
               />
-              <span className="work-conversation-turn__label">第 {index + 1} 轮</span>
+              <span className="work-conversation-turn__label">{t('conversation.core.view.turnNumberLabel', { index: index + 1 })}</span>
               <span className="work-conversation-turn__summary" title={sessionConversationSummary(group.messages)}>{sessionConversationSummary(group.messages)}</span>
             </label>
           </header>
@@ -1962,11 +2226,13 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
         <OpenTurnDeliverables.Provider value={openTurnDeliverables}>
         {entries.map(({ key, message, segments, fileChanges, processKey }) => {
           const final = message === finalMessage
-          const deliverables = final && (imageBatch || visibleResult?.items.length || showStandaloneVideoProgress || pendingAudioItems.length > 0) ? (
+          const deliverables = final && (imageNotice || imageBatch || visibleResult?.items.length || showStandaloneVideoProgress || pendingAudioItems.length > 0) ? (
             <>
               {visibleResult?.items.length ? (
                 <FinalDeliverables
                   result={visibleResult}
+                  taskResult={Boolean(taskModeEnabled && todos?.length && message.run?.status === 'succeeded' &&
+                    finalResult?.assistantMessageId === message.id && visibleResult.items.length === 1 && isOfficeDocument(visibleResult.items[0]))}
                   active={active}
                   live={turnRunning}
                   onOpenItem={onOpenFinalItem}
@@ -1978,13 +2244,19 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
                   videoReferenceAspect={galleryHostsVideoBatch ? videoReferenceAspect : undefined}
                 />
               ) : null}
-              {imageBatch && !galleryHostsImageBatch ? (
+              {turnRunning && imageBatch && !galleryHostsImageBatch ? (
                 <ImageBatchProgress
                   batch={imageBatch}
                   referenceAspect={referenceImageAspect}
                   startedAt={finalMessage?.run?.startedAt}
                 />
               ) : null}
+              {imageNotice ? <ImageGenerationNotice notice={imageNotice}>
+                {!readOnly && !selectMode && originalMessage && !completedImageCount ? (
+                  <RestorePromptButton taskId={taskId} messageId={originalMessage.id} canMutate={canMutateMessage}
+                    busy={messageActionBusy} onAction={userMessageAction} />
+                ) : null}
+              </ImageGenerationNotice> : null}
               {showStandaloneVideoProgress ? (
                 <VideoBatchProgress
                   items={completedVideoCount > 0 ? pendingVideoItems : videoToolItems}
@@ -1999,18 +2271,41 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
               ) : null}
             </>
           ) : undefined
+          const supplements: RootFollowupDisplay[] = []
+          if (final) {
+            for (const segment of segments ?? []) {
+              if (!isHumanFollowup(segment)) continue
+              const row = segment.message
+              supplements.push({
+                requestKey: row.clientMessageId ?? row.rootFollowup?.messageId ?? row.id,
+                rootRunId: row.runId ?? '', message: row,
+                state: turnRunning ? 'added' : 'completed',
+                label: t(turnRunning ? 'conversation.core.followup.added' : 'conversation.core.followup.completed')
+              })
+            }
+            if (followupReceipts) {
+              // An earlier unresolved request must not move below a later confirmation.
+              supplements.push(...followupReceipts)
+              supplements.sort((a, b) => a.message.createdAt - b.message.createdAt)
+            }
+          }
           return (
+            <Fragment key={key}>
+            {supplements.map(item => <RootFollowupReceipt key={item.requestKey} item={item} sessionId={taskId}
+              active={active} readOnly={readOnly} fileContext={fileContext} onFileLink={onFileLink} onRetry={onRetryFollowup} />)}
             <SessionMessage
-              key={key}
               message={message}
-              turnSegments={segments}
+              turnSegments={final && directNotice && message.run?.status === 'failed'
+                ? segments?.filter(segment => segment.kind !== 'content' || segment.text.trim() !== message.error?.trim()) : segments}
+              hasDirectImageNotice={final && directNotice}
               turnFileChanges={fileChanges}
               processKey={processKey}
+              taskModeEnabled={taskModeEnabled && (final || isCollaborationMessage(message))}
               todos={final && taskModeEnabled ? todos : undefined}
               deliveryResult={message.id === finalResult?.assistantMessageId ? finalResult : undefined}
               usage={final ? usageForTurn(group, finalMessage) : undefined}
               active={active}
-              fileContext={fileContext}
+              fileContext={final ? replyFileContext : fileContext}
               onFileLink={onFileLink}
               onFileContextMenu={onFileContextMenu}
               onFileKeyDown={onFileKeyDown}
@@ -2019,7 +2314,9 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
               canRestart={message.id === restartableMessageId && Boolean(message.run && continuationTarget(message.run))}
               editSettledTurn={editSettledTurn}
               userMessageAction={userMessageAction}
-              regenerateMessageId={final && !turnRunning ? originalMessage?.id : undefined}
+              onReplyAction={final && replyTarget ? replyAction.run : undefined}
+              offerRegenerate={final && !(imageNotice && imageNotice.hideRegenerate)}
+              offerTurnActions={final && complete && !!replyTarget}
               offerFork={!selectMode && final && !turnRunning}
               canFork={canFork}
               onForkReply={onForkReply}
@@ -2027,10 +2324,10 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
               canAiSuggest={canAiSuggest}
               onRequestAiSuggest={onRequestAiSuggest}
               reveal={reveal}
-              showUserActions={!selectMode && (message.role !== 'user' || (complete && !message.rootFollowup && !message.childSenderId && !message.collaborationOrigin))}
+              showUserActions={!selectMode && (message.role !== 'user' || (complete && isRootAdmission(message) && !message.syntheticDisplayTurn))}
               readOnly={readOnly}
               showProcessing={showProcessing && final && turnRunning}
-              messageActionBusy={messageActionBusy}
+              messageActionBusy={messageActionBusy || (final && replyAction.working)}
               canMutateMessage={canMutateMessage}
               taskId={taskId}
               canRecover={!readOnly && message.id === recoverableMessageId}
@@ -2046,11 +2343,10 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
             >
               {deliverables}
             </SessionMessage>
+            </Fragment>
           )
         })}
         </OpenTurnDeliverables.Provider>
-        {followupReceipts?.map(item =>
-          <RootFollowupReceipt key={item.requestKey} item={item} fileContext={fileContext} onFileLink={onFileLink} />)}
         {!finalMessage && visibleResult?.items.length ? (
           <FinalDeliverables
             result={visibleResult}
@@ -2064,7 +2360,7 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
             videoReferenceAspect={galleryHostsVideoBatch ? videoReferenceAspect : undefined}
           />
         ) : null}
-        {!finalMessage && imageBatch && !galleryHostsImageBatch ? (
+        {!finalMessage && turnRunning && imageBatch && !galleryHostsImageBatch ? (
           <ImageBatchProgress
             batch={imageBatch}
             referenceAspect={referenceImageAspect}
@@ -2096,18 +2392,18 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
         ) : null}
       </section>
       {forkParent ? (
-        <div className="work-fork-divider" role="separator" aria-label={`以上继承自「${forkParent.parentTitle}」，以下为本分支对话`}>
+        <div className="work-fork-divider" role="separator" aria-label={t('conversation.core.view.forkDividerAria', { title: forkParent.parentTitle })}>
           <span className="work-fork-divider__line" aria-hidden="true" />
           <span className="work-fork-divider__content">
             <Icon name="source-branch" size={13} />
-            <span>以上继承自「{forkParent.parentTitle}」{forkParent.parentTask ? '' : '（已删除）'}，以下为本分支对话</span>
+            <span>{forkParent.parentTask ? t('conversation.core.view.forkDividerText', { title: forkParent.parentTitle }) : t('conversation.core.view.forkDividerDeletedText', { title: forkParent.parentTitle })}</span>
             {forkParent.parentTask ? (
               <button
                 type="button"
                 className="work-fork-divider__link"
                 onClick={() => openBranch(forkParent.parentTask!.id, revealTargetForParent(forkParent.origin))}
               >
-                查看原会话
+                {t('conversation.core.view.viewOriginalSession')}
               </button>
             ) : null}
           </span>
@@ -2123,6 +2419,7 @@ const SessionMessage = memo(function SessionMessage({
   turnSegments,
   turnFileChanges,
   processKey,
+  taskModeEnabled,
   todos,
   deliveryResult,
   usage,
@@ -2136,7 +2433,9 @@ const SessionMessage = memo(function SessionMessage({
   canRestart,
   editSettledTurn,
   userMessageAction,
-  regenerateMessageId,
+  onReplyAction,
+  offerRegenerate,
+  offerTurnActions,
   offerFork,
   canFork,
   onForkReply,
@@ -2149,6 +2448,7 @@ const SessionMessage = memo(function SessionMessage({
   messageActionBusy,
   canMutateMessage,
   taskId,
+  hasDirectImageNotice,
   canRecover,
   canRetry,
   openChange,
@@ -2164,6 +2464,7 @@ const SessionMessage = memo(function SessionMessage({
   turnSegments?: import('./message-timeline').SessionMessageSegment[]
   turnFileChanges?: EngineFileChange[]
   processKey?: string
+  taskModeEnabled: boolean
   todos?: EngineTodo[]
   deliveryResult?: FinalResult
   usage?: TurnUsageInfo
@@ -2177,7 +2478,9 @@ const SessionMessage = memo(function SessionMessage({
   canRestart: boolean
   editSettledTurn: SessionController['editSettledTurn']
   userMessageAction: SessionController['userMessageAction']
-  regenerateMessageId?: string
+  onReplyAction?: (action: 'retry' | 'revert' | 'delete') => Promise<void>
+  offerRegenerate: boolean
+  offerTurnActions: boolean
   offerFork: boolean
   canFork: boolean
   onForkReply: (taskId: string, anchor: ConversationForkAnchor) => Promise<void>
@@ -2190,6 +2493,7 @@ const SessionMessage = memo(function SessionMessage({
   messageActionBusy: boolean
   canMutateMessage: boolean
   taskId: string
+  hasDirectImageNotice: boolean
   canRecover: boolean
   canRetry: boolean
   openChange: (change: EngineFileChange) => void
@@ -2201,19 +2505,26 @@ const SessionMessage = memo(function SessionMessage({
   onLoadProcess?: (page?: number) => Promise<boolean>
   children?: ReactNode
 }): JSX.Element {
+  const t = useT()
   const branches = branchCandidates ? matchForkChildrenForMessage(branchCandidates, message) : []
   const footer = branches.length ? <ReplyBranchBadge branches={branches} onOpenTask={onOpenBranch} /> : undefined
   const forkAnchor = useMemo(() => offerFork ? buildConversationForkAnchor(message) : null, [offerFork, message])
-  const imageTurn = message.run?.requestConfig?.modelKind === 'image'
-  const notice = imageTurn && message.run?.status === 'cancelled' ? '已停止生成图片。' : message.error ||
-    (imageTurn && message.run?.status === 'interrupted' ? '图片生成已中断。' : undefined)
+  const isAssistant = message.role === 'assistant'
+  const imageTurn = isAssistant && message.run?.requestConfig?.modelKind === 'image'
+  const taskFailure = taskModeEnabled && message.run?.status === 'failed' && !imageTurn
+  const notice = hasDirectImageNotice ? undefined : imageTurn && message.run?.status === 'cancelled'
+    ? t('conversation.core.view.imageGenerationStopped')
+    : message.error
+      || (imageTurn && message.run?.status === 'interrupted' ? t('conversation.core.view.imageGenerationInterrupted') : undefined)
+      || (isAssistant && (message.run?.status === 'cancelled' || message.status === 'aborted') ? t('conversation.core.view.taskStopped') : undefined)
+  const replyActionDisabled = messageActionBusy || !canMutateMessage
   const replyMenuItems = useMemo<ContextMenuItem[] | undefined>(() => {
     const items: ContextMenuItem[] = []
     if (forkAnchor) {
       items.push({
         id: 'fork-session',
-        label: '分支到新会话',
-        title: '从此处创建独立的新会话，继承截至本条回复的对话历史',
+        label: t('conversation.core.view.forkToNewSession'),
+        title: t('conversation.core.view.forkToNewSessionTitle'),
         icon: <Icon name="source-branch" size={14} />,
         disabled: !canFork,
         onSelect: () => { void onForkReply(taskId, forkAnchor) }
@@ -2222,15 +2533,35 @@ const SessionMessage = memo(function SessionMessage({
     if (offerAiSuggest) {
       items.push({
         id: 'ai-suggest',
-        label: 'AI 建议',
-        title: '基于本轮回复生成后续提问建议',
+        label: t('conversation.core.nextStep.popoverTitle'),
+        title: t('conversation.core.view.aiSuggestTitle'),
         icon: <Icon name="sparkles" size={14} />,
         disabled: !canAiSuggest,
         onSelect: () => { onRequestAiSuggest(message.id) }
       })
     }
+    if (offerTurnActions && onReplyAction) {
+      items.push({
+        id: 'revert-files',
+        label: t('sessions.message.revert'),
+        title: t('sessions.message.revertDetail'),
+        icon: <Icon name="undo" size={14} aria-hidden="true" />,
+        separatorBefore: true,
+        disabled: replyActionDisabled,
+        onSelect: () => { void onReplyAction('revert') }
+      }, {
+        id: 'delete-turn',
+        label: t('sessions.message.deleteTurn'),
+        title: t('sessions.message.deleteTurnDetail'),
+        icon: <Icon name="trash" size={14} aria-hidden="true" />,
+        danger: true,
+        disabled: replyActionDisabled,
+        onSelect: () => { void onReplyAction('delete') }
+      })
+    }
     return items.length ? items : undefined
-  }, [forkAnchor, canFork, onForkReply, taskId, offerAiSuggest, canAiSuggest, onRequestAiSuggest, message.id])
+  }, [forkAnchor, canFork, onForkReply, taskId, offerAiSuggest, canAiSuggest, onRequestAiSuggest, message.id,
+    offerTurnActions, onReplyAction, replyActionDisabled, t])
   return (
     <MessageContent
       resizeBlocks={message.role === 'assistant'}
@@ -2248,28 +2579,33 @@ const SessionMessage = memo(function SessionMessage({
       turnSegments={turnSegments}
       turnFileChanges={turnFileChanges}
       processKey={processKey}
+      taskModeEnabled={taskModeEnabled}
       todos={todos}
       onLoadProcess={onLoadProcess}
       deliveryResult={deliveryResult}
       usage={usage ? <TurnUsage {...usage} /> : null}
       footer={footer}
       showProcessing={showProcessing}
-      replyActions={showUserActions && !readOnly && regenerateMessageId ? <SessionRegenerateReplyButton taskId={taskId} messageId={regenerateMessageId}
-        canMutate={canMutateMessage} busy={messageActionBusy} onAction={userMessageAction} /> : null}
+      replyActions={offerRegenerate && onReplyAction ? (
+        <button type="button" className="message__action" aria-label={t('sessions.message.regenerate')} aria-busy={messageActionBusy}
+          title={t('sessions.message.regenerateDetail')} disabled={replyActionDisabled} onClick={() => void onReplyAction('retry')}>
+          <Icon name="restart" size={15} aria-hidden="true" />
+        </button>
+      ) : null}
       replyMenuItems={replyMenuItems}
       userActions={showUserActions ? <UserMessageActions taskId={taskId} messageId={message.id} content={message.content}
         workspaceRoot={fileContext.workspaceRoot} attachments={message.attachments}
         readOnly={readOnly} canMutate={canMutateMessage} busy={messageActionBusy} onAction={userMessageAction} /> : null}
     >
       {children}
-      {notice || canRestart || restart?.busy ? <ErrorNotice error={notice || '任务已停止'} context={message.run} compact retryInMenu
-        editLabel={imageTurn ? '编辑原描述' : undefined}
+      {notice || canRestart || restart?.busy ? <ErrorNotice error={notice || t('conversation.core.view.taskStopped')} context={message.run} compact taskMode={taskFailure} retryInMenu={!taskFailure}
+        editLabel={imageTurn ? t('conversation.core.view.editOriginalPrompt') : undefined}
         resolved={restart?.resolved} busy={restart?.busy} busyLabel={restart?.label}
         recoveryError={restart?.error}
         onRetry={canRetry && (canRestart || restart?.status === 'unconfirmed') ? () => restartFailedTask(taskId, message.id) : undefined}
-        retryLabel={restart?.status === 'unconfirmed' ? '核对并继续' : '继续'}
+        retryLabel={restart?.status === 'unconfirmed' ? t('conversation.core.view.verifyAndContinue') : t('conversation.core.view.continue')}
         onEdit={canRecover ? () => editSettledTurn(taskId, message.id) : undefined} /> : null}
-      {message.answered && <p className="work-note">已回复：{message.answered}</p>}
+      {message.answered && <p className="work-note">{t('conversation.core.view.answeredLabel', { answer: message.answered })}</p>}
     </MessageContent>
   )
 })
@@ -2281,38 +2617,39 @@ function ReplyBranchBadge({
   branches: readonly SessionTask[]
   onOpenTask: (id: string, reveal?: MessageRevealTarget) => void
 }): JSX.Element {
+  const t = useT()
   const [menu, setMenu] = useState<{ x: number; y: number; anchor: HTMLElement } | null>(null)
   const items = useMemo<ContextMenuItem[]>(() => branches.map(branch => ({
     id: `reply-branch:${branch.id}`,
     label: branch.title,
-    hint: branch.archived ? '已归档' : undefined,
+    hint: branch.archived ? t('conversation.core.view.archived') : undefined,
     icon: <Icon name="source-branch" size={14} />,
     onSelect: () => onOpenTask(branch.id, branch.forkedFrom ? revealTargetForBranch(branch.forkedFrom) : undefined)
-  })), [branches, onOpenTask])
+  })), [branches, onOpenTask, t])
   if (branches.length === 1) {
     const branch = branches[0]
     return (
-      <div className="work-message__branch-badges" role="group" aria-label="从此回复创建的分支">
+      <div className="work-message__branch-badges" role="group" aria-label={t('conversation.core.view.branchesFromReplyAria')}>
         <button
           type="button"
           className="work-message__branch-chip"
-          title={`前往分支会话「${branch.title}」`}
+          title={t('conversation.core.view.goToBranchTitle', { title: branch.title })}
           onClick={() => onOpenTask(branch.id, branch.forkedFrom ? revealTargetForBranch(branch.forkedFrom) : undefined)}
         >
           <Icon name="source-branch" size={12} />
-          <span>分支：{branch.title}</span>
+          <span>{t('conversation.core.view.branchChipLabel', { title: branch.title })}</span>
         </button>
       </div>
     )
   }
   return (
-    <div className="work-message__branch-badges" role="group" aria-label="从此回复创建的分支">
+    <div className="work-message__branch-badges" role="group" aria-label={t('conversation.core.view.branchesFromReplyAria')}>
       <button
         type="button"
         className="work-message__branch-chip"
         aria-haspopup="menu"
         aria-expanded={Boolean(menu)}
-        title={`从此回复创建了 ${branches.length} 个分支，点击选择跳转`}
+        title={t('conversation.core.view.multipleBranchesTitle', { count: branches.length })}
         onClick={event => {
           if (menu) { setMenu(null); return }
           const anchor = event.currentTarget, rect = anchor.getBoundingClientRect()
@@ -2320,7 +2657,7 @@ function ReplyBranchBadge({
         }}
       >
         <Icon name="source-branch" size={12} />
-        <span>已分支出 {branches.length} 个会话</span>
+        <span>{t('conversation.core.view.multipleBranchesChip', { count: branches.length })}</span>
         <Icon name="chevron-down" size={11} />
       </button>
       {menu ? (
@@ -2329,7 +2666,7 @@ function ReplyBranchBadge({
           y={menu.y}
           anchor={menu.anchor}
           items={items}
-          ariaLabel="此回复的分支会话"
+          ariaLabel={t('conversation.core.view.replyBranchesMenuAria')}
           onClose={() => setMenu(null)}
         />
       ) : null}
@@ -2389,6 +2726,8 @@ function SessionSourceChangeWaitPoller({
 
 function SessionPending({
   pending,
+  taskMode,
+  imageContext,
   sessionId,
   active,
   archived,
@@ -2402,6 +2741,8 @@ function SessionPending({
   docked = false
 }: {
   pending: PendingInteraction
+  taskMode: boolean
+  imageContext: ChatFileContext
   sessionId: string
   active: boolean
   archived: boolean
@@ -2414,6 +2755,7 @@ function SessionPending({
   onCancel?: () => void
   docked?: boolean
 }): JSX.Element {
+  const t = useT()
   const source = getEngineSource()
   const key = pendingKey(source, sessionId, pending)
   const isPermission = pending.kind === 'permission'
@@ -2445,7 +2787,7 @@ function SessionPending({
     rememberPendingDraft(key, { values, freeText })
   }, [key, values, freeText])
   const answers = pending.groups.map((_, index) =>
-    [...(values[index] ?? []), freeText[index]?.trim()].filter(Boolean).join('、')
+    [...(values[index] ?? []), freeText[index]?.trim()].filter(Boolean).join(t('conversation.core.view.answerSeparator'))
   )
   const { blocked, blockedNotice } = actionState
   const reply = async (replyValues: string[], fullAccess = false): Promise<void> => {
@@ -2457,7 +2799,7 @@ function SessionPending({
     // full-access switch; only the engine-provided conflict choices may resume.
     if (pendingReplies.has(key) || !isCurrent() || !requestId || !runId || (fullAccess && (!isPermission || pending.sourceChange))) return
     const assertCurrent = (): void => {
-      if (!isCurrent()) throw new Error('当前确认请求已结束或变化')
+      if (!isCurrent()) throw new Error(t('conversation.core.view.pendingRequestChanged'))
       assertPendingResponse(requestId, runId)
     }
     pendingReplies.add(key)
@@ -2474,14 +2816,16 @@ function SessionPending({
       // mode update submit the old approval through a different task's controller.
       if (!isCurrent()) return
       assertCurrent()
-      await respond(requestId, replyValues)
+      await respond(requestId, replyValues, () => {
+        if (scope.current?.current) setSubmitting(null)
+      })
     } catch (reason) {
       if (isCurrent() && !pending.sourceChange?.wait) {
         const issue = presentClientIssue(reason, { operation: 'session-run', intent: 'mutation', hasContent: true })
         const status = fullAccess
-          ? modeChanged ? '完全访问已开启，但本次操作未能放行' : '切换完全访问失败，尚未提交放行'
-          : '回复未提交'
-        setError({ ...issue, message: `${status}：${issue.message}` })
+          ? modeChanged ? t('conversation.core.view.fullAccessEnabledNotApproved') : t('conversation.core.view.fullAccessSwitchFailed')
+          : t('conversation.core.view.replyNotSubmitted')
+        setError({ ...issue, message: t('conversation.core.view.pendingErrorPrefix', { status, message: issue.message }) })
       }
     } finally {
       pendingReplies.delete(key)
@@ -2494,12 +2838,12 @@ function SessionPending({
   }
   const decline = (): void => {
     if (isPermission) return
-    void reply(pending.groups.map(() => '用户拒绝回答'))
+    void reply(pending.groups.map(() => t('conversation.core.view.userDeclinedAnswer')))
   }
   return (
     <form
       className={`work-pending${isPermission ? ' work-pending--permission' : ' work-pending--question'}${docked ? ' work-pending--docked' : ''}`}
-      aria-label={isPermission ? '操作确认' : '补充信息'}
+      aria-label={isPermission ? t('conversation.core.view.permissionFormAria') : t('conversation.core.view.questionFormAria')}
       aria-busy={submitting !== null}
       onSubmit={(event) => {
         event.preventDefault()
@@ -2508,7 +2852,7 @@ function SessionPending({
     >
       {isPermission ? <PermissionCard pending={pending} blocked={blocked} submitting={submitting} docked={docked} sessionId={sessionId}
         onReply={(values, fullAccess) => { void reply(values, fullAccess) }} /> : (
-        <QuestionCard pending={pending} values={values} freeText={freeText} blocked={blocked}
+        <QuestionCard pending={pending} taskMode={taskMode} imageContext={imageContext} values={values} freeText={freeText} blocked={blocked}
           submitting={submitting !== null} docked={docked}
           onDecline={decline}
           onCancel={onCancel}
@@ -2520,8 +2864,8 @@ function SessionPending({
             groupIndex === index ? text : value))} />
       )}
       <IssueNotice issue={error} className="work-pending__error" compact busy={submitting !== null} onDismiss={() => setError(null)} />
-      {submitting
-        ? <span className="work-pending__status" role="status">{submitting === 'full-access' ? '正在切换权限并放行当前操作…' : '正在提交回复…'}</span>
+      {submitting && !(docked && submitting === 'reply')
+        ? <span className="work-pending__status" role="status">{submitting === 'full-access' ? t('conversation.core.view.switchingFullAccess') : t('conversation.core.view.submittingReply')}</span>
         : blockedNotice
           ? <span className="work-pending__status" role="status">{blockedNotice}</span>
           : null}

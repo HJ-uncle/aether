@@ -79,6 +79,7 @@ export function isContextOverflowError(error: unknown): boolean {
 }
 
 export interface DualTrackRetryOptions extends RetryOptions {
+  maxCapacityRetries?: number
   maxConnectionRetries?: number
   connectionBaseDelayMs?: number
   connectionMaxDelayMs?: number
@@ -161,11 +162,15 @@ interface RetryTrackState {
   connectionAttempts: number
 }
 
-const capacityRetries = [
-  { attempt: 1, delay: 2000 },
-  { attempt: 2, delay: 5000 },
-  { attempt: 3, delay: 10000 },
-] as const
+export const CAPACITY_RETRY_DELAYS_MS = [2000, 5000, 10_000, 20_000, 30_000] as const
+export const MAX_CAPACITY_RETRIES = CAPACITY_RETRY_DELAYS_MS.length
+
+const CAPACITY_RETRY_JITTER_RATIO = 0.2
+
+function applyRetryJitter(baseDelayMs: number): number {
+  const factor = 1 - CAPACITY_RETRY_JITTER_RATIO + Math.random() * (CAPACITY_RETRY_JITTER_RATIO * 2)
+  return Math.round(baseDelayMs * factor)
+}
 
 function isCapacityError(error: unknown): boolean {
   if (!error || typeof error !== 'object' || isAbortError(error)) return false
@@ -182,15 +187,25 @@ function nextRetry(error: unknown, state: RetryTrackState, options: DualTrackRet
   const retryAfterMs = extractRetryAfterMs(error, Date.now(), maxRetryAfterMs)
 
   if (isCapacityError(error)) {
+    const maxCapacity = Math.min(
+      CAPACITY_RETRY_DELAYS_MS.length,
+      Math.max(0, Math.floor(options.maxCapacityRetries ?? MAX_CAPACITY_RETRIES)),
+    )
     const used = state.generalAttempts + state.connectionAttempts
-    const retry = capacityRetries[used]
-    if (retry && used < options.maxRetries) {
+    const baseDelay = used < maxCapacity ? CAPACITY_RETRY_DELAYS_MS[used] : undefined
+    if (baseDelay !== undefined) {
       state.generalAttempts++
-      const delay = retryAfterMs !== undefined ? Math.min(maxRetryAfterMs, Math.max(retry.delay, retryAfterMs)) : retry.delay
-      return { attempt: retry.attempt, delay }
+      const jittered = applyRetryJitter(baseDelay)
+      const delay = retryAfterMs !== undefined ? Math.min(maxRetryAfterMs, Math.max(jittered, retryAfterMs)) : jittered
+      return { attempt: used + 1, maxAttempts: maxCapacity, delay }
     }
     const message = error instanceof Error ? error.message : 'Model capacity is unavailable.'
-    throw Object.assign(new Error(message, { cause: error }), { code: 'CAPACITY_RETRIES_EXHAUSTED', retryable: false })
+    throw Object.assign(new Error(message, { cause: error }), {
+      code: 'CAPACITY_RETRIES_EXHAUSTED',
+      retryable: false,
+      retryAttempts: used,
+      maxRetries: maxCapacity,
+    })
   }
 
   if (!isRetryable(error)) throw error
@@ -294,7 +309,7 @@ export class RetryingAdapter implements LLMAdapter {
         }
         if (retry.attempt) {
           capacityPending = true
-          yield { done: false, capacityRetry: retry.attempt }
+          yield { done: false, capacityRetry: retry.attempt, capacityRetryMax: retry.maxAttempts }
         }
         await abortableDelay(retry.delay, options?.signal)
       }

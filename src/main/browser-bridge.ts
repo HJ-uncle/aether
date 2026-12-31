@@ -5,10 +5,11 @@ import type { EngineSnapshot } from '../shared/ipc'
 import { engineHost } from './engine/host'
 import { engineTargetError } from './engine/protocol'
 import { assertTrustedCredentialTransport } from './account/transport-trust'
+import { tMain } from './i18n'
 
 interface BrowserExecutor {
   getSettings(): { aiEnabled: boolean }
-  rememberPresentation(context: BrowserContext, mode: 'code' | 'work'): void
+  rememberPresentation(context: BrowserContext, mode: 'work'): void
   adoptUnboundTabs(context: BrowserContext, engine: BrowserConnectInput['expectedEngine']): void
   execute(request: BrowserToolRequest, context: BrowserContext, signal?: AbortSignal): Promise<BrowserToolResult>
 }
@@ -45,7 +46,7 @@ class BridgeError extends Error {
 
 /** The engine queues actions; only this authenticated client can reach its visible browser. */
 export class BrowserEngineBridge {
-  private state: BrowserConnectionState = { status: 'disconnected', message: '等待引擎和会话就绪' }
+  private state: BrowserConnectionState = { status: 'disconnected', message: tMain('browserBridge.waitingReady') }
   private desired: BrowserConnectInput | null = null
   private active: Connection | null = null
   private connecting: AbortController | null = null
@@ -59,7 +60,7 @@ export class BrowserEngineBridge {
     if (!this.desired) return
     if (snapshot.phase !== 'ready' || engineTargetError(snapshot, this.desired.expectedEngine)) {
       this.stop()
-      this.publish({ status: 'disconnected', message: '引擎连接已变化，等待重新绑定' })
+      this.publish({ status: 'disconnected', message: tMain('browserBridge.engineChangedRebind') })
     }
   }
 
@@ -85,12 +86,12 @@ export class BrowserEngineBridge {
   async connect(input: BrowserConnectInput): Promise<BrowserConnectionState> {
     if (this.disposed) return this.state
     if (!input || typeof input.sessionId !== 'string' || !input.sessionId.trim() || input.sessionId.length > 256 || !input.expectedEngine) {
-      throw new Error('浏览器连接缺少有效会话')
+      throw new Error(tMain('browserBridge.missingSession'))
     }
-    if (input.presentationMode !== undefined && !['code', 'work'].includes(input.presentationMode)) throw new Error('浏览器展示模式无效')
+    if (input.presentationMode !== undefined && input.presentationMode !== 'work') throw new Error(tMain('browserBridge.invalidPresentationMode'))
     input = structuredClone(input)
     const current = engineHost.getSnapshot()
-    if (current.phase !== 'ready' || engineTargetError(current, input.expectedEngine)) throw new Error('引擎或会话已变化，请重试')
+    if (current.phase !== 'ready' || engineTargetError(current, input.expectedEngine)) throw new Error(tMain('browserBridge.engineOrSessionChanged'))
     if (input.presentationMode) this.service.rememberPresentation({ sessionId: input.sessionId,
       engineId: browserEngineId(input.expectedEngine) }, input.presentationMode)
     const same = this.desired?.sessionId === input.sessionId && this.desired && browserEngineId(this.desired.expectedEngine) === browserEngineId(input.expectedEngine)
@@ -101,25 +102,25 @@ export class BrowserEngineBridge {
     this.stop()
     this.desired = input
     if (!this.service.getSettings().aiEnabled) {
-      this.publish({ status: 'disconnected', sessionId: input.sessionId, message: '已在浏览器设置中关闭 AI 操作' })
+      this.publish({ status: 'disconnected', sessionId: input.sessionId, message: tMain('browserBridge.aiDisabled') })
       return this.state
     }
     const generation = this.generation
     const controller = new AbortController()
     this.connecting = controller
-    this.publish({ status: 'connecting', sessionId: input.sessionId, message: '正在连接 AI 浏览器工具' })
+    this.publish({ status: 'connecting', sessionId: input.sessionId, message: tMain('browserBridge.connecting') })
     try {
       await this.releasing
       if (generation !== this.generation) return this.state
       const headers = await engineHost.prepareRequestHeaders(current.baseUrl)
       if (generation !== this.generation) return this.state
-      if (engineHost.getSnapshot().phase !== 'ready' || engineTargetError(engineHost.getSnapshot(), input.expectedEngine)) throw new Error('引擎身份已变化，请重试')
+      if (engineHost.getSnapshot().phase !== 'ready' || engineTargetError(engineHost.getSnapshot(), input.expectedEngine)) throw new Error(tMain('browserBridge.engineIdentityChanged'))
       const baseUrl = current.baseUrl.replace(/\/+$/, '')
       const registration = await this.request<Registration>(baseUrl, headers, controller.signal, 'POST', '/browser/clients', {
         sessionId: input.sessionId
       })
       if (!registration || typeof registration.clientId !== 'string' || typeof registration.clientToken !== 'string' || registration.sessionId !== input.sessionId) {
-        throw new Error('引擎未返回有效浏览器连接，请更新配套引擎')
+        throw new Error(tMain('browserBridge.invalidRegistration'))
       }
       const connection: Connection = { input, baseUrl, headers, controller, generation, registration,
         context: { sessionId: input.sessionId, engineId: browserEngineId(input.expectedEngine) } }
@@ -133,7 +134,7 @@ export class BrowserEngineBridge {
       if (generation === this.generation && !controller.signal.aborted) {
         this.connecting = null
         this.publish({ status: 'error', sessionId: input.sessionId, message: error instanceof BridgeError && error.status === 404
-          ? '当前引擎尚未支持浏览器工具，请使用配套的新引擎' : error instanceof Error ? error.message : String(error) })
+          ? tMain('browserBridge.unsupportedEngine') : error instanceof Error ? error.message : String(error) })
         // A connection interruption (including an abandoned lease) should recover
         // without requiring the user to toggle settings or change conversations.
         if (!(error instanceof BridgeError) || error.status === 401 || error.status === 409 || error.status >= 500) {
@@ -157,7 +158,7 @@ export class BrowserEngineBridge {
   disconnect(): void {
     this.stop()
     this.desired = null
-    this.publish({ status: 'disconnected', message: 'AI 浏览器连接已断开' })
+    this.publish({ status: 'disconnected', message: tMain('browserBridge.disconnected') })
   }
 
   async disconnectAndWait(): Promise<string | null> {
@@ -198,10 +199,10 @@ export class BrowserEngineBridge {
   }
 
   private async authorizedHeaders(connection: Connection): Promise<Record<string, string>> {
-    if (!this.owns(connection)) throw new Error('浏览器连接已变化')
+    if (!this.owns(connection)) throw new Error(tMain('browserBridge.connectionChanged'))
     // Remote access tokens can rotate while a browser stays open for hours.
     const headers = await engineHost.prepareRequestHeaders(connection.baseUrl)
-    if (!this.owns(connection)) throw new Error('浏览器连接已变化')
+    if (!this.owns(connection)) throw new Error(tMain('browserBridge.connectionChanged'))
     connection.headers = headers
     return this.clientHeaders(connection)
   }
@@ -213,14 +214,14 @@ export class BrowserEngineBridge {
   }
 
   private connectedMessage(connection: Connection): string {
-    return connection.registration.capabilities?.requestWatch === true ? 'AI 可使用当前会话的浏览器页面'
-      : 'AI 浏览器已连接；此引擎不支持同步取消，请升级配套引擎'
+    return connection.registration.capabilities?.requestWatch === true ? tMain('browserBridge.connected')
+      : tMain('browserBridge.connectedNoCancel')
   }
 
   private async requestState(connection: Connection, command: Command, wait: boolean, signal: AbortSignal): Promise<boolean> {
     const state = await this.request<{ active: boolean }>(connection.baseUrl, await this.authorizedHeaders(connection), signal, 'GET',
       `/browser/clients/${encodeURIComponent(connection.registration.clientId)}/requests/${encodeURIComponent(command.requestId)}/state?wait=${wait}`)
-    if (!state || typeof state.active !== 'boolean') throw new Error('浏览器取消监控返回无效状态')
+    if (!state || typeof state.active !== 'boolean') throw new Error(tMain('browserBridge.invalidCancelState'))
     return state.active
   }
 
@@ -236,7 +237,7 @@ export class BrowserEngineBridge {
       return this.service.execute({ ...command.args, action: command.action }, connection.context, lifetime)
     }
     if (!await this.requestState(connection, command, false, lifetime)) {
-      return { success: false, error: '浏览器操作已取消或结束，尚未执行页面操作',
+      return { success: false, error: tMain('browserBridge.cancelledBeforeRun'),
         metadata: { code: 'BROWSER_REQUEST_CANCELLED', operationPerformed: false } }
     }
     const operation = new AbortController()
@@ -250,14 +251,14 @@ export class BrowserEngineBridge {
       try {
         while (!watchSignal.aborted) {
           if (!await this.requestState(connection, command, true, watchSignal)) {
-            watchFailure = '引擎已取消或结束本次浏览器操作；若输入可能已派发，请重新读取页面状态，勿重复提交'
+            watchFailure = tMain('browserBridge.cancelledByEngine')
             operation.abort(new Error(watchFailure))
             return
           }
         }
       } catch (error) {
         if (watchSignal.aborted) return
-        watchFailure = `浏览器取消监控中断，已中止本次操作：${error instanceof Error ? error.message : String(error)}`
+        watchFailure = tMain('browserBridge.watchInterrupted', { message: error instanceof Error ? error.message : String(error) })
         operation.abort(new Error(watchFailure))
       }
     })()
@@ -277,14 +278,14 @@ export class BrowserEngineBridge {
         const data = await this.request<{ commands: Command[] }>(connection.baseUrl, await this.authorizedHeaders(connection),
           connection.controller.signal, 'GET', `/browser/clients/${encodeURIComponent(connection.registration.clientId)}/commands`)
         if (!this.owns(connection)) return
-        if (!data || !Array.isArray(data.commands)) throw new Error('浏览器工具通道返回无效数据')
+        if (!data || !Array.isArray(data.commands)) throw new Error(tMain('browserBridge.invalidChannelData'))
         this.publish({ status: 'connected', sessionId: connection.input.sessionId, message: this.connectedMessage(connection) })
         for (const command of data.commands) {
           if (!this.owns(connection)) return
           let result: BrowserToolResult
           if (command.sessionId !== connection.context.sessionId ||
             (typeof command.expiresAt === 'number' && (!Number.isFinite(command.expiresAt) || command.expiresAt <= Date.now()))) {
-            result = { success: false, error: '浏览器操作已过期或会话不匹配，未执行',
+            result = { success: false, error: tMain('browserBridge.expiredOrMismatch'),
               metadata: { code: 'BROWSER_REQUEST_EXPIRED', operationPerformed: false } }
           } else {
             try {
@@ -303,7 +304,7 @@ export class BrowserEngineBridge {
         }
       } catch (error) {
         if (!this.owns(connection)) return
-        this.publish({ status: 'error', sessionId: connection.input.sessionId, message: `浏览器工具连接中断：${error instanceof Error ? error.message : String(error)}` })
+        this.publish({ status: 'error', sessionId: connection.input.sessionId, message: tMain('browserBridge.channelInterrupted', { message: error instanceof Error ? error.message : String(error) }) })
         try { await delay(2000, undefined, { signal: connection.controller.signal }) } catch { return }
         if (!this.owns(connection)) return
         // A lost HTTP response must not create a second client competing for the same session.

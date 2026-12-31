@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, type KeyboardEvent, type MouseEvent, type JSX } from 'react'
 import { createPortal } from 'react-dom'
+import { useT } from '@renderer/core/i18n'
 import type { BrowserTabState } from '@shared/browser'
 import { ContextMenu, type ContextMenuItem } from '@renderer/ui/ContextMenu'
 
@@ -50,6 +51,7 @@ export function BrowserTabContextMenu({
   onCloseRight: () => void
   onCloseAll: () => void
 }): JSX.Element {
+  const t = useT()
   const host = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     host.current?.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')?.focus()
@@ -88,44 +90,44 @@ export function BrowserTabContextMenu({
   const hasOtherTabs = tabs.length > 1
   const hasTabsRight = index >= 0 && index < tabs.length - 1
   const items: ContextMenuItem[] = [
-    { id: 'new', label: '新建标签页', onSelect: onNew },
-    { id: 'duplicate', label: '复制标签页', onSelect: onDuplicate },
+    { id: 'new', label: t('browser.tabMenu.new'), onSelect: onNew },
+    { id: 'duplicate', label: t('browser.tabMenu.duplicate'), onSelect: onDuplicate },
     {
       id: 'reload',
-      label: '重新加载',
+      label: t('browser.tabMenu.reload'),
       separatorBefore: true,
       hint: 'Ctrl+R',
       onSelect: onReload
     },
     {
       id: 'stop',
-      label: '停止加载',
+      label: t('browser.common.stopLoading'),
       disabled: !tab.loading,
       onSelect: onStop
     },
-    { id: 'copy-address', label: tab.localFile ? '复制文件路径' : '复制网页地址', separatorBefore: true, onSelect: onCopyAddress },
+    { id: 'copy-address', label: tab.localFile || tab.previewFile ? t('browser.tabMenu.copyFilePath') : t('browser.tabMenu.copyUrl'), separatorBefore: true, onSelect: onCopyAddress },
     {
       id: 'add-to-chat',
-      label: '添加到当前会话',
+      label: t('browser.common.addToSession'),
       hint: addToChatHint,
       disabled: !!tab.pluginPage || !!tab.localFile || addToChatDisabled,
       onSelect: onAddToChat
     },
-    { id: 'devtools', label: '开发者工具', separatorBefore: true, disabled: !!tab.pluginPage || !!tab.localFile && tab.localFile.kind !== 'html', onSelect: onDevtools },
-    { id: 'close', label: '关闭标签页', separatorBefore: true, hint: 'Ctrl+W', onSelect: onCloseTab },
+    { id: 'devtools', label: t('browser.common.devtools'), hint: t('browser.common.devtoolsPauseHint'), separatorBefore: true, disabled: !!tab.pluginPage || !!tab.localFile && tab.localFile.kind !== 'html', onSelect: onDevtools },
+    { id: 'close', label: t('browser.tabMenu.close'), separatorBefore: true, hint: 'Ctrl+W', onSelect: onCloseTab },
     {
       id: 'close-others',
-      label: '关闭其他标签页',
+      label: t('browser.tabMenu.closeOthers'),
       disabled: !hasOtherTabs,
       onSelect: onCloseOthers
     },
     {
       id: 'close-right',
-      label: '关闭右侧标签页',
+      label: t('browser.tabMenu.closeRight'),
       disabled: !hasTabsRight,
       onSelect: onCloseRight
     },
-    { id: 'close-all', label: '关闭全部标签页', onSelect: onCloseAll }
+    { id: 'close-all', label: t('browser.tabMenu.closeAll'), onSelect: onCloseAll }
   ]
   // BrowserView is a size-query container with overflow clipping. The menu
   // needs viewport coordinates and must also cover the native page surface.

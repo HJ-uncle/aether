@@ -3,6 +3,7 @@ import { estimateTokens } from '../utils/tokens.js'
 import { stripTurnRuntimeContextText } from '../llm-adapter/request-context.js'
 import { CLEARED_TOOL_RESULT } from '../utils/tool-evidence.js'
 import { compactEvidenceText } from './visual-evidence.js'
+import { extractRestorableToolsFromHistory } from '../../tools/model-tool-loading.js'
 
 /**
  * Default compaction retention budget:
@@ -28,10 +29,15 @@ export interface VerifiedConfirmation {
   answer: string
 }
 
+const MAX_RETAINED_LOADED_TOOLS = 128
+
 export interface CompactionRetainedContext {
   version: 1
   userMessages: RetainedUserMessage[]
   confirmations: VerifiedConfirmation[]
+  /** Ordered deferred tool names loaded prior to compaction, restored on later turns
+   * (filtered by each turn's authorized registry) so `tools[]` stays cache-stable. */
+  loadedTools?: string[]
 }
 
 export interface CollectRetainedContextOptions {
@@ -47,6 +53,8 @@ export interface CollectRetainedContextOptions {
   maxUserTokens?: number
   /** Explicit override for verified confirmation token budget. */
   maxConfirmationTokens?: number
+  /** Ordered deferred tool names currently loaded in the live ToolRegistry. */
+  loadedTools?: readonly string[]
 }
 
 function configuredUserTokenBudget(explicit?: number): number {
@@ -191,8 +199,26 @@ export function storedRetainedContext(raw: unknown): CompactionRetainedContext |
     }
   }
 
-  if (!userMessages.length && !confirmations.length) return undefined
-  return { version: 1, userMessages, confirmations }
+  const loadedTools: string[] = []
+  const seenTools = new Set<string>()
+  if (Array.isArray(record.loadedTools)) {
+    for (const entry of record.loadedTools) {
+      if (typeof entry !== 'string') continue
+      const trimmed = entry.trim()
+      if (!trimmed || seenTools.has(trimmed)) continue
+      seenTools.add(trimmed)
+      loadedTools.push(trimmed)
+      if (loadedTools.length >= MAX_RETAINED_LOADED_TOOLS) break
+    }
+  }
+
+  if (!userMessages.length && !confirmations.length && !loadedTools.length) return undefined
+  return {
+    version: 1,
+    userMessages,
+    confirmations,
+    ...(loadedTools.length ? { loadedTools } : {}),
+  }
 }
 
 /**
@@ -324,8 +350,32 @@ export function collectRetainedContext(
   }
   const confirmations = selectedConfirmationsReversed.reverse()
 
-  if (!userMessages.length && !confirmations.length) return undefined
-  return { version: 1, userMessages, confirmations }
+  // 3. Collect ordered deferred tool names so cross-turn ToolRegistry rebuilds
+  // keep `tools[]` identical after compaction. Prefer the live registry's exact
+  // insertion order first, then carry forward prior summaries & compacted receipts.
+  const loadedTools: string[] = []
+  const seenTools = new Set<string>()
+  const pushTool = (name: unknown) => {
+    if (typeof name !== 'string') return
+    const trimmed = name.trim()
+    if (!trimmed || seenTools.has(trimmed) || loadedTools.length >= MAX_RETAINED_LOADED_TOOLS) return
+    seenTools.add(trimmed)
+    loadedTools.push(trimmed)
+  }
+  if (options.loadedTools) {
+    for (const name of options.loadedTools) pushTool(name)
+  }
+  for (const name of extractRestorableToolsFromHistory(compactedMessages)) {
+    pushTool(name)
+  }
+
+  if (!userMessages.length && !confirmations.length && !loadedTools.length) return undefined
+  return {
+    version: 1,
+    userMessages,
+    confirmations,
+    ...(loadedTools.length ? { loadedTools } : {}),
+  }
 }
 
 /**

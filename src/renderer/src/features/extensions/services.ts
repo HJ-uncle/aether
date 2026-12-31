@@ -2,6 +2,7 @@ import type { PluginInvocation } from '@renderer/core/engine/plugins'
 import { extensionRegistry, extensionVisible } from './registry'
 import { extensionId, type ExtensionContext, type ExtensionIdentity, type ExtensionRegistration, type PluginServiceContribution, type PluginServiceSnapshot, type PluginServiceStatus } from './types'
 import { requestExtensionPage } from './navigation'
+import { t } from '@renderer/core/i18n'
 
 type Invoke = (registration: ExtensionRegistration, tool: string, args: Record<string, unknown>, context?: ExtensionContext) => Promise<PluginInvocation>
 interface ServiceEntry { identity: ExtensionIdentity; declaration: PluginServiceContribution; registration: ExtensionRegistration; context: ExtensionContext; snapshot: PluginServiceSnapshot; timer?: ReturnType<typeof setTimeout>; operation: number; activity: number }
@@ -60,22 +61,22 @@ export class ExtensionServices {
   clear(): void { for (const entry of this.entries.values()) { entry.operation++; clearTimeout(entry.timer) }; this.entries.clear(); this.publish() }
   async action(id: string, context: ExtensionContext, action: 'start' | 'stop' | 'status', args: Record<string, unknown> = {}): Promise<void> {
     const registration = this.registrationFor(id.split(':')[1] ?? '')
-    if (!registration || !this.current(registration.identity)) throw new Error('插件已卸载，请重新打开。')
+    if (!registration || !this.current(registration.identity)) throw new Error(t('extensions.services.pluginUnloaded'))
     this.ensure(registration, context)
     const declaration = registration.contributes.services?.find(item => extensionId(registration.identity.pluginId, item.id) === id)
-    if (!declaration || !extensionVisible(declaration.scope ?? 'global', declaration.when, context)) throw new Error('当前会话没有此服务。')
+    if (!declaration || !extensionVisible(declaration.scope ?? 'global', declaration.when, context)) throw new Error(t('extensions.services.serviceUnavailableInSession'))
     const key = id + (declaration.scope === 'session' ? `:session:${context.sessionId}` : '')
     const entry = this.entries.get(key)
-    if (!entry) throw new Error('服务未就绪。')
+    if (!entry) throw new Error(t('extensions.services.notReady'))
     await this.run(entry, action, args)
   }
   private async run(entry: ServiceEntry, action: 'start' | 'stop' | 'status', args: Record<string, unknown>): Promise<void> {
-    if (!this.current(entry.identity) || this.entries.get(entry.snapshot.id) !== entry) throw new Error('插件版本已变化。')
+    if (!this.current(entry.identity) || this.entries.get(entry.snapshot.id) !== entry) throw new Error(t('extensions.services.versionChanged'))
     const tool = action === 'start' ? entry.declaration.tool : action === 'stop' ? entry.declaration.stopTool : entry.declaration.statusTool
-    if (!tool) throw new Error('插件未提供此服务操作。')
+    if (!tool) throw new Error(t('extensions.services.actionUnsupported'))
     const operation = ++entry.operation
     clearTimeout(entry.timer)
-    this.update(entry, { status: action === 'start' ? 'waiting' : entry.snapshot.status, detail: action === 'start' ? '正在启动…' : entry.snapshot.detail })
+    this.update(entry, { status: action === 'start' ? 'waiting' : entry.snapshot.status, detail: action === 'start' ? t('extensions.services.starting') : entry.snapshot.detail })
     try {
       const result = await this.invoke(entry.registration, tool, { ...entry.declaration.args, ...args }, entry.context)
       if (operation !== entry.operation || !this.current(entry.identity) || this.entries.get(entry.snapshot.id) !== entry) return
@@ -84,10 +85,10 @@ export class ExtensionServices {
       this.update(entry, { status, detail: typeof value.detail === 'string' ? value.detail.slice(0, 2000) : undefined })
       if ((status === 'running' || status === 'waiting') && typeof value.completesAt === 'number' && Number.isFinite(value.completesAt)) {
         const delay = value.completesAt - Date.now()
-        if (delay <= 0) this.update(entry, { status: 'completed', detail: '已完成' })
+        if (delay <= 0) this.update(entry, { status: 'completed', detail: t('extensions.services.completed') })
         else if (delay <= 7 * 24 * 60 * 60 * 1000) entry.timer = setTimeout(() => {
           if (operation === entry.operation && this.current(entry.identity) && this.entries.get(entry.snapshot.id) === entry)
-            this.update(entry, { status: 'completed', detail: '已完成' })
+            this.update(entry, { status: 'completed', detail: t('extensions.services.completed') })
         }, delay)
       }
     } catch (error) {

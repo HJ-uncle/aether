@@ -147,7 +147,7 @@ test.describe.serial('受信插件浏览器真实 SDK iframe', () => {
     app = await electron.launch({ args: [process.env.AETHER_E2E_APP_ENTRY || join(root, 'out/main/index.js'), `--user-data-dir=${fixture}`], cwd: root, env })
     page = await app.firstWindow(); page.on('pageerror', error => errors.push(error.message))
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1500, 1000))
-    await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+    await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
     const stateKey = sessionStorageKey('aether.work.state.v1', engineStorageKey({ mode: 'remote', baseUrl: origin }))
     await page.evaluate(({ stateKey, sessionId, taskTitle, workspace, now, modelA }) => {
       localStorage.setItem(stateKey, JSON.stringify({ tasks: [{ id: sessionId, title: taskTitle, status: 'done', draft: '', createdAt: now, updatedAt: now, workspacePath: workspace, modelId: modelA, attachments: [], sources: [] }], activeTaskId: sessionId }))
@@ -202,7 +202,7 @@ test.describe.serial('受信插件浏览器真实 SDK iframe', () => {
     await expect(page.locator('.work-next-turn__error')).toHaveCount(0)
     await page.screenshot({ path: test.info().outputPath('plugin-browser-active.png'), animations: 'disabled' })
     const firstURL = await iframe.getAttribute('src')
-    await browser.getByRole('button', { name: '刷新网页（Ctrl+R）', exact: true }).click()
+    await browser.getByRole('button', { name: '刷新网页（Ctrl+R，硬刷新 Ctrl+Shift+R）', exact: true }).click()
     await expect(iframe).not.toHaveAttribute('src', firstURL!)
     await expect(pluginFrame.locator('#messages input')).toHaveCount(3)
     await expect(pluginFrame.locator('#report')).toBeEmpty()
@@ -221,7 +221,7 @@ test.describe.serial('受信插件浏览器真实 SDK iframe', () => {
 
     const ordinaryURL = origin + '/ordinary'
     await browser.getByRole('textbox', { name: '网页地址', exact: true }).fill(ordinaryURL)
-    await browser.getByRole('button', { name: '打开地址', exact: true }).click()
+    await browser.getByRole('textbox', { name: '网页地址', exact: true }).press('Enter')
     await expect(browser.getByRole('textbox', { name: '网页地址', exact: true })).toHaveValue(ordinaryURL)
     await expect.poll(() => app!.evaluate(({ webContents }, target) => webContents.getAllWebContents().some(contents => contents.getURL() === target), ordinaryURL)).toBe(true)
     const external = await app!.evaluate(async ({ webContents }, target) => {
@@ -260,7 +260,7 @@ test.describe.serial('受信插件浏览器真实 SDK iframe', () => {
       const browser = page.getByRole('region', { name: '内置浏览器', exact: true })
       const url = origin + '/ordinary'
       await browser.getByRole('textbox', { name: '网页地址', exact: true }).fill(url)
-      await browser.getByRole('button', { name: '打开地址', exact: true }).click()
+      await browser.getByRole('textbox', { name: '网页地址', exact: true }).press('Enter')
       await browser.getByRole('button', { name: '网页显示与检查', exact: true }).click()
       await page.getByRole('button', { name: '网络', exact: true }).click()
       const drawer = browser.getByRole('region', { name: '浏览器网络请求', exact: true })

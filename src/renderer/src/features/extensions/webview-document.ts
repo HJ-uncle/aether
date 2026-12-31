@@ -1,4 +1,7 @@
 import { PLUGIN_UI_THEME_TOKENS } from '@shared/plugin-ui'
+import { t } from '@renderer/core/i18n'
+
+const jsString = (value: string): string => JSON.stringify(value).replace(/</g, '\\u003c')
 
 export interface ExtensionWebviewTheme {
   appearance: 'light' | 'dark'
@@ -34,17 +37,17 @@ export function extensionWebviewDocument(html: string, channel: string, initialT
     })), { once: true });
     const call = (method, params = {}, options) => new Promise((resolve, reject) => {
       const streaming = method === 'capability.stream', signal = options?.signal;
-      if (streaming && options?.onEvent !== undefined && typeof options.onEvent !== 'function') { reject(new Error('onEvent 需要函数。')); return; }
-      if (signal?.aborted) { const error = new Error('插件任务已取消。'); error.name = 'AbortError'; reject(error); return; }
+      if (streaming && options?.onEvent !== undefined && typeof options.onEvent !== 'function') { reject(new Error(${jsString(t('extensions.webview.onEventFunctionRequired'))})); return; }
+      if (signal?.aborted) { const error = new Error(${jsString(t('extensions.stream.taskCancelled'))}); error.name = 'AbortError'; reject(error); return; }
       // The task, explicit cancellation and page lifetime own completion; waiting is not failure.
       const id = String(++sequence);
-      const finish = (error, value) => { const entry = pending.get(id); if (!entry) return; pending.delete(id); entry.callbackAbort?.(error || new Error('插件请求已结束。')); signal?.removeEventListener('abort', cancel); if (error) reject(error); else resolve(value); };
-      const cancel = () => { parent.postMessage({ aetherPlugin: 1, channel, id, event: 'stream-cancel' }, '*'); const error = new Error('插件任务已取消。'); error.name = 'AbortError'; finish(error); };
+      const finish = (error, value) => { const entry = pending.get(id); if (!entry) return; pending.delete(id); entry.callbackAbort?.(error || new Error(${jsString(t('extensions.webview.requestEnded'))})); signal?.removeEventListener('abort', cancel); if (error) reject(error); else resolve(value); };
+      const cancel = () => { parent.postMessage({ aetherPlugin: 1, channel, id, event: 'stream-cancel' }, '*'); const error = new Error(${jsString(t('extensions.stream.taskCancelled'))}); error.name = 'AbortError'; finish(error); };
       pending.set(id, { finish, cancel, streaming, onEvent: options?.onEvent, queue: Promise.resolve(), ended: false });
       signal?.addEventListener('abort', cancel, { once: true });
       try { parent.postMessage({ aetherPlugin: 1, channel, id, method, params }, '*'); } catch (error) { finish(error); }
     });
-    addEventListener('pagehide', () => { for (const entry of [...pending.values()]) entry.streaming ? entry.cancel() : entry.finish(new Error('插件页面已关闭。')); listeners.clear(); eventListeners.clear(); settingsListeners.clear(); });
+    addEventListener('pagehide', () => { for (const entry of [...pending.values()]) entry.streaming ? entry.cancel() : entry.finish(new Error(${jsString(t('extensions.stream.pageClosed'))})); listeners.clear(); eventListeners.clear(); settingsListeners.clear(); });
     addEventListener('message', event => {
       if (event.source !== parent || event.data?.aetherPlugin !== 1 || event.data.channel !== channel) return;
       if (event.data.event === 'theme') {
@@ -96,14 +99,14 @@ export function extensionWebviewDocument(html: string, channel: string, initialT
     Object.defineProperty(window, '$AE', { value: Object.freeze({
       call: capability,
       context: () => call('context'),
-      onVisibilityChange: listener => { if (typeof listener !== 'function') throw new Error('需要回调函数'); visibilityListeners.add(listener); return () => visibilityListeners.delete(listener); },
-      onContextChange: listener => { if (typeof listener !== 'function') throw new Error('需要回调函数'); contextListeners.add(listener); return () => contextListeners.delete(listener); },
+      onVisibilityChange: listener => { if (typeof listener !== 'function') throw new Error(${jsString(t('extensions.webview.callbackRequired'))}); visibilityListeners.add(listener); return () => visibilityListeners.delete(listener); },
+      onContextChange: listener => { if (typeof listener !== 'function') throw new Error(${jsString(t('extensions.webview.callbackRequired'))}); contextListeners.add(listener); return () => contextListeners.delete(listener); },
       invoke: (tool, args = {}) => call('invoke', { tool, args }),
       navigate: page => call('navigate', { page }),
       download: input => call('download', input),
       services: window.aetherPlugin.services,
       commands: Object.freeze({ execute: (command, args = {}) => call('commands.execute', { command, args }) }),
-      events: Object.freeze({ subscribe: async (event, listener) => { if(typeof listener !== 'function') throw new Error('需要事件回调'); const result = await call('events.subscribe', {event}); eventListeners.set(result.subscription, listener); return result.subscription; }, unsubscribe: async subscription => { eventListeners.delete(subscription); await call('events.unsubscribe', {subscription}); } }),
+      events: Object.freeze({ subscribe: async (event, listener) => { if(typeof listener !== 'function') throw new Error(${jsString(t('extensions.webview.eventCallbackRequired'))}); const result = await call('events.subscribe', {event}); eventListeners.set(result.subscription, listener); return result.subscription; }, unsubscribe: async subscription => { eventListeners.delete(subscription); await call('events.unsubscribe', {subscription}); } }),
       ui: Object.freeze({ dialog: input => call('ui.dialog', input), notify: input => call('ui.notify', input),
         clipboard: Object.freeze({ read: () => call('ui.clipboard', {action:'read'}), write: text => call('ui.clipboard', {action:'write',text}) }),
         editor: Object.freeze({ get: () => call('ui.editor.get'), replaceSelection: text => call('ui.editor.replaceSelection', {text}), reveal: input => call('ui.editor.reveal', input) }),
@@ -116,7 +119,7 @@ export function extensionWebviewDocument(html: string, channel: string, initialT
       mcp: Object.freeze({ list: method('mcp.read', 'list'), tools: method('mcp.read', 'tools'), call: method('mcp.invoke', 'call') }),
       knowledge: Object.freeze({ list: method('knowledge.read', 'list'), search: method('knowledge.read', 'search'), get: method('knowledge.read', 'get'), create: method('knowledge.write', 'create'), update: method('knowledge.write', 'update') }),
       workspace: Object.freeze({ list: method('workspace.read', 'list'), read: method('workspace.read', 'read'), write: method('workspace.write', 'write') }),
-      settings: Object.freeze({ get: method('settings.read', 'get'), set: method('settings.write', 'set'), onChange: listener => { if (typeof listener !== 'function') throw new Error('需要回调函数'); settingsListeners.add(listener); return () => settingsListeners.delete(listener); } })
+      settings: Object.freeze({ get: method('settings.read', 'get'), set: method('settings.write', 'set'), onChange: listener => { if (typeof listener !== 'function') throw new Error(${jsString(t('extensions.webview.callbackRequired'))}); settingsListeners.add(listener); return () => settingsListeners.delete(listener); } })
     }), writable: false, configurable: false });
   })();`
   const appearance = initialTheme?.appearance === 'dark' ? 'dark' : 'light'

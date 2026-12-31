@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type JSX } from 'react'
+import { useI18n } from '@renderer/core/i18n'
 import { getAllCommands } from '@renderer/core/platform/commands'
 import {
   findKeybindingConflicts,
@@ -38,6 +39,7 @@ interface Recording {
 }
 
 export function KeybindingsSettingsView(): JSX.Element {
+  const { locale, t } = useI18n()
   const [query, setQuery] = useState('')
   const [recording, setRecording] = useState<Recording | null>(null)
   const [version, setVersion] = useState(0)
@@ -47,8 +49,9 @@ export function KeybindingsSettingsView(): JSX.Element {
 
   const commands = useMemo(() => {
     void version
+    void locale
     return getAllCommands()
-  }, [version])
+  }, [locale, version])
 
   const filtered = useMemo(() => {
     const text = query.trim().toLowerCase()
@@ -100,10 +103,10 @@ export function KeybindingsSettingsView(): JSX.Element {
     return () => window.removeEventListener('keydown', onKeyDown, { capture: true })
   }, [recording])
 
-  const sourceOf = (command: string): { label: string; modified: boolean } => {
-    if (getEffectiveUserBinding(command)) return { label: '已修改', modified: true }
-    if (hasUserKeybindingRules(command)) return { label: '已清除', modified: true }
-    return { label: '默认', modified: false }
+  const sourceOf = (command: string): { label: string; kind: 'default' | 'modified' | 'cleared' } => {
+    if (getEffectiveUserBinding(command)) return { label: t('settings.keybindings.source.modified'), kind: 'modified' }
+    if (hasUserKeybindingRules(command)) return { label: t('settings.keybindings.source.cleared'), kind: 'cleared' }
+    return { label: t('settings.keybindings.source.default'), kind: 'default' }
   }
 
   return (
@@ -112,20 +115,21 @@ export function KeybindingsSettingsView(): JSX.Element {
         <input
           className="keybindings__search ui-input ui-input--compact"
           value={query}
-          placeholder="按命令名、分类或 ID 过滤…"
-          aria-label="搜索命令"
+          placeholder={t('settings.keybindings.searchPlaceholder')}
+          aria-label={t('settings.keybindings.searchAria')}
           onChange={(event) => setQuery(event.target.value)}
         />
-        <span className="keybindings__tip">点击键位录制，Enter 确认，Esc 取消</span>
+        <span className="keybindings__tip">{t('settings.keybindings.tip')}</span>
       </div>
-      <div className="keybindings__head" role="row">
-        <span>命令</span>
-        <span>键位</span>
-        <span>来源</span>
-        <span />
-      </div>
-      <div className="keybindings__list">
-        {filtered.length === 0 ? <div className="keybindings__empty">没有匹配的命令。</div> : null}
+      <div className="keybindings__card">
+        <div className="keybindings__head" role="row">
+          <span>{t('settings.keybindings.col.command')}</span>
+          <span>{t('settings.keybindings.col.key')}</span>
+          <span>{t('settings.keybindings.col.source')}</span>
+          <span className="keybindings__head-actions">{t('settings.keybindings.col.actions')}</span>
+        </div>
+        <div className="keybindings__list">
+        {filtered.length === 0 ? <div className="keybindings__empty">{t('settings.keybindings.empty')}</div> : null}
         {filtered.map((entry) => {
           const isRecording = recording?.command === entry.id
           const previewKeys = isRecording && recording.keys ? recording.keys : null
@@ -151,16 +155,16 @@ export function KeybindingsSettingsView(): JSX.Element {
               <button
                 type="button"
                 className={`keybindings__key${isRecording ? ' is-recording' : ''}`}
-                aria-label={`修改 ${entry.title} 的键位`}
+                aria-label={t('settings.keybindings.editKeyAria', { title: entry.title })}
                 onClick={() => setRecording({ command: entry.id, keys: null })}
               >
                 {isRecording
                   ? previewKeys
                     ? formatKeybinding(previewKeys)
-                    : '按下组合键…'
-                  : (getKeybindingHint(entry.id) ?? '无')}
+                    : t('settings.keybindings.pressKeys')
+                  : (getKeybindingHint(entry.id) ?? t('settings.keybindings.none'))}
               </button>
-              <span className={`keybindings__source${source.modified ? ' is-modified' : ''}`}>
+              <span className={`keybindings__source keybindings__source--${source.kind}`}>
                 {source.label}
               </span>
               <div className="keybindings__actions">
@@ -170,7 +174,7 @@ export function KeybindingsSettingsView(): JSX.Element {
                     className="keybindings__action"
                     onClick={() => clearCommandKeybinding(entry.id, getDefaultKeybinding(entry.id))}
                   >
-                    清除键位
+                    {t('settings.keybindings.clearKey')}
                   </button>
                 ) : null}
                 {canReset ? (
@@ -179,20 +183,22 @@ export function KeybindingsSettingsView(): JSX.Element {
                     className="keybindings__action"
                     onClick={() => resetCommandKeybindings(entry.id)}
                   >
-                    重置
+                    {t('settings.keybindings.reset')}
                   </button>
                 ) : null}
               </div>
               {isRecording && conflicts.length > 0 ? (
                 <div className="keybindings__conflict" role="alert">
-                  {formatKeybinding(previewKeys ?? '')} 已分配给{' '}
-                  {conflicts.map((item) => item.title ?? item.command).join('、')}
-                  ，确认后将覆盖
+                  {t('settings.keybindings.conflict', {
+                    keys: formatKeybinding(previewKeys ?? ''),
+                    commands: conflicts.map((item) => item.title ?? item.command).join(t('settings.keybindings.conflictSeparator'))
+                  })}
                 </div>
               ) : null}
             </div>
           )
         })}
+        </div>
       </div>
     </div>
   )

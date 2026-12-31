@@ -8,7 +8,7 @@ export class DisplayHistoryReadScheduler {
   private background: { read: DisplayHistoryRead; resolve: (value: boolean) => void } | null = null
   private recovery: { read: DisplayHistoryRead; resolve: (value: boolean) => void } | null = null
   private foregroundPending = 0
-  private backgroundActive = false
+  private active: { resolve: (value: boolean) => void } | null = null
   private foregroundToken = 0
   private epoch = 0
 
@@ -35,12 +35,14 @@ export class DisplayHistoryReadScheduler {
     this.background?.resolve(false)
     this.background = null
     // An active viewport read must not publish after a newer explicit operation.
-    this.foregroundToken++
+    this.invalidateBackground()
     this.foregroundPending++
     const current = (): boolean => epoch === this.epoch
     const result = this.tail.then(() => read(current), () => read(current)).finally(() => {
-      this.foregroundPending--
-      this.pump()
+      if (current()) {
+        this.foregroundPending--
+        this.pump()
+      }
     })
     this.tail = result
     return result
@@ -51,13 +53,22 @@ export class DisplayHistoryReadScheduler {
     this.recovery = null
     this.epoch++
     this.tail = Promise.resolve()
-    this.foregroundToken++
+    this.foregroundPending = 0
+    this.invalidateBackground()
     this.background?.resolve(false)
     this.background = null
   }
 
+  private invalidateBackground(): void {
+    this.foregroundToken++
+    // A superseded IPC read may still be waiting on a slow engine. Its result
+    // is fenced by the token; don't make the new viewport wait for it too.
+    this.active?.resolve(false)
+    this.active = null
+  }
+
   private pump(): void {
-    if (this.backgroundActive || this.foregroundPending) return
+    if (this.active || this.foregroundPending) return
     const pending = this.background ?? this.recovery
     if (!pending) return
     if (this.background) this.background = null
@@ -65,10 +76,11 @@ export class DisplayHistoryReadScheduler {
     // Let a started page populate the cache before handling the latest queued
     // viewport. Explicit navigation or a session reset still fences publication.
     const token = this.foregroundToken
-    this.backgroundActive = true
+    this.active = pending
     const current = (): boolean => token === this.foregroundToken
     void pending.read(current).then(pending.resolve).finally(() => {
-      this.backgroundActive = false
+      if (this.active !== pending) return
+      this.active = null
       this.pump()
     })
   }

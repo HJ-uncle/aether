@@ -107,9 +107,9 @@ CONTEXT_WINDOW_BUDGET=268000</code></pre>
       <td>用户级全局配置、状态与托管工具根目录，重启引擎生效</td>
     </tr>
     <tr>
-      <td><code>DATA_DIR</code><br><code class="code-wrap">AETHER_ASSOCIATED_DB</code></td>
-      <td><code>./data/agent.db</code><br><code class="code-wrap">~/.aether/state/<wbr>associations.db</code></td>
-      <td>主 SQLite 与协调关联 SQLite 文件路径，重启引擎生效</td>
+      <td><code class="code-wrap">AETHER_ASSOCIATED_DB</code><br><code>DATA_DIR</code></td>
+      <td><code class="code-wrap">~/.aether/state/<wbr>associations.db</code><br><code>./data/agent.db</code></td>
+      <td>主 SQLite 优先选用 <code class="code-wrap">AETHER_ASSOCIATED_DB</code>（<code>DATA_DIR</code> 为兼容回退路径），重启引擎生效</td>
     </tr>
     <tr>
       <td><code class="code-wrap">AETHER_HISTORY_DATA_DIR</code><br><code class="code-wrap">AETHER_ROLLBACK_JOURNAL_FILE</code></td>
@@ -162,7 +162,7 @@ CONTEXT_WINDOW_BUDGET=268000</code></pre>
     <tr>
       <td><code>JWT_SECRET</code></td>
       <td class="nowrap">无</td>
-      <td>账号访问令牌签名密钥（访问令牌 15 分钟、会话 30 天、敏感操作重认证窗口 10 分钟）</td>
+      <td>外部 JWT 鉴权通道签名密钥（与个人账号独立生成的会话令牌不同；个人会话令牌 15 分钟、会话 30 天、重认证 10 分钟）</td>
     </tr>
     <tr>
       <td><code>ENCRYPTION_KEY</code></td>
@@ -197,7 +197,7 @@ CONTEXT_WINDOW_BUDGET=268000</code></pre>
     <tr>
       <td><code class="code-wrap">AETHER_DESKTOP_CUA_ENABLED</code></td>
       <td class="nowrap"><code>false</code></td>
-      <td>Windows 专属受控桌面 CUA 开关（也可在 <code>aether.json</code> 的 <code>desktopCua.enabled</code> 配置）；默认关闭，开启后通过 <code>load_tools</code> 按需加载 8 项 <code>desktop_*</code> 工具，受安全模式、敏感窗口黑名单与逐次审批约束</td>
+      <td>Windows 专属受控桌面 CUA 开关（支持环境变量或手工写入 <code>aether.json</code> 的 <code>desktopCua.enabled</code>，桌面配置编辑器校验暂未纳入此键）；默认关闭，开启后通过 <code>load_tools</code> 按需加载 8 项 <code>desktop_*</code> 工具，受安全模式、敏感窗口黑名单与逐次审批约束</td>
     </tr>
   </tbody>
 </table>
@@ -280,7 +280,7 @@ CONTEXT_WINDOW_BUDGET=268000</code></pre>
     <tr>
       <td><code class="code-wrap">TOOL_CONCURRENCY_LIMIT</code><br><code class="code-wrap">MAX_FILE_SIZE_BYTES</code></td>
       <td><code>8</code><br><code>67108864</code><br>（64 MiB）</td>
-      <td><code class="code-wrap">TOOL_CONCURRENCY_LIMIT</code> 统一约束为 <code>1..64</code> 整数（支持环境变量与运行期接口热调，超界值会被校验拒绝或收敛至该范围）；后者为单文件读取上限（重启引擎生效）。子代理并发请在「设置 → 工作区 → 模型 → 子代理执行」热调</td>
+      <td><code class="code-wrap">TOOL_CONCURRENCY_LIMIT</code> 约束为 <code>1..64</code> 整数（支持热调）；后者为单文件读取上限（重启生效）。子代理并发请在「设置 → 基础 → 对话与执行 → 高级执行策略」热调</td>
     </tr>
     <tr>
       <td><code class="code-wrap">SQLITE_CACHE_KB</code><br><code class="code-wrap">SQLITE_MMAP_BYTES</code><br><code class="code-wrap">SQLITE_BUSY_TIMEOUT_MS</code></td>
@@ -290,12 +290,12 @@ CONTEXT_WINDOW_BUDGET=268000</code></pre>
     <tr>
       <td><code class="code-wrap">ENABLE_LONG_TERM_MEMORY</code><br><code class="code-wrap">MEMORY_CONSOLIDATION_INTERVAL_HOURS</code><br><code class="code-wrap">MEMORY_DECAY_THRESHOLD</code></td>
       <td><code>true</code><br><code>24</code> 小时 / <code>0.05</code></td>
-      <td>长期记忆服务端总开关（默认开启，设为 <code>false</code> 可在服务端禁用）、巩固间隔与衰减阈值；租户与会话偏好默认关闭，在「设置 → 高级 → 记忆」或单会话「对话偏好」按需开启。向量服务可配 <code class="code-wrap">EMBEDDING_BASE_URL</code> / <code>MODEL</code> / <code>API_KEY</code> / <code>DIMENSIONS</code>（1536）/ <code class="code-wrap">SEND_DIMENSIONS</code></td>
+      <td>记忆体服务端总开关、整理间隔与衰减阈值。设为 <code>false</code> 并重启引擎后禁用记忆体条目读写和整理，不清除已有数据。默认「仅用户指定」模式，见<a href="ext-knowledge-memory.html#memory-switches">记忆体设置</a>。向量服务可配 <code class="code-wrap">EMBEDDING_BASE_URL</code> / <code>MODEL</code> / <code>API_KEY</code> / <code>DIMENSIONS</code>（1536）/ <code class="code-wrap">SEND_DIMENSIONS</code></td>
     </tr>
     <tr>
-      <td><code class="code-wrap">KNOWLEDGE_DATA_DIR</code><br><code class="code-wrap">KNOWLEDGE_OCR_LANGUAGE</code><br><code class="code-wrap">KNOWLEDGE_PDF_OCR_PAGES</code></td>
-      <td>独立库<br><code>eng+chi_sim</code><br><code>3</code> 页</td>
-      <td>知识库 SQLite <strong>文件路径</strong>（非目录）与图片/PDF OCR 语言和页数上限（另支持 <code class="code-wrap">KNOWLEDGE_DB_USE_SHARED</code>）</td>
+      <td><code class="code-wrap">KNOWLEDGE_DATA_DIR</code></td>
+      <td>独立库</td>
+      <td>知识库 SQLite <strong>文件路径</strong>（非目录）；另支持 <code class="code-wrap">KNOWLEDGE_DB_USE_SHARED</code>（当前版本不支持知识库自动 OCR）</td>
     </tr>
     <tr>
       <td><code class="code-wrap">AETHER_CRON_ENABLED</code><br><code>SKILLS_ROOT</code><br><code>MCP_CONFIG_PATH</code><br><code>BASH_PATH</code><br><code class="code-wrap">WEB_SEARCH_SERVER</code></td>
@@ -327,11 +327,31 @@ CONTEXT_WINDOW_BUDGET=268000</code></pre>
       <td>未设置</td>
       <td>前者由桌面主进程读取（覆盖一键安装 FFmpeg 的 HTTPS/回环下载源，<strong>重启桌面应用生效</strong>）；后两项由引擎进程读取（指定本地 FFmpeg/FFprobe 路径，<strong>重启引擎生效</strong>）</td>
     </tr>
+    <tr>
+      <td><code class="code-wrap">AETHER_DEV_PREFERRED_PORT</code><br><code class="code-wrap">AETHER_IDE_ECHO_ENGINE</code><br><code class="code-wrap">AETHER_IDE_ENGINE_ENTRY</code><br><code class="code-wrap">AETHER_CLI_ENGINE_ENTRY</code></td>
+      <td>未设置 / <code>0</code></td>
+      <td>开发与调试用：覆盖开发版首选端口、将引擎日志回显终端（设为 <code>1</code>）、指定桌面/CLI 启动的引擎入口脚本路径</td>
+    </tr>
+    <tr>
+      <td><code class="code-wrap">AETHER_BUNDLED_RUNTIMES_DIR</code><br><code class="code-wrap">AETHER_BUNDLED_EXTRACT_FALLBACK</code><br><code class="code-wrap">AETHER_NODE_BINARY</code></td>
+      <td>内置默认</td>
+      <td>打包与运行时排查：覆盖内置运行包目录、Windows 强制启用解压回退（设为 <code>1</code>）、自定义 Node 可执行文件路径</td>
+    </tr>
+    <tr>
+      <td><code class="code-wrap">AETHER_COMMAND_SANDBOX_DEFAULT</code><br><code class="code-wrap">AETHER_SANDBOX_STRICT</code><br><code class="code-wrap">AETHER_WIN_APPCONTAINER_DEFAULT_TIMEOUT_MS</code></td>
+      <td>默认 / <code>0</code><br>10 分钟</td>
+      <td>命令沙箱排查：设为 <code>legacy</code> 启用旧 6 命令白名单、设为 <code>1</code> 开启严格沙箱、覆盖 Windows AppContainer 前台命令默认超时（毫秒，非正数关闭）</td>
+    </tr>
+    <tr>
+      <td><code class="code-wrap">AETHER_PRECOMPACT_ENABLED</code><br><code class="code-wrap">AETHER_PRECOMPACT_RATIO</code><br><code class="code-wrap">AETHER_CRON_MAX_CONCURRENCY</code><br><code class="code-wrap">AETHER_PLUGIN_MARKET_ENABLED</code><br><code class="code-wrap">AETHER_RPC_DISABLE</code></td>
+      <td>默认开启</td>
+      <td>进阶开关：控制预压缩与触发比例、定时任务并发数、插件市场开关（设为 <code>0</code> 关闭）与禁用内部 RPC 管道（设为 <code>1</code> 关闭）</td>
+    </tr>
   </tbody>
 </table>
 
 <h2 id="cli-arguments">主命令行（aether）启动参数全表</h2>
-<p>独立命令行支持 <code>aether [chat]</code>、<code>aether models</code>、<code>aether models export</code>（别名 <code>models migrate</code>）与 <code>aether help</code>（或 <code>-h</code> / <code>--help</code>）四种入口，并支持用 <code>--</code> 终止选项解析（交互命令见 <a href="ext-tools-cli.html#cli-slash-commands">CLI 交互命令</a>；运维工具见 <a href="config-engine-ops.html#admin-cli-summary">admin-cli 运维命令</a>）：</p>
+<p>命令行支持 <code>aether [chat]</code>、<code>models</code>、<code>models export</code>（别名 <code>models migrate</code>）、<code>session</code>、<code>peer</code> 与 <code>help</code>（<code>-h</code> / <code>--help</code>），用 <code>--</code> 终止选项解析（详见 <a href="ext-tools-cli.html#cli-slash-commands">CLI 命令</a>与 <a href="config-engine-ops.html#admin-cli-summary">admin-cli</a>）：</p>
 
 <table>
   <thead>
@@ -445,7 +465,7 @@ aether peer wake Edge-Node --mac AA:BB:CC:DD:EE:FF
 aether peer relay wss://relay.example.com/mesh-relay</code></pre>
 
 <h3 id="cli-session-portability">会话导出与导入子命令（<code>aether session</code>）</h3>
-<p><code>aether session</code> 用于将完整会话上下文（含子代理、交付物、媒体资产、会话记忆及可选工作区文件）打包为跨平台 <code>.aether-session</code> 文件，并在本机或任意电脑/服务器间导入与撤回：</p>
+<p><code>aether session</code> 可将会话上下文、子代理、交付物、媒体资产及可选工作区文件打包为跨平台 <code>.aether-session</code> 文件，支持跨设备导入与撤回。仅在记忆体库可用时迁移<a href="workflow.html#session-portability">本会话记忆体</a>，不包含全局记忆体。</p>
 <ul>
   <li><code>aether session export &lt;sessionId&gt; -o &lt;文件&gt;</code>：导出会话包；可选 <code>--with-workspace</code> 打包项目工作区（自动排除 <code>.git</code>、<code>node_modules</code> 与敏感密钥文件），可选 <code>--passphrase &lt;口令&gt;</code> 启用 AES-256-GCM 加密。</li>
   <li><code>aether session inspect &lt;文件&gt;</code>：仅读取包内清单快速预检会话摘要、同 ID 冲突状态与工作区路由策略（本机原目录零拷贝直引 / Git 仓库智能重连 / 跨机落盘释放）。</li>

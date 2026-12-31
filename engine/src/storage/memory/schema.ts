@@ -1,8 +1,16 @@
+// Use the same constraints for fresh tables and ALTER TABLE on old installations.
+export const POLICY_COLUMNS = {
+  mode: "mode TEXT DEFAULT NULL CHECK(mode IS NULL OR mode IN ('off','explicit','auto'))",
+  origin: "origin TEXT NOT NULL DEFAULT 'legacy' CHECK(origin IN ('legacy','automatic','explicit'))",
+  revision: "revision INTEGER NOT NULL DEFAULT 1 CHECK(typeof(revision) = 'integer' AND revision >= 1)",
+} as const
+
 export const MEMORY_SCHEMA: string[] = [
   `CREATE TABLE IF NOT EXISTS memory_preferences (
     tenant_id TEXT PRIMARY KEY,
     global_enabled INTEGER NOT NULL DEFAULT 0 CHECK(global_enabled IN (0,1)),
     session_default_enabled INTEGER NOT NULL DEFAULT 0 CHECK(session_default_enabled IN (0,1)),
+    ${POLICY_COLUMNS.mode},
     updated_at INTEGER NOT NULL DEFAULT (unixepoch())
   )`,
   `CREATE TABLE IF NOT EXISTS memory_session_preferences (
@@ -28,12 +36,29 @@ export const MEMORY_SCHEMA: string[] = [
     updated_at INTEGER NOT NULL DEFAULT (unixepoch())
   )`,
 
+  // A receipt must survive deletion of its node, but must not retain the deleted text.
+  `CREATE TABLE IF NOT EXISTS memory_operations (
+    tenant_id TEXT NOT NULL,
+    operation_id TEXT NOT NULL,
+    action TEXT NOT NULL CHECK(action IN ('remember','update','forget')),
+    node_id TEXT NOT NULL,
+    scope TEXT NOT NULL CHECK(scope IN ('global','session')),
+    session_id TEXT NOT NULL DEFAULT '',
+    origin TEXT NOT NULL CHECK(origin IN ('legacy','automatic','explicit')),
+    revision INTEGER NOT NULL CHECK(typeof(revision) = 'integer' AND revision >= 1),
+    created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+    PRIMARY KEY (tenant_id, operation_id),
+    CHECK((scope = 'global' AND session_id = '') OR (scope = 'session' AND length(trim(session_id)) > 0))
+  ) WITHOUT ROWID`,
+
   // ─── 记忆节点 ────────────────────────────────────────────────────────────
   `CREATE TABLE IF NOT EXISTS memory_nodes (
     id                TEXT PRIMARY KEY,
     tenant_id         TEXT NOT NULL DEFAULT 'default',
     scope             TEXT NOT NULL DEFAULT 'global' CHECK(scope IN ('global','session')),
     session_id        TEXT NOT NULL,
+    ${POLICY_COLUMNS.origin},
+    ${POLICY_COLUMNS.revision},
     type              TEXT NOT NULL CHECK(type IN (
                         'preference','decision','fact','lesson','narrative','milestone'
                       )),
@@ -64,6 +89,11 @@ export const MEMORY_SCHEMA: string[] = [
 
   `CREATE INDEX IF NOT EXISTS idx_memory_nodes_scope
     ON memory_nodes(tenant_id, scope, session_id)`,
+
+  // Sparse and ordered for both global and per-session pages. A global row may carry
+  // its original session_id, so that column cannot precede the sort keys here.
+  `CREATE INDEX IF NOT EXISTS idx_memory_nodes_explicit_scope
+    ON memory_nodes(tenant_id, scope, timestamp DESC, id) WHERE origin='explicit'`,
 
   `CREATE INDEX IF NOT EXISTS idx_memory_nodes_embedding
     ON memory_nodes(libsql_vector_idx(embedding))`,

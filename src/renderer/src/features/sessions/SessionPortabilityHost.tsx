@@ -10,6 +10,7 @@ import {
   subscribeSessionPortabilityRequests,
   type SessionPortabilityDialogRequest
 } from './session-portability'
+import { useT } from '@renderer/core/i18n'
 import './session-portability.css'
 
 const BUNDLE_EXT = '.aether-session'
@@ -47,6 +48,7 @@ export function SessionPortabilityHost({
 }: {
   onOpenSession: (sessionId: string) => void
 }): JSX.Element | null {
+  const t = useT()
   const [active, setActive] = useState<SessionPortabilityDialogRequest | null>(null)
   const [dragActive, setDragActive] = useState(false)
   const dropMotion = useMotionPresence(dragActive)
@@ -54,11 +56,11 @@ export function SessionPortabilityHost({
 
   useEffect(() => subscribeSessionPortabilityRequests(req => {
     if (!isEngineReady()) {
-      toast.warning('请先等待引擎就绪后再导出或导入会话')
+      toast.warning(t('sessions.portability.waitEngine'))
       return
     }
     setActive(req)
-  }), [])
+  }), [t])
 
   useEffect(() => {
     const onDragEnter = (event: DragEvent): void => {
@@ -85,7 +87,7 @@ export function SessionPortabilityHost({
       event.preventDefault()
       event.stopPropagation()
       if (!isEngineReady()) {
-        toast.warning('请先等待引擎就绪后再导入会话包')
+        toast.warning(t('sessions.portability.waitEngineImport'))
         return
       }
       void window.aether.sessionPortability.authorizeDroppedBundle(file)
@@ -119,8 +121,8 @@ export function SessionPortabilityHost({
         <div className="session-portability-drop" {...dropMotion.motionProps} data-motion-axis="y" aria-hidden="true">
           <div className="session-portability-drop__card">
             <Icon name="download" size={28} />
-            <div className="session-portability-drop__title">松开以导入 Aether 会话包</div>
-            <div className="session-portability-drop__desc">支持完整上下文与工作空间预检，同会话覆盖支持一键撤回</div>
+            <div className="session-portability-drop__title">{t('sessions.portability.dropTitle')}</div>
+            <div className="session-portability-drop__desc">{t('sessions.portability.dropDesc')}</div>
           </div>
         </div>
       ) : null}

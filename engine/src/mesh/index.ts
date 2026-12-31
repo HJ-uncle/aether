@@ -14,6 +14,7 @@ export {
   buildLocalSessionCatalogForPeer,
   collectLocalGitRemotes,
   diffSessionCatalogs,
+  hasLocalSessionInCatalog,
   resolveLocalSessionTenantId,
   resolvePeerImportTenantId,
 } from './catalog.js'

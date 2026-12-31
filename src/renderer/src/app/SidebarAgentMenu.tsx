@@ -4,9 +4,18 @@ import type { AgentCatalogueReference } from '@renderer/core/engine/reference-ca
 import { useAgentCatalogue } from '@renderer/core/engine/use-agent-catalogue'
 import { navigateMenu } from '@renderer/ui/ContextMenu'
 import { Icon } from '@renderer/ui/icons'
+import { useT } from '@renderer/core/i18n'
+
+/** Return the portion after the first whitespace for compact rail display. */
+export function compactAgentLabel(name: string): string {
+  const trimmed = name.trim()
+  const match = /\s+(\S.*)$/.exec(trimmed)
+  return match ? match[1] : trimmed
+}
 
 /** Built-ins remain usable while the optional custom catalogue loads or retries. */
 export function SidebarAgentMenu({ agentId, onSelect }: { agentId: string; onSelect: (id: string) => void }): JSX.Element {
+  const t = useT()
   const catalogue = useAgentCatalogue()
   const custom = catalogue.value
   const menuRef = useRef<HTMLDivElement>(null)
@@ -30,15 +39,15 @@ export function SidebarAgentMenu({ agentId, onSelect }: { agentId: string; onSel
     )
   }
   return (
-    <div ref={menuRef} className="work-sidebar__agent-menu" role="menu" aria-label="选择 Agent"
+    <div ref={menuRef} className="work-sidebar__agent-menu" role="menu" aria-label={t('app.agent.select')}
       onKeyDown={event => navigateMenu(event, event.currentTarget)}>
       {BUILTIN_MAIN_AGENTS.map(option)}
       {custom?.length || catalogue.error || catalogue.loading ? <div className="work-sidebar__agent-divider" role="separator" /> : null}
       {custom?.map(option)}
-      {catalogue.loading ? <span className="work-sidebar__agent-status" role="status">正在读取自定义 Agent…</span> : null}
+      {catalogue.loading ? <span className="work-sidebar__agent-status" role="status">{t('app.agent.loadingCustom')}</span> : null}
       {catalogue.error ? <button type="button" role="menuitem" tabIndex={-1} className="work-sidebar__agent-option"
         onClick={() => { menuRef.current?.querySelector('button')?.focus(); catalogue.retry() }}>
-        读取失败，重试加载 Agent
+        {t('app.agent.loadFailedRetry')}
       </button> : null}
     </div>
   )

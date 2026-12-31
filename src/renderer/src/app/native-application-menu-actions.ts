@@ -20,7 +20,9 @@ function leafAt(menus: Menu[], path: number[]): MenuItem | null {
 export function resolveNativeMenuAction(menus: Menu[], snapshot: NativeMenuSnapshot, request: NativeMenuInvoke): RoutedNativeMenuAction | null {
   if (!isNativeMenuActionAllowed(snapshot, request)) return null
   if (request.itemId === nativeMenuActionId([-1, 0])) {
-    const command = menus.find(menu => menu.label === '帮助')?.items.find(item => item.command === 'aether.help.about')?.command
+    const helpMenu = menus.find(menu => menu.id === 'help' || (!menu.id && menu.label === '帮助'))
+    const command = helpMenu?.items.find(item => item.command === 'aether.help.about')?.command
+      ?? menus.flatMap(menu => menu.items).find(item => item.command === 'aether.help.about')?.command
     return command ? { command } : null
   }
   if (request.itemId === nativeMenuActionId([-1, 1])) return { command: 'aether.view.appSettings' }

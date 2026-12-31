@@ -1,3 +1,4 @@
+import { t } from '@renderer/core/i18n'
 import type { PluginTool } from '@renderer/core/engine/plugins'
 
 export interface PluginFormField {
@@ -38,37 +39,37 @@ export function parsePluginForm(fields: PluginFormField[], values: PluginFormVal
   for (const field of fields) {
     const value = values[field.key]
     if (value === '' && field.required && field.kind === 'string' && !field.schema.minLength) { args[field.key] = ''; continue }
-    if (value === '' || value === undefined) { if (field.required) errors[field.key] = `请填写${field.label}`; continue }
+    if (value === '' || value === undefined) { if (field.required) errors[field.key] = t('plugins.form.error.required', { label: field.label }); continue }
     try {
       let parsed: unknown = value
       if (field.kind === 'number' || field.kind === 'integer') {
         const text = String(value).trim()
-        if (!text || !Number.isFinite(Number(text))) throw new Error('请输入有效数字')
+        if (!text || !Number.isFinite(Number(text))) throw new Error(t('plugins.form.error.invalidNumber'))
         parsed = Number(text)
-        if (field.kind === 'integer' && !Number.isInteger(parsed)) throw new Error('请输入整数')
-        if (typeof field.schema.minimum === 'number' && Number(parsed) < field.schema.minimum) throw new Error(`不能小于 ${field.schema.minimum}`)
-        if (typeof field.schema.maximum === 'number' && Number(parsed) > field.schema.maximum) throw new Error(`不能大于 ${field.schema.maximum}`)
-        if (typeof field.schema.exclusiveMinimum === 'number' && Number(parsed) <= field.schema.exclusiveMinimum) throw new Error(`必须大于 ${field.schema.exclusiveMinimum}`)
-        if (typeof field.schema.exclusiveMaximum === 'number' && Number(parsed) >= field.schema.exclusiveMaximum) throw new Error(`必须小于 ${field.schema.exclusiveMaximum}`)
+        if (field.kind === 'integer' && !Number.isInteger(parsed)) throw new Error(t('plugins.form.error.invalidInteger'))
+        if (typeof field.schema.minimum === 'number' && Number(parsed) < field.schema.minimum) throw new Error(t('plugins.form.error.min', { value: field.schema.minimum }))
+        if (typeof field.schema.maximum === 'number' && Number(parsed) > field.schema.maximum) throw new Error(t('plugins.form.error.max', { value: field.schema.maximum }))
+        if (typeof field.schema.exclusiveMinimum === 'number' && Number(parsed) <= field.schema.exclusiveMinimum) throw new Error(t('plugins.form.error.exclusiveMin', { value: field.schema.exclusiveMinimum }))
+        if (typeof field.schema.exclusiveMaximum === 'number' && Number(parsed) >= field.schema.exclusiveMaximum) throw new Error(t('plugins.form.error.exclusiveMax', { value: field.schema.exclusiveMaximum }))
       } else if (field.kind === 'enum' || field.kind === 'json' || field.kind === 'boolean' && typeof value === 'string') parsed = JSON.parse(String(value))
-      if (field.kind === 'enum' && !field.choices?.some(choice => Object.is(choice, parsed))) throw new Error('请选择可用选项')
-      if (field.kind === 'boolean' && typeof parsed !== 'boolean') throw new Error('请选择开关状态')
+      if (field.kind === 'enum' && !field.choices?.some(choice => Object.is(choice, parsed))) throw new Error(t('plugins.form.error.invalidEnum'))
+      if (field.kind === 'boolean' && typeof parsed !== 'boolean') throw new Error(t('plugins.form.error.invalidBoolean'))
       if (typeof parsed === 'string') {
         const length = Array.from(parsed).length
-        if (typeof field.schema.minLength === 'number' && length < field.schema.minLength) throw new Error(`至少输入 ${field.schema.minLength} 个字符`)
-        if (typeof field.schema.maxLength === 'number' && length > field.schema.maxLength) throw new Error(`最多输入 ${field.schema.maxLength} 个字符`)
+        if (typeof field.schema.minLength === 'number' && length < field.schema.minLength) throw new Error(t('plugins.form.error.minLength', { value: field.schema.minLength }))
+        if (typeof field.schema.maxLength === 'number' && length > field.schema.maxLength) throw new Error(t('plugins.form.error.maxLength', { value: field.schema.maxLength }))
       }
-      if (field.kind === 'json' && field.schema.type === 'object' && !pluginObject(parsed)) throw new Error('请输入 JSON 对象')
-      if (field.kind === 'json' && field.schema.type === 'array' && !Array.isArray(parsed)) throw new Error('请输入 JSON 数组')
+      if (field.kind === 'json' && field.schema.type === 'object' && !pluginObject(parsed)) throw new Error(t('plugins.form.error.jsonObject'))
+      if (field.kind === 'json' && field.schema.type === 'array' && !Array.isArray(parsed)) throw new Error(t('plugins.form.error.jsonArray'))
       args[field.key] = parsed
-    } catch (error) { errors[field.key] = error instanceof SyntaxError ? 'JSON 格式无效，请检查括号和引号' : error instanceof Error ? error.message : String(error) }
+    } catch (error) { errors[field.key] = error instanceof SyntaxError ? t('plugins.form.error.invalidJson') : error instanceof Error ? error.message : String(error) }
   }
   return { args, errors }
 }
 
 export function pluginValueText(value: unknown): string {
   if (value === null) return '—'
-  if (typeof value === 'boolean') return value ? '是' : '否'
+  if (typeof value === 'boolean') return value ? t('plugins.common.yes') : t('plugins.common.no')
   if (typeof value === 'string') return value
   return JSON.stringify(value) ?? '—'
 }

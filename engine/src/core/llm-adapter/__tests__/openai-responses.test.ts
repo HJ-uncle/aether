@@ -692,6 +692,31 @@ describe('OpenAI Responses wire fidelity', () => {
     expect(bodies[2].include).toEqual(['reasoning.encrypted_content'])
   })
 
+  it.each([
+    'gpt-6.3-astra does not support reasoning effort "none"; use low, medium, high, xhigh or max',
+    'gpt-6.3-astra doesn\'t support reasoning effort "none"; use low, medium, high, xhigh or max',
+  ])('falls back from reasoning.effort=none on %s without explicit param', async (errorMessage) => {
+    const bodies: Array<Record<string, unknown>> = []
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      bodies.push(body)
+      if (bodies.length === 1) {
+        return new Response(JSON.stringify({
+          error: { message: errorMessage },
+        }), { status: 400, headers: { 'content-type': 'application/json' } })
+      }
+      return wire([completed()])
+    }))
+
+    const adapter = new OpenAIResponsesAdapter('gpt-6.3-astra', 'fixture-key', 'https://fixture.invalid/off-wording/v1')
+    for await (const _chunk of adapter.stream([{ role: 'user', content: 'Say "hello"' }], { model: 'gpt-6.3-astra', thinkingEnabled: false })) {
+      // consume
+    }
+    expect(bodies).toHaveLength(2)
+    expect(bodies[0].reasoning).toEqual({ effort: 'none' })
+    expect(bodies[1].reasoning).toBeUndefined()
+  })
+
   it('enables built-in thinking capability for gpt-5, gpt-6 and codex models', () => {
     for (const model of ['gpt-5', 'gpt-5-codex', 'gpt-5.5', 'gpt-6.2-sol', 'codex-mini-latest', 'openai/gpt-5.2-codex']) {
       expect(resolveCapabilities({ model, apiFormat: 'openai-responses' }).thinking).toBe(true)

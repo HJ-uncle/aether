@@ -7,6 +7,7 @@ import { engineTargetError } from '../engine/protocol'
 import { engineHost } from '../engine/host'
 import { assertTrustedCredentialTransport } from '../account/transport-trust'
 import { getSettings } from '../settings-store'
+import { getResolvedMainLocale, tMain } from '../i18n'
 
 interface Target { snapshot: EngineSnapshot; headers: Record<string, string>; signal: AbortSignal }
 function assertTargetTrust(target: Target): void {
@@ -50,20 +51,20 @@ export class RemoteTerminalService {
 
   private async createSession(input: TerminalCreateInput, callbacks: Callbacks): Promise<{ id: string }> {
     const target = this.getTarget()
-    if (target.snapshot.mode !== 'remote' || target.snapshot.phase !== 'ready') throw new Error('请先连接远端引擎')
+    if (target.snapshot.mode !== 'remote' || target.snapshot.phase !== 'ready') throw new Error(tMain('remoteTerminal.connectFirst'))
     const sessionId = input.sessionId?.trim() || this.getSessionId()
-    if (!sessionId) throw new Error('远程终端缺少会话 ID，请先创建或打开一个会话')
-    if (![input.cols, input.rows].every(value => Number.isInteger(value) && value > 0)) throw new Error('终端尺寸无效')
+    if (!sessionId) throw new Error(tMain('remoteTerminal.missingSessionId'))
+    if (![input.cols, input.rows].every(value => Number.isInteger(value) && value > 0)) throw new Error(tMain('remoteTerminal.invalidSize'))
     assertTargetTrust(target)
     const response = await fetch(`${target.snapshot.baseUrl.replace(/\/+$/, '')}/api/v1/terminal/create`, {
       method: 'POST', headers: { 'Content-Type': 'application/json', ...target.headers },
-      body: JSON.stringify({ sessionId, cols: input.cols, rows: input.rows }),
+      body: JSON.stringify({ sessionId, cols: input.cols, rows: input.rows, locale: getResolvedMainLocale() }),
       signal: AbortSignal.any([target.signal, AbortSignal.timeout(120_000)]), redirect: 'error'
     })
     const envelope = await response.json().catch(() => ({})) as { code?: number; message?: string; data?: { terminalId?: string } }
     const remoteId = envelope.data?.terminalId
-    if (!response.ok || (envelope.code !== 200 && envelope.code !== 0) || typeof remoteId !== 'string' || !remoteId) throw new Error(envelope.message || `远程终端创建失败（HTTP ${response.status}）`)
-    if (!this.current(target)) { await this.removeRemote(target, remoteId); throw new Error('引擎连接已变化，终端创建已取消') }
+    if (!response.ok || (envelope.code !== 200 && envelope.code !== 0) || typeof remoteId !== 'string' || !remoteId) throw new Error(envelope.message || tMain('remoteTerminal.createFailed', { status: response.status }))
+    if (!this.current(target)) { await this.removeRemote(target, remoteId); throw new Error(tMain('remoteTerminal.connectionChangedCreateCancelled')) }
     const id = `remote:${randomUUID()}`
     const session: Session = {
       id, remoteId, target, socket: null, ...callbacks, status: 'disconnected', disposed: false,
@@ -76,11 +77,11 @@ export class RemoteTerminalService {
 
   async reconnect(id: string): Promise<void> {
     const session = this.sessions.get(id)
-    if (!session || session.disposed) throw new Error('此终端已关闭，请新建终端')
-    if (session.status === 'exited') throw new Error('终端进程已退出，请重新启动终端')
+    if (!session || session.disposed) throw new Error(tMain('remoteTerminal.closedCreateNew'))
+    if (session.status === 'exited') throw new Error(tMain('remoteTerminal.exitedRestart'))
     const target = this.getTarget()
-    if (target.snapshot.mode !== 'remote' || target.snapshot.phase !== 'ready' || target.signal.aborted) throw new Error('请先恢复远端引擎连接，再重试终端连接')
-    if (engineTargetError(target.snapshot, session.target.snapshot)) throw new Error('终端所属的引擎实例或账号已变化，请新建终端')
+    if (target.snapshot.mode !== 'remote' || target.snapshot.phase !== 'ready' || target.signal.aborted) throw new Error(tMain('remoteTerminal.restoreEngineFirst'))
+    if (engineTargetError(target.snapshot, session.target.snapshot)) throw new Error(tMain('remoteTerminal.identityChanged'))
     if (session.status === 'connected' && this.current(session.target)) return
     if (session.connecting) return session.connecting
     const connecting = this.attach(session, target)
@@ -106,25 +107,25 @@ export class RemoteTerminalService {
       failConnection(reason)
       this.end(session, status, code, reason)
     }
-    session.abort = () => stop('disconnected', '远程引擎连接已断开，可在引擎就绪后恢复连接')
+    session.abort = () => stop('disconnected', tMain('remoteTerminal.engineDisconnected'))
     socket.on('message', raw => {
       if (!active()) return
-      if (!this.current(target)) { stop('disconnected', '引擎连接已变化，请确认当前引擎后重试'); return }
+      if (!this.current(target)) { stop('disconnected', tMain('remoteTerminal.connectionChangedRetry')); return }
       try {
         const message = JSON.parse(raw.toString()) as { type?: string; data?: string; code?: number; message?: string }
         if (message.type === 'output' && typeof message.data === 'string') session.onData(session.id, message.data)
-        else if (message.type === 'exit') stop('exited', '远程终端进程已退出', Number.isFinite(message.code) ? message.code! : 0)
+        else if (message.type === 'exit') stop('exited', tMain('remoteTerminal.processExited'), Number.isFinite(message.code) ? message.code! : 0)
         else if (message.type === 'error') {
-          const reason = message.message || '远程终端返回错误'
+          const reason = message.message || tMain('remoteTerminal.returnedError')
           stop(/terminal\b.*not found/i.test(reason) ? 'exited' : 'disconnected', reason)
         }
-      } catch { stop('disconnected', '远程终端返回了无效数据') }
+      } catch { stop('disconnected', tMain('remoteTerminal.invalidData')) }
     })
-    socket.on('close', () => stop('disconnected', '远程终端连接已断开，可尝试恢复连接'))
-    socket.on('error', () => stop('disconnected', '远程终端连接失败，请检查服务状态后重试'))
+    socket.on('close', () => stop('disconnected', tMain('remoteTerminal.disconnected')))
+    socket.on('error', () => stop('disconnected', tMain('remoteTerminal.connectFailed')))
     target.signal.addEventListener('abort', session.abort, { once: true })
     await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => stop('disconnected', '远程终端连接超时，请重试'), 15_000)
+      const timer = setTimeout(() => stop('disconnected', tMain('remoteTerminal.connectTimeout')), 15_000)
       let settled = false
       const finish = (reason?: string): void => {
         if (settled) return
@@ -134,17 +135,17 @@ export class RemoteTerminalService {
         if (reason) reject(new Error(reason)); else resolve()
       }
       failConnection = reason => finish(reason)
-      session.cancelConnection = () => finish('终端已关闭，连接已取消')
+      session.cancelConnection = () => finish(tMain('remoteTerminal.closedConnectCancelled'))
       // The engine may accept the upgrade and immediately reject a missing PTY.
       // A native pong follows those frames and requires no application protocol change.
       const probe = randomUUID()
       socket.once('open', () => {
-        if (!active() || !this.current(target)) { stop('disconnected', '引擎连接已变化，终端连接已取消'); return }
+        if (!active() || !this.current(target)) { stop('disconnected', tMain('remoteTerminal.connectionChangedCancelled')); return }
         socket.ping(probe)
       })
       socket.on('pong', data => {
         if (data.toString() !== probe || !active() || settled) return
-        if (!this.current(target)) { stop('disconnected', '引擎连接已变化，终端连接已取消'); return }
+        if (!this.current(target)) { stop('disconnected', tMain('remoteTerminal.connectionChangedCancelled')); return }
         session.status = 'connected'
         finish()
       })
@@ -166,7 +167,7 @@ export class RemoteTerminalService {
   private send(id: string, message: Record<string, unknown>): void {
     const session = this.sessions.get(id)
     if (!session || session.status !== 'connected' || session.disposed) return
-    if (!this.current(session.target) || session.socket?.readyState !== WebSocket.OPEN) { this.end(session, 'disconnected', 1, '远程终端连接已断开，可尝试恢复连接'); return }
+    if (!this.current(session.target) || session.socket?.readyState !== WebSocket.OPEN) { this.end(session, 'disconnected', 1, tMain('remoteTerminal.disconnected')); return }
     session.socket.send(JSON.stringify(message))
   }
   write(id: string, data: string): void { this.send(id, { type: 'input', data }) }
@@ -200,7 +201,7 @@ export class RemoteTerminalService {
         failures.push(message)
         // Keep the old endpoint/credential for a retry; never delete an old
         // tenant's PTY using credentials from the newly selected account.
-        session?.onExit({ id, exitCode: 1, status: 'disconnected', reason: '远程终端清理未完成：' + message,
+        session?.onExit({ id, exitCode: 1, status: 'disconnected', reason: tMain('remoteTerminal.cleanupIncomplete', { message }),
           cleanupError: { code: 'PTY_CLEANUP_FAILED', message, errors: [{ phase: 'remote-delete', code: 'REMOTE_CLEANUP_FAILED', name: 'Error', message }] } })
       }
     }))
@@ -212,7 +213,7 @@ export class RemoteTerminalService {
     const response = await fetch(`${target.snapshot.baseUrl.replace(/\/+$/, '')}/api/v1/terminal/${encodeURIComponent(remoteId)}`, { method: 'DELETE', headers: target.headers, signal: AbortSignal.timeout(15_000), redirect: 'error' })
     const envelope = await response.json().catch(() => ({})) as { code?: number; message?: string; data?: { success?: boolean } }
     if (!response.ok || (envelope.code !== 200 && envelope.code !== 0) || envelope.data?.success !== true) {
-      throw new Error(envelope.message || `远程终端清理失败（HTTP ${response.status}）`)
+      throw new Error(envelope.message || tMain('remoteTerminal.cleanupFailed', { status: response.status }))
     }
   }
 }

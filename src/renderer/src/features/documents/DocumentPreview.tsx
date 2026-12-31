@@ -1,4 +1,5 @@
 import { Component, lazy, Suspense, useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
+import { useT } from '@renderer/core/i18n'
 import { useDocumentContextMenu } from '@renderer/core/editor/useDocumentContextMenu'
 import { Icon } from '@renderer/ui/icons'
 import { documentBytes, documentKindFor, previewErrorMessage } from './document-kind'
@@ -25,6 +26,7 @@ export interface DocumentPreviewProps {
 }
 
 export function DocumentPreview({ active = true, ...props }: DocumentPreviewProps): JSX.Element | null {
+  const t = useT()
   const host = useRef<HTMLDivElement>(null)
   const [annotationDraft, setAnnotationDraft] = useState<{ excerpt: string; comment: string } | null>(null)
   const [sentNotice, setSentNotice] = useState('')
@@ -56,7 +58,7 @@ export function DocumentPreview({ active = true, ...props }: DocumentPreviewProp
     })
     if (sent) {
       setAnnotationDraft(null)
-      setSentNotice('批注已发送到当前对话输入框')
+      setSentNotice(t('documents.preview.annotateSent'))
     }
   }
   const { menu } = useDocumentContextMenu(host, {
@@ -72,12 +74,12 @@ export function DocumentPreview({ active = true, ...props }: DocumentPreviewProp
           <button
             type="button"
             className="document-preview__annotate-trigger"
-            title="针对当前文档或选中内容写一条批注发给 AI"
+            title={t('documents.preview.annotateTitle')}
             aria-pressed={Boolean(annotationDraft)}
             onClick={() => (annotationDraft ? setAnnotationDraft(null) : openAnnotation())}
           >
             <Icon name="chat" size={13} />
-            <span>批注</span>
+            <span>{t('documents.preview.annotate')}</span>
           </button>
         </PreviewActions>
         {sentNotice ? (
@@ -86,10 +88,10 @@ export function DocumentPreview({ active = true, ...props }: DocumentPreviewProp
           </p>
         ) : null}
         {annotationDraft ? (
-          <div className="document-preview__annotation-bar" aria-label="添加文档批注并发给 AI">
+          <div className="document-preview__annotation-bar" aria-label={t('documents.preview.annotateBarAria')}>
             <div className="document-preview__annotation-head">
-              <span>批注：{props.name}{annotationDraft.excerpt ? '（已附选中内容）' : ''}</span>
-              <button type="button" onClick={() => setAnnotationDraft(null)}>取消</button>
+              <span>{t('documents.preview.annotateLabel')}{props.name}{annotationDraft.excerpt ? t('documents.preview.annotateWithSelection') : ''}</span>
+              <button type="button" onClick={() => setAnnotationDraft(null)}>{t('documents.preview.cancel')}</button>
             </div>
             {annotationDraft.excerpt ? (
               <blockquote className="document-preview__annotation-excerpt" title={annotationDraft.excerpt}>
@@ -100,7 +102,7 @@ export function DocumentPreview({ active = true, ...props }: DocumentPreviewProp
               <textarea
                 rows={2}
                 autoFocus
-                placeholder="写下针对这份文档的修改或提问意见（Ctrl+Enter 立即发给 AI）…"
+                placeholder={t('documents.preview.annotatePlaceholder')}
                 value={annotationDraft.comment}
                 onChange={(event) => setAnnotationDraft((prev) => (prev ? { ...prev, comment: event.target.value } : null))}
                 onKeyDown={(event) => {
@@ -117,7 +119,7 @@ export function DocumentPreview({ active = true, ...props }: DocumentPreviewProp
                 disabled={!annotationDraft.comment.trim()}
                 onClick={submitAnnotation}
               >
-                发给 AI
+                {t('documents.preview.annotateSend')}
               </button>
             </div>
           </div>
@@ -129,23 +131,24 @@ export function DocumentPreview({ active = true, ...props }: DocumentPreviewProp
   )
 }
 
-class PreviewBoundary extends Component<{ children: ReactNode; onRetry: () => void }, { failed: boolean }> {
+class PreviewBoundary extends Component<{ children: ReactNode; errorMessage: string; onRetry: () => void }, { failed: boolean }> {
   state = { failed: false }
   static getDerivedStateFromError(): { failed: boolean } { return { failed: true } }
-  render(): ReactNode { return this.state.failed ? <PreviewMessage error="预览组件暂时无法加载。" onRetry={this.props.onRetry} /> : this.props.children }
+  render(): ReactNode { return this.state.failed ? <PreviewMessage error={this.props.errorMessage} onRetry={this.props.onRetry} /> : this.props.children }
 }
 
 function DocumentPreviewContent({ name, formatName = name, base64, data, size, identityKey, active }: Omit<DocumentPreviewProps, 'active'> & { active: boolean }): JSX.Element {
+  const t = useT()
   const [attempt, retry] = useState(0)
   const kind = documentKindFor(formatName)
   const input = useMemo(() => {
-    try { return data ? { data } : base64 !== undefined ? { data: documentBytes(base64, size) } : { error: '文件内容不完整，请重新读取后再试。' } }
+    try { return data ? { data } : base64 !== undefined ? { data: documentBytes(base64, size) } : { error: t('documents.error.incomplete') } }
     catch (reason: unknown) { return { error: previewErrorMessage(reason) } }
   }, [base64, data, size])
-  return <section className="document-preview" data-document-preview={kind || 'unsupported'} aria-label={`${name}文档预览`}>
+  return <section className="document-preview" data-document-preview={kind || 'unsupported'} aria-label={t('documents.preview.regionAria', { name })}>
     <div className="document-preview__content" key={attempt}>
-      {input.error || !kind || !input.data ? <PreviewMessage error={input.error || '此格式暂不支持预览。'} /> :
-        <PreviewBoundary onRetry={() => retry(value => value + 1)}><Suspense fallback={<PreviewMessage />}>
+      {input.error || !kind || !input.data ? <PreviewMessage error={input.error || t('documents.error.unsupportedFormat')} /> :
+        <PreviewBoundary errorMessage={t('documents.error.boundaryFailed')} onRetry={() => retry(value => value + 1)}><Suspense fallback={<PreviewMessage />}>
           {kind === 'pdf' ? <PdfPreview data={input.data} name={name} sessionKey={identityKey || name} active={active} onRetry={() => retry(value => value + 1)} /> :
             kind === 'xlsx' ? <SpreadsheetPreview data={input.data} sessionKey={`${identityKey || name}:${attempt}`} active={active} onRetry={() => retry(value => value + 1)} /> : <OfficePreview data={input.data} kind={kind} name={name} sessionKey={identityKey || name} active={active} onRetry={() => retry(value => value + 1)} />}
         </Suspense></PreviewBoundary>}

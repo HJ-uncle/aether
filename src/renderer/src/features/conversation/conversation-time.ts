@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react'
+import { isRootAdmission } from '@renderer/core/engine/root-followup-message'
+import { t } from '@renderer/core/i18n'
 import type { SessionConversationGroup } from './conversation-turns'
 
 function validTimestamp(value: number | undefined | null): value is number {
@@ -6,7 +8,7 @@ function validTimestamp(value: number | undefined | null): value is number {
 }
 
 export function sessionConversationStartedAt(group: Pick<SessionConversationGroup, 'messages'>): number | null {
-  const admission = group.messages.find(message => message.role === 'user' && !message.rootFollowup && !message.collaborationOrigin)
+  const admission = group.messages.find(isRootAdmission)
   if (validTimestamp(admission?.createdAt)) return admission.createdAt
   // Partial archives may omit the admission. A supplement or final reply must
   // never move the timestamp of an otherwise known root.
@@ -25,11 +27,17 @@ export function formatSessionConversationTime(timestamp: number | null, today: D
   const date = new Date(timestamp)
   const pad = (value: number): string => String(value).padStart(2, '0')
   const time = `${pad(date.getHours())}:${pad(date.getMinutes())}`
-  const fullDate = `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日`
+  const fullDate = t('conversation.core.time.fullDate', {
+    year: date.getFullYear(),
+    month: date.getMonth() + 1,
+    day: date.getDate()
+  })
   const yesterday = new Date(today)
   yesterday.setDate(yesterday.getDate() - 1)
-  const day = sameDay(date, today) ? '' : sameDay(date, yesterday) ? '昨天'
-    : date.getFullYear() === today.getFullYear() ? `${date.getMonth() + 1}月${date.getDate()}日` : fullDate
+  const day = sameDay(date, today) ? '' : sameDay(date, yesterday) ? t('conversation.core.time.yesterday')
+    : date.getFullYear() === today.getFullYear()
+      ? t('conversation.core.time.monthDay', { month: date.getMonth() + 1, day: date.getDate() })
+      : fullDate
   return { dateTime: date.toISOString(), label: day ? `${day} ${time}` : time, title: `${fullDate} ${time}:${pad(date.getSeconds())}` }
 }
 

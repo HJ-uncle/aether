@@ -1,5 +1,4 @@
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { deleteFileTool } from '../basic.js'
@@ -44,11 +43,13 @@ vi.mock('../trash.js', async (importOriginal) => {
   }
 })
 
+const fixtureRoot = path.resolve('.e2e-tmp', 'delete-file-batch')
 let root: string
 let ctx: AgentContext
 
 beforeEach(() => {
-  root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'aether-delete-batch-')))
+  fs.mkdirSync(fixtureRoot, { recursive: true })
+  root = fs.realpathSync.native(fs.mkdtempSync(path.join(fixtureRoot, 'aether-delete-batch-')))
   ctx = {
     tenantId: 'test',
     sessionId: 'session-1',
@@ -88,7 +89,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks()
   const resolved = path.resolve(root)
-  const tmpDir = fs.realpathSync.native(os.tmpdir())
+  const tmpDir = fs.realpathSync.native(fixtureRoot)
   if (path.dirname(resolved) !== tmpDir || !path.basename(resolved).startsWith('aether-delete-batch-')) {
     throw new Error('Unsafe fixture cleanup')
   }
@@ -129,20 +130,64 @@ describe('delete_file single & batch support', () => {
     })
   })
 
+  it('throttles a burst of delete receipts without losing the absolute count', async () => {
+    const paths = Array.from({ length: 20 }, (_, i) => `file-${i}.txt`)
+    for (const file of paths) fs.writeFileSync(path.join(root, file), 'data')
+    // Advance the clock once, when the eleventh change is recorded.
+    vi.spyOn(performance, 'now').mockImplementation(() => records.length < 11 ? 100 : 1100)
+    const progress = vi.fn()
+    const result = await deleteFileTool.execute({ paths }, { ...ctx, currentToolCallId: 'delete', emitFileBatchProgress: progress })
+    expect(result.success, result.output).toBe(true)
+    expect(records).toHaveLength(20)
+    expect(progress.mock.calls).toEqual([0, 1, 11].map(processed => [{ toolCallId: 'delete', processed, total: 20 }]))
+  })
+
   it('rejects invalid or conflicting arguments before mutating anything', async () => {
+    ctx.currentToolCallId = 'delete'; ctx.emitFileBatchProgress = vi.fn()
     const file = path.join(root, 'keep.txt')
     fs.writeFileSync(file, 'keep', 'utf8')
 
     expect((await deleteFileTool.execute({}, ctx)).success).toBe(false)
-    expect((await deleteFileTool.execute({ path: 'keep.txt', paths: ['keep.txt'] }, ctx)).success).toBe(false)
+    expect((await deleteFileTool.execute({ path: '', paths: [] }, ctx)).success).toBe(false)
+    expect((await deleteFileTool.execute({ path: null, paths: null }, ctx)).success).toBe(false)
+    expect((await deleteFileTool.execute({ path: 'keep.txt', paths: ['other.txt'] }, ctx)).success).toBe(false)
+    expect((await deleteFileTool.execute({ path: '../outside.txt', paths: ['keep.txt'] }, ctx)).success).toBe(false)
     expect((await deleteFileTool.execute({ paths: [] }, ctx)).success).toBe(false)
     expect((await deleteFileTool.execute({ paths: ['keep.txt', './keep.txt'] }, ctx)).success).toBe(false)
     expect((await deleteFileTool.execute({ paths: ['keep.txt', '../outside.txt'] }, ctx)).success).toBe(false)
     expect((await deleteFileTool.execute({ paths: Array.from({ length: 201 }, (_, i) => `f-${i}.txt`) }, ctx)).success).toBe(false)
 
+    expect(ctx.emitFileBatchProgress).not.toHaveBeenCalled()
     expect(moveManyToSystemTrash).not.toHaveBeenCalled()
     expect(moveToSystemTrash).not.toHaveBeenCalled()
     expect(fs.existsSync(file)).toBe(true)
+  })
+
+  it('tolerates empty placeholder sibling fields and redundant path already included in paths', async () => {
+    const f1 = path.join(root, 'p1.txt')
+    const f2 = path.join(root, 'p2.txt')
+    const f3 = path.join(root, 'p3.txt')
+    const f4 = path.join(root, 'p4.txt')
+    const f5 = path.join(root, 'p5.txt')
+    for (const f of [f1, f2, f3, f4, f5]) fs.writeFileSync(f, 'x', 'utf8')
+
+    const r1 = await deleteFileTool.execute({ path: 'p1.txt', paths: [] }, ctx)
+    expect(r1.success).toBe(true)
+    expect(fs.existsSync(f1)).toBe(false)
+
+    const r2 = await deleteFileTool.execute({ path: 'p2.txt', paths: null }, ctx)
+    expect(r2.success).toBe(true)
+    expect(fs.existsSync(f2)).toBe(false)
+
+    const r3 = await deleteFileTool.execute({ path: '', paths: ['p3.txt'] }, ctx)
+    expect(r3.success).toBe(true)
+    expect(fs.existsSync(f3)).toBe(false)
+
+    const r4 = await deleteFileTool.execute({ path: './p4.txt', paths: ['p4.txt', 'p5.txt'] }, ctx)
+    expect(r4.success).toBe(true)
+    expect(r4.changes).toHaveLength(2)
+    expect(fs.existsSync(f4)).toBe(false)
+    expect(fs.existsSync(f5)).toBe(false)
   })
 
   it('handles partial failures (missing file / non-empty directory) while deleting valid files and empty directories in one batch', async () => {
@@ -152,9 +197,11 @@ describe('delete_file single & batch support', () => {
     fs.mkdirSync(path.join(root, 'nonempty-dir'))
     fs.writeFileSync(path.join(root, 'nonempty-dir', 'keep.txt'), 'keep', 'utf8')
 
+    const progress = vi.fn()
     const result = await deleteFileTool.execute({
       paths: ['ok1.txt', 'missing.txt', 'nonempty-dir', 'empty-dir', 'ok2.txt'],
-    }, ctx)
+    }, { ...ctx, currentToolCallId: 'delete', emitFileBatchProgress: progress })
+    expect(progress.mock.calls).toEqual([0, 1, 2, 3, 4].map(processed => [{ toolCallId: 'delete', processed, total: 5 }]))
     expect(result.success).toBe(false)
     expect(moveManyToSystemTrash).toHaveBeenCalledTimes(1)
     expect(vi.mocked(moveManyToSystemTrash).mock.calls[0][0]).toHaveLength(2)

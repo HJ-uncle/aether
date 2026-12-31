@@ -13,6 +13,7 @@ import { delimiter, dirname, isAbsolute, join, normalize, resolve } from 'node:p
 import { promisify } from 'node:util'
 import { absoluteWindowsPathEntries, isFullyQualifiedWindowsPath } from './git/windows-git'
 import { canOneClickInstallFfmpeg } from './engine/ffmpeg-installer'
+import { tMain } from './i18n'
 import {
   ffmpegExeName,
   hasManagedFfmpegArtifacts,
@@ -166,7 +167,7 @@ async function probeNode(): Promise<LocalToolchainStatus> {
       return { id, name, available: true, source: item.source, version, path: item.path }
     }
   }
-  return { id, name, available: false, source: 'missing', detail: '未在系统 PATH 或内置工具链中检测到 Node.js' }
+  return { id, name, available: false, source: 'missing', detail: tMain('toolchains.nodeMissing') }
 }
 
 async function probePython(): Promise<LocalToolchainStatus> {
@@ -197,7 +198,7 @@ async function probePython(): Promise<LocalToolchainStatus> {
       return { id, name, available: true, source: item.source, version, path: item.path }
     }
   }
-  return { id, name, available: false, source: 'missing', detail: '未在系统 PATH 或内置工具链中检测到 Python' }
+  return { id, name, available: false, source: 'missing', detail: tMain('toolchains.pythonMissing') }
 }
 
 async function probeGit(): Promise<LocalToolchainStatus> {
@@ -217,7 +218,7 @@ async function probeGit(): Promise<LocalToolchainStatus> {
       return { id, name, available: true, source: item.source, version, path: item.path }
     }
   }
-  return { id, name, available: false, source: 'missing', detail: '未在系统 PATH 或内置工具链中检测到 Git' }
+  return { id, name, available: false, source: 'missing', detail: tMain('toolchains.gitMissing') }
 }
 
 async function probeRipgrep(): Promise<LocalToolchainStatus> {
@@ -242,7 +243,7 @@ async function probeRipgrep(): Promise<LocalToolchainStatus> {
       return { id, name, available: true, source: item.source, version, path: item.path }
     }
   }
-  return { id, name, available: false, source: 'missing', detail: '未检测到 ripgrep，将退回较慢的纯文本遍历' }
+  return { id, name, available: false, source: 'missing', detail: tMain('toolchains.ripgrepMissing') }
 }
 
 async function probeFfmpeg(): Promise<LocalToolchainStatus> {
@@ -295,10 +296,10 @@ async function probeFfmpeg(): Promise<LocalToolchainStatus> {
     if (hasLibx264) details.push('H.264 (libx264)')
     else if (hasH264Mf) details.push('H.264 (h264_mf)')
     else if (hasH264Vt) details.push('H.264 (VideoToolbox)')
-    else details.push('缺少 H.264 编码器')
+    else details.push(tMain('toolchains.ffmpegMissingH264'))
     if (hasAac) details.push('AAC')
-    else details.push('缺少 AAC')
-    if (!hasProbe) details.push('缺少 ffprobe')
+    else details.push(tMain('toolchains.ffmpegMissingAac'))
+    if (!hasProbe) details.push(tMain('toolchains.ffmpegMissingFfprobe'))
 
     return {
       id,
@@ -317,7 +318,7 @@ async function probeFfmpeg(): Promise<LocalToolchainStatus> {
     name,
     available: false,
     source: 'missing',
-    detail: '未检测到 FFmpeg；点击下方「一键安装」或「选择已有目录」后即可在终端与 AI 命令中使用',
+    detail: tMain('toolchains.ffmpegMissing'),
     hasManagedConfig
   }
 }
@@ -335,7 +336,7 @@ async function safeProbe(
       name,
       available: false,
       source: 'missing',
-      detail: err instanceof Error ? `检测异常：${err.message}` : '检测异常'
+      detail: err instanceof Error ? tMain('toolchains.probeErrorWithDetail', { message: err.message }) : tMain('toolchains.probeError')
     }
   }
 }

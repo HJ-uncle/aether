@@ -1,12 +1,16 @@
 import { normalizeRelativeDotSegments } from '@shared/path-safety'
+import { useT } from '@renderer/core/i18n'
+import { localizePastedTextLabel } from './attachment-references'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent, type JSX } from 'react'
 import { readFile, readSessionFile, readWorkspaceImageFile } from '@renderer/core/workspace/fs-client'
 import { readWorkspaceImageThumbnail, cancelWorkspaceImageThumbnail } from '@renderer/core/engine/client'
-import { getEngineSource, isEngineReady, subscribeEngineReadiness, subscribeEngineSource } from '@renderer/core/engine/source'
+import { assertEngineSource, getEngineSource, isEngineReady, subscribeEngineReadiness, subscribeEngineSource } from '@renderer/core/engine/source'
 import type { ChatAttachment } from '@renderer/core/engine/useChat'
 import { isImageAttachment } from '@renderer/core/engine/chat-attachments'
+import { observePreviewBinding, workspaceImageRevision, subscribeSessionPreview } from '@renderer/core/workbench/preview-request'
 import { Dialog } from '@renderer/ui/Dialog'
 import { Icon } from '@renderer/ui/icons'
+import { PreviewImage } from '@renderer/ui/ImagePlaceholder'
 import { ImageViewerDialog } from './ImageViewerDialog'
 import { FileGlyph } from '@renderer/features/explorer/FileGlyph'
 import { useDocumentContextMenu } from '@renderer/core/editor/useDocumentContextMenu'
@@ -18,16 +22,19 @@ import { AttachmentThumbnailStore, useSharedAttachmentThumbnail, isRetryableAtta
 import type { ThumbnailPriority } from '@renderer/features/artifacts/thumbnail-priority-queue'
 import { isManagedAttachmentPath } from '@shared/attachments'
 
-const attachmentThumbnailStore = new AttachmentThumbnailStore({ cancel: cancelWorkspaceImageThumbnail })
+const attachmentThumbnailStore = new AttachmentThumbnailStore({ cancel: cancelWorkspaceImageThumbnail, warmUrls: 8 })
+subscribeEngineSource(() => attachmentThumbnailStore.clear())
 
-export function attachmentThumbnailKey(source: number, root: string | null, file: Pick<ChatAttachment, 'path' | 'type'>, sessionId?: string): string {
+export function attachmentThumbnailKey(source: number, root: string | null, file: Pick<ChatAttachment, 'path' | 'type' | 'sha256'>,
+  sessionId?: string, revision = workspaceImageRevision(source, sessionId, file.path, root)): string {
   // The workspace/session/path binding is the cache identity. A ChatImage has
   // no attachment MIME metadata, so a guessed MIME type must not split the cache.
-  return JSON.stringify([source, root, sessionId, file.path])
+  return JSON.stringify(['workspace', source, root, sessionId, file.path, file.sha256, revision])
 }
 
 /** A preview may reuse a URL only while another mounted consumer owns its lease. */
-export function peekAttachmentImageThumbnail(root: string | null, file: Pick<ChatAttachment, 'path' | 'type'>, sessionId?: string): string | null {
+export function peekAttachmentImageThumbnail(root: string | null, file: Pick<ChatAttachment, 'path' | 'type' | 'sha256'>, sessionId?: string): string | null {
+  if (sessionId && !isEngineReady()) return null
   const source = getEngineSource()
   return attachmentThumbnailStore.peek(attachmentThumbnailKey(source, root, file, sessionId), source)
 }
@@ -35,23 +42,35 @@ export function peekAttachmentImageThumbnail(root: string | null, file: Pick<Cha
 export { isRetryableAttachmentThumbnailError }
 
 export function useAttachmentImageThumbnail(root: string | null, file: ChatAttachment, sessionId?: string,
-  priority: ThumbnailPriority | boolean | null = 'near', { allowLegacyProjectCopy = true } = {}): { src: string | null; error?: string; loading: boolean; retry: () => void } {
+  priority: ThumbnailPriority | 'observing' | boolean | null = 'near', { allowLegacyProjectCopy = true, inline = false } = {}): ReturnType<typeof useSharedAttachmentThumbnail> {
   const source = useSyncExternalStore(subscribeEngineSource, getEngineSource)
   const ready = useSyncExternalStore(subscribeEngineReadiness, isEngineReady)
   const enabled = isImageAttachment(file) && Boolean(root || sessionId) && (!sessionId || ready)
   const path = file.path
-  const sessionKey = attachmentThumbnailKey(source, root, file, sessionId)
-  const key = sessionId && !allowLegacyProjectCopy ? `${sessionKey}:session-only` : sessionKey
+  const revision = useSyncExternalStore(subscribeSessionPreview, () => enabled ? workspaceImageRevision(source, sessionId, path, root) : 0)
+  const sessionKey = enabled ? attachmentThumbnailKey(source, root, file, sessionId, revision) : ''
+  const key = sessionKey + (sessionId && !allowLegacyProjectCopy ? ':session-only' : '') + (inline ? ':inline' : '')
   const request = useMemo(() => enabled ? {
     key, source,
-    read: (requestId: string) => readWorkspaceImageThumbnail({ requestId, sessionId,
-      path: normalizeRelativeDotSegments(sessionId ? path : (resolveChatPath(path, root)?.filePath ?? path)),
-      ...(sessionId && allowLegacyProjectCopy
-        ? { localWorkspaceHint: isManagedAttachmentPath(path) ? root ?? undefined : undefined }
-        : { workspaceRoot: root ?? undefined }) })
-  } : null, [enabled, key, source, sessionId, path, root, allowLegacyProjectCopy])
+    read: async (requestId: string, signal: AbortSignal) => {
+      if (sessionId) assertEngineSource(source)
+      const result = await readWorkspaceImageThumbnail({ requestId, sessionId, preview: inline ? 'inline' : undefined,
+        path: normalizeRelativeDotSegments(sessionId ? path : (resolveChatPath(path, root)?.filePath ?? path)),
+        ...(sessionId && allowLegacyProjectCopy
+          ? { localWorkspaceHint: isManagedAttachmentPath(path) ? root ?? undefined : undefined }
+          : { workspaceRoot: root ?? undefined }) })
+      signal.throwIfAborted()
+      if (sessionId) assertEngineSource(source)
+      if (revision !== workspaceImageRevision(source, sessionId, path, root)) throw new DOMException('Stale preview', 'AbortError')
+      if (sessionId && result.workspaceBinding) {
+        observePreviewBinding(source, sessionId, result.workspaceBinding)
+        if (revision !== workspaceImageRevision(source, sessionId, path, root)) throw new DOMException('Workspace changed', 'AbortError')
+      }
+      return result
+    }
+  } : null, [enabled, key, source, sessionId, path, root, allowLegacyProjectCopy, inline, revision])
   return useSharedAttachmentThumbnail(attachmentThumbnailStore, request,
-    enabled ? (typeof priority === 'boolean' ? (priority ? 'near' : null) : priority) : null)
+    enabled ? (priority === 'observing' ? undefined : typeof priority === 'boolean' ? (priority ? 'near' : null) : priority) : null)
 }
 
 /** 字节数 → 人类可读（附件条上展示大小） */
@@ -82,18 +101,19 @@ export function AttachmentPreviewDialog({ root, preview, onClose, images = [], o
   onApply?: (file: File) => Promise<void>
   sessionId?: string
 }): JSX.Element {
+  const t = useT()
   const { file, src: initialSrc } = preview
   const isImage = isImageAttachment(file)
   const source = useSyncExternalStore(subscribeEngineSource, getEngineSource)
   const ready = useSyncExternalStore(subscribeEngineReadiness, isEngineReady)
   const [attempt, setAttempt] = useState(0)
-  const identity = JSON.stringify([source, ready, root, sessionId, file.path, file.type, attempt])
   const [loaded, setLoaded] = useState<{ identity: string; src: string | null; bytes?: ArrayBuffer; text: string | null; error?: string } | null>(null)
   const textRef = useRef<HTMLPreElement>(null)
   // The preview owns its thumbnail lease too: virtualized conversation rows may
   // unmount the originating chip while the original is still loading.
   const placeholder = useAttachmentImageThumbnail(root, file, sessionId, isImage && !initialSrc ? 'visible' : null)
   const placeholderSrc = isImage && !initialSrc ? placeholder.src : null
+  const identity = JSON.stringify([source, ready, root, sessionId, file.path, file.type, placeholder.previewKey, attempt])
   useEffect(() => {
     let active = true
     let objectUrl: string | null = null
@@ -106,7 +126,7 @@ export function AttachmentPreviewDialog({ root, preview, onClose, images = [], o
       if (!active || source !== getEngineSource()) return
       if (isImage) {
         const buffer = result.bytes
-        if (!buffer?.byteLength) throw new Error('图片内容无法读取')
+        if (!buffer?.byteLength) throw new Error(t('conversation.s1.attachmentChip.imageUnreadable'))
         objectUrl = URL.createObjectURL(new Blob([buffer], { type: file.type || 'image/png' }))
         const keepBytes = Boolean(file.sourceImage || file.sourceAttachment)
         setLoaded({
@@ -120,10 +140,10 @@ export function AttachmentPreviewDialog({ root, preview, onClose, images = [], o
       setLoaded({
         identity,
         src: null,
-        text: result.truncated ? `${result.content}\n\n…（内容过长已截断）` : result.content
+        text: result.truncated ? t('conversation.s1.attachmentChip.truncatedText', { content: result.content }) : result.content
       })
     }).catch(() => {
-      if (active && source === getEngineSource()) setLoaded({ identity, src: null, text: '（读取失败）', error: '原图读取失败，请重试' })
+      if (active && source === getEngineSource()) setLoaded({ identity, src: null, text: t('conversation.s1.attachmentChip.readFailedText'), error: t('conversation.s1.attachmentChip.originalReadFailed') })
     })
     return () => {
       active = false
@@ -144,11 +164,11 @@ export function AttachmentPreviewDialog({ root, preview, onClose, images = [], o
   const { menu } = useDocumentContextMenu(textRef, { identity: file.path, path: file.path, root,
     active: !isImage && result?.text != null, getText: () => result?.text ?? '' })
   const index = images.findIndex(item => item.path === file.path)
-  const title = images.length > 1 && index >= 0 ? `${file.name}（${index + 1} / ${images.length}）` : file.name
+  const title = images.length > 1 && index >= 0 ? t('conversation.s1.attachmentChip.titleWithPosition', { name: file.name, current: index + 1, total: images.length }) : file.name
   const stableAssetKey = isImage && !initialSrc
-    ? JSON.stringify(['attachment', source, root ?? '', sessionId ?? '', file.path, attempt])
+    ? JSON.stringify(['attachment', identity])
     : undefined
-  if (isImage) return <ImageViewerDialog src={initialSrc ?? result?.src ?? null} placeholderSrc={placeholderSrc} title={file.name} onClose={onClose}
+  if (isImage) return <ImageViewerDialog src={initialSrc ?? result?.src ?? null} placeholderSrc={placeholderSrc} originalSize={placeholder.originalSize} title={file.name} onClose={onClose}
     positionLabel={images.length > 1 && index >= 0 ? `${index + 1} / ${images.length}` : undefined}
     root={root} filePath={file.path} immutableAssetKey={stableAssetKey} onApply={onApply} loadError={initialSrc ? undefined : result?.error}
     originalReference={originalReference}
@@ -157,7 +177,7 @@ export function AttachmentPreviewDialog({ root, preview, onClose, images = [], o
     onNext={images.length > 1 ? () => { if (index >= 0 && index < images.length - 1) onNavigate?.(images[index + 1]) } : undefined}
     canPrevious={index > 0} canNext={index >= 0 && index < images.length - 1} />
   return <Dialog title={title} width={960} onClose={onClose}>
-    <pre ref={textRef} tabIndex={0} className="attachment-text-preview">{result?.text ?? '加载中…'}</pre>{menu}
+    <pre ref={textRef} tabIndex={0} className="attachment-text-preview">{result?.text ?? t('conversation.s1.attachmentChip.loading')}</pre>{menu}
   </Dialog>
 }
 
@@ -169,7 +189,8 @@ export function AttachmentChip({
   onPreview,
   sessionId,
   referenceLabel,
-  disabled = false
+  disabled = false,
+  eager = false
 }: {
   root: string | null
   file: ChatAttachment
@@ -178,16 +199,20 @@ export function AttachmentChip({
   sessionId?: string
   referenceLabel?: string
   disabled?: boolean
+  eager?: boolean
 }): JSX.Element {
+  const t = useT()
   const isImage = isImageAttachment(file)
   const isText =
     !isImage &&
     (file.type.startsWith('text/') ||
       /\.(txt|md|markdown|json|jsonc|log|csv|tsv|xml|ya?ml|toml|ini)$/i.test(file.name))
   const chipRef = useRef<HTMLSpanElement>(null)
-  const [priority, setPriority] = useState<ThumbnailPriority | null>(null)
+  const [priority, setPriority] = useState<ThumbnailPriority | 'observing' | null>('observing')
   const [failedSrc, setFailedSrc] = useState<string | null>(null)
-  const autoRetryRef = useRef<{ path: string; count: number }>({ path: file.path, count: 0 })
+  const effectivePriority = isImage ? (eager ? 'visible' : priority) : null
+  const { src, previewKey, cachedSize, instant, error, retry } = useAttachmentImageThumbnail(root, file, sessionId, effectivePriority)
+  const autoRetryRef = useRef(0)
   const autoRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const clearAutoRetryTimer = (): void => {
     if (autoRetryTimerRef.current !== null) {
@@ -200,14 +225,14 @@ export function AttachmentChip({
       clearTimeout(autoRetryTimerRef.current)
       autoRetryTimerRef.current = null
     }
-  }, [file.path])
+    autoRetryRef.current = 0
+  }, [previewKey])
   useEffect(() => {
-    if (!isImage || !chipRef.current) return
+    if (!isImage || eager || !chipRef.current) return
     return observeAttachmentThumbnailPriority(chipRef.current, '240px', setPriority)
-  }, [isImage])
-  const { src, error, retry } = useAttachmentImageThumbnail(root, file, sessionId, isImage ? priority : null)
+  }, [isImage, eager])
   const thumbFailed = Boolean(error || (src && failedSrc === src))
-  const pastedLabel = pastedTextLabel(file.name, file.type)
+  const pastedLabel = localizePastedTextLabel(pastedTextLabel(file.name, file.type))
   const dragOutPath = useMemo(() => {
     if (onRemove) return null
     const resolved = resolveChatPath(file.path, root)?.filePath
@@ -226,34 +251,30 @@ export function AttachmentChip({
       <span
         ref={chipRef}
         className={`attach-chip attach-chip--image${thumbFailed ? ' attach-chip--image-error' : ''}`}
-        title={dragOutPath ? `${file.path}\n可拖出到桌面或其他应用` : file.path}
+        title={dragOutPath ? t('conversation.s1.attachmentChip.dragOutTitle', { path: file.path }) : file.path}
         draggable={Boolean(dragOutPath)}
         onDragStart={handleNativeDragStart}
       >
         <button
           type="button"
           className="attach-chip__image-btn"
-          title={thumbFailed ? `查看原图 ${file.name}` : `点击查看原图 ${file.name}`}
-          aria-label={`查看 ${file.name}`}
+          title={thumbFailed ? t('conversation.s1.attachmentChip.viewOriginal', { name: file.name }) : t('conversation.s1.attachmentChip.clickToViewOriginal', { name: file.name })}
+          aria-label={t('conversation.s1.attachmentChip.viewItem', { name: file.name })}
           onClick={() => onPreview(file, null)}
         >
-          {src && !thumbFailed ? (
-            <img
+          {!thumbFailed && (src || (effectivePriority && cachedSize)) ? (
+            <PreviewImage key={previewKey} cacheKey={previewKey} size={cachedSize} instant={instant}
               className="attach-chip__thumb"
               src={src}
               alt={file.name}
               data-image-quality="thumbnail"
               draggable={false}
               loading="lazy"
-              decoding="async"
+              onLoad={() => { autoRetryRef.current = 0 }}
               onError={() => {
-                // A blob URL can be revoked or fail to decode during fast
-                // session/queue handoff; retry up to 3 times before surfacing retry UI.
-                const tracker = autoRetryRef.current.path === file.path
-                  ? autoRetryRef.current
-                  : { path: file.path, count: 0 }
-                if (tracker.count < MAX_ATTACHMENT_THUMBNAIL_RETRIES) {
-                  autoRetryRef.current = { path: file.path, count: tracker.count + 1 }
+                // A revoked or corrupt Blob is independent of transport failures.
+                if (autoRetryRef.current < MAX_ATTACHMENT_THUMBNAIL_RETRIES) {
+                  autoRetryRef.current++
                   clearAutoRetryTimer()
                   setFailedSrc(null)
                   autoRetryTimerRef.current = setTimeout(() => {
@@ -273,16 +294,16 @@ export function AttachmentChip({
           <button
             type="button"
             className="attach-chip__retry"
-            title={error || '缩略图加载失败，点击重试'}
-            aria-label={`重新加载缩略图 ${file.name}`}
+            title={error || t('conversation.s1.attachmentChip.thumbLoadFailedRetry')}
+            aria-label={t('conversation.s1.attachmentChip.reloadThumb', { name: file.name })}
             onClick={() => {
               clearAutoRetryTimer()
-              autoRetryRef.current = { path: file.path, count: 0 }
+              autoRetryRef.current = 0
               setFailedSrc(null)
               retry()
             }}
           >
-            重试
+            {t('conversation.s1.attachmentChip.retry')}
           </button>
         ) : null}
         {referenceLabel ? <span className="attach-chip__reference attach-chip__reference--image">{referenceLabel}</span> : null}
@@ -290,8 +311,8 @@ export function AttachmentChip({
           <button
             type="button"
             className="attach-chip__remove"
-            title="移除附件"
-            aria-label={`移除附件 ${file.name}`}
+            title={t('conversation.s1.attachmentChip.remove')}
+            aria-label={t('conversation.s1.attachmentChip.removeNamed', { name: file.name })}
             disabled={disabled}
             onClick={onRemove}
           >
@@ -314,7 +335,7 @@ export function AttachmentChip({
   return (
     <span
       className={`attach-chip${isText || isImage ? ' attach-chip--clickable' : ''}`}
-      title={dragOutPath ? `${file.path}\n可拖出到桌面或其他应用` : file.path}
+      title={dragOutPath ? t('conversation.s1.attachmentChip.dragOutTitle', { path: file.path }) : file.path}
       draggable={Boolean(dragOutPath)}
       onDragStart={handleNativeDragStart}
     >
@@ -322,7 +343,7 @@ export function AttachmentChip({
         <button
           type="button"
           className="attach-chip__open"
-          title={pastedLabel ? `${file.name}\n长文本已折叠，点击查看全文` : `查看 ${file.name}`}
+          title={pastedLabel ? t('conversation.s1.attachmentChip.pastedTextCollapsed', { name: file.name }) : t('conversation.s1.attachmentChip.viewItem', { name: file.name })}
           onClick={() => onPreview(file, null)}
         >
           {body}
@@ -334,8 +355,8 @@ export function AttachmentChip({
         <button
           type="button"
           className="attach-chip__remove"
-          title="移除附件"
-          aria-label={`移除附件 ${file.name}`}
+          title={t('conversation.s1.attachmentChip.remove')}
+          aria-label={t('conversation.s1.attachmentChip.removeNamed', { name: file.name })}
           disabled={disabled}
           onClick={onRemove}
         >

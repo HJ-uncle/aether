@@ -1,6 +1,6 @@
 import type { CommandSandboxStatus } from '../command-jobs/types.js'
 
-export type SandboxDenialCategory = 'network' | 'fs_write' | 'fs_read' | 'ipc_pipe'
+export type SandboxDenialCategory = 'network' | 'fs_write' | 'fs_read' | 'ipc_pipe' | 'language_mode'
 
 export interface SandboxDenialClassification {
   category: SandboxDenialCategory
@@ -33,12 +33,20 @@ const FS_READ_EXPLICIT_PATTERNS: readonly { label: string; regex: RegExp }[] = [
   { label: 'python-read-denied', regex: /PermissionError:[^\n]{0,120}(?:listdir|scandir|stat|read|open)/i },
 ]
 
+const CONSTRAINED_LANGUAGE_PATTERNS: readonly { label: string; regex: RegExp }[] = [
+  { label: 'ps-constrained-define-type', regex: /Cannot define a new type|无法定义新类型/i },
+  { label: 'ps-constrained-language', regex: /\bConstrainedLanguage\b|约束(?:语言)?模式不支持|此语言模式仅支持对核心类型调用方法|Method invocation is supported only on core types in this language mode/i },
+  { label: 'ps-constrained-create-type', regex: /Cannot create type\. Only core types are supported in this language mode|无法创建类型。此语言模式仅支持核心类型/i },
+]
+
 const GENERIC_PERMISSION_DENIED = /\b(?:EACCES|EPERM)\b|Access is denied|Permission denied|Operation not permitted|UnauthorizedAccessException|PermissionError|拒绝访问/i
 
 /**
  * Classify kernel-enforced OS sandbox denials from command exit status and recent stderr.
- * Pure, deterministic, zero I/O; returns undefined when the command succeeded, ran unsandboxed,
+ * Pure, deterministic, zero I/O; returns undefined when the command succeeded cleanly, ran unsandboxed,
  * or failed without recognizable sandbox denial signals.
+ * Note: PowerShell under Windows AppContainer enforces ConstrainedLanguage and may emit
+ * non-terminating errors while still exiting with code 0; those explicit signals are still classified.
  */
 export function classifySandboxDenial(
   sandbox: CommandSandboxStatus | undefined,
@@ -46,12 +54,20 @@ export function classifySandboxDenial(
   recentStderr: string,
 ): SandboxDenialClassification | undefined {
   if (!sandbox?.enforced) return undefined
-  if (exitCode === 0) return undefined
   const text = (recentStderr ?? '').trim()
   if (!text) return undefined
 
   const fsMode = sandbox.fsMode ?? sandbox.effectiveMode
   const networkMode = sandbox.networkMode ?? (sandbox.networkIsolated ? 'none' : 'full')
+
+  // 0. Windows AppContainer PowerShell ConstrainedLanguage denial (can exit with code 0 on non-terminating errors)
+  for (const { label, regex } of CONSTRAINED_LANGUAGE_PATTERNS) {
+    if (regex.test(text)) {
+      return buildClassification('language_mode', label, sandbox, fsMode, networkMode)
+    }
+  }
+
+  if (exitCode === 0) return undefined
 
   // 1. Network denial (only classify generic network errors when network is actually restricted)
   const networkRestricted = networkMode !== 'full' || sandbox.networkIsolated === true
@@ -114,7 +130,10 @@ function buildClassification(
 ): SandboxDenialClassification {
   let summary: string
   let needDesc: string
-  if (category === 'network') {
+  if (category === 'language_mode') {
+    summary = '命令在 Windows OS 沙箱的受限语言模式（ConstrainedLanguage）下尝试定义或调用受限类型被阻断（即使进程退出码为 0，对应操作也未生效）。'
+    needDesc = '在宿主完整语言环境下执行该命令'
+  } else if (category === 'network') {
     summary = `命令在 OS 沙箱内尝试访问网络但被内核阻断（networkMode=${networkMode}）。`
     needDesc = '访问外部网络'
   } else if (category === 'fs_write') {

@@ -3,6 +3,7 @@ import { lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSy
 import { join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import windowsRelease from './sign-windows-release.cjs'
+import { syncWorkspaceVersions } from './sync-version.mjs'
 
 const {
   artifactPaths,
@@ -21,6 +22,7 @@ const platform = 'win32-x64'
 const readJson = (file) => JSON.parse(readFileSync(file, 'utf8'))
 const fileInfo = (file) => lstatSync(file, { bigint: true, throwIfNoEntry: false })
 const engineEnvKeys = new Set([
+  'AETHER_DESKTOP_BUILD_VERSION',
   'AETHER_ENGINE_SOURCE',
   'AETHER_ENGINE_SOURCE_DIR',
   'AETHER_ENGINE_DIST_MODE',
@@ -69,6 +71,10 @@ async function buildWindowsFull(releaseMode) {
 
   const engineSource = resolve(appRoot, process.env.AETHER_ENGINE_SOURCE || 'engine')
   const engineRoot = realpathSync(engineSource)
+  const synced = syncWorkspaceVersions({ appRoot, engineRoot })
+  if (synced.changed.length > 0) {
+    console.log(`[build:win:full] 已按桌面版本号 ${synced.version} 自动同步引擎版本`)
+  }
   const engine = readJson(join(engineRoot, 'package.json'))
   if (!engine.scripts?.['build:cdn'] || !/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)*$/.test(engine.version ?? '')) {
     throw new Error(`引擎源码目录缺少有效的版本号或 build:cdn 命令：${engineRoot}`)
@@ -84,6 +90,7 @@ async function buildWindowsFull(releaseMode) {
   const tgz = join(release, `agent-engine-${engine.version}-${platform}.tgz`)
   const env = {
     ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !engineEnvKeys.has(key.toUpperCase()))),
+    AETHER_DESKTOP_BUILD_VERSION: app.version,
     AETHER_ENGINE_DIST_MODE: 'bundle'
   }
 
@@ -97,7 +104,7 @@ async function buildWindowsFull(releaseMode) {
     if (signOptions) {
       signedNativeStagingDir = mkdtempSync(join(output, '.signed-native-'))
       console.log(`[release:win:x64] 正在对引擎原生辅助程序执行前置代码签名并生成 SHA-256`)
-      signedNativeManifest = await stageAndSignEngineNativeHelpers(engineRoot, signedNativeStagingDir, signOptions)
+      signedNativeManifest = await stageAndSignEngineNativeHelpers(engineRoot, signedNativeStagingDir, signOptions, app.version)
       engineBuildEnv.AETHER_SIGNED_NATIVE_ASSETS_DIR = signedNativeStagingDir
     }
     runNpm(npmCli, engineRoot, engineBuildEnv, 'run', 'build:cdn')
@@ -116,7 +123,8 @@ async function buildWindowsFull(releaseMode) {
   const bundleFile = join(runtime, 'bundle-manifest.json')
   const bundle = readJson(bundleFile)
   if (!/^sha256:[a-f0-9]{64}$/.test(build.buildId ?? '') || build.version !== engine.version || build.protocolVersion !== 1 ||
-      bundle.schemaVersion !== 1 || bundle.format !== 'bundle' || bundle.buildId !== build.buildId || bundle.engineVersion !== engine.version) {
+      bundle.schemaVersion !== 1 || bundle.format !== 'bundle' || bundle.buildId !== build.buildId || bundle.engineVersion !== engine.version ||
+      bundle.nativeAssets?.productVersion !== app.version) {
     throw new Error('引擎 bundle 清单与本次构建不一致')
   }
   if (signOptions) {

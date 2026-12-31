@@ -13,6 +13,7 @@ import { isRemoteEngine } from '../engine/source'
 import { remoteWorkspaceContext, remoteWorkspaceRelativePath } from '../workspace/fs-client'
 import { clearFileProblems, diagnosticFileKey, setFileProblems, setFileDiagnosis, type DiagnosisStatus, type ProblemItem } from './problems-store'
 import { selectEngineDiagnostics } from './diagnostic-policy'
+import { t } from '../i18n'
 
 type MonacoSetupModule = typeof import('../editor/monaco-setup')
 type TsClientModule = typeof import('./ts-client')
@@ -83,7 +84,7 @@ export async function diagnoseDocument(filePath: string, content: string): Promi
     if (isRemoteEngine()) {
       const context = await remoteWorkspaceContext()
       const relative = remoteWorkspaceRelativePath(context, filePath)
-      if (!relative) throw new Error('远程诊断文件不在当前工作区内')
+      if (!relative) throw new Error(t('core.diagnostics.remoteOutsideWorkspace'))
       body.filePath = relative
       body.sessionId = context.sessionId
     }
@@ -101,7 +102,7 @@ export async function diagnoseDocument(filePath: string, content: string): Promi
   if (seqByFile.get(fileKey) !== seq) return true
 
   if (result.status !== 'completed') {
-    setFileDiagnosis(filePath, result.status ?? 'error', result.error ?? '引擎没有返回有效诊断结果')
+    setFileDiagnosis(filePath, result.status ?? 'error', result.error ?? t('core.diagnostics.invalidResult'))
     return false
   }
   const [monacoSetup, tsClient] = await Promise.all([loadMonacoSetup(), loadTsClient()])

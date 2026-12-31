@@ -1,4 +1,5 @@
 import { buildMemoryPolicyGuidance, buildMemoryRequestContext } from './memory-request-context.js'
+import type { ResolvedMemoryPolicy } from '../middleware/memory/policy.js'
 
 /** Tightened so absent files are not guessed; injected context needs no second read. */
 export const PROJECT_INSTRUCTION_READ_GUIDANCE = '读取 AE.md/AGENTS.md 的规则：不要盲猜路径读取；上下文已注入的项目说明无需重复读；跨仓库或子目录的说明文件须先确认文件存在再读。'
@@ -12,6 +13,7 @@ export interface ChatSystemPromptParts {
   contextWindow?: number
   modelName: string
   memoryScopes?: readonly string[]
+  memoryPolicy?: ResolvedMemoryPolicy
   download: string
   codegraph?: string
   mediaTools?: string
@@ -22,13 +24,14 @@ export interface ChatSystemPromptParts {
 
 export function buildChatSystemPrompts(parts: ChatSystemPromptParts): { fullSystemPrompt: string; pureSystemPrompt: string; requestContext: string } {
   const suffix = '\n\n' + [
-    '当前模型：' + parts.modelName + '。', buildMemoryPolicyGuidance(parts.memoryScopes), PROJECT_INSTRUCTION_READ_GUIDANCE, parts.download, parts.codegraph, parts.mediaTools, parts.mode, parts.office,
+    '当前模型：' + parts.modelName + '。', buildMemoryPolicyGuidance(parts.memoryScopes, parts.memoryPolicy), PROJECT_INSTRUCTION_READ_GUIDANCE, parts.download, parts.codegraph, parts.mediaTools, parts.mode,
   ].filter(Boolean).join('\n\n')
   const staticSystemPrompt = parts.base + suffix
   const requestContext = [
     buildMemoryRequestContext(parts.memory, parts.inlineMemories, parts.contextWindow),
     parts.rag?.trim(),
     parts.attachments?.trim(),
+    parts.office?.trim(),
   ].filter(Boolean).join('\n\n')
   return {
     fullSystemPrompt: staticSystemPrompt,

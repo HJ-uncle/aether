@@ -142,7 +142,7 @@ async function seed(activeTaskId: string | null = null, unavailable = false): Pr
       selectedPath: sourceRoot, selectedCollection: 'projects', sort: 'recent' }))
     localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 50 }))
   }, { storageKey, preferencesKey, tasks: seededTasks, activeTaskId, sourceRoot, targetRoot })
-  await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
+  await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎就绪')
   await sidebar().getByRole('tab', { name: '项目', exact: true }).click()
   await expect(targetHeading(targetRoot)).toBeVisible()
 }
@@ -166,7 +166,7 @@ test.beforeAll(async () => {
   app = await electron.launch({ args: [process.env.AETHER_E2E_APP_ENTRY || join(root, 'out/main/index.js'), `--user-data-dir=${profile}`], cwd: root, env })
   page = await app.firstWindow(); page.on('pageerror', error => errors.push(error.message)); page.on('crash', () => errors.push('Renderer crashed'))
   await app.evaluate(({ BrowserWindow }) => { const win = BrowserWindow.getAllWindows()[0]; win.setContentSize(1440, 1000); win.show(); win.focus() })
-  await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+  await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
 })
 test.beforeEach(async () => { await seed() })
 test.afterEach(async ({}, info) => {

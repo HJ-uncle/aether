@@ -1,6 +1,7 @@
 import type { EngineRequestResult } from '@shared/ipc'
 import type { EngineHistoryRow } from './chat-history'
 import { checkHistoryPage } from './history-page'
+import { t } from '../i18n'
 
 export const ARCHIVE_PAGE_SIZE = 200
 export interface ArchiveWindow {
@@ -16,7 +17,7 @@ export type ArchivePageAction = 'older' | 'newer' | 'latest'
 export interface ArchivePageInfo { firstPage: number; lastPage: number; totalPages: number; unversioned: boolean }
 
 function page(result: EngineRequestResult<EngineHistoryRow[]>, current: number, pageSize: number): { rows: EngineHistoryRow[]; total: number; revision?: string } {
-  return checkHistoryPage(result, current, pageSize, '历史归档')
+  return checkHistoryPage(result, current, pageSize, t('core.archivePages.label'))
 }
 
 /** Load one older page. Changed archives refresh only the already selected window. */
@@ -35,7 +36,7 @@ export async function loadArchiveWindow(request: ArchivePageRequest, sessionId: 
       current = actualLast
       selected = page(await request(current, ARCHIVE_PAGE_SIZE), current, ARCHIVE_PAGE_SIZE)
     }
-    if (!selected.rows.length && selected.total > 0) throw new Error('历史记录在加载期间有更新，请再次加载')
+    if (!selected.rows.length && selected.total > 0) throw new Error(t('core.archivePages.updatedDuringLoad'))
     return { sessionId, rows: selected.rows, firstPage: current, lastPage: current, total: selected.total,
       ...(selected.revision !== undefined ? { revision: selected.revision } : {}) }
   }
@@ -50,14 +51,14 @@ export async function loadArchiveWindow(request: ArchivePageRequest, sessionId: 
     const end = unchanged ? firstPage : lastPage
     for (let current = firstPage; current <= end; current++) {
       const result = page(await request(current, ARCHIVE_PAGE_SIZE), current, ARCHIVE_PAGE_SIZE)
-      if (result.total !== header.total || result.revision !== header.revision) throw new Error('历史记录在加载期间有更新，请再次加载')
+      if (result.total !== header.total || result.revision !== header.revision) throw new Error(t('core.archivePages.updatedDuringLoad'))
       rows.push(...result.rows)
     }
     if (unchanged) rows.push(...selectedPrior.rows)
   }
   const ids = new Set<string>()
   for (const row of rows) {
-    if (!row.id || ids.has(row.id)) throw new Error('历史归档跨页消息 ID 重复，请重试')
+    if (!row.id || ids.has(row.id)) throw new Error(t('core.archivePages.duplicateId'))
     ids.add(row.id)
   }
   return { sessionId, rows, firstPage, lastPage, total: header.total, ...(header.revision !== undefined ? { revision: header.revision } : {}) }

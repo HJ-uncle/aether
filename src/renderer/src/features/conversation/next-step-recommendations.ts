@@ -1,6 +1,16 @@
 import type { ChatMessage } from '@renderer/core/engine/useChat'
+import { t } from '@renderer/core/i18n'
+import { extractText } from '@renderer/core/engine/chat-history'
+import { getMessageBody } from '@renderer/core/engine/client'
+import {
+  getCachedDeferredMessageContent,
+  loadDeferredMessageContent,
+  type DeferredContentDescriptor,
+  type DeferredMessageContent
+} from '@renderer/core/engine/deferred-body-cache'
 import { getMessageFinalResult } from '@renderer/core/engine/final-result'
 import { splitAssistantReasoning } from '@renderer/core/engine/assistant-reasoning'
+import { getEngineSource } from '@renderer/core/engine/source'
 import { sessionConversationGroups } from './conversation-turns'
 import { sessionMessageRunning } from './tool-presentation'
 import { userMessageText } from './shared/mention-context'
@@ -124,34 +134,13 @@ label 不超过 24 个字符。
 userMessage 使用简短自然的中文，不要求最低字数。
 没有合适建议时返回 []，不要凑数。`
 
-export const NEXT_STEP_MANUAL_SYSTEM_PROMPT = `你是 AI 工作与编程会话的下一步建议生成器。
+export const NEXT_STEP_MANUAL_SYSTEM_PROMPT = `你替用户起草下一条可以直接发给助手的请求。只根据给出的问答，区分用户明确的目标、限制、决定和助手建议。助手的方案、示例、推测不是用户承诺或授权；不虚构缺陷、操作结果或用户已做的事。
+先判断哪些目标待完成、待选择、已完成、已否决或无法判断。信息不全不代表任务未完成。不要恢复已否决的方案，不把咨询、比较、只读或暂停变成实施。授权不清时只给安全的分析方向或不给。用户明确要求停止或不再建议时返回 []。
+每条只解决一个有依据的实际问题：澄清影响结果的区别、深化关键细节、比较选项与代价，或推进已有明确目标。不把本轮应做的工作包装成新需求。按实际成果去重，不为凑数扩展范围。
+标题让人看出会得到什么，区分只分析、写草案、设计测试、实际执行。用用户口吻写完整请求，重要限制放在开头，不增加标题未说明的动作，不让用户自己动手，不暗示已授权。
+只返回 JSON 数组，每项含 id、label、userMessage。id 唯一，标题最多 24 个字符，正文最多 180 个字符，优先一句话。没有合适请求返回 []。
 
-用户刚刚主动点击了「AI 建议」，希望针对指定这轮问答获得可继续推进的延伸方向。
-
-根据指定轮次及此前同一会话历史，生成 2-3 条有价值、互不重复的下一步请求。
-
-一、保持事实边界
-- 只基于对话中真实出现的内容、结论和约束提建议。
-- 不得虚构用户曾经提出、确认、否决或授权过的事项。
-- 不得把助手的方案、推测或示例冒充成用户已有立场。
-
-二、选题方向（按当前场景择优，不必凑满类别）
-- 细化方案、补充细节或拆解可执行步骤
-- 对比替代做法、权衡边界情况或排查潜在风险
-- 若已有明确结论且用户希望继续推进，可建议落地实施或整理成文档/清单
-- 若是历史轮次，建议应围绕该轮话题展开，方便用户分叉追问或回到该处深化讨论
-- 用户只要求分析或比较时，不擅自变成强行修改指令
-
-三、生成请求
-- 使用用户向助手提出下一条请求的自然口吻。
-- 请求简短、直接、自包含，仅保留必要上下文。
-- 不要生成“我打开页面看看”“我先运行验证”这类用户自己执行的动作。
-
-四、输出格式
-只输出 JSON 数组，每项包含 id、label、userMessage。
-label 不超过 24 个字符。
-userMessage 使用简短自然的中文。
-确保建议彼此角度不同、点开即可直接发送。`
+用户主动探索指定轮次。围绕该轮给出最多 3 条不同方向，优先两条真正有用的选择，只有一条就给一条。历史内容只作为当时背景，不声称代表当前进度；未看到后续决定时不从旧讨论推断当前实施授权。无合适方向可返回 []。`
 
 function fnv1aHash(input: string, seed: number): string {
   let hash = seed >>> 0
@@ -245,7 +234,7 @@ export function parseNextStepRecommendationsStrict(content: string): NextStepRec
 
   try {
     const parsed: unknown = JSON.parse(text)
-    if (!Array.isArray(parsed)) throw new Error('下一步建议响应不是 JSON 数组')
+    if (!Array.isArray(parsed)) throw new Error(t('conversation.core.nextStep.notJsonArray'))
 
     const result: NextStepRecommendation[] = []
     const seenMessages = new Set<string>()
@@ -270,11 +259,11 @@ export function parseNextStepRecommendationsStrict(content: string): NextStepRec
       if (result.length === MAX_RECOMMENDATIONS) break
     }
     if (parsed.length > 0 && result.length === 0) {
-      throw new Error('下一步建议响应没有合法建议项')
+      throw new Error(t('conversation.core.nextStep.noValidItems'))
     }
     return result
   } catch (error) {
-    throw new Error(`下一步建议响应格式错误: ${error instanceof Error ? error.message : String(error)}`)
+    throw new Error(t('conversation.core.nextStep.formatError', { reason: error instanceof Error ? error.message : String(error) }))
   }
 }
 
@@ -309,15 +298,45 @@ export function formatRecommendationDetail(userMessage: string): string[] {
 }
 
 function isRecommendationSourceMessage(message: ChatMessage): boolean {
-  return !message.collaborationOrigin
+  return !message.collaborationOrigin && !message.childSenderId
 }
 
 function isRecommendationAssistantMessage(message: ChatMessage): boolean {
   return message.role === 'assistant' && isRecommendationSourceMessage(message)
 }
 
+function deferredDescriptorKey(deferred: DeferredContentDescriptor): string {
+  return JSON.stringify([deferred.sessionId, deferred.messageIds])
+}
+
+function combineInlineAndDeferredContent(inline: string, deferred: string): string {
+  const inlineTrimmed = inline.trim()
+  const deferredTrimmed = deferred.trim()
+  if (inlineTrimmed && deferredTrimmed) return `${inlineTrimmed}\n\n${deferredTrimmed}`
+  return deferred || inline
+}
+
+function resolveMessageBody(
+  message: ChatMessage,
+  engineSource: number,
+  resolvedOverrides?: ReadonlyMap<string, DeferredMessageContent>
+): { content: string; complete: boolean } {
+  if (!message.deferredContent) {
+    return { content: message.content, complete: true }
+  }
+  const override = resolvedOverrides?.get(deferredDescriptorKey(message.deferredContent))
+  if (override) {
+    return { content: combineInlineAndDeferredContent(message.content, override.content), complete: true }
+  }
+  const cached = getCachedDeferredMessageContent(message.deferredContent, engineSource)
+  if (!cached?.complete) {
+    return { content: '', complete: false }
+  }
+  return { content: combineInlineAndDeferredContent(message.content, cached.content), complete: true }
+}
+
 function getCompletedRecommendationAssistant(messages: readonly ChatMessage[]): ChatMessage | undefined {
-  // 只跳过协作消息，不能越过用户补充或未完成的回答回退到旧结果。
+  // 只跳过协作与子代理消息，不能越过用户补充或未完成的回答回退到旧结果。
   const last = messages.findLast(isRecommendationSourceMessage)
   return last && isAssistantMessageCompleted(last) ? last : undefined
 }
@@ -334,10 +353,19 @@ function isAssistantMessageCompleted(message: ChatMessage): boolean {
   if (message.pending || message.interactions?.length) return false
   if (message.run && message.run.status !== 'succeeded') return false
   if (message.run?.requestConfig?.modelKind === 'image' || message.run?.requestConfig?.directMedia) return false
-  return true
+  // Text-only suggestions cannot infer which frames are missing, even if the
+  // delegating chat turn settled successfully. Replays may have only the receipt.
+  if (message.run?.imageBatch?.frames.length || message.run?.stopReason === 'image_batch_partial' ||
+      message.finalResult?.presentation === 'generated-image') return false
+  return !message.tools.some(tool => tool.name === 'generate_image')
 }
 
-export function extractAssistantReplyText(messages: readonly ChatMessage[], sessionId: string): string {
+export function extractAssistantReplyText(
+  messages: readonly ChatMessage[],
+  sessionId: string,
+  engineSource = getEngineSource(),
+  resolvedOverrides?: ReadonlyMap<string, DeferredMessageContent>
+): string {
   const finalAssistant = messages.findLast(isRecommendationAssistantMessage)
   if (!finalAssistant) return ''
   const manifest = getMessageFinalResult(finalAssistant, sessionId)
@@ -346,17 +374,34 @@ export function extractAssistantReplyText(messages: readonly ChatMessage[], sess
   const parts: string[] = []
   for (const message of messages) {
     if (!isRecommendationAssistantMessage(message)) continue
-    const text = splitAssistantReasoning(message.content).content.trim()
+    const resolved = resolveMessageBody(message, engineSource, resolvedOverrides)
+    if (!resolved.complete) return ''
+    const text = splitAssistantReasoning(resolved.content).content.trim()
     if (text) parts.push(text)
   }
   return parts.join('\n\n').trim()
 }
 
-function extractTurnUserPrompt(messages: readonly ChatMessage[]): string {
+function formatAttachmentFallback(message: ChatMessage): string {
+  if (!message.attachments?.length) return ''
+  const names = message.attachments
+    .map(file => (file.name || file.path || '').trim())
+    .filter(Boolean)
+    .slice(0, 6)
+  return names.length ? `[附件：${names.join('、')}]` : ''
+}
+
+function extractTurnUserPrompt(
+  messages: readonly ChatMessage[],
+  engineSource = getEngineSource(),
+  resolvedOverrides?: ReadonlyMap<string, DeferredMessageContent>
+): string {
   const parts: string[] = []
   for (const message of messages) {
-    if (message.role !== 'user' || !isRecommendationSourceMessage(message)) continue
-    const text = userMessageText(message.content).trim()
+    if (message.role !== 'user' || !isRecommendationSourceMessage(message) || message.syntheticDisplayTurn) continue
+    const resolved = resolveMessageBody(message, engineSource, resolvedOverrides)
+    if (!resolved.complete) return ''
+    const text = userMessageText(resolved.content).trim() || formatAttachmentFallback(message)
     if (text) parts.push(text)
   }
   return parts.join('\n\n').trim()
@@ -365,7 +410,9 @@ function extractTurnUserPrompt(messages: readonly ChatMessage[]): string {
 function buildNextStepContextAtGroup(
   groups: ReturnType<typeof sessionConversationGroups>,
   groupIndex: number,
-  sessionId: string
+  sessionId: string,
+  engineSource: number,
+  resolvedOverrides?: ReadonlyMap<string, DeferredMessageContent>
 ): NextStepRecommendationContext | null {
   const targetGroup = groups[groupIndex]
   if (!targetGroup) return null
@@ -373,16 +420,16 @@ function buildNextStepContextAtGroup(
   const finalMessage = getCompletedRecommendationAssistant(targetGroup.messages)
   if (!finalMessage) return null
 
-  const userPrompt = extractTurnUserPrompt(targetGroup.messages)
-  const assistantResponse = extractAssistantReplyText(targetGroup.messages, sessionId)
+  const userPrompt = extractTurnUserPrompt(targetGroup.messages, engineSource, resolvedOverrides)
+  const assistantResponse = extractAssistantReplyText(targetGroup.messages, sessionId, engineSource, resolvedOverrides)
   if (!userPrompt || !assistantResponse) return null
 
   const previousRounds: NextStepRecommendationRound[] = []
   for (let i = Math.max(0, groupIndex - MAX_HISTORY_ROUNDS); i < groupIndex; i += 1) {
     const group = groups[i]
     if (!getCompletedRecommendationAssistant(group.messages)) continue
-    const roundUser = extractTurnUserPrompt(group.messages)
-    const roundAssistant = extractAssistantReplyText(group.messages, sessionId)
+    const roundUser = extractTurnUserPrompt(group.messages, engineSource)
+    const roundAssistant = extractAssistantReplyText(group.messages, sessionId, engineSource)
     if (!roundUser || !roundAssistant) continue
     previousRounds.push({ userPrompt: roundUser, assistantResponse: roundAssistant })
   }
@@ -397,28 +444,133 @@ function buildNextStepContextAtGroup(
   }
 }
 
+function collectMissingDeferredDescriptors(
+  groupMessages: readonly ChatMessage[],
+  sessionId: string,
+  engineSource: number
+): DeferredContentDescriptor[] {
+  const finalAssistant = getCompletedRecommendationAssistant(groupMessages)
+  if (!finalAssistant) return []
+  const hasFinalManifest = Boolean(getMessageFinalResult(finalAssistant, sessionId)?.text.trim())
+  const pending: DeferredContentDescriptor[] = []
+  const seen = new Set<string>()
+  for (const message of groupMessages) {
+    if (!isRecommendationSourceMessage(message) || !message.deferredContent) continue
+    if (message.role === 'user') {
+      if (message.syntheticDisplayTurn) continue
+    } else if (message.role === 'assistant') {
+      if (hasFinalManifest) continue
+    } else {
+      continue
+    }
+    const cached = getCachedDeferredMessageContent(message.deferredContent, engineSource)
+    if (cached?.complete) continue
+    const key = deferredDescriptorKey(message.deferredContent)
+    if (seen.has(key)) continue
+    seen.add(key)
+    pending.push(message.deferredContent)
+  }
+  return pending
+}
+
 /** 从对话消息流中提取最后一轮已正常完成的问答上下文（纯文本，不含工具输出）。 */
 export function extractCompletedNextStepContext(
   messages: ChatMessage[],
-  sessionId: string
+  sessionId: string,
+  engineSource = getEngineSource()
 ): NextStepRecommendationContext | null {
   if (!messages.length) return null
   const groups = sessionConversationGroups(messages)
-  return buildNextStepContextAtGroup(groups, groups.length - 1, sessionId)
+  return buildNextStepContextAtGroup(groups, groups.length - 1, sessionId, engineSource)
 }
 
 /** 从对话消息流中提取指定已完成助手回复所属轮次的问答上下文（支持历史轮次）。 */
 export function extractNextStepContextForMessage(
   messages: ChatMessage[],
   sessionId: string,
-  targetMessageId: string
+  targetMessageId: string,
+  engineSource = getEngineSource()
 ): NextStepRecommendationContext | null {
   if (!messages.length || !targetMessageId) return null
   const groups = sessionConversationGroups(messages)
   for (let i = groups.length - 1; i >= 0; i -= 1) {
     const finalMessage = getCompletedRecommendationAssistant(groups[i].messages)
     if (finalMessage?.id === targetMessageId) {
-      return buildNextStepContextAtGroup(groups, i, sessionId)
+      return buildNextStepContextAtGroup(groups, i, sessionId, engineSource)
+    }
+  }
+  return null
+}
+
+/** 判断指定已完成助手回复所在轮次是否还有未落入本地缓存的延迟正文需要按需补载。 */
+export function hasPendingNextStepDeferredBodies(
+  messages: ChatMessage[],
+  sessionId: string,
+  targetMessageId: string,
+  engineSource = getEngineSource()
+): boolean {
+  if (!messages.length || !targetMessageId) return false
+  const groups = sessionConversationGroups(messages)
+  for (let i = groups.length - 1; i >= 0; i -= 1) {
+    const finalMessage = getCompletedRecommendationAssistant(groups[i].messages)
+    if (finalMessage?.id === targetMessageId) {
+      return collectMissingDeferredDescriptors(groups[i].messages, sessionId, engineSource).length > 0
+    }
+  }
+  return false
+}
+
+export interface ResolveNextStepContextOptions {
+  engineSource?: number
+  loadBody?: typeof getMessageBody
+  getLatestMessages?: () => ChatMessage[]
+}
+
+/**
+ * 围绕指定已完成助手回复提取建议上下文：优先复用已渲染的延迟正文缓存；
+ * 若目标轮仍有未命中的延迟正文，仅按需补载目标轮缺失正文，不拉取历史轮或工具输出。
+ */
+export async function resolveNextStepContextForMessage(
+  messages: ChatMessage[],
+  sessionId: string,
+  targetMessageId: string,
+  options: ResolveNextStepContextOptions = {}
+): Promise<NextStepRecommendationContext | null> {
+  const engineSource = options.engineSource ?? getEngineSource()
+  const immediate = extractNextStepContextForMessage(messages, sessionId, targetMessageId, engineSource)
+  if (immediate) return immediate
+
+  if (!messages.length || !targetMessageId) return null
+  const groups = sessionConversationGroups(messages)
+  let targetGroupMessages: ChatMessage[] | undefined
+  for (let i = groups.length - 1; i >= 0; i -= 1) {
+    const finalMessage = getCompletedRecommendationAssistant(groups[i].messages)
+    if (finalMessage?.id === targetMessageId) {
+      targetGroupMessages = groups[i].messages
+      break
+    }
+  }
+  if (!targetGroupMessages) return null
+
+  const missing = collectMissingDeferredDescriptors(targetGroupMessages, sessionId, engineSource)
+  if (!missing.length) return null
+
+  const loadBody = options.loadBody ?? getMessageBody
+  const loadedEntries = await Promise.all(
+    missing.map(async deferred => [
+      deferredDescriptorKey(deferred),
+      await loadDeferredMessageContent(deferred, engineSource, loadBody, extractText)
+    ] as const)
+  )
+  if (options.engineSource === undefined && engineSource !== getEngineSource()) return null
+  const resolvedOverrides = new Map<string, DeferredMessageContent>(loadedEntries)
+  const latestMessages = options.getLatestMessages ? options.getLatestMessages() : messages
+  if (!latestMessages.length) return null
+  const latestGroups = sessionConversationGroups(latestMessages)
+  for (let i = latestGroups.length - 1; i >= 0; i -= 1) {
+    const finalMessage = getCompletedRecommendationAssistant(latestGroups[i].messages)
+    if (finalMessage?.id === targetMessageId) {
+      return buildNextStepContextAtGroup(latestGroups, i, sessionId, engineSource, resolvedOverrides)
     }
   }
   return null

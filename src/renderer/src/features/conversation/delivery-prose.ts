@@ -7,6 +7,14 @@ import { isDeliverableCardFile, streamMediaDeliverableKind } from '../artifacts/
 
 const markdown = new Marked({ gfm: true })
 
+/** Match the gallery's published outputs, not input references or unrelated files. */
+export function withGalleryImages(context: ChatFileContext, result: FinalResult | undefined): ChatFileContext {
+  if (result?.presentation !== 'generated-image' || result.sessionId !== context.sessionId) return context
+  const key = (path: string): string => sessionChangePathKey(path, context.workspaceRoot)
+  const paths = new Set(result.items.filter(item => isGeneratedImageOutput(result, item)).map(item => key(item.path)))
+  return paths.size ? { ...context, isGalleryImage: path => paths.has(key(path)) } : context
+}
+
 function plainLabel(tokens: Token[]): string | undefined {
   let label = ''
   for (const token of tokens) {

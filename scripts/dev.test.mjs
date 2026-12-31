@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, realpathSync, lstatSync, rmSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { prepareDevEngine, startDev } from './dev.mjs'
+import { classifyInterruptedExit, prepareDevEngine, runOwned, startDev } from './dev.mjs'
 
 const repo = realpathSync(fileURLToPath(new URL('../', import.meta.url)))
 const fixtures = join(repo, '.e2e-tmp', 'dev-engine-contract')
@@ -121,4 +121,19 @@ test('prepare-only validates the build without launching Electron or an engine',
   const f = fixture(t); let calls = 0
   const result = await startDev({ root: f.root, args: ['--prepare-only'], prepare: async () => ({ entryPath: 'prepared' }), run: async () => { calls++ } })
   assert.equal(result.entryPath, 'prepared'); assert.equal(calls, 0)
+})
+test('Ctrl+C / STATUS_CONTROL_C_EXIT stops dev cleanly without misreporting a crash', async () => {
+  assert.equal(classifyInterruptedExit(3221225786, null, null), 'SIGINT')
+  assert.equal(classifyInterruptedExit(null, 'SIGINT', null), 'SIGINT')
+  assert.equal(classifyInterruptedExit(null, 'SIGTERM', null), 'SIGTERM')
+  assert.equal(classifyInterruptedExit(1, null, 'SIGINT'), 'SIGINT')
+  assert.equal(classifyInterruptedExit(1, null, null), null)
+  await assert.rejects(
+    runOwned(process.execPath, ['-e', 'process.exit(0xC000013A)']),
+    error => Boolean(error && error.interrupted === true && error.code === 'DEV_INTERRUPTED' && error.exitCode === 130)
+  )
+  await assert.rejects(
+    runOwned(process.execPath, ['-e', 'process.exit(2)']),
+    error => Boolean(error && !error.interrupted && /开发进程未完成（2）/.test(error.message))
+  )
 })

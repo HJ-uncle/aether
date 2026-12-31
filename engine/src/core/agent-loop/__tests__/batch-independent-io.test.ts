@@ -169,6 +169,51 @@ describe('independent file operations share a model round without losing executi
     expect(f.ctx.runObserver?.onOutcome).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'blocked', stopReason: 'permission' }))
   })
 
+  it('runs a leading contiguous readonly prefix before parking for approval, while deferring post-write reads', async () => {
+    const f = fixture([read('read-before', 'before.ts'), write('approval', 'a.ts'), read('read-after', 'a.ts')])
+    const settledOrder: string[] = []
+    f.ctx.tools.preflight = vi.fn(async (_name: string, _args: unknown, invocation: AgentContext): Promise<ToolResult | undefined> =>
+      invocation.currentToolCallId === 'approval'
+        ? { success: false, output: 'Requires approval', needsConfirmation: true }
+        : undefined)
+    f.ctx.tools.execute = vi.fn(async (_name: string, _args: unknown, invocation: AgentContext): Promise<ToolResult> => {
+      f.executed.push(invocation.currentToolCallId!)
+      return { success: true, status: 'succeeded', output: `read:${invocation.currentToolCallId}` }
+    })
+    const { executeToolBatch } = await import('../tool-batch.js')
+    const batch = await executeToolBatch(
+      [
+        { messageId: 'm-read-before', call: { id: 'read-before', name: 'read_file', args: { path: 'before.ts' }, _rawArgs: '{"path":"before.ts"}' } },
+        { messageId: 'm-approval', call: { id: 'approval', name: 'write_file', args: { path: 'a.ts', data: 'x' }, _rawArgs: '{"path":"a.ts","data":"x"}' } },
+        { messageId: 'm-read-after', call: { id: 'read-after', name: 'read_file', args: { path: 'a.ts' }, _rawArgs: '{"path":"a.ts"}' } },
+      ],
+      f.ctx,
+      undefined, undefined, undefined, undefined, undefined, {}, undefined,
+      async entries => { for (const entry of entries) settledOrder.push(`${entry.index}:${entry.result.status}`) }
+    )
+    expect(f.executed).toEqual(['read-before'])
+    expect(settledOrder).toEqual(['0:succeeded'])
+    expect(batch.results.map(result => result.status)).toEqual(['succeeded', 'waiting', 'waiting'])
+    expect(batch.deferredToolCalls?.map(item => item.call.id)).toEqual(['read-after'])
+  })
+
+  it('continues past non-blocking ask_user without parking the batch', async () => {
+    const f = fixture([
+      call('ask-opt', 'ask_user', { blocking: false, question: '风格', options: ['简洁', '详细'] }),
+      read('read-after', 'README.md'),
+    ])
+    f.ctx.tools.execute = vi.fn(async (_name: string, _args: unknown, invocation: AgentContext): Promise<ToolResult> => {
+      f.executed.push(invocation.currentToolCallId!)
+      return invocation.currentToolCallId === 'ask-opt'
+        ? { success: true, status: 'succeeded', output: 'non-blocking', metadata: { askUserMode: 'non_blocking' } }
+        : { success: true, status: 'succeeded', output: 'readme' }
+    })
+    const frames = await f.run()
+    expect(f.executed).toEqual(['ask-opt', 'read-after'])
+    expect(f.ctx.onPending).not.toHaveBeenCalled()
+    expect(results(frames).map(result => result.status)).toEqual(['succeeded', 'succeeded'])
+  })
+
   it('retains a completed write receipt but never starts queued writes after cancellation', async () => {
     const f = fixture([write('completed'), write('queued-a'), write('queued-b')])
     f.ctx.tools.execute = vi.fn(async (_name, _args, invocation) => {

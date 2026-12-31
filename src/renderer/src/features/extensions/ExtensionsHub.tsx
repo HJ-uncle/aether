@@ -1,6 +1,7 @@
 import { Suspense, type JSX } from 'react'
 import { Icon, type IconName } from '@renderer/ui/icons'
 import type { Page } from '@renderer/app/navigation'
+import { useT } from '@renderer/core/i18n'
 import './extensions-hub.css'
 
 export type ExtensionsHubTab = 'plugins' | 'connectors' | 'skills' | 'agents' | 'automations'
@@ -21,13 +22,15 @@ export function extensionsHubTabToPage(tab: ExtensionsHubTab): Page {
   return 'plugins'
 }
 
-const HUB_TABS: Array<{ id: ExtensionsHubTab; label: string; icon: IconName; hint: string }> = [
-  { id: 'plugins', label: '插件', icon: 'puzzle', hint: '微应用、原生/网页界面与工具包（支持发现市场与本地开发）' },
-  { id: 'connectors', label: '连接器 (MCP)', icon: 'plug', hint: '外部服务数据源与托管远端 MCP 工具（默认按需加载）' },
-  { id: 'skills', label: '技能 (Skill)', icon: 'book-open', hint: '按领域沉淀的 AI 流程指引与规范文档' },
-  { id: 'agents', label: 'Agent', icon: 'account-outline', hint: '定制 Agent 角色配置与模板' },
-  { id: 'automations', label: '自动化', icon: 'clock-outline', hint: '按计划执行周期性任务并回看运行记录' },
-]
+function getHubTabs(t: ReturnType<typeof useT>): Array<{ id: ExtensionsHubTab; label: string; icon: IconName; hint: string }> {
+  return [
+    { id: 'plugins', label: t('extensions.hub.plugins.label'), icon: 'puzzle', hint: t('extensions.hub.plugins.hint') },
+    { id: 'connectors', label: t('extensions.hub.connectors.label'), icon: 'plug', hint: t('extensions.hub.connectors.hint') },
+    { id: 'skills', label: t('extensions.hub.skills.label'), icon: 'book-open', hint: t('extensions.hub.skills.hint') },
+    { id: 'agents', label: t('extensions.hub.agents.label'), icon: 'account-outline', hint: t('extensions.hub.agents.hint') },
+    { id: 'automations', label: t('extensions.hub.automations.label'), icon: 'clock-outline', hint: t('extensions.hub.automations.hint') },
+  ]
+}
 
 export function ExtensionsHub({
   activeTab,
@@ -40,12 +43,14 @@ export function ExtensionsHub({
   badges?: Partial<Record<ExtensionsHubTab, number>>
   children: JSX.Element
 }): JSX.Element {
+  const t = useT()
+  const hubTabs = getHubTabs(t)
   return (
     <div className="extensions-hub" data-extensions-tab={activeTab}>
-      <nav className="extensions-hub__nav" aria-label="扩展中心分域">
+      <nav className="extensions-hub__nav" aria-label={t('extensions.hub.navAria')}>
         <div className="extensions-hub__nav-inner">
           <div className="extensions-hub__tabs" role="tablist">
-            {HUB_TABS.map(tab => {
+            {hubTabs.map(tab => {
               const badge = badges?.[tab.id] ?? 0
               return (
                 <button
@@ -66,7 +71,7 @@ export function ExtensionsHub({
         </div>
       </nav>
       <div className="extensions-hub__content">
-        <Suspense fallback={<div className="extensions-hub__loading" role="status">加载中…</div>}>
+        <Suspense fallback={<div className="extensions-hub__loading" role="status">{t('extensions.hub.loading')}</div>}>
           {children}
         </Suspense>
       </div>

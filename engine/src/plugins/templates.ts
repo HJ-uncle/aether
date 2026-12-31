@@ -10,7 +10,7 @@ export const PLUGIN_TEMPLATE_PROTOCOL = Object.freeze({
   apiVersion: 1,
   runtime: 'node',
   toolNames: 'stdin.tool 使用 manifest.tools[].name 的本地工具名，不使用 plugin_<id>_<name> 全局名。',
-  stdin: '宿主写入一份 UTF-8 JSON {tool,args} 后关闭 stdin（EOF）；入口通过 for await 读取到 EOF，再解析和执行。',
+  stdin: '宿主写入一份 UTF-8 JSON {tool,args} 后关闭 stdin（EOF）；入口通过 for await 读取到 EOF，或使用 $AE.defineTools({ toolName: (args) => result }) 自动处理。',
   stdout: '成功时 stdout 只输出一行 JSON {result,artifacts?}，随后退出；不要将日志、Markdown 或 HTML 作为协议输出。',
   errors: '异常写入 stderr，并以非零状态退出；不得将 {error:...}、{success:false,...} 包装为成功 result。stderr 也可用于诊断日志。',
   artifacts: '产物通过 artifacts:[{path,content,encoding?:"utf8"|"base64"}] 返回；path 为安全相对路径，测试仅预览，实际会话由宿主写入工作区并记录回退。',
@@ -18,11 +18,11 @@ export const PLUGIN_TEMPLATE_PROTOCOL = Object.freeze({
   examples: 'examples/cases.json 使用 {cases:[{name,tool,args,expected}]}；expected 精确匹配 result。独立 npm test 验证业务断言，不替代宿主 inputSchema、产物路径/大小校验；通过后仍需引擎 check/test 或管理页测试，再发布。',
   authoring: '先用 plugin_get_template 获取目录与 SDK 摘要，再用 plugin_scaffold({templateId,id,directory}) 一次生成完整本地工程；不要逐页读取和抄写模板。打开开发模式后编辑源码、刷新并验证。基于最接近的模板保留已有核心实现与边界用例；自定义需求必须继续实现，获得脚手架不等于需求完成。实际没有执行的案例不得宣称通过。',
   ui: 'manifest.contributes 支持 pages/navigation/workspaceTabs/services/commands/menus/views/statusBar/settings/editorDecorations/hooks/background；完整位置与严格 schema 见返回的 contributions。tool 页面按 inputSchema 生成表单；native 页面加载包内 {version:1,root:Node} 声明式 JSON 组件树；webview 页面加载包内自包含 HTML，运行于不透明源 iframe。两者只能调用白名单工具与授权 SDK，不开放任意 Electron IPC 或宿主 React/JavaScript 注入。',
-  download: '自定义页面使用 await aetherPlugin.download({fileName:"report.json",content:"...",encoding:"utf8"})，encoding 可为 utf8（默认）或 base64。用户点击导出后由宿主显示原生保存对话框，返回 {saved:boolean,bytes?:number}，不返回本机路径。fileName 必须是单文件名，不含路径，解码后最多 16 MiB；图片可在 iframe 本地 Canvas 处理后 base64 导出，无需传给 Node 工具。不要使用被沙箱禁止的 a[download] 或网络上传代替。',
+  download: '自定义页面使用 await $AE.download({fileName:"report.json",content:"...",encoding:"utf8"})（兼容 aetherPlugin.download），encoding 可为 utf8（默认）或 base64。用户点击导出后由宿主显示原生保存对话框，返回 {saved:boolean,bytes?:number}，不返回本机路径。fileName 必须是单文件名，不含路径（UTF-8 ≤ 240 字节）。不要使用被沙箱禁止的 a[download] 或网络上传代替。',
   uiBridge: '页面用 $AE（兼容 aetherPlugin 的原有页面方法）。await $AE.invoke(tool,args) 返回完整调用回执 {result,artifacts,stderr,durationMs,plugin:{id,revision,hash}}；业务结果位于 receipt.result。await $AE.context() 返回扁平 {sessionId:string|null,workspacePath:string|null,engineReady:boolean,pluginId:string,revision:number}。Node 工具共享 $AE 平台能力与 context()，不提供页面专属 invoke/download/navigate/services；独立 npm test 不注入 SDK。上下文由宿主绑定，平台工作区能力自动使用绑定工作区；自定义工具的 root/workspace 参数仍须显式传入。',
   uiTheme: '页面应使用宿主实际提供的 CSS 变量：--bg-app、--bg-surface、--bg-elevated、--bg-input、--bg-hover、--bg-active、--fg、--fg-strong、--fg-muted、--fg-faint、--accent、--accent-hover、--accent-fg、--accent-soft、--border、--border-strong。color-scheme 与 data-appearance 自动随宿主 light/dark 更新。不要猜测 --background、--foreground、--primary 等其他框架变量。',
-  limits: '每次 Node 工具调用的整份 JSON 输入默认最多 256 KiB，输出最多 2 MiB，最多 16 个 artifacts 且解码内容合计最多 2 MiB；不能用 inputSchema.maxLength 扩大宿主限制。页面应检查实际 UTF-8 输入大小并显示明确范围，或分批处理。自定义页面 download 是独立的用户保存通道，解码后最大 16 MiB，不等于工具输入限制。',
-  background: '每次工具调用启动独立 Node 进程，完成即退出。contributes.services 是应用内服务状态；需要跨页面、关闭窗口和跨引擎重启的周期任务请声明 contributes.background 并请求 background.run。后台由引擎调度并持久化 nextRunAt，间隔至少1000ms，错过多次最多补跑一次，不重叠执行；撤权/停用/卸载会中止并清理。完全退出应用后不执行，下次引擎启动恢复，不是操作系统服务或开机任务。hooks 需 events.subscribe，工具从 args.event 读取宿主事件，不能自行伪造宿主事件。',
+  limits: 'Published / Dev 工具默认附带 30 秒空闲超时护栏（活跃 $AE 能力调用或流式输出自动续期，单次总上限 5 分钟；显式 timeoutMs: 0 可关闭）。输入/输出/stderr 字节上限默认关闭（可通过 AETHER_PLUGIN_MAX_INPUT_BYTES / AETHER_PLUGIN_MAX_OUTPUT_BYTES / AETHER_PLUGIN_MAX_STDERR_BYTES 按需开启），返回 stderr 最多 64 KiB 尾部预览；独立工程测试默认不强加时限（仅支持 AETHER_PLUGIN_TEST_TIMEOUT_MS）。产物数量和内容不设插件专属上限。自定义页面 download 为独立用户保存通道，无插件专属容量上限。',
+  background: '每次工具调用默认启动独立 Node 进程（完成即退出；也可设为 executionMode:"persistent" 配合 $AE.defineTools() 复用热进程池）。contributes.services 是应用内状态快照；需要跨页面、关闭窗口和跨引擎重启的周期任务请声明 contributes.background 并请求 background.run。后台由引擎调度并持久化 nextRunAt，间隔 1 秒至 7 天，错过多次最多补跑一次，不重叠执行，默认超时 60 秒；失败后指数退避最长 30 分钟，连续失败 5 次进入 paused（重启不会自动解除）。撤权/停用/卸载会中止并清理。hooks 需 events.subscribe，普通 hook 默认 15 秒超时，连续失败 5 次熔断 5 分钟，工具从 args.event 读取宿主事件。',
   capabilities: '$AE 提供 session、models、ai、agents、skills、workspace、knowledge、mcp、settings；完整方法见工程 aether-sdk.d.ts，快速示例见 QUICKSTART.md。manifest.permissions.requested 声明权限，用户可在插件权限面板单独或批量授权。默认拒绝，撤权阻止后续调用。模型凭据由平台持有，无须插件另配密钥。settings 仅保存此插件的设置；能力声明不能绕过绑定会话、工作区和租户边界。',
 } as const)
 

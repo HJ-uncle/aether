@@ -1,5 +1,6 @@
 import { type JSX, useRef, useEffect } from 'react'
 import { sessionPaneRatio, sessionSplitRatio } from '../features/sessions/view-performance'
+import { useT } from '@renderer/core/i18n'
 
 export function SessionDivider({
   ratio,
@@ -8,6 +9,7 @@ export function SessionDivider({
   ratio: number
   setRatio: (ratio: number) => void
 }): JSX.Element {
+  const t = useT()
   const drag = useRef<{ element: HTMLDivElement; parent: HTMLElement; startX: number; startRatio: number; width: number; next: number } | null>(null)
   const frame = useRef<number | null>(null)
   const paint = (): void => {
@@ -37,7 +39,7 @@ export function SessionDivider({
     <div
       className="work-divider"
       role="separator"
-      aria-label="调整对话与工作区宽度"
+      aria-label={t('ui.paneDivider.defaultLabel')}
       aria-orientation="vertical"
       aria-valuemin={35}
       aria-valuemax={62}
@@ -92,6 +94,7 @@ export function SessionPanelDivider({
   max?: number
   reverse?: boolean
 }): JSX.Element {
+  const t = useT()
   const drag = useRef<{ element: HTMLDivElement; parent: HTMLElement; startX: number; startRatio: number; width: number; next: number } | null>(null)
   const frame = useRef<number | null>(null)
   const paint = (): void => {
@@ -124,7 +127,7 @@ export function SessionPanelDivider({
       className="work-panel-divider"
       role="separator"
       aria-label={label}
-      title={defaultRatio === undefined ? undefined : `${label}（双击恢复默认宽度）`}
+      title={defaultRatio === undefined ? undefined : t('ui.paneDivider.doubleClickHint', { label })}
       onDoubleClick={defaultRatio === undefined ? undefined : () => setRatio(defaultRatio)}
       aria-orientation="vertical"
       aria-valuemin={min}

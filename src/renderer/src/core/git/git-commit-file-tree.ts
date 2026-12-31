@@ -1,4 +1,5 @@
 import type { GitCommitFileChange } from '@shared/git-types'
+import { compareLocaleText } from '../i18n/formatters'
 
 export interface GitCommitFileTreeNode {
   path: string
@@ -27,7 +28,7 @@ export interface CommitDialogFileWindow {
   bottomSpacer: number
 }
 
-const naturalOrder = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' })
+const NATURAL_ORDER_OPTIONS: Intl.CollatorOptions = { numeric: true, sensitivity: 'base' }
 
 /** Preserve real ancestry; grouping by similar path prefixes can misplace files. */
 export function buildCommitFileTree(files: readonly GitCommitFileChange[]): GitCommitFileTreeNode[] {
@@ -64,7 +65,7 @@ export function buildCommitFileTree(files: readonly GitCommitFileChange[]): GitC
     }
     return directory
   }).sort((a, b) => Number(!!b.children) - Number(!!a.children)
-    || naturalOrder.compare(a.name, b.name) || a.name.localeCompare(b.name, 'zh-CN'))
+    || compareLocaleText(a.name, b.name, NATURAL_ORDER_OPTIONS) || compareLocaleText(a.name, b.name))
 
   return compactAndSort(roots)
 }

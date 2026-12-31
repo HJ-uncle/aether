@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { SQLiteAgentStore, type Agent, type CreateAgentInput, type UpdateAgentInput } from '../storage/agent/index.js'
 import { AgentConfigurationConflict, agentConfigurationRevision } from '../storage/agent/configuration.js'
+import { AGENT_MEDIA_TOOL_NAMES } from '../tools/agent-media-permissions.js'
 import { isDefaultTool } from '../tools/tool-exposure.js'
 import { normalizeToolName, type ToolProfile } from '../tools/tool-profile.js'
 import { PLUGIN_MANAGEMENT_TOOLS } from '../tools/toolkits.js'
@@ -40,14 +41,16 @@ export function agentManagementFailure(error: unknown): { code: number; message:
   return { code: 50000, message: error instanceof Error ? error.message : String(error) }
 }
 
-/** Use executable defaults (including OSM), without external discovery. */
+/** Recommended configuration for new Agents and the built-in Code identity, not a live registry. */
 export async function recommendedAgentTools(toolProfile: ToolProfile = 'general'): Promise<string[]> {
   // Lazy to avoid the factory -> Agent tools -> management service import cycle.
   const { createToolRegistry } = await import('../tools/registry-factory.js')
   const { registry } = await createToolRegistry({ toolProfile,
     allowedMcpServers: [], allowedSkills: [], strictSkillBindings: true })
-  return registry.list().map(tool => tool.name)
+  const defaults = registry.list().map(tool => tool.name)
     .filter(name => isDefaultTool(name) && name !== 'plan_update' && name !== 'load_tools')
+  // Media permissions are configurable before a model is connected. Never append them to stored lists.
+  return toolProfile === 'general' ? [...defaults, ...AGENT_MEDIA_TOOL_NAMES] : defaults
 }
 
 export type AgentManagementStore = Pick<SQLiteAgentStore, 'list' | 'getById' | 'create' | 'update' | 'delete'>

@@ -8,6 +8,8 @@ import { directMediaSlotOf, isMediaConnectionRef, isImageModel } from '@shared/m
 import { composerMediaSelectionOf, resolveExplicitMediaDelegate, type ComposerMediaSelections } from './image-delegate'
 import { resolveCatalogModel } from './model-selection'
 import type { EngineModel } from './models'
+import { t } from '../i18n'
+import { localizeSharedMessage } from '../errors/localized-error'
 
 interface DraftSlot {
   connectionId: string
@@ -112,7 +114,7 @@ export function mediaTurnOverridesFromDraft(draft: MediaTurnDraft | undefined): 
     const fields = MEDIA_TURN_FIELDS[slot].flatMap(field => {
       const value = raw[field]?.trim()
       if (!value) return []
-      if (field === 'speed' && !/^\d+(?:\.\d{1,2})?$/.test(value)) throw new Error('语速须为 0.1 到 4 之间的倍率，最多两位小数。')
+      if (field === 'speed' && !/^\d+(?:\.\d{1,2})?$/.test(value)) throw new Error(t('core.media.speechSpeedRange'))
       return [[field, field === 'speed' ? Number(value) : value]]
     })
     overrides[slot] = { connectionId: item.connectionId, ...Object.fromEntries(fields) }
@@ -171,7 +173,8 @@ export function selectedMediaTurnModels(
   if (primaryChoice && (!primary || primary.isEnabled === false) ||
     (primary?.resolvedCapabilities?.toolCalling ?? primary?.capabilities?.toolCalling) === false) return {}
   const result: MediaTurnModels = {}
-  for (const slot of ['image', 'video', 'audio-tts', 'audio-music'] as const) {
+  // V1 accepts image parameters only for a directly selected image model.
+  for (const slot of ['video', 'audio-tts', 'audio-music'] as const) {
     const selection = composerMediaSelectionOf(delegates, slot)
     if (selection.kind !== 'explicit') continue
     const { model } = resolveExplicitMediaDelegate(slot, selection.connectionId, catalog)
@@ -182,12 +185,13 @@ export function selectedMediaTurnModels(
 
 export function mediaTurnDraftIssue(draft: MediaTurnDraft | undefined, models: MediaTurnModels, directMedia = false): string {
   const direct = directMedia ? Object.entries(models).find(([, model]) => directMediaSlotOf(model)) as [MediaTurnSlot, EngineModel] | undefined : undefined
-  if (draft && MEDIA_TURN_SLOTS.some(slot => draft[slot] && draft[slot].connectionId !== models[slot]?.id)) return MEDIA_TURN_CONNECTION_CHANGED
+  if (draft?.image && !models.image && !directMedia) return t('conversation.imageDelegation.directParams')
+  if (draft && MEDIA_TURN_SLOTS.some(slot => draft[slot] && draft[slot].connectionId !== models[slot]?.id)) return localizeSharedMessage(MEDIA_TURN_CONNECTION_CHANGED)
   try {
     if (direct) {
       const model = direct[1]
       const slot = directMediaSlotOf(model)
-      if (!slot || model.isEnabled === false) return MEDIA_TURN_CONNECTION_CHANGED
+      if (!slot || model.isEnabled === false) return localizeSharedMessage(MEDIA_TURN_CONNECTION_CHANGED)
       const request = directMediaFromDraft(draft, {
         version: 1, slot, connectionId: model.id, operation: DIRECT_MEDIA_OPERATIONS[slot], params: {}
       })
@@ -199,5 +203,5 @@ export function mediaTurnDraftIssue(draft: MediaTurnDraft | undefined, models: M
       readDirectMedia(request, { model: model.id, mediaConfig })
     } else mediaTurnOverridesFromDraft(draft)
     return ''
-  } catch (error) { return error instanceof Error ? error.message : MEDIA_TURN_INVALID }
+  } catch (error) { return localizeSharedMessage(error instanceof Error ? error.message : MEDIA_TURN_INVALID) }
 }

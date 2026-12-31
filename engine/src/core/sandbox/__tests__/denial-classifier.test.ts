@@ -78,6 +78,21 @@ describe('classifySandboxDenial', () => {
       expect(res!.notice).toContain('escalationReason')
     }
   })
+
+  it('classifies PowerShell ConstrainedLanguage denials under enforced sandbox even when exitCode is 0', () => {
+    for (const stderr of [
+      'Add-Type : 无法定义新类型。约束模式不支持此操作。',
+      'Add-Type : Cannot define a new type. ConstrainedLanguage mode does not allow it.',
+      'Cannot invoke method. Method invocation is supported only on core types in this language mode.',
+    ]) {
+      const res = classifySandboxDenial(winWorkspaceWrite, 0, stderr)
+      expect(res, stderr).toBeDefined()
+      expect(res!.category).toBe('language_mode')
+      expect(res!.notice).toContain('[sandbox:blocked category=language_mode')
+      expect(res!.notice).toContain('unsandboxed=true')
+    }
+    expect(classifySandboxDenial({ ...winWorkspaceWrite, enforced: false }, 0, '无法定义新类型。约束模式不支持')).toBeUndefined()
+  })
 })
 
 describe('detectWindowsAppContainerPipeHangCommand', () => {

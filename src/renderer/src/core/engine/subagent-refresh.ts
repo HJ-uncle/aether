@@ -1,5 +1,6 @@
 import type { SubagentRun } from '@shared/subagent'
 import { isSubagentActive } from './subagent-state'
+import { t } from '../i18n'
 
 export const SUBAGENT_REFRESH_MAX_REQUESTS = 8
 export const SUBAGENT_REFRESH_MAX_CONCURRENCY = 2
@@ -48,7 +49,7 @@ export async function withSubagentReadPermit<T>(
     else backgroundInFlight++
   } else {
     if (foregroundWaiters.length + backgroundWaiters.length >= 32) {
-      throw new Error('子代理观察队列已满，请稍后重试')
+      throw new Error(t('core.subagentRefresh.queueFull'))
     }
     const queue = priority === 'foreground' ? foregroundWaiters : backgroundWaiters
     await new Promise<void>(resolve => queue.push(resolve))

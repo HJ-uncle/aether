@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process'
-import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { createHash } from 'node:crypto'
+import { copyFileSync, cpSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import helpers from './windows-helpers.cjs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createBuildManifest } from '../src/runtime/build-identity.js'
@@ -33,43 +33,7 @@ const shellAsset = path.join(root, 'dist/terminal/workspace-shell.mjs')
 mkdirSync(path.dirname(shellAsset), { recursive: true })
 copyFileSync(path.join(root, 'src/terminal/workspace-shell.mjs'), shellAsset)
 copyFileSync(path.join(root,'src/api/http/admin/icon.png'), path.join(root,'dist/api/http/admin/icon.png'))
-// Windows command jobs require the build-time packaged Job Object supervisor and OS sandbox runner; tsc does not copy assets.
-const commandSupervisorAssets = path.join(root, 'dist/core/command-jobs/assets')
-mkdirSync(commandSupervisorAssets, { recursive: true })
-for (const name of [
-  'command-supervisor.exe',
-  'command-supervisor.sha256',
-  'command-supervisor.cs',
-  'aether-sandbox-runner.exe',
-  'aether-sandbox-runner.sha256',
-  'aether-sandbox-runner.cs',
-]) {
-  const source = path.join(root, 'src/core/command-jobs/assets', name)
-  const destination = path.join(commandSupervisorAssets, name)
-  if (!existsSync(destination) || !readFileSync(destination).equals(readFileSync(source))) copyFileSync(source, destination)
-  if (name === 'command-supervisor.exe' || name === 'aether-sandbox-runner.exe') {
-    const actual = createHash('sha256').update(readFileSync(destination)).digest('hex')
-    const expected = readFileSync(path.join(root, 'src/core/command-jobs/assets', name.replace(/\.exe$/, '.sha256')), 'utf8').trim().split(/\s+/, 1)[0]
-    if (actual !== expected) throw new Error(`Windows command asset integrity check failed during build: ${name}`)
-  }
-}
-// Controlled Windows Desktop CUA helper assets; tsc does not copy native executables.
-const desktopCuaAssets = path.join(root, 'dist/tools/desktop/assets')
-mkdirSync(desktopCuaAssets, { recursive: true })
-for (const name of [
-  'aether-desktop-cua.exe',
-  'aether-desktop-cua.sha256',
-  'aether-desktop-cua.cs',
-]) {
-  const source = path.join(root, 'src/tools/desktop/assets', name)
-  const destination = path.join(desktopCuaAssets, name)
-  if (!existsSync(destination) || !readFileSync(destination).equals(readFileSync(source))) copyFileSync(source, destination)
-  if (name === 'aether-desktop-cua.exe') {
-    const actual = createHash('sha256').update(readFileSync(destination)).digest('hex')
-    const expected = readFileSync(path.join(root, 'src/tools/desktop/assets', 'aether-desktop-cua.sha256'), 'utf8').trim().split(/\s+/, 1)[0]
-    if (actual !== expected) throw new Error(`Windows desktop CUA asset integrity check failed during build: ${name}`)
-  }
-}
+helpers.buildTscHelpers(root, path.join(root, 'dist'))
 // Skill Markdown and references are runtime assets, included under dist/**.
 cpSync(path.join(root, 'src/skills/builtin'), path.join(root, 'dist/skills/builtin'), { recursive: true })
 const after = createBuildManifest(root)

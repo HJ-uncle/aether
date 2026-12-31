@@ -504,6 +504,27 @@
 .work-permission__decisions > .btn {
   min-width: 76px;
   min-height: 30px;
+  transition:
+    color var(--duration-fast) var(--ease-out),
+    background-color var(--duration-fast) var(--ease-out),
+    border-color var(--duration-fast) var(--ease-out),
+    box-shadow var(--duration-fast) var(--ease-out),
+    opacity var(--duration-fast) var(--ease-out),
+    transform var(--duration-fast) var(--ease-out);
+}
+.work-permission__decisions > .btn:active:not(:disabled),
+.work-permission .work-permission__access:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.work-pending[aria-busy='true'] .work-permission__decisions > .btn[data-pending-action='true'],
+.work-pending[aria-busy='true'] .work-permission__access[data-pending-action='true'] {
+  opacity: 0.92;
+  cursor: progress;
+  transform: scale(0.985);
+}
+.work-pending[aria-busy='true'] .work-permission__decisions > .btn:not([data-pending-action='true']),
+.work-pending[aria-busy='true'] .work-permission__access:not([data-pending-action='true']) {
+  opacity: 0.35;
 }
 .work-permission .work-permission__access {
   display: inline-flex;
@@ -521,6 +542,20 @@
   font-weight: 500;
   text-align: left;
   cursor: pointer;
+  transition:
+    color var(--duration-fast) var(--ease-out),
+    background-color var(--duration-fast) var(--ease-out),
+    border-color var(--duration-fast) var(--ease-out),
+    box-shadow var(--duration-fast) var(--ease-out),
+    opacity var(--duration-fast) var(--ease-out),
+    transform var(--duration-fast) var(--ease-out);
+}
+@media (prefers-reduced-motion: reduce) {
+  .work-permission__decisions > .btn,
+  .work-permission .work-permission__access {
+    transition: none;
+    transform: none;
+  }
 }
 .work-permission__access > svg {
   flex: none;
@@ -980,7 +1015,7 @@
   margin: 0 20px 10px;
   padding: 7px 10px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius);
   background: var(--bg-elevated);
   color: var(--fg);
   font-size: 12px;
@@ -1028,7 +1063,7 @@
   margin: 0 20px 10px;
   padding: 7px 10px;
   border: 1px solid color-mix(in srgb, var(--warn) 42%, transparent);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius);
   background: var(--warn-soft);
   color: var(--fg-strong);
   font-size: 12px;
@@ -1050,7 +1085,7 @@
   margin: 0 20px 10px;
   padding: 6px 10px;
   border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--border));
-  border-radius: var(--radius-md);
+  border-radius: var(--radius);
   background: color-mix(in srgb, var(--accent) 8%, var(--bg-surface));
   color: var(--fg);
   font-size: 12px;

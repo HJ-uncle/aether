@@ -32,7 +32,7 @@ async function windowSize(width: number, height = 900): Promise<void> {
 }
 async function openSettings(appearance: 'light' | 'dark' = 'light', width = 1320): Promise<void> {
   await windowSize(width)
-  await page.locator('.status-bar__engine').getByRole('button', { name: '引擎：就绪', exact: true }).click()
+  await page.locator('.status-bar__engine').getByRole('button', { name: '引擎就绪', exact: true }).click()
   await expect(settings()).toBeVisible()
   await settings().getByRole('tab', { name: '外观', exact: true }).click()
   await settings().getByRole('radio', { name: appearance === 'light' ? '浅色' : '深色', exact: true }).click()
@@ -118,7 +118,7 @@ test.beforeAll(async () => {
   app = await electron.launch({ args: [process.env.AETHER_E2E_APP_ENTRY || join(root, 'out/main/index.js'), `--user-data-dir=${profile}`], cwd: root, env })
   page = await app.firstWindow(); page.on('pageerror', error => errors.push(error.message)); page.on('crash', () => errors.push('Renderer crashed'))
   await app.evaluate(({ BrowserWindow }) => { const win = BrowserWindow.getAllWindows()[0]; win.setContentSize(1320, 900); win.show(); win.focus() })
-  await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+  await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
 })
 test.beforeEach(async () => {
   fixture.reset()
@@ -130,7 +130,7 @@ test.beforeEach(async () => {
     localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 60 }))
   }, { storageKey, task: mcpSettingsTask, model: mcpSettingsModel })
   await page.reload()
-  await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+  await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
   await expect(page.locator('.work-task-heading h1')).toHaveText(mcpSettingsTask.title)
   await expect(page.locator('.work-view')).toContainText('MCP_SETTINGS_READY')
 })

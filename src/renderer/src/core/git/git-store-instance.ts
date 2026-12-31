@@ -34,6 +34,7 @@ import { onWorkspaceConnectionChanged, workspaceConnectionKey } from '../workspa
 import { getWorkspaceState } from '../workspace/workspace-store'
 
 /** 路径归一化（跨 Windows / POSIX 比较用） */
+import { t } from '../i18n'
 function normalizePath(p: string): string {
   return p.replace(/\\/g, '/').toLowerCase()
 }
@@ -217,12 +218,16 @@ export function createGitStore(options: GitStoreOptions = {}) {
     return createGitClient(await captureTarget())
   }
   const lane = createGitQueryLane()
-  function read<T>(run: (client: ScopedGitClient) => Promise<T>): Promise<T> {
+  function read<T>(
+    run: (client: ScopedGitClient, target: TransportTarget) => Promise<T>,
+    options?: { background?: boolean }
+  ): Promise<T> {
     const selection = captureGitTarget()
     return lane.schedule(async () => {
       assertGitTarget(selection)
-      return run(await getClient())
-    })
+      const target = await captureTarget()
+      return run(createGitClient(target), target)
+    }, options?.background)
   }
   function query<T>(name: string, cwd: string, args: unknown[], run: (client: ScopedGitClient) => Promise<T>,
     background = false, captured?: ScopedGitClient): Promise<T> {
@@ -546,7 +551,7 @@ export function createGitStore(options: GitStoreOptions = {}) {
     return sameGitTarget(target) || Boolean(options.captureTarget && ownsSelection(target))
   }
   function assertGitTarget(target: GitTarget): void {
-    if (!sameGitTarget(target)) throw new Error('工作区连接或目录已经切换，已取消旧 Git 操作')
+    if (!sameGitTarget(target)) throw new Error(t('core.gitStore.workspaceSwitched'))
   }
 
   async function loadResult<T extends GitResult>(
@@ -557,12 +562,12 @@ export function createGitStore(options: GitStoreOptions = {}) {
     try {
       const result = await action()
       if (!current()) return undefined
-      if (!result.success) setState({ errorMessage: result.error || '读取 Git 数据失败', errorCode: result.errorCode })
+      if (!result.success) setState({ errorMessage: result.error || t('core.gitStore.readDataFailed'), errorCode: result.errorCode })
       return result
     } catch (error) {
       if (current()) {
         const failure = gitFailure(error)
-        setState({ errorMessage: failure.error || '读取 Git 数据失败', errorCode: failure.errorCode })
+        setState({ errorMessage: failure.error || t('core.gitStore.readDataFailed'), errorCode: failure.errorCode })
       }
       return undefined
     }
@@ -729,14 +734,14 @@ export function createGitStore(options: GitStoreOptions = {}) {
         if (!current()) return
         if (!statusRes.success) {
           // 瞬态失败保留已展示的文件，避免分组塌陷和滚动位置丢失。
-          const failure = gitFailure(statusRes, '获取变更失败')
-          const message = failure.error ?? '获取变更失败'
+          const failure = gitFailure(statusRes, t('core.gitStore.fetchChangesFailed'))
+          const message = failure.error ?? t('core.gitStore.fetchChangesFailed')
           if (state.errorMessage !== message || state.errorCode !== failure.errorCode)
             setState({ errorMessage: message, errorCode: failure.errorCode })
           return
         }
         const { isRepo } = statusRes
-        if (typeof isRepo !== 'boolean') throw new Error('未能确认当前目录是否为 Git 仓库')
+        if (typeof isRepo !== 'boolean') throw new Error(t('core.gitStore.confirmRepoFailed'))
         const merging = statusRes.merging ?? false
         const mergeMessage = statusRes.mergeMessage ?? ''
         const nextFiles = statusRes.files ?? []
@@ -809,7 +814,7 @@ export function createGitStore(options: GitStoreOptions = {}) {
         if (!embedded) {
           const branchRes = await query('gitBranchInfo', nextCwd, [], client => client.gitBranchInfo(), background, snapshotClient)
           if (!current()) return
-          if (!branchRes.success) throw new Error(branchRes.error || '读取分支状态失败')
+          if (!branchRes.success) throw new Error(branchRes.error || t('core.gitStore.readBranchesFailed'))
           const info = branchRes.info
           if (info && (state.branch !== info.branch || state.upstream !== info.upstream || state.ahead !== info.ahead || state.behind !== info.behind))
             setState({
@@ -824,7 +829,7 @@ export function createGitStore(options: GitStoreOptions = {}) {
         if (statusRes.stashCount === 0) return
         const stashRes = await query('gitListStashes', nextCwd, [], client => client.gitListStashes(), background, snapshotClient)
         if (!current()) return
-        if (!stashRes.success) throw new Error(stashRes.error || '读取存储列表失败')
+        if (!stashRes.success) throw new Error(stashRes.error || t('core.gitStore.readStashesFailed'))
         const stashes = stashRes.stashes ?? []
         if (JSON.stringify(state.stashes) !== JSON.stringify(stashes)) setState({ stashes })
       }
@@ -842,7 +847,7 @@ export function createGitStore(options: GitStoreOptions = {}) {
     } catch (error) {
       if (signal?.aborted || isAbortError(error)) return
       const failure = gitFailure(error)
-      const message = failure.error || '获取变更失败'
+      const message = failure.error || t('core.gitStore.fetchChangesFailed')
       if (current() && (state.errorMessage !== message || state.errorCode !== failure.errorCode))
         setState({ errorMessage: message, errorCode: failure.errorCode })
     } finally {
@@ -1026,11 +1031,11 @@ export function createGitStore(options: GitStoreOptions = {}) {
     opName = 'write',
     onSuccess?: () => void | Promise<void>
   ): Promise<GitResult> {
-    if (!state.cwd) return { success: false, error: 'Git 能力不可用' }
+    if (!state.cwd) return { success: false, error: t('core.gitStore.unavailable') }
     if (state.operation === 'suggestion')
-      return { success: false, error: '正在生成提交信息，请稍后重试' }
+      return { success: false, error: t('core.gitStore.generatingCommitMsg') }
     if (options.captureTarget && state.operation)
-      return { success: false, error: '当前任务还有 Git 操作正在处理' }
+      return { success: false, error: t('core.gitStore.operationBusy') }
     const target = captureGitTarget()
     setState({ operation: opName, committing: opName === 'commit' })
     operationCount++
@@ -1075,7 +1080,7 @@ export function createGitStore(options: GitStoreOptions = {}) {
         setState({
           errorMessage:
             snapshot.phase === 'failed' && !mergeConflictFailure
-              ? (snapshot.failure?.error ?? '操作失败')
+              ? (snapshot.failure?.error ?? t('core.gitStore.operationFailed'))
               : '',
           errorCode:
             snapshot.phase === 'failed' && !mergeConflictFailure
@@ -1106,7 +1111,7 @@ export function createGitStore(options: GitStoreOptions = {}) {
       return outcome
     } catch (error) {
       const failure = gitFailure(error)
-      if (sameGitTarget(target)) setState({ errorMessage: failure.error ?? '操作失败' })
+      if (sameGitTarget(target)) setState({ errorMessage: failure.error ?? t('core.gitStore.operationFailed') })
       return failure
     } finally {
       if (canSettleSelection(target)) operationCount--
@@ -1133,21 +1138,21 @@ export function createGitStore(options: GitStoreOptions = {}) {
 
   function operationLabel(name: string): string {
     const labels: Record<string, string> = {
-      commit: '提交',
-      fetch: '获取更新',
-      pull: '拉取',
-      push: '推送',
-      sync: '同步',
-      stash: '存储',
-      checkout: '切换分支',
-      merge: '合并',
-      rebase: '变基',
-      'cherry-pick': '拣选',
-      revert: '还原提交',
-      remote: '远程操作',
-      write: 'Git 操作'
+      get commit() { return t('core.gitStore.opCommit') },
+      get fetch() { return t('core.gitStore.opFetch') },
+      get pull() { return t('core.gitStore.opPull') },
+      get push() { return t('core.gitStore.opPush') },
+      get sync() { return t('core.gitStore.opSync') },
+      get stash() { return t('core.gitStore.opStash') },
+      get checkout() { return t('core.gitStore.opCheckout') },
+      get merge() { return t('core.gitStore.opMerge') },
+      get rebase() { return t('core.gitStore.opRebase') },
+      get 'cherry-pick'() { return t('core.gitStore.opCherryPick') },
+      get revert() { return t('core.gitStore.opRevert') },
+      get remote() { return t('core.gitStore.opRemote') },
+      get write() { return t('core.gitStore.opWrite') }
     }
-    return labels[name] ?? 'Git 操作'
+    return labels[name] ?? t('core.gitStore.opWrite')
   }
 
   // ---------- 状态 / diff ----------
@@ -1234,7 +1239,7 @@ export function createGitStore(options: GitStoreOptions = {}) {
   }
   function commitStaged(): Promise<GitResult> {
     if (stagedFilesOf(state).length === 0)
-      return Promise.resolve({ success: false, error: '暂存区没有可提交的内容' })
+      return Promise.resolve({ success: false, error: t('core.gitStore.nothingToCommit') })
     const target = captureGitTarget(),
       revision = commitDraftRevision
     return mutate(
@@ -1285,7 +1290,7 @@ export function createGitStore(options: GitStoreOptions = {}) {
   }
   /** 分叉计数：只读查询，不触发写操作后的状态刷新 */
   async function divergence(): Promise<GitResult & { ahead?: number; behind?: number }> {
-    if (!state.cwd) return { success: false, error: 'Git 能力不可用' }
+    if (!state.cwd) return { success: false, error: t('core.gitStore.unavailable') }
     return gitDivergence(state.cwd)
   }
   function pullMerge(remember: boolean): Promise<GitResult> {
@@ -1296,7 +1301,7 @@ export function createGitStore(options: GitStoreOptions = {}) {
   }
   /** 装载 SSH 私钥：不走 mutate，避免成功后又触发一次必然失败的远程刷新 */
   async function addSshKey(passphrase: string): Promise<GitResult> {
-    if (options.captureTarget) return { success: false, error: '请在任务所在引擎配置 SSH 凭据' }
+    if (options.captureTarget) return { success: false, error: t('core.gitStore.configureSsh') }
     return gitAddSshKey(passphrase)
   }
   function sync(): Promise<GitResult> {
@@ -1327,7 +1332,7 @@ export function createGitStore(options: GitStoreOptions = {}) {
     const destinations = [...new Set(remotes.map(remote => remote.trim()).filter(Boolean))]
     const results: GitPushManyResult['results'] = []
     if (destinations.length === 0)
-      return { success: false, executionDisposition: 'not_started', error: '请至少选择一个远程', results }
+      return { success: false, executionDisposition: 'not_started', error: t('core.gitStore.selectRemote'), results }
     const selection = captureGitTarget()
     const outcome = await mutate(async client => {
       results.length = 0
@@ -1335,7 +1340,7 @@ export function createGitStore(options: GitStoreOptions = {}) {
       if (!current.success) return current
       const branch = current.info?.branch.trim()
       if (!branch || branch === 'HEAD' || branch === '(detached)')
-        return { success: false, executionDisposition: 'not_started', error: '当前不在任何分支上，无法推送。' }
+        return { success: false, executionDisposition: 'not_started', error: t('core.gitClient.notOnBranchPush') }
       let allNotStarted = true
       for (const remote of destinations) {
         let result: GitResult
@@ -1344,7 +1349,7 @@ export function createGitStore(options: GitStoreOptions = {}) {
         results.push({ remote, ok: result.success, ...(result.error ? { error: result.error } : {}) })
         if (result.success || result.executionDisposition !== 'not_started') allNotStarted = false
       }
-      const report = results.map(item => `${item.remote}：${item.ok ? '成功' : `失败（${item.error || '未知错误'}）`}`).join('\n')
+      const report = results.map(item => item.ok ? t('core.gitStore.pushRemoteOk', { remote: item.remote }) : t('core.gitStore.pushRemoteFail', { remote: item.remote, error: item.error || t('core.gitStore.unknownError') })).join('\n')
       return results.every(item => item.ok)
         ? { success: true, notice: report }
         : { success: false, error: report, executionDisposition: allNotStarted ? 'not_started' : 'may_have_effects' }
@@ -1499,7 +1504,7 @@ export function createGitStore(options: GitStoreOptions = {}) {
           const count = Math.min(500, limit - page.length)
           const res = await gitLog(target.cwd, count, offset + page.length, query)
           if (!filterCurrent()) return
-          if (!res.success) throw new Error(res.error || '读取提交历史失败')
+          if (!res.success) throw new Error(res.error || t('core.gitStore.readLogFailed'))
           const entries = res.commits ?? []
           page.push(...entries)
           if (entries.length < count) { exhausted = true; break }
@@ -1519,7 +1524,7 @@ export function createGitStore(options: GitStoreOptions = {}) {
         })
         if (!append && !query) void loadIncoming()
       } catch (error) {
-        if (filterCurrent()) setState({ logError: gitFailure(error).error || '读取提交历史失败' })
+        if (filterCurrent()) setState({ logError: gitFailure(error).error || t('core.gitStore.readLogFailed') })
       } finally {
         if (logFlight === flight) {
           logFlight = null
@@ -1637,7 +1642,7 @@ export function createGitStore(options: GitStoreOptions = {}) {
           timelineHasMore: res.hasMore === true
         })
       } else {
-        setState({ timelineError: res.error ?? '读取文件历史失败' })
+        setState({ timelineError: res.error ?? t('core.gitStore.readFileHistoryFailed') })
         if (!append) setState({ timelineEntries: [] })
       }
     } finally {
@@ -1815,7 +1820,7 @@ export function createGitStore(options: GitStoreOptions = {}) {
     base?: 'index' | 'head'
   ): Promise<GitFileDiff | null> {
     if (!state.cwd) {
-      setState({ errorMessage: 'Git 能力不可用' })
+      setState({ errorMessage: t('core.gitStore.unavailable') })
       return null
     }
     setState({ selectedPath: path })
@@ -1825,7 +1830,7 @@ export function createGitStore(options: GitStoreOptions = {}) {
       const res = await gitDiff(state.cwd, path, staged, base)
       if (!sameGitTarget(target) || generation !== fileGeneration || state.selectedPath !== path) return null
       if (!res.success || !res.diff) {
-        setState({ errorMessage: res.error ?? '获取差异失败', currentDiff: null })
+        setState({ errorMessage: res.error ?? t('core.gitStore.readDiffFailed'), currentDiff: null })
         return null
       }
       setState({ currentDiff: res.diff })
@@ -1833,7 +1838,7 @@ export function createGitStore(options: GitStoreOptions = {}) {
     } catch (error) {
       if (sameGitTarget(target) && generation === fileGeneration && state.selectedPath === path) {
         setState({
-          errorMessage: error instanceof Error ? error.message : '获取差异失败',
+          errorMessage: error instanceof Error ? error.message : t('core.gitStore.readDiffFailed'),
           currentDiff: null
         })
       }

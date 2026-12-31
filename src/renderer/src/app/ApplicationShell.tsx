@@ -5,6 +5,7 @@ import { Dialog } from '../ui/Dialog'
 import { Spinner } from '../ui/ui-primitives'
 import { IconProvider } from '../ui/icons'
 import { useApp } from '@renderer/core/app-context'
+import { t, useT } from '@renderer/core/i18n'
 import { useTheme } from '@renderer/core/useTheme'
 import { useVisualEffects } from '@renderer/core/useVisualEffects'
 import { executeCommand, registerCommand } from '@renderer/core/platform/commands'
@@ -15,6 +16,7 @@ import { isMacPlatform } from '@renderer/core/platform/platform'
 import { hydrateOffThreadStorage, isOffThreadStorageReady } from '@renderer/core/platform/off-thread-storage'
 import { StatusBar } from './StatusBar'
 import { GitDiffHost } from '@renderer/features/git/GitDiffHost'
+import { BrowserWebviewHost } from '@renderer/features/browser/BrowserWebviewHost'
 import { getHelpDialogState, subscribeHelpDialogs } from '@renderer/features/help/help-store'
 import './shell.css'
 
@@ -46,8 +48,10 @@ function CommandPaletteHost(): JSX.Element | null {
     if (mounted) return
     const disposeCommand = registerCommand({
       id: COMMAND_PALETTE_TOGGLE_ID,
-      title: '命令面板',
-      category: '视图',
+      title: t('ui.commandPalette.title'),
+      titleKey: 'ui.commandPalette.title',
+      category: t('ui.commandPalette.category'),
+      categoryKey: 'ui.commandPalette.category',
       run: () => { setMounted(true) }
     })
     const disposeKeybinding = registerKeybinding({
@@ -87,6 +91,7 @@ function HelpDialogsHost(): JSX.Element | null {
 
 /** The application owns one workspace surface and shared global overlays. */
 export function ApplicationShell(): JSX.Element {
+  const t = useT()
   const { settings } = useApp()
   const [sessionSettingsOpen, setSessionSettingsOpen] = useState(false)
   // Keep the shell and engine live while the persisted task list is in flight.
@@ -121,7 +126,7 @@ export function ApplicationShell(): JSX.Element {
           {restore === 'ready' ? <ApplicationView renderSettings={controller => (
             <Dialog
               open={sessionSettingsOpen}
-              title="设置"
+              title={t('app.settings')}
               width={1000}
               className="work-settings-dialog"
               onClose={() => setSessionSettingsOpen(false)}
@@ -134,14 +139,15 @@ export function ApplicationShell(): JSX.Element {
             </Dialog>
           )} /> : (
             <div className="application-loading" role="status">
-              {restore === 'pending' ? '正在读取会话列表…' : (
-                <div>暂时无法读取本机会话列表。<button type="button" className="btn btn--sm" onClick={() => setRestore('pending')}>重试</button></div>
+              {restore === 'pending' ? t('app.loadingSessions') : (
+                <div>{t('app.loadSessionsFailed')}<button type="button" className="btn btn--sm" onClick={() => setRestore('pending')}>{t('action.retry')}</button></div>
               )}
             </div>
           )}
         </IconProvider>
       </div>
       <StatusBar />
+      <BrowserWebviewHost />
       <CommandPaletteHost />
       <GitDiffHost />
       <HelpDialogsHost />

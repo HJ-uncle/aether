@@ -1,9 +1,20 @@
+import { t } from '@renderer/core/i18n'
 import type { PendingInteraction } from '../../core/engine/pending'
 import type { PermissionPresentation, PermissionValueNode } from '../interactions/permission-presentation'
 import { permissionValueNode } from '../interactions/permission-value-tree'
 
-const titles = { plugin_create: '创建插件', plugin_update: '编辑插件', plugin_publish: '发布插件', plugin_set_enabled: '启停插件' } as const
-type Action = keyof typeof titles
+// Protocol literals emitted by the engine approval message; kept verbatim for regex parsing.
+const PROTOCOL_ACTION_TITLES = { plugin_create: '创建插件', plugin_update: '编辑插件', plugin_publish: '发布插件', plugin_set_enabled: '启停插件' } as const
+type Action = keyof typeof PROTOCOL_ACTION_TITLES
+
+function actionTitle(action: Action): string {
+  switch (action) {
+    case 'plugin_create': return t('plugins.compactPermission.action.create')
+    case 'plugin_update': return t('plugins.compactPermission.action.update')
+    case 'plugin_publish': return t('plugins.compactPermission.action.publish')
+    case 'plugin_set_enabled': return t('plugins.compactPermission.action.setEnabled')
+  }
+}
 type Data = Record<string, unknown>
 const record = (value: unknown): Data | undefined => value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Data : undefined
 const text = (value: unknown): value is string => typeof value === 'string' && Boolean(value.trim())
@@ -15,10 +26,10 @@ const digest = (value: unknown): Data | undefined => {
 
 /** Compact previews describe the sealed operation; displayed arguments are never used to execute it. */
 export function compactPluginPermission(pending: PendingInteraction, base: PermissionPresentation): PermissionPresentation | undefined {
-  if (!Object.hasOwn(titles, pending.toolName)) return undefined
+  if (!Object.hasOwn(PROTOCOL_ACTION_TITLES, pending.toolName)) return undefined
   const action = pending.toolName as Action
   const reason = pending.question.trim().replace(/^安全策略拦截了此操作，是否允许执行？\r?\n原因：/, '')
-  const match = new RegExp(`^${titles[action]}确认\\r?\\n\\r?\\n([\\s\\S]+)\\r?\\n\\r?\\n确认后执行以上操作。$`).exec(reason)
+  const match = new RegExp(`^${PROTOCOL_ACTION_TITLES[action]}确认\\r?\\n\\r?\\n([\\s\\S]+)\\r?\\n\\r?\\n确认后执行以上操作。$`).exec(reason)
   if (!match) return undefined
   let value: Data | undefined
   try { value = record(JSON.parse(match[1])) } catch { return undefined }
@@ -26,14 +37,14 @@ export function compactPluginPermission(pending: PendingInteraction, base: Permi
   if (value.name !== undefined && !text(value.name) || value.version !== undefined && !text(value.version)) return undefined
   if (['plugin_update', 'plugin_publish'].includes(action) && (!count(value.expectedRevision) || value.expectedRevision < 1)) return undefined
   if (action === 'plugin_set_enabled' && typeof value.enabled !== 'boolean') return undefined
-  const title = action === 'plugin_set_enabled' ? value.enabled ? '启用插件' : '停用插件' : titles[action]
+  const title = action === 'plugin_set_enabled' ? value.enabled ? t('plugins.compactPermission.action.enable') : t('plugins.compactPermission.action.disable') : actionTitle(action)
   const result: PermissionPresentation = { ...base, kind: 'plugin', title, confirmLabel: title, destructive: false,
     summary: text(value.name) ? value.name : value.id, fields: [], sections: [] }
-  if (text(value.version)) result.fields.push({ label: '版本', value: value.version })
-  const facts = [{ label: '插件 ID', value: value.id }]
-  if (count(value.expectedRevision)) facts.push({ label: '当前修订', value: String(value.expectedRevision) })
+  if (text(value.version)) result.fields.push({ label: t('plugins.common.version'), value: value.version })
+  const facts = [{ label: t('plugins.compactPermission.field.pluginId'), value: value.id }]
+  if (count(value.expectedRevision)) facts.push({ label: t('plugins.compactPermission.field.currentRevision'), value: String(value.expectedRevision) })
   if (action === 'plugin_publish' || action === 'plugin_set_enabled') {
-    result.reason = action === 'plugin_publish' ? '发布当前草稿并启用插件。' : value.enabled ? '启用已发布的插件。' : '停用插件，停止后续调用。'
+    result.reason = action === 'plugin_publish' ? t('plugins.compactPermission.reason.publish') : value.enabled ? t('plugins.compactPermission.reason.enable') : t('plugins.compactPermission.reason.disable')
   } else {
     const changes = record(value.changes)
     if (!changes || !count(changes.added) || !count(changes.modified) || !count(changes.deleted) ||
@@ -54,30 +65,32 @@ export function compactPluginPermission(pending: PendingInteraction, base: Permi
       observed[change]++
       const before = digest(file.before), after = digest(file.after)
       if (change !== 'added' && !before || change !== 'deleted' && !after || change === 'added' && file.before !== undefined || change === 'deleted' && file.after !== undefined) return undefined
-      const label = { added: '新增', modified: '修改', deleted: '删除' }[change]
-      entries.push(`${label} · ${file.path} · ${before && after ? `${before.bytes} → ${after.bytes}` : String((after ?? before)!.bytes)} 字节`)
+      const label = { added: t('plugins.compactPermission.change.added'), modified: t('plugins.compactPermission.change.modified'), deleted: t('plugins.compactPermission.change.deleted') }[change]
+      entries.push(before && after
+        ? t('plugins.compactPermission.entry.modified', { label, path: file.path, beforeBytes: String(before.bytes), afterBytes: String(after.bytes) })
+        : t('plugins.compactPermission.entry.single', { label, path: file.path, bytes: String((after ?? before)!.bytes) }))
       nodes.push(permissionValueNode(file.path, {
-        变更: label,
-        ...(before ? { 修改前字节: before.bytes, 修改前SHA256: before.sha256 } : {}),
-        ...(after ? { 修改后字节: after.bytes, 修改后SHA256: after.sha256 } : {})
+        [t('plugins.compactPermission.tree.change')]: label,
+        ...(before ? { [t('plugins.compactPermission.tree.beforeBytes')]: before.bytes, [t('plugins.compactPermission.tree.beforeSha256')]: before.sha256 } : {}),
+        ...(after ? { [t('plugins.compactPermission.tree.afterBytes')]: after.bytes, [t('plugins.compactPermission.tree.afterSha256')]: after.sha256 } : {})
       }))
     }
     if (Object.entries(observed).some(([key, total]) => total > Number(changes[key]) || value!.fileListComplete && total !== changes[key])) return undefined
-    result.reason = `新增 ${changes.added} 个、修改 ${changes.modified} 个、删除 ${changes.deleted} 个文件。`
-    if (count(value.fileCount)) facts.push({ label: '更新后文件', value: String(value.fileCount) })
-    if (count(value.totalBytes)) facts.push({ label: '更新后大小', value: `${value.totalBytes} 字节` })
-    result.sections.push({ id: 'plugin-file-changes', label: '文件变更', items: entries,
-      ...(value.omittedFileChanges > 0 ? { text: `还有 ${value.omittedFileChanges} 个文件变更未在此摘要展开。` } : nodes.length ? {} : { text: '文件内容未变化。' }) })
-    if (nodes.length) result.sections.push({ id: 'plugin-content-digests', label: '内容校验', tree: nodes })
+    result.reason = t('plugins.compactPermission.reason.changes', { added: Number(changes.added), modified: Number(changes.modified), deleted: Number(changes.deleted) })
+    if (count(value.fileCount)) facts.push({ label: t('plugins.compactPermission.field.updatedFileCount'), value: String(value.fileCount) })
+    if (count(value.totalBytes)) facts.push({ label: t('plugins.compactPermission.field.updatedSize'), value: t('plugins.compactPermission.field.updatedSizeValue', { bytes: Number(value.totalBytes) }) })
+    result.sections.push({ id: 'plugin-file-changes', label: t('plugins.compactPermission.section.fileChanges'), items: entries,
+      ...(value.omittedFileChanges > 0 ? { text: t('plugins.compactPermission.section.omittedChanges', { count: Number(value.omittedFileChanges) }) } : nodes.length ? {} : { text: t('plugins.compactPermission.section.noChanges') }) })
+    if (nodes.length) result.sections.push({ id: 'plugin-content-digests', label: t('plugins.compactPermission.section.contentDigests'), tree: nodes })
     const manifest = record(value.manifest), before = digest(manifest?.before), after = digest(manifest?.after)
     if (manifest && after && Array.isArray(manifest.changedFields) && manifest.changedFields.every(text)) {
-      result.sections.push({ id: 'plugin-manifest-changes', label: '清单变更',
+      result.sections.push({ id: 'plugin-manifest-changes', label: t('plugins.compactPermission.section.manifestChanges'),
         items: manifest.changedFields as string[], facts: [
-          ...(before ? [{ label: '修改前 SHA-256', value: String(before.sha256) }] : []),
-          { label: '修改后 SHA-256', value: String(after.sha256) }
+          ...(before ? [{ label: t('plugins.compactPermission.field.beforeSha256'), value: String(before.sha256) }] : []),
+          { label: t('plugins.compactPermission.field.afterSha256'), value: String(after.sha256) }
         ] })
     }
   }
-  result.sections.push({ id: 'plugin-details', label: '插件信息', facts })
+  result.sections.push({ id: 'plugin-details', label: t('plugins.compactPermission.section.details'), facts })
   return result
 }

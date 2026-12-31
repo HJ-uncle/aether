@@ -1,3 +1,4 @@
+import { tMain } from '../i18n'
 import { get } from 'node:https'
 import type { ClientRequest } from 'node:http'
 
@@ -11,7 +12,7 @@ export function subscribeLocalUpdates(base: string, ca: string, changed: () => v
     url.username ||
     url.password
   )
-    throw new Error('本机更新地址无效')
+    throw new Error(tMain('updNotif.invalidUrl'))
   let stopped = false
   let retry: NodeJS.Timeout | undefined
   let active: ClientRequest | undefined

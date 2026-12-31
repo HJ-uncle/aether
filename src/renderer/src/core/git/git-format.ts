@@ -11,14 +11,15 @@
  */
 import type { GitChangeType, GitFileChange } from '@shared/git-types'
 import { STATUS_LETTER, type GitVisualKey } from './git-status-visuals'
+import { t } from '../i18n'
 
 const CHANGE_TYPE_LABEL: Record<GitChangeType, string> = {
-  modified: '修改',
-  added: '新增',
-  deleted: '删除',
-  renamed: '重命名',
-  copied: '复制',
-  untracked: '未跟踪'
+  get modified() { return t('core.gitFormat.typeModified') },
+  get added() { return t('core.gitFormat.typeAdded') },
+  get deleted() { return t('core.gitFormat.typeDeleted') },
+  get renamed() { return t('core.gitFormat.typeRenamed') },
+  get copied() { return t('core.gitFormat.typeCopied') },
+  get untracked() { return t('core.gitFormat.typeUntracked') }
 }
 
 /** 角标 → aether 组件 CSS class 后缀（components.css 的 .git-change__code--*） */
@@ -74,21 +75,21 @@ export function changeCodeClass(change: GitFileChange): string {
 export function changeTitle(change: GitFileChange): string {
   const legacy = legacyStatus(change)
   if (legacy.indexStatus === '?' && legacy.workTreeStatus === '?') {
-    return '未跟踪（git 尚未纳入版本管理）'
+    return t('core.gitFormat.untrackedTitle')
   }
   if (typeof legacy.indexStatus === 'string' || typeof legacy.workTreeStatus === 'string') {
-    const index = legacy.indexStatus && legacy.indexStatus !== ' ' ? legacy.indexStatus : '无变化'
-    const workTree = legacy.workTreeStatus && legacy.workTreeStatus !== ' ' ? legacy.workTreeStatus : '无变化'
-    const parts = [`暂存区 ${index}`, `工作区 ${workTree}`]
-    if (change.staged) parts.push('已暂存')
+    const index = legacy.indexStatus && legacy.indexStatus !== ' ' ? legacy.indexStatus : t('core.gitFormat.noChange')
+    const workTree = legacy.workTreeStatus && legacy.workTreeStatus !== ' ' ? legacy.workTreeStatus : t('core.gitFormat.noChange')
+    const parts = [t('core.gitFormat.stagedStatus', { status: index }), t('core.gitFormat.workTreeStatus', { status: workTree })]
+    if (change.staged) parts.push(t('core.gitFormat.staged'))
     return parts.join(' · ')
   }
-  if (change.changeType === 'untracked') return '未跟踪（git 尚未纳入版本管理）'
+  if (change.changeType === 'untracked') return t('core.gitFormat.untrackedTitle')
   const parts: string[] = []
-  parts.push(`暂存区 ${change.stagedChange ? CHANGE_TYPE_LABEL[change.stagedChange] : '无变化'}`)
-  parts.push(`工作区 ${change.unstagedChange ? CHANGE_TYPE_LABEL[change.unstagedChange] : '无变化'}`)
-  if (change.conflict) parts.push('合并冲突')
-  if (change.staged) parts.push('已暂存')
+  parts.push(t('core.gitFormat.stagedStatus', { status: change.stagedChange ? CHANGE_TYPE_LABEL[change.stagedChange] : t('core.gitFormat.noChange') }))
+  parts.push(t('core.gitFormat.workTreeStatus', { status: change.unstagedChange ? CHANGE_TYPE_LABEL[change.unstagedChange] : t('core.gitFormat.noChange') }))
+  if (change.conflict) parts.push(t('core.gitFormat.mergeConflict'))
+  if (change.staged) parts.push(t('core.gitFormat.staged'))
   return parts.join(' · ')
 }
 
@@ -126,6 +127,6 @@ export function splitRefs(refs: string): string[] {
 /** 状态汇总：给状态栏与视图头部用的一句话描述 */
 export function summarizeChanges(status: { changes: GitFileChange[] }): string {
   const total = status.changes.length
-  if (total === 0) return '无改动'
-  return `${total} 处改动`
+  if (total === 0) return t('core.gitFormat.summaryNone')
+  return t('core.gitFormat.summaryCount', { count: total })
 }

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useT } from '@renderer/core/i18n'
 import { MAX_WORKSPACE_FILE_DOWNLOAD_BYTES, type DeliveryFallbackCandidate } from '@shared/delivery-fallback-contract'
 import { MAX_FINAL_RESULT_ASSET_BYTES } from '@shared/final-result'
 import { copyFilePaths, revealFile } from '@renderer/core/editor/file-context-actions'
@@ -21,6 +22,7 @@ export function DeliveryOriginalFiles({ sessionId, workspaceRoot, candidates }: 
   workspaceRoot?: string | null
   candidates: readonly DeliveryFallbackCandidate[]
 }) {
+  const t = useT()
   const source = useSyncExternalStore(subscribeEngineSource, getEngineSource)
   const ready = useSyncExternalStore(subscribeEngineReadiness, isEngineReady)
   const key = JSON.stringify(candidates)
@@ -59,21 +61,21 @@ export function DeliveryOriginalFiles({ sessionId, workspaceRoot, candidates }: 
     if (action === 'save') saving.current = true
     void (async () => {
       const file = await statSessionDeliveryOriginal(target, original.path, workspaceRoot)
-      if (currentRequest.current !== request || !meetsLimitFailure(original, file.size)) throw new Error('会话或原件已变化，请重新查看文件。')
+      if (currentRequest.current !== request || !meetsLimitFailure(original, file.size)) throw new Error(t('conversation.core.deliveryOriginals.changed'))
       if (action === 'copy') await copyFilePaths([file.path])
       else if (action === 'reveal') await revealFile(file.path)
       else {
-        if (file.size > MAX_WORKSPACE_FILE_DOWNLOAD_BYTES) throw new Error('远端原件超过 50 MiB，不能在此另存。')
-        if ((await saveSessionFile(sessionId, file.path, undefined, target)).saved) toast.success('原件已保存')
+        if (file.size > MAX_WORKSPACE_FILE_DOWNLOAD_BYTES) throw new Error(t('conversation.core.deliveryOriginals.remoteTooLarge'))
+        if ((await saveSessionFile(sessionId, file.path, undefined, target)).saved) toast.success(t('conversation.core.deliveryOriginals.saved'))
       }
-    })().catch(error => toast.error(error instanceof Error ? error.message : '无法访问原件，请重试。'))
+    })().catch(error => toast.error(error instanceof Error ? error.message : t('conversation.core.deliveryOriginals.accessFailed')))
       .finally(() => { if (action === 'save') saving.current = false })
   }
 
-  return <section className="work-message__body work-delivery-originals" aria-label="登记超限的原件">
+  return <section className="work-message__body work-delivery-originals" aria-label={t('conversation.core.deliveryOriginals.ariaLabel')}>
     <p className="work-delivery-originals__header">
-      <strong className="work-delivery-originals__title">交付登记超限</strong>
-      <span className="work-delivery-originals__hint">以下是工作区原件，未登记为成果卡片。</span>
+      <strong className="work-delivery-originals__title">{t('conversation.core.deliveryOriginals.title')}</strong>
+      <span className="work-delivery-originals__hint">{t('conversation.core.deliveryOriginals.hint')}</span>
     </p>
     <ul className="work-delivery-originals__list">
       {originals.map(original => {
@@ -82,23 +84,23 @@ export function DeliveryOriginalFiles({ sessionId, workspaceRoot, candidates }: 
           <Icon name="file" size={14} className="work-delivery-originals__icon" />
           <div className="work-delivery-originals__meta">
             <span title={original.absolutePath} className="work-message__original-path">{original.path}</span>
-            {oversizeRemote ? <span className="work-delivery-originals__note">超过 50 MiB，请在远端工作区取用</span> : null}
+            {oversizeRemote ? <span className="work-delivery-originals__note">{t('conversation.core.deliveryOriginals.remoteOversizeNote')}</span> : null}
           </div>
           <div className="work-delivery-originals__actions">
             {remote
               ? !oversizeRemote
                 ? <button type="button" className="work-delivery-originals__action work-delivery-originals__action--primary" onClick={() => operate(original, 'save')}>
                     <Icon name="download" size={13} />
-                    <span>另存原件…</span>
+                    <span>{t('conversation.core.deliveryOriginals.saveAs')}</span>
                   </button>
                 : null
               : <button type="button" className="work-delivery-originals__action work-delivery-originals__action--primary" onClick={() => operate(original, 'reveal')}>
                   <Icon name="folder-outline" size={13} />
-                  <span>在资源管理器中显示</span>
+                  <span>{t('conversation.core.deliveryOriginals.revealInExplorer')}</span>
                 </button>}
             <button type="button" className="work-delivery-originals__action" onClick={() => operate(original, 'copy')}>
               <Icon name="copy" size={13} />
-              <span>复制路径</span>
+              <span>{t('conversation.core.deliveryOriginals.copyPath')}</span>
             </button>
           </div>
         </li>

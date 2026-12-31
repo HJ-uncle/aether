@@ -1,20 +1,24 @@
 import { useMemo, type JSX } from 'react'
+import { useT } from '@renderer/core/i18n'
 import { useSecondClock } from '@renderer/core/shared-second-clock'
 import { Icon } from '@renderer/ui/icons'
 import { Popover } from '@renderer/ui/Popover'
 import { useHoverDetail } from '@renderer/ui/useHoverDetail'
-import { formatDuration, formatVisibleDuration, formatElapsedDuration, formatVisibleElapsedDuration, formatTimestamp, formatTokens, type UsageDetailBreakdownItem, type UsageDetailRow } from './usage'
+import { formatDuration, formatVisibleDuration, formatElapsedDuration, formatVisibleElapsedDuration, formatTimestamp, formatTokens, type PartialUsageComposition, type UsageComposition, type UsageDetailBreakdownItem, type UsageDetailRow } from './usage'
 import { overallCacheHitRate, usagePercentage, type OverallCacheHitRate } from './usage-percentage'
 import type { ChatMessage } from '@renderer/core/engine/useChat'
 import { useApp } from '@renderer/core/app-context'
-import { sessionExecutionDuration, sessionExecutionTiming } from './session-duration'
+import { sessionExecutionDuration, sessionExecutionTiming, type SessionExecutionTiming } from './session-duration'
 import './conversation-usage.css'
 
 /** 一轮问答的累计用量（并入最后一条 AI 消息底部的过程行） */
 export type TurnUsageInfo = {
+  composition?: UsageComposition
+  partialComposition?: PartialUsageComposition
   tokens: number
   summary: UsageDetailRow[]
   askedAt: number
+  timing?: SessionExecutionTiming
   startedAt?: number
   endedAt?: number
   model?: string
@@ -33,6 +37,14 @@ export type TurnUsageInfo = {
  * 外观与顶部会话用量一致，那它就也得能点开 —— 长得一样却有的能点有的不能点，
  * 比不能点本身更让人困惑。明细由调用方传入本轮的汇总行。
  */
+const VISIBLE_USAGE_KINDS = new Set([
+  'prompt_input',
+  'cache_hit',
+  'cache_miss',
+  'completion_output',
+  'subagent_summary'
+])
+
 const VISIBLE_USAGE_LABELS = new Set([
   '累计输入 Prompt',
   '缓存命中',
@@ -43,7 +55,8 @@ const VISIBLE_USAGE_LABELS = new Set([
 ])
 
 function isVisibleUsageRow(row: UsageDetailRow): boolean {
-  return !row.unknown && !row.subtotal && VISIBLE_USAGE_LABELS.has(row.label)
+  if (row.unknown || row.subtotal) return false
+  return row.kind ? VISIBLE_USAGE_KINDS.has(row.kind) : VISIBLE_USAGE_LABELS.has(row.label)
 }
 
 interface DisplayUsageRow {
@@ -73,13 +86,15 @@ function breakdownItemToDisplayRow(parentLabel: string, item: UsageDetailBreakdo
 }
 
 function UsageBreakdown({ summary, total }: { summary: UsageDetailRow[]; total: number }): JSX.Element {
+  const t = useT()
   // Show only actual billing rows (input, cache hit, output, subagent + subagent breakdown) while keeping full accounting metadata in summary.
   const displayRows: DisplayUsageRow[] = []
   for (const rawRow of summary) {
     if (!isVisibleUsageRow(rawRow)) continue
-    const row = rawRow.label === '子代理（已知用量）' ? { ...rawRow, label: '子代理' } : rawRow
+    const isSubagentSummary = rawRow.kind === 'subagent_summary' || (!rawRow.kind && (rawRow.label === '子代理（已知用量）' || rawRow.label === t('conversation.s2.usage.subagentKnown')))
+    const row = isSubagentSummary && (rawRow.label === '子代理（已知用量）' || rawRow.label === t('conversation.s2.usage.subagentKnown')) ? { ...rawRow, label: t('conversation.s1.usage.subagent') } : rawRow
     displayRows.push({
-      key: row.label,
+      key: row.kind ?? row.label,
       row,
       displayLabel: row.label,
       detailLabel: row.label,
@@ -101,20 +116,22 @@ function UsageBreakdown({ summary, total }: { summary: UsageDetailRow[]; total: 
 }
 
 function UsageBreakdownRow({ item, total, summary }: { item: DisplayUsageRow; total: number; summary: UsageDetailRow[] }): JSX.Element {
+  const t = useT()
   const { row, displayLabel, detailLabel, indentLevel } = item
   const percentage = usagePercentage(row, total, summary)
   const tokensKnown = Number.isFinite(row.tokens) && row.tokens >= 0 && !row.unknown
+  const displayBasisLabel = (percentage.basisLabel === '已知总用量' || percentage.basisLabel === t('conversation.s2.usage.knownTotalUsage')) ? t('conversation.s1.usage.currentDisplayedUsage') : percentage.basisLabel
   const { triggerProps, tooltip } = useHoverDetail<HTMLDivElement>({
     enabled: true,
     placement: 'side',
     sideAnchor: '.popover__panel',
-    label: `${detailLabel}用量详情`,
+    label: t('conversation.s1.usage.detailTooltipLabel', { label: detailLabel }),
     content: <div className="usage-detail-tip">
       <div className="usage-detail-tip__label">{detailLabel}</div>
-      <div className="usage-detail-tip__amount">{tokensKnown ? <>{row.tokens.toLocaleString('en-US')} <span>tokens</span></> : '用量未报告'}</div>
+      <div className="usage-detail-tip__amount">{tokensKnown ? <>{row.tokens.toLocaleString('en-US')} <span>{t('conversation.s1.usage.tokenUnit')}</span></> : t('conversation.s1.usage.unreported')}</div>
       {percentage.reason ? <p className="usage-detail-tip__note">{percentage.reason}</p> : <>
-        <div className="usage-detail-tip__ratio">占{percentage.basisLabel === '已知总用量' ? '当前显示用量' : percentage.basisLabel} <strong>{percentage.value}</strong></div>
-        <div className="usage-detail-tip__base">计算基数：{percentage.basisTokens?.toLocaleString('en-US')} tokens</div>
+        <div className="usage-detail-tip__ratio">{t('conversation.s1.usage.shareOf', { basis: displayBasisLabel })} <strong>{percentage.value}</strong></div>
+        <div className="usage-detail-tip__base">{t('conversation.s1.usage.basisTokens', { tokens: percentage.basisTokens?.toLocaleString('en-US') ?? '' })}</div>
       </>}
       {row.breakdown?.length ? (
         <div className="usage-detail-tip__breakdown">
@@ -122,7 +139,7 @@ function UsageBreakdownRow({ item, total, summary }: { item: DisplayUsageRow; to
             <div key={entry.label} className={`usage-detail-tip__item${entry.child ? ' usage-detail-tip__item--child' : ''}${entry.group === 'cache' ? ' usage-detail-tip__item--cache' : ''}`}>
               <span aria-hidden="true" className={`usage-detail__bar usage-detail__bar--${entry.group}`} />
               <span className="usage-detail-tip__item-label">{entry.label}</span>
-              <span className="usage-detail-tip__item-value">{entry.tokens.toLocaleString('en-US')} tokens</span>
+              <span className="usage-detail-tip__item-value">{entry.tokens.toLocaleString('en-US')} {t('conversation.s1.usage.tokenUnit')}</span>
             </div>
           ))}
         </div>
@@ -137,7 +154,7 @@ function UsageBreakdownRow({ item, total, summary }: { item: DisplayUsageRow; to
       : ''
   const formattedTokens = tokensKnown ? formatTokens(row.tokens) : '—'
   return <>
-    <div {...triggerProps} tabIndex={0} role="group" aria-label={`${detailLabel}：${tokensKnown ? `${formattedTokens} tokens，` : ''}${percentage.value}`}
+    <div {...triggerProps} tabIndex={0} role="group" aria-label={tokensKnown ? t('conversation.s1.usage.rowAriaWithTokens', { label: detailLabel, tokens: formattedTokens, percentage: percentage.value }) : t('conversation.s1.usage.rowAriaNoTokens', { label: detailLabel, percentage: percentage.value })}
       className={`usage-detail__row usage-detail__row--interactive${indentClass}${row.group === 'cache' ? ' usage-detail__row--cache' : ''}${row.subtotal ? ' usage-detail__row--subtotal' : ''}`}>
       {row.subtotal ? null : <span aria-hidden="true" className={`usage-detail__bar usage-detail__bar--${row.group}`} />}
       <span className="usage-detail__label">{displayLabel}</span>
@@ -152,43 +169,36 @@ function UsageBreakdownRow({ item, total, summary }: { item: DisplayUsageRow; to
 }
 
 export function TurnUsage({
+  composition,
+  partialComposition,
   tokens,
   summary,
   askedAt,
+  timing,
   startedAt,
   endedAt,
   model,
-  streaming
-}: {
-  tokens: number
-  summary: UsageDetailRow[]
-  /** 用户提问时刻（epoch ms） */
-  askedAt: number
-  /** 本轮开始时刻；缺失表示尚未开始 */
-  startedAt?: number
-  /** 本轮结束时刻；缺失表示仍在进行中 */
-  endedAt?: number
-  /** 本轮使用的模型 id */
-  model?: string
-  /** 是否仍在输出：进行中用「当前时刻」估算已用时长 */
-  streaming: boolean
-}): JSX.Element | null {
+  streaming,
+  compact = false
+}: TurnUsageInfo & { compact?: boolean }): JSX.Element | null {
+  const t = useT()
   const { settings } = useApp()
   const now = useSecondClock(streaming)
 
   const end = streaming ? now : endedAt
+  const elapsed = timing && sessionExecutionDuration(timing, now)
   if (!settings.showConversationUsage) {
-    const duration = formatVisibleDuration(startedAt, end)
+    const duration = timing ? formatVisibleElapsedDuration(elapsed) : formatVisibleDuration(startedAt, end)
     if (!duration) return null
     return (
-      <div className="turn-usage turn-usage--duration-only" aria-label={`本轮使用时间 ${duration}`} title="本轮累计执行用时">
+      <div className="turn-usage turn-usage--duration-only" aria-label={t('conversation.s1.usage.turnDurationAria', { duration })} title={t('conversation.s1.usage.turnDurationTitle')}>
         <Icon name="clock-outline" size={13} className="turn-usage__duration-icon" aria-hidden="true" />
         <span className="turn-usage__duration-value">{duration}</span>
       </div>
     )
   }
 
-  const duration = formatDuration(startedAt, end)
+  const duration = timing ? formatElapsedDuration(elapsed) : formatDuration(startedAt, end)
   const stamp = formatTimestamp(askedAt)
   const hasTotal = tokens > 0
   const hasFooterValue = hasTotal || duration !== null
@@ -196,10 +206,47 @@ export function TurnUsage({
     (row.tokens > 0 || row.breakdown?.some(item => item.tokens > 0)))
   if (!hasFooterValue && !hasBreakdownValue) return null
 
+  const meter = composition
+    ? { input: composition.input, hit: composition.hit, output: tokens - composition.input, total: tokens, partial: false }
+    : partialComposition
+      ? {
+          input: partialComposition.input,
+          hit: partialComposition.hit,
+          output: partialComposition.output,
+          total: partialComposition.input + partialComposition.output,
+          partial: true
+        }
+      : undefined
+  const meterTipParts = !compact && meter
+    ? meter.partial && partialComposition
+      ? [
+          t('conversation.s1.usage.turnCompositionPartial', {
+            total: formatTokens(meter.total),
+            hit: formatTokens(meter.hit),
+            miss: formatTokens(meter.input - meter.hit),
+            output: formatTokens(meter.output)
+          }),
+          partialComposition.missingSubagents > 0
+            ? t('conversation.s1.usage.turnCompositionPartialMissingSubagents', { count: partialComposition.missingSubagents })
+            : undefined,
+          partialComposition.excludedSubagentTokens > 0
+            ? t('conversation.s1.usage.turnCompositionPartialExcluded', { tokens: formatTokens(partialComposition.excludedSubagentTokens) })
+            : undefined,
+          partialComposition.incompleteParent
+            ? t('conversation.s1.usage.turnCompositionPartialIncompleteParent')
+            : undefined
+        ].filter((part): part is string => Boolean(part))
+      : [t('conversation.s1.usage.turnComposition', {
+          hit: formatTokens(meter.hit), miss: formatTokens(meter.input - meter.hit),
+          output: formatTokens(meter.output)
+        })]
+    : undefined
+  const meterTip = meterTipParts?.length ? meterTipParts.join(' · ') : undefined
+
   return (
     <Popover
-      className="turn-usage"
-      label="本次问答用量"
+      className={compact ? 'turn-usage turn-usage--compact' : 'turn-usage'}
+      label={t('conversation.s1.usage.turnPopoverLabel')}
       // 向上弹：每轮用量贴在消息流末尾，向下弹会盖住即将输入的区域
       placement="up"
       align="start"
@@ -208,52 +255,65 @@ export function TurnUsage({
         <button
           type="button"
           className={`turn-usage__trigger${open ? ' is-open' : ''}`}
-          title="查看本次问答的时间、耗时与 Token 明细"
+          aria-label={t('conversation.s1.usage.turnTriggerTooltip')}
+          aria-description={meterTip}
+          aria-expanded={open}
+          data-tooltip={open ? undefined : t('conversation.s1.usage.turnTriggerTooltip')}
         >
           <Icon name="usage-meter" size={16} />
-          <span className="turn-usage__text">
+          {!compact && <span className="turn-usage__text">
             {hasTotal ? (
               <span className="turn-usage__tokens">
                 <span className="turn-usage__value">{formatTokens(tokens)}</span>
-                <span className="turn-usage__unit">tokens</span>
+                <span className="turn-usage__unit">{t('conversation.s1.usage.tokenUnit')}</span>
+                {meter && (
+                  <span
+                    className={`turn-usage__meter${meter.partial ? ' turn-usage__meter--partial' : ''}`}
+                    data-tooltip={open ? undefined : meterTip}
+                  >
+                    <span className="turn-usage__input" style={{ width: `${meter.input / meter.total * 100}%` }}>
+                      <span className="turn-usage__hit" style={{ width: `${meter.hit / meter.input * 100}%` }} />
+                    </span>
+                  </span>
+                )}
               </span>
             ) : null}
-            {duration ? <span className="turn-usage__time" title="任务耗时">{duration}</span> : null}
-            {!hasFooterValue ? <span>问答用量</span> : null}
-          </span>
+            {duration ? <span className="turn-usage__time" data-tooltip={open ? undefined : t('conversation.s1.usage.taskDuration')}>{duration}</span> : null}
+            {!hasFooterValue ? <span>{t('conversation.s1.usage.qaUsage')}</span> : null}
+          </span>}
         </button>
       )}
     >
       <div className="usage-popover__head">
-        <span className="usage-popover__title">本次问答</span>
+        <span className="usage-popover__title">{t('conversation.s1.usage.thisTurnTitle')}</span>
         {stamp ? <span className="usage-popover__meta">{stamp}</span> : null}
       </div>
       <div className="usage-popover__total">
         {hasTotal ? <>
-          <span className="usage-popover__total-value" title={`${tokens.toLocaleString('en-US')} tokens`}>{formatTokens(tokens)}</span>
-          <span className="usage-popover__total-unit">tokens</span>
-        </> : <span className="usage-popover__total-unit">总 Token 未报告</span>}
-        {duration ? <span className="usage-popover__meta">耗时 {duration}</span> : null}
+          <span className="usage-popover__total-value" data-tooltip={`${tokens.toLocaleString('en-US')} ${t('conversation.s1.usage.tokenUnit')}`}>{formatTokens(tokens)}</span>
+          <span className="usage-popover__total-unit">{t('conversation.s1.usage.tokenUnit')}</span>
+        </> : <span className="usage-popover__total-unit">{t('conversation.s1.usage.totalTokensUnreported')}</span>}
+        {duration ? <span className="usage-popover__meta">{t('conversation.s1.usage.durationShort', { duration })}</span> : null}
       </div>
       <div className="usage-detail usage-detail--meta">
         {model ? (
           <div className="usage-detail__row usage-detail__row--model">
             <Icon name="model" size={16} className="usage-detail__icon" />
-            <span className="usage-detail__label">模型</span>
+            <span className="usage-detail__label">{t('conversation.s1.usage.modelLabel')}</span>
             <span className="usage-detail__value">{model}</span>
           </div>
         ) : null}
         {stamp ? (
           <div className="usage-detail__row">
             <Icon name="clock-outline" size={16} className="usage-detail__icon" />
-            <span className="usage-detail__label">对话时间</span>
+            <span className="usage-detail__label">{t('conversation.s1.usage.conversationTime')}</span>
             <span className="usage-detail__value">{stamp}</span>
           </div>
         ) : null}
         {duration ? (
           <div className="usage-detail__row">
             <Icon name="sync" size={16} className="usage-detail__icon" />
-            <span className="usage-detail__label">任务耗时</span>
+            <span className="usage-detail__label">{t('conversation.s1.usage.taskDuration')}</span>
             <span className="usage-detail__value">{duration}</span>
           </div>
         ) : null}
@@ -264,32 +324,33 @@ export function TurnUsage({
 }
 
 function OverallCacheHitBadge({ rate }: { rate: OverallCacheHitRate }): JSX.Element {
+  const t = useT()
   const { triggerProps, tooltip } = useHoverDetail<HTMLDivElement>({
     enabled: true,
     placement: 'side',
     sideAnchor: '.popover__panel',
-    label: '总缓存命中率详情',
+    label: t('conversation.s1.usage.cacheHitDetailsAria'),
     content: <div className="usage-detail-tip">
-      <div className="usage-detail-tip__label">总缓存命中率</div>
+      <div className="usage-detail-tip__label">{t('conversation.s1.usage.overallCacheHitRate')}</div>
       <div className="usage-detail-tip__amount">{rate.value}</div>
       <div className="usage-detail-tip__ratio">
-        命中 <strong>{rate.hitTokens.toLocaleString('en-US')}</strong> <span>tokens</span>
+        {t('conversation.s1.usage.hitPrefix')} <strong>{rate.hitTokens.toLocaleString('en-US')}</strong> <span>{t('conversation.s1.usage.tokenUnit')}</span>
       </div>
       <div className="usage-detail-tip__base">
-        总输入：{rate.inputTokens.toLocaleString('en-US')} tokens
+        {t('conversation.s1.usage.totalInputTokens', { tokens: rate.inputTokens.toLocaleString('en-US') })}
       </div>
       {rate.hasSubagent ? (
         <div className="usage-detail-tip__breakdown">
           <div className="usage-detail-tip__item usage-detail-tip__item--cache">
             <span aria-hidden="true" className="usage-detail__bar usage-detail__bar--cache" />
-            <span className="usage-detail-tip__item-label">主代理</span>
+            <span className="usage-detail-tip__item-label">{t('conversation.s1.usage.mainAgent')}</span>
             <span className="usage-detail-tip__item-value">
               {formatTokens(rate.mainHitTokens)} / {formatTokens(rate.mainInputTokens)}
             </span>
           </div>
           <div className="usage-detail-tip__item">
             <span aria-hidden="true" className="usage-detail__bar usage-detail__bar--subagent" />
-            <span className="usage-detail-tip__item-label">子代理</span>
+            <span className="usage-detail-tip__item-label">{t('conversation.s1.usage.subagent')}</span>
             <span className="usage-detail-tip__item-value">
               {formatTokens(rate.subagentHitTokens)} / {formatTokens(rate.subagentInputTokens)}
             </span>
@@ -297,7 +358,7 @@ function OverallCacheHitBadge({ rate }: { rate: OverallCacheHitRate }): JSX.Elem
         </div>
       ) : null}
       <p className="usage-detail-tip__note">
-        {rate.hasSubagent ? '全会话合算：含主代理与子代理输入。' : '主代理缓存命中占累计输入比例。'}
+        {rate.hasSubagent ? t('conversation.s1.usage.cacheRateWithSubagentNote') : t('conversation.s1.usage.cacheRateMainOnlyNote')}
       </p>
     </div>
   })
@@ -306,10 +367,10 @@ function OverallCacheHitBadge({ rate }: { rate: OverallCacheHitRate }): JSX.Elem
       {...triggerProps}
       tabIndex={0}
       role="group"
-      aria-label={`总缓存命中率：${rate.value}，命中 ${formatTokens(rate.hitTokens)} / 总输入 ${formatTokens(rate.inputTokens)}`}
+      aria-label={t('conversation.s1.usage.cacheHitAria', { value: rate.value, hit: formatTokens(rate.hitTokens), input: formatTokens(rate.inputTokens) })}
       className="usage-popover__cache-rate"
     >
-      <span className="usage-popover__cache-rate-label">缓存命中</span>
+      <span className="usage-popover__cache-rate-label">{t('conversation.s1.usage.cacheHitShort')}</span>
       <span className="usage-popover__cache-rate-value">{rate.value}</span>
     </div>
     {tooltip}
@@ -328,13 +389,18 @@ export function UsageMeter({
   total,
   rounds,
   summary,
-  messages
+  messages,
+  subagent = false,
+  partial = false
 }: {
   total: number
   rounds: number
   summary: UsageDetailRow[]
   messages: readonly ChatMessage[]
+  subagent?: boolean
+  partial?: boolean
 }): JSX.Element | null {
+  const t = useT()
   const { settings } = useApp()
   const timing = useMemo(() => sessionExecutionTiming(messages), [messages])
   const active = timing.intervals.some(interval => interval.end === undefined)
@@ -344,17 +410,23 @@ export function UsageMeter({
   const duration = settings.showConversationUsage
     ? formatElapsedDuration(sessionExecutionDuration(timing, now))
     : formatVisibleElapsedDuration(sessionExecutionDuration(timing, now))
-  const durationTitle = '已加载轮次的累计执行用时，含轮内等待，不含轮间空闲；并行时段只计算一次。' +
-    (timing.incomplete ? '部分历史记录缺少起止时间，未计入用时。' : '')
+  const durationTitle = timing.incomplete
+    ? t('conversation.s1.usage.durationTitleIncomplete')
+    : t('conversation.s1.usage.durationTitle')
 
   const cacheHitRate = useMemo(() => overallCacheHitRate(summary), [summary])
 
   if (!settings.showConversationUsage) return null
+  const title = subagent
+    ? partial ? t('conversation.s2.usage.subagentKnownUsage') : t('conversation.s2.usage.subagentUsage')
+    : t('conversation.s1.usage.sessionTitle')
+  const triggerLabel = subagent ? title : t('conversation.s1.usage.sessionTriggerTooltip')
+  const displayTotal = `${partial ? '≥' : ''}${formatTokens(total)}`
 
   return (
     <Popover
       className="usage-meter"
-      label="会话用量明细"
+      label={subagent ? title : t('conversation.s1.usage.sessionPopoverLabel')}
       placement="down"
       align="end"
       width={320}
@@ -362,24 +434,28 @@ export function UsageMeter({
         <button
           type="button"
           className={`usage-meter__trigger${open ? ' is-open' : ''}`}
-          title="查看本会话的 Token 明细"
+          aria-label={triggerLabel}
+          aria-expanded={open}
+          data-tooltip={open ? undefined : triggerLabel}
         >
           <Icon name="usage-meter" size={16} />
-          <span className="usage-meter__tokens">{formatTokens(total)}</span>
-          <span className="usage-meter__unit">tokens</span>
-          {duration ? <span className="usage-meter__time" title={durationTitle}>{timing.incomplete ? '≥' : ''}{duration}</span> : null}
+          <span className="usage-meter__tokens">{displayTotal}</span>
+          <span className="usage-meter__unit">{t('conversation.s1.usage.tokenUnit')}</span>
+          {duration ? <span className="usage-meter__time" data-tooltip={open ? undefined : durationTitle}>{timing.incomplete ? '≥' : ''}{duration}</span> : null}
         </button>
       )}
     >
       <div className="usage-popover__head">
-        <span className="usage-popover__title">本会话用量</span>
-        <span className="usage-popover__meta" title={durationTitle}>
-          已加载 {rounds} 轮{duration ? ` · 累计 ${timing.incomplete ? '≥' : ''}${duration}` : ''}
+        <span className="usage-popover__title">{title}</span>
+        <span className="usage-popover__meta" data-tooltip={durationTitle}>
+          {duration
+            ? t('conversation.s1.usage.loadedRoundsWithDuration', { rounds, duration: `${timing.incomplete ? '≥' : ''}${duration}` })
+            : t('conversation.s1.usage.loadedRounds', { rounds })}
         </span>
       </div>
       <div className="usage-popover__total">
-        <span className="usage-popover__total-value" title={`${total.toLocaleString('en-US')} tokens`}>{formatTokens(total)}</span>
-        <span className="usage-popover__total-unit">tokens</span>
+        <span className="usage-popover__total-value" data-tooltip={`${partial ? '≥' : ''}${total.toLocaleString('en-US')} ${t('conversation.s1.usage.tokenUnit')}`}>{displayTotal}</span>
+        <span className="usage-popover__total-unit">{t('conversation.s1.usage.tokenUnit')}</span>
         {cacheHitRate ? <OverallCacheHitBadge rate={cacheHitRate} /> : null}
       </div>
       <UsageBreakdown summary={summary} total={total} />

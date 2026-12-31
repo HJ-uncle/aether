@@ -15,6 +15,7 @@ import { buildCommandItems } from './command-filter'
 import { FuzzyText } from './FuzzyText'
 import { useMotionPresence } from './MotionPresence'
 import { OverlayScope, useOverlay } from './overlay'
+import { t, useI18n } from '@renderer/core/i18n'
 
 const TOGGLE_COMMAND = 'aether.commandPalette.toggle'
 
@@ -38,8 +39,10 @@ export function CommandPalette(): JSX.Element | null {
   useEffect(() => {
     const disposeCommand = registerCommand({
       id: TOGGLE_COMMAND,
-      title: '命令面板',
-      category: '视图',
+      title: t('ui.commandPalette.title'),
+      titleKey: 'ui.commandPalette.title',
+      category: t('ui.commandPalette.category'),
+      categoryKey: 'ui.commandPalette.category',
       run: () => {
         const next = !openRef.current
         openRef.current = next
@@ -64,6 +67,7 @@ export function CommandPalette(): JSX.Element | null {
 }
 
 function PaletteOverlay({ open, onClose, motionProps }: { open: boolean; onClose: () => void; motionProps: ReturnType<typeof useMotionPresence>['motionProps'] }): JSX.Element {
+  const { t, locale } = useI18n()
   const commandsVersion = useSyncExternalStore(onCommandsChanged, getCommandsVersion)
   const [query, setQuery] = useState('')
   const [active, setActive] = useState(0)
@@ -71,7 +75,7 @@ function PaletteOverlay({ open, onClose, motionProps }: { open: boolean; onClose
   const panelRef = useRef<HTMLDivElement>(null)
   const overlay = useOverlay({ open, present: true, modal: true, panelRef, onClose })
 
-  const groups = useMemo(() => buildCommandItems(query), [query, commandsVersion])
+  const groups = useMemo(() => buildCommandItems(query), [query, commandsVersion, locale])
   const items = useMemo(() => groups.flatMap((group) => group.items), [groups])
 
   const run = (index: number): void => {
@@ -107,14 +111,14 @@ function PaletteOverlay({ open, onClose, motionProps }: { open: boolean; onClose
         className="palette"
         role="dialog"
         aria-modal="true"
-        aria-label="命令面板"
+        aria-label={t('ui.commandPalette.title')}
         tabIndex={-1}
       >
         <input
           className="palette__input"
           value={query}
-          placeholder="输入命令名过滤，回车执行…"
-          aria-label="过滤命令"
+          placeholder={t('ui.commandPalette.placeholder')}
+          aria-label={t('ui.commandPalette.filterLabel')}
           onChange={(event) => {
             setQuery(event.target.value)
             setActive(0)
@@ -122,7 +126,7 @@ function PaletteOverlay({ open, onClose, motionProps }: { open: boolean; onClose
           onKeyDown={onKeyDown}
         />
         <div className="palette__list" ref={listRef}>
-          {items.length === 0 ? <div className="palette__empty">没有匹配的命令。</div> : null}
+          {items.length === 0 ? <div className="palette__empty">{t('ui.commandPalette.empty')}</div> : null}
           {groups.map((group, groupIndex) => (
             <div key={group.label ?? groupIndex}>
               {group.label ? <div className="palette__group">{group.label}</div> : null}
@@ -140,7 +144,7 @@ function PaletteOverlay({ open, onClose, motionProps }: { open: boolean; onClose
                       enabled ? '' : ' is-disabled'
                     }`}
                     disabled={!enabled}
-                    title={enabled ? item.entry.id : '当前条件下不可用'}
+                    title={enabled ? item.entry.id : t('ui.commandPalette.unavailable')}
                     onMouseEnter={() => setActive(index)}
                     onClick={() => run(index)}
                   >

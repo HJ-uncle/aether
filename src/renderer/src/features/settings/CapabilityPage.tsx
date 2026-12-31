@@ -1,4 +1,5 @@
 import { type JSX } from 'react'
+import { useT } from '@renderer/core/i18n'
 import { SkillsSettingsView } from './SkillsSettingsView'
 import { McpSettingsView } from './McpSettingsView'
 import './capability-page.css'
@@ -11,16 +12,16 @@ interface CapabilityPageProps {
   onClose?: () => void
 }
 
-const PAGE_META: Record<CapabilityPageKind, { title: string; subtitle: string }> = {
+const PAGE_META_KEYS = {
   skills: {
-    title: 'Skill',
-    subtitle: '管理全局与项目级技能，按需扩展 Agent 的专业流程与脚本能力。'
+    title: 'settings.capability.skills.title',
+    subtitle: 'settings.capability.skills.subtitle'
   },
   mcp: {
-    title: '外部服务（MCP）',
-    subtitle: '连接并管理外部工具与数据源服务（MCP），按需扩展对话能力。'
+    title: 'settings.capability.mcp.title',
+    subtitle: 'settings.capability.mcp.subtitle'
   }
-}
+} as const
 
 /** 独立能力管理主页面（遵循 macOS HIG：克制留白、清晰层级）。 */
 export function CapabilityPage({
@@ -28,26 +29,29 @@ export function CapabilityPage({
   returnToTask = false,
   onClose
 }: CapabilityPageProps): JSX.Element {
-  const meta = PAGE_META[kind]
+  const t = useT()
+  const metaKeys = PAGE_META_KEYS[kind]
+  const title = t(metaKeys.title)
+  const subtitle = t(metaKeys.subtitle)
 
   return (
     <div className="capability-page" data-capability-page={kind}>
       <header className="capability-page__header">
         <div className="capability-page__heading">
-          <h1>{meta.title}</h1>
-          <p>{meta.subtitle}</p>
+          <h1>{title}</h1>
+          <p>{subtitle}</p>
         </div>
 
         {returnToTask && onClose ? (
           <div className="capability-page__actions">
             <button type="button" className="btn capability-page__return" onClick={onClose}>
-              返回任务
+              {t('settings.capability.returnToTask')}
             </button>
           </div>
         ) : null}
       </header>
 
-      <section className="capability-page__surface" aria-label={`${meta.title} 管理内容`}>
+      <section className="capability-page__surface" aria-label={t('settings.capability.surfaceAria', { title })}>
         {kind === 'skills' ? <SkillsSettingsView /> : <McpSettingsView />}
       </section>
     </div>

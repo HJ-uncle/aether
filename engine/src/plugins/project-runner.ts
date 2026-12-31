@@ -121,11 +121,18 @@ assert.equal(manifest.runtime, 'node');
 assert.ok(Array.isArray(cases) && cases.length > 0, 'Expected example cases');
 const env = Object.fromEntries(['SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'TMPDIR', 'LANG', 'LC_ALL'].flatMap(key => process.env[key] === undefined ? [] : [[key, process.env[key]]]));
 if (process.versions.electron) env.ELECTRON_RUN_AS_NODE = '1';
+let passedCount = 0;
+let skippedCount = 0;
 for (const item of cases) {
   assert.ok(Object.hasOwn(item, 'expected'), 'Each case must assert its expected business result');
   const tool = manifest.tools.find(tool => tool.name === item.tool);
   assert.ok(tool, 'Unknown tool: ' + item.tool);
-  assert.ok(typeof tool.entry === 'string' && tool.entry.endsWith('.mjs') && !/[\\:]/.test(tool.entry));
+  if (tool.kind === 'http') {
+    skippedCount++;
+    console.log('SKIP ' + item.name + ' (declarative http tool requires Aether host runtime)');
+    continue;
+  }
+  assert.ok(typeof tool.entry === 'string' && /\.(?:mjs|ts|mts)$/i.test(tool.entry) && !/[\\:]/.test(tool.entry), 'Unsupported Node tool entry: ' + tool.entry);
   assert.ok(tool.entry.split('/').every(part => part && part !== '.' && part !== '..'));
   const entry = path.resolve(root, tool.entry), relative = path.relative(root, entry);
   assert.ok(relative && !path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep));
@@ -194,7 +201,8 @@ for (const item of cases) {
   const envelope = output && typeof output === 'object' && Object.hasOwn(output, 'result');
   assert.deepEqual(envelope ? output.result : output, item.expected, item.name);
   if (Object.hasOwn(item, 'artifacts')) assert.deepEqual(envelope ? output.artifacts ?? [] : [], item.artifacts, item.name + ' artifacts');
+  passedCount++;
   console.log('PASS ' + item.name);
 }
-console.log(cases.length + ' business cases passed. Artifact previews were not written.');
+console.log(passedCount + ' business cases passed' + (skippedCount ? ', ' + skippedCount + ' skipped (http tools require host runtime)' : '') + '. Artifact previews were not written.');
 `;

@@ -144,6 +144,7 @@ export const OUTLINE_ICON_PATHS: Readonly<Record<Exclude<IconName, 'vscode'>, st
   'star-outline': star,
   'canvas-board': 'M3 4h11v9H3z M10 13v7h11V9h-7',
   'fit-screen': 'M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6',
+  sliders: `M3 6h5${circle(10, 6, 2)}M12 6h9M3 12h9${circle(14, 12, 2)}M16 12h5M3 18h3${circle(8, 18, 2)}M10 18h11`,
   hand: 'M18 11V6a1.5 1.5 0 0 0-3 0v3.5M15 9.5v-5a1.5 1.5 0 0 0-3 0v5M12 9.5v-4a1.5 1.5 0 0 0-3 0V12l-1.8-1.8a1.4 1.4 0 0 0-2 2l4.2 5.2A4.5 4.5 0 0 0 13 19h1a4.5 4.5 0 0 0 4.5-4.5V11',
   'cursor-select': 'M4 4h3M11 4h2M17 4h3v3M4 11v2M4 17v3h3M11 20h2M20 11v2M14 14l6 2.5-2.6 1.1L16.3 20 14 14Z',
   pause: 'M7 5h3v14H7V5Zm7 0h3v14h-3V5Z',

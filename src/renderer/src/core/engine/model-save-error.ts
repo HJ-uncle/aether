@@ -1,10 +1,17 @@
 import type { EngineRequestResult } from '@shared/ipc'
 
+import { t } from '../i18n'
+
+/** @deprecated Prefer getModelConflictMessage() for reactive locale updates. Retained for ModelFormDialog.tsx outside core/. */
 export const MODEL_CONFLICT_MESSAGE = '该服务商下已存在相同模型 ID，请编辑已有模型或使用其他模型 ID。'
+
+export function getModelConflictMessage(): string {
+  return t('core.modelSave.conflict')
+}
 
 export class ModelAlreadyExistsError extends Error {
   constructor(readonly existingModelId?: string) {
-    super(MODEL_CONFLICT_MESSAGE)
+    super(getModelConflictMessage())
     this.name = 'ModelAlreadyExistsError'
   }
 }

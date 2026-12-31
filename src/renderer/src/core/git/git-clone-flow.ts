@@ -10,6 +10,7 @@
  */
 import { useSyncExternalStore } from 'react'
 import { gitCancelClone, gitClone, onGitCloneProgress } from './git-client'
+import { t } from '../i18n'
 
 export type GitCloneFlowStage = 'idle' | 'picking' | 'running'
 
@@ -84,7 +85,7 @@ export function closeCloneDialog(): void {
 }
 
 export function resetCloneProgress(): void {
-  setState({ percentage: 0, message: '准备克隆…', activeCloneId: '' })
+  setState({ percentage: 0, message: t('core.gitClone.preparing'), activeCloneId: '' })
 }
 
 /**
@@ -102,14 +103,14 @@ export async function runCloneFlow(url: string): Promise<boolean> {
     return false
   }
 
-  setState({ stage: 'running', percentage: 0, message: '准备克隆…', activeCloneId: '' })
+  setState({ stage: 'running', percentage: 0, message: t('core.gitClone.preparing'), activeCloneId: '' })
 
   const res = await gitClone({ url, parentDir })
   setState({ stage: 'idle' })
 
   if (res.errorCode === 'clone-cancelled') return false
   if (!res.success || !res.finalPath) {
-    hooks.toastError(res.error ?? '克隆失败')
+    hooks.toastError(res.error ?? t('core.gitClone.failed'))
     return false
   }
 
@@ -117,7 +118,7 @@ export async function runCloneFlow(url: string): Promise<boolean> {
   if (!open) return false
 
   await hooks.openWorkspace(res.finalPath)
-  hooks.toastSuccess('仓库已打开')
+  hooks.toastSuccess(t('core.gitClone.opened'))
   return true
 }
 
@@ -127,7 +128,7 @@ export async function runCloneFlow(url: string): Promise<boolean> {
 export async function cancelCloneFlow(): Promise<void> {
   if (!state.activeCloneId || !hooks) return
   const res = await gitCancelClone(state.activeCloneId)
-  if (!res.success) hooks.toastError(res.error ?? '取消克隆失败')
+  if (!res.success) hooks.toastError(res.error ?? t('core.gitClone.cancelFailed'))
 }
 
 /** 订阅克隆进度（返回退订函数）：百分比只前进不回退，由主进程保证 */

@@ -1,6 +1,7 @@
 import { Component, useMemo, useState, type JSX, type ReactNode } from 'react'
 import { Markdown } from '@renderer/features/conversation/shared/Markdown'
 import { toast } from '@renderer/core/toast'
+import { useT } from '@renderer/core/i18n'
 import {
   evaluateVisibleWhen,
   parseNativeFragment,
@@ -72,6 +73,7 @@ export function NativeFragment({
   fallback = null,
   className = '',
 }: NativeFragmentProps): JSX.Element | null {
+  const translate = useT()
   const parsed = useMemo(() => {
     try {
       return typeof inputDoc === 'string' ? parseNativeFragment(inputDoc) : parseNativeFragment(inputDoc)
@@ -96,7 +98,7 @@ export function NativeFragment({
     if (!action || busy) return
     const registration = extensionRegistry.getRegistration(identity.pluginId)
     if (!registration || registration.identity.instanceId !== identity.instanceId) {
-      toast.error('插件版本已变化，请刷新后再试。')
+      toast.error(translate('extensions.fragment.versionChanged'))
       return
     }
     setBusy(true)
@@ -104,10 +106,10 @@ export function NativeFragment({
       const resolvedArgs = action.args ? resolveNativeArgs(action.args, {}, state, item) : {}
       if ('tool' in action && action.tool) {
         if (!allowedToolSet.has(action.tool)) {
-          throw new Error(`此轻量卡片未声明工具白名单：${action.tool}`)
+          throw new Error(translate('extensions.fragment.toolNotAllowed', { tool: action.tool }))
         }
         await invokeExtensionTool(registration, action.tool, resolvedArgs, context)
-        toast.success(`已执行「${action.tool}」`)
+        toast.success(translate('extensions.slots.executed', { title: action.tool }))
       } else if ('command' in action && action.command) {
         await executeExtensionCommand(registration, action.command, context, resolvedArgs)
       }
@@ -144,7 +146,7 @@ export function NativeFragment({
         const max = node.max ?? 100
         const pct = Math.max(0, Math.min(100, Number.isFinite(numeric) ? (numeric / max) * 100 : 0))
         return (
-          <div key={key} className="extension-native__progress" aria-label={node.label ?? '进度'}>
+          <div key={key} className="extension-native__progress" aria-label={node.label ?? translate('extensions.native.defaultProgressLabel')}>
             {node.label ? <div className="extension-native__progress-header"><span>{node.label}</span><span>{Math.round(pct)}%</span></div> : null}
             <div className="extension-native__progress-track"><div className="extension-native__progress-fill" style={{ width: `${pct}%` }} /></div>
           </div>
@@ -171,7 +173,7 @@ export function NativeFragment({
         const badgeKey = node.badgeKey ?? 'badge'
         return (
           <div key={key} className="extension-native__list">
-            {items.length === 0 ? <p className="extension-native__empty">{node.emptyText ?? '暂无数据'}</p> : (
+            {items.length === 0 ? <p className="extension-native__empty">{node.emptyText ?? translate('extensions.native.emptyData')}</p> : (
               <ul className="extension-native__list-items">
                 {items.map((item, idx) => {
                   const rec = item && typeof item === 'object' && !Array.isArray(item) ? item as Record<string, unknown> : { title: formatDisplayValue(item) }
@@ -205,7 +207,7 @@ export function NativeFragment({
         const rows = (Array.isArray(rawRows) ? rawRows : []).slice(0, MAX_TABLE_ROWS)
         return (
           <div key={key} className="extension-native__table-wrap">
-            {rows.length === 0 ? <p className="extension-native__empty">{node.emptyText ?? '暂无表格数据'}</p> : (
+            {rows.length === 0 ? <p className="extension-native__empty">{node.emptyText ?? translate('extensions.fragment.emptyTable')}</p> : (
               <table className="extension-native__table">
                 <thead><tr>{columns.map(col => <th key={col.key} style={col.width ? { width: col.width } : undefined}>{col.title}</th>)}</tr></thead>
                 <tbody>
@@ -243,7 +245,7 @@ export function NativeFragment({
         const variantClass = node.variant === 'primary' ? 'btn--primary' : node.variant === 'danger' ? 'btn--danger' : 'btn--ghost'
         return (
           <button key={key} type="button" className={`btn btn--sm ${variantClass}`} disabled={busy || !node.action}
-            onClick={() => { void runAction(node.action) }}>{node.label || resolvedText || '执行'}</button>
+            onClick={() => { void runAction(node.action) }}>{node.label || resolvedText || translate('extensions.fragment.defaultButtonLabel')}</button>
         )
       }
       case 'stack':

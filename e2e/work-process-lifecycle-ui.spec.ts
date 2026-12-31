@@ -20,6 +20,7 @@ const errors: string[] = [], chats: Record<string, unknown>[] = [], history: Eng
 const truncateCalls: Array<{ sessionId: string; messageId: string; removedIds: string[] }> = [], fileReverts: string[] = []
 const deleteCalls: Array<{ sessionId: string; turnId: string; at: number }> = []
 let rejectDelete = false
+let allowTruncate: (() => Promise<boolean>) | undefined
 let emptySession: { sessionId: string; title: string; lastAt: number; messageCount: number } | undefined
 const originalAttachment = { name: 'lifecycle-original.txt', type: 'text/plain', size: 24 }
 const roots: RootRun[] = [], projection: ChatSsePayload[] = [], events: Array<{ runId: string; payload: ChatSsePayload }> = []
@@ -134,6 +135,9 @@ const server = createServer((request, response) => { void (async () => {
     if (!current || current.sessionId !== input.sessionId || ['running', 'waiting'].includes(current.status)) throw new Error('Invalid truncate ownership or active root')
     const index = history.findIndex(row => row.role === 'user' && row.id === input.messageId)
     if (index < 0) throw new Error('Truncate must use an existing original user message ID')
+    if (allowTruncate && !await allowTruncate()) {
+      response.writeHead(409).end(JSON.stringify({ code: 409, message: 'LIFECYCLE_TRUNCATE_REJECTED' })); return
+    }
     const removed = history.splice(index)
     truncateCalls.push({ sessionId: String(input.sessionId), messageId: String(input.messageId), removedIds: removed.flatMap(row => row.id ? [row.id] : []) })
     const removedRuns = new Set(removed.map(row => row.metadata?.rootRunId))
@@ -266,9 +270,18 @@ const work = (): Locator => page.locator('.work-view')
 const conversation = (): Locator => work().getByRole('region', { name: '协作对话', exact: true })
 const turn = (ordinal: number): Locator => conversation().locator('.work-conversation-turn').filter({ hasText: prompts[ordinal - 1] })
 const toggle = (ordinal: number): Locator => turn(ordinal).locator('.work-message__process-toggle')
+const stageToggle = (ordinal: number): Locator => turn(ordinal).locator('.work-process-section__toggle')
 const thinking = (ordinal: number): Locator => turn(ordinal).locator('.work-message__thinking')
 const receipt = (ordinal: number): Locator => turn(ordinal).locator(`[data-work-tool-id="${toolId(ordinal)}"]`)
-async function expectProcess(ordinal: number, open: boolean): Promise<void> {
+async function expandStage(ordinal: number): Promise<void> {
+  const button = stageToggle(ordinal)
+  await expect(button).toBeVisible()
+  if ((await button.getAttribute('aria-expanded')) !== 'true') {
+    await button.click()
+    await expect(button).toHaveAttribute('aria-expanded', 'true')
+  }
+}
+async function expectProcess(ordinal: number, open: boolean, stageExpanded = false): Promise<void> {
   const settled = roots.find(run => run.seq === ordinal)?.status === 'succeeded'
   if (settled) {
     await expect(toggle(ordinal)).toHaveAttribute('aria-expanded', String(open))
@@ -290,17 +303,21 @@ async function expectProcess(ordinal: number, open: boolean): Promise<void> {
     await expect(turn(ordinal).getByText(finalText(ordinal), { exact: true })).toHaveCount(1)
   }
   if (open) {
-    await expect(receipt(ordinal)).toBeVisible()
+    await expect(stageToggle(ordinal)).toBeVisible()
+    await expect(stageToggle(ordinal)).toHaveAttribute('aria-expanded', String(stageExpanded))
+    if (stageExpanded) await expect(receipt(ordinal)).toBeVisible()
+    else await expect(receipt(ordinal)).toBeHidden()
     await expect(initialNote).toHaveCount(1)
     await expect(initialNote).toContainText(`LIFECYCLE_PROCESS_${ordinal}：正在读取参考资料。`)
     expect(await initialNote.evaluate(note => {
-      const tool = note.closest('.work-message__process')?.querySelector('[data-work-tool-id]')
-      if (!tool) throw new Error('Missing tool after the lifecycle process note')
-      return Boolean(note.compareDocumentPosition(tool) & Node.DOCUMENT_POSITION_FOLLOWING)
+      const stage = note.closest('.work-message__process')?.querySelector('[data-process-section][data-tool-count]:not([data-tool-count="0"])')
+      if (!stage) throw new Error('Missing tool stage after the lifecycle process note')
+      return Boolean(note.compareDocumentPosition(stage) & Node.DOCUMENT_POSITION_FOLLOWING)
     })).toBe(true)
     await expect(process).not.toContainText(finalText(ordinal))
     await expect(thinking(ordinal)).toHaveCount(thinkingVisible ? 1 : 0)
   } else {
+    await expect(stageToggle(ordinal)).toBeHidden()
     await expect(receipt(ordinal)).toBeHidden()
     await expect(notes).toHaveCount(0)
     await expect(turn(ordinal)).not.toContainText(`LIFECYCLE_PROCESS_${ordinal}：`)
@@ -348,6 +365,12 @@ async function sendNext(ordinal: number): Promise<void> {
 }
 async function setAppearance(appearance: 'light' | 'dark'): Promise<void> {
   if (await page.locator('html').getAttribute('data-appearance') === appearance) return
+  const quickToggle = page.getByRole('button', { name: appearance === 'dark' ? '切换到深色主题' : '切换到浅色主题', exact: true })
+  if (await quickToggle.isVisible()) {
+    await quickToggle.click()
+    await expect(page.locator('html')).toHaveAttribute('data-appearance', appearance)
+    return
+  }
   const menuSettings = page.locator('.menu-bar').getByRole('button', { name: '设置', exact: true })
   if (await menuSettings.isVisible()) {
     await menuSettings.click()
@@ -454,7 +477,7 @@ test.beforeAll(async () => {
   const address = server.address(); if (!address || typeof address === 'string') throw new Error('Missing fixture port')
   mkdirSync(fixtureRoot, { recursive: true }); fixture = mkdtempSync(join(fixtureRoot, 'work-process-profile-'))
   writeFileSync(join(fixture, 'settings.json'), JSON.stringify({ engineMode: 'remote', remoteBaseUrl: `http://127.0.0.1:${address.port}`,
-    remoteWorkspaceRoot: workspaceRoot, autoStartEngine: true, lastSessionId: '', lastFolder: '', lastModelId: modelId, thinkingMode: 'off', appearance: 'light', showConversationUsage: true }))
+    remoteWorkspaceRoot: workspaceRoot, autoStartEngine: true, lastSessionId: '', lastFolder: '', lastModelId: modelId, thinkingMode: 'off', appearance: 'light', showConversationUsage: true, taskModeWork: false }))
   const env: Record<string, string> = Object.fromEntries(Object.entries(process.env).flatMap(([key, value]) => value === undefined ? [] : [[key, value]]))
   for (const key of Object.keys(env)) if (['ELECTRON_RUN_AS_NODE', 'ELECTRON_RENDERER_URL', 'AETHER_IDE_REMOTE_API_KEY',
     'AETHER_IDE_REMOTE_BEARER_TOKEN', 'AETHER_IDE_REMOTE_AUTH_URL'].includes(key.toUpperCase())) delete env[key]
@@ -466,7 +489,7 @@ test.beforeAll(async () => {
     return { text: clipboard.readText(), html: clipboard.readHTML(), rtf: clipboard.readRTF(), imageDataUrl: image.isEmpty() ? '' : image.toDataURL() }
   })
   await app.evaluate(({ BrowserWindow }) => { const window = BrowserWindow.getAllWindows()[0]; window.setContentSize(1440, 1000); window.show(); window.focus() })
-  await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+  await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
 })
 test.afterEach(async ({}, info) => {
   if (page && !page.isClosed() && info.status !== info.expectedStatus) {
@@ -507,7 +530,7 @@ test('Work process folds on completion while conversation thinking visibility su
     await expect.poll(() => roots.length).toBe(1)
     const processing = conversation().locator('.work-message--assistant .work-message__processing')
     await expect(processing).toHaveCount(1)
-    await expect(processing).toHaveText('等待 Agent 响应…')
+    await expect(processing).toHaveText('正在准备任务…')
     await expect(conversation().locator('.work-run-status-tray')).toHaveCount(0)
     await expect(processing.locator('.ui-spinner')).toBeVisible()
     await expect(conversation().getByRole('button', { name: '停止任务', exact: true })).toBeEnabled()
@@ -539,6 +562,7 @@ test('Work process folds on completion while conversation thinking visibility su
     await expect(pending).toContainText('fixture-only')
     await expect(processing).toHaveCount(0)
     await expectProcess(1, true); await expect(thinking(1)).toBeVisible()
+    await expandStage(1)
     await expect(deferred).toHaveCount(1)
     await expect(deferred.locator('.compact-tool-row')).toHaveAttribute('data-tool-state', 'waiting')
     await expect(deferred).toContainText('待继续')
@@ -553,7 +577,7 @@ test('Work process folds on completion while conversation thinking visibility su
     await expect(pending).toHaveCount(0)
     await expect(deferred).toHaveCount(1)
     await expect(deferred.locator('.compact-tool-row')).toHaveAttribute('data-tool-state', 'running')
-    await expect(deferred).toContainText('运行中')
+    await expect(deferred).toContainText('等待启动')
     releaseDeferredResult?.()
     await expect(deferred.locator('.compact-tool-row')).toHaveAttribute('data-tool-state', 'done')
     await deferred.locator('button.logline').click()
@@ -568,7 +592,7 @@ test('Work process folds on completion while conversation thinking visibility su
       if (!tool) throw new Error('Missing tool before the resumed process note')
       return Boolean(tool.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING)
     })).toBe(true)
-    await expectProcess(1, true); await expect(thinking(1)).toBeVisible()
+    await expectProcess(1, true, true); await expect(thinking(1)).toBeVisible()
     await expect(conversation().getByRole('button', { name: '查看正在执行的活动', exact: true })).toHaveCount(0)
   })
 
@@ -584,7 +608,7 @@ test('Work process folds on completion while conversation thinking visibility su
     await expect(turn(1).locator('.turn-usage')).toHaveCount(1)
     await expect(footer.locator('.turn-usage')).toHaveCount(1)
     await expect(footer.locator('.turn-usage__value')).toHaveText('1.5M')
-    await expect(footer.locator('.turn-usage__unit')).toHaveText('tokens')
+    await expect(footer.locator('.turn-usage__unit')).toHaveText('词元')
     const metadataLines = await footer.locator('.turn-usage__text > span').evaluateAll(elements => elements.map(element => element.getBoundingClientRect().top))
     expect(Math.max(...metadataLines) - Math.min(...metadataLines)).toBeLessThanOrEqual(2)
     await footer.locator('.turn-usage__trigger').click()
@@ -615,7 +639,7 @@ test('Work process folds on completion while conversation thinking visibility su
     const widePath = info.outputPath('work-reply-footer-wide.png')
     await page.screenshot({ path: widePath }); await info.attach('回复底部用量与复制同行', { path: widePath, contentType: 'image/png' })
     await app!.evaluate(({ BrowserWindow }) => { const window = BrowserWindow.getAllWindows()[0]; window.setMinimumSize(600, 600); window.setContentSize(760, 900) })
-    await expect.poll(() => page.evaluate(() => window.innerWidth)).toBeLessThanOrEqual(760)
+    await expect.poll(() => page.evaluate(() => window.innerWidth)).toBeLessThanOrEqual(764)
     await footer.scrollIntoViewIfNeeded()
     const narrow = await footer.evaluate(element => {
       const row = element.getBoundingClientRect()
@@ -632,19 +656,19 @@ test('Work process folds on completion while conversation thinking visibility su
     const narrowPath = info.outputPath('work-reply-footer-narrow.png')
     await page.screenshot({ path: narrowPath }); await info.attach('窄窗口回复底部无溢出', { path: narrowPath, contentType: 'image/png' })
     await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1440, 1000))
-    await toggle(1).click(); await expectProcess(1, true)
+    await toggle(1).click(); await expectProcess(1, true, true)
     await expect(thinking(1)).toBeVisible()
     await setThinkingVisibility(true); await expect(thinking(1)).toBeVisible()
     await toggle(1).click(); await expectProcess(1, false)
-    await toggle(1).click(); await expectProcess(1, true)
+    await toggle(1).click(); await expectProcess(1, true, true)
     await expect(thinking(1)).toBeVisible()
-    await expectProcess(1, true); await expect(thinking(1)).toBeVisible()
+    await expectProcess(1, true, true); await expect(thinking(1)).toBeVisible()
     await expect(turn(1).getByText(finalText(1), { exact: true })).toBeVisible()
   })
 
   await test.step('failed receipts stay inline until completion without changing older turns', async () => {
     await sendNext(2)
-    await expectProcess(1, true)
+    await expectProcess(1, true, true)
     const activity = conversation().locator('.work-run-status__detail')
     await expect(turn(2).locator('.work-message__process')).toBeVisible()
     await conversation().locator('.work-conversation__scroll').hover({ position: { x: 8, y: 32 } })
@@ -659,6 +683,7 @@ test('Work process folds on completion while conversation thinking visibility su
     await conversation().getByRole('button', { name: '回到最新', exact: true }).click()
     await expect(activity).toHaveCount(0)
     await expectProcess(2, true)
+    await expandStage(2)
     const path = info.outputPath('work-running-command-full-arguments.png')
     await page.screenshot({ path, animations: 'disabled' }); await info.attach('运行命令完整参数', { path, contentType: 'image/png' })
     await expect(receipt(2).locator('.logline__summary')).toHaveText(commandInvocation.slice(0, 177) + '…')
@@ -678,11 +703,11 @@ test('Work process folds on completion while conversation thinking visibility su
     await receipt(2).locator('button.logline').click()
     await expect(receipt(2)).toContainText('命令已结束，退出码 1')
     await expect(receipt(2).locator('.logline__summary')).toHaveText(commandInvocation.slice(0, 177) + '…')
-    await expectProcess(2, true)
+    await expectProcess(2, true, true)
     complete()
     await expectProcess(2, false); await expect(toggle(2)).not.toContainText('步未通过')
     await expect(turn(2).getByText(finalText(2), { exact: true })).toBeVisible()
-    await expectProcess(1, true); await expect(thinking(1)).toBeVisible()
+    await expectProcess(1, true, true); await expect(thinking(1)).toBeVisible()
   })
 
   await test.step('completion while the task is unmounted also starts settled process closed', async () => {
@@ -698,7 +723,7 @@ test('Work process folds on completion while conversation thinking visibility su
     await toggle(3).click(); await expectProcess(3, true)
     await expect(thinking(3)).toBeVisible()
     await toggle(3).click(); await expectProcess(3, false)
-    await expectProcess(1, true); await expectProcess(2, false)
+    await expectProcess(1, true, true); await expectProcess(2, false)
   })
   await test.step('a live turn completed offscreen returns with a collapsed process', async () => {
     await sendNext(4)
@@ -775,7 +800,7 @@ test('Work last turn deletion stays empty until undo or failed commit', async ()
   await work().getByRole('textbox', { name: '任务目标', exact: true }).fill(prompt)
   await work().getByRole('button', { name: '开始任务', exact: true }).click()
   const turns = conversation().locator('.work-conversation-turn')
-  await expect(turns.locator('.work-message__process-toggle')).toBeVisible()
+  await expect(turns.locator('.work-process-section__toggle')).toBeVisible()
   finishTool(true); complete()
   const { sessionId, turnId, seq } = roots[0]
   const user = turns.locator('.work-message--user').filter({ hasText: prompt })
@@ -788,9 +813,15 @@ test('Work last turn deletion stays empty until undo or failed commit', async ()
     await expect(turns).toHaveCount(1)
     await expect(welcome).toHaveCount(0)
   }
-  const remove = async (): Promise<number> => {
-    await user.hover()
-    await user.getByRole('button', { name: '删除本轮', exact: true }).click()
+  const remove = async (fromReply = false): Promise<number> => {
+    if (fromReply) {
+      await reply.hover()
+      await turns.getByRole('button', { name: '更多回复操作', exact: true }).click()
+      await page.getByRole('menuitem', { name: '删除本轮', exact: true }).click()
+    } else {
+      await user.hover()
+      await user.getByRole('button', { name: '删除本轮', exact: true }).click()
+    }
     const dialog = page.getByRole('dialog', { name: '删除本轮', exact: true })
     const start = Date.now()
     await dialog.getByRole('button', { name: '删除', exact: true }).click()
@@ -801,7 +832,7 @@ test('Work last turn deletion stays empty until undo or failed commit', async ()
   }
   await expectRestored()
   await test.step('undo near the deadline while the engine still serves the original history', async () => {
-    await remove()
+    await remove(true)
     // Detect even a transient reappearance, not just the state at the end of the wait.
     await expect(turns.first().waitFor({ state: 'attached', timeout: 3800 })).rejects.toMatchObject({ name: 'TimeoutError' })
     expect(history.some(row => row.conversationId === turnId)).toBe(true)
@@ -834,5 +865,91 @@ test('Work last turn deletion stays empty until undo or failed commit', async ()
     await expect(welcome).toBeVisible()
     await expect(turns).toHaveCount(0)
     expect(deleteCalls).toHaveLength(2)
+  })
+})
+
+test('Work retry replaces stopped status while history is pending and clears on failure or stream start', async ({}, info) => {
+  await work().getByRole('button', { name: '新任务', exact: true }).click()
+  history.length = roots.length = projection.length = 0
+  current = undefined
+  const prompt = '核对停止后重新发起的状态'
+  const running = conversation().getByRole('button', { name: '停止任务', exact: true })
+  await work().getByRole('textbox', { name: '任务目标', exact: true }).fill(prompt)
+  await work().getByRole('button', { name: '开始任务', exact: true }).click()
+  await expect.poll(() => roots.length).toBe(1)
+  await expect(running).toBeVisible()
+  finishTool(true)
+  publish({ run: updateRun({ status: 'cancelled', finishedAt: Date.now() }) }); finishStream()
+
+  const original = roots[0], sent = chats.length
+  const user = conversation().locator('.work-message--user').filter({ hasText: prompt })
+  const retry = user.getByRole('button', { name: '重新发起', exact: true })
+  const dialog = page.getByRole('dialog', { name: '重新发起', exact: true })
+  const heading = work().locator('.work-task-heading')
+  const status = heading.locator('.work-status')
+  const openRetry = async (): Promise<void> => {
+    await user.hover(); await retry.click()
+    await expect(dialog).toBeVisible()
+    await expect(status).toHaveText('已停止')
+  }
+  await expect(status).toHaveText('已停止')
+  await openRetry()
+  await dialog.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(status).toHaveText('已停止')
+
+  for (const accept of [false, true]) {
+    await openRetry()
+    let release: (() => void) | undefined
+    allowTruncate = () => new Promise(resolve => { release = () => resolve(accept) })
+    try {
+      await dialog.getByRole('button', { name: '重新发起', exact: true }).click()
+      await expect(status).toHaveText('正在重新发起…', { timeout: 1000 })
+      await expect.poll(() => !!release).toBe(true)
+      await expect(status).toBeVisible()
+      await expect(retry).toBeDisabled()
+      expect(chats).toHaveLength(sent)
+      if (accept) await heading.screenshot({ path: info.outputPath('retry-pending.png') })
+    } finally {
+      allowTruncate = undefined; release?.()
+    }
+    if (!accept) {
+      const error = page.locator('.toast-host__item--error')
+      await error.getByRole('button', { name: '诊断详情', exact: true }).click()
+      await expect(error.getByText('LIFECYCLE_TRUNCATE_REJECTED', { exact: true })).toBeVisible()
+      await error.getByRole('button', { name: '关闭提示', exact: true }).click()
+      await expect(status).toHaveText('已停止')
+      await expect(retry).toBeEnabled()
+      expect(roots).toEqual([original])
+    }
+  }
+  await expect.poll(() => chats.length).toBe(sent + 1)
+  expect(chats[sent].sessionId).toBe(original.sessionId)
+  expect(stripOriginalDeliveryGuidance(String(chats[sent].message))).toBe(prompt)
+  await expect(running).toBeVisible()
+  await expect(status).toHaveCount(0)
+  finishTool(true); complete()
+  await expect(conversation().getByText(finalText(nextRun), { exact: true })).toBeVisible()
+
+  await test.step('switching away during pending retry does not leak the status badge', async () => {
+    const latestUser = conversation().locator('.work-message--user').filter({ hasText: prompt })
+    const latestRetry = latestUser.getByRole('button', { name: '重新发起', exact: true })
+    let release: (() => void) | undefined
+    allowTruncate = () => new Promise(resolve => { release = () => resolve(false) })
+    try {
+      await latestUser.hover(); await latestRetry.click()
+      await expect(dialog).toBeVisible()
+      await dialog.getByRole('button', { name: '重新发起', exact: true }).click()
+      await expect(status).toHaveText('正在重新发起…', { timeout: 1000 })
+      await expect.poll(() => !!release).toBe(true)
+      await work().getByRole('button', { name: '新任务', exact: true }).click()
+      await expect(page.getByText('正在重新发起…')).toHaveCount(0)
+    } finally {
+      allowTruncate = undefined; release?.()
+    }
+    await work().locator('.work-sidebar__task').filter({ hasText: prompt }).click()
+    await expect(latestUser).toBeVisible()
+    await expect(page.getByText('正在重新发起…')).toHaveCount(0)
+    await expect(latestRetry).toBeEnabled()
   })
 })

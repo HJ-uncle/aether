@@ -1,7 +1,7 @@
 <div class="learn-card">
   <p class="learn-card__title">本页你将了解</p>
   <ul>
-    <li>桌面会话中的 Agent、按需加载工具与 6 组 <code>@</code> 工具包的区别</li>
+    <li>桌面会话中的 Agent、按需加载工具与 6 组内置管理工具包的区别</li>
     <li>文件安全读写、原生 Office 套件及内置浏览器自动化的界面授权路径</li>
     <li>代码图 7 项操作、<code>index</code> 跳过行为、<code>files</code> 限制与界面重建索引入口</li>
     <li>独立 <code>aether</code> CLI 正确启动参数、模型导出预览及交互斜杠命令速查</li>
@@ -15,17 +15,20 @@
 <ul>
   <li><strong>桌面会话与 Agent</strong>：桌面会话使用统一工具配置。需要开发角色时，选择内置 <a href="ext-agents-automation.html#agent-sources">Aether Code</a>，无需切换界面模式。实际可用工具仍受 Agent 配置、工作区和安全策略约束。</li>
   <li><strong>动态按需加载目录</strong>：全部已注册内置工具按功能域（含可选 Windows <code>Desktop</code> 桌面 CUA 工具集，默认关闭，显式开启后才注册且不向插件开放）归档；首轮提供核心工具，其余获授权的内置工具由模型调用 <code>load_tools</code> 按需加载，无需用户干预。</li>
-  <li><strong>6 组 <code>@</code> 手动内置工具包</strong>：在桌面对话输入框键入 <code>@</code>，从<strong>「内置工具包」</strong>分组手动开启 <strong>6 组</strong>管理工具包（如<strong>「Skill 管理」「MCP 管理」</strong>等），让模型协助管理平台配置。</li>
+  <li><strong>6 组内置管理工具包</strong>：在桌面对话输入框键入 <code>/</code>，从<strong>「工具包与插件」</strong>分组按需选择管理工具包（如<strong>「Skill 管理」「MCP 管理」</strong>等），让模型协助管理平台配置。</li>
 </ul>
 
 <p><strong>工具名称与授权</strong>：旧配置中的 <code>run_command</code>、<code>smart_read</code> 分别按 <code>execute_cmd</code>、<code>read_file</code> 解析。扩展不能用旧别名注册可执行工具，也不能冒用记忆或 Office 文档操作工具的保留名称，即使对应能力未启用。</p>
 
 <h3 id="command-jobs">后台命令、伪终端（PTY）与实时输出</h3>
-<p>构建、测试等有限命令通常在前台等待退出，运行期间会通过实时增量流（<code>commandOutputDelta</code>）向对话过程区推送清洗后的最新输出。</p>
+<p>同一批前台命令按顺序执行。收到启动信息前，命令卡片显示“等待启动”；启动后显示“运行中”，并通过实时增量流（<code>commandOutputDelta</code>）推送清洗后的最新输出。没有输出不代表命令卡住。</p>
 <p>在有相应权限的会话中，AI 也可以用 <code>execute_cmd</code> 的 <code>background: true</code>、<code>interactive: true</code> 或 <code>pty: true</code>（可选 <code>cols</code> / <code>rows</code>，Windows 使用系统 ConPTY）启动交互或依赖 TTY 的命令。</p>
 <ul>
+  <li><strong>一次性测试</strong>：非交互前台直接运行 <code>npm test</code>、<code>npm run test</code>、<code>vitest</code> 或 <code>jest</code> 等常见测试命令时，未设置 <code>CI</code> 就为子进程补上 <code>CI=true</code>，避免默认监听。测试默认限时 10 分钟，长测试可指定 <code>timeoutMs</code>，如 <code>1800000</code>（30 分钟）。持续监听请用 <code>background: true</code>。</li>
+  <li><strong>Windows 前台命令收尾</strong>：由 Windows Job Object 监管的非交互前台命令如果未指定 <code>timeoutMs</code>，主进程退出后，仍留在该任务中的子孙进程连续 60 秒没有新输出时会被停止，命令记为超时，已有输出保留。主进程仍运行时不会因静默触发此规则。若启动器退出后还需要长时间静默计算，可显式指定 <code>timeoutMs: 1800000</code>（从启动起 30 分钟）；常驻服务请用 <code>background: true</code>。</li>
+  <li><strong>沙箱时限</strong>：Windows AppContainer 中的前台命令沿用沙箱默认时限（10 分钟），可通过 <code class="code-wrap">AETHER_WIN_APPCONTAINER_DEFAULT_TIMEOUT_MS</code> 调整或设为非正数关闭。显式指定的正数 <code>timeoutMs</code> 优先。</li>
   <li><strong>提交输入与调整窗口</strong>：使用启动时返回的 <code>jobId</code>，调用 <code>write_command_stdin</code> 向同一命令写入 UTF-8 文本（单次最多 64 KiB），也可在 PTY 模式下传入 <code>cols</code> / <code>rows</code> 动态调整终端尺寸。管道模式下输入结束后可传 <code>closeStdin: true</code> 发送 EOF；PTY 模式下建议发送程序退出指令或控制字符。</li>
-  <li><strong>跟进任务</strong>：<code>command_output</code> 读取状态与新输出，<code>cancel_command</code> 停止任务。<code>wait_command</code> 和 <code>wait_commands</code> 默认等待 30 秒，最长 5 分钟；等待超时不会取消命令或重新执行。</li>
+  <li><strong>跟进任务</strong>：<code>command_output</code> 读取状态与新输出，<code>cancel_command</code> 停止任务。<code>wait_command</code> 和 <code>wait_commands</code> 默认等待 30 秒，最长 3600 秒（1 小时）；等待超时不会取消命令或重新执行。</li>
   <li><strong>重启服务</strong>：对已结束的后台服务点“重启服务”会按当前工作区和安全策略检查原命令，不沿用上次审批。若需要确认，请在当前会话重新执行并审批；重启按钮不会代替确认。</li>
 </ul>
 
@@ -42,15 +45,15 @@
   <tbody>
     <tr>
       <td class="nowrap">文件读写与删除</td>
-      <td><code>read_file</code> 支持 <code class="code-wrap">auto/full/summary/vision/ocr/exact</code> 模式及 UTF-16 列偏移。视觉模型单读示例：<code class="code-wrap">read_file({path:"ui.png", mode:"vision", imageDetail:"high"})</code>。<code>imageDetail</code> 支持 auto、overview、standard、high、original；新策略下 auto 使用标准分析图，vision 省略精度时仍请求原图。单图及单次图片合计上限 9 MiB，另受上下文和网关限制。同一轮优先复用已包含的同版本画面，细节不足可升档；遇到请求体超限可降低分析图精度重试一次，不会擅自缩小明确要求的原图。原文件不变。支持最多 <strong>16 个文件</strong>批量读写、基于 SHA-256 <code>expectedHash</code> 的防覆盖校验；<code>delete_file</code> 对普通文件跨平台严格移入系统回收站，对空目录使用原子非递归移除并记录改动以支持撤回重建，拒绝非空目录、符号链接/Junction 与工作区根目录，绝不静默永久删除</td>
+      <td><code>read_file</code> 支持 <code class="code-wrap">auto/full/summary/vision/exact</code> 模式及 UTF-16 列偏移。视觉模型单读示例：<code class="code-wrap">read_file({path:"ui.png", mode:"vision", imageDetail:"high"})</code>。<code>imageDetail</code> 支持 auto、overview、standard、high、original；新策略下 auto 使用标准分析图，vision 省略精度时仍请求原图。单图及单次图片合计上限 9 MiB，另受上下文和网关限制。同一轮优先复用已包含的同版本画面，细节不足可升档；遇到请求体超限可降低分析图精度重试一次，不会擅自缩小明确要求的原图。原文件不变。支持最多 <strong>16 个文件</strong>批量读写、基于 SHA-256 <code>expectedHash</code> 的防覆盖校验；<code>delete_file</code> 对普通文件跨平台严格移入系统回收站，对空目录使用原子非递归移除并记录改动以支持撤回重建，拒绝非空目录、符号链接/Junction 与工作区根目录，绝不静默永久删除</td>
     </tr>
     <tr>
       <td class="nowrap">原生 Office 套件</td>
       <td>桌面会话可按权限使用 <code>office_document</code>、只读检查 <code>office_inspect</code> 与环境诊断 <code>office_environment</code>。支持 DOCX、XLSX（整工作簿最高 10 万单元格、公式重算、每表 8 张图表）、PPTX（含备注与图表）及 PDF（支持新建与只读检查，不支持原地修改已有 PDF）；批量检查最多 <strong>16 份</strong>、单文件上限 <strong>32 MiB</strong>。离屏 960×540 视觉渲染核对由桌面端 <code>workbench_render</code>（配视觉模型）独立提供</td>
     </tr>
     <tr>
-      <td class="nowrap">视觉代理与 OCR</td>
-      <td>主对话模型不支持直接看图时，自动通过轻任务视觉代理模型理解截图；无视觉模型时自动回退至带文件头魔数校验的本地 Tesseract OCR</td>
+      <td class="nowrap">视觉代理</td>
+      <td>主对话模型不支持直接看图时，仅 <code>auto</code> 模式会尝试使用已配置的视觉代理模型理解截图；未配置视觉代理或代理调用失败时将明确报错（无自动本地 OCR 回退）</td>
     </tr>
     <tr>
       <td class="nowrap">原始历史回溯</td>
@@ -143,8 +146,8 @@
 <pre><code class="language-bash"># 交互模式：指定运行档案、命名配置档案与工作目录
 aether chat --runtime-profile full --config-profile team-dev --cwd .
 
-# 无头单次执行并禁用工具（注意 --json 仅适用于 models / models export，不可用于 chat）
-aether chat -p "检查最近一次提交的潜在风险" --no-tools
+# 无头单次执行并禁用工具（--json 适用于 models / session / 多项 peer 命令，不适用于 chat）
+aether chat -p "请将以下内容总结为 3 条要点：..." --no-tools
 
 # 以 JSON 格式查看模型清单
 aether models --json

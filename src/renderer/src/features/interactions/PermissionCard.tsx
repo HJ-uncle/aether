@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type JSX } from 'react'
 import { APPROVE_NPM_BUILD, type PendingInteraction } from '@renderer/core/engine/pending'
 import { useModels } from '@renderer/core/engine/model-store'
 import { getGuardianConfig, updateGuardianConfig } from '@renderer/core/engine/security'
+import { getI18nState, useT } from '@renderer/core/i18n'
 import { Icon } from '@renderer/ui/icons'
 import { FileGlyph } from '../explorer/FileGlyph'
 import {
@@ -36,9 +37,8 @@ interface Props {
   docked?: boolean
 }
 
+// Protocol regexes matching fixed Chinese engine safety messages.
 const GENERIC_SAFETY_FALLBACK = /^安全策略拦截了.+，是否允许执行？$/u
-const DOCKED_DEDUP_FIELD_LABELS = new Set(['文件路径', '目录路径', '网址'])
-const DOCKED_SOURCE_CHANGE_HIDDEN_FIELDS = new Set(['文件版本', '仅新建', '尾部换行'])
 
 function stripTrailingTarget(text: string, target: string, allowShort: boolean): string | null {
   if (text === target) return ''
@@ -55,7 +55,8 @@ function compactDockedReason(
   reason: string | undefined,
   commands: readonly PermissionSection[],
   fields: readonly PermissionField[],
-  hasCommandArgs: boolean
+  hasCommandArgs: boolean,
+  dedupFieldLabels: ReadonlySet<string>
 ): string | undefined {
   const text = reason?.trim()
   if (!text || GENERIC_SAFETY_FALLBACK.test(text)) return undefined
@@ -66,7 +67,7 @@ function compactDockedReason(
     if (stripped !== null) return stripped || undefined
   }
   for (const field of fields) {
-    if (!DOCKED_DEDUP_FIELD_LABELS.has(field.label) || field.previous !== undefined) continue
+    if (!dedupFieldLabels.has(field.label) || field.previous !== undefined) continue
     const target = field.value.trim()
     if (!target) continue
     const stripped = stripTrailingTarget(text, target, false)
@@ -75,12 +76,19 @@ function compactDockedReason(
   return text
 }
 
-function sourceChangeBlockerText(blockers: NonNullable<NonNullable<PendingInteraction['sourceChange']>['wait']>['blockers']): string {
-  if (!blockers.length) return '当前占用'
+function sourceChangeBlockerText(
+  blockers: NonNullable<NonNullable<PendingInteraction['sourceChange']>['wait']>['blockers'],
+  translate: ReturnType<typeof useT>
+): string {
+  if (!blockers.length) return translate('interactions.permission.blocker.current')
   if (blockers.some((item) => item.kind === 'command')) {
-    return blockers.length > 1 ? `${blockers.length} 个任务` : '其他命令'
+    return blockers.length > 1
+      ? translate('interactions.permission.blocker.tasks', { count: blockers.length })
+      : translate('interactions.permission.blocker.otherCommand')
   }
-  return blockers.length > 1 ? `${blockers.length} 个会话` : '其他会话'
+  return blockers.length > 1
+    ? translate('interactions.permission.blocker.sessions', { count: blockers.length })
+    : translate('interactions.permission.blocker.otherSession')
 }
 
 function dockedSourceChangeOptionTitle(description: string | undefined): string | undefined {
@@ -124,6 +132,7 @@ function ValueTree({
   nodes: PermissionValueNode[]
   depth?: number
 }): JSX.Element {
+  const t = useT()
   return (
     <dl className="work-permission__value-tree">
       {nodes.map((node, index) => (
@@ -134,13 +143,13 @@ function ValueTree({
               <dd>
                 <details className="work-permission__disclosure" open={depth === 0}>
                   <summary>
-                    <span>{node.children.length} 项</span>
+                    <span>{t('interactions.permission.itemCount', { count: node.children.length })}</span>
                     <Icon name="chevron-right" size={12} />
                   </summary>
                   {node.children.length ? (
                     <ValueTree nodes={node.children} depth={depth + 1} />
                   ) : (
-                    <span>无</span>
+                    <span>{t('interactions.common.none')}</span>
                   )}
                 </details>
               </dd>
@@ -148,7 +157,7 @@ function ValueTree({
           ) : (
             <>
               <dt>{node.label}</dt>
-              <dd>{node.value === '' ? '（空）' : node.value}</dd>
+              <dd>{node.value === '' ? t('interactions.common.empty') : node.value}</dd>
             </>
           )}
         </div>
@@ -158,24 +167,25 @@ function ValueTree({
 }
 
 function DetailContent({ section }: { section: PermissionSection }): JSX.Element {
+  const t = useT()
   return (
     <div className="work-permission__detail-content" data-section={section.id}>
       {section.previous !== undefined ? (
         <div className="work-permission__before">
-          <h5>修改前</h5>
+          <h5>{t('interactions.permission.beforeChange')}</h5>
           {section.previousEntries?.length ? (
             <ToolList entries={section.previousEntries} />
           ) : section.code ? (
-            <pre className="work-permission__code">{section.previous || '（空内容）'}</pre>
+            <pre className="work-permission__code">{section.previous || t('interactions.permission.emptyContent')}</pre>
           ) : (
             <p>{section.previous}</p>
           )}
         </div>
       ) : null}
-      {section.previous !== undefined ? <h5>修改后</h5> : null}
+      {section.previous !== undefined ? <h5>{t('interactions.permission.afterChange')}</h5> : null}
       {section.text !== undefined ? (
         section.code ? (
-          <pre className="work-permission__code">{section.text || '（空内容）'}</pre>
+          <pre className="work-permission__code">{section.text || t('interactions.permission.emptyContent')}</pre>
         ) : (
           <p>{section.text}</p>
         )
@@ -189,7 +199,7 @@ function DetailContent({ section }: { section: PermissionSection }): JSX.Element
               <dd>
                 {field.previous !== undefined ? (
                   <span className="work-permission__previous">
-                    <span>原值</span>
+                    <span>{t('interactions.permission.previousValue')}</span>
                     {field.previous}
                   </span>
                 ) : null}
@@ -207,16 +217,16 @@ function DetailContent({ section }: { section: PermissionSection }): JSX.Element
               <p>{tool.description}</p>
               <details className="work-permission__disclosure">
                 <summary>
-                  <span>参数与入口</span>
+                  <span>{t('interactions.permission.pluginParamsAndEntry')}</span>
                   <Icon name="chevron-right" size={12} />
                 </summary>
                 <dl className="work-permission__fields">
                   <div className="work-permission__field">
-                    <dt>入口</dt>
+                    <dt>{t('interactions.permission.pluginEntry')}</dt>
                     <dd>{tool.entry}</dd>
                   </div>
                 </dl>
-                <pre className="work-permission__code" aria-label={`${tool.name} 参数定义`}>
+                <pre className="work-permission__code" aria-label={t('interactions.permission.pluginSchemaAria', { name: tool.name })}>
                   {tool.inputSchema}
                 </pre>
               </details>
@@ -233,11 +243,11 @@ function DetailContent({ section }: { section: PermissionSection }): JSX.Element
                   <FileGlyph name={file.path} size={16} />
                   <span className="work-permission__file-name">{file.path}</span>
                   <span className="work-permission__file-size">
-                    {file.content ? file.content.split(/\r\n|\r|\n/).length : 0} 行
+                    {t('interactions.permission.lineCount', { count: file.content ? file.content.split(/\r\n|\r|\n/).length : 0 })}
                   </span>
                   <Icon name="chevron-right" size={12} />
                 </summary>
-                <pre className="work-permission__code" aria-label={`${file.path} 源码`}>
+                <pre className="work-permission__code" aria-label={t('interactions.permission.fileSourceAria', { path: file.path })}>
                   {file.content}
                 </pre>
               </details>
@@ -254,8 +264,8 @@ function DetailContent({ section }: { section: PermissionSection }): JSX.Element
               <span className="work-permission__argument-index" aria-hidden="true">
                 {index + 1}
               </span>
-              <pre className="work-permission__code" aria-label={`参数 ${index + 1}`}>
-                {item || '（空参数）'}
+              <pre className="work-permission__code" aria-label={t('interactions.permission.argumentAria', { index: index + 1 })}>
+                {item || t('interactions.permission.emptyArgument')}
               </pre>
             </li>
           ))}
@@ -282,12 +292,16 @@ export function PermissionCard({
   allowAutomaticWait = true,
   docked = false
 }: Props): JSX.Element {
-  const presentation = useMemo(() => permissionPresentation(pending), [pending])
+  const t = useT()
+  const i18nRevision = getI18nState().revision
+  const presentation = useMemo(() => permissionPresentation(pending), [pending, i18nRevision])
   const { models } = useModels()
   const titleId = useId(),
     panelId = useId()
   const [selectedPage, setSelectedPage] = useState<string | null>(null)
   const [detailsExpanded, setDetailsExpanded] = useState(false)
+  const [pendingAction, setPendingAction] = useState<string | null>(null)
+  const activeAction = submitting ? pendingAction : null
   const [guardianDisableState, setGuardianDisableState] = useState<'idle' | 'saving' | 'disabled' | 'error'>('idle')
   const [guardianEnabled, setGuardianEnabled] = useState<boolean | null>(() => {
     if (pending.guardianReview) return true
@@ -305,7 +319,7 @@ export function PermissionCard({
   const approveBuild = offerBuild && buildConsent === buildRequest
   const guardianStreakWarning = useMemo(
     () => observeGuardianPendingReview(sessionId, guardianPendingKey, pending.guardianReview),
-    [sessionId, guardianPendingKey, pending.guardianReview]
+    [sessionId, guardianPendingKey, pending.guardianReview, i18nRevision]
   )
   useEffect(() => {
     if (pending.guardianReview) {
@@ -381,18 +395,36 @@ export function PermissionCard({
   const sourceChangeWait = pending.sourceChange?.wait
   const waitingForExternalWriter = allowAutomaticWait && Boolean(sourceChangeWait)
   const dockedSourceConflict = docked && Boolean(pending.sourceChange) && !waitingForExternalWriter
+  const descriptionLabel = t('interactions.field.description')
+  const modelFieldLabel = t('interactions.field.model')
+  const metadataFieldLabels = new Set([
+    modelFieldLabel,
+    t('interactions.field.temperature'),
+    t('interactions.field.version'),
+    t('interactions.field.runtime')
+  ])
+  const dockedDedupFieldLabels = new Set([
+    t('interactions.tool.field.filePath'),
+    t('interactions.tool.field.dirPath'),
+    t('interactions.tool.field.url')
+  ])
+  const dockedSourceChangeHiddenFields = new Set([
+    t('interactions.tool.field.expectedHash'),
+    t('interactions.tool.field.createOnly'),
+    t('interactions.tool.field.trailingNewline')
+  ])
   const description = presentation.fields.find(
-    (field) => field.label === '用途' && field.previous === undefined
+    (field) => field.label === descriptionLabel && field.previous === undefined
   )
   const metadata = presentation.fields.filter(
     (field) =>
-      ['模型', '温度', '版本', '运行环境'].includes(field.label) && field.previous === undefined
+      metadataFieldLabels.has(field.label) && field.previous === undefined
   )
   const fields = presentation.fields.filter(
     (field) =>
       field !== description &&
       !metadata.includes(field) &&
-      !(dockedSourceConflict && field.previous === undefined && DOCKED_SOURCE_CHANGE_HIDDEN_FIELDS.has(field.label))
+      !(dockedSourceConflict && field.previous === undefined && dockedSourceChangeHiddenFields.has(field.label))
   )
   const commands = presentation.sections.filter((section) => section.id === 'command')
   const hasCommandArgs = presentation.sections.some(
@@ -405,7 +437,7 @@ export function PermissionCard({
     ? presentation.reason || promotedConflictReason
     : presentation.reason
   const reasonText = docked
-    ? compactDockedReason(rawReason, commands, fields, hasCommandArgs)
+    ? compactDockedReason(rawReason, commands, fields, hasCommandArgs, dockedDedupFieldLabels)
     : presentation.reason
   const visibleSections = dockedSourceConflict
     ? presentation.sections.filter(
@@ -433,22 +465,22 @@ export function PermissionCard({
         }))
     : [
         ...(instructions.length
-          ? [{ id: 'instructions', label: '工作指令', sections: instructions }]
+          ? [{ id: 'instructions', label: t('interactions.permission.agentField.systemPrompt'), sections: instructions }]
           : []),
         ...(resources.length
           ? [
               {
                 id: 'resources',
-                label: '资源',
+                label: t('interactions.permission.tab.resources'),
                 count: resources.reduce((sum, section) => sum + (section.items?.length ?? 0), 0),
                 sections: resources
               }
             ]
           : []),
         ...(tools.length
-          ? [{ id: 'tools', label: '工具权限', count: tools[0].items?.length, sections: tools }]
+          ? [{ id: 'tools', label: t('interactions.permission.agentField.allowedTools'), count: tools[0].items?.length, sections: tools }]
           : []),
-        ...(extra.length ? [{ id: 'other', label: '更多详情', sections: extra }] : [])
+        ...(extra.length ? [{ id: 'other', label: t('interactions.permission.tab.moreDetails'), sections: extra }] : [])
       ]
   const activePage =
     selectedPage === 'raw' || pages.some((page) => page.id === selectedPage)
@@ -478,18 +510,20 @@ export function PermissionCard({
     // A previous long section must not leave the next section scrolled past its heading.
     if (panel.current) panel.current.scrollTop = 0
   }
-  const options = [...pending.options].sort(
-    (a, b) => Number(a.value === 'approved') - Number(b.value === 'approved')
-  )
-  // Neither source conflicts nor a one-shot sandbox exception grant session-wide access.
-  const canGrantFullAccess = allowFullAccess && !pending.sourceChange && !presentation.sandboxEscalation &&
+  const options = pending.memoryChange
+    ? [...pending.options]
+    : [...pending.options].sort(
+        (a, b) => Number(a.value === 'approved') - Number(b.value === 'approved')
+      )
+  // Neither source conflicts, memory confirmations nor a one-shot sandbox exception grant session-wide access.
+  const canGrantFullAccess = allowFullAccess && !pending.sourceChange && !pending.memoryChange && !presentation.sandboxEscalation &&
     options.some(option => option.value === 'approved')
   const rawButton = (
     <button
       type="button"
       className={`work-permission__more${activePage === 'raw' ? ' is-selected' : ''}`}
-      aria-label="完整参数"
-      title="完整参数"
+      aria-label={t('interactions.permission.fullArgs')}
+      title={t('interactions.permission.fullArgs')}
       aria-expanded={activePage === 'raw'}
       aria-controls={panelId}
       onClick={() => {
@@ -501,23 +535,23 @@ export function PermissionCard({
     </button>
   )
   if (waitingForExternalWriter) {
-    const blockerText = sourceChangeBlockerText(sourceChangeWait?.blockers ?? [])
+    const blockerText = sourceChangeBlockerText(sourceChangeWait?.blockers ?? [], t)
     return (
       <div
         className={`work-permission work-permission--waiting${docked ? ' work-permission--docked' : ''}`}
-        aria-label={docked ? '源码保护' : undefined}
+        aria-label={docked ? t('interactions.permission.sourceProtection') : undefined}
         aria-labelledby={docked ? undefined : titleId}
       >
         {!docked ? (
           <header className="work-permission__header">
             <Icon name="clock-outline" size={18} />
-            <h3 id={titleId}>源码保护</h3>
-            <span className="work-permission__state">自动继续</span>
+            <h3 id={titleId}>{t('interactions.permission.sourceProtection')}</h3>
+            <span className="work-permission__state">{t('interactions.permission.autoResume')}</span>
           </header>
         ) : null}
         <div className="work-permission__wait" role="status" aria-live="polite">
           <Icon name="sync" size={15} />
-          <span>正在等待 {blockerText} 结束，完成后自动复核并继续。</span>
+          <span>{t('interactions.permission.waitingBlocker', { blocker: blockerText })}</span>
         </div>
       </div>
     )
@@ -528,7 +562,7 @@ export function PermissionCard({
     .flatMap(section => section.items ?? [])
     .join(' ')
   const detailBar = pages.length ? (
-    <div className="work-permission__detailbar" role="group" aria-label="配置详情">
+    <div className="work-permission__detailbar" role="group" aria-label={t('interactions.permission.configDetailsAria')}>
       <div className="work-permission__segments">
         {pages.map((page) => (
           <button
@@ -554,19 +588,29 @@ export function PermissionCard({
     <label className="work-permission__build-option">
       <input type="checkbox" disabled={blocked} checked={approveBuild}
         onChange={event => setBuildConsent(event.target.checked ? buildRequest : null)} />
-      <span>本轮允许 <code>npm run build</code>、<code>docs:check</code>、<code>docs:review</code> 在沙箱外运行。脚本及依赖可联网、访问项目外文件。</span>
+      <span>
+        {t('interactions.permission.buildOptionPrefix')}{' '}
+        <code>npm run build</code>
+        {t('interactions.common.listSeparator')}
+        <code>docs:check</code>
+        {t('interactions.common.listSeparator')}
+        <code>docs:review</code>{' '}
+        {t('interactions.permission.buildOptionSuffix')}
+      </span>
     </label>
   ) : null
-  const resolvedConfirmLabel = approveBuild ? '允许本轮构建' :
-    presentation.guardianNotice && presentation.confirmLabel === '允许'
-      ? '仍要允许'
+  const resolvedConfirmLabel = approveBuild ? t('interactions.permission.allowTurnBuild') :
+    presentation.guardianNotice && presentation.confirmLabel === t('interactions.permission.allowShort')
+      ? t('interactions.permission.allowAnywayShort')
       : presentation.confirmLabel
   const guardianNudgeBar = showGuardianEnableNudge ? (
     <div className={`work-permission__guardian-nudge${compactDockedCommand ? ' work-permission__guardian-nudge--compact' : ''}`} role="note">
       <Icon name="shield" size={13} />
       <span className="work-permission__guardian-text">
-        已连续多次手动确认，可开启 <strong>Guardian</strong> 自动放行低风险操作
-        {guardianNudgeState === 'error' ? '（开启失败，请稍后在设置中重试）' : ''}
+        {t('interactions.guardian.nudgePrefix')}{' '}
+        <strong>Guardian</strong>{' '}
+        {t('interactions.guardian.nudgeSuffix')}
+        {guardianNudgeState === 'error' ? t('interactions.guardian.nudgeError') : ''}
       </span>
       <div className="work-permission__guardian-nudge-actions">
         <button
@@ -575,7 +619,7 @@ export function PermissionCard({
           disabled={guardianNudgeState === 'saving'}
           onClick={() => void handleEnableGuardianFromNudge()}
         >
-          {guardianNudgeState === 'saving' ? '开启中…' : '一键开启'}
+          {guardianNudgeState === 'saving' ? t('interactions.guardian.enabling') : t('interactions.guardian.enableOneClick')}
         </button>
         <button
           type="button"
@@ -583,17 +627,19 @@ export function PermissionCard({
           disabled={guardianNudgeState === 'saving'}
           onClick={handleDismissGuardianNudge}
         >
-          不再提示
+          {t('interactions.guardian.dontAskAgain')}
         </button>
       </div>
     </div>
   ) : guardianNudgeState === 'enabled' ? (
     <div className={`work-permission__guardian-nudge${compactDockedCommand ? ' work-permission__guardian-nudge--compact' : ''}`} role="status">
       <Icon name="shield" size={13} />
-      <span className="work-permission__guardian-text">已开启 Guardian 自动审查，后续低风险操作将自动放行。</span>
+      <span className="work-permission__guardian-text">{t('interactions.guardian.enabledNotice')}</span>
     </div>
   ) : null
-  const headingTitle = dockedSourceConflict ? `源码冲突 · ${presentation.title}` : presentation.title
+  const headingTitle = dockedSourceConflict
+    ? t('interactions.permission.sourceConflictHeading', { title: presentation.title })
+    : presentation.title
   if (compactDockedCommand) {
     return (
       <div className="work-permission work-permission--docked work-permission--compact-command" aria-labelledby={titleId}>
@@ -604,7 +650,9 @@ export function PermissionCard({
           </div>
         </header>
         {presentation.sandboxEscalation && !detailsExpanded ? (
-          <p className="work-permission__escalation" role="note">申请原因：{presentation.sandboxEscalation}</p>
+          <p className="work-permission__escalation" role="note">
+            {t('interactions.permission.escalationReason', { reason: presentation.sandboxEscalation })}
+          </p>
         ) : null}
         {buildOption}
         <div className="work-permission__command-bar">
@@ -626,7 +674,7 @@ export function PermissionCard({
                 if (detailsExpanded) setSelectedPage(null)
               }}
             >
-              查看命令详情
+              {t('interactions.permission.viewCommandDetails')}
               <Icon name={detailsExpanded ? 'chevron-up' : 'chevron-down'} size={12} />
             </button>
             {!pages.length ? rawButton : null}
@@ -637,9 +685,13 @@ export function PermissionCard({
                 key={option.value}
                 type="button"
                 className={`btn${option.value === 'approved' ? ' btn--primary' : ''}`}
+                data-pending-action={activeAction === option.value ? 'true' : undefined}
                 disabled={blocked}
                 title={option.description}
-                onClick={() => handleReplyWithTracking([option.value])}
+                onClick={() => {
+                  setPendingAction(option.value)
+                  handleReplyWithTracking([option.value])
+                }}
               >
                 {option.value === 'approved' ? resolvedConfirmLabel : option.label}
               </button>
@@ -650,7 +702,7 @@ export function PermissionCard({
           <div
             className={`work-permission__guardian work-permission__guardian--${presentation.guardianNotice.tone} work-permission__guardian--compact`}
             role="note"
-            aria-label="Guardian 风险审查提示"
+            aria-label={t('interactions.guardian.reviewNoticeAria')}
           >
             <Icon name={presentation.guardianNotice.isFallback ? 'info' : 'shield'} size={13} />
             <span className="work-permission__guardian-text">
@@ -670,13 +722,13 @@ export function PermissionCard({
             role="status"
           >
             <span className="work-permission__guardian-text">
-              <strong>{guardianDisableState === 'disabled' ? '已关闭 Guardian 自动审查' : guardianStreakWarning.headline}</strong>
+              <strong>{guardianDisableState === 'disabled' ? t('interactions.guardian.disabledHeadline') : guardianStreakWarning.headline}</strong>
               <span className="work-permission__guardian-reason">
                 {' · '}
                 {guardianDisableState === 'disabled'
-                  ? '后续操作将直接由你确认，不再等待自动审查。'
+                  ? t('interactions.guardian.disabledDetail')
                   : guardianDisableState === 'error'
-                    ? '关闭自动审查失败，请稍后在设置中手动调整。'
+                    ? t('interactions.guardian.disableError')
                     : guardianStreakWarning.detail}
               </span>
             </span>
@@ -687,14 +739,14 @@ export function PermissionCard({
                 disabled={guardianDisableState === 'saving'}
                 onClick={() => void handleDisableGuardian()}
               >
-                {guardianDisableState === 'saving' ? '关闭中…' : '暂关自动审查'}
+                {guardianDisableState === 'saving' ? t('interactions.guardian.disabling') : t('interactions.guardian.disableAction')}
               </button>
             ) : null}
           </div>
         ) : null}
         {guardianNudgeBar}
         {detailsExpanded ? (
-          <section id={`${panelId}-details`} className="work-permission__command-details" aria-label="命令详情">
+          <section id={`${panelId}-details`} className="work-permission__command-details" aria-label={t('interactions.permission.commandDetailsAria')}>
             {reasonText ? <p className="work-permission__reason">{reasonText}</p> : null}
             {presentation.sections.filter(section => section.id === 'description').map(section => (
               <p className="work-permission__reason" key={section.id}>{section.text}</p>
@@ -711,7 +763,7 @@ export function PermissionCard({
             ) : null}
             {detailBar}
             {activePage && (currentPage || activePage === 'raw') ? (
-              <div ref={panel} id={panelId} className="work-permission__body" role="region" aria-label="操作详情" tabIndex={0}>
+              <div ref={panel} id={panelId} className="work-permission__body" role="region" aria-label={t('interactions.permission.operationDetailsAria')} tabIndex={0}>
                 {activePage === 'raw' ? (
                   <pre className="work-permission__raw">{presentation.raw}</pre>
                 ) : currentPage?.sections.map(section => (
@@ -724,17 +776,21 @@ export function PermissionCard({
             {canGrantFullAccess ? (
               <div className="work-permission__access-options">
                 <div id={`${panelId}-access`} className="work-permission__access-detail">
-                  <p>仅对本会话生效：放行当前操作，后续操作确认自动通过；提问仍需回答，可读写工作区外文件。</p>
+                  <p>{t('interactions.permission.fullAccessDescription')}</p>
                   <button
                     type="button"
                     className="work-permission__access"
+                    data-pending-action={activeAction === 'full-access' ? 'true' : undefined}
                     disabled={blocked}
-                    aria-label="本会话改为完全访问并放行"
-                    title="仅对本会话生效：放行当前操作，后续操作确认自动通过；提问仍需回答，可读写工作区外文件"
-                    onClick={() => onReply(['approved'], true)}
+                    aria-label={t('interactions.permission.fullAccessAria')}
+                    title={t('interactions.permission.fullAccessTitle')}
+                    onClick={() => {
+                      setPendingAction('full-access')
+                      onReply(['approved'], true)
+                    }}
                   >
                     <Icon name="shield" size={14} />
-                    {submitting === 'full-access' ? '切换并放行中…' : '完全访问并放行'}
+                    {submitting === 'full-access' ? t('interactions.permission.fullAccessSubmitting') : t('interactions.permission.fullAccessAction')}
                   </button>
                 </div>
               </div>
@@ -792,7 +848,7 @@ export function PermissionCard({
         <div
           className={`work-permission__guardian work-permission__guardian--${presentation.guardianNotice.tone}`}
           role="note"
-          aria-label="Guardian 风险审查提示"
+          aria-label={t('interactions.guardian.reviewNoticeAria')}
         >
           <Icon name={presentation.guardianNotice.isFallback ? 'info' : 'shield'} size={14} />
           <span className="work-permission__guardian-text">
@@ -812,13 +868,13 @@ export function PermissionCard({
           role="status"
         >
           <span className="work-permission__guardian-text">
-            <strong>{guardianDisableState === 'disabled' ? '已关闭 Guardian 自动审查' : guardianStreakWarning.headline}</strong>
+            <strong>{guardianDisableState === 'disabled' ? t('interactions.guardian.disabledHeadline') : guardianStreakWarning.headline}</strong>
             <span className="work-permission__guardian-reason">
               {' · '}
               {guardianDisableState === 'disabled'
-                ? '后续操作将直接由你确认，不再等待自动审查。'
+                ? t('interactions.guardian.disabledDetail')
                 : guardianDisableState === 'error'
-                  ? '关闭自动审查失败，请稍后在设置中手动调整。'
+                  ? t('interactions.guardian.disableError')
                   : guardianStreakWarning.detail}
             </span>
           </span>
@@ -829,7 +885,7 @@ export function PermissionCard({
               disabled={guardianDisableState === 'saving'}
               onClick={() => void handleDisableGuardian()}
             >
-              {guardianDisableState === 'saving' ? '关闭中…' : '暂关自动审查'}
+              {guardianDisableState === 'saving' ? t('interactions.guardian.disabling') : t('interactions.guardian.disableAction')}
             </button>
           ) : null}
         </div>
@@ -848,11 +904,11 @@ export function PermissionCard({
                   <dd>
                     {field.previous !== undefined ? (
                       <span className="work-permission__previous">
-                        <span>原值</span>
-                        {field.label === '模型' ? modelLabel(field.previous) : field.previous}
+                        <span>{t('interactions.permission.previousValue')}</span>
+                        {field.label === modelFieldLabel ? modelLabel(field.previous) : field.previous}
                       </span>
                     ) : null}
-                    <span>{field.label === '模型' ? modelLabel(field.value) : field.value}</span>
+                    <span>{field.label === modelFieldLabel ? modelLabel(field.value) : field.value}</span>
                   </dd>
                 </div>
               ))}
@@ -864,7 +920,7 @@ export function PermissionCard({
                 <div key={field.label}>
                   <dt>{field.label}</dt>
                   <dd title={field.value}>
-                    {field.label === '模型' ? modelLabel(field.value) : field.value}
+                    {field.label === modelFieldLabel ? modelLabel(field.value) : field.value}
                   </dd>
                 </div>
               ))}
@@ -893,7 +949,7 @@ export function PermissionCard({
                 <div className="work-permission__field" key={field.label + index}>
                   <dt>{field.label}</dt>
                   <dd>
-                    <span>{field.label === '模型' ? modelLabel(field.value) : field.value}</span>
+                    <span>{field.label === modelFieldLabel ? modelLabel(field.value) : field.value}</span>
                   </dd>
                 </div>
               ))}
@@ -911,7 +967,7 @@ export function PermissionCard({
               id={panelId}
               className="work-permission__body"
               role="region"
-              aria-label="操作详情"
+              aria-label={t('interactions.permission.operationDetailsAria')}
               tabIndex={0}
             >
               {activePage === 'raw' ? (
@@ -943,26 +999,36 @@ export function PermissionCard({
           <button
             type="button"
             className="work-permission__access"
+            data-pending-action={activeAction === 'full-access' ? 'true' : undefined}
             disabled={blocked}
-            aria-label="本会话改为完全访问并放行"
-            title="仅对本会话生效：放行当前操作，后续操作确认自动通过；提问仍需回答，可读写工作区外文件"
-            onClick={() => handleReplyWithTracking(['approved'], true)}
+            aria-label={t('interactions.permission.fullAccessAria')}
+            title={t('interactions.permission.fullAccessTitle')}
+            onClick={() => {
+              setPendingAction('full-access')
+              handleReplyWithTracking(['approved'], true)
+            }}
           >
             <Icon name="shield" size={14} />
-            {submitting === 'full-access' ? '切换并放行中…' : '完全访问并放行'}
+            {submitting === 'full-access' ? t('interactions.permission.fullAccessSubmitting') : t('interactions.permission.fullAccessAction')}
           </button>
         ) : null}
         <div className="work-permission__decisions">
           {options.map((option) => {
-            const primaryChoice = option.value === 'approved' || (dockedSourceConflict && option.value === 'recheck')
+            const isMemoryAction = Boolean(pending.memoryChange) && option.value !== 'cancel'
+            const primaryChoice = option.value === 'approved' || (dockedSourceConflict && option.value === 'recheck') || isMemoryAction
+            const isDanger = presentation.destructive && (option.value === 'approved' || isMemoryAction)
             return (
               <button
                 key={option.value}
                 type="button"
-                className={`btn${primaryChoice ? (presentation.destructive && option.value === 'approved' ? ' btn--danger' : ' btn--primary') : ''}`}
+                className={`btn${primaryChoice ? (isDanger ? ' btn--danger' : ' btn--primary') : ''}`}
+                data-pending-action={activeAction === option.value ? 'true' : undefined}
                 disabled={blocked}
                 title={dockedSourceConflict ? dockedSourceChangeOptionTitle(option.description) : option.description}
-                onClick={() => handleReplyWithTracking([option.value])}
+                onClick={() => {
+                  setPendingAction(option.value)
+                  handleReplyWithTracking([option.value])
+                }}
               >
                 {option.value === 'approved' ? resolvedConfirmLabel : option.label}
               </button>

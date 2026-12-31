@@ -6,6 +6,7 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { verifyChromeCookieSyncAssets } from '../verify-packaged-runtime.mjs'
 import windowsRelease from '../sign-windows-release.cjs'
+import helpers from '../../engine/scripts/windows-helpers.cjs'
 
 const {
   artifactPaths,
@@ -260,7 +261,51 @@ Assert-Rejected 'Executable SHA-256 does not match' $installed
 `)
 })
 
-test('stageAndSignEngineNativeHelpers signs first, verifies, then writes post-sign SHA-256 without mutating src', async t => {
+test('Windows product metadata preserves release labels and rejects invalid numeric or unsafe versions', () => {
+  assert.match(helpers.assemblyInfo('1.2.3-rc.2+build.4'), /AssemblyInformationalVersion\("1\.2\.3-rc\.2\+build\.4"\)/)
+  for (const invalid of ['1.2', '2.0.65535', '01.2.3', '1.2.3-"', '1.2.3\n']) {
+    assert.throws(() => helpers.assemblyInfo(invalid), /Invalid Windows product version/)
+  }
+})
+
+test('Windows compiles all four helpers from source with desktop metadata and embeds fresh pins', { skip: process.platform !== 'win32' }, async t => {
+  const { directory, write } = fixture(t)
+  const version = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version
+  const host = write('chrome-cookie-host.exe', 'obsolete')
+  const result = spawnSync(process.execPath, [join(root, 'scripts/build-chrome-cookie-host.mjs'), host], { encoding: 'utf8' })
+  assert.equal(result.status, 0, result.stdout + result.stderr)
+  const engine = join(directory, 'engine')
+  const dist = join(directory, 'dist')
+  write('dist/runtime/windows-helper-digests.js', 'obsolete')
+  for (const helper of nativeEngineHelpers) {
+    const source = join('src', helper.relDir, helper.sourceName)
+    write(join('engine', source), readFileSync(join(root, 'engine', source)))
+  }
+  helpers.buildTscHelpers(engine, dist, version)
+  const pins = readFileSync(join(dist, 'runtime/windows-helper-digests.js'), 'utf8')
+  for (const helper of nativeEngineHelpers) {
+    const hash = helpers.digest(join(dist, helper.relExe))
+    assert.ok(pins.includes(`DEFAULT_PACKAGED_${helper.key}_SHA256 = '${hash}'`))
+    assert.equal(readFileSync(join(dist, helper.relDir, helper.shaName), 'utf8').trim(), `${hash}  ${helper.exeName}`)
+  }
+  const probe = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+    'Get-ChildItem -Recurse -File -Filter *.exe | ForEach-Object { $_.VersionInfo | Select-Object ProductName, ProductVersion, FileVersion | ConvertTo-Json -Compress }'
+  ], { cwd: directory, encoding: 'utf8' })
+  assert.equal(probe.status, 0, probe.stderr)
+  const metadata = probe.stdout.trim().split(/\r?\n/).map(line => JSON.parse(line))
+  assert.deepEqual(metadata, Array(4).fill({ ProductName: 'Aether', ProductVersion: version, FileVersion: `${version.split(/[-+]/)[0]}.0` }))
+
+  // A stale binary and even a matching sidecar must never be used instead of missing source.
+  const first = nativeEngineHelpers[0]
+  const stale = write(join('stale/src', first.relExe), 'obsolete')
+  write(join('stale/src', first.relDir, first.shaName), helpers.digest(stale))
+  await assert.rejects(stageAndSignEngineNativeHelpers(join(directory, 'stale'), dist, signingOptions(env), version, {
+    signFile: () => assert.fail('must not sign a prebuilt helper')
+  }), /ENOENT/)
+  assert.equal(existsSync(join(dist, 'native-signing-manifest.json')), false)
+})
+
+test('stageAndSignEngineNativeHelpers compiles, signs, verifies, then writes post-sign SHA-256 without mutating src', async t => {
   const { directory, write } = fixture(t)
   const options = signingOptions(env)
   const fakeEngine = join(directory, 'engine')
@@ -276,8 +321,20 @@ test('stageAndSignEngineNativeHelpers signs first, verifies, then writes post-si
   }
 
   const events = []
-  const signedManifest = await stageAndSignEngineNativeHelpers(fakeEngine, staging, options, {
+  const compile = (engine, dir, helper, version) => {
+    assert.equal(engine, fakeEngine)
+    assert.equal(version, app.version)
+    events.push(`compile:${helper.id}`)
+    const sourcePath = write(join('engine', 'src', helper.relDir, helper.sourceName), `source:${helper.id}`)
+    const exe = join(dir, helper.relExe)
+    mkdirSync(dirname(exe), { recursive: true })
+    writeFileSync(exe, `compiled:${helper.id}`)
+    return { sourcePath, sourceSha256: helpers.digest(sourcePath), sha256: helpers.digest(exe) }
+  }
+  const signedManifest = await stageAndSignEngineNativeHelpers(fakeEngine, staging, options, app.version, {
+    compile,
     signFile(stagedExe, opts, label) {
+      assert.equal(readFileSync(stagedExe, 'utf8'), `compiled:${label}`)
       events.push(`sign:${label}`)
       assert.equal(opts.thumbprint, options.thumbprint)
       // Simulate Authenticode + RFC 3161 timestamp mutating the PE binary bytes
@@ -290,11 +347,12 @@ test('stageAndSignEngineNativeHelpers signs first, verifies, then writes post-si
   })
 
   assert.deepEqual(events, [
-    'sign:command-supervisor', 'verify:command-supervisor',
-    'sign:aether-sandbox-runner', 'verify:aether-sandbox-runner',
-    'sign:aether-desktop-cua', 'verify:aether-desktop-cua'
+    'compile:command-supervisor', 'sign:command-supervisor', 'verify:command-supervisor',
+    'compile:aether-sandbox-runner', 'sign:aether-sandbox-runner', 'verify:aether-sandbox-runner',
+    'compile:aether-desktop-cua', 'sign:aether-desktop-cua', 'verify:aether-desktop-cua'
   ])
   assert.equal(signedManifest.schemaVersion, 1)
+  assert.equal(signedManifest.productVersion, app.version)
   assert.equal(signedManifest.signed, true)
   assert.deepEqual(signedManifest.publisher, { subject: options.subject, thumbprint: options.thumbprint })
 
@@ -340,7 +398,8 @@ test('stageAndSignEngineNativeHelpers signs first, verifies, then writes post-si
   const failingStaging = join(directory, 'staging-fail')
   mkdirSync(failingStaging, { recursive: true })
   await assert.rejects(
-    stageAndSignEngineNativeHelpers(fakeEngine, failingStaging, options, {
+    stageAndSignEngineNativeHelpers(fakeEngine, failingStaging, options, app.version, {
+      compile,
       signFile() {},
       verifyFile() { throw new Error('mock verify failed') }
     }),
@@ -401,7 +460,16 @@ test('verifyChromeCookieSyncAssets validates packaged native host and unpacked e
   assert.throws(() => verifyChromeCookieSyncAssets(directory), /Missing packaged native host/)
   write('resources/chrome-cookie-host.exe', 'MZ')
   assert.throws(() => verifyChromeCookieSyncAssets(directory), /Missing packaged extension file/)
-  for (const file of ['manifest.json', 'background.js', 'popup.html', 'popup.js']) {
+  for (const file of [
+    'manifest.json',
+    'background.js',
+    'popup.html',
+    'popup.js',
+    'icons/icon-16.png',
+    'icons/icon-32.png',
+    'icons/icon-48.png',
+    'icons/icon-128.png'
+  ]) {
     write(`resources/extensions/chrome-cookie-sync/${file}`, '{}')
   }
   verifyChromeCookieSyncAssets(directory)

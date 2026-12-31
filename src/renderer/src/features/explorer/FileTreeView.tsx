@@ -1,6 +1,8 @@
 import { useMemo, type HTMLAttributes, type JSX, type MouseEvent as ReactMouseEvent, type ReactNode, type Ref } from 'react'
 import type { FsEntry } from '@shared/ipc'
 import { paths } from '@renderer/core/workspace/fs-client'
+import { compareLocaleText } from '@renderer/core/i18n/formatters'
+import { useT } from '@renderer/core/i18n'
 import { fileTreePathKey } from '@renderer/core/workspace/file-tree-memory'
 import { compileExclude, isExcluded } from '@renderer/core/workspace/exclude'
 import { FileTreeRow, FILE_TREE_ROW_HEIGHT } from './FileTreeRow'
@@ -81,7 +83,7 @@ export function buildFileTreeRows({ snapshot, filter = '', filterExpanded, files
   }
   const childrenOf = (directory: string): FsEntry[] => {
     const entries = childrenByKey.get(fileTreePathKey(directory)) ?? []
-    return sortMode === 'default' ? entries : [...entries].sort((a, b) => a.name.localeCompare(b.name, 'zh-Hans-CN'))
+    return sortMode === 'default' ? entries : [...entries].sort((a, b) => compareLocaleText(a.name, b.name))
   }
   const hidden = (entry: FsEntry, parentHidden: boolean): boolean => {
     if (!excludeRules.length) return false
@@ -172,6 +174,7 @@ function TreeRow({ row, cursor, filter, dropTarget, settling = false, onContextM
   onContextMenu: (event: ReactMouseEvent, entry: FsEntry) => void
   onMouseDown: (event: ReactMouseEvent, entry: FsEntry) => void
 }): JSX.Element {
+  const t = useT()
   const { entry, isExpanded, isLoading, isActive, isSelected, isCut, isIgnored } = row
   const className = [isActive ? 'is-active' : '', cursor ? 'is-cursor' : '', isCut ? 'is-cut' : '', isIgnored ? 'is-ignored' : '', dropTarget ? 'is-drop-target' : '', settling ? 'tree-row--branch-settle' : ''].filter(Boolean).join(' ')
   const gitClass = row.gitClassName ?? (row.gitCode ? gitFileTreeClass(row.gitCode) : '')
@@ -181,16 +184,16 @@ function TreeRow({ row, cursor, filter, dropTarget, settling = false, onContextM
     labelSuffix={row.compactChain ? <span className="tree-row__chain" title={row.compactChain}>{row.compactChain}</span> : undefined}
     trailing={<>
       {row.gitCode ? <span className={`tree-row__git tree-row__git--${gitClass}`} title={row.gitTitle} aria-label={row.gitTitle}>{row.gitCode}</span>
-        : row.gitDirty ? <span className="tree-row__git tree-row__git--dirty" title="该目录下有改动" aria-hidden>●</span> : null}
+        : row.gitDirty ? <span className="tree-row__git tree-row__git--dirty" title={t('explorer.tree.dirDirty')} aria-hidden>●</span> : null}
       {row.trailing}
-      {isLoading ? <span className="tree-row__loading" role="status" aria-label="加载中"><Spinner size={12} /></span> : null}
+      {isLoading ? <span className="tree-row__loading" role="status" aria-label={t('explorer.tree.loading')}><Spinner size={12} /></span> : null}
     </>} indentGuides dataDir={entry.isDirectory ? entry.path : undefined} dataParentDir={entry.isDirectory ? undefined : paths.dirname(entry.path)}
     onMouseDown={event => onMouseDown(event, entry)} onContextMenu={event => onContextMenu(event, entry)} />
 }
 
 /** Shared virtualized file tree. Mutations and transport
  * stay outside this component; neither workspace can acquire the other's rights. */
-export function FileTreeView({ rows, treeRef, focused, viewportHeight, scrollTop, cursorPath, filter, motionScope = '', empty, emptyText = '目录为空', onScroll, onRowContextMenu, onRowMouseDown, onStickyMouseDown, isDropTarget, multiSelect = false, ...treeProps }: {
+export function FileTreeView({ rows, treeRef, focused, viewportHeight, scrollTop, cursorPath, filter, motionScope = '', empty, emptyText, onScroll, onRowContextMenu, onRowMouseDown, onStickyMouseDown, isDropTarget, multiSelect = false, ...treeProps }: {
   rows: readonly FileTreeRowModel[]
   treeRef: Ref<HTMLDivElement>
   focused: boolean
@@ -208,6 +211,7 @@ export function FileTreeView({ rows, treeRef, focused, viewportHeight, scrollTop
   isDropTarget?: (entry: FsEntry) => boolean
   multiSelect?: boolean
 } & Omit<HTMLAttributes<HTMLDivElement>, 'ref' | 'className' | 'children' | 'onScroll'>): JSX.Element {
+  const t = useT()
   const stickyChain = useMemo(() => {
     if (!rows.length || !viewportHeight) return []
     const first = Math.min(rows.length - 1, Math.floor(scrollTop / FILE_TREE_ROW_HEIGHT))
@@ -235,7 +239,7 @@ export function FileTreeView({ rows, treeRef, focused, viewportHeight, scrollTop
             onContextMenu={onRowContextMenu ?? (() => {})} onMouseDown={onRowMouseDown ?? (() => {})} />)}
         </div>
       </div>
-      {empty ? <div className="explorer__hint">{emptyText}</div> : null}
+      {empty ? <div className="explorer__hint">{emptyText ?? t('explorer.tree.empty')}</div> : null}
     </div>
     {stickyChain.length ? <div className="explorer__sticky" aria-hidden>
       {stickyChain.map(row => <TreeRow key={row.entry.path} row={row} cursor={row.entry.path === cursorPath} filter={filter}

@@ -12,6 +12,7 @@ import { extensionServices, getExtensionContext, invokeExtensionTool } from './h
 import { requestExtensionPage } from './navigation'
 import { extensionId, type ExtensionContext, type ExtensionRegistration } from './types'
 import { withPluginJitConsent } from './jit-consent'
+import { t } from '@renderer/core/i18n'
 
 export function extensionHostContext(context: ExtensionContext): Record<string, string> {
   return Object.fromEntries(['messageId', 'messageRole', 'filePath', 'selectionText', 'targetId', 'artifactName', 'mimeType'].flatMap(key => {
@@ -20,15 +21,15 @@ export function extensionHostContext(context: ExtensionContext): Record<string, 
   }))
 }
 export function assertExtensionActive(registration: ExtensionRegistration, development?: PluginDevelopmentSession): void {
-  if (!isEngineReady() || registration.identity.source !== getEngineSource() || (!development && !extensionRegistry.has(registration.identity))) throw new Error('插件已关闭、版本或引擎连接已变化。')
+  if (!isEngineReady() || registration.identity.source !== getEngineSource() || (!development && !extensionRegistry.has(registration.identity))) throw new Error(t('extensions.interactions.inactiveOrChanged'))
 }
 export async function executeExtensionCommand(registration: ExtensionRegistration, commandId: string, context: ExtensionContext, args: Record<string, unknown> = {}, development?: PluginDevelopmentSession, navigate = (page: string) => requestExtensionPage(page, context.sessionId ?? undefined, context)): Promise<unknown> {
   assertExtensionActive(registration, development)
   const command = registration.contributes.commands?.find(item => item.id === commandId)
-  if (!command || !extensionVisible(command.scope ?? 'global', command.when, context)) throw new Error('插件命令当前不可用。')
+  if (!command || !extensionVisible(command.scope ?? 'global', command.when, context)) throw new Error(t('extensions.interactions.commandUnavailable'))
   if (command.page) {
     const page = registration.contributes.pages?.find(item => item.id === command.page)
-    if (!page || !extensionVisible(page.scope ?? 'global', page.when, context)) throw new Error('插件页面当前不可用。')
+    if (!page || !extensionVisible(page.scope ?? 'global', page.when, context)) throw new Error(t('extensions.interactions.pageUnavailable'))
     navigate(extensionId(registration.identity.pluginId, command.page)); return null
   }
   const input = { ...command.args, ...args }
@@ -49,11 +50,18 @@ export function runExtensionAction(action: () => Promise<unknown>): void { void 
 
 /** Palette and shortcuts use the existing command registry, so disposal removes every entry point. */
 export function registerExtensionCommands(registration: ExtensionRegistration): () => void {
-  const disposeSettings = registerSettings((registration.contributes.settings ?? []).map(setting => ({
-    key: `${extensionId(registration.identity.pluginId, setting.id)}:settings`, label: setting.title,
-    description: `${registration.application?.name ?? registration.identity.pluginId} 的插件设置`, section: extensionId(registration.identity.pluginId, setting.id),
-    category: '插件', scope: 'user' as const, keywords: ['插件', registration.identity.pluginId, registration.application?.name ?? '']
-  })))
+  const disposeSettings = registerSettings((registration.contributes.settings ?? []).map(setting => {
+    const pluginName = registration.application?.name ?? registration.identity.pluginId
+    return {
+      key: `${extensionId(registration.identity.pluginId, setting.id)}:settings`,
+      label: setting.title,
+      get description() { return t('extensions.interactions.pluginSettingsDescription', { name: pluginName }) },
+      section: extensionId(registration.identity.pluginId, setting.id),
+      get category() { return t('extensions.interactions.pluginSettingsCategory') },
+      scope: 'user' as const,
+      keywords: ['插件', registration.identity.pluginId, registration.application?.name ?? ''],
+    }
+  }))
   const disposers = (registration.contributes.commands ?? []).flatMap(command => {
     const id = extensionId(registration.identity.pluginId, command.id)
     const off = registerCommand({ id, title: command.title, category: registration.application?.name ?? registration.identity.pluginId,
@@ -78,7 +86,7 @@ export async function authorizeExtensionHost(registration: ExtensionRegistration
 }
 export async function invokeExtensionHostAction(registration: ExtensionRegistration, context: ExtensionContext, method: string, input: Record<string, unknown>, development?: PluginDevelopmentSession): Promise<unknown> {
   const kind = method.split('.')[0], capability = ({ dialog: 'ui.dialogs', notify: 'ui.notifications', clipboard: 'ui.clipboard', editor: 'ui.editor', composer: 'ui.composer' } as Record<string, string>)[kind]
-  if (!capability) throw new Error('此宿主操作不受支持。')
+  if (!capability) throw new Error(t('extensions.interactions.hostActionUnsupported'))
   const captured = { ...context }
   const identity = { pluginId: registration.identity.pluginId, revision: registration.identity.revision, hash: registration.identity.hash, devSessionId: development?.devSessionId, sessionId: captured.sessionId }
   // Main process performs the authoritative host.authorize check for native IPC actions;
@@ -112,10 +120,10 @@ export async function invokeExtensionHostAction(registration: ExtensionRegistrat
   )
   const action = method.split('.')[1]
   const allowed = kind === 'editor' ? ['get', 'replaceSelection', 'reveal'] : ['get', 'set', 'insert', 'submit']
-  if (!allowed.includes(action)) throw new Error('此编辑操作不受支持。')
+  if (!allowed.includes(action)) throw new Error(t('extensions.interactions.editActionUnsupported'))
   const candidates = [...targets.values()].filter(target => target.kind === kind && target.source === getEngineSource() && target.context.sessionId === captured.sessionId &&
     (!captured.targetId || target.context.targetId === captured.targetId) && (!captured.filePath || target.context.filePath === captured.filePath))
-  if (candidates.length !== 1) throw new Error('当前没有唯一可用的编辑目标，请打开对应会话或文件。')
+  if (candidates.length !== 1) throw new Error(t('extensions.interactions.noUniqueEditTarget'))
   return candidates[0].handler(action, input)
 }
 

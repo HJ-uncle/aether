@@ -1,4 +1,5 @@
 import type { McpElicitationWireEvent, McpServerWireEvent } from '@shared/ipc'
+import { t } from '../i18n'
 
 export type McpElicitationFieldType = 'string' | 'number' | 'integer' | 'boolean'
 
@@ -170,7 +171,7 @@ export function reduceMcpServerEvent(
         kind: event.kind,
         serverId: event.serverId,
         serverName: event.serverName,
-        message: `${label} 工具列表已更新`,
+        message: t('core.mcp.toolsUpdated', { label }),
         updatedAt: now
       }
     }
@@ -184,7 +185,7 @@ export function reduceMcpServerEvent(
         kind: event.kind,
         serverId: event.serverId,
         serverName: event.serverName,
-        message: `${label} 资源列表已更新`,
+        message: t('core.mcp.resourcesUpdated', { label }),
         updatedAt: now
       }
     }
@@ -198,7 +199,7 @@ export function reduceMcpServerEvent(
         kind: event.kind,
         serverId: event.serverId,
         serverName: event.serverName,
-        message: `${label} 提示词列表已更新`,
+        message: t('core.mcp.promptsUpdated', { label }),
         updatedAt: now
       }
     }
@@ -213,7 +214,7 @@ export function reduceMcpServerEvent(
         serverId: event.serverId,
         serverName: event.serverName,
         uri: event.uri,
-        message: event.uri ? `${label} 资源已更新：${event.uri}` : `${label} 资源已更新`,
+        message: event.uri ? t('core.mcp.resourceUpdatedUri', { label, uri: event.uri }) : t('core.mcp.resourceUpdated', { label }),
         updatedAt: now
       }
     }
@@ -356,12 +357,12 @@ export function validateAndConvertElicitationForm(
     if (field.enumOptions && field.enumOptions.length > 0) {
       const str = typeof raw === 'string' ? raw : raw === undefined ? '' : String(raw)
       if (str === '') {
-        if (field.required) fieldErrors[field.name] = '请选择一项'
+        if (field.required) fieldErrors[field.name] = t('core.mcp.selectOption')
         continue
       }
       const matched = field.enumOptions.find((opt) => String(opt.value) === str)
       if (!matched) {
-        fieldErrors[field.name] = '选项值无效，请重新选择'
+        fieldErrors[field.name] = t('core.mcp.invalidOption')
         continue
       }
       content[field.name] = matched.value
@@ -374,7 +375,7 @@ export function validateAndConvertElicitationForm(
       } else if (raw === 'true' || raw === 'false') {
         content[field.name] = raw === 'true'
       } else if (field.required) {
-        fieldErrors[field.name] = '此项为必填项'
+        fieldErrors[field.name] = t('core.mcp.required')
       } else {
         content[field.name] = false
       }
@@ -384,24 +385,24 @@ export function validateAndConvertElicitationForm(
     if (field.type === 'number' || field.type === 'integer') {
       const trimmed = typeof raw === 'string' ? raw.trim() : ''
       if (trimmed === '') {
-        if (field.required) fieldErrors[field.name] = '此项为必填项'
+        if (field.required) fieldErrors[field.name] = t('core.mcp.required')
         continue
       }
       const num = Number(trimmed)
       if (!Number.isFinite(num)) {
-        fieldErrors[field.name] = field.type === 'integer' ? '请输入有效整数' : '请输入有效数字'
+        fieldErrors[field.name] = field.type === 'integer' ? t('core.mcp.invalidInteger') : t('core.mcp.invalidNumber')
         continue
       }
       if (field.type === 'integer' && !Number.isInteger(num)) {
-        fieldErrors[field.name] = '请输入整数'
+        fieldErrors[field.name] = t('core.mcp.mustBeInteger')
         continue
       }
       if (field.minimum !== undefined && num < field.minimum) {
-        fieldErrors[field.name] = `不能小于 ${field.minimum}`
+        fieldErrors[field.name] = t('core.mcp.minValue', { min: field.minimum })
         continue
       }
       if (field.maximum !== undefined && num > field.maximum) {
-        fieldErrors[field.name] = `不能大于 ${field.maximum}`
+        fieldErrors[field.name] = t('core.mcp.maxValue', { max: field.maximum })
         continue
       }
       content[field.name] = num
@@ -411,15 +412,15 @@ export function validateAndConvertElicitationForm(
     // string
     const text = typeof raw === 'string' ? raw : ''
     if (text.trim() === '') {
-      if (field.required) fieldErrors[field.name] = '此项为必填项'
+      if (field.required) fieldErrors[field.name] = t('core.mcp.required')
       continue
     }
     if (field.minLength !== undefined && text.length < field.minLength) {
-      fieldErrors[field.name] = `至少需要 ${field.minLength} 个字符`
+      fieldErrors[field.name] = t('core.mcp.minLength', { min: field.minLength })
       continue
     }
     if (field.maxLength !== undefined && text.length > field.maxLength) {
-      fieldErrors[field.name] = `不能超过 ${field.maxLength} 个字符`
+      fieldErrors[field.name] = t('core.mcp.maxLength', { max: field.maxLength })
       continue
     }
     content[field.name] = text
@@ -429,7 +430,7 @@ export function validateAndConvertElicitationForm(
     return {
       ok: false,
       fieldErrors,
-      summary: '请修正标注错误的字段后再提交'
+      summary: t('core.mcp.fixErrors')
     }
   }
   return { ok: true, content }

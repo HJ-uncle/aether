@@ -30,11 +30,11 @@
 </tr>
 <tr>
 <td><code>session.changed</code></td>
-<td>当前会话上下文变化</td>
+<td>切换到非空新会话 ID 时触发（附带 <code>previousSessionId</code>）；同一会话仅改变工作区路径时不触发</td>
 </tr>
 <tr>
 <td><code>message.created</code> / <code>message.completed</code></td>
-<td>新消息产生 / 消息完成；初次加载历史不作为新消息</td>
+<td>新增消息产生 / assistant 消息进入终态（含完成、错误、取消或中断）；初次加载历史不作为新消息，内容截取前 4,000 字符</td>
 </tr>
 <tr>
 <td><code>workspace.changed</code></td>
@@ -94,13 +94,13 @@ const fileSubscription = await $AE.events.subscribe('file.changed', event =&gt; 
 }
 </code></pre>
 <p>工具从 <code>args.event</code> 取得 <code>{ id, sequence, type, sessionId, payload, timestamp }</code>。按事件 ID 去重，避免事件处理再次无限触发同类操作。</p>
-<p>同一 hook/会话忙碌或 250ms 冷却未结束时会跳过，不排队补发；不附加固定并发数或普通 hook 执行时限。<code>app.stopping</code> 退出宽限期仅 1000ms，不用于保存唯一业务数据。开发预览不自动注册 hooks。</p>
+<p>同一 hook/会话忙碌或 250ms 冷却内会跳过不补发。普通 hook 默认 <strong>15 秒超时</strong>，连续失败 5 次熔断 5 分钟（成功后清零，变更插件重置）。<code>app.stopping</code> 宽限仅 1000ms，不用于保存唯一数据；开发预览不自动注册 hooks。</p>
 <div class="callout">
   <p class="callout__title">生效三步检查清单</p>
   <ol>
-    <li>在插件编辑页依次点击<strong>「保存草稿」</strong>与<strong>「发布并启用」</strong>。</li>
+    <li>在插件编辑页依次点击<strong>「保存草稿」</strong>与<strong>「发布并启用」</strong>（导入时也可直接选择「安装并启用」）。</li>
     <li>在插件列表页确认已开启该插件的<strong>「启用插件」</strong>开关。</li>
-    <li>进入<strong>「编辑插件 → 权限」</strong>（或列表页批量<strong>「权限管理」</strong>）开启<strong>「订阅生命周期事件」</strong>（<code>events.subscribe</code>）。注意权限面板始终作用于最新草稿修订：先授权再发布同一修订无需重复授权，发布新修订后须重新授权；若存在未发布草稿时修改授权，会替换旧已发布修订的授权。</li>
+    <li>进入插件设置页的权限区或代码编辑器<strong>「设置与权限」</strong>（也可在列表页点批量<strong>「权限管理」</strong>）开启<strong>「订阅生命周期事件」</strong>（<code>events.subscribe</code>）。注意权限面板始终作用于最新草稿修订：先授权再发布同一修订无需重复授权，发布新修订后须重新授权；若存在未发布草稿时修改授权，会替换旧已发布修订的授权。</li>
   </ol>
 </div>
 <h2 id="background">contributes.background</h2>
@@ -112,11 +112,11 @@ const fileSubscription = await $AE.events.subscribe('file.changed', event =&gt; 
   }
 }
 </code></pre>
-<p><code>intervalMs</code> 为 1 秒至 7 天（毫秒）。后台任务独立于会话，不能声明 <code>scope: &quot;session&quot;</code> 或要求会话/工作区存在。工具实际调用的 AI、设置等能力仍需要各自权限。</p>
-<p>同一任务不重叠；不附加插件或账户的固定并发数。错过多个周期只补一次，任务应允许安全重试。发布、启用并授权后调度，开发预览不自动启动持久任务。</p>
+<p><code>intervalMs</code> 为 1 秒至 7 天（毫秒），正常任务按<strong>完成时间 + 间隔</strong>安排下次执行。后台任务独立于会话，不能声明 <code>scope: &quot;session&quot;</code> 或要求会话/工作区存在；默认执行超时为 <strong>60 秒</strong>。</p>
+<p>同一任务不重叠，错过多个周期只补一次，任务应允许安全重试。失败后按 <code>intervalMs × 2^连续失败次数</code> 指数退避（最长 30 分钟），<strong>连续失败 5 次进入 <code>paused</code> 状态并持久化</strong>，重启后不会自动解除暂停，需修复原因后重新发布或重新启用恢复调度。</p>
 <ul>
-  <li><strong>生效三步检查</strong>：① 插件编辑页点<strong>「保存草稿」</strong>→<strong>「发布并启用」</strong>；② 列表页开启<strong>「启用插件」</strong>开关；③ 在<strong>「编辑插件 → 权限」</strong>（或批量<strong>「权限管理」</strong>）开启<strong>「运行后台任务」</strong>（<code>background.run</code>）——先授权已保存草稿再发布同一修订无需重授，发布更新修订后须重新授权。</li>
-  <li><strong>引擎侧调度</strong>：后台任务由承载插件的引擎执行；桌面端仅查询当前连接引擎（查询失败或服务端重定向时不跟随，也不会把窗口留在托盘）。</li>
-  <li><strong>系统托盘与恢复</strong>：只要存在已启用且已授权的后台周期任务（无论处于 <code>scheduled</code>、<code>running</code> 还是 <code>error</code> 状态），关闭主窗口即会转入系统托盘（悬停提示 <code>Aether · N 个后台插件任务</code>），托盘右键菜单提供<strong>「打开 Aether」「N 个后台插件任务」「刷新任务状态」「退出 Aether」</strong>。点击<strong>「退出 Aether」</strong>才会彻底退出桌面应用和内置引擎（下次启动自动恢复）；连接外部或远端引擎时，桌面退出不影响该引擎继续调度。</li>
-  <li><strong>停止与排障</strong>：停用、卸载插件或撤销权限会立即停止后续调度；后台任务不会唤醒已关机设备。系统托盘仅展示任务计数与「刷新任务状态」，无独立后台日志面板——调试请使用开发模式/工具测试，或将最近运行状态写入 <code>$AE.settings</code> 以便在插件页面查看。</li>
+  <li><strong>生效三步检查</strong>：① 保存并发布（或导入时「安装并启用」）；② 列表页开启<strong>「启用插件」</strong>开关；③ 在插件设置或<strong>「设置与权限」</strong>（或批量<strong>「权限管理」</strong>）开启<strong>「运行后台任务」</strong>（<code>background.run</code>）。</li>
+  <li><strong>引擎侧调度</strong>：后台任务由承载插件的引擎执行；桌面端仅查询当前连接引擎（查询失败或服务端重定向时不计入插件计数，但内置引擎仍可能因其他自动化计划驻留托盘）。</li>
+  <li><strong>系统托盘与恢复</strong>：存在已启用且已授权的后台任务时（计数包含 <code>paused</code> 状态），关闭主窗口会转入系统托盘（悬停提示 <code>Aether · N 个后台插件任务</code>），右键菜单提供<strong>「打开 Aether」「N 个后台插件任务」「刷新状态」「退出 Aether」</strong>。点击<strong>「退出 Aether」</strong>才会退出内置引擎；连接远端引擎时，退出桌面不影响远端调度。</li>
+  <li><strong>停止与排障</strong>：停用、卸载或撤销权限会中止在途执行并停止后续调度；系统托盘无独立后台日志面板——调试请使用开发模式/工具测试，或将最近运行状态写入 <code>$AE.settings</code> 以便在插件页面查看。</li>
 </ul>

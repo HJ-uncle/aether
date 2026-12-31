@@ -46,6 +46,7 @@
   :is(
     .material,
     .material--thin,
+    .app-tooltip,
     .toast-host__item,
     .menu-bar__dropdown,
     .palette,
@@ -201,6 +202,7 @@
     .work-subagents__followup,
     .chat__nav-preview,
     .hover-detail,
+    .app-tooltip,
     .session-portability-drop,
     .work-conversation-find__bar,
     .jit-consent__backdrop,
@@ -263,6 +265,7 @@
     .work-subagents__followup,
     .chat__nav-preview,
     .hover-detail,
+    .app-tooltip,
     .session-portability-drop,
     .work-conversation-find__bar,
     .jit-consent__backdrop,
@@ -342,6 +345,7 @@
       .work-subagents__followup,
       .chat__nav-preview,
       .hover-detail,
+      .app-tooltip,
       .session-portability-drop,
       .work-conversation-find__bar,
       .jit-consent__backdrop,
@@ -402,9 +406,15 @@
     .status-dot--installing,
     .status-dot--stopping,
     .work-agent-manager__skeleton-lines > span,
+    .work-progress-meter--indeterminate > .work-progress-meter__fill,
     .status-bar__git-spin
   ) {
   animation: none !important;
+}
+:root[data-graphics-rendering='software'] .work-progress-meter--indeterminate > .work-progress-meter__fill {
+  width: 38%;
+  opacity: 0.72;
+  transform: translateX(30%);
 }
 
 /* Pause all continuous infinite indicators whenever the window is hidden/minimized
@@ -429,6 +439,7 @@
     .status-dot--installing,
     .status-dot--stopping,
     .work-agent-manager__skeleton-lines > span,
+    .work-progress-meter--indeterminate > .work-progress-meter__fill,
     .status-bar__git-spin
   ) {
   animation-play-state: paused !important;

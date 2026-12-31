@@ -153,13 +153,13 @@ test.beforeAll(async () => {
   app = await electron.launch({ args: [process.env.AETHER_E2E_APP_ENTRY || join(root, 'out/main/index.js'), `--user-data-dir=${fixture}`], cwd: root, env })
   page = await app.firstWindow(); page.on('pageerror', error => errors.push(error.message)); page.on('crash', () => errors.push('Renderer crashed'))
   await app.evaluate(({ BrowserWindow }) => { const window = BrowserWindow.getAllWindows()[0]; window.setMinimumSize(520, 600); window.setContentSize(1440, 900) })
-  await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+  await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
   await page.evaluate(({ key, sessionId, title, now, modelId }) => {
     localStorage.setItem(key, JSON.stringify({ tasks: [{ id: sessionId, title, status: 'done', draft: '', createdAt: now,
       updatedAt: now, workspacePath: null, modelId, attachments: [], sources: [] }], activeTaskId: sessionId }))
     localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 50 }))
   }, { key: 'aether.work.state.v1:' + encodeURIComponent(engineStorageKey({ mode: 'remote', baseUrl: origin })), sessionId, title, now, modelId })
-  await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
+  await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎就绪')
   await expect(page.locator('.work-view').getByRole('heading', { name: title, exact: true })).toBeVisible()
 })
 test.afterEach(async ({}, info) => {
@@ -284,7 +284,7 @@ test('协作收进过程且仅显示名称状态用时，展开后仍能打开�
     metadata: { subagent: notifyingRun, subagentNotification: { runId: notifyingRun.runId, parentToolCallId: notifyingRun.parentToolCallId } } })
   const finalAnswer = '四个代理已完成工作，接口与验证结果一致，可以继续集成。'
   history.find(row => row.id === parent.assistantMessageId)!.content = finalAnswer
-  await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
+  await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎就绪')
   // Explicit reading choices survive replay; the fresh-session default above
   // remains collapsed, but this reader already opened the same process.
   if (await parentProcess.getAttribute('aria-expanded') === 'true') await parentProcess.click()

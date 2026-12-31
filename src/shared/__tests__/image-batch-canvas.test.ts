@@ -169,8 +169,9 @@ test('205 帧可保留完整进度和交付，末帧仍匹配自己的参考图'
   expect(delivery?.imageInputs).toEqual(refs)
   const { board, show } = setup()
   show(delivery!)
-  expect(board.snapshot().nodes).toHaveLength(count * 2)
-  expect(board.snapshot().nodes).toHaveLength(Math.min(count * 2, MAX_CANVAS_NODES))
+  expect(board.snapshot().nodes).toHaveLength(Math.min(count, MAX_CANVAS_NODES))
+  expect(board.previewImages()).toHaveLength(count * 2)
+  expect(new Set(board.previewImages().map(image => image.id)).size).toBe(count * 2)
   const last = imagePreviewReference(board.previewImages(), { runId: result.runId, assetId: `frame-${count}` })
   expect(last?.result.items[0].imageFrame).toEqual(batchItems.at(-1)?.imageFrame)
   expect(last?.result.imageInputs).toEqual([refs.at(-1)])
@@ -235,10 +236,7 @@ test('占位原位换图、保留选区，终止后的其他帧不再显示生�
   )
   expect(board.snapshot().selection).toBe(first.id)
   expect(board.snapshot().nodes[0]).toMatchObject({ id: first.id, kind: 'image', x: 77, y: 88 })
-  expect(board.snapshot().nodes.slice(1)).toMatchObject([
-    { kind: 'image-frame', state: 'failed' },
-    { kind: 'image-frame', state: 'skipped' }
-  ])
+  expect(board.snapshot().nodes).toHaveLength(1)
   const restored = new CanvasBoard(storage, 'local', 's')
   expect(restored.snapshot().nodes.map((n) => n.kind)).toEqual(['image'])
 })
@@ -298,7 +296,7 @@ test('成功图片占位先消失时，晚到发布仍接回手动坐标且重�
   expect(board.snapshot().nodes).toEqual(before)
 })
 
-test('进行中的帧占位不能误删；失败、取消、未执行帧可移除并可撤销，重放不复活', () => {
+test('进行中帧不能误删；失败、跳过和取消自动释放占位，保留进度且重放不复活', () => {
   const { board, storage } = setup()
   const runningBatch = normalizeImageBatch(
     {
@@ -326,43 +324,47 @@ test('进行中的帧占位不能误删；失败、取消、未执行帧可移�
     },
     'failed'
   )!
+  board.move(f2.id, { x: 555, y: 333 })
+  board.select(f1.id)
+  const key = canvasStorageKey('local', 's')
+  const saved = storage.getItem(key)!
+  expect(JSON.parse(saved).framePositions[f2.id]).toEqual({ x: 555, y: 333 })
   board.syncFrames('run-fail', terminalBatch, true)
-  const failed = board.snapshot().nodes.find((n) => n.kind === 'image-frame' && n.index === 1)!
-  const skipped = board.snapshot().nodes.find((n) => n.kind === 'image-frame' && n.index === 2)!
-  const cancelled = board.snapshot().nodes.find((n) => n.kind === 'image-frame' && n.index === 3)!
-
-  board.remove(failed.id)
-  expect(board.snapshot().nodes.map((n) => n.id)).toEqual([skipped.id, cancelled.id])
-  board.undoRemove()
-  expect(board.snapshot().nodes.map((n) => n.id)).toEqual([failed.id, skipped.id, cancelled.id])
-
-  board.remove(failed.id)
-  board.remove(skipped.id)
-  board.remove(cancelled.id)
-  expect(board.snapshot().nodes).toHaveLength(0)
-
-  // Re-syncing the same run or reopening the board must not resurrect removed terminal frames.
+  expect(terminalBatch.frames).toMatchObject([
+    { state: 'failed', error: '上游超时' }, { state: 'skipped' }, { state: 'cancelled' }
+  ])
+  const cleaned = board.snapshot()
+  expect(cleaned).toMatchObject({ nodes: [], selection: null, selectedIds: [], hiddenImages: [] })
+  expect(board.undoRemove()).toBe(0)
   board.syncFrames('run-fail', terminalBatch, true)
-  expect(board.snapshot().nodes).toHaveLength(0)
+  expect(board.snapshot()).toBe(cleaned)
   board.flush()
+  expect(JSON.parse(storage.getItem(key)!).framePositions).toBeUndefined()
+
+  // Old boards may still contain positions but no live placeholders.
+  storage.setItem(key, saved)
   const reopened = new CanvasBoard(storage, 'local', 's')
   reopened.syncFrames('run-fail', terminalBatch, true)
   expect(reopened.snapshot().nodes).toHaveLength(0)
+  reopened.flush()
+  expect(JSON.parse(storage.getItem(key)!).framePositions).toBeUndefined()
+  board.syncFrames('next-run', runningBatch)
+  expect(board.snapshot().nodes[0]).toMatchObject({ x: f1.x, y: f1.y })
 })
 
-test('拖动或整理后的终态帧占位重启重建时保持原坐标，且自动整理按同批帧顺序从左到右排列', () => {
+test('拖动或整理后的进行中帧占位重启重建时保持原坐标，且自动整理按同批帧顺序从左到右排列', () => {
   const { board, storage } = setup()
-  const terminalBatch = normalizeImageBatch(
+  const runningBatch = normalizeImageBatch(
     {
       frames: [
-        { index: 1, prompt: 'frame 1', state: 'failed', error: '失败', useLastImage: false },
-        { index: 2, prompt: 'frame 2', state: 'skipped', useLastImage: true },
-        { index: 3, prompt: 'frame 3', state: 'cancelled', useLastImage: true }
+        { index: 1, prompt: 'frame 1', state: 'running', useLastImage: false },
+        { index: 2, prompt: 'frame 2', state: 'queued', useLastImage: true },
+        { index: 3, prompt: 'frame 3', state: 'queued', useLastImage: true }
       ]
     },
-    'failed'
+    'running'
   )!
-  board.syncFrames('run-pos', terminalBatch, true)
+  board.syncFrames('run-pos', runningBatch)
   const [f1, f2, f3] = board.snapshot().nodes
   // Scramble order then arrange: batch order must still be f1 -> f2 -> f3 left-to-right.
   board.move(f1.id, { x: 900, y: 400 })
@@ -382,7 +384,7 @@ test('拖动或整理后的终态帧占位重启重建时保持原坐标，且�
   const reopened = new CanvasBoard(storage, 'local', 's')
   expect(reopened.snapshot().nodes).toHaveLength(0)
   expect(reopened.snapshot().manualCamera).toBe(true)
-  reopened.syncFrames('run-pos', terminalBatch, true)
+  reopened.syncFrames('run-pos', runningBatch)
   const restoredF1 = reopened.snapshot().nodes.find((n) => n.id === f1.id)!
   const restoredF2 = reopened.snapshot().nodes.find((n) => n.id === f2.id)!
   const restoredF3 = reopened.snapshot().nodes.find((n) => n.id === f3.id)!
@@ -552,17 +554,8 @@ test('混合多选批量删除跳过进行中帧且不覆盖撤销栈，多选�
   expect(board.undoRemove()).toBe(2)
   expect(board.snapshot().nodes.map((n) => n.id)).toEqual([f1.id, f2.id, note.id])
 
-  // Moving multiple frames persists framePositions for terminal frames across restarts.
-  const failedBatch = normalizeImageBatch(
-    {
-      frames: [
-        { index: 1, prompt: 'f1', state: 'failed', error: 'err', useLastImage: false },
-        { index: 2, prompt: 'f2', state: 'skipped', useLastImage: true }
-      ]
-    },
-    'failed'
-  )!
-  board.syncFrames('run-multi', failedBatch, true)
+  // Moving multiple active frames persists their positions across restarts.
+  board.syncFrames('run-multi', running)
   const mf1 = board.snapshot().nodes.find((n) => n.kind === 'image-frame' && n.runId === 'run-multi' && n.index === 1)!
   const mf2 = board.snapshot().nodes.find((n) => n.kind === 'image-frame' && n.runId === 'run-multi' && n.index === 2)!
   board.moveMany(new Map([
@@ -571,10 +564,23 @@ test('混合多选批量删除跳过进行中帧且不覆盖撤销栈，多选�
   ]))
   board.flush()
   const reopened = new CanvasBoard(storage, 'local', 's')
-  reopened.syncFrames('run-multi', failedBatch, true)
+  reopened.syncFrames('run-multi', running)
   const rf1 = reopened.snapshot().nodes.find((n) => n.id === mf1.id)!
   const rf2 = reopened.snapshot().nodes.find((n) => n.id === mf2.id)!
   expect({ x: rf1.x, y: rf1.y }).toEqual({ x: 444, y: 222 })
   expect({ x: rf2.x, y: rf2.y }).toEqual({ x: 777, y: 222 })
+
+  board.remove(note.id)
+  board.setSelection([f1.id, mf1.id, mf2.id], mf1.id)
+  const before = board.snapshot()
+  board.syncFrames('run-multi', { frames: [{ ...running.frames[0], state: 'failed' }, running.frames[1]] })
+  expect(board.snapshot()).toMatchObject({
+    selection: mf2.id, selectedIds: [f1.id, mf2.id], hiddenImages: before.hiddenImages,
+    camera: before.camera, reveal: before.reveal, manualCamera: true
+  })
+  expect(board.snapshot().nodes.map(n => n.id)).toEqual([f1.id, f2.id, mf2.id])
+  expect(board.undoRemove()).toBe(1)
+  expect(board.snapshot().selection).toBe(note.id)
+  expect(board.snapshot().nodes).toContainEqual(note)
 })
 

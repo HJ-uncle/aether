@@ -1,3 +1,4 @@
+import { tMain } from '../i18n'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import type { ChildProcess } from 'node:child_process'
 
@@ -21,7 +22,7 @@ export function leaseAdminWindow(child: ChildProcess, signal: AbortSignal): Prom
     const cleanup = (): void => {
       clearTimeout(timer); child.off('message', message); child.off('disconnect', failed); child.off('exit', failed); signal.removeEventListener('abort', failed)
     }
-    const failed = (): void => { cleanup(); revoke(); reject(new Error('未能连接本机管理窗口。请重新连接引擎后再打开。')) }
+    const failed = (): void => { cleanup(); revoke(); reject(new Error(tMain('engAdmin.leaseFailed'))) }
     const message = (msg: unknown): void => {
       if (!msg || typeof msg !== 'object') return
       const ack = msg as Record<string, unknown>

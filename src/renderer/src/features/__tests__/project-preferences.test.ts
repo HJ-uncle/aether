@@ -1,7 +1,7 @@
 /** Shared project preferences: storage/event isolation, legacy data, archive projections and ordering. */
 import { expect, test, beforeEach, afterEach } from 'vitest'
 import { buildProjectGroups, isProjectTaskArchived, normalizeProjectPath, patchProjectPreferences, projectDisplayName,
-  readProjectPreferences, subscribeProjectPreferences } from '../projects/project-preferences'
+  PROJECT_SORT_VERSION, readProjectPreferences, subscribeProjectPreferences } from '../projects/project-preferences'
 import type { SessionTask } from '../sessions/state'
 
 let entries: Map<string, string>, events: EventTarget, failReads: boolean, failWrites: boolean
@@ -33,7 +33,7 @@ test('legacy pins and mixed separators normalize without folding case-sensitive 
   const storageKey = key()
   entries.set(storageKey, JSON.stringify(['D:\\projects\\alpha\\', 'D:/projects/alpha', '/remote/Alpha/', '/remote/alpha', '', null]))
   expect(readProjectPreferences(storageKey)).toEqual({ pinnedPaths: ['D:/projects/alpha', '/remote/Alpha', '/remote/alpha'],
-    registeredPaths: [], archivedPaths: [], names: {}, selectedPath: null, selectedCollection: 'projects', sort: 'recent' })
+    registeredPaths: [], archivedPaths: [], names: {}, selectedPath: null, selectedCollection: 'projects', sort: 'name', sortVersion: PROJECT_SORT_VERSION })
   expect(normalizeProjectPath('/')).toBe('/')
   expect(normalizeProjectPath('D:\\projects\\alpha\\')).toBe('D:/projects/alpha')
 })
@@ -45,7 +45,7 @@ test('partial edits merge with the latest stored preferences and preserve other 
   entries.set(storageKey, JSON.stringify({ ...earlier, archivedPaths: ['/beta'], selectedPath: '/beta', selectedCollection: 'independent' }))
   const latest = patchProjectPreferences(storageKey, current => ({ pinnedPaths: [...current.pinnedPaths, '/beta'] }))
   expect(latest).toEqual({ registeredPaths: [], pinnedPaths: ['/alpha', '/beta'], archivedPaths: ['/beta'], names: { '/alpha': 'Alpha workspace' },
-    sort: 'name', selectedPath: '/beta', selectedCollection: 'independent' })
+    sort: 'name', sortVersion: PROJECT_SORT_VERSION, selectedPath: '/beta', selectedCollection: 'independent' })
   expect(projectDisplayName('/alpha/', latest)).toBe('Alpha workspace')
   expect(projectDisplayName('/parent/unknown', latest)).toBe('unknown')
   expect(readProjectPreferences(storageKey)).toBe(latest)
@@ -115,7 +115,19 @@ test('malformed preferences do not leak invalid paths or unstable snapshots', ()
   expect(fallback.pinnedPaths).toEqual([])
   expect(readProjectPreferences(storageKey)).toBe(fallback)
   entries.set(storageKey, JSON.stringify({ pinnedPaths: [5, '', '/alpha'], archivedPaths: false, names: { '/alpha/': 'Named', '/beta': 1 }, sort: 'bad' }))
-  expect(readProjectPreferences(storageKey)).toMatchObject({ pinnedPaths: ['/alpha'], archivedPaths: [], names: { '/alpha': 'Named' }, sort: 'recent' })
+  expect(readProjectPreferences(storageKey)).toMatchObject({ pinnedPaths: ['/alpha'], archivedPaths: [], names: { '/alpha': 'Named' }, sort: 'name', sortVersion: PROJECT_SORT_VERSION })
+})
+
+test('legacy implicit recent sort migrates to name once while explicit v2 recent persists', () => {
+  const storageKey = key()
+  entries.set(storageKey, JSON.stringify({ pinnedPaths: ['/alpha'], sort: 'recent' }))
+  expect(readProjectPreferences(storageKey)).toMatchObject({ sort: 'name', sortVersion: PROJECT_SORT_VERSION })
+  const explicitRecent = patchProjectPreferences(storageKey, { sort: 'recent' })
+  expect(explicitRecent).toMatchObject({ sort: 'recent', sortVersion: PROJECT_SORT_VERSION })
+  expect(JSON.parse(entries.get(storageKey)!)).toMatchObject({ sort: 'recent', sortVersion: PROJECT_SORT_VERSION })
+  const storage = new Event('storage'); Object.defineProperty(storage, 'key', { value: storageKey })
+  events.dispatchEvent(storage)
+  expect(readProjectPreferences(storageKey)).toMatchObject({ sort: 'recent', sortVersion: PROJECT_SORT_VERSION })
 })
 
 test('archive projection combines project and task archives without changing runtime state', () => {
@@ -158,14 +170,62 @@ test('registered paths stay available without sessions and preserve their usable
   expect(buildProjectGroups([], preferences, 'all', include)).toHaveLength(4)
 })
 
-test('project recency uses every task and pins override ordering without changing task pins', () => {
-  const storageKey = key(), preferences = readProjectPreferences(storageKey)
-  const tasks = [task('old-pinned', '/alpha', { pinned: true, updatedAt: 1 }), task('new', '/alpha', { updatedAt: 30 }),
-    task('beta', '/beta', { updatedAt: 20, runStartedAt: 40 }), task('gamma', '/gamma', { updatedAt: 25 })]
-  const groups = buildProjectGroups(tasks, preferences, 'current')
-  expect(groups.map(group => [group.path, group.updatedAt])).toEqual([['/beta', 40], ['/alpha', 30], ['/gamma', 25]])
-  expect(groups[1].tasks.map(task => task.id)).toEqual(['old-pinned', 'new'])
-  const pinned = patchProjectPreferences(storageKey, { pinnedPaths: ['/gamma'], sort: 'name', names: { '/beta': 'A project', '/alpha': 'Z project' } })
-  expect(buildProjectGroups(tasks, pinned, 'current').map(group => group.path)).toEqual(['/gamma', '/beta', '/alpha'])
-  expect(tasks[0].pinned).toBe(true); expect(tasks[3].pinned).toBeUndefined()
+test('project sorting supports default name, status, recent, count and pins override ordering without changing task pins', () => {
+  const storageKey = key()
+  const waitingTask = (id: string, workspacePath: string, pendingPermission: number, pendingAsk: number, updatedAt: number): SessionTask =>
+    task(id, workspacePath, {
+      status: 'waiting',
+      updatedAt,
+      activity: { runId: `run-${id}`, seq: 1, version: 2, status: 'waiting', updatedAt, pendingAsk, pendingPermission }
+    })
+  const tasks = [
+    task('old-pinned', '/alpha', { pinned: true, updatedAt: 1 }),
+    task('new', '/alpha', { updatedAt: 30 }),
+    task('beta-1', '/beta', { updatedAt: 20, runStartedAt: 40, status: 'running' }),
+    task('gamma-1', '/gamma', { updatedAt: 25, status: 'error' }),
+    task('gamma-2', '/gamma', { updatedAt: 15 }),
+    task('gamma-3', '/gamma', { updatedAt: 10 }),
+    waitingTask('delta-1', '/delta', 1, 0, 5),
+    task('epsilon-1', '/epsilon', { updatedAt: 50, completionUnread: true })
+  ]
+
+  // Default sort is by name (A-Z / natural order).
+  const byName = buildProjectGroups(tasks, readProjectPreferences(storageKey), 'current')
+  expect(byName.map(group => group.path)).toEqual(['/alpha', '/beta', '/delta', '/epsilon', '/gamma'])
+  expect(byName[0].tasks.map(item => item.id)).toEqual(['old-pinned', 'new'])
+
+  // Recent sort uses max(updatedAt, runStartedAt) across every task in the project.
+  const recentPrefs = patchProjectPreferences(storageKey, { sort: 'recent' })
+  const byRecent = buildProjectGroups(tasks, recentPrefs, 'current')
+  expect(byRecent.map(group => [group.path, group.updatedAt])).toEqual([
+    ['/epsilon', 50], ['/beta', 40], ['/alpha', 30], ['/gamma', 25], ['/delta', 5]
+  ])
+
+  // Status sort prioritizes permission/question > running > error > unread > idle.
+  const statusPrefs = patchProjectPreferences(storageKey, { sort: 'status' })
+  expect(buildProjectGroups(tasks, statusPrefs, 'current').map(group => group.path)).toEqual([
+    '/delta', '/beta', '/gamma', '/epsilon', '/alpha'
+  ])
+  // When disconnected (ready=false), active sessions share disconnected rank and break ties by recency.
+  expect(buildProjectGroups(tasks, statusPrefs, 'current', { ready: false }).map(group => group.path)).toEqual([
+    '/beta', '/delta', '/gamma', '/epsilon', '/alpha'
+  ])
+
+  // Count sort orders projects with more sessions first, then by recency.
+  const countPrefs = patchProjectPreferences(storageKey, { sort: 'count' })
+  expect(buildProjectGroups(tasks, countPrefs, 'current').map(group => [group.path, group.tasks.length])).toEqual([
+    ['/gamma', 3], ['/alpha', 2], ['/epsilon', 1], ['/beta', 1], ['/delta', 1]
+  ])
+
+  // Pins override every sort mode without mutating task pins, and custom names take effect.
+  const pinned = patchProjectPreferences(storageKey, {
+    pinnedPaths: ['/gamma'],
+    sort: 'name',
+    names: { '/beta': 'A project', '/alpha': 'Z project' }
+  })
+  expect(buildProjectGroups(tasks, pinned, 'current').map(group => group.path)).toEqual([
+    '/gamma', '/beta', '/delta', '/epsilon', '/alpha'
+  ])
+  expect(tasks[0].pinned).toBe(true)
+  expect(tasks[3].pinned).toBeUndefined()
 })

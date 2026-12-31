@@ -1,4 +1,5 @@
 import type { Pending } from '../agent-context/types.js'
+import { projectPublicMemoryChange, type PublicMemoryChangeSummary } from '../../middleware/memory/explicit-service.js'
 
 /** Display receipts are not authority to execute. Full arguments and the sealed
  * action remain in the durable run and are read only by approval resumption. */
@@ -13,6 +14,8 @@ type DisplayPending = Omit<Pending, 'pendingAction'> & {
   displaySummary?: PendingDisplaySummary
   /** Bounded wait state for the source guard; never includes the sealed action. */
   sourceChangeWait?: Record<string, unknown>
+  /** Bounded display summary for user-confirmed memory changes; never includes sealed tokens. */
+  memoryChange?: PublicMemoryChangeSummary
 }
 const bytes = (value: unknown): number => Buffer.byteLength(JSON.stringify(value) ?? 'null', 'utf8')
 
@@ -55,6 +58,8 @@ export function publicPending(pending: Pending & { description?: string; parkedA
   const args = displayArgs(pending.args, answered ? 2048 : 12288)
   const summary: PendingDisplaySummary = { source: 'durable_approval', fields: [] }
   const projected: DisplayPending = { ...display, args: args.args }
+  const memoryChange = projectPublicMemoryChange(pending.pendingAction)
+  if (memoryChange) projected.memoryChange = memoryChange
   const wait = pending.pendingAction?.type === 'source_change' && pending.pendingAction.wait
   const waitRecord = wait && typeof wait === 'object' ? wait as Record<string, unknown> : undefined
   if (waitRecord && waitRecord.mode === 'external-writer' &&

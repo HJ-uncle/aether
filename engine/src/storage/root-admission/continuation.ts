@@ -16,7 +16,7 @@ type StoredRoot = RootRun & { attemptId: string; request: Record<string, unknown
 type Transport = { toolProfile: string; runLifetime: string; subagentProtocol: 1 | 2 }
 export interface RootContinuationSelector {
   protocolVersion: 1; namespace: EngineDatabaseNamespace; requestKey: string; bodyDigest: string
-  owner: 'work' | 'code'; predecessor: AdmissionPredecessor; turnId: string
+  owner: 'work'; predecessor: AdmissionPredecessor; turnId: string
   childRunId?: string
   model?: string
 }
@@ -47,12 +47,12 @@ export function prepareRootContinuation(body: Record<string, unknown>, transport
     ...(Object.hasOwn(value, 'model') ? ['model'] : [])])
   if (Object.hasOwn(value, 'model') && (!identity(value.model) || value.model.trim() !== value.model)) admissionError('继续任务的模型引用无效，请重新选择模型。', 400)
   if (value.protocolVersion !== 1 || !identity(value.requestKey) || !identity(value.turnId)
-    || !['work', 'code'].includes(String(value.owner)) || typeof value.bodyDigest !== 'string' || !/^[a-f0-9]{64}$/.test(value.bodyDigest)
+    || value.owner !== 'work' || typeof value.bodyDigest !== 'string' || !/^[a-f0-9]{64}$/.test(value.bodyDigest)
     || !object(value.predecessor) || Object.hasOwn(value, 'childRunId') && !identity(value.childRunId)) admissionError('INVALID_CONTINUATION', 400)
   const prior = value.predecessor
   fields(prior, ['runId', 'attemptId', 'version'])
   if (!identity(prior.runId) || !identity(prior.attemptId) || !Number.isSafeInteger(prior.version) || Number(prior.version) < 1) admissionError('INVALID_CONTINUATION', 400)
-  const selector = { protocolVersion: 1 as const, namespace: validateNamespace(value.namespace), owner: value.owner as 'work' | 'code',
+  const selector = { protocolVersion: 1 as const, namespace: validateNamespace(value.namespace), owner: 'work' as const,
     predecessor: { runId: prior.runId, attemptId: prior.attemptId, version: Number(prior.version) }, turnId: value.turnId,
     ...(typeof value.model === 'string' ? { model: value.model } : {}),
     ...(typeof value.childRunId === 'string' ? { childRunId: value.childRunId } : {}) }
@@ -159,6 +159,16 @@ export async function validateContinuationTarget(tx: Query, tenantId: string, in
   if (active.length) admissionError('CONTINUATION_SESSION_BUSY')
   return { previous, seed }
 }
+// Keep measured spans, not a wall-clock offset: child work can overlap them.
+export function resetExecutionTiming(run: RootRun): void {
+  const { startedAt, finishedAt } = run
+  if (startedAt !== undefined && finishedAt !== undefined && startedAt > 0 && finishedAt >= startedAt && Number.isFinite(finishedAt)) {
+    run.previousExecutionIntervals = [...(run.previousExecutionIntervals ?? []), { startedAt, finishedAt }]
+  }
+  delete run.startedAt
+  delete run.finishedAt
+}
+
 export async function prepareContinuationAttempt(tx: Transaction, tenantId: string, input: PreparedRootContinuation,
   actor: ControllerSubject | undefined, project: (run: StoredRoot) => RootRun, gatewayModelId?: string): Promise<{ run: StoredRoot; receipt: RootContinuationReceipt }> {
   const { previous, seed } = await validateContinuationTarget(tx, tenantId, input, actor)
@@ -171,7 +181,8 @@ export async function prepareContinuationAttempt(tx: Transaction, tenantId: stri
     run.request = switchedModelRequest(previous.request, input.model, gatewayModelId)
     delete run.actualModelId
   }
-  delete run.startedAt; delete run.finishedAt; delete run.error; delete run.stopReason; delete run.activity; delete run.compaction
+  resetExecutionTiming(run)
+  delete run.error; delete run.stopReason; delete run.activity; delete run.compaction
   const { sessionId: _sessionId, ...selector } = input
   const receipt: RootContinuationReceipt = { ...selector, sessionId: input.sessionId, rootRunId: run.runId, userMessageId: run.userMessageId,
     assistantMessageId: run.assistantMessageId, assistantAnchorId: seed.anchor.assistantAnchorId, assistantIdentityKind: 'continuation-segment',

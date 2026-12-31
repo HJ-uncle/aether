@@ -38,13 +38,7 @@
 变更功能时同步对应专题和源码地图。被现行指南替代且不再提供独立证据的旧资料及时清理，并同步修正引用和清单；保留的历史报告注明原日期、失败与适用条件，不把旧测量改成新验收结论。
 
 ```powershell
-node scripts/diagnostics/documentation-audit.mjs --check-catalogue
-# 核对现行文档链接与全量状态目录
-node scripts/diagnostics/documentation-audit.mjs --check-index --check-links
-# 路由改变并审阅挂载关系后
-node scripts/diagnostics/documentation-audit.mjs --write-catalogue
-# 新增文档或调整文档状态后，审阅分类再重建清单
-node scripts/diagnostics/documentation-audit.mjs --write-index
+# 注：原 scripts/diagnostics/documentation-audit.mjs 现已移除，当前统一使用根目录文档契约门禁：
 npm --prefix .. run docs:check
 npm --prefix .. run docs:test
 ```

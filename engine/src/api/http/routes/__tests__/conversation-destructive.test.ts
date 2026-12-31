@@ -375,6 +375,22 @@ describe('destructive conversation routes', () => {
     expect(await history.getSessionUsage(other)).toMatchObject({ totalTokens: 12 })
   })
 
+  it.each(['message', 'truncate', 'turn'] as const)('%s deletes only from the supplied session without listing other archives', async kind => {
+    const run = await seedTurn()
+    const other = { tenantId, sessionId: 'a-different-session' }
+    await appendTurn({ id: run.userMessageId, conversationId: run.turnId, role: 'user', content: 'unrelated' }, other)
+    const listings = vi.spyOn(fs, 'readdirSync')
+    const target = kind === 'turn' ? `turns/${run.turnId}` : `messages/${run.userMessageId}`
+    const response = await app.inject(kind === 'truncate'
+      ? { method: 'POST', url: '/conversation/truncate', payload: { sessionId, messageId: run.userMessageId } }
+      : { method: 'DELETE', url: `/conversation/${target}?sessionId=${sessionId}` })
+
+    expect(response.json()).toMatchObject({ code: 200, data: { success: true } })
+    expect(listings.mock.calls.map(([dir]) => String(dir))).not.toContain(path.join(fixture, 'sessions', tenantId))
+    expect(await history.getFullHistory(ctx)).toEqual([])
+    expect(await history.getFullHistory(other)).toMatchObject([{ id: run.userMessageId, content: 'unrelated' }])
+  })
+
   it('truncation removes children by their deleted root turn even when no dispatch is in the projection', async () => {
     const retained = await seedTurn(), removed = await seedTurn()
     const children = [

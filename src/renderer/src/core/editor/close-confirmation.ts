@@ -1,4 +1,5 @@
 import type { ConfirmOptions } from '../../ui/ConfirmDialog'
+import { t } from '../i18n'
 
 export interface ClosableDocument {
   path: string
@@ -23,7 +24,7 @@ export function formatUnsavedFileSummary(
 ): { visible: string[]; extraCount: number; summary: string } {
   const visible = names.slice(0, maxVisible)
   const extraCount = Math.max(0, names.length - maxVisible)
-  const summary = extraCount > 0 ? `${visible.join('、')} 等 ${names.length} 个文件` : visible.join('、')
+  const summary = extraCount > 0 ? t('core.editorClose.summary', { names: visible.join(', '), count: names.length }) : visible.join('、')
   return { visible, extraCount, summary }
 }
 
@@ -48,12 +49,12 @@ export async function confirmDocumentClose(
   let saveRequest: Promise<boolean> | undefined
   const { summary } = formatUnsavedFileSummary(unsaved.map((document) => `「${document.name}」`))
   const approved = await host.confirm({
-    title: unsaved.length === 1 ? '关闭未保存的文件' : `关闭 ${unsaved.length} 个未保存的文件`,
-    body: `${summary}有未保存的修改。`,
-    confirmText: '不保存并关闭',
+    title: unsaved.length === 1 ? t('core.editorClose.titleSingle') : t('core.editorClose.titleMany', { count: unsaved.length }),
+    body: t('core.editorClose.body', { summary }),
+    confirmText: t('core.editorClose.discardAndClose'),
     danger: true,
     tertiary: {
-      text: unsaved.length === 1 ? '保存并关闭' : '全部保存并关闭',
+      text: unsaved.length === 1 ? t('core.editorClose.saveAndClose') : t('core.editorClose.saveAllAndClose'),
       run: () => {
         // 双击保存按钮不能发出两份并发写盘请求。
         saveRequest ??= (async () => {
@@ -63,14 +64,14 @@ export async function confirmDocumentClose(
               if (latest && dirty(latest)) await host.save(path)
             }
           } catch {
-            host.error('保存失败，文件均未关闭')
+            host.error(t('core.editorClose.saveFailed'))
             return false
           }
           if ([...documents.keys()].some((path) => {
             const latest = host.read(path)
             return latest && dirty(latest)
           })) {
-            host.error('保存期间又有新的修改，文件均未关闭')
+            host.error(t('core.editorClose.changedDuringSave'))
             return false
           }
           saved = true
@@ -86,7 +87,7 @@ export async function confirmDocumentClose(
   for (const [path, snapshot] of documents) {
     const latest = host.read(path)
     if (latest && dirty(latest) && (saved || !dirty(snapshot) || latest.content !== snapshot.content)) {
-      host.error('确认期间文件又有新的修改，文件均未关闭')
+      host.error(t('core.editorClose.changedDuringConfirm'))
       return false
     }
   }

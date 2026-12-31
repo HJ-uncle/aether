@@ -11,3 +11,5 @@
 .virtual-file-change-diff .diff-row__no { min-width: var(--file-change-number-width); }
 .virtual-file-change-diff .diff-row__text { flex: none; }
 .virtual-file-change-diff .diff-card__gap > span { padding-left: calc(var(--file-change-number-width) + 24px); }
+.virtual-file-change-diff__toolbar { position: sticky; top: 0; left: 0; z-index: 2; display: flex; justify-content: flex-end; padding: 4px 8px; background: var(--bg-surface); border-bottom: 1px solid var(--border); }
+.virtual-file-change-diff__check-btn { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; font-size: 11px; }

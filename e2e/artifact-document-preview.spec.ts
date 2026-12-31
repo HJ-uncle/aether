@@ -69,6 +69,7 @@ function twoSecondWav(): Buffer {
     file.writeInt16LE(Math.round(5000 * Math.sin(2 * Math.PI * 440 * i / sampleRate)), 44 + 2 * i)
   return file
 }
+let imageHistory: EngineFileChange | undefined
 const server = createServer((request, response) => { void (async () => {
   const url = new URL(request.url ?? '/', 'http://127.0.0.1'), path = url.pathname, id = url.searchParams.get('sessionId') ?? '', owned = id === sessionId
   response.setHeader('content-type', 'application/json')
@@ -80,12 +81,25 @@ const server = createServer((request, response) => { void (async () => {
   if (request.method !== 'GET' && !['/api/v1/workspace/bind', '/api/v1/chat/admission/receipt'].includes(path)) {
     mutations.push(`${request.method} ${path}`); throw new Error(`Unexpected mutation ${path}`)
   }
+  if (imageHistory && path === `/api/v1/changes/${imageHistory.id}`) {
+    if (!owned || url.searchParams.get('preview') !== 'both') throw new Error(`Unexpected preview ${url}`)
+    response.end(envelope(imageHistory)); return
+  }
   if (path === `/api/v1/changes/${commandHtml.id}`) {
     if (!owned || !changes.includes(commandHtml)) throw new Error(`Unexpected change read ${path}`)
     commandDetailReads++
     response.end(envelope({ ...commandHtml, deferredContent: false,
       oldContent: '<h1>ENGINE_OPS_BEFORE</h1>\n' + '文档内容\n'.repeat(40000),
       newContent: '<h1>ENGINE_OPS_AFTER</h1>\n' + '文档内容\n'.repeat(40000) }))
+    return
+  }
+  if (path === '/api/v1/workspace/file/thumbnail') {
+    const target = url.searchParams.get('path') ?? ''
+    const png = formatFiles.get(target)
+    if (!owned || !png || !target.endsWith('.png') || url.searchParams.get('expectedRoot') !== workspace ||
+      url.searchParams.get('bindingEpoch') !== 'preview') throw new Error(`Unexpected image read ${url}`)
+    response.writeHead(200, { 'content-type': 'image/png', 'content-length': png.length,
+      'x-image-width': png.readUInt32BE(16), 'x-image-height': png.readUInt32BE(20) }).end(png)
     return
   }
   if (path === '/api/v1/workspace/file/content' || path === '/api/v1/workspace/file/download') {
@@ -189,17 +203,19 @@ test.beforeAll(async () => {
   const env: Record<string, string> = Object.fromEntries(Object.entries(process.env).flatMap(([key, value]) => value === undefined ? [] : [[key, value]]))
   for (const key of Object.keys(env)) if (['ELECTRON_RUN_AS_NODE', 'ELECTRON_RENDERER_URL', 'AETHER_IDE_REMOTE_API_KEY', 'AETHER_IDE_REMOTE_BEARER_TOKEN', 'AETHER_IDE_REMOTE_AUTH_URL', 'AETHER_IDE_ENGINE_ENTRY'].includes(key.toUpperCase())) delete env[key]
   env.AETHER_IDE_REMOTE_INSTANCE_TOKEN = token; env.AETHER_IDE_REMOTE_INSTANCE_TOKEN_URL = origin; env.AETHER_GLOBAL_DIR = join(profile, 'global')
-  app = await electron.launch({ args: [join(root, 'out/main/index.js'), `--user-data-dir=${profile}`], cwd: root, env })
+  app = await electron.launch({ args: [process.env.AETHER_E2E_APP_ENTRY || join(root, 'out/main/index.js'), `--user-data-dir=${profile}`], cwd: root, env })
   page = await app.firstWindow(); page.on('pageerror', error => errors.push(error.message)); page.on('crash', () => errors.push('Renderer crashed'))
   page.on('download', download => { errors.push('Unexpected download'); void download.cancel() })
   await app.evaluate(({ BrowserWindow }) => { const window = BrowserWindow.getAllWindows()[0]; window.setContentSize(1600, 1000); window.show(); window.focus() })
-  await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+  await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
   await page.evaluate(({ key, sessionId, title, modelId, now }) => {
-    localStorage.setItem(key, JSON.stringify({ tasks: [{ id: sessionId, title, status: 'done', draft: '', createdAt: now, updatedAt: now,
-      workspacePath: null, modelId, attachments: [], sources: [] }], activeTaskId: sessionId }))
+    const state = { tasks: [{ id: sessionId, title, status: 'done', draft: '', createdAt: now, updatedAt: now,
+      workspacePath: null, modelId, attachments: [], sources: [] }], activeTaskId: sessionId }
+    if (!window.aether.storage.set(key, state)) throw new Error('Could not seed the isolated preview session')
+    window.aether.storage.flush()
     localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 35 }))
   }, { key: 'aether.work.state.v1:' + encodeURIComponent(engineStorageKey({ mode: 'remote', baseUrl: origin })), sessionId, title, modelId, now })
-  await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
+  await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎就绪')
 })
 test.beforeEach(async () => {
   await page.keyboard.press('Control+Shift+P')
@@ -696,6 +712,38 @@ test('已删除的文档显示删除状态，历史页不提供无效预览入�
   } finally { changes.splice(changes.findIndex(change => change.id === 'deleted-document'), 1) }
 })
 
+test('成果图片修改记录只展示真实前后版本，不以当前文件替代', async () => {
+  const name = '版本.png'
+  const pngs = await page.evaluate(() => [64, 96, 128].map(width => {
+    const canvas = document.createElement('canvas')
+    canvas.width = width; canvas.height = 64
+    canvas.getContext('2d')!.fillRect(0, 0, width, 64)
+    return canvas.toDataURL('image/png').split(',')[1]
+  }))
+  const [before, after, current] = pngs.map(base64 => ({ base64, size: Buffer.from(base64, 'base64').length }))
+  const hash = (value: string) => `sha256:${createHash('sha256').update(Buffer.from(value, 'base64')).digest('hex')}`
+  const record: EngineFileChange = { id: 'image-versions', sessionId, runId: run.runId, turnId: run.turnId,
+    path: `${workspace}/${name}`, kind: 'write', oldContent: null, newContent: null, isNew: false,
+    oldHash: hash(before.base64), newHash: hash(after.base64), truncated: true, status: 'pending', createdAt: now + 900 }
+  imageHistory = { ...record, snapshotPreview: { before, after } }
+  changes.push(record)
+  formatFiles.set(name, Buffer.from(current.base64, 'base64'))
+  try {
+    await artifacts().getByRole('button', { name: '刷新', exact: true }).click()
+    await selectFile(name)
+    await expect(detail().locator('.preview__image')).toHaveJSProperty('naturalWidth', 128)
+    const count = reads.length
+    await chooseScope('修改记录')
+    await expect(detail().locator('[data-side="before"] img')).toHaveJSProperty('naturalWidth', 64)
+    await expect(detail().locator('[data-side="after"] img')).toHaveJSProperty('naturalWidth', 96)
+    expect(reads).toHaveLength(count)
+    await chooseScope('当前内容')
+    await expect(detail().locator('.preview__image')).toHaveJSProperty('naturalWidth', 128)
+  } finally {
+    changes.splice(changes.indexOf(record), 1); formatFiles.delete(name); imageHistory = undefined
+  }
+})
+
 test('成果图片首帧即适配，切换和重开不跳变，仍可手动缩放', async () => {
   const large = '大图预览.png', small = '小图预览.png'
   const names = [large, small]
@@ -909,6 +957,39 @@ test('WAV 在成果中实际播放，损坏和截断可区分，另存保持完�
   }
 })
 
+test('Markdown 子目录参考卡直接显示两张相对路径图片，放大读取同目录原图', async ({}, info) => {
+  const base = 'design-system/aether', card = `${base}/UI-CARD.md`
+  const images = ['graphics-dark.png', 'graphics-narrow.png'].map(name => `${base}/examples/${name}`)
+  const content = readFileSync(join(root, card), 'utf8')
+  textFiles.set(card, content)
+  for (const path of images) formatFiles.set(path, readFileSync(join(root, path)))
+  const start = changes.length, saveStart = saves.length
+  changes.push({ id: 'preview-markdown-images', sessionId, runId: run.runId, turnId: run.turnId, path: `${workspace}/${card}`, kind: 'write',
+    oldContent: null, newContent: content, isNew: true, oldHash: 'missing', newHash: '8'.repeat(64), truncated: false, status: 'pending', createdAt: now + 900 })
+  try {
+    await artifacts().getByRole('button', { name: '刷新', exact: true }).click()
+    await selectFile('UI-CARD.md')
+    await chooseScope('当前内容')
+    const md = detail().locator('.work-artifact-panel-v2__markdown')
+    await expect(md.locator('h1')).toContainText('Aether UI')
+    for (const [i, path] of images.entries()) {
+      const image = md.locator('.md-image').nth(i)
+      await image.scrollIntoViewIfNeeded()
+      const img = image.locator('img')
+      await expect(img).toBeVisible()
+      await expect.poll(() => img.evaluate(el => (el as HTMLImageElement).naturalWidth)).toBe(formatFiles.get(path)!.readUInt32BE(16))
+      await image.screenshot({ path: info.outputPath(basename(path)) })
+      await image.getByRole('button').click()
+      await expect.poll(() => saves.at(-1)?.name).toBe(path)
+      await page.keyboard.press('Escape')
+    }
+    await expect(md.locator('.md-image-link')).toHaveCount(0)
+  } finally {
+    changes.splice(start); saves.splice(saveStart); textFiles.delete(card)
+    for (const path of images) formatFiles.delete(path)
+  }
+})
+
 test('Markdown 源码与预览切换直接放在标题栏外层，菜单中不再重复', async () => {
   const mdName = '切换验收.md'
   const mdBody = '# 标题验收\n\n正文 **加粗** 内容'
@@ -932,10 +1013,60 @@ test('Markdown 源码与预览切换直接放在标题栏外层，菜单中不�
     const toPreview = header().getByRole('button', { name: '预览 Markdown', exact: true })
     await expect(toPreview).toBeVisible()
     await expect(toPreview).toHaveAttribute('aria-pressed', 'true')
-    await expect(detail().locator('.work-artifact-panel-v2__source-markdown')).toContainText('# 标题验收')
+    await expect(detail().locator('.work-code-preview')).toContainText('# 标题验收')
     await toPreview.click()
     await expect(toSource).toBeVisible()
     await expect(detail().locator('.work-artifact-panel-v2__markdown h1')).toHaveText('标题验收')
+    const toggleFromMenu = async (): Promise<void> => {
+      await page.locator('.menu-bar__menus').getByRole('button', { name: '查看', exact: true }).click()
+      await page.getByRole('menu', { name: '查看', exact: true }).getByRole('menuitem', { name: '预览', exact: true }).hover()
+      const toggleItem = page.getByRole('menu', { name: '预览', exact: true }).getByRole('menuitem', { name: '切换 Markdown 源码 / 渲染', exact: true })
+      await expect(toggleItem).toBeEnabled()
+      await toggleItem.click()
+    }
+    await toggleFromMenu()
+    await expect(detail().locator('.work-code-preview')).toContainText('# 标题验收')
+    await expect(toPreview).toHaveAttribute('aria-pressed', 'true')
+    await toggleFromMenu()
+    await expect(detail().locator('.work-artifact-panel-v2__markdown h1')).toHaveText('标题验收')
+    await expect(toSource).toHaveAttribute('aria-pressed', 'false')
+    const beforeRefresh = reads.filter(path => path.endsWith(mdName)).length
+    textFiles.set(mdName, '# 标题验收已刷新\n\n正文 **加粗** 内容')
+    await page.locator('.menu-bar__menus').getByRole('button', { name: '查看', exact: true }).click()
+    await page.getByRole('menu', { name: '查看', exact: true }).getByRole('menuitem', { name: '预览', exact: true }).hover()
+    const refreshItem = page.getByRole('menu', { name: '预览', exact: true }).getByRole('menuitem', { name: '刷新预览', exact: true })
+    await expect(refreshItem).toBeEnabled()
+    await refreshItem.click()
+    await expect.poll(() => reads.filter(path => path.endsWith(mdName)).length).toBeGreaterThan(beforeRefresh)
+    await expect(detail().locator('.work-artifact-panel-v2__markdown h1')).toHaveText('标题验收已刷新')
+    await expect(fileMenu()).toHaveAttribute('aria-expanded', 'false')
+    await expect(page.locator('.action-menu__panel')).toHaveCount(0)
+  } finally {
+    changes.splice(start)
+    textFiles.delete(mdName)
+  }
+})
+
+test('大 Markdown 报告不再因体量降级为源码，默认渲染并可切换', async () => {
+  const mdName = '大报告渲染验收.md'
+  const rows = Array.from({ length: 700 }, (_, i) => `| model-${i} | 输入 $0.00 / 输出 $0.00 · 上下文窗口与缓存计费说明 ${i} |`).join('\n')
+  const mdBody = `# 大文件渲染验收\n\n| 模型 | 说明 |\n| --- | --- |\n${rows}\n`
+  textFiles.set(mdName, mdBody)
+  const start = changes.length
+  changes.push({ id: 'preview-markdown-large', sessionId, runId: run.runId, turnId: run.turnId, path: `${workspace}/${mdName}`, kind: 'write',
+    oldContent: null, newContent: mdBody, isNew: true, oldHash: 'missing', newHash: '6'.repeat(64), truncated: false, status: 'pending', createdAt: now + 900 })
+  try {
+    await artifacts().getByRole('button', { name: '刷新', exact: true }).click()
+    await selectFile(mdName)
+    await chooseScope('当前内容')
+    await expect(detail().locator('.work-artifact-panel-v2')).toHaveAttribute('data-file-read-status', 'current')
+    const md = detail().locator('.work-artifact-panel-v2__markdown')
+    await expect(md.locator('h1')).toHaveText('大文件渲染验收')
+    await expect(md.locator('table tbody tr')).toHaveCount(700)
+    await header().getByRole('button', { name: '查看 Markdown 源码', exact: true }).click()
+    await expect(detail().locator('.work-code-preview')).toBeVisible()
+    await header().getByRole('button', { name: '预览 Markdown', exact: true }).click()
+    await expect(md.locator('h1')).toHaveText('大文件渲染验收')
   } finally {
     changes.splice(start)
     textFiles.delete(mdName)

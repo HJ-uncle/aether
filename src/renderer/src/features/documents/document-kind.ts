@@ -1,3 +1,5 @@
+import { t } from '@renderer/core/i18n'
+
 export type DocumentKind = 'pdf' | 'docx' | 'xlsx' | 'pptx'
 
 /**
@@ -6,10 +8,10 @@ export type DocumentKind = 'pdf' | 'docx' | 'xlsx' | 'pptx'
  * same fidelity boundary instead of implying native Office/PDF editing or QA.
  */
 export const DOCUMENT_PREVIEW_NOTICES: Readonly<Record<DocumentKind, string>> = Object.freeze({
-  docx: '只读预览 · Aether 渲染；分页以 Word 为准，非 Word 原生视觉验收。',
-  xlsx: '只读预览 · Aether 表格视图；复杂格式、对象与公式计算可能与 Excel 不同。',
-  pptx: '只读预览 · Aether 渲染；非 PowerPoint 原生视觉验收。',
-  pdf: '只读预览 · Aether 渲染；不提供编辑或批注，不等同于原生 PDF 视觉验收。'
+  get docx(): string { return t('documents.notice.docx') },
+  get xlsx(): string { return t('documents.notice.xlsx') },
+  get pptx(): string { return t('documents.notice.pptx') },
+  get pdf(): string { return t('documents.notice.pdf') }
 })
 
 export function documentPreviewNotice(kind: DocumentKind): string {
@@ -77,10 +79,10 @@ export function documentKindFor(name: string): DocumentKind | null {
 export function documentBytes(base64: string, size: number): ArrayBuffer {
   if (!Number.isSafeInteger(size) || size < 1 || size > DOCUMENT_LIMITS.inputBytes ||
     base64.length > Math.ceil(DOCUMENT_LIMITS.inputBytes / 3) * 4) {
-    throw new Error('此文件超出 Aether 当前预览范围（最大 16 MB），原文件已保留。')
+    throw new Error(t('documents.error.fileTooLarge'))
   }
   const binary = atob(base64)
-  if (binary.length !== size) throw new Error('文件内容不完整，请重新读取后再试。')
+  if (binary.length !== size) throw new Error(t('documents.error.incomplete'))
   const bytes = new Uint8Array(binary.length)
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
   return bytes.buffer
@@ -92,18 +94,45 @@ export function spreadsheetColumn(index: number): string {
   return text
 }
 
+const USER_FACING_ERROR_PREFIX_KEYS = [
+  'documents.error.fileTooLarge',
+  'documents.error.incomplete',
+  'documents.error.pdfPageSizeInvalid',
+  'documents.error.pdfPageSizeOutOfRange',
+  'documents.html.tooComplex',
+  'documents.archive.invalid',
+  'documents.archive.overLimit',
+  'documents.pdf.tooManyPages',
+  'documents.pdf.timeout',
+  'documents.pdf.renderTimeout',
+  'documents.sheet.overLimit',
+  'documents.sheet.invalidRange',
+  'documents.office.timeout',
+  'documents.office.budgetExceeded'
+] as const
+
+function isUserFacingPreviewError(message: string): boolean {
+  if (!message) return false
+  return USER_FACING_ERROR_PREFIX_KEYS.some(key => {
+    const template = t(key)
+    const placeholder = template.indexOf('{')
+    const prefix = placeholder >= 0 ? template.slice(0, placeholder) : template
+    return prefix.length > 0 && message.startsWith(prefix)
+  })
+}
+
 export function previewErrorMessage(reason: unknown): string {
   const message = reason instanceof Error ? reason.message : ''
   // Parser diagnostics are not a user-facing recovery instruction.
-  return /^(?:此文件|此文档|此 PDF|文件结构|文件内容|文档版面|工作簿超出|所选表格区域|PDF 页面)/.test(message)
-    ? message.slice(0, 240) : 'Aether 暂时无法解析此文档，原文件已保留。'
+  return isUserFacingPreviewError(message)
+    ? message.slice(0, 240) : t('documents.error.parseFallback')
 }
 
 export function pdfCanvasSize(width: number, height: number, deviceScale: number): { width: number; height: number; density: number } {
-  if (!(width > 0 && height > 0 && Number.isFinite(width * height))) throw new Error('PDF 页面的尺寸无法预览。')
+  if (!(width > 0 && height > 0 && Number.isFinite(width * height))) throw new Error(t('documents.error.pdfPageSizeInvalid'))
   const density = Math.min(Number.isFinite(deviceScale) && deviceScale > 0 ? deviceScale : 1, 2,
     Math.sqrt(DOCUMENT_LIMITS.canvasPixels / (width * height)), 16384 / Math.max(width, height))
   const pixelWidth = Math.max(1, Math.floor(width * density)), pixelHeight = Math.max(1, Math.floor(height * density))
-  if (pixelWidth > 16384 || pixelHeight > 16384 || pixelWidth * pixelHeight > DOCUMENT_LIMITS.canvasPixels) throw new Error('PDF 页面的尺寸超出预览范围。')
+  if (pixelWidth > 16384 || pixelHeight > 16384 || pixelWidth * pixelHeight > DOCUMENT_LIMITS.canvasPixels) throw new Error(t('documents.error.pdfPageSizeOutOfRange'))
   return { width: pixelWidth, height: pixelHeight, density }
 }

@@ -51,10 +51,13 @@ export async function changeRoutes(fastify: FastifyInstance) {
     } } }
   }, async (req, reply) => reply.send(success(await store.revertBatch(getTenantId(req), req.body))))
 
-  fastify.get<{ Params: { id: string }; Querystring: { sessionId?: string } }>('/changes/:id', async (req, reply) => {
-    const { sessionId } = req.query
+  fastify.get<{ Params: { id: string }; Querystring: { sessionId?: string; preview?: string } }>('/changes/:id', async (req, reply) => {
+    const { sessionId, preview } = req.query
     if (typeof sessionId !== 'string' || !sessionId) return reply.code(400).send(fail(40001, 'sessionId is required'))
-    const change = await store.getById(req.params.id, getTenantId(req))
+    if (preview !== undefined && preview !== 'before' && preview !== 'after' && preview !== 'both') return reply.code(400).send(fail(40001, 'Invalid preview side'))
+    const change = preview
+      ? await store.getPreviewById(req.params.id, getTenantId(req), sessionId, preview)
+      : await store.getById(req.params.id, getTenantId(req))
     if (!change || change.sessionId !== sessionId) return reply.code(404).send(fail(40400, 'Change not found'))
     return reply.send(success(change))
   })

@@ -12,7 +12,7 @@
   min-width: 0;
   padding: 4px 6px 4px 8px;
   border-radius: var(--radius-sm, 6px);
-  background: var(--bg-subtle, rgba(127, 127, 127, 0.08));
+  background: var(--bg-hover);
   border: 1px solid var(--border);
   border-left: 2.5px solid var(--accent);
   color: var(--fg-muted);
@@ -68,8 +68,8 @@
 }
 
 .composer-voice-btn--recording {
-  color: var(--danger, #e05252);
-  background: color-mix(in srgb, var(--danger, #e05252) 12%, transparent);
+  color: var(--danger-fg);
+  background: var(--danger-soft);
   padding: 0 8px;
   width: auto;
 }

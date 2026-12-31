@@ -1,3 +1,4 @@
+import { tMain } from '../i18n'
 import { spawn } from 'node:child_process'
 import { existsSync as fsExistsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
@@ -196,11 +197,11 @@ export async function probePersistentProfile(
 }
 
 async function sleep(ms: number, signal?: AbortSignal): Promise<void> {
-  if (signal?.aborted) throw new Error('等待外部浏览器启动已取消')
+  if (signal?.aborted) throw new Error(tMain('extChrome.launchCancelled'))
   await new Promise<void>((resolve, reject) => {
     const onAbort = (): void => {
       clearTimeout(timer)
-      reject(new Error('等待外部浏览器启动已取消'))
+      reject(new Error(tMain('extChrome.launchCancelled')))
     }
     const timer = setTimeout(() => {
       signal?.removeEventListener('abort', onAbort)
@@ -226,10 +227,10 @@ export async function launchPersistentProfileBrowser(options: {
   const candidates = detectInstalledExternalBrowsers(options.detectOptions)
   const candidate = resolveExternalBrowserCandidate(options.channel, candidates)
   if (!candidate) {
-    const label = options.channel === 'chrome' ? 'Google Chrome' : options.channel === 'msedge' ? 'Microsoft Edge' : 'Chrome 或 Edge'
+    const label = options.channel === 'chrome' ? 'Google Chrome' : options.channel === 'msedge' ? 'Microsoft Edge' : tMain('extChrome.eitherLabel')
     throw new ExternalBrowserError(
       'EXTERNAL_BROWSER_NOT_FOUND',
-      `未在本机检测到 ${label}，请先安装后重试，或切换为「外部 CDP 地址」手动连接。`
+      tMain('extChrome.notFound', { label })
     )
   }
 
@@ -284,7 +285,7 @@ export async function launchPersistentProfileBrowser(options: {
   } catch (cause) {
     throw new ExternalBrowserError(
       'EXTERNAL_BROWSER_UNREACHABLE',
-      `无法启动 ${candidate.displayName}：${cause instanceof Error ? cause.message : String(cause)}`,
+      tMain('extChrome.launchFailed', { name: candidate.displayName, error: cause instanceof Error ? cause.message : String(cause) }),
       { cause }
     )
   }
@@ -312,7 +313,7 @@ export async function launchPersistentProfileBrowser(options: {
 
   throw new ExternalBrowserError(
     'EXTERNAL_BROWSER_UNREACHABLE',
-    `已启动 ${candidate.displayName}，但在等待 DevToolsActivePort 就绪时超时。请确认浏览器窗口已正常打开后点击「测试连接」。`
+    tMain('extChrome.portTimeout', { name: candidate.displayName })
   )
 }
 

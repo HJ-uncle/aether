@@ -16,6 +16,7 @@ import { FileGlyph } from '@renderer/features/explorer/FileGlyph'
 import { MotionPresence, useMotionPresence } from '@renderer/ui/MotionPresence'
 import { OverlayScope, useOverlay } from '@renderer/ui/overlay'
 import { openAppSettings } from '@renderer/features/settings/app-settings-navigation'
+import { useT } from '@renderer/core/i18n'
 import {
   clearSearch,
   closeReplacePreview,
@@ -44,11 +45,15 @@ import {
 
 // 两种搜索宿主都可能将成功计数与后续错误合并。计数不是诊断，不能被当成 HTTP 状态码。
 function ReplaceResult({ message }: { message: string }): JSX.Element {
-  const summary = /^已替换 \d+ 处（\d+ 个文件）(?=；|$)/.exec(message)?.[0]
-  const error = summary ? message.slice(summary.length).replace(/^；/, '') : message
+  const t = useT()
+  const esc = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const body = esc(t('search.replace.summary', { count: '__N__', files: '__N__' })).replace(/__N__/g, '\\d+')
+  const sep = t('search.replace.summarySeparator')
+  const summary = new RegExp(`^${body}(?=${esc(sep)}|$)`).exec(message)?.[0]
+  const error = summary ? message.slice(summary.length).replace(new RegExp(`^${esc(sep)}`), '') : message
   return <>
     {summary && <span className="search-view__replace-note">{summary}</span>}
-    {error && <div className="search-view__error"><ErrorText message={error} fallback="替换未完成，请核对文件内容。" /></div>}
+    {error && <div className="search-view__error"><ErrorText message={error} fallback={t('search.replace.incompleteFallback')} /></div>}
   </>
 }
 
@@ -87,6 +92,7 @@ export interface SearchPanelProps {
 }
 
 export function SearchPanel({ root, search, actions, active = true, embedded = false }: SearchPanelProps): JSX.Element {
+  const t = useT()
   const {
     clearSearch, closeReplacePreview, confirmReplacePreview, moveSelection, navigateHistory,
     openReplacePreview, patchSearch, runSearch, scheduleSearch, selectHit, setAllCollapsed, toggleCollapse
@@ -254,15 +260,16 @@ export function SearchPanel({ root, search, actions, active = true, embedded = f
   }
 
   return (
-    <div className={`search-view${embedded ? ' search-view--embedded' : ''}`} aria-label="搜索">
+    <div className={`search-view${embedded ? ' search-view--embedded' : ''}`} aria-label={t('search.view.ariaLabel')}>
       <div className="search-view__widget">
         {/* ── 搜索行 ── */}
         <div className="search-view__row">
           <button
             type="button"
             className={`search-view__reveal${search.replaceVisible ? ' is-open' : ''}`}
-            aria-label={search.replaceVisible ? '隐藏替换' : '显示替换'}
-            title={search.replaceVisible ? '隐藏替换' : '显示替换'}
+            data-search-toggle-replace=""
+            aria-label={search.replaceVisible ? t('search.view.hideReplace') : t('search.view.showReplace')}
+            title={search.replaceVisible ? t('search.view.hideReplace') : t('search.view.showReplace')}
             onClick={() => patchSearch({ replaceVisible: !search.replaceVisible })}
           >
             <Icon name="chevron-right" size={16} />
@@ -272,8 +279,9 @@ export function SearchPanel({ root, search, actions, active = true, embedded = f
               ref={inputRef}
               className="search-view__input ui-input-field"
               type="text"
-              placeholder="搜索"
-              aria-label="搜索内容"
+              placeholder={t('search.view.placeholder')}
+              aria-label={t('search.view.queryAriaLabel')}
+              data-search-input=""
               spellCheck={false}
               value={search.query}
               onChange={(event) => patchSearch({ query: event.target.value })}
@@ -293,8 +301,8 @@ export function SearchPanel({ root, search, actions, active = true, embedded = f
               <button
                 type="button"
                 className="search-view__btn"
-                aria-label="清空搜索"
-                title="清空"
+                aria-label={t('search.view.clearSearchAriaLabel')}
+                title={t('search.view.clearTitle')}
                 onClick={() => clearSearch()}
               >
                 <Icon name="close" size={16} />
@@ -303,9 +311,9 @@ export function SearchPanel({ root, search, actions, active = true, embedded = f
             <button
               type="button"
               className={`search-view__toggle${search.caseSensitive ? ' is-on' : ''}`}
-              aria-label="区分大小写"
+              aria-label={t('search.view.caseSensitive')}
               aria-pressed={search.caseSensitive}
-              title="区分大小写"
+              title={t('search.view.caseSensitive')}
               onClick={() => patchSearch({ caseSensitive: !search.caseSensitive })}
             >
               Aa
@@ -313,9 +321,9 @@ export function SearchPanel({ root, search, actions, active = true, embedded = f
             <button
               type="button"
               className={`search-view__toggle${search.wholeWord ? ' is-on' : ''}`}
-              aria-label="全字匹配"
+              aria-label={t('search.view.wholeWord')}
               aria-pressed={search.wholeWord}
-              title="全字匹配"
+              title={t('search.view.wholeWord')}
               onClick={() => patchSearch({ wholeWord: !search.wholeWord })}
             >
               ab
@@ -323,9 +331,9 @@ export function SearchPanel({ root, search, actions, active = true, embedded = f
             <button
               type="button"
               className={`search-view__toggle${search.useRegex ? ' is-on' : ''}`}
-              aria-label="使用正则表达式"
+              aria-label={t('search.view.useRegex')}
               aria-pressed={search.useRegex}
-              title="使用正则表达式"
+              title={t('search.view.useRegex')}
               onClick={() => patchSearch({ useRegex: !search.useRegex })}
             >
               .*
@@ -341,8 +349,8 @@ export function SearchPanel({ root, search, actions, active = true, embedded = f
               <input
                 className="search-view__input ui-input-field"
                 type="text"
-                placeholder="替换为"
-                aria-label="替换为"
+                placeholder={t('search.view.replaceWith')}
+                aria-label={t('search.view.replaceWith')}
                 spellCheck={false}
                 value={search.replaceQuery}
                 onChange={(event) => patchSearch({ replaceQuery: event.target.value })}
@@ -350,12 +358,12 @@ export function SearchPanel({ root, search, actions, active = true, embedded = f
               <button
                 type="button"
                 className="search-view__btn search-view__replace-all"
-                aria-label="全部替换"
-                title="全部替换（先预览确认）"
+                aria-label={t('search.view.replaceAll')}
+                title={t('search.view.replaceAllTitle')}
                 disabled={search.replaceBusy || !root || !search.query.trim()}
                 onClick={() => root && void openReplacePreview(root)}
               >
-                全部替换
+                {t('search.view.replaceAll')}
               </button>
             </div>
           </div>
@@ -366,26 +374,26 @@ export function SearchPanel({ root, search, actions, active = true, embedded = f
           <button
             type="button"
             className={`search-view__btn${search.filtersVisible ? ' is-on' : ''}`}
-            aria-label="切换文件过滤"
-            title="包含与排除文件"
+            aria-label={t('search.view.toggleFiltersAriaLabel')}
+            title={t('search.view.toggleFiltersTitle')}
             onClick={() => patchSearch({ filtersVisible: !search.filtersVisible })}
           >
             ⋯
           </button>
-          <label className="search-view__check" title="取消后忽略设置里的文件排除 / 搜索排除规则">
+          <label className="search-view__check" title={t('search.view.useExcludeSettingsTitle')}>
             <input
               type="checkbox"
               checked={search.useExcludeSettings}
               onChange={(event) => patchSearch({ useExcludeSettings: event.target.checked })}
             />
-            使用排除设置
+            {t('search.view.useExcludeSettings')}
           </label>
           <span className="search-view__tools-spacer" />
           <button
             type="button"
             className="search-view__btn"
-            aria-label={search.searching && actions.cancelSearch ? '停止搜索' : '刷新搜索'}
-            title={search.searching && actions.cancelSearch ? '停止搜索' : '刷新'}
+            aria-label={search.searching && actions.cancelSearch ? t('search.view.stopSearch') : t('search.view.refreshSearchAriaLabel')}
+            title={search.searching && actions.cancelSearch ? t('search.view.stopSearch') : t('search.view.refreshTitle')}
             disabled={!root || !search.query.trim()}
             onClick={() => search.searching && actions.cancelSearch ? actions.cancelSearch() : root && void runSearch(root)}
           >
@@ -394,8 +402,8 @@ export function SearchPanel({ root, search, actions, active = true, embedded = f
           <button
             type="button"
             className="search-view__btn"
-            aria-label={allCollapsed ? '全部展开' : '全部折叠'}
-            title={allCollapsed ? '全部展开' : '全部折叠'}
+            aria-label={allCollapsed ? t('search.view.expandAll') : t('search.view.collapseAll')}
+            title={allCollapsed ? t('search.view.expandAll') : t('search.view.collapseAll')}
             disabled={allPaths.length === 0}
             onClick={() => setAllCollapsed(allPaths, !allCollapsed)}
           >
@@ -404,8 +412,8 @@ export function SearchPanel({ root, search, actions, active = true, embedded = f
           <button
             type="button"
             className="search-view__btn"
-            aria-label="清空搜索结果"
-            title="清空"
+            aria-label={t('search.view.clearResultsAriaLabel')}
+            title={t('search.view.clearTitle')}
             disabled={!search.query.trim()}
             onClick={() => clearSearch()}
           >
@@ -417,22 +425,22 @@ export function SearchPanel({ root, search, actions, active = true, embedded = f
         <MotionPresence show={search.filtersVisible}>
           <div className="search-view__filters">
             <label className="search-view__filter">
-              <span>包含</span>
+              <span>{t('search.view.includeLabel')}</span>
               <input
                 className="search-view__filter-input ui-input ui-input--compact"
                 type="text"
-                placeholder={embedded ? '留空搜索整个项目；如 *.ts' : '例如：src, *.ts'}
+                placeholder={embedded ? t('search.view.includePlaceholderEmbedded') : t('search.view.includePlaceholder')}
                 spellCheck={false}
                 value={search.include}
                 onChange={(event) => patchSearch({ include: event.target.value })}
               />
             </label>
             <label className="search-view__filter">
-              <span>排除</span>
+              <span>{t('search.view.excludeLabel')}</span>
               <input
                 className="search-view__filter-input ui-input ui-input--compact"
                 type="text"
-                placeholder="例如：dist, **/*.min.js"
+                placeholder={t('search.view.excludePlaceholder')}
                 spellCheck={false}
                 value={search.exclude}
                 onChange={(event) => patchSearch({ exclude: event.target.value })}
@@ -441,10 +449,10 @@ export function SearchPanel({ root, search, actions, active = true, embedded = f
             <button
               type="button"
               className="search-view__filter-link"
-              title="编辑设置里的搜索排除规则（search.exclude）"
+              title={t('search.view.editExcludeSettingsTitle')}
               onClick={() => openAppSettings('search')}
             >
-              编辑搜索排除设置…
+              {t('search.view.editExcludeSettings')}
             </button>
           </div>
         </MotionPresence>
@@ -452,39 +460,39 @@ export function SearchPanel({ root, search, actions, active = true, embedded = f
 
       {/* ── 结果区 ── */}
       {!root ? (
-        <div className="notice">{embedded ? '工作区尚未就绪，请稍后重试。' : '尚未打开文件夹。'}</div>
+        <div className="notice">{embedded ? t('search.view.workspaceNotReady') : t('search.view.noFolderOpen')}</div>
       ) : !search.query.trim() ? (
-        <div className="search-view__hint">输入关键词，在工作区内搜索文件内容。</div>
+        <div className="search-view__hint">{t('search.view.emptyQueryHint')}</div>
       ) : (
         <div
           className="search-view__results"
           ref={resultsRef}
           tabIndex={0}
-          aria-label="搜索结果"
+          aria-label={t('search.view.resultsAriaLabel')}
           onKeyDown={onResultsKeyDown}
         >
           <div className="search-view__summary" style={{ overflowWrap: 'anywhere' }}>
             {search.errorMessage ? (
               <>
-                {groups.length ? `${groups.length} 个文件 ${search.hits.length} 处命中；` : ''}
+                {groups.length ? t('search.view.summaryPrefixWithError', { files: groups.length, hits: search.hits.length }) : ''}
                 <span className="search-view__error">
-                  <ErrorText message={search.errorMessage} fallback={groups.length ? '搜索结果可能不完整。' : '搜索失败，请重试。'} />
+                  <ErrorText message={search.errorMessage} fallback={groups.length ? t('search.view.resultsIncompleteFallback') : t('search.view.searchFailedFallback')} />
                 </span>
               </>
             ) : search.searching ? (
-              '搜索中…'
+              t('search.view.searching')
             ) : (
               <>
-                {groups.length} 个文件 {search.hits.length} 处命中
-                {!embedded && search.strategy === 'scan' ? '（遍历搜索）' : ''}
-                {search.truncated ? '，结果已达上限' : ''}
+                {t('search.view.summaryCount', { files: groups.length, hits: search.hits.length })}
+                {!embedded && search.strategy === 'scan' ? t('search.view.strategyScan') : ''}
+                {search.truncated ? t('search.view.resultsTruncated') : ''}
               </>
             )}
             {!search.searching && search.replaceMessage ? <ReplaceResult message={search.replaceMessage} /> : null}
           </div>
 
           {!search.searching && !search.errorMessage && groups.length === 0 ? (
-            <div className="search-view__hint">没有匹配的内容。试试其他关键词，或调整包含、排除条件。</div>
+            <div className="search-view__hint">{t('search.view.noResults')}</div>
           ) : null}
 
           <div
@@ -516,7 +524,7 @@ export function SearchPanel({ root, search, actions, active = true, embedded = f
                   key={row.key}
                   type="button"
                   className={`search-view__hit${search.selectedKey === row.hitKey ? ' is-selected' : ''}`}
-                  title={`第 ${row.hit.line} 行`}
+                  title={t('search.view.hitLineTitle', { line: row.hit.line })}
                   onClick={() => root && selectHit(root, row.hit)}
                 >
                   <span className="search-view__hit-line">{row.hit.line}</span>
@@ -539,17 +547,17 @@ export function SearchPanel({ root, search, actions, active = true, embedded = f
             className="replace-preview"
             role="dialog"
             aria-modal="true"
-            aria-label="替换预览"
+            aria-label={t('search.preview.ariaLabel')}
             tabIndex={-1}
           >
             <div className="replace-preview__header">
               <span>
                 {search.previewBusy
-                  ? '正在生成替换预览…'
+                  ? t('search.preview.generating')
                   : search.previewOutcome?.error
-                    ? '替换预览未完成'
-                    : `将替换 ${search.previewOutcome?.total ?? 0} 处（${search.previewOutcome?.files.length ?? 0} 个文件）${
-                        search.previewOutcome?.truncated ? '，预览已截断' : ''
+                    ? t('search.preview.incomplete')
+                    : `${t('search.preview.summary', { count: search.previewOutcome?.total ?? 0, files: search.previewOutcome?.files.length ?? 0 })}${
+                        search.previewOutcome?.truncated ? t('search.preview.truncatedSuffix') : ''
                       }`}
               </span>
               <span className="replace-preview__spacer" />
@@ -562,7 +570,7 @@ export function SearchPanel({ root, search, actions, active = true, embedded = f
                 }
                 onClick={() => root && void confirmReplacePreview(root)}
               >
-                应用替换
+                {t('search.preview.apply')}
               </button>
               <button
                 type="button"
@@ -570,13 +578,13 @@ export function SearchPanel({ root, search, actions, active = true, embedded = f
                 ref={cancelRef}
                 onClick={closeReplacePreview}
               >
-                取消
+                {t('search.preview.cancel')}
               </button>
             </div>
             <div className="replace-preview__body">
               {!search.previewBusy && search.previewOutcome?.error ? (
                 <div className="search-view__error" role="alert" style={{ overflowWrap: 'anywhere' }}>
-                  <ErrorText message={search.previewOutcome.error} fallback="无法生成完整的替换预览。" />
+                  <ErrorText message={search.previewOutcome.error} fallback={t('search.preview.failedFallback')} />
                 </div>
               ) : null}
               {search.previewOutcome?.files.map((file) => (
@@ -594,7 +602,7 @@ export function SearchPanel({ root, search, actions, active = true, embedded = f
               ))}
               {!search.previewBusy && (search.previewOutcome?.files.length ?? 0) === 0 ? (
                 <div className="replace-preview__empty">
-                  没有可替换的内容（结果可能已过期，请刷新搜索）。
+                  {t('search.preview.empty')}
                 </div>
               ) : null}
             </div>

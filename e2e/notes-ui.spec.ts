@@ -28,7 +28,7 @@ test('全局备忘录：调整窗口、持久化、选区润色与追加到草�
     env.AETHER_GLOBAL_DIR = join(profile, 'global')
     app = await electron.launch({ args: [process.env.AETHER_E2E_APP_ENTRY || join(root, 'out/main/index.js'), `--user-data-dir=${profile}`], cwd: root, env })
     const page = await app.firstWindow()
-    await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
+    await expect(page.locator('.status-bar')).toContainText('引擎就绪')
     const input = page.locator('.work-chat__input[contenteditable="true"]')
     const button = (name: string) => page.getByRole('button', { name, exact: true })
     const editor = page.getByLabel('备忘录正文')

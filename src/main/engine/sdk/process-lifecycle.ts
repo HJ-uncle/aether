@@ -1,3 +1,4 @@
+import { tMain } from '../../i18n'
 import { spawn, type ChildProcess } from 'node:child_process'
 
 export type ProcessStopOutcome =
@@ -80,7 +81,7 @@ export class OwnedProcessLedger<T extends OwnedProcessHandle> {
 
   assertNoUnclosed(): void {
     const unclosed = this.unclosed()
-    if (unclosed.length) throw new Error(`旧引擎进程尚未确认关闭，已阻止启动新实例（pid=${unclosed.map((handle) => handle.pid ?? '-').join(',')}）`)
+    if (unclosed.length) throw new Error(tMain('procLife.unclosed', { pids: unclosed.map((handle) => handle.pid ?? '-').join(',') }))
   }
 
   stopAll(): Promise<void> {
@@ -102,7 +103,7 @@ export class OwnedProcessLedger<T extends OwnedProcessHandle> {
       }
       this.pruneClosed()
       if (failures.length === 1) throw failures[0]
-      if (failures.length > 1) throw new AggregateError(failures, '多个 owned 引擎进程未正常关闭')
+      if (failures.length > 1) throw new AggregateError(failures, tMain('procLife.multiFailure'))
     })
     this.tail = task
     return task
@@ -220,15 +221,15 @@ export function observeProcessLifecycle(child: ChildProcess): ProcessLifecycle {
   }
 
   const checked = (receipt: ProcessStopReceipt): ProcessStopReceipt => {
-    if (receipt.outcome === 'spawn-failed') throw new ProcessStopError(`引擎进程创建失败：${receipt.spawnError}`, receipt)
+    if (receipt.outcome === 'spawn-failed') throw new ProcessStopError(tMain('procLife.spawnFailed', { error: receipt.spawnError }), receipt)
     if (receipt.outcome === 'abnormal-exit') {
-      throw new ProcessStopError(`引擎进程异常退出（code=${receipt.exitCode ?? '-'} signal=${receipt.signal ?? '-'}）`, receipt)
+      throw new ProcessStopError(tMain('procLife.abnormalExit', { code: receipt.exitCode ?? '-', signal: receipt.signal ?? '-' }), receipt)
     }
     if (receipt.outcome === 'forced-unverified') {
-      throw new ProcessStopError(`引擎进程被强制终止，清理未验证（code=${receipt.exitCode ?? '-'} signal=${receipt.signal ?? '-'}）`, receipt)
+      throw new ProcessStopError(tMain('procLife.forceKilled', { code: receipt.exitCode ?? '-', signal: receipt.signal ?? '-' }), receipt)
     }
     if (!receipt.exitObserved || !receipt.closeObserved) {
-      throw new ProcessStopError(`未确认引擎进程退出与管道关闭（pid=${receipt.pid ?? '-'}）`, receipt)
+      throw new ProcessStopError(tMain('procLife.unconfirmedExit', { pid: receipt.pid ?? '-' }), receipt)
     }
     return receipt
   }

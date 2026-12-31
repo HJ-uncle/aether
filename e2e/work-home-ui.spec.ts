@@ -348,7 +348,7 @@ async function seed(options: Partial<Pick<SessionState, 'homeDraft' | 'homeWorks
     localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 50 }))
   }, { key: storageKey, tasks: fixtureTasks.slice().reverse(), modelId, workspaceRoot, homeId, options, workspaceHistoryKey, foreignHistoryKey, workspaceHistory, foreignWorkspace })
   await page.reload(); await expect(home()).toBeVisible(); await expect(composer()).toBeVisible()
-  await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
+  await expect(page.locator('.status-bar')).toContainText('引擎就绪')
 }
 async function setWindow(width: number, height = 900): Promise<void> {
   await app!.evaluate(({ BrowserWindow }, size) => { const win = BrowserWindow.getAllWindows()[0]; win.setMinimumSize(520, 600); win.setContentSize(size.width, size.height) }, { width, height })
@@ -440,7 +440,7 @@ test.describe.serial('Work 首页', () => {
     try {
       // Shell loading and engine readiness fail differently; capture a blank renderer promptly.
       await expect(page.locator('.status-bar')).toBeVisible({ timeout: 10_000 })
-      await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+      await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
     } catch (error) {
       const diagnostic = { url: page.url(), errors, startupConsole, failedResources,
         page: await page.evaluate(() => ({ title: document.title, body: document.body?.innerText,
@@ -502,8 +502,8 @@ test.describe.serial('Work 首页', () => {
     await noRunList()
     await expect(sidebarTask(tasks[0].id).getByRole('img', { name: '运行中', exact: true })).toBeVisible()
     await expect(sidebarTask(tasks[1].id).getByRole('img', { name: '待处理', exact: true })).toBeVisible()
-    await expect(page.locator('.work-navigation .work-count')).toHaveText('1')
-    await expect(page.locator('.work-navigation .work-count')).toHaveAttribute('aria-label', '1 个任务等待处理')
+    await expect(page.locator('.work-sidebar__history-toolbar .work-count')).toHaveText('1')
+    await expect(page.locator('.work-sidebar__history-toolbar .work-count')).toHaveAttribute('aria-label', '1 个任务等待处理')
 
     await sidebarTask(tasks[0].id).locator('.work-sidebar__task').click()
     await expectOpened(tasks[0])
@@ -577,7 +577,7 @@ test.describe.serial('Work 首页', () => {
   test('Work 图标：导航语义、跨门户一致性与浅深主题', async ({}, info) => {
     const sidebar = page.getByRole('complementary', { name: '应用导航', exact: true })
     const primaryNavigation = [
-      ['工作台', 'dashboard'], ['项目', 'folder-outline'],
+      ['项目 / 搜索', 'folder-outline'],
     ]
     const moreNavigation = [
       ['Agent', 'account-outline'], ['Skill', 'book-open'], ['MCP', 'plug'],
@@ -596,7 +596,7 @@ test.describe.serial('Work 首页', () => {
     await expect(sidebar.getByRole('button', { name: '新任务', exact: true }).locator('svg[data-icon="plus"]')).toHaveAttribute('width', '16')
     for (const appearance of ['light', 'dark'] as const) {
       await setAppearance(appearance)
-      await expectOutlineIcons(sidebar, 5)
+      await expectOutlineIcons(sidebar, 4)
       await expectOutlineIcons(home(), 6)
       const moreCard = await openSidebarMoreCard(sidebar)
       for (const [label, icon] of moreNavigation) {
@@ -1272,7 +1272,7 @@ test.describe.serial('Work 首页', () => {
   test('自动标题：项目首发被拒不命名，重发接纳后生成失败保留本地标题', async () => {
     const text = '请整理项目交付要求。' + '先梳理客户资料和背景。'.repeat(8)
     await seed({ homeDraft: '首页保留的草稿' }, [], [{ ...tasks[4], workspacePath: otherWorkspace }])
-    await page.locator('.work-sidebar').getByTitle('项目', { exact: true }).click()
+    await page.locator('.work-sidebar').getByTitle('项目 / 搜索', { exact: true }).click()
     await page.locator(`.work-project-nav-item[data-project-path=${JSON.stringify(otherWorkspace)}]`).click({ button: 'right' })
     await page.getByRole('menuitem', { name: '在此项目中新建任务', exact: true }).click()
     await expect(taskHeading().locator('h1')).toHaveText('新任务')
@@ -1399,7 +1399,7 @@ test.describe.serial('Work 首页', () => {
     const genericId = () => page.evaluate(key => localStorage.getItem(key), genericSessionStorageKey)
     await expect.poll(genericId).toMatch(/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i)
     const generic = await genericId()
-    await page.reload(); await expect(home()).toBeVisible(); await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
+    await page.reload(); await expect(home()).toBeVisible(); await expect(page.locator('.status-bar')).toContainText('引擎就绪')
     await expect.poll(genericId).toBe(generic)
     const list = page.getByRole('listbox', { name: '选择引用或工具包' })
     referenceFiles.set(workspaceRoot, ['notes/only-work.txt', 'node_modules/package/must-skip.txt'])

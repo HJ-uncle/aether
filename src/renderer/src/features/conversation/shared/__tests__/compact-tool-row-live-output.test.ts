@@ -52,6 +52,11 @@ describe('CompactToolRow live command output disclosure', () => {
   it('allows expanding a running command even before any liveOutput arrives and shows command context + waiting placeholder', () => {
     const silentRunning: ToolActivity = {
       id: 'cmd-silent',
+      commandJob: {
+        schemaVersion: 1, jobId: 'job', sessionId: 's', ownerSessionId: 's', version: 1, status: 'running',
+        command: 'npm', args: ['test', '--', 'mesh.test.ts'], cwd: 'D:\\dev\\aether', background: false,
+        createdAt: 1, updatedAt: 1, exitCode: null, signal: null, cursor: 0, earliestCursor: 0
+      },
       name: 'execute_cmd',
       args: JSON.stringify({ command: 'npm', args: ['test', '--', 'mesh.test.ts'], cwd: 'D:\\dev\\aether', timeoutMs: 30000, pty: true }),
       state: 'running',
@@ -74,6 +79,15 @@ describe('CompactToolRow live command output disclosure', () => {
     expect(expandedHtml).toContain('PTY')
     expect(expandedHtml).toContain('命令正在运行，暂未收到输出')
 
+    const pending = { ...silentRunning, commandJob: undefined }
+    const queuedHtml = renderToStaticMarkup(createElement(CompactToolRow, { tool: pending }))
+    expect(queuedHtml).toContain('等待启动，同一批命令会按顺序执行')
+    expect(queuedHtml).not.toContain('运行中')
+    expect(queuedHtml).not.toContain('正在运行')
+    expect(expandedHtml).toContain('运行中')
+    expect(expandedHtml).not.toContain('等待启动')
+    expect(renderToStaticMarkup(createElement(CompactToolRow, { tool: runningCommand }))).toContain('运行中')
+
     // Incomplete streaming JSON args must not crash and should fall back to summary
     const partialArgsRunning: ToolActivity = {
       id: 'cmd-partial',
@@ -87,10 +101,10 @@ describe('CompactToolRow live command output disclosure', () => {
     expect(partialHtml).toContain('npm test')
 
     // Waiting and Guardian reviewing states show matching status copy
-    const waitingHtml = renderToStaticMarkup(createElement(CompactToolRow, { tool: { ...silentRunning, state: 'waiting' } }))
+    const waitingHtml = renderToStaticMarkup(createElement(CompactToolRow, { tool: { ...pending, state: 'waiting' } }))
     expect(waitingHtml).toContain('等待确认后开始执行')
     const reviewingHtml = renderToStaticMarkup(createElement(CompactToolRow, {
-      tool: { ...silentRunning, guardianReview: { phase: 'started', startedAt: 1700000000000 } }
+      tool: { ...pending, guardianReview: { phase: 'started', startedAt: 1700000000000 } }
     }))
     expect(reviewingHtml).toContain('Guardian 正在进行安全评估')
   })

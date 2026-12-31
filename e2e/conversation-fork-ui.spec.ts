@@ -56,7 +56,8 @@ function sendSse(response: ServerResponse, runId: string, payloads: ChatSsePaylo
   payloads.forEach((payload, index) => {
     response.write(`id: ${runId}:${index + 1}\ndata: ${JSON.stringify(payload)}\n\n`)
   })
-  response.end('data: [DONE]\n\n')
+  // Keep stream completion separate from the root admission and final frames.
+  setTimeout(() => response.end('data: [DONE]\n\n'), 100)
 }
 
 const server = createServer((request, response) => { void (async () => {
@@ -153,6 +154,7 @@ const server = createServer((request, response) => { void (async () => {
     const forkedAt = Date.now()
     const sourceTitle = typeof input.sourceTitle === 'string' && input.sourceTitle.trim() ? input.sourceTitle.trim() : source.title
     const forkOrigin = {
+      inheritedTurnCount: clonedHistory.filter(row => row.role === 'user').length,
       sourceSessionId,
       sourceTitle,
       sourceTurnId: anchorRow.conversationId ?? null,
@@ -182,6 +184,7 @@ const server = createServer((request, response) => { void (async () => {
         ...(forkOrigin.mappedRunId ? { mappedRunId: forkOrigin.mappedRunId } : {}),
         mappedAssistantMessageId: forkOrigin.mappedAssistantMessageId ?? ''
       },
+      inheritedTurnCount: forkOrigin.inheritedTurnCount,
       copiedMessages: clonedHistory.length,
       copiedRuns: clonedRuns.length,
       compacted: false,
@@ -387,7 +390,7 @@ test.beforeAll(async () => {
     window.show()
     window.focus()
   })
-  await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+  await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
 })
 
 test.afterEach(() => {
@@ -427,6 +430,8 @@ test('forks from an earlier assistant reply without mutating source, and allows 
   const firstReply = conversation().locator('.work-message--assistant').filter({ hasText: 'REPLY_FOR_第一轮问题' })
   await firstReply.hover()
   await firstReply.getByRole('button', { name: '更多回复操作', exact: true }).click()
+  await expect(page.getByRole('menuitem', { name: '回退文件', exact: true })).toBeEnabled()
+  await expect(page.getByRole('menuitem', { name: '删除本轮', exact: true })).toBeEnabled()
   await page.getByRole('menuitem', { name: '分支到新会话', exact: true }).click()
 
   await expect.poll(() => forkCalls.length).toBe(1)
@@ -451,6 +456,30 @@ test('forks from an earlier assistant reply without mutating source, and allows 
   await forkedComposer.press('Enter')
   await expect(conversation()).toContainText('REPLY_FOR_分支后续问题', { timeout: 20_000 })
 
+  const expectFixedDivider = async (): Promise<void> => {
+    await expect(forkDivider).toHaveCount(1)
+    const dividerOwner = conversation().locator('.work-conversation-turn:has(+ .work-fork-divider)')
+    await expect(dividerOwner).toContainText('REPLY_FOR_第一轮问题')
+    await expect(dividerOwner).not.toContainText('REPLY_FOR_分支后续问题')
+    const followup = conversation().locator('.work-conversation-turn').filter({ hasText: 'REPLY_FOR_分支后续问题' })
+    await expect.poll(async () => {
+      const [divider, turn] = await Promise.all([forkDivider.boundingBox(), followup.boundingBox()])
+      return !!divider && !!turn && divider.y + divider.height <= turn.y
+    }).toBe(true)
+  }
+  await expectFixedDivider()
+  const followupReply = conversation().locator('.work-message--assistant').filter({ hasText: 'REPLY_FOR_分支后续问题' })
+  await expect(followupReply.getByRole('button', { name: '更多回复操作', exact: true })).toBeEnabled()
+  await expect(forkedComposer).toHaveText('')
+  await forkedComposer.fill('再次追问')
+  await forkedComposer.press('Enter')
+  await expect(conversation()).toContainText('REPLY_FOR_再次追问', { timeout: 20_000 })
+  await expect(forkedComposer).toHaveText('')
+  await expectFixedDivider()
+  await page.reload()
+  await expect(conversation()).toContainText('REPLY_FOR_再次追问', { timeout: 20_000 })
+  await expectFixedDivider()
+
   // 3. Click header provenance chip to jump back to the source session and highlight Turn 1's reply
   const historyRegion = page.getByRole('region', { name: '会话历史', exact: true })
   await expect(historyRegion.getByRole('button', { name: '第一轮问题 (分支)', exact: true })).toBeVisible()
@@ -474,6 +503,8 @@ test('forks from an earlier assistant reply without mutating source, and allows 
   await expect(conversation()).toContainText('REPLY_FOR_分支后续问题', { timeout: 15_000 })
   await expect(work().locator('.work-task-heading__lineage')).toContainText('来自：第一轮问题')
 
+  await expectFixedDivider()
+
   // Jump back via the in-conversation fork divider button
   await conversation().locator('.work-fork-divider__link').click()
   await expect(conversation()).toContainText('REPLY_FOR_第二轮问题', { timeout: 15_000 })
@@ -487,6 +518,8 @@ test('forks from an earlier assistant reply without mutating source, and allows 
   await archivedSecondReply.hover()
   await expect(archivedSecondReply.getByRole('button', { name: '重新生成', exact: true })).toHaveCount(0)
   await archivedSecondReply.getByRole('button', { name: '更多回复操作', exact: true }).click()
+  await expect(page.getByRole('menuitem', { name: '回退文件', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('menuitem', { name: '删除本轮', exact: true })).toHaveCount(0)
   await page.getByRole('menuitem', { name: '分支到新会话', exact: true }).click()
 
   await expect.poll(() => forkCalls.length).toBe(2)

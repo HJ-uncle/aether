@@ -7,6 +7,7 @@ import { userMessageDraft } from '../../renderer/src/features/conversation/share
 import { assertQueueEnvelope } from '../../shared/next-turn-queue-state'
 import type { NextTurnQueueEnvelope, NextTurnQueueScope } from '../../shared/next-turn-queue'
 import { prepareRemoteChatBody } from '../engine/remote-workspace'
+import { remoteRequestError, remoteWorkspacePathError } from '../engine/protocol'
 import { normalizeFinalResult } from '../../shared/final-result'
 import { formatSubagentCountSummary, sessionSubagentCounts, sessionSubagentGroups, sessionSubagentIcon } from '../../renderer/src/features/collaboration/subagents'
 import type { SubagentRunV1 } from '../../shared/subagent'
@@ -16,6 +17,23 @@ import { normalizeSubagentRun, isSubagentNeedsUser, isSubagentWaitingForRoot, to
 import { sessionTaskTitle } from '../../renderer/src/features/sessions/task-title'
 
 const first = builtinAgentReference('executor', 'instance-one'), second = builtinAgentReference('executor', 'instance-two')
+test('remote immediate follow-up is an exact POST; local attachments never ride this channel', () => {
+  const path = '/sessions/subagent-1_A/steer'
+  const body = { message: '补充', expectedRunId: 'run-1', clientMessageId: 'message-1' }
+  for (const route of [path, `/api/v1${path}`]) {
+    expect(remoteRequestError('remote', 'POST', route, body)).toBeNull()
+    expect(remoteWorkspacePathError('remote', 'POST', route, body)).toBeNull()
+    for (const method of ['GET', 'PUT', 'DELETE', 'PATCH']) expect(remoteRequestError('remote', method, route)).not.toBeNull()
+    const files = { ...body, attachments: [{ name: 'C:/private/file.txt' }] }
+    expect(remoteWorkspacePathError('remote', 'POST', route, files)).not.toBeNull()
+    expect(remoteWorkspacePathError('embedded', 'POST', route, files)).toBeNull()
+  }
+  for (const route of [`${path}/other`, `${path}-extra`, '/sessions//steer', '/sessions/a%2Fb/steer', '/sessions/../steer']) {
+    expect(remoteRequestError('remote', 'POST', route)).not.toBeNull()
+  }
+  expect(remoteRequestError('remote', 'POST', '/collaboration/roots/root-1/messages')).toBeNull()
+})
+
 function draft() {
   const text = `@${first} 制作组件一 @${second} 制作组件二`
   const mentions = [first, second].map(path => ({ source: 'agent' as const, path, displayText: '执行', textOffset: text.indexOf(`@${path}`) }))

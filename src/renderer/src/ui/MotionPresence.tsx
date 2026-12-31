@@ -1,5 +1,5 @@
 import { cloneElement, createContext, isValidElement, useCallback, useContext, useLayoutEffect, useRef, useState, useSyncExternalStore, type HTMLAttributes, type ReactElement, type ReactNode } from 'react'
-import { MOTION_EXIT_MS, MOTION_REDUCED_QUERY, startMotionTransition, type MotionState } from './motion'
+import { MOTION_COLLAPSE_EXIT_MS, MOTION_EXIT_MS, MOTION_REDUCED_QUERY, startMotionTransition, type MotionState } from './motion'
 
 const MotionVisibility = createContext(true)
 /** Exit frames retain their children, but asynchronous readers must stop at
@@ -14,15 +14,24 @@ function subscribeReducedMotion(listener: () => void): () => void {
   return () => media.removeEventListener('change', listener)
 }
 
-export function useMotionPresence(show: boolean, options: { exitMs?: number; onExited?: () => void } = {}) {
+export function useMotionPresence(show: boolean, options: { exitMs?: number; onExited?: () => void; appear?: boolean } = {}) {
   const reduced = useSyncExternalStore(subscribeReducedMotion, reducedMotion, () => true)
+  const skipAppear = useRef(options.appear === false && show)
   const [mounted, setMounted] = useState(show)
-  const [phase, setPhase] = useState<MotionState>(show && !reduced ? 'entering' : 'open')
+  const [phase, setPhase] = useState<MotionState>(show && !reduced && !skipAppear.current ? 'entering' : 'open')
   const exited = useRef(options.onExited)
   useLayoutEffect(() => { exited.current = options.onExited }, [options.onExited])
   useLayoutEffect(() => {
     if (!show && !mounted) return
-    if (show) setMounted(true)
+    if (show) {
+      setMounted(true)
+      if (skipAppear.current) {
+        skipAppear.current = false
+        setPhase('open')
+        return
+      }
+    }
+    skipAppear.current = false
     return startMotionTransition(show, reduced, {
       // Native Window methods cannot be invoked with the scheduler as their receiver.
       frame: callback => window.requestAnimationFrame(callback),
@@ -52,7 +61,8 @@ export function MotionPresence({ show, axis = 'y', asChild = false, children, ex
   exitMs?: number
   onExited?: () => void
 } & HTMLAttributes<HTMLDivElement>) {
-  const presence = useMotionPresence(show, { exitMs, onExited })
+  const effectiveExitMs = exitMs ?? (asChild ? MOTION_EXIT_MS : MOTION_COLLAPSE_EXIT_MS)
+  const presence = useMotionPresence(show, { exitMs: effectiveExitMs, onExited })
   const ancestorVisible = useMotionVisibility()
   const last = useRef(children)
   useLayoutEffect(() => { if (show) last.current = children }, [show, children])

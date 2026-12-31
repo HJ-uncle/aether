@@ -16,6 +16,7 @@ import { getDocumentMetadata, searchChunks } from '../../storage/knowledge/kb-re
 import { getProjectContextBlock } from '../../core/project-context.js'
 import { getSecurityMode, setSecurityMode, clearSecurityMode } from '../../security/policy-engine.js'
 import { skillsRegistry, buildSkillsSystemPrompt } from '../../skills/index.js'
+import { AGENT_MEDIA_TOOL_NAMES } from '../agent-media-permissions.js'
 import { normalizeAllowedTools } from '../tool-profile.js'
 import { REMOVED_TOOL_NAMES } from '../tool-exposure.js'
 import { KNOWLEDGE_READ_TOOLS, MANAGEMENT_TOOL_NAMES } from '../toolkits.js'
@@ -66,6 +67,7 @@ const RESEARCH_TOOLS = new Set([
 const RECURSIVE_TOOLS = new Set(['subagent', 'subagent_start', 'subagent_followup', 'spawn_agent', 'start_agent'])
 const ROOT_ONLY_TOOLS = new Set(['ask_user', 'deliver_files', 'collaborator_dispatch',
   ...MANAGEMENT_TOOL_NAMES,
+  ...AGENT_MEDIA_TOOL_NAMES,
   'agent_list', 'agent_get', 'agent_create', 'agent_do_create',
   'agent_update', 'agent_do_update', 'agent_delete', 'agent_do_delete'])
 const READONLY_CODEGRAPH_ACTIONS = ['status', 'search', 'callers', 'callees', 'impact', 'files'] as const
@@ -531,7 +533,8 @@ export async function executeSubagent(rawArgs: unknown, ctx: AgentContext, optio
           reasoningEffort: resolved.reasoningEffort,
           thinkingConfig: resolved.thinkingConfig,
           responseThinkingField: resolved.responseThinkingField,
-          systemPrompt: [systemPrompt, skillsPrompt, resourcePrompt, projectContext, officePrompt].filter(Boolean).join('\n\n'),
+          systemPrompt: [systemPrompt, skillsPrompt, resourcePrompt, projectContext].filter(Boolean).join('\n\n'),
+          requestContext: officePrompt.trim() || undefined,
         })
         // run accepts one content value. Status, tools and usage travel through the observer, never text parsing.
         for await (const _chunk of strategy.run(snapshot.continuationMode === 'continue' ? null : task, child)) { /* parent prose remains separate from child events */ }

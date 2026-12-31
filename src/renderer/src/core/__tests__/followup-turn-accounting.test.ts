@@ -34,6 +34,23 @@ test('one admission owns human and child deliveries and all distinct assistant f
   ])
 })
 
+test('a split live reply keeps the original duration before token counts arrive', () => {
+  const first = row('before', { role: 'assistant', startedAt: 11, endedAt: 20 })
+  const next = row('after', { role: 'assistant', status: 'streaming', startedAt: 21 })
+  expect(summarizeTurnUsage([row('user'), first, supplement, next], next))
+    .toMatchObject({ startedAt: 11, askedAt: 10, streaming: true, tokens: 0 })
+})
+
+test('a child cannot own later supplements and a repeated turn ID cannot override an explicit owner', () => {
+  const messages = [row('user'), row('second'), { ...handoff, rootFollowup: { ...rootFollowup, rootUserMessageId: 'user' } },
+    row('legacy-child', { childSenderId: 'child' }), supplement, reply]
+  const ids = ['user', 'second', 'handoff', 'legacy-child', 'supplement']
+  const groups = sessionConversationGroups(messages)
+  expect(sessionConversationCatalog(groups).map(entry => entry.userMessageId)).toEqual(ids)
+  expect(groupIntoTurns(messages).map(turn => turn.id)).toEqual(ids)
+  expect(sumUsage(messages)).toMatchObject({ rounds: ids.length, total: 12 })
+})
+
 test('orphan deliveries never disappear or attach by conversation ID alone', () => {
   for (const orphan of [supplement, handoff]) {
     const messages = [row('foreign', { runId: 'another' }), orphan, reply]

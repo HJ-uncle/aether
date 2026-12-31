@@ -15,14 +15,36 @@ function inside(parent, child) {
   const suffix = relative(parent, child)
   if (!suffix || suffix === '..' || suffix.startsWith('..' + sep) || isAbsolute(suffix)) fail('隔离构建目录越界')
 }
+const WINDOWS_CTRL_C_EXIT = 0xC000013A
+export function classifyInterruptedExit(code, signal, requestedSignal = null) {
+  if (signal === 'SIGINT' || signal === 'SIGTERM') return signal
+  if (code === WINDOWS_CTRL_C_EXIT) return 'SIGINT'
+  if (requestedSignal && code !== 0) return requestedSignal
+  return null
+}
 export function runOwned(binary, args, options = {}) {
   return new Promise((accept, reject) => {
     const child = spawn(binary, args, { stdio: 'inherit', windowsHide: true, ...options })
-    const interrupt = () => child.kill('SIGINT'), terminate = () => child.kill('SIGTERM')
+    let requestedSignal = null
+    const interrupt = () => { requestedSignal = 'SIGINT'; child.kill('SIGINT') }
+    const terminate = () => { requestedSignal = 'SIGTERM'; child.kill('SIGTERM') }
     process.once('SIGINT', interrupt); process.once('SIGTERM', terminate)
     const cleanup = () => { process.removeListener('SIGINT', interrupt); process.removeListener('SIGTERM', terminate) }
     child.once('error', error => { cleanup(); reject(error) })
-    child.once('exit', (code, signal) => { cleanup(); code === 0 ? accept() : reject(new Error(`开发进程未完成（${signal ?? code}）`)) })
+    child.once('exit', (code, signal) => {
+      cleanup()
+      if (code === 0) { accept(); return }
+      const interrupted = classifyInterruptedExit(code, signal, requestedSignal)
+      if (interrupted) {
+        const error = new Error(`开发进程已停止（${interrupted}）`)
+        error.code = 'DEV_INTERRUPTED'
+        error.interrupted = true
+        error.exitCode = interrupted === 'SIGTERM' ? 143 : 130
+        reject(error)
+        return
+      }
+      reject(new Error(`开发进程未完成（${signal ?? code}）`))
+    })
   })
 }
 async function manifestReader(engineRoot) {
@@ -69,7 +91,14 @@ export async function prepareDevEngine({ root = appRoot, env = process.env, run 
     const source = join(engineRoot, 'src', name), destination = join(dist, name)
     ordinary(source); mkdirSync(dirname(destination), { recursive: true }); copyFileSync(source, destination)
   }
-  const optionalAssetGroups = [
+  const compiler = join(engineRoot, 'scripts/windows-helpers.cjs')
+  const compileNative = process.platform === 'win32' && existsSync(compiler)
+  if (compileNative) {
+    const { buildTscHelpers } = createRequire(import.meta.url)(compiler)
+    buildTscHelpers(engineRoot, dist, JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version)
+  }
+  // Older external engines may only expose optional prebuilt assets.
+  const optionalAssetGroups = compileNative ? [] : [
     { dir: 'core/command-jobs/assets', pattern: /^(?:command-supervisor|aether-sandbox-runner)\..+$/ },
     { dir: 'core/sandbox/assets', pattern: /^aether-sandbox-runner\..+$/ },
     { dir: 'sandbox/assets', pattern: /^aether-sandbox-runner\..+$/ },
@@ -131,5 +160,14 @@ export async function startDev({ root = appRoot, env = process.env, args = proce
 }
 const invoked = new URL(import.meta.url)
 if (!invoked.search && !invoked.hash && process.argv[1] && resolve(process.argv[1]) === fileURLToPath(invoked)) {
-  startDev().catch(error => { console.error(error instanceof Error ? error.message : String(error)); process.exitCode = 1 })
+  startDev().catch(error => {
+    // Windows Ctrl+C often returns PowerShell's prompt before the child exits;
+    // printing a late error line there corrupts the active PSReadLine prompt.
+    if (error && typeof error === 'object' && error.interrupted) {
+      process.exitCode = typeof error.exitCode === 'number' ? error.exitCode : 130
+      return
+    }
+    console.error(error instanceof Error ? error.message : String(error))
+    process.exitCode = 1
+  })
 }

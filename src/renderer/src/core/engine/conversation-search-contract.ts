@@ -5,6 +5,7 @@
  * 以 JSON 发送；响应为逐帧 SSE，帧类型包括 progress / hit / done / error。
  * 这里只放纯类型与纯函数，便于渲染层与纯函数单测直接复用。
  */
+import { t } from '../i18n'
 
 export const CONVERSATION_SEARCH_DEBOUNCE_MS = 300
 export const CONVERSATION_SEARCH_HIGH_HIT_THRESHOLD = 40
@@ -328,7 +329,7 @@ export function validateConversationSearchQuery(
     return { ok: true }
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error)
-    return { ok: false, message: `正则表达式无效：${detail}` }
+    return { ok: false, message: t('core.search.invalidRegex', { detail }) }
   }
 }
 
@@ -454,7 +455,7 @@ export function findConversationSearchTextMatches(
     regex = new RegExp(trimmed, caseSensitive ? 'gu' : 'giu')
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error)
-    return { ok: false, message: `正则表达式无效：${detail}` }
+    return { ok: false, message: t('core.search.invalidRegex', { detail }) }
   }
 
   const matches: Array<[number, number]> = []

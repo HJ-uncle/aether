@@ -31,6 +31,33 @@ describe('ask_user tool schema and preflight validation', () => {
         ],
       }, ctx)
     ).resolves.toBeUndefined()
+    await expect(
+      askUserTool.preflight?.({
+        blocking: false,
+        question: '输出风格偏好',
+        options: [{ label: '精简摘要' }, { label: '详细说明' }],
+      }, ctx)
+    ).resolves.toBeUndefined()
+
+    const nonBlocking = await askUserTool.execute({
+      blocking: false,
+      question: '输出风格偏好',
+      options: [{ label: '精简摘要' }, { label: '详细说明' }],
+    }, ctx)
+    expect(nonBlocking).toMatchObject({
+      success: true,
+      status: 'succeeded',
+      metadata: { askUserMode: 'non_blocking' },
+    })
+
+    const invalidBlocking = await askUserTool.preflight?.({
+      blocking: 'no',
+      question: '非法类型',
+      options: [{ label: 'A' }, { label: 'B' }],
+    }, ctx)
+    expect(invalidBlocking?.success).toBe(false)
+    expect(invalidBlocking?.error).toBe('ASK_USER_INVALID_ARGUMENTS')
+    expect(invalidBlocking?.metadata?.code).toBe('INVALID_ARGUMENTS')
   })
 
   it('rejects mixing questions[] with top-level single-question fields', async () => {

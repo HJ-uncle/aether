@@ -21,6 +21,7 @@ import type {
 } from '../../shared/session-portability'
 import { engineHost } from './host'
 import { engineTargetError } from './protocol'
+import { tMain } from '../i18n'
 
 const SESSION_ID_RE = /^[a-zA-Z0-9_-]{1,160}$/
 const TX_ID_RE = /^[a-zA-Z0-9_-]{1,160}$/
@@ -58,12 +59,12 @@ function authorizePathForWindow(owner: BrowserWindow, filePath: string): string 
 
 function assertAuthorizedPath(owner: BrowserWindow, filePath: unknown): string {
   if (typeof filePath !== 'string' || !filePath.trim()) {
-    throw new Error('会话包文件路径无效')
+    throw new Error(tMain('sessionBundle.invalidPath'))
   }
   const canonical = path.resolve(filePath)
   const allowed = authorizedImportPaths.get(owner.id)
   if (!allowed?.has(canonical)) {
-    throw new Error('未授权读取该会话包文件，请重新选择或拖入')
+    throw new Error(tMain('sessionBundle.unauthorized'))
   }
   return canonical
 }
@@ -86,19 +87,19 @@ function untilAborted<T>(pending: Promise<T>, signal: AbortSignal): Promise<T> {
 
 function assertValidSessionId(value: unknown): string {
   if (typeof value !== 'string' || !SESSION_ID_RE.test(value)) {
-    throw new Error('会话 ID 无效')
+    throw new Error(tMain('sessionBundle.invalidSessionId'))
   }
   return value
 }
 
 function assertEngineReady(expectedEngine: ExpectedEngineTarget | undefined, owner?: BrowserWindow) {
   if (owner && (owner.isDestroyed() || owner.webContents.isDestroyed())) {
-    throw new Error('发起操作的窗口已关闭')
+    throw new Error(tMain('sessionBundle.windowClosed'))
   }
   const snapshot = engineHost.getSnapshot()
   const changed = expectedEngine ? engineTargetError(snapshot, expectedEngine) : null
   if (changed || snapshot.phase !== 'ready' || engineHost.requestSignal.aborted) {
-    throw new Error(changed || '引擎未就绪或连接已变化，请重试')
+    throw new Error(changed || tMain('engine.notReadyRetry'))
   }
   return snapshot
 }
@@ -134,18 +135,18 @@ async function parseEngineJson<T>(response: Response, fallbackMessage: string): 
 function wrapTransferError(error: unknown, signal: AbortSignal, controller?: AbortController): Error {
   if (signal.aborted) {
     if ((signal.reason as { name?: string } | undefined)?.name === 'TimeoutError') {
-      return new Error('会话传输超时，请检查工作区大小或网络连接后重试')
+      return new Error(tMain('sessionBundle.timeout'))
     }
     if (controller?.signal.aborted) {
-      return new Error('操作已取消')
+      return new Error(tMain('sessionBundle.cancelled'))
     }
-    return new Error('引擎连接已变化，请重试')
+    return new Error(tMain('sessionBundle.engineChanged'))
   }
   return error instanceof Error ? error : new Error(String(error))
 }
 
 export async function estimateSessionExport(input: SessionExportEstimateInput): Promise<SessionExportEstimate> {
-  if (!input || typeof input !== 'object') throw new Error('预估参数无效')
+  if (!input || typeof input !== 'object') throw new Error(tMain('sessionBundle.invalidEstimateParams'))
   const sessionId = assertValidSessionId(input.sessionId)
   const snapshot = assertEngineReady(input.expectedEngine)
   const signal = AbortSignal.any([engineHost.requestSignal, AbortSignal.timeout(ESTIMATE_TIMEOUT_MS)])
@@ -163,7 +164,7 @@ export async function estimateSessionExport(input: SessionExportEstimateInput): 
     const qs = query.toString()
     const url = `${snapshot.baseUrl}/api/v1/sessions/${encodeURIComponent(sessionId)}/export/estimate${qs ? `?${qs}` : ''}`
     const response = await fetch(url, { method: 'GET', headers, signal, redirect: 'error' })
-    return await parseEngineJson<SessionExportEstimate>(response, '获取导出体积预估失败')
+    return await parseEngineJson<SessionExportEstimate>(response, tMain('sessionBundle.estimateFailed'))
   } catch (error) {
     throw wrapTransferError(error, signal)
   }
@@ -173,27 +174,27 @@ export async function exportSessionBundle(
   input: SessionExportBundleInput,
   owner: BrowserWindow
 ): Promise<SessionExportBundleResult> {
-  if (!input || typeof input !== 'object') throw new Error('导出参数无效')
+  if (!input || typeof input !== 'object') throw new Error(tMain('sessionBundle.invalidExportParams'))
   const sessionId = assertValidSessionId(input.sessionId)
   const snapshot = assertEngineReady(input.expectedEngine, owner)
 
   if (activeExports.has(owner.id)) {
-    throw new Error('当前窗口已有会话正在导出，请稍候')
+    throw new Error(tMain('sessionBundle.exportBusy'))
   }
   activeExports.add(owner.id)
   const controller = new AbortController()
   let transferSignal: AbortSignal = controller.signal
-  const onClosed = (): void => controller.abort(new Error('导出窗口已关闭'))
+  const onClosed = (): void => controller.abort(new Error(tMain('sessionBundle.exportWindowClosed')))
   owner.once('closed', onClosed)
 
   try {
     const saveResult = await dialog.showSaveDialog(owner, {
-      title: '导出会话包',
+      title: tMain('dialog.session.exportTitle'),
       defaultPath: sanitizeBundleFileName(input.suggestedTitle, sessionId),
-      buttonLabel: '导出',
+      buttonLabel: tMain('dialog.session.exportButton'),
       filters: [
-        { name: 'Aether 会话包', extensions: ['aether-session'] },
-        { name: '所有文件', extensions: ['*'] }
+        { name: tMain('dialog.session.bundleFilter'), extensions: ['aether-session'] },
+        { name: tMain('dialog.common.allFiles'), extensions: ['*'] }
       ],
       properties: ['showOverwriteConfirmation', 'createDirectory']
     })
@@ -240,7 +241,7 @@ export async function exportSessionBundle(
         sizeBytes: number
         sha256: string
         warnings?: string[]
-      }>(response, '导出会话失败')
+      }>(response, tMain('sessionBundle.exportFailed'))
       return {
         exported: true,
         filePath: data.filePath || destination,
@@ -259,7 +260,7 @@ export async function exportSessionBundle(
       redirect: 'error'
     })
     if (!response.ok || !response.body) {
-      let message = `导出会话失败（HTTP ${response.status}）`
+      let message = tMain('sessionBundle.exportHttpFailed', { status: response.status })
       try {
         const err = await response.json() as { message?: string }
         if (err?.message) message = err.message
@@ -298,11 +299,11 @@ export async function pickSessionImportBundle(owner: BrowserWindow): Promise<Ses
     return { canceled: true }
   }
   const result = await dialog.showOpenDialog(owner, {
-    title: '选择要导入的会话包',
-    buttonLabel: '选择',
+    title: tMain('dialog.session.importTitle'),
+    buttonLabel: tMain('dialog.session.importButton'),
     filters: [
-      { name: 'Aether 会话包', extensions: ['aether-session'] },
-      { name: '所有文件', extensions: ['*'] }
+      { name: tMain('dialog.session.bundleFilter'), extensions: ['aether-session'] },
+      { name: tMain('dialog.common.allFiles'), extensions: ['*'] }
     ],
     properties: ['openFile']
   })
@@ -312,10 +313,10 @@ export async function pickSessionImportBundle(owner: BrowserWindow): Promise<Ses
   const selected = result.filePaths[0]
   const stat = await fsp.stat(selected)
   if (!stat.isFile()) {
-    throw new Error('所选路径不是有效的文件')
+    throw new Error(tMain('sessionBundle.invalidFile'))
   }
   if (stat.size > MAX_BUNDLE_SIZE_BYTES) {
-    throw new Error('会话包体积超过 2 GiB 安全上限')
+    throw new Error(tMain('sessionBundle.tooLarge'))
   }
   const canonical = authorizePathForWindow(owner, selected)
   return {
@@ -335,14 +336,14 @@ export async function authorizeDroppedSessionBundle(
   }
   const canonical = path.resolve(filePath)
   if (!canonical.toLowerCase().endsWith(BUNDLE_EXTENSION)) {
-    throw new Error(`仅支持导入 ${BUNDLE_EXTENSION} 会话包文件`)
+    throw new Error(tMain('sessionBundle.badExtension', { ext: BUNDLE_EXTENSION }))
   }
   const stat = await fsp.stat(canonical)
   if (!stat.isFile()) {
-    throw new Error('拖入的项目不是有效文件')
+    throw new Error(tMain('sessionBundle.droppedInvalid'))
   }
   if (stat.size > MAX_BUNDLE_SIZE_BYTES) {
-    throw new Error('会话包体积超过 2 GiB 安全上限')
+    throw new Error(tMain('sessionBundle.tooLarge'))
   }
   authorizePathForWindow(owner, canonical)
   return {
@@ -375,7 +376,7 @@ export async function inspectSessionBundle(
   input: SessionImportInspectInput,
   owner: BrowserWindow
 ): Promise<SessionBundleInspection> {
-  if (!input || typeof input !== 'object') throw new Error('预检参数无效')
+  if (!input || typeof input !== 'object') throw new Error(tMain('sessionBundle.invalidInspectParams'))
   const filePath = assertAuthorizedPath(owner, input.filePath)
   const snapshot = assertEngineReady(input.expectedEngine, owner)
   const signal = AbortSignal.any([engineHost.requestSignal, AbortSignal.timeout(INSPECT_TIMEOUT_MS)])
@@ -410,7 +411,7 @@ export async function inspectSessionBundle(
         redirect: 'error'
       })
     }
-    return await parseEngineJson<SessionBundleInspection>(response, '预检会话包失败')
+    return await parseEngineJson<SessionBundleInspection>(response, tMain('sessionBundle.inspectFailed'))
   } catch (error) {
     throw wrapTransferError(error, signal)
   }
@@ -420,11 +421,11 @@ export async function importSessionBundle(
   input: SessionImportBundleInput,
   owner: BrowserWindow
 ): Promise<SessionImportResult> {
-  if (!input || typeof input !== 'object') throw new Error('导入参数无效')
+  if (!input || typeof input !== 'object') throw new Error(tMain('sessionBundle.invalidImportParams'))
   const filePath = assertAuthorizedPath(owner, input.filePath)
   const snapshot = assertEngineReady(input.expectedEngine, owner)
   const controller = new AbortController()
-  const onClosed = (): void => controller.abort(new Error('导入窗口已关闭'))
+  const onClosed = (): void => controller.abort(new Error(tMain('sessionBundle.importWindowClosed')))
   owner.once('closed', onClosed)
   const signal = AbortSignal.any([controller.signal, engineHost.requestSignal, AbortSignal.timeout(TRANSFER_TIMEOUT_MS)])
   try {
@@ -460,7 +461,7 @@ export async function importSessionBundle(
         redirect: 'error'
       })
     }
-    return await parseEngineJson<SessionImportResult>(response, '导入会话失败')
+    return await parseEngineJson<SessionImportResult>(response, tMain('sessionBundle.importFailed'))
   } catch (error) {
     throw wrapTransferError(error, signal, controller)
   } finally {
@@ -472,7 +473,7 @@ export async function rollbackSessionImport(
   input: SessionImportRollbackInput
 ): Promise<SessionImportRollbackResult> {
   if (!input || typeof input !== 'object' || typeof input.txId !== 'string' || !TX_ID_RE.test(input.txId)) {
-    throw new Error('回滚事务 ID 无效')
+    throw new Error(tMain('sessionBundle.invalidRollbackId'))
   }
   const snapshot = assertEngineReady(input.expectedEngine)
   const signal = AbortSignal.any([engineHost.requestSignal, AbortSignal.timeout(INSPECT_TIMEOUT_MS)])
@@ -487,7 +488,7 @@ export async function rollbackSessionImport(
       signal,
       redirect: 'error'
     })
-    return await parseEngineJson<SessionImportRollbackResult>(response, '撤回会话导入失败')
+    return await parseEngineJson<SessionImportRollbackResult>(response, tMain('sessionBundle.rollbackFailed'))
   } catch (error) {
     throw wrapTransferError(error, signal)
   }

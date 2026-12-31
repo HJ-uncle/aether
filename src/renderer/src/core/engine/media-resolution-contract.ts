@@ -2,7 +2,7 @@ import { mediaAspectPair, sameMediaRatio, type MediaPair as Pair } from '../../.
 
 export { readMediaResolutionDraft, type MediaResolutionDraft } from '../../../../shared/media-resolution'
 
-export const MEDIA_ASPECT_RATIOS = ['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '21:9', '9:21', '5:4', '4:5', '2:1', '1:2'] as const
+export const MEDIA_ASPECT_RATIOS = ['4:3', '1:1', '16:9', '9:16', '3:4', '3:2', '2:3', '21:9', '9:21', '5:4', '4:5', '2:1', '1:2'] as const
 const TIERS = [1024n, 2048n, 3072n, 4096n]
 
 export interface ResolutionPreset {
@@ -44,7 +44,7 @@ export function mediaPixelPresets(aspectRatio: string): ResolutionPreset[] {
   const ratio = mediaAspectPair(aspectRatio.trim())
   const extra = EXTRA_PIXEL_PRESETS.filter(({ pixels }) => !ratio || sameMediaRatio(pixels, ratio))
     .map(({ pixels, tier }) => pixelPreset(pixels, tier))
-  const ratios: Pair[] = ratio ? [ratio] : [[1n, 1n], [16n, 9n], [9n, 16n]]
+  const ratios: Pair[] = ratio ? [ratio] : [[4n, 3n], [1n, 1n], [16n, 9n], [9n, 16n]]
   const presets = [...ratios.flatMap(tierPresets), ...extra]
   return [...new Map(presets.map(preset => [preset.value, preset])).values()]
 }

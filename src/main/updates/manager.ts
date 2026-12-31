@@ -1,3 +1,4 @@
+import { tMain } from '../i18n'
 import type { UpdatePreferences, UpdateSnapshot, InstallRequest } from '../../shared/updates'
 import type { Release, createProvider } from './provider'
 
@@ -10,7 +11,7 @@ export const defaults: UpdatePreferences = {
   channel: 'stable'
 }
 export function preferences(base: UpdatePreferences, patch: unknown): UpdatePreferences {
-  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error('更新设置无效')
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error(tMain('updMgr.invalidSettings'))
   for (const [key, value] of Object.entries(patch)) {
     if (
       key === 'channel'
@@ -18,7 +19,7 @@ export function preferences(base: UpdatePreferences, patch: unknown): UpdatePref
         : !['autoCheck', 'autoDownload', 'installOnExit'].includes(key) ||
           typeof value !== 'boolean'
     )
-      throw new Error('更新设置无效')
+      throw new Error(tMain('updMgr.invalidSettings'))
   }
   return { ...base, ...patch }
 }
@@ -49,7 +50,7 @@ export class UpdateManager {
   private request?: AbortController
   private releaseGate?: () => void
   private recoveryRevision = 0
-  private recoveryBlock: string | null = '正在核对上次更新。'
+  private recoveryBlock: string | null = tMain('updMgr.checkingPrev')
   private restart = false
   private closing = false
   private authorize?: (clean: boolean) => void
@@ -87,6 +88,7 @@ export class UpdateManager {
     this.release = this.packages = undefined
     return this.update({
       preferences: next,
+      checkedAt: null,
       phase: 'idle',
       targetVersion: null,
       receivedBytes: 0,
@@ -98,7 +100,7 @@ export class UpdateManager {
     const revision = ++this.recoveryRevision
     const reason = await this.deps
       .interrupted()
-      .catch(() => '无法核对上次安装结果，请先修复客户端。')
+      .catch(() => tMain('updMgr.prevInstallUnknown'))
     if (revision !== this.recoveryRevision) return this.recoveryBlock
     const prior = this.recoveryBlock
     this.recoveryBlock = reason
@@ -125,7 +127,7 @@ export class UpdateManager {
     )
       return this.state
     const request = (this.request = new AbortController())
-    this.update({ phase: 'checking', error: null })
+    this.update({ phase: 'checking', error: null, checkedAt: null })
     try {
       if ((await this.reconcile()) || request.signal.aborted) return this.state
       const release = await provider.check(
@@ -138,6 +140,7 @@ export class UpdateManager {
       if (!release)
         return this.update({
           phase: 'idle',
+          checkedAt: Date.now(),
           targetVersion: null,
           receivedBytes: 0,
           totalBytes: null
@@ -149,14 +152,14 @@ export class UpdateManager {
         return this.update({
           phase: 'failed',
           targetVersion: null,
-          error: '版本已隔离或没有与当前版本兼容的回退包。'
+          error: tMain('updMgr.quarantined')
         })
       }
       if (!parseCompatibility(release.compatibility))
         return this.update({
           phase: 'failed',
           targetVersion: null,
-          error: '无法确认数据兼容性或迁移不可逆，已阻止自动更新。'
+          error: tMain('updMgr.dataIncompat')
         })
       this.release = release
       this.update({
@@ -173,7 +176,7 @@ export class UpdateManager {
       if (!request.signal.aborted)
         this.update({
           phase: this.packages ? 'ready' : 'failed',
-          error: '更新检查失败，请稍后重试。'
+          error: tMain('updMgr.checkFailed')
         })
     } finally {
       if (this.request === request) this.request = undefined
@@ -224,7 +227,7 @@ export class UpdateManager {
         this.update(
           request.signal.aborted
             ? { phase: 'available' }
-            : { phase: 'failed', error: '下载或校验失败，请检查网络和磁盘空间后重试。' }
+            : { phase: 'failed', error: tMain('updMgr.downloadFailed') }
         )
     } finally {
       if (this.request === request) this.request = undefined
@@ -245,10 +248,10 @@ export class UpdateManager {
     )
       return this.state
     if (input.mode === 'on-exit') return this.configure({ installOnExit: true })
-    if (input.mode !== 'restart') throw new Error('更新方式无效')
+    if (input.mode !== 'restart') throw new Error(tMain('updMgr.invalidMode'))
     this.restart = true
     this.update({ phase: 'preparing', error: null })
-    const reason = await this.reserve().catch(() => '无法冻结新任务，已推迟更新。')
+    const reason = await this.reserve().catch(() => tMain('updMgr.cannotFreeze'))
     if (this.closing) return this.state
     if (reason) {
       this.restart = false
@@ -259,7 +262,7 @@ export class UpdateManager {
   }
   private async blocker(): Promise<string | null> {
     const contract = this.release?.compatibility
-    return contract ? this.deps.blocked(contract) : '缺少数据兼容性声明。'
+    return contract ? this.deps.blocked(contract) : tMain('updMgr.missingCompat')
   }
   private async reserve(): Promise<string | null> {
     const controller = new AbortController()
@@ -271,7 +274,7 @@ export class UpdateManager {
       const release = await this.deps.acquire(controller.signal)
       if (controller.signal.aborted || this.closing) {
         release()
-        return '更新准备已取消。'
+        return tMain('updMgr.prepCancelled')
       }
       this.releaseGate = release
       return null
@@ -309,7 +312,7 @@ export class UpdateManager {
       const finish = await this.deps.prepare({ ...packages, restart: this.restart })
       if (
         controller.signal.aborted ||
-        (await this.blocker().catch(() => '无法确认任务状态')) ||
+        (await this.blocker().catch(() => tMain('updMgr.cannotConfirmTasks'))) ||
         controller.signal.aborted
       ) {
         finish(false)

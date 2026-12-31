@@ -1,3 +1,4 @@
+import { tMain } from './i18n'
 import { ipcMain, shell } from 'electron'
 import { realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
@@ -12,7 +13,7 @@ const applicationIds = new Set<OpenWithAppId>(OPEN_WITH_APP_IDS)
 
 function assertLocalEngine(): void {
   if (getSettings().engineMode === 'remote' || engineHost.getSnapshot().mode === 'remote') {
-    throw new Error('远程工作区不能使用本机的打开方式')
+    throw new Error(tMain('openWithIpc.remoteDenied'))
   }
 }
 
@@ -33,7 +34,7 @@ async function resolveExistingOrFallbackParent(
     const checkedPath = explorer ? assertLocalExplorerPath(await realpath(candidate)) : candidate
     const info = await stat(checkedPath)
     const targetKind = info.isDirectory() ? 'directory' : info.isFile() ? 'file' : undefined
-    if (!targetKind) throw new Error('文件或工作区目录不存在或已不可访问')
+    if (!targetKind) throw new Error(tMain('openWithIpc.notFound'))
     return { checkedPath, targetKind }
   }
   try {
@@ -41,7 +42,7 @@ async function resolveExistingOrFallbackParent(
     return { path: targetPath, checkedPath: direct.checkedPath, targetKind: direct.targetKind, fellBack: false }
   } catch (error) {
     const code = (error as NodeJS.ErrnoException | null)?.code
-    if (code !== 'ENOENT') throw new Error('文件或工作区目录不存在或已不可访问', { cause: error })
+    if (code !== 'ENOENT') throw new Error(tMain('openWithIpc.notFound'), { cause: error })
     // File was deleted or moved: safely walk up to the nearest existing allowed parent directory.
     let cursor = path.dirname(targetPath)
     for (let depth = 0; depth < 8; depth += 1) {
@@ -62,38 +63,38 @@ async function resolveExistingOrFallbackParent(
       }
       cursor = path.dirname(cursor)
     }
-    throw new Error('文件或工作区目录不存在或已不可访问', { cause: error })
+    throw new Error(tMain('openWithIpc.notFound'), { cause: error })
   }
 }
 
 export function registerOpenWithIpc(): void {
   ipcMain.handle(IPC.invoke.systemGetOpenWithApps, async event => {
-    assertTrustedRenderer(event, '读取打开方式')
+    assertTrustedRenderer(event, tMain('openWithIpc.readOp'))
     return (await detectOpenWithApplications()).map(item => item.app)
   })
   ipcMain.handle(IPC.invoke.systemOpenWith, async (event, target: unknown, application: unknown, rawOptions?: unknown) => {
-    assertTrustedRenderer(event, '在外部应用中打开')
+    assertTrustedRenderer(event, tMain('openWithIpc.openOp'))
     assertLocalEngine()
-    if (typeof application !== 'string' || !applicationIds.has(application as OpenWithAppId)) throw new Error('不支持此打开方式')
-    if (typeof target !== 'string' || !target || target.includes('\0') || !path.isAbsolute(target)) throw new Error('请选择有效的本地文件或工作区目录')
+    if (typeof application !== 'string' || !applicationIds.has(application as OpenWithAppId)) throw new Error(tMain('openWithIpc.unsupportedApp'))
+    if (typeof target !== 'string' || !target || target.includes('\0') || !path.isAbsolute(target)) throw new Error(tMain('openWithIpc.invalidTarget'))
     const options = parseOpenWithOptions(rawOptions)
     const explorer = application === 'file-explorer'
     const targetPath = explorer ? assertLocalExplorerPath(target) : assertAllowed(target)
     const resolved = await resolveExistingOrFallbackParent(targetPath, explorer)
     if (explorer) {
       assertLocalEngine()
-      assertTrustedRenderer(event, '在外部应用中打开')
+      assertTrustedRenderer(event, tMain('openWithIpc.openOp'))
       assertLocalExplorerPath(resolved.checkedPath)
       if (resolved.targetKind === 'file') { shell.showItemInFolder(resolved.path); return }
       const error = await shell.openPath(resolved.checkedPath)
-      if (error) throw new Error(`无法打开项目目录：${error}`)
+      if (error) throw new Error(tMain('openWithIpc.dirOpenFailed', { error }))
       return
     }
     const installation = (await detectOpenWithApplications()).find(item => item.app.id === application)
-    if (!installation?.app.available) throw new Error(installation?.app.unavailableReason ?? '此应用已不可用，请重新打开菜单')
+    if (!installation?.app.available) throw new Error(installation?.app.unavailableReason ?? tMain('openWithIpc.appUnavailable'))
     // Detection may yield to a source switch; recheck before starting any local process.
     assertLocalEngine()
-    assertTrustedRenderer(event, '在外部应用中打开')
+    assertTrustedRenderer(event, tMain('openWithIpc.openOp'))
     assertAllowed(resolved.path)
     await launchOpenWithApplication(installation, resolved.path, resolved.targetKind, resolved.fellBack ? undefined : options)
   })

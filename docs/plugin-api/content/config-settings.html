@@ -45,14 +45,14 @@
     </tr>
     <tr>
       <td class="nowrap"><code>高级</code></td>
-      <td>安全、知识与记忆、扩展服务、运行环境</td>
-      <td>当前会话安全模式与默认折叠的高级安全/网络防护及策略规则、知识库/长期记忆/<a href="ext-tools-cli.html#codegraph">代码索引</a>、外部服务（MCP）与技能管理、<a href="config-engine-ops.html#bundled-toolchains">本机工具链检测及托管 FFmpeg 管理</a></td>
+      <td>安全、知识与记忆体、扩展服务、运行环境</td>
+      <td>当前会话安全模式与默认折叠的高级安全/网络防护及策略规则、知识库/记忆体/<a href="ext-tools-cli.html#codegraph">代码索引</a>、外部服务（MCP）与技能管理、<a href="config-engine-ops.html#bundled-toolchains">本机工具链检测及托管 FFmpeg 管理</a></td>
     </tr>
   </tbody>
 </table>
 
 <h3 id="settings-search-filters">设置检索过滤语法</h3>
-<p>顶部搜索框内置 <strong>46 项</strong>可检索设置（37 项核心设置 + 9 项浏览器设置），搜索栏右侧还提供「仅显示已修改设置」开关（等价于 <code>@modified</code>，仅跟踪部分桌面端本地与浏览器偏好，不含独立保存的更新偏好）。搜索框支持关键词与 5 种前缀组合筛选：</p>
+<p>顶部搜索框内置 <strong>51 项</strong>可检索设置（42 项核心设置 + 9 项浏览器设置），右侧提供「仅显示已修改设置」（等价 <code>@modified</code>）。支持关键词与 5 种前缀组合筛选：</p>
 
 <table>
   <thead>
@@ -94,10 +94,11 @@
 <h2 id="common-settings">外观、对话与应用级设置</h2>
 
 <h3 id="app-updates">应用更新</h3>
-<p>在「设置 → 基础 → 应用更新」查看当前桌面端版本。构建未配置更新源时，在线更新停用，「检查更新」不可用，也不会显示更新偏好。这不代表已安装最新版本。</p>
+<p>在「设置 → 基础 → 应用更新」查看当前桌面端版本。未配置专属自动更新源的公开构建支持检查 GitHub Releases 并点击「前往下载页」手动下载覆盖安装（建议先<a href="index.html#windows-install-signature">核对安装包校验值与来源证明</a>）；完全停用更新时「检查更新」不可用，这不代表已安装最新版本。</p>
 <p>支持在线更新的构建默认使用稳定版通道，开启自动检查、自动下载和退出时自动安装。也可切换到测试版。例如，想自行选择下载时间，可关闭「自动下载更新」，发现新版本后再点「下载更新」。</p>
 <ul>
   <li>本机更新版只提供稳定版。首次使用需安装一次绑定本机更新源的签名版本，之后可原地升级，无需先卸载。请保持「更新通道」为「稳定版」；开启自动检查后，新版本发布或服务重连时会检查更新。若没有收到通知，可在服务启动后点击「检查更新」。普通发行版不会自动连接本机服务。</li>
+  <li>也可以在「帮助 → 关于 Aether」中检查更新。下载时点「查看进度」、更新就绪时点「查看更新」可返回应用更新设置。若当前构建未启用在线更新，可点「查看发布页」手动查阅版本。</li>
   <li>下载期间可查看进度或取消下载。验证通过后可「重启并安装」，重启前请保存工作。若已关闭自动安装，「退出时安装」会重新开启该偏好。若安装暂缓，请根据提示处理后重试。</li>
   <li>自动安装需要与当前版本匹配的回退包和可核实的数据兼容声明。无法确认本地引擎的数据格式、迁移未完成或需要不可逆迁移时，不会自动安装。若上次安装或回滚结果不明，请先核对实际版本及数据，不要反复安装。</li>
   <li>更新失败时查看状态说明，解决问题后重新检查。更新偏好与项目、引擎设置分开保存。</li>
@@ -114,6 +115,12 @@
     </tr>
   </thead>
   <tbody>
+    <tr>
+      <td>界面语言<span class="cell-sub"><code class="code-wrap">aether.language</code></span></td>
+      <td>设置 → 基础 → 外观</td>
+      <td class="nowrap"><code>system</code></td>
+      <td><strong>实时生效</strong>（已加载的代码编辑器菜单语言需重载窗口）；可选 <code>system</code>（跟随系统）、<code>zh-CN</code>、<code>zh-TW</code>、<code>en-US</code>，与 AI 回复语言分开配置</td>
+    </tr>
     <tr>
       <td>主题<span class="cell-sub">搜索名「颜色主题」· <code class="code-wrap">aether.appearance.theme</code></span></td>
       <td>设置 → 基础 → 外观</td>
@@ -142,7 +149,7 @@
       <td>显示会话用量<span class="cell-sub"><code class="code-wrap">aether.conversationUsage</code></span></td>
       <td>设置 → 基础 → 对话与执行</td>
       <td class="nowrap"><code>false</code></td>
-      <td><strong>实时生效</strong>；控制会话顶部和每轮回复的 Token 用量与任务耗时展示。底部省略无数据的字段；弹层可查看输入、缓存与输出用量。关闭后仅保留超过 30 分钟的耗时。详见<a href="workflow.html#turn-output-measurement">「本次问答」用量与耗时</a></td>
+      <td><strong>实时生效</strong>；控制主会话顶部和每轮回复的词元用量与任务耗时展示，也控制<a href="ext-agents-automation.html#subagent-observatory">子代理详情</a>顶部的用量卡片。底部省略无数据的字段；弹层可查看输入、缓存与输出用量。关闭后仅保留超过 30 分钟的耗时。详见<a href="workflow.html#turn-output-measurement">「本次问答」用量与耗时</a></td>
     </tr>
     <tr>
       <td>下一步建议<span class="cell-sub"><code class="code-wrap">aether.nextStepRecommendations</code></span></td>
@@ -226,7 +233,11 @@ aether --aether-instance=review-sandbox</code></pre>
 
 <div class="callout">
   <p class="callout__title">运行边界提示</p>
-  <p>右侧只读代码预览器不会自动启动跨文件 TypeScript 语言服务（LSP），需跳转定义或类型重构请配合外部 IDE。当前版本没有客户端在线自动更新器、界面多语言切换器、独立应用内网络代理界面或遥测开关。</p>
+  <ul>
+    <li><strong>界面语言</strong>：在「设置 → 基础 → 外观」切换，不会改变 AI 的回复语言。已加载的代码编辑器菜单需重载窗口才会切换语言。</li>
+    <li><strong>应用更新</strong>：符合发布条件的 Windows x64 打包版支持在线自动更新。未配置专属更新源的公开构建仍可检查 GitHub Releases，点击「前往下载页」手动下载安装。若已完全停用更新，则无法检查新版本。</li>
+    <li><strong>其他限制</strong>：右侧代码预览器不会自动启动跨文件 TypeScript 语言服务（LSP），需跳转定义或类型重构时请配合外部 IDE。当前版本不提供独立的应用内网络代理设置界面或遥测开关。</li>
+  </ul>
 </div>
 
 <h2 id="instruction-files">分层项目指令文件（AE.md / AGENTS.md）</h2>

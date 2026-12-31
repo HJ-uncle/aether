@@ -1,4 +1,5 @@
 import { useId, type JSX } from 'react'
+import { useT } from '@renderer/core/i18n'
 import { sparklineGeometry } from './monitor-series'
 
 const WIDTH = 200
@@ -17,10 +18,11 @@ export function ResourceSparkline({ label, values, className = '', fixedMax, cur
   fixedMax?: number
   current: string
 }): JSX.Element {
+  const t = useT()
   const gradient = useId()
   const { line, area, from } = sparklineGeometry(values, WIDTH, HEIGHT, fixedMax, SLOTS)
   return <span className={`engine-sparkline ${className}`}>
-    <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} preserveAspectRatio="none" role="img" aria-label={`${label}近 ${values.length} 次采样趋势；当前 ${current}`}>
+    <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} preserveAspectRatio="none" role="img" aria-label={t('monitoring.chart.sparklineAria', { label, count: values.length, current })}>
       <defs><linearGradient id={gradient} x1="0" y1="0" x2="0" y2="1">
         <stop offset="0" stopColor="currentColor" stopOpacity="0.28" />
         <stop offset="1" stopColor="currentColor" stopOpacity="0" />

@@ -13,7 +13,7 @@ flowchart TD
   E --> F[附件自动处理与去重]
   F --> G{主模型支持视觉}
   G -->|是：图片| H[构造 image_url 内容]
-  G -->|否：图片| I[视觉代理或 OCR 读取]
+  G -->|否：图片| I[视觉代理；未配置或失败则报错]
   F -->|其他文件| J[read_file 自动识别]
   H --> K[适配器转换后请求模型]
   I --> K
@@ -24,7 +24,7 @@ flowchart TD
 
 ## 自动处理与工具读取
 
-[attachment-auto-processor.ts](../src/api/http/routes/attachment-auto-processor.ts) 合并附件和工作区引用并去重。主模型支持视觉时将图片作为模型图片内容；否则先尝试已配置视觉代理，再通过 `read_file` 的 OCR 路径读取。其他文件通过统一读文件能力处理。是否已真实视觉内联由处理结果决定，不能仅凭文件扩展名声称“模型已经看过”。
+[attachment-auto-processor.ts](../src/api/http/routes/attachment-auto-processor.ts) 合并附件和工作区引用并去重。主模型支持视觉时将图片作为模型图片内容；否则仅尝试已配置的视觉代理模型（优先界面「轻任务」模型，其次 `VISION_PROXY_MODEL`），未配置或代理失败时直接提示视觉读取不可用，不会自动回退到 OCR。其他文件通过统一读文件能力处理。是否已真实视觉内联由处理结果决定，不能仅凭文件扩展名声称“模型已经看过”。
 
 当前公开工具名是 `read_file`。旧文档要求先调用独立 `read_image` 或 `smart_read` 的说明已不适用。文件工具与办公检查工具负责文本、Office、PDF 和 OCR 等具体解析；支持范围、分页和返回长度以当前工具 schema 为准。
 

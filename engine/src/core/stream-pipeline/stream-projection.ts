@@ -38,6 +38,7 @@ const jsonFrames: Record<string, string> = {
   __capacity_retry__: 'capacityRetry',
   __command_job__: 'commandJob',
   __command_output_delta__: 'commandOutputDelta',
+  __file_batch_progress__: 'fileBatchProgress',
   __mcp_elicitation__: 'mcpElicitation',
   __mcp_event__: 'mcpEvent',
   __guardian_review__: 'guardianReview',
@@ -45,7 +46,7 @@ const jsonFrames: Record<string, string> = {
   __tool_end__: 'toolEnd', __ask_user__: 'ask_user', __tool_call__: 'toolCall',
   __tool_result__: 'toolResult', __permission_request__: 'permissionRequest',
   __message_block__: 'messageBlock', __flow__: 'flow', __todo__: 'todo', __file_change__: 'fileChange',
-  __final_result__: 'finalResult',
+  __final_result__: 'finalResult', __image_partial__: 'imagePartialPreview', __turn_item__: 'turnItem',
 }
 const textFrames: Record<string, string> = {
   __thinking__: 'thinking', __assistant_msg_id__: 'assistantMsgId',
@@ -96,6 +97,7 @@ interface ToolProjection {
   commandJob?: Record<string, unknown>
   liveOutput?: string
   liveOutputMeta?: ToolLiveOutputMeta
+  fileBatchProgress?: { processed: number; total: number }
   browserPreviews?: Record<string, { imageChars: number; model: string }>
 }
 
@@ -313,6 +315,20 @@ export class CurrentTurnProjection {
       this.trimSlots()
       return
     }
+    if (field === 'fileBatchProgress') {
+      // Keep just the newest count beside an existing live call for reconnects.
+      // A dropped/late notification must never create a tool or revive a receipt.
+      const data = record(value)
+      const id = identity(data, 'toolCallId')
+      const slot = id ? this.slots.get(`tool:${id}`) : undefined
+      if (slot?.kind !== 'tool' || slot.result || slot.end || slot.pending) return
+      const { processed, total } = data!
+      if (typeof processed !== 'number' || typeof total !== 'number' || !Number.isSafeInteger(processed)
+        || !Number.isSafeInteger(total) || total < 2 || processed < 0 || processed >= total) return
+      const previous = slot.fileBatchProgress
+      if (!previous || previous.total === total && processed > previous.processed) slot.fileBatchProgress = { processed, total }
+      return
+    }
     if (field === 'commandOutputDelta') {
       const deltaEvent = record(value)
       const toolCallId = identity(deltaEvent, 'toolCallId')
@@ -352,6 +368,7 @@ export class CurrentTurnProjection {
       const key = `tool:${id}`
       let slot = this.slots.get(key) as ToolProjection | undefined
       if (!slot) { slot = { kind: 'tool', id }; this.slots.set(key, slot) }
+      if (field !== 'toolArgs') slot.fileBatchProgress = undefined
       if (field === 'toolStart') {
         slot.start = { ...slot.start, ...this.boundRecord(data) }
         if (data.args !== undefined) slot.args = undefined
@@ -405,6 +422,7 @@ export class CurrentTurnProjection {
         if (terminal) {
           slot.mcpElicitation = undefined
           slot.commandJob = undefined
+          slot.fileBatchProgress = undefined
         }
       }
     }
@@ -672,6 +690,7 @@ export class CurrentTurnProjection {
       if (slot.call) payloads.push({ toolCall: slot.call })
       else if (slot.start) payloads.push({ toolStart: slot.start })
       if (slot.args) payloads.push({ toolArgs: slot.args })
+      if (slot.fileBatchProgress) payloads.push({ fileBatchProgress: { toolCallId: slot.id, ...slot.fileBatchProgress } })
       if (slot.commandJob) payloads.push({ commandJob: slot.commandJob })
       if (slot.liveOutput !== undefined && slot.liveOutput.length > 0) {
         const meta = slot.liveOutputMeta

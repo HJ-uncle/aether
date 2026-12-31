@@ -1,3 +1,4 @@
+import { translateMain as tMain } from '../i18n-catalog'
 import type { StreamEvent } from '../../shared/ipc'
 import { isExplicitRequestRejection } from '../../shared/stream-event'
 import { parseSseBlock } from '../engine/sse'
@@ -406,7 +407,7 @@ export class EngineStreamBridge {
 
       if (!res.ok || !res.body) {
         const safeRequestId = extractSafeRequestId(res.headers)
-        const envelope = (await res.json().catch(() => ({}))) as { code?: number; message?: string }
+        const envelope = (await res.json().catch(() => ({}))) as { code?: number; message?: string; data?: unknown }
         if (res.status === 409 && envelope.code === 40902) {
           diagnostic = makeDiagnostic('snapshot-required-http', {
             status: res.status,
@@ -427,13 +428,18 @@ export class EngineStreamBridge {
           code: envelope.code,
           requestId: safeRequestId
         })
-        const baseMessage = envelope.message || `引擎流式请求失败：HTTP ${res.status}`
+        const baseMessage = envelope.message || tMain('host.streamHttpFailed', { status: res.status })
         const message = safeRequestId
-          ? `${baseMessage}\n引擎响应请求 ID：${safeRequestId}`
+          ? `${baseMessage}${tMain('host.requestIdSuffix', { id: safeRequestId })}`
           : baseMessage
         const requestRejected = isExplicitRequestRejection(res.status, envelope.code)
         if (requestRejected) {
-          rejection = { message, status: res.status, code: envelope.code }
+          rejection = {
+            message,
+            status: res.status,
+            code: envelope.code,
+            ...(envelope.data !== undefined ? { data: envelope.data } : {})
+          }
         }
         this.emitToRenderer(active, {
           streamId: req.streamId,
@@ -441,7 +447,8 @@ export class EngineStreamBridge {
           status: res.status,
           code: envelope.code,
           message,
-          requestRejected
+          requestRejected,
+          ...(envelope.data !== undefined ? { data: envelope.data } : {})
         })
         return
       }
@@ -450,12 +457,14 @@ export class EngineStreamBridge {
       if (!contentType.includes('text/event-stream')) {
         const safeRequestId = extractSafeRequestId(res.headers)
         const text = await res.text()
-        let message = `引擎返回了非流式响应（HTTP ${res.status}）`
+        let message = tMain('host.nonStreamResponse', { status: res.status })
         let code: number | undefined
+        let data: unknown
         try {
-          const parsed = JSON.parse(text) as { code?: number; message?: string }
+          const parsed = JSON.parse(text) as { code?: number; message?: string; data?: unknown }
           if (typeof parsed.message === 'string' && parsed.message) message = parsed.message
           if (typeof parsed.code === 'number') code = parsed.code
+          if (parsed.data !== undefined) data = parsed.data
         } catch {
           // Non-JSON payload keeps default error message.
         }
@@ -466,7 +475,12 @@ export class EngineStreamBridge {
         })
         const requestRejected = isExplicitRequestRejection(res.status, code)
         if (requestRejected) {
-          rejection = { message, status: res.status, code }
+          rejection = {
+            message,
+            status: res.status,
+            code,
+            ...(data !== undefined ? { data } : {})
+          }
         }
         this.emitToRenderer(active, {
           streamId: req.streamId,
@@ -474,7 +488,8 @@ export class EngineStreamBridge {
           status: res.status,
           code,
           message,
-          requestRejected
+          requestRejected,
+          ...(data !== undefined ? { data } : {})
         })
         return
       }
@@ -552,7 +567,7 @@ export class EngineStreamBridge {
       this.emitToRenderer(active, {
         streamId: req.streamId,
         type: 'error',
-        message: '连接在终止帧之前结束，正在恢复会话'
+        message: tMain('host.streamEndedEarly')
       })
     } catch (error) {
       if (active.controller.signal.aborted) {
@@ -564,7 +579,7 @@ export class EngineStreamBridge {
         errorMessage: truncateDiagnosticMessage(raw)
       })
       const message = /terminated/i.test(raw)
-        ? '生成中断：与引擎的连接被意外断开，请点击「继续」恢复'
+        ? tMain('host.streamDropped')
         : raw
       this.emitToRenderer(active, {
         streamId: req.streamId,

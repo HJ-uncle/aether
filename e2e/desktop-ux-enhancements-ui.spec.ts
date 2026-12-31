@@ -290,7 +290,7 @@ test.beforeAll(async () => {
     win.show()
     win.focus()
   })
-  await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+  await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
 
   const tasks = [
     {
@@ -331,7 +331,7 @@ test.beforeAll(async () => {
   }, { key: expectedKey, tasks, activeTaskId: taskId })
 
   await page.reload()
-  await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+  await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
   const taskButton = page.locator(`.work-sidebar__task-row[data-task-id="${taskId}"]`)
   if (await taskButton.count() > 0 && !(await page.locator('.work-message--assistant').count())) {
     await taskButton.first().click()
@@ -500,7 +500,7 @@ test('verifies desktop IPC (#1/#2/#5/#6), table numeric alignment (#7), selectio
   // 7. Send key mode preference switches footer shortcut hint and Enter inserts newline in mod-enter mode (#12)
   await page.evaluate(() => window.aether.settings.update({ sendKeyMode: 'mod-enter' }))
   await page.reload()
-  await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+  await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
   await expect(page.locator('.input-composer__hint, .work-composer-footer, .root-followup-feedback')).toContainText('Ctrl + Enter 发送').catch(async () => {
     await expect(page.getByText('Ctrl + Enter 发送 · Enter 换行')).toBeVisible({ timeout: 10_000 })
   })
@@ -511,7 +511,7 @@ test('verifies desktop IPC (#1/#2/#5/#6), table numeric alignment (#7), selectio
   await expect(staleRow).toHaveCount(1)
   await page.evaluate(() => window.aether.settings.update({ autoArchiveInactiveDays: 30 }))
   await page.reload()
-  await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+  await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
   await expect(staleRow).toHaveCount(0, { timeout: 10_000 })
   await expect(page.locator(`.work-sidebar__task-row[data-task-id="${taskId}"]`).first()).toHaveCount(1)
   const autoUndoBtn = page.getByRole('button', { name: '撤销', exact: true })

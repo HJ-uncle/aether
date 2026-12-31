@@ -1,10 +1,43 @@
-.work-root-followup-receipt {
-  margin-block: 14px;
+.work-message.work-root-followup-receipt {
+  margin-block: 0;
+  max-width: 85%;
+  padding-bottom: 14px;
+}
+.work-message--user:has(+ .work-root-followup-receipt):not(.work-root-followup-receipt) {
+  padding-bottom: 0;
+}
+.work-root-followup-receipt .work-message__user {
+  gap: 0;
+}
+.work-root-followup-receipt .message__bubble-content.is-collapsed {
+  mask-image: none;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.work-root-followup-receipt .message__bubble-content:not(.is-collapsed):has(+ .message__collapse-toggle) {
+  max-height: 160px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.work-root-followup-receipt .work-message__attachments {
+  margin-bottom: 7px;
+}
+.work-root-followup-receipt .work-message__user-controls {
+  min-height: 38px;
+  gap: 12px;
+  flex-wrap: wrap;
 }
 .work-root-followup-receipt__status {
-  margin: 5px 0 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   color: var(--fg-muted);
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.5;
   user-select: none;
 }
+.work-root-followup-receipt[data-delivery-state='added'] .work-root-followup-receipt__status svg { color: var(--ok); }
+.work-root-followup-receipt[data-delivery-state='queued'] .work-root-followup-receipt__status svg,
+.work-root-followup-receipt[data-delivery-state='unconfirmed'] .work-root-followup-receipt__status { color: var(--plan-warn); }
+.work-root-followup-receipt[data-delivery-state='failed'] .work-root-followup-receipt__status { color: var(--danger); }

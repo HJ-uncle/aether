@@ -139,7 +139,7 @@ async function seed(activeTaskId: string | null = null, seededTasks = tasks): Pr
     const state = (await window.aether.storage.loadAll()).entries[key] as SessionState | undefined
     return [state?.tasks.length, state?.activeTaskId]
   }, storageKey)).toEqual([seededTasks.length, activeTaskId])
-  await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
+  await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎就绪')
   await expect(tab('最近')).toHaveAttribute('aria-selected', 'true')
 }
 async function loadNext(expected: number): Promise<void> {
@@ -172,7 +172,7 @@ test.beforeAll(async () => {
   app = await electron.launch({ args: [process.env.AETHER_E2E_APP_ENTRY || join(root, 'out/main/index.js'), `--user-data-dir=${profile}`, '--force-device-scale-factor=1'], cwd: root, env })
   page = await app.firstWindow(); page.on('pageerror', error => errors.push(error.message)); page.on('crash', () => errors.push('Renderer crashed'))
   await app.evaluate(({ BrowserWindow }) => { const win = BrowserWindow.getAllWindows()[0]; win.show(); win.focus() })
-  await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+  await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
 })
 test.beforeEach(async () => { await windowSize(1440); await seed() })
 test.afterEach(async ({}, info) => {
@@ -230,6 +230,40 @@ for (const status of ['running', 'waiting'] as const) test(`后台结束后切�
   }
   await expect(conversation).toContainText(`SIDEBAR_OPENED:${task.id}`)
   await expect(conversation.locator('.work-pending')).toHaveCount(0)
+})
+
+test('项目侧栏：定时检查暂停时，后台完成通知与窗口恢复都无需点开任务', async () => {
+  const [finished, running] = tasks.slice(0, 2).map((task): SessionTask => ({ ...task, status: 'running',
+    activity: { runId: `root-${task.id}`, seq: 1, version: 3, status: 'running', updatedAt: task.updatedAt, pendingPermission: 0, pendingAsk: 0 } }))
+  await seed(tasks[2].id, [finished, running, tasks[2]])
+  await tab('项目').click()
+  const conversation = page.locator('.work-conversation')
+  await expect(conversation).toContainText(`SIDEBAR_OPENED:${tasks[2].id}`)
+  await expect(panel().locator('.work-sidebar__task-row .work-sidebar__running-dots')).toHaveCount(2)
+  // Let the last real timer fire before settling either task; only wakeups can refresh them now.
+  await page.clock.install()
+  await page.clock.pauseAt(new Date(Date.now() + 10000))
+  await page.waitForTimeout(1800)
+  const settle = (task: SessionTask): void => {
+    task.status = 'done'
+    task.activity = { ...task.activity!, version: 4, status: 'succeeded' }
+  }
+  const notify = (task: SessionTask): Promise<void> => app!.evaluate(({ BrowserWindow }, params) => {
+    BrowserWindow.getAllWindows()[0].webContents.send('engine:notification', { method: 'chat.run.settled', params })
+  }, { sessionId: task.id, runId: task.activity!.runId })
+  try {
+    settle(finished)
+    await notify(finished)
+    await expect(row(finished.id).locator('.work-sidebar__completion-dot')).toHaveCount(1, { timeout: 3000 })
+    await expect(row(running.id).locator('.work-sidebar__running-dots')).toHaveCount(1)
+    settle(running)
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await expect(row(running.id).locator('.work-sidebar__completion-dot')).toHaveCount(1, { timeout: 3000 })
+    await expect(conversation).toContainText(`SIDEBAR_OPENED:${tasks[2].id}`)
+  } finally { await page.clock.resume() }
+  await row(finished.id).locator('.work-sidebar__task').click()
+  await expect(conversation).toContainText(`SIDEBAR_OPENED:${finished.id}`)
+  await expect(row(finished.id).locator('.work-sidebar__completion-dot')).toHaveCount(0)
 })
 
 for (const mode of ['立即查看', '预生成', '拒绝预读', '迟到响应'] as const) test('任务刚结束：' + mode + '不读取全量历史且只生成一次建议', async () => {
@@ -408,7 +442,7 @@ test('归档历史在打开与重载后不显示输入，恢复及再次归档�
   await expect.poll(async () => (await storedTask())?.draft).toBe(draft)
 
   await page.reload()
-  await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
+  await expect(page.locator('.status-bar')).toContainText('引擎就绪')
   await expect(tab('归档')).toHaveAttribute('aria-selected', 'true')
   await expectArchivedHistory()
   await expect(row(id)).toHaveAttribute('data-selected', 'true')
@@ -743,7 +777,7 @@ test('项目页和侧栏实时同步置顶、名称、归档与恢复，保留�
     activity: { runId: 'root-work-sidebar-unified-active', seq: 1, version: 2, status: 'running', updatedAt: now, pendingAsk: 0, pendingPermission: 0 } }
   const archived: SessionTask = { ...tasks[1], id: 'work-sidebar-unified-archived', title: '单独归档的会话', workspacePath: alpha, archived: true }
   await seed(null, [active, archived, { ...tasks[2], workspacePath: beta }])
-  await sidebar().getByRole('button', { name: '项目', exact: true }).click()
+  await sidebar().getByRole('button', { name: '项目 / 搜索', exact: true }).click()
   const projects = page.locator('.work-projects')
   const option = (path: string) => projects.locator(`.work-project-nav-item[data-project-path="${path}"]`)
   const sideGroup = () => panel().locator(`.work-sidebar__project-group[data-project-key="${alpha}"]`)
@@ -980,3 +1014,58 @@ test('项目标题汇总分页外状态，收起后持续更新且不自动展�
   await expect(heading).toHaveAttribute('aria-expanded', 'true')
   await expect(row(projectTasks[6].id)).toHaveAttribute('data-selected', 'true')
 })
+
+test('侧栏项目排序支持按名称、运行状态、最近活跃与会话数量，并与项目页实时同步', async () => {
+  const alpha = '/remote/sort-alpha'
+  const beta = '/remote/sort-beta'
+  const gamma = '/remote/sort-gamma'
+  const sortTasks: SessionTask[] = [
+    { ...tasks[0], id: 'work-sidebar-sort-alpha-1', title: 'Alpha 1', workspacePath: alpha, status: 'done', updatedAt: now - 30_000, createdAt: now - 60_000 },
+    { ...tasks[1], id: 'work-sidebar-sort-alpha-2', title: 'Alpha 2', workspacePath: alpha, status: 'done', updatedAt: now - 40_000, createdAt: now - 60_000 },
+    { ...tasks[2], id: 'work-sidebar-sort-alpha-3', title: 'Alpha 3', workspacePath: alpha, status: 'done', updatedAt: now - 50_000, createdAt: now - 60_000 },
+    { ...tasks[3], id: 'work-sidebar-sort-beta-1', title: 'Beta 运行中', workspacePath: beta, status: 'running', updatedAt: now - 20_000, createdAt: now - 60_000,
+      activity: { runId: 'run-work-sidebar-sort-beta-1', seq: 1, version: 2, status: 'running', updatedAt: now - 20_000, pendingAsk: 0, pendingPermission: 0 } },
+    { ...tasks[4], id: 'work-sidebar-sort-gamma-1', title: 'Gamma 最近活跃', workspacePath: gamma, status: 'done', updatedAt: now - 1_000, createdAt: now - 60_000 },
+    { ...tasks[5], id: 'work-sidebar-sort-independent-1', title: '独立会话', workspacePath: null, status: 'running', updatedAt: now, createdAt: now - 60_000 }
+  ]
+  await seed(null, sortTasks)
+  await sidebar().getByRole('button', { name: '项目 / 搜索', exact: true }).click()
+  const projects = page.locator('.work-projects')
+  const projectSortButton = projects.getByRole('button', { name: '项目排序', exact: true })
+  await tab('项目').click()
+  const groupKeys = () => panel().locator('.work-sidebar__project-group').evaluateAll(elements => elements.map(el => el.getAttribute('data-project-key')))
+  const selectSidebarProjectSort = async (label: string): Promise<void> => {
+    await sidebar().getByRole('button', { name: '排序', exact: true }).click()
+    const menu = page.getByRole('menu', { name: '排序' })
+    const item = menu.getByRole('menuitem', { name: /项目排序/ })
+    await expect(item).toBeVisible()
+    await item.hover()
+    await page.getByRole('menuitem', { name: label, exact: true }).click()
+    await expect(menu).toHaveCount(0)
+  }
+
+  // 默认按名称排序，独立会话固定在末尾
+  await expect.poll(groupKeys).toEqual([alpha, beta, gamma, '__independent__'])
+  await expect(projectSortButton).toContainText('按名称')
+
+  // 按运行状态：运行中的 beta 最前，其余按最近活跃
+  await selectSidebarProjectSort('按运行状态')
+  await expect.poll(groupKeys).toEqual([beta, gamma, alpha, '__independent__'])
+  await expect(projectSortButton).toContainText('按运行状态')
+
+  // 按最近活跃：gamma > beta > alpha
+  await selectSidebarProjectSort('按最近活跃')
+  await expect.poll(groupKeys).toEqual([gamma, beta, alpha, '__independent__'])
+  await expect(projectSortButton).toContainText('按最近活跃')
+
+  // 按会话数量：alpha (3) > gamma (1, 较新) > beta (1)
+  await selectSidebarProjectSort('按会话数量')
+  await expect.poll(groupKeys).toEqual([alpha, gamma, beta, '__independent__'])
+  await expect(projectSortButton).toContainText('按会话数量')
+
+  // 从项目页切回按名称，侧栏实时同步
+  await projectSortButton.click()
+  await page.getByRole('menuitem', { name: '按名称', exact: true }).click()
+  await expect.poll(groupKeys).toEqual([alpha, beta, gamma, '__independent__'])
+})
+

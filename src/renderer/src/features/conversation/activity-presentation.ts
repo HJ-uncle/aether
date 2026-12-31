@@ -1,4 +1,5 @@
 import { normalizeRelativeDotSegments } from '@shared/path-safety'
+import { t } from '@renderer/core/i18n'
 
 const readReceiptFields = new Set([
   'path', 'expectedHash', 'encoding', 'lineEnding', 'utf8Bom', 'sha256', 'byteLength', 'trailingLineEnding',
@@ -20,34 +21,34 @@ function record(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null
 }
 
-const READ_FAILURE_MESSAGES: Readonly<Record<string, string>> = {
-  FILE_NOT_FOUND: '文件不存在',
-  ENOENT: '文件不存在',
-  DIRECTORY_NOT_FOUND: '目录不存在',
-  EACCES: '没有访问权限',
-  EPERM: '没有访问权限',
-  PERMISSION_DENIED: '没有访问权限',
-  ACCESS_DENIED: '没有访问权限',
-  INVALID_READ_RANGE: '读取范围参数无效，请检查行号或列偏移',
-  FULL_READ_RANGE_CONFLICT: '读取参数冲突：全文读取不能与行/列范围同时使用',
-  INVALID_IMAGE_DETAIL: '图片精度参数无效',
-  COLUMN_PAGING_UNSUPPORTED: '该文件不支持按列分页读取',
-  FORMAT_READER_REQUIRED: '该文件格式不支持原始文本读取',
-  TEXT_ENCODING_UNSUPPORTED: '文件编码不受支持',
-  FILE_BATCH_REQUIRES_SINGLE_READ: '该类型文件需单独读取',
-  FILE_BATCH_OUTPUT_BUDGET: '批量读取超出输出限制',
-  FILE_BATCH_INVALID_ARGUMENTS: '读取参数无效',
-  FILE_BATCH_POLICY_CHANGED: '访问策略已变更，未能读取'
+const READ_FAILURE_MESSAGE_KEYS: Readonly<Record<string, string>> = {
+  FILE_NOT_FOUND: 'conversation.core.activity.readFailure.fileNotFound',
+  ENOENT: 'conversation.core.activity.readFailure.fileNotFound',
+  DIRECTORY_NOT_FOUND: 'conversation.core.activity.readFailure.directoryNotFound',
+  EACCES: 'conversation.core.activity.readFailure.noPermission',
+  EPERM: 'conversation.core.activity.readFailure.noPermission',
+  PERMISSION_DENIED: 'conversation.core.activity.readFailure.noPermission',
+  ACCESS_DENIED: 'conversation.core.activity.readFailure.noPermission',
+  INVALID_READ_RANGE: 'conversation.core.activity.readFailure.invalidReadRange',
+  FULL_READ_RANGE_CONFLICT: 'conversation.core.activity.readFailure.fullReadRangeConflict',
+  INVALID_IMAGE_DETAIL: 'conversation.core.activity.readFailure.invalidImageDetail',
+  COLUMN_PAGING_UNSUPPORTED: 'conversation.core.activity.readFailure.columnPagingUnsupported',
+  FORMAT_READER_REQUIRED: 'conversation.core.activity.readFailure.formatReaderRequired',
+  TEXT_ENCODING_UNSUPPORTED: 'conversation.core.activity.readFailure.textEncodingUnsupported',
+  FILE_BATCH_REQUIRES_SINGLE_READ: 'conversation.core.activity.readFailure.batchRequiresSingleRead',
+  FILE_BATCH_OUTPUT_BUDGET: 'conversation.core.activity.readFailure.batchOutputBudget',
+  FILE_BATCH_INVALID_ARGUMENTS: 'conversation.core.activity.readFailure.batchInvalidArguments',
+  FILE_BATCH_POLICY_CHANGED: 'conversation.core.activity.readFailure.batchPolicyChanged'
 }
 
 function friendlyReadFailure(error: unknown, output: Record<string, unknown> | null, rawOutput: unknown): string | undefined {
   const code = typeof error === 'string' ? error.trim() : typeof output?.code === 'string' ? output.code.trim() : ''
-  if (code && Object.hasOwn(READ_FAILURE_MESSAGES, code)) return READ_FAILURE_MESSAGES[code]
+  if (code && Object.hasOwn(READ_FAILURE_MESSAGE_KEYS, code)) return t(READ_FAILURE_MESSAGE_KEYS[code])
   const text = typeof output?.message === 'string' ? output.message.trim() : typeof rawOutput === 'string' ? rawOutput.trim() : ''
   if (!text) return undefined
-  if (/^File not found:/i.test(text)) return '文件不存在'
-  if (/^Path is not a regular file:/i.test(text)) return '目标不是普通文件'
-  if (/^File too large\b/i.test(text)) return '文件过大，超出读取限制'
+  if (/^File not found:/i.test(text)) return t('conversation.core.activity.readFailure.fileNotFound')
+  if (/^Path is not a regular file:/i.test(text)) return t('conversation.core.activity.readFailure.notRegularFile')
+  if (/^File too large\b/i.test(text)) return t('conversation.core.activity.readFailure.fileTooLarge')
   return undefined
 }
 
@@ -63,7 +64,7 @@ function batchReadPreview(fields: Record<string, unknown>, name: string, metadat
     const text = typeof file.output === 'string' ? file.output : JSON.stringify(file.output) ?? ''
     const cancelled = file.status === 'cancelled' || typeof file.error === 'string' && /CANCELLED|CANCELED/.test(file.error)
     if (!file.success) {
-      const state = cancelled ? '已取消' : file.executed === false ? '未执行' : '读取失败'
+      const state = cancelled ? t('conversation.core.activity.stateCancelled') : file.executed === false ? t('conversation.core.activity.stateNotExecuted') : t('conversation.core.activity.stateReadFailed')
       const friendly = friendlyReadFailure(file.error, output, file.output)
       if (friendly) return `${file.path} · ${state}\n${friendly}`
       const reason = typeof output?.message === 'string' ? output.message : typeof file.output === 'string' ? file.output : ''
@@ -80,16 +81,28 @@ function batchReadPreview(fields: Record<string, unknown>, name: string, metadat
         && (page.hasMore ? page.nextOffset === Number(offset) + Number(returned) && Number(returned) > 0 && Number(page.nextOffset) < Number(total)
           : page.nextOffset === null && Number(offset) + Number(returned) === total)
       if (valid) {
-        const range = returned ? `预览字符 ${Number(offset) + 1}–${Number(offset) + Number(returned)} / ${total}` : '本页无文字'
+        const range = returned
+          ? t('conversation.core.activity.officePreviewChars', { start: Number(offset) + 1, end: Number(offset) + Number(returned), total: Number(total) })
+          : t('conversation.core.activity.officeNoTextOnPage')
         const warnings = Array.isArray(output.warnings) ? output.warnings.filter((warning): warning is string => typeof warning === 'string') : []
-        return [`${file.path} · 已检查`, `${range} · ${page.hasMore ? '还有更多内容 · ' : ''}${page.sourceTruncated ? '提取范围有限 · ' : ''}非全文或版式验收`,
-          ...warnings.map(warning => `提示：${warning}`), output.content].filter(Boolean).join('\n')
+        const metaParts = [
+          range,
+          ...(page.hasMore ? [t('conversation.core.activity.officeHasMore')] : []),
+          ...(page.sourceTruncated ? [t('conversation.core.activity.officeSourceTruncated')] : []),
+          t('conversation.core.activity.officeNotFullVerification')
+        ]
+        return [
+          t('conversation.core.activity.officeInspectedHeader', { path: file.path as string }),
+          metaParts.join(' · '),
+          ...warnings.map(warning => t('conversation.core.activity.officeWarning', { warning })),
+          output.content
+        ].filter(Boolean).join('\n')
       }
     }
     const preview = name === 'read_file' ? readActivityPreview({ name, state: 'done', result: text,
       metadata: record(file.metadata) ?? record(itemMetadata[index]) ?? undefined }) : null
-    return [`${file.path} · 已读取`, preview?.range?.title,
-      preview ? preview.content || '文件内容为空' : formatActivityValue(text)].filter(value => value !== undefined && value !== '').join('\n')
+    return [t('conversation.core.activity.fileReadHeader', { path: file.path as string }), preview?.range?.title,
+      preview ? preview.content || t('conversation.core.activity.emptyFileContent') : formatActivityValue(text)].filter(value => value !== undefined && value !== '').join('\n')
   })
   // Line ranges belong to their individual files, never to the batch row.
   return { content: sections.join('\n\n') }
@@ -165,7 +178,7 @@ function readFileLabels(files: ReadActivityFileSummary[]): ReadActivityFileSumma
       label = parts[index].slice(-depth).join('/')
       if (peers.every(other => key(parts[other].slice(-depth).join('/')) !== key(label))) break
     }
-    if (peers.some(other => key(parts[other].join('/')) === key(parts[index].join('/')))) label = `${base}（第 ${index + 1} 项）`
+    if (peers.some(other => key(parts[other].join('/')) === key(parts[index].join('/')))) label = t('conversation.core.activity.duplicateFileLabel', { base, index: index + 1 })
     return { ...file, label }
   })
 }
@@ -199,7 +212,7 @@ export function readActivityFiles(tool: ReadActivityFileTool): ReadActivityFileS
     : tool.state === 'cancelled' ? 'cancelled' : tool.metadata?.executed === false ? 'pending'
       : tool.state === 'error' || tool.state === 'interrupted' || tool.error ? 'error' : 'pending'
   const namesOnly = (paths: string[], state = fallbackState): ReadActivityFileSummary[] => readFileLabels(paths.map(path => ({ path, label: '',
-    title: path + (state === 'error' ? '\n读取未完成' : state === 'cancelled' ? '\n读取已取消' : state === 'pending' ? '\n尚未收到读取结果' : ''),
+    title: path + (state === 'error' ? `\n${t('conversation.core.activity.readIncomplete')}` : state === 'cancelled' ? `\n${t('conversation.core.activity.readCancelled')}` : state === 'pending' ? `\n${t('conversation.core.activity.readPendingResult')}` : ''),
     ...(state ? { state } : {}) })))
   if (tool.state === 'running') return requested ? namesOnly(requested) : undefined
 
@@ -218,7 +231,7 @@ export function readActivityFiles(tool: ReadActivityFileTool): ReadActivityFileS
         const state = readItemState(item), failure = parsedReadRecord(item.output)
         const friendly = friendlyReadFailure(item.error, failure, item.output)
         const detail = friendly ?? (typeof failure?.message === 'string' ? failure.message : typeof item.error === 'string' ? item.error : '')
-        return { path, label: '', title: [path, state === 'cancelled' ? '读取已取消' : state === 'pending' ? '尚未读取' : '读取失败', detail].filter(Boolean).join('\n'), state }
+        return { path, label: '', title: [path, state === 'cancelled' ? t('conversation.core.activity.readCancelled') : state === 'pending' ? t('conversation.core.activity.readNotYet') : t('conversation.core.activity.stateReadFailed'), detail].filter(Boolean).join('\n'), state }
       }
       const candidates = [...new Set([record(item.metadata), ...metadataRows, ...(metadataBatch && !outputBatch ? [item] : [])])]
         .filter((value): value is Record<string, unknown> => !!value)
@@ -249,30 +262,38 @@ function completedReadFile(path: string, output: unknown, candidates: Record<str
   const metadata = matching.length === 1 ? matching[0] : undefined
   const actualPath = corresponding && validReadPath(fields?.path) ? fields.path : validReadPath(metadata?.path) ? metadata.path : path
   const text = typeof output === 'string' ? output : output === undefined ? '' : JSON.stringify(output)
-  const preview = name === 'read_file' && corresponding ? readActivityPreview({ name, state: 'done', result: text, metadata }) : null
+  const preview = name === 'read_file' && corresponding ? readActivityPreviewInternal({ name, state: 'done', result: text, metadata }) : null
   const range = preview?.range
-  return { path: actualPath, label: '', title: actualPath + (range ? `\n${range.title}` : name === 'office_inspect' ? '\n文档预览，不提供实读行号' : '\n未提供已确认的行范围'),
-    ...(range ? { range: range.label.slice('引用行数：'.length) } : {}) }
+  return {
+    path: actualPath,
+    label: '',
+    title: actualPath + (range ? `\n${range.title}` : name === 'office_inspect' ? `\n${t('conversation.core.activity.officePreviewNoLineNumbers')}` : `\n${t('conversation.core.activity.noConfirmedLineRange')}`),
+    ...(preview?.rangeText ? { range: preview.rangeText } : {})
+  }
 }
 
-function readLineRange(fields: Record<string, unknown>): ReadActivityLineRange | undefined {
+function readLineRangeParts(fields: Record<string, unknown>): { rangeText: string; range: ReadActivityLineRange } | undefined {
   if (!hasFileVersion(fields) || !positiveInteger(fields.startLine) || !positiveInteger(fields.endLine) || !positiveInteger(fields.totalLines) ||
       fields.startLine > fields.endLine || fields.endLine > fields.totalLines) return undefined
   const hasMore = fields.hasMore ?? false
   if (typeof hasMore !== 'boolean' ||
       (hasMore && (!positiveInteger(fields.nextStartLine) || !positiveInteger(fields.nextStartColumn))) ||
       (!hasMore && (fields.nextStartLine != null || fields.nextStartColumn != null))) return undefined
-  const range = fields.startLine === fields.endLine ? `${fields.startLine}` : `${fields.startLine}–${fields.endLine}`
+  const rangeText = fields.startLine === fields.endLine ? `${fields.startLine}` : `${fields.startLine}–${fields.endLine}`
   return {
-    label: `引用行数：${range}`,
-    title: `本次读取第 ${range} 行${fields.partialLine === true ? '（含不完整行）' : ''} · 文件共 ${fields.totalLines} 行`
+    rangeText,
+    range: {
+      label: t('conversation.core.activity.linesLabel', { range: rangeText }),
+      title: fields.partialLine === true
+        ? t('conversation.core.activity.linesTitlePartial', { range: rangeText, total: fields.totalLines })
+        : t('conversation.core.activity.linesTitle', { range: rangeText, total: fields.totalLines })
+    }
   }
 }
 
-/** Decode only the engine's documented read envelopes; unfamiliar output stays intact. */
-export function readActivityPreview(tool: {
+function readActivityPreviewInternal(tool: {
   name: string; state: string; result: string; error?: string; metadata?: Record<string, unknown>
-}): { content: string; range?: ReadActivityLineRange } | null {
+}): { content: string; range?: ReadActivityLineRange; rangeText?: string } | null {
   if ((tool.name === 'read_file' || tool.name === 'office_inspect')
     && ['done', 'error', 'cancelled', 'interrupted', 'waiting'].includes(tool.state)) {
     const fields = record(parseReadJson(tool.result))
@@ -281,26 +302,35 @@ export function readActivityPreview(tool: {
   if (tool.name !== 'read_file' || tool.state !== 'done' || tool.error) return null
   // Paginated reads also return their actual boundaries as metadata; requested
   // arguments can extend beyond the page and must never be used for this label.
-  const metadataRange = tool.metadata ? readLineRange(tool.metadata) : undefined
+  const metadataRange = tool.metadata ? readLineRangeParts(tool.metadata) : undefined
   const fields = record(parseReadJson(tool.result))
   if (fields) {
-    const range = readLineRange(fields)
-    if (range && Object.keys(fields).every(key => readReceiptFields.has(key))) {
-      if (typeof fields.numberedContent === 'string') return { content: fields.numberedContent, range }
-      if (typeof fields.content === 'string') return { content: fields.content, range }
+    const parts = readLineRangeParts(fields)
+    if (parts && Object.keys(fields).every(key => readReceiptFields.has(key))) {
+      if (typeof fields.numberedContent === 'string') return { content: fields.numberedContent, range: parts.range, rangeText: parts.rangeText }
+      if (typeof fields.content === 'string') return { content: fields.content, range: parts.range, rangeText: parts.rangeText }
     }
   }
   const prefix = /^\[读取监控\] [^\r\n]+\r?\n\[文件版本\] (\{[^\r\n]+\})\r?\n\[精确编辑\] [^\r\n]+\r?\n\r?\n/.exec(tool.result)
-  const fallback = metadataRange ? { content: tool.result, range: metadataRange } : null
+  const fallback = metadataRange ? { content: tool.result, range: metadataRange.range, rangeText: metadataRange.rangeText } : null
   if (!prefix) return fallback
   try {
     const version: unknown = JSON.parse(prefix[1])
     if (!version || typeof version !== 'object' || Array.isArray(version)) return fallback
     const fields = version as Record<string, unknown>
     if (!hasFileVersion(fields)) return fallback
-    const range = readLineRange(fields) ?? metadataRange
-    return { content: tool.result.slice(prefix[0].length), ...(range ? { range } : {}) }
+    const parts = readLineRangeParts(fields) ?? metadataRange
+    return { content: tool.result.slice(prefix[0].length), ...(parts ? { range: parts.range, rangeText: parts.rangeText } : {}) }
   } catch { return fallback }
+}
+
+/** Decode only the engine's documented read envelopes; unfamiliar output stays intact. */
+export function readActivityPreview(tool: {
+  name: string; state: string; result: string; error?: string; metadata?: Record<string, unknown>
+}): { content: string; range?: ReadActivityLineRange } | null {
+  const internal = readActivityPreviewInternal(tool)
+  if (!internal) return null
+  return internal.range ? { content: internal.content, range: internal.range } : { content: internal.content }
 }
 
 /** Pretty printing is display-only; callers always copy the untouched receipt. */

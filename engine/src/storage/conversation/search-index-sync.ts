@@ -1,9 +1,11 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import type { Client } from '@libsql/client'
+import { createHash } from 'node:crypto'
+import type { Client, Transaction } from '@libsql/client'
 import type { ConversationHistory, Message } from '../../core/agent-context/types.js'
 import {
   deleteSessionIndex,
+  deleteWatermark,
   upsertSessionMessages,
   getWatermark,
   upsertWatermark,
@@ -13,7 +15,10 @@ import {
   type SearchIndexBackend,
   type SearchIndexCompleteness,
 } from './search-index-repo.js'
-import { extractMessageText, metadataTurnRun, parseStoredContent } from './search-text.js'
+import { ensureDisplayHistoryRevision } from './sqlite-display-revision.js'
+import { HistoryBlobStore } from './history-blobs.js'
+import { hydrateSearchRow, searchDocument } from './search-document.js'
+import { parseStoredContent } from './search-text.js'
 
 /** Prefix rows that invalidate a byte-offset incremental pass and force a rebuild. */
 const REBUILD_ROW_TYPES = new Set(['update', 'tombstone', 'summary', 'clear'])
@@ -45,375 +50,252 @@ function messageCompleteness(messages: Message[]): SearchIndexCompleteness {
     : 'complete'
 }
 
-function toIndexedMessage(message: Message, fallbackId: string): IndexedMessage | null {
-  if (message.role !== 'user' && message.role !== 'assistant') return null
-  const text = extractMessageText(message.content)
-  if (!text) return null
-  const conversationId = (message as Message & { conversationId?: string }).conversationId
-  const ids = metadataTurnRun(message, typeof conversationId === 'string' ? conversationId : undefined)
-  return {
-    messageId: message.id || fallbackId,
-    role: message.role,
-    content: text,
-    ...(ids.turnId ? { turnId: ids.turnId } : {}),
-    ...(ids.runId ? { runId: ids.runId } : {}),
-    ...(typeof message.createdAt === 'number' && Number.isFinite(message.createdAt) ? { createdAt: message.createdAt } : {}),
-  }
-}
-
-async function loadArchiveMessages(history: ConversationHistory, tenantId: string, sessionId: string): Promise<Message[]> {
-  if (typeof history.getArchive === 'function') {
-    try {
-      const archive = await history.getArchive({ tenantId, sessionId })
-      return archive.messages
-    } catch {
-      // Fall through to the compact projection; completeness still reflects what we read.
-    }
-  }
-  return history.getFullHistory({ tenantId, sessionId })
-}
-
-function readByteRange(file: string, start: number, end: number): Buffer {
-  const length = Math.max(0, end - start)
-  const buffer = Buffer.allocUnsafe(length)
-  const fd = fs.openSync(file, 'r')
-  try {
-    let read = 0
-    while (read < length) {
-      const next = fs.readSync(fd, buffer, read, length - read, start + read)
-      if (!next) break
-      read += next
-    }
-    return read === length ? buffer : buffer.subarray(0, read)
-  } finally {
-    fs.closeSync(fd)
-  }
-}
-
-interface JsonlIndexRow {
-  uuid?: string
-  type?: string
-  tenantId?: string
-  sessionId?: string
-  dbSeq?: number
-  conversationId?: string
-  payload?: Record<string, unknown>
-}
-
-function jsonlRowToIndexed(row: JsonlIndexRow, tenantId: string, sessionId: string, fallbackIndex: number): IndexedMessage | null {
-  if (row.tenantId !== tenantId || row.sessionId !== sessionId) return null
-  const payload = row.payload
-  if (!payload || typeof payload !== 'object') return null
-  const role = (typeof payload.role === 'string' ? payload.role : row.type) as Message['role'] | undefined
-  if (role !== 'user' && role !== 'assistant') return null
-  const content = parseStoredContent(role, payload.content)
-  const text = extractMessageText(content)
-  if (!text) return null
-  const metadata = payload.metadata && typeof payload.metadata === 'object'
-    ? payload.metadata as Record<string, unknown>
-    : undefined
-  const turnId = typeof metadata?.turnId === 'string' && metadata.turnId
-    ? metadata.turnId
-    : typeof payload.conversationId === 'string' && payload.conversationId
-      ? payload.conversationId
-      : typeof row.conversationId === 'string' && row.conversationId
-        ? row.conversationId
-        : undefined
-  const runId = typeof metadata?.rootRunId === 'string' && metadata.rootRunId
-    ? metadata.rootRunId
-    : typeof metadata?.runId === 'string' && metadata.runId
-      ? metadata.runId
-      : undefined
-  const messageId = typeof payload.id === 'string' && payload.id
-    ? payload.id
-    : typeof row.uuid === 'string' && row.uuid
-      ? row.uuid
-      : `row-${fallbackIndex}`
-  return {
-    messageId,
-    role,
-    content: text,
-    ...(turnId ? { turnId } : {}),
-    ...(runId ? { runId } : {}),
-    ...(typeof payload.createdAt === 'number' && Number.isFinite(payload.createdAt) ? { createdAt: payload.createdAt } : {}),
-  }
-}
-
 export interface SyncSessionResult {
   status: 'indexed' | 'rebuilt' | 'skipped' | 'removed'
   indexedMessages: number
   watermark?: ConversationSearchWatermark
 }
 
-async function rebuildJsonlSession(
-  db: Client,
-  history: ConversationHistory,
-  tenantId: string,
-  sessionId: string,
-  stat: fs.Stats,
-): Promise<SyncSessionResult> {
-  const messages = await loadArchiveMessages(history, tenantId, sessionId)
-  const indexed: IndexedMessage[] = []
-  messages.forEach((message, index) => {
-    const item = toIndexedMessage(message, `msg-${index}`)
-    if (item) indexed.push(item)
-  })
-  await deleteSessionIndex(db, tenantId, sessionId)
-  await upsertSessionMessages(db, tenantId, sessionId, indexed)
-  const watermark: ConversationSearchWatermark = {
-    tenantId,
-    sessionId,
-    backend: 'jsonl',
-    fileSize: stat.size,
-    byteOffset: stat.size,
-    mtimeMs: stat.mtimeMs,
-    lastSeq: 0,
-    completeness: messageCompleteness(messages),
-    indexedAt: Date.now(),
-    status: 'ok',
+type Scope = { tenantId: string; sessionId: string }
+type Executor = Pick<Client, 'execute'>
+
+// Legacy 044 databases have no source revision. Readers ignore their markers;
+// only an explicit index writer can upgrade them. Never alter the schema on search.
+async function ensureRevisionColumn(tx: Transaction): Promise<void> {
+  const columns = await tx.execute('PRAGMA table_info(conversation_search_watermark)')
+  if (!columns.rows.some(row => row.name === 'source_revision')) {
+    await tx.execute('ALTER TABLE conversation_search_watermark ADD COLUMN source_revision TEXT')
   }
-  await upsertWatermark(db, watermark)
-  return { status: 'rebuilt', indexedMessages: indexed.length, watermark }
 }
 
-/**
- * Incremental pass reads only bytes appended after the stored offset. Returns
- * null when the appended segment needs a full rebuild (edits/tombstones/etc).
- */
-async function incrementalJsonlSession(
-  db: Client,
-  tenantId: string,
-  sessionId: string,
-  file: string,
-  stat: fs.Stats,
-  watermark: ConversationSearchWatermark,
-): Promise<SyncSessionResult | null> {
-  const chunk = readByteRange(file, watermark.byteOffset, stat.size)
-  if (!chunk.length) return { status: 'skipped', indexedMessages: 0, watermark }
-  let lastNewline = -1
-  for (let index = chunk.length - 1; index >= 0; index--) {
-    if (chunk[index] === 10) { lastNewline = index; break }
-  }
-  // A trailing partial line is left for the next pass; do not advance past it.
-  if (lastNewline < 0) return { status: 'skipped', indexedMessages: 0, watermark }
-  const completeBytes = chunk.subarray(0, lastNewline + 1)
-  const text = completeBytes.toString('utf8')
-  const lines = text.split('\n')
-  const indexed: IndexedMessage[] = []
-  let maxSeq = watermark.lastSeq
-  let ordinal = 0
-  for (const line of lines) {
-    if (!line.trim()) continue
-    let row: JsonlIndexRow
-    try {
-      row = JSON.parse(line) as JsonlIndexRow
-    } catch {
-      return null // corrupt/rewritten segment: rebuild from the archive
-    }
-    if (!row || typeof row !== 'object') continue
-    if (typeof row.dbSeq === 'number' && Number.isFinite(row.dbSeq)) maxSeq = Math.max(maxSeq, row.dbSeq)
-    if (row.tenantId !== tenantId || row.sessionId !== sessionId) { ordinal++; continue }
-    if (row.type && REBUILD_ROW_TYPES.has(row.type)) return null
-    if (row.type === 'usage') { ordinal++; continue }
-    const item = jsonlRowToIndexed(row, tenantId, sessionId, watermark.byteOffset + ordinal)
-    if (item) indexed.push(item)
-    ordinal++
-  }
-  if (indexed.length) await upsertSessionMessages(db, tenantId, sessionId, indexed)
-  const nextWatermark: ConversationSearchWatermark = {
-    ...watermark,
-    backend: 'jsonl',
-    fileSize: stat.size,
-    byteOffset: watermark.byteOffset + completeBytes.length,
-    mtimeMs: stat.mtimeMs,
-    lastSeq: maxSeq,
-    indexedAt: Date.now(),
-    status: 'ok',
-  }
-  await upsertWatermark(db, nextWatermark)
-  return { status: 'indexed', indexedMessages: indexed.length, watermark: nextWatermark }
+function assertUnchanged(ok: boolean): asserts ok {
+  if (!ok) throw new Error('Conversation changed during search index synchronization')
 }
 
-async function syncJsonlSession(
-  db: Client,
-  history: ConversationHistory,
-  tenantId: string,
-  sessionId: string,
-  options: { force?: boolean },
+async function publish(
+  db: Client, scope: Scope, prior: ConversationSearchWatermark | null,
+  watermark: ConversationSearchWatermark | null, documents: IndexedMessage[], replace: boolean,
+  verify: (tx: Transaction) => Promise<void>,
 ): Promise<SyncSessionResult> {
-  const file = jsonlSessionFilePath(tenantId, sessionId)
-  let stat: fs.Stats
+  const { tenantId, sessionId } = scope
+  const tx = await db.transaction('write')
   try {
-    stat = fs.statSync(file)
-  } catch {
-    await deleteSessionIndex(db, tenantId, sessionId)
-    return { status: 'removed', indexedMessages: 0 }
-  }
-  const watermark = options.force ? null : await getWatermark(db, tenantId, sessionId)
-  if (
-    watermark && watermark.backend === 'jsonl' && watermark.status === 'ok'
-    && stat.size === watermark.byteOffset && stat.size === watermark.fileSize
-    && stat.mtimeMs === watermark.mtimeMs
-  ) {
-    return { status: 'skipped', indexedMessages: 0, watermark }
-  }
-  const truncated = Boolean(
-    watermark && watermark.backend === 'jsonl'
-    && (stat.size < watermark.byteOffset || stat.size < watermark.fileSize),
-  )
-  const canIncrement = Boolean(
-    watermark && watermark.backend === 'jsonl' && watermark.status === 'ok' && !truncated
-    && watermark.byteOffset >= 0 && watermark.byteOffset < stat.size,
-  )
-  if (canIncrement && watermark) {
-    const incremental = await incrementalJsonlSession(db, tenantId, sessionId, file, stat, watermark)
-    if (incremental) return incremental
-  }
-  return rebuildJsonlSession(db, history, tenantId, sessionId, stat)
+    await ensureRevisionColumn(tx)
+    // Another writer may have rebuilt the same session while we decoded its history.
+    const current = (await tx.execute({
+      sql: 'SELECT source_revision, indexed_at FROM conversation_search_watermark WHERE tenant_id=? AND session_id=?',
+      args: [tenantId, sessionId],
+    })).rows[0]
+    assertUnchanged((current?.source_revision ?? undefined) === prior?.sourceRevision &&
+      (current ? Number(current.indexed_at) : undefined) === prior?.indexedAt)
+    await verify(tx)
+    if (replace) await deleteSessionIndex(tx, tenantId, sessionId)
+    if (watermark) {
+      await upsertSessionMessages(tx, tenantId, sessionId, documents, replace)
+      await upsertWatermark(tx, watermark)
+    } else await deleteWatermark(tx, tenantId, sessionId)
+    // SQLite holds the source write lock; JSONL can still be edited during insertion.
+    if (watermark?.backend !== 'sqlite') await verify(tx)
+    await tx.commit()
+  } catch (error) {
+    if (!tx.closed) await tx.rollback()
+    throw error
+  } finally { tx.close() }
+  if (!watermark) return { status: 'removed', indexedMessages: 0 }
+  return { status: replace ? 'rebuilt' : 'indexed', indexedMessages: documents.length, watermark }
 }
 
-interface SqliteConversationRow {
-  id?: number | bigint
-  message_id?: string | null
-  role?: string
-  content?: string
-  created_at?: number | null
-  metadata?: string | null
-  conversation_id?: string | null
+async function readArchive(history: ConversationHistory, scope: Scope): Promise<Message[]> {
+  // A failed archive must not publish a compacted fallback as a complete index.
+  if (!history.getArchive) return history.getFullHistory(scope)
+  return (await history.getArchive(scope, {
+    offset: 0, limit: Number.MAX_SAFE_INTEGER, roles: ['user', 'assistant', 'system'], searchTextOnly: true,
+  })).messages
 }
 
-function sqliteRowToIndexed(row: SqliteConversationRow): IndexedMessage | null {
-  const role = row.role
-  if (role !== 'user' && role !== 'assistant') return null
-  const content = parseStoredContent(role, row.content)
-  const text = extractMessageText(content)
-  if (!text) return null
-  let metadata: Record<string, unknown> | undefined
-  if (typeof row.metadata === 'string' && row.metadata) {
-    try { metadata = JSON.parse(row.metadata) as Record<string, unknown> } catch { /* malformed metadata */ }
+function project(messages: Message[]): IndexedMessage[] {
+  const documents: IndexedMessage[] = []
+  for (const [index, message] of messages.entries()) {
+    const doc = searchDocument(message, `row-${index}`)
+    if (doc) documents.push(doc)
   }
-  const turnId = typeof metadata?.turnId === 'string' && metadata.turnId
-    ? metadata.turnId
-    : typeof row.conversation_id === 'string' && row.conversation_id
-      ? row.conversation_id
-      : undefined
-  const runId = typeof metadata?.rootRunId === 'string' && metadata.rootRunId
-    ? metadata.rootRunId
-    : typeof metadata?.runId === 'string' && metadata.runId
-      ? metadata.runId
-      : undefined
-  const id = typeof row.message_id === 'string' && row.message_id ? row.message_id : `sqlite-${String(row.id ?? '')}`
-  return {
-    messageId: id,
-    role,
-    content: text,
-    ...(turnId ? { turnId } : {}),
-    ...(runId ? { runId } : {}),
-    ...(row.created_at != null && Number.isFinite(Number(row.created_at)) ? { createdAt: Number(row.created_at) * 1000 } : {}),
+  return documents
+}
+
+function jsonlIdentity(stat: fs.Stats): string {
+  return `v2:${stat.dev}:${stat.ino}:${stat.birthtimeMs}:`
+}
+
+function jsonlVersion(stat: fs.Stats): string {
+  return `${jsonlIdentity(stat)}${stat.ctimeMs}:${stat.mtimeMs}:${stat.size}:`
+}
+
+export function jsonlIndexMatches(wm: ConversationSearchWatermark, stat: fs.Stats): boolean {
+  return wm.backend === 'jsonl' && wm.status === 'ok' && wm.completeness !== 'partial_read'
+    && wm.byteOffset === wm.fileSize && stat.size === wm.fileSize && stat.mtimeMs === wm.mtimeMs
+    && !!wm.sourceRevision?.startsWith(jsonlVersion(stat))
+}
+
+function statArchive(file: string): fs.Stats | undefined {
+  try { return fs.statSync(file) } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    return undefined
   }
 }
 
-async function maxSqliteSeq(db: Client, tenantId: string, sessionId: string): Promise<number> {
-  const result = await db.execute({
-    sql: 'SELECT COALESCE(MAX(id), 0) AS max_id FROM conversations WHERE tenant_id = ? AND session_id = ?',
-    args: [tenantId, sessionId],
-  })
-  return Number(result.rows[0]?.max_id ?? 0)
-}
-
-async function syncSqliteSession(
-  db: Client,
-  history: ConversationHistory,
-  tenantId: string,
-  sessionId: string,
-  options: { force?: boolean },
-): Promise<SyncSessionResult> {
-  const maxSeq = await maxSqliteSeq(db, tenantId, sessionId)
-  const watermark = options.force ? null : await getWatermark(db, tenantId, sessionId)
-  if (watermark && watermark.backend === 'sqlite' && watermark.status === 'ok' && watermark.lastSeq >= maxSeq) {
-    return { status: 'skipped', indexedMessages: 0, watermark }
-  }
-  if (watermark && watermark.backend === 'sqlite' && watermark.status === 'ok' && watermark.lastSeq < maxSeq) {
-    const result = await db.execute({
-      sql: `SELECT id, message_id, role, content, created_at, metadata, conversation_id
-        FROM conversations WHERE tenant_id = ? AND session_id = ? AND id > ? ORDER BY id`,
-      args: [tenantId, sessionId, watermark.lastSeq],
-    })
-    const indexed: IndexedMessage[] = []
-    for (const row of result.rows) {
-      const item = sqliteRowToIndexed(row as unknown as SqliteConversationRow)
-      if (item) indexed.push(item)
+// A larger file can also be an in-place rewrite. Check the indexed prefix before
+// treating growth as append-only; hash bounded chunks without reparsing old rows.
+async function inspectTranscript(file: string, stat: fs.Stats, prior: ConversationSearchWatermark | null) {
+  const offset = prior?.backend === 'jsonl' && prior.status === 'ok' && prior.completeness !== 'partial_read'
+    && prior.sourceRevision?.startsWith(jsonlIdentity(stat)) && prior.byteOffset === prior.fileSize
+    && prior.byteOffset < stat.size && stat.size - prior.byteOffset <= 4 * 1024 * 1024 ? prior.byteOffset : 0
+  const hash = createHash('sha256')
+  const handle = await fs.promises.open(file, 'r')
+  try {
+    const buffer = Buffer.allocUnsafe(Math.min(512 * 1024, stat.size))
+    let pos = 0, last = 10
+    const readTo = async (end: number) => {
+      while (pos < end) {
+        const { bytesRead } = await handle.read(buffer, 0, Math.min(end - pos, buffer.length), pos)
+        assertUnchanged(bytesRead > 0)
+        hash.update(buffer.subarray(0, bytesRead))
+        pos += bytesRead
+        last = buffer[bytesRead - 1]
+      }
     }
-    await upsertSessionMessages(db, tenantId, sessionId, indexed)
-    const nextWatermark: ConversationSearchWatermark = {
-      ...watermark,
-      backend: 'sqlite',
-      lastSeq: maxSeq,
-      indexedAt: Date.now(),
-      status: 'ok',
-    }
-    await upsertWatermark(db, nextWatermark)
-    return { status: 'indexed', indexedMessages: indexed.length, watermark: nextWatermark }
-  }
-  const messages = await loadArchiveMessages(history, tenantId, sessionId)
-  const indexed: IndexedMessage[] = []
-  messages.forEach((message, index) => {
-    const item = toIndexedMessage(message, `msg-${index}`)
-    if (item) indexed.push(item)
-  })
-  await deleteSessionIndex(db, tenantId, sessionId)
-  await upsertSessionMessages(db, tenantId, sessionId, indexed)
-  const fullWatermark: ConversationSearchWatermark = {
-    tenantId,
-    sessionId,
-    backend: 'sqlite',
-    fileSize: 0,
-    byteOffset: 0,
-    mtimeMs: 0,
-    lastSeq: maxSeq,
-    completeness: messageCompleteness(messages),
-    indexedAt: Date.now(),
-    status: 'ok',
-  }
-  await upsertWatermark(db, fullWatermark)
-  return { status: 'rebuilt', indexedMessages: indexed.length, watermark: fullWatermark }
+    await readTo(offset)
+    let tail: string | undefined
+    if (offset && last === 10 && prior?.sourceRevision?.endsWith(':' + hash.copy().digest('hex'))) {
+      const bytes = Buffer.allocUnsafe(stat.size - offset)
+      const result = await handle.read(bytes, 0, bytes.length, offset)
+      assertUnchanged(result.bytesRead === bytes.length)
+      hash.update(bytes)
+      last = bytes[bytes.length - 1]
+      tail = bytes.toString('utf8')
+    } else await readTo(stat.size)
+    if (last !== 10) throw new Error('Incomplete JSONL search index source')
+    return { tail, revision: jsonlVersion(stat) + hash.digest('hex') }
+  } finally { await handle.close() }
 }
 
-/** Sync one session: incremental when watermarks are usable, otherwise full rebuild. */
+function appendedMessages(tail: string, scope: Scope): Message[] | undefined {
+  const blobs = new HistoryBlobStore(resolveHistoryDataDir())
+  const messages: Message[] = []
+  for (const line of tail.split('\n')) {
+    if (!line.trim()) continue
+    const row = JSON.parse(line) as Scope & { uuid: string; type: string; payload?: Message }
+    if (row.tenantId !== scope.tenantId || row.sessionId !== scope.sessionId) continue
+    if (REBUILD_ROW_TYPES.has(row.type)) return undefined
+    if (!row.payload || !['user', 'assistant', 'system'].includes(row.type)) continue
+    const { payload } = hydrateSearchRow(blobs, row, scope.tenantId)
+    if (!payload) continue
+    messages.push({ ...payload, role: payload.role ?? row.type as Message['role'], id: payload.id ?? row.uuid })
+  }
+  return messages
+}
+
+async function syncJsonlSession(db: Client, history: ConversationHistory, scope: Scope, force: boolean): Promise<SyncSessionResult> {
+  const { tenantId, sessionId } = scope
+  const file = jsonlSessionFilePath(tenantId, sessionId)
+  const prior = await getWatermark(db, tenantId, sessionId)
+  const stat = statArchive(file)
+  const verify = async () => {
+    const current = statArchive(file)
+    assertUnchanged(stat ? !!current && jsonlVersion(stat) === jsonlVersion(current) : !current)
+  }
+  if (!stat) return publish(db, scope, prior, null, [], true, verify)
+  if (!force && prior && jsonlIndexMatches(prior, stat)) return { status: 'skipped', indexedMessages: 0, watermark: prior }
+  const { tail, revision } = await inspectTranscript(file, stat, force ? null : prior)
+  const appended = tail === undefined ? undefined : appendedMessages(tail, scope)
+  const messages = appended ?? await readArchive(history, scope)
+  const watermark: ConversationSearchWatermark = {
+    ...scope, backend: 'jsonl', fileSize: stat.size, byteOffset: stat.size, mtimeMs: stat.mtimeMs, lastSeq: 0,
+    completeness: appended && prior?.completeness === 'sqlite_compacted' ? prior.completeness : messageCompleteness(messages),
+    indexedAt: Date.now(), status: 'ok', sourceRevision: revision,
+  }
+  return publish(db, scope, prior, watermark, project(messages), !appended, verify)
+}
+
+// The display counter observes UPDATE/DELETE (including legacy writers). Count
+// also detects rows moved into this scope without advancing its maximum id.
+async function sqliteVersion(db: Executor, { tenantId, sessionId }: Scope) {
+  const row = (await db.execute({
+    sql: `SELECT COALESCE(MAX(id),0) AS last_id, COUNT(*) AS n,
+      (SELECT identity || ':' || revision FROM conversation_display_revisions WHERE tenant_id=? AND session_id=?) AS mutation
+      FROM conversations WHERE tenant_id=? AND session_id=?`,
+    args: [tenantId, sessionId, tenantId, sessionId],
+  })).rows[0]
+  const lastSeq = Number(row.last_id), count = Number(row.n)
+  const mutation = `v2:${row.mutation ?? 'initial'}:`
+  return { mutation, lastSeq, count, revision: `${mutation}${count}:${lastSeq}` }
+}
+
+async function syncSqliteSession(db: Client, history: ConversationHistory, scope: Scope, force: boolean): Promise<SyncSessionResult> {
+  const { tenantId, sessionId } = scope
+  await ensureDisplayHistoryRevision(db)
+  const prior = await getWatermark(db, tenantId, sessionId)
+  const source = await sqliteVersion(db, scope)
+  let appended: Message[] | undefined
+  if (!force && prior?.backend === 'sqlite' && prior.status === 'ok' && prior.completeness !== 'partial_read') {
+    if (prior.lastSeq === source.lastSeq && prior.sourceRevision === source.revision) {
+      return { status: 'skipped', indexedMessages: 0, watermark: prior }
+    }
+    if (prior.lastSeq < source.lastSeq && prior.sourceRevision?.startsWith(source.mutation)) {
+      const { rows } = await db.execute({
+        sql: `SELECT id, message_id, role, content, created_at, metadata, conversation_id FROM conversations
+          WHERE tenant_id=? AND session_id=? AND id>? ORDER BY created_at,id`,
+        args: [tenantId, sessionId, prior.lastSeq],
+      })
+      if (prior.sourceRevision === `${source.mutation}${source.count - rows.length}:${prior.lastSeq}` && rows.every(row => row.message_id)) {
+        appended = rows.map(row => ({
+          id: String(row.message_id), role: row.role as Message['role'],
+          content: parseStoredContent(String(row.role), row.content) as Message['content'],
+          createdAt: Number(row.created_at ?? 0) * 1000,
+          metadata: row.metadata ? JSON.parse(String(row.metadata)) : undefined,
+          conversationId: row.conversation_id,
+        }))
+      }
+    }
+  }
+  const messages = appended ?? await readArchive(history, scope)
+  const watermark: ConversationSearchWatermark = {
+    ...scope, backend: 'sqlite', fileSize: 0, byteOffset: 0, mtimeMs: 0, lastSeq: source.lastSeq,
+    completeness: appended && prior?.completeness === 'sqlite_compacted' ? prior.completeness : messageCompleteness(messages),
+    indexedAt: Date.now(), status: 'ok', sourceRevision: source.revision,
+  }
+  return publish(db, scope, prior, watermark, project(messages), !appended, async tx => {
+    assertUnchanged((await sqliteVersion(tx, scope)).revision === source.revision)
+  })
+}
+
+const writers = new WeakMap<Client, Map<string, Promise<SyncSessionResult>>>()
+
+/** Serialize index tasks only, never block normal history mutations on extraction. */
 export async function syncSessionIndex(
-  db: Client,
-  history: ConversationHistory,
-  tenantId: string,
-  sessionId: string,
-  options: { force?: boolean } = {},
+  db: Client, history: ConversationHistory, tenantId: string, sessionId: string, options: { force?: boolean } = {},
 ): Promise<SyncSessionResult> {
-  const backend = historySearchBackend(history)
-  if (backend === 'jsonl') return syncJsonlSession(db, history, tenantId, sessionId, options)
-  return syncSqliteSession(db, history, tenantId, sessionId, options)
+  let queue = writers.get(db)
+  if (!queue) { queue = new Map(); writers.set(db, queue) }
+  const key = JSON.stringify([tenantId, sessionId])
+  const sync = historySearchBackend(history) === 'jsonl' ? syncJsonlSession : syncSqliteSession
+  const task = (queue.get(key) ?? Promise.resolve()).catch(() => {}).then(() => sync(db, history, { tenantId, sessionId }, !!options.force))
+  queue.set(key, task)
+  try { return await task } finally { if (queue.get(key) === task) queue.delete(key) }
 }
 
-/** True when the watermark still matches the live source (no pending appends/edits). */
+/** Read-only: uncertain revisions, including pre-upgrade markers, require live history. */
 export async function isSessionIndexFresh(
-  db: Client,
-  history: ConversationHistory,
-  tenantId: string,
-  sessionId: string,
+  db: Client, history: ConversationHistory, tenantId: string, sessionId: string,
   watermark?: ConversationSearchWatermark | null,
 ): Promise<boolean> {
   const wm = watermark === undefined ? await getWatermark(db, tenantId, sessionId) : watermark
-  if (!wm || wm.status !== 'ok') return false
-  const backend = historySearchBackend(history)
-  if (wm.backend !== backend) return false
-  if (backend === 'jsonl') {
-    let stat: fs.Stats
-    try {
-      stat = fs.statSync(jsonlSessionFilePath(tenantId, sessionId))
-    } catch {
-      return false
-    }
-    return stat.size === wm.byteOffset && stat.size === wm.fileSize && stat.mtimeMs === wm.mtimeMs
-  }
-  return wm.lastSeq >= await maxSqliteSeq(db, tenantId, sessionId)
+  if (!wm?.sourceRevision || wm.tenantId !== tenantId || wm.sessionId !== sessionId || wm.status !== 'ok'
+    || wm.completeness === 'partial_read' || wm.backend !== historySearchBackend(history)) return false
+  try {
+    if (wm.backend === 'jsonl') return jsonlIndexMatches(wm, fs.statSync(jsonlSessionFilePath(tenantId, sessionId)))
+    const source = await sqliteVersion(db, { tenantId, sessionId })
+    return wm.lastSeq === source.lastSeq && wm.sourceRevision === source.revision
+  } catch { return false }
 }
 
 /** Returns the session ids whose index is currently fresh for this tenant. */

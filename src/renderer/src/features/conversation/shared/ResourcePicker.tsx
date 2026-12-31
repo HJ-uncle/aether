@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { useT } from '@renderer/core/i18n'
 import { requestOrThrow } from '@renderer/core/engine/client'
 import { getEngineSource } from '@renderer/core/engine/source'
 import { subscribeResourceCatalogueChanges } from '@renderer/core/engine/resource-catalogue'
@@ -57,6 +58,7 @@ export function ResourcePicker({
   onSelect,
   onClose
 }: Props): JSX.Element {
+  const t = useT()
   const [skillMcpItems, setSkillMcpItems] = useState<ResourceItem[]>([])
   const [kbItems, setKbItems] = useState<ResourceItem[]>([])
   const [loading, setLoading] = useState(true)
@@ -84,24 +86,24 @@ export function ResourcePicker({
         const leading: ResourceItem[] = []
         const knowledge: ResourceItem[] = []
         const failures: string[] = []
-        const skills = results[0].status === 'fulfilled' ? results[0].value : (failures.push('技能'), null)
+        const skills = results[0].status === 'fulfilled' ? results[0].value : (failures.push(t('conversation.s2.resourcePicker.skills')), null)
         const mcp = results[1].status === 'fulfilled' ? results[1].value : (failures.push('MCP'), [])
-        const bases = results[2].status === 'fulfilled' ? results[2].value : (failures.push('知识库'), [])
+        const bases = results[2].status === 'fulfilled' ? results[2].value : (failures.push(t('conversation.s2.resourcePicker.knowledgeBases')), [])
         for (const row of skills?.list ?? []) {
           if (row.enabled === false) continue
           leading.push({ kind: 'skill', id: row.id || row.name, label: row.name, description: row.description })
         }
         for (const row of mcp) {
           if (row.enabled === false) continue
-          leading.push({ kind: 'mcp', id: row.id, label: row.name || row.id, description: row.description || `${row.id} MCP 服务器` })
+          leading.push({ kind: 'mcp', id: row.id, label: row.name || row.id, description: row.description || t('conversation.s2.resourcePicker.mcpServerFallback', { id: row.id }) })
         }
-        for (const row of bases as KnowledgeBase[]) knowledge.push({ kind: 'kb', id: row.id, label: row.name, description: `${row.documentCount ?? 0} 篇文档` })
+        for (const row of bases as KnowledgeBase[]) knowledge.push({ kind: 'kb', id: row.id, label: row.name, description: t('conversation.s2.resourcePicker.documentCount', { count: row.documentCount ?? 0 }) })
         setSkillMcpItems(leading); setKbItems(knowledge); setLoading(false)
-        if (failures.length) setError(`资源加载失败：${failures.join('、')}`)
+        if (failures.length) setError(t('conversation.s2.resourcePicker.loadFailedList', { items: failures.join(t('conversation.s2.resourcePicker.listSeparator')) }))
       } catch (error) {
         if (alive && sourceAtStart === getEngineSource()) {
           setLoading(false)
-          setError(error instanceof Error ? error.message : '工作区资源加载失败')
+          setError(error instanceof Error ? error.message : t('conversation.s2.resourcePicker.workspaceLoadFailed'))
         }
       }
     })()
@@ -212,10 +214,10 @@ export function ResourcePicker({
   const hasError = Boolean(error || (includeToolkits && toolkits.error))
   const errorText = [error, includeToolkits ? toolkits.error : ''].filter(Boolean).join('\n')
 
-  return <div ref={rootRef} className="resource-picker" role="listbox" aria-label="添加能力与知识" aria-busy={combinedBusy}>
+  return <div ref={rootRef} className="resource-picker" role="listbox" aria-label={t('conversation.s2.resourcePicker.listboxAria')} aria-busy={combinedBusy}>
     <div className="resource-picker__list">
-      {!combinedBusy && hasError ? <div className="resource-picker__hint is-error" role="alert">{errorText}<button type="button" className="resource-picker__retry" onClick={retryAll}>重试加载资源</button></div> : null}
-      {combinedBusy && filtered.length === 0 ? <div className="resource-picker__hint" role="status">加载中…</div> : filtered.length === 0 ? <div className="resource-picker__hint">{hasError ? '目录暂不可用，重试后继续选择。' : '没有匹配的能力或知识，请先在设置中创建或安装。'}</div> : groups.map(group => (
+      {!combinedBusy && hasError ? <div className="resource-picker__hint is-error" role="alert">{errorText}<button type="button" className="resource-picker__retry" onClick={retryAll}>{t('conversation.s2.resourcePicker.retryLoad')}</button></div> : null}
+      {combinedBusy && filtered.length === 0 ? <div className="resource-picker__hint" role="status">{t('conversation.s2.resourcePicker.loading')}</div> : filtered.length === 0 ? <div className="resource-picker__hint">{hasError ? t('conversation.s2.resourcePicker.catalogUnavailable') : t('conversation.s2.resourcePicker.noMatches')}</div> : groups.map(group => (
         <div key={group.kind} role="group" aria-label={group.label} className="resource-picker__group">
           <div className="resource-picker__heading" aria-hidden="true">{group.label}</div>
           {group.items.map(({ item, index }) => {
@@ -232,12 +234,12 @@ export function ResourcePicker({
             return <button key={itemKey(item)} type="button" role="option" aria-selected={index === active}
               aria-disabled={disabled || undefined}
               aria-checked={toggleable ? isSelected : undefined}
-              aria-label={isSelected ? `${item.label}，当前会话已选，点击取消` : undefined}
+              aria-label={isSelected ? t('conversation.s2.resourcePicker.selectedInSessionAria', { label: item.label }) : undefined}
               data-resource-kind={item.kind}
               data-toolkit-id={isToolkit ? item.id : undefined}
               data-toolkit-selected={isToolkit ? isSelected : undefined}
               data-checked={isSelected ? 'true' : undefined}
-              title={`${item.label}\n${description || item.id}${isSelected ? '\n当前会话已选，点击取消' : ''}`}
+              title={`${item.label}\n${description || item.id}${isSelected ? `\n${t('conversation.s2.resourcePicker.selectedInSessionTitle')}` : ''}`}
               className={`resource-picker__item${index === active ? ' is-active' : ''}`}
               onPointerEnter={event => { if (pointerSelection.canActivate(event)) setActiveKey(itemKey(item)) }}
               onPointerMove={event => { if (pointerSelection.canActivate(event)) setActiveKey(itemKey(item)) }}

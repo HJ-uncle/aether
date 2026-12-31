@@ -225,7 +225,10 @@ export interface OSMSelfCheckResult {
  * 运行 OSM 配置的一致性自检。
  * 结果为纯数据，允许调用方决定是 log / throw / 上报监控。
  */
-export function runOSMSelfCheck(registry: ToolRegistryHandle, options: { memoryEnabled?: boolean } = {}): OSMSelfCheckResult {
+export function runOSMSelfCheck(
+  registry: ToolRegistryHandle,
+  options: { memoryEnabled?: boolean; expectedMemoryTools?: ReadonlySet<string> } = {},
+): OSMSelfCheckResult {
   // Normalize only diagnostics. OSM's actual permission/selection sets retain
   // their established semantics, including explicit legacy allowlists.
   const core = new Set([...OSM_CORE_TOOLS].map(normalizeToolName))
@@ -242,7 +245,10 @@ export function runOSMSelfCheck(registry: ToolRegistryHandle, options: { memoryE
       if (!isDefaultTool(name)) continue
       // Memory is conditional on the same resolved policy used by registration.
       // Keep the legacy full-registry check when no policy is supplied.
-      if (options.memoryEnabled === false && (name === 'remember' || name === 'recall')) continue
+      if (name === 'remember' || name === 'recall') {
+        if (options.expectedMemoryTools !== undefined && !options.expectedMemoryTools.has(name)) continue
+        if (options.expectedMemoryTools === undefined && options.memoryEnabled === false) continue
+      }
       const legacyNames = [...OSM_CORE_TOOLS].filter(candidate => normalizeToolName(candidate) === name)
       if (!has(name) && !legacyNames.some(alias => has(alias))) missingInRegistry.push(name)
     }

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type JSX } from 'react'
+import { useT } from '@renderer/core/i18n'
 import {
   getPluginRuntimeDiagnostics,
   resetPluginDiagnostics,
@@ -8,6 +9,7 @@ import { Icon } from '@renderer/ui/icons'
 import { InlineNotice } from '@renderer/ui/InlineNotice'
 
 export function PluginDiagnostics({ ready }: { ready: boolean }): JSX.Element {
+  const t = useT()
   const [data, setData] = useState<PluginRuntimeDiagnostics | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -33,7 +35,7 @@ export function PluginDiagnostics({ ready }: { ready: boolean }): JSX.Element {
     setNotice('')
     try {
       await resetPluginDiagnostics(pluginId)
-      setNotice(`已回收「${pluginId}」热进程并刷新状态。`)
+      setNotice(t('plugins.diagnostics.notice.reset', { pluginId }))
       await load()
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
@@ -46,9 +48,9 @@ export function PluginDiagnostics({ ready }: { ready: boolean }): JSX.Element {
   return (
     <div className="work-plugins__surface work-plugins__diagnostics">
       <div className="work-plugins__toolbar">
-        <strong>插件运行诊断（按需读取，零后台轮询）</strong>
+        <strong>{t('plugins.diagnostics.title')}</strong>
         <button type="button" className="btn btn--ghost" disabled={loading || !ready} onClick={() => { void load() }}>
-          <Icon name="refresh" size={14} />刷新
+          <Icon name="refresh" size={14} />{t('plugins.common.refresh')}
         </button>
       </div>
       {error ? <InlineNotice tone="error" onDismiss={() => setError('')}>{error}</InlineNotice> : null}
@@ -56,9 +58,9 @@ export function PluginDiagnostics({ ready }: { ready: boolean }): JSX.Element {
       {data ? (
         <>
           <div className="work-plugins__diag-metrics">
-            <span>活跃热进程：<strong>{data.workerPool.activeWorkers} / {data.workerPool.maxWorkers}</strong></span>
-            <span>热池复用率：<strong>{hitRate}%</strong>（命中 {data.workerPool.hitCount} / 冷启 {data.workerPool.coldStartCount}）</span>
-            <span>后台调度项：<strong>{data.background.length}</strong></span>
+            <span>{t('plugins.diagnostics.activeWorkers')}<strong>{data.workerPool.activeWorkers} / {data.workerPool.maxWorkers}</strong></span>
+            <span>{t('plugins.diagnostics.hitRate')}<strong>{hitRate}%</strong>{t('plugins.diagnostics.hitRateDetail', { hits: data.workerPool.hitCount, coldStarts: data.workerPool.coldStartCount })}</span>
+            <span>{t('plugins.diagnostics.backgroundCount')}<strong>{data.background.length}</strong></span>
           </div>
           {data.workerPool.workers.length ? (
             <ul className="work-plugins__source-list">
@@ -67,13 +69,13 @@ export function PluginDiagnostics({ ready }: { ready: boolean }): JSX.Element {
                   <strong>{w.pluginId}</strong>
                   <code>r{w.revision}</code>
                   <span>PID {w.pid ?? '—'}</span>
-                  <button type="button" className="btn btn--ghost" onClick={() => { void handleReset(w.pluginId) }}>回收进程</button>
+                  <button type="button" className="btn btn--ghost" onClick={() => { void handleReset(w.pluginId) }}>{t('plugins.diagnostics.resetWorker')}</button>
                 </li>
               ))}
             </ul>
-          ) : <p className="work-plugins__note">当前没有常驻热进程（空闲超过 60s 将自动回收）。</p>}
+          ) : <p className="work-plugins__note">{t('plugins.diagnostics.empty')}</p>}
         </>
-      ) : loading ? <p className="work-plugins__note">正在读取诊断快照…</p> : null}
+      ) : loading ? <p className="work-plugins__note">{t('plugins.diagnostics.loading')}</p> : null}
     </div>
   )
 }

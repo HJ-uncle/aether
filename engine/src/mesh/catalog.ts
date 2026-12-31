@@ -139,6 +139,23 @@ async function summarizeHistoryFileAsync(filePath: string): Promise<HistoryFileS
   return summary
 }
 
+/**
+ * Point-lookup equivalent to `(await buildLocalSessionCatalog(tenantId)).some(s => s.sessionId === sessionId)`,
+ * without enumerating or reading unrelated session archives in the tenant directory.
+ */
+export async function hasLocalSessionInCatalog(sessionId: string, tenantId = 'default'): Promise<boolean> {
+  if (!sessionId || !isSafeSessionSegment(sessionId) || isChildSubagentSessionId(sessionId)) return false
+  const paths = resolveEngineStoragePaths()
+  const db = getDb()
+  const [sessionRows, convRows] = await Promise.all([
+    safeQueryRows(db, 'sessions', 'SELECT 1 FROM sessions WHERE tenant_id = ? AND session_id = ? LIMIT 1', [tenantId, sessionId]),
+    safeQueryRows(db, 'conversations', 'SELECT 1 FROM conversations WHERE tenant_id = ? AND session_id = ? LIMIT 1', [tenantId, sessionId]),
+  ])
+  if (sessionRows.length > 0 || convRows.length > 0) return true
+  const summary = await summarizeHistoryFileAsync(path.join(paths.sessionsDir, tenantId, `${sessionId}.jsonl`))
+  return summary.messageCount > 0
+}
+
 export async function buildLocalSessionCatalog(tenantId = 'default'): Promise<MeshSessionCatalogItem[]> {
   const paths = resolveEngineStoragePaths()
   const db = getDb()

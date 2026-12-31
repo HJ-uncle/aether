@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import type { PluginManifest, PluginRecord } from '../src/renderer/src/core/engine/plugins'
 import type { PluginMenuLocation } from '../src/shared/plugin-contributions'
-import { engineStorageKey, sessionStorageKey } from '../src/renderer/src/core/engine/source'
+import { engineStorageKey } from '../src/renderer/src/core/engine/source'
 
 const root = resolve(__dirname, '..'), fixtureRoot = join(root, '.e2e-tmp', 'plugin-extension-surfaces')
 const pluginId = 'extension-surfaces', token = 'extension-surfaces-token', model = 'fixture-model', now = Date.now() - 10_000
@@ -79,6 +79,7 @@ const server = createServer((request, response) => { void (async () => {
     response.end(envelope({ schemaVersion: 1, grouping: 'root', turns: [{ userMessageId: `${sessionId}-user`, conversationId: `${sessionId}-turn`, preview: titles[sessionId], createdAt: now }],
       messages: history(sessionId), loadedTurnIds: [`${sessionId}-user`], revision: 'stable', mutationRevision: 'stable', backend: 'jsonl', completeness: 'complete' })); return
   }
+  if (path === '/api/v1/codegraph/activate' && request.method === 'POST') { response.end(envelope({})); return }
   if (path === '/api/v1/git/binding') {
     response.end(envelope({ root: workspace(sessionId), epoch: sessionId, contractVersion: 2, mutationRequiresBinding: true })); return
   }
@@ -149,11 +150,13 @@ test.describe.serial('插件实际挂载点与目标路由', () => {
     app = await electron.launch({ args: [process.env.AETHER_E2E_APP_ENTRY || join(root, 'out/main/index.js'), `--user-data-dir=${fixture}`], cwd: root, env })
     page = await app.firstWindow(); page.on('pageerror', error => errors.push(error.message))
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1500, 1000))
-    await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
-    const key = sessionStorageKey('aether.work.state.v1', engineStorageKey({ mode: 'remote', baseUrl: origin }))
+    await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
+    const key = 'aether.work.state.v1:' + encodeURIComponent(engineStorageKey({ mode: 'remote', baseUrl: origin }))
     await page.evaluate(({ key, first, second, titles, now, model }) => {
-      localStorage.setItem(key, JSON.stringify({ tasks: [first, second].map(id => ({ id, title: titles[id], status: 'done', draft: '', createdAt: now, updatedAt: now,
-        workspacePath: `/extension-surfaces/${id}`, modelId: model, attachments: [], sources: [] })), activeTaskId: first }))
+      const state = { tasks: [first, second].map(id => ({ id, title: titles[id], status: 'done', draft: '', createdAt: now, updatedAt: now,
+        workspacePath: `/extension-surfaces/${id}`, modelId: model, attachments: [], sources: [] })), activeTaskId: first }
+      if (!window.aether.storage.set(key, state)) throw new Error('Failed to seed extension sessions')
+      window.aether.storage.flush()
       localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'workspace', pane: 'conversation', ratio: 50 }))
     }, { key, first, second, titles, now, model })
     await page.reload(); await expect(page.locator('.work-task-heading h1')).toHaveText(titles[first])
@@ -171,6 +174,28 @@ test.describe.serial('插件实际挂载点与目标路由', () => {
         rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
       }
     }
+  })
+
+  test('插件区域的公开主题变量随宿主明暗切换', async () => {
+    const surface = page.locator('[data-extension-slot="composer.panel"]')
+    const toggle = surface.getByRole('button', { name: '额外区域 1', exact: true })
+    await toggle.click()
+    const frame = surface.frameLocator('iframe').locator('html')
+    for (const theme of ['light', 'dark']) {
+      await expect(frame).toHaveAttribute('data-appearance', theme)
+      const tokens = await frame.evaluate(element => {
+        const style = getComputedStyle(element)
+        return ['--warning', '--success', '--radius-md', '--font-sans'].map(name => style.getPropertyValue(name).trim())
+      })
+      const host = await page.locator('html').evaluate(element => {
+        const style = getComputedStyle(element)
+        return ['--warn-fg', '--ok-fg', '--radius', '--font-ui'].map(name => style.getPropertyValue(name).trim())
+      })
+      expect(host.every(Boolean)).toBe(true)
+      expect(tokens).toEqual(host)
+      await page.getByRole('button', { name: theme === 'light' ? '切换到深色主题' : '切换到浅色主题' }).click()
+    }
+    await toggle.click()
   })
 
   test('插件区域同时展开超过四个时仍保留已打开区域', async () => {

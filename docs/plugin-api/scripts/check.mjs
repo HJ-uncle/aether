@@ -626,8 +626,21 @@ try {
   vm.runInContext(contract.nodeSdk, nodeContext, { timeout: 3000 })
   const nodeMethods = methodPaths(nodeContext.$AE)
   const theme = pureModule(ts, 'src/shared/plugin-ui.ts')
+  // Only the two document modules need translations. Do not load the renderer store.
+  const extensionMessages = JSON.parse(read(path.join(frontend, 'src/renderer/src/core/i18n/messages/zh-CN/extensions.json')))
+  const { interpolateMessage } = pureModule(ts, 'src/shared/i18n/format.ts', {
+    './locales': pureModule(ts, 'src/shared/i18n/locales.ts')
+  })
+  const extensionI18n = Object.freeze({
+    t(key, params) {
+      assert.ok(typeof key === 'string' && Object.hasOwn(extensionMessages, key) &&
+        typeof extensionMessages[key] === 'string', `Missing extension translation: ${key}`)
+      return interpolateMessage(extensionMessages[key], params)
+    }
+  })
   const webview = pureModule(ts, 'src/renderer/src/features/extensions/webview-document.ts', {
-    '@shared/plugin-ui': theme
+    '@shared/plugin-ui': theme,
+    '@renderer/core/i18n': extensionI18n
   })
   const bridge = webview
     .extensionWebviewDocument('', 'documentation-contract')
@@ -717,7 +730,9 @@ try {
     contract.catalogue.fields,
     'Contribution schema vs discovery catalogue'
   )
-  const native = pureModule(ts, 'src/renderer/src/features/extensions/native-document.ts')
+  const native = pureModule(ts, 'src/renderer/src/features/extensions/native-document.ts', {
+    '@renderer/core/i18n': extensionI18n
+  })
   for (const example of examples) {
     const validated = contract.validated.find((value) => value.id === example.id)
     if (validated?.kind === 'native-document')

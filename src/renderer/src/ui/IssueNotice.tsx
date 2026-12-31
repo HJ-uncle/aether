@@ -1,6 +1,7 @@
 import { useRef, useState, type JSX } from 'react'
 import type { ClientIssue } from '../core/errors/client-issue'
 import { InlineNotice } from './InlineNotice'
+import { useT } from '@renderer/core/i18n'
 import './issue-notice.css'
 
 export interface IssueNoticeProps {
@@ -15,6 +16,7 @@ export interface IssueNoticeProps {
 
 /** The owner decides what can safely be retried. Never replay an operation here. */
 export function IssueNotice({ issue, id, busy, action, onDismiss, compact, className = '' }: IssueNoticeProps): JSX.Element | null {
+  const t = useT()
   const lock = useRef(false)
   const [pending, setPending] = useState(false)
   const [failed, setFailed] = useState<ClientIssue>()
@@ -33,7 +35,7 @@ export function IssueNotice({ issue, id, busy, action, onDismiss, compact, class
     actions={action ? <button type="button" className="ui-issue__action" disabled={busy || pending || action.disabled}
       onClick={() => void invoke()}>{action.label}</button> : undefined}>
     <span>{issue.message}</span>
-    {failed === issue ? <span> · 操作未完成</span> : null}
-    {issue.diagnostic && issue.level !== 'notice' ? <details><summary>诊断详情</summary><pre>{issue.diagnostic}</pre></details> : null}
+    {failed === issue ? <span> {t('ui.operationIncomplete')}</span> : null}
+    {issue.diagnostic && issue.level !== 'notice' ? <details><summary>{t('ui.diagnosticDetails')}</summary><pre>{issue.diagnostic}</pre></details> : null}
   </InlineNotice>
 }

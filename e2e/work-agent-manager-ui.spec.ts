@@ -237,7 +237,7 @@ async function seed(options: { task?: 'done' | 'running'; page?: 'agents' | 'hom
     window.aether.storage.flush()
     localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: destination, collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 50 }))
   }, { storageKey, task: seededTask, selectedId: options.selectedId, destination: options.page ?? 'agents', workspace })
-  await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
+  await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎就绪')
   if ((options.page ?? 'agents') === 'agents') await expect(editRow(alpha.name)).toBeVisible()
 }
 async function setWindow(width: number, height: number): Promise<void> {
@@ -317,7 +317,7 @@ test.describe.serial('Work Agent 管理', () => {
       if (failedRequests.length > 80) failedRequests.shift()
     })
     await app.evaluate(({ BrowserWindow }) => { const win = BrowserWindow.getAllWindows()[0]; win.setContentSize(1440, 1000); win.show(); win.focus() })
-    await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+    await expect(page.locator('.status-bar')).toContainText('引擎就绪', { timeout: 90_000 })
     } catch (cause) {
       const diagnostics: Record<string, unknown> = { error: cause instanceof Error ? cause.stack : String(cause),
         url: page?.url() ?? null, closed: page?.isClosed() ?? null, pageErrors: [...errors], consoleErrors, failedRequests, stderrTail }
@@ -499,10 +499,13 @@ test.describe.serial('Work Agent 管理', () => {
     await expect(editRow(expected.name)).toBeVisible()
   })
 
-  test('五种场景模板填充完整内容，直接切回空白不提交或触发多余确认', async () => {
+  test('职业与任务模板填充完整内容，直接切回空白不提交或触发多余确认', async () => {
     await manager().getByRole('button', { name: '新建 Agent', exact: true }).click()
     await assertTemplate(SESSION_AGENT_TEMPLATES[0])
-    const labels = ['软件开发工程师', '项目经理', '研究分析师', '办公文档助手', '内容策划']
+    const labels = [
+      '软件开发工程师', '项目经理', '研究分析师', '办公文档助手', '内容策划',
+      '需求打磨助手', '方案精简助手', '进度简报助手', '交付验收助手'
+    ]
     expect(SESSION_AGENT_TEMPLATES.map(template => template.label)).toEqual(['空白 Agent', ...labels])
     for (const label of labels) {
       const template = SESSION_AGENT_TEMPLATES.find(item => item.label === label)!
@@ -551,8 +554,11 @@ test.describe.serial('Work Agent 管理', () => {
     await chooseTemplate('研究分析师'); await expect(confirmation).toBeVisible()
     await confirmation.getByRole('button', { name: '替换内容', exact: true }).click()
     await expect(confirmation).toHaveCount(0)
-    const template = SESSION_AGENT_TEMPLATES.find(item => item.id === 'research-analyst')!
+    await assertTemplate(SESSION_AGENT_TEMPLATES.find(item => item.id === 'research-analyst')!)
+    await chooseTemplate('交付验收助手')
+    const template = SESSION_AGENT_TEMPLATES.find(item => item.id === 'delivery-reviewer')!
     await assertTemplate(template)
+    await expect(form().getByRole('textbox', { name: '工作指令', exact: true })).toHaveValue(/关键项无法验证时，不给出通过结论/)
     await expect(form().getByRole('button', { name: 'Agent 默认模型', exact: true })).toContainText('配置测试模型')
     await tab('资源绑定').click()
     await selectResourceTab('技能'); await expect(resource('技能', '报告写作')).toBeChecked()

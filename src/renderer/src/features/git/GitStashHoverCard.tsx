@@ -12,6 +12,7 @@ import { Icon } from '@renderer/ui/icons'
 import { writeClipboardText } from '@renderer/core/clipboard'
 import { toast } from '@renderer/core/toast'
 import { useMotionPresence, useMotionValue } from '@renderer/ui/MotionPresence'
+import { formatDateTime, t, useT } from '@renderer/core/i18n'
 
 export interface GitStashHoverCardProps {
   stash: GitStashEntry | null
@@ -24,16 +25,16 @@ export interface GitStashHoverCardProps {
 const STASH_DEFAULT_RE = /^On ([^:]+):\s*/
 
 function relativeTime(iso: string): string {
-  const t = new Date(iso).getTime()
-  if (Number.isNaN(t)) return iso
-  const diff = Date.now() - t
+  const ts = new Date(iso).getTime()
+  if (Number.isNaN(ts)) return iso
+  const diff = Date.now() - ts
   const min = 60_000
   const hour = 60 * min
   const day = 24 * hour
-  if (diff < min) return '刚刚'
-  if (diff < hour) return `${Math.floor(diff / min)} 分钟前`
-  if (diff < day) return `${Math.floor(diff / hour)} 小时前`
-  if (diff < 30 * day) return `${Math.floor(diff / day)} 天前`
+  if (diff < min) return t('git.time.justNow')
+  if (diff < hour) return t('git.time.minutesAgo', { count: Math.floor(diff / min) })
+  if (diff < day) return t('git.time.hoursAgo', { count: Math.floor(diff / hour) })
+  if (diff < 30 * day) return t('git.time.daysAgo', { count: Math.floor(diff / day) })
   const d = new Date(iso)
   const pad = (n: number): string => String(n).padStart(2, '0')
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
@@ -42,8 +43,14 @@ function relativeTime(iso: string): string {
 function fullDate(iso: string): string {
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return iso
-  const pad = (n: number): string => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+  return formatDateTime(d, {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false
+  })
 }
 
 export function GitStashHoverCard({
@@ -53,6 +60,7 @@ export function GitStashHoverCard({
   onKeep,
   onLeave
 }: GitStashHoverCardProps): JSX.Element | null {
+  const t = useT()
   const cardRef = useRef<HTMLDivElement>(null)
   const motion = useMotionPresence(visible && Boolean(currentStash))
   const retained = useMotionValue(visible && currentStash ? { stash: currentStash, anchor: currentAnchor } : null)
@@ -101,14 +109,14 @@ export function GitStashHoverCard({
 
   const copyHash = (): void => {
     if (!stash.hash) return
-    void writeClipboardText(stash.hash).catch(() => toast.error('复制失败，请重试'))
+    void writeClipboardText(stash.hash).catch(() => toast.error(t('git.common.copyFailed')))
   }
 
   /** 复制完整存储说明（去前缀后的展示文本；自定义消息原样） */
   const copyMessage = (): void => {
     const text = message || stash.message
     if (!text) return
-    void writeClipboardText(text).catch(() => toast.error('复制失败，请重试'))
+    void writeClipboardText(text).catch(() => toast.error(t('git.common.copyFailed')))
   }
 
   return createPortal(
@@ -123,7 +131,7 @@ export function GitStashHoverCard({
             <button
               type="button"
               className="git-stashcard__copy"
-              title="复制存储说明"
+              title={t('git.hover.copyStashMessage')}
               onClick={(e) => {
                 e.stopPropagation()
                 copyMessage()
@@ -149,7 +157,7 @@ export function GitStashHoverCard({
           <button
             type="button"
             className="git-stashcard__meta-item git-stashcard__hash"
-            title="点击复制哈希"
+            title={t('git.hover.copyHash')}
             onClick={(e) => {
               e.stopPropagation()
               copyHash()

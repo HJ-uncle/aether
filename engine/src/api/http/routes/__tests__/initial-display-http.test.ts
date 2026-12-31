@@ -8,12 +8,13 @@ import { up as createTodoTables } from '../../../../storage/sqlite/migrations/00
 import { JSONLConversationHistory } from '../../../../storage/conversation/jsonl-history.js'
 import { createConversationHistory } from '../../../../storage/conversation/factory.js'
 import { rootRunStore, type RootRun } from '../../../../storage/root-runs/index.js'
+import { forkLineageStore } from '../../../../storage/session/fork-lineage.js'
 import { StreamBus, activeStreams } from '../../../../core/stream-pipeline/stream-bus.js'
 import { SubagentStore } from '../../../../core/subagent/store.js'
 import type { Message } from '../../../../core/agent-context/types.js'
 import { ChangeStore } from '../../../../storage/changes/index.js'
 import { conversationRoutes } from '../conversation.js'
-import { boundDisplayPageBytes } from '../../initial-display.js'
+import { boundDisplayPageBytes, lightweightMessages } from '../../initial-display.js'
 import { chatRoutes } from '../chat.js'
 import { changeRoutes } from '../changes.js'
 
@@ -84,6 +85,28 @@ it('keeps the newest suffix for an initial byte-bounded page and preserves an an
   const anchored = boundDisplayPageBytes(page, 300, 'u2')
   expect(anchored.loadedTurnIds).toEqual(['u2'])
   expect(anchored.messages.map(message => message.id)).toEqual(['u2', 'a2'])
+})
+
+it('repairs a legacy branch before the opening snapshot reads its divider and turn index', async () => {
+  const history = createConversationHistory()
+  const target = { ...ctx, sessionId: 'legacy-branch' }
+  const messages = (await history.getArchive!(ctx)).messages.slice(3, 6)
+  await history.writeForkedSession!(target, [
+    { role: 'system', content: 'first turn summary', metadata: { isCompactSummary: true } },
+    ...messages.map(msg => ({ ...msg, id: `fork-${msg.id}`, conversationId: 'mapped-turn' })),
+  ])
+  await forkLineageStore.record(ctx.tenantId, {
+    sessionId: target.sessionId, sourceSessionId: ctx.sessionId, sourceAssistantMessageId: 'answer-1', sourceTurnId: 'turn-1',
+    mappedAssistantMessageId: 'fork-answer-1', mappedTurnId: 'mapped-turn', inheritedSeqWatermark: 4, inheritedTurnCount: 1, forkedAt: Date.now(),
+  })
+  const response = await app.inject(`/chat/snapshot?sessionId=${target.sessionId}&initialDisplay=1&displayMode=window`)
+  expect(response.statusCode, response.body).toBe(200)
+  const data = response.json().data
+  expect(data.forkOrigin).toMatchObject({ inheritedTurnCount: 2, inheritedSeqWatermark: 7, mappedAssistantMessageId: 'fork-answer-1' })
+  expect(data.displayHistory.turns).toHaveLength(2)
+  expect(data.displayHistory.turns[0].preview).toContain('Question 0')
+  expect(data.displayHistory.turns[1].preview).toContain('Question 1')
+  expect((await history.getFullHistory(target)).map(m => m.content)).toEqual(['【历史上下文摘要】first turn summary', 'Question 1', 'short', 'ok'])
 })
 
 it('combines one grouped page, reuses content, pages older tool bodies and preserves legacy responses', async () => {
@@ -241,6 +264,81 @@ it('opens a large completed turn once and pages paired parallel tools without dr
   expect((await app.inject(url + compact + '&processPage=2')).statusCode).toBe(400)
   expect((await app.inject(url + optIn)).json().data.messages).toHaveLength(106)
   expect((await app.inject(url)).json().data.messages.at(-2).content).toBe('step output')
+}, 20_000)
+
+it('keeps only the latest successful plan per loaded turn, including clears, and never revives stale snapshots', () => {
+  const rows: Message[] = []
+  const add = (id: string, content: string, success = true, name = 'plan_update') => {
+    rows.push({ id: `call-${id}`, role: 'assistant', content: '', toolCall: { id, name, args: { plan: [{ id }] } } },
+      { id, role: 'tool', toolCallId: id, content, metadata: { success } })
+  }
+  const plan = JSON.stringify({ plan: [{ id: '1', step: 'test', status: 'completed' }], revision: 2 })
+  const clear = JSON.stringify({ plan: [], revision: 3 })
+  const roots = ['u1', 'u2', 'u3', 'u4', 'u5']
+  rows.push({ role: 'user', id: 'u1', content: 'first' })
+  add('first', plan)
+  add('failed', clear, false)
+  add('other', clear, true, 'read_file')
+  rows.push({ role: 'user', id: 'u2', content: 'second' })
+  add('before-clear', plan)
+  rows.push({ role: 'user', id: 'follow-up', content: 'clear' })
+  add('clear', clear)
+  rows.push({ role: 'user', id: 'u3', content: 'third' })
+  add('before-large', plan)
+  add('large', JSON.stringify({ plan: [{ step: '大'.repeat(22000) }] }))
+  rows.push({ role: 'user', id: 'u4', content: 'fourth' })
+  add('before-compaction', plan)
+  add('compacted', '[cleared]')
+  rows.push({ role: 'user', id: 'u5', content: 'fifth' })
+  add('before-deferred', plan)
+  add('deferred', '')
+  rows.at(-1)!.deferredBody = { sessionId: ctx.sessionId, messageId: 'deferred', bytes: 35000 }
+  const original = structuredClone(rows)
+  const result = lightweightMessages(rows, ctx.sessionId, undefined, roots)
+  expect(result.filter(row => row.role === 'tool' && row.content).map(row => [row.id, row.content]))
+    .toEqual([['first', plan], ['clear', clear]])
+  expect(result.filter(row => row.role === 'tool' && !row.content).every(row => row.deferredBody?.messageId === row.id)).toBe(true)
+  expect(result.filter(row => row.toolCall)).toEqual(original.filter(row => row.toolCall))
+  expect(rows).toEqual(original)
+})
+
+it('restores the same successful plan in JSONL bootstrap and older process pages without hydrating other bodies', async () => {
+  const history = createConversationHistory()
+  const run = await rootRunStore.create(ctx.tenantId, ctx.sessionId, 'fixture-model', [], {})
+  const turn = { conversationId: run.turnId }
+  const metadata = { runId: run.runId, assistantSegmentId: run.assistantMessageId }
+  const latest = JSON.stringify({ plan: Array.from({ length: 50 }, (_, i) => ({ id: String(i), step: '检查'.repeat(30), status: 'completed' })), revision: 2 })
+  const older = JSON.stringify({ plan: [{ id: 'stale', step: 'old', status: 'pending' }], revision: 1 })
+  const failed = JSON.stringify({ plan: [], revision: 3 })
+  await history.append({ ...turn, role: 'user', id: run.userMessageId, content: 'plan work' }, ctx)
+  for (let i = 0; i < 52; i++) {
+    const name = [0, 48, 51].includes(i) ? 'plan_update' : 'read_file'
+    await history.append({ ...turn, role: 'assistant', id: `step-${i}`, metadata, content: '', usage: { totalTokens: 2 },
+      toolCall: { id: `op-${i}`, name, args: { input: i } } }, ctx)
+    await history.append({ ...turn, role: 'tool', id: `receipt-${i}`, toolCallId: `op-${i}`, toolName: name,
+      metadata: { success: i !== 51, status: i === 51 ? 'failed' : 'succeeded' },
+      content: i === 0 ? older : i === 48 ? latest : i === 51 ? failed : 'private tool output' }, ctx)
+  }
+  await history.append({ ...turn, role: 'assistant', id: run.assistantMessageId, content: 'done', metadata, usage: { totalTokens: 3 } }, ctx)
+  retainStream((await rootRunStore.update(ctx.tenantId, run.runId, { status: 'succeeded' }))!).end()
+  const compact = optIn + '&displayMode=window'
+  const url = `/conversation/display?sessionId=${ctx.sessionId}&limit=1&anchorMessageId=${run.userMessageId}&groupRootFollowups=true`
+  const initial = (await app.inject(snapshot + compact)).json().data.history as Message[]
+  expect(initial.slice(-4).map(row => row.id)).toEqual([run.userMessageId, 'step-48', 'receipt-48', run.assistantMessageId])
+  expect(initial.at(-2)).toMatchObject({ content: latest })
+  for (const suffix of [optIn, compact, compact + '&processPage=0', compact + '&processPage=1']) {
+    const response = await app.inject(url + suffix)
+    expect(response.statusCode, response.body).toBe(200)
+    const page = response.json().data.messages as Message[]
+    expect(page.filter(row => row.role === 'tool' && row.content).map(row => [row.id, row.content])).toEqual([['receipt-48', latest]])
+    expect(page.filter(row => row.toolCall?.id === 'op-48')).toHaveLength(1)
+    if (suffix !== optIn) expect(page.at(-1)).toMatchObject({ usage: { totalTokens: 107 }, processWindow: { total: 52 } })
+  }
+  const response = await app.inject(url)
+  expect(response.statusCode, response.body).toBe(200)
+  const full = response.json().data.messages as Message[]
+  expect(full.find(row => row.id === 'receipt-0')?.content).toBe(older)
+  expect(full.find(row => row.id === 'receipt-51')?.content).toBe(failed)
 }, 20_000)
 
 it('resolves a single action row without materializing the whole transcript', async () => {

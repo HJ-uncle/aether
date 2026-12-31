@@ -3,7 +3,7 @@
 import { expect, test } from 'vitest'
 import type { ChatMessage, ToolActivity } from '../../renderer/src/core/engine/useChat'
 import type { SubagentRunV1 } from '../subagent'
-import { sumUsage, type UsageDetailRow, type UsageFrame, type UsageTotal } from '../../renderer/src/features/conversation/shared/usage'
+import { latestContextUsage, sumUsage, type UsageDetailRow, type UsageFrame, type UsageTotal } from '../../renderer/src/features/conversation/shared/usage'
 import { usagePercentage } from '../../renderer/src/features/conversation/shared/usage-percentage'
 import { createSessionUsageAnchor, sessionUsageTotal } from '../../renderer/src/features/conversation/shared/session-usage'
 
@@ -223,6 +223,32 @@ test('complete subagent breakdown carries child denominators and session anchor 
     { label: '缓存未命中', group: 'input', tokens: 200, child: true, shareOf: { tokens: 600, label: '子代理输入' }, title: '未命中缓存的子代理输入（子代理输入减去缓存命中），不重复计入子代理输入。' },
     { label: '输出 Output', group: 'output', tokens: 150, shareOf: { tokens: 750, label: '子代理用量' } }
   ])
+})
+
+test('live context snapshots preserve confirmed shares until the new usage arrives, even across a session snapshot', () => {
+  const prior = message('prior', { promptTokens: 1000, completionTokens: 100, cacheHitTokens: 800 })
+  const pending = { ...message('next', {}), status: 'streaming' as const,
+    usage: { currentPromptTokens: 900, contextWindow: 128_000, requestInputTokenEstimate: 900, contextUsageEstimated: true } }
+  const provisional = { ...pending, usage: { ...pending.usage, currentPromptTokens: 1000,
+    contextUsageEstimated: false, contextUsageProvisional: true } }
+  const confirmed = message('next', { currentPromptTokens: 1000, promptTokens: 1000, completionTokens: 50, cacheHitTokens: 400 })
+  const anchor = createSessionUsageAnchor([prior, pending], { promptTokens: 1000, completionTokens: 100, cacheHitTokens: 800 })
+  expect(latestContextUsage([prior, provisional])).toMatchObject({ used: 1000, provisional: true })
+  expect(sumUsage([pending])).toMatchObject({ total: 0, summary: [] })
+  for (const baseline of [null, anchor]) {
+    for (const snapshot of [pending, provisional]) {
+      const live = sessionUsageTotal([prior, snapshot], baseline)
+      expect(live.total).toBe(1100)
+      expect(percentage(live, '缓存命中')).toMatchObject({ value: '80%', basisTokens: 1000 })
+      expect(percentage(live, '缓存未命中')).toMatchObject({ value: '20%', basisTokens: 1000 })
+    }
+    const updated = sessionUsageTotal([prior, confirmed], baseline)
+    expect(updated.total).toBe(2150)
+    expect(percentage(updated, '缓存命中')).toMatchObject({ value: '60%', basisTokens: 2000 })
+    expect(percentage(updated, '缓存未命中')).toMatchObject({ value: '40%', basisTokens: 2000 })
+  }
+  const incomplete = message('missing-input', { currentPromptTokens: 1000, cacheHitTokens: 400 })
+  expect(percentage(sumUsage([prior, incomplete]), '缓存命中').value).toBe('—')
 })
 
 test('authoritative totals can supply shares before history is loaded, but observed gaps remain unverified', () => {

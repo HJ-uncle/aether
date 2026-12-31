@@ -1,5 +1,5 @@
-import { commandJobDisplayLabel } from './command-job-state'
-import { commandFailureLabel } from './tool-feedback'
+import { commandAwaitingLaunch, commandJobDisplayLabel } from './command-job-state'
+import { commandFailureLabel, partialImageCounts } from './tool-feedback'
 import { toolDisplayName } from './tool-labels'
 import { subagentResultPresentation } from './subagent-result'
 import {
@@ -19,9 +19,14 @@ import type {
 } from '@shared/subagent'
 import type { ChatMessage, ToolActivity } from './useChat'
 
+import { t } from '../i18n'
 export * from '@shared/subagent-reducer'
 
-const STATUS_LABELS = SUBAGENT_STATUS_LABELS
+function statusLabel(status: SubagentRunStatus): string {
+  const key = `core.subagentStatus.${status}`
+  const translated = t(key)
+  return translated === key ? (SUBAGENT_STATUS_LABELS[status] ?? status) : translated
+}
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object' && !Array.isArray(value)
@@ -69,28 +74,29 @@ function partialBatchCounts(tool: ToolActivity): { succeeded: number; total: num
 }
 
 export function toolStatusLabel(tool: ToolActivity): string {
-  if (isDeferredTool(tool)) return '待继续'
-  if (isNotExecutedTool(tool)) return '未执行'
-  if (tool.subagentDeletion) return '记录已删除'
+  if (isDeferredTool(tool)) return t('core.toolStatus.deferred')
+  if (isNotExecutedTool(tool)) return t('core.toolStatus.notExecuted')
+  if (tool.subagentDeletion) return t('core.toolStatus.recordDeleted')
   const commandFailure = commandFailureLabel(tool)
   if (commandFailure) return commandFailure
   if (tool.commandJob) return commandJobDisplayLabel(tool.commandJob)
-  const partial = partialBatchCounts(tool)
-  if (partial) return `部分完成（${partial.succeeded}/${partial.total}）`
-  if (tool.state === 'done' && (tool.name === 'generate_image' || tool.name === 'generate_video' || tool.name === 'generate_audio' || tool.name === 'generate_music' || tool.name === 'transcribe_audio')) return '已完成'
-  if (tool.state === 'done' && tool.name === 'subagent_followup') return '已接纳'
-  if (tool.state === 'done' && tool.name === 'subagent_wait') return '已读取'
-  if (tool.subagent) return isSubagentNeedsUser(tool.subagent) ? '待回答' : isSubagentWaitingForRoot(tool.subagent) ? '待主代理处理' : STATUS_LABELS[tool.subagent.status]
-  if (tool.state === 'unknown') return '状态未知'
-  if (tool.state === 'waiting') return '等待应答'
-  if (tool.state === 'interrupted') return '已中断'
-  if (tool.state === 'cancelled') return '已取消'
-  if (tool.state === 'error') return '失败'
-  return tool.state === 'running' ? '运行中' : '成功'
+  if (commandAwaitingLaunch(tool)) return tool.guardianReview?.phase === 'started' ? t('core.toolStatus.guardianReviewing') : t('core.toolStatus.awaitingLaunch')
+  const partial = partialImageCounts(tool) ?? partialBatchCounts(tool)
+  if (partial) return t('core.toolStatus.partialBatch', { succeeded: partial.succeeded, total: partial.total })
+  if (tool.state === 'done' && (tool.name === 'generate_image' || tool.name === 'generate_video' || tool.name === 'generate_audio' || tool.name === 'generate_music' || tool.name === 'transcribe_audio')) return t('core.toolStatus.completed')
+  if (tool.state === 'done' && tool.name === 'subagent_followup') return t('core.toolStatus.accepted')
+  if (tool.state === 'done' && tool.name === 'subagent_wait') return t('core.toolStatus.read')
+  if (tool.subagent) return isSubagentNeedsUser(tool.subagent) ? t('core.toolStatus.needsInput') : isSubagentWaitingForRoot(tool.subagent) ? t('core.toolStatus.waitingForRoot') : statusLabel(tool.subagent.status)
+  if (tool.state === 'unknown') return t('core.toolStatus.unknown')
+  if (tool.state === 'waiting') return t('core.toolStatus.waiting')
+  if (tool.state === 'interrupted') return t('core.toolStatus.interrupted')
+  if (tool.state === 'cancelled') return t('core.toolStatus.cancelled')
+  if (tool.state === 'error') return t('core.toolStatus.failed')
+  return tool.state === 'running' ? t('core.toolStatus.running') : t('core.toolStatus.succeeded')
 }
 
 export function subagentStatusLabel(status: SubagentRunStatus): string {
-  return STATUS_LABELS[status]
+  return statusLabel(status)
 }
 
 /** Child dispatch status requires evidence; ordinary legacy tools keep their existing compatibility. */
@@ -216,46 +222,53 @@ export function attachSubagentRuns(
 export function exportSubagentDetails(tool: ToolActivity): string {
   const run = tool.subagent
   const reason = run?.error?.message ?? tool.error
-  const lines = [reason ? `失败原因：${reason}` : '']
+  const lines = [reason ? t('core.subagentExport.failureReason', { reason }) : '']
   if (run) {
-    lines.push(`目标任务：${run.task}`)
-    if (run.stopReason) lines.push(`结束原因：${subagentStopReasonLabel(run.stopReason)}`)
-    if (run.externalEffectStatus === 'unknown') lines.push('已停止本地执行；外部操作结果可能未知')
+    lines.push(t('core.subagentExport.task', { task: run.task }))
+    if (run.stopReason) lines.push(t('core.subagentExport.stopReason', { reason: subagentStopReasonLabel(run.stopReason) }))
+    if (run.externalEffectStatus === 'unknown') lines.push(t('core.subagentExport.externalEffectUnknown'))
     const runTerminal = run.status !== 'running' && run.status !== 'queued' && run.status !== 'cancelling'
     for (const call of run.toolCalls) {
       const statusText =
         call.status === 'succeeded'
-          ? '成功'
+          ? t('core.toolStatus.succeeded')
           : call.status === 'failed'
-            ? '失败'
+            ? t('core.toolStatus.failed')
             : call.status === 'cancelled'
-              ? '已取消'
+              ? t('core.toolStatus.cancelled')
               : runTerminal
-                ? run.status === 'cancelled' ? '已取消' : '已中断'
-                : '运行中'
+                ? run.status === 'cancelled' ? t('core.toolStatus.cancelled') : t('core.toolStatus.interrupted')
+                : t('core.toolStatus.running')
       lines.push(
-        `  - ${toolDisplayName(call.name)}（${statusText}）${call.error?.message ? `：${call.error.message}` : ''}`
+        t('core.subagentExport.toolLine', {
+          name: toolDisplayName(call.name),
+          status: statusText,
+          error: call.error?.message ? t('core.subagentExport.toolErrorSuffix', { error: call.error.message }) : ''
+        })
       )
       if (call.args !== undefined)
         lines.push(
-          `    参数：${typeof call.args === 'string' ? call.args : JSON.stringify(call.args)}`
+          t('core.subagentExport.args', { args: typeof call.args === 'string' ? call.args : JSON.stringify(call.args) })
         )
-      if (call.output) lines.push(`    结果：${call.output}`)
-      if ('detailTruncated' in call && call.detailTruncated) lines.push('    详情不完整：仅导出当前加载的参数和结果预览。')
+      if (call.output) lines.push(t('core.subagentExport.output', { output: call.output }))
+      if ('detailTruncated' in call && call.detailTruncated) lines.push(t('core.subagentExport.detailTruncated'))
     }
     const result = subagentResultPresentation(run)
-    if (result.notice) lines.push(`结果完整性：${result.notice}`)
-    if (result.referenced) lines.push(`完整结果引用：${run.resultRef}；UTF-8 ${run.resultBytes} bytes；SHA-256 ${run.resultHash}${result.partial ? '；部分输出' : ''}`)
+    if (result.notice) lines.push(t('core.subagentExport.integrity', { notice: result.notice }))
+    if (result.referenced) lines.push(t('core.subagentExport.fullRef', { ref: run.resultRef ?? '', bytes: run.resultBytes ?? 0, hash: run.resultHash ?? '', partial: result.partial ? t('core.subagentExport.partialSuffix') : '' }))
     if (run.resultSummary || run.partialOutput)
       lines.push(run.resultSummary ?? run.partialOutput ?? '')
+    const tokens = run.usage.unknown ? t('core.subagentExport.unknown') : (run.usage.totalTokens ?? t('core.subagentExport.unknown'))
     lines.push(
-      `工具调用 ${run.schemaVersion === 2 ? `${run.toolCount}；已加载 ${run.toolCalls.length}；记录水位 #${run.lastSeq}；完整性 ${run.coverage.completeness}` : run.toolCalls.length}；Tokens ${run.usage.unknown ? '未知' : (run.usage.totalTokens ?? '未知')}`
+      run.schemaVersion === 2
+        ? t('core.subagentExport.toolSummaryV2', { count: run.toolCount, loaded: run.toolCalls.length, seq: run.lastSeq, completeness: run.coverage.completeness, tokens })
+        : t('core.subagentExport.toolSummaryV1', { count: run.toolCalls.length, tokens })
     )
     if (run.schemaVersion === 2 && (run.coverage.hasMore || run.coverage.completeness !== 'complete'))
-      lines.push('工具记录不完整：此导出仅含当前已加载记录，不能据此判定其余工具未执行。')
-    if (run.durationMs !== undefined) lines.push(`耗时：${(run.durationMs / 1000).toFixed(1)}s`)
+      lines.push(t('core.subagentExport.incompleteRecords'))
+    if (run.durationMs !== undefined) lines.push(t('core.subagentExport.duration', { seconds: (run.durationMs / 1000).toFixed(1) }))
   } else if (tool.name === 'subagent') {
-    lines.push('旧记录未保存结构化详情。')
+    lines.push(t('core.subagentExport.legacyNoDetails'))
     if (tool.result) lines.push(tool.result.split('__SUBAGENT_META__')[0].trim())
   }
   return lines.filter(Boolean).join('\n')

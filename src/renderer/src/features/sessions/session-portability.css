@@ -75,7 +75,7 @@
 
 .session-portability__badge--warn {
   background: var(--bg-hover);
-  color: var(--warning, var(--fg-strong));
+  color: var(--warn-fg);
 }
 
 .session-portability__section {
@@ -275,7 +275,7 @@
 }
 
 .session-portability__notice--warn {
-  border-color: var(--warning, var(--border-strong));
+  border-color: var(--warn);
 }
 
 .session-portability__warnings {

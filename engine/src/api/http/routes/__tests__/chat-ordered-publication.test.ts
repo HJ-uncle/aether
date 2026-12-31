@@ -320,4 +320,31 @@ describe('awaited real chat producer publication', () => {
     expect((await rootRunStore.latest(tenantId, 'p4-compaction'))?.compaction?.phase).toBe('succeeded')
     expect((await createConversationHistory().getFullHistory({ tenantId, sessionId: 'p4-compaction' })).some(message => message.metadata?.isCompactSummary === true)).toBe(true)
   }, 25_000)
+
+  it.each(['false', 'true'] as const)('completing a chat turn never scans unrelated session archives (QA_LOG_ENABLED=%s)', async qaLogEnabled => {
+    vi.stubEnv('QA_LOG_ENABLED', qaLogEnabled)
+    vi.stubEnv('QA_LOG_DIR', path.join(root, 'qa-logs'))
+    const history = createConversationHistory()
+    for (let index = 0; index < 4; index++) {
+      await history.append(
+        { id: `foreign-${index}`, role: 'user', content: 'Unrelated session archive', conversationId: `foreign-turn-${index}` } as Message & { conversationId: string },
+        { tenantId, sessionId: `unrelated-archive-${index}` },
+      )
+    }
+    const base = await app()
+    const tenantSessionsDir = path.resolve(root, 'sessions', tenantId)
+    const listings = vi.spyOn(fs, 'readdirSync')
+    const opens = vi.spyOn(fs.promises, 'open')
+    const reads = vi.spyOn(fs.promises, 'readFile')
+
+    const response = await chat(base, 'p4-scoped-turn', 2)
+    expect(await response.text()).toContain('MAIN_RESULT_primary')
+    await vi.waitFor(async () => expect((await rootRunStore.latest(tenantId, 'p4-scoped-turn'))?.status).toBe('succeeded'))
+
+    expect(listings.mock.calls.map(([dir]) => path.resolve(String(dir)))).not.toContain(tenantSessionsDir)
+    const unrelatedOpened = [...opens.mock.calls, ...reads.mock.calls]
+      .map(([file]) => path.resolve(String(file)))
+      .filter(file => file.startsWith(tenantSessionsDir + path.sep) && path.basename(file).startsWith('unrelated-archive-'))
+    expect(unrelatedOpened).toEqual([])
+  }, 25_000)
 })

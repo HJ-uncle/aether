@@ -1,4 +1,5 @@
 import { mentionToken, type Mention } from './mention-context'
+import { t } from '@renderer/core/i18n'
 
 /** Only anchored reference chips change with an edited attachment. Identical
  * text typed by the user is ordinary prose and must remain untouched. */
@@ -9,7 +10,7 @@ export function replaceImageAttachmentReferences(draft: { text: string; mentions
     if (mention.source !== 'file' || mention.content !== undefined || !mention.path || pathKey(mention.path) !== pathKey(previous.path)) return []
     const token = mentionToken(mention), start = mention.textOffset
     if (start === undefined || start < 0 || draft.text.slice(start, start + token.length) !== token)
-      throw new Error('图片引用的位置已变化，请重新添加图片后再应用编辑。')
+      throw new Error(t('conversation.s1.imageAttachRef.positionChanged'))
     const updated: Mention = { ...mention, path: next.path, displayText: mention.attachmentId ? mention.displayText : next.name, origin: 'attachment',
       ...(mention.attachmentId || next.attachmentId ? { attachmentId: mention.attachmentId ?? next.attachmentId } : {}) }
     return [{ index, start, end: start + token.length, token: mentionToken(updated), mention: updated }]
@@ -17,7 +18,7 @@ export function replaceImageAttachmentReferences(draft: { text: string; mentions
   if (!edits.length) return { text: draft.text, mentions: [...draft.mentions] }
   let text = '', cursor = 0
   for (const edit of edits) {
-    if (edit.start < cursor) throw new Error('图片引用的位置重叠，请重新添加图片后再应用编辑。')
+    if (edit.start < cursor) throw new Error(t('conversation.s1.imageAttachRef.positionOverlapped'))
     text += draft.text.slice(cursor, edit.start) + edit.token
     cursor = edit.end
   }

@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 export interface LspPosition {
   line: number
   character: number
@@ -29,7 +30,7 @@ function position(value: unknown): value is LspPosition {
   )
 }
 function textEdits(value: unknown): LspTextEdit[] {
-  if (!Array.isArray(value)) throw new Error('语言服务未返回有效的文本编辑列表')
+  if (!Array.isArray(value)) throw new Error(t('core.workspaceEdit.invalidTextEdits'))
   return value.map((edit: unknown) => {
     if (
       !object(edit) ||
@@ -38,33 +39,33 @@ function textEdits(value: unknown): LspTextEdit[] {
       !position(edit.range.end) ||
       typeof edit.newText !== 'string'
     )
-      throw new Error('语言服务返回了无效的文本编辑')
+      throw new Error(t('core.workspaceEdit.invalidTextEdit'))
     const { start, end } = edit.range
     if (end.line < start.line || (end.line === start.line && end.character < start.character))
-      throw new Error('语言服务返回了倒置的文本范围')
+      throw new Error(t('core.workspaceEdit.invertedRange'))
     return { range: { start, end }, newText: edit.newText }
   })
 }
 
 /** Validate the whole protocol edit before creating models or changing any user buffer. */
 export function parseWorkspaceTextEdits(value: unknown): LspDocumentEdit[] {
-  if (!object(value)) throw new Error('语言服务未返回有效的工作区编辑')
+  if (!object(value)) throw new Error(t('core.workspaceEdit.invalidWorkspaceEdit'))
   if (value.documentChanges !== undefined) {
-    if (!Array.isArray(value.documentChanges)) throw new Error('工作区文档编辑格式无效')
+    if (!Array.isArray(value.documentChanges)) throw new Error(t('core.workspaceEdit.invalidDocEdits'))
     return value.documentChanges.map((change: unknown) => {
-      if (!object(change)) throw new Error('工作区文档编辑格式无效')
+      if (!object(change)) throw new Error(t('core.workspaceEdit.invalidDocEdits'))
       if (change.kind !== undefined)
-        throw new Error('暂不支持语言服务创建、删除或移动文件；没有应用任何编辑')
+        throw new Error(t('core.workspaceEdit.unsupportedFileOp'))
       if (!object(change.textDocument) || typeof change.textDocument.uri !== 'string')
-        throw new Error('工作区编辑缺少目标文档')
+        throw new Error(t('core.workspaceEdit.missingTargetDoc'))
       const { uri, version } = change.textDocument
       if (version !== undefined && version !== null && !Number.isInteger(version))
-        throw new Error('工作区编辑的文档版本无效')
+        throw new Error(t('core.workspaceEdit.invalidDocVersion'))
       return { uri, version: version as number | null | undefined, edits: textEdits(change.edits) }
     })
   }
   if (value.changes === undefined) return []
-  if (!object(value.changes)) throw new Error('工作区编辑的 changes 格式无效')
+  if (!object(value.changes)) throw new Error(t('core.workspaceEdit.invalidChanges'))
   return Object.entries(value.changes).map(([uri, edits]) => ({ uri, edits: textEdits(edits) }))
 }
 

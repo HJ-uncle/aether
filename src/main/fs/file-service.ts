@@ -17,6 +17,7 @@ import { createGitignoreMatcher, markGitignored } from './gitignore-matcher'
 import { ATTACHMENTS_DIRECTORY } from '../../shared/attachments'
 import { warmLocalImageThumbnail } from '../image-thumbnail'
 import { hasBinaryFileSignature, hasOfficeFileSignature } from '../../shared/file-signature'
+import { tMain } from '../i18n'
 import type {
   CopyIntoWorkspaceInput,
   CopyIntoWorkspaceResult,
@@ -145,15 +146,15 @@ function blockedSystemRoots(): string[] {
 export function assertSafeWorkspaceRoot(realPath: string): void {
   const normalized = normalizeForCompare(realPath)
   if (path.dirname(realPath) === realPath) {
-    throw new Error('不能将磁盘或文件系统根目录授权为工作区')
+    throw new Error(tMain('fsService.denyDiskRoot'))
   }
   for (const blocked of blockedSystemRoots()) {
     if (normalized === blocked) {
-      throw new Error('不能将系统目录授权为工作区')
+      throw new Error(tMain('fsService.denySystemDir'))
     }
     const rel = path.relative(blocked, normalized)
     if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) {
-      throw new Error('不能将系统目录授权为工作区')
+      throw new Error(tMain('fsService.denySystemDir'))
     }
   }
 }
@@ -166,7 +167,7 @@ export function assertSafeExternalReadPath(realPath: string): void {
   const lower = process.platform === 'win32' ? normalized.toLowerCase() : normalized
   const segments = lower.split('/').filter(Boolean)
   if (segments.some(segment => SENSITIVE_EXTERNAL_SEGMENTS.has(segment))) {
-    throw new Error('拒绝读取敏感凭据目录中的外部文件')
+    throw new Error(tMain('fsService.denySensitiveCred'))
   }
   if (process.platform === 'win32') {
     if (
@@ -175,26 +176,26 @@ export function assertSafeExternalReadPath(realPath: string): void {
       lower.includes('/appdata/roaming/microsoft/credentials/') ||
       lower.includes('/windows/system32/config/')
     ) {
-      throw new Error('拒绝读取系统凭据存储中的外部文件')
+      throw new Error(tMain('fsService.denySystemCred'))
     }
   } else if (
     lower === '/etc/shadow' ||
     lower === '/etc/gshadow' ||
     lower === '/etc/master.passwd'
   ) {
-    throw new Error('拒绝读取系统凭据存储中的外部文件')
+    throw new Error(tMain('fsService.denySystemCred'))
   }
 }
 
 /** 授权一个目录作为工作区根 */
 export function allowRoot(root: string): void {
   if (typeof root !== 'string' || !root.trim() || root.includes('\0') || !path.isAbsolute(root)) {
-    throw new Error('工作区根目录路径无效')
+    throw new Error(tMain('fsService.invalidRootPath'))
   }
   const resolved = path.resolve(root)
   const real = realpathSync(resolved)
   if (!statSync(real).isDirectory()) {
-    throw new Error('只能将目录授权为工作区根目录')
+    throw new Error(tMain('fsService.rootMustBeDir'))
   }
   assertSafeWorkspaceRoot(real)
   allowedRoots.add(normalizeForCompare(real))
@@ -232,7 +233,7 @@ export function assertAllowed(target: string): string {
     const rel = path.relative(root, normalized)
     if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) return resolved
   }
-  throw new Error('拒绝访问工作区之外的路径。请先通过「打开文件夹」授权该目录。')
+  throw new Error(tMain('fsService.outsideWorkspace'))
 }
 
 /** 弹出系统目录选择框，选中后自动授权 */
@@ -242,7 +243,7 @@ export async function pickFolder(owner?: BrowserWindow | null): Promise<string |
   // (especially when switching views), making the folder
   // button look as if it did nothing and preventing a workspace switch.
   const options: OpenDialogOptions = {
-    title: '打开文件夹',
+    title: tMain('dialog.fs.openFolder'),
     properties: ['openDirectory', 'createDirectory']
   }
   const result = owner
@@ -345,20 +346,20 @@ export async function readFile(filePath: string): Promise<FsFileContent> {
 /** The Work receipt recovery flow uses this read-only bridge without registering a root. */
 export async function readExternalFile(filePath: string): Promise<FsFileContent> {
   if (typeof filePath !== 'string' || !filePath.trim() || filePath.includes('\0') || !path.isAbsolute(filePath)) {
-    throw new Error('外部文件路径无效')
+    throw new Error(tMain('fsService.invalidExternalPath'))
   }
   const candidate = path.resolve(filePath)
   const canonical = canonicalExistingTarget(candidate)
   assertSafeExternalReadPath(canonical)
   const stat = await fsp.stat(canonical)
-  if (!stat.isFile()) throw new Error('只能打开文件，不能预览文件夹')
+  if (!stat.isFile()) throw new Error(tMain('fsService.cannotPreviewFolder'))
   return readFileContents(canonical)
 }
 
 /** 写入工作区外的本机文件（仅本地引擎允许，且阻断敏感凭据目录） */
 export async function writeExternalFile(filePath: string, content: string): Promise<FsStat> {
   if (typeof filePath !== 'string' || !filePath.trim() || filePath.includes('\0') || !path.isAbsolute(filePath)) {
-    throw new Error('文件路径无效')
+    throw new Error(tMain('fsService.invalidPath'))
   }
   const candidate = path.resolve(filePath)
   assertSafeExternalReadPath(candidate)
@@ -366,7 +367,7 @@ export async function writeExternalFile(filePath: string, content: string): Prom
   assertSafeExternalReadPath(canonical)
   const existing = await fsp.lstat(canonical).catch(() => null)
   if (existing && !existing.isFile()) {
-    throw new Error('只能编辑普通文件，不能覆盖文件夹')
+    throw new Error(tMain('fsService.cannotEditFolder'))
   }
   await fsp.mkdir(path.dirname(canonical), { recursive: true })
   const temporary = `${canonical}.aether-write-${randomUUID()}.tmp`
@@ -402,21 +403,21 @@ export async function pickFile(owner: BrowserWindow, defaultPath?: string): Prom
       }
     } catch { /* ignore invalid or sensitive defaultPath hint */ }
   }
-  const result = await dialog.showOpenDialog(owner, { title: '打开文件', defaultPath: hintPath, properties: ['openFile'] })
+  const result = await dialog.showOpenDialog(owner, { title: tMain('dialog.fs.openFile'), defaultPath: hintPath, properties: ['openFile'] })
   if (result.canceled || result.filePaths.length === 0) return null
   const picked = path.resolve(result.filePaths[0])
   const canonical = await fsp.realpath(picked)
   const info = await fsp.lstat(canonical, { bigint: true })
-  if (!info.isFile()) throw new Error('只能打开普通文件，不能预览文件夹')
+  if (!info.isFile()) throw new Error(tMain('fsService.onlyRegularFile'))
   return { path: picked, canonical, dev: info.dev, ino: info.ino }
 }
 
 export async function readPickedFile(file: PickedLocalFile, purpose: 'preview' | 'attachment'): Promise<FsFileContent | ArrayBuffer> {
   const assertSameFile = (info: { isFile(): boolean; dev: bigint; ino: bigint }): void => {
-    if (!info.isFile() || info.dev !== file.dev || info.ino !== file.ino) throw new Error('文件已被替换，请重新打开')
+    if (!info.isFile() || info.dev !== file.dev || info.ino !== file.ino) throw new Error(tMain('fsService.fileReplaced'))
   }
   const assertSamePath = async (): Promise<void> => {
-    if (await fsp.realpath(file.path) !== file.canonical) throw new Error('文件路径已变化，请重新打开')
+    if (await fsp.realpath(file.path) !== file.canonical) throw new Error(tMain('fsService.pathChanged'))
     assertSameFile(await fsp.lstat(file.canonical, { bigint: true }))
   }
   await assertSamePath()
@@ -424,14 +425,14 @@ export async function readPickedFile(file: PickedLocalFile, purpose: 'preview' |
   try {
     const before = await handle.stat({ bigint: true })
     assertSameFile(before)
-    if (purpose === 'attachment' && before.size > BigInt(20 * 1024 * 1024)) throw new Error('文件超过 20 MB，请缩小文件后重试')
+    if (purpose === 'attachment' && before.size > BigInt(20 * 1024 * 1024)) throw new Error(tMain('fsService.fileTooLarge20MB'))
     const size = Number(before.size)
     const result = purpose === 'attachment'
       ? bufferBytes(await readPrefix(handle, size))
       : await readFilePreview(handle, file.path, size)
     const after = await handle.stat({ bigint: true })
     if (after.size !== before.size || after.mtimeNs !== before.mtimeNs || after.ctimeNs !== before.ctimeNs) {
-      throw new Error('读取期间文件发生了变化，请刷新后重试')
+      throw new Error(tMain('fsService.changedDuringRead'))
     }
     await assertSamePath()
     return result
@@ -442,13 +443,13 @@ export async function readPickedFile(file: PickedLocalFile, purpose: 'preview' |
 
 export function assertLocalExplorerPath(target: unknown): string {
   if (typeof target !== 'string' || target.includes('\0') || !path.isAbsolute(target)) {
-    throw new Error('请选择有效的本机文件或文件夹')
+    throw new Error(tMain('fsService.selectValidItem'))
   }
   const resolved = path.resolve(target)
   if (process.platform === 'win32' && !/^[a-z]:[\\/]/i.test(target)) {
     // Keep the existing workspace scope for UNC shares; never pass drive-relative or device paths to the shell.
     if (!/^[\\/]{2}[^\\/.?][^\\/]*[\\/][^\\/]+/.test(target)) {
-      throw new Error('请选择有效的本机文件或文件夹')
+      throw new Error(tMain('fsService.selectValidItem'))
     }
     assertAllowed(resolved)
   }
@@ -458,19 +459,19 @@ export function assertLocalExplorerPath(target: unknown): string {
 export async function resolveRevealTarget(target: unknown): Promise<string> {
   const resolved = assertLocalExplorerPath(target)
   const info = await fsp.lstat(resolved).catch(error => {
-    throw new Error('文件或文件夹不存在或已不可访问', { cause: error })
+    throw new Error(tMain('fsService.notAccessible'), { cause: error })
   })
-  if (!info.isFile() && !info.isDirectory() && !info.isSymbolicLink()) throw new Error('只能定位文件或文件夹')
+  if (!info.isFile() && !info.isDirectory() && !info.isSymbolicLink()) throw new Error(tMain('fsService.onlyRevealItem'))
   return resolved
 }
 
 export async function resolveSystemOpenTarget(target: unknown): Promise<string> {
   const resolved = assertLocalExplorerPath(target)
   const info = await fsp.lstat(resolved).catch(error => {
-    throw new Error('本机未找到该文件，无法在系统中打开', { cause: error })
+    throw new Error(tMain('fsService.notFoundLocal'), { cause: error })
   })
   if (!info.isFile() && !info.isDirectory() && !info.isSymbolicLink()) {
-    throw new Error('只能打开普通文件或文件夹')
+    throw new Error(tMain('fsService.onlyOpenRegular'))
   }
   const canonical = canonicalExistingTarget(resolved)
   assertSafeExternalReadPath(canonical)
@@ -557,14 +558,14 @@ export async function copyIntoWorkspace(
 
 export async function createFile(filePath: string): Promise<void> {
   const safePath = assertAllowed(filePath)
-  if (existsSync(safePath)) throw new Error('同名文件已存在')
+  if (existsSync(safePath)) throw new Error(tMain('fsService.fileExists'))
   await fsp.mkdir(path.dirname(safePath), { recursive: true })
   await fsp.writeFile(safePath, '', 'utf-8')
 }
 
 export async function createFolder(folderPath: string): Promise<void> {
   const safePath = assertAllowed(folderPath)
-  if (existsSync(safePath)) throw new Error('同名文件夹已存在')
+  if (existsSync(safePath)) throw new Error(tMain('fsService.dirExists'))
   await fsp.mkdir(safePath, { recursive: true })
 }
 
@@ -572,7 +573,7 @@ export async function createFolder(folderPath: string): Promise<void> {
 export async function renamePath(srcPath: string, destPath: string): Promise<void> {
   const safeSrc = assertAllowed(srcPath)
   const safeDest = assertAllowed(destPath)
-  if (existsSync(safeDest)) throw new Error('目标已存在')
+  if (existsSync(safeDest)) throw new Error(tMain('fsService.targetExists'))
   await fsp.mkdir(path.dirname(safeDest), { recursive: true })
   await fsp.rename(safeSrc, safeDest)
 }
@@ -588,7 +589,7 @@ export async function renamePath(srcPath: string, destPath: string): Promise<voi
 export async function copyPath(srcPath: string, destPath: string): Promise<void> {
   const safeSrc = assertAllowed(srcPath)
   const safeDest = assertAllowed(destPath)
-  if (existsSync(safeDest)) throw new Error('目标已存在')
+  if (existsSync(safeDest)) throw new Error(tMain('fsService.targetExists'))
   await fsp.mkdir(path.dirname(safeDest), { recursive: true })
   await fsp.cp(safeSrc, safeDest, { recursive: true })
 }

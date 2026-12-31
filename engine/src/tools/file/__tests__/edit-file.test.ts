@@ -137,7 +137,9 @@ describe('batch exact edit', () => {
       alias = path.join(root, 'linked.txt')
       fs.linkSync(item.path, alias)
     }
+    ctx.currentToolCallId = 'edit'; ctx.emitFileBatchProgress = vi.fn()
     const result = await editFileTool.execute({ files: [independent, item, { ...item, path: alias }] }, ctx)
+    expect(ctx.emitFileBatchProgress).not.toHaveBeenCalled()
     expect(result).toMatchObject({ success: false, error: 'EDIT_BATCH_PREFLIGHT_FAILED' })
     expect(JSON.parse(result.output)).toMatchObject({ preflightFailed: true, succeededCount: 0, failedCount: 3, files: [
       { error: 'EDIT_BATCH_NOT_EXECUTED' }, { error: 'FILE_BATCH_TARGET_CONFLICT' }, { error: 'FILE_BATCH_TARGET_CONFLICT' },
@@ -153,7 +155,10 @@ describe('batch exact edit', () => {
     const last = batchItem(['valid-last.txt', 'alpha', 'gamma'])
     fs.writeFileSync(stale.path, 'alpha plus external change')
     const actualHash = hashFileContent('alpha plus external change')
-    const result = await editFileTool.execute({ files: [first, stale, noMatch, last] }, ctx)
+    const progress = vi.fn()
+    const result = await editFileTool.execute({ files: [first, stale, noMatch, last] },
+      { ...ctx, currentToolCallId: 'edit', emitFileBatchProgress: progress })
+    expect(progress.mock.calls).toEqual([0, 1, 2, 3].map(processed => [{ toolCallId: 'edit', processed, total: 4 }]))
     expect(result).toMatchObject({ success: false, error: 'EDIT_BATCH_FAILED', metadata: { fileMutationApplied: true } })
     expect(JSON.parse(result.output)).toMatchObject({
       batchStatus: 'partial_success',
@@ -210,6 +215,114 @@ describe('batch exact edit', () => {
         output: { expectedHash: hashFileContent(actual), sha256: hashFileContent(actual).slice(7) } }, { success: true }] })
     expect([first.path, second.path, third.path].map(file => fs.readFileSync(file, 'utf8'))).toEqual(['first', actual, 'third'])
     expect(await store.list(ctx.tenantId, ctx.sessionId)).toHaveLength(2)
+  })
+
+  it('isolates per-file argument errors so valid siblings succeed and reports exact files[i] diagnostics without leaking actual hash', async () => {
+    const validFirst = batchItem(['good-first.txt', 'alpha', 'beta'])
+    const badHash = batchItem(['bad-hash.txt', 'alpha', 'should-not-write'])
+    const emptyEdit = batchItem(['empty-edit.txt', 'alpha', 'should-not-write'])
+    const validLast = batchItem(['good-last.txt', 'alpha', 'gamma'])
+    const truncatedHash = badHash.expectedHash.slice(0, -1) // 63 hex chars instead of 64
+    const result = await editFileTool.execute({
+      files: [
+        validFirst,
+        { ...badHash, expectedHash: truncatedHash },
+        { path: '', expectedHash: validFirst.expectedHash, edits: [{ oldText: 'alpha', newText: 'x' }] },
+        { ...emptyEdit, edits: [{ oldText: '', newText: 'x' }] },
+        validLast,
+      ],
+    }, ctx)
+    expect(result).toMatchObject({ success: false, error: 'EDIT_BATCH_FAILED', metadata: { fileMutationApplied: true } })
+    const body = JSON.parse(result.output)
+    expect(body).toMatchObject({
+      batchStatus: 'partial_success',
+      preflightFailed: false,
+      succeededCount: 2,
+      failedCount: 3,
+    })
+    expect(body.files[0]).toMatchObject({ success: true, error: null, output: { expectedHash: hashFileContent('beta'), fileMutationApplied: true } })
+    expect(body.files[1]).toMatchObject({
+      path: fs.realpathSync.native(badHash.path),
+      success: false,
+      error: 'EDIT_INVALID_ARGUMENTS',
+      output: { expectedHash: null, sha256: null, requestedHash: truncatedHash, fileMutationApplied: false },
+    })
+    expect(body.files[1].output.message).toContain('files[1]')
+    expect(body.files[1].output.message).toContain('expectedHash')
+    expect(body.files[1].output.message).toContain('got 63')
+    expect(body.files[1].output.message).not.toContain(badHash.expectedHash)
+    expect(body.files[2]).toMatchObject({ path: '', success: false, error: 'EDIT_INVALID_ARGUMENTS', output: { fileMutationApplied: false } })
+    expect(body.files[2].output.message).toContain('files[2]')
+    expect(body.files[2].output.message).toContain('path')
+    expect(body.files[3]).toMatchObject({ path: fs.realpathSync.native(emptyEdit.path), success: false, error: 'EDIT_INVALID_ARGUMENTS', output: { fileMutationApplied: false } })
+    expect(body.files[3].output.message).toContain('files[3]')
+    expect(body.files[3].output.message).toContain('edits[0].oldText')
+    expect(body.files[4]).toMatchObject({ success: true, error: null, output: { expectedHash: hashFileContent('gamma'), fileMutationApplied: true } })
+    expect(fs.readFileSync(validFirst.path, 'utf8')).toBe('beta')
+    expect(fs.readFileSync(badHash.path, 'utf8')).toBe('alpha')
+    expect(fs.readFileSync(emptyEdit.path, 'utf8')).toBe('alpha')
+    expect(fs.readFileSync(validLast.path, 'utf8')).toBe('gamma')
+    expect(await store.list(ctx.tenantId, ctx.sessionId)).toHaveLength(2)
+  })
+
+  it('fails the whole batch with itemized diagnostics when every item has invalid arguments', async () => {
+    const first = batchItem(['all-bad-1.txt', 'alpha', 'beta'])
+    const second = batchItem(['all-bad-2.txt', 'alpha', 'gamma'])
+    const result = await editFileTool.execute({
+      files: [
+        { ...first, expectedHash: first.expectedHash.slice(0, -1) },
+        { ...second, edits: [] },
+      ],
+    }, ctx)
+    expect(result).toMatchObject({
+      success: false,
+      error: 'EDIT_INVALID_ARGUMENTS',
+      metadata: {
+        batch: true,
+        preflightFailed: true,
+        batchStatus: 'all_failed',
+        succeededCount: 0,
+        failedCount: 2,
+        fileMutationApplied: false,
+        invalidItems: [{ index: 0 }, { index: 1 }],
+      },
+    })
+    expect(result.output).toContain('files[0]')
+    expect(result.output).toContain('got 63')
+    expect(result.output).toContain('files[1]')
+    expect(result.output).toContain('edits')
+    expect(fs.readFileSync(first.path, 'utf8')).toBe('alpha')
+    expect(fs.readFileSync(second.path, 'utf8')).toBe('alpha')
+    expect(await store.list(ctx.tenantId, ctx.sessionId)).toEqual([])
+  })
+
+  it('still aborts the whole batch when an invalid-argument item escapes the workspace or duplicates a sibling target', async () => {
+    const valid = batchItem(['safe.txt', 'alpha', 'beta'])
+    const escapedWithBadHash = await editFileTool.execute({
+      files: [
+        valid,
+        { path: path.resolve(root, '..', 'outside.txt'), expectedHash: 'sha256:short', edits: [{ oldText: 'alpha', newText: 'beta' }] },
+      ],
+    }, ctx)
+    expect(escapedWithBadHash).toMatchObject({ success: false, error: 'EDIT_BATCH_PREFLIGHT_FAILED' })
+    expect(JSON.parse(escapedWithBadHash.output)).toMatchObject({ preflightFailed: true, succeededCount: 0, failedCount: 2 })
+    expect(fs.readFileSync(valid.path, 'utf8')).toBe('alpha')
+
+    const duplicateWithBadHash = await editFileTool.execute({
+      files: [
+        valid,
+        { path: valid.path, expectedHash: valid.expectedHash.slice(0, -1), edits: [{ oldText: 'alpha', newText: 'gamma' }] },
+      ],
+    }, ctx)
+    expect(duplicateWithBadHash).toMatchObject({ success: false, error: 'EDIT_BATCH_PREFLIGHT_FAILED' })
+    expect(JSON.parse(duplicateWithBadHash.output)).toMatchObject({
+      preflightFailed: true,
+      succeededCount: 0,
+      failedCount: 2,
+      files: [{ error: 'FILE_BATCH_TARGET_CONFLICT' }, { error: 'FILE_BATCH_TARGET_CONFLICT' }],
+    })
+    expect(fs.readFileSync(valid.path, 'utf8')).toBe('alpha')
+    expect(await store.list(ctx.tenantId, ctx.sessionId)).toEqual([])
   })
 })
 
@@ -378,11 +491,13 @@ describe('D6 exact text edits with full byte versions', () => {
   })
 
   it('locates multiple replacements against the same original text rather than cascading new matches', async () => {
+    ctx.currentToolCallId = 'edit'; ctx.emitFileBatchProgress = vi.fn()
     const { file, expectedHash } = seed()
     const result = await editFileTool.execute({ path: file, expectedHash, edits: [
       { oldText: 'beta', newText: 'alpha' }, { oldText: 'alpha', newText: 'beta' },
     ] }, ctx)
     expect(result.success).toBe(true)
+    expect(ctx.emitFileBatchProgress).not.toHaveBeenCalled()
     expect(fs.readFileSync(file, 'utf8')).toBe('beta=1\r\nalpha=2\r\n')
     expect(await store.list(ctx.tenantId, ctx.sessionId)).toHaveLength(1)
   })
@@ -425,6 +540,19 @@ describe('D6 exact text edits with full byte versions', () => {
     expect(fs.readFileSync(file)).toEqual(Buffer.from(content))
     expect(fs.statSync(file).mtimeMs).toBe(before.mtimeMs)
     expect(await store.list(ctx.tenantId, ctx.sessionId)).toEqual([])
+  })
+
+  it.each([
+    { name: 'truncated sha256 hash', expectedHash: `sha256:${'a'.repeat(63)}`, expectText: 'got 63' },
+    { name: 'uppercase sha256 hash', expectedHash: `sha256:${'A'.repeat(64)}`, expectText: 'lowercase' },
+    { name: 'missing hash sentinel', expectedHash: 'missing', expectText: 'write_file' },
+    { name: 'hash without sha256 prefix', expectedHash: 'a'.repeat(64), expectText: 'sha256:' },
+  ])('reports exact field diagnostics for single-file $name', async ({ expectedHash, expectText }) => {
+    const { file } = seed('alpha')
+    const result = await editFileTool.execute({ path: file, expectedHash, edits: [{ oldText: 'alpha', newText: 'beta' }] }, ctx)
+    expect(result).toMatchObject({ success: false, error: 'EDIT_INVALID_ARGUMENTS', metadata: { code: 'EDIT_INVALID_ARGUMENTS', fileMutationApplied: false } })
+    expect(result.output).toContain(expectText)
+    expect(fs.readFileSync(file, 'utf8')).toBe('alpha')
   })
 
   it('refuses a stale full-file hash even when the selected oldText still matches', async () => {

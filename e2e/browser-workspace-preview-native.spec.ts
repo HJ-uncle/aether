@@ -53,7 +53,7 @@ test('AI 打开独立任务 HTML 时在真实浏览器中运行脚本并加载�
   } }
   const main = join(fixture, 'main.cjs')
   await build({ stdin: { contents: `
-    import {app,BrowserWindow} from 'electron';
+    import {app,BrowserWindow,webContents} from 'electron';
     import {createServer} from 'node:http';
     import {BrowserService} from ${JSON.stringify(join(root, 'src/main/browser/service.ts'))};
     import {BrowserPreviewServer} from ${JSON.stringify(join(root, 'src/main/browser-preview.ts'))};
@@ -62,8 +62,8 @@ test('AI 打开独立任务 HTML 时在真实浏览器中运行脚本并加载�
     import {engineHost} from './src/main/engine/host';
     app.setPath('userData',${JSON.stringify(join(fixture, 'profile'))});
     app.whenReady().then(async()=>{
-      const owner=new BrowserWindow({width:960,height:700,useContentSize:true,show:true,webPreferences:{backgroundThrottling:false}});
-      await owner.loadURL('about:blank');
+      const owner=new BrowserWindow({width:960,height:700,useContentSize:true,show:true,webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false,webviewTag:true,backgroundThrottling:false}});
+      await owner.loadURL('data:text/html,'+encodeURIComponent('<!doctype html><html><body style="margin:0;overflow:hidden;"><div id="host" style="position:fixed;inset:0;"></div></body></html>'));
       const workspace=${JSON.stringify(workspace)};
       const pending=[],requests=[];
       const engine=createServer((request,response)=>{
@@ -95,29 +95,46 @@ test('AI 打开独立任务 HTML 时在真实浏览器中运行脚本并加载�
       engineHost.setSnapshot({mode:'embedded',phase:'ready',baseUrl,port:null,pid:null,adopted:false,entryPath:null,
         runtimeSource:null,version:null,dataDir:null,error:null,updatedAt:1,instanceId:'native-test'});
       const preview=new BrowserPreviewServer();
-      const service=new BrowserService(()=>owner,()=>{},(context,url)=>workspacePreviewUrl(context,url,preview));
+      const service=new BrowserService(()=>owner,event=>{
+        if(event.type==='mount-webview'){
+          void owner.webContents.executeJavaScript(\`(() => {
+            const wv=document.createElement('webview');
+            wv.dataset.tabId=\${JSON.stringify(event.tabId)};
+            wv.setAttribute('partition','aether-wv-token:'+\${JSON.stringify(event.attachToken)});
+            wv.setAttribute('allowpopups','');
+            wv.setAttribute('src','about:blank');
+            wv.style.cssText='position:fixed;inset:0;width:100%;height:100%;display:inline-flex;border:0;';
+            document.getElementById('host').appendChild(wv);
+          })()\`);
+        }else if(event.type==='unmount-webview'){
+          void owner.webContents.executeJavaScript(\`document.querySelector('webview[data-tab-id="'+ \${JSON.stringify(event.tabId)} +'"]')?.remove()\`);
+        }else if(event.type==='paint-lease'&&event.active){
+          service.confirmPaintLease(event.tabId,event.requestId);
+        }
+      },(context,url)=>workspacePreviewUrl(context,url,preview),preview);
+      service.attachHostWindow(owner);
       service.updateSettings({aiEnabled:true,persistSession:false,zoomFactor:1,defaultViewport:null});
       const bridge=new BrowserEngineBridge(service,()=>{});
       const state=globalThis.nativePreview={
         ready:false,requests,
         async readPage(){
           const tab=service.list()[0];if(!tab)throw new Error('No native browser tab');
-          const view=owner.contentView.children.find(child=>child.webContents?.id&&child.webContents.getURL()===tab.url);
-          if(!view)throw new Error('No real WebContentsView for '+tab.url);
-          return view.webContents.executeJavaScript(\`({
+          const guest=webContents.getAllWebContents().find(wc=>!wc.isDestroyed()&&wc.getURL()===tab.url);
+          if(!guest)throw new Error('No real guest <webview> for '+tab.url);
+          return guest.executeJavaScript(\`({
             title:document.title,protocol:location.protocol,url:location.href,
             heading:document.querySelector('h1')?.textContent,status:document.getElementById('status')?.textContent,
             scriptRan:window.gomokuScriptRan===true,boardReady:document.getElementById('board')?.dataset.ready,
             cells:document.querySelectorAll('#board button').length,
             boardColor:getComputedStyle(document.getElementById('board')).backgroundColor,
-            resources:performance.getEntriesByType('resource').map(entry=>entry.name)
+            resources:[...Array.from(document.styleSheets,s=>s.href),...Array.from(document.scripts,s=>s.src)].filter(Boolean)
           })\`);
         },
         async capture(){
           const tab=service.list()[0];
-          const view=owner.contentView.children.find(child=>child.webContents?.getURL()===tab.url);
-          if(!view)throw new Error('No view to capture');
-          return (await view.webContents.capturePage()).toPNG().toString('base64');
+          const guest=webContents.getAllWebContents().find(wc=>!wc.isDestroyed()&&wc.getURL()===tab.url);
+          if(!guest)throw new Error('No guest <webview> to capture');
+          return (await guest.capturePage()).toPNG().toString('base64');
         }
       };
       app.on('before-quit',()=>{bridge.dispose();service.dispose();preview.dispose();engine.closeAllConnections();engine.close();});
@@ -139,11 +156,12 @@ test('AI 打开独立任务 HTML 时在真实浏览器中运行脚本并加载�
   await expect.poll(() => app!.evaluate(() => (globalThis as typeof globalThis & { nativePreview?: Harness }).nativePreview?.result?.requestId)).toBe('open-native')
   const result = await app.evaluate(() => (globalThis as typeof globalThis & { nativePreview: Harness }).nativePreview.result)
   expect(result, result?.error).toMatchObject({ requestId: 'open-native', success: true })
-  const opened = JSON.parse(result?.output ?? '{}') as { url?: string; title?: string; error?: string }
+  const opened = JSON.parse(result?.output ?? '{}') as { url?: string; title?: string; error?: string; previewFile?: { path: string; name: string } }
   expect(opened.error).toBeUndefined()
-  expect(new URL(opened.url!).protocol).toBe('http:')
-  expect(new URL(opened.url!).hostname).toBe('127.0.0.1')
+  expect(new URL(opened.url!).protocol).toBe('aether-preview:')
+  expect(opened.url).not.toContain('127.0.0.1')
   expect(opened.url).not.toContain('file:')
+  expect(opened.previewFile?.name).toBe('gomoku.html')
   expect(opened.title).toBe('Gomoku native preview')
 
   await expect.poll(() => app!.evaluate(async () => {
@@ -151,7 +169,7 @@ test('AI 打开独立任务 HTML 时在真实浏览器中运行脚本并加载�
     return page.scriptRan && page.boardColor === 'rgb(240, 200, 120)'
   })).toBe(true)
   const page = await app.evaluate(async () => (globalThis as typeof globalThis & { nativePreview: Harness }).nativePreview.readPage())
-  expect(page).toMatchObject({ title: 'Gomoku native preview', protocol: 'http:', heading: 'Native Gomoku',
+  expect(page).toMatchObject({ title: 'Gomoku native preview', protocol: 'aether-preview:', heading: 'Native Gomoku',
     status: 'Relative JavaScript executed', scriptRan: true, boardReady: 'true', cells: 9, boardColor: 'rgb(240, 200, 120)' })
   expect(page.resources).toEqual(expect.arrayContaining([expect.stringContaining('/gomoku.css'), expect.stringContaining('/gomoku.js')]))
   const requests = await app.evaluate(() => (globalThis as typeof globalThis & { nativePreview: Harness }).nativePreview.requests)

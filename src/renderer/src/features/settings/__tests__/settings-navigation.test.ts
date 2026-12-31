@@ -33,6 +33,7 @@ describe('settings section consolidation & backward compatibility', () => {
     const cases: Array<[string, string, string | undefined]> = [
       ['代码图', 'knowledge-memory', 'codegraph'],
       ['代码索引', 'knowledge-memory', 'codegraph'],
+      ['记忆体', 'knowledge-memory', 'memory'],
       ['长期记忆', 'knowledge-memory', 'memory'],
       ['知识库', 'knowledge-memory', 'knowledge'],
       ['Skill', 'extensions', 'skills'],

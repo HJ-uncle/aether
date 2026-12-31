@@ -66,7 +66,7 @@
 
 引擎入口：`engine/src/core/subagent/`、`src/tools/subagent/subagent-tool.ts`、`src/core/agent-loop/react.ts`、`src/api/http/routes/subagent.ts`。
 
-IDE 入口：`src/shared/subagent.ts`、`src/renderer/src/core/engine/subagent-state.ts`、`subagent-store.ts`、`chat-history.ts`、`useChat.ts`、`src/renderer/src/contrib/chat/SubagentCard.tsx`。
+IDE 入口：`src/shared/subagent.ts`、`src/renderer/src/core/engine/subagent-state.ts`、`subagent-store.ts`、`chat-history.ts`、`useChat.ts`、`src/renderer/src/contrib/chat/SubagentCard.tsx`（注：历史路径，`contrib/` 目录现已重整，不再对应现行代码）。
 
 ## 验证
 
@@ -86,8 +86,8 @@ IDE 入口：`src/shared/subagent.ts`、`src/renderer/src/core/engine/subagent-s
 
 - 引擎 typecheck/build 通过；13 文件、**110/110 测试通过**，覆盖主循环、runtime/store/outbox、物理请求、模型继承、工作目录、命令/MCP/队列取消、权限、HTTP tenant 隔离。
 - IDE typecheck/build 通过；新增子任务状态、回放和导出纯函数测试 **15/15 通过**。
-- Electron `e2e/subagent-lifecycle.spec.ts` **3/3 通过**：同轮真实文件读取成功+400失败、运行中刷新重连、真实断开单个 provider 连接且兄弟继续、切换历史/重启/Markdown 实际落盘。
-- Electron `e2e/lsp-diagnostics.spec.ts` **3/3 通过**：引擎就绪、保存诊断与问题跳转、渲染无未捕获错误。最终 IDE 相关回归共 **21/21 通过**。
+- Electron `e2e/subagent-lifecycle.spec.ts`（历史用例，现已重整移除）**3/3 通过**：同轮真实文件读取成功+400失败、运行中刷新重连、真实断开单个 provider 连接且兄弟继续、切换历史/重启/Markdown 实际落盘。
+- Electron `e2e/lsp-diagnostics.spec.ts`（历史用例，现已重整移除）**3/3 通过**：引擎就绪、保存诊断与问题跳转、渲染无未捕获错误。最终 IDE 相关回归共 **21/21 通过**。
 - 真实 `deepseek-v4.1-flash` 最小只读冒烟成功：调用 read_file 读取独立 probe.txt，输出标记一致，run=succeeded；本次 usage 1540 tokens。没有把用户项目文件发送给模型，也没有改动真实会话历史。
 
 真机验收发现已有 Monaco 0.56 API 兼容错误：`monaco.languages.typescript` 运行时为空。已在 `src/renderer/src/core/lsp/ts-client.ts` 改为正式 `monaco.typescript` API，删除掩盖问题的强转；LSP 真机用例通过。LSP 测试夹具缩到 `.e2e-tmp/lsp-diagnostics`，避免删除其他任务的夹具。

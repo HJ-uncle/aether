@@ -6,10 +6,11 @@ import {
   type DisplayHistoryCache,
   type DisplayHistoryPage
 } from './display-history'
+import { t } from '../i18n'
 
 export class DisplayHistoryUnsupportedError extends Error {
   constructor() {
-    super('当前引擎暂不支持完整对话浏览，当前显示的是可恢复记录；请更新引擎后重新加载')
+    super(t('core.displayHistory.unsupportedEngine'))
     this.name = 'DisplayHistoryUnsupportedError'
   }
 }
@@ -89,7 +90,7 @@ function pickMissingAnchors(
 }
 
 const HISTORY_CONCURRENCY = 3
-const DISPLAY_RETRY_DELAY_MS = 80
+const DISPLAY_RETRY_DELAYS_MS = [80, 320]
 
 function retryableDisplayCode(code: number): boolean {
   if ([404, 40400, 405, 501, 50101].includes(code)) return false
@@ -105,7 +106,7 @@ function retryableDisplayError(cause: unknown): boolean {
 function displayRequestError(anchorMessageId: string | undefined, limit: number, cause?: unknown): DisplayHistoryError {
   const httpCode = cause && typeof cause === 'object' && 'code' in cause && typeof cause.code === 'number'
     ? cause.code : undefined
-  return new DisplayHistoryError('display.request_failed', '暂时无法读取历史记录，请重试', {
+  return new DisplayHistoryError('display.request_failed', t('core.displayHistory.readRetry'), {
     ...(anchorMessageId ? { anchorMessageId } : {}),
     limit,
     ...(httpCode === undefined ? {} : { httpCode })
@@ -116,31 +117,25 @@ function cancelledDisplayRequest(): EngineRequestResult<unknown> {
   return { ok: false, code: 499, message: 'display read cancelled', data: null }
 }
 
-async function waitForDisplayRetry(current: () => boolean): Promise<boolean> {
-  if (!current()) return false
-  await new Promise<void>(resolve => setTimeout(resolve, DISPLAY_RETRY_DELAY_MS))
-  return current()
-}
-
 async function requestDisplayPageWithRetry(
   request: CompleteDisplayHistoryOptions['request'],
   anchor: string | undefined,
   limit: number,
   index: DisplayHistoryPage | undefined,
-  current: () => boolean
+  current: () => boolean,
+  retries = 1
 ): Promise<EngineRequestResult<unknown>> {
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; ; attempt++) {
     if (!current()) return cancelledDisplayRequest()
     try {
       const result = await request(anchor, limit, index)
-      if (result.ok || attempt === 1 || !retryableDisplayCode(result.code)) return result
-      if (!await waitForDisplayRetry(current)) return cancelledDisplayRequest()
+      if (result.ok || attempt === retries || !retryableDisplayCode(result.code)) return result
     } catch (cause) {
-      if (attempt === 1 || !retryableDisplayError(cause)) throw displayRequestError(anchor, limit, cause)
-      if (!await waitForDisplayRetry(current)) return cancelledDisplayRequest()
+      if (attempt === retries || !retryableDisplayError(cause)) throw displayRequestError(anchor, limit, cause)
     }
+    if (!current()) return cancelledDisplayRequest()
+    await new Promise<void>(resolve => setTimeout(resolve, DISPLAY_RETRY_DELAYS_MS[attempt]))
   }
-  throw displayRequestError(anchor, limit)
 }
 
 /** Build a complete opening transcript without publishing intermediate pages.
@@ -178,8 +173,10 @@ export async function loadCompleteDisplayHistory({ sessionId, previous, userMess
       // read; the validator below will only inherit it for the exact epoch we
       // already accepted.
       const knownIndex = cache?.page
+      // Only a targeted window gets the longer retry budget, never a bulk read.
+      const retries = !complete && allowProcessWindows && batch[0] ? DISPLAY_RETRY_DELAYS_MS.length : 1
       const results = batch.length === 1
-        ? [await requestDisplayPageWithRetry(request, batch[0], limit, knownIndex, current)]
+        ? [await requestDisplayPageWithRetry(request, batch[0], limit, knownIndex, current, retries)]
         : await Promise.all(batch.map(anchor => requestDisplayPageWithRetry(request, anchor, limit, knownIndex, current)))
       if (!current()) return null
       let restart = false
@@ -193,7 +190,7 @@ export async function loadCompleteDisplayHistory({ sessionId, previous, userMess
             break
           }
           if ([404, 405, 501, 50101].includes(result.code)) throw new DisplayHistoryUnsupportedError()
-          throw new DisplayHistoryError('display.request_failed', '暂时无法读取历史记录，请重试', {
+          throw new DisplayHistoryError('display.request_failed', t('core.displayHistory.readRetry'), {
             ...(anchor ? { anchorMessageId: anchor } : {}),
             limit,
             httpCode: result.code
@@ -204,7 +201,7 @@ export async function loadCompleteDisplayHistory({ sessionId, previous, userMess
         if (!changed && wanted) {
           const indexed = new Set(page.turns.map(turn => turn.userMessageId))
           if ([...wanted].some(id => !indexed.has(id))) {
-            throw new DisplayHistoryError('display.revision_changed', '历史记录在加载期间发生变化，请重新加载', {
+            throw new DisplayHistoryError('display.revision_changed', t('core.displayHistory.changedDuringLoad'), {
               expectedRevision: epoch?.revision ?? cache?.page.revision,
               actualRevision: page.revision
             })
@@ -221,7 +218,7 @@ export async function loadCompleteDisplayHistory({ sessionId, previous, userMess
         wanted ??= expected
         if (anchor) {
           if (!cache.bodies.has(anchor)) {
-            throw new DisplayHistoryError('display.missing_body', '完整对话记录缺少正文，请重新加载', {
+            throw new DisplayHistoryError('display.missing_body', t('core.displayHistory.missingBody'), {
               anchorMessageId: anchor,
               limit
             })
@@ -238,10 +235,10 @@ export async function loadCompleteDisplayHistory({ sessionId, previous, userMess
         return { cache: cache!, missingAnchor: missingAnchor || Boolean(userMessageId && !cache!.bodies.has(userMessageId)) }
       }
       if (nextAnchors.some(anchor => requested.has(anchor))) {
-        throw new DisplayHistoryError('display.missing_body', '完整对话记录加载没有进展，请重新加载')
+        throw new DisplayHistoryError('display.missing_body', t('core.displayHistory.noProgress'))
       }
       batch = nextAnchors
     }
   }
-  throw new DisplayHistoryError('display.revision_changed', '历史记录在加载期间有更新，请重新加载')
+  throw new DisplayHistoryError('display.revision_changed', t('core.displayHistory.updatedDuringLoad'))
 }

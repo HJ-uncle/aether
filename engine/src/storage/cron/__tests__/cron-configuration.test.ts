@@ -306,6 +306,28 @@ describe('Shared Cron service, HTTP and AI tool contract',()=>{
     expect(read.readAt).toBeGreaterThan(0);expect((await app.inject('/cron/notifications?unreadOnly=true')).json().data.unreadCount).toBe(0)
     expect((await app.inject({method:'POST',url:'/cron/runs/'+run.id+'/cancel'})).json().data.status).toBe('failed')
   })
+  it('marks all unread notifications as read for the requesting tenant only',async()=>{
+    await up29(db)
+    const runs=new CronRunStore()
+    await runs.listNotifications('default')
+    const base=Math.floor(Date.now()/60000)*60000
+    const oldReadAt=base-60000
+    for(let i=0;i<3;i+=1){
+      await db.execute({sql:`INSERT INTO cron_notifications(id,tenant_id,run_id,event_key,payload_json,created_at,read_at) VALUES(?, 'default', ?, 'terminal', ?, ?, NULL)`,args:[`default-unread-${i}`,`default-r-${i}`,JSON.stringify({jobId:'j1',jobName:`Batch ${i}`,status:'failed',sessionId:'s1'}),base+i]})
+    }
+    await db.execute({sql:`INSERT INTO cron_notifications(id,tenant_id,run_id,event_key,payload_json,created_at,read_at) VALUES('default-already-read','default','default-r-old','terminal',?,?,?)`,args:[JSON.stringify({jobId:'j1',jobName:'Old',status:'succeeded',sessionId:'s1'}),oldReadAt,oldReadAt]})
+    await db.execute({sql:`INSERT INTO cron_notifications(id,tenant_id,run_id,event_key,payload_json,created_at,read_at) VALUES('foreign-n1','foreign','foreign-r1','terminal',?,?,NULL)`,args:[JSON.stringify({jobId:'foreign-j1',jobName:'Foreign',status:'failed',sessionId:'foreign-s1'}),base]})
+    expect((await app.inject('/cron/notifications?unreadOnly=true')).json().data.unreadCount).toBe(3)
+    const result=(await app.inject({method:'POST',url:'/cron/notifications/read-all'})).json().data
+    expect(result.updatedCount).toBe(3)
+    expect(result.unreadCount).toBe(0)
+    expect(result.readAt).toBeGreaterThan(0)
+    const after=(await app.inject('/cron/notifications')).json().data
+    expect(after.unreadCount).toBe(0)
+    expect(after.items.every((item:{readAt?:number})=>typeof item.readAt==='number' && item.readAt>0)).toBe(true)
+    expect(after.items.find((item:{id:string})=>item.id==='default-already-read')?.readAt).toBe(oldReadAt)
+    expect((await runs.listNotifications('foreign')).unreadCount).toBe(1)
+  })
   it.each(['/cron/notifications?limit=0','/cron/notifications?limit=101','/cron/notifications?unreadOnly=1','/cron/missing/runs?cursor=bad'])('rejects invalid pagination %s',async url=>{
     await up29(db);expect((await app.inject(url)).json().code).toBe(40001)
   })

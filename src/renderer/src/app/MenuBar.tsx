@@ -19,10 +19,12 @@ import { useApp } from '@renderer/core/app-context'
 import { useApplicationMenu } from './application-menu-state'
 import { isMacPlatform, isWindowsPlatform } from '@renderer/core/platform/platform'
 import { onBrowserMenuTargetChanged, getBrowserMenuTarget } from '@renderer/features/browser/browser-menu'
+import { useI18n, useT } from '@renderer/core/i18n'
 
-const COMPACT_MENU = '应用菜单'
+const COMPACT_MENU_ID = '__compact__'
 
 function WindowControls(): JSX.Element | null {
+  const t = useT()
   const [maximized, setMaximized] = useState(false)
   useEffect(() => {
     let alive = true
@@ -32,14 +34,16 @@ function WindowControls(): JSX.Element | null {
     return () => { alive = false; window.removeEventListener('resize', sync) }
   }, [])
   if (!window.aether?.window) return null
+  const maxLabel = maximized ? t('app.window.restore') : t('app.window.maximize')
   return <div className="menu-bar__win">
-    <button type="button" className="menu-bar__win-btn" title="最小化" aria-label="最小化" onClick={() => void executeCommand('aether.window.minimize')}><Icon name="minimize" size={16} /></button>
-    <button type="button" className="menu-bar__win-btn" title={maximized ? '还原' : '最大化'} aria-label={maximized ? '还原' : '最大化'} onClick={() => void executeCommand('aether.window.maximize')}><Icon name={maximized ? 'restore' : 'maximize'} size={16} /></button>
-    <button type="button" className="menu-bar__win-btn menu-bar__win-btn--close" title="关闭" aria-label="关闭" onClick={() => void executeCommand('aether.window.close')}><Icon name="close" size={16} /></button>
+    <button type="button" className="menu-bar__win-btn" title={t('app.window.minimize')} aria-label={t('app.window.minimize')} onClick={() => void executeCommand('aether.window.minimize')}><Icon name="minimize" size={16} /></button>
+    <button type="button" className="menu-bar__win-btn" title={maxLabel} aria-label={maxLabel} onClick={() => void executeCommand('aether.window.maximize')}><Icon name={maximized ? 'restore' : 'maximize'} size={16} /></button>
+    <button type="button" className="menu-bar__win-btn menu-bar__win-btn--close" title={t('action.close')} aria-label={t('action.close')} onClick={() => void executeCommand('aether.window.close')}><Icon name="close" size={16} /></button>
   </div>
 }
 
 export function MenuBar(): JSX.Element {
+  const { t } = useI18n()
   const application = useApplicationMenu()
   const { settings, updateSettings, engine } = useApp()
   const [open, setOpen] = useState<{ label: string; anchor: DOMRect; keyboard?: boolean } | null>(null)
@@ -146,18 +150,20 @@ export function MenuBar(): JSX.Element {
   if (isMacPlatform()) return <header className="menu-bar mac-titlebar__native-host" ref={ref} />
   return <header className="menu-bar" ref={ref}>
     <span className="menu-bar__brand"><img className="menu-bar__logo" src={brandIcon} alt="" draggable={false} /></span>
-    <div className="menu-bar__menus">{menus.map(menu => <div key={menu.label} className="menu-bar__menu">
-      <button type="button" className={`menu-bar__trigger${open?.label === menu.label ? ' is-open' : ''}`} aria-haspopup="menu" aria-expanded={open?.label === menu.label}
-        onClick={event => toggleMenu(event.currentTarget, menu.label)} onKeyDown={event => { if (event.key === 'ArrowDown') { event.preventDefault(); toggleMenu(event.currentTarget, menu.label, true) } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { event.preventDefault(); navigateTopMenu(event.currentTarget, event.key === 'ArrowLeft' ? -1 : 1) } }}
-        onMouseEnter={event => { if (open) { setSubmenu(null); triggerRef.current = event.currentTarget; setOpen({ label: menu.label, anchor: event.currentTarget.getBoundingClientRect() }) } }}>
+    <div className="menu-bar__menus">{menus.map(menu => {
+      const menuKey = menu.id ?? menu.label
+      return <div key={menuKey} className="menu-bar__menu">
+      <button type="button" className={`menu-bar__trigger${open?.label === menuKey ? ' is-open' : ''}`} aria-haspopup="menu" aria-expanded={open?.label === menuKey}
+        onClick={event => toggleMenu(event.currentTarget, menuKey)} onKeyDown={event => { if (event.key === 'ArrowDown') { event.preventDefault(); toggleMenu(event.currentTarget, menuKey, true) } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { event.preventDefault(); navigateTopMenu(event.currentTarget, event.key === 'ArrowLeft' ? -1 : 1) } }}
+        onMouseEnter={event => { if (open) { setSubmenu(null); triggerRef.current = event.currentTarget; setOpen({ label: menuKey, anchor: event.currentTarget.getBoundingClientRect() }) } }}>
         <span className="menu-bar__label">{menu.label}</span>
       </button>
-    </div>)}</div>
-    <button type="button" className={`menu-bar__trigger menu-bar__compact-trigger${open?.label === COMPACT_MENU ? ' is-open' : ''}`} aria-label={COMPACT_MENU} aria-haspopup="menu" aria-expanded={open?.label === COMPACT_MENU}
-      onClick={event => toggleMenu(event.currentTarget, COMPACT_MENU)} onKeyDown={event => { if (event.key === 'ArrowDown') { event.preventDefault(); toggleMenu(event.currentTarget, COMPACT_MENU, true) } }}>
-      <span className="menu-bar__label">菜单</span><Icon name="chevron-down" size={12} />
+    </div>})}</div>
+    <button type="button" className={`menu-bar__trigger menu-bar__compact-trigger${open?.label === COMPACT_MENU_ID ? ' is-open' : ''}`} aria-label={t('menu.appMenu')} aria-haspopup="menu" aria-expanded={open?.label === COMPACT_MENU_ID}
+      onClick={event => toggleMenu(event.currentTarget, COMPACT_MENU_ID)} onKeyDown={event => { if (event.key === 'ArrowDown') { event.preventDefault(); toggleMenu(event.currentTarget, COMPACT_MENU_ID, true) } }}>
+      <span className="menu-bar__label">{t('menu.compactLabel')}</span><Icon name="chevron-down" size={12} />
     </button>
-    {dropdownMotion.present && shownMenu ? createPortal(<OverlayScope id={overlay.id}><div ref={dropdownRef} {...dropdownMotion.motionProps} {...overlay.layerProps} data-motion-axis="y" className="menu-bar__dropdown" role="menu" aria-label={shownMenu.label}
+    {dropdownMotion.present && shownMenu ? createPortal(<OverlayScope id={overlay.id}><div ref={dropdownRef} {...dropdownMotion.motionProps} {...overlay.layerProps} data-motion-axis="y" className="menu-bar__dropdown" role="menu" aria-label={shownMenu.label === COMPACT_MENU_ID ? t('menu.appMenu') : (menus.find(menu => (menu.id ?? menu.label) === shownMenu.label)?.label ?? shownMenu.label)}
       onKeyDown={event => {
         if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key) && !event.defaultPrevented) {
           event.preventDefault()
@@ -165,9 +171,13 @@ export function MenuBar(): JSX.Element {
         }
         if (event.key === 'Tab') close(true)
       }} style={{ position: 'fixed', zIndex: overlay.zIndex, top: shownMenu.anchor.bottom + 2, left: Math.max(8, Math.min(shownMenu.anchor.left, window.innerWidth - 352)) }}>
-      {shownMenu.label === COMPACT_MENU ? menus.map(menu => <div key={menu.label} className="menu-bar__group" role="group" aria-label={menu.label}><div className="menu-bar__group-label">{menu.label}</div>{renderItems(menu.items)}</div>) : renderItems(menus.find(menu => menu.label === shownMenu.label)?.items ?? [])}
+      {shownMenu.label === COMPACT_MENU_ID ? menus.map(menu => <div key={menu.id ?? menu.label} className="menu-bar__group" role="group" aria-label={menu.label}><div className="menu-bar__group-label">{menu.label}</div>{renderItems(menu.items)}</div>) : renderItems(menus.find(menu => (menu.id ?? menu.label) === shownMenu.label)?.items ?? [])}
     </div></OverlayScope>, document.body) : null}
-    {submenu && activeSubmenu && open ? <OverlayScope id={overlay.id}><ContextMenu className="menu-bar__submenu" ariaLabel={activeSubmenu.label} x={(dropdownRef.current?.getBoundingClientRect().right ?? shownMenu?.anchor.left ?? 0) + 2} y={submenu.anchor.top - 4} anchor={dropdownRef.current} items={activeSubmenu.children ?? []} onClose={() => close(true)} onDismiss={() => { setSubmenu(null); dropdownRef.current?.querySelector<HTMLButtonElement>(`[data-menu-item-id="${activeSubmenu.id}"]`)?.focus({ preventScroll: true }) }} onNavigate={navigateDropdown} inline /></OverlayScope> : null}
+    {submenu && activeSubmenu && open ? <OverlayScope id={overlay.id}><ContextMenu className="menu-bar__submenu" ariaLabel={activeSubmenu.label} x={(dropdownRef.current?.getBoundingClientRect().right ?? shownMenu?.anchor.left ?? 0) + 2} y={submenu.anchor.top - 4} anchor={dropdownRef.current} items={activeSubmenu.children?.map(item => ({
+      ...item,
+      // A selection closes both levels before opening a dialog. Escape only dismisses the submenu.
+      onSelect: () => { close(); item.onSelect() }
+    })) ?? []} onClose={() => close(true)} onDismiss={() => { setSubmenu(null); dropdownRef.current?.querySelector<HTMLButtonElement>(`[data-menu-item-id="${activeSubmenu.id}"]`)?.focus({ preventScroll: true }) }} onNavigate={navigateDropdown} inline /></OverlayScope> : null}
     <div className="menu-bar__spacer" /><div className="menu-bar__actions"><ThemeToggleButton /><AccountMenu /></div>{isWindowsPlatform() ? null : <WindowControls />}
   </header>
 }

@@ -1,0 +1,94 @@
+/* 全局轻提示：与弹窗/浮层共享 --material-* 磨砂材质令牌，保持视觉一致与轻量不挡交互 */
+.app-tooltip {
+  position: fixed;
+  z-index: var(--z-tooltip);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(300px, calc(100vw - 16px));
+  padding: 4px 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 68%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--material-bg-thin) 85%, transparent);
+  box-shadow: none;
+  backdrop-filter: blur(var(--material-blur)) saturate(145%);
+  -webkit-backdrop-filter: blur(var(--material-blur)) saturate(145%);
+  color: color-mix(in srgb, var(--fg) 76%, var(--fg-muted));
+  font: 11.5px/1.4 var(--font-ui);
+  letter-spacing: 0.005em;
+  text-align: left;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: normal;
+  pointer-events: none;
+  user-select: none;
+  opacity: 0;
+  transform: translate3d(0, var(--tooltip-shift-y, 0px), 0) translate3d(var(--tooltip-shift-x, 0px), 0, 0) scale(0.985);
+  transition:
+    opacity var(--motion-hover) var(--motion-ease),
+    transform var(--motion-hover) var(--motion-ease);
+}
+
+.app-tooltip[data-placement='bottom'] {
+  --tooltip-shift-y: -3px;
+}
+
+.app-tooltip[data-placement='top'] {
+  --tooltip-shift-y: 3px;
+}
+
+.app-tooltip[data-placement='right'] {
+  --tooltip-shift-x: -3px;
+}
+
+.app-tooltip[data-placement='left'] {
+  --tooltip-shift-x: 3px;
+}
+
+.app-tooltip[data-positioned='true'] {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+}
+
+.app-tooltip__text {
+  min-width: 0;
+}
+
+.app-tooltip__shortcut {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg-hover);
+  color: var(--fg-muted);
+  font: 500 11px/1.3 var(--font-mono);
+  white-space: nowrap;
+}
+
+@supports not (backdrop-filter: blur(1px)) {
+  .app-tooltip {
+    background: var(--bg-surface);
+  }
+}
+
+:root:not([data-visual-effects]) .app-tooltip,
+:root[data-visual-effects='solid'] .app-tooltip {
+  background: var(--bg-surface);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .app-tooltip {
+    background: var(--bg-surface);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-tooltip {
+    transform: none;
+    transition: none;
+  }
+}

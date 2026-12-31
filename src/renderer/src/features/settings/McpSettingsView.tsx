@@ -4,6 +4,7 @@ import { getEngineSource, getEngineStorageKey, subscribeEngineSource } from '@re
 import { subscribeResourceCatalogueChanges } from '@renderer/core/engine/resource-catalogue'
 import { setPluginConnectorSecret } from '@renderer/core/engine/plugins'
 import { toast } from '@renderer/core/toast'
+import { t as tr, useT } from '@renderer/core/i18n'
 import { mcpToolDisplayName } from '@renderer/core/engine/tool-labels'
 import { useApp } from '@renderer/core/app-context'
 import { sessionWorkspaceContext } from '@renderer/core/workspace/fs-client'
@@ -36,7 +37,7 @@ function compactMcpToolDescription(description?: string): string {
 }
 interface FormState { id: string; name: string; transportType: Transport; url: string; command: string; args: string; env: string; headers: string; disabledTools: string; description: string; scope: 'project' | 'global'; timeoutMs: string }
 const blank: FormState = { id: '', name: '', transportType: 'stdio', url: '', command: '', args: '', env: '{}', headers: '{}', disabledTools: '', description: '', scope: 'project', timeoutMs: '' }
-function parseJson(value: string, label: string): Record<string, string> { const parsed = JSON.parse(value || '{}'); if (!parsed || Array.isArray(parsed) || typeof parsed !== 'object') throw new Error(`${label} 必须是 JSON 对象`); return Object.fromEntries(Object.entries(parsed).map(([k, v]) => [k, String(v)])) }
+function parseJson(value: string, label: string): Record<string, string> { const parsed = JSON.parse(value || '{}'); if (!parsed || Array.isArray(parsed) || typeof parsed !== 'object') throw new Error(tr('settings.mcp.error.jsonObject', { label })); return Object.fromEntries(Object.entries(parsed).map(([k, v]) => [k, String(v)])) }
 /** MCP servers are managed here so stdio and HTTP connections are exercised through the same engine boundary as chat. */
 export function McpSettingsView(): JSX.Element {
   const { engine, ready } = useApp()
@@ -56,6 +57,7 @@ export function McpSettingsView(): JSX.Element {
 function McpSessionSettings({ source, remote, ready, sessionId, workspaceHint }: {
   source: number; remote: boolean; ready: boolean; sessionId: string; workspaceHint: string | null
 }): JSX.Element {
+  const t = useT()
   const [resolved, setResolved] = useState<{ root: string; epoch?: string } | { error: string } | null>(null)
   const [retry, setRetry] = useState(0)
   useEffect(() => {
@@ -64,25 +66,28 @@ function McpSessionSettings({ source, remote, ready, sessionId, workspaceHint }:
     void sessionWorkspaceContext(sessionId, workspaceHint).then(context => {
       if (current && source === getEngineSource()) setResolved({ root: context.root, ...(context.epoch ? { epoch: context.epoch } : {}) })
     }).catch((cause: unknown) => {
-      if (current && source === getEngineSource()) setResolved({ error: cause instanceof Error ? cause.message : '无法读取当前会话的项目目录' })
+      if (current && source === getEngineSource()) setResolved({ error: cause instanceof Error ? cause.message : tr('settings.mcp.session.errorReadRoot') })
     })
     return () => { current = false }
   }, [source, ready, sessionId, workspaceHint, retry])
   if (ready && resolved && 'root' in resolved) return <McpSettingsContent source={source} remote={remote} projectRoot={resolved.root} sessionId={sessionId} bindingEpoch={resolved.epoch} />
-  return <div className="settings-view settings-view--mcp"><SettingsGroup title="MCP 服务器">
-    <SettingsContent>{!ready ? <span role="status">连接引擎后可读取当前会话的 MCP 配置。</span>
-      : resolved && 'error' in resolved ? <div><div role="alert"><ErrorText message={resolved.error} fallback="无法确认当前会话的项目目录。" /></div>
-        <button type="button" className="btn" onClick={() => { setResolved(null); setRetry(value => value + 1) }}>重试读取项目目录</button></div>
-        : <span role="status">正在确认当前会话的项目目录…</span>}</SettingsContent>
+  return <div className="settings-view settings-view--mcp"><SettingsGroup title={t('settings.mcp.session.groupTitle')}>
+    <SettingsContent>{!ready ? <span role="status">{t('settings.mcp.session.connectFirst')}</span>
+      : resolved && 'error' in resolved ? <div><div role="alert"><ErrorText message={resolved.error} fallback={t('settings.mcp.session.errorConfirmRoot')} /></div>
+        <button type="button" className="btn" onClick={() => { setResolved(null); setRetry(value => value + 1) }}>{t('settings.mcp.session.retryReadRoot')}</button></div>
+        : <span role="status">{t('settings.mcp.session.confirmingRoot')}</span>}</SettingsContent>
   </SettingsGroup></div>
 }
 
 function McpSettingsContent({ source, remote, projectRoot, sessionId, bindingEpoch }: { source: number; remote: boolean; projectRoot: string | null; sessionId?: string; bindingEpoch?: string }): JSX.Element {
+  const t = useT()
   const query = useMemo((): Record<string, string> => sessionId
     ? { sessionId, ...(projectRoot ? { workspaceRoot: projectRoot } : {}), ...(bindingEpoch ? { bindingEpoch } : {}) }
     : projectRoot ? { path: projectRoot } : { scope: 'global' }, [projectRoot, sessionId, bindingEpoch])
   const initialForm = useMemo<FormState>(() => ({ ...blank, scope: projectRoot ? 'project' : 'global' }), [projectRoot])
-  const scopeOptions = projectRoot ? [{ value: 'project', label: '项目' }, { value: 'global', label: '全局' }] : [{ value: 'global', label: '全局' }]
+  const scopeOptions = projectRoot
+    ? [{ value: 'project', label: t('settings.mcp.scope.project') }, { value: 'global', label: t('settings.mcp.scope.global') }]
+    : [{ value: 'global', label: t('settings.mcp.scope.global') }]
   const [servers, setServers] = useState<McpServer[]>([])
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
@@ -176,15 +181,15 @@ function McpSettingsContent({ source, remote, projectRoot, sessionId, bindingEpo
         let args: string[]
         if (rawArgs.startsWith('[')) {
           const parsed: unknown = JSON.parse(rawArgs)
-          if (!Array.isArray(parsed) || parsed.some(item => typeof item !== 'string')) throw new Error('启动参数必须是 JSON 字符串数组')
+          if (!Array.isArray(parsed) || parsed.some(item => typeof item !== 'string')) throw new Error(t('settings.mcp.config.error.argsStringArray'))
           args = parsed
         } else args = form.args.split(/\r?\n/).map(s => s.trim()).filter(Boolean)
-        body.command = form.command.trim(); body.args = args; body.env = parseJson(form.env, '环境变量')
+        body.command = form.command.trim(); body.args = args; body.env = parseJson(form.env, t('settings.mcp.config.field.env'))
       }
-      else { body.url = form.url.trim(); body.headers = parseJson(form.headers, '请求头') }
+      else { body.url = form.url.trim(); body.headers = parseJson(form.headers, t('settings.mcp.config.field.headers')) }
       if (!editing) body.id = form.id.trim().toLowerCase()
       await requestOrThrow({ method: editing ? 'PATCH' : 'POST', path: editing ? `/mcp/servers/${encodeURIComponent(editing)}` : '/mcp/servers', query: editing ? { ...(query ?? {}), scope: form.scope } : query, body })
-      reset(); await refresh(true); toast.success('MCP 配置已保存')
+      reset(); await refresh(true); toast.success(t('settings.mcp.toast.saved'))
     } catch (e) { setError(e instanceof Error ? e.message : String(e)) } finally { setFormBusy(false) }
   }
   // JSON preserves empty arguments and significant whitespace when an existing command is edited.
@@ -214,10 +219,11 @@ function McpSettingsContent({ source, remote, projectRoot, sessionId, bindingEpo
       }
     }
   }
-  const remove = async (server: McpServer): Promise<void> => { const key = serverKey(server); if (busyServersRef.current.has(key) || !isCurrent()) return; const confirmed = await confirmDialog({ title: '删除 MCP 配置', body: `确定删除「${server.name || server.id}」吗？`, confirmText: '删除', danger: true }); if (!confirmed || !isCurrent()) return; await withServerBusy(key, async () => { setError(''); try { await requestOrThrow({ method: 'DELETE', path: `/mcp/servers/${encodeURIComponent(server.id)}`, query: { ...(query ?? {}), scope: server.scope ?? 'project' } }); await refresh(true); toast.success('MCP 配置已删除') } catch (e) { setError(e instanceof Error ? e.message : String(e)) } }) }
-  const test = async (server: McpServer): Promise<void> => withServerBusy(serverKey(server), async () => { setError(''); try { const result = await requestOrThrow<McpTestResponse>({ method: 'POST', path: `/mcp/servers/${encodeURIComponent(server.id)}/test`, timeoutMs: server.timeoutMs, query: { ...(query ?? {}), scope: server.scope ?? 'project' } }); setDiscoveredTools(current => ({ ...current, [server.id]: result.tools ?? [] })); setTestSummaries(current => ({ ...current, [server.id]: { toolCount: result.toolCount, resourceCount: typeof result.resourceCount === 'number' ? result.resourceCount : undefined, promptCount: typeof result.promptCount === 'number' ? result.promptCount : undefined, capabilities: normalizeMcpCapabilities(result.capabilities) } })); const parts = [`发现 ${result.toolCount} 个工具`]; if (typeof result.resourceCount === 'number') parts.push(`${result.resourceCount} 个资源`); if (typeof result.promptCount === 'number') parts.push(`${result.promptCount} 个提示词`); toast.success(`${server.name} 连接成功，${parts.join('、')}`) } catch (e) { setError(e instanceof Error ? e.message : String(e)) } })
+  const remove = async (server: McpServer): Promise<void> => { const key = serverKey(server); if (busyServersRef.current.has(key) || !isCurrent()) return; const confirmed = await confirmDialog({ title: t('settings.mcp.confirmDelete.title'), body: t('settings.mcp.confirmDelete.body', { name: server.name || server.id }), confirmText: t('settings.mcp.action.delete'), danger: true }); if (!confirmed || !isCurrent()) return; await withServerBusy(key, async () => { setError(''); try { await requestOrThrow({ method: 'DELETE', path: `/mcp/servers/${encodeURIComponent(server.id)}`, query: { ...(query ?? {}), scope: server.scope ?? 'project' } }); await refresh(true); toast.success(t('settings.mcp.toast.deleted')) } catch (e) { setError(e instanceof Error ? e.message : String(e)) } }) }
+  const test = async (server: McpServer): Promise<void> => withServerBusy(serverKey(server), async () => { setError(''); try { const result = await requestOrThrow<McpTestResponse>({ method: 'POST', path: `/mcp/servers/${encodeURIComponent(server.id)}/test`, timeoutMs: server.timeoutMs, query: { ...(query ?? {}), scope: server.scope ?? 'project' } }); setDiscoveredTools(current => ({ ...current, [server.id]: result.tools ?? [] })); setTestSummaries(current => ({ ...current, [server.id]: { toolCount: result.toolCount, resourceCount: typeof result.resourceCount === 'number' ? result.resourceCount : undefined, promptCount: typeof result.promptCount === 'number' ? result.promptCount : undefined, capabilities: normalizeMcpCapabilities(result.capabilities) } })); const parts = [t('settings.mcp.test.toolsFound', { count: result.toolCount })]; if (typeof result.resourceCount === 'number') parts.push(t('settings.mcp.test.resourcesFound', { count: result.resourceCount })); if (typeof result.promptCount === 'number') parts.push(t('settings.mcp.test.promptsFound', { count: result.promptCount })); toast.success(t('settings.mcp.toast.testSuccess', { name: server.name, summary: parts.join(t('settings.mcp.common.listSep')) })) } catch (e) { setError(e instanceof Error ? e.message : String(e)) } })
+  const normalizeToolSegment = (value: string): string => value.replace(/[^a-zA-Z0-9_-]/g, '_')
   const toolDefinitionName = (server: McpServer, tool: McpTool): string => {
-    const prefix = `mcp_${server.id}_`
+    const prefix = `mcp_${normalizeToolSegment(server.id)}_`
     return tool.name.startsWith(prefix) ? tool.name.slice(prefix.length) : tool.name
   }
   const toggleTool = async (server: McpServer, tool: McpTool, enabled: boolean): Promise<void> => {
@@ -225,7 +231,13 @@ function McpSettingsContent({ source, remote, projectRoot, sessionId, bindingEpo
     const name = toolDefinitionName(server, tool)
     const previousDisabled = server.disabledTools ?? []
     const disabled = new Set(previousDisabled)
-    if (enabled) disabled.delete(name); else disabled.add(name)
+    if (enabled) {
+      for (const item of [...disabled]) {
+        if (item === name || normalizeToolSegment(item) === name) disabled.delete(item)
+      }
+    } else {
+      disabled.add(name)
+    }
     const nextDisabled = [...disabled]
     setError('')
     setServers(current => current.map(item => serverKey(item) === key ? { ...item, disabledTools: nextDisabled } : item))
@@ -254,7 +266,7 @@ function McpSettingsContent({ source, remote, projectRoot, sessionId, bindingEpo
       setSecretTarget(null)
       setSecretValue('')
       await refresh(true)
-      toast.success('连接器加密凭据已保存')
+      toast.success(t('settings.mcp.toast.secretSaved'))
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
@@ -266,7 +278,7 @@ function McpSettingsContent({ source, remote, projectRoot, sessionId, bindingEpo
     setJsonBusy(true); setError('')
     try {
       const value = await requestOrThrow<{ mcpServers: Record<string, unknown> }>({ method: 'GET', path: '/mcp/config/export', query: { ...(query ?? {}), scope: jsonScope } })
-      setJsonText(JSON.stringify(value, null, 2)); toast.success('已加载当前 MCP JSON')
+      setJsonText(JSON.stringify(value, null, 2)); toast.success(t('settings.mcp.toast.jsonLoaded'))
     } catch (e) { setError(e instanceof Error ? e.message : String(e)) } finally { setJsonBusy(false) }
   }
   const importJson = async (): Promise<void> => {
@@ -275,38 +287,38 @@ function McpSettingsContent({ source, remote, projectRoot, sessionId, bindingEpo
     try {
       const config: unknown = JSON.parse(jsonText)
       await requestOrThrow({ method: 'POST', path: '/mcp/config/import', query, body: { scope: jsonScope, config } })
-      await refresh(true); toast.success('MCP JSON 已校验并保存')
+      await refresh(true); toast.success(t('settings.mcp.toast.jsonSaved'))
     } catch (e) { setError(e instanceof Error ? e.message : String(e)) } finally { setJsonBusy(false) }
   }
   const readJsonFile = async (file: File | undefined): Promise<void> => {
     if (!file) return
-    try { setJsonText(await file.text()); toast.success(`已载入 ${file.name}，请检查后应用`) } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
+    try { setJsonText(await file.text()); toast.success(t('settings.mcp.toast.jsonFileLoaded', { filename: file.name })) } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
   }
   return <div className="settings-view settings-view--mcp">
-    <section className="mcp-servers" aria-label="MCP 服务器">
+    <section className="mcp-servers" aria-label={t('settings.mcp.session.groupTitle')}>
       <header className="mcp-servers__header">
-        <div><h2>服务器 <span>{servers.length}</span></h2><p>管理连接与可用工具</p></div>
+        <div><h2>{t('settings.mcp.header.title')} <span>{servers.length}</span></h2><p>{t('settings.mcp.header.description')}</p></div>
         <div className="mcp-toolbar">
-          <button type="button" className="mcp-icon-button" aria-label="刷新 MCP 服务器" title="刷新" disabled={loading} onClick={() => void refresh()}>
+          <button type="button" className="mcp-icon-button" aria-label={t('settings.mcp.refreshAria')} title={t('settings.mcp.refresh')} disabled={loading} onClick={() => void refresh()}>
             {loading ? <Spinner size={15} /> : <Icon name="sync" size={15} />}
           </button>
           <button type="button" className="btn btn--primary" onClick={() => { setError(''); setForm(initialForm); setEditing(null); setFormOpen(true) }}>
-            <Icon name="plus" size={14} />新增服务器
+            <Icon name="plus" size={14} />{t('settings.mcp.addServer')}
           </button>
         </div>
       </header>
       <div className="mcp-context">
         <Icon name={remote ? 'cloud-upload-outline' : 'folder-outline'} size={14} />
-        <span>{projectRoot ? '当前项目目录' : '全局配置'}</span>
-        <span className="mcp-context__path" title={projectRoot ?? undefined}>{projectRoot ?? '未指定项目'}</span>
+        <span>{projectRoot ? t('settings.mcp.context.currentProject') : t('settings.mcp.context.globalConfig')}</span>
+        <span className="mcp-context__path" title={projectRoot ?? undefined}>{projectRoot ?? t('settings.mcp.context.noProject')}</span>
       </div>
-      {loadError ? <InlineNotice className="mcp-message is-error" tone="error" onDismiss={() => setLoadError('')}><ErrorText message={loadError} fallback="MCP 配置读取失败，请刷新重试。" /></InlineNotice> : null}
+      {loadError ? <InlineNotice className="mcp-message is-error" tone="error" onDismiss={() => setLoadError('')}><ErrorText message={loadError} fallback={t('settings.mcp.error.loadFailed')} /></InlineNotice> : null}
       {!formOpen && error ? <InlineNotice className="mcp-message is-error" tone="error" onDismiss={() => setError('')}>{error}</InlineNotice> : null}
       <div className="mcp-server-list" aria-busy={loading}>
         {servers.length === 0 ? <div className="mcp-empty" role="status">
           {loading ? <Spinner size={20} /> : <Icon name={loadError ? 'alert-circle' : 'package-variant-closed'} size={24} />}
-          <div><strong>{loading ? '正在读取 MCP 服务器…' : loadError ? '暂时无法加载服务器' : '暂无 MCP 服务器'}</strong>
-            <p>{loading ? '正在同步当前配置' : loadError ? '点击右上角刷新重试。' : '添加服务器，或从下方 JSON 导入配置。'}</p></div>
+          <div><strong>{loading ? t('settings.mcp.empty.loadingTitle') : loadError ? t('settings.mcp.empty.errorTitle') : t('settings.mcp.empty.noneTitle')}</strong>
+            <p>{loading ? t('settings.mcp.empty.loadingDesc') : loadError ? t('settings.mcp.empty.errorDesc') : t('settings.mcp.empty.noneDesc')}</p></div>
         </div> : servers.map(server => { const key = serverKey(server); return <McpServerRow key={key}
           server={server} busy={busyServers.has(key)} tools={discoveredTools[server.id]} testSummary={testSummaries[server.id]}
           onToggle={value => void toggle(server, value)} onTest={() => void test(server)}
@@ -317,76 +329,76 @@ function McpSettingsContent({ source, remote, projectRoot, sessionId, bindingEpo
     </section>
 
     <section className="mcp-json">
-      <button type="button" className="mcp-json__disclosure" aria-label="JSON 配置" aria-expanded={jsonOpen} aria-controls={jsonId} onClick={() => setJsonOpen(value => !value)}>
+      <button type="button" className="mcp-json__disclosure" aria-label={t('settings.mcp.json.title')} aria-expanded={jsonOpen} aria-controls={jsonId} onClick={() => setJsonOpen(value => !value)}>
         <Icon name="file" size={18} />
-        <span><strong>JSON 配置</strong><small>批量导入或编辑服务器配置</small></span>
+        <span><strong>{t('settings.mcp.json.title')}</strong><small>{t('settings.mcp.json.description')}</small></span>
         <Icon name={jsonOpen ? 'chevron-up' : 'chevron-down'} size={15} />
       </button>
-      {jsonOpen ? <div id={jsonId} className="mcp-json__body" role="region" aria-label="MCP JSON 配置编辑器">
+      {jsonOpen ? <div id={jsonId} className="mcp-json__body" role="region" aria-label={t('settings.mcp.json.regionAria')}>
         <div className="mcp-json__toolbar">
-          <div className="mcp-json__scope"><span>保存到</span><Select ariaLabel="MCP JSON 保存层级" value={jsonScope} disabled={jsonBusy || !projectRoot}
+          <div className="mcp-json__scope"><span>{t('settings.mcp.json.saveTo')}</span><Select ariaLabel={t('settings.mcp.json.scopeAria')} value={jsonScope} disabled={jsonBusy || !projectRoot}
             onChange={value => { if (value === 'project' || value === 'global') setJsonScope(value) }} options={scopeOptions} /></div>
           <div className="mcp-toolbar">
             <input ref={fileInput} type="file" accept=".json,application/json" hidden onChange={event => { void readJsonFile(event.target.files?.[0]); event.target.value = '' }} />
-            <button type="button" className="btn" disabled={jsonBusy} onClick={() => fileInput.current?.click()}>导入 JSON 文件</button>
-            <button type="button" className="btn" disabled={jsonBusy} onClick={() => void exportJson()}>读取当前配置</button>
+            <button type="button" className="btn" disabled={jsonBusy} onClick={() => fileInput.current?.click()}>{t('settings.mcp.json.importFile')}</button>
+            <button type="button" className="btn" disabled={jsonBusy} onClick={() => void exportJson()}>{t('settings.mcp.json.loadCurrent')}</button>
           </div>
         </div>
-        <JsonCodeEditor value={jsonText} onChange={setJsonText} disabled={jsonBusy} ariaLabel="MCP JSON 配置" className="mcp-json__editor" />
+        <JsonCodeEditor value={jsonText} onChange={setJsonText} disabled={jsonBusy} ariaLabel={t('settings.mcp.json.editorAria')} className="mcp-json__editor" />
         <div className="mcp-json__footer">
-          <p>支持标准 mcpServers JSON；校验通过后保存。</p>
-          <button type="button" className="btn btn--primary" disabled={jsonBusy || !jsonText.trim()} onClick={() => void importJson()}>{jsonBusy ? '处理中…' : '应用 JSON'}</button>
+          <p>{t('settings.mcp.json.footer')}</p>
+          <button type="button" className="btn btn--primary" disabled={jsonBusy || !jsonText.trim()} onClick={() => void importJson()}>{jsonBusy ? t('settings.mcp.json.applying') : t('settings.mcp.json.apply')}</button>
         </div>
       </div> : null}
     </section>
 
-    {formOpen ? <Dialog title={editing ? '编辑 MCP 服务器' : '新增 MCP 服务器'} width={640} className="mcp-editor" closeDisabled={formBusy} onClose={reset}
-      footer={<><button type="button" className="btn" disabled={formBusy} onClick={reset}>取消</button>
-        <button type="submit" form={jsonId + '-form'} className="btn btn--primary" disabled={formBusy || !form.id.trim() || !form.name.trim()}>{formBusy ? '保存中…' : '保存'}</button></>}>
+    {formOpen ? <Dialog title={editing ? t('settings.mcp.dialog.editTitle') : t('settings.mcp.dialog.addTitle')} width={640} className="mcp-editor" closeDisabled={formBusy} onClose={reset}
+      footer={<><button type="button" className="btn" disabled={formBusy} onClick={reset}>{t('settings.mcp.dialog.cancel')}</button>
+        <button type="submit" form={jsonId + '-form'} className="btn btn--primary" disabled={formBusy || !form.id.trim() || !form.name.trim()}>{formBusy ? t('settings.mcp.dialog.saving') : t('settings.mcp.dialog.save')}</button></>}>
       <form id={jsonId + '-form'} className="mcp-form" onSubmit={event => { event.preventDefault(); void save() }}>
-        <McpFormField label="显示名称"><input className="ui-input" value={form.name} disabled={formBusy} onChange={event => update('name', event.target.value)} placeholder="例如：项目资料" aria-label="MCP 名称" /></McpFormField>
-        <McpFormField label="标识"><input className="ui-input" value={form.id} disabled={Boolean(editing) || formBusy} onChange={event => update('id', event.target.value)} placeholder="例如：project-docs" aria-label="MCP id" /></McpFormField>
-        <McpFormField label="连接方式"><Select value={form.transportType} disabled={formBusy} onChange={value => update('transportType', value)} ariaLabel="MCP 传输类型"
-          options={[{ value: 'stdio', label: 'stdio（本地命令）' }, { value: 'streamableHttp', label: 'Streamable HTTP' }, { value: 'http', label: 'HTTP' }, { value: 'sse', label: 'SSE' }]} /></McpFormField>
-        <McpFormField label="保存到"><Select value={form.scope} disabled={Boolean(editing) || formBusy || !projectRoot} onChange={value => update('scope', value)} ariaLabel="MCP 服务器保存层级" options={scopeOptions} /></McpFormField>
-        <McpFormField label={form.transportType === 'stdio' ? '启动命令' : '服务地址'} wide>
+        <McpFormField label={t('settings.mcp.form.name')}><input className="ui-input" value={form.name} disabled={formBusy} onChange={event => update('name', event.target.value)} placeholder={t('settings.mcp.form.namePlaceholder')} aria-label={t('settings.mcp.form.nameAria')} /></McpFormField>
+        <McpFormField label={t('settings.mcp.form.id')}><input className="ui-input" value={form.id} disabled={Boolean(editing) || formBusy} onChange={event => update('id', event.target.value)} placeholder={t('settings.mcp.form.idPlaceholder')} aria-label={t('settings.mcp.form.idAria')} /></McpFormField>
+        <McpFormField label={t('settings.mcp.form.transport')}><Select value={form.transportType} disabled={formBusy} onChange={value => update('transportType', value)} ariaLabel={t('settings.mcp.form.transportAria')}
+          options={[{ value: 'stdio', label: t('settings.mcp.form.transportStdio') }, { value: 'streamableHttp', label: 'Streamable HTTP' }, { value: 'http', label: 'HTTP' }, { value: 'sse', label: 'SSE' }]} /></McpFormField>
+        <McpFormField label={t('settings.mcp.json.saveTo')}><Select value={form.scope} disabled={Boolean(editing) || formBusy || !projectRoot} onChange={value => update('scope', value)} ariaLabel={t('settings.mcp.form.scopeAria')} options={scopeOptions} /></McpFormField>
+        <McpFormField label={form.transportType === 'stdio' ? t('settings.mcp.form.command') : t('settings.mcp.form.url')} wide>
           <input className="ui-input" value={form.transportType === 'stdio' ? form.command : form.url} disabled={formBusy}
             onChange={event => update(form.transportType === 'stdio' ? 'command' : 'url', event.target.value)}
-            placeholder={form.transportType === 'stdio' ? '例如：npx' : 'https://example.com/mcp'} aria-label={form.transportType === 'stdio' ? 'MCP 命令' : 'MCP URL'} />
+            placeholder={form.transportType === 'stdio' ? t('settings.mcp.form.commandPlaceholder') : 'https://example.com/mcp'} aria-label={form.transportType === 'stdio' ? t('settings.mcp.form.commandAria') : 'MCP URL'} />
         </McpFormField>
-        {form.transportType === 'stdio' ? <McpFormField label="启动参数" wide>
+        {form.transportType === 'stdio' ? <McpFormField label={t('settings.mcp.form.args')} wide>
           <textarea className="ui-input mcp-form__code" value={form.args} disabled={formBusy} onChange={event => update('args', event.target.value)}
-            placeholder="每行一个参数，或粘贴 JSON 字符串数组" aria-label="MCP 参数" rows={3} />
+            placeholder={t('settings.mcp.form.argsPlaceholder')} aria-label={t('settings.mcp.form.argsAria')} rows={3} />
         </McpFormField> : null}
-        <McpFormField label="描述 · 可选" wide><input className="ui-input" value={form.description} disabled={formBusy}
-          onChange={event => update('description', event.target.value)} placeholder="简要说明这个服务器的用途" aria-label="MCP 描述" /></McpFormField>
+        <McpFormField label={t('settings.mcp.form.description')} wide><input className="ui-input" value={form.description} disabled={formBusy}
+          onChange={event => update('description', event.target.value)} placeholder={t('settings.mcp.form.descriptionPlaceholder')} aria-label={t('settings.mcp.form.descriptionAria')} /></McpFormField>
         <SettingsDisclosure
           key={editing ?? '__new__'}
-          title="高级连接选项"
-          description={form.transportType === 'stdio' ? '环境变量、禁用工具与请求超时' : '请求头、禁用工具与请求超时'}
-          badge={hasAdvancedFields ? '已配置' : undefined}
+          title={t('settings.mcp.form.advancedTitle')}
+          description={form.transportType === 'stdio' ? t('settings.mcp.form.advancedDescStdio') : t('settings.mcp.form.advancedDescHttp')}
+          badge={hasAdvancedFields ? t('settings.mcp.form.configured') : undefined}
           defaultOpen={advancedDefaultOpen}
           className="mcp-form__advanced"
         >
-          <McpFormField label={form.transportType === 'stdio' ? '环境变量（JSON）' : '请求头（JSON）'}>
+          <McpFormField label={form.transportType === 'stdio' ? t('settings.mcp.form.envJson') : t('settings.mcp.form.headersJson')}>
             <textarea className="ui-input mcp-form__code" value={form.transportType === 'stdio' ? form.env : form.headers} disabled={formBusy}
               onChange={event => update(form.transportType === 'stdio' ? 'env' : 'headers', event.target.value)}
-              aria-label={form.transportType === 'stdio' ? 'MCP 环境变量' : 'MCP 请求头'} rows={3} />
+              aria-label={form.transportType === 'stdio' ? t('settings.mcp.form.envAria') : t('settings.mcp.form.headersAria')} rows={3} />
           </McpFormField>
-          <McpFormField label="禁用工具"><input className="ui-input" value={form.disabledTools} disabled={formBusy}
-            onChange={event => update('disabledTools', event.target.value)} placeholder="每行一个或逗号分隔" aria-label="MCP 禁用工具" /></McpFormField>
-          <McpFormField label="请求超时（毫秒）"><input className="ui-input" type="text" inputMode="numeric" value={form.timeoutMs} disabled={formBusy}
-            onChange={event => update('timeoutMs', event.target.value)} placeholder="留空使用默认值，0 表示不限时" aria-label="MCP 请求超时" /></McpFormField>
+          <McpFormField label={t('settings.mcp.form.disabledTools')}><input className="ui-input" value={form.disabledTools} disabled={formBusy}
+            onChange={event => update('disabledTools', event.target.value)} placeholder={t('settings.mcp.form.disabledToolsPlaceholder')} aria-label={t('settings.mcp.form.disabledToolsAria')} /></McpFormField>
+          <McpFormField label={t('settings.mcp.form.timeout')}><input className="ui-input" type="text" inputMode="numeric" value={form.timeoutMs} disabled={formBusy}
+            onChange={event => update('timeoutMs', event.target.value)} placeholder={t('settings.mcp.form.timeoutPlaceholder')} aria-label={t('settings.mcp.form.timeoutAria')} /></McpFormField>
         </SettingsDisclosure>
-        {error ? <div className="mcp-message is-error mcp-form__error" role="alert"><ErrorText message={error} fallback="无法保存 MCP 服务器配置，请检查填写内容。" /></div> : null}
+        {error ? <div className="mcp-message is-error mcp-form__error" role="alert"><ErrorText message={error} fallback={t('settings.mcp.error.saveFailed')} /></div> : null}
       </form>
     </Dialog> : null}
-    {secretTarget ? <Dialog title={`配置连接器密钥 · ${secretTarget.serverName}`} width={460} closeDisabled={secretBusy} onClose={() => setSecretTarget(null)}
-      footer={<><button type="button" className="btn" disabled={secretBusy} onClick={() => setSecretTarget(null)}>取消</button>
-        <button type="button" className="btn btn--primary" disabled={secretBusy || !secretValue.trim()} onClick={() => void saveSecret()}>{secretBusy ? '保存中…' : '加密保存'}</button></>}>
+    {secretTarget ? <Dialog title={t('settings.mcp.secret.dialogTitle', { name: secretTarget.serverName })} width={460} closeDisabled={secretBusy} onClose={() => setSecretTarget(null)}
+      footer={<><button type="button" className="btn" disabled={secretBusy} onClick={() => setSecretTarget(null)}>{t('settings.mcp.dialog.cancel')}</button>
+        <button type="button" className="btn btn--primary" disabled={secretBusy || !secretValue.trim()} onClick={() => void saveSecret()}>{secretBusy ? t('settings.mcp.dialog.saving') : t('settings.mcp.secret.saveButton')}</button></>}>
       <div className="mcp-form">
-        <McpFormField label={`凭据键（${secretTarget.secretKey}）`} wide>
-          <input className="ui-input" type="password" value={secretValue} disabled={secretBusy} onChange={event => setSecretValue(event.target.value)} placeholder="粘贴 API Token / 密钥（宿主独立加密托管，插件不可读）" autoFocus />
+        <McpFormField label={t('settings.mcp.secret.keyLabel', { key: secretTarget.secretKey })} wide>
+          <input className="ui-input" type="password" value={secretValue} disabled={secretBusy} onChange={event => setSecretValue(event.target.value)} placeholder={t('settings.mcp.secret.placeholder')} autoFocus />
         </McpFormField>
       </div>
     </Dialog> : null}
@@ -430,6 +442,7 @@ function McpServerRow({ server, busy, tools, testSummary, onToggle, onTest, onEd
   onToggle: (value: boolean) => void; onTest: () => void; onEdit: () => void; onRemove: () => void; onConfigureSecret: () => void
   onToggleTool: (tool: McpTool, enabled: boolean) => void
 }): JSX.Element {
+  const t = useT()
   const [menuOpen, setMenuOpen] = useState(false)
   const menuTrigger = useRef<HTMLButtonElement>(null)
   const firstMenuItem = useRef<HTMLButtonElement>(null)
@@ -462,37 +475,39 @@ function McpServerRow({ server, busy, tools, testSummary, onToggle, onTest, onEd
       <span className="mcp-server__icon" aria-hidden="true"><Icon name={server.transportType === 'stdio' ? 'terminal' : 'cloud-upload-outline'} size={18} /></span>
       <div className="mcp-server__copy">
         <h3 title={server.id}>{name}</h3>
-        <div className="mcp-server__metadata"><span>{server.transportType}</span><span>{server.scope === 'global' ? '全局' : '项目'}</span><span>{server.authStatus === 'needs_auth' ? '待配置密钥' : server.enabled === false ? '已停用' : '已启用'}</span>{server.isBuiltIn ? <span>内置</span> : null}{isPluginManaged ? <span>来自插件：{server.managedByPluginId}</span> : null}{typeof testSummary?.resourceCount === 'number' ? <span className="mcp-server__badge">资源 {testSummary.resourceCount}</span> : null}{typeof testSummary?.promptCount === 'number' ? <span className="mcp-server__badge">提示 {testSummary.promptCount}</span> : null}{testSummary?.capabilities.map(cap => <span key={cap} className="mcp-server__badge mcp-server__badge--cap">{cap}</span>)}</div>
+        <div className="mcp-server__metadata"><span>{server.transportType}</span><span>{server.scope === 'global' ? t('settings.mcp.scope.global') : t('settings.mcp.scope.project')}</span><span>{server.authStatus === 'needs_auth' ? t('settings.mcp.status.needsAuth') : server.enabled === false ? t('settings.mcp.status.disabled') : t('settings.mcp.status.enabled')}</span>{server.isBuiltIn ? <span>{t('settings.mcp.status.builtIn')}</span> : null}{isPluginManaged ? <span>{t('settings.mcp.status.managedByPlugin', { pluginId: server.managedByPluginId ?? '' })}</span> : null}{typeof testSummary?.resourceCount === 'number' ? <span className="mcp-server__badge">{t('settings.mcp.badge.resources', { count: testSummary.resourceCount })}</span> : null}{typeof testSummary?.promptCount === 'number' ? <span className="mcp-server__badge">{t('settings.mcp.badge.prompts', { count: testSummary.promptCount })}</span> : null}{testSummary?.capabilities.map(cap => <span key={cap} className="mcp-server__badge mcp-server__badge--cap">{cap}</span>)}</div>
         {server.description ? <p>{server.description}</p> : null}
       </div>
       <div className="mcp-server__actions">
         {isPluginManaged ? (
-          <button type="button" className={`btn${server.authStatus === 'needs_auth' ? ' btn--primary' : ''}`} disabled={busy} onClick={onConfigureSecret}>{server.authStatus === 'needs_auth' ? '配置密钥' : '更新密钥'}</button>
+          <button type="button" className={`btn${server.authStatus === 'needs_auth' ? ' btn--primary' : ''}`} disabled={busy} onClick={onConfigureSecret}>{server.authStatus === 'needs_auth' ? t('settings.mcp.action.configureSecret') : t('settings.mcp.action.updateSecret')}</button>
         ) : <>
-          <button type="button" className="btn" disabled={busy} onClick={onTest}>测试</button>
-          <Toggle checked={server.enabled !== false} onChange={onToggle} label={name + ' 启用'} disabled={busy || server.isBuiltIn === true} />
-          <Popover open={menuOpen} onOpenChange={setMenuOpen} disabled={busy} align="end" width={220} label={name + ' 的操作'} panelClassName="mcp-server-menu"
-            trigger={({ open }) => <button ref={menuTrigger} type="button" className="mcp-icon-button" aria-label={name + ' 的更多操作'} title="更多操作" aria-expanded={open} disabled={busy}><Icon name="dots-horizontal" size={17} /></button>}>
+          <button type="button" className="btn" disabled={busy} onClick={onTest}>{t('settings.mcp.action.test')}</button>
+          <Toggle checked={server.enabled !== false} onChange={onToggle} label={t('settings.mcp.toggleAria', { name })} disabled={busy || server.isBuiltIn === true} />
+          <Popover open={menuOpen} onOpenChange={setMenuOpen} disabled={busy} align="end" width={220} label={t('settings.mcp.menuActionsAria', { name })} panelClassName="mcp-server-menu"
+            trigger={({ open }) => <button ref={menuTrigger} type="button" className="mcp-icon-button" aria-label={t('settings.mcp.moreActionsAria', { name })} title={t('settings.mcp.moreActions')} aria-expanded={open} disabled={busy}><Icon name="dots-horizontal" size={17} /></button>}>
             <div className="mcp-server-menu__actions">
-              <button ref={firstMenuItem} type="button" onClick={() => runMenuAction(onEdit)}><Icon name="pencil" size={14} />编辑</button>
-              <button type="button" className="is-danger" disabled={server.isBuiltIn === true} onClick={() => runMenuAction(onRemove)}><Icon name="trash" size={14} />删除</button>
+              <button ref={firstMenuItem} type="button" onClick={() => runMenuAction(onEdit)}><Icon name="pencil" size={14} />{t('settings.mcp.action.edit')}</button>
+              <button type="button" className="is-danger" disabled={server.isBuiltIn === true} onClick={() => runMenuAction(onRemove)}><Icon name="trash" size={14} />{t('settings.mcp.action.delete')}</button>
             </div>
           </Popover>
         </>}
       </div>
     </div>
     {tools ? <details className="mcp-server__tools">
-      <summary><Icon name="chevron-right" size={12} /><span>工具 {tools.length}</span><span>连接成功</span></summary>
+      <summary><Icon name="chevron-right" size={12} /><span>{t('settings.mcp.tools.count', { count: tools.length })}</span><span>{t('settings.mcp.tools.connected')}</span></summary>
       <div className="mcp-tool-list">
         {tools.length ? tools.map(tool => {
-          const prefix = 'mcp_' + server.id + '_'
+          const normalizeSegment = (value: string): string => value.replace(/[^a-zA-Z0-9_-]/g, '_')
+          const prefix = 'mcp_' + normalizeSegment(server.id) + '_'
           const definitionName = tool.name.startsWith(prefix) ? tool.name.slice(prefix.length) : tool.name
           const label = mcpToolDisplayName(server.id, tool.name)
+          const isDisabled = Boolean(server.disabledTools?.some(item => item === definitionName || normalizeSegment(item) === definitionName))
           return <div className="mcp-tool" key={tool.name}>
             <div><strong title={definitionName}>{label}</strong>{tool.description ? <p title={tool.description}>{compactMcpToolDescription(tool.description)}</p> : null}</div>
-            <Toggle checked={!server.disabledTools?.includes(definitionName)} onChange={value => onToggleTool(tool, value)} label={label + ' 启用'} disabled={busy} />
+            <Toggle checked={!isDisabled} onChange={value => onToggleTool(tool, value)} label={t('settings.mcp.toggleAria', { name: label })} disabled={busy} />
           </div>
-        }) : <p className="mcp-tool-list__empty">此服务器未返回工具。</p>}
+        }) : <p className="mcp-tool-list__empty">{t('settings.mcp.tools.empty')}</p>}
       </div>
     </details> : null}
   </article>

@@ -1,6 +1,7 @@
+import { tMain } from './i18n'
 import { mergePendingEntries } from '../shared/next-turn-merge'
 import { createHash, randomUUID } from 'node:crypto'
-import { NextTurnQueueError, type NextTurnQueueEnvelope, type NextTurnQueueScope, type NextTurnQueueState, type QueueCommitResult, type QueueContinuationTarget } from '../shared/next-turn-queue'
+import { hasQueueSubmissionGuard, NextTurnQueueError, type NextTurnQueueEnvelope, type NextTurnQueueScope, type NextTurnQueueState, type QueueCommitResult, type QueueContinuationTarget } from '../shared/next-turn-queue'
 import { queueScopeIdentity, sameQueueScope } from '../shared/next-turn-queue-state'
 import type { SessionQueueDraft, SessionQueueRead, SessionQueueReconcileState } from '../shared/session-next-turn-api'
 import { NextTurnQueueMutationService, type QueueOwnerCapability, type TrustedQueueAuthority } from './next-turn-queue-service'
@@ -179,9 +180,9 @@ export class NextTurnDispatcher {
         target.model !== undefined && (target.childRunId !== undefined || typeof target.model !== 'string' || !target.model.trim() || target.model.length > 256 || /[\x00-\x1f\x7f]/.test(target.model)) ||
         target.childRunId !== undefined && (typeof target.childRunId !== 'string' || !target.childRunId.trim() || target.childRunId.length > 256 || /[\x00-\x1f\x7f]/.test(target.childRunId)) ||
         !Number.isSafeInteger(target.version) || target.version < 1)
-        throw new NextTurnQueueError('INVALID', '需要明确的待恢复任务身份')
+        throw new NextTurnQueueError('INVALID', tMain('queueDisp.needTaskId'))
       const job = await this.bind(taskId)
-      if (job.scope.owner !== 'work' || !this.gateway.recoveryEnvelope) throw new NextTurnQueueError('AUTHORITY', '此模式不支持恢复 Work 任务')
+      if (job.scope.owner !== 'work' || !this.gateway.recoveryEnvelope) throw new NextTurnQueueError('AUTHORITY', tMain('queueDisp.noWorkRecovery'))
       const captured = structuredClone(target)
       const key = canonicalAdmissionJson([queueScopeIdentity(job.scope), captured]), pending = this.pendingRestarts.get(key)
       if (pending) return pending
@@ -193,11 +194,11 @@ export class NextTurnDispatcher {
   private async restartOnce(job: Job, target: QueueContinuationTarget): Promise<SessionQueueRead> {
     while (job.busy) await job.busy
     if (this.closing) throw new NextTurnQueueError('AUTHORITY', 'Queue dispatcher is closing')
-    if (this.running >= 2) throw new NextTurnQueueError('CAPACITY', '队列正在核对其他任务，请稍后重试')
+    if (this.running >= 2) throw new NextTurnQueueError('CAPACITY', tMain('queueDisp.busyChecking'))
     this.running++
     const operation = (async () => {
       const context = await this.gateway.context(job.scope)
-      if (!context.root) throw new NextTurnQueueError('AUTHORITY', '当前任务尚未开始，无法继续')
+      if (!context.root) throw new NextTurnQueueError('AUTHORITY', tMain('queueDisp.notStarted'))
       if (context.root.status === 'running' || context.root.status === 'waiting') {
         delete job.error
         return
@@ -205,18 +206,18 @@ export class NextTurnDispatcher {
       if (context.root.runId !== target.runId || context.root.attemptId !== target.attemptId ||
         context.root.version !== target.version || context.root.turnId !== target.turnId ||
         !['cancelled', 'failed', 'interrupted', ...(target.childRunId ? ['succeeded'] : [])].includes(context.root.status)) {
-        throw new NextTurnQueueError('AUTHORITY', '待恢复的任务状态已更新，请刷新后重试')
+        throw new NextTurnQueueError('AUTHORITY', tMain('queueDisp.stateUpdated'))
       }
       const envelope = await this.gateway.recoveryEnvelope!(job.scope, target)
-      if (this.closing) throw new NextTurnQueueError('AUTHORITY', '恢复请求准备期间队列已关闭，尚未提交')
-      if (!sameRecoveryTarget(envelope.recovery, target)) throw new NextTurnQueueError('AUTHORITY', '继续请求未关联原执行')
+      if (this.closing) throw new NextTurnQueueError('AUTHORITY', tMain('queueDisp.closedWhilePrep'))
+      if (!sameRecoveryTarget(envelope.recovery, target)) throw new NextTurnQueueError('AUTHORITY', tMain('queueDisp.wrongTarget'))
       const body = await this.gateway.prepare(job.scope, envelope, context)
-      if (this.closing) throw new NextTurnQueueError('AUTHORITY', '恢复请求准备期间队列已关闭，尚未提交')
+      if (this.closing) throw new NextTurnQueueError('AUTHORITY', tMain('queueDisp.closedWhilePrep'))
       const frozen = freezeQueueRequest(job.scope, body, 1, context.predecessor)
       await this.gateway.submit(job.scope, assertFrozenQueueRequest(job.scope, frozen), this.controller.signal, envelope)
       const exact = await this.gateway.receipt(job.scope, { id: 'direct-continue', revision: 1, phase: 'dispatching', envelope, frozen, createdAt: Date.now(), updatedAt: Date.now() })
       if (exact.status !== 'accepted') {
-        throw new NextTurnQueueError('AUTHORITY', '继续请求未取得引擎接纳回执，请确认引擎状态后重试')
+        throw new NextTurnQueueError('AUTHORITY', tMain('queueDisp.noReceipt'))
       }
       delete job.error
     })()
@@ -241,7 +242,7 @@ export class NextTurnDispatcher {
         throw new NextTurnQueueError('CONFLICT', 'Queue operation ID was already used for another draft')
       return pending.result
     }
-    if (this.enqueues >= 2) throw new NextTurnQueueError('CAPACITY', '队列正在准备附件，请稍后重试')
+    if (this.enqueues >= 2) throw new NextTurnQueueError('CAPACITY', tMain('queueDisp.busyAttachments'))
     this.enqueues++
     const result = this.commitEnqueue(job, expectedRevision, operationId, id, captured, inputDigest)
     this.pendingEnqueues.set(key, { id, expectedRevision, inputDigest, result })
@@ -303,7 +304,7 @@ export class NextTurnDispatcher {
     const job = await this.bind(taskId)
     while (job.busy) await job.busy
     if (this.closing) throw new NextTurnQueueError('AUTHORITY', 'Queue dispatcher is closing')
-    if (this.running >= 2) throw new NextTurnQueueError('CAPACITY', '队列正在核对其他任务，请稍后重试')
+    if (this.running >= 2) throw new NextTurnQueueError('CAPACITY', tMain('queueDisp.busyChecking'))
     this.running++
     const operation = this.run(job, retryIfAbsent)
     job.busy = operation
@@ -359,8 +360,8 @@ export class NextTurnDispatcher {
               }
             }
             if (entry) {
-              if (entry.phase !== 'admission-unknown') await update({ kind: 'admission-unknown', id: entry.id, reason: '接纳回执尚未确认；核对后可重试', at: Date.now() })
-              if (recoveryId && entry.id !== recoveryId) job.error = '另一条消息的接纳状态尚未确认，请先核对后再恢复任务'
+              if (entry.phase !== 'admission-unknown') await update({ kind: 'admission-unknown', id: entry.id, reason: tMain('queueDisp.receiptUnconfirmed'), at: Date.now() })
+              if (recoveryId && entry.id !== recoveryId) job.error = tMain('queueDisp.otherMsgUnconfirmed')
               if (!retryIfAbsent && recoveryId === undefined && job.reconcile?.entryId === entry.id && job.reconcile.status === 'checking') {
                 const attempts = job.reconcile.attempts + 1
                 if (attempts >= AUTO_RECONCILE_DELAYS_MS.length) {
@@ -382,16 +383,16 @@ export class NextTurnDispatcher {
               exact = await this.gateway.receipt(job.scope, entry)
             } catch (error) {
               await update({ kind: 'admission-unknown', id: entry.id, submittedAt,
-                reason: error instanceof Error ? error.message.slice(0, 1024) : '接纳回执未知', at: Date.now() })
+                reason: error instanceof Error ? error.message.slice(0, 1024) : tMain('queueDisp.receiptUnknown'), at: Date.now() })
               await releaseRejected(error, entry)
               throw error
             }
             if (exact.status === 'absent') {
-              await update({ kind: 'admission-unknown', id: entry.id, submittedAt, reason: '重试后仍未取得接纳回执；未继续发送', at: Date.now() })
+              await update({ kind: 'admission-unknown', id: entry.id, submittedAt, reason: tMain('queueDisp.retryStillNoReceipt'), at: Date.now() })
               job.reconcile = { entryId: entry.id, status: 'exhausted', attempts: AUTO_RECONCILE_DELAYS_MS.length, maxAttempts: AUTO_RECONCILE_DELAYS_MS.length }
               this.observe(job, state)
               this.publish(state.scope, state.revision)
-              throw new NextTurnQueueError('AUTHORITY', '重试后仍未取得接纳回执；未继续发送')
+              throw new NextTurnQueueError('AUTHORITY', tMain('queueDisp.retryStillNoReceipt'))
             }
           }
         }
@@ -411,12 +412,12 @@ export class NextTurnDispatcher {
       entry ??= state.entries.find(item => item.phase === 'pending')
       if (!entry || entry.phase !== 'pending') { delete job.error; return }
       const context = await this.gateway.context(job.scope)
-      if (!context.root) throw new NextTurnQueueError('AUTHORITY', '先启动任务的首轮，再排下一轮消息')
+      if (!context.root) throw new NextTurnQueueError('AUTHORITY', tMain('queueDisp.startFirstTurn'))
       const obsolete = state.entries.filter(item => item.phase === 'pending' && item.envelope.recovery &&
         (item.envelope.recovery.runId !== context.root!.runId || item.envelope.recovery.attemptId !== context.root!.attemptId))
       for (const stale of obsolete) await update({ kind: 'abandon-recovery', id: stale.id, entryRevision: stale.revision, at: Date.now() })
       if (obsolete.length) {
-        job.error = '任务已进入新一轮，旧恢复请求未执行；请在当前任务上继续'
+        job.error = tMain('queueDisp.staleRecovery')
         if (recoveryId && obsolete.some(item => item.id === recoveryId)) return
         entry = state.entries.find(item => item.phase === 'pending' && item.envelope.recovery)
         if (!entry) return
@@ -424,13 +425,13 @@ export class NextTurnDispatcher {
       if (entry.envelope.recovery && (context.root.runId !== entry.envelope.recovery.runId || context.root.attemptId !== entry.envelope.recovery.attemptId ||
         context.root.version !== entry.envelope.recovery.version || context.root.turnId !== entry.envelope.recovery.turnId ||
         !['cancelled', 'failed', 'interrupted', ...(entry.envelope.recovery.childRunId ? ['succeeded'] : [])].includes(context.root.status)))
-        throw new NextTurnQueueError('AUTHORITY', '待恢复的任务已变化，请同步当前任务后重试')
+        throw new NextTurnQueueError('AUTHORITY', tMain('queueDisp.taskChanged'))
       if (context.root.status === 'running' || context.root.status === 'waiting') { delete job.error; return }
       if (!entry.envelope.recovery && context.root.status !== 'succeeded' && (!state.resumeAnchor || canonicalAdmissionJson(state.resumeAnchor) !== canonicalAdmissionJson(context.predecessor))) {
         const pauseReason =
           context.root.status === 'cancelled' || context.root.status === 'interrupted'
-            ? '上一轮已中断，后续待发队列已自动暂停'
-            : '上一轮执行失败，后续待发队列已自动暂停'
+            ? tMain('queueDisp.pausedInterrupted')
+            : tMain('queueDisp.pausedFailed')
         const result = await this.service.mutate(job.capability, state.revision, randomUUID(), { kind: 'pause', reason: pauseReason })
         this.observe(job, result.state)
         this.publish(result.state.scope, result.state.revision); return
@@ -448,18 +449,17 @@ export class NextTurnDispatcher {
         submittedAt = Date.now()
         await this.gateway.submit(job.scope, assertFrozenQueueRequest(job.scope, frozen), this.controller.signal, claimed.envelope)
         const exact = await this.gateway.receipt(job.scope, claimed)
-        if (exact.status !== 'accepted') throw new NextTurnQueueError('AUTHORITY', '接纳回执尚未确认；核对后可重试')
+        if (exact.status !== 'accepted') throw new NextTurnQueueError('AUTHORITY', tMain('queueDisp.receiptUnconfirmed'))
         await update({ kind: 'accepted', id: entry.id, receipt: exact.receipt, submittedAt,
           ...(exact.root.startedAt === undefined ? {} : { startedAt: exact.root.startedAt }), at: Date.now() })
         if (exact.root.status !== 'running' && exact.root.status !== 'waiting') await update({ kind: 'terminal', id: entry.id, outcome: exact.root.status, at: Date.now() })
         delete job.error
       } catch (error) {
         await releaseRejected(error, claimed)
-        const reason = error instanceof Error ? error.message.slice(0, 1024) : '接纳回执未知'
+        const reason = error instanceof Error ? error.message.slice(0, 1024) : tMain('queueDisp.receiptUnknown')
         // Only a new claim that did not reach POST can be edited again. An older
         // uncertain attempt still owns its exact wire body even when retry preparation fails.
-        const guarded = claimed.envelope.imageEditBase || claimed.envelope.mediaTurnOverrides || claimed.envelope.directMedia ||
-          claimed.envelope.recovery?.mediaTurnOverridesVersion || claimed.envelope.recovery?.directMediaVersion || claimed.envelope.attachments.some(file => file.material)
+        const guarded = hasQueueSubmissionGuard(claimed.envelope)
         await update({ kind: error instanceof QueueDispatchNotSentError && guarded ? 'not-submitted' : 'admission-unknown',
           id: entry.id, reason, ...(error instanceof QueueDispatchNotSentError && guarded ? {} : { submittedAt }), at: Date.now() })
         throw error

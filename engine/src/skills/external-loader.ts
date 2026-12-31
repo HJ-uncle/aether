@@ -195,7 +195,7 @@ export function loadExternalSkills(skillsRoot?: string, options: { includeDisabl
     skills.push({ id, name, description, skillMdPath, order, enabled, version, author })
   }
 
-  skills.sort((a, b) => a.order - b.order)
+  skills.sort(compareExternalSkills)
   // logger.info({ count: skills.length, root }, 'External skills indexed')
   return skills
 }
@@ -227,6 +227,15 @@ export function getSkillContent(skills: ExternalSkill[], name: string): string |
   }
 }
 
+/** Deterministic skill ordering: primary by numeric `order`, tie-broken by lowercase then exact name. */
+export function compareExternalSkills(a: Pick<ExternalSkill, 'order' | 'name'>, b: Pick<ExternalSkill, 'order' | 'name'>): number {
+  if (a.order !== b.order) return a.order - b.order
+  const al = a.name.toLowerCase()
+  const bl = b.name.toLowerCase()
+  if (al !== bl) return al < bl ? -1 : 1
+  return a.name < b.name ? -1 : a.name > b.name ? 1 : 0
+}
+
 /**
  * 构建技能目录索引（轻量，只含名称 + 描述）
  * 注入到系统提示词，不包含全文内容
@@ -239,7 +248,8 @@ export function getSkillContent(skills: ExternalSkill[], name: string): string |
 export function buildSkillsSystemPrompt(skills: ExternalSkill[]): string {
   if (skills.length === 0) return ''
 
-  const rows = skills
+  const rows = [...skills]
+    .sort(compareExternalSkills)
     .map(sk => `- name=${JSON.stringify(sk.name)} — ${sk.description.replace(/\s+/g, ' ').trim()}`)
     .join('\n')
 

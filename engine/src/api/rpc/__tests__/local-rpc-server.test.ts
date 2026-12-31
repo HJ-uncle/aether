@@ -719,6 +719,18 @@ describe('LocalRpcServer (JSON-RPC 2.0 over Named Pipe / UDS)', () => {
     expect(typeof lifecycle.timestamp).toBe('number')
     expect(client.notifications.some(n => n.params.runId === 'main-run-1')).toBe(false)
 
+    // Only local main-run settlements wake the sidebar. No task contents or subagent events.
+    for (const type of ['agent.completed', 'agent.failed', 'agent.cancelled'] as const) {
+      const runId = `main-${type}`
+      const receipt = client.waitForNotification('chat.run.settled', p => p.runId === runId)
+      const payload = { kind: 'main' as const, runId, status: type === 'agent.completed' ? 'succeeded' : type.slice(6), agentId: 'private' }
+      emitAgentLifecycleEvent({ tenantId: 'other', sessionId: 'other-sess', type, payload })
+      emitAgentLifecycleEvent({ tenantId: 'default', sessionId: 'root-sess', type, payload })
+      expect(await receipt).toEqual({ sessionId: 'root-sess', runId })
+    }
+    // waitForNotification consumes each expected receipt; no duplicates or foreign events remain.
+    expect(client.notifications.filter(n => n.method === 'chat.run.settled')).toEqual([])
+
     // 2. mcp.elicitation.request -> mcp.elicitation.respond closed loop
     const elicitationNotifPromise = client.waitForNotification('mcp.elicitation.request')
     const elicitationResultPromise = elicitationBroker.request({

@@ -1,3 +1,4 @@
+import { tMain } from '../i18n'
 import { createHash, randomUUID } from 'node:crypto'
 import { createWriteStream, linkSync, lstatSync, renameSync, rmSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
@@ -27,7 +28,7 @@ function sameRoot(left: string, right: string): boolean {
 function destinationVersion(destination: string): string {
   try {
     const stat = lstatSync(destination, { bigint: true })
-    if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('另存位置必须是普通文件')
+    if (!stat.isFile() || stat.isSymbolicLink()) throw new Error(tMain('wsDl.regularOnly'))
     return [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':')
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 'missing'
@@ -46,11 +47,11 @@ export async function downloadWorkspaceToFile(options: DownloadOptions): Promise
     const response = await fetch(`${options.baseUrl}/api/v1/workspace/directory?${query}`, {
       headers: options.headers, redirect: 'error', signal
     })
-    if (!response.ok) throw new Error(`无法确认任务工作区（HTTP ${response.status}）`)
+    if (!response.ok) throw new Error(tMain('wsDl.confirmWsFailed', { status: response.status }))
     const result = await response.json() as { code?: number; data?: { root?: unknown; bindingEpoch?: unknown } }
     assertLive()
     if ((result.code !== 0 && result.code !== 200) || typeof result.data?.root !== 'string' ||
-        !sameRoot(result.data.root, options.workspaceRoot) || options.bindingEpoch && result.data.bindingEpoch !== options.bindingEpoch) throw new Error('任务工作区已变化，请重新打开成果后下载')
+        !sameRoot(result.data.root, options.workspaceRoot) || options.bindingEpoch && result.data.bindingEpoch !== options.bindingEpoch) throw new Error(tMain('wsDl.wsChanged'))
   }
   const original = destinationVersion(options.destination)
   const temporary = join(dirname(options.destination), `.aether-download-${randomUUID()}.tmp`)
@@ -63,13 +64,13 @@ export async function downloadWorkspaceToFile(options: DownloadOptions): Promise
       headers: options.headers, redirect: 'error', signal
     })
     assertLive()
-    if (!response.ok) { await response.body?.cancel(); throw new Error(`原文件下载失败（HTTP ${response.status}）`) }
-    if (!response.body) throw new Error('引擎没有返回文件数据')
+    if (!response.ok) { await response.body?.cancel(); throw new Error(tMain('wsDl.httpFailed', { status: response.status })) }
+    if (!response.body) throw new Error(tMain('wsDl.noBody'))
     const length = response.headers.get('content-length')
     const declared = length !== null && /^\d+$/.test(length) ? Number(length) : undefined
     if (declared !== undefined && (!Number.isSafeInteger(declared) || declared > MAX_WORKSPACE_FILE_DOWNLOAD_BYTES)) {
       await response.body.cancel()
-      throw new Error('原文件超过 50 MiB，无法在此下载')
+      throw new Error(tMain('wsDl.tooLarge'))
     }
     const body = response.body
     async function* chunks(): AsyncGenerator<Uint8Array> {
@@ -80,17 +81,17 @@ export async function downloadWorkspaceToFile(options: DownloadOptions): Promise
           if (chunk.done) break
           assertLive()
           bytes += chunk.value.byteLength
-          if (bytes > MAX_WORKSPACE_FILE_DOWNLOAD_BYTES) throw new Error('原文件超过 50 MiB，已停止下载')
+          if (bytes > MAX_WORKSPACE_FILE_DOWNLOAD_BYTES) throw new Error(tMain('wsDl.tooLargeStopped'))
           hash.update(chunk.value)
           yield chunk.value
         }
       } finally { await reader.cancel().catch(() => {}); reader.releaseLock() }
     }
     await pipeline(Readable.from(chunks()), createWriteStream(temporary, { flags: 'wx' }), { signal })
-    if (declared !== undefined && bytes !== declared) throw new Error('原文件传输不完整，未保存文件')
+    if (declared !== undefined && bytes !== declared) throw new Error(tMain('wsDl.incomplete'))
     await checkBinding()
     assertLive()
-    if (destinationVersion(options.destination) !== original) throw new Error('另存位置的文件已变化，已保留现有文件')
+    if (destinationVersion(options.destination) !== original) throw new Error(tMain('wsDl.destChanged'))
     // No await between the final destination check and publication. A native
     // save dialog supplied this destination; renderers cannot choose it directly.
     if (original === 'missing') linkSync(temporary, options.destination)

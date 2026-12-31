@@ -482,6 +482,38 @@ describe('persistent child directory and follow-up', () => {
     expect(resumed.childSessionId).toBe(original.childSessionId); expect(model.histories[0]).toContain('existing canvas API')
   })
 
+  it('tolerates empty placeholder sibling fields, requestKey and planStepId on subagent_followup', async () => {
+    const original = await seed()
+    await anchor()
+    const withEmpty = await subagentFollowupTool.execute({
+      childSessionId: '',
+      runId: original.runId,
+      message: 'Refine chart legend spacing',
+      requestKey: '',
+      planStepId: '',
+    }, parent)
+    expect(withEmpty.success, withEmpty.output).toBe(true)
+    const first = JSON.parse(withEmpty.output)
+    expect(await runner.waitOwned(parent, first.runId, { timeoutMs: 3000 })).toMatchObject({ state: 'completed', run: { status: 'succeeded' } })
+
+    await anchor()
+    const withNull = await subagentFollowupTool.execute({
+      childSessionId: original.childSessionId,
+      runId: null,
+      message: 'Verify chart tooltip contrast',
+      requestKey: null,
+      planStepId: null,
+    }, parent)
+    expect(withNull.success, withNull.output).toBe(true)
+    const second = JSON.parse(withNull.output)
+    expect(await runner.waitOwned(parent, second.runId, { timeoutMs: 3000 })).toMatchObject({ state: 'completed', run: { status: 'succeeded' } })
+
+    // Both non-empty or both empty remain rejected.
+    await anchor()
+    expect((await subagentFollowupTool.execute({ childSessionId: original.childSessionId, runId: original.runId, message: 'conflict' }, parent)).success).toBe(false)
+    expect((await subagentFollowupTool.execute({ childSessionId: '', runId: '', message: 'missing target' }, parent)).success).toBe(false)
+  })
+
 })
 
 describe('child question handoff', () => {

@@ -1,3 +1,4 @@
+import { tMain } from './i18n'
 import { randomUUID } from 'node:crypto'
 import { PLUGIN_UI_SCHEME } from '../shared/plugin-ui'
 
@@ -6,9 +7,9 @@ interface Entry { ownerId: number; html: string; bytes: number }
 export class PluginUiDocuments {
   private readonly documents = new Map<string, Entry>()
   create(ownerId: number, html: unknown): { url: string } {
-    if (!Number.isSafeInteger(ownerId) || ownerId < 1 || typeof html !== 'string') throw new Error('插件页面参数无效。')
+    if (!Number.isSafeInteger(ownerId) || ownerId < 1 || typeof html !== 'string') throw new Error(tMain('pluginUiDoc.invalidArgs'))
     const bytes = Buffer.byteLength(html)
-    if (!bytes) throw new Error('插件页面不能为空。')
+    if (!bytes) throw new Error(tMain('pluginUiDoc.empty'))
     const url = `${PLUGIN_UI_SCHEME}://document/${randomUUID()}`
     this.documents.set(url, { ownerId, html, bytes }); return { url }
   }

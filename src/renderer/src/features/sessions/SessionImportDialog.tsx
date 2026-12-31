@@ -18,14 +18,15 @@ import {
   formatBundleBytes,
   rollbackImportedSessionInClient
 } from './session-portability'
+import { useT, type CoreMessageKey } from '@renderer/core/i18n'
 import './session-portability.css'
 
-const PLAN_LABELS: Record<SessionBundleInspection['workspacePlan']['kind'], { title: string; badge: string; fast?: boolean }> = {
-  'local-direct-ref': { title: '本机原目录零拷贝直引', badge: '本机直引 · 零拷贝秒开', fast: true },
-  'smart-relink': { title: '自动匹配本机 Git 仓库', badge: '智能重连本机仓库', fast: true },
-  materialize: { title: '释放工作区文件到目标目录', badge: '跨机释放工作区' },
-  'scratch-only': { title: '仅恢复会话私有文件与附件', badge: '私有工作区' },
-  skip: { title: '仅导入对话上下文', badge: '跳过工作区' }
+const PLAN_LABEL_KEYS: Record<SessionBundleInspection['workspacePlan']['kind'], { titleKey: CoreMessageKey; badgeKey: CoreMessageKey; fast?: boolean }> = {
+  'local-direct-ref': { titleKey: 'sessions.import.plan.localDirectRef.title', badgeKey: 'sessions.import.plan.localDirectRef.badge', fast: true },
+  'smart-relink': { titleKey: 'sessions.import.plan.smartRelink.title', badgeKey: 'sessions.import.plan.smartRelink.badge', fast: true },
+  materialize: { titleKey: 'sessions.import.plan.materialize.title', badgeKey: 'sessions.import.plan.materialize.badge' },
+  'scratch-only': { titleKey: 'sessions.import.plan.scratchOnly.title', badgeKey: 'sessions.import.plan.scratchOnly.badge' },
+  skip: { titleKey: 'sessions.import.plan.skip.title', badgeKey: 'sessions.import.plan.skip.badge' }
 }
 
 export function SessionImportDialog({
@@ -37,6 +38,7 @@ export function SessionImportDialog({
   onOpenSession: (sessionId: string) => void
   onClose: () => void
 }): JSX.Element {
+  const t = useT()
   const source = getEngineStorageKey()
   const [picked, setPicked] = useState<SessionImportPickResult | null>(initialFile?.filePath ? initialFile : null)
   const [passphrase, setPassphrase] = useState('')
@@ -127,7 +129,7 @@ export function SessionImportDialog({
   const handleImport = async (): Promise<void> => {
     if (!picked?.filePath || !inspection || importing) return
     if (inspection.needsPassphrase && !submittedPassphrase) {
-      setError('请先输入加密口令解锁此会话包')
+      setError(t('sessions.import.needPassphrase'))
       return
     }
     setImporting(true)
@@ -155,10 +157,11 @@ export function SessionImportDialog({
         onOpen: onOpenSession
       })
 
-      const planBadge = PLAN_LABELS[result.workspacePlan.kind]?.badge ?? ''
+      const planBadgeKey = PLAN_LABEL_KEYS[result.workspacePlan.kind]?.badgeKey
+      const planBadge = planBadgeKey ? t(planBadgeKey) : ''
       const summaryMsg = result.overwroteExisting
-        ? `已覆盖导入会话（${planBadge}）`
-        : `已导入会话（${planBadge}）`
+        ? t('sessions.import.overwrote', { badge: planBadge })
+        : t('sessions.import.imported', { badge: planBadge })
 
       const snapshotForUndo = rollbackSnapshot ?? {
         sessionId: result.sessionId,
@@ -172,12 +175,12 @@ export function SessionImportDialog({
         ...(result.backupAvailable
           ? {
               action: {
-                label: '撤回',
+                label: t('sessions.import.undo'),
                 onClick: () => {
                   void rollbackImportedSessionInClient(source, result.txId, snapshotForUndo, {
                     onOpen: onOpenSession
                   }).then(() => {
-                    toast.info('已撤回本次会话导入并恢复原状态')
+                    toast.info(t('sessions.import.undone'))
                   }).catch((err: unknown) => {
                     toast.error(err instanceof Error ? err.message : String(err))
                   })
@@ -194,7 +197,7 @@ export function SessionImportDialog({
     }
   }
 
-  const planInfo = inspection ? PLAN_LABELS[inspection.workspacePlan.kind] : null
+  const planInfo = inspection ? PLAN_LABEL_KEYS[inspection.workspacePlan.kind] : null
   const blockedByRunning = Boolean(
     inspection?.existingSession.exists &&
     inspection.existingSession.isRunning &&
@@ -213,20 +216,20 @@ export function SessionImportDialog({
   return (
     <Dialog
       open
-      title="导入会话包"
+      title={t('sessions.import.title')}
       width={540}
       closeDisabled={importing}
       onClose={onClose}
       footer={
         <>
           <button type="button" className="btn" disabled={importing} onClick={() => { void chooseFile() }}>
-            重新选择…
+            {t('sessions.import.reselect')}
           </button>
           <span className="session-portability__footer-meta">
             {picked?.sizeBytes !== undefined ? formatBundleBytes(picked.sizeBytes) : ''}
           </span>
           <button type="button" className="btn" disabled={importing} onClick={onClose}>
-            取消
+            {t('action.cancel')}
           </button>
           <button
             type="button"
@@ -234,7 +237,7 @@ export function SessionImportDialog({
             disabled={!canConfirm}
             onClick={() => { void handleImport() }}
           >
-            {importing ? '正在导入…' : inspection?.existingSession.exists && !asCopy ? '覆盖并导入' : '确认导入'}
+            {importing ? t('sessions.import.importing') : inspection?.existingSession.exists && !asCopy ? t('sessions.import.overwriteAndImport') : t('sessions.import.confirmImport')}
           </button>
         </>
       }
@@ -243,7 +246,7 @@ export function SessionImportDialog({
         {!picked?.filePath || (inspecting && !inspection) ? (
           <div className="session-portability__loading">
             <Spinner size={15} />
-            <span>正在预检会话包…</span>
+            <span>{t('sessions.import.inspecting')}</span>
           </div>
         ) : inspection ? (
           <>
@@ -254,29 +257,29 @@ export function SessionImportDialog({
                 </span>
                 {inspection.encrypted ? (
                   <span className="session-portability__badge">
-                    <Icon name="shield" size={12} /> 已加密
+                    <Icon name="shield" size={12} /> {t('sessions.import.encrypted')}
                   </span>
                 ) : null}
               </div>
               <div className="session-portability__stats">
-                <span className="session-portability__stat">消息 {inspection.session.messageCount} 条</span>
-                {inspection.session.subagentCount > 0 && <span className="session-portability__stat">子代理 {inspection.session.subagentCount} 个</span>}
-                {inspection.session.artifactCount > 0 && <span className="session-portability__stat">交付物 {inspection.session.artifactCount} 项</span>}
-                {inspection.session.mediaCount > 0 && <span className="session-portability__stat">媒体 {inspection.session.mediaCount} 项</span>}
-                <span className="session-portability__stat">来源 {inspection.source.platform}/{inspection.source.arch}</span>
+                <span className="session-portability__stat">{t('sessions.export.statMessages', { count: inspection.session.messageCount })}</span>
+                {inspection.session.subagentCount > 0 && <span className="session-portability__stat">{t('sessions.export.statSubagents', { count: inspection.session.subagentCount })}</span>}
+                {inspection.session.artifactCount > 0 && <span className="session-portability__stat">{t('sessions.export.statDeliverables', { count: inspection.session.artifactCount })}</span>}
+                {inspection.session.mediaCount > 0 && <span className="session-portability__stat">{t('sessions.export.statMedia', { count: inspection.session.mediaCount })}</span>}
+                <span className="session-portability__stat">{t('sessions.import.statSource', { platform: inspection.source.platform, arch: inspection.source.arch })}</span>
               </div>
             </div>
 
             {inspection.needsPassphrase ? (
               <div className="session-portability__section">
                 <div className="session-portability__section-head">
-                  <span>此会话包已使用口令加密</span>
+                  <span>{t('sessions.import.encryptedHeading')}</span>
                 </div>
                 <div className="session-portability__input-row">
                   <input
                     type="password"
                     className="ui-input"
-                    placeholder="输入导出时设置的口令"
+                    placeholder={t('sessions.import.passphrasePlaceholder')}
                     value={passphrase}
                     disabled={inspecting || importing}
                     onChange={e => setPassphrase(e.target.value)}
@@ -291,7 +294,7 @@ export function SessionImportDialog({
                     disabled={!passphrase || inspecting}
                     onClick={() => setSubmittedPassphrase(passphrase)}
                   >
-                    解锁
+                    {t('sessions.import.unlock')}
                   </button>
                 </div>
               </div>
@@ -300,9 +303,9 @@ export function SessionImportDialog({
                 {inspection.existingSession.exists ? (
                   <div className="session-portability__section">
                     <div className="session-portability__section-head">
-                      <span>检测到本机已有同 ID 会话</span>
+                      <span>{t('sessions.import.existingDetected')}</span>
                       <span className="session-portability__badge session-portability__badge--warn">
-                        {inspection.existingSession.isRunning ? '任务运行中' : '将覆盖原会话'}
+                        {inspection.existingSession.isRunning ? t('sessions.import.existingRunning') : t('sessions.import.existingWillOverwrite')}
                       </span>
                     </div>
                     <div className="session-portability__segmented">
@@ -313,11 +316,11 @@ export function SessionImportDialog({
                         disabled={importing || inspection.existingSession.isRunning}
                         onClick={() => setAsCopy(false)}
                       >
-                        <span className="session-portability__choice-title">覆盖原有会话</span>
+                        <span className="session-portability__choice-title">{t('sessions.import.overwriteChoice')}</span>
                         <span className="session-portability__choice-desc">
                           {inspection.existingSession.isRunning
-                            ? '当前会话正在运行，请先停止或另存副本'
-                            : '更新上下文与受管工作区，支持 10 秒内一键撤回'}
+                            ? t('sessions.import.overwriteRunningHint')
+                            : t('sessions.import.overwriteHint')}
                         </span>
                       </button>
                       <button
@@ -327,8 +330,8 @@ export function SessionImportDialog({
                         disabled={importing}
                         onClick={() => setAsCopy(true)}
                       >
-                        <span className="session-portability__choice-title">另存为新副本</span>
-                        <span className="session-portability__choice-desc">保留原会话不动，生成全新会话 ID</span>
+                        <span className="session-portability__choice-title">{t('sessions.import.copyChoice')}</span>
+                        <span className="session-portability__choice-desc">{t('sessions.import.copyHint')}</span>
                       </button>
                     </div>
                   </div>
@@ -336,10 +339,10 @@ export function SessionImportDialog({
 
                 <div className="session-portability__section">
                   <div className="session-portability__section-head">
-                    <span>工作空间策略</span>
+                    <span>{t('sessions.import.workspaceStrategy')}</span>
                     {planInfo ? (
                       <span className={`session-portability__badge${planInfo.fast ? ' session-portability__badge--fast' : ''}`}>
-                        {planInfo.badge}
+                        {t(planInfo.badgeKey)}
                       </span>
                     ) : null}
                   </div>
@@ -357,7 +360,7 @@ export function SessionImportDialog({
                           disabled={importing || inspecting}
                           onClick={() => { void handleChooseTargetDir() }}
                         >
-                          更改目录…
+                          {t('sessions.import.changeDirectory')}
                         </button>
                       ) : null}
                     </div>
@@ -373,10 +376,10 @@ export function SessionImportDialog({
                       />
                       <span className="session-portability__option-body">
                         <span className="session-portability__option-label">
-                          用会话包中的文件覆盖本机工作区（{inspection.workspace.fileCount} 个文件）
+                          {t('sessions.import.overwriteFilesLabel', { count: inspection.workspace.fileCount })}
                         </span>
                         <span className="session-portability__hint">
-                          不勾选则直接零拷贝引用本机当前目录文件（极速）；勾选将差异同步覆盖变更文件（支持撤回）。
+                          {t('sessions.import.overwriteFilesHint')}
                         </span>
                       </span>
                     </label>
@@ -391,7 +394,7 @@ export function SessionImportDialog({
                         onChange={e => setWorkspaceMode(e.target.checked ? 'skip' : 'auto')}
                       />
                       <span className="session-portability__option-body">
-                        <span className="session-portability__option-label">仅导入对话上下文（暂不绑定/释放项目工作区）</span>
+                        <span className="session-portability__option-label">{t('sessions.import.skipWorkspace')}</span>
                       </span>
                     </label>
                   ) : null}

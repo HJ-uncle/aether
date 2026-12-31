@@ -1,0 +1,8 @@
+{
+  "language.system": "跟隨系統",
+  "language.systemResolved": "跟隨系統（目前：{locale}）",
+  "language.zh-CN": "简体中文",
+  "language.zh-TW": "繁體中文",
+  "language.en-US": "English",
+  "action.reloadWindow": "重新載入視窗"
+}

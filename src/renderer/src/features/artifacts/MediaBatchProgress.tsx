@@ -1,5 +1,6 @@
 import { useState, type JSX } from 'react'
 import { Icon } from '@renderer/ui/icons'
+import { t, useT } from '@renderer/core/i18n'
 import { formatRatioLabel, QuietRingSpinner, useImageBatchElapsed } from './ImageBatchProgress'
 import {
   formatAudioMetaTag,
@@ -33,12 +34,12 @@ function summarizeVideos(items: readonly MediaToolProgressItem[]): {
   const isErrorState = !isActive && stopped.length > 0
   const primary = running
     ? items.length === 1
-      ? '正在生成视频'
-      : `正在生成第 ${running.index} 段视频`
-    : '本次视频生成未完成'
-  const countSuffix = items.length > 1 ? ` · 已完成 ${done} / ${items.length}` : ''
+      ? t('artifacts.media.generatingVideoSingle')
+      : t('artifacts.media.generatingVideoSegment', { index: running.index })
+    : t('artifacts.media.videoBatchIncomplete')
+  const countSuffix = items.length > 1 ? t('artifacts.image.completedCountSuffix', { done, total: items.length }) : ''
   const stoppedText = stopped.length > 0
-    ? stopped.map(item => `第 ${item.index} 段${mediaToolStateLabel(item.state)}`).join('，')
+    ? stopped.map(item => t('artifacts.media.segmentState', { index: item.index, state: mediaToolStateLabel(item.state) })).join(t('artifacts.common.commaSeparator'))
     : ''
   return {
     done,
@@ -69,18 +70,19 @@ export function VideoBatchFrameStage({
   fillStage?: boolean
   statusInStage?: boolean
 }): JSX.Element {
+  const t = useT()
   const summary = summarizeVideos(items)
   const isRunning = item.state === 'running'
   const isError = item.state === 'failed' || item.state === 'cancelled' || item.state === 'interrupted'
   const elapsed = useImageBatchElapsed(isRunning, item.startedAt)
   const resolvedAspect = clampAspect(item.aspectRatio) ?? clampAspect(referenceAspect)
   const displayAspect = resolvedAspect ?? DEFAULT_VIDEO_ASPECT
-  const aspectLabel = item.aspectLabel ?? (resolvedAspect ? `沿用 ${formatRatioLabel(resolvedAspect)}` : '默认 16:9')
+  const aspectLabel = item.aspectLabel ?? (resolvedAspect ? t('artifacts.media.aspectInherited', { ratio: formatRatioLabel(resolvedAspect) }) : t('artifacts.media.aspectDefault'))
   const badgeText = [
     aspectLabel,
     item.duration,
     item.resolution,
-    summary.total > 1 ? `第 ${item.index} / ${summary.total} 段` : ''
+    summary.total > 1 ? t('artifacts.media.segmentOfTotal', { index: item.index, total: summary.total }) : ''
   ]
     .filter(Boolean)
     .join(' · ')
@@ -89,12 +91,12 @@ export function VideoBatchFrameStage({
     item.state === 'running'
       ? summary.statusText
       : item.state === 'failed'
-        ? `第 ${item.index} 段视频生成失败`
+        ? t('artifacts.media.videoSegmentFailed', { index: item.index })
         : item.state === 'cancelled'
-          ? `第 ${item.index} 段视频已取消`
+          ? t('artifacts.media.videoSegmentCancelled', { index: item.index })
           : item.state === 'interrupted'
-            ? `第 ${item.index} 段视频已中断`
-            : `第 ${item.index} 段视频待确认`
+            ? t('artifacts.media.videoSegmentInterrupted', { index: item.index })
+            : t('artifacts.media.videoSegmentPending', { index: item.index })
 
   const progressPct =
     summary.total > 1
@@ -130,7 +132,7 @@ export function VideoBatchFrameStage({
               className="work-image-batch__status"
               role="status"
               aria-live="polite"
-              aria-label="视频生成进度"
+              aria-label={t('artifacts.media.videoProgressAria')}
             >
               {summary.statusText}
             </span>
@@ -167,6 +169,7 @@ export function VideoBatchProgress({
   items: readonly MediaToolProgressItem[]
   referenceAspect?: number
 }): JSX.Element | null {
+  const t = useT()
   const [selectedId, setSelectedId] = useState<string | null>(null)
   if (!items.length) return null
   const summary = summarizeVideos(items)
@@ -192,18 +195,19 @@ export function VideoBatchProgress({
           statusInStage
         />
         {items.length > 1 ? (
-          <div className="work-image-batch__rail" role="group" aria-label="视频生成槽位">
+          <div className="work-image-batch__rail" role="group" aria-label={t('artifacts.media.videoSlotsAria')}>
             {items.map(item => {
               const selected = activeItem.id === item.id
               const slotState = item.state === 'succeeded' ? 'succeeded' : item.state === 'running' ? 'running' : item.state === 'failed' || item.state === 'cancelled' || item.state === 'interrupted' ? 'failed' : 'queued'
+              const stateLabel = mediaToolStateLabel(item.state)
               return (
                 <button
                   key={item.id}
                   type="button"
                   className={`work-image-batch__slot work-image-batch__slot--${slotState}`}
                   aria-pressed={selected}
-                  aria-label={`查看第 ${item.index} 段视频（${mediaToolStateLabel(item.state)}）`}
-                  title={`第 ${item.index} 段 · ${mediaToolStateLabel(item.state)}`}
+                  aria-label={t('artifacts.media.viewVideoSegmentAria', { index: item.index, state: stateLabel })}
+                  title={t('artifacts.media.videoSegmentTitle', { index: item.index, state: stateLabel })}
                   onClick={() => setSelectedId(item.id)}
                 >
                   {item.state === 'running' ? (
@@ -211,7 +215,7 @@ export function VideoBatchProgress({
                   ) : item.state === 'succeeded' ? (
                     <Icon name="check" size={14} />
                   ) : (
-                    <span>{mediaToolStateLabel(item.state)}</span>
+                    <span>{stateLabel}</span>
                   )}
                   <small aria-hidden="true">{item.index}</small>
                 </button>
@@ -222,10 +226,10 @@ export function VideoBatchProgress({
       </div>
       <div className="work-image-batch__caption" aria-hidden="true">
         <span>
-          {summary.isErrorState ? '本次视频生成未全部完成' : '完成后自动替换为视频播放器'}
+          {summary.isErrorState ? t('artifacts.media.videoCaptionIncomplete') : t('artifacts.media.videoCaptionAutoReplace')}
         </span>
         {items.length > 1 ? (
-          <span className="work-image-batch__caption-hint">点击右侧槽位可查看各段描述</span>
+          <span className="work-image-batch__caption-hint">{t('artifacts.media.videoCaptionHint')}</span>
         ) : null}
       </div>
     </div>
@@ -239,16 +243,20 @@ function AudioGenerationCard({
   item: MediaToolProgressItem
   total: number
 }): JSX.Element {
+  const t = useT()
   const isRunning = item.state === 'running'
   const isError = item.state === 'failed' || item.state === 'cancelled' || item.state === 'interrupted'
   const elapsed = useImageBatchElapsed(isRunning, item.startedAt)
   const isMusic = item.subtype === 'music'
-  const baseLabel = isMusic ? '音乐' : '配音'
+  const baseLabel = isMusic ? t('artifacts.media.audioTypeMusic') : t('artifacts.media.audioTypeTts')
+  const stateLabel = mediaToolStateLabel(item.state)
   const title = isRunning
     ? total > 1
-      ? `正在生成${baseLabel} · 第 ${item.index} / ${total} 段`
-      : `正在生成${isMusic ? '音乐' : '配音'}`
-    : `${baseLabel}${mediaToolStateLabel(item.state)}${total > 1 ? ` · 第 ${item.index} / ${total} 段` : ''}`
+      ? t('artifacts.media.generatingAudioSegment', { kind: baseLabel, index: item.index, total })
+      : t('artifacts.media.generatingAudioSingle', { kind: baseLabel })
+    : total > 1
+      ? t('artifacts.media.audioStateSegment', { kind: baseLabel, state: stateLabel, index: item.index, total })
+      : t('artifacts.media.audioStateSingle', { kind: baseLabel, state: stateLabel })
   const tag = formatAudioMetaTag(item)
 
   return (
@@ -256,7 +264,7 @@ function AudioGenerationCard({
       className={`work-media-audio${isRunning ? ' is-breathing' : ''}${isError ? ' is-error' : ''}`}
       role="status"
       aria-live="polite"
-      aria-label={isMusic ? '音乐生成进度' : '配音生成进度'}
+      aria-label={isMusic ? t('artifacts.media.musicProgressAria') : t('artifacts.media.ttsProgressAria')}
       data-media-batch-kind="audio"
       data-media-subtype={item.subtype}
     >

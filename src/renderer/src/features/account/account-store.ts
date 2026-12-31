@@ -1,6 +1,7 @@
 import { useEffect, useSyncExternalStore } from 'react'
 import type { AccountState } from '@shared/account'
 import { getExpectedEngine, isEngineReady, subscribeEngineSource } from '@renderer/core/engine/source'
+import { t } from '@renderer/core/i18n'
 import { onboardingFor, reconcileOnboarding, type AccountOnboarding } from './account-onboarding'
 
 const INITIAL: AccountState = {
@@ -49,7 +50,7 @@ export async function refreshAccount(): Promise<void> {
     if (generation === revision) publishAccountState(state)
   }).catch(() => {
     if (generation === revision) {
-      snapshot = { ...snapshot, loading: false, error: '暂时无法读取账号状态，请重试。' }
+      snapshot = { ...snapshot, loading: false, error: t('account.store.loadError') }
       notify()
     }
   }).finally(() => {
@@ -85,5 +86,9 @@ export function useAccount(): typeof snapshot {
 }
 
 export const ACCOUNT_STATUS_LABELS: Record<AccountState['status'], string> = {
-  'signed-out': '未登录', authenticated: '已登录', offline: '离线', expired: '登录已过期', unavailable: '账号服务不可用'
+  get 'signed-out'() { return t('account.status.signedOut') },
+  get authenticated() { return t('account.status.authenticated') },
+  get offline() { return t('account.status.offline') },
+  get expired() { return t('account.status.expired') },
+  get unavailable() { return t('account.status.unavailable') }
 }

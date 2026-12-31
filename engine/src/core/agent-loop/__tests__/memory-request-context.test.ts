@@ -124,8 +124,21 @@ describe('memory data after the durable ReAct history', () => {
     expect(String(lastUser.content)).not.toContain(memory)
     expect(next.options.systemPrompt).toBe(previous.options.systemPrompt)
     expect(next.messages.slice(0, previous.messages.length)).toEqual(previous.messages)
+    expect(previous.options.tools).toHaveLength(1)
+    expect(JSON.stringify(next.options.tools)).toBe(JSON.stringify(previous.options.tools))
     expect(JSON.stringify(f.history)).not.toContain('MEMORY_FIXTURE_')
     expect(f.history.filter(message => message.role === 'user')).toHaveLength(2)
+
+    // An empty recall must not invalidate earlier projected turns or replay a stale reference as current.
+    const beforeEmpty = f.requests.at(-1)!
+    const emptyIndex = f.requests.length
+    await f.run()
+    const empty = f.requests[emptyIndex]
+    expect(latestTurnText(empty)).not.toContain('MEMORY_FIXTURE_')
+    expect(empty.options.systemPrompt).toBe(previous.options.systemPrompt)
+    expect(JSON.stringify(empty.options.tools)).toBe(JSON.stringify(previous.options.tools))
+    expect(empty.messages.slice(0, beforeEmpty.messages.length)).toEqual(beforeEmpty.messages)
+    expect(JSON.stringify(f.history)).not.toContain('MEMORY_FIXTURE_')
   })
 
   it('retains authorized memory in the evidence-only finalization request after tool schemas are removed', async () => {

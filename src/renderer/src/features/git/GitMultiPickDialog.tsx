@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type JSX } from 'react'
 import { Dialog } from '@renderer/ui/Dialog'
 import { Icon } from '@renderer/ui/icons'
 import type { GitPickItem } from './GitPickDialog'
+import { useT } from '@renderer/core/i18n'
 import './git-pick-dialog.css'
 import './git-multi-pick-dialog.css'
 
@@ -11,8 +12,8 @@ export function GitMultiPickDialog({
   title,
   description,
   items,
-  searchPlaceholder = '搜索…',
-  searchLabel = '搜索选项',
+  searchPlaceholder,
+  searchLabel,
   footerHint,
   onPick,
   onClose
@@ -27,6 +28,9 @@ export function GitMultiPickDialog({
   onPick: (ids: string[]) => void
   onClose: () => void
 }): JSX.Element {
+  const t = useT()
+  const resolvedSearchPlaceholder = searchPlaceholder ?? t('git.pick.searchPlaceholder')
+  const resolvedSearchLabel = searchLabel ?? t('git.pick.searchLabel')
   const [keyword, setKeyword] = useState('')
   const [selected, setSelected] = useState<Set<string>>(() => new Set())
   const inputRef = useRef<HTMLInputElement>(null)
@@ -62,7 +66,7 @@ export function GitMultiPickDialog({
       footer={
         <>
           <button type="button" className="btn" onClick={onClose}>
-            取消
+            {t('git.common.cancel')}
           </button>
           <button
             type="button"
@@ -70,7 +74,7 @@ export function GitMultiPickDialog({
             disabled={selectedIds.length === 0}
             onClick={() => onPick(selectedIds)}
           >
-            确定（{selectedIds.length}）
+            {t('git.multiPick.confirmCount', { count: selectedIds.length })}
           </button>
         </>
       }
@@ -82,10 +86,10 @@ export function GitMultiPickDialog({
           <input
             ref={inputRef}
             className="git-pickdlg__input ui-input-field"
-            aria-label={searchLabel}
+            aria-label={resolvedSearchLabel}
             aria-controls={`${id}-list`}
             aria-describedby={description ? `${id}-description` : undefined}
-            placeholder={searchPlaceholder}
+            placeholder={resolvedSearchPlaceholder}
             autoComplete="off"
             spellCheck={false}
             value={keyword}
@@ -95,14 +99,14 @@ export function GitMultiPickDialog({
               event.preventDefault(); focusOption(0)
             }}
           />
-          {keyword ? <button type="button" className="git-pickdlg__clear" aria-label="清空搜索"
+          {keyword ? <button type="button" className="git-pickdlg__clear" aria-label={t('git.pick.clearSearch')}
             onClick={() => { setKeyword(''); inputRef.current?.focus() }}>
             <Icon name="close" size={14} />
           </button> : null}
         </div>
         <div className="git-multipick__selection">
           <span role="status">
-            已选 {selectedIds.length} / {items.length}
+            {t('git.multiPick.selectedProgress', { selected: selectedIds.length, total: items.length })}
           </span>
           <button
             type="button"
@@ -111,15 +115,15 @@ export function GitMultiPickDialog({
             // Filtering should not discard choices already made in another search.
             onClick={() => setSelected(previous => new Set([...previous, ...filtered.map(item => item.id)]))}
           >
-            {keyword ? '全选匹配项' : '全选'}
+            {keyword ? t('git.multiPick.selectAllMatched') : t('git.multiPick.selectAll')}
           </button>
           <button type="button" className="btn" disabled={selectedIds.length === 0} onClick={() => setSelected(new Set())}>
-            清空
+            {t('git.multiPick.clear')}
           </button>
         </div>
-        <div ref={listRef} id={`${id}-list`} role="group" aria-label={`${title}选项`} className="git-pickdlg__list">
+        <div ref={listRef} id={`${id}-list`} role="group" aria-label={t('git.pick.optionsAria', { title })} className="git-pickdlg__list">
           {filtered.length === 0 ? (
-            <div className="git-pickdlg__empty" role="status">{keyword ? '无匹配项' : '暂无可选项'}</div>
+            <div className="git-pickdlg__empty" role="status">{keyword ? t('git.pick.noMatches') : t('git.pick.empty')}</div>
           ) : (
             filtered.map((item, index) => (
               <label key={item.id} className={`git-pickdlg__item${item.description ? ' git-pickdlg__item--tall' : ''}${selected.has(item.id) ? ' is-selected' : ''}`}>

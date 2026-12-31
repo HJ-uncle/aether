@@ -7,8 +7,7 @@ import { sessionFileChangeStats } from './file-change-presentation'
 import type { SessionArtifact } from '../sessions/state'
 import { userMessageText } from '../conversation/shared/mention-context'
 import { turnFileChangeSummaries } from './turn-file-changes'
-
-const artifactCollator = new Intl.Collator('zh-CN', { numeric: true })
+import { compareLocaleText, t } from '@renderer/core/i18n'
 
 export interface SessionArtifactSelection {
   sessionId: string
@@ -86,7 +85,7 @@ export function buildArtifactTurnOptions(sessionId: string, messages: readonly C
     const key = artifactTurnScopeKey(scope)
     const existing = turns.get(key)
     if (!existing || change.createdAt < (existing.createdAt ?? Infinity)) {
-      turns.set(key, { key, scope, summary: '历史轮次（请求摘要未加载）', createdAt: change.createdAt, timeSource: 'change' })
+      turns.set(key, { key, scope, summary: t('artifacts.session.turnHistoryFallback'), createdAt: change.createdAt, timeSource: 'change' })
     }
   }
   const netByTurn = new Map<string, EngineFileChange[]>()
@@ -139,13 +138,13 @@ export function buildArtifactTurnOptions(sessionId: string, messages: readonly C
     const existing = turns.get(key)
     if (existing?.timeSource === 'request' && (existing.createdAt ?? Infinity) <= message.createdAt) continue
     const request = userMessageText(message.content).replace(/\s+/g, ' ').trim()
-    const label = request || (message.attachments?.length ? `附件：${message.attachments.map(item => item.name).join('、')}` : '无文字请求')
+    const label = request || (message.attachments?.length ? t('artifacts.session.turnAttachments', { names: message.attachments.map(item => item.name).join(t('artifacts.common.listSeparator')) }) : t('artifacts.session.turnNoTextRequest'))
     const summary = label.length > 72 ? `${label.slice(0, 72)}…` : label
     turns.set(key, { key, scope, summary, createdAt: message.createdAt, timeSource: 'request' })
   }
-  const options: SessionArtifactTurnOption[] = [{ key: 'session', scope: { kind: 'session' }, summary: '整个会话' },
+  const options: SessionArtifactTurnOption[] = [{ key: 'session', scope: { kind: 'session' }, summary: t('artifacts.session.scopeSession') },
     ...[...turns.values()].sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0) || a.key.localeCompare(b.key))]
-  if (hasUnassociated) options.push({ key: 'unassociated', scope: { kind: 'unassociated' }, summary: '未关联轮次' })
+  if (hasUnassociated) options.push({ key: 'unassociated', scope: { kind: 'unassociated' }, summary: t('artifacts.session.scopeUnassociated') })
   return options
 }
 
@@ -190,26 +189,51 @@ export function artifactSelectionAvailable(sessionId: string, log: unknown, sele
     (!selection.changeId || change.id === selection.changeId))
 }
 
-function sameArtifactField(previous: unknown, next: unknown): boolean {
-  if (Object.is(previous, next)) return true
-  if (!Array.isArray(previous) || !Array.isArray(next) || previous.length !== next.length) return false
-  const keys = Reflect.ownKeys(previous)
-  if (keys.length !== Reflect.ownKeys(next).length) return false
-  return keys.every(key => {
-    if (!Object.prototype.hasOwnProperty.call(next, key)) return false
-    const before: unknown = Reflect.get(previous, key)
-    const after: unknown = Reflect.get(next, key)
-    // Wire arrays contain scalar IDs. Unknown structured metadata must not be
-    // treated as unchanged just because its shallow shape looks familiar.
-    return (before === null || typeof before !== 'object' && typeof before !== 'function') && Object.is(before, after)
-  })
+function isPlainArtifactObject(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const proto = Object.getPrototypeOf(value)
+  return proto === Object.prototype || proto === null
 }
 
-function sameArtifactChange(previous: EngineFileChange, next: EngineFileChange): boolean {
+function sameArtifactField(previous: unknown, next: unknown, depth = 0): boolean {
+  if (Object.is(previous, next)) return true
+  if (depth > 4) return false
+  if (Array.isArray(previous) && Array.isArray(next)) {
+    if (previous.length !== next.length) return false
+    const keys = Reflect.ownKeys(previous)
+    if (keys.length !== Reflect.ownKeys(next).length) return false
+    return keys.every(key =>
+      Object.prototype.hasOwnProperty.call(next, key) &&
+      sameArtifactField(Reflect.get(previous, key), Reflect.get(next, key), depth + 1))
+  }
+  if (isPlainArtifactObject(previous) && isPlainArtifactObject(next)) {
+    const keys = Reflect.ownKeys(previous)
+    if (keys.length !== Reflect.ownKeys(next).length) return false
+    return keys.every(key =>
+      Object.prototype.hasOwnProperty.call(next, key) &&
+      sameArtifactField(Reflect.get(previous, key), Reflect.get(next, key), depth + 1))
+  }
+  return false
+}
+
+export function sameArtifactChange(previous: EngineFileChange, next: EngineFileChange): boolean {
   if (previous === next) return true
   const keys = Reflect.ownKeys(previous)
   return keys.length === Reflect.ownKeys(next).length && keys.every(key =>
     Object.prototype.hasOwnProperty.call(next, key) && sameArtifactField(Reflect.get(previous, key), Reflect.get(next, key)))
+}
+
+/** Stable identity for an open diff viewport: extending the same continuous turn/net
+ * segment updates in place without resetting scroll, while switching file, scope,
+ * turn, discontinuous segment or explicit operation mounts a fresh viewport. */
+export function artifactDiffViewKey(
+  turnScope: SessionArtifactTurnScope,
+  fileKey: string,
+  view: SessionArtifactView,
+): string {
+  if (view.scope === 'operation') return `operation:${view.change.id}`
+  const firstId = view.change.changeIds?.[0] ?? view.change.id
+  return JSON.stringify([view.scope, artifactTurnScopeKey(turnScope), fileKey, firstId])
 }
 
 /** Polls often return identical JSON with new identities. Preserve the previous
@@ -268,7 +292,7 @@ export function buildSessionArtifactFiles(sessionId: string, log: unknown, net: 
   for (const change of ownedArtifactChanges(sessionId, log).sort(newestFirst)) append(change, 'operation')
   for (const change of ownedArtifactChanges(sessionId, net).filter(change => change.status === 'pending').sort(newestFirst)) append(change, 'net')
   if (turnId) for (const file of files.values()) file.turn = turnFileChangeSummaries(sessionId, turnId, file.operations)
-  return [...files.values()].sort((a, b) => artifactCollator.compare(a.displayPath, b.displayPath))
+  return [...files.values()].sort((a, b) => compareLocaleText(a.displayPath, b.displayPath, { numeric: true }))
 }
 
 export function artifactViews(file: SessionArtifactFile, scope: SessionArtifactScope): EngineFileChange[] {
@@ -441,7 +465,7 @@ export function buildSessionArtifactTree(files: readonly SessionArtifactFile[]):
     })
   }
   const sort = (nodes: SessionArtifactTreeNode[]): void => {
-    nodes.sort((a, b) => Number(Boolean(a.file)) - Number(Boolean(b.file)) || artifactCollator.compare(a.name, b.name))
+    nodes.sort((a, b) => Number(Boolean(a.file)) - Number(Boolean(b.file)) || compareLocaleText(a.name, b.name, { numeric: true }))
     nodes.forEach(node => sort(node.children))
   }
   sort(roots)
@@ -467,14 +491,14 @@ export function artifactToolRevision(sessionId: string, tools: readonly ToolActi
 }
 
 export function artifactChangeStatus(status: EngineFileChange['status']): string {
-  return status === 'pending' ? '待确认' : status === 'kept' ? '已保留' : '已撤回'
+  return status === 'pending' ? t('artifacts.session.status.pending') : status === 'kept' ? t('artifacts.session.status.kept') : t('artifacts.session.status.reverted')
 }
 
 export const ARTIFACT_PROJECTION_NOTICES: Record<NonNullable<EngineFileChange['projectionIssue']>, string> = {
-  'discontinuous-history': '这些修改的版本链不连续，已分段保留，不能合并成一份净变化。',
-  'later-change': '此文件存在后续修改。撤回会核对当前版本，保留发生冲突的文件。',
-  'disk-diverged': '当前文件与记录版本不同。这里展示历史差异，撤回前会再次检查版本。',
-  'path-changed': '文件的实际路径已变化，当前记录无法安全地直接恢复。',
-  'snapshot-unavailable': '缺少完整版本快照，无法计算全部差异或自动撤回。',
-  unreadable: '当前文件无法读取；历史改动记录仍保留在这里。'
+  get 'discontinuous-history'() { return t('artifacts.session.projection.discontinuousHistory') },
+  get 'later-change'() { return t('artifacts.session.projection.laterChange') },
+  get 'disk-diverged'() { return t('artifacts.session.projection.diskDiverged') },
+  get 'path-changed'() { return t('artifacts.session.projection.pathChanged') },
+  get 'snapshot-unavailable'() { return t('artifacts.session.projection.snapshotUnavailable') },
+  get unreadable() { return t('artifacts.session.projection.unreadable') }
 }

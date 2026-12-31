@@ -36,7 +36,7 @@ export const sections = [
     sidebarHeading: '能力扩展',
     badge: '生态',
     footer: 'Aether 能力扩展',
-    tagline: 'MCP 服务、Skills 技能、知识库、长期记忆、Agent 与自动化。',
+    tagline: 'MCP 服务、Skills 技能、知识库、记忆体、Agent 与自动化。',
     homeFile: 'ext-mcp.html'
   },
   {
@@ -252,10 +252,10 @@ export const pages = [
     id: 'ext-knowledge-memory',
     section: 'extensions',
     file: 'ext-knowledge-memory.html',
-    title: '知识库与长期记忆',
-    summary: '应用内资料库格式与 OCR 限制、会话附加范围，以及全局与会话双开关记忆图谱。',
+    title: '知识库与记忆体',
+    summary: '应用内资料库格式与 OCR 限制、会话附加范围，以及三态记忆体模式与知识图谱。',
     group: '工具与知识',
-    label: '知识库与记忆'
+    label: '知识库与记忆体'
   },
   {
     id: 'ext-agents-automation',
@@ -285,6 +285,24 @@ export const pages = [
     summary: '使用平台已有能力，扩展会话、工作区与应用界面。',
     group: '开始',
     label: '概览'
+  },
+  {
+    id: 'plugin-ai-create',
+    section: 'plugins',
+    file: 'plugin-ai-create.html',
+    title: '用 AI 创建第一个插件',
+    summary: '无需写代码，通过对话描述需求、确认审批卡片并直接试用或回滚插件。',
+    group: '开始',
+    label: 'AI 创建教程'
+  },
+  {
+    id: 'plugin-quickstart',
+    section: 'plugins',
+    file: 'plugin-quickstart.html',
+    title: '开发你的第一个插件',
+    summary: '从三个文件出发，完成开发预览、能力授权、测试与发布启用。',
+    group: '开始',
+    label: '快速入门教程'
   },
   {
     id: 'manifest',

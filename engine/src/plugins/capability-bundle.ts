@@ -247,3 +247,36 @@ export class PluginCapabilityBundleCoordinator {
     this.unsubscribe()
   }
 }
+
+let activeBundleCoordinator: PluginCapabilityBundleCoordinator | null = null
+
+export function setActivePluginBundleCoordinator(coordinator: PluginCapabilityBundleCoordinator | null): void {
+  activeBundleCoordinator = coordinator
+}
+
+/**
+ * Resolve `${secret:<key>}` placeholders for plugin-managed MCP servers right before
+ * an outbound connection is created. Plaintext secrets remain strictly in-memory.
+ */
+export function resolvePluginManagedMcpHeaders(
+  tenantId: string,
+  server: { managedByPluginId?: string; connectorId?: string; headers?: Record<string, string> },
+): Record<string, string> | undefined {
+  if (!server.headers) return undefined
+  if (!server.managedByPluginId || !server.connectorId) return server.headers
+  const requiredKeys = extractConnectorSecretPlaceholders(server.headers)
+  if (!requiredKeys.length) return server.headers
+  if (!activeBundleCoordinator) {
+    throw new PluginError('PLUGIN_CONNECTOR_AUTH', `连接器 ${server.connectorId} 凭据服务未就绪，无法解析：${requiredKeys.join(', ')}`, 409)
+  }
+  const { headers, missingKeys } = activeBundleCoordinator.resolveConnectorHeaders(
+    tenantId,
+    server.managedByPluginId,
+    server.connectorId,
+    server.headers,
+  )
+  if (missingKeys.length > 0) {
+    throw new PluginError('PLUGIN_CONNECTOR_AUTH', `连接器 ${server.connectorId} 缺少已配置的凭据：${missingKeys.join(', ')}`, 409)
+  }
+  return headers
+}

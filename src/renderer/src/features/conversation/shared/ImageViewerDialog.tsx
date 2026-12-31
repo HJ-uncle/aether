@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
+import { t, useT } from '@renderer/core/i18n'
 import type { ImageAssetLocator, ImageSourceAttachment } from '@shared/final-result'
 import { Dialog } from '@renderer/ui/Dialog'
 import { getTopOverlayId } from '@renderer/ui/overlay'
@@ -23,9 +24,9 @@ type History = SnapshotHistory<Edit> & { exported?: Edit }
 const EMPTY: Edit = { annotations: [], rotation: 0 }
 const INITIAL: History = createSnapshotHistory(EMPTY)
 const hasUnexportedEdits = (history: History): boolean => history.snapshots[history.index] !== EMPTY && history.snapshots[history.index] !== history.exported
-const TOOLS: { id: Tool; label: string }[] = [
-  { id: 'move', label: '移动' }, { id: 'pen', label: '画笔' }, { id: 'arrow', label: '箭头' },
-  { id: 'rectangle', label: '矩形' }, { id: 'ellipse', label: '椭圆' }, { id: 'text', label: '文字' }, { id: 'eraser', label: '橡皮擦' }
+const TOOLS: { id: Tool; labelKey: string }[] = [
+  { id: 'move', labelKey: 'conversation.s1.imageViewer.toolMove' }, { id: 'pen', labelKey: 'conversation.s1.imageViewer.toolPen' }, { id: 'arrow', labelKey: 'conversation.s1.imageViewer.toolArrow' },
+  { id: 'rectangle', labelKey: 'conversation.s1.imageViewer.toolRectangle' }, { id: 'ellipse', labelKey: 'conversation.s1.imageViewer.toolEllipse' }, { id: 'text', labelKey: 'conversation.s1.imageViewer.toolText' }, { id: 'eraser', labelKey: 'conversation.s1.imageViewer.toolEraser' }
 ]
 
 function MarkupIcon({ name }: { name: Tool | 'undo' | 'redo' }): JSX.Element {
@@ -45,19 +46,21 @@ function MarkupIcon({ name }: { name: Tool | 'undo' | 'redo' }): JSX.Element {
 
 function pngName(title: string): string {
   const base = title.replace(/\.[a-z\d]{2,5}$/i, '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-').trim().slice(0, 100)
-  return `${base || '图片'}-标注.png`
+  return t('conversation.s1.imageViewer.annotatedFileName', { base: base || t('conversation.s1.imageViewer.defaultImageName') })
 }
 
 /** All preview entrances export the same full-resolution pixels. Zoom and pan
  * stay outside edit history; annotations and rotation are reversible edits. */
-export function ImageViewerDialog({ src, placeholderSrc, title, onClose, open = true, className = '', onPrevious, onNext,
+export function ImageViewerDialog({ src, placeholderSrc, originalSize, title, onClose, open = true, className = '', onPrevious, onNext,
   canPrevious = false, canNext = false, onApply, root = null, filePath, loadError, onRetry, imageIdentity, immutableAssetKey, positionLabel, relatedControl, originalReference }: {
+  originalSize?: { width: number; height: number }
   src: string | null; placeholderSrc?: string | null; title: string; onClose: () => void; open?: boolean; className?: string
   onPrevious?: () => void; onNext?: () => void; canPrevious?: boolean; canNext?: boolean
   onApply?: (file: File) => Promise<void>; root?: string | null; filePath?: string; loadError?: string; onRetry?: () => void
   imageIdentity?: string; immutableAssetKey?: string; positionLabel?: string; relatedControl?: ReactNode
   originalReference?: { bytes: ArrayBuffer; mimeType: string; source?: ImageAssetLocator; sourceAttachment?: ImageSourceAttachment }
 }): JSX.Element {
+  const translate = useT()
   const conversation = useImageConversation()
   // Keep an export attached to the conversation that opened this viewer, even
   // if another tab becomes active while PNG encoding/upload is in progress.
@@ -71,7 +74,8 @@ export function ImageViewerDialog({ src, placeholderSrc, title, onClose, open = 
   const history = identity ? histories.get(identity) ?? INITIAL : INITIAL
   const edit = history.snapshots[history.index]
   const [image, setImage] = useState<{ src: string; element: HTMLImageElement } | null>(null)
-  const [failure, setFailure] = useState('')
+  const [failedSrc, setFailedSrc] = useState<string>()
+  const failure = src && failedSrc === src ? translate('conversation.s1.imageViewer.loadFailed') : ''
   const [tool, setTool] = useState<Tool>('move')
   const [color, setColor] = useState(() => cssColor('--danger').slice(0, 7))
   const [width, setWidth] = useState(4)
@@ -107,8 +111,8 @@ export function ImageViewerDialog({ src, placeholderSrc, title, onClose, open = 
   const fitMode = useRef<FitMode | null>('automatic')
   const gesture = useRef<{ pointerId: number; start: Point; origin: Point; annotations: readonly ImageAnnotation[]; item?: ImageAnnotation } | null>(null)
   const blankPress = useRef<{ pointerId: number; start: Point; moved: boolean; released: boolean } | null>(null)
-  const natural = image?.src === src ? image.element : null
-  const ready = Boolean(natural && !failure && !loadError)
+  const natural = image?.src === src && !loadError && !failure ? image.element : null
+  const ready = open && !!natural
   const dirty = hasUnexportedEdits(history)
 
   const cancelPendingMove = useCallback((): void => {
@@ -142,14 +146,12 @@ export function ImageViewerDialog({ src, placeholderSrc, title, onClose, open = 
   useLayoutEffect(() => {
     if (!open) return
     fitMode.current = 'automatic'
-    setScale(1)
-    setOffset({ x: 0, y: 0 })
   }, [identity, open])
 
   useEffect(() => {
     cancelPendingMove()
     if (!open) {
-      setFailure(''); setImage(null); setDraft(null); setTextEdit(null); setConfirmClose(false)
+      setFailedSrc(undefined); setDraft(null); setTextEdit(null); setConfirmClose(false)
       setDragging(false); gesture.current = null; blankPress.current = null
       setHistories(previous => previous.size ? new Map() : previous)
       const element = canvas.current
@@ -157,21 +159,35 @@ export function ImageViewerDialog({ src, placeholderSrc, title, onClose, open = 
       canvasDrawn.current = false
       return
     }
-    setFailure(''); setImage(null); setDraft(null); setTextEdit(null)
+    setFailedSrc(undefined); setDraft(null); setTextEdit(null)
     gesture.current = null; blankPress.current = null; setDragging(false); canvasDrawn.current = false
-    if (!src) return
+  }, [src, identity, open, cancelPendingMove])
+
+  const hasNavigation = Boolean(onPrevious || onNext)
+  const direct = src === placeholderSrc || (!placeholderSrc && !hasNavigation)
+  useLayoutEffect(() => {
+    if (!open || loadError) { setImage(null); return }
+    if (!src) {
+      if (!hasNavigation) setImage(null)
+      return
+    }
     let current = true
     const element = new Image()
     element.decoding = 'async'
-    element.onload = () => { if (current) setImage({ src, element }) }
-    element.onerror = () => { if (current) setFailure('图片无法加载，请关闭后重试') }
     element.src = src
-    return () => {
-      current = false
-      element.onload = null
-      element.onerror = null
+    // Already displayed local images can be used on the very first dialog paint.
+    if (direct && element.complete && element.naturalWidth) {
+      setImage({ src, element })
+      return
     }
-  }, [src, identity, open, cancelPendingMove])
+    // Keep the painted frame until the replacement is decoded, not merely downloaded.
+    void element.decode().then(() => {
+      if (current) setImage({ src, element })
+    }, () => {
+      if (current) { setFailedSrc(src); setImage(null) }
+    })
+    return () => { current = false }
+  }, [src, open, loadError, direct, hasNavigation])
 
   useEffect(() => () => {
     cancelPendingMove()
@@ -187,13 +203,23 @@ export function ImageViewerDialog({ src, placeholderSrc, title, onClose, open = 
     return () => { clearPress(); window.removeEventListener('blur', clearPress) }
   }, [open])
 
-  const hasNavigation = Boolean(onPrevious || onNext)
+  // Keep the same DOM image during navigation, even after its URL is revoked.
+  // Only a matching original gets an editable canvas and export controls.
+  const holding = !natural && !failure && !loadError && hasNavigation && !!image
+  const preview = open && !natural && !holding && !failure && !loadError ? placeholderSrc : null
+  const frameSrc = natural ? src : holding ? image.src : preview
+  const frame = holding ? image.element : natural
+  const frameWidth = frame?.naturalWidth ?? (preview ? originalSize?.width : undefined)
+  const frameHeight = frame?.naturalHeight ?? (preview ? originalSize?.height : undefined)
+  const lastRotation = useRef(0)
+  useLayoutEffect(() => { if (natural) lastRotation.current = edit.rotation }, [natural, edit.rotation])
+  const rotation = holding ? lastRotation.current : edit.rotation
   const fit = useCallback((mode = fitMode.current): void => {
     const element = stage.current
-    if (!mode || !natural || !element?.clientWidth || !element.clientHeight) return
-    const sideways = edit.rotation % 180 !== 0
-    const w = sideways ? natural.naturalHeight : natural.naturalWidth
-    const h = sideways ? natural.naturalWidth : natural.naturalHeight
+    if (!mode || holding || !frameWidth || !frameHeight || !element?.clientWidth || !element.clientHeight) return
+    const sideways = rotation % 180 !== 0
+    const w = sideways ? frameHeight : frameWidth
+    const h = sideways ? frameWidth : frameHeight
     const gutter = hasNavigation ? 112 : 32
     const stageHeight = element.clientHeight
     // The canvas extends behind the floating toolbar, but a fitted image needs to clear it.
@@ -205,7 +231,7 @@ export function ImageViewerDialog({ src, placeholderSrc, title, onClose, open = 
     fitMode.current = mode
     setScale(nextScale)
     setOffset(previous => previous.x === 0 && previous.y === y ? previous : { x: 0, y })
-  }, [natural, edit.rotation, hasNavigation])
+  }, [frameWidth, frameHeight, rotation, holding, hasNavigation])
   const fitWindow = (): void => fit('window')
   useLayoutEffect(() => { if (open) fit() }, [fit, identity, open])
   useEffect(() => {
@@ -327,17 +353,17 @@ export function ImageViewerDialog({ src, placeholderSrc, title, onClose, open = 
   useEffect(() => { textInput.current?.focus() }, [Boolean(textEdit)])
 
   const exportPng = async (): Promise<Blob> => {
-    if (!natural) throw new Error('请等待图片加载完成')
+    if (!natural) throw new Error(translate('conversation.s1.imageViewer.waitImageLoad'))
     const output = document.createElement('canvas'), sideways = edit.rotation % 180 !== 0
     output.width = sideways ? natural.naturalHeight : natural.naturalWidth
     output.height = sideways ? natural.naturalWidth : natural.naturalHeight
     try {
       const ctx = output.getContext('2d')
-      if (!ctx) throw new Error('无法创建图片画布')
+      if (!ctx) throw new Error(translate('conversation.s1.imageViewer.canvasCreateFailed'))
       ctx.translate(output.width / 2, output.height / 2); ctx.rotate(edit.rotation * Math.PI / 180)
       ctx.translate(-natural.naturalWidth / 2, -natural.naturalHeight / 2)
       ctx.drawImage(natural, 0, 0); drawImageAnnotations(ctx, edit.annotations)
-      return await new Promise((resolve, reject) => output.toBlob(blob => blob ? resolve(blob) : reject(new Error('图片导出失败')), 'image/png'))
+      return await new Promise((resolve, reject) => output.toBlob(blob => blob ? resolve(blob) : reject(new Error(translate('conversation.s1.imageViewer.exportFailed'))), 'image/png'))
     } finally {
       output.width = 0
       output.height = 0
@@ -357,13 +383,13 @@ export function ImageViewerDialog({ src, placeholderSrc, title, onClose, open = 
         : action === 'copy' && uneditedOriginal?.mimeType === 'image/png' ? uneditedOriginal : undefined
       const file = original ? new File([original.bytes], title, { type: original.mimeType })
         : new File([await exportPng()], pngName(title), { type: 'image/png' })
-      if (action === 'copy') { await writeClipboardImage(file); toast.success('已复制图片') }
+      if (action === 'copy') { await writeClipboardImage(file); toast.success(translate('conversation.s1.imageViewer.copiedImage')) }
       else if (action === 'save') {
         const url = URL.createObjectURL(file), link = document.createElement('a')
         link.href = url; link.download = file.name; link.click(); setTimeout(() => URL.revokeObjectURL(url), 60_000)
-      } else if (action === 'apply' && onApply) { await onApply(file); toast.success('已应用到待发送图片') }
-      else if (action === 'reference' && receiver.current) { await receiver.current.addImage(file, undefined, original?.source, original?.sourceAttachment); toast.success('已添加到当前会话') }
-      else throw new Error('当前没有可接收图片的会话')
+      } else if (action === 'apply' && onApply) { await onApply(file); toast.success(translate('conversation.s1.imageViewer.appliedToPending')) }
+      else if (action === 'reference' && receiver.current) { await receiver.current.addImage(file, undefined, original?.source, original?.sourceAttachment); toast.success(translate('conversation.s1.imageViewer.addedToSession')) }
+      else throw new Error(translate('conversation.s1.imageViewer.noReceivingSession'))
       // A native save dialog can still be cancelled after download starts.
       if (action !== 'save') updateHistory(previous => ({ ...previous, exported: edit }))
       if (action === 'apply' || action === 'reference') {
@@ -373,10 +399,10 @@ export function ImageViewerDialog({ src, placeholderSrc, title, onClose, open = 
     } catch (error) {
       const detail = ipcErrorMessage(error).trim()
       if (action === 'copy') {
-        const friendly = detail && /\p{Script=Han}/u.test(detail) ? detail : '复制图片失败，请重试或改用“保存图片”。'
+        const friendly = detail && /\p{Script=Han}/u.test(detail) ? detail : translate('conversation.s1.imageViewer.copyFailedFallback')
         toast.error(friendly)
       } else {
-        toast.error(detail || '图片导出失败，请重试')
+        toast.error(detail || translate('conversation.s1.imageViewer.exportFailedRetry'))
       }
     }
     finally {
@@ -454,8 +480,8 @@ export function ImageViewerDialog({ src, placeholderSrc, title, onClose, open = 
   }, [open])
   const { menu } = useDocumentContextMenu(stage, { identity: src ?? title, path: filePath, root, active: open && ready && !busy && !textEdit,
     hasContent: false, getExtraItems: () => [
-      { id: 'copy-image', label: '复制图片', onSelect: () => void exportImage('copy') },
-      { id: 'save-image', label: '另存为', onSelect: () => void exportImage('save') }
+      { id: 'copy-image', label: translate('conversation.s1.imageViewer.copyImage'), onSelect: () => void exportImage('copy') },
+      { id: 'save-image', label: translate('conversation.s1.imageViewer.saveAs'), onSelect: () => void exportImage('save') }
     ] })
 
   const disabled = !ready || busy || Boolean(textEdit)
@@ -475,66 +501,69 @@ export function ImageViewerDialog({ src, placeholderSrc, title, onClose, open = 
   }
   return <Dialog title={title} hideHeader className={`modal--image-preview modal--image-editor ${className}`} open={open} closeDisabled={busy} onClose={close}>
     <div className="image-editor" aria-busy={busy} onClick={event => event.stopPropagation()}>
-      <div ref={stage} className={`image-editor__stage${dragging ? ' is-dragging' : ''}`} tabIndex={0} aria-label="图片画布" onDoubleClick={() => { if (tool === 'move') fitWindow() }}
+      <div ref={stage} className={`image-editor__stage${dragging ? ' is-dragging' : ''}`} tabIndex={0} aria-label={translate('conversation.s1.imageViewer.stageAria')} onDoubleClick={() => { if (tool === 'move') fitWindow() }}
         onPointerDown={blankPointerDown} onPointerMove={blankPointerMove} onPointerUp={blankPointerUp} onClick={blankClick}
         onPointerLeave={() => { blankPress.current = null }} onPointerCancel={() => { blankPress.current = null }}
         onLostPointerCapture={() => { if (!blankPress.current?.released) blankPress.current = null }}>
-        {natural ? <div className="image-editor__surface" style={{ width: natural.naturalWidth, height: natural.naturalHeight,
-          transform: `translate(${offset.x}px, ${offset.y}px) rotate(${edit.rotation}deg) scale(${scale})` }}>
-          <img src={src!} alt={title} draggable={false} decoding="async" />
-          <canvas key={identity ?? src ?? 'canvas'} ref={canvas} className="image-editor__canvas" width={natural.naturalWidth} height={natural.naturalHeight}
-            aria-label="图片标注画布" style={{ cursor: tool === 'move' ? dragging ? 'grabbing' : 'grab' : tool === 'text' ? 'text' : 'crosshair' }}
-            onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={event => pointerEnd(event)} onPointerCancel={event => pointerEnd(event, true)} onLostPointerCapture={event => pointerEnd(event, true)} />
-        </div> : !failure && !loadError && placeholderSrc ? <div className="image-editor__placeholder" aria-busy="true">
-          <img src={placeholderSrc} alt={title} draggable={false} decoding="async" />
-          <span className="image-editor__placeholder-badge" role="status">正在加载原图…</span>
-        </div> : <div className="image-editor__status" role={failure || loadError ? 'alert' : 'status'}>{failure || loadError || '正在加载图片…'}{loadError && onRetry && <button type="button" className="btn" onClick={onRetry}>重新加载原图</button>}</div>}
-          {textEdit ? <textarea ref={textInput} className="image-editor__text" aria-label="标注文字" placeholder="输入文字" value={textEdit.text} wrap="off"
+        {frameSrc && frameWidth && frameHeight ? <div className={natural ? 'image-editor__surface' : 'image-editor__surface image-editor__surface--pending'} aria-busy={!natural} style={{ width: frameWidth, height: frameHeight,
+          transform: `translate(${offset.x}px, ${offset.y}px) rotate(${rotation}deg) scale(${scale})` }}>
+          <img src={frameSrc} alt={holding ? '' : title} draggable={false} decoding="sync" />
+          {natural && <canvas key={identity ?? src ?? 'canvas'} ref={canvas} className="image-editor__canvas" width={natural.naturalWidth} height={natural.naturalHeight}
+            aria-label={translate('conversation.s1.imageViewer.canvasAria')} style={{ cursor: tool === 'move' ? dragging ? 'grabbing' : 'grab' : tool === 'text' ? 'text' : 'crosshair' }}
+            onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={event => pointerEnd(event)} onPointerCancel={event => pointerEnd(event, true)} onLostPointerCapture={event => pointerEnd(event, true)} />}
+        </div> : preview ? <div className="image-editor__placeholder" aria-busy="true">
+          <img src={preview} alt={title} draggable={false} decoding="sync" />
+        </div> : <div className="image-editor__status" role={failure || loadError ? 'alert' : 'status'}>{failure || loadError || translate('conversation.s1.imageViewer.loadingImage')}{loadError && onRetry && <button type="button" className="btn" onClick={onRetry}>{translate('conversation.s1.imageViewer.reloadOriginal')}</button>}</div>}
+        {!natural && frameSrc && <span className="image-editor__placeholder-badge" role="status">{translate('conversation.s1.imageViewer.loadingOriginal')}</span>}
+          {textEdit ? <textarea ref={textInput} className="image-editor__text" aria-label={translate('conversation.s1.imageViewer.annotationTextAria')} placeholder={translate('conversation.s1.imageViewer.annotationTextPlaceholder')} value={textEdit.text} wrap="off"
             style={textPlacement()}
             onChange={event => setTextEdit({ ...textEdit, text: event.target.value })} onBlur={finishText}
             onKeyDown={event => { event.stopPropagation(); if (event.key === 'Escape') { event.preventDefault(); textEditRef.current = null; setTextEdit(null) }
               else if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); finishText(); stage.current?.focus() } }} /> : null}
-        {onPrevious ? <button type="button" className="image-editor__nav image-editor__nav--previous" aria-label="上一张" title="上一张（←）" disabled={!canPrevious || busy || Boolean(textEdit) || confirmClose} onClick={() => navigate('previous')}><Icon name="chevron-left" size={20} /></button> : null}
-        {onNext ? <button type="button" className="image-editor__nav image-editor__nav--next" aria-label="下一张" title="下一张（→）" disabled={!canNext || busy || Boolean(textEdit) || confirmClose} onClick={() => navigate('next')}><Icon name="chevron-right" size={20} /></button> : null}
+        {onPrevious ? <button type="button" className="image-editor__nav image-editor__nav--previous" aria-label={translate('conversation.s1.imageViewer.previous')} title={translate('conversation.s1.imageViewer.previousTitle')} disabled={!canPrevious || busy || Boolean(textEdit) || confirmClose} onClick={() => navigate('previous')}><Icon name="chevron-left" size={20} /></button> : null}
+        {onNext ? <button type="button" className="image-editor__nav image-editor__nav--next" aria-label={translate('conversation.s1.imageViewer.next')} title={translate('conversation.s1.imageViewer.nextTitle')} disabled={!canNext || busy || Boolean(textEdit) || confirmClose} onClick={() => navigate('next')}><Icon name="chevron-right" size={20} /></button> : null}
       </div>
       <div ref={dock} className="image-editor__dock">
-      {confirmClose ? <div className="image-editor__notice" role="alert"><span>标注尚未导出，要放弃这些编辑吗？</span>
-        <button type="button" onClick={() => setConfirmClose(false)}>继续编辑</button><button type="button" onClick={() => { setHistories(new Map()); setTextEdit(null); setConfirmClose(false); onClose() }}>放弃标注</button></div> : null}
-      <div className="image-editor__toolbar" role="toolbar" aria-label="图片标注工具">
-        <div className="image-editor__group" role="group" aria-label="标注工具">
-          {TOOLS.map(item => <button key={item.id} type="button" className="image-editor__tool" title={item.label} aria-label={item.label}
-            aria-pressed={tool === item.id} disabled={disabled} onClick={() => setTool(item.id)}><MarkupIcon name={item.id} /></button>)}
+      {confirmClose ? <div className="image-editor__notice" role="alert"><span>{translate('conversation.s1.imageViewer.discardPrompt')}</span>
+        <button type="button" onClick={() => setConfirmClose(false)}>{translate('conversation.s1.imageViewer.continueEditing')}</button><button type="button" onClick={() => { setHistories(new Map()); setTextEdit(null); setConfirmClose(false); onClose() }}>{translate('conversation.s1.imageViewer.discardAnnotations')}</button></div> : null}
+      <div className="image-editor__toolbar" role="toolbar" aria-label={translate('conversation.s1.imageViewer.toolbarAria')}>
+        <div className="image-editor__group" role="group" aria-label={translate('conversation.s1.imageViewer.toolsGroupAria')}>
+          {TOOLS.map(item => {
+            const toolLabel = translate(item.labelKey)
+            return <button key={item.id} type="button" className="image-editor__tool" title={toolLabel} aria-label={toolLabel}
+            aria-pressed={tool === item.id} disabled={disabled} onClick={() => setTool(item.id)}><MarkupIcon name={item.id} /></button>
+          })}
         </div>
-        <div className="image-editor__group image-editor__style" role="group" aria-label="标注样式">
+        <div className="image-editor__group image-editor__style" role="group" aria-label={translate('conversation.s1.imageViewer.styleGroupAria')}>
           <ImageColorPicker value={color} onChange={setColor} disabled={disabled || !open} />
           <ImageStrokePicker value={width} onChange={setWidth} disabled={disabled} />
         </div>
-        <div className="image-editor__group" role="group" aria-label="编辑历史">
-          <button type="button" className="image-editor__tool" aria-label="撤销" title="撤销（Ctrl/⌘+Z）" disabled={disabled || history.index === 0} onClick={undo}><MarkupIcon name="undo" /></button>
-          <button type="button" className="image-editor__tool" aria-label="重做" title="重做（Ctrl/⌘+Shift+Z）" disabled={disabled || history.index === history.snapshots.length - 1} onClick={redo}><MarkupIcon name="redo" /></button>
+        <div className="image-editor__group" role="group" aria-label={translate('conversation.s1.imageViewer.historyGroupAria')}>
+          <button type="button" className="image-editor__tool" aria-label={translate('conversation.s1.imageViewer.undo')} title={translate('conversation.s1.imageViewer.undoTitle')} disabled={disabled || history.index === 0} onClick={undo}><MarkupIcon name="undo" /></button>
+          <button type="button" className="image-editor__tool" aria-label={translate('conversation.s1.imageViewer.redo')} title={translate('conversation.s1.imageViewer.redoTitle')} disabled={disabled || history.index === history.snapshots.length - 1} onClick={redo}><MarkupIcon name="redo" /></button>
         </div>
         <div className="image-editor__actions">
-          <button type="button" className="image-editor__action" disabled={disabled} onClick={() => void exportImage('copy')}><Icon name="copy" size={15} />复制图片</button>
-          {receiver.current ? <button type="button" className="image-editor__action" disabled={disabled} onClick={() => void exportImage('reference')}><Icon name="chat-outline" size={15} />引用到会话</button> : null}
-          {onApply ? <button type="button" className="image-editor__action image-editor__action--primary" disabled={disabled || !dirty} onClick={() => void exportImage('apply')}><Icon name="check" size={15} />应用编辑</button> : null}
+          <button type="button" className="image-editor__action" disabled={disabled} onClick={() => void exportImage('copy')}><Icon name="copy" size={15} />{translate('conversation.s1.imageViewer.copyImage')}</button>
+          {receiver.current ? <button type="button" className="image-editor__action" disabled={disabled} onClick={() => void exportImage('reference')}><Icon name="chat-outline" size={15} />{translate('conversation.s1.imageViewer.referenceToSession')}</button> : null}
+          {onApply ? <button type="button" className="image-editor__action image-editor__action--primary" disabled={disabled || !dirty} onClick={() => void exportImage('apply')}><Icon name="check" size={15} />{translate('conversation.s1.imageViewer.applyEdits')}</button> : null}
         </div>
       </div>
       <footer className="image-editor__footer">
         <div className="image-editor__details">
           <span className="image-editor__title" title={title}>{title}</span>
-          {positionLabel ? <span className="image-editor__position" aria-label={`图片位置 ${positionLabel}`}>{positionLabel}</span> : null}
+          {positionLabel ? <span className="image-editor__position" aria-label={translate('conversation.s1.imageViewer.positionAria', { position: positionLabel })}>{positionLabel}</span> : null}
           {relatedControl}
-          <span className="image-editor__hint" role="status">{busy ? '正在导出图片…' : textEdit ? 'Ctrl/⌘+Enter 完成文字' : `${natural ? `${natural.naturalWidth} × ${natural.naturalHeight}` : ''}${dirty ? ' · 已编辑' : ''}`}</span>
+          <span className="image-editor__hint" role="status">{busy ? translate('conversation.s1.imageViewer.exporting') : textEdit ? translate('conversation.s1.imageViewer.finishTextHint') : `${natural ? `${natural.naturalWidth} × ${natural.naturalHeight}` : ''}${dirty ? translate('conversation.s1.imageViewer.editedSuffix') : ''}`}</span>
         </div>
-        <div className="image-editor__view-tools" role="group" aria-label="图片视图">
-          <button type="button" className="image-editor__tool" aria-label="缩小" title="缩小（−）" disabled={!ready} onClick={() => zoom(1 / 1.15)}><Icon name="minus" size={16} /></button>
-          <button type="button" className="image-editor__zoom" aria-label="实际大小" title="实际大小（100%）" disabled={!ready} onClick={() => { fitMode.current = null; setScale(1); setOffset({ x: 0, y: 0 }) }}>{Math.round(scale * 100)}%</button>
-          <button type="button" className="image-editor__tool" aria-label="放大" title="放大（+）" disabled={!ready} onClick={() => zoom(1.15)}><Icon name="plus" size={16} /></button>
-          <button type="button" className="image-editor__tool" aria-label="适应窗口" title="适应窗口（0）" disabled={!ready} onClick={fitWindow}><Icon name="fit-screen" size={16} /></button>
-          <button type="button" className="image-editor__tool" aria-label="旋转 90°" title="顺时针旋转 90°" disabled={disabled} onClick={() => commit({ ...edit, rotation: (edit.rotation + 90) % 360 })}><Icon name="rotate-clockwise" size={18} /></button>
-          <button type="button" className="image-editor__tool" aria-label="另存为" title={uneditedOriginal ? '另存原图（Ctrl/⌘+S）' : '另存为 PNG（Ctrl/⌘+S）'} disabled={disabled} onClick={() => void exportImage('save')}><Icon name="download" size={18} /></button>
+        <div className="image-editor__view-tools" role="group" aria-label={translate('conversation.s1.imageViewer.viewGroupAria')}>
+          <button type="button" className="image-editor__tool" aria-label={translate('conversation.s1.imageViewer.zoomOut')} title={translate('conversation.s1.imageViewer.zoomOutTitle')} disabled={!ready} onClick={() => zoom(1 / 1.15)}><Icon name="minus" size={16} /></button>
+          <button type="button" className="image-editor__zoom" aria-label={translate('conversation.s1.imageViewer.actualSize')} title={translate('conversation.s1.imageViewer.actualSizeTitle')} disabled={!ready} onClick={() => { fitMode.current = null; setScale(1); setOffset({ x: 0, y: 0 }) }}>{Math.round(scale * 100)}%</button>
+          <button type="button" className="image-editor__tool" aria-label={translate('conversation.s1.imageViewer.zoomIn')} title={translate('conversation.s1.imageViewer.zoomInTitle')} disabled={!ready} onClick={() => zoom(1.15)}><Icon name="plus" size={16} /></button>
+          <button type="button" className="image-editor__tool" aria-label={translate('conversation.s1.imageViewer.fitWindow')} title={translate('conversation.s1.imageViewer.fitWindowTitle')} disabled={!ready} onClick={fitWindow}><Icon name="fit-screen" size={16} /></button>
+          <button type="button" className="image-editor__tool" aria-label={translate('conversation.s1.imageViewer.rotate90')} title={translate('conversation.s1.imageViewer.rotate90Title')} disabled={disabled} onClick={() => commit({ ...edit, rotation: (edit.rotation + 90) % 360 })}><Icon name="rotate-clockwise" size={18} /></button>
+          <button type="button" className="image-editor__tool" aria-label={translate('conversation.s1.imageViewer.saveAs')} title={uneditedOriginal ? translate('conversation.s1.imageViewer.saveOriginalTitle') : translate('conversation.s1.imageViewer.savePngTitle')} disabled={disabled} onClick={() => void exportImage('save')}><Icon name="download" size={18} /></button>
         </div>
-        <button type="button" className="image-editor__tool image-editor__close" aria-label="关闭" title="关闭（Esc）" disabled={busy} onClick={close}><Icon name="close" size={18} /></button>
+        <button type="button" className="image-editor__tool image-editor__close" aria-label={translate('conversation.s1.imageViewer.close')} title={translate('conversation.s1.imageViewer.closeTitle')} disabled={busy} onClick={close}><Icon name="close" size={18} /></button>
       </footer>
       </div>
     </div>{menu}

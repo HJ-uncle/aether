@@ -4,6 +4,7 @@
  * 存放于 <userData>/settings.json。刻意保持极简：读一次、写整体、无迁移框架。
  * 引擎侧的模型/密钥等业务配置走引擎自己的 DB，不在这里重复。
  */
+import { translateMain } from './i18n-catalog'
 import { app } from 'electron'
 import { join } from 'node:path'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
@@ -22,6 +23,7 @@ function normalizeStoredThinkingMode(value: unknown): AppSettings['thinkingMode'
 }
 import { normalizeAccentHex } from '../shared/accent-color'
 import { defaultGraphicsMode, isGraphicsMode, isVisualEffects } from '../shared/graphics'
+import { isAppLanguage, normalizeAppLanguage } from '../shared/i18n'
 import { validateRemoteWorkspaceRoot } from './engine/remote-workspace'
 import { mergeImageDelegateSettings, mergeMediaDelegateSettings } from '../shared/image-delegate-setting'
 import { remoteServiceUrl } from '../shared/remote-service-url'
@@ -148,11 +150,12 @@ export function getSettings(): AppSettings {
     const legacy = Object.hasOwn(stored, 'remoteWorkspaceRoots') ? undefined : { url: raw.remoteBaseUrl, root: remoteWorkspaceRoot }
     workspaceRoots = storedRoots(remoteWorkspaceRoots, legacy)
     cache = { ...defaults, ...raw, remoteWorkspaceRoot: raw.engineMode === 'remote' ? workspaceRoots.get(serviceKey(raw.remoteBaseUrl)) ?? '' : '' }
+    cache.language = normalizeAppLanguage(raw.language)
     cache.imageDelegates = mergeImageDelegateSettings(raw.imageDelegates, {}, false)
-    cache.videoDelegates = mergeMediaDelegateSettings(raw.videoDelegates, {}, false, '视频模型')
-    cache.audioTtsDelegates = mergeMediaDelegateSettings(raw.audioTtsDelegates, {}, false, '配音模型')
-    cache.audioTranscriptionDelegates = mergeMediaDelegateSettings(raw.audioTranscriptionDelegates, {}, false, '转写模型')
-    cache.audioMusicDelegates = mergeMediaDelegateSettings(raw.audioMusicDelegates, {}, false, '音乐模型')
+    cache.videoDelegates = mergeMediaDelegateSettings(raw.videoDelegates, {}, false)
+    cache.audioTtsDelegates = mergeMediaDelegateSettings(raw.audioTtsDelegates, {}, false)
+    cache.audioTranscriptionDelegates = mergeMediaDelegateSettings(raw.audioTranscriptionDelegates, {}, false)
+    cache.audioMusicDelegates = mergeMediaDelegateSettings(raw.audioMusicDelegates, {}, false)
     cache.customAccentColor =
       normalizeAccentHex(raw.customAccentColor) ?? DEFAULT_SETTINGS.customAccentColor
     cache.graphicsMode = isGraphicsMode(raw.graphicsMode) ? raw.graphicsMode : defaults.graphicsMode
@@ -183,12 +186,14 @@ export function getSettings(): AppSettings {
 
 export function updateSettings(patch: Partial<AppSettings>): AppSettings {
   if (patch.graphicsMode !== undefined && !isGraphicsMode(patch.graphicsMode))
-    throw new Error('无效的图形加速设置')
+    throw new Error(translateMain('settingsStore.invalidGpu'))
   if (patch.visualEffects !== undefined && !isVisualEffects(patch.visualEffects))
-    throw new Error('无效的视觉效果设置')
+    throw new Error(translateMain('settingsStore.invalidVisual'))
+  if (patch.language !== undefined && !isAppLanguage(patch.language))
+    throw new Error(translateMain('settingsStore.invalidLang'))
   if (patch.customAccentColor !== undefined) {
     const color = normalizeAccentHex(patch.customAccentColor)
-    if (!color) throw new Error('自定义强调色需要使用 #RGB 或 #RRGGBB 格式')
+    if (!color) throw new Error(translateMain('settingsStore.invalidAccent'))
     patch = { ...patch, customAccentColor: color }
   }
   if (patch.thinkingMode !== undefined) {
@@ -202,10 +207,10 @@ export function updateSettings(patch: Partial<AppSettings>): AppSettings {
   }
   const current = getSettings(), next = { ...current, ...patch, remoteWorkspaceRoot: current.remoteWorkspaceRoot }
   if (patch.imageDelegates !== undefined) next.imageDelegates = mergeImageDelegateSettings(patch.imageDelegates, current.imageDelegates)
-  if (patch.videoDelegates !== undefined) next.videoDelegates = mergeMediaDelegateSettings(patch.videoDelegates, current.videoDelegates, true, '视频模型')
-  if (patch.audioTtsDelegates !== undefined) next.audioTtsDelegates = mergeMediaDelegateSettings(patch.audioTtsDelegates, current.audioTtsDelegates, true, '配音模型')
-  if (patch.audioTranscriptionDelegates !== undefined) next.audioTranscriptionDelegates = mergeMediaDelegateSettings(patch.audioTranscriptionDelegates, current.audioTranscriptionDelegates, true, '转写模型')
-  if (patch.audioMusicDelegates !== undefined) next.audioMusicDelegates = mergeMediaDelegateSettings(patch.audioMusicDelegates, current.audioMusicDelegates, true, '音乐模型')
+  if (patch.videoDelegates !== undefined) next.videoDelegates = mergeMediaDelegateSettings(patch.videoDelegates, current.videoDelegates, true, translateMain('settingsStore.videoModel'))
+  if (patch.audioTtsDelegates !== undefined) next.audioTtsDelegates = mergeMediaDelegateSettings(patch.audioTtsDelegates, current.audioTtsDelegates, true, translateMain('settingsStore.ttsModel'))
+  if (patch.audioTranscriptionDelegates !== undefined) next.audioTranscriptionDelegates = mergeMediaDelegateSettings(patch.audioTranscriptionDelegates, current.audioTranscriptionDelegates, true, translateMain('settingsStore.transcriptionModel'))
+  if (patch.audioMusicDelegates !== undefined) next.audioMusicDelegates = mergeMediaDelegateSettings(patch.audioMusicDelegates, current.audioMusicDelegates, true, translateMain('settingsStore.musicModel'))
   let nextRoots = workspaceRoots
   if (next.engineMode !== current.engineMode || next.remoteBaseUrl !== current.remoteBaseUrl || patch.remoteWorkspaceRoot !== undefined) {
     next.remoteWorkspaceRoot = workspaceRootForConnection(next.engineMode, next.remoteBaseUrl, patch.remoteWorkspaceRoot)
