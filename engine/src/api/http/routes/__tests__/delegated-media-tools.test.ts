@@ -43,13 +43,19 @@ let base: string
 let app: FastifyInstance
 let upstream: Server
 
-type Scenario = 'video-t2v' | 'video-flf' | 'audio-tts' | 'audio-stt' | 'audio-music' | 'plain'
+type Scenario = 'video-t2v' | 'video-flf' | 'audio-tts' | 'audio-stt' | 'audio-music' | 'plain' | 'custom-call'
 let scenario: Scenario = 'video-t2v'
+let customCall: { name: string; args: Record<string, unknown> } | undefined
 const observedChatTools: string[][] = []
+const observedChatToolDefs: Array<Array<{ function?: { name?: string; [k: string]: unknown } }>> = []
 const observedVideoBodies: Record<string, unknown>[] = []
+const observedAltVideoBodies: Record<string, unknown>[] = []
 const observedTtsBodies: Record<string, unknown>[] = []
+const observedAltTtsBodies: Record<string, unknown>[] = []
 const observedMusicBodies: Record<string, unknown>[] = []
+const observedAltMusicBodies: Record<string, unknown>[] = []
 let observedSttHits = 0
+let observedAltSttHits = 0
 
 async function setup() {
   fs.mkdirSync(root, { recursive: true })
@@ -57,11 +63,17 @@ async function setup() {
   project = path.join(fixture, 'project')
   fs.mkdirSync(project)
   scenario = 'video-t2v'
+  customCall = undefined
   observedChatTools.length = 0
+  observedChatToolDefs.length = 0
   observedVideoBodies.length = 0
+  observedAltVideoBodies.length = 0
   observedTtsBodies.length = 0
+  observedAltTtsBodies.length = 0
   observedMusicBodies.length = 0
+  observedAltMusicBodies.length = 0
   observedSttHits = 0
+  observedAltSttHits = 0
 
   upstream = createServer(async (req, res) => {
     const url = req.url ?? ''
@@ -148,6 +160,38 @@ async function setup() {
       return
     }
 
+    // Secondary video / music / TTS / STT endpoints for explicit model selection tests
+    if (req.method === 'POST' && url === '/fal-alt/kling-v2/text-to-video') {
+      observedAltVideoBodies.push(JSON.parse(raw.toString() || '{}'))
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({
+        request_id: 'req-video-alt',
+        status: 'COMPLETED',
+        status_url: `${base}/fal/status/req-video-1`,
+        response_url: `${base}/fal/result/req-video-1`,
+      }))
+      return
+    }
+    if (req.method === 'POST' && url === '/fal-alt/suno/music-pro') {
+      observedAltMusicBodies.push(JSON.parse(raw.toString() || '{}'))
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({
+        request_id: 'req-music-alt',
+        status: 'COMPLETED',
+        status_url: `${base}/fal/status/req-music-1`,
+        response_url: `${base}/fal/result/req-music-1`,
+      }))
+      return
+    }
+    if (req.method === 'POST' && url.startsWith('/tts-alt/text-to-speech/voice-pro')) {
+      observedAltTtsBodies.push(JSON.parse(raw.toString() || '{}'))
+      res.writeHead(200, { 'content-type': 'audio/mpeg', 'content-length': String(FAKE_MP3.length) }).end(FAKE_MP3)
+      return
+    }
+    if (req.method === 'POST' && url === '/stt-alt/audio/transcriptions') {
+      observedAltSttHits++
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ text: '备用转写模型成功。' }))
+      return
+    }
+
     if (url !== '/chat/chat/completions') {
       res.writeHead(404).end()
       return
@@ -155,6 +199,7 @@ async function setup() {
 
     const body = JSON.parse(raw.toString() || '{}')
     observedChatTools.push((body.tools ?? []).map((t: { function: { name: string } }) => t.function.name))
+    observedChatToolDefs.push(body.tools ?? [])
     const toolTurns = (body.messages ?? []).filter((m: { role: string }) => m.role === 'tool').length
 
     let delta: Record<string, unknown>
@@ -214,6 +259,16 @@ async function setup() {
                 duration: '10s',
               }),
             },
+          }],
+        }
+      } else if (scenario === 'custom-call' && customCall) {
+        delta = {
+          role: 'assistant',
+          tool_calls: [{
+            index: 0,
+            id: `call-custom-${customCall.name}`,
+            type: 'function',
+            function: { name: customCall.name, arguments: JSON.stringify(customCall.args) },
           }],
         }
       } else {
@@ -621,5 +676,162 @@ describe('delegated video & audio chat tools', () => {
     expect(observedChatTools[0]).not.toContain('generate_audio')
     expect(observedChatTools[0]).not.toContain('transcribe_audio')
     expect(observedChatTools[0]).not.toContain('generate_music')
+  }, 60000)
+
+  it('supports naming another enabled video/TTS/music/STT model without hurting cache prefix, validates TTS speed, and blocks wrong-role or disabled models', async () => {
+    const { chat, video, tts, stt, music } = await createCatalog()
+    const baseRefs = {
+      videoGenerationModelRef: video,
+      audioTtsModelRef: tts,
+      audioTranscriptionModelRef: stt,
+      audioMusicModelRef: music,
+    }
+    const postTurn = async (sessionId: string, message: string) => {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/chat',
+        payload: {
+          message,
+          sessionId,
+          model: chat,
+          ...baseRefs,
+          workspacePaths: [project],
+          memoryScope: 'off',
+          mcpServers: [],
+          thinkingMode: false,
+        },
+      })
+      expect(res.statusCode, res.body).toBe(200)
+      const snap = (await app.inject('/chat/snapshot?sessionId=' + sessionId)).json().data
+      const toolMsg = (snap.history as Array<{ role: string; content: unknown }>).find(m => m.role === 'tool')
+      return String(toolMsg?.content ?? '')
+    }
+    const mediaToolDefsSnapshot = () => JSON.stringify(
+      (observedChatToolDefs.at(-1) ?? []).filter(t => ['generate_video', 'generate_audio', 'generate_music', 'transcribe_audio'].includes(String(t.function?.name))),
+    )
+
+    scenario = 'plain'
+    await postTurn('media-schema-before', 'hello')
+    const schemaBefore = mediaToolDefsSnapshot()
+
+    // Register secondary video, TTS, music, STT models + one disabled video model.
+    const addModel = async (payload: Record<string, unknown>, enabled = true) => {
+      const created = await app.inject({ method: 'POST', url: '/api/v1/models', payload })
+      expect(created.statusCode, created.body).toBe(200)
+      const id = created.json().data.id as string
+      await app.inject({ method: 'PUT', url: '/api/v1/models/' + id, payload: { isEnabled: enabled } })
+      return id
+    }
+    await addModel({
+      modelId: 'kling-v2/text-to-video',
+      displayName: '电影级 Kling V2',
+      modelKind: 'video',
+      provider: 'custom',
+      apiFormat: 'openai',
+      baseUrl: base + '/fal-alt',
+      apiKey: 'fixture-alt-video-key',
+      mediaConfig: { protocol: 'fal-queue', operation: 'text-to-video', duration: '5s', resolution: '1080p' },
+    })
+    await addModel({
+      modelId: 'disabled-video-v1',
+      modelKind: 'video',
+      provider: 'custom',
+      apiFormat: 'openai',
+      baseUrl: base + '/fal-alt',
+      apiKey: 'fixture-disabled-video-key',
+      mediaConfig: { protocol: 'fal-queue', operation: 'text-to-video' },
+    }, false)
+    await addModel({
+      modelId: 'eleven_pro_v3',
+      displayName: '专业配音 Pro',
+      modelKind: 'audio',
+      provider: 'elevenlabs',
+      apiFormat: 'openai',
+      baseUrl: base + '/tts-alt',
+      apiKey: 'fixture-alt-tts-key',
+      mediaConfig: { protocol: 'elevenlabs-tts', operation: 'text-to-speech', voiceId: 'voice-pro', outputFormat: 'mp3_44100_128' },
+    })
+    await addModel({
+      modelId: 'suno/music-pro',
+      displayName: '交响乐 Pro',
+      modelKind: 'audio',
+      provider: 'custom',
+      apiFormat: 'openai',
+      baseUrl: base + '/fal-alt',
+      apiKey: 'fixture-alt-music-key',
+      mediaConfig: { protocol: 'fal-queue', operation: 'text-to-music', duration: '10s', outputFormat: 'mp3' },
+    })
+    await addModel({
+      modelId: 'whisper-large-v3',
+      displayName: '高精度转写',
+      modelKind: 'audio',
+      provider: 'openai',
+      apiFormat: 'openai',
+      baseUrl: base + '/stt-alt',
+      apiKey: 'fixture-alt-stt-key',
+      mediaConfig: { protocol: 'openai-audio-transcription', operation: 'audio-transcription', responseFormat: 'verbose_json', timestamps: true },
+    })
+
+    // Prompt Cache guarantee: tool schemas must be byte-identical after adding/disabling media models.
+    await postTurn('media-schema-after', 'hello again')
+    expect(mediaToolDefsSnapshot()).toBe(schemaBefore)
+
+    scenario = 'custom-call'
+    // 1. Video by modelId
+    customCall = { name: 'generate_video', args: { prompt: '雪山云海延时摄影', model: 'kling-v2/text-to-video' } }
+    const videoOut = JSON.parse(await postTurn('pick-video', '用 kling-v2/text-to-video 出视频'))
+    expect(videoOut.modelId).toBe('kling-v2/text-to-video')
+    expect(observedAltVideoBodies).toHaveLength(1)
+    expect(observedVideoBodies).toHaveLength(0)
+
+    // 2. TTS by displayName + valid speed (1.1), plus out-of-range speed (1.8) rejected before hitting upstream.
+    customCall = { name: 'generate_audio', args: { text: '测试专业配音。', model: '专业配音 Pro', speed: 1.1 } }
+    const ttsOut = JSON.parse(await postTurn('pick-tts', '用 专业配音 Pro 配音'))
+    expect(ttsOut.modelId).toBe('eleven_pro_v3')
+    expect(observedAltTtsBodies).toHaveLength(1)
+    expect(observedTtsBodies).toHaveLength(0)
+
+    customCall = { name: 'generate_audio', args: { text: '语速超限测试', speed: 1.8 } }
+    const badSpeedOut = await postTurn('bad-tts-speed', '语速 1.8')
+    expect(badSpeedOut).toContain('0.7 至 1.2')
+    expect(observedTtsBodies).toHaveLength(0)
+    expect(observedAltTtsBodies).toHaveLength(1)
+
+    // 3. Music by scoped provider/modelId
+    customCall = { name: 'generate_music', args: { prompt: '史诗管弦乐', model: 'custom/suno/music-pro' } }
+    const musicOut = JSON.parse(await postTurn('pick-music', '用 suno/music-pro 作曲'))
+    expect(musicOut.modelId).toBe('suno/music-pro')
+    expect(observedAltMusicBodies).toHaveLength(1)
+    expect(observedMusicBodies).toHaveLength(0)
+
+    // 4. STT by modelId
+    fs.writeFileSync(path.join(project, 'alt-clip.wav'), FAKE_WAV)
+    customCall = { name: 'transcribe_audio', args: { audioPath: 'alt-clip.wav', model: 'whisper-large-v3' } }
+    const sttOut = JSON.parse(await postTurn('pick-stt', '用 whisper-large-v3 转写'))
+    expect(sttOut.modelId).toBe('whisper-large-v3')
+    expect(sttOut.text).toBe('备用转写模型成功。')
+    expect(observedAltSttHits).toBe(1)
+    expect(observedSttHits).toBe(0)
+
+    // 5. Wrong role (music passed to TTS), disabled video, unknown model all rejected with ZERO extra upstream calls.
+    customCall = { name: 'generate_audio', args: { text: '不能拿音乐模型配音', model: 'suno/music-pro' } }
+    const wrongRoleOut = await postTurn('wrong-role-tts', '错误类型')
+    expect(wrongRoleOut).toContain('不是配音模型')
+    expect(wrongRoleOut).toContain('eleven_pro_v3')
+
+    customCall = { name: 'generate_video', args: { prompt: '停用模型', model: 'disabled-video-v1' } }
+    const disabledOut = await postTurn('disabled-video', '停用视频')
+    expect(disabledOut).toContain('已停用')
+    expect(disabledOut).toContain('kling-v2/text-to-video')
+
+    customCall = { name: 'generate_music', args: { prompt: '不存在模型', model: 'no-such-music' } }
+    const missingOut = await postTurn('missing-music', '不存在音乐')
+    expect(missingOut).toContain('未找到已启用的音乐模型')
+    expect(missingOut).toContain('suno/music-pro')
+
+    expect(observedAltVideoBodies).toHaveLength(1)
+    expect(observedAltTtsBodies).toHaveLength(1)
+    expect(observedAltMusicBodies).toHaveLength(1)
+    expect(observedAltSttHits).toBe(1)
   }, 60000)
 })

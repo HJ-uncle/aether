@@ -553,7 +553,7 @@
     "content/models-overview.html": "d26b6c2ef0090948be4e5282a39be722e47468de248c6f7b93c95eb1aca82ca4",
     "content/models-providers.html": "7264f555a1b81e1b0826297d1c064a6295419aaa4dc156f35fa446be656912ce",
     "content/models-runtime.html": "056a26d1b21a877c42bd204af7a3116ecc67227203549d9238ad2149db3b770d",
-    "content/multimedia.html": "dc3ac76005cb1c4d998ed46e4d7d928d87bf060e725ff37093d88dcbd5507474",
+    "content/multimedia.html": "e5d4d999c71855fff22d491524683b4835c42e7011d1e4c1590c4fe974d8cab7",
     "content/native.html": "fa737f8e2441378e09c2c39bbbf71af8b7d206b2a15194c859b052b11abe018d",
     "content/overview.html": "52e986fe7c2d480631670fd8406ae96d7cc24ae70ae12b41db02b12246053fa6",
     "content/page.html": "669351e76e4d9f86fcfaf2bd75fb0d5aea64aa7a51df1d43e2d81fb4f7c43c2a",
@@ -576,5 +576,5 @@
     "scripts/serve.mjs": "e38c0a3107b45231f4f9a3b8bf46a64e0f9533069af55b7283ec8421e97df286",
     "template.html": "a8ca7cdd55810a97b1bdcd9e67bddf0907a200315820f84e002961a398f491e1"
   },
-  "reviewedAt": "2026-12-31T03:48:08.690Z"
+  "reviewedAt": "2026-12-31T04:52:54.881Z"
 }

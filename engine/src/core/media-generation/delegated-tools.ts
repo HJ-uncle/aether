@@ -138,6 +138,174 @@ async function resolveDelegatedMediaRecord(
 export const resolveDelegatedVideoConnection = (tenantId: string, ref: string) =>
   resolveDelegatedMediaRecord(tenantId, ref, 'video')
 
+type MediaCatalogCandidate = {
+  id: string
+  provider: string
+  gatewayKey?: string
+  modelId: string
+  modelKind?: unknown
+  displayName?: string
+  isEnabled: boolean
+  mediaConfig?: unknown
+}
+
+function mediaSlotLabel(expectedKind: 'video' | 'audio', expectedAudioRole?: 'tts' | 'transcription' | 'music'): string {
+  if (expectedKind === 'video') return '视频'
+  if (expectedAudioRole === 'music') return '音乐'
+  if (expectedAudioRole === 'transcription') return '音频转写'
+  return '配音'
+}
+
+function matchesMediaSlot(
+  model: MediaCatalogCandidate,
+  expectedKind: 'video' | 'audio',
+  expectedAudioRole?: 'tts' | 'transcription' | 'music',
+): boolean {
+  if (modelKindOf(model) !== expectedKind) return false
+  if (expectedKind === 'audio' && expectedAudioRole) return audioRoleOf(model) === expectedAudioRole
+  return true
+}
+
+function formatMediaCandidate(model: MediaCatalogCandidate, includeProvider = false): string {
+  const name = model.displayName?.trim()
+  const base = name && name.toLowerCase() !== model.modelId.trim().toLowerCase()
+    ? `${model.modelId}（${name}）`
+    : model.modelId
+  if (!includeProvider) return base
+  const scope = model.gatewayKey?.trim() || model.provider.replace(/^gateway:/, '').trim()
+  return scope ? `${scope}/${base}` : base
+}
+
+function formatAvailableMediaModels(label: string, models: readonly MediaCatalogCandidate[]): string {
+  if (!models.length) return ''
+  const counts = new Map<string, number>()
+  for (const model of models) {
+    const key = model.modelId.trim().toLowerCase()
+    counts.set(key, (counts.get(key) ?? 0) + 1)
+  }
+  const shown = models.slice(0, 12).map(model =>
+    formatMediaCandidate(model, (counts.get(model.modelId.trim().toLowerCase()) ?? 0) > 1),
+  )
+  const suffix = models.length > 12 ? ` 等共 ${models.length} 个` : ''
+  return `当前可用的${label}模型：${shown.join('、')}${suffix}。`
+}
+
+function matchesScopedMediaModel(model: MediaCatalogCandidate, q: string): boolean {
+  const id = model.modelId.trim().toLowerCase()
+  const provider = model.provider.trim().toLowerCase()
+  if (`${provider}/${id}` === q) return true
+  const stripped = provider.replace(/^gateway:/, '')
+  if (stripped && `${stripped}/${id}` === q) return true
+  const gw = model.gatewayKey?.trim().toLowerCase()
+  return Boolean(gw && `${gw}/${id}` === q)
+}
+
+function parseRequestedMediaModel(raw: Record<string, unknown>): string | undefined {
+  if (raw.model === undefined) return undefined
+  if (typeof raw.model !== 'string') {
+    throw new MediaJobError('INVALID_MODEL', 'model 必须是已配置的模型 ID 或名称字符串，未发送请求。', 400)
+  }
+  const trimmed = raw.model.trim()
+  if (!trimmed || trimmed.length > 256 || /[\u0000-\u001f\u007f]/.test(trimmed)) {
+    throw new MediaJobError('INVALID_MODEL', 'model 须为 1 至 256 个字符的有效模型名称，未发送请求。', 400)
+  }
+  return trimmed
+}
+
+/** Resolve an optional user-named media model within the same tenant and media role without dynamic schema enums. */
+async function resolveRequestedDelegatedMediaConnection(
+  tenantId: string,
+  defaultRef: string,
+  defaultConnection: DelegatedMediaConnection,
+  requestedModel: string | undefined,
+  expectedKind: 'video' | 'audio',
+  expectedAudioRole?: 'tts' | 'transcription' | 'music',
+): Promise<{ state: 'ready'; connection: DelegatedMediaConnection } | { state: 'error'; message: string }> {
+  const label = mediaSlotLabel(expectedKind, expectedAudioRole)
+  if (!requestedModel) {
+    const latest = await resolveDelegatedMediaRecord(tenantId, defaultRef, expectedKind, expectedAudioRole)
+    if (!latest || latest.modelId !== defaultConnection.modelId || latest.baseUrl !== defaultConnection.baseUrl) {
+      return { state: 'error', message: `当前默认${label}模型已停用或发生变更，未发送请求。` }
+    }
+    return { state: 'ready', connection: latest }
+  }
+  const query = requestedModel.trim()
+  const q = query.toLowerCase()
+  if (query === defaultRef) {
+    const latest = await resolveDelegatedMediaRecord(tenantId, defaultRef, expectedKind, expectedAudioRole)
+    if (!latest) return { state: 'error', message: `当前默认${label}模型已停用或凭据不可用，未发送请求。` }
+    return { state: 'ready', connection: latest }
+  }
+  const gateways = new ModelGatewayStore()
+  const manualStore = new ModelsStore()
+  const [gatewayModels, manualModels] = await Promise.all([
+    gateways.getModels(tenantId).catch(() => []),
+    manualStore.getModelCatalog(tenantId).catch(() => []),
+  ])
+  const byId = new Map<string, MediaCatalogCandidate>()
+  for (const model of gatewayModels) byId.set(model.id, model)
+  for (const model of manualModels) if (!byId.has(model.id)) byId.set(model.id, model)
+  const allModels = [...byId.values()]
+  const slotModels = allModels.filter(model => matchesMediaSlot(model, expectedKind, expectedAudioRole))
+  const enabledSlotModels = slotModels.filter(model => model.isEnabled)
+
+  const tiers: Array<(model: MediaCatalogCandidate) => boolean> = [
+    m => m.id === query,
+    m => matchesScopedMediaModel(m, q),
+    m => m.modelId.trim().toLowerCase() === q,
+    m => Boolean(m.displayName?.trim() && m.displayName.trim().toLowerCase() === q),
+  ]
+  for (const match of tiers) {
+    const hits = slotModels.filter(match)
+    if (!hits.length) continue
+    const enabledHits = hits.filter(m => m.isEnabled)
+    if (enabledHits.length === 1) {
+      const chosen = enabledHits[0]
+      const resolved = await resolveDelegatedMediaRecord(tenantId, chosen.id, expectedKind, expectedAudioRole)
+      if (resolved) return { state: 'ready', connection: resolved }
+      return {
+        state: 'error',
+        message: `${label}模型「${chosen.modelId}」凭据不可用或暂时无法使用，未发送请求。${formatAvailableMediaModels(label, enabledSlotModels.filter(m => m.id !== chosen.id))}`,
+      }
+    }
+    if (enabledHits.length > 1) {
+      return {
+        state: 'error',
+        message: `找到多个同名的已启用${label}模型「${query}」：${enabledHits.map(m => formatMediaCandidate(m, true)).join('、')}。请使用「提供方/模型ID」指明目标连接后再试，未发送请求。`,
+      }
+    }
+    return {
+      state: 'error',
+      message: `${label}模型「${query}」已停用，未发送请求。${formatAvailableMediaModels(label, enabledSlotModels)}`,
+    }
+  }
+  if (
+    defaultConnection.modelId.trim().toLowerCase() === q ||
+    defaultConnection.displayName?.trim().toLowerCase() === q
+  ) {
+    const latest = await resolveDelegatedMediaRecord(tenantId, defaultRef, expectedKind, expectedAudioRole)
+    if (latest) return { state: 'ready', connection: latest }
+  }
+  const otherKindHit = allModels.some(
+    m =>
+      !matchesMediaSlot(m, expectedKind, expectedAudioRole) &&
+      (m.id === query ||
+        matchesScopedMediaModel(m, q) ||
+        m.modelId.trim().toLowerCase() === q ||
+        m.displayName?.trim().toLowerCase() === q),
+  )
+  if (otherKindHit) {
+    return {
+      state: 'error',
+      message: `「${query}」不是${label}模型，未发送请求。${formatAvailableMediaModels(label, enabledSlotModels)}`,
+    }
+  }
+  return {
+    state: 'error',
+    message: `未找到已启用的${label}模型「${query}」，未发送请求。${formatAvailableMediaModels(label, enabledSlotModels)}`,
+  }
+}
+
 export const resolveDelegatedAudioTtsConnection = (tenantId: string, ref: string) =>
   resolveDelegatedMediaRecord(tenantId, ref, 'audio', 'tts')
 
@@ -350,6 +518,12 @@ export function createDelegatedVideoTool(
           maximum: 2147483647,
           description: '可选，随机种子。',
         },
+        model: {
+          type: 'string',
+          minLength: 1,
+          maxLength: 256,
+          description: '可选：仅当用户明确点名使用某个已配置的视频模型（模型 ID、显示名称或 提供方/模型ID）时传入；未指定时省略，沿用当前默认视频连接。',
+        },
       },
     },
     async execute(input: unknown, ctx: AgentContext): Promise<ToolResult> {
@@ -377,10 +551,12 @@ export function createDelegatedVideoTool(
         throwIfAborted(ctx.signal)
         assertOwnedDispatch(ctx.executionOwner)
 
-        const latest = await resolveDelegatedVideoConnection(tenantId, ref)
-        if (!latest || latest.modelId !== connection.modelId || latest.baseUrl !== connection.baseUrl) {
-          return failTool('VIDEO_GENERATION_FAILED', '当前默认视频模型已停用或发生变更，未发送视频生成请求。')
+        const requestedModel = parseRequestedMediaModel(raw)
+        const picked = await resolveRequestedDelegatedMediaConnection(tenantId, ref, connection, requestedModel, 'video')
+        if (picked.state !== 'ready') {
+          return failTool('VIDEO_GENERATION_FAILED', picked.message)
         }
+        const latest = picked.connection
 
         // Determine operation based on explicit args, attachments, and endpoint constraints.
         const strictEndpointOp = isStrictOfficialFalVideoEndpoint(latest.modelId)
@@ -620,15 +796,21 @@ export function createDelegatedAudioTtsTool(
         },
         speed: {
           type: 'number',
-          minimum: 0.1,
-          maximum: 4,
-          description: '可选，语速倍率（0.1 至 4.0）。',
+          minimum: 0.7,
+          maximum: 1.2,
+          description: '可选，语速倍率（0.7 至 1.2，1.0 为正常语速）。',
         },
         outputFormat: {
           type: 'string',
           minLength: 1,
           maxLength: 64,
           description: '可选，音频输出格式（如 mp3_44100_128）。',
+        },
+        model: {
+          type: 'string',
+          minLength: 1,
+          maxLength: 256,
+          description: '可选：仅当用户明确点名使用某个已配置的配音模型（模型 ID、显示名称或 提供方/模型ID）时传入；未指定时省略，沿用当前默认配音连接。',
         },
       },
     },
@@ -653,10 +835,12 @@ export function createDelegatedAudioTtsTool(
         throwIfAborted(ctx.signal)
         assertOwnedDispatch(ctx.executionOwner)
 
-        const latest = await resolveDelegatedAudioTtsConnection(tenantId, ref)
-        if (!latest || latest.modelId !== connection.modelId || latest.baseUrl !== connection.baseUrl) {
-          return failTool('AUDIO_GENERATION_FAILED', '当前默认配音模型已停用或发生变更，未发送配音请求。')
+        const requestedModel = parseRequestedMediaModel(raw)
+        const picked = await resolveRequestedDelegatedMediaConnection(tenantId, ref, connection, requestedModel, 'audio', 'tts')
+        if (picked.state !== 'ready') {
+          return failTool('AUDIO_GENERATION_FAILED', picked.message)
         }
+        const latest = picked.connection
 
         const params: Partial<AudioMediaConfig> = {}
         const voiceId = optionalTrimmedString(raw.voiceId, 128)
@@ -665,7 +849,12 @@ export function createDelegatedAudioTtsTool(
         if (languageCode) params.languageCode = languageCode
         const outputFormat = optionalTrimmedString(raw.outputFormat, 64)
         if (outputFormat) params.outputFormat = outputFormat
-        if (typeof raw.speed === 'number' && Number.isFinite(raw.speed)) params.speed = raw.speed
+        if (raw.speed !== undefined) {
+          if (typeof raw.speed !== 'number' || !Number.isFinite(raw.speed) || raw.speed < 0.7 || raw.speed > 1.2) {
+            return failTool('AUDIO_GENERATION_FAILED', '配音语速须为 0.7 至 1.2 倍，未发送配音请求。')
+          }
+          params.speed = raw.speed
+        }
 
         const idempotencyKey = `chat-audio-tts:${ctx.rootRunId}:${ctx.currentToolCallId}`
         const job = await jobs.submit({
@@ -802,6 +991,12 @@ export function createDelegatedAudioMusicTool(
           maximum: 2147483647,
           description: '可选，随机种子。',
         },
+        model: {
+          type: 'string',
+          minLength: 1,
+          maxLength: 256,
+          description: '可选：仅当用户明确点名使用某个已配置的音乐模型（模型 ID、显示名称或 提供方/模型ID）时传入；未指定时省略，沿用当前默认音乐连接。',
+        },
       },
     },
     async execute(input: unknown, ctx: AgentContext): Promise<ToolResult> {
@@ -828,10 +1023,12 @@ export function createDelegatedAudioMusicTool(
         throwIfAborted(ctx.signal)
         assertOwnedDispatch(ctx.executionOwner)
 
-        const latest = await resolveDelegatedAudioMusicConnection(tenantId, ref)
-        if (!latest || latest.modelId !== connection.modelId || latest.baseUrl !== connection.baseUrl) {
-          return failTool('MUSIC_GENERATION_FAILED', '当前默认音乐模型已停用或发生变更，未发送音乐生成请求。')
+        const requestedModel = parseRequestedMediaModel(raw)
+        const picked = await resolveRequestedDelegatedMediaConnection(tenantId, ref, connection, requestedModel, 'audio', 'music')
+        if (picked.state !== 'ready') {
+          return failTool('MUSIC_GENERATION_FAILED', picked.message)
         }
+        const latest = picked.connection
 
         const params: Partial<AudioMediaConfig> & { lyrics?: string } = {}
         if (lyrics) params.lyrics = lyrics
@@ -973,6 +1170,12 @@ export function createDelegatedAudioTranscriptionTool(
           enum: ['json', 'verbose_json', 'srt', 'vtt'],
           description: '可选，上游返回格式。',
         },
+        model: {
+          type: 'string',
+          minLength: 1,
+          maxLength: 256,
+          description: '可选：仅当用户明确点名使用某个已配置的音频转写模型（模型 ID、显示名称或 提供方/模型ID）时传入；未指定时省略，沿用当前默认转写连接。',
+        },
       },
     },
     async execute(input: unknown, ctx: AgentContext): Promise<ToolResult> {
@@ -998,10 +1201,12 @@ export function createDelegatedAudioTranscriptionTool(
         throwIfAborted(ctx.signal)
         assertOwnedDispatch(ctx.executionOwner)
 
-        const latest = await resolveDelegatedAudioTranscriptionConnection(tenantId, ref)
-        if (!latest || latest.modelId !== connection.modelId || latest.baseUrl !== connection.baseUrl) {
-          return failTool('AUDIO_TRANSCRIPTION_FAILED', '当前默认转写模型已停用或发生变更，未发送转写请求。')
+        const requestedModel = parseRequestedMediaModel(raw)
+        const picked = await resolveRequestedDelegatedMediaConnection(tenantId, ref, connection, requestedModel, 'audio', 'transcription')
+        if (picked.state !== 'ready') {
+          return failTool('AUDIO_TRANSCRIPTION_FAILED', picked.message)
         }
+        const latest = picked.connection
 
         const { asset: inputAsset, canonicalPath } = await ingestWorkspaceAudioFile(ctx, binding, assets, requestedPath)
 
