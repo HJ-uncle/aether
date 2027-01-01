@@ -235,6 +235,7 @@ export type RpcNotificationMethod =
   | 'command.output.delta'
   | 'cron.run.updated'
   | 'cron.notification.created'
+  | 'media.job.delivered'
 
 export function createSuccessResponse(id: JsonRpcId, result: unknown): JsonRpcSuccessResponse {
   return {

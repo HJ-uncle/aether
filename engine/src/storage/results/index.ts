@@ -681,6 +681,69 @@ export class FinalResultStore {
     })
   }
 
+  /**
+   * Attach a media file that finished after its turn already ended (background delivery), or append a
+   * plain note about such a job, to that turn's settled answer. Idempotent per mediaJobId.
+   */
+  async appendSettledMedia(
+    tenantId: string,
+    sessionId: string,
+    runId: string,
+    addition: { item?: FinalResultItem; note: string },
+  ): Promise<{ state: 'attached' | 'duplicate' | 'busy' | 'unavailable'; result?: FinalResult }> {
+    const db = this.db
+    await ready(db)
+    return withSessionHistoryLock(tenantId, sessionId, async () => {
+      const run = await rootRunStore.get(tenantId, runId)
+      if (!run || run.sessionId !== sessionId || !run.assistantMessageId) return { state: 'unavailable' }
+      // The live attempt still owns delivery; a late writer must not race its final answer.
+      if (run.status === 'running' || run.status === 'waiting') return { state: 'busy' }
+      const item = addition.item
+      if (item) {
+        if (!item.mediaAssetId) throw new Error('Generated media deliverable requires mediaAssetId')
+        const verified = await sessionMediaAssets.getById(tenantId, sessionId, item.mediaAssetId)
+        if (!verified || verified.sha256 !== item.sha256 || verified.sizeBytes !== item.size) {
+          throw new Error('Generated media asset integrity check failed')
+        }
+      }
+      const row = (await db.execute({
+        sql: 'SELECT turn_id, attempt_id, items, final_result FROM final_result_manifests WHERE tenant_id=? AND session_id=? AND run_id=?',
+        args: [tenantId, sessionId, runId],
+      })).rows[0]
+      const { createConversationHistory } = await import('../conversation/factory.js')
+      const history = createConversationHistory()
+      const message = await history.getMessageById(run.assistantMessageId, tenantId, sessionId)
+      if (!message) return { state: 'unavailable' }
+      const prior: FinalResult | undefined = row?.final_result ? JSON.parse(String(row.final_result)) as FinalResult : undefined
+      // The answer text shown to the user is the manifest text; without a prior manifest it is the archived message.
+      const result: FinalResult = prior ?? {
+        schemaVersion: 1, sessionId, turnId: run.turnId, runId, assistantMessageId: run.assistantMessageId,
+        text: typeof message.content === 'string' ? message.content.trim() : '', items: [], publishedAt: Date.now(),
+      }
+      if (item && result.items.some(entry => entry.mediaJobId === item.mediaJobId || entry.mediaAssetId === item.mediaAssetId)) {
+        return { state: 'duplicate', result }
+      }
+      if (!item && result.text.includes(addition.note)) return { state: 'duplicate', result }
+      if (item && result.items.length >= MAX_RESULT_ITEMS) throw new Error(`本轮最多登记 ${MAX_RESULT_ITEMS} 个交付项。`)
+      const next: FinalResult = {
+        ...result,
+        items: item ? [...result.items, item] : result.items,
+        text: [result.text.trim(), addition.note].filter(Boolean).join('\n\n'),
+        publishedAt: Date.now(),
+      }
+      const content = typeof message.content === 'string'
+        ? [message.content.trim(), addition.note].filter(Boolean).join('\n\n')
+        : message.content
+      await db.execute({ sql: `INSERT INTO final_result_manifests(tenant_id,session_id,run_id,turn_id,attempt_id,items,final_result)
+        VALUES(?,?,?,?,?,?,?) ON CONFLICT(tenant_id,session_id,run_id) DO UPDATE SET
+        turn_id=excluded.turn_id,attempt_id=excluded.attempt_id,items=excluded.items,final_result=excluded.final_result`,
+        args: [tenantId, sessionId, runId, row?.turn_id ?? run.turnId, row?.attempt_id ?? run.attemptId, JSON.stringify(next.items), JSON.stringify(next)] })
+      await history.updateMessageContent(run.assistantMessageId, tenantId, content, message.tokens ?? 0,
+        { ...message.metadata, finalResult: next }, sessionId)
+      return { state: 'attached', result: next }
+    })
+  }
+
   /** Normal deliver_files remains a candidate until both the assistant archive and root success are durable. */
   async prepare(ctx: AgentContext, text: string, assistantMessageId: string, presentation?: FinalResult['presentation'], references: readonly ImageReference[] = []): Promise<FinalResult | undefined> {
     if (!ctx.rootRunId || !ctx.turnId || ctx.parentSessionId || !ctx.executionOwner) return undefined

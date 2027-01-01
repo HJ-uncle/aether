@@ -2,6 +2,7 @@ import { commandJobs as defaultCommandJobs, type CommandJobManager } from '../..
 import type { CommandJobScope, CommandOutputDeltaEvent } from '../../core/command-jobs/types.js'
 import { onAgentLifecycleEvent, type AgentLifecycleEvent } from '../../core/runtime-events.js'
 import { onCronNotificationCreated, onCronRunUpdated } from '../../scheduler/cron-events.js'
+import { onMediaJobDelivered } from '../../core/media-jobs/events.js'
 import {
   mcpElicitationBroker as defaultElicitationBroker,
   type McpElicitationBroker,
@@ -194,6 +195,18 @@ export class RpcNotificationHub {
           ...(event.rootRunId ? { rootRunId: event.rootRunId } : {}),
           ...(event.archivedAt !== undefined ? { archivedAt: event.archivedAt } : {}),
           updatedAt: event.updatedAt,
+        })
+      }),
+    )
+
+    this.globalUnsubscribers.push(
+      onMediaJobDelivered(event => {
+        if (this.disposed || event.tenantId !== 'default') return
+        this.broadcast('media.job.delivered', {
+          sessionId: event.sessionId,
+          runId: event.runId,
+          jobId: event.jobId,
+          status: event.status,
         })
       }),
     )

@@ -935,6 +935,7 @@
   "core.tool.generate_image": "生成图片",
   "core.tool.generate_music": "生成音乐",
   "core.tool.generate_video": "生成视频",
+  "core.tool.media_job_status": "查询媒体生成任务",
   "core.tool.get_skill": "获取技能说明",
   "core.tool.glob": "查找文件",
   "core.tool.grep": "搜索内容",

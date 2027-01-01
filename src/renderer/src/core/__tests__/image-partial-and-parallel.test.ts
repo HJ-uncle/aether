@@ -57,14 +57,20 @@ describe('partial image delivery on chat turns', () => {
     }
   })
 
-  it('skips automatic and manual suggestions for image receipts, not ordinary text answers', () => {
+  it('keeps suggestions for image receipts, not only ordinary text answers', () => {
     const user: ChatMessage = { ...answer, id: 'u', createdAt: 1, role: 'user', content: '出两张图', tools: [] }
     const plain: ChatMessage = { ...answer, tools: [] }
+    const completeTool: ToolActivity = { ...tool, state: 'done', result: JSON.stringify({ completed: 2, requested: 2 }) }
+    const complete: ChatMessage = { ...answer, content: '已生成 2 张。', tools: [completeTool], run: { runId: 'r', status: 'succeeded',
+      imageBatch: { frames: [{ index: 1, prompt: 'A', state: 'succeeded', assetId: 'a' }, { index: 2, prompt: 'B', state: 'succeeded', assetId: 'b' }] } } as ChatMessage['run'] }
     expect(canRequestNextStepSuggestions(plain)).toBe(true)
     expect(extractCompletedNextStepContext([user, plain], 's')?.messageId).toBe('a')
-    expect(canRequestNextStepSuggestions(answer)).toBe(false)
-    expect(extractCompletedNextStepContext([user, answer], 's')).toBeNull()
-    expect(extractNextStepContextForMessage([user, answer], 's', 'a')).toBeNull()
+    // Partial delivery (failed/cancelled/interrupted frames) still grounds suggestions.
+    expect(canRequestNextStepSuggestions(answer)).toBe(true)
+    expect(extractCompletedNextStepContext([user, answer], 's')?.messageId).toBe('a')
+    expect(extractNextStepContextForMessage([user, answer], 's', 'a')?.messageId).toBe('a')
+    expect(canRequestNextStepSuggestions(complete)).toBe(true)
+    expect(extractCompletedNextStepContext([user, complete], 's')?.messageId).toBe('a')
   })
 })
 

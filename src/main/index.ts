@@ -40,6 +40,7 @@ import { registerInlinePreview } from './inline-preview'
 import { registerPluginHost } from './plugin-host'
 import { attachPluginBackground } from './plugin-background'
 import { registerMediaStreamProtocol } from './engine/media-stream'
+import { registerFileStreamProtocol } from './fs/file-stream'
 import { documentationServer } from './docs-server'
 import { canvasBoardStore } from './canvas-board-store-instance'
 import { nextStepCacheStore } from './next-step-cache-instance'
@@ -453,6 +454,7 @@ if (!gotTheLock) {
     registerInlinePreview()
     registerPluginHost()
     registerMediaStreamProtocol()
+    registerFileStreamProtocol()
     bindSystemPowerMonitor()
     configureBackgroundUtilityBundle(BUNDLED_BACKGROUND_UTILITY, __dirname)
 

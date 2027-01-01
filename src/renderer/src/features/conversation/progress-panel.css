@@ -154,12 +154,13 @@
   min-height: 36px;
   margin: -5px -8px -5px -38px;
   padding: 6px 8px 6px 38px;
+  line-height: 24px;
   border-radius: 8px;
 }
-.work-plan--track .work-plan__row > details > summary > .work-plan__icon { position: absolute; inset-inline-start: 10px; top: 9px; }
-.work-plan--track .work-plan__row > details > summary > .work-plan__icon:is([data-kind='in_progress'], [data-kind='waiting']) { width: 19px; height: 19px; inset-inline-start: 9px; top: 8px; }
-.work-plan--track .work-plan__row > details > summary > .work-plan__arrow { margin-inline-start: auto; margin-top: 5px; }
-.work-plan--track .work-plan__row > details > summary > .work-plan__state { margin-top: 2px; }
+/* Keep the timeline markers on the first line when a title wraps. */
+.work-plan--track .work-plan__row > details > summary > .work-plan__icon { position: absolute; inset-inline-start: 10px; inset-block-start: calc(6px + 0.5lh); transform: translateY(-50%); }
+.work-plan--track .work-plan__row > details > summary > .work-plan__icon:is([data-kind='in_progress'], [data-kind='waiting']) { width: 19px; height: 19px; inset-inline-start: 9px; }
+.work-plan--track .work-plan__row > details > summary > .work-plan__arrow { margin-inline-start: auto; block-size: 1lh; }
 .work-plan--track .work-plan__row[data-status='pending'] > details > summary { color: var(--plan-soft); }
 .work-plan__next { color: var(--plan-dim); flex: none; }
 .work-plan--track .work-plan__detail { margin: 8px 0 6px; }
@@ -178,8 +179,8 @@
 .work-plan__group > ol { margin: 3px 0 7px 11px; padding-inline-start: 11px; border-inline-start: 1px solid var(--plan-edge); }
 .work-plan__group summary > .work-plan__arrow { margin-inline-start: auto; }
 .work-plan__steps { list-style: none; padding: 0; margin: 4px 0; display: flex; flex-direction: column; gap: 2px; }
-.work-plan__steps li { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 9px; min-height: 28px; padding: 3px 0; align-items: start; }
-.work-plan__steps .work-plan__icon { width: 16px; height: 16px; margin-top: 2px; }
+.work-plan__steps li { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 9px; min-height: 28px; padding: 3px 0; align-items: start; line-height: 22px; }
+.work-plan__steps .work-plan__icon { width: 16px; height: 16px; margin-block-start: calc(0.5lh - 8px); }
 .work-plan__step-title { color: var(--plan-text); }
 .work-plan__steps [data-status='done'] > .work-plan__state { color: var(--plan-done); }
 .work-plan__steps [data-status='in_progress'] > .work-plan__state { color: var(--plan-accent); }
@@ -358,7 +359,11 @@
   padding-bottom: 0;
   border-bottom: 0;
 }
-.work-message[data-task-plan] .work-message__process-toggle { min-height: 32px; gap: 10px; color: var(--plan-dim); font: 14px/1.6 var(--font-ui); }
+.work-message[data-task-plan] .work-message__process-toggle,
+.work-message__process-bar[data-task-state] > .work-message__file-summary .work-message__process-stat {
+  font: 400 14px/20px var(--font-ui);
+}
+.work-message[data-task-plan] .work-message__process-toggle { min-height: 32px; gap: 10px; color: var(--plan-dim); }
 .work-message[data-task-plan] .work-message__process-toggle > span { font-weight: 400; }
 .work-message[data-task-plan] .work-message__process-toggle:hover { color: var(--plan-text); background: transparent; }
 .work-message[data-task-plan] .work-message__process-toggle > .work-plan__headline {
@@ -366,7 +371,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  line-height: 20px;
 }
 .work-message[data-task-plan] [data-task-state='running']:not([data-expanded]) .work-plan__headline,
 .work-message[data-task-plan] [data-task-state='waiting'] .work-plan__headline {

@@ -22,7 +22,8 @@ export const ENGINE_RPC_DEFAULT_SUBSCRIPTIONS = [
   'mcp.server.event',
   'command.output.delta',
   'cron.run.updated',
-  'cron.notification.created'
+  'cron.notification.created',
+  'media.job.delivered'
 ] as const
 
 export type EngineRpcSubscription = (typeof ENGINE_RPC_DEFAULT_SUBSCRIPTIONS)[number]

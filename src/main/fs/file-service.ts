@@ -100,10 +100,11 @@ const BINARY_SAMPLE_BYTES = 8192
 /**
  * 二进制预览上限。
  *
- * base64 会把整份文件读进内存并膨胀约 4/3，一个几百 MB 的视频足以让主进程
- * OOM。超限时明确拒绝预览（UI 会告知大小），而不是试图硬读。
+ * base64 会把整份文件读进内存并膨胀约 4/3，所以只给真正需要完整内容的格式
+ * （PDF、Office、压缩包等）保留一个够用的上限；图片、音视频不走这条路，
+ * 超限时会改用流式直连，没有大小限制。
  */
-export const MAX_BINARY_BYTES = 32 * 1024 * 1024
+export const MAX_BINARY_BYTES = 64 * 1024 * 1024
 
 /** 已授权的工作区根目录（规范化后，小写用于比较） */
 const allowedRoots = new Set<string>()

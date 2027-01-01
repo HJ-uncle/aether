@@ -31,6 +31,8 @@ interface FilePreviewProps {
   /** 磁盘内容可直接传 bytes，兼容 base64。 */
   base64?: string
   bytes?: ArrayBuffer
+  /** 直连的流式播放地址（本地音视频）；有值时优先于 base64/bytes，不受大小上限限制。 */
+  src?: string
   size: number
   videoWidth?: number
   videoHeight?: number
@@ -58,7 +60,7 @@ export const FilePreview = memo(function FilePreview(props: FilePreviewProps): J
   </DocumentMenuProvider>
 })
 
-function BinaryFilePreview({ name, formatName = name, path, base64, bytes, size, active = true, videoWidth, videoHeight }: FilePreviewProps): JSX.Element {
+function BinaryFilePreview({ name, formatName = name, path, base64, bytes, src: streamSrc, size, active = true, videoWidth, videoHeight }: FilePreviewProps): JSX.Element {
   const t = useT()
   const kind = previewKindFor(formatName)
 
@@ -78,10 +80,11 @@ function BinaryFilePreview({ name, formatName = name, path, base64, bytes, size,
   }, [bytes, mime])
   const src = useMemo(() => {
     if (kind === 'hex') return undefined
+    if (streamSrc) return streamSrc
     if (!bytes) return kind === 'video' && base64 === undefined ? undefined : toDataUrl(base64 ?? '', formatName)
     if (preview?.bytes === bytes && preview.mime === mime) return preview.url
     return undefined
-  }, [kind, base64, bytes, formatName, mime, preview])
+  }, [kind, base64, bytes, formatName, mime, preview, streamSrc])
 
   const isImage = kind === 'image'
   const [imageEditorOpen, setImageEditorOpen] = useState(false)

@@ -24,9 +24,11 @@
   gap: 2px;
   max-width: 100%;
 }
+.work-code-preview__header-toolbar { --editor-action-height: var(--control-h); }
 .work-code-preview__header-toolbar .btn,
 .work-code-preview__plugin-toolbar .btn {
-  height: var(--control-h-compact);
+  height: var(--editor-action-height, var(--control-h-compact));
+  min-height: var(--editor-action-height, var(--control-h-compact));
   padding: 0 var(--space-2);
   border-color: transparent;
   color: var(--fg-muted);
@@ -34,7 +36,7 @@
 }
 .work-code-preview__header-toolbar .btn--icon,
 .work-code-preview__plugin-toolbar .btn--icon {
-  width: var(--control-h-compact);
+  width: var(--editor-action-height, var(--control-h-compact));
   padding: 0;
 }
 .work-code-preview__header-toolbar .btn:hover:not(:disabled),

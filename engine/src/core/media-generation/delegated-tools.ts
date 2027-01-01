@@ -21,7 +21,7 @@ import { ModelGatewayStore, resolveModelGatewayCredential } from '../../storage/
 import { ModelsStore } from '../../storage/sqlite/models.js'
 import { sessionMediaAssets, type MediaAssetRecord, type SessionMediaAssetStore } from '../../storage/media-assets/index.js'
 import { mediaJobs, type MediaJobManager } from '../media-jobs/manager.js'
-import { MediaJobError } from '../media-jobs/types.js'
+import { MediaJobError, type MediaJobStatus } from '../media-jobs/types.js'
 import { workspaceManager } from '../../workspace/index.js'
 import type { WorkspaceBindingSnapshot } from '../../workspace/manager.js'
 import { canonicalFilePathSync, withFileLocks } from '../../shared/file-version.js'
@@ -29,16 +29,19 @@ import { readOldSnapshot, commitWriteChangeWithReceipt } from '../../tools/file/
 import { finalResults, type FinalResultStore } from '../../storage/results/index.js'
 import { isSupportedImageAttachment, resolveImageInputs } from '../image-generation/references.js'
 import { ImageGenerationError, type ImageReference } from '../image-generation/client.js'
+import { chatMediaJobRef, registerBackgroundMediaDelivery, settleBackgroundMedia } from './background-delivery.js'
 
 const trustedVideo = new WeakSet<Tool>()
 const trustedAudioTts = new WeakSet<Tool>()
 const trustedAudioTranscription = new WeakSet<Tool>()
 const trustedAudioMusic = new WeakSet<Tool>()
+const trustedMediaJobStatus = new WeakSet<Tool>()
 
 export const isDelegatedVideoTool = (tool: Tool): boolean => trustedVideo.has(tool)
 export const isDelegatedAudioTtsTool = (tool: Tool): boolean => trustedAudioTts.has(tool)
 export const isDelegatedAudioTranscriptionTool = (tool: Tool): boolean => trustedAudioTranscription.has(tool)
 export const isDelegatedAudioMusicTool = (tool: Tool): boolean => trustedAudioMusic.has(tool)
+export const isMediaJobStatusTool = (tool: Tool): boolean => trustedMediaJobStatus.has(tool)
 
 export interface DelegatedMediaConnection {
   modelRecordId: string
@@ -57,9 +60,10 @@ export interface DelegatedMediaDeps {
   results?: FinalResultStore
 }
 
-const VIDEO_WAIT_TIMEOUT_MS = 10 * 60_000
-const AUDIO_WAIT_TIMEOUT_MS = 3 * 60_000
-const MUSIC_WAIT_TIMEOUT_MS = 6 * 60_000
+// In-turn wait windows. A job that outlives them keeps running and is delivered by background-delivery.
+const VIDEO_WAIT_TIMEOUT_MS = 30 * 60_000
+const AUDIO_WAIT_TIMEOUT_MS = 9 * 60_000
+const MUSIC_WAIT_TIMEOUT_MS = 18 * 60_000
 const MAX_TRANSCRIPTION_BYTES = 25 * 1024 * 1024
 
 const AUDIO_ATTACHMENT_RE = /^audio\//i
@@ -444,6 +448,17 @@ const failTool = (code: string, output: string): ToolResult => ({
   metadata: { code },
 })
 
+/** The turn stopped waiting, not the job. Report progress honestly instead of a failure the model might retry. */
+const pendingMediaTool = (label: string, job: { jobId: string }): ToolResult => ({
+  success: true,
+  output: JSON.stringify({
+    status: 'pending',
+    jobId: job.jobId,
+    message: `${label}仍在生成中，已转为后台任务继续等待；完成后会自动补充到本条回复，请勿重复提交（重复提交会再次产生费用）。若已挂载 media_job_status 可用它查询进度。`,
+  }),
+  metadata: { code: 'MEDIA_GENERATION_PENDING', jobId: job.jobId },
+})
+
 export function createDelegatedVideoTool(
   tenantId: string,
   ref: string,
@@ -686,6 +701,10 @@ export function createDelegatedVideoTool(
             await jobs.cancel(tenantId, ctx.sessionId, job.jobId).catch(() => {})
             throwIfAborted(ctx.signal)
           }
+          if (waitErr instanceof MediaJobError && waitErr.code === 'WAIT_TIMEOUT') {
+            registerBackgroundMediaDelivery(job.jobId)
+            return pendingMediaTool('视频', job)
+          }
           throw waitErr
         }
 
@@ -875,6 +894,10 @@ export function createDelegatedAudioTtsTool(
             await jobs.cancel(tenantId, ctx.sessionId, job.jobId).catch(() => {})
             throwIfAborted(ctx.signal)
           }
+          if (waitErr instanceof MediaJobError && waitErr.code === 'WAIT_TIMEOUT') {
+            registerBackgroundMediaDelivery(job.jobId)
+            return pendingMediaTool('配音', job)
+          }
           throw waitErr
         }
 
@@ -1060,6 +1083,10 @@ export function createDelegatedAudioMusicTool(
           if (ctx.signal?.aborted) {
             await jobs.cancel(tenantId, ctx.sessionId, job.jobId).catch(() => {})
             throwIfAborted(ctx.signal)
+          }
+          if (waitErr instanceof MediaJobError && waitErr.code === 'WAIT_TIMEOUT') {
+            registerBackgroundMediaDelivery(job.jobId)
+            return pendingMediaTool('音乐', job)
           }
           throw waitErr
         }
@@ -1270,5 +1297,75 @@ export function createDelegatedAudioTranscriptionTool(
     },
   }
   trustedAudioTranscription.add(tool)
+  return tool
+}
+
+const MEDIA_JOB_STATUS_LABELS: Record<MediaJobStatus, string> = {
+  queued: '排队中', submitting: '提交中', polling: '生成中', downloading: '下载归档中',
+  succeeded: '已完成', failed: '失败', cancel_requested: '取消中', cancelled: '已取消', needs_reconcile: '待核对',
+}
+
+/** Read-only view of this session's chat media jobs; also attaches finished-but-unshown results. */
+export function createMediaJobStatusTool(tenantId: string, deps: DelegatedMediaDeps = {}): Tool {
+  const jobs = deps.jobs ?? mediaJobs
+  const tool: Tool = {
+    name: 'media_job_status',
+    displayName: '查询媒体生成任务',
+    executionMode: 'serial',
+    description:
+      '查询本会话已有的视频/配音/音乐生成任务（包括仍在后台运行的，以及已完成但尚未展示的）。当用户询问“视频好了吗”“进度如何”，或需要确认之前生成任务的状态时调用。不会发起新的生成，不产生费用；已完成的任务会自动补充到对话。',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        jobId: {
+          type: 'string',
+          minLength: 1,
+          maxLength: 128,
+          description: '可选，指定任务编号（generate_video 等工具返回的 jobId）；不填时列出本会话最近的生成任务。',
+        },
+      },
+    },
+    async execute(input: unknown, ctx: AgentContext): Promise<ToolResult> {
+      if (ctx.tenantId !== tenantId || ctx.parentSessionId) {
+        return failTool('MEDIA_JOB_STATUS_FAILED', '没有可查询媒体任务的会话。')
+      }
+      const raw = (input && typeof input === 'object' && !Array.isArray(input) ? input : {}) as Record<string, unknown>
+      const jobId = optionalTrimmedString(raw.jobId, 128)
+      try {
+        const chatJobs = (await jobs.listBySession(tenantId, ctx.sessionId))
+          .filter(job => chatMediaJobRef(job))
+          .sort((a, b) => b.createdAt - a.createdAt)
+        const selected = jobId ? chatJobs.filter(job => job.jobId === jobId) : chatJobs.slice(0, 10)
+        if (jobId && !selected.length) {
+          return failTool('MEDIA_JOB_NOT_FOUND', `未找到本会话的生成任务「${jobId}」，它可能不属于当前会话。`)
+        }
+        const entries: Array<Record<string, unknown>> = []
+        for (const job of selected) {
+          const ref = chatMediaJobRef(job)!
+          let delivered = false
+          if (job.status === 'succeeded' || job.status === 'failed' || job.status === 'cancelled') {
+            // Idempotent: a job already attached to its turn is reported as delivered.
+            const settled = await settleBackgroundMedia(job, { jobs, assets: deps.assets, results: deps.results })
+            delivered = settled === 'attached' || settled === 'duplicate'
+          }
+          entries.push({
+            jobId: job.jobId, kind: ref.label, status: job.status, statusText: MEDIA_JOB_STATUS_LABELS[job.status],
+            createdAt: new Date(job.createdAt).toISOString(),
+            ...(job.finishedAt ? { finishedAt: new Date(job.finishedAt).toISOString() } : {}),
+            delivered,
+            ...(job.errorMessage ? { error: job.errorMessage } : {}),
+          })
+        }
+        return {
+          success: true,
+          output: JSON.stringify({ jobs: entries, count: entries.length }),
+        }
+      } catch (err) {
+        return failTool('MEDIA_JOB_STATUS_FAILED', err instanceof Error ? err.message : '查询媒体生成任务失败。')
+      }
+    },
+  }
+  trustedMediaJobStatus.add(tool)
   return tool
 }

@@ -8,7 +8,8 @@ export function fileContentBytes(file: Pick<FsFileContent, 'bytes' | 'base64' | 
   return new TextEncoder().encode(file.content)
 }
 
-export function fileContentUrl(file: Pick<FsFileContent, 'bytes' | 'base64' | 'content'>, mime: string): { url: string; revoke: () => void } {
+export function fileContentUrl(file: Pick<FsFileContent, 'bytes' | 'base64' | 'content' | 'streamUrl'>, mime: string): { url: string; revoke: () => void } {
+  if (file.streamUrl) return { url: file.streamUrl, revoke: () => {} }
   if (file.base64) return { url: `data:${mime};base64,${file.base64}`, revoke: () => {} }
   const url = URL.createObjectURL(new Blob([fileContentBytes(file).buffer as ArrayBuffer], { type: mime }))
   return { url, revoke: () => URL.revokeObjectURL(url) }

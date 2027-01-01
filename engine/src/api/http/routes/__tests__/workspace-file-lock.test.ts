@@ -139,18 +139,18 @@ it('remote content reads leave the event loop responsive', async () => {
 
 it('remote content preserves small text and bounds large text reads', async () => {
   fs.writeFileSync(path.join(fixture, 'small.txt'), '完整的小文件\n第二行')
-  fs.writeFileSync(path.join(fixture, 'large.txt'), 'a'.repeat(700 * 1024))
+  fs.writeFileSync(path.join(fixture, 'large.txt'), 'a'.repeat(5 * 1024 * 1024))
   const small = await app.inject({ method: 'GET', url: '/workspace/file/content?sessionId=test&path=small.txt' })
   expect(small.json().data).toMatchObject({ content: '完整的小文件\n第二行', isBinary: false, truncated: false })
   const large = await app.inject({ method: 'GET', url: '/workspace/file/content?sessionId=test&path=large.txt' })
-  expect(large.json().data).toMatchObject({ isBinary: false, truncated: true, originalLength: 700 * 1024 })
-  expect(large.json().data.content).toHaveLength(500 * 1024 + '\n\n... (截断，完整大小: 716800 字节)'.length)
+  expect(large.json().data).toMatchObject({ isBinary: false, truncated: true, originalLength: 5 * 1024 * 1024 })
+  expect(large.json().data.content).toHaveLength(4 * 1024 * 1024 + `\n\n... (截断，完整大小: ${5 * 1024 * 1024} 字节)`.length)
 })
 
 it('remote content refuses to base64-expand oversized binaries', async () => {
   const target = path.join(fixture, 'large.zip')
   fs.writeFileSync(target, Buffer.alloc(1))
-  fs.truncateSync(target, 33 * 1024 * 1024)
+  fs.truncateSync(target, 65 * 1024 * 1024)
   const response = await app.inject({ method: 'GET', url: '/workspace/file/content?sessionId=test&path=large.zip' })
-  expect(response.json().data).toMatchObject({ content: '', isBinary: true, tooLarge: true, totalSize: 33 * 1024 * 1024 })
+  expect(response.json().data).toMatchObject({ content: '', isBinary: true, tooLarge: true, totalSize: 65 * 1024 * 1024 })
 })

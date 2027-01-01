@@ -103,8 +103,11 @@
   .work-legacy-progress__todos { transition: none; }
 }
 .work-legacy-progress__todo-text { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+/* Match the first title line without centering against wrapped text. */
+.work-legacy-progress__todos li { line-height: 20px; }
+.work-legacy-progress__todos .work-legacy-progress__todo-icon { min-height: 1lh; }
 .work-legacy-progress__todo-status { color: var(--fg-muted); font-size: 11px; white-space: nowrap; }
-.work-legacy-progress__todo-status--in_progress { padding: 1px 7px; border-radius: var(--radius-pill); background: var(--accent-soft); color: var(--link-fg); font-weight: 500; }
+.work-legacy-progress__todo-status--in_progress { padding-inline: 7px; border-radius: var(--radius-pill); background: var(--accent-soft); color: var(--link-fg); font-weight: 500; }
 .work-legacy-progress button:hover { background: var(--bg-hover); color: var(--fg); }
 .work-legacy-progress button:active { background: var(--bg-active); }
 .work-legacy-progress button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

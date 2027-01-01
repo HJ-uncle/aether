@@ -952,6 +952,19 @@ export function useSessionController(options?: SessionControllerOptions) {
     }
   }, [engineReady, epoch, source, updateTask])
 
+  // A background media job (video/audio that outlived its turn) was attached to a settled answer: reload that view.
+  useEffect(() => {
+    if (!engineReady) return
+    return window.aether?.engine?.onNotification?.(notification => {
+      if (notification.method !== 'media.job.delivered') return
+      const params = notification.params as { sessionId?: unknown } | undefined
+      const sessionId = typeof params?.sessionId === 'string' ? params.sessionId : ''
+      if (!sessionId) return
+      sessionViewCache.invalidate(epoch, source, sessionId)
+      if (getSessionState(source).activeTaskId === sessionId) triggerForceHistory()
+    })
+  }, [engineReady, epoch, source, triggerForceHistory])
+
   function requireBaseRoute(options: SendOptions): void {
     if (options.imageDelegation && !options.imageGenerationModelRef) {
       throw new ImageHostCapabilityError(imageDelegationHint(options.imageDelegation))

@@ -38,15 +38,18 @@ test('a bounded background page preserves the final answer and previous context 
   expect(recommendationVersion({ ...task, status: 'running' })).toBeUndefined()
 })
 
-test('do not recommend an older turn on a missing, unrelated, superseded or media result', () => {
+test('do not recommend an older turn on a missing, unrelated, superseded or direct media result', () => {
   expect(backgroundNextStepContext({ ...page, rootRuns: undefined }, task)).toBeNull()
   expect(backgroundNextStepContext({ ...page, messages: page.messages.slice(0, -1) }, task)).toBeNull()
   for (const change of [{ sessionId: 'other' }, { attemptId: 'other' }, { seq: 76 }, { version: 4 },
-    { userMessageId: 'prev' }, { status: 'waiting' }, { requestConfig: { modelKind: 'image' } },
-    { stopReason: 'image_batch_partial' }, { imageBatch: { frames: [
-      { index: 1, state: 'failed', prompt: '海边' }, { index: 2, state: 'succeeded', prompt: '山顶', assetId: 'second' }
-    ] } }]) {
+    { userMessageId: 'prev' }, { status: 'waiting' }, { requestConfig: { modelKind: 'image' } }]) {
     expect(backgroundNextStepContext({ ...page, rootRuns: [{ ...run, ...change }] }, task)).toBeNull()
+  }
+  // Chat turns that delegated image generation keep recommendations, even when partial.
+  for (const change of [{ stopReason: 'image_batch_partial' }, { imageBatch: { frames: [
+    { index: 1, state: 'failed', prompt: '海边' }, { index: 2, state: 'succeeded', prompt: '山顶', assetId: 'second' }
+  ] } }]) {
+    expect(backgroundNextStepContext({ ...page, rootRuns: [{ ...run, ...change }] }, task)?.messageId).toBe('answer')
   }
 })
 

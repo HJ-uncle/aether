@@ -7,7 +7,7 @@ export interface AgentToolIdentity {
 }
 
 export const AGENT_MEDIA_TOOL_NAMES: readonly string[] = [
-  'generate_image', 'generate_video', 'generate_audio', 'transcribe_audio', 'generate_music'
+  'generate_image', 'generate_video', 'generate_audio', 'transcribe_audio', 'generate_music', 'media_job_status'
 ]
 
 export const AGENT_TOOL_CATEGORIES = [

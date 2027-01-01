@@ -6,7 +6,7 @@ import { BUILTIN_DEVELOPER_AGENT_ID, getBuiltinAgent, mainAgentToolkitTools } fr
 import { createDelegatedImageTool } from '../../core/image-generation/delegated-tool.js'
 import {
   createDelegatedAudioMusicTool, createDelegatedAudioTranscriptionTool,
-  createDelegatedAudioTtsTool, createDelegatedVideoTool,
+  createDelegatedAudioTtsTool, createDelegatedVideoTool, createMediaJobStatusTool,
 } from '../../core/media-generation/delegated-tools.js'
 import { trustBuiltinTool } from '../../security/tool-policy.js'
 import { skillsRegistry } from '../../skills/index.js'
@@ -32,6 +32,7 @@ function implementations(): Tool[] {
     createDelegatedAudioTtsTool('test', 'test', media, binding),
     createDelegatedAudioTranscriptionTool('test', 'test', media, binding),
     createDelegatedAudioMusicTool('test', 'test', media, binding),
+    createMediaJobStatusTool('test'),
   ]
 }
 async function prepare(options: RegistryFactoryOptions = {}) {
@@ -47,7 +48,7 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs() })
 
 describe('main Agent media permissions', () => {
-  it('allows Code to mount the exact five trusted implementations without selecting any toolkit', async () => {
+  it('allows Code to mount the exact trusted implementations without selecting any toolkit', async () => {
     const code = await getBuiltinAgent(BUILTIN_DEVELOPER_AGENT_ID, 'test', recommendedAgentTools)
     const ceiling = code!.allowedTools
     const toolkit = mainAgentToolkitTools(code, 'general', [])
@@ -99,7 +100,7 @@ describe('main Agent media permissions', () => {
     const allowedTools = await recommendedAgentTools()
     const registry = await prepare({ allowedTools, agentMediaAllowedTools: allowedTools, delegatedVideoRequested: true })
     for (const tool of implementations()) registry.register(trustBuiltinTool(tool))
-    expect(names(registry.listForRequest())).toEqual(['generate_video'])
+    expect(names(registry.listForRequest())).toEqual(['generate_video', 'media_job_status'])
     expect((await recommendedAgentTools('code')).filter(isAgentMediaToolName)).toEqual([])
   })
 

@@ -5,6 +5,7 @@
 import type { CopyIntoWorkspaceInput, CopyIntoWorkspaceResult, EngineRequestInput, FsEntry, FsFileContent, FsStat } from '@shared/ipc'
 import { ATTACHMENTS_DIRECTORY } from '@shared/attachments'
 import { hasEncodedPathTraversal, normalizeRelativeDotSegments } from '@shared/path-safety'
+import { streamMediaMimeFor } from '@shared/file-signature'
 import { requestOrThrow } from '../engine/client'
 import { assertEngineSource, getEngineSource, getExpectedEngine, isRemoteEngine } from '../engine/source'
 import { assertWorkspaceTarget, captureWorkspaceTarget, type WorkspaceTarget } from './connection'
@@ -428,6 +429,11 @@ function assertSessionContentTarget(target: SessionFileTarget, result: SessionCo
 }
 
 
+/** Images, audio and video above the base64 budget keep a full preview through the engine's stream route. */
+async function withLargeMediaStream(file: FsFileContent, stream: () => Promise<FsFileContent>): Promise<FsFileContent> {
+  return file.tooLarge && file.isBinary && streamMediaMimeFor(file.path) ? stream().catch(() => file) : file
+}
+
 interface SessionContentResponse { content: string; isBinary: boolean; totalSize: number; root?: string; bindingEpoch?: string; originalLength?: number; truncated?: boolean; tooLarge?: boolean }
 function sessionFileContent(path: string, result: SessionContentResponse): FsFileContent {
   return { path, content: result.isBinary ? '' : result.content,
@@ -477,12 +483,38 @@ export async function readSessionFile(sessionId: string, candidate: string, work
         method: 'GET', path: '/workspace/file/content', query: readQuery(target, relative)
       })
       assertSessionContentTarget(target, result)
-      return sessionFileContent(sessionAbsolutePath(target.root, relative), result)
+      return withLargeMediaStream(sessionFileContent(sessionAbsolutePath(target.root, relative), result), () => readSessionMediaStream(sessionId, candidate, workspaceRoot))
     } catch (error) {
       lastError = error
       // A stale receipt can produce several syntactically valid aliases. Only
       // continue on an explicit missing-file response; permission, transport,
       // engine-generation and protocol failures must remain visible.
+      if (!isMissingSessionFileError(error) || index === relatives.length - 1) throw error
+    }
+  }
+  throw lastError ?? new Error(t('core.fs.fileReadFailed'))
+}
+
+/**
+ * Stream a workspace audio/video file from the engine with no size cap. Resolves the
+ * same session binding and path aliases as readSessionFile, but returns metadata plus a
+ * window-bound aether-file:// URL instead of file bytes.
+ */
+export async function readSessionMediaStream(sessionId: string, candidate: string, workspaceRoot?: string | null): Promise<FsFileContent> {
+  const target = await sessionFileTarget(sessionId, { source: getEngineSource(), expectedEngine: getExpectedEngine() }, workspaceRoot)
+  const relatives = sessionRelativePathsForHint(target.root, candidate, workspaceRoot)
+  let lastError: unknown
+  for (let index = 0; index < relatives.length; index += 1) {
+    try {
+      const result = await bridge().fs.readEngineMediaStream({
+        expectedEngine: getExpectedEngine(), sessionId: target.sessionId, path: relatives[index]!,
+        ...(target.bindingEpoch ? { bindingEpoch: target.bindingEpoch } : {})
+      })
+      assertEngineSource(target.source)
+      assertSessionFileTarget(target)
+      return { ...result, path: sessionAbsolutePath(target.root, relatives[index]!) }
+    } catch (error) {
+      lastError = error
       if (!isMissingSessionFileError(error) || index === relatives.length - 1) throw error
     }
   }
@@ -699,7 +731,7 @@ export async function readFile(path: string, target?: SessionFileTarget): Promis
     const result = await sessionRequest<SessionContentResponse>(target, { method: 'GET', path: '/workspace/file/content',
       query: readQuery(target, relative) })
     assertSessionContentTarget(target, result)
-    return sessionFileContent(path, result)
+    return withLargeMediaStream(sessionFileContent(path, result), () => readSessionMediaStream(target.sessionId, path, target.root))
   }
   if (!isRemoteEngine()) {
     try {

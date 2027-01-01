@@ -935,6 +935,7 @@
   "core.tool.generate_image": "Generate Image",
   "core.tool.generate_music": "Generate Music",
   "core.tool.generate_video": "Generate Video",
+  "core.tool.media_job_status": "Check Media Jobs",
   "core.tool.get_skill": "Get Skill",
   "core.tool.glob": "Find Files",
   "core.tool.grep": "Search Content",

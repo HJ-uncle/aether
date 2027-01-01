@@ -2113,6 +2113,44 @@ test.describe.serial('Work 最终交付附件列表', () => {
     })
   })
 
+  test('运行中补充需求后，已发布的媒体卡片组不消失', async ({}, info) => {
+    await closeWorkspace()
+    const originalResult = result, originalStatus = run.status
+    const image = { id: 'steer-image', assetId: 'landscape', name: names.landscape, kind: 'image' as const,
+      mimeType: 'image/png', path: '交付/steer.png', size: 10, sha256: hash(Buffer.from('steer image')), imageFrame: { index: 1, prompt: '补充前已生成', inputAssetIds: [] } }
+    const delivery = page.getByRole('region', { name: '最终交付物', exact: true })
+    try {
+      run.status = 'running'
+      liveMediaHistory = true
+      result = { ...originalResult, text: '', presentation: undefined, incremental: 'generated-media', items: [] }
+      await page.reload()
+      await expect.poll(() => openStreams.size).toBeGreaterThan(0)
+      result = { ...result, presentation: 'generated-image', items: [image] }
+      const send = (payload: object): void => {
+        for (const stream of openStreams) stream.write(`data: ${JSON.stringify(payload)}\n\n`)
+      }
+      send({ finalResult: result }); send({ run })
+      const card = delivery.locator('figure[data-final-result-item="steer-image"]')
+      await expect(card).toBeVisible()
+      // The engine records a live supplement as a user row inside the running turn.
+      send({ userMessage: { id: 'steer-row', role: 'user', content: '再加一个夜景镜头', createdAt: Date.now(), conversationId: run.turnId,
+        metadata: { rootRunId: run.runId, turnId: run.turnId, rootUserMessageId: run.userMessageId, steer: true, steerSource: 'user', clientMessageId: 'steer-1' } } })
+      await expect(page.getByText('已补充到当前任务')).toBeVisible()
+      await expect(card).toBeVisible()
+      await delivery.screenshot({ path: info.outputPath('steer-keeps-gallery.png') })
+      // Later publications and the root update land on the same visible card group.
+      run.version++
+      send({ run })
+      await expect(card).toBeVisible()
+    } finally {
+      liveMediaHistory = false
+      for (const stream of openStreams) stream.end()
+      result = originalResult
+      run.status = originalStatus
+      await page.reload()
+    }
+  })
+
   test('运行中的图片和音视频直接入视野，上翻时保持阅读位置', async () => {
     await closeWorkspace()
     const originalResult = result, originalStatus = run.status
@@ -2123,6 +2161,7 @@ test.describe.serial('Work 最终交付附件列表', () => {
     const delivery = page.getByRole('region', { name: '最终交付物', exact: true })
     const scroller = page.locator('.work-conversation__scroll')
     const settle = async (): Promise<void> => { await scroller.evaluate(element => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))) }
+
     try {
       run.status = 'running'
       liveMediaHistory = true

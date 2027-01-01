@@ -551,8 +551,41 @@ export class ChromeExtensionCookieSync {
     return Boolean(this.connection?.authenticated && this.connection?.extensionConnected && !this.connection.socket.destroyed)
   }
 
+  /**
+   * The native host reads runtime.json before it can find our pipe. Another Aether build
+   * sharing %LOCALAPPDATA% may overwrite or remove that file while this pipe stays alive,
+   * so every start/check re-materializes it when it no longer describes this process.
+   */
+  private ensureRuntimeFile(): void {
+    try {
+      const current = readJsonFileSafely(this.runtimeFilePath)
+      if (current?.pipeName === this.pipeName && current?.token === this.token && current?.parentPid === process.pid) return
+    } catch {
+      /* rewrite below */
+    }
+    try {
+      mkdirSync(this.stateDir, { recursive: true })
+      writeFileSync(
+        this.runtimeFilePath,
+        JSON.stringify({
+          pipeName: this.pipeName,
+          token: this.token,
+          parentPid: process.pid,
+          version: CHROME_COOKIE_SYNC_PROTOCOL_VERSION
+        }),
+        'utf8'
+      )
+    } catch (error) {
+      this.lastError = error instanceof Error ? error.message : String(error)
+    }
+  }
+
   async ensureStarted(): Promise<void> {
-    if (this.disposed || this.started || this.platform !== 'win32') return
+    if (this.disposed || this.platform !== 'win32') return
+    if (this.started) {
+      this.ensureRuntimeFile()
+      return
+    }
     this.started = true
 
     if (this.options.autoRegister !== false) {
@@ -583,16 +616,7 @@ export class ChromeExtensionCookieSync {
       })
     })
 
-    writeFileSync(
-      this.runtimeFilePath,
-      JSON.stringify({
-        pipeName: this.pipeName,
-        token: this.token,
-        parentPid: process.pid,
-        version: CHROME_COOKIE_SYNC_PROTOCOL_VERSION
-      }),
-      'utf8'
-    )
+    this.ensureRuntimeFile()
   }
 
   registerNativeHost(): ChromeCookieSyncStatus {

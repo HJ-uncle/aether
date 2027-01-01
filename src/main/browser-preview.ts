@@ -2,8 +2,9 @@ import { tMain } from './i18n'
 import type { Session } from 'electron'
 import './protocol-schemes'
 import { randomBytes } from 'node:crypto'
-import { readFile, realpath, stat } from 'node:fs/promises'
+import { open, realpath, stat } from 'node:fs/promises'
 import { basename, extname, isAbsolute, relative, resolve, sep } from 'node:path'
+import { Readable } from 'node:stream'
 import { WORKSPACE_PREVIEW_SCHEME } from '../shared/browser'
 import { assertAllowed } from './fs/file-service'
 
@@ -159,13 +160,20 @@ export class BrowserPreviewServer {
       const candidate = await realpath(entry.access ? requested : assertAllowed(requested))
       if (!within(entry.root, candidate)) return new Response('Forbidden', { status: 403 })
       const info = await stat(candidate)
-      if (!info.isFile() || info.size > 32 * 1024 * 1024) return new Response('File unavailable', { status: 413 })
-      const content = request.method === 'HEAD' ? undefined : await readFile(candidate)
+      if (!info.isFile()) return new Response('File unavailable', { status: 404 })
+      // Stream straight from disk so preview size is not bounded; the unguessable origin remains the access check.
+      const handle = await open(candidate, 'r')
+      let body: ReadableStream | null = null
+      try {
+        if (request.method !== 'HEAD' && info.size > 0) body = Readable.toWeb(handle.createReadStream()) as ReadableStream
+      } finally {
+        if (!body) await handle.close()
+      }
       // A session can be rebound or deleted while disk IO is pending.
       // Never send headers or bytes until the owning binding is rechecked.
       await entry.access?.validate()
-      if (this.disposed || !this.entriesByOrigin.has(entry.origin)) return new Response('Preview closed', { status: 503 })
-      return new Response(content ? Uint8Array.from(content) : null, {
+      if (this.disposed || !this.entriesByOrigin.has(entry.origin)) { body?.cancel().catch(() => {}); return new Response('Preview closed', { status: 503 }) }
+      return new Response(body, {
         status: 200,
         headers: {
           'Content-Type': MIME[extname(candidate).toLowerCase()] ?? 'application/octet-stream',

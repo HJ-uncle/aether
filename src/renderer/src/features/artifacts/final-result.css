@@ -60,7 +60,9 @@
   .work-delivery-gallery__rail { flex-direction: row; max-height: none; overflow-x: auto; overflow-y: hidden; padding: 2px 2px 12px; }
   .work-delivery-gallery__thumb { width: 64px; }
 }
-.work-final-deliverable {
+/* Grid rows stretch by default; a file card must stay a compact row instead of
+   matching the height of a tall gallery beside it. */
+.work-final-deliverable { align-self: start;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -108,6 +110,7 @@
 .work-final-deliverable__name > span { color: var(--fg-muted); font-size: 11px; line-height: 15px; }
 .work-final-deliverable__actions {
   display: flex;
+  align-items: center;
   min-width: 0;
   border-top: 1px solid var(--border);
   background: transparent;
@@ -129,7 +132,8 @@
   cursor: pointer;
   transition: background-color var(--motion-hover) var(--motion-ease), color var(--motion-hover) var(--motion-ease);
 }
-.work-media-unified { display: flex; flex-direction: column; gap: 8px; width: 100%; min-width: 0; }
+/* The unified gallery wraps DeliveryGallery, so it must carry the full-row span itself. */
+.work-media-unified { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 8px; width: 100%; min-width: 0; }
 .work-media-filter { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; user-select: none; }
 .work-media-filter__btn {
   padding: 3px 10px;

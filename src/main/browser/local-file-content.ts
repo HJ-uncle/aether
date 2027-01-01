@@ -5,7 +5,7 @@ import { basename, extname, isAbsolute } from 'node:path'
 import type { BrowserLocalFileContent, BrowserLocalFileInfo } from '../../shared/browser'
 import { hasBinaryFileSignature, hasOfficeFileSignature } from '../../shared/file-signature'
 
-const MAX_FILE_BYTES = 32 * 1024 * 1024
+const MAX_FILE_BYTES = 64 * 1024 * 1024
 const MAX_TEXT_BYTES = 4 * 1024 * 1024
 const SAMPLE_BYTES = 8192
 const IMAGE_EXTENSIONS = new Set([
