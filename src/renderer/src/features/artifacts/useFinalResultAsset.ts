@@ -13,7 +13,7 @@ import { ThumbnailPriorityQueue, type ThumbnailPriority } from './thumbnail-prio
 interface CacheEntry { promise: Promise<FinalResultAsset>; size: number }
 const cache = new Map<string, CacheEntry>()
 const CACHE_BYTES = 64 * 1024 * 1024
-/** Only auto-upgrade previews to full originals when the file stays bounded. */
+/** Only auto-upgrade previews to full originals when the file stays bounded; chat scrolling stays light. */
 export const MAX_INLINE_ORIGINAL_BYTES = 8 * 1024 * 1024
 let cacheSource = -1
 

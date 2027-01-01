@@ -127,6 +127,11 @@ export const IPC = {
     fsReadFile: 'fs:read-file',
     /** Read one explicitly user-selected local file without workspace access. */
     fsReadExternalFile: 'fs:read-external-file',
+    /** Window-bound Range-streaming URL for one local audio/video file (local engine only). */
+    fsAuthorizeFileStream: 'fs:authorize-file-stream',
+    fsReleaseFileStream: 'fs:release-file-stream',
+    /** Same streaming URL for a file inside a remote engine's bound workspace. */
+    fsAuthorizeEngineFileStream: 'fs:authorize-engine-file-stream',
     /** Write one local file outside the bound workspace (local engine only). */
     fsWriteExternalFile: 'fs:write-external-file',
     fsWriteFile: 'fs:write-file',
@@ -908,6 +913,15 @@ export interface EngineFileSaveResult {
   sha256?: string
 }
 
+/** Session- and engine-bound request for streaming a workspace audio/video file via aether-file://. */
+export interface FileStreamAuthorizeInput {
+  expectedEngine: Pick<EngineSnapshot, 'mode' | 'baseUrl' | 'instanceId' | 'accountId'>
+  sessionId: string
+  /** Workspace-relative path. */
+  path: string
+  bindingEpoch?: string
+}
+
 /** Session- and window-bound capability request for streaming media playback via aether-media://. */
 export interface EngineMediaAuthorizeInput {
   expectedEngine: Pick<EngineSnapshot, 'mode' | 'baseUrl' | 'instanceId' | 'accountId'>
@@ -1293,6 +1307,8 @@ export interface FsFileContent {
    * 足以让主进程 OOM。因此超限时明确拒绝预览，而不是硬读。
    */
   tooLarge?: boolean
+  /** 音视频由 aether-file:// 直接从磁盘流式播放；此时不再传 base64/bytes，也不受大小上限限制。 */
+  streamUrl?: string
 }
 
 export interface LocalFileSelection {

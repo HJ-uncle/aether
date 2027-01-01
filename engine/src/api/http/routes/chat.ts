@@ -9,6 +9,7 @@ import {
   createDelegatedAudioTtsTool,
   createDelegatedAudioTranscriptionTool,
   createDelegatedAudioMusicTool,
+  createMediaJobStatusTool,
   resolveDelegatedVideoConnection,
   resolveDelegatedAudioTtsConnection,
   resolveDelegatedAudioTranscriptionConnection,
@@ -1923,6 +1924,12 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
         if (registry.has(tool.name)) toolCategories.builtinTools.push(tool.name)
       }
     }
+    // Follow-up queries ride on whichever generation tool is mounted; no new capability is granted.
+    if (['generate_video', 'generate_audio', 'generate_music'].some(name => registry.has(name)) && mayDelegate('media_job_status')) {
+      const tool = createMediaJobStatusTool(tenantId)
+      registry.register(trustBuiltinTool(tool, 'serial'))
+      if (registry.has(tool.name)) toolCategories.builtinTools.push(tool.name)
+    }
     if (imageEditBase && !resumeRecord) {
       if (!imageModel && !registry.has('generate_image')) {
         return reply.code(409).send(fail(40900, '无法使用已指定的本轮底图。' + imageUnavailableMessage(imageDecision?.reason)))
@@ -2083,6 +2090,9 @@ export async function chatRoutes(fastify: FastifyInstance, options: ChatRouteOpt
     if (imageDecision?.registered) mediaToolNotes.push(IMAGE_TOOL_GUIDANCE)
     if (registry.has('generate_video')) {
       mediaToolNotes.push('本会话已配置默认视频模型并挂载 generate_video 工具：当用户要求生成视频（文生视频、图生视频、首尾帧生成视频）时，必须直接调用 generate_video，切勿用 ffmpeg/Python 拼静态图幻灯片替代；基于单张图传 firstFramePath 或 useLastImage:true，基于两张图传 firstFramePath 和 lastFramePath。')
+    }
+    if (registry.has('media_job_status')) {
+      mediaToolNotes.push('generate_video/generate_audio/generate_music 若返回 status 为 pending（status: "pending"），表示生成仍在后台进行、并非失败：请告知用户稍候，切勿重复提交（会再次产生费用）；完成后成果会自动补充到对话。用户询问进度时调用 media_job_status 查询，它不会产生费用。')
     }
     if (registry.has('generate_audio')) {
       mediaToolNotes.push('本会话已配置默认配音模型并挂载 generate_audio 工具：当用户要求生成配音、朗读文本或旁白音频时，直接调用 generate_audio。')

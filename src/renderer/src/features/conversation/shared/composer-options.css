@@ -423,7 +423,7 @@
   padding: 7px;
 }
 .composer-access-menu .select__item {
-  align-items: flex-start;
+  align-items: center;
   gap: 8px;
   min-height: auto;
   padding: 7px 9px;
@@ -472,6 +472,9 @@
 .composer-access-menu .select__item-desc {
   font-size: 11px;
   line-height: 1.35;
+}
+.composer-access-menu .select__item:has(.select__item-desc) {
+  align-items: flex-start;
 }
 .composer-access-menu .select__check-slot {
   align-self: flex-start;

@@ -142,11 +142,18 @@ export class MediaJobManager {
   private readonly pendingQueue: string[] = []
   private readonly queuedSet = new Set<string>()
   private readonly waiters = new Map<string, Set<(job: MediaJobRecord) => void>>()
+  private readonly terminalListeners = new Set<(job: MediaJobRecord) => void>()
   private shuttingDown = false
 
   constructor(private readonly options: MediaJobManagerOptions = {}) {}
 
   hasActivity(): boolean { return !!(this.active.size || this.queuedSet.size || this.shuttingDown) }
+
+  /** Observe every settled job, including ones nobody is waiting for (background delivery, UI refresh). */
+  onTerminal(listener: (job: MediaJobRecord) => void): () => void {
+    this.terminalListeners.add(listener)
+    return () => { this.terminalListeners.delete(listener) }
+  }
 
   private get db(): Client { return this.options.db ?? getDb() }
   private get assets(): SessionMediaAssetStore { return this.options.assets ?? sessionMediaAssets }
@@ -795,6 +802,11 @@ export class MediaJobManager {
   }
 
   private notifyWaiters(job: MediaJobRecord): void {
+    if (isTerminalMediaJobStatus(job.status)) {
+      for (const listener of [...this.terminalListeners]) {
+        try { listener(job) } catch (err) { logger.warn({ jobId: job.jobId, err: err instanceof Error ? err.message : String(err) }, 'Media job terminal listener failed') }
+      }
+    }
     const set = this.waiters.get(job.jobId)
     if (!set) return
     for (const fn of [...set]) fn(job)

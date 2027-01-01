@@ -54,7 +54,7 @@ export async function* runDirectMediaTurn(
   let finished
   try {
     finished = await jobs.waitForTerminal(ctx.tenantId, ctx.sessionId, job.jobId,
-      request.slot === 'video' ? 10 * 60_000 : request.slot === 'audioTts' ? 3 * 60_000 : 6 * 60_000, ctx.signal)
+      request.slot === 'video' ? 30 * 60_000 : request.slot === 'audioTts' ? 9 * 60_000 : 18 * 60_000, ctx.signal)
   } catch (error) {
     if (ctx.signal?.aborted) {
       await jobs.cancel(ctx.tenantId, ctx.sessionId, job.jobId).catch(() => {})

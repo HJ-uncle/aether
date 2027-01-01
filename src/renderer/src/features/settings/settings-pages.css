@@ -178,6 +178,14 @@
   line-height: 1.5;
 }
 
+/* Align the first line with a compact action without moving the action down on wrapped errors. */
+.settings-view .notice:has(> .ui-inline-notice__actions > .btn--sm) > .ui-inline-notice__body {
+  padding-block-start: calc((var(--control-h) - 1lh) / 2);
+}
+.settings-view .notice:has(> .ui-inline-notice__actions > .btn--sm) > .ui-notice-close {
+  margin-block: calc((var(--control-h) - 22px) / 2) 0;
+}
+
 .settings-view .notice--error {
   border-color: color-mix(in srgb, var(--danger) 22%, var(--border));
   background: var(--danger-soft);

@@ -4,6 +4,7 @@ import '../protocol-schemes'
 import { randomBytes } from 'node:crypto'
 import { lstat, open, realpath, stat } from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path'
+import { Readable } from 'node:stream'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { assertAllowed } from '../fs/file-service'
 import { localBrowserInput } from '../../shared/browser-local-file'
@@ -12,6 +13,7 @@ import { inspectLocalFile } from './local-file-content'
 import { authorizeLocalDirectory, type LocalDirectoryGrant } from './local-directory'
 
 const SCHEME = 'aether-local'
+// A page the browser must parse as a whole stays bounded so a huge HTML file cannot hang the preview.
 const MAX_BYTES = 32 * 1024 * 1024
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.htm': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -154,27 +156,20 @@ export class BrowserLocalFiles {
       const before = await lstat(target)
       if (!before.isFile()) return new Response('File unavailable', { status: 404 })
       const handle = await open(target, 'r')
-      let body: Uint8Array<ArrayBuffer> | undefined
+      let body: ReadableStream | null = null
       try {
         const info = await handle.stat()
         if (info.dev !== before.dev || info.ino !== before.ino || await realpath(target) !== target) return new Response('File changed while opening', { status: 409 })
-        if (!info.isFile() || info.size > MAX_BYTES) return new Response('File unavailable', { status: 413 })
-        // A concurrent writer cannot make a whole-file read allocate beyond the documented preview budget.
-        if (request.method !== 'HEAD') {
-          const bytes = Buffer.alloc(info.size + 1)
-          let bytesRead = 0
-          while (bytesRead < bytes.length) {
-            const chunk = await handle.read(bytes, bytesRead, bytes.length - bytesRead, bytesRead)
-            if (!chunk.bytesRead) break
-            bytesRead += chunk.bytesRead
-          }
-          if (bytesRead > info.size) return new Response('File changed while opening', { status: 409 })
-          body = Uint8Array.from(bytes.subarray(0, bytesRead))
-        }
+        if (!info.isFile()) return new Response('File unavailable', { status: 404 })
         const after = await lstat(target)
         if (!after.isFile() || after.dev !== info.dev || after.ino !== info.ino || await realpath(target) !== target) return new Response('File changed while opening', { status: 409 })
-      } finally { await handle.close() }
-      if (this.disposed || !this.grants.has(grant.origin) || (body?.byteLength ?? 0) > MAX_BYTES) return new Response('File unavailable', { status: 404 })
+        if (this.disposed || !this.grants.has(grant.origin)) return new Response('File unavailable', { status: 404 })
+        // Stream straight from disk: the browser reads at its own pace and no size cap is needed.
+        body = request.method === 'HEAD' || info.size === 0 ? null : Readable.toWeb(handle.createReadStream()) as ReadableStream
+      } finally {
+        // A streamed body closes the handle itself; only an unused handle is closed here.
+        if (!body) await handle.close()
+      }
       return new Response(body, { headers: { 'Content-Type': mime, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
         'Content-Security-Policy': "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'" } })
     } catch { return new Response('File unavailable', { status: 404 }) }

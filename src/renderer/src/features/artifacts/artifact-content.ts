@@ -7,6 +7,8 @@ export interface SessionArtifactContent {
   base64?: string
   bytes?: ArrayBuffer
   size?: number
+  /** Window-bound aether-file:// URL for local audio/video; playback streams from disk with no size cap. */
+  src?: string
   coverage: 'current' | 'partial' | 'receipt' | 'unavailable'
   notice: string
 }
@@ -19,7 +21,8 @@ export function sessionArtifactReadFailure(receipt: string | null, reason: unkno
     : { content: receipt, coverage: 'receipt', notice: t('artifacts.content.readFailedReceipt', { error }) }
 }
 
-export function sessionArtifactReadResult(file: Pick<FsFileContent, 'content' | 'isBinary' | 'truncated' | 'tooLarge'> & Partial<Pick<FsFileContent, 'base64' | 'bytes' | 'size'>>): SessionArtifactContent {
+export function sessionArtifactReadResult(file: Pick<FsFileContent, 'content' | 'isBinary' | 'truncated' | 'tooLarge'> & Partial<Pick<FsFileContent, 'base64' | 'bytes' | 'size' | 'streamUrl'>>): SessionArtifactContent {
+  if (file.streamUrl) return { content: null, isBinary: true, size: file.size, src: file.streamUrl, coverage: 'current', notice: '' }
   if (file.isBinary) return (file.base64 || file.bytes) && !file.tooLarge && !file.truncated
     ? { content: null, isBinary: true, base64: file.base64, bytes: file.bytes, size: file.size, coverage: 'current', notice: '' }
     : { content: null, isBinary: true, coverage: 'unavailable', notice: file.tooLarge ? t('artifacts.content.binaryTooLarge') : t('artifacts.content.incompleteRead') }

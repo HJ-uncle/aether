@@ -10,6 +10,7 @@ const KNOWN_TOOLS: ReadonlySet<string> = new Set([
   'write_file',
   'generate_image',
   'generate_video',
+  'media_job_status',
   'generate_audio',
   'generate_music',
   'transcribe_audio',

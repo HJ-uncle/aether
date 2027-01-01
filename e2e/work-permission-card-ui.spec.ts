@@ -852,6 +852,15 @@ test('完全访问写入失败保留原审批，不放行；明确重试成功�
   await fullAccess.click()
   // A recoverable mutation uses IssueNotice's polite status, not a critical alert.
   await expect(card().getByRole('status')).toContainText('切换完全访问失败，尚未提交放行')
+  await page.locator('.composer-access-picker').getByRole('button').click()
+  const retry = page.locator('.composer-access-menu [data-select-action="retry-security"]')
+  await expect(retry).toBeVisible()
+  expect(await retry.evaluate(item => {
+    const [icon, label] = [...item.children].map(child => child.getBoundingClientRect())
+    return Math.abs(icon.top + icon.height / 2 - label.top - label.height / 2)
+  })).toBeLessThan(0.5)
+  await page.keyboard.press('Escape')
+  await expect(retry).toBeHidden()
   await expect(fullAccess).toBeEnabled()
   expect(securityWrites).toEqual([{ sessionId, mode: 'full-access' }])
   expect(securityModes.get(sessionId) ?? 'safe').toBe('safe')

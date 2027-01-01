@@ -54,6 +54,8 @@ import {
   rollbackSessionImport
 } from './engine/session-portability'
 import { authorizeMediaAsset, saveMediaAsset } from './engine/media-stream'
+import { authorizeEngineFileStream, authorizeFileStream, releaseFileStream } from './fs/file-stream'
+import { streamMediaMimeFor } from '../shared/file-signature'
 import { cancelFfmpegInstall, clearManagedFfmpeg, installManagedFfmpeg, pickFfmpegDirectory } from './engine/ffmpeg-installer'
 import { inspectLocalToolchains } from './local-toolchains-probe'
 import { clearLocalThumbnailCache, getLocalThumbnailCacheStats } from './image-thumbnail'
@@ -1246,7 +1248,7 @@ export function registerIpcHandlers(quitApplication: () => void): void {
     const result = await fileService.readPickedFile(picked, purpose)
     assertTrustedRenderer(event, tMain('ipc.op.readLocalFile'))
     if (files?.get(token) !== picked) throw new Error(tMain('ipc.err.expiredLocalFileRef'))
-    return result
+    return result instanceof Object && 'tooLarge' in result ? withStreamFallback(event, result) : result
   })
   ipcMain.handle(IPC.invoke.fsReleasePickedFile, (event, token: unknown) => {
     assertTrustedRenderer(event, tMain('ipc.op.closeLocalFile'))
@@ -1254,8 +1256,15 @@ export function registerIpcHandlers(quitApplication: () => void): void {
   })
   handleTrusted(IPC.invoke.fsAllowRoot, tMain('ipc.op.fsAllowRoot'), (_event, root: string) => fileService.allowRoot(root))
   handleTrusted(IPC.invoke.fsReadDir, tMain('ipc.op.fsReadDir'), (_event, dir: string) => fileService.readDirectory(dir))
-  handleTrusted(IPC.invoke.fsReadFile, tMain('ipc.op.fsReadFile'), (_event, filePath: string) =>
-    fileService.readFile(filePath)
+  // Images, audio and video that exceed the base64 budget are not refused: the window
+  // gets a streaming URL instead, so previews have no size ceiling for those formats.
+  const withStreamFallback = async (event: Electron.IpcMainInvokeEvent, result: Awaited<ReturnType<typeof fileService.readFile>>): Promise<Awaited<ReturnType<typeof fileService.readFile>>> => {
+    if (!result.tooLarge || !streamMediaMimeFor(result.path)) return result
+    const grant = await authorizeFileStream(result.path, assertTrustedRenderer(event, tMain('ipc.op.readLocalRecovery')).webContents)
+    return { ...result, tooLarge: undefined, streamUrl: grant.url }
+  }
+  handleTrusted(IPC.invoke.fsReadFile, tMain('ipc.op.fsReadFile'), async (event, filePath: string) =>
+    withStreamFallback(event, await fileService.readFile(filePath))
   )
   ipcMain.handle(IPC.invoke.fsReadExternalFile, async (event, filePath: string) => {
     const assertLocalRecovery = (): void => {
@@ -1267,7 +1276,7 @@ export function registerIpcHandlers(quitApplication: () => void): void {
     assertLocalRecovery()
     const result = await fileService.readExternalFile(filePath)
     assertLocalRecovery()
-    return result
+    return withStreamFallback(event, result)
   })
   ipcMain.handle(IPC.invoke.fsWriteExternalFile, async (event, filePath: string, content: string) => {
     const assertLocalExternalWrite = (): void => {
@@ -1280,6 +1289,29 @@ export function registerIpcHandlers(quitApplication: () => void): void {
     const result = await fileService.writeExternalFile(filePath, content)
     assertLocalExternalWrite()
     return result
+  })
+  // Local audio/video previews stream from disk through a window-bound URL instead of
+  // copying bytes over IPC, so playback has no file-size ceiling (local engine only).
+  ipcMain.handle(IPC.invoke.fsAuthorizeFileStream, async (event, filePath: unknown) => {
+    const assertLocalStream = (): void => {
+      assertTrustedRenderer(event, tMain('ipc.op.readLocalRecovery'))
+      if (getSettings().engineMode === 'remote' || engineHost.getSnapshot().mode === 'remote') {
+        throw new Error(tMain('ipc.err.remoteCannotReadRecovery'))
+      }
+    }
+    assertLocalStream()
+    const grant = await authorizeFileStream(filePath as string, event.sender)
+    assertLocalStream()
+    return { path: filePath, content: '', isBinary: true, size: grant.size, truncated: false, streamUrl: grant.url }
+  })
+  ipcMain.handle(IPC.invoke.fsReleaseFileStream, (event, url: unknown) => {
+    releaseFileStream(url, assertTrustedRenderer(event, tMain('ipc.op.readLocalRecovery')).webContents)
+  })
+  ipcMain.handle(IPC.invoke.fsAuthorizeEngineFileStream, async (event, input) => {
+    const owner = assertTrustedRenderer(event, tMain('ipc.op.readLocalRecovery')).webContents
+    const grant = await authorizeEngineFileStream(input, owner)
+    assertTrustedRenderer(event, tMain('ipc.op.readLocalRecovery'))
+    return { path: input.path, content: '', isBinary: true, size: grant.size, truncated: false, streamUrl: grant.url }
   })
   handleTrusted(IPC.invoke.fsWriteFile, tMain('ipc.op.fsWriteFile'), (_event, filePath: string, content: string) =>
     fileService.writeFile(filePath, content)

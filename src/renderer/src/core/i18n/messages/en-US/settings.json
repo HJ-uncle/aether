@@ -6,6 +6,7 @@
   "settings.agentMedia.generate_audio": "Convert text to speech (TTS).",
   "settings.agentMedia.transcribe_audio": "Transcribe speech in an audio recording to text.",
   "settings.agentMedia.generate_music": "Generate music from a description.",
+  "settings.agentMedia.media_job_status": "Check progress of existing video, voice, and music generation jobs (no cost).",
   "settings.language.label": "Display Language",
   "settings.language.description": "Choose the desktop UI language. AI response language is configured independently.",
   "settings.language.category": "Appearance / Language",

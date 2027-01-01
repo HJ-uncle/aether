@@ -179,6 +179,17 @@ const card = (run: RootRun): Locator => turn(run).getByRole('region', { name: '�
 const taskList = (run: RootRun): Locator => turn(run).getByRole('region', { name: '任务清单', exact: true })
 const taskLists = (): Locator => work().getByRole('region', { name: '任务清单', exact: true })
 const processToggle = (run: RootRun): Locator => turn(run).locator('.work-message__process-toggle')
+async function expectFirstLineAlignment(row: Locator, title: string, markers: string): Promise<void> {
+  await expect.poll(() => row.evaluate((element, selectors) => {
+    const text = element.querySelector(selectors.title)!
+    const firstLineCenter = text.getBoundingClientRect().top + parseFloat(getComputedStyle(text).lineHeight) / 2
+    const items = [...element.querySelectorAll(selectors.markers)]
+    return items.length ? Math.max(...items.map(item => {
+      const rect = item.getBoundingClientRect()
+      return Math.abs(rect.top + rect.height / 2 - firstLineCenter)
+    })) : Infinity
+  }, { title, markers })).toBeLessThan(0.5)
+}
 async function expectTaskProcess(run: RootRun, state: 'running' | 'waiting' | 'completed' | 'settled', expanded: boolean): Promise<void> {
   const row = turn(run), toggle = processToggle(run)
   await expect(row.locator('.work-message__process-bar:has(> .work-message__process-toggle)')).toHaveAttribute('data-task-state', state)
@@ -286,8 +297,9 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
     await expect.poll(() => current.seq).toBe(2)
     const run = { ...current }, row = turn(run)
     publish({ todo: { todos: [], runId: run.runId, turnId: run.turnId } })
-    const tool = { id: `${run.runId}-verify`, name: 'read_file' }
-    publish({ toolCall: { ...tool, args: { path: 'report.md' } } })
+    const change = changes.find(item => item.runId === run.runId)!
+    const tool = { id: `${run.runId}-verify`, name: 'write_file' }
+    publish({ toolCall: { ...tool, args: { path: change.path, data: change.newContent } } })
     const toggle = processToggle(run)
     const headline = toggle.locator('.work-plan__headline')
     const innerStatus = row.locator('.work-process-section__running')
@@ -300,7 +312,7 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
     await expect(row.locator('.work-message__process-viewport')).toHaveCount(0)
     await expect(headline).toBeVisible()
     await expect(headline).not.toContainText('正在处理任务')
-    publish({ toolResult: { ...tool, success: true, output: '已核对' } })
+    publish({ toolResult: { ...tool, success: true, output: '已保存', metadata: { changes: [{ ...change, toolCallId: tool.id }] } } })
     await expect(headline).toHaveText('正在处理任务…')
     await toggle.click()
     await expect(innerStatus).toHaveText('正在处理任务…')
@@ -317,6 +329,20 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
     await expect(row.locator('.work-message__process-viewport')).toBeVisible()
     await toggle.click()
     await expectTaskProcess(run, 'completed', false)
+    const fileSummary = row.locator('.work-message__process-bar > .work-message__file-summary .work-message__file-summary-trigger')
+    await expect(fileSummary).toHaveText('已修改 1 个文件')
+    const labelBottomOffset = await fileSummary.evaluate(button => {
+      const bar = button.closest('.work-message__process-bar')!
+      const textBottom = (label: Element): number => {
+        const range = document.createRange()
+        range.selectNodeContents(label)
+        return range.getBoundingClientRect().bottom
+      }
+      return Math.abs(textBottom(bar.querySelector('.work-plan__headline')!) - textBottom(button.firstElementChild!))
+    })
+    expect(labelBottomOffset).toBeLessThan(0.5)
+    await fileSummary.click()
+    await expect(page.locator('.work-message__file-summary-card')).toBeVisible()
     await expect(row.locator('.work-message__process-viewport')).toHaveCount(0)
     await expect(row.locator('.work-message__answer')).toHaveText(result.text)
   })
@@ -492,7 +518,11 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
     await expect(list.locator('[data-spin]')).toHaveCount(0)
     await expect(goal.locator('[data-todo-id="send"]')).toHaveAttribute('data-status', 'waiting')
     await expect(goal.locator('[data-todo-id="send"] .work-plan__icon')).toHaveAttribute('data-kind', 'waiting')
-    await expect(goal.locator('[data-todo-id="send"] .work-plan__state')).toHaveText('等待确认')
+    const send = goal.locator('[data-todo-id="send"]')
+    await expect(send.locator('.work-plan__state')).toHaveText('等待确认')
+    const markers = ':scope > :is(.work-plan__icon, .work-plan__state, .work-plan__arrow)'
+    await expectFirstLineAlignment(header, '.work-plan__copy', markers)
+    await expectFirstLineAlignment(send, '.work-plan__step-title', markers)
     await historyShot('waiting-goal-dark')
     const themeToggle = page.getByRole('button', { name: /切换到(?:浅色|深色)主题/ })
     if (process.env.AETHER_E2E_HISTORY_SHOTS === '1' && await themeToggle.count()) {
@@ -903,7 +933,10 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
       const drawer = list.locator('.work-legacy-progress__drawer')
       await expect(drawer).toHaveAttribute('data-motion-state', 'open')
       await expect(list.getByRole('listitem')).toHaveCount(2)
-      await expect(list.getByRole('listitem').last()).toContainText('核对文件')
+      const currentStep = list.getByRole('listitem').last()
+      await expect(currentStep).toContainText('核对文件')
+      await expectFirstLineAlignment(currentStep, '.work-legacy-progress__todo-text',
+        ':scope > :is(.work-legacy-progress__todo-icon, .work-legacy-progress__todo-status)')
       await expect(list.locator('details')).toHaveCount(0)
       await expect(list).not.toContainText('优先级：')
       // Drawer grows upward above the fixed toggle bar without shifting scroll.

@@ -34,7 +34,7 @@ const execFileAsync = promisify(execFile)
 // file service.  The client only needs a small sample to classify a file; a
 // large binary is reported as tooLarge instead of being base64-expanded.
 const BINARY_SAMPLE_BYTES = 8 * 1024
-const MAX_BINARY_BYTES = 32 * 1024 * 1024
+const MAX_BINARY_BYTES = 64 * 1024 * 1024
 const KNOWN_BINARY_EXTENSIONS = new Set([
   'png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'ico', 'avif', 'apng',
   'mp4', 'm4v', 'webm', 'ogv', 'mov', 'pdf', 'zip', 'tar', 'gz'
@@ -409,8 +409,8 @@ export async function workspaceRoutes(fastify: FastifyInstance) {
         binding.assertCurrent()
         return reply.code(200).send(success({ content, isBinary, totalSize: stat.size, tooLarge: false, truncated: false, ...identity }))
       } else {
-        // 文本文件：只限制大小（500KB），不限制行数
-        const MAX_TEXT_SIZE = 500 * 1024 // 500KB
+        // 文本文件：与桌面端预览上限一致（4MB），不限制行数
+        const MAX_TEXT_SIZE = 4 * 1024 * 1024 // 4MB
         const originalSize = stat.size
         let content: string
         let originalLength: number
@@ -906,46 +906,46 @@ export async function workspaceRoutes(fastify: FastifyInstance) {
     }
   })
 
-  // ── NEW: GET /workspace/file/stream — 视频流媒体 ─────────────────────────
+  // ── GET /workspace/file/stream — 音视频流式播放（支持 Range，不限大小）──────
   fastify.get<{ Querystring: { sessionId?: string; path: string } }>('/workspace/file/stream', async (request, reply) => {
-    const tenantId = (request as any).authContext?.tenantId ?? 'default'
+    const tenantId = getTenantId(request)
     const sessionId = request.query.sessionId || 'default'
     const reqPath = request.query.path
     if (!reqPath) return reply.code(400).send('path is required')
     try {
       const { context, binding } = captureWorkspace(tenantId, sessionId, request)
       const safePath = workspaceManager.resolveSafePathForSnapshot(context, binding.snapshot, reqPath)
-      if (!fs.existsSync(safePath)) return reply.code(404).send('File not found')
-      const ext = path.extname(safePath).toLowerCase()
+      const stat = await fsp.stat(safePath).catch(() => null)
+      if (!stat?.isFile()) return reply.code(404).send('File not found')
       const mimeMap: Record<string, string> = {
-        '.mp4': 'video/mp4', '.webm': 'video/webm', '.ogg': 'video/ogg',
+        '.mp4': 'video/mp4', '.m4v': 'video/x-m4v', '.webm': 'video/webm', '.ogv': 'video/ogg',
         '.mov': 'video/quicktime', '.avi': 'video/x-msvideo',
+        '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.flac': 'audio/flac',
+        '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.bmp': 'image/bmp',
+        '.ico': 'image/x-icon', '.avif': 'image/avif', '.apng': 'image/apng'
       }
-      const mime = mimeMap[ext] ?? 'application/octet-stream'
-      const stat = fs.statSync(safePath)
+      const mime = mimeMap[path.extname(safePath).toLowerCase()] ?? 'application/octet-stream'
+      let start = 0
+      let end = stat.size - 1
+      const range = /^bytes=(\d*)-(\d*)$/.exec(request.headers.range ?? '')
+      if (range && (range[1] || range[2])) {
+        start = range[1] ? Number(range[1]) : Math.max(0, stat.size - Number(range[2]))
+        end = range[1] && range[2] ? Math.min(Number(range[2]), stat.size - 1) : stat.size - 1
+        if (start > end || start >= stat.size) {
+          return reply.code(416).header('Content-Range', `bytes */${stat.size}`).send()
+        }
+        reply.header('Content-Range', `bytes ${start}-${end}/${stat.size}`)
+      }
       binding.assertCurrent()
-      const rangeHeader = request.headers.range
-      if (rangeHeader) {
-        const [startStr, endStr] = rangeHeader.replace('bytes=', '').split('-')
-        const start = parseInt(startStr, 10)
-        const end = endStr ? parseInt(endStr, 10) : stat.size - 1
-        const chunkSize = end - start + 1
-        const stream = fs.createReadStream(safePath, { start, end })
-        return reply.code(206)
-          .header('Content-Range', `bytes ${start}-${end}/${stat.size}`)
-          .header('Accept-Ranges', 'bytes')
-          .header('Content-Length', chunkSize)
-          .header('Content-Type', mime)
-          .send(stream)
-      }
-      const stream = fs.createReadStream(safePath)
-      return reply.code(200)
-        .header('Content-Type', mime)
-        .header('Content-Length', stat.size)
+      reply.code(range ? 206 : 200)
         .header('Accept-Ranges', 'bytes')
-        .send(stream)
+        .header('Content-Length', Math.max(0, end - start + 1))
+        .header('Content-Type', mime)
+      // HEAD carries the size without touching the file.
+      if (request.method === 'HEAD' || stat.size === 0) return reply.send()
+      return reply.send(fs.createReadStream(safePath, { start, end }))
     } catch (e: any) {
-      return reply.code(500).send(`Stream error: ${e.message}`)
+      return reply.code(404).send(`Stream error: ${e.message}`)
     }
   })
 

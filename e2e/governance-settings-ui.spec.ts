@@ -8,7 +8,7 @@ import { ResourceSettingsFixture, resourceModel, resourceToken, resourceWorkspac
 import { selectOption } from './fixtures/select'
 import { initializeImageProfile, removeFixture } from './fixtures/work-image-session'
 
-const labels = { observe: '仅观察', advisory: '智能提醒（默认）', enforce: '智能干预（实验性）' }
+const labels = { observe: '不干预', advisory: '自动提醒换思路（默认）', enforce: '自动限制重复操作' }
 type Mode = keyof typeof labels
 
 async function withDesktop(check: (page: Page, desktop: ElectronApplication) => Promise<void>, remote?: ResourceSettingsFixture) {
@@ -131,7 +131,7 @@ test('设置 → 模型：内置引擎智能循环保护切换、回读、重开
   })
 })
 
-test('设置 → 模型：循环保护和子代理并发保存失败互不影响，重读只恢复当前项', async () => {
+test('设置 → 对话与执行：循环保护和子代理并发保存失败互不影响，重读只恢复当前项', async () => {
   await withDesktop(async (page, desktop) => {
     // Only these two writes fail; all reads and successful writes reach the isolated embedded engine.
     await desktop.evaluate(({ ipcMain }, channel) => {
@@ -148,26 +148,40 @@ test('设置 → 模型：循环保护和子代理并发保存失败互不影响
         return original(event, input)
       })
     }, IPC.invoke.engineRequest)
-    const { group, control } = await openGovernance(page)
-    const concurrency = page.locator('section').filter({ has: page.getByRole('heading', { name: '子代理执行', exact: true }) })
-    const preset = concurrency.getByRole('button', { name: '子代理并发数量', exact: true })
-    const retryMode = group.getByRole('button', { name: '重新读取执行设置' })
-    const retryLimit = concurrency.getByRole('button', { name: '重新读取并发设置' })
+    await page.locator('.menu-bar').getByRole('button', { name: '设置', exact: true }).click()
+    await page.getByRole('menuitem', { name: /^打开设置/ }).click()
+    const settings = page.getByRole('dialog', { name: '设置', exact: true })
+    await settings.getByRole('tab', { name: '对话与执行', exact: true }).click()
+    const execution = settings.locator('details').filter({ has: page.locator('summary', { hasText: '高级执行策略' }) })
+    if (await execution.getAttribute('open') === null) await execution.locator('summary').click()
+    const control = execution.getByRole('button', { name: '防死循环保护', exact: true })
+    const preset = execution.getByRole('button', { name: '子代理并发数量', exact: true })
+    const retryMode = execution.getByRole('button', { name: '重新读取执行设置' })
+    const retryLimit = execution.getByRole('button', { name: '重新读取并发设置' })
     await expect(control).toBeEnabled()
     await selectOption(control, 'observe', labels.observe)
-    await expect(group).toContainText('循环保护保存失败')
-    await expect(concurrency).not.toContainText('循环保护保存失败')
+    await expect(execution.getByRole('alert')).toContainText('循环保护保存失败')
+    await expect(retryLimit).toHaveCount(0)
     await expect(preset).toBeEnabled()
     await selectOption(preset, '3', '3 个')
     await expect(preset).toHaveText('3 个')
     await expect(retryMode).toBeVisible()
+    const alignment = await retryMode.evaluate(button => {
+      const body = button.closest('.ui-inline-notice')!.querySelector('.ui-inline-notice__body')!
+      const text = document.createRange()
+      text.selectNodeContents(body)
+      const firstLine = text.getClientRects()[0]
+      const action = button.getBoundingClientRect()
+      return Math.abs(firstLine.top + firstLine.height / 2 - action.top - action.height / 2)
+    })
+    expect(alignment).toBeLessThanOrEqual(1)
     await retryMode.click()
     await expect(control).toBeEnabled()
     await expect(control).toHaveText(labels.advisory)
 
     await selectOption(preset, '7', '7 个')
-    await expect(concurrency).toContainText('并发数量保存失败')
-    await expect(group).not.toContainText('并发数量保存失败')
+    await expect(execution.getByRole('alert')).toContainText('并发数量保存失败')
+    await expect(retryMode).toHaveCount(0)
     await expect(control).toBeEnabled()
     await selectOption(control, 'enforce', labels.enforce)
     await expect(control).toHaveText(labels.enforce)

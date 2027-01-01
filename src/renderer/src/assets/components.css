@@ -6272,7 +6272,7 @@ textarea.field__input {
 .select__item:focus-visible { outline: 1px solid var(--list-focus-outline); outline-offset: -1px; }
 .select__item-copy { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 2px; }
 .select__item-icon, .select__check-slot { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 16px; width: 16px; color: var(--fg-muted); }
-.select__item-icon { align-self: flex-start; margin-top: 2px; }
+.select__item:has(.select__item-desc) > .select__item-icon { align-self: flex-start; margin-top: 2px; }
 .select__actions { display: grid; gap: var(--menu-row-gap); margin-top: var(--space-1); padding-top: var(--space-1); border-top: 1px solid var(--border); }
 .select__action { font-size: var(--menu-title-size); }
 .select__action > svg { flex: 0 0 16px; color: var(--fg-muted); }

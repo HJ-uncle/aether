@@ -4,6 +4,7 @@ import {
   isDelegatedAudioTtsTool,
   isDelegatedAudioTranscriptionTool,
   isDelegatedAudioMusicTool,
+  isMediaJobStatusTool,
 } from '../core/media-generation/delegated-tools.js'
 import { effectiveMemoryScopes, type ResolvedMemoryPolicy } from '../middleware/memory/policy.js'
 /**
@@ -193,6 +194,8 @@ export async function createToolRegistry(opts: RegistryFactoryOptions = {}): Pro
     generate_audio: opts.delegatedAudioTtsRequested === true && isDelegatedAudioTtsTool,
     transcribe_audio: opts.delegatedAudioTranscriptionRequested === true && isDelegatedAudioTranscriptionTool,
     generate_music: opts.delegatedAudioMusicRequested === true && isDelegatedAudioMusicTool,
+    // Read-only follow-up for any generation tool that is mounted this turn.
+    media_job_status: tool => Boolean(opts.delegatedVideoRequested || opts.delegatedAudioTtsRequested || opts.delegatedAudioMusicRequested) && isMediaJobStatusTool(tool),
   }
   const toolkits = normalizeToolkits(opts.toolkits, profile) ?? []
   assertToolkitPermissions(toolkits, opts.toolkitAllowedTools, explicitAllowedTools)

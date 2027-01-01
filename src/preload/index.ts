@@ -149,6 +149,7 @@ import type {
   EngineFileSaveResult,
   EngineMediaAuthorizeInput,
   EngineMediaAuthorizeResult,
+  FileStreamAuthorizeInput,
   EngineMediaSaveInput,
   CanvasBoardReadResult,
   NextStepCacheItem,
@@ -653,6 +654,14 @@ const api = {
       ipcRenderer.invoke(IPC.invoke.fsReadFile, path),
     readExternalFile: (path: string): Promise<FsFileContent> =>
       ipcRenderer.invoke(IPC.invoke.fsReadExternalFile, path),
+    /** Local audio/video: returns metadata plus a window-bound streamUrl instead of file bytes. */
+    readMediaStream: (path: string): Promise<FsFileContent> =>
+      ipcRenderer.invoke(IPC.invoke.fsAuthorizeFileStream, path),
+    releaseMediaStream: (url: string): Promise<void> =>
+      ipcRenderer.invoke(IPC.invoke.fsReleaseFileStream, url),
+    /** Remote engine: same streaming URL for a file in the bound workspace (workspace-relative path). */
+    readEngineMediaStream: (input: FileStreamAuthorizeInput): Promise<FsFileContent> =>
+      ipcRenderer.invoke(IPC.invoke.fsAuthorizeEngineFileStream, input),
     writeExternalFile: (path: string, content: string): Promise<FsStat> =>
       ipcRenderer.invoke(IPC.invoke.fsWriteExternalFile, path, content),
     writeFile: (path: string, content: string): Promise<FsStat> =>

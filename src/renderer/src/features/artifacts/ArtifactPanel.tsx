@@ -1,7 +1,7 @@
 import { lazy, memo, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type JSX } from 'react'
 import { ErrorText } from '@renderer/ui/ErrorText'
 import type { SessionArtifact } from '../sessions/state'
-import { captureSessionFileTarget, isCleanAbsolutePath, isOutsideWorkspaceError, isWorkspaceRecoveryPath, openInSystem, paths, readFile, readLocalRecoveryFile, readSessionFile, saveSessionFile, workspaceRecoveryCandidates, writeExternalFile, writeFile, type SessionFileTarget } from '@renderer/core/workspace/fs-client'
+import { captureSessionFileTarget, isCleanAbsolutePath, isOutsideWorkspaceError, isWorkspaceRecoveryPath, openInSystem, paths, readFile, readLocalRecoveryFile, readSessionFile, readSessionMediaStream, saveSessionFile, workspaceRecoveryCandidates, writeExternalFile, writeFile, type SessionFileTarget } from '@renderer/core/workspace/fs-client'
 import { openFileFromChat } from '@renderer/features/conversation/shared/open-file'
 import { Markdown } from '@renderer/features/conversation/shared/Markdown'
 import { Icon } from '@renderer/ui/icons'
@@ -17,7 +17,7 @@ import { resolveChangeContent } from './deferred-change'
 import { sessionArtifactExportName, sessionArtifactReadFailure, sessionArtifactReadResult, type SessionArtifactContent } from './artifact-content'
 import './artifact-panel.css'
 import type { FsFileContent } from '@shared/ipc'
-import { hasBinaryFileSignature, hasOfficeFileSignature } from '@shared/file-signature'
+import { hasBinaryFileSignature, hasOfficeFileSignature, streamMediaMimeFor } from '@shared/file-signature'
 import { FilePreview } from '../editor/FilePreview'
 import { FileGlyph } from '../explorer/FileGlyph'
 import { PreviewActions, PreviewHeaderTargets } from '../documents/preview-controls'
@@ -84,7 +84,8 @@ function externalArtifactCandidates(filePath: string, workspaceRoot?: string | n
   return workspaceRecoveryCandidates(filePath, workspaceRoot)
 }
 
-const MAX_EXTERNAL_BYTES = 32 * 1024 * 1024
+/** Dragged-in images, audio and video stream from the browser File handle; other formats must fit in memory for parsing. */
+const MAX_EXTERNAL_BYTES = 64 * 1024 * 1024
 const MAX_EXTERNAL_TEXT_BYTES = 4 * 1024 * 1024
 
 function encodeBase64(bytes: Uint8Array): string {
@@ -95,7 +96,21 @@ function encodeBase64(bytes: Uint8Array): string {
   return btoa(binary)
 }
 
+const objectUrls: string[] = []
+
+/** Dragged-in media plays straight from the browser File handle; nothing is copied or size-capped. */
+function externalMediaStream(file: File): FsFileContent | null {
+  const mime = streamMediaMimeFor(file.name)
+  if (!mime) return null
+  const url = URL.createObjectURL(file)
+  objectUrls.push(url)
+  if (objectUrls.length > 16) URL.revokeObjectURL(objectUrls.shift()!)
+  return { path: file.name, content: '', isBinary: true, size: file.size, truncated: false, streamUrl: url }
+}
+
 async function readExternalFile(file: File): Promise<FsFileContent> {
+  const streamed = externalMediaStream(file)
+  if (streamed) return streamed
   if (file.size > MAX_EXTERNAL_BYTES) return {
     path: file.name, content: '', isBinary: true, size: file.size, truncated: false, tooLarge: true
   }
@@ -280,6 +295,18 @@ function ArtifactContent({
       if (externalFile) return readExternalFile(externalFile)
       if (fileTarget) return readFile(artifact.path, fileTarget)
       if (externalPath) return readLocalRecoveryFile(externalPath)
+      // Local audio/video never needs its bytes in the renderer: ask the main process
+      // for a window-bound stream URL and let <video>/<audio> read the disk directly.
+      // This removes the preview size ceiling and the base64 copy for every local file.
+      if (!externalFile && !effectivePickedToken && streamMediaMimeFor(artifact.name) && (isRemoteEngine() ? sessionId : true)) {
+        // The engine streams bound-workspace media itself, so the same path works for
+        // local and remote engines; local files outside any binding fall back below.
+        try {
+          return isRemoteEngine()
+            ? await readSessionMediaStream(sessionId!, artifact.path, workspaceRoot)
+            : await window.aether.fs.readMediaStream(isCleanAbsolutePath(artifact.path) || !workspaceRoot ? artifact.path : paths.join(workspaceRoot, artifact.path))
+        } catch { /* fall back to the session read below */ }
+      }
       // Historical receipts may need recovery; an exact file selection must not change paths.
       const candidates = new Set([artifact.path, ...externalArtifactCandidates(artifact.path, workspaceRoot)])
       let last: unknown
@@ -428,6 +455,15 @@ function ArtifactContent({
       return
     }
     if (value?.isBinary && localResource) {
+      if (value.src?.startsWith('blob:')) {
+        const link = document.createElement('a')
+        link.href = value.src
+        link.download = artifact.name
+        document.body.append(link)
+        link.click()
+        link.remove()
+        return
+      }
       if (!value.base64 && !value.bytes) return
       const bytes = value.bytes ? new Uint8Array(value.bytes.slice(0)) : Uint8Array.from(atob(value.base64!), char => char.charCodeAt(0))
       const url = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }))
@@ -608,8 +644,8 @@ function ArtifactContent({
               {t('artifacts.common.retry')}
             </button>
           </div>
-        ) : value?.isBinary && (value.base64 || value.bytes) ? (
-          <FilePreview name={artifact.name} path={read.path ?? artifact.path} base64={value.base64} bytes={value.bytes} size={value.size ?? 0} active={active} />
+        ) : value?.isBinary && (value.base64 || value.bytes || value.src) ? (
+          <FilePreview name={artifact.name} path={read.path ?? artifact.path} base64={value.base64} bytes={value.bytes} src={value.src} size={value.size ?? 0} active={active} />
         ) : value?.isBinary ? (
           <div className="work-artifact-panel-v2__empty" role="status">
             {t('artifacts.panel.binaryFileNotice', { language, notice: value.notice })}

@@ -115,7 +115,7 @@ function SourcePreviewContent({ source, sessionId, root }: SourcePreviewProps): 
   const isImage = source.type.startsWith('image/')
   const image = useMemo(() => file && isImage ? fileContentUrl(file, source.type) : null, [file, isImage, source.type])
   useEffect(() => () => image?.revoke(), [image])
-  const unavailable = error || (file?.tooLarge ? t('workspace.source.fileTooLarge') : '') || (file?.isBinary && !file.base64 && !file.bytes ? t('workspace.source.incompleteFile') : '')
+  const unavailable = error || (file?.tooLarge ? t('workspace.source.fileTooLarge') : '') || (file?.isBinary && !file.base64 && !file.bytes && !file.streamUrl ? t('workspace.source.incompleteFile') : '')
   if (unavailable) return <div className="work-sources__preview-empty" role="alert">
     <Icon name="alert-circle" size={18} />
     <ErrorText message={unavailable} fallback={t('workspace.source.readFailedFallback')} />
@@ -125,7 +125,7 @@ function SourcePreviewContent({ source, sessionId, root }: SourcePreviewProps): 
     <Spinner size={16} /><span>{isImage ? t('workspace.source.loadingImage') : t('workspace.source.loadingFile')}</span>
   </div>
   if (isImage) return image ? <><img ref={imageRef} tabIndex={0} className="work-sources__preview-image" src={image.url} alt={source.name} />{menu}</> : null
-  if (file.isBinary && (file.base64 || file.bytes)) return <FilePreview name={source.name} path={source.path} base64={file.base64} bytes={file.bytes} size={file.size} />
+  if (file.isBinary && (file.base64 || file.bytes || file.streamUrl)) return <FilePreview name={source.name} path={source.path} base64={file.base64} bytes={file.bytes} src={file.streamUrl} size={file.size} />
   const text = file.truncated ? `${file.content}\n\n${t('workspace.source.truncatedSuffix')}` : file.content
   return <div className="work-sources__preview-text"><TextPreview content={text} name={source.name} /></div>
 }

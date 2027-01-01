@@ -6,6 +6,7 @@
   "settings.agentMedia.generate_audio": "将文字转换为语音（TTS）。",
   "settings.agentMedia.transcribe_audio": "将音频中的语音转写为文字。",
   "settings.agentMedia.generate_music": "根据描述生成音乐。",
+  "settings.agentMedia.media_job_status": "查询已有的视频、配音、音乐生成任务的进度（不会产生费用）。",
   "settings.language.label": "界面语言",
   "settings.language.description": "选择桌面端界面显示语言；不影响 AI 的回复语言。",
   "settings.language.category": "外观 / 语言",
