@@ -347,6 +347,13 @@ export function applyProjectedUserMessage(messages: ChatMessage[], row: EngineHi
     next.modelId = previous.modelId
     next.contextModelId = previous.contextModelId
     next.contextUsageEstimated = previous.contextUsageEstimated
+    if (previous.id === run.assistantMessageId) {
+      // The root assistant identity moves to the new tail segment. Already
+      // published media must move with it, or the running gallery vanishes
+      // until the next delivery.
+      next.finalResult = previous.finalResult
+      next.run = previous.run
+    }
     result[insertion - 1] = { ...previous,
       id: previous.id === run.assistantMessageId ? `segment:${run.runId}:before:${row.id}` : previous.id,
       tools: settleOrphanRunningTools(previous.tools, 'interrupted'),

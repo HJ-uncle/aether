@@ -353,11 +353,10 @@ function isAssistantMessageCompleted(message: ChatMessage): boolean {
   if (message.pending || message.interactions?.length) return false
   if (message.run && message.run.status !== 'succeeded') return false
   if (message.run?.requestConfig?.modelKind === 'image' || message.run?.requestConfig?.directMedia) return false
-  // Text-only suggestions cannot infer which frames are missing, even if the
-  // delegating chat turn settled successfully. Replays may have only the receipt.
-  if (message.run?.imageBatch?.frames.length || message.run?.stopReason === 'image_batch_partial' ||
-      message.finalResult?.presentation === 'generated-image') return false
-  return !message.tools.some(tool => tool.name === 'generate_image')
+  // Direct media results carry no reply text to ground suggestions on. Chat turns
+  // that delegated image generation (fully or partially delivered) still do.
+  if (message.finalResult?.presentation === 'generated-image') return false
+  return true
 }
 
 export function extractAssistantReplyText(
