@@ -65,6 +65,16 @@ const IMAGE_DATA_FIELDS = new Set(['dataurl', 'data_url', 'url', 'image_url'])
  * Live events, history and MCP adapters wrap results differently. Decode their JSON layers here,
  * retaining ordinary text and metadata while replacing image bytes with readable references.
  */
+/** read_file keeps media metadata after dropping the bytes; summarize it instead of printing JSON. */
+function strippedMediaSummary(record: Record<string, unknown>, mime: unknown, isImage: boolean): string | undefined {
+  if (record.dataUrlStripped !== true || !isImage || typeof mime !== 'string') return undefined
+  const bytes = typeof record.size === 'number' && Number.isFinite(record.size) ? record.size : undefined
+  const size = bytes === undefined ? '' : bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`
+  const dimensions = typeof record.width === 'number' && typeof record.height === 'number' ? `${record.width}×${record.height}` : ''
+  const details = [dimensions, size].filter(Boolean).join(' · ')
+  return t('conversation.s2.toolResult.strippedImage', { mime: mime.replace(/^image\//, '').toUpperCase(), details, sep: details ? ' · ' : '' })
+}
+
 export function parseToolResult(value: unknown): ParsedToolResult {
   const images: ToolResultImage[] = []
   const browserSnapshots: ToolBrowserSnapshot[] = []
@@ -152,6 +162,10 @@ export function parseToolResult(value: unknown): ParsedToolResult {
       const nextLabel = typeof ownLabel === 'string' ? ownLabel.slice(0, 200) : label
       const mime = record.mimeType ?? record.mime_type ?? record.media_type
       const isImage = record.type === 'image' || (typeof mime === 'string' && mime.startsWith('image/'))
+      // A media read whose bytes were stripped from history is metadata, not a
+      // result to read. Keep the file name in the header and show one plain line.
+      const stripped = strippedMediaSummary(record, mime, isImage)
+      if (stripped) { replacements++; return stripped }
       return Object.fromEntries(Object.entries(record).map(([key, child]) => {
         if (key === 'screenshot' && backgroundOwners.has(record)) {
           // Keep the original recovery marker. It describes omitted bytes,

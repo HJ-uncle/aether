@@ -1812,6 +1812,7 @@
   "conversation.s2.toolResult.circularRef": "[循环引用]",
   "conversation.s2.toolResult.imagePlaceholder": "[图片 {index}]",
   "conversation.s2.toolResult.imageTooLarge": "[图片超出大小上限，已省略]",
+  "conversation.s2.toolResult.strippedImage": "[图片 {mime}{sep}{details}，点击上方文件名查看]",
   "conversation.s2.toolResult.imageUnavailable": "图片无法显示",
   "conversation.s2.toolResult.invalidImage": "[图片数据无效或格式不支持]",
   "conversation.s2.toolResult.nestedTooDeep": "[结果嵌套过深，已省略]",

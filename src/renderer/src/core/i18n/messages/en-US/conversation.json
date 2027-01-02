@@ -1812,6 +1812,7 @@
   "conversation.s2.toolResult.circularRef": "[Circular reference]",
   "conversation.s2.toolResult.imagePlaceholder": "[Image {index}]",
   "conversation.s2.toolResult.imageTooLarge": "[Image exceeds size limit, omitted]",
+  "conversation.s2.toolResult.strippedImage": "[Image {mime}{sep}{details} — open the file name above to view]",
   "conversation.s2.toolResult.imageUnavailable": "Image unavailable",
   "conversation.s2.toolResult.invalidImage": "[Invalid or unsupported image data]",
   "conversation.s2.toolResult.nestedTooDeep": "[Result nested too deep, omitted]",
