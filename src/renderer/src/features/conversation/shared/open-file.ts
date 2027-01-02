@@ -2,7 +2,7 @@ import { runHtmlFile } from '../../editor/run-html'
 import { t } from '@renderer/core/i18n'
 import { getSnapshot } from '@renderer/core/engine/client'
 import { assertEngineSource, getEngineSource, getEngineStorageKey, isEngineReady, isRemoteEngine } from '@renderer/core/engine/source'
-import { paths, readLocalRecoveryFile, resolveSessionFilePath, workspaceRecoveryCandidates } from '@renderer/core/workspace/fs-client'
+import { isCleanAbsolutePath, paths, readExternalFile, readLocalRecoveryFile, resolveSessionFilePath, workspaceRecoveryCandidates } from '@renderer/core/workspace/fs-client'
 import { type ChatFileContext, type ChatLinkTarget } from './chat-link'
 import { openExternalSessionPathResource, openSessionFileResource } from '../../workspace/resource-store'
 import { getSessionState } from '../../sessions/state'
@@ -67,6 +67,17 @@ export async function openFileFromChat(rawPath: string, context?: ChatFileContex
         await openRecovered(candidate)
         return
       } catch { /* Try the next bounded candidate before surfacing the resolver error. */ }
+    }
+    // A clean local absolute path outside the task root is a file the user
+    // clicked themselves; open it as an external resource instead of toasting a
+    // boundary error. Remote engines keep strict isolation.
+    if (!remote && isCleanAbsolutePath(pathText)) {
+      try {
+        await readExternalFile(pathText)
+        assertOpeningContext()
+        await openRecovered(pathText)
+        return
+      } catch { /* Surface the resolver error below. */ }
     }
     throw error
   }

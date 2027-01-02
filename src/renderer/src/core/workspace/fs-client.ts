@@ -471,6 +471,21 @@ export async function readWorkspaceImageFile(sessionId: string | undefined, cand
 }
 
 export async function readSessionFile(sessionId: string, candidate: string, workspaceRoot?: string | null): Promise<FsFileContent> {
+  try {
+    return await readBoundSessionFile(sessionId, candidate, workspaceRoot)
+  } catch (error) {
+    // Same policy as readFile: the user opened this path themselves, so a local
+    // engine previews a clean absolute path outside the task root through the
+    // read-only external channel instead of dead-ending on a file picker. Main
+    // still refuses credential directories and non-regular files.
+    if (!isRemoteEngine() && isOutsideWorkspaceError(error) && isCleanAbsolutePath(candidate)) {
+      return readExternalFile(candidate)
+    }
+    throw error
+  }
+}
+
+async function readBoundSessionFile(sessionId: string, candidate: string, workspaceRoot?: string | null): Promise<FsFileContent> {
   // The first target capture reads the root once. Subsequent file opens pin the
   // request to that session binding rather than repeating a root listing.
   const target = await sessionFileTarget(sessionId, { source: getEngineSource(), expectedEngine: getExpectedEngine() }, workspaceRoot)
